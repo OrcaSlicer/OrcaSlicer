@@ -234,6 +234,9 @@ private:
     std::vector<ExtruderFilament> m_left_extruder_filament;
     std::vector<ExtruderFilament> m_right_extruder_filament;
     size_t m_nozzle_nums;
+    // Rack printers (P3C): the nozzle each filament prints with, e.g. "0.4 Std", for the
+    // "Nozzle" column of the Filament legend. Empty on every other printer.
+    std::vector<std::string> m_filament_nozzle_labels;
 
     // bounding box of toolpaths
     BoundingBoxf3 m_paths_bounding_box;

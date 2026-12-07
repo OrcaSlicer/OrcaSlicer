@@ -897,6 +897,7 @@ struct ExtruderGroup : StaticBox
 struct Sidebar::priv
 {
     Plater *plater;
+    Sidebar *q = nullptr;
 
     wxPanel *scrolled = nullptr;
     PlaterPresetComboBox *combo_sla_print = nullptr;
@@ -941,7 +942,26 @@ struct Sidebar::priv
     void open_rack_settings();
     void update_nozzle_chips();
     std::vector<NozzleChipButton *> nozzle_chips;
-    FilamentNozzlePopup *filament_nozzle_popup = nullptr;
+    // One sizer per physical filament (colour swatch, preset combo, nozzle chip, menu button), in
+    // slot order. arrange_filament_rows() places them: Orca's two columns normally, one filament
+    // per full-width row in multi-diameter mode, where the chip would otherwise squeeze the preset
+    // name down to an ellipsis (Bambu Studio lists one filament per row).
+    std::vector<wxSizer *> filament_rows;
+    bool filament_rows_single_column = false;
+    bool filament_rows_want_single_column() const;
+    void arrange_filament_rows();
+    void remove_last_filament_row();
+    // Bambu Studio seeds a new filament slot's nozzle from the slot it copies its preset from
+    // (PresetBundle::set_num_filaments), so a new row never reads "Select nozzle".
+    void seed_unset_filament_nozzles();
+    // Per-slot nozzle picks taken when multi-diameter mode is turned off, restored when it is
+    // turned back on from the same single diameter (Studio: Sidebar::switch_multi_nozzle_diameter_mode).
+    struct {
+        bool valid = false;
+        std::string diameter;
+        std::vector<std::string> diameters;
+        std::vector<int> volumes;
+    } saved_filament_nozzles;
 
 
     int  FromDIP(int n) { return plater->FromDIP(n); }
@@ -1206,11 +1226,95 @@ void Sidebar::priv::update_rack_panel()
     nozzle_card->UpdateNozzles({nozzle_configs_of(bundle.nozzle_inventory.slots(0))}, diameter_btns->GetSelectedDiameter());
 }
 
+bool Sidebar::priv::filament_rows_want_single_column() const
+{
+    const auto &bundle = *wxGetApp().preset_bundle;
+    return multi_nozzle_diameter_mode_enabled(bundle.project_config) &&
+           supports_multi_nozzle_diameter_mode(bundle.printers.get_edited_preset().config);
+}
+
+void Sidebar::priv::arrange_filament_rows()
+{
+    if (!sizer_filaments) return;
+    const bool single = filament_rows_want_single_column();
+    filament_rows_single_column = single;
+    wxSizer *columns[2] = {sizer_filaments->GetItem((size_t) 0)->GetSizer(), sizer_filaments->GetItem(1)->GetSizer()};
+    for (wxSizer *column : columns) {
+        for (wxSizer *row : filament_rows) column->Detach(row);
+        column->Clear(); // only the spacer balancing the two columns is left
+    }
+    // The left column carries the content margin; a right-column row follows the left row's
+    // trailing margin instead.
+    const int margin = m_panel_filament_content->FromDIP(12);
+    for (size_t i = 0; i < filament_rows.size(); ++i) {
+        const size_t side = single ? 0 : i % 2;
+        columns[side]->Add(filament_rows[i], 1, wxEXPAND | wxLEFT, side == 0 ? margin : 0);
+    }
+    if (!single && filament_rows.size() > 1 && filament_rows.size() % 2 == 1)
+        columns[1]->AddStretchSpacer(1);
+    sizer_filaments->GetItem(1)->SetProportion(single ? 0 : 1);
+}
+
+void Sidebar::priv::remove_last_filament_row()
+{
+    if (filament_rows.empty()) return;
+    wxSizer *row = filament_rows.back();
+    filament_rows.pop_back();
+    for (size_t side = 0; side < 2; ++side)
+        if (sizer_filaments->GetItem(side)->GetSizer()->Detach(row)) break;
+    delete row; // the row's windows are destroyed by the caller
+    if (!nozzle_chips.empty()) {
+        nozzle_chips.back()->Destroy();
+        nozzle_chips.pop_back();
+    }
+}
+
+void Sidebar::priv::seed_unset_filament_nozzles()
+{
+    auto &bundle = *wxGetApp().preset_bundle;
+    if (!filament_rows_want_single_column()) return;
+    auto &selected = bundle.project_config.option<ConfigOptionStrings>("filament_diameter_map", true)->values;
+    auto &volumes = bundle.project_config.option<ConfigOptionInts>("filament_volume_map", true)->values;
+    selected.resize(bundle.filament_presets.size());
+    volumes.resize(bundle.filament_presets.size(), static_cast<int>(nvtStandard));
+    for (size_t i = 0; i < bundle.filament_presets.size(); ++i) {
+        if (!selected[i].empty() || bundle.is_mixed_filament(i)) continue;
+        const auto options = bundle.filament_nozzle_options(i);
+        if (options.empty()) continue; // nothing installed prints this filament; the chip says so
+        // Inherit the pair of the slot this one copied its preset from: the nearest physical slot
+        // before it. Fall back to that slot's diameter in another flow, then to the first option.
+        std::string diameter;
+        int volume = static_cast<int>(nvtStandard);
+        for (size_t source = i; source-- > 0;)
+            if (!bundle.is_mixed_filament(source)) {
+                diameter = selected[source];
+                volume = volumes[source];
+                break;
+            }
+        auto pick = std::find_if(options.begin(), options.end(), [&](const PresetBundle::FilamentNozzleOption &option) {
+            return option.diameter == diameter && static_cast<int>(option.volume_type) == volume;
+        });
+        if (pick == options.end())
+            pick = std::find_if(options.begin(), options.end(), [&](const PresetBundle::FilamentNozzleOption &option) {
+                return option.diameter == diameter;
+            });
+        if (pick == options.end()) pick = options.begin();
+        bundle.set_filament_nozzle(i, pick->diameter, pick->volume_type);
+    }
+}
+
 void Sidebar::priv::update_nozzle_chips()
 {
     const auto &bundle = *wxGetApp().preset_bundle;
-    const bool show = multi_nozzle_diameter_mode_enabled(bundle.project_config) &&
-                      supports_multi_nozzle_diameter_mode(bundle.printers.get_edited_preset().config);
+    const bool show = filament_rows_want_single_column();
+    if (show != filament_rows_single_column) {
+        arrange_filament_rows();
+        if (m_panel_filament_content && m_panel_filament_content->GetSizer()) {
+            m_panel_filament_content->Layout();
+            q->update_filaments_area_height();
+            q->Layout();
+        }
+    }
     const auto *selected = bundle.project_config.option<ConfigOptionStrings>("filament_diameter_map");
     const auto *volumes = bundle.project_config.option<ConfigOptionInts>("filament_volume_map");
     for (size_t i = 0; i < nozzle_chips.size(); ++i) {
@@ -1234,11 +1338,41 @@ void Sidebar::priv::open_rack_settings()
     if (!bundle.nozzle_inventory.active()) return;
     NozzleSettingsCardDialog dialog(plater, diameter_btns->GetSelectedDiameter(), nozzle_configs_of(bundle.nozzle_inventory.slots(0)));
     if (dialog.ShowModal() != wxID_OK) return;
+    auto installed_kinds = [&bundle] {
+        std::set<std::pair<std::string, NozzleVolumeType>> kinds;
+        for (const auto &slot : bundle.nozzle_inventory.slots(0))
+            if (slot.status == NozzleSlotStatus::Normal) kinds.insert({slot.diameter, slot.volume_type});
+        return kinds;
+    };
+    const auto kinds_before = installed_kinds();
     bundle.nozzle_inventory.user_set_slots(0, nozzle_slots_of(dialog.GetExtruderConfigs(0)));
+    // As in Bambu Studio (Sidebar::priv::open_extruder_settings_dialog): in multi-diameter mode a
+    // filament whose nozzle just left the rack moves to 0.4 Standard rather than keep naming a
+    // nozzle that is no longer there.
+    if (filament_rows_want_single_column()) {
+        const auto kinds_after = installed_kinds();
+        auto &selected = bundle.project_config.option<ConfigOptionStrings>("filament_diameter_map", true)->values;
+        auto &volumes = bundle.project_config.option<ConfigOptionInts>("filament_volume_map", true)->values;
+        selected.resize(bundle.filament_presets.size());
+        volumes.resize(bundle.filament_presets.size(), static_cast<int>(nvtStandard));
+        for (size_t i = 0; i < selected.size(); ++i) {
+            if (bundle.is_mixed_filament(i) || selected[i].empty()) continue;
+            const std::pair<std::string, NozzleVolumeType> kind(selected[i], NozzleVolumeType(volumes[i]));
+            if (kinds_after.count(kind) != 0 || kinds_before.count(kind) == 0) continue;
+            // Switches to the filament's 0.4 preset when it has one; otherwise the request is
+            // recorded as it is so the slot shows what it was moved to.
+            if (!bundle.set_filament_nozzle(i, "0.4", nvtStandard)) {
+                selected[i] = "0.4";
+                volumes[i] = static_cast<int>(nvtStandard);
+            }
+        }
+        seed_unset_filament_nozzles();
+    }
     const auto diameter = usable_nozzle_diameter(diameter_btns->GetSelectedDiameter(), nozzle_configs_of(bundle.nozzle_inventory.slots(0)));
     if (!multi_nozzle_diameter_mode_enabled(bundle.project_config) && diameter != diameter_btns->GetSelectedDiameter())
         switch_diameter_to(diameter);
     update_rack_panel();
+    q->update_all_preset_comboboxes(); // filament presets and chips may have moved with the rack
     plater->on_config_change(bundle.full_config());
     plater->update();
     plater->update_project_dirty_from_presets();
@@ -2906,6 +3040,7 @@ void Sidebar::update_sync_ams_btn_enable(wxUpdateUIEvent &e)
 Sidebar::Sidebar(Plater *parent)
     : wxPanel(parent, wxID_ANY, wxDefaultPosition, wxSize(39 * wxGetApp().em_unit(), -1)), p(new priv(parent))
 {
+    p->q = this;
     Choice::register_dynamic_list("support_filament", &dynamic_physical_filament_list);
     Choice::register_dynamic_list("support_interface_filament", &dynamic_physical_filament_list);
     for (const char *key : feature_filament_keys)
@@ -3372,12 +3507,40 @@ Sidebar::Sidebar(Plater *parent)
                         return;
                     }
                 }
+                // Turning the mode off clears the per-slot picks; keep them so that turning it back
+                // on from the same single diameter restores what the user had set.
+                std::vector<std::string> picked_diameters;
+                std::vector<int> picked_volumes;
+                if (!enabled && multi_nozzle_diameter_mode_enabled(bundle.project_config)) {
+                    if (const auto *selected = bundle.project_config.option<ConfigOptionStrings>("filament_diameter_map"))
+                        picked_diameters = selected->values;
+                    if (const auto *volumes = bundle.project_config.option<ConfigOptionInts>("filament_volume_map"))
+                        picked_volumes = volumes->values;
+                }
                 if (!bundle.set_multi_nozzle_diameter_mode(enabled)) {
                     p->update_rack_panel();
                     show_error(this, _L("Multi-diameter mode requires the canonical P3C printer and a compatible process preset. Save your preset edits before switching modes."));
                     return;
                 }
-                if (enabled) bundle.seed_filament_nozzles_for_multi_diameter(fallback);
+                auto &saved = p->saved_filament_nozzles;
+                if (!enabled) {
+                    saved.valid = !picked_diameters.empty();
+                    saved.diameters = std::move(picked_diameters);
+                    saved.volumes = std::move(picked_volumes);
+                    // The single diameter the project is left on; a later switch back must start from it.
+                    saved.diameter = bundle.printers.get_edited_preset().config.opt_string("printer_variant");
+                } else {
+                    // First switch into the mode, or the single diameter moved since the picks were
+                    // saved: pin every slot to the diameter that was selected before the switch.
+                    bundle.seed_filament_nozzles_for_multi_diameter(fallback);
+                    if (saved.valid && saved.diameter == fallback)
+                        for (size_t i = 0; i < bundle.filament_presets.size() && i < saved.diameters.size(); ++i)
+                            if (!saved.diameters[i].empty() && !bundle.is_mixed_filament(i))
+                                bundle.set_filament_nozzle(i, saved.diameters[i],
+                                    i < saved.volumes.size() ? NozzleVolumeType(saved.volumes[i]) : nvtStandard);
+                    saved = {};
+                    p->seed_unset_filament_nozzles();
+                }
                 bundle.update_compatible(PresetSelectCompatibleType::Never, PresetSelectCompatibleType::Never);
                 wxGetApp().get_tab(Preset::TYPE_PRINTER)->load_current_preset();
                 wxGetApp().get_tab(Preset::TYPE_PRINT)->load_current_preset();
@@ -3898,9 +4061,8 @@ void Sidebar::init_filament_combo(PlaterPresetComboBox **combo, const int filame
 
     // BBS:  filament double columns
 
-    // int em = wxGetApp().em_unit();
-    if ((filament_idx % 2) == 0) // Dont add right column item. this one create equal spacing on left, right & middle
-        combo_and_btn_sizer->AddSpacer(FromDIP((filament_idx % 2) == 0 ? 12 : 3)); // Content Margin
+    // The content margin on the left of a row is applied by arrange_filament_rows(), which knows
+    // which column the row lands in.
 
     (*combo)->clr_picker->SetLabel(wxString::Format("%d", filament_idx + 1));
     combo_and_btn_sizer->Add((*combo)->clr_picker, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(SidebarProps::ElementSpacing()) - FromDIP(2)); // ElementSpacing - 2 (from combo box))
@@ -3913,9 +4075,7 @@ void Sidebar::init_filament_combo(PlaterPresetComboBox **combo, const int filame
     combo_and_btn_sizer->Add(nozzle_chip, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(2));
     nozzle_chip->Bind(wxEVT_BUTTON, [this, nozzle_chip, filament_idx](wxCommandEvent &event) {
         event.Skip();
-        if (!p->filament_nozzle_popup)
-            p->filament_nozzle_popup = new FilamentNozzlePopup(p->m_panel_filament_content);
-        p->filament_nozzle_popup->tryPopup(filament_idx, nozzle_chip, [this] {
+        show_filament_nozzle_menu(nozzle_chip, filament_idx, [this] {
             update_all_preset_comboboxes();
             p->update_nozzle_chips();
             p->plater->on_config_change(wxGetApp().preset_bundle->full_config());
@@ -3968,15 +4128,9 @@ void Sidebar::init_filament_combo(PlaterPresetComboBox **combo, const int filame
 
     combo_and_btn_sizer->AddSpacer(FromDIP(SidebarProps::ContentMargin()));
 
-    // BBS:  filament double columns
-    auto side = filament_idx % 2;
-    auto /***/sizer_filaments = this->p->sizer_filaments->GetItem(side)->GetSizer();
-    if (side == 1 && filament_idx > 1) sizer_filaments->Remove(filament_idx / 2);
-    sizer_filaments->Add(combo_and_btn_sizer, 1, wxEXPAND);
-    if (side == 0 && filament_idx > 0) {
-        sizer_filaments = this->p->sizer_filaments->GetItem(1)->GetSizer();
-        sizer_filaments->AddStretchSpacer(1);
-    }
+    // BBS:  filament double columns (one column in multi-diameter mode)
+    p->filament_rows.push_back(combo_and_btn_sizer);
+    p->arrange_filament_rows();
 }
 
 void Sidebar::remove_unused_filament_combos(const size_t current_extruder_count)
@@ -3985,26 +4139,12 @@ void Sidebar::remove_unused_filament_combos(const size_t current_extruder_count)
         return;
     while (p->combos_filament.size() > current_extruder_count) {
         const int last = p->combos_filament.size() - 1;
-        auto sizer_filaments = this->p->sizer_filaments->GetItem(last % 2)->GetSizer();
-        sizer_filaments->Remove(last / 2);
+        p->remove_last_filament_row();
         (*p->combos_filament[last]).Destroy();
         p->combos_filament.pop_back();
-        p->nozzle_chips.back()->Destroy();
-        p->nozzle_chips.pop_back();
     }
     // BBS:  filament double columns
-    auto sizer_filaments0 = this->p->sizer_filaments->GetItem((size_t)0)->GetSizer();
-    auto sizer_filaments1 = this->p->sizer_filaments->GetItem(1)->GetSizer();
-    if (current_extruder_count < 2) {
-        sizer_filaments1->Clear();
-    } else {
-        size_t c0 = sizer_filaments0->GetChildren().GetCount();
-        size_t c1 = sizer_filaments1->GetChildren().GetCount();
-        if (c0 < c1)
-            sizer_filaments1->Remove(c1 - 1);
-        else if (c0 > c1)
-            sizer_filaments1->AddStretchSpacer(1);
-    }
+    p->arrange_filament_rows();
 }
 
 void Sidebar::update_all_preset_comboboxes(bool update_filament_combos)
@@ -5664,7 +5804,8 @@ void Sidebar::update_filaments_area_height()
     // ORCA use a height with user preference
     auto left_sizer          = p->sizer_filaments->GetItem((size_t) 0)->GetSizer();
     auto combo_sizer         = left_sizer->GetItem((size_t) 0)->GetSizer();
-    int  preferred_rows      = std::ceil(0.5 * std::stoi(wxGetApp().app_config->get("filaments_area_preferred_count")));
+    // The preference counts filaments: two per row normally, one per row in multi-diameter mode.
+    int  preferred_rows      = std::ceil((p->filament_rows_single_column ? 1.0 : 0.5) * std::stoi(wxGetApp().app_config->get("filaments_area_preferred_count")));
     auto height_with_borders = combo_sizer->GetSize().GetHeight(); // gets height from sizer instead static numbers
     p->m_panel_filament_content->SetMaxSize(wxSize{-1, preferred_rows * height_with_borders});
 
@@ -5915,6 +6056,8 @@ void Sidebar::jump_to_option(size_t selected)
 // BBS. Move logic from Plater::on_extruders_change() to Sidebar::on_filament_count_change().
 void Sidebar::on_filament_count_change(size_t num_filaments)
 {
+    // A slot added in multi-diameter mode takes its nozzle from the slot it was copied from.
+    p->seed_unset_filament_nozzles();
     // num_filaments counts every slot; mixed-color slots are virtual and get no combo of
     // their own (they are rendered by update_mixed_filament_list instead), so the physical
     // subset drives the combo list.
@@ -5938,6 +6081,7 @@ void Sidebar::on_filament_count_change(size_t num_filaments)
         recalc_filament_scroll_sizes();
         update_mixed_filament_list();
         update_dynamic_filament_list();
+        p->update_nozzle_chips();
         return;
     }
 
@@ -5968,6 +6112,7 @@ void Sidebar::on_filament_count_change(size_t num_filaments)
 
     // remove unused choices if any
     remove_unused_filament_combos(num_physical);
+    p->update_nozzle_chips(); // the new rows' chips, seeded above
 
     show_SEMM_buttons(); // ORCA
 
@@ -5996,26 +6141,14 @@ void Sidebar::on_filaments_delete(size_t filament_id)
         // delete UI item
         {
             const int last            = p->combos_filament.size() - 1;
-            auto      sizer_filaments = this->p->sizer_filaments->GetItem(last % 2)->GetSizer();
-            sizer_filaments->Remove(last / 2);
+            // Also drops the row's nozzle chip, which would otherwise stay behind without a sizer.
+            p->remove_last_filament_row();
 
-            PlaterPresetComboBox* to_delete_combox = p->combos_filament[filament_id];
             (*p->combos_filament[last]).Destroy();
             p->combos_filament.pop_back();
 
             // BBS:  filament double columns
-            auto sizer_filaments0 = this->p->sizer_filaments->GetItem((size_t) 0)->GetSizer();
-            auto sizer_filaments1 = this->p->sizer_filaments->GetItem(1)->GetSizer();
-            if (p->combos_filament.size() < 2) {
-                sizer_filaments1->Clear();
-            } else {
-                size_t c0 = sizer_filaments0->GetChildren().GetCount();
-                size_t c1 = sizer_filaments1->GetChildren().GetCount();
-                if (c0 < c1)
-                    sizer_filaments1->Remove(c1 - 1);
-                else if (c0 > c1)
-                    sizer_filaments1->AddStretchSpacer(1);
-            }
+            p->arrange_filament_rows();
         }
 
         show_SEMM_buttons(); // ORCA

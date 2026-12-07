@@ -29,13 +29,10 @@ namespace Slic3r::GUI {
 class NozzleSlotTile; // one labelled nozzle slot: icon + diameter + flow; defined in ExtruderPanel.cpp
 class SlimScrollbar;
 
-// Orca's popup widgets host the P3C selector; the available pairs are resolved by PresetBundle.
-class FilamentNozzlePopup : public PopupWindow
-{
-public:
-    explicit FilamentNozzlePopup(wxWindow *parent);
-    void tryPopup(size_t filament_index, wxWindow *anchor, std::function<void()> on_pick);
-};
+// The per-filament nozzle picker of multi-diameter mode, shown under \p anchor (the filament row's
+// chip): a cascading menu "0.4 mm >" -> "Standard / High Flow / TPU285" as in Bambu Studio. The
+// available pairs are resolved by PresetBundle; \p on_pick runs after a pick has been applied.
+void show_filament_nozzle_menu(wxWindow *anchor, size_t filament_index, std::function<void()> on_pick);
 
 // Single-/multi-diameter mode pill geometry, from the design. Shared because DiameterButtonPanel
 // sizes the widget to its widest item while the nozzle card that hosts it both straddles its own top

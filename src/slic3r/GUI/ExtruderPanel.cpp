@@ -10,8 +10,10 @@
 #include <wx/scrolbar.h>
 #include <wx/eventfilter.h>
 #include <wx/utils.h>
+#include <wx/menu.h>
 
 #include <algorithm>
+#include <map>
 #include <functional>
 #include <memory>
 #include <iterator>
@@ -38,59 +40,79 @@
 
 namespace Slic3r::GUI {
 
-FilamentNozzlePopup::FilamentNozzlePopup(wxWindow *parent)
-    : PopupWindow(parent, wxBORDER_SIMPLE | wxPU_CONTAINS_CONTROLS)
+// Bambu Studio's per-filament nozzle picker (FilamentNozzlePopup): diameters at the first level,
+// each opening the flow types that diameter is made in, so diameter and flow are picked in one
+// gesture. Studio draws its own two-popup cascade; this is the same menu built from native
+// wxMenu submenus, which gives the platform's cascading menu (check mark, chevron, greyed rows).
+void show_filament_nozzle_menu(wxWindow *anchor, size_t filament_index, std::function<void()> on_pick)
 {
-    SetBackgroundColour(StateColor::darkModeColorFor(*wxWHITE));
-#ifdef __WXMSW__
-    BindUnfocusEvent();
-#endif
-}
-
-void FilamentNozzlePopup::tryPopup(size_t filament_index, wxWindow *anchor, std::function<void()> on_pick)
-{
-    if (CloseOnToggle()) return;
-    if (!anchor->IsShownOnScreen()) return;
-    if (GetSizer()) GetSizer()->Clear(true);
-    auto *sizer = new wxBoxSizer(wxVERTICAL);
+    if (!anchor || !anchor->IsShownOnScreen()) return;
     auto &bundle = *wxGetApp().preset_bundle;
+    // What this slot can be set to: nozzles installed on the rack that its filament can print with.
     const auto options = bundle.filament_nozzle_options(filament_index);
     const auto &config = bundle.printers.get_edited_preset().config;
     const auto types = get_extruder_supported_nozzle_volume_types(config, 0);
     const auto *selected = bundle.project_config.option<ConfigOptionStrings>("filament_diameter_map");
     const auto *volumes = bundle.project_config.option<ConfigOptionInts>("filament_volume_map");
+    std::string current_diameter = selected && filament_index < selected->size() ? selected->values[filament_index] : std::string();
+    const NozzleVolumeType current_volume = volumes && filament_index < volumes->size() ?
+        NozzleVolumeType(volumes->values[filament_index]) : nvtStandard;
+    // Same fallback the chip applies: a slot that never got a diameter shows the first option.
+    if (current_diameter.empty() && !options.empty()) current_diameter = options.front().diameter;
+
+    const auto *def = bundle.project_config.def()->get("nozzle_volume_type");
+    if (!def || !def->enum_keys_map) return;
+
+    wxMenu menu;
+    std::map<int, std::pair<std::string, NozzleVolumeType>> picks;
+    // Every diameter the printer is sold in, not just the installed ones: a greyed row is what tells
+    // the user a nozzle is missing from the rack or cannot print this filament.
     for (const auto &diameter : bundle.printers.diameters_of_selected_printer()) {
-        auto *row = new wxBoxSizer(wxHORIZONTAL);
-        for (NozzleVolumeType type : types) {
-            if (type == nvtHybrid || !rack_nozzle_variant_exists(diameter, type)) continue;
-            const bool usable = std::any_of(options.begin(), options.end(), [&](const PresetBundle::FilamentNozzleOption &option) {
+        auto *flows = new wxMenu;
+        bool diameter_pickable = false;
+        for (size_t j = 0; j < def->enum_values.size() && j < def->enum_labels.size(); ++j) {
+            const auto key = def->enum_keys_map->find(def->enum_values[j]);
+            if (key == def->enum_keys_map->end()) continue;
+            const auto type = NozzleVolumeType(key->second);
+            // Left out rather than greyed: a flow type the printer is not sold with, or a
+            // combination no nozzle is made in, is nothing the user can install.
+            if (type == nvtHybrid || types.count(type) == 0 || !rack_nozzle_variant_exists(diameter, type)) continue;
+            const bool pickable = std::any_of(options.begin(), options.end(), [&](const PresetBundle::FilamentNozzleOption &option) {
                 return option.diameter == diameter && option.volume_type == type;
             });
-            const bool current = selected && filament_index < selected->size() && selected->values[filament_index] == diameter &&
-                                 volumes && filament_index < volumes->size() && volumes->values[filament_index] == type;
-            auto *button = new Button(this, from_u8(diameter + " " + nozzle_volume_short_string(type)));
-            button->SetStyle(current ? ButtonStyle::Confirm : ButtonStyle::Regular, ButtonType::Compact);
-            button->Enable(usable);
-            if (!usable)
-                button->SetToolTip(_L("This nozzle is not installed or cannot print the selected filament."));
-            button->Bind(wxEVT_BUTTON, [this, filament_index, diameter, type, on_pick](wxCommandEvent &event) {
-                event.Skip();
-                Dismiss();
-                // Preset changes and sidebar rebuilding must run after the button handler returns.
-                GetParent()->CallAfter([filament_index, diameter, type, on_pick] {
-                    if (wxGetApp().preset_bundle->set_filament_nozzle(filament_index, diameter, type))
-                        on_pick();
-                });
-            });
-            row->Add(button, 0, wxALL, FromDIP(4));
+            const bool checked = pickable && diameter == current_diameter && type == current_volume;
+            const int id = wxWindow::NewControlId();
+            wxMenuItem *item = flows->Append(id, _L(def->enum_labels[j]), wxEmptyString, checked ? wxITEM_CHECK : wxITEM_NORMAL);
+            if (checked) item->Check(true);
+            item->Enable(pickable);
+            if (pickable) picks[id] = {diameter, type};
+            diameter_pickable |= pickable;
         }
-        if (!row->IsEmpty()) sizer->Add(row, 0, wxEXPAND);
-        else delete row;
+        if (flows->GetMenuItemCount() == 0) {
+            delete flows;
+            continue;
+        }
+        const bool checked = diameter_pickable && diameter == current_diameter;
+        auto *row = new wxMenuItem(&menu, wxWindow::NewControlId(), from_u8(diameter) + " mm", wxEmptyString,
+                                   checked ? wxITEM_CHECK : wxITEM_NORMAL, flows);
+        menu.Append(row);
+        if (checked) row->Check(true);
+        row->Enable(diameter_pickable);
     }
-    SetSizerAndFit(sizer);
-    wxGetApp().UpdateDarkUIWin(this);
-    Position(anchor->ClientToScreen(wxPoint(0, 0)), wxSize(0, anchor->GetSize().y));
-    Popup();
+    if (menu.GetMenuItemCount() == 0) return;
+
+    menu.Bind(wxEVT_MENU, [anchor, filament_index, picks, on_pick](wxCommandEvent &event) {
+        const auto pick = picks.find(event.GetId());
+        if (pick == picks.end()) return;
+        // Preset changes and the sidebar rebuild must run after the menu has unwound.
+        const std::string diameter = pick->second.first;
+        const NozzleVolumeType type = pick->second.second;
+        anchor->CallAfter([filament_index, diameter, type, on_pick] {
+            if (wxGetApp().preset_bundle->set_filament_nozzle(filament_index, diameter, type))
+                on_pick();
+        });
+    });
+    anchor->PopupMenu(&menu, wxPoint(0, anchor->GetSize().y));
 }
 
 static const wxColour SelectedBgColor      = wxColour("#009688");

@@ -9,6 +9,7 @@
 #include "libslic3r/MaterialType.hpp"
 #include "MsgDialog.hpp"
 #include "libslic3r/PrintConfig.hpp"
+#include "libslic3r/NozzleInventory.hpp" // is_single_extruder_rack
 #include "libslic3r/FilamentMixer.hpp"
 #include "libslic3r/GCode/AdaptivePAProcessor.hpp"
 #include "Plater.hpp"
@@ -1233,6 +1234,21 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, in
     toggle_line("wipe_tower_rib_width", have_rib_wall, -1, rib_wall_reason);
     toggle_line("wipe_tower_fillet_wall", have_rib_wall, -1, rib_wall_reason);
     toggle_field("prime_tower_width", have_prime_tower && !have_rib_wall && !is_belt_printer, -1, _L("Enable the prime tower on a non-belt printer and choose a wall type other than Rib to edit tower width."));
+
+    {
+        // Bambu Studio's rack prime tower options. Studio shows the tail slowdown on
+        // handle_hotend_as_extruder machines only; here the whole group is tied to the single-extruder
+        // rack (P3C), the one tower generator in this tree that reads these options.
+        const bool rack_tower = have_prime_tower && !is_belt_printer &&
+                                is_single_extruder_rack(preset_bundle->printers.get_edited_preset().config);
+        const wxString rack_tower_reason = _L("Enable the prime tower on a printer with a hotend rack to use this setting.");
+        for (auto el : {"prime_tower_tail_speed_factor", "prime_tower_tail_slowdown_volume", "prime_tower_acceleration", "prime_tower_side_scrape"})
+            toggle_line(el, rack_tower, -1, rack_tower_reason);
+        const bool have_side_scrape = rack_tower && config->opt_bool("prime_tower_side_scrape");
+        for (auto el : {"prime_tower_side_scrape_face", "prime_tower_side_scrape_length", "prime_tower_side_scrape_height", "prime_tower_side_scrape_speed",
+                        "prime_tower_side_scrape_wall_gap", "prime_tower_side_scrape_point_spacing", "prime_tower_side_scrape_along_length"})
+            toggle_line(el, have_side_scrape, -1, _L("Enable the prime tower side scrape on a printer with a hotend rack to use this setting."));
+    }
 
     toggle_line("single_extruder_multi_material_priming", !bSEMM && have_prime_tower && supports_wipe_tower_2 && !is_belt_printer, -1, _L("Enable a Type 2 prime tower on a non-Bambu, non-belt printer and disable single extruder multimaterial mode."));
 
