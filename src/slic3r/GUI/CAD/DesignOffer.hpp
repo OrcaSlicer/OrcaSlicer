@@ -1139,10 +1139,11 @@ static const DesignTool kDesignTools[] = {
      "ar, body_solid, sk_line and the like). picked_plane is the reference plane picked in the view (X"
      "Y, XZ, YZ), which the next Sketch opens on, and feature_row the selected row of the Feature list"
      ", a feature index; each is null when there is none. rollback_index is where the history bar stan"
-     "ds (feature_rollback): the last feature built, or -1 for the whole history.\",\"params\":[],\"exampl"
-     "es\":[{\"title\":\"An empty design\",\"calls\":[{\"tool\":\"design_describe\",\"args\":{}}]},{\"title\":\"A plat"
-     "e's two features and its body\",\"calls\":[{\"tool\":\"solid_extrude\",\"args\":{\"distance\":5,\"height\":20"
-     ",\"width\":20}},{\"tool\":\"design_describe\",\"args\":{}}]}],\"ids\":false}", nullptr, nullptr, "Document", false, nullptr},
+     "ds (feature_rollback): the last feature built, or -1 for the whole history. feature_warnings, pr"
+     "esent when a feature lost a face, edge or plane it was built on, lists {feature, reason}.\",\"para"
+     "ms\":[],\"examples\":[{\"title\":\"An empty design\",\"calls\":[{\"tool\":\"design_describe\",\"args\":{}}]},{\""
+     "title\":\"A plate's two features and its body\",\"calls\":[{\"tool\":\"solid_extrude\",\"args\":{\"distance\""
+     ":5,\"height\":20,\"width\":20}},{\"tool\":\"design_describe\",\"args\":{}}]}],\"ids\":false}", nullptr, nullptr, "Document", false, nullptr},
     {"feature_describe", L_CONTEXT("Feature describe", "Design"), -1, nullptr, nullptr, nullptr, 0x00000000u, 0, 0, false, false, nullptr, nullptr, nullptr, false, CadAccess::Read, false,
      "{\"summary\":\"One feature as its card shows it: params, the editable ones with their ranges, expr,"
      " refs, used_by and bodies_made.\",\"details\":\"expr holds its bindings, and refs the feature and bo"

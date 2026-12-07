@@ -271,6 +271,20 @@ def scenario_edit(client, test):
     test.near("and it is the 12", named[0]["value"] if named else 0, 12, VOL_T)
 
 
+def scenario_warnings(client, test):
+    """A sketch on a datum plane that is then suppressed: design_describe says the sketch lost it."""
+    design_start(client)
+    cad(client, "construct_plane", type="offset", base="XY", offset=20)
+    cad(client, "sketch_create", plane={"datum": 0})
+    rectangle(client)
+    sketch = cad(client, "sketch_finish")["sketch_index"]
+    test.equal("nothing is lost yet", "feature_warnings" in cad(client, "design_describe"), False)
+    cad(client, "feature_suppress", feature=0, suppressed=True)
+    got = cad(client, "design_describe").get("feature_warnings", [])
+    test.equal("the sketch is reported", [w["feature"] for w in got], [sketch])
+    test.equal("with the reason", ["datum plane" in w["reason"] for w in got], [True])
+
+
 def main():
     client, _ = orca_mcp.session_client()
     client.exact_numbers = True
@@ -281,6 +295,7 @@ def main():
     test.scenario("the distance of 20 named width", lambda: scenario_name(client, test))
     test.scenario("the dimension bound to w and then to 25", lambda: scenario_binding(client, test))
     test.scenario("the name and binding through a split", lambda: scenario_edit(client, test))
+    test.scenario("a lost datum plane is reported", lambda: scenario_warnings(client, test))
     test.scenario("the name removed and the geometry left", lambda: scenario_unnamed(client, test))
     test.scenario("the part read back out of dims.3mf", lambda: scenario_file(client, test))
     test.scenario("the named dimension's refusals", lambda: scenario_refused(client, test))
