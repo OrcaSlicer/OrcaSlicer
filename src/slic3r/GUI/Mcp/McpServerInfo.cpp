@@ -31,7 +31,6 @@ const char* kInstructions =
     "`dialog_auto_answer` before the step that opens one.\n"
     "- During an operation (slicing, exporting, arranging, another job) other changes are refused: `app_wait` or "
     "`job_cancel`.\n"
-    "- `replay_export` saves this session's calls as a replay that `replay_run` runs.\n"
     "- `script_run` runs Python against `orca.host`, the plugin API, to compute over meshes and settings and call tools "
     "(`orca.host.tools`); its file, program, thread and network use is restricted unless "
     "`app_state.python.scripts_unrestricted`.\n"
@@ -46,6 +45,8 @@ const char* kInstructions =
     "- Lists come in pages: `{items, offset, total}`, `next_offset` while more remain (call again with it); "
     "`object_list` has `plates` and `outside` for items.\n"
     "- Paths are absolute; an output replaces a file only with `overwrite: true`.\n"
+    "Changing a Design part: edit the feature, never recreate it. `feature_describe`, then "
+    "`design_set_variable` (a bound field), `feature_edit` or `feature_set_expression`; not `design_new`/`feature_delete`.\n"
     "Driving the GUI, for what those do not reach or to see what a person sees:\n"
     "- `action_run` runs a Speed Dial action by id: a command's as a call with its arguments does; a plate, a recent "
     "project, a plugin's script or page as a person's pick does.\n"
@@ -57,8 +58,7 @@ const char* kInstructions =
     "- Gizmos (Cut, Text, SVG, painting...): `widget_click {target: {gizmo: \"Cut\"}}` opens one; its panel's fields "
     "and buttons are ImGui items for `widget_set_value` / `widget_click`, and painting is a `mouse_gesture` drag from "
     "the object. Move the camera with `view_set`, never a drag, which follows the user's mouse settings. "
-    "`gizmo_pick_file` stands in for a file picker inside an open gizmo.\n"
-    "- `window_screenshot` returns a downscaled image plus the full-size PNG path; `target: \"canvas\"` is the 3D view.";
+    "`gizmo_pick_file` stands in for a file picker inside an open gizmo.";
 
 } // namespace
 
