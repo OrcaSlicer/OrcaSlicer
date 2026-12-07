@@ -13,6 +13,16 @@
 #include <string>
 #include <vector>
 
+#ifdef _WIN32
+#include <windows.h>
+#include <boost/nowide/convert.hpp>
+#else
+#include <fcntl.h>
+#include <sys/file.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#endif
+
 #include "catch2/catch_test_macros.hpp"
 #include "catch2/generators/catch_generators.hpp"
 #include "libslic3r/AppConfig.hpp"
@@ -102,6 +112,33 @@ bool contains(const std::vector<std::string>& paths, const fs::path& path)
         if (fs::path(entry) == path)
             return true;
     return false;
+}
+
+// Takes the lock through a fresh handle, without the in-process record that
+// acquire_install_lock() checks first. True when the OS lock was free, so a false
+// answer proves the lock is held by the OS and not only by this process's map.
+bool os_lock_is_free(const std::string& path)
+{
+#ifdef _WIN32
+    const HANDLE handle = ::CreateFileW(boost::nowide::widen(path).c_str(), GENERIC_READ | GENERIC_WRITE,
+                                        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_ALWAYS,
+                                        FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (handle == INVALID_HANDLE_VALUE)
+        return false;
+    OVERLAPPED overlapped = {};
+    const bool free = ::LockFileEx(handle, LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY, 0, 1, 0, &overlapped) != 0;
+    if (free)
+        ::UnlockFileEx(handle, 0, 1, 0, &overlapped);
+    ::CloseHandle(handle);
+    return free;
+#else
+    const int fd = ::open(path.c_str(), O_RDWR);
+    if (fd < 0)
+        return false;
+    const bool free = ::flock(fd, LOCK_EX | LOCK_NB) == 0;
+    ::close(fd);
+    return free;
+#endif
 }
 
 } // namespace
@@ -558,6 +595,38 @@ TEST_CASE("A leftover install lock file that nobody holds is taken over", "[Upda
     CHECK(fs::exists(lock));
 }
 
+TEST_CASE("The install lock is an OS lock, so another process cannot take it", "[UpdateHandoff]")
+{
+    ScopedTemporaryDir dir;
+    const std::string  lock = (dir.path() / "install.lock").string();
+
+    CHECK(acquire_install_lock(lock));
+    // A fresh handle stands in for another process's: the OS lock, not the map that
+    // refuses this process's second call, is what excludes it.
+    CHECK_FALSE(os_lock_is_free(lock));
+
+    release_install_lock(lock);
+    CHECK(os_lock_is_free(lock));
+
+#ifndef _WIN32
+    // And a real second process is refused as well.
+    CHECK(acquire_install_lock(lock));
+    const pid_t child = ::fork();
+    REQUIRE(child >= 0);
+    if (child == 0) {
+        // Only OS calls here: after fork in a process that may hold other threads,
+        // nothing else is safe to run.
+        const int fd = ::open(lock.c_str(), O_RDWR);
+        ::_exit(fd >= 0 && ::flock(fd, LOCK_EX | LOCK_NB) != 0 ? 1 : 0);
+    }
+    int status = 0;
+    REQUIRE(::waitpid(child, &status, 0) == child);
+    CHECK(WIFEXITED(status));
+    CHECK(WEXITSTATUS(status) == 1);
+    release_install_lock(lock);
+#endif
+}
+
 TEST_CASE("Releasing an install lock this process does not hold leaves the file in place", "[UpdateHandoff]")
 {
     ScopedTemporaryDir dir;
@@ -676,6 +745,59 @@ TEST_CASE("Reading the install record leaves it in place and removing it deletes
     CHECK_FALSE(fs::exists(updater_install_record_path()));
     InstallRecord gone;
     CHECK_FALSE(read_install_record(gone));
+
+    clear_updater_cache_dir();
+}
+
+TEST_CASE("A pending swap record round-trips with every field", "[UpdateHandoff]")
+{
+    PendingInstall written;
+    written.backup  = "/opt/OrcaSlicer.old";
+    written.target  = "/opt/OrcaSlicer";
+    written.digest  = kDigest;
+    written.channel = "stable";
+    written.version = "2.5.0";
+
+    PendingInstall read;
+    CHECK(pending_install_from_json(pending_install_to_json(written), read));
+    CHECK(read.backup == written.backup);
+    CHECK(read.target == written.target);
+    CHECK(read.digest == written.digest);
+    CHECK(read.channel == written.channel);
+    CHECK(read.version == written.version);
+}
+
+TEST_CASE("A pending swap record that is not an object is refused", "[UpdateHandoff]")
+{
+    PendingInstall read;
+    CHECK_FALSE(pending_install_from_json("not json", read));
+    CHECK_FALSE(pending_install_from_json("[]", read));
+    CHECK_FALSE(pending_install_from_json("\"2.5.0\"", read));
+}
+
+TEST_CASE("The pending swap record is written, read and removed in the cache", "[UpdateHandoff]")
+{
+    ScopedTemporaryDir dir;
+    set_updater_cache_dir(dir.path().string());
+    set_updater_install_root("/opt/OrcaSlicer");
+
+    PendingInstall written;
+    written.backup  = "/opt/OrcaSlicer.old";
+    written.target  = "/opt/OrcaSlicer";
+    written.digest  = kDigest;
+    written.channel = "stable";
+    written.version = "2.5.0";
+    CHECK(write_pending_install(written));
+
+    PendingInstall read;
+    CHECK(read_pending_install(read));
+    CHECK(read.version == written.version);
+    CHECK(fs::exists(updater_pending_path()));
+
+    remove_pending_install();
+    CHECK_FALSE(fs::exists(updater_pending_path()));
+    PendingInstall gone;
+    CHECK_FALSE(read_pending_install(gone));
 
     clear_updater_cache_dir();
 }

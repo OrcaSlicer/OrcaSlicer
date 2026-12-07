@@ -248,12 +248,15 @@ first install elevates whatever the folder's current permissions are, because wr
 the HKLM entry needs the token even where the tree itself is writable, and every later
 update runs unelevated.
 
-That works because an elevated install grants the interactive user an inheritable ACE
-on the tree: `modify`, for the SID an unelevated process hands it rather than the one
-the elevated token carries, so an administrator elevating on someone's behalf does not
-grant it to themselves. The grant is applied only when elevated, and it survives every
-update because the swap never deletes the tree itself. A tree that predates the grant —
-a CPack-era install — elevates once for its first update and is quiet afterwards.
+That works because an elevated install grants an inheritable ACE on the tree: `modify`,
+for the account named on the command line. That account is granted only when it is the
+one the elevated process runs as, and only on the default tree or the one a record names:
+the command line is caller-controlled and the UAC prompt shows none of it, so an
+administrator who consents on someone else's behalf grants nothing, and that install's
+later updates need an administrator. The grant is applied only when elevated, and it
+survives every update because the swap never deletes the tree itself. A tree that
+predates the grant — a CPack-era install — elevates once for its first update and is
+quiet afterwards.
 
 The grant goes through `icacls.exe` in System32, a Microsoft-signed program, called as
 `icacls "$INSTDIR" /grant "*<SID>:(OI)(CI)M"` after the stage is written and before the
@@ -264,11 +267,12 @@ a repeated run changes nothing.
 
 The SID comes from the unelevated process, which is the one that runs as the user: the
 helper passes its own token's user SID as `--grant-sid`, and the installer passes what
-`whoami` reports when it re-launches itself. Nothing OrcaSlicer builds is executed under
-an administrator token, and that is the point of the indirection: the tree is writable by
-the user the grant is for, so a binary read from it between extraction and execution
-could be another one. A missing or malformed SID skips the grant with the same note a
-failed one prints; the install still goes in.
+`whoami` reports when it re-launches itself. The elevated copy checks that SID against
+its own token's account before it grants anything. Nothing OrcaSlicer builds is executed
+under an administrator token, and that is the point of the indirection: the tree is
+writable by the user the grant is for, so a binary read from it between extraction and
+execution could be another one. A missing or malformed SID skips the grant with the same
+note a failed one prints; the install still goes in.
 
 The helper decides nothing but writability: it starts the installer unelevated when the
 tree is writable and through `runas` otherwise. It verifies the downloaded artifact and

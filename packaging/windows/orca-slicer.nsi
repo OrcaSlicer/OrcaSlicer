@@ -536,12 +536,27 @@ probe_done:
   ; replacing it, so a second run leaves the one ACE.
   Call IsElevated
   StrCmp $0 "1" 0 grant_done
+  ; Only a tree this program owns: the default one, or the one a record names.
+  ; /D= is not shown by the UAC prompt, so a caller can name any directory, and
+  ; a grant on it would hand that directory to the account below.
+  StrCmp $INSTDIR "${MACHINE_DIR}" grant_tree
+  StrCmp $MachineRoot "" grant_failed
+  StrCmp $INSTDIR $MachineRoot grant_tree
+  Goto grant_failed
+grant_tree:
   Call GetGrantSid
   StrCpy $R2 $R1 4
   StrCmp $R2 "S-1-" 0 grant_failed
+  ; The SID comes from the command line as well. Grant it only when it is the
+  ; account this process runs as: an administrator who consents on someone
+  ; else's behalf holds their own token, and a caller must not name the grantee.
+  ; $R8 keeps the SID: GetUserSid overwrites $R3 to $R7.
+  StrCpy $R8 $R1
+  Call GetUserSid
+  StrCmp $R3 $R8 0 grant_failed
   ; $SYSDIR by path for the same reason as whoami above: the current directory
   ; is on the search path and is writable by the account this grant is for.
-  nsExec::ExecToStack '"$SYSDIR\icacls.exe" "$INSTDIR" /grant "*$R1:(OI)(CI)M"'
+  nsExec::ExecToStack '"$SYSDIR\icacls.exe" "$INSTDIR" /grant "*$R8:(OI)(CI)M"'
   Pop $0
   Pop $2
   StrCmp $0 "0" grant_done

@@ -90,6 +90,27 @@ const char* belt_first_releases_json()
     ])JSON";
 }
 
+// Each flavour that ships per architecture, with the arm asset listed first: a
+// match that ignored the architecture would take the wrong file for x64.
+const char* two_arch_releases_json()
+{
+    return R"JSON([
+        {
+            "tag_name": "v2.5.0",
+            "prerelease": false,
+            "html_url": "https://example.invalid/releases/v2.5.0",
+            "body": "2.5.0",
+            "updated_at": "2026-10-01T10:00:00Z",
+            "assets": [
+                { "name": "OrcaSlicer_Windows_Installer_V2.5.0_arm64.exe", "browser_download_url": "https://example.invalid/OrcaSlicer_Windows_Installer_V2.5.0_arm64.exe", "digest": "sha256:armwin", "size": 210 },
+                { "name": "OrcaSlicer_Windows_Installer_V2.5.0_x64.exe", "browser_download_url": "https://example.invalid/OrcaSlicer_Windows_Installer_V2.5.0_x64.exe", "digest": "sha256:x64win", "size": 200 },
+                { "name": "OrcaSlicer_Linux_AppImage_Ubuntu2404_V2.5.0_aarch64.AppImage", "browser_download_url": "https://example.invalid/OrcaSlicer_Linux_AppImage_Ubuntu2404_V2.5.0_aarch64.AppImage", "digest": "sha256:armimg", "size": 310 },
+                { "name": "OrcaSlicer_Linux_AppImage_Ubuntu2404_V2.5.0.AppImage", "browser_download_url": "https://example.invalid/OrcaSlicer_Linux_AppImage_Ubuntu2404_V2.5.0.AppImage", "digest": "sha256:x64img", "size": 300 }
+            ]
+        }
+    ])JSON";
+}
+
 const char* belt_only_releases_json()
 {
     return R"JSON([
@@ -708,6 +729,31 @@ TEST_CASE("A _belt AppImage alone leaves the release offered without an asset", 
     CHECK(candidate.available);
     CHECK(candidate.reason == "no_asset_for_platform");
     CHECK(candidate.asset.name.empty());
+}
+
+TEST_CASE("Each architecture takes the asset built for it", "[UpdateChannel]")
+{
+    // The arm asset is listed first, so a match that ignored the architecture
+    // would hand it to x64 as well.
+    const UpdateCandidate win_arm = resolve_update(two_arch_releases_json(), UpdateChannel::Stable, "", "", "2.4.9",
+                                                   InstallFlavour::WindowsInstaller, "arm64");
+    CHECK(win_arm.available);
+    CHECK(win_arm.asset.name == "OrcaSlicer_Windows_Installer_V2.5.0_arm64.exe");
+
+    const UpdateCandidate win_x64 = resolve_update(two_arch_releases_json(), UpdateChannel::Stable, "", "", "2.4.9",
+                                                   InstallFlavour::WindowsInstaller, "x86_64");
+    CHECK(win_x64.available);
+    CHECK(win_x64.asset.name == "OrcaSlicer_Windows_Installer_V2.5.0_x64.exe");
+
+    const UpdateCandidate image_arm = resolve_update(two_arch_releases_json(), UpdateChannel::Stable, "", "", "2.4.9",
+                                                     InstallFlavour::LinuxAppImage, "arm64");
+    CHECK(image_arm.available);
+    CHECK(image_arm.asset.name == "OrcaSlicer_Linux_AppImage_Ubuntu2404_V2.5.0_aarch64.AppImage");
+
+    const UpdateCandidate image_x64 = resolve_update(two_arch_releases_json(), UpdateChannel::Stable, "", "", "2.4.9",
+                                                     InstallFlavour::LinuxAppImage, "x86_64");
+    CHECK(image_x64.available);
+    CHECK(image_x64.asset.name == "OrcaSlicer_Linux_AppImage_Ubuntu2404_V2.5.0.AppImage");
 }
 
 TEST_CASE("A Store flavour with no matching asset is offered so the Store or release page can open", "[UpdateChannel]")
