@@ -911,6 +911,14 @@ protected:
     
     // Heights (print_z) at which each grouped skirt has already been extruded.
     std::vector<std::vector<coordf_t>>   m_skirt_group_done;
+    // Multi-diameter mode: the filament that printed the last skirt layer of each group, and the loops decided
+    // for the layer at decided_z (the decision is taken once per layer, before the filament that prints it is up).
+    struct MultiDiameterSkirtState {
+        unsigned int last_filament { (unsigned int)-1 };
+        coordf_t     decided_z { -1. };
+        std::map<unsigned int, std::pair<size_t, size_t>> loops;
+    };
+    std::vector<MultiDiameterSkirtState> m_skirt_group_multi_diameter;
     // Has the brim been extruded already? Brim is being extruded only for the first object of a multi-object print.
     bool                                m_brim_done;
     // Flag indicating whether the nozzle temperature changes from 1st to 2nd layer were performed.
@@ -1033,20 +1041,21 @@ protected:
     }
     // Multi-diameter: print_z of the highest layer extruding a band that rests on the bed, 0 when the mode is off.
     double  m_multi_diameter_first_band_z { 0. };
-    int     m_multi_diameter_grid_subdivision { 1 };
-    // Index of the grid layer at m_multi_diameter_first_band_z. The objects of a plate share the layer grid.
-    size_t  m_multi_diameter_first_band_layer_id { 0 };
+    // Multi-diameter: the same per filament (0-based), 0 for a filament that prints nothing onto the bed.
+    std::vector<double> m_multi_diameter_filament_first_band_z;
+    // Multi-diameter: filaments that left their first layer temperature at a layer change.
+    std::set<unsigned int> m_nozzle_temp_transition_done;
 public:
-    // Layer index the fan thresholds (layers without cooling, fan ramp) count with. Multi-diameter mode slices on
-    // a grid finer than the process layer height and prints the bed-contact bands above the first grid layer:
-    // the whole first layer phase counts as layer 0 and the grid layers above it as process layers.
-    // Reads values fixed for the whole export only: the cooling buffer runs on another pipeline thread.
-    size_t  cooling_layer_id(size_t layer_id) const {
+    // Whether this filament still prints with its first layer temperature (after Bambu Studio 2.9.2): until the
+    // top of its own highest bed-contact band. A filament that never touches the bed, and every filament
+    // outside multi-diameter mode, is in the phase on the first layer only.
+    bool    filament_in_first_layer_phase(unsigned int filament_id) const {
         if (m_multi_diameter_first_band_z <= 0.)
-            return layer_id;
-        if (layer_id <= m_multi_diameter_first_band_layer_id)
-            return 0;
-        return std::max<size_t>(1, layer_id / size_t(m_multi_diameter_grid_subdivision));
+            return this->on_first_layer();
+        if (m_layer == nullptr)
+            return false;
+        const double band_z = filament_id < m_multi_diameter_filament_first_band_z.size() ? m_multi_diameter_filament_first_band_z[filament_id] : 0.;
+        return band_z > EPSILON ? m_layer->print_z <= band_z + EPSILON : this->on_first_layer();
     }
 protected:
     // Per-point first-layer test.  On a belt printer the result depends on the

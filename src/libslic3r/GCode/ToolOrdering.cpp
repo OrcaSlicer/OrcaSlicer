@@ -847,6 +847,10 @@ void ToolOrdering::collect_extruders(const PrintObject &object, const std::vecto
     int layerCount = 0;
     std::vector<int> firstLayerExtruders;
     firstLayerExtruders.clear();
+    // Multi-diameter mode: the lowest wall filament whose band starts on the bed, the one the brim is printed with,
+    // and the print_z of that band's top.
+    int    brim_filament = 0;
+    double brim_print_z  = 0.;
 
     // Collect the object extruders.
     for (auto layer : object.layers()) {
@@ -868,6 +872,10 @@ void ToolOrdering::collect_extruders(const PrintObject &object, const std::vecto
         // What extruders are required to print this object layer?
         for (const LayerRegion *layerm : layer->regions()) {
             const PrintRegion &region = layerm->region();
+            // Multi-diameter mode: a merged first band reaches the bed while it is extruded above the first grid layer.
+            const bool starts_at_object_base = std::any_of(
+                layerm->adaptive_merge_patches.begin(), layerm->adaptive_merge_patches.end(),
+                [](const AdaptiveMergePatch &patch) { return patch.group_top && patch.bottom_idx == 0; });
 
             if (! layerm->perimeters.entities.empty()) {
                 bool something_nonoverriddable = true;
@@ -888,8 +896,16 @@ void ToolOrdering::collect_extruders(const PrintObject &object, const std::vecto
                     });
                     if (extruder_override == 0 && region.config().wall_loops.value > 1 && has_inner_wall)
                         layer_tools.extruders.emplace_back(region.config().inner_wall_filament_id.value);
-                    if (layerCount == 0) {
-                        firstLayerExtruders.emplace_back((extruder_override == 0) ? region.config().outer_wall_filament_id.value : extruder_override);
+                    if (layerCount == 0 || starts_at_object_base) {
+                        const int wall_filament = (extruder_override == 0) ? region.config().outer_wall_filament_id.value : extruder_override;
+                        firstLayerExtruders.emplace_back(wall_filament);
+                        // Only a band starting on the bed is as tall as its print_z, e.g. not the first layer above a raft.
+                        if (std::abs(object.layers().front()->bottom_z()) <= EPSILON &&
+                            (brim_filament == 0 || layer->print_z < brim_print_z - EPSILON ||
+                             (layer->print_z < brim_print_z + EPSILON && wall_filament < brim_filament))) {
+                            brim_filament = wall_filament;
+                            brim_print_z  = layer->print_z;
+                        }
                     }
                 }
 
@@ -972,6 +988,8 @@ void ToolOrdering::collect_extruders(const PrintObject &object, const std::vecto
 
     sort_remove_duplicates(firstLayerExtruders);
     const_cast<PrintObject&>(object).object_first_layer_wall_extruders = firstLayerExtruders;
+    const_cast<PrintObject&>(object).object_brim_filament = brim_filament;
+    const_cast<PrintObject&>(object).object_brim_print_z  = brim_print_z;
 
     // A chosen brim filament prints the plate brim on the object's first layer.
     if (object.config().brim_filament_id.value > 0 && object.has_brim() && !object.print()->config().belt_printer.value &&
@@ -1195,9 +1213,9 @@ void ToolOrdering::fill_wipe_tower_partitions(const PrintConfig &config, coordf_
             // GCode::process_layer emits wipe-tower G-code inside `for (extruder_id : layer_tools.extruders)`.
             // An empty extruders vector here would silently skip wipe tower output, leaving the tower
             // physically floating. Seed from the nearest non-empty neighbor so the loop actually runs.
-            // Multi-diameter mode: a grid layer no nozzle prints on stays empty, so that it is no layer change.
-            // The tower seeds the layers it prints on afterwards, see seed_tower_layers().
-            if (lt.extruders.empty() && ! config.multi_nozzle_diameter_mode.value) {
+            // Multi-diameter mode: as in Bambu Studio this also makes every empty grid layer between the first
+            // and the last tower layer a layer change. The first tower layer is seeded by seed_tower_layers().
+            if (lt.extruders.empty()) {
                 unsigned int seed_extruder = 0;
                 bool         found_seed    = false;
                 for (int j = i - 1; j >= 0; --j)
@@ -3400,13 +3418,20 @@ void ToolOrdering::mark_skirt_layers(const PrintConfig &config, coordf_t max_lay
     if (m_layer_tools.empty())
         return;
 
+    size_t i = 0;
     if (m_layer_tools.front().extruders.empty()) {
-        // Empty first layer, no skirt will be printed.
-        //FIXME throw an exception?
-        return;
+        // Multi-diameter mode (as Bambu Studio): when every bed band is merged, the first grid layers print nothing
+        // and the skirt starts with the first band top instead.
+        if (config.multi_nozzle_diameter_mode.value)
+            while (i < m_layer_tools.size() && m_layer_tools[i].extruders.empty())
+                ++ i;
+        if (i == 0 || i == m_layer_tools.size()) {
+            // Empty first layer, no skirt will be printed.
+            //FIXME throw an exception?
+            return;
+        }
     }
 
-    size_t i = 0;
     for (;;) {
         m_layer_tools[i].has_skirt = true;
         size_t j = i + 1;

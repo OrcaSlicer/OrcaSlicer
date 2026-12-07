@@ -28,6 +28,7 @@
 #include <set>
 #include <sstream>
 #include <string>
+#include <tuple>
 #include <vector>
 
 using namespace Slic3r;
@@ -236,14 +237,11 @@ TEST_CASE("P3C multi diameter parts extrude with their mapped nozzles and planne
     });
     CHECK(emitted == planned);
     CHECK(hotend_commands > 0);
-    // The bed-contact bands end at 0.2 mm (0.4 nozzle) and 0.3 mm (0.6 nozzle). Both are first layer
-    // extrusions: the part cooling fan stays off until the grid layer above them.
-    const size_t first_fan  = gcode.find("\nM106 S2");
-    const size_t above_band = gcode.find("; Z_HEIGHT: 0.4\n");
-    REQUIRE(above_band != std::string::npos);
+    // The fan thresholds count grid layers as Bambu Studio does: close_fan_the_first_x_layers = 1 keeps the fan
+    // off on the first 0.1 mm grid layer only, so it already runs for the 0.4 nozzle band that ends at 0.2 mm.
+    const size_t first_fan = gcode.find("\nM106 S2");
     REQUIRE(first_fan != std::string::npos);
-    CHECK(first_fan > gcode.find("; Z_HEIGHT: 0.3\n"));
-    CHECK(first_fan < above_band);
+    CHECK(first_fan < gcode.find("; Z_HEIGHT: 0.3\n"));
     CHECK(measured_walls[0] > 0);
     CHECK(measured_walls[1] > 0);
     CHECK(measured_infill[0] > 0);
@@ -348,14 +346,13 @@ TEST_CASE("Multi diameter validation restricts 2.85 mm filament to TPU285", "[Mu
 
 TEST_CASE("Multi diameter features that are not ported fail with their own validation error", "[MultiDiameter]")
 {
-    const std::string feature = GENERATE(std::string("spiral vase"), std::string("skirts"), std::string("this prime tower type"),
-        std::string("brims"), std::string("supports or rafts"), std::string("variable layer height"),
+    const std::string feature = GENERATE(std::string("spiral vase"), std::string("this prime tower type"),
+        std::string("a chosen brim filament"), std::string("supports or rafts"), std::string("variable layer height"),
         std::string("different nozzle diameters within one region"), std::string("layer height grid"));
     DynamicPrintConfig config = p3c_config({"0.4", "0.6"});
     if (feature == "spiral vase") config.set_deserialize_strict("spiral_mode", "1");
-    if (feature == "skirts") config.set_deserialize_strict("skirt_loops", "1");
     if (feature == "this prime tower type") config.set_deserialize_strict({{"enable_prime_tower", "1"}, {"wipe_tower_type", "type2"}});
-    if (feature == "brims") config.set_deserialize_strict({{"brim_type", "outer_only"}, {"brim_width", "4"}});
+    if (feature == "a chosen brim filament") config.set_deserialize_strict({{"brim_type", "outer_only"}, {"brim_width", "4"}, {"brim_filament_id", "2"}});
     if (feature == "supports or rafts") config.set_deserialize_strict("enable_support", "1");
     if (feature == "different nozzle diameters within one region") config.set_deserialize_strict("sparse_infill_filament_id", "2");
     // 0.4 mm layers make 0.2 mm grid steps, beyond what the 0.2 mm grid nozzle prints.
@@ -588,6 +585,17 @@ struct PrintedJob
     // Per tool: width -> heights of the prime tower extrusions.
     std::map<int, std::map<double, std::set<double>>> tower;
     std::vector<double>             filament_grams;
+    // Per feature: (z in microns, tool, width, height) -> (length, extruded filament length).
+    using Key = std::tuple<int, int, double, double>;
+    std::map<std::string, std::map<Key, std::pair<double, double>>> features;
+    // Extruded filament length of a feature per tool.
+    std::map<int, double> feature_e(const std::string &feature) const {
+        std::map<int, double> out;
+        if (auto it = features.find(feature); it != features.end())
+            for (const auto &[key, value] : it->second)
+                out[std::get<1>(key)] += value.second;
+        return out;
+    }
 };
 
 PrintedJob read_job(const Print &print, const std::string &gcode)
@@ -628,6 +636,9 @@ PrintedJob read_job(const Print &print, const std::string &gcode)
         job.printed_z.insert(int(std::lround(self.z() * 1000.)));
         if (feature == "Prime tower")
             job.tower[tool][std::round(width * 1000.) / 1000.].insert(std::round(height * 1000.) / 1000.);
+        auto &sum = job.features[feature][{int(std::lround(self.z() * 1000.)), tool, std::round(width * 1000.) / 1000., std::round(height * 1000.) / 1000.}];
+        sum.first  += line.dist_XY(self);
+        sum.second += line.e();
     });
     return job;
 }
@@ -651,12 +662,15 @@ TEST_CASE("The multi diameter reference job slices like Bambu Studio", "[MultiDi
 
     const PrintedJob job = read_job(print, gcode);
     // The 0.4 cube prints 100 bands of 0.2 mm and the 0.6 cube 67 of 0.3 mm (the last one thinner), 33 of them at
-    // a shared height and the top. The tower foundation at the first 0.1 mm grid step is one more. A grid layer
-    // no nozzle prints on is no layer.
+    // a shared height and the top. The tower foundation at the first 0.1 mm grid step is one more.
     CHECK(job.printed_z.size() == 134);
-    CHECK(job.layer_changes == int(job.printed_z.size()));
     CHECK(*job.printed_z.begin() == 100);
-    CHECK(gcode.find("; total layer number: 134\n") != std::string::npos);
+    // As in Bambu Studio's G-code every grid layer of a plate with a tower is a layer change, also one no
+    // nozzle prints on (its preview only counts the 134).
+    CHECK(job.layer_changes == 200);
+    CHECK(gcode.find("; total layer number: 200\n") != std::string::npos);
+    CHECK(gcode.find("\nM73 L200\n") != std::string::npos);
+    CHECK(gcode.find("\nM73 L201\n") == std::string::npos);
     // Bambu Studio reports "Filament change times: 132".
     CHECK(job.tool_changes == 132);
 
@@ -695,7 +709,7 @@ TEST_CASE("The multi diameter reference job slices like Bambu Studio", "[MultiDi
     CHECK_THAT(job.filament_grams[1], Catch::Matchers::WithinRel(9.66, 0.03));
 }
 
-TEST_CASE("Multi diameter grid layers that print nothing are no layer changes", "[MultiDiameter]")
+TEST_CASE("Multi diameter grid layers are layer changes as in Bambu Studio", "[MultiDiameter]")
 {
     const bool tower = GENERATE(false, true);
     CAPTURE(tower);
@@ -708,33 +722,240 @@ TEST_CASE("Multi diameter grid layers that print nothing are no layer changes", 
     const PrintedJob  job   = read_job(print, gcode);
     // 3 mm: 15 bands of 0.2 mm and 10 of 0.3 mm, 5 of them shared, and the tower foundation at 0.1 mm.
     CHECK(job.printed_z.size() == (tower ? 21 : 20));
-    CHECK(job.layer_changes == int(job.printed_z.size()));
-    CHECK(gcode.find("; total layer number: " + std::to_string(job.printed_z.size()) + "\n") != std::string::npos);
+    // Bambu Studio 2.9.2 emits a layer change for each of the 30 grid layers from the first to the last one
+    // that takes part in a tool change. The empty first grid layer is only one when the tower prints on it
+    // (its CLI: 200 layers for the 20 mm job with the tower, 199 without).
+    CHECK(job.layer_changes == (tower ? 30 : 29));
+    CHECK(gcode.find("; total layer number: " + std::to_string(job.layer_changes) + "\n") != std::string::npos);
 }
 
-TEST_CASE("Multi diameter mode rejects the brim the automatic brim lays", "[MultiDiameter]")
+// Writes the G-code next to the reference one, for the comparison with Bambu Studio's CLI output.
+static void save_gcode(const std::string &name, const std::string &gcode)
 {
-    // The 0.2 nozzle prints the first grid layer, which is where the brim is laid.
-    DynamicPrintConfig config = p3c_config({"0.2"});
-    config.set_deserialize_strict("brim_type", "auto_brim");
-    // A thin tall column gets a brim, a cube does not.
-    const bool column = GENERATE(false, true);
-    CAPTURE(column);
+    const auto path = std::filesystem::path(PROFILES_DIR).parent_path().parent_path() / "build" / name;
+    std::ofstream output(path.string());
+    if (output.is_open())
+        output << gcode;
+}
+
+// Filament length a bead of this width and height takes per mm, for a 1.75 mm filament.
+static double bead_e_per_mm(const Print &print, int tool, double width, double height)
+{
+    const double nozzle = nozzle_diameter_for_filament(print.config(), unsigned(tool + 1));
+    return Flow(float(width), float(height), float(nozzle)).mm3_per_mm() * print.config().filament_flow_ratio.get_at(tool) /
+           (0.25 * PI * 1.75 * 1.75);
+}
+
+TEST_CASE("Multi diameter brims are printed by the bed band of each object", "[MultiDiameter][Brim]")
+{
+    const bool tower = GENERATE(true, false);
+    CAPTURE(tower);
+    const DynamicPrintConfig config = reference_config({{"brim_type", "outer_only"}, {"enable_prime_tower", tower ? "1" : "0"}});
+    Print print;
+    Model model;
+    two_objects(print, model, config);
+    const StringObjectException error = print.validate();
+    CAPTURE(error.string);
+    REQUIRE(error.string.empty());
+    const std::string gcode = Test::gcode(print);
+    if (tower)
+        save_gcode("multi_diameter_brim.gcode", gcode);
+    const PrintedJob job = read_job(print, gcode);
+
+    // As Bambu Studio 2.9.2: the 0.4 nozzle lays the brim of its cube at 0.2 mm, the top of its first band, 0.42 mm
+    // wide and 0.2 mm tall; the 0.6 nozzle lays its own at 0.3 mm, 0.63 mm wide and 0.3 mm tall.
+    REQUIRE(job.features.count("Brim") == 1);
+    const auto &brims = job.features.at("Brim");
+    REQUIRE(brims.size() == 2);
+    for (const auto &[key, sum] : brims) {
+        const auto &[z, tool, width, height] = key;
+        CAPTURE(z, tool, width, height);
+        CHECK(z == (tool == 0 ? 200 : 300));
+        CHECK_THAT(width, Catch::Matchers::WithinAbs(tool == 0 ? 0.42 : 0.63, 1e-3));
+        CHECK_THAT(height, Catch::Matchers::WithinAbs(tool == 0 ? 0.2 : 0.3, 1e-3));
+        CHECK_THAT(sum.second / sum.first, Catch::Matchers::WithinRel(bead_e_per_mm(print, tool, width, height), 0.01));
+    }
+    CHECK(print.objects()[0]->object_brim_filament == 1);
+    CHECK_THAT(print.objects()[0]->object_brim_print_z, Catch::Matchers::WithinAbs(0.2, 1e-6));
+    CHECK(print.objects()[1]->object_brim_filament == 2);
+    CHECK_THAT(print.objects()[1]->object_brim_print_z, Catch::Matchers::WithinAbs(0.3, 1e-6));
+}
+
+TEST_CASE("A multi diameter brim takes the filament Bambu Studio lays into it", "[MultiDiameter][Brim]")
+{
+    // One 20 mm cube with a 5 mm outer brim, sliced by Bambu Studio 2.9.2's CLI on each nozzle: 34.92 mm of filament
+    // on the 0.4 nozzle (0.42 x 0.2 mm, at 0.2 mm), 52.38 mm on the 0.6 nozzle (0.63 x 0.3 mm, at 0.3 mm).
+    const int filament = GENERATE(1, 2);
+    CAPTURE(filament);
+    const bool automatic = GENERATE(false, true);
+    CAPTURE(automatic);
+    const DynamicPrintConfig config = reference_config({{"brim_type", automatic ? "auto_brim" : "outer_only"}});
     // The GUI hands the automatic brim the fastest print speed.
     const double max_speed = Model::printSpeedMap.maxSpeed;
     Model::printSpeedMap.maxSpeed = 250.;
     Print print;
     Model model;
     print.is_BBL_printer() = true;
-    Test::init_print({Test::cube(6.)}, print, model, config);
-    if (column)
-        model.objects.front()->scale(Vec3d(0.5, 0.5, 20.));
+    Test::init_print({Test::cube(20.)}, print, model, config);
+    model.objects.front()->config.set("extruder", filament);
+    // A thin tall column gets an automatic brim, a cube does not.
+    if (automatic)
+        model.objects.front()->scale(Vec3d(0.15, 0.15, 2.));
     print.apply(model, config);
     print.set_status_silent();
     REQUIRE(print.validate().string.empty());
-    if (column)
-        CHECK_THROWS_WITH(print.process(), Catch::Matchers::StartsWith("Multi-diameter mode does not support brims yet."));
-    else
-        CHECK_NOTHROW(print.process());
+    const std::string gcode = Test::gcode(print);
     Model::printSpeedMap.maxSpeed = max_speed;
+    if (! automatic)
+        save_gcode("multi_diameter_brim_" + std::to_string(filament) + ".gcode", gcode);
+    const PrintedJob  job   = read_job(print, gcode);
+    REQUIRE(job.features.count("Brim") == 1);
+    const auto &brims = job.features.at("Brim");
+    REQUIRE(brims.size() == 1);
+    const auto &[z, tool, width, height] = brims.begin()->first;
+    CAPTURE(z, tool, width, height);
+    // The automatic brim of the 0.6 nozzle is laid at 0.3 mm, two grid layers above the first one.
+    CHECK(tool == filament - 1);
+    CHECK(z == (filament == 1 ? 200 : 300));
+    CHECK_THAT(width, Catch::Matchers::WithinAbs(filament == 1 ? 0.42 : 0.63, 1e-3));
+    CHECK_THAT(height, Catch::Matchers::WithinAbs(filament == 1 ? 0.2 : 0.3, 1e-3));
+    if (! automatic)
+        CHECK_THAT(job.feature_e("Brim").at(tool), Catch::Matchers::WithinRel(filament == 1 ? 34.92 : 52.38, 0.02));
+}
+
+TEST_CASE("Multi diameter skirts are printed by a nozzle that can lay the step", "[MultiDiameter][Skirt]")
+{
+    const bool tower = GENERATE(true, false);
+    CAPTURE(tower);
+    const DynamicPrintConfig config = reference_config({{"skirt_loops", "2"}, {"enable_prime_tower", tower ? "1" : "0"}});
+    Print print;
+    Model model;
+    two_objects(print, model, config);
+    const StringObjectException error = print.validate();
+    CAPTURE(error.string);
+    REQUIRE(error.string.empty());
+    const std::string gcode = Test::gcode(print);
+    if (tower)
+        save_gcode("multi_diameter_skirt.gcode", gcode);
+    const PrintedJob job = read_job(print, gcode);
+
+    // As Bambu Studio 2.9.2: the first grid step (0.1 mm) is too thin for both nozzles, so the skirt waits for
+    // 0.2 mm, where the 0.4 nozzle prints it 0.42 mm wide and 0.2 mm tall.
+    REQUIRE(job.features.count("Skirt") == 1);
+    const auto &skirts = job.features.at("Skirt");
+    REQUIRE(skirts.size() == 1);
+    const auto &[z, tool, width, height] = skirts.begin()->first;
+    CAPTURE(z, tool, width, height, skirts.begin()->second.first, skirts.begin()->second.second);
+    CHECK(z == 200);
+    CHECK(tool == 0);
+    CHECK_THAT(width, Catch::Matchers::WithinAbs(0.42, 1e-3));
+    CHECK_THAT(height, Catch::Matchers::WithinAbs(0.2, 1e-3));
+    CHECK_THAT(skirts.begin()->second.second / skirts.begin()->second.first, Catch::Matchers::WithinRel(bead_e_per_mm(print, tool, width, height), 0.01));
+}
+
+
+TEST_CASE("A multi diameter skirt takes the filament Bambu Studio lays into it", "[MultiDiameter][Skirt]")
+{
+    // One 20 mm cube with two skirt loops and no tower, sliced by Bambu Studio 2.9.2's CLI on each nozzle: 5.82 mm
+    // of filament on the 0.4 nozzle (0.42 x 0.2 mm, at 0.2 mm), 13.26 mm on the 0.6 nozzle (0.63 x 0.3 mm, at 0.3 mm).
+    const int filament = GENERATE(1, 2);
+    CAPTURE(filament);
+    const DynamicPrintConfig config = reference_config({{"skirt_loops", "2"}, {"enable_prime_tower", "0"}});
+    Print print;
+    Model model;
+    print.is_BBL_printer() = true;
+    Test::init_print({Test::cube(20.)}, print, model, config);
+    model.objects.front()->config.set("extruder", filament);
+    print.apply(model, config);
+    print.set_status_silent();
+    REQUIRE(print.validate().string.empty());
+    const std::string gcode = Test::gcode(print);
+    save_gcode("multi_diameter_skirt_" + std::to_string(filament) + ".gcode", gcode);
+    const PrintedJob  job   = read_job(print, gcode);
+    REQUIRE(job.features.count("Skirt") == 1);
+    const auto &skirts = job.features.at("Skirt");
+    REQUIRE(skirts.size() == 1);
+    const auto &[z, tool, width, height] = skirts.begin()->first;
+    CAPTURE(z, tool, width, height);
+    CHECK(tool == filament - 1);
+    CHECK(z == (filament == 1 ? 200 : 300));
+    CHECK_THAT(width, Catch::Matchers::WithinAbs(filament == 1 ? 0.42 : 0.63, 1e-3));
+    CHECK_THAT(height, Catch::Matchers::WithinAbs(filament == 1 ? 0.2 : 0.3, 1e-3));
+    CHECK_THAT(job.feature_e("Skirt").at(tool), Catch::Matchers::WithinRel(filament == 1 ? 5.82 : 13.26, 0.02));
+}
+
+TEST_CASE("A tall multi diameter skirt keeps the filament of the layer below", "[MultiDiameter][Skirt]")
+{
+    // Bambu Studio 2.9.2 prints the three skirt layers of the reference job at 0.2, 0.4 and 0.6 mm, each 0.2 mm
+    // tall, all with the 0.4 nozzle that printed the first one, although the 0.6 nozzle also prints at 0.6 mm.
+    const SkirtType type = GENERATE(stCombined, stPerObject);
+    CAPTURE(int(type));
+    DynamicPrintConfig config = reference_config({{"skirt_loops", "2"}, {"skirt_height", "3"}, {"enable_prime_tower", "0"}});
+    config.option<ConfigOptionEnum<SkirtType>>("skirt_type", true)->value = type;
+    Print print;
+    Model model;
+    two_objects(print, model, config);
+    REQUIRE(print.validate().string.empty());
+    const std::string gcode = Test::gcode(print);
+    const PrintedJob  job   = read_job(print, gcode);
+    REQUIRE(job.features.count("Skirt") == 1);
+    std::map<int, std::set<int>> z_by_tool;
+    for (const auto &[key, sum] : job.features.at("Skirt")) {
+        const auto &[z, tool, width, height] = key;
+        CAPTURE(z, tool, width, height);
+        const double nozzle = tool == 0 ? 0.4 : 0.6;
+        // Every skirt layer is as wide as its nozzle lays it and as tall as the step it closes.
+        CHECK_THAT(width, Catch::Matchers::WithinAbs(1.05 * nozzle, 1e-3));
+        CHECK(height >= adaptive_layer_height_range(nozzle).min_height - 1e-3);
+        CHECK(height <= adaptive_layer_height_range(nozzle).max_height + 1e-3);
+        CHECK_THAT(sum.second / sum.first, Catch::Matchers::WithinRel(bead_e_per_mm(print, tool, width, height), 0.01));
+        z_by_tool[tool].insert(z);
+    }
+    // The two cubes stand close enough to share one skirt also when it is laid per object: three layers, each
+    // closed by the nozzle that printed the first one.
+    REQUIRE(z_by_tool.size() == 1);
+    CHECK(z_by_tool.at(0) == std::set<int>{200, 400, 600});
+}
+
+TEST_CASE("Each multi diameter filament leaves its first layer temperature after its own bed band", "[MultiDiameter][FirstLayer]")
+{
+    // The 0.2 nozzle rests on the bed with the first 0.1 mm grid layer, the 0.6 nozzle with the band that ends at 0.3 mm.
+    DynamicPrintConfig config = p3c_config({"0.2", "0.6"});
+    config.option<ConfigOptionInts>("nozzle_temperature_initial_layer", true)->values.assign(config.option<ConfigOptionInts>("nozzle_temperature")->size(), 235);
+    config.option<ConfigOptionInts>("nozzle_temperature", true)->values.assign(config.option<ConfigOptionInts>("nozzle_temperature")->size(), 215);
+    ConfigOptionString *change = config.option<ConfigOptionString>("change_filament_gcode");
+    change->value = "; MD_TEMP z[layer_z] new[new_filament_temp] old[old_filament_temp]\n" + change->value;
+    Print print;
+    Model model;
+    two_parts(print, model, config);
+    REQUIRE(print.validate().string.empty());
+    const std::string gcode = Test::gcode(print);
+    std::vector<std::string> changes;
+    std::istringstream lines(gcode);
+    for (std::string line; std::getline(lines, line);)
+        if (line.rfind("; MD_TEMP ", 0) == 0)
+            changes.emplace_back(line.substr(10));
+    save_gcode("multi_diameter_first_layer_phase.gcode", gcode);
+    REQUIRE(changes.size() > 2);
+    // As Bambu Studio: at 0.3 mm the 0.6 nozzle prints its bed band at the first layer temperature, while the
+    // 0.2 nozzle it replaces has left its own first layer behind at 0.1 mm.
+    CHECK(changes[0] == "z0.3 new235 old215");
+    // Back on the 0.2 nozzle at 0.3 mm or above: both print at their other-layer temperature... the 0.6 nozzle
+    // only once the layer is above its band.
+    CHECK(changes[1].find(" new215 ") != std::string::npos);
+    for (size_t i = 2; i < changes.size(); ++i)
+        CHECK(changes[i].find(" new215 old215") != std::string::npos);
+    // The 0.2 nozzle leaves its first layer temperature at the second grid layer, before the 0.6 nozzle starts.
+    const size_t cool = gcode.find("\nM104 S215");
+    REQUIRE(cool != std::string::npos);
+    CHECK(cool < gcode.find("; Z_HEIGHT: 0.3\n"));
+    // The 0.6 nozzle prints its bed band at the first layer temperature: it is set again after the change at
+    // 0.3 mm, and lowered at the layer change above the band.
+    const size_t switched = gcode.find("\n; MD_TEMP z0.3");
+    const size_t above  = gcode.find("; Z_HEIGHT: 0.4\n");
+    const size_t hot    = gcode.find("\nM104 S235", switched);
+    REQUIRE(hot != std::string::npos);
+    CHECK(hot < above);
+    CHECK(gcode.find("\nM104 S215", switched) > hot);
+    CHECK(gcode.find("\nM104 S215", hot) < gcode.find("\n; MD_TEMP z0.4"));
 }

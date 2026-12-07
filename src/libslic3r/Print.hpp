@@ -552,6 +552,10 @@ public:
 
     // BBS: returns 1-based indices of extruders used to print the first layer wall of objects
     std::vector<int>            object_first_layer_wall_extruders;
+    // Multi-diameter mode: the 1-based wall filament whose band is the lowest one resting on the bed, and the
+    // print_z of that band's top, where the brim of the object is printed. 0 when there is none.
+    int                         object_brim_filament = 0;
+    double                      object_brim_print_z  = 0.;
 
     // SoftFever
     size_t get_id() const { return m_id; }
@@ -1133,6 +1137,11 @@ public:
     double              skirt_first_layer_height() const;
     Flow                brim_flow() const;
     Flow                skirt_flow() const;
+    // Multi-diameter mode: the brim of an object is printed by its brim filament (1-based) at the top of that
+    // filament's first band, as tall as the band. brim_flow() outside the mode.
+    Flow                multi_diameter_brim_flow(const PrintObject &object, unsigned int filament_id) const;
+    // Multi-diameter mode: the skirt flow of one filament (1-based) on its own nozzle. skirt_flow() is the widest of them.
+    Flow                skirt_flow(unsigned int filament_id) const;
 
     std::vector<unsigned int> object_extruders() const;
     std::vector<unsigned int> support_material_extruders() const;

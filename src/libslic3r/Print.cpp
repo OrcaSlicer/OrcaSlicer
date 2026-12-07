@@ -57,6 +57,7 @@
 #include "Exception.hpp"
 #include "IMEXHelpers.hpp"
 #include "IMEXZones.hpp"
+#include "AdaptiveLayerMerge.hpp"
 #include "Print.hpp"
 #include "BoundingBox.hpp"
 #include "Brim.hpp"
@@ -2237,8 +2238,6 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
         // with the wrong diameter. The process/export guards cover callers skipping validate().
         if (m_config.spiral_mode.value)
             return {L("Multi-diameter mode does not support spiral vase yet.")};
-        if (this->has_skirt() && m_config.skirt_loops.value > 0)
-            return {L("Multi-diameter mode does not support skirts yet.")};
         // Only the prime tower of the Bambu Lab printers lays each filament at the width and height of its nozzle.
         if (this->has_wipe_tower() && this->wipe_tower_type() == WipeTowerType::Type2)
             return {L("Multi-diameter mode does not support this prime tower type yet.")};
@@ -2249,9 +2248,9 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
         for (const PrintObject *object : m_objects) {
             if (object->has_support_material() || object->config().raft_layers.value > 0)
                 return {L("Multi-diameter mode does not support supports or rafts yet.")};
-            // An automatic brim is only known once the object is sliced: _make_skirt_brim() rejects the one it lays.
-            if (object->has_brim() && object->config().brim_type.value != btAutoBrim)
-                return {L("Multi-diameter mode does not support brims yet.")};
+            // The brim is printed by the filament whose band rests on the bed, at the height of that band.
+            if (object->has_brim() && object->config().brim_filament_id.value > 0)
+                return {L("Multi-diameter mode does not support a chosen brim filament yet.")};
             bool heights_fit = fits_grid(object->config().layer_height.value);
             if (m_config.initial_layer_print_height.value > 0. && !fits_grid(m_config.initial_layer_print_height.value))
                 heights_fit = false;
@@ -3418,7 +3417,45 @@ BoundingBox Print::total_bounding_box() const
 
 double Print::skirt_first_layer_height() const
 {
+    // Multi-diameter mode slices the initial layer on the fine grid too (as Bambu Studio): the first grid step.
+    if (this->uses_multiple_nozzle_diameters())
+        return m_config.initial_layer_print_height.value / double(std::max(1, layer_grid_subdivision(m_full_print_config)));
     return m_config.initial_layer_print_height.value;
+}
+
+// Multi-diameter mode: first layer line width of the brim and the skirt on a nozzle, see PrintRegion::flow().
+static Flow multi_diameter_first_layer_flow(const Print &print, ConfigOptionFloatOrPercent width, float nozzle_diameter, float height)
+{
+    if (uses_multi_nozzle_initial_layer_line_width(print.full_print_config(), true))
+        width = ConfigOptionFloatOrPercent(0.42, false);
+    // A band taller than the nozzle can print would end up with a negative spacing.
+    if (nozzle_diameter > 0.f)
+        height = std::min(height, float(adaptive_layer_height_range(nozzle_diameter).max_height));
+    return Flow::new_from_config_width(frPerimeter, width, float(primary_nozzle_diameter(print.full_print_config())), nozzle_diameter, height, true);
+}
+
+Flow Print::multi_diameter_brim_flow(const PrintObject &object, unsigned int filament_id) const
+{
+    if (! this->uses_multiple_nozzle_diameters() || filament_id == 0 || object.object_brim_filament <= 0 ||
+        object.object_brim_print_z < EPSILON)
+        return this->brim_flow();
+    ConfigOptionFloatOrPercent width = m_config.initial_layer_line_width;
+    if (width.value <= 0)
+        width = m_print_regions.front()->config().inner_wall_line_width;
+    if (width.value <= 0)
+        width = object.config().line_width;
+    // The brim lies on the bed, so a brim printed at a merged band top is as tall as that band.
+    return multi_diameter_first_layer_flow(*this, width, float(nozzle_diameter_for_filament(m_config, filament_id)), float(object.object_brim_print_z));
+}
+
+Flow Print::skirt_flow(unsigned int filament_id) const
+{
+    if (! this->uses_multiple_nozzle_diameters() || filament_id == 0)
+        return this->skirt_flow();
+    ConfigOptionFloatOrPercent width = m_config.initial_layer_line_width;
+    if (width.value <= 0)
+        width = m_objects.empty() ? m_config.initial_layer_line_width : m_objects.front()->config().line_width;
+    return multi_diameter_first_layer_flow(*this, width, float(nozzle_diameter_for_filament(m_config, filament_id)), float(this->skirt_first_layer_height()));
 }
 
 Flow Print::brim_flow() const
@@ -3434,6 +3471,10 @@ Flow Print::brim_flow() const
        extruders and take the one with, say, the smallest index.
        The same logic should be applied to the code that selects the extruder during G-code
        generation as well. */
+    if (this->uses_multiple_nozzle_diameters())
+        return multi_diameter_first_layer_flow(*this, width,
+            float(nozzle_diameter_for_filament(m_config, unsigned(m_print_regions.front()->config().outer_wall_filament_id.value))),
+            float(this->skirt_first_layer_height()));
     const int brim_filament = m_objects.front()->config().brim_filament_id.value;
     return Flow::new_from_config_width(
         frPerimeter,
@@ -3456,6 +3497,17 @@ Flow Print::skirt_flow() const
        extruders and take the one with, say, the smallest index;
        The same logic should be applied to the code that selects the extruder during G-code
        generation as well. */
+    if (this->uses_multiple_nozzle_diameters()) {
+        // The shared skirt loops have to fit the widest bead any filament of the plate lays.
+        const std::vector<unsigned int> filaments = this->extruders();
+        if (! filaments.empty()) {
+            Flow flow = this->skirt_flow(filaments.front() + 1);
+            for (unsigned int filament : filaments)
+                if (Flow candidate = this->skirt_flow(filament + 1); candidate.spacing() > flow.spacing())
+                    flow = candidate;
+            return flow;
+        }
+    }
     return Flow::new_from_config_width(
         frPerimeter,
         // Flow::new_from_config_width takes care of the percent to value substitution
@@ -3618,6 +3670,10 @@ std::map<ObjectID, unsigned int> getObjectExtruderMap(const Print& print) {
                 }
             }
             objectExtruderMap.insert(std::make_pair(object->id(), objectFirstLayerFirstExtruder));
+        }
+        else if (print.uses_multiple_nozzle_diameters() && object->object_brim_filament > 0) {
+            // A coarse wall filament with the smallest id may print its bed band only above the first layer.
+            objectExtruderMap.insert(std::make_pair(object->id(), (unsigned int)object->object_brim_filament));
         }
         else {
             objectExtruderMap.insert(std::make_pair(object->id(), object->object_first_layer_wall_extruders.front()));
@@ -4244,6 +4300,13 @@ void Print::process(long long *time_cost_with_cache, bool use_cache)
             if (!existObject && objectExtruderMap.find(print_object_ID) != objectExtruderMap.end())
                 objPrintVec.push_back(std::make_pair(print_object_ID, objectExtruderMap.at(print_object_ID)));
         }
+        // Multi-diameter mode (as Bambu Studio): the brim generator only visits objects whose brim filament is listed
+        // here, but a coarse brim filament is not printed on the first grid layer. Append it behind the first-layer ones.
+        if (this->uses_multiple_nozzle_diameters())
+            for (const auto &[obj_id, filament_1based] : objPrintVec)
+                if (filament_1based > 0 &&
+                    std::find(printExtruders.begin(), printExtruders.end(), filament_1based - 1) == printExtruders.end())
+                    printExtruders.emplace_back(filament_1based - 1);
         // Orca: Build both the old object-keyed brim map and the per-instance
         // maps used by skirt/brim groups.
         m_brimMap.clear();
@@ -4263,11 +4326,6 @@ void Print::process(long long *time_cost_with_cache, bool use_cache)
             for (Polygon &poly : union_(this->first_layer_islands(), islands_area))
                 append(m_first_layer_convex_hull.points, std::move(poly.points));
         }
-        // The brim is laid with one flow at the first grid step, which no nozzle of a multi-diameter plate prints.
-        if (multi_nozzle_diameter_mode_enabled(m_full_print_config) &&
-            std::any_of(m_brimMap.begin(), m_brimMap.end(), [](const auto &brim) { return ! brim.second.entities.empty(); }))
-            throw Slic3r::SlicingError(L("Multi-diameter mode does not support brims yet. The automatic brim lays one on this plate, set the brim type to \"No-brim\"."));
-
 
         // Belt brim: bound the first-layer convex hull by the lowest apron band, so
         // bed levelling and the initial purge line account for brim that reaches
@@ -4723,6 +4781,14 @@ void Print::_make_skirt()
                     const int second_chosen = get_object(second.object_id)->config().brim_filament_id.value;
                     if (first_chosen > 0 || second_chosen > 0)
                         return first_chosen == second_chosen;
+                    // Multi-diameter mode: a combined brim is one extrusion of one nozzle at one height.
+                    if (this->uses_multiple_nozzle_diameters()) {
+                        const PrintObject *first_object  = get_object(first.object_id);
+                        const PrintObject *second_object = get_object(second.object_id);
+                        if (first_object->object_brim_filament != second_object->object_brim_filament ||
+                            std::abs(first_object->object_brim_print_z - second_object->object_brim_print_z) > EPSILON)
+                            return false;
+                    }
                     if (!has_nozzle_specific_brim_exclusions)
                         return true;
                     const std::optional<unsigned int> first_filament = brim_filament(first);
@@ -4813,7 +4879,8 @@ void Print::_make_skirt()
                     continue;
 
                 Polygons islands_area;
-                brims.push_back({ makeBrimInfillFromPlateCoordinates(combined_area, *this, islands_area),
+                const Flow combined_flow = this->multi_diameter_brim_flow(*get_object(instances.front().object_id), *filament + 1);
+                brims.push_back({ makeBrimInfillFromPlateCoordinates(combined_area, *this, islands_area, &combined_flow),
                                   instances, *filament });
             }
 
