@@ -4969,19 +4969,35 @@ static void replace_mismatched_user_process_for_multi_nozzle_mode()
 
 // Turns the hotend rack's multi-diameter mode on or off, from the mode pill or when the Nozzle Settings dialog
 // leaves every slot on one diameter. False when the switch was refused (unsaved preset edits, missing presets).
-bool Sidebar::apply_multi_nozzle_diameter_mode(bool enabled)
+bool Sidebar::apply_multi_nozzle_diameter_mode(bool enabled, const std::string &target_printer)
 {
     auto &bundle = *wxGetApp().preset_bundle;
     const std::string fallback = bundle.printers.get_edited_preset().config.opt_string("printer_variant");
     // Let the existing preset-switch UI handle unsaved edits before pinning the project.
     if (enabled) {
-        const Preset *canonical = nullptr;
-        for (const Preset &printer : bundle.printers)
-            if (printer.is_system && supports_multi_nozzle_diameter_mode(printer.config) &&
-                printer.config.opt_string("printer_variant") == canonical_multi_nozzle_printer_variant()) {
-                canonical = &printer;
-                break;
+        // Studio (select_printer_preset_for_multi_nozzle_mode): land on target_printer when given, keep a
+        // multi-diameter user/project printer already in use, else the canonical system printer.
+        std::string target_name = target_printer;
+        if (target_name.empty() && bundle.is_multi_nozzle_user_printer_preset(bundle.printers.get_edited_preset()))
+            target_name = bundle.printers.get_edited_preset().name;
+        Preset *canonical = nullptr;
+        if (!target_name.empty()) {
+            // The target must derive from the canonical system printer of the rack printer.
+            Preset       *target = bundle.printers.find_preset(target_name, false);
+            const Preset *base   = target != nullptr ? bundle.printers.get_preset_base(*target) : nullptr;
+            if (base != nullptr && base->is_system && supports_multi_nozzle_diameter_mode(base->config) &&
+                base->config.opt_string("printer_variant") == canonical_multi_nozzle_printer_variant()) {
+                canonical = target;
+                canonical->is_visible = true;
             }
+        } else {
+            for (Preset &printer : bundle.printers)
+                if (printer.is_system && supports_multi_nozzle_diameter_mode(printer.config) &&
+                    printer.config.opt_string("printer_variant") == canonical_multi_nozzle_printer_variant()) {
+                    canonical = &printer;
+                    break;
+                }
+        }
         if (!canonical || (canonical->name != bundle.printers.get_selected_preset_name() &&
             !wxGetApp().get_tab(Preset::TYPE_PRINTER)->select_preset(canonical->name))) {
             p->update_rack_panel();
@@ -5056,10 +5072,17 @@ bool Sidebar::select_printer_across_multi_nozzle_mode(const std::string &preset_
     const Preset *target = bundle.printers.find_preset(preset_name, false);
     const Preset &current = bundle.printers.get_edited_preset();
     Tab *printer_tab = wxGetApp().get_tab(Preset::TYPE_PRINTER);
-    if (target == nullptr || printer_tab == nullptr || !target->is_system || (target->name == current.name && !allow_canonical) ||
+    // Studio (find_restorable_printer_preset): a single-diameter user/project printer of the same rack printer is
+    // a target too.
+    const Preset *target_base = target != nullptr ? bundle.printers.get_preset_base(*target) : nullptr;
+    const bool user_target = target != nullptr && !target->is_system && !target->is_default && target_base != nullptr &&
+        target_base->is_system && supports_multi_nozzle_diameter_mode(target_base->config) &&
+        !bundle.is_multi_nozzle_user_printer_preset(*target);
+    if (target == nullptr || printer_tab == nullptr || (!target->is_system && !user_target) ||
+        (target->name == current.name && !allow_canonical) ||
         !supports_multi_nozzle_diameter_mode(target->config) ||
         target->config.opt_string("printer_model") != current.config.opt_string("printer_model") ||
-        (!allow_canonical && target->config.opt_string("printer_variant") == canonical_multi_nozzle_printer_variant()))
+        (!allow_canonical && target->is_system && target->config.opt_string("printer_variant") == canonical_multi_nozzle_printer_variant()))
         return false;
     const std::string name = target->name; // the mode switch reloads presets
     if (apply_multi_nozzle_diameter_mode(false)) {
@@ -5077,11 +5100,18 @@ bool Sidebar::select_printer_across_multi_nozzle_mode(const std::string &preset_
 bool Sidebar::switch_printer_multi_nozzle_mode(const std::string &preset_name, bool to_multi)
 {
     auto &bundle = *wxGetApp().preset_bundle;
-    if (to_multi == multi_nozzle_diameter_mode_enabled(bundle.project_config))
-        return false;
+    // Studio: the combo can be out of date; when the project is already in the mode of this printer the pick is an
+    // ordinary one.
+    if (to_multi == multi_nozzle_diameter_mode_enabled(bundle.project_config)) {
+        if (Tab *printer_tab = wxGetApp().get_tab(Preset::TYPE_PRINTER))
+            printer_tab->select_preset(preset_name);
+        return true;
+    }
     if (!to_multi)
         return select_printer_across_multi_nozzle_mode(preset_name, true);
-    const bool switched = apply_multi_nozzle_diameter_mode(true);
+    // Studio (switch_multi_nozzle_diameter_mode(true, printer)): land on the picked printer, the canonical system
+    // printer or a multi-diameter user/project printer derived from it.
+    const bool switched = apply_multi_nozzle_diameter_mode(true, preset_name);
     if (Tab *printer_tab = wxGetApp().get_tab(Preset::TYPE_PRINTER))
         printer_tab->update_tab_ui();
     return switched;
@@ -14429,9 +14459,20 @@ void Plater::priv::on_select_preset(wxCommandEvent &evt)
             }
             std::string old_preset_name = wxGetApp().preset_bundle->printers.get_edited_preset().name;
 
-            update_objects_position_when_select_preset([this, &preset_type, &preset_name]() {
+            const bool picked_printer_model = combo->is_selected_printer_model();
+            update_objects_position_when_select_preset([this, &preset_type, &preset_name, picked_printer_model]() {
                 wxWindowUpdateLocker noUpdates2(sidebar->filament_panel());
-                if (!sidebar->select_printer_across_multi_nozzle_mode(preset_name))
+                // Studio: a user/project printer of the rack printer saved in the other multi-diameter mode switches
+                // the mode and lands on that preset.
+                PresetBundle *bundle      = wxGetApp().preset_bundle;
+                const Preset *picked      = bundle->printers.find_preset(preset_name, false);
+                const Preset *picked_base = picked != nullptr ? bundle->printers.get_preset_base(*picked) : nullptr;
+                const bool    picked_multi = picked != nullptr && bundle->is_multi_nozzle_user_printer_preset(*picked);
+                if (!picked_printer_model && picked != nullptr && !picked->is_system && !picked->is_default &&
+                    picked_base != nullptr && picked_base->is_system && supports_multi_nozzle_diameter_mode(picked_base->config) &&
+                    picked_multi != multi_nozzle_diameter_mode_enabled(bundle->project_config))
+                    sidebar->switch_printer_multi_nozzle_mode(preset_name, picked_multi);
+                else if (!sidebar->select_printer_across_multi_nozzle_mode(preset_name))
                     wxGetApp().get_tab(preset_type)->select_preset(preset_name);
                 // update plater with new config
                 q->on_config_change(wxGetApp().preset_bundle->full_config());
@@ -17562,6 +17603,9 @@ int Plater::new_project(Ops::Prompts prompts, bool silent, const wxString& proje
     // Only once the question has let the current project go: Cancel keeps them, and Save writes them to its file.
     wxGetApp().preset_bundle->nozzle_inventory.close_project();
     wxGetApp().preset_bundle->set_multi_nozzle_diameter_mode(false);
+    // Studio: the multi-diameter support gaps belong to the project, a new project starts on auto.
+    for (const char *opt_key : {"support_top_z_distance", "support_bottom_z_distance"})
+        wxGetApp().preset_bundle->project_config.set_key_value(project_support_z_distance_key(opt_key), new ConfigOptionFloat(-1));
     model().calib_pa_pattern.reset(nullptr);
     model().plates_custom_gcodes.clear();
 
@@ -25088,6 +25132,10 @@ void Plater::open_filament_map_setting_dialog(wxCommandEvent &evt)
     if (plate_filament_volume_maps.size() != filament_colors.size())
         plate_filament_volume_maps.resize(filament_colors.size(), 0);
 
+    // Bambu Studio: a rack printer keeps the AMS group of the manual grouping in the plate's filament_nozzle_map.
+    auto plate_filament_nozzle_maps = curr_plate->get_filament_nozzle_maps();
+    plate_filament_nozzle_maps.resize(filament_colors.size(), 0);
+
     FilamentMapDialog filament_dlg(this,
         filament_colors,
         filament_types,
@@ -25096,7 +25144,9 @@ void Plater::open_filament_map_setting_dialog(wxCommandEvent &evt)
         curr_plate->get_extruders(true),
         plate_filament_map_mode,
         this->get_machine_sync_status(),
-        false
+        false,
+        false,
+        plate_filament_nozzle_maps
     );
 
     if (filament_dlg.ShowModal() == wxID_OK) {
@@ -25113,14 +25163,25 @@ void Plater::open_filament_map_setting_dialog(wxCommandEvent &evt)
             curr_plate->set_filament_map_mode(new_map_mode);
         }
 
+        std::vector<int> new_filament_nozzle_maps = filament_dlg.get_filament_nozzle_maps();
+        bool             nozzle_maps_changed      = false;
         if (new_map_mode == fmmManual){
             curr_plate->set_filament_maps(new_filament_maps);
             curr_plate->set_filament_volume_maps(new_filament_volume_maps);
+            if (!new_filament_nozzle_maps.empty()) {
+                // Only a filament moved to the other group regroups the plate; the engine picks the fixed nozzles.
+                const int ams_idx   = rack_ams_nozzle_idx(wxGetApp().preset_bundle->full_config());
+                nozzle_maps_changed = new_filament_nozzle_maps.size() != plate_filament_nozzle_maps.size() ||
+                    !std::equal(new_filament_nozzle_maps.begin(), new_filament_nozzle_maps.end(), plate_filament_nozzle_maps.begin(),
+                                [ams_idx](int a, int b) { return (a == ams_idx) == (b == ams_idx); });
+                curr_plate->set_filament_nozzle_maps(new_filament_nozzle_maps);
+            }
         }
 
         bool need_invalidate = (old_map_mode != new_map_mode ||
                                 old_filament_maps != new_filament_maps ||
-                                old_filament_volume_maps != new_filament_volume_maps);
+                                old_filament_volume_maps != new_filament_volume_maps ||
+                                nozzle_maps_changed);
 
         if (need_invalidate) {
             if (need_slice) {

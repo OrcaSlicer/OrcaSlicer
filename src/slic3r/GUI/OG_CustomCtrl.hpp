@@ -61,6 +61,11 @@ class OG_CustomCtrl :public wxPanel
     // Studio: multi-diameter mode of the project, the options it resolves per nozzle diameter are shown as "Auto".
     bool    m_multi_nozzle_mode_enabled{false};
     bool    m_multi_nozzle_refresh_pending{false};
+    // Studio: the per nozzle diameter rows of the lines flagged nozzle_diameter_mirror, multi-diameter mode only.
+    bool    m_nozzle_mirror_enabled{false};
+    bool    m_nozzle_mirror_refresh_pending{false};
+    double  m_primary_nozzle_diameter{0.0};
+    std::vector<double> m_nozzle_diameters;
 
     struct CtrlLine {
         wxCoord           width{ wxDefaultCoord };
@@ -72,6 +77,7 @@ class OG_CustomCtrl :public wxPanel
         bool draw_mode_bitmap       { true };
         bool is_visible             { true };
         bool is_focused             { false };
+        bool nozzle_mirror_expanded { false };
 
         CtrlLine(   wxCoord         height,
                     OG_CustomCtrl*  ctrl,
@@ -88,6 +94,10 @@ class OG_CustomCtrl :public wxPanel
         bool    multi_nozzle_auto_active() const;
         void    update_field_visibility();
         void    render_multi_nozzle_auto(wxDC& dc, Field* field);
+        // Studio: the expand arrow and, expanded, one read-only row per nozzle diameter below the line.
+        void    render_nozzle_mirrors(wxDC& dc, wxCoord h_pos, wxCoord v_pos, Field* field);
+        // The height of the line with its expanded nozzle diameter rows; `height` stays the height of the line itself.
+        wxCoord total_height() const;
 
         void render_separator(wxDC& dc, wxCoord v_pos);
 
@@ -103,10 +113,14 @@ class OG_CustomCtrl :public wxPanel
         std::vector<wxRect> rects_undo_to_sys_icon;
         std::vector<wxRect> rects_edit_icon;
         wxRect              rect_label;
+        wxRect              rect_nozzle_mirror;
+        // Read-only mirrored value boxes of the expanded rows, used for hover tooltips.
+        std::vector<wxRect> rects_nozzle_mirror_values;
     };
 
     std::vector<CtrlLine> ctrl_lines;
     const OptionStateRegistry* m_option_state_registry{nullptr};
+    void refresh_nozzle_mirror_context();
 
 public:
     OG_CustomCtrl(  wxWindow* parent,
@@ -142,6 +156,10 @@ public:
 
     wxPoint get_pos(const Line& line, Field* field = nullptr);
     int     get_height(const Line& line);
+
+    void    recalculate_and_refresh();
+    // Studio: repaints the nozzle diameter rows after `opt_id` (any option when empty) changed.
+    void    refresh_nozzle_mirror_values(const t_config_option_key &opt_id = {});
 
     OptionsGroup*  opt_group;
 

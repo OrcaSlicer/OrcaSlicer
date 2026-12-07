@@ -155,6 +155,9 @@ static std::vector<std::string> s_project_options {
     "filament_nozzle_map",
     "filament_diameter_map",
     "multi_nozzle_diameter_mode",
+    // Studio: the multi-diameter support z gaps, -1 is auto.
+    "project_support_top_z_distance",
+    "project_support_bottom_z_distance",
     // Filament Track Switch device state: whether the switch is installed and ready, and
     // whether dynamic per-nozzle filament mapping is active. Persisted with the project and
     // restored from a saved 3mf; reset to false on load and set true only by live device sync.
@@ -580,6 +583,8 @@ PresetBundle::PresetBundle()
     this->project_config.apply_only(FullPrintConfig::defaults(), s_project_options);
     this->project_config.set_key_value("multi_nozzle_diameter_mode", new ConfigOptionBool(false));
     this->project_config.set_key_value("filament_diameter_map", new ConfigOptionStrings {});
+    this->project_config.set_key_value(project_support_top_z_distance_key, new ConfigOptionFloat(-1));
+    this->project_config.set_key_value(project_support_bottom_z_distance_key, new ConfigOptionFloat(-1));
 }
 
 bool PresetBundle::resolve_preset_config(DynamicPrintConfig &config, Preset::Type type,
@@ -1155,13 +1160,22 @@ bool PresetBundle::set_multi_nozzle_diameter_mode(bool enabled)
                 break;
             }
         if (!canonical) return false;
-        const std::string printer_name = canonical->name;
+        // Studio (select_printer_preset_for_multi_nozzle_mode): a user/project printer derived from the canonical
+        // printer, already selected by the caller, is kept instead of the canonical system printer.
+        const Preset &edited      = printers.get_edited_preset();
+        const Preset *edited_base = printers.get_preset_base(edited);
+        const bool keep_user = !edited.is_system && !edited.is_default && edited_base != nullptr && edited_base->name == canonical->name &&
+                               printers.get_selected_preset_name() == edited.name;
+        const std::string printer_name = keep_user ? edited.name : canonical->name;
         if (printers.get_selected_preset_name() != printer_name &&
             (!printers.get_edited_preset().is_system || printers.current_is_dirty()))
             return false;
         const auto *compatible = prints.get_edited_preset().config.option<ConfigOptionStrings>("compatible_printers");
-        if (!compatible || std::find(compatible->values.begin(), compatible->values.end(), printer_name) == compatible->values.end()) {
-            Preset *process = prints.find_preset(canonical->config.opt_string("default_print_profile"), false);
+        auto lists = [compatible](const std::string &name) {
+            return compatible && std::find(compatible->values.begin(), compatible->values.end(), name) != compatible->values.end();
+        };
+        if (!lists(printer_name) && !lists(canonical->name)) {
+            Preset *process = prints.find_preset((keep_user ? edited : *canonical).config.opt_string("default_print_profile"), false);
             if (!process || prints.current_is_dirty() ||
                 (!prints.get_edited_preset().is_system && !prints.get_edited_preset().is_default))
                 return false;
@@ -6734,6 +6748,10 @@ void PresetBundle::load_config_file_config(const std::string &name_or_path, bool
             !is_published && project_multi_nozzle_diameter_mode(config);
         if (is_published || !config.has("filament_diameter_map"))
             project_config.option<ConfigOptionStrings>("filament_diameter_map", true)->values.clear();
+        // A project saved without the multi-diameter support gaps has them on auto.
+        for (const char *key : {project_support_top_z_distance_key, project_support_bottom_z_distance_key})
+            if (is_published || !config.has(key))
+                project_config.set_key_value(key, new ConfigOptionFloat(-1));
         if (!is_published) nozzle_inventory.open_project(printers, config);
         // Older projects inherit one-element mixed defaults, regardless of their filament count.
         if (!is_published)

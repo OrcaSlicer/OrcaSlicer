@@ -5466,7 +5466,23 @@ void GCodeViewer::render_legend(float &legend_height, int canvas_width, int canv
         std::vector<std::pair<std::string, std::vector<std::string>>> title_columns;
         if (displayed_columns & ColumnData::Model) {
             title_columns.push_back({ _u8L("Filament"), {""} });
-            title_columns.push_back({ _u8L("Model"), total_filaments });
+            // Rack printers: with the Model column alone each row prints it on one line ("x m    y g", below), so the
+            // column is sized from those cells, else the Nozzle and Time columns land on the weight (Studio sizes every
+            // column from its real cells).
+            if (!m_filament_nozzle_labels.empty() && (displayed_columns & ~ColumnData::Model) == 0) {
+                auto one_line_cell = [imperial_units](double length, double weight) {
+                    const std::string weight_text = format_compact_weight(weight, imperial_units);
+                    char cell[64];
+                    ::sprintf(cell, imperial_units ? "%.2f in    %s" : "%.2f m    %s", length, weight_text.c_str());
+                    return std::string(cell);
+                };
+                std::vector<std::string> model_cells;
+                for (size_t j = 0; j < model_used_filaments_m.size() && j < model_used_filaments_g.size(); ++j)
+                    model_cells.push_back(one_line_cell(model_used_filaments_m[j], model_used_filaments_g[j]));
+                model_cells.push_back(one_line_cell(total_model_used_filament_m, total_model_used_filament_g));
+                title_columns.push_back({ _u8L("Model"), model_cells });
+            } else
+                title_columns.push_back({ _u8L("Model"), total_filaments });
         }
         if (displayed_columns & ColumnData::Support) {
             title_columns.push_back({ _u8L("Support"), total_filaments });

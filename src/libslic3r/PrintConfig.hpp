@@ -820,6 +820,9 @@ extern bool is_filament_extruder_override_key(const std::string &opt_key);
 // for parse extruder_ams_count
 extern std::vector<std::map<int, int>> get_extruder_ams_count(const std::vector<std::string> &strs);
 extern std::vector<std::string> save_extruder_ams_count_to_string(const std::vector<std::map<int, int>> &extruder_ams_count);
+// Rack slot of the AMS-fed nozzle (Bambu Studio's get_effective_ams_nozzle_idx), or -1 when the printer is not a rack
+// printer, has no nozzle in that slot or has no AMS connected.
+extern int get_effective_ams_nozzle_idx(const ConfigBase &config);
 
 // maps a full extruder variant string (e.g. "Direct Drive High Flow") to its NozzleVolumeType; nvtHybrid if unparsable
 extern NozzleVolumeType convert_to_nvt_type(const std::string& variant_str);
@@ -2869,6 +2872,14 @@ bool multi_nozzle_diameter_mode_enabled(const ConfigOptionResolver &config);
 // rule set (multi_nozzle_rules.json); the settings tabs show them as "Auto" while the mode is on. A "#<index>"
 // suffix is ignored.
 bool is_multi_nozzle_auto_option(const std::string &opt_key);
+// Studio: the global support z gaps of multi-diameter mode live on the project config under these keys, not in the
+// process preset. -1 (or anything below 0) is auto: the gap follows the nozzle of the support filament.
+inline constexpr const char *project_support_top_z_distance_key    = "project_support_top_z_distance";
+inline constexpr const char *project_support_bottom_z_distance_key = "project_support_bottom_z_distance";
+// The project key standing in for support_top_z_distance / support_bottom_z_distance, nullptr for other keys.
+const char *project_support_z_distance_key(const std::string &opt_key);
+// The project gap for support_top_z_distance / support_bottom_z_distance, or -1 for auto (or no such key).
+double project_support_z_distance(const ConfigOptionResolver &config, const std::string &opt_key);
 // Studio (infer_multi_nozzle_diameter_mode, Plater load_files): a project saved before the flag existed is
 // read as multi-diameter when its rack (extruder_nozzle_diameter) or its filament nozzle choices
 // (filament_diameter_map) hold two nozzle diameters or more.

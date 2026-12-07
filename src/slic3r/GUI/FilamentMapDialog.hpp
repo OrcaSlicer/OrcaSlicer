@@ -52,7 +52,8 @@ public:
         const FilamentMapMode mode,
         bool machine_synced,
         bool show_default=true,
-        bool with_checkbox = false
+        bool with_checkbox = false,
+        const std::vector<int> &filament_nozzle_map = {}
     );
 
     FilamentMapMode get_mode();
@@ -65,6 +66,13 @@ public:
     std::vector<int> get_filament_volume_maps() const {
         if (m_page_type == PageType::ptManual)
             return m_filament_volume_map;
+        return {};
+    }
+
+    // A rack printer with an AMS box: the AMS group as filament_nozzle_map (Bambu Studio); empty otherwise.
+    std::vector<int> get_filament_nozzle_maps() const {
+        if (m_page_type == PageType::ptManual)
+            return m_filament_nozzle_map;
         return {};
     }
 
@@ -104,6 +112,7 @@ private:
 private:
     std::vector<int> m_filament_map;
     std::vector<int> m_filament_volume_map;
+    std::vector<int> m_filament_nozzle_map;
     std::vector<std::string> m_filament_color;
     std::vector<std::string> m_filament_type;
 };

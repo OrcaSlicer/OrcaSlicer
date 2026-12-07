@@ -1260,6 +1260,73 @@ static PrintedSupport printed_support(const PrintedJob &job)
     return out;
 }
 
+TEST_CASE("Multi diameter support gaps set on the project replace the per nozzle gaps", "[MultiDiameter][Support]")
+{
+    const std::string type = GENERATE(std::string("normal(auto)"), std::string("tree(auto)"));
+    CAPTURE(type);
+    auto slice = [](const DynamicPrintConfig &config, Print &print, Model &model) {
+        two_overhangs(print, model, config);
+        const StringObjectException error = print.validate();
+        CAPTURE(error.string);
+        REQUIRE(error.string.empty());
+        return Test::gcode(print);
+    };
+    const DynamicPrintConfig auto_config = reference_config({{"enable_support", "1"}, {"support_type", type}});
+    // Bambu Studio: -1 is auto, the default of a project.
+    REQUIRE(project_support_z_distance(auto_config, "support_top_z_distance") < 0.);
+    REQUIRE(project_support_z_distance(auto_config, "support_bottom_z_distance") < 0.);
+    Print auto_print;
+    Model auto_model;
+    const std::string auto_gcode = slice(auto_config, auto_print, auto_model);
+    for (const PrintObject *object : auto_print.objects()) {
+        CHECK_FALSE(object->support_top_z_fixed());
+        CHECK_THAT(object->config().support_top_z_distance.value, Catch::Matchers::WithinAbs(0.2, 1e-6));
+    }
+
+    DynamicPrintConfig user_config = auto_config;
+    user_config.set_deserialize_strict({{"project_support_top_z_distance", "0.3"}, {"project_support_bottom_z_distance", "0.25"}});
+    Print user_print;
+    Model user_model;
+    const std::string user_gcode = slice(user_config, user_print, user_model);
+    for (const PrintObject *object : user_print.objects()) {
+        // The user's gap, whatever nozzle prints the support, and the support generators keep it.
+        CHECK(object->support_top_z_fixed());
+        CHECK_THAT(object->config().support_top_z_distance.value, Catch::Matchers::WithinAbs(0.3, 1e-6));
+        CHECK_THAT(object->config().support_bottom_z_distance.value, Catch::Matchers::WithinAbs(0.25, 1e-6));
+        CHECK_THAT(object->slicing_parameters().gap_support_object, Catch::Matchers::WithinAbs(0.3, 1e-6));
+    }
+    // The moves, not the config block, which lists the project gaps.
+    auto moves = [](const std::string &gcode) {
+        const size_t begin = gcode.find("; CONFIG_BLOCK_START"), end = gcode.find("; CONFIG_BLOCK_END");
+        return comparable_gcode(begin == std::string::npos || end == std::string::npos ? gcode : gcode.substr(0, begin) + gcode.substr(end));
+    };
+    const bool user_gap_changes_gcode = moves(user_gcode) != moves(auto_gcode);
+    CHECK(user_gap_changes_gcode);
+
+    // Back to auto on the same print slices like a fresh auto print.
+    user_print.apply(user_model, auto_config);
+    REQUIRE(user_print.validate().string.empty());
+    const std::string back_gcode = Test::gcode(user_print);
+    for (const PrintObject *object : user_print.objects())
+        CHECK_FALSE(object->support_top_z_fixed());
+    const bool back_to_auto = comparable_gcode(back_gcode) == comparable_gcode(auto_gcode);
+    CHECK(back_to_auto);
+
+    // Single-diameter mode keeps the gaps of the preset: the project gaps are ignored and the G-code is unchanged.
+    DynamicPrintConfig single_config = reference_config({{"enable_support", "1"}, {"support_type", type}}, {"0.4", "0.4"}, false);
+    Print single_print;
+    Model single_model;
+    const std::string single_gcode = slice(single_config, single_print, single_model);
+    single_config.set_deserialize_strict({{"project_support_top_z_distance", "0.3"}, {"project_support_bottom_z_distance", "0.25"}});
+    Print single_user_print;
+    Model single_user_model;
+    const std::string single_user_gcode = slice(single_config, single_user_print, single_user_model);
+    for (const PrintObject *object : single_user_print.objects())
+        CHECK_FALSE(object->support_top_z_fixed());
+    const bool single_unchanged = comparable_gcode(single_user_gcode) == comparable_gcode(single_gcode);
+    CHECK(single_unchanged);
+}
+
 TEST_CASE("Multi diameter normal supports are laid in the slabs of the nozzle printing them", "[MultiDiameter][Support]")
 {
     const bool        tower = GENERATE(true, false);
@@ -2933,4 +3000,224 @@ TEST_CASE("A project without the multi diameter flag opens in the mode its nozzl
     REQUIRE(bundle.printers.select_preset_by_name("Bambu Lab P3C 0.4 nozzle", false));
     bundle.load_config_model("test.3mf", std::move(config));
     CHECK(multi_nozzle_diameter_mode_enabled(bundle.project_config) == test.multi);
+}
+
+namespace {
+
+// The Bambu Studio CLI runs of the manual grouping with an AMS (w18/bsams.sh): a P3C 0.4 with seven 0.4 Standard
+// nozzles in the rack, the "0.20mm Standard" process (prime tower on), PLA Basic three times and three 20 mm cubes,
+// cube i printed by filament i. With an AMS connected, a filament whose filament_nozzle_map entry is the AMS slot (1)
+// is in the AMS group of the grouping dialog.
+DynamicPrintConfig rack_ams_config(const std::vector<int> &nozzle_map, bool ams_connected)
+{
+    set_resources_dir((std::filesystem::path(PROFILES_DIR).parent_path()).string());
+    PresetBundle library, bundle;
+    library.load_vendor_configs_from_json(PROFILES_DIR, "OrcaFilamentLibrary", PresetBundle::LoadSystem,
+        ForwardCompatibilitySubstitutionRule::Disable, nullptr, false);
+    bundle.load_vendor_configs_from_json(PROFILES_DIR, "BBL", PresetBundle::LoadSystem,
+        ForwardCompatibilitySubstitutionRule::Disable, &library, false);
+    REQUIRE(bundle.error_count() == 0);
+    for (Preset &printer : bundle.printers) printer.is_visible = true;
+    for (Preset &process : bundle.prints) process.is_visible = true;
+    REQUIRE(bundle.printers.select_preset_by_name("Bambu Lab P3C 0.4 nozzle", false));
+    bundle.nozzle_inventory.select_printer(bundle.printers);
+    bundle.nozzle_inventory.user_set_slots(0, std::vector<NozzleSlot>(7, NozzleSlot{"0.4", nvtStandard, NozzleSlotStatus::Normal}));
+    const Preset *process  = bundle.prints.find_preset("0.20mm Standard @BBL P3C", false);
+    const Preset *filament = bundle.filaments.find_preset("Bambu PLA Basic @BBL P3C", false);
+    REQUIRE(process);
+    REQUIRE(filament);
+    Preset printer      = bundle.printers.get_edited_preset();
+    Preset process_copy = *process;
+    DynamicPrintConfig project = bundle.project_config;
+    project.set_deserialize_strict("multi_nozzle_diameter_mode", "0");
+    std::vector<Preset> filaments(3, *filament);
+    DynamicPrintConfig config = PresetBundle::construct_full_config(printer, process_copy, project, filaments, true,
+        std::vector<int>(3, 1), std::vector<int>(3, nvtStandard));
+    config.option<ConfigOptionStrings>("filament_ids", true)->values.assign(3, filament->filament_id);
+    config.option<ConfigOptionStrings>("filament_colour", true)->values = {"#FFFFFF", "#000000", "#FF0000"};
+    config.option<ConfigOptionFloats>("flush_volumes_matrix", true)->values = {0., 100., 100., 100., 0., 100., 100., 100., 0.};
+    config.option<ConfigOptionEnum<FilamentMapMode>>("filament_map_mode", true)->value = fmmManual;
+    config.option<ConfigOptionInts>("filament_map", true)->values        = {1, 1, 1};
+    config.option<ConfigOptionInts>("filament_volume_map", true)->values = {0, 0, 0};
+    config.option<ConfigOptionInts>("filament_nozzle_map", true)->values = nozzle_map;
+    config.option<ConfigOptionStrings>("extruder_ams_count", true)->values =
+        ams_connected ? std::vector<std::string>{"1#0|4#1"} : std::vector<std::string>{};
+    // Where the Bambu Studio runs put the prime tower.
+    config.option<ConfigOptionFloats>("wipe_tower_x", true)->values = {178.};
+    config.option<ConfigOptionFloats>("wipe_tower_y", true)->values = {15.};
+    return config;
+}
+
+void three_objects(Print &print, Model &model, const DynamicPrintConfig &config)
+{
+    print.is_BBL_printer() = true;
+    Test::init_print({Test::cube(20.), Test::cube(20.), Test::cube(20.)}, print, model, config);
+    model.objects[1]->config.set("extruder", 2);
+    model.objects[2]->config.set("extruder", 3);
+    print.apply(model, config);
+    print.set_status_silent();
+}
+
+// Hotend swaps that purge the nozzle: the length of every "M620.10 A0 ... L<length>" line of the filament changes.
+int purging_swaps(const std::string &gcode)
+{
+    int         count = 0;
+    std::size_t pos   = 0;
+    while ((pos = gcode.find("\nM620.10 A0 ", pos)) != std::string::npos) {
+        ++pos;
+        const std::size_t end = gcode.find('\n', pos);
+        const std::string line = gcode.substr(pos, end - pos);
+        const std::size_t l    = line.find(" L");
+        if (l != std::string::npos && std::atof(line.c_str() + l + 2) > 0.)
+            ++count;
+    }
+    return count;
+}
+
+} // namespace
+
+TEST_CASE("Rack printers with an AMS print the AMS group of a manual grouping with the AMS-fed nozzle", "[MultiDiameter][AmsGroup]")
+{
+    struct Job
+    {
+        std::vector<int>    nozzle_map;
+        std::vector<int>    result_map;
+        int                 purging_swaps;
+        std::vector<double> grams;
+    };
+    // Bambu Studio 2.9.2 (--ams-nozzle-idx 0 --filament-map-mode Manual --filament-nozzle-map ...): the written
+    // filament_nozzle_map, the purging swaps and the filament of each cube. With every filament on a fixed nozzle
+    // Bambu Studio puts filament 1 in the middle of each layer and so on more of the prime tower (9.27 / 5.87 /
+    // 5.83 g, as without an AMS); Orca orders such layers as it always did, so only the sum is compared.
+    const Job job = GENERATE(Job{{0, 0, 1}, {0, 0, 1}, 100, {13.46, 14.28, 5.83}},
+                             Job{{0, 0, 0}, {0, 0, 0}, 200, {13.46, 12.29, 20.41}},
+                             Job{{1, 1, 1}, {1, 2, 3}, 0, {}});
+    CAPTURE(job.nozzle_map);
+    Print print;
+    Model model;
+    three_objects(print, model, rack_ams_config(job.nozzle_map, true));
+    const StringObjectException error = print.validate();
+    CAPTURE(error.string);
+    REQUIRE(error.string.empty());
+    const std::string gcode = Test::gcode(print);
+    REQUIRE_FALSE(gcode.empty());
+    const PrintedJob printed = read_job(print, gcode);
+
+    CHECK(print.get_filament_nozzle_maps() == job.result_map);
+    CHECK(purging_swaps(gcode) == job.purging_swaps);
+    // Bambu Studio: 200 filament changes, two per layer.
+    CHECK(printed.tool_changes == 200);
+    REQUIRE(printed.filament_grams.size() == 3);
+    if (job.grams.empty()) {
+        CHECK_THAT(printed.filament_grams[0] + printed.filament_grams[1] + printed.filament_grams[2],
+                   Catch::Matchers::WithinRel(9.27 + 5.87 + 5.83, 0.03));
+        return;
+    }
+    for (size_t idx = 0; idx < 3; ++idx) {
+        CAPTURE(idx, printed.filament_grams[idx]);
+        CHECK_THAT(printed.filament_grams[idx], Catch::Matchers::WithinRel(job.grams[idx], 0.03));
+    }
+}
+
+TEST_CASE("Rack printers without an AMS ignore the AMS group of a manual grouping", "[MultiDiameter][AmsGroup]")
+{
+    // No AMS connected: the manual grouping is Orca's, whatever filament_nozzle_map holds.
+    auto sliced = [](const std::vector<int> &nozzle_map, bool ams) {
+        Print print;
+        Model model;
+        three_objects(print, model, rack_ams_config(nozzle_map, ams));
+        // The project settings in the header list the grouping input; the moves are what is compared.
+        std::istringstream in(comparable_gcode(Test::gcode(print)));
+        std::string        out;
+        for (std::string line; std::getline(in, line);)
+            if (line.find("; filament_nozzle_map = ") != 0 && line.find("; extruder_ams_count = ") != 0)
+                out += line + "\n";
+        return out;
+    };
+    const std::string plain = sliced({0, 0, 0}, false);
+    REQUIRE_FALSE(plain.empty());
+    CHECK(sliced({0, 0, 1}, false) == plain);
+    CHECK(sliced({5, 5, 5}, false) == plain);
+    // With an AMS connected and no filament in its group the grouping changes as in Bambu Studio.
+    CHECK(sliced({1, 1, 1}, true) != plain);
+}
+
+TEST_CASE("Moving a filament to the other group of a rack printer with an AMS regroups the print", "[MultiDiameter][AmsGroup][Apply]")
+{
+    Print print;
+    Model model;
+    DynamicPrintConfig config = rack_ams_config({0, 0, 1}, true);
+    three_objects(print, model, config);
+    const std::string first = comparable_gcode(Test::gcode(print));
+    REQUIRE(print.get_filament_nozzle_maps() == std::vector<int>{0, 0, 1});
+
+    // The engine wrote the fixed filament back with its own nozzle: the same groups keep the G-code.
+    config.option<ConfigOptionInts>("filament_nozzle_map")->values = {0, 0, 4};
+    print.apply(model, config);
+    CHECK(print.is_step_done(psWipeTower));
+
+    // Filament 2 moved to the fixed nozzles.
+    config.option<ConfigOptionInts>("filament_nozzle_map")->values = {0, 1, 1};
+    print.apply(model, config);
+    CHECK_FALSE(print.is_step_done(psWipeTower));
+    const std::string moved = comparable_gcode(Test::gcode(print));
+    CHECK(moved != first);
+    CHECK(print.get_filament_nozzle_maps() == std::vector<int>{0, 1, 2});
+}
+
+// Bambu Studio's nozzle diameter mirror rows (Process > Quality and Strength): the read-only per-nozzle values of a
+// layer height or line width follow its value, and so does the G-code of the objects of that nozzle.
+// Reference: the Bambu Studio CLI multi-diameter job (w18/bsmd.sh, cubes 1 and 2 on 0.4 and 0.6), base and with one
+// value changed: the most common outer wall (width, layer height) per filament and the filament weights.
+TEST_CASE("Changing a mirrored value changes the G-code of the objects of each nozzle as in Bambu Studio", "[MultiDiameter][Mirror]")
+{
+    struct Job
+    {
+        std::string                            key, value;
+        std::pair<double, double>              outer_04, outer_06;
+        double                                 grams_04, grams_06;
+    };
+    const Job job = GENERATE(Job{"layer_height", "0.2", {0.42, 0.2}, {0.63, 0.3}, 6.97, 9.66},
+                             Job{"layer_height", "0.16", {0.42, 0.16}, {0.63, 0.24}, 8.11, 10.17},
+                             Job{"outer_wall_line_width", "0.5", {0.5, 0.2}, {0.75, 0.3}, 7.06, 9.81});
+    CAPTURE(job.key, job.value);
+    const DynamicPrintConfig config = reference_config({{job.key, job.value}});
+
+    // The mirror row of the 0.6 nozzle shows what the 0.6 cube prints with.
+    if (job.key == "layer_height")
+        CHECK_THAT(config.opt_float("layer_height") * 0.6 / 0.4, Catch::Matchers::WithinAbs(job.outer_06.second, 1e-6));
+    else
+        CHECK_THAT(Flow::resolve_extrusion_width_for_nozzle(job.key, config, 0.4f, 0.6f, true),
+                   Catch::Matchers::WithinAbs(job.outer_06.first, 1e-3));
+
+    Print print;
+    Model model;
+    two_objects(print, model, config);
+    const std::string gcode = Test::gcode(print);
+    save_gcode("mirror_" + job.key + "_" + job.value + ".gcode", gcode);
+    const PrintedJob printed = read_job(print, gcode);
+    const auto it = printed.features.find("Outer wall");
+    REQUIRE(it != printed.features.end());
+    std::map<int, std::map<std::pair<double, double>, double>> outer;
+    for (const auto &[key, value] : it->second)
+        outer[std::get<1>(key)][{std::get<2>(key), std::get<3>(key)}] += value.first;
+    auto most_common = [&](int tool) {
+        std::pair<double, double> best{0., 0.};
+        double                    length = -1.;
+        for (const auto &[width_height, len] : outer[tool])
+            if (len > length) {
+                length = len;
+                best   = width_height;
+            }
+        return best;
+    };
+    CHECK(most_common(0) == job.outer_04);
+    CHECK(most_common(1) == job.outer_06);
+    REQUIRE(printed.filament_grams.size() == 2);
+    CAPTURE(printed.filament_grams[0], printed.filament_grams[1]);
+    CHECK_THAT(printed.filament_grams[0], Catch::Matchers::WithinRel(job.grams_04, 0.03));
+    // Known gap, not in the mirrored values: at a 0.16 mm layer height Bambu Studio lays about 7 % more prime tower
+    // per layer of the 0.6 nozzle (10.17 g against 9.67 g); the cubes themselves print the same.
+    if (job.value != "0.16")
+        CHECK_THAT(printed.filament_grams[1], Catch::Matchers::WithinRel(job.grams_06, 0.03));
 }

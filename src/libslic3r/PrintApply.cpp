@@ -1355,6 +1355,14 @@ void Print::update_shrinkage_compensation(size_t num_extruders, std::vector<int>
         set_compensation(extruders.front());
 }
 
+// Bambu Studio: two filament_nozzle_map values put the same filaments in the AMS group of a rack printer.
+static bool same_ams_grouping(const std::vector<int> &old_map, const std::vector<int> &new_map, int ams_idx)
+{
+    return old_map.size() == new_map.size() &&
+           std::equal(old_map.begin(), old_map.end(), new_map.begin(),
+                      [ams_idx](int old_nozzle, int new_nozzle) { return (old_nozzle == ams_idx) == (new_nozzle == ams_idx); });
+}
+
 Print::ApplyStatus Print::apply(const Model &model, DynamicPrintConfig new_full_config, bool extruder_applied)
 {
 #ifdef _DEBUG
@@ -1623,11 +1631,29 @@ Print::ApplyStatus Print::apply(const Model &model, DynamicPrintConfig new_full_
             }
         }
         else {
-            print_diff_set.erase("extruder_ams_count");
+            // Bambu Studio: a rack printer with an AMS connected keeps the AMS group of the manual grouping in
+            // filament_nozzle_map, so a connected or removed AMS and a filament moved to the other group regroup it.
+            const auto *hotend_as_extruder = new_full_config.option<ConfigOptionBool>("handle_hotend_as_extruder");
+            const bool rack_printer   = hotend_as_extruder != nullptr && hotend_as_extruder->value;
+            const int  ams_nozzle_idx = rack_printer ? get_effective_ams_nozzle_idx(new_full_config) : -1;
+            if (!rack_printer)
+                print_diff_set.erase("extruder_ams_count");
             if (map_mode == fmmManual) {
-                // filament_nozzle_map is an engine output, not a GUI input, in manual mode
-                print_diff_set.erase("filament_nozzle_map");
-                full_config_diff.erase(std::remove(full_config_diff.begin(), full_config_diff.end(), "filament_nozzle_map"), full_config_diff.end());
+                if (ams_nozzle_idx >= 0 && print_diff_set.find("filament_nozzle_map") != print_diff_set.end()) {
+                    ConfigOptionInts *old_opt = m_full_print_config.option<ConfigOptionInts>("filament_nozzle_map", true);
+                    ConfigOptionInts *new_opt = new_full_config.option<ConfigOptionInts>("filament_nozzle_map", true);
+                    // Same groups: the engine wrote the fixed filaments back with their own nozzles.
+                    if (same_ams_grouping(m_config.filament_nozzle_map.values, new_opt->values, ams_nozzle_idx)) {
+                        print_diff_set.erase("filament_nozzle_map");
+                        full_config_diff.erase(std::remove(full_config_diff.begin(), full_config_diff.end(), "filament_nozzle_map"), full_config_diff.end());
+                        old_opt->set(new_opt);
+                        m_config.filament_nozzle_map = *new_opt;
+                    }
+                } else {
+                    // filament_nozzle_map is an engine output, not a GUI input, in manual mode
+                    print_diff_set.erase("filament_nozzle_map");
+                    full_config_diff.erase(std::remove(full_config_diff.begin(), full_config_diff.end(), "filament_nozzle_map"), full_config_diff.end());
+                }
             }
             std::vector<int> old_filament_map = m_config.filament_map.values;
             std::vector<int> new_filament_map = new_full_config.option<ConfigOptionInts>("filament_map", true)->values;
@@ -1800,16 +1826,22 @@ Print::ApplyStatus Print::apply(const Model &model, DynamicPrintConfig new_full_
             (unsigned int) config.support_filament.value;
         const double nozzle_diameter = support_filament == 0 && default_support_nozzle > EPSILON ?
             default_support_nozzle : nozzle_diameter_for_filament(m_full_print_config, support_filament);
-        try {
-            if (config.support_top_z_distance.value > EPSILON)
-                config.support_top_z_distance.value =
-                    multi_nozzle_support_top_z_distance(m_full_print_config, nozzle_diameter, config.support_top_z_distance.value);
-            if (config.support_bottom_z_distance.value > EPSILON)
-                config.support_bottom_z_distance.value =
-                    multi_nozzle_support_bottom_z_distance(m_full_print_config, nozzle_diameter, config.support_bottom_z_distance.value);
-        } catch (const ConfigurationError &) {
-            // No rule set for this printer model: Print::validate() reports it.
-        }
+        // Studio: like the other multi-diameter options, an object override does not apply. A gap set on the project
+        // (project_support_*_z_distance >= 0) is the user's gap; only auto follows the nozzle.
+        auto tune_gap = [&](ConfigOptionFloat &gap, const char *opt_key, double (*auto_gap)(const ConfigBase &, double, double)) {
+            if (const double user_gap = project_support_z_distance(m_full_print_config, opt_key); user_gap >= 0.) {
+                gap.value = user_gap;
+                return;
+            }
+            try {
+                if (gap.value > EPSILON)
+                    gap.value = auto_gap(m_full_print_config, nozzle_diameter, gap.value);
+            } catch (const ConfigurationError &) {
+                // No rule set for this printer model: Print::validate() reports it.
+            }
+        };
+        tune_gap(config.support_top_z_distance, "support_top_z_distance", multi_nozzle_support_top_z_distance);
+        tune_gap(config.support_bottom_z_distance, "support_bottom_z_distance", multi_nozzle_support_bottom_z_distance);
     };
     // The tuning depends on the mode and on the filament to nozzle mapping, neither of which is an object option.
     const bool multi_diameter_tuning_changed =
@@ -2424,6 +2456,17 @@ Print::ApplyStatus Print::apply(const Model &model, DynamicPrintConfig new_full_
             }
         }
     }
+
+    // Studio: whether the support generators keep the top gap instead of following the overhang nozzle. Switching
+    // between a user gap and auto can keep the same value yet change how the supports split the gap per overhang
+    // nozzle, so a flip regenerates the support on its own.
+    const bool support_top_z_fixed = multi_nozzle_diameter_mode_enabled(m_full_print_config) &&
+        project_support_z_distance(m_full_print_config, "support_top_z_distance") >= 0.;
+    for (PrintObject *object : m_objects)
+        if (support_top_z_fixed != object->m_support_top_z_fixed) {
+            update_apply_status(object->invalidate_step(posSupportMaterial));
+            object->m_support_top_z_fixed = support_top_z_fixed;
+        }
 
     // Update SlicingParameters for each object where the SlicingParameters is not valid.
     // If it is not valid, then it is ensured that PrintObject.m_slicing_params is not in use

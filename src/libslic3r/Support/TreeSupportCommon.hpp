@@ -100,8 +100,8 @@ struct TreeSupportMeshGroupSettings {
         this->support_top_distance      = scaled<coord_t>(slicing_params.gap_support_object);
         // Multi-diameter (Bambu Studio): the gap follows the nozzle printing the overhang. One gap serves the whole
         // object here, so take the largest region gap, capped at 0.2 mm as it also applies to the fine regions.
-        // A zero gap is the soluble interface contract and is never replaced.
-        if (multi_diameter && slicing_params.gap_support_object > EPSILON) {
+        // A zero gap is the soluble interface contract and is never replaced, and neither is a gap the user set.
+        if (multi_diameter && slicing_params.gap_support_object > EPSILON && ! print_object.support_top_z_fixed()) {
             static constexpr double max_organic_top_gap = 0.2;
             double top_gap = 0.;
             for (size_t region_id = 0; region_id < print_object.num_printing_regions(); ++ region_id) {

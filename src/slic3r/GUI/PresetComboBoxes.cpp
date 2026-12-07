@@ -2023,6 +2023,17 @@ void TabPresetComboBox::update()
             continue;
         }
 
+        // Studio: a user/project printer of a rack printer saved in the other multi-diameter mode is offered too;
+        // picking it switches the mode and lands on that preset.
+        if (m_type == Preset::TYPE_PRINTER && i != idx_selected && !preset.is_system && !preset.is_default && !preset.is_from_bundle()) {
+            const Preset *base = m_collection->get_preset_base(preset);
+            if (base != nullptr && base->is_system && supports_multi_nozzle_diameter_mode(base->config)) {
+                const bool preset_multi = m_preset_bundle->is_multi_nozzle_user_printer_preset(preset);
+                if (preset_multi != multi_mode)
+                    mode_targets[name] = {preset.name, preset_multi};
+            }
+        }
+
         // ORCA: Track bundle names for bundled presets
         if (preset.is_from_bundle()) {
              m_preset_bundle->bundles.ReadLock();
@@ -2082,6 +2093,8 @@ void TabPresetComboBox::update()
         for (std::map<wxString, std::pair<wxBitmap*, bool>>::iterator it = project_embedded_presets.begin(); it != project_embedded_presets.end(); ++it) {
             int item_id = Append(it->first, *it->second.first);
             SetItemTooltip(item_id, preset_descriptions[it->first]);
+            if (const auto target = mode_targets.find(it->first); target != mode_targets.end())
+                m_item_mode_targets.emplace(item_id, target->second);
             bool is_enabled = it->second.second;
             if (!is_enabled)
                 set_label_marker(item_id, LABEL_ITEM_DISABLED);
@@ -2095,6 +2108,8 @@ void TabPresetComboBox::update()
             int item_id = Append(it->first, *it->second.first);
             SetItemAlias(item_id, it->first);
             SetItemTooltip(item_id, preset_descriptions[it->first]);
+            if (const auto target = mode_targets.find(it->first); target != mode_targets.end())
+                m_item_mode_targets.emplace(item_id, target->second);
             bool is_enabled = it->second.second;
             if (!is_enabled)
                 set_label_marker(item_id, LABEL_ITEM_DISABLED);

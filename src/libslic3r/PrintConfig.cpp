@@ -976,6 +976,33 @@ std::vector<std::map<int, int>> get_extruder_ams_count(const std::vector<std::st
     return extruder_ams_counts;
 }
 
+int get_effective_ams_nozzle_idx(const ConfigBase &config)
+{
+    // Rack printers only: Orca has no other printer with an AMS-fed nozzle.
+    const auto *hotend_as_extruder = config.option<ConfigOptionBool>("handle_hotend_as_extruder");
+    if (hotend_as_extruder == nullptr || !hotend_as_extruder->value)
+        return -1;
+    // Bambu Studio's ams_nozzle_idx printer option: Orca does not define it, every rack profile keeps its default, slot 1.
+    const auto *ams_idx_opt = dynamic_cast<const ConfigOptionInts *>(config.option("ams_nozzle_idx"));
+    const int   ams_idx     = ams_idx_opt != nullptr && !ams_idx_opt->values.empty() ? ams_idx_opt->values.front() : 0;
+    if (ams_idx < 0)
+        return -1;
+    // An AMS with no nozzle in its slot feeds nothing.
+    const auto *nozzle_slot_opt = dynamic_cast<const ConfigOptionInts *>(config.option("extruder_nozzle_slot"));
+    if (nozzle_slot_opt != nullptr && !nozzle_slot_opt->values.empty() &&
+        std::find(nozzle_slot_opt->values.begin(), nozzle_slot_opt->values.end(), ams_idx) == nozzle_slot_opt->values.end())
+        return -1;
+    // A printer without an AMS connected has fixed nozzles only.
+    const auto *ams_count_opt = dynamic_cast<const ConfigOptionStrings *>(config.option("extruder_ams_count"));
+    if (ams_count_opt == nullptr)
+        return ams_idx;
+    for (const auto &extruder : get_extruder_ams_count(ams_count_opt->values))
+        for (const auto &slot : extruder)
+            if (slot.second > 0)
+                return ams_idx;
+    return -1;
+}
+
 std::vector<std::string> save_extruder_ams_count_to_string(const std::vector<std::map<int, int>> &extruder_ams_count)
 {
     std::vector<std::string> extruder_ams_count_str;
@@ -1026,6 +1053,22 @@ bool multi_nozzle_diameter_mode_enabled(const ConfigOptionResolver &config)
 {
     const auto *mode = config.option<ConfigOptionBool>("multi_nozzle_diameter_mode");
     return mode != nullptr && mode->value;
+}
+
+const char *project_support_z_distance_key(const std::string &opt_key)
+{
+    if (opt_key == "support_top_z_distance")
+        return project_support_top_z_distance_key;
+    if (opt_key == "support_bottom_z_distance")
+        return project_support_bottom_z_distance_key;
+    return nullptr;
+}
+
+double project_support_z_distance(const ConfigOptionResolver &config, const std::string &opt_key)
+{
+    const char *project_key = project_support_z_distance_key(opt_key);
+    const auto *opt         = project_key != nullptr ? config.option<ConfigOptionFloat>(project_key) : nullptr;
+    return opt != nullptr && opt->value >= 0. ? opt->value : -1.;
 }
 
 bool is_multi_nozzle_auto_option(const std::string &opt_key)
@@ -3850,6 +3893,28 @@ void PrintConfigDef::init_fff_params()
 
     def = this->add("multi_nozzle_diameter_mode", coBool);
     def->set_default_value(new ConfigOptionBool(false));
+
+    // Studio: the global support z gaps of multi-diameter mode. Project-only, like multi_nozzle_diameter_mode,
+    // and kept out of the static PrintConfig layout. -1 is auto: the gap follows the support nozzle.
+    def = this->add("project_support_top_z_distance", coFloat);
+    def->label = L("Top Z distance");
+    def->category = L("Support");
+    def->tooltip = L("The z gap between the top support interface and object. -1 means auto: the gap follows "
+                     "the support nozzle.");
+    def->sidetext = L("mm");
+    def->min = -1;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(-1));
+
+    def = this->add("project_support_bottom_z_distance", coFloat);
+    def->label = L("Bottom Z distance");
+    def->category = L("Support");
+    def->tooltip = L("The z gap between the bottom support interface and object. -1 means auto: the gap follows "
+                     "the support nozzle.");
+    def->sidetext = L("mm");
+    def->min = -1;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(-1));
 
     def = this->add("filament_nozzle_map", coInts);
     def->mode = comDevelop;

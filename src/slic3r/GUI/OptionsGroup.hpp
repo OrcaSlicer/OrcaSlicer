@@ -66,6 +66,9 @@ public:
 	std::string	label_path;
     bool        undo_to_sys{false}; // BBS: object config
     bool        toggle_visible{true}; // BBS: hide some line
+    // Studio: in multi-diameter mode the line can expand read-only rows with the value each nozzle diameter
+    // (0.2/0.4/0.6/0.8 mm) prints with, derived from this one.
+    bool        nozzle_diameter_mirror {false};
 
     size_t		full_width {0};
     widget_t	widget {nullptr};
@@ -327,6 +330,10 @@ public:
 	void 		set_config_category_and_type(const wxString &category, int type) { m_config_category = category; m_config_type = type; }
     void        set_config(DynamicPrintConfig* config) {
 		m_config = config; m_modelconfig = nullptr; }
+    const DynamicPrintConfig* get_config() const { return m_config; }
+    // Studio: options this returns a config for are read from and written to that config instead of m_config
+    // (the multi-diameter support gaps of the project config).
+    std::function<DynamicPrintConfig*(const std::string &opt_key)> m_redirect_config { nullptr };
 	Option		get_option(const std::string& opt_key, int opt_index = -1);
 	Line		create_single_option_line(const std::string& title, const std::string& path = std::string(), int idx = -1) /*const*/{
 		Option option = get_option(title, idx);

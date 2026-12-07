@@ -628,8 +628,15 @@ public:
 	// Column of the extruder's variant in the per-variant process vectors, as the extruder switch
 	// selects it; -1 when the printer has no such extruder variant.
 	int			extruder_variant_index(int extruder_id, NozzleVolumeType nozzle_type);
+	void		init_options_list() override;
+	void		update_custom_dirty(std::vector<std::string> &dirty_options, std::vector<std::string> &nonsys_options) override;
+
+protected:
+	void		on_value_change(const std::string& opt_key, const boost::any& value) override;
 
 private:
+	// Studio: multi-diameter mode edits the support z gaps of the project, single-diameter mode those of the preset.
+	void		toggle_project_support_z_distance_lines();
 	ogStaticText*	m_recommended_thin_wall_thickness_description_line = nullptr;
 	ogStaticText*	m_top_bottom_shell_thickness_explanation = nullptr;
 };

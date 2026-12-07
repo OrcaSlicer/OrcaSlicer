@@ -377,11 +377,13 @@ public:
     // they cannot use, and the Nozzle Settings dialog.
     void update_incompatible_nozzle_notifications();
     void open_rack_settings();
-    bool apply_multi_nozzle_diameter_mode(bool enabled);
-    // True when the pick was handled here: a single-diameter variant of the rack printer picked in multi-diameter mode.
+    // `target_printer` (turning the mode on only): a printer preset derived from the canonical printer to land on.
+    bool apply_multi_nozzle_diameter_mode(bool enabled, const std::string &target_printer = {});
+    // True when the pick was handled here: a single-diameter variant (system or user/project printer) of the rack
+    // printer picked in multi-diameter mode.
     bool select_printer_across_multi_nozzle_mode(const std::string &preset_name, bool allow_canonical = false);
     // Studio (the ">single" / ">multi" entries of the printer settings combo): leave multi-diameter mode onto the
-    // single-diameter system printer `preset_name`, or turn the mode on.
+    // single-diameter printer `preset_name`, or turn the mode on landing on `preset_name`.
     bool switch_printer_multi_nozzle_mode(const std::string &preset_name, bool to_multi);
     void sync_multi_nozzle_mode_from_project();
     // The mixed filaments the sidebar marks broken, as 0-based filament indices: a component deleted or past the physical

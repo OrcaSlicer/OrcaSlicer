@@ -8884,7 +8884,8 @@ void GCode::append_full_config(const Print &print, std::string &str)
         // Keep single-diameter G-code byte-identical, including its serialized config block.
         if (!multi_nozzle_diameter_mode_enabled(cfg) &&
             (key == "multi_nozzle_diameter_mode" || key == "filament_diameter_map" ||
-             key == "process_nozzle_diameter_mode" || key == "printer_nozzle_diameter_mode"))
+             key == "process_nozzle_diameter_mode" || key == "printer_nozzle_diameter_mode" ||
+             key == "project_support_top_z_distance" || key == "project_support_bottom_z_distance"))
             continue;
         if (!multi_nozzle_diameter_mode_enabled(cfg) && !rack_printer &&
             (key == "prime_tower_tail_speed_factor" || key == "prime_tower_tail_slowdown_volume" ||

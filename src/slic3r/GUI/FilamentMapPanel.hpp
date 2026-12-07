@@ -143,11 +143,14 @@ public:
                                 const std::vector<std::string> &type,
                                 const std::vector<int>         &filament_list,
                                 const std::vector<int>         &filament_map,
-                                const std::vector<int>         &filament_volume_map);
+                                const std::vector<int>         &filament_volume_map,
+                                const std::vector<int>         &filament_nozzle_map = {});
     ~FilamentMapMultiNozzlePanel();
 
     std::vector<int> GetFilamentMaps() const;
     std::vector<int> GetFilamentVolumeMaps() const;
+    // The AMS group as filament_nozzle_map, as Bambu Studio stores it; empty without an AMS box.
+    std::vector<int> GetFilamentNozzleMaps() const;
     bool Show(bool show = true) override;
 
 private:
@@ -164,6 +167,11 @@ private:
     Label                                  *m_errors{nullptr};
     std::vector<int>                        m_filament_map;
     std::vector<int>                        m_filament_volume_map;
+    std::vector<int>                        m_filament_nozzle_map;
+    // The AMS box of Bambu Studio: the rack slot of the AMS-fed nozzle, its flow type and its drop zone.
+    int                                     m_ams_nozzle_idx{-1};
+    NozzleVolumeType                        m_ams_volume_type{nvtStandard};
+    DragDropPanel                          *m_ams_zone{nullptr};
     wxTimer                                *m_timer{nullptr};
     bool                                    m_force_validation{false};
     bool                                    m_last_valid{true};

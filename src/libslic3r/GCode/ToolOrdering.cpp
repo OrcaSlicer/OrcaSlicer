@@ -1677,6 +1677,98 @@ static std::vector<MultiNozzleUtils::NozzleInfo> multi_diameter_nozzle_list(cons
     return result;
 }
 
+// Bambu Studio (build_manual_nozzle_map, manual grouping of a rack printer with an AMS-fed nozzle): the filaments of the
+// AMS group, the ones whose filament_nozzle_map entry is the AMS slot, print with the AMS-fed nozzle when it can lay
+// their flow and diameter. Every other filament takes a compatible fixed nozzle of its own, or a virtual nozzle appended
+// to the list when none is left. Empty when an AMS filament is selected for another diameter than the AMS-fed nozzle.
+static std::vector<int> build_manual_nozzle_map(const PrintConfig &print_config, std::vector<MultiNozzleUtils::NozzleInfo> &nozzle_list,
+                                                const std::vector<unsigned int> &used_filaments, int ams_nozzle_idx, size_t filament_nums,
+                                                bool multi_diameter)
+{
+    std::vector<int>                fnmap(filament_nums, ams_nozzle_idx >= 0 ? ams_nozzle_idx : 0);
+    const auto                     &ufnm  = print_config.filament_nozzle_map.values;
+    const auto                     &fvmap = print_config.filament_volume_map.values;
+    // Orca reads the nozzle diameter selected for a filament in multi-diameter mode only; with one diameter for the
+    // whole print every nozzle of another diameter is marked as not installed.
+    const std::vector<std::string>  no_diameters;
+    const auto                     &selected_diameters = multi_diameter ? print_config.filament_diameter_map.values : no_diameters;
+
+    auto compatible = [](int nozzle_vt, int filament_vt) {
+        return nozzle_vt == nvtHybrid || filament_vt == nvtHybrid || nozzle_vt == filament_vt;
+    };
+    auto in_ams_group = [&](unsigned int f) { return ams_nozzle_idx >= 0 && f < ufnm.size() && ufnm[f] == ams_nozzle_idx; };
+
+    std::set<int>     used_fixed;
+    const std::string virtual_diameter = print_config.nozzle_diameter.values.empty() ? std::string() :
+                                                                                         format_diameter_to_str(print_config.nozzle_diameter.values.front());
+    for (unsigned int f : used_filaments) {
+        int req_vol = f < fvmap.size() ? fvmap[f] : int(nvtStandard);
+        if (req_vol < 0 || req_vol > int(nvtMaxNozzleVolumeType))
+            req_vol = int(nvtStandard);
+
+        // The AMS-fed nozzle keeps a filament only when it can print its flow.
+        const bool ams_flow_ok = ams_nozzle_idx >= 0 && ams_nozzle_idx < int(nozzle_list.size()) &&
+                                 compatible(int(nozzle_list[ams_nozzle_idx].volume_type), req_vol);
+        if (in_ams_group(f) && ams_flow_ok) {
+            if (f < selected_diameters.size() && !selected_diameters[f].empty() && nozzle_list[ams_nozzle_idx].diameter != selected_diameters[f])
+                return {};
+            fnmap[f] = ams_nozzle_idx;
+            continue;
+        }
+
+        int chosen = -1;
+        for (const auto &n : nozzle_list) {
+            if (!n.installed || n.group_id == ams_nozzle_idx || used_fixed.count(n.group_id))
+                continue;
+            if (f < selected_diameters.size() && !selected_diameters[f].empty() && n.diameter != selected_diameters[f])
+                continue;
+            if (compatible(int(n.volume_type), req_vol)) {
+                chosen = n.group_id;
+                break;
+            }
+        }
+        if (chosen < 0) {
+            MultiNozzleUtils::NozzleInfo virtual_nozzle;
+            virtual_nozzle.diameter    = f < selected_diameters.size() && !selected_diameters[f].empty() ? selected_diameters[f] : virtual_diameter;
+            virtual_nozzle.volume_type = NozzleVolumeType(req_vol);
+            virtual_nozzle.extruder_id = 0;
+            virtual_nozzle.group_id    = int(nozzle_list.size());
+            virtual_nozzle.installed   = true;
+            chosen                     = virtual_nozzle.group_id;
+            nozzle_list.emplace_back(std::move(virtual_nozzle));
+        }
+        used_fixed.insert(chosen);
+        fnmap[f] = chosen;
+    }
+    return fnmap;
+}
+
+// Manual grouping of a rack printer with an AMS connected, as Bambu Studio: the nozzles of the rack by slot, the
+// AMS-fed nozzle included. Empty when the printer is not a rack printer, has no AMS connected or no usable nozzle in the
+// AMS slot; the grouping then stays Orca's.
+static std::vector<MultiNozzleUtils::NozzleInfo> rack_ams_manual_nozzle_list(const Print &print, int &ams_nozzle_idx)
+{
+    ams_nozzle_idx = -1;
+    const PrintConfig &print_config = print.config();
+    if (!print_config.handle_hotend_as_extruder.value)
+        return {};
+    const int ams_idx = get_effective_ams_nozzle_idx(print.full_print_config());
+    if (ams_idx < 0)
+        return {};
+    std::vector<MultiNozzleUtils::NozzleInfo> nozzles = multi_diameter_nozzle_list(print.full_print_config());
+    // With one diameter for the whole print, a nozzle of another diameter prints nothing.
+    if (!multi_nozzle_diameter_mode_enabled(print.full_print_config()) && !print_config.nozzle_diameter.values.empty()) {
+        const std::string active = format_diameter_to_str(print_config.nozzle_diameter.values.front());
+        for (auto &nozzle : nozzles)
+            if (nozzle.diameter != active)
+                nozzle.installed = false;
+    }
+    if (ams_idx >= int(nozzles.size()) || !nozzles[ams_idx].installed)
+        return {};
+    ams_nozzle_idx = ams_idx;
+    return nozzles;
+}
+
 // Per-extruder physical nozzle groups.
 // Orca: bounds-guards the nozzle_volume_type / extruder_max_nozzle_count arrays, which may be
 // shorter than the extruder count on some profiles.
@@ -2059,6 +2151,17 @@ MultiNozzleUtils::LayeredNozzleGroupResult ToolOrdering::get_recommended_filamen
         };
 
         if (has_multiple_nozzle && mode == FilamentMapMode::fmmManual) {
+            // A rack printer with an AMS connected: the AMS group of the filament grouping dialog, as Bambu Studio.
+            int  ams_nozzle_idx = -1;
+            auto ams_nozzles    = rack_ams_manual_nozzle_list(*print, ams_nozzle_idx);
+            if (ams_nozzle_idx >= 0) {
+                auto map = build_manual_nozzle_map(print_config, ams_nozzles, used_filaments, ams_nozzle_idx, filament_nums,
+                                                   multi_nozzle_diameter_mode_enabled(print->full_print_config()));
+                if (map.empty())
+                    throw Slic3r::RuntimeError(_L("Nozzle assignment error: no compatible fixed nozzle is available for the fixed filament group. Please check the nozzle setup or regroup."));
+                auto result_opt = LayeredNozzleGroupResult::create(map, ams_nozzles, used_filaments);
+                return result_opt ? *result_opt : LayeredNozzleGroupResult();
+            }
             auto manual_filament_map = print_config.filament_map.values;
             std::transform(manual_filament_map.begin(), manual_filament_map.end(), manual_filament_map.begin(), [](int v) { return v - 1; });
             ret = calc_filament_group_for_manual_multi_nozzle(manual_filament_map, context);
