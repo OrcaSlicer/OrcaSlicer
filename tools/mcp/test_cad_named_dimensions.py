@@ -252,6 +252,25 @@ def scenario_refused(client, test):
                item_of(client, sketch, index)["name"], "width")
 
 
+def scenario_edit(client, test):
+    """The height named and bound to h, then the top line split: both stay on the height."""
+    sketch = part(client, second=True)
+    height = [i for i, item in listed(client, sketch) if item["type"] == "distance"][1]
+    cad(client, "sketch_name_dimension", sketch=sketch, index=height, name="height")
+    cad(client, "design_set_variable", name="h", expr="12")
+    cad(client, "feature_set_expression", feature=sketch, field="dim:height", expr="h")
+    test.near("h of 12 puts the volume at 1200", state(client)["volume"], 1200, VOL_T)
+
+    cad(client, "sketch_edit", sketch=sketch)
+    cad(client, "sketch_split", at=[7, 10])   # the line is where it was drawn
+    cad(client, "sketch_finish")
+    test.near("the split leaves the volume at 1200", state(client)["volume"], 1200, VOL_T)
+    named = [item for _, item in listed(client, sketch) if item.get("name")]
+    test.equal("one dimension is still named height and bound to h",
+               [(item["name"], item.get("expr"), item["type"]) for item in named], [("height", "h", "distance")])
+    test.near("and it is the 12", named[0]["value"] if named else 0, 12, VOL_T)
+
+
 def main():
     client, _ = orca_mcp.session_client()
     client.exact_numbers = True
@@ -261,6 +280,7 @@ def main():
     # scenario() runs its scenario with no argument, so each one's client and Checks are bound here.
     test.scenario("the distance of 20 named width", lambda: scenario_name(client, test))
     test.scenario("the dimension bound to w and then to 25", lambda: scenario_binding(client, test))
+    test.scenario("the name and binding through a split", lambda: scenario_edit(client, test))
     test.scenario("the name removed and the geometry left", lambda: scenario_unnamed(client, test))
     test.scenario("the part read back out of dims.3mf", lambda: scenario_file(client, test))
     test.scenario("the named dimension's refusals", lambda: scenario_refused(client, test))

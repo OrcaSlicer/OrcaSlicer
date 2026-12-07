@@ -1135,6 +1135,9 @@ public:
     // references pointing at the same objects, which a bare `enabled` flip does not.
     bool set_feature_enabled(int index, bool enabled);
     bool replace_feature(int index, const CadFeature& edited);
+    // `now` is the sketch `was` after an edit of its constraints: moves was's dimension names and "dim:N" bindings to
+    // where each constraint went (SketchEntityConstraintDef::origin), and drops those of the constraints that are gone.
+    static void carry_dimensions(const CadFeature& was, CadFeature& now);
     // replace_sketch_extrude: a box is two linked features (Sketch + Extrude);
     //   overwrite both slots from one `edited` candidate (sketch params ->
     //   features[sketch_idx], extrude params -> features[extrude_idx]), keeping

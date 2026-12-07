@@ -150,6 +150,7 @@ void DesignSketchTool::begin_edit(const std::vector<SketchEntity>& entities,
     begin(plane, Mode::Select);
     m_entities    = entities;
     m_constraints = constraints;
+    for (int i = 0; i < int(m_constraints.size()); ++i) m_constraints[i].origin = i;
     rebuild_features_from_entities();
     resolve_live();
 }
@@ -1437,6 +1438,13 @@ double DesignSketchTool::measure_dim(const DimAnnot& a) const
 // Operand order is ignored: a Distance from A to B is the same constraint as B to A, and so is
 // an Angle. Returns the index, so callers can keep the annotation's `con` link pointing at the
 // constraint that is actually live — which is what makes the next edit an update too.
+void DesignSketchTool::replace_constraint(int i, const SketchEntityConstraintDef& c)
+{
+    const int origin        = m_constraints[i].origin;   // the same constraint with other values
+    m_constraints[i]        = c;
+    m_constraints[i].origin = origin;
+}
+
 int DesignSketchTool::upsert_constraint(const SketchEntityConstraintDef& c)
 {
     auto same_operands = [&](const SketchEntityConstraintDef& o) {
@@ -1445,7 +1453,7 @@ int DesignSketchTool::upsert_constraint(const SketchEntityConstraintDef& c)
     };
     for (int i = 0; i < int(m_constraints.size()); ++i)
         if (m_constraints[i].type == c.type && same_operands(m_constraints[i])) {
-            m_constraints[i] = c;
+            replace_constraint(i, c);
             return i;
         }
     m_constraints.push_back(c);
@@ -2546,7 +2554,7 @@ void DesignSketchTool::set_dimension_value(double v)
     }
     a.value = v;
     if (a.con >= 0 && a.con < int(m_constraints.size()))
-        m_constraints[a.con] = constraint_for(a);
+        replace_constraint(a.con, constraint_for(a));
     resolve_live();
     if (!m_solve_ok)
         notify(format(_u8L("%1% cannot be satisfied — the sketch is over-constrained"), dimtype_title(a.kind)));

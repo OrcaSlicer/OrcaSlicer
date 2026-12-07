@@ -179,6 +179,9 @@ struct SketchEntityConstraintDef {
     double          value{0.0};
     int             ec{-1};                             // third entity ref (Symmetric axis)
     SketchPointRole rc{SketchPointRole::P0};            // role within ec
+    // While a committed sketch is edited: this constraint's index in it, -1 for a new one. Not saved. It is what
+    // CadDocument::carry_dimensions() moves a dimension's name and binding by.
+    int             origin{-1};
     template<class Archive> void serialize(Archive& ar) { ar(type, ea, eb, ra, rb, value, ec, rc); }
 };
 

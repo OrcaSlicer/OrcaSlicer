@@ -3545,6 +3545,7 @@ DesignPanel::DesignPanel(wxWindow* parent)
                 edited.entities           = ents;
                 edited.entity_constraints = cons;
                 edited.plane              = plane;
+                CadDocument::carry_dimensions(m_doc.features[m_edit_index], edited);
                 if (m_doc.replace_feature(m_edit_index, edited)) {
                     if (!cons.empty()) m_doc.solve_sketch_feature(m_edit_index);
                     m_doc.recompute();
@@ -9196,7 +9197,11 @@ void DesignPanel::delete_constraint(int idx)
     if (idx < 0 || idx >= int(feat.entity_constraints.size()))
         return;
     m_doc.checkpoint();   // undo boundary: deleting a constraint
-    feat.entity_constraints.erase(feat.entity_constraints.begin() + idx);
+    CadFeature next = feat;
+    for (int i = 0; i < int(next.entity_constraints.size()); ++i) next.entity_constraints[i].origin = i;
+    next.entity_constraints.erase(next.entity_constraints.begin() + idx);
+    CadDocument::carry_dimensions(feat, next);
+    feat = std::move(next);
     // Re-solve the remaining system (deleting a constraint can only free DoF, so it
     // cannot fail for over-constraint; ignore the bool and refresh either way).
     m_doc.solve_sketch_feature(m_constrain_feat);

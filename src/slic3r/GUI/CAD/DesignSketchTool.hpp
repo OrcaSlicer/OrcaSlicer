@@ -644,6 +644,7 @@ public:
     bool try_add_constraints(const std::vector<SketchEntityConstraintDef>& cands);
     // Drop constraint `idx` from the live session and re-solve.
     bool remove_constraint(int idx);
+    void replace_constraint(int i, const SketchEntityConstraintDef& c);
     // The CONSTRAIN bar's commit: try_add_constraints, then the live solve that refreshes dof().
     // Returns the index of the first new constraint, -1 when the batch was rolled back.
     int  constrain_scripted(const std::vector<SketchEntityConstraintDef>& defs);

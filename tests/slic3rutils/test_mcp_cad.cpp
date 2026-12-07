@@ -6706,3 +6706,75 @@ TEST_CASE("a dimension shows its name or expression instead of its value while n
     CHECK_THAT(failure([&] { GUI::Mcp::cad_flag_arg({{"show", 1}}, "show", "sketch_show_dimension_names", true); }),
                ContainsSubstring("sketch_show_dimension_names: show must be true or false"));
 }
+
+TEST_CASE("a dimension's name and binding stay on it when the sketch is edited", "[Mcp][CAD]")
+{
+    using R = SketchPointRole; using T = SketchConstraintType;
+    // 20 x 10 rectangle: the top line's Horizontal first, so cutting that line shifts every index after it.
+    const std::vector<SketchEntity> rect = {line(0, 0, 20, 0), line(20, 0, 20, 10), line(20, 10, 0, 10), line(0, 10, 0, 0)};
+    const std::vector<SketchEntityConstraintDef> cons = {
+        constraint(T::Horizontal, 2, R::P0, 2, R::P1), constraint(T::Horizontal, 0, R::P0, 0, R::P1),
+        constraint(T::Distance, 0, R::P0, 0, R::P1, 20), constraint(T::Distance, 1, R::P0, 1, R::P1, 10),
+        constraint(T::Vertical, 1, R::P0, 1, R::P1),   constraint(T::Vertical, 3, R::P0, 3, R::P1),
+        constraint(T::Coincident, 0, R::P1, 1, R::P0), constraint(T::Coincident, 1, R::P1, 2, R::P0),
+        constraint(T::Coincident, 2, R::P1, 3, R::P0), constraint(T::Coincident, 3, R::P1, 0, R::P0),
+        constraint(T::Fix, 0, R::P0, -1, R::P0)};
+    const auto build = [&](CadDocument& doc) {
+        const int sk = doc.add_sketch_entities(rect, SketchPlane::XY(), "Sketch", cons);
+        doc.features[sk].dim_names[3] = "height";
+        doc.features[sk].expr["dim:3"] = "h";
+        doc.variables["h"] = "12";
+        doc.add_extrude(sk, 5.0, false, BooleanMode::New, "Extrude");
+        REQUIRE(doc.recompute());
+        REQUIRE_THAT(doc.body_mass_properties(0).volume, WithinAbs(1200.0, 1e-3));
+        return sk;
+    };
+    // What finishing a re-opened sketch does with the tool's entities and constraints.
+    const auto finish = [](CadDocument& doc, int sk, const GUI::DesignSketchTool& tool) {
+        CadFeature edited         = doc.features[sk];
+        edited.entities           = tool.entities();
+        edited.entity_constraints = tool.constraints();
+        CadDocument::carry_dimensions(doc.features[sk], edited);
+        REQUIRE(doc.replace_feature(sk, edited));
+    };
+    const auto height_dim = [](const CadFeature& f) {
+        REQUIRE(f.dim_names.size() == 1);
+        const int at = f.dim_names.begin()->first;
+        CHECK(f.dim_names.begin()->second == "height");
+        REQUIRE(f.expr.size() == 1);
+        CHECK(f.expr.begin()->first == "dim:" + std::to_string(at));
+        return f.entity_constraints.at(size_t(at));
+    };
+
+    {   // split the top line
+        CadDocument doc;
+        const int   sk = build(doc);
+        GUI::DesignSketchTool tool;
+        tool.begin_edit(doc.features[sk].entities, doc.features[sk].entity_constraints, doc.features[sk].plane);
+        int picked = -1, second = -1;
+        REQUIRE(tool.split_scripted(Vec2d(7, doc.features[sk].entities[2].p0.y()), 1.0, picked, second));
+        finish(doc, sk, tool);
+        CHECK(height_dim(doc.features[sk]).ea == 1);
+        CHECK_THAT(doc.body_mass_properties(0).volume, WithinAbs(1200.0, 1e-3));
+    }
+    {   // delete a constraint before it
+        CadDocument doc;
+        const int   sk = build(doc);
+        GUI::DesignSketchTool tool;
+        tool.begin_edit(doc.features[sk].entities, doc.features[sk].entity_constraints, doc.features[sk].plane);
+        REQUIRE(tool.remove_constraint(0));
+        finish(doc, sk, tool);
+        CHECK(height_dim(doc.features[sk]).ea == 1);
+        CHECK_THAT(doc.body_mass_properties(0).volume, WithinAbs(1200.0, 1e-3));
+    }
+    {   // deleting the named dimension drops its name and binding
+        CadDocument doc;
+        const int   sk = build(doc);
+        GUI::DesignSketchTool tool;
+        tool.begin_edit(doc.features[sk].entities, doc.features[sk].entity_constraints, doc.features[sk].plane);
+        REQUIRE(tool.remove_constraint(3));
+        finish(doc, sk, tool);
+        CHECK(doc.features[sk].dim_names.empty());
+        CHECK(doc.features[sk].expr.empty());
+    }
+}

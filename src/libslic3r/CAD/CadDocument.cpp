@@ -5307,6 +5307,24 @@ static int remap_feature_refs(CadFeature& f, const std::vector<CadBody>& was, co
     return lost;
 }
 
+void CadDocument::carry_dimensions(const CadFeature& was, CadFeature& now)
+{
+    std::map<int, std::string>         names;
+    std::map<std::string, std::string> expr;
+    for (const auto& [field, e] : now.expr)
+        if (field.rfind("dim:", 0) != 0) expr[field] = e;
+    std::set<int> moved;   // a constraint an edit copied keeps its name on the first of the two
+    for (int i = 0; i < int(now.entity_constraints.size()); ++i) {
+        const int from = now.entity_constraints[i].origin;
+        if (from < 0 || !moved.insert(from).second) continue;
+        if (const auto name = was.dim_names.find(from); name != was.dim_names.end()) names[i] = name->second;
+        if (const auto bound = was.expr.find("dim:" + std::to_string(from)); bound != was.expr.end())
+            expr["dim:" + std::to_string(i)] = bound->second;
+    }
+    now.dim_names = std::move(names);
+    now.expr      = std::move(expr);
+}
+
 bool CadDocument::recompute()
 {
     // Where a rebuild spends its time beyond the features themselves: logged when it took 20 ms or more.
