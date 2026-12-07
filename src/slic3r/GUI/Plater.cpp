@@ -6107,8 +6107,10 @@ void Sidebar::add_custom_filament(wxColour new_col, const std::string& preset_na
 
 bool Sidebar::is_new_project_in_gcode3mf()
 {
-    // A .gcode previewed with its own settings shows them here too, and is closed the same way.
-    if (p->plater->using_exported_file() || p->plater->gcode_settings_loaded()) {
+    // The change then goes ahead in the new project.
+    if (p->plater->gcode_settings_loaded())
+        return !p->plater->start_project_from_gcode_settings();
+    if (p->plater->using_exported_file()) {
         auto          filename = p->plater->get_preview_only_filename();
         auto          text     = wxString::Format(_L("After completing your operation, %s project will be closed and create a new project."), filename);
         MessageDialog dlg(wxGetApp().plater(), text, _L("Warning"),
@@ -7702,7 +7704,7 @@ struct Plater::priv
     bool ensure_belt_purge_tower();
     std::vector<BeltPurgeSignature> m_belt_purge_sigs;
     void delete_all_objects_from_model();
-    void reset(bool apply_presets_change = false, bool reload_presets = true);
+    void reset(bool apply_presets_change = false, bool reload_presets = true, bool keep_project_presets = false);
     void center_selection();
     void drop_selection();
     void mirror(Axis axis);
@@ -8034,7 +8036,8 @@ bool PlaterDropTarget::OnDropFiles(wxCoord x, wxCoord y, const wxArrayString &fi
     // load_gcode() shows the preview, so a G-code dropped in G-code preview mode doesn't flash the empty Prepare page.
     const bool gcode_on_gcode = m_plater.only_gcode_mode() &&
         std::all_of(filenames.begin(), filenames.end(), [](const wxString &filename) { return is_gcode_file(into_u8(filename)); });
-    if (! gcode_on_gcode) {
+    // A preview that loaded its settings is left for Prepare only once the person agrees.
+    if (! gcode_on_gcode && ! m_plater.gcode_settings_loaded()) {
         m_mainframe.select_tab(TAB_ID_PREPARE);
         if (wxGetApp().is_editor())
             m_plater.select_view_3D("3D");
@@ -8045,6 +8048,8 @@ bool PlaterDropTarget::OnDropFiles(wxCoord x, wxCoord y, const wxArrayString &fi
         const wxString &filename = filenames.Last();
         const wxString  file_extension = filename.substr(filename.length() - 4);
         if (file_extension.CmpNoCase(".svg") == 0) {
+            if (m_plater.gcode_settings_loaded() && !m_plater.start_project_from_gcode_settings())
+                return false;
             // BBS: GUI refactor: move sidebar to the left
             const wxPoint offset  = m_plater.GetPosition() + m_plater.p->current_panel->GetPosition();
             Vec2d mouse_position(x - offset.x, y - offset.y);
@@ -11312,7 +11317,7 @@ void Plater::priv::delete_all_objects_from_model()
     model.plates_custom_gcodes.clear();
 }
 
-void Plater::priv::reset(bool apply_presets_change, bool reload_presets)
+void Plater::priv::reset(bool apply_presets_change, bool reload_presets, bool keep_project_presets)
 {
     ++project_revision;
     // TakeSnapshot below and load_current_presets() further down each re-evaluate the
@@ -11395,11 +11400,13 @@ void Plater::priv::reset(bool apply_presets_change, bool reload_presets)
 
     wxGetApp().sidebar().printer_combox()->clear_selected_dev_id();
     //BBS: reset all project embedded presets
-    wxGetApp().preset_bundle->reset_project_embedded_presets();
-    if (apply_presets_change)
-        wxGetApp().apply_keeped_preset_modifications();
-    else if (reload_presets)
-        wxGetApp().load_current_presets(false, false);
+    if (!keep_project_presets) {
+        wxGetApp().preset_bundle->reset_project_embedded_presets();
+        if (apply_presets_change)
+            wxGetApp().apply_keeped_preset_modifications();
+        else if (reload_presets)
+            wxGetApp().load_current_presets(false, false);
+    }
 
     //BBS
     model.calib_pa_pattern.reset();
@@ -16736,7 +16743,7 @@ Print&          Plater::fff_print()         { return p->fff_print; }
 const SLAPrint& Plater::sla_print() const   { return p->sla_print; }
 SLAPrint&       Plater::sla_print()         { return p->sla_print; }
 
-int Plater::new_project(Ops::Prompts prompts, bool silent, const wxString& project_name, bool reload_presets)
+int Plater::new_project(Ops::Prompts prompts, bool silent, const wxString& project_name, bool reload_presets, bool keep_project_presets)
 {
     bool transfer_preset_changes = false;
     // BBS: save confirm
@@ -16785,10 +16792,11 @@ int Plater::new_project(Ops::Prompts prompts, bool silent, const wxString& proje
         // completes, so hold notifications until then to avoid firing on transient flips.
         ProjectDirtyStateManager::NotificationSuppressor dirty_notify_suppressor(p->dirty_state);
 
-        reset(transfer_preset_changes, reload_presets);
+        p->reset(transfer_preset_changes, reload_presets, keep_project_presets);
         reset_project_dirty_after_save();
         reset_project_dirty_initial_presets();
-        wxGetApp().update_saved_preset_from_current_preset();
+        if (!keep_project_presets)
+            wxGetApp().update_saved_preset_from_current_preset();
         update_project_dirty_from_presets();
 
         //reset project
@@ -16826,6 +16834,20 @@ int Plater::new_project(Ops::Prompts prompts, bool silent, const wxString& proje
     // clear_all() above also removed the missing-plugin notices; show them again for the current presets.
     refresh_missing_plugin_notifications();
     return wxID_YES;
+}
+
+bool Plater::start_project_from_gcode_settings()
+{
+    assert(gcode_settings_loaded());
+    // TRN %1% is the name of the G-code file being previewed.
+    const wxString message = format_wxstr(_L("%1% will be closed, and a new project will start with the settings it was sliced with. "
+                                             "Do you want to continue?"),
+                                          from_path(into_path(m_last_loaded_gcode).filename()));
+    if (MessageDialog(this, message, _L("Warning"), wxYES_NO | wxICON_WARNING).ShowModal() != wxID_YES)
+        return false;
+    // The preview has nothing to save.
+    new_project(Ops::Prompts::Skip, /*silent=*/false, wxString(), /*reload_presets=*/false, /*keep_project_presets=*/true);
+    return true;
 }
 
 LoadType determine_load_type(std::string filename, std::string override_setting = "");
@@ -17352,6 +17374,9 @@ bool Plater::add_model(bool imperial_units, std::string fname)
     if (fname.empty()) {
         wxGetApp().import_model(this, input_files);
         if (input_files.empty())
+            return false;
+        // Before the undo snapshot below, which would hold back the new project's.
+        if (gcode_settings_loaded() && !start_project_from_gcode_settings())
             return false;
 
         for (const auto& file : input_files)
@@ -19585,6 +19610,13 @@ static LoadType choose_3mf_load_type(Plater& plater, const fs::path& file)
     return determine_load_type(filename, !plater.model().objects.empty() && ask_when_relevant ? OPTION_PROJECT_LOAD_BEHAVIOUR_ALWAYS_ASK : "");
 }
 
+// Models added to a G-code preview that loaded its settings go into a new project with them; false if declined.
+static bool start_project_for_models(Plater& plater, LoadType first_3mf_action)
+{
+    const bool adds_models = first_3mf_action == LoadType::Unknown || first_3mf_action == LoadType::LoadGeometry;
+    return !adds_models || !plater.gcode_settings_loaded() || plater.start_project_from_gcode_settings();
+}
+
 //BBS: remove GCodeViewer as seperate APP logic
 bool Plater::load_files(const wxArrayString& filenames)
 {
@@ -19670,7 +19702,7 @@ bool Plater::load_files(const wxArrayString& filenames)
     auto other_file = std::vector<fs::path>{};
     auto res        = true;
 
-    if (this->m_only_gcode || this->m_exported_file) {
+    if ((this->m_only_gcode || this->m_exported_file) && !gcode_settings_loaded()) {
         if ((loadfiles_type == LoadFilesType::SingleOther)
             || (loadfiles_type == LoadFilesType::MultipleOther)) {
             show_info(this, _L("Unable to add models in preview mode"), _L("Add Models"));
@@ -19701,6 +19733,10 @@ bool Plater::load_files(const wxArrayString& filenames)
         first_3mf_action = choose_3mf_load_type(*this, *first_3mf);
         if (first_3mf_action == LoadType::Unknown)
             return false;
+    }
+    if (!start_project_for_models(*this, first_3mf_action))
+        return false;
+    if (first_3mf != normal_paths.end()) {
         const bool contains_zip = std::any_of(normal_paths.begin(), normal_paths.end(), [](const fs::path& path) {
             return boost::algorithm::iends_with(path.string(), ".zip");
         });
@@ -19864,6 +19900,11 @@ void Plater::add_file()
         first_3mf_action = choose_3mf_load_type(*this, *first_3mf);
         if (first_3mf_action == LoadType::Unknown)
             return;
+    }
+    // Before the undo snapshots below, which would hold back the new project's.
+    if (!start_project_for_models(*this, first_3mf_action))
+        return;
+    if (first_3mf != paths.end()) {
         if (first_3mf_action == LoadType::LoadGeometry) {
             Plater::TakeSnapshot snapshot(this, snapshot_label);
             if (!load_files(paths, LoadStrategy::LoadModel, false).empty()) {

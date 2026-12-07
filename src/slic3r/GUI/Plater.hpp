@@ -442,9 +442,11 @@ public:
 
     // Prompts::Skip starts it without the question about the unsaved project and modified presets. `silent` leaves
     // the shown tab as it is and sends plugins no NewProject event, for a reset that clears the way for another
-    // project rather than starting one.
+    // project rather than starting one. `keep_project_presets` keeps the selected presets and their unsaved changes.
     int new_project(Ops::Prompts prompts = Ops::Prompts::Ask, bool silent = false, const wxString& project_name = wxString(),
-                    bool reload_presets = true);
+                    bool reload_presets = true, bool keep_project_presets = false);
+    // Asks, then replaces a G-code preview that loaded its settings with a new project using them; false if declined.
+    bool start_project_from_gcode_settings();
     // BBS: save & backup
     void load_project(wxString const & filename = "", wxString const & originfile = "-");
     // `path` saves there without asking (automation); empty keeps the interactive behaviour.

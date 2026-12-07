@@ -1899,6 +1899,11 @@ void MainFrame::fit_tab_labels()
 
 bool MainFrame::preview_only_hint()
 {
+    // new_project() selects Prepare itself.
+    if (m_plater && m_plater->gcode_settings_loaded()) {
+        m_plater->start_project_from_gcode_settings();
+        return false;
+    }
     if (m_plater && (m_plater->only_gcode_mode() || (m_plater->using_exported_file()))) {
         BOOST_LOG_TRIVIAL(info) << boost::format("skipped tab switch from %1% to %2% in preview mode")%m_tabpanel->GetSelectedPageName() %wxString(TAB_ID_PREPARE);
 
@@ -2047,7 +2052,8 @@ bool MainFrame::can_open_project() const
 
 bool  MainFrame::can_add_models() const
 {
-    return (m_plater && !m_plater->is_background_process_slicing() && !m_plater->only_gcode_mode() && !m_plater->using_exported_file());
+    return (m_plater && !m_plater->is_background_process_slicing() &&
+            (!m_plater->only_gcode_mode() || m_plater->gcode_settings_loaded()) && !m_plater->using_exported_file());
 }
 
 bool MainFrame::can_save() const
