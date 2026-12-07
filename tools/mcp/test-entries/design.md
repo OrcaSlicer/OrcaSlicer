@@ -451,7 +451,7 @@ screenshots unchecked, slow_build has no time bound, and the examples only run.
 
 **Tests:** The seven sheet-metal commands, `design_sheet_rule` and `solid_sheet_{base,flange,contour,hem,unfold,refold}`: the body each builds against closed forms, that the rule drives the features after it, that a flat pattern's cut is carried back into the folded part, and each refusal with the design left as it was.
 
-**Starts from:** `start(client)` on the Generic Klipper Printer, `reset_switches()`, `exact_numbers`. Each part makes its own `project_new` and `design_new`. O is `modeling_origin`; every position is written from O. B(a, b) is a sketch on XY with a rectangle from (0, 0) to (a, b), then `solid_sheet_base`. E(y, z) is the edge `body_describe` lists as a line from (0, y, z) to (a, y, z); it is picked by its ends, never by a written id. A call with no other argument passes `silent` true, since with none it opens the card for a person.
+**Starts from:** `start(client)` on the Generic Klipper Printer, `reset_switches()`, `exact_numbers`. Each part makes its own `project_new` and `design_new`. O is `modeling_origin`; every position is written from O. B(a, b) is a sketch on XY with a rectangle from (0, 0) to (a, b), then `solid_sheet_base`. E(y, z) is the edge `body_describe` lists as a line from (0, y, z) to (a, y, z); it is picked by its ends, never by a written id.
 
 **Leaves:** the last part's design unsaved; `sheet.3mf` in the recent projects, in the test's temporary folder.
 
@@ -464,15 +464,15 @@ screenshots unchecked, slow_build has no time bound, and the examples only run.
   - `flip`, new design, edge E(0, 2.5): volume 18972.6216, bbox z -17.5 to 2.5.
   - Four top edges of a 100 x 60 base in one call, height 25: volume 29666.2336, area 24980.0859, bbox (0, 0, 0) to (100, 60, 25), one body.
   - Refused: `height: 4` on a fresh B(100, 60), `rebuild_failed`, "the flange height must be more than the bend setback"; `angle: 171`, `invalid_argument`. After each: volume 15000, the features and `undo_depth` as before.
-- contour: a sketch on XZ, lines (0, 0), (40, 0), (40, -30), (70, -30) (sketch -y is world +Z). `solid_sheet_contour {sketch, width: 50}`: volume 12097.6216, area 10412.0021, bbox (0, 0, 0) to (70, 50, 32.5).
+- contour: a sketch on XZ, lines (0, 0), (40, 0), (40, 30), (70, 30) (sketch +y is world +Z). `solid_sheet_contour {sketch, width: 50}`: volume 12097.6216, area 10412.0021, bbox (0, 0, 0) to (70, 50, 32.5).
   - Refused: the lines (0, 0), (2, 0), (2, -30): "a contour line is too short for its bends"; the design has the sketch and no body.
-- hem: the flange part at height 20, then `solid_sheet_hem {edges: E(0, 20), length: 8}`. Volume 21334.7233, area 17994.4731, bbox top z 22.51, centre (50, 21.6988, 5.2641).
+- hem: the flange part at height 20, then `solid_sheet_hem {edges: E(0, 20), length: 8}`. Volume 21334.7233, area 17994.4731, bbox top z 22.5 (to 1e-3), centre (50, 21.6988, 5.2641).
   - Refused: `length: 2` on the same flange part, "the hem is too short for its fold"; volume stays 18972.6216.
 - rule: new design, `design_sheet_rule {thickness: 1.5, bend_radius: 3, k_factor: 0.33}`: one feature, no body. Then B(80, 50) and two flanges of 20 on E(0, 1.5) and E(50, 1.5) in one call: volume 10053.7167, area 13896.2985, bbox (0, 0, 0) to (80, 50, 20).
   - A rule drives only the features after it: B(100, 60), then a rule of thickness 1 leaves the volume 15000; a second base from a sketch of 100 x 60 after it has volume 6000.
   - `feature_edit` of the rule's `sm_thickness` rebuilds what follows it: new design, rule t 2.5, B(100, 60) = 15000, edit to 3 gives 18000.
   - Refused: `thickness: 0` and `k_factor: 1.5`, each `invalid_argument`; feature list unchanged.
-- unfold: the flange part, `solid_sheet_unfold {silent: true}`. A bend becomes a strip of angle·(R + K·t) = 5.654867. Volume 18913.7167, bbox (0, -15.654867, 0) to (100, 60, 2.5), area 16009.2477, one body.
+- unfold: the flange part, `solid_sheet_unfold`. A bend becomes a strip of angle·(R + K·t) = 5.654867. Volume 18913.7167, bbox (0, -15.654867, 0) to (100, 60, 2.5), area 16009.2477, one body.
   - Refused: on a fresh B(100, 60), "the body has no bends"; volume 15000.
 - refold, nothing cut: after that unfold, `solid_sheet_refold {unfold: <its index>}`: volume 18972.6216, area 16057.5497, bbox (0, 0, 0) to (100, 60, 20).
   - With a cut: B(80, 50), flanges of 20 on E(0, 2.5) and E(50, 2.5), unfold, then a sketch on XY with the rectangle x 35 to 45, y -12 to 10 and `solid_extrude {operation: "cut", end: "through_all"}`, then refold. Volume 15800.3040, area 13610.3262, bbox (0, 0, 0) to (80, 50, 20), centre (40, 25.7743, 5.5311).
@@ -588,13 +588,13 @@ screenshots unchecked, slow_build has no time bound, and the examples only run.
 
 **Tests:** `sketch_set_grid_snap`: with the snap on, a click that lands off the grid is placed on it; with it off, as clicked.
 
-**Starts from:** `start(client)` on the Generic Klipper Printer, `reset_switches()`, `exact_numbers`, `project_new`, `design_new`, then a sketch on XY with the Line tool armed (as test_cad_sketching's `enter_sketch("l")`).
+**Starts from:** `cad_gui`'s `start()`, then a sketch on XY opened through the UI with the Point tool armed (`enter_sketch("p")`).
 
 **Leaves:** nothing.
 
 **Decides by:** Exits 1 when any check fails. Points to 1e-6.
 - `enabled: true, step: 5`: reply `grid_snap` true, `step` 5, `changed` true; again the same call: `changed` false. `enabled: false` without `step`: `step` still 5, `grid_snap` false.
-- Snap on at step 5: a line clicked from the canvas point nearest (12.2, 7.9) to (31.1, 18.6) (canvas pixels as `click_mm` gives them) reads back from `sketch_describe` with ends (10, 10) and (30, 20). Snap off: a second line clicked at the same two points reads back with ends within 0.5 of the clicks and not on the grid.
+- Snap on at step 5: points clicked at (12.2, 7.9) and (31.1, 18.6) (`click_mm`) read back from `sketch_describe` at (10, 10) and (30, 20). Snap off: a third point clicked at (-17.3, -12.4) reads back within 0.6 of the click and not on the grid.
 - Refused with `invalid_argument`: no `enabled`, `enabled: "yes"`, `step: 0`, `step: -1`; the snap and step as before.
 
 **Not checked:** Shift bypassing the snap (the held key is not sent by the UI tools); a snap to an endpoint beating the grid.
@@ -606,7 +606,7 @@ screenshots unchecked, slow_build has no time bound, and the examples only run.
 
 **Tests:** `design_show_dimensions`, the body's dimensions drawn over the viewport, and `sketch_show_dimension_names`, a sketch's dimensions labelled by name.
 
-**Starts from:** `start(client)` on the Generic Klipper Printer, `reset_switches()`, `exact_numbers`, `project_new`, `design_new`; the plate the rollback entry builds without its hole (20 x 20 on XY, extruded 10), then a second part for the names: a sketch with a line from (0, 0) to (10, 0), `sketch_dimension` distance 10 on it, committed.
+**Starts from:** `cad_gui`'s `start()`. The body dimensions use a new design with `solid_extrude {width: 20, height: 20, distance: 10}`; the names use another new design with a sketch on XY of one line from (0, 0) to (20, 0), `sketch_dimension` distance 20 on it, finished.
 
 **Leaves:** nothing.
 

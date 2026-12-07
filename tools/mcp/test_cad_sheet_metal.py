@@ -22,8 +22,8 @@ import cad_gui  # noqa: E402
 import checks  # noqa: E402
 import orca_mcp  # noqa: E402
 
-# The tolerances the entry decides by: volumes and areas to 1e-3, positions to 1e-4, and the hem's bbox top, which the
-# entry writes to two decimals, to 1e-3.
+# The tolerances the entry decides by: volumes and areas to 1e-3, positions to 1e-4, and the hem's bbox top, of a
+# curved surface, to 1e-3.
 VOL_T = AREA_T = 1e-3
 POS_T = 1e-4
 HEM_Z_T = 1e-3
@@ -276,8 +276,7 @@ def scenario_flange(client, test):
 def scenario_contour(client, test):
     """The contour swept along a polyline on XZ, and one whose line is too short for its bends."""
     origin = design_start(client)
-    # The entry writes the rise as -30, reading a sketch's -y as the world +Z; the app's sketch on XZ takes its +y to the
-    # world +Z, so the rise the entry's body stands at (its bbox reaches z 32.5) is drawn with +30.
+    # A sketch on XZ takes its +y to the world +Z.
     sketch = lines(client, "XZ", [(0, 0), (40, 0), (40, 30), (70, 30)])
     undo_before = cad(client, "design_describe")["undo_depth"]
     sheet(client, test, "the contour of width 50", "solid_sheet_contour", undo_before, sketch=sketch, width=50)
@@ -315,7 +314,7 @@ def scenario_hem(client, test):
     test.near("the hem of length 8: the centre of mass", at(origin, mass["center_of_mass"]),
               (50, 21.6988, 5.2641), POS_T)
     # The bend's outer surface, of radius R + t about an axis R below the wall's top edge, tops the part at 20 + t = 22.5.
-    # The entry's 22.51 carries the hem gap outward of it; the app's bbox of that curved surface holds 22.5 to 1e-3.
+    # The hem gap does not add to that height.
     test.near("the hem of length 8: the bbox top z", at(origin, scene["bodies"][0]["bbox"]["max"])[2], 22.5, HEM_Z_T)
 
 

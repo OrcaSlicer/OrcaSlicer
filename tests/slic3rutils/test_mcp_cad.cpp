@@ -6355,9 +6355,9 @@ TEST_CASE("the sheet rule drives the features after it, and a contour flange fol
     REQUIRE(plate.recompute());
     CHECK_THAT(volume_of(plate), WithinAbs(18000.0, 1e-3));
 
-    // On XZ the sketch's -y is the world's +z.
+    // On XZ the sketch's +y is the world's +z.
     CadDocument bent;
-    const int   sk = bent.add_sketch_entities({line(0, 0, 40, 0), line(40, 0, 40, -30), line(40, -30, 70, -30)}, SketchPlane::XZ(), "Sketch");
+    const int   sk = bent.add_sketch_entities({line(0, 0, 40, 0), line(40, 0, 40, 30), line(40, 30, 70, 30)}, SketchPlane::XZ(), "Sketch");
     CHECK(sheet(bent, "solid_sheet_contour", {{"sketch", sk}, {"width", 50}}) == "");
     CHECK(bent.features.back().type == CadFeatureType::SmContourFlange);
     CHECK_THAT(volume_of(bent), WithinAbs(12097.6216, 1e-3));
