@@ -349,6 +349,21 @@ TEST_CASE("Plugin host API reports unavailable GUI objects before Orca app initi
     }
 }
 
+TEST_CASE("Opening a project through the plugin host requires the GUI", "[PluginHost][Python]")
+{
+    ensure_python_initialized();
+    py::gil_scoped_acquire gil;
+    py::object host = import_orca_module().attr("host");
+
+    try {
+        host.attr("open_project")("/tmp/working.3mf", false);
+        FAIL("open_project unexpectedly succeeded without a wx application");
+    } catch (const py::error_already_set& error) {
+        CHECK(error.matches(PyExc_RuntimeError));
+        CHECK(std::string(error.what()).find("OrcaSlicer application is not initialized") != std::string::npos);
+    }
+}
+
 TEST_CASE("Plugin host API reports no GL details before the 3D view exists", "[PluginHost][Python]")
 {
     ensure_python_initialized();
