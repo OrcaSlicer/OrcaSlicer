@@ -1332,7 +1332,9 @@ void ToolOrdering::fill_wipe_tower_partitions(const PrintConfig &config, coordf_
     // of mm long, so it joins the tower layer below. The floor matches the towers' own WT_EPSILON
     // merge, which would otherwise size the joined tool changes with the sliver's height. The EPSILON
     // margin keeps layers sliced at exactly the minimum height, whose sums round below it, apart.
-    const double min_tower_layer_height = std::max(calc_min_layer_height(config), 1e-3);
+    // Multi-diameter mode slices on a grid finer than any nozzle prints, and its tower merges those grid steps
+    // into slabs itself as Bambu Studio's does, one result per layer: no layer joins there.
+    const double min_tower_layer_height = config.multi_nozzle_diameter_mode.value ? 0. : std::max(calc_min_layer_height(config), 1e-3);
     coordf_t     wipe_tower_print_z_last = 0.;
     // The layer that finishes the current tower layer, and whether any layer of it changes tools.
     LayerTools  *tower_layer_end         = nullptr;

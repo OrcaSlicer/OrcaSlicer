@@ -37,6 +37,16 @@ using namespace Slic3r;
 
 namespace {
 
+// The coordinate scaling factor is a global: a test that slices on another grid puts it back.
+struct ScalingFactorScope
+{
+    explicit ScalingFactorScope(double factor) : saved(SCALING_FACTOR) { SCALING_FACTOR = factor; }
+    ~ScalingFactorScope() { SCALING_FACTOR = saved; }
+    ScalingFactorScope(const ScalingFactorScope &) = delete;
+    ScalingFactorScope &operator=(const ScalingFactorScope &) = delete;
+    const double saved;
+};
+
 // Full config of a P3C plate. The rack holds a gap and an unhealthy nozzle, so a hotend index that was
 // renumbered instead of read from the rack slot shows up in the tests.
 //   slot 0: 0.4 Standard    slot 1: empty           slot 2: 0.6 Standard   slot 3: 0.6 High Flow
@@ -363,7 +373,7 @@ TEST_CASE("Multi diameter features that are not ported fail with their own valid
 {
     const std::string feature = GENERATE(std::string("spiral vase"), std::string("this prime tower type"),
         std::string("a chosen brim filament"),
-        std::string("variable layer height"),
+        std::string("variable layer height grid"),
         std::string("different nozzle diameters for the inner and outer walls"),
         std::string("different nozzle diameters for the solid infill and the top or bottom surfaces"), std::string("layer height grid"));
     DynamicPrintConfig config = p3c_config({"0.4", "0.6"});
@@ -383,13 +393,15 @@ TEST_CASE("Multi diameter features that are not ported fail with their own valid
     // Only printers of other vendors build the type 2 tower.
     if (feature == "this prime tower type")
         print.is_BBL_printer() = false;
-    if (feature == "variable layer height") {
-        model.objects.front()->layer_height_profile.set({0., 0.2, 6., 0.2});
+    // A profile is laid on the grid like the layer height: 0.05 mm layers make 0.025 mm grid steps.
+    if (feature == "variable layer height grid") {
+        const double top = model.objects.front()->max_z();
+        model.objects.front()->layer_height_profile.set({0., 0.2, 0.5 * top, 0.2, 0.5 * top, 0.05, top, 0.05});
         print.apply(model, config);
     }
     const StringObjectException error = print.validate();
     CAPTURE(feature, error.string);
-    const std::string expected = feature == "layer height grid" ?
+    const std::string expected = feature == "layer height grid" || feature == "variable layer height grid" ?
         std::string("Multi-diameter layer heights must fit the pinned 0.2 mm nozzle grid.") :
         "Multi-diameter mode does not support " + feature + " yet.";
     CHECK(error.string == expected);
@@ -1453,8 +1465,9 @@ TEST_CASE("Rack printers grow the organic tree supports of Bambu Studio", "[Mult
         // (Branches merge on the way down only within the reach of Bambu Studio, so a few more trunks start.)
         CHECK(base[600] < 2. * base[3000]);
         CHECK(base[300] > 5. * base[600]);
-        // Two interface layers and the partial one of the branch tips below them.
-        CHECK(support.interface_z == std::set<int>{9000, 9300, 9600});
+        // Two interface layers. As in Bambu Studio 2.9.2 the branch tips below them are plain support at this
+        // layer height, see the test of the tip layer below.
+        CHECK(support.interface_z == std::set<int>{9300, 9600});
         // On the T model of the parity runs Bambu Studio 2.9.2 lays 306.9 mm (0.4 nozzle, 0.2 mm) where this tree
         // takes 308.8 mm, and 361.2 mm (0.6 nozzle, 0.3 mm) where this tree takes 364.9 mm. Before the merge reach
         // of Bambu Studio was ported this tree took 88.3 mm here and 291.1 mm on the T model.
@@ -1465,6 +1478,89 @@ TEST_CASE("Rack printers grow the organic tree supports of Bambu Studio", "[Mult
         CHECK(support.interface_z == std::set<int>{9300, 9600});
         CHECK_THAT(support.filament, Catch::Matchers::WithinRel(118.01, 0.03));
     }
+}
+
+TEST_CASE("Rack printers print the tips of an organic tree as interface only where Bambu Studio does", "[MultiDiameter][Support][Rack]")
+{
+    // Measured on Bambu Studio 2.9.2 with the T model: the layer of branch tips right below the two interface layers
+    // is a partial interface layer with the default 0.8 mm tip diameter at 0.05, 0.08, 0.1 and 0.2 mm layers, and
+    // plain support at 0.12, 0.16, 0.24, 0.28 and 0.3 mm layers and with tip diameters of 0.4, 0.6, 1, 1.2 and 1.6 mm.
+    struct Case { const char *layer_height; const char *tip_diameter; size_t interface_layers; };
+    const Case test = GENERATE(
+        Case{"0.2",  "0.8", 3},
+        Case{"0.1",  "0.8", 3},
+        Case{"0.16", "0.8", 2},
+        Case{"0.12", "0.8", 2},
+        Case{"0.2",  "1",   2},
+        Case{"0.2",  "1.2", 2});
+    CAPTURE(test.layer_height, test.tip_diameter);
+    DynamicPrintConfig config = p3c_config({"0.4"}, false);
+    config.set_deserialize_strict({{"enable_support", "1"}, {"support_type", "tree(auto)"}, {"support_style", "organic"},
+        {"layer_height", test.layer_height}, {"tree_support_tip_diameter", test.tip_diameter}});
+    Print print;
+    Model model;
+    print.is_BBL_printer() = true;
+    Test::init_print({t_shape()}, print, model, config);
+    print.set_status_silent();
+    REQUIRE(print.validate().string.empty());
+    const PrintedSupport support = printed_support(read_job(print, Test::gcode(print)));
+    // The two interface layers, and the tips where they are one more.
+    CHECK(support.interface_z.size() == test.interface_layers);
+    REQUIRE(! support.interface_z.empty());
+    CHECK(*support.interface_z.rbegin() == support.top_z);
+}
+
+TEST_CASE("A hotend rack printer is sliced on the coordinate grid of Bambu Studio", "[MultiDiameter][Support][Rack][Grid]")
+{
+    // The factor of a rack printer is the 1e-5 of Bambu Studio whatever the current one is; other printers keep theirs.
+    DynamicPrintConfig rack_printer = reference_config({}, {"0.4"}, false);
+    REQUIRE(rack_printer.opt_bool("handle_hotend_as_extruder"));
+    DynamicPrintConfig other_printer = rack_printer;
+    other_printer.set_deserialize_strict({{"handle_hotend_as_extruder", "0"}});
+    for (const double current : {SCALING_FACTOR_INTERNAL, SCALING_FACTOR_INTERNAL_LARGE_PRINTER}) {
+        CHECK(printer_scaling_factor(rack_printer, current) == SCALING_FACTOR_INTERNAL_LARGE_PRINTER);
+        CHECK(printer_scaling_factor(other_printer, current) == current);
+    }
+    CHECK(printer_scaling_factor(DynamicPrintConfig(), SCALING_FACTOR_INTERNAL) == SCALING_FACTOR_INTERNAL);
+
+    // Support filament of Bambu Studio 2.9.2 under the T shape on a P3C with Bambu PLA Basic, in mm. The trees take
+    // discrete decisions (branch merges, wall counts) that fall differently on the 1 nm grid: there the strong tree
+    // takes 351.0 mm at 0.12 mm layers and 357.0 mm at 0.1 mm, the organic tree 310.3 mm at 0.16 mm and 368.9 mm
+    // with the 0.6 nozzle.
+    struct Case { std::string nozzle; std::string layer_height; std::string style; double bambu_studio; double tolerance; };
+    const Case test_case = GENERATE(
+        Case{"0.4", "0.12", "tree_strong", 337.93, 0.003},
+        Case{"0.4", "0.1",  "tree_strong", 374.76, 0.003},
+        Case{"0.4", "0.2",  "tree_strong", 333.59, 0.003},
+        Case{"0.4", "0.2",  "organic",     306.92, 0.005},
+        Case{"0.4", "0.16", "organic",     317.34, 0.005},
+        Case{"0.6", "0.3",  "organic",     361.19, 0.005});
+    CAPTURE(test_case.nozzle, test_case.layer_height, test_case.style);
+    // The 0.4 nozzle with its 0.20mm Standard process, the 0.6 nozzle with its 0.30mm Standard one.
+    DynamicPrintConfig config = test_case.nozzle == "0.4" ? reference_config({}, {"0.4"}, false) : p3c_config({"0.6"}, false);
+    config.set_deserialize_strict({{"enable_support", "1"}, {"support_type", "tree(auto)"}, {"support_style", test_case.style},
+        {"layer_height", test_case.layer_height}});
+    const double before = SCALING_FACTOR;
+    {
+        const ScalingFactorScope scaling_factor(printer_scaling_factor(config, SCALING_FACTOR));
+        REQUIRE(SCALING_FACTOR == SCALING_FACTOR_INTERNAL_LARGE_PRINTER);
+        Print print;
+        Model model;
+        print.is_BBL_printer() = true;
+        Test::init_print({t_shape()}, print, model, config);
+        ModelInstance *instance = model.objects.front()->instances.front();
+        instance->set_offset(instance->get_offset() + Vec3d(100., 100., 0.));
+        print.apply(model, config);
+        print.set_status_silent();
+        const StringObjectException error = print.validate();
+        CAPTURE(error.string);
+        REQUIRE(error.string.empty());
+        const PrintedJob job = read_job(print, Test::gcode(print));
+        CHECK_THAT(printed_support(job).filament, Catch::Matchers::WithinRel(test_case.bambu_studio, test_case.tolerance));
+        // The object itself does not depend on the grid: 14 mm of T shape.
+        CHECK(job.features.count("Outer wall") == 1);
+    }
+    CHECK(SCALING_FACTOR == before);
 }
 
 TEST_CASE("Multi diameter tree slim, strong and hybrid supports are laid in the slabs of the nozzle printing them", "[MultiDiameter][Support]")
@@ -1766,8 +1862,14 @@ TEST_CASE("A multi diameter plate on one nozzle diameter scales a variable layer
     Print print;
     Model model;
     two_objects(print, model, config);
+    // As in Bambu Studio 2.9.2 a prime tower takes a profile only when every height is a whole multiple of the
+    // smallest one.
     for (ModelObject *object : model.objects)
         object->layer_height_profile.set({0., 0.2, 10., 0.2, 10., 0.12, 20., 0.12});
+    print.apply(model, config);
+    CHECK(print.validate().string == "The prime tower is only supported if all objects have the same variable layer height.");
+    for (ModelObject *object : model.objects)
+        object->layer_height_profile.set({0., 0.2, 10., 0.2, 10., 0.1, 20., 0.1});
     print.apply(model, config);
     const StringObjectException error = print.validate();
     CAPTURE(error.string);
@@ -1782,7 +1884,7 @@ TEST_CASE("A multi diameter plate on one nozzle diameter scales a variable layer
                 CHECK_THAT(layer->height, Catch::Matchers::WithinAbs(0.2 * test.scale, 1e-6));
                 ++ low;
             } else if (layer->print_z > 10.5 && layer != object->layers().back()) {
-                CHECK_THAT(layer->height, Catch::Matchers::WithinAbs(0.12 * test.scale, 1e-6));
+                CHECK_THAT(layer->height, Catch::Matchers::WithinAbs(0.1 * test.scale, 1e-6));
                 ++ high;
             }
             for (const LayerRegion *layerm : layer->regions())
@@ -1802,17 +1904,104 @@ TEST_CASE("A multi diameter plate on one nozzle diameter scales a variable layer
         }
     }
 
-    // A profile leaving the printable window of the nozzle, and a plate of two nozzle diameters, keep the
-    // validation error: those are laid on the fine grid, which does not take a profile yet.
+    // A profile leaving the printable window of the nozzle is laid on the fine grid like a plate of two nozzle
+    // diameters, and 0.05 mm layers make grid steps finer than the grid nozzle prints.
     for (ModelObject *object : model.objects)
         object->layer_height_profile.set({0., 0.2, 10., 0.2, 10., 0.05, 20., 0.05});
     print.apply(model, config);
-    CHECK(print.validate().string == "Multi-diameter mode does not support variable layer height yet.");
+    CHECK(print.validate().string == "Multi-diameter layer heights must fit the pinned 0.2 mm nozzle grid.");
+}
+
+TEST_CASE("A multi diameter plate on two nozzle diameters lays a variable layer height profile on the fine grid", "[MultiDiameter][VariableLayerHeight]")
+{
+    // As Bambu Studio 2.9.2 (PrintObject::update_layer_height_profile): the profile is authored for the preset nozzle,
+    // every height is cut into the grid steps of the plate, and each nozzle merges the steps of its band.
+    const bool tower = GENERATE(false, true);
+    CAPTURE(tower);
+    const std::vector<std::string> rack{"0.6", "0.6", "0.4", "0.4", "0.4", "0.4", "0.4"};
+    const DynamicPrintConfig config = reference_config({{"enable_prime_tower", tower ? "1" : "0"}, {"wipe_tower_x", "15"}, {"wipe_tower_y", "100"}},
+        {"0.4", "0.6"}, true, false, rack);
+    Print print;
+    Model model;
+    two_objects(print, model, config);
+    if (tower) {
+        // As in Bambu Studio a prime tower takes only heights that are whole multiples of the smallest one.
+        for (ModelObject *object : model.objects)
+            object->layer_height_profile.set({0., 0.2, 10., 0.2, 10., 0.12, 20., 0.12});
+        print.apply(model, config);
+        CHECK(print.validate().string == "The prime tower is only supported if all objects have the same variable layer height.");
+    }
+    const double upper = tower ? 0.1 : 0.12;
     for (ModelObject *object : model.objects)
-        object->layer_height_profile.set({0., 0.2, 10., 0.2, 10., 0.12, 20., 0.12});
-    const DynamicPrintConfig mixed = reference_config({}, {"0.4", "0.6"}, true, false, rack);
-    print.apply(model, mixed);
-    CHECK(print.validate().string == "Multi-diameter mode does not support variable layer height yet.");
+        object->layer_height_profile.set({0., 0.2, 10., 0.2, 10., upper, 20., upper});
+    print.apply(model, config);
+    const StringObjectException error = print.validate();
+    CAPTURE(error.string);
+    REQUIRE(error.string.empty());
+    CHECK(print.single_diameter_layering_nozzle() == 0.);
+    const std::string gcode = Test::gcode(print);
+    // The grid steps are half the authored heights on the 0.4 mm preset.
+    for (const PrintObject *object : print.objects()) {
+        int low = 0, high = 0;
+        for (const Layer *layer : object->layers()) {
+            CAPTURE(layer->print_z, layer->height);
+            if (layer->print_z > 0.5 && layer->print_z < 9.9) {
+                CHECK_THAT(layer->height, Catch::Matchers::WithinAbs(0.1, 1e-6));
+                ++ low;
+            } else if (layer->print_z > 10.1 && layer != object->layers().back()) {
+                CHECK_THAT(layer->height, Catch::Matchers::WithinAbs(0.5 * upper, 1e-6));
+                ++ high;
+            }
+        }
+        CHECK(low > 80);
+        CHECK(high > 150);
+    }
+    // The 0.4 mm nozzle merges two grid steps and the 0.6 mm nozzle three, each bead with the flow of its own
+    // width and height. The band across the change of the profile is 0.1 + 2 x 0.06 = 0.22 mm in Bambu Studio too.
+    const PrintedJob job = read_job(print, gcode);
+    for (const char *feature : {"Outer wall", "Inner wall", "Sparse infill"}) {
+        REQUIRE(job.features.count(feature) == 1);
+        std::map<int, int> beads_low, beads_high;
+        for (const auto &[key, sum] : job.features.at(feature)) {
+            const auto &[z, tool, width, height] = key;
+            CAPTURE(feature, z, tool, width, height);
+            CHECK_THAT(sum.second / sum.first, Catch::Matchers::WithinRel(bead_e_per_mm(print, tool, width, height), 0.01));
+            const double band = tool == 0 ? 2. : 3.;
+            if (z > 1000 && z < 9000) {
+                CHECK_THAT(height, Catch::Matchers::WithinAbs(band * 0.1, 2e-3));
+                ++ beads_low[tool];
+            } else if (z > 11000 && z < 19000) {
+                CHECK_THAT(height, Catch::Matchers::WithinAbs(band * 0.5 * upper, 2e-3));
+                ++ beads_high[tool];
+            }
+        }
+        CHECK(beads_low.size() == 2);
+        CHECK(beads_high.size() == 2);
+    }
+}
+
+TEST_CASE("A multi diameter prime tower takes layers thinner than the nozzles print", "[MultiDiameter][WipeTower]")
+{
+    // 0.1 mm layers make 0.05 mm grid steps. The tower merges them into slabs itself, as Bambu Studio's does, so
+    // no layer joins the tower layer below as the thin layers of other printers do.
+    const std::vector<std::string> rack{"0.6", "0.6", "0.4", "0.4", "0.4", "0.4", "0.4"};
+    const DynamicPrintConfig config = reference_config({{"layer_height", "0.1"}, {"wipe_tower_x", "15"}, {"wipe_tower_y", "150"}},
+        {"0.4", "0.6"}, true, false, rack);
+    Print print;
+    Model model;
+    two_objects(print, model, config);
+    const StringObjectException error = print.validate();
+    CAPTURE(error.string);
+    REQUIRE(error.string.empty());
+    std::string gcode;
+    REQUIRE_NOTHROW(gcode = Test::gcode(print));
+    for (const LayerTools &layer_tools : print.wipe_tower_data().tool_ordering.layer_tools())
+        CHECK_FALSE(layer_tools.joins_wipe_tower_layer_below());
+    const PrintedJob job = read_job(print, gcode);
+    // Both nozzles purge on the tower, at every change between them.
+    CHECK(job.tower.count(0) == 1);
+    CHECK(job.tower.count(1) == 1);
+    CHECK(job.tool_changes > 200);
 }
 
 TEST_CASE("Rack printers default to the hybrid tree with variable layer heights or a zero top Z gap", "[MultiDiameter][Support][TreeBS]")
@@ -2570,6 +2759,8 @@ TEST_CASE("Multi diameter comparison harness", "[.MultiDiameterHarness]")
             config.set_deserialize_strict(item.substr(0, eq), item.substr(eq + 1));
         begin = end + 1;
     }
+    // As the CLI: a rack printer is sliced on the coordinate grid of Bambu Studio.
+    const ScalingFactorScope scaling_factor(printer_scaling_factor(config, SCALING_FACTOR));
     Print print;
     Model model;
     // MD_STL="a.stl;b.stl": the two objects, instead of the built-in T shapes.

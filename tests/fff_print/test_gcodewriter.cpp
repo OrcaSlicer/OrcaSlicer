@@ -2241,10 +2241,13 @@ TEST_CASE("Rack printers apply the volumetric speed limit before the flow ratio"
         });
         const std::string gcode = Slic3r::Test::slice({ Slic3r::Test::cube(20) }, config);
         double fastest = 0.;
+        bool   wall    = false;
         GCodeReader reader;
         reader.apply_config(config);
-        reader.parse_buffer(gcode, [&fastest](GCodeReader &self, const GCodeReader::GCodeLine &line) {
-            if (line.cmd_is("G1") && line.extruding(self) && line.dist_XY(self) > 0.)
+        reader.parse_buffer(gcode, [&fastest, &wall](GCodeReader &self, const GCodeReader::GCodeLine &line) {
+            if (boost::starts_with(line.raw(), ";TYPE:"))
+                wall = line.raw() == ";TYPE:Outer wall" || line.raw() == ";TYPE:Inner wall";
+            else if (wall && line.cmd_is("G1") && line.extruding(self) && line.dist_XY(self) > 0.)
                 fastest = std::max(fastest, double(line.new_F(self)));
         });
         return fastest;
@@ -2252,7 +2255,9 @@ TEST_CASE("Rack printers apply the volumetric speed limit before the flow ratio"
     const double rack = fastest_extrusion(true);
     const double other = fastest_extrusion(false);
     REQUIRE(other > 0.);
-    // Every feature is capped by the 2 mm3/s limit, so the fastest line shows the volume the limit is applied to.
+    // Every wall is capped by the 2 mm3/s limit, so the fastest one shows the volume the limit is applied to.
+    // (The walls only: a rack printer lays the lines of a top surface and a floating vertical shell with another
+    // cross section than other printers do, as Bambu Studio.)
     CHECK_THAT(rack / other, Catch::Matchers::WithinRel(1.5, 0.02));
 }
 

@@ -1454,7 +1454,7 @@ static std::vector<std::string> s_Preset_print_options{
     "tree_support_tip_diameter",
     "tree_support_branch_diameter",
     "tree_support_branch_diameter_angle",
-    "detect_narrow_internal_solid_infill",
+    "detect_narrow_internal_solid_infill", "detect_floating_vertical_shell", "vertical_shell_speed",
     "gcode_add_line_number",
     "enable_arc_fitting",
     "precise_z_height",

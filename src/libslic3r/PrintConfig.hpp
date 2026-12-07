@@ -133,6 +133,8 @@ enum InfillPattern : int {
     ipCrossHatch, ipTpmsD, ipTpmsFK, ipGyroid,
     ipConcentric, ipSpiralInset, ipHilbertCurve, ipArchimedeanChords, ipOctagramSpiral,
     ipSupportBase, ipConcentricInternal,
+    // Narrow internal solid infill over sparse infill, rack printers only (Bambu Studio's ipFloatingConcentric).
+    ipFloatingConcentric,
     ipCount,
 };
 
@@ -1433,6 +1435,7 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionBool,               tree_support_auto_brim))
     ((ConfigOptionFloat,              tree_support_brim_width))
     ((ConfigOptionBool,               detect_narrow_internal_solid_infill))
+    ((ConfigOptionBool,               detect_floating_vertical_shell))
     // ((ConfigOptionBool,               adaptive_layer_height))
     ((ConfigOptionFloat,              support_bottom_interface_spacing))
     ((ConfigOptionEnum<PerimeterGeneratorType>, wall_generator))
@@ -1512,6 +1515,7 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionFloat,                internal_bridge_flow))
     ((ConfigOptionFloatsNullable,       bridge_speed))
     ((ConfigOptionFloatsOrPercentsNullable, internal_bridge_speed))
+    ((ConfigOptionFloatsOrPercentsNullable, vertical_shell_speed))
     ((ConfigOptionFloatsOrPercentsNullable, bridge_volumetric_flow))
     ((ConfigOptionFloatsOrPercentsNullable, internal_bridge_volumetric_flow))
     ((ConfigOptionEnum<EnsureVerticalShellThickness>,   ensure_vertical_shell_thickness))
@@ -2861,6 +2865,12 @@ double nozzle_diameter_for_filament(const PrintConfig& config, int filament_id, 
 
 // Project-only switch. Missing keys in older projects mean single diameter.
 bool multi_nozzle_diameter_mode_enabled(const ConfigOptionResolver &config);
+// Scaling factor of the coordinates a printer is sliced with. Bambu Studio 2.9.2 computes on a 10 nm grid
+// (SCALING_FACTOR 1e-5), Orca on a 1 nm grid, and the tree support generators take discrete decisions (branch
+// merges, wall counts, vertex count limits, the vertex density of round offsets) that fall differently on the two.
+// A hotend rack printer (handle_hotend_as_extruder) is sliced on the grid of Bambu Studio, every other printer
+// keeps the factor it has. The factor is a global: the caller sets it before anything of the job is scaled.
+double printer_scaling_factor(const ConfigBase &printer_config, double current_scaling_factor);
 bool supports_multi_nozzle_diameter_mode(const ConfigBase &config);
 inline constexpr const char *canonical_multi_nozzle_printer_variant() { return "0.4"; }
 std::string process_nozzle_diameter_mode_tag(const ConfigBase &config);

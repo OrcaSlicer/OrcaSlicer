@@ -2232,6 +2232,24 @@ StringObjectException Print::validate_wipe_tower_layering() const
         }
     }
 
+    // Multi-diameter mode, as Bambu Studio 2.9.2 (Print::validate, allow_commensurate_custom_layering): the prime
+    // tower merges the layers of the objects only when every layer height is a whole multiple of the smallest one.
+    if (has_custom_layering && multi_nozzle_diameter_mode_enabled(m_full_print_config)) {
+        double base_layer_height = std::numeric_limits<double>::max();
+        for (size_t idx_object = 0; idx_object < m_objects.size(); ++idx_object) {
+            const std::vector<coordf_t> &profile = layer_height_profile(idx_object);
+            for (size_t idx_height = 1; idx_height < profile.size(); idx_height += 2)
+                if (profile[idx_height] > EPSILON)
+                    base_layer_height = std::min(base_layer_height, double(profile[idx_height]));
+        }
+        for (size_t idx_object = 0; idx_object < m_objects.size(); ++idx_object) {
+            const std::vector<coordf_t> &profile = layer_height_profile(idx_object);
+            for (size_t idx_height = 1; idx_height < profile.size(); idx_height += 2)
+                if (std::abs(profile[idx_height] - std::round(profile[idx_height] / base_layer_height) * base_layer_height) > EPSILON)
+                    return {L("The prime tower is only supported if all objects have the same variable layer height.")};
+        }
+    }
+
     // BBS: remove obsolete logics and _L()
     if (has_custom_layering) {
         std::vector<std::vector<coordf_t>> layer_z_series;
@@ -2339,9 +2357,15 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
             bool heights_fit = fits_grid(object->config().layer_height.value);
             if (m_config.initial_layer_print_height.value > 0. && !fits_grid(m_config.initial_layer_print_height.value))
                 heights_fit = false;
-            // A stored profile is authored in printed layer heights and is not mapped onto the fine grid yet.
-            if (merged_layering && !object->model_object()->layer_height_profile.get().empty())
-                return {L("Multi-diameter mode does not support variable layer height yet.")};
+            // As Bambu Studio 2.9.2 a stored profile is authored for the preset nozzle and laid on the fine grid,
+            // see PrintObject::update_layer_height_profile(). Bambu Studio drops a profile leaving the window of
+            // the grid nozzle and prints constant layers instead, here such a profile is an error.
+            if (merged_layering) {
+                const std::vector<coordf_t> &profile = object->model_object()->layer_height_profile.get();
+                for (size_t i = 1; i < profile.size(); i += 2)
+                    if (!fits_grid(profile[i]))
+                        heights_fit = false;
+            }
             for (const auto &range : object->model_object()->layer_config_ranges)
                 if (const auto *height = dynamic_cast<const ConfigOptionFloat *>(range.second.option("layer_height")); height && !fits_grid(height->value))
                     heights_fit = false;

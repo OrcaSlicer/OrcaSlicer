@@ -6740,7 +6740,7 @@ void GCode::compute_farthest_point(const std::vector<LayerToPrint> &layers, int 
         return role == erExternalPerimeter;
     };
     auto is_fallback_role = [](ExtrusionRole role) -> bool {
-        return role == erInternalInfill || role == erSolidInfill || role == erTopSolidInfill;
+        return role == erInternalInfill || role == erSolidInfill || role == erFloatingVerticalShell || role == erTopSolidInfill;
     };
     auto is_candidate_support_role = [](ExtrusionRole role) -> bool {
         return role == erSupportMaterial || role == erSupportMaterialInterface || role == erSupportTransition;
@@ -8890,7 +8890,8 @@ void GCode::append_full_config(const Print &print, std::string &str)
             (key == "prime_tower_tail_speed_factor" || key == "prime_tower_tail_slowdown_volume" ||
              key == "prime_tower_acceleration" || key.rfind("prime_tower_side_scrape", 0) == 0 ||
              key == "filament_idle_travel_cooling_enabled" || key == "initial_layer_infill_line_width" || key == "min_temperature_when_ec" ||
-             key == "travel_short_distance_acceleration" || key == "sync_auxiliary_fan_to_second_fan" || key == "impact_strength_z"))
+             key == "travel_short_distance_acceleration" || key == "sync_auxiliary_fan_to_second_fan" || key == "impact_strength_z" ||
+             key == "vertical_shell_speed" || key == "detect_floating_vertical_shell"))
             continue;
         if (!is_banned(key) && !cfg.option(key)->is_nil() && !is_empty_plugin_list(key)) {
             if (key == "wipe_tower_x" || key == "wipe_tower_y") {
@@ -9952,7 +9953,7 @@ double GCode::extrusion_mm3_per_mm(const ExtrusionPath &path, bool on_first_laye
             _mm3_per_mm *= m_config.overhang_flow_ratio;
         } else if (path.role() == erInternalInfill) {
             _mm3_per_mm *= m_config.sparse_infill_flow_ratio;
-        } else if (path.role() == erSolidInfill) {
+        } else if (path.role() == erSolidInfill || path.role() == erFloatingVerticalShell) {
             _mm3_per_mm *= m_config.internal_solid_infill_flow_ratio;
         } else if (path.role() == erGapFill) {
             _mm3_per_mm *= m_config.gap_fill_flow_ratio;
@@ -10196,7 +10197,7 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
             m_config.bridge_acceleration.get_at(nozzle).get_abs_value(m_config.outer_wall_acceleration.get_at(nozzle)) : 0.;
         const double sparse_infill_acceleration = role == erInternalInfill ?
             m_config.sparse_infill_acceleration.get_at(nozzle).get_abs_value(m_config.default_acceleration.get_at(nozzle)) : 0.;
-        const double internal_solid_infill_acceleration = role == erSolidInfill ?
+        const double internal_solid_infill_acceleration = role == erSolidInfill || role == erFloatingVerticalShell ?
             m_config.internal_solid_infill_acceleration.get_at(nozzle).get_abs_value(m_config.default_acceleration.get_at(nozzle)) : 0.;
         double acceleration;
         if (path_on_first_layer && m_config.initial_layer_acceleration.get_at(nozzle) > 0) {
@@ -10306,6 +10307,12 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
             speed = FEATURE_SPEED(sparse_infill, _mm3_per_mm);
         } else if (path.role() == erSolidInfill) {
             speed = FEATURE_SPEED(internal_solid_infill, _mm3_per_mm);
+        } else if (path.role() == erFloatingVerticalShell) {
+            // Rack printers, as Bambu Studio 2.9.2: the stretches of a floating vertical shell that hang over sparse
+            // infill are laid at the bridge speed, the supported ones at the vertical shell speed.
+            speed = path.floating_vertical_shell ?
+                FEATURE_SPEED(bridge, _mm3_per_mm) :
+                m_config.vertical_shell_speed.get_at(nozzle).get_abs_value(NOZZLE_CONFIG(internal_solid_infill_speed));
         } else if (path.role() == erTopSolidInfill) {
             speed = FEATURE_SPEED(top_surface, _mm3_per_mm);
         } else if (path.role() == erIroning) {
@@ -10736,6 +10743,10 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
         comment = ";_EXTRUDE_SET_SPEED";
         if (is_external_perimeter(path.role()))
             comment += ";_EXTERNAL_PERIMETER";
+        // As Bambu Studio 2.9.2 ("; Slow Down Start/End"): the hanging stretches of a floating vertical shell keep
+        // their bridge speed, the layer cooling does not slow them down.
+        if (path.role() == erFloatingVerticalShell && path.floating_vertical_shell)
+            comment.clear();
     }
 
     // Change fan speed based on current extrusion role
@@ -11153,7 +11164,8 @@ std::string GCode::extrusion_role_to_string_for_parser(const ExtrusionRole & rol
         case erExternalPerimeter: return "ExternalPerimeter";
         case erOverhangPerimeter: return "OverhangPerimeter";
         case erInternalInfill: return "InternalInfill";
-        case erSolidInfill: return "SolidInfill";
+        case erSolidInfill:
+        case erFloatingVerticalShell: return "SolidInfill";
         case erTopSolidInfill: return "TopSolidInfill";
         case erBottomSurface: return "BottomSurface";
         case erBridgeInfill:

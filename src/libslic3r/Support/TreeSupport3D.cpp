@@ -3719,8 +3719,15 @@ static void generate_support_areas(Print &print, TreeSupport* tree_support, cons
             // one more, partial interface layer. generate_interface_layers() turns the base layers within the
             // interface layer count below a top contact into interfaces, counting the base layers themselves, so
             // the topmost base layer only qualifies with a base layer above it. An empty one stands in for it.
+            // Bambu Studio does so only with its default 0.8 mm tip diameter and a layer height the 0.4 mm tip radius
+            // is a whole multiple of (0.05, 0.08, 0.1, 0.2 mm), and prints the tips as plain support otherwise
+            // (0.12, 0.16, 0.24, 0.28, 0.3 mm, or any other tip diameter). That is measured on its output, the
+            // place in its code is not known, so the condition is reproduced as measured.
+            const double tip_radius_layers = config.layer_height > 0 ? double(config.min_radius) / double(config.layer_height) : 0.5;
+            const bool   tips_as_interface = std::abs(config.min_radius - scaled<coord_t>(0.4)) <= scaled<coord_t>(0.001) &&
+                std::abs(tip_radius_layers - std::round(tip_radius_layers)) < 1e-3;
             SupportGeneratorLayer *roof_stack_layer = nullptr;
-            if (config.settings.rack_printer && support_params.has_top_contacts) {
+            if (config.settings.rack_printer && support_params.has_top_contacts && tips_as_interface) {
                 size_t last = intermediate_layers.size();
                 while (last > 0 && intermediate_layers[last - 1] == nullptr)
                     -- last;

@@ -167,6 +167,8 @@ set(lisbslic3r_sources
     Fill/FillSpiralInset.hpp
     Fill/FillConcentricInternal.cpp
     Fill/FillConcentricInternal.hpp
+    Fill/FillFloatingConcentric.cpp
+    Fill/FillFloatingConcentric.hpp
     Fill/FillCornerSmoothing.cpp
     Fill/FillCornerSmoothing.hpp
     Fill/Fill.cpp

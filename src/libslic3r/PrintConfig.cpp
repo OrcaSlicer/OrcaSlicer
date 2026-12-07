@@ -1240,6 +1240,12 @@ bool uses_multi_nozzle_initial_layer_line_width(const ConfigBase &printer_config
            hotend_as_extruder != nullptr && hotend_as_extruder->value;
 }
 
+double printer_scaling_factor(const ConfigBase &printer_config, double current_scaling_factor)
+{
+    const auto *hotend_as_extruder = printer_config.option<ConfigOptionBool>("handle_hotend_as_extruder");
+    return hotend_as_extruder != nullptr && hotend_as_extruder->value ? SCALING_FACTOR_INTERNAL_LARGE_PRINTER : current_scaling_factor;
+}
+
 double layer_grid_nozzle_diameter(const ConfigBase &config)
 {
     const double primary = primary_nozzle_diameter(config);
@@ -2510,6 +2516,27 @@ void PrintConfigDef::init_fff_params()
     def->mode = comAdvanced;
     def->nullable = true;
     def->set_default_value(new ConfigOptionFloatsOrPercentsNullable{FloatOrPercent(150, true)});
+
+    // Ported from Bambu Studio 2.9.2. Read for rack printers (handle_hotend_as_extruder) only.
+    def = this->add("vertical_shell_speed", coFloatsOrPercents);
+    def->label = L("Vertical shell speed");
+    def->category = L("Speed");
+    def->tooltip = L("Speed of the narrow internal solid infill that lies over sparse infill (floating vertical shell). "
+                     "If expressed as a percentage, it is calculated based on the internal solid infill speed.");
+    def->sidetext = L("mm/s or %");
+    def->ratio_over = "internal_solid_infill_speed";
+    def->min = 0;
+    def->mode = comAdvanced;
+    def->nullable = true;
+    def->set_default_value(new ConfigOptionFloatsOrPercentsNullable{FloatOrPercent(80, true)});
+
+    // Ported from Bambu Studio 2.9.2. Read for rack printers (handle_hotend_as_extruder) only.
+    def = this->add("detect_floating_vertical_shell", coBool);
+    def->label = L("Detect floating vertical shells");
+    def->category = L("Strength");
+    def->tooltip = L("Detect the parts of narrow internal solid infill that hang over sparse infill and print them at bridge speed.");
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionBool(true));
 
     def = this->add("brim_width", coFloat);
     def->label = L("Brim width");
@@ -11014,6 +11041,7 @@ std::set<std::string> print_options_with_variant = {
     "slowdown_for_curled_perimeters",
     "bridge_speed",
     "internal_bridge_speed",
+    "vertical_shell_speed",
     "gap_infill_speed",
     "support_speed",
     "support_interface_speed",

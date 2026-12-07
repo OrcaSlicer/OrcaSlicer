@@ -1796,7 +1796,8 @@ bool PrintObject::invalidate_state_by_config_options(
             || opt_key == "infill_overhang_angle"
             || opt_key == "sparse_infill_strategy"
             // Orca: regions differing in it no longer share a sparse infill fill.
-            || opt_key == "sparse_infill_flow_ratio") {
+            || opt_key == "sparse_infill_flow_ratio"
+            || opt_key == "detect_floating_vertical_shell") {
             steps.emplace_back(posInfill);
         } else if (opt_key == "sparse_infill_pattern"
                    || opt_key == "adaptive_infill_mode"
@@ -1912,6 +1913,7 @@ bool PrintObject::invalidate_state_by_config_options(
             || opt_key == "overhang_4_4_speed"
             || opt_key == "bridge_speed"
             || opt_key == "internal_bridge_speed"
+            || opt_key == "vertical_shell_speed"
             || opt_key == "support_interface_volumetric_flow"
             || opt_key == "bridge_volumetric_flow"
             || opt_key == "internal_bridge_volumetric_flow"
@@ -4807,6 +4809,9 @@ SlicingParameters PrintObject::slicing_parameters(const DynamicPrintConfig &full
             belt_floor   = hr.floor_params;
         }
     }
+    // Multi-diameter mode, as Bambu Studio 2.9.2: the interactive variable layer height editor works with the heights
+    // the preset is authored in. The slicing parameters of the PrintObject lay them on the grid of the plate.
+    print_config.multi_nozzle_diameter_mode.value = false;
     SlicingParameters params = SlicingParameters::create_from_config(print_config, object_config, object_max_z, object_extruders, object_shrinkage_compensation);
     params.belt_floor_shear_factor = belt_floor.shear_factor;
     params.belt_floor_from_axis    = belt_floor.from_axis;
@@ -4863,9 +4868,10 @@ bool PrintObject::update_layer_height_profile(const ModelObject &model_object, c
     if (layer_height_profile.empty()) {
         // use the constructor because the assignement is crashing on ASAN OsX
         layer_height_profile = std::vector<coordf_t>(model_object.layer_height_profile.get());
-        // Multi-diameter mode on one nozzle diameter, as Bambu Studio 2.9.2: the profile is authored for the preset
-        // nozzle and scaled like the layer height, by the ratio of the nozzle's band to the authored height.
-        if (slicing_parameters.single_diameter_layering)
+        // Multi-diameter mode, as Bambu Studio 2.9.2: the profile is authored for the preset nozzle and scaled like
+        // the layer height. Two nozzle diameters on the plate lay it on the fine grid, one nozzle diameter scales it
+        // by the ratio of the nozzle's band to the authored height.
+        if (slicing_parameters.layer_grid_subdivision != 1 || slicing_parameters.layer_grid_multiplier != 1)
             for (size_t i = 1; i < layer_height_profile.size(); i += 2)
                 layer_height_profile[i] = slicing_parameters.to_base_layer_height(layer_height_profile[i]);
 //        layer_height_profile = model_object.layer_height_profile;
