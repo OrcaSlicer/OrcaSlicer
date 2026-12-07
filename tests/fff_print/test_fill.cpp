@@ -3305,3 +3305,24 @@ TEST_CASE("Gap fill of a fill that keeps its order prints after the extrusions i
     REQUIRE(gap_fills > 0);
     CHECK(before == 0);
 }
+
+TEST_CASE("Infill lines ending on the same boundary point are joined without a loop around the boundary", "[Fill]")
+{
+    // Two lines meet the boundary of a 20 mm square at one point, like a gyroid crest touching the wall.
+    const ExPolygon square(Polygon({Point::new_scale(0, 0), Point::new_scale(20, 0), Point::new_scale(20, 20), Point::new_scale(0, 20)}));
+    Polylines infill{Polyline(Point::new_scale(0, 5), Point::new_scale(10, 0)), Polyline(Point::new_scale(10, 0), Point::new_scale(20, 5))};
+    const double lines_length = unscale<double>(infill[0].length() + infill[1].length());
+
+    FillParams params;
+    params.density           = 0.2f;
+    params.anchor_length     = 1.f;
+    params.anchor_length_max = 2.f;
+    Polylines out;
+    Fill::connect_infill(std::move(infill), square, out, 0.4, params);
+
+    double length = 0.;
+    for (const Polyline &polyline : out)
+        length += unscale<double>(polyline.length());
+    // The lines and at most one anchor at each far end, not the 80 mm boundary.
+    CHECK(length < lines_length + 2. * params.anchor_length + 0.1);
+}
