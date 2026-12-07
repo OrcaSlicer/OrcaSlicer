@@ -10,6 +10,7 @@
 #include "libslic3r/CustomGCode.hpp"
 #include "libslic3r/Exception.hpp"
 #include "libslic3r/Flow.hpp"
+#include "libslic3r/GCode/ToolOrderUtils.hpp"
 #include "libslic3r/GCodeReader.hpp"
 #include "libslic3r/Layer.hpp"
 #include "libslic3r/Model.hpp"
@@ -3087,11 +3088,10 @@ TEST_CASE("Rack printers with an AMS print the AMS group of a manual grouping wi
     };
     // Bambu Studio 2.9.2 (--ams-nozzle-idx 0 --filament-map-mode Manual --filament-nozzle-map ...): the written
     // filament_nozzle_map, the purging swaps and the filament of each cube. With every filament on a fixed nozzle
-    // Bambu Studio puts filament 1 in the middle of each layer and so on more of the prime tower (9.27 / 5.87 /
-    // 5.83 g, as without an AMS); Orca orders such layers as it always did, so only the sum is compared.
+    // Bambu Studio puts filament 1 in the middle of each layer and so on more of the prime tower.
     const Job job = GENERATE(Job{{0, 0, 1}, {0, 0, 1}, 100, {13.46, 14.28, 5.83}},
                              Job{{0, 0, 0}, {0, 0, 0}, 200, {13.46, 12.29, 20.41}},
-                             Job{{1, 1, 1}, {1, 2, 3}, 0, {}});
+                             Job{{1, 1, 1}, {1, 2, 3}, 0, {9.27, 5.87, 5.83}});
     CAPTURE(job.nozzle_map);
     Print print;
     Model model;
@@ -3108,20 +3108,74 @@ TEST_CASE("Rack printers with an AMS print the AMS group of a manual grouping wi
     // Bambu Studio: 200 filament changes, two per layer.
     CHECK(printed.tool_changes == 200);
     REQUIRE(printed.filament_grams.size() == 3);
-    if (job.grams.empty()) {
-        CHECK_THAT(printed.filament_grams[0] + printed.filament_grams[1] + printed.filament_grams[2],
-                   Catch::Matchers::WithinRel(9.27 + 5.87 + 5.83, 0.03));
-        return;
-    }
     for (size_t idx = 0; idx < 3; ++idx) {
         CAPTURE(idx, printed.filament_grams[idx]);
         CHECK_THAT(printed.filament_grams[idx], Catch::Matchers::WithinRel(job.grams[idx], 0.03));
     }
 }
 
+// Bambu Studio 2.9.2 (reorder_filaments_for_multi_nozzle_extruder): on a layer the nozzles of a rack extruder start with
+// the one that printed last on the layer below and the others follow in ascending order; the whole order is not rotated.
+TEST_CASE("Rack printers start a layer with the last nozzle and keep the others in ascending order", "[MultiDiameter][Ordering]")
+{
+    std::vector<MultiNozzleUtils::NozzleInfo> nozzles(3);
+    for (int idx = 0; idx < 3; ++idx) {
+        nozzles[idx].diameter    = "0.4";
+        nozzles[idx].volume_type = nvtStandard;
+        nozzles[idx].extruder_id = 0;
+        nozzles[idx].group_id    = idx;
+    }
+    const std::vector<unsigned int> filaments{0, 1, 2};
+    const auto group = MultiNozzleUtils::LayeredNozzleGroupResult::create(std::vector<int>{0, 1, 2}, nozzles, filaments);
+    REQUIRE(group);
+    // Every filament keeps a nozzle of its own: any order swaps as often and flushes nothing.
+    const std::vector<FlushMatrix>               flush(1, FlushMatrix(3, std::vector<float>(3, 0.f)));
+    const std::vector<std::vector<unsigned int>> layers(4, filaments);
+    auto order = [&](bool last_nozzle_first) {
+        std::vector<std::vector<unsigned int>> sequences;
+        reorder_filaments_for_multi_nozzle_extruder(filaments, *group, layers, flush, {}, &sequences, {}, last_nozzle_first);
+        return sequences;
+    };
+    CHECK(order(true) == std::vector<std::vector<unsigned int>>{{0, 1, 2}, {2, 0, 1}, {1, 0, 2}, {2, 0, 1}});
+    // Other printers keep rotating the order.
+    CHECK(order(false) == std::vector<std::vector<unsigned int>>{{0, 1, 2}, {2, 0, 1}, {1, 2, 0}, {0, 1, 2}});
+}
+
+// The Bambu Studio CLI runs of three cubes on three nozzles of their own (w18/bsams.sh, with an AMS and the AMS group
+// 1,1,1, and without an AMS): 9.27 / 5.87 / 5.83 g, 200 filament changes without a purge, filament 1 in the middle of
+// every layer above the first.
+TEST_CASE("Rack printers order the filaments of fixed nozzles on a layer as Bambu Studio", "[MultiDiameter][Ordering]")
+{
+    const bool ams = GENERATE(true, false);
+    CAPTURE(ams);
+    Print print;
+    Model model;
+    three_objects(print, model, rack_ams_config(ams ? std::vector<int>{1, 1, 1} : std::vector<int>{0, 1, 2}, ams));
+    const std::string gcode = Test::gcode(print);
+    REQUIRE_FALSE(gcode.empty());
+    const PrintedJob printed = read_job(print, gcode);
+    CHECK(print.get_filament_nozzle_maps() == (ams ? std::vector<int>{1, 2, 3} : std::vector<int>{0, 1, 2}));
+    CHECK(printed.tool_changes == 200);
+    CHECK(purging_swaps(gcode) == 0);
+    REQUIRE(printed.filament_grams.size() == 3);
+    const std::array<double, 3> bambu_studio{9.27, 5.87, 5.83};
+    for (size_t idx = 0; idx < 3; ++idx) {
+        CAPTURE(idx, printed.filament_grams[idx]);
+        CHECK_THAT(printed.filament_grams[idx], Catch::Matchers::WithinAbs(bambu_studio[idx], 0.015));
+    }
+    int layers = 0;
+    for (const LayerTools &layer : print.get_tool_ordering()) {
+        if (layer.extruders.size() != 3 || &layer == &print.get_tool_ordering().front())
+            continue;
+        ++layers;
+        CHECK(layer.extruders[1] == 0);
+    }
+    CHECK(layers == 99);
+}
+
 TEST_CASE("Rack printers without an AMS ignore the AMS group of a manual grouping", "[MultiDiameter][AmsGroup]")
 {
-    // No AMS connected: the manual grouping is Orca's, whatever filament_nozzle_map holds.
+    // No AMS connected: every filament takes a fixed nozzle of its own, whatever filament_nozzle_map holds.
     auto sliced = [](const std::vector<int> &nozzle_map, bool ams) {
         Print print;
         Model model;
@@ -3181,7 +3235,8 @@ TEST_CASE("Changing a mirrored value changes the G-code of the objects of each n
                              Job{"layer_height", "0.16", {0.42, 0.16}, {0.63, 0.24}, 8.11, 10.17},
                              Job{"outer_wall_line_width", "0.5", {0.5, 0.2}, {0.75, 0.3}, 7.06, 9.81});
     CAPTURE(job.key, job.value);
-    const DynamicPrintConfig config = reference_config({{job.key, job.value}});
+    // The tower of the 0.16 mm job is deeper than the default position leaves room for.
+    const DynamicPrintConfig config = reference_config({{job.key, job.value}, {"wipe_tower_x", "15"}, {"wipe_tower_y", "150"}});
 
     // The mirror row of the 0.6 nozzle shows what the 0.6 cube prints with.
     if (job.key == "layer_height")
@@ -3216,8 +3271,39 @@ TEST_CASE("Changing a mirrored value changes the G-code of the objects of each n
     REQUIRE(printed.filament_grams.size() == 2);
     CAPTURE(printed.filament_grams[0], printed.filament_grams[1]);
     CHECK_THAT(printed.filament_grams[0], Catch::Matchers::WithinRel(job.grams_04, 0.03));
-    // Known gap, not in the mirrored values: at a 0.16 mm layer height Bambu Studio lays about 7 % more prime tower
-    // per layer of the 0.6 nozzle (10.17 g against 9.67 g); the cubes themselves print the same.
-    if (job.value != "0.16")
-        CHECK_THAT(printed.filament_grams[1], Catch::Matchers::WithinRel(job.grams_06, 0.03));
+    CHECK_THAT(printed.filament_grams[1], Catch::Matchers::WithinRel(job.grams_06, 0.03));
+}
+
+// Bambu Studio 2.9.2 (Print::_make_wipe_tower): a first tower layer that prints no object and no support of its own is
+// not a foundation, even once a virtual support layer is added there for the tower. The multi-diameter grid starts at
+// 0.1 mm and the 0.4 cube at 0.18 mm with a 0.16 mm layer height: Bambu Studio hands 0.1 and 0.18 to the tool change
+// at 0.26 mm, which prints both filaments 0.26 mm high, and lays the tower of the reference job (w18/bsmd.sh lh016)
+// with 1452.4 / 1887.5 mm of filament above the first layer change. At 0.2 mm the 0.1 mm layer cannot join the 0.3 mm
+// one and keeps its tower (1084.5 / 1703.1 mm).
+TEST_CASE("The multi-diameter tower hands a tower-only first layer to the first tool change as Bambu Studio", "[MultiDiameter][WipeTower]")
+{
+    struct Job { std::string layer_height; bool prints_0_1; std::array<double, 2> tower_e; };
+    const Job job = GENERATE(Job{"0.16", false, {1452.4, 1887.5}}, Job{"0.2", true, {1084.5, 1703.1}});
+    CAPTURE(job.layer_height);
+    const DynamicPrintConfig config = reference_config({{"layer_height", job.layer_height}, {"wipe_tower_x", "15"}, {"wipe_tower_y", "150"}});
+    Print print;
+    Model model;
+    two_objects(print, model, config);
+    const PrintedJob printed = read_job(print, Test::gcode(print));
+    CHECK(printed.printed_z.count(100) == (job.prints_0_1 ? 1u : 0u));
+    if (!job.prints_0_1) {
+        // Both filaments lay the tower at 0.26 mm, 0.26 mm high.
+        std::set<int> tools;
+        for (const auto &[key, value] : printed.features.at("Prime tower"))
+            if (std::get<0>(key) == 260) {
+                tools.insert(std::get<1>(key));
+                CHECK_THAT(std::get<3>(key), Catch::Matchers::WithinAbs(0.26, 1e-6));
+            }
+        CHECK(tools == std::set<int>{0, 1});
+    }
+    const std::map<int, double> tower = printed.feature_e("Prime tower");
+    for (int tool = 0; tool < 2; ++tool) {
+        CAPTURE(tool, tower.at(tool));
+        CHECK_THAT(tower.at(tool), Catch::Matchers::WithinRel(job.tower_e[tool], 0.002));
+    }
 }

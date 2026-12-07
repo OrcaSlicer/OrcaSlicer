@@ -1743,17 +1743,19 @@ static std::vector<int> build_manual_nozzle_map(const PrintConfig &print_config,
     return fnmap;
 }
 
-// Manual grouping of a rack printer with an AMS connected, as Bambu Studio: the nozzles of the rack by slot, the
-// AMS-fed nozzle included. Empty when the printer is not a rack printer, has no AMS connected or no usable nozzle in the
-// AMS slot; the grouping then stays Orca's.
-static std::vector<MultiNozzleUtils::NozzleInfo> rack_ams_manual_nozzle_list(const Print &print, int &ams_nozzle_idx)
+// Manual grouping of a rack printer, as Bambu Studio (build_manual_map_or_throw): the nozzles of the rack by slot, the
+// AMS-fed nozzle included. ams_nozzle_idx is the AMS slot, or -1 when no AMS is connected or no usable nozzle sits in
+// its slot: every filament then takes a fixed nozzle of its own. Empty when the printer is not a rack printer or has no
+// nozzle inventory; the grouping then stays Orca's.
+static std::vector<MultiNozzleUtils::NozzleInfo> rack_manual_nozzle_list(const Print &print, int &ams_nozzle_idx)
 {
     ams_nozzle_idx = -1;
     const PrintConfig &print_config = print.config();
     if (!print_config.handle_hotend_as_extruder.value)
         return {};
-    const int ams_idx = get_effective_ams_nozzle_idx(print.full_print_config());
-    if (ams_idx < 0)
+    const auto *diameters = print.full_print_config().option<ConfigOptionFloats>("extruder_nozzle_diameter");
+    const auto *types     = print.full_print_config().option<ConfigOptionEnumsGeneric>("extruder_nozzle_volume_type");
+    if (diameters == nullptr || types == nullptr || diameters->empty() || diameters->size() != types->size())
         return {};
     std::vector<MultiNozzleUtils::NozzleInfo> nozzles = multi_diameter_nozzle_list(print.full_print_config());
     // With one diameter for the whole print, a nozzle of another diameter prints nothing.
@@ -1763,9 +1765,9 @@ static std::vector<MultiNozzleUtils::NozzleInfo> rack_ams_manual_nozzle_list(con
             if (nozzle.diameter != active)
                 nozzle.installed = false;
     }
-    if (ams_idx >= int(nozzles.size()) || !nozzles[ams_idx].installed)
-        return {};
-    ams_nozzle_idx = ams_idx;
+    const int ams_idx = get_effective_ams_nozzle_idx(print.full_print_config());
+    if (ams_idx >= 0 && ams_idx < int(nozzles.size()) && nozzles[ams_idx].installed)
+        ams_nozzle_idx = ams_idx;
     return nozzles;
 }
 
@@ -2151,15 +2153,16 @@ MultiNozzleUtils::LayeredNozzleGroupResult ToolOrdering::get_recommended_filamen
         };
 
         if (has_multiple_nozzle && mode == FilamentMapMode::fmmManual) {
-            // A rack printer with an AMS connected: the AMS group of the filament grouping dialog, as Bambu Studio.
+            // A rack printer, as Bambu Studio: with an AMS connected the AMS group of the filament grouping dialog
+            // prints with the AMS-fed nozzle; every other filament takes a fixed nozzle of its own, by slot.
             int  ams_nozzle_idx = -1;
-            auto ams_nozzles    = rack_ams_manual_nozzle_list(*print, ams_nozzle_idx);
-            if (ams_nozzle_idx >= 0) {
-                auto map = build_manual_nozzle_map(print_config, ams_nozzles, used_filaments, ams_nozzle_idx, filament_nums,
+            auto rack_nozzles   = rack_manual_nozzle_list(*print, ams_nozzle_idx);
+            if (!rack_nozzles.empty()) {
+                auto map = build_manual_nozzle_map(print_config, rack_nozzles, used_filaments, ams_nozzle_idx, filament_nums,
                                                    multi_nozzle_diameter_mode_enabled(print->full_print_config()));
                 if (map.empty())
                     throw Slic3r::RuntimeError(_L("Nozzle assignment error: no compatible fixed nozzle is available for the fixed filament group. Please check the nozzle setup or regroup."));
-                auto result_opt = LayeredNozzleGroupResult::create(map, ams_nozzles, used_filaments);
+                auto result_opt = LayeredNozzleGroupResult::create(map, rack_nozzles, used_filaments);
                 return result_opt ? *result_opt : LayeredNozzleGroupResult();
             }
             auto manual_filament_map = print_config.filament_map.values;
@@ -3479,7 +3482,9 @@ void ToolOrdering::reorder_extruders_for_minimum_flush_volume(bool reorder_first
             layer_filaments,
             nozzle_flush_mtx,
             get_custom_seq,
-            &filament_sequences
+            &filament_sequences,
+            {},
+            true
         );
     } else if (!dynamic_reorder) {
         reorder_filaments_for_minimum_flush_volume(

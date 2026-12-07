@@ -1327,7 +1327,8 @@ namespace Slic3r
         const std::vector<FlushMatrix>& flush_matrix,
         const std::function<bool(int, std::vector<int>&)> get_custom_seq,
         std::vector<std::vector<unsigned int>>* filament_sequences,
-        const MultiNozzleUtils::NozzleStatusRecorder& initial_status)
+        const MultiNozzleUtils::NozzleStatusRecorder& initial_status,
+        bool last_nozzle_first)
     {
         std::map<int,std::set<unsigned int>> nozzle_filament_groups;
         std::map<int,std::set<int>> extruder_to_nozzle;
@@ -1471,8 +1472,14 @@ namespace Slic3r
                 if (last_nozzle_idx[extruder_id] == -1)
                     last_nozzle_idx[extruder_id] = 0;
 
+                const int start_nozzle_idx = last_nozzle_idx[extruder_id] % int(base_nozzles.size());
                 for (int j = 0; j < base_nozzles.size(); ++j) {
-                    int nozzle_idx = (last_nozzle_idx[extruder_id] + j) % base_nozzles.size();
+                    // Bambu Studio 2.9.2 (rack printers): the nozzle used last on the layer below comes first and the
+                    // others follow in ascending order. Rotating the whole order cyclically lets the layer-to-layer
+                    // nozzle sequence fall into a longer period.
+                    int nozzle_idx = !last_nozzle_first ? (start_nozzle_idx + j) % int(base_nozzles.size()) :
+                                     j == 0             ? start_nozzle_idx :
+                                     j <= start_nozzle_idx ? j - 1 : j;
                     int nozzle_id = base_nozzles[nozzle_idx];
                     const auto& frag = nozzle_filament_sequences[nozzle_id][layer];
                     if (frag.empty())

@@ -5867,14 +5867,10 @@ static void seed_emitted_tower_layers(WipeTowerData &data, bool sparse_layers_sk
 }
 
 // Ported from Bambu Studio's Print::_make_wipe_tower(). The tool ordering and the virtual support layers are
-// prepared by _make_wipe_tower().
-void Print::_make_multi_diameter_wipe_tower(unsigned int number_of_extruders)
+// prepared by _make_wipe_tower(), which also tells whether the first tower layer prints an object or support of its
+// own (foundation_required) as it stood before a virtual support layer was added under the tower.
+void Print::_make_multi_diameter_wipe_tower(unsigned int number_of_extruders, bool foundation_required)
 {
-    const bool foundation_required =
-        !m_wipe_tower_data.tool_ordering.empty() &&
-        (m_wipe_tower_data.tool_ordering.front().has_object ||
-         m_wipe_tower_data.tool_ordering.front().has_support);
-
     auto print_group_result = get_layered_nozzle_group_result();
     const MultiNozzleUtils::LayeredNozzleGroupResult &group_result =
         print_group_result ? *print_group_result : m_wipe_tower_data.tool_ordering.get_layered_nozzle_group_result();
@@ -6099,6 +6095,14 @@ void Print::_make_wipe_tower()
         if (StringObjectException error = this->validate_wipe_tower_layering(); ! error.string.empty())
             throw Slic3r::SlicingError(error.string, error.object ? error.object->id().id : 0);
 
+    // As Bambu Studio: whether the first layer prints an object or support of its own, read before the loop below marks
+    // every tower-only layer as printing (virtual) support. A tower-only first layer of the multi-diameter grid is then
+    // handed to the tool change above it instead of being printed as a foundation of its own.
+    const bool foundation_required =
+        !m_wipe_tower_data.tool_ordering.empty() &&
+        (m_wipe_tower_data.tool_ordering.front().has_object ||
+         m_wipe_tower_data.tool_ordering.front().has_support);
+
     // Check whether there are any layers in m_tool_ordering, which are marked with has_wipe_tower,
     // they print neither object, nor support. Each such layer needs a virtual support layer
     // counterpart in m_objects.front() so that GCode::collect_layers_to_print picks it up and the
@@ -6135,7 +6139,7 @@ void Print::_make_wipe_tower()
     this->throw_if_canceled();
 
     if (this->uses_rack_prime_tower()) {
-        this->_make_multi_diameter_wipe_tower(number_of_extruders);
+        this->_make_multi_diameter_wipe_tower(number_of_extruders, foundation_required);
         return;
     }
 
