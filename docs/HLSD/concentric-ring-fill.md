@@ -2,28 +2,31 @@
 
 ## Purpose and scope
 
-A solid surface filled with the concentric pattern is built from Arachne's
-variable width walls (the `ThickPolylines` overload of
-`FillConcentric::_fill_surface_single`). Arachne places every wall at a fixed distance from the nearest edge, so a surface of varying thickness gets more walls where it is
+A solid surface filled with the concentric or the spiral inset pattern is built
+from Arachne's variable width walls (the `ThickPolylines` overloads of
+`FillConcentric::_fill_surface_single` and `FillSpiralInset::_fill_surface_single`).
+Arachne places every wall at a fixed distance from the nearest edge, so a surface of varying thickness gets more walls where it is
 thicker. On a ring such as a frame or a box rim, the corners are thicker than the
 sides: their walls round off around the corners of the hole while the outer ones
 stay sharp, and the walls Arachne adds there close into short loops around each
-corner. They print as small triangles, each with its own travel and retraction.
+corner. They print as small triangles, each with its own travel and retraction,
+and spiral inset cannot chain them into its spiral, so each is a spiral of its own.
 
 A surface with exactly one hole is filled instead with loops that each run all the
 way round, blending from the outer contour into the hole and widening where the
 ring is wider. When the ring is too uneven for one loop count, the surface keeps
 Arachne's walls. Surfaces without a hole or with several holes are unchanged.
 
-Sparse concentric infill has the same trouble in another form: its fixed
-width loops are offsets of the surface stepped in from both edges,
+Sparse concentric and spiral inset infill have the same trouble in another form:
+their fixed width loops are offsets of the surface stepped in from both edges,
 and where the two meet in the middle of a ring the leftover crowds one pair of
 loops together, a fraction of the set spacing apart. A sparse ring is filled
 with evenly spaced loops instead, see Sparse rings below.
 
 `blended_ring_loops()` returns the loops, closed and outermost first. Concentric
 prints them as they are, giving each the depth `min(k, n - 1 - k)` from the
-nearer edge for a forced fill order, as Arachne's inset index does.
+nearer edge for a forced fill order, as Arachne's inset index does. Spiral inset
+chains them into a single spiral, see below.
 
 ## The field
 
@@ -80,6 +83,27 @@ between their ends, such as where a side meets a widening corner.
 
 A 300 mm square frame with 20 mm sides takes under 0.2 s.
 
+## Spiral inset
+
+`generate_spiral_insets()` starts each loop at the point nearest the end of the
+spiral so far. On loops that are rounded where the spiral hands over, that point
+falls behind the loop's own start by the length clipped off its end, so the
+handovers creep round the ring a little more on every loop. The blended loops
+are level lines of one field, so a ring has its own short chaining instead,
+`spiral_ring_loops()`: the outermost loop starts at the corner the classic path
+would pick, and every next loop at the foot of the perpendicular from the start
+of the loop before, which follows the field's gradient down to the hole.
+
+Each loop's end is clipped where the line of the next loop's first segment
+crosses its last segment, so at a corner the run across carries straight on
+along the next loop's side, as on the classic path's square loops. Where that
+crossing is not on the last segment, or not between half and two line spacings
+back, as on the rounded loops by the hole, the clip falls back to
+`loop_clip_length()`.
+
+The chaining is a template over the path type, so it also runs the plain loops
+of a sparse ring.
+
 ## Sparse rings
 
 Below full density, `blended_ring_offsets()` fills a surface with one hole. Its
@@ -95,4 +119,5 @@ uneven even for those keeps the classic offsets.
 The grid step is a tenth of the sparse spacing, since the loops are far apart
 and sparse infill runs on every layer; the restored corners keep the loops sharp
 where the coarser grid cuts them. Concentric then smooths and orders the loops
-as it does the classic ones.
+as it does the classic ones, and spiral inset chains them with
+`spiral_ring_loops()`, every loop turned counterclockwise.

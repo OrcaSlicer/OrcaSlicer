@@ -1519,6 +1519,23 @@ TEST_CASE("Concentric fill runs every loop of a square frame all the way round",
     CHECK_THAT(laid, Catch::Matchers::WithinRel(outline, 0.01));
 }
 
+TEST_CASE("Spiral inset fill runs a square frame as a single spiral", "[Fill]")
+{
+    // Arachne's walls closing round the corners of a frame are islands of their own, each a separate spiral.
+    const double                 spacing = 0.45;
+    const Slic3r::ExPolygon      ring    = frame(30., 8., 8., 8., 8.);
+    const Slic3r::ThickPolylines paths   = solid_fill(ring, spacing, Slic3r::ipSpiralInset);
+    CHECK(paths.size() == 1);
+
+    const auto [narrowest, widest] = width_range(paths);
+    CAPTURE(narrowest, widest);
+    CHECK(narrowest >= 0.85 * spacing);
+    CHECK(widest <= 1.5 * spacing);
+    const auto [uncovered, biggest_gap] = uncovered_area(ring, beads_of(paths));
+    CAPTURE(uncovered, biggest_gap);
+    CHECK(uncovered < 0.01 * unscale<double>(unscale<double>(ring.area())));
+}
+
 TEST_CASE("Sparse concentric fill spaces the loops of a frame evenly across it", "[Fill]")
 {
     // Offsets from both edges of an 8 mm side at 3 mm meet 2 mm apart, the leftover crowding one pair of loops.
