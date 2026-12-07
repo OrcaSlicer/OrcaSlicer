@@ -601,6 +601,10 @@ protected:
     // Adaptive PA last set flow to enable issuing of PA change commands when adaptive PA for overhangs
     // is enabled
     double          m_last_mm3_mm = 0;
+    // Rack printers: the speeds of the overhang walls before and after the wall path being extruded, 0 for none.
+    // Set by extrude_loop() for the speed transition of Bambu Studio (smooth_speed_discontinuity_area).
+    double          m_rack_smooth_prev_speed = 0;
+    double          m_rack_smooth_next_speed = 0;
     // Orca: Adaptive PA code segment end
 
     // Extruding multiple objects with soluble / non-soluble / combined supports

@@ -3361,7 +3361,22 @@ void ToolOrdering::reorder_extruders_for_minimum_flush_volume(bool reorder_first
 
     // The dynamic branch produced filament_sequences itself (per-layer selector plan); only the static
     // path needs the extruder-map flush reorder here.
-    if (!dynamic_reorder) {
+    // Rack printers, as ToolOrdering::execute_filament_ordering() of Bambu Studio 2.9.2: the filaments of an extruder
+    // that swaps hotends are ordered nozzle by nozzle, which keeps the filament that is already printing first
+    // on a layer when the next layer is indifferent.
+    const bool rack_multi_nozzle_order = print_config->handle_hotend_as_extruder.value && m_print->is_BBL_printer() &&
+        std::any_of(print_config->extruder_max_nozzle_count.values.begin(), print_config->extruder_max_nozzle_count.values.end(),
+                    [](int count) { return count > 1; });
+    if (!dynamic_reorder && rack_multi_nozzle_order) {
+        reorder_filaments_for_multi_nozzle_extruder(
+            filament_lists,
+            grouping_result,
+            layer_filaments,
+            nozzle_flush_mtx,
+            get_custom_seq,
+            &filament_sequences
+        );
+    } else if (!dynamic_reorder) {
         reorder_filaments_for_minimum_flush_volume(
             filament_lists,
             m_print->is_BBL_printer() ? filament_maps : maps_without_group, // non-bbl printers do not support filament group yet

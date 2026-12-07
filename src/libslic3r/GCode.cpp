@@ -9038,6 +9038,94 @@ static std::unique_ptr<EdgeGrid::Grid> calculate_layer_edge_grid(const Layer& la
     return out;
 }
 
+// Rack printers: GCode::smooth_speed_discontinuity_area() of Bambu Studio 2.9.2 (set_speed_transition() and
+// split_and_mapping_speed(), preset "smooth_speed_discontinuity_area" on with "smooth_coefficient" 4 on the P3C).
+// A wall that meets an overhang wall slower by more than 10 mm/s does not change speed at once: it is cut into
+// steps of 0.4 mm, and the step that ends d mm from the slow wall prints no faster than
+// coefficient * (sqrt(slow speed / coefficient) + d)^2. A wall slowed at both ends ramps over half its length each.
+// Segment i runs from points[i] to points[i + 1] at points[i].speed. Returns whether a speed was changed.
+static bool rack_smooth_speed_transition(std::vector<ProcessedPoint> &points, const double prev_speed, const double next_speed,
+                                         const double coefficient)
+{
+    static constexpr double speed_step  = 10.;
+    static constexpr double step_length = 0.4;
+    if (points.size() < 2 || coefficient <= 0.)
+        return false;
+    std::vector<double> station(points.size(), 0.);
+    for (size_t i = 1; i < points.size(); ++ i)
+        station[i] = station[i - 1] + unscaled<double>((points[i].p - points[i - 1].p).cast<double>().head<2>().norm());
+    const double length = station.back();
+    if (length <= 0.)
+        return false;
+    const bool left  = prev_speed > 0. && points.front().speed - prev_speed > speed_step;
+    const bool right = next_speed > 0. && points[points.size() - 2].speed - next_speed > speed_step;
+    if (! left && ! right)
+        return false;
+    const double max_length = left && right ? 0.5 * length : length;
+    double       top_speed  = 0.;
+    for (size_t i = 0; i + 1 < points.size(); ++ i)
+        top_speed = std::max(top_speed, double(points[i].speed));
+    auto limit = [coefficient](const double slow_speed, const double distance) {
+        const double x = std::sqrt(slow_speed / coefficient) + distance;
+        return coefficient * x * x;
+    };
+    // Where the path is cut: every 0.4 mm from the slow wall until the ramp reaches the speed of the path.
+    std::vector<double> cuts;
+    auto add_cuts = [&](const double slow_speed, const bool from_end) {
+        for (int k = 1; k * step_length < max_length; ++ k) {
+            cuts.emplace_back(from_end ? length - k * step_length : k * step_length);
+            if (limit(slow_speed, k * step_length) >= top_speed)
+                break;
+        }
+        if (left && right)
+            cuts.emplace_back(0.5 * length);
+    };
+    if (left)
+        add_cuts(prev_speed, false);
+    if (right)
+        add_cuts(next_speed, true);
+    std::sort(cuts.begin(), cuts.end());
+
+    std::vector<ProcessedPoint> out;
+    std::vector<double>         out_station;
+    out.reserve(points.size() + cuts.size());
+    size_t cut = 0;
+    for (size_t i = 0; i < points.size(); ++ i) {
+        out.emplace_back(points[i]);
+        out_station.emplace_back(station[i]);
+        if (i + 1 == points.size())
+            break;
+        for (; cut < cuts.size() && cuts[cut] < station[i + 1] - 1e-4; ++ cut) {
+            if (cuts[cut] <= out_station.back() + 1e-4)
+                continue;
+            const double   t = (cuts[cut] - station[i]) / (station[i + 1] - station[i]);
+            ProcessedPoint point = points[i];
+            point.p = (points[i].p.cast<double>() + t * (points[i + 1].p - points[i].p).cast<double>()).cast<coord_t>();
+            out.emplace_back(point);
+            out_station.emplace_back(cuts[cut]);
+        }
+    }
+    bool changed = false;
+    for (size_t i = 0; i + 1 < out.size(); ++ i) {
+        const double begin = out_station[i];
+        const double end   = out_station[i + 1];
+        double       speed = out[i].speed;
+        if (left && begin < max_length - 1e-4)
+            // The step ends this far from the slow wall before the path.
+            speed = std::min(speed, limit(prev_speed, std::ceil(end / step_length - 1e-3) * step_length));
+        if (right && length - end < max_length - 1e-4)
+            // The step starts this far from the slow wall after the path.
+            speed = std::min(speed, limit(next_speed, std::ceil((length - begin) / step_length - 1e-3) * step_length));
+        if (speed < out[i].speed - 1e-3) {
+            out[i].speed = float(speed);
+            changed = true;
+        }
+    }
+    if (changed)
+        points = std::move(out);
+    return changed;
+}
+
 std::string GCode::extrude_loop(const ExtrusionLoop&                       loop_ref,
                                 const std::string&                         description,
                                 double                                     speed,
@@ -9228,8 +9316,36 @@ std::string GCode::extrude_loop(const ExtrusionLoop&                       loop_
                                    paths.front().role() == erOverhangPerimeter && is_outer_wall(loop_ref);
 
     if (!enable_seam_slope) {
+        // Rack printers smooth the speed of a wall next to an overhang wall as Bambu Studio 2.9.2, see
+        // rack_smooth_speed_transition(). The speed of the overhang wall is the one _extrude() gives it.
+        const bool rack_smooth_speed = m_config.handle_hotend_as_extruder.value && ! m_config.spiral_mode && speed == -1 &&
+                                       NOZZLE_CONFIG(enable_overhang_speed);
+        auto rack_overhang_wall_speed = [this](const ExtrusionPath &overhang) {
+            double wall_speed = 0.;
+            if (overhang.polyline.size() >= 2 &&
+                (overhang.polyline.last_point() - overhang.polyline.first_point()).cast<double>().norm() < overhang.polyline.length()) {
+                const double totally_speed = NOZZLE_CONFIG(overhang_4_4_speed).get_abs_value(NOZZLE_CONFIG(outer_wall_speed));
+                if (totally_speed >= 0.5)
+                    wall_speed = totally_speed;
+            }
+            if (wall_speed == 0.)
+                wall_speed = FEATURE_SPEED(bridge, overhang.mm3_per_mm);
+            const double max_volumetric_speed = FILAMENT_CONFIG(filament_max_volumetric_speed);
+            if (max_volumetric_speed > 0. && overhang.mm3_per_mm > 0.)
+                wall_speed = std::min(wall_speed, max_volumetric_speed / overhang.mm3_per_mm);
+            return wall_speed;
+        };
         for (const ExtrusionPath& path : paths) {
+            m_rack_smooth_prev_speed = m_rack_smooth_next_speed = 0.;
+            if (rack_smooth_speed && (path.role() == erPerimeter || path.role() == erExternalPerimeter)) {
+                const size_t path_idx = &path - paths.data();
+                if (path_idx > 0 && paths[path_idx - 1].role() == erOverhangPerimeter)
+                    m_rack_smooth_prev_speed = rack_overhang_wall_speed(paths[path_idx - 1]);
+                if (path_idx + 1 < paths.size() && paths[path_idx + 1].role() == erOverhangPerimeter)
+                    m_rack_smooth_next_speed = rack_overhang_wall_speed(paths[path_idx + 1]);
+            }
             gcode += this->_extrude(path, description, speed_for_path(path));
+            m_rack_smooth_prev_speed = m_rack_smooth_next_speed = 0.;
             // Orca: Adaptive PA - dont adapt PA after the first multipath extrusion is completed
             // as we have already set the PA value to the average flow over the totality of the path
             // in the first extrude move
@@ -9519,7 +9635,11 @@ std::string GCode::extrude_perimeters(const Print &print, const std::vector<Obje
                 // A loop shorter than the seam gap prints nothing and leaves the flag alone. m_config still
                 // holds the wall's own region and the calibration overrides.
                 if (gcode.size() != size_before)
-                    m_retract_after_last_path = m_config.retract_after_outer_wall.value && is_outer_wall(*ee);
+                    // Rack printers follow Bambu Studio 2.9.2, which knows no such rule: a travel shorter than
+                    // retraction_minimum_travel never retracts, also off an outer wall. In its two-wall "spiral vase"
+                    // of the multi-diameter mode that is every layer change: 6 retractions on a 20 mm cube, not 105.
+                    m_retract_after_last_path = m_config.retract_after_outer_wall.value && ! m_config.handle_hotend_as_extruder.value &&
+                                                is_outer_wall(*ee);
                 if (wipe_support)
                     wipe_support->append(*ee);
             }
@@ -10413,7 +10533,10 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
                                                                               ref_speed, speed, NOZZLE_CONFIG(slowdown_for_curled_perimeters),
                                                                               fan_overlap_threshold);
             }
-            if (!NOZZLE_CONFIG(enable_overhang_speed) || rack_overhang_totally_speed)
+            // Rack printers, as Bambu Studio 2.9.2 (GCode::get_path_speed()): a bridge is laid at the bridge speed
+            // along its whole length, also the lines of it that run next to the wall of the layer below.
+            const bool rack_bridge_speed = m_config.handle_hotend_as_extruder.value && path.role() == erBridgeInfill;
+            if (!NOZZLE_CONFIG(enable_overhang_speed) || rack_overhang_totally_speed || rack_bridge_speed)
                 for (ProcessedPoint &point : new_points)
                     point.speed = speed;
             requires_segmented_extrusion = std::any_of(new_points.begin(), new_points.end(),
@@ -10429,6 +10552,20 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
                         return (previous.overlap <= fan_overlap_threshold) != (current.overlap <= fan_overlap_threshold);
                     }) != new_points.end();
             }
+    }
+
+    // Rack printers: the speed transition of Bambu Studio 2.9.2 next to an overhang wall, smooth_coefficient 4 of
+    // its P3C presets times filament_velocity_adaptation_factor 1 of its filaments.
+    if ((m_rack_smooth_prev_speed > 0. || m_rack_smooth_next_speed > 0.) && sloped == nullptr && ! path_on_first_layer &&
+        ! path.z_contoured && path.polyline.size() >= 2) {
+        std::vector<ProcessedPoint> smooth_points = new_points;
+        if (smooth_points.empty())
+            for (const auto &point : path.polyline.points)
+                smooth_points.push_back({point, float(speed), 1.f});
+        if (rack_smooth_speed_transition(smooth_points, m_rack_smooth_prev_speed, m_rack_smooth_next_speed, 4.)) {
+            new_points                   = std::move(smooth_points);
+            requires_segmented_extrusion = true;
+        }
     }
 
     // Multi-diameter (Bambu Studio): a support layer thinner than the nozzle lays well is slowed down by its

@@ -1410,12 +1410,13 @@ TEST_CASE("Multi diameter organic tree supports are laid in the slabs of the noz
     // As in Bambu Studio 2.9.2 the branch tips under the interface are a partial interface layer of their own,
     // merged into the slab of their nozzle that ends at 9.6 mm.
     CHECK(support.interface_z == std::set<int>{9600, 9700, 9800});
-    // A rack printer grows the organic tree of Bambu Studio 2.9.2: 702 mm of filament, where Bambu Studio lays
+    // A rack printer grows the organic tree of Bambu Studio 2.9.2, with its overhang detection, its roof line
+    // direction and its limited reach when merging branches: 736 mm of filament, where Bambu Studio lays
     // 726 mm into its organic trees and 1108 mm into the hybrid trees it defaults to on this plate.
     // An enforcer grows more branches.
     CAPTURE(support.filament);
     if (type == "tree(auto)")
-        CHECK_THAT(support.filament, Catch::Matchers::WithinRel(701.89, 0.03));
+        CHECK_THAT(support.filament, Catch::Matchers::WithinRel(726., 0.03));
 }
 
 // Bambu Studio 2.9.2 grows the organic trees of the P3C differently from this slicer's other printers: the trunks do
@@ -1449,12 +1450,15 @@ TEST_CASE("Rack printers grow the organic tree supports of Bambu Studio", "[Mult
     CHECK(support.top_z == 9600);
     if (rack) {
         // The trunks are as thin above the bed as 3 mm up, and stand on a foot in the first layer.
-        CHECK(base[600] < 1.5 * base[3000]);
+        // (Branches merge on the way down only within the reach of Bambu Studio, so a few more trunks start.)
+        CHECK(base[600] < 2. * base[3000]);
         CHECK(base[300] > 5. * base[600]);
         // Two interface layers and the partial one of the branch tips below them.
         CHECK(support.interface_z == std::set<int>{9000, 9300, 9600});
-        // On the T model of the parity runs Bambu Studio 2.9.2 lays 306.9 mm where this tree takes 297.9 mm.
-        CHECK_THAT(support.filament, Catch::Matchers::WithinRel(88.28, 0.03));
+        // On the T model of the parity runs Bambu Studio 2.9.2 lays 306.9 mm (0.4 nozzle, 0.2 mm) where this tree
+        // takes 308.8 mm, and 361.2 mm (0.6 nozzle, 0.3 mm) where this tree takes 364.9 mm. Before the merge reach
+        // of Bambu Studio was ported this tree took 88.3 mm here and 291.1 mm on the T model.
+        CHECK_THAT(support.filament, Catch::Matchers::WithinRel(96.06, 0.03));
     } else {
         // This slicer's own tree flares out towards the bed and takes a third more filament.
         CHECK(base[600] > 2. * base[3000]);
@@ -1718,8 +1722,17 @@ TEST_CASE("A multi diameter plate on one nozzle diameter prints with spiral vase
     CAPTURE(error.string);
     REQUIRE(error.string.empty());
     CHECK_THAT(print.single_diameter_layering_nozzle(), Catch::Matchers::WithinAbs(std::stod(test.diameter), 1e-6));
-    const PrintedJob job = read_job(print, Test::gcode(print));
+    const std::string gcode = Test::gcode(print);
+    const PrintedJob  job   = read_job(print, gcode);
     CHECK(int(print.objects().front()->layer_count()) == test.layers);
+    // As in Bambu Studio 2.9.2 the 0.4 mm travel from the outer wall of a layer to the inner wall of the next one
+    // does not retract on a rack printer: 9 retractions here for the 0.4 nozzle where Bambu Studio has 6, not the
+    // 105 of a retraction after every outer wall.
+    int retractions = 0;
+    for (size_t pos = gcode.find("\nG1 E-"); pos != std::string::npos; pos = gcode.find("\nG1 E-", pos + 1))
+        ++ retractions;
+    CAPTURE(retractions);
+    CHECK(retractions < 15);
     double walls = 0.;
     for (const char *feature : {"Outer wall", "Inner wall"}) {
         REQUIRE(job.features.count(feature) == 1);
@@ -1960,6 +1973,151 @@ TEST_CASE("Multi diameter tree slim, strong and hybrid supports print a support 
     // Bambu Studio 2.9.2: 1103.0 mm of support for the hybrid, 694.4 mm for the slim trees with the base left open.
     if (base == "0" && style != "tree_strong")
         CHECK_THAT(support.filament, Catch::Matchers::WithinRel(style == "default" ? 1103.0 : 694.4, 0.01));
+}
+
+// GCode::smooth_speed_discontinuity_area() of Bambu Studio 2.9.2 (smooth_coefficient 4 on the P3C): a wall next to an
+// overhang wall changes speed in steps of 0.4 mm, the step ending d mm from the overhang wall printing no faster
+// than 4 * (sqrt(overhang speed / 4) + d)^2. On the T model of the parity runs the inner wall runs
+// 300 281 255 230 206 184 163 143 125 107 91 77 63 51 40 31 23 16 mm/s into the 10 mm/s overhang wall, Bambu Studio
+// 300 280 254 229 205 183 162 142 124 107 91 76 63 51 40 31 22 15 mm/s; before, 300 50 33 mm/s within 1.1 mm.
+// The bridge keeps the bridge speed on all its lines, as in Bambu Studio (before: 16 mm/s on the two lines along
+// the walls).
+TEST_CASE("Rack printers ramp the wall speed next to an overhang wall as Bambu Studio does", "[MultiDiameter][Rack][Speed]")
+{
+    const bool rack = GENERATE(true, false);
+    CAPTURE(rack);
+    DynamicPrintConfig config = p3c_config({"0.4"}, false);
+    config.set_deserialize_strict({{"handle_hotend_as_extruder", rack ? "1" : "0"}});
+    Print print;
+    Model model;
+    print.is_BBL_printer() = true;
+    Test::init_print({t_shape()}, print, model, config);
+    print.set_status_silent();
+    REQUIRE(print.validate().string.empty());
+    const std::string gcode = Test::gcode(print);
+
+    // Extrusion moves per feature run: (feed rate in mm/s, length in mm).
+    struct Run { std::string feature; std::vector<std::pair<double, double>> moves; };
+    std::vector<Run>   runs;
+    std::set<double>   bridge_speeds;
+    {
+        std::istringstream lines(gcode);
+        double x = 0., y = 0., feed = 0.;
+        for (std::string line; std::getline(lines, line);) {
+            if (line.rfind("; FEATURE: ", 0) == 0) {
+                runs.push_back({line.substr(11), {}});
+                continue;
+            }
+            if (line.rfind("G1 ", 0) != 0)
+                continue;
+            const std::string code = line.substr(0, line.find(';'));
+            auto value = [&code](const char axis, double &out) {
+                const size_t pos = code.find(std::string(" ") + axis);
+                if (pos == std::string::npos)
+                    return false;
+                out = std::stod(code.substr(pos + 2));
+                return true;
+            };
+            double nx = x, ny = y, e = 0.;
+            value('F', feed);
+            const bool moved_x  = value('X', nx);
+            const bool moved_y  = value('Y', ny);
+            const bool moved    = moved_x || moved_y;
+            const bool extruded = value('E', e) && e > 0.;
+            if (moved && extruded && ! runs.empty()) {
+                runs.back().moves.emplace_back(feed / 60., std::hypot(nx - x, ny - y));
+                if (runs.back().feature == "Bridge")
+                    bridge_speeds.insert(std::round(feed / 60.));
+            }
+            x = nx;
+            y = ny;
+        }
+    }
+    // Walls that run into an overhang wall.
+    int    transitions = 0;
+    int    ramped      = 0;
+    for (size_t idx = 0; idx + 1 < runs.size(); ++ idx) {
+        const Run &wall = runs[idx], &overhang = runs[idx + 1];
+        if ((wall.feature != "Inner wall" && wall.feature != "Outer wall") || overhang.feature != "Overhang wall" ||
+            wall.moves.size() < 2 || overhang.moves.empty())
+            continue;
+        double wall_length = 0.;
+        for (const auto &move : wall.moves)
+            wall_length += move.second;
+        const double slow = overhang.moves.front().first;
+        const double fast = wall.moves.front().first;
+        if (wall_length < 8. || fast - slow < 50.)
+            continue;
+        ++ transitions;
+        // The moves of the last 2 mm before the overhang wall, from the overhang wall backwards.
+        bool   follows  = true;
+        double distance = 0.;
+        for (auto move = wall.moves.rbegin(); move != wall.moves.rend() && distance < 2.; ++ move) {
+            // The move starts this far from the overhang wall.
+            distance += move->second;
+            const double limit = 4. * std::pow(std::sqrt(slow / 4.) + std::ceil(distance / 0.4 - 1e-3) * 0.4, 2.);
+            CAPTURE(wall.feature, slow, fast, distance, move->first, limit);
+            if (rack) {
+                CHECK(move->second < 0.4 + 1e-3);
+                CHECK(move->first <= limit * 1.01 + 0.02);
+                CHECK(move->first >= std::min(fast, limit * 0.9));
+            }
+            follows = follows && move->second < 0.4 + 1e-3 && move->first <= limit * 1.01 + 0.02;
+        }
+        if (follows)
+            ++ ramped;
+    }
+    CAPTURE(transitions, ramped);
+    REQUIRE(transitions >= 2);
+    if (rack) {
+        CHECK(ramped == transitions);
+        // A bridge is laid at one speed.
+        REQUIRE_FALSE(bridge_speeds.empty());
+        CHECK(bridge_speeds.size() == 1);
+    } else
+        CHECK(ramped == 0);
+}
+
+// ToolOrdering::execute_filament_ordering() of Bambu Studio 2.9.2 orders the filaments of a rack printer nozzle by
+// nozzle (reorder_filaments_for_multi_nozzle_extruder). With the interface on filament 2 the interface layer at
+// 9.8 mm prints before the object layer of filament 1 there, because filament 2 is already loaded: one swap on that
+// layer and one on the next, where ordering by flush volume alone took two swaps on one layer and made the whole
+// prime tower deeper. On the T models of the parity runs: 2136.96 / 2908.23 mm of filament, Bambu Studio
+// 2136.88 / 2908.31 mm (before: 2189.38 / 3035.70 mm), and the same tool order on all 96 layers.
+TEST_CASE("Rack printers keep the loaded filament first on a layer as Bambu Studio does", "[MultiDiameter][Support][Rack]")
+{
+    const DynamicPrintConfig config = reference_config({{"enable_support", "1"}, {"support_type", "normal(auto)"},
+        {"support_interface_filament", "2"}, {"wipe_tower_x", "178"}, {"wipe_tower_y", "15"}});
+    Print print;
+    Model model;
+    two_overhangs(print, model, config);
+    const StringObjectException error = print.validate();
+    CAPTURE(error.string);
+    REQUIRE(error.string.empty());
+    const std::string gcode = Test::gcode(print);
+    const PrintedJob  job   = read_job(print, gcode);
+    REQUIRE(job.features.count("Support interface") == 1);
+
+    unsigned int last            = (unsigned int) -1;
+    int          layers_with_two = 0;
+    int          interface_first = 0;
+    for (const LayerTools &layer : print.get_tool_ordering()) {
+        if (layer.extruders.empty())
+            continue;
+        CAPTURE(layer.print_z, last, layer.extruders);
+        // No layer drops the loaded filament only to take it up again.
+        if (last != (unsigned int) -1 && std::find(layer.extruders.begin(), layer.extruders.end(), last) != layer.extruders.end())
+            CHECK(layer.extruders.front() == last);
+        if (layer.extruders.size() == 2) {
+            ++ layers_with_two;
+            if (layer.extruders.front() == 1)
+                ++ interface_first;
+        }
+        last = layer.extruders.back();
+    }
+    CHECK(layers_with_two > 10);
+    // The interface layer of filament 2 that shares its layer with the object of filament 1.
+    CHECK(interface_first >= 1);
 }
 
 TEST_CASE("Multi diameter tree hybrid supports follow a chosen support filament", "[MultiDiameter][Support]")

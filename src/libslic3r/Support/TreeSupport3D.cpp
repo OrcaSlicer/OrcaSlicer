@@ -35,6 +35,7 @@
 #include "libslic3r/Surface.hpp"
 #include "TriangleMeshSlicer.hpp"
 #include "TreeSupport.hpp"
+#include "TreeSupportBS.hpp"
 #include "I18N.hpp"
 #include "libslic3r/libslic3r.h"
 #include "libslic3r/Utils.hpp"
@@ -753,7 +754,11 @@ static std::optional<std::pair<Point, size_t>> polyline_sample_next_point_at_dis
     filler->spacing  = flow.spacing();
     filler->angle = roof ?
         //fixme support_layer.interface_id() instead of layer_idx
-        (support_params.interface_angle + ((layer_idx & 1) ? float(- M_PI_4) : float(+ M_PI_4))) :
+        // Rack printers sample the tree tips below a roof along the lines Bambu Studio 2.9.2 uses: its expression
+        // evaluates (interface_angle + (layer_idx & 1)) as the condition.
+        (support_params.rack_printer ?
+            ((support_params.interface_angle + (layer_idx & 1)) ? float(- M_PI_4) : float(+ M_PI_4)) :
+            (support_params.interface_angle + ((layer_idx & 1) ? float(- M_PI_4) : float(+ M_PI_4)))) :
         support_params.base_angle;
 
     // ORCA: use top-specific interface density after separating top/bottom settings.
@@ -1927,7 +1932,8 @@ static void increase_areas_one_layer(
                 // Ensure that the slow movement distance can not become larger than the fast one.
                 extra_slow_speed += std::min(projected_radius_delta, (config.maximum_move_distance + extra_speed) - (config.maximum_move_distance_slow + extra_slow_speed));
 
-            if (config.layer_start_bp_radius > layer_idx &&
+            // Rack printers (Bambu Studio): the trunks are not flared while they are routed.
+            if (! config.settings.rack_printer && config.layer_start_bp_radius > layer_idx &&
                 config.recommendedMinRadius(layer_idx - 1) < config.getRadius(elem.effective_radius_height + 1, elem.elephant_foot_increases)) {
                 // can guarantee elephant foot radius increase
                 if (ceiled_parent_radius == volumes.ceilRadius(config.getRadius(parent.state.effective_radius_height + 1, parent.state.elephant_foot_increases + 1), parent.state.use_min_xy_dist))
@@ -2191,6 +2197,22 @@ static bool merge_influence_areas_two_elements(
     const SupportElementMerging &smaller_rad = dst_radius_bigger ? src : dst;
     const SupportElementMerging &bigger_rad  = dst_radius_bigger ? dst : src;
     const coord_t real_radius_delta = std::abs(support_element_radius(config, bigger_rad.state) - support_element_radius(config, smaller_rad.state));
+    // How far the thinner branch is inflated when testing for a merge.
+    coord_t merge_reach = real_radius_delta;
+    if (config.settings.rack_printer) {
+        // Rack printers, as Bambu Studio 2.9.2: cap the lateral merge reach, so that a thick branch does not swallow
+        // a far away thin one in a single layer. Both influence areas grow towards each other by
+        // maximum_move_distance per layer, 2 * maximum_move_distance thus means "would have met one layer later".
+        static constexpr const double     ovalisation_slow_ratio = 0.75; // mirrors draw_area()
+        static constexpr const LayerIndex max_merge_delay_layers = 30;
+        const coord_t                     max_sane_move_distance = scaled<coord_t>(10.);
+        const coord_t move_budget = std::min<coord_t>(config.maximum_move_distance, max_sane_move_distance);
+        merge_reach = std::min<coord_t>(2 * move_budget, coord_t(ovalisation_slow_ratio * support_element_radius(config, bigger_rad.state)));
+        merge_reach = std::max<coord_t>(merge_reach, config.support_line_width / 2);
+        merge_reach = std::max<coord_t>(merge_reach, real_radius_delta - 2 * max_merge_delay_layers * move_budget);
+        // Never exceed the geometric "engulfed by the radius delta" limit this whole test is built on.
+        merge_reach = std::min(merge_reach, real_radius_delta);
+    }
     {
         // Testing intersection of bounding boxes.
         // Expand the smaller radius branch bounding box to match the lambda intersect_small_with_bigger() below.
@@ -2198,8 +2220,8 @@ static bool merge_influence_areas_two_elements(
         // is sufficient. On the other side, if a mitered offset was used by the lambda,
         // the bounding box expansion would have to account for the mitered extension of the sharp corners.
         Eigen::AlignedBox<coord_t, 2> smaller_bbox = smaller_rad.bbox();
-        smaller_bbox.min() -= Point{ real_radius_delta, real_radius_delta };
-        smaller_bbox.max() += Point{ real_radius_delta, real_radius_delta };
+        smaller_bbox.min() -= Point{ merge_reach, merge_reach };
+        smaller_bbox.max() += Point{ merge_reach, merge_reach };
         if (! smaller_bbox.intersects(bigger_rad.bbox()))
             return false;
     }
@@ -2249,10 +2271,10 @@ static bool merge_influence_areas_two_elements(
     // Remember that collision radius <= real radius as otherwise this assumption would be false.
     const coord_t   smaller_collision_radius    = support_element_collision_radius(config, smaller_rad.state);
     const Polygons &collision                   = volumes.getCollision(smaller_collision_radius, layer_idx - 1, use_min_radius);
-    auto            intersect_small_with_bigger = [real_radius_delta, smaller_collision_radius, &collision, &config](const Polygons &small, const Polygons &bigger) {
+    auto            intersect_small_with_bigger = [merge_reach, smaller_collision_radius, &collision, &config](const Polygons &small, const Polygons &bigger) {
         return intersection(
             safe_offset_inc(
-                small, real_radius_delta, collision,
+                small, merge_reach, collision,
                 // -3 avoids possible rounding errors
                 2 * (config.xy_distance + smaller_collision_radius - 3), 0, 0),
             bigger);
@@ -3319,7 +3341,9 @@ static void organic_smooth_branches_avoid_collisions(
                         double nudge_dist = std::min(std::max(0., collision_sphere.last_collision_depth + collision_extra_gap), max_nudge_collision_avoidance);
                         Vec2d nudge_vector = (to_2d(collision_sphere.position) - to_2d(collision_sphere.last_collision)).cast<double>().normalized() * nudge_dist;
                         Vec2d candidate = to_2d(collision_sphere.position).cast<double>() + nudge_vector * nudge_dist;
-                        candidate = limit_candidate_to_linked_layers(collision_sphere_id, candidate);
+                        // Rack printers smooth the branches as Bambu Studio 2.9.2 does, without the link limit.
+                        if (! config.settings.rack_printer)
+                            candidate = limit_candidate_to_linked_layers(collision_sphere_id, candidate);
                         collision_sphere.position.head<2>() = candidate.cast<float>();
                     }
                     // Laplacian smoothing
@@ -3348,7 +3372,8 @@ static void organic_smooth_branches_avoid_collisions(
                     double nudge_dist = std::min(std::max(0., nudge_dist_max), max_nudge_smoothing);
                     if (nudge_dist > 0.) {
                         Vec2d candidate = old_pos + shift * (nudge_dist / nudge_dist_max);
-                        candidate = limit_candidate_to_linked_layers(collision_sphere_id, candidate);
+                        if (! config.settings.rack_printer)
+                            candidate = limit_candidate_to_linked_layers(collision_sphere_id, candidate);
                         collision_sphere.position.head<2>() = candidate.cast<float>();
                     }
 
@@ -3563,22 +3588,40 @@ static void generate_support_areas(Print &print, TreeSupport* tree_support, cons
 #if 1
         // use smart overhang detection
         std::vector<Polygons>        overhangs;
-        tree_support->detect_overhangs();
         const int       num_raft_layers = int(config.raft_layers.size());
         const int       num_layers = int(print_object.layer_count()) + num_raft_layers;
         overhangs.resize(num_layers);
-        for (size_t i = 0; i < print_object.layer_count(); i++) {
-            for (ExPolygon& expoly : print_object.get_layer(i)->loverhangs) {
-                Polygons polys = to_polygons(expoly);
-                if (tree_support->overhang_types[&expoly] == TreeSupport::SharpTail) { polys = offset(polys, scale_(0.2));
+        // The enforcer points painted on vertical walls.
+        std::vector<std::pair<Vec3f, Vec3f>> vertical_enforcer_points;
+        if (config.settings.rack_printer) {
+            // Rack printers: the overhangs as Bambu Studio 2.9.2 detects them for its organic tree.
+            BS::TreeSupport bs_tree_support(print_object, print_object.slicing_parameters());
+            bs_tree_support.throw_on_cancel = throw_on_cancel;
+            bs_tree_support.detect_overhangs();
+            for (size_t i = 0; i < print_object.layer_count(); i++)
+                for (auto &expoly_type : print_object.get_layer(i)->loverhangs_with_type) {
+                    Polygons polys = to_polygons(expoly_type.first);
+                    if (expoly_type.second & BS::TreeSupport::SharpTail)
+                        polys = offset(polys, scale_(0.2));
+                    append(overhangs[i + num_raft_layers], polys);
                 }
-                append(overhangs[i + num_raft_layers], polys);
+            vertical_enforcer_points = bs_tree_support.m_vertical_enforcer_points;
+        } else {
+            tree_support->detect_overhangs();
+            for (size_t i = 0; i < print_object.layer_count(); i++) {
+                for (ExPolygon& expoly : print_object.get_layer(i)->loverhangs) {
+                    Polygons polys = to_polygons(expoly);
+                    if (tree_support->overhang_types[&expoly] == TreeSupport::SharpTail) { polys = offset(polys, scale_(0.2));
+                    }
+                    append(overhangs[i + num_raft_layers], polys);
+                }
             }
+            vertical_enforcer_points = tree_support->m_vertical_enforcer_points;
         }
         // add vertical enforcer points
         std::vector<float> zs = zs_from_layers(print_object.layers());
         Polygon            base_circle = make_circle(scale_(0.5), SUPPORT_TREE_CIRCLE_RESOLUTION);
-        for (auto &pt_and_normal :tree_support->m_vertical_enforcer_points) {
+        for (auto &pt_and_normal : vertical_enforcer_points) {
             auto pt     = pt_and_normal.first;
             auto normal = pt_and_normal.second; // normal seems useless
             auto iter   = std::lower_bound(zs.begin(), zs.end(), pt.z());
