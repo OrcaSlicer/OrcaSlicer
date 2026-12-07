@@ -1908,6 +1908,7 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionEnumsGenericNullable,nozzle_type))
     ((ConfigOptionInt,                 nozzle_hrc))
     ((ConfigOptionBool,                auxiliary_fan))
+    ((ConfigOptionBool,                sync_auxiliary_fan_to_second_fan))
     ((ConfigOptionEnum<FanDirection>,  fan_direction))
     ((ConfigOptionBool,                support_air_filtration))
     ((ConfigOptionBool,                support_cooling_filter))
@@ -2103,6 +2104,8 @@ PRINT_CONFIG_CLASS_DERIVED_DEFINE(
     ((ConfigOptionInts,               during_print_exhaust_fan_speed))
     ((ConfigOptionInts,               complete_print_exhaust_fan_speed))
     ((ConfigOptionFloatOrPercent,     initial_layer_line_width))
+    ((ConfigOptionFloatOrPercent,     initial_layer_infill_line_width))
+    ((ConfigOptionFloats,             travel_short_distance_acceleration))
     ((ConfigOptionFloat,              initial_layer_print_height))
     ((ConfigOptionFloatsNullable,     initial_layer_speed))
     ((ConfigOptionFloatsOrPercentsNullable, initial_layer_volumetric_flow))
@@ -2199,6 +2202,7 @@ PRINT_CONFIG_CLASS_DERIVED_DEFINE(
     ((ConfigOptionFloats,             filament_prime_volume_nc))
     ((ConfigOptionStrings,            filament_prime_tower_speed_factor_curve))
     ((ConfigOptionFloatsNullable,     filament_preheat_temperature_delta))
+    ((ConfigOptionFloats,             min_temperature_when_ec))
     ((ConfigOptionFloats,             flush_multiplier))
     // Fast-purge mode. Kept out of the g-code config block (banned_keys in
     // GCode::append_full_config) so registering them leaves the shipping fleet's g-code byte-identical;
@@ -2851,6 +2855,12 @@ inline bool dynamic_config_range_spiral_mode(const DynamicPrintConfig *cfg)
     return opt != nullptr && opt->value;
 }
 
+// Scaling factor of the coordinates a printer is sliced with. Bambu Studio 2.9.2 computes on a 10 nm grid
+// (SCALING_FACTOR 1e-5), Orca on a 1 nm grid, and the tree support generators take discrete decisions (branch
+// merges, wall counts, vertex count limits, the vertex density of round offsets) that fall differently on the two.
+// A hotend rack printer (handle_hotend_as_extruder) is sliced on the grid of Bambu Studio, every other printer
+// keeps the factor it has. The factor is a global: the caller sets it before anything of the job is scaled.
+double printer_scaling_factor(const ConfigBase &printer_config, double current_scaling_factor);
 // physical_extruder_map has one entry per LOGICAL extruder -- the index space of
 // nozzle_diameter -- with each value a physical extruder index. It is NOT derivable from
 // printer_extruder_id, which is indexed by variant slot (one entry per extruder+variant pair):

@@ -4,6 +4,7 @@
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
+#include "catch2/catch_message.hpp"
 #include "test_helpers.hpp"
 
 #include <algorithm>
@@ -413,4 +414,31 @@ TEST_CASE("Layer cooling slowdown keeps outer walls out of the resonance avoidan
     REQUIRE(with.size() == without.size());
     for (size_t i = 0; i < with.size(); ++i)
         CHECK(with[i].time > 0.99 * std::min(without[i].time, minimum_layer_time));
+}
+
+// Bambu Studio drives the second auxiliary fan (P10) along with the auxiliary fan (P2) on printers that set
+// sync_auxiliary_fan_to_second_fan.
+TEST_CASE("The second auxiliary fan follows the auxiliary fan when synchronised", "[Cooling]")
+{
+    const bool sync = GENERATE(false, true);
+    CAPTURE(sync);
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({
+        { "auxiliary_fan", 1 },
+        { "additional_cooling_fan_speed", "70" },
+        { "sync_auxiliary_fan_to_second_fan", sync },
+    });
+    std::istringstream gcode(slice({ cube(10) }, config));
+    std::vector<std::string> auxiliary, second;
+    for (std::string line; std::getline(gcode, line);) {
+        if (line.rfind("M106 P2 S", 0) == 0)
+            auxiliary.push_back(line.substr(8, line.find_first_of(" ;", 9) - 8));
+        else if (line.rfind("M106 P10 S", 0) == 0)
+            second.push_back(line.substr(9, line.find_first_of(" ;", 10) - 9));
+    }
+    REQUIRE_FALSE(auxiliary.empty());
+    if (sync)
+        CHECK(second == auxiliary);
+    else
+        CHECK(second.empty());
 }

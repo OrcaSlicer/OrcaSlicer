@@ -1002,6 +1002,16 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, in
         "top_surface_acceleration", "travel_acceleration", "bridge_acceleration", "sparse_infill_acceleration", "internal_solid_infill_acceleration"})
         toggle_field(el, have_default_acceleration, variant_index, _L("Set default acceleration above zero to edit acceleration for individual extrusion roles."));
 
+    {
+        // Ported from Bambu Studio 2.9.2 and read for rack printers (handle_hotend_as_extruder) only.
+        const auto *hotend_as_extruder = preset_bundle->printers.get_edited_preset().config.option<ConfigOptionBool>("handle_hotend_as_extruder");
+        const bool rack_printer = hotend_as_extruder != nullptr && hotend_as_extruder->value;
+        const wxString rack_reason = _L("This setting applies to printers with a hotend rack.");
+        toggle_line("initial_layer_infill_line_width", rack_printer, -1, rack_reason);
+        toggle_line("travel_short_distance_acceleration", rack_printer, variant_index, rack_reason);
+        toggle_field("travel_short_distance_acceleration", have_default_acceleration, variant_index, _L("Set default acceleration above zero to edit acceleration for individual extrusion roles."));
+    }
+
     bool machine_supports_junction_deviation = false;
     if (gcf_is_marlin_firmware) {
         if (const auto *machine_jd = preset_bundle->printers.get_edited_preset().config.option<ConfigOptionFloats>("machine_max_junction_deviation")) {

@@ -9,6 +9,8 @@
 	"include": [
 		"fdm_process_bbl_p3c_common"
 	],
+	"prime_tower_width": "60",
+	"bridge_line_width": "0",
 	"description": "High quality profile for 0.16mm layer height, prioritizing print quality and strength.",
 	"bridge_speed": [
 		"50",
@@ -79,5 +81,7 @@
 	"compatible_printers": [
 		"Bambu Lab P3C 0.4 nozzle"
 	],
-	"enable_arc_fitting": "disabled"
+	"enable_arc_fitting": "disabled",
+	"top_bottom_infill_wall_overlap": "15%",
+	"initial_layer_infill_line_width": "0.6"
 }

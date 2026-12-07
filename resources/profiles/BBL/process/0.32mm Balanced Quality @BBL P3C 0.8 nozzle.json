@@ -9,6 +9,8 @@
 	"include": [
 		"fdm_process_bbl_p3c_common"
 	],
+	"prime_tower_width": "60",
+	"bridge_line_width": "0",
 	"description": "Strength profile for 0.8mm nozzle, prioritizing strength.",
 	"bridge_speed": [
 		"30",
@@ -76,5 +78,6 @@
 	"compatible_printers": [
 		"Bambu Lab P3C 0.8 nozzle"
 	],
-	"enable_arc_fitting": "disabled"
+	"enable_arc_fitting": "disabled",
+	"top_bottom_infill_wall_overlap": "15%"
 }

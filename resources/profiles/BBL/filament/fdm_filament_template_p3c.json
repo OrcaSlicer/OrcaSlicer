@@ -71,5 +71,8 @@
 	],
 	"dont_slow_down_outer_wall": [
 		"0"
+	],
+	"min_temperature_when_ec": [
+		"80"
 	]
 }

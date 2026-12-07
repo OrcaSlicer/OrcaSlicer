@@ -8,6 +8,8 @@
 	"include": [
 		"fdm_process_bbl_p3c_common"
 	],
+	"prime_tower_width": "60",
+	"bridge_line_width": "0",
 	"description": "It has a general layer height, and results in general layer lines and printing quality. It is suitable for most general printing cases.",
 	"bridge_speed": [
 		"50",
@@ -77,5 +79,7 @@
 	"compatible_printers": [
 		"Bambu Lab P3C 0.4 nozzle"
 	],
-	"enable_arc_fitting": "disabled"
+	"enable_arc_fitting": "disabled",
+	"top_bottom_infill_wall_overlap": "15%",
+	"initial_layer_infill_line_width": "0.6"
 }

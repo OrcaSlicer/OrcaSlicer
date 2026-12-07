@@ -4310,6 +4310,10 @@ int CLI::run(int argc, char **argv)
     // Normalizing after importing the 3MFs / AMFs
     m_print_config.normalize_fdm();
 
+    // Hotend rack printers are sliced on the coordinate grid of Bambu Studio. Set before anything is scaled:
+    // the plates, the arrangement and the print all have to share one factor.
+    SCALING_FACTOR = printer_scaling_factor(m_print_config, SCALING_FACTOR);
+
     // A mixed slot is virtual but still needs a filament entry of its own. Without one, feature
     // filament ids aimed at it fall outside the filament count, are reset to the first filament
     // and the model silently prints in a single colour.

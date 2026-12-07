@@ -135,7 +135,7 @@
 		"0"
 	],
 	"machine_unload_filament_time": "28",
-	"machine_hotend_change_time": "4",
+	"machine_hotend_change_time": "0",
 	"nozzle_flush_dataset": [
 		"1",
 		"2"
@@ -220,5 +220,7 @@
 		"Auto Lift",
 		"Auto Lift"
 	],
-	"farthest_point_timelapse": "1"
+	"farthest_point_timelapse": "1",
+	"machine_switch_extruder_time": "4",
+	"sync_auxiliary_fan_to_second_fan": "1"
 }
