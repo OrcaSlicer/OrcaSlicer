@@ -317,6 +317,8 @@ set(lisbslic3r_sources
     GCode/WipeTower.cpp
     GCode/WipeTower.hpp
     GCode/WipeTowerEstimate.cpp
+    GCode/WipeTowerMultiDiameter.cpp
+    GCode/WipeTowerMultiDiameter.hpp
     GCode/WipeTowerEstimate.hpp
     GCodeWriter.cpp
     GCodeWriter.hpp

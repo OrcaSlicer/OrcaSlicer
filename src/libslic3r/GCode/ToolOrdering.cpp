@@ -293,12 +293,27 @@ void ToolOrdering::handle_dontcare_extruder(const std::vector<unsigned int>& too
         }
 
         // all extruders are zero
-        if (lt.extruders.empty()) {
+        // Multi-diameter mode: the first grid layer stays without a filament when no nozzle prints on it.
+        const bool had_dontcare = std::find(layer0_extruders.begin(), layer0_extruders.end(), 0u) != layer0_extruders.end();
+        if (lt.extruders.empty() && (had_dontcare || print_config == nullptr || ! print_config->multi_nozzle_diameter_mode.value)) {
             lt.extruders.push_back(tool_order_layer0[0]);
         }
     }
 
-    int last_extruder_id = m_layer_tools[0].extruders.back();
+    int last_extruder_id = tool_order_layer0[0];
+    if (! m_layer_tools[0].extruders.empty())
+        last_extruder_id = m_layer_tools[0].extruders.back();
+    else {
+        // The first layer is empty: start from the first filament that prints.
+        bool found = false;
+        for (size_t layer_id = 1; layer_id < m_layer_tools.size() && ! found; ++ layer_id)
+            for (const unsigned int extruder_id : m_layer_tools[layer_id].extruders)
+                if (extruder_id != 0) {
+                    last_extruder_id = extruder_id;
+                    found = true;
+                    break;
+                }
+    }
     for (int i = 1; i < m_layer_tools.size(); i++) {
         LayerTools& lt = m_layer_tools[i];
 
@@ -1180,7 +1195,9 @@ void ToolOrdering::fill_wipe_tower_partitions(const PrintConfig &config, coordf_
             // GCode::process_layer emits wipe-tower G-code inside `for (extruder_id : layer_tools.extruders)`.
             // An empty extruders vector here would silently skip wipe tower output, leaving the tower
             // physically floating. Seed from the nearest non-empty neighbor so the loop actually runs.
-            if (lt.extruders.empty()) {
+            // Multi-diameter mode: a grid layer no nozzle prints on stays empty, so that it is no layer change.
+            // The tower seeds the layers it prints on afterwards, see seed_tower_layers().
+            if (lt.extruders.empty() && ! config.multi_nozzle_diameter_mode.value) {
                 unsigned int seed_extruder = 0;
                 bool         found_seed    = false;
                 for (int j = i - 1; j >= 0; --j)
@@ -1290,6 +1307,20 @@ void ToolOrdering::fill_wipe_tower_partitions(const PrintConfig &config, coordf_
             tower_layer_end            = &lt;
             tower_layer_changes        = changes;
         }
+    }
+}
+
+void ToolOrdering::seed_tower_layers(const std::vector<int> &filaments)
+{
+    size_t slot = 0;
+    for (LayerTools &lt : m_layer_tools) {
+        if (! lt.has_wipe_tower || lt.joins_wipe_tower_layer_below())
+            continue;
+        if (slot >= filaments.size())
+            break;
+        if (lt.extruders.empty() && filaments[slot] >= 0)
+            lt.extruders.push_back((unsigned int) filaments[slot]);
+        ++ slot;
     }
 }
 

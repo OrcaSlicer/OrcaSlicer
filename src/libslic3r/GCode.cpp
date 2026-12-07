@@ -1126,7 +1126,13 @@ static std::vector<Vec2d> get_path_of_change_filament(const Print& print)
         // Logical nozzle grouping for this print (null on paths that don't populate it).
         auto group_result = gcodegen.m_print->get_layered_nozzle_group_result();
 
-        bool is_nozzle_change = !tcr.nozzle_change_result.gcode.empty() && (gcodegen.config().nozzle_diameter.size() > 1);
+        // The multi-diameter tower changes the nozzle of one extruder as Bambu Studio does.
+        bool is_nozzle_change = !tcr.nozzle_change_result.gcode.empty() &&
+            (gcodegen.config().nozzle_diameter.size() > 1 || gcodegen.config().multi_nozzle_diameter_mode.value);
+        // Nozzle changes without ramming, set by the multi-diameter tower only: the idle hotend cools during a
+        // travel over the tower, or its heater is only switched off.
+        const bool nc_idle_cooling = is_nozzle_change && tcr.nozzle_change_result.zero_flush_idle_cooling;
+        const bool nc_heater_off   = is_nozzle_change && tcr.nozzle_change_result.heater_off_only;
 
         std::string gcode;
 
@@ -1226,7 +1232,8 @@ static std::vector<Vec2d> get_path_of_change_filament(const Print& print)
             ZHopType(gcodegen.config().z_hop_types.get_at(gcodegen.get_filament_config_index((int)gcodegen.writer().filament()->id()))));
 
         // BBS: should be placed before toolchange parsing
-        std::string toolchange_retract_str = gcodegen.retract(tcr.is_tool_change && !is_nozzle_change, false, auto_lift_type, true);
+        // Without ramming the filament stays retracted while the hotend cools, so the long retract happens here.
+        std::string toolchange_retract_str = gcodegen.retract(tcr.is_tool_change && (!is_nozzle_change || nc_idle_cooling || nc_heater_off), false, auto_lift_type, true);
         check_add_eol(toolchange_retract_str);
 
         //BBS: if needed, write the gcode_label_objects_end then priming tower, if the retract, didn't did it.
@@ -1243,31 +1250,39 @@ static std::vector<Vec2d> get_path_of_change_filament(const Print& print)
         // add nozzle change gcode into change filament gcode
         std::string nozzle_change_gcode_trans;
         if (is_nozzle_change) {
-            // move to start_pos before nozzle change
-            // Orca: travel_to() lifts to the object layer height to clear the print. That lift is
-            // needed when arriving from the model, but is a wasted full-height Z bounce when the
-            // nozzle already sits on the compacted tower, so travel at the compacted z instead.
-            const bool compact_intower_nc_travel = compacted_below_object
-                && (tcr.print_z - gcodegen.writer().get_position().z()) > EPSILON;
-            std::string start_pos_str;
-            start_pos_str = gcodegen.travel_to(wipe_tower_point_to_object_point(gcodegen, transform_wt_pt(tcr.nozzle_change_result.start_pos) + plate_origin_2d), erMixed,
-                "Move to nozzle change start pos", compact_intower_nc_travel ? z : DBL_MAX);
-            check_add_eol(start_pos_str);
-            nozzle_change_gcode_trans += start_pos_str;
-            // The nozzle-change wipe below carries no explicit z, so it would extrude at the object
-            // layer height and float above the compacted tower. Descend unless the travel stayed down.
-            if (!compact_intower_nc_travel && compacted_below_object) {
-                std::string nc_z_descend = gcodegen.writer().travel_to_z(z, "Descend to compacted wipe tower z (no sparse layers)");
-                check_add_eol(nc_z_descend);
-                nozzle_change_gcode_trans += nc_z_descend;
+            if (nc_idle_cooling || nc_heater_off)
+                nozzle_change_gcode_trans += "M106 S255\n";
+            if (!nc_heater_off) {
+                // move to start_pos before nozzle change
+                // Orca: travel_to() lifts to the object layer height to clear the print. That lift is
+                // needed when arriving from the model, but is a wasted full-height Z bounce when the
+                // nozzle already sits on the compacted tower, so travel at the compacted z instead.
+                const bool compact_intower_nc_travel = compacted_below_object
+                    && (tcr.print_z - gcodegen.writer().get_position().z()) > EPSILON;
+                std::string start_pos_str;
+                start_pos_str = gcodegen.travel_to(wipe_tower_point_to_object_point(gcodegen, transform_wt_pt(tcr.nozzle_change_result.start_pos) + plate_origin_2d), erMixed,
+                    "Move to nozzle change start pos", compact_intower_nc_travel ? z : DBL_MAX);
+                check_add_eol(start_pos_str);
+                nozzle_change_gcode_trans += start_pos_str;
+                // The nozzle-change wipe below carries no explicit z, so it would extrude at the object
+                // layer height and float above the compacted tower. Descend unless the travel stayed down.
+                if (!compact_intower_nc_travel && compacted_below_object) {
+                    std::string nc_z_descend = gcodegen.writer().travel_to_z(z, "Descend to compacted wipe tower z (no sparse layers)");
+                    check_add_eol(nc_z_descend);
+                    nozzle_change_gcode_trans += nc_z_descend;
+                }
+                if (!nc_idle_cooling)
+                    nozzle_change_gcode_trans += gcodegen.unretract();
             }
-            nozzle_change_gcode_trans += gcodegen.unretract();
             nozzle_change_gcode_trans += transform_gcode(tcr.nozzle_change_result.gcode, tcr.nozzle_change_result.start_pos, wipe_tower_offset, wipe_tower_rotation);
-            gcodegen.set_last_pos(wipe_tower_point_to_object_point(gcodegen, transform_wt_pt(tcr.nozzle_change_result.end_pos) + plate_origin_2d));
-            gcodegen.m_wipe.reset_path();
-            for (const Vec2f& wipe_pt : tcr.nozzle_change_result.wipe_path)
-                gcodegen.m_wipe.path.points.emplace_back(wipe_tower_point_to_object_point(gcodegen, transform_wt_pt(wipe_pt) + plate_origin_2d));
-            nozzle_change_gcode_trans += gcodegen.retract(tcr.is_tool_change, false, auto_lift_type, true);
+            if (!nc_heater_off) {
+                gcodegen.set_last_pos(wipe_tower_point_to_object_point(gcodegen, transform_wt_pt(tcr.nozzle_change_result.end_pos) + plate_origin_2d));
+                gcodegen.m_wipe.reset_path();
+                for (const Vec2f& wipe_pt : tcr.nozzle_change_result.wipe_path)
+                    gcodegen.m_wipe.path.points.emplace_back(wipe_tower_point_to_object_point(gcodegen, transform_wt_pt(wipe_pt) + plate_origin_2d));
+                if (!nc_idle_cooling)
+                    nozzle_change_gcode_trans += gcodegen.retract(tcr.is_tool_change, false, auto_lift_type, true);
+            }
             end_filament_gcode_str = nozzle_change_gcode_trans + end_filament_gcode_str;
         }
 
@@ -1599,7 +1614,14 @@ static std::vector<Vec2d> get_path_of_change_filament(const Print& print)
             extra_unretract = gcodegen.m_config.filament_tower_interface_pre_extrusion_length.get_at(tcr.new_tool);
         else if (is_petg_pre_extrusion)
             extra_unretract = 2.f;
-        std::string toolchange_unretract_str = (extra_unretract > 0.f) ? gcodegen.unretract(extra_unretract) : gcodegen.unretract();
+        // Side scrape of the multi-diameter tower: the Z unlift still happens before the scrape, the deretract
+        // after it, once the nozzle is over the tower side wall ([wipe_tower_deretract_gcode] in the tower G-code).
+        std::string toolchange_unretract_str, side_scrape_deretract_str;
+        if (tcr.side_scrape) {
+            toolchange_unretract_str  = gcodegen.writer().unlift();
+            side_scrape_deretract_str = gcodegen.writer().unretract(extra_unretract);
+        } else
+            toolchange_unretract_str = (extra_unretract > 0.f) ? gcodegen.unretract(extra_unretract) : gcodegen.unretract();
         check_add_eol(toolchange_unretract_str);
 
         gcodegen.placeholder_parser().set("current_extruder", new_filament_id);
@@ -1656,6 +1678,13 @@ static std::vector<Vec2d> get_path_of_change_filament(const Print& print)
         config.set_key_value("restore_layer_z_before_toolchange", new ConfigOptionString(restore_layer_z_str));
         config.set_key_value("change_filament_gcode", new ConfigOptionString(toolchange_gcode_str));
         config.set_key_value("filament_start_gcode", new ConfigOptionString(start_filament_gcode_str));
+        if (tcr.side_scrape) {
+            // The scrape descends from the tower top of this layer. The tower is printed at its planned layers:
+            // a compacted tower gets no side scrape.
+            config.set_key_value("wipe_tower_deretract_gcode", new ConfigOptionString(side_scrape_deretract_str));
+            config.set_key_value("wipe_tower_scrape_z_top", new ConfigOptionString(float_to_string_decimal_point(double(tcr.print_z), 3)));
+            config.set_key_value("wipe_tower_scrape_z_low", new ConfigOptionString(float_to_string_decimal_point(std::min(double(tcr.side_scrape_z_low), double(tcr.print_z)), 3)));
+        }
         std::string tcr_gcode, tcr_escaped_gcode = gcodegen.placeholder_parser_process("tcr_rotated_gcode", tcr_rotated_gcode, new_filament_id, &config);
         unescape_string_cstyle(tcr_escaped_gcode, tcr_gcode);
         gcode += tcr_gcode;
@@ -2113,6 +2142,9 @@ static std::vector<Vec2d> get_path_of_change_filament(const Print& print)
         assert(m_layer_idx >= 0);
         if (m_layer_idx >= (int) m_tool_changes.size())
             return gcode;
+        // The multi-diameter tower folds layers into the slab of a layer above. Such a layer carries no result.
+        if (this->layer_without_tower())
+            return gcode;
         if (gcodegen.wipe_tower_type() == WipeTowerType::Type2) {
             if (gcodegen.writer().need_toolchange(extruder_id) || finish_layer) {
                 if (m_layer_idx < (int) m_tool_changes.size()) {
@@ -2172,6 +2204,8 @@ static std::vector<Vec2d> get_path_of_change_filament(const Print& print)
     {
         assert(m_layer_idx >= 0);
         if (m_layer_idx >= (int) m_tool_changes.size())
+            return true;
+        if (this->layer_without_tower())
             return true;
 
         bool   ignore_sparse = wipe_tower_layer_is_combined_away(m_tool_changes[m_layer_idx]);
@@ -7685,6 +7719,10 @@ LayerResult GCode::process_layer(
 
             gcode_toolchange = this->set_extruder(extruder_id, print_z);
         }
+        // Multi-diameter mode: a layer the tower folded into a slab above has no tower visit, the filament
+        // is changed in place.
+        if (has_wipe_tower && gcode_toolchange.empty() && m_wipe_tower->layer_without_tower() && m_writer.need_toolchange(extruder_id))
+            gcode_toolchange = this->set_extruder(extruder_id, print_z);
 
         if (!gcode_toolchange.empty()) {
             // Disable vase mode for layers that has toolchange
@@ -8525,7 +8563,10 @@ void GCode::append_full_config(const Print &print, std::string &str)
         // Keep single-diameter G-code byte-identical, including its serialized config block.
         if (!multi_nozzle_diameter_mode_enabled(cfg) &&
             (key == "multi_nozzle_diameter_mode" || key == "filament_diameter_map" ||
-             key == "process_nozzle_diameter_mode" || key == "printer_nozzle_diameter_mode"))
+             key == "process_nozzle_diameter_mode" || key == "printer_nozzle_diameter_mode" ||
+             key == "prime_tower_tail_speed_factor" || key == "prime_tower_tail_slowdown_volume" ||
+             key == "prime_tower_acceleration" || key.rfind("prime_tower_side_scrape", 0) == 0 ||
+             key == "filament_idle_travel_cooling_enabled"))
             continue;
         if (!is_banned(key) && !cfg.option(key)->is_nil() && !is_empty_plugin_list(key)) {
             if (key == "wipe_tower_x" || key == "wipe_tower_y") {
