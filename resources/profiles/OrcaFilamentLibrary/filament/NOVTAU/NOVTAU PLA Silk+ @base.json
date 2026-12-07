@@ -11,14 +11,8 @@
 	"filament_type": [
 		"PLA"
 	],
-	"filament_diameter": [
-		"1.75"
-	],
 	"filament_density": [
 		"1.24"
-	],
-	"filament_flow_ratio": [
-		"0.98"
 	],
 	"filament_max_volumetric_speed": [
 		"7.5"
@@ -58,11 +52,5 @@
 	],
 	"eng_plate_temp_initial_layer": [
 		"0"
-	],
-	"fan_min_speed": [
-		"100"
-	],
-	"fan_max_speed": [
-		"100"
 	]
 }

@@ -11,17 +11,11 @@
 	"filament_type": [
 		"ASA"
 	],
-	"filament_diameter": [
-		"1.75"
-	],
 	"filament_density": [
 		"1.04"
 	],
 	"filament_flow_ratio": [
 		"0.95"
-	],
-	"filament_max_volumetric_speed": [
-		"12"
 	],
 	"nozzle_temperature": [
 		"270"
@@ -58,11 +52,5 @@
 	],
 	"eng_plate_temp_initial_layer": [
 		"100"
-	],
-	"fan_min_speed": [
-		"10"
-	],
-	"fan_max_speed": [
-		"80"
 	]
 }
