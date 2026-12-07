@@ -1312,6 +1312,28 @@ TEST_CASE("Spiral inset fill keeps separate islands on separate paths", "[Fill]"
 }
 
 
+TEST_CASE("Spiral inset fill runs a star as one spiral", "[Fill][Regression]")
+{
+    // Between the rings of a star the runs across are longer than a ring and a half, so each is kept only if it
+    // stays on the surface. Tested against the surface after it had been moved away, none was, and the star broke
+    // into several spirals.
+    const double    spacing = 0.45;
+    Slic3r::Polygon star;
+    for (int i = 0; i < 10; ++i) {
+        const double angle = PI * i / 5, radius = i % 2 ? 4. : 10.;
+        star.points.emplace_back(Slic3r::Point::new_scale(radius * std::cos(angle), radius * std::sin(angle)));
+    }
+    const Slic3r::ExPolygon shape(star);
+
+    const Slic3r::Polylines paths = spiral_inset_fill(shape, spacing);
+    CHECK(paths.size() == 1);
+
+    const Slic3r::ExPolygons within = Slic3r::offset_ex(shape, float(SCALED_EPSILON));
+    REQUIRE(within.size() == 1);
+    for (const Slic3r::Polyline &path : paths)
+        CHECK(within.front().contains(path));
+}
+
 TEST_CASE("Spiral inset fill stays connected across sharp corners", "[Fill][Regression]")
 {
     // At a corner of half-angle a, the next ring inward retreats along the bisector by spacing/sin(a),

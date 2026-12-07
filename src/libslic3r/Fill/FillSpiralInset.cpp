@@ -426,7 +426,8 @@ void FillSpiralInset::_fill_surface_single(const FillParams& params,
 
     Polygons loops = to_polygons(expolygon);
 
-    ExPolygons last{std::move(expolygon)};
+    // Orca: a copy, as the chaining below still tests its runs across against the surface.
+    ExPolygons last{expolygon};
     while (!last.empty()) {
         last = offset2_ex(last, -(distance + min_spacing / 2), +min_spacing / 2);
         append(loops, to_polygons(last));
