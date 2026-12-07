@@ -2342,10 +2342,10 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
         // The paths below still resolve one nozzle diameter per print. Reject them instead of slicing
         // with the wrong diameter. The process/export guards cover callers skipping validate().
         // A plate printed by one nozzle diameter is sliced straight for that nozzle, see single_diameter_layering_nozzle().
-        // As in Bambu Studio 2.9.2 only the usual rules apply to its spiral vase and its variable layer heights then.
+        // As in Bambu Studio 2.9.2 only the usual rules apply to its variable layer heights then. Spiral vase is not
+        // refused either way, as Bambu Studio: its rules (one object or "By object", one filament per object) keep
+        // every object on the nozzle of its filament.
         const bool merged_layering = m_single_diameter_layering_nozzle <= EPSILON;
-        if (m_config.spiral_mode.value && merged_layering)
-            return {L("Multi-diameter mode does not support spiral vase yet.")};
         // Only the prime tower of the Bambu Lab printers lays each filament at the width and height of its nozzle.
         if (this->has_wipe_tower() && this->wipe_tower_type() == WipeTowerType::Type2)
             return {L("Multi-diameter mode does not support this prime tower type yet.")};

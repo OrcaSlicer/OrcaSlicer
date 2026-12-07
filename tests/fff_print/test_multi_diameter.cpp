@@ -371,13 +371,12 @@ TEST_CASE("Multi diameter validation restricts 2.85 mm filament to TPU285", "[Mu
 
 TEST_CASE("Multi diameter features that are not ported fail with their own validation error", "[MultiDiameter]")
 {
-    const std::string feature = GENERATE(std::string("spiral vase"), std::string("this prime tower type"),
+    const std::string feature = GENERATE(std::string("this prime tower type"),
         std::string("a chosen brim filament"),
         std::string("variable layer height grid"),
         std::string("different nozzle diameters for the inner and outer walls"),
         std::string("different nozzle diameters for the solid infill and the top or bottom surfaces"), std::string("layer height grid"));
     DynamicPrintConfig config = p3c_config({"0.4", "0.6"});
-    if (feature == "spiral vase") config.set_deserialize_strict("spiral_mode", "1");
     if (feature == "this prime tower type") config.set_deserialize_strict({{"enable_prime_tower", "1"}, {"wipe_tower_type", "type2"}});
     if (feature == "a chosen brim filament") config.set_deserialize_strict({{"brim_type", "outer_only"}, {"brim_width", "4"}, {"brim_filament_id", "2"}});
     if (feature == "different nozzle diameters for the inner and outer walls") config.set_deserialize_strict("inner_wall_filament_id", "2");
@@ -1843,12 +1842,52 @@ TEST_CASE("A multi diameter plate on one nozzle diameter prints with spiral vase
     }
     CHECK_THAT(walls, Catch::Matchers::WithinRel(test.bambu_studio_walls, 0.015));
 
-    // Two nozzle diameters on the plate keep the validation error: that plate is laid on the fine grid.
-    Print mixed_print;
-    Model mixed_model;
-    DynamicPrintConfig mixed = reference_config({{"spiral_mode", "1"}}, {"0.4", "0.6"}, true, false, rack);
-    two_objects(mixed_print, mixed_model, mixed);
-    CHECK(mixed_print.validate().string == "Multi-diameter mode does not support spiral vase yet.");
+}
+
+TEST_CASE("Spiral vase on two nozzle diameters prints every object with its own nozzle", "[MultiDiameter]")
+{
+    // Bambu Studio 2.9.2 does not refuse it: "By object", one filament per object, each object at the layer height
+    // of its nozzle. Its wall count follows the nozzle (2 walls), so every layer is a plain layer and nothing spirals.
+    const std::vector<std::string> rack{"0.6", "0.6", "0.4", "0.4", "0.4", "0.4", "0.4"};
+    const DynamicPrintConfig config = reference_config({{"spiral_mode", "1"}, {"print_sequence", "by object"},
+        {"enable_prime_tower", "0"}, {"wall_loops", "1"}, {"top_shell_layers", "0"}, {"sparse_infill_density", "0%"}},
+        {"0.4", "0.6"}, true, false, rack);
+    Print print;
+    Model model;
+    two_objects(print, model, config);
+    // Far apart, so that the print head clears the finished cube.
+    for (ModelObject *object : model.objects) {
+        ModelInstance *instance = object->instances.front();
+        const bool     first    = object == model.objects.front();
+        instance->set_offset(Vec3d(first ? 40. : 210., first ? 210. : 40., instance->get_offset().z()));
+    }
+    print.apply(model, config);
+    const StringObjectException error = print.validate();
+    CAPTURE(error.string);
+    REQUIRE(error.string.empty());
+    const std::string gcode = Test::gcode(print);
+    const PrintedJob  job   = read_job(print, gcode);
+    // Per tool: (nozzle diameter, layer height) of filament 1 and 2.
+    const std::map<int, std::pair<double, double>> nozzle{{0, {0.4, 0.2}}, {1, {0.6, 0.3}}};
+    std::map<int, std::set<double>> heights;
+    for (const auto &[feature, sums] : job.features)
+        for (const auto &[key, sum] : sums) {
+            const auto &[z, tool, width, height] = key;
+            CAPTURE(feature, z, tool, width, height);
+            REQUIRE(nozzle.count(tool) == 1);
+            // Every line is laid at the width of the nozzle of its own filament.
+            CHECK(width > 1.0 * nozzle.at(tool).first);
+            CHECK(width < 1.2 * nozzle.at(tool).first);
+            if (z < 19800) heights[tool].insert(height);
+        }
+    // Bambu Studio: 104 layers of 0.2 mm on the 0.4 nozzle and 71 of 0.3 mm on the 0.6 one, every layer with an
+    // inner and an outer wall; walls of 1.67 g and 2.27 g.
+    CHECK(heights[0] == std::set<double>{0.2});
+    CHECK(heights[1] == std::set<double>{0.3});
+    CHECK(job.feature_e("Inner wall").size() == 2);
+    REQUIRE(job.filament_grams.size() == 2);
+    CHECK_THAT(job.filament_grams[0], Catch::Matchers::WithinRel(1.67, 0.05));
+    CHECK_THAT(job.filament_grams[1], Catch::Matchers::WithinRel(2.27, 0.05));
 }
 
 TEST_CASE("A multi diameter plate on one nozzle diameter scales a variable layer height profile", "[MultiDiameter][SingleDiameterLayering]")
@@ -2859,4 +2898,39 @@ TEST_CASE("A multi diameter prime tower takes objects with different variable la
     }
     CHECK(job.tower.count(0) == 1);
     CHECK(job.tower.count(1) == 1);
+}
+
+TEST_CASE("A project without the multi diameter flag opens in the mode its nozzle choices imply", "[MultiDiameter][Project]")
+{
+    // Bambu Studio (infer_multi_nozzle_diameter_mode, load_files): two nozzle diameters or more among the rack slots
+    // (extruder_nozzle_diameter) or the filament nozzle choices (filament_diameter_map) open it in multi-diameter mode.
+    struct Case { std::vector<double> rack; std::vector<std::string> chosen; bool multi; };
+    const Case test = GENERATE(Case{{0.4, 0.4, 0.4}, {"0.4", "0.4"}, false}, Case{{0.6, 0.4, 0.4}, {"0.4", "0.4"}, true},
+        Case{{0.4, 0.4}, {"0.4", "0.6"}, true}, Case{{0.4, 0.4}, {"0.4;0.6"}, true}, Case{{}, {}, false});
+    CAPTURE(test.rack, test.chosen);
+    DynamicPrintConfig config = p3c_config({"0.4", "0.4"});
+    config.option<ConfigOptionFloats>("extruder_nozzle_diameter", true)->values = test.rack;
+    config.option<ConfigOptionStrings>("filament_diameter_map", true)->values = test.chosen;
+    CHECK(infer_multi_nozzle_diameter_mode(config) == test.multi);
+    // The flag a project stored wins over what its choices imply.
+    config.set_deserialize_strict("multi_nozzle_diameter_mode", test.multi ? "0" : "1");
+    CHECK(project_multi_nozzle_diameter_mode(config) == !test.multi);
+    config.erase("multi_nozzle_diameter_mode");
+    CHECK(project_multi_nozzle_diameter_mode(config) == test.multi);
+    // Never on a printer that does not offer the mode, whatever the file holds.
+    DynamicPrintConfig other = config;
+    other.set_deserialize_strict("printer_model", "Bambu Lab X1 Carbon");
+    CHECK_FALSE(project_multi_nozzle_diameter_mode(other));
+    other.set_deserialize_strict("multi_nozzle_diameter_mode", "1");
+    CHECK_FALSE(project_multi_nozzle_diameter_mode(other));
+
+    // Opening the project.
+    PresetBundle library, bundle;
+    library.load_vendor_configs_from_json(PROFILES_DIR, "OrcaFilamentLibrary", PresetBundle::LoadSystem,
+        ForwardCompatibilitySubstitutionRule::Disable, nullptr, false);
+    bundle.load_vendor_configs_from_json(PROFILES_DIR, "BBL", PresetBundle::LoadSystem,
+        ForwardCompatibilitySubstitutionRule::Disable, &library, false);
+    REQUIRE(bundle.printers.select_preset_by_name("Bambu Lab P3C 0.4 nozzle", false));
+    bundle.load_config_model("test.3mf", std::move(config));
+    CHECK(multi_nozzle_diameter_mode_enabled(bundle.project_config) == test.multi);
 }

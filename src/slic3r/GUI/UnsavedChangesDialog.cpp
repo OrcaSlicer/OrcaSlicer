@@ -2504,6 +2504,12 @@ void DiffPresetDialog::update_tree()
                              left_config.opt<ConfigOptionStrings>("extruder_colour")->values.size() < right_congig.opt<ConfigOptionStrings>("extruder_colour")->values.size() ?
                              presets->dirty_options(right_preset, left_preset, deep_compare) :
                              presets->dirty_options(left_preset, right_preset, deep_compare);
+        // Studio: in multi-diameter mode the options resolved per nozzle diameter show as "Auto" and are not compared.
+        if ((type == Preset::TYPE_PRINTER || type == Preset::TYPE_PRINT) &&
+            multi_nozzle_diameter_mode_enabled(wxGetApp().preset_bundle->project_config))
+            dirty_options.erase(std::remove_if(dirty_options.begin(), dirty_options.end(),
+                                               [](const std::string &key) { return is_multi_nozzle_auto_option(key); }),
+                                dirty_options.end());
 
         if (dirty_options.empty()) {
             //bottom_info = _L("Presets are the same");

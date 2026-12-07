@@ -981,6 +981,17 @@ struct Sidebar::priv
         std::vector<std::string> diameters;
         std::vector<int> volumes;
     } saved_filament_nozzles;
+    // Studio (MultiNozzleAutoProcessCache): unsaved process edits of the options multi-diameter mode shows as "Auto",
+    // taken out of the edited process when the mode is turned on and put back when it is turned off on the same
+    // preset. There they are neither shown nor undoable, yet would still mark the preset dirty and be saved.
+    struct MultiNozzleAutoProcessCache {
+        std::string              preset_name;
+        std::vector<std::string> keys;
+        DynamicPrintConfig       values;
+    };
+    std::optional<MultiNozzleAutoProcessCache> process_auto_cache;
+    void stash_multi_nozzle_auto_process_edits();
+    void restore_multi_nozzle_auto_process_edits();
 
 
     int  FromDIP(int n) { return plater->FromDIP(n); }
@@ -1311,13 +1322,30 @@ struct FilamentNozzleSlotState
     bool             flow_unprintable = false;
 };
 
+static FilamentNozzleSlotState single_diameter_slot_state(const PresetBundle &bundle, size_t idx)
+{
+    const PresetBundle::SingleDiameterNozzleCheck check = bundle.check_single_diameter_filament_nozzle(idx);
+    FilamentNozzleSlotState state;
+    state.diameter         = check.diameter;
+    state.type             = check.type;
+    state.incompatible     = check.incompatible;
+    state.missing          = check.missing;
+    state.custom_preset    = check.custom_preset;
+    state.flow_unprintable = check.flow_unprintable;
+    return state;
+}
+
 static FilamentNozzleSlotState filament_nozzle_slot_state(const PresetBundle &bundle, size_t idx)
 {
     FilamentNozzleSlotState state;
-    if (!multi_nozzle_diameter_mode_enabled(bundle.project_config) ||
-        !supports_multi_nozzle_diameter_mode(bundle.printers.get_edited_preset().config) ||
-        idx >= bundle.filament_presets.size() || bundle.is_mixed_filament(idx))
+    if (idx >= bundle.filament_presets.size() || bundle.is_mixed_filament(idx))
         return state;
+    const auto &printer_config = bundle.printers.get_edited_preset().config;
+    if (!multi_nozzle_diameter_mode_enabled(bundle.project_config) || !supports_multi_nozzle_diameter_mode(printer_config)) {
+        if (is_single_extruder_rack(printer_config) && bundle.nozzle_inventory.active())
+            return single_diameter_slot_state(bundle, idx);
+        return state;
+    }
     const auto *selected = bundle.project_config.option<ConfigOptionStrings>("filament_diameter_map");
     const auto *volumes  = bundle.project_config.option<ConfigOptionInts>("filament_volume_map");
     state.diameter = selected && idx < selected->values.size() ? selected->values[idx] : std::string();
@@ -1389,8 +1417,7 @@ std::vector<size_t> Sidebar::priv::incompatible_nozzle_slots() const
 {
     std::vector<size_t> slots;
     const auto &bundle = *wxGetApp().preset_bundle;
-    if (!filament_rows_want_single_column())
-        return slots;
+    // Studio: single-diameter mode flags slots as well (filament_nozzle_slot_state() answers for both).
     for (size_t i = 0; i < bundle.filament_presets.size(); ++i)
         if (filament_nozzle_slot_state(bundle, i).incompatible)
             slots.push_back(i);
@@ -1425,24 +1452,39 @@ void Sidebar::priv::update_incompatible_nozzle_notifications()
     FlaggedSlots unsupported; // the filament cannot print on that nozzle: change one of them
     FlaggedSlots missing;     // the rack carries no such nozzle: add it in the nozzle settings
     FlaggedSlots no_preset;   // a custom filament without a preset for that nozzle: create one
+    const bool per_slot_nozzles = filament_rows_want_single_column();
     // A plate that never prints with a flagged slot is unaffected by it.
     for (size_t idx : incompatible_nozzle_slots()) {
         if (!plate_uses_filament_slots(plater, plate, {idx + 1}))
             continue;
         const FilamentNozzleSlotState state = filament_nozzle_slot_state(bundle, idx);
-        FlaggedSlots &bucket = state.flow_unprintable ? unsupported : state.missing ? missing : state.custom_preset ? no_preset : unsupported;
+        // Studio: in single-diameter mode the flow is the grouping's, not a user choice, so an unprintable flow
+        // is only fixed by adding the nozzle that fits.
+        FlaggedSlots &bucket = state.flow_unprintable ? (per_slot_nozzles ? unsupported : missing) :
+                               state.missing ? missing : state.custom_preset ? no_preset : unsupported;
         bucket.add(idx, state);
     }
 
+    // Studio: outside multi-diameter mode every slot prints on the one nozzle the printer is set to, so the cards
+    // speak of the current nozzle settings instead of naming it.
     const std::string unsupported_text = unsupported.slots.empty() ? std::string() :
-        into_u8(wxString::Format(_L("Filament %s is not configured for the %s nozzle. Please change the nozzle or the filament before use."),
-                                 unsupported.slots, unsupported.nozzles));
+        into_u8(per_slot_nozzles ?
+            wxString::Format(_L("Filament %s is not configured for the %s nozzle. Please change the nozzle or the filament before use."),
+                             unsupported.slots, unsupported.nozzles) :
+            wxString::Format(_L("Filament %s is not configured for the current nozzle settings. Please change the nozzle or the filament before use."),
+                             unsupported.slots));
     const std::string missing_text = missing.slots.empty() ? std::string() :
-        into_u8(wxString::Format(_L("Filament %s uses a %s nozzle, which is not available on this printer. Add it or select an available nozzle."),
-                                 missing.slots, missing.nozzles));
+        into_u8(per_slot_nozzles ?
+            wxString::Format(_L("Filament %s uses a %s nozzle, which is not available on this printer. Add it or select an available nozzle."),
+                             missing.slots, missing.nozzles) :
+            wxString::Format(_L("Filament %s has no nozzle in the nozzle settings that fits it. Please add that nozzle type before use."),
+                             missing.slots));
     const std::string no_preset_text = no_preset.slots.empty() ? std::string() :
-        into_u8(wxString::Format(_L("Filament %s has no preset for the %s nozzle. Please create the matching filament preset."),
-                                 no_preset.slots, no_preset.nozzles));
+        into_u8(per_slot_nozzles ?
+            wxString::Format(_L("Filament %s has no preset for the %s nozzle. Please create the matching filament preset."),
+                             no_preset.slots, no_preset.nozzles) :
+            wxString::Format(_L("Filament %s has no preset for the current nozzle settings. Please create the matching filament preset."),
+                             no_preset.slots));
 
     // Push or close only on a change, which includes the user having closed a card that still applies.
     auto sync = [notify](NotificationType type, const std::string &text, std::string &notified, const std::string &link,
@@ -1534,15 +1576,19 @@ void Sidebar::priv::update_nozzle_chips()
         }
         // Studio: an error icon in the row and a red outline on the preset combo mark a filament that cannot
         // print with the nozzle its chip names.
-        const FilamentNozzleSlotState state = show ? filament_nozzle_slot_state(bundle, i) : FilamentNozzleSlotState();
+        // Studio: single-diameter mode marks the rows too, its tooltips speak of the current nozzle settings.
+        const FilamentNozzleSlotState state = filament_nozzle_slot_state(bundle, i);
         if (i < nozzle_incompatible_icons.size() && nozzle_incompatible_icons[i] != nullptr) {
             wxStaticBitmap *icon = nozzle_incompatible_icons[i];
-            if (state.incompatible) {
+            if (state.incompatible && show) {
                 const wxString nozzle_name = from_u8(state.diameter + " " + nozzle_volume_short_string(state.type));
                 icon->SetToolTip(state.missing && !state.flow_unprintable ?
                     _L("The current nozzle settings have no nozzle of this type") :
                     wxString::Format(_L("This filament does not support printing with the %s nozzle"), nozzle_name));
-            }
+            } else if (state.incompatible)
+                icon->SetToolTip(state.flow_unprintable || state.missing ?
+                    _L("The current nozzle settings have no nozzle that fits this filament") :
+                    _L("This filament does not support printing with the current nozzle"));
             icon->Show(state.incompatible);
         }
         if (i < combos_filament.size() && combos_filament[i] != nullptr) {
@@ -4864,6 +4910,63 @@ static std::string blend_mixed_color(const std::vector<unsigned int> &comp_ids,
     return Slic3r::blend_color_multi(hex_colors, ratios);
 }
 
+void Sidebar::priv::stash_multi_nozzle_auto_process_edits()
+{
+    process_auto_cache.reset();
+    PresetCollection &prints = wxGetApp().preset_bundle->prints;
+    std::set<std::string> keys;
+    for (const std::string &opt_key : prints.current_dirty_options(true))
+        if (is_multi_nozzle_auto_option(opt_key))
+            keys.insert(opt_key.substr(0, opt_key.find('#')));
+    if (keys.empty())
+        return;
+    MultiNozzleAutoProcessCache cache;
+    cache.preset_name = prints.get_edited_preset().name;
+    cache.keys.assign(keys.begin(), keys.end());
+    cache.values.apply_only(prints.get_edited_preset().config, cache.keys);
+    prints.get_edited_preset().config.apply_only(prints.get_selected_preset().config, cache.keys);
+    process_auto_cache = std::move(cache);
+}
+
+// The stash only belongs to the process preset it was taken from; a different one drops it.
+void Sidebar::priv::restore_multi_nozzle_auto_process_edits()
+{
+    if (!process_auto_cache)
+        return;
+    MultiNozzleAutoProcessCache cache = std::move(*process_auto_cache);
+    process_auto_cache.reset();
+    PresetCollection &prints = wxGetApp().preset_bundle->prints;
+    if (prints.get_edited_preset().name == cache.preset_name)
+        prints.get_edited_preset().config.apply_only(cache.values, cache.keys);
+}
+
+// Studio (replace_mismatched_user_process_for_multi_nozzle_mode): user/project processes of the other multi-diameter
+// mode are greyed out and unselectable. If a mode switch left one active, fall back to the printer's default process.
+// Unsaved edits go through the usual unsaved-changes handling of the process switch.
+static void replace_mismatched_user_process_for_multi_nozzle_mode()
+{
+    PresetBundle *bundle = wxGetApp().preset_bundle;
+    if (bundle == nullptr || !bundle->is_other_multi_nozzle_mode_process_preset(bundle->prints.get_selected_preset()))
+        return;
+    const Preset &printer  = bundle->printers.get_edited_preset();
+    const Preset *fallback = bundle->prints.find_preset(printer.config.opt_string("default_print_profile"), false);
+    if (fallback == nullptr || !fallback->is_compatible || (!fallback->is_system && !fallback->is_default)) {
+        fallback = nullptr;
+        for (const Preset &candidate : bundle->prints.get_presets())
+            if (candidate.is_compatible && (candidate.is_system || candidate.is_default)) {
+                fallback = &candidate;
+                break;
+            }
+    }
+    if (fallback == nullptr) {
+        BOOST_LOG_TRIVIAL(warning) << "no compatible system process preset to replace " << bundle->prints.get_selected_preset_name()
+                                   << " after switching multi-diameter mode";
+        return;
+    }
+    if (Tab *print_tab = wxGetApp().get_tab(Preset::TYPE_PRINT); print_tab != nullptr && !print_tab->select_preset(fallback->name))
+        BOOST_LOG_TRIVIAL(warning) << "could not select fallback process preset " << fallback->name << " after switching multi-diameter mode";
+}
+
 // Turns the hotend rack's multi-diameter mode on or off, from the mode pill or when the Nozzle Settings dialog
 // leaves every slot on one diameter. False when the switch was refused (unsaved preset edits, missing presets).
 bool Sidebar::apply_multi_nozzle_diameter_mode(bool enabled)
@@ -4919,7 +5022,12 @@ bool Sidebar::apply_multi_nozzle_diameter_mode(bool enabled)
         saved = {};
         p->seed_unset_filament_nozzles();
     }
+    if (enabled)
+        p->stash_multi_nozzle_auto_process_edits();
+    else
+        p->restore_multi_nozzle_auto_process_edits();
     bundle.update_compatible(PresetSelectCompatibleType::Never, PresetSelectCompatibleType::Never);
+    replace_mismatched_user_process_for_multi_nozzle_mode();
     wxGetApp().get_tab(Preset::TYPE_PRINTER)->load_current_preset();
     wxGetApp().get_tab(Preset::TYPE_PRINT)->load_current_preset();
     update_all_preset_comboboxes();
@@ -4940,7 +5048,7 @@ void Sidebar::update_incompatible_nozzle_notifications() { p->update_incompatibl
 // Studio (Sidebar::select_printer_across_multi_nozzle_mode, the ">single" entries of the printer combo): picking a
 // single-diameter system variant of the rack printer while multi-diameter mode is on leaves the mode and lands
 // on that variant, instead of being pulled back to the canonical printer.
-bool Sidebar::select_printer_across_multi_nozzle_mode(const std::string &preset_name)
+bool Sidebar::select_printer_across_multi_nozzle_mode(const std::string &preset_name, bool allow_canonical)
 {
     auto &bundle = *wxGetApp().preset_bundle;
     if (!multi_nozzle_diameter_mode_enabled(bundle.project_config))
@@ -4948,10 +5056,10 @@ bool Sidebar::select_printer_across_multi_nozzle_mode(const std::string &preset_
     const Preset *target = bundle.printers.find_preset(preset_name, false);
     const Preset &current = bundle.printers.get_edited_preset();
     Tab *printer_tab = wxGetApp().get_tab(Preset::TYPE_PRINTER);
-    if (target == nullptr || printer_tab == nullptr || !target->is_system || target->name == current.name ||
+    if (target == nullptr || printer_tab == nullptr || !target->is_system || (target->name == current.name && !allow_canonical) ||
         !supports_multi_nozzle_diameter_mode(target->config) ||
         target->config.opt_string("printer_model") != current.config.opt_string("printer_model") ||
-        target->config.opt_string("printer_variant") == canonical_multi_nozzle_printer_variant())
+        (!allow_canonical && target->config.opt_string("printer_variant") == canonical_multi_nozzle_printer_variant()))
         return false;
     const std::string name = target->name; // the mode switch reloads presets
     if (apply_multi_nozzle_diameter_mode(false)) {
@@ -4964,6 +5072,19 @@ bool Sidebar::select_printer_across_multi_nozzle_mode(const std::string &preset_
     update_all_preset_comboboxes();
     printer_tab->update_tab_ui();
     return true;
+}
+
+bool Sidebar::switch_printer_multi_nozzle_mode(const std::string &preset_name, bool to_multi)
+{
+    auto &bundle = *wxGetApp().preset_bundle;
+    if (to_multi == multi_nozzle_diameter_mode_enabled(bundle.project_config))
+        return false;
+    if (!to_multi)
+        return select_printer_across_multi_nozzle_mode(preset_name, true);
+    const bool switched = apply_multi_nozzle_diameter_mode(true);
+    if (Tab *printer_tab = wxGetApp().get_tab(Preset::TYPE_PRINTER))
+        printer_tab->update_tab_ui();
+    return switched;
 }
 
 // Studio (Sidebar::sync_multi_nozzle_mode_from_project): after a project is opened the rack card, the mode pill

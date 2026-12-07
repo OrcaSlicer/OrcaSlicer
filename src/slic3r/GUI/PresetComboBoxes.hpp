@@ -293,6 +293,13 @@ public:
     void set_enable_all(bool enable=true) { m_enable_all = enable; }
 
     PresetCollection*   presets()   const { return m_collection; }
+
+private:
+    // Studio: items of a rack printer that switch the multi-diameter mode -> (printer preset, whether the pick turns
+    // the mode on), and items whose label is not their preset's name -> that name.
+    std::map<int, std::pair<std::string, bool>> m_item_mode_targets;
+    std::map<int, std::string>                  m_item_relabelled;
+public:
     Preset::Type        type()      const { return m_type; }
 };
 

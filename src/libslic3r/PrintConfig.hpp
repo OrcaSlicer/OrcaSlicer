@@ -2865,6 +2865,17 @@ double nozzle_diameter_for_filament(const PrintConfig& config, int filament_id, 
 
 // Project-only switch. Missing keys in older projects mean single diameter.
 bool multi_nozzle_diameter_mode_enabled(const ConfigOptionResolver &config);
+// Studio (is_multi_nozzle_auto_option): options multi-diameter mode resolves per nozzle diameter from the printer's
+// rule set (multi_nozzle_rules.json); the settings tabs show them as "Auto" while the mode is on. A "#<index>"
+// suffix is ignored.
+bool is_multi_nozzle_auto_option(const std::string &opt_key);
+// Studio (infer_multi_nozzle_diameter_mode, Plater load_files): a project saved before the flag existed is
+// read as multi-diameter when its rack (extruder_nozzle_diameter) or its filament nozzle choices
+// (filament_diameter_map) hold two nozzle diameters or more.
+bool infer_multi_nozzle_diameter_mode(const ConfigBase &config);
+// The mode a loaded project opens in: its stored flag, inferred when missing, and never on for a printer that
+// does not offer the mode.
+bool project_multi_nozzle_diameter_mode(const ConfigBase &config);
 // Scaling factor of the coordinates a printer is sliced with. Bambu Studio 2.9.2 computes on a 10 nm grid
 // (SCALING_FACTOR 1e-5), Orca on a 1 nm grid, and the tree support generators take discrete decisions (branch
 // merges, wall counts, vertex count limits, the vertex density of round offsets) that fall differently on the two.

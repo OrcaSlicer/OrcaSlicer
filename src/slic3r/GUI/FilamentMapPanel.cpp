@@ -149,6 +149,10 @@ int rack_ams_nozzle_idx(const ConfigBase &config)
     const ExtruderSlots &slots  = bundle.nozzle_inventory.slots(0);
     if (ams_idx < 0 || ams_idx >= int(slots.size()) || slots[ams_idx].empty())
         return -1;
+    // Studio (get_effective_ams_nozzle_idx_for_active_diameter): with one diameter for the whole print, an AMS-fed
+    // nozzle of another diameter feeds nothing.
+    if (!multi_nozzle_diameter_mode_enabled(bundle.project_config) && slots[ams_idx].diameter != rack_active_diameter(config))
+        return -1;
     for (const auto &extruder : bundle.extruder_ams_counts)
         for (const auto &[slot_count, ams_count] : extruder)
             if (ams_count > 0)

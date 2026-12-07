@@ -526,12 +526,8 @@ static bool multi_diameter_printer_variant(const Preset &preset, bool &canonical
 // Studio (multi_nozzle_printer_preset_name): in multi-diameter mode the canonical system printer is shown
 // as "Bambu Lab P3C Multiple nozzle" instead of "Bambu Lab P3C 0.4 nozzle". Display only; a name that does
 // not end in "<number> nozzle" keeps its real name.
-static wxString multi_diameter_printer_label(const PresetBundle *bundle, Preset::Type type, const Preset &preset)
+static wxString multi_nozzle_printer_preset_name(const Preset &preset)
 {
-    bool canonical = false;
-    if (!bundle || type != Preset::TYPE_PRINTER || !multi_nozzle_diameter_mode_enabled(bundle->project_config) ||
-        !multi_diameter_printer_variant(preset, canonical) || !canonical)
-        return {};
     const std::string &name   = preset.name;
     const std::string  suffix = " nozzle";
     if (name.size() <= suffix.size() || !boost::algorithm::ends_with(name, suffix))
@@ -545,6 +541,46 @@ static wxString multi_diameter_printer_label(const PresetBundle *bundle, Preset:
         return {};
     // TRN %1% is a printer name, e.g. "Bambu Lab P3C".
     return format_wxstr(_L("%1% Multiple nozzle"), from_u8(name.substr(0, diameter_pos)));
+}
+
+static wxString multi_diameter_printer_label(const PresetBundle *bundle, Preset::Type type, const Preset &preset)
+{
+    bool canonical = false;
+    if (!bundle || type != Preset::TYPE_PRINTER || !multi_nozzle_diameter_mode_enabled(bundle->project_config) ||
+        !multi_diameter_printer_variant(preset, canonical) || !canonical)
+        return {};
+    return multi_nozzle_printer_preset_name(preset);
+}
+
+// Studio (same_model_system_printer_names): every system variant of the edited printer's model.
+static std::set<std::string> same_model_system_printer_names(const PresetCollection &printers)
+{
+    std::set<std::string> result;
+    const Preset *printer_base = printers.get_preset_base(printers.get_edited_preset());
+    if (printer_base == nullptr || !printer_base->is_system)
+        return result;
+    const std::string printer_model = printer_base->config.opt_string("printer_model");
+    for (const Preset &p : printers.get_presets())
+        if (p.is_system && !printer_model.empty() && p.config.opt_string("printer_model") == printer_model)
+            result.insert(p.name);
+    return result;
+}
+
+// Studio (is_disabled_other_mode_process): a user/project process of the other multi-diameter mode is listed greyed
+// out and unselectable when it belongs to the active printer model, whatever nozzle diameter it was saved for. A
+// preset of another diameter is matched through the compatible_printers of its system parent.
+static bool is_disabled_other_mode_process(const PresetBundle &bundle, const Preset &preset, const std::set<std::string> &model_printers)
+{
+    if (!bundle.is_other_multi_nozzle_mode_process_preset(preset))
+        return false;
+    if (preset.is_compatible)
+        return true;
+    const Preset *base = bundle.prints.get_preset_base(preset);
+    const auto *compatible_printers = base != nullptr && base->is_system ?
+        base->config.option<ConfigOptionStrings>("compatible_printers") : nullptr;
+    return compatible_printers != nullptr &&
+           std::any_of(compatible_printers->values.begin(), compatible_printers->values.end(),
+                       [&model_printers](const std::string &name) { return model_printers.count(name) > 0; });
 }
 
 // Studio (hidden_by_multi_nozzle_diameter_mode): the mode anchors the project on the canonical variant, so
@@ -1857,6 +1893,16 @@ void TabPresetComboBox::OnSelect(wxCommandEvent &evt)
             });
         }
     }
+    else if (const auto target = m_item_mode_targets.find(selected_item); target != m_item_mode_targets.end()) {
+        // Studio: an entry of the other multi-diameter mode. The combo keeps showing the preset in use, and the
+        // switch runs once this event is done, because it rebuilds this very combo.
+        this->SetSelection(m_last_selected);
+        const std::pair<std::string, bool> mode_target = target->second;
+        wxGetApp().CallAfter([mode_target]() {
+            if (wxGetApp().plater() != nullptr)
+                wxGetApp().plater()->sidebar().switch_printer_multi_nozzle_mode(mode_target.first, mode_target.second);
+        });
+    }
     else if (on_selection_changed && (m_last_selected != selected_item || m_collection->current_is_dirty())) {
         m_last_selected = selected_item;
         // BBS: ams
@@ -1914,6 +1960,15 @@ void TabPresetComboBox::update()
     /*if (!presets.front().is_visible)
         set_label_marker(Append(separator(L("System presets")), wxNullBitmap));*/
     size_t idx_selected = m_collection->get_selected_idx();
+    // Studio: the multi-diameter entries of a rack printer. Display label -> (preset name, whether the pick turns the
+    // mode on) for an entry that switches the mode, display label -> preset name for a label that is not a name.
+    const bool multi_mode = m_preset_bundle != nullptr && multi_nozzle_diameter_mode_enabled(m_preset_bundle->project_config);
+    const std::set<std::string> model_printers = m_type == Preset::TYPE_PRINT && m_preset_bundle != nullptr ?
+        same_model_system_printer_names(m_preset_bundle->printers) : std::set<std::string>{};
+    std::map<wxString, std::pair<std::string, bool>> mode_targets;
+    std::map<wxString, std::string>                  relabelled;
+    m_item_mode_targets.clear();
+    m_item_relabelled.clear();
 
     if (m_type == Preset::TYPE_PRINTER && m_preset_bundle->physical_printers.has_selection()) {
         std::string sel_preset_name = m_preset_bundle->physical_printers.get_selected_printer_preset_name();
@@ -1925,11 +1980,13 @@ void TabPresetComboBox::update()
     for (size_t i = presets.front().is_visible ? 0 : m_collection->num_default_presets(); i < presets.size(); ++i)
     {
         const Preset& preset = presets[i];
-        if (!preset.is_visible || (!show_incompatible && !preset.is_compatible && i != idx_selected))
+        const bool disabled_other_mode_process = m_type == Preset::TYPE_PRINT && m_preset_bundle != nullptr &&
+            is_disabled_other_mode_process(*m_preset_bundle, preset, model_printers);
+        if (!preset.is_visible || (!show_incompatible && !preset.is_compatible && i != idx_selected && !disabled_other_mode_process))
             continue;
 
         // marker used for disable incompatible printer models for the selected physical printer
-        bool is_enabled = true;
+        bool is_enabled = !disabled_other_mode_process;
 
         wxBitmap* bmp = get_bmp(preset);
         assert(bmp);
@@ -1938,6 +1995,33 @@ void TabPresetComboBox::update()
         preset_aliases[name] = get_preset_name(preset).utf8_string();
         if (preset.is_system)
             preset_descriptions.emplace(name, from_u8(preset.description));
+        if (disabled_other_mode_process)
+            preset_descriptions[name] = multi_mode ? _L("Saved in single-diameter mode. Switch to single-diameter mode to use it.") :
+                                                     _L("Saved in multi-diameter mode. Switch to multi-diameter mode to use it.");
+
+        // Studio: in the printer settings combo every single-diameter system variant of a rack printer is listed
+        // next to its "Multiple nozzle" entry in both modes; picking the other mode's entry switches the mode. In
+        // multi-diameter mode only the edited printer's model is offered, leaving the mode stays within it.
+        bool canonical = false;
+        if (m_type == Preset::TYPE_PRINTER && multi_diameter_printer_variant(preset, canonical) &&
+            (!multi_mode || preset.config.opt_string("printer_model") == m_collection->get_edited_preset().config.opt_string("printer_model"))) {
+            const wxString multi_name = canonical ? multi_nozzle_printer_preset_name(preset) : wxString();
+            system_presets.emplace(name, std::pair<wxBitmap *, bool>(bmp, is_enabled));
+            if (multi_mode && (canonical || i != idx_selected))
+                mode_targets[name] = {preset.name, false};
+            else if (i == idx_selected)
+                selected = name;
+            if (!multi_name.empty()) {
+                system_presets.emplace(multi_name, std::pair<wxBitmap *, bool>(bmp, is_enabled));
+                relabelled[multi_name] = preset.name;
+                if (!multi_mode)
+                    mode_targets[multi_name] = {preset.name, true};
+                else if (i == idx_selected)
+                    selected = multi_name;
+            } else if (multi_mode && i == idx_selected)
+                selected = name;
+            continue;
+        }
 
         // ORCA: Track bundle names for bundled presets
         if (preset.is_from_bundle()) {
@@ -2044,8 +2128,14 @@ void TabPresetComboBox::update()
         for (std::map<wxString, std::pair<wxBitmap*, bool>>::iterator it = system_presets.begin(); it != system_presets.end(); ++it) {
             const bool multi_process = m_type == Preset::TYPE_PRINT && multi_nozzle_diameter_mode_enabled(m_preset_bundle->project_config);
             int item_id = Append(multi_process ? from_u8(preset_aliases[it->first]) : it->first, *it->second.first);
-            SetItemAlias(item_id, it->first);
-            SetItemTooltip(item_id, preset_descriptions[it->first]);
+            const auto relabel = relabelled.find(it->first);
+            const wxString preset_name = relabel != relabelled.end() ? from_u8(relabel->second) : it->first;
+            SetItemAlias(item_id, preset_name);
+            SetItemTooltip(item_id, preset_descriptions[preset_name]);
+            if (const auto target = mode_targets.find(it->first); target != mode_targets.end())
+                m_item_mode_targets.emplace(item_id, target->second);
+            if (relabel != relabelled.end())
+                m_item_relabelled.emplace(item_id, relabel->second);
             bool is_enabled = it->second.second;
             if (!is_enabled)
                 set_label_marker(item_id, LABEL_ITEM_DISABLED);
@@ -2117,6 +2207,20 @@ void TabPresetComboBox::update_dirty()
         auto marker = reinterpret_cast<Marker>(this->GetClientData(ui_id));
         if (marker >= LABEL_ITEM_MARKER)
             continue;
+        // Studio: an entry of the other multi-diameter mode keeps its label, the preset behind it is not the one in
+        // use. A "Multiple nozzle" entry is relabelled from its preset.
+        if (m_item_mode_targets.count(int(ui_id)) > 0)
+            continue;
+        if (const auto relabel = m_item_relabelled.find(int(ui_id)); relabel != m_item_relabelled.end()) {
+            if (const Preset *preset = m_collection->find_preset(relabel->second, false)) {
+                const wxString new_label = get_preset_name(*preset);
+                if (GetString(ui_id) != new_label) {
+                    SetString(ui_id, new_label);
+                    if (int(ui_id) == GetSelection()) SetToolTip(new_label);
+                }
+            }
+            continue;
+        }
 
         std::string   old_label = GetString(ui_id).utf8_str().data();
         std::string   preset_name = Preset::remove_suffix_modified(old_label);

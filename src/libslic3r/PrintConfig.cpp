@@ -1028,6 +1028,57 @@ bool multi_nozzle_diameter_mode_enabled(const ConfigOptionResolver &config)
     return mode != nullptr && mode->value;
 }
 
+bool is_multi_nozzle_auto_option(const std::string &opt_key)
+{
+    static const std::set<std::string> auto_options {
+        "retraction_length",
+        "min_layer_height",
+        "max_layer_height",
+        "ironing_inset",
+        "wall_loops",
+        "top_shell_layers",
+        "bottom_shell_layers",
+        "top_shell_thickness",
+        "bottom_shell_thickness",
+        "top_color_penetration_layers",
+        "bottom_color_penetration_layers",
+        "support_top_z_distance",
+        "support_bottom_z_distance",
+        "prime_tower_feedrate_factor",
+        "prime_tower_line_width",
+        "prime_tower_ramming_line_width"
+    };
+    return auto_options.count(opt_key.substr(0, opt_key.find('#'))) > 0;
+}
+
+bool infer_multi_nozzle_diameter_mode(const ConfigBase &config)
+{
+    std::set<std::string> diameters;
+    auto add = [&diameters](double diameter) {
+        if (diameter > 0.)
+            diameters.insert(format_diameter_to_str(diameter));
+    };
+    if (const auto *per_slot = config.option<ConfigOptionFloats>("extruder_nozzle_diameter"))
+        for (double diameter : per_slot->values)
+            add(diameter);
+    if (const auto *selected = config.option<ConfigOptionStrings>("filament_diameter_map"))
+        for (const std::string &value : selected->values) {
+            std::stringstream stream(value);
+            for (std::string token; std::getline(stream, token, ';');)
+                add(string_to_double_decimal_point(token));
+        }
+    return diameters.size() >= 2;
+}
+
+bool project_multi_nozzle_diameter_mode(const ConfigBase &config)
+{
+    if (!supports_multi_nozzle_diameter_mode(config))
+        return false;
+    if (const auto *mode = config.option<ConfigOptionBool>("multi_nozzle_diameter_mode"))
+        return mode->value;
+    return infer_multi_nozzle_diameter_mode(config);
+}
+
 namespace {
 
 // One diameter of a rule set in resources/info/multi_nozzle_rules.json.

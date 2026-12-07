@@ -260,3 +260,91 @@ TEST_CASE("A single diameter project reopens single over a multi diameter sessio
         CHECK(diameter.empty());
     CHECK(restored.printers.get_edited_preset().config.opt_string("printer_variant") == "0.6");
 }
+
+TEST_CASE("User presets saved in the other multi diameter mode are told apart", "[MultiDiameter]")
+{
+    PresetBundle bundle;
+    load_p3c(bundle, "0.4");
+    const Preset *system_process = bundle.prints.find_preset("0.20mm Standard @BBL P3C", false);
+    REQUIRE(system_process);
+    Preset single_process = *system_process, multi_process = *system_process, untagged_process = *system_process;
+    for (Preset *process : {&single_process, &multi_process, &untagged_process}) {
+        process->is_system = false;
+        process->name      = "My process";
+    }
+    single_process.config.set_deserialize_strict("process_nozzle_diameter_mode", "single");
+    multi_process.config.set_deserialize_strict("process_nozzle_diameter_mode", "multi");
+    untagged_process.config.erase("process_nozzle_diameter_mode");
+    // Bambu Studio: a preset without the tag was saved before multi-diameter mode existed, in single-diameter mode.
+    CHECK_FALSE(bundle.is_other_multi_nozzle_mode_process_preset(single_process));
+    CHECK(bundle.is_other_multi_nozzle_mode_process_preset(multi_process));
+    CHECK_FALSE(bundle.is_other_multi_nozzle_mode_process_preset(untagged_process));
+    CHECK_FALSE(bundle.is_other_multi_nozzle_mode_process_preset(*system_process));
+    REQUIRE(bundle.set_multi_nozzle_diameter_mode(true));
+    CHECK(bundle.is_other_multi_nozzle_mode_process_preset(single_process));
+    CHECK_FALSE(bundle.is_other_multi_nozzle_mode_process_preset(multi_process));
+    CHECK(bundle.is_other_multi_nozzle_mode_process_preset(untagged_process));
+    CHECK_FALSE(bundle.is_other_multi_nozzle_mode_process_preset(*system_process));
+    // Another printer model has no mode: nothing is told apart.
+    REQUIRE(bundle.set_multi_nozzle_diameter_mode(false));
+    REQUIRE(bundle.printers.select_preset_by_name("Bambu Lab X1 Carbon 0.4 nozzle", false));
+    CHECK_FALSE(bundle.is_other_multi_nozzle_mode_process_preset(multi_process));
+
+    // User printers of the canonical P3C: by their tag, or by their name before the tag existed.
+    const Preset *canonical = bundle.printers.find_preset("Bambu Lab P3C 0.4 nozzle", false);
+    const Preset *sibling   = bundle.printers.find_preset("Bambu Lab P3C 0.6 nozzle", false);
+    REQUIRE(canonical);
+    REQUIRE(sibling);
+    Preset user = *canonical;
+    user.is_system = false;
+    user.name      = "Bambu Lab P3C Multiple nozzle - Copy";
+    user.inherits() = canonical->name;
+    user.config.erase("printer_nozzle_diameter_mode");
+    CHECK(bundle.is_multi_nozzle_user_printer_preset(user));
+    user.config.set_deserialize_strict("printer_nozzle_diameter_mode", "single");
+    CHECK_FALSE(bundle.is_multi_nozzle_user_printer_preset(user));
+    user.name = "My P3C";
+    user.config.set_deserialize_strict("printer_nozzle_diameter_mode", "multi");
+    CHECK(bundle.is_multi_nozzle_user_printer_preset(user));
+    CHECK_FALSE(bundle.is_multi_nozzle_user_printer_preset(*canonical));
+    Preset user_06 = *sibling;
+    user_06.is_system = false;
+    user_06.name      = "My P3C 0.6";
+    user_06.inherits() = sibling->name;
+    user_06.config.set_deserialize_strict("printer_nozzle_diameter_mode", "multi");
+    CHECK_FALSE(bundle.is_multi_nozzle_user_printer_preset(user_06));
+}
+
+TEST_CASE("Single diameter mode flags a filament the rack carries no fitting nozzle for", "[MultiDiameter][SingleDiameter]")
+{
+    // Bambu Studio (validate_filament_nozzle_diameter_selections): one nozzle diameter for the whole print. The rack of
+    // load_p3c(): 0.4 Standard, 0.6 Standard, 0.6 TPU285.
+    PresetBundle bundle;
+    load_p3c(bundle, "0.4");
+    const std::string tpu = "Generic TPU(2.85mm) @BBL P3C 0.4 nozzle";
+    REQUIRE(bundle.filaments.find_preset(tpu, false));
+    bundle.filament_presets = {"Bambu PLA Basic @BBL P3C", tpu};
+    CHECK_FALSE(bundle.check_single_diameter_filament_nozzle(0).incompatible);
+    // No TPU nozzle at 0.4: the 2.85 mm filament has no nozzle that fits it.
+    auto tpu_04 = bundle.check_single_diameter_filament_nozzle(1);
+    CHECK(tpu_04.incompatible);
+    CHECK(tpu_04.diameter == "0.4");
+    CHECK(tpu_04.type == nvtStandard);
+    CHECK(tpu_04.flow_unprintable);
+    // At 0.6 the rack carries one; PLA still prints on the 0.6 Standard nozzle.
+    REQUIRE(bundle.printers.select_preset_by_name("Bambu Lab P3C 0.6 nozzle", false));
+    CHECK_FALSE(bundle.check_single_diameter_filament_nozzle(0).incompatible);
+    CHECK_FALSE(bundle.check_single_diameter_filament_nozzle(1).incompatible);
+    // A lone TPU nozzle at 0.6 feeds no PLA.
+    bundle.nozzle_inventory.user_set_slots(0, {{"0.4", nvtStandard, NozzleSlotStatus::Normal}, {"0.6", nvtTPU285, NozzleSlotStatus::Normal}});
+    const auto pla_06 = bundle.check_single_diameter_filament_nozzle(0);
+    CHECK(pla_06.incompatible);
+    CHECK(pla_06.type == nvtTPU285);
+    CHECK(pla_06.flow_unprintable);
+    CHECK_FALSE(bundle.check_single_diameter_filament_nozzle(1).incompatible);
+    // A nozzle in error is not carried.
+    bundle.nozzle_inventory.user_set_slots(0, {{"0.4", nvtStandard, NozzleSlotStatus::Normal}, {"0.6", nvtTPU285, NozzleSlotStatus::Error},
+        {"0.6", nvtStandard, NozzleSlotStatus::Normal}});
+    CHECK(bundle.check_single_diameter_filament_nozzle(1).incompatible);
+    CHECK_FALSE(bundle.check_single_diameter_filament_nozzle(0).incompatible);
+}

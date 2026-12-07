@@ -58,6 +58,9 @@ class OG_CustomCtrl :public wxPanel
     ScalableBitmap m_bmp_multi_extruder; // ORCA multi extruder icon drawn on left margin for variant options
 
     int     m_max_win_width{0};
+    // Studio: multi-diameter mode of the project, the options it resolves per nozzle diameter are shown as "Auto".
+    bool    m_multi_nozzle_mode_enabled{false};
+    bool    m_multi_nozzle_refresh_pending{false};
 
     struct CtrlLine {
         wxCoord           width{ wxDefaultCoord };
@@ -81,6 +84,10 @@ class OG_CustomCtrl :public wxPanel
         void    correct_items_positions();
         void    msw_rescale();
         void    update_visibility(ConfigOptionMode mode);
+        // Studio: whether the line shows "Auto" in place of its field and undo icons.
+        bool    multi_nozzle_auto_active() const;
+        void    update_field_visibility();
+        void    render_multi_nozzle_auto(wxDC& dc, Field* field);
 
         void render_separator(wxDC& dc, wxCoord v_pos);
 

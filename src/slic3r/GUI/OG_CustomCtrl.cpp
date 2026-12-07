@@ -80,6 +80,8 @@ OG_CustomCtrl::OG_CustomCtrl(   wxWindow*            parent,
     //m_bmp_mode_sz       = get_bitmap_size(create_scaled_bitmap("mode_simple", this, wxOSX ? 10 : 12));
     m_bmp_blinking_sz   = get_bitmap_size(create_scaled_bitmap("blank_16", this));
 
+    if (const PresetBundle *bundle = wxGetApp().preset_bundle)
+        m_multi_nozzle_mode_enabled = multi_nozzle_diameter_mode_enabled(bundle->project_config);
     init_ctrl_lines();// from og.lines()
 
     this->Bind(wxEVT_PAINT,     &OG_CustomCtrl::OnPaint, this);
@@ -350,6 +352,22 @@ void OG_CustomCtrl::OnPaint(wxPaintEvent&)
     // case, when custom controll is destroyed but doesn't deleted from the evet loop
     if(!this->opt_group->custom_ctrl)
         return;
+
+    // Studio: the lines of the options multi-diameter mode resolves per nozzle follow the mode of the project.
+    const PresetBundle *bundle = wxGetApp().preset_bundle;
+    const bool multi_nozzle_mode = bundle != nullptr && multi_nozzle_diameter_mode_enabled(bundle->project_config);
+    if (multi_nozzle_mode != m_multi_nozzle_mode_enabled) {
+        m_multi_nozzle_mode_enabled = multi_nozzle_mode;
+        if (!m_multi_nozzle_refresh_pending) {
+            m_multi_nozzle_refresh_pending = true;
+            CallAfter([this]() {
+                m_multi_nozzle_refresh_pending = false;
+                for (CtrlLine& line : ctrl_lines)
+                    line.update_field_visibility();
+                Refresh();
+            });
+        }
+    }
 
     wxPaintDC dc(this);
 
@@ -790,7 +808,24 @@ void OG_CustomCtrl::CtrlLine::update_visibility(ConfigOptionMode mode)
     if (og_line.extra_widget_sizer)
         og_line.extra_widget_sizer->ShowItems(is_visible);
 
-    for (auto opt : option_set) {
+    update_field_visibility();
+    correct_items_positions();
+}
+
+bool OG_CustomCtrl::CtrlLine::multi_nozzle_auto_active() const
+{
+    if (!ctrl->m_multi_nozzle_mode_enabled || og_line.is_separator())
+        return false;
+    const std::vector<Option>& option_set = og_line.get_options();
+    return option_set.size() == 1 && is_multi_nozzle_auto_option(option_set.front().opt_id);
+}
+
+void OG_CustomCtrl::CtrlLine::update_field_visibility()
+{
+    if (og_line.is_separator() || draw_just_act_buttons)
+        return;
+    const bool show_field = is_visible && !multi_nozzle_auto_active();
+    for (auto opt : og_line.get_options()) {
         Field* field = ctrl->opt_group->get_field(opt.opt_id);
         if (!field)
             continue;
@@ -799,13 +834,48 @@ void OG_CustomCtrl::CtrlLine::update_visibility(ConfigOptionMode mode)
             auto children = field->getSizer()->GetChildren();
             for (auto child : children)
                 if (child->IsWindow())
-                    child->GetWindow()->Show(is_visible);
+                    child->GetWindow()->Show(show_field);
         }
         else if (field->getWindow())
-            field->getWindow()->Show(is_visible);
+            field->getWindow()->Show(show_field);
     }
+}
 
-    correct_items_positions();
+// Studio (render_multi_nozzle_auto): a muted "Auto" box drawn where the field sits, without undo icons.
+void OG_CustomCtrl::CtrlLine::render_multi_nozzle_auto(wxDC& dc, Field* field)
+{
+    if (!multi_nozzle_auto_active() || field == nullptr)
+        return;
+
+    std::fill(rects_undo_icon.begin(), rects_undo_icon.end(), wxRect());
+    std::fill(rects_undo_to_sys_icon.begin(), rects_undo_to_sys_icon.end(), wxRect());
+    std::fill(rects_edit_icon.begin(), rects_edit_icon.end(), wxRect());
+
+    wxPoint box_pos;
+    wxSize  box_size;
+    if (field->getWindow() != nullptr) {
+        box_pos  = field->getWindow()->GetPosition();
+        box_size = field->getWindow()->GetSize();
+    } else if (field->getSizer() != nullptr) {
+        box_pos  = field->getSizer()->GetPosition();
+        box_size = field->getSizer()->GetSize();
+    } else
+        return;
+
+    const wxBrush  old_brush      = dc.GetBrush();
+    const wxPen    old_pen        = dc.GetPen();
+    const wxColour old_text_color = dc.GetTextForeground();
+    const wxString text           = _L("Auto");
+    dc.SetFont(ctrl->m_font);
+    const wxSize text_size = dc.GetTextExtent(text);
+    dc.SetBrush(wxBrush(StateColor::darkModeColorFor(wxColour("#F7F7F7"))));
+    dc.SetPen(wxPen(StateColor::darkModeColorFor(wxColour("#DBDBDB"))));
+    dc.DrawRoundedRectangle(box_pos.x, box_pos.y, box_size.x, box_size.y, 3);
+    dc.SetTextForeground(StateColor::darkModeColorFor(wxColour("#909090")));
+    dc.DrawText(text, box_pos.x + ctrl->m_em_unit / 2, box_pos.y + (box_size.y - text_size.y) / 2);
+    dc.SetBrush(old_brush);
+    dc.SetPen(old_pen);
+    dc.SetTextForeground(old_text_color);
 }
 
 void OG_CustomCtrl::CtrlLine::render_separator(wxDC& dc, wxCoord v_pos)
@@ -907,7 +977,11 @@ void OG_CustomCtrl::CtrlLine::render(wxDC& dc, wxCoord h_pos, wxCoord v_pos)
         }
     };
 
+    render_multi_nozzle_auto(dc, field);
     auto draw_buttons = [&h_pos, &dc, &v_pos, this](Field* field, size_t bmp_rect_id = 0) {
+        // Studio: an "Auto" line has no undo icons.
+        if (multi_nozzle_auto_active())
+            return;
         if (field && field->undo_to_sys_bitmap()) {
             h_pos = draw_act_bmps(dc, wxPoint(h_pos, v_pos), field->undo_to_sys_bitmap()->bmp(), field->undo_bitmap()->bmp(), field->blink(), bmp_rect_id).x;
         }
