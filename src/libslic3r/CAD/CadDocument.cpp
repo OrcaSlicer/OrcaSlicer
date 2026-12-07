@@ -2931,10 +2931,22 @@ bool CadDocument::replace_feature(int index, const CadFeature& edited)
     if (f.type == CadFeatureType::Extrude)
         f.sketch_ref  = features[index].sketch_ref;
     features[index]   = f;
-    // The edited refs name bodies of the model as it is now. recompute() marks every feature to follow its bodies by identity,
-    // which would re-point them from the pre-edit record and undo a ref the person moved to another body: record afresh.
-    features[index].body_ref_ids.clear();
-    features[index].body_refs_pending = false;
+    // A ref the edit moves names a body of the model as it is now. recompute() marks every feature to follow its bodies by
+    // identity, which would re-point it from the pre-edit record and undo the move: forget that one record. A ref left alone
+    // keeps its record, and a re-point still pending on a hidden feature.
+    CadFeature& now = features[index];
+    CadFeature  was = snapshot[index];
+    now.body_ref_ids      = was.body_ref_ids;
+    now.body_refs_pending = was.body_refs_pending;
+    if (now.body_ref_ids.size() == size_t(kBodyRefCount)) {
+        std::vector<int> refs;
+        for_each_body_ref(was, [&](int& ref, bool) { refs.push_back(ref); });
+        int k = 0;
+        for_each_body_ref(now, [&](int& ref, bool) {
+            if (ref != refs[k]) now.body_ref_ids[k] = {};
+            ++k;
+        });
+    }
 
     return commit_or_rollback(*this, snapshot);
 }

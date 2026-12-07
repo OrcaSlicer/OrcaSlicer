@@ -12011,3 +12011,26 @@ TEST_CASE("a refused call leaves the history bar where it stood", "[CadDocument]
     CHECK(doc.bodies.size() == 1);
     CHECK(doc.error == why);
 }
+
+TEST_CASE("editing a hidden feature keeps its pending re-point", "[CadDocument][naming]")
+{
+    using Catch::Matchers::WithinRel;
+    CadDocument doc;
+    const int a = review_box(doc, 0, 10);
+    review_box(doc, 100, 20);
+    review_box(doc, 200, 30);
+    REQUIRE(doc.recompute());
+    int fillet = doc.add_fillet(1.0, 0, "Fillet");
+    doc.features[fillet].target_body = 1;   // box B
+    REQUIRE(doc.recompute());
+    REQUIRE(doc.set_feature_enabled(fillet, false));
+    REQUIRE(doc.remove_feature(a));
+    --fillet;
+    CadFeature edited = doc.features[fillet];
+    edited.dressup_size = 2.0;
+    REQUIRE(doc.replace_feature(fillet, edited));
+    REQUIRE(doc.set_feature_enabled(fillet, true));
+    REQUIRE(doc.bodies.size() == 2);
+    CHECK(review_vol(doc, 0) < 20.0 * 20.0 * 10.0 - 1.0);                // B is filleted
+    CHECK_THAT(review_vol(doc, 1), WithinRel(30.0 * 30.0 * 10.0, 1e-9));  // C is not
+}
