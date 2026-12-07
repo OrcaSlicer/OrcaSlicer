@@ -15521,13 +15521,13 @@ msgstr "\"%3%\"의 %1% 수정자 \"%2%\"(총 %4%개)이(가) 둘레 전체를 �
 
 # AI Translated
 #, boost-format
-msgid "modifier \"%1%\" of \"%2%\" had no effect on the seam (it might not reach the centerline of the printed perimeter)"
-msgstr "\"%2%\"의 수정자 \"%1%\"이(가) 재봉선에 영향을 주지 않았습니다(출력된 둘레의 중심선에 닿지 않았을 수 있습니다)"
+msgid "modifier \"%1%\" of \"%2%\" had no effect on the seam"
+msgstr "\"%2%\"의 수정자 \"%1%\"이(가) 재봉선에 영향을 주지 않았습니다"
 
 # AI Translated
 #, boost-format
-msgid "modifier \"%1%\" of \"%2%\" (%3% in total) had no effect on the seam (it might not reach the centerline of the printed perimeter)"
-msgstr "\"%2%\"의 수정자 \"%1%\"(총 %3%개)이(가) 재봉선에 영향을 주지 않았습니다(출력된 둘레의 중심선에 닿지 않았을 수 있습니다)"
+msgid "modifier \"%1%\" of \"%2%\" (%3% in total) had no effect on the seam"
+msgstr "\"%2%\"의 수정자 \"%1%\"(총 %3%개)이(가) 재봉선에 영향을 주지 않았습니다"
 
 # AI Translated
 msgid "Seam placement may differ from expected."
@@ -15790,8 +15790,8 @@ msgid "Invalid recommended nozzle temperature range. The lower bound must be low
 msgstr "권장 노즐 온도 범위가 잘못되었습니다. 하한값은 상한값보다 낮아야 합니다."
 
 # AI Translated
-msgid "If you still want to print, you can enable the option in Preferences / Control / Slicing / Remove mixed temperature restriction."
-msgstr "그래도 출력하려면 기본 설정 / 제어 / 슬라이싱 / 혼합 온도 제한 해제 옵션을 활성화하십시오."
+msgid "If you still want to print, you can enable the option in Preferences / Behaviour / Prepare / Remove mixed temperature restriction."
+msgstr "그래도 출력하려면 기본 설정 / 동작 / 준비 하기 / 혼합 온도 제한 해제 옵션을 활성화하십시오."
 
 msgid "No extrusions under current settings."
 msgstr "현재 설정에 압출기가 없습니다."

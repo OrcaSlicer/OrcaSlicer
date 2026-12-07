@@ -1,7 +1,7 @@
 {
 	"type": "machine_model",
 	"name": "DeltaMaker 2XT",
-	"model_id": "deltamaker-2xt",
+	"model_id": "deltamaker-deltamaker-2xt",
 	"nozzle_diameter": "0.5",
 	"machine_tech": "FFF",
 	"family": "DeltaMaker",
