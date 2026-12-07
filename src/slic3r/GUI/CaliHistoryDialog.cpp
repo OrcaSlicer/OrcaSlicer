@@ -523,13 +523,29 @@ void HistoryWindow::sync_history_data() {
         m_ui_op_lock = false;
     }
 
+    wxGetApp().UpdateDlgDarkUI(this);
+
+    fit_to_table();
+    Thaw();
+    // GTK measures the labels again once they are shown, wider than before: size the window again then.
+    CallAfter([this] {
+        const wxSize old_size = GetSize();
+        fit_to_table();
+        if (GetSize() != old_size)
+            CentreOnParent();
+    });
+}
+
+void HistoryWindow::fit_to_table()
+{
     // Widen the window to the table, up to most of the screen, so the Delete and Edit buttons are not hidden
     // past the right edge: the Nozzle ID and Nozzle Flow columns make it wider than the default size.
     if (wxWindow *scroll_window = m_history_data_panel->GetParent()) {
         const int display     = wxDisplay::GetFromWindow(this);
         const int max_width   = display == wxNOT_FOUND ? HISTORY_WINDOW_SIZE.GetWidth()
                                                        : wxDisplay(unsigned(display)).GetClientArea().GetWidth() * 9 / 10;
-        const int table_width = m_history_data_panel->GetBestSize().GetWidth() + FromDIP(30);
+        // The sizer, not the panel: the panel caches its best size, which goes stale once the labels widen.
+        const int table_width = m_history_data_panel->GetSizer()->GetMinSize().GetWidth() + FromDIP(30);
         const wxSize size(std::clamp(table_width, HISTORY_WINDOW_SIZE.GetWidth(), std::max(max_width, HISTORY_WINDOW_SIZE.GetWidth())),
                           HISTORY_WINDOW_SIZE.GetHeight());
         scroll_window->SetMinSize(size);
@@ -537,11 +553,8 @@ void HistoryWindow::sync_history_data() {
         scroll_window->SetSize(size);
     }
 
-    wxGetApp().UpdateDlgDarkUI(this);
-
     Layout();
     Fit();
-    Thaw();
 }
 
 float HistoryWindow::get_nozzle_value()
