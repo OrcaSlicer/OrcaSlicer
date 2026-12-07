@@ -1,0 +1,35 @@
+{
+	"type": "filament",
+	"name": "Generic TPU(2.85mm) @BBL P3C 0.4 nozzle",
+	"inherits": "Generic TPU(2.85mm) @base",
+	"from": "system",
+	"setting_id": "GFSU97_3",
+	"instantiation": "true",
+	"additional_cooling_fan_speed": [
+		"80"
+	],
+	"filament_flow_ratio": [
+		"1.21"
+	],
+	"filament_max_volumetric_speed": [
+		"6"
+	],
+	"filament_prime_volume_nc": [
+		"70"
+	],
+	"include": [
+		"fdm_filament_template_p3c_tpu285"
+	],
+	"nozzle_temperature": [
+		"240"
+	],
+	"nozzle_temperature_initial_layer": [
+		"240"
+	],
+	"slow_down_min_speed": [
+		"70"
+	],
+	"compatible_printers": [
+		"Bambu Lab P3C 0.4 nozzle"
+	]
+}

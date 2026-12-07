@@ -1,7 +1,7 @@
 {
 	"name": "Bambulab",
 	"url": "http://www.bambulab.com/Parameters/vendor/BBL.json",
-	"version": "02.08.00.20",
+	"version": "02.08.00.21",
 	"force_update": "0",
 	"description": "the initial version of BBL configurations",
 	"machine_model_list": [
@@ -158,6 +158,10 @@
 		{
 			"name": "fdm_filament_tpu",
 			"sub_path": "filament/fdm_filament_tpu.json"
+		},
+		{
+			"name": "fdm_filament_template_p3c_tpu285",
+			"sub_path": "filament/fdm_filament_template_p3c_tpu285.json"
 		},
 		{
 			"name": "Bambu ABS @base",
@@ -536,6 +540,10 @@
 			"sub_path": "filament/Generic PVA @base.json"
 		},
 		{
+			"name": "Bambu TPU 75A(2.85mm) @base",
+			"sub_path": "filament/Bambu TPU 75A(2.85mm) @base.json"
+		},
+		{
 			"name": "Bambu TPU 85A @base",
 			"sub_path": "filament/Bambu TPU 85A @base.json"
 		},
@@ -562,6 +570,10 @@
 		{
 			"name": "Generic TPU for AMS @base",
 			"sub_path": "filament/Generic TPU for AMS @base.json"
+		},
+		{
+			"name": "Generic TPU(2.85mm) @base",
+			"sub_path": "filament/Generic TPU(2.85mm) @base.json"
 		},
 		{
 			"name": "Bambu ABS @BBL A1",
@@ -8000,6 +8012,18 @@
 			"sub_path": "filament/Generic PVA @BBL X2D 0.4 nozzle.json"
 		},
 		{
+			"name": "Bambu TPU 75A(2.85mm) @BBL P3C",
+			"sub_path": "filament/Bambu TPU 75A(2.85mm) @BBL P3C.json"
+		},
+		{
+			"name": "Bambu TPU 75A(2.85mm) @BBL P3C 0.6 nozzle",
+			"sub_path": "filament/Bambu TPU 75A(2.85mm) @BBL P3C 0.6 nozzle.json"
+		},
+		{
+			"name": "Bambu TPU 75A(2.85mm) @BBL P3C 0.8 nozzle",
+			"sub_path": "filament/Bambu TPU 75A(2.85mm) @BBL P3C 0.8 nozzle.json"
+		},
+		{
 			"name": "Bambu TPU 85A @BBL A2L 0.6 nozzle",
 			"sub_path": "filament/Bambu TPU 85A @BBL A2L 0.6 nozzle.json"
 		},
@@ -8558,6 +8582,18 @@
 		{
 			"name": "Generic TPU for AMS @BBL X2D 0.4 nozzle",
 			"sub_path": "filament/Generic TPU for AMS @BBL X2D 0.4 nozzle.json"
+		},
+		{
+			"name": "Generic TPU(2.85mm) @BBL P3C 0.4 nozzle",
+			"sub_path": "filament/Generic TPU(2.85mm) @BBL P3C 0.4 nozzle.json"
+		},
+		{
+			"name": "Generic TPU(2.85mm) @BBL P3C 0.6 nozzle",
+			"sub_path": "filament/Generic TPU(2.85mm) @BBL P3C 0.6 nozzle.json"
+		},
+		{
+			"name": "Generic TPU(2.85mm) @BBL P3C 0.8 nozzle",
+			"sub_path": "filament/Generic TPU(2.85mm) @BBL P3C 0.8 nozzle.json"
 		},
 		{
 			"name": "Generic ABS @BBL H2DP",
@@ -9454,6 +9490,10 @@
 		{
 			"name": "fdm_process_common",
 			"sub_path": "process/fdm_process_common.json"
+		},
+		{
+			"name": "fdm_process_bbl_p3c_0_2_common",
+			"sub_path": "process/fdm_process_bbl_p3c_0_2_common.json"
 		},
 		{
 			"name": "fdm_process_dual_common",

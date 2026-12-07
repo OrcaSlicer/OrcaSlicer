@@ -41,7 +41,7 @@ namespace Slic3r
        float           m_diameter = 0.0f;// unknown until reported by the printer
 
    public:
-       // flow/volume conversions (Standard / High Flow / TPU High Flow / E3D High Flow)
+       // flow/volume conversions (Standard / High Flow / TPU High Flow / TPU285 / E3D High Flow)
        static NozzleFlowType       ToNozzleFlowType(const NozzleVolumeType& type);
        static NozzleVolumeType     ToNozzleVolumeType(const NozzleFlowType& type);
 

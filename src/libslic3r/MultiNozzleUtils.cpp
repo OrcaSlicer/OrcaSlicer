@@ -212,6 +212,12 @@ std::optional<LayeredNozzleGroupResult> LayeredNozzleGroupResult::create(
 
         if (input_nozzle_id_to_output.find(input_nozzle_idx) != input_nozzle_id_to_output.end()) {
             output_nozzle_map[filament_idx] = input_nozzle_id_to_output[input_nozzle_idx];
+            const auto &nozzle = nozzle_list[output_nozzle_map[filament_idx]];
+            // Orca: a stale shared AMS slot must not send TPU285 to an ordinary
+            // hotend, or ordinary filament to the dedicated TPU285 hotend.
+            if ((req_type == nvtTPU285 || nozzle.volume_type == nvtTPU285) &&
+                (nozzle.volume_type != req_type || nozzle.extruder_id != req_extruder))
+                return std::nullopt;
             continue;
         }
 

@@ -1574,3 +1574,12 @@ TEST_CASE("Different extruder counts are compared bucket by bucket", "[ToolOrder
         CHECK_FALSE(filaments_changed(AmsPayload{{tray}}, AmsPayload{{tray}, {}}));
     }
 }
+
+
+TEST_CASE("A shared manual nozzle slot cannot mix TPU285 and ordinary flow", "[ToolOrdering][TPU285]")
+{
+    const std::vector<int> requests = GENERATE(std::vector<int>{nvtStandard, nvtTPU285}, std::vector<int>{nvtTPU285, nvtStandard});
+    const std::vector<std::map<NozzleVolumeType, int>> stats = {{{nvtStandard, 1}, {nvtTPU285, 1}}};
+    CHECK_FALSE(MultiNozzleUtils::LayeredNozzleGroupResult::create({0, 1}, {0, 0}, requests, {0, 0}, stats, 0.4f).has_value());
+    CHECK(MultiNozzleUtils::LayeredNozzleGroupResult::create({0, 1}, {0, 0}, requests, {0, 1}, stats, 0.4f).has_value());
+}

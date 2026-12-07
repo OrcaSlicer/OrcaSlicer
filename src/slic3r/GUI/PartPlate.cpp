@@ -3680,6 +3680,30 @@ bool PartPlate::check_filament_printable(const DynamicPrintConfig &config, wxStr
 {
     error_message.clear();
     FilamentMapMode mode = this->get_real_filament_map_mode(config);
+    const bool supports_tpu285 = get_extruder_supported_nozzle_volume_types(config, 0).count(nvtTPU285) > 0;
+    if (supports_tpu285) {
+        const auto configured = get_configured_nozzle_volume_types(config);
+        const auto assigned = get_real_filament_volume_maps(config);
+        const auto &bundle = *wxGetApp().preset_bundle;
+        for (int id : get_extruders(true)) {
+            if (id < 1 || size_t(id) > bundle.filament_presets.size()) continue;
+            const Preset *filament = bundle.filaments.find_preset(bundle.filament_presets[id - 1], false);
+            const auto *variants = filament ? filament->config.option<ConfigOptionStrings>("filament_extruder_variant") : nullptr;
+            if (!variants) continue;
+            auto candidates = configured;
+            if ((mode == fmmManual || mode == fmmNozzleManual) && size_t(id) <= assigned.size() && assigned[id - 1] != nvtHybrid) {
+                candidates.clear();
+                const auto type = static_cast<NozzleVolumeType>(assigned[id - 1]);
+                if (configured.count(type)) candidates.insert(type);
+            }
+            if (!configured.empty() && std::none_of(candidates.begin(), candidates.end(), [&](NozzleVolumeType type) {
+                    return is_nozzle_printable_for_filament(type, variants->values, bundle.filaments.is_bbl_brand_filament(*filament));
+                })) {
+                error_message = format_wxstr(_L("The selected nozzle cannot print %1%."), from_u8(filament->name));
+                return false;
+            }
+        }
+    }
     // only check printablity if we have explicit map result
     if (mode != fmmManual)
         return true;

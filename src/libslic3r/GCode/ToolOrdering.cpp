@@ -1665,6 +1665,7 @@ static FilamentGroupContext build_filament_group_context(
     // Consumers index filament_info by filament id, so it must span the filament count: a partial
     // or legacy config can leave any of these arrays short, and get_at clamps.
     const std::vector<FilamentUsageType> usage_types = get_filament_usage_types(*print);
+    const bool supports_tpu285 = get_extruder_supported_nozzle_volume_types(print->full_print_config(), 0).count(nvtTPU285) > 0;
     context.model_info.filament_info.reserve(filament_nums);
     for (size_t idx = 0; idx < filament_nums; ++idx) {
         FilamentGroupUtils::FilamentInfo info;
@@ -1672,6 +1673,8 @@ static FilamentGroupContext build_filament_group_context(
         info.type       = print_config.filament_type.get_at(idx);
         info.is_support = print_config.filament_is_support.get_at(idx);
         info.usage_type = usage_types[idx];
+        if (supports_tpu285)
+            info.diameter = print_config.filament_diameter.get_at(idx);
         context.model_info.filament_info.emplace_back(std::move(info));
     }
 
@@ -2064,7 +2067,10 @@ static MultiNozzleUtils::LayeredNozzleGroupResult refine_groups_by_Nozzle_State(
             int  ext_id               = noz_info.extruder_id;
             auto ext_unprintable_fils = ctx.model_info.unprintable_filaments[ext_id];
             if (ext_unprintable_fils.count(fil) > 0 ||
-                (expected_volume != nvtHybrid && expected_volume != noz_info.volume_type) || (unprintable_volumes.count(noz_info.volume_type) != 0))
+                (expected_volume != nvtHybrid && expected_volume != noz_info.volume_type) ||
+                (ctx.model_info.filament_info[fil].diameter > 0.f &&
+                 (ctx.model_info.filament_info[fil].diameter > 2.5f) != (noz_info.volume_type == nvtTPU285)) ||
+                (unprintable_volumes.count(noz_info.volume_type) != 0))
                 fil_unplaceable_nozs[fil].insert(noz);
         }
     }

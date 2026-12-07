@@ -17,6 +17,7 @@
 #include "slic3r/GUI/DeviceCore/DevDefs.h"
 #include "libslic3r/ProjectTask.hpp"
 #include <vector>
+#include <optional>
 #include <catch2/catch_message.hpp>
 
 #include <catch2/catch_all.hpp>
@@ -24,6 +25,7 @@
 #include <wx/timer.h>
 
 #include "slic3r/GUI/DeviceManager.hpp"
+#include "slic3r/GUI/DeviceCore/DevCalib.h"
 #include "slic3r/GUI/DeviceCore/DevMapping.h"
 #include "slic3r/GUI/DeviceCore/DevFilaSystem.h"
 #include "slic3r/GUI/DeviceCore/DevNozzleSystem.h"
@@ -35,6 +37,28 @@
 
 using json = nlohmann::json;
 using namespace Slic3r;
+
+TEST_CASE("Device flow letter T round trips through the TPU285 nozzle type", "[DevMapping][TPU285]")
+{
+    MachineObject obj(nullptr, nullptr, "test", "test_dev", "127.0.0.1");
+    auto system = obj.GetNozzleSystem();
+    DevNozzleSystemParser::ParseV1_0(json("HT00"), json("0.4"), system, std::nullopt);
+    REQUIRE(system->GetExtNozzles().size() == 1);
+    CHECK(system->GetExtNozzles().begin()->second.GetNozzleFlowType() == T_FLOW);
+    CHECK(DevNozzle::ToNozzleVolumeType(T_FLOW) == nvtTPU285);
+    CHECK(DevNozzle::ToNozzleFlowType(nvtTPU285) == T_FLOW);
+    CHECK(DevNozzle::ToNozzleFlowString(T_FLOW) == "TPU285");
+    CHECK(DevNozzle::GetNozzleFlowTypeString(T_FLOW) == "TPU285");
+    DevCalib calibration(&obj);
+    DevCalib::ParseV1_0(json::parse(R"({
+        "command": "extrusion_cali_get_result",
+        "filaments": [{"nozzle_id": "HT00-0.4", "k_value": 0.02}]
+    })"), &calibration, false);
+    const auto results = calibration.GetPAResult();
+    REQUIRE(results.size() == 1);
+    CHECK(results.front().nozzle_volume_type == nvtTPU285);
+    CHECK(int(E_FLOW) == 4); // Existing cached flow values stay stable.
+}
 
 TEST_CASE("AMS tray placeholder state follows the latest status", "[DevFilaSystem]")
 {

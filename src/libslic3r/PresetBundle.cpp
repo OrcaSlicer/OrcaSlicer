@@ -5481,8 +5481,15 @@ std::vector<int> PresetBundle::get_default_nozzle_volume_types_for_filaments(std
     auto opt_nozzle_volume_type = dynamic_cast<const ConfigOptionEnumsGeneric*>(this->project_config.option("nozzle_volume_type"));
     for (int index = 0; index < filament_count; index++)
     {
-        if (opt_nozzle_volume_type && opt_nozzle_volume_type->values.size() > (f_maps[index] - 1))
+        if (opt_nozzle_volume_type && f_maps[index] > 0 && opt_nozzle_volume_type->values.size() > (f_maps[index] - 1))
             result[index] = opt_nozzle_volume_type->values[f_maps[index] - 1];
+        if (index < filament_presets.size() &&
+            get_extruder_supported_nozzle_volume_types(printers.get_edited_preset().config, 0).count(nvtTPU285)) {
+            const Preset *preset = filaments.find_preset(filament_presets[index], false);
+            const auto *variants = preset ? preset->config.option<ConfigOptionStrings>("filament_extruder_variant") : nullptr;
+            if (variants && !is_nozzle_printable_for_filament(nvtStandard, variants->values, false))
+                result[index] = nvtTPU285;
+        }
     }
 
     return result;

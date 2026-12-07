@@ -12,63 +12,78 @@
 	"description": "It has a very big layer height, and results in very apparent layer lines, low printing quality and general printing time.",
 	"bridge_speed": [
 		"30",
+		"30",
 		"30"
 	],
 	"default_acceleration": [
+		"20000",
 		"20000",
 		"20000"
 	],
 	"gap_infill_speed": [
 		"50",
+		"50",
 		"50"
 	],
 	"initial_layer_speed": [
+		"50",
 		"50",
 		"50"
 	],
 	"inner_wall_speed": [
 		"300",
-		"600"
+		"600",
+		"300"
 	],
 	"internal_solid_infill_speed": [
 		"250",
-		"600"
+		"600",
+		"250"
 	],
 	"ironing_flow": "25%",
 	"outer_wall_speed": [
 		"200",
-		"500"
+		"500",
+		"200"
 	],
 	"prime_tower_flat_ironing": "1",
 	"sparse_infill_speed": [
 		"350",
-		"600"
+		"600",
+		"350"
 	],
 	"top_surface_speed": [
+		"200",
 		"200",
 		"200"
 	],
 	"initial_layer_infill_speed": [
 		"105",
+		"105",
 		"105"
 	],
 	"inner_wall_acceleration": [
+		"12000",
 		"12000",
 		"12000"
 	],
 	"outer_wall_acceleration": [
 		"7000",
+		"7000",
 		"7000"
 	],
 	"overhang_1_4_speed": [
+		"0",
 		"0",
 		"0"
 	],
 	"overhang_2_4_speed": [
 		"50",
+		"50",
 		"50"
 	],
 	"overhang_3_4_speed": [
+		"30",
 		"30",
 		"30"
 	],
