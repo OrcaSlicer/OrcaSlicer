@@ -122,7 +122,7 @@ schema's conditional parts as sentences, and says whether other arguments are ac
 | `project_import` | Add the models of files, or of a ZIP archive's entries, to the project, in one undo step | `paths`; `archive`, `entries` |
 | `project_new` | Start a new, empty project | `discard_changes`; `preset_changes`: keep, discard |
 | `project_save` | Save the project to its file, or as a .3mf at a path, which becomes its file | `path`, `overwrite`; `save_as` |
-| `project_export` | Write a plate's G-code, a sliced 3MF, a 3MF, the objects as STL or Draco, or the shown toolpaths as OBJ | `format`: gcode, sliced_3mf, 3mf, stl, drc, toolpaths_obj; `path`, `overwrite`; `plates`; `per_object`, `objects` |
+| `project_export` | Write a plate's G-code, a sliced 3MF, a 3MF, the objects as STL or Draco, the shown toolpaths as OBJ, or a 3MF published with the settings a person picks, or those a call names | `format`: gcode, sliced_3mf, 3mf, stl, drc, toolpaths_obj; `path`, `overwrite`; `plates`; `per_object`, `objects`; `publish`: true (alone), or the settings to publish with `silent: true` |
 | `project_get_settings` | The project's own settings for its plates: the plate type, prime tower positions and filament grouping (read only: every plate carries its own, which `plate_set_settings` sets, so a project-wide one would change no slice) | `keys`, `include_meta` |
 | `project_set_settings` | Change those settings as their controls write them | `values` |
 
@@ -382,7 +382,9 @@ How the server sees and drives the GUI is in mcp-server.md, GUI automation. What
   window's title follows the project name. A label that matches both a row and the one field it names resolves to the
   field. A web view itself is named by its kind, `{class: "webview"}`, since its class differs per platform;
   `widget_click` and `widget_set_value` refuse a web view's own ref and point to its page's elements, and
-  `keyboard_press` aimed at it types into its page's focused element.
+  `keyboard_press` aimed at it types into its page's focused element. A control that draws a part of itself, as a
+  settings row draws its publish tick, lists that part under itself with the name the setting key gives it, and
+  `{part: "<key>"}` clicks it or sets it: no position, so a row a rule or the filter hides is never reached.
 - **Menu paths.** A menu path, as `{menu}` and `popup_item` take it, is the item labels joined with `>` in the UI
   language, matched in any case, each label without the shortcut key the menu shows after it and with a trailing
   `...` optional, so a path is the same on every platform. A label repeated among its siblings is numbered from its
@@ -638,6 +640,7 @@ and opens nothing.** A command's own action is `{}`.
 | `project_new {}` | the unsaved changes question | `discard_changes`, `preset_changes`, or `silent: true` |
 | `project_save {}`, `project_save {save_as: true}` | a file, when the project has none; always | `path` |
 | `project_export {format}`, also with `plates: "all"` or `per_object: true` | a file or folder dialog | `path` |
+| `project_export {publish: true}` | the Publish Settings dialog, whose OK then asks for a file unless `path` names one | `publish` as an object, with `path` |
 | `object_add_primitive {shape}` | the size, in the Primitive size dialog | `size`, or `silent: true` for the built-in size |
 | `object_rename {}`, `plate_rename {}` | the name | `name` |
 | `object_set_instances {}` | the count | `count` or `delta` |
@@ -665,6 +668,9 @@ These open a dialog or a gizmo whatever their arguments, and the caller answers 
 | `app_benchmark_3d_scene` | Start or Cancel, then New Project's unsaved changes question | `dialog_answer` |
 | `preset_migrate_filaments`, `app_check_for_updates` | the migration's dialog; the answer to the check | `dialog_answer` |
 | `object_add_text`, `object_add_svg` | none: the Text or SVG gizmo opens on the new part | the gizmo, through `widget_list` and the input commands |
+| `project_export {publish: true}` | the Publish Settings dialog and, after OK, its save dialog unless `path` names the file | its rows with `widget_set_value` on the part named by the setting key (`{"part": "ironing_type"}`); OK and Close with `dialog_answer`; the reply names the path written, and a dialog closed without OK writes nothing |
+
+**Publishing from arguments.** `publish: {keys, filaments}` with `silent: true` writes the file with no dialog, which is what an unattended run uses; without `silent` the call is refused, since a session that drives the app has a person who picks in the dialog. `keys` are the print and printer settings to carry, each `base` or `base#N` for a per-extruder one. `filaments` has one entry per slot to publish, `slot` being the number the GUI shows (from 1), and either `full: true` for the slot's whole preset or `keys` for its own settings; its material type, colour and identity come from the project, and `color: false` or `type: false` leaves one out of the file. A mixed slot publishes its definition as a whole, as the dialog's checkbox does. The call refuses a key the project has no value for, a slot it has no filament for, and a mixed filament whose component would ship without its material unless `force: true` says otherwise; the reply is the path written.
 
 ### The gizmo commands: opening or acting
 
@@ -757,7 +763,7 @@ under the command's key (`undo`, `redo`, `plate_add`, `plate_delete`, `plate_dup
 | `project_import` | Import 3MF/STL/STEP/SVG/OBJ/AMF `{}`; Import ZIP Archive `{"archive": true}` |
 | `project_new` | New Project `{}` |
 | `project_save` | Save Project `{}`; Save Project As `{"save_as": true}` |
-| `project_export` | Export G-code `{"format": "gcode"}`; Export Sliced File `{"format": "sliced_3mf"}`; Export All Sliced Files `{"format": "sliced_3mf", "plates": "all"}`; Export 3MF `{"format": "3mf"}`; Export STL `{"format": "stl"}`; Export All Objects as STLs `{"format": "stl", "per_object": true}`; Export All Objects as DRC (one file) `{"format": "drc"}`; Export All Objects as DRCs `{"format": "drc", "per_object": true}`; Export Toolpaths as OBJ `{"format": "toolpaths_obj"}` |
+| `project_export` | Export G-code `{"format": "gcode"}`; Export Sliced File `{"format": "sliced_3mf"}`; Export All Sliced Files `{"format": "sliced_3mf", "plates": "all"}`; Export 3MF `{"format": "3mf"}`; Export STL `{"format": "stl"}`; Export All Objects as STLs `{"format": "stl", "per_object": true}`; Export All Objects as DRC (one file) `{"format": "drc"}`; Export All Objects as DRCs `{"format": "drc", "per_object": true}`; Export Toolpaths as OBJ `{"format": "toolpaths_obj"}`; Publish 3MF `{"publish": true}` |
 | `object_select` | Select All Objects `{"all": true}`; Deselect All `{"none": true}` |
 | `object_add_primitive` | Cube `{"shape": "cube"}`; Cylinder `{"shape": "cylinder"}`; Sphere `{"shape": "sphere"}`; Cone `{"shape": "cone"}`; Disc `{"shape": "disc"}`; Torus `{"shape": "torus"}` |
 | `object_add_handy_model` | Orca Cube `{"model": "orca_cube"}`; OrcaSliced Combo `{"model": "orcasliced_combo"}`; Orca Badge `{"model": "orca_badge"}`; Orca Tolerance Test `{"model": "orca_tolerance_test"}`; 3DBenchy `{"model": "3dbenchy"}`; Cali Cat `{"model": "cali_cat"}`; Autodesk FDM Test `{"model": "autodesk_fdm_test"}`; Voron Cube `{"model": "voron_cube"}`; Stanford Bunny `{"model": "stanford_bunny"}`; Orca String Hell `{"model": "orca_string_hell"}` |
