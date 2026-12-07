@@ -1,5 +1,6 @@
 //#include "D:/dev/bamboo_slicer/build_release/src/slic3r/CMakeFiles/libslic3r_gui.dir/Release/cmake_pch.hxx"
 #include "DevHMS.h"
+#include <cstdint>
 #include <string>
 #include <cstdio>
 #include <nlohmann/json.hpp>
@@ -8,6 +9,7 @@
 #include <limits>
 #include <utility>
 #include <boost/log/trivial.hpp>
+#include <vector>
 
 using json = nlohmann::json;
 

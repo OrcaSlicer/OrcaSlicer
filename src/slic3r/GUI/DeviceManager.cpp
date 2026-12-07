@@ -2995,7 +2995,7 @@ static bool device_reports_nozzle_flow_type(const json& device)
 // as one. Each domain's existing handler keeps its own state handling.
 static void handle_opcp_command_reply(MachineObject* obj, const json& reply, bool require_reply_fields)
 {
-    if (!obj || obj->printer_agent_id != ORCA_PRINTER_AGENT_ID)
+    if (!obj || obj->printer_agent_id == BBL_PRINTER_AGENT_ID)
         return;
     if (!reply.is_object())
         return;
@@ -3172,7 +3172,7 @@ int MachineObject::parse_json(std::string tunnel, std::string payload, bool key_
                 if (j_pre["print"]["command"].get<std::string>() == "push_status") {
                     // Inspect the original report before diff restoration: restoring an
                     // omitted message from the previous fault would attach stale text.
-                    if (printer_agent_id == ORCA_PRINTER_AGENT_ID) {
+                    if (printer_agent_id != BBL_PRINTER_AGENT_ID) {
                         const auto& report = j_pre["print"];
                         const auto error_it = report.find("print_error");
                         bool valid_code = false;
@@ -3611,7 +3611,7 @@ int MachineObject::parse_json(std::string tunnel, std::string payload, bool key_
             if (jj.contains("command")) {
                 m_nozzle_mapping_ptr->ParseAutoNozzleMapping(jj);
 
-                if (printer_agent_id != ORCA_PRINTER_AGENT_ID &&
+                if (printer_agent_id == BBL_PRINTER_AGENT_ID &&
                     jj["command"].get<std::string>() == "ams_change_filament") {
                     if (jj.contains("errno")) {
                         if (jj["errno"].is_number()) {
@@ -3634,7 +3634,7 @@ int MachineObject::parse_json(std::string tunnel, std::string payload, bool key_
                     }
                 }
 
-                if (printer_agent_id != ORCA_PRINTER_AGENT_ID &&
+                if (printer_agent_id == BBL_PRINTER_AGENT_ID &&
                     jj["command"].get<std::string>() == "set_ctt") {
                     if (m_agent && is_studio_cmd(sequence_id)) {
                         if (jj["errno"].is_number()) {
@@ -3661,7 +3661,7 @@ int MachineObject::parse_json(std::string tunnel, std::string payload, bool key_
                 {
                     // OPCP replies report a request-scoped outcome through `errno`; the
                     // dialog below is the Bambu device-error path and would duplicate it.
-                    if (printer_agent_id != ORCA_PRINTER_AGENT_ID &&
+                    if (printer_agent_id == BBL_PRINTER_AGENT_ID &&
                         is_studio_cmd(sequence_id) && jj.contains("command") && jj.contains("err_code"))
                     {
                         if (jj["err_code"].is_number())

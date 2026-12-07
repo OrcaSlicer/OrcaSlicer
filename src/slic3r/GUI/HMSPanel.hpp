@@ -1,6 +1,7 @@
 #ifndef slic3r_HMSPanel_hpp_
 #define slic3r_HMSPanel_hpp_
 
+#include <cstddef>
 #include <string>
 #include <vector>
 #include <wx/event.h>

@@ -22,6 +22,7 @@
 #include <boost/algorithm/string/replace.hpp>
 #include <cassert>
 #include <cstddef>
+#include <cstdint>
 #include <ctime>
 #include "slic3r/GUI/DeviceManager.hpp"
 #include "slic3r/GUI/DeviceCore/DevExtruderSystem.h"
@@ -3371,7 +3372,7 @@ void StatusPanel::update_error_message()
     if (!obj) return;
 
     const std::string device = obj->get_dev_id();
-    const bool opcp = obj->printer_agent_id == ORCA_PRINTER_AGENT_ID;
+    const bool opcp = obj->printer_agent_id != BBL_PRINTER_AGENT_ID;
     const bool switched = m_error_dialog_device != device;
     if (switched) {
         if (!m_error_dialog_device.empty())

@@ -73,7 +73,8 @@
     { "key": "8700400F", "message": "The camera view token is invalid or expired. Reopen the camera." },
     { "key": "87004010", "message": "The file transfer did not start in time." },
     { "key": "87004011", "message": "The file transfer link or authorization has expired or is invalid." },
-    { "key": "87004012", "message": "The remote storage service rejected the file upload." }
+    { "key": "87004012", "message": "The remote storage service rejected the file upload." },
+    { "key": "88004000", "message": "The printer firmware or software reported an error." }
   ],
   "hms": [
     { "key": "8000000000030001", "message": "The printer service's state database is unavailable. State may not persist." },

@@ -1,5 +1,6 @@
 #include "OPCPCommands.hpp"
 
+#include <cstdint>
 #include <cstdio>
 #include <string>
 #include <vector>

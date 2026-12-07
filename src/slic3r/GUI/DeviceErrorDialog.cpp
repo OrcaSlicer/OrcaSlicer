@@ -7,6 +7,9 @@
 #include "ReleaseNote.hpp"
 #include "wxExtensions.hpp"
 
+#include <slic3r/GUI/OPCPErrorCatalog.hpp>
+#include <cstdint>
+#include <slic3r/GUI/GUI.hpp>
 #include <unordered_set>
 #include <string>
 #include <wx/gdicmn.h>
@@ -117,7 +120,7 @@ DeviceErrorDialog::DeviceErrorDialog(MachineObject* obj, wxWindow* parent, wxWin
 
     Bind(wxEVT_WEBREQUEST_STATE, &DeviceErrorDialog::on_webrequest_state, this);
     Bind(wxEVT_CLOSE_WINDOW, [this](wxCloseEvent &e){
-        if (m_obj && m_obj->printer_agent_id == ORCA_PRINTER_AGENT_ID) {
+        if (m_obj && m_obj->printer_agent_id != BBL_PRINTER_AGENT_ID) {
             Hide();
             return;
         }
@@ -393,7 +396,7 @@ wxString DeviceErrorDialog::parse_error_level(uint32_t error_code)
 static const std::unordered_set<std::string> s_jump_liveview_error_codes = { "0300-8003", "0300-8002", "0300-800A"};
 wxString DeviceErrorDialog::show_error_code(uint32_t error_code)
 {
-    if (m_obj && m_obj->printer_agent_id == ORCA_PRINTER_AGENT_ID) {
+    if (m_obj && m_obj->printer_agent_id != BBL_PRINTER_AGENT_ID) {
         m_error_code = error_code;
         wxString message = update_opcp_message(error_code);
         wxGetApp().UpdateDlgDarkUI(this);
@@ -529,7 +532,7 @@ void DeviceErrorDialog::update_contents(const wxString& title, const wxString& t
     m_request_cancelled.store(false);
     ++m_request_seq; // invalidate any snapshot fetch still in flight for the previous error
     clear_request_timer();
-    if (m_obj && m_obj->printer_agent_id == ORCA_PRINTER_AGENT_ID)
+    if (m_obj && m_obj->printer_agent_id != BBL_PRINTER_AGENT_ID)
     {
         m_error_picture->Hide();
     }

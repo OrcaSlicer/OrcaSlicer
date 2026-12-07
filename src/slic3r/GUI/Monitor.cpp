@@ -456,7 +456,7 @@ void MonitorPanel::update_hms_tag()
 
         if (!obj) { break;}
 
-        if (obj->printer_agent_id != ORCA_PRINTER_AGENT_ID) {
+        if (obj->printer_agent_id == BBL_PRINTER_AGENT_ID) {
             if (!wxGetApp().get_hms_query() ||
                 wxGetApp().get_hms_query()->query_hms_msg(obj->get_dev_id(), hmsitem.get_long_error_code()).empty())
                 continue; /*STUDIO-10363 it's hidden message*/

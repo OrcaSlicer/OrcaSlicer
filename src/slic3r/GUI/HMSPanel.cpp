@@ -3,7 +3,9 @@
 #include "format.hpp"
 #include "slic3r/GUI/DeviceCore/DevHMS.h"
 #include <boost/log/trivial.hpp>
+#include <cstddef>
 #include <slic3r/GUI/Widgets/SideTools.hpp>
+#include <vector>
 #include <wx/event.h>
 #include <string>
 #include <wx/panel.h>
@@ -273,7 +275,7 @@ void HMSPanel::update(MachineObject *obj)
         }
         temp_hms_list = std::move(updated);
         malformed_hms = obj->GetHMS()->HasMalformedHMS();
-        const bool opcp = obj->printer_agent_id == ORCA_PRINTER_AGENT_ID;
+        const bool opcp = obj->printer_agent_id != BBL_PRINTER_AGENT_ID;
         for (size_t i = 0; i < temp_hms_list.size(); ++i)
             append_hms_panel(obj->get_dev_id(), temp_hms_list[i], opcp, i);
         if (malformed_hms) {
