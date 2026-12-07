@@ -2030,7 +2030,7 @@ TEST_CASE("Sequential printing counts a raft toward whether an object is short",
     REQUIRE((2. + print.objects().front()->slicing_parameters().object_print_z_min > 2.5) == raft);
 
     CHECK(print.is_all_objects_are_short() == ! raft);
-    CHECK((std::get<0>(print.object_skirt_offset()) > 0.f) == ! raft);
+    CHECK(print.object_skirt_offset() > 0.f);
     const std::string error = print.validate().string;
     INFO(error);
     if (raft)
@@ -4050,6 +4050,25 @@ TEST_CASE("A changed AMS filament inventory invalidates the grouping steps", "[P
     print.set_extruder_filament_info({});
     CHECK(print.apply(model, config) != PrintBase::APPLY_STATUS_INVALIDATED);
     CHECK(print.get_extruder_filament_info().empty());
+}
+
+TEST_CASE("A changed filament switcher state invalidates the grouping steps", "[Print][MultiNozzle][Regression]")
+{
+    DynamicPrintConfig config = machine_inventory_config();
+    Print               print;
+    Model               model;
+    init_print({ cube(20) }, print, model, config);
+    REQUIRE(print.config().nozzle_diameter.size() == 2);
+
+    print.is_BBL_printer() = true;
+    print.process();
+    REQUIRE(print.is_step_done(psWipeTower));
+    REQUIRE(print.is_step_done(psSkirtBrim));
+
+    config.set_key_value("has_filament_switcher", new ConfigOptionBool(true));
+    CHECK(print.apply(model, config) == PrintBase::APPLY_STATUS_INVALIDATED);
+    CHECK_FALSE(print.is_step_done(psWipeTower));
+    CHECK_FALSE(print.is_step_done(psSkirtBrim));
 }
 
 TEST_CASE("Print validation warns about crossing sparse infill walls of more than 3 lines", "[Print]")
