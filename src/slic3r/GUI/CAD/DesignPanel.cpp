@@ -2,6 +2,7 @@
 #include "libslic3r_version.h"
 #include "slic3r/GUI/CAD/DesignCanvas.hpp"
 #include "slic3r/GUI/CAD/DesignSketchTool.hpp"
+#include "slic3r/GUI/CAD/LlmPanel.hpp"
 #include "slic3r/GUI/CAD/DesignTextDialog.hpp"           // Text: font, height, live outline
 #include "slic3r/GUI/CAD/DesignRowList.hpp"              // Feature tree and Bodies rows with their own actions
 #include "slic3r/GUI/CAD/DesignOffer.hpp"                // generated offer table — see scripts/CAD/tool_atlas.json
@@ -1601,6 +1602,10 @@ DesignPanel::DesignPanel(wxWindow* parent)
         auto* b_export = doc_btn("design_export", _L("Export STEP…"));
         b_export->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { on_export_step(); });
         add_doc(b_export);
+        // The assistant chat (docked pane, or drag its title out to float it).
+        auto* b_llm = doc_btn("design_assistant", _L("Assistant: ask an AI agent to build or change the design. Set it up with its Settings button"));
+        b_llm->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { toggle_assistant(); });
+        add_doc(b_llm);
 
         // Sketch leads the feature group. Momentary like the imports: start_sketch() may only ask
         // for a plane, or refuse, and a teal active-tool state would outlive either.
@@ -4397,6 +4402,12 @@ DesignPanel::DesignPanel(wxWindow* parent)
     m_aui.init(body_panel);
     m_aui.AddPane(m_form, AuiMgr::sidebar_pane_info().MinSize(m_form->GetMinSize()));
     m_aui.AddPane(view_col, wxAuiPaneInfo().Name("main").CenterPane().PaneBorder(false));
+    // The assistant chat: docks on the right or drags out as its own window; every turn is one undo step.
+    m_llm_panel = new LlmPanel(body_panel, [this] { return m_doc.undo_depth(); }, [this](size_t d) { m_doc.drop_undo_to(d); },
+                               [this] { do_undo_redo(false); });
+    m_aui.AddPane(m_llm_panel, wxAuiPaneInfo().Name("assistant").Caption(_L("Assistant")).Right().Layer(1)
+                                              .BestSize(FromDIP(380), FromDIP(520)).MinSize(FromDIP(260), FromDIP(240))
+                                              .FloatingSize(FromDIP(420), FromDIP(560)).CloseButton(true).Floatable(true).Hide());
     m_default_layout = m_aui.SavePerspective();
     load_window_layout();
     m_aui.track_docked_size(m_form);
@@ -7772,6 +7783,17 @@ void DesignPanel::shutdown()
     // frames).
     if (sidebar.IsFloating())
         m_aui.DetachPane(m_form);
+    if (m_llm_panel != nullptr && m_aui.GetPane(m_llm_panel).IsOk() && m_aui.GetPane(m_llm_panel).IsFloating())
+        m_aui.DetachPane(m_llm_panel);   // same reason: a floating frame must not outlive m_aui
+}
+
+void DesignPanel::toggle_assistant()
+{
+    if (m_llm_panel == nullptr) return;
+    wxAuiPaneInfo& p = m_aui.GetPane(m_llm_panel);
+    p.Show(!p.IsShown());
+    m_aui.Update();
+    if (p.IsShown()) m_llm_panel->focus_input();
 }
 
 void DesignPanel::reset_window_layout()
