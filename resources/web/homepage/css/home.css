@@ -536,10 +536,12 @@ body.cloud-mode #LeftBoard
 
 #MenuArea
 {
-	height: 140px;
 	display: flex;
 	align-items: center;
-	flex: 0 0 140px;
+	flex-wrap: wrap;
+	row-gap: 16px;
+	flex: 0 0 auto;
+	min-height: 140px;
 }
 
 .MenuItem
@@ -579,6 +581,171 @@ body.cloud-mode #LeftBoard
 .MenuDesc
 {
 	color: var(--fg-color-disabled);
+}
+
+#calibration_menu_trigger .MenuIcon img
+{
+	filter: invert(1);
+}
+
+@media (prefers-color-scheme: dark)
+{
+	#calibration_menu_trigger .MenuIcon img
+	{
+		filter: none;
+	}
+}
+
+
+/*-----Calibration test picker (opens from the calibration tile)-----*/
+#calibration_context_menu
+{
+	position: absolute;
+	margin: 0px;
+	padding: 8px;
+	border: 0px;
+	min-width: 420px;
+	max-width: 460px;
+	max-height: calc(100vh - 60px);
+	overflow-y: auto;
+	border: 1px solid var(--border-color);
+	border-radius: 8px;
+	color: var(--fg-color-text);
+	background-color: var(--bg-color-alt);
+	display: none;
+	z-index: 2;
+}
+
+.CalibrationMenuTitle
+{
+	padding: 6px 12px 8px 12px;
+	font-weight: 700;
+}
+
+.CalibrationGroupHeader
+{
+	padding: 4px 12px 4px 38px;
+	color: var(--icon-color);
+	font-size: 12px;
+	font-weight: 700;
+	text-transform: uppercase;
+	letter-spacing: 0.5px;
+	text-align: left;
+}
+
+.CalibrationGroupHeaderSep
+{
+	margin-top: 12px;
+	padding-top: 14px;
+	border-top: 1px solid var(--border-color);
+}
+
+.CalibrationItem
+{
+	padding: 6px 12px;
+	display: flex;
+	flex-direction: row;
+	align-items: flex-start;
+	border-radius: 6px;
+}
+
+.CalibrationItem:hover
+{
+	cursor: pointer;
+	background-color: var(--focus-bg-box); /*ORCA color with %25 opacity*/
+}
+
+.CalibrationItemIcon
+{
+	margin-right: 8px;
+	width: 18px;
+	min-width: 18px;
+}
+
+.CalibrationItemIcon img
+{
+	width: 18px;
+	height: 18px;
+	margin-top: 1px;
+}
+
+.CalibrationItemText
+{
+	flex: 1;
+}
+
+.CalibrationItemName
+{
+	line-height: 20px;
+	font-weight: 700;
+}
+
+.CalibrationItemTag
+{
+	display: inline-block;
+	margin-left: 4px;
+	padding: 0px 6px;
+	border: 1px solid var(--border-color);
+	border-radius: 8px;
+	color: var(--icon-color);
+	font-size: 11px;
+	font-weight: 400;
+	line-height: 16px;
+	vertical-align: 1px;
+}
+
+.CalibrationItemWhen,
+.CalibrationItemOrder
+{
+	display: flex;
+	margin-top: 2px;
+	color: var(--fg-color-label);
+	line-height: 16px;
+}
+
+.CalibrationWhenText,
+.CalibrationWhenList
+{
+	flex: 1;
+}
+
+.CalibrationWhenItem
+{
+	display: block;
+	position: relative;
+	padding-left: 10px;
+}
+
+.CalibrationWhenItem::before
+{
+	content: "•";
+	position: absolute;
+	left: 0;
+}
+
+.CalibrationWhenLabel,
+.CalibrationOrderLabel
+{
+	flex: none;
+	margin-right: 4px;
+	color: var(--fg-color-label);
+	font-weight: 700;
+}
+
+.CalibrationMenuFooter
+{
+	margin-top: 12px;
+	padding: 14px 12px 14px 38px;
+	border-top: 1px solid var(--border-color);
+	color: var(--main-color); /*ORCA color*/
+	cursor: pointer;
+}
+
+.CalibrationMenuFooter:hover
+{
+	color: var(--button-fg-light);
+	background-color: var(--main-color); /*ORCA color*/
+	border-radius: 6px;
 }
 
 

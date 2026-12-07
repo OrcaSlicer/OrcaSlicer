@@ -186,4 +186,10 @@ std::unique_ptr<AppAction> make_action(const NativeCommand& command);
 std::unique_ptr<AppAction> make_action(const NativeCommand& command, const nlohmann::json& command_action);
 } // namespace NativeCommands
 
+class Plater;
+
+// Switch to the Prepare (3D) panel so object/calibration ops have a live canvas + selection, and
+// the notebook page label matches. A no-op when the 3D panel is already shown. UI thread only.
+void ensure_3d_view(Plater* plater);
+
 }} // namespace Slic3r::GUI
