@@ -2690,6 +2690,19 @@ void GCodeProcessor::UsedFilaments::process_caches(GCodeProcessor* processor)
     process_total_volume_cache(processor);
 }
 
+CustomGCode::LayerAddress GCodeProcessorResult::instance_layer(unsigned int layer_id) const
+{
+    auto it = std::upper_bound(instance_layer_ranges.begin(), instance_layer_ranges.end(), layer_id,
+        [](unsigned int id, const InstanceLayerRange &range) { return id < range.first_layer_id; });
+    if (it == instance_layer_ranges.begin())
+        return {};
+    --it;
+    const unsigned int local = layer_id - it->first_layer_id;
+    if (local >= it->print_zs.size())
+        return {};
+    return {it->instance_id, it->print_zs[local], it->first_local_layer + local};
+}
+
 void GCodeProcessorResult::reset() {
     //BBS: add mutex for protection of gcode result
     lock();
@@ -2735,6 +2748,7 @@ void GCodeProcessorResult::reset() {
     filament_densities = std::vector<float>(MIN_EXTRUDERS_COUNT, DEFAULT_FILAMENT_DENSITY);
     filament_costs = std::vector<float>(MIN_EXTRUDERS_COUNT, DEFAULT_FILAMENT_COST);
     custom_gcode_per_print_z = std::vector<CustomGCode::Item>();
+    instance_layer_ranges.clear();
     spiral_vase_mode = false;
     layer_filaments.clear();
     filament_change_sequence.clear();

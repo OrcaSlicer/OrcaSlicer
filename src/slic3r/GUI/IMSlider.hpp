@@ -12,6 +12,7 @@
 #include <wx/event.h>
 #include <wx/slider.h>
 
+#include <map>
 #include <set>
 
 class wxMouseEvent;
@@ -21,6 +22,9 @@ struct IMGUI_API ImRect;
 namespace Slic3r {
 
 class PrintObject;
+class Model;
+class Print;
+struct GCodeProcessorResult;
 class Layer;
 
 namespace GUI {
@@ -97,6 +101,14 @@ public:
     // The codes by layer index (tick), as the menus show them.
     const std::set<TickCode>& GetTicks() const { return m_ticks.ticks; }
     void SetTicksValues(const CustomGCode::Info &custom_gcode_per_print_z);
+    std::function<void(CustomGCode::Type, int)> on_instance_tick;
+    bool apply_instance_tick(Model &model, int tick, const std::function<void()> &take_snapshot);
+    void SetSequentialTicks(const Model &model, const Print &print, const GCodeProcessorResult &result,
+                            const std::vector<unsigned int> &source_layers, bool editable);
+    CustomGCode::LayerAddress instance_layer(int tick) const;
+    int find_instance_layer(const CustomGCode::LayerAddress &layer) const;
+    bool is_sequential() const { return m_draw_mode == dmSequentialFffPrint; }
+    const std::multimap<int, CustomGCode::Item> &instance_events() const { return m_instance_events; }
     void SetLayersTimes(const std::vector<float> &layers_times, float total_time);
     void SetLayersTimes(const std::vector<double> &layers_times);
 
@@ -110,8 +122,7 @@ public:
     void SetExtruderColors(const std::vector<std::string> &extruder_colors);
     // The filaments the menus offer for a filament change, one colour each.
     const std::vector<std::string>& GetExtruderColors() const { return m_extruder_colors; }
-    // Whether the menus offer Change Filament: the plate's objects print with one filament, not in spiral vase
-    // mode and not by object.
+    // Whether the plate's by-layer menu offers Change Filament.
     bool can_change_color() const { return m_can_change_color; }
 
     bool IsNewPrint();
@@ -128,7 +139,7 @@ public:
     void UseDefaultColors(bool def_colors_on) { m_ticks.set_default_colors(def_colors_on); }
 
     void on_mouse_wheel(wxMouseEvent& evt);
-    void post_ticks_changed_event(CustomGCode::Type type = CustomGCode::Unknown);
+    void post_ticks_changed_event(CustomGCode::Type type = CustomGCode::Unknown, int tick = -1);
     bool check_ticks_changed_event(CustomGCode::Type type);
     bool switch_one_layer_mode();
     void show_go_to_layer(bool show) { m_show_go_to_layer_dialog = show; }
@@ -247,10 +258,17 @@ private:
     std::vector<double>      m_layers_times;
     std::vector<double>      m_layers_values;
     std::vector<std::string> m_extruder_colors;
-    bool                     m_can_change_color;
+    bool                     m_can_change_color = false;
     std::string              m_print_obj_idxs;
     bool                     m_is_need_post_tick_changed_event { false };
     CustomGCode::Type        m_tick_change_event_type;
+    int m_instance_plate = 0;
+    struct InstanceInfo { std::string label; int filament; std::vector<int> ticks; };
+    std::map<size_t, InstanceInfo> m_instances;
+    std::vector<CustomGCode::LayerAddress> m_instance_layers;
+    std::multimap<int, CustomGCode::Item> m_instance_events;
+    bool can_change_filament(int tick) const;
+    std::string instance_layer_label(int tick) const;
 
     std::vector<double> m_alternate_values;
 

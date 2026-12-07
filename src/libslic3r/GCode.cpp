@@ -3619,11 +3619,11 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
         first_has_extrude_print_object          = print_object_instance_sequential_active;
         bool find_fist_non_support_filament = false;
         for (; print_object_instance_sequential_active != print_object_instances_ordering.end(); ++ print_object_instance_sequential_active) {
-            auto cached_ordering = use_seq_dynamic_cache ? seq_dynamic_orderings.find((*print_object_instance_sequential_active)->print_object) : seq_dynamic_orderings.end();
+            auto cached_ordering = use_seq_dynamic_cache ? seq_dynamic_orderings.find((*print_object_instance_sequential_active)->model_instance->id()) : seq_dynamic_orderings.end();
             if (cached_ordering != seq_dynamic_orderings.end()) {
                 tool_ordering = cached_ordering->second;
             } else {
-                tool_ordering = ToolOrdering(*(*print_object_instance_sequential_active)->print_object, initial_extruder_id);
+                tool_ordering = ToolOrdering(**print_object_instance_sequential_active, initial_extruder_id);
                 tool_ordering.sort_and_build_data(*(*print_object_instance_sequential_active)->print_object,initial_extruder_id);
             }
             // Each instance prints the object's layers separately.
@@ -3644,9 +3644,7 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
         if (initial_extruder_id == static_cast<unsigned int>(-1))
             // No object to print was found, cancel the G-code export.
             throw Slic3r::SlicingError(_(L("No object can be printed. It may be too small.")));
-        // We don't allow switching of extruders per layer by Model::custom_gcode_per_print_z in sequential mode.
-        // Use the extruder IDs collected from Regions.
-        this->set_extruders(print.extruders());
+        this->set_extruders(print.extruders(/*conside_custom_gcode=*/true));
 
         has_wipe_tower = print.has_wipe_tower() && tool_ordering.has_wipe_tower();
     } else {
@@ -4669,17 +4667,20 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
         if (print.config().print_sequence == PrintSequence::ByObject && !has_wipe_tower) {
             size_t finished_objects = 0;
             print_object_instance_sequential_active = first_has_extrude_print_object;
-            const PrintObject *prev_object = (*print_object_instance_sequential_active)->print_object;
+            const PrintInstance *previous = nullptr;
             for (; print_object_instance_sequential_active != print_object_instances_ordering.end(); ++ print_object_instance_sequential_active) {
-                const PrintObject &object = *(*print_object_instance_sequential_active)->print_object;
-                if (&object != prev_object || tool_ordering.first_extruder() != final_extruder_id) {
-                    auto cached_ordering = use_seq_dynamic_cache ? seq_dynamic_orderings.find(&object) : seq_dynamic_orderings.end();
+                const PrintInstance &instance = **print_object_instance_sequential_active;
+                const PrintObject &object = *instance.print_object;
+                if (use_seq_dynamic_cache || !previous || previous->print_object != &object ||
+                    previous->model_instance->layer_events != instance.model_instance->layer_events ||
+                    tool_ordering.first_extruder() != final_extruder_id) {
+                    auto cached_ordering = use_seq_dynamic_cache ? seq_dynamic_orderings.find(instance.model_instance->id()) : seq_dynamic_orderings.end();
                     if (cached_ordering != seq_dynamic_orderings.end()) {
                         // Never re-plan a selector object mid-export: the cached plan is what the
                         // published stitched result was built from.
                         tool_ordering = cached_ordering->second;
                     } else {
-                        tool_ordering = ToolOrdering(object, final_extruder_id);
+                        tool_ordering = ToolOrdering(instance, final_extruder_id);
                         tool_ordering.sort_and_build_data(object, final_extruder_id);
                     }
                     unsigned int new_extruder_id = tool_ordering.first_extruder();
@@ -4746,8 +4747,9 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
                 // Generate G-code, run the filters (vase mode, cooling buffer), run the G-code analyser
                 // and export G-code into file.
                 tool_ordering.cal_most_used_extruder(print.config());
+                tool_ordering.assign_custom_gcodes(print, instance.model_instance->layer_events);
                 m_printed_objects.emplace_back(&object);
-                this->process_layers(print, tool_ordering, collect_layers_to_print(object, print.config().belt_printer.value), *print_object_instance_sequential_active - object.instances().data(), file,
+                this->process_layers(print, tool_ordering, collect_layers_to_print(object, print.config().belt_printer.value), **print_object_instance_sequential_active, file,
                                      prime_extruder);
                 {
                     // save the flush statitics stored in tool ordering by object
@@ -4771,7 +4773,7 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
                 // Flag indicating whether the nozzle temperature changes from 1st to 2nd layer were performed.
                 // Reset it when starting another object from 1st layer.
                 m_second_layer_things_done = false;
-                prev_object = &object;
+                previous = &instance;
             }
         } else {
             // Sort layers by Z.
@@ -4830,6 +4832,8 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
             // Process all layers of all objects (non-sequential mode) with a parallel pipeline:
             // Generate G-code, run the filters (vase mode, cooling buffer), run the G-code analyser
             // and export G-code into file.
+            if (print.config().print_sequence == PrintSequence::ByObject && print_object_instances_ordering.size() == 1)
+                tool_ordering.assign_custom_gcodes(print, print_object_instances_ordering.front()->model_instance->layer_events);
             this->process_layers(print, tool_ordering, print_object_instances_ordering, layers_to_print, file);
             {
                 //save the flush statitics stored in tool ordering
@@ -5190,6 +5194,15 @@ static bool overhang_fan_enabled(const PrintConfig &config, bool cooling_markers
     return cooling_markers && any_enabled(config.enable_overhang_bridge_fan);
 }
 
+static void store_instance_layers(GCodeProcessor &processor, GCodeProcessorResult::InstanceLayerRange &&range, const SpiralVase *vase)
+{
+    // The vase finishing pass repeats the top layer's tag at the same Z. Any other extra
+    // layer tag (e.g. in custom G-code) makes the correspondence with sliced layers ambiguous.
+    const size_t expected_layers = range.print_zs.size() + (vase && vase->added_finishing_pass() ? 1 : 0);
+    if (!range.print_zs.empty() && expected_layers == processor.layer_count() - range.first_layer_id)
+        processor.result().instance_layer_ranges.emplace_back(std::move(range));
+}
+
 // Process all layers of all objects (non-sequential mode) with a parallel pipeline:
 // Generate G-code, run the filters (vase mode, cooling buffer), run the G-code analyser
 // and export G-code into file.
@@ -5200,13 +5213,17 @@ void GCode::process_layers(
     const std::vector<std::pair<coordf_t, std::vector<LayerToPrint>>>   &layers_to_print,
     GCodeOutputStream                                                   &output_stream)
 {
+    // A single sequential instance with an active tower uses the tower-aware pipeline.
+    const auto *instance = print.config().print_sequence == PrintSequence::ByObject && print_object_instances_ordering.size() == 1 ?
+                           print_object_instances_ordering.front()->model_instance : nullptr;
+    GCodeProcessorResult::InstanceLayerRange range{instance ? instance->id().id : 0, m_processor.layer_count(), 1, {}};
     // The pipeline is variable: The vase mode filter is optional.
     size_t layer_to_print_idx = 0;
     const auto source = precomputed_layers_source(layer_to_print_idx, layers_to_print.size(), m_pressure_equalizer != nullptr,
         overhang_fan_enabled(print.config(), m_enable_cooling_markers),
         [&layers_to_print](size_t index) -> const std::vector<LayerToPrint> & { return layers_to_print[index].second; });
     const auto generator = tbb::make_filter<PrecomputedLayer, LayerResult>(slic3r_tbb_filtermode::serial_in_order,
-        [this, &print, &tool_ordering, &print_object_instances_ordering, &layers_to_print](PrecomputedLayer precomputed) -> LayerResult {
+        [this, &print, &tool_ordering, &print_object_instances_ordering, &layers_to_print, &range](PrecomputedLayer precomputed) -> LayerResult {
             if (precomputed.index == size_t(-1))
                 return LayerResult::make_nop_layer_result();
             const std::pair<coordf_t, std::vector<LayerToPrint>>& layer = layers_to_print[precomputed.index];
@@ -5223,7 +5240,10 @@ void GCode::process_layers(
             check_placeholder_parser_failed();
             print.throw_if_canceled();
             m_extrusion_quality_estimator.set_precomputed_layers(std::move(precomputed.overhang_layers));
-            return this->process_layer(print, layer.second, layer_tools, &layer == &layers_to_print.back(), &print_object_instances_ordering, tool_ordering.get_most_used_extruder(), size_t(-1));
+            auto result = this->process_layer(print, layer.second, layer_tools, &layer == &layers_to_print.back(), &print_object_instances_ordering, tool_ordering.get_most_used_extruder());
+            if (range.instance_id && !result.gcode.empty())
+                range.print_zs.push_back(layer.first);
+            return result;
         });
     if (m_spiral_vase) {
         float nozzle_diameter  = EXTRUDER_CONFIG(nozzle_diameter);
@@ -5290,7 +5310,7 @@ void GCode::process_layers(
     	tbb::parallel_pipeline(12, source & generator & cooling & fan_mover & pa_processor_filter & output);
     // The estimator's precomputed data points into this print's layers.
     m_extrusion_quality_estimator.set_precomputed_layers({});
-
+    store_instance_layers(m_processor, std::move(range), m_spiral_vase.get());
 }
 
 // Process all layers of a single object instance (sequential mode) with a parallel pipeline:
@@ -5300,18 +5320,20 @@ void GCode::process_layers(
     const Print                             &print,
     const ToolOrdering                      &tool_ordering,
     std::vector<LayerToPrint>                layers_to_print,
-    const size_t                             single_object_idx,
+    const PrintInstance                     &instance,
     GCodeOutputStream                       &output_stream,
     // BBS
     const bool                               prime_extruder)
 {
+    const size_t single_object_idx = &instance - instance.print_object->instances().data();
+    GCodeProcessorResult::InstanceLayerRange range{instance.model_instance->id().id, m_processor.layer_count(), 1, {}};
     // The pipeline is variable: The vase mode filter is optional.
     size_t layer_to_print_idx = 0;
     const auto source = precomputed_layers_source(layer_to_print_idx, layers_to_print.size(), m_pressure_equalizer != nullptr,
         overhang_fan_enabled(print.config(), m_enable_cooling_markers),
         [&layers_to_print](size_t index) { return std::vector<LayerToPrint>{layers_to_print[index]}; });
     const auto generator = tbb::make_filter<PrecomputedLayer, LayerResult>(slic3r_tbb_filtermode::serial_in_order,
-        [this, &print, &tool_ordering, &layers_to_print, single_object_idx, prime_extruder](PrecomputedLayer precomputed) -> LayerResult {
+        [this, &print, &tool_ordering, &layers_to_print, &range, single_object_idx, prime_extruder](PrecomputedLayer precomputed) -> LayerResult {
             if (precomputed.index == size_t(-1))
                 return LayerResult::make_nop_layer_result();
             LayerToPrint &layer = layers_to_print[precomputed.index];
@@ -5320,7 +5342,11 @@ void GCode::process_layers(
             check_placeholder_parser_failed();
             print.throw_if_canceled();
             m_extrusion_quality_estimator.set_precomputed_layers(std::move(precomputed.overhang_layers));
-            return this->process_layer(print, { std::move(layer) }, tool_ordering.tools_for_layer(layer.print_z()), &layer == &layers_to_print.back(), nullptr, tool_ordering.get_most_used_extruder(), single_object_idx, prime_extruder);
+            const double print_z = layer.print_z();
+            auto result = this->process_layer(print, { layer }, tool_ordering.tools_for_layer(print_z), &layer == &layers_to_print.back(), nullptr, tool_ordering.get_most_used_extruder(), single_object_idx, prime_extruder);
+            if (!result.gcode.empty())
+                range.print_zs.push_back(print_z);
+            return result;
         });
     if (m_spiral_vase) {
         float nozzle_diameter  = EXTRUDER_CONFIG(nozzle_diameter);
@@ -5384,6 +5410,7 @@ void GCode::process_layers(
     	tbb::parallel_pipeline(12, source & generator & cooling & fan_mover & pa_processor_filter & output);
     // The estimator's precomputed data points into this print's layers.
     m_extrusion_quality_estimator.set_precomputed_layers({});
+    store_instance_layers(m_processor, std::move(range), m_spiral_vase.get());
 }
 
 std::string GCode::placeholder_parser_process(const std::string &name, const std::string &templ, unsigned int current_filament_id, const DynamicConfig *config_override)
@@ -7003,10 +7030,7 @@ LayerResult GCode::process_layer(
         m_second_layer_things_done = true;
     }
 
-    if (single_object_instance_idx == size_t(-1)) {
-        // Normal (non-sequential) print.
-        gcode += ProcessLayer::emit_custom_gcode_per_print_z(*this, layer_tools.custom_gcode, m_writer.filament()->id(), first_extruder_id, print.config());
-    }
+    gcode += ProcessLayer::emit_custom_gcode_per_print_z(*this, layer_tools.custom_gcode, m_writer.filament()->id(), first_extruder_id, print.config());
 
     // BBS: get next extruder according to flush and soluble
     auto get_next_extruder = [&](int current_extruder,const std::vector<unsigned int>&extruders) {

@@ -942,13 +942,14 @@ set as it is):
   (`object_transform` on a part, `part_add`, `object_set_height_ranges`, `object_set_variable_layer_height` and
   `object_arrange`'s Fill bed) selects the object's or the part's row first, since the GUI functions it runs act on
   the selection, so it refuses the assemble view and an open gizmo, and leaves that row selected.
-- **Layer G-codes.** `plate_set_custom_gcode` keeps the layer slider's rules: a plate that prints by object, or has
-  nothing to print, takes no codes; a template needs the printer's `template_custom_gcode`; a filament change needs
-  two filaments or more, a slider that offers one (the plate's objects on one filament) and the slice's filament
-  count; custom G-code is 1 to 1023 bytes, as the Custom G-code dialog takes. A call that changes nothing leaves the
+- **Layer G-codes.** `plate_set_custom_gcode` edits plate markers in Print by Layer and needs a printable object.
+  In Print by Object, the Preview slider edits each instance's markers and the project keeps its plate markers.
+  A template needs the printer's `template_custom_gcode`. A filament change needs two filaments or more, a slider
+  that offers one (the plate's objects on one filament) and the slice's filament count. Custom G-code is 1 to
+  1023 bytes, as the Custom G-code dialog takes. A call that changes nothing leaves the
   slice valid, and a pause on a printer with no `machine_pause_gcode` is a warning. When the slider next loads the
-  plate it drops the codes it cannot keep: the filament changes once the objects print with different filaments, and
-  every code once the plate prints by object. `plate_list`'s `layer_gcode` can also hold `color_change`, an old
+  plate in Print by Layer, it drops filament changes once the objects print with different filaments.
+  `plate_list`'s `layer_gcode` can also hold `color_change`, an old
   project's colour change, which no call adds.
 - **Work in the background.** `plate_slice`, `project_export` of G-code, `object_arrange`,
   `object_auto_orient`, `object_fix`, `script_run`, `replay_run`, `recording_encode` and `plugin_refresh`
