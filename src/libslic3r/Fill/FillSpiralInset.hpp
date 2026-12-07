@@ -25,8 +25,8 @@ protected:
 		ExPolygon                      expolygon,
 		Polylines                     &polylines_out) override;
 
-	// Orca: solid surfaces are filled with Arachne's variable width walls, which widen to take up
-	// whatever the fixed width loops above would have left over as gaps.
+	// Orca: solid surfaces are filled with variable width loops, which widen to take up whatever the
+	// fixed width loops above would have left over as gaps: a ring's blended loops, else Arachne's walls.
 	void _fill_surface_single(
 		const FillParams              &params,
 		unsigned int                   thickness_layers,

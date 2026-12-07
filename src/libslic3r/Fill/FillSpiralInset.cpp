@@ -11,6 +11,7 @@
 #include "libslic3r/BoundingBox.hpp"
 
 #include "FillSpiralInset.hpp"
+#include "FillConcentric.hpp"
 
 #include <algorithm>
 #include <cassert>
@@ -307,6 +308,93 @@ static std::vector<PathType> generate_spiral_insets(const FillParams&           
     return output;
 }
 
+// Adds a point at t along segment i of a closed path, and on a variable width one the width there.
+static void insert_path_point(Polyline& path, size_t i, const Point& point, double) { path.points.insert(path.points.begin() + i + 1, point); }
+
+static void insert_path_point(ThickPolyline& path, size_t i, const Point& point, double t)
+{
+    const coordf_t w = path.width[2 * i] + (path.width[2 * i + 1] - path.width[2 * i]) * t;
+    path.points.insert(path.points.begin() + i + 1, point);
+    path.width.insert(path.width.begin() + 2 * i + 1, {w, w});
+}
+
+static void start_closed_path_at(Polyline& path, size_t index)
+{
+    if (index == 0 || index + 1 >= path.points.size())
+        return;
+    path.points.pop_back();
+    std::rotate(path.points.begin(), path.points.begin() + index, path.points.end());
+    path.points.push_back(path.points.front());
+}
+
+static void start_closed_path_at(ThickPolyline& path, size_t index) { path.start_at_index(int(index)); }
+
+// Orca: one spiral through a ring's closed loops, outermost first, handing over without creeping (docs/HLSD/concentric-ring-fill.md).
+template<class PathType> static PathType spiral_ring_loops(const FillParams& params, std::vector<PathType> loops, const coord_t distance)
+{
+    Point anchor;
+    for (size_t k = 0; k < loops.size(); ++k) {
+        PathType& loop  = loops[k];
+        size_t    start = 0;
+        if (k == 0) {
+            start = size_t(find_spiral_start_corner(Polygon(Points(loop.points.begin(), loop.points.end() - 1))));
+        } else {
+            size_t best = 0;
+            double best_d2 = std::numeric_limits<double>::max(), best_t = 0.;
+            Vec2d         foot;
+            const Points& pts = loop.points;
+            for (size_t i = 0; i + 1 < pts.size(); ++i) {
+                const Vec2d  a = pts[i].cast<double>(), ab = pts[i + 1].cast<double>() - a;
+                const double t = std::clamp((anchor.cast<double>() - a).dot(ab) / std::max(ab.squaredNorm(), 1.), 0., 1.);
+                if (const double d2 = (a + t * ab - anchor.cast<double>()).squaredNorm(); d2 < best_d2) {
+                    best_d2 = d2;
+                    best    = i;
+                    best_t  = t;
+                    foot    = a + t * ab;
+                }
+            }
+            const Point p(coord_t(std::lround(foot.x())), coord_t(std::lround(foot.y())));
+            if (p == loop.points[best + 1])
+                start = best + 1;
+            else if (p == loop.points[best])
+                start = best;
+            else {
+                insert_path_point(loop, best, p, best_t);
+                start = best + 1;
+            }
+        }
+        start_closed_path_at(loop, start + 1 == loop.points.size() ? 0 : start);
+        anchor = loop.points.front();
+    }
+
+    PathType spiral;
+    for (size_t k = 0; k < loops.size(); ++k) {
+        PathType& loop = loops[k];
+        double    clip = loop_clip_length(loop, (k + 1 == loops.size() ? 0.5 : 1.0) * double(distance));
+        // At a corner, end where the next loop's first side crosses this one's last, so the run across carries on along it.
+        if (k + 1 < loops.size()) {
+            const Points& last = loop.points;
+            const Points& next = loops[k + 1].points;
+            const Vec2d   p = last[last.size() - 2].cast<double>(), pq = last.back().cast<double>() - p;
+            const Vec2d   a = next[0].cast<double>(), dir = next[1].cast<double>() - a;
+            const double cross = pq.x() * dir.y() - pq.y() * dir.x();
+            if (std::abs(cross) > 1e-3 * pq.norm() * dir.norm()) {
+                const double t     = ((a - p).x() * dir.y() - (a - p).y() * dir.x()) / cross;
+                const double ahead = (1. - t) * pq.norm();
+                if (t >= 0. && t <= 1. && ahead >= 0.5 * double(distance) && ahead <= 2. * double(distance))
+                    clip = ahead;
+            }
+        }
+        clip_path_end(loop, clip);
+        if (loop.size() >= 2)
+            append_path(spiral, std::move(loop));
+    }
+    // An outward fill order runs the spiral from the hole to the outer edge.
+    if (params.fill_order != SurfaceFillOrder::Inward)
+        spiral.reverse();
+    return spiral;
+}
+
 void FillSpiralInset::_fill_surface_single(const FillParams& params,
                                                 unsigned int thickness_layers,
                                                 const std::pair<float, Point>& direction,
@@ -322,6 +410,19 @@ void FillSpiralInset::_fill_surface_single(const FillParams& params,
         distance      = this->_adjust_solid_spacing(bounding_box.size()(0), distance);
         this->spacing = unscale<double>(distance);
     }
+
+    // Orca: a sparse ring is spaced evenly across, not offset from both edges until the two crowd where they meet.
+    if (params.density <= 0.9999f)
+        if (Polygons rings = blended_ring_offsets(expolygon, distance, params.resolution); !rings.empty()) {
+            Polylines ring_loops;
+            for (Polygon& ring : rings) {
+                ring.make_counter_clockwise();
+                ring_loops.emplace_back(ring.points);
+                ring_loops.back().points.emplace_back(ring.points.front());
+            }
+            polylines_out.emplace_back(spiral_ring_loops(params, std::move(ring_loops), distance));
+            return;
+        }
 
     Polygons loops = to_polygons(expolygon);
 
@@ -364,6 +465,13 @@ void FillSpiralInset::_fill_surface_single(const FillParams& params,
     // no rotation is supported for this infill pattern
     Point   bbox_size   = expolygon.contour.bounding_box().size();
     coord_t min_spacing = scaled<coord_t>(this->spacing);
+
+    // Orca: a ring spirals through loops that each go all the way round, leaving Arachne nothing to add at its corners.
+    if (expolygon.holes.size() == 1)
+        if (const ThickPolylines loops = blended_ring_loops(expolygon, min_spacing, params.resolution); !loops.empty()) {
+            thick_polylines_out.emplace_back(spiral_ring_loops(params, ThickPolylines(loops), min_spacing));
+            return;
+        }
 
     coord_t  loops_count = std::max(bbox_size.x(), bbox_size.y()) / min_spacing + 1;
     Polygons polygons    = offset(expolygon, float(min_spacing) / 2.f);
