@@ -1,5 +1,7 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers.hpp>
+#include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <catch2/catch_all.hpp>   // mainline OrcaSlicer ships Catch2 v3 (v2 was catch2/catch.hpp)
 #include "libslic3r/Point.hpp"
 #include <vector>
@@ -87,6 +89,19 @@ TEST_CASE("slvs: degrees of freedom reported", "[slvs]")
     CHECK(res.dof == 2);
 }
 
+TEST_CASE("Degrees of freedom add up across separate shapes", "[Slvs]")
+{
+    std::vector<SketchEntity> ents = { line({0, 0}, {3, 4}), line({10, 0}, {12, 3}), circle({20, 0}, 3.0) };
+    std::vector<SketchEntityConstraintDef> cons = {
+        con(CT::Fix,    0, R::P0, 0, R::P0),
+        con(CT::Radius, 2, R::P0, -1, R::P0, 5.0),
+    };
+    auto res = sketch_solve(ents, cons);
+    REQUIRE(res.ok);
+    const int line_with_fixed_start = 2, free_line = 4, circle_center = 2;
+    CHECK(res.dof == line_with_fixed_start + free_line + circle_center);
+}
+
 TEST_CASE("slvs: drag pulls a point while constraints hold", "[slvs]")
 {
     // A vertical line of fixed length 10, P0 pinned at the origin. Dragging P1 toward
@@ -116,6 +131,46 @@ TEST_CASE("slvs: over-constrained / inconsistent is detected", "[slvs]")
     };
     auto res = sketch_solve(ents, cons);
     CHECK_FALSE(res.ok);   // SLVS_RESULT_INCONSISTENT
+    CHECK(res.dof < 0);
+}
+
+TEST_CASE("A contradictory constraint on the sketch's references alone fails the solve", "[Slvs]")
+{
+    std::vector<SketchEntity> ents = { line({0, 0}, {3, 4}) };
+    std::vector<SketchEntityConstraintDef> cons = {
+        con(CT::Fix,      0,                R::P0, 0,                R::P0),
+        con(CT::Distance, kSketchRefOrigin, R::P0, kSketchRefOrigin, R::P0, 5.0),
+    };
+    auto res = sketch_solve(ents, cons);
+    CHECK_FALSE(res.ok);
+    CHECK(res.skipped.empty());
+}
+
+TEST_CASE("Solving the same sketch again gives the same answer", "[Slvs]")
+{
+    const std::vector<SketchEntity> start = { line({0, 0}, {5, 1}) };
+    std::vector<SketchEntityConstraintDef> cons = {
+        con(CT::Fix,        0, R::P0, 0, R::P0),
+        con(CT::Horizontal, 0, R::P0, 0, R::P1),
+        con(CT::Distance,   0, R::P0, 0, R::P1, 10.0),
+    };
+    for (int pass = 0; pass < 2; ++pass) {
+        std::vector<SketchEntity> ents = start;
+        auto res = sketch_solve(ents, cons);
+        REQUIRE(res.ok);
+        CHECK_THAT(ents[0].p1.x(), Catch::Matchers::WithinAbs(10.0, 1e-6));
+        CHECK_THAT(ents[0].p1.y(), Catch::Matchers::WithinAbs(0.0, 1e-6));
+    }
+
+    cons.push_back(con(CT::Distance, 0, R::P0, 0, R::P1, 99.0));
+    std::vector<SketchEntity> ents = start;
+    const auto first  = sketch_solve(ents, cons);
+    const auto second = sketch_solve(ents, cons);
+    CHECK_FALSE(first.ok);
+    CHECK_FALSE(second.ok);
+    CHECK(second.result == first.result);
+    CHECK_FALSE(first.bad.empty());
+    CHECK(second.bad == first.bad);
 }
 
 // yww4. libslvs sizes its System with a compile-time `MAX_UNKNOWNS = 1024`, and the
@@ -124,7 +179,7 @@ TEST_CASE("slvs: over-constrained / inconsistent is detected", "[slvs]")
 // try_add_constraints rolls a failed batch back, that turned into: every auto-inferred constraint
 // on a large sketch silently dropped, and from then on no dimension could ever be applied to it.
 // Constraints only couple entities that share a point, so the sketch is solved component by
-// component when the whole system does not fit.
+// component.
 TEST_CASE("slvs: a sketch past the solver's unknown limit still solves", "[slvs]")
 {
     // 300 disjoint squares: 1200 lines, 4800 unknowns whole, 8 per component.

@@ -68,15 +68,23 @@ missing DLL at first launch.
 
 ## The sketch constraint solver
 
-`src/libslic3r/slvs/` is a vendored subset of SolveSpace's `libslvs`: self-contained, no
-external dependencies, **GPL-3.0**, with its `LICENSE` preserved verbatim in the directory.
+`deps/SLVS` builds SolveSpace's `libslvs` from the JacobStoren/SolveSpaceLib extraction, pinned
+by commit. It is self-contained, has no external dependencies, and is **GPL-3.0**.
 `SketchSolver.cpp` is its only consumer and drives every sketch constraint in the tab.
+
+The sources are used as they are, except for our CMakeLists and `arenautil.cpp`. That file
+replaces the platform file's temporary heap with a bump allocator. The upstream file mallocs
+every expression node of a solve and frees them all at the end, which is slow on the Windows
+heap. On Windows the bump allocator solves the same sketches two to four times faster.
 
 OrcaSlicer is AGPL-3.0. GPLv3 §13 permits combining a GPLv3 work with an AGPLv3 work and
 AGPLv3 §13 grants the converse, so the combined work is distributable under AGPL-3.0 with the
-solver's GPLv3 terms preserved. The solver is vendored rather than fetched as a dependency
-because it is a pinned subset with no build system of its own; the cost of that choice is
-upstream-sync burden, paid deliberately to keep `deps/` unchanged.
+solver's GPLv3 terms preserved.
+
+Every edit re-solves the whole sketch, one connected component at a time, and each component's
+solve is cached by its exact input, so only the components the edit changed reach libslvs.
+Splitting also lets a sketch go past libslvs's compile-time limit of 1024 unknowns, as long as
+each connected component stays under it.
 
 ## The SLIC3R_CAD gate
 
@@ -549,8 +557,8 @@ the server holds them: the table they are made from and their gate.
 | `src/libslic3r/CAD/CadDocument.*` | the feature recipe, its replay, undo and serialization |
 | `src/libslic3r/CAD/GeometryEngine.*` | OCCT wrapper — faces, edges, booleans, healing |
 | `src/libslic3r/CAD/SketchEngine.*` | profile → wire → solid |
-| `src/libslic3r/CAD/SketchSolver.*` | constraint solving, over the vendored solver |
-| `src/libslic3r/slvs/` | vendored 2D constraint solver (GPLv3) |
+| `src/libslic3r/CAD/SketchSolver.*` | constraint solving, over libslvs |
+| `deps/SLVS/` | the 2D constraint solver's build (GPLv3) |
 | `src/slic3r/GUI/CAD/DesignPanel.*` | the tab: toolbar, feature cards, tree, key maps |
 | `src/slic3r/GUI/CAD/DesignRowList.*` | the Feature tree and Bodies lists, with per-row actions |
 | `src/slic3r/GUI/CAD/DesignCanvas.*` | viewport integration |

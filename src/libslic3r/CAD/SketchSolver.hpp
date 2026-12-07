@@ -2,7 +2,7 @@
 #define slic3r_SketchSolver_hpp_
 
 // Bridge from the Design tab's SketchEntity / SketchEntityConstraintDef model onto the
-// vendored SolveSpace constraint solver (src/libslic3r/slvs, libslvs). Replaces the
+// SolveSpace constraint solver (libslvs, built in deps/SLVS). Replaces the
 // hand-rolled SketchConstraints: full constraint set, real DoF counting, and
 // over-constrained (bad-constraint) detection. Solves on a fixed 2D XY workplane.
 

@@ -6,9 +6,11 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <cstring>
 #include <functional>
 #include <map>
+#include <string>
 #include <unordered_map>
 #include <vector>
 #include <utility>
@@ -67,6 +69,58 @@ inline int role_idx(Role r) { return int(r); }
 static thread_local bool g_skip_bad = false;
 SketchSolveNoBad::SketchSolveNoBad() : m_prev(g_skip_bad) { g_skip_bad = true; }
 SketchSolveNoBad::~SketchSolveNoBad() { g_skip_bad = m_prev; }
+
+// Caches Slvs_Solve by its exact input, since an edit re-solves every component of the sketch but
+// changes only a few.
+static void solve_memoized(Slvs_System& sys, std::vector<Slvs_hConstraint>& failed)
+{
+    struct Solved {
+        int                          result, dof, faileds;
+        std::vector<double>          vals;
+        std::vector<Slvs_hConstraint> failed;
+    };
+    thread_local std::unordered_map<std::string, Solved> memo;
+    thread_local size_t                                  memo_bytes = 0;
+    constexpr size_t                                     max_memo_bytes = size_t(16) << 20;
+
+    // A drag moves the dragged point every frame, so the dragged component's input never repeats.
+    if (sys.dragged[0] != 0) {
+        Slvs_Solve(&sys, G_SK);
+        return;
+    }
+
+    const int counts[] = {sys.params, sys.entities, sys.constraints};
+    std::string key(reinterpret_cast<const char*>(counts), sizeof(counts));
+    key.append(reinterpret_cast<const char*>(sys.param), size_t(sys.params) * sizeof(Slvs_Param));
+    key.append(reinterpret_cast<const char*>(sys.entity), size_t(sys.entities) * sizeof(Slvs_Entity));
+    key.append(reinterpret_cast<const char*>(sys.constraint), size_t(sys.constraints) * sizeof(Slvs_Constraint));
+    key.append(reinterpret_cast<const char*>(sys.dragged), sizeof(sys.dragged));
+    key.push_back(char(sys.calculateFaileds));
+
+    if (auto it = memo.find(key); it != memo.end()) {
+        const Solved& s = it->second;
+        sys.result  = s.result;
+        sys.dof     = s.dof;
+        sys.faileds = s.faileds;
+        for (int i = 0; i < sys.params; ++i) sys.param[i].val = s.vals[size_t(i)];
+        std::copy(s.failed.begin(), s.failed.end(), failed.begin());
+        return;
+    }
+
+    Slvs_Solve(&sys, G_SK);
+
+    Solved s{sys.result, sys.dof, sys.faileds, {}, {}};
+    s.vals.reserve(size_t(sys.params));
+    for (int i = 0; i < sys.params; ++i) s.vals.push_back(sys.param[i].val);
+    s.failed.assign(failed.begin(), failed.begin() + std::clamp<std::ptrdiff_t>(sys.faileds, 0, std::ptrdiff_t(failed.size())));
+    const size_t bytes = key.size() + s.vals.size() * sizeof(double) + s.failed.size() * sizeof(Slvs_hConstraint);
+    if (memo_bytes + bytes > max_memo_bytes) {
+        memo.clear();
+        memo_bytes = 0;
+    }
+    memo_bytes += bytes;
+    memo.emplace(std::move(key), std::move(s));
+}
 
 static SketchSolveResult solve_system(std::vector<SketchEntity>& entities,
                                       const std::vector<SketchEntityConstraintDef>& constraints,
@@ -462,7 +516,7 @@ static SketchSolveResult solve_system(std::vector<SketchEntity>& entities,
             if (en.h == h) { sys.dragged[0] = en.param[0]; sys.dragged[1] = en.param[1]; break; }
     }
 
-    Slvs_Solve(&sys, G_SK);
+    solve_memoized(sys, failed);
 
     out.result = sys.result;
     out.dof    = sys.dof;
@@ -578,11 +632,10 @@ static SketchSolveResult solve_system(std::vector<SketchEntity>& entities,
 // Solving them separately keeps every one of them far under the ceiling AND is faster, since the
 // solver's work is superlinear in system size.
 //
-// The whole system is tried FIRST, and this runs only on TOO_MANY_UNKNOWNS, so a sketch that fits
-// is solved as one system and reports the degrees of freedom that solve finds.
-// A genuinely over-constrained sketch still fails: the conflict lives inside one component and
-// that component still rejects it.
-// Degrees of freedom an entity has on its own, as the whole-system solve counts them.
+// An over-constrained sketch fails as a whole, because the component holding the conflict
+// rejects it.
+
+// Degrees of freedom an entity has on its own, as libslvs counts them.
 static int natural_dof(const SketchEntity& e)
 {
     switch (e.type) {
@@ -622,6 +675,10 @@ static SketchSolveResult solve_partitioned(std::vector<SketchEntity>& entities,
     };
     for (const auto& c : constraints) { unite(c.ea, c.eb); unite(c.ea, c.ec); }
 
+    SketchSolveResult out;
+    out.ok  = true;
+    out.dof = 0;
+
     // Group the constraints by the component they belong to: that of the first ENTITY they
     // reference. ea can be a sketch reference (origin / axis, negative) while eb is the entity,
     // and such a constraint was dropped outright.
@@ -631,14 +688,12 @@ static SketchSolveResult solve_partitioned(std::vector<SketchEntity>& entities,
         const SketchEntityConstraintDef& c = constraints[i];
         const int a = (c.ea >= 0 && c.ea < n) ? c.ea : (c.eb >= 0 && c.eb < n) ? c.eb
                     : (c.ec >= 0 && c.ec < n) ? c.ec : -1;
-        if (a < 0) continue;
-        groups[find(a)].push_back(int(i));
+        // Constraints that name only the origin or the axes are solved as a group of their own, so
+        // libslvs still rejects them when they conflict.
+        groups[a < 0 ? -1 : find(a)].push_back(int(i));
         for (int e : { c.ea, c.eb, c.ec }) if (e >= 0 && e < n) constrained[e] = true;
     }
 
-    SketchSolveResult out;
-    out.ok  = true;
-    out.dof = 0;
     // Solve into COPIES and commit only if every component succeeded. The contract callers rely
     // on is all-or-nothing — try_add_constraints rolls the batch back and expects the geometry it
     // rolls back to be untouched — and partial writes would break it.
@@ -677,11 +732,10 @@ static SketchSolveResult solve_partitioned(std::vector<SketchEntity>& entities,
             if (si >= 0 && si < int(cidx.size())) out.skipped.push_back(cidx[si]);
         solved.emplace_back(std::move(ents), std::move(sub));
     }
-    // Entities no constraint touches are in no group but still have their freedoms; the
-    // whole-system solve counts them, so this path must too or the two report different dof.
+    // Entities no constraint touches are in no group but still count toward the sketch's dof.
     for (int i = 0; i < n; ++i)
         if (!constrained[i]) out.dof += natural_dof(entities[i]);
-    if (!out.ok) return out;
+    if (!out.ok) { out.dof = -1; return out; }
     for (auto& [ents, sub] : solved)
         for (size_t k = 0; k < ents.size(); ++k) entities[ents[k]] = sub[k];
     return out;
@@ -691,8 +745,9 @@ static SketchSolveResult solve_impl(std::vector<SketchEntity>& entities,
                                     const std::vector<SketchEntityConstraintDef>& constraints,
                                     int dragged_ei, Role dragged_role)
 {
-    SketchSolveResult out = solve_system(entities, constraints, dragged_ei, dragged_role);
-    if (out.ok || out.result != SLVS_RESULT_TOO_MANY_UNKNOWNS) return out;
+    if (constraints.empty()) return solve_system(entities, constraints, dragged_ei, dragged_role);
+    // Solves per component even when the whole sketch fits, so solve_memoized() sees unchanged
+    // input for every component an edit didn't touch.
     return solve_partitioned(entities, constraints, dragged_ei, dragged_role);
 }
 
