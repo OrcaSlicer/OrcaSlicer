@@ -1,10 +1,15 @@
 #include <catch2/catch_all.hpp>
+#include <algorithm>
 #include <set>
+#include <string>
+#include "catch2/generators/catch_generators.hpp"
+#include "catch2/catch_message.hpp"
 #include "libslic3r/Config.hpp"
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
 #include "libslic3r/PrintConfig.hpp"
+#include "libslic3r/Preset.hpp"
 
 using namespace Slic3r;
 
@@ -38,10 +43,10 @@ TEST_CASE("convert_to_nvt_type maps extruder variant strings to nozzle volume ty
     }
 }
 
-TEST_CASE("E3D High Flow is nozzle volume type 5, after the reserved 4", "[Config]")
+TEST_CASE("E3D High Flow keeps nozzle volume type 5", "[Config]")
 {
     REQUIRE(int(nvtE3DHighFlow) == 5);
-    REQUIRE(get_valid_nozzle_volume_type() == std::set<NozzleVolumeType>{nvtStandard, nvtHighFlow, nvtTPUHighFlow, nvtE3DHighFlow, nvtExtraHighFlow});
+    REQUIRE(get_valid_nozzle_volume_type() == std::set<NozzleVolumeType>{nvtStandard, nvtHighFlow, nvtTPUHighFlow, nvtTPU285, nvtE3DHighFlow, nvtExtraHighFlow});
     REQUIRE(get_nozzle_volume_type_string(nvtE3DHighFlow) == "E3D High Flow");
     REQUIRE(get_extruder_variant_string(etDirectDrive, nvtE3DHighFlow) == "Direct Drive E3D High Flow");
     REQUIRE(get_extruder_variant_string(etBowden, nvtE3DHighFlow) == "Bowden E3D High Flow");
@@ -59,6 +64,64 @@ TEST_CASE("E3D High Flow is nozzle volume type 5, after the reserved 4", "[Confi
         REQUIRE(get_config_index_base(nvtE3DHighFlow, etDirectDrive, 1, variant_list, variant_ids) == 2);
         REQUIRE(get_config_index_base(nvtHighFlow, etDirectDrive, 1, variant_list, variant_ids) == 1);
     }
+}
+
+TEST_CASE("TPU285 round trips as nozzle volume type 4 and its dedicated variant", "[Config][TPU285]")
+{
+    CHECK(int(nvtTPU285) == 4);
+    CHECK(get_nozzle_volume_type_string(nvtTPU285) == "TPU285");
+    CHECK(get_extruder_variant_string(etDirectDrive, nvtTPU285) == "Direct Drive TPU285");
+    CHECK(convert_to_nvt_type("Direct Drive TPU285") == nvtTPU285);
+    CHECK(get_config_index_base(nvtTPU285, etDirectDrive, 1,
+        {"Direct Drive Standard", "Direct Drive High Flow", "Direct Drive TPU285"}, {1, 1, 1}) == 2);
+    const auto key = GENERATE("nozzle_volume_type", "default_nozzle_volume_type", "extruder_nozzle_volume_type");
+    DynamicPrintConfig config;
+    config.set_deserialize_strict(key, "TPU285");
+    CHECK(config.option<ConfigOptionEnumsGeneric>(key)->values == std::vector<int>{4});
+    CHECK(config.opt_serialize(key) == "TPU285");
+    const auto stats = get_extruder_nozzle_stats({"Standard#1|TPU285#2"});
+    REQUIRE(stats.size() == 1);
+    CHECK(stats[0].at(nvtTPU285) == 2);
+    CHECK(save_extruder_nozzle_stats_to_string(stats) == std::vector<std::string>{"Standard#1|TPU285#2"});
+    CHECK(legacy_fallback_nozzle_volume_type(nvtTPU285) == nvtStandard);
+}
+
+TEST_CASE("Nozzle printability respects complete variants and the dedicated TPU285 path", "[Config][TPU285]")
+{
+    const bool complete = GENERATE(false, true);
+    const auto nozzle = GENERATE(nvtStandard, nvtHighFlow, nvtTPUHighFlow, nvtTPU285, nvtE3DHighFlow, nvtExtraHighFlow);
+    const std::vector<std::string> variants = GENERATE(
+        std::vector<std::string>{},
+        std::vector<std::string>{"Direct Drive Standard"},
+        std::vector<std::string>{"Direct Drive Standard", "Direct Drive High Flow"},
+        std::vector<std::string>{"Direct Drive Standard", "Direct Drive TPU285"},
+        std::vector<std::string>{"Direct Drive TPU285"});
+    bool expected = false;
+    for (const auto &variant : variants)
+        if (convert_to_nvt_type(variant) == nozzle) expected = true;
+    if (!complete)
+        expected = std::any_of(variants.begin(), variants.end(), [](const std::string &variant) {
+            return variant == "Direct Drive TPU285";
+        }) == (nozzle == nvtTPU285);
+    CAPTURE(complete, nozzle, variants);
+    CHECK(is_nozzle_printable_for_filament(nozzle, variants, complete) == expected);
+}
+
+TEST_CASE("P3C preset compatibility filters the dedicated TPU285 path", "[Config][Preset][TPU285]")
+{
+    const auto nozzle = GENERATE(nvtStandard, nvtHighFlow, nvtTPU285);
+    const bool uses_285 = GENERATE(false, true);
+    Preset printer(Preset::TYPE_PRINTER, "P3C test");
+    printer.config = DynamicPrintConfig::full_print_config();
+    printer.config.option<ConfigOptionStrings>("extruder_variant_list", true)->values = {
+        "Direct Drive Standard,Direct Drive High Flow,Direct Drive TPU285"};
+    printer.config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type")->values = {nozzle};
+    Preset filament(Preset::TYPE_FILAMENT, "TPU test");
+    filament.config = DynamicPrintConfig::full_print_config();
+    filament.config.option<ConfigOptionStrings>("filament_extruder_variant")->values = {
+        uses_285 ? "Direct Drive TPU285" : "Direct Drive Standard"};
+    CHECK(is_compatible_with_printer(PresetWithVendorProfile(filament, nullptr), PresetWithVendorProfile(printer, nullptr)) ==
+          (uses_285 == (nozzle == nvtTPU285)));
 }
 
 TEST_CASE("Extra High Flow is nozzle volume type 6, after E3D High Flow", "[Config]")

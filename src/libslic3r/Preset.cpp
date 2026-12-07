@@ -1002,6 +1002,23 @@ bool is_compatible_with_parent_printer(const PresetWithVendorProfile& preset, co
 
 bool is_compatible_with_printer(const PresetWithVendorProfile &preset, const PresetWithVendorProfile &active_printer, const DynamicPrintConfig *extra_config)
 {
+    // Orca: TPU285 is a dedicated filament path, including for partial user variants.
+    // Restrict this extra gate to printers that actually declare the hotend.
+    if (preset.preset.type == Preset::TYPE_FILAMENT) {
+        const auto &printer = active_printer.preset.config;
+        const auto *variants = preset.preset.config.option<ConfigOptionStrings>("filament_extruder_variant");
+        const auto *nozzles = printer.option<ConfigOptionEnumsGeneric>("nozzle_volume_type");
+        const auto *vendor = preset.preset.config.option<ConfigOptionStrings>("filament_vendor");
+        const bool complete = preset.preset.is_system && vendor && !vendor->values.empty() && vendor->values.front() == "Bambu Lab";
+        const auto supported = get_extruder_supported_nozzle_volume_types(printer, 0);
+        if (variants && nozzles && supported.count(nvtTPU285)) {
+            const auto configured = get_configured_nozzle_volume_types(printer);
+            if (!configured.empty() && std::none_of(configured.begin(), configured.end(), [&](NozzleVolumeType type) {
+                    return is_nozzle_printable_for_filament(type, variants->values, complete);
+                }))
+                return false;
+        }
+    }
     // Orca: we allow cross vendor compatibility
 	// if (preset.vendor != nullptr && preset.vendor != active_printer.vendor)
 	// 	// The current profile has a vendor assigned and it is different from the active print's vendor.
@@ -3931,6 +3948,14 @@ const Preset *PresetCollection::get_preset_base(const Preset &child) const
         return &child; // this is user root
     auto inherits = find_preset2(child.inherits(), true);
     return inherits ? get_preset_base(*inherits) : nullptr;
+}
+
+bool PresetCollection::is_bbl_brand_filament(const Preset &preset) const
+{
+    const Preset *base = get_preset_base(preset);
+    if (!base || !base->is_system) return false;
+    const auto *vendor = base->config.option<ConfigOptionStrings>("filament_vendor");
+    return vendor && !vendor->values.empty() && vendor->values.front() == "Bambu Lab";
 }
 
 // Return vendor of the first parent profile, for which the vendor is defined, or null if such profile does not exist.

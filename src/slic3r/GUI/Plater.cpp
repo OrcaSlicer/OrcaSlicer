@@ -2232,6 +2232,8 @@ std::optional<NozzleOption> Sidebar::priv::get_nozzle_options(MachineObject* obj
                         std::vector<NozzleVolumeType> reset_types{nvtStandard, nvtHighFlow};
                         if (extruder_supports_tpu_high_flow(preset_bundle, extruder_id))
                             reset_types.push_back(nvtTPUHighFlow);
+                        if (get_extruder_supported_nozzle_volume_types(preset_bundle->printers.get_edited_preset().config, extruder_id).count(nvtTPU285))
+                            reset_types.push_back(nvtTPU285);
                         for (NozzleVolumeType vt : reset_types) {
                             volume_type = vt;
                             setExtruderNozzleCount(preset_bundle, extruder_id, volume_type, nozzle_count, clear_all);

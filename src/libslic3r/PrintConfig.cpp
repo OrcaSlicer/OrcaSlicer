@@ -746,11 +746,18 @@ static const t_config_enum_values s_keys_map_NozzleVolumeType = {
     { "Standard",  nvtStandard },
     { "High Flow", nvtHighFlow },
     { "TPU High Flow", nvtTPUHighFlow },
+    { "TPU285", nvtTPU285 },
     { "Hybrid", nvtHybrid },
     { "E3D High Flow", nvtE3DHighFlow },
     { "Extra High Flow", nvtExtraHighFlow }
 };
 CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(NozzleVolumeType)
+
+NozzleVolumeType legacy_fallback_nozzle_volume_type(NozzleVolumeType nozzle_volume_type)
+{
+    static_assert(nvtTPUHighFlow == 3, "Re-check the legacy nozzle volume type cut-off");
+    return nozzle_volume_type > nvtTPUHighFlow ? nvtStandard : nozzle_volume_type;
+}
 
 static const t_config_enum_values s_keys_map_FilamentMapMode = {
     { "Auto For Flush", fmmAutoForFlush },
@@ -858,7 +865,7 @@ int get_config_index_base(NozzleVolumeType volume_type, ExtruderType extruder_ty
     return std::max(index, 0);
 }
 
-std::set<NozzleVolumeType> get_extruder_supported_nozzle_volume_types(const DynamicPrintConfig &printer_config, int extruder_id)
+std::set<NozzleVolumeType> get_extruder_supported_nozzle_volume_types(const ConfigBase &printer_config, int extruder_id)
 {
     std::set<NozzleVolumeType> supported_types;
 
@@ -876,6 +883,24 @@ std::set<NozzleVolumeType> get_extruder_supported_nozzle_volume_types(const Dyna
             supported_types.insert(volume_type);
     }
     return supported_types;
+}
+
+std::set<NozzleVolumeType> get_configured_nozzle_volume_types(const ConfigBase &config)
+{
+    std::set<NozzleVolumeType> types;
+    const auto *nozzles = config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type");
+    const auto *stats_opt = config.option<ConfigOptionStrings>("extruder_nozzle_stats");
+    const auto stats = stats_opt ? get_extruder_nozzle_stats(stats_opt->values) : std::vector<std::map<NozzleVolumeType, int>>{};
+    if (!nozzles) return types;
+    for (size_t extruder = 0; extruder < nozzles->values.size(); ++extruder) {
+        const auto type = static_cast<NozzleVolumeType>(nozzles->values[extruder]);
+        if (type != nvtHybrid)
+            types.insert(type);
+        else if (extruder < stats.size())
+            for (const auto &entry : stats[extruder])
+                if (entry.second > 0) types.insert(entry.first);
+    }
+    return types;
 }
 
 std::string get_nozzle_volume_type_string(NozzleVolumeType nozzle_volume_type)
@@ -959,6 +984,24 @@ double printer_scaling_factor(const ConfigBase &printer_config, double current_s
 {
     const auto *hotend_as_extruder = printer_config.option<ConfigOptionBool>("handle_hotend_as_extruder");
     return hotend_as_extruder != nullptr && hotend_as_extruder->value ? SCALING_FACTOR_INTERNAL_LARGE_PRINTER : current_scaling_factor;
+}
+
+bool is_nozzle_printable_for_filament(NozzleVolumeType machine_nvt, const std::vector<std::string> &filament_variants, bool variants_are_complete)
+{
+    if (!variants_are_complete) {
+        // A custom / third-party filament's variant list may be partial, so ordinary nozzles stay
+        // allowed. TPU285 is the dedicated 2.85mm path though: a filament declaring it (copied from a
+        // TPU285 base filament) prints only there, and no other filament may use it.
+        const bool declares_tpu285 = std::any_of(filament_variants.begin(), filament_variants.end(),
+            [](const std::string &variant) { return convert_to_nvt_type(variant) == nvtTPU285; });
+        return declares_tpu285 == (machine_nvt == nvtTPU285);
+    }
+
+    for (const std::string &variant : filament_variants) {
+        if (convert_to_nvt_type(variant) == machine_nvt)
+            return true;
+    }
+    return false;
 }
 
 // Parses the extruder_nozzle_stats option: one "|"-separated token list per
@@ -6631,18 +6674,20 @@ void PrintConfigDef::init_fff_params()
     def->label = "Nozzle Volume Type";
     def->tooltip = "Nozzle volume type for extruders.";
     def->enum_keys_map = &ConfigOptionEnum<NozzleVolumeType>::get_enum_values();
-    // Listed in display order. A position is not the enum value (E3D High Flow is 5, after the reserved 4),
+    // Listed in display order. A position is not necessarily the enum value,
     // so map a position to its NozzleVolumeType through enum_keys_map.
     def->enum_values.push_back(L("Standard"));
     def->enum_values.push_back(L("High Flow"));
     def->enum_values.push_back(L("Hybrid"));
     def->enum_values.push_back(L("TPU High Flow"));
+    def->enum_values.push_back(L("TPU285"));
     def->enum_values.push_back(L("E3D High Flow"));
     def->enum_values.push_back(L("Extra High Flow"));
     def->enum_labels.push_back(L("Standard"));
     def->enum_labels.push_back(L("High Flow"));
     def->enum_labels.push_back(L("Hybrid"));
     def->enum_labels.push_back(L("TPU High Flow"));
+    def->enum_labels.push_back(L("TPU285"));
     def->enum_labels.push_back(L("E3D High Flow"));
     def->enum_labels.push_back(L("Extra High Flow"));
     def->mode = comSimple;
@@ -6657,12 +6702,14 @@ void PrintConfigDef::init_fff_params()
     def->enum_values.push_back(L("High Flow"));
     def->enum_values.push_back(L("Hybrid"));
     def->enum_values.push_back(L("TPU High Flow"));
+    def->enum_values.push_back(L("TPU285"));
     def->enum_values.push_back(L("E3D High Flow"));
     def->enum_values.push_back(L("Extra High Flow"));
     def->enum_labels.push_back(L("Standard"));
     def->enum_labels.push_back(L("High Flow"));
     def->enum_labels.push_back(L("Hybrid"));
     def->enum_labels.push_back(L("TPU High Flow"));
+    def->enum_labels.push_back(L("TPU285"));
     def->enum_labels.push_back(L("E3D High Flow"));
     def->enum_labels.push_back(L("Extra High Flow"));
     def->mode = comDevelop;
@@ -6712,11 +6759,13 @@ void PrintConfigDef::init_fff_params()
     def->enum_values.push_back("Standard");
     def->enum_values.push_back("High Flow");
     def->enum_values.push_back("TPU High Flow");
+    def->enum_values.push_back("TPU285");
     def->enum_values.push_back("E3D High Flow");
     def->enum_values.push_back("Extra High Flow");
     def->enum_labels.push_back("Standard");
     def->enum_labels.push_back("High Flow");
     def->enum_labels.push_back("TPU High Flow");
+    def->enum_labels.push_back("TPU285");
     def->enum_labels.push_back("E3D High Flow");
     def->enum_labels.push_back("Extra High Flow");
     def->mode = comDevelop;

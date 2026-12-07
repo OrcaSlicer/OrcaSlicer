@@ -246,7 +246,9 @@ std::vector<int> FilamentMapManualPanel::GetFilamentVolumeMaps() const
             volume_map[i] = static_cast<int>(NozzleVolumeType::nvtStandard);
         }
         else if (std::find(right_tpu_high_flow_filaments.begin(), right_tpu_high_flow_filaments.end(), filament_id) != right_tpu_high_flow_filaments.end()) {
-            volume_map[i] = static_cast<int>(NozzleVolumeType::nvtTPUHighFlow);
+            volume_map[i] = nozzle_volume_values.size() > right_extruder_id &&
+                            nozzle_volume_values[right_extruder_id] == static_cast<int>(NozzleVolumeType::nvtTPU285) ?
+                                static_cast<int>(NozzleVolumeType::nvtTPU285) : static_cast<int>(NozzleVolumeType::nvtTPUHighFlow);
         }
     }
 

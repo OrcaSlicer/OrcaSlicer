@@ -7,7 +7,7 @@
 	"instantiation": "true",
 	"prime_tower_line_width": "0.6",
 	"include": [
-		"fdm_process_bbl_p3c_common"
+		"fdm_process_bbl_p3c_0_2_common"
 	],
 	"prime_tower_width": "60",
 	"bridge_line_width": "0",
