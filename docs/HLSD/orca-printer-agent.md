@@ -544,12 +544,29 @@ A printer selected through the Cloud always plays over WebRTC
 [Camera through the Cloud](../OPCP/opcp/10-cloud-client.md#camera-through-the-cloud)):
 
 - The live token is requested with an empty body, and the signaling socket is opened before the peer
-  connection, both over `https`/`wss` on port 443 whatever the API base URL's scheme.
+  connection, both at the API base URL's scheme, host, port and path (`wss` for `https`, `ws` for
+  `http`). A `404` for the token ends the view: the printer was removed or is no longer shared.
 - The token's `ice_servers` are used, or the built-in STUN servers of Cloudflare and Google when it has
   none. Local candidates trickle as objects; the Printer's candidates that arrive before its answer are
   held until the answer is applied.
-- The socket sends a ping every 30 s and ignores `camera.started`, `camera.error` and `pong`. It sends no
-  `camera.mode` and no `webrtc.closed`, and any close of the socket ends the view.
+- The socket sends a ping every 30 s and ignores `camera.started`, `camera.error` and `pong`.
+- Once the peer connects, the socket sends `camera.mode` `webrtc`, so the Cloud keeps the Printer's peer
+  when the socket closes. A socket lost after that is reopened with a new live token and reattached to the
+  peer with `camera.mode` carrying the `viewer_id` from the Printer's answer, and the video plays on. The
+  wait before reopening starts at 2 s and doubles up to 30 s; a socket that stayed open 30 s starts it
+  over. A socket lost before the peer connects ends the view
+  ([Signaling frames](../OPCP/opcp/10-cloud-client.md#signaling-frames)).
+- When the API host refuses the access token for a live token, the cloud agent refreshes the sign-in
+  under its usual 401 policy and the camera tries again, at once for the first socket and after the usual
+  wait for a reopened one. A rejected refresh, or a refusal of the refreshed token, ends the view with
+  "OrcaCloud refused access to the camera." and no retry of its own. The camera never signs the user out.
+- Stopping the view sends `webrtc.closed` when an offer went out, best-effort: the frame is dropped when
+  others are still waiting to be written. Stop waits on the network only while the camera is in one of
+  three blocking steps: the live-token request (up to curl's 5 s connect timeout, about a second once
+  connected), the name lookup for the socket, and a sign-in refresh.
+- A failed view is retried on its own, waiting 5 s longer after each failure in a row, unless the printer
+  is busy, its camera is turned off ("The printer's camera is turned off.") or the sign-in was refused.
+  The app-config key `liveview`/`auto_retry` set to `false` turns the retries off.
 - The data channel (protocol `orca-jpeg`) is unordered and reliable, and the peer connection advertises a
   1 MiB message size. At most four frames wait for decoding, and frames under 33 ms apart are skipped.
   No frame within about 16 s after connecting fails the view.

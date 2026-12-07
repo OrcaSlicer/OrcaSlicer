@@ -94,6 +94,7 @@ printer communication to obtain cloud tokens without depending on a concrete clo
 - printer file listing, thumbnails, metadata and deletion;
 - filament synchronization;
 - camera capability and local camera URL reporting;
+- optional device-scoped web interface URL reporting;
 - printer command methods.
 
 Concrete built-in implementations include the Bambu wrapper, the native Orca/Moonraker path, and
@@ -106,6 +107,9 @@ tool. An empty result leaves the order unspecified. The GUI uses identity order 
 and the Bambu two-tool convention when the corresponding agent is unavailable. Invalid permutations
 are rejected. This order controls presentation, not the preset's `physical_extruder_map`, which
 routes logical tools to physical tools.
+
+The Device sidebar shows a web interface only when the selected printer's agent returns a URL.
+Moonraker returns the connected host and scheme, including the connection port when present.
 
 ### `ICloudServiceAgent`
 

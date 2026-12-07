@@ -2145,23 +2145,39 @@ RefreshResult OrcaCloudServiceAgent::refresh_now(const std::string& refresh_toke
         return RefreshResult::Transient;
     }
 
-    auto worker = [this, refresh_token, reason]() {
-        RefreshResult r = refresh_session_with_token(refresh_token, reason);
-        refresh_running.store(false);
-        return r;
-    };
+    // The flag is cleared exactly once on every way out, an exception included; otherwise every
+    // later refresh would find one "already running" and give up, or another caller that took it
+    // in between would lose it. Until the worker is handed the flag, a failure to build or start
+    // it clears the flag here; from then on, only the worker's guard does.
+    bool handed_over = false;
+    try {
+        auto worker = [this, refresh_token, reason]() {
+            struct ClearRunning
+            {
+                std::atomic_bool& flag;
+                ~ClearRunning() { flag.store(false); }
+            } clear_running{refresh_running};
+            return refresh_session_with_token(refresh_token, reason);
+        };
 
-    if (async) {
-        if (refresh_thread.joinable()) {
-            refresh_thread.join();
+        if (async) {
+            if (refresh_thread.joinable()) {
+                refresh_thread.join();
+            }
+            refresh_thread = std::thread([worker]() { worker(); });
+            handed_over    = true;
+            // Fire-and-forget: the outcome isn't known yet and no current caller consumes it.
+            // Return Transient (indeterminate) rather than implying a completed, successful refresh.
+            return RefreshResult::Transient;
         }
-        refresh_thread = std::thread([worker]() { worker(); });
-        // Fire-and-forget: the outcome isn't known yet and no current caller consumes it.
-        // Return Transient (indeterminate) rather than implying a completed, successful refresh.
-        return RefreshResult::Transient;
-    }
 
-    return worker();
+        handed_over = true;
+        return worker();
+    } catch (...) {
+        if (!handed_over)
+            refresh_running.store(false);
+        throw;
+    }
 }
 
 RefreshResult OrcaCloudServiceAgent::refresh_from_storage(const std::string& reason, bool async)
@@ -2458,13 +2474,19 @@ void OrcaCloudServiceAgent::clear_session(bool all_backends)
 // HTTP Helpers
 // ============================================================================
 
-RefreshResult OrcaCloudServiceAgent::attempt_refresh_after_unauthorized(const std::string& reason)
+RefreshResult OrcaCloudServiceAgent::attempt_refresh_after_unauthorized(const std::string& reason,
+                                                                       const std::function<bool()>& still_needed)
 {
+    // Success here can also mean the refused token was already replaced and no refresh was made.
+    if (still_needed && !still_needed())
+        return RefreshResult::Success;
     RefreshResult r = refresh_from_storage(reason, false);
     if (r != RefreshResult::Transient) return r;  // Success or AuthRejected: decided, no retry
 
     // Only a transient (network/server) failure is worth retrying.
     std::this_thread::sleep_for(std::chrono::milliseconds(500));
+    if (still_needed && !still_needed())
+        return RefreshResult::Success;
     r = refresh_from_storage(reason + "_retry", false);
 
     if (r == RefreshResult::Transient)
@@ -2472,6 +2494,24 @@ RefreshResult OrcaCloudServiceAgent::attempt_refresh_after_unauthorized(const st
     else if (r == RefreshResult::AuthRejected)
         BOOST_LOG_TRIVIAL(warning) << "[auth] event=refresh result=rejected source=" << reason << " action=logout";
     return r;
+}
+
+std::optional<std::string> OrcaCloudServiceAgent::get_access_token_for(const std::string& user_id)
+{
+    std::lock_guard<std::mutex> lock(session_mutex);
+    if (!session.logged_in || user_id.empty() || session.user_id != user_id)
+        return std::nullopt;
+    return session.access_token;
+}
+
+RefreshResult OrcaCloudServiceAgent::refresh_after_unauthorized(const std::string& rejected_token, const std::string& reason)
+{
+    // The refused token may already have been replaced, by another refresh or a new sign-in; then
+    // there is nothing to refresh, and the caller uses the new token.
+    return attempt_refresh_after_unauthorized(reason, [this, &rejected_token] {
+        std::lock_guard<std::mutex> lock(session_mutex);
+        return session.access_token == rejected_token;
+    });
 }
 
 std::map<std::string, std::string> OrcaCloudServiceAgent::data_headers()

@@ -428,6 +428,8 @@ set(lisbslic3r_sources
     Preset.hpp
     PrincipalComponents2D.cpp
     PrincipalComponents2D.hpp
+    ProfileLibrary.cpp
+    ProfileLibrary.hpp
     PublishSettings.cpp
     PublishSettings.hpp
     PrintApply.cpp

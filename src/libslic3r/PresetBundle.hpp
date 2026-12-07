@@ -506,6 +506,9 @@ public:
                                                            const std::string &nozzle_diameter_str,
                                                            bool               include_user_presets,
                                                            bool *             printer_resolved = nullptr);
+    // Orca: the same filaments for one printer preset, which the profile library export
+    // (ProfileLibrary.hpp) applies to every system printer preset.
+    std::vector<Preset *> get_filament_presets_for_printer(const Preset &printer, bool include_user_presets);
     // Orca: the filament presets the user enabled in the Configuration Wizard (Preset::is_visible
     // is set from AppConfig::SECTION_FILAMENTS) that an AMS tray can reference. Includes enabled
     // user presets whether root or inherited, and skips presets without a usable filament_id

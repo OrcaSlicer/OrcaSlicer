@@ -1,6 +1,7 @@
 #include "MoonrakerPrinterAgent.hpp"
 #include "MoonrakerFilamentSources.hpp"
 #include "AsioUtils.hpp"
+#include "AsyncWebsocket.hpp"
 #include "CrealityCfs.hpp"
 #include "Http.hpp"
 #include "IPrinterAgent.hpp"
@@ -232,150 +233,6 @@ uint64_t steady_now_ms()
         std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
 }
 
-// TLS context shared by the synchronous and the asynchronous websocket. The printer's certificate is
-// verified only against a CA file the user configured; without one the connection is accepted
-// unverified, as the agent's HTTP requests are, so a printer's self-signed certificate works.
-std::unique_ptr<net::ssl::context> make_tls_context(const std::string& ca_file)
-{
-    auto context = std::make_unique<net::ssl::context>(net::ssl::context::tls_client);
-    if (ca_file.empty()) {
-        context->set_verify_mode(net::ssl::verify_none);
-    } else {
-        context->load_verify_file(ca_file);
-        context->set_verify_mode(net::ssl::verify_peer);
-    }
-    return context;
-}
-
-// Sends the host name for SNI and, when the certificate is verified, requires the leaf certificate
-// to match the requested host, not just to chain to the configured CA.
-void prepare_tls_stream(beast::ssl_stream<beast::tcp_stream>& stream, const std::string& host, bool verify)
-{
-    // Server name indication carries a host name only, never an address
-    beast::error_code not_address;
-    net::ip::make_address(host, not_address);
-    if (not_address && !SSL_set_tlsext_host_name(stream.native_handle(), host.c_str())) {
-        throw std::runtime_error("Moonraker WSS: failed to set TLS server name");
-    }
-    if (verify) {
-        stream.set_verify_callback(net::ssl::host_name_verification(host));
-    }
-}
-
-// Asynchronous websocket over either plain TCP or TLS, decided once from the endpoint. Every
-// operation is asynchronous so run_until_done() can give it a deadline and abort it on stop.
-class AsyncWebsocket
-{
-public:
-    using PlainWebsocket  = websocket::stream<beast::tcp_stream>;
-    using SecureWebsocket = websocket::stream<beast::ssl_stream<beast::tcp_stream>>;
-    using PlainPtr        = std::unique_ptr<PlainWebsocket>;
-    using SecurePtr       = std::unique_ptr<SecureWebsocket>;
-
-    AsyncWebsocket(net::io_context& ioc, bool secure, std::string api_key, std::string ca_file)
-        : m_secure(secure), m_verify(!ca_file.empty()), m_api_key(std::move(api_key))
-    {
-        if (m_secure) {
-            // Build the TLS context lazily so plaintext connections do not initialize OpenSSL.
-            m_ssl_context = make_tls_context(ca_file);
-            m_websocket   = std::make_unique<SecureWebsocket>(ioc, *m_ssl_context);
-        } else {
-            m_websocket = std::make_unique<PlainWebsocket>(beast::tcp_stream{ioc});
-        }
-    }
-
-    bool is_open() const { return std::visit([](const auto& ws) { return ws->is_open(); }, m_websocket); }
-
-    beast::tcp_stream& lowest_layer()
-    {
-        return std::visit([](auto& ws) -> beast::tcp_stream& { return beast::get_lowest_layer(*ws); }, m_websocket);
-    }
-
-    void expires_after(std::chrono::milliseconds timeout) { lowest_layer().expires_after(timeout); }
-    void expires_never() { lowest_layer().expires_never(); }
-
-    void close_socket()
-    {
-        beast::error_code ignored;
-        lowest_layer().socket().close(ignored);
-    }
-
-    template<class Handler>
-    void async_connect(const tcp::endpoint& endpoint, Handler&& handler)
-    {
-        std::visit([&](auto& ws) { beast::get_lowest_layer(*ws).async_connect(endpoint, std::forward<Handler>(handler)); }, m_websocket);
-    }
-
-    template<class Handler>
-    void async_tls_handshake(const std::string& host, Handler&& handler)
-    {
-        if (!m_secure) {
-            handler(beast::error_code{});
-            return;
-        }
-        auto& stream = std::get<SecurePtr>(m_websocket)->next_layer();
-        prepare_tls_stream(stream, host, m_verify);
-        stream.async_handshake(net::ssl::stream_base::client, std::forward<Handler>(handler));
-    }
-
-    void set_timeout(const websocket::stream_base::timeout& timeouts)
-    {
-        std::visit([&](auto& ws) { ws->set_option(timeouts); }, m_websocket);
-    }
-
-    template<class Fn>
-    void control_callback(Fn&& fn)
-    {
-        std::visit([&](auto& ws) { ws->control_callback(std::forward<Fn>(fn)); }, m_websocket);
-    }
-
-    template<class Handler>
-    void async_handshake(const std::string& host, const std::string& target, Handler&& handler)
-    {
-        std::visit(
-            [&](auto& ws) {
-                ws->set_option(websocket::stream_base::decorator([api_key = m_api_key](websocket::request_type& req) {
-                    req.set(http::field::user_agent, "OrcaSlicer");
-                    if (!api_key.empty()) {
-                        req.set("X-Api-Key", api_key);
-                    }
-                }));
-                ws->async_handshake(host, target, std::forward<Handler>(handler));
-            },
-            m_websocket);
-    }
-
-    void text(bool enabled)
-    {
-        std::visit([&](auto& ws) { ws->text(enabled); }, m_websocket);
-    }
-
-    template<class Handler>
-    void async_write(const std::string& body, Handler&& handler)
-    {
-        std::visit([&](auto& ws) { ws->async_write(net::buffer(body), std::forward<Handler>(handler)); }, m_websocket);
-    }
-
-    template<class Handler>
-    void async_read(beast::flat_buffer& buffer, Handler&& handler)
-    {
-        std::visit([&](auto& ws) { ws->async_read(buffer, std::forward<Handler>(handler)); }, m_websocket);
-    }
-
-    template<class Handler>
-    void async_close(websocket::close_code code, Handler&& handler)
-    {
-        std::visit([&](auto& ws) { ws->async_close(code, std::forward<Handler>(handler)); }, m_websocket);
-    }
-
-private:
-    bool                               m_secure;
-    bool                               m_verify;
-    std::string                        m_api_key;
-    std::unique_ptr<net::ssl::context> m_ssl_context;
-    std::variant<PlainPtr, SecurePtr>  m_websocket;
-};
-
 bool extract_plate_gcode(const std::string& archive_path, int plate_index, const boost::filesystem::path& gcode_path)
 {
     static const std::regex plate_gcode(R"(Metadata/plate_\d+\.gcode)");
@@ -502,7 +359,7 @@ struct MoonrakerWebsocket::Impl
         : secure(secure), api_key(std::move(api_key)), ca_file(std::move(ca_file))
     {
         if (this->secure) {
-            ssl_context = make_tls_context(this->ca_file);
+            ssl_context = make_tls_context(TlsTrust::ca_file_or_none(this->ca_file));
             websocket   = std::make_unique<SecureWebsocket>(ioc, *ssl_context);
         } else {
             websocket = std::make_unique<PlainWebsocket>(beast::tcp_stream{ioc});
@@ -941,6 +798,21 @@ int MoonrakerPrinterAgent::set_user_selected_machine(std::string dev_id)
     std::lock_guard<std::recursive_mutex> lock(state_mutex);
     selected_machine = dev_id;
     return BAMBU_NETWORK_SUCCESS;
+}
+
+std::string MoonrakerPrinterAgent::get_printer_web_url(const std::string& dev_id) const
+{
+    std::lock_guard<std::recursive_mutex> lock(connect_mutex);
+    if (device_info.dev_id.empty() || dev_id != device_info.dev_id || device_info.dev_ip.empty())
+        return {};
+
+    // IPv6 literals need brackets; a host that already has them is left alone.
+    std::string host = device_info.dev_ip;
+    if (host.front() != '[' && host.find(':') != std::string::npos)
+        host = "[" + host + "]";
+
+    return (device_info.use_ssl ? "https://" : "http://") + host +
+           (device_info.port.empty() ? "" : ":" + device_info.port);
 }
 
 int MoonrakerPrinterAgent::start_print(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn)
@@ -2528,6 +2400,7 @@ bool MoonrakerPrinterAgent::init_device_info(const PrinterConnectionParams& para
     }
 
     device_info.dev_ip     = params.host;
+    device_info.port       = params.port;
     device_info.api_key    = params.password;
     device_info.use_ssl    = params.use_ssl;
     device_info.base_url   = normalize_base_url(params.use_ssl, params.host, params.port);
@@ -3399,7 +3272,7 @@ void MoonrakerPrinterAgent::run_status_stream(std::string dev_id, ConnectionSett
         const ScopeGuard clear_connection_abort([&] { abort_connection = nullptr; });
 
         try {
-            ws = std::make_unique<AsyncWebsocket>(ioc, endpoint.secure, connection.api_key, connection.ca_file);
+            ws = std::make_unique<AsyncWebsocket>(ioc, endpoint.secure, connection.api_key, TlsTrust::ca_file_or_none(connection.ca_file));
 
             beast::error_code connect_ec = net::error::host_not_found;
             for (const auto& entry : resolver.resolve(endpoint.host, endpoint.port)) {

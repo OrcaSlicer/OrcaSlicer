@@ -474,7 +474,8 @@ TEST_CASE("orca.printer_agent binding surface", "[integration][Python]")
                                 "command_xyz_abs", "command_auto_leveling", "command_go_home",
                                 "command_set_bed", "command_set_nozzle", "command_axis_control",
                                 "start_discovery", "bind_detect",
-                                "start_print", "get_filament_sync_mode", "tool_display_order" }) {
+                                "start_print", "get_filament_sync_mode", "tool_display_order",
+                                "get_printer_web_url" }) {
         CAPTURE(method);
         CHECK(py::hasattr(base, method));
     }

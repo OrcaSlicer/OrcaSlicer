@@ -55,6 +55,7 @@ add_executable(${_TEST_NAME}_tests
     test_network_versions.cpp
     test_opcp_errors.cpp
     test_orca_cloud_agent.cpp
+    test_orca_cloud_signaling.cpp
     test_action_source.cpp
     test_command_catalog.cpp
     test_option_state_registry.cpp
