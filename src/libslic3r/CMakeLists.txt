@@ -524,6 +524,10 @@ set(lisbslic3r_sources
     Support/TreeSupportCommon.hpp
     Support/TreeSupport.cpp
     Support/TreeSupport.hpp
+    Support/TreeSupportBS.cpp
+    Support/TreeSupportBS.hpp
+    Support/TreeSupportBSCompat.hpp
+    Support/SupportParametersBS.hpp
     SurfaceCollection.cpp
     SurfaceCollection.hpp
     Surface.cpp

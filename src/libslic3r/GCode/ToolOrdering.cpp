@@ -1007,10 +1007,17 @@ void ToolOrdering::collect_extruders(const PrintObject &object, const std::vecto
         ExtrusionRole role          = support_layer->support_fills.role();
         bool          has_support   = false;
         bool          has_interface = false;
+        // Multi-diameter mode: the transition layer goes with the interface filament (see GCode::process_layer).
+        const bool    transition_with_interface = object.support_transition_filament(*support_layer) > 0;
         for (const ExtrusionEntity *ee : support_layer->support_fills.entities) {
             ExtrusionRole er = ee->role();
-            if (er == erSupportMaterial || er == erSupportTransition) has_support = true;
-            if (er == erSupportMaterialInterface) has_interface = true;
+            if (transition_with_interface) {
+                if (er == erSupportMaterial || er == erMixed) has_support = true;
+                if (er != erSupportMaterial) has_interface = true;
+            } else {
+                if (er == erSupportMaterial || er == erSupportTransition) has_support = true;
+                if (er == erSupportMaterialInterface) has_interface = true;
+            }
             if (has_support && has_interface) break;
         }
         unsigned int extruder_support   = object.config().support_filament.value;

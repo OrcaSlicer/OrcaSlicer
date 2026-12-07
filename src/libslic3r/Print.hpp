@@ -515,6 +515,9 @@ public:
     bool                        has_support()           const { return has_support(m_config); }
     bool                        has_raft()              const { return has_raft(m_config); }
     bool                        has_support_material()  const { return has_support_material(m_config); }
+    // Multi-diameter mode: the filament (1 based) that extrudes the dense transition layer under the support interface
+    // of this support layer, when that is the interface filament and not the filament of the support base. 0 otherwise.
+    int                         support_transition_filament(const SupportLayer &support_layer) const;
     // Checks if the model object is painted using the multi-material painting gizmo.
     bool                        is_mm_painted()         const { return this->model_object()->is_mm_painted(); }
     // Checks if the model object is painted using the fuzzy skin painting gizmo.

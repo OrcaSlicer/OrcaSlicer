@@ -7397,6 +7397,18 @@ LayerResult GCode::process_layer(
                 ExtrusionRole   role               = support_layer.support_fills.role();
                 bool            has_support        = role == erMixed || role == erSupportMaterial || role == erSupportTransition;
                 bool            has_interface      = role == erMixed || role == erSupportMaterialInterface;
+                // Multi-diameter mode: the dense transition under the interface is generated for the nozzle of the
+                // interface filament. Bambu Studio 2.9.2 always hands it to the filament of the support base, which may
+                // sit on another nozzle; print it with the interface filament then.
+                const bool      transition_with_interface = object.support_transition_filament(support_layer) > 0;
+                if (transition_with_interface) {
+                    has_support = has_interface = false;
+                    for (const ExtrusionEntity *ee : support_layer.support_fills.entities) {
+                        const ExtrusionRole er = ee->role();
+                        if (er == erSupportMaterial || er == erMixed) has_support = true;
+                        if (er != erSupportMaterial) has_interface = true;
+                    }
+                }
                 // Extruder ID of the support base. -1 if "don't care".
                 unsigned int    support_extruder   = object.config().support_filament.value - 1;
                 // Shall the support be printed with the active extruder, preferably with non-soluble, to avoid tool changes?
@@ -7537,10 +7549,12 @@ LayerResult GCode::process_layer(
                 ObjectByExtruder &obj = object_by_extruder(by_extruder, has_support ? support_extruder : interface_extruder, &layer_to_print - layers.data(), layers.size());
                 obj.support = &support_layer.support_fills;
                 obj.support_extrusion_role = single_extruder ? erMixed : erSupportMaterial;
+                obj.support_transition_with_interface = transition_with_interface;
                 if (! single_extruder && has_interface) {
                     ObjectByExtruder &obj_interface = object_by_extruder(by_extruder, interface_extruder, &layer_to_print - layers.data(), layers.size());
                     obj_interface.support = &support_layer.support_fills;
                     obj_interface.support_extrusion_role = erSupportMaterialInterface;
+                    obj_interface.support_transition_with_interface = transition_with_interface;
                 }
             }
         }
@@ -8154,6 +8168,7 @@ LayerResult GCode::process_layer(
                     ExtrusionRole support_extrusion_role = instance_to_print.object_by_extruder.support_extrusion_role;
                     bool is_overridden = support_extrusion_role == erSupportMaterialInterface ? support_intf_overridden : support_overridden;
                     if (is_overridden == (print_wipe_extrusions != 0)) {
+                        m_support_transition_with_interface = instance_to_print.object_by_extruder.support_transition_with_interface;
                         gcode += this->extrude_support(
                             // support_extrusion_role is erSupportMaterial, erSupportTransition, erSupportMaterialInterface or erMixed for all extrusion paths.
                             *instance_to_print.object_by_extruder.support, support_extrusion_role);
@@ -8553,6 +8568,7 @@ LayerResult GCode::process_layer(
                         m_need_change_layer_lift_z = true;
                     }
                     ExtrusionRole support_role = instance_to_print.object_by_extruder.support_extrusion_role;
+                    m_support_transition_with_interface = instance_to_print.object_by_extruder.support_transition_with_interface;
                     gcode += this->extrude_support(*instance_to_print.object_by_extruder.support, support_role);
                     // Make sure ironing is the last (Orca names this role erIroning, not erSupportIroning).
                     if (support_role == erMixed || support_role == erSupportMaterialInterface)
@@ -8861,7 +8877,7 @@ void GCode::append_full_config(const Print &print, std::string &str)
             (key == "prime_tower_tail_speed_factor" || key == "prime_tower_tail_slowdown_volume" ||
              key == "prime_tower_acceleration" || key.rfind("prime_tower_side_scrape", 0) == 0 ||
              key == "filament_idle_travel_cooling_enabled" || key == "initial_layer_infill_line_width" || key == "min_temperature_when_ec" ||
-             key == "travel_short_distance_acceleration" || key == "sync_auxiliary_fan_to_second_fan"))
+             key == "travel_short_distance_acceleration" || key == "sync_auxiliary_fan_to_second_fan" || key == "impact_strength_z"))
             continue;
         if (!is_banned(key) && !cfg.option(key)->is_nil() && !is_empty_plugin_list(key)) {
             if (key == "wipe_tower_x" || key == "wipe_tower_y") {
@@ -9576,7 +9592,11 @@ std::string GCode::extrude_support(const ExtrusionEntityCollection &support_fill
         extrusions.reserve(support_fills.entities.size());
         for (const ExtrusionEntity* ee : support_fills.entities) {
             const auto role = ee->role();
-            if ((role == support_extrusion_role) || (support_extrusion_role == erMixed && role != erIroning)) {
+            if ((role == support_extrusion_role) || (support_extrusion_role == erMixed && role != erIroning) ||
+                // Bambu Studio (filter_by_extrusion_role): the transition layer belongs to the support base,
+                // unless it was generated for the nozzle of another interface filament.
+                (role == erSupportTransition && m_config.handle_hotend_as_extruder.value &&
+                 support_extrusion_role == (m_support_transition_with_interface ? erSupportMaterialInterface : erSupportMaterial))) {
                 extrusions.emplace_back(ee);
             }
         }
@@ -10691,7 +10711,10 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
             }
             // BBS: use G1 if not enable arc fitting or has no arc fitting result or in spiral_mode mode or we are doing sloped extrusion
             // Attention: G2 and G3 is not supported in spiral_mode mode
-            if (m_config.enable_arc_fitting.value == ArcFittingMode::Disabled || path.polyline.fitting_result.empty() || m_config.spiral_mode || sloped != nullptr || path.z_contoured || this->should_disable_arc_fitting()) {
+            if ((m_config.enable_arc_fitting.value == ArcFittingMode::Disabled &&
+                 // Rack printers (Bambu Studio 2.9.2): support paths are always written with their arcs.
+                 !(m_config.handle_hotend_as_extruder.value && is_support(path.role()))) ||
+                path.polyline.fitting_result.empty() || m_config.spiral_mode || sloped != nullptr || path.z_contoured || this->should_disable_arc_fitting()) {
                 double path_length = 0.;
                 double total_length = sloped == nullptr ? 0. : path.polyline.length() * SCALING_FACTOR;
                 double saved_z      = m_writer.get_position().z();

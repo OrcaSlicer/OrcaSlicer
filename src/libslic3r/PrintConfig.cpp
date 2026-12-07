@@ -9103,6 +9103,13 @@ void PrintConfigDef::init_fff_params()
     def->mode    = comAdvanced;
     def->set_default_value(new ConfigOptionBools{false});
 
+    // Read by the classic tree supports of rack printers, as in Bambu Studio: with an automatic wall count a
+    // branch thicker than this diameter (mm) gets a second wall.
+    def        = this->add("impact_strength_z", coFloats);
+    def->label = L("Impact Strength Z");
+    def->mode  = comDevelop;
+    def->set_default_value(new ConfigOptionFloats{0});
+
     def           = this->add("prime_tower_tail_speed_factor", coPercent);
     def->label    = L("Tail speed factor");
     def->tooltip  = L("Scale the printing speed of the last section printed each time before the toolhead leaves the prime tower (the length is set by the tail slowdown volume) relative to the tower printing speed. That trailing section may be the outer wall, a tool-change wipe or infill, whichever comes last. Lower values slow it down to soften the flow change when moving back to the model. Does not affect the first layer.");

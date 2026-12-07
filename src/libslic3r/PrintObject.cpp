@@ -26,6 +26,7 @@
 #include "Support/SupportCommon.hpp"
 #include "Support/SupportSpotsGenerator.hpp"
 #include "Support/TreeSupport.hpp"
+#include "Support/TreeSupportBS.hpp"
 #include "Surface.hpp"
 #include "Slicing.hpp"
 #include "Tesselate.hpp"
@@ -6789,9 +6790,44 @@ void PrintObject::combine_infill()
     }
 }
 
+int PrintObject::support_transition_filament(const SupportLayer &support_layer) const
+{
+    const Print &print = *this->print();
+    if (! print.uses_multiple_nozzle_diameters())
+        return 0;
+    const PrintConfig &print_config = print.config();
+    auto nozzle_differs = [&print_config](int filament_a, int filament_b) {
+        return std::abs(nozzle_diameter_for_filament(print_config, unsigned(filament_a)) -
+                        nozzle_diameter_for_filament(print_config, unsigned(filament_b))) > EPSILON;
+    };
+    const int base_filament      = m_config.support_filament.value;
+    const int interface_filament = m_config.support_interface_filament.value;
+    if (interface_filament > 0) {
+        if (base_filament > 0)
+            return nozzle_differs(base_filament, interface_filament) ? interface_filament : 0;
+        // Any filament of the layer may get the base then.
+        return interface_filament;
+    }
+    const int planned = support_layer.planned_interface_filament_id;
+    if (planned <= 0)
+        return 0;
+    if (base_filament > 0)
+        return nozzle_differs(base_filament, planned) ? planned : 0;
+    if (support_layer.planned_filament_id > 0)
+        return nozzle_differs(support_layer.planned_filament_id, planned) ? planned : 0;
+    return planned;
+}
+
 void PrintObject::_generate_support_material()
 {
-    if (is_tree(m_config.support_type.value)) {
+    if (is_tree(m_config.support_type.value) && this->print()->config().handle_hotend_as_extruder.value &&
+        resolved_support_style(m_config.support_style.value, m_config.support_type.value,
+                               this->print()->uses_multiple_nozzle_diameters()) != smsTreeOrganic) {
+        // Rack printers (Bambu Lab P3C): the tree hybrid, slim and strong supports of Bambu Studio 2.9.2.
+        BS::TreeSupport tree_support(*this, m_slicing_params);
+        tree_support.throw_on_cancel = [this]() { this->throw_if_canceled(); };
+        tree_support.generate();
+    } else if (is_tree(m_config.support_type.value)) {
         TreeSupport tree_support(*this, m_slicing_params);
         tree_support.throw_on_cancel = [this]() { this->throw_if_canceled(); };
         tree_support.generate();

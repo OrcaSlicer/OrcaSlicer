@@ -2192,6 +2192,7 @@ PRINT_CONFIG_CLASS_DERIVED_DEFINE(
     ((ConfigOptionPercent,            wipe_tower_extra_spacing))
     ((ConfigOptionFloat,              wipe_tower_max_purge_speed))
     ((ConfigOptionBools,              filament_idle_travel_cooling_enabled))
+    ((ConfigOptionFloats,             impact_strength_z))
     ((ConfigOptionPercent,            prime_tower_tail_speed_factor))
     ((ConfigOptionFloat,              prime_tower_tail_slowdown_volume))
     ((ConfigOptionFloat,              prime_tower_acceleration))

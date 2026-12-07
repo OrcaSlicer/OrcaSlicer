@@ -640,6 +640,7 @@ bool Print::invalidate_state_by_config_options(const ConfigOptionResolver & /* n
         } else if (opt_key == "filament_soluble"
                 || opt_key == "filament_is_support"
                 || opt_key == "filament_printable"
+                || opt_key == "impact_strength_z"
                 || opt_key == "filament_change_length"
                 || opt_key == "independent_support_layer_height") {
             steps.emplace_back(psWipeTower);
@@ -2262,27 +2263,6 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
             return step >= 0.04 - EPSILON && step <= 0.14 + EPSILON;
         };
         for (const PrintObject *object : m_objects) {
-            // Normal (grid / snug) and organic tree supports are merged into slabs each nozzle can extrude, the tree
-            // slim, strong and hybrid supports are planned on those slabs, and the raft is laid by one filament of its
-            // object. A slab of these three is one layer of base and interface alike, so a chosen interface filament
-            // has to be on the nozzle that prints the base.
-            if (object->has_support_material() && is_tree(object->config().support_type.value) &&
-                object->config().support_interface_filament.value > 0 &&
-                resolved_support_style(object->config().support_style.value, object->config().support_type.value, true) != smsTreeOrganic) {
-                const double interface_nozzle = nozzle_diameter_for_filament(m_config, unsigned(object->config().support_interface_filament.value));
-                std::vector<unsigned int> base_filaments;
-                if (object->config().support_filament.value > 0)
-                    base_filaments.emplace_back(unsigned(object->config().support_filament.value));
-                else
-                    for (const PrintRegion &region : object->all_regions())
-                        for (int filament : {region.config().outer_wall_filament_id.value, region.config().inner_wall_filament_id.value,
-                                             region.config().sparse_infill_filament_id.value, region.config().internal_solid_filament_id.value,
-                                             region.config().top_surface_filament_id.value, region.config().bottom_surface_filament_id.value})
-                            base_filaments.emplace_back(unsigned(filament));
-                for (unsigned int filament : base_filaments)
-                    if (std::abs(nozzle_diameter_for_filament(m_config, filament) - interface_nozzle) > EPSILON)
-                        return {L("Multi-diameter mode does not support a support interface filament on another nozzle than the support base with the tree slim, tree strong and tree hybrid support styles yet.")};
-            }
             // The brim is printed by the filament whose band rests on the bed, at the height of that band.
             if (object->has_brim() && object->config().brim_filament_id.value > 0)
                 return {L("Multi-diameter mode does not support a chosen brim filament yet.")};

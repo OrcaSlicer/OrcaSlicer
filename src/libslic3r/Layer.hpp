@@ -31,6 +31,7 @@ using LayerRegionPtrs = std::vector<LayerRegion*>;
 class PrintRegion;
 class PrintRegionConfig;
 class PrintObject;
+namespace BS { class TreeSupport; }
 class Print;
 
 namespace FillAdaptive {
@@ -196,6 +197,8 @@ public:
 
     // BBS
     ExPolygons              loverhangs;
+    // Rack printers (Bambu Studio tree support): the overhangs with their type, see BS::TreeSupport::OverhangType.
+    std::vector<std::pair<ExPolygon, int>> loverhangs_with_type;
     BoundingBox             loverhangs_bbox;
     size_t                  region_count() const { return m_regions.size(); }
     const LayerRegion*      get_region(int idx) const { return m_regions[idx]; }
@@ -391,6 +394,7 @@ public:
 protected:
     friend class PrintObject;
     friend class TreeSupport;
+    friend class BS::TreeSupport;
 
     // The constructor has been made public to be able to insert additional support layers for the skirt or a wipe tower
     // between the raft and the object first layer.
@@ -418,6 +422,10 @@ protected:
         // Multi-diameter mode (Bambu Studio): a Roof1stLayer area that is a dense layer of the support base under
         // the interface, the "Support transition".
         bool transition = false;
+        // Rack printers (Bambu Studio tree support): the area is an overhang of the support itself and wants cooling.
+        bool need_cooling = false;
+        // Rack printers (Bambu Studio tree support): widened wall width at a nozzle change, 0 for the layer default.
+        coordf_t line_width = 0.;
         AreaGroup(ExPolygon *a, int t, coordf_t d) : area(a), type(t), dist_to_top(d) {}
     };
     std::vector<AreaGroup>                    area_groups;

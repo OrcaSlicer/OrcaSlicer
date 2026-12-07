@@ -354,7 +354,6 @@ TEST_CASE("Multi diameter features that are not ported fail with their own valid
 {
     const std::string feature = GENERATE(std::string("spiral vase"), std::string("this prime tower type"),
         std::string("a chosen brim filament"),
-        std::string("a support interface filament on another nozzle than the support base with the tree slim, tree strong and tree hybrid support styles"),
         std::string("variable layer height"),
         std::string("different nozzle diameters for the inner and outer walls"),
         std::string("different nozzle diameters for the solid infill and the top or bottom surfaces"), std::string("layer height grid"));
@@ -362,15 +361,6 @@ TEST_CASE("Multi diameter features that are not ported fail with their own valid
     if (feature == "spiral vase") config.set_deserialize_strict("spiral_mode", "1");
     if (feature == "this prime tower type") config.set_deserialize_strict({{"enable_prime_tower", "1"}, {"wipe_tower_type", "type2"}});
     if (feature == "a chosen brim filament") config.set_deserialize_strict({{"brim_type", "outer_only"}, {"brim_width", "4"}, {"brim_filament_id", "2"}});
-    if (feature.find("a support interface filament") == 0) {
-        const std::string type  = GENERATE(std::string("tree(auto)"), std::string("tree(manual)"));
-        // The default tree style of the mode is tree hybrid.
-        const std::string style = GENERATE(std::string("default"), std::string("tree_slim"), std::string("tree_strong"), std::string("tree_hybrid"));
-        // Filament 2 is on the 0.6 nozzle. The base is laid by the filaments of the object, or by the chosen filament 1.
-        const std::string base  = GENERATE(std::string("0"), std::string("1"));
-        config.set_deserialize_strict({{"enable_support", "1"}, {"support_type", type}, {"support_style", style},
-            {"support_filament", base}, {"support_interface_filament", "2"}});
-    }
     if (feature == "different nozzle diameters for the inner and outer walls") config.set_deserialize_strict("inner_wall_filament_id", "2");
     if (feature == "different nozzle diameters for the solid infill and the top or bottom surfaces") {
         const std::string surface = GENERATE(std::string("top_surface_filament_id"), std::string("bottom_surface_filament_id"));
@@ -622,6 +612,27 @@ struct PrintedJob
     }
 };
 
+// Length of a G1 / G2 / G3 move in the XY plane: the supports of a rack printer are always arc fitted.
+static double move_length_xy(const GCodeReader &reader, const GCodeReader::GCodeLine &line)
+{
+    const double chord = line.dist_XY(reader);
+    if (! (line.cmd_is("G2") || line.cmd_is("G3")))
+        return chord;
+    float i = 0.f, j = 0.f;
+    line.has_value('I', i);
+    line.has_value('J', j);
+    const double radius = std::hypot(double(i), double(j));
+    if (radius < 1e-9)
+        return chord;
+    const double cx = reader.x() + i, cy = reader.y() + j;
+    const double a0 = std::atan2(-double(j), -double(i));
+    const double a1 = std::atan2(line.new_Y(reader) - cy, line.new_X(reader) - cx);
+    double sweep = line.cmd_is("G3") ? a1 - a0 : a0 - a1;
+    while (sweep <= 1e-9)
+        sweep += 2. * M_PI;
+    return radius * sweep;
+}
+
 PrintedJob read_job(const Print &print, const std::string &gcode)
 {
     PrintedJob job;
@@ -661,7 +672,7 @@ PrintedJob read_job(const Print &print, const std::string &gcode)
         if (feature == "Prime tower")
             job.tower[tool][std::round(width * 1000.) / 1000.].insert(std::round(height * 1000.) / 1000.);
         auto &sum = job.features[feature][{int(std::lround(self.z() * 1000.)), tool, std::round(width * 1000.) / 1000., std::round(height * 1000.) / 1000.}];
-        sum.first  += line.dist_XY(self);
+        sum.first  += move_length_xy(self, line);
         sum.second += line.e();
     });
     return job;
@@ -1123,10 +1134,13 @@ static TriangleMesh t_shape()
 // Two T shapes as two objects, the first printed by filament 1 (0.4 nozzle) and the second by filament 2 (0.6 nozzle).
 // They are moved apart, so that the support flanges on the bed do not meet.
 // With enforcers a support enforcer as large as the object marks the overhangs for the manual support types.
-static void two_overhangs(Print &print, Model &model, const DynamicPrintConfig &config, bool enforcers = false)
+static void two_overhangs(Print &print, Model &model, const DynamicPrintConfig &config, bool enforcers = false,
+                          std::vector<TriangleMesh> meshes = {})
 {
     print.is_BBL_printer() = true;
-    Test::init_print({t_shape(), t_shape()}, print, model, config);
+    if (meshes.empty())
+        meshes = {t_shape(), t_shape()};
+    Test::init_print(std::move(meshes), print, model, config);
     model.objects.back()->config.set("extruder", 2);
     if (enforcers)
         for (ModelObject *object : model.objects) {
@@ -1400,15 +1414,22 @@ TEST_CASE("Multi diameter tree slim, strong and hybrid supports are laid in the 
         for (const auto &[key, sum] : job.features.at(feature)) {
             const auto &[z, tool, width, height] = key;
             CAPTURE(feature, z, tool, width, height);
-            CHECK_THAT(width, Catch::Matchers::WithinAbs(tool == 0 ? 0.42 : 0.63, 1e-3));
-            CHECK_THAT(height, Catch::Matchers::WithinAbs(tool == 0 ? 0.2 : 0.3, 1e-3));
-            CHECK(z % (tool == 0 ? 200 : 300) == 0);
+            // Without a prime tower the supports are not synchronized with the object layers, as in Bambu Studio.
+            if (tower) {
+                CHECK_THAT(width, Catch::Matchers::WithinAbs(tool == 0 ? 0.42 : 0.63, 1e-3));
+                CHECK_THAT(height, Catch::Matchers::WithinAbs(tool == 0 ? 0.2 : 0.3, 1e-3));
+                CHECK(z % (tool == 0 ? 200 : 300) == 0);
+            }
             CHECK_THAT(sum.second / sum.first, Catch::Matchers::WithinRel(bead_e_per_mm(print, tool, width, height), 0.01));
             if (std::string(feature) == "Support transition")
                 transition_z[tool].insert(z);
         }
-    CHECK(transition_z[0] == std::set<int>{9200, 9400});
-    CHECK(transition_z[1] == std::set<int>{9000, 9300});
+    // The transition layers are extruded for the nozzle of the interface above them. Bambu Studio 2.9.2 hands the
+    // one at 9.0 mm of the object on the 0.6 nozzle to the 0.4 nozzle; here the 0.6 nozzle prints it.
+    if (tower) {
+        CHECK(transition_z[0] == std::set<int>{9200, 9400});
+        CHECK(transition_z[1] == std::set<int>{9000, 9300});
+    }
 
     // The object on the 0.4 nozzle starts its overhang at 10 mm and the one on the 0.6 nozzle with the band from
     // 9.9 mm on. Each support ends 0.2 mm below, with two interface layers: 9.8 and 9.6 mm on the 0.4 nozzle, and on
@@ -1421,28 +1442,141 @@ TEST_CASE("Multi diameter tree slim, strong and hybrid supports are laid in the 
         CAPTURE(z, tool, width, height);
         CHECK_THAT(sum.second / sum.first, Catch::Matchers::WithinRel(bead_e_per_mm(print, tool, width, height), 0.01));
     }
-    REQUIRE(interface_layers[0].size() == 2);
-    REQUIRE(interface_layers[1].size() == 2);
-    for (int z : {9600, 9800}) {
-        REQUIRE(interface_layers[0].count(z) == 1);
-        CHECK_THAT(interface_layers[0][z].first, Catch::Matchers::WithinAbs(0.42, 1e-3));
-        CHECK_THAT(interface_layers[0][z].second, Catch::Matchers::WithinAbs(0.2, 1e-3));
+    if (tower) {
+        REQUIRE(interface_layers[0].size() == 2);
+        REQUIRE(interface_layers[1].size() == 2);
+        for (int z : {9600, 9800}) {
+            REQUIRE(interface_layers[0].count(z) == 1);
+            CHECK_THAT(interface_layers[0][z].first, Catch::Matchers::WithinAbs(0.42, 1e-3));
+            CHECK_THAT(interface_layers[0][z].second, Catch::Matchers::WithinAbs(0.2, 1e-3));
+        }
+        REQUIRE(interface_layers[1].count(9600) == 1);
+        CHECK_THAT(interface_layers[1][9600].first, Catch::Matchers::WithinAbs(0.63, 1e-3));
+        CHECK_THAT(interface_layers[1][9600].second, Catch::Matchers::WithinAbs(0.3, 1e-3));
+        if (type == "tree(manual)") {
+            // The enforcer marks the overhang on the layer at 10 mm, which the generator of Bambu Studio supports up to
+            // 9.8 mm with 0.2 mm of interface from the 0.6 nozzle.
+            REQUIRE(interface_layers[1].count(9800) == 1);
+            CHECK_THAT(interface_layers[1][9800].first, Catch::Matchers::WithinAbs(0.63, 1e-3));
+            CHECK_THAT(interface_layers[1][9800].second, Catch::Matchers::WithinAbs(0.2, 1e-3));
+        } else {
+            REQUIRE(interface_layers[1].count(9700) == 1);
+            CHECK_THAT(interface_layers[1][9700].first, Catch::Matchers::WithinAbs(0.42, 1e-3));
+            CHECK_THAT(interface_layers[1][9700].second, Catch::Matchers::WithinAbs(0.1, 1e-3));
+        }
     }
-    REQUIRE(interface_layers[1].count(9600) == 1);
-    REQUIRE(interface_layers[1].count(9700) == 1);
-    CHECK_THAT(interface_layers[1][9600].first, Catch::Matchers::WithinAbs(0.63, 1e-3));
-    CHECK_THAT(interface_layers[1][9600].second, Catch::Matchers::WithinAbs(0.3, 1e-3));
-    CHECK_THAT(interface_layers[1][9700].first, Catch::Matchers::WithinAbs(0.42, 1e-3));
-    CHECK_THAT(interface_layers[1][9700].second, Catch::Matchers::WithinAbs(0.1, 1e-3));
 
-    // The trees themselves are the ones of this slicer, as without the mode. Bambu Studio 2.9.2 lays 1108 mm of
-    // filament into its hybrid trees on this plate, 704 mm into the slim and 740 mm into the strong ones.
+    // The trees are the ones of Bambu Studio 2.9.2, which lays 1107.7 mm of filament into its hybrid trees on this
+    // plate, 704.1 mm into the slim and 739.6 mm into the strong ones, and 1087.0 mm into the hybrid ones without a
+    // prime tower. The strong trees end up 3 % lighter here: their branches drift apart on other near ties of the
+    // node distances, which this slicer resolves on a ten times finer coordinate grid.
     const PrintedSupport support = printed_support(job);
     CAPTURE(support.filament);
     if (type == "tree(auto)") {
-        const double expected = style == "tree_slim" ? 568.9 : style == "tree_strong" ? 897.8 : 982.5;
-        CHECK_THAT(support.filament, Catch::Matchers::WithinRel(expected, 0.03));
+        const double expected = style == "tree_slim" ? 704.1 : style == "tree_strong" ? 739.6 : tower ? 1107.7 : 1087.0;
+        CHECK_THAT(support.filament, Catch::Matchers::WithinRel(expected, style == "tree_strong" ? 0.05 : 0.01));
     }
+}
+
+// Support extrusions of a G-code: the arcs among them.
+static int support_arcs(const std::string &gcode)
+{
+    std::istringstream in(gcode);
+    bool               in_support = false;
+    int                arcs       = 0;
+    for (std::string line; std::getline(in, line);) {
+        if (line.rfind("; FEATURE: ", 0) == 0)
+            in_support = line.rfind("; FEATURE: Support", 0) == 0;
+        else if (in_support && (line.rfind("G2 ", 0) == 0 || line.rfind("G3 ", 0) == 0))
+            ++arcs;
+    }
+    return arcs;
+}
+
+TEST_CASE("Rack printers build tree slim, strong and hybrid supports as Bambu Studio", "[MultiDiameter][Support][TreeBS]")
+{
+    // Support filament of Bambu Studio 2.9.2 under the T shape on a P3C with a 0.4 nozzle and Bambu PLA Basic, in mm.
+    struct Case { std::string style; double bambu_studio; double tolerance; };
+    const Case test_case = GENERATE(Case{"tree_hybrid", 495.67, 0.003}, Case{"tree_strong", 333.58, 0.003}, Case{"tree_slim", 348.18, 0.02});
+    CAPTURE(test_case.style);
+    const DynamicPrintConfig config = reference_config({{"enable_support", "1"}, {"support_type", "tree(auto)"},
+        {"support_style", test_case.style}}, {"0.4"}, false);
+    REQUIRE(config.opt_bool("handle_hotend_as_extruder"));
+    Print print;
+    Model model;
+    print.is_BBL_printer() = true;
+    Test::init_print({t_shape()}, print, model, config);
+    ModelInstance *instance = model.objects.front()->instances.front();
+    instance->set_offset(instance->get_offset() + Vec3d(100., 100., 0.));
+    print.apply(model, config);
+    print.set_status_silent();
+    const StringObjectException error = print.validate();
+    CAPTURE(error.string);
+    REQUIRE(error.string.empty());
+    const std::string gcode = Test::gcode(print);
+    const PrintedJob  job   = read_job(print, gcode);
+    REQUIRE(job.features.count("Support") == 1);
+    REQUIRE(job.features.count("Support interface") == 1);
+    REQUIRE(job.features.count("Support transition") == 1);
+    for (const char *feature : {"Support", "Support transition", "Support interface"})
+        for (const auto &[key, sum] : job.features.at(feature)) {
+            const auto &[z, tool, width, height] = key;
+            CAPTURE(feature, z, tool, width, height);
+            CHECK_THAT(sum.second / sum.first, Catch::Matchers::WithinRel(bead_e_per_mm(print, tool, width, height), 0.01));
+        }
+    // The same contacts and branches as Bambu Studio: 36 contacts under the two overhangs, which only come out when
+    // close contacts are merged on the coordinate grid of Bambu Studio.
+    const PrintedSupport support = printed_support(job);
+    CHECK_THAT(support.filament, Catch::Matchers::WithinRel(test_case.bambu_studio, test_case.tolerance));
+    CHECK(support.top_z == 9800);
+    // Bambu Studio fits arcs to its supports, whether arc fitting is enabled or not.
+    REQUIRE(config.option("enable_arc_fitting")->serialize() == "disabled");
+    CHECK(support_arcs(gcode) > 0);
+    CHECK(gcode.find("\nG2 ") != std::string::npos);
+}
+
+TEST_CASE("Multi diameter tree slim, strong and hybrid supports print a support interface filament of another nozzle", "[MultiDiameter][Support][TreeBS]")
+{
+    const std::string style = GENERATE(std::string("default"), std::string("tree_slim"), std::string("tree_strong"));
+    // Filament 2 is on the 0.6 nozzle. The base is laid by the filaments of the objects, or by the chosen filament 1.
+    const std::string base  = GENERATE(std::string("0"), std::string("1"));
+    CAPTURE(style, base);
+    const DynamicPrintConfig config = reference_config({{"enable_support", "1"}, {"support_type", "tree(auto)"}, {"support_style", style},
+        {"support_filament", base}, {"support_interface_filament", "2"}, {"wipe_tower_x", "178"}, {"wipe_tower_y", "15"}});
+    Print print;
+    Model model;
+    two_overhangs(print, model, config);
+    const StringObjectException error = print.validate();
+    CAPTURE(error.string);
+    REQUIRE(error.string.empty());
+    const std::string gcode = Test::gcode(print);
+    const PrintedJob  job   = read_job(print, gcode);
+    REQUIRE(job.features.count("Support") == 1);
+    REQUIRE(job.features.count("Support interface") == 1);
+    REQUIRE(job.features.count("Support transition") == 1);
+    // The interface and the dense transition layer under it are generated for the 0.6 nozzle of the interface
+    // filament, and that nozzle prints them. Bambu Studio 2.9.2 leaves the transition to the filament of the base.
+    for (const char *feature : {"Support interface", "Support transition"})
+        for (const auto &[key, sum] : job.features.at(feature)) {
+            const auto &[z, tool, width, height] = key;
+            CAPTURE(feature, z, tool, width, height);
+            CHECK(tool == 1);
+            CHECK_THAT(width, Catch::Matchers::WithinAbs(0.63, 1e-3));
+            CHECK_THAT(sum.second / sum.first, Catch::Matchers::WithinRel(bead_e_per_mm(print, tool, width, height), 0.01));
+        }
+    for (const auto &[key, sum] : job.features.at("Support")) {
+        const auto &[z, tool, width, height] = key;
+        CAPTURE(z, tool, width, height);
+        CHECK_THAT(width, Catch::Matchers::WithinAbs(tool == 0 ? 0.42 : 0.63, 1e-3));
+        if (base == "1")
+            CHECK(tool == 0);
+        CHECK_THAT(sum.second / sum.first, Catch::Matchers::WithinRel(bead_e_per_mm(print, tool, width, height), 0.01));
+    }
+    const PrintedSupport support = printed_support(job);
+    CHECK(support.top_z == 9800);
+    // Bambu Studio 2.9.2: 1103.0 mm of support for the hybrid, 694.4 mm for the slim trees with the base left open.
+    if (base == "0" && style != "tree_strong")
+        CHECK_THAT(support.filament, Catch::Matchers::WithinRel(style == "default" ? 1103.0 : 694.4, 0.01));
 }
 
 TEST_CASE("Multi diameter tree hybrid supports follow a chosen support filament", "[MultiDiameter][Support]")
@@ -1468,7 +1602,10 @@ TEST_CASE("Multi diameter tree hybrid supports follow a chosen support filament"
         for (const auto &[key, sum] : job.features.at(feature)) {
             const auto &[z, tool, width, height] = key;
             CAPTURE(feature, z, tool, width, height);
-            CHECK(tool == (base_on_06 ? 1 : 0));
+            // As in Bambu Studio 2.9.2 the 0.1 mm of interface left over the last slab of the object on the 0.6 nozzle
+            // is laid by the filament of that object, the interface filament being left open.
+            if (! (std::string(feature) == "Support interface" && z == 9700 && ! base_on_06))
+                CHECK(tool == (base_on_06 ? 1 : 0));
             if (std::string(feature) != "Support interface") {
                 CHECK_THAT(width, Catch::Matchers::WithinAbs(base_on_06 ? 0.63 : 0.42, 1e-3));
                 CHECK_THAT(height, Catch::Matchers::WithinAbs(base_on_06 ? 0.3 : 0.2, 1e-3));
@@ -1887,7 +2024,16 @@ TEST_CASE("Multi diameter comparison harness", "[.MultiDiameterHarness]")
     }
     Print print;
     Model model;
-    if (model_env && std::string(model_env) == "overhangs")
+    // MD_STL="a.stl;b.stl": the two objects, instead of the built-in T shapes.
+    if (const char *stl_env = std::getenv("MD_STL")) {
+        std::vector<TriangleMesh> meshes;
+        std::istringstream paths(stl_env);
+        for (std::string path; std::getline(paths, path, ';');) {
+            meshes.emplace_back();
+            REQUIRE(meshes.back().ReadSTLFile(path.c_str()));
+        }
+        two_overhangs(print, model, config, false, std::move(meshes));
+    } else if (model_env && std::string(model_env) == "overhangs")
         two_overhangs(print, model, config);
     else
         two_objects(print, model, config);
