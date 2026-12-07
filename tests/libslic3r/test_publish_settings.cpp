@@ -234,6 +234,21 @@ TEST_CASE("A variant-bearing material key keeps only that slot's own column", "[
     REQUIRE_THAT(cost->get_at(0), Catch::Matchers::WithinAbs(cost_default->get_at(0), 1e-6));
 }
 
+TEST_CASE("A filament key in the top-level keys is dropped, not shipped whole", "[PublishSettings]")
+{
+    DynamicPrintConfig config = make_variant_config();
+    // filament_cost holds one element per slot: 20 for slot 0, 30 for slot 1.
+    REQUIRE(config.opt<ConfigOptionFloats>("filament_cost")->size() == 2);
+
+    // The list has no slot, so there is no mask to apply: the key is left out.
+    const DynamicPrintConfig filtered = filter_published_config(config, { "filament_cost" }, {});
+    CHECK(filtered.option("filament_cost") == nullptr);
+
+    // A print key named the same way still ships.
+    const DynamicPrintConfig kept = filter_published_config(config, { "outer_wall_speed" }, {});
+    CHECK(kept.option("outer_wall_speed") != nullptr);
+}
+
 TEST_CASE("A variant-bearing material key whose column is out of range is dropped", "[PublishSettings]")
 {
     DynamicPrintConfig config = make_variant_config();
@@ -746,6 +761,17 @@ TEST_CASE("A filament key is variant-bearing exactly when the variant option lis
     CHECK_FALSE(publish_is_variant_bearing("filament_cost"));
     CHECK_FALSE(publish_is_variant_bearing("filament_colour"));
     CHECK_FALSE(publish_is_variant_bearing("filament_cost#2"));
+}
+
+TEST_CASE("A filament setting is a material key, a print or printer key is not", "[PublishSettings]")
+{
+    // The top-level keys list has no slot, so a material key named there cannot be masked.
+    CHECK(publish_is_material_key("filament_cost"));
+    CHECK(publish_is_material_key("filament_cost#1")); // the suffix is ignored
+    CHECK(publish_is_material_key("filament_mixed_components")); // a mixed project array
+    CHECK_FALSE(publish_is_material_key("wall_loops"));
+    CHECK_FALSE(publish_is_material_key("retraction_length#2"));
+    CHECK_FALSE(publish_is_material_key(""));
 }
 
 TEST_CASE("An action gui type is a control with no value", "[PublishSettings]")

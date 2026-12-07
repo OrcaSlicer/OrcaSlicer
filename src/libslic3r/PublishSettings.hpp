@@ -25,6 +25,12 @@ int publish_key_index(const std::string &key);
 // The suffix of a "#col" key is ignored, so this answers for a plain base key too.
 bool publish_is_variant_bearing(const std::string &key);
 
+// A key that names a filament's own setting (a filament preset option or a mixed-color project key).
+// Only a material entry can publish it: the entry names the slot, while the selection's top-level
+// keys has no slot to mask the per-slot vector to. filter_published_config() drops one from that
+// list, so a caller that names one there has to be told.
+bool publish_is_material_key(const std::string &key);
+
 // A control that performs an action rather than holding a value (a colour picker, a plugin dialog
 // or picker, a device picker). It has no value to publish per key, so the dialog drops both its row
 // and its option from the hosted tabs.

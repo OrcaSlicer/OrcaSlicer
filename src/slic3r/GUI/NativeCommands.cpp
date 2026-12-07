@@ -568,6 +568,15 @@ AppActionRunResult MenuItems::publish_3mf_from(const Slic3r::PublishedSelection 
     // one has to be told here.
     if (const std::vector<std::string> unknown = publish_unknown_keys(selection.keys, project); !unknown.empty())
         return publish_error("publish names keys the project has no value for: " + json(unknown).dump());
+    // A filament setting belongs to a material entry, which names its slot: the top-level list has
+    // none, so the file would carry every slot's value (see publish_is_material_key).
+    std::vector<std::string> material_keys;
+    for (const std::string& key : selection.keys)
+        if (publish_is_material_key(key))
+            material_keys.push_back(key);
+    if (!material_keys.empty())
+        return publish_error("publish names filament settings in keys: " + json(material_keys).dump() +
+                             " belong in a filaments entry, which names its slot");
     const auto*          types = project.opt<ConfigOptionStrings>("filament_type");
     const auto*          mixed = project.opt<ConfigOptionBools>("filament_is_mixed");
     PublishedSelection filled = selection;

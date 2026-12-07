@@ -460,6 +460,17 @@ const std::set<std::string>& publish_mixed_keys()
     return mixed_keys;
 }
 
+bool publish_is_material_key(const std::string &key)
+{
+    const std::string base = publish_base_key(key);
+    if (base.empty())
+        return false;
+    const std::vector<std::string> &filament_keys = Preset::filament_options();
+    if (std::find(filament_keys.begin(), filament_keys.end(), base) != filament_keys.end())
+        return true;
+    return publish_mixed_keys().count(base) != 0;
+}
+
 std::vector<std::string> publish_changed_keys(const DynamicPrintConfig &before, const DynamicPrintConfig &after)
 {
     std::vector<std::string> keys = after.keys();
@@ -635,6 +646,14 @@ DynamicPrintConfig filter_published_config(
         const std::string base_key = publish_base_key(key);
         if (base_key.empty())
             continue;
+        // A filament setting has no slot in this list, so its per-slot vector cannot be masked
+        // here: only a material entry, which names its slot, publishes one. publish_3mf_from()
+        // refuses such a key, and this drop keeps a caller that skips it from shipping every slot.
+        if (publish_is_material_key(key)) {
+            BOOST_LOG_TRIVIAL(warning) << "publish: dropping \"" << key
+                                       << "\" from keys (a filament setting goes in a filaments entry)";
+            continue;
+        }
         base_keys_to_include.insert(base_key);
         if (printer_keys.count(base_key) != 0 || print_options_with_variant.count(base_key) != 0) {
             const int variant_idx = publish_key_index(key);
