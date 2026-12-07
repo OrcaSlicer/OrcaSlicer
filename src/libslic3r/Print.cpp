@@ -849,6 +849,73 @@ void Print::append_wipe_tower_extruder(std::vector<unsigned int> &extruders) con
     }
 }
 
+bool Print::uses_multiple_nozzle_diameters() const
+{
+    // Sliced straight at the one nozzle's band height, every layer is already what that nozzle prints.
+    return multi_nozzle_diameter_mode_enabled(m_full_print_config) && m_single_diameter_layering_nozzle <= EPSILON;
+}
+
+std::vector<unsigned int> Print::printed_filaments() const
+{
+    // Objects, supports, a chosen brim filament and a chosen prime tower filament. Custom tool changes do not
+    // take effect in multi-diameter mode, see CustomGCode::tool_changes_active().
+    return this->extruders();
+}
+
+// Multi-diameter mode, as Bambu Studio (Print::resolve_single_diameter_layering_nozzle): a plate printing with one
+// nozzle diameter only is sliced at that nozzle's band height instead of on the fine grid.
+double Print::resolve_single_diameter_layering_nozzle() const
+{
+    if (! multi_nozzle_diameter_mode_enabled(m_full_print_config) || m_objects.empty())
+        return 0.;
+
+    const std::vector<unsigned int> filaments = this->printed_filaments();
+    if (filaments.empty() || has_multiple_used_nozzle_diameters(m_config, filaments))
+        return 0.;
+    const double diameter = nozzle_diameter_for_filament(m_config, filaments.front() + 1);
+    if (diameter <= EPSILON)
+        return 0.;
+    // The skirt, the brims and the first-layer checks of the G-code export lay one first layer for the whole plate.
+    // An object whose layer height falls outside the nozzle's printable window gets a larger band, and with it a
+    // first layer of its own, so such a plate keeps the merge path, where every object starts on the first grid step.
+    const double first_layer_height = m_objects.front()->compute_slicing_parameters(diameter).first_print_layer_height;
+    if (std::any_of(m_objects.begin() + 1, m_objects.end(), [diameter, first_layer_height](const PrintObject *object) {
+            return std::abs(object->compute_slicing_parameters(diameter).first_print_layer_height - first_layer_height) > EPSILON;
+        }))
+        return 0.;
+    // Variable layer height profiles and height ranges are scaled like the object's layer height, by the ratio of
+    // the nozzle's band to the authored height. A profile leaving the nozzle's printable window keeps the merge path.
+    bool has_custom_layering = false;
+    for (const PrintObject *object : m_objects) {
+        const ModelObject *model_object = object->model_object();
+        if (! model_object->has_custom_layering())
+            continue;
+        has_custom_layering = true;
+        if (! custom_layer_heights_within_limits(object->compute_slicing_parameters(diameter),
+                                                 model_object->layer_height_profile.get(), model_object->layer_config_ranges))
+            return 0.;
+    }
+    // A prime tower merges the objects' commensurate custom layer heights only through the merge planning of the
+    // fine grid. Sliced straight, the objects have to lay identical Z series, otherwise such a plate keeps the
+    // merge path.
+    if (has_custom_layering && m_objects.size() > 1 && this->has_wipe_tower()) {
+        std::vector<coordf_t> reference_layers;
+        for (const PrintObject *object : m_objects) {
+            const SlicingParameters params = object->compute_slicing_parameters(diameter);
+            std::vector<coordf_t> profile;
+            PrintObject::update_layer_height_profile(*object->model_object(), params, profile);
+            std::vector<coordf_t> layers = generate_object_layers(params, profile, object->config().precise_z_height.value);
+            if (reference_layers.size() < layers.size())
+                std::swap(reference_layers, layers);
+            // The shorter series has to be a prefix of the taller one, as Print::validate() requires.
+            for (size_t i = 0; i < layers.size(); ++i)
+                if (std::abs(layers[i] - reference_layers[i]) > 0.5 * EPSILON)
+                    return 0.;
+        }
+    }
+    return diameter;
+}
+
 unsigned int Print::num_object_instances() const
 {
 	unsigned int instances = 0;
@@ -2253,7 +2320,10 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
             return {error};
         // The paths below still resolve one nozzle diameter per print. Reject them instead of slicing
         // with the wrong diameter. The process/export guards cover callers skipping validate().
-        if (m_config.spiral_mode.value)
+        // A plate printed by one nozzle diameter is sliced straight for that nozzle, see single_diameter_layering_nozzle().
+        // As in Bambu Studio 2.9.2 only the usual rules apply to its spiral vase and its variable layer heights then.
+        const bool merged_layering = m_single_diameter_layering_nozzle <= EPSILON;
+        if (m_config.spiral_mode.value && merged_layering)
             return {L("Multi-diameter mode does not support spiral vase yet.")};
         // Only the prime tower of the Bambu Lab printers lays each filament at the width and height of its nozzle.
         if (this->has_wipe_tower() && this->wipe_tower_type() == WipeTowerType::Type2)
@@ -2270,7 +2340,7 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
             if (m_config.initial_layer_print_height.value > 0. && !fits_grid(m_config.initial_layer_print_height.value))
                 heights_fit = false;
             // A stored profile is authored in printed layer heights and is not mapped onto the fine grid yet.
-            if (!object->model_object()->layer_height_profile.get().empty())
+            if (merged_layering && !object->model_object()->layer_height_profile.get().empty())
                 return {L("Multi-diameter mode does not support variable layer height yet.")};
             for (const auto &range : object->model_object()->layer_config_ranges)
                 if (const auto *height = dynamic_cast<const ConfigOptionFloat *>(range.second.option("layer_height")); height && !fits_grid(height->value))
@@ -2830,8 +2900,10 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
     for (size_t print_object_idx = 0; print_object_idx < m_objects.size(); ++ print_object_idx)
         if (const PrintObject &print_object = *m_objects[print_object_idx];
             print_object.has_support_material() && is_tree(print_object.config().support_type.value) && (print_object.config().support_style.value == smsTreeOrganic || 
-                // Orca: use organic as default. Multi-diameter mode takes tree hybrid.
-                (print_object.config().support_style.value == smsDefault && !this->uses_multiple_nozzle_diameters())) &&
+                // Orca: use organic as default. Multi-diameter mode takes tree hybrid, and so do rack printers
+                // for variable layer heights, as Bambu Studio 2.9.2.
+                (print_object.config().support_style.value == smsDefault && !this->uses_multiple_nozzle_diameters() &&
+                 !m_config.handle_hotend_as_extruder.value)) &&
             print_object.model_object()->has_custom_layering()) {
             if (const std::vector<coordf_t> &layers = layer_height_profile(print_object_idx); ! layers.empty())
                 if (! check_object_layers_fixed(print_object.slicing_parameters(), layers))
@@ -3027,7 +3099,9 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
                 }
             }
 
-            double initial_layer_print_height = m_config.initial_layer_print_height.value / layer_grid_subdivision(m_full_print_config);
+            // The heights the object is sliced at: the grid step of multi-diameter mode, or the band of the one nozzle.
+            const SlicingParameters &object_slicing_params = object->slicing_parameters();
+            double initial_layer_print_height = object_slicing_params.to_base_layer_height(m_config.initial_layer_print_height.value);
             double first_layer_min_nozzle_diameter;
             if (object->has_raft()) {
                 // if we have raft layers, only support material extruder is used on first layer
@@ -3045,7 +3119,7 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
                 return {L("Layer height cannot exceed nozzle diameter."), object, "initial_layer_print_height"};
 
             // validate layer_height
-            double layer_height = object->config().layer_height.value / layer_grid_subdivision(m_full_print_config);
+            double layer_height = object_slicing_params.to_base_layer_height(object->config().layer_height.value);
             if (layer_height > min_nozzle_diameter)
                 return {L("Layer height cannot exceed nozzle diameter."), object, "layer_height"};
 
@@ -3436,6 +3510,11 @@ BoundingBox Print::total_bounding_box() const
 
 double Print::skirt_first_layer_height() const
 {
+    // A multi-diameter plate printing with a single diameter lays its first layer at that nozzle's height, which is
+    // what the slicing parameters made of it. Every object shares it: resolve_single_diameter_layering_nozzle()
+    // only picks a nozzle on which they do.
+    if (m_single_diameter_layering_nozzle > EPSILON && ! m_objects.empty() && m_objects.front()->slicing_parameters().valid)
+        return m_objects.front()->slicing_parameters().first_print_layer_height;
     // Multi-diameter mode slices the initial layer on the fine grid too (as Bambu Studio): the first grid step.
     if (this->uses_multiple_nozzle_diameters())
         return m_config.initial_layer_print_height.value / double(std::max(1, layer_grid_subdivision(m_full_print_config)));
@@ -3469,7 +3548,7 @@ Flow Print::multi_diameter_brim_flow(const PrintObject &object, unsigned int fil
 
 Flow Print::skirt_flow(unsigned int filament_id) const
 {
-    if (! this->uses_multiple_nozzle_diameters() || filament_id == 0)
+    if (! multi_nozzle_diameter_mode_enabled(m_full_print_config) || filament_id == 0)
         return this->skirt_flow();
     ConfigOptionFloatOrPercent width = m_config.initial_layer_line_width;
     if (width.value <= 0)
@@ -3490,9 +3569,12 @@ Flow Print::brim_flow() const
        extruders and take the one with, say, the smallest index.
        The same logic should be applied to the code that selects the extruder during G-code
        generation as well. */
-    if (this->uses_multiple_nozzle_diameters())
+    // A multi-diameter plate printing with a single diameter prints every brim with that nozzle. The first region's
+    // wall filament may be painted over entirely, print nothing and carry another diameter.
+    if (multi_nozzle_diameter_mode_enabled(m_full_print_config))
         return multi_diameter_first_layer_flow(*this, width,
-            float(nozzle_diameter_for_filament(m_config, unsigned(m_print_regions.front()->config().outer_wall_filament_id.value))),
+            m_single_diameter_layering_nozzle > EPSILON ? float(m_single_diameter_layering_nozzle) :
+                float(nozzle_diameter_for_filament(m_config, unsigned(m_print_regions.front()->config().outer_wall_filament_id.value))),
             float(this->skirt_first_layer_height()));
     const int brim_filament = m_objects.front()->config().brim_filament_id.value;
     return Flow::new_from_config_width(
@@ -3516,7 +3598,7 @@ Flow Print::skirt_flow() const
        extruders and take the one with, say, the smallest index;
        The same logic should be applied to the code that selects the extruder during G-code
        generation as well. */
-    if (this->uses_multiple_nozzle_diameters()) {
+    if (multi_nozzle_diameter_mode_enabled(m_full_print_config)) {
         // The shared skirt loops have to fit the widest bead any filament of the plate lays.
         const std::vector<unsigned int> filaments = this->extruders();
         if (! filaments.empty()) {
@@ -5802,6 +5884,9 @@ void Print::_make_multi_diameter_wipe_tower(unsigned int number_of_extruders)
     // Set the extruder & material properties at the wipe tower object.
     for (size_t i = 0; i < number_of_extruders; ++ i)
         wipe_tower.set_extruder(i, m_config, size_t(this->get_filament_config_indx(int(i), 0)));
+    // As Bambu Studio: a multi-diameter plate printing with one diameter lays the tower with that nozzle's widths.
+    if (m_single_diameter_layering_nozzle > EPSILON)
+        wipe_tower.set_single_diameter_parameters(float(m_single_diameter_layering_nozzle));
 
     std::set<int> used_filament_ids;
 
@@ -5931,8 +6016,10 @@ void Print::_make_multi_diameter_wipe_tower(unsigned int number_of_extruders)
     m_wipe_tower_data.bbx        = wipe_tower.get_bbx();
     m_wipe_tower_data.rib_offset = wipe_tower.get_rib_offset();
 
-    // Unload the current filament over the purge tower.
-    const coordf_t layer_height = m_objects.front()->config().layer_height.value;
+    // Unload the current filament over the purge tower. Direct single-diameter layering unloads at the sliced layer
+    // height: the nozzle may be coarser or finer than the process preset.
+    const coordf_t layer_height = m_single_diameter_layering_nozzle > EPSILON ?
+        m_objects.front()->slicing_parameters().layer_height : m_objects.front()->config().layer_height.value;
     bool generate_final_purge = true;
     if (m_wipe_tower_data.tool_ordering.back().wipe_tower_partitions > 0) {
         // The wipe tower goes up to the last layer of the print.

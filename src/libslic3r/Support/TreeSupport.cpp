@@ -1577,7 +1577,8 @@ void TreeSupport::generate_toolpaths()
     }
 
     // Orca: these styles size every raft layer by the first layer expansion, see ConfigManipulation.
-    raft_areas = offset_ex(raft_areas, scale_(object_config.raft_first_layer_expansion));
+    // A negative expansion is the automatic one of Bambu Studio: 2 mm.
+    raft_areas = offset_ex(raft_areas, scale_(object_config.raft_first_layer_expansion.value < 0. ? 2. : object_config.raft_first_layer_expansion.value));
 
     // Multi-diameter mode: an automatic raft is sized for its own nozzles, see SupportParameters.
     const bool auto_raft = m_slicing_params.raft_filament_id > 0;

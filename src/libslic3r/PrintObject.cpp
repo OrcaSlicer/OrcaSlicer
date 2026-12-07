@@ -2616,6 +2616,9 @@ struct EffectiveShellParameters
 // Multi-diameter: fine-grid layers covered by one shell extrusion of this nozzle.
 static int shell_band_size(const PrintObject &object, double nozzle_diameter, double base_layer_height)
 {
+    // A plate sliced for a single diameter already has its layers at that nozzle's band height.
+    if (object.print()->single_diameter_layering_nozzle() > EPSILON)
+        return 1;
     return int(adaptive_layer_band_size(
         nozzle_diameter, layer_grid_nozzle_diameter(object.print()->full_print_config()), base_layer_height));
 }
@@ -4693,8 +4696,21 @@ static int automatic_raft_filament(const PrintObject &object)
 
 void PrintObject::update_slicing_parameters()
 {
-    // Orca: updated function call for XYZ shrinkage compensation
     if (!m_slicing_params.valid) {
+        m_slicing_params = this->compute_slicing_parameters(this->print()->single_diameter_layering_nozzle());
+        // Prefer the vertex-scan z_shift over the bbox approximation when
+        // slice() has already produced one (e.g. this rebuild was triggered
+        // by a support-config change, which doesn't move the belt floor).
+        if (m_belt_floor_z_shift_cache_valid)
+            m_slicing_params.belt_floor_z_shift = m_belt_floor_z_shift_cached;
+    }
+}
+
+SlicingParameters PrintObject::compute_slicing_parameters(double single_diameter_layering_nozzle) const
+{
+    // Orca: updated function call for XYZ shrinkage compensation
+    SlicingParameters m_slicing_params;
+    {
           coordf_t object_height = this->model_object()->max_z();
           BeltTransformPipeline::BeltFloorParams belt_floor;
           const auto &pcfg = this->print()->config();
@@ -4717,20 +4733,24 @@ void PrintObject::update_slicing_parameters()
               object_height = hr.object_height / shrinkage_compensation.z();
               belt_floor    = hr.floor_params;
           }
+          // Multi-diameter mode, as Bambu Studio: a plate printing with one diameter only stacks that nozzle's band
+          // of grid steps into one sliced layer, which is the height the merge would have given every band.
+          const DynamicPrintConfig &full_config = this->print()->full_print_config();
+          int multiplier = 1;
+          if (single_diameter_layering_nozzle > EPSILON)
+              multiplier = int(adaptive_layer_band_size(single_diameter_layering_nozzle, layer_grid_nozzle_diameter(full_config),
+                  m_config.layer_height.value / double(std::max(1, layer_grid_subdivision(full_config)))));
           m_slicing_params = SlicingParameters::create_from_config(pcfg, m_config, object_height,
                                                                    this->object_extruders(), shrinkage_compensation,
                                                                    automatic_raft_filament(*this),
-                                                                   primary_nozzle_diameter(this->print()->full_print_config()));
+                                                                   primary_nozzle_diameter(full_config),
+                                                                   multiplier, single_diameter_layering_nozzle);
           // Populate belt floor parameters into slicing params for support clipping.
           m_slicing_params.belt_floor_shear_factor = belt_floor.shear_factor;
           m_slicing_params.belt_floor_from_axis    = belt_floor.from_axis;
           m_slicing_params.belt_floor_z_shift     = belt_floor.z_shift;
-          // Prefer the vertex-scan z_shift over the bbox approximation when
-          // slice() has already produced one (e.g. this rebuild was triggered
-          // by a support-config change, which doesn't move the belt floor).
-          if (m_belt_floor_z_shift_cache_valid)
-              m_slicing_params.belt_floor_z_shift = m_belt_floor_z_shift_cached;
       }
+      return m_slicing_params;
 }
 
 // Orca: XYZ shrinkage compensation has introduced the const Vec3d &object_shrinkage_compensation parameter to the function below
@@ -4843,6 +4863,11 @@ bool PrintObject::update_layer_height_profile(const ModelObject &model_object, c
     if (layer_height_profile.empty()) {
         // use the constructor because the assignement is crashing on ASAN OsX
         layer_height_profile = std::vector<coordf_t>(model_object.layer_height_profile.get());
+        // Multi-diameter mode on one nozzle diameter, as Bambu Studio 2.9.2: the profile is authored for the preset
+        // nozzle and scaled like the layer height, by the ratio of the nozzle's band to the authored height.
+        if (slicing_parameters.single_diameter_layering)
+            for (size_t i = 1; i < layer_height_profile.size(); i += 2)
+                layer_height_profile[i] = slicing_parameters.to_base_layer_height(layer_height_profile[i]);
 //        layer_height_profile = model_object.layer_height_profile;
         // The layer height returned is sampled with high density for the UI layer height painting
         // and smoothing tool to work.
@@ -6795,6 +6820,11 @@ int PrintObject::support_transition_filament(const SupportLayer &support_layer) 
     const Print &print = *this->print();
     if (! print.uses_multiple_nozzle_diameters())
         return 0;
+    // Only the tree hybrid, slim and strong supports size the transition for the interface nozzle. Grid, snug and
+    // organic supports extrude it with the flow of the support base, so it stays with the base filament.
+    if (! is_tree(m_config.support_type.value) ||
+        resolved_support_style(m_config.support_style.value, m_config.support_type.value, true) == smsTreeOrganic)
+        return 0;
     const PrintConfig &print_config = print.config();
     auto nozzle_differs = [&print_config](int filament_a, int filament_b) {
         return std::abs(nozzle_diameter_for_filament(print_config, unsigned(filament_a)) -
@@ -6822,7 +6852,7 @@ void PrintObject::_generate_support_material()
 {
     if (is_tree(m_config.support_type.value) && this->print()->config().handle_hotend_as_extruder.value &&
         resolved_support_style(m_config.support_style.value, m_config.support_type.value,
-                               this->print()->uses_multiple_nozzle_diameters()) != smsTreeOrganic) {
+                               default_tree_style_is_hybrid(*this)) != smsTreeOrganic) {
         // Rack printers (Bambu Lab P3C): the tree hybrid, slim and strong supports of Bambu Studio 2.9.2.
         BS::TreeSupport tree_support(*this, m_slicing_params);
         tree_support.throw_on_cancel = [this]() { this->throw_if_canceled(); };
@@ -6877,7 +6907,7 @@ void PrintObject::_generate_support_material()
     if (is_tree(m_config.support_type.value) && std::abs(m_belt_global_z_offset) > EPSILON) {
         // Resolve effective support style (same logic as SupportParameters).
         const SupportMaterialStyle style = resolved_support_style(m_config.support_style.value, m_config.support_type.value,
-                                                                  this->print()->uses_multiple_nozzle_diameters());
+                                                                  default_tree_style_is_hybrid(*this));
         if (style == smsTreeOrganic) {
             for (SupportLayer *sl : m_support_layers)
                 sl->print_z += m_belt_global_z_offset;
@@ -6888,7 +6918,7 @@ void PrintObject::_generate_support_material()
     // not by whichever filament the "don't care" support would pick up.
     if (m_slicing_params.raft_filament_id > 0) {
         const SupportMaterialStyle style = resolved_support_style(m_config.support_style.value, m_config.support_type.value,
-                                                                  this->print()->uses_multiple_nozzle_diameters());
+                                                                  default_tree_style_is_hybrid(*this));
         const bool classic_tree = is_tree(m_config.support_type.value) &&
             (style == smsTreeSlim || style == smsTreeStrong || style == smsTreeHybrid);
         for (size_t layer_id = 0; layer_id < this->support_layer_count(); ++ layer_id) {

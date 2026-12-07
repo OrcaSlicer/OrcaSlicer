@@ -223,9 +223,13 @@ std::pair<SupportGeneratorLayersPtr, SupportGeneratorLayersPtr> generate_interfa
                                                         support_params.num_top_interface_layers - (support_params.rack_printer && organic_tree ? 0 : 1) : 0;
         const size_t num_bottom_interface_layers      = support_params.has_bottom_contacts ?
                                                         support_params.num_bottom_interface_layers - (organic_tree ? 0 : 1) : 0;
-        const size_t num_top_base_interface_layers    = std::min(support_params.num_top_base_interface_layers,    num_top_interface_layers);
+        // Rack printers, as Bambu Studio 2.9.2: below grid and snug supports the base interface ("Support
+        // transition") layers are printed in addition to the interface layers.
+        const bool   bs_normal_interfaces             = support_params.rack_printer && ! is_tree(config.support_type);
+        const size_t num_top_base_interface_layers    = bs_normal_interfaces ? support_params.num_top_base_interface_layers :
+                                                        std::min(support_params.num_top_base_interface_layers,    num_top_interface_layers);
         const size_t num_bottom_base_interface_layers = std::min(support_params.num_bottom_base_interface_layers, num_bottom_interface_layers);
-        const size_t num_top_interface_layers_only    = num_top_interface_layers    - num_top_base_interface_layers;
+        const size_t num_top_interface_layers_only    = bs_normal_interfaces ? num_top_interface_layers : num_top_interface_layers - num_top_base_interface_layers;
         const size_t num_bottom_interface_layers_only = num_bottom_interface_layers - num_bottom_base_interface_layers;
 
         interface_layers.assign(intermediate_layers.size(), nullptr);
@@ -287,7 +291,7 @@ std::pair<SupportGeneratorLayersPtr, SupportGeneratorLayersPtr> generate_interfa
         tbb::parallel_for(tbb::blocked_range<int>(0, int(intermediate_layers.size())),
             [&bottom_contacts, &top_contacts, &top_interface_layers, &top_base_interface_layers, &intermediate_layers, &insert_layer,
              num_top_interface_layers, num_bottom_interface_layers, num_top_base_interface_layers, num_bottom_base_interface_layers,
-             num_top_interface_layers_only, num_bottom_interface_layers_only,
+             num_top_interface_layers_only, num_bottom_interface_layers_only, bs_normal_interfaces, &support_params,
              snug_supports, &interface_layers, &base_interface_layers](const tbb::blocked_range<int>& range) {
                 // Gather the top / bottom contact layers intersecting with num_interface_layers resp. num_interface_layers_only intermediate layers above / below
                 // this intermediate layer.
@@ -306,7 +310,32 @@ std::pair<SupportGeneratorLayersPtr, SupportGeneratorLayersPtr> generate_interfa
                     Polygons polygons_top_contact_projected_base;
                     Polygons polygons_bottom_contact_projected_interface;
                     Polygons polygons_bottom_contact_projected_base;
-                    if (num_top_interface_layers > 0) {
+                    if (bs_normal_interfaces) {
+                        if (support_params.num_top_interface_layers > 0) {
+                            // Bambu Studio 2.9.2 generate_interface_layers(), supports other than tree: the contact
+                            // layer is one of the interface layers, the base interface layers follow below them.
+                            const int num_interface = int(support_params.num_top_interface_layers);
+                            const int num_base      = int(num_top_base_interface_layers);
+                            idx_top_contact_first = idx_higher_or_equal(top_contacts, idx_top_contact_first, [&intermediate_layer](const SupportGeneratorLayer *layer){ return layer->print_z >= intermediate_layer.print_z; });
+                            for (int idx_top_contact = idx_top_contact_first; idx_top_contact < int(top_contacts.size()); ++ idx_top_contact) {
+                                const SupportGeneratorLayer &top_contact_layer = *top_contacts[idx_top_contact];
+                                const Polygons              &src = snug_supports ? *top_contact_layer.overhang_polygons : top_contact_layer.polygons;
+                                if (is_approx(top_contact_layer.bottom_z, intermediate_layers[num_intermediate - 1]->print_z)) {
+                                    if (idx_intermediate_layer > num_intermediate - num_interface)
+                                        polygons_append(polygons_top_contact_projected_interface, src);
+                                    else if (idx_intermediate_layer > num_intermediate - num_interface - num_base)
+                                        polygons_append(polygons_top_contact_projected_base, src);
+                                } else {
+                                    if (top_contact_layer.print_z - EPSILON <
+                                        intermediate_layers[std::min(idx_intermediate_layer + num_interface - 1, num_intermediate - 1)]->print_z)
+                                        polygons_append(polygons_top_contact_projected_interface, src);
+                                    else if (top_contact_layer.print_z - EPSILON <
+                                        intermediate_layers[std::min(idx_intermediate_layer + num_interface - 1 + num_base, num_intermediate - 1)]->print_z)
+                                        polygons_append(polygons_top_contact_projected_base, src);
+                                }
+                            }
+                        }
+                    } else if (num_top_interface_layers > 0) {
                         // Top Z coordinate of a slab, over which we are collecting the top / bottom contact surfaces
                         coordf_t top_z              = intermediate_layers[std::min(num_intermediate - 1, idx_intermediate_layer + int(num_top_interface_layers) - 1)]->print_z;
                         coordf_t top_interface_z     = std::numeric_limits<coordf_t>::max();
@@ -457,7 +486,8 @@ SupportGeneratorLayersPtr generate_raft_base(
     // it).  The belt brim takes the adhesion role instead.
     const bool  belt_floor_active        = std::abs(slicing_params.belt_floor_shear_factor) > EPSILON;
     const float inflate_factor_1st_layer = belt_floor_active ? 0.f :
-        std::max(0.f, float(scale_(object.config().raft_first_layer_expansion)) - inflate_factor_fine);
+        // A negative expansion is the automatic one of Bambu Studio: 2 mm.
+        std::max(0.f, float(scale_(object.config().raft_first_layer_expansion.value < 0. ? 2. : object.config().raft_first_layer_expansion.value)) - inflate_factor_fine);
     SupportGeneratorLayer       *contacts         = top_contacts         .empty() ? nullptr : top_contacts         .front();
     SupportGeneratorLayer       *interfaces       = interface_layers     .empty() ? nullptr : interface_layers     .front();
     SupportGeneratorLayer       *base_interfaces  = base_interface_layers.empty() ? nullptr : base_interface_layers.front();
@@ -2700,9 +2730,11 @@ void generate_support_toolpaths(
                 Flow interface_flow = planned_base ?
                     support_params.support_material_flow_for_nozzle(support_layer.planned_nozzle_diameter, float(base_interface_layer.layer->height)) :
                     support_params.support_material_flow.with_height(float(base_interface_layer.layer->height));
+                // Rack printers, as Bambu Studio 2.9.2: spaced by the support base flow, labelled "Support transition".
+                const bool bs_transition = support_params.rack_printer;
                 filler->angle   = support_interface_angle;
-                filler->spacing = planned_base ? interface_flow.spacing() : support_params.support_material_interface_flow.spacing();
-                const coordf_t layer_base_interface_density = ! planned_base ? base_interface_density :
+                filler->spacing = planned_base || bs_transition ? interface_flow.spacing() : support_params.support_material_interface_flow.spacing();
+                const coordf_t layer_base_interface_density = ! (planned_base || bs_transition) ? base_interface_density :
                     std::min(1., interface_flow.spacing() / (interface_flow.spacing() +
                         (top_interfaces_enabled || ! bottom_interfaces_enabled ?
                             (support_params.ironing ? 0. : config.support_interface_spacing.value) :
@@ -2717,7 +2749,7 @@ void generate_support_toolpaths(
                     // Filler and its parameters
                     filler, float(layer_base_interface_density),
                     // Extrusion parameters
-                    ExtrusionRole::erSupportMaterial, interface_flow);
+                    bs_transition ? ExtrusionRole::erSupportTransition : ExtrusionRole::erSupportMaterial, interface_flow);
             }
 
             // Base support or flange.

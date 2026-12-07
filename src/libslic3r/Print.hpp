@@ -584,6 +584,9 @@ public:
         const ConfigOptionResolver &old_config, const ConfigOptionResolver &new_config, const std::vector<t_config_option_key> &opt_keys);
     // If ! m_slicing_params.valid, recalculate.
     void                    update_slicing_parameters();
+    // Slicing parameters of a multi-diameter plate sliced straight for single_diameter_layering_nozzle
+    // (0 for the fine grid). update_slicing_parameters() stores them with Print::single_diameter_layering_nozzle().
+    SlicingParameters       compute_slicing_parameters(double single_diameter_layering_nozzle) const;
 
     static PrintObjectConfig object_config_from_model_object(const PrintObjectConfig &default_object_config, const ModelObject &object, size_t num_extruders, std::vector<int>& variant_index);
 
@@ -1115,8 +1118,15 @@ public:
     bool                finished() const override { return this->is_step_done(psGCodeExport); }
 
     bool                has_infinite_skirt() const;
-    // Multi-diameter mode: the print is sliced on the fine layer grid and merged per nozzle.
-    bool                uses_multiple_nozzle_diameters() const { return multi_nozzle_diameter_mode_enabled(m_full_print_config); }
+    // Multi-diameter mode: the print is sliced on the fine layer grid and merged per nozzle. As Bambu Studio, a
+    // plate whose filaments all print with one nozzle diameter is sliced straight at that nozzle's band height
+    // (see single_diameter_layering_nozzle()), so it never needs the merge.
+    bool                uses_multiple_nozzle_diameters() const;
+    // Multi-diameter mode: 0-based filaments the plate prints with (objects, supports, brim, prime tower).
+    std::vector<unsigned int> printed_filaments() const;
+    // Multi-diameter mode: the one nozzle diameter of a plate whose filaments all share it, 0 otherwise.
+    // Such a plate is sliced at the layer height the merged band of that nozzle would have.
+    double              single_diameter_layering_nozzle() const { return m_single_diameter_layering_nozzle; }
     bool                has_skirt() const;
     bool                has_brim() const;
     // True when the belt is tilted enough that the BELT plane, not the bed plane, is
@@ -1625,6 +1635,9 @@ private:
     PrintStatistics                         m_print_statistics;
     bool                                    m_support_used {false};
     bool                                    m_precise_z_height_overridden {false};
+    // Multi-diameter mode: see single_diameter_layering_nozzle(). Resolved by apply().
+    double                                  m_single_diameter_layering_nozzle {0.};
+    double                                  resolve_single_diameter_layering_nozzle() const;
     StatisticsByExtruderCount               m_statistics_by_extruder_count;
 
     std::vector<unsigned int> m_slice_used_filaments;

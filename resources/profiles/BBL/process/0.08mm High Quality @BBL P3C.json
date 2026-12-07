@@ -9,6 +9,9 @@
 	"include": [
 		"fdm_process_bbl_p3c_common"
 	],
+	"prime_tower_width": "60",
+	"raft_first_layer_expansion": "-1",
+	"bridge_line_width": "0",
 	"bridge_speed": [
 		"50",
 		"50",

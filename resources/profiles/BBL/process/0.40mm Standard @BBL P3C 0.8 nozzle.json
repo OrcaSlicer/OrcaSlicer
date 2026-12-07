@@ -9,6 +9,9 @@
 	"include": [
 		"fdm_process_bbl_p3c_common"
 	],
+	"prime_tower_width": "60",
+	"raft_first_layer_expansion": "-1",
+	"bridge_line_width": "0",
 	"description": "It has a very big layer height, and results in very apparent layer lines, low printing quality and general printing time.",
 	"bridge_speed": [
 		"30",

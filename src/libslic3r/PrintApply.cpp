@@ -1790,13 +1790,16 @@ Print::ApplyStatus Print::apply(const Model &model, DynamicPrintConfig new_full_
     // multi_nozzle_rules.json. Reads m_full_print_config, which equals new_full_config from here on.
     // A zero gap (soluble or matching interface material) stays zero.
     const bool multi_diameter_mode = multi_nozzle_diameter_mode_enabled(m_full_print_config);
-    auto apply_multi_diameter_object_tuning = [this, multi_diameter_mode](PrintObjectConfig &config) {
+    // default_support_nozzle: the nozzle of a plate printing with one diameter (Print::single_diameter_layering_nozzle()),
+    // which is what an automatic support filament prints with there instead of the printer's first nozzle slot.
+    auto apply_multi_diameter_object_tuning = [this, multi_diameter_mode](PrintObjectConfig &config, double default_support_nozzle) {
         if (! multi_diameter_mode)
             return;
         const unsigned int support_filament = config.support_interface_filament.value > 0 ?
             (unsigned int) config.support_interface_filament.value :
             (unsigned int) config.support_filament.value;
-        const double nozzle_diameter = nozzle_diameter_for_filament(m_full_print_config, support_filament);
+        const double nozzle_diameter = support_filament == 0 && default_support_nozzle > EPSILON ?
+            default_support_nozzle : nozzle_diameter_for_filament(m_full_print_config, support_filament);
         try {
             if (config.support_top_z_distance.value > EPSILON)
                 config.support_top_z_distance.value =
@@ -2016,7 +2019,7 @@ Print::ApplyStatus Print::apply(const Model &model, DynamicPrintConfig new_full_
 				model_object.config.assign_config(model_object_new.config);
             if (! object_diff.empty() || object_config_changed || num_extruders_changed || multi_diameter_tuning_changed) {
                 PrintObjectConfig new_config = PrintObject::object_config_from_model_object(m_default_object_config, model_object, num_extruders, print_variant_index);
-                apply_multi_diameter_object_tuning(new_config);
+                apply_multi_diameter_object_tuning(new_config, m_single_diameter_layering_nozzle);
                 for (const PrintObjectStatus &print_object_status : print_object_status_db.get_range(model_object)) {
                     t_config_option_keys diff = print_object_status.print_object->config().diff(new_config);
                     if (! diff.empty()) {
@@ -2095,7 +2098,7 @@ Print::ApplyStatus Print::apply(const Model &model, DynamicPrintConfig new_full_
                     print_object->config_apply(print_object_last->config());
                 else {
                     PrintObjectConfig config = PrintObject::object_config_from_model_object(m_default_object_config, *model_object, num_extruders, print_variant_index);
-                    apply_multi_diameter_object_tuning(config);
+                    apply_multi_diameter_object_tuning(config, m_single_diameter_layering_nozzle);
                     print_object->config_apply(config);
                 }
                 print_object_last = print_object;
@@ -2393,6 +2396,33 @@ Print::ApplyStatus Print::apply(const Model &model, DynamicPrintConfig new_full_
         m_ori_full_print_config.apply_only(new_full_config, new_changed_keys, true);
         m_full_print_config = std::move(new_full_config);
         update_filament_self_index_cache();
+    }
+
+    // Multi-diameter mode, as Bambu Studio: a plate printing with one nozzle diameter only is sliced at that
+    // nozzle's band height instead of on the fine grid. Whether it does follows the filaments in use (paint, parts,
+    // support), so it is resolved on every apply; a change puts every object on a different layer stack.
+    if (const double single_nozzle = this->resolve_single_diameter_layering_nozzle();
+        std::abs(single_nozzle - m_single_diameter_layering_nozzle) > EPSILON) {
+        // Invalidating first stops the background slicing, which reads the value.
+        for (PrintObject *object : m_objects)
+            update_apply_status(object->invalidate_all_steps());
+        update_apply_status(this->invalidate_all_steps());
+        m_single_diameter_layering_nozzle = single_nozzle;
+    }
+    // The object configs above are tuned with the single-diameter result of the previous apply. Retune an
+    // automatic support filament with the result just resolved. With an unchanged result both passes agree and
+    // nothing is invalidated.
+    if (multi_nozzle_diameter_mode_enabled(m_full_print_config)) {
+        for (PrintObject *object : m_objects) {
+            // From the model object's config: the tuning maps the authored gaps, not already tuned ones.
+            PrintObjectConfig tuned_config = PrintObject::object_config_from_model_object(m_default_object_config, *object->model_object(), num_extruders, print_variant_index);
+            apply_multi_diameter_object_tuning(tuned_config, m_single_diameter_layering_nozzle);
+            const t_config_option_keys diff = object->config().diff(tuned_config);
+            if (! diff.empty()) {
+                update_apply_status(object->invalidate_state_by_config_options(object->config(), tuned_config, diff));
+                object->config_apply_only(tuned_config, diff, true);
+            }
+        }
     }
 
     // Update SlicingParameters for each object where the SlicingParameters is not valid.

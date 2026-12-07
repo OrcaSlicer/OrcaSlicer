@@ -185,6 +185,14 @@ unsigned int LayerTools::extruder(const ExtrusionEntityCollection &extrusions, c
     return resolve_mixed(result);
 }
 
+// Layer height the tower gaps are measured against. A multi-diameter plate printing with a single diameter is
+// sliced at that nozzle's layer heights, which may be above or below the authored ones (as Bambu Studio).
+static double object_max_layer_height(const PrintObject &object)
+{
+    return object.print()->single_diameter_layering_nozzle() > EPSILON ?
+        object.slicing_parameters().max_layer_height : object.config().layer_height.value;
+}
+
 static double calc_max_layer_height(const PrintConfig &config, double max_object_layer_height)
 {
     double max_layer_height = std::numeric_limits<double>::max();
@@ -490,7 +498,7 @@ void ToolOrdering::sort_and_build_data(const Print& print, unsigned int first_ex
                 break;
             }
         }
-        max_layer_height = std::max(max_layer_height, object->config().layer_height.value);
+        max_layer_height = std::max(max_layer_height, object_max_layer_height(*object));
     }
 
     max_layer_height = calc_max_layer_height(print.config(), max_layer_height);
@@ -517,7 +525,7 @@ void ToolOrdering::sort_and_build_data(const PrintObject& object , unsigned int 
     this->enforce_mixed_component_order();
     m_sorted = true;
 
-    double max_layer_height = calc_max_layer_height(object.print()->config(), object.config().layer_height);
+    double max_layer_height = calc_max_layer_height(object.print()->config(), object_max_layer_height(object));
 
     this->fill_wipe_tower_partitions(object.print()->config(), object.layers().front()->print_z - object.layers().front()->height, max_layer_height);
     if (this->insert_wipe_tower_extruder()) {
@@ -578,7 +586,7 @@ ToolOrdering::ToolOrdering(const PrintObject &object, unsigned int first_extrude
 
     this->collect_extruder_statistics(prime_multi_material);
 
-    double max_layer_height = calc_max_layer_height(object.print()->config(), object.config().layer_height);
+    double max_layer_height = calc_max_layer_height(object.print()->config(), object_max_layer_height(object));
 
     this->mark_skirt_layers(object.print()->config(), max_layer_height);
 }
@@ -606,7 +614,7 @@ ToolOrdering::ToolOrdering(const Print &print, unsigned int first_extruder, bool
             for (const BeltBrimBand &band : object->belt_brim_prologue())
                 zs.emplace_back(band.print_z);
 
-            max_layer_height = std::max(max_layer_height, object->config().layer_height.value);
+            max_layer_height = std::max(max_layer_height, object_max_layer_height(*object));
         }
         this->initialize_layers(zs);
     }
@@ -1030,7 +1038,22 @@ void ToolOrdering::collect_extruders(const PrintObject &object, const std::vecto
         if (extruder_interface == 0 && support_layer->planned_interface_filament_id > 0)
             extruder_interface = (unsigned int) support_layer->planned_interface_filament_id;
         if (has_support) {
-            if (extruder_support > 0 || !has_interface || extruder_interface == 0 || layer_tools.has_object)
+            // Rack printers, as Bambu Studio 2.9.2: an automatic support base only stays "don't care" when the layer
+            // already holds a filament it may reuse. Otherwise it is given a filament other than the interface one,
+            // also on the layers where the object itself prints with the interface filament.
+            auto has_reusable_layer_extruder = [&]() -> bool {
+                const bool interface_not_for_body = object.config().support_interface_not_for_body && extruder_interface > 0;
+                for (unsigned int extruder_id : layer_tools.extruders) {
+                    if (extruder_id == 0) continue;
+                    if (interface_not_for_body && extruder_id == extruder_interface) continue;
+                    if (object.print()->config().filament_soluble.get_at(extruder_id - 1)) continue;
+                    return true;
+                }
+                return false;
+            };
+            const bool keep_dontcare = object.print()->config().handle_hotend_as_extruder.value ?
+                has_reusable_layer_extruder() : (!has_interface || layer_tools.has_object);
+            if (extruder_support > 0 || extruder_interface == 0 || keep_dontcare)
                 layer_tools.extruders.push_back(extruder_support);
             else {
                 auto all_extruders     = object.print()->extruders();

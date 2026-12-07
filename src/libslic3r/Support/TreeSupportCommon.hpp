@@ -75,7 +75,9 @@ struct TreeSupportMeshGroupSettings {
         // The tree grows one object layer per step, and multi-diameter slicing cuts the layer height of the preset
         // into layer_grid_subdivision object layers. Every per-layer increment below is derived from this.
         const bool multi_diameter       = print_object.print()->uses_multiple_nozzle_diameters();
-        this->layer_height              = scaled<coord_t>(multi_diameter ? slicing_params.layer_height : config.layer_height.value);
+        // A plate sliced straight for one nozzle diameter grows the tree by that nozzle's layer height.
+        this->layer_height              = scaled<coord_t>(multi_nozzle_diameter_mode_enabled(print_object.print()->full_print_config()) ?
+            slicing_params.layer_height : config.layer_height.value);
         this->resolution                = scaled<coord_t>(print_config.resolution.value);
         // Hotend rack printers grow the organic tree as Bambu Studio 2.9.2 does.
         this->rack_printer              = print_config.handle_hotend_as_extruder.value;

@@ -19,7 +19,7 @@ namespace BS {
 // Nozzle a support filament prints with, 0 for "don't care".
 inline float support_nozzle_diameter(const PrintObject *object, unsigned int filament_id)
 {
-    return float(nozzle_diameter_for_filament(object->print()->config(), int(filament_id), object->print()->is_BBL_printer()));
+    return Slic3r::support_nozzle_diameter(object, int(filament_id));
 }
 
 // Read a bool print option when present; unknown keys stay false.
@@ -141,7 +141,8 @@ struct SupportParameters {
         this->support_first_layer_width = (print_config.initial_layer_line_width.value > 0) ?
             print_config.initial_layer_line_width : this->support_base_width;
         this->preset_nozzle_diameter = float(primary_nozzle_diameter(object.print()->full_print_config()));
-        this->multi_nozzle_diameter_mode = object.print()->uses_multiple_nozzle_diameters();
+        // The mode, also on a plate sliced straight for one nozzle diameter: the widths scale with the nozzle.
+        this->multi_nozzle_diameter_mode = multi_nozzle_diameter_mode_enabled(object.print()->full_print_config());
         this->raft_base_flow = this->support_material_flow;
         // BBS multi-diameter: an automatic raft is pinned to one filament, size its lines for that nozzle.
         // With a raft no other support reaches the bed, so the first layer flow only serves the raft.

@@ -1558,13 +1558,16 @@ void Layer::make_fills(const FillAdaptive::RegionOctrees* fill_octrees, FillLigh
 			f->spacing = surface_fill.params.spacing;
 			surface_fill.surface.expolygon = std::move(expoly);
 
+			// Rack printers follow Bambu Studio 2.9.2, which has no bridge density: a full density bridge has its
+			// line spacing adjusted to fill the span evenly, and its flow follows the adjusted spacing.
+			const bool rack_printer = this->object()->print()->config().handle_hotend_as_extruder.value;
 			if(surface_fill.params.bridge && surface_fill.surface.is_external() && surface_fill.params.density > 99.0){
 				params.density = layerm->region().config().bridge_density.get_abs_value(1.0);
-				params.dont_adjust = true;
+				params.dont_adjust = ! (rack_printer && params.density > 0.999f && params.density < 1.001f);
 			}
             if(surface_fill.surface.is_internal_bridge()){
                 params.density = f->print_object_config->internal_bridge_density.get_abs_value(1.0);
-                params.dont_adjust = true;
+                params.dont_adjust = ! (rack_printer && params.density > 0.999f && params.density < 1.001f);
             }
             // Orca: Elephant foot compensation for solid layers above bottommost by infill density manipulation.
             float elefant_density = f->print_object_config->elefant_foot_layers_density.get_abs_value(1.0);

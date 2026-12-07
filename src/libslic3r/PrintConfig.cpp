@@ -6787,7 +6787,9 @@ void PrintConfigDef::init_fff_params()
     def->category = L("Support");
     def->tooltip = L("This expands the first raft or support layer to improve bed adhesion.");
     def->sidetext = L("mm");	// millimeters, CIS languages need translation
-    def->min = 0;
+    // -1 is the automatic expansion of Bambu Studio, which the process presets of the rack printers carry: 2 mm, and
+    // a first raft layer drawn in by 1 mm under its tree hybrid, slim and strong supports.
+    def->min = -1;
     def->mode = comAdvanced;
     //BBS: change from 3.0 to 2.0
     def->set_default_value(new ConfigOptionFloat(2.0));

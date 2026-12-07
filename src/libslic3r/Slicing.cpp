@@ -76,8 +76,13 @@ SlicingParameters SlicingParameters::create_from_config(
     const std::vector<unsigned int> &object_extruders,
     const Vec3d                     &object_shrinkage_compensation,
     int                              raft_filament_id,
-    double                           preset_nozzle_diameter)
+    double                           preset_nozzle_diameter,
+    int                              layer_grid_multiplier,
+    double                           single_diameter_layering_nozzle)
 {
+    // Multi-diameter mode, as Bambu Studio: a plate printing with one nozzle diameter only is sliced straight at
+    // the height the merged band of that nozzle would have.
+    const bool single_diameter_layering = print_config.multi_nozzle_diameter_mode.value && single_diameter_layering_nozzle > EPSILON;
     coordf_t initial_layer_print_height                      = (print_config.initial_layer_print_height.value <= 0) ? 
         object_config.layer_height.value : print_config.initial_layer_print_height.value;
 
@@ -93,6 +98,8 @@ SlicingParameters SlicingParameters::create_from_config(
         support_material_extruder_dmr           = nozzle_diameter_for_filament(print_config, unsigned(std::max(0, object_config.support_filament.value)));
         support_material_interface_extruder_dmr = nozzle_diameter_for_filament(print_config, unsigned(std::max(0, object_config.support_interface_filament.value)));
     }
+    if (single_diameter_layering)
+        support_material_extruder_dmr = support_material_interface_extruder_dmr = single_diameter_layering_nozzle;
     const coordf_t authored_initial_layer_height = initial_layer_print_height;
 
     // ORCA: store Z distance
@@ -125,9 +132,13 @@ SlicingParameters SlicingParameters::create_from_config(
 
     const int subdivision = print_config.multi_nozzle_diameter_mode.value ?
         std::max(1, int(print_config.nozzle_diameter.get_at(0) / 0.2 + 0.5)) : 1;
-    params.layer_grid_subdivision = subdivision;
-    initial_layer_print_height /= subdivision;
-    params.layer_height               = object_config.layer_height.value / subdivision;
+    params.layer_grid_subdivision   = subdivision;
+    params.layer_grid_multiplier    = single_diameter_layering ? std::max(1, layer_grid_multiplier) : 1;
+    params.single_diameter_layering = single_diameter_layering;
+    // The initial layer is scaled exactly like the regular layers: a 0.4 preset (0.2 / 0.2) gives 0.3 / 0.3 on a
+    // 0.6 nozzle, and a nozzle matching the preset keeps the configured first layer.
+    initial_layer_print_height        = params.to_base_layer_height(initial_layer_print_height);
+    params.layer_height               = params.to_base_layer_height(object_config.layer_height.value);
     params.first_print_layer_height   = initial_layer_print_height;
     params.first_object_layer_height  = initial_layer_print_height;
     params.object_print_z_min         = 0.0;
@@ -165,7 +176,14 @@ SlicingParameters SlicingParameters::create_from_config(
         }
     }
 
-    if (print_config.multi_nozzle_diameter_mode.value) {
+    if (single_diameter_layering) {
+        // The printable window of the one nozzle, for the object and the supports alike.
+        const AdaptiveLayerHeightRange range = adaptive_layer_height_range(single_diameter_layering_nozzle);
+        params.min_layer_height = range.min_height;
+        params.max_layer_height = range.max_height;
+        if (params.max_suport_layer_height > 0.)
+            params.max_suport_layer_height = range.max_height;
+    } else if (print_config.multi_nozzle_diameter_mode.value) {
         params.min_layer_height = 0.04;
         params.max_layer_height = 0.14;
         // Independent support layers are laid on the subdivided grid as well, as in Bambu Studio.
@@ -294,6 +312,27 @@ SlicingParameters SlicingParameters::create_from_config(
     return params;
 }
 
+bool custom_layer_heights_within_limits(
+    const SlicingParameters     &slicing_params,
+    const std::vector<coordf_t> &layer_height_profile,
+    const t_layer_config_ranges &layer_config_ranges)
+{
+    auto within_limits = [&slicing_params](coordf_t authored_height) {
+        const coordf_t height = slicing_params.to_base_layer_height(authored_height);
+        return height >= slicing_params.min_layer_height - EPSILON && height <= slicing_params.max_layer_height + EPSILON;
+    };
+    // A profile overrides the heights of the ranges, which are laid only without one.
+    if (! layer_height_profile.empty()) {
+        for (size_t i = 1; i < layer_height_profile.size(); i += 2)
+            if (! within_limits(layer_height_profile[i]))
+                return false;
+        return true;
+    }
+    return std::all_of(layer_config_ranges.begin(), layer_config_ranges.end(), [&within_limits](const auto &range) {
+        return within_limits(range.second.option("layer_height")->getFloat());
+    });
+}
+
 // Convert layer_config_ranges to layer_height_profile. Both are referenced to z=0, meaning the raft layers are not accounted for
 // in the height profile and the printed object may be lifted by the raft thickness at the time of the G-code generation.
 std::vector<coordf_t> layer_height_profile_from_ranges(
@@ -311,7 +350,7 @@ std::vector<coordf_t> layer_height_profile_from_ranges(
     for (t_layer_config_ranges::const_iterator it_range = layer_config_ranges.begin(); it_range != layer_config_ranges.end(); ++ it_range) {
         coordf_t lo = it_range->first.first;
         coordf_t hi = std::min(it_range->first.second, slicing_params.object_print_z_uncompensated_height());
-        coordf_t height = it_range->second.option("layer_height")->getFloat() / slicing_params.layer_grid_subdivision;
+        coordf_t height = slicing_params.to_base_layer_height(it_range->second.option("layer_height")->getFloat());
         if (! ranges_non_overlapping.empty())
             // Trim current low with the last high.
             lo = std::max(lo, ranges_non_overlapping.back().first.second);
