@@ -207,6 +207,9 @@ class MainFrame : public DPIFrame
     // The latest EVT_LOAD_PRINTER_URL, applied when the web Device view is built.
     wxString              m_printer_url;
     wxString              m_printer_api_key;
+    bool                  m_printer_url_refresh_pending{false};
+    void                  set_printer_url(wxString url, wxString apikey);
+    void                  refresh_printer_url();
 
     wxString    m_qs_last_input_file = wxEmptyString;
     wxString    m_qs_last_output_file = wxEmptyString;
@@ -300,6 +303,8 @@ class MainFrame : public DPIFrame
     }
     // Runs the Global shortcut bound to chord; false when the focused control should see the key as well.
     bool handle_global_shortcut(const KeyChord& chord);
+    // Runs a canvas edit shortcut (cut, copy, paste, delete) pressed while the canvas lacks the focus.
+    bool handle_canvas_edit_shortcut(const KeyChord& chord, bool repeat);
     // Sends a Save or Edit menu action to the code editor that has the focus; false when none has it.
     bool forward_to_editor(const char* action);
     // Cut ('x'), copy ('c') or paste ('v') in the code editor that has the focus; false when none has it.

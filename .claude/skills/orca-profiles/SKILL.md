@@ -1,6 +1,6 @@
 ---
 name: orca-profiles
-description: Use when creating, modifying, reviewing or debugging OrcaSlicer FFF system profiles under resources/profiles, including printer/vendor/nozzle/material additions, bundle indexes and versions, preset renames, setting_id and filament_id, and moving settings that sibling presets repeat onto shared bases after fix-variant or while drafting. Also use for missing presets or vendors, ignored profile settings, ambiguous AMS filament matches, and failures from orca_profile_tool.py, check_profile.sh/.bat, OrcaSlicer_profile_validator or the Check profiles CI job.
+description: Use when creating, modifying, reviewing or debugging OrcaSlicer FFF system profiles under resources/profiles, including printer/vendor/nozzle/material additions, bundle indexes and versions, preset renames, setting_id, filament_id and model_id, and moving settings that sibling presets repeat onto shared bases after fix-variant or while drafting. Also use for missing presets or vendors, ignored profile settings, ambiguous AMS filament matches, and failures from orca_profile_tool.py, check_profile.sh/.bat, OrcaSlicer_profile_validator or the Check profiles CI job.
 ---
 
 # OrcaSlicer system profiles
@@ -43,8 +43,9 @@ for `python3`.
    `*_list` arrays from the files on disk; `check` fails unless the index equals its output. Each index
    entry's `name` must equal the file's `name`.
 3. **Generate ids; never invent or copy them.** Keep existing ids during ordinary tuning. New presets
-   normally omit them until `generate-id`; bases carry no `setting_id`. BBL's own `setting_id`s and a wrongly
-   inherited `filament_id` need the explicit handling in [ids.md](references/ids.md).
+   and printer models normally omit them until `generate-id`; bases carry no `setting_id`. BBL's own
+   `setting_id`s and model codes, and a wrongly inherited `filament_id`, need the explicit handling in
+   [ids.md](references/ids.md).
 4. **A name is an identity; preserve shipped selectable names.** Every reference (`inherits`,
    `compatible_printers`, `default_*`, `printer_model`) is the exact, case-sensitive `name`. Renaming or
    deleting a shipped selectable preset, or flipping its `instantiation` from `"true"` to `"false"`,
