@@ -2226,3 +2226,51 @@ TEST_CASE("Rack printers use the short travel acceleration before an outer wall"
     const std::string gcode = Slic3r::Test::slice({ Slic3r::Test::cube(20) }, config);
     CHECK((gcode.find("M204 S777") != std::string::npos) == rack);
 }
+
+// Bambu Studio applies the volumetric speed limit to the geometric volume of a line; the flow ratio scales the
+// extruded amount only. Other printers limit the volume after the flow ratio.
+TEST_CASE("Rack printers apply the volumetric speed limit before the flow ratio", "[GCodeWriter]")
+{
+    auto fastest_extrusion = [](bool rack) {
+        DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+        config.set_deserialize_strict({
+            { "filament_max_volumetric_speed", "2" },
+            { "filament_flow_ratio", "1.5" },
+            { "slow_down_for_layer_cooling", "0" },
+            { "handle_hotend_as_extruder", rack },
+        });
+        const std::string gcode = Slic3r::Test::slice({ Slic3r::Test::cube(20) }, config);
+        double fastest = 0.;
+        GCodeReader reader;
+        reader.apply_config(config);
+        reader.parse_buffer(gcode, [&fastest](GCodeReader &self, const GCodeReader::GCodeLine &line) {
+            if (line.cmd_is("G1") && line.extruding(self) && line.dist_XY(self) > 0.)
+                fastest = std::max(fastest, double(line.new_F(self)));
+        });
+        return fastest;
+    };
+    const double rack = fastest_extrusion(true);
+    const double other = fastest_extrusion(false);
+    REQUIRE(other > 0.);
+    // Every feature is capped by the 2 mm3/s limit, so the fastest line shows the volume the limit is applied to.
+    CHECK_THAT(rack / other, Catch::Matchers::WithinRel(1.5, 0.02));
+}
+
+// Bambu Studio always lifts in one G3 arc. Other printers approximate the spiral with short lines while arc
+// fitting is disabled.
+TEST_CASE("Rack printers write the spiral lift as an arc with arc fitting disabled", "[GCodeWriter]")
+{
+    const bool rack = GENERATE(false, true);
+    CAPTURE(rack);
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({
+        { "enable_arc_fitting", "disabled" },
+        { "z_hop", "0.4" },
+        { "z_hop_types", "Spiral Lift" },
+        { "retraction_length", "0.8" },
+        { "retraction_minimum_travel", "1" },
+        { "handle_hotend_as_extruder", rack },
+    });
+    const std::string gcode = Slic3r::Test::slice({ Slic3r::Test::cube(20), Slic3r::Test::cube(20) }, config);
+    CHECK((gcode.find("\nG3 Z") != std::string::npos) == rack);
+}

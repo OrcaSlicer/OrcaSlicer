@@ -6701,7 +6701,11 @@ std::string GCode::generate_timelapse_gcode(const Print &print, coordf_t print_z
     }
 
     if (!timelapse_gcode.empty()) {
-        m_writer.set_current_position_clear(false);
+        // Rack printers, as Bambu Studio: the inline photo triggers the shutter where the head already is, so the
+        // tracked position stays valid. Clearing it would turn the next spiral lift into an XY travel followed by
+        // a lift and a descent at the target.
+        if (!(skip_pos_pick && m_config.handle_hotend_as_extruder.value))
+            m_writer.set_current_position_clear(false);
 
         double temp_z_after_tool_change;
         if (GCodeProcessor::get_last_z_from_gcode(timelapse_gcode, temp_z_after_tool_change)) {
@@ -8613,7 +8617,7 @@ void GCode::append_full_config(const Print &print, std::string &str)
         if (!multi_nozzle_diameter_mode_enabled(cfg) && !rack_printer &&
             (key == "prime_tower_tail_speed_factor" || key == "prime_tower_tail_slowdown_volume" ||
              key == "prime_tower_acceleration" || key.rfind("prime_tower_side_scrape", 0) == 0 ||
-             key == "filament_idle_travel_cooling_enabled" || key == "initial_layer_infill_line_width" ||
+             key == "filament_idle_travel_cooling_enabled" || key == "initial_layer_infill_line_width" || key == "min_temperature_when_ec" ||
              key == "travel_short_distance_acceleration" || key == "sync_auxiliary_fan_to_second_fan"))
             continue;
         if (!is_banned(key) && !cfg.option(key)->is_nil() && !is_empty_plugin_list(key)) {
@@ -9848,6 +9852,9 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
 
     // calculate effective extrusion length per distance unit (e_per_mm)
     const double _mm3_per_mm = extrusion_mm3_per_mm(path, path_on_first_layer);
+    // Rack printers, as Bambu Studio: the volumetric speed limit is applied to the geometric volume of the path.
+    // Flow ratios scale the extruded amount but not the speed the limit allows.
+    const double _cap_mm3_per_mm = m_config.handle_hotend_as_extruder.value ? path.mm3_per_mm : _mm3_per_mm;
 
     // Mixed-color sublayer: report the sub-layer height as the effective extrusion height.
     const float effective_height = m_sub_layer_flow_ratio > 0.0 ? static_cast<float>(m_sub_layer_height) : path.height;
@@ -9905,7 +9912,7 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
     }
 
     if (speed == 0)
-        speed = filament_max_volumetric_speed / _mm3_per_mm;
+        speed = filament_max_volumetric_speed / _cap_mm3_per_mm;
     // Use the belt-aware effective layer index when on a belt printer so
     // the speed fade tracks perpendicular distance from the plane on
     // belt printers; otherwise this falls back to the slicing layer id.
@@ -9978,7 +9985,7 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
     const double max_volumetric_speed = volumetric_speed_limit(path.role());
     if (max_volumetric_speed > 0) {
         // cap speed with max_volumetric_speed anyway (even if user is not using autospeed)
-        speed = std::min(speed, max_volumetric_speed / _mm3_per_mm);
+        speed = std::min(speed, max_volumetric_speed / _cap_mm3_per_mm);
     }
     // ORCA: resonance‑avoidance on short external perimeters
 {
@@ -9995,7 +10002,7 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
         if (max_volumetric_speed > 0) {
             speed = std::min(
                 speed,
-                max_volumetric_speed / _mm3_per_mm
+                max_volumetric_speed / _cap_mm3_per_mm
             );
         }
 
@@ -10005,7 +10012,7 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
         if (m_resonance_avoidance && speed < m_config.max_resonance_avoidance_speed.value) {
             // ORCA: a wall the volumetric limit keeps below "max" cannot be boosted, so it clamps down to "min".
             const bool can_boost = max_volumetric_speed <= 0 ||
-                                   m_config.max_resonance_avoidance_speed.value <= max_volumetric_speed / _mm3_per_mm;
+                                   m_config.max_resonance_avoidance_speed.value <= max_volumetric_speed / _cap_mm3_per_mm;
             if (!can_boost || speed < m_config.min_resonance_avoidance_speed.value +
                             ((m_config.max_resonance_avoidance_speed.value - m_config.min_resonance_avoidance_speed.value) / 2)) {
                 speed = std::min(speed, m_config.min_resonance_avoidance_speed.value);
@@ -10033,10 +10040,10 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
             bool is_external = is_external_perimeter(path.role());
             double ref_speed   = is_external ? FEATURE_SPEED(outer_wall, _mm3_per_mm) : FEATURE_SPEED(inner_wall, _mm3_per_mm);
             if (ref_speed == 0)
-                ref_speed = max_volumetric_speed / _mm3_per_mm;
+                ref_speed = max_volumetric_speed / _cap_mm3_per_mm;
 
             if (max_volumetric_speed > 0) {
-                ref_speed = std::min(ref_speed, max_volumetric_speed / _mm3_per_mm);
+                ref_speed = std::min(ref_speed, max_volumetric_speed / _cap_mm3_per_mm);
             }
             if (sloped) {
                 ref_speed = std::min(ref_speed, m_config.scarf_joint_speed.get_abs_value(ref_speed));

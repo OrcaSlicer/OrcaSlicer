@@ -1489,6 +1489,7 @@ void Layer::make_fills(const FillAdaptive::RegionOctrees* fill_octrees, FillLigh
         params.lateral_lattice_angle_2   = surface_fill.params.lateral_lattice_angle_2;
         params.infill_overhang_angle   = surface_fill.params.infill_overhang_angle;
         params.gyroid_optimized          = surface_fill.params.gyroid_optimized;
+        params.gyroid_grid_origin        = this->object()->print()->config().handle_hotend_as_extruder.value;
         params.adaptive_infill_mode             = surface_fill.params.adaptive_infill_mode;
         params.adaptive_infill_interior_density     = float(0.01 * surface_fill.params.adaptive_infill_interior_density);
         params.adaptive_infill_gradient    = surface_fill.params.adaptive_infill_gradient;
@@ -1713,6 +1714,7 @@ Polylines Layer::generate_sparse_infill_polylines_for_anchoring(const FillAdapti
         params.multiline         = surface_fill.params.multiline;
         params.infill_strategy   = surface_fill.params.infill_strategy;
         params.gyroid_optimized          = surface_fill.params.gyroid_optimized;
+        params.gyroid_grid_origin        = this->object()->print()->config().handle_hotend_as_extruder.value;
         params.adaptive_infill_mode             = surface_fill.params.adaptive_infill_mode;
         params.adaptive_infill_interior_density     = float(0.01 * surface_fill.params.adaptive_infill_interior_density);
         params.adaptive_infill_gradient    = surface_fill.params.adaptive_infill_gradient;

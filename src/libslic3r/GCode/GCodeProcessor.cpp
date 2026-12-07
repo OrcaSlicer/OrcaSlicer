@@ -2112,6 +2112,7 @@ void GCodeProcessor::run_second_pass_injection()
                 m_machine_end_gcode_start_line_id,
                 m_result.extruder_types,
                 m_nozzle_diameter);
+            injector.set_min_temperature_when_ec(m_min_temperature_when_ec);
             injector.build_extruder_free_blocks(m_filament_blocks, m_extruder_blocks);
             injector.process_pre_cooling_and_heating(inserted_operation_lines);
 
@@ -2535,7 +2536,11 @@ void GCodeProcessor::PreCoolingInjector::inject_cooling_heating_command(TimeProc
             inserted_operation_lines[gcode_id].emplace_back(line, type);
     };
 
-    const float idle_temperature = handle_hotend_as_extruder ? 0.f : 25.f;
+    float idle_temperature = handle_hotend_as_extruder ? 0.f : 25.f;
+    // Rack printers, as Bambu Studio: the filament held by the parked hotend may set a floor ("min_temperature_when_ec").
+    if (handle_hotend_as_extruder && block.last_filament_id >= 0 && size_t(block.last_filament_id) < min_temperature_when_ec.size() &&
+        min_temperature_when_ec[block.last_filament_id] >= 0.)
+        idle_temperature = std::max(idle_temperature, float(min_temperature_when_ec[block.last_filament_id]));
 
     if (apply_cooling_when_partial_free) {
         float max_cooling_temp = std::min(curr_temp, std::min(get_partial_free_cooling_thres(block.last_filament_id), partial_free_time_gap * ext_cooling_rate));
@@ -3365,6 +3370,7 @@ void GCodeProcessor::apply_config(const PrintConfig& config)
     m_hotend_heating_rate                = config.hotend_heating_rate.values;
     m_filament_pre_cooling_temp          = config.filament_pre_cooling_temperature.values;
     m_filament_preheat_temperature_delta = config.filament_preheat_temperature_delta.values;
+    m_min_temperature_when_ec            = config.min_temperature_when_ec.values;
     m_enable_pre_heating                 = config.enable_pre_heating.value;
     m_handle_hotend_as_extruder           = config.handle_hotend_as_extruder.value;
     if (const ConfigOptionBool* has_switcher = config.option<ConfigOptionBool>("has_filament_switcher"))
@@ -3571,6 +3577,8 @@ void GCodeProcessor::apply_config(const DynamicPrintConfig& config)
     const ConfigOptionFloatsNullable* filament_preheat_temperature_delta = config.option<ConfigOptionFloatsNullable>("filament_preheat_temperature_delta");
     if (filament_preheat_temperature_delta != nullptr)
         m_filament_preheat_temperature_delta = filament_preheat_temperature_delta->values;
+    if (const ConfigOptionFloats *min_temperature_when_ec = config.option<ConfigOptionFloats>("min_temperature_when_ec"))
+        m_min_temperature_when_ec = min_temperature_when_ec->values;
 
     const ConfigOptionBool* enable_pre_heating = config.option<ConfigOptionBool>("enable_pre_heating");
     if (enable_pre_heating != nullptr)
@@ -4002,6 +4010,7 @@ void GCodeProcessor::reset()
     m_hotend_cooling_rate_on_rack = { 2.f };
     m_filament_pre_cooling_temp = { 0 };
     m_filament_preheat_temperature_delta.clear();
+    m_min_temperature_when_ec.clear();
     m_enable_pre_heating = false;
     m_handle_hotend_as_extruder = false;
     m_has_filament_switcher = false;

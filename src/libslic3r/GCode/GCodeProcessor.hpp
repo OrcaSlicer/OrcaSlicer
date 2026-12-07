@@ -1013,6 +1013,7 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
             };
 
             void process_pre_cooling_and_heating(TimeProcessor::InsertedLinesMap& inserted_operation_lines);
+            void set_min_temperature_when_ec(const std::vector<double> &values) { min_temperature_when_ec = values; }
             void build_extruder_free_blocks(const std::vector<ExtruderPreHeating::FilamentUsageBlock>& filament_usage_blocks, const std::vector<ExtruderPreHeating::ExtruderUsageBlcok>& extruder_usage_blocks);
 
             PreCoolingInjector(
@@ -1083,6 +1084,8 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
             const std::vector<std::pair<unsigned int, unsigned int>>& skippable_blocks;
             const std::vector<int>& extruder_max_nozzle_count;
             const std::vector<double>& filament_preheat_temperature_delta;
+            // Lowest temperature of a parked hotend per filament, negative for none. Set by the caller for rack printers.
+            std::vector<double> min_temperature_when_ec;
             const std::vector<double>& filament_max_temperature_drop_when_ec;
             const unsigned int machine_start_gcode_end_id;
             const unsigned int machine_end_gcode_start_id;
@@ -1308,6 +1311,7 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
         std::vector<double> m_hotend_heating_rate{ 2.f };
         std::vector<int> m_filament_pre_cooling_temp{ 0 };
         std::vector<double> m_filament_preheat_temperature_delta;
+        std::vector<double> m_min_temperature_when_ec;
         bool m_enable_pre_heating{ false };
         bool m_handle_hotend_as_extruder{ false };
         bool m_has_filament_switcher{ false };

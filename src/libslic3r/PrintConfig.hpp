@@ -2219,6 +2219,7 @@ PRINT_CONFIG_CLASS_DERIVED_DEFINE(
     ((ConfigOptionFloats,             filament_prime_volume_nc))
     ((ConfigOptionStrings,            filament_prime_tower_speed_factor_curve))
     ((ConfigOptionFloatsNullable,     filament_preheat_temperature_delta))
+    ((ConfigOptionFloats,             min_temperature_when_ec))
     ((ConfigOptionFloats,             flush_multiplier))
     // Fast-purge mode. Kept out of the g-code config block (banned_keys in
     // GCode::append_full_config) so registering them leaves the shipping fleet's g-code byte-identical;

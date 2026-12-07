@@ -9846,6 +9846,13 @@ void PrintConfigDef::init_fff_params()
     def->mode     = comSimple;
     def->set_default_value(new ConfigOptionFloats{60.});
 
+    def = this->add("min_temperature_when_ec", coFloats);
+    def->label = L("Idle hotend temperature floor");
+    def->tooltip = L("Lowest temperature a hotend parked on the rack is cooled to while it holds this filament. A negative value sets no floor.");
+    def->sidetext = L(u8"\u2103" /* °C */);	// degrees Celsius, CIS languages need translation
+    def->mode = comDevelop;
+    def->set_default_value(new ConfigOptionFloats{-1.});
+
     def = this->add("filament_preheat_temperature_delta", coFloats);
     def->label = L("Preheat temperature delta");
     def->tooltip = L("Temperature delta applied during pre-heating before tool change.");

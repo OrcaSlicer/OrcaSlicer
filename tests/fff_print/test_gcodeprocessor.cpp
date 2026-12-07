@@ -486,6 +486,8 @@ TEST_CASE("Rack printers flush only a hotend that held another filament and coun
         { "hotend_heating_rate", "7.5" },
         { "flush_volumes_matrix", "0,300,300,0" },
         { "flush_multiplier", "1" },
+        // A hotend parked on the rack is never cooled below this.
+        { "min_temperature_when_ec", "80,80" },
         { "change_filament_gcode", "; FLUSH {flush_length}\nM400\nT[next_filament_id]\nM400\n" },
         { "machine_start_gcode", "T[initial_no_support_extruder]\n" },
     });
@@ -499,11 +501,22 @@ TEST_CASE("Rack printers flush only a hotend that held another filament and coun
 
     std::vector<double> flushes;
     std::vector<int>    remaining;
+    std::vector<int>    cooled_to;
     for (std::string line; std::getline(gcode, line);) {
         if (line.rfind("; FLUSH ", 0) == 0)
             flushes.push_back(std::stod(line.substr(8)));
         else if (line.rfind("M73 E", 0) == 0)
             remaining.push_back(std::stoi(line.substr(5)));
+        else if (line.rfind("M104 I", 0) == 0 && line.find(" N0 C") != std::string::npos) {
+            const size_t target = line.find(" S");
+            REQUIRE(target != std::string::npos);
+            cooled_to.push_back(std::stoi(line.substr(target + 2)));
+        }
+    }
+    if (hotends == 2) {
+        // The hotend that is not needed again is cooled to the floor of its filament, the others stay above it.
+        REQUIRE_FALSE(cooled_to.empty());
+        CHECK(*std::min_element(cooled_to.begin(), cooled_to.end()) == 80);
     }
     REQUIRE(flushes.size() > 2);
     // The first change loads an empty hotend, so it is left out in both cases.
