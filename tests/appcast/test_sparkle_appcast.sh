@@ -20,7 +20,16 @@ deps_file="$repo_root/deps/deps-macos.cmake"
 failures=0
 fail() { echo "FAIL: $*" >&2; failures=$((failures + 1)); }
 pass() { echo "ok: $*"; }
-skip() { echo "SKIP: $*"; exit 77; }
+# A skip is for a developer machine without the macOS tools. In CI it would hide the
+# check, so a run that says a skip is not allowed fails instead.
+skip() {
+    if [[ ${ORCA_APPCAST_REQUIRED:-0} == 1 ]]; then
+        echo "FAIL: $* (this run may not skip)" >&2
+        exit 1
+    fi
+    echo "SKIP: $*"
+    exit 77
+}
 
 for tool in hdiutil plutil codesign curl tar shasum; do
     command -v "$tool" >/dev/null 2>&1 || skip "$tool is not here; this test needs macOS"
@@ -161,6 +170,23 @@ else
     sed 's/^/    /' "$work/channel.log" | tail -20
 fi
 
+# generate_appcast merges into an output that already holds entries: the item a
+# first run wrote must survive a second one.
+merged="$work/appcast-merged.xml"
+"$BASH" "$generator" "$work/older" "$download_prefix" "$merged" "$private_key" >"$work/merge1.log" 2>&1 \
+    || fail "the generator failed on the first feed"
+if "$BASH" "$generator" "$work/newer" "$download_prefix" "$merged" "$private_key" >"$work/merge2.log" 2>&1; then
+    merged_items=$({ grep -o '<item>' "$merged" || true; } | wc -l | tr -d '[:space:]')
+    if [[ $merged_items == 2 ]] && grep -q '<sparkle:version>20260101000000</sparkle:version>' "$merged"; then
+        pass "a second run keeps the entry of the first"
+    else
+        fail "the merged feed lost an entry: $merged_items items"
+    fi
+else
+    fail "the generator refused the merge:"
+    sed 's/^/    /' "$work/merge2.log" | tail -20
+fi
+
 # A build that was configured without the feed keys cannot ship: the script reads
 # them out of the image and stops, naming the key it did not find.
 make_dmg OrcaSlicer_C 20260103000000 "$feed_url" ""
@@ -172,6 +198,20 @@ elif ! grep -q 'SUPublicEDKey' "$work/reject.log"; then
     sed 's/^/    /' "$work/reject.log" | tail -20
 else
     pass "an image without SUPublicEDKey is refused"
+fi
+
+# The feed URL is read the same way, and an image without it must be refused by name.
+mkdir -p "$work/no-feed"
+make_dmg OrcaSlicer_D 20260104000000 "" "$public_key"
+cp "$work/OrcaSlicer_D.dmg" "$work/no-feed/"
+if "$BASH" "$generator" "$work/no-feed" "$download_prefix" "$work/rejected-feed.xml" "$private_key" \
+        >"$work/reject-feed.log" 2>&1; then
+    fail "an image without SUFeedURL was accepted"
+elif ! grep -q 'SUFeedURL' "$work/reject-feed.log"; then
+    fail "the run was refused, but not for the missing feed URL:"
+    sed 's/^/    /' "$work/reject-feed.log" | tail -20
+else
+    pass "an image without SUFeedURL is refused"
 fi
 
 if [[ $failures -ne 0 ]]; then

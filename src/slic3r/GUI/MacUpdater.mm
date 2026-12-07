@@ -120,6 +120,8 @@ void channel_changed()
 
 #include <boost/log/trivial.hpp>
 
+#include "GUI_App.hpp"
+
 namespace Slic3r {
 namespace GUI {
 namespace MacUpdater {
@@ -129,6 +131,8 @@ void start() {}
 void check_now()
 {
     BOOST_LOG_TRIVIAL(warning) << "This build has no update checker: Sparkle was not found at configure time";
+    // A check the user asked for must answer, even when there is nothing to check with.
+    Slic3r::GUI::wxGetApp().no_update_checker();
 }
 
 void channel_changed() {}

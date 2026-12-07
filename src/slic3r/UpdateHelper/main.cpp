@@ -13,7 +13,9 @@
 #include <wx/msw/app.h>
 #endif
 #include <wx/msgdlg.h>
+#include <wx/process.h>
 #include <wx/string.h>
+#include <wx/utils.h>
 
 #include "libslic3r/UpdateHandoff.hpp"
 #include "slic3r/UpdateHelper/UpdateHelperFrame.hpp"
@@ -169,6 +171,11 @@ bool UpdateHelperApp::OnInit()
             // No window and no relaunch: the next start reports this.
             Slic3r::write_update_failure("The update information is incomplete or does not point to an OrcaSlicer release.");
         } else {
+            // The application is still closing. A second instance started now would exit on
+            // the single-instance check, and the user would be left with none running.
+            if (handoff.parent_pid > 0)
+                for (int i = 0; i < 100 && wxProcess::Exists(static_cast<int>(handoff.parent_pid)); ++i)
+                    wxMilliSleep(100);
             Slic3r::Updater::relaunch_app(handoff);
             wxMessageBox("The update information is incomplete or does not point to an OrcaSlicer release.", kDialogTitle,
                          wxOK | wxICON_ERROR);

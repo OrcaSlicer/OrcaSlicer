@@ -10,6 +10,7 @@
 #include <ios>
 #include <iterator>
 #include <locale>
+#include <stdlib.h>
 #include <string>
 #include <vector>
 
@@ -293,6 +294,18 @@ TEST_CASE("A partial download without a recorded build is dropped", "[UpdateHand
     CHECK_FALSE(prep.resumable);
     CHECK(contains(prep.dropped, part_path(dir.path())));
     CHECK_FALSE(fs::exists(part_path(dir.path())));
+}
+
+TEST_CASE("A download set aside as unreadable is swept by the next run", "[UpdateHandoff]")
+{
+    ScopedTemporaryDir dir;
+    // The previous run could not read the artifact and renamed it aside.
+    const fs::path unreadable = dir.path() / (std::string(kAsset) + ".unreadable");
+    write_text(unreadable, "bytes");
+
+    const DownloadPrep prep = prepare_download_dir(dir.string(), kAsset, kDigest, kSize);
+    CHECK(contains(prep.dropped, unreadable));
+    CHECK_FALSE(fs::exists(unreadable));
 }
 
 TEST_CASE("A partial download bigger than the build is dropped", "[UpdateHandoff]")
@@ -645,16 +658,40 @@ TEST_CASE("The handoff round-trips through a cache directory with non-ASCII char
     set_updater_cache_dir(cache.string());
 
     UpdateHandoff written;
-    written.version = "2.5.0";
-    written.url     = "https://github.com/OrcaSlicer/OrcaSlicer/releases/download/v2.5.0/app.AppImage";
-    written.theme   = "dark";
+    written.channel       = "stable";
+    written.version       = "2.5.0";
+    written.version_label = "2.5.0";
+    written.asset_name    = "app.AppImage";
+    written.url           = "https://github.com/OrcaSlicer/OrcaSlicer/releases/download/v2.5.0/app.AppImage";
+    written.digest        = kDigest;
+    written.size          = kSize;
+    written.flavour       = "linux_appimage";
+    written.install_root  = "/opt/OrcaSlicer";
+    written.exe_path      = "/opt/OrcaSlicer/bin/orca-slicer";
+    written.cache_dir     = cache.string();
+    written.parent_pid    = 4242;
+    written.log_path      = "/tmp/updater.log";
+    written.lock_path     = "/tmp/install.lock";
+    written.theme         = "dark";
     CHECK(write_handoff(written));
 
     UpdateHandoff read;
     CHECK(read_handoff(read));
-    CHECK(read.version == "2.5.0");
+    CHECK(read.channel == written.channel);
+    CHECK(read.version == written.version);
+    CHECK(read.version_label == written.version_label);
+    CHECK(read.asset_name == written.asset_name);
     CHECK(read.url == written.url);
-    CHECK(read.theme == "dark");
+    CHECK(read.digest == written.digest);
+    CHECK(read.size == written.size);
+    CHECK(read.flavour == written.flavour);
+    CHECK(read.install_root == written.install_root);
+    CHECK(read.exe_path == written.exe_path);
+    CHECK(read.cache_dir == written.cache_dir);
+    CHECK(read.parent_pid == written.parent_pid);
+    CHECK(read.log_path == written.log_path);
+    CHECK(read.lock_path == written.lock_path);
+    CHECK(read.theme == written.theme);
 
     clear_updater_cache_dir();
 }
@@ -887,6 +924,29 @@ TEST_CASE("A recorded update failure is read once and removed", "[UpdateHandoff]
     remove_update_failure();
     CHECK_FALSE(fs::exists(updater_failure_path()));
     CHECK_FALSE(read_update_failure(message));
+
+    clear_updater_cache_dir();
+}
+
+TEST_CASE("A failure note written without an install key is still read", "[UpdateHandoff]")
+{
+    ScopedTemporaryDir dir;
+    set_updater_cache_dir(dir.string());
+    set_updater_install_root("/opt/OrcaSlicer");
+
+    // A helper that could not read its handoff does not know the install and writes the flat name.
+    const fs::path flat = fs::path(updater_cache_dir()) / "update_failed.txt";
+    write_text(flat, "The update information could not be read.");
+
+    std::string message;
+    CHECK(read_update_failure(message));
+    CHECK(message == "The update information could not be read.");
+
+    // One removal takes both names.
+    CHECK(write_update_failure("keyed"));
+    remove_update_failure();
+    CHECK_FALSE(fs::exists(updater_failure_path()));
+    CHECK_FALSE(fs::exists(flat));
 
     clear_updater_cache_dir();
 }

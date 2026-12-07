@@ -1198,7 +1198,6 @@ void GUI_App::post_init()
 #endif //WIN32
 }
 
-wxDEFINE_EVENT(EVT_ENTER_FORCE_UPGRADE, wxCommandEvent);
 wxDEFINE_EVENT(EVT_SHOW_NO_NEW_VERSION, wxCommandEvent);
 wxDEFINE_EVENT(EVT_SHOW_DIALOG, wxCommandEvent);
 wxDEFINE_EVENT(EVT_CONNECT_LAN_MODE_PRINT, wxCommandEvent);
@@ -3634,32 +3633,6 @@ bool GUI_App::on_init_inner()
                 start_update_ready_timer();
                 return;
             }
-            });
-
-        Bind(EVT_ENTER_FORCE_UPGRADE, [this](const wxCommandEvent& evt) {
-                wxString      version_str = wxString::FromUTF8(this->app_config->get("upgrade", "version"));
-                wxString      description_text = wxString::FromUTF8(this->app_config->get("upgrade", "description"));
-                std::string   download_url = this->app_config->get("upgrade", "url");
-                wxString tips = wxString::Format(_L("Click to download new version in default browser: %s"), version_str);
-                DownloadDialog dialog(this->mainframe,
-                    tips,
-                    _L("OrcaSlicer needs an update"),
-                    false,
-                    wxCENTER | wxICON_INFORMATION);
-                dialog.SetExtendedMessage(description_text);
-
-                int result = dialog.ShowModal();
-                switch (result)
-                {
-                 case wxID_YES:
-                     wxLaunchDefaultBrowser(download_url);
-                     break;
-                 case wxID_NO:
-                     wxGetApp().mainframe->Close(true);
-                     break;
-                 default:
-                     wxGetApp().mainframe->Close(true);
-                }
             });
 
         Bind(EVT_SHOW_NO_NEW_VERSION, [](const wxCommandEvent& evt) {
@@ -6716,8 +6689,12 @@ void GUI_App::check_new_version_sf(bool show_tips, int by_user)
           // Both answers are applied on the UI thread. While the update dialog is modal it owns
           // the candidate it shows, so a check that completes meanwhile is dropped rather than
           // replacing or clearing that candidate under the user.
-          auto clear_candidate = [this, by_user] {
+          auto clear_candidate = [this, by_user, channel] {
             if (m_update_dialog_open)
+                return;
+            // The channel may have changed while the request was in flight: a reply for
+            // the old one must not clear the candidate of the new one.
+            if (update_channel_from_key(this->app_config->update_channel()) != channel)
                 return;
             m_update_candidate = UpdateCandidate();
             // The notification is gone, so the same candidate must be able to notify
@@ -6899,12 +6876,6 @@ bool GUI_App::process_network_msg(std::string dev_id, std::string msg)
     }
 
     return false;
-}
-
-void GUI_App::enter_force_upgrade()
-{
-    wxCommandEvent *evt = new wxCommandEvent(EVT_ENTER_FORCE_UPGRADE);
-    GUI::wxGetApp().QueueEvent(evt);
 }
 
 namespace {
@@ -7146,7 +7117,15 @@ void clear_install_leftovers()
 
     boost::system::error_code ec;
     const std::string dir = updater_download_dir();
-    fs::remove_all(fs::path(dir), ec);
+    // Everything but the lock file: deleting it while it is held would let a helper
+    // create and lock a second file under the same name.
+    for (fs::directory_iterator it(fs::path(dir), ec), end; !ec && it != end; it.increment(ec)) {
+        if (it->path() == fs::path(download_lock))
+            continue;
+        fs::remove_all(it->path(), ec);
+        if (ec)
+            break;
+    }
     if (ec)
         BOOST_LOG_TRIVIAL(warning) << "Could not delete the downloaded update at " << dir << ": "
                                    << ec.message();
@@ -7226,6 +7205,15 @@ bool GUI_App::start_in_app_update()
     }
 
     const UpdateHandoff handoff = make_update_handoff(m_update_candidate);
+    // The helper refuses a URL that is not the named asset of an OrcaSlicer release, and it
+    // does so after this process has closed. Check the same rule here, while the dialog is open.
+    if (!is_release_download_url(handoff.url, handoff.asset_name)) {
+        release_install_lock(lock_path);
+        release_install_lock(download_lock);
+        MessageDialog dlg(this->mainframe, _L("Could not prepare the update."), _L("Update"), wxOK | wxICON_ERROR);
+        dlg.ShowModal();
+        return false;
+    }
 
     const std::string helper = extract_updater_helper();
     if (helper.empty()) {
@@ -7451,8 +7439,17 @@ void GUI_App::on_update_ready_timer(wxTimerEvent&)
     }
     // One stat per tick: the helper's verified marker only appears once it is done.
     if (!download_is_verified(updater_download_dir(), m_update_candidate.asset.name, m_update_candidate.asset.digest,
-                              m_update_candidate.asset.size))
+                              m_update_candidate.asset.size)) {
+        // A helper that failed writes a note and exits: stop polling for a marker that
+        // will not appear, and let a later check start the download again.
+        std::string failure;
+        if (read_update_failure(failure)) {
+            BOOST_LOG_TRIVIAL(warning) << "The background update failed: " << failure;
+            m_prefetching_artifact.clear();
+            m_update_ready_timer->Stop();
+        }
         return;
+    }
     m_prefetching_artifact.clear();
     m_update_ready_timer->Stop();
     notify_update_ready();
@@ -7664,6 +7661,11 @@ void GUI_App::no_new_version()
 {
     wxCommandEvent* evt = new wxCommandEvent(EVT_SHOW_NO_NEW_VERSION);
     GUI::wxGetApp().QueueEvent(evt);
+}
+
+void GUI_App::no_update_checker()
+{
+    show_dialog(_L("This build has no update checker."));
 }
 
 std::string GUI_App::version_display = "";

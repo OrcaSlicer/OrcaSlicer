@@ -9,3 +9,9 @@ set_tests_properties(appcast_contract PROPERTIES
     LABELS            "Appcast"
     SKIP_RETURN_CODE  77
     TIMEOUT           900)
+
+# A skip is for a developer machine without the macOS tools. In CI it would hide the
+# check, so the script is told that it may not skip there.
+if (DEFINED ENV{CI})
+    set_tests_properties(appcast_contract PROPERTIES ENVIRONMENT "ORCA_APPCAST_REQUIRED=1")
+endif ()

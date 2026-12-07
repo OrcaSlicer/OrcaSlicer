@@ -543,7 +543,7 @@ void UpdateVersionDialog::update_version_info(wxString release_note, wxString ve
     m_simplebook_release_note->SetSelection(1);
     if (is_running_in_msix())
         m_text_up_info->SetLabel(wxString::Format(_L("New version available: %s. Please update OrcaSlicer from the Microsoft Store."), version));
-    else if (in_app_install_supported(current_install_flavour()))
+    else if (m_install_in_app)
         m_text_up_info->SetLabel(wxString::Format(_L("New version available: %s"), version));
     else
         m_text_up_info->SetLabel(wxString::Format(_L("Click to download new version in default browser: %s"), version));
@@ -584,6 +584,8 @@ void UpdateVersionDialog::set_release_url(const wxString& url)
 
 void UpdateVersionDialog::set_install_in_app(bool in_app)
 {
+    // The info line reads it too, so it is set before the MSIX return.
+    m_install_in_app = in_app;
     if (is_running_in_msix())
         return;
     // TRN Button label: downloads the update, installs it in OrcaSlicer, then restarts.

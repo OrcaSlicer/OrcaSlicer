@@ -425,6 +425,18 @@ TEST_CASE("A body that is not a release list is reported as unreadable, not as n
     }
 }
 
+TEST_CASE("An empty release list is reported as no release", "[UpdateChannel]")
+{
+    // The list parses, but it holds no release this build can name a version for.
+    for (const char* body : { "[]", "[{\"tag_name\":\"nightly-builds\",\"prerelease\":true,\"assets\":[]}]" }) {
+        const UpdateCandidate candidate = resolve_update(body, UpdateChannel::Stable, "", "", "2.4.9",
+                                                         InstallFlavour::WindowsInstaller, "x86_64");
+
+        CHECK_FALSE(candidate.available);
+        CHECK(candidate.reason == "no_release");
+    }
+}
+
 TEST_CASE("A hand-installed dev build is not downgraded by the channel it infers", "[UpdateChannel]")
 {
     // Nothing recorded its channel, so Stable reads the running dev build as a pre-release and

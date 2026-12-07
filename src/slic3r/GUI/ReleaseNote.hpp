@@ -118,6 +118,8 @@ public:
     wxStaticBitmap*   m_bitmap_open_in_browser;
     Button*           m_button_skip_version;
     Button*           m_button_download;
+    // Set by set_install_in_app(): the info line and the button must agree on it.
+    bool              m_install_in_app{false};
     Button*           m_button_cancel;
     std::string       url_line;
     std::string       html_source;

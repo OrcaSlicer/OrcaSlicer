@@ -13,9 +13,9 @@
 #include <boost/filesystem/operations.hpp>
 #include <boost/lexical_cast.hpp>
 #include <boost/format.hpp>
-#include "libslic3r/Utils.hpp"
 #include <boost/log/trivial.hpp>
 #include <stdlib.h>
+#include "libslic3r/Utils.hpp"
 #if defined(__linux__)
 #include <linux/limits.h>
 #endif
@@ -41,7 +41,6 @@
 #include <cstring>
 #include <deque>
 #include <fstream>
-#include <cstdlib>
 
 #if defined(__linux__) || defined(__APPLE__)
 #include <limits.h>

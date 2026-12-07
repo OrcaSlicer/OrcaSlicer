@@ -674,9 +674,11 @@ public:
     // reports when there is nothing to migrate.
     void            check_legacy_user_filament_presets(bool by_user);
     bool            process_network_msg(std::string dev_id, std::string msg);
-    void            enter_force_upgrade();
     void            set_skip_version(bool skip = true);
     void            no_new_version();
+    // Answers a check on a build that has no update checker: the message lives in
+    // GUI_App.cpp, a file the translation template reads.
+    void            no_update_checker();
     static std::string format_display_version();
     std::string     format_IP(const std::string& ip);
     void            show_dialog(wxString msg);

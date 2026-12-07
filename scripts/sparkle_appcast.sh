@@ -96,6 +96,11 @@ sha256_of() {
 
 tool_dir="${SPARKLE_APPCAST_CACHE:-${TMPDIR:-/tmp}/sparkle-appcast-${sparkle_version}}"
 tool="$tool_dir/bin/generate_appcast"
+# The cached tool runs with the signing key, so the directory must be this user's alone:
+# a shared one could hold another user's program under the same name.
+if [[ -e $tool_dir && ! -O $tool_dir ]]; then
+    die "$tool_dir is not owned by this user; remove it or set SPARKLE_APPCAST_CACHE"
+fi
 if [[ ! -x $tool ]]; then
     archive="$work_dir/Sparkle-${sparkle_version}.tar.xz"
     url="https://github.com/sparkle-project/Sparkle/releases/download/${sparkle_version}/Sparkle-${sparkle_version}.tar.xz"
@@ -108,6 +113,7 @@ if [[ ! -x $tool ]]; then
         || die "Sparkle archive SHA256 is $actual, expected $sparkle_sha256"
 
     mkdir -p "$tool_dir"
+    chmod 700 "$tool_dir"
     tar -xf "$archive" -C "$tool_dir" ./bin/generate_appcast \
         || die "could not extract bin/generate_appcast"
 fi
