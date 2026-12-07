@@ -14,8 +14,9 @@ namespace Slic3r::OPCP {
 std::string dialog_code_key(uint32_t code);
 
 // Canonical sixteen-digit, uppercase hexadecimal key for an HMS attr/code pair.
-// All 32 bits of `attr` are kept, including its reserved byte, so an item with
-// a nonzero reserved byte cannot match a catalogue key that stores 00 there.
+// All 32 bits of `attr` are kept, including its reserved byte, so lookup is
+// exact: the catalogue stores and matches the key as written and does not treat
+// the reserved byte as a field it must validate.
 // Example: (0x86000000, 0x00030001) -> "8600000000030001".
 std::string hms_code_key(uint32_t attr, uint32_t code);
 
@@ -57,11 +58,13 @@ struct CatalogSource
 // }
 //
 // Keys are exact, not patterns or masks: eight hexadecimal digits for a dialog
-// code and sixteen for an HMS key. Validation is all-or-nothing. parse() and
-// load() return nullopt if the document has the wrong schema version, a wrong
-// key width or character, a duplicate key, an empty message, or an HMS key with
-// a nonzero reserved byte. A failed replacement therefore leaves the caller's
-// last valid catalogue usable.
+// code and sixteen for an HMS key. Validation is structural and all-or-nothing.
+// parse() and load() return nullopt if the document has the wrong schema
+// version, a wrong key width or character, a duplicate key, or an empty
+// message. The catalogue does not interpret the protocol meaning of a key: a
+// zero dialog code and the HMS reserved byte are stored and looked up as
+// written, and the caller decides what those values mean. A failed replacement
+// therefore leaves the caller's last valid catalogue usable.
 class ErrorCatalog
 {
 public:
@@ -85,8 +88,9 @@ public:
 
     // Exact lookups. nullopt means the catalogue has no entry for this code
     // (including a code the protocol intentionally leaves uncatalogued, such as
-    // module 88). The caller shows its own generic message with the complete
-    // code; absence is not itself an error.
+    // module 88). A zero code is not special-cased here; the caller decides what
+    // it means. The caller shows its own generic message with the complete code;
+    // absence is not itself an error.
     std::optional<std::string> dialog_message(uint32_t code) const;
     std::optional<std::string> hms_message(uint32_t attr, uint32_t code) const;
 

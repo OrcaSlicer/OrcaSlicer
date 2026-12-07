@@ -222,7 +222,6 @@ TEST_CASE("An invalid catalogue key is rejected", "[OPCPErrors][ErrorCatalog]")
     const auto [section, key] = GENERATE(table<std::string, std::string>({
         {"dialog", "8000400"},
         {"dialog", "8000400a"},
-        {"dialog", "00000000"},
         {"hms", "860000000003001"},
         {"hms", "860000000003000g"},
     }));
@@ -268,7 +267,27 @@ TEST_CASE("An unsupported catalogue schema is rejected", "[OPCPErrors][ErrorCata
     }
 }
 
-TEST_CASE("A nonzero reserved byte rejects an HMS catalogue key", "[OPCPErrors][ErrorCatalog]")
+TEST_CASE("A zero dialog key is stored and looked up like any other key", "[OPCPErrors][ErrorCatalog]")
+{
+    nlohmann::json document = catalog_document();
+    const nlohmann::json zero_entry = {{"key", "00000000"}, {"message", "No active print error."}};
+    document["dialog"].push_back(zero_entry);
+    std::string error;
+
+    const auto catalog = OPCP::ErrorCatalog::parse(document, &error);
+
+    REQUIRE(catalog.has_value());
+    CHECK(error.empty());
+    const auto zero = catalog->dialog_message(0);
+    REQUIRE(zero.has_value());
+    CHECK(*zero == "No active print error.");
+    // The zero key does not disturb an ordinary key.
+    const auto dialog = catalog->dialog_message(0x80004002);
+    REQUIRE(dialog.has_value());
+    CHECK(*dialog == "The printer service does not support the command.");
+}
+
+TEST_CASE("An HMS catalogue key with a nonzero reserved byte is matched exactly", "[OPCPErrors][ErrorCatalog]")
 {
     nlohmann::json document   = catalog_document();
     document["hms"][0]["key"] = "8600000100030001";
@@ -276,8 +295,14 @@ TEST_CASE("A nonzero reserved byte rejects an HMS catalogue key", "[OPCPErrors][
 
     const auto catalog = OPCP::ErrorCatalog::parse(document, &error);
 
-    CHECK_FALSE(catalog.has_value());
-    CHECK_FALSE(error.empty());
+    REQUIRE(catalog.has_value());
+    CHECK(error.empty());
+    const auto exact = catalog->hms_message(0x86000001, 0x00030001);
+    REQUIRE(exact.has_value());
+    CHECK(*exact == "Filament ran out.");
+    // The full attribute is part of the key: a zero reserved byte is not a wildcard.
+    CHECK_FALSE(catalog->hms_message(0x86000000, 0x00030001).has_value());
+    CHECK_FALSE(catalog->hms_message(0x86000002, 0x00030001).has_value());
 }
 
 TEST_CASE("Diagnostic text is redacted wherever it appears in a payload", "[OPCPErrors][PayloadLogRedaction]")

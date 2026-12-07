@@ -71,7 +71,7 @@ bool read_optional_string(const nlohmann::json& object, const char* name, std::s
     return true;
 }
 
-bool parse_entries(const nlohmann::json& document, const char* section, std::size_t key_width, bool hms,
+bool parse_entries(const nlohmann::json& document, const char* section, std::size_t key_width,
                    std::unordered_map<std::string, std::string>& entries, std::string& reason)
 {
     const auto section_it = document.find(section);
@@ -101,15 +101,6 @@ bool parse_entries(const nlohmann::json& document, const char* section, std::siz
                      " uppercase hexadecimal digits";
             return false;
         }
-        if (!hms && key == "00000000") {
-            reason = "catalogue: " + where + " uses 00000000, which means no error";
-            return false;
-        }
-        if (hms && key.compare(6, 2, "00") != 0) {
-            reason = "catalogue: " + where + " has a nonzero reserved byte in key \"" + key + "\"";
-            return false;
-        }
-
         if (!entries.emplace(key, message).second) {
             reason = "catalogue: " + where + " duplicates key \"" + key + "\"";
             return false;
@@ -175,8 +166,8 @@ std::optional<ErrorCatalog> ErrorCatalog::parse(const nlohmann::json& document, 
             return std::nullopt;
         }
 
-        if (!parse_entries(document, "dialog", DIALOG_KEY_WIDTH, false, catalog.m_dialog_messages, reason) ||
-            !parse_entries(document, "hms", HMS_KEY_WIDTH, true, catalog.m_hms_messages, reason)) {
+        if (!parse_entries(document, "dialog", DIALOG_KEY_WIDTH, catalog.m_dialog_messages, reason) ||
+            !parse_entries(document, "hms", HMS_KEY_WIDTH, catalog.m_hms_messages, reason)) {
             set_error(error, reason);
             return std::nullopt;
         }
