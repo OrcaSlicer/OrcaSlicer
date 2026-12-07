@@ -127,6 +127,11 @@ static void add_page_strings(wxWebView *webView)
         {"printer_connection_setup", _u8L("Please set up your printer connection to view the device.")},
     };
     webView->AddUserScript(wxString::FromUTF8(WebViewHostDialog::localized_strings_script(strings)));
+    // Stamps data-orca-theme before first paint; the view is in g_webviews, so a theme change reloads it.
+    // This view also shows third-party printer UIs (OctoPrint, Fluidd, Mainsail), so the theme is
+    // limited to Orca's own local pages.
+    webView->AddUserScript(wxString::FromUTF8(
+        "if(location.protocol==='file:'){" + WebViewHostDialog::theme_user_script() + "}"));
 }
 
 PrinterWebView::PrinterWebView(wxWindow *parent, bool agent_view)
