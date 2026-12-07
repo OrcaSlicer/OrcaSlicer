@@ -6871,8 +6871,8 @@ void ObjectList::OnEditingStarted(wxDataViewEvent &event)
     auto column = GetColumn(col);
     const auto renderer = column->GetRenderer();
     if (!renderer->GetEditorCtrl()) {
-        renderer->StartEditing(item, GetItemRect(item, column));
-        if (col == colName) // TODO: for colName editing, disable shortcuts
+        // Layers and ranges open no editor, so no EDITING_DONE would restore the shortcuts.
+        if (renderer->StartEditing(item, GetItemRect(item, column)) && col == colName)
             SetAcceleratorTable(wxNullAcceleratorTable);
     }
 #ifdef __WXOSX__
