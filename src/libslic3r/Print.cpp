@@ -1350,7 +1350,10 @@ double compacted_tower_footprint_padding(const PrintConfig &config, double brim_
     // lines, so the deposited material reaches half a line width further still. Allowing a line width
     // per side covers both, which is what keeps an estimated footprint enclosing the real one and the
     // pre-slice check stricter than the precise one.
-    return std::max(0., brim_width) + 2. * config.nozzle_diameter.get_at(0);
+    //
+    // The diagonal side scrape prints nothing, but it does take the nozzle outside the wall, so it
+    // enlarges the space the tower needs just like the brim does.
+    return std::max(0., brim_width) + 2. * config.nozzle_diameter.get_at(0) + prime_tower_side_scrape_margin(config);
 }
 
 Polygons compacted_wipe_tower_rings(const CompactedTowerZone &zone, bool any_body_tier)
@@ -1673,7 +1676,16 @@ void Print::validate_compacted_wipe_tower_clearance() const
     if (tower_pts.empty())
         return;
 
-    const CompactedTowerZone zone = compacted_wipe_tower_zone(m_config, Geometry::convex_hull(tower_pts));
+    // Travel end-points were dropped above because travels normally reach a bit further out than the
+    // walls. The side scrape is the one travel that has to be accounted for: it descends alongside the
+    // wall, so the nozzle really does occupy that ring at tower height. Grow the deposited hull by it.
+    Polygon tower_hull = Geometry::convex_hull(tower_pts);
+    if (const double side_scrape_margin = prime_tower_side_scrape_margin(m_config); side_scrape_margin > 0.) {
+        const Polygons grown = offset(tower_hull, float(scaled(side_scrape_margin)));
+        if (! grown.empty())
+            tower_hull = grown.front();
+    }
+    const CompactedTowerZone zone = compacted_wipe_tower_zone(m_config, tower_hull);
     if (zone.empty())
         return;
 
@@ -1815,11 +1827,8 @@ static StringObjectException layered_print_cleareance_valid(const Print &print, 
         // The side scrape of the multi-diameter tower takes the nozzle outside the tower wall without
         // depositing anything, so the checks below reserve that ring as well: one scrape length outside the
         // line that sits the wall gap outside the wall.
-        if (config.multi_nozzle_diameter_mode.value && config.prime_tower_side_scrape.value && ! wipe_tower_sparse_layers_skipped(config)) {
-            const double side_scrape_margin = std::max(0., config.prime_tower_side_scrape_wall_gap.value + config.prime_tower_side_scrape_length.value);
-            if (side_scrape_margin > 0.)
-                convex_hulls_temp = offset(convex_hulls_temp, float(scaled(side_scrape_margin)));
-        }
+        if (const double side_scrape_margin = prime_tower_side_scrape_margin(config); side_scrape_margin > 0.)
+            convex_hulls_temp = offset(convex_hulls_temp, float(scaled(side_scrape_margin)));
     }
     // Post-generation the mesh bottom already carries the brim. Pre-generation the body grows
     // by the brim only when its width is explicit; the auto brim and a Type2 cone base depend on
@@ -2246,8 +2255,14 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
             return step >= 0.04 - EPSILON && step <= 0.14 + EPSILON;
         };
         for (const PrintObject *object : m_objects) {
-            if (object->has_support_material() || object->config().raft_layers.value > 0)
-                return {L("Multi-diameter mode does not support supports or rafts yet.")};
+            // Normal (grid / snug) and organic tree supports are merged into slabs each nozzle can extrude. The raft
+            // and the classic tree support generator still resolve one nozzle diameter per object.
+            if (object->config().raft_layers.value > 0)
+                return {L("Multi-diameter mode does not support rafts yet.")};
+            if (object->has_support_material() && is_tree(object->config().support_type.value) &&
+                (object->config().support_style.value == smsTreeSlim || object->config().support_style.value == smsTreeStrong ||
+                 object->config().support_style.value == smsTreeHybrid))
+                return {L("Multi-diameter mode does not support the tree slim, tree strong and tree hybrid support styles yet.")};
             // The brim is printed by the filament whose band rests on the bed, at the height of that band.
             if (object->has_brim() && object->config().brim_filament_id.value > 0)
                 return {L("Multi-diameter mode does not support a chosen brim filament yet.")};

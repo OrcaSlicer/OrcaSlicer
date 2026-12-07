@@ -159,7 +159,11 @@ SlicingParameters SlicingParameters::create_from_config(
     if (print_config.multi_nozzle_diameter_mode.value) {
         params.min_layer_height = 0.04;
         params.max_layer_height = 0.14;
+        // Independent support layers are laid on the subdivided grid as well, as in Bambu Studio.
+        params.max_suport_layer_height /= subdivision;
     }
+    // Multi-diameter mode snaps the support gaps to the grid the layers are actually on.
+    const coordf_t gap_grid = print_config.multi_nozzle_diameter_mode.value ? params.layer_height : object_config.layer_height.value;
     params.min_layer_height = std::min(params.min_layer_height, params.layer_height);
     params.max_layer_height = std::max(params.max_layer_height, params.layer_height);
 
@@ -174,8 +178,8 @@ SlicingParameters SlicingParameters::create_from_config(
         params.gap_raft_object = raft_z_gap;
         if (!print_config.independent_support_layer_height) {
             params.gap_raft_object =
-                std::round(params.gap_raft_object / object_config.layer_height + EPSILON)
-                * object_config.layer_height;
+                std::round(params.gap_raft_object / gap_grid + EPSILON)
+                * gap_grid;
         }
     }
 
@@ -187,8 +191,8 @@ SlicingParameters SlicingParameters::create_from_config(
 
         if (!print_config.independent_support_layer_height) {
             params.gap_object_support =
-                std::round(params.gap_object_support / object_config.layer_height + EPSILON)
-                * object_config.layer_height;
+                std::round(params.gap_object_support / gap_grid + EPSILON)
+                * gap_grid;
         }
     }
 
@@ -200,8 +204,8 @@ SlicingParameters SlicingParameters::create_from_config(
 
         if (!print_config.independent_support_layer_height) {
             params.gap_support_object =
-                std::round(params.gap_support_object / object_config.layer_height + EPSILON)
-                * object_config.layer_height;
+                std::round(params.gap_support_object / gap_grid + EPSILON)
+                * gap_grid;
         }
     }
 

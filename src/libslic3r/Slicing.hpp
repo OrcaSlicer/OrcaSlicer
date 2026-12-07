@@ -78,6 +78,13 @@ struct SlicingParameters
     // First layer height of the print, this may be used for the first layer of the raft
     // or for the first layer of the print.
     coordf_t    first_print_layer_height { 0 };
+    // Multi-diameter mode (Bambu Studio): an automatic raft is pinned to one filament and sized for its nozzle.
+    // 0 keeps the raft on the "don't care" filament and the first print layer height.
+    coordf_t    raft_first_layer_height { 0 };
+    int         raft_filament_id { 0 };
+    coordf_t    raft_nozzle_diameter { 0 };
+    int         raft_interface_filament_id { 0 };
+    coordf_t    raft_interface_nozzle_diameter { 0 };
 
     // Thickness of the first layer. This is either the first print layer thickness if printed without a raft,
     // or a bridging flow thickness if printed over a non-soluble raft,

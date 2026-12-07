@@ -212,6 +212,8 @@ set(lisbslic3r_sources
     TextureToColor/ColorUtils.cpp
     AdaptiveLayerMerge.cpp
     AdaptiveLayerMerge.hpp
+    SupportMergePlan.cpp
+    SupportMergePlan.hpp
     Flow.cpp
     Flow.hpp
     FlushVolCalc.cpp

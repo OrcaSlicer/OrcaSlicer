@@ -141,6 +141,8 @@ public:
     }
 
     std::string prime(GCode &gcodegen);
+    // Print z of the first layer the compacted tower really prints, 0 when the tower is not compacted.
+    double compacted_tower_base_z() const;
     void next_layer() { ++ m_layer_idx; m_tool_change_idx = 0; m_layer_joined = false; }
     // The next object layer joined the current tower layer, so its purges print down at that layer's z.
     void join_layer() { m_layer_joined = true; }

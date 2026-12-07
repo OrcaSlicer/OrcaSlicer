@@ -1890,9 +1890,7 @@ WipeTower::WipeTower(const PrintConfig& config, int plate_idx, Vec3d plate_origi
     m_line_ironing(config.prime_tower_line_ironing.value),
     // Orca: no prime_tower_ironing_speed option, its default applies.
     m_ironing_speed(10.f * 60.f),
-    // Orca: the G-code export resolves the scrape heights for a tower printed at its planned layers only, so a
-    // tower compacted by wipe_tower_no_sparse_layers gets no side scrape.
-    m_enable_side_scrape(config.prime_tower_side_scrape.value && ! wipe_tower_sparse_layers_skipped(config)),
+    m_enable_side_scrape(config.prime_tower_side_scrape.value),
     m_side_scrape_on_left_right(config.prime_tower_side_scrape_face.value == sssfLeftRight),
     m_side_scrape_length((float) config.prime_tower_side_scrape_length.value),
     m_side_scrape_height((float) config.prime_tower_side_scrape_height.value),
