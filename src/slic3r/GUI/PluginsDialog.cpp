@@ -660,7 +660,6 @@ nlohmann::json PluginsDialog::localized_strings() const
         {"install_options", _u8L("More plugin install options")},
         {"install_plugin", _u8L("Install plugin")},
         {"install_local_plugin", _u8L("Install local plugin")},
-        {"activate", _u8L("Activate")},
         {"sort_by_name", _u8L("Sort by name")},
         {"name", _u8L("Name")},
         {"sort_by_version", _u8L("Sort by version")},

@@ -430,8 +430,9 @@ void WebViewHostDialog::apply_theme_live()
         return;
     // Update the already-loaded document in place (no reload, no flash) by rewriting the
     // injected :root variables + data-orca-theme; the whole cascade re-flows from these.
-    // The document-start script keeps the creation-time theme for any later reload, and
-    // these dialogs are not reloaded on a theme toggle (see WebView::RecreateAll).
+    // A later reload re-runs the document-start script, which keeps its creation-time
+    // variables and takes only data-orca-theme from the user agent; these dialogs are
+    // not reloaded on a theme toggle anyway (see WebView::RecreateAll).
     run_script(wxString::FromUTF8(host_theme_apply_js()));
 }
 

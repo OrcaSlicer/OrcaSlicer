@@ -193,7 +193,6 @@ TabCtrl tabs changes its positions because of font width change
 STRUCTURE
   <div class="icon16"></div>
 CSS
-  MonoFont
 STATES
 */
 
@@ -1265,8 +1264,8 @@ OPTIONS
 
 CONTROLLING
   NoticeBar.textContent  = "Title";
-	NoticeText.textContent = "Message";
-	ShowNotice(1);
+  NoticeText.textContent = "Message";
+  ShowNotice(1);
   
   function ShowNotice(nShow) {
     $("#NoticeMask").toggleClass("visible", nShow != 0);
@@ -1274,12 +1273,12 @@ CONTROLLING
 */
 
 #NoticeMask {
-	background-color: rgba(0,0,0, 0.24);
-	position: absolute;
-	top: 0px;
-	left: 0px;
-	right: 0px;
-	bottom: 0px;
+  background-color: rgba(0,0,0, 0.24);
+  position: absolute;
+  top: 0px;
+  left: 0px;
+  right: 0px;
+  bottom: 0px;
   display: none;
   align-items: center;
   justify-content: center;
@@ -1291,34 +1290,34 @@ CONTROLLING
 }
 
 #NoticeBody {
-	width: 400px;
-	border-radius: 8px;
-	border: 1px solid var(--border-color);
-	background-color: var(--bg-color);
-	color: var(--fg-color-text);
+  width: 400px;
+  border-radius: 8px;
+  border: 1px solid var(--border-color);
+  background-color: var(--bg-color);
+  color: var(--fg-color-text);
   box-shadow: var(--popup-shadow);
   overflow: hidden;
 }
 
 #NoticeBar {
-	background-color: var(--main-color);
-	height: 32px;
-	line-height: 32px;
+  background-color: var(--main-color);
+  height: 32px;
+  line-height: 32px;
   font-size: 14px;
-	color: #fff;
-	text-align: center;
+  color: #fff;
+  text-align: center;
 }
 
 #NoticeBar.notice-error {
-	background-color: var(--button-bg-alert);
+  background-color: var(--button-bg-alert);
 }
 
 #NoticeBar.notice-warn {
-	background-color: var(--tone-orange);
+  background-color: var(--tone-orange);
 }
 
 #NoticeContent {
-	padding: 1em;	
+  padding: 1em;
 }
 
 #NoticeText {
@@ -1329,13 +1328,13 @@ CONTROLLING
 
 #NoticeBtns {
   margin-top: 1em;
-	display: flex;
-	justify-content:flex-end;
+  display: flex;
+  justify-content:flex-end;
   gap: var(--dialog-button-gap);
 }
 
 #NoticeBtns > .ButtonTypeChoice {
-	margin: 0;
+  margin: 0;
 }
 
 /*--------------------------------------*/
@@ -1349,7 +1348,7 @@ STRUCTURE AS OPTION
   </div>
 
 STATES
-  ContextMenuItem{disabled] > disables item
+  ContextMenuItem[disabled] > disables item
   ContextMenuItem.alert     > shows red background color while hover as warning
 
 OPTIONS
@@ -1383,7 +1382,6 @@ CONTROLLING
   border: 0;
   background: transparent;
   text-align: left;
-  font-size: 15px;
   color: var(--fg-color-text);
   font: inherit;
   border-radius: 4px;

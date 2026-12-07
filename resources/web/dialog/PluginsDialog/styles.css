@@ -677,16 +677,6 @@ body {
   min-width: 0;
 }
 
-.permission-sr-only {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  padding: 0;
-  overflow: hidden;
-  clip: rect(0, 0, 0, 0);
-  white-space: nowrap;
-}
-
 .permission-filesystem-bucket + .permission-filesystem-bucket { margin-top: 17px; }
 
 .permission-mode {
