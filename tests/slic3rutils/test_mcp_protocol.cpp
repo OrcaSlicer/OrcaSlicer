@@ -81,3 +81,15 @@ TEST_CASE("the catalog the stdio bridge lists without the app holds every tool f
     // Clients cut the instructions off after 4096 characters.
     CHECK(server_info().instructions.size() <= 4096);
 }
+
+TEST_CASE("the server's instructions tell every client to edit a Design part, not recreate it", "[Mcp]")
+{
+    const std::string text = server_info().instructions;
+    const size_t      at   = text.find("Changing a Design part");
+    REQUIRE(at != std::string::npos);
+    const std::string rule = text.substr(at, text.find('\n', at) - at);
+    CHECK(rule.find("never recreate") != std::string::npos);
+    for (const char* name : {"feature_describe", "design_set_variable", "feature_edit", "feature_set_expression", "design_new", "feature_delete"})
+        CHECK(rule.find(name) != std::string::npos);
+    CHECK(text.size() <= 4096);
+}
