@@ -44,6 +44,7 @@ add_executable(${_TEST_NAME}_tests
     test_printer_asset_ref.cpp
     test_preset_setting_id.cpp
     test_preset_diff.cpp
+    test_profile_library.cpp
     test_publish_settings.cpp
     test_vendor_cache.cpp
     test_preset_options.cpp
