@@ -277,6 +277,12 @@ bool g_has_z_filter = false;
 bool g_only_opaque = false;
 // Where the last translucent bead the ray started inside of ends, in world units, or below zero.
 float g_bead_far = -1.0;
+// Nearest translucent bead entry along the ray and per-bead fusion radii (world units) for
+// fusing touching Z layers and inter-perimeter micro-grooves across variable layer heights.
+float g_bead_entry_near = FLT_BIG;
+float g_bead_fuse = 0.0;
+float g_bead_entry_fuse = 0.0;
+bool g_ray_in_bead = false;
 // The ray looks through the beads behind a surface, opaque ones too, from inside the ones it overlaps.
 bool g_layer_march = false;
 // The walk has found a bead it starts inside of: it first goes on to where that ends, whatever other
@@ -825,6 +831,18 @@ const float BEAD_TOLERANCE = 1e-4;
 // pixel, and the edge between a top surface and its wall would fray.
 const float BEAD_TIE = 1e-3;
 
+#ifndef PT_OPAQUE_ONLY
+bool bead_is_fused(float hit_dist)
+{
+    if (g_bead_far > hit_dist + BEAD_TIE)
+        return true;
+    if (!g_ray_in_bead)
+        return false;
+    float fuse = max(g_bead_fuse, g_bead_entry_fuse);
+    return g_bead_far >= max(0.0, hit_dist - fuse) && g_bead_entry_near <= hit_dist + fuse;
+}
+#endif
+
 struct BeadRay
 {
     mat3 frame; // columns: along the segment, across it, up
@@ -885,7 +903,7 @@ float bead_newton(BeadRay br, vec3 o, vec3 d, float t_max)
 
 // Distances at which the ray enters and leaves the bead, false on a miss or where it enters past
 // t_limit. The exit is only searched where the ray enters before exit_below; otherwise t_out is t_in.
-bool bead_interval(BeadRay br, float t_limit, float exit_below, out float t_in, out float t_out)
+bool bead_interval(BeadRay br, float t_limit, float exit_below, bool check_cap, out float t_in, out float t_out)
 {
     t_in = -1.0;
     t_out = -1.0;
@@ -905,6 +923,12 @@ bool bead_interval(BeadRay br, float t_limit, float exit_below, out float t_in, 
     float side = abs(d.z * br.origin.y - d.y * br.origin.z) - abs(br.flat_half * d.z);
     if (side > 0.0 && side * side > br.radius * br.radius * dot(d.yz, d.yz))
         return false;
+    if (check_cap && br.len > 1e-4) {
+        float x0 = br.origin.x + max(box_in, 0.0) * d.x;
+        float x1 = br.origin.x + box_out * d.x;
+        if ((x0 < 0.0 && x1 < 0.0) || (x0 >= br.len && x1 >= br.len))
+            return false;
+    }
     float entry = bead_newton(br, br.origin + box_in * br.direction, br.direction, box_out - box_in);
     if (entry < 0.0)
         return false;
@@ -916,6 +940,11 @@ bool bead_interval(BeadRay br, float t_limit, float exit_below, out float t_in, 
             t_out = box_out - exit;
     }
     return true;
+}
+
+bool bead_interval(BeadRay br, float t_limit, float exit_below, out float t_in, out float t_out)
+{
+    return bead_interval(br, t_limit, exit_below, false, t_in, t_out);
 }
 
 // Outward normal of the bead at the point of the ray at distance t, in the instance's frame, and the
@@ -950,7 +979,10 @@ void closest_bead_test(uint i, Ray local_ray, float loc_scale, uint inst_idx, in
     // The closest hit so far is a bead of this instance: a tie with it goes to the later move.
     bool tie = hit.inst_index == inst_idx && hit.tri_index != NO_HIT;
     float t_hit = hit.distance * loc_scale;
-    float t_limit = tie ? t_hit + BEAD_TIE : t_hit;
+    float t_hit_limit = tie ? t_hit + BEAD_TIE : t_hit;
+    bool check_fuse = translucent && g_ray_in_bead;
+    float bead_fuse_world = check_fuse ? clamp(bead.c.y / loc_scale, 0.02, LAYER_AIR_GAP) : 0.0;
+    float t_limit = tie ? t_hit + (check_fuse ? max(bead_fuse_world, g_bead_fuse) * loc_scale : BEAD_TIE) : t_hit;
     float near_limit = max(ray_epsilon, g_has_clipping ? g_clip_near * loc_scale : 0.0);
     bool sees_inside = translucent || g_has_clipping || g_only_instance != NO_HIT || g_layer_march;
     BeadRay br = bead_ray(bead, local_ray.origin, local_ray.direction);
@@ -960,14 +992,25 @@ void closest_bead_test(uint i, Ray local_ray, float loc_scale, uint inst_idx, in
         return;
     bool inside = t_in < near_limit;
 #ifndef PT_OPAQUE_ONLY
-    if (inside && translucent)
-        g_bead_far = max(g_bead_far, t_out / loc_scale);
+    if (translucent) {
+        if (inside) {
+            g_bead_far = max(g_bead_far, t_out / loc_scale);
+            if (g_ray_in_bead)
+                g_bead_fuse = max(g_bead_fuse, bead_fuse_world);
+        } else if (g_ray_in_bead && t_in >= near_limit) {
+            float t_in_world = t_in / loc_scale;
+            if ((!g_has_clipping || t_in_world <= g_clip_far) && t_in_world < g_bead_entry_near) {
+                g_bead_entry_near = t_in_world;
+                g_bead_entry_fuse = bead_fuse_world;
+            }
+        }
+    }
 #endif
     if (g_layer_march && !inside && g_layer_inside)
         return;
     bool replaces_entry = g_layer_march && inside && !g_layer_inside;
     float t_local = inside ? t_out : t_in;
-    if (t_local < near_limit || (!replaces_entry && t_local >= t_limit))
+    if (t_local < near_limit || (!replaces_entry && t_local >= t_hit_limit))
         return;
     if (!replaces_entry && tie && t_local > t_hit - BEAD_TIE && bead.vertex_id < triangles[hit.tri_index].vertex_id)
         return;
@@ -1013,7 +1056,7 @@ bool shadow_bead_test(uint i, Ray local_ray, float loc_scale)
     BeadRay br = bead_ray(bead, local_ray.origin, local_ray.direction);
     float t_in;
     float t_out;
-    if (!bead_interval(br, FLT_BIG, opaque ? -FLT_BIG : FLT_BIG, t_in, t_out))
+    if (!bead_interval(br, FLT_BIG, opaque ? -FLT_BIG : FLT_BIG, !opaque, t_in, t_out))
         return false;
     bool inside = t_in < ray_epsilon;
     // A ray leaving the surface of an opaque bead, or of a neighbor it is fused with, starts at or
@@ -1161,7 +1204,11 @@ void traverse_scene(int mode, Ray ray, inout Hit hit)
     if (instance_count <= 0)
         return;
     setup_clip_interval(ray);
+#ifdef PT_OPAQUE_ONLY
     g_hit_slack = mode == TRAVERSE_CLOSEST && PT_IS_PREVIEW ? OVERLAY_MAX_BIAS : 0.0;
+#else
+    g_hit_slack = mode == TRAVERSE_CLOSEST && PT_IS_PREVIEW ? ((g_ray_in_bead && !g_only_opaque) ? max(OVERLAY_MAX_BIAS, LAYER_AIR_GAP) : OVERLAY_MAX_BIAS) : 0.0;
+#endif
     vec3 inv_dir = 1.0 / safe_ray_dir3(ray.direction);
     vec3 origin_inv = ray.origin * inv_dir;
 
@@ -1246,13 +1293,18 @@ bool intersect_scene(Ray ray, inout Hit hit)
     if (hit.tri_index == NO_HIT)
         return false;
 
+    hit.bead = PT_IS_PREVIEW && (instances[hit.inst_index].bounds_min.w > 1.5);
+#ifndef PT_OPAQUE_ONLY
+    if (!g_layer_march && hit.bead && hit.opacity < OPAQUE_OPACITY && bead_is_fused(hit.distance))
+        return true;
+#endif
+
     Triangle tri = triangles[hit.tri_index];
     bool identity = instances[hit.inst_index].bounds_max.w > 0.5;
     vec3 raw_normal;
     vec3 local_position;
     hit.chord = 0.0;
     uvec4 packed_normals = uvec4(0u);
-    hit.bead = PT_IS_PREVIEW && (instances[hit.inst_index].bounds_min.w > 1.5);
     if (hit.bead) {
         // A bead: its exact surface point, normal and path length, from the ray in its frame.
         Ray local_ray = ray;
@@ -1469,6 +1521,28 @@ const int PROBE_SSS = 1;
 // Finds the back of a thin wall lit from behind.
 const int PROBE_BACKLIGHT = 2;
 
+#ifndef PT_OPAQUE_ONLY
+// Damps the vertical Z ripple of a bead's semicircular flank normal in proportion to its
+// height/width aspect ratio, preserving full horizontal macro curvature and flat tops/bottoms.
+vec3 bead_refract_normal(vec3 ng, vec3 v, vec2 bead_dim)
+{
+    if (abs(ng.z) >= 0.995)
+        return ng;
+    float z_scale = clamp(0.5 * bead_dim.y / max(bead_dim.x + bead_dim.y, 1e-4), 0.05, 0.5);
+    vec3 m = normalize(vec3(ng.xy, ng.z * z_scale));
+    return dot(m, v) > 0.05 ? m : ng;
+}
+
+// Physically attenuated volume fallback when a ray hits the fused-bead skip or step limit inside
+// dense curved perimeters/roofs, preventing black dropouts without unattenuated sky bleed.
+vec3 fused_volume_radiance(vec3 dir, vec3 albedo, float opacity, float wall)
+{
+    float straight = exp(-straight_extinction(opacity) * wall);
+    vec3 tint = exp(-dye_extinction(albedo) * wall);
+    return straight * tint * sky_radiance(dir) + (1.0 - straight) * (albedo * SKY_BASE);
+}
+#endif
+
 // Traces one camera path. radiance excludes the rasterized bed and background, coverage is how
 // much of them the path hides, and bed_term is the ratio of the light reaching the bed to that of
 // an unoccluded bed, times the transmittance of the translucent parts in front of it.
@@ -1505,6 +1579,11 @@ void trace_path(Ray ray, out vec3 radiance, out float coverage, out vec3 bed_ter
     // below zero when it is not known to have come through their front.
     vec3 wall_start = vec3(0.0);
     float wall_front = -1.0;
+#ifndef PT_OPAQUE_ONLY
+    int fuse_skips = 0;
+    vec3 last_bead_albedo = vec3(0.5);
+    float last_bead_opacity = 0.2;
+#endif
 
     int probe = PROBE_NONE;
     float probe_max = 0.0;
@@ -1569,7 +1648,11 @@ void trace_path(Ray ray, out vec3 radiance, out float coverage, out vec3 bed_ter
         g_layer_inside = false;
         g_only_instance = probe != PROBE_NONE ? probe_inst : NO_HIT;
 #ifndef PT_OPAQUE_ONLY
+        g_ray_in_bead = wall_front >= 0.0;
         g_bead_far = -1.0;
+        g_bead_entry_near = FLT_BIG;
+        g_bead_fuse = BEAD_TIE;
+        g_bead_entry_fuse = BEAD_TIE;
 #endif
         bool has_hit = intersect_scene(r, hit);
         g_only_instance = NO_HIT;
@@ -1679,8 +1762,19 @@ void trace_path(Ray ray, out vec3 radiance, out float coverage, out vec3 bed_ter
         // bead's entry would be closer otherwise, so this needs no further query. Go on from just
         // behind the face: markers and opaque beads may lie further inside.
 #ifndef PT_OPAQUE_ONLY
-        if (has_hit && hit.bead && hit.opacity < OPAQUE_OPACITY && g_bead_far > hit.distance + BEAD_TIE) {
-            r.origin += r.direction * (hit.distance + BEAD_TIE);
+        if (has_hit && hit.bead && hit.opacity < OPAQUE_OPACITY && bead_is_fused(hit.distance)) {
+            if (fuse_skips >= 32) {
+                vec3 f_albedo = read_shading_vec4(hit.tri_index).rgb;
+                float f_wall = wall_front >= 0.0 ? max(distance(r.origin, wall_start) - wall_front, 0.0) : 0.4;
+                contribute(throughput * fused_volume_radiance(r.direction, f_albedo, hit.opacity, f_wall), depth);
+                done = true;
+                continue;
+            }
+            float fuse = max(g_bead_fuse, g_bead_entry_fuse);
+            float skip_dist = (g_bead_entry_near <= hit.distance + fuse) ? max(hit.distance, g_bead_entry_near) : hit.distance;
+            r.origin += r.direction * (skip_dist + BEAD_TIE);
+            ++fuse_skips;
+            --step;
             continue;
         }
 
@@ -1794,15 +1888,13 @@ void trace_path(Ray ray, out vec3 radiance, out float coverage, out vec3 bed_ter
 
 #ifndef PT_OPAQUE_ONLY
         if (opacity < OPAQUE_OPACITY) {
-            // Translucent filament: a dielectric interface over a wall that lets part of the light
-            // straight through and diffuses the rest in the filament color. A printed wall is a thin
-            // slab with near parallel faces, so the light going through leaves it in the direction it
-            // came in: a print is no solid block of plastic, it neither bends the view through it nor
-            // reflects totally inside.
-            // A bead is crossed twice, at its front and its back: each takes half its path length. Fused
-            // beads count as one: the front takes half the first bead, the back the rest of the way.
+            // Translucent filament: in Preview, fused beads form dielectric Air <-> Plastic
+            // interfaces at IOR with Snell refraction and Total Internal Reflection; in Prepare,
+            // closed meshes represent thin hollow walls that transmit straight through.
             float wall = toolpath ? 0.5 * hit.chord : PREPARE_WALL / max(transmitted_cos(dot(ng, v)), 0.2);
             if (hit.bead) {
+                last_bead_albedo = albedo;
+                last_bead_opacity = opacity;
                 if (hit.front_face) {
                     wall_start = hit.position;
                     wall_front = wall;
@@ -1818,71 +1910,151 @@ void trace_path(Ray ray, out vec3 radiance, out float coverage, out vec3 bed_ter
             bool lit_front = dot(l, ng) > 0.0;
             vec3 shadow_origin = lit_front ? offset_ray(hit.lifted_position, ng) : offset_ray(hit.position, -ng);
 
-            // Highlight of the key light on the interface, traced with whatever the wall does next.
-            // Behind the first wall a path crosses, highlights are dimmed by the walls in front, and
-            // their shadow rays, which must cross every translucent wall up to the light, made most
-            // of the cost of translucent toolpaths: they go through a Russian roulette.
-            // Only the first toolpath wall a path crosses reflects: behind it, beads lie fused to their
-            // neighbors, plastic against plastic, where nothing reflects. Their reflections of the sky
-            // laid a haze over everything inside a translucent print, and internal direct highlights
-            // amplified by Russian roulette turned into grazing fireflies.
             bool first_wall = trans == 0;
-            bool surface_reflects = !matte && !(toolpath && !first_wall);
             float highlight_keep = first_wall ? 1.0 : 0.25;
             vec3 key_weight = vec3(0.0);
-            if (surface_reflects) {
-                if (lit_front)
-                    key_weight = throughput * (ggx_reflection(v, l, ns, alpha, IOR) * KEY_IRRADIANCE);
-                if (dot(fill_dir, ng) > 0.0)
-                    contribute(throughput * (ggx_reflection(v, fill_dir, ns, max(alpha, FILL_ALPHA), IOR) * FILL_IRRADIANCE), depth);
-            }
+            bool bead_exit = hit.bead && !hit.front_face;
+            vec2 bead_dim = hit.bead ? triangles[hit.tri_index].c.xy : vec2(0.0);
 
-            vec3 h = sample_ggx_vndf(v, ns, alpha, sample_2d(vertex_dimension(step, D_BSDF)));
-            float v_h = dot(v, h);
-            if (v_h <= 0.0) {
-                h = ns;
-                v_h = dot(v, ns);
-            }
-            float f = surface_reflects ? fresnel_dielectric(v_h, IOR) : 0.0;
-            // Choosing the reflection with probability f alone leaves it rare while it often sees a
-            // much brighter environment than the light coming through the absorbing wall: weigh the
-            // transmission by the wall's best channel instead, and correct with f / p.
-            float t_estimate = (1.0 - f) * (straight * max3(tint) + (1.0 - straight) * max3(albedo));
-            float p_reflect = f > 0.0 ? f / max(f + t_estimate, 1e-6) : 0.0;
-            if (rand() < p_reflect) {
-                queue_shadow(shadow_origin, l, key_weight, depth, false, highlight_keep);
-                // A microfacet reflection below the surface would lose the sample and leave a black
-                // pixel on grazing edges: fall back to the mirror direction of the facet.
-                vec3 refl = reflect(-v, h);
-                if (dot(refl, ng) <= 0.0)
-                    refl = reflect(-v, ng);
-                throughput *= ggx_g1(max(dot(ns, refl), 1e-3), alpha * alpha) * (f / p_reflect);
-                chain = false;
-                wall_front = -1.0;
-                if (depth >= max_bounces) {
-                    if (hit.front_face)
-                        contribute(throughput * sky_radiance(refl), depth);
-                    done = true;
+            if (bead_exit) {
+                // Plastic -> Air interface: absorb along internal segment first, then refract or TIR.
+                if (rand() < straight) {
+                    throughput *= tint;
+                    vec3 n_ref = bead_refract_normal(ng, v, bead_dim);
+                    vec3 h = n_ref;
+                    float v_h = dot(v, n_ref);
+                    if (!matte) {
+                        h = sample_ggx_vndf(v, n_ref, alpha, sample_2d(vertex_dimension(step, D_BSDF)));
+                        v_h = dot(v, h);
+                        if (v_h <= 0.0) {
+                            h = n_ref;
+                            v_h = dot(v, n_ref);
+                        }
+                    }
+                    float f = fresnel_dielectric(v_h, 1.0 / IOR);
+                    bool is_tir = f >= 1.0;
+                    vec3 refr = is_tir ? vec3(0.0) : refract(-v, h, IOR);
+                    bool fallback_ng = false;
+                    if (!is_tir && (dot(refr, refr) < 1e-6 || dot(refr, -n_ref) <= 0.0)) {
+                        refr = refract(-v, n_ref, IOR);
+                        if (dot(refr, refr) < 1e-6 || dot(refr, -n_ref) <= 0.0) {
+                            is_tir = true;
+                            fallback_ng = true;
+                        }
+                    }
+                    ++trans;
+                    chain = false;
+                    if (is_tir || rand() < f) {
+                        vec3 refl = reflect(-v, fallback_ng ? n_ref : h);
+                        if (dot(refl, ng) <= 0.0)
+                            refl = reflect(-v, ng);
+                        if (!matte && !fallback_ng)
+                            throughput *= ggx_g1(max(dot(n_ref, refl), 1e-3), alpha * alpha);
+                        wall_start = hit.position;
+                        wall_front = 0.0;
+                        if (max3(throughput) < 0.01) {
+                            done = true;
+                            continue;
+                        }
+                        r.origin = offset_ray(hit.position, ng);
+                        r.direction = refl;
+                        continue;
+                    }
+                    wall_front = -1.0;
+                    if (max3(throughput) < 0.01) {
+                        done = true;
+                        continue;
+                    }
+                    r.origin = offset_ray(hit.position, -ng);
+                    r.direction = normalize(refr);
                     continue;
                 }
-                ++depth;
-                alpha_floor = SECONDARY_ALPHA_FLOOR;
-                r.origin = offset_ray(hit.lifted_position, ng);
-                r.direction = refl;
-                continue;
-            }
+            } else {
+                // Air -> Plastic bead entry or non-bead thin slab (Prepare).
+                bool surface_reflects = !matte && (!toolpath || hit.bead || first_wall);
+                float refl_alpha = (!first_wall && toolpath) ? max(alpha, SECONDARY_ALPHA_FLOOR) : alpha;
+                if (surface_reflects) {
+                    if (lit_front) {
+                        key_weight = throughput * (ggx_reflection(v, l, ns, refl_alpha, IOR) * KEY_IRRADIANCE);
+                        if (!first_wall && toolpath) {
+                            float kl = luminance(key_weight);
+                            if (kl < 0.005)
+                                key_weight = vec3(0.0);
+                            else if (kl > INDIRECT_CLAMP)
+                                key_weight *= INDIRECT_CLAMP / kl;
+                        }
+                    }
+                    if (dot(fill_dir, ng) > 0.0)
+                        contribute(throughput * (ggx_reflection(v, fill_dir, ns, max(refl_alpha, FILL_ALPHA), IOR) * FILL_IRRADIANCE), depth);
+                }
 
-            throughput *= (1.0 - f) / (1.0 - p_reflect);
-            ++trans;
-            if (rand() < straight) {
-                queue_shadow(shadow_origin, l, key_weight, depth, false, highlight_keep);
-                throughput *= tint;
-                if (!chain && max3(throughput) < 0.01) {
-                    done = true;
+                float h_alpha = hit.bead ? alpha : refl_alpha;
+                vec3 h = ns;
+                float f = 0.0;
+                if (surface_reflects) {
+                    h = sample_ggx_vndf(v, ns, h_alpha, sample_2d(vertex_dimension(step, D_BSDF)));
+                    float v_h = dot(v, h);
+                    if (v_h <= 0.0) {
+                        h = ns;
+                        v_h = dot(v, ns);
+                    }
+                    f = fresnel_dielectric(v_h, IOR);
+                }
+                // Choosing the reflection with probability f alone leaves it rare while it often sees a
+                // much brighter environment than the light coming through the absorbing wall: weigh the
+                // transmission by the wall's best channel instead, and correct with f / p.
+                float t_estimate = (1.0 - f) * (straight * max3(tint) + (1.0 - straight) * max3(albedo));
+                float p_reflect = f > 0.0 ? f / max(f + t_estimate, 1e-6) : 0.0;
+                if (f > 0.0 && rand() < p_reflect) {
+                    queue_shadow(shadow_origin, l, key_weight, depth, false, highlight_keep);
+                    // A microfacet reflection below the surface would lose the sample and leave a black
+                    // pixel on grazing edges: fall back to the mirror direction of the facet.
+                    vec3 refl = reflect(-v, h);
+                    if (dot(refl, ng) <= 0.0)
+                        refl = reflect(-v, ng);
+                    throughput *= ggx_g1(max(dot(ns, refl), 1e-3), h_alpha * h_alpha) * (f / p_reflect);
+                    chain = false;
+                    wall_front = -1.0;
+                    if (depth >= max_bounces) {
+                        if ((!toolpath || first_wall) && hit.front_face)
+                            contribute(throughput * sky_radiance(refl), depth);
+                        done = true;
+                        continue;
+                    }
+                    ++depth;
+                    alpha_floor = SECONDARY_ALPHA_FLOOR;
+                    r.origin = offset_ray(hit.lifted_position, ng);
+                    r.direction = refl;
                     continue;
                 }
-                r.origin = offset_ray(hit.position, -ng);
-                continue;
+
+                if (f > 0.0)
+                    throughput *= (1.0 - f) / (1.0 - p_reflect);
+                ++trans;
+                if (rand() < straight) {
+                    queue_shadow(shadow_origin, l, key_weight, depth, false, highlight_keep);
+                    throughput *= tint;
+                    if (hit.bead) {
+                        chain = false;
+                        vec3 n_ref = bead_refract_normal(ng, v, bead_dim);
+                        vec3 h_ref = n_ref;
+                        if (!matte) {
+                            h_ref = sample_ggx_vndf(v, n_ref, alpha, sample_2d(vertex_dimension(step, D_BSDF)));
+                            if (dot(v, h_ref) <= 0.0)
+                                h_ref = n_ref;
+                        }
+                        vec3 refr = refract(-v, h_ref, 1.0 / IOR);
+                        if (dot(refr, refr) < 1e-6 || dot(refr, -n_ref) <= 0.0)
+                            refr = refract(-v, n_ref, 1.0 / IOR);
+                        r.direction = dot(refr, refr) > 1e-6 ? normalize(refr) : -v;
+                    }
+                    if ((!chain && max3(throughput) < 0.01) || (chain && max3(throughput) < 0.001)) {
+                        done = true;
+                        continue;
+                    }
+                    r.origin = offset_ray(hit.position, -ng);
+                    continue;
+                }
             }
 
             // Diffused by the wall: Lambertian in the filament color, on the side the light came from
@@ -1916,6 +2088,7 @@ void trace_path(Ray ray, out vec3 radiance, out float coverage, out vec3 bed_ter
 
         // Opaque filament.
         chain = false;
+        wall_front = -1.0;
         float f_v = fresnel_dielectric(dot(ns, v), IOR);
         bool key_up = dot(l, ng) > 0.0;
         vec3 key_diffuse = vec3(0.0);
@@ -2024,6 +2197,16 @@ void trace_path(Ray ray, out vec3 radiance, out float coverage, out vec3 bed_ter
         }
         r = next_ray;
         done = next_done;
+    }
+
+    if (!done) {
+#ifndef PT_OPAQUE_ONLY
+        if (wall_front >= 0.0) {
+            float f_wall = max(distance(r.origin, wall_start) - wall_front, 0.0);
+            contribute(throughput * fused_volume_radiance(r.direction, last_bead_albedo, last_bead_opacity, f_wall), depth);
+        } else
+#endif
+            contribute(throughput * sky_radiance(r.direction), depth);
     }
 
     radiance = g_radiance;
