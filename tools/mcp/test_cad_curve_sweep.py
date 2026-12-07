@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Checks sketch_curve_3d, and the sweep a curve carries, against the closed forms the entry writes out.
+"""Checks construct_curve_3d, and the sweep a curve carries, against the closed forms the entry writes out.
 Its design is the test_cad_curve_sweep entry of tools/mcp/test-entries/design.md.
 
     tools/mcp/orca_mcp.py launch --cad
     tools/mcp/test_cad_curve_sweep.py
 
 Every part makes its own project and design, and O is the design's modeling_origin, (125, 125, 0). The curve's points
-are world coordinates, so O is not added to them, while every position a reply gives is read back through it. The path
+are written from O, as every position a reply gives is read back through it. The path
 is the straight 30 from O up, so the tube the circle of radius 2 sweeps along it is a closed form, pi 4 30, held to
 1e-2 on its volume and to 1e-2 on the corners of its bounding box (the display mesh). `smooth` and `closed` are left alone, as is a path
 with a corner. The file check saves its part to curve.3mf in a temporary folder; the last design is left
@@ -81,10 +81,10 @@ def design_start(client):
 
 
 def straight_curve(client, origin):
-    """The entry's curve and nothing else: the straight 30 from O up. Its points are world coordinates, so O is
-    written into them and never added to them. Returns the curve's feature index, which solid_sweep takes as path."""
-    points = [list(origin), [origin[0], origin[1], origin[2] + 30]]
-    return cad(client, "sketch_curve_3d", points=points)["feature_index"]
+    """The entry's curve and nothing else: the straight 30 from O up, written from O. Returns the curve's feature
+    index, which solid_sweep takes as path."""
+    points = [[0, 0, 0], [0, 0, 30]]
+    return cad(client, "construct_curve_3d", points=points)["feature_index"]
 
 
 def circle_sketch(client, plane, center, radius):
@@ -184,14 +184,14 @@ def scenario_refused(client, test):
     design_start(client)
     before = state(client)
     test.refused("a curve of one point is refused as an invalid argument",
-                 lambda: cad(client, "sketch_curve_3d", points=[[125, 125, 0]]), code="invalid_argument")
+                 lambda: cad(client, "construct_curve_3d", points=[[125, 125, 0]]), code="invalid_argument")
     unchanged(test, "the refused curve of one point", before, state(client))
     test.refused("a curve of two equal points is refused as an invalid argument",
-                 lambda: cad(client, "sketch_curve_3d", points=[[125, 125, 0], [125, 125, 0]]),
+                 lambda: cad(client, "construct_curve_3d", points=[[125, 125, 0], [125, 125, 0]]),
                  code="invalid_argument", words="at least two distinct points")
     unchanged(test, "the refused curve of two equal points", before, state(client))
     test.refused("a curve of points of two numbers is refused as an invalid argument",
-                 lambda: cad(client, "sketch_curve_3d", points=[[125, 125], [155, 125]]),
+                 lambda: cad(client, "construct_curve_3d", points=[[125, 125], [155, 125]]),
                  code="invalid_argument", words="[x, y, z]")
     unchanged(test, "the refused curve of two numbers", before, state(client))
 

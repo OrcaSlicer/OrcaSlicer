@@ -460,7 +460,7 @@ std::function<int(const std::string& name)> cad_dressup(CadDocument& doc, const 
 // it checks every argument and returns the call that adds the feature, without rebuilding. Throws std::runtime_error.
 std::function<int(const std::string& name)> cad_sheet(CadDocument& doc, const std::string& command, const nlohmann::json& params);
 
-// sketch_curve_3d: a free 3D polyline or spline through params.points ([x, y, z] triples, used as given), a sweep
+// construct_curve_3d: a free 3D polyline or spline through params.points ([x, y, z] triples, used as given), a sweep
 // path. Like cad_sheet() it checks every argument and returns the call that adds the feature, without rebuilding.
 // Throws std::runtime_error.
 std::function<int(const std::string& name)> cad_curve_3d(CadDocument& doc, const nlohmann::json& params);

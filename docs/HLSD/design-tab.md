@@ -437,7 +437,7 @@ on, rather than acting on another face or edge.
 
 `feature_rollback` moves the history bar as one undo step (`CadDocument::set_rollback()`), so undo puts the bar
 back; dragging the bar in the Feature tree takes no step. `design_describe` reports it as `rollback_index`, and
-`sketch_curve_3d` takes world coordinates, not offsets from the modeling origin.
+`construct_curve_3d` takes its points from the modeling origin, as the other commands do.
 
 The commands add features through the kernel calls the cards use, named as the cards name them,
 one checkpoint per call. A rebuild that fails is taken back with `CadDocument::rollback()`, which

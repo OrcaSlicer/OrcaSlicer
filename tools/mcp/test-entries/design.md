@@ -509,14 +509,14 @@ screenshots unchecked, slow_build has no time bound, and the examples only run.
 ## `test_cad_curve_sweep`
 `test_cad_curve_sweep.py` · Python
 
-**Tests:** `sketch_curve_3d`, a free 3D polyline used as a sweep path.
+**Tests:** `construct_curve_3d`, a free 3D polyline used as a sweep path.
 
-**Starts from:** `start(client)` on the Generic Klipper Printer, `reset_switches()`, `exact_numbers`, its own `project_new` and `design_new` per part; O is `modeling_origin`, (125, 125, 0). The curve's points are world coordinates: `modeling_origin` is not added.
+**Starts from:** `start(client)` on the Generic Klipper Printer, `reset_switches()`, `exact_numbers`, its own `project_new` and `design_new` per part; O is `modeling_origin`, (125, 125, 0). The curve's points are written from O.
 
 **Leaves:** `curve.3mf` in a temporary folder.
 
 **Decides by:** Exits 1 when any check fails. Volumes ± 1e-2.
-- straight: `sketch_curve_3d {points: [O, O + (0, 0, 30)]}`: one feature of the curve's type, no body, `undo_depth` 1. A sketch on XY with a circle of radius 2 at its (0, 0), `solid_sweep` along the curve: one body, volume 376.9911 (pi 4 30), bbox z 0 to 30, x and y O ± 2 within 0.01 (the display mesh).
+- straight: `construct_curve_3d {points: [(0, 0, 0), (0, 0, 30)]}`: one feature of the curve's type, no body, `undo_depth` 1. A sketch on XY with a circle of radius 2 at its (0, 0), `solid_sweep` along the curve: one body, volume 376.9911 (pi 4 30), bbox z 0 to 30, x and y O ± 2 within 0.01 (the display mesh).
 - undo: one `undo` (history design) takes the sweep away, a second the sketch, a third the curve; `redo` three times brings volume 376.9911 back.
 - file: save, `project_new`, open: the same feature types and volume 376.9911.
 - Refused on a new design, error code `invalid_argument`: one point; two equal points ("at least two distinct points"); points of two numbers ("[x, y, z]"). Each leaves no feature and `undo_depth` 0.

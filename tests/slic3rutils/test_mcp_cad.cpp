@@ -1661,7 +1661,7 @@ TEST_CASE("the Design commands are the design's, under its headings", "[Mcp][CAD
          {"design_new", "design_describe", "design_import_step", "design_import_mesh", "design_export_step", "design_commit_to_plate", "design_set_variable",
           "design_select", "design_confirm_tool", "design_cancel_tool", "design_sheet_rule"}},
         {"Sketch",
-         {"sketch_create", "sketch_curve_3d", "sketch_finish", "sketch_cancel", "sketch_describe", "sketch_validate", "sketch_select", "sketch_edit", "sketch_draw",
+         {"sketch_create", "sketch_finish", "sketch_cancel", "sketch_describe", "sketch_validate", "sketch_select", "sketch_edit", "sketch_draw",
           "sketch_text", "sketch_insert_svg", "sketch_mirror", "sketch_pattern", "sketch_project", "sketch_dimension",
           "sketch_set_value", "sketch_fillet", "sketch_chamfer", "sketch_trim", "sketch_extend", "sketch_offset",
           "sketch_transform", "sketch_blend_curve", "sketch_toggle_construction", "sketch_delete", "sketch_repair",
@@ -1671,7 +1671,7 @@ TEST_CASE("the Design commands are the design's, under its headings", "[Mcp][CAD
           "solid_shell", "solid_draft", "solid_delete_face", "solid_boolean", "solid_split", "solid_align", "solid_list_align_types",
           "solid_sheet_base", "solid_sheet_flange", "solid_sheet_contour", "solid_sheet_hem", "solid_sheet_unfold", "solid_sheet_refold"}},
         {"Surface", {"surface_extrude", "surface_revolve", "surface_loft", "surface_patch", "surface_offset"}},
-        {"Construct", {"construct_plane", "construct_axis", "construct_coordinate_system", "construct_helix"}},
+        {"Construct", {"construct_plane", "construct_axis", "construct_coordinate_system", "construct_helix", "construct_curve_3d"}},
         {"Inspect", {"design_measure", "design_interference", "body_describe", "body_mass_properties", "design_print_check", "design_show_dimensions", "body_section", "body_compare"}},
         {"Bodies", {"body_transform", "body_set", "body_delete", "body_place"}},
         {"History",
@@ -6451,15 +6451,15 @@ TEST_CASE("design_print_check reports bed contact and overhangs of a body, chang
     CHECK_THAT(doc.body_mass_properties(0).volume, WithinAbs(5500.0, 1e-3));
 }
 
-TEST_CASE("sketch_curve_3d records a path in world coordinates and refuses a degenerate one", "[Mcp][CAD]")
+TEST_CASE("construct_curve_3d records a path from the modeling origin and refuses a degenerate one", "[Mcp][CAD]")
 {
     CadDocument doc;
     doc.modeling_origin = Vec3d(125, 125, 0);
     GUI::Mcp::cad_curve_3d(doc, {{"points", {{1, 2, 3}, {4, 5, 6}, {7, 8, 9}}}, {"smooth", true}})("3D Sketch");
     REQUIRE(doc.features.size() == 1);
     CHECK(doc.features[0].type == CadFeatureType::Sketch3D);
-    CHECK(doc.features[0].sk3_points.front().isApprox(Vec3d(1, 2, 3)));   // as given: no modeling origin added
-    CHECK(doc.features[0].sk3_points.back().isApprox(Vec3d(7, 8, 9)));
+    CHECK(doc.features[0].sk3_points.front().isApprox(Vec3d(126, 127, 3)));   // from the modeling origin
+    CHECK(doc.features[0].sk3_points.back().isApprox(Vec3d(132, 133, 9)));
     CHECK(doc.features[0].sk3_smooth);
     CHECK_FALSE(doc.features[0].sk3_closed);
 
@@ -6777,4 +6777,21 @@ TEST_CASE("a dimension's name and binding stay on it when the sketch is edited",
         CHECK(doc.features[sk].dim_names.empty());
         CHECK(doc.features[sk].expr.empty());
     }
+}
+
+TEST_CASE("the 3D curve's points are relative to the modeling origin, and its card edits them", "[Mcp][CAD]")
+{
+    CadDocument doc;
+    doc.modeling_origin = Vec3d(125, 105, 0);
+    const int at = GUI::Mcp::cad_curve_3d(doc, {{"points", {{0, 0, 0}, {0, 0, 30}}}})("Curve");
+    REQUIRE(doc.features[at].sk3_points.size() == 2);
+    CHECK((doc.features[at].sk3_points[0] - Vec3d(125, 105, 0)).norm() < 1e-9);
+    CHECK((doc.features[at].sk3_points[1] - Vec3d(125, 105, 30)).norm() < 1e-9);
+    const json card = GUI::Mcp::cad_feature_json(doc, at);
+    INFO(card.dump());
+    CHECK(card.at("params").value("sk3_points", json()) == json({{0.0, 0.0, 0.0}, {0.0, 0.0, 30.0}}));
+    CHECK(card.at("params").value("sk3_smooth", json()) == false);
+    CHECK(card.at("params").value("sk3_closed", json()) == false);
+    for (const char* field : {"sk3_points", "sk3_smooth", "sk3_closed"})
+        CHECK(std::count(card.at("editable").begin(), card.at("editable").end(), json(field)) == 1);
 }

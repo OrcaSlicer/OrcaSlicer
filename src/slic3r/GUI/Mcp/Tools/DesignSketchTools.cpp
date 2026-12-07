@@ -1594,7 +1594,7 @@ json action_sketch_text(DesignPanel* panel, const json& params)
     return r;
 }
 
-json action_sketch_curve_3d(DesignPanel* panel, const json& params)
+json action_construct_curve_3d(DesignPanel* panel, const json& params)
 {
     const auto add = cad_curve_3d(panel->mcp_doc(), params);
     return add_feature(panel, "feature_index", [&] { return add(panel->mcp_feature_name(_L("3D Sketch"))); });
@@ -1691,7 +1691,7 @@ std::function<int(const std::string& name)> cad_curve_3d(CadDocument& doc, const
     for (const json& v : given) {
         if (!v.is_array() || v.size() != 3 || !v[0].is_number() || !v[1].is_number() || !v[2].is_number())
             throw std::runtime_error("points must be an array of [x, y, z]");
-        pts.push_back(Vec3d(v[0].get<double>(), v[1].get<double>(), v[2].get<double>()));
+        pts.push_back(Vec3d(v[0].get<double>(), v[1].get<double>(), v[2].get<double>()) + doc.modeling_origin);
     }
     // A curve through one point, or through points closer than the kernel's tolerance, is no path.
     int distinct = 0;
@@ -1836,7 +1836,7 @@ void sketch_silent_forms(std::vector<SilentForm>& forms)
         {"sketch_text",                  action_sketch_text},
         {"sketch_insert_svg",            action_sketch_insert_svg},
         {"sketch_blend_curve",           action_sketch_blend_curve},
-        {"sketch_curve_3d",              action_sketch_curve_3d},
+        {"construct_curve_3d",              action_construct_curve_3d},
         {"sketch_create",                action_sketch_create},
         {"sketch_finish",                action_sketch_finish},
         {"sketch_cancel",                action_sketch_cancel},
