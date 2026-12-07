@@ -302,9 +302,9 @@ ObjectList::ObjectList(wxWindow* parent) :
             m_painted_modifier_id = ObjectID();
             selection_changed();
         }
-#ifndef __WXMSW__
+#ifdef __WXOSX__
         set_tooltip_for_item(this->get_mouse_position_in_control());
-#endif //__WXMSW__
+#endif //__WXOSX__
 
 #ifndef __WXOSX__
         list_manipulation(mouse_pos);
@@ -328,14 +328,14 @@ ObjectList::ObjectList(wxWindow* parent) :
     Bind(wxEVT_CHAR, [this](wxKeyEvent& event) { key_event(event); }); // doesn't work on OSX
 #endif
 
-#ifdef __WXMSW__
+#ifndef __WXOSX__
     GetMainWindow()->Bind(wxEVT_MOTION, [this](wxMouseEvent& event) {
         // BBS
         // this->SetFocus();
         set_tooltip_for_item(this->get_mouse_position_in_control());
         event.Skip();
     });
-#endif //__WXMSW__
+#endif //__WXOSX__
 
     Bind(wxEVT_DATAVIEW_ITEM_CONTEXT_MENU,  &ObjectList::OnContextMenu,     this);
 
@@ -1685,9 +1685,9 @@ void ObjectList::list_manipulation(const wxPoint& mouse_pos, bool evt_context_me
 	        extruder_editing();
 	}
 
-#ifndef __WXMSW__
+#ifdef __WXOSX__
     GetMainWindow()->SetToolTip(""); // hide tooltip
-#endif //__WXMSW__
+#endif //__WXOSX__
 }
 
 void ObjectList::show_context_menu(const bool evt_context_menu)
