@@ -76,6 +76,7 @@ static const int RightExtruderIdx = 1;
 
 int getExtruderNozzleCount(PresetBundle *preset_bundle, int extruder_id, NozzleVolumeType volume_type)
 {
+    if (preset_bundle && preset_bundle->nozzle_inventory.active()) return preset_bundle->nozzle_inventory.count(extruder_id, volume_type);
     if (!preset_bundle)
         return 0;
     auto *opt = preset_bundle->printers.get_edited_preset().config.option<ConfigOptionStrings>("extruder_nozzle_stats");
@@ -90,6 +91,7 @@ int getExtruderNozzleCount(PresetBundle *preset_bundle, int extruder_id, NozzleV
 
 int getExtruderNozzleCountTotal(PresetBundle *preset_bundle, int extruder_id)
 {
+    if (preset_bundle && preset_bundle->nozzle_inventory.active()) return preset_bundle->nozzle_inventory.count(extruder_id);
     if (!preset_bundle)
         return 0;
     auto *opt = preset_bundle->printers.get_edited_preset().config.option<ConfigOptionStrings>("extruder_nozzle_stats");
@@ -292,6 +294,8 @@ void seedExtruderNozzleStats(PresetBundle *preset_bundle)
 {
     if (!preset_bundle)
         return;
+    preset_bundle->nozzle_inventory.select_printer(preset_bundle->printers);
+    if (preset_bundle->nozzle_inventory.active()) return;
     auto *max_nozzle_count   = preset_bundle->printers.get_edited_preset().config.option<ConfigOptionIntsNullable>("extruder_max_nozzle_count");
     auto *nozzle_volume_type = preset_bundle->project_config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type");
 
@@ -314,6 +318,7 @@ void seedExtruderNozzleStats(PresetBundle *preset_bundle)
 
 void onNozzleVolumeTypeSwitch(PresetBundle *preset_bundle, int extruder_id, NozzleVolumeType type)
 {
+    if (preset_bundle && preset_bundle->nozzle_inventory.active()) { preset_bundle->nozzle_inventory.refresh_mirror(); return; }
     if (!preset_bundle)
         return;
     // Machine-synced stats carry the device's per-type breakdown; a flow switch must not collapse it.

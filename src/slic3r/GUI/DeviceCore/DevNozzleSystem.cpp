@@ -1,3 +1,4 @@
+#include <cstdint>
 #include "DevExtruderSystem.h"
 
 #include "DevNozzleRack.h"
@@ -578,6 +579,11 @@ void DevNozzleSystemParser::ParseV2_0(const json& device_json, DevNozzleSystem* 
 
             const auto& njon = it.value();
             nozzle_obj.m_nozzle_id = DevUtil::get_hex_bits(njon["id"].get<int>(), 0);
+            if (njon.contains("addr_id") && njon["addr_id"].is_number_integer())
+                nozzle_obj.m_addr_id = njon["addr_id"].get<int>();
+            const int wire_id = njon["id"].get<int>();
+            if (nozzle_json.contains("exist") && nozzle_json["exist"].is_number_integer() && wire_id >= 0 && wire_id < 32)
+                nozzle_obj.m_present = (nozzle_json["exist"].get<uint32_t>() & (uint32_t(1) << wire_id)) != 0;
             nozzle_obj.m_diameter = njon["diameter"].get<float>();
             s_parse_nozzle_type(njon["type"].get<std::string>(), nozzle_obj);
             if (njon.contains("stat"))/*maybe not contains*/

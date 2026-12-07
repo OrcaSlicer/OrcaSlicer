@@ -2143,7 +2143,8 @@ static PresetCollection* get_preset_collection(Preset::Type type, PresetBundle* 
 //------------------------------------------
 static std::string get_selection(PresetComboBox* preset_combo)
 {
-    return into_u8(preset_combo->GetString(preset_combo->GetSelection()));
+    // The preset name, not the label: in multi-diameter mode a printer or process shows another label.
+    return preset_combo->preset_name_for_selection(preset_combo->GetSelection());
 }
 
 void DiffPresetDialog::create_presets_sizer()
@@ -2503,6 +2504,12 @@ void DiffPresetDialog::update_tree()
                              left_config.opt<ConfigOptionStrings>("extruder_colour")->values.size() < right_congig.opt<ConfigOptionStrings>("extruder_colour")->values.size() ?
                              presets->dirty_options(right_preset, left_preset, deep_compare) :
                              presets->dirty_options(left_preset, right_preset, deep_compare);
+        // Studio: in multi-diameter mode the options resolved per nozzle diameter show as "Auto" and are not compared.
+        if ((type == Preset::TYPE_PRINTER || type == Preset::TYPE_PRINT) &&
+            multi_nozzle_diameter_mode_enabled(wxGetApp().preset_bundle->project_config))
+            dirty_options.erase(std::remove_if(dirty_options.begin(), dirty_options.end(),
+                                               [](const std::string &key) { return is_multi_nozzle_auto_option(key); }),
+                                dirty_options.end());
 
         if (dirty_options.empty()) {
             //bottom_info = _L("Presets are the same");

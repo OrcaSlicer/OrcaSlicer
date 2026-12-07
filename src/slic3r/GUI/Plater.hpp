@@ -374,6 +374,19 @@ public:
     void decompose_filament_color(int filament_idx);
     void recalc_filament_scroll_sizes();
     void update_mixed_filament_list();
+    // Hotend rack (Bambu Lab P3C): the corner notifications for filaments the current plate prints with a nozzle
+    // they cannot use, and the Nozzle Settings dialog.
+    void update_incompatible_nozzle_notifications();
+    void open_rack_settings();
+    // `target_printer` (turning the mode on only): a printer preset derived from the canonical printer to land on.
+    bool apply_multi_nozzle_diameter_mode(bool enabled, const std::string &target_printer = {});
+    // True when the pick was handled here: a single-diameter variant (system or user/project printer) of the rack
+    // printer picked in multi-diameter mode.
+    bool select_printer_across_multi_nozzle_mode(const std::string &preset_name, bool allow_canonical = false);
+    // Studio (the ">single" / ">multi" entries of the printer settings combo): leave multi-diameter mode onto the
+    // single-diameter printer `preset_name`, or turn the mode on landing on `preset_name`.
+    bool switch_printer_multi_nozzle_mode(const std::string &preset_name, bool to_multi);
+    void sync_multi_nozzle_mode_from_project();
     // The mixed filaments the sidebar marks broken, as 0-based filament indices: a component deleted or past the physical
     // filaments, fewer than two components, or components of different filament types.
     std::vector<size_t> broken_mixed_filaments() const;

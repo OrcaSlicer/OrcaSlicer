@@ -1073,6 +1073,78 @@ void PresetBundle::stamp_printer_nozzle_diameter_mode()
             multi_nozzle_diameter_mode_enabled(project_config) ? "multi" : "single";
 }
 
+bool PresetBundle::is_other_multi_nozzle_mode_process_preset(const Preset &preset) const
+{
+    if (preset.is_system || preset.is_default)
+        return false;
+    const Preset *printer_base = printers.get_preset_base(printers.get_edited_preset());
+    if (printer_base == nullptr || !printer_base->is_system || !supports_multi_nozzle_diameter_mode(printer_base->config))
+        return false;
+    // Untagged presets predate the tag, when only single-diameter mode existed.
+    const bool preset_multi = process_nozzle_diameter_mode_tag(preset.config) == "multi";
+    return preset_multi != multi_nozzle_diameter_mode_enabled(project_config);
+}
+
+bool PresetBundle::is_multi_nozzle_user_printer_preset(const Preset &preset) const
+{
+    if (preset.is_system || preset.is_default)
+        return false;
+    const Preset *base = printers.get_preset_base(preset);
+    if (base == nullptr || !base->is_system || !supports_multi_nozzle_diameter_mode(base->config) ||
+        base->config.opt_string("printer_variant") != canonical_multi_nozzle_printer_variant())
+        return false;
+    const std::string tag = printer_nozzle_diameter_mode_tag(preset.config);
+    if (tag == "multi")
+        return true;
+    if (tag == "single")
+        return false;
+    return preset.name.find("Multiple nozzle") != std::string::npos;
+}
+
+PresetBundle::SingleDiameterNozzleCheck PresetBundle::check_single_diameter_filament_nozzle(size_t idx) const
+{
+    SingleDiameterNozzleCheck state;
+    if (idx >= filament_presets.size())
+        return state;
+    state.diameter = printers.get_edited_preset().config.opt_string("printer_variant");
+    std::set<NozzleVolumeType> flows;
+    bool any_slot = false;
+    for (const NozzleSlot &slot : nozzle_inventory.slots(0)) {
+        if (slot.status != NozzleSlotStatus::Normal) continue;
+        any_slot = true;
+        if (slot.diameter == state.diameter) flows.insert(slot.volume_type);
+    }
+    // An empty rack: the project's nozzle flow (Studio: collect_installed_nozzle_variants).
+    if (!any_slot)
+        if (const auto *types = project_config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type"); types && !types->values.empty())
+            flows.insert(NozzleVolumeType(types->values.front()));
+
+    std::vector<std::string> variants;
+    bool                     complete = false, wide = false;
+    if (const Preset *preset = filaments.find_preset(filament_presets[idx], false)) {
+        state.custom_preset = !preset->is_system;
+        if (const auto *opt = preset->config.option<ConfigOptionStrings>("filament_extruder_variant"))
+            variants = opt->values;
+        complete = filaments.is_bbl_brand_filament(*preset);
+        const auto *filament_diameter = preset->config.option<ConfigOptionFloats>("filament_diameter");
+        wide = filament_diameter && !filament_diameter->values.empty() && filament_diameter->values.front() > 2.5;
+    }
+    // A 2.85 mm filament prints with the TPU285 hotend only, and nothing else does.
+    auto printable = [&](NozzleVolumeType type) {
+        return is_nozzle_printable_for_filament(type, variants, complete) && wide == (type == nvtTPU285);
+    };
+    const bool needs_tpu = wide || (!variants.empty() && std::all_of(variants.begin(), variants.end(),
+        [](const std::string &variant) { return convert_to_nvt_type(variant) == nvtTPU285; }));
+    state.incompatible = needs_tpu ? flows.count(nvtTPU285) == 0 : !flows.empty() && std::none_of(flows.begin(), flows.end(), printable);
+    if (!state.incompatible)
+        return state;
+    // The flow the slot would print on: the grouping never picks one it cannot print, so the first one carried.
+    state.type             = flows.empty() ? nvtStandard : *flows.begin();
+    state.flow_unprintable = !printable(state.type);
+    state.missing          = flows.count(state.type) == 0 && !state.custom_preset;
+    return state;
+}
+
 bool PresetBundle::set_multi_nozzle_diameter_mode(bool enabled)
 {
     if (enabled) {
@@ -6671,6 +6743,9 @@ void PresetBundle::load_config_file_config(const std::string &name_or_path, bool
         // Load the project config values. In published mode only the plate/bed geometry keys
         // cross over (the receiver must not inherit the author's filament/purge data).
         this->project_config.apply_only(config, is_published ? s_project_options_published : s_project_options);
+        // Studio (Plater load_files): the stored flag, inferred for a project saved before it existed.
+        project_config.option<ConfigOptionBool>("multi_nozzle_diameter_mode", true)->value =
+            !is_published && project_multi_nozzle_diameter_mode(config);
         if (is_published || !config.has("filament_diameter_map"))
             project_config.option<ConfigOptionStrings>("filament_diameter_map", true)->values.clear();
         // A project saved without the multi-diameter support gaps has them on auto.

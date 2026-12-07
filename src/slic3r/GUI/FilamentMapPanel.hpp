@@ -6,6 +6,7 @@
 #include "DragDropPanel.hpp"
 #include "wxExtensions.hpp"
 #include "Widgets/Label.hpp"
+#include <libslic3r/Config.hpp>
 #include <wx/event.h>
 #include <wx/panel.h>
 #include <map>
@@ -55,6 +56,26 @@ std::optional<NozzleShortage> manual_map_nozzle_shortage(const NozzleInventory& 
                                                          const std::vector<int>& filaments,
                                                          const std::vector<int>& filament_map,
                                                          const std::vector<int>& filament_volume_map);
+
+// ---- Single-extruder hotend rack (Bambu Lab P3C), after Bambu Studio's FilamentMapPanel.cpp ----
+// Whether `config` describes a printer with one extruder and a rack of hotends.
+bool is_rack_printer(const ConfigBase& config);
+// The rack slot the AMS feeds (Studio's ams_nozzle_idx, slot 1), or -1 when no AMS is configured or that slot is
+// empty (Studio: rack_ams_nozzle_idx).
+int rack_ams_nozzle_idx(const ConfigBase& config);
+// Whether the printer offers no filament grouping choice at all, so neither the Slice button popup, the plate's
+// grouping icon nor the grouping dialog are shown (Studio: should_skip_filament_grouping). Only rack printers are
+// ever skipped; every other printer keeps Orca's own rules.
+bool should_skip_filament_grouping(const ConfigBase& config);
+// Whether the grouping dialog offers its Custom page (Studio: can_customize_filament_grouping). On a rack this
+// needs installed nozzles of at least two flow types at the active diameter.
+bool can_customize_filament_grouping(const ConfigBase& config);
+// Cheap per-frame forms for the plate toolbar, read from the edited printer preset and the project: whether the
+// printer is a rack, and whether its plates show the grouping icon (a rack that does not skip grouping).
+bool edited_printer_is_rack();
+bool rack_filament_grouping_shown();
+// The automatic grouping modes a rack printer offers (Studio: get_single_ext_multi_nozzle_auto_modes).
+std::vector<FilamentMapMode> get_single_ext_multi_nozzle_auto_modes(const ConfigBase& config);
 
 // Fired by the manual panel's validation timer: the event int is 1 when the current manual
 // grouping is printable with the installed nozzles, 0 when some zone has no matching nozzle.
@@ -110,6 +131,51 @@ private:
     wxTimer *m_timer;
     int      m_invalid_id{-1};
     bool     m_force_validation{false};
+};
+
+// The Custom page of the grouping dialog on a rack printer (Studio: FilamentMapMultiNozzlePanel, "Set filament
+// placement"): one drop zone per nozzle flow type installed at the active diameter. Every filament stays on
+// extruder 1; the zone gives its entry of filament_volume_map.
+class FilamentMapMultiNozzlePanel : public wxPanel
+{
+public:
+    FilamentMapMultiNozzlePanel(wxWindow                       *parent,
+                                const std::vector<std::string> &color,
+                                const std::vector<std::string> &type,
+                                const std::vector<int>         &filament_list,
+                                const std::vector<int>         &filament_map,
+                                const std::vector<int>         &filament_volume_map,
+                                const std::vector<int>         &filament_nozzle_map = {});
+    ~FilamentMapMultiNozzlePanel();
+
+    std::vector<int> GetFilamentMaps() const;
+    std::vector<int> GetFilamentVolumeMaps() const;
+    // The AMS group as filament_nozzle_map, as Bambu Studio stores it; empty without an AMS box.
+    std::vector<int> GetFilamentNozzleMaps() const;
+    bool Show(bool show = true) override;
+
+private:
+    void OnTimer(wxTimerEvent &evt);
+    void Relayout();
+
+    struct Zone
+    {
+        NozzleVolumeType type;
+        DragDropPanel   *panel;
+    };
+    std::vector<Zone>                       m_zones;
+    std::map<NozzleVolumeType, int>         m_counts;
+    Label                                  *m_errors{nullptr};
+    std::vector<int>                        m_filament_map;
+    std::vector<int>                        m_filament_volume_map;
+    std::vector<int>                        m_filament_nozzle_map;
+    // The AMS box of Bambu Studio: the rack slot of the AMS-fed nozzle, its flow type and its drop zone.
+    int                                     m_ams_nozzle_idx{-1};
+    NozzleVolumeType                        m_ams_volume_type{nvtStandard};
+    DragDropPanel                          *m_ams_zone{nullptr};
+    wxTimer                                *m_timer{nullptr};
+    bool                                    m_force_validation{false};
+    bool                                    m_last_valid{true};
 };
 
 class FilamentMapBtnPanel : public wxPanel

@@ -1798,6 +1798,41 @@ TEST_CASE("A multi diameter prime tower takes objects with different variable la
     CHECK(job.tower.count(1) == 1);
 }
 
+TEST_CASE("A project without the multi diameter flag opens in the mode its nozzle choices imply", "[MultiDiameter][Project]")
+{
+    // Bambu Studio (infer_multi_nozzle_diameter_mode, load_files): two nozzle diameters or more among the rack slots
+    // (extruder_nozzle_diameter) or the filament nozzle choices (filament_diameter_map) open it in multi-diameter mode.
+    struct Case { std::vector<double> rack; std::vector<std::string> chosen; bool multi; };
+    const Case test = GENERATE(Case{{0.4, 0.4, 0.4}, {"0.4", "0.4"}, false}, Case{{0.6, 0.4, 0.4}, {"0.4", "0.4"}, true},
+        Case{{0.4, 0.4}, {"0.4", "0.6"}, true}, Case{{0.4, 0.4}, {"0.4;0.6"}, true}, Case{{}, {}, false});
+    CAPTURE(test.rack, test.chosen);
+    DynamicPrintConfig config = p3c_config({"0.4", "0.4"});
+    config.option<ConfigOptionFloats>("extruder_nozzle_diameter", true)->values = test.rack;
+    config.option<ConfigOptionStrings>("filament_diameter_map", true)->values = test.chosen;
+    CHECK(infer_multi_nozzle_diameter_mode(config) == test.multi);
+    // The flag a project stored wins over what its choices imply.
+    config.set_deserialize_strict("multi_nozzle_diameter_mode", test.multi ? "0" : "1");
+    CHECK(project_multi_nozzle_diameter_mode(config) == !test.multi);
+    config.erase("multi_nozzle_diameter_mode");
+    CHECK(project_multi_nozzle_diameter_mode(config) == test.multi);
+    // Never on a printer that does not offer the mode, whatever the file holds.
+    DynamicPrintConfig other = config;
+    other.set_deserialize_strict("printer_model", "Bambu Lab X1 Carbon");
+    CHECK_FALSE(project_multi_nozzle_diameter_mode(other));
+    other.set_deserialize_strict("multi_nozzle_diameter_mode", "1");
+    CHECK_FALSE(project_multi_nozzle_diameter_mode(other));
+
+    // Opening the project.
+    PresetBundle library, bundle;
+    library.load_vendor_configs_from_json(PROFILES_DIR, "OrcaFilamentLibrary", PresetBundle::LoadSystem,
+        ForwardCompatibilitySubstitutionRule::Disable, nullptr, false);
+    bundle.load_vendor_configs_from_json(PROFILES_DIR, "BBL", PresetBundle::LoadSystem,
+        ForwardCompatibilitySubstitutionRule::Disable, &library, false);
+    REQUIRE(bundle.printers.select_preset_by_name("Bambu Lab P3C 0.4 nozzle", false));
+    bundle.load_config_model("test.3mf", std::move(config));
+    CHECK(multi_nozzle_diameter_mode_enabled(bundle.project_config) == test.multi);
+}
+
 namespace {
 
 // The Bambu Studio CLI runs of the manual grouping with an AMS (w18/bsams.sh): a P3C 0.4 with seven 0.4 Standard

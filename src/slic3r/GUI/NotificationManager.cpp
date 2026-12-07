@@ -31,6 +31,8 @@
 #include <iomanip>
 #include <iostream>
 
+#include <slic3r/GUI/FilamentMapPanel.hpp>
+#include <libslic3r/PrintConfig.hpp>
 #include <string>
 #include <utility>
 #include "libslic3r/Preset.hpp"
@@ -3708,6 +3710,18 @@ void NotificationManager::bbl_close_bed_filament_incompatible_notification()
 
 void NotificationManager::bbl_show_filament_map_invalid_notification_before_slice(const NotificationType type,const std::string& text)
 {
+    // Bambu Studio: a hotend rack with no grouping to edit gets no regroup link; in the multi-diameter mode the
+    // fix is the nozzle chosen in the filament row.
+    {
+        const auto full_config = wxGetApp().preset_bundle->full_config();
+        if (should_skip_filament_grouping(full_config)) {
+            std::string message = _u8L("Error:") + "\n" + text;
+            if (multi_nozzle_diameter_mode_enabled(full_config))
+                message += "\n" + _u8L("Please adjust the nozzle diameter/flow of the affected filament in the filament panel.");
+            push_notification_data({ type, NotificationLevel::ErrorNotificationLevel, 0, message }, 0);
+            return;
+        }
+    }
     auto callback = [](wxEvtHandler*) {
         auto plater = wxGetApp().plater();
         auto partplate = plater->get_partplate_list().get_curr_plate();
