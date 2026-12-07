@@ -282,9 +282,10 @@ def scenario_warnings(client, test):
     cad(client, "sketch_create", plane="XY")
     cad(client, "sketch_draw", type="rectangle_2_point", p0=[30, 30], p1=[40, 40])
     sketch = cad(client, "sketch_finish")["sketch_index"]
-    added = cad(client, "solid_extrude", sketch=sketch, distance=10, operation="join")
-    got = cad(client, "design_describe").get("feature_warnings", [])
-    test.equal("the join is reported", [w["feature"] for w in got], [added["feature_index"]])
+    cad(client, "solid_extrude", sketch=sketch, distance=10, operation="join")
+    after = cad(client, "design_describe")
+    got = after.get("feature_warnings", [])
+    test.equal("the join, the last feature, is reported", [w["feature"] for w in got], [len(after["features"]) - 1])
     test.equal("with a reason", [bool(w["reason"]) for w in got], [True])
 
 
