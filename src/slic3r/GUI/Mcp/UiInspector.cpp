@@ -2438,37 +2438,38 @@ void UiInspector::walk(wxWindow* w, int depth, std::vector<UiNode>& nodes, std::
             t.locator["within"] = label_of(tlw);
         push(std::move(node), std::move(t), nodes, omitted, o);
         child_depth = depth + 1;
-        // The parts the control draws itself, each listed as a checkbox of its own: a publish row's tick has
-        // no window a walk would find.
-        if (auto* targets = dynamic_cast<CustomHitTargets*>(w)) {
-            const wxPoint base  = client_pos_in_tlw(w);
-            wxWindow*     owner = owning_window(w);
-            for (const CustomHitTargets::Target& part : targets->hit_targets()) {
-                if (part.rect.IsEmpty())
-                    continue;
-                UiNode child;
-                child.kind    = "checkbox";
-                child.cls     = short_class(w);
-                child.label   = into_u8(part.label);
-                child.name    = part.name;
-                child.option  = part.name;
-                child.enabled = part.enabled;
-                child.checked = part.checked ? 1 : 0;
-                child.depth   = child_depth;
-                // The part's rect is logical, as the control draws it; the node's position is in device
-                // pixels, as every other node's is.
-                const wxPoint offset(w->FromDIP(part.rect.x), w->FromDIP(part.rect.y));
-                child.x = base.x + offset.x, child.y = base.y + offset.y;
-                child.w = w->FromDIP(part.rect.GetWidth()), child.h = w->FromDIP(part.rect.GetHeight());
-                UiTarget pt;
-                pt.kind    = UiTarget::Kind::Window;
-                pt.window  = w;
-                pt.part    = part.name;
-                pt.locator = {{"part", part.name}};
-                if (owner != nullptr && owner != w && owner != wxGetApp().mainframe)
-                    pt.locator["within"] = label_of(owner);
-                push(std::move(child), std::move(pt), nodes, omitted, o);
-            }
+    }
+    // The parts the control draws itself, each listed as a checkbox of its own: a publish row's tick has
+    // no window a walk would find. Listed even when the control is not a node of its own (OG_CustomCtrl is
+    // a plain panel): its parts are what a tool reaches.
+    if (auto* targets = dynamic_cast<CustomHitTargets*>(w)) {
+        const wxPoint base  = client_pos_in_tlw(w);
+        wxWindow*     owner = owning_window(w);
+        for (const CustomHitTargets::Target& part : targets->hit_targets()) {
+            if (part.rect.IsEmpty())
+                continue;
+            UiNode child;
+            child.kind    = "checkbox";
+            child.cls     = short_class(w);
+            child.label   = into_u8(part.label);
+            child.name    = part.name;
+            child.option  = part.name;
+            child.enabled = part.enabled;
+            child.checked = part.checked ? 1 : 0;
+            child.depth   = child_depth;
+            // The part's rect is logical, as the control draws it; the node's position is in device
+            // pixels, as every other node's is.
+            const wxPoint offset(w->FromDIP(part.rect.x), w->FromDIP(part.rect.y));
+            child.x = base.x + offset.x, child.y = base.y + offset.y;
+            child.w = w->FromDIP(part.rect.GetWidth()), child.h = w->FromDIP(part.rect.GetHeight());
+            UiTarget pt;
+            pt.kind    = UiTarget::Kind::Window;
+            pt.window  = w;
+            pt.part    = part.name;
+            pt.locator = {{"part", part.name}};
+            if (owner != nullptr && owner != w && owner != wxGetApp().mainframe)
+                pt.locator["within"] = label_of(owner);
+            push(std::move(child), std::move(pt), nodes, omitted, o);
         }
     }
     if (top && w == wxGetApp().mainframe && o.include_menus) {
