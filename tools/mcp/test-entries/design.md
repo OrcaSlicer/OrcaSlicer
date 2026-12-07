@@ -517,13 +517,14 @@ screenshots unchecked, slow_build has no time bound, and the examples only run.
 
 **Decides by:** Exits 1 when any check fails. Volumes ± 1e-2.
 - straight: `construct_curve_3d {points: [(0, 0, 0), (0, 0, 30)]}`: one feature of the curve's type, no body, `undo_depth` 1. A sketch on XY with a circle of radius 2 at its (0, 0), `solid_sweep` along the curve: one body, volume 376.9911 (pi 4 30), bbox z 0 to 30, x and y O ± 2 within 0.01 (the display mesh).
+- bent: `construct_curve_3d {points: [(0, 0, 0), (0, 0, 30), (20, 0, 50)]}` and the same sweep: one body, volume 732.4 within 5%, bbox reaching x O + 20 and z 50 from z 0.
 - undo: one `undo` (history design) takes the sweep away, a second the sketch, a third the curve; `redo` three times brings volume 376.9911 back.
 - file: save, `project_new`, open: the same feature types and volume 376.9911.
 - Refused on a new design, error code `invalid_argument`: one point; two equal points ("at least two distinct points"); points of two numbers ("[x, y, z]"). Each leaves no feature and `undo_depth` 0.
 
-**Not checked:** `smooth` and `closed` (no closed-form volume); a path with a corner.
+**Not checked:** `smooth` and `closed` (no closed-form volume).
 
-**Strength:** Partial: straight paths only.
+**Strength:** Partial: the bent path is held to its reach and its volume only roughly.
 
 ## `test_cad_named_dimensions`
 `test_cad_named_dimensions.py` · Python

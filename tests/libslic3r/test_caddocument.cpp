@@ -10369,6 +10369,11 @@ TEST_CASE("A 3D sketch builds a valid wire, sweeps a profile, and survives the r
     double chord = 0; for (size_t i = 1; i < pts.size(); ++i) chord += (pts[i] - pts[i - 1]).norm();
     CHECK(v > 0.8 * M_PI * 9.0 * 100.0);              // a smooth curve through the points is no longer than the legs
     CHECK(v < 1.1 * M_PI * 9.0 * chord);
+    // It followed the curve to its end: an extrude of the same volume would stay over the profile.
+    const BoundingBoxf3 reach = SketchEngine::tessellate(doc.bodies.front().shape).bounding_box();
+    CHECK(reach.max.x() > pts.back().x() - 1e-3);
+    CHECK(reach.max.y() > pts.back().y() - 1e-3);
+    CHECK(reach.max.z() > pts.back().z() - 1e-3);
 
     // Recipe round trip keeps the curve.
     CadDocument back;

@@ -131,6 +131,18 @@ def scenario_straight(client, test):
     test.near("the tube's upper corner is 2 above and 2 forward of O, at z 30", at(origin, hi), [2, 2, 30], MESH_T)
 
 
+def scenario_bent(client, test):
+    """A curve that turns 45 degrees: the tube has to arrive at its end, which no extrude of the circle reaches."""
+    origin = design_start(client)
+    path = cad(client, "construct_curve_3d", points=[[0, 0, 0], [0, 0, 30], [20, 0, 50]])["feature_index"]
+    test.equal("the sweep along the bent curve leaves one body", tube(client, path)["bodies"], 1)
+    test.near("the bent tube's volume, both legs", state(client)["volume"], 732.4, 0.05 * 732.4)
+    lo, hi = bbox(client)
+    hi = at(origin, hi)
+    test.equal("the bent tube reaches the curve's end in x and z", (hi[0] >= 20, hi[2] >= 50), (True, True))
+    test.near("and starts at z 0", at(origin, lo)[2], 0, MESH_T)
+
+
 def scenario_undo(client, test):
     """The three steps the design takes back and the three it puts on again."""
     origin = design_start(client)
@@ -204,6 +216,7 @@ def main():
     test = checks.Checks()
     # scenario() runs its scenario with no argument, so each one's client and Checks are bound here.
     test.scenario("the straight curve and the tube swept along it", lambda: scenario_straight(client, test))
+    test.scenario("a bent curve carries the tube to its end", lambda: scenario_bent(client, test))
     test.scenario("the three steps back and the three redos", lambda: scenario_undo(client, test))
     test.scenario("the part read back out of curve.3mf", lambda: scenario_file(client, test))
     test.scenario("the curve's three refusals", lambda: scenario_refused(client, test))
