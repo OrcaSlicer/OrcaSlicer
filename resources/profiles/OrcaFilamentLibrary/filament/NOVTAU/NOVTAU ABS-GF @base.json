@@ -3,13 +3,13 @@
 	"name": "NOVTAU ABS-GF @base",
 	"inherits": "fdm_filament_abs",
 	"from": "system",
-	"filament_id": "OFFlKiKu",
+	"filament_id": "OFmO3bCK",
 	"instantiation": "false",
 	"filament_vendor": [
 		"NOVTAU"
 	],
 	"filament_type": [
-		"ABS"
+		"ABS-GF"
 	],
 	"filament_density": [
 		"1.04"
