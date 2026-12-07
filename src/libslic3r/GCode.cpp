@@ -4019,12 +4019,15 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
         auto center = bbox_wo_wt.center();
         this->placeholder_parser().set("first_layer_center_no_wipe_tower", new ConfigOptionFloats{ {center.x(),center.y()}});
     }
+    // Orca: the filament's "activate_chamber_temp_control" only takes effect when the printer supports chamber
+    // temperature control. The filament option is hidden when the printer option is off, but keeps its stored value.
     bool activate_chamber_temp_control = false;
     auto max_chamber_temp              = 0;
     for (const auto &extruder : m_writer.extruders()) {
         activate_chamber_temp_control |= m_config.activate_chamber_temp_control.get_at(extruder.id());
         max_chamber_temp = std::max(max_chamber_temp, m_config.chamber_temperature.get_at(extruder.id()));
     }
+    activate_chamber_temp_control &= m_config.support_chamber_temp_control.value;
     {
         BedType curr_bed_type = m_config.curr_bed_type;
 
@@ -4713,7 +4716,12 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
                     } else {
                         file.write(this->retract());
                     }
-                    file.write(m_writer.travel_to_z(m_max_layer_z + m_writer.config.z_hop.get_at(get_filament_config_index((int)initial_extruder_id))));
+                    double travel_z = m_max_layer_z + m_writer.config.z_hop.get_at(get_filament_config_index((int)initial_extruder_id));
+                    // Travel no lower than the change filament G-code left the nozzle, so purge on it doesn't hit the finished objects.
+                    if (prime_extruder)
+                        travel_z = std::max(travel_z, m_writer.get_position().z());
+                    // The change filament G-code can leave the nozzle at a different Z than the writer parsed from it, so write the Z after a filament change.
+                    file.write(m_writer.travel_to_z(travel_z, "", prime_extruder));
                     file.write(this->travel_to(Point(0, 0), erNone, "move to origin position for next object"));
                     m_enable_cooling_markers = true;
                     // Disable motion planner when traveling to first object point.
@@ -8411,9 +8419,17 @@ void GCode::append_full_config(const Print &print, std::string &str)
     auto is_banned = [](const std::string &key) {
         return banned_keys.find(key) != banned_keys.end();
     };
+    // printer_asset_plugins and printer_plugins default to empty and are written only when set, so a
+    // printer without packs keeps its block unchanged. Both are read back by PresetBundle::config_from_gcode.
+    auto is_empty_plugin_list = [&cfg](const std::string &key) {
+        if (key != "printer_asset_plugins" && key != "printer_plugins")
+            return false;
+        const ConfigOption *opt = cfg.option(key);
+        return opt->type() == coStrings && static_cast<const ConfigOptionStrings *>(opt)->values.empty();
+    };
     std::ostringstream ss;
     for (const std::string& key : cfg.keys()) {
-        if (!is_banned(key) && !cfg.option(key)->is_nil()) {
+        if (!is_banned(key) && !cfg.option(key)->is_nil() && !is_empty_plugin_list(key)) {
             if (key == "wipe_tower_x" || key == "wipe_tower_y") {
                 ss << std::fixed << std::setprecision(3) << "; " << key << " = " << dynamic_cast<const ConfigOptionFloats*>(cfg.option(key))->get_at(print.get_plate_index()) << "\n";
             }

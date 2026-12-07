@@ -107,6 +107,7 @@ set(SLIC3R_GUI_SOURCES
     GUI/ConnectPrinter.hpp
     GUI/CreatePresetsDialog.cpp
     GUI/CreatePresetsDialog.hpp
+    GUI/CustomHitTargets.hpp
     GUI/DailyTips.cpp
     GUI/DailyTips.hpp
     GUI/DesktopIntegrationDialog.cpp
@@ -599,6 +600,8 @@ set(SLIC3R_GUI_SOURCES
     GUI/Project.hpp
     GUI/PublishSettingsDialog.cpp
     GUI/PublishSettingsDialog.hpp
+    GUI/PublishTabs.cpp
+    GUI/PublishTabs.hpp
     GUI/PurgeModeDialog.cpp
     GUI/PurgeModeDialog.hpp
     GUI/RammingChart.cpp
@@ -817,6 +820,8 @@ set(SLIC3R_GUI_SOURCES
     plugin/host/PluginHostUi.hpp
     plugin/host/PluginPages.cpp
     plugin/host/PluginPages.hpp
+    plugin/host/PluginPrinterAssets.cpp
+    plugin/host/PluginPrinterAssets.hpp
     plugin/host/PluginResourceTextures.cpp
     plugin/host/PluginResourceTextures.hpp
     plugin/CloudPluginService.cpp
@@ -846,6 +851,9 @@ set(SLIC3R_GUI_SOURCES
     plugin/pluginTypes/resourceTexture/ResourceTexturePluginCapability.hpp
     plugin/pluginTypes/resourceTexture/ResourceTexturePluginCapability.cpp
     plugin/pluginTypes/resourceTexture/ResourceTexturePluginCapabilityTrampoline.hpp
+    plugin/pluginTypes/resourcePrinterAsset/ResourcePrinterAssetPluginCapability.hpp
+    plugin/pluginTypes/resourcePrinterAsset/ResourcePrinterAssetPluginCapability.cpp
+    plugin/pluginTypes/resourcePrinterAsset/ResourcePrinterAssetPluginCapabilityTrampoline.hpp
     plugin/pluginTypes/script/ScriptPluginCapability.hpp
     plugin/pluginTypes/script/ScriptPluginCapability.cpp
     plugin/pluginTypes/script/ScriptPluginCapabilityTrampoline.hpp
