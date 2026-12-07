@@ -142,6 +142,8 @@ public:
     std::string set_fan(unsigned int speed) const;
     //BBS: set additional fan speed for BBS machine only
     static std::string set_additional_fan(unsigned int speed);
+    // Sets the second auxiliary fan to the same speed as well (sync_auxiliary_fan_to_second_fan).
+    static std::string set_additional_fan(unsigned int speed, bool sync_second_fan);
     static std::string set_exhaust_fan(int speed);
     //BBS
     void set_object_start_str(std::string start_string) { m_gcode_label_objects_start = start_string; }

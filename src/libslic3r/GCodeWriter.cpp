@@ -1603,6 +1603,13 @@ std::string GCodeWriter::set_fan(unsigned int speed) const
 }
 
 //BBS: set additional fan speed for BBS machine only
+std::string GCodeWriter::set_additional_fan(unsigned int speed, bool sync_second_fan)
+{
+    const std::string gcode = set_additional_fan(speed);
+    // The second auxiliary fan of Bambu Lab printers is fan 10 (Bambu Studio's AUX_FAN_OPTIONAL_GCODE_INDEX).
+    return sync_second_fan ? gcode + "M106 P10" + gcode.substr(std::string("M106 P2").size()) : gcode;
+}
+
 std::string GCodeWriter::set_additional_fan(unsigned int speed)
 {
     std::ostringstream gcode;

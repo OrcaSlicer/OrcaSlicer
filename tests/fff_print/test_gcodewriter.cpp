@@ -2205,3 +2205,24 @@ TEST_CASE("A lifted travel that ends lower descends only at its destination", "[
     writer.travel_to_xyz(Vec3d(50.0, 50.0, target_z));
     CHECK(count_g1(writer.travel_to_xyz(Vec3d(50.0, 50.0, target_z), "", true)) == 1);
 }
+
+// Bambu Studio travels a short distance to an outer wall at travel_short_distance_acceleration on rack printers.
+TEST_CASE("Rack printers use the short travel acceleration before an outer wall", "[GCodeWriter]")
+{
+    const bool rack = GENERATE(false, true);
+    CAPTURE(rack);
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({
+        { "default_acceleration", "500" },
+        { "outer_wall_acceleration", "300" },
+        { "inner_wall_acceleration", "400" },
+        { "travel_acceleration", "900" },
+        { "travel_short_distance_acceleration", "777" },
+        // The travel from the inner wall to the outer one is far shorter than this.
+        { "retraction_minimum_travel", "5" },
+        { "wall_loops", 2 },
+        { "handle_hotend_as_extruder", rack },
+    });
+    const std::string gcode = Slic3r::Test::slice({ Slic3r::Test::cube(20) }, config);
+    CHECK((gcode.find("M204 S777") != std::string::npos) == rack);
+}

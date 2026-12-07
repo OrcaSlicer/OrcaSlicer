@@ -50,6 +50,9 @@
 #include "GCode/OrderingStrategies.hpp"
 #include "Print.hpp"
 #include "Utils.hpp"
+#include <boost/nowide/fstream.hpp>
+#include <nlohmann/json.hpp>
+#include <unordered_map>
 #include "ClipperUtils.hpp"
 #include "LocalesUtils.hpp"
 #include "libslic3r/format.hpp"
@@ -242,6 +245,38 @@ static int hotend_id_for_gcode_placeholder(const std::shared_ptr<MultiNozzleUtil
 
 // Logical nozzle id for the *_nozzle_id placeholders. Null-safe: falls back to the
 // extruder id (single-nozzle equivalent) so existing printers are unaffected and we never crash.
+// Orca mints its own filament ids ("OFoiVqVM") and keeps Bambu's catalog ids ("GFA00") in
+// resources/printers/bambu_filament_ids.json. The network boundary translates them (BBLPrinterAgent); G-code
+// read by the printer firmware, such as "M1002 set_next_filament_id", needs Bambu's as well. An id without a
+// map row, or any id when the map cannot be read, is returned as it is.
+static std::vector<std::string> bambu_catalog_filament_ids(const std::vector<std::string> &orca_filament_ids)
+{
+    static const std::unordered_map<std::string, std::string> to_bambu = [] {
+        std::unordered_map<std::string, std::string> map;
+        const std::string path = resources_dir() + "/printers/bambu_filament_ids.json";
+        try {
+            boost::nowide::ifstream file(path);
+            if (file.is_open()) {
+                nlohmann::json doc;
+                file >> doc;
+                for (const auto &[orca_filament_id, row] : doc.at("filaments").items())
+                    map.emplace(orca_filament_id, row.at("bambu_id").get<std::string>());
+            }
+        } catch (const std::exception &e) {
+            BOOST_LOG_TRIVIAL(error) << "Bambu filament id map unreadable, ids pass through untranslated: " << e.what();
+            map.clear();
+        }
+        return map;
+    }();
+    std::vector<std::string> ids;
+    ids.reserve(orca_filament_ids.size());
+    for (const std::string &id : orca_filament_ids) {
+        const auto it = to_bambu.find(id);
+        ids.emplace_back(it == to_bambu.end() ? id : it->second);
+    }
+    return ids;
+}
+
 static int nozzle_id_for_gcode_placeholder(const std::shared_ptr<MultiNozzleUtils::LayeredNozzleGroupResult> &group_result,
                                            int filament_id, int extruder_id, int layer_id = -1)
 {
@@ -1128,7 +1163,7 @@ static std::vector<Vec2d> get_path_of_change_filament(const Print& print)
 
         // The multi-diameter tower changes the nozzle of one extruder as Bambu Studio does.
         bool is_nozzle_change = !tcr.nozzle_change_result.gcode.empty() &&
-            (gcodegen.config().nozzle_diameter.size() > 1 || gcodegen.config().multi_nozzle_diameter_mode.value);
+            (gcodegen.config().nozzle_diameter.size() > 1 || gcodegen.m_print->uses_rack_prime_tower());
         // Nozzle changes without ramming, set by the multi-diameter tower only: the idle hotend cools during a
         // travel over the tower, or its heater is only switched off.
         const bool nc_idle_cooling = is_nozzle_change && tcr.nozzle_change_result.zero_flush_idle_cooling;
@@ -1692,6 +1727,8 @@ static std::vector<Vec2d> get_path_of_change_filament(const Print& print)
         // tower visits without a filament change must not advance the ordinal.
         if (custom_gcode_changes_tool(tcr_gcode, gcodegen.writer().toolchange_prefix(), new_filament_id))
             gcodegen.m_toolchange_count++;
+        if (new_filament_id >= 0)
+            gcodegen.record_rack_nozzle_filament(new_filament_id);
         check_add_eol(toolchange_gcode_str);
 
         // SoftFever: set new PA for new filament
@@ -3920,6 +3957,11 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
     this->placeholder_parser().set("retraction_distances_when_ec", new ConfigOptionFloatsNullable(m_config.retraction_distances_when_ec));
     this->placeholder_parser().set("long_retractions_when_ec",new ConfigOptionBoolsNullable(m_config.long_retractions_when_ec));
 
+    // Bambu's catalog ids of the filaments, for G-code the printer firmware reads ("filament_ids" holds Orca's).
+    if (is_bbl_printers)
+        if (const auto *filament_ids = print.full_print_config().option<ConfigOptionStrings>("filament_ids"))
+            this->placeholder_parser().set("bambu_filament_ids", new ConfigOptionStrings(bambu_catalog_filament_ids(filament_ids->values)));
+
     this->placeholder_parser().set("max_additional_fan", max_additional_fan);
     this->placeholder_parser().set("first_x_layer_fan_speed", new ConfigOptionFloats(m_config.first_x_layer_fan_speed));
     this->placeholder_parser().set("close_additional_fan_first_x_layers", new ConfigOptionInts(m_config.close_additional_fan_first_x_layers));
@@ -4508,7 +4550,7 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
     if (m_config.auxiliary_fan.value && print.config().close_fan_the_first_x_layers.get_at(initial_extruder_id)) {
         file.write(m_writer.set_fan(0));
         //BBS: disable additional fan
-        file.write(m_writer.set_additional_fan(0));
+        file.write(m_writer.set_additional_fan(0, m_config.sync_auxiliary_fan_to_second_fan.value));
     }
 
     std::string machine_start_gcode = this->placeholder_parser_process("machine_start_gcode", print.config().machine_start_gcode.value, initial_extruder_id);
@@ -4975,7 +5017,7 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
     file.write(m_writer.set_fan(0));
     //BBS: make sure the additional fan is closed when end
     if(m_config.auxiliary_fan.value)
-        file.write(m_writer.set_additional_fan(0));
+        file.write(m_writer.set_additional_fan(0, m_config.sync_auxiliary_fan_to_second_fan.value));
     if (is_bbl_printers) {
         //BBS: close spaghetti detector
         //Note: M981 is also used to tell xcam the last layer is finished, so we need always send it even if spaghetti option is disabled.
@@ -8558,15 +8600,21 @@ void GCode::append_full_config(const Print &print, std::string &str)
         const ConfigOption *opt = cfg.option(key);
         return opt->type() == coStrings && static_cast<const ConfigOptionStrings *>(opt)->values.empty();
     };
+    // A rack printer reads the options of its prime tower in single-diameter mode as well.
+    const auto *hotend_as_extruder = cfg.option<ConfigOptionBool>("handle_hotend_as_extruder");
+    const bool  rack_printer       = hotend_as_extruder != nullptr && hotend_as_extruder->value;
     std::ostringstream ss;
     for (const std::string& key : cfg.keys()) {
         // Keep single-diameter G-code byte-identical, including its serialized config block.
         if (!multi_nozzle_diameter_mode_enabled(cfg) &&
             (key == "multi_nozzle_diameter_mode" || key == "filament_diameter_map" ||
-             key == "process_nozzle_diameter_mode" || key == "printer_nozzle_diameter_mode" ||
-             key == "prime_tower_tail_speed_factor" || key == "prime_tower_tail_slowdown_volume" ||
+             key == "process_nozzle_diameter_mode" || key == "printer_nozzle_diameter_mode"))
+            continue;
+        if (!multi_nozzle_diameter_mode_enabled(cfg) && !rack_printer &&
+            (key == "prime_tower_tail_speed_factor" || key == "prime_tower_tail_slowdown_volume" ||
              key == "prime_tower_acceleration" || key.rfind("prime_tower_side_scrape", 0) == 0 ||
-             key == "filament_idle_travel_cooling_enabled"))
+             key == "filament_idle_travel_cooling_enabled" || key == "initial_layer_infill_line_width" ||
+             key == "travel_short_distance_acceleration" || key == "sync_auxiliary_fan_to_second_fan"))
             continue;
         if (!is_banned(key) && !cfg.option(key)->is_nil() && !is_empty_plugin_list(key)) {
             if (key == "wipe_tower_x" || key == "wipe_tower_y") {
@@ -10823,8 +10871,13 @@ std::string GCode::travel_to(const Point& point, ExtrusionRole role, std::string
     } else { // ORCA: Handle short-travel acceleration and jerk for outer perimeters (if applicable)
         const bool is_short_travel = travel.length() < scale_(FILAMENT_CONFIG(retraction_minimum_travel));
 
+        // Rack printers, as Bambu Studio: a short travel to an outer wall has its own acceleration.
+        const double rack_short_travel_acceleration = m_config.handle_hotend_as_extruder.value ?
+            m_config.travel_short_distance_acceleration.get_at(m_writer.filament()->extruder_id()) : 0.;
         if (NOZZLE_CONFIG(default_acceleration) > 0) {
-            if (role == erOverhangPerimeter && is_short_travel) {
+            if (rack_short_travel_acceleration > 0 && is_short_travel && (role == erExternalPerimeter || role == erOverhangPerimeter)) {
+                acceleration_to_set = (unsigned int) floor(rack_short_travel_acceleration + 0.5);
+            } else if (role == erOverhangPerimeter && is_short_travel) {
                 const double bridge_acceleration  = m_config.get_abs_value_at("bridge_acceleration", get_nozzle_config_index(m_writer.filament()->id()));
 
                 if (bridge_acceleration > 0)
@@ -11287,6 +11340,17 @@ void GCode::update_placeholder_parser_with_variant_params()
     }
 }
 
+void GCode::record_rack_nozzle_filament(int filament_id)
+{
+    if (!m_config.handle_hotend_as_extruder.value || filament_id < 0)
+        return;
+    const auto group_result = m_print->get_layered_nozzle_group_result();
+    if (!group_result)
+        return;
+    if (const auto nozzle = group_result->get_nozzle_for_filament(filament_id, m_layer_index))
+        m_rack_nozzle_status.set_nozzle_status(nozzle->group_id, filament_id, nozzle->extruder_id);
+}
+
 std::string GCode::set_extruder(unsigned int new_filament_id, double print_z, bool by_object, int toolchange_temp_override, bool defer_temp_wait)
 {
     int new_extruder_id = get_extruder_id(new_filament_id);
@@ -11487,7 +11551,26 @@ std::string GCode::set_extruder(unsigned int new_filament_id, double print_z, bo
 
         //During the filament change, the extruder will extrude an extra length of grab_length for the corresponding detection, so the purge can reduce this length.
         float grab_purge_volume = m_config.grab_length.get_at(new_extruder_id) * 2.4;
-        if (old_extruder_id != new_extruder_id) {
+        // Rack printers swap the hotend of the one extruder. As Bambu Studio's switch_to_nozzle(), the flush
+        // follows the filament the incoming hotend holds: none when it is empty or still holds this filament.
+        const auto rack_group_result = m_config.handle_hotend_as_extruder.value ? m_print->get_layered_nozzle_group_result() : nullptr;
+        if (rack_group_result && m_writer.filament() == nullptr)
+            // The start G-code loaded this filament.
+            this->record_rack_nozzle_filament(old_filament_id);
+        const bool rack_hotend_swap = rack_group_result && old_extruder_id == new_extruder_id &&
+            !rack_group_result->are_filaments_same_nozzle(old_filament_id, (int) new_filament_id, m_layer_index);
+        if (rack_hotend_swap) {
+            const int new_nozzle_id         = rack_group_result->get_nozzle_id((int) new_filament_id, m_layer_index);
+            const int filament_in_nozzle_id = m_rack_nozzle_status.get_filament_in_nozzle(new_nozzle_id);
+            if (m_rack_nozzle_status.is_nozzle_empty(new_nozzle_id) || filament_in_nozzle_id < 0)
+                wipe_volume = 0;
+            else {
+                size_t flush_idx = size_t(filament_in_nozzle_id) * number_of_extruders + new_filament_id;
+                wipe_volume = flush_idx < flush_matrix.size() ? flush_matrix[flush_idx] : 0.f;
+                wipe_volume *= m_config.flush_multiplier.get_at(new_extruder_id);
+            }
+        }
+        else if (old_extruder_id != new_extruder_id) {
             //calc flush volume between the same extruder id
             int old_filament_id_in_new_extruder = m_writer.filament(new_extruder_id) != nullptr ? m_writer.filament(new_extruder_id)->id() : -1;
             if (old_filament_id_in_new_extruder == -1)
@@ -11516,6 +11599,7 @@ std::string GCode::set_extruder(unsigned int new_filament_id, double print_z, bo
         wipe_volume = 0.f;
         old_filament_e_feedrate = 200;
     }
+    this->record_rack_nozzle_filament((int) new_filament_id);
     float wipe_length = wipe_volume / filament_area;
     int new_filament_e_feedrate = (int)(60.0 * m_config.filament_max_volumetric_speed.get_at(new_fi) / filament_area);
     new_filament_e_feedrate = new_filament_e_feedrate == 0 ? 100 : new_filament_e_feedrate;

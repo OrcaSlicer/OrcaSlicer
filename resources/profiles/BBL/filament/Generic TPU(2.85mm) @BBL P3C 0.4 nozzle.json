@@ -107,5 +107,8 @@
 	],
 	"override_process_overhang_speed": [
 		"1"
+	],
+	"filament_idle_travel_cooling_enabled": [
+		"1"
 	]
 }

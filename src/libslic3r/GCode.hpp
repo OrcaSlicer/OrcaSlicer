@@ -955,6 +955,10 @@ protected:
         VecOfPoints              objects_instances_shift;
     } m_overhang_layers_cache;
     unsigned int m_toolchange_count;
+    // Rack printers (handle_hotend_as_extruder): the filament each hotend holds, as Bambu Studio's
+    // GCodeProcessor::get_nozzle_status(). A swap to a hotend that already holds the filament flushes nothing.
+    MultiNozzleUtils::NozzleStatusRecorder m_rack_nozzle_status;
+    void record_rack_nozzle_filament(int filament_id);
     coordf_t m_nominal_z;
     // Mixed-color sublayer state. Non-zero only while emitting a mixed slot's sub-layer:
     // scales extrusion flow to the sub-layer's share of the nominal layer height, and

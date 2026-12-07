@@ -274,5 +274,6 @@
 		"Auto Lift"
 	],
 	"farthest_point_timelapse": "1",
-	"machine_switch_extruder_time": "4"
+	"machine_switch_extruder_time": "4",
+	"sync_auxiliary_fan_to_second_fan": "1"
 }

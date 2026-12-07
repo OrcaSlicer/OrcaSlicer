@@ -643,6 +643,7 @@ bool Print::invalidate_state_by_config_options(const ConfigOptionResolver & /* n
             osteps.emplace_back(posSimplifySupportPath);
         } else if (
                opt_key == "initial_layer_line_width"
+            || opt_key == "initial_layer_infill_line_width"
             || opt_key == "min_layer_height"
             || opt_key == "max_layer_height"
             //|| opt_key == "resolution"
@@ -1814,7 +1815,7 @@ static StringObjectException layered_print_cleareance_valid(const Print &print, 
         // The side scrape of the multi-diameter tower takes the nozzle outside the tower wall without
         // depositing anything, so the checks below reserve that ring as well: one scrape length outside the
         // line that sits the wall gap outside the wall.
-        if (config.multi_nozzle_diameter_mode.value && config.prime_tower_side_scrape.value && ! wipe_tower_sparse_layers_skipped(config)) {
+        if (print.uses_rack_prime_tower() && config.prime_tower_side_scrape.value && ! wipe_tower_sparse_layers_skipped(config)) {
             const double side_scrape_margin = std::max(0., config.prime_tower_side_scrape_wall_gap.value + config.prime_tower_side_scrape_length.value);
             if (side_scrape_margin > 0.)
                 convex_hulls_temp = offset(convex_hulls_temp, float(scaled(side_scrape_margin)));
@@ -5622,6 +5623,12 @@ bool Print::has_wipe_tower() const
 }
 
 
+bool Print::uses_rack_prime_tower() const
+{
+    return this->wipe_tower_type() != WipeTowerType::Type2 &&
+           (multi_nozzle_diameter_mode_enabled(m_full_print_config) || m_config.handle_hotend_as_extruder.value);
+}
+
 const WipeTowerData &Print::wipe_tower_data(size_t filaments_cnt) const
 {
     // Until the tower is generated, size it with the estimate the GUI/CLI placement uses, so
@@ -5689,7 +5696,8 @@ void Print::_make_multi_diameter_wipe_tower(unsigned int number_of_extruders)
     wipe_tower.set_multi_diameter_print(this->uses_multiple_nozzle_diameters());
     wipe_tower.set_tower_grid_reference_nozzle(float(layer_grid_nozzle_diameter(m_full_print_config)));
     wipe_tower.set_tower_grid_layer_height(float(m_objects.front()->slicing_parameters().layer_height));
-    wipe_tower.set_per_nozzle_tower_params(true);
+    // A single-diameter print of a rack printer keeps the process values of the tower.
+    wipe_tower.set_per_nozzle_tower_params(multi_nozzle_diameter_mode_enabled(m_full_print_config));
     wipe_tower.set_nozzle_group_result(group_result);
     {
         // Orca: acceleration options are object-scope, see _make_wipe_tower().
@@ -5927,7 +5935,7 @@ void Print::_make_wipe_tower()
     }
     this->throw_if_canceled();
 
-    if (!is_wipe_tower_type2 && multi_nozzle_diameter_mode_enabled(m_full_print_config)) {
+    if (this->uses_rack_prime_tower()) {
         this->_make_multi_diameter_wipe_tower(number_of_extruders);
         return;
     }

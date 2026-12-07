@@ -442,7 +442,10 @@ TEST_CASE("Rack hotend heating and cooling stay outside filament changes", "[GCo
                 REQUIRE(previous.rfind("M632 S", 0) == 0);
                 REQUIRE(previous.size() > 6);
                 CHECK(previous[6] == line[6]);
-                CHECK(line.substr(7, flag - 7) == (line[6] == '0' ? " S200" : " S210"));
+                // Without a prime tower no nozzle change primes the hotend after the swap, so, as in
+                // Bambu Studio, the pre-heat runs to the full print temperature rather than stopping
+                // filament_preheat_temperature_delta short of it.
+                CHECK(line.substr(7, flag - 7) == (line[6] == '0' ? " S210" : " S220"));
                 heated.insert(line[6]);
             } else {
                 CHECK(line[flag + 4] == 'C');
@@ -467,6 +470,55 @@ TEST_CASE("Rack hotend heating and cooling stay outside filament changes", "[GCo
         const std::set<char> extruders{'0', '1'};
         CHECK(extruders_preheated == extruders);
     }
+}
+
+TEST_CASE("Rack printers flush only a hotend that held another filament and count the changes down", "[GCodeProcessor][MultiNozzle]")
+{
+    // Two hotends give each filament one of its own, so a swap finds its filament already loaded. One hotend is
+    // shared by both filaments and has to be flushed at every change.
+    const int hotends = GENERATE(1, 2);
+    CAPTURE(hotends);
+    DynamicPrintConfig config = Test::multifilament_config(2, {
+        { "enable_pre_heating", 1 },
+        { "enable_prime_tower", 0 },
+        { "extruder_max_nozzle_count", std::to_string(hotends) },
+        { "hotend_cooling_rate_on_rack", "0.8" },
+        { "hotend_heating_rate", "7.5" },
+        { "flush_volumes_matrix", "0,300,300,0" },
+        { "flush_multiplier", "1" },
+        { "change_filament_gcode", "; FLUSH {flush_length}\nM400\nT[next_filament_id]\nM400\n" },
+        { "machine_start_gcode", "T[initial_no_support_extruder]\n" },
+    });
+    config.set_key_value("handle_hotend_as_extruder", new ConfigOptionBool(true));
+    Print print;
+    print.is_BBL_printer() = true;
+    Model model;
+    const std::vector<std::vector<ConfigBase::SetDeserializeItem>> overrides{{{ "extruder", 1 }}, {{ "extruder", 2 }}};
+    Test::init_print({Test::cube(20), Test::cube(20)}, print, model, config, &overrides);
+    std::istringstream gcode(Test::gcode(print));
+
+    std::vector<double> flushes;
+    std::vector<int>    remaining;
+    for (std::string line; std::getline(gcode, line);) {
+        if (line.rfind("; FLUSH ", 0) == 0)
+            flushes.push_back(std::stod(line.substr(8)));
+        else if (line.rfind("M73 E", 0) == 0)
+            remaining.push_back(std::stoi(line.substr(5)));
+    }
+    REQUIRE(flushes.size() > 2);
+    // The first change loads an empty hotend, so it is left out in both cases.
+    for (size_t i = 1; i < flushes.size(); ++i) {
+        CAPTURE(i);
+        if (hotends == 2)
+            CHECK_THAT(flushes[i], Catch::Matchers::WithinAbs(0., 1e-6));
+        else
+            CHECK(flushes[i] > 1.);
+    }
+    // One "M73 E" after each change tells the printer how many changes are left.
+    REQUIRE(remaining.size() > 2);
+    CHECK(remaining.back() == 0);
+    for (size_t i = 1; i < remaining.size(); ++i)
+        CHECK(remaining[i] == remaining[i - 1] - 1);
 }
 
 TEST_CASE("Reloaded moves name their lines in G-code a script rewrote in place", "[GCodeProcessor]")

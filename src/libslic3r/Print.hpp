@@ -1199,6 +1199,9 @@ public:
 
     // Wipe tower support.
     bool                        has_wipe_tower() const;
+    // The prime tower ported from Bambu Studio 2.9.2 (MultiDiameter::WipeTower) builds the tower of
+    // multi-diameter mode and of every print of a rack printer (handle_hotend_as_extruder).
+    bool                        uses_rack_prime_tower() const;
     // Orca: has_wipe_tower() only says the prime tower is enabled for a plate that may change filaments.
     // This says the plate prints a tower whatever slicing finds; when false, whether it does depends on
     // the support that slicing generates.

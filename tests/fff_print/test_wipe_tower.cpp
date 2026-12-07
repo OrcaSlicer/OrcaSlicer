@@ -328,8 +328,12 @@ TEST_CASE("Rack hotends use their normal prime volume and configured tower geome
                 if (distance > 10.) {
                     const double width = length * filament_area / (distance * layer_height) + layer_height * (1. - PI / 4.);
                     uses_configured_width |= std::abs(width - line_width) < 0.005;
+                }
+                // Every stroke moves in X and the steps between them only in Y. The first stroke starts where the
+                // hotend swap left the nozzle, so it is told by its X word rather than by its length.
+                if (line.has_x()) {
                     // Ironing can split the first stroke into multiple moves. With ironing off,
-                    // each long move is a full stroke and can be matched to the configured ramp.
+                    // each X move is a full stroke and can be matched to the configured ramp.
                     if (!line_ironing) {
                         const double expected_feedrate = wipe_lines == 0 ? 0.5 * target_feedrate : target_feedrate;
                         CHECK_THAT(line.new_F(reader), Catch::Matchers::WithinAbs(expected_feedrate, 1.));

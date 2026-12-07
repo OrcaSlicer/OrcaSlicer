@@ -204,5 +204,8 @@
 	],
 	"impact_strength_z": [
 		"88.5"
+	],
+	"filament_idle_travel_cooling_enabled": [
+		"1"
 	]
 }
