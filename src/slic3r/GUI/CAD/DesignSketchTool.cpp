@@ -1465,6 +1465,18 @@ int DesignSketchTool::upsert_constraint(const SketchEntityConstraintDef& c)
 // which reads as the edit being ignored. Replace across that pair, then upsert normally.
 int DesignSketchTool::upsert_dimension_constraint(const SketchEntityConstraintDef& c)
 {
+    // A radius and a diameter drive the one size of their circle or arc: one slot, whatever point role the writer left
+    // in them (the value field leaves P0, sketch_dimension and the Constrain buttons Center). The dimension already
+    // there keeps its kind, so a name or an expression on it still means what it meant, and takes the value in it.
+    auto is_size = [](SketchConstraintType t) { return t == SketchConstraintType::Radius || t == SketchConstraintType::Diameter; };
+    for (int i = 0; is_size(c.type) && i < int(m_constraints.size()); ++i)
+        if (is_size(m_constraints[i].type) && m_constraints[i].ea == c.ea) {
+            const double scale = m_constraints[i].type == c.type ? 1.0 : c.type == SketchConstraintType::Diameter ? 0.5 : 2.0;
+            m_constraints[i].value = scale * c.value;
+            // A sketch saved with two sizes of one entity keeps this one.
+            erase_constraints([&](int j, const SketchEntityConstraintDef& d) { return j > i && is_size(d.type) && d.ea == c.ea; });
+            return i;
+        }
     const bool zero_case = (c.type == SketchConstraintType::Coincident);
     const bool dist_case = (c.type == SketchConstraintType::Distance);
     if (zero_case || dist_case) {
