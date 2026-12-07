@@ -257,8 +257,8 @@ std::vector<Preference> build_table()
                 "processing time.\nUsed as the default in the import dialog, or directly when the import dialog is disabled.\nDefault: "
                 "0.5.")})
         .decimals = 2;
-    t.checkbox("is_split_compound", L("Split into multiple objects"),
-               {L("If enabled, compound and compsolid shapes in imported STEP files are split into multiple objects.\nUsed as the default "
+    t.checkbox("is_split_compound", L("Automatically split to parts"),
+               {L("Load each body of an imported STEP file as its own part.\nUsed as the default "
                   "in the import dialog, or directly when the import dialog is disabled.\nDefault: enabled.")});
     t.checkbox("import_names_step_keep", L("Keep original names"),
                {L("Use the body names stored in the imported file when it contains them.")});
