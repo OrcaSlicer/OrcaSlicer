@@ -3,6 +3,8 @@
 #include "../BoundingBox.hpp"
 #include "../ClipperUtils.hpp"
 #include "../Point.hpp"
+#include "../Polygon.hpp"
+#include "../libslic3r.h"
 
 #include <stdexcept>
 

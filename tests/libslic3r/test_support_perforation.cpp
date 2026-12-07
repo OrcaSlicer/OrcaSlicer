@@ -5,8 +5,10 @@
 
 #include "libslic3r/BoundingBox.hpp"
 #include "libslic3r/ClipperUtils.hpp"
+#include "libslic3r/Point.hpp"
 #include "libslic3r/Polygon.hpp"
 #include "libslic3r/Support/SupportPerforation.hpp"
+#include "libslic3r/libslic3r.h"
 
 using namespace Slic3r;
 using Catch::Matchers::WithinAbs;
