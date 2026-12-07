@@ -6,6 +6,7 @@
 #include "libslic3r/FilamentGroup.hpp"
 #include "Print.hpp"
 #include "ToolOrdering.hpp"
+#include "../NozzleInventory.hpp"
 #include "Layer.hpp"
 #include "ClipperUtils.hpp"
 #include "ParameterUtils.hpp"
@@ -597,7 +598,7 @@ ToolOrdering::ToolOrdering(const Print &print, unsigned int first_extruder, bool
 
     // BBS
 	if (auto num_filaments = unsigned(print.config().filament_diameter.size());
-		num_filaments > 1 && print.object_extruders().size() == 1 && // the current Print's configuration is CustomGCode::MultiAsSingle
+		num_filaments > 1 && print.object_extruders().size() == 1 && CustomGCode::tool_changes_active(print.full_print_config()) && // the current Print's configuration is CustomGCode::MultiAsSingle
         //BBS: replace model custom gcode with current plate custom gcode
         print.model().get_curr_plate_custom_gcodes().mode == CustomGCode::MultiAsSingle) {
 		// Printing a single extruder platter on a printer with more than 1 extruder (or single-extruder multi-material).
@@ -1549,6 +1550,40 @@ static std::vector<FlushMatrix> prepare_flush_matrices(const PrintConfig& print_
     return nozzle_flush_mtx;
 }
 
+// Multi-diameter mode: one nozzle per rack slot of the printer's nozzle inventory, indexed by the slot the
+// firmware addresses. A slot without a usable nozzle stays in the list, marked as not installed, so the
+// indices keep matching the rack.
+static std::vector<MultiNozzleUtils::NozzleInfo> multi_diameter_nozzle_list(const ConfigBase &config)
+{
+    const auto *diameters = config.option<ConfigOptionFloats>("extruder_nozzle_diameter");
+    const auto *types     = config.option<ConfigOptionEnumsGeneric>("extruder_nozzle_volume_type");
+    const auto *slots     = config.option<ConfigOptionInts>("extruder_nozzle_slot");
+    const auto *statuses  = config.option<ConfigOptionInts>("extruder_nozzle_status");
+    if (!diameters || !types || diameters->size() != types->size())
+        throw SlicingError(_L("Multi-diameter mode requires an installed nozzle inventory."));
+    std::vector<MultiNozzleUtils::NozzleInfo> result;
+    for (size_t row = 0; row < diameters->size(); ++row) {
+        const int slot = slots && slots->size() == diameters->size() ? slots->values[row] : int(row);
+        if (slot < 0 || slot >= 7)
+            throw SlicingError(_L("Multi-diameter mode has an invalid nozzle slot."));
+        while (result.size() <= size_t(slot)) {
+            MultiNozzleUtils::NozzleInfo empty;
+            empty.diameter    = "0";
+            empty.volume_type = nvtStandard;
+            empty.extruder_id = 0;
+            empty.group_id    = int(result.size());
+            empty.installed   = false;
+            result.emplace_back(std::move(empty));
+        }
+        MultiNozzleUtils::NozzleInfo &nozzle = result[slot];
+        nozzle.diameter    = format_diameter_to_str(diameters->values[row]);
+        nozzle.volume_type = NozzleVolumeType(types->values[row]);
+        nozzle.installed   = diameters->values[row] > 0. &&
+            (!statuses || statuses->size() != diameters->size() || statuses->values[row] == int(NozzleSlotStatus::Normal));
+    }
+    return result;
+}
+
 // Per-extruder physical nozzle groups.
 // Orca: bounds-guards the nozzle_volume_type / extruder_max_nozzle_count arrays, which may be
 // shorter than the extruder count on some profiles.
@@ -1711,13 +1746,14 @@ static FilamentGroupContext build_filament_group_context(
     // it; a mis-sized map (stale project value, CLI runs until the per-filament synthesis lands
     // there) must not displace the hybrid fallback rebuild_nozzle_unprintables relies on, nor be
     // indexed out of bounds.
-    if (mode == FilamentMapMode::fmmManual &&
+    if ((mode == FilamentMapMode::fmmManual || multi_nozzle_diameter_mode_enabled(print->full_print_config())) &&
         print_config.filament_volume_map.values.size() == filament_nums)
         context.group_info.filament_volume_map = print_config.filament_volume_map.values;
     else
         context.group_info.filament_volume_map = std::vector<int>(filament_nums, (int)(NozzleVolumeType::nvtHybrid));
 
-    context.nozzle_info.nozzle_list          = build_nozzle_list(nozzle_groups);
+    context.nozzle_info.nozzle_list          = multi_nozzle_diameter_mode_enabled(print->full_print_config()) ?
+        multi_diameter_nozzle_list(print->full_print_config()) : build_nozzle_list(nozzle_groups);
     context.nozzle_info.extruder_nozzle_list = build_extruder_nozzle_list(context.nozzle_info.nozzle_list);
 
     if (context.nozzle_info.nozzle_list.empty())
@@ -1864,6 +1900,22 @@ MultiNozzleUtils::LayeredNozzleGroupResult ToolOrdering::get_recommended_filamen
     }
 
     // Fully-manual mode: build the nozzle-granular result from the config nozzle map.
+    if (mode == FilamentMapMode::fmmNozzleManual && multi_nozzle_diameter_mode_enabled(print->full_print_config())) {
+        // Multi-diameter: the nozzle map addresses the rack slots, and every mapped nozzle has to be the
+        // diameter and flow type selected for its filament.
+        const std::vector<MultiNozzleUtils::NozzleInfo> nozzles = multi_diameter_nozzle_list(print->full_print_config());
+        const std::vector<int> &map = print_config.filament_nozzle_map.values;
+        for (unsigned int filament : used_filaments) {
+            if (filament >= map.size() || map[filament] < 0 || size_t(map[filament]) >= nozzles.size())
+                throw SlicingError(_L("The selected nozzle is not installed."));
+            const MultiNozzleUtils::NozzleInfo &nozzle = nozzles[map[filament]];
+            if (!nozzle.installed || nozzle.diameter != print_config.filament_diameter_map.get_at(filament) ||
+                int(nozzle.volume_type) != print_config.filament_volume_map.get_at(filament))
+                throw SlicingError(_L("The selected nozzle does not match the filament diameter and flow type."));
+        }
+        auto result = LayeredNozzleGroupResult::create(map, nozzles, used_filaments);
+        return result ? *result : LayeredNozzleGroupResult();
+    }
     if (mode == FilamentMapMode::fmmNozzleManual) {
         auto manual_filament_map = print_config.filament_map.values;
         std::transform(manual_filament_map.begin(), manual_filament_map.end(), manual_filament_map.begin(), [](int v) { return v - 1; });
@@ -2015,9 +2067,16 @@ static std::vector<MultiNozzleUtils::NozzleInfo> build_default_nozzle_list(const
 static MultiNozzleUtils::LayeredNozzleGroupResult build_group_result_from_map(
     const PrintConfig&               print_config,
     const std::vector<int>&          filament_map_0based,
-    const std::vector<unsigned int>& used_filaments)
+    const std::vector<unsigned int>& used_filaments,
+    const ConfigBase*                full_config = nullptr)
 {
     using namespace MultiNozzleUtils;
+    if (full_config && multi_nozzle_diameter_mode_enabled(*full_config)) {
+        // Multi-diameter: the filaments are mapped to rack slots, not to extruders.
+        auto result = LayeredNozzleGroupResult::create(print_config.filament_nozzle_map.values,
+            multi_diameter_nozzle_list(*full_config), used_filaments);
+        return result ? *result : LayeredNozzleGroupResult();
+    }
     const size_t extruder_nums = print_config.nozzle_diameter.values.size();
     const size_t filament_nums = print_config.filament_colour.values.size();
     const bool   has_multiple_nozzle = std::any_of(print_config.extruder_max_nozzle_count.values.begin(), print_config.extruder_max_nozzle_count.values.end(),
@@ -3189,7 +3248,7 @@ void ToolOrdering::reorder_extruders_for_minimum_flush_volume(bool reorder_first
     else {
         // by-object: grouping was decided in Print.cpp; just wrap the (0-based) config map.
         std::transform(filament_maps.begin(), filament_maps.end(), filament_maps.begin(), [](int value) {return value - 1; });
-        grouping_result = build_group_result_from_map(*print_config, filament_maps, used_filaments);
+        grouping_result = build_group_result_from_map(*print_config, filament_maps, used_filaments, &m_print->full_print_config());
     }
 
     // The grouping result comes from the nozzle-centric engine. For single-nozzle-per-extruder printers
@@ -3357,7 +3416,7 @@ void ToolOrdering::assign_custom_gcodes(const Print &print)
 	// Only valid for non-sequential print.
 	assert(print.config().print_sequence == PrintSequence::ByLayer);
 
-    custom_gcode_per_print_z = print.model().get_curr_plate_custom_gcodes();
+    custom_gcode_per_print_z = CustomGCode::effective_custom_gcodes(print.model().get_curr_plate_custom_gcodes(), print.full_print_config());
 	if (custom_gcode_per_print_z.gcodes.empty())
 		return;
 

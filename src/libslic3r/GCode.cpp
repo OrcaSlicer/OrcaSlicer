@@ -32,6 +32,7 @@
 #include "I18N.hpp"
 #include "IMEXHelpers.hpp"
 #include "GCode.hpp"
+#include "AdaptiveLayerMerge.hpp"
 #include <cstdio>
 #include "Exception.hpp"
 #include "LifecycleEvents.hpp"
@@ -223,17 +224,18 @@ static bool is_multi_nozzle_printer(const FullPrintConfig &config)
 }
 
 // current_hotend / next_hotend value. On a BBL printer: the real nozzle id only while the print uses a
-// dynamic nozzle map (a filament moves between nozzles across layers), else -1. Bambu firmware reads an
+// dynamic nozzle map (a filament moves between nozzles across layers) or multi-diameter mode (every
+// filament is mapped to a rack slot the firmware has to pick), else -1. Bambu firmware reads an
 // explicit hotend index as a request for the Filament Track Switch and rejects the job on a printer
 // without one. group_result may be null on slicing paths that don't populate it, which resolves to -1.
 // Any other printer has no firmware hotend selection and gets the filament's extruder index, whatever
 // its nozzle map, so existing custom G-code keeps its values.
 static int hotend_id_for_gcode_placeholder(const std::shared_ptr<MultiNozzleUtils::LayeredNozzleGroupResult> &group_result,
-                                           bool is_bbl_printer, int filament_id, int extruder_id, int layer_id = -1)
+                                           bool is_bbl_printer, int filament_id, int extruder_id, int layer_id = -1, bool multi_diameter = false)
 {
     if (!is_bbl_printer)
         return extruder_id;
-    if (group_result && group_result->is_support_dynamic_nozzle_map() && filament_id >= 0)
+    if (group_result && (multi_diameter || group_result->is_support_dynamic_nozzle_map()) && filament_id >= 0)
         return group_result->get_nozzle_id(filament_id, layer_id);
     return -1;
 }
@@ -254,11 +256,11 @@ static int nozzle_id_for_gcode_placeholder(const std::shared_ptr<MultiNozzleUtil
 // as hotend_id_for_gcode_placeholder above; they differ from the layer-based helper only on the dynamic
 // path for a filament first used after layer 0.
 static int first_hotend_id_for_gcode_placeholder(const std::shared_ptr<MultiNozzleUtils::LayeredNozzleGroupResult> &group_result,
-                                                 bool is_bbl_printer, int filament_id, int extruder_id)
+                                                 bool is_bbl_printer, int filament_id, int extruder_id, bool multi_diameter = false)
 {
     if (!is_bbl_printer)
         return extruder_id;
-    if (group_result && group_result->is_support_dynamic_nozzle_map() && filament_id >= 0) {
+    if (group_result && (multi_diameter || group_result->is_support_dynamic_nozzle_map()) && filament_id >= 0) {
         auto nozzle = group_result->get_first_nozzle_for_filament(filament_id);
         if (nozzle)
             return nozzle->group_id;
@@ -776,7 +778,22 @@ static std::vector<Vec2d> get_path_of_change_filament(const Print& print)
             float default_line_width = print.default_object_config().get_abs_value("line_width", filament_diameter);
             outer_wall_line_width = default_line_width == 0.0 ? filament_diameter : default_line_width;
         }
-        Flow outer_wall_flow = Flow(outer_wall_line_width, config.layer_height, config.nozzle_diameter.get_at(extruder_id));
+        float  nozzle_diameter = float(config.nozzle_diameter.get_at(extruder_id));
+        double layer_height    = config.layer_height.value;
+        if (multi_nozzle_diameter_mode_enabled(print.full_print_config())) {
+            // Multi-diameter: the wall of this filament is as wide as its mapped nozzle makes it, and as tall
+            // as that nozzle's band of fine-grid layers.
+            const float preset_nozzle = float(primary_nozzle_diameter(print.full_print_config()));
+            nozzle_diameter = nozzle_diameter_for_filament(print.config(), unsigned(filament_id + 1));
+            outer_wall_line_width = float(Flow::extrusion_width_for_nozzle(print.default_region_config().outer_wall_line_width, preset_nozzle, nozzle_diameter, true));
+            if (outer_wall_line_width == 0.0f)
+                outer_wall_line_width = float(Flow::extrusion_width_for_nozzle(print.default_object_config().line_width, preset_nozzle, nozzle_diameter, true));
+            if (outer_wall_line_width == 0.0f)
+                outer_wall_line_width = Flow::auto_extrusion_width(frExternalPerimeter, nozzle_diameter);
+            const double grid_step = layer_height / double(std::max(1, layer_grid_subdivision(print.full_print_config())));
+            layer_height = grid_step * double(adaptive_layer_band_size(nozzle_diameter, layer_grid_nozzle_diameter(print.full_print_config()), grid_step));
+        }
+        Flow outer_wall_flow = Flow(outer_wall_line_width, float(layer_height), nozzle_diameter);
         float outer_wall_speed = print.default_region_config().outer_wall_speed.get_at(extruder_id);
         outer_wall_volumetric_speed = outer_wall_speed * outer_wall_flow.mm3_per_mm();
         if (outer_wall_volumetric_speed > max_volumetric_speed)
@@ -1281,9 +1298,9 @@ static std::vector<Vec2d> get_path_of_change_filament(const Print& print)
             config.set_key_value("next_extruder", new ConfigOptionInt(new_filament_id));
             const bool is_bbl_printer = gcodegen.m_print->is_BBL_printer();
             config.set_key_value("current_hotend", new ConfigOptionInt(
-                hotend_id_for_gcode_placeholder(group_result, is_bbl_printer, old_filament_id, old_extruder_id, m_layer_idx)));
+                hotend_id_for_gcode_placeholder(group_result, is_bbl_printer, old_filament_id, old_extruder_id, m_layer_idx, gcodegen.config().multi_nozzle_diameter_mode.value)));
             config.set_key_value("next_hotend", new ConfigOptionInt(
-                hotend_id_for_gcode_placeholder(group_result, is_bbl_printer, new_filament_id, (int) gcodegen.get_extruder_id(new_filament_id), m_layer_idx)));
+                hotend_id_for_gcode_placeholder(group_result, is_bbl_printer, new_filament_id, (int) gcodegen.get_extruder_id(new_filament_id), m_layer_idx, gcodegen.config().multi_nozzle_diameter_mode.value)));
             config.set_key_value("current_nozzle_id", new ConfigOptionInt(old_nozzle_id));
             config.set_key_value("next_nozzle_id", new ConfigOptionInt(next_nozzle_id));
             config.set_key_value("current_filament_id", new ConfigOptionInt(old_filament_id));
@@ -1323,8 +1340,8 @@ static std::vector<Vec2d> get_path_of_change_filament(const Print& print)
                 float new_retract_length = full_config.retraction_length.get_at(new_fi);
                 float old_retract_length_toolchange = (old_filament_id != -1) ? full_config.retract_length_toolchange.get_at(old_fi) : 0;
                 float new_retract_length_toolchange = full_config.retract_length_toolchange.get_at(new_fi);
-                int old_filament_temp = (old_filament_id != -1) ? (gcodegen.on_first_layer()? full_config.nozzle_temperature_initial_layer.get_at(old_fi) : full_config.nozzle_temperature.get_at(old_fi)) : 210;
-                int new_filament_temp = gcodegen.on_first_layer() ? full_config.nozzle_temperature_initial_layer.get_at(new_fi) : full_config.nozzle_temperature.get_at(new_fi);
+                int old_filament_temp = (old_filament_id != -1) ? (gcodegen.in_first_layer_phase()? full_config.nozzle_temperature_initial_layer.get_at(old_fi) : full_config.nozzle_temperature.get_at(old_fi)) : 210;
+                int new_filament_temp = gcodegen.in_first_layer_phase() ? full_config.nozzle_temperature_initial_layer.get_at(new_fi) : full_config.nozzle_temperature.get_at(new_fi);
                 Vec3d nozzle_pos = gcode_writer.get_position();
 
                 float purge_volume = tcr.purge_volume < EPSILON ? 0 : std::max(tcr.purge_volume, g_min_purge_volume);
@@ -1591,7 +1608,7 @@ static std::vector<Vec2d> get_path_of_change_filament(const Print& print)
         gcodegen.placeholder_parser().set("current_nozzle_id",
             nozzle_id_for_gcode_placeholder(group_result, new_filament_id, new_extruder_id, m_layer_idx));
         gcodegen.placeholder_parser().set("current_hotend",
-            hotend_id_for_gcode_placeholder(group_result, gcodegen.m_print->is_BBL_printer(), new_filament_id, new_extruder_id, m_layer_idx));
+            hotend_id_for_gcode_placeholder(group_result, gcodegen.m_print->is_BBL_printer(), new_filament_id, new_extruder_id, m_layer_idx, gcodegen.config().multi_nozzle_diameter_mode.value));
         {
             size_t fi = gcodegen.get_filament_config_index(new_filament_id);
             gcodegen.placeholder_parser().set("retraction_distance_when_cut", gcodegen.m_config.retraction_distances_when_cut.get_at(fi));
@@ -1834,7 +1851,7 @@ static std::vector<Vec2d> get_path_of_change_filament(const Print& print)
         if (toolchange_temp_override > 0) {
             // new_extruder_id is the incoming filament id; resolve its per-variant config column.
             size_t new_fi = gcodegen.get_filament_config_index(new_extruder_id);
-            int base_temp = gcodegen.on_first_layer() ? gcodegen.config().nozzle_temperature_initial_layer.get_at(new_fi)
+            int base_temp = gcodegen.in_first_layer_phase() ? gcodegen.config().nozzle_temperature_initial_layer.get_at(new_fi)
                                                       : gcodegen.config().nozzle_temperature.get_at(new_fi);
             if (std::abs(tcr.print_z) < EPSILON)
                 base_temp = gcodegen.config().nozzle_temperature_initial_layer.get_at(new_fi);
@@ -2360,6 +2377,11 @@ std::vector<GCode::LayerToPrint> GCode::collect_layers_to_print(const PrintObjec
     size_t idx_brim_band = 0;
     const auto &brim_bands = object.belt_brim_prologue();   // ordered by ascending print_z
     const LayerToPrint* last_extrusion_layer = nullptr;
+    size_t last_extrusion_layer_idx = 0;
+    // Multi-diameter (after Bambu Studio 2.9.2): a merged first band leaves its lower grid layers empty on
+    // purpose and extrudes on the band top, so the first actual extrusion is validated instead of layer 0.
+    const bool multi_diameter = object.print()->uses_multiple_nozzle_diameters();
+    bool initial_extrusion_validated = false;
     while (idx_object_layer < object.layers().size() || idx_support_layer < object.support_layers().size()
         || idx_brim_band < brim_bands.size()) {
         LayerToPrint layer_to_print;
@@ -2410,9 +2432,19 @@ std::vector<GCode::LayerToPrint> GCode::collect_layers_to_print(const PrintObjec
         // zero perimeters and an empty first layer — which is expected, not
         // an error.  In global shear mode the object may also start above
         // Z=0 on the tilted belt surface.
-        if (layers_to_print.size() == 1u) {
+        if (layers_to_print.size() == 1u && !multi_diameter) {
             if (!has_extrusions && !skip_empty_first_layer)
                 throw Slic3r::SlicingError(_(L("One object has an empty first layer and can't be printed. Please Cut the bottom or enable supports.")), object.id().id);
+        }
+        if (multi_diameter && has_extrusions && !initial_extrusion_validated) {
+            bool reaches_initial_substrate = layer_to_print.support_layer != nullptr && layer_to_print.support_layer->has_extrusions();
+            if (const Layer *first = layer_to_print.object_layer; first != nullptr) {
+                const double object_base_z = object.layers().front()->bottom_z();
+                reaches_initial_substrate |= first->print_z - first->effective_print_height() <= object_base_z + EPSILON;
+            }
+            if (!reaches_initial_substrate && !skip_empty_first_layer)
+                throw Slic3r::SlicingError(_(L("One object has an empty first layer and can't be printed. Please Cut the bottom or enable supports.")), object.id().id);
+            initial_extrusion_validated = true;
         }
 
         // In case there are extrusions on this layer, check there is a layer to lay it on.
@@ -2438,11 +2470,26 @@ std::vector<GCode::LayerToPrint> GCode::collect_layers_to_print(const PrintObjec
                 extra_gap = std::max(extra_gap, object.config().raft_contact_distance.value);
             }
             double maximal_print_z = (last_extrusion_layer ? last_extrusion_layer->print_z() : 0.)
-                + layer_to_print.layer()->height
+                + (multi_diameter && layer_to_print.object_layer ? layer_to_print.object_layer->effective_print_height() : layer_to_print.layer()->height)
                 + std::max(0., extra_gap);
             // Negative support_contact_z is not taken into account, it can result in false positives in cases
 
-            if (has_extrusions && layer_to_print.print_z() > maximal_print_z + 2. * EPSILON) {
+            // Multi-diameter: the Z span above may still be too short when the band top prints something else
+            // than the merged core (a bridge keeps its own layer height). A gap made up exclusively of
+            // merged-out layers is covered by the merged extrusion of a band top above them, not a real gap.
+            bool merged_out_in_between = false;
+            if (multi_diameter && last_extrusion_layer != nullptr && last_extrusion_layer_idx + 2 <= layers_to_print.size() - 1) {
+                merged_out_in_between = true;
+                for (size_t idx = last_extrusion_layer_idx + 1; idx + 1 < layers_to_print.size(); ++idx) {
+                    const Layer *in_between = layers_to_print[idx].object_layer;
+                    if (in_between == nullptr || ! in_between->is_adaptive_merged_out()) {
+                        merged_out_in_between = false;
+                        break;
+                    }
+                }
+            }
+
+            if (has_extrusions && layer_to_print.print_z() > maximal_print_z + 2. * EPSILON && ! merged_out_in_between) {
                 // Belt printers: a *leading* empty range (no prior extrusion layer, so the
                 // gap starts at Z=0) is not a floating object — it is just the belt lead-in.
                 // The part rests on the conveyor as it advances, so the first material can
@@ -2458,9 +2505,13 @@ std::vector<GCode::LayerToPrint> GCode::collect_layers_to_print(const PrintObjec
             }
         }
         // Remember last layer with extrusions.
-        if (has_extrusions)
+        if (has_extrusions) {
             last_extrusion_layer = &layers_to_print.back();
+            last_extrusion_layer_idx = layers_to_print.size() - 1;
+        }
     }
+    if (multi_diameter && !initial_extrusion_validated && !skip_empty_first_layer && !object.layers().empty())
+        throw Slic3r::SlicingError(_(L("One object has an empty first layer and can't be printed. Please Cut the bottom or enable supports.")), object.id().id);
 
     // ORCA-Belt: objects print at their position along the belt, so the first
     // extrusions legitimately start far above Z=0. Drop the spurious
@@ -2864,7 +2915,8 @@ static void set_mass_locator(GCodeProcessor &processor, const Print &print)
 void GCode::do_export(Print* print, const char* path, GCodeProcessorResult* result, ThumbnailsGeneratorCallback thumbnail_cb)
 {
     if (multi_nozzle_diameter_mode_enabled(print->full_print_config()))
-        throw SlicingError(print->validate().string);
+        if (const StringObjectException error = print->validate(); !error.string.empty())
+            throw SlicingError(error.string);
 
     PROFILE_CLEAR();
 
@@ -3428,6 +3480,22 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
     PROFILE_FUNC();
 
     m_print = &print;
+    m_multi_diameter_first_band_z = 0.;
+    m_multi_diameter_first_band_layer_id = 0;
+    m_multi_diameter_grid_subdivision = std::max(1, layer_grid_subdivision(print.full_print_config()));
+    if (print.uses_multiple_nozzle_diameters())
+        for (const PrintObject *object : print.objects()) {
+            if (object->layers().empty() || std::abs(object->layers().front()->bottom_z()) > EPSILON)
+                continue;
+            for (const Layer *layer : object->layers())
+                for (const LayerRegion *region : layer->regions())
+                    if (std::any_of(region->adaptive_merge_patches.begin(), region->adaptive_merge_patches.end(),
+                                    [](const AdaptiveMergePatch &patch) { return patch.group_top && patch.bottom_idx == 0 && ! patch.area().empty(); }))
+                        if (layer->print_z > m_multi_diameter_first_band_z) {
+                            m_multi_diameter_first_band_z        = layer->print_z;
+                            m_multi_diameter_first_band_layer_id = layer->id();
+                        }
+        }
     m_timelapse_pos_picker.init(&print,m_writer.get_xy_offset().cast<coord_t>());
     {
         // Runs the costly per-layer snapshot picker only for a template that names its results.
@@ -3778,7 +3846,7 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
     first_non_support_hotends.reserve(first_non_support_filaments.size());
     for (int filament_id : first_non_support_filaments)
         first_non_support_hotends.push_back(filament_id < 0 ? -1 :
-            first_hotend_id_for_gcode_placeholder(group_result, is_bbl_printers, filament_id, (int) get_extruder_id(filament_id)));
+            first_hotend_id_for_gcode_placeholder(group_result, is_bbl_printers, filament_id, (int) get_extruder_id(filament_id), m_config.multi_nozzle_diameter_mode.value));
 
     this->placeholder_parser().set("first_non_support_tools", new ConfigOptionInts(first_non_support_filaments));
     this->placeholder_parser().set("first_non_support_filaments", new ConfigOptionInts(first_non_support_filaments));
@@ -3787,10 +3855,10 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
     this->placeholder_parser().set("initial_no_support_extruder", initial_non_support_extruder_id);
     this->placeholder_parser().set("initial_no_support_hotend",
         first_hotend_id_for_gcode_placeholder(group_result, is_bbl_printers, (int) initial_non_support_extruder_id,
-                                              (int) get_extruder_id(initial_non_support_extruder_id)));
+                                              (int) get_extruder_id(initial_non_support_extruder_id), m_config.multi_nozzle_diameter_mode.value));
     this->placeholder_parser().set("current_extruder", initial_extruder_id);
     this->placeholder_parser().set("current_hotend",
-        first_hotend_id_for_gcode_placeholder(group_result, is_bbl_printers, (int) initial_extruder_id, extruder_id));
+        first_hotend_id_for_gcode_placeholder(group_result, is_bbl_printers, (int) initial_extruder_id, extruder_id, m_config.multi_nozzle_diameter_mode.value));
     this->placeholder_parser().set("current_filament_id", (int) initial_extruder_id);
     this->placeholder_parser().set("current_extruder_id", extruder_id);
     this->placeholder_parser().set("current_nozzle_id",
@@ -6697,7 +6765,9 @@ LayerResult GCode::process_layer(
     //support is attached above the object, and support layers has independent layer height, then the lowest support
     //interface layer id is 0.
     bool                 first_layer   = (layer.id() == 0 && abs(layer.bottom_z()) < EPSILON);
-    m_writer.set_is_first_layer(first_layer);
+    // Multi-diameter: the layers up to the top of the highest bed-contact band print first layer extrusions.
+    const bool           first_layer_phase = first_layer || (m_multi_diameter_first_band_z > 0. && print_z <= m_multi_diameter_first_band_z + EPSILON);
+    m_writer.set_is_first_layer(first_layer_phase);
     unsigned int         first_extruder_id = layer_tools.extruders.front();
 
     // Initialize config with the 1st object to be printed at this layer.
@@ -6900,7 +6970,7 @@ LayerResult GCode::process_layer(
     }
 
     //BBS
-    if (first_layer) {
+    if (first_layer_phase) {
         // Orca: we don't need to optimize the Klipper as only set once
         if (NOZZLE_CONFIG(default_acceleration) > 0 && NOZZLE_CONFIG(initial_layer_acceleration) > 0) {
             gcode += m_writer.set_print_acceleration((unsigned int)floor(NOZZLE_CONFIG(initial_layer_acceleration) + 0.5));
@@ -6922,6 +6992,10 @@ LayerResult GCode::process_layer(
     bool past_first_layer_band = !first_layer;
     if (int past = this->belt_layer_past_first_layer_band(object_layer); past >= 0)
         past_first_layer_band = past > 0;
+    // Multi-diameter: a merged first band reaches the bed but is extruded above the first grid layer. Keep the
+    // first layer temperatures until every bed-contact band is printed.
+    if (m_multi_diameter_first_band_z > 0.)
+        past_first_layer_band = print_z > m_multi_diameter_first_band_z + EPSILON;
 
     if (past_first_layer_band && !m_second_layer_things_done) {
         // Orca: set power loss recovery
@@ -8643,14 +8717,19 @@ std::string GCode::extrude_loop(const ExtrusionLoop&                       loop_
         !m_config.spiral_mode && !m_config.belt_printer.value &&
         (loop.role() == erExternalPerimeter || (loop.role() == erPerimeter && m_config.seam_slope_inner_walls)) &&
         layer_id() > 0;
-    const auto nozzle_diameter = EXTRUDER_CONFIG(nozzle_diameter);
+    // Multi-diameter: the nozzle mapped to the filament printing this loop.
+    const bool multi_diameter  = m_config.multi_nozzle_diameter_mode.value;
+    const auto nozzle_diameter = multi_diameter ?
+        double(nozzle_diameter_for_filament(m_config, (unsigned int) m_writer.filament()->id() + 1)) : EXTRUDER_CONFIG(nozzle_diameter);
     if (enable_seam_slope && m_config.seam_slope_conditional.value) {
         enable_seam_slope = loop.is_smooth(m_config.scarf_angle_threshold.value * M_PI / 180., nozzle_diameter);
     }
 
     if (enable_seam_slope && m_config.seam_slope_conditional.value && m_config.scarf_overhang_threshold.value > 0.0f) {
-        const auto _line_width = loop.role() == erExternalPerimeter ? m_config.outer_wall_line_width.get_abs_value(nozzle_diameter) :
-                                                                      m_config.inner_wall_line_width.get_abs_value(nozzle_diameter);
+        const ConfigOptionFloatOrPercent &_line_width_opt = loop.role() == erExternalPerimeter ? m_config.outer_wall_line_width : m_config.inner_wall_line_width;
+        const auto _line_width = multi_diameter ?
+            Flow::extrusion_width_for_nozzle(_line_width_opt, float(primary_nozzle_diameter(m_config)), float(nozzle_diameter), true) :
+            _line_width_opt.get_abs_value(nozzle_diameter);
         enable_seam_slope      = seam_overhang < m_config.scarf_overhang_threshold.value * 0.01f * _line_width;
     }
 
@@ -9525,6 +9604,10 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
     // layer-id check, so behavior is bit-identical to the pre-feature path.
     const Vec3d path_point_mm = path_slicing_point(path);
     bool path_on_first_layer = this->on_first_layer(path_point_mm);
+    // Multi-diameter: a merged first band is emitted above the first grid layer, but its extrusion height
+    // reaches back to the bed, which makes it a first layer path.
+    if (m_config.multi_nozzle_diameter_mode.value && m_layer != nullptr && !m_config.belt_printer.value)
+        path_on_first_layer = m_layer->print_z - path.height <= EPSILON;
     // On a belt a path is judged by how high above the belt all of it is: it is on the first
     // layer when all of it is, and takes the slow_down_layers step of its middle.  A piece cut
     // at the edge of a band (see belt_cut_at_band_edges()) starts or ends on the edge, so
@@ -10686,7 +10769,7 @@ std::string GCode::travel_to(const Point& point, ExtrusionRole role, std::string
     double jerk_to_set = 0.0;
     unsigned int acceleration_to_set = 0;
     
-    if (this->on_first_layer()) {
+    if (this->in_first_layer_phase()) {
         unsigned int initial_layer_travel_acceleration = m_config.get_abs_value_at("initial_layer_travel_acceleration", get_nozzle_config_index(m_writer.filament()->id()));
         double initial_layer_travel_jerk = m_config.get_abs_value_at("initial_layer_travel_jerk", get_nozzle_config_index(m_writer.filament()->id()));
     
@@ -11184,7 +11267,7 @@ std::string GCode::set_extruder(unsigned int new_filament_id, double print_z, bo
             nozzle_id_for_gcode_placeholder(m_print->get_layered_nozzle_group_result(), (int) new_filament_id, new_extruder_id, m_layer_index));
         this->placeholder_parser().set("current_hotend",
             hotend_id_for_gcode_placeholder(m_print->get_layered_nozzle_group_result(), m_print->is_BBL_printer(), (int) new_filament_id,
-                                            new_extruder_id, m_layer_index));
+                                            new_extruder_id, m_layer_index, m_config.multi_nozzle_diameter_mode.value));
         {
             size_t fi = get_filament_config_index(new_filament_id);
             this->placeholder_parser().set("retraction_distance_when_ec", m_config.retraction_distances_when_ec.get_at(fi));
@@ -11310,7 +11393,7 @@ std::string GCode::set_extruder(unsigned int new_filament_id, double print_z, bo
     size_t new_fi = get_filament_config_index((int)new_filament_id);
     float new_retract_length = m_config.retraction_length.get_at(new_fi);
     float new_retract_length_toolchange = m_config.retract_length_toolchange.get_at(new_fi);
-    int new_filament_temp = this->on_first_layer() ? m_config.nozzle_temperature_initial_layer.get_at(new_fi) : m_config.nozzle_temperature.get_at(new_fi);
+    int new_filament_temp = this->in_first_layer_phase() ? m_config.nozzle_temperature_initial_layer.get_at(new_fi) : m_config.nozzle_temperature.get_at(new_fi);
     // BBS: if print_z == 0 use first layer temperature
     if (abs(print_z) < EPSILON)
         new_filament_temp = m_config.nozzle_temperature_initial_layer.get_at(new_fi);
@@ -11359,7 +11442,7 @@ std::string GCode::set_extruder(unsigned int new_filament_id, double print_z, bo
         size_t old_fi = get_filament_config_index(old_filament_id);
         old_retract_length = m_config.retraction_length.get_at(old_fi);
         old_retract_length_toolchange = m_config.retract_length_toolchange.get_at(old_fi);
-        old_filament_temp = this->on_first_layer()? m_config.nozzle_temperature_initial_layer.get_at(old_fi) : m_config.nozzle_temperature.get_at(old_fi);
+        old_filament_temp = this->in_first_layer_phase()? m_config.nozzle_temperature_initial_layer.get_at(old_fi) : m_config.nozzle_temperature.get_at(old_fi);
 
         //During the filament change, the extruder will extrude an extra length of grab_length for the corresponding detection, so the purge can reduce this length.
         float grab_purge_volume = m_config.grab_length.get_at(new_extruder_id) * 2.4;
@@ -11408,9 +11491,9 @@ std::string GCode::set_extruder(unsigned int new_filament_id, double print_z, bo
     dyn_config.set_key_value("previous_extruder", new ConfigOptionInt(old_filament_id));
     dyn_config.set_key_value("next_extruder", new ConfigOptionInt((int)new_filament_id));
     dyn_config.set_key_value("current_hotend", new ConfigOptionInt(
-        hotend_id_for_gcode_placeholder(group_result, m_print->is_BBL_printer(), old_filament_id, old_extruder_id, m_layer_index)));
+        hotend_id_for_gcode_placeholder(group_result, m_print->is_BBL_printer(), old_filament_id, old_extruder_id, m_layer_index, m_config.multi_nozzle_diameter_mode.value)));
     dyn_config.set_key_value("next_hotend", new ConfigOptionInt(
-        hotend_id_for_gcode_placeholder(group_result, m_print->is_BBL_printer(), (int) new_filament_id, new_extruder_id, m_layer_index)));
+        hotend_id_for_gcode_placeholder(group_result, m_print->is_BBL_printer(), (int) new_filament_id, new_extruder_id, m_layer_index, m_config.multi_nozzle_diameter_mode.value)));
     dyn_config.set_key_value("current_nozzle_id", new ConfigOptionInt(old_nozzle_id));
     dyn_config.set_key_value("next_nozzle_id", new ConfigOptionInt(next_nozzle_id));
     dyn_config.set_key_value("current_filament_id", new ConfigOptionInt(old_filament_id));
@@ -11597,7 +11680,7 @@ std::string GCode::set_extruder(unsigned int new_filament_id, double print_z, bo
 
     this->placeholder_parser().set("current_extruder", new_filament_id);
     this->placeholder_parser().set("current_hotend",
-        hotend_id_for_gcode_placeholder(group_result, m_print->is_BBL_printer(), (int) new_filament_id, new_extruder_id, m_layer_index));
+        hotend_id_for_gcode_placeholder(group_result, m_print->is_BBL_printer(), (int) new_filament_id, new_extruder_id, m_layer_index, m_config.multi_nozzle_diameter_mode.value));
     // Orca: keep the global current-tool identity coherent for later contexts (see append_tcr).
     this->placeholder_parser().set("current_filament_id", (int) new_filament_id);
     this->placeholder_parser().set("current_extruder_id", new_extruder_id);

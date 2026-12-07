@@ -1,4 +1,9 @@
 #include "PrintConfig.hpp"
+#include "Utils.hpp"
+#include <boost/filesystem/path.hpp>
+#include <boost/nowide/fstream.hpp>
+#include <nlohmann/json.hpp>
+#include "Exception.hpp"
 #include "NozzleInventory.hpp"
 #include <exception>
 #include "CommonDefs.hpp"
@@ -149,11 +154,40 @@ size_t get_extruder_index(const GCodeConfig& config, unsigned int filament_id)
 
 double nozzle_diameter_for_filament(const PrintConfig& config, int filament_id, bool is_bbl_printer)
 {
+    if (config.multi_nozzle_diameter_mode.value)
+        return nozzle_diameter_for_filament(static_cast<const ConfigBase &>(config), unsigned(std::max(0, filament_id)));
     int extruder = filament_id;
     if (is_bbl_printer && config.nozzle_diameter.size() > 1 &&
         filament_id >= 1 && static_cast<size_t>(filament_id - 1) < config.filament_map.size())
         extruder = config.filament_map.get_at(filament_id - 1);
     return config.nozzle_diameter.get_at(extruder - 1);
+}
+
+float nozzle_diameter_for_filament(const ConfigBase &config, unsigned int filament_id)
+{
+    if (multi_nozzle_diameter_mode_enabled(config) && filament_id != 0) {
+        const size_t fil_idx = filament_id - 1;
+        if (const auto *selected = config.option<ConfigOptionStrings>("filament_diameter_map")) {
+            if (fil_idx < selected->values.size() && !selected->values[fil_idx].empty() &&
+                selected->values[fil_idx].find(';') == std::string::npos) {
+                const double diameter = string_to_double_decimal_point(selected->values[fil_idx].c_str());
+                if (diameter > 0.0)
+                    return float(diameter);
+            }
+        }
+    }
+
+    const size_t nozzle_idx = (filament_id == 0) ? 0 : filament_id - 1;
+    if (const auto *nozzles = config.option<ConfigOptionFloats>("nozzle_diameter")) {
+        if (!nozzles->values.empty())
+            return float(nozzles->get_at(nozzle_idx));
+    }
+    return 0.f;
+}
+
+float nozzle_diameter_for_filament(const PrintConfig &config, unsigned int filament_id)
+{
+    return nozzle_diameter_for_filament(static_cast<const ConfigBase &>(config), filament_id);
 }
 
 ConfigOptionInts effective_physical_extruder_map(const ConfigOptionInts* explicit_pem, int nozzle_count)
@@ -986,6 +1020,240 @@ bool multi_nozzle_diameter_mode_enabled(const ConfigOptionResolver &config)
 {
     const auto *mode = config.option<ConfigOptionBool>("multi_nozzle_diameter_mode");
     return mode != nullptr && mode->value;
+}
+
+namespace {
+
+// One diameter of a rule set in resources/info/multi_nozzle_rules.json.
+struct MultiNozzleDiameterRule
+{
+    double                         diameter = 0.;
+    std::map<ExtruderType, double> retraction_length; // per extruder type: a Bowden extruder retracts further
+    double                         ironing_inset = 0.;
+    int                            wall_loops = 0;
+    int                            top_shell_layers = 0;
+    double                         top_shell_thickness = 0.;
+    int                            bottom_shell_layers = 0;
+    double                         bottom_shell_thickness = 0.;
+    int                            top_color_penetration_layers = 0;
+    int                            bottom_color_penetration_layers = 0;
+    double                         support_top_z_distance = 0.;
+    double                         support_bottom_z_distance = 0.;
+    double                         prime_tower_line_width = 0.;
+    double                         prime_tower_ramming_line_width = 0.;
+    double                         prime_tower_feedrate_factor = 0.;
+};
+
+using MultiNozzleRuleSet = std::vector<MultiNozzleDiameterRule>;
+
+// Keyed by printer_model.
+using MultiNozzleRules = std::map<std::string, MultiNozzleRuleSet>;
+
+ExtruderType extruder_type_from_name(const std::string &name)
+{
+    const t_config_enum_values &names = ConfigOptionEnum<ExtruderType>::get_enum_values();
+    const auto                  it    = names.find(name);
+    if (it == names.end())
+        throw ConfigurationError("multi_nozzle_rules.json: unknown extruder type " + name);
+    return ExtruderType(it->second);
+}
+
+MultiNozzleDiameterRule parse_diameter_rule(const std::string &diameter, const nlohmann::json &j)
+{
+    MultiNozzleDiameterRule rule;
+    rule.diameter = string_to_double_decimal_point(diameter);
+    if (rule.diameter <= 0.)
+        throw ConfigurationError("multi_nozzle_rules.json: invalid diameter " + diameter);
+    for (const auto &[extruder_type, length] : j.at("retraction_length").items())
+        rule.retraction_length[extruder_type_from_name(extruder_type)] = length.get<double>();
+    rule.ironing_inset                   = j.at("ironing_inset").get<double>();
+    rule.wall_loops                      = j.at("wall_loops").get<int>();
+    rule.top_shell_layers                = j.at("top_shell_layers").get<int>();
+    rule.top_shell_thickness             = j.at("top_shell_thickness").get<double>();
+    rule.bottom_shell_layers             = j.at("bottom_shell_layers").get<int>();
+    rule.bottom_shell_thickness          = j.at("bottom_shell_thickness").get<double>();
+    rule.top_color_penetration_layers    = j.at("top_color_penetration_layers").get<int>();
+    rule.bottom_color_penetration_layers = j.at("bottom_color_penetration_layers").get<int>();
+    rule.support_top_z_distance          = j.at("support_top_z_distance").get<double>();
+    rule.support_bottom_z_distance       = j.at("support_bottom_z_distance").get<double>();
+    rule.prime_tower_line_width          = j.at("prime_tower_line_width").get<double>();
+    rule.prime_tower_ramming_line_width  = j.at("prime_tower_ramming_line_width").get<double>();
+    rule.prime_tower_feedrate_factor     = j.at("prime_tower_feedrate_factor").get<double>();
+    return rule;
+}
+
+MultiNozzleRules load_multi_nozzle_rules()
+{
+    const boost::filesystem::path path = boost::filesystem::path(resources_dir()) / "info" / "multi_nozzle_rules.json";
+    boost::nowide::ifstream       in(path.string());
+    if (!in.is_open())
+        throw ConfigurationError("cannot open " + path.string());
+    const nlohmann::json j = nlohmann::json::parse(in);
+
+    MultiNozzleRules rules;
+    for (const auto &[printer_model, diameters] : j.at("printer_models").items()) {
+        MultiNozzleRuleSet &set = rules[printer_model];
+        for (const auto &[diameter, values] : diameters.items())
+            set.push_back(parse_diameter_rule(diameter, values));
+    }
+    BOOST_LOG_TRIVIAL(info) << "multi-nozzle rules loaded for " << rules.size() << " printer models";
+    return rules;
+}
+
+const MultiNozzleRules &multi_nozzle_rules()
+{
+    static const MultiNozzleRules rules = load_multi_nozzle_rules();
+    return rules;
+}
+
+std::string printer_model_of(const ConfigBase &config)
+{
+    const auto *printer_model = config.option<ConfigOptionString>("printer_model");
+    return printer_model == nullptr ? std::string() : printer_model->value;
+}
+
+const MultiNozzleRuleSet *find_multi_nozzle_rule_set(const ConfigBase &config)
+{
+    const MultiNozzleRules &rules = multi_nozzle_rules();
+    const auto              it    = rules.find(printer_model_of(config));
+    return it == rules.end() ? nullptr : &it->second;
+}
+
+// The rule of the config's printer model for nozzle_diameter, or null when the rule set has no entry for that diameter.
+const MultiNozzleDiameterRule *find_multi_nozzle_diameter_rule(const ConfigBase &config, double nozzle_diameter)
+{
+    const MultiNozzleRuleSet *set = find_multi_nozzle_rule_set(config);
+    if (set == nullptr)
+        throw ConfigurationError("printer model " + printer_model_of(config) + " has no multi-diameter rule set");
+    for (const MultiNozzleDiameterRule &rule : *set)
+        if (std::abs(nozzle_diameter - rule.diameter) < 1e-3)
+            return &rule;
+    return nullptr;
+}
+
+template<typename T>
+T multi_nozzle_value(const ConfigBase &config, double nozzle_diameter, T preset_value, T MultiNozzleDiameterRule::*member)
+{
+    const MultiNozzleDiameterRule *rule = find_multi_nozzle_diameter_rule(config, nozzle_diameter);
+    return rule == nullptr ? preset_value : rule->*member;
+}
+
+// Extruder type of a filament row's extruder variant, e.g. "Bowden High Flow" -> etBowden.
+ExtruderType extruder_type_of_variant(const std::string &variant)
+{
+    for (const auto &[name, type] : ConfigOptionEnum<ExtruderType>::get_enum_values())
+        if (boost::algorithm::starts_with(variant, name + " "))
+            return ExtruderType(type);
+    throw ConfigurationError("filament_extruder_variant " + variant + " names no extruder type");
+}
+
+} // namespace
+
+double multi_nozzle_retraction_length(const ConfigBase &config, double nozzle_diameter, ExtruderType extruder_type, double preset_value)
+{
+    const MultiNozzleDiameterRule *rule = find_multi_nozzle_diameter_rule(config, nozzle_diameter);
+    if (rule == nullptr)
+        return preset_value;
+    const auto it = rule->retraction_length.find(extruder_type);
+    if (it == rule->retraction_length.end())
+        throw ConfigurationError("multi_nozzle_rules.json: no retraction length for extruder type " +
+                                 ConfigOptionEnum<ExtruderType>::get_enum_names()[extruder_type] + " of printer model " +
+                                 printer_model_of(config));
+    return it->second;
+}
+
+double multi_nozzle_ironing_inset(const ConfigBase &config, double nozzle_diameter, double preset_value)
+{
+    return multi_nozzle_value(config, nozzle_diameter, preset_value, &MultiNozzleDiameterRule::ironing_inset);
+}
+
+int multi_nozzle_wall_loops(const ConfigBase &config, double nozzle_diameter, int preset_value)
+{
+    return multi_nozzle_value(config, nozzle_diameter, preset_value, &MultiNozzleDiameterRule::wall_loops);
+}
+
+int multi_nozzle_top_shell_layers(const ConfigBase &config, double nozzle_diameter, int preset_value)
+{
+    return multi_nozzle_value(config, nozzle_diameter, preset_value, &MultiNozzleDiameterRule::top_shell_layers);
+}
+
+double multi_nozzle_top_shell_thickness(const ConfigBase &config, double nozzle_diameter, double preset_value)
+{
+    return multi_nozzle_value(config, nozzle_diameter, preset_value, &MultiNozzleDiameterRule::top_shell_thickness);
+}
+
+int multi_nozzle_bottom_shell_layers(const ConfigBase &config, double nozzle_diameter, int preset_value)
+{
+    return multi_nozzle_value(config, nozzle_diameter, preset_value, &MultiNozzleDiameterRule::bottom_shell_layers);
+}
+
+double multi_nozzle_bottom_shell_thickness(const ConfigBase &config, double nozzle_diameter, double preset_value)
+{
+    return multi_nozzle_value(config, nozzle_diameter, preset_value, &MultiNozzleDiameterRule::bottom_shell_thickness);
+}
+
+int multi_nozzle_top_color_penetration_layers(const ConfigBase &config, double nozzle_diameter, int preset_value)
+{
+    return multi_nozzle_value(config, nozzle_diameter, preset_value, &MultiNozzleDiameterRule::top_color_penetration_layers);
+}
+
+int multi_nozzle_bottom_color_penetration_layers(const ConfigBase &config, double nozzle_diameter, int preset_value)
+{
+    return multi_nozzle_value(config, nozzle_diameter, preset_value, &MultiNozzleDiameterRule::bottom_color_penetration_layers);
+}
+
+double multi_nozzle_support_top_z_distance(const ConfigBase &config, double nozzle_diameter, double preset_value)
+{
+    return multi_nozzle_value(config, nozzle_diameter, preset_value, &MultiNozzleDiameterRule::support_top_z_distance);
+}
+
+double multi_nozzle_support_bottom_z_distance(const ConfigBase &config, double nozzle_diameter, double preset_value)
+{
+    return multi_nozzle_value(config, nozzle_diameter, preset_value, &MultiNozzleDiameterRule::support_bottom_z_distance);
+}
+
+bool uses_multi_nozzle_initial_layer_line_width(const ConfigBase &printer_config, bool multi_nozzle_diameter_mode)
+{
+    const auto *hotend_as_extruder = printer_config.option<ConfigOptionBool>("handle_hotend_as_extruder");
+    return multi_nozzle_diameter_mode && supports_multi_nozzle_diameter_mode(printer_config) &&
+           hotend_as_extruder != nullptr && hotend_as_extruder->value;
+}
+
+double layer_grid_nozzle_diameter(const ConfigBase &config)
+{
+    const double primary = primary_nozzle_diameter(config);
+    if (! multi_nozzle_diameter_mode_enabled(config) || primary <= EPSILON)
+        return primary;
+
+    // The grid is pinned to the 0.2 nozzle even when the rack does not carry one: a rack without a 0.2 must
+    // still slice on the grid the 0.2 would need, or every band count rescales the moment one is mounted.
+    return 0.2;
+}
+
+int layer_grid_subdivision(const ConfigBase &config)
+{
+    if (!multi_nozzle_diameter_mode_enabled(config))
+        return 1;
+    const double primary = primary_nozzle_diameter(config);
+    const double anchor  = layer_grid_nozzle_diameter(config);
+    if (primary <= EPSILON || anchor <= EPSILON)
+        return 1;
+    // Integer ratio: a fractional one would leave band_size unable to divide the grid evenly.
+    return std::max(1, int(primary / anchor + 0.5));
+}
+
+double primary_nozzle_diameter(const ConfigBase &config)
+{
+    if (const auto *opt = config.option<ConfigOptionString>("printer_variant")) {
+        const double variant = string_to_double_decimal_point(opt->value.c_str());
+        if (variant > 0.0)
+            return variant;
+    }
+    if (const auto *diam = config.option<ConfigOptionFloats>("nozzle_diameter")) {
+        if (!diam->values.empty())
+            return diam->values.front();
+    }
+    return 0.0;
 }
 
 bool supports_multi_nozzle_diameter_mode(const ConfigBase &config)
@@ -12813,6 +13081,32 @@ void DynamicPrintConfig::update_diff_values_to_child_config(DynamicPrintConfig& 
     return;
 }
 
+static void apply_multi_nozzle_retraction_length(const DynamicPrintConfig &config, const ConfigOptionFloatsNullable &filament_retraction,
+                                                 ConfigOptionFloats &retraction)
+{
+    const auto *self_index = config.option<ConfigOptionInts>("filament_self_index");
+    const auto *variants   = config.option<ConfigOptionStrings>("filament_extruder_variant");
+    const auto *selected   = config.option<ConfigOptionStrings>("filament_diameter_map");
+    if (self_index == nullptr || selected == nullptr || self_index->values.size() != retraction.values.size())
+        throw ConfigurationError("filament_self_index does not match the filament retraction rows");
+    if (variants == nullptr || variants->values.size() != retraction.values.size())
+        throw ConfigurationError("filament_extruder_variant does not match the filament retraction rows");
+
+    for (size_t row = 0; row < retraction.values.size(); ++row) {
+        if (!filament_retraction.is_nil(row))
+            continue;
+        const int filament_id = self_index->values[row];
+        if (filament_id < 1 || size_t(filament_id) > selected->values.size())
+            throw ConfigurationError("filament_self_index is out of the filament_diameter_map range");
+        const std::string &diameter_str = selected->values[filament_id - 1];
+        if (diameter_str.empty() || diameter_str.find(';') != std::string::npos)
+            continue;
+        const double diameter = string_to_double_decimal_point(diameter_str.c_str());
+        retraction.values[row] = multi_nozzle_retraction_length(config, diameter, extruder_type_of_variant(variants->values[row]),
+                                                                retraction.values[row]);
+    }
+}
+
 void compute_filament_override_value(const std::string& opt_key, const ConfigOption *opt_old_machine, const ConfigOption *opt_new_machine, const ConfigOption *opt_new_filament, const DynamicPrintConfig& new_full_config,
     t_config_option_keys& diff_keys, DynamicPrintConfig& filament_overrides, std::vector<int>& f_map_indices)
 {
@@ -12837,6 +13131,9 @@ void compute_filament_override_value(const std::string& opt_key, const ConfigOpt
 
     auto opt_copy = opt_new_machine->clone();
     opt_copy->apply_override(opt_new_filament, f_map_indices);
+    if (opt_key == "retraction_length" && multi_nozzle_diameter_mode_enabled(new_full_config))
+        apply_multi_nozzle_retraction_length(new_full_config, *static_cast<const ConfigOptionFloatsNullable *>(opt_new_filament),
+                                             *static_cast<ConfigOptionFloats *>(opt_copy));
     bool changed = *opt_old_machine != *opt_copy;
 
     if (changed) {

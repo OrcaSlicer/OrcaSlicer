@@ -1811,6 +1811,8 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionEnum<FilamentMapMode>, filament_map_mode))
     ((ConfigOptionInts,                filament_map))
     ((ConfigOptionInts,                filament_volume_map))
+    ((ConfigOptionStrings,             filament_diameter_map))
+    ((ConfigOptionBool,                multi_nozzle_diameter_mode))
     ((ConfigOptionInts,                filament_nozzle_map))
     ((ConfigOptionInts,                filament_map_2)) //used for multi nozzle, map filament to the index identified by extruder+nozzle_volume_type
     //((ConfigOptionInts,                filament_extruder_id))
@@ -2839,6 +2841,25 @@ bool supports_multi_nozzle_diameter_mode(const ConfigBase &config);
 inline constexpr const char *canonical_multi_nozzle_printer_variant() { return "0.4"; }
 std::string process_nozzle_diameter_mode_tag(const ConfigBase &config);
 std::string printer_nozzle_diameter_mode_tag(const ConfigBase &config);
+
+double multi_nozzle_retraction_length(const ConfigBase &config, double nozzle_diameter, ExtruderType extruder_type, double preset_value);
+double multi_nozzle_ironing_inset(const ConfigBase &config, double nozzle_diameter, double preset_value);
+int    multi_nozzle_wall_loops(const ConfigBase &config, double nozzle_diameter, int preset_value);
+int    multi_nozzle_top_shell_layers(const ConfigBase &config, double nozzle_diameter, int preset_value);
+double multi_nozzle_top_shell_thickness(const ConfigBase &config, double nozzle_diameter, double preset_value);
+int    multi_nozzle_bottom_shell_layers(const ConfigBase &config, double nozzle_diameter, int preset_value);
+double multi_nozzle_bottom_shell_thickness(const ConfigBase &config, double nozzle_diameter, double preset_value);
+int    multi_nozzle_top_color_penetration_layers(const ConfigBase &config, double nozzle_diameter, int preset_value);
+int    multi_nozzle_bottom_color_penetration_layers(const ConfigBase &config, double nozzle_diameter, int preset_value);
+double multi_nozzle_support_top_z_distance(const ConfigBase &config, double nozzle_diameter, double preset_value);
+double multi_nozzle_support_bottom_z_distance(const ConfigBase &config, double nozzle_diameter, double preset_value);
+
+double primary_nozzle_diameter(const ConfigBase &config);
+double layer_grid_nozzle_diameter(const ConfigBase &config);
+int layer_grid_subdivision(const ConfigBase &config);
+float nozzle_diameter_for_filament(const ConfigBase &config, unsigned int filament_id);
+float nozzle_diameter_for_filament(const PrintConfig &config, unsigned int filament_id);
+bool uses_multi_nozzle_initial_layer_line_width(const ConfigBase &printer_config, bool multi_nozzle_diameter_mode);
 
 // Checks explicit selections against installed, healthy slots, including the TPU285 path.
 // Returns an untranslated message, or empty when the selections are valid. Inert when off.

@@ -109,6 +109,9 @@ public:
 
     static Flow new_from_config_width(FlowRole role, const ConfigOptionFloatOrPercent &width, float nozzle_diameter, float height);
 
+    static double extrusion_width_for_nozzle(const ConfigOptionFloatOrPercent &width, float preset_nozzle_diameter, float nozzle_diameter, bool multi_diameter);
+    static Flow new_from_config_width(FlowRole role, const ConfigOptionFloatOrPercent &width, float preset_nozzle_diameter, float nozzle_diameter, float height, bool multi_diameter);
+
     // Spacing of extrusions with rounded extrusion model.
     static float rounded_rectangle_extrusion_spacing(float width, float height);
     // Width of extrusions with rounded extrusion model.

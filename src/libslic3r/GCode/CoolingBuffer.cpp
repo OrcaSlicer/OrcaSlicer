@@ -997,7 +997,7 @@ std::string CoolingBuffer::apply_layer_cooldown(
     int  supp_interface_fan_speed = 0;
     bool ironing_fan_control= false; // ORCA: Add support for ironing fan speed control
     int  ironing_fan_speed   = 0; // ORCA: Add support for ironing fan speed control
-    auto change_extruder_set_fan = [ this, layer_id, layer_time, &new_gcode, part_cooling_fan_min_pwm,
+    auto change_extruder_set_fan = [ this, layer_id_in = layer_id, layer_time, &new_gcode, part_cooling_fan_min_pwm,
         &overhang_fan_control, &overhang_fan_speed,
         &internal_bridge_fan_control, &internal_bridge_fan_speed,
         &supp_interface_fan_control, &supp_interface_fan_speed,
@@ -1005,7 +1005,9 @@ std::string CoolingBuffer::apply_layer_cooldown(
     ](bool immediately_apply) {
 #define EXTRUDER_CONFIG(OPT) m_config.OPT.get_at(m_current_extruder)
         // The per-variant options take the extruder variant the filament prints with on this layer
-        const size_t config_index = m_gcodegen.get_filament_config_index(m_current_extruder, layer_id);
+        const size_t config_index = m_gcodegen.get_filament_config_index(m_current_extruder, layer_id_in);
+        // The fan thresholds below count layers as the process authored them. Identity outside multi-diameter mode.
+        const size_t layer_id = m_gcodegen.cooling_layer_id(layer_id_in);
         float fan_min_speed = m_config.fan_min_speed.get_at(config_index);
         float fan_speed_new = EXTRUDER_CONFIG(reduce_fan_stop_start_freq) ? fan_min_speed : 0;
         //BBS

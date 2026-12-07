@@ -1019,6 +1019,31 @@ protected:
     // On the first printing layer. This flag triggers first layer speeds.
     //BBS
     bool    on_first_layer() const { return m_layer != nullptr && m_layer->id() == 0 && abs(m_layer->bottom_z()) < EPSILON; }
+    // Whether the first layer temperatures still apply. Multi-diameter mode extrudes a nozzle's bed-contact
+    // band on the top grid layer of that band, so the first layer phase lasts up to the highest such layer.
+    bool    in_first_layer_phase() const {
+        if (m_multi_diameter_first_band_z > 0. && m_layer != nullptr)
+            return m_layer->print_z <= m_multi_diameter_first_band_z + EPSILON;
+        return on_first_layer();
+    }
+    // Multi-diameter: print_z of the highest layer extruding a band that rests on the bed, 0 when the mode is off.
+    double  m_multi_diameter_first_band_z { 0. };
+    int     m_multi_diameter_grid_subdivision { 1 };
+    // Index of the grid layer at m_multi_diameter_first_band_z. The objects of a plate share the layer grid.
+    size_t  m_multi_diameter_first_band_layer_id { 0 };
+public:
+    // Layer index the fan thresholds (layers without cooling, fan ramp) count with. Multi-diameter mode slices on
+    // a grid finer than the process layer height and prints the bed-contact bands above the first grid layer:
+    // the whole first layer phase counts as layer 0 and the grid layers above it as process layers.
+    // Reads values fixed for the whole export only: the cooling buffer runs on another pipeline thread.
+    size_t  cooling_layer_id(size_t layer_id) const {
+        if (m_multi_diameter_first_band_z <= 0.)
+            return layer_id;
+        if (layer_id <= m_multi_diameter_first_band_layer_id)
+            return 0;
+        return std::max<size_t>(1, layer_id / size_t(m_multi_diameter_grid_subdivision));
+    }
+protected:
     // Per-point first-layer test.  On a belt printer the result depends on the
     // supplied slicing-frame point (its height above the belt); otherwise we
     // delegate to the legacy per-layer test.  This is the entry point used by

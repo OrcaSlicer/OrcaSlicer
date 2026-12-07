@@ -114,7 +114,11 @@ SlicingParameters SlicingParameters::create_from_config(
 
     SlicingParameters params;
 
-    params.layer_height               = object_config.layer_height.value;
+    const int subdivision = print_config.multi_nozzle_diameter_mode.value ?
+        std::max(1, int(print_config.nozzle_diameter.get_at(0) / 0.2 + 0.5)) : 1;
+    params.layer_grid_subdivision = subdivision;
+    initial_layer_print_height /= subdivision;
+    params.layer_height               = object_config.layer_height.value / subdivision;
     params.first_print_layer_height   = initial_layer_print_height;
     params.first_object_layer_height  = initial_layer_print_height;
     params.object_print_z_min         = 0.0;
@@ -152,6 +156,10 @@ SlicingParameters SlicingParameters::create_from_config(
         }
     }
 
+    if (print_config.multi_nozzle_diameter_mode.value) {
+        params.min_layer_height = 0.04;
+        params.max_layer_height = 0.14;
+    }
     params.min_layer_height = std::min(params.min_layer_height, params.layer_height);
     params.max_layer_height = std::max(params.max_layer_height, params.layer_height);
 
@@ -258,7 +266,7 @@ std::vector<coordf_t> layer_height_profile_from_ranges(
     for (t_layer_config_ranges::const_iterator it_range = layer_config_ranges.begin(); it_range != layer_config_ranges.end(); ++ it_range) {
         coordf_t lo = it_range->first.first;
         coordf_t hi = std::min(it_range->first.second, slicing_params.object_print_z_uncompensated_height());
-        coordf_t height = it_range->second.option("layer_height")->getFloat();
+        coordf_t height = it_range->second.option("layer_height")->getFloat() / slicing_params.layer_grid_subdivision;
         if (! ranges_non_overlapping.empty())
             // Trim current low with the last high.
             lo = std::max(lo, ranges_non_overlapping.back().first.second);

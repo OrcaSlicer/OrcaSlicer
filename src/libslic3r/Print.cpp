@@ -806,6 +806,8 @@ std::vector<unsigned int> Print::extruders(bool conside_custom_gcode) const
 // Appends 0-based indices of the filaments the tool changes of the current plate switch to.
 void Print::append_tool_change_extruders(std::vector<unsigned int> &extruders) const
 {
+    if (!CustomGCode::tool_changes_active(m_full_print_config))
+        return;
     //BBS
     int num_extruders = m_config.filament_colour.size();
     if (m_model.plates_custom_gcodes.find(m_model.curr_plate_index) != m_model.plates_custom_gcodes.end()) {
@@ -837,7 +839,8 @@ double Print::max_allowed_layer_height() const
 {
     double nozzle_diameter_max = 0.;
     for (unsigned int extruder_id : this->extruders())
-        nozzle_diameter_max = std::max(nozzle_diameter_max, m_config.nozzle_diameter.get_at(extruder_id));
+        nozzle_diameter_max = std::max(nozzle_diameter_max, m_config.multi_nozzle_diameter_mode.value ?
+            double(nozzle_diameter_for_filament(m_config, extruder_id + 1)) : m_config.nozzle_diameter.get_at(extruder_id));
     return nozzle_diameter_max;
 }
 
@@ -2209,10 +2212,44 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
     if (multi_nozzle_diameter_mode_enabled(m_full_print_config)) {
         if (const std::string error = validate_multi_nozzle_selections(m_full_print_config, extruders); !error.empty())
             return {error};
-        // Orca's flow widths, support generators and wipe tower differ from BS. Until all
-        // of those paths resolve per-filament diameters, reject instead of slicing at the
-        // canonical preset's diameter. The process/export guards cover callers skipping validate().
-        return {L("Multi-diameter slicing is not available yet. Switch to Single-diameter mode to slice this project.")};
+        // The paths below still resolve one nozzle diameter per print. Reject them instead of slicing
+        // with the wrong diameter. The process/export guards cover callers skipping validate().
+        if (m_config.spiral_mode.value)
+            return {L("Multi-diameter mode does not support spiral vase yet.")};
+        if (this->has_wipe_tower())
+            return {L("Multi-diameter mode does not support the prime tower yet.")};
+        if (this->has_skirt() && m_config.skirt_loops.value > 0)
+            return {L("Multi-diameter mode does not support skirts yet.")};
+        const auto fits_grid = [this](double height) {
+            const double step = height / layer_grid_subdivision(m_full_print_config);
+            return step >= 0.04 - EPSILON && step <= 0.14 + EPSILON;
+        };
+        for (const PrintObject *object : m_objects) {
+            if (object->has_support_material() || object->config().raft_layers.value > 0)
+                return {L("Multi-diameter mode does not support supports or rafts yet.")};
+            if (object->has_brim())
+                return {L("Multi-diameter mode does not support brims yet.")};
+            bool heights_fit = fits_grid(object->config().layer_height.value);
+            if (m_config.initial_layer_print_height.value > 0. && !fits_grid(m_config.initial_layer_print_height.value))
+                heights_fit = false;
+            // A stored profile is authored in printed layer heights and is not mapped onto the fine grid yet.
+            if (!object->model_object()->layer_height_profile.get().empty())
+                return {L("Multi-diameter mode does not support variable layer height yet.")};
+            for (const auto &range : object->model_object()->layer_config_ranges)
+                if (const auto *height = dynamic_cast<const ConfigOptionFloat *>(range.second.option("layer_height")); height && !fits_grid(height->value))
+                    heights_fit = false;
+            if (!heights_fit)
+                return {L("Multi-diameter layer heights must fit the pinned 0.2 mm nozzle grid.")};
+            for (const PrintRegion &region : object->all_regions()) {
+                const auto &config = region.config();
+                const double wall_nozzle = nozzle_diameter_for_filament(m_config, unsigned(config.outer_wall_filament_id.value));
+                for (int filament : {config.inner_wall_filament_id.value, config.sparse_infill_filament_id.value,
+                                     config.internal_solid_filament_id.value, config.top_surface_filament_id.value,
+                                     config.bottom_surface_filament_id.value})
+                    if (std::abs(nozzle_diameter_for_filament(m_config, unsigned(filament)) - wall_nozzle) > EPSILON)
+                        return {L("Multi-diameter mode does not support different nozzle diameters within one region yet.")};
+            }
+        }
     }
 
     // Orca: validate the dedicated filament path before grouping can fall back to
@@ -2249,7 +2286,7 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
         // a change stored above the final printed layer can still be included.
         std::vector<unsigned int> used = extruders;
         const unsigned int         num_filaments = unsigned(m_config.filament_diameter.size());
-        const CustomGCode::Info    custom_gcodes = m_model.get_curr_plate_custom_gcodes();
+        const CustomGCode::Info    custom_gcodes = CustomGCode::effective_custom_gcodes(m_model.get_curr_plate_custom_gcodes(), m_full_print_config);
         if (num_filaments > 1 && this->object_extruders().size() == 1 &&
             m_config.print_sequence != PrintSequence::ByObject &&
             custom_gcodes.mode == CustomGCode::MultiAsSingle) {
@@ -2842,7 +2879,8 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
 		double min_nozzle_diameter = std::numeric_limits<double>::max();
 		double max_nozzle_diameter = 0;
 		for (unsigned int extruder_id : extruders) {
-			double dmr = m_config.nozzle_diameter.get_at(extruder_id);
+			double dmr = m_config.multi_nozzle_diameter_mode.value ? double(nozzle_diameter_for_filament(m_config, extruder_id + 1)) :
+                m_config.nozzle_diameter.get_at(extruder_id);
 			min_nozzle_diameter = std::min(min_nozzle_diameter, dmr);
 			max_nozzle_diameter = std::max(max_nozzle_diameter, dmr);
 		}
@@ -2857,9 +2895,16 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
                 return {L("One or more object were assigned an extruder that the printer does not have.")};
 #endif
 
-        auto validate_extrusion_width = [min_nozzle_diameter, max_nozzle_diameter](const ConfigBase &config, const char *opt_key, double layer_height, std::string &err_msg) -> bool {
+        auto validate_extrusion_width = [this, min_nozzle_diameter, max_nozzle_diameter](const ConfigBase &config, const char *opt_key, double layer_height, std::string &err_msg) -> bool {
             double extrusion_width_min = config.get_abs_value(opt_key, min_nozzle_diameter);
             double extrusion_width_max = config.get_abs_value(opt_key, max_nozzle_diameter);
+            if (m_config.multi_nozzle_diameter_mode.value) {
+                // The widths are authored for the process preset's nozzle and scale to the nozzle printing them.
+                const auto &width = *config.option<ConfigOptionFloatOrPercent>(opt_key);
+                const float preset = float(primary_nozzle_diameter(m_full_print_config));
+                extrusion_width_min = Flow::extrusion_width_for_nozzle(width, preset, float(min_nozzle_diameter), true);
+                extrusion_width_max = Flow::extrusion_width_for_nozzle(width, preset, float(max_nozzle_diameter), true);
+            }
             if (extrusion_width_min == 0) {
                 // Default "auto-generated" extrusion width is always valid.
             } else if (extrusion_width_min <= layer_height) {
@@ -2941,7 +2986,7 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
                 }
             }
 
-            double initial_layer_print_height = m_config.initial_layer_print_height.value;
+            double initial_layer_print_height = m_config.initial_layer_print_height.value / layer_grid_subdivision(m_full_print_config);
             double first_layer_min_nozzle_diameter;
             if (object->has_raft()) {
                 // if we have raft layers, only support material extruder is used on first layer
@@ -2959,7 +3004,7 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
                 return {L("Layer height cannot exceed nozzle diameter."), object, "initial_layer_print_height"};
 
             // validate layer_height
-            double layer_height = object->config().layer_height.value;
+            double layer_height = object->config().layer_height.value / layer_grid_subdivision(m_full_print_config);
             if (layer_height > min_nozzle_diameter)
                 return {L("Layer height cannot exceed nozzle diameter."), object, "layer_height"};
 
@@ -2987,7 +3032,9 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
                 const auto &bridge_width_opt = region.config().bridge_line_width;
                 for (FlowRole bridge_role : { frPerimeter, frInfill, frSolidInfill, frTopSolidInfill }) {
                     const double nozzle_diameter = nozzle_diameter_for_filament(m_config, region.extruder(bridge_role), this->is_BBL_printer());
-                    const double bridge_width    = bridge_width_opt.get_abs_value(nozzle_diameter);
+                    const double bridge_width    = m_config.multi_nozzle_diameter_mode.value ?
+                        Flow::extrusion_width_for_nozzle(bridge_width_opt, float(primary_nozzle_diameter(m_full_print_config)), float(nozzle_diameter), true) :
+                        bridge_width_opt.get_abs_value(nozzle_diameter);
                     if (bridge_width <= 0.)
                         continue;
                     if (bridge_width > nozzle_diameter) {
@@ -3560,7 +3607,8 @@ std::map<ObjectID, unsigned int> getObjectExtruderMap(const Print& print) {
 void Print::process(long long *time_cost_with_cache, bool use_cache)
 {
     if (multi_nozzle_diameter_mode_enabled(m_full_print_config))
-        throw SlicingError(this->validate().string);
+        if (const StringObjectException error = this->validate(); !error.string.empty())
+            throw SlicingError(error.string);
 
     long long start_time = 0, end_time = 0;
     if (time_cost_with_cache)
@@ -4303,7 +4351,8 @@ void Print::process(long long *time_cost_with_cache, bool use_cache)
 std::string Print::export_gcode(const std::string& path_template, GCodeProcessorResult* result, ThumbnailsGeneratorCallback thumbnail_cb)
 {
     if (multi_nozzle_diameter_mode_enabled(m_full_print_config))
-        throw SlicingError(this->validate().string);
+        if (const StringObjectException error = this->validate(); !error.string.empty())
+            throw SlicingError(error.string);
 
     // output everything to a G-code file
     // The following call may die if the filename_format template substitution fails.

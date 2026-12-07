@@ -582,6 +582,9 @@ public:
 
 private:
     void make_perimeters();
+    // Multi-diameter: plan which fine-grid layers every nozzle merges into one extrusion.
+    void compute_adaptive_merge_groups();
+    void combine_adaptive_infill();
     void prepare_infill();
     void infill();
     void ironing();
@@ -1105,6 +1108,8 @@ public:
     bool                finished() const override { return this->is_step_done(psGCodeExport); }
 
     bool                has_infinite_skirt() const;
+    // Multi-diameter mode: the print is sliced on the fine layer grid and merged per nozzle.
+    bool                uses_multiple_nozzle_diameters() const { return multi_nozzle_diameter_mode_enabled(m_full_print_config); }
     bool                has_skirt() const;
     bool                has_brim() const;
     // True when the belt is tilted enough that the BELT plane, not the bed plane, is

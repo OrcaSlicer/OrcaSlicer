@@ -65,6 +65,8 @@ namespace Slic3r
     static bool filament_matches_nozzle(const FilamentGroupContext &ctx, unsigned int filament,
                                         const MultiNozzleUtils::NozzleInfo &nozzle)
     {
+        if (!nozzle.installed)
+            return false;
         const auto &selected = ctx.model_info.selected_nozzle_diameters;
         if (!selected.empty() && (filament >= selected.size() ||
             (!selected[filament].empty() && selected[filament] != nozzle.diameter)))

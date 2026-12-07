@@ -64,7 +64,10 @@ Flow LayerRegion::bridging_flow(FlowRole role, bool thick_bridge) const
     // Here this->extruder(role) - 1 may underflow to MAX_INT, but then the get_at() will fall back to zero'th element, so everything is all right.
     auto nozzle_diameter = float(nozzle_diameter_for_filament(print_object.print()->config(), region.extruder(role), print_object.print()->is_BBL_printer()));
     const ConfigOptionFloatOrPercent& bridge_width_opt = region_config.bridge_line_width;
-    const double                      bridge_width      = bridge_width_opt.get_abs_value(nozzle_diameter);
+    // Multi-diameter: an absolute width is authored for the process preset's nozzle. Identity when the mode is off.
+    const double                      bridge_width      = Flow::extrusion_width_for_nozzle(bridge_width_opt,
+        float(primary_nozzle_diameter(print_object.print()->full_print_config())), nozzle_diameter,
+        print_object.print()->config().multi_nozzle_diameter_mode.value);
     const bool                        has_bridge_width  = bridge_width > 0.;
     const double                      bridge_flow_ratio = region_config.bridge_flow;
 
@@ -107,13 +110,38 @@ void LayerRegion::slices_to_fill_surfaces_clipped()
     }
 }
 
-void LayerRegion::make_perimeters(const SurfaceCollection &slices, const LayerRegionPtrs &compatible_regions, SurfaceCollection* fill_surfaces, ExPolygons* fill_no_overlap)
+void LayerRegion::make_perimeters(const SurfaceCollection &slices, const LayerRegionPtrs &compatible_regions, SurfaceCollection* fill_surfaces, ExPolygons* fill_no_overlap,
+                                  double perimeter_layer_height, bool clear_outputs, const ExPolygons *lower_slices_override,
+                                  const ExPolygons *upper_slices_override, bool fill_only, bool starts_at_object_base)
 {
-    this->perimeters.clear();
-    this->thin_fills.clear();
+    if (clear_outputs && ! fill_only) {
+        this->perimeters.clear();
+        this->thin_fills.clear();
+    }
+
+    // Multi-diameter: a fill_only pass keeps the fill boundary and surface roles of a swallowed layer without emitting walls.
+    ExtrusionEntityCollection discarded_perimeters;
+    ExtrusionEntityCollection discarded_thin_fills;
 
     const PrintConfig       &print_config  = this->layer()->object()->print()->config();
-    const PrintRegionConfig &region_config = this->region().config();
+    // Multi-diameter: the wall count follows the nozzle that prints the walls (see multi_nozzle_rules.json),
+    // so the generator reads a tuned copy of the region config. The copy is only made while the mode is on.
+    std::optional<PrintRegionConfig> tuned_region_config;
+    if (print_config.multi_nozzle_diameter_mode.value) {
+        tuned_region_config = this->region().config();
+        tuned_region_config->wall_loops.value = multi_nozzle_wall_loops(
+            this->layer()->object()->print()->full_print_config(),
+            nozzle_diameter_for_filament(print_config, (unsigned int) tuned_region_config->outer_wall_filament_id.value),
+            tuned_region_config->wall_loops.value);
+    }
+    const PrintRegionConfig &region_config = tuned_region_config ? *tuned_region_config : this->region().config();
+    // Multi-diameter: the merged core is printed with a larger effective height; walls and their flow
+    // must use that height so the extrusion volume matches. 0 means "use the physical layer height".
+    const double wall_layer_height  = perimeter_layer_height > 0. ? perimeter_layer_height : this->layer()->height;
+    const bool   first_object_layer = this->layer()->id() == 0 || starts_at_object_base;
+    auto wall_flow = [&](FlowRole role) {
+        return this->region().flow(*this->layer()->object(), role, wall_layer_height, first_object_layer);
+    };
     const PrintObjectConfig& object_config = this->layer()->object()->config();
     // This needs to be in sync with PrintObject::_slice() slicing_mode_normal_below_layer!
     bool spiral_mode = print_config.spiral_mode &&
@@ -131,9 +159,9 @@ void LayerRegion::make_perimeters(const SurfaceCollection &slices, const LayerRe
         // input:
         &slices,
         &compatible_regions,
-        this->layer()->height,
+        wall_layer_height,
         this->layer()->slice_z,
-        this->flow(frPerimeter),
+        wall_flow(frPerimeter),
         &region_config,
         &this->layer()->object()->config(),
         &print_config,
@@ -141,28 +169,40 @@ void LayerRegion::make_perimeters(const SurfaceCollection &slices, const LayerRe
         model_rotation_rad,
         
         // output:
-        &this->perimeters,
-        &this->thin_fills,
+        fill_only ? &discarded_perimeters : &this->perimeters,
+        fill_only ? &discarded_thin_fills : &this->thin_fills,
         fill_surfaces,
         //BBS
         fill_no_overlap
     );
     
-    if (this->layer()->upper_layer != NULL)
+    if (upper_slices_override != nullptr)
+        g.upper_slices = upper_slices_override;
+    else if (this->layer()->upper_layer != NULL)
         g.upper_slices = &this->layer()->upper_layer->lslices;
 
     int region_id = this->region().print_object_region_id();
     if (this->layer()->upper_layer != NULL)
         g.upper_slices_same_region = &this->layer()->upper_layer->get_region(region_id)->slices;
 
-    g.layer_id              = (int)this->layer()->id();
-    g.ext_perimeter_flow    = this->flow(frExternalPerimeter);
-    g.overhang_flow         = this->bridging_flow(frPerimeter, object_config.thick_bridges);
-    g.solid_infill_flow     = this->flow(frSolidInfill);
+    // A merged band anchored at the object base stands on the bed (or the raft), like layer 0: the generator's
+    // first-layer rules key on layer_id.
+    g.layer_id              = starts_at_object_base ? 0 : (int)this->layer()->id();
+    g.ext_perimeter_flow    = wall_flow(frExternalPerimeter);
+    // A merged overhang wall is the only extrusion filling its Z span, so it needs the merged height just
+    // like the regular walls. Keep the original bridge flow for unmerged perimeters.
+    g.overhang_flow         = wall_layer_height > this->layer()->height + EPSILON ?
+        wall_flow(frPerimeter).with_flow_ratio(region_config.bridge_flow) :
+        this->bridging_flow(frPerimeter, object_config.thick_bridges);
+    g.solid_infill_flow     = wall_flow(frSolidInfill);
 
     // Cumulative sum of polygons over all the regions, less what the lower layer could not print.
     ExPolygons lower_slices;
-    if (this->layer()->lower_layer != nullptr) {
+    if (lower_slices_override != nullptr) {
+        // Multi-diameter: a merged wall rests on the layer below its group bottom.
+        lower_slices   = g.printable_slices(*lower_slices_override);
+        g.lower_slices = &lower_slices;
+    } else if (this->layer()->lower_layer != nullptr && ! starts_at_object_base) {
         lower_slices   = g.printable_slices(this->layer()->lower_layer->lslices);
         g.lower_slices = &lower_slices;
     }
@@ -527,7 +567,13 @@ void LayerRegion::process_external_surfaces(const Layer *lower_layer, const Poly
     // Width of the perimeters.
     float shell_width = 0;
     float expansion_min = 0;
-    if (int num_perimeters = this->region().config().wall_loops; num_perimeters > 0) {
+    int num_perimeters = this->region().config().wall_loops.value;
+    if (const PrintObject *print_object = this->layer()->object();
+        print_object->print()->config().multi_nozzle_diameter_mode.value)
+        num_perimeters = multi_nozzle_wall_loops(print_object->print()->full_print_config(),
+            nozzle_diameter_for_filament(print_object->print()->config(), (unsigned int) this->region().config().outer_wall_filament_id.value),
+            num_perimeters);
+    if (num_perimeters > 0) {
         Flow external_perimeter_flow = this->flow(frExternalPerimeter);
         Flow perimeter_flow          = this->flow(frPerimeter);
         shell_width  = 0.5f * external_perimeter_flow.scaled_width() + external_perimeter_flow.scaled_spacing();

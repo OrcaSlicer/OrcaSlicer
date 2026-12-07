@@ -1,6 +1,9 @@
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_floating_point.hpp>
 
+#include "libslic3r/AdaptiveLayerMerge.hpp"
 #include "libslic3r/Config.hpp"
+#include "libslic3r/Flow.hpp"
 #include "libslic3r/Format/bbs_3mf.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/NozzleInventory.hpp"
@@ -138,4 +141,49 @@ TEST_CASE("Multi diameter settings round trip through project 3mf", "[MultiDiame
     CHECK(restored.project_config.option<ConfigOptionStrings>("filament_diameter_map")->values == std::vector<std::string>{"0.4", "0.6"});
     for (auto *plate : plates) delete plate;
     for (auto *preset : presets) delete preset;
+}
+
+TEST_CASE("Nozzle resolution reads the selected diameters only while multi diameter mode is enabled", "[MultiDiameter]")
+{
+    DynamicPrintConfig config;
+    config.set_deserialize_strict({{"nozzle_diameter", "0.4"}, {"printer_variant", "0.4"},
+        {"filament_diameter_map", "0.4;0.6"}, {"multi_nozzle_diameter_mode", "1"}});
+    CHECK_THAT(double(nozzle_diameter_for_filament(config, 2)), Catch::Matchers::WithinAbs(0.6, 1e-6));
+    // Filament 0 is "no filament": it resolves to the preset nozzle.
+    CHECK_THAT(double(nozzle_diameter_for_filament(config, 0)), Catch::Matchers::WithinAbs(0.4, 1e-6));
+    CHECK_THAT(primary_nozzle_diameter(config), Catch::Matchers::WithinAbs(0.4, 1e-6));
+    // The layer grid is pinned to the 0.2 nozzle, the 0.4 preset authors two grid steps per layer.
+    CHECK_THAT(layer_grid_nozzle_diameter(config), Catch::Matchers::WithinAbs(0.2, 1e-6));
+    CHECK(layer_grid_subdivision(config) == 2);
+    config.set_deserialize_strict("multi_nozzle_diameter_mode", "0");
+    CHECK_THAT(double(nozzle_diameter_for_filament(config, 2)), Catch::Matchers::WithinAbs(0.4, 1e-6));
+    CHECK(layer_grid_subdivision(config) == 1);
+}
+
+TEST_CASE("Multi diameter flow scales authored widths to the mapped nozzle", "[MultiDiameter]")
+{
+    // An absolute width is authored for the preset nozzle, a percentage is taken of the printing nozzle.
+    CHECK_THAT(Flow::extrusion_width_for_nozzle(ConfigOptionFloatOrPercent(0.42, false), 0.4f, 0.6f, true),
+        Catch::Matchers::WithinAbs(0.63, 1e-6));
+    CHECK_THAT(Flow::extrusion_width_for_nozzle(ConfigOptionFloatOrPercent(105., true), 0.4f, 0.6f, true),
+        Catch::Matchers::WithinAbs(0.63, 1e-6));
+    // Nothing is scaled while the mode is off.
+    CHECK_THAT(Flow::extrusion_width_for_nozzle(ConfigOptionFloatOrPercent(0.42, false), 0.4f, 0.6f, false),
+        Catch::Matchers::WithinAbs(0.42, 1e-6));
+    const Flow auto_flow = Flow::new_from_config_width(frExternalPerimeter, ConfigOptionFloatOrPercent(0., false), 0.4f, 0.6f, 0.3f, true);
+    CHECK_THAT(double(auto_flow.width()), Catch::Matchers::WithinAbs(double(Flow::auto_extrusion_width(frExternalPerimeter, 0.6f)), 1e-6));
+    CHECK_THAT(double(auto_flow.nozzle_diameter()), Catch::Matchers::WithinAbs(0.6, 1e-6));
+}
+
+TEST_CASE("Multi diameter layer bands follow the Bambu Studio ladder", "[MultiDiameter]")
+{
+    // Grid steps of 0.1 mm on the 0.2 mm grid nozzle: every nozzle merges as many steps as its diameter holds.
+    CHECK(adaptive_layer_band_size(0.2, 0.2, 0.1) == 1);
+    CHECK(adaptive_layer_band_size(0.4, 0.2, 0.1) == 2);
+    CHECK(adaptive_layer_band_size(0.6, 0.2, 0.1) == 3);
+    CHECK(adaptive_layer_band_size(0.8, 0.2, 0.1) == 4);
+    // A nozzle prints layers between 0.2 and 0.7 of its diameter.
+    const AdaptiveLayerHeightRange range = adaptive_layer_height_range(0.6);
+    CHECK_THAT(range.min_height, Catch::Matchers::WithinAbs(0.12, 1e-6));
+    CHECK_THAT(range.max_height, Catch::Matchers::WithinAbs(0.42, 1e-6));
 }

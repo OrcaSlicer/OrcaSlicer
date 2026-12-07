@@ -870,7 +870,7 @@ void PerimeterGenerator::split_top_surfaces(const ExPolygons &orig_polygons, ExP
     // get the real top surface
     ExPolygons grown_lower_slices;
     ExPolygons bridge_checker;
-    auto nozzle_diameter = this->print_config->nozzle_diameter.get_at(this->config->outer_wall_filament_id - 1);
+    auto nozzle_diameter = this->wall_nozzle_diameter();
     // Check whether surface be bridge or not
     if (this->lower_slices != NULL) {
         // BBS: get the Polygons below the polygon this layer
@@ -900,7 +900,9 @@ void PerimeterGenerator::split_top_surfaces(const ExPolygons &orig_polygons, ExP
     // increase by half peri the inner space to fill the frontier between last and stored.
     top_fills = union_ex(top_fills, top_polygons);
     //set the clip to the external wall but go back inside by infill_extrusion_width/2 to be sure the extrusion won't go outside even with a 100% overlap.
-    double infill_spacing_unscaled = this->config->sparse_infill_line_width.get_abs_value(nozzle_diameter);
+    // Multi-diameter: an absolute width is authored for the process preset's nozzle. Identity when the mode is off.
+    double infill_spacing_unscaled = Flow::extrusion_width_for_nozzle(this->config->sparse_infill_line_width,
+        float(primary_nozzle_diameter(*this->print_config)), float(nozzle_diameter), this->print_config->multi_nozzle_diameter_mode.value);
     if (infill_spacing_unscaled == 0) infill_spacing_unscaled = Flow::auto_extrusion_width(frInfill, nozzle_diameter);
     fill_clip = offset_ex(orig_polygons, double(ext_perimeter_spacing / 2.) - scale_(infill_spacing_unscaled / 2.));
     // ExPolygons oldLast = last;
@@ -1491,7 +1493,7 @@ void PerimeterGenerator::process_classic()
         // We consider overhang any part where the entire nozzle diameter is not supported by the
         // lower layer, so we take lower slices and offset them by half the nozzle diameter used
         // in the current layer
-        double nozzle_diameter = this->print_config->nozzle_diameter.get_at(this->config->outer_wall_filament_id - 1);
+        double nozzle_diameter = this->wall_nozzle_diameter();
         m_lower_slices_polygons = offset(*this->lower_slices, float(scale_(+nozzle_diameter / 2)));
     }
 
@@ -2675,7 +2677,7 @@ void PerimeterGenerator::process_arachne()
         // We consider overhang any part where the entire nozzle diameter is not supported by the
         // lower layer, so we take lower slices and offset them by half the nozzle diameter used
         // in the current layer
-        double nozzle_diameter = this->print_config->nozzle_diameter.get_at(this->config->outer_wall_filament_id - 1);
+        double nozzle_diameter = this->wall_nozzle_diameter();
         m_lower_slices_polygons = offset(*this->lower_slices, float(scale_(+nozzle_diameter / 2)));
     }
 
@@ -2730,7 +2732,7 @@ void PerimeterGenerator::process_arachne()
                            apply_precise_outer_wall? -float(ext_perimeter_width - ext_perimeter_spacing )
                                                      : -float(ext_perimeter_width / 2. - ext_perimeter_spacing / 2.));
         
-            Arachne::WallToolPathsParams input_params = Arachne::make_paths_params(this->layer_id, *object_config, *print_config);
+            Arachne::WallToolPathsParams input_params = Arachne::make_paths_params(this->layer_id, *object_config, *print_config, this->multi_diameter_wall_nozzle());
             // Set params is_top_or_bottom_layer for adjusting short-wall removal sensitivity.
             input_params.is_top_or_bottom_layer = (is_bottom_layer || is_topmost_layer) ? true : false;
 
@@ -3195,15 +3197,30 @@ bool PerimeterGeneratorLoop::is_internal_contour() const
     return true;
 }
 
+// The nozzle that prints this region's walls. Multi-diameter mode maps every filament to its own nozzle
+// diameter, while nozzle_diameter only carries the process preset's nozzle.
+double PerimeterGenerator::wall_nozzle_diameter() const
+{
+    if (print_config->multi_nozzle_diameter_mode.value)
+        return nozzle_diameter_for_filament(*print_config, (unsigned int) config->outer_wall_filament_id.value);
+    return print_config->nozzle_diameter.get_at(config->outer_wall_filament_id - 1);
+}
+
+double PerimeterGenerator::multi_diameter_wall_nozzle() const
+{
+    return print_config->multi_nozzle_diameter_mode.value ? this->wall_nozzle_diameter() : 0.;
+}
+
 // ORCA: Arachne drops features below min_feature_size, classic builds nothing thinner than a third of the
 // nozzle. Both describe the layer below, a union of regions sharing neither nozzle nor generator, so every
 // ambiguity resolves low: it may keep a sliver that was never printed, but it never drops one that was.
 ExPolygons PerimeterGenerator::printable_slices(const ExPolygons &slices) const
 {
-    double min_width = *std::min_element(print_config->nozzle_diameter.values.begin(),
-                                         print_config->nozzle_diameter.values.end()) / 3.;
+    double min_width = (print_config->multi_nozzle_diameter_mode.value ? this->wall_nozzle_diameter() :
+                        *std::min_element(print_config->nozzle_diameter.values.begin(),
+                                          print_config->nozzle_diameter.values.end())) / 3.;
     if (object_config->wall_generator.value == PerimeterGeneratorType::Arachne) {
-        const double min_feature_size = Arachne::make_paths_params(layer_id, *object_config, *print_config).min_feature_size;
+        const double min_feature_size = Arachne::make_paths_params(layer_id, *object_config, *print_config, this->multi_diameter_wall_nozzle()).min_feature_size;
         // Spiral vase can put a classic layer under an Arachne one, so there both limits apply.
         min_width = print_config->spiral_mode ? std::min(min_width, min_feature_size) : min_feature_size;
     }
@@ -3222,7 +3239,7 @@ bool brim_puts_outer_walls_first(BrimType brim_type, double brim_width)
 
 std::vector<Polygons> PerimeterGenerator::generate_lower_polygons_series(float width)
 {
-    float nozzle_diameter = print_config->nozzle_diameter.get_at(config->outer_wall_filament_id - 1);
+    float nozzle_diameter = float(this->wall_nozzle_diameter());
     float start_offset = -0.5 * width;
     float end_offset = 0.5 * nozzle_diameter;
 

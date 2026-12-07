@@ -151,6 +151,23 @@ Flow Flow::new_from_config_width(FlowRole role, const ConfigOptionFloatOrPercent
     return Flow(w, height, rounded_rectangle_extrusion_spacing(w, height), nozzle_diameter, false);
 }
 
+double Flow::extrusion_width_for_nozzle(const ConfigOptionFloatOrPercent &width, float preset_nozzle_diameter,
+                                       float nozzle_diameter, bool multi_diameter)
+{
+    if (width.percent || !multi_diameter || width.value == 0. || preset_nozzle_diameter <= 0.f)
+        return width.get_abs_value(nozzle_diameter);
+    return width.value * nozzle_diameter / preset_nozzle_diameter;
+}
+
+Flow Flow::new_from_config_width(FlowRole role, const ConfigOptionFloatOrPercent &width, float preset_nozzle_diameter,
+                                 float nozzle_diameter, float height, bool multi_diameter)
+{
+    if (!multi_diameter)
+        return new_from_config_width(role, width, nozzle_diameter, height);
+    const ConfigOptionFloatOrPercent resolved(extrusion_width_for_nozzle(width, preset_nozzle_diameter, nozzle_diameter, true), false);
+    return new_from_config_width(role, resolved, nozzle_diameter, height);
+}
+
 // Adjust extrusion flow for new extrusion line spacing, maintaining the old spacing between extrusions.
 Flow Flow::with_spacing(float new_spacing) const
 {

@@ -1,3 +1,4 @@
+#include <numeric>
 #include "ClipperUtils.hpp"
 #include "IMEXHelpers.hpp"
 #include "Geometry.hpp"
@@ -1475,6 +1476,18 @@ Print::ApplyStatus Print::apply(const Model &model, DynamicPrintConfig new_full_
         }
         else
             print_variant_index.resize(1, 0);
+
+        if (multi_nozzle_diameter_mode_enabled(new_full_config)) {
+            // A config already projected to one variant per filament still needs row ownership.
+            // construct_full_config(..., true) may leave the single-row default self index.
+            const auto *variants = new_full_config.option<ConfigOptionStrings>("filament_extruder_variant");
+            const auto *filaments = new_full_config.option<ConfigOptionFloats>("filament_diameter");
+            auto *self_index = new_full_config.option<ConfigOptionInts>("filament_self_index", true);
+            if (variants && filaments && variants->size() == filaments->size() && self_index->size() != variants->size()) {
+                self_index->values.resize(variants->size());
+                std::iota(self_index->values.begin(), self_index->values.end(), 1);
+            }
+        }
 
         m_ori_full_print_config = new_full_config;
 
