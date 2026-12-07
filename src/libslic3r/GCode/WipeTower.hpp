@@ -734,6 +734,10 @@ private:
 // the clearance validator all ask this single question, so none of them can compact on its own.
 bool wipe_tower_sparse_layers_skipped(const PrintConfig &config);
 
+// How far outside the tower wall the side scrape of the rack printers' prime tower takes the nozzle: one scrape length
+// outside the line that sits the wall gap outside the wall. Zero without a side scrape.
+double prime_tower_side_scrape_margin(const PrintConfig &config);
+
 // A planned layer prints no tower at all when its only toolchange keeps the same filament.
 bool wipe_tower_layer_is_sparse(const std::vector<WipeTower::ToolChangeResult> &layer_tool_changes);
 

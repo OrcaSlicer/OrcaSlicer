@@ -166,6 +166,11 @@ static unsigned int region_filament(const ExtrusionEntityCollection &extrusions,
         config.inner_wall_filament_id.value : config.outer_wall_filament_id.value;
 }
 
+unsigned int LayerTools::filament_slot_by_role(const ExtrusionEntityCollection &extrusions, const PrintRegionConfig &config)
+{
+    return region_filament(extrusions, config);
+}
+
 // Returns a zero based extruder this eec should be printed with, according to PrintRegion config or extruder_override if overriden.
 unsigned int LayerTools::extruder(const ExtrusionEntityCollection &extrusions, const PrintRegion &region) const
 {
@@ -1010,6 +1015,13 @@ void ToolOrdering::collect_extruders(const PrintObject &object, const std::vecto
         }
         unsigned int extruder_support   = object.config().support_filament.value;
         unsigned int extruder_interface = object.config().support_interface_filament.value;
+        // Multi-diameter mode (Bambu Studio): a support slab thicker than the object layers can only be extruded
+        // by the filament it was planned for. Report it as a fixed filament instead of the "don't care"
+        // placeholder, otherwise the tool change and the prime tower would not be planned for it.
+        if (extruder_support == 0 && support_layer->planned_filament_id > 0)
+            extruder_support = (unsigned int) support_layer->planned_filament_id;
+        if (extruder_interface == 0 && support_layer->planned_interface_filament_id > 0)
+            extruder_interface = (unsigned int) support_layer->planned_interface_filament_id;
         if (has_support) {
             if (extruder_support > 0 || !has_interface || extruder_interface == 0 || layer_tools.has_object)
                 layer_tools.extruders.push_back(extruder_support);
@@ -3741,6 +3753,16 @@ float WipingExtrusions::mark_wiping_extrusions(const Print& print, unsigned int 
 
                     bool support_overriddable = object_config.support_filament == 0;
                     bool support_intf_overriddable = object_config.support_interface_filament == 0;
+                    // Multi-diameter mode: a support slab pinned to the filament it was planned for must not be
+                    // flushed into by another one, nor an unpinned layer by a nozzle that cannot lay its height.
+                    if (print.uses_multiple_nozzle_diameters()) {
+                        const AdaptiveLayerHeightRange window =
+                            adaptive_layer_height_range(nozzle_diameter_for_filament(print.config(), new_extruder + 1));
+                        support_overriddable &= this_support_layer->planned_filament_id == 0 &&
+                            window.contains(this_support_layer->base_slab_height > EPSILON ? this_support_layer->base_slab_height : this_support_layer->height);
+                        support_intf_overriddable &= this_support_layer->planned_interface_filament_id == 0 &&
+                            window.contains(this_support_layer->interface_slab_height > EPSILON ? this_support_layer->interface_slab_height : this_support_layer->height);
+                    }
                     if (!support_overriddable && !support_intf_overriddable)
                         break;
 

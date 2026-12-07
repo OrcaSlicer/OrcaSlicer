@@ -361,9 +361,27 @@ public:
     // for tree supports
     ExPolygons base_areas;
 
+    // Multi-diameter mode (Bambu Studio): filament (1 based) this support layer's base was planned for while
+    // support_filament is 0. Set only on layers the merge plan made thicker than the object layers, because
+    // those can no longer be extruded by an arbitrary "don't care" filament. 0 keeps the default resolution
+    // in GCode::process_layer().
+    int                         planned_filament_id { 0 };
+    // Nozzle diameter of planned_filament_id, for the toolpath generator.
+    double                      planned_nozzle_diameter { 0. };
+    // Contact/interface counterpart. Set even for an unmerged thin layer when support_interface_filament is
+    // "don't care", so G-code cannot pick a nozzle that is unable to print that layer height.
+    int                         planned_interface_filament_id { 0 };
+    double                      planned_interface_nozzle_diameter { 0. };
+    // Height of the merged base where it differs from the layer height. 0 means the layer height.
+    double                      base_slab_height { 0. };
+    // Equivalent override for merged roof/contact areas.
+    double                      interface_slab_height { 0. };
 
     // Is there any valid extrusion assigned to this LayerRegion?
     virtual bool                has_extrusions() const { return ! support_fills.empty(); }
+    virtual coordf_t            effective_print_height() const {
+        return std::max({Layer::effective_print_height(), base_slab_height, interface_slab_height});
+    }
 
     // Zero based index of an interface layer, used for alternating direction of interface / contact layers.
     size_t                      interface_id() const { return m_interface_id; }

@@ -79,6 +79,14 @@ bool wipe_tower_sparse_layers_skipped(const PrintConfig &config)
            ! config.enable_wrapping_detection.value;
 }
 
+double prime_tower_side_scrape_margin(const PrintConfig &config)
+{
+    // The prime tower of the rack printers scrapes in single-diameter prints as well, see Print::uses_rack_prime_tower().
+    if (! (config.multi_nozzle_diameter_mode.value || config.handle_hotend_as_extruder.value) || ! config.prime_tower_side_scrape.value)
+        return 0.;
+    return std::max(0., config.prime_tower_side_scrape_wall_gap.value + config.prime_tower_side_scrape_length.value);
+}
+
 bool wipe_tower_layer_is_sparse(const std::vector<WipeTower::ToolChangeResult> &layer_tool_changes)
 {
     return layer_tool_changes.size() == 1 && layer_tool_changes.front().initial_tool == layer_tool_changes.front().new_tool;

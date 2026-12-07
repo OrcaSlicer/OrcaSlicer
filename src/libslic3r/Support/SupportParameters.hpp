@@ -72,6 +72,23 @@ struct SupportParameters {
         this->support_material_flow = Slic3r::support_material_flow(&object, float(slicing_params.layer_height));
         this->support_material_interface_flow = Slic3r::support_material_interface_flow(&object, float(slicing_params.layer_height));
     	this->raft_interface_flow                = support_material_interface_flow;
+        // Multi-diameter mode (Bambu Studio): kept so the support flows can be rebuilt for the nozzle the support
+        // merge plan picked. support_material_flow() derives the nozzle from support_filament, which is 0 then.
+        this->support_base_width = (object_config.support_line_width.value > 0) ? object_config.support_line_width : object_config.line_width;
+        this->support_first_layer_width = (print_config.initial_layer_line_width.value > 0) ?
+            print_config.initial_layer_line_width : this->support_base_width;
+        this->preset_nozzle_diameter = float(primary_nozzle_diameter(object.print()->full_print_config()));
+        this->multi_nozzle_diameter_mode = object.print()->uses_multiple_nozzle_diameters();
+        this->raft_base_flow = this->support_material_flow;
+        // An automatic raft is pinned to one filament, size its lines for that nozzle.
+        // With a raft no other support reaches the bed, so the first layer flow only serves the raft.
+        if (slicing_params.raft_nozzle_diameter > EPSILON) {
+            const double raft_nozzle = slicing_params.raft_nozzle_diameter;
+            this->first_layer_flow    = this->support_material_first_layer_flow_for_nozzle(raft_nozzle, float(slicing_params.raft_first_layer_height));
+            this->raft_base_flow      = this->support_material_flow_for_nozzle(raft_nozzle, float(slicing_params.base_raft_layer_height));
+            this->raft_interface_flow = this->support_material_interface_flow_for_nozzle(
+                slicing_params.raft_interface_nozzle_diameter, float(slicing_params.interface_raft_layer_height));
+        }
 
         this->ironing = object_config.support_ironing;
         this->ironing_flow = support_material_interface_flow.with_height(support_material_interface_flow.height() * 0.01 * object_config.support_ironing_flow.value);
@@ -255,6 +272,26 @@ struct SupportParameters {
 	Flow 					support_material_bottom_interface_flow;
 	// Flow at raft interface & contact layers.
 	Flow    				raft_interface_flow;
+    // Flow at raft base layers. The support base flow unless a multi-diameter raft is pinned to its own nozzle.
+    Flow                    raft_base_flow;
+    // Multi-diameter mode (Bambu Studio): the line width options behind the support flows, so base and
+    // interface slabs can be rebuilt for the nozzle selected by the support merge plan.
+    ConfigOptionFloatOrPercent support_base_width;
+    ConfigOptionFloatOrPercent support_first_layer_width;
+    float                   preset_nozzle_diameter { 0.f };
+    bool                    multi_nozzle_diameter_mode { false };
+    Flow support_material_flow_for_nozzle(double nozzle_diameter, float layer_height) const {
+        return Flow::new_from_config_width(frSupportMaterial, support_base_width, preset_nozzle_diameter,
+            float(nozzle_diameter), layer_height, multi_nozzle_diameter_mode);
+    }
+    Flow support_material_interface_flow_for_nozzle(double nozzle_diameter, float layer_height) const {
+        return Flow::new_from_config_width(frSupportMaterialInterface, support_base_width, preset_nozzle_diameter,
+            float(nozzle_diameter), layer_height, multi_nozzle_diameter_mode);
+    }
+    Flow support_material_first_layer_flow_for_nozzle(double nozzle_diameter, float layer_height) const {
+        return Flow::new_from_config_width(frSupportMaterial, support_first_layer_width, preset_nozzle_diameter,
+            float(nozzle_diameter), layer_height, multi_nozzle_diameter_mode);
+    }
     coordf_t support_extrusion_width;
 	// Is merging of regions allowed? Could the interface & base support regions be printed with the same extruder?
 	bool 					can_merge_support_regions;

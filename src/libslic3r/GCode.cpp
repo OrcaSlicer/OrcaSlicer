@@ -1714,11 +1714,23 @@ static std::vector<Vec2d> get_path_of_change_filament(const Print& print)
         config.set_key_value("change_filament_gcode", new ConfigOptionString(toolchange_gcode_str));
         config.set_key_value("filament_start_gcode", new ConfigOptionString(start_filament_gcode_str));
         if (tcr.side_scrape) {
-            // The scrape descends from the tower top of this layer. The tower is printed at its planned layers:
-            // a compacted tower gets no side scrape.
+            // The wipe tower computed the scrape against the Z it planned this layer at, which
+            // wipe_tower_no_sparse_layers replaces by a compacted, much lower Z. Using the planned Z there would
+            // send the nozzle up to the object height and leave the rest of the tower G-code (which carries no Z
+            // of its own) printing in mid air.
+            double scrape_z_top = tcr.print_z;
+            double scrape_z_low = tcr.side_scrape_z_low;
+            if (m_sparse_layers_skipped && m_layer_idx >= 0 && size_t(m_layer_idx) < m_compacted_tower_z.size()) {
+                // Compacted tower: descend the requested depth below the printed tower top, but stay above
+                // the brim chamfer flare at the tower base, which is where the tower reaches out furthest.
+                scrape_z_top = m_compacted_tower_z[m_layer_idx];
+                scrape_z_low = std::max(scrape_z_top - double(tcr.side_scrape_depth),
+                                        compacted_tower_base_z() + double(tcr.side_scrape_min_height_above_base));
+            }
+            scrape_z_low = std::min(scrape_z_low, scrape_z_top);
             config.set_key_value("wipe_tower_deretract_gcode", new ConfigOptionString(side_scrape_deretract_str));
-            config.set_key_value("wipe_tower_scrape_z_top", new ConfigOptionString(float_to_string_decimal_point(double(tcr.print_z), 3)));
-            config.set_key_value("wipe_tower_scrape_z_low", new ConfigOptionString(float_to_string_decimal_point(std::min(double(tcr.side_scrape_z_low), double(tcr.print_z)), 3)));
+            config.set_key_value("wipe_tower_scrape_z_top", new ConfigOptionString(float_to_string_decimal_point(scrape_z_top, 3)));
+            config.set_key_value("wipe_tower_scrape_z_low", new ConfigOptionString(float_to_string_decimal_point(scrape_z_low, 3)));
         }
         std::string tcr_gcode, tcr_escaped_gcode = gcodegen.placeholder_parser_process("tcr_rotated_gcode", tcr_rotated_gcode, new_filament_id, &config);
         unescape_string_cstyle(tcr_escaped_gcode, tcr_gcode);
@@ -2160,6 +2172,16 @@ static std::vector<Vec2d> get_path_of_change_filament(const Print& print)
         return gcode_out;
     }
 
+    double WipeTowerIntegration::compacted_tower_base_z() const
+    {
+        // The accumulation in compute_compacted_wipe_tower_z() stays at its start until the first layer that
+        // really prints a tower, so the first raised entry is the print z of that layer.
+        for (float z : m_compacted_tower_z)
+            if (z > float(m_print_config->z_offset.value) + float(EPSILON))
+                return z;
+        return 0.;
+    }
+
     std::string WipeTowerIntegration::prime(GCode &gcodegen)
     {
         std::string gcode;
@@ -2541,7 +2563,9 @@ std::vector<GCode::LayerToPrint> GCode::collect_layers_to_print(const PrintObjec
                 extra_gap = std::max(extra_gap, object.config().raft_contact_distance.value);
             }
             double maximal_print_z = (last_extrusion_layer ? last_extrusion_layer->print_z() : 0.)
-                + (multi_diameter && layer_to_print.object_layer ? layer_to_print.object_layer->effective_print_height() : layer_to_print.layer()->height)
+                + (multi_diameter ? std::max(layer_to_print.object_layer ? layer_to_print.object_layer->effective_print_height() : 0.,
+                                             layer_to_print.support_layer ? layer_to_print.support_layer->effective_print_height() : 0.) :
+                                    layer_to_print.layer()->height)
                 + std::max(0., extra_gap);
             // Negative support_contact_z is not taken into account, it can result in false positives in cases
 
@@ -3586,6 +3610,10 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
                         touches_bed(int(region->region().extruder(role)), layer->print_z);
                     }
                 }
+            // A support slab resting on the bed is a bed-contact band as well.
+            for (const SupportLayer *support_layer : object->support_layers())
+                if (support_layer->has_extrusions() && support_layer->print_z - support_layer->effective_print_height() <= EPSILON)
+                    m_multi_diameter_first_band_z = std::max(m_multi_diameter_first_band_z, support_layer->print_z);
         }
     m_timelapse_pos_picker.init(&print,m_writer.get_xy_offset().cast<coord_t>());
     {
@@ -7352,6 +7380,27 @@ LayerResult GCode::process_layer(
                 // Shall the support interface be printed with the active extruder, preferably with non-soluble, to avoid tool changes?
                 bool            interface_dontcare = object.config().support_interface_filament.value == 0;
 
+                // Multi-diameter mode (Bambu Studio): this support layer was merged into a slab thicker than the
+                // object layers. Honour the filament the support merge plan reserved for it instead of the active one.
+                if (support_dontcare && support_layer.planned_filament_id > 0) {
+                    support_extruder = (unsigned int) (support_layer.planned_filament_id - 1);
+                    support_dontcare = false;
+                }
+                if (interface_dontcare && support_layer.planned_interface_filament_id > 0) {
+                    interface_extruder = (unsigned int) (support_layer.planned_interface_filament_id - 1);
+                    interface_dontcare = false;
+                }
+                // The printable layer height window of a filament's nozzle. Only used to correct a "don't care"
+                // choice that cannot extrude this support layer height at all, and only when a filament of this
+                // layer can, so the pick never gets worse than it was.
+                const bool     multi_diameter_support  = print.uses_multiple_nozzle_diameters();
+                const coordf_t support_slab_height     = support_layer.base_slab_height > EPSILON ? support_layer.base_slab_height : support_layer.height;
+                const coordf_t interface_slab_height   = support_layer.interface_slab_height > EPSILON ? support_layer.interface_slab_height : support_layer.height;
+                auto nozzle_can_print_height = [&print](unsigned int extruder_id, coordf_t height) {
+                    const double nozzle = nozzle_diameter_for_filament(print.config(), extruder_id + 1);
+                    return nozzle <= EPSILON || adaptive_layer_height_range(nozzle).contains(height);
+                };
+
                 // BBS: apply wiping overridden extruders
                 WipingExtrusions& wiping_extrusions = const_cast<LayerTools&>(layer_tools).wiping_extrusions();
                 if (support_dontcare) {
@@ -7384,6 +7433,15 @@ LayerResult GCode::process_layer(
                         dontcare_extruder = extruder_id;
                         break;
                     }
+                    if (multi_diameter_support && ! nozzle_can_print_height(dontcare_extruder, support_slab_height))
+                        for (unsigned int extruder_id : layer_tools.extruders) {
+                            if (print.config().filament_soluble.get_at(extruder_id) || extruder_id == interface_extruder)
+                                continue;
+                            if (nozzle_can_print_height(extruder_id, support_slab_height)) {
+                                dontcare_extruder = extruder_id;
+                                break;
+                            }
+                        }
                 #if 0
                     //BBS: not found a suitable extruder in current layer ,dontcare_extruider==first_extruder_id==interface_extruder
                     if (dontcare_extruder == interface_extruder && (object.config().support_interface_not_for_body && object.config().support_interface_filament.value!=0)) {
@@ -7417,6 +7475,19 @@ LayerResult GCode::process_layer(
                                 dontcare_extruder = extruder_id;
                                 break;
                             }
+                    }
+                    if (multi_diameter_support) {
+                        // The active filament's nozzle cannot extrude this support layer height.
+                        auto can_print_layer = [&](unsigned int extruder_id) {
+                            return (! support_dontcare || nozzle_can_print_height(extruder_id, support_slab_height)) &&
+                                   (! interface_dontcare || nozzle_can_print_height(extruder_id, interface_slab_height));
+                        };
+                        if (! can_print_layer(dontcare_extruder))
+                            for (unsigned int extruder_id : layer_tools.extruders)
+                                if (can_print_layer(extruder_id) && ! print.config().filament_soluble.get_at(extruder_id)) {
+                                    dontcare_extruder = extruder_id;
+                                    break;
+                                }
                     }
                     if (support_dontcare)
                         support_extruder = dontcare_extruder;
@@ -8758,10 +8829,7 @@ void GCode::append_full_config(const Print &print, std::string &str)
         // Keep single-diameter G-code byte-identical, including its serialized config block.
         if (!multi_nozzle_diameter_mode_enabled(cfg) &&
             (key == "multi_nozzle_diameter_mode" || key == "filament_diameter_map" ||
-             key == "process_nozzle_diameter_mode" || key == "printer_nozzle_diameter_mode" ||
-             key == "prime_tower_tail_speed_factor" || key == "prime_tower_tail_slowdown_volume" ||
-             key == "prime_tower_acceleration" || key.rfind("prime_tower_side_scrape", 0) == 0 ||
-             key == "filament_idle_travel_cooling_enabled"))
+             key == "process_nozzle_diameter_mode" || key == "printer_nozzle_diameter_mode"))
             continue;
         if (!multi_nozzle_diameter_mode_enabled(cfg) && !rack_printer &&
             (key == "prime_tower_tail_speed_factor" || key == "prime_tower_tail_slowdown_volume" ||
@@ -10269,6 +10337,18 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
                         return (previous.overlap <= fan_overlap_threshold) != (current.overlap <= fan_overlap_threshold);
                     }) != new_points.end();
             }
+    }
+
+    // Multi-diameter (Bambu Studio): a support layer thinner than the nozzle lays well is slowed down by its
+    // height over the default layer height of the nozzle, not below 10 mm/s.
+    if (is_support(path.role()) && m_print != nullptr && m_print->uses_multiple_nozzle_diameters()) {
+        const double nozzle = nozzle_diameter_for_filament(m_print->config(), m_writer.filament()->id() + 1);
+        if (path.height < adaptive_layer_height_range(nozzle).min_height - EPSILON) {
+            const double base_speed = path.role() == erSupportMaterial          ? NOZZLE_CONFIG(support_speed) :
+                                      path.role() == erSupportMaterialInterface ? NOZZLE_CONFIG(support_interface_speed) :
+                                                                                  NOZZLE_CONFIG(bridge_speed);
+            speed = std::min(speed, std::max(10., base_speed * path.height / (0.5 * nozzle)));
+        }
     }
 
     double F = speed * 60;  // convert mm/sec to mm/min
