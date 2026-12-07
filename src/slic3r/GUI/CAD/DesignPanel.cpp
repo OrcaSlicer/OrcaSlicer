@@ -3382,6 +3382,9 @@ DesignPanel::DesignPanel(wxWindow* parent)
                 set_status(StatusKind::Error, _L("Sketch empty — nothing committed"));
                 return;
             }
+            // The bar hid what is built on a re-opened sketch only while it was open: it is no part of this undo step,
+            // which would otherwise put it back when the edit is refused.
+            end_edit_rollback(true);
             m_doc.checkpoint();   // undo boundary: committing / re-editing an entity sketch
             // Re-edit of a committed entity sketch: REPLACE it in place (keep its name +
             // tree position) instead of appending a duplicate.
@@ -3402,7 +3405,6 @@ DesignPanel::DesignPanel(wxWindow* parent)
                             edited.expr["dim:" + std::to_string(k)] = ex.first;
                     edited.dim_names = t.dim_named();
                 }
-                end_edit_rollback(true);
                 if (m_doc.replace_feature(m_edit_index, edited)) {
                     if (!cons.empty()) m_doc.solve_sketch_feature(m_edit_index);
                     m_doc.recompute();
