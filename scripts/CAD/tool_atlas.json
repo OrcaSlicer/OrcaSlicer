@@ -3738,7 +3738,7 @@
         "access": "read",
         "ok_false": false,
         "summary": "The Design document: features, variables with their values, bodies, undo_depth / redo_depth and generation.",
-        "details": "A feature's bound lists the fields an expression drives; a body gives bbox, where the model has it, source_feature, visible, color, moved, and placement: where the body stands for Commit to Plate and Export STEP (body_place, the Move gizmo, Place on Face), null where the model has it, else three rows of four numbers, the rotation and the translation in mm, in the world frame. commit_mode is the Commit button's mode, assembly or bodies, which design_commit_to_plate uses when given none. selection is what the right-click menu would be built for: its kind, the selection_kind a tool's opening reply gives, and its id (none, face_planar, body_solid, sk_line and the like). picked_plane is the reference plane picked in the view (XY, XZ, YZ), which the next Sketch opens on, and feature_row the selected row of the Feature list, a feature index; each is null when there is none. rollback_index is where the history bar stands (feature_rollback): the last feature built, or -1 for the whole history. feature_warnings, present when a feature lost a face, edge or plane it was built on, lists {feature, reason}.",
+        "details": "A feature's bound lists the fields an expression drives; a body gives bbox, where the model has it, source_feature, visible, color, moved, and placement: where the body stands for Commit to Plate and Export STEP (body_place, the Move gizmo, Place on Face), null where the model has it, else three rows of four numbers, the rotation and the translation in mm, in the world frame. commit_mode is the Commit button's mode, assembly or bodies, which design_commit_to_plate uses when given none. selection is what the right-click menu would be built for: its kind, the selection_kind a tool's opening reply gives, and its id (none, face_planar, body_solid, sk_line and the like). picked_plane is the reference plane picked in the view (XY, XZ, YZ), which the next Sketch opens on, and feature_row the selected row of the Feature list, a feature index; each is null when there is none. feature_warnings, present when a feature lost a face, edge or plane it was built on, lists {feature, reason}.",
         "params": [],
         "examples": [
           {
@@ -5406,56 +5406,6 @@
                   "sketch": 0,
                   "index": 1,
                   "name": "width"
-                }
-              }
-            ]
-          }
-        ],
-        "ids": false
-      }
-    },
-    {
-      "id": "feature_rollback",
-      "name": "Feature rollback",
-      "section": "History",
-      "slot": null,
-      "action": null,
-      "gui": false,
-      "tool": {
-        "access": "change",
-        "ok_false": false,
-        "summary": "Move the history bar: features after it stay listed but are not built, as dragging the bar in the Feature tree.",
-        "details": "index keeps features 0 to index; -1, or the last feature's index, builds the whole history. design_describe reports it as rollback_index. One undo step, none when the bar is already there; undo puts the bar back. Reply: rollback_index, changed, bodies.",
-        "params": [
-          {
-            "name": "index",
-            "type": "integer",
-            "min": -1,
-            "description": "the last feature built (design_describe), or -1"
-          }
-        ],
-        "examples": [
-          {
-            "title": "A plate rolled back to its sketch-less start and forward again",
-            "calls": [
-              {
-                "tool": "solid_extrude",
-                "args": {
-                  "distance": 5,
-                  "height": 20,
-                  "width": 20
-                }
-              },
-              {
-                "tool": "feature_rollback",
-                "args": {
-                  "index": 0
-                }
-              },
-              {
-                "tool": "feature_rollback",
-                "args": {
-                  "index": -1
                 }
               }
             ]

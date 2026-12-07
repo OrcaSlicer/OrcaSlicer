@@ -372,8 +372,6 @@ json describe_design(DesignPanel* panel)
         // Pass this back as "generation" on any call that takes a face or edge id and the call
         // is refused if the topology has moved on. See the stale-id guard in design_gate().
         {"generation", doc.topo_generation},
-        // Where the history bar stands: -1 the whole history, else the feature feature_rollback rebuilds to.
-        {"rollback_index", doc.rollback_index},
         {"undo_depth", doc.undo_depth()},
         {"redo_depth", doc.redo_depth()},
         // Whether sketch endpoints that nearly meet are welded: the document's rule, which changes

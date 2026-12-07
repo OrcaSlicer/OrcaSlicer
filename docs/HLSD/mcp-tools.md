@@ -1270,7 +1270,6 @@ every argument, its default and its range are in the command's schema.
 | `feature_edit` | Change a feature's fields and what it refers to, as its card's Confirm does when editing | `feature`, `fields`, `refs` |
 | `feature_set_expression` | Bind a feature's numeric field to an expression over the variables, or unbind it | `feature`, `field`, `expr` |
 | `feature_suppress` | Leave a feature out of the rebuild, or bring it back | `feature`, `suppressed` |
-| `feature_rollback` | Move the history bar: the features after it stay listed and are not built | `index`: a feature, or -1 for the whole history |
 | `feature_move` | Move a feature one place up or down the history | `feature`, `delta` |
 | `feature_rename` | Rename a feature | `feature`, `name` |
 | `feature_delete` | Delete a feature, with what is built on it | `feature` |
@@ -1563,11 +1562,11 @@ model and is refused while a sketch is open.
 
 ### The Design table's entries
 
-`tool_atlas.json` has 142 entries. Each is one of these:
+`tool_atlas.json` has 141 entries. Each is one of these:
 
 - **A command with a menu item**: the item's slot, key, handler (`action`), accepts, mode, name, icon and
   hint, and the command's tool block, under the command's name. 47 commands.
-- **An argument-only command**: a tool block and no handler. 51 commands: 50 have no menu item, and
+- **An argument-only command**: a tool block and no handler. 50 commands: 49 have no menu item, and
   `design_measure`'s item, which has no handler, is shown disabled.
 - **A menu-only command**: a handler and no tool block. Five, under Menu items. It takes no argument at all,
   `silent` included.
