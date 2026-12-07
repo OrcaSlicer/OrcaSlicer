@@ -260,7 +260,7 @@
   {
    "action_group": "Commands",
    "completion": "immediate",
-   "description": "Take back the last change of a history, as Edit > Undo does. history design is the Design tab's: the last feature added, edited, deleted, moved, shown or hidden, or renamed, or variable changed, or in a sketch session the last drawn shape; project is the project's. Without history, the Design tab's while it is shown, else the project's. Reply: history and, for the Design tab's, result: scope (design or sketch), `undo_depth`, `redo_depth`, features, bodies and generation; entities in a sketch.",
+   "description": "Take back the last change of a history, as Edit > Undo does. history design is the Design tab's: the last feature added, edited, deleted, moved, shown or hidden, or renamed, or variable changed, or in a sketch session the last drawn shape; project is the project's. Without history, the Design tab's while it is shown, else the project's. Reply: history and, for the Design tab's, result: scope (design or sketch), `undo_depth`, `redo_depth`, features, bodies and generation; entities in a sketch. In the Design history, a third undo in a row is refused without discard_changes: to change something, use feature_edit, do not undo and build again.",
    "destructive": false,
    "examples": [
     {
@@ -337,6 +337,11 @@
    "input_schema": {
     "additionalProperties": false,
     "properties": {
+     "discard_changes": {
+      "default": false,
+      "description": "Design history: undo although two undos in a row have just run. Only when the user wants more steps undone.",
+      "type": "boolean"
+     },
      "history": {
       "description": "The history: design, the Design tab's (with the CAD feature on), or project. Default: the Design tab's while it is shown, else the project's.",
       "enum": [
