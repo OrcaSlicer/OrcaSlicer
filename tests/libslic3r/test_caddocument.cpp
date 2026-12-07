@@ -12067,3 +12067,29 @@ TEST_CASE("sheet metal: refold folds the body its unfold flattened, and needs th
     edited.target_body = 1;
     CHECK_FALSE(doc.replace_feature(re, edited));
 }
+
+TEST_CASE("face and edge ids are followed on the body a feature is re-pointed to", "[CadDocument][naming]")
+{
+    using Catch::Matchers::WithinRel;
+    for (int e = 0; e < 12; ++e) {
+        INFO("fillet on edge " << e);
+        CadDocument doc;
+        const int a = review_box(doc, 0, 10);
+        review_box(doc, 100, 20);
+        review_box(doc, 200, 30);
+        REQUIRE(doc.recompute());
+        const int chamfer                 = doc.add_chamfer(2.0, 0, "Chamfer");
+        doc.features[chamfer].target_body = 2;
+        const int fillet                  = doc.add_fillet(2.0, e, "Fillet");
+        doc.features[fillet].target_body  = 1;
+        REQUIRE(doc.recompute());
+        const double b = review_vol(doc, 1), c = review_vol(doc, 2);
+        const bool   removed = doc.remove_feature(a);
+        INFO(doc.error);
+        CHECK(removed);
+        if (!removed) continue;
+        REQUIRE(doc.bodies.size() == 2);
+        CHECK_THAT(review_vol(doc, 0), WithinRel(b, 1e-9));
+        CHECK_THAT(review_vol(doc, 1), WithinRel(c, 1e-9));
+    }
+}

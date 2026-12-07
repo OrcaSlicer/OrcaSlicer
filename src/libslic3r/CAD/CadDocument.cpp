@@ -5544,12 +5544,26 @@ bool CadDocument::recompute()
             }
             if (solid_feature && was != m_seen_by_feature.end()) {
                 // An upstream edit rebuilt the body this feature's ids were written against: follow them.
-                // not pick_body(): the reference may still be waiting to be re-pointed, and pick_body throws on a stale one
-                const int tb = features[fi].target_body;
-                const int t = tb == -1 ? int(built.size()) - 1 : tb;
+                // The body refs may still be waiting to be re-pointed (a body before them was deleted), and the ids
+                // belong to the body they named then. Re-point first, then lay the old bodies out at the new indices.
+                CadFeature&      f   = features[fi];
+                const CadFeature old = f;
+                settle_body_refs(f, built, true);
+                std::vector<CadBody> then = built;   // a body no ref names stays as it is: nothing to follow
+                const auto lay = [&](int from, int to) {
+                    if (from == -1) from = int(was->second.size()) - 1;
+                    if (to == -1) to = int(built.size()) - 1;
+                    if (from >= 0 && from < int(was->second.size()) && to >= 0 && to < int(then.size()))
+                        then[size_t(to)] = was->second[size_t(from)];
+                };
+                lay(old.bool_tool_body, f.bool_tool_body);
+                lay(old.project_source_body, f.project_source_body);
+                if (old.cut_face_body >= 0) lay(old.cut_face_body, f.cut_face_body);
+                lay(old.target_body, f.target_body);
+                const int t = f.target_body == -1 ? int(built.size()) - 1 : f.target_body;
                 if (t >= 0) {
                     const auto tr = std::chrono::steady_clock::now();
-                    const int lost = remap_feature_refs(features[fi], was->second, built, t);
+                    const int lost = remap_feature_refs(f, then, built, t);
                     prof.remap_ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tr).count(); ++prof.remaps;
                     if (lost > 0)
                         feature_warnings.emplace_back(int(fi), _u8L("Some face/edge references could not be followed through the edit and may point elsewhere"));
