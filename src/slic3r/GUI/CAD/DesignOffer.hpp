@@ -1697,20 +1697,20 @@ static const DesignTool kDesignTools[] = {
      "efault\":false,\"description\":\"join the last point to the first\"}],\"examples\":[{\"title\":\"A straigh"
      "t path 30 mm up\",\"calls\":[{\"tool\":\"construct_curve_3d\",\"args\":{\"points\":[[0,0,0],[0,0,30]]}}]}],"
      "\"ids\":false}", nullptr, nullptr, "Construct", false, nullptr},
-    {"design_print_check", L_CONTEXT("Print check", "Design"), -1, nullptr, nullptr, nullptr, 0x00000000u, 0, 0, false, false, nullptr, nullptr, nullptr, false, CadAccess::Read, false,
+    {"body_print_check", L_CONTEXT("Print check", "Design"), -1, nullptr, nullptr, nullptr, 0x00000000u, 0, 0, false, false, nullptr, nullptr, nullptr, false, CadAccess::Read, false,
      "{\"summary\":\"How a body would print: height, footprint, bed contact, overhang area and the larges"
-     "t overhang levels.\",\"details\":\"Measured on the display mesh, with Z up; the model is not changed"
-     ". A face leaning more than overhang_angle from vertical overhangs; a flat face at the lowest z i"
-     "s bed contact instead. rotate tries an orientation first. overhang_levels lists up to six, large"
-     "st first, z above the lowest point and min/max in world x, y. Reply: body, height_mm, footprint_"
-     "mm, bed_contact_mm2, overhang_mm2, overhang_pct, overhang_angle, overhang_levels, solids, warnin"
-     "gs.\",\"params\":[{\"name\":\"body\",\"type\":\"integer\",\"default\":0,\"min\":0,\"description\":\"body index (de"
-     "sign_describe)\"},{\"name\":\"overhang_angle\",\"type\":\"number\",\"unit\":\"deg\",\"default\":45,\"exclusive_m"
-     "in\":0,\"max\":90,\"description\":\"from vertical, below 90\"},{\"name\":\"rotate\",\"type\":\"array\",\"default"
-     "\":null,\"description\":\"[rx, ry, rz] degrees, a trial turn about the body's centre, X then Y then "
-     "Z\"}],\"examples\":[{\"title\":\"A plate's bed contact and overhangs\",\"calls\":[{\"tool\":\"solid_extrude\""
-     ",\"args\":{\"distance\":5,\"height\":20,\"width\":20}},{\"tool\":\"design_print_check\",\"args\":{}}]}],\"ids\":"
-     "false}", nullptr, nullptr, "Inspect", false, nullptr},
+     "t overhang levels.\",\"details\":\"Measured on the display mesh where the body is placed (body_place"
+     "), with Z up; the model is not changed. A face leaning more than overhang_angle from vertical ov"
+     "erhangs; a flat face at the lowest z is bed contact instead. rotate tries an orientation first. "
+     "overhang_levels lists up to six, largest first, z above the lowest point and min/max in world x,"
+     " y. Reply: body, height_mm, footprint_mm, bed_contact_mm2, overhang_mm2, overhang_pct, overhang_"
+     "angle, overhang_levels, solids, warnings.\",\"params\":[{\"name\":\"body\",\"type\":\"integer\",\"default\":0"
+     ",\"min\":0,\"description\":\"body index (design_describe)\"},{\"name\":\"overhang_angle\",\"type\":\"number\","
+     "\"unit\":\"deg\",\"default\":45,\"exclusive_min\":0,\"max\":90,\"description\":\"from vertical\"},{\"name\":\"rot"
+     "ate\",\"type\":\"array\",\"default\":null,\"description\":\"[rx, ry, rz] degrees, a trial turn about the b"
+     "ody's centre, X then Y then Z\"}],\"examples\":[{\"title\":\"A plate's bed contact and overhangs\",\"cal"
+     "ls\":[{\"tool\":\"solid_extrude\",\"args\":{\"distance\":5,\"height\":20,\"width\":20}},{\"tool\":\"body_print_c"
+     "heck\",\"args\":{}}]}],\"ids\":false}", nullptr, nullptr, "Inspect", false, nullptr},
     {"solid_sheet_base", L_CONTEXT("Base flange", "Design"), -1, nullptr, nullptr, nullptr, 0x00000000u, 0, 0, false, false, nullptr, nullptr, nullptr, false, CadAccess::Change, false,
      "{\"summary\":\"Make a base flange: a flat plate of the sheet thickness from a closed sketch, as a n"
      "ew body.\",\"details\":\"The plate grows from the sketch plane along its normal, or the other way wi"

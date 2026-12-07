@@ -489,7 +489,7 @@ screenshots unchecked, slow_build has no time bound, and the examples only run.
 ## `test_cad_print_check`
 `test_cad_print_check.py` · Python
 
-**Tests:** `design_print_check`: height, footprint, bed contact, overhang area and levels of a body, with an angle and a trial rotation, changing nothing.
+**Tests:** `body_print_check`: height, footprint, bed contact, overhang area and levels of a body, with an angle and a trial rotation, changing nothing.
 
 **Starts from:** `start(client)` on the Generic Klipper Printer, `reset_switches()`, `exact_numbers`, its own `project_new` and `design_new` per part; O is `modeling_origin`, (125, 125, 0). Part tee: a sketch on XY, a 10 x 10 square centred at sketch (0, 0), extruded 10; a sketch on that body's top face, a 30 x 30 square centred on the stem, extruded 5 joined. Part slant: a sketch on XZ (sketch +y is world +Z) with (-5, 0), (5, 0), (16.917536, 10), (-16.917536, 10), closed, extruded 20; its two side faces lean 50 degrees from vertical.
 
@@ -500,7 +500,7 @@ screenshots unchecked, slow_build has no time bound, and the examples only run.
 - tee, `rotate: [180, 0, 0]`: height 15, bed contact 900, overhang 0, levels [].
 - After both: `design_describe` has the same features, `undo_depth` and `redo_depth` as before them, and `body_mass_properties` volume 5500: the trial rotation moved nothing.
 - slant, 45 degrees: bed contact 200, overhang 622.29, pct 32.12. slant, `overhang_angle: 60`: overhang 0, bed contact 200.
-- Refused, error code `invalid_argument`: `overhang_angle: 90` ("in (0, 90) degrees from vertical"); `body: 7` ("no body 7"). After them `undo_depth` is unchanged.
+- slant, `overhang_angle: 90`: overhang 0.\n- placed: a new design, `solid_extrude {width: 40, height: 20, distance: 5}`, `body_place {body: 0, rotate: {axis: "x", angle: 90}}`: height 20, footprint [40, 5], bed contact 200, overhang 0.\n- Refused, error code `invalid_argument`: `overhang_angle: 91`; `body: 7` ("no body 7"). After them `undo_depth` is unchanged.
 
 **Not checked:** `solids` above 1 and its warning; curved overhangs, whose area depends on the tessellation; levels beyond the sixth.
 

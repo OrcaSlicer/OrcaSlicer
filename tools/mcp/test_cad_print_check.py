@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Checks design_print_check against the closed forms the entry writes out.
+"""Checks body_print_check against the closed forms the entry writes out.
 Its design is the test_cad_print_check entry of tools/mcp/test-entries/design.md.
 
     tools/mcp/orca_mcp.py launch --cad
@@ -130,7 +130,7 @@ def slant_part(client):
 
 
 def report(test, label, reply, height=None, footprint=None, bed=None, overhang=None, pct=None, angle=None):
-    """The figures design_print_check gives for a body against the closed forms the entry writes out: the height, the
+    """The figures body_print_check gives for a body against the closed forms the entry writes out: the height, the
     footprint, the bed contact, the overhang area and its share of the surface, and the angle it measured at, each of
     them when it is given, and always the solid count and the warnings."""
     if height is not None:
@@ -167,11 +167,11 @@ def scenario_tee(client, test):
     before = state(client)
     test.near("the tee's volume", before["volume"], 5500, AREA_T)
 
-    reply = cad(client, "design_print_check")
+    reply = cad(client, "body_print_check")
     report(test, "the tee at the default angle", reply, 15, [30, 30], 100, 800, 28.5714, 45)
     level(test, "the tee at the default angle", reply, origin, 10, 800, 15)
 
-    reply = cad(client, "design_print_check", rotate=[180, 0, 0])
+    reply = cad(client, "body_print_check", rotate=[180, 0, 0])
     report(test, "the tee turned 180° about x", reply, 15, None, 900, 0, 0)
     test.equal("the tee turned 180° about x: no level is left", reply["overhang_levels"], [])
 
@@ -181,19 +181,30 @@ def scenario_tee(client, test):
 def scenario_slant(client, test):
     """The slant at 45°, the same slant at 60°, and the command's two refusals."""
     slant_part(client)
-    reply = cad(client, "design_print_check")
+    reply = cad(client, "body_print_check")
     report(test, "the slant at 45°", reply, None, None, 200, 622.29, 32.12)
-    reply = cad(client, "design_print_check", overhang_angle=60)
+    reply = cad(client, "body_print_check", overhang_angle=60)
     report(test, "the slant at 60°", reply, None, None, 200, 0, 0)
 
     before = state(client)
-    test.refused("an overhang angle of 90 is refused as an invalid argument",
-                 lambda: cad(client, "design_print_check", overhang_angle=90), code="invalid_argument",
-                 words="in (0, 90) degrees from vertical")
-    unchanged(test, "the refused angle of 90", before, state(client))
+    report(test, "the slant at 90°, which nothing leans past", cad(client, "body_print_check", overhang_angle=90),
+           None, None, 200, 0, 0)
+    test.refused("an overhang angle of 91 is refused as an invalid argument",
+                 lambda: cad(client, "body_print_check", overhang_angle=91), code="invalid_argument")
+    unchanged(test, "the refused angle of 91", before, state(client))
     test.refused("body 7 is refused as an invalid argument",
-                 lambda: cad(client, "design_print_check", body=7), code="invalid_argument", words="no body 7")
+                 lambda: cad(client, "body_print_check", body=7), code="invalid_argument", words="no body 7")
     unchanged(test, "the refused body 7", before, state(client))
+
+
+def scenario_placed(client, test):
+    """A 40 x 20 x 5 plate stood on its long edge with body_place: the check reads it where it is placed."""
+    client.call("project_new", discard_changes=True)
+    cad(client, "design_new", discard_changes=True)
+    cad(client, "solid_extrude", width=40, height=20, distance=5)
+    cad(client, "body_place", body=0, rotate={"axis": "x", "angle": 90})
+    reply = cad(client, "body_print_check")
+    report(test, "the plate on its edge", reply, 20, [40, 5], 200, 0, 0)
 
 
 def main():
@@ -205,6 +216,7 @@ def main():
     # scenario() runs its scenario with no argument, so each one's client and Checks are bound here.
     test.scenario("the tee, turned end for end, and nothing moved", lambda: scenario_tee(client, test))
     test.scenario("the slant at two angles and the command's refusals", lambda: scenario_slant(client, test))
+    test.scenario("a body read where body_place put it", lambda: scenario_placed(client, test))
     return test.exit_code()
 
 

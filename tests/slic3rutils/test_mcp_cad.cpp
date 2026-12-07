@@ -1672,7 +1672,7 @@ TEST_CASE("the Design commands are the design's, under its headings", "[Mcp][CAD
           "solid_sheet_base", "solid_sheet_flange", "solid_sheet_contour", "solid_sheet_hem", "solid_sheet_unfold", "solid_sheet_refold"}},
         {"Surface", {"surface_extrude", "surface_revolve", "surface_loft", "surface_patch", "surface_offset"}},
         {"Construct", {"construct_plane", "construct_axis", "construct_coordinate_system", "construct_helix", "construct_curve_3d"}},
-        {"Inspect", {"design_measure", "design_interference", "body_describe", "body_mass_properties", "design_print_check", "design_show_dimensions", "body_section", "body_compare"}},
+        {"Inspect", {"design_measure", "design_interference", "body_describe", "body_mass_properties", "body_print_check", "design_show_dimensions", "body_section", "body_compare"}},
         {"Bodies", {"body_transform", "body_set", "body_delete", "body_place"}},
         {"History",
          {"feature_describe", "feature_edit", "feature_set_expression", "feature_suppress", "feature_rollback", "feature_move", "feature_rename",
@@ -6394,7 +6394,7 @@ TEST_CASE("a sheet-metal call wrong in itself is refused before the design chang
     CHECK(doc.features.size() == features);
 }
 
-TEST_CASE("design_print_check reports bed contact and overhangs of a body, changing nothing", "[Mcp][CAD]")
+TEST_CASE("body_print_check reports bed contact and overhangs of a body, changing nothing", "[Mcp][CAD]")
 {
     // A tee: a 10 x 10 x 10 stem under a 30 x 30 x 5 cap.
     CadDocument doc;
@@ -6441,7 +6441,8 @@ TEST_CASE("design_print_check reports bed contact and overhangs of a body, chang
     CHECK_THAT(s.at("overhang_pct").get<double>(), WithinAbs(32.12, 0.01));
     CHECK_THAT(GUI::Mcp::cad_print_check(slant, {{"overhang_angle", 60}}).at("overhang_mm2").get<double>(), WithinAbs(0.0, 0.01));
 
-    for (const json& bad : {json{{"overhang_angle", 90}}, json{{"overhang_angle", 0}}, json{{"body", 7}}, json{{"body", -1}},
+    CHECK(GUI::Mcp::cad_print_check(doc, {{"overhang_angle", 90}}).at("overhang_mm2") == 0.0);
+    for (const json& bad : {json{{"overhang_angle", 91}}, json{{"overhang_angle", 0}}, json{{"body", 7}}, json{{"body", -1}},
                             json{{"rotate", {1, 2}}}}) {
         INFO(bad.dump());
         CHECK(failure_code([&] { GUI::Mcp::cad_print_check(doc, bad); }) == "invalid_argument");
@@ -6794,4 +6795,17 @@ TEST_CASE("the 3D curve's points are relative to the modeling origin, and its ca
     CHECK(card.at("params").value("sk3_closed", json()) == false);
     for (const char* field : {"sk3_points", "sk3_smooth", "sk3_closed"})
         CHECK(std::count(card.at("editable").begin(), card.at("editable").end(), json(field)) == 1);
+}
+
+TEST_CASE("the print check reads the body where it is placed", "[Mcp][CAD]")
+{
+    CadDocument doc;
+    doc.add_extrude(doc.add_sketch(SketchShape::Rectangle, SketchPlane::XY(), 40, 20, 0, "Sketch"), 5.0, false, BooleanMode::New, "Extrude");
+    REQUIRE(doc.recompute());
+    Transform3d placed = Transform3d::Identity();
+    placed.rotate(Eigen::AngleAxisd(M_PI / 2, Vec3d::UnitX()));
+    const json r = GUI::Mcp::cad_print_check(doc, json::object(), placed);
+    INFO(r.dump());
+    CHECK_THAT(r.at("height_mm").get<double>(), WithinAbs(20.0, 1e-3));
+    CHECK_THAT(r.at("bed_contact_mm2").get<double>(), WithinAbs(200.0, 0.01));
 }

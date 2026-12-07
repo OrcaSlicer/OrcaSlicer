@@ -1,11 +1,12 @@
 // The place Design, its Inspect heading: body_describe, a body's faces and edges with their ids; measure;
-// design_print_check, whether a body prints and where it overhangs; body_mass_properties; body_section;
+// body_print_check, whether a body prints and where it overhangs; body_mass_properties; body_section;
 // body_compare, a body against a reference; and interference.
 // inspect_silent_forms() binds them to their tool blocks, and run_design_tool() (DesignTools.cpp) runs them behind the
 // Design commands' gate.
 
 #include "slic3r/GUI/Mcp/Tools/DesignCommon.hpp"
 #include "slic3r/GUI/Mcp/McpToolsDesign.hpp"
+#include "libslic3r/CAD/PrintCheck.hpp"
 #include "libslic3r/Point.hpp"
 #include <stdexcept>
 #include <math.h>
@@ -115,7 +116,11 @@ json body_describe(DesignPanel* panel, const json& params) { return cad_body_des
 
 json measure(DesignPanel* panel, const json& params) { return cad_measure(panel->mcp_doc(), params); }
 
-json print_check(DesignPanel* panel, const json& params) { return cad_print_check(panel->mcp_doc(), params); }
+json print_check(DesignPanel* panel, const json& params)
+{
+    // Where the Move gizmo or body_place put the body, which is what Commit to Plate sends to print.
+    return cad_print_check(panel->mcp_doc(), params, panel->mcp_body_placement(params.value("body", 0)));
+}
 
 // design_show_dimensions: the viewport's dimension overlay shown or hidden. A view setting, not a step of the history.
 json show_dimensions(DesignPanel* panel, const json& params)
@@ -603,14 +608,14 @@ json cad_measure(const CadDocument& doc, const json& params)
 }
 
 // Read-only, and on a copy of the body's mesh, so the document is never changed.
-json cad_print_check(const CadDocument& doc, const json& params)
+json cad_print_check(const CadDocument& doc, const json& params, const Transform3d& placement)
 {
-    const int    b   = params.value("body", 0);
+    const int b = params.value("body", 0);
     if (b < 0 || b >= int(doc.bodies.size()) || b >= int(doc.display_body_meshes.size()))
         throw std::runtime_error("no body " + std::to_string(b));
     const double ang = params.value("overhang_angle", 45.0);
-    if (ang <= 0 || ang >= 90) throw std::runtime_error("overhang_angle is in (0, 90) degrees from vertical");
-    TriangleMesh m = doc.display_body_meshes[b];
+    TriangleMesh m   = doc.display_body_meshes[b];
+    m.transform(placement);
     if (params.contains("rotate")) {
         const json& r = params["rotate"];
         if (!r.is_array() || r.size() != 3 || !r[0].is_number() || !r[1].is_number() || !r[2].is_number())
@@ -624,40 +629,14 @@ json cad_print_check(const CadDocument& doc, const json& params)
         t.translate(-c);
         m.transform(t);
     }
-    const BoundingBoxf3 bb = m.bounding_box();
-    const double zmin = bb.min.z();
-    const double cos_lim = std::cos((90.0 - ang) * M_PI / 180.0);   // a down-facing normal with -nz > cos_lim overhangs by more than `ang`
-    double area = 0, bed = 0, over = 0;
-    std::map<long, std::array<double, 7>> levels;   // z (0.1 mm) -> area, x0, y0, x1, y1, z
-    for (const stl_triangle_vertex_indices& f : m.its.indices) {
-        const Vec3f& p0 = m.its.vertices[f(0)]; const Vec3f& p1 = m.its.vertices[f(1)]; const Vec3f& p2 = m.its.vertices[f(2)];
-        const Vec3d n = (p1 - p0).cast<double>().cross((p2 - p0).cast<double>());
-        const double a = 0.5 * n.norm();
-        if (a < 1e-12) continue;
-        area += a;
-        const double nz = n.z() / n.norm();
-        if (nz >= -1e-9) continue;
-        const double zc = (p0.z() + p1.z() + p2.z()) / 3.0;
-        if (zc - zmin < 0.05 && -nz > 0.99) { bed += a; continue; }   // flat on the bed: contact, not an overhang
-        if (-nz <= cos_lim) continue;
-        over += a;
-        auto& L = levels[std::lround(zc * 10.0)];
-        if (L[0] == 0) L = {0, 1e30, 1e30, -1e30, -1e30, zc, 0};
-        L[0] += a;
-        for (const Vec3f* q : {&p0, &p1, &p2}) { L[1] = std::min<double>(L[1], q->x()); L[2] = std::min<double>(L[2], q->y()); L[3] = std::max<double>(L[3], q->x()); L[4] = std::max<double>(L[4], q->y()); }
-    }
-    std::vector<std::array<double, 7>> top;
-    for (auto& kv : levels) top.push_back(kv.second);
-    std::sort(top.begin(), top.end(), [](const auto& x, const auto& y) { return x[0] > y[0]; });
-    json lv = json::array();
-    for (size_t i = 0; i < top.size() && i < 6; ++i)
-        lv.push_back(json{{"z", top[i][5] - zmin}, {"area_mm2", top[i][0]}, {"min", {top[i][1], top[i][2]}}, {"max", {top[i][3], top[i][4]}}});
-    int solids = 0;
-    for (TopExp_Explorer ex(doc.bodies[b].shape, TopAbs_SOLID); ex.More(); ex.Next()) ++solids;
-    return json{{"body", b}, {"height_mm", bb.size().z()}, {"footprint_mm", {bb.size().x(), bb.size().y()}},
-                {"bed_contact_mm2", bed}, {"overhang_mm2", over}, {"overhang_pct", area > 0 ? 100.0 * over / area : 0.0},
-                {"overhang_angle", ang}, {"overhang_levels", lv}, {"solids", solids},
-                {"warnings", solids > 1 ? json::array({"the body is " + std::to_string(solids) + " disconnected solids"}) : json::array()}};
+    const PrintCheck::Report report = PrintCheck::check(doc.bodies[b].shape, m, ang);
+    json                     lv     = json::array();
+    for (const PrintCheck::Level& l : report.levels)
+        lv.push_back(json{{"z", l.z}, {"area_mm2", l.area}, {"min", {l.min.x(), l.min.y()}}, {"max", {l.max.x(), l.max.y()}}});
+    return json{{"body", b}, {"height_mm", report.height}, {"footprint_mm", {report.footprint.x(), report.footprint.y()}},
+                {"bed_contact_mm2", report.bed_contact}, {"overhang_mm2", report.overhang}, {"overhang_pct", report.overhang_pct},
+                {"overhang_angle", ang}, {"overhang_levels", lv}, {"solids", report.solids},
+                {"warnings", report.solids > 1 ? json::array({"the body is " + std::to_string(report.solids) + " disconnected solids"}) : json::array()}};
 }
 
 bool cad_flag_arg(const json& params, const char* name, const char* command, bool fallback)
@@ -673,7 +652,7 @@ void inspect_silent_forms(std::vector<SilentForm>& forms)
     forms.insert(forms.end(), {
         {"body_describe",                body_describe},
         {"design_measure",               measure},
-        {"design_print_check",           print_check},
+        {"body_print_check",           print_check},
         {"design_show_dimensions",       show_dimensions},
         {"body_mass_properties",         body_mass_properties},
         {"body_section",                 body_section},

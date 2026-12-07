@@ -5042,7 +5042,7 @@
       }
     },
     {
-      "id": "design_print_check",
+      "id": "body_print_check",
       "name": "Print check",
       "section": "Inspect",
       "slot": null,
@@ -5052,7 +5052,7 @@
         "access": "read",
         "ok_false": false,
         "summary": "How a body would print: height, footprint, bed contact, overhang area and the largest overhang levels.",
-        "details": "Measured on the display mesh, with Z up; the model is not changed. A face leaning more than overhang_angle from vertical overhangs; a flat face at the lowest z is bed contact instead. rotate tries an orientation first. overhang_levels lists up to six, largest first, z above the lowest point and min/max in world x, y. Reply: body, height_mm, footprint_mm, bed_contact_mm2, overhang_mm2, overhang_pct, overhang_angle, overhang_levels, solids, warnings.",
+        "details": "Measured on the display mesh where the body is placed (body_place), with Z up; the model is not changed. A face leaning more than overhang_angle from vertical overhangs; a flat face at the lowest z is bed contact instead. rotate tries an orientation first. overhang_levels lists up to six, largest first, z above the lowest point and min/max in world x, y. Reply: body, height_mm, footprint_mm, bed_contact_mm2, overhang_mm2, overhang_pct, overhang_angle, overhang_levels, solids, warnings.",
         "params": [
           {
             "name": "body",
@@ -5068,7 +5068,7 @@
             "default": 45,
             "exclusive_min": 0,
             "max": 90,
-            "description": "from vertical, below 90"
+            "description": "from vertical"
           },
           {
             "name": "rotate",
@@ -5090,7 +5090,7 @@
                 }
               },
               {
-                "tool": "design_print_check",
+                "tool": "body_print_check",
                 "args": {}
               }
             ]

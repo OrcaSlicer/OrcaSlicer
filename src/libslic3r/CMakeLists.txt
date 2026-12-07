@@ -597,6 +597,8 @@ if (SLIC3R_CAD)
             CAD/TopoRemap.hpp
             CAD/Quotes.cpp
             CAD/Quotes.hpp
+            CAD/PrintCheck.cpp
+            CAD/PrintCheck.hpp
             CAD/SketchEngine.cpp
             CAD/SketchEngine.hpp
             CAD/SketchConstraints.cpp

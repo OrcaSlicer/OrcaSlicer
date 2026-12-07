@@ -389,12 +389,12 @@ nlohmann::json cad_body_describe(const CadDocument& doc, const nlohmann::json& p
 // faces, the gap between them. Throws std::runtime_error naming the ref that does not resolve.
 nlohmann::json cad_measure(const CadDocument& doc, const nlohmann::json& params);
 
-// design_print_check's reply for body params.body of `doc`: a read-only report of the body's mesh as a printable
+// body_print_check's reply for body params.body of `doc`: a read-only report of the body's mesh as a printable
 // part, its height and footprint, the area flat on the bed, the area of the down-facing faces that overhang by
 // more than params.overhang_angle (default 45) degrees from vertical and the levels that area gathers on;
-// params.rotate ([rx, ry, rz], degrees) turns a copy of the mesh about its bounding-box centre first. The
-// document is not changed. Throws std::runtime_error.
-nlohmann::json cad_print_check(const CadDocument& doc, const nlohmann::json& params);
+// `placement` is where the body is shown (body_place); params.rotate ([rx, ry, rz], degrees) then turns the copy
+// about its bounding-box centre. The document is not changed. Throws std::runtime_error.
+nlohmann::json cad_print_check(const CadDocument& doc, const nlohmann::json& params, const Transform3d& placement = Transform3d::Identity());
 
 // A boolean argument of a command: params[name] when given (anything but true or false is refused with
 // std::runtime_error), else `fallback`. The view commands (design_show_dimensions, sketch_show_dimension_names) take one.
