@@ -48,7 +48,6 @@
 #include <wx/variant.h>
 #include <wx/window.h>
 #include <wx/toplevel.h>
-#include <wx/setup.h>
 #include <wx/statline.h>
 #include <wx/tglbtn.h>
 #include <wx/types.h>
@@ -1578,12 +1577,12 @@ void UnsavedChangesDialog::update_list(SyncExtruderParams *params)
 
     // A width of wxDefaultCoord keeps the label's natural width, which the sync dialog's fitted columns use.
     auto make_label = [](wxWindow *parent, const wxString &text, const wxFont &font, int width, const wxColour &colour,
-                         const wxString &tooltip = wxString(), long style = wxST_ELLIPSIZE_END) {
+                         const wxString &tooltip = wxString(), long style = wxST_ELLIPSIZE_END, const bool underlined = false) {
         const bool natural = width == wxDefaultCoord;
         auto t = new wxStaticText(parent, wxID_ANY, text, wxDefaultPosition, natural ? wxDefaultSize : wxSize(std::max(0, width), -1), style);
-        if(style & wxUSE_MARKUP)
-            t->SetLabelMarkup("<u>" + text + "</u>");
         t->SetFont(font);
+        if(underlined)
+            t->SetLabelMarkup("<u>" + text + "</u>");
         t->SetForegroundColour(colour);
         t->SetToolTip(tooltip.IsEmpty() && !natural && t->GetTextExtent(text).GetWidth() > width ? text : tooltip);
         return t;
@@ -1640,15 +1639,8 @@ void UnsavedChangesDialog::update_list(SyncExtruderParams *params)
         auto panel = new wxPanel(m_scrolledWindow, wxID_ANY, wxDefaultPosition, wxSize(-1, UNSAVE_CHANGE_DIALOG_ITEM_HEIGHT), wxTAB_TRAVERSAL);
         panel->SetBackgroundColour(*wxWHITE);
         auto sizer = new wxBoxSizer(wxHORIZONTAL);
-        wxFont font  = ::Label::Head_13;
-        long   style = wxST_ELLIPSIZE_END;
-    #ifdef __WXMAC__
-        style = style | wxUSE_MARKUP; // SetUnderlined not works on macOS. set underline via markup
-    #else
-        font.SetUnderlined(true);
-    #endif
-        const size_t all = add_label(panel, sizer, make_label(panel, label, font,
-                                     m_content_width - UNSAVE_CHANGE_DIALOG_TYPE_INDENT - FromDIP(8) - UNSAVE_CHANGE_DIALOG_CHECK_WIDTH, GREY800, wxEmptyString, style),
+        const size_t all = add_label(panel, sizer, make_label(panel, label, ::Label::Head_13,
+                                     m_content_width - UNSAVE_CHANGE_DIALOG_TYPE_INDENT - FromDIP(8) - UNSAVE_CHANGE_DIALOG_CHECK_WIDTH, GREY800, wxEmptyString, wxST_ELLIPSIZE_END, true),
                                      UNSAVE_CHANGE_DIALOG_TYPE_INDENT);
         finish_row(panel, sizer);
         return all;
