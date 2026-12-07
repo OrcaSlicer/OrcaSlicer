@@ -217,8 +217,10 @@ std::pair<SupportGeneratorLayersPtr, SupportGeneratorLayersPtr> generate_interfa
         // Contacts printed separately consume one requested interface layer. Organic
         // bottom contacts are projection seeds and are not printed separately.
         const bool organic_tree = support_params.support_style == smsTreeOrganic;
+        // Rack printers, as Bambu Studio 2.9.2: the organic tree keeps the full count, which turns the tree tips
+        // right below the roof stack into one more, partial interface layer.
         const size_t num_top_interface_layers         = support_params.has_top_contacts ?
-                                                        support_params.num_top_interface_layers - 1 : 0;
+                                                        support_params.num_top_interface_layers - (support_params.rack_printer && organic_tree ? 0 : 1) : 0;
         const size_t num_bottom_interface_layers      = support_params.has_bottom_contacts ?
                                                         support_params.num_bottom_interface_layers - (organic_tree ? 0 : 1) : 0;
         const size_t num_top_base_interface_layers    = std::min(support_params.num_top_base_interface_layers,    num_top_interface_layers);
@@ -511,8 +513,8 @@ SupportGeneratorLayersPtr generate_raft_base(
         {
             SupportGeneratorLayer &new_layer = layer_storage.allocate(slicing_params.base_raft_layers > 0 ? SupporLayerType::RaftBase : SupporLayerType::RaftInterface);
             raft_layers.push_back(&new_layer);
-            new_layer.print_z = slicing_params.first_print_layer_height;
-            new_layer.height  = slicing_params.first_print_layer_height;
+            new_layer.print_z = slicing_params.raft_first_layer_height;
+            new_layer.height  = slicing_params.raft_first_layer_height;
             new_layer.bottom_z = 0.;
             first_layer = union_(std::move(first_layer), base);
             new_layer.polygons = inflate_factor_1st_layer > 0 ? expand(first_layer, inflate_factor_1st_layer) : first_layer;
@@ -716,6 +718,8 @@ void tree_supports_generate_paths(
     for (ExPolygon& expoly : closing_ex(polygons, float(SCALED_EPSILON), float(SCALED_EPSILON + 0.5 * flow.scaled_width()))) {
         std::unique_ptr<ExtrusionEntityCollection> eec;
         ExPolygons                                 regions_to_draw_inner_wall{expoly};
+        // Rack printers (Bambu Studio 2.9.2): a double walled branch gets no seam anchor.
+        bool                                       single_wall = true;
         if (support_params.tree_branch_diameter_double_wall_area_scaled > 0)
             if (double area = expoly.area(); area > support_params.tree_branch_diameter_double_wall_area_scaled) {
                 BOOST_LOG_TRIVIAL(debug)<< "TreeSupports: double wall area: " << area<< " > " << support_params.tree_branch_diameter_double_wall_area_scaled;
@@ -726,6 +730,7 @@ void tree_supports_generate_paths(
                 ExPolygons level2 = offset2_ex({expoly}, -1.5 * flow.scaled_width(), 0.5 * flow.scaled_width());
                 if (level2.size() > 0) {
                     regions_to_draw_inner_wall = level2;
+                    single_wall = false;
                     extrusion_entities_append_paths(eec->entities, draw_perimeters(expoly, clip_length), ExtrusionRole::erSupportMaterial, flow.mm3_per_mm(), flow.width(), flow.height(),
                             // Disable reversal of the path, always start with the anchor, always print CCW.
                             false);
@@ -788,7 +793,33 @@ void tree_supports_generate_paths(
                             }
                         }
                     }
-                if (d2min < sqr(flow.scaled_width() * 3.)) {
+                if (support_params.rack_printer) {
+                    if (d2min < sqr(flow.scaled_width() * 3.) && single_wall) {
+                        // Bambu Studio 2.9.2: the anchor is at most a twelfth of the loop long. It walks the CW contour
+                        // backwards, so once pl is reversed it lies ahead of the seam in the CCW print direction.
+                        pl.points.emplace_back(closest_point.cast<coord_t>());
+                        const ClipperZUtils::ZPath &path             = *closest_contour;
+                        const int                   num_points       = int(path.size());
+                        double                      remaining_length = std::min(anchor_length - (seam_pt - closest_point).norm(), pl.length() / 12.);
+                        // Walk at most once around the contour, stopping where it leaves the source loop.
+                        Vec2d p = closest_point;
+                        for (int j = closest_point_idx, step = 0; remaining_length > 0 && step < num_points;
+                             ++ step, j = prev_idx_modulo(j, num_points)) {
+                            const Vec2d  pj(path[j].x(), path[j].y());
+                            const double l = (pj - p).norm();
+                            if (remaining_length <= l) {
+                                pl.points.emplace_back((p + (pj - p) * (remaining_length / l)).cast<coord_t>());
+                                break;
+                            }
+                            if (l > EPSILON)
+                                pl.points.emplace_back(path[j].x(), path[j].y());
+                            remaining_length -= l;
+                            if (path[j].z() != idx_loop)
+                                break;
+                            p = pj;
+                        }
+                    }
+                } else if (d2min < sqr(flow.scaled_width() * 3.)) {
                     // Try to cut an anchor from the closest_contour.
                     // Both closest_contour and pl are CW oriented.
                     pl.points.emplace_back(closest_point.cast<coord_t>());
@@ -1725,10 +1756,12 @@ void merge_support_layers_multi_diameter(
     std::vector<Polygons> interface_borrowed_areas(levels.size());
 
     // Returns false when the slab was left alone, in which case the areas keep their own levels.
+    const bool  drop_branch_rims = support_params.rack_printer && support_params.support_style == smsTreeOrganic;
+    const float branch_rim_width = float(support_params.support_material_flow.scaled_width());
     auto merge_interface_slab =
         [&levels, &arrays, &layer_of, &first_top_interface, &level_bottom_z, &object_clearance, &top_gap_zone,
          &interface_borrowed_areas, &planned_interface_filaments,
-         &planned_interface_heights](int owner_idx, int bottom_idx,
+         &planned_interface_heights, drop_branch_rims, branch_rim_width](int owner_idx, int bottom_idx,
                                      const SupportMergePlan::Candidate &candidate) {
         SupportGeneratorLayer *interface_top = first_top_interface(levels[owner_idx]);
         if (interface_top == nullptr)
@@ -1805,6 +1838,19 @@ void merge_support_layers_multi_diameter(
                 height_it->first <= levels[i].print_z + EPSILON)
                 planned_interface_heights.erase(height_it);
         }
+
+        // Bambu Studio 2.9.2 parity: the partial top interface layer of a rack printer's organic tree leaves the rim
+        // of the branch tip beside it. Below the top of the slab nothing is printed over that rim any more, and it
+        // cannot join a slab of its own, so it is dropped rather than printed at the height of an object layer.
+        if (drop_branch_rims)
+            for (int i = owner_idx - 1; i >= bottom_idx; -- i)
+                if (SupportGeneratorLayer *base = layer_of(levels[i], smaIntermediate); base != nullptr && ! base->polygons.empty()) {
+                    Polygons above;
+                    for (int array_id = 0; array_id < smaCount; ++ array_id)
+                        if (const SupportGeneratorLayer *layer = layer_of(levels[i + 1], array_id); layer != nullptr && layer != interface_top)
+                            polygons_append(above, layer->polygons);
+                    base->polygons = above.empty() ? Polygons() : intersection(base->polygons, expand(union_(above), branch_rim_width));
+                }
 
         planned_interface_filaments[top_z] = candidate;
         planned_interface_heights[top_z]   = slab_height;
@@ -2723,7 +2769,13 @@ void generate_support_toolpaths(
                     no_sort = true;
                 } else if (support_params.support_style == SupportMaterialStyle::smsTreeOrganic &&
                            (config.support_base_pattern == smpNone || config.support_base_pattern == smpDefault)) {
-                    tree_supports_generate_paths(base_layer.extrusions, base_layer.polygons_to_extrude(), flow, support_params);
+                    if (support_params.rack_printer && support_layer.print_z > 100.0) {
+                        // Bambu Studio 2.9.2: tall trees are double walled to make them stronger.
+                        SupportParameters support_params2 = support_params;
+                        support_params2.tree_branch_diameter_double_wall_area_scaled = 0.1;
+                        tree_supports_generate_paths(base_layer.extrusions, base_layer.polygons_to_extrude(), flow, support_params2);
+                    } else
+                        tree_supports_generate_paths(base_layer.extrusions, base_layer.polygons_to_extrude(), flow, support_params);
                     done = true;
                 }
                 if (! done)

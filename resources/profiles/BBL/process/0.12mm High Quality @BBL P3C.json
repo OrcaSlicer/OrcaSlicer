@@ -95,5 +95,7 @@
 	],
 	"enable_arc_fitting": "disabled",
 	"top_bottom_infill_wall_overlap": "15%",
-	"initial_layer_infill_line_width": "0.6"
+	"initial_layer_infill_line_width": "0.6",
+	"tree_support_branch_angle_organic": "45",
+	"tree_support_branch_distance_organic": "5"
 }

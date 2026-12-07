@@ -25,6 +25,28 @@ inline int number_of_support_interface_bottom_layers(const PrintObjectConfig& ob
         object_config.support_interface_bottom_layers.value;
 }
 
+// The support style a print is generated with: a style that does not fit the support type falls back to the
+// default one, which is organic for tree supports. Multi-diameter mode of a rack printer takes tree hybrid as
+// Bambu Studio does, the tree whose support layers follow the slabs of each nozzle.
+inline SupportMaterialStyle resolved_support_style(SupportMaterialStyle support_style, SupportType support_type, bool multi_diameter_mode)
+{
+    if (support_style != smsDefault) {
+        if ((support_style == smsSnug || support_style == smsGrid) && is_tree(support_type)) support_style = smsDefault;
+        if ((support_style == smsTreeSlim || support_style == smsTreeStrong || support_style == smsTreeHybrid || support_style == smsTreeOrganic) &&
+            !is_tree(support_type))
+            support_style = smsDefault;
+    }
+    if (support_style == smsDefault) {
+        if (is_tree(support_type)) {
+            // Orca: use organic as default
+            support_style = multi_diameter_mode ? smsTreeHybrid : smsTreeOrganic;
+        } else {
+            support_style = smsGrid;
+        }
+    }
+    return support_style;
+}
+
 struct SupportParameters {
     SupportParameters() = delete;
     SupportParameters(const PrintObject& object)
@@ -79,6 +101,7 @@ struct SupportParameters {
             print_config.initial_layer_line_width : this->support_base_width;
         this->preset_nozzle_diameter = float(primary_nozzle_diameter(object.print()->full_print_config()));
         this->multi_nozzle_diameter_mode = object.print()->uses_multiple_nozzle_diameters();
+        this->rack_printer = print_config.handle_hotend_as_extruder.value;
         this->raft_base_flow = this->support_material_flow;
         // An automatic raft is pinned to one filament, size its lines for that nozzle.
         // With a raft no other support reaches the bed, so the first layer flow only serves the raft.
@@ -221,22 +244,8 @@ struct SupportParameters {
                                                        object_config.tree_support_wall_count.value == 0 ? 0.25 * sqr(scaled<double>(5.0)) * M_PI :
                                                                                                           std::numeric_limits<double>::max();
 
-        support_style = object_config.support_style;
+        support_style = resolved_support_style(object_config.support_style, object_config.support_type, object.print()->uses_multiple_nozzle_diameters());
         support_interface_pattern = object_config.support_interface_pattern;
-        if (support_style != smsDefault) {
-            if ((support_style == smsSnug || support_style == smsGrid) && is_tree(object_config.support_type)) support_style = smsDefault;
-            if ((support_style == smsTreeSlim || support_style == smsTreeStrong || support_style == smsTreeHybrid || support_style == smsTreeOrganic) &&
-                !is_tree(object_config.support_type))
-                support_style = smsDefault;
-        }
-        if (support_style == smsDefault) {
-            if (is_tree(object_config.support_type)) {
-                // Orca: use organic as default
-                support_style = smsTreeOrganic;
-            } else {
-                support_style = smsGrid;
-            }
-        }
     }
     // Zero-gap interface flags for top / bottom contact.
     bool                    zero_gap_interface_top;
@@ -280,6 +289,8 @@ struct SupportParameters {
     ConfigOptionFloatOrPercent support_first_layer_width;
     float                   preset_nozzle_diameter { 0.f };
     bool                    multi_nozzle_diameter_mode { false };
+    // Hotend rack printer (Bambu Lab P3C): tree supports are laid as Bambu Studio 2.9.2 lays them.
+    bool                    rack_printer { false };
     Flow support_material_flow_for_nozzle(double nozzle_diameter, float layer_height) const {
         return Flow::new_from_config_width(frSupportMaterial, support_base_width, preset_nozzle_diameter,
             float(nozzle_diameter), layer_height, multi_nozzle_diameter_mode);

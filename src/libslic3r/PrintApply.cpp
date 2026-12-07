@@ -1603,7 +1603,9 @@ Print::ApplyStatus Print::apply(const Model &model, DynamicPrintConfig new_full_
                 old_opt->set(new_opt);
                 m_config.filament_map = *new_opt;
             }
-            if (print_diff_set.find("filament_volume_map") != print_diff_set.end()) {
+            // In multi-diameter mode the volume map is the user's nozzle of each filament, as Bambu Studio.
+            if (print_diff_set.find("filament_volume_map") != print_diff_set.end() &&
+                !multi_nozzle_diameter_mode_enabled(new_full_config)) {
                 print_diff_set.erase("filament_volume_map");
                 full_config_diff.erase(std::remove(full_config_diff.begin(), full_config_diff.end(), "filament_volume_map"), full_config_diff.end());
                 ConfigOptionInts* old_opt = m_full_print_config.option<ConfigOptionInts>("filament_volume_map", true);

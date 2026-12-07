@@ -37,7 +37,11 @@ struct SlicingParameters
          const PrintObjectConfig         &object_config,
          coordf_t                         object_height,
          const std::vector<unsigned int> &object_extruders,
-         const Vec3d                     &object_shrinkage_compensation);
+         const Vec3d                     &object_shrinkage_compensation,
+         // Multi-diameter mode: the filament the raft is printed with (0: none chosen), and the nozzle
+         // diameter the process preset was authored for.
+         int                              raft_filament_id = 0,
+         double                           preset_nozzle_diameter = 0.);
 
     // Has any raft layers?
     bool        has_raft() const { return raft_layers() > 0; }
@@ -146,6 +150,7 @@ inline bool equal_layering(const SlicingParameters &sp1, const SlicingParameters
             // Orca: min/max_layer_height only bound a variable layer height, whose profiles Print::validate() compares separately.
 //            sp1.max_suport_layer_height             == sp2.max_suport_layer_height              &&
             sp1.first_print_layer_height            == sp2.first_print_layer_height             &&
+            sp1.raft_first_layer_height             == sp2.raft_first_layer_height              &&
             sp1.first_object_layer_height           == sp2.first_object_layer_height            &&
             sp1.first_object_layer_bridging         == sp2.first_object_layer_bridging          &&
             // BBS: following  are not required for equal layer height.

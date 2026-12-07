@@ -1775,7 +1775,8 @@ static Point move_inside_if_outside(const Polygons &polygons, Point from, int di
         // which could cause the radius to become bigger than precalculated.
         double planned_foot_increase = std::min(1.0, double(config.recommendedMinRadius(layer_idx - 1) - support_element_radius(config, current_elem)) / foot_radius_increase);
 //FIXME
-        bool increase_bp_foot = planned_foot_increase > 0 && current_elem.to_buildplate;
+        // Rack printers (Bambu Studio): the plate foot is added to the sliced trunk, see append_organic_plate_foot_slices().
+        bool increase_bp_foot = planned_foot_increase > 0 && current_elem.to_buildplate && ! config.settings.rack_printer;
 //        bool increase_bp_foot = false;
 
         if (increase_bp_foot && support_element_radius(config, current_elem) >= config.branch_radius && support_element_radius(config, current_elem) >= config.increase_radius_until_radius)
@@ -3670,10 +3671,26 @@ static void generate_support_areas(Print &print, TreeSupport* tree_support, cons
 
             //tree_support->move_bounds_to_contact_nodes(move_bounds, print_object, config);
 
+            // Rack printers, as Bambu Studio 2.9.2 prints it: the tree tips right below a roof stack are laid as
+            // one more, partial interface layer. generate_interface_layers() turns the base layers within the
+            // interface layer count below a top contact into interfaces, counting the base layers themselves, so
+            // the topmost base layer only qualifies with a base layer above it. An empty one stands in for it.
+            SupportGeneratorLayer *roof_stack_layer = nullptr;
+            if (config.settings.rack_printer && support_params.has_top_contacts) {
+                size_t last = intermediate_layers.size();
+                while (last > 0 && intermediate_layers[last - 1] == nullptr)
+                    -- last;
+                if (last > 0 && last < intermediate_layers.size())
+                    roof_stack_layer = intermediate_layers[last] =
+                        &layer_allocate(layer_storage, SupporLayerType::Base, print_object.slicing_parameters(), config, last);
+            }
+
             remove_undefined_layers();
 
             std::tie(interface_layers, base_interface_layers) = generate_interface_layers(print_object.config(), support_params,
                 bottom_contacts, top_contacts, interface_layers, base_interface_layers, intermediate_layers, layer_storage);
+            if (roof_stack_layer)
+                intermediate_layers.erase(std::remove(intermediate_layers.begin(), intermediate_layers.end(), roof_stack_layer), intermediate_layers.end());
 
             auto t_draw = std::chrono::high_resolution_clock::now();
             auto dur_pre_gen = 0.001 * std::chrono::duration_cast<std::chrono::microseconds>(t_precalc - t_start).count();
@@ -3855,6 +3872,95 @@ static std::vector<Polygons> merged_band_keep_out(const PrintObject &print_objec
     }
     return band_keep_out;
 }
+
+// Rack printers, as Bambu Studio 2.9.2.
+// Widen the single plate trunk in 2D after the tube is sliced.
+// Extrude still uses the original branch radius, so self-intersection repair hemispheres
+// do not grow.
+//
+// Soft foot (not a hard push to bp_radius):
+//   r_plate = min(bp_radius, r_trunk + brim_extra)
+// bp_radius stays the hard cap (legacy 7.5mm diameter / 3.75mm radius). Thin trunks get
+// trunk+brim; thick trunks already near the cap get little or no extra flare.
+// Profile uses ease-out so the flare is flatter near the trunk and opens toward the plate.
+// Mean radial flare angle is limited to ~12deg (gentler than the legacy ~40deg
+// bp_radius_increase). The quadratic ease-out is steepest at the plate and becomes
+// tangent to the trunk at the blend point.
+// Short trunks shrink the flare instead of exceeding the mean angle limit.
+//
+// Circles merge with the tube via downstream non-zero union in diff_clipped()/intersection(),
+// so a circle smaller than the tube never carves into it. Same getCollision(0,..,min_xy_dist)
+// + bed clip as the tube: intentional crescent trim / neighbour merge near the model.
+static void append_organic_plate_foot_slices(
+    const std::vector<const SupportElement*> &path,
+    const TreeSupportSettings                &config,
+    const LayerIndex                          layer_begin,
+    std::vector<Polygons>                    &slices)
+{
+    if (path.size() < 2 || slices.empty())
+        return;
+    const SupportElement &root = *path.front();
+    if (! root.state.to_buildplate || ! root.state.result_on_layer_is_set())
+        return;
+
+    const coord_t r_root = support_element_radius(config, root);
+    const coord_t r_cap  = config.bp_radius;
+    if (r_root <= 0 || r_cap <= 0 || r_root >= r_cap)
+        return;
+
+    // Fixed radial extension beyond the blend-in trunk radius; hard-capped by bp_radius.
+    constexpr double k_brim_mm              = 1.2;
+    constexpr double k_mean_flare_angle_rad = 12. * M_PI / 180.;
+    const coord_t brim_extra = scaled<coord_t>(k_brim_mm);
+    // config.layer_height is already scaled, matching bp_radius_increase_per_layer units.
+    const double mean_flare_per_layer = std::tan(k_mean_flare_angle_rad) * double(config.layer_height);
+    if (mean_flare_per_layer <= 0. || brim_extra <= 0)
+        return;
+
+    const coord_t max_flare = std::min(brim_extra, coord_t(r_cap - r_root));
+    if (max_flare <= 0)
+        return;
+    // Upper bound on cone height from the gentler slope (not the legacy ~40deg).
+    const size_t layers_needed = size_t(std::ceil(double(max_flare) / mean_flare_per_layer));
+    if (layers_needed == 0)
+        return;
+    const size_t top = std::min(layers_needed, path.size() - 1);
+    if (top == 0)
+        return;
+
+    const SupportElement &el_top  = *path[top];
+    const coord_t         r_trunk = support_element_radius(config, el_top);
+    const LayerIndex      z0     = root.state.layer_idx;
+    const LayerIndex      z1     = el_top.state.layer_idx;
+    if (z1 <= z0)
+        return;
+
+    // Relative to trunk at the blend point; never force a full 3.75mm when trunk+brim is enough.
+    coord_t r_plate = std::min(r_cap, coord_t(r_trunk + brim_extra));
+    // Keep the mean radial flare angle within the limit: short trunks reduce the flare.
+    r_plate = std::min(r_plate, coord_t(std::lround(double(r_trunk) + double(z1 - z0) * mean_flare_per_layer)));
+    if (r_plate <= r_root || r_plate <= r_trunk)
+        return;
+
+    for (size_t k = 0; k <= top; ++ k) {
+        const SupportElement &el = *path[k];
+        if (! el.state.result_on_layer_is_set())
+            continue;
+        const int si = int(el.state.layer_idx) - int(layer_begin);
+        if (si < 0 || si >= int(slices.size()))
+            continue;
+        // t=0 at plate, t=1 at trunk blend. Ease-out: s = 1-(1-t)^2 → flatter near the trunk.
+        const double t = double(el.state.layer_idx - z0) / double(z1 - z0);
+        const double s = 1. - (1. - t) * (1. - t);
+        const coord_t target = coord_t(std::lround(double(r_plate) + s * double(r_trunk - r_plate)));
+        if (target <= 0)
+            continue;
+        Polygon circle = make_circle(target, std::max(double(target) / 100., 1.));
+        circle.translate(el.state.result_on_layer);
+        slices[size_t(si)].emplace_back(std::move(circle));
+    }
+}
+
 
 void organic_draw_branches(
     PrintObject                     &print_object,
@@ -4069,6 +4175,10 @@ void organic_draw_branches(
                     if (slices.empty())
                         continue;
 
+                    // Plate cone on the single trunk only. Must not change extrude radii.
+                    if (branch.has_root && config.settings.rack_printer)
+                        append_organic_plate_foot_slices(branch.path, config, layer_begin, slices);
+
                     bottom_contacts.clear();
                     // ORCA: trim tiny fragments to reduce degenerate polygon booleans.
                     const double tiny_area = tiny_area_threshold();
@@ -4110,7 +4220,9 @@ void organic_draw_branches(
                                 Polygons contacts;
 
                                 // ORCA: non-zero bottom Z should not be clipped by placeable areas.
-                                if (config.support_rests_on_model && config.z_distance_bottom_layers > 0 && layer_begin > 0)
+                                // Rack printers clip as Bambu Studio 2.9.2 does, which leaves a branch resting on the
+                                // model over a bottom Z gap without a bottom interface.
+                                if (config.support_rests_on_model && config.z_distance_bottom_layers > 0 && layer_begin > 0 && ! config.settings.rack_printer)
                                     contacts = slice_front_contact;
                                 else {
                                     Polygons placeable = volumes.getPlaceableAreas(0, layer_begin, [] {});
@@ -4120,7 +4232,7 @@ void organic_draw_branches(
                                 remove_small(contacts, tiny_area);
 
                                 // ORCA: ensure bottom contacts exist if clipping removed them.
-                                if (contacts.empty() && config.support_rests_on_model && layer_begin > 0 && !slice_front_contact.empty())
+                                if (contacts.empty() && config.support_rests_on_model && layer_begin > 0 && !slice_front_contact.empty() && ! config.settings.rack_printer)
                                     contacts = slice_front_contact;
                                 if (!contacts.empty())
                                     bottom_contacts.emplace_back(std::move(contacts));
@@ -4146,7 +4258,8 @@ void organic_draw_branches(
                             // Don't propagate further than 1.5 * bottom radius.
                             //LayerIndex                      layers_propagate_max = 2 * bottom_radius / config.layer_height;
                             LayerIndex                      layers_propagate_max = 5 * bottom_radius / config.layer_height;
-                            LayerIndex                      layer_bottommost = (branch.path.front()->state.verylost && !belt_mode) ?
+                            // Rack printers, as Bambu Studio 2.9.2: the root is dropped until it wraps onto the model or reaches the bed.
+                            LayerIndex                      layer_bottommost = ((branch.path.front()->state.verylost && !belt_mode) || config.settings.rack_printer) ?
                                 // If the tree bottom is hanging in the air, bring it down to some surface.
                                 0 :
                                 // In belt mode never force-drop to Z=0 (the belt clip below handles
@@ -4158,7 +4271,7 @@ void organic_draw_branches(
                              // Only propagate until the rest area is smaller than this threshold.
                             //double                          support_area_min = 0.1 * support_area_min_radius;
                             for (LayerIndex layer_idx = layer_begin - 1; layer_idx >= layer_bottommost; -- layer_idx) {
-                                LayerIndex collision_layer = (layer_idx == layer_begin - 1) ? layer_begin : layer_idx;
+                                LayerIndex collision_layer = (layer_idx == layer_begin - 1 && ! config.settings.rack_printer) ? layer_begin : layer_idx;
                                 Polygons collision = volumes.getCollision(0, collision_layer, false);
                                 rest_support = diff_clipped(rest_support.empty() ? slice_front_contact : rest_support, collision, ApplySafetyOffset::Yes);
                                 // Belt floor: clip propagated support at belt surface.
@@ -4204,13 +4317,19 @@ void organic_draw_branches(
                             // Belt mode: no solid support-floor pad under these branches — it is what
                             // welds neighbouring belt-terminating branches into the dense Z=0 slab.
                             // They simply taper out onto the tilted belt as distributed thin contacts.
-                            if (!belt_mode && config.settings.support_floor_layers > 0) {
+                            if (config.settings.rack_printer) {
+                                // Bambu Studio 2.9.2: only the slices dropped below the root rest on the model.
+                                if (config.settings.support_floor_layers > 0)
+                                    for (int i = int(bottom_extra_slices.size()) - 2; i >= 0; -- i)
+                                        bottom_contacts.emplace_back(
+                                            intersection_clipped(bottom_extra_slices[i].polygons, volumes.getPlaceableAreas(0, layer_begin - i - 1, [] {})));
+                            } else if (!belt_mode && config.settings.support_floor_layers > 0) {
                                 Polygons contacts;
                                 if (!bottom_extra_slices.empty()) {
                                     const int contact_idx = int(bottom_extra_slices.size()) - 1; // Use the lowest contact slice as the footprint.
 
                                     // ORCA: non-zero bottom Z should not be clipped by placeable areas.
-                                    if (config.support_rests_on_model && config.z_distance_bottom_layers > 0 && layer_begin > 0)
+                                    if (config.support_rests_on_model && config.z_distance_bottom_layers > 0 && layer_begin > 0 && ! config.settings.rack_printer)
                                         contacts = intersection_clipped(bottom_extra_slices[contact_idx].polygons, Polygons{volumes.m_bed_area}, ApplySafetyOffset::Yes);
                                     else {
                                         Polygons placeable = volumes.getPlaceableAreas(0, layer_begin, [] {});
@@ -4218,7 +4337,7 @@ void organic_draw_branches(
                                     }
                                 } else {
                                     // Fallback: use the current contact slice when no propagation happened.
-                                    if (config.support_rests_on_model && config.z_distance_bottom_layers > 0 && layer_begin > 0)
+                                    if (config.support_rests_on_model && config.z_distance_bottom_layers > 0 && layer_begin > 0 && ! config.settings.rack_printer)
                                         contacts = slice_front_contact;
                                     else {
                                         Polygons placeable = volumes.getPlaceableAreas(0, layer_begin, [] {});
@@ -4232,7 +4351,7 @@ void organic_draw_branches(
                                     bottom_contacts.emplace_back(std::move(contacts));
 
                                 // ORCA: ensure bottom contacts exist if clipping removed them.
-                                if (bottom_contacts.empty() && config.support_rests_on_model && layer_begin > 0 && !slice_front_contact.empty())
+                                if (bottom_contacts.empty() && config.support_rests_on_model && layer_begin > 0 && !slice_front_contact.empty() && ! config.settings.rack_printer)
                                     bottom_contacts.emplace_back(slice_front_contact);
                             }
                             layer_begin -= LayerIndex(bottom_extra_slices.size());
@@ -4248,7 +4367,7 @@ void organic_draw_branches(
                         if (volumes.m_belt_floor.empty() &&
                             branch.has_root && config.support_rests_on_model && branch.path.front()->state.layer_idx > 0 &&
                             config.settings.support_floor_layers > 0 && config.z_distance_bottom_layers > 0 &&
-                            bottom_contacts.empty() && !slice_front_contact.empty())
+                            bottom_contacts.empty() && !slice_front_contact.empty() && ! config.settings.rack_printer)
                             bottom_contacts.emplace_back(slice_front_contact);
 
                     }

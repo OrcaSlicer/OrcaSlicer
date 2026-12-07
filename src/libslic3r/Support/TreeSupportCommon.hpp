@@ -77,6 +77,8 @@ struct TreeSupportMeshGroupSettings {
         const bool multi_diameter       = print_object.print()->uses_multiple_nozzle_diameters();
         this->layer_height              = scaled<coord_t>(multi_diameter ? slicing_params.layer_height : config.layer_height.value);
         this->resolution                = scaled<coord_t>(print_config.resolution.value);
+        // Hotend rack printers grow the organic tree as Bambu Studio 2.9.2 does.
+        this->rack_printer              = print_config.handle_hotend_as_extruder.value;
         // Arache feature
         this->min_feature_size          = scaled<coord_t>(config.min_feature_size.value);
         // +1 makes the threshold inclusive
@@ -211,6 +213,9 @@ struct TreeSupportMeshGroupSettings {
     // Support Pattern
     // The pattern of the support structures of the print. The different options available result in sturdy or easy to remove support.
     SupportMaterialPattern          support_pattern                         { smpRectilinear };
+    // Hotend rack printer (Bambu Lab P3C): the organic tree follows Bambu Studio 2.9.2. The trunks are not
+    // flared towards the bed while they are routed, they get a short plate foot when they are sliced.
+    bool                            rack_printer                            { false };
     // Support Line Distance
     // Distance between the printed support structure lines. This setting is calculated by the support density.
     coord_t                         support_line_spacing                    { scaled<coord_t>(2.66 - 0.4) };
@@ -363,7 +368,7 @@ public:
         if (slicing_params.raft_layers() > 0) {
             // Fill in raft_layers with the heights of the layers below the first object layer.
             // First layer
-            double z = slicing_params.first_print_layer_height;
+            double z = slicing_params.raft_first_layer_height;
             this->raft_layers.emplace_back(z);
             // Raft base layers
             for (size_t i = 1; i < slicing_params.base_raft_layers; ++ i) {

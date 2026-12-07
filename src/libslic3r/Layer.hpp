@@ -415,6 +415,9 @@ protected:
         coordf_t   dist_to_top; // mm dist to top
         bool need_infill = false;
         bool need_extra_wall = false;
+        // Multi-diameter mode (Bambu Studio): a Roof1stLayer area that is a dense layer of the support base under
+        // the interface, the "Support transition".
+        bool transition = false;
         AreaGroup(ExPolygon *a, int t, coordf_t d) : area(a), type(t), dist_to_top(d) {}
     };
     std::vector<AreaGroup>                    area_groups;

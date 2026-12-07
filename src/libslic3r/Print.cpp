@@ -59,6 +59,7 @@
 #include "IMEXZones.hpp"
 #include "AdaptiveLayerMerge.hpp"
 #include "Print.hpp"
+#include "Support/SupportParameters.hpp"
 #include "BoundingBox.hpp"
 #include "Brim.hpp"
 #include "ClipperUtils.hpp"
@@ -494,6 +495,11 @@ bool Print::invalidate_state_by_config_options(const ConfigOptionResolver & /* n
             || opt_key == "print_plugin_config_overrides"
             || opt_key == "initial_layer_print_height"
             || opt_key == "nozzle_diameter"
+            // Multi-diameter mode of a rack printer, as Bambu Studio: the nozzle of a filament sets the layer grid,
+            // the merge groups and every flow of the objects, so they are sliced again. The prime tower and the
+            // skirt of the mode follow the same selection.
+            || opt_key == "filament_diameter_map"
+            || opt_key == "multi_nozzle_diameter_mode"
             || opt_key == "filament_shrink"
             || opt_key == "filament_shrinkage_compensation_z"
             || opt_key == "resolution"
@@ -509,6 +515,8 @@ bool Print::invalidate_state_by_config_options(const ConfigOptionResolver & /* n
             || opt_key == "belt_printer"
             || opt_key == "belt_slice_rotation"
             || opt_key == "belt_slice_rotation_angle") {
+            if (opt_key == "filament_diameter_map" || opt_key == "multi_nozzle_diameter_mode")
+                invalidated |= this->invalidate_all_steps();
             osteps.emplace_back(posSlice);
         } else if (
                opt_key == "belt_support_floor_offset") {
@@ -571,8 +579,6 @@ bool Print::invalidate_state_by_config_options(const ConfigOptionResolver & /* n
             || opt_key == "filament_map_mode"
             || opt_key == "filament_map"
             || opt_key == "filament_nozzle_map"
-            || opt_key == "filament_diameter_map"
-            || opt_key == "multi_nozzle_diameter_mode"
             || opt_key == "filament_volume_map"
             || opt_key == "filament_adhesiveness_category"
             || opt_key == "filament_tower_interface_pre_extrusion_dist"
@@ -2256,14 +2262,27 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
             return step >= 0.04 - EPSILON && step <= 0.14 + EPSILON;
         };
         for (const PrintObject *object : m_objects) {
-            // Normal (grid / snug) and organic tree supports are merged into slabs each nozzle can extrude. The raft
-            // and the classic tree support generator still resolve one nozzle diameter per object.
-            if (object->config().raft_layers.value > 0)
-                return {L("Multi-diameter mode does not support rafts yet.")};
+            // Normal (grid / snug) and organic tree supports are merged into slabs each nozzle can extrude, the tree
+            // slim, strong and hybrid supports are planned on those slabs, and the raft is laid by one filament of its
+            // object. A slab of these three is one layer of base and interface alike, so a chosen interface filament
+            // has to be on the nozzle that prints the base.
             if (object->has_support_material() && is_tree(object->config().support_type.value) &&
-                (object->config().support_style.value == smsTreeSlim || object->config().support_style.value == smsTreeStrong ||
-                 object->config().support_style.value == smsTreeHybrid))
-                return {L("Multi-diameter mode does not support the tree slim, tree strong and tree hybrid support styles yet.")};
+                object->config().support_interface_filament.value > 0 &&
+                resolved_support_style(object->config().support_style.value, object->config().support_type.value, true) != smsTreeOrganic) {
+                const double interface_nozzle = nozzle_diameter_for_filament(m_config, unsigned(object->config().support_interface_filament.value));
+                std::vector<unsigned int> base_filaments;
+                if (object->config().support_filament.value > 0)
+                    base_filaments.emplace_back(unsigned(object->config().support_filament.value));
+                else
+                    for (const PrintRegion &region : object->all_regions())
+                        for (int filament : {region.config().outer_wall_filament_id.value, region.config().inner_wall_filament_id.value,
+                                             region.config().sparse_infill_filament_id.value, region.config().internal_solid_filament_id.value,
+                                             region.config().top_surface_filament_id.value, region.config().bottom_surface_filament_id.value})
+                            base_filaments.emplace_back(unsigned(filament));
+                for (unsigned int filament : base_filaments)
+                    if (std::abs(nozzle_diameter_for_filament(m_config, filament) - interface_nozzle) > EPSILON)
+                        return {L("Multi-diameter mode does not support a support interface filament on another nozzle than the support base with the tree slim, tree strong and tree hybrid support styles yet.")};
+            }
             // The brim is printed by the filament whose band rests on the bed, at the height of that band.
             if (object->has_brim() && object->config().brim_filament_id.value > 0)
                 return {L("Multi-diameter mode does not support a chosen brim filament yet.")};
@@ -2280,12 +2299,16 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
                 return {L("Multi-diameter layer heights must fit the pinned 0.2 mm nozzle grid.")};
             for (const PrintRegion &region : object->all_regions()) {
                 const auto &config = region.config();
-                const double wall_nozzle = nozzle_diameter_for_filament(m_config, unsigned(config.outer_wall_filament_id.value));
-                for (int filament : {config.inner_wall_filament_id.value, config.sparse_infill_filament_id.value,
-                                     config.internal_solid_filament_id.value, config.top_surface_filament_id.value,
-                                     config.bottom_surface_filament_id.value})
-                    if (std::abs(nozzle_diameter_for_filament(m_config, unsigned(filament)) - wall_nozzle) > EPSILON)
-                        return {L("Multi-diameter mode does not support different nozzle diameters within one region yet.")};
+                // As Bambu Studio the sparse and the solid infill may be printed by another nozzle than the walls, in
+                // bands of their own. Bambu Studio has one filament for the walls and one for all the solid infill:
+                // the two walls share the bands of the outer wall, the top and bottom surfaces those of the solid infill.
+                const double wall_nozzle  = nozzle_diameter_for_filament(m_config, unsigned(config.outer_wall_filament_id.value));
+                const double solid_nozzle = nozzle_diameter_for_filament(m_config, unsigned(config.internal_solid_filament_id.value));
+                if (std::abs(nozzle_diameter_for_filament(m_config, unsigned(config.inner_wall_filament_id.value)) - wall_nozzle) > EPSILON)
+                    return {L("Multi-diameter mode does not support different nozzle diameters for the inner and outer walls yet.")};
+                for (int filament : {config.top_surface_filament_id.value, config.bottom_surface_filament_id.value})
+                    if (std::abs(nozzle_diameter_for_filament(m_config, unsigned(filament)) - solid_nozzle) > EPSILON)
+                        return {L("Multi-diameter mode does not support different nozzle diameters for the solid infill and the top or bottom surfaces yet.")};
             }
         }
     }
@@ -2827,8 +2850,8 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
     for (size_t print_object_idx = 0; print_object_idx < m_objects.size(); ++ print_object_idx)
         if (const PrintObject &print_object = *m_objects[print_object_idx];
             print_object.has_support_material() && is_tree(print_object.config().support_type.value) && (print_object.config().support_style.value == smsTreeOrganic || 
-                // Orca: use organic as default
-                print_object.config().support_style.value == smsDefault) &&
+                // Orca: use organic as default. Multi-diameter mode takes tree hybrid.
+                (print_object.config().support_style.value == smsDefault && !this->uses_multiple_nozzle_diameters())) &&
             print_object.model_object()->has_custom_layering()) {
             if (const std::vector<coordf_t> &layers = layer_height_profile(print_object_idx); ! layers.empty())
                 if (! check_object_layers_fixed(print_object.slicing_parameters(), layers))
@@ -2979,8 +3002,8 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
                 // https://github.com/prusa3d/PrusaSlicer/commit/96b3ae85013ac363cd1c3e98ec6b7938aeacf46d
                 if (is_tree(object->config().support_type.value)) {
                     if (object->config().support_style == smsTreeOrganic ||
-                        // Orca: use organic as default
-                        object->config().support_style == smsDefault) {
+                        // Orca: use organic as default. Multi-diameter mode takes tree hybrid.
+                        (object->config().support_style == smsDefault && !this->uses_multiple_nozzle_diameters())) {
 
                         // Orca: check the support wall count and the base pattern
                         if (object->config().tree_support_wall_count > 1 &&

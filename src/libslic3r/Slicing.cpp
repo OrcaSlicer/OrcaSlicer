@@ -14,6 +14,7 @@
 #include "PrintConfig.hpp"
 #include "Model.hpp"
 #include "Config.hpp"
+#include "AdaptiveLayerMerge.hpp"
 
 // #define SLIC3R_DEBUG
 
@@ -73,7 +74,9 @@ SlicingParameters SlicingParameters::create_from_config(
     const PrintObjectConfig         &object_config,
     coordf_t                         object_height,
     const std::vector<unsigned int> &object_extruders,
-    const Vec3d                     &object_shrinkage_compensation)
+    const Vec3d                     &object_shrinkage_compensation,
+    int                              raft_filament_id,
+    double                           preset_nozzle_diameter)
 {
     coordf_t initial_layer_print_height                      = (print_config.initial_layer_print_height.value <= 0) ? 
         object_config.layer_height.value : print_config.initial_layer_print_height.value;
@@ -85,6 +88,12 @@ SlicingParameters SlicingParameters::create_from_config(
     // In that case all the nozzles have to be of the same diameter.
     coordf_t support_material_extruder_dmr           = print_config.nozzle_diameter.get_at(object_config.support_filament.value - 1);
     coordf_t support_material_interface_extruder_dmr = print_config.nozzle_diameter.get_at(object_config.support_interface_filament.value - 1);
+    if (print_config.multi_nozzle_diameter_mode.value) {
+        // A chosen support filament prints the raft with the nozzle it is assigned to.
+        support_material_extruder_dmr           = nozzle_diameter_for_filament(print_config, unsigned(std::max(0, object_config.support_filament.value)));
+        support_material_interface_extruder_dmr = nozzle_diameter_for_filament(print_config, unsigned(std::max(0, object_config.support_interface_filament.value)));
+    }
+    const coordf_t authored_initial_layer_height = initial_layer_print_height;
 
     // ORCA: store Z distance
     const coordf_t support_top_z_gap    = object_config.support_top_z_distance.value;
@@ -223,21 +232,53 @@ SlicingParameters SlicingParameters::create_from_config(
         params.contact_raft_layer_height    = std::max(params.layer_height, 0.75 * support_material_interface_extruder_dmr);
         params.first_object_layer_height    = params.layer_height;
     }
+    params.raft_first_layer_height = initial_layer_print_height;
+
+    // Multi-diameter mode, as Bambu Studio: an automatic raft is printed by one filament of the object. Its
+    // layers are as high as the nozzle of that filament lays them, the heights derived above from the grid of
+    // the finest nozzle being too thin for a coarser one. The first layer scales the authored first layer
+    // height with the nozzle, as the first layer of a tree support with a chosen support filament does.
+    if (params.raft_layers() > 0 && raft_filament_id > 0) {
+        const double raft_nozzle = nozzle_diameter_for_filament(print_config, unsigned(raft_filament_id));
+        // A chosen interface filament prints the raft interface. The raft filament still prints the base
+        // inside these layers, so their height has to suit both nozzles.
+        const int    interface_filament = object_config.support_interface_filament.value > 0 ?
+            object_config.support_interface_filament.value : raft_filament_id;
+        const double interface_nozzle   = nozzle_diameter_for_filament(print_config, unsigned(interface_filament));
+        const AdaptiveLayerHeightRange range           = adaptive_layer_height_range(raft_nozzle);
+        const AdaptiveLayerHeightRange interface_range = adaptive_layer_height_range(interface_nozzle);
+        const double interface_min = std::max(range.min_height, interface_range.min_height);
+        const double interface_max = std::min(range.max_height, interface_range.max_height);
+        // Not for a single raft layer that is all interface, nor when the two nozzles share no layer height.
+        if (raft_nozzle > EPSILON && interface_nozzle > EPSILON && interface_min <= interface_max + EPSILON &&
+            ! (interface_filament != raft_filament_id && params.raft_layers() == 1)) {
+            const double first = preset_nozzle_diameter > EPSILON ?
+                authored_initial_layer_height * raft_nozzle / preset_nozzle_diameter : authored_initial_layer_height;
+            params.raft_filament_id               = raft_filament_id;
+            params.raft_nozzle_diameter           = raft_nozzle;
+            params.raft_interface_filament_id     = interface_filament;
+            params.raft_interface_nozzle_diameter = interface_nozzle;
+            params.raft_first_layer_height        = std::clamp(first, range.min_height, range.max_height);
+            params.base_raft_layer_height         = std::clamp(0.75 * raft_nozzle, range.min_height, range.max_height);
+            params.interface_raft_layer_height    = std::clamp(0.75 * interface_nozzle, interface_min, interface_max);
+            params.contact_raft_layer_height      = params.interface_raft_layer_height;
+        }
+    }
 
     if (params.has_raft()) {
         // Raise first object layer Z by the thickness of the raft itself plus the extra distance required by the support material logic.
         //FIXME The last raft layer is the contact layer, which shall be printed with a bridging flow for ease of separation. Currently it is not the case.
         if (params.raft_layers() == 1) {
             // There is only the contact layer. Tree supports build it at the interface height.
-            params.contact_raft_layer_height   = initial_layer_print_height;
-            params.interface_raft_layer_height = initial_layer_print_height;
-            params.base_raft_layer_height      = initial_layer_print_height;
-            params.raft_contact_top_z          = initial_layer_print_height;
+            params.contact_raft_layer_height   = params.raft_first_layer_height;
+            params.interface_raft_layer_height = params.raft_first_layer_height;
+            params.base_raft_layer_height      = params.raft_first_layer_height;
+            params.raft_contact_top_z          = params.raft_first_layer_height;
         } else {
             assert(params.base_raft_layers > 0);
             assert(params.interface_raft_layers > 0);
             // Number of the base raft layers is decreased by the first layer.
-            params.raft_base_top_z       = initial_layer_print_height + coordf_t(params.base_raft_layers - 1) * params.base_raft_layer_height;
+            params.raft_base_top_z       = params.raft_first_layer_height + coordf_t(params.base_raft_layers - 1) * params.base_raft_layer_height;
             // Number of the interface raft layers is decreased by the contact layer.
             params.raft_interface_top_z  = params.raft_base_top_z + coordf_t(params.interface_raft_layers - 1) * params.interface_raft_layer_height;
 			params.raft_contact_top_z    = params.raft_interface_top_z + params.contact_raft_layer_height;
