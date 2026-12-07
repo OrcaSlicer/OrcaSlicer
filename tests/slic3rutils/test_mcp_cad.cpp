@@ -6378,7 +6378,7 @@ TEST_CASE("a sheet-metal call wrong in itself is refused before the design chang
     const int   sk = sheet_rect(doc, 100, 60);
     CHECK(sheet(doc, "solid_sheet_base", {{"sketch", sk}}) == "");
     const std::size_t features = doc.features.size();
-    for (const auto& [command, params] : std::vector<std::pair<std::string, json>>{
+    for (const auto& call : std::vector<std::pair<std::string, json>>{
              {"design_sheet_rule", {{"thickness", 0}}},
              {"design_sheet_rule", {{"k_factor", 1.5}}},
              {"solid_sheet_base", json::object()},
@@ -6388,8 +6388,8 @@ TEST_CASE("a sheet-metal call wrong in itself is refused before the design chang
              {"solid_sheet_hem", {{"edges", json::array({0, 1})}}},
              {"solid_sheet_unfold", {{"body", 7}}},
              {"solid_sheet_refold", json::object()}}) {
-        INFO(command << " " << params.dump());
-        CHECK(failure_code([&] { GUI::Mcp::cad_sheet(doc, command, params); }) == "invalid_argument");
+        INFO(call.first << " " << call.second.dump());
+        CHECK(failure_code([&] { GUI::Mcp::cad_sheet(doc, call.first, call.second); }) == "invalid_argument");
     }
     CHECK(doc.features.size() == features);
 }

@@ -2580,7 +2580,8 @@ void DesignSketchTool::set_show_dim_names(bool on)
         m_label_quotes.clear();
         return;
     }
-    for (const auto& [k, label] : m_dim_labels) {
+    for (const auto& entry : m_dim_labels) {
+        const int k = entry.first;
         if (k < 0 || k >= int(m_constraints.size())) continue;
         if (std::any_of(m_dimensions.begin(), m_dimensions.end(), [k](const DimAnnot& d) { return d.con == k; })) continue;
         const SketchEntityConstraintDef& c = m_constraints[k];

@@ -15,6 +15,7 @@
 #include <cstddef>
 #include <wx/event.h>
 #include <functional>
+#include <map>
 #include <optional>
 #include "libslic3r/Color.hpp"
 #include <math.h>
