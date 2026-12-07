@@ -38,6 +38,7 @@
 #include "slic3r/GUI/CommandCatalog.hpp"
 #include "slic3r/GUI/CommandTypes.hpp"
 #include "slic3r/GUI/Mcp/McpArguments.hpp"
+#include "slic3r/GUI/Mcp/McpArguments.hpp"
 #include "slic3r/GUI/Mcp/McpTools.hpp"
 #include "slic3r/GUI/Mcp/McpToolsDesign.hpp"
 #include "slic3r/GUI/NativeCommands.hpp"
@@ -6959,4 +6960,61 @@ TEST_CASE("a create that repeats a feature warns, and one at another place does 
     CHECK(x[0].at("of_feature") == 3);
     const int join = doc.add_extrude(2, 10.0, false, BooleanMode::Add, "Boss");
     CHECK(GUI::Mcp::cad_recreate_warnings(doc, join).empty());
+}
+
+TEST_CASE("the third undo in a row asks for discard_changes", "[Mcp][CAD]")
+{
+    CadDocument doc;
+    for (int i = 0; i < 4; ++i) {
+        doc.checkpoint();
+        add_box(doc);
+    }
+    GUI::Mcp::CadUndoRun run;
+    const auto undo = [&](bool discard) { GUI::Mcp::cad_guarded_undo(doc, run, discard, [&] { doc.undo(); }); };
+
+    // Two go through; the third is refused, however little it would take away, and again when asked again.
+    undo(false);
+    undo(false);
+    for (int i = 0; i < 2; ++i) {
+        const std::string why = failure([&] { undo(false); });
+        CHECK_THAT(why, ContainsSubstring("2 undos in a row"));
+        CHECK_THAT(why, ContainsSubstring("feature_edit"));
+        CHECK_THAT(why, ContainsSubstring("redo 2 times"));
+        CHECK_THAT(why, ContainsSubstring("discard_changes: true"));
+        CHECK(doc.undo_depth() == 2);
+    }
+    CHECK_NOTHROW(undo(true));
+    CHECK(doc.undo_depth() == 1);
+    CHECK_THAT(failure([&] { undo(false); }), ContainsSubstring("redo 3 times"));
+
+    // A redo starts the count again.
+    REQUIRE(doc.redo());
+    REQUIRE(doc.redo());
+    CHECK_NOTHROW(undo(false));
+    CHECK_NOTHROW(undo(false));
+    CHECK_THROWS(undo(false));
+    // So does a new change.
+    for (int i = 0; i < 3; ++i) {
+        doc.checkpoint();
+        add_box(doc);
+    }
+    CHECK_NOTHROW(undo(false));
+    CHECK_NOTHROW(undo(false));
+    CHECK_THROWS(undo(false));
+    // And an undo that is not the agent's: the user's own.
+    REQUIRE(doc.undo());
+    CHECK_NOTHROW(undo(false));
+    // A new or opened design has no history: with nothing to undo the guard says nothing.
+    doc.clear();
+    for (int i = 0; i < 4; ++i)
+        CHECK_NOTHROW(undo(false));
+    doc.checkpoint();
+    add_box(doc);
+    CHECK_NOTHROW(undo(false));
+
+    // undo takes the argument, redo does not.
+    const GUI::CommandCatalog catalog = catalog_with_cad();
+    nlohmann::json            args{{"history", "design"}, {"discard_changes", true}};
+    CHECK(GUI::Mcp::argument_error(command_of(catalog, "undo"), args).empty());
+    CHECK_FALSE(GUI::Mcp::argument_error(command_of(catalog, "redo"), args).empty());
 }

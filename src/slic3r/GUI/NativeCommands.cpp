@@ -887,7 +887,7 @@ AppActionRunResult MenuItems::undo_redo(const json& args, bool redo)
     }
     if (history == "design") {
 #ifdef SLIC3R_CAD
-        json reply{{"history", "design"}, {"result", Mcp::design_undo_redo(redo)}};
+        json reply{{"history", "design"}, {"result", Mcp::design_undo_redo(redo, args.value("discard_changes", false))}};
         return {AppActionRunResult::Level::Succeeded, {}, true, reply.dump()};
 #else
         throw ToolFailure("The CAD feature is off: this build of OrcaSlicer has no Design tab");

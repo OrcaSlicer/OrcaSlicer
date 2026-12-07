@@ -571,10 +571,11 @@ void register_app_tools(CommandCatalog& catalog, [[maybe_unused]] bool cad)
     // A person's pick does what the Edit menu's item does, and shows nothing where it would be greyed. An automated
     // call, action_run of its action included, acts on the history MenuItems::undo_redo() picks: the Design tab's through its
     // gate, whose refusals say why, and the project's as the Edit menu's item does.
-    const auto history_command = [&history](std::string key, std::string title, std::string icon, std::string description, bool redo) {
-        NativeCommand command = menu_command(std::move(key), std::move(title), std::move(description), history, json(),
+    const auto history_command = [](const json& schema, std::string key, std::string title, std::string icon, std::string description,
+                                    bool redo) {
+        NativeCommand command = menu_command(std::move(key), std::move(title), std::move(description), schema, json(),
                                             [redo](const json& args) { return MenuItems::undo_redo(args, redo); });
-        const CommandFn picked = NativeCommands::ui_command(command.key, command.title, command.group, history,
+        const CommandFn picked = NativeCommands::ui_command(command.key, command.title, command.group, schema,
                                                             [redo](const json& args) { return MenuItems::picked_undo_redo(args, redo); })
                                      .run;
         command.run = [picked, automated = std::move(command.run)](const json& args, ToolContext& ctx) {
@@ -582,21 +583,30 @@ void register_app_tools(CommandCatalog& catalog, [[maybe_unused]] bool cad)
         };
         return own_action(std::move(command), L("Commands"), std::move(icon));
     };
+    // undo alone confirms a row of undos of the Design history, where there is one.
+    json undo_schema = history;
+    if (cad)
+        undo_schema["properties"]["discard_changes"] = {{"type", "boolean"},
+                                                        {"default", false},
+                                                        {"description", "Design history: undo although two undos in a row have just run. "
+                                                                        "Only when the user wants more steps undone."}};
     NativeCommand undo = history_command(
-        "undo", L("Undo"), "menu_undo",
+        undo_schema, "undo", L("Undo"), "menu_undo",
         "Take back the last change of a history, as Edit > Undo does. history design is the Design tab's: the last feature "
         "added, edited, deleted, moved, shown or hidden, or renamed, or variable changed, or in a sketch session the last "
         "drawn shape; project is the project's. Without history, the Design tab's while it is shown, else the project's. "
         "Reply: history and, for the Design tab's, result: scope (design or sketch), `undo_depth`, `redo_depth`, features, "
         "bodies and generation; entities in a sketch.",
         false);
-    NativeCommand redo = history_command("redo", L("Redo"), "menu_redo",
+    NativeCommand redo = history_command(history, "redo", L("Redo"), "menu_redo",
                                          "Put back what undo took back, until the next change, as Edit > Redo does, in the history "
                                          "undo takes. Reply as undo's.",
                                          true);
 #ifdef SLIC3R_CAD
     // An example calls Design commands, so only a catalog that holds them documents the Design history.
     if (cad) {
+        undo.description += " In the Design history, a third undo in a row is refused without discard_changes: to change "
+                            "something, use feature_edit, do not undo and build again.";
         undo.examples = json::parse(R"json([
             {"title": "Take back an extrude, its sketch with it", "calls": [
                 {"tool": "solid_extrude", "args": {"width": 20, "height": 20, "distance": 5}},

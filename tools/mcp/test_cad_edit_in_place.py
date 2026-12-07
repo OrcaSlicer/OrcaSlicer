@@ -201,6 +201,58 @@ def scenario_wipe(client, test):
     test.equal("with discard_changes the sketch goes with what is built on it", gone["removed"], 2)
 
 
+def scenario_undo_row(client, test):
+    def undo(**args):
+        return client.call_command("undo", history="design", **args)
+
+    def redo():
+        return client.call_command("redo", history="design")
+
+    part(client)
+    full = state(client)
+    undo()
+    undo()
+    left = state(client)
+    test.equal("two undos in a row go through", left["undo"], full["undo"] - 2)
+    text = test.refused("the third undo in a row is refused", undo, code="invalid_argument", words="redo 2 times")
+    test.check("the refusal says how to go on",
+               text is not None and "feature_edit" in text and "discard_changes: true" in text, text)
+    client.call("view_set", tab="design")
+    test.refused("the Undo action is refused as the command is",
+                 lambda: client.call("action_run", id="orca_command:undo:orca"), words="redo 2 times")
+    test.equal("the refused undos change nothing", state(client), left)
+    undo(discard_changes=True)
+    test.equal("with discard_changes the third goes through", state(client)["undo"], full["undo"] - 3)
+    redo()
+    redo()
+    redo()
+    test.equal("three redos give the part back", state(client), full)
+
+    undo()
+    undo()
+    test.equal("after the redos two undos go through again", state(client)["undo"], full["undo"] - 2)
+    cad(client, "solid_hole", diameter=2, x=5, y=5, through=True, plane="XY")
+    before = state(client)["undo"]
+    undo()
+    undo()
+    test.equal("after a new change two undos go through again", state(client)["undo"], before - 2)
+    redo()
+    redo()
+
+    undo()
+    undo()
+    before = state(client)["undo"]
+    client.call("view_set", tab="design")
+    client.call("keyboard_press", keys="Ctrl+Z", target=cad_gui.CANVAS)
+    test.equal("the user's own Ctrl+Z undoes one step", state(client)["undo"], before - 1)
+    undo()
+    test.equal("after the user's own undo the count starts again", state(client)["undo"], before - 2)
+
+    cad(client, "design_new", discard_changes=True)
+    for turn in range(3):
+        test.refused(f"with nothing to undo, call {turn + 1} says so", undo, code="precondition", words="Nothing to undo")
+
+
 def main():
     client, _ = orca_mcp.session_client()
     client.exact_numbers = True
@@ -211,6 +263,7 @@ def main():
     test.scenario("the edits that are refused", lambda: scenario_edit_refused(client, test))
     test.scenario("a create that repeats a feature warns", lambda: scenario_recreate(client, test))
     test.scenario("a delete that wipes the design needs discard_changes", lambda: scenario_wipe(client, test))
+    test.scenario("the third undo in a row needs discard_changes", lambda: scenario_undo_row(client, test))
     return test.exit_code()
 
 
