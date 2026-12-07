@@ -202,6 +202,25 @@ TEST_CASE("The filament flow ratio scales the extruded length once", "[GCode]")
     CHECK_THAT(extruded_length(0.9) / full, Catch::Matchers::WithinRel(0.9, 1e-3));
 }
 
+// The filament option is hidden when the printer lacks chamber control, but it keeps its stored value,
+// so the printer option has to gate the chamber commands on its own.
+TEST_CASE("Chamber temperature commands are written only when the printer supports chamber control", "[GCode]")
+{
+    const bool printer_supports = GENERATE(false, true);
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({ { "support_chamber_temp_control", printer_supports ? "1" : "0" },
+                                    { "activate_chamber_temp_control", "1" },
+                                    { "chamber_temperature", "50" },
+                                    { "machine_start_gcode", "" },
+                                    { "machine_end_gcode", "" } });
+    const std::string gcode = Test::slice({ Test::cube(20) }, config);
+
+    DYNAMIC_SECTION("printer supports chamber control: " << printer_supports) {
+        CHECK((gcode.find("M191 S50") != std::string::npos) == printer_supports);
+        CHECK((gcode.find("M141 S0") != std::string::npos) == printer_supports);
+    }
+}
+
 TEST_CASE("Retract after outer wall retracts on a travel shorter than the threshold", "[GCode]")
 {
     const bool enabled = GENERATE(false, true);
@@ -1156,6 +1175,44 @@ TEST_CASE("A filament change lifts the way the Z hop type says", "[GCode][Regres
     // The G-code writer comments every spiral lift it writes.
     const bool spiral = gcode.find("spiral lift Z") != std::string::npos;
     CHECK(spiral == (z_hop_type == "Spiral Lift"));
+}
+
+TEST_CASE("The travel to the next object keeps the height a filament change lifted to", "[GCode][Regression]")
+{
+    const int    cube_size         = 20;
+    const double z_hop             = 0.4;
+    const int    change_gcode_lift = GENERATE(3, 0);
+    CAPTURE(change_gcode_lift);
+    DynamicPrintConfig config = Test::multifilament_config(2, {
+        { "z_hop",                 z_hop },
+        { "enable_prime_tower",    0 },
+        { "print_sequence",        "by object" },
+        { "skirt_loops",           0 },
+        { "brim_type",             "no_brim" },
+        { "change_filament_gcode", "G1 Z{max_layer_z + " + std::to_string(change_gcode_lift) + "} ; filament change lift" },
+    });
+    const std::string gcode = Test::slice_with_object_overrides({ Test::cube(cube_size), Test::cube(cube_size) }, config,
+        { {}, { { "extruder", "2" } } });
+
+    // Track the Z written between the last filament change and the first XY move after it.
+    double z_before_travel = -1.;
+    bool   travelled       = true;
+    GCodeReader reader;
+    reader.parse_buffer(gcode, [&](GCodeReader &, const GCodeReader::GCodeLine &line) {
+        if (!line.cmd_is("G1"))
+            return;
+        if (line.comment().find("filament change lift") != std::string_view::npos) {
+            z_before_travel = -1.;
+            travelled       = false;
+        } else if (!travelled) {
+            if (line.has_x() || line.has_y())
+                travelled = true;
+            else if (line.has_z())
+                z_before_travel = line.z();
+        }
+    });
+    REQUIRE(travelled);
+    CHECK(z_before_travel >= cube_size + std::max<double>(change_gcode_lift, z_hop) - EPSILON);
 }
 
 TEST_CASE("A timelapse frame on a bed slinger lifts straight up with slope lift", "[GCode][Regression]")

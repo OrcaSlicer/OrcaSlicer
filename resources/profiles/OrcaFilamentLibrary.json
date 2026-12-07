@@ -1,6 +1,6 @@
 {
 	"name": "OrcaFilamentLibrary",
-	"version": "02.04.00.27",
+	"version": "02.04.00.31",
 	"force_update": "0",
 	"description": "Orca Filament Library",
 	"filament_list": [
@@ -1167,6 +1167,10 @@
 		{
 			"name": "PrintaLot PLA @base",
 			"sub_path": "filament/Printalot/PrintaLot PLA @base.json"
+		},
+		{
+			"name": "PrintaLot PLA Flex @base",
+			"sub_path": "filament/Printalot/PrintaLot PLA Flex @base.json"
 		},
 		{
 			"name": "Recycling Fabrik rPLA @base",
@@ -2571,6 +2575,10 @@
 		{
 			"name": "PrintaLot PETG-CF @BBL X2D 0.4 nozzle",
 			"sub_path": "filament/Printalot/BBL/PrintaLot PETG-CF @BBL X2D 0.4 nozzle.json"
+		},
+		{
+			"name": "PrintaLot PETG-CF @Qidi Q2",
+			"sub_path": "filament/Printalot/Qidi/PrintaLot PETG-CF @Qidi Q2.json"
 		},
 		{
 			"name": "Recycling Fabrik rPETG @System",
@@ -4239,6 +4247,94 @@
 		{
 			"name": "PrintaLot PLA @BBL X2D 0.4 nozzle",
 			"sub_path": "filament/Printalot/BBL/PrintaLot PLA @BBL X2D 0.4 nozzle.json"
+		},
+		{
+			"name": "PrintaLot PLA Flex @BBL A1",
+			"sub_path": "filament/Printalot/BBL/PrintaLot PLA Flex @BBL A1.json"
+		},
+		{
+			"name": "PrintaLot PLA Flex @BBL A1 0.2 nozzle",
+			"sub_path": "filament/Printalot/BBL/PrintaLot PLA Flex @BBL A1 0.2 nozzle.json"
+		},
+		{
+			"name": "PrintaLot PLA Flex @BBL A1M",
+			"sub_path": "filament/Printalot/BBL/PrintaLot PLA Flex @BBL A1M.json"
+		},
+		{
+			"name": "PrintaLot PLA Flex @BBL A1M 0.2 nozzle",
+			"sub_path": "filament/Printalot/BBL/PrintaLot PLA Flex @BBL A1M 0.2 nozzle.json"
+		},
+		{
+			"name": "PrintaLot PLA Flex @BBL A2L",
+			"sub_path": "filament/Printalot/BBL/PrintaLot PLA Flex @BBL A2L.json"
+		},
+		{
+			"name": "PrintaLot PLA Flex @BBL A2L 0.2 nozzle",
+			"sub_path": "filament/Printalot/BBL/PrintaLot PLA Flex @BBL A2L 0.2 nozzle.json"
+		},
+		{
+			"name": "PrintaLot PLA Flex @BBL H2C",
+			"sub_path": "filament/Printalot/BBL/PrintaLot PLA Flex @BBL H2C.json"
+		},
+		{
+			"name": "PrintaLot PLA Flex @BBL H2C 0.2 nozzle",
+			"sub_path": "filament/Printalot/BBL/PrintaLot PLA Flex @BBL H2C 0.2 nozzle.json"
+		},
+		{
+			"name": "PrintaLot PLA Flex @BBL H2D",
+			"sub_path": "filament/Printalot/BBL/PrintaLot PLA Flex @BBL H2D.json"
+		},
+		{
+			"name": "PrintaLot PLA Flex @BBL H2D 0.2 nozzle",
+			"sub_path": "filament/Printalot/BBL/PrintaLot PLA Flex @BBL H2D 0.2 nozzle.json"
+		},
+		{
+			"name": "PrintaLot PLA Flex @BBL H2DP",
+			"sub_path": "filament/Printalot/BBL/PrintaLot PLA Flex @BBL H2DP.json"
+		},
+		{
+			"name": "PrintaLot PLA Flex @BBL H2DP 0.2 nozzle",
+			"sub_path": "filament/Printalot/BBL/PrintaLot PLA Flex @BBL H2DP 0.2 nozzle.json"
+		},
+		{
+			"name": "PrintaLot PLA Flex @BBL H2S",
+			"sub_path": "filament/Printalot/BBL/PrintaLot PLA Flex @BBL H2S.json"
+		},
+		{
+			"name": "PrintaLot PLA Flex @BBL H2S 0.2 nozzle",
+			"sub_path": "filament/Printalot/BBL/PrintaLot PLA Flex @BBL H2S 0.2 nozzle.json"
+		},
+		{
+			"name": "PrintaLot PLA Flex @BBL P1P",
+			"sub_path": "filament/Printalot/BBL/PrintaLot PLA Flex @BBL P1P.json"
+		},
+		{
+			"name": "PrintaLot PLA Flex @BBL P1P 0.2 nozzle",
+			"sub_path": "filament/Printalot/BBL/PrintaLot PLA Flex @BBL P1P 0.2 nozzle.json"
+		},
+		{
+			"name": "PrintaLot PLA Flex @BBL P2S",
+			"sub_path": "filament/Printalot/BBL/PrintaLot PLA Flex @BBL P2S.json"
+		},
+		{
+			"name": "PrintaLot PLA Flex @BBL P2S 0.2 nozzle",
+			"sub_path": "filament/Printalot/BBL/PrintaLot PLA Flex @BBL P2S 0.2 nozzle.json"
+		},
+		{
+			"name": "PrintaLot PLA Flex @BBL X1C",
+			"sub_path": "filament/Printalot/BBL/PrintaLot PLA Flex @BBL X1C.json"
+		},
+		{
+			"name": "PrintaLot PLA Flex @BBL X1C 0.2 nozzle",
+			"sub_path": "filament/Printalot/BBL/PrintaLot PLA Flex @BBL X1C 0.2 nozzle.json"
+		},
+		{
+			"name": "PrintaLot PLA Flex @BBL X2D",
+			"sub_path": "filament/Printalot/BBL/PrintaLot PLA Flex @BBL X2D.json"
+		},
+		{
+			"name": "PrintaLot PLA Flex @BBL X2D 0.2 nozzle",
+			"sub_path": "filament/Printalot/BBL/PrintaLot PLA Flex @BBL X2D 0.2 nozzle.json"
 		},
 		{
 			"name": "Recycling Fabrik rPLA @System",

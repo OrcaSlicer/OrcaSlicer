@@ -112,9 +112,9 @@ origin/main to compare with when no --base is given.
 Note: --vendor narrows validate_custom too, by keeping only that vendor's presets in each
 fixture tree. The one check it cannot narrow is validate_slice for a vendor that ships no
 printers; the summary reports that one as skipped, and naming it explicitly still runs it.
-profile_tool keeps its two cross-vendor checks (setting_id and filament_id) tree-wide, so a
-scoped run can still fail on another vendor's files, and legacy_compat is tree-wide too: the map
-it checks covers every vendor.
+profile_tool keeps its cross-vendor checks (setting_id, filament_id, model_id and printer model
+names) tree-wide, so a scoped run can still fail on another vendor's files, and legacy_compat is
+tree-wide too: the map it checks covers every vendor.
 EOF
 }
 
