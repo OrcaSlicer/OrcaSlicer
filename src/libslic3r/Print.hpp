@@ -1335,7 +1335,7 @@ public:
     // Returns scaling for each axis representing shrinkage compensations in each axis.
     Vec3d shrinkage_compensation() const { return m_shrinkage_compensation; }
 
-    std::tuple<float, float> object_skirt_offset(double margin_height = 0) const;
+    float object_skirt_offset(const Polygon* hull = nullptr, const PrintObjectConfig* objconfig = nullptr) const;
 
 protected:
     struct FilamentIndexKey
@@ -1430,6 +1430,7 @@ private:
     }
 
     static void append_model_object_extruders(const ModelObject &mo, std::vector<unsigned int> &extruders);
+    static bool append_painted_everywhere_extruders(const PrintObjectConfig &config, const ModelObject &mo, std::vector<unsigned int> &extruders);
     static bool append_support_extruders(const PrintObjectConfig &config, unsigned int num_extruders, std::vector<unsigned int> &extruders);
     void        append_tool_change_extruders(std::vector<unsigned int> &extruders) const;
     void        append_wipe_tower_extruder(std::vector<unsigned int> &extruders) const;
@@ -1532,6 +1533,7 @@ private:
     // Allow PrintObject to access m_mutex and m_cancel_callback.
     friend class PrintObject;
 
+    int object_skirt_loops(const Polygon* hull) const;
 public:
     //BBS: this was a print config and now seems to be useless so we move it to here
     // ORCA: parameter below is now back to being a user option (min_skirt_length)
