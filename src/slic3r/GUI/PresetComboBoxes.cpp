@@ -634,7 +634,8 @@ bool PresetComboBox::add_ams_filaments(std::string selected, bool alias_name)
                     continue;
             }
             auto iter = std::find_if(filaments.begin(), filaments.end(),
-                [&filament_id, this](auto &f) { return f.is_compatible && m_collection->get_preset_base(f) == &f && f.filament_id == filament_id; });
+                [&filament_id, this](auto &f) { return f.is_compatible && !f.is_external && !f.is_project_embedded &&
+                    m_collection->get_preset_base(f) == &f && f.filament_id == filament_id; });
             if (iter == filaments.end()) {
                 auto filament_type = tray.opt_string("filament_type", 0u);
                 if (!filament_type.empty()) {
@@ -653,6 +654,8 @@ bool PresetComboBox::add_ams_filaments(std::string selected, bool alias_name)
             wxBitmap bmp(*get_extruder_color_icon(color, name, icon_width, 16));
             auto text = get_preset_name(*iter);
             int      item_id = Append(text, bmp.ConvertToImage(), &m_first_ams_filament + entry.first);
+            // Keep the selectable preset independent of its display alias or a project snapshot.
+            SetItemAlias(item_id, from_u8(iter->name));
             SetFlag(GetCount() - 1, (int) FilamentAMSType::FROM_AMS);
             if (text == selected) {
                 DynamicPrintConfig *cfg    = &wxGetApp().preset_bundle->project_config;

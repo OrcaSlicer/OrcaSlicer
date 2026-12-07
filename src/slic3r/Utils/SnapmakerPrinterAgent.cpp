@@ -210,7 +210,8 @@ std::string closest_preset_by_colour(const PresetCollection& filaments, const st
     for (const auto& p : filaments.get_presets()) {
         // Only a base preset can be loaded: sync_ams_list() resolves a filament_id to the first
         // base preset carrying it, so a derived copy never loads and could outrank its parent.
-        if (p.is_visible && p.is_compatible && filaments.get_preset_base(p) == &p && !p.filament_id.empty() &&
+        if (p.is_visible && p.is_compatible && !p.is_external && !p.is_project_embedded &&
+            filaments.get_preset_base(p) == &p && !p.filament_id.empty() &&
             vendor_matches(vendor_filter, p.config.opt_string("filament_vendor", 0u)) &&
             p.config.opt_string("filament_type", 0u) == filament_type) {
             // A profile that specifies no colour, or one that cannot be parsed, is unranked: it

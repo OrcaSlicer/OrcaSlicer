@@ -400,3 +400,44 @@ TEST_CASE("U1 dialog mappings respect the firmware's logical filament limit", "[
     choices.push_back(0);
     CHECK_FALSE(SnapmakerProtocol::device_mapping_from_trays(choices.dump()).has_value());
 }
+
+TEST_CASE("A project snapshot cannot replace an installed loaded-spool profile", "[Snapmaker][Regression]")
+{
+    FilamentTestCollection filaments;
+    populate(filaments, {
+        {"Snapmaker PLA Matte", "MATTE-INSTALLED", "PLA", "Snapmaker", "#FFFFFF"},
+        {"(frame.3mf)", "MATTE-PROJECT", "PLA", "Snapmaker", "#485155"},
+    });
+    auto* snapshot = filaments.find_preset("(frame.3mf)");
+    REQUIRE(snapshot != nullptr);
+    const bool external = GENERATE(false, true);
+    snapshot->is_system = false;
+    snapshot->is_external = external;
+    snapshot->is_project_embedded = !external;
+    CHECK(SnapmakerPrinterAgent::find_closest_color_preset_by_vendor_and_type(
+        filaments, "Snapmaker", "PLA", "Matte", "485155FF") == "MATTE-INSTALLED");
+}
+
+TEST_CASE("A project snapshot alone does not identify a loaded spool", "[Snapmaker][Regression]")
+{
+    FilamentTestCollection filaments;
+    populate(filaments, {{"(frame.3mf)", "MATTE-PROJECT", "PLA", "Snapmaker", "#485155"}});
+    auto* snapshot = filaments.find_preset("(frame.3mf)");
+    REQUIRE(snapshot != nullptr);
+    snapshot->is_system = false;
+    snapshot->is_external = true;
+    snapshot->is_project_embedded = true;
+    CHECK(SnapmakerPrinterAgent::find_closest_color_preset_by_vendor_and_type(
+        filaments, "Snapmaker", "PLA", "Matte", "485155FF").empty());
+}
+
+TEST_CASE("An installed standalone user profile remains eligible for a loaded spool", "[Snapmaker][Regression]")
+{
+    FilamentTestCollection filaments;
+    populate(filaments, {{"My Snapmaker PLA", "USER-PLA", "PLA", "Snapmaker", "#485155"}});
+    auto* preset = filaments.find_preset("My Snapmaker PLA");
+    REQUIRE(preset != nullptr);
+    preset->is_system = false;
+    CHECK(SnapmakerPrinterAgent::find_closest_color_preset_by_vendor_and_type(
+        filaments, "Snapmaker", "PLA", "", "485155FF") == "USER-PLA");
+}
