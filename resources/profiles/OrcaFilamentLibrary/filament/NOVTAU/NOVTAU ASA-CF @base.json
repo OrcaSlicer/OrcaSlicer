@@ -3,13 +3,13 @@
 	"name": "NOVTAU ASA-CF @base",
 	"inherits": "fdm_filament_asa",
 	"from": "system",
-	"filament_id": "OFqalRn0",
+	"filament_id": "OFU61hr3",
 	"instantiation": "false",
 	"filament_vendor": [
 		"NOVTAU"
 	],
 	"filament_type": [
-		"ASA"
+		"ASA-CF"
 	],
 	"filament_density": [
 		"1.04"
