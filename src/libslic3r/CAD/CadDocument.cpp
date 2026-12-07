@@ -95,9 +95,6 @@
 #include <gp_Vec.hxx>
 #include <gp_Trsf.hxx>             // pattern: rigid copy transforms
 #include <STEPControl_Writer.hxx>  // STEP export (native B-rep)
-#include <IGESControl_Writer.hxx>
-#include "libslic3r/Format/STL.hpp"
-#include "libslic3r/Format/OBJ.hpp"
 #include <STEPControl_StepModelType.hxx>
 #include <IFSelect_ReturnStatus.hxx>
 #include <gp_Ax1.hxx>             // pattern: rotation axis (circular)
@@ -5228,54 +5225,6 @@ bool CadDocument::rename_variable(const std::string& from, const std::string& to
     return true;
 }
 
-static std::string csv_quote(const std::string& s)
-{
-    if (s.find_first_of(",\"\n") == std::string::npos) return s;
-    std::string q = "\"";
-    for (char ch : s) { if (ch == '"') q += '"'; q += ch; }
-    return q + "\"";
-}
-
-std::string CadDocument::variables_csv() const
-{
-    std::string out = "name,expression\n";
-    for (const auto& [k, v] : variables) out += csv_quote(k) + "," + csv_quote(v) + "\n";
-    return out;
-}
-
-int CadDocument::variables_from_csv(const std::string& csv, std::string& err)
-{
-    err.clear();
-    // one row = two fields; a quoted field may hold commas, doubled quotes and newlines
-    std::vector<std::vector<std::string>> rows(1);
-    std::string cur; bool quoted = false, any = false;
-    auto end_field = [&]() { rows.back().push_back(cur); cur.clear(); any = false; };
-    for (size_t i = 0; i < csv.size(); ++i) {
-        const char ch = csv[i];
-        if (quoted) { if (ch == '"') { if (i + 1 < csv.size() && csv[i + 1] == '"') { cur += '"'; ++i; } else quoted = false; } else cur += ch; }
-        else if (ch == '"') { quoted = true; any = true; }
-        else if (ch == ',') end_field();
-        else if (ch == '\n' || ch == '\r') { if (ch == '\r' && i + 1 < csv.size() && csv[i + 1] == '\n') ++i; if (!cur.empty() || any || !rows.back().empty()) { end_field(); rows.emplace_back(); } }
-        else { cur += ch; any = true; }
-    }
-    if (quoted) { err = _u8L("unterminated quote in the CSV"); return 0; }
-    if (!cur.empty() || any || !rows.back().empty()) end_field();
-    if (rows.back().empty()) rows.pop_back();
-    int taken = 0;
-    std::map<std::string, std::string> next = variables;
-    for (size_t r = 0; r < rows.size(); ++r) {
-        const auto& row = rows[r];
-        if (r == 0 && row.size() >= 1 && row[0] == "name") continue;   // header
-        if (row.size() != 2) { err = format(_u8L("row %1%: expected \"name,expression\""), int(r) + 1); return 0; }
-        if (!valid_variable_name(row[0])) { err = format(_u8L("row %1%: \"%2%\" is not a valid variable name"), int(r) + 1, row[0]); return 0; }
-        next[row[0]] = row[1];
-        ++taken;
-    }
-    try { evaluate_variables(next); }   // every expression must evaluate, with no cycles, before any of it is kept
-    catch (const std::exception& e) { err = e.what(); return 0; }
-    variables = std::move(next);
-    return taken;
-}
 // The next CadFeature::uid. One count for the whole process, so that a copy of a document (a card's preview, the history
 // before a feature) never hands its new features a number the document it was copied from gives one of its own.
 static uint64_t next_feature_uid()
@@ -6267,47 +6216,6 @@ bool CadDocument::deserialize_recipe(const std::string& blob)
         return false;
     } catch (...) {
         error = _u8L("CAD data could not be read");
-        return false;
-    }
-}
-
-bool CadDocument::export_other(const std::string& format, const std::string& path, const std::vector<Transform3d>& body_xforms,
-                               std::string& err) const
-{
-    err.clear();
-    if (bodies.empty()) { err = _u8L("nothing to export"); return false; }
-    try {
-        std::vector<TopoDS_Shape> placed;
-        for (size_t i = 0; i < bodies.size(); ++i) {
-            if (bodies[i].shape.IsNull()) continue;
-            TopoDS_Shape s = bodies[i].shape;
-            if (i < body_xforms.size() && !body_xforms[i].isApprox(Transform3d::Identity())) {
-                const Transform3d& m = body_xforms[i];
-                gp_Trsf t;
-                t.SetValues(m(0,0), m(0,1), m(0,2), m(0,3), m(1,0), m(1,1), m(1,2), m(1,3), m(2,0), m(2,1), m(2,2), m(2,3));
-                s = BRepBuilderAPI_Transform(s, t, true).Shape();
-            }
-            placed.push_back(s);
-        }
-        if (format == "iges") {
-            IGESControl_Writer w("MM", 0);
-            for (const TopoDS_Shape& s : placed) w.AddShape(s);
-            w.ComputeModel();
-            if (!w.Write(path.c_str())) { err = _u8L("cannot write IGES file"); return false; }
-            return true;
-        }
-        if (format == "stl" || format == "obj") {
-            indexed_triangle_set all;
-            for (const TopoDS_Shape& s : placed) its_merge(all, SketchEngine::tessellate(s).its);
-            TriangleMesh mesh(std::move(all));
-            const bool ok = format == "stl" ? store_stl(path.c_str(), &mesh, true) : store_obj(path.c_str(), &mesh);
-            if (!ok) err = _u8L("cannot write the file");
-            return ok;
-        }
-        err = _u8L("unknown export format");
-        return false;
-    } catch (const std::exception& e) {
-        err = *e.what() ? e.what() : _u8L("export failed");
         return false;
     }
 }

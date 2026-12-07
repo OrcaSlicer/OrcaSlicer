@@ -10627,24 +10627,6 @@ TEST_CASE("renaming a variable rewrites what uses it, token-wise", "[CadDocument
     CHECK(doc.features[ex].distance == Approx(30.0));
 }
 
-TEST_CASE("variables round-trip through CSV", "[CadDocument][expr]")
-{
-    CadDocument doc;
-    doc.variables["a"] = "3";
-    doc.variables["b"] = "max(a, 2) * 2";
-    const std::string csv = doc.variables_csv();
-    CadDocument other;
-    std::string err;
-    CHECK(other.variables_from_csv(csv, err) == 2);
-    CHECK(other.variables == doc.variables);
-    CHECK(other.variables_from_csv("x,1\ny,x +\n", err) == 0);   // a broken row keeps nothing
-    CHECK_FALSE(err.empty());
-    CHECK(other.variables.count("x") == 0);
-    CHECK(other.variables_from_csv("name,expression\nq,\"max(1, 2)\"\n", err) == 1);   // quoted field with a comma
-    CHECK(other.variables["q"] == "max(1, 2)");
-    CHECK(other.variables_from_csv("z,z\n", err) == 0);   // a cycle
-}
-
 TEST_CASE("the history marker survives a save", "[CadDocument][recipe]")
 {
     CadDocument doc;

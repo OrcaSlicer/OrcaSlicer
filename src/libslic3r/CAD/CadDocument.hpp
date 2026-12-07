@@ -709,11 +709,8 @@ public:
     // Every field name set_feature_expr accepts, sorted (plus "dim:<N>" for a sketch dimension).
     static std::vector<std::string> bindable_fields();
     // Variable housekeeping. rename_variable rewrites every expression that names `from` (token-wise: `w` does not touch
-    // `width`) and refuses a name that is taken, malformed or built in. The CSV is "name,expression" per line, quotes as
-    // usual; from_csv adds or replaces and returns how many rows it took, naming the first bad row in `err`.
+    // `width`) and refuses a name that is taken, malformed or built in.
     bool        rename_variable(const std::string& from, const std::string& to, std::string& err);
-    std::string variables_csv() const;
-    int         variables_from_csv(const std::string& csv, std::string& err);
     // Does a feature of this type leave a body behind? Sketches, datums, the helix curve and
     // Project (which emits sketch entities) do not. The one answer recompute(), the rollback
     // rule and the GUI's preview all use.
@@ -1071,8 +1068,6 @@ public:
     // Export every body to a STEP file as native B-rep (not mesh). body_xforms is the
     // per-body display transform (Move gizmo); when supplied the bodies are written at
     // those positions so the STEP matches what Commit ships. false + err on failure.
-    // The bodies as one file: "iges" (B-rep), "stl" (binary) or "obj" (tessellated). STEP stays export_step.
-    bool export_other(const std::string& format, const std::string& path, const std::vector<Transform3d>& body_xforms, std::string& err) const;
     bool export_step(const std::string& path,
                      const std::vector<Transform3d>& body_xforms,
                      std::string& err) const;
