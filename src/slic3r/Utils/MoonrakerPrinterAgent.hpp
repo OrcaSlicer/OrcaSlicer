@@ -18,7 +18,11 @@
 #include <nlohmann/json.hpp>
 #include <vector>
 
-namespace Slic3r { class ICloudServiceAgent; }
+namespace Slic3r {
+class AppConfig;
+class ICloudServiceAgent;
+class PresetBundle;
+}
 
 namespace Slic3r {
 
@@ -50,6 +54,8 @@ public:
     // Machine Selection
     std::string get_user_selected_machine() override;
     int set_user_selected_machine(std::string dev_id) override;
+    // Uses the connected printer's host, scheme and port, if configured.
+    std::string get_printer_web_url(const std::string& dev_id) const override;
 
     // Print Job Operations
     int start_print(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn) override;
@@ -75,15 +81,17 @@ public:
     // The camera found at connection: the first enabled webcam Moonraker lists
     CameraStreamMode get_camera_stream_mode() const override;
     std::string      get_camera_url() const override;
+    CameraOrientation get_camera_orientation() const override;
 
     struct CameraSource
     {
-        CameraStreamMode mode = CameraStreamMode::none;
-        std::string      url;
+        CameraStreamMode  mode = CameraStreamMode::none;
+        std::string       url;
+        CameraOrientation orientation;
     };
     // The first enabled webcam of a /server/webcams/list answer: its MJPEG or RTSP stream when the player can open it,
     // else its snapshot. Relative URLs are resolved against the origin of base_url, as the web frontends do. Only http,
-    // https, rtsp and rtsps URLs are taken.
+    // https, rtsp and rtsps URLs are taken. Its flip_horizontal, flip_vertical and rotation give the orientation.
     static CameraSource pick_webcam(const nlohmann::json& webcams, const std::string& base_url);
     // The status report MachineObject parses, from the cached Moonraker objects
     // chamber_led: the Klipper LED shown as the chamber light, or empty for none;
@@ -95,6 +103,9 @@ public:
                                               const std::string&           chamber_sensor = {});
     // The speed factor (percent) M220 sets for a Device tab speed level (1 silent .. 4 ludicrous), and back
     static int speed_percent_for_level(int level);
+    // The object among a printer's Klipper objects that reads the chamber temperature: `preferred` when the printer has
+    // it, else the first temperature sensor, temperature fan or generic heater with "chamber" in its name; empty for none
+    static std::string find_chamber_sensor(const std::set<std::string>& objects, const std::string& preferred);
     static int speed_level_for_factor(double speed_factor);
     // The URL of the largest thumbnail in a /server/files/metadata answer for a file in the gcodes root, or empty
     static std::string thumbnail_url(const nlohmann::json& metadata, const std::string& base_url, const std::string& filename);
@@ -112,6 +123,7 @@ protected:
     {
         std::string dev_id;
         std::string dev_ip;
+        std::string port;
         std::string api_key;
         std::string base_url;
         std::string model_id;
@@ -155,6 +167,7 @@ protected:
 
     // Methods that derived classes may need to override or access
     virtual bool init_device_info(const std::string& dev_id, const std::string& dev_ip, const std::string& username, const std::string& password, bool use_ssl, const std::string& port);
+    void init_device_model(const std::string& dev_id, const AppConfig* app_config, PresetBundle& preset_bundle);
     // An override must give up its request once `cancelled` returns true, or the destructor waits out its timeout
     virtual bool fetch_device_info(const std::string&           base_url,
                                    const std::string&           api_key,
@@ -172,7 +185,7 @@ protected:
     nlohmann::json cached_objects(const std::set<std::string>& names) const;
     // The Klipper LED (the name after "led ") the Device tab switches as the chamber light; empty for none
     virtual std::string chamber_led() const { return {}; }
-    // The Klipper object (full name) that reads the chamber temperature
+    // The Klipper object (full name) that reads the chamber temperature; a sensor named otherwise is looked for when absent
     virtual std::string chamber_sensor() const { return "temperature_sensor chamber"; }
     // Starts the print of a file already uploaded to the gcodes root
     virtual bool print_uploaded_file(const PrintParams& params, const std::string& filename);
@@ -313,7 +326,7 @@ private:
     // Connection thread management
     std::atomic<uint64_t>  connect_generation{0};
     std::thread            connect_thread;
-    std::recursive_mutex   connect_mutex;
+    mutable std::recursive_mutex connect_mutex; // Also read by the const get_printer_web_url()
 };
 
 } // namespace Slic3r

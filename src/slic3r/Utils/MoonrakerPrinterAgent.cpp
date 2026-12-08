@@ -1,4 +1,5 @@
 #include "MoonrakerPrinterAgent.hpp"
+#include "MoonrakerFilamentSources.hpp"
 #include "AsioUtils.hpp"
 #include "CrealityCfs.hpp"
 #include "Http.hpp"
@@ -6,6 +7,7 @@
 #include "NetworkAgent.hpp"
 #include "NetworkAgentFactory.hpp"
 #include "bambu_networking.hpp"
+#include "libslic3r/AppConfig.hpp"
 #include "libslic3r/Config.hpp"
 #include "libslic3r/Format/bbs_3mf.hpp"
 #include "libslic3r/Preset.hpp"
@@ -405,12 +407,18 @@ int MoonrakerPrinterAgent::bind_detect(std::string dev_ip, std::string sec_link,
 {
     (void) sec_link;
 
-    detect.dev_id   = device_info.dev_id.empty() ? dev_ip : device_info.dev_id;
-    detect.model_id = device_info.model_id.empty() ? device_info.model_name : device_info.model_id;
-    // Prefer fetched hostname, then preset model name, then generic fallback
-    detect.dev_name     = device_info.dev_name.empty() ? dev_ip : device_info.dev_name;
-    detect.model_id     = device_info.model_id;
-    detect.version      = device_info.version;
+    // The binding target is the address the user entered. device_info may still describe the
+    // printer the agent was connected to before, so its identity must not be used for another
+    // address. Split it the way the input dialog stores the print host and port, then derive
+    // the dev_id the same way GUI_App::select_machine does.
+    std::string port;
+    std::string host = Http::get_host_from_url(dev_ip, &port);
+    const std::string dev_id = MachineObject::dev_id_from_address(host, port);
+
+    detect.dev_id       = dev_id;
+    detect.dev_name     = dev_id;
+    detect.model_id.clear();
+    detect.version.clear();
     detect.connect_type = "lan";
     detect.bind_state   = "free";
 
@@ -435,6 +443,21 @@ int MoonrakerPrinterAgent::set_user_selected_machine(std::string dev_id)
     std::lock_guard<std::recursive_mutex> lock(state_mutex);
     selected_machine = dev_id;
     return BAMBU_NETWORK_SUCCESS;
+}
+
+std::string MoonrakerPrinterAgent::get_printer_web_url(const std::string& dev_id) const
+{
+    std::lock_guard<std::recursive_mutex> lock(connect_mutex);
+    if (device_info.dev_id.empty() || dev_id != device_info.dev_id || device_info.dev_ip.empty())
+        return {};
+
+    // IPv6 literals need brackets; a host that already has them is left alone.
+    std::string host = device_info.dev_ip;
+    if (host.front() != '[' && host.find(':') != std::string::npos)
+        host = "[" + host + "]";
+
+    return (device_info.use_ssl ? "https://" : "http://") + host +
+           (device_info.port.empty() ? "" : ":" + device_info.port);
 }
 
 int MoonrakerPrinterAgent::start_print(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn)
@@ -757,38 +780,35 @@ bool MoonrakerPrinterAgent::fetch_filament_info(std::string dev_id, FilamentSync
 {
     std::vector<AmsTrayData> trays;
     int max_lane_index = 0;
+    const auto source = select_moonraker_filament_data(trays, max_lane_index,
+        [this](auto& out, int& index) { return fetch_moonraker_filament_data(out, index); },
+        [this](auto& out, int& index) { return fetch_hh_filament_info(out, index); },
+        [this](auto& out, int& index) { return fetch_creality_cfs_data(out, index); });
 
-    // Try Moonraker filament data (more generic, supports any filament changer
-    // software that reports lane data to Moonraker like AFC and recent Happy
-    // Hare as of Feb 15, 2026)
-    if (fetch_moonraker_filament_data(trays, max_lane_index)) {
+    switch (source) {
+    case MoonrakerFilamentSource::Lanes:
         BOOST_LOG_TRIVIAL(info) << "MoonrakerPrinterAgent::fetch_filament_info: Detected Moonraker filament system with "
                                 << (max_lane_index + 1) << " lanes";
-        int ams_count = (max_lane_index + 4) / 4;
-        build_ams_payload(ams_count, max_lane_index, trays);
-        return true;
-    }
-
-    // Attempt Happy Hare first (more widely adopted, supports more filament changers)
-    if (fetch_hh_filament_info(trays, max_lane_index)) {
+        break;
+    case MoonrakerFilamentSource::HappyHare:
         BOOST_LOG_TRIVIAL(info) << "MoonrakerPrinterAgent::fetch_filament_info: Detected Happy Hare MMU with "
-                                << (max_lane_index + 1) << " gates";
-        int ams_count = (max_lane_index + 4) / 4;
-        build_ams_payload(ams_count, max_lane_index, trays);
-        return true;
-    }
-
-    // Creality Hi exposes CFS slots as a Moonraker box printer object.
-    if (fetch_creality_cfs_data(trays, max_lane_index)) {
+                                << trays.size() << " loaded gates and " << (max_lane_index + 1) << " slots";
+        break;
+    case MoonrakerFilamentSource::CrealityCfs:
         BOOST_LOG_TRIVIAL(info) << "MoonrakerPrinterAgent::fetch_filament_info: Detected Creality CFS with "
                                 << (max_lane_index + 1) << " slots";
-        build_ams_payload((max_lane_index + 4) / 4, max_lane_index, trays);
-        return true;
+        break;
+    case MoonrakerFilamentSource::EmptyLanes:
+        BOOST_LOG_TRIVIAL(info) << "MoonrakerPrinterAgent::fetch_filament_info: Preserving empty lane_data topology with "
+                                << (max_lane_index + 1) << " lanes";
+        break;
+    case MoonrakerFilamentSource::None:
+        BOOST_LOG_TRIVIAL(info) << "MoonrakerPrinterAgent::fetch_filament_info: No MMU system detected";
+        return false;
     }
 
-    // No MMU detected - this is normal for printers without MMU, not an error.
-    BOOST_LOG_TRIVIAL(info) << "MoonrakerPrinterAgent::fetch_filament_info: No MMU system detected";
-    return false;
+    build_ams_payload((max_lane_index + 4) / 4, max_lane_index, trays);
+    return true;
 }
 
 std::string MoonrakerPrinterAgent::trim_and_upper(const std::string& input)
@@ -1361,19 +1381,43 @@ bool MoonrakerPrinterAgent::init_device_info(const std::string& dev_id, const st
         return false;
     }
 
-    auto&       preset      = preset_bundle->printers.get_edited_preset();
-    const auto& printer_cfg = preset.config;
-
     device_info.dev_ip     = dev_ip;
+    device_info.port       = port;
     device_info.api_key    = password;
-    device_info.model_name = printer_cfg.opt_string("printer_model");
-    device_info.model_id   = preset.get_printer_type(preset_bundle);
     device_info.base_url   = normalize_base_url(use_ssl, dev_ip, port);
+    device_info.use_ssl    = use_ssl;
     device_info.dev_id     = dev_id;
     device_info.version    = "";
     device_info.dev_name   = device_info.dev_id;
 
+    init_device_model(dev_id, GUI::wxGetApp().app_config, *preset_bundle);
     return true;
+}
+
+void MoonrakerPrinterAgent::init_device_model(const std::string& dev_id, const AppConfig* app_config, PresetBundle& preset_bundle)
+{
+    auto& preset = preset_bundle.printers.get_edited_preset();
+    device_info.model_name = preset.config.opt_string("printer_model");
+    device_info.model_id = preset.get_printer_type(&preset_bundle);
+
+    // A saved connection must not inherit an unrelated edited preset's identity.
+    if (!app_config)
+        return;
+    const auto& machines = app_config->get_local_machines();
+    const auto saved = machines.find(dev_id);
+    if (saved == machines.end() || saved->second.printer_agent_id != get_agent_info().id)
+        return;
+
+    const auto& printer_type = saved->second.printer_type;
+    device_info.model_id = printer_type;
+    device_info.model_name = printer_type;
+    for (const auto& vendor : preset_bundle.vendors)
+        for (const auto& model : vendor.second.models)
+            if (!printer_type.empty() && (model.model_id == printer_type || model.name == printer_type)) {
+                device_info.model_name = model.name;
+                if (!model.model_id.empty()) device_info.model_id = model.model_id;
+                return;
+            }
 }
 
 bool MoonrakerPrinterAgent::get_json(const std::string&           url,
@@ -1931,7 +1975,7 @@ void MoonrakerPrinterAgent::run_status_stream(std::string dev_id, std::string ba
                 if (const std::string led = chamber_led(); !led.empty() && this->available_objects.count("led " + led) != 0) {
                     subscribe_objects.insert("led " + led);
                 }
-                if (const std::string sensor = chamber_sensor(); !sensor.empty() && this->available_objects.count(sensor) != 0) {
+                if (const std::string sensor = find_chamber_sensor(this->available_objects, chamber_sensor()); !sensor.empty()) {
                     subscribe_objects.insert(sensor);
                 }
                 for (const std::string& name : filament_objects()) {
@@ -2228,7 +2272,8 @@ void MoonrakerPrinterAgent::update_status_cache(const nlohmann::json& updates)
 
 nlohmann::json MoonrakerPrinterAgent::build_print_payload_locked() const
 {
-    nlohmann::json payload = build_print_payload(status_cache, available_objects, has_storage.load(), chamber_led(), chamber_sensor());
+    nlohmann::json payload = build_print_payload(status_cache, available_objects, has_storage.load(), chamber_led(),
+                                                 find_chamber_sensor(available_objects, chamber_sensor()));
     payload["print"]["thumbnail_url"] = job_thumbnail_url;
     return payload;
 }
@@ -2892,6 +2937,12 @@ std::string MoonrakerPrinterAgent::get_camera_url() const
     return camera.url;
 }
 
+CameraOrientation MoonrakerPrinterAgent::get_camera_orientation() const
+{
+    std::lock_guard<std::mutex> lock(camera_mutex);
+    return camera.orientation;
+}
+
 MoonrakerPrinterAgent::CameraSource MoonrakerPrinterAgent::fetch_camera(const std::string&           base_url,
                                                                         const std::string&           api_key,
                                                                         const std::function<bool()>& cancelled) const
@@ -2952,16 +3003,43 @@ MoonrakerPrinterAgent::CameraSource MoonrakerPrinterAgent::pick_webcam(const nlo
         }
         const std::string service = boost::algorithm::to_lower_copy(text(cam, "service"));
         const std::string stream  = absolute(text(cam, "stream_url"));
+        CameraOrientation orientation;
+        orientation.flip_horizontal = cam.contains("flip_horizontal") && cam["flip_horizontal"].is_boolean() && cam["flip_horizontal"].get<bool>();
+        orientation.flip_vertical   = cam.contains("flip_vertical") && cam["flip_vertical"].is_boolean() && cam["flip_vertical"].get<bool>();
+        if (const int rotation = cam.contains("rotation") && cam["rotation"].is_number_integer() ? cam["rotation"].get<int>() : 0;
+            rotation == 90 || rotation == 180 || rotation == 270) {
+            orientation.rotation = rotation;
+        }
         // The player opens MJPEG over HTTP and RTSP; WebRTC, HLS and the like fall back to the snapshot
         if (boost::algorithm::istarts_with(stream, "rtsp://") || boost::algorithm::istarts_with(stream, "rtsps://")) {
-            return {CameraStreamMode::rtsp, stream};
+            return {CameraStreamMode::rtsp, stream, orientation};
         }
         if (!stream.empty() && (service.empty() || boost::algorithm::starts_with(service, "mjpegstreamer"))) {
-            return {boost::algorithm::istarts_with(stream, "https://") ? CameraStreamMode::https : CameraStreamMode::http, stream};
+            return {boost::algorithm::istarts_with(stream, "https://") ? CameraStreamMode::https : CameraStreamMode::http, stream,
+                    orientation};
         }
         const std::string snapshot = absolute(text(cam, "snapshot_url"));
         if (boost::algorithm::istarts_with(snapshot, "http://") || boost::algorithm::istarts_with(snapshot, "https://")) {
-            return {CameraStreamMode::http_snapshot, snapshot};
+            return {CameraStreamMode::http_snapshot, snapshot, orientation};
+        }
+    }
+    return {};
+}
+
+std::string MoonrakerPrinterAgent::find_chamber_sensor(const std::set<std::string>& objects, const std::string& preferred)
+{
+    if (preferred.empty() || objects.count(preferred) != 0) {
+        return preferred;
+    }
+    for (const std::string& object : objects) {
+        const auto space = object.find(' ');
+        if (space == std::string::npos) {
+            continue;
+        }
+        const std::string type = object.substr(0, space);
+        if ((type == "temperature_sensor" || type == "temperature_fan" || type == "heater_generic") &&
+            boost::algorithm::icontains(object.substr(space + 1), "chamber")) {
+            return object;
         }
     }
     return {};
