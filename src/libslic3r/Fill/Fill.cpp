@@ -148,7 +148,6 @@ InfillParams calculate_infill_position_rad(const PrintObject* object,
         int    density_form    = 0;                     // flag for restoring the normal density representation when miltiline changing
         
         double multiline_start = fixed_multiline;       // the initial position of the miltiline for the current range
-        double multiline_back  = multiline_start;
         double multiline_last  = fixed_multiline;  
         double multiline_add   = 0.;                    // additive for the miltiline step
         double multiline_param = 0.;
@@ -219,8 +218,7 @@ InfillParams calculate_infill_position_rad(const PrintObject* object,
                         if (stop[t] < 2) {    // validate only non-dumb commands
                             is_negative   = false;
 
-                            density_form = 0;
-
+     
                             Vec2d shift_abs(0., 0.);        // absolute XY-position accumulator
                             Vec2d shift_abs2(0., 0.);       // absolute XY-position accumulator for infill vector
                             Vec2d shift_rel(0., 0.);        // relative shift accumulator
@@ -326,7 +324,11 @@ InfillParams calculate_infill_position_rad(const PrintObject* object,
                                             shift_rel2[1] += shift_value;
                                     }
                                 
-                                } else if (density_string.find(cs[0]) != std::string::npos) { // [D-zone] 
+                                } else if (density_string.find(cs[0]) != std::string::npos) { // [D-zone]
+
+                                    density_form    = 0;
+                                    multiline_round = 0;
+
                                     cs++;
                                     bool is_abs_density = is_absolute(cs);  // absolute/relative
                                     char* end;
@@ -378,48 +380,57 @@ InfillParams calculate_infill_position_rad(const PrintObject* object,
                                     if (!density_empty) { // if density is set
                                         if (is_abs_density) {
                                             if (zone_mark == 'D') {
+                                                if (!multiline_empty && (multiline_value != multiline_start)) {
+                                                    multiline_start = multiline_value;
+                                                    multiline_empty = true;
+                                                }
                                                 if (multiline_form == ':' || multiline_form == '=')
                                                     density_start = density_value / (multiline_start ? update_multiline(multiline_round, multiline_start) : std::numeric_limits<double>::min());
                                                 else
                                                     density_start = density_value / multiline_start;
-                                            }
-                                            else // zone_mark == 'd'
+                                            } else // zone_mark == 'd'
                                                 density_start = density_value;
                                         } else {
                                             if (zone_mark == 'D') {
+                                                if (!multiline_empty) {
+                                                    multiline_value += multiline_start;
+                                                    multiline_empty = true;
+                                                }
                                                 if (multiline_form == ':' || multiline_form == '=')
-                                                    density_start += density_value / (multiline_start ? update_multiline(multiline_round, multiline_start) : std::numeric_limits<double>::min());
+                                                    density_add += density_value / (multiline_value ? update_multiline(multiline_round, multiline_value) : std::numeric_limits<double>::min());
                                                 else
-                                                    density_start += density_value / multiline_start;
-                                            }
-                                            else // zone_mark == 'd'
+                                                    density_add += density_value / multiline_value;
+                                            } else // zone_mark == 'd'
                                                 density_add += density_value;
                                         }
                                     } 
                                     
                                     if (!multiline_empty) { // only multiline is set
                                         if (is_abs_multiline) {    // if absolute
-                                            if (multiline_value != multiline_back) {
-                                                if (zone_mark == 'D') {
-                                                    density_start *= multiline_back / (multiline_value ? multiline_value : std::numeric_limits<double>::min());
-                                                    multiline_back = multiline_value;
-                                                } else
+                                            if (zone_mark == 'D') {
+                                                if (multiline_value != multiline_start) {
+                                                    multiline_start = multiline_value;
+                                                    density_start *= multiline_start / (multiline_value ? multiline_value : std::numeric_limits<double>::min());
+                                                }
+                                            } else { // zone_mark == 'd'
+                                                if (multiline_round)
                                                     multiline_start = update_multiline(multiline_round, multiline_value);
-                                                multiline_start = multiline_value;
+                                                else
+                                                    multiline_start = multiline_value;
                                             }
                                         } else { // if relative
                                              multiline_add += multiline_value;
                                              if (multiline_form == ':') { // has discrete form
-                                                if (zone_mark == 'd') {
-                                                    density_form = 0;
-                                                } else {
+                                                if (zone_mark == 'D') {
                                                     density_form = 2;
+                                                } else {
+                                                    density_form = 0;
                                                 }
                                             } else if (multiline_form == '=') { // has linear form
-                                                if (zone_mark == 'd') {
-                                                    density_form = 1;
-                                                } else {
+                                                if (zone_mark == 'D') {
                                                     density_form = 3;
+                                                } else {
+                                                    density_form = 1;
                                                 }
                                             }
                                         }
