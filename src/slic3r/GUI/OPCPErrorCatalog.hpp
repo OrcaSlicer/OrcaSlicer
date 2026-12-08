@@ -30,15 +30,14 @@ struct CatalogSource
     std::string chapter;
 };
 
-// The OPCP error catalogue: exact-key English messages for dialog codes and
-// HMS keys. It does not choose a locale, fetch anything, or format display
-// text; callers decide the fallback message and how to present the code.
+// One OPCP error catalogue file: exact-key English messages for dialog codes and
+// HMS keys. It does not choose a locale or fetch anything; the resolver chooses a
+// folder and locale, then loads this file from writable data or bundled resources.
 //
-// The bundled resource is resources/opcp/opcp_errors_en.json. To update it,
-// copy the reviewed English messages from the OPCP chapter named in
-// `source.chapter` at the commit in `source.revision`, keep the keys canonical,
-// and bump SCHEMA_VERSION if the document shape changes. Record the new source
-// revision in the same change.
+// Catalogue files live in resources/hms/<folder>/opcp_errors_<locale>.json. The
+// Orca fallback is resources/hms/orca/opcp_errors_en.json. A vendor folder that
+// ships no OPCP catalogue simply does not resolve here; its agent may still
+// provide messages through IPrinterAgent.
 //
 // Document shape (schema_version 1):
 // {
@@ -57,14 +56,13 @@ struct CatalogSource
 //   ]
 // }
 //
-// Keys are exact, not patterns or masks: eight hexadecimal digits for a dialog
-// code and sixteen for an HMS key. Validation is structural and all-or-nothing.
-// parse() and load() return nullopt if the document has the wrong schema
-// version, a wrong key width or character, a duplicate key, or an empty
-// message. The catalogue does not interpret the protocol meaning of a key: a
-// zero dialog code and the HMS reserved byte are stored and looked up as
-// written, and the caller decides what those values mean. A failed replacement
-// therefore leaves the caller's last valid catalogue usable.
+// `locale`, `source` and both entry arrays are optional. Keys are exact, not
+// patterns or masks: eight hexadecimal digits for a dialog code and sixteen for
+// an HMS key. Validation is structural and all-or-nothing. parse() and load()
+// return nullopt if the document has the wrong schema version, a wrong key width
+// or character, a duplicate key, or an empty message. The catalogue does not
+// interpret the protocol meaning of a key: a zero dialog code and the HMS
+// reserved byte are stored and looked up as written.
 class ErrorCatalog
 {
 public:
@@ -74,23 +72,11 @@ public:
     // On failure returns nullopt and, when `error` is not null, stores a reason.
     static std::optional<ErrorCatalog> parse(const nlohmann::json& document, std::string* error = nullptr);
 
-    // Read and parse a local JSON document. This is the injectable source
-    // boundary: a future source can supply the same document shape, or fail
-    // without replacing the caller's current catalogue.
+    // Read and parse one catalogue file. The caller chooses the folder and locale.
     static std::optional<ErrorCatalog> load(const std::string& path, std::string* error = nullptr);
 
-    // Load the catalogue bundled under resources/opcp/opcp_errors_en.json.
-    static std::optional<ErrorCatalog> load_bundled(std::string* error = nullptr);
-
-    // The path used by load_bundled(). It follows resources_dir(), so it works
-    // in both the build tree and an installed application.
-    static std::string bundled_path();
-
-    // Exact lookups. nullopt means the catalogue has no entry for this code
-    // (including a code the protocol intentionally leaves uncatalogued, such as
-    // module 88). A zero code is not special-cased here; the caller decides what
-    // it means. The caller shows its own generic message with the complete code;
-    // absence is not itself an error.
+    // Exact lookups. nullopt means this catalogue has no entry for the code. The
+    // caller decides what absence means and shows the complete code.
     std::optional<std::string> dialog_message(uint32_t code) const;
     std::optional<std::string> hms_message(uint32_t attr, uint32_t code) const;
 

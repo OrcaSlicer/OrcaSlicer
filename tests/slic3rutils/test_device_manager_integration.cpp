@@ -552,6 +552,62 @@ TEST_CASE("Model recognition follows the live registry and keeps Bambu legacy al
     CHECK(DevPrinterConfigUtil::resolve_printer_model_id("C11").empty());
 }
 
+TEST_CASE("An installed model resolves to its preset vendor", "[DeviceManager][integration]")
+{
+    const ScopedPrinterModelRegistry registry({{"C11", {"C11", "Bambu Lab P1P"}, "BBL"},
+                                               {"Qidi-Q2", {"Qidi-Q2", "Qidi Q2"}, "Qidi"}});
+
+    CHECK(DevPrinterConfigUtil::resolve_printer_vendor_id("C11") == "BBL");
+    CHECK(DevPrinterConfigUtil::resolve_printer_vendor_id("Bambu Lab P1P") == "BBL");
+    CHECK(DevPrinterConfigUtil::resolve_printer_vendor_id("Qidi Q2") == "Qidi");
+}
+
+TEST_CASE("An unknown or unadvertised model has no preset vendor", "[DeviceManager][integration]")
+{
+    const ScopedPrinterModelRegistry registry({{"C11", {"C11", "Bambu Lab P1P"}, "BBL"}});
+
+    CHECK(DevPrinterConfigUtil::resolve_printer_vendor_id("").empty());
+    CHECK(DevPrinterConfigUtil::resolve_printer_vendor_id("NewModel").empty());
+    // The legacy Bambu name maps to a canonical id, but that id is not installed here.
+    CHECK(DevPrinterConfigUtil::resolve_printer_vendor_id("3DPrinter-X1").empty());
+}
+
+TEST_CASE("A model claimed by two vendors resolves to no vendor", "[DeviceManager][integration]")
+{
+    const ScopedPrinterModelRegistry registry({{"ModelX", {"ModelX"}, "VendorA"},
+                                               {"ModelX", {"ModelX"}, "VendorB"}});
+
+    CHECK(DevPrinterConfigUtil::resolve_printer_model_id("ModelX") == "ModelX");
+    CHECK(DevPrinterConfigUtil::resolve_printer_vendor_id("ModelX").empty());
+}
+
+TEST_CASE("A model alias shared by two vendors does not confer a vendor", "[DeviceManager][integration]")
+{
+    const ScopedPrinterModelRegistry registry({{"A-1", {"A-1", "Shared Name"}, "VendorA"},
+                                               {"B-1", {"B-1", "Shared Name"}, "VendorB"}});
+
+    CHECK(DevPrinterConfigUtil::resolve_printer_model_id("Shared Name").empty());
+    CHECK(DevPrinterConfigUtil::resolve_printer_vendor_id("Shared Name").empty());
+    CHECK(DevPrinterConfigUtil::resolve_printer_vendor_id("A-1") == "VendorA");
+    CHECK(DevPrinterConfigUtil::resolve_printer_vendor_id("B-1") == "VendorB");
+}
+
+TEST_CASE("A model registered without a vendor has no preset vendor", "[DeviceManager][integration]")
+{
+    const ScopedPrinterModelRegistry registry({{"C11", {"C11", "Bambu Lab P1P"}}});
+
+    CHECK(DevPrinterConfigUtil::resolve_printer_model_id("C11") == "C11");
+    CHECK(DevPrinterConfigUtil::resolve_printer_vendor_id("C11").empty());
+}
+
+TEST_CASE("A Bambu legacy model name resolves through the installed vendor", "[DeviceManager][integration]")
+{
+    const ScopedPrinterModelRegistry registry({{"BL-P002", {"BL-P002"}, "BBL"}});
+
+    CHECK(DevPrinterConfigUtil::resolve_printer_vendor_id("3DPrinter-X1") == "BBL");
+    CHECK(DevPrinterConfigUtil::resolve_printer_vendor_id("BL-P002") == "BBL");
+}
+
 TEST_CASE("Network agent rejects capability queries for a different device owner", "[DeviceManager][integration]")
 {
     NetworkAgent network(nullptr, std::make_shared<TestPrinterAgent>("bbl"));

@@ -15,6 +15,7 @@
 #include <slic3r/GUI/DeviceManager.hpp>
 #include <slic3r/GUI/Widgets/ScrolledWindow.hpp>
 #include <slic3r/GUI/StatusPanel.hpp>
+#include "HMS.hpp"
 #include <wx/html/htmlwin.h>
 
 #include "DeviceCore/DevHMS.h"
@@ -45,7 +46,7 @@ class HMSNotifyItem : public wxPanel
 
 public:
      HMSNotifyItem(const std::string& dev_id, wxWindow *parent, const DevHMSItem& item, const wxString& text,
-                   bool opcp, size_t index);
+                   const std::string& wiki_url, size_t index);
     ~HMSNotifyItem();
 
      void msw_rescale() {}
@@ -60,7 +61,7 @@ protected:
 
     int last_status = -1;
 
-    void append_hms_panel(const std::string& dev_id, const DevHMSItem &item, bool opcp, size_t index);
+    void append_hms_panel(const ErrorLookupContext& context, const DevHMSItem& item, size_t index);
     void delete_hms_panels();
 
 

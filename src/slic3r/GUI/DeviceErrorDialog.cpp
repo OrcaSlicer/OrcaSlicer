@@ -1,13 +1,13 @@
 #include "DeviceErrorDialog.hpp"
 #include "HMS.hpp"
 
+#include "IPrinterAgent.hpp"
 #include "Widgets/Button.hpp"
 #include "GUI_App.hpp"
 #include "MainFrame.hpp"
 #include "ReleaseNote.hpp"
 #include "wxExtensions.hpp"
 
-#include <slic3r/GUI/OPCPErrorCatalog.hpp>
 #include <cstdint>
 #include <slic3r/GUI/GUI.hpp>
 #include <unordered_set>
@@ -38,24 +38,6 @@
 namespace Slic3r {
 namespace GUI
 {
-
-const OPCP::ErrorCatalog* opcp_error_catalog()
-{
-    static const auto catalog = OPCP::ErrorCatalog::load_bundled();
-    return catalog ? &*catalog : nullptr;
-}
-
-static std::unordered_set<std::string> message_containing_retry{
-    "0701-8004",
-    "0701-8005",
-    "0701-8007",
-    "0701-8012",
-    "0702-8012",
-    "0703-8012",
-    "07FF-8012",
-    "07FF-8013",
-};
-
 
 DeviceErrorDialog::DeviceErrorDialog(MachineObject* obj, wxWindow* parent, wxWindowID id, const wxString& title, const wxPoint& pos, const wxSize& size, long style)
     :DPIDialog(parent, id, title, pos, size, style), m_obj(obj)
@@ -296,16 +278,18 @@ bool DeviceErrorDialog::get_fail_snapshot_from_local(const wxString& image_url)
 {
     if (image_url.empty()) { return false; }
 
-    const wxImage& img = wxGetApp().get_hms_query()->query_image_from_local(image_url);
-    if (!img.IsOk() && image_url.Contains("http"))
-    {
-        web_request = wxWebSession::GetDefault().CreateRequest(this, image_url);
-        BOOST_LOG_TRIVIAL(trace) << "monitor: create new webrequest, state = " << web_request.GetState();
-        if (web_request.GetState() == wxWebRequest::State_Idle) web_request.Start();
-        BOOST_LOG_TRIVIAL(trace) << "monitor: start new webrequest, state = " << web_request.GetState();
-    }
-    else
-    {
+    const wxImage& img = wxGetApp().get_hms_query()->query_image_from_local(HMSQuery::context_for(m_obj), image_url);
+    if (!img.IsOk()) {
+        const bool allow_network = m_obj && HMSQuery::context_for(m_obj).allow_network;
+        if (allow_network && is_http_url(image_url.utf8_string())) {
+            web_request = wxWebSession::GetDefault().CreateRequest(this, image_url);
+            BOOST_LOG_TRIVIAL(trace) << "monitor: create new webrequest, state = " << web_request.GetState();
+            if (web_request.GetState() == wxWebRequest::State_Idle) web_request.Start();
+            BOOST_LOG_TRIVIAL(trace) << "monitor: start new webrequest, state = " << web_request.GetState();
+        } else {
+            return false;
+        }
+    } else {
         m_request_cancelled.store(true);
         clear_request_timer();
         const wxImage& resize_img = img.Scale(FromDIP(320), FromDIP(180), wxIMAGE_QUALITY_HIGH);
@@ -393,47 +377,43 @@ wxString DeviceErrorDialog::parse_error_level(uint32_t error_code)
     }
 }
 
-static const std::unordered_set<std::string> s_jump_liveview_error_codes = { "0300-8003", "0300-8002", "0300-800A"};
 wxString DeviceErrorDialog::show_error_code(uint32_t error_code)
 {
-    if (m_obj && m_obj->printer_agent_id != BBL_PRINTER_AGENT_ID) {
-        m_error_code = error_code;
-        wxString message = update_opcp_message(error_code);
-        wxGetApp().UpdateDlgDarkUI(this);
-        Show();
-        Raise();
-        return message;
-    }
-    if (m_error_code == error_code) { return wxEmptyString;}
+    if (!m_obj)
+        return wxEmptyString;
+
+    const bool bbl = m_obj->printer_agent_id == BBL_PRINTER_AGENT_ID;
+    if (bbl && m_error_code == error_code)
+        return wxEmptyString;
+
     m_error_code = error_code;
-    if (wxGetApp().get_hms_query()->is_internal_error(m_obj, error_code)) { return wxEmptyString;}
 
-    /* error code str*/
-    std::string error_str = m_obj->get_error_code_str(error_code);
+    const std::string code = wxString::Format("%08X", static_cast<unsigned>(error_code)).ToStdString();
+    const ErrorLookupContext context = HMSQuery::context_for(m_obj);
+    HMSQuery* query = wxGetApp().get_hms_query();
+    if (!query)
+        return wxEmptyString;
 
-    /* error code message*/
-    wxString error_msg = wxGetApp().get_hms_query()->query_print_error_msg(m_obj, error_code);
-    if (error_msg.IsEmpty()) { error_msg = _L("Unknown error.");}
+    const PrinterErrorInfo info = query->lookup_error(context, PrinterErrorKind::dialog, code, code);
+    if (info.internal)
+        return wxEmptyString;
+    // A present but empty message is a deliberate suppression. Do not replace it
+    // with the unknown-code text.
+    if (info.message.has_value() && info.message->empty())
+        return wxEmptyString;
 
-    /* parse error level */
-    wxString error_level = parse_error_level(error_code);
-
-    /* error_str is old error code*/
-    if (message_containing_retry.count(error_str)) {
-        /* convert old error code to pseudo buttons*/
-        std::vector<int> pseudo_button = convert_to_pseudo_buttons(error_str);
-
-        /* do update*/
-        update_contents(error_level, error_msg, error_str, wxEmptyString, pseudo_button);
-    } else {
-        /* action buttons*/
-        std::vector<int> used_button;
-        wxString         error_image_url = wxGetApp().get_hms_query()->query_print_image_action(m_obj, error_code, used_button);
-        if (s_jump_liveview_error_codes.count(error_str)) { used_button.emplace_back(DeviceErrorDialog::JUMP_TO_LIVEVIEW); } // special case
-
-        /* do update*/
-        update_contents(error_level, error_msg, error_str, error_image_url, used_button);
+    wxString error_msg = info.message.has_value() ? from_u8(*info.message) : _L("Unknown error.");
+    if (!m_obj->m_opcp_error_message.empty()) {
+        error_msg += "\n";
+        error_msg += from_u8(m_obj->m_opcp_error_message);
     }
+
+    const std::string error_str = bbl ? m_obj->get_error_code_str(error_code) : code;
+    const wxString error_level = bbl ? parse_error_level(error_code) : _L("Error");
+    const wxString error_image_url = info.image.has_value() ? wxString::FromUTF8(*info.image) : wxString{};
+    const std::vector<int> buttons = info.buttons.value_or(std::vector<int>{});
+
+    update_contents(error_level, error_msg, from_u8(error_str), error_image_url, buttons);
 
     wxGetApp().UpdateDlgDarkUI(this);
     Show();
@@ -454,30 +434,30 @@ wxString DeviceErrorDialog::show_error_code(uint32_t error_code)
 
 wxString DeviceErrorDialog::update_opcp_message(uint32_t error_code)
 {
-    wxString message;
-    if (const auto* catalog = opcp_error_catalog()) {
-        if (auto text = catalog->dialog_message(error_code))
-            message = from_u8(*text);
-    }
-    if (message.empty())
-        message = _L("Unknown error.");
+    if (!m_obj)
+        return wxEmptyString;
+
+    m_error_code = error_code;
+    const std::string code = wxString::Format("%08X", static_cast<unsigned>(error_code)).ToStdString();
+
+    PrinterErrorInfo info;
+    if (HMSQuery* query = wxGetApp().get_hms_query())
+        info = query->lookup_error(HMSQuery::context_for(m_obj), PrinterErrorKind::dialog, code, code);
+
+    // Internal and deliberately empty entries suppress the dialog and its task text.
+    if (info.internal || (info.message.has_value() && info.message->empty()))
+        return wxEmptyString;
+
+    wxString message = info.message.has_value() ? from_u8(*info.message) : _L("Unknown error.");
     if (!m_obj->m_opcp_error_message.empty()) {
         message += "\n";
         message += from_u8(m_obj->m_opcp_error_message);
     }
-    const wxString code = wxString::Format("%08X", static_cast<unsigned>(error_code));
-    update_contents(_L("Error"), message, code, wxEmptyString, {});
+
+    const wxString image_url = info.image.has_value() ? wxString::FromUTF8(*info.image) : wxString{};
+    const std::vector<int> buttons = info.buttons.value_or(std::vector<int>{});
+    update_contents(_L("Error"), message, from_u8(code), image_url, buttons);
     return message;
-}
-
-std::vector<int> DeviceErrorDialog::convert_to_pseudo_buttons(std::string error_str)
-{
-    std::vector<int> pseudo_button;
-
-    pseudo_button.emplace_back(DBL_CHECK_RETRY);
-    pseudo_button.emplace_back(DBL_CHECK_OK);
-
-    return pseudo_button;
 }
 
 void DeviceErrorDialog::update_contents(const wxString& title, const wxString& text, const wxString& error_code, const wxString& image_url, const std::vector<int>& btns)
@@ -532,17 +512,15 @@ void DeviceErrorDialog::update_contents(const wxString& title, const wxString& t
     m_request_cancelled.store(false);
     ++m_request_seq; // invalidate any snapshot fetch still in flight for the previous error
     clear_request_timer();
-    if (m_obj && m_obj->printer_agent_id != BBL_PRINTER_AGENT_ID)
-    {
-        m_error_picture->Hide();
-    }
-    else if (get_fail_snapshot_from_cloud())
+    const bool allow_network = m_obj && HMSQuery::context_for(m_obj).allow_network;
+    const bool prefer_cloud_snapshot = allow_network && m_obj->printer_agent_id == BBL_PRINTER_AGENT_ID;
+    if (prefer_cloud_snapshot && get_fail_snapshot_from_cloud())
     {
         m_error_picture->SetBitmap(make_placeholder_image(_L("Loading ...")));
         m_request_timer->StartOnce(10000);
         m_error_picture->Show();
     }
-    else if (get_fail_snapshot_from_local(image_url))
+    else if (!image_url.empty() && get_fail_snapshot_from_local(image_url))
     {
         m_error_picture->Show();
     }

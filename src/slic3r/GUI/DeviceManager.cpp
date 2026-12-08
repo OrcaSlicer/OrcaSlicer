@@ -2,7 +2,6 @@
 #include <nlohmann/json.hpp>
 #include "DeviceManager.hpp"
 #include "slic3r/Utils/OPCPCommands.hpp"
-#include "OPCPErrorCatalog.hpp"
 #include "slic3r/Utils/PayloadLogRedaction.hpp"
 #include "slic3r/Utils/PrinterSequenceIds.hpp"
 #include "HMS.hpp"
@@ -3081,17 +3080,24 @@ static void handle_opcp_command_reply(MachineObject* obj, const json& reply, boo
     // A catalogued failure shows its message and full code; an uncatalogued one shows the
     // generic text and code. An optional err_code is extra device-dialog detail, not a second
     // outcome. Never show the raw reason and never make the reply persistent.
-    // The bundled catalogue is parsed once and kept for the process.
-    static const std::optional<Slic3r::OPCP::ErrorCatalog> catalog =
-        Slic3r::OPCP::ErrorCatalog::load_bundled();
-    const Slic3r::OPCP::ErrorCatalog* catalog_ptr = catalog ? &*catalog : nullptr;
+    // The effective lookup uses this device's owning agent, then its advertised vendor, then Orca.
+    const GUI::ErrorLookupContext context = GUI::HMSQuery::context_for(obj);
+    GUI::HMSQuery*              query     = GUI::wxGetApp().get_hms_query();
 
-    auto code_text = [catalog_ptr](uint32_t code, bool generic_fallback) {
+    auto code_text = [context, query](uint32_t code, bool generic_fallback) {
         const wxString full_code = wxString::FromUTF8(MachineObject::get_error_code_str(code));
-        if (catalog_ptr) {
-            if (const auto message = catalog_ptr->dialog_message(code)) {
+        char           buffer[9];
+        std::snprintf(buffer, sizeof(buffer), "%08X", static_cast<unsigned>(code));
+        const std::string key = buffer;
+
+        if (query) {
+            const Slic3r::PrinterErrorInfo info =
+                query->lookup_error(context, Slic3r::PrinterErrorKind::dialog, key, key);
+            if (info.message.has_value()) {
+                if (info.message->empty())
+                    return full_code; // found-empty is deliberate; do not fall back
                 // TRN: A catalogued error message followed by its full code.
-                return GUI::format_wxstr(_L("%1% (code %2%)"), wxString::FromUTF8(*message), full_code);
+                return GUI::format_wxstr(_L("%1% (code %2%)"), wxString::FromUTF8(*info.message), full_code);
             }
         }
         return generic_fallback ? GUI::format_wxstr(_L("Unknown error: %1%"), full_code) : full_code;
@@ -6489,7 +6495,20 @@ std::string MachineObject::get_error_code_str(uint32_t error_code)
 
 void MachineObject::add_command_error_code_dlg(int command_err, json action_json)
 {
-    if (command_err > 0 && !Slic3r::GUI::wxGetApp().get_hms_query()->is_internal_error(this, command_err))
+    bool internal = false;
+    if (command_err > 0) {
+        GUI::HMSQuery* query = Slic3r::GUI::wxGetApp().get_hms_query();
+        if (query) {
+            char buffer[9];
+            std::snprintf(buffer, sizeof(buffer), "%08X", static_cast<unsigned>(command_err));
+            const std::string key = buffer;
+            internal = query
+                           ->lookup_error(GUI::HMSQuery::context_for(this), Slic3r::PrinterErrorKind::dialog, key, key)
+                           .internal;
+        }
+    }
+
+    if (command_err > 0 && !internal)
     {
         GUI::wxGetApp().CallAfter([this, command_err, action_json, token = std::weak_ptr<int>(m_token)]
         {

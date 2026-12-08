@@ -162,6 +162,14 @@ std::shared_ptr<IPrinterAgent> NetworkAgentFactory::create_printer_agent_by_id(c
     return get_or_create_printer_agent(id, std::move(cloud_agent), log_dir, /*for_use=*/true);
 }
 
+std::shared_ptr<IPrinterAgent> NetworkAgentFactory::find_cached_printer_agent(const std::string& id)
+{
+    std::lock_guard<std::mutex> lock(s_registry_mutex);
+    const auto&                 cache = get_printer_agent_cache();
+    const auto                  it    = cache.find(id);
+    return it != cache.end() ? it->second : nullptr;
+}
+
 std::shared_ptr<IPrinterAgent> NetworkAgentFactory::get_or_create_printer_agent(const std::string&                  id,
                                                                                 std::shared_ptr<ICloudServiceAgent> cloud_agent,
                                                                                 const std::string&                  log_dir,

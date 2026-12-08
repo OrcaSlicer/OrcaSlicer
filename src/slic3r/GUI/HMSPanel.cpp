@@ -1,5 +1,6 @@
 #include "HMS.hpp"
 #include "HMSPanel.hpp"
+#include "IPrinterAgent.hpp"
 #include "format.hpp"
 #include "slic3r/GUI/DeviceCore/DevHMS.h"
 #include <boost/log/trivial.hpp>
@@ -21,7 +22,6 @@
 #include "MainFrame.hpp"
 #include "Monitor.hpp"
 #include "DeviceErrorDialog.hpp"
-#include "slic3r/Utils/NetworkAgentFactory.hpp"
 #include <utility>
 
 class wxWindow;
@@ -35,12 +35,12 @@ namespace GUI {
 wxDEFINE_EVENT(EVT_ALREADY_READ_HMS, wxCommandEvent);
 
 HMSNotifyItem::HMSNotifyItem(const std::string& dev_id, wxWindow *parent, const DevHMSItem& item,
-                             const wxString& text, bool opcp, size_t index)
+                             const wxString& text, const std::string& wiki_url, size_t index)
     : wxPanel(parent, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxTAB_TRAVERSAL)
     , m_hms_item(item)
     , dev_id(dev_id)
     , long_error_code(item.get_long_error_code())
-    , m_url(opcp ? std::string() : get_hms_wiki_url(item.get_long_error_code()))
+    , m_url(wiki_url)
 {
     init_bitmaps();
 
@@ -217,30 +217,37 @@ HMSPanel::~HMSPanel() {
     ;
 }
 
-void HMSPanel::append_hms_panel(const std::string& dev_id, const DevHMSItem& item, bool opcp, size_t index) {
-    wxString msg;
-    if (opcp) {
-        if (const auto* catalog = opcp_error_catalog()) {
-            if (auto text = catalog->hms_message(item.get_attr(), item.get_code()))
-                msg = from_u8(*text);
-        }
-        if (msg.empty())
-            msg = format_wxstr(_L("Unknown HMS error: %1%"), item.get_raw_error_code());
-    } else if (wxGetApp().get_hms_query()) {
-        msg = wxGetApp().get_hms_query()->query_hms_msg(dev_id, item.get_long_error_code());
+void HMSPanel::append_hms_panel(const ErrorLookupContext& context, const DevHMSItem& item, size_t index) {
+    HMSQuery* query = wxGetApp().get_hms_query();
+    if (!query) {
+        BOOST_LOG_TRIVIAL(info) << "hms: query is unavailable";
+        return;
     }
-    if (!msg.empty() && !item.get_message().empty()) {
+
+    const PrinterErrorInfo info =
+        query->lookup_error(context, PrinterErrorKind::hms, item.get_long_error_code(), item.get_raw_error_code());
+
+    wxString msg;
+    if (info.message.has_value()) {
+        // A present but empty message is a deliberate suppression, as in the legacy
+        // Bambu intros. Do not replace it with the unknown-code text.
+        if (info.message->empty()) {
+            BOOST_LOG_TRIVIAL(info) << "hms: suppressing empty message for " << item.get_raw_error_code();
+            return;
+        }
+        msg = from_u8(*info.message);
+    } else {
+        msg = format_wxstr(_L("Unknown HMS error: %1%"), item.get_raw_error_code());
+    }
+
+    if (!item.get_message().empty()) {
         msg += "\n";
         msg += from_u8(item.get_message());
     }
-    if (!msg.empty()) {
-        HMSNotifyItem *notify_item = new HMSNotifyItem(dev_id, m_scrolledWindow, item, msg, opcp, index);
-        m_top_sizer->Add(notify_item, 0, wxALIGN_CENTER_HORIZONTAL);
-    } else {
-        // debug for hms display error info
-        // m_top_sizer->Add(m_notify_item, 0, wxALIGN_CENTER_HORIZONTAL);
-        BOOST_LOG_TRIVIAL(info) << "hms: do not display empty_item";
-    }
+
+    HMSNotifyItem* notify_item =
+        new HMSNotifyItem(context.dev_id, m_scrolledWindow, item, msg, info.wiki_url.value_or(std::string()), index);
+    m_top_sizer->Add(notify_item, 0, wxALIGN_CENTER_HORIZONTAL);
 }
 
 void HMSPanel::delete_hms_panels() {
@@ -275,9 +282,9 @@ void HMSPanel::update(MachineObject *obj)
         }
         temp_hms_list = std::move(updated);
         malformed_hms = obj->GetHMS()->HasMalformedHMS();
-        const bool opcp = obj->printer_agent_id != BBL_PRINTER_AGENT_ID;
+        const ErrorLookupContext context = HMSQuery::context_for(obj);
         for (size_t i = 0; i < temp_hms_list.size(); ++i)
-            append_hms_panel(obj->get_dev_id(), temp_hms_list[i], opcp, i);
+            append_hms_panel(context, temp_hms_list[i], i);
         if (malformed_hms) {
             auto* warning = new wxStaticText(m_scrolledWindow, wxID_ANY, _L("Unknown HMS error: malformed data."));
             m_top_sizer->Add(warning, 0, wxALL | wxALIGN_CENTER_HORIZONTAL, FromDIP(20));

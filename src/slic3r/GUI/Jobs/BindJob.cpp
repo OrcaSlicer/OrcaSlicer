@@ -1,13 +1,16 @@
 #include "BindJob.hpp"
 
+#include "IPrinterAgent.hpp"
 #include "bambu_networking.hpp"
 #include "slic3r/GUI/GUI_App.hpp"
 #include "slic3r/GUI/HMS.hpp"
 #include "slic3r/GUI/I18N.hpp"
 #include "slic3r/Utils/NetworkAgent.hpp"
+#include "slic3r/Utils/NetworkAgentFactory.hpp"
 
 #include "slic3r/GUI/DeviceCore/DevManager.h"
 #include <wx/event.h>
+#include <cstdio>
 #include <string>
 #include <functional>
 #include <wx/datetime.h>
@@ -117,8 +120,19 @@ void BindJob::process(Ctl &ctl)
             try
             {
                 error_code = stoi(result_info);
-                wxString error_msg = wxGetApp().get_hms_query()->query_print_error_msg(m_dev_id, error_code);
-                result_info = error_msg.ToStdString();
+                // Binding runs before the device may exist; this path is the known BBL origin.
+                HMSQuery* query = wxGetApp().get_hms_query();
+                if (query) {
+                    char buffer[9];
+                    std::snprintf(buffer, sizeof(buffer), "%08X", static_cast<unsigned>(error_code));
+                    const std::string key = buffer;
+                    const PrinterErrorInfo info =
+                        query->lookup_error(HMSQuery::context_for(m_dev_id, BBL_PRINTER_AGENT_ID),
+                                            PrinterErrorKind::dialog, key, key);
+                    // A found but empty message stays empty; an absent one keeps the raw reply.
+                    if (info.message.has_value())
+                        result_info = *info.message;
+                }
             }
             catch (...) {
                 ;

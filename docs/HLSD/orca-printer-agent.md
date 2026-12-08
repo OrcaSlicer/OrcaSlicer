@@ -368,13 +368,15 @@ when the value changes to a new positive one ([L-SLICER-21](#l-slicer-21)), show
 `XXXX-XXXX` and a message on the job panel. A reply with a positive `err_code` to one of the app's own
 `print` or `upgrade` commands opens the same dialog. Closing the dialog sends `system.uiop` `close`.
 
-Texts and action buttons come from the error catalogue, keyed by the first three characters of the
-device id. Catalogues for Bambu serial prefixes ship in `resources/hms/`; others are fetched online only
-while the Bambu network plug-in is enabled and stealth mode is off. A device id such as
-`printer-0a1b2c3d4e` has no catalogue, so the dialog says "Unknown error." and offers no button, apart
-from eight AMS codes that always get *Retry* and *OK*; *OK* sends `print.clean_print_error` and
-`system.uiop`. Health items (`hms`) find their descriptions the same way
-([Errors](../OPCP/opcp/04-status-reporting.md#errors)).
+For error text, the device layer asks the owning printer agent, then the advertised model's vendor
+catalogue, then Orca's bundled catalogue. If no source has the code, the dialog shows an unknown
+error and its code. Health items (`hms`) use the same lookup order
+([Errors](../OPCP/opcp/04-status-reporting.md#errors)). Vendor resources live in
+`resources/hms/<vendor>/`, and Orca's fallback lives in `resources/hms/orca/`.
+
+The Bambu agent handles its own serial-prefix-specific catalogues, updates and action data. It
+fetches updates only when the Bambu network plug-in is enabled and stealth mode is off. Other
+agents may supply their own messages; the default agent lookup and update hooks do nothing.
 
 ### Firmware update
 

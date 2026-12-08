@@ -521,10 +521,14 @@ void MonitorPanel::update_hms_tag()
 
         if (!obj) { break;}
 
-        if (obj->printer_agent_id == BBL_PRINTER_AGENT_ID) {
-            if (!wxGetApp().get_hms_query() ||
-                wxGetApp().get_hms_query()->query_hms_msg(obj->get_dev_id(), hmsitem.get_long_error_code()).empty())
-                continue; /*STUDIO-10363 it's hidden message*/
+        HMSQuery* query = wxGetApp().get_hms_query();
+        if (query) {
+            const PrinterErrorInfo info =
+                query->lookup_error(HMSQuery::context_for(obj), PrinterErrorKind::hms,
+                                    hmsitem.get_long_error_code(), hmsitem.get_raw_error_code());
+            // A present but empty message is a deliberate suppression (STUDIO-10363).
+            if (info.message.has_value() && info.message->empty())
+                continue;
         }
 
         if (!hmsitem.has_read()) {

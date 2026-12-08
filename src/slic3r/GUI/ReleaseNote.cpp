@@ -983,8 +983,11 @@ void PrintErrorDialog::update_text_image(const wxString& text, const wxString& e
     m_vebview_release_note->SetSizer(sizer_text_release_note);
 
     if (!image_url.empty()) {
-        const wxImage& img = wxGetApp().get_hms_query()->query_image_from_local(image_url);
-        if (!img.IsOk() && image_url.Contains("http"))
+        // This legacy dialog is Bambu's print-error dialog. It has no device object, so
+        // state the known BBL origin explicitly instead of inferring the active agent.
+        const ErrorLookupContext context = HMSQuery::context_for(std::string(), BBL_PRINTER_AGENT_ID);
+        const wxImage& img = wxGetApp().get_hms_query()->query_image_from_local(context, image_url);
+        if (!img.IsOk() && context.allow_network && is_http_url(image_url.utf8_string()))
         {
             web_request = wxWebSession::GetDefault().CreateRequest(this, image_url);
             BOOST_LOG_TRIVIAL(trace) << "monitor: create new webrequest, state = " << web_request.GetState() << ", url = " << image_url;

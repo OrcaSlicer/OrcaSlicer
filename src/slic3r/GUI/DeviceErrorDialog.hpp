@@ -18,7 +18,6 @@
 
 #include "GUI_Utils.hpp"
 #include "Widgets/StateColor.hpp"
-#include "OPCPErrorCatalog.hpp"
 #include <nlohmann/json.hpp>
 
 class wxBoxSizer;
@@ -36,8 +35,6 @@ namespace Slic3r {
 class MachineObject;//Previous definitions
 
 namespace GUI {
-
-const OPCP::ErrorCatalog* opcp_error_catalog();
 
 class DeviceErrorDialog : public DPIDialog
 {
@@ -98,6 +95,8 @@ public:
 
 public:
     wxString show_error_code(uint32_t error_code);
+    // Recompute the current diagnostic without Show()/Raise(). Used when the task
+    // panel refreshes a dismissed dialog or a device's extra text changes.
     wxString update_opcp_message(uint32_t error_code);
     void prepare_for_destroy();
     void     set_action_json(const nlohmann::json &action_json) { m_action_json = action_json; }
@@ -107,7 +106,6 @@ protected:
     void init_button(ActionButton style, wxString buton_text);
 
     wxString parse_error_level(uint32_t error_code);
-    std::vector<int> convert_to_pseudo_buttons(std::string error_str);
 
     void update_contents(const wxString& title, const wxString& text, const wxString& error_code,const wxString& image_url, const std::vector<int>& btns);
 

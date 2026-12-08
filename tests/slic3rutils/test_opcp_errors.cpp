@@ -305,6 +305,21 @@ TEST_CASE("An HMS catalogue key with a nonzero reserved byte is matched exactly"
     CHECK_FALSE(catalog->hms_message(0x86000002, 0x00030001).has_value());
 }
 
+TEST_CASE("A catalogue document may omit metadata and both entry sections", "[OPCPErrors][ErrorCatalog]")
+{
+    nlohmann::json document;
+    document["schema_version"] = 1;
+    std::string error;
+
+    const auto catalog = OPCP::ErrorCatalog::parse(document, &error);
+
+    REQUIRE(catalog.has_value());
+    CHECK(error.empty());
+    CHECK(catalog->empty());
+    CHECK(catalog->locale().empty());
+    CHECK(catalog->source().revision.empty());
+}
+
 TEST_CASE("Diagnostic text is redacted wherever it appears in a payload", "[OPCPErrors][PayloadLogRedaction]")
 {
     nlohmann::json payload = nlohmann::json::parse(R"json(

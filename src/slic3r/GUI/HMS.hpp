@@ -3,18 +3,22 @@
 
 #include "GUI.hpp"
 #include "I18N.hpp"
+#include "OPCPErrorCatalog.hpp"
 #include "Widgets/Label.hpp"
 #include "Widgets/Button.hpp"
 #include "Widgets/StepCtrl.hpp"
 #include "BitmapCache.hpp"
 #include "slic3r/Utils/Http.hpp"
+#include "slic3r/Utils/IPrinterAgent.hpp"
 #include "libslic3r/Thread.hpp"
 #include "nlohmann/json.hpp"
 #include <cstdint>
 #include <ctime>
+#include <map>
+#include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
-#include <unordered_map>
 #include <vector>
 #include <wx/string.h>
 #include <wx/image.h>
@@ -25,19 +29,35 @@ class MachineObject;
 
 namespace GUI {
 
-#define HMS_INFO_FILE	"hms.json"
-#define QUERY_HMS_INFO	"query_hms_info"
-#define QUERY_HMS_ACTION	"query_hms_action"
+// One device's error-lookup context. The resolver uses printer_agent_id for the
+// owning agent, has_advertised_model plus model_id for the vendor folder, and the
+// locale for both paths. It never substitutes the currently selected agent.
+struct ErrorLookupContext
+{
+    std::string dev_id;
+    std::string model_id;
+    std::string printer_agent_id;
+    std::string locale;
+    bool        has_advertised_model = false;
+    bool        allow_network         = false;
+};
+
+// Case-insensitive HTTP(S) URL detection. A local path such as
+// "/home/httpuser/image.png" is not an HTTP URL.
+bool is_http_url(const std::string& value);
+
+// True for a remote or network image location: any URI scheme, a UNC path such as
+// //server/share or \\server\share, or a Windows device namespace path. Plain local
+// paths, including Windows drive paths, return false. Callers must use this before
+// touching the filesystem when networking is disallowed.
+bool is_remote_or_network_path(const std::string& value);
 
 class HMSQuery {
 
 protected:
-    std::unordered_map<std::string, nlohmann::json> m_hms_info_jsons;  // key-> device id type, the first three digits of SN number
-    std::unordered_map<std::string, nlohmann::json> m_hms_action_jsons;// key-> device id type
-    std::unordered_map<wxString, wxImage> m_hms_local_images; // key-> image name
-    mutable std::mutex m_hms_mutex;
-
-    std::unordered_map<std::string, std::time_t> m_cloud_hms_last_update_time;
+    // Vendor and Orca OPCP catalogues, keyed by folder|locale.
+    std::map<std::string, std::shared_ptr<const OPCP::ErrorCatalog>> m_error_catalogues;
+    mutable std::mutex                                                m_error_catalogue_mutex;
 
 public:
     HMSQuery() { }
@@ -47,46 +67,56 @@ public:
     // clear hms
     void      clear_hms_info();
 
+    // Resolve one HMS or dialog error through the owning agent, then the advertised
+    // vendor folder, then the Orca folder. A present-but-empty message is a
+    // deliberate suppression and does not fall back. A missing message means the
+    // caller shows its unknown-code text.
+    PrinterErrorInfo lookup_error(const ErrorLookupContext& context, PrinterErrorKind kind,
+                                  const std::string& code, const std::string& raw_code);
+
+    static ErrorLookupContext context_for(const MachineObject* obj);
+    static ErrorLookupContext context_for(const std::string& dev_id, const std::string& printer_agent_id);
+
+    // Vendor id to a safe flat folder name. ASCII letters are lowercased; digits,
+    // spaces, '_', '-', and non-ASCII UTF-8 bytes survive. Separators, control
+    // characters, Windows-invalid characters, "." / "..", leading/trailing spaces,
+    // trailing dots, and Windows device names are rejected, so a vendor id cannot
+    // escape resources/hms. The mapping is case-insensitive and deterministic:
+    // "BBL" -> "bbl", "FELIX Printers" -> "felix printers".
+    static std::string vendor_folder_name(const std::string& vendor_id);
+
     // query
-    wxString  query_hms_msg(const MachineObject* obj, const std::string& long_error_code);
-    wxString  query_hms_msg(const std::string& dev_id, const std::string& long_error_code);
+    wxString  query_hms_msg(const MachineObject* obj, const std::string& normalized_code, const std::string& raw_code);
+    wxString  query_hms_msg(const ErrorLookupContext& context, const std::string& normalized_code, const std::string& raw_code);
 
     bool      is_internal_error(const MachineObject *obj, uint32_t print_error);
     wxString  query_print_error_msg(const MachineObject* obj, uint32_t print_error);
-    // The dev-id overload keeps a signed code: it serves legacy bind/job err_code values, not print_error.
-    wxString  query_print_error_msg(const std::string& dev_id, int print_error);
+    // Binding runs before a MachineObject may exist; the caller knows the origin agent.
+    wxString  query_print_error_msg(const std::string& dev_id, const std::string& printer_agent_id, int print_error);
     wxString  query_print_image_action(const MachineObject* obj, uint32_t print_error, std::vector<int>& button_action);
 
-    // query local images
-    wxImage   query_image_from_local(const wxString& image_name);
+    // Resolve a local image path for one device without decoding it. image_name is
+    // UTF-8. This is the vendor-scoped path rule used by query_image_from_local() and
+    // is exposed so isolation between vendors can be tested without wx image handlers.
+    std::optional<std::string> resolve_local_image_path(const ErrorLookupContext& context, const std::string& image_name);
+
+    // Query a local image for one device. A bare filename is resolved only in the
+    // designated vendor folder and the Orca fallback, or the Bambu legacy/vendor
+    // folders when the context says the owning agent is BBL. An agent-returned
+    // absolute path is loaded directly. Remote and network locations are rejected
+    // before any filesystem access.
+    wxImage   query_image_from_local(const ErrorLookupContext& context, const wxString& image_name);
 
 public:
     static std::string hms_language_code();
     static std::string build_query_params(std::string& lang);
 
 private:
-    // load hms
-    void init_hms_info(const std::string& dev_type_id);
-    void copy_from_data_dir_to_local();
-    int  download_hms_related(const std::string& hms_type, const std::string& dev_id_type, nlohmann::json* receive_json);
-    int  load_from_local(const std::string& hms_type, const std::string& dev_id_type, nlohmann::json* receive_json, std::string& version_info);
-    int  save_to_local(std::string lang, std::string hms_type, std::string dev_id_type, nlohmann::json save_json);
-    std::string get_hms_file(std::string hms_type, std::string lang = std::string("en"), std::string dev_id_type = "");
-
-    // internal query
-    std::string get_dev_id_type(const MachineObject* obj) const;
-    wxString _query_hms_msg(const std::string& dev_id_type, const std::string& long_error_code, const std::string& lang_code = std::string("en"));
-
-    bool     _is_internal_error(const std::string &dev_id_type, const std::string &long_error_code, const std::string &lang_code = std::string("en"));
-    wxString _query_error_msg(const std::string& dev_id_type, const std::string& long_error_code, const std::string& lang_code = std::string("en"));
-    wxString _query_error_image_action(const std::string& dev_id_type, const std::string& long_error_code, std::vector<int>& button_action);
+    std::shared_ptr<const OPCP::ErrorCatalog> load_error_catalogue(const std::string& folder, const std::string& locale);
+    std::shared_ptr<const OPCP::ErrorCatalog> load_error_catalogue_file(const std::string& folder, const std::string& locale);
 };
 
-int get_hms_info_version(std::string &version);
-
-std::string get_hms_wiki_url(std::string code);
-
-std::string get_error_message(int error_code);
+std::string get_hms_wiki_url(const MachineObject* obj, std::string code);
 
 }
 }

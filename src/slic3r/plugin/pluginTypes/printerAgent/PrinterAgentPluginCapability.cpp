@@ -42,6 +42,41 @@ void PrinterAgentPluginCapability::RegisterBindings(pybind11::module_& module)
         .value("RTSP", CameraStreamMode::rtsp, "An rtsp:// stream on the LAN.")
         .export_values();
 
+    py::enum_<PrinterErrorKind>(printer_agent_module, "PrinterErrorKind",
+                                "Which device error lookup is being performed.")
+        .value("HMS", PrinterErrorKind::hms, "A health-monitoring item.")
+        .value("Dialog", PrinterErrorKind::dialog, "A print or command error dialog code.")
+        .export_values();
+
+    py::class_<PrinterErrorQuery>(printer_agent_module, "PrinterErrorQuery",
+                                  "One per-device error lookup passed to PrinterAgentBase.lookup_error().")
+        .def(py::init<>())
+        .def_readwrite("dev_id", &PrinterErrorQuery::dev_id, "The printer's device id.")
+        .def_readwrite("model_id", &PrinterErrorQuery::model_id,
+                       "The printer's model id as reported by the device or preset; empty when unknown.")
+        .def_readwrite("locale", &PrinterErrorQuery::locale, "The requested message locale.")
+        .def_readwrite("kind", &PrinterErrorQuery::kind, "PrinterErrorKind.HMS or PrinterErrorKind.Dialog.")
+        .def_readwrite("code", &PrinterErrorQuery::code,
+                       "The normalised lookup key: the legacy HMS key or the eight-digit dialog code.")
+        .def_readwrite("raw_code", &PrinterErrorQuery::raw_code,
+                       "The exact OPCP key where it differs: the full sixteen-digit HMS attr/code key.")
+        .def_readwrite("allow_network", &PrinterErrorQuery::allow_network,
+                       "False when policy forbids network access. Do not return remote image or wiki URLs then.");
+
+    py::class_<PrinterErrorInfo>(printer_agent_module, "PrinterErrorInfo",
+                                 "What PrinterAgentBase.lookup_error() found. Every field is optional, so a "
+                                 "present but empty message stays different from no entry.")
+        .def(py::init<>())
+        .def_readwrite("message", &PrinterErrorInfo::message,
+                       "The message, or None when this lookup has no message. An empty string is a deliberate "
+                       "suppression and the host does not fall back.")
+        .def_readwrite("image", &PrinterErrorInfo::image, "A local image path or HTTP URL, or None.")
+        .def_readwrite("buttons", &PrinterErrorInfo::buttons,
+                       "Action ids for the error dialog, or None. They use DeviceErrorDialog's ActionButton values.")
+        .def_readwrite("wiki_url", &PrinterErrorInfo::wiki_url, "A help page URL, or None.")
+        .def_readwrite("internal", &PrinterErrorInfo::internal,
+                       "True when the error is internal and must not open a dialog.");
+
     py::class_<AgentInfo>(printer_agent_module, "AgentInfo",
                           "Identity of a printer agent, returned by PrinterAgentBase.get_agent_info().")
         .def(py::init<>())
@@ -203,6 +238,17 @@ void PrinterAgentPluginCapability::RegisterBindings(pybind11::module_& module)
         .def("get_agent_info", &PrinterAgentPluginCapability::get_agent_info,
              "Required. Return the AgentInfo identifying this agent. The host reads it when it registers the\n"
              "capability and whenever it checks which agent is active, so return the same values every time.")
+        .def("initialize_error_lookup", &PrinterAgentPluginCapability::initialize_error_lookup, py::arg("dev_id"),
+             py::arg("model_id"), py::arg("locale"), py::arg("allow_network"),
+             "Optional. Load or refresh this device's error data before lookup_error() is called. The host\n"
+             "calls it for the device's owning agent. allow_network is False when stealth mode or the\n"
+             "networking-disabled policy forbids downloads; local caches and bundled data still apply.")
+        .def("lookup_error", &PrinterAgentPluginCapability::lookup_error, py::arg("query"),
+             "Optional. Return a PrinterErrorInfo for query, or None when this agent has no entry. The host\n"
+             "then tries the advertised model's vendor folder and the Orca fallback. A returned message that\n"
+             "is an empty string is a deliberate suppression: the host does not fall back and does not show\n"
+             "the empty text as unknown. Use code for the normalised key and raw_code for the exact OPCP\n"
+             "HMS key when they differ.")
         .def("connect_printer", &PrinterAgentPluginCapability::connect_printer, py::arg("params"),
              "Required. Called to connect to a LAN printer described by params, a PrinterConnectionParams. Start\n"
              "connecting, in the background if it takes time, and report the outcome through the\n"

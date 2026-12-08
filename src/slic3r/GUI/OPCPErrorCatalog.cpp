@@ -1,14 +1,12 @@
 #include "OPCPErrorCatalog.hpp"
 
-#include "libslic3r/Utils.hpp"
-
+#include <boost/nowide/fstream.hpp>
 #include <nlohmann/json.hpp>
 
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <exception>
-#include <fstream>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -75,7 +73,9 @@ bool parse_entries(const nlohmann::json& document, const char* section, std::siz
                    std::unordered_map<std::string, std::string>& entries, std::string& reason)
 {
     const auto section_it = document.find(section);
-    if (section_it == document.end() || !section_it->is_array()) {
+    if (section_it == document.end())
+        return true; // optional: an omitted section is an empty one
+    if (!section_it->is_array()) {
         reason = std::string("catalogue: \"") + section + "\" must be an array";
         return false;
     }
@@ -149,21 +149,23 @@ std::optional<ErrorCatalog> ErrorCatalog::parse(const nlohmann::json& document, 
         ErrorCatalog catalog;
         std::string reason;
 
-        if (!read_string(document, "locale", catalog.m_locale, reason)) {
+        if (!read_optional_string(document, "locale", catalog.m_locale, reason)) {
             set_error(error, "catalogue: " + reason);
             return std::nullopt;
         }
 
         const auto source_it = document.find("source");
-        if (source_it == document.end() || !source_it->is_object()) {
-            set_error(error, "catalogue: \"source\" must be an object");
-            return std::nullopt;
-        }
-        if (!read_string(*source_it, "revision", catalog.m_source.revision, reason) ||
-            !read_optional_string(*source_it, "repository", catalog.m_source.repository, reason) ||
-            !read_optional_string(*source_it, "chapter", catalog.m_source.chapter, reason)) {
-            set_error(error, "catalogue: " + reason);
-            return std::nullopt;
+        if (source_it != document.end()) {
+            if (!source_it->is_object()) {
+                set_error(error, "catalogue: \"source\" must be an object");
+                return std::nullopt;
+            }
+            if (!read_optional_string(*source_it, "revision", catalog.m_source.revision, reason) ||
+                !read_optional_string(*source_it, "repository", catalog.m_source.repository, reason) ||
+                !read_optional_string(*source_it, "chapter", catalog.m_source.chapter, reason)) {
+                set_error(error, "catalogue: " + reason);
+                return std::nullopt;
+            }
         }
 
         if (!parse_entries(document, "dialog", DIALOG_KEY_WIDTH, catalog.m_dialog_messages, reason) ||
@@ -181,7 +183,8 @@ std::optional<ErrorCatalog> ErrorCatalog::parse(const nlohmann::json& document, 
 
 std::optional<ErrorCatalog> ErrorCatalog::load(const std::string& path, std::string* error)
 {
-    std::ifstream stream(path);
+    // path is UTF-8. nowide opens it as the native wide path on Windows.
+    boost::nowide::ifstream stream(path.c_str());
     if (!stream) {
         set_error(error, "catalogue: cannot open \"" + path + "\"");
         return std::nullopt;
@@ -194,16 +197,6 @@ std::optional<ErrorCatalog> ErrorCatalog::load(const std::string& path, std::str
     }
 
     return parse(document, error);
-}
-
-std::optional<ErrorCatalog> ErrorCatalog::load_bundled(std::string* error)
-{
-    return load(bundled_path(), error);
-}
-
-std::string ErrorCatalog::bundled_path()
-{
-    return Slic3r::resources_dir() + "/opcp/opcp_errors_en.json";
 }
 
 std::optional<std::string> ErrorCatalog::dialog_message(uint32_t code) const

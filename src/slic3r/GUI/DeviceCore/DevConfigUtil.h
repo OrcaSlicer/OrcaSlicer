@@ -70,10 +70,16 @@ public:
     {
         std::string              canonical_id;
         std::vector<std::string> aliases;
+        // Installed preset vendor that owns this model. Empty when unknown.
+        std::string              vendor_id;
     };
     static void set_installed_printer_models(std::vector<PrinterModelIdentity> models);
     static void set_installed_printer_models(const PresetBundle& preset_bundle);
     static std::string resolve_printer_model_id(const std::string& reported_id);
+    // The installed preset vendor that owns `model_id`, resolved through the same model
+    // registry. Empty when the model is missing, unrecognized, or claimed by more than one
+    // vendor, so a caller never attributes a model to an ambiguous vendor.
+    static std::string resolve_printer_vendor_id(const std::string& model_id);
     // A printer agent may not know the physical model. Keep that case optional so
     // model compatibility checks do not turn missing identity into a hard error.
     static bool is_printer_model_compatible(const std::string& source_model, MachineObject& machine);
