@@ -2,8 +2,8 @@
 #define slic3r_GUI_RenamePrinterModelDialog_hpp_
 
 // ORCA #12105: dialog to bulk-rename a user-defined printer_model across all user printer
-// presets that share it. Also the supported way to clean up auto-generated "<model> - Copy" names
-// produced by the legacy-preset migration.
+// presets that share it. Also the supported way to change a model name the legacy-preset migration
+// derived from the preset name (or its last-resort "<model> - Copy").
 
 #include "GUI_Utils.hpp"
 #include "Widgets/TextInput.hpp"

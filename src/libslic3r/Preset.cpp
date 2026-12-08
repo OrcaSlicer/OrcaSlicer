@@ -4800,30 +4800,36 @@ int PrinterPresetCollection::migrate_user_models_for_variants(const std::string 
             if (auto *nd = dynamic_cast<const ConfigOptionFloats*>(preset.config.option("nozzle_diameter")))
                 if (!nd->values.empty())
                     variant = format_printer_variant(nd->values.front());
-        // Prefer deriving the migrated model name from the USER'S OWN preset name. A legacy preset is
-        // typically "<system preset name><user suffix>" ("Voron Trident 300 0.5 nozzle - VT.1548");
-        // replacing the embedded system preset name with its model yields "Voron Trident 300 - VT.1548"
-        // — a model that keeps the user's suffix, groups sibling variants sharing it, and separates
-        // same-nozzle customizations by their own names instead of "Copy"/"Copy 2". Fall back to
-        // "<model> - <copy_suffix>" when the preset name doesn't embed the inherited preset's name or
-        // the derived name is degenerate (no suffix left, or shadowing a built-in model).
+        // Derive the migrated model name from the USER'S OWN preset name, because the printer dropdown
+        // lists user printers by model and must keep showing the name the user gave. First rule that
+        // yields a usable name (non-empty, not a built-in model) wins:
+        // 1. The name embeds the inherited preset's name ("Voron Trident 300 0.5 nozzle - VT.1548"):
+        //    replace that with its model -> "Voron Trident 300 - VT.1548".
+        // 2. Otherwise the name itself minus its "<variant> nozzle" token: "My Printer 0.4 nozzle" ->
+        //    "My Printer", "My Workhorse" stays. Sibling nozzle variants of one name group together.
+        // 3. "<model> - <copy_suffix>" when nothing of the name is left.
+        const auto usable_model = [&](const std::string &derived) {
+            // Collapse doubled spaces and trim the spaces / dashes a removed token leaves at the ends.
+            std::string norm;
+            norm.reserve(derived.size());
+            for (const char c : derived)
+                if (c != ' ' || (!norm.empty() && norm.back() != ' '))
+                    norm.push_back(c);
+            const size_t first = norm.find_first_not_of(" -");
+            if (first == std::string::npos)
+                return std::string();
+            norm = norm.substr(first, norm.find_last_not_of(" -") - first + 1);
+            return norm != model && system_models.count(norm) == 0 ? norm : std::string();
+        };
         std::string new_model;
         const std::string parent_name = Preset::inherits(preset.config);
-        if (!parent_name.empty()) {
-            const size_t pos = preset.name.find(parent_name);
-            if (pos != std::string::npos) {
-                std::string derived = preset.name;
-                derived.replace(pos, parent_name.size(), model);
-                // Normalize whitespace the splice may leave behind (doubled/leading/trailing spaces).
-                std::string norm;
-                norm.reserve(derived.size());
-                for (const char c : derived)
-                    if (c != ' ' || (!norm.empty() && norm.back() != ' '))
-                        norm.push_back(c);
-                while (!norm.empty() && norm.back() == ' ') norm.pop_back();
-                if (norm != model && !norm.empty() && system_models.count(norm) == 0)
-                    new_model = norm;
-            }
+        if (const size_t pos = parent_name.empty() ? std::string::npos : preset.name.find(parent_name); pos != std::string::npos)
+            new_model = usable_model(std::string(preset.name).replace(pos, parent_name.size(), model));
+        if (new_model.empty()) {
+            std::string derived = preset.name;
+            if (const size_t pos = variant.empty() ? std::string::npos : derived.find(variant + " nozzle"); pos != std::string::npos)
+                derived.erase(pos, variant.size() + 7);
+            new_model = usable_model(derived);
         }
         if (new_model.empty())
             new_model = model + " - " + copy_suffix;

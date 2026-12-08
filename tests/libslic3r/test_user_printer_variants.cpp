@@ -165,12 +165,17 @@ TEST_CASE("Migration derives the model name from the user's own preset name", "[
     write_printer_preset(def, usr, "Fixture Printer 0.4 nozzle - VT.1548", "Fixture Printer", "0.4", 0.4, "Fixture Printer 0.4 nozzle");
     write_printer_preset(def, usr, "Fixture Printer 0.5 nozzle - VT.1548", "Fixture Printer", "0.5", 0.5, "Fixture Printer 0.5 nozzle");
     write_printer_preset(def, usr, "Fixture Printer 0.4 nozzle - VT.2048", "Fixture Printer", "0.4", 0.4, "Fixture Printer 0.4 nozzle");
-    // A custom name with no embedded system preset name falls back to "<model> - Copy".
+    // A custom name with no embedded system preset name is kept as the model, minus its nozzle token,
+    // so the printer dropdown still shows the name the user chose and nozzle siblings group.
     write_printer_preset(def, usr, "Frankenprinter", "Fixture Printer", "0.4", 0.4, "Fixture Printer 0.4 nozzle");
+    write_printer_preset(def, usr, "My Printer 0.4 nozzle", "Fixture Printer", "0.4", 0.4, "Fixture Printer 0.4 nozzle");
+    write_printer_preset(def, usr, "My Printer 0.5 nozzle", "Fixture Printer", "0.5", 0.5, "Fixture Printer 0.5 nozzle");
+    // Nothing of the name is left once the nozzle token is gone: last-resort "<model> - Copy".
+    write_printer_preset(def, usr, "0.4 nozzle", "Fixture Printer", "0.4", 0.4, "Fixture Printer 0.4 nozzle");
 
     load_printers(bundle, sys, usr, {"Fixture Printer 0.4 nozzle", "Fixture Printer 0.5 nozzle"});
 
-    CHECK(bundle.printers.migrate_user_models_for_variants("Copy") == 4);
+    CHECK(bundle.printers.migrate_user_models_for_variants("Copy") == 7);
 
     auto model_of = [&](const char *name) {
         const Preset *p = bundle.printers.find_preset(name, false);
@@ -180,7 +185,10 @@ TEST_CASE("Migration derives the model name from the user's own preset name", "[
     CHECK(model_of("Fixture Printer 0.4 nozzle - VT.1548") == "Fixture Printer - VT.1548");
     CHECK(model_of("Fixture Printer 0.5 nozzle - VT.1548") == "Fixture Printer - VT.1548"); // groups with its sibling
     CHECK(model_of("Fixture Printer 0.4 nozzle - VT.2048") == "Fixture Printer - VT.2048"); // separate machine, own suffix
-    CHECK(model_of("Frankenprinter") == "Fixture Printer - Copy");                          // fallback
+    CHECK(model_of("Frankenprinter") == "Frankenprinter");                                  // custom name kept
+    CHECK(model_of("My Printer 0.4 nozzle") == "My Printer");                               // nozzle token dropped
+    CHECK(model_of("My Printer 0.5 nozzle") == "My Printer");                               // groups with its sibling
+    CHECK(model_of("0.4 nozzle") == "Fixture Printer - Copy");                              // fallback
 }
 
 TEST_CASE("Migration disambiguates same-model/same-variant collisions with a numeric suffix", "[Preset][Variants][12105]")
@@ -191,10 +199,9 @@ TEST_CASE("Migration disambiguates same-model/same-variant collisions with a num
     const fs::path sys = temp.path / "sys", usr = temp.path / "usr";
 
     write_printer_preset(def, sys, "Fixture Printer 0.4 nozzle", "Fixture Printer", "0.4", 0.4);
-    // Two custom-named user presets (no embedded system preset name, so both fall back to the
-    // "<model> - Copy" path) sharing the same system model + variant.
-    write_printer_preset(def, usr, "Frankenprinter", "Fixture Printer", "0.4", 0.4, "Fixture Printer 0.4 nozzle");
-    write_printer_preset(def, usr, "Frankenprinter Mk2", "Fixture Printer", "0.4", 0.4, "Fixture Printer 0.4 nozzle");
+    // Two user presets whose names reduce to the same model ("Shop Printer") with the same variant.
+    write_printer_preset(def, usr, "Shop Printer 0.4 nozzle", "Fixture Printer", "0.4", 0.4, "Fixture Printer 0.4 nozzle");
+    write_printer_preset(def, usr, "Shop Printer - 0.4 nozzle", "Fixture Printer", "0.4", 0.4, "Fixture Printer 0.4 nozzle");
 
     load_printers(bundle, sys, usr, {"Fixture Printer 0.4 nozzle"});
 
@@ -204,10 +211,10 @@ TEST_CASE("Migration disambiguates same-model/same-variant collisions with a num
     for (const Preset &p : bundle.printers)
         if (p.is_user())
             models.insert(p.config.opt_string("printer_model"));
-    // One gets "Fixture Printer - Copy", the other a numeric-suffixed distinct model.
+    // One gets "Shop Printer", the other a numeric-suffixed distinct model.
     CHECK(models.size() == 2);
-    CHECK(models.count("Fixture Printer - Copy") == 1);
-    CHECK(models.count("Fixture Printer - Copy 2") == 1);
+    CHECK(models.count("Shop Printer") == 1);
+    CHECK(models.count("Shop Printer 2") == 1);
 }
 
 TEST_CASE("find_custom_preset_by_model_and_variant matches user variants and excludes system presets", "[Preset][Variants][12105]")
