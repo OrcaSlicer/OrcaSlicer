@@ -6,6 +6,7 @@
 #include "OrcaCloudServiceAgent.hpp"
 #include "OrcaMqttConnection.hpp"
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <functional>
 #include "bambu_networking.hpp"
@@ -228,6 +229,11 @@ protected:
 
     // Test hook: the ws:// URL connect_printer built for the current LAN session ("" if none).
     std::string lan_connection_target() const;
+    // True once the LAN session for dev_id is connected; while it is down, cuts its reconnect
+    // backoff short. False on timeout, on cancel, or when the session was closed or now
+    // belongs to another printer. protected for the test Probe.
+    bool wait_for_lan_session(const std::string& dev_id, std::chrono::seconds limit, OnUpdateStatusFn update_fn,
+                              WasCancelledFn cancel_fn);
     // Shared post-connect sequence: SUBSCRIBE, then pushing.pushall,
     // info.get_version, info.get_capabilities. Runs identically on LAN and cloud.
     void on_connected(const std::string& dev_id, OrcaMqttConnection* conn, uint64_t generation);
