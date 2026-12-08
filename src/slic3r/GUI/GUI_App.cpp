@@ -2924,7 +2924,6 @@ void GUI_App::init_single_instance_checker(const std::string &name, const std::s
 
 bool GUI_App::OnInit()
 {
-    Slic3r::initialize_memory_allocator();
     try {
         return on_init_inner();
     } catch (const std::exception& e) {

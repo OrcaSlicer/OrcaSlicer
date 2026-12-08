@@ -18,7 +18,4 @@ size_t peak_process_rss_bytes();
 // Returns true if memory trimming was executed.
 bool trim_process_memory();
 
-// Initializes allocator parameters (e.g. glibc malloc thresholds) to prevent excessive heap fragmentation.
-void initialize_memory_allocator();
-
 } // namespace Slic3r

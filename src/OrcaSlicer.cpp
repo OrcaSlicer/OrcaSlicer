@@ -1217,7 +1217,6 @@ static void apply_discrete_gpu_preference()
 
 int CLI::run(int argc, char **argv)
 {
-    Slic3r::initialize_memory_allocator();
     // Mark the main thread for the debugger and for runtime checks.
     set_current_thread_name("orcaslicer_main");
     // Save the thread ID of the main thread.
