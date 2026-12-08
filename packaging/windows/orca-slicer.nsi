@@ -970,8 +970,12 @@ swap_failed:
     ; the old one has nowhere to go. The tree entry says whether it went up: a
     ; name the stage never carried was moved aside and nothing replaced it, and
     ; its rename would fail and report a tree that is whole as half replaced.
-    IfFileExists "$INSTDIR\$R1" 0 swap_back_restore_old
-    IfFileExists "$INSTDIR\$R1\*.*" 0 swap_back_restore_old
+    ; Either form counts, as in swap_aside: a file only answers the plain one,
+    ; and an empty directory only the \*.* one.
+    IfFileExists "$INSTDIR\$R1" swap_back_move_up
+    IfFileExists "$INSTDIR\$R1\*.*" swap_back_move_up
+    Goto swap_back_restore_old
+  swap_back_move_up:
     ClearErrors
     Rename "$INSTDIR\$R1" "$INSTDIR\.stage\$R1"
     IfErrors swap_back_failed
