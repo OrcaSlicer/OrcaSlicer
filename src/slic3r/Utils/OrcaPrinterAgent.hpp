@@ -42,6 +42,7 @@ public:
     void set_cloud_agent(std::shared_ptr<ICloudServiceAgent> cloud) override;
     CameraStreamMode get_camera_stream_mode() const override;
     std::string get_camera_url() const override;
+    std::string get_printer_web_url(const std::string& dev_id) const override;
     int list_printer_files(const std::string& dev_id, PrinterFileListFn callback) override;
     int get_printer_file_thumbnail(const std::string& dev_id, const std::string& path, PrinterFileThumbnailFn callback) override;
     int delete_printer_file(const std::string& dev_id, const std::string& path, PrinterFileDeleteFn callback) override;

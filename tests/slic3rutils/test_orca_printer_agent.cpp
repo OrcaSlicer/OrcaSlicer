@@ -692,14 +692,19 @@ TEST_CASE("start_local_print_with_record never reports silent success", "[OrcaPr
 
 TEST_CASE("connect_printer wires up a LAN Config", "[OrcaPrinterAgent][.integration]") {
     Probe agent("/tmp");
+    CHECK(agent.get_printer_web_url("").empty());
+    CHECK(agent.get_printer_web_url("dev-1").empty());
     Slic3r::PrinterConnectionParams params{
         "dev-1", "10.255.255.1", "", "orcasonar", "code", false, ""
     };
     const int rc = agent.connect_printer(params);
     CHECK(rc == BAMBU_NETWORK_SUCCESS);
     CHECK(agent.lan_connection_target() == "ws://10.255.255.1:8280/mqtt");
+    CHECK(agent.get_printer_web_url("dev-1") == "http://10.255.255.1");
+    CHECK(agent.get_printer_web_url("dev-2").empty());
     CHECK(agent.get_user_selected_machine().empty());   // LAN path must not touch the cloud selection
     agent.disconnect_printer();
+    CHECK(agent.get_printer_web_url("dev-1").empty());
 }
 
 TEST_CASE("connect_printer uses the separately supplied port", "[OrcaPrinterAgent][.integration]") {
@@ -711,6 +716,20 @@ TEST_CASE("connect_printer uses the separately supplied port", "[OrcaPrinterAgen
     const int rc = agent.connect_printer(params);
     CHECK(rc == BAMBU_NETWORK_SUCCESS);
     CHECK(agent.lan_connection_target() == "ws://10.255.255.1:9999/mqtt");
+    CHECK(agent.get_printer_web_url("dev-1") == "http://10.255.255.1");
+    agent.disconnect_printer();
+}
+
+TEST_CASE("An Orca printer's web address uses the default HTTP port for its LAN selection", "[OrcaPrinterAgent][WebUrl][.integration]") {
+    Probe agent("/tmp");
+    Slic3r::PrinterConnectionParams params{
+        "dev-1", "[::1]", "9999", "orcasonar", "code", true, ""
+    };
+    REQUIRE(agent.connect_printer(params) == BAMBU_NETWORK_SUCCESS);
+    CHECK(agent.get_printer_web_url("dev-1") == "http://[::1]");
+    CHECK(agent.get_printer_web_url("dev-2").empty());
+    REQUIRE(agent.set_user_selected_machine("dev-1") == BAMBU_NETWORK_SUCCESS);
+    CHECK(agent.get_printer_web_url("dev-1").empty());
     agent.disconnect_printer();
 }
 

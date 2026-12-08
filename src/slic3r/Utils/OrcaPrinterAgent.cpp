@@ -1253,6 +1253,23 @@ std::string OrcaPrinterAgent::lan_connection_target() const
     return m_lan_url;
 }
 
+std::string OrcaPrinterAgent::get_printer_web_url(const std::string& dev_id) const
+{
+    std::lock_guard<std::mutex> lock(state_mutex);
+    if (m_current_connection == LAN) {
+        if (m_lan_dev_id.empty() || dev_id != m_lan_dev_id)
+            return {};
+        std::string host, port;
+        if (!parse_lan_endpoint(http_origin_from_lan_ws(m_lan_url), host, port))
+            return {};
+        return "http://" + host;
+    } else if (m_current_connection == CLOUD) {
+        // OrcaCloud does not yet provide a printer web page.
+        return {};
+    }
+    return {};
+}
+
 std::string OrcaPrinterAgent::seq(int n) { return std::to_string(20000 + (n % 10000)); }
 
 std::string OrcaPrinterAgent::build_pushall(const std::string& sid)

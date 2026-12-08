@@ -110,6 +110,9 @@ routes logical tools to physical tools.
 
 The Device sidebar shows a web interface only when the selected printer's agent returns a URL.
 Moonraker returns the connected host and scheme, including the connection port when present.
+For an active OrcaSonar LAN printer, the Orca agent returns its host on the default HTTP
+port. This opens an installed printer interface such as Fluidd or Mainsail, or OrcaSonar's
+interface when it is configured to listen on that port. Cloud printers have no web URL yet.
 
 ### `ICloudServiceAgent`
 
