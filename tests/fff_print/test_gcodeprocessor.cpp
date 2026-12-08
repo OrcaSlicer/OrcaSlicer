@@ -1297,6 +1297,7 @@ TEST_CASE("SEMM Type 2 wipe tower cooling, stamping, and load moves do not infla
     config.filament_colour.values               = {"#FF0000", "#00FF00"};
     config.filament_type.values                 = {"PLA", "PLA"};
     config.filament_cost.values                 = {20.0, 20.0};
+    config.filament_map.values                  = {1, 1};
     config.nozzle_diameter.values               = {0.4};
     config.nozzle_volume.values                 = {0.0};
 
@@ -1373,6 +1374,7 @@ TEST_CASE("Retraction-aware filament tracking stays disabled for Bambu printers"
         {"filament_colour",                "#FF0000;#00FF00"},
         {"filament_type",                  "PLA;PLA"},
         {"filament_cost",                  "20;20"},
+        {"filament_map",                   "1,1"},
     });
 
     const std::string gcode =
