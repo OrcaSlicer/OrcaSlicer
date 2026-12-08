@@ -312,7 +312,7 @@ meets few of them:
   O-series model ids; `print.extrusion_cali_sel` only through the Bambu agent.
 - The remaining device-layer commands outside the protocol (`print.set_airduct`, the nozzle-rack
   commands, `camera.ipcam_get_media_info` and others) reach a Printer unchanged when their control is
-  shown, and a Printer answers them `-19`
+  shown, and a Printer answers an unsupported command with `errno 2147500034` (`0x80004002`)
   ([Commands outside the protocol](../OPCP/opcp/05-commands.md#commands-outside-the-protocol)).
   `print.ams_reset` and `print.ams_filament_drying` are refused locally unless the manifest lists them.
 
@@ -698,7 +698,7 @@ removed when the behaviour is fixed. OPCP states only the rules; these entries a
 
 | Behaviour | Effect | What a Printer should do |
 | --- | --- | --- |
-| With a Bambu vendor printer preset, loading from any external spool sends `print.ams_change_filament` with `ams_id` and `target` 254, the first tool's spool included. | The Printer is told to load from the second tool's external spool, which a single-tool Printer does not have. | Follow [Slot identity](../OPCP/opcp/06-filament.md#slot-identity) and refuse an address it does not have with `errno -19` rather than guess ([`print.ams_change_filament`](../OPCP/opcp/06-filament.md#printams_change_filament--load-or-unload)). |
+| With a Bambu vendor printer preset, loading from any external spool sends `print.ams_change_filament` with `ams_id` and `target` 254, the first tool's spool included. | The Printer is told to load from the second tool's external spool, which a single-tool Printer does not have. | Follow [Slot identity](../OPCP/opcp/06-filament.md#slot-identity) and refuse an address it does not have with `errno 2231386114` (`0x85004002`) rather than guess ([`print.ams_change_filament`](../OPCP/opcp/06-filament.md#printams_change_filament--load-or-unload)). |
 
 ### L-SLICER-16
 
