@@ -2455,19 +2455,31 @@ void TreeSupport::draw_circles()
                     ExPolygons new_base_areas;
                     ExPolygons new_floor_areas;
                     struct ContactBand {
-                        coordf_t        z = 0.0;
+                        coordf_t        z;
                         const Polygons *surfaces;
+                        bool            is_gap;
                     };
                     for (const ExPolygon& comp : base_areas) {
                         ExPolygons comp_poly { comp };
-                        bool found_contact = false;
                         std::vector<ContactBand> bands;
 
-                        // Search downward for object layers whose TOP/BOTTOM surfaces intersect this component.
+                        // Find contacts against the original component before trimming it in ascending Z order.
                         const BoundingBox comp_bbox = get_extents(comp);
                         for (size_t idx = obj_layer_nr + 1; idx-- > 0;) {
-                            if (m_object->get_layer(int(idx))->print_z < lowest_contact_z)
+                            const coordf_t contact_z = m_object->get_layer(int(idx))->print_z;
+                            if (contact_z < lowest_contact_z)
                                 break;
+                            if (layer_top_z < contact_z - EPSILON)
+                                continue;
+
+                            const coordf_t band_iface_start = contact_z + bottom_gap_height;
+                            const bool in_gap = bottom_gap_height > EPSILON && layer_bottom_z < band_iface_start - EPSILON;
+                            const bool in_interface = bottom_interface_layers > 0 &&
+                                layer_bottom_z >= band_iface_start - EPSILON &&
+                                layer_bottom_z < band_iface_start + interface_height - EPSILON;
+                            if (!in_gap && !in_interface)
+                                continue;
+
                             const Polygons &surf_union = contact_surfaces[idx];
                             if (surf_union.empty() || !contact_surfaces_bbox[idx].overlap(comp_bbox))
                                 continue;
@@ -2475,80 +2487,58 @@ void TreeSupport::draw_circles()
                             // Only the surfaces inside the component's bounding box can intersect it.
                             ExPolygons inter = intersection_ex(comp_poly,
                                 ClipperUtils::clip_clipper_polygons_with_subject_bbox(surf_union, comp_bbox.inflated(SCALED_EPSILON)));
-                            if (!inter.empty()) {
-                                bands.push_back(ContactBand{ m_object->get_layer(int(idx))->print_z, &surf_union });
-                                found_contact = true;
-                            }
+                            if (!inter.empty())
+                                bands.push_back(ContactBand{ contact_z, &surf_union, in_gap });
                         }
 
-                        if (found_contact) {
-                            std::sort(bands.begin(), bands.end(), [](const ContactBand &a, const ContactBand &b) {
-                                return a.z < b.z;
-                            });
-                        }
-
-                        if (!found_contact) {
+                        if (bands.empty()) {
                             append(new_base_areas, comp_poly);
                             continue;
                         }
 
+                        std::sort(bands.begin(), bands.end(), [](const ContactBand &a, const ContactBand &b) {
+                            return a.z < b.z;
+                        });
+
                         bool interface_id_set = false;
-                        bool any_gap_cleared = false;
-
                         for (const ContactBand &band : bands) {
-                            const coordf_t band_gap_top = band.z + bottom_gap_height;
-                            const coordf_t band_iface_start = band_gap_top;
-                            const bool band_applies = layer_top_z >= band.z - EPSILON;
-                            if (!band_applies)
-                                continue;
-
-
-                            // Inside the gap: remove only the part overlapping the contact surface, keep the rest.
-                            if (bottom_gap_height > EPSILON && layer_bottom_z < band_gap_top - EPSILON) {
-                                any_gap_cleared = true;
+                            if (band.is_gap) {
+                                // Remove only the part overlapping the contact surface.
                                 comp_poly = diff_ex(comp_poly, *band.surfaces);
+                                continue;
                             }
 
-                            // Overlaps interface band
-                            if (bottom_interface_layers > 0 &&
-                                layer_bottom_z >= band_iface_start - EPSILON &&
-                                layer_bottom_z < band_iface_start + interface_height - EPSILON) {
-                                if (!interface_id_set) {
-                                    size_t first_interface_layer = layer_nr;
-                                    while (first_interface_layer > 0) {
-                                        if (m_ts_data->layer_heights[first_interface_layer - 1].print_z <= band_iface_start + EPSILON)
-                                            break;
-                                        --first_interface_layer;
-                                    }
-                                    // ORCA: Use support-layer index for base-interface selection (robust with independent heights).
-                                    if (m_support_params.num_bottom_base_interface_layers > 0) {
-                                        const int bottom_interface_idx =
-                                            std::max(0, int(layer_nr) - int(first_interface_layer));
-                                        const int bottom_base_start_idx =
-                                            std::max(0, int(bottom_interface_layers) - int(m_support_params.num_bottom_base_interface_layers));
-                                        floor_interface_as_base = bottom_interface_idx >= bottom_base_start_idx;
-                                    }
-                                    interface_id_set = true;
+                            const coordf_t band_iface_start = band.z + bottom_gap_height;
+                            if (!interface_id_set) {
+                                size_t first_interface_layer = layer_nr;
+                                while (first_interface_layer > 0) {
+                                    if (m_ts_data->layer_heights[first_interface_layer - 1].print_z <= band_iface_start + EPSILON)
+                                        break;
+                                    --first_interface_layer;
                                 }
-
-                                ExPolygons band_ex = union_ex(*band.surfaces);
-                                if (!band_ex.empty()) {
-                                    const coordf_t margin = scale_(m_support_params.support_extrusion_width);
-                                    ExPolygons comp_margin = offset_ex(comp_poly, margin);
-                                    ExPolygons band_clipped = intersection_ex(band_ex, comp_margin);
-                                    band_ex = std::move(band_clipped);
+                                // ORCA: Use support-layer index for base-interface selection (robust with independent heights).
+                                if (m_support_params.num_bottom_base_interface_layers > 0) {
+                                    const int bottom_interface_idx =
+                                        std::max(0, int(layer_nr) - int(first_interface_layer));
+                                    const int bottom_base_start_idx =
+                                        std::max(0, int(bottom_interface_layers) - int(m_support_params.num_bottom_base_interface_layers));
+                                    floor_interface_as_base = bottom_interface_idx >= bottom_base_start_idx;
                                 }
-                                ExPolygons comp_interface = band_ex.empty() ? ExPolygons {} : intersection_ex(comp_poly, band_ex);
-                                if (!comp_interface.empty()) {
-                                    append(new_floor_areas, comp_interface);
-                                    comp_poly = diff_ex(comp_poly, offset_ex(comp_interface, 10));
-                                }
+                                interface_id_set = true;
                             }
 
-                        }
-
-                        if (any_gap_cleared && comp_poly.empty()) {
-                            continue;
+                            ExPolygons band_ex = union_ex(*band.surfaces);
+                            if (!band_ex.empty()) {
+                                const coordf_t margin = scale_(m_support_params.support_extrusion_width);
+                                ExPolygons comp_margin = offset_ex(comp_poly, margin);
+                                ExPolygons band_clipped = intersection_ex(band_ex, comp_margin);
+                                band_ex = std::move(band_clipped);
+                            }
+                            ExPolygons comp_interface = band_ex.empty() ? ExPolygons {} : intersection_ex(comp_poly, band_ex);
+                            if (!comp_interface.empty()) {
+                                append(new_floor_areas, comp_interface);
+                                comp_poly = diff_ex(comp_poly, offset_ex(comp_interface, 10));
+                            }
                         }
 
                         if (!comp_poly.empty())
