@@ -105,6 +105,7 @@ public:
     void set_channel_label(const wxString& label);
     void set_release_url(const wxString& url);
     void set_install_in_app(bool in_app);
+    void set_downgrade(bool downgrade);
     std::vector<std::string> splitWithStl(std::string str, std::string pattern);
 
     wxStaticBitmap*   m_brand{nullptr};
@@ -120,6 +121,8 @@ public:
     Button*           m_button_download;
     // Set by set_install_in_app(): the info line and the button must agree on it.
     bool              m_install_in_app{false};
+    // Set by set_downgrade(): the info line says the version is older than this one.
+    bool              m_downgrade{false};
     Button*           m_button_cancel;
     std::string       url_line;
     std::string       html_source;

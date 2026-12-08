@@ -325,6 +325,10 @@ UpdateCandidate resolve_update(const std::string& releases_json,
         channel_switch = is_newer_version(candidate.version, running_version);
 
     bool release_is_newer = is_newer_version(candidate.version, running_version);
+    // A switch to another channel may go back in version: it is offered, because
+    // that is what the user asked for, but the caller must not download it in the
+    // background or install it without a word.
+    candidate.is_downgrade = channel_switch && !release_is_newer;
 
     // Whether the release itself is worth offering, whether or not an asset fits this flavour.
     if (candidate.asset.name.empty() || candidate.asset.digest.empty()) {
@@ -380,6 +384,11 @@ UpdateAction update_action(const UpdateRequest& request)
 
     // A manual check ignores a skip: its dialog decides, and the user can still decline there.
     if (request.skipped && !request.user_initiated)
+        return UpdateAction::None;
+
+    // A switch that goes back in version is never fetched in the background: the
+    // user has to see it and ask for it.
+    if (request.downgrade && !request.user_initiated)
         return UpdateAction::None;
 
     if (request.download_ready)

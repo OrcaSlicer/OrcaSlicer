@@ -53,6 +53,10 @@ struct UpdateCandidate {
     // There is something to install right now.
     bool          available = false;
     UpdateChannel channel   = UpdateChannel::Stable;
+    // The user switched channel and the candidate sorts below the running build.
+    // It is still offered, because that is what the switch asks for, but it is
+    // never downloaded in the background.
+    bool          is_downgrade = false;
     // Release version, e.g. "2.5.0".
     std::string   version;
     // What the dialog shows, e.g. "2.5.0".
@@ -81,7 +85,8 @@ UpdateChannel channel_of_version(const std::string& version);
 // the build that is running now (empty on the first run after this feature ships).
 // A switch to another channel is offered even for a lower version, except when the
 // current channel had to be inferred from running_version: then the candidate must
-// not sort below the running build.
+// not sort below the running build. A switch that does sort lower is marked
+// UpdateCandidate::is_downgrade.
 UpdateCandidate resolve_update(const std::string& releases_json,
                                UpdateChannel       channel,
                                const std::string&  installed_artifact,
@@ -112,6 +117,7 @@ struct UpdateRequest
     bool skipped        = false;  // update_is_skipped() answered true for this check
     bool user_initiated = false;  // Help > Check for Updates
     bool download_ready = false;  // download_is_verified(): the artifact is in the cache
+    bool downgrade      = false;  // the candidate sorts below the running build
 };
 
 UpdateAction update_action(const UpdateRequest& request);

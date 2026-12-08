@@ -504,6 +504,9 @@ TEST_CASE("A recorded prerelease channel still switches to the stable channel", 
     CHECK(candidate.available);
     CHECK(candidate.reason == "channel_switch");
     CHECK(candidate.version == "2.5.0");
+    // The switch goes back in version, and the caller must know it: it is never
+    // fetched in the background.
+    CHECK(candidate.is_downgrade);
 }
 
 TEST_CASE("The channel of a version follows its suffix", "[UpdateChannel]")
@@ -892,6 +895,19 @@ TEST_CASE("An automatic check ignores a skipped update", "[UpdateChannel]")
     // A skipped build is not reported either, even when its artifact is already verified.
     request.download_ready = true;
     CHECK(update_action(request) == UpdateAction::None);
+}
+
+TEST_CASE("A downgrade is never downloaded in the background", "[UpdateChannel]")
+{
+    UpdateRequest request;
+    request.available = true;
+    request.downgrade = true;
+
+    CHECK(update_action(request) == UpdateAction::None);
+
+    // A check the user started still opens the dialog, where the choice is theirs.
+    request.user_initiated = true;
+    CHECK(update_action(request) == UpdateAction::Prefetch);
 }
 
 TEST_CASE("A manual check still offers a skipped update", "[UpdateChannel]")

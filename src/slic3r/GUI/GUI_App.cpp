@@ -3589,6 +3589,7 @@ bool GUI_App::on_init_inner()
             request.skipped        = update_is_skipped(m_update_candidate, app_config->get("skip_version"));
             request.user_initiated = evt.GetInt() != 0;
             request.download_ready = ready;
+            request.downgrade      = m_update_candidate.is_downgrade;
 
             switch (update_action(request)) {
             case UpdateAction::None:
@@ -7337,6 +7338,7 @@ void GUI_App::show_update_dialog()
         dialog.set_channel_label(channel_label);
         dialog.set_release_url(wxString::FromUTF8(m_update_candidate.release_url));
         dialog.set_install_in_app(can_install_in_app(m_update_candidate, current_install_flavour()));
+        dialog.set_downgrade(m_update_candidate.is_downgrade);
         dialog.update_version_info(wxString::FromUTF8(m_update_candidate.release_notes),
                                    wxString::FromUTF8(m_update_candidate.version_label));
         answer = dialog.ShowModal();

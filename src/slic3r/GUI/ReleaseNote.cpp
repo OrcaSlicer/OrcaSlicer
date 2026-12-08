@@ -543,6 +543,10 @@ void UpdateVersionDialog::update_version_info(wxString release_note, wxString ve
     m_simplebook_release_note->SetSelection(1);
     if (is_running_in_msix())
         m_text_up_info->SetLabel(wxString::Format(_L("New version available: %s. Please update OrcaSlicer from the Microsoft Store."), version));
+    else if (m_downgrade)
+        // A channel switch can offer an older build: say so, so nobody installs
+        // it thinking it is an update.
+        m_text_up_info->SetLabel(wxString::Format(_L("This is older than the installed version: %s"), version));
     else if (m_install_in_app)
         m_text_up_info->SetLabel(wxString::Format(_L("New version available: %s"), version));
     else
@@ -575,6 +579,11 @@ void UpdateVersionDialog::set_channel_label(const wxString& label)
 {
     if (m_text_channel != nullptr)
         m_text_channel->SetLabel(label);
+}
+
+void UpdateVersionDialog::set_downgrade(bool downgrade)
+{
+    m_downgrade = downgrade;
 }
 
 void UpdateVersionDialog::set_release_url(const wxString& url)
