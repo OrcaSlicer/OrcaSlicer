@@ -1,5 +1,7 @@
 #include "ReleaseNote.hpp"
 #include "I18N.hpp"
+#include "format.hpp"
+#include "libslic3r_version.h"
 
 #include "bambu_networking.hpp"
 #include "libslic3r/Utils.hpp"
@@ -546,7 +548,8 @@ void UpdateVersionDialog::update_version_info(wxString release_note, wxString ve
     else if (m_downgrade)
         // A channel switch can offer an older build: say so, so nobody installs
         // it thinking it is an update.
-        m_text_up_info->SetLabel(wxString::Format(_L("This is older than the installed version: %s"), version));
+        // TRN %1% is the version on offer, %2% the version installed now.
+        m_text_up_info->SetLabel(format_wxstr(_L("Version %1% is older than the installed version, %2%."), version, SoftFever_VERSION));
     else if (m_install_in_app)
         m_text_up_info->SetLabel(wxString::Format(_L("New version available: %s"), version));
     else
