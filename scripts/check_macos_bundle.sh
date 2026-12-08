@@ -57,7 +57,9 @@ expect() {
 }
 
 # Sparkle compares CFBundleVersion as a number, so it must be digits and must grow
-# between builds. A build without a timestamp writes 0, which every release outranks.
+# between builds. The number packs the version ahead of the timestamp (a later build
+# of an older version still sorts lower), and a build without a timestamp writes 0,
+# which every release outranks.
 version=$(value_of CFBundleVersion)
 if [[ -z $version ]]; then
     fail "$plist: CFBundleVersion is missing"

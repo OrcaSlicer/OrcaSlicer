@@ -407,11 +407,32 @@ else ()
         set(MACOSX_BUNDLE_ICON_FILE Icon.icns)
         set(MACOSX_BUNDLE_BUNDLE_NAME "OrcaSlicer")
         set(MACOSX_BUNDLE_SHORT_VERSION_STRING ${SoftFever_VERSION})
-        # Sparkle orders updates by CFBundleVersion, so it has to differ between builds
-        # and grow over time. The build timestamp is already required of a release; its
-        # digits alone keep it an integer, e.g. 2026-11-30T12:34:56Z -> 20261130123456.
+        # Sparkle orders updates by CFBundleVersion alone, so the version has to come
+        # before the time: a patch of an older release, built later, must not outrank a
+        # newer one. rank = major*10000 + minor*100 + patch (2.6.0 -> 20600), then a slot
+        # that puts the final release of a version above every prerelease of it
+        # (a later-built rc must not be offered to a user on the final), then the
+        # timestamp to the minute. rank * 10^13 is 2.06e17 for 2.6.0, inside the
+        # 64-bit integer Sparkle reads; the limits are a major up to 92 and a patch
+        # below 100. Two builds of one version order by time unless they land in the
+        # same minute. The build timestamp is already required of a release, e.g.
+        # 2026-11-30T12:34:56Z -> 202611301234.
         if (ORCA_BUILD_TIMESTAMP)
-            string(REGEX REPLACE "[^0-9]" "" _orca_bundle_version "${ORCA_BUILD_TIMESTAMP}")
+            string(REGEX REPLACE "[^0-9]" "" _orca_timestamp "${ORCA_BUILD_TIMESTAMP}")
+            string(LENGTH "${_orca_timestamp}" _orca_timestamp_len)
+            if ("${_orca_timestamp_len}" GREATER 12)
+                string(SUBSTRING "${_orca_timestamp}" 0 12 _orca_timestamp)
+            endif ()
+            math(EXPR _orca_version_rank
+                "${ORCA_VERSION_MAJOR} * 10000 + ${ORCA_VERSION_MINOR} * 100 + ${ORCA_VERSION_PATCH}")
+            # A suffix (-dev, -rc1, -beta, -alpha) makes it a prerelease.
+            if ("${SoftFever_VERSION}" MATCHES "-")
+                set(_orca_release_slot 0)
+            else ()
+                set(_orca_release_slot 1000000000000)
+            endif ()
+            math(EXPR _orca_bundle_version
+                "${_orca_version_rank} * 10000000000000 + ${_orca_release_slot} + ${_orca_timestamp}")
             set(MACOSX_BUNDLE_BUNDLE_VERSION "${_orca_bundle_version}")
         else ()
             # A developer build has nothing to order by, and an empty CFBundleVersion is
