@@ -1,7 +1,7 @@
 {
   "type": "machine_model",
   "name": "Namma ANA 300 HT",
-  "model_id": "ANA300 HT",
+  "model_id": "namma-namma-ana-300-ht",
   "nozzle_diameter": "0.4;0.6;0.8",
   "family": "ANA",
   "machine_tech": "FFF",

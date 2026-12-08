@@ -1,9 +1,0 @@
-{
-  "type": "process",
-  "name": "0.16mm Quality @Namma ANA 600 0.4 nozzle",
-  "inherits": "fdm_process_single_0.16",
-  "from": "system",
-  "setting_id": "UNd2gPzQeZIkghGr",
-  "instantiation": "true",
-  "compatible_printers": ["Namma ANA 600 0.4 nozzle", "Namma ANA 600 0.4 nozzle - COPY MODE", "Namma ANA 600 0.4 nozzle - MIRROR MODE"]
-}

@@ -1,0 +1,12 @@
+{
+  "type": "filament",
+  "name": "Namma N-TPU @Namma ANA 300XV2",
+  "renamed_from": "Namma N-TPU @Namma ANA 300V2",
+  "inherits": "fdm_filament_tpu",
+  "from": "system",
+  "setting_id": "vw8m2yN41xPJOcNY",
+  "filament_id": "OFMw1kUo",
+  "instantiation": "true",
+  "filament_max_volumetric_speed": ["5"],
+  "compatible_printers": ["Namma ANA 300X V2 0.8 nozzle"]
+}

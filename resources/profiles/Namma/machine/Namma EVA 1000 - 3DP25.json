@@ -1,7 +1,7 @@
 {
   "type": "machine_model",
   "name": "Namma EVA 1000 - 3DP25",
-  "model_id": "EVA10003DP25",
+  "model_id": "namma-namma-eva-1000-3dp25",
   "nozzle_diameter": "3.0",
   "family": "EVA",
   "machine_tech": "FFF",

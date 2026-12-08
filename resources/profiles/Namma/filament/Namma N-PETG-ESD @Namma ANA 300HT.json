@@ -1,7 +1,7 @@
 {
   "type": "filament",
   "name": "Namma N-PETG-ESD @Namma ANA 300HT",
-  "inherits": "Namma N-PETG-ESD @Namma ANA 300",
+  "inherits": "Namma N-PETG-ESD @Namma ANA 300X",
   "from": "system",
   "setting_id": "XLZi7HNifTa6qu0O",
   "filament_id": "OF0fnvGC",

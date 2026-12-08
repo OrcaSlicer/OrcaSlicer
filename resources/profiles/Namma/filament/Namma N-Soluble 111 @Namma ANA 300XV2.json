@@ -1,0 +1,12 @@
+{
+  "type": "filament",
+  "name": "Namma N-Soluble 111 @Namma ANA 300XV2",
+  "renamed_from": "Namma N-Soluble 111 @Namma ANA 300V2",
+  "inherits": "fdm_filament_soluble_111",
+  "from": "system",
+  "setting_id": "JZujbIWzvQxtKg63",
+  "filament_id": "OF39aEPW",
+  "instantiation": "true",
+  "pressure_advance": ["0.015"],
+  "compatible_printers": ["Namma ANA 300X V2 0.8 nozzle"]
+}
