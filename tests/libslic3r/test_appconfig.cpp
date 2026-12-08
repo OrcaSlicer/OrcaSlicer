@@ -394,3 +394,19 @@ TEST_CASE("AppConfig keeps only the preview drag modes it knows", "[AppConfig]")
         REQUIRE(config.get(key) == "off");
     }
 }
+
+TEST_CASE("Signing in releases the pre-wizard stealth default", "[AppConfig]") {
+    AppConfig config;
+    CHECK(config.get_stealth_mode());
+
+    config.set_cloud_logged_in(true);
+    CHECK_FALSE(config.get_stealth_mode());
+}
+
+TEST_CASE("The Stealth mode setting stays on after sign-in", "[AppConfig]") {
+    AppConfig config;
+    config.set("app", "stealth_mode", true);
+    config.set_cloud_logged_in(true);
+
+    CHECK(config.get_stealth_mode());
+}

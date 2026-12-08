@@ -674,7 +674,7 @@ nlohmann::json view_state(Plater& plater);
 
 // The page of the main window's notebook that view_set's `tab` names, of `pages`, the notebook's page ids: the page
 // of one of the words of kTabWords (CommandCatalog.hpp), device being the page monitor; else the page of that id,
-// when no word names that page (a plugin's page, the web Device page); else nothing.
+// when no word names that page (a plugin's page); else nothing.
 std::optional<std::string> view_tab_page(const std::string& tab, const std::vector<std::string>& pages);
 
 // The camera view_set leaves, as its reply's camera_state and app_state.camera give it: type ("ortho"

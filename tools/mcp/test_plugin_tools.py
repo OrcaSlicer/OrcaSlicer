@@ -500,8 +500,10 @@ def main():
         # --- The plugin unloads, as a person unticks it in the Plugins dialog. ---
         check("the auto-answer rule the plugin set lasts while it is loaded", RULE in rules(), rules())
         orca.call("action_run", id="orca_command:open_plugins:orca")
-        untick = orca.call_raw("widget_click", {"target": {"css": f'label.plugin-checkbox:has(input[data-plugin-key="{PLUGIN}"])',
-                                                       "within": "Plugins"}})
+        # The row's own switch, not a capability's: its visible input, as the page lists it, and no
+        # presentation class, which the dialog renames.
+        css = f'div.plugin-row[data-plugin-key="{PLUGIN}"] .check-cell input[type="checkbox"]'
+        untick = orca.call_raw("widget_click", {"target": {"css": css, "within": "Plugins"}})
         check("the Plugins dialog unticks the plugin", not untick.get("isError"), untick)
         def withdrawn():
             gone = orca.call_raw("tool_describe", {"tool": operation_name})
