@@ -121,11 +121,9 @@ private:
 
 bool cad_feature_on() { return wxGetApp().is_enable_cad_feature(); }
 
-#ifdef _WIN32
-// The Microsoft Store package declares its file associations in its manifest, so the dialog shows a link to Windows'
-// settings in place of the checkboxes.
+// A Store package cannot be updated from here and declares its file associations in its manifest. The channel setting
+// is hidden too, because the Store ships only stable releases.
 bool not_in_store_package() { return !is_running_in_msix(); }
-#endif
 
 std::vector<Preference> build_table()
 {
@@ -532,6 +530,7 @@ std::vector<Preference> build_table()
     Preference& update_channel = t.choice("update_channel", L("Update channel"),
                                           {{"stable", L("Stable")}, {"prerelease", L("Pre-Release")}},
                                           {L("Choose which releases Orca Slicer offers as updates.")});
+    update_channel.shown       = not_in_store_package;
     // TRN %1% is the key of a setting of the Preferences dialog; the sentence says why a script may not change it.
     update_channel.refused     = L("%1%: changing the update channel checks for updates and discards the downloaded one.");
     t.checkbox("sync_user_preset", L("Auto sync user presets (Printer/Filament/Process)"));

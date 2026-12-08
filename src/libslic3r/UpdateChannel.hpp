@@ -42,6 +42,12 @@ bool          in_app_install_supported(InstallFlavour flavour);
 // The app cannot replace itself, but the matching asset is downloaded directly (WindowsPortable, LinuxAppImage).
 bool          is_download_only(InstallFlavour flavour);
 
+// The channel this install may offer, from the stored key. The Store only ships the
+// stable channel, so a Store install is Stable whatever the setting says; the setting
+// is hidden there. Read where the channel is chosen, not inside resolve_update, which
+// would then report a candidate of another channel than the one asked for.
+UpdateChannel effective_update_channel(const std::string& stored_key, InstallFlavour flavour);
+
 struct UpdateAsset {
     std::string name;    // e.g. OrcaSlicer_Windows_Installer_V2.5.0_x64.exe
     std::string url;     // browser_download_url

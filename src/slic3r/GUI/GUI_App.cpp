@@ -6668,11 +6668,11 @@ void GUI_App::check_new_version_sf(bool show_tips, int by_user)
     }
 
     // Read on the UI thread: the response is resolved on the Http worker thread.
-    const UpdateChannel  channel            = update_channel_from_key(app_config->update_channel());
+    const InstallFlavour flavour            = current_install_flavour();
+    const UpdateChannel  channel            = effective_update_channel(app_config->update_channel(), flavour);
     const std::string    install_root       = app_install_root();
     const std::string    installed_artifact = app_config->installed_artifact(install_root);
     const std::string    installed_channel  = app_config->installed_channel(install_root);
-    const InstallFlavour flavour            = current_install_flavour();
 
     auto http = Http::get(version_check_url);
     maybe_attach_updater_signature(http, query_string, version_check_url);
@@ -6690,12 +6690,12 @@ void GUI_App::check_new_version_sf(bool show_tips, int by_user)
           // Both answers are applied on the UI thread. While the update dialog is modal it owns
           // the candidate it shows, so a check that completes meanwhile is dropped rather than
           // replacing or clearing that candidate under the user.
-          auto clear_candidate = [this, by_user, channel] {
+          auto clear_candidate = [this, by_user, channel, flavour] {
             if (m_update_dialog_open)
                 return;
             // The channel may have changed while the request was in flight: a reply for
             // the old one must not clear the candidate of the new one.
-            if (update_channel_from_key(this->app_config->update_channel()) != channel)
+            if (effective_update_channel(this->app_config->update_channel(), flavour) != channel)
                 return;
             m_update_candidate = UpdateCandidate();
             // The notification is gone, so the same candidate must be able to notify
@@ -6743,11 +6743,11 @@ void GUI_App::check_new_version_sf(bool show_tips, int by_user)
                 return;
             }
 
-            GUI::wxGetApp().CallAfter([this, by_user, candidate] {
+            GUI::wxGetApp().CallAfter([this, by_user, candidate, flavour] {
                 if (m_update_dialog_open)
                     return;
                 // The channel may have changed while the request was in flight.
-                if (update_channel_from_key(this->app_config->update_channel()) != candidate.channel) {
+                if (effective_update_channel(this->app_config->update_channel(), flavour) != candidate.channel) {
                     m_update_candidate = UpdateCandidate();
                     return;
                 }

@@ -723,6 +723,17 @@ TEST_CASE("The Store offers only the stable channel", "[UpdateChannel]")
     CHECK(prerelease.reason == "store_channel");
 }
 
+TEST_CASE("A Store install reads the stored channel as stable", "[UpdateChannel]")
+{
+    // The setting is hidden in a Store install, but a value left from another install
+    // must not make it fetch the Pre-Release feed.
+    CHECK(effective_update_channel("prerelease", InstallFlavour::Msix) == UpdateChannel::Stable);
+    CHECK(effective_update_channel("stable", InstallFlavour::Msix) == UpdateChannel::Stable);
+    CHECK(effective_update_channel("prerelease", InstallFlavour::WindowsInstaller) == UpdateChannel::PreRelease);
+    CHECK(effective_update_channel("stable", InstallFlavour::WindowsInstaller) == UpdateChannel::Stable);
+    CHECK(effective_update_channel("", InstallFlavour::LinuxAppImage) == UpdateChannel::Stable);
+}
+
 TEST_CASE("An AppImage update takes the main build over a discontinued _belt build", "[UpdateChannel]")
 {
     // The _belt asset is listed first in the release.

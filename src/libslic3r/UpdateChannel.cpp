@@ -173,6 +173,13 @@ UpdateChannel update_channel_from_key(const std::string& key)
     return UpdateChannel::Stable;
 }
 
+UpdateChannel effective_update_channel(const std::string& stored_key, InstallFlavour flavour)
+{
+    if (flavour == InstallFlavour::Msix)
+        return UpdateChannel::Stable;
+    return update_channel_from_key(stored_key);
+}
+
 std::string sparkle_channel_key(UpdateChannel channel)
 {
     // Pre-Release is a channel inside the one feed, on top of the default channel
