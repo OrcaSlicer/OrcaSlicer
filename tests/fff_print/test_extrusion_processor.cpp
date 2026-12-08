@@ -809,6 +809,108 @@ TEST_CASE("Speed-up sampling retains an overhang between supported endpoints", "
     }
 }
 
+// The speeds of a 0.4mm wide outer wall printed at y = 0.2mm from x = `from` to x = `to`, over a layer below with the
+// outline `lower_outline`. The wall speed is 60mm/s, and a 10% overhang asks for 120mm/s.
+static std::vector<ProcessedPoint> straight_wall_speeds(const Polygon &lower_outline, double from, double to)
+{
+    Print print;
+    Model model;
+    init_print({cube(1.0)}, print, model);
+    PrintObject *object = print.get_object(0);
+    Layer *lower = object->add_layer(0, 0.2, 0.2, 0.1);
+    Layer *upper = object->add_layer(1, 0.2, 0.4, 0.3);
+    upper->lower_layer = lower;
+    lower->lslices = {ExPolygon(lower_outline)};
+    ExtrusionQualityEstimator estimator;
+    estimator.set_current_object(object);
+    estimator.prepare_for_new_layer(object, upper);
+    ExtrusionPath path(erExternalPerimeter, 0.08, 0.4f, 0.2f);
+    path.polyline.points = {Point3::new_scale(from, 0.2, 0), Point3::new_scale(to, 0.2, 0)};
+    return estimator.estimate_extrusion_quality(path, ConfigOptionPercents({100, 90, 50, 0}),
+        ConfigOptionFloatsOrPercents({{60.f, false}, {120.f, false}, {20.f, false}, {60.f, false}}), 60.f, 60.f, false,
+        -1.f, 200.f);
+}
+
+// The speed of the segment of a straight wall along x that x lies on, or -1 where it lies on none.
+static float speed_at(const std::vector<ProcessedPoint> &points, double x)
+{
+    for (size_t i = 0; i + 1 < points.size(); ++i) {
+        const double a = unscale_(points[i].p.x());
+        const double b = unscale_(points[i + 1].p.x());
+        if (std::min(a, b) <= x && x <= std::max(a, b))
+            return points[i].speed;
+    }
+    return -1.f;
+}
+
+// Regression: a line prints at the speed of its slower end, and lines under 2mm were not split at speed-ups. A 3mm
+// wall read its overhang only at the probe in its middle, between its supported ends, so it printed at the wall speed
+// along its whole length.
+TEST_CASE("A short wall speeds up over an overhang between its supported ends", "[ExtrusionProcessor][Regression]")
+{
+    // Under the middle 2mm of the wall the layer below stops 0.04mm short of the wall's outer edge, a 10% overhang.
+    const std::vector<ProcessedPoint> points = straight_wall_speeds(Polygon{
+        Point::new_scale(-5, 0), Point::new_scale(1.5, 0), Point::new_scale(1.5, 0.04), Point::new_scale(3.5, 0.04),
+        Point::new_scale(3.5, 0), Point::new_scale(10, 0), Point::new_scale(10, 10), Point::new_scale(-5, 10)}, 1., 4.);
+
+    double sped_up = 0.;
+    for (size_t i = 0; i + 1 < points.size(); ++i) {
+        const double from = unscale_(points[i].p.x());
+        const double to   = unscale_(points[i + 1].p.x());
+        CAPTURE(from, to);
+        if (points[i].speed > 61.f) {
+            // Only over the overhang, at the speed it asks for.
+            CHECK(from >= 1.5 - EPSILON);
+            CHECK(to <= 3.5 + EPSILON);
+            CHECK_THAT(points[i].speed, Catch::Matchers::WithinAbs(120., 0.1));
+            sped_up += to - from;
+        } else
+            CHECK_THAT(points[i].speed, Catch::Matchers::WithinAbs(60., 0.1));
+    }
+    REQUIRE(sped_up > 1.);
+}
+
+// Regression: of two cuts closer together than min_spacing, the first along the line was kept. On a short wall ending
+// over an overhang, that was the cut on the supported side of the step one way round and the one on its sped-up side
+// the other way round, so the same wall sped up only when printed towards its supported end.
+TEST_CASE("A short wall speeds up the same whichever way it is printed", "[ExtrusionProcessor][Regression]")
+{
+    // The layer below steps in by 0.04mm, a 10% overhang, at x = 0.73mm. The cuts of a wall from 0 to 1.3mm fall at
+    // about 0.6mm, which reads as supported, and 0.66mm, which is near enough to the step to speed up part way.
+    const Polygon outline{Point::new_scale(-5, 0), Point::new_scale(0.73, 0), Point::new_scale(0.73, 0.04),
+                          Point::new_scale(10, 0.04), Point::new_scale(10, 10), Point::new_scale(-5, 10)};
+    const std::vector<ProcessedPoint> forward  = straight_wall_speeds(outline, 0., 1.3);
+    const std::vector<ProcessedPoint> backward = straight_wall_speeds(outline, 1.3, 0.);
+
+    for (double x = 0.025; x < 1.3; x += 0.05) {
+        CAPTURE(x);
+        CHECK_THAT(speed_at(forward, x), Catch::Matchers::WithinAbs(speed_at(backward, x), 0.1));
+    }
+    // The part of the wall over the overhang speeds up.
+    REQUIRE(speed_at(forward, 1.) > 61.f);
+}
+
+// Of two such cuts, one that slows the wall down must win over one that speeds it up, whichever way the wall is
+// printed: keeping the faster cut instead dropped the slowdown.
+TEST_CASE("A short wall keeps a slowdown beside a speed-up whichever way it is printed", "[ExtrusionProcessor][Regression]")
+{
+    // As above, but a narrow pocket 0.15mm deep in the layer below ends just past the cut at about 0.6mm, which reads
+    // a 37.5% overhang and slows down, while the cut at about 0.66mm still reads a speed-up.
+    const Polygon outline{Point::new_scale(-5, 0), Point::new_scale(0.5, 0), Point::new_scale(0.5, 0.15),
+                          Point::new_scale(0.605, 0.15), Point::new_scale(0.605, 0), Point::new_scale(0.73, 0),
+                          Point::new_scale(0.73, 0.04), Point::new_scale(10, 0.04), Point::new_scale(10, 10),
+                          Point::new_scale(-5, 10)};
+    const std::vector<ProcessedPoint> forward  = straight_wall_speeds(outline, 0., 1.3);
+    const std::vector<ProcessedPoint> backward = straight_wall_speeds(outline, 1.3, 0.);
+
+    for (double x = 0.025; x < 1.3; x += 0.05) {
+        CAPTURE(x);
+        CHECK_THAT(speed_at(forward, x), Catch::Matchers::WithinAbs(speed_at(backward, x), 0.1));
+    }
+    // Each piece of the wall runs into the slowed cut at one of its ends, so none of it speeds up.
+    REQUIRE(speed_at(forward, 1.) < 59.f);
+}
+
 TEST_CASE("Only detected curled edges cancel an overhang speed-up", "[ExtrusionProcessor][Regression]")
 {
     const bool curled = GENERATE(false, true);
