@@ -860,8 +860,13 @@ installed:
   ; all-users one otherwise; .onInit set the context either way.
   CreateDirectory "$SMPROGRAMS\${APP_NAME}"
   CreateShortCut "$SMPROGRAMS\${APP_NAME}\${APP_NAME}.lnk" "$INSTDIR\${APP_EXE}"
-  CreateShortCut "$SMPROGRAMS\${APP_NAME}\Uninstall ${APP_NAME}.lnk" "$INSTDIR\${UNINST_EXE}"
   CreateShortCut "$DESKTOP\${APP_NAME}.lnk" "$INSTDIR\${APP_EXE}"
+  ; No uninstall shortcut: Windows recommends that users uninstall from Settings
+  ; > Apps. The 2.5.x installer's own Uninstall.lnk is deleted here, or it would
+  ; sit beside the new entry, and would be left behind after an uninstall. The
+  ; one an earlier build of this branch wrote goes too.
+  Delete "$SMPROGRAMS\${APP_NAME}\Uninstall.lnk"
+  Delete "$SMPROGRAMS\${APP_NAME}\Uninstall ${APP_NAME}.lnk"
 
   ; An Apps & features entry that names a tree this run replaced, or a tree that
   ; is gone, would be a second OrcaSlicer in the installed-apps list. This user's
@@ -1179,6 +1184,7 @@ un_records_done:
 
   StrCmp $R9 "1" 0 un_recorded
   Delete "$SMPROGRAMS\${APP_NAME}\${APP_NAME}.lnk"
+  Delete "$SMPROGRAMS\${APP_NAME}\Uninstall.lnk"
   Delete "$SMPROGRAMS\${APP_NAME}\Uninstall ${APP_NAME}.lnk"
   RMDir  "$SMPROGRAMS\${APP_NAME}"
   Delete "$DESKTOP\${APP_NAME}.lnk"
