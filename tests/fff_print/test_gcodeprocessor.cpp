@@ -31,6 +31,7 @@
 #include <initializer_list>
 #include <ios>
 #include <iterator>
+#include <map>
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/Point.hpp"
 #include <set>
@@ -664,6 +665,47 @@ TEST_CASE("Each extrusion weighs its filament's density", "[GCodeProcessor]")
     CHECK_THAT((plate - light).dot(dense - light) / (dense - light).squaredNorm(), Catch::Matchers::WithinAbs(0.75, 0.01));
 }
 
+TEST_CASE("Prime tower volume is credited to the filament that extruded it", "[GCodeProcessor][Regression]")
+{
+    // T0 prints a sparse tower stretch of 2 mm of filament with no tool change block around it, then a
+    // tool change block switches to T1, which purges 1 mm. Both filaments share one nozzle, or each
+    // has its own.
+    const bool own_nozzles = GENERATE(false, true);
+    FullPrintConfig config;
+    config.gcode_flavor.value       = gcfMarlinFirmware;
+    config.filament_diameter.values = { 1.75, 1.75 };
+    config.filament_map.values      = own_nozzles ? std::vector<int>{ 1, 2 } : std::vector<int>{ 1, 1 };
+    if (own_nozzles) {
+        config.nozzle_diameter.values = { 0.4, 0.4 };
+        config.nozzle_volume.values   = { 0., 0. };
+    }
+    const std::string tower       = "; FEATURE: " + ExtrusionEntity::role_to_string(erWipeTower) + "\n";
+    const std::string tower_start = ";" + GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_Tower_Start) + "\n";
+    const std::string tower_end   = ";" + GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_Tower_End) + "\n";
+    const std::string gcode = "M83\nG90\nT0\n; CHANGE_LAYER\nG1 X10 Y10 Z0.2 F12000\n" + tower +
+                              "G1 X20 Y10 E1\nG1 X20 Y20 E1\n" + tower_start + "T1\n" + tower + "G1 X30 Y20 E1\n" + tower_end;
+
+    // s_IsBBLPrinter selects the "; FEATURE: " tags this G-code uses.
+    const bool       was_bbl_printer = GCodeProcessor::s_IsBBLPrinter;
+    const ScopeGuard restore_bbl_printer([was_bbl_printer] { GCodeProcessor::s_IsBBLPrinter = was_bbl_printer; });
+    GCodeProcessor::s_IsBBLPrinter = true;
+    GCodeProcessor processor;
+    processor.reset();
+    processor.initialize("tower.gcode");
+    processor.initialize_result_moves();
+    processor.apply_config(config);
+    processor.process_buffer(gcode);
+    processor.finalize(false);
+
+    INFO("own nozzles " << own_nozzles);
+    const std::map<size_t, double> &volumes    = processor.result().print_statistics.wipe_tower_volumes_per_extruder;
+    const double                    mm3_per_mm = PI / 4. * 1.75 * 1.75;
+    REQUIRE(volumes.count(0) == 1);
+    REQUIRE(volumes.count(1) == 1);
+    CHECK_THAT(volumes.at(0), Catch::Matchers::WithinRel(2. * mm3_per_mm, 0.01));
+    CHECK_THAT(volumes.at(1), Catch::Matchers::WithinRel(1. * mm3_per_mm, 0.01));
+}
+
 namespace {
 
 const std::string OUTER_OVERHANG_TAG = "; OUTER_OVERHANG_WALL\n";
@@ -1091,6 +1133,29 @@ TEST_CASE("A cube on the 64th nozzle of a 64-nozzle printer slices, and fails th
 
 namespace {
 
+// Streams G-code through the processor for a Klipper printer and returns its moves.
+std::vector<GCodeProcessorResult::MoveVertex> process_klipper_stream(const std::string &gcode)
+{
+    FullPrintConfig config;
+    config.gcode_flavor.value = gcfKlipper;
+    GCodeProcessor processor;
+    processor.reset();
+    processor.initialize("klipper.gcode");
+    processor.initialize_result_moves();
+    processor.apply_config(config);
+    processor.process_buffer(gcode);
+    processor.finalize(false);
+    return std::move(processor.result().moves);
+}
+
+std::vector<GCodeProcessorResult::MoveVertex> extrusions_of(const std::vector<GCodeProcessorResult::MoveVertex> &moves)
+{
+    std::vector<GCodeProcessorResult::MoveVertex> extrusions;
+    std::copy_if(moves.begin(), moves.end(), std::back_inserter(extrusions),
+                 [](const GCodeProcessorResult::MoveVertex &move) { return move.type == EMoveType::Extrude; });
+    return extrusions;
+}
+
 struct VirtualFlushEstimate
 {
     double time;
@@ -1130,6 +1195,78 @@ VirtualFlushEstimate estimate_virtual_flush(const std::string &indent, bool load
 }
 
 } // namespace
+
+TEST_CASE("Klipper RESTORE_GCODE_STATE undoes a G92 made after SAVE_GCODE_STATE", "[GCodeProcessor][Regression]")
+{
+    // GH #17428: start G-code raised Z, saved the state, set Z0 and restored it.
+    const std::string name = GENERATE(std::string(), std::string(" NAME=preview_test"));
+    INFO("state name '" << name << "'");
+    const auto extrusions = extrusions_of(process_klipper_stream("G90\nM83\nG1 Z12 F600\n"
+                                                                 "SAVE_GCODE_STATE" + name + "\n"
+                                                                 "G92 Z0\n"
+                                                                 "RESTORE_GCODE_STATE" + name + "\n"
+                                                                 "G1 X10 Y10 Z0.25 F3000\nG1 X30 Y10 E1\n"));
+    REQUIRE_FALSE(extrusions.empty());
+    CHECK_THAT(extrusions.back().position.z(), Catch::Matchers::WithinAbs(0.25, 1e-5));
+}
+
+TEST_CASE("Klipper RESTORE_GCODE_STATE restores only the state with its name", "[GCodeProcessor]")
+{
+    const auto extrusions = extrusions_of(process_klipper_stream("G90\nM83\nG1 Z12 F600\n"
+                                                                 "SAVE_GCODE_STATE NAME=a\n"
+                                                                 "G92 Z0\n"
+                                                                 "RESTORE_GCODE_STATE NAME=b\n"
+                                                                 "G1 X10 Y10 Z0.25 F3000\nG1 X30 Y10 E1\n"));
+    REQUIRE_FALSE(extrusions.empty());
+    // No state "b" was saved, so the G92 offset stays, as on the printer.
+    CHECK_THAT(extrusions.back().position.z(), Catch::Matchers::WithinAbs(12.25, 1e-5));
+}
+
+TEST_CASE("Klipper RESTORE_GCODE_STATE reads its name up to a trailing comment", "[GCodeProcessor]")
+{
+    const auto extrusions = extrusions_of(process_klipper_stream("G90\nM83\nG1 Z12 F600\n"
+                                                                 "SAVE_GCODE_STATE NAME=park\n"
+                                                                 "G92 Z0\n"
+                                                                 "RESTORE_GCODE_STATE NAME=park;back\n"
+                                                                 "G1 X10 Y10 Z0.25 F3000\nG1 X30 Y10 E1\n"));
+    REQUIRE_FALSE(extrusions.empty());
+    // State "park" is restored, so the G92 offset is gone.
+    CHECK_THAT(extrusions.back().position.z(), Catch::Matchers::WithinAbs(0.25, 1e-5));
+}
+
+TEST_CASE("Klipper RESTORE_GCODE_STATE MOVE=1 travels back to the saved position", "[GCodeProcessor]")
+{
+    // The state is saved at X20 Y20 Z1 with F3000 (50 mm/s). MOVE_SPEED is in mm/s.
+    const bool  with_move_speed = GENERATE(false, true);
+    const float travel_speed    = with_move_speed ? 80.f : 50.f;
+    CAPTURE(with_move_speed);
+    const auto moves = process_klipper_stream(std::string("G90\nM83\nG1 X20 Y20 Z1 F3000\n"
+                                                          "SAVE_GCODE_STATE NAME=park\n"
+                                                          "G1 X100 Y100 Z5 F6000\n"
+                                                          "RESTORE_GCODE_STATE NAME=park MOVE=1") +
+                                              (with_move_speed ? " MOVE_SPEED=80" : "") + "\nG91\nG1 X10 E1\n");
+    // The restore is the last travel. It ends at the saved position, so the extrusion is drawn from there.
+    const auto last_travel = std::find_if(moves.rbegin(), moves.rend(),
+                                          [](const GCodeProcessorResult::MoveVertex &move) { return move.type == EMoveType::Travel; });
+    REQUIRE(last_travel != moves.rend());
+    REQUIRE(last_travel != moves.rbegin());
+    const GCodeProcessorResult::MoveVertex &travel    = *last_travel;
+    const GCodeProcessorResult::MoveVertex &extrusion = moves.back();
+    // Every move after the restore's travel belongs to the extrusion.
+    CHECK(std::all_of(moves.rbegin(), last_travel,
+                      [](const GCodeProcessorResult::MoveVertex &move) { return move.type == EMoveType::Extrude; }));
+    CHECK_THAT(travel.position.x(), Catch::Matchers::WithinAbs(20., 1e-5));
+    CHECK_THAT(travel.position.y(), Catch::Matchers::WithinAbs(20., 1e-5));
+    CHECK_THAT(travel.position.z(), Catch::Matchers::WithinAbs(1., 1e-5));
+    CHECK_THAT(travel.feedrate, Catch::Matchers::WithinAbs(travel_speed, 1e-3));
+
+    // G91 after the restore: the relative move starts from X20 Y20 Z1, at the restored 50 mm/s.
+    CHECK(extrusion.type == EMoveType::Extrude);
+    CHECK_THAT(extrusion.position.x(), Catch::Matchers::WithinAbs(30., 1e-5));
+    CHECK_THAT(extrusion.position.y(), Catch::Matchers::WithinAbs(20., 1e-5));
+    CHECK_THAT(extrusion.position.z(), Catch::Matchers::WithinAbs(1., 1e-5));
+    CHECK_THAT(extrusion.feedrate, Catch::Matchers::WithinAbs(50., 1e-3));
+}
 
 TEST_CASE("Indented virtual commands and tags count in the estimate like unindented ones", "[GCodeProcessor][Regression]")
 {
