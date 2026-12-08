@@ -103,8 +103,13 @@ void start()
 void check_now()
 {
     SPUStandardUpdaterController* updater_controller = controller();
-    if (updater_controller != nil)
+    if (updater_controller != nil) {
         [updater_controller.updater checkForUpdates];
+        return;
+    }
+    // A check the user asked for must answer, even when this bundle carries no
+    // feed or no public key to verify it with.
+    Slic3r::GUI::wxGetApp().no_update_checker();
 }
 
 void channel_changed()
