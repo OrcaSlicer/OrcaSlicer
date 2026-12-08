@@ -98,12 +98,4 @@ bool trim_process_memory()
     return trimmed;
 }
 
-void initialize_memory_allocator()
-{
-#if defined(__linux__) && defined(__GLIBC__)
-    mallopt(M_TRIM_THRESHOLD, 128 * 1024);
-    mallopt(M_MMAP_THRESHOLD, 128 * 1024);
-#endif
-}
-
 } // namespace Slic3r
