@@ -107,15 +107,19 @@ nlohmann::json bbl_info(const nlohmann::json& dialog_entries, const nlohmann::js
     return document;
 }
 
+nlohmann::json bbl_action_row(const std::string& code, const std::string& image,
+                              const std::vector<int>& actions, const std::string& device)
+{
+    return {{"ecode", code}, {"image", image}, {"actions", actions}, {"device", device}};
+}
+
 nlohmann::json bbl_action(const std::string& code, const std::string& image, const std::vector<int>& actions,
                           const std::string& device)
 {
     nlohmann::json document;
     document["result"] = 0;
     document["ver"]    = 1;
-    document["data"]   = nlohmann::json::array({
-        {{"ecode", code}, {"image", image}, {"actions", actions}, {"device", device}},
-    });
+    document["data"]   = nlohmann::json::array({bbl_action_row(code, image, actions, device)});
     return document;
 }
 
@@ -758,6 +762,89 @@ TEST_CASE("Bambu action images and buttons come from the owning agent", "[ErrorL
     REQUIRE(result->buttons->size() == 2);
     CHECK((*result->buttons)[0] == 5);
     CHECK((*result->buttons)[1] == 11);
+}
+
+TEST_CASE("Bambu resolves legacy flat and bundled action images itself", "[ErrorLookup][BBL]")
+{
+    ScopedResourcesDir resources("error-lookup-bbl-image-resolve");
+    ScopedDataDir      data("error-lookup-bbl-image-resolve");
+
+    write_text(resources.dir / "hms" / "bbl" / "hms_en_094.json",
+               bbl_info(nlohmann::json::array({bbl_entry("80004002", "flat dialog"),
+                                               bbl_entry("80004003", "bundled dialog")}),
+                        nlohmann::json::array())
+                   .dump());
+    // The legacy flat cache root and the bundled vendor root are both resolved by the
+    // agent, so a caller never has to search them itself.
+    write_text(data.dir / "hms" / "local_image" / "legacy-flat.png", "legacy image");
+    write_text(resources.dir / "hms" / "bbl" / "local_image" / "bundled-bbl.png", "bundled image");
+
+    nlohmann::json action;
+    action["result"] = 0;
+    action["ver"]    = 1;
+    action["data"]   = nlohmann::json::array({
+        bbl_action_row("80004002", "legacy-flat.png", {5}, "094"),
+        bbl_action_row("80004003", "bundled-bbl.png", {5}, "094"),
+    });
+    write_text(resources.dir / "hms" / "bbl" / "hms_action_094.json", action.dump());
+
+    BBLPrinterAgent agent;
+    agent.initialize_error_lookup("0940000000000000", "", "en", false);
+
+    const auto legacy = agent.lookup_error(bbl_query("0940000000000000", PrinterErrorKind::dialog, "80004002"));
+    REQUIRE(legacy.has_value());
+    REQUIRE(legacy->image.has_value());
+    const std::string expected_legacy = path_to_utf8(data.dir / "hms" / "local_image" / "legacy-flat.png");
+    CHECK(*legacy->image == expected_legacy);
+    CHECK(utf8_path(*legacy->image).is_absolute());
+
+    const auto bundled = agent.lookup_error(bbl_query("0940000000000000", PrinterErrorKind::dialog, "80004003"));
+    REQUIRE(bundled.has_value());
+    REQUIRE(bundled->image.has_value());
+    const std::string expected_bundled =
+        path_to_utf8(resources.dir / "hms" / "bbl" / "local_image" / "bundled-bbl.png");
+    CHECK(*bundled->image == expected_bundled);
+    CHECK(utf8_path(*bundled->image).is_absolute());
+}
+
+TEST_CASE("A bare Bambu image name is not resolved through Bambu-only folders", "[ErrorLookup][BBL]")
+{
+    ScopedResourcesDir resources("error-lookup-bbl-bare-image");
+    ScopedDataDir      data("error-lookup-bbl-bare-image");
+    const ScopedPrinterModelRegistry registry({
+        {"BBLModel", {"BBLModel"}, "BBL"},
+        {"VendorBModel", {"VendorBModel"}, "VendorB"},
+    });
+
+    write_text(data.dir / "hms" / "local_image" / "flat.png", "legacy flat");
+    // The writable vendor root, not a bundled resource.
+    write_text(data.dir / "hms" / "bbl" / "local_image" / "vendor.png", "vendored");
+    write_text(resources.dir / "hms" / "vendorb" / "local_image" / "shared.png", "vendor B");
+
+    HMSQuery query;
+
+    // Without an advertised model the Bambu agent gets no special search: a bare name
+    // does not reach the Bambu-only local_image folders.
+    const auto no_model = lookup_context(BBL_PRINTER_AGENT_ID, "", "0940000000000000", "en", false);
+    CHECK_FALSE(query.resolve_local_image_path(no_model, "flat.png").has_value());
+    CHECK_FALSE(query.resolve_local_image_path(no_model, "vendor.png").has_value());
+
+    // An advertised Bambu model still reaches the writable vendor folder through the
+    // generic vendor rule.
+    const auto bbl_model = lookup_context(BBL_PRINTER_AGENT_ID, "BBLModel");
+    const auto vendor    = query.resolve_local_image_path(bbl_model, "vendor.png");
+    REQUIRE(vendor.has_value());
+    CHECK(*vendor == path_to_utf8(data.dir / "hms" / "bbl" / "local_image" / "vendor.png"));
+    CHECK(utf8_path(*vendor).is_absolute());
+
+    // The legacy flat folder stays agent-resolved only, and another vendor's image
+    // never leaks into a Bambu context.
+    CHECK_FALSE(query.resolve_local_image_path(bbl_model, "flat.png").has_value());
+    CHECK_FALSE(query.resolve_local_image_path(bbl_model, "shared.png").has_value());
+
+    // A non-Bambu context does not see Bambu images either.
+    const auto vendor_b = lookup_context("", "VendorBModel");
+    CHECK_FALSE(query.resolve_local_image_path(vendor_b, "vendor.png").has_value());
 }
 
 TEST_CASE("Catalogue loading accepts a UTF-8 user-data path", "[ErrorLookup]")

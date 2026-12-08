@@ -95,10 +95,15 @@ public:
 
 public:
     wxString show_error_code(uint32_t error_code);
-    // Recompute the current diagnostic without Show()/Raise(). Used when the task
-    // panel refreshes a dismissed dialog or a device's extra text changes.
+    // Recompute the current diagnostic with the same presentation as
+    // show_error_code(), but without Show()/Raise(). Used when the task panel
+    // refreshes a dismissed dialog or a device's extra text changes.
     wxString update_opcp_message(uint32_t error_code);
     void prepare_for_destroy();
+    // The StatusPanel-managed print-error dialog is hidden on a title-bar close so it
+    // can be restored when the user switches printers back. Other dialogs keep the
+    // default close behaviour and are destroyed when the user closes them.
+    void set_keep_alive_on_close(bool keep_alive) { m_keep_alive_on_close = keep_alive; }
     void     set_action_json(const nlohmann::json &action_json) { m_action_json = action_json; }
 
 protected:
@@ -107,9 +112,16 @@ protected:
 
     wxString parse_error_level(uint32_t error_code);
 
+    // Resolve the code and render it. Returns false when the catalogue suppresses
+    // the dialog; error_msg is then empty and the caller must not show anything.
+    bool render_error_contents(uint32_t error_code, wxString& error_msg);
+
     void update_contents(const wxString& title, const wxString& text, const wxString& error_code,const wxString& image_url, const std::vector<int>& btns);
 
     void on_button_click(ActionButton btn_id);
+    // Send system.uiop once for the displayed error when the user dismisses the
+    // dialog. Programmatic Destroy(), refresh and printer switch never call this.
+    void acknowledge_dismissal();
     void on_webrequest_state(wxWebRequestEvent& evt);
     void on_request_timeout(wxTimerEvent& event);
     void clear_request_timer();
@@ -122,6 +134,10 @@ private:
     MachineObject* m_obj;
 
     uint32_t m_error_code = 0;
+    // Set once when the user dismisses the dialog, by title bar or action button,
+    // so the system.uiop acknowledgement is sent at most once per shown error.
+    bool m_dismiss_ack_sent{ false };
+    bool m_keep_alive_on_close{ false };
     std::unordered_set<Button*> m_used_button;
 
     wxWebRequest web_request;

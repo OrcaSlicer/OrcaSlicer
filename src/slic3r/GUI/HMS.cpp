@@ -54,6 +54,8 @@ static bool agent_network_allowed(const std::string& printer_agent_id)
 {
     if (!network_allowed())
         return false;
+    
+    // This will be updated to be based on the printer agent, whether the hms should be fetched from the cloud or not.
     if (printer_agent_id == BBL_PRINTER_AGENT_ID) {
         Slic3r::AppConfig* config = Slic3r::GUI::wxGetApp().app_config;
         return config && config->get_bool("installed_networking");
@@ -495,20 +497,11 @@ std::optional<std::string> HMSQuery::resolve_local_image_path(const ErrorLookupC
     if (wanted.empty() || wanted == "." || wanted == "..")
         return std::nullopt;
 
-    const bool bbl_context = context.printer_agent_id == BBL_PRINTER_AGENT_ID;
     std::vector<fs::path> image_dirs;
 
-    if (bbl_context) {
-        // Legacy flat Bambu cache and local images are only used for an explicitly
-        // Bambu-owned device.
-        if (!data_dir().empty()) {
-            image_dirs.emplace_back(path_from_utf8(data_dir()) / "hms" / "local_image");
-            image_dirs.emplace_back(path_from_utf8(data_dir()) / "hms" / "bbl" / "local_image");
-        }
-        if (!resources_dir().empty())
-            image_dirs.emplace_back(path_from_native(resources_dir()) / "hms" / "bbl" / "local_image");
-    }
-
+    // The owning agent resolves any image it ships or caches to an absolute path, so
+    // a bare filename only searches the generic vendor and Orca folders. That keeps
+    // one vendor's image from leaking into another vendor's error display.
     std::string vendor_folder;
     if (context.has_advertised_model && !context.model_id.empty())
         vendor_folder = vendor_folder_name(DevPrinterConfigUtil::resolve_printer_vendor_id(context.model_id));

@@ -15,7 +15,6 @@
 #include "bambu_networking.hpp"
 #include "slic3r/Utils/Http.hpp"
 #include "DeviceErrorDialog.hpp"
-#include "slic3r/Utils/NetworkAgentFactory.hpp"
 
 #include "RecenterDialog.hpp"
 #include "CalibUtils.hpp"
@@ -3372,7 +3371,6 @@ void StatusPanel::update_error_message()
     if (!obj) return;
 
     const std::string device = obj->get_dev_id();
-    const bool opcp = obj->printer_agent_id != BBL_PRINTER_AGENT_ID;
     const bool switched = m_error_dialog_device != device;
     if (switched) {
         if (!m_error_dialog_device.empty())
@@ -3388,6 +3386,9 @@ void StatusPanel::update_error_message()
     }
     uint32_t& last_error = m_last_print_errors[device];
     uint64_t& last_generation = m_last_print_error_generations[device];
+    const bool new_error = obj->print_error != last_error || obj->print_error_generation != last_generation;
+    const bool details_changed = m_error_dialog_message != obj->m_opcp_error_message;
+
     if (obj->print_error == 0) {
         error_info_reset();
         if (m_print_error_dlg) {
@@ -3398,7 +3399,7 @@ void StatusPanel::update_error_message()
         m_error_dialog_message.clear();
         m_error_dialog_was_visible.erase(device);
         m_error_task_messages.erase(device);
-    } else if (obj->print_error != last_error || obj->print_error_generation != last_generation) {
+    } else if (new_error) {
         /* clear old dialog */
         if (m_print_error_dlg) {
             m_print_error_dlg->prepare_for_destroy();
@@ -3407,32 +3408,48 @@ void StatusPanel::update_error_message()
 
         /* show device error message*/
         m_print_error_dlg = new DeviceErrorDialog(obj, this);
+        m_print_error_dlg->set_keep_alive_on_close(true);
         wxString error_msg = m_print_error_dlg->show_error_code(obj->print_error);
         m_error_dialog_message = obj->m_opcp_error_message;
         BOOST_LOG_TRIVIAL(info) << "print error: device error code = "<< obj->print_error;
 
-        /* show error message on task panel */
+        /* show error message on task panel; a suppressed entry clears the old text */
         m_error_task_messages[device] = error_msg;
-        if(!error_msg.IsEmpty()) { m_project_task_panel->show_error_msg(error_msg); }
+        if (!error_msg.IsEmpty())
+            m_project_task_panel->show_error_msg(error_msg);
+        else
+            error_info_reset();
     } else if (switched) {
+        // Returning to this device: restore its task text, and reopen the dialog only
+        // when it was still visible when the user switched away.
         if (m_error_dialog_was_visible[device]) {
             m_print_error_dlg = new DeviceErrorDialog(obj, this);
-            wxString error_msg = m_print_error_dlg->show_error_code(obj->print_error);
-            m_error_task_messages[device] = error_msg;
-        } else if (opcp) {
-            // Restore the current diagnostic text without reopening a dismissed dialog.
+            m_print_error_dlg->set_keep_alive_on_close(true);
+            m_error_task_messages[device] = m_print_error_dlg->show_error_code(obj->print_error);
+        } else {
+            // Rebuild the diagnostic display without Show()/Raise() so a dialog the
+            // user dismissed stays dismissed.
             m_print_error_dlg = new DeviceErrorDialog(obj, this);
+            m_print_error_dlg->set_keep_alive_on_close(true);
             m_error_task_messages[device] = m_print_error_dlg->update_opcp_message(obj->print_error);
         }
         m_error_dialog_message = obj->m_opcp_error_message;
         const wxString& error_msg = m_error_task_messages[device];
-        if (!error_msg.empty()) m_project_task_panel->show_error_msg(error_msg);
-    } else if (opcp && m_error_dialog_message != obj->m_opcp_error_message) {
+        if (!error_msg.empty())
+            m_project_task_panel->show_error_msg(error_msg);
+        else
+            error_info_reset();
+    } else if (details_changed) {
+        // Same error with changed supplementary details: refresh the presentation
+        // without reopening a dialog the user dismissed.
         m_error_dialog_message = obj->m_opcp_error_message;
         if (m_print_error_dlg) {
             wxString error_msg = m_print_error_dlg->update_opcp_message(obj->print_error);
             m_error_task_messages[device] = error_msg;
-            m_project_task_panel->show_error_msg(error_msg);
+            if (!error_msg.empty())
+                m_project_task_panel->show_error_msg(error_msg);
+            else
+                error_info_reset();
         }
     }
 

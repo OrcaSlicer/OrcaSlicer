@@ -7,7 +7,6 @@
 #include <wx/simplebook.h>
 #include <wx/toplevel.h>
 #include "slic3r/GUI/Widgets/StateColor.hpp"
-#include <wx/webrequest.h>
 #include <map>
 #include <memory>
 #include "slic3r/GUI/Widgets/TextInput.hpp"
@@ -59,7 +58,6 @@ wxDECLARE_EVENT(EVT_SECONDARY_CHECK_DONE, wxCommandEvent);
 wxDECLARE_EVENT(EVT_SECONDARY_CHECK_RESUME, wxCommandEvent);
 wxDECLARE_EVENT(EVT_UPDATE_NOZZLE, wxCommandEvent);
 wxDECLARE_EVENT(EVT_UPDATE_TEXT_MSG, wxCommandEvent);
-wxDECLARE_EVENT(EVT_ERROR_DIALOG_BTN_CLICKED, wxCommandEvent);
 
 class ReleaseNoteDialog : public DPIDialog
 {
@@ -170,71 +168,6 @@ public:
     VisibleButtons m_button_style; // ORCA VisibleButtons instead ButtonStyle 
     bool not_show_again = false;
     std::string show_again_config_text = "";
-};
-
-class PrintErrorDialog : public DPIFrame
-{
-private:
-    wxWindow* event_parent{ nullptr };
-public:
-    enum PrintErrorButton : int {
-        RESUME_PRINTING = 2,
-        RESUME_PRINTING_DEFECTS = 3,
-        RESUME_PRINTING_PROBELM_SOLVED = 4,
-        STOP_PRINTING = 5,
-        CHECK_ASSISTANT = 6,
-        FILAMENT_EXTRUDED = 7,
-        RETRY_FILAMENT_EXTRUDED = 8,
-        CONTINUE = 9,
-        LOAD_VIRTUAL_TRAY = 10,
-        OK_BUTTON = 11,
-        FILAMENT_LOAD_RESUME = 12,
-        JUMP_TO_LIVEVIEW,
-
-        NO_REMINDER_NEXT_TIME = 23,
-        IGNORE_NO_REMINDER_NEXT_TIME = 25,
-        //LOAD_FILAMENT = 26*/
-        IGNORE_RESUME = 27,
-        PROBLEM_SOLVED_RESUME = 28,
-        TURN_OFF_FIRE_ALARM = 29,
-
-        RETRY_PROBLEM_SOLVED = 34,
-        STOP_DRYING = 35,
-        REMOVE_CLOSE_BTN = 39, // special case, do not show close button
-
-        ERROR_BUTTON_COUNT
-    };
-    PrintErrorDialog(
-        wxWindow* parent,
-        wxWindowID      id = wxID_ANY,
-        const wxString& title = wxEmptyString,
-        const wxPoint& pos = wxDefaultPosition,
-        const wxSize& size = wxDefaultSize,
-        long            style = wxCLOSE_BOX | wxCAPTION
-    );
-    void update_text_image(const wxString& text, const wxString& error_code,const wxString& image_url);
-    void on_show();
-    void on_hide();
-    void update_title_style(wxString title, std::vector<int> style, wxWindow* parent = nullptr);
-    void post_event(wxCommandEvent& event);
-    void post_event(wxCommandEvent&& event);
-    void rescale();
-    ~PrintErrorDialog();
-    void on_dpi_changed(const wxRect& suggested_rect);
-    void msw_rescale();
-    void init_button(PrintErrorButton style, wxString buton_text);
-    void init_button_list();
-    void on_webrequest_state(wxWebRequestEvent& evt);
-
-    wxWebRequest web_request;
-    wxStaticBitmap* m_error_prompt_pic_static;
-    Label* m_staticText_release_note{ nullptr };
-    Label* m_staticText_error_code{ nullptr };
-    wxBoxSizer* m_sizer_main;
-    wxBoxSizer* m_sizer_button;
-    wxScrolledWindow* m_vebview_release_note{ nullptr };
-    std::map<int, Button*> m_button_list;
-    std::vector<int> m_used_button;
 };
 
 struct ConfirmBeforeSendInfo

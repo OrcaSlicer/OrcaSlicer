@@ -102,12 +102,17 @@ DeviceErrorDialog::DeviceErrorDialog(MachineObject* obj, wxWindow* parent, wxWin
 
     Bind(wxEVT_WEBREQUEST_STATE, &DeviceErrorDialog::on_webrequest_state, this);
     Bind(wxEVT_CLOSE_WINDOW, [this](wxCloseEvent &e){
-        if (m_obj && m_obj->printer_agent_id != BBL_PRINTER_AGENT_ID) {
+        // A title-bar close is an actual user dismissal. Acknowledge the displayed
+        // error once; programmatic Destroy() paths (printer switch, error cleared)
+        // never run this handler.
+        acknowledge_dismissal();
+        if (m_keep_alive_on_close) {
+            // Keep the print-error dialog for a printer switch back; do not Skip so
+            // wxWidgets does not destroy it. The owning panel tears it down.
             Hide();
-            return;
+        } else {
+            e.Skip();
         }
-        if (m_obj) m_obj->command_clean_print_error_uiop(m_obj->print_error);
-        e.Skip();
     });
 
     m_request_timer = new wxTimer(this);
@@ -377,32 +382,27 @@ wxString DeviceErrorDialog::parse_error_level(uint32_t error_code)
     }
 }
 
-wxString DeviceErrorDialog::show_error_code(uint32_t error_code)
+bool DeviceErrorDialog::render_error_contents(uint32_t error_code, wxString& error_msg)
 {
     if (!m_obj)
-        return wxEmptyString;
+        return false;
 
     const bool bbl = m_obj->printer_agent_id == BBL_PRINTER_AGENT_ID;
-    if (bbl && m_error_code == error_code)
-        return wxEmptyString;
-
-    m_error_code = error_code;
-
     const std::string code = wxString::Format("%08X", static_cast<unsigned>(error_code)).ToStdString();
     const ErrorLookupContext context = HMSQuery::context_for(m_obj);
     HMSQuery* query = wxGetApp().get_hms_query();
     if (!query)
-        return wxEmptyString;
+        return false;
 
     const PrinterErrorInfo info = query->lookup_error(context, PrinterErrorKind::dialog, code, code);
     if (info.internal)
-        return wxEmptyString;
+        return false;
     // A present but empty message is a deliberate suppression. Do not replace it
     // with the unknown-code text.
     if (info.message.has_value() && info.message->empty())
-        return wxEmptyString;
+        return false;
 
-    wxString error_msg = info.message.has_value() ? from_u8(*info.message) : _L("Unknown error.");
+    error_msg = info.message.has_value() ? from_u8(*info.message) : _L("Unknown error.");
     if (!m_obj->m_opcp_error_message.empty()) {
         error_msg += "\n";
         error_msg += from_u8(m_obj->m_opcp_error_message);
@@ -414,6 +414,21 @@ wxString DeviceErrorDialog::show_error_code(uint32_t error_code)
     const std::vector<int> buttons = info.buttons.value_or(std::vector<int>{});
 
     update_contents(error_level, error_msg, from_u8(error_str), error_image_url, buttons);
+    return true;
+}
+
+wxString DeviceErrorDialog::show_error_code(uint32_t error_code)
+{
+    if (!m_obj)
+        return wxEmptyString;
+
+    m_error_code = error_code;
+    // A newly presented error is a new opportunity to acknowledge on dismissal.
+    m_dismiss_ack_sent = false;
+
+    wxString error_msg;
+    if (!render_error_contents(error_code, error_msg))
+        return wxEmptyString;
 
     wxGetApp().UpdateDlgDarkUI(this);
     Show();
@@ -438,26 +453,13 @@ wxString DeviceErrorDialog::update_opcp_message(uint32_t error_code)
         return wxEmptyString;
 
     m_error_code = error_code;
-    const std::string code = wxString::Format("%08X", static_cast<unsigned>(error_code)).ToStdString();
-
-    PrinterErrorInfo info;
-    if (HMSQuery* query = wxGetApp().get_hms_query())
-        info = query->lookup_error(HMSQuery::context_for(m_obj), PrinterErrorKind::dialog, code, code);
-
-    // Internal and deliberately empty entries suppress the dialog and its task text.
-    if (info.internal || (info.message.has_value() && info.message->empty()))
+    // Refresh only the contents, so a dismissed dialog stays dismissed. The
+    // presentation (severity title, code format, image and buttons) is shared with
+    // show_error_code(), including the vendor-specific display rules.
+    wxString error_msg;
+    if (!render_error_contents(error_code, error_msg))
         return wxEmptyString;
-
-    wxString message = info.message.has_value() ? from_u8(*info.message) : _L("Unknown error.");
-    if (!m_obj->m_opcp_error_message.empty()) {
-        message += "\n";
-        message += from_u8(m_obj->m_opcp_error_message);
-    }
-
-    const wxString image_url = info.image.has_value() ? wxString::FromUTF8(*info.image) : wxString{};
-    const std::vector<int> buttons = info.buttons.value_or(std::vector<int>{});
-    update_contents(_L("Error"), message, from_u8(code), image_url, buttons);
-    return message;
+    return error_msg;
 }
 
 void DeviceErrorDialog::update_contents(const wxString& title, const wxString& text, const wxString& error_code, const wxString& image_url, const std::vector<int>& btns)
@@ -513,6 +515,8 @@ void DeviceErrorDialog::update_contents(const wxString& title, const wxString& t
     ++m_request_seq; // invalidate any snapshot fetch still in flight for the previous error
     clear_request_timer();
     const bool allow_network = m_obj && HMSQuery::context_for(m_obj).allow_network;
+
+    // This will be updated to be based on the printer agent, whether the hms should be fetched from the cloud or not.
     const bool prefer_cloud_snapshot = allow_network && m_obj->printer_agent_id == BBL_PRINTER_AGENT_ID;
     if (prefer_cloud_snapshot && get_fail_snapshot_from_cloud())
     {
@@ -720,14 +724,26 @@ void DeviceErrorDialog::on_button_click(ActionButton btn_id)
     case DeviceErrorDialog::DBL_CHECK_OK: {
         // post EVT_SECONDARY_CHECK_CONFIRM
         m_obj->command_clean_print_error(m_obj->subtask_id_, m_error_code);
-        m_obj->command_clean_print_error_uiop(m_error_code);
         break;
     }
 
     default: break;
     }
 
+    // Every branch above that reaches here hides the dialog, so this is the user
+    // dismissing it. RETRY_FILAMENT_EXTRUDED returns before this point and keeps the
+    // dialog open. The helper's guard prevents the same showing from being
+    // acknowledged twice.
+    acknowledge_dismissal();
     Hide();
+}
+
+void DeviceErrorDialog::acknowledge_dismissal()
+{
+    if (!m_obj || m_dismiss_ack_sent)
+        return;
+    m_obj->command_clean_print_error_uiop(m_error_code);
+    m_dismiss_ack_sent = true;
 }
 
 }

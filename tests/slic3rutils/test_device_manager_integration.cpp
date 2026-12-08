@@ -1392,3 +1392,48 @@ TEST_CASE("Selecting a preset migrates only the saved name of the same printer m
     CHECK(saved.printer_type == expected_model);
     CHECK(saved.printer_agent_id == owner);
 }
+
+// The device page's error dialog is driven by these report transitions: the shown code,
+// its generation, and the supplementary text for that code. This covers the input side;
+// the wx dialog's open/hide/restore policy has no testable seam here.
+TEST_CASE("A non-Bambu printer error report updates the dialog's code, generation and text", "[DeviceManager][Errors][integration]")
+{
+    ConnectedPrinter p("RUNNING");
+    p.printer.printer_agent_id = "integration-agent";
+
+    // A first error sets the code, increments the generation and stores the extra text.
+    p.printer.parse_json("", R"({"print":{"command":"push_status","msg":0,"print_error":1342177281,"message":"first detail"}})", false);
+    CHECK(p.printer.print_error == 1342177281u);
+    CHECK(p.printer.m_opcp_error_message == "first detail");
+    const std::uint64_t generation = p.printer.print_error_generation;
+
+    // Repeating the same code with new detail updates the text without advancing generation.
+    p.printer.parse_json("", R"({"print":{"command":"push_status","msg":0,"print_error":1342177281,"message":"second detail"}})", false);
+    CHECK(p.printer.print_error == 1342177281u);
+    CHECK(p.printer.m_opcp_error_message == "second detail");
+    CHECK(p.printer.print_error_generation == generation);
+
+    // A new code clears the old text until the new report supplies its own.
+    p.printer.parse_json("", R"({"print":{"command":"push_status","msg":0,"print_error":1342177282}})", false);
+    CHECK(p.printer.print_error == 1342177282u);
+    CHECK(p.printer.m_opcp_error_message.empty());
+    CHECK(p.printer.print_error_generation > generation);
+
+    // A full snapshot without the field clears a previously shown detail for the same code.
+    p.printer.parse_json("", R"({"print":{"command":"push_status","msg":0,"print_error":1342177282,"message":"third detail"}})", false);
+    REQUIRE(p.printer.m_opcp_error_message == "third detail");
+    p.printer.parse_json("", R"({"print":{"command":"push_status","msg":0,"print_error":1342177282}})", false);
+    CHECK(p.printer.m_opcp_error_message.empty());
+
+    // A non-string detail is not presented as diagnostic text.
+    p.printer.parse_json("", R"({"print":{"command":"push_status","msg":0,"print_error":1342177281,"message":7}})", false);
+    CHECK(p.printer.print_error == 1342177281u);
+    CHECK(p.printer.m_opcp_error_message.empty());
+
+    // Zero clears both the code and its text.
+    p.printer.parse_json("", R"({"print":{"command":"push_status","msg":0,"print_error":1342177281,"message":"stale detail"}})", false);
+    REQUIRE(p.printer.m_opcp_error_message == "stale detail");
+    p.printer.parse_json("", R"({"print":{"command":"push_status","msg":0,"print_error":0,"message":"stale detail"}})", false);
+    CHECK(p.printer.print_error == 0u);
+    CHECK(p.printer.m_opcp_error_message.empty());
+}

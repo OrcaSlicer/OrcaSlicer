@@ -100,11 +100,10 @@ public:
     // is exposed so isolation between vendors can be tested without wx image handlers.
     std::optional<std::string> resolve_local_image_path(const ErrorLookupContext& context, const std::string& image_name);
 
-    // Query a local image for one device. A bare filename is resolved only in the
-    // designated vendor folder and the Orca fallback, or the Bambu legacy/vendor
-    // folders when the context says the owning agent is BBL. An agent-returned
-    // absolute path is loaded directly. Remote and network locations are rejected
-    // before any filesystem access.
+    // Query a local image for one device. An agent-returned absolute path is loaded
+    // directly. A bare filename is resolved only in the designated vendor folder and
+    // the Orca fallback. Remote and network locations are rejected before any
+    // filesystem access.
     wxImage   query_image_from_local(const ErrorLookupContext& context, const wxString& image_name);
 
 public:
