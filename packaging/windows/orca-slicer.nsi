@@ -1,10 +1,13 @@
 ; OrcaSlicer installer, built by makensis over a tree produced by
 ; "cmake --install".
 ;
-; A fresh install is per-user: $LOCALAPPDATA\Programs\OrcaSlicer, an entry in
-; the user's own hive and shortcuts in the user's own profile. It writes nothing
-; that needs a token, so it never asks for one, an in-app update of it is
-; promptless, and no write access has to be granted to anyone.
+; A fresh install is per-user by default: $LOCALAPPDATA\Programs\OrcaSlicer, an
+; entry in the user's own hive and shortcuts in the user's own profile. It writes
+; nothing that needs a token, so it never asks for one, an in-app update of it is
+; promptless, and no write access has to be granted to anyone. A new install can
+; also be made for all users: the scope page asks, and /AllUsers or /CurrentUser
+; decide it for a silent run. That choice only sets the tree; from there the
+; folder decides everything (see below).
 ;
 ; An all-users tree is one outside this user's profile: Program Files, which every
 ; install the CPack installer made sits in, or any other shared folder a /D=
@@ -17,7 +20,9 @@
 ; replaces are moved aside, so the old tree stays usable until a complete new one
 ; exists and nothing outside $INSTDIR is written. A failed swap is rolled back.
 ; A caller that names a tree tells this program it did so with --tree-named,
-; because NSIS strips /D= from its own command line.
+; because NSIS strips /D= from its own command line. /AllUsers and
+; /CurrentUser name the scope of a new install the way the scope page does;
+; neither changes a tree that /D=, --tree-named or a record already named.
 ; The exit codes the updater's helper reads:
 ;   2  nothing was written by this run: the tree is in use, the stage failed,
 ;      the elevation prompt was declined, a leftover of a crashed run could not
@@ -41,6 +46,7 @@
 Unicode true
 
 !include "MUI2.nsh"
+!include "nsDialogs.nsh"
 ; ${GetParameters}: the command line minus the executable, used to re-launch
 ; this same installer elevated. FileFunc defines it; no !insertmacro is needed
 ; on NSIS 3, whose empty GetParameters macro exists only for old callers.
@@ -58,7 +64,10 @@ Unicode true
 !define LEGACY_KEY   "Software\SoftFever\OrcaSlicer"
 ; The tree a double-click lands on. A per-user install needs no token, so it is
 ; the default.
-!define PER_USER_DIR "$LOCALAPPDATA\Programs\${APP_NAME}"
+!define PER_USER_DIR  "$LOCALAPPDATA\Programs\${APP_NAME}"
+; The tree the scope page and /AllUsers choose. The folder is what makes the
+; install an all-users one; this only names the usual place for it.
+!define ALL_USERS_DIR "$PROGRAMFILES64\${APP_NAME}"
 
 !ifndef STAGE
   !error "STAGE is not set: pass -DSTAGE=<install tree>."
@@ -91,6 +100,9 @@ InstallDir "${PER_USER_DIR}"
 
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_LICENSE "${__FILEDIR__}\..\..\LICENSE.txt"
+; Asks who a new install is for. Skipped for an upgrade, for a named tree and
+; for a run whose switch already decided.
+Page custom ScopePageCreate ScopePageLeave
 ; A folder that already holds something which is not an OrcaSlicer install is
 ; probably a typo: the payload names that collide there would be replaced. The
 ; page does not exist in a silent run, so automation is never stopped.
@@ -124,13 +136,34 @@ InstallDir "${PER_USER_DIR}"
 
 ; 1 when this run installs for all users: the tree is outside this user's
 ; profile. It writes the machine hive and the all-users shortcuts, so it needs
-; the administrator token. 0 is a per-user install.
+; the administrator token. 0 is a per-user install. The scope page and the
+; switches below only choose the tree; this follows from the tree, always.
 Var AllUsers
 
 ; 1 when the caller marked its tree with --tree-named. /D= alone cannot say it:
 ; NSIS strips that from $CMDLINE, so a named default tree and an unnamed
 ; double-click look the same.
 Var TreeNamed
+
+; 1 when $INSTDIR was taken from an uninstall record, so an install is already
+; there and a new scope is not the user's to choose.
+Var TreeFromRecord
+
+; 1 when the caller's order or a record decides the tree: /D=, --tree-named or an
+; uninstall record. /AllUsers and /CurrentUser do not move such a tree.
+Var TreeCalled
+
+; 1 when the tree needs no decision at all: the above, or a copy already
+; installed there with no record. The scope page is skipped for both.
+Var TreeChosen
+
+; /AllUsers (1), /CurrentUser (0), or -1 when neither was given. Only a new
+; install obeys it: a tree a record names, /D= gives or a copy already fills wins.
+Var ScopeSwitch
+
+; The scope page's radio buttons.
+Var ScopeRadioUser
+Var ScopeRadioAll
 
 ; 1 when the new tree is in place but the old one could not be deleted.
 Var OldLeft
@@ -452,6 +485,7 @@ FunctionEnd
 
 Function .onInit
   StrCpy $AllUsers 0
+  StrCpy $TreeFromRecord 0
   StrCpy $OldLeft 0
   StrCpy $ExitCode 0
   StrCpy $ResultWritten 0
@@ -473,6 +507,28 @@ oninit_tree_named_find:
 oninit_tree_named_set:
   StrCpy $TreeNamed 1
 oninit_tree_named_done:
+
+  ; /AllUsers and /CurrentUser let a silent caller choose the scope of a new
+  ; install, the way the scope page does in the wizard. The last one wins.
+  StrCpy $ScopeSwitch -1
+  StrCpy $R9 0
+oninit_scope_find:
+  StrCpy $R8 $R0 9 $R9
+  StrCmp $R8 "" oninit_scope_done
+  StrCmp $R8 "/AllUsers" oninit_scope_all
+  StrCpy $R8 $R0 12 $R9
+  StrCmp $R8 "/CurrentUser" oninit_scope_current
+  IntOp $R9 $R9 + 1
+  Goto oninit_scope_find
+oninit_scope_all:
+  StrCpy $ScopeSwitch 1
+  IntOp $R9 $R9 + 1
+  Goto oninit_scope_find
+oninit_scope_current:
+  StrCpy $ScopeSwitch 0
+  IntOp $R9 $R9 + 1
+  Goto oninit_scope_find
+oninit_scope_done:
 
   ; A double-click lands on the per-user default. A record that names another
   ; tree is taken instead, this user's own record first and then the machine's:
@@ -520,44 +576,97 @@ oninit_dots_done:
   StrCmp $TreeProbe $INSTDIR oninit_tree_default
   IfFileExists "$TreeProbe\${APP_EXE}" 0 oninit_tree_machine
   StrCpy $INSTDIR $TreeProbe
+  StrCpy $TreeFromRecord 1
   Goto oninit_tree_known
 oninit_tree_default:
-  IfFileExists "$TreeProbe\${APP_EXE}" oninit_tree_known
+  IfFileExists "$TreeProbe\${APP_EXE}" 0 oninit_tree_machine
+  StrCpy $TreeFromRecord 1
+  Goto oninit_tree_known
 
 oninit_tree_machine:
   StrCmp $MachineRoot "" oninit_tree_known
   IfFileExists "$MachineRoot\${APP_EXE}" 0 oninit_tree_known
   StrCpy $INSTDIR $MachineRoot
+  StrCpy $TreeFromRecord 1
 oninit_tree_known:
+
+  ; 1 when the caller's order or a record decides the tree: an uninstall record
+  ; named it, the caller named it with /D= or --tree-named, or /D= moved it off
+  ; the default. No switch moves such a tree, because an upgrade stays in the tree
+  ; its record names - a second copy would sit beside the first - and a tree the
+  ; caller named is used as given.
+  StrCpy $TreeCalled 0
+  StrCmp $TreeFromRecord "1" oninit_tree_called
+  StrCmp $TreeNamed "1" oninit_tree_called
+  StrCmp $INSTDIR "${PER_USER_DIR}" 0 oninit_tree_called
+  Goto oninit_tree_called_done
+oninit_tree_called:
+  StrCpy $TreeCalled 1
+oninit_tree_called_done:
+
+  ; A copy is there even when no record names it: an entry that was deleted, a
+  ; folder restored from a backup. The scope page is not put to the user over it,
+  ; because "All users" would leave that copy beside the new one. A switch given
+  ; on the command line still decides, so a package manager that asks for a
+  ; machine-wide install gets one.
+  StrCpy $TreeChosen $TreeCalled
+  StrCmp $TreeChosen "1" oninit_tree_chosen_done
+  IfFileExists "$INSTDIR\${APP_EXE}" oninit_tree_chosen
+  Goto oninit_tree_chosen_done
+oninit_tree_chosen:
+  StrCpy $TreeChosen 1
+oninit_tree_chosen_done:
+
+  ; /AllUsers moves a new install to the all-users tree and /CurrentUser to the
+  ; per-user one; neither touches a tree the caller or a record chose. $ScopeSwitch
+  ; is 1 for /AllUsers, 0 for /CurrentUser.
+  StrCmp $ScopeSwitch "-1" oninit_switch_done
+  StrCmp $TreeCalled "1" oninit_switch_done
+  StrCmp $ScopeSwitch "1" oninit_switch_all
+  StrCpy $INSTDIR "${PER_USER_DIR}"
+  Goto oninit_switch_done
+oninit_switch_all:
+  StrCpy $INSTDIR "${ALL_USERS_DIR}"
+oninit_switch_done:
 
   ; The scope follows the folder. A tree inside this user's profile is a per-user
   ; install: the user's own hive and the user's own shortcuts, no token. Any
   ; other tree - Program Files, or a /D= somewhere shared - is an all-users
   ; install, and it needs the administrator token to write the machine hive.
   Call DecideScope
-  StrCmp $AllUsers "1" oninit_elevate
+  Call ElevateIfNeeded
+  Call ApplyScopeContext
+FunctionEnd
+
+; Takes the administrator token for $INSTDIR when it is needed and this process
+; does not hold one: starts an elevated copy of itself with the same arguments and
+; leaves, waiting for that copy's result. Called from .onInit, and again when the
+; scope page hands over a tree that needs a token.
+Function ElevateIfNeeded
+  StrCmp $AllUsers "1" elevate_wanted
   ; A per-user tree the user cannot write still needs the token to install into;
   ; it stays a per-user install either way.
   Call CanWriteInstDir
-  StrCmp $0 "1" oninit_done
+  StrCmp $0 "1" elevate_done
 
-oninit_elevate:
+elevate_wanted:
   Call IsElevated
-  StrCmp $0 "1" oninit_done
+  StrCmp $0 "1" elevate_done
 
   ; This process cannot write the machine hive, so it starts an elevated copy of
   ; itself with the same arguments and leaves. /D= is not part of $CMDLINE, so
   ; the tree it chose is added back, last and unquoted, as NSIS requires, with
-  ; the file the elevated copy writes its exit code to.
+  ; the file the elevated copy writes its exit code to. --tree-named says the
+  ; tree is already chosen, so the elevated copy asks nothing about the scope.
   System::Call 'kernel32::GetCurrentProcessId() i .r0'
   StrCpy $ResultPath "$TEMP\OrcaSlicer-install-$0.result"
   Delete "$ResultPath"
   Delete "$ResultPath.tmp"
   ${GetParameters} $R0
-  StrCpy $R0 '$R0 --result="$ResultPath"'
+  StrCpy $R0 '$R0 --tree-named --result="$ResultPath"'
   ClearErrors
   ExecShell "runas" "$EXEPATH" '$R0 /D=$INSTDIR'
-  IfErrors oninit_declined
+  IfErrors elevate_declined
 
   ; The elevated copy reports through the file, so this one waits for it and
   ; exits with the real code: a caller that started this installer gets the
@@ -565,39 +674,39 @@ oninit_elevate:
   ; while it waits, and the elevated copy has its own.
   HideWindow
   StrCpy $WaitTicks 0
-oninit_wait:
-  IfFileExists "$ResultPath" oninit_wait_read
+elevate_wait:
+  IfFileExists "$ResultPath" elevate_wait_read
   Sleep 500
   IntOp $WaitTicks $WaitTicks + 1
   ; 30 minutes, the same limit the helper gives the installer.
-  IntCmp $WaitTicks 3600 oninit_wait_timeout
-  Goto oninit_wait
-oninit_wait_read:
+  IntCmp $WaitTicks 3600 elevate_wait_timeout
+  Goto elevate_wait
+elevate_wait_read:
   FileOpen $9 "$ResultPath" r
-  IfErrors oninit_wait_retry
+  IfErrors elevate_wait_retry
   FileRead $9 $R1
   FileClose $9
   ; An empty read is not a result: the writer may still be at it. The file is
   ; never deleted here, only when a code was read or the wait timed out.
-  StrCmp $R1 "" oninit_wait_retry
+  StrCmp $R1 "" elevate_wait_retry
   Delete "$ResultPath"
   ; The codes are one digit: 0, 2, 3, 5.
   StrCpy $R1 $R1 1
   SetErrorLevel $R1
   Quit
-oninit_wait_retry:
+elevate_wait_retry:
   Sleep 500
   IntOp $WaitTicks $WaitTicks + 1
-  IntCmp $WaitTicks 3600 oninit_wait_timeout
-  Goto oninit_wait
-oninit_wait_timeout:
+  IntCmp $WaitTicks 3600 elevate_wait_timeout
+  Goto elevate_wait
+elevate_wait_timeout:
   Delete "$ResultPath"
   Delete "$ResultPath.tmp"
   ; Nothing came back: the elevated copy never reported its result.
   SetErrorLevel 4
   Quit
 
-oninit_declined:
+elevate_declined:
   ; A declined prompt has changed nothing.
   Delete "$ResultPath"
   SetErrorLevel 2
@@ -606,8 +715,58 @@ oninit_declined:
     /SD IDOK
   Abort
 
-oninit_done:
+elevate_done:
+FunctionEnd
+
+; The scope page, shown for a new interactive install only: one that has no
+; record to follow, no named tree and no switch. The two choices only set the
+; tree; the folder still decides the scope, as it does everywhere else.
+Function ScopePageCreate
+  StrCmp $TreeChosen "1" scope_page_skip
+  StrCmp $ScopeSwitch "-1" scope_page_show
+scope_page_skip:
+  Abort
+scope_page_show:
+  !insertmacro MUI_HEADER_TEXT "Install scope" "Choose who can use this copy of OrcaSlicer."
+  nsDialogs::Create 1018
+  Pop $0
+  StrCmp $0 "error" scope_page_skip
+
+  ${NSD_CreateLabel} 0 0 100% 58u \
+    "Just for me installs into ${PER_USER_DIR} and needs no administrator rights. Its updates install without a prompt.$\r$\n$\r$\nAll users installs into ${ALL_USERS_DIR} for every account on this computer, and asks for administrator rights now and for each update."
+  Pop $0
+
+  ${NSD_CreateFirstRadioButton} 0 64u 100% 14u "Just for me (recommended)"
+  Pop $ScopeRadioUser
+  ${NSD_CreateRadioButton} 0 80u 100% 14u "All users"
+  Pop $ScopeRadioAll
+  ; The page shows only while the tree is the per-user default, so that is the
+  ; choice it starts on.
+  ${NSD_SetState} $ScopeRadioUser ${BST_CHECKED}
+
+  nsDialogs::Show
+FunctionEnd
+
+Function ScopePageLeave
+  ; This function also runs when the user comes back from the directory page, so it
+  ; only moves a tree it still owns: one this page put there. A folder typed on that
+  ; page is left as it is, whatever the radios say.
+  ${NSD_GetState} $ScopeRadioAll $0
+  StrCmp $INSTDIR "${PER_USER_DIR}" scope_leave_own
+  StrCmp $INSTDIR "${ALL_USERS_DIR}" scope_leave_own
+  Goto scope_leave_set
+scope_leave_own:
+  StrCmp $0 ${BST_CHECKED} scope_leave_all
+  StrCpy $INSTDIR "${PER_USER_DIR}"
+  Goto scope_leave_set
+scope_leave_all:
+  StrCpy $INSTDIR "${ALL_USERS_DIR}"
+scope_leave_set:
+  Call DecideScope
   Call ApplyScopeContext
+  ; All users needs the token: hand over to an elevated copy now rather than
+  ; stop the wizard and ask the user to start it again.
+  Call ElevateIfNeeded
 FunctionEnd
 
 ; Runs when the directory page is left: asks before writing into a folder that
@@ -615,29 +774,13 @@ FunctionEnd
 ; is there under the same name.
 Function VerifyInstallDir
   ; The scope was decided before this page, so a folder typed here is decided
-  ; again: one outside the profile is an all-users install, which needs the token
-  ; this run did not take, and one this user cannot write needs it whatever the
-  ; scope is. A silent run has no page and names its tree on the command line, so
-  ; this never stops one.
+  ; again: one outside the profile is an all-users install, and one this user
+  ; cannot write needs the token whatever the scope is. Either hands over to an
+  ; elevated copy, as .onInit does, instead of stopping the wizard. A silent run
+  ; has no page and names its tree on the command line, so this never runs there.
   Call DecideScope
   Call ApplyScopeContext
-  StrCmp $AllUsers "0" verify_dir_writable
-  Call IsElevated
-  StrCmp $0 "1" verify_dir_scan_start
-  MessageBox MB_OK|MB_ICONSTOP \
-    "$INSTDIR is outside your profile, so OrcaSlicer would be installed for all users, which needs administrator rights.$\r$\n$\r$\nChoose a folder in your profile, or run this installer as an administrator." \
-    /SD IDOK
-  Abort
-verify_dir_writable:
-  Call CanWriteInstDir
-  StrCmp $0 "1" verify_dir_scan_start
-  Call IsElevated
-  StrCmp $0 "1" verify_dir_scan_start
-  MessageBox MB_OK|MB_ICONSTOP \
-    "OrcaSlicer cannot be written to $INSTDIR without administrator rights.$\r$\n$\r$\nChoose a folder your account can write, or run this installer as an administrator." \
-    /SD IDOK
-  Abort
-verify_dir_scan_start:
+  Call ElevateIfNeeded
 
   IfFileExists "$INSTDIR\${APP_EXE}" verify_dir_done
   FindFirst $0 $1 "$INSTDIR\*.*"
