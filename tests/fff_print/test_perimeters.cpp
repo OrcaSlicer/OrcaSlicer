@@ -162,14 +162,18 @@ TEST_CASE("Regions with different overhang wall speeds get walls of their own", 
     CHECK_FALSE(Layer::is_perimeter_compatible(print, PrintRegion(config), PrintRegion(changed)));
 }
 
-// On a printer with more than one nozzle, the wall speeds are set per nozzle, and the walls print at those of the
-// nozzle their filament is mapped to. A difference at another nozzle does not keep two regions from sharing walls.
-TEST_CASE("Regions are compared by the settings of the nozzle that prints their walls", "[Perimeters]")
+// On a printer with more than one nozzle, the wall settings are set per nozzle, and each wall prints at those of the
+// nozzle its filament is mapped to. The inner wall filament prints walls only with more than one wall loop. A
+// difference at a nozzle that prints no wall does not keep two regions from sharing their walls.
+TEST_CASE("Regions are compared by the settings of the nozzles that print their walls", "[Perimeters]")
 {
     // The one-based nozzle of each filament: each on a nozzle of its own, in order and swapped.
-    const std::vector<int> filament_map  = GENERATE(values<std::vector<int>>({ { 1, 2 }, { 2, 1 } }));
-    const int              wall_filament = GENERATE(1, 2);
-    CAPTURE(filament_map, wall_filament);
+    const std::vector<int> filament_map   = GENERATE(values<std::vector<int>>({ { 1, 2 }, { 2, 1 } }));
+    const int              outer_filament = GENERATE(1, 2);
+    const int              inner_filament = GENERATE(1, 2);
+    const int              wall_loops     = GENERATE(1, 3);
+    const std::string      speed          = GENERATE(as<std::string>{}, "outer_wall_speed", "inner_wall_speed");
+    CAPTURE(filament_map, outer_filament, inner_filament, wall_loops, speed);
     DynamicPrintConfig two_nozzles = multifilament_config(2, {
         { "nozzle_diameter",                "0.4,0.4" },
         { "printer_extruder_id",            "1,2" },
@@ -186,21 +190,28 @@ TEST_CASE("Regions are compared by the settings of the nozzle that prints their 
     init_print({ cube(20) }, print, model, two_nozzles);
     REQUIRE(print.get_filament_maps() == filament_map);
 
+    const auto speeds = [&speed](PrintRegionConfig &region_config) -> std::vector<double> & {
+        return (speed == "outer_wall_speed" ? region_config.outer_wall_speed : region_config.inner_wall_speed).values;
+    };
     PrintRegionConfig config = print.objects().front()->printing_region(0).config();
-    config.outer_wall_filament_id.value = wall_filament;
-    config.inner_wall_filament_id.value = wall_filament;
-    config.outer_wall_speed.values      = { 60., 60. };
+    config.outer_wall_filament_id.value = outer_filament;
+    config.inner_wall_filament_id.value = inner_filament;
+    config.wall_loops.value             = wall_loops;
+    speeds(config) = { 60., 60. };
     // Zero-based, as the per-nozzle values are indexed.
-    const size_t wall_nozzle  = size_t(filament_map[wall_filament - 1] - 1);
-    const size_t other_nozzle = 1 - wall_nozzle;
-    PrintRegionConfig changed_on_wall_nozzle = config;
-    changed_on_wall_nozzle.outer_wall_speed.values[wall_nozzle] = 90.;
-    PrintRegionConfig changed_on_other_nozzle = config;
-    changed_on_other_nozzle.outer_wall_speed.values[other_nozzle] = 90.;
+    const auto   nozzle_of    = [&filament_map](int filament) { return size_t(filament_map[filament - 1] - 1); };
+    const size_t outer_nozzle = nozzle_of(outer_filament);
+    const size_t inner_nozzle = nozzle_of(inner_filament);
 
     CHECK(Layer::is_perimeter_compatible(print, PrintRegion(config), PrintRegion(config)));
-    CHECK_FALSE(Layer::is_perimeter_compatible(print, PrintRegion(config), PrintRegion(changed_on_wall_nozzle)));
-    CHECK(Layer::is_perimeter_compatible(print, PrintRegion(config), PrintRegion(changed_on_other_nozzle)));
+    // Each of the two nozzles.
+    for (size_t nozzle = 0; nozzle < 2; ++ nozzle) {
+        const bool prints_walls = nozzle == outer_nozzle || (wall_loops > 1 && nozzle == inner_nozzle);
+        CAPTURE(nozzle, prints_walls);
+        PrintRegionConfig changed = config;
+        speeds(changed)[nozzle] = 90.;
+        CHECK(Layer::is_perimeter_compatible(print, PrintRegion(config), PrintRegion(changed)) == ! prints_walls);
+    }
 }
 
 // The area every layer of the object keeps clear of the walls for gap fill and concentric infill.
