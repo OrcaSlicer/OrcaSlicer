@@ -610,6 +610,75 @@ TEST_CASE("A Bambu legacy model name resolves through the installed vendor", "[D
     CHECK(DevPrinterConfigUtil::resolve_printer_vendor_id("BL-P002") == "BBL");
 }
 
+TEST_CASE("A capability report advertises its printer model without capability flags", "[DeviceManager][integration]")
+{
+    const ScopedPrinterModelRegistry registry({{"C11", {"C11", "Bambu Lab P1P"}},
+                                               {"C12", {"C12", "Bambu Lab P1P + Upgrade Kit"}}});
+    MachineObject object(nullptr, nullptr, "test", "capability-model-device", "192.0.2.40");
+    REQUIRE_FALSE(object.has_advertised_printer_model());
+
+    // No flags object: the model identity alone is a complete advertisement.
+    object.parse_new_info2(json::parse(R"({
+        "command":"get_capabilities",
+        "capabilities":{"machine_model":{"model_id":"Bambu Lab P1P"}}
+    })"));
+    CHECK(object.printer_type == "C11");
+    CHECK(object.has_advertised_printer_model());
+
+    // A later report of a different model replaces the earlier one.
+    object.parse_new_info2(json::parse(R"({
+        "command":"get_capabilities",
+        "capabilities":{"machine_model":{"model_id":"C12"}}
+    })"));
+    CHECK(object.printer_type == "C12");
+    CHECK(object.has_advertised_printer_model());
+}
+
+TEST_CASE("An unrecognized capability model leaves the printer identity unknown", "[DeviceManager][integration]")
+{
+    const ScopedPrinterModelRegistry registry({{"C11", {"C11", "Bambu Lab P1P"}}});
+    MachineObject object(nullptr, nullptr, "test", "capability-model-device", "192.0.2.40");
+    object.parse_new_info2(json::parse(R"({
+        "command":"get_capabilities",
+        "capabilities":{"machine_model":{"model_id":"C11"}}
+    })"));
+    REQUIRE(object.has_advertised_printer_model());
+
+    // A nonempty report that matches no installed model is still a claim: the old identity goes.
+    object.parse_new_info2(json::parse(R"({
+        "command":"get_capabilities",
+        "capabilities":{"machine_model":{"model_id":"NewModel"}}
+    })"));
+    CHECK(object.printer_type.empty());
+    CHECK_FALSE(object.has_advertised_printer_model());
+}
+
+TEST_CASE("A missing or malformed capability model does not clear an advertised printer", "[DeviceManager][integration]")
+{
+    const ScopedPrinterModelRegistry registry({{"C11", {"C11", "Bambu Lab P1P"}}});
+    MachineObject object(nullptr, nullptr, "test", "capability-model-device", "192.0.2.40");
+
+    const std::string payload = GENERATE(
+        std::string(R"({"command":"get_capabilities"})"),
+        std::string(R"({"command":"get_capabilities","capabilities":null})"),
+        std::string(R"({"command":"get_capabilities","capabilities":{}})"),
+        std::string(R"({"command":"get_capabilities","capabilities":{"machine_model":{}}})"),
+        std::string(R"({"command":"get_capabilities","capabilities":{"machine_model":"not an object"}})"),
+        std::string(R"({"command":"get_capabilities","capabilities":{"machine_model":{"model_id":""}}})"),
+        std::string(R"({"command":"get_capabilities","capabilities":{"machine_model":{"model_id":42}}})"));
+    INFO(payload);
+
+    object.parse_new_info2(json::parse(R"({
+        "command":"get_capabilities",
+        "capabilities":{"machine_model":{"model_id":"C11"}}
+    })"));
+    REQUIRE(object.has_advertised_printer_model());
+
+    object.parse_new_info2(json::parse(payload));
+    CHECK(object.printer_type == "C11");
+    CHECK(object.has_advertised_printer_model());
+}
+
 TEST_CASE("Network agent rejects capability queries for a different device owner", "[DeviceManager][integration]")
 {
     NetworkAgent network(nullptr, std::make_shared<TestPrinterAgent>("bbl"));

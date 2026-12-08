@@ -4545,12 +4545,14 @@ void SelectMachineDialog::on_selection_changed(wxCommandEvent &event)
     m_ams_mapping_valid  = false;
 
     const int selection = m_printer_box->GetPrinterComboBox()->GetSelection();
-    const std::string selected_printer =
+    MachineObject* selected_obj =
         (selection >= 0 && static_cast<size_t>(selection) < m_list.size())
-            ? m_list[selection]->get_dev_id() : std::string();
-    // A normal same-printer refresh keeps an explicit user selection. Only a
-    // different printer comes with its own tool assignments and drops it.
-    const bool keep_manual_mapping = m_filament_mapping_manually_changed &&
+            ? m_list[selection] : nullptr;
+    const std::string selected_printer = selected_obj ? selected_obj->get_dev_id() : std::string();
+    // A normal same-printer refresh keeps an explicit user selection only for the
+    // per-print-mapping dialect. Legacy agents keep the original clear/recompute.
+    const bool keep_manual_mapping = selected_obj && selected_obj->printer_uses_filament_mapping() &&
+                                     m_filament_mapping_manually_changed &&
                                      !m_filament_mapping_printer_id.empty() &&
                                      selected_printer == m_filament_mapping_printer_id;
     if (!keep_manual_mapping) {
@@ -5312,8 +5314,13 @@ void SelectMachineDialog::update_show_status(MachineObject* obj_)
         }
     }
 
+    // OPCP printer-default mode: no user slot change, so no per-print mapping is
+    // sent. Checks that only validate that mapping must not gate this send.
+    const bool printer_default_mapping = obj_->printer_uses_filament_mapping() &&
+                                         !m_filament_mapping_manually_changed;
+
     /*disable print when there is no mapping*/
-    if (obj_->GetExtderSystem()->GetTotalExtderCount() > 1) {
+    if (!printer_default_mapping && obj_->GetExtderSystem()->GetTotalExtderCount() > 1) {
         for (auto mres : m_ams_mapping_result) {
             if (mres.ams_id.empty() && mres.slot_id.empty()) {
                 show_status(PrintDialogStatus::PrintStatusAmsMappingInvalid);
@@ -5359,7 +5366,7 @@ void SelectMachineDialog::update_show_status(MachineObject* obj_)
     // Send while it computes. No-op for non-rack printers.
     if (!CheckErrorSyncNozzleMappingResultV1(obj_)) return;
 
-    if (!DevPrinterConfigUtil::support_ams_ext_mix_print(obj_->printer_type)) {
+    if (!printer_default_mapping && !DevPrinterConfigUtil::support_ams_ext_mix_print(obj_->printer_type)) {
         bool useAms = _HasAms(m_ams_mapping_result);
         bool useExt = _HasExt(m_ams_mapping_result);
         if (useAms && useExt) {
@@ -5373,7 +5380,7 @@ void SelectMachineDialog::update_show_status(MachineObject* obj_)
         return;
     }
 
-    if (!m_ams_mapping_res && !DevMappingUtil::is_valid_mapping_result(obj_, m_ams_mapping_result)) {
+    if (!printer_default_mapping && !m_ams_mapping_res && !DevMappingUtil::is_valid_mapping_result(obj_, m_ams_mapping_result)) {
         show_status(PrintDialogStatus::PrintStatusAmsMappingInvalid);
         return;
     }

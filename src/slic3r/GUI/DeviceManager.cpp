@@ -6143,6 +6143,27 @@ void MachineObject::parse_new_info2(const json& info)
     const auto capabilities_it = info.find("capabilities");
     if (capabilities_it == info.end() || !capabilities_it->is_object())
         return;
+
+    // A get_capabilities report carries the printer's own model identity, which is a fresh
+    // advertisement like a status printer_type field. An absent, empty or malformed field makes
+    // no claim; a nonempty report is resolved against the installed models and an unrecognized
+    // one leaves the identity unknown, so a saved value is never trusted.
+    if (const auto machine_model_it = capabilities_it->find("machine_model");
+        machine_model_it != capabilities_it->end() && machine_model_it->is_object()) {
+        if (const auto model_id_it = machine_model_it->find("model_id");
+            model_id_it != machine_model_it->end() && model_id_it->is_string()) {
+            const std::string reported_model = model_id_it->get<std::string>();
+            if (!reported_model.empty()) {
+                const std::string previous_type = printer_type;
+                const std::string resolved_type = DevPrinterConfigUtil::resolve_printer_model_id(reported_model);
+                if (resolved_type.empty() && previous_type != resolved_type)
+                    BOOST_LOG_TRIVIAL(warning) << "Printer identity: capabilities reported an unrecognized model: " << reported_model;
+                printer_type             = resolved_type;
+                printer_model_advertised = !resolved_type.empty();
+            }
+        }
+    }
+
     const auto flags_it = capabilities_it->find("flags");
     const bool has_flags = flags_it != capabilities_it->end() && flags_it->is_object();
     if (!has_flags)

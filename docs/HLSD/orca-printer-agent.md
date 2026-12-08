@@ -176,7 +176,8 @@ requests within milliseconds of the SUBACK, some of them repeats, on every sessi
 | Timer | Value | Applies |
 | --- | --- | --- |
 | Attempt deadline | 10 s from the start of the TCP connect to the CONNACK, covering TLS and the upgrade | Every attempt |
-| Retry | 1, 2, 4, 8 and 16 s, then every 30 s, no jitter; back to 1 s after a session that reached CONNACK | Failed attempts and dropped sessions |
+| Retry | 1, 2, 4, 8 and 16 s, then every 30 s, no jitter; back to 1 s after a session that reached CONNACK. A print start that waits for the LAN session cuts the wait to 1 s after the last attempt | Failed attempts and dropped sessions |
+| LAN session before a print start | Up to 30 s for the session to be connected again; the user sees *Waiting for the printer connection...* | After a LAN upload |
 | CONNACK `4` or `5` | Retries stop | Any attempt |
 | PINGREQ | Every 30 s from the CONNACK, whatever other traffic flows | Always |
 | PINGRESP deadline | 30 s after an unanswered PINGREQ; the session is then closed and counts as lost | Always |
@@ -503,8 +504,11 @@ start ([A LAN print job](../OPCP/opcp/07-files-and-print-jobs.md#a-lan-print-job
    (omitted when there is none), redirects off because the request carries the code, a 5 s connect and
    300 s total timeout, and progress from the bytes sent. Only `201` counts as success. A file over 1 GiB
    is refused before connecting.
-4. **Start.** `print.gcode_file` naming the uploaded file. The job is reported as sent once the request is
-   published; the reply is not read, and the job's progress comes from status.
+4. **Start.** `print.gcode_file` naming the uploaded file. A long upload can starve the session's
+   keep-alive, so the session may still be reconnecting when the upload ends; the start then waits for it
+   (see [Timers and retries](#timers-and-retries)). A start that was never queued was never sent, so the
+   wait cannot start the job twice. The job is reported as sent once the request is published; the reply
+   is not read, and the job's progress comes from status.
 
 The file uploaded is the plate's G-code beside the exported `.3mf`. Its name on the Printer is the project
 name with any `.3mf` removed, ASCII whitespace and `;`, `#`, `*`, `/` and `\` replaced by `_`, `.gcode`

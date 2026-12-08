@@ -547,6 +547,9 @@ void PrintJob::process(Ctl &ctl)
                                 msg = _u8L("Sending print job through cloud service");
                             }
                         }
+                        else if (stage == SendingPrintJobStage::PrintingStageWaitPrinter) {
+                            msg = _u8L("Waiting for the printer connection...");
+                        }
                         else if (stage == SendingPrintJobStage::PrintingStageFinished) {
                             if (info.empty()) {
                                 // The agent only says the command was sent or accepted.
@@ -567,7 +570,8 @@ void PrintJob::process(Ctl &ctl)
                         }
 
                         // update current percnet
-                        if (stage >= 0 && stage <= (int) PrintingStageFinished) {
+                        // The wait for the printer keeps the percent it had.
+                        if (stage >= 0 && stage <= (int) PrintingStageFinished && stage != SendingPrintJobStage::PrintingStageWaitPrinter) {
                             curr_percent = StagePercentPoint[stage];
                             if ((stage == SendingPrintJobStage::PrintingStageUpload
                                 || stage == SendingPrintJobStage::PrintingStageRecord)

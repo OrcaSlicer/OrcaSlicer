@@ -199,6 +199,11 @@ The device-control widgets follow the same device-reported counts.
 - The status panel uses the single or left/right nozzle presentation for one or two toolheads,
   and an indexed `ExtruderImage` and toolhead selector for three or more. Nozzle temperature
   controls are created on demand for generic printers and printers with more than two toolheads.
+- Nozzle-diameter sync keeps the same split: a one- or two-toolhead printer uses the card's diameter
+  controls and the existing preset-variant behavior, while a printer with three or more toolheads
+  writes each reported diameter into the edited printer preset's logical extruder through the
+  effective `physical_extruder_map`. The listing card itself stays read-only. A missing or unusable
+  reported diameter is not written.
 
 ## Constraints
 
