@@ -1033,7 +1033,6 @@ void UnsavedChangesDialog::build(Preset::Type type, PresetCollection *dependent_
     // Tick-all boxes of the header: every change or copy (column -1), or in the sync dialog every copy to one column.
     std::vector<std::pair<size_t, int>> header_checks;
     auto add_header_check = [this, &header_checks](wxPanel *panel, wxBoxSizer *sizer, int column) {
-        panel->SetBackgroundColour(wxColour("#D9D9D9"));
         const size_t k = add_all_check(panel);
         header_checks.emplace_back(k, column);
         sizer->Add(m_all_checks[k].first, 0, wxALIGN_CENTER | wxRIGHT | wxRESERVE_SPACE_EVEN_IF_HIDDEN, UNSAVE_CHANGE_CHECKBOX_MARGIN);
@@ -1059,6 +1058,7 @@ void UnsavedChangesDialog::build(Preset::Type type, PresetCollection *dependent_
         m_sizer_top->Add(separator, 0, wxBOTTOM | wxEXPAND | wxTOP, FromDIP(2));
 
         auto panel   = new wxPanel(m_table_top, wxID_ANY, wxDefaultPosition, wxSize(m_value_width, -1), wxTAB_TRAVERSAL);
+        panel->SetBackgroundColour(wxColour("#D9D9D9"));
         auto sizer_v = new wxBoxSizer(wxVERTICAL);
         auto sizer_h = new wxBoxSizer(wxHORIZONTAL);
         if (column >= 0)
@@ -1603,6 +1603,7 @@ void UnsavedChangesDialog::update_list(SyncExtruderParams *params)
 
     auto make_value_col = [&](wxWindow *parent, wxString value, bool modified, bool may_clip) {
         auto panel = new wxPanel(parent, wxID_ANY, wxDefaultPosition, wxSize(UNSAVE_CHANGE_DIALOG_VALUE_WIDTH, -1), wxTAB_TRAVERSAL);
+        panel->SetBackgroundColour(*wxWHITE);
         auto sizer = new wxBoxSizer(wxVERTICAL);
         // Before flattening, so g-code newlines survive in the tooltip.
         const wxString tooltip = (may_clip && value_clips(value)) ? value_tooltip(value) : wxString();
