@@ -46,9 +46,10 @@ static auto desc_upload_ftp_failed = _u8L("Failed to upload print file via FTP. 
 static auto sending_over_lan_str   = _u8L("Sending print job over LAN");
 static auto sending_over_cloud_str = _u8L("Sending print job through cloud service");
 
-SendJob::SendJob(std::string dev_id)
-: m_plater{wxGetApp().plater()},
-    m_dev_id(dev_id)
+SendJob::SendJob(std::string dev_id, bool imported_gcode)
+    : m_dev_id(dev_id),
+    m_imported_gcode(imported_gcode),
+    m_plater{wxGetApp().plater()}
 {
     m_print_job_completed_id = m_plater->get_send_finished_event();
 }
@@ -198,7 +199,7 @@ void SendJob::process(Ctl &ctl)
     }
 
     /* check gcode is valid */
-    if (!plate->is_valid_gcode_file()) {
+    if (!m_imported_gcode && !plate->is_valid_gcode_file()) {
         ctl.update_status(curr_percent, check_gcode_failed_str);
         return;
     }

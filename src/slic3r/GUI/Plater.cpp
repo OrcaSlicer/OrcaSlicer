@@ -1,6 +1,7 @@
 #include "Plater.hpp"
 #include "LazyPage.hpp"
 #include "../Utils/NetworkAgent.hpp"
+#include "../Utils/NetworkAgentFactory.hpp"
 #include "IPrinterAgent.hpp"
 #include "CalibUtils.hpp"
 #include "Flashforge.hpp"
@@ -110,6 +111,7 @@
 #include <boost/optional.hpp>
 #include <boost/filesystem/path.hpp>
 #include <boost/filesystem/operations.hpp>
+#include <boost/system/error_code.hpp>
 #include <boost/log/trivial.hpp>
 #include <boost/nowide/convert.hpp>
 #include <boost/uuid/uuid.hpp>
@@ -321,6 +323,7 @@
 
 #include "DeviceCore/DevFilaSystem.h"
 #include "DeviceCore/DevManager.h"
+#include "DeviceManager.hpp"
 #include "DeviceCore/DevConfigUtil.h"
 #include "DeviceCore/DevDefs.h"
 #include "BBLTopbar.hpp"
@@ -18928,6 +18931,17 @@ void Plater::load_gcode()
 }
 
 //BBS: remove GCodeViewer as seperate APP logic
+bool Plater::can_send_imported_gcode() const
+{
+    return m_only_gcode && m_imported_gcode_ready && wxGetApp().preset_bundle->use_bbl_network();
+}
+
+bool Plater::can_send_imported_gcode_to(const MachineObject& printer) const
+{
+    return can_send_imported_gcode() && printer.printer_agent_id == BBL_PRINTER_AGENT_ID &&
+        wxGetApp().getDeviceManager()->get_current_printer_agent_id() == BBL_PRINTER_AGENT_ID;
+}
+
 void Plater::load_gcode(const wxString& filename)
 {
     BOOST_LOG_TRIVIAL(trace) << __FUNCTION__ << __LINE__ << " entry and filename: " << filename;
@@ -18972,6 +18986,7 @@ void Plater::load_gcode(const wxString& filename)
         return;
 
     m_only_gcode = true;
+    m_imported_gcode_ready = false;
     m_gcode_settings_loaded = false;
     // A previewed G-code's settings are not the selection the app should remember.
     PresetBundle::SelectionExportBlocker no_selection_export(*preset_bundle);
@@ -19107,6 +19122,7 @@ void Plater::load_gcode(const wxString& filename)
             wxString(GCODEVIEWER_APP_NAME) + " - " + _L("An Error has occurred while loading the G-code file."), wxCLOSE | wxICON_WARNING | wxCENTRE).ShowModal();
         set_project_filename(_L(DEFAULT_PROJECT_NAME));
     } else {
+        m_imported_gcode_ready = true;
         set_project_filename(filename);
     }
 
@@ -19115,7 +19131,7 @@ void Plater::load_gcode(const wxString& filename)
         p->view3D->get_canvas3d()->remove_raycasters_for_picking(SceneRaycaster::EType::Bed);
     }
 
-    p->main_frame->update_slice_print_status(MainFrame::eEventPlateUpdate, false, false); //20250416 ban gcode to send print
+    p->main_frame->update_slice_print_status(MainFrame::eEventPlateUpdate, false);
 }
 
 void Plater::reload_gcode_from_disk()
@@ -21403,7 +21419,8 @@ void publish(Model &model, SaveStrategy strategy) {
 }
 
 // BBS: backup
-int Plater::export_3mf(const boost::filesystem::path& output_path, SaveStrategy strategy, int export_plate_idx, Export3mfProgressFn proFn)
+int Plater::export_3mf(const boost::filesystem::path& output_path, SaveStrategy strategy, int export_plate_idx, Export3mfProgressFn proFn,
+                       bool include_imported_gcode)
 {
     int ret = 0;
     //if (p->model.objects.empty()) {
@@ -21519,7 +21536,7 @@ int Plater::export_3mf(const boost::filesystem::path& output_path, SaveStrategy 
     //BBS: add bbs 3mf logic
     PlateDataPtrs plate_data_list;
     p->partplate_list.store_to_3mf_structure(plate_data_list, (strategy & SaveStrategy::WithGcode || strategy & SaveStrategy::WithSliceInfo), export_plate_idx,
-                                             strategy & SaveStrategy::WithStatistics);
+                                             strategy & SaveStrategy::WithStatistics, include_imported_gcode);
 
     // Orca: non-BBL G-code isn't post-processed in place, so run the scripts on a copy before packing it.
     std::vector<std::string> pp_tmp_files;
@@ -22183,7 +22200,6 @@ void Plater::send_gcode_legacy(int plate_idx, Export3mfProgressFn proFn)
 }
 int Plater::send_gcode(int plate_idx, Export3mfProgressFn proFn)
 {
-    int result = 0;
     /* generate 3mf */
     set_print_job_plate_idx(plate_idx);
 
@@ -22205,9 +22221,15 @@ int Plater::send_gcode(int plate_idx, Export3mfProgressFn proFn)
         strategy = SaveStrategy::Silence | SaveStrategy::SplitModel | SaveStrategy::WithGcode;
 #endif
 
-    result = export_3mf(p->m_print_job_data._3mf_path, strategy, plate_idx, proFn);
+    if (m_only_gcode) {
+        if (!can_send_imported_gcode() || p->m_print_job_data.plate_idx != get_partplate_list().get_curr_plate_index())
+            return -1;
 
-    return result;
+        p->m_print_job_data._3mf_config_path.clear();
+        plate_idx = p->m_print_job_data.plate_idx;
+    }
+
+    return export_3mf(p->m_print_job_data._3mf_path, strategy, plate_idx, proFn, m_only_gcode);
 }
 
 int Plater::export_config_3mf(int plate_idx, Export3mfProgressFn proFn)

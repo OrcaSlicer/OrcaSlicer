@@ -2760,6 +2760,25 @@ void SelectMachineDialog::on_ok_btn(wxCommandEvent &event)
     if (!dev) return;
     MachineObject* obj_ = dev->get_selected_machine();
     if (!obj_) return;
+    const bool imported_gcode = m_print_type == FROM_NORMAL && m_plater->only_gcode_mode();
+    const auto print_with_timelapse_storage_check = [this, obj_] {
+        if (obj_->is_support_internal_timelapse &&
+            m_checkbox_list["timelapse"]->IsShown() &&
+            m_checkbox_list["timelapse"]->getValue() == "on" &&
+            !m_timelapse_storage.empty()) {
+            if (obj_->get_dev_id() != m_printer_last_select) {
+                show_status(PrintDialogStatus::PrintStatusInvalidPrinter);
+                return;
+            }
+            start_timelapse_storage_check(obj_);
+        } else {
+            on_send_print();
+        }
+    };
+    if (imported_gcode && !m_plater->gcode_settings_loaded()) {
+        print_with_timelapse_storage_check();
+        return;
+    }
 
     std::vector<ConfirmBeforeSendInfo> confirm_text;
 
@@ -3005,16 +3024,7 @@ void SelectMachineDialog::on_ok_btn(wxCommandEvent &event)
     }
     else
     {
-        // if machine supports internal timelapse and timelapse is on, check storage first
-        if (obj_->is_support_internal_timelapse &&
-            m_checkbox_list["timelapse"]->IsShown() &&
-            m_checkbox_list["timelapse"]->getValue() == "on" &&
-            !m_timelapse_storage.empty())
-        {
-            start_timelapse_storage_check(obj_);
-        } else {
-            this->on_send_print();
-        }
+        print_with_timelapse_storage_check();
     }
 }
 
@@ -3395,8 +3405,6 @@ void SelectMachineDialog::check_timelapse_storage_warning(MachineObject* obj)
 
 void SelectMachineDialog::start_timelapse_storage_check(MachineObject* obj)
 {
-    if (!obj) { on_send_print(); return; }
-
     // get total layer count from the sliced result
     // Orca: PrintStatistics::Mode has no per-layer time vector (unlike the reference), so
     // derive the timelapse layer count from the sliced print objects instead.
@@ -3447,7 +3455,7 @@ void SelectMachineDialog::on_timelapse_storage_check_result()
 {
     DeviceManager* dev = wxGetApp().getDeviceManager();
     MachineObject* obj = dev ? dev->get_selected_machine() : nullptr;
-    if (!obj) { on_send_print(); return; }
+    if (!obj) return;
 
     // query failed -> ignore, proceed with print
     if (obj->timelapse_storage_check_result != 0) {
@@ -3587,12 +3595,6 @@ void SelectMachineDialog::navigate_to_timelapse_page()
 void SelectMachineDialog::on_send_print()
 {
     BOOST_LOG_TRIVIAL(info) << "print_job: on_ok to send";
-    m_is_canceled = false;
-    Enable_Send_Button(false);
-
-    if (m_mapping_popup.IsShown())
-        m_mapping_popup.Dismiss();
-
     if (m_print_type == PrintFromType::FROM_NORMAL && m_is_in_sending_mode)
         return;
 
@@ -3605,8 +3607,19 @@ void SelectMachineDialog::on_send_print()
     if (!dev) return;
 
     MachineObject* obj_ = dev->get_selected_machine();
-    assert(obj_->get_dev_id() == m_printer_last_select);
     if (obj_ == nullptr) { return; }
+    const bool imported_gcode = m_print_type == FROM_NORMAL && m_plater->only_gcode_mode();
+    if (obj_->get_dev_id() != m_printer_last_select ||
+        (imported_gcode && !m_plater->can_send_imported_gcode_to(*obj_))) {
+        show_status(PrintDialogStatus::PrintStatusInvalidPrinter);
+        return;
+    }
+
+    m_is_canceled = false;
+    if (m_mapping_popup.IsShown())
+        m_mapping_popup.Dismiss();
+
+    const bool has_slicer_settings = !imported_gcode || m_plater->gcode_settings_loaded();
 
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ", print_job: for send task, current printer id =  " << m_printer_last_select << std::endl;
     show_status(PrintDialogStatus::PrintStatusSending);
@@ -3674,7 +3687,7 @@ void SelectMachineDialog::on_send_print()
         }
     }
 
-    m_print_job = std::make_shared<PrintJob>(m_printer_last_select);
+    m_print_job = std::make_shared<PrintJob>(m_printer_last_select, imported_gcode);
     m_print_job->m_dev_ip = obj_->get_dev_ip();
     m_print_job->m_ftp_folder = obj_->get_ftp_folder();
     m_print_job->m_access_code = obj_->get_access_code();
@@ -3723,12 +3736,12 @@ void SelectMachineDialog::on_send_print()
     // Print-dispatch nozzle mapping (H2C hotend rack): attach ONLY when a mapping result exists.
     // For every non-rack printer (X1/P1/A1/H2S/H2D) the mapping json is empty, so task_nozzle_mapping
     // stays absent and the print payload is unchanged.
-    if (!obj_->get_nozzle_mapping_result()->GetNozzleMappingJson().empty()) {
+    if (has_slicer_settings && !obj_->get_nozzle_mapping_result()->GetNozzleMappingJson().empty()) {
         m_print_job->task_nozzle_mapping = obj_->get_nozzle_mapping_result()->GetNozzleMappingJson().dump();
     }
 
     /* build nozzles info for multi extruders printers */
-    if (build_nozzles_info(m_print_job->task_nozzles_info)) {
+    if (has_slicer_settings && build_nozzles_info(m_print_job->task_nozzles_info)) {
         BOOST_LOG_TRIVIAL(error) << "build_nozzle_info errors";
     }
 
@@ -3768,7 +3781,7 @@ void SelectMachineDialog::on_send_print()
         false,
         timelapse_option,
         true,
-        m_ext_change_assist,
+        has_slicer_settings && m_ext_change_assist,
         m_checkbox_list["bed_leveling"]->getValueInt(),
         m_checkbox_list["flow_cali"]->getValueInt(),
         m_checkbox_list["nozzle_offset_cali"]->getValueInt(),
@@ -4797,8 +4810,11 @@ void SelectMachineDialog::update_show_status(MachineObject* obj_)
     /*mode check*/
     if (get_status() == PrintDialogStatus::PrintStatusRefreshingMachineList || get_status() == PrintDialogStatus::PrintStatusSending) return;
 
+    const bool imported_gcode = m_print_type == FROM_NORMAL && m_plater->only_gcode_mode();
+    const bool has_slicer_settings = !imported_gcode || m_plater->gcode_settings_loaded();
+
     /*no valid gcode file*/
-    if (m_print_type == PrintFromType::FROM_NORMAL) {
+    if (m_print_type == PrintFromType::FROM_NORMAL && !imported_gcode) {
         PartPlate* plate = m_plater->get_partplate_list().get_curr_plate();
         if (plate && !plate->is_valid_gcode_file()) {
             show_status(PrintDialogStatus::PrintStatusBlankPlate);
@@ -4854,7 +4870,7 @@ void SelectMachineDialog::update_show_status(MachineObject* obj_)
     }
 
     /*do ams mapping if no ams result*/
-    if (m_ams_mapping_result.empty()) {
+    if (has_slicer_settings && m_ams_mapping_result.empty()) {
         do_ams_mapping(obj_, true);
         update_filament_change_count();
     }
@@ -4942,7 +4958,7 @@ void SelectMachineDialog::update_show_status(MachineObject* obj_)
     // shows the actual count.
     int max_color = obj_->get_max_filament_color_count();
     if (max_color < 16) max_color = 16;
-    if (wxGetApp().preset_bundle->filament_presets.size() > (size_t)max_color && m_print_type != PrintFromType::FROM_SDCARD_VIEW) {
+    if (has_slicer_settings && wxGetApp().preset_bundle->filament_presets.size() > (size_t)max_color && m_print_type != PrintFromType::FROM_SDCARD_VIEW) {
         if (!obj_->is_enable_ams_np && !obj_->is_enable_np)
         {
             show_status(PrintDialogStatus::PrintStatusColorQuantityExceed, {wxString::Format("%d", max_color)});
@@ -4963,6 +4979,12 @@ void SelectMachineDialog::update_show_status(MachineObject* obj_)
             show_status(PrintDialogStatus::PrintStatusLanModeSDcardNotAvailable);
             return;
         }
+    }
+
+    if (!has_slicer_settings) {
+        if (!check_sdcard_for_timelpase(obj_))
+            show_status(PrintDialogStatus::PrintStatusReadyToGo);
+        return;
     }
 
     // TPU/Aero flow-cali gate on printers that don't support PA auto-cali: "auto" blocks; "on" is a
@@ -5609,6 +5631,8 @@ void SelectMachineDialog::reset_and_sync_ams_list()
     m_sizer_ams_mapping->Clear();
     m_materialList.clear();
     m_filaments.clear();
+    if (m_plater->only_gcode_mode() && !m_plater->gcode_settings_loaded())
+        return;
     m_ams_tooltip =_L("Upper half area:  Original\nLower half area:  Filament in AMS\nAnd you can click it to modify");
 
     const auto& full_config = wxGetApp().preset_bundle->full_config();
