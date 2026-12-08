@@ -65,6 +65,10 @@ class MyPage(orca.pages.PagesPluginCapabilityBase):
 - `on_message(data)` runs on the UI thread when the page calls `window.orca.postMessage(data)`.
   `data` is decoded from JSON.
 - `post_message(data)` sends a JSON-compatible value to the page's `orca.onMessage` handlers.
+- `show_page()` brings this page's tab to the front, as clicking the tab does. It shows only the
+  capability's own page, may be called from any thread and returns at once; the tab changes on the
+  UI thread afterwards. It does nothing while the page is disabled and raises `RuntimeError` before
+  the application is initialized.
 - The page bridge is `window.orca.postMessage` / `window.orca.onMessage` only
   (`src/slic3r/plugin/host/PluginPages.cpp`). It is injected only into the top-level page.
 
