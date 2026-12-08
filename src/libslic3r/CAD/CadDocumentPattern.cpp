@@ -25,6 +25,11 @@
 #include <string>
 #include <vector>
 #include <cstdlib>
+#include "libslic3r/format.hpp"
+#include "libslic3r/CAD/GeometryEngine.hpp"
+#include "libslic3r/CAD/SheetMetal.hpp"
+#include "libslic3r/CAD/SketchImport.hpp"
+#include <initializer_list>
 
 namespace Slic3r {
 
@@ -221,6 +226,69 @@ void CadDocument::apply_feature_pattern(std::vector<CadBody>& bodies, const CadF
     run(false, add_pieces);
     if (result.IsNull() || solid_count(result) == 0) throw std::runtime_error(_u8L("pattern: the instances left no solid"));
     bodies[t].shape = result;
+}
+
+void CadDocument::apply_pattern(TopoDS_Shape& result, bool& have_body, const CadFeature& f) const
+{
+    // Pattern along a curve: when pattern_curve_sketch >= 0 this mode takes
+    // precedence over linear/circular. Copies are placed at equal-parameter points
+    // along the referenced sketch entity, translated by (P_i - P_0).
+    if (f.pattern_curve_sketch >= 0) {
+        if (f.pattern_curve_sketch >= (int)features.size())
+            throw std::runtime_error("pattern-on-curve: bad sketch ref");
+        const CadFeature& gs = features[f.pattern_curve_sketch];
+        if (gs.type != CadFeatureType::Sketch)
+            throw std::runtime_error("pattern-on-curve: ref is not a sketch");
+        if (f.pattern_curve_entity < 0 || f.pattern_curve_entity >= (int)gs.entities.size())
+            throw std::runtime_error("pattern-on-curve: bad entity");
+        if (!have_body) throw std::runtime_error(_u8L("pattern needs a body"));
+        const SketchEntity& gc = gs.entities[f.pattern_curve_entity];
+        const int n = std::max(1, f.pattern_count);
+        if (n > 500) throw std::runtime_error(_u8L("pattern: at most 500 instances"));
+        const TopoDS_Shape seed = result;
+        Vec3d p0 = gs.plane.to_world(sample_entity_2d(gc, 0.0));
+        for (int i = 1; i < n; ++i) {
+            double t = double(i) / double(n - 1 > 0 ? n - 1 : 1);
+            Vec3d pi = gs.plane.to_world(sample_entity_2d(gc, t));
+            Vec3d d  = pi - p0;
+            gp_Trsf trsf;
+            trsf.SetTranslation(gp_Vec(d.x(), d.y(), d.z()));
+            TopoDS_Shape copy = BRepBuilderAPI_Transform(seed, trsf, true).Shape();
+            BRepAlgoAPI_Fuse fuse(result, copy);
+            if (!fuse.IsDone()) throw std::runtime_error(_u8L("pattern fuse failed"));
+            result = fuse.Shape();
+        }
+        return;
+    }
+    // Replicate the target body. Each copy is a rigid gp_Trsf of the seed, all
+    // fused into one body. Linear: i*spacing along plane axis pattern_dir
+    // (0=X,1=Y). Circular: i*(angle/count) about the plane normal through the
+    // plane origin (so a seed offset from the origin orbits the axis).
+    if (!have_body) throw std::runtime_error(_u8L("pattern needs a body"));
+    const int n = std::max(1, f.pattern_count);
+    if (n > 500) throw std::runtime_error(_u8L("pattern: at most 500 instances"));
+    const TopoDS_Shape seed = result;
+    for (int i = 1; i < n; ++i) {
+        gp_Trsf trsf;
+        if (f.pattern_circular) {
+            Vec3d  o = f.plane.to_world(Vec2d(0, 0));
+            gp_Ax1 ax(gp_Pnt(o.x(), o.y(), o.z()),
+                      gp_Dir(f.plane.normal.x(), f.plane.normal.y(), f.plane.normal.z()));
+            const bool full = std::abs(std::abs(f.pattern_angle) - 360.0) < 1e-9;
+            const double div = (f.pattern_inclusive && !full && n > 1) ? double(n - 1) : double(n);
+            const double step = (f.pattern_angle * M_PI / 180.0) / div;
+            trsf.SetRotation(ax, step * i);
+        } else {
+            const Vec3d& d = (f.pattern_dir == 1) ? f.plane.y_axis : f.plane.x_axis;
+            trsf.SetTranslation(gp_Vec(d.x() * f.pattern_spacing * i,
+                                       d.y() * f.pattern_spacing * i,
+                                       d.z() * f.pattern_spacing * i));
+        }
+        TopoDS_Shape copy = BRepBuilderAPI_Transform(seed, trsf, true).Shape();
+        BRepAlgoAPI_Fuse fuse(result, copy);
+        if (!fuse.IsDone()) throw std::runtime_error(_u8L("pattern fuse failed"));
+        result = fuse.Shape();
+    }
 }
 
 } // namespace Slic3r

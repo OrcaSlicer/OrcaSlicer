@@ -24,6 +24,20 @@
 #include <string>
 #include <vector>
 #include <cstdlib>
+#include <Eigen/Core>
+#include "libslic3r/format.hpp"
+#include "libslic3r/Point.hpp"
+#include "libslic3r/CAD/SketchEngine.hpp"
+#include "libslic3r/CAD/SheetMetal.hpp"
+#include "libslic3r/CAD/SketchSolver.hpp"
+#include "libslic3r/CAD/SketchImport.hpp"
+#include <BRepOffsetAPI_MakeFilling.hxx>
+#include <exception>
+#include <BRepPrimAPI_MakeRevol.hxx>
+#include <GeomAbs_Shape.hxx>
+#include <gp_Vec.hxx>
+#include <gp_Ax1.hxx>
+#include <math.h>
 
 namespace Slic3r {
 
@@ -263,6 +277,89 @@ int CadDocument::add_surface_fill(int sketch_ref, const std::string& name)
     f.sketch_ref = sketch_ref;
     f.mode       = BooleanMode::New;
     return append_feature(f);
+}
+
+void CadDocument::apply_surface_extrude(TopoDS_Shape& result, bool& have_body, const CadFeature& f) const
+{
+    if (f.sketch_ref < 0 || f.sketch_ref >= int(features.size()))
+        throw std::runtime_error("surface-extrude: bad sketch ref");
+    const CadFeature& sk = feature_ref(features, f.sketch_ref);
+    if (sk.type != CadFeatureType::Sketch && sk.type != CadFeatureType::Project)
+        throw std::runtime_error("surface-extrude: ref is not a sketch");
+    TopoDS_Wire wire = build_sketch_wire(sk);
+    if (wire.IsNull()) throw std::runtime_error(_u8L("surface-extrude: empty profile"));
+    gp_Dir nrm(sk.plane.normal.x(), sk.plane.normal.y(), sk.plane.normal.z());
+    try {
+        result = SketchEngine::make_prism(wire, gp_Vec(nrm.XYZ() * f.distance));
+    } catch (const std::exception& e) {
+        throw std::runtime_error(format(_u8L("surface-extrude: %1%"), *e.what() ? e.what() : _u8L("prism failed")));
+    }
+    have_body = true;
+}
+
+void CadDocument::apply_surface_revolve(TopoDS_Shape& result, bool& have_body, const CadFeature& f) const
+{
+    if (f.sketch_ref < 0 || f.sketch_ref >= int(features.size()))
+        throw std::runtime_error("surface-revolve: bad sketch ref");
+    const CadFeature& sk = feature_ref(features, f.sketch_ref);
+    if (sk.type != CadFeatureType::Sketch && sk.type != CadFeatureType::Project)
+        throw std::runtime_error("surface-revolve: ref is not a sketch");
+    TopoDS_Wire wire = build_sketch_wire(sk);
+    if (wire.IsNull()) throw std::runtime_error(_u8L("surface-revolve: empty profile"));
+    gp_Ax1 axis = revolve_axis_of(f, sk);
+    // Same angle rules as the solid Revolve (flip reverses it, and a negative sweep is a
+    // positive one about the reversed axis — MakeRevol wants (0, 2 pi]).
+    double ang = (f.flip ? -f.revolve_angle : f.revolve_angle) * M_PI / 180.0;
+    if (ang < 0) { axis.Reverse(); ang = -ang; }
+    BRepPrimAPI_MakeRevol rev(wire, axis, ang, false);
+    if (!rev.IsDone()) throw std::runtime_error(_u8L("surface-revolve: revolve failed"));
+    result = rev.Shape(); have_body = true;
+}
+
+void CadDocument::apply_surface_loft(TopoDS_Shape& result, bool& have_body, const TopoDS_Shape& context, const CadFeature& f) const
+{
+    std::vector<TopoDS_Wire> profiles;
+    for (size_t ri = 0; ri < f.loft_profile_refs.size(); ++ri) {
+        const int ref = f.loft_profile_refs[ri];
+        if (!loft_profile_is_face(f, ri)
+            && (ref < 0 || ref >= int(features.size())
+                || (features[ref].type != CadFeatureType::Sketch
+                    && features[ref].type != CadFeatureType::Project
+                    && features[ref].type != CadFeatureType::Sketch3D)))
+            continue;
+        profiles.push_back(loft_profile_wire(f, ri, false, context));
+    }
+    if (profiles.size() < 2)
+        throw std::runtime_error(_u8L("surface-loft needs 2+ valid profile sketches"));
+    TopoDS_Shape skin = SketchEngine::make_loft_surface(profiles, f.loft_ruled);
+    if (skin.IsNull()) throw std::runtime_error(_u8L("surface-loft: loft failed"));
+    result = skin; have_body = true;
+}
+
+void CadDocument::apply_surface_fill(TopoDS_Shape& result, bool& have_body, const CadFeature& f) const
+{
+    if (f.sketch_ref < 0 || f.sketch_ref >= int(features.size()))
+        throw std::runtime_error("surface-fill: bad sketch ref");
+    const CadFeature& sk = feature_ref(features, f.sketch_ref);
+    if (sk.type != CadFeatureType::Sketch && sk.type != CadFeatureType::Project && sk.type != CadFeatureType::Sketch3D)
+        throw std::runtime_error("surface-fill: ref is not a sketch");
+    std::string e3;
+    // a 3D sketch is a boundary that need not be planar (a patch over a hole in a curved sheet)
+    TopoDS_Wire wire = sk.type == CadFeatureType::Sketch3D ? build_sketch3d_wire(sk, e3) : build_sketch_wire(sk);
+    if (wire.IsNull() && !e3.empty()) throw std::runtime_error(format(_u8L("surface-fill: %1%"), e3));
+    if (wire.IsNull()) throw std::runtime_error(_u8L("surface-fill: empty boundary"));
+    BRepOffsetAPI_MakeFilling fill;
+    int nedges = 0;
+    for (TopExp_Explorer ex(wire, TopAbs_EDGE); ex.More(); ex.Next()) {
+        fill.Add(TopoDS::Edge(ex.Current()), GeomAbs_C0);
+        ++nedges;
+    }
+    if (nedges == 0) throw std::runtime_error(_u8L("surface-fill: boundary has no edges"));
+    fill.Build();
+    if (!fill.IsDone()) throw std::runtime_error(_u8L("surface-fill: fill failed"));
+    TopoDS_Shape face = fill.Shape();
+    if (face.IsNull()) throw std::runtime_error(_u8L("surface-fill: produced no geometry"));
+    result = face; have_body = true;
 }
 
 } // namespace Slic3r

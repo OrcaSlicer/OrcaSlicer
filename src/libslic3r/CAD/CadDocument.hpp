@@ -1181,6 +1181,28 @@ private:
     // feature builds a NEW body from an existing one (face-extrude New). Shared by route.
     void apply_feature(TopoDS_Shape& result, bool& have_body,
                        const TopoDS_Shape& context, const CadFeature& f) const;
+    // One feature type each, called by apply_feature(); defined with its family in CadDocument*.cpp.
+    void apply_extrude(TopoDS_Shape& result, bool& have_body, const TopoDS_Shape& context, const CadFeature& f) const;
+    void apply_revolve(TopoDS_Shape& result, bool& have_body, const CadFeature& f) const;
+    void apply_sweep(TopoDS_Shape& result, bool& have_body, const TopoDS_Shape& context, const CadFeature& f) const;
+    void apply_loft(TopoDS_Shape& result, bool& have_body, const TopoDS_Shape& context, const CadFeature& f) const;
+    void apply_surface_extrude(TopoDS_Shape& result, bool& have_body, const CadFeature& f) const;
+    void apply_surface_revolve(TopoDS_Shape& result, bool& have_body, const CadFeature& f) const;
+    void apply_surface_loft(TopoDS_Shape& result, bool& have_body, const TopoDS_Shape& context, const CadFeature& f) const;
+    void apply_surface_fill(TopoDS_Shape& result, bool& have_body, const CadFeature& f) const;
+    void apply_pattern(TopoDS_Shape& result, bool& have_body, const CadFeature& f) const;
+    void apply_rib(TopoDS_Shape& result, bool& have_body, const CadFeature& f) const;
+    void apply_fillet(TopoDS_Shape& result, bool& have_body, const CadFeature& f) const;
+    void apply_chamfer(TopoDS_Shape& result, bool& have_body, const CadFeature& f) const;
+    void apply_shell(TopoDS_Shape& result, bool& have_body, const CadFeature& f) const;
+    void apply_draft(TopoDS_Shape& result, bool& have_body, const CadFeature& f) const;
+    void apply_delete_face(TopoDS_Shape& result, bool& have_body, const CadFeature& f) const;
+    void apply_hole(TopoDS_Shape& result, bool& have_body, const CadFeature& f) const;
+    void apply_thread(TopoDS_Shape& result, bool& have_body, const CadFeature& f) const;
+    void apply_sm_edge_flange(TopoDS_Shape& result, bool& have_body, const CadFeature& f) const;
+    void apply_sm_contour_flange(TopoDS_Shape& result, bool& have_body, const CadFeature& f) const;
+    void apply_sm_hem(TopoDS_Shape& result, bool& have_body, const CadFeature& f) const;
+    void apply_sm_fold(std::vector<CadBody>& bodies, const CadFeature& f, int t) const;
     // Route one feature into the bodies list: resolve its target body, decide whether it
     // starts a new body (empty list, or an Extrude with mode New) vs mutates an existing
     // one, then apply_feature. Shared by recompute() (replay all) and preview() (candidate).
