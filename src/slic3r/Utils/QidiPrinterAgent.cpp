@@ -5,6 +5,7 @@
 #include "NetworkAgentFactory.hpp"
 #include "bambu_networking.hpp"
 #include "libslic3r/PresetBundle.hpp"
+#include "slic3r/GUI/DeviceCore/DevDefs.h"
 #include "slic3r/GUI/GUI_App.hpp"
 
 #include "nlohmann/json.hpp"
@@ -109,37 +110,63 @@ bool QidiPrinterAgent::fetch_filament_info(std::string dev_id, FilamentSyncMode 
     return true;
 }
 
-std::string QidiPrinterAgent::build_tool_slot_script(const std::string& ams_mapping)
+std::string QidiPrinterAgent::build_tool_slot_script(const std::string& ams_mapping, const std::string& ams_mapping2)
 {
     // The firmware has value_t0 to value_t15 and slots 0 to 15
     constexpr int slot_count = 16;
 
-    // One entry per filament: its Box slot index, negative when no slot was chosen
-    const auto  mapping = nlohmann::json::parse(ams_mapping, nullptr, false);
-    std::string script;
+    // One entry per filament: its Box slot index, negative when no slot was chosen.
+    // The print dialog writes -1 for the external spool too, so ams_mapping2 tells it apart:
+    // {"ams_id": 255 or 254, "slot_id": 0} is the external spool, {"ams_id": 255, "slot_id": 255} no choice
+    const auto mapping  = nlohmann::json::parse(ams_mapping, nullptr, false);
+    const auto mapping2 = nlohmann::json::parse(ams_mapping2, nullptr, false);
     if (!mapping.is_array()) {
-        return script;
+        return {};
     }
+    auto is_external_spool = [&](int filament) {
+        if (!mapping2.is_array() || filament >= int(mapping2.size()) || !mapping2[filament].is_object()) {
+            return false;
+        }
+        const auto ams_id  = mapping2[filament].value("ams_id", nlohmann::json());
+        const auto slot_id = mapping2[filament].value("slot_id", nlohmann::json());
+        return ams_id.is_number_integer() && devPrinterUtil::IsVirtualSlot(ams_id.get<int>()) && slot_id == 0;
+    };
+
+    std::string slot_lines;
+    bool        uses_external_spool = false;
     for (int filament = 0; filament < int(mapping.size()) && filament < slot_count; ++filament) {
         if (!mapping[filament].is_number_integer()) {
             continue;
         }
         const int slot = mapping[filament].get<int>();
         if (slot < 0 || slot >= slot_count) {
+            // Calibration prints keep the external spool's tray id (254 or 255) in ams_mapping
+            uses_external_spool = uses_external_spool || devPrinterUtil::IsVirtualSlot(slot) || is_external_spool(filament);
             continue;
         }
-        if (!script.empty()) {
-            script += '\n';
+        if (!slot_lines.empty()) {
+            slot_lines += '\n';
         }
         // SAVE_VARIABLE reads VALUE as a Python literal, so the slot name keeps its own quotes
-        script += "SAVE_VARIABLE VARIABLE=value_t" + std::to_string(filament) + " VALUE=\"'slot" + std::to_string(slot) + "'\"";
+        slot_lines += "SAVE_VARIABLE VARIABLE=value_t" + std::to_string(filament) + " VALUE=\"'slot" + std::to_string(slot) + "'\"";
+    }
+    if (slot_lines.empty() && !uses_external_spool) {
+        return {};
+    }
+
+    // enable_box is the printer's Use QIDI Box setting. Print start and the T<n> macros read it, and it lasts across prints.
+    // As on QIDI's touchscreen, any filament on the external spool turns the Box off; the slots picked for the others are still saved.
+    // A printer without a Box offers only the external spool, so it never turns the Box on
+    std::string script = std::string("SAVE_VARIABLE VARIABLE=enable_box VALUE=") + (uses_external_spool ? "0" : "1");
+    if (!slot_lines.empty()) {
+        script += '\n' + slot_lines;
     }
     return script;
 }
 
 bool QidiPrinterAgent::print_uploaded_file(const PrintParams& params, const std::string& filename)
 {
-    const std::string script = build_tool_slot_script(params.ams_mapping);
+    const std::string script = build_tool_slot_script(params.ams_mapping, params.ams_mapping2);
     if (!script.empty() && !send_gcode_sync(device_info.dev_id, script)) {
         return false;
     }

@@ -11,21 +11,57 @@
 
 using namespace Slic3r;
 
-TEST_CASE("A filament mapped to a Box slot saves that slot in its tool variable", "[QidiPrinterAgent]")
+// ams_mapping2 entries as the print dialog writes them
+static const std::string no_choice     = R"({"ams_id": 255, "slot_id": 255})";
+static const std::string external_main = R"({"ams_id": 255, "slot_id": 0})";
+
+static std::string box_slot(int box, int slot) { return R"({"ams_id": )" + std::to_string(box) + R"(, "slot_id": )" + std::to_string(slot) + "}"; }
+
+TEST_CASE("A filament mapped to a Box slot turns the Box on and saves that slot in its tool variable", "[QidiPrinterAgent]")
 {
-    // Filament 2 is mapped to slot 5; filaments 0 and 1 have no slot.
+    // Filament 2 is mapped to slot 5 (Box 2, slot 1); filaments 0 and 1 have no slot.
     // SAVE_VARIABLE reads VALUE as a Python literal, so the slot name needs its own quotes.
-    CHECK(QidiPrinterAgent::build_tool_slot_script("[-1, -1, 5]") == "SAVE_VARIABLE VARIABLE=value_t2 VALUE=\"'slot5'\"");
+    CHECK(QidiPrinterAgent::build_tool_slot_script("[-1, -1, 5]", "[" + no_choice + ", " + no_choice + ", " + box_slot(1, 1) + "]") ==
+          "SAVE_VARIABLE VARIABLE=enable_box VALUE=1\n"
+          "SAVE_VARIABLE VARIABLE=value_t2 VALUE=\"'slot5'\"");
 }
 
 TEST_CASE("Each mapped filament gets its own tool variable line", "[QidiPrinterAgent]")
 {
-    CHECK(QidiPrinterAgent::build_tool_slot_script("[3, -1, 0]") ==
+    CHECK(QidiPrinterAgent::build_tool_slot_script("[3, -1, 0]", "[" + box_slot(0, 3) + ", " + no_choice + ", " + box_slot(0, 0) + "]") ==
+          "SAVE_VARIABLE VARIABLE=enable_box VALUE=1\n"
           "SAVE_VARIABLE VARIABLE=value_t0 VALUE=\"'slot3'\"\n"
           "SAVE_VARIABLE VARIABLE=value_t2 VALUE=\"'slot0'\"");
 }
 
-TEST_CASE("A mapping without a usable Box slot saves nothing", "[QidiPrinterAgent]")
+TEST_CASE("Filaments on the external spool turn the Box off and save no tool variable", "[QidiPrinterAgent]")
+{
+    // The print dialog writes -1 in ams_mapping for the external spool and marks it in ams_mapping2.
+    // A printer without a Box offers only the external spool, so the dialog maps every filament there.
+    const int ams_id = GENERATE(255, 254); // main and deputy external spool
+    CAPTURE(ams_id);
+    const std::string external = R"({"ams_id": )" + std::to_string(ams_id) + R"(, "slot_id": 0})";
+
+    CHECK(QidiPrinterAgent::build_tool_slot_script("[-1, -1]", "[" + external + ", " + external + "]") ==
+          "SAVE_VARIABLE VARIABLE=enable_box VALUE=0");
+}
+
+TEST_CASE("A mapping with both Box slots and the external spool turns the Box off and keeps the Box slots", "[QidiPrinterAgent]")
+{
+    // Filament 0 is on the external spool and filament 1 on slot 2.
+    CHECK(QidiPrinterAgent::build_tool_slot_script("[-1, 2]", "[" + external_main + ", " + box_slot(0, 2) + "]") ==
+          "SAVE_VARIABLE VARIABLE=enable_box VALUE=0\n"
+          "SAVE_VARIABLE VARIABLE=value_t1 VALUE=\"'slot2'\"");
+}
+
+TEST_CASE("An external spool tray id in the slot mapping turns the Box off", "[QidiPrinterAgent]")
+{
+    // Calibration prints put the external spool's tray id in ams_mapping itself.
+    CHECK(QidiPrinterAgent::build_tool_slot_script("[255]", "[" + external_main + "]") == "SAVE_VARIABLE VARIABLE=enable_box VALUE=0");
+    CHECK(QidiPrinterAgent::build_tool_slot_script("[254]", "") == "SAVE_VARIABLE VARIABLE=enable_box VALUE=0");
+}
+
+TEST_CASE("A mapping without a usable Box slot or the external spool saves nothing", "[QidiPrinterAgent]")
 {
     const std::string mapping = GENERATE(as<std::string>{},
                                          "",           // empty mapping
@@ -36,7 +72,24 @@ TEST_CASE("A mapping without a usable Box slot saves nothing", "[QidiPrinterAgen
                                          "{\"0\": 1}", // not an array
                                          "[1,");       // not valid JSON
     CAPTURE(mapping);
-    CHECK(QidiPrinterAgent::build_tool_slot_script(mapping).empty());
+    CHECK(QidiPrinterAgent::build_tool_slot_script(mapping, "").empty());
+}
+
+TEST_CASE("A filament with no choice in ams_mapping2 is not taken for the external spool", "[QidiPrinterAgent]")
+{
+    const std::string mapping2 = GENERATE(as<std::string>{},
+                                          "[" + no_choice + ", " + no_choice + "]", // no filament was mapped
+                                          "[" + box_slot(0, 1) + "]",               // a Box slot the dialog then dropped
+                                          R"([{"ams_id": "255", "slot_id": 0}])",   // not a number
+                                          R"({"ams_id": 255, "slot_id": 0})",       // not an array
+                                          "[{");                                    // not valid JSON
+    CAPTURE(mapping2);
+    CHECK(QidiPrinterAgent::build_tool_slot_script("[-1, -1]", mapping2).empty());
+}
+
+TEST_CASE("The external spool is not read from a mapping that is not an array", "[QidiPrinterAgent]")
+{
+    CHECK(QidiPrinterAgent::build_tool_slot_script("", "[" + external_main + "]").empty());
 }
 
 TEST_CASE("Filaments past the firmware's last tool variable are skipped", "[QidiPrinterAgent]")
@@ -47,7 +100,9 @@ TEST_CASE("Filaments past the firmware's last tool variable are skipped", "[Qidi
         mapping += "-1, ";
     mapping += "1, 4]";
 
-    CHECK(QidiPrinterAgent::build_tool_slot_script(mapping) == "SAVE_VARIABLE VARIABLE=value_t15 VALUE=\"'slot1'\"");
+    CHECK(QidiPrinterAgent::build_tool_slot_script(mapping, "") ==
+          "SAVE_VARIABLE VARIABLE=enable_box VALUE=1\n"
+          "SAVE_VARIABLE VARIABLE=value_t15 VALUE=\"'slot1'\"");
 }
 
 TEST_CASE("The print start of a 3MF names the plate to print", "[QidiPrinterAgent]")
