@@ -556,6 +556,7 @@ namespace Slic3r
         auto           it            = localMachineList.find(machine.dev_id);
         if (it != localMachineList.end()) {
             obj = it->second;
+            obj->set_dev_ip(machine.dev_ip);
             // insert_local_device is called by the active agent, so a reused entry must follow
             // that agent as well; otherwise the agent-scoped printer list hides it.
             agent_changed         = obj->printer_agent_id != get_current_printer_agent_id();
