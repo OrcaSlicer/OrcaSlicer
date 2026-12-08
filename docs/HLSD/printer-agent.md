@@ -76,11 +76,15 @@ printer communication to obtain cloud tokens without depending on a concrete clo
 - print operations;
 - filament synchronization;
 - camera capability and local camera URL reporting;
+- optional device-scoped web interface URL reporting;
 - printer command methods.
 
 Concrete built-in implementations include the Bambu wrapper, the native Orca/Moonraker path, and
 other printer-agent implementations registered by the application. A printer agent may use either
 the cloud agent, a direct LAN connection, or both.
+
+The Device sidebar shows a web interface only when the selected printer's agent returns a URL.
+Moonraker returns the connected host and scheme, including the connection port when present.
 
 ### `ICloudServiceAgent`
 

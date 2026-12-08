@@ -15501,13 +15501,13 @@ msgstr "Modifikátor %1% „%2%“ objektu „%3%“ (celkem %4%) pokrývá cel�
 
 # AI Translated
 #, boost-format
-msgid "modifier \"%1%\" of \"%2%\" had no effect on the seam (it might not reach the centerline of the printed perimeter)"
-msgstr "modifikátor „%1%“ objektu „%2%“ neměl na šev žádný vliv (možná nezasahuje ke středové linii tištěného obvodu)"
+msgid "modifier \"%1%\" of \"%2%\" had no effect on the seam"
+msgstr "modifikátor „%1%“ objektu „%2%“ neměl na šev žádný vliv"
 
 # AI Translated
 #, boost-format
-msgid "modifier \"%1%\" of \"%2%\" (%3% in total) had no effect on the seam (it might not reach the centerline of the printed perimeter)"
-msgstr "modifikátor „%1%“ objektu „%2%“ (celkem %3%) neměl na šev žádný vliv (možná nezasahuje ke středové linii tištěného obvodu)"
+msgid "modifier \"%1%\" of \"%2%\" (%3% in total) had no effect on the seam"
+msgstr "modifikátor „%1%“ objektu „%2%“ (celkem %3%) neměl na šev žádný vliv"
 
 # AI Translated
 msgid "Seam placement may differ from expected."
@@ -15774,8 +15774,8 @@ msgstr "Vybrané teploty trysky nejsou kompatibilní. Teplota trysky každého f
 msgid "Invalid recommended nozzle temperature range. The lower bound must be lower than the upper bound."
 msgstr "Neplatný doporučený rozsah teplot trysky. Dolní mez musí být nižší než horní mez."
 
-msgid "If you still want to print, you can enable the option in Preferences / Control / Slicing / Remove mixed temperature restriction."
-msgstr "Pokud chcete přesto tisknout, můžete povolit možnost v Nastavení / Ovládání / Slicování / Odebrat omezení smíšených teplot."
+msgid "If you still want to print, you can enable the option in Preferences / Behaviour / Prepare / Remove mixed temperature restriction."
+msgstr "Pokud chcete přesto tisknout, můžete povolit možnost v Předvolby / Chování / Připravit / Odstranit omezení smíšených teplot."
 
 msgid "No extrusions under current settings."
 msgstr "Při aktuálním nastavení nejsou žádné extruze."

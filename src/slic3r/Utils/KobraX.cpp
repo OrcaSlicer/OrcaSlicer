@@ -1,5 +1,6 @@
 #include "KobraX.hpp"
 
+#include "libslic3r/format.hpp"
 #include "slic3r/GUI/I18N.hpp"
 
 #include <boost/algorithm/string/case_conv.hpp>
@@ -50,6 +51,7 @@ const std::map<std::string, int> STAGES = {{"auto_leveling", 1},  {"hotbed_heati
                                            {"nozzle_heating", 7}, {"nozzle_purging", 14}, {"nozzle_wiping", 14},
                                            {"ace_filament_unfeeding", 22}, {"ace_filament_feeding", 24}};
 constexpr int READY_STATUS = 5; // slot status: filament loaded
+constexpr double NOZZLE_MAX = 320, BED_MAX = 120, MOVE_MAX = 50;
 
 bool contains(const std::set<std::string>& set, const std::string& value) { return set.count(value) != 0; }
 
@@ -68,23 +70,27 @@ std::string normalise(const std::string& state)
     return contains(PRE_PRINT, state) || contains(RUNNING, state) ? "printing" : "busy";
 }
 
+// A JSON number, or a number in a string; NaN otherwise
+double number_of(const json& value)
+{
+    if (value.is_number() && !value.is_boolean())
+        return value.get<double>();
+    if (value.is_string()) {
+        try {
+            size_t      used = 0;
+            const auto& s    = value.get_ref<const std::string&>();
+            const double n   = std::stod(s, &used);
+            if (used == s.size())
+                return n;
+        } catch (...) {}
+    }
+    return std::nan("");
+}
+
 // A finite number from a JSON number or numeric string, else `fallback`
 double num(const json& value, double fallback = 0)
 {
-    double v = fallback;
-    if (value.is_number() && !value.is_boolean())
-        v = value.get<double>();
-    else if (value.is_string()) {
-        try {
-            size_t used = 0;
-            const std::string& text = value.get_ref<const std::string&>();
-            v = std::stod(text, &used);
-            if (used != text.size())
-                v = fallback;
-        } catch (...) {
-            v = fallback;
-        }
-    }
+    const double v = number_of(value);
     return std::isfinite(v) ? v : fallback;
 }
 
@@ -258,7 +264,7 @@ bool parse_ctrl_answer(const std::string& token, const std::string& body, const 
         return false;
     }
     if (!str(login, "error").empty()) {
-        error = _u8L("the printer refused LAN access") + ": " + str(login, "error");
+        error = format(_u8L("the printer refused LAN access: %1%"), str(login, "error"));
         return false;
     }
     creds           = Credentials{};
@@ -424,8 +430,10 @@ void State::on_print(const json& payload, const json& data)
     if (!state.empty()) {
         set_state(state, action == "start" || m_in_job);
         const json code = payload.value("code", json());
-        if (state == "stoped" && !code.is_null() && num(code) != 0 && num(code) != 200)
-            m_error_end = true; // the printer ended the task itself (10111: abnormal end of task)
+        // The printer ended the task itself (10111: abnormal end of task). 200, and 10601 (a stop started on the
+        // printer's screen), are cancels.
+        if (state == "stoped" && !code.is_null() && num(code) != 0 && num(code) != 200 && num(code) != 10601)
+            m_error_end = true;
     }
     json fields = data;
     if (contains(TERMINAL, state)) {
@@ -616,8 +624,8 @@ json State::push_status(bool connected, const std::function<std::string(const st
     p["support_bed_leveling"] = feature("auto_leveling_support") == false ? 0 : 1;
     // The Kobra X reports no chamber temperature (info/report temp has the nozzle and the bed only)
     p["support_chamber_temp_display"] = false;
-    p["nozzle_temp_range"]    = json::array({0, 300});
-    p["bed_temp_range"]       = json::array({0, 120});
+    p["nozzle_temp_range"]    = json::array({0, int(NOZZLE_MAX)});
+    p["bed_temp_range"]       = json::array({0, int(BED_MAX)});
     p["nozzle_temper"]        = nozzle_temp;
     p["nozzle_target_temper"] = nozzle_target;
     p["bed_temper"]           = bed_temp;
@@ -688,26 +696,7 @@ json State::push_status(bool connected, const std::function<std::string(const st
 
 namespace {
 
-constexpr double NOZZLE_MAX = 320, BED_MAX = 120, MOVE_MAX = 50;
-
 bool idle_state(const std::string& state) { return state == "idle" || state == "finished" || state == "cancelled"; }
-
-// A JSON number, or a number in a string; NaN otherwise
-double number_of(const json& value)
-{
-    if (value.is_number() && !value.is_boolean())
-        return value.get<double>();
-    if (value.is_string()) {
-        try {
-            size_t      used = 0;
-            const auto& s    = value.get_ref<const std::string&>();
-            const double n   = std::stod(s, &used);
-            if (used == s.size())
-                return n;
-        } catch (...) {}
-    }
-    return std::nan("");
-}
 
 int rounded(double value) { return int(std::floor(value + 0.5)); } // JavaScript Math.round, as Kobralink sends
 

@@ -211,6 +211,9 @@ TEST_CASE("An idle printer's info report becomes an idle Device tab status", "[K
     CHECK(p["support_timelapse"] == true);
     CHECK(p["ipcam"]["ipcam_dev"] == "1");
     CHECK(p["spd_lvl"] == 2);
+    // The Kobra X nozzle heats to 320 degrees, the bed to 120
+    CHECK(p["nozzle_temp_range"] == json::array({0, 320}));
+    CHECK(p["bed_temp_range"] == json::array({0, 120}));
     CHECK(state.camera_url == "http://192.0.2.10:18088/live/StReAmTk");
     CHECK(state.upload_url == "http://192.0.2.10:18910/gcode_upload?s=***");
     CHECK(state.firmware == "2.0.2.8");
@@ -416,6 +419,10 @@ TEST_CASE("A print's phases, progress and end are followed", "[KobraX]")
         CHECK(state.view_state() == "error");
         state.apply("print/report", print_report("start", "checking"));
         state.apply("print/report", print_report("stop", "stoped", json::object(), 200));
+        CHECK(state.view_state() == "cancelled");
+        // 10601 is a stop the user started on the printer's screen
+        state.apply("print/report", print_report("start", "checking"));
+        state.apply("print/report", print_report("stop", "stoped", json::object(), 10601));
         CHECK(state.view_state() == "cancelled");
     }
     SECTION("another client's answer does not change the job")

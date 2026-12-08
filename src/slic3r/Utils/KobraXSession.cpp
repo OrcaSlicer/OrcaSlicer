@@ -3,6 +3,7 @@
 #include "KobraX.hpp"
 #include "Http.hpp"
 #include "libslic3r/Utils.hpp"
+#include "libslic3r/format.hpp"
 #include "slic3r/GUI/I18N.hpp"
 
 #include <array>
@@ -196,7 +197,7 @@ bool http_json(Http http, json& answer, std::string& error)
                 error = _u8L("the printer's answer is not JSON");
         })
         .on_error([&](std::string, std::string err, unsigned status) {
-            error = status ? _u8L("the printer answered HTTP") + " " + std::to_string(status) : err;
+            error = status ? format(_u8L("the printer answered HTTP %1%"), status) : err;
         })
         .perform_sync();
     return ok;
@@ -248,7 +249,7 @@ bool find_client_identity(const std::string& user_folder,
     if (read_identity_folder(bundled_folder, identity))
         return true;
     searched += ", " + (fs::path(bundled_folder) / CERT_FILE).string();
-    error = _u8L("No Anycubic Slicer client certificate found. Looked in:") + " " + searched;
+    error = format(_u8L("No Anycubic Slicer client certificate found. Looked in: %1%"), searched);
     return false;
 }
 
@@ -325,7 +326,7 @@ struct Session::Impl
     {
         net::async_write(*stream, net::buffer(tx.front()), [this](boost::system::error_code ec, size_t) {
             if (ec)
-                return fail(_u8L("connection lost") + " (" + ec.message() + ")");
+                return fail(format(_u8L("connection lost (%1%)"), ec.message()));
             tx.pop_front();
             if (tx.empty() && close_after_write)
                 fail("closed");
@@ -351,8 +352,9 @@ struct Session::Impl
     {
         stream->async_read_some(net::buffer(chunk), [this](boost::system::error_code ec, size_t size) {
             if (ec)
-                return fail((login ? _u8L("the printer closed the connection during the TLS/MQTT login") : _u8L("connection lost")) +
-                            " (" + ec.message() + ")");
+                return fail(format(login ? _u8L("the printer closed the connection during the TLS/MQTT login (%1%)") :
+                                          _u8L("connection lost (%1%)"),
+                                  ec.message()));
             last_rx = std::chrono::steady_clock::now();
             rx.append(chunk.data(), size);
             std::vector<Mqtt::Packet> packets;
@@ -371,9 +373,9 @@ struct Session::Impl
         if (packet.type == Mqtt::CONNACK) {
             const int code = packet.body.size() >= 2 ? uint8_t(packet.body[1]) : -1;
             if (code == 4 || code == 5)
-                return fail(_u8L("the printer refused the MQTT login") + " (" + std::to_string(code) + ")");
+                return fail(format(_u8L("the printer refused the MQTT login (%1%)"), code));
             if (code != 0)
-                return fail(_u8L("the printer refused the MQTT connection") + " (" + std::to_string(code) + ")");
+                return fail(format(_u8L("the printer refused the MQTT connection (%1%)"), code));
             write(Mqtt::subscribe(1, subscribe_topic(creds)));
         } else if (packet.type == Mqtt::SUBACK) {
             if (packet.body.size() < 3 || (uint8_t(packet.body[2]) & 0x80))
@@ -414,15 +416,14 @@ struct Session::Impl
         resolver.async_resolve(options.host, std::to_string(options.mqtt_port),
                                [this, client_id](boost::system::error_code ec, tcp::resolver::results_type results) {
             if (ec)
-                return fail(_u8L("cannot resolve the printer's address") + " " + options.host + " (" + ec.message() + ")");
+                return fail(format(_u8L("cannot resolve the printer's address %1% (%2%)"), options.host, ec.message()));
             net::async_connect(stream->lowest_layer(), results, [this, client_id](boost::system::error_code ec, const tcp::endpoint&) {
                 if (ec)
-                    return fail(_u8L("no answer on the printer's MQTT port") + " " + std::to_string(options.mqtt_port) + " (" +
-                                ec.message() + ")");
+                    return fail(format(_u8L("no answer on the printer's MQTT port %1% (%2%)"), options.mqtt_port, ec.message()));
                 stream->async_handshake(ssl::stream_base::client, [this, client_id](boost::system::error_code ec) {
                     if (ec)
-                        return fail(_u8L("the TLS handshake with the printer failed, most likely because of the client certificate") +
-                                    " (" + ec.message() + ")");
+                        return fail(format(_u8L("the TLS handshake with the printer failed, most likely because of the client certificate (%1%)"),
+                                          ec.message()));
                     last_rx = std::chrono::steady_clock::now();
                     write(Mqtt::connect(client_id, creds.username, creds.password, KEEPALIVE_S));
                     read();
@@ -457,7 +458,7 @@ struct Session::Impl
         const std::string base = "http://" + url_host(options.host) + ":" + std::to_string(options.http_port);
         json              info;
         if (!http_json(Http::get(base + "/info"), info, error)) {
-            error = _u8L("the printer did not answer on its HTTP port") + " " + std::to_string(options.http_port) + ": " + error;
+            error = format(_u8L("the printer did not answer on its HTTP port %1%: %2%"), options.http_port, error);
             return false;
         }
         const std::string token = info.contains("token") && info["token"].is_string() ? info["token"].get<std::string>() : "";
@@ -505,7 +506,7 @@ bool Session::open(std::string& error)
         p->tls.use_certificate(net::buffer(p->options.identity.cert_pem), ssl::context::pem);
         p->tls.use_private_key(net::buffer(p->options.identity.key_pem), ssl::context::pem);
     } catch (const boost::system::system_error& e) {
-        error = _u8L("the Anycubic Slicer client certificate cannot be used") + " (" + e.what() + ")";
+        error = format(_u8L("the Anycubic Slicer client certificate cannot be used (%1%)"), e.what());
         return false;
     }
 
@@ -613,7 +614,7 @@ bool Session::upload(const std::string& path,
     boost::system::error_code ec;
     const auto size = fs::file_size(path, ec);
     if (ec) {
-        error = _u8L("cannot read the file to upload") + " " + path;
+        error = format(_u8L("cannot read the file to upload %1%"), path);
         return false;
     }
     // Only the token is taken from the announced address; the file goes to the printer we are connected to.
@@ -638,10 +639,10 @@ bool Session::upload(const std::string& path,
             const json answer = json::parse(body, nullptr, false);
             ok = answer.is_object() && answer.value("code", json()) == 200;
             if (!ok)
-                error = _u8L("the printer refused the upload") + ": " + body.substr(0, 200);
+                error = format(_u8L("the printer refused the upload: %1%"), body.substr(0, 200));
         })
         .on_error([&](std::string, std::string err, unsigned status) {
-            error = status ? _u8L("the printer refused the upload") + ": HTTP " + std::to_string(status) : _u8L("the upload failed") + ": " + err;
+            error = status ? format(_u8L("the printer refused the upload: HTTP %1%"), status) : format(_u8L("the upload failed: %1%"), err);
         })
         .perform_sync();
     if (!ok && cancelled && cancelled())
