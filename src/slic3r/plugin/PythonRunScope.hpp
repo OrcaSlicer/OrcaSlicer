@@ -49,12 +49,13 @@ public:
     // plugin reads its own folder. Called inside the run's audit scope on each thread that works for it.
     void                           allow_folder_reads() const;
 
-    // orca.host.tools from any thread of the run, called without the GIL. Throws std::runtime_error once the run
-    // has ended; a bridge's ToolCallError passes through.
+    // orca.host.tools from any thread of the run, called with the GIL, which it lets go only while the bridge runs the
+    // call. Throws std::runtime_error once the run has ended; a bridge's ToolCallError passes through.
     nlohmann::json call_tool(const std::string& tool, const nlohmann::json& args);
     bool           has_tools() const;
     bool           tools_closed() const;
-    // Refuses new calls, then waits for the calls already inside the bridge, which holds the run's ToolContext.
+    // Refuses new calls, then waits for the calls already inside the bridge, which holds the run's ToolContext, until
+    // each has the GIL back. Called without the GIL.
     void           close_tools();
 
     // A thread the run starts is counted from the moment the starting thread asks for it, before the OS thread
