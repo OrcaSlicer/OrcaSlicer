@@ -13,13 +13,87 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
+#include <new>
+#include <type_traits>
 #include <utility>
 #include <vector>
+
+#include <tbb/blocked_range.h>
+#include <tbb/parallel_for.h>
 
 #include "../Point.hpp"
 
 namespace Slic3r {
 namespace TextureBake {
+
+// Memory for the scratch arrays. Every stage of a bake allocates arrays of hundreds of megabytes and
+// frees them again, and a block that large goes back to the system when freed: the next one is new
+// memory, which the kernel zeroes a page at a time on first touch. Over a bake that was a sixth of all
+// the CPU time it took. While a ScratchCache is alive, a freed large block is kept instead and handed
+// to the next request it fits; the last one to go releases them all.
+void *scratch_allocate(size_t bytes);
+void  scratch_deallocate(void *p, size_t bytes) noexcept;
+class ScratchCache
+{
+public:
+    ScratchCache();
+    ~ScratchCache();
+    ScratchCache(const ScratchCache &)            = delete;
+    ScratchCache &operator=(const ScratchCache &) = delete;
+};
+
+// A vector that leaves its elements uninitialised when sized, for the stages' big scratch arrays. Sizing
+// a std::vector zero-fills it on one thread, and on a refined soup that first touch is where most of
+// the page faults land: hundreds of megabytes faulted in one page at a time while every other core
+// waits. Left to the parallel loop that writes it first, the faults spread over every core.
+template<class T> struct NoInitAllocator : std::allocator<T>
+{
+    template<class U> struct rebind
+    {
+        using other = NoInitAllocator<U>;
+    };
+    NoInitAllocator() noexcept = default;
+    template<class U> NoInitAllocator(const NoInitAllocator<U> &) noexcept {}
+    T *allocate(size_t n) { return static_cast<T *>(scratch_allocate(n * sizeof(T))); }
+    void deallocate(T *p, size_t n) noexcept { scratch_deallocate(p, n * sizeof(T)); }
+    template<class U> void construct(U *p) noexcept(std::is_nothrow_default_constructible<U>::value)
+    {
+        ::new (static_cast<void *>(p)) U;
+    }
+    template<class U, class... Args> void construct(U *p, Args &&...args)
+    {
+        ::new (static_cast<void *>(p)) U(std::forward<Args>(args)...);
+    }
+};
+template<class T> using ScratchVector = std::vector<T, NoInitAllocator<T>>;
+
+// A scratch vector of `n` copies of `value`, written in parallel.
+template<class T> ScratchVector<T> scratch_filled(size_t n, const T &value)
+{
+    ScratchVector<T> out(n);
+    tbb::parallel_for(tbb::blocked_range<size_t>(0, n, size_t(1) << 16), [&](const tbb::blocked_range<size_t> &r) {
+        std::fill(out.begin() + ptrdiff_t(r.begin()), out.begin() + ptrdiff_t(r.end()), value);
+    });
+    return out;
+}
+
+// Sizes `v` to `n`, moving what it holds in parallel when it has to grow: a std::vector moves its
+// elements on one thread, and the subdivision's vertex arrays reach hundreds of megabytes.
+template<class T> void scratch_grow(ScratchVector<T> &v, size_t n)
+{
+    if (n <= v.capacity()) {
+        v.resize(n);
+        return;
+    }
+    ScratchVector<T> grown;
+    grown.reserve(std::max(n, v.capacity() + v.capacity() / 2));
+    grown.resize(n);
+    tbb::parallel_for(tbb::blocked_range<size_t>(0, v.size(), size_t(1) << 16), [&](const tbb::blocked_range<size_t> &r) {
+        std::copy(v.begin() + ptrdiff_t(r.begin()), v.begin() + ptrdiff_t(r.end()), grown.begin() + ptrdiff_t(r.begin()));
+    });
+    v.swap(grown);
+}
 
 static constexpr double WELD_GRID_EXPORT     = 1e4; // 100 um
 static constexpr double WELD_GRID_GEOMETRY   = 1e5; // 10 um
@@ -140,21 +214,50 @@ private:
 // needs adjacency.
 struct TriSoup
 {
-    std::vector<Vec3f> pos;
-    std::vector<Vec3f> nrm;            // parallel to pos
-    std::vector<float> exclude_weight; // parallel to pos; empty when nothing is excluded
+    ScratchVector<Vec3f> pos;
+    ScratchVector<Vec3f> nrm;            // parallel to pos
+    ScratchVector<float> exclude_weight; // parallel to pos; empty when nothing is excluded
+    // Optional, parallel to pos: an id per corner, with corners of one id at bit-identical positions
+    // (corners of different ids may share a position too). A stage that has the soup indexed leaves it
+    // here, so the next stage's weld works on the ids' positions rather than on every corner. Cleared
+    // by anything that moves corners apart or reorders them without rewriting it.
+    ScratchVector<int> vid;
+    size_t             vid_count = 0;
+    // When non-zero, the ids are already a weld on this grid: corners of one id share a cell of it,
+    // and corners of different ids do not. A weld on the same grid then has nothing left to find; the
+    // bit-identical promise above does not hold, so any other weld ignores the ids.
+    double             vid_grid = 0.0;
 
     size_t triangle_count() const { return pos.size() / 3; }
     bool   empty() const { return pos.empty(); }
 };
 
-// Assign each vertex the sequential id of its quantised position, first occurrence winning.
+// Assign each vertex the sequential id of its quantised position, first occurrence winning: the ids
+// are exactly what one get_or_set() per position, in order, hands out. Done in parallel, because each
+// stage of a bake welds the whole refined soup and a serial weld of it was most of a bake's wall time.
 struct WeldResult
 {
-    std::vector<int> vertex_id;
+    ScratchVector<int> vertex_id;  // per position
+    ScratchVector<int> first;      // per id, the first position that has it
     int              unique_count = 0;
 };
-WeldResult weld_vertices(const std::vector<Vec3f> &positions, double quant);
+WeldResult weld_vertices(const Vec3f *positions, size_t count, double quant);
+template<class Alloc> WeldResult weld_vertices(const std::vector<Vec3f, Alloc> &positions, double quant)
+{
+    return weld_vertices(positions.data(), positions.size(), quant);
+}
+// The same, from a soup that carries corner ids (TriSoup::vid): the ids' positions are welded and the
+// corners follow their ids, which gives the same result as welding every corner. Without ids, the above.
+WeldResult weld_vertices(const TriSoup &soup, double quant);
+
+// Every vertex's corners, in the corners' order: vertex v's are list[start[v]] up to list[start[v + 1]].
+// A per-vertex sum over them adds in the order one walk over the corners would, so it can run in
+// parallel and still come out the same to the bit.
+struct CornerFans
+{
+    ScratchVector<uint32_t> start, list;
+};
+CornerFans corner_fans(const int *vertex_of_corner, size_t corner_count, size_t vertex_count);
 
 } // namespace TextureBake
 } // namespace Slic3r

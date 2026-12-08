@@ -62,7 +62,7 @@ void write_group(nlohmann::json& out, const ToolbarGroupLayout& group, const std
 const std::vector<std::string>& stock_main_toolbar_ids()
 {
     static const std::vector<std::string> ids{"add", "addplate", "orient", "arrange", TOOLBAR_SEPARATOR_ID,
-                                              "more", "fewer", "splitobjects", "splitvolumes", "layersediting"};
+                                              "more", "fewer", "splitobjects", "splitvolumes", "layersediting", "chromastack"};
     return ids;
 }
 

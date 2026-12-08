@@ -9,6 +9,7 @@
 #include <utility>
 #include <vector>
 #include "libslic3r/TextureDisplacement.hpp"
+#include "libslic3r/ChromaProfile.hpp"
 #include <exception>
 
 namespace Slic3r::GUI {
@@ -16,9 +17,10 @@ namespace Slic3r::GUI {
 TextureDisplacementPreviewJob::TextureDisplacementPreviewJob(
     TextureDisplacementPreviewInput &&input, uint64_t generation,
     std::shared_ptr<const std::atomic<uint64_t>> current_generation,
-    std::function<void(std::vector<TextureDisplacementPreviewResult>, uint64_t)> on_finished)
+    std::function<void(std::vector<TextureDisplacementPreviewResult>, uint64_t)> on_finished,
+    std::function<void(TextureDisplacementPreviewResult &)> prepare)
     : m_input(std::move(input)), m_generation(generation), m_current_generation(std::move(current_generation)),
-      m_on_finished(std::move(on_finished))
+      m_on_finished(std::move(on_finished)), m_prepare(std::move(prepare))
 {
 }
 
@@ -32,6 +34,7 @@ void TextureDisplacementPreviewJob::process(Ctl &ctl)
     //
     // The quantizers are built once for the whole run: the palette is the object's, not the part's,
     // and each one fills a colour lookup cube that costs tens of milliseconds.
+    ChromaProfileScope   prof("preview_job/build_texture_displacement");
     TextureColorRequest  color_request;
     TextureColorRequest *color = nullptr;
     if (!m_input.color.empty()) {
@@ -53,6 +56,20 @@ void TextureDisplacementPreviewJob::process(Ctl &ctl)
     m_results.resize(m_input.volumes.size());
     for (size_t i = 0; i < m_input.volumes.size(); ++i) {
         const TextureDisplacementPreviewVolume &volume = m_input.volumes[i];
+        // The flat preview has no per-triangle colour to report, so a colouring stack takes the pipeline.
+        if (volume.flat_preview_cells > 0 && color == nullptr &&
+            build_texture_displacement_flat_preview(volume.base_mesh, volume.layers, volume.facets_data,
+                                                    volume.volume_to_world, volume.texture_anchor,
+                                                    volume.model_uv.empty() ? nullptr : &volume.model_uv,
+                                                    volume.flat_preview_cells, still_wanted, m_results[i].mesh)) {
+            if (!still_wanted(0)) {
+                m_results.clear();
+                return;
+            }
+            if (m_prepare && !m_results[i].mesh.indices.empty())
+                m_prepare(m_results[i]);
+            continue;
+        }
         if (color != nullptr)
             color_request.out_triangle = &m_results[i].triangle_color;
         m_results[i].mesh = build_texture_displacement(volume.base_mesh, volume.layers, volume.facets_data,
@@ -64,6 +81,8 @@ void TextureDisplacementPreviewJob::process(Ctl &ctl)
             m_results.clear();
             return;
         }
+        if (m_prepare && !m_results[i].mesh.indices.empty())
+            m_prepare(m_results[i]);
     }
 }
 

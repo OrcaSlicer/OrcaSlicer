@@ -61,7 +61,9 @@ struct DisplaceBounds
 // Returns false to cancel.
 using DisplaceProgressFn = std::function<bool(double fraction)>;
 
-TriSoup apply_displacement(const TriSoup &geometry, const HeightSampleFn &sample,
+// The soup is taken by value and moved in place: a refined one runs to gigabytes, so a caller done with
+// its own passes it with std::move.
+TriSoup apply_displacement(TriSoup geometry, const HeightSampleFn &sample,
                            const DisplaceSettings &settings, const DisplaceBounds &bounds,
                            const DisplaceProgressFn &on_progress = {});
 

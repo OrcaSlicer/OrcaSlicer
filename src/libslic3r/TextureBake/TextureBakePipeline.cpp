@@ -57,14 +57,9 @@ size_t snap_bottom_to_flat(TriSoup &geometry, float bottom_z, double tol)
 
     // Weld at the finest grid: by this point copies of one position are bit-identical, because every
     // earlier stage moved them by the same vector.
-    QuantizedPointMap weld(WELD_GRID_DECIMATION, std::min(vert_count, size_t(1) << 22));
-    std::vector<int>  vid(vert_count);
-    int               unique = 0;
-    for (size_t i = 0; i < vert_count; ++i) {
-        vid[i] = weld.get_or_set(geometry.pos[i], unique);
-        if (weld.inserted())
-            ++unique;
-    }
+    const WeldResult          welded = weld_vertices(geometry.pos, WELD_GRID_DECIMATION);
+    const ScratchVector<int> &vid    = welded.vertex_id;
+    const int                 unique = welded.unique_count;
     // Incident corners per position, CSR style.
     std::vector<uint32_t> start(size_t(unique) + 1, 0);
     for (size_t i = 0; i < vert_count; ++i)
@@ -132,8 +127,9 @@ PipelineResult run_pipeline(const TriSoup &input, const HeightSampleFn &sample,
                             const PipelineProgressFn &on_progress, BakeStageRecorder *debug,
                             const ColorSampleFn &color_sample)
 {
-    PipelineResult result;
-    const auto     report = [&](const char *stage, double f) {
+    const ScratchCache scratch_cache; // the stages' big arrays, reused from one stage to the next
+    PipelineResult     result;
+    const auto         report = [&](const char *stage, double f) {
         return !on_progress || on_progress(stage, f);
     };
     // Per-stage wall time. The stages differ in cost by orders of magnitude depending on the model, so
@@ -260,6 +256,9 @@ PipelineResult run_pipeline(const TriSoup &input, const HeightSampleFn &sample,
         BOOST_LOG_TRIVIAL(info) << "TextureBake relocate: moved=" << rel.moved
                                 << " rejected=" << rel.rejected;
         sub.geometry = std::move(rel.geometry);
+        sub.geometry.vid.clear(); // positions rewritten by a weld of its own
+        sub.geometry.vid_count = 0;
+        sub.geometry.vid_grid  = 0.0;
         lap("relocate", sub.geometry,
             "moved " + std::to_string(rel.moved) + ", rejected " + std::to_string(rel.rejected));
     }
@@ -272,7 +271,8 @@ PipelineResult run_pipeline(const TriSoup &input, const HeightSampleFn &sample,
             for (size_t t = 0; t < locked.size(); ++t)
                 locked[t] = sub.geometry.exclude_weight[t * 3] > 0.99f ? 1 : 0;
         }
-        FlipResult fl = flip_edges_to_height(sub.geometry, sub.face_parent_id, sample, settings.flip_opts, locked);
+        FlipResult fl = flip_edges_to_height(std::move(sub.geometry), std::move(sub.face_parent_id), sample,
+                                             settings.flip_opts, locked);
         sub.geometry       = std::move(fl.geometry);
         sub.face_parent_id = std::move(fl.face_parent_id);
         lap("align edges", sub.geometry, std::to_string(fl.flipped) + " flips");
@@ -282,7 +282,7 @@ PipelineResult run_pipeline(const TriSoup &input, const HeightSampleFn &sample,
         }
     }
 
-    TriSoup displaced = apply_displacement(sub.geometry, sample, settings.displace, bounds,
+    TriSoup displaced = apply_displacement(std::move(sub.geometry), sample, settings.displace, bounds,
                                            [&](double f) { return report("displace", f); });
     lap("displace", displaced);
     if (!report("displace", 1.0)) {

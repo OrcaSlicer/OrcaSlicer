@@ -25,6 +25,7 @@
 #include <ios>
 #include <iomanip>
 #include <cstring>
+#include <libslic3r/ChromaStack.hpp>
 #include <map>
 #include <exception>
 #include <functional>
@@ -18420,6 +18421,172 @@ void Plater::_calib_temp_belt_sectioned(const Calib_Params& params, double belt_
     wxGetApp().get_tab(Preset::TYPE_FILAMENT)->reload_config();
 
     p->background_process.fff_print()->set_calib_params(params);
+}
+
+// What every ChromaStack test plate is printed with, on the object so the user's profile is left alone.
+// The layers its heights are counted in, and solid fill whose lines run the same way on every layer:
+// the tiles are read by their colour, and a pattern that turns each layer makes neighbouring tiles
+// (whose tops are on different layers) shine differently and look like different colours.
+static void set_chroma_test_print(ModelObject &obj, double layer_height, double first_layer_height)
+{
+    obj.config.set_key_value("layer_height", new ConfigOptionFloat(layer_height));
+    obj.config.set_key_value("initial_layer_print_height", new ConfigOptionFloat(first_layer_height));
+    obj.config.set_key_value("sparse_infill_density", new ConfigOptionPercent(100));
+    for (const char *key : { "sparse_infill_pattern", "internal_solid_infill_pattern", "top_surface_pattern", "bottom_surface_pattern" })
+        obj.config.set_key_value(key, new ConfigOptionEnum<InfillPattern>(ipAlignedRectilinear));
+    // One direction for the sparse fill and the solid one, so the 100% fill and the surfaces agree.
+    obj.config.set_key_value("infill_direction", new ConfigOptionFloat(45.));
+    obj.config.set_key_value("solid_infill_direction", new ConfigOptionFloat(45.));
+    obj.config.set_key_value("sparse_infill_rotate_template", new ConfigOptionString(""));
+    obj.config.set_key_value("solid_infill_rotate_template", new ConfigOptionString(""));
+}
+
+void Plater::calib_transmission_distance(const ChromaWedge &wedge, int substrate, int test)
+{
+    const auto name = _L("Transmission distance test");
+    // Declined at the save prompt, nothing may change: the code below takes the first object of the
+    // model to be the wedge, and in the project that was kept that is the user's own work.
+    if (new_project(Ops::Prompts::Ask, false, name) == wxID_CANCEL)
+        return;
+    wxGetApp().mainframe->select_tab(TAB_ID_PREPARE);
+
+    // Every other calibration loads its model from the shipped assets. This one cannot: the steps are
+    // layers, so the model is only right for one layer height, and the layer height is the user's.
+    // Writing it out and loading it back keeps it on the same path as the rest - plate placement,
+    // naming, arrange - rather than opening a second way into the scene.
+    const indexed_triangle_set its = chroma_wedge_mesh(wedge);
+    const boost::filesystem::path path = boost::filesystem::path(temporary_dir()) / "chromastack_wedge.stl";
+    if (!its_write_stl_binary(path.string().c_str(), "chromastack_wedge", its)) {
+        MessageDialog(static_cast<wxWindow *>(wxGetApp().mainframe),
+                      _L("Could not write the calibration model."), _L("Transmission distance"), wxICON_ERROR | wxOK)
+            .ShowModal();
+        return;
+    }
+    if (!add_model(false, path.string()))
+        return;
+    // The project was emptied above, so the wedge is the only object; anything else means it was not.
+    if (model().objects.size() != 1)
+        return;
+
+    ModelObject *obj = model().objects.front();
+    obj->name        = into_u8(name);
+
+    // The print has to be made of the layers the steps are counted in. The first layer may be its own
+    // height: it is inside the base, so it moves every step up by the same amount and thickens none.
+    set_chroma_test_print(*obj, double(wedge.layer_height_mm),
+                          double(wedge.first_layer_mm > 0.f ? wedge.first_layer_mm : wedge.layer_height_mm));
+
+    // The base in one filament and the staircase in the other, which is the whole of the test: what is
+    // being looked for is the step where the base below stops showing through.
+    const double base_z = double(wedge.base_height_mm());
+    const double top_z  = base_z + double(wedge.steps) * double(wedge.layer_height_mm);
+    obj->layer_config_ranges.clear();
+    {
+        ModelConfig &cfg = obj->layer_config_ranges[{ 0., base_z }];
+        cfg.set_key_value("extruder", new ConfigOptionInt(substrate + 1));
+        cfg.set_key_value("layer_height", new ConfigOptionFloat(double(wedge.layer_height_mm)));
+    }
+    {
+        ModelConfig &cfg = obj->layer_config_ranges[{ base_z, top_z }];
+        cfg.set_key_value("extruder", new ConfigOptionInt(test + 1));
+        cfg.set_key_value("layer_height", new ConfigOptionFloat(double(wedge.layer_height_mm)));
+    }
+
+    changed_objects({ 0 });
+    wxGetApp().get_tab(Preset::TYPE_PRINT)->update_dirty();
+    wxGetApp().get_tab(Preset::TYPE_PRINT)->reload_config();
+    if (ObjectList *list = wxGetApp().obj_list(); list != nullptr)
+        list->rebuild_layer_ranges(0);
+}
+
+void Plater::calib_chroma_palette(const ChromaStack &stack)
+{
+    const ChromaStack          chart_stack = chroma_palette_chart_stack(stack);
+    const indexed_triangle_set its         = chroma_palette_chart_mesh(chart_stack, ChromaPaletteChart{});
+    if (its.empty())
+        return;
+    const auto name = _L("ChromaStack palette test");
+    if (new_project(Ops::Prompts::Ask, false, name) == wxID_CANCEL)
+        return;
+    wxGetApp().mainframe->select_tab(TAB_ID_PREPARE);
+
+    ObjectList *list = wxGetApp().obj_list();
+    if (list == nullptr)
+        return;
+    list->load_mesh_object(TriangleMesh(its), name);
+    // The project was emptied above, so the chart is the only object; anything else means it was not.
+    if (model().objects.size() != 1)
+        return;
+    ModelObject *obj = model().objects.front();
+    obj->name        = into_u8(name);
+
+    // Every tile is a whole number of the stack's layers above the slab, first layer included, as on
+    // the transmission distance wedge.
+    const double h = double(chart_stack.layer_height_mm);
+    set_chroma_test_print(*obj, h, h);
+
+    // The stack's own swaps, so each tile prints in the filaments a picture would at that height.
+    obj->layer_config_ranges.clear();
+    for (const ChromaRange &range : chroma_ranges(chart_stack, 0.)) {
+        ModelConfig &cfg = obj->layer_config_ranges[{ range.z_min, range.z_max }];
+        cfg.set_key_value("extruder", new ConfigOptionInt(range.filament + 1));
+        cfg.set_key_value("layer_height", new ConfigOptionFloat(h));
+    }
+
+    changed_objects({ 0 });
+    wxGetApp().get_tab(Preset::TYPE_PRINT)->update_dirty();
+    wxGetApp().get_tab(Preset::TYPE_PRINT)->reload_config();
+    list->rebuild_layer_ranges(0);
+}
+
+void Plater::calib_chroma_combinations(const std::vector<ChromaFilament> &filaments, const ChromaComboChart &chart)
+{
+    const ChromaComboChartMesh mesh = chroma_combo_chart_mesh(filaments, chart);
+    if (mesh.empty())
+        return;
+    const auto name = _L("ChromaStack filament combinations test");
+    if (new_project(Ops::Prompts::Ask, false, name) == wxID_CANCEL)
+        return;
+    wxGetApp().mainframe->select_tab(TAB_ID_PREPARE);
+
+    ObjectList *list = wxGetApp().obj_list();
+    if (list == nullptr)
+        return;
+    // One part per filament, named for the filament it prints in so the extruder can be set on it below
+    // whatever order the object list puts the parts in.
+    std::vector<TriangleMesh>                              meshes;
+    std::vector<wxString>                                  names;
+    std::map<std::string, int>                             filament_of;
+    std::vector<std::pair<const TriangleMesh *, wxString>> parts;
+    for (size_t i = 0; i < mesh.parts.size(); ++i) {
+        if (mesh.parts[i].empty())
+            continue;
+        // TRN A part of the filament combinations test print. %1% is the filament's number in the project.
+        const std::string part = Slic3r::format(_u8L("Filament %1%"), filaments[i].filament + 1);
+        meshes.emplace_back(mesh.parts[i]);
+        names.push_back(from_u8(part));
+        filament_of[part] = filaments[i].filament;
+    }
+    for (size_t i = 0; i < meshes.size(); ++i)
+        parts.emplace_back(&meshes[i], names[i]);
+    list->load_mesh_object(parts, name);
+    if (model().objects.size() != 1)
+        return;
+    ModelObject *obj = model().objects.front();
+    obj->name        = into_u8(name);
+
+    const double h = double(chart.layer_height_mm);
+    set_chroma_test_print(*obj, h, h);
+    for (ModelVolume *volume : obj->volumes)
+        if (const auto it = filament_of.find(volume->name); it != filament_of.end())
+            volume->config.set_key_value("extruder", new ConfigOptionInt(it->second + 1));
+    // The list was filled before the parts had their filaments; listed again, it shows them.
+    list->delete_object_from_list(0);
+    list->add_object_to_list(0);
+
+    changed_objects({ 0 });
+    wxGetApp().get_tab(Preset::TYPE_PRINT)->update_dirty();
+    wxGetApp().get_tab(Preset::TYPE_PRINT)->reload_config();
 }
 
 void Plater::calib_max_vol_speed(const Calib_Params& params, Ops::Prompts prompts)

@@ -1,5 +1,9 @@
 #ifndef NOMINMAX
 #define NOMINMAX
+#include <cstdlib>
+#include <chrono>
+#include <ratio>
+#include <cstdio>
 #endif
 
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
@@ -9,6 +13,7 @@
 #include <cstddef>
 #include <boost/filesystem/path.hpp>
 #include <boost/filesystem/operations.hpp>
+#include <boost/system/error_code.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <ios>
 #include <iterator>
@@ -1502,6 +1507,363 @@ TEST_CASE("a full turn of the hue leaves a colour where it started", "[TextureDi
     // Rounding through 8-bit channels, so a level or two of slack rather than exact equality.
     for (size_t i = 0; i < out.rgb.size(); ++i)
         REQUIRE(std::abs(int(out.rgb[i]) - int(src.rgb[i])) <= 2);
+}
+
+// ---- Perceptual (CIE Lab) brightness ---------------------------------------------------------------
+
+// CIELAB under D65, the same conversion TextureDisplacement.cpp uses. Repeated here because the
+// production copy is file-static, but note what it is actually used for below: the *hue angle*
+// atan2(b*, a*) of one colour compared with the hue angle of another. That is a relation between two
+// images rather than an absolute, so a conversion constant that was wrong in both copies could not make a
+// brightness mode that shifts hue look like one that does not.
+struct TestLab
+{
+    double l = 0., a = 0., b = 0.;
+};
+
+static TestLab test_lab_of(uint8_t r8, uint8_t g8, uint8_t b8)
+{
+    const auto to_linear = [](uint8_t v) {
+        const double c = double(v) / 255.;
+        return c <= 0.04045 ? c / 12.92 : std::pow((c + 0.055) / 1.055, 2.4);
+    };
+    const auto   f  = [](double t) { return t > 0.008856 ? std::cbrt(t) : (7.787 * t + 16. / 116.); };
+    const double rl = to_linear(r8), gl = to_linear(g8), bl = to_linear(b8);
+    const double fx = f((0.4124 * rl + 0.3576 * gl + 0.1805 * bl) / 0.95047);
+    const double fy = f(0.2126 * rl + 0.7152 * gl + 0.0722 * bl);
+    const double fz = f((0.0193 * rl + 0.1192 * gl + 0.9505 * bl) / 1.08883);
+    return TestLab{ 116. * fy - 16., 500. * (fx - fy), 200. * (fy - fz) };
+}
+
+static double test_hue_deg(const TestLab &lab) { return std::atan2(lab.b, lab.a) * 180. / M_PI; }
+static double test_chroma(const TestLab &lab) { return std::hypot(lab.a, lab.b); }
+
+TEST_CASE("the brightness mode defaults to the per-channel lift it has always been", "[TextureDisplacement]")
+{
+    // The default has to be the old path: nothing serializes a TextureAdjustments, so an older project
+    // carries no mode at all and what it means is whatever this default says.
+    CHECK(TextureAdjustments{}.brightness_space == TextureBrightnessSpace::Rgb);
+    // The mode on its own is not an adjustment either. With brightness at zero the two curves are the
+    // same no-op, and calling that non-identity would send every image through the pass for a copy.
+    TextureAdjustments mode_only;
+    mode_only.brightness_space = TextureBrightnessSpace::PerceptualLab;
+    CHECK(mode_only.identity());
+
+    // The old path in full: each channel lifted toward white by the same fraction, which in 8-bit terms
+    // is c + 0.4 * (255 - c), so 200 -> 222, 60 -> 138 and 30 -> 120, exactly and with no rounding to
+    // argue about.
+    TextureAdjustments adj;
+    adj.brightness                 = 0.4f;
+    const DecodedHeightTexture out = apply_texture_adjustments(make_rgb_flat(200, 60, 30), adj);
+    REQUIRE(out.has_color());
+    REQUIRE(out.rgb.size() >= 3);
+    CHECK(int(out.rgb[0]) == 222);
+    CHECK(int(out.rgb[1]) == 138);
+    CHECK(int(out.rgb[2]) == 120);
+
+    // And it is per-channel: the same three levels through the grayscale path land on the same three
+    // numbers, because both read one scalar curve. That is exactly what the Lab mode gives up.
+    DecodedHeightTexture grey;
+    grey.width  = 3;
+    grey.height = 1;
+    grey.pixels = { 200, 60, 30 };
+    const DecodedHeightTexture grey_out = apply_texture_adjustments(grey, adj);
+    REQUIRE(grey_out.pixels.size() == 3);
+    CHECK(int(grey_out.pixels[0]) == 222);
+    CHECK(int(grey_out.pixels[1]) == 138);
+    CHECK(int(grey_out.pixels[2]) == 120);
+}
+
+TEST_CASE("the brightness mode is not something a project file can carry", "[TextureDisplacement]")
+{
+    // The backward-compatibility argument for the new mode, written down. A TextureAdjustments is the
+    // state of an open panel rather than a property of a layer: neither the .3mf JSON here nor the cereal
+    // save()/load() on TextureDisplacementLayer writes `preview_adjust`, so there is no field for an older
+    // document to be missing and nothing it can mean but the default. A layer saved mid-adjustment comes
+    // back with the panel closed, which is what it has always done.
+    std::vector<TextureDisplacementLayer> layers(1);
+    layers[0].slot                            = 0;
+    layers[0].preview_adjust.brightness       = 0.6f;
+    layers[0].preview_adjust.brightness_space = TextureBrightnessSpace::PerceptualLab;
+
+    TextureDisplacementOptions options;
+    const std::string          json = texture_displacement_layers_to_json(layers, options);
+    CHECK(json.find("brightness") == std::string::npos);
+
+    std::vector<TextureDisplacementLayer> read_layers;
+    TextureDisplacementOptions            read_options;
+    REQUIRE(texture_displacement_layers_from_json(json, read_layers, read_options));
+    REQUIRE(read_layers.size() == 1);
+    CHECK(read_layers[0].preview_adjust.identity());
+    CHECK(read_layers[0].preview_adjust.brightness_space == TextureBrightnessSpace::Rgb);
+}
+
+TEST_CASE("brightening a mid grey in Lab leaves it grey", "[TextureDisplacement]")
+{
+    const DecodedHeightTexture src = make_rgb_flat(128, 128, 128);
+    TextureAdjustments         adj;
+    adj.brightness                 = 0.4f;
+    adj.brightness_space           = TextureBrightnessSpace::PerceptualLab;
+    const DecodedHeightTexture out = apply_texture_adjustments(src, adj);
+    REQUIRE(out.has_color());
+    REQUIRE(out.rgb.size() >= 3);
+
+    // A neutral has a* = b* = 0, so moving L* can only move it along the grey axis. The one level of slack
+    // is for the 8-bit rounding and for the published sRGB matrices, which are rounded enough to put a few
+    // thousandths of chroma on a grey that has none.
+    for (size_t i = 0; i + 2 < out.rgb.size(); i += 3) {
+        REQUIRE(std::abs(int(out.rgb[i]) - int(out.rgb[i + 1])) <= 1);
+        REQUIRE(std::abs(int(out.rgb[i + 1]) - int(out.rgb[i + 2])) <= 1);
+    }
+    CHECK(int(out.rgb[0]) > 128); // and it did brighten
+
+    // The two modes really are different curves - one applied to the sRGB code, one to L* - so a mid grey
+    // does not land in the same place under both. Were they the same, every check above would pass on a
+    // mode that was never wired up.
+    TextureAdjustments rgb_mode = adj;
+    rgb_mode.brightness_space   = TextureBrightnessSpace::Rgb;
+    CHECK(apply_texture_adjustments(src, rgb_mode).rgb != out.rgb);
+}
+
+TEST_CASE("brightening a saturated colour in Lab keeps its hue where the per-channel lift does not",
+          "[TextureDisplacement]")
+{
+    const DecodedHeightTexture src    = make_rgb_flat(200, 60, 30);
+    const TestLab              before = test_lab_of(200, 60, 30);
+
+    TextureAdjustments lab;
+    lab.brightness                     = 0.35f;
+    lab.brightness_space               = TextureBrightnessSpace::PerceptualLab;
+    const DecodedHeightTexture lab_out = apply_texture_adjustments(src, lab);
+    REQUIRE(lab_out.has_color());
+    REQUIRE(lab_out.rgb.size() >= 3);
+    const TestLab lab_lab = test_lab_of(lab_out.rgb[0], lab_out.rgb[1], lab_out.rgb[2]);
+
+    // Two degrees of Lab hue angle: the budget for the 8-bit rounding on the way out plus whatever the
+    // gamut search gives up. This colour does leave the gamut when it is lifted - there is no light salmon
+    // carrying the chroma of a mid red - so the search pulls a* and b* in toward the achromatic axis, and
+    // surviving that is the whole claim, since scaling both by one factor cannot move atan2(b*, a*). The
+    // measured shift is about a sixteenth of a degree.
+    CHECK_THAT(test_hue_deg(lab_lab), WithinAbs(test_hue_deg(before), 2.0));
+
+    TextureAdjustments rgb = lab;
+    rgb.brightness_space               = TextureBrightnessSpace::Rgb;
+    const DecodedHeightTexture rgb_out = apply_texture_adjustments(src, rgb);
+    REQUIRE(rgb_out.has_color());
+    REQUIRE(rgb_out.rgb.size() >= 3);
+    const TestLab rgb_lab = test_lab_of(rgb_out.rgb[0], rgb_out.rgb[1], rgb_out.rgb[2]);
+
+    // The reason the mode is worth having: the per-channel lift misses the hue by more than that whole
+    // tolerance (about four degrees here)...
+    CHECK(std::abs(test_hue_deg(rgb_lab) - test_hue_deg(before)) > 2.0);
+    // ... and spends most of the chroma getting there, which on a stack with a few dozen reachable colours
+    // is the whole budget the picture had to spend.
+    CHECK(test_chroma(lab_lab) > test_chroma(rgb_lab));
+}
+
+TEST_CASE("Lab brightness still reaches pure white and pure black at the ends of the slider",
+          "[TextureDisplacement]")
+{
+    // The two modes agree at the ends - it is the same lift curve, applied to L*/100 rather than to the
+    // channel - which is what keeps the slider feeling like the same slider when the mode is switched
+    // under it. At L* 100 and L* 0 the only printable colour is neutral, so the gamut search takes the
+    // chroma all the way out and even a saturated colour ends on white and on black.
+    const DecodedHeightTexture src = make_rgb_flat(200, 60, 30);
+
+    TextureAdjustments up;
+    up.brightness                    = 1.f;
+    up.brightness_space              = TextureBrightnessSpace::PerceptualLab;
+    const DecodedHeightTexture white = apply_texture_adjustments(src, up);
+    REQUIRE(white.has_color());
+    CHECK(std::all_of(white.rgb.begin(), white.rgb.end(), [](uint8_t v) { return v == 255; }));
+
+    TextureAdjustments down = up;
+    down.brightness         = -1.f;
+    const DecodedHeightTexture black = apply_texture_adjustments(src, down);
+    REQUIRE(black.has_color());
+    CHECK(std::all_of(black.rgb.begin(), black.rgb.end(), [](uint8_t v) { return v == 0; }));
+}
+
+TEST_CASE("Lab brightness on a grayscale image stays an ordered curve", "[TextureDisplacement]")
+{
+    // A grey has no a* or b* to hold, so the Lab lift collapses to a scalar curve and the grayscale path
+    // keeps its one table lookup per texel. What has to survive is what survives in RGB mode: every level
+    // gets brighter, the order is preserved, and the top of the range does not collapse into a flat
+    // plateau - this image is also the height map, and a plateau there bakes as flat relief.
+    const DecodedHeightTexture src = make_gray_ramp();
+    TextureAdjustments         adj;
+    adj.brightness                 = 0.4f;
+    adj.brightness_space           = TextureBrightnessSpace::PerceptualLab;
+    const DecodedHeightTexture out = apply_texture_adjustments(src, adj);
+
+    REQUIRE_FALSE(out.has_color());
+    REQUIRE(out.pixels.size() == src.pixels.size());
+    for (size_t i = 0; i < out.pixels.size(); ++i)
+        REQUIRE(out.pixels[i] >= src.pixels[i]);
+    for (int x = 1; x < out.width; ++x)
+        REQUIRE(out.pixels[size_t(x)] >= out.pixels[size_t(x - 1)]);
+    const size_t clipped = size_t(std::count(out.pixels.begin(), out.pixels.end(), uint8_t(255)));
+    CHECK(clipped * 100 < out.pixels.size());
+
+    // And it is not the RGB curve wearing a different name: L* is not the sRGB code, so the two disagree
+    // in the middle of the range even though they agree at both ends.
+    TextureAdjustments rgb_mode = adj;
+    rgb_mode.brightness_space   = TextureBrightnessSpace::Rgb;
+    CHECK(apply_texture_adjustments(src, rgb_mode).pixels != out.pixels);
+}
+
+TEST_CASE("an empty remap list leaves the adjustment an identity", "[TextureDisplacement]")
+{
+    TextureAdjustments adj;
+    CHECK(adj.remaps.empty());
+    CHECK(adj.identity());
+    const DecodedHeightTexture src = make_rgb_flat(120, 160, 210);
+    CHECK(apply_texture_adjustments(src, adj).rgb == src.rgb);
+
+    adj.remaps.push_back(TextureColorRemap{ { 1, 2, 3 }, { 4, 5, 6 }, 10.f });
+    CHECK_FALSE(adj.identity());
+    TextureAdjustments other = adj;
+    CHECK(other == adj);
+    other.remaps[0].tolerance = 11.f;
+    CHECK(other != adj);
+}
+
+TEST_CASE("a remap turns its source colour into exactly its target colour", "[TextureDisplacement]")
+{
+    const DecodedHeightTexture src = make_rgb_flat(170, 200, 230);
+    TextureAdjustments         adj;
+    adj.remaps.push_back(TextureColorRemap{ { 170, 200, 230 }, { 30, 70, 180 }, 15.f });
+    const DecodedHeightTexture out = apply_texture_adjustments(src, adj);
+    REQUIRE(out.has_color());
+    for (size_t i = 0; i < out.rgb.size(); i += 3) {
+        REQUIRE(out.rgb[i] == 30);
+        REQUIRE(out.rgb[i + 1] == 70);
+        REQUIRE(out.rgb[i + 2] == 180);
+    }
+    // The height follows the new colour.
+    CHECK(out.pixels[0] == uint8_t(std::lround(0.299 * 30 + 0.587 * 70 + 0.114 * 180)));
+}
+
+TEST_CASE("colours out of a remap's reach stay byte for byte as they were", "[TextureDisplacement]")
+{
+    // A strip of the remapped colour and a strip of a far one, both with a little texture of their own.
+    DecodedHeightTexture src = make_rgb_flat(0, 0, 0, 16, 4);
+    for (int x = 0; x < src.width; ++x)
+        for (int y = 0; y < src.height; ++y) {
+            const size_t i = (size_t(y) * size_t(src.width) + size_t(x)) * 3;
+            if (x < 8) {
+                src.rgb[i] = uint8_t(170 + y), src.rgb[i + 1] = 200, src.rgb[i + 2] = 230;
+            } else {
+                src.rgb[i] = uint8_t(200 + y), src.rgb[i + 1] = 60, src.rgb[i + 2] = 40;
+            }
+        }
+    std::vector<uint8_t> rgb = src.rgb;
+    apply_texture_color_remaps(rgb.data(), size_t(src.width) * size_t(src.height),
+                               { TextureColorRemap{ { 170, 200, 230 }, { 30, 70, 180 }, 15.f } });
+    for (int x = 0; x < src.width; ++x)
+        for (int y = 0; y < src.height; ++y) {
+            const size_t i = (size_t(y) * size_t(src.width) + size_t(x)) * 3;
+            if (x < 8) {
+                REQUIRE(rgb[i + 2] < 200); // moved towards the deeper blue
+            } else {
+                REQUIRE(rgb[i] == src.rgb[i]);
+                REQUIRE(rgb[i + 1] == src.rgb[i + 1]);
+                REQUIRE(rgb[i + 2] == src.rgb[i + 2]);
+            }
+        }
+}
+
+TEST_CASE("a remap moves near colours fully and fades out smoothly towards its tolerance", "[TextureDisplacement]")
+{
+    const TextureColorRemap remap{ { 128, 128, 128 }, { 128, 128, 128 }, 20.f };
+    CHECK_THAT(texture_color_remap_weight(remap, { 128, 128, 128 }), Catch::Matchers::WithinAbs(1.f, 1e-6f));
+
+    // Walk away from the source along the grey axis and record the weight against the distance.
+    float previous = 1.f;
+    bool  saw_partial = false;
+    for (int v = 128; v <= 255; ++v) {
+        const std::array<uint8_t, 3> c{ uint8_t(v), uint8_t(v), uint8_t(v) };
+        const float d = texture_color_difference(remap.from, c);
+        const float w = texture_color_remap_weight(remap, c);
+        REQUIRE(w <= previous + 1e-6f); // never rises with distance
+        if (d <= 0.5f * remap.tolerance)
+            REQUIRE_THAT(w, Catch::Matchers::WithinAbs(1.f, 1e-6f));
+        if (d >= remap.tolerance)
+            REQUIRE_THAT(w, Catch::Matchers::WithinAbs(0.f, 1e-6f));
+        if (w > 0.05f && w < 0.95f)
+            saw_partial = true;
+        previous = w;
+    }
+    CHECK(saw_partial);
+
+    // A texel half way into the falloff is moved part of the way: between where it was and where the
+    // full shift would have put it.
+    const TextureColorRemap darken{ { 128, 128, 128 }, { 60, 60, 60 }, 20.f };
+    std::array<uint8_t, 3> probe{ 128, 128, 128 };
+    for (int v = 129; v <= 255; ++v) {
+        const std::array<uint8_t, 3> c{ uint8_t(v), uint8_t(v), uint8_t(v) };
+        const float w = texture_color_remap_weight(darken, c);
+        if (w > 0.3f && w < 0.7f) {
+            probe = c;
+            break;
+        }
+    }
+    REQUIRE(probe[0] != 128);
+    std::array<uint8_t, 3> moved = probe;
+    apply_texture_color_remaps(moved.data(), 1, { darken });
+    CHECK(moved[0] < probe[0]);
+    CHECK(moved[0] > 60);
+}
+
+TEST_CASE("a remap keeps the shading inside the region it moves", "[TextureDisplacement]")
+{
+    // A light sky gradient: after the remap it is a deeper blue, still lighter at one end than the other.
+    std::vector<uint8_t> rgb;
+    for (int i = 0; i < 6; ++i) {
+        rgb.push_back(uint8_t(160 + 2 * i));
+        rgb.push_back(uint8_t(195 + 2 * i));
+        rgb.push_back(uint8_t(230 + 2 * i));
+    }
+    apply_texture_color_remaps(rgb.data(), 6, { TextureColorRemap{ { 165, 200, 235 }, { 40, 80, 190 }, 30.f } });
+    for (int i = 1; i < 6; ++i) {
+        const int prev = rgb[size_t(i - 1) * 3] + rgb[size_t(i - 1) * 3 + 1] + rgb[size_t(i - 1) * 3 + 2];
+        const int cur  = rgb[size_t(i) * 3] + rgb[size_t(i) * 3 + 1] + rgb[size_t(i) * 3 + 2];
+        REQUIRE(cur > prev);
+        REQUIRE(rgb[size_t(i) * 3 + 2] < 230);
+    }
+}
+
+TEST_CASE("a remap gives a grayscale picture colour", "[TextureDisplacement]")
+{
+    const DecodedHeightTexture src = make_gray_ramp();
+    REQUIRE_FALSE(src.has_color());
+    TextureAdjustments adj;
+    adj.remaps.push_back(TextureColorRemap{ { 0, 0, 0 }, { 200, 0, 0 }, 10.f });
+    const DecodedHeightTexture out = apply_texture_adjustments(src, adj);
+    REQUIRE(out.has_color());
+    CHECK(out.rgb[0] == 200);
+    CHECK(out.rgb[1] == 0);
+}
+
+TEST_CASE("colour remaps are not something a project file can carry", "[TextureDisplacement]")
+{
+    // Like the rest of TextureAdjustments, a remap is the state of an open panel: Keep writes it into a
+    // new picture, which is what the project saves. So a project from before remaps existed and one
+    // saved with a remap being tried both load with none.
+    std::vector<TextureDisplacementLayer> layers(1);
+    layers[0].slot = 0;
+    layers[0].preview_adjust.remaps.push_back(TextureColorRemap{ { 1, 2, 3 }, { 4, 5, 6 }, 10.f });
+
+    TextureDisplacementOptions options;
+    const std::string          json = texture_displacement_layers_to_json(layers, options);
+    CHECK(json.find("remap") == std::string::npos);
+
+    std::vector<TextureDisplacementLayer> read_layers;
+    TextureDisplacementOptions            read_options;
+    REQUIRE(texture_displacement_layers_from_json(json, read_layers, read_options));
+    REQUIRE(read_layers.size() == 1);
+    CHECK(read_layers[0].preview_adjust.remaps.empty());
+    CHECK(read_layers[0].preview_adjust.identity());
 }
 
 TEST_CASE("the adjustment blur radius ramps from zero and stays under its cost cap", "[TextureDisplacement]")
@@ -3535,4 +3897,470 @@ TEST_CASE("an unpainted part of the source carries no paint onto the rebuilt mes
         else if (x > 0.6f * size)
             CHECK(state[t] == uint8_t(EnforcerBlockerType::NONE));
     }
+}
+
+// ---- Palette-exact images -----------------------------------------------------------------------
+// Palette-exact images: artwork drawn from a fixed set of flat colours, as opposed to a photograph.
+// decode_height_texture() recognises one and reports it as DecodedHeightTexture::palette_exact, and the
+// resampling then honours it. The property worth asserting is a colour one rather than a numeric one:
+// a palette-exact image must come out of a resize holding only colours it went in with. Averaging two
+// flat fills produces a colour that is in neither of the areas it divides, and a ChromaStack solve then
+// matches that invented colour to an intermediate height, so a hard edge prints as a terraced ramp.
+
+// Every input here is built in code and encoded through Slic3r's own PNG writer, then read back, so the
+// decode is guaranteed a file it accepts - the same round trip the existing texture tests use, and the
+// same bytes the GUI's import path would hand over.
+static std::shared_ptr<std::vector<unsigned char>> png_bytes_of_temp_file(const boost::filesystem::path &path)
+{
+    std::vector<unsigned char> bytes;
+    {
+        std::ifstream ifs(path.string(), std::ios::binary);
+        bytes.assign(std::istreambuf_iterator<char>(ifs), std::istreambuf_iterator<char>());
+    }
+    boost::system::error_code ec;
+    boost::filesystem::remove(path, ec);
+
+    REQUIRE_FALSE(bytes.empty());
+    return std::make_shared<std::vector<unsigned char>>(std::move(bytes));
+}
+
+static boost::filesystem::path temp_png_path()
+{
+    return boost::filesystem::temp_directory_path() / boost::filesystem::unique_path("palette_exact_%%%%%%%%.png");
+}
+
+static std::shared_ptr<std::vector<unsigned char>> make_gray_png(const std::vector<uint8_t> &pixels, size_t w, size_t h)
+{
+    REQUIRE(pixels.size() == w * h);
+    const boost::filesystem::path path = temp_png_path();
+    REQUIRE(Slic3r::png::write_gray_to_file(path.string(), w, h, pixels));
+    return png_bytes_of_temp_file(path);
+}
+
+static std::shared_ptr<std::vector<unsigned char>> make_rgb_png(const std::vector<uint8_t> &rgb, size_t w, size_t h)
+{
+    REQUIRE(rgb.size() == w * h * 3);
+    const boost::filesystem::path path = temp_png_path();
+    REQUIRE(Slic3r::png::write_rgb_to_file(path.string(), w, h, rgb));
+    return png_bytes_of_temp_file(path);
+}
+
+static DecodedHeightTexture decode_image(const std::shared_ptr<std::vector<unsigned char>> &bytes)
+{
+    TextureDisplacementLayer layer;
+    layer.slot       = 0;
+    layer.image_data = bytes;
+    return decode_height_texture(layer);
+}
+
+// The distinct colours an image holds, as packed 0xRRGGBB values (or as grey levels for a grayscale
+// one). Used both to assert what a resize produced and to check that a test's own input really has the
+// number of colours the test says it has.
+static std::set<uint32_t> distinct_colors(const DecodedHeightTexture &tex)
+{
+    std::set<uint32_t> out;
+    if (tex.has_color())
+        for (size_t i = 0; i < size_t(tex.width) * size_t(tex.height); ++i)
+            out.insert((uint32_t(tex.rgb[i * 3]) << 16) | (uint32_t(tex.rgb[i * 3 + 1]) << 8) |
+                       uint32_t(tex.rgb[i * 3 + 2]));
+    else
+        for (const uint8_t level : tex.pixels)
+            out.insert(level);
+    return out;
+}
+
+// Two flat fills split by an edge at x = 33: deliberately not on a block boundary of the resize below,
+// so a filtered resize has to average across the edge and a nearest-neighbour one cannot.
+static std::shared_ptr<std::vector<unsigned char>> make_two_color_png(size_t w = 64, size_t h = 64)
+{
+    std::vector<uint8_t> rgb;
+    rgb.reserve(w * h * 3);
+    for (size_t y = 0; y < h; ++y)
+        for (size_t x = 0; x < w; ++x)
+            if (x < 33)
+                rgb.insert(rgb.end(), { 220, 40, 40 });
+            else
+                rgb.insert(rgb.end(), { 30, 70, 200 });
+    return make_rgb_png(rgb, w, h);
+}
+
+TEST_CASE("a two-colour image downscales to exactly those two colours", "[PaletteExact]")
+{
+    const DecodedHeightTexture tex = decode_image(make_two_color_png());
+    REQUIRE_FALSE(tex.empty());
+    REQUIRE(tex.has_color());
+    REQUIRE(tex.palette_exact);
+    const std::set<uint32_t> source = distinct_colors(tex);
+    REQUIRE(source.size() == 2);
+
+    const DecodedHeightTexture small = downscale_height_texture(tex, 16);
+    REQUIRE(small.width == 16);
+    REQUIRE(small.height == 16);
+    // Only colours the source held, and both of them - a resize that answered with one flat colour
+    // would satisfy the first half on its own.
+    CHECK(distinct_colors(small) == source);
+    // The height goes with the colour: it is the luminance of one source texel, never of a blend of
+    // two, so the relief steps where the colour does.
+    const std::set<uint32_t> source_levels = { tex.pixels[0], tex.pixels[size_t(tex.width) - 1] };
+    for (const uint8_t level : small.pixels)
+        CHECK(source_levels.count(level) == 1);
+    // A subset of a palette is still that palette, so a caller downstream of the resize can still tell
+    // artwork from a photograph.
+    CHECK(small.palette_exact);
+}
+
+TEST_CASE("the palette-exact flag is what switches the resampling", "[PaletteExact]")
+{
+    // The same image with the flag cleared by hand goes through the box filter exactly as before, which
+    // is what keeps a relief layer's photograph untouched: this is an opt-in by the image's own content,
+    // not a change to the filtering.
+    DecodedHeightTexture tex = decode_image(make_two_color_png());
+    REQUIRE(tex.palette_exact);
+    const std::set<uint32_t> source = distinct_colors(tex);
+
+    tex.palette_exact                 = false;
+    const DecodedHeightTexture small  = downscale_height_texture(tex, 16);
+    const std::set<uint32_t>   result = distinct_colors(small);
+    // The block straddling the edge at x = 33 is averaged, so it holds a colour the artwork never did.
+    CHECK(std::any_of(result.begin(), result.end(), [&source](uint32_t c) { return source.count(c) == 0; }));
+}
+
+TEST_CASE("a photograph-like gradient is still filtered when it is downscaled", "[PaletteExact]")
+{
+    // 64 grey levels across the width, four levels apart: more colours than artwork has, and a ramp
+    // rather than flat fills. Halved, every destination texel is the average of two neighbouring
+    // levels, which lands two levels off either of them - a value the source does not hold. That is the
+    // filtering working, and it is what a photograph's gradients need.
+    const size_t         w = 64, h = 64;
+    std::vector<uint8_t> pixels(w * h);
+    for (size_t y = 0; y < h; ++y)
+        for (size_t x = 0; x < w; ++x)
+            pixels[y * w + x] = uint8_t(x * 4);
+
+    const DecodedHeightTexture tex = decode_image(make_gray_png(pixels, w, h));
+    REQUIRE_FALSE(tex.empty());
+    REQUIRE(distinct_colors(tex).size() == 64);
+    CHECK_FALSE(tex.palette_exact);
+
+    const DecodedHeightTexture small = downscale_height_texture(tex, 32);
+    REQUIRE(small.width == 32);
+    CHECK_FALSE(small.palette_exact);
+    const std::set<uint32_t> source = distinct_colors(tex);
+    CHECK(std::any_of(small.pixels.begin(), small.pixels.end(),
+                      [&source](uint8_t v) { return source.count(uint32_t(v)) == 0; }));
+}
+
+// A grayscale image with `levels` distinct grey levels, spread over enough texels that each level
+// really appears. The step is derived from the level count so the levels cannot collide.
+static std::shared_ptr<std::vector<unsigned char>> make_leveled_gray_png(int levels, size_t w = 16, size_t h = 16)
+{
+    REQUIRE(levels > 1);
+    REQUIRE(size_t(levels) <= w * h);
+    const int            step = 250 / (levels - 1);
+    std::vector<uint8_t> pixels(w * h);
+    for (size_t i = 0; i < pixels.size(); ++i)
+        pixels[i] = uint8_t(int(i % size_t(levels)) * step);
+    return make_gray_png(pixels, w, h);
+}
+
+TEST_CASE("the colour count decides palette-exactness, either side of its threshold", "[PaletteExact]")
+{
+    // At the threshold the image is still artwork; one colour past it, it is a photograph. The
+    // threshold is deliberately low - anti-aliasing is what pushes a nominally two-colour image over
+    // it, and an anti-aliased edge genuinely does carry the colours in between.
+    const DecodedHeightTexture at = decode_image(make_leveled_gray_png(PALETTE_EXACT_MAX_COLORS));
+    REQUIRE_FALSE(at.empty());
+    REQUIRE(distinct_colors(at).size() == size_t(PALETTE_EXACT_MAX_COLORS));
+    CHECK(at.palette_exact);
+
+    const DecodedHeightTexture past = decode_image(make_leveled_gray_png(PALETTE_EXACT_MAX_COLORS + 1));
+    REQUIRE_FALSE(past.empty());
+    REQUIRE(distinct_colors(past).size() == size_t(PALETTE_EXACT_MAX_COLORS) + 1);
+    CHECK_FALSE(past.palette_exact);
+}
+
+TEST_CASE("a grayscale image drawn from a few levels is palette-exact", "[PaletteExact]")
+{
+    // An indexed image arrives at the decode expanded - the importer converts anything that is not an
+    // 8-bit grey, RGB or RGBA PNG through wxImage, which keeps its colours exactly - so a four-level
+    // grey stencil is what one looks like here. Bands five texels wide, against a resize that takes
+    // four, so the blocks straddle the steps.
+    const size_t         w = 32, h = 32;
+    std::vector<uint8_t> pixels(w * h);
+    for (size_t y = 0; y < h; ++y)
+        for (size_t x = 0; x < w; ++x)
+            pixels[y * w + x] = uint8_t(((x / 5 + y / 5) % 4) * 85);
+
+    const DecodedHeightTexture tex = decode_image(make_gray_png(pixels, w, h));
+    REQUIRE_FALSE(tex.empty());
+    REQUIRE_FALSE(tex.has_color()); // a height map has no colour to give, and this must not invent one
+    REQUIRE(tex.palette_exact);
+
+    const DecodedHeightTexture small = downscale_height_texture(tex, 8);
+    REQUIRE(small.width == 8);
+    const std::set<uint32_t> source = distinct_colors(tex);
+    REQUIRE(source.size() == 4);
+    for (const uint8_t level : small.pixels)
+        CHECK(source.count(uint32_t(level)) == 1);
+}
+
+// An 8x8 RGBA PNG: two flat colours, left half against right half, with alpha alternating per row
+// (opaque, then half-transparent). Written out as bytes because libslic3r's PNG writers only produce
+// grey and RGB files, as the colour-decode tests in test_texture_displacement.cpp do for the same
+// reason. The point of the alpha is that it varies where the colour does not.
+static std::shared_ptr<std::vector<unsigned char>> make_two_color_rgba_png()
+{
+    static const unsigned char bytes[] = {
+        0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d,
+        0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0x08,
+        0x08, 0x06, 0x00, 0x00, 0x00, 0xc4, 0x0f, 0xbe, 0x8b, 0x00, 0x00, 0x00,
+        0x20, 0x49, 0x44, 0x41, 0x54, 0x78, 0xda, 0x63, 0xb8, 0xa3, 0xa1, 0xf1,
+        0x1f, 0x19, 0xcb, 0xb9, 0x9d, 0x40, 0xc1, 0x0c, 0x40, 0xc1, 0x04, 0x64,
+        0x0c, 0x14, 0x44, 0xc1, 0x0c, 0xc3, 0xc2, 0x04, 0x00, 0x7d, 0x0a, 0x76,
+        0xe1, 0x09, 0x9e, 0xb7, 0x7e, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e,
+        0x44, 0xae, 0x42, 0x60, 0x82,
+    };
+    return std::make_shared<std::vector<unsigned char>>(std::begin(bytes), std::end(bytes));
+}
+
+TEST_CASE("an image with an alpha channel is judged on its colours alone", "[PaletteExact]")
+{
+    // The decode drops alpha, so two texels that differ only in it are the same colour everywhere
+    // downstream - counting them apart would read a two-colour logo as a four-colour one and, on a
+    // bigger image, as a photograph.
+    const DecodedHeightTexture tex = decode_image(make_two_color_rgba_png());
+    REQUIRE_FALSE(tex.empty());
+    REQUIRE(tex.has_color());
+    REQUIRE(tex.width == 8);
+    REQUIRE(tex.height == 8);
+    const std::set<uint32_t> source = distinct_colors(tex);
+    REQUIRE(source.size() == 2);
+    CHECK(tex.palette_exact);
+
+    const DecodedHeightTexture small = downscale_height_texture(tex, 4);
+    REQUIRE(small.width == 4);
+    CHECK(distinct_colors(small) == source);
+}
+
+TEST_CASE("blurring a palette-exact image makes it a photograph", "[PaletteExact]")
+{
+    // A blurred edge really does hold the colours between the two fills it separates, so the flag has
+    // to go off with the blur - whether it comes from the layer's Smoothing or from the adjustment
+    // panel. The tonal adjustments are per-texel curves and keep it: a flat image stays flat.
+    TextureDisplacementLayer layer;
+    layer.slot       = 0;
+    layer.image_data = make_two_color_png();
+    REQUIRE(decode_height_texture(layer).palette_exact);
+
+    layer.smoothing = 0.5f;
+    CHECK_FALSE(decode_height_texture(layer).palette_exact);
+    layer.smoothing = 0.f;
+
+    const DecodedHeightTexture tex = decode_height_texture(layer);
+    REQUIRE(tex.palette_exact);
+
+    TextureAdjustments adjust;
+    adjust.brightness = 0.3f;
+    CHECK(apply_texture_adjustments(tex, adjust).palette_exact);
+
+    adjust = TextureAdjustments{};
+    adjust.blur = 0.5f;
+    CHECK_FALSE(apply_texture_adjustments(tex, adjust).palette_exact);
+
+    adjust = TextureAdjustments{};
+    adjust.sharpness = 0.5f;
+    CHECK_FALSE(apply_texture_adjustments(tex, adjust).palette_exact);
+}
+
+// ---- Reducing the colours -----------------------------------------------------------------------
+
+// Four flat fills in quadrants, every texel a few units off its fill as a JPEG leaves them: thousands of
+// colours, of which four are meant.
+static DecodedHeightTexture noisy_four_fills(int w = 64, int h = 64)
+{
+    const uint8_t        fill[4][3] = { { 40, 140, 60 }, { 210, 40, 40 }, { 20, 20, 20 }, { 240, 240, 235 } };
+    DecodedHeightTexture tex;
+    tex.width  = w;
+    tex.height = h;
+    tex.rgb.resize(size_t(w) * size_t(h) * 3);
+    tex.pixels.resize(size_t(w) * size_t(h));
+    uint32_t state = 2024u;
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x) {
+            const int    q  = (y < h / 2 ? 0 : 2) + (x < w / 2 ? 0 : 1);
+            const size_t px = size_t(y) * size_t(w) + size_t(x);
+            for (int c = 0; c < 3; ++c) {
+                state = state * 1103515245u + 12345u;
+                tex.rgb[px * 3 + size_t(c)] = uint8_t(std::clamp(int(fill[q][c]) + int((state >> 16) % 7u) - 3, 0, 255));
+            }
+            tex.pixels[px] = tex.rgb[px * 3 + 1];
+        }
+    return tex;
+}
+
+TEST_CASE("Reducing the colours leaves the picture with no more than were asked for", "[TextureAdjustments]")
+{
+    const DecodedHeightTexture tex = noisy_four_fills();
+    REQUIRE(distinct_colors(tex).size() > 100);
+    REQUIRE_FALSE(tex.palette_exact);
+
+    TextureAdjustments adjust;
+    adjust.colors                  = 4;
+    const DecodedHeightTexture out = apply_texture_adjustments(tex, adjust);
+    // One colour per fill, so each quadrant is flat again, and the picture is artwork from here on.
+    REQUIRE(distinct_colors(out).size() == 4);
+    REQUIRE(out.palette_exact);
+    for (const auto [x, y] : { std::pair{ 0, 0 }, std::pair{ 40, 0 }, std::pair{ 0, 40 }, std::pair{ 40, 40 } }) {
+        const size_t corner = size_t(y) * 64 + size_t(x);
+        for (int dy = 0; dy < 20; ++dy)
+            for (int dx = 0; dx < 20; ++dx) {
+                const size_t px = corner + size_t(dy) * 64 + size_t(dx);
+                REQUIRE(std::equal(out.rgb.begin() + std::ptrdiff_t(px * 3), out.rgb.begin() + std::ptrdiff_t(px * 3 + 3),
+                                   out.rgb.begin() + std::ptrdiff_t(corner * 3)));
+            }
+    }
+    // The height is the reduced colour's, like every other adjustment's.
+    for (size_t i = 0; i < out.pixels.size(); ++i)
+        REQUIRE(int(out.pixels[i]) == int(std::lround(0.299 * out.rgb[i * 3] + 0.587 * out.rgb[i * 3 + 1] +
+                                                      0.114 * out.rgb[i * 3 + 2])));
+
+    // Fewer asked for than there are fills: fewer come back.
+    adjust.colors = 2;
+    REQUIRE(distinct_colors(apply_texture_adjustments(tex, adjust)).size() == 2);
+    // And the same picture always reduces to the same palette.
+    REQUIRE(apply_texture_adjustments(tex, adjust).rgb == apply_texture_adjustments(tex, adjust).rgb);
+}
+
+TEST_CASE("A reduction below two colours is no reduction", "[TextureAdjustments]")
+{
+    TextureAdjustments adjust;
+    adjust.colors  = 1;
+    adjust.cleanup = 3;
+    REQUIRE(adjust.identity());
+    const DecodedHeightTexture tex = noisy_four_fills();
+    REQUIRE(apply_texture_adjustments(tex, adjust).rgb == tex.rgb);
+}
+
+TEST_CASE("A grayscale picture is reduced to grey levels and stays grayscale", "[TextureAdjustments]")
+{
+    DecodedHeightTexture tex;
+    tex.width  = 256;
+    tex.height = 4;
+    for (int y = 0; y < tex.height; ++y)
+        for (int x = 0; x < tex.width; ++x)
+            tex.pixels.push_back(uint8_t(x));
+    TextureAdjustments adjust;
+    adjust.colors                  = 3;
+    const DecodedHeightTexture out = apply_texture_adjustments(tex, adjust);
+    REQUIRE_FALSE(out.has_color());
+    REQUIRE(distinct_colors(out).size() == 3);
+    REQUIRE(out.palette_exact);
+    // A ramp, so the levels come out in the order of the texels.
+    REQUIRE(std::is_sorted(out.pixels.begin(), out.pixels.begin() + tex.width));
+}
+
+TEST_CASE("Cleaning up takes a stray texel to its surroundings and keeps a band three wide", "[TextureAdjustments]")
+{
+    constexpr int        w = 16, h = 16;
+    std::vector<uint8_t> rgb(size_t(w) * size_t(h) * 3, 255);
+    const auto paint = [&rgb](int x, int y) {
+        for (int c = 0; c < 3; ++c)
+            rgb[(size_t(y) * size_t(w) + size_t(x)) * 3 + size_t(c)] = 0;
+    };
+    paint(3, 3); // a speck
+    for (int y = 8; y < 11; ++y)
+        for (int x = 0; x < w; ++x)
+            paint(x, y); // an outline
+    clean_palette_specks(rgb.data(), w, h, 1);
+    REQUIRE(rgb[(3 * size_t(w) + 3) * 3] == 255);
+    for (int y = 8; y < 11; ++y)
+        for (int x = 1; x < w - 1; ++x)
+            REQUIRE(rgb[(size_t(y) * size_t(w) + size_t(x)) * 3] == 0);
+}
+
+
+// A needle - three collinear corners - is closed on paper, but a slicer drops it, and then its middle
+// corner sits on the long edge of the face across from it. resolve_t_junctions() drops needles and
+// splits that face at the corner. It must split it at *that* corner only: a flat face meshed in rows
+// has the next row's corners a hundredth of a millimetre off the same edge, and splicing one of those
+// in as well piles extra triangles onto edges that were sound, which is how a bake used to come back
+// with hundreds of "non-manifold edges".
+TEST_CASE("Closing a dropped needle splices in only the corner that lies on the edge", "[TextureDisplacement]")
+{
+    // A diamond in z = 0 with two rows of three corners across its middle, 0.01 mm apart, each row
+    // carrying one needle, closed underneath by a fan to an apex below.
+    indexed_triangle_set its;
+    its.vertices = { Vec3f(1.f, 1.f, 0.f),    Vec3f(2.f, 1.f, 0.f),    Vec3f(3.f, 1.f, 0.f),    // A C B
+                     Vec3f(1.f, 0.99f, 0.f),  Vec3f(2.f, 0.99f, 0.f),  Vec3f(3.f, 0.99f, 0.f),  // D F E
+                     Vec3f(2.f, 2.f, 0.f),    Vec3f(2.f, 0.f, 0.f),                             // X Y
+                     Vec3f(0.f, 0.995f, 0.f), Vec3f(4.f, 0.995f, 0.f),                          // L R
+                     Vec3f(2.f, 1.f, -1.f) };                                                   // Z
+    enum { A, C, B, D, F, E, X, Y, L, R, Z };
+    its.indices = {
+        // Above the rows. A C B under X would be two faces; flipped across C-X it is one face over the
+        // whole row and a needle A C B.
+        { L, A, X }, { A, B, X }, { A, C, B }, { B, R, X },
+        // Between the rows.
+        { L, D, A }, { D, F, C }, { D, C, A }, { F, E, B }, { F, B, C }, { E, R, B },
+        // Below them, with the same flip giving D Y E and the needle E F D.
+        { L, Y, D }, { D, Y, E }, { E, F, D }, { E, Y, R },
+        // The underside.
+        { R, Y, Z }, { X, R, Z }, { L, X, Z }, { Y, L, Z },
+    };
+    // Closed as indexed, needles and all: what a bake hands the repair.
+    REQUIRE(its_num_open_edges(its) == 0);
+
+    const indexed_triangle_set out = TextureBake::to_indexed_triangle_set(
+        TextureBake::resolve_t_junctions(TextureBake::to_soup(its)));
+
+    // Two needles gone, and each of the two faces across from them split in two.
+    CHECK(out.indices.size() == its.indices.size());
+    CHECK(its_num_open_edges(out) == 0);
+    const TextureBake::EdgeDefects defects = TextureBake::count_edge_defects(TextureBake::to_soup(out));
+    CHECK(defects.open == 0);
+    CHECK(defects.non_manifold == 0);
+    for (const stl_triangle_vertex_indices &t : out.indices) {
+        const Vec3f &a = out.vertices[size_t(t[0])];
+        CHECK((out.vertices[size_t(t[1])] - a).cross(out.vertices[size_t(t[2])] - a).norm() > 1e-6f);
+    }
+}
+
+// TEMP-BENCH: decimation at bake scale. Hidden; run with "[.bench]" and BENCH_LEVEL=8|9|10.
+TEST_CASE("TEMP decimate benchmark", "[.bench]")
+{
+    const char *lv    = std::getenv("BENCH_LEVEL");
+    const int   level = lv ? std::atoi(lv) : 8;
+    indexed_triangle_set its = subdivide_mesh_uniform(its_make_cube(40., 40., 40.), 0.f, level);
+    const Vec3f c(20.f, 20.f, 20.f);
+    for (Vec3f &v : its.vertices) {
+        const float h = 0.3f * std::sin(v.x() * 2.f) * std::cos(v.y() * 1.7f) +
+                        (std::sin(v.z() * 0.9f) > 0.f ? 0.4f : 0.f);
+        v += (v - c).normalized() * h;
+    }
+    TextureBake::TriSoup soup = TextureBake::to_soup(its);
+    std::vector<int>     color(soup.triangle_count());
+    for (size_t t = 0; t < color.size(); ++t) {
+        const Vec3f m = (soup.pos[t * 3] + soup.pos[t * 3 + 1] + soup.pos[t * 3 + 2]) / 3.f;
+        color[t]      = int(m.x() > 20.f) + 2 * int(std::sin(m.y() * 0.5f) > 0.f);
+    }
+    const size_t target = soup.triangle_count() * 15 / 100;
+    const auto   t0     = std::chrono::steady_clock::now();
+    const TextureBake::DecimateResult res = TextureBake::decimate(soup, target, true, 0.003, {}, {}, color);
+    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+
+    const indexed_triangle_set out = TextureBake::to_indexed_triangle_set(res.geometry);
+    const auto tree = AABBTreeIndirect::build_aabb_tree_over_indexed_triangle_set(out.vertices, out.indices);
+    double sum = 0., mx = 0.;
+    size_t n = 0;
+    for (size_t i = 0; i < soup.pos.size(); i += 37, ++n) {
+        size_t hit;
+        Vec3f  hp;
+        const double d = std::sqrt(double(AABBTreeIndirect::squared_distance_to_indexed_triangle_set(
+            out.vertices, out.indices, tree, soup.pos[i], hit, hp)));
+        sum += d;
+        mx = std::max(mx, d);
+    }
+    std::printf("BENCH in=%zu target=%zu out=%zu open_edges=%zu  %.0f ms  dev mean=%.5f max=%.4f  detail=%d\n",
+                soup.triangle_count(), target, res.geometry.triangle_count(), its_num_open_edges(out), ms,
+                sum / double(n), mx, int(res.target_cost_detail));
 }

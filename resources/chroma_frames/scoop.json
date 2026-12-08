@@ -1,0 +1,19 @@
+{
+  "chroma_frame": 1,
+  "name": "Scoop",
+  "category": "classic",
+  "width_mm": 14.0,
+  "rise_mm": 4.0,
+  "profile_scaling": "stretch",
+  "design": {
+    "outline": "rectangle",
+    "corner": 0.0,
+    "aspect": 1.0,
+    "section": "scoop",
+    "curve": 0.6,
+    "count": 1,
+    "flip": false,
+    "lip": 0.1,
+    "inner_step": 0.0
+  }
+}

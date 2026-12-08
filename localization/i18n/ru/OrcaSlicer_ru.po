@@ -1881,6 +1881,11 @@ msgstr "Отменить выбор/выйти"
 msgid "Measure"
 msgstr "Измерения"
 
+# AI Translated
+msgctxt "ChromaStack transmission distance"
+msgid "Measure"
+msgstr "Измерить"
+
 msgid "Please confirm explosion ratio = 1, and please select at least one object."
 msgstr "Отключите разнесение и выберите хотя бы одну модель."
 
@@ -34725,7 +34730,7 @@ msgstr "Выбрать другое изображение для этого с�
 
 # AI Translated
 msgid "not painted"
-msgstr "не нарисован"
+msgstr "не окрашено"
 
 # AI Translated
 msgid "Brightness, contrast, sharpness, blur and hue, shown on the image and on the model as you set them. Save as copy writes the result to your texture library and points this layer at it."

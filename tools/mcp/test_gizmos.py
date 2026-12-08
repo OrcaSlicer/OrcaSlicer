@@ -584,6 +584,8 @@ class GizmosTest:
         # cube fitted to the canvas, whose width follows the sidebar's and so the system's UI font. Looking at a point
         # to the cube's right on screen, at a set zoom, keeps the cube in the canvas's left half on any canvas.
         self.run("view_set", look_at=[108, 92, 10], zoom=12)
+        # A part without layers opens on the mode picker; its Displacement card adds the first layer.
+        self.press({"imgui_name": "mode_relief"})
         self.texture(f"{s} 17: one layer in slot 0", layers("0 ? 0"))
         self.run("gizmo_pick_file", action="texture_import", path=HEIGHTMAP)
         self.texture(f"{s} 18", layers("0 H 0"), depth=0.4)

@@ -63,6 +63,11 @@ public:
     // function return to prevent further action. Leaving it with a non-null
     // value will result in rethrowing by the worker.
     virtual void finalize(bool /*canceled*/, std::exception_ptr &) {}
+
+    // Launched on the UI thread instead of finalize() for a job that cancel_all() took out of the
+    // queue before it started: such a job never runs process() and never gets finalize(). A job whose
+    // owner waits for it to settle, with a busy flag or an in-flight latch, clears it here.
+    virtual void dropped() {}
 };
 
 }} // namespace Slic3r::GUI

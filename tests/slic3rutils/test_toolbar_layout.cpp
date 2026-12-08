@@ -341,13 +341,13 @@ TEST_CASE("Main toolbar groups: grouping, moving and leaving work on the main or
 {
     ToolbarLayout l = stock_toolbar_layout();
     REQUIRE(group_icons(l, {"more", "orient", "fewer"}, "M"));
-    CHECK(l.main.order == Order{"add", "addplate", "orient", "more", "fewer", "arrange", "|", "splitobjects", "splitvolumes", "layersediting"});
+    CHECK(l.main.order == Order{"add", "addplate", "orient", "more", "fewer", "arrange", "|", "splitobjects", "splitvolumes", "layersediting", "chromastack"});
     CHECK(l.gizmos.order == stock_gizmo_bar_ids());
     CHECK(toolbar_rows(l, l.main)[2] == header(0));
     CHECK(toolbar_rows(l, l.gizmos).size() == stock_gizmo_bar_ids().size());
 
     REQUIRE(move_toolbar_row(l, header(0), -1));
-    CHECK(l.main.order == Order{"add", "orient", "more", "fewer", "addplate", "arrange", "|", "splitobjects", "splitvolumes", "layersediting"});
+    CHECK(l.main.order == Order{"add", "orient", "more", "fewer", "addplate", "arrange", "|", "splitobjects", "splitvolumes", "layersediting", "chromastack"});
     REQUIRE(remove_from_group(l, 0, {"fewer"}));
     CHECK(l.groups[0].members == Order{"orient", "more"});
     REQUIRE(add_to_group(l, 0, {"arrange"}));

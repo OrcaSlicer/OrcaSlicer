@@ -2,10 +2,12 @@
 
 // T-junction resolution and edge-defect accounting.
 //
-// Decimation can collapse a long edge whose interior still carries neighbouring triangles' vertices.
-// Those then sit *on* an edge rather than at an end: watertight vertex-for-vertex, but the edge has
-// one incident face on one side, which a slicer reads as an open boundary. This splits the offending
-// face into a fan so every on-edge vertex becomes a real corner.
+// A face whose corners end up collinear - a needle, which snapping to the export grid can still make
+// of a face thin enough - is closed on paper but dropped by a slicer. Dropping it leaves its middle
+// corner *on* the long edge rather than at an end: the edge has one incident face on one side, which
+// a slicer reads as an open boundary. This drops such faces itself and splits the face across the
+// long edge into a fan, so every on-edge vertex becomes a real corner. Decimation refuses collapses
+// that would make a needle (DECIMATE_MIN_AREA_RATIO_SQ), so on a bake this is a safety net.
 
 #include <cstddef>
 #include <cstdint>
@@ -34,10 +36,13 @@ struct RepairOptions
     // Coordinates are snapped onto this grid, matching the precision files are written with.
     double weld_quant = WELD_GRID_EXPORT;
 
-    // How far off an edge a vertex may sit and still count as on it. Well above the harvest
-    // tolerance, since harvesting leaves a region flat only to within that, making a collapsed edge a
-    // chord the on-edge vertices deviate from by about as much. Still far below the weld grid.
-    double on_seg_tol = 0.02;
+    // How far off an edge a vertex may sit and still count as on it. The vertices this pass puts back
+    // are the middle corners of the needles dropped below, collinear with their long edge to within
+    // the degeneracy threshold, so ten export grid units is ample. A wider band reaches the corners of
+    // whatever else runs alongside the edge: on a flat face meshed in rows the next row sits a few
+    // hundredths of a millimetre away, and splicing its corners into the edge piles three or four
+    // triangles onto edges that were sound.
+    double on_seg_tol = 1e-3;
 
     // Splitting one face can expose another behind it, so the pass cascades.
     int max_iters = 16;

@@ -22,6 +22,12 @@ namespace TextureBake {
 
 // Reject a collapse deviating more than about 78 degrees from the old face normal.
 static constexpr double DECIMATE_FLIP_DOT = 0.2;
+// Reject a collapse that leaves a face with less than this share of its area (squared, since it is
+// compared against squared cross products). The normal test above cannot see such a face: its normal
+// is noise, or exactly zero for three collinear corners, which passes any dot product test. Such a
+// needle still closes the mesh on paper, but a slicer drops it and the T-junction repair then has to
+// guess which vertices it was holding together.
+static constexpr double DECIMATE_MIN_AREA_RATIO_SQ = 1e-8;
 // Edges sharper than 60 degrees are treated as creases.
 static constexpr double DECIMATE_CREASE_COS = 0.5;
 // Quadric penalty weight for a crease plane.
