@@ -53,8 +53,6 @@ public:
     bool requires_upload_check() const override { return false; }
     // Readiness is driven by the AMS payload this agent only produces on request.
     bool needs_status_pull_before_ready() const override { return true; }
-    // Uploads land in the K2's own storage; no Bambu status payload sets this flag.
-    bool supports_storage_upload() const override { return true; }
     bool upload_gcode(const std::string& local_path,
                       const std::string& filename,
                       const std::string& base_url,

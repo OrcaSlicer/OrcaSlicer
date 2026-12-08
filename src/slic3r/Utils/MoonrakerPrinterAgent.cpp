@@ -741,8 +741,9 @@ void MoonrakerPrinterAgent::build_ams_payload(int ams_count, int max_lane_index,
     // SelectMachineDialog blocks printing with "No SD card" unless the storage state is normal.
     // A printer that cannot answer the free-space query is assumed to have usable storage.
     obj->GetStorage()->set_sdcard_state(has_storage.load() || !queries_free_space() ? DevStorage::HAS_SDCARD_NORMAL : DevStorage::NO_SDCARD);
-    if (supports_storage_upload())
-        obj->is_support_send_to_sdcard = true;
+    // Every Moonraker-family agent uploads into the printer's own storage, so the send
+    // dialog's is_support_send_to_sdcard gate is always satisfied here.
+    obj->is_support_send_to_sdcard = true;
 
     // Populate module_vers so is_info_ready() passes the version check.
     // Moonraker printers don't have BBL-style version info, but we need a non-empty map.
@@ -782,6 +783,10 @@ bool MoonrakerPrinterAgent::fetch_filament_info(std::string dev_id, FilamentSync
         break;
     case MoonrakerFilamentSource::None:
         BOOST_LOG_TRIVIAL(info) << "MoonrakerPrinterAgent::fetch_filament_info: No MMU system detected";
+        // Still build an empty AMS payload so the push counters, is_support_send_to_sdcard
+        // and module_vers are set for a printer with no filament system; otherwise a printer
+        // without a status stream times out in the send dialogs.
+        build_ams_payload(0, 0, {});
         return false;
     }
 

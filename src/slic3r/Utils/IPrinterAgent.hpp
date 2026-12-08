@@ -463,13 +463,6 @@ public:
     virtual bool needs_status_pull_before_ready() const { return false; }
 
     /**
-     * Whether the printer accepts files uploaded into its own storage. The send dialog
-     * reads this as MachineObject::is_support_send_to_sdcard, which otherwise only Bambu
-     * status payloads set.
-     */
-    virtual bool supports_storage_upload() const { return false; }
-
-    /**
      * Get the camera stream mode for this agent. This value can be deterministic and derived at
      * runtime if the printer supports multiple camera stream modes. E.g. LAN => HTTP/HTTPS/RTSP, Cloud => WebRTC.
      *

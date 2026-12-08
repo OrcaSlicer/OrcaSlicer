@@ -305,28 +305,30 @@ bool CrealityPrintAgent::upload_gcode(const std::string& local_path,
         return false;
     }
 
-    const std::string safe_filename = sanitize_filename(filename);
+    // K2 firmware implements Creality's own /upload/ endpoint; Moonraker's
+    // /server/files/upload answers 501 on it. Reuse the same CrealityPrint host that
+    // print_uploaded_file and fetch_filament_info build instead of a second copy of the
+    // upload loop; print_uploaded_file starts the job once this returns.
+    DynamicPrintConfig cfg;
+    cfg.set_key_value("print_host", new ConfigOptionString(base_url));
+    cfg.set_key_value("print_host_webui", new ConfigOptionString(""));
+    cfg.set_key_value("printhost_cafile", new ConfigOptionString(""));
+    cfg.set_key_value("printhost_port", new ConfigOptionString(""));
+    cfg.set_key_value("printhost_apikey", new ConfigOptionString(api_key));
+    cfg.set_key_value("printhost_ssl_ignore_revoke", new ConfigOptionBool(false));
 
-    bool        result = true;
-    std::string http_error;
+    CrealityPrint host(&cfg);
 
-    // K2 firmware implements Creality's own upload endpoint; Moonraker's
-    // /server/files/upload answers 501 on it.
-    auto http = Http::post(join_url(base_url, "/upload/" + Http::url_encode(safe_filename)));
-    if (!api_key.empty())
-        http.header("Authorization", "Bearer " + api_key);
-    http.form_add_file("file", source_path.string(), safe_filename)
-        .timeout_connect(5)
-        .timeout_max(300)
-        .on_complete([](std::string /*body*/, unsigned status) {
-            BOOST_LOG_TRIVIAL(debug) << "CrealityPrintAgent: file uploaded, HTTP " << status;
-        })
-        .on_error([&](std::string /*body*/, std::string err, unsigned status) {
-            BOOST_LOG_TRIVIAL(error) << "CrealityPrintAgent: upload error: " << err << ", HTTP " << status;
-            http_error = err;
-            result     = false;
-        })
-        .on_progress([&](Http::Progress progress, bool& cancel) {
+    PrintHostUpload upload_data;
+    upload_data.source_path = source_path;
+    upload_data.upload_path = fs::path(filename); // CrealityPrint::upload applies safe_filename()
+    upload_data.post_action = PrintHostPostUploadAction::None;
+
+    bool result = true;
+    std::string error;
+    host.upload(
+        upload_data,
+        [&](Http::Progress progress, bool& cancel) {
             if (cancel_fn && cancel_fn()) {
                 cancel = true;
                 result = false;
@@ -334,11 +336,15 @@ bool CrealityPrintAgent::upload_gcode(const std::string& local_path,
             }
             if (update_fn && progress.ultotal > 0)
                 update_fn(PrintingStageUpload, static_cast<int>((progress.ulnow * 100) / progress.ultotal), _u8L("Uploading..."));
-        })
-        .perform_sync();
+        },
+        [&](wxString err) {
+            error  = err.ToStdString();
+            result = false;
+        },
+        [](wxString /*tag*/, wxString /*status*/) {});
 
     if (!result) {
-        BOOST_LOG_TRIVIAL(error) << "CrealityPrintAgent: upload failed: " << http_error;
+        BOOST_LOG_TRIVIAL(error) << "CrealityPrintAgent: upload failed: " << error;
         return false;
     }
     return true;
