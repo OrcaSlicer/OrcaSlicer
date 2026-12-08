@@ -594,6 +594,21 @@ int KobraXPrinterAgent::start_outcome(const std::string& suffix, const json& rep
     return -1;
 }
 
+int KobraXPrinterAgent::start_and_watch(KobraX::Session& session, const json& data, json& reply)
+{
+    // The first start report, then a few seconds more: a file the printer cannot use is reported as
+    // starting and then ends within a second (code 10111)
+    if (!session.request("print", "start", data,
+                         [](const std::string& suffix, const json& report) {
+                             return suffix == "print/report" && (start_outcome(suffix, report) >= 0 || text(report, "action") == "start");
+                         },
+                         START_TIMEOUT, reply))
+        return -1;
+    if (start_outcome("print/report", reply) < 0)
+        session.wait([](const std::string& suffix, const json& report) { return start_outcome(suffix, report) >= 0; }, START_WATCH, reply);
+    return start_outcome("print/report", reply) == 0 ? 0 : 1;
+}
+
 int KobraXPrinterAgent::upload(const PrintParams& params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, std::string& name, uint64_t& size)
 {
     auto s = session();
@@ -688,24 +703,14 @@ int KobraXPrinterAgent::start_local_print(PrintParams params, OnUpdateStatusFn u
         return BAMBU_NETWORK_ERR_CONNECTION_TO_PRINTER_FAILED;
     const json data = KobraX::print_start_data(name, size, mapping, params.task_bed_leveling, params.task_flow_cali && flow,
                                                params.task_record_timelapse && timelapse);
-    // The first start report, then a few seconds more: a file the printer cannot use is reported as
-    // starting and then ends within a second (code 10111)
-    json reply;
-    if (!s->request("print", "start", data,
-                    [](const std::string& suffix, const json& report) {
-                        return suffix == "print/report" &&
-                               (start_outcome(suffix, report) >= 0 || text(report, "action") == "start");
-                    },
-                    START_TIMEOUT, reply)) {
+    json      reply;
+    const int outcome = start_and_watch(*s, data, reply);
+    if (outcome < 0)
         BOOST_LOG_TRIVIAL(error) << "KobraXPrinterAgent: the printer did not answer the print start";
-        return BAMBU_NETWORK_ERR_PRINT_LP_PUBLISH_MSG_FAILED;
-    }
-    if (start_outcome("print/report", reply) < 0 && text(reply, "state") != "failed")
-        s->wait([](const std::string& suffix, const json& report) { return start_outcome(suffix, report) >= 0; }, START_WATCH, reply);
-    if (start_outcome("print/report", reply) == 0 || text(reply, "state") == "failed") {
+    else if (outcome == 0)
         BOOST_LOG_TRIVIAL(error) << "KobraXPrinterAgent: the printer ended the print at once: " << reply.dump();
+    if (outcome != 1)
         return BAMBU_NETWORK_ERR_PRINT_LP_PUBLISH_MSG_FAILED;
-    }
     if (update_fn)
         update_fn(PrintingStageFinished, 100, _u8L("Print started"));
     return BAMBU_NETWORK_SUCCESS;

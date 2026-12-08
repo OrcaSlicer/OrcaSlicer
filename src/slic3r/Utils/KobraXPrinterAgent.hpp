@@ -71,6 +71,9 @@ public:
     static std::string upload_name(const std::string& project_name, const std::string& path);
     // Whether a print/report settles a print start: 1 it runs, 0 it ended, -1 not decided by this report
     static int start_outcome(const std::string& suffix, const nlohmann::json& report);
+    // Sends print/start and watches the reports after it: 1 the print runs, 0 the printer ended it, -1 no
+    // answer. `reply` is the last report read.
+    static int start_and_watch(KobraX::Session& session, const nlohmann::json& data, nlohmann::json& reply);
 
 private:
     struct Connection;

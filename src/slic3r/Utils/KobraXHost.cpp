@@ -6,6 +6,7 @@
 #include "KobraXSession.hpp"
 #include "PrintHost.hpp"
 #include "libslic3r/PrintConfig.hpp"
+#include "libslic3r/format.hpp"
 #include "slic3r/GUI/GUI.hpp"
 #include "slic3r/GUI/I18N.hpp"
 
@@ -135,18 +136,11 @@ bool KobraXHost::upload(PrintHostUpload upload_data, ProgressFn progress_fn, Err
     boost::system::error_code ec;
     const uint64_t size = boost::filesystem::file_size(upload_data.source_path, ec);
     const json     data = KobraX::print_start_data(name, size, mapping, true, false, false);
-    if (!session.request("print", "start", data,
-                         [](const std::string& suffix, const json& report) {
-                             return KobraXPrinterAgent::start_outcome(suffix, report) >= 0 ||
-                                    (suffix == "print/report" && report.is_object() && report.contains("action") && report["action"] == "start");
-                         },
-                         std::chrono::seconds(15), reply))
+    const int      outcome = KobraXPrinterAgent::start_and_watch(session, data, reply);
+    if (outcome < 0)
         return fail(_u8L("The printer did not answer the print start; the file stays on the printer."));
-    if (KobraXPrinterAgent::start_outcome("print/report", reply) < 0)
-        session.wait([](const std::string& suffix, const json& report) { return KobraXPrinterAgent::start_outcome(suffix, report) >= 0; },
-                     std::chrono::seconds(5), reply);
-    if (KobraXPrinterAgent::start_outcome("print/report", reply) == 0 || (reply.contains("state") && reply["state"] == "failed"))
-        return fail(_u8L("The printer ended the print at once") + ": " + reply.value("msg", json("")).dump());
+    if (outcome == 0)
+        return fail(format(_u8L("The printer ended the print at once: %1%"), reply.value("msg", json("")).dump()));
     return true;
 }
 
