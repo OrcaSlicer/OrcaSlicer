@@ -61,6 +61,9 @@ public:
                       const std::string& api_key,
                       OnUpdateStatusFn update_fn,
                       WasCancelledFn cancel_fn) override;
+    // K2 firmware starts a print over the port-9999 CuraPrint WebSocket, not
+    // Moonraker's /printer/gcode/script (which answers 501).
+    bool print_uploaded_file(const PrintParams& params, const std::string& filename) override;
 
     // Parse the boxsInfo JSON returned by CrealityPrint::query_boxes_info() into
     // a flat list of loaded slots, plus the count of CFS boxes the printer reports.

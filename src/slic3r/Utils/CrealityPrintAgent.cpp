@@ -344,6 +344,72 @@ bool CrealityPrintAgent::upload_gcode(const std::string& local_path,
     return true;
 }
 
+bool CrealityPrintAgent::print_uploaded_file(const PrintParams& params, const std::string& filename)
+{
+    if (device_info.dev_ip.empty()) {
+        BOOST_LOG_TRIVIAL(error) << "CrealityPrintAgent::print_uploaded_file: no device IP";
+        return false;
+    }
+
+    // K2 firmware starts a print over the port-9999 CuraPrint WebSocket, not Moonraker's
+    // /printer/gcode/script (which answers 501). Build the same CrealityPrint host that
+    // fetch_filament_info uses and hand it the tool-to-slot mapping.
+    DynamicPrintConfig cfg;
+    cfg.set_key_value("print_host", new ConfigOptionString("http://" + device_info.dev_ip));
+    cfg.set_key_value("print_host_webui", new ConfigOptionString(""));
+    cfg.set_key_value("printhost_cafile", new ConfigOptionString(""));
+    cfg.set_key_value("printhost_port", new ConfigOptionString(""));
+    cfg.set_key_value("printhost_apikey", new ConfigOptionString(device_info.api_key));
+    cfg.set_key_value("printhost_ssl_ignore_revoke", new ConfigOptionBool(false));
+
+    CrealityPrint host(&cfg);
+
+    // Build the tool-to-slot mapping the firmware needs to feed from the CFS. Keys are
+    // written densely (colorMatch_0..n) so the command builder never drops a mapped
+    // tool, while each entry's id carries its own filament's extruder name.
+    std::map<std::string, std::string> extended_info;
+    extended_info["enableSelfTest"] = "0";
+    if (!params.ams_mapping_info.empty()) {
+        try {
+            const nlohmann::json mapping = nlohmann::json::parse(params.ams_mapping_info);
+            int next = 0;
+            for (size_t idx = 0; idx < mapping.size(); ++idx) {
+                const int tray = mapping[idx].value("ams", -1);
+                if (tray < 0)
+                    continue;
+                std::string color = mapping[idx].value("targetColor", std::string());
+                if (color.empty())
+                    color = mapping[idx].value("sourceColor", std::string());
+                if (!color.empty() && color[0] != '#')
+                    color.insert(color.begin(), '#');
+                if (color.size() == 9)
+                    color.resize(7); // #RRGGBBAA
+                else if (color.size() == 8 && color[1] == '0')
+                    color = "#" + color.substr(2); // #0RRGGBB
+                const std::string type = mapping[idx].value("filamentType", std::string());
+                const int box          = tray >= 250 ? 0 : tray / 4 + 1;
+                const int slot         = tray >= 250 ? 0 : tray % 4;
+                // Creality Print derives the tool name from the 1-based extruder index.
+                const int extruder          = static_cast<int>(idx) + 1;
+                const int box_index         = (extruder - 1) / 4 + 1;
+                const char slot_char        = static_cast<char>('A' + (extruder - 1) % 4);
+                const std::string tool_name = "T" + std::to_string(box_index) + std::string(1, slot_char);
+                extended_info["colorMatch_" + std::to_string(next++)] =
+                    tool_name + "\t" + type + "\t" + color + "\t" + std::to_string(box) + "\t" + std::to_string(slot);
+            }
+        } catch (const std::exception& e) {
+            BOOST_LOG_TRIVIAL(warning) << "CrealityPrintAgent: cannot parse ams_mapping_info: " << e.what();
+        }
+    }
+
+    wxString error;
+    if (!host.start_print_file(filename, error, extended_info)) {
+        BOOST_LOG_TRIVIAL(error) << "CrealityPrintAgent: start print failed: " << error.ToStdString();
+        return false;
+    }
+    return true;
+}
+
 bool CrealityPrintAgent::fetch_filament_info(std::string dev_id, FilamentSyncMode /*sync_mode*/)
 {
     if (device_info.dev_ip.empty()) {
