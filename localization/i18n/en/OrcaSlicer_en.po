@@ -13619,11 +13619,11 @@ msgid "%1% modifier \"%2%\" of \"%3%\" (%4% in total) covers an entire perimeter
 msgstr ""
 
 #, boost-format
-msgid "modifier \"%1%\" of \"%2%\" had no effect on the seam (it might not reach the centerline of the printed perimeter)"
+msgid "modifier \"%1%\" of \"%2%\" had no effect on the seam"
 msgstr ""
 
 #, boost-format
-msgid "modifier \"%1%\" of \"%2%\" (%3% in total) had no effect on the seam (it might not reach the centerline of the printed perimeter)"
+msgid "modifier \"%1%\" of \"%2%\" (%3% in total) had no effect on the seam"
 msgstr ""
 
 msgid "Seam placement may differ from expected."
@@ -13850,7 +13850,7 @@ msgstr ""
 msgid "Invalid recommended nozzle temperature range. The lower bound must be lower than the upper bound."
 msgstr ""
 
-msgid "If you still want to print, you can enable the option in Preferences / Control / Slicing / Remove mixed temperature restriction."
+msgid "If you still want to print, you can enable the option in Preferences / Behaviour / Prepare / Remove mixed temperature restriction."
 msgstr ""
 
 msgid "No extrusions under current settings."

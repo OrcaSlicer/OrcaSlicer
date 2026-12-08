@@ -1,7 +1,7 @@
 {
 	"type": "machine_model",
 	"name": "LH Stinger",
-	"model_id": "LHS_M_base",
+	"model_id": "lh-lh-stinger",
 	"nozzle_diameter": "0.4",
 	"machine_tech": "FFF",
 	"family": "LH",
