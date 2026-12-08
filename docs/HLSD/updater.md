@@ -41,7 +41,10 @@ release that cannot be installed is still news, and hiding it would leave the us
 on a stale build forever.
 
 Switching channel offers that channel's current artifact even when it sorts lower, so
-a pre-release user who chooses Stable graduates to the final release. A build installed
+a pre-release user who chooses Stable graduates to the final release. That candidate is
+marked as a downgrade (`is_downgrade`): it is still offered, because that is what the
+switch asks for, but an automatic check never downloads it in the background, and the
+dialog says it is older than the installed version. A build installed
 outside the application carries no channel, so the channel is read from its version
 instead: `-dev`, `-rc`, `-beta` and `-alpha` are pre-release, the rest stable, and an
 unparseable version counts as stable. That inferred channel may only switch to a candidate that
@@ -149,7 +152,7 @@ way, so one install cannot settle, overwrite or delete the record of another.
 |---|---|---|---|
 | `handoff-<install>-<job>.json` | app | helper, once | the job: asset, digest, size, install root, parent pid, lock path, theme. A prefetch and an install each get their own, so neither consumes the other's |
 | `installed-<install>.json` | helper | app, next start | what was installed, and the tree it belongs to |
-| `pending-<install>.json` | helper, before the swap | app, next start | the swap in flight; on macOS the tree moved aside, for rollback and cleanup |
+| `pending-<install>.json` | helper, before the swap | app, next start | the swap in flight; a leftover is dropped on the next start, since the lock proves no helper is still running |
 | `install.lock` | app, then helper | both | an OS file lock held for the life of the holder |
 | `download.lock` | the helper that downloads | app, skip path | held while a download writes; a skip or an install defers while it is held |
 | `<artifact>.verified` | prefetch helper, after verification | app | the digest the artifact verified for |
@@ -221,22 +224,37 @@ sibling `<tree>.new` would need create and delete rights on `%PROGRAMFILES64%`, 
 the user does not have. The new tree is written to `<tree>\.stage`, with a stage left
 behind by an earlier failed run removed first so it cannot merge with the payload.
 
-The old uninstaller is not run. It removes the whole tree, including the stage. Every
-top-level child is renamed into `<tree>\.old` instead, then the staged children are
-moved up, `orca-slicer.exe` last so the tree never becomes runnable half-written, and
-`.old` is deleted. Because the tree directory itself is never deleted, its DACL, and
-the ACE above, survive every update.
+The old uninstaller is not run. It removes the whole tree, including the stage. A
+top-level child of the old tree is renamed into `<tree>\.old` instead, but only when
+the payload carries a name of its own: a `data_dir` folder (the portable data
+directory, presets and configuration) or a file the user keeps there is not the
+installer's to delete. Then the staged children are moved up, `orca-slicer.exe` last
+so the tree never becomes runnable half-written, and `.old` is deleted. Because the
+tree directory itself is never deleted, its DACL, and the ACE above, survive every
+update.
+
+A rename that fails is rolled back before it is reported: the children that went up
+return to `.stage`, and the old ones they replaced return to the tree. When that
+succeeds the run reports 2, "nothing was changed", like any other failure that wrote
+nothing. Only when the rollback itself fails does the tree stay half replaced (3). The
+helper starts the application again only when its executable is still there.
 
 A run that stops halfway leaves `.stage` and `.old` behind. Running the installer again
 clears both and finishes; the helper's retry does exactly that, so nothing new is
 recorded for it.
 
+The payload's top-level names are also written into the tree as `.payload` when it is
+installed, so the uninstaller removes exactly what the installer wrote and leaves a
+`data_dir` folder alone. A tree without the list (installed by an older build) removes
+everything but `data_dir`.
+
 The installer reports five codes of its own. 1 is unused. 2 means nothing was written:
 the stage could not be written, a tree left by a crashed install could not be
-cleared, or the tree the caller named disagrees with the record. 3 means the tree
-changed and the new one could not be put in place. 4 means the installer handed
-the work to an elevated copy and exited, which the helper reports as an update in
-progress rather than as a failure. 5 means the swap completed and the previous
+cleared, a failed swap was rolled back, or the tree the caller named disagrees with
+the record. 3 means the tree changed and the new one could not be put in place, and
+the rollback could not restore it. 4 means a re-launched elevated copy never reported
+its result within 30 minutes: the copy that started it waits for the result file and
+exits with the real code when it arrives. 5 means the swap completed and the previous
 tree could not be deleted, which the helper reports as a finished install: the new
 build is in place, so it records it and starts it, and the next update clears what
 was left behind.
@@ -280,10 +298,9 @@ holds it open through the install, and refuses while another process runs an ima
 the tree, for up to 30 seconds.
 
 The helper reports a failure in its window, and records it for the next start only when it
-has no window. It adds that the previous version was removed only when the executable is no
-longer in the tree after the installer stopped, which with the stage and swap means the
-installer reached the point where the old children were moved aside and could not finish;
-every other failure leaves a version that still runs.
+has no window. The installer rolls a failed swap back itself, so the note that the new
+version is not in place only appears when that rollback failed too; the helper then does
+not start the application again.
 
 The Apps & features entry is written only by an elevated run, because HKLM needs the
 token. `DisplayIcon`, `InstallLocation` and `UninstallString` do not change between
@@ -423,15 +440,18 @@ Three checks run on the artifacts themselves, because the parts that install can
 unit-tested without the release credentials:
 
 - `scripts/check_macos_bundle.sh` reads the built bundle's plist in the macOS build job:
-  `CFBundleVersion` is the build timestamp's digits, `SUFeedURL` is the one `version.inc`
+  `CFBundleVersion` is the packed version and build timestamp, `SUFeedURL` is the one `version.inc`
   names, the schedule keys are the ones the design sets, `LSMinimumSystemVersion` is the
   deployment target the build was configured with, and a release build carries
   `SUPublicEDKey`. A wrong value there is an update path nobody notices until a user does.
 - `scripts/smoke_windows_installer.ps1` installs the built installer silently on the
   Windows job, asserts one Apps & features entry in the 32-bit view with the right
-  `InstallLocation`, then uninstalls it and asserts nothing is left. An entry added in the
-  wrong registry view shows up as a second OrcaSlicer in the installed-apps list, and
-  nothing else on that machine would say so.
+  `InstallLocation`, then upgrades over the same tree twice: once with a payload file
+  held open, which must make the swap roll back and keep `data_dir` out of `.stage`,
+  and once normally, which must replace the payload and keep `data_dir`. It then
+  uninstalls and asserts the payload and both entries are gone while `data_dir` is
+  kept. An entry added in the wrong registry view shows up as a second OrcaSlicer in
+  the installed-apps list, and nothing else on that machine would say so.
 
 What none of them covers is the install itself: Sparkle's verification and bundle swap,
 and Authenticode on Windows, need the release certificate and the appcast key on a
