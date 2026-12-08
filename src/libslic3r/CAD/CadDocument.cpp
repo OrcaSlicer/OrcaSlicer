@@ -1,4 +1,5 @@
 #include "libslic3r/CAD/CadDocument.hpp"
+#include "libslic3r/CAD/CadDocumentInternal.hpp"
 #include <Eigen/Core>
 #include <Eigen/Geometry>
 #include <locale>
@@ -170,7 +171,7 @@ static TopoDS_Wire make_helix_wire(const gp_Ax3& axis, double radius,
 // Helix spine from a CadFeature's helix params. Supports cylindrical (taper==0)
 // and conical (taper!=0) surfaces; left_handed flips the winding direction.
 // Returns null wire if validation fails (error is written to err).
-static TopoDS_Wire make_helix_spine(const CadFeature& f, std::string& err)
+TopoDS_Wire make_helix_spine(const CadFeature& f, std::string& err)
 {
     err.clear();
     const double R = f.helix_radius, P = f.helix_pitch, H = f.helix_height;
@@ -665,7 +666,7 @@ bool CadDocument::is_bindable_field(const std::string& field)
 // Sample a sketch entity at parameter t in [0,1]. Handles Line, Arc, BSpline (cubic, 4 poles).
 // Falls back to a p0->p1 lerp for any other type. // ponytail: covers the entities a guide
 // curve is realistically drawn with; extend if needed.
-static Vec2d sample_entity_2d(const SketchEntity& e, double t)
+Vec2d sample_entity_2d(const SketchEntity& e, double t)
 {
     t = std::max(0.0, std::min(1.0, t));
     switch (e.type) {
@@ -1142,7 +1143,7 @@ static bool is_sheet_feature(CadFeatureType t)
         || t == CadFeatureType::SmHem || t == CadFeatureType::SmUnfold || t == CadFeatureType::SmRefold;
 }
 
-static SheetMetal::Rule sheet_rule_of(const CadFeature& f)
+SheetMetal::Rule sheet_rule_of(const CadFeature& f)
 {
     SheetMetal::Rule r;
     r.t = f.sm_thickness; r.r = f.sm_radius; r.k = f.sm_k; r.gap = f.sm_gap;
@@ -2564,7 +2565,7 @@ bool CadDocument::rollback()
 // A feature's body index: -1 means "the last body", anything else must exist. An index past
 // the end is refused rather than taken as the last body, so a feature whose body has gone away
 // does not go on to work on a different one.
-static int pick_body(int ref, int nb)
+int pick_body(int ref, int nb)
 {
     if (ref == -1) return nb - 1;
     if (ref < 0 || ref >= nb)
@@ -2598,12 +2599,11 @@ static void for_each_body_ref(CadFeature& f, Visit&& visit)
     visit(f.plane_edge_body,     false);
     visit(f.plane_edge2_body,    false);
 }
-static constexpr int kBodyRefCount = 10;
 // A body reference whose body was made by a feature that has since been deleted or hidden.
 static constexpr int kBodyGone = -1000;
 
 // Identity of bodies[i]: the feature that made it, and which of that feature's bodies it is.
-static CadFeature::BodyId body_id_of(const std::vector<CadBody>& v, int i)
+CadFeature::BodyId body_id_of(const std::vector<CadBody>& v, int i)
 {
     CadFeature::BodyId id;
     if (i < 0 || i >= int(v.size())) return id;
@@ -2612,7 +2612,7 @@ static CadFeature::BodyId body_id_of(const std::vector<CadBody>& v, int i)
         if (v[j].source_feature == id.src) ++id.ord;
     return id;
 }
-static int find_body(const std::vector<CadBody>& v, const CadFeature::BodyId& id)
+int find_body(const std::vector<CadBody>& v, const CadFeature::BodyId& id)
 {
     int ord = 0;
     for (int i = 0; i < int(v.size()); ++i)
@@ -2643,7 +2643,7 @@ CadDocument CadDocument::history_before(int f) const
 // then record the identities they resolve to now. Throws when a pending reference cannot be
 // found: the body it named is gone, and working on some other body instead is the bug this
 // exists to prevent.
-static void settle_body_refs(CadFeature& f, const std::vector<CadBody>& v, bool running)
+void settle_body_refs(CadFeature& f, const std::vector<CadBody>& v, bool running)
 {
     if (f.body_ref_ids.size() != size_t(kBodyRefCount)) f.body_ref_ids.assign(kBodyRefCount, {});
     int k = 0;
@@ -2764,7 +2764,7 @@ int CadDocument::paste_features(const std::vector<std::pair<int, CadFeature>>& i
     return first;
 }
 
-static uint64_t fnv_chain(uint64_t h, const void* data, size_t n)
+uint64_t fnv_chain(uint64_t h, const void* data, size_t n)
 {
     const unsigned char* p = static_cast<const unsigned char*>(data);
     for (size_t i = 0; i < n; ++i) { h ^= p[i]; h *= 1099511628211ull; }
@@ -2772,7 +2772,7 @@ static uint64_t fnv_chain(uint64_t h, const void* data, size_t n)
 }
 
 // A feature's own bytes, under which m_seen_by_feature records what it saw.
-static uint64_t feature_key(const CadFeature& f)
+uint64_t feature_key(const CadFeature& f)
 {
     std::ostringstream o;
     { cereal::BinaryOutputArchive a(o); cad_save_feature(a, f); }
@@ -3010,8 +3010,7 @@ bool CadDocument::replace_sketch_extrude(int sketch_idx, int extrude_idx,
 // "the sketch is open" is not actionable; WHERE it is open is. Shared by both throws so the
 // two ways of reaching an open profile (Revolve via build_sketch_wire, Extrude via
 // build_sketch_face) report it identically.
-static std::string open_loop_message(const CadFeature& sketch,
-                                     const std::string& head = _u8L("sketch entities do not form a closed loop"))
+std::string open_loop_message(const CadFeature& sketch, const std::string& head)
 {
     std::string msg = head;
     const std::vector<Vec2d> open = Slic3r::sketch_open_ends(sketch.entities, sketch.plane);
@@ -3054,7 +3053,7 @@ std::vector<std::vector<int>> CadDocument::sketch_closed_loops(const CadFeature&
 }
 
 // A feature index read from a recipe (a 3MF can hold any number): out of range throws, it never indexes.
-static const CadFeature& feature_ref(const std::vector<CadFeature>& v, int i)
+const CadFeature& feature_ref(const std::vector<CadFeature>& v, int i)
 {
     if (i < 0 || i >= int(v.size())) throw std::runtime_error(_u8L("a feature refers to a sketch that does not exist"));
     return v[size_t(i)];
@@ -3181,7 +3180,7 @@ struct CombineFailed : std::runtime_error {
     CombineFailed(const std::string& m, const TopoDS_Shape& t) : std::runtime_error(m), tool(t) {}
 };
 
-static int solid_count(const TopoDS_Shape& s)
+int solid_count(const TopoDS_Shape& s)
 {
     int n = 0;
     if (s.IsNull()) return 0;
