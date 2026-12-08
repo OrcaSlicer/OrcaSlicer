@@ -29,6 +29,9 @@ public:
     int  GetChamberTempEditMax() const { return m_chamber_temp_edit_max; }
     int  GetChamberTempSwitchHeat() const { return m_chamber_temp_switch_heat; }
 
+    // filament
+    bool SupportExternalSpool() const { return m_support_external_spool; }
+
     // print options
     bool SupportFirstLayerInspect() const { return m_support_first_layer_inspect; }
     bool SupportSaveRemotePrintFileToStorage() const { return m_support_save_remote_print_file_to_storage; }
@@ -64,6 +67,9 @@ private:
     int  m_chamber_temp_edit_min = 0;
     int  m_chamber_temp_edit_max = 60;
     int  m_chamber_temp_switch_heat = std::numeric_limits<int>::max(); /* the min temp to start heating, default to max */
+
+    // filament
+    bool m_support_external_spool = true;
 
     // print options
     bool m_support_first_layer_inspect = false;
