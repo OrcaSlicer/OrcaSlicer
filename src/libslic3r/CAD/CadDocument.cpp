@@ -49,14 +49,24 @@ namespace Slic3r {
 
 bool CadDocument::produces_body(CadFeatureType t)
 {
+    CAD_EVERY_FEATURE_TYPE_BEGIN
     switch (t) {
     case CadFeatureType::Sketch: case CadFeatureType::Helix: case CadFeatureType::Plane:
     case CadFeatureType::Axis:   case CadFeatureType::CoordSys: case CadFeatureType::Project:
     case CadFeatureType::Sketch3D: case CadFeatureType::SmRule:
         return false;
+    case CadFeatureType::Extrude: case CadFeatureType::Fillet: case CadFeatureType::Chamfer: case CadFeatureType::Hole:
+    case CadFeatureType::Thread: case CadFeatureType::Shell: case CadFeatureType::Revolve: case CadFeatureType::Sweep:
+    case CadFeatureType::Pattern: case CadFeatureType::Loft: case CadFeatureType::Draft: case CadFeatureType::Import:
+    case CadFeatureType::Boolean: case CadFeatureType::Cut: case CadFeatureType::Mirror: case CadFeatureType::Transform:
+    case CadFeatureType::Thicken: case CadFeatureType::DeleteFace: case CadFeatureType::Rib: case CadFeatureType::SurfaceExtrude:
+    case CadFeatureType::SurfaceRevolve: case CadFeatureType::ThickenSurface: case CadFeatureType::SurfaceOffset: case CadFeatureType::SurfaceLoft:
+    case CadFeatureType::SurfaceFill: case CadFeatureType::Mate: case CadFeatureType::SmBase: case CadFeatureType::SmEdgeFlange:
+    case CadFeatureType::SmContourFlange: case CadFeatureType::SmHem: case CadFeatureType::SmUnfold: case CadFeatureType::SmRefold:
     default:
         return true;
     }
+    CAD_EVERY_FEATURE_TYPE_END
 }
 
 void CadDocument::clear()

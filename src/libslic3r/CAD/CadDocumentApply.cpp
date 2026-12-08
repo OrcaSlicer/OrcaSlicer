@@ -46,6 +46,7 @@ int solid_count(const TopoDS_Shape& s)
 void CadDocument::apply_feature(TopoDS_Shape& result, bool& have_body,
                                 const TopoDS_Shape& context, const CadFeature& f) const
 {
+    CAD_EVERY_FEATURE_TYPE_BEGIN
     switch (f.type) {
     case CadFeatureType::SmRule:
         return;   // sets the rule; bind_sheet_rules has already copied it into the features that use it
@@ -94,7 +95,12 @@ void CadDocument::apply_feature(TopoDS_Shape& result, bool& have_body,
     case CadFeatureType::Shell: apply_shell(result, have_body, f); break;
     case CadFeatureType::Draft: apply_draft(result, have_body, f); break;
     case CadFeatureType::DeleteFace: apply_delete_face(result, have_body, f); break;
+    case CadFeatureType::Plane: case CadFeatureType::Cut: case CadFeatureType::Mirror: case CadFeatureType::Axis:
+    case CadFeatureType::CoordSys: case CadFeatureType::Transform: case CadFeatureType::Thicken: case CadFeatureType::ThickenSurface:
+    case CadFeatureType::SurfaceOffset: case CadFeatureType::Mate:
+        return;   // body-level features: route_feature() builds them, or they have no solid
     }
+    CAD_EVERY_FEATURE_TYPE_END
 }
 
 // Volume of a shape, 0 for anything that isn't a solid we can measure. Used to catch a

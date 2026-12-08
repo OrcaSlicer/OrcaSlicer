@@ -7562,6 +7562,7 @@ void DesignPanel::on_add_draft()
 // The Feature tree's per-type row icon, by family.
 const char* DesignPanel::tree_icon_for(CadFeatureType t)
 {
+    CAD_EVERY_FEATURE_TYPE_BEGIN
     switch (t) {
     case CadFeatureType::Sketch:
     case CadFeatureType::Plane:
@@ -7595,7 +7596,11 @@ const char* DesignPanel::tree_icon_for(CadFeatureType t)
     case CadFeatureType::SurfaceFill:
     case CadFeatureType::ThickenSurface:
     case CadFeatureType::SurfaceOffset:  return "design_extrude";   // solids and surfaces
+    case CadFeatureType::Sketch3D: case CadFeatureType::SmRule: case CadFeatureType::SmBase: case CadFeatureType::SmEdgeFlange:
+    case CadFeatureType::SmContourFlange: case CadFeatureType::SmHem: case CadFeatureType::SmUnfold: case CadFeatureType::SmRefold:
+        break;
     }
+    CAD_EVERY_FEATURE_TYPE_END
     return "design_sketch";
 }
 
@@ -10064,6 +10069,7 @@ int DesignPanel::resolve_extrude_sketch() const
 
 void DesignPanel::load_feature_into_dialog(const CadFeature& f)
 {
+    CAD_EVERY_FEATURE_TYPE_BEGIN
     switch (f.type) {
     case CadFeatureType::Sketch:
         m_shape->SetSelection(f.shape == SketchShape::Circle ? 1 : 0);
@@ -10388,8 +10394,12 @@ void DesignPanel::load_feature_into_dialog(const CadFeature& f)
         m_mate_angle->SetValue(f.mate_angle);
         m_mate_flip->SetValue(f.mate_flip);
         break;
+    case CadFeatureType::Import: case CadFeatureType::Sketch3D: case CadFeatureType::SmRule: case CadFeatureType::SmBase:
+    case CadFeatureType::SmEdgeFlange: case CadFeatureType::SmContourFlange: case CadFeatureType::SmHem: case CadFeatureType::SmUnfold:
+    case CadFeatureType::SmRefold:
     default: break;
     }
+    CAD_EVERY_FEATURE_TYPE_END
 }
 
 void DesignPanel::on_edit_feature()
@@ -10402,6 +10412,7 @@ void DesignPanel::on_edit_feature()
     const CadFeature& f = m_doc.features[sel];
     reset_edit_state();
 
+    CAD_EVERY_FEATURE_TYPE_BEGIN
     switch (f.type) {
     case CadFeatureType::Sketch:
         // Text reopens its dialog: change the words, the font or the height in place.
@@ -10595,12 +10606,14 @@ void DesignPanel::on_edit_feature()
         // re-editable; it arrives as a Sketch feature with imported_regions, handled above.)
         set_status(StatusKind::Info, _L("An imported solid has no parameters — use Transform to move or rotate it"));
         break;
+    case CadFeatureType::Sketch3D: case CadFeatureType::SmRule: case CadFeatureType::SmBase: case CadFeatureType::SmEdgeFlange:
+    case CadFeatureType::SmContourFlange: case CadFeatureType::SmHem: case CadFeatureType::SmUnfold: case CadFeatureType::SmRefold:
     default:
-        // Every CadFeatureType now has a case. Kept as a guard so a type added later
-        // announces itself instead of silently swallowing the Edit click.
+        // The types with no card to reopen, and any value this build does not know.
         set_status(StatusKind::Info, _L("This feature type can't be edited yet"));
         break;
     }
+    CAD_EVERY_FEATURE_TYPE_END
     // A card that edits a feature picks faces, edges and bodies in the model before it, where the feature reads
     // them. A Plane's, an Axis's and a Coordinate system's card picks in the finished model, where theirs are read.
     if (m_edit_index == sel && m_active != Tool::None && m_active != Tool::Sketch && m_active != Tool::Insert &&

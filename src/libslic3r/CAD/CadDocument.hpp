@@ -28,6 +28,18 @@ namespace Slic3r {
 
 enum class CadFeatureType { Sketch, Extrude, Fillet, Chamfer, Hole, Thread, Shell, Revolve, Sweep, Pattern, Plane, Loft, Draft, Import, Boolean, Cut, Mirror, Axis, CoordSys, Helix, Transform, Thicken, Project, DeleteFace, Rib, SurfaceExtrude, SurfaceRevolve, ThickenSurface, SurfaceOffset, SurfaceLoft, SurfaceFill, Mate, Sketch3D,
                              SmRule, SmBase, SmEdgeFlange, SmContourFlange, SmHem, SmUnfold, SmRefold };
+// A switch over CadFeatureType between these two must have a case for every type, with or without a default,
+// so that adding a type fails the build at each place that still has to decide about it. -Wswitch is off for the
+// tree as a whole; clang reports a switch without a default under it, and one with a default under -Wswitch-enum.
+#if defined(__GNUC__) || defined(__clang__)
+#define CAD_EVERY_FEATURE_TYPE_BEGIN _Pragma("GCC diagnostic push") \
+    _Pragma("GCC diagnostic error \"-Wswitch\"") _Pragma("GCC diagnostic error \"-Wswitch-enum\"")
+#define CAD_EVERY_FEATURE_TYPE_END _Pragma("GCC diagnostic pop")
+#else
+#define CAD_EVERY_FEATURE_TYPE_BEGIN __pragma(warning(push)) __pragma(warning(error : 4061 4062))
+#define CAD_EVERY_FEATURE_TYPE_END __pragma(warning(pop))
+#endif
+
 enum class SketchShape    { Rectangle, Circle };
 enum class PlaneType      { Offset, Angle, Midplane, Tangent, TwoEdges, Coincident };
 enum class AxisType       { TwoPoints, FaceNormal, CylinderCenterline, PlaneIntersection, AlongEdge };
