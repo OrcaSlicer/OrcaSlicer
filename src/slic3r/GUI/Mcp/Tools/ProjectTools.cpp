@@ -29,6 +29,7 @@
 #include "slic3r/GUI/Plater.hpp"
 
 #include "libslic3r/Model.hpp"
+#include "libslic3r/PublishSettings.hpp"
 
 #include <wx/defs.h>
 
@@ -131,6 +132,110 @@ std::string format_of(const std::string& path)
             return format;
     throw ToolFailure("Give format (gcode, sliced_3mf, 3mf, stl, drc or toolpaths_obj), or a path ending in .gcode, .gcode.3mf, "
                       ".3mf, .stl, .drc or .obj");
+}
+
+} // namespace
+
+namespace {
+
+// project_export's publish argument: true opens the Publish Settings dialog; an object writes the file from the
+// settings it names. Both go with path, which the silent form requires.
+json publish_schema()
+{
+    const json filament = json{
+        {"type", "object"},
+        {"description", "One filament slot to publish: its whole preset (full), or the settings it names (keys). Its colour "
+                        "and type travel unless the entry turns them off."},
+        {"properties",
+         json{{"slot", json{{"type", "integer"}, {"minimum", 1}, {"description", "Filament slot as the GUI numbers it, from 1."}}},
+              {"full", prop("boolean", "Publish the slot's whole filament preset. Default false.")},
+              {"keys", array_prop(json{{"type", "string"}}, "The slot's own settings to publish, as config keys.")},
+              {"color", prop("boolean", "Publish the slot's colour. Default true.")},
+              {"type", prop("boolean", "Publish the slot's material type. Default true.")}}},
+        {"required", json::array({"slot"})},
+        {"additionalProperties", false}};
+    return json{
+        {"type", json::array({"boolean", "object"})},
+        {"description", "true: open the Publish Settings dialog, which writes the .3mf with the settings a person picks. An object: "
+                        "write the file from those settings, with no dialog, which an unattended run asks for: only a call with "
+                        "silent: true may do it. The dialog applies each edit to the project's presets as it is made, and its Close "
+                        "button keeps them."},
+        {"properties", json{{"keys", array_prop(json{{"type", "string"}},
+                                                "Print and printer settings to publish: \"base\", or \"base#N\" for a per-extruder one.")},
+                             {"filaments", array_prop(filament, "One entry per filament slot to publish; a slot with no entry publishes "
+                                                                "no material.")},
+                             {"force", prop("boolean", "Write even when a mixed filament's component publishes no material.")}}},
+        {"additionalProperties", false}};
+}
+
+// The selection `publish` names, as the dialog builds it: the keys as given, and one entry per filament slot.
+Slic3r::PublishedSelection publish_selection(const json& publish)
+{
+    Slic3r::PublishedSelection selection;
+    for (const json& key : publish.value("keys", json::array()))
+        if (key.is_string())
+            selection.keys.push_back(key.get<std::string>());
+    for (const json& entry : publish.value("filaments", json::array())) {
+        if (!entry.is_object() || !entry.contains("slot") || !entry.at("slot").is_number_integer())
+            throw ToolFailure("Each filaments entry names its slot, the filament number the GUI shows (from 1)");
+        const bool full = entry.value("full", false);
+        if (full == entry.contains("keys"))
+            throw ToolFailure("Each filaments entry publishes its whole preset (full: true) or the settings it names (keys), not "
+                              "both and not neither");
+        Slic3r::PublishedMaterialEntry material;
+        material.slot = entry.at("slot").get<int>() - 1; // the GUI numbers slots from 1
+        material.full = full;
+        if (!full)
+            for (const json& key : entry.at("keys"))
+                if (key.is_string())
+                    material.keys.push_back(key.get<std::string>());
+        // A published slot carries its colour and type unless the entry says otherwise.
+        material.publish_color = entry.value("color", true);
+        material.publish_type  = entry.value("type", true);
+        selection.materials.push_back(std::move(material));
+    }
+    if (selection.keys.empty() && selection.materials.empty())
+        throw ToolFailure("publish publishes nothing: give keys, filaments, or both");
+    return selection;
+}
+
+// project_export {"publish": ...}: the dialog, its OK writing `path` instead of asking for one, or the file written
+// from the settings the argument names.
+ToolResult publish_export(const json& args, ToolContext& ctx)
+{
+    const json& publish = args.at("publish");
+    for (const char* other : {"format", "plates", "per_object"})
+        if (args.contains(other))
+            throw ToolFailure(std::string("publish writes a published 3MF: ") + other + " goes with the other formats");
+    if (args.contains("objects") || args.contains("object") || args.contains("object_ids") || args.contains("object_id"))
+        throw ToolFailure("publish writes the whole project, not the objects a call names");
+    std::string                   err;
+    const std::optional<fs::path> path = resolve_output_path(arg_string(args, "path"), arg_bool(args, "overwrite", false), err);
+    if (!path)
+        throw ToolFailure(err);
+    const std::string   file = path_to_utf8(*path);
+    AppActionRunResult  result;
+    if (publish.is_object()) {
+        // A dialog is what a person picks in, so the form that skips it is the unattended one's.
+        if (!arg_bool(args, "silent", false))
+            throw ToolFailure("publish with settings writes with no dialog, which is for an unattended run: add silent: true, or "
+                              "call publish: true so a person picks in the Publish Settings dialog");
+        const Slic3r::PublishedSelection selection = publish_selection(publish);
+        const bool                       force     = publish.value("force", false);
+        ctx.run_ui([&] {
+            result = MenuItems::publish_3mf_from(selection, file, force);
+            return json();
+        });
+    } else {
+        ctx.run_ui([&] {
+            result = MenuItems::publish_3mf(file);
+            return json();
+        });
+    }
+    settle(ctx);
+    if (result.level == AppActionRunResult::Level::Error || !result.done)
+        throw ToolFailure(result.message.empty() ? "The publish did nothing." : into_u8(result.message));
+    return ToolResult::ok(result.reply.empty() ? json::object() : json::parse(result.reply));
 }
 
 } // namespace
@@ -377,13 +482,18 @@ void register_project_tools(CommandCatalog& catalog)
         "path names; every object of every plate, or those objects names. `toolpaths_obj`: the toolpaths the Preview shows, "
         "as an OBJ, refused while it shows none (slice the plate and show the Preview first). Without format, the path's "
         "extension (.gcode, .gcode.3mf, .3mf, .stl, .drc, .obj) says which. Called with exactly the arguments of one of the "
-        "File > Export menu items (format alone, `sliced_3mf` with plates \"all\", stl or drc with `per_object`), it asks for the file "
-        "or folder in the dialog that item opens (`blocked_by_dialog`). A file per object of a project with no objects, and the "
+        "File > Export menu items (format alone, `sliced_3mf` with plates \"all\", stl or drc with `per_object`, `publish` alone "
+        "for the Publish Settings dialog), it asks for the file or folder in the dialog that item opens (`blocked_by_dialog`). "
+        "`publish` with a path writes into it instead of asking, and `publish` as an object writes the file from the settings "
+        "it names with no dialog at all, which only an unattended call does, with `silent: true`: the print and printer keys, "
+        "and one entry per filament slot. A file per object of a "
+        "project with no objects, and the "
         "toolpaths while the Preview shows none, are refused in either form. Reply: path and bytes; for gcode, path and "
         "export (ok, or superseded with a note when the project changed while it was written); for `per_object`, path and "
-        "files (each file written); for stl and drc, objects (those written).",
+        "files (each file written); for stl and drc, objects (those written); for `publish`, path (the file written).",
         with_targets(object_schema({{"format", enum_prop({"gcode", "sliced_3mf", "3mf", "stl", "drc", "toolpaths_obj"},
                                                          "What to write; default from the path's extension.")},
+                                    {"publish", publish_schema()},
                                     {"path", prop("string", "Absolute output path: the file, or with `per_object` an existing folder.")},
                                     {"plates", {{"type", {"string", "integer"}},
                                                 {"description", "\"current\" (default), a plate index, which is selected first and is "
@@ -393,6 +503,9 @@ void register_project_tools(CommandCatalog& catalog)
                                    {"path"}),
                      kObjects, false),
         [](const json& args, ToolContext& ctx) {
+            // publish: false says nothing to publish, as leaving it out does.
+            if (args.contains("publish") && args.at("publish") != false)
+                return publish_export(args, ctx);
             const std::string format     = args.contains("format") ? arg_string(args, "format") : format_of(arg_string(args, "path"));
             const bool        per_object = arg_bool(args, "per_object", false);
             const bool        meshes     = format == "stl" || format == "drc";
@@ -536,8 +649,14 @@ void register_project_tools(CommandCatalog& catalog)
                                "Export each object as its own Draco (.drc) file."),
         NativeCommands::action("export_toolpaths_obj", L("Export Toolpaths as OBJ"), L("Export"), "custom-gcode_gcode",
                                {{"format", "toolpaths_obj"}}, "Export the sliced toolpaths as an OBJ."),
+        NativeCommands::action("publish_3mf", L("Publish 3MF"), L("Slice & Export"), "menu_publish", {{"publish", true}},
+                               "Open the Publish Settings dialog, which writes a .3mf with the settings a person picks embedded; "
+                               "project_export with a path writes the model without one."),
     });
     catalog.add(NativeCommands::with_person_form(std::move(export_), [](const json& action_args) {
+        // publish: false says nothing to publish, as leaving it out does.
+        if (action_args.contains("publish") && action_args.at("publish") != false)
+            return MenuItems::publish_3mf();
         const std::string format     = action_args.at("format");
         const bool        per_object = action_args.value("per_object", false);
         if (format == "gcode")
