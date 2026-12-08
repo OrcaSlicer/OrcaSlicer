@@ -2408,6 +2408,35 @@ nlohmann::json OrcaPrinterAgent::build_gcode_file_payload(const std::string& seq
     return j;
 }
 
+bool OrcaPrinterAgent::wait_for_lan_session(const std::string& dev_id, std::chrono::seconds limit, OnUpdateStatusFn update_fn,
+                                            WasCancelledFn cancel_fn)
+{
+    const auto deadline = std::chrono::steady_clock::now() + limit;
+    bool       reported = false;
+    for (;;) {
+        std::shared_ptr<OrcaMqttConnection> conn;
+        {
+            std::lock_guard<std::mutex> l(state_mutex);
+            if (m_lan_dev_id != dev_id)
+                return false;
+            conn = lan_mqtt_connection;
+        }
+        if (!conn || !conn->is_running())
+            return false;
+        // Connected is enough: send_request holds the start until the report subscription is granted.
+        if (conn->is_connected())
+            return true;
+        if ((cancel_fn && cancel_fn()) || std::chrono::steady_clock::now() >= deadline)
+            return false;
+        conn->retry_now(); // skip the rest of a reconnect backoff
+        if (!reported && update_fn) {
+            update_fn(PrintingStageWaitPrinter, 0, "Waiting for the printer connection...");
+            reported = true;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    }
+}
+
 // Start a file that already lives on the printer by publishing the canonical
 // OPCP print.gcode_file command to device/<dev_id>/request. The acknowledgement
 // and lifecycle progress arrive asynchronously as print.push_status on the
@@ -2447,6 +2476,15 @@ int OrcaPrinterAgent::start_sdcard_print(PrintParams params, OnUpdateStatusFn up
         update_fn(PrintingStageSending, 0, "Starting print...");
 
     const bool is_lan = params.connection_type == "lan";
+    // A long upload over a slow link can starve the LAN session's pings, so it may
+    // be reconnecting when the upload ends. Wait for it: a start that was never
+    // queued was never sent, so this cannot start the job twice. 30 s covers an
+    // attempt in progress (10 s), the 1 s gap retry_now keeps and one more attempt.
+    if (is_lan && !wait_for_lan_session(params.dev_id, std::chrono::seconds(30), update_fn, cancel_fn)) {
+        if (cancel_fn && cancel_fn())
+            return BAMBU_NETWORK_ERR_CANCELED;
+        BOOST_LOG_TRIVIAL(warning) << "OrcaPrinterAgent: LAN session not back in time to start " << target;
+    }
     const int rc      = route_send(is_lan, params.dev_id, j.dump());
     if (rc != BAMBU_NETWORK_SUCCESS) {
         BOOST_LOG_TRIVIAL(warning) << "OrcaPrinterAgent: start_sdcard_print publish failed rc=" << rc << " dev_id=" << params.dev_id

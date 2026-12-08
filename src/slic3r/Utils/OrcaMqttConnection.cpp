@@ -100,6 +100,10 @@ constexpr std::chrono::seconds kMinPingRespTimeout{5};
 // The longest stop() waits for queued requests to be sent.
 constexpr std::chrono::seconds kStopFlushTimeout{1};
 
+// The shortest wait between two connection attempts, also after retry_now(): OPCP spec 02
+// allows at most one attempt a second.
+constexpr std::chrono::milliseconds kMinRetryGap{1000};
+
 // A packet to write: the MQTT packet and the buffers that point into it. Never moved
 // once built, and kept until the write completes.
 struct OutPacket {
@@ -729,6 +733,7 @@ bool OrcaMqttConnection::start(const Config& config, MessageHandler on_message, 
             initial_result    = false;
             initial_completed = false;
             connected         = false;
+            retry_requested   = false;
             m_last_connack_rc.store(-1);
         }
         stopping.store(false);
@@ -804,6 +809,17 @@ void OrcaMqttConnection::flush_queued()
 bool OrcaMqttConnection::is_running() const
 {
     return !stopping.load();
+}
+
+void OrcaMqttConnection::retry_now()
+{
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        if (stopping.load() || connected.load())
+            return;
+        retry_requested = true;
+    }
+    state_cv.notify_all();
 }
 
 void OrcaMqttConnection::post_to_session(std::function<void(Session&)> work)
@@ -994,9 +1010,14 @@ void OrcaMqttConnection::run_attempts()
         if (terminal)
             break;
         {
+            const auto began   = std::chrono::steady_clock::now();
+            const auto backoff = retry_wait ? retry_wait(retry_seconds) : std::chrono::milliseconds(retry_seconds * 1000);
             std::unique_lock<std::mutex> lock(mutex);
-            state_cv.wait_for(lock, retry_wait ? retry_wait(retry_seconds) : std::chrono::milliseconds(retry_seconds * 1000),
-                              [this] { return stopping.load(); });
+            state_cv.wait_until(lock, began + backoff, [this] { return stopping.load() || retry_requested; });
+            // retry_now() ends the backoff, but not before the shortest gap between attempts.
+            if (retry_requested)
+                state_cv.wait_until(lock, began + std::min(backoff, kMinRetryGap), [this] { return stopping.load(); });
+            retry_requested = false;
         }
         retry_seconds = std::min(retry_seconds * 2, 30);
     }

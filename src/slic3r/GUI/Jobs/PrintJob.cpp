@@ -480,6 +480,9 @@ void PrintJob::process(Ctl &ctl)
                                 msg = _u8L("Sending print job through cloud service");
                             }
                         }
+                        else if (stage == SendingPrintJobStage::PrintingStageWaitPrinter) {
+                            msg = _u8L("Waiting for the printer connection...");
+                        }
                         else if (stage == SendingPrintJobStage::PrintingStageFinished) {
                             msg = format(_u8L("Successfully sent. Will automatically jump to the device page in %ss"), info);
                             if (m_print_job_completed_id == wxGetApp().plater()->get_send_calibration_finished_event()) {
@@ -495,7 +498,8 @@ void PrintJob::process(Ctl &ctl)
                         }
 
                         // update current percnet
-                        if (stage >= 0 && stage <= (int) PrintingStageFinished) {
+                        // The wait for the printer keeps the percent it had.
+                        if (stage >= 0 && stage <= (int) PrintingStageFinished && stage != SendingPrintJobStage::PrintingStageWaitPrinter) {
                             curr_percent = StagePercentPoint[stage];
                             if ((stage == SendingPrintJobStage::PrintingStageUpload
                                 || stage == SendingPrintJobStage::PrintingStageRecord)

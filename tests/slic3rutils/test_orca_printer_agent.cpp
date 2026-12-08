@@ -11,10 +11,12 @@
 #include "orca_mqtt_mock_broker.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
 #include <functional>
+#include <future>
 #include <memory>
 #include <mutex>
 #include <slic3r/Utils/bambu_networking.hpp>
@@ -42,7 +44,41 @@ struct Probe : OrcaPrinterAgent {
     using OrcaPrinterAgent::parse_files_metadata_reply;
     using OrcaPrinterAgent::parse_files_thumbnail_reply;
     using OrcaPrinterAgent::try_consume_files_reply;
+    using OrcaPrinterAgent::wait_for_lan_session;
 };
+
+// Records the LAN connect statuses an agent reports, so a test can wait for one.
+struct LocalConnectLog {
+    std::mutex              mutex;
+    std::condition_variable changed;
+    std::vector<int>        statuses;
+
+    void attach(OrcaPrinterAgent& agent)
+    {
+        agent.set_on_local_connect_fn([this](int status, std::string, std::string) {
+            std::lock_guard<std::mutex> lock(mutex);
+            statuses.push_back(status);
+            changed.notify_all();
+        });
+    }
+    bool wait(int status, int count)
+    {
+        std::unique_lock<std::mutex> lock(mutex);
+        return changed.wait_for(lock, std::chrono::seconds(30), [&] { return std::count(statuses.begin(), statuses.end(), status) >= count; });
+    }
+};
+
+// Connects agent to broker, then drops the session and keeps every reconnect failing.
+void connect_then_lose_session(orca_mqtt_test::MockBroker& broker, OrcaPrinterAgent& agent, LocalConnectLog& log)
+{
+    log.attach(agent);
+    agent.connect_printer(Slic3r::PrinterConnectionParams{"dev-1", "127.0.0.1:" + std::to_string(broker.port()), "", "orcasonar", "code", false, ""});
+    REQUIRE(log.wait(Slic3r::ConnectStatusOk, 1));
+    REQUIRE(broker.wait_subscribed("device/dev-1/report"));
+    broker.set_close_on_accept(true);
+    broker.drop_client();
+    REQUIRE(log.wait(Slic3r::ConnectStatusLost, 1));
+}
 }
 
 TEST_CASE("OrcaPrinterAgent forwards a status payload to on_message_fn", "[OrcaPrinterAgent]") {
@@ -853,6 +889,73 @@ TEST_CASE("a LAN session refuses a command for another printer", "[OrcaPrinterAg
     CHECK(agent.send_message_to_printer("dev-1", R"({"print":{"command":"pause","sequence_id":"20008"}})", 0, 0)
           == BAMBU_NETWORK_SUCCESS);
 
+    agent.disconnect_printer();
+}
+
+// Issue #1926: a long upload starves the LAN session, which is still reconnecting when the
+// upload ends. The start waits for it instead of failing, and goes out once.
+TEST_CASE("a LAN start waits for the session to come back and is sent once", "[OrcaPrinterAgent]") {
+    orca_mqtt_test::MockBroker broker;
+    LocalConnectLog log;
+    Probe agent("/tmp");
+    connect_then_lose_session(broker, agent, log);
+
+    Slic3r::PrintParams params;
+    params.dev_id          = "dev-1";
+    params.dst_file        = "job.gcode";
+    params.connection_type = "lan";
+    std::promise<void> waiting;
+    std::atomic_bool   reported{false};
+    auto started = std::async(std::launch::async, [&] {
+        return agent.start_sdcard_print(params, [&](int stage, int, std::string) {
+            if (stage == Slic3r::PrintingStageWaitPrinter && !reported.exchange(true))
+                waiting.set_value();
+        }, {});
+    });
+    REQUIRE(waiting.get_future().wait_for(std::chrono::seconds(10)) == std::future_status::ready);
+    broker.set_close_on_accept(false); // the upload is over: the session can come back
+    REQUIRE(started.wait_for(std::chrono::seconds(30)) == std::future_status::ready);
+    CHECK(started.get() == BAMBU_NETWORK_SUCCESS);
+
+    // The start is held until the SUBACK of the new session, so poll for it.
+    const auto count_starts = [&] {
+        int starts = 0;
+        for (const auto& payload : broker.received_requests())
+            if (payload.find("\"command\":\"gcode_file\"") != std::string::npos)
+                ++starts;
+        return starts;
+    };
+    for (int i = 0; i < 150 && count_starts() == 0; ++i)
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    CHECK(count_starts() == 1);
+    agent.disconnect_printer();
+}
+
+TEST_CASE("the wait for a LAN session gives up", "[OrcaPrinterAgent]") {
+    orca_mqtt_test::MockBroker broker;
+    LocalConnectLog log;
+    Probe agent("/tmp");
+    connect_then_lose_session(broker, agent, log);
+    const auto t0 = std::chrono::steady_clock::now();
+
+    SECTION("at its limit") {
+        CHECK_FALSE(agent.wait_for_lan_session("dev-1", std::chrono::seconds(1), {}, {}));
+        CHECK(std::chrono::steady_clock::now() - t0 >= std::chrono::seconds(1));
+    }
+    SECTION("on cancel") {
+        CHECK_FALSE(agent.wait_for_lan_session("dev-1", std::chrono::seconds(30), {}, [] { return true; }));
+        Slic3r::PrintParams params;
+        params.dev_id          = "dev-1";
+        params.dst_file        = "job.gcode";
+        params.connection_type = "lan";
+        // Not cancelled when the start begins, only during the wait.
+        CHECK(agent.start_sdcard_print(params, {}, [calls = 0]() mutable { return ++calls > 1; }) == BAMBU_NETWORK_ERR_CANCELED);
+        CHECK(std::chrono::steady_clock::now() - t0 < std::chrono::seconds(5));
+    }
+    SECTION("for another printer") {
+        CHECK_FALSE(agent.wait_for_lan_session("dev-2", std::chrono::seconds(30), {}, {}));
+        CHECK(std::chrono::steady_clock::now() - t0 < std::chrono::seconds(5));
+    }
     agent.disconnect_printer();
 }
 
