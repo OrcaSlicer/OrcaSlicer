@@ -2054,9 +2054,7 @@ FullCompareDialog::FullCompareDialog(const wxString& option_name, const wxString
 {
     SetBackgroundColour(*wxWHITE);
 
-    int border = 10;
-
-    wxStaticBoxSizer* sizer = new wxStaticBoxSizer(wxVERTICAL, this);
+    int border = FromDIP(10);
 
     wxFlexGridSizer* grid_sizer = new wxFlexGridSizer(2, 2, 1, 0);
     grid_sizer->SetFlexibleDirection(wxBOTH);
@@ -2066,8 +2064,9 @@ FullCompareDialog::FullCompareDialog(const wxString& option_name, const wxString
 
     auto add_header = [grid_sizer, border, this](wxString label) {
         wxStaticText* text = new wxStaticText(this, wxID_ANY, label);
-        text->SetFont(this->GetFont().Bold());
-        grid_sizer->Add(text, 0, wxALL, border);
+        text->SetFont(Label::Head_14);
+        text->SetForegroundColour(wxColour("#363636"));
+        grid_sizer->Add(text, 0, wxLEFT | wxRIGHT | wxTOP, border);
     };
 
     add_header(old_value_header);
@@ -2096,14 +2095,15 @@ FullCompareDialog::FullCompareDialog(const wxString& option_name, const wxString
 
     auto add_value = [grid_sizer, border, this](wxString label, const std::set<wxString>& diff_set) {
         wxTextCtrl* text = new wxTextCtrl(this, wxID_ANY, label, wxDefaultPosition, wxSize(400, 400), wxTE_MULTILINE | wxTE_READONLY | wxBORDER_DEFAULT | wxTE_RICH);
+        text->SetBackgroundColour(wxColour("#FEFFFF"));
         wxGetApp().UpdateDarkUI(text);
-        text->SetStyle(0, label.Len(), wxTextAttr(wxNullColour, wxNullColour, this->GetFont()));
+        text->SetStyle(0, label.Len(), wxTextAttr(wxNullColour, text->GetBackgroundColour(), Label::Body_12));
 
         for (const wxString& str : diff_set) {
             int pos = label.First(str);
             if (pos == wxNOT_FOUND)
                 continue;
-            text->SetStyle(pos, pos + (int)str.Len(), wxTextAttr(wxGetApp().get_label_clr_modified(), wxNullColour, this->GetFont().Bold()));
+            text->SetStyle(pos, pos + (int)str.Len(), wxTextAttr(wxGetApp().get_label_clr_modified(), text->GetBackgroundColour(), Label::Head_12));
         }
 
         grid_sizer->Add(text, 1, wxALL | wxEXPAND, border);
@@ -2111,14 +2111,12 @@ FullCompareDialog::FullCompareDialog(const wxString& option_name, const wxString
     add_value(old_value, old_new_diff_set);
     add_value(new_value, new_old_diff_set);
 
-    sizer->Add(grid_sizer, 1, wxEXPAND);
-
     auto dlg_btns = new DialogButtons(this, {"OK"});
 
     wxBoxSizer* topSizer = new wxBoxSizer(wxVERTICAL);
 
-    topSizer->Add(sizer,   1, wxEXPAND | wxLEFT | wxTOP | wxRIGHT, border);
-    topSizer->Add(dlg_btns , 0, wxEXPAND);
+    topSizer->Add(grid_sizer, 1, wxEXPAND | wxLEFT | wxTOP | wxRIGHT, border);
+    topSizer->Add(dlg_btns  , 0, wxEXPAND | wxLEFT | wxBOTTOM | wxRIGHT, border);
 
     SetSizer(topSizer);
     topSizer->SetSizeHints(this);
