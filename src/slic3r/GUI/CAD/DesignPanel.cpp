@@ -7866,7 +7866,7 @@ void DesignPanel::refresh_tree()
     // every add, delete, reorder, rename and suppression ends here to redraw the tree. Putting
     // the sync in recompute_guarded instead tied it to "a solid was built", and CadDocument::
     // recompute() returns FALSE for a document that has no solid ("no solid-producing features",
-    // CadDocument.cpp) — which is precisely a document the user has only drawn sketches in. So
+    // CadDocumentRecompute.cpp) — which is precisely a document the user has only drawn sketches in. So
     // drawing a profile, pressing Confirm and saving wrote a 3MF with no orca_cad.bin in it
     // at all, and the app reported success: the whole design was gone on reopen (mtav).
     // The three sites that say "a lone sketch yields an empty body; that is expected" call
