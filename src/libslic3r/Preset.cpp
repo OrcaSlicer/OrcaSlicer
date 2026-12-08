@@ -204,6 +204,11 @@ std::string format_printer_variant(double diameter)
     return s;
 }
 
+std::string printer_variant_preset_name(const std::string &model, const std::string &variant)
+{
+    return variant.empty() ? model : model + " " + variant + " nozzle";
+}
+
 //BBS: add a function to load the version from xxx.json
 Semver get_version_from_json(std::string file_path)
 {
@@ -4922,7 +4927,7 @@ int PrinterPresetCollection::rename_user_printer_model(const std::string &old_mo
                 nozzle = format_printer_variant(nd->values.front());
         if (nozzle.empty())
             nozzle = preset.config.opt_string("printer_variant");
-        std::string target = nozzle.empty() ? new_model : (new_model + " " + nozzle + " nozzle");
+        std::string target = printer_variant_preset_name(new_model, nozzle);
         // Disambiguate a target already owned by a DIFFERENT preset (or claimed earlier in this batch).
         // Grouping / nozzle-switching key on the printer_model field, not the name, so a suffixed name
         // still groups correctly.

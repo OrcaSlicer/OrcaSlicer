@@ -385,3 +385,9 @@ TEST_CASE("get_similar_printer_preset: user model with no system counterpart res
     REQUIRE(sys_res != nullptr);
     CHECK(sys_res->is_system);
 }
+
+TEST_CASE("printer_variant_preset_name names a variant like the system presets", "[Preset][Variants][12105]")
+{
+    CHECK(printer_variant_preset_name("Fixture Printer - Copy", format_printer_variant(0.5)) == "Fixture Printer - Copy 0.5 nozzle");
+    CHECK(printer_variant_preset_name("Fixture Printer - Copy", "") == "Fixture Printer - Copy");
+}

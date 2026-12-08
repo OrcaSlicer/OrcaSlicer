@@ -8389,8 +8389,7 @@ bool Tab::save_preset(std::string name /*= ""*/, bool detach, bool save_to_proje
                 nozzle_str = format_printer_variant(nd->values.front());
         edited_preset.config.option<ConfigOptionString>("printer_model", true)->value   = model_name;
         edited_preset.config.option<ConfigOptionString>("printer_variant", true)->value = nozzle_str;
-        if (!nozzle_str.empty())
-            name = model_name + " " + nozzle_str + " nozzle";
+        name = printer_variant_preset_name(model_name, nozzle_str);
     }
 
     bool exist_preset = false;

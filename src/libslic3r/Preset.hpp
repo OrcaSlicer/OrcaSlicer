@@ -526,6 +526,11 @@ PresetOrigin detect_origin_from_path(const boost::filesystem::path &path, const 
 // the sidebar nozzle dropdown and the printer save flow so the variant strings always agree.
 std::string format_printer_variant(double diameter);
 
+// ORCA #12105: name of a user printer's per-nozzle preset, "<model> <variant> nozzle" like the system
+// presets, or the model alone when there is no variant. One function, so the Save dialog checks the
+// same name the save writes.
+std::string printer_variant_preset_name(const std::string &model, const std::string &variant);
+
 enum class PresetSelectCompatibleType {
 	// Never select a compatible preset if the newly selected profile is not compatible.
 	Never,
