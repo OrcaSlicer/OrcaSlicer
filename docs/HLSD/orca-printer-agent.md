@@ -287,7 +287,7 @@ command is in the [command summary](../OPCP/opcp/05-commands.md#summary).
 | `upgrade.upgrade_confirm` | Gated | *Update firmware* ([Firmware update](#firmware-update)), or the forced-update prompt |
 | `upgrade.consistency_confirm` | Gated | Status `upgrade_state.consistency_request` |
 | `system.print_cache_set` | Gated | Status `support_save_remote_print_file_to_storage` |
-| `print.gcode_file` | Yes | After a LAN upload; printing a stored file; a Cloud print. `filament_mapping` only with the `filament_mapping` feature |
+| `print.gcode_file` | Yes | After a LAN upload; printing a stored file. `filament_mapping` only with the `filament_mapping` feature |
 | `files.list`, `files.metadata`, `files.delete` | Yes | The *Storage* tab, on the LAN or the Cloud session |
 | `files.thumbnails` | Yes | The *Storage* tab on the Cloud session; on the LAN a thumbnail is an HTTP request |
 | `print.ams_*`, `print.auto_stop_ams_dry` | Gated | The manifest's filament gates ([Gating](#gating-and-lifetime)) |
@@ -393,7 +393,7 @@ firmware image or URL: a Printer fetches its own update.
 ### Gating and lifetime
 
 The agent keeps one manifest per device and reads from it `supported_features` (`fms`, `filament_slots`,
-`filament_mapping`) and `supported_commands`, at the top level and under `capabilities.protocol`: the
+`filament_mapping`, `project_file_mapping`) and `supported_commands`, at the top level and under `capabilities.protocol`: the
 command lists add up and the `protocol` features win. It gates the filament commands, `filament_mapping`
 and `print.set_bed_temp` as OPCP's [Command gating](../OPCP/opcp/04-status-reporting.md#command-gating)
 states, and sends every other command whether or not it is listed. It never checks `result`, so a
@@ -467,8 +467,8 @@ filament id, else a generic preset of the slot's type, else the project's preset
 a notice for every fallback except a type match for a slot without an id.
 
 A mapped print carries `filament_mapping` with one entry per used filament, its position in the job as
-`filament_index`; unused filaments are left out. The agent refuses a mapped start, and the print dialog
-explains why, when the Printer has not advertised `filament_mapping`
+`filament_index`; unused filaments are left out. The agent refuses a mapped start unless the Printer advertises
+`filament_mapping` for LAN or `project_file_mapping` for Cloud
 ([Per-print filament mapping](../OPCP/opcp/06-filament.md#per-print-filament-mapping)). Automatic matching
 needs an exact type and takes the nearest colour, ranking a different alpha last; it does not check a
 slot's exist bit. Up to two tools the dialog offers the boxes of tools 0 and 1 and the external slots 255
@@ -641,7 +641,7 @@ app checks the API host's health every 5 s.
 | Printer list and presence | Yes, with presence from the last checkpoint ([L-SLICER-11](#l-slicer-11)) |
 | Live status | Yes, on the account session |
 | Control (pause, resume, stop, temperatures, other commands) | Yes, the same commands on the account session |
-| Print | Uploads, then publishes `print.gcode_file` instead of starting the job ([L-SLICER-10](#l-slicer-10)) |
+| Print | Uploads the G-code and calls the print job's `/start` route |
 | Store-only send | No Cloud path; the LAN upload when the address is known |
 | File browser and thumbnails | Yes: `files.list`, `files.metadata`, `files.delete`, `files.thumbnails` |
 | Camera | Yes, over WebRTC |
@@ -677,12 +677,6 @@ removed when the behaviour is fixed. OPCP states only the rules; these entries a
 | Behaviour | Effect | What a Printer should do |
 | --- | --- | --- |
 | The agent uses `wss://` only for a stored address that begins with `https://`, as the add-by-address dialog stores when the user types one. It probes the identity page of such an address in plain HTTP, and a later discovery sighting replaces the address with one without a scheme. | LAN TLS works only in a narrow configuration and is lost after any discovery sighting. | Serve plain `ws://`; do not depend on TLS ([TLS](../OPCP/opcp/02-lan-connection.md#tls)). |
-
-### L-SLICER-10
-
-| Behaviour | Effect | What a Printer should do |
-| --- | --- | --- |
-| A print to a printer selected through the Cloud uploads the G-code (print-job steps 1 and 2) but never calls `/start`; the agent then publishes `print.gcode_file` on the relay, naming the file as a LAN upload would. | The Printer receives a start for a file it was never given, and the print-job API never sends `print.project_file`. | Implement `print.project_file` ([`print.project_file`](../OPCP/opcp/07-files-and-print-jobs.md#printproject_file-cloud--printer)), and answer a `print.gcode_file` for a missing file with an error ([Starting a print](../OPCP/opcp/07-files-and-print-jobs.md#starting-a-print-printgcode_file)). |
 
 ### L-SLICER-11
 

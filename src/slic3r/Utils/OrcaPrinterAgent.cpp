@@ -3,6 +3,7 @@
 #include "IPrinterAgent.hpp"
 #include "Http.hpp"
 #include "NetworkAgentFactory.hpp"
+#include "OrcaCloudPrintError.hpp"
 #include "OrcaCloudServiceAgent.hpp"
 #include "OrcaMqttConnection.hpp"
 #include "PrinterCommLogger.hpp"
@@ -67,6 +68,9 @@ struct OrcaDeviceCapabilities
     bool fms = false;
     bool filament_slots = false;
     bool filament_mapping = false;
+    // Cloud print jobs carry the per-print map on print.project_file. A connector
+    // advertises that separately from the LAN print.gcode_file key.
+    bool project_file_mapping = false;
     // Whether a get_capabilities reply was received. An empty supported_commands from a
     // printer that did answer means "advertises nothing", which is not the same as "we
     // have not asked yet", and the two take different fallbacks.
@@ -682,6 +686,7 @@ std::string OrcaPrinterAgent::merge_capabilities(const std::string& dev_id, cons
             read_bool("fms", device_capabilities.fms);
             read_bool("filament_slots", device_capabilities.filament_slots);
             read_bool("filament_mapping", device_capabilities.filament_mapping);
+            read_bool("project_file_mapping", device_capabilities.project_file_mapping);
         };
         auto parse_commands = [&device_capabilities](const nlohmann::json& commands) {
             if (!commands.is_array())
@@ -854,6 +859,8 @@ bool OrcaPrinterAgent::supports_feature(const std::string& dev_id, const std::st
         return capabilities.filament_slots;
     if (feature == "filament_mapping")
         return capabilities.filament_mapping;
+    if (feature == "project_file_mapping")
+        return capabilities.project_file_mapping;
     if (feature == "printer_files")
         return true;
     return false;
@@ -1705,7 +1712,20 @@ AgentInfo OrcaPrinterAgent::get_agent_info_static()
 // Print Job Operations - All Stubs
 // ============================================================================
 
-// Simply uploads the file to the printer via HTTP (cloud) then sends a HTTP request to start print. In the future, this might be a MQTT command to start print instead of HTTP.
+// Reports a refused Cloud print-job request through the job's own callback.
+// PrintingStageERROR is also used by other agents with signed vendor codes, so the
+// Cloud marks its payload and keeps the callback's `code` at zero; the full unsigned
+// OPCP value travels in the marked text without narrowing it to int.
+static void report_cloud_print_error(const OnUpdateStatusFn& update_fn, const CloudRequestError& error)
+{
+    if (!update_fn || (error.code == 0 && error.http_code == 0))
+        return;
+    update_fn(PrintingStageERROR, 0, OrcaCloudPrintError::encode(error.code, error.http_code));
+}
+
+// Uploads the G-code through the Cloud, then asks the Cloud to start it. The Cloud
+// dispatches print.project_file to the printer; a successful /start means the command
+// was accepted, not that the printer has begun printing.
 int OrcaPrinterAgent::start_print(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn)
 {
     (void) wait_fn;
@@ -1727,16 +1747,36 @@ int OrcaPrinterAgent::start_print(PrintParams params, OnUpdateStatusFn update_fn
         return BAMBU_NETWORK_ERR_FILE_NOT_EXIST;
     }
 
+    // Per-print mapping for the Cloud job. /start forwards it into print.project_file,
+    // and a printer advertises that separately from the LAN print.gcode_file key in
+    // supported_features.project_file_mapping. Refuse rather than let the Cloud start
+    // an unmapped print with an explicitly selected map dropped.
+    const nlohmann::json filament_mapping = build_filament_mapping(params.ams_mapping2);
+    if (!filament_mapping.empty() && !supports_feature(params.dev_id, "project_file_mapping")) {
+        BOOST_LOG_TRIVIAL(warning) << "OrcaPrinterAgent: refusing mapped cloud print, connector does not advertise project_file_mapping";
+        // 85004004: filament mapping is unavailable or invalid.
+        CloudRequestError mapping_error;
+        mapping_error.code = 0x85004004u;
+        report_cloud_print_error(update_fn, mapping_error);
+        return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
+    }
+
     if (cancel_fn && cancel_fn())
         return BAMBU_NETWORK_ERR_CANCELED;
 
     if (update_fn)
         update_fn(PrintingStageUpload, 0, "Uploading G-code...");
 
-    std::string job_id;
-    int result = cloud->upload_gcode_via_cloud(params.dev_id, local_path, &job_id, update_fn, cancel_fn);
-    if (result != BAMBU_NETWORK_SUCCESS)
+    // Both the pre-signed PUT and the single-request fallback return the job id the
+    // Cloud's /start route dispatches. The fallback's stored name is not the name the
+    // printer shows; /start supplies remote_gcode_name() for that.
+    std::string       job_id;
+    CloudRequestError upload_error;
+    int result = cloud->upload_gcode_via_cloud(params.dev_id, local_path, &job_id, update_fn, cancel_fn, &upload_error);
+    if (result != BAMBU_NETWORK_SUCCESS) {
+        report_cloud_print_error(update_fn, upload_error);
         return result;
+    }
 
     if (cancel_fn && cancel_fn())
         return BAMBU_NETWORK_ERR_CANCELED;
@@ -1744,13 +1784,16 @@ int OrcaPrinterAgent::start_print(PrintParams params, OnUpdateStatusFn update_fn
     if (update_fn)
         update_fn(PrintingStageSending, 0, "Starting print...");
 
-    result = start_sdcard_print(params, update_fn, cancel_fn);
-
-    if (result != BAMBU_NETWORK_SUCCESS)
+    CloudRequestError start_error;
+    result = cloud->start_cloud_print_job(params.dev_id, job_id, remote_gcode_name(params), true, &start_error,
+                                          filament_mapping);
+    if (result != BAMBU_NETWORK_SUCCESS) {
+        report_cloud_print_error(update_fn, start_error);
         return result;
+    }
 
     if (update_fn)
-        update_fn(PrintingStageFinished, 100, "Print started");
+        update_fn(PrintingStageFinished, 100, "");
 
     return BAMBU_NETWORK_SUCCESS;
 }
@@ -1761,8 +1804,8 @@ int OrcaPrinterAgent::start_local_print_with_record(PrintParams /*params*/,
                                                     OnWaitFn /*wait_fn*/)
 {
     // OrcaSonar has no FTP "send with record" path. Report a non-success result so
-    // PrintJob falls back to start_print() (cloud upload + start_sdcard_print) instead
-    // of treating a print that was never sent as successful.
+    // PrintJob falls back to start_print() (cloud upload + /start) instead of treating a
+    // print that was never sent as successful.
     BOOST_LOG_TRIVIAL(warning) << "OrcaPrinterAgent: start_local_print_with_record is unimplemented; deferring to start_print";
     return BAMBU_NETWORK_ERR_FTP_UPLOAD_FAILED;
 }
