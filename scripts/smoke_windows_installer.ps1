@@ -48,7 +48,7 @@ try {
     # 0 is a finished install. 5 is one that finished and left the previous tree
     # behind, which cannot happen on a clean machine but is still a success.
     if ($install.ExitCode -notin 0, 5) {
-        throw "the installer exited $($install.ExitCode); 2 means nothing was written, 3 means the tree is half replaced, 4 means it handed off to an elevated copy"
+        throw "the installer exited $($install.ExitCode); 2 means nothing was written, 3 means the tree is half replaced, 4 means the elevated copy did not report"
     }
     Ok "the installer exited $($install.ExitCode)"
 
@@ -74,12 +74,64 @@ try {
         if ($entry.UninstallString -match 'uninstall\.exe') { Ok 'UninstallString names the uninstaller' }
         else { Fail "UninstallString is '$($entry.UninstallString)'" }
     }
+
+    # A second run over the same tree is an upgrade, the path every user takes:
+    # a payload file is replaced, and files the payload does not carry survive
+    # the swap and the uninstall.
+    Write-Host 'upgrading over the same tree'
+    $exe = Join-Path $Tree 'orca-slicer.exe'
+    $original = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash
+    $kept = @('user-note.txt', 'data_dir\user-preset.ini')
+    Set-Content -LiteralPath (Join-Path $Tree 'user-note.txt') -Value 'keep me'
+    New-Item -ItemType Directory -Force -Path (Join-Path $Tree 'data_dir') | Out-Null
+    Set-Content -LiteralPath (Join-Path $Tree 'data_dir\user-preset.ini') -Value 'keep me'
+
+    # A file the swap cannot move makes it fail halfway: it must roll back, keep
+    # data_dir out of .stage, and report 2 (nothing was written).
+    Write-Host 'upgrading with a file the swap cannot move'
+    $hold = [System.IO.File]::Open((Join-Path $Tree 'uninstall.exe'), 'Open', 'Read', 'None')
+    try {
+        $rolled_back = Start-Process -FilePath $Installer -ArgumentList '/S' -Wait -PassThru
+    }
+    finally {
+        $hold.Dispose()
+    }
+    if ($rolled_back.ExitCode -eq 2) { Ok 'the blocked swap rolled back and exited 2' }
+    else { Fail "the blocked swap exited $($rolled_back.ExitCode), expected 2" }
+    foreach ($name in $kept) {
+        if (Test-Path -LiteralPath (Join-Path $Tree $name)) { Ok "$name survived the rollback" }
+        else { Fail "the rollback moved $name away" }
+    }
+    if (Test-Path -LiteralPath (Join-Path $Tree '.stage\data_dir')) { Fail 'the rollback left data_dir in .stage' }
+    else { Ok 'the rollback left nothing of data_dir in .stage' }
+    if ((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -eq $original) { Ok 'the tree still holds the installed executable' }
+    else { Fail 'the rolled back tree does not hold the installed executable' }
+
+    # Then a real upgrade: a payload file is replaced and the kept files stay.
+    Set-Content -LiteralPath $exe -Value 'replaced by the upgrade' -NoNewline
+    $upgrade = Start-Process -FilePath $Installer -ArgumentList '/S' -Wait -PassThru
+    if ($upgrade.ExitCode -notin 0, 5) {
+        throw "the upgrade exited $($upgrade.ExitCode); 2 means nothing was written, 3 means the tree is half replaced, 4 means the elevated copy did not report"
+    }
+    Ok "the upgrade exited $($upgrade.ExitCode)"
+
+    if ((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -eq $original) { Ok 'the upgrade replaced the executable' }
+    else { Fail 'the executable still holds what the upgrade should have replaced' }
+    foreach ($name in $kept) {
+        if (Test-Path -LiteralPath (Join-Path $Tree $name)) { Ok "$name survived the upgrade" }
+        else { Fail "$name was deleted by the upgrade" }
+    }
+    Remove-Item -LiteralPath (Join-Path $Tree 'user-note.txt') -Force
 }
 finally {
     # Whatever happened above, do not leave an install behind for the next job.
     $uninstaller = Join-Path $Tree 'uninstall.exe'
     if (Test-Path -LiteralPath $uninstaller) {
         Write-Host "uninstalling from $Tree"
+        # A data_dir folder is the user's, and the uninstaller must keep it: it
+        # is only checked when one is there.
+        $kept_dir = Join-Path $Tree 'data_dir'
+        $expect_kept = Test-Path -LiteralPath $kept_dir
         # An NSIS uninstaller copies itself to %TEMP% and hands the work to that copy,
         # so this process exits at once and -Wait would return before anything is
         # removed. Wait for the result, not for the process.
@@ -90,7 +142,8 @@ finally {
         $minutes = 10
         $deadline = (Get-Date).AddMinutes($minutes)
         while ((Get-Date) -lt $deadline) {
-            $gone = -not (Test-Path -LiteralPath $Tree) -and
+            # The kept folder makes the tree stay on purpose, so it is not waited for.
+            $gone = -not (Test-Path -LiteralPath (Join-Path $Tree 'orca-slicer.exe')) -and
                     -not (Test-Path -LiteralPath $key64) -and
                     -not (Test-Path -LiteralPath $key32)
             if ($gone) { break }
@@ -102,19 +155,28 @@ finally {
             Fail "the uninstaller exited $($removal.ExitCode)"
         }
 
+        if ($expect_kept) {
+            if (Test-Path -LiteralPath (Join-Path $kept_dir 'user-preset.ini')) { Ok 'the uninstall kept data_dir' }
+            else { Fail 'the uninstall removed data_dir' }
+            Remove-Item -LiteralPath $kept_dir -Recurse -Force -ErrorAction SilentlyContinue
+        }
+
         $left = @()
-        if (Test-Path -LiteralPath $Tree) { $left += $Tree }
+        if (Test-Path -LiteralPath (Join-Path $Tree 'orca-slicer.exe')) { $left += (Join-Path $Tree 'orca-slicer.exe') }
         foreach ($key in $key64, $key32) {
             if (Test-Path -LiteralPath $key) { $left += $key }
         }
         if ($left.Count -eq 0) {
-            Ok 'the tree and both entries are gone after the uninstall'
+            Ok 'the payload and both entries are gone after the uninstall'
         }
         else {
             # The wait ran out with something still in place. That is not the same as a
             # removal that finished and left files: say which is left, and that this
             # machine now keeps an install the next step will meet.
             Fail "the uninstall had not finished after $minutes minutes; still there: $($left -join ', ')"
+        }
+        if (Test-Path -LiteralPath $Tree) {
+            Remove-Item -LiteralPath $Tree -Recurse -Force -ErrorAction SilentlyContinue
         }
     }
     else {

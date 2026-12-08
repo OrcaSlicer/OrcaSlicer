@@ -245,8 +245,8 @@ InstallerResult wait_for_installer(HANDLE process, std::string& error)
     }
     if (!got_exit || exit_code != 0) {
         if (got_exit && exit_code == 4) {
-            // The installer re-launched itself through the UAC prompt and left. The
-            // elevated copy finishes the install; this process has no result yet.
+            // The copy that went elevated never reported its result (its waiter timed
+            // out). The install may still be running there, so this process has none.
             return InstallerResult::HandedOff;
         }
         if (got_exit && exit_code == 5) {
@@ -459,11 +459,12 @@ bool apply_windows_install(const UpdateHandoff& handoff, const std::string& arti
         return false;
     }
     if (installed == InstallerResult::HandedOff) {
-        // The installer restarted itself elevated and left. That copy is swapping
-        // the tree now, so this is an update in progress: no install record is
-        // written, the pending record stays for the next start to settle, and the
-        // install lock is not released here.
-        error = "An elevated installer is finishing the update. Start OrcaSlicer after it finishes.";
+        // The waiter timed out: the copy that went elevated never reported a result.
+        // It may still be swapping the tree, so no install record is written, the
+        // pending record stays for the next start to settle, and the install lock is
+        // not released here.
+        error = "The installer did not report whether the update finished. Start OrcaSlicer to check; "
+                "if it does not start, install it again from the release page.";
         sink.say(Stage::Installing, 100, error);
         return true;
     }

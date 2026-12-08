@@ -485,7 +485,12 @@ void UpdateHelperFrame::finish(int code, const wxString& message, bool alert)
     // The application closed itself for this update: if the update does not go
     // through, start it again rather than leave the user without one. A silent run
     // has no window to say that in, so it leaves the message for the next start.
-    const bool relaunch = code != 0 && m_parent_gone && !silent();
+    // After a half-replaced tree the executable may be gone, and starting it would
+    // only fail in a way the user cannot read: the message says to reinstall.
+    boost::system::error_code exe_ec;
+    const bool exe_present = !m_handoff.exe_path.empty() &&
+                             fs::is_regular_file(fs::path(m_handoff.exe_path), exe_ec);
+    const bool relaunch = code != 0 && m_parent_gone && !silent() && exe_present;
     wxTheApp->CallAfter([this, message, alert, relaunch, code]() {
         // The run is over, so there is nothing left to cancel.
         if (m_cancel != nullptr)

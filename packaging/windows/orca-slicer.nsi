@@ -11,19 +11,22 @@
 ; with no prompt otherwise. The first install pays one prompt; the ACE icacls
 ; grants this user on $INSTDIR is what makes every later update free of one.
 ;
-; The new tree is staged inside the target and the old children are moved
-; aside, so the old tree stays usable until a complete new one exists and
-; nothing outside $INSTDIR is written. A caller that names a tree tells this
-; program it did so with --tree-named, because NSIS strips /D= from its own
-; command line; a named tree that disagrees with the machine record is
-; refused rather than replaced. The exit codes the updater's helper reads:
+; The new tree is staged inside the target and the old children the payload
+; replaces are moved aside, so the old tree stays usable until a complete new one
+; exists and nothing outside $INSTDIR is written. A failed swap is rolled back.
+; A caller that names a tree tells this program it did so with --tree-named,
+; because NSIS strips /D= from its own command line; a named tree that disagrees
+; with the machine record is refused rather than replaced.
+; The exit codes the updater's helper reads:
 ;   2  nothing was written by this run: the tree is in use, the stage failed,
 ;      the elevation prompt was declined, a leftover of a crashed run could not
-;      be cleared, or the tree the caller named disagrees with the record
-;   3  the tree changed but the new one is not in place, or the old one could
-;      not be moved aside
-;   4  this run handed the install to an elevated copy of itself and left; that
-;      copy reports for itself
+;      be cleared, a failed swap was rolled back, or the tree the caller named
+;      disagrees with the record
+;   3  the tree changed, the new one is not in place, and the rollback could not
+;      restore it either
+;   4  the elevated copy this run started did not report its result: this run
+;      waits for it (up to 30 minutes) and relays its code, and 4 is what it
+;      says when none arrives
 ;   5  the swap completed, but the previous tree could not be deleted and is
 ;      still beside the new one
 ;
@@ -42,6 +45,8 @@ Unicode true
 ; this same installer elevated. FileFunc defines it; no !insertmacro is needed
 ; on NSIS 3, whose empty GetParameters macro exists only for old callers.
 !include "FileFunc.nsh"
+; ${TrimNewLines}: the uninstaller reads the payload list line by line.
+!include "TextFunc.nsh"
 
 !define APP_NAME     "OrcaSlicer"
 !define APP_EXE      "orca-slicer.exe"
@@ -82,6 +87,10 @@ InstallDir "${MACHINE_DIR}"
 
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_LICENSE "${__FILEDIR__}\..\..\LICENSE.txt"
+; A folder that already holds something which is not an OrcaSlicer install is
+; probably a typo: the payload names that collide there would be replaced. The
+; page does not exist in a silent run, so automation is never stopped.
+!define MUI_PAGE_CUSTOMFUNCTION_LEAVE VerifyInstallDir
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
 !insertmacro MUI_PAGE_FINISH
@@ -120,6 +129,14 @@ Var TreeNamed
 
 ; 1 when the new tree is in place but the old one could not be deleted.
 Var OldLeft
+
+; The exit code this copy ends with, and the file a re-launched copy writes it
+; to: ExecShell does not wait, so the copy that started it reads the file to
+; report the real result instead of "handed off".
+Var ExitCode
+Var ResultPath
+Var ResultWritten
+Var WaitTicks
 
 
 ; A record names the tree its uninstaller sits in: $MachineRoot is the root the machine
@@ -386,9 +403,78 @@ FunctionEnd
 not_elevated_${Tag}:
 !macroend
 
+; Sets the exit code of this copy and reports it to the waiter, if any. The
+; tag keeps the label unique: a macro is expanded per insertion.
+; The code is written under another name and renamed into place, because the
+; waiter polls the final name: a file created but not yet written reads as empty.
+!macro SetResult Code Tag
+  StrCpy $ExitCode ${Code}
+  SetErrorLevel ${Code}
+  StrCmp $ResultPath "" set_result_done_${Tag}
+  StrCmp $ResultWritten "1" set_result_done_${Tag}
+  FileOpen $9 "$ResultPath.tmp" w
+  IfErrors set_result_done_${Tag}
+  FileWrite $9 "$ExitCode"
+  FileClose $9
+  ; The waiter polls the final name, so it only ever sees the complete file.
+  Delete "$ResultPath"
+  ClearErrors
+  Rename "$ResultPath.tmp" "$ResultPath"
+  IfErrors set_result_done_${Tag}
+  StrCpy $ResultWritten 1
+set_result_done_${Tag}:
+!macroend
+
+; $ResultPath is the --result= value, "" when this copy was started directly.
+; The value may be quoted, because the path is under $TEMP and a user name can
+; hold a space.
+Function GetResultPath
+  StrCpy $ResultPath ""
+  ${GetParameters} $R0
+  StrCpy $R2 0
+result_path_find:
+  StrCpy $R3 $R0 9 $R2
+  StrCmp $R3 "" result_path_done
+  StrCmp $R3 "--result=" result_path_value
+  IntOp $R2 $R2 + 1
+  Goto result_path_find
+result_path_value:
+  IntOp $R2 $R2 + 9
+  StrCpy $R3 $R0 1 $R2
+  StrCmp $R3 '"' 0 result_path_unquoted
+  IntOp $R2 $R2 + 1
+  StrCpy $ResultPath $R0 "" $R2
+  StrCpy $R2 0
+result_path_close:
+  StrCpy $R3 $ResultPath 1 $R2
+  StrCmp $R3 "" result_path_done
+  StrCmp $R3 '"' result_path_cut
+  IntOp $R2 $R2 + 1
+  Goto result_path_close
+result_path_cut:
+  StrCpy $ResultPath $ResultPath $R2
+  Goto result_path_done
+result_path_unquoted:
+  StrCpy $ResultPath $R0 "" $R2
+  StrCpy $R2 0
+result_path_space:
+  StrCpy $R3 $ResultPath 1 $R2
+  StrCmp $R3 "" result_path_done
+  StrCmp $R3 " " result_path_space_cut
+  IntOp $R2 $R2 + 1
+  Goto result_path_space
+result_path_space_cut:
+  StrCpy $ResultPath $ResultPath $R2
+result_path_done:
+FunctionEnd
+
 Function .onInit
   StrCpy $UpdateMode 0
   StrCpy $OldLeft 0
+  StrCpy $ExitCode 0
+  StrCpy $ResultWritten 0
+  ; Set only when a copy that waits for the result started this one.
+  Call GetResultPath
 
   ; A caller names its tree with --tree-named, because NSIS strips /D= from
   ; $CMDLINE: without the marker a tree named as the default and a double-click
@@ -425,7 +511,7 @@ oninit_tree_known:
   StrCmp $INSTDIR $MachineRoot oninit_tree_checked
 
 oninit_tree_conflict:
-  SetErrorLevel 2
+  !insertmacro SetResult 2 tree_conflict
   MessageBox MB_OK|MB_ICONSTOP \
     "This copy of OrcaSlicer is in $INSTDIR, but the all-users install is recorded in $MachineRoot. Update that copy, or uninstall it first.$\r$\n$\r$\nNothing was changed." \
     /SD IDOK
@@ -454,21 +540,60 @@ oninit_elevate:
   ; read that account from its own token. GetUserSid writes $R0 and $R1, so the
   ; parameters are read after it.
   Call GetUserSid
+  System::Call 'kernel32::GetCurrentProcessId() i .r0'
+  StrCpy $ResultPath "$TEMP\OrcaSlicer-install-$0.result"
+  Delete "$ResultPath"
+  Delete "$ResultPath.tmp"
   ${GetParameters} $R0
   StrCmp $R3 "" oninit_relaunch
   StrCpy $R0 '$R0 --grant-sid=$R3'
 oninit_relaunch:
+  StrCpy $R0 '$R0 --result="$ResultPath"'
   ClearErrors
   ExecShell "runas" "$EXEPATH" '$R0 /D=$INSTDIR'
   IfErrors oninit_declined
-  ; 4 says the work moved to another process, not that it failed. The helper
-  ; reads it as a handoff: nothing is settled here, and the elevated copy
-  ; finishes the install.
+
+  ; The elevated copy reports through the file, so this one waits for it and
+  ; exits with the real code: a caller that started this installer gets the
+  ; result of the install, not an early "handed off". The window is hidden
+  ; while it waits, and the elevated copy has its own.
+  HideWindow
+  StrCpy $WaitTicks 0
+oninit_wait:
+  IfFileExists "$ResultPath" oninit_wait_read
+  Sleep 500
+  IntOp $WaitTicks $WaitTicks + 1
+  ; 30 minutes, the same limit the helper gives the installer.
+  IntCmp $WaitTicks 3600 oninit_wait_timeout
+  Goto oninit_wait
+oninit_wait_read:
+  FileOpen $9 "$ResultPath" r
+  IfErrors oninit_wait_retry
+  FileRead $9 $R1
+  FileClose $9
+  ; An empty read is not a result: the writer may still be at it. The file is
+  ; never deleted here, only when a code was read or the wait timed out.
+  StrCmp $R1 "" oninit_wait_retry
+  Delete "$ResultPath"
+  ; The codes are one digit: 0, 2, 3, 5.
+  StrCpy $R1 $R1 1
+  SetErrorLevel $R1
+  Quit
+oninit_wait_retry:
+  Sleep 500
+  IntOp $WaitTicks $WaitTicks + 1
+  IntCmp $WaitTicks 3600 oninit_wait_timeout
+  Goto oninit_wait
+oninit_wait_timeout:
+  Delete "$ResultPath"
+  Delete "$ResultPath.tmp"
+  ; Nothing came back: the elevated copy never reported its result.
   SetErrorLevel 4
   Quit
 
 oninit_declined:
   ; A declined prompt has changed nothing.
+  Delete "$ResultPath"
   SetErrorLevel 2
   MessageBox MB_OK|MB_ICONSTOP \
     "OrcaSlicer needs administrator rights to install to $INSTDIR.$\r$\n$\r$\nNothing was changed." \
@@ -477,6 +602,38 @@ oninit_declined:
 
 oninit_done:
   Call ApplyScopeContext
+FunctionEnd
+
+; Runs when the directory page is left: asks before writing into a folder that
+; is not empty and holds no OrcaSlicer, because the payload's names replace what
+; is there under the same name.
+Function VerifyInstallDir
+  IfFileExists "$INSTDIR\${APP_EXE}" verify_dir_done
+  FindFirst $0 $1 "$INSTDIR\*.*"
+verify_dir_scan:
+  StrCmp $1 "" verify_dir_empty
+  StrCmp $1 "." verify_dir_next
+  StrCmp $1 ".." verify_dir_next
+  FindClose $0
+  MessageBox MB_YESNO|MB_ICONEXCLAMATION \
+    "$INSTDIR is not empty, and it holds no OrcaSlicer install. Files there with the same names as OrcaSlicer's are replaced.$\r$\n$\r$\nInstall here anyway?" \
+    /SD IDNO IDYES verify_dir_done
+  Abort
+verify_dir_next:
+  FindNext $0 $1
+  Goto verify_dir_scan
+verify_dir_empty:
+  FindClose $0
+verify_dir_done:
+FunctionEnd
+
+; A wizard the user closes without finishing still answers the copy that waits
+; for it, which would otherwise time out. A result that was already written is
+; left alone.
+Function .onUserAbort
+  StrCmp $ResultWritten "1" on_user_abort_done
+  !insertmacro SetResult 2 user_abort
+on_user_abort_done:
 FunctionEnd
 
 ; The shortcuts are the all-users ones: one scope, whatever tree is chosen.
@@ -525,6 +682,26 @@ probe_done:
   IfErrors install_failed
   IfFileExists "$INSTDIR\.stage\${APP_EXE}" 0 install_failed
 
+  ; The uninstaller removes only what this installer wrote, so the payload's
+  ; top-level names are listed in the tree as it is installed. A folder the
+  ; user keeps beside the application (data_dir holds the presets) is not in
+  ; the list and survives both an update and an uninstall.
+  FileOpen $9 "$INSTDIR\.stage\.payload" w
+  IfErrors install_failed
+  FindFirst $R0 $R1 "$INSTDIR\.stage\*.*"
+  payload_write:
+    StrCmp $R1 "" payload_write_done
+    StrCmp $R1 "." payload_write_next
+    StrCmp $R1 ".." payload_write_next
+    StrCmp $R1 ".payload" payload_write_next
+    FileWrite $9 "$R1$\r$\n"
+  payload_write_next:
+    FindNext $R0 $R1
+    Goto payload_write
+  payload_write_done:
+  FindClose $R0
+  FileClose $9
+
   ; The user who installed keeps write access to the tree, so every later
   ; update goes in without a prompt. A failure only means the next update asks
   ; once more, so it is noted and the install carries on.
@@ -568,40 +745,72 @@ grant_done:
   ; rename a directory the process sits in. Leave it before any child moves.
   SetOutPath "$TEMP"
 
-  ; Nothing is removed before the new tree is complete: every child of the old
-  ; one is moved aside instead. FindFirst hands back "." and ".." too, and the
-  ; stage and the destination are this installer's own. Names are collected
-  ; before anything moves, because renaming into or out of a directory while it
-  ; is being enumerated can skip entries.
-  CreateDirectory "$INSTDIR\.old"
+  ; The names of the payload that is installed now, read before it is moved
+  ; aside: a file this version no longer ships is still the old install's, and
+  ; it goes with it instead of being left behind for good.
   StrCpy $R2 0
-  FindFirst $R0 $R1 "$INSTDIR\*.*"
-  swap_aside_collect:
-    StrCmp $R1 "" swap_aside_collected
-    StrCmp $R1 "." swap_aside_collect_next
-    StrCmp $R1 ".." swap_aside_collect_next
-    StrCmp $R1 ".stage" swap_aside_collect_next
-    StrCmp $R1 ".old" swap_aside_collect_next
+  IfFileExists "$INSTDIR\.payload" 0 old_payload_read_done
+  FileOpen $9 "$INSTDIR\.payload" r
+  IfErrors old_payload_read_done
+  old_payload_read:
+    FileRead $9 $R1
+    StrCmp $R1 "" old_payload_read_close
+    ${TrimNewLines} $R1 $R1
+    StrCmp $R1 "" old_payload_read
     Push $R1
     IntOp $R2 $R2 + 1
-  swap_aside_collect_next:
-    FindNext $R0 $R1
-    Goto swap_aside_collect
-  swap_aside_collected:
-  FindClose $R0
+    Goto old_payload_read
+  old_payload_read_close:
+  FileClose $9
+old_payload_read_done:
 
+  ; Nothing is removed before the new tree is complete: a child of the old tree
+  ; is moved aside only when the payload carries a name of its own. Anything
+  ; else in the tree - a data_dir folder, a file the user keeps there - is not
+  ; this installer's to delete. The stage is enumerated, not the tree, so a
+  ; rename cannot skip entries of the directory being read.
+  CreateDirectory "$INSTDIR\.old"
+  FindFirst $R0 $R1 "$INSTDIR\.stage\*.*"
   swap_aside:
-    StrCmp $R2 0 swap_aside_done
-    Pop $R1
-    IntOp $R2 $R2 - 1
+    StrCmp $R1 "" swap_aside_done
+    StrCmp $R1 "." swap_aside_next
+    StrCmp $R1 ".." swap_aside_next
+    IfFileExists "$INSTDIR\$R1" swap_aside_move
+    ; An empty directory is still there under this form.
+    IfFileExists "$INSTDIR\$R1\*.*" 0 swap_aside_next
+  swap_aside_move:
     ; FindNext leaves the error flag set when the enumeration ends, and nothing
     ; between there and here clears it. Each rename is checked on its own, so it
     ; is cleared first, as every other rename in this file does.
     ClearErrors
     Rename "$INSTDIR\$R1" "$INSTDIR\.old\$R1"
     IfErrors swap_failed
+  swap_aside_next:
+    FindNext $R0 $R1
     Goto swap_aside
   swap_aside_done:
+  FindClose $R0
+
+  ; Then the rest of the installed payload, which the stage no longer carries.
+  swap_aside_old:
+    StrCmp $R2 0 swap_aside_old_done
+    Pop $R1
+    IntOp $R2 $R2 - 1
+    IfFileExists "$INSTDIR\$R1" swap_aside_old_move
+    IfFileExists "$INSTDIR\$R1\*.*" 0 swap_aside_old
+  swap_aside_old_move:
+    ClearErrors
+    Rename "$INSTDIR\$R1" "$INSTDIR\.old\$R1"
+    IfErrors swap_aside_old_failed
+    Goto swap_aside_old
+  swap_aside_old_failed:
+    ; Names still on the stack are drained before the rollback, which collects
+    ; its own.
+    StrCmp $R2 0 swap_failed
+    Pop $R9
+    IntOp $R2 $R2 - 1
+    Goto swap_aside_old_failed
+  swap_aside_old_done:
 
   ; The staged children go up the same way, with the executable last, so the
   ; tree never becomes runnable before what it needs is in place.
@@ -626,8 +835,15 @@ grant_done:
     IntOp $R2 $R2 - 1
     ClearErrors
     Rename "$INSTDIR\.stage\$R1" "$INSTDIR\$R1"
-    IfErrors swap_failed
+    IfErrors swap_up_failed
     Goto swap_up
+  swap_up_failed:
+    ; The collected names still on the stack are drained before the rollback,
+    ; which collects its own.
+    StrCmp $R2 0 swap_failed
+    Pop $R9
+    IntOp $R2 $R2 - 1
+    Goto swap_up_failed
   swap_up_done:
   ClearErrors
   Rename "$INSTDIR\.stage\${APP_EXE}" "$INSTDIR\${APP_EXE}"
@@ -691,14 +907,18 @@ installed:
 
   ; Only an old tree that a held file kept beside the new one is reported, and
   ; after the entry and the shortcuts are written: the install did finish.
-  StrCmp $OldLeft "1" 0 section_done
-  SetErrorLevel 5
+  ; The result is written here, so a copy waiting for this one reports the
+  ; install, not the finish page that comes after it.
+  StrCmp $OldLeft "1" 0 section_result
+  !insertmacro SetResult 5 section_left
   Goto section_done
+section_result:
+  !insertmacro SetResult 0 section_done
 
 app_running:
   ; 2 says nothing was written. A silent run shows no message, so the exit
   ; code is the report.
-  SetErrorLevel 2
+  !insertmacro SetResult 2 app_running
   MessageBox MB_OK|MB_ICONSTOP \
     "OrcaSlicer is running from $INSTDIR.$\r$\n$\r$\nClose OrcaSlicer, then run this installer again." \
     /SD IDOK
@@ -707,7 +927,7 @@ app_running:
 probe_stuck:
   ; The probe could not put the executable back, so the tree is not in the
   ; state the failure messages claim. Name the file that has to be renamed.
-  SetErrorLevel 2
+  !insertmacro SetResult 2 probe_stuck
   MessageBox MB_OK|MB_ICONSTOP \
     "OrcaSlicer could not be put back after the running check.$\r$\n$\r$\nRename $INSTDIR\${APP_EXE}.running-probe back to ${APP_EXE}, then run this installer again." \
     /SD IDOK
@@ -716,7 +936,7 @@ probe_stuck:
 install_failed:
   ; The stage never became the install, so the tree in $INSTDIR, if there is
   ; one, was not touched.
-  SetErrorLevel 2
+  !insertmacro SetResult 2 install_failed
   MessageBox MB_OK|MB_ICONSTOP \
     "OrcaSlicer could not be written to $INSTDIR.$\r$\n$\r$\nNothing was changed; an installed version, if any, is still there." \
     /SD IDOK
@@ -725,16 +945,72 @@ install_failed:
 old_stuck:
   ; The leftover is from a run that stopped mid-swap, which may have left the
   ; tree mixed already, but this run wrote nothing. 2 says so.
-  SetErrorLevel 2
+  !insertmacro SetResult 2 old_stuck
   MessageBox MB_OK|MB_ICONSTOP \
     "A previous install was interrupted, and its leftover files in $INSTDIR\.old could not be removed.$\r$\n$\r$\nThis run changed nothing. If OrcaSlicer does not start, install it again from the release page." \
     /SD IDOK
   Abort
 
 swap_failed:
+  ; Put the old tree back before reporting. Only names that .old holds are
+  ; touched: a child the swap never saw - data_dir, a file the user keeps in
+  ; the tree - stays where it is. $R8 is set when a move back fails, so a tree
+  ; that is not fully back is reported as one.
+  StrCpy $R8 0
+  StrCpy $R2 0
+  FindFirst $R0 $R1 "$INSTDIR\.old\*.*"
+  swap_back_collect:
+    StrCmp $R1 "" swap_back_collected
+    StrCmp $R1 "." swap_back_collect_next
+    StrCmp $R1 ".." swap_back_collect_next
+    Push $R1
+    IntOp $R2 $R2 + 1
+  swap_back_collect_next:
+    FindNext $R0 $R1
+    Goto swap_back_collect
+  swap_back_collected:
+  FindClose $R0
+
+  swap_back:
+    StrCmp $R2 0 swap_back_done
+    Pop $R1
+    IntOp $R2 $R2 - 1
+    ; When the new copy already went up, it goes back into the stage first, or
+    ; the old one has nowhere to go. The tree entry says whether it went up: a
+    ; name the stage never carried was moved aside and nothing replaced it, and
+    ; its rename would fail and report a tree that is whole as half replaced.
+    IfFileExists "$INSTDIR\$R1" 0 swap_back_restore_old
+    IfFileExists "$INSTDIR\$R1\*.*" 0 swap_back_restore_old
+    ClearErrors
+    Rename "$INSTDIR\$R1" "$INSTDIR\.stage\$R1"
+    IfErrors swap_back_failed
+  swap_back_restore_old:
+    ClearErrors
+    Rename "$INSTDIR\.old\$R1" "$INSTDIR\$R1"
+    IfErrors swap_back_failed
+    Goto swap_back
+  swap_back_failed:
+    StrCpy $R8 1
+    Goto swap_back
+  swap_back_done:
+
+  ClearErrors
+  RMDir "$INSTDIR\.old"
+  IfErrors swap_failed_half
+  StrCmp $R8 "1" swap_failed_half
+
+  ; The whole old tree is back: this is the "nothing was written" failure, not
+  ; a half-replaced install.
+  !insertmacro SetResult 2 swap_back_ok
+  MessageBox MB_OK|MB_ICONSTOP \
+    "OrcaSlicer could not be updated, and the version that was installed is back in place.$\r$\n$\r$\nOrcaSlicer still starts; run the installer again to retry." \
+    /SD IDOK
+  Abort
+
+swap_failed_half:
   ; Some of the old tree is in .old and not all of the new one is in place:
   ; this is the failure that needs the user to install from the release page.
-  SetErrorLevel 3
+  !insertmacro SetResult 3 swap_back_half
   MessageBox MB_OK|MB_ICONSTOP \
     "The previous version was moved aside, but OrcaSlicer could not be put in place at $INSTDIR.$\r$\n$\r$\nInstall OrcaSlicer again from the release page." \
     /SD IDOK
@@ -808,11 +1084,60 @@ un_scope_done:
 FunctionEnd
 
 Section "Uninstall"
-  ; The tree holds nothing but what this installer wrote, including a stage or
-  ; an old tree a failed update left inside it.
+  ; A stage or an old tree a failed update left inside the tree is this
+  ; installer's too.
   RMDir /r "$INSTDIR\.stage"
   RMDir /r "$INSTDIR\.old"
-  RMDir /r "$INSTDIR"
+
+  ; Only the names the installed payload listed are removed: a data_dir folder
+  ; or a file the user keeps in the tree is not the uninstaller's. The list is
+  ; written at install time; a tree without one removes everything but
+  ; data_dir.
+  IfFileExists "$INSTDIR\.payload" 0 un_no_payload
+  FileOpen $9 "$INSTDIR\.payload" r
+  IfErrors un_no_payload
+  un_payload_loop:
+    FileRead $9 $R1
+    StrCmp $R1 "" un_payload_done
+    ${TrimNewLines} $R1 $R1
+    StrCmp $R1 "" un_payload_loop
+    RMDir /r "$INSTDIR\$R1"
+    Delete "$INSTDIR\$R1"
+    Goto un_payload_loop
+  un_payload_done:
+  FileClose $9
+  Delete "$INSTDIR\.payload"
+  Goto un_tree_done
+
+un_no_payload:
+  ; Collected before deleting, because removing entries while the folder is
+  ; enumerated can skip some.
+  StrCpy $R2 0
+  FindFirst $R0 $R1 "$INSTDIR\*.*"
+  un_all_collect:
+    StrCmp $R1 "" un_all_collected
+    StrCmp $R1 "." un_all_collect_next
+    StrCmp $R1 ".." un_all_collect_next
+    StrCmp $R1 "data_dir" un_all_collect_next
+    Push $R1
+    IntOp $R2 $R2 + 1
+  un_all_collect_next:
+    FindNext $R0 $R1
+    Goto un_all_collect
+  un_all_collected:
+  FindClose $R0
+  un_all_delete:
+    StrCmp $R2 0 un_all_done
+    Pop $R1
+    IntOp $R2 $R2 - 1
+    RMDir /r "$INSTDIR\$R1"
+    Delete "$INSTDIR\$R1"
+    Goto un_all_delete
+  un_all_done:
+
+un_tree_done:
+  ; Succeeds only when nothing else is left, so an unknown file keeps the tree.
+  RMDir "$INSTDIR"
 
   ; A record this tree does not own says nothing about it: deleting that
   ; install's entry, its shortcuts or its Start-menu folder while removing a
