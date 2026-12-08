@@ -2894,7 +2894,7 @@ bool Sidebar::priv::sync_extruder_list(bool &only_external_material, bool is_man
     }
     if (!optional_printer_model && !optional_target_model && !machine_preset) {
         // get_printer_preset() can return nothing even when the selected preset is for this printer model.
-        // Continue without switching presets; the nozzle check below reports any diameter mismatch.
+        // Continue without switching presets; the nozzle sync below still applies the reported diameters.
         if (advertised_model_id != target_model_id) {
             // The model is known but no installed printer preset supports it. Do not fail silently.
             BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << __LINE__ << "check error: machine_preset empty";
@@ -2967,17 +2967,33 @@ bool Sidebar::priv::sync_extruder_list(bool &only_external_material, bool is_man
     if (!preserve_current_nozzle && !nozzle_option && support_multi_nozzle)
         return false;
 
-    std::vector<float> nozzle_diameters;
-    nozzle_diameters.resize(extruder_nums);
+    // The device reports one nozzle diameter per physical toolhead. Translate them to the preset's
+    // logical extruders through the effective physical map before touching the preset: a missing or
+    // invalid report makes the whole set unusable, so no tool is changed on its own.
+    std::vector<double>    device_nozzle_diameters(static_cast<size_t>(extruder_nums), 0.0);
+    std::vector<double>    preset_nozzle_diameters;
+    std::vector<int>       diameter_tools_needing_attention;
+    bool                   nozzle_diameters_usable = false;
     std::vector<NozzleVolumeType> target_types(extruder_nums, NozzleVolumeType::nvtStandard);
+    if (!preserve_current_nozzle) {
+        const double selected_diameter = nozzle_option ? string_to_double_decimal_point(nozzle_option->diameter) : 0.0;
+        for (size_t index = 0; index < extruder_nums; ++index) {
+            // index is the logical/preset extruder; extruder_id is the device tool it drives.
+            const int extruder_id = extruder_map[index];
+            if (extruder_id < 0 || extruder_id >= device_extruder_count) {
+                BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << ": invalid physical extruder mapping";
+                return false;
+            }
+            device_nozzle_diameters[extruder_id] = nozzle_option ? selected_diameter
+                                                                : obj->GetExtderSystem()->GetNozzleDiameter(extruder_id);
+        }
+        nozzle_diameters_usable = map_device_nozzle_diameters(extruder_map, device_nozzle_diameters,
+                                                              preset_nozzle_diameters,
+                                                              diameter_tools_needing_attention);
+    }
     for (size_t index = 0; !preserve_current_nozzle && index < extruder_nums; ++index) {
         // index is the logical/preset extruder; extruder_id is the device tool it drives.
-        int extruder_id = extruder_map[index];
-        if (extruder_id < 0 || extruder_id >= extruder_nums) {
-            BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << ": invalid physical extruder mapping";
-            return false;
-        }
-        nozzle_diameters[index] = nozzle_option ? string_to_double_decimal_point(nozzle_option->diameter) : obj->GetExtderSystem()->GetNozzleDiameter(extruder_id);
+        const int extruder_id = extruder_map[index];
         NozzleVolumeType target_type = NozzleVolumeType::nvtStandard;
         std::optional<NozzleVolumeType> select_type;
         // Nozzle options and target_types are both keyed by the logical extruder.
@@ -2997,7 +3013,7 @@ bool Sidebar::priv::sync_extruder_list(bool &only_external_material, bool is_man
                 continue;
             }
             // hack code, only use standard flow for 0.2
-            if (std::fabs(nozzle_diameters[index] - 0.2) > EPSILON)
+            if (std::fabs(device_nozzle_diameters[extruder_id] - 0.2) > EPSILON)
                 // Map device flow->volume via the table, not `flowtype - 1`.
                 // The arithmetic only aligns for S_FLOW/H_FLOW; U_FLOW(3)-1 would yield nvtHybrid(2), not nvtTPUHighFlow(3).
                 target_type = DevNozzle::ToNozzleVolumeType(obj->GetExtderSystem()->GetNozzleFlowType(extruder_id));
@@ -3049,56 +3065,80 @@ bool Sidebar::priv::sync_extruder_list(bool &only_external_material, bool is_man
     const int  left_tool  = dual_sides ? left_preset : 0;
     const int  right_tool = dual_sides ? right_preset : 1;
 
-    // Nozzle diameters are not changed by device sync. If the device reports a different or unavailable
-    // diameter, warn and leave the preset and controls alone while syncing AMS and other printer info.
-    const ConfigOptionFloats *preset_nozzle_diameter =
-        preset_bundle->printers.get_edited_preset().config.option<ConfigOptionFloats>("nozzle_diameter");
-    bool nozzle_diameters_match = false;
-    if (!preserve_current_nozzle && preset_nozzle_diameter != nullptr &&
-        preset_nozzle_diameter->values.size() == nozzle_diameters.size()) {
-        nozzle_diameters_match = true;
-        for (size_t index = 0; index < nozzle_diameters.size(); ++index) {
-            // A diameter the device does not report (missing, zero, negative or not a finite number) never matches.
-            const double device_diameter = nozzle_diameters[index];
-            const double preset_diameter = preset_nozzle_diameter->values[index];
-            if (!std::isfinite(device_diameter) || device_diameter <= 0.0 ||
-                !std::isfinite(preset_diameter) || preset_diameter <= 0.0 ||
-                std::fabs(device_diameter - preset_diameter) > EPSILON) {
-                nozzle_diameters_match = false;
-                break;
-            }
-        }
-    }
-    if (!preserve_current_nozzle && !nozzle_diameters_match) {
+    // The device is the source of truth for the installed nozzle diameters, unless the model check
+    // above could not confirm the connected printer (preserve_current_nozzle). A missing or invalid
+    // report is not written.
+    const bool apply_nozzle_diameters = !preserve_current_nozzle && nozzle_diameters_usable;
+    if (!preserve_current_nozzle && !nozzle_diameters_usable) {
+        std::string tools;
+        for (int tool : diameter_tools_needing_attention)
+            tools += (tools.empty() ? "" : ", ") + ("T" + std::to_string(tool + 1));
         if (is_manual) {
             MessageDialog dlg(
                 this->plater,
-                _L("The nozzle diameter reported by the connected printer does not match the current printer preset. "
-                   "The nozzle diameter and the printer preset will not be synchronized. "
-                   "Select the printer preset that matches the nozzle installed on the printer, then sync again."),
+                _L("The connected printer did not report a usable nozzle diameter. "
+                   "The nozzle diameters in the printer preset were not changed."),
                 _L("Sync printer information"), wxICON_WARNING | wxOK);
             dlg.ShowModal();
         } else {
-            // An automatic sync runs on every device update, so log the mismatch instead of popping a dialog.
-            BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << __LINE__
-                                       << " nozzle diameter mismatch between connected printer and printer preset,"
-                                          " skip syncing the nozzle diameter";
+            BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << __LINE__ << " no usable nozzle diameter for "
+                                       << tools << ", skip syncing the nozzle diameter";
         }
     }
+
+    auto printer_tab = dynamic_cast<TabPrinter *>(wxGetApp().get_tab(Preset::TYPE_PRINTER));
+    auto write_edited_preset_nozzle_diameters = [&]() {
+        DynamicPrintConfig new_conf = preset_bundle->printers.get_edited_preset().config;
+        auto *nozzle_diameter_opt = new_conf.option<ConfigOptionFloats>("nozzle_diameter");
+        if (nozzle_diameter_opt != nullptr &&
+            nozzle_diameter_opt->values.size() == preset_nozzle_diameters.size()) {
+            for (size_t index = 0; index < preset_nozzle_diameters.size(); ++index)
+                nozzle_diameter_opt->values[index] = preset_nozzle_diameters[index];
+            printer_tab->load_config(new_conf);
+        } else {
+            BOOST_LOG_TRIVIAL(warning)
+                << __FUNCTION__ << ": preset nozzle_diameter does not match the reported extruders";
+        }
+    };
+    // A variant with fewer/more tools would change the machine under a uniform diameter switch.
+    // Keep the edited preset in that case and apply the reported diameter to it instead.
+    auto variant_has_same_tool_count = [&](const std::string &diameter) {
+        const Preset *candidate = preset_bundle->get_similar_printer_preset({}, diameter);
+        const auto   *nozzles    = candidate != nullptr
+                                       ? candidate->config.option<ConfigOptionFloats>("nozzle_diameter")
+                                       : nullptr;
+        return nozzles != nullptr && nozzles->values.size() == static_cast<size_t>(extruder_nums);
+    };
 
     if (!generic_multi_tool) {
         if (extruder_nums > 1) {
             left_extruder->logical_tool  = left_tool;
             right_extruder->logical_tool = right_tool;
-            if (nozzle_diameters_match) {
-                int left_index  = left_extruder->combo_diameter->FindString(get_diameter_string(nozzle_diameters[left_tool]));
-                int right_index = right_extruder->combo_diameter->FindString(get_diameter_string(nozzle_diameters[right_tool]));
-                assert(left_index != -1 && right_index != -1);
-                left_extruder->combo_diameter->SetSelection(left_index);
-                right_extruder->combo_diameter->SetSelection(right_index);
-                is_switching_diameter = true;
-                switch_diameter(false);
-                is_switching_diameter = false;
+            if (apply_nozzle_diameters) {
+                const std::string left_diameter =
+                    get_diameter_string(float(preset_nozzle_diameters[left_tool]));
+                const std::string right_diameter =
+                    get_diameter_string(float(preset_nozzle_diameters[right_tool]));
+                const int left_index  = left_extruder->combo_diameter->FindString(from_u8(left_diameter));
+                const int right_index = right_extruder->combo_diameter->FindString(from_u8(right_diameter));
+                if (left_index == wxNOT_FOUND || right_index == wxNOT_FOUND) {
+                    BOOST_LOG_TRIVIAL(warning)
+                        << __FUNCTION__ << ": reported nozzle diameter is not in the printer variant list";
+                } else {
+                    const bool shared_diameter = left_diameter == right_diameter;
+                    if (shared_diameter && !variant_has_same_tool_count(left_diameter)) {
+                        BOOST_LOG_TRIVIAL(warning)
+                            << __FUNCTION__ << ": matching variant changes the extruder count,"
+                                               " keep the edited preset and apply the reported diameter";
+                        write_edited_preset_nozzle_diameters();
+                    } else {
+                        left_extruder->combo_diameter->SetSelection(left_index);
+                        right_extruder->combo_diameter->SetSelection(right_index);
+                        is_switching_diameter = true;
+                        switch_diameter(false);
+                        is_switching_diameter = false;
+                    }
+                }
             }
             if (dual_sides) {
                 // The two stored count buckets follow the preset/logical extruder. Put each physical
@@ -3126,20 +3166,32 @@ bool Sidebar::priv::sync_extruder_list(bool &only_external_material, bool is_man
                 AMSCountPopupWindow::UpdateAMSCount(left_tool, left_extruder);
                 AMSCountPopupWindow::UpdateAMSCount(right_tool, right_extruder);
             }
-        } else {
-            if (nozzle_diameters_match) {
-                int index = single_extruder->combo_diameter->FindString(get_diameter_string(nozzle_diameters[0]));
-                assert(index != -1);
+        } else if (apply_nozzle_diameters) {
+            const std::string diameter = get_diameter_string(float(preset_nozzle_diameters[0]));
+            const int         index    = single_extruder->combo_diameter->FindString(from_u8(diameter));
+            if (index == wxNOT_FOUND) {
+                BOOST_LOG_TRIVIAL(warning)
+                    << __FUNCTION__ << ": reported nozzle diameter is not in the printer variant list";
+            } else if (!variant_has_same_tool_count(diameter)) {
+                BOOST_LOG_TRIVIAL(warning)
+                    << __FUNCTION__ << ": matching variant changes the extruder count,"
+                                       " keep the edited preset and apply the reported diameter";
+                write_edited_preset_nozzle_diameters();
+            } else {
                 single_extruder->combo_diameter->SetSelection(index);
                 is_switching_diameter = true;
                 switch_diameter(true);
                 is_switching_diameter = false;
             }
         }
+    } else if (apply_nozzle_diameters) {
+        // The card for a printer with more than two tools only reads the diameters out; its tool
+        // selector has no per-tool diameter combo. Write each reported diameter to the edited
+        // preset's logical extruder instead of taking the two-card path.
+        write_edited_preset_nozzle_diameters();
     }
 
     // set nozzle volume type after switching prset, so this value can override the old value stored in conf
-    auto printer_tab = dynamic_cast<TabPrinter *>(wxGetApp().get_tab(Preset::TYPE_PRINTER));
     for (size_t idx = 0; !preserve_current_nozzle && idx < target_types.size(); ++idx) {
         printer_tab->set_extruder_volume_type(idx, target_types[idx]);
     }

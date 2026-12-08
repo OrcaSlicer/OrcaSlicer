@@ -381,7 +381,18 @@ checks compare the canonical ID with the selected preset's model ID, while retai
 compatible-machine and upgrade-kit rules; an installed upgrade kit changes the shown model used for
 comparison, not the advertised identity. A missing or unrecognized model is optional: the user is
 warned, but model compatibility does not block printing. Model sync does not choose a printer or
-nozzle preset for an unknown model, nor an arbitrary nozzle variant for a recognized model.
+nozzle preset for an unknown model.
+
+When the connected printer reports a usable model that is not a mismatch with the selected preset,
+the sidebar syncs the installed nozzles. It maps each reported toolhead diameter onto the logical
+extruder that drives it through the effective `physical_extruder_map`. A one- or two-tool printer
+keeps the existing diameter controls: a shared diameter may select the matching printer preset and
+mixed diameters update the edited preset. A printer with more than two tools writes each reported
+diameter directly to the edited preset. A diameter the printer does not report, or one that is not
+a finite positive number, leaves every diameter in the preset unchanged; for one or two tools, a
+reported diameter that is not one of the printer's variants is skipped as well. A model mismatch or
+a missing model leaves the diameters and the selected preset untouched; AMS and filament
+synchronization still run.
 
 Device lists name a printer after its model, taken from the built-in printer data or the installed
 vendor profiles, and show "Unknown" for a printer without a recognized model. Model-dependent device
