@@ -407,6 +407,20 @@ TEST_CASE("A multi-colour U1 spool keeps every colour", "[Snapmaker]")
     CHECK(trays[0].tray_colors.empty());
 }
 
+// Orca: mode 0 is a co-extruded spool, shown in segments; any other mode is a gradient.
+TEST_CASE("A multi-colour U1 spool with a nonzero mode is a gradient", "[Snapmaker]")
+{
+    const int  mode  = GENERATE(1, 2);
+    const auto trays = parse(R"({"print_task_config": {
+        "filament_vendor": ["Generic"], "filament_type": ["PLA"], "filament_sub_type": ["Silk"],
+        "filament_color_rgba": ["FF0000FF"],
+        "filament_color_multi": [{"nums": 2, "alpha": 255, "mode": )" + std::to_string(mode) + R"(, "colors": ["FF0000", "0000FF"]}],
+        "filament_exist": [true]}})");
+    REQUIRE(trays.size() == 1);
+    CHECK(trays[0].tray_colors == std::vector<std::string>{"FF0000FF", "0000FFFF"});
+    CHECK(trays[0].colors_gradient);
+}
+
 // Orca: nums counts the colours, but a record may list fewer of them; only listed colours are used.
 TEST_CASE("A multi-colour count beyond the listed colours is clamped", "[Snapmaker]")
 {

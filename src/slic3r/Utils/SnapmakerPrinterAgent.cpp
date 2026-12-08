@@ -366,11 +366,8 @@ bool SnapmakerPrinterAgent::parse_filament_status(const nlohmann::json&     stat
             if (tray.tray_color.empty())
                 tray.tray_color = default_color;
 
-            // A head with filament that nobody has named (a spool without a tag that was never set
-            // up on the screen) reports NONE, or no type at all. It names no preset, so the sync keeps
-            // the project filament in that position instead of painting it in the firmware's default
-            // colour. The empty tray_type is intentional: build_ams_payload marks a tray without a
-            // preset as a placeholder, as it does for an empty head, whose tray_type is empty too.
+            // A loaded head that reports NONE or no type names no preset, so build_ams_payload marks it
+            // as a placeholder and the sync keeps the project filament in that position.
             const std::string raw_type = safe_at(filament_type, i, empty_str);
             const std::string upper    = trim_and_upper(raw_type);
             if (upper.empty() || upper == "NONE") {
