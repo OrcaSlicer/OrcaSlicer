@@ -2140,8 +2140,8 @@ static PresetCollection* get_preset_collection(Preset::Type type, PresetBundle* 
 //          DiffPresetDialog
 //------------------------------------------
 #define DIFF_DIALOG_COMBO_WIDTH 35
-#define DIFF_DIALOG_COLUMN_WIDTH_LABEL 32
-#define DIFF_DIALOG_COLUMN_WIDTH_VALUE 19
+#define DIFF_DIALOG_COLUMN_WIDTH_LABEL 34
+#define DIFF_DIALOG_COLUMN_WIDTH_VALUE 17
 #define DIFF_DIALOG_EQUAL_BTN_WIDTH FromDIP(26)
 #define DIFF_DIALOG_FRAME_MARGIN FromDIP(15)
 
