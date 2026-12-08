@@ -2489,30 +2489,19 @@ void ToolOrdering::resolve_mixed_filaments(const PrintConfig &config)
         size_t              current_idx = 0;
     };
 
-    // Detect whether a gap between two consecutive gradient-slot appearances is a
-    // real run break.  A gap is real only if the object has its own layer inside the
-    // gap that does NOT use the gradient slot (i.e. the slot was genuinely absent).
-    // Uses lower_bound to skip global indices that don't belong to the object.
-    auto has_real_gap = [](size_t prev_idx, size_t cur_idx,
-                           const std::set<size_t>& obj_set,
-                           const std::set<size_t>& slot_set) -> bool {
-        for (auto it = obj_set.lower_bound(prev_idx + 1);
-             it != obj_set.end() && *it < cur_idx; ++it) {
-            if (!slot_set.count(*it))
-                return true;
-        }
-        return false;
+    // Adjacent entries bound a gap in this particular object or volume run.
+    // A layer of the owning object inside that gap separates the two runs.
+    auto has_real_gap = [](size_t prev_idx, size_t cur_idx, const std::set<size_t>& obj_set) {
+        const auto next = obj_set.upper_bound(prev_idx);
+        return next != obj_set.end() && *next < cur_idx;
     };
 
-    // Segment a sorted list of layer indices into runs, using has_real_gap to decide
-    // where to break.  Shared by the per-object and per-volume paths below.
     auto segment_runs = [&](const std::vector<size_t>& layer_indices,
-                            const std::set<size_t>& obj_set,
-                            const std::set<size_t>& slot_set) -> PerObjRunState {
+                            const std::set<size_t>& obj_set) -> PerObjRunState {
         PerObjRunState st;
         for (size_t i = 0; i < layer_indices.size(); ++i) {
             bool new_run = (i == 0) ||
-                           has_real_gap(layer_indices[i - 1], layer_indices[i], obj_set, slot_set);
+                           has_real_gap(layer_indices[i - 1], layer_indices[i], obj_set);
             if (new_run) {
                 st.run_start_offsets.push_back(i);
                 st.run_lengths.push_back(0);
@@ -2534,9 +2523,8 @@ void ToolOrdering::resolve_mixed_filaments(const PrintConfig &config)
 
             const auto &all_obj_layers = m_object_all_layer_indices[obj];
             std::set<size_t> all_obj_set(all_obj_layers.begin(), all_obj_layers.end());
-            std::set<size_t> grad_set(layer_indices.begin(), layer_indices.end());
 
-            per_obj_runs[slot][obj] = segment_runs(layer_indices, all_obj_set, grad_set);
+            per_obj_runs[slot][obj] = segment_runs(layer_indices, all_obj_set);
         }
     }
 
@@ -2557,9 +2545,8 @@ void ToolOrdering::resolve_mixed_filaments(const PrintConfig &config)
 
             const auto &all_obj_layers = m_object_all_layer_indices[vkey.obj];
             std::set<size_t> all_obj_set(all_obj_layers.begin(), all_obj_layers.end());
-            std::set<size_t> vol_grad_set(layer_indices.begin(), layer_indices.end());
 
-            per_vol_runs[slot][vkey] = segment_runs(layer_indices, all_obj_set, vol_grad_set);
+            per_vol_runs[slot][vkey] = segment_runs(layer_indices, all_obj_set);
         }
     }
     // Pass 2: resolve per layer
