@@ -202,29 +202,36 @@ bool Layer::is_perimeter_compatible(const Print& print, const PrintRegion& a, co
 {
     const PrintRegionConfig& config       = a.config();
     const PrintRegionConfig& other_config = b.config();
+    // Per-nozzle settings are compared at the nozzle the outer wall's filament is mapped to. Filament ids are
+    // one-based, while get_extruder_id() takes a zero-based one. A resolved region config holds no "Default" (0) id;
+    // one is taken as the first filament.
+    const size_t wall_nozzle         = print.get_extruder_id(std::max(config.outer_wall_filament_id.value, 1) - 1);
+    const auto   same_at_wall_nozzle = [wall_nozzle](const auto &lhs, const auto &rhs) {
+        return lhs.get_at(wall_nozzle) == rhs.get_at(wall_nozzle);
+    };
 
         return config.outer_wall_filament_id       == other_config.outer_wall_filament_id
 		&& config.inner_wall_filament_id       == other_config.inner_wall_filament_id
 		&& config.wall_loops                  == other_config.wall_loops
 		&& config.wall_sequence               == other_config.wall_sequence
 		&& config.is_infill_first             == other_config.is_infill_first
-		&& config.inner_wall_speed.get_at(print.get_extruder_id(config.outer_wall_filament_id)) == other_config.inner_wall_speed.get_at(print.get_extruder_id(config.outer_wall_filament_id))
-		&& config.outer_wall_speed.get_at(print.get_extruder_id(config.outer_wall_filament_id)) == other_config.outer_wall_speed.get_at(print.get_extruder_id(config.outer_wall_filament_id))
-		&& config.small_perimeter_speed.get_at(print.get_extruder_id(config.outer_wall_filament_id)) == other_config.small_perimeter_speed.get_at(print.get_extruder_id(config.outer_wall_filament_id))
-		&& config.small_support_perimeter_speed.get_at(print.get_extruder_id(config.outer_wall_filament_id)) == other_config.small_support_perimeter_speed.get_at(print.get_extruder_id(config.outer_wall_filament_id))
-        && config.gap_infill_speed.get_at(print.get_extruder_id(config.outer_wall_filament_id)) == other_config.gap_infill_speed.get_at(print.get_extruder_id(config.outer_wall_filament_id))
+		&& same_at_wall_nozzle(config.inner_wall_speed, other_config.inner_wall_speed)
+		&& same_at_wall_nozzle(config.outer_wall_speed, other_config.outer_wall_speed)
+		&& same_at_wall_nozzle(config.small_perimeter_speed, other_config.small_perimeter_speed)
+		&& same_at_wall_nozzle(config.small_support_perimeter_speed, other_config.small_support_perimeter_speed)
+        && same_at_wall_nozzle(config.gap_infill_speed, other_config.gap_infill_speed)
         // Overhang walls print at the bridge speed, and partly overhanging walls at the overhang speeds.
-        && config.bridge_speed.get_at(print.get_extruder_id(config.outer_wall_filament_id)) == other_config.bridge_speed.get_at(print.get_extruder_id(config.outer_wall_filament_id))
-        && config.enable_overhang_speed.get_at(print.get_extruder_id(config.outer_wall_filament_id)) == other_config.enable_overhang_speed.get_at(print.get_extruder_id(config.outer_wall_filament_id))
-        && config.overhang_1_4_speed.get_at(print.get_extruder_id(config.outer_wall_filament_id)) == other_config.overhang_1_4_speed.get_at(print.get_extruder_id(config.outer_wall_filament_id))
-        && config.overhang_2_4_speed.get_at(print.get_extruder_id(config.outer_wall_filament_id)) == other_config.overhang_2_4_speed.get_at(print.get_extruder_id(config.outer_wall_filament_id))
-        && config.overhang_3_4_speed.get_at(print.get_extruder_id(config.outer_wall_filament_id)) == other_config.overhang_3_4_speed.get_at(print.get_extruder_id(config.outer_wall_filament_id))
-        && config.overhang_4_4_speed.get_at(print.get_extruder_id(config.outer_wall_filament_id)) == other_config.overhang_4_4_speed.get_at(print.get_extruder_id(config.outer_wall_filament_id))
-        && config.slowdown_for_curled_perimeters.get_at(print.get_extruder_id(config.outer_wall_filament_id)) == other_config.slowdown_for_curled_perimeters.get_at(print.get_extruder_id(config.outer_wall_filament_id))
-		&& config.inner_wall_volumetric_flow.get_at(print.get_extruder_id(config.outer_wall_filament_id)) == other_config.inner_wall_volumetric_flow.get_at(print.get_extruder_id(config.outer_wall_filament_id))
-		&& config.outer_wall_volumetric_flow.get_at(print.get_extruder_id(config.outer_wall_filament_id)) == other_config.outer_wall_volumetric_flow.get_at(print.get_extruder_id(config.outer_wall_filament_id))
-		&& config.gap_infill_volumetric_flow.get_at(print.get_extruder_id(config.outer_wall_filament_id)) == other_config.gap_infill_volumetric_flow.get_at(print.get_extruder_id(config.outer_wall_filament_id))
-		&& config.bridge_volumetric_flow.get_at(print.get_extruder_id(config.outer_wall_filament_id)) == other_config.bridge_volumetric_flow.get_at(print.get_extruder_id(config.outer_wall_filament_id))
+        && same_at_wall_nozzle(config.bridge_speed, other_config.bridge_speed)
+        && same_at_wall_nozzle(config.enable_overhang_speed, other_config.enable_overhang_speed)
+        && same_at_wall_nozzle(config.overhang_1_4_speed, other_config.overhang_1_4_speed)
+        && same_at_wall_nozzle(config.overhang_2_4_speed, other_config.overhang_2_4_speed)
+        && same_at_wall_nozzle(config.overhang_3_4_speed, other_config.overhang_3_4_speed)
+        && same_at_wall_nozzle(config.overhang_4_4_speed, other_config.overhang_4_4_speed)
+        && same_at_wall_nozzle(config.slowdown_for_curled_perimeters, other_config.slowdown_for_curled_perimeters)
+		&& same_at_wall_nozzle(config.inner_wall_volumetric_flow, other_config.inner_wall_volumetric_flow)
+		&& same_at_wall_nozzle(config.outer_wall_volumetric_flow, other_config.outer_wall_volumetric_flow)
+		&& same_at_wall_nozzle(config.gap_infill_volumetric_flow, other_config.gap_infill_volumetric_flow)
+		&& same_at_wall_nozzle(config.bridge_volumetric_flow, other_config.bridge_volumetric_flow)
         && config.filter_out_gap_fill.value == other_config.filter_out_gap_fill.value
 		&& config.detect_overhang_wall                   == other_config.detect_overhang_wall
 		&& config.unsupported_wall_last                  == other_config.unsupported_wall_last
