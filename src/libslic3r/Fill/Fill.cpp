@@ -12,6 +12,7 @@
 #include <string>
 #include <vector>
 #include <queue>
+#include <random>
 #include <unordered_set>
 #include <utility>
 #include <random>
@@ -155,6 +156,7 @@ InfillParams calculate_infill_position_rad(const PrintObject* object,
 
         // The raft height, or 0 without a raft.
         const double print_z_offset = object->slicing_parameters().object_print_z_min;
+
         double start_fill_z = object->get_layer(0)->bottom_z();
         double limit_fill_z = start_fill_z;
         double fill_z       = 0.;
@@ -598,6 +600,8 @@ InfillParams calculate_infill_position_rad(const PrintObject* object,
         switch (fill_form) {
         case 0:  break;                                                                        // \-joint, linear, negative proportional for density
         case 1:  break;                                                                        // /-joint, linear
+        // Not rand() for ^- and ~-joint: layers and objects are filled in parallel, so a generator shared between them would make the
+        // angles depend on the thread scheduling.
         case 2:  {                                                                             // ^-joint, pseudorandom, disperse at middle line
             std::mt19937_64 rng(layer_id);
             negvalue += double(rng()) / double(std::mt19937_64::max()) - .5; break;}
