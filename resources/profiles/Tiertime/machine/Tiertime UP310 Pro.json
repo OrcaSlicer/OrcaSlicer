@@ -1,7 +1,7 @@
 {
 	"type": "machine_model",
 	"name": "Tiertime UP310 Pro",
-	"model_id": "my_tiertime310_01",
+	"model_id": "tiertime-tiertime-up310-pro",
 	"nozzle_diameter": "0.4",
 	"machine_tech": "FFF",
 	"family": "Tiertime",

@@ -15898,8 +15898,8 @@ msgid "Invalid recommended nozzle temperature range. The lower bound must be low
 msgstr "Nieprawidłowy zalecany zakres temperatur dyszy. Dolna granica musi być niższa niż górna."
 
 # AI Translated
-msgid "If you still want to print, you can enable the option in Preferences / Control / Slicing / Remove mixed temperature restriction."
-msgstr "Jeśli mimo to chcesz drukować, możesz włączyć opcję w Preferencje / Sterowanie / Cięcie / Usuń ograniczenie mieszanych temperatur."
+msgid "If you still want to print, you can enable the option in Preferences / Behaviour / Prepare / Remove mixed temperature restriction."
+msgstr "Jeśli mimo to chcesz drukować, możesz włączyć opcję w Preferencje / Zachowanie / Przygotowanie / Usuń ograniczenie mieszanych temperatur."
 
 msgid "No extrusions under current settings."
 msgstr "Brak ekstruzji przy obecnych ustawieniach."
