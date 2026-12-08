@@ -660,7 +660,6 @@ void remove_install_record()
 std::string pending_install_to_json(const PendingInstall& pending)
 {
     json j;
-    j["backup"]  = pending.backup;
     j["target"]  = pending.target;
     j["digest"]  = pending.digest;
     j["channel"] = pending.channel;
@@ -674,7 +673,6 @@ bool pending_install_from_json(const std::string& text, PendingInstall& out)
     if (!parse_record(text, j))
         return false;
 
-    out.backup  = text_field(j, "backup");
     out.target  = text_field(j, "target");
     out.digest  = text_field(j, "digest");
     out.channel = text_field(j, "channel");

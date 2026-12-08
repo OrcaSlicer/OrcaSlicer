@@ -58,11 +58,10 @@ struct InstallRecord
     std::string target;   // install dir or .app bundle the install wrote to
 };
 
-// Written before the swap, so that a crash between "old moved aside" and "new
-// in place" can be recovered, and so the next start knows what to clean up.
+// Written before the swap, so the next start knows an install was in flight
+// and can settle the records it left behind.
 struct PendingInstall
 {
-    std::string backup;   // the previous build, moved aside
     std::string target;   // where it should be
     std::string digest;
     std::string channel;

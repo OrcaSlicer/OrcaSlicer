@@ -6884,11 +6884,6 @@ namespace {
 // Name of the updater helper as it ships with the application.
 #ifdef _WIN32
 constexpr const char* updater_helper_name = "OrcaSlicerUpdater.exe";
-#elif defined __APPLE__
-// CMake builds no bundle for the helper; packaging ships it as a bare executable in
-// Contents/MacOS. The .app name is kept for a build that wraps it.
-constexpr const char* updater_helper_name      = "OrcaSlicerUpdater.app";
-constexpr const char* updater_helper_bare_name = "OrcaSlicerUpdater";
 #else
 constexpr const char* updater_helper_name = "OrcaSlicerUpdater";
 #endif
@@ -6900,28 +6895,12 @@ constexpr const char* updater_helper_name = "OrcaSlicerUpdater";
 constexpr const char* updater_install_job  = "install";
 constexpr const char* updater_prefetch_job = "prefetch";
 
-// Where the helper ships, in lookup order relative to `exe_dir`: the bare executable a
-// macOS bundle carries, then the updater folder of a packaged install, then beside the
-// executable (a development build).
+// Where the helper ships, in lookup order relative to `exe_dir`: the updater folder
+// of a packaged install, then beside the executable (a development build). Only
+// Windows starts it: macOS hands the whole update to Sparkle.
 std::vector<fs::path> updater_helper_candidates(const fs::path& exe_dir)
 {
-    std::vector<fs::path> candidates;
-#ifdef __APPLE__
-    // Contents/MacOS holds the bare helper beside the main binary. The .app forms come
-    // after it, so a wrapped bundle still works.
-    const fs::path shared_support = exe_dir.parent_path() / "SharedSupport";
-    candidates.push_back(exe_dir / updater_helper_bare_name);
-    candidates.push_back(shared_support / updater_helper_bare_name);
-    // The .app directory first: copied whole by extract_updater_helper(), it keeps the
-    // libraries it carries. The inner executable is the copy already extracted to the cache.
-    candidates.push_back(exe_dir / updater_helper_name);
-    candidates.push_back(exe_dir / updater_helper_name / "Contents/MacOS" / updater_helper_bare_name);
-    candidates.push_back(shared_support / updater_helper_name);
-#else
-    candidates.push_back(exe_dir / "updater" / updater_helper_name);
-    candidates.push_back(exe_dir / updater_helper_name);
-#endif
-    return candidates;
+    return {exe_dir / "updater" / updater_helper_name, exe_dir / updater_helper_name};
 }
 
 // The copy extract_updater_helper() left in the cache, if any. Preferred, because a prefetch
@@ -7087,22 +7066,6 @@ bool running_from(const std::string& path)
         return false;
     const bool same = fs::equivalent(fs::path(app_install_root()), fs::path(path), ec);
     return !ec && same;
-}
-
-// True when `backup` names the tree a helper moved aside for `target`: exactly
-// "<target>.staged-<pid>" or "<target>.backup-<pid>". The pending record is a hint about
-// what to delete, so any other spelling is ignored rather than acted on.
-bool is_moved_aside_tree(const std::string& backup, const std::string& target)
-{
-    if (backup.empty() || target.empty())
-        return false;
-    auto matches = [&](const char* suffix) {
-        const std::string prefix = target + suffix;
-        return backup.size() > prefix.size() && backup.compare(0, prefix.size(), prefix) == 0 &&
-               std::all_of(backup.begin() + static_cast<std::ptrdiff_t>(prefix.size()), backup.end(),
-                           [](char c) { return c >= '0' && c <= '9'; });
-    };
-    return matches(".staged-") || matches(".backup-");
 }
 
 // A recorded install needs neither the artifact nor its download directory any more: there
@@ -7472,8 +7435,10 @@ void GUI_App::finish_pending_update()
         // on disk but build different keys.
         app_config->set_installed_build(app_install_root(), record.channel, record.digest);
 
-    // A live helper owns the install lock and may still roll back onto the backup.
-    // Holding the lock here also stops a new install from starting while this runs.
+    // The lock also proves no helper is still running, so a pending record found
+    // here is a leftover of a run that stopped. The installer swaps inside the tree
+    // and rolls a partial swap back itself, so there is no tree to restore from the
+    // record: it is dropped.
     const std::string lock_path = updater_lock_path();
     if (!acquire_install_lock(lock_path)) {
         BOOST_LOG_TRIVIAL(info) << "Update recovery deferred: an install is in progress";
@@ -7482,57 +7447,8 @@ void GUI_App::finish_pending_update()
 
     PendingInstall pending;
     if (read_pending_install(pending)) {
-        // The record is the only note of where the previous build went, so it is deleted only
-        // once nothing is left to recover. Unfinished work is a failed restore, or a backup
-        // that may still be the only good copy: a leftover backup that cannot be deleted is
-        // not, and retrying it on every start would warn forever.
-        bool settled = true;
-
-        if (!pending.backup.empty() && !is_moved_aside_tree(pending.backup, pending.target)) {
-            // A record naming anything but the tree a helper moved aside is not acted on:
-            // the deletion below would run on a path this install never wrote.
-            BOOST_LOG_TRIVIAL(warning) << "Ignoring a pending update record with an unexpected backup " << pending.backup;
-            settled = false;
-        } else if (!pending.backup.empty()) {
-            boost::system::error_code exists_ec;
-            const bool target_exists = !pending.target.empty() && fs::exists(fs::path(pending.target), exists_ec);
-            const bool backup_exists = fs::exists(fs::path(pending.backup), exists_ec);
-            // Running from the target proves the new build is in place. The helper records the
-            // digest once the swap is complete, so a matching record does too.
-            const bool new_build_in_place = running_from(pending.target) || (has_record && record.digest == pending.digest);
-            if (!target_exists && backup_exists) {
-                // A crash between "old moved aside" and "new in place": the only
-                // runnable copy is the backup, so put it back instead of deleting it.
-                boost::system::error_code rename_ec;
-                fs::rename(fs::path(pending.backup), fs::path(pending.target), rename_ec);
-                if (rename_ec) {
-                    BOOST_LOG_TRIVIAL(error) << "Could not restore the previous build from " << pending.backup << " to "
-                                             << pending.target << ": " << rename_ec.message()
-                                             << "; the backup stays on disk and the pending update record is kept";
-                    settled = false;
-                } else {
-                    BOOST_LOG_TRIVIAL(warning) << "Restored the previous build from " << pending.backup;
-                }
-            } else if (target_exists && backup_exists && new_build_in_place) {
-                // The new build is in place and answers for the install; the backup is only
-                // leftover. A root-owned one an elevated install left behind can never be
-                // deleted by this user, so log it and drop the record instead of retrying a
-                // removal that will fail on every start.
-                boost::system::error_code ec;
-                fs::remove_all(fs::path(pending.backup), ec);
-                if (ec)
-                    BOOST_LOG_TRIVIAL(warning) << "Could not delete the previous build at " << pending.backup << ": "
-                                               << ec.message() << "; it stays on disk";
-            } else if (target_exists && backup_exists) {
-                // Started from a copy elsewhere, with no sign the new build is in place: the
-                // backup may still be the only good copy, so it stays.
-                BOOST_LOG_TRIVIAL(info) << "Keeping the previous build at " << pending.backup << " until the new build starts";
-                settled = false;
-            }
-        }
-
-        if (settled)
-            remove_pending_install();
+        BOOST_LOG_TRIVIAL(info) << "Dropping a leftover pending update record";
+        remove_pending_install();
     }
 
     if (has_record) {

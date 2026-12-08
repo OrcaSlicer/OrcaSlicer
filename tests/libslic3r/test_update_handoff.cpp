@@ -789,7 +789,6 @@ TEST_CASE("Reading the install record leaves it in place and removing it deletes
 TEST_CASE("A pending swap record round-trips with every field", "[UpdateHandoff]")
 {
     PendingInstall written;
-    written.backup  = "/opt/OrcaSlicer.old";
     written.target  = "/opt/OrcaSlicer";
     written.digest  = kDigest;
     written.channel = "stable";
@@ -797,7 +796,6 @@ TEST_CASE("A pending swap record round-trips with every field", "[UpdateHandoff]
 
     PendingInstall read;
     CHECK(pending_install_from_json(pending_install_to_json(written), read));
-    CHECK(read.backup == written.backup);
     CHECK(read.target == written.target);
     CHECK(read.digest == written.digest);
     CHECK(read.channel == written.channel);
@@ -819,7 +817,6 @@ TEST_CASE("The pending swap record is written, read and removed in the cache", "
     set_updater_install_root("/opt/OrcaSlicer");
 
     PendingInstall written;
-    written.backup  = "/opt/OrcaSlicer.old";
     written.target  = "/opt/OrcaSlicer";
     written.digest  = kDigest;
     written.channel = "stable";
