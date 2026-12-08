@@ -2,6 +2,8 @@
 #include "IPrinterAgent.hpp"
 #include "Widgets/WebView.hpp"
 
+#include <string>
+
 #include <wx/gdicmn.h>
 #include <wx/uri.h>
 #include <wx/webview.h>

@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <boost/log/trivial.hpp>
 #include "slic3r/GUI/Printer/BambuTunnel.h"
+#include "slic3r/Utils/IPrinterAgent.hpp"
 #include <cassert>
 #include <memory>
 #include <string>
