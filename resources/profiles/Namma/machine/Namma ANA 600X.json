@@ -5,7 +5,7 @@
   "nozzle_diameter": "0.4;0.6;0.8;1.0",
   "family": "ANA",
   "machine_tech": "FFF",
-  "bed_model": "",
-  "bed_texture": "",
+  "bed_model": "Namma 600_buildplate_model.stl",
+  "bed_texture": "Namma 600_buildplate_texture.png",
   "default_materials": "Namma N-ABS @Namma ANA 600X 0.4 nozzle;Namma N-PLA @Namma ANA 600X 0.4 nozzle;Namma N-ABS @Namma ANA 600X 0.6 nozzle;Namma N-PLA @Namma ANA 600X 0.6 nozzle;Namma N-ABS @Namma ANA 600X;Namma N-PLA @Namma ANA 600X"
 }
