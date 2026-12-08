@@ -22,8 +22,8 @@ the checks CI runs, and the Bambu catalog map. This page is the tooling half.
 display name (`Bambulab`). Renaming a preset changes its `setting_id`; renaming a filament's alias, or
 editing its `filament_vendor` or `filament_type`, also changes its `filament_id`, and the old id is not
 forwarded. Renaming a printer model, or moving it to another bundle, changes its `model_id` the same
-way. BBL's models are the exception: they keep the codes their printers report (`N1`), which the tool
-never writes.
+way. BBL's and Flashforge's models are the exception: they keep the codes their printers know them by
+(`N1`, `Flashforge-Creator-5-Pro`), which the tool never writes.
 
 ## The tool
 
