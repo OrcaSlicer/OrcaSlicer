@@ -136,7 +136,8 @@ double max_difference(const std::vector<double> &a, const std::vector<double> &b
 TEST_CASE("Regions with different overhang wall speeds get walls of their own", "[Perimeters]")
 {
     const std::string option = GENERATE(as<std::string>{}, "bridge_speed", "bridge_volumetric_flow", "enable_overhang_speed",
-                                        "overhang_2_4_speed", "slowdown_for_curled_perimeters");
+                                        "allow_overhang_speedup", "overhang_0_4_speed", "overhang_2_4_speed",
+                                        "slowdown_for_curled_perimeters");
     CAPTURE(option);
     Print print;
     Model model;
@@ -152,6 +153,12 @@ TEST_CASE("Regions with different overhang wall speeds get walls of their own", 
     else if (option == "enable_overhang_speed")
         for (unsigned char &value : changed.enable_overhang_speed.values)
             value = ! value;
+    else if (option == "allow_overhang_speedup")
+        for (unsigned char &value : changed.allow_overhang_speedup.values)
+            value = ! value;
+    else if (option == "overhang_0_4_speed")
+        for (FloatOrPercent &value : changed.overhang_0_4_speed.values)
+            value.value += 10.;
     else if (option == "overhang_2_4_speed")
         for (FloatOrPercent &value : changed.overhang_2_4_speed.values)
             value.value += 10.;
@@ -160,6 +167,128 @@ TEST_CASE("Regions with different overhang wall speeds get walls of their own", 
             value = ! value;
     CHECK(Layer::is_perimeter_compatible(print, PrintRegion(config), PrintRegion(config)));
     CHECK_FALSE(Layer::is_perimeter_compatible(print, PrintRegion(config), PrintRegion(changed)));
+}
+
+// Regression: with overhang speed off, the overhang speed-up settings change nothing, yet regions that differed only in
+// them got walls of their own, and a spiral vase height range with such parts could not be sliced.
+TEST_CASE("Regions with overhang speed off share walls whatever their overhang speed-up settings", "[Perimeters]")
+{
+    const std::string option = GENERATE(as<std::string>{}, "allow_overhang_speedup", "overhang_0_4_speed");
+    CAPTURE(option);
+    Print print;
+    Model model;
+    init_print({ cube(20) }, print, model);
+    PrintRegionConfig config = print.objects().front()->printing_region(0).config();
+    for (unsigned char &value : config.enable_overhang_speed.values)
+        value = false;
+    PrintRegionConfig changed = config;
+    if (option == "allow_overhang_speedup")
+        for (unsigned char &value : changed.allow_overhang_speedup.values)
+            value = ! value;
+    else
+        for (FloatOrPercent &value : changed.overhang_0_4_speed.values)
+            value.value += 10.;
+    CHECK(Layer::is_perimeter_compatible(print, PrintRegion(config), PrintRegion(changed)));
+}
+
+// Regression: on a printer with more than one nozzle, whether overhang speed is on was read at the nozzle of the next
+// filament, or at the first nozzle for the last filament, since get_extruder_id() takes a zero-based filament id, and
+// only for one of the two regions. Regions that differ in their overhang speed-up settings then shared walls although
+// the nozzle that prints them has overhang speed on, or kept walls of their own although it has it off.
+TEST_CASE("Regions with other overhang speed-up settings share walls only where neither has overhang speed on at the "
+          "wall nozzle", "[Perimeters]")
+{
+    // The one-based nozzle of each filament: each on a nozzle of its own, in order and swapped.
+    const std::vector<int> filament_map  = GENERATE(values<std::vector<int>>({ { 1, 2 }, { 2, 1 } }));
+    const int              wall_filament = GENERATE(1, 2);
+    // Whether each region has overhang speed on at the nozzle that prints the walls.
+    const bool             first_on      = GENERATE(false, true);
+    const bool             second_on     = GENERATE(false, true);
+    const std::string      option        = GENERATE(as<std::string>{}, "allow_overhang_speedup", "overhang_0_4_speed");
+    CAPTURE(filament_map, wall_filament, first_on, second_on, option);
+    DynamicPrintConfig two_nozzles = multifilament_config(2, {
+        { "nozzle_diameter",                "0.4,0.4" },
+        { "printer_extruder_id",            "1,2" },
+        { "printer_extruder_variant",       "Direct Drive Standard;Direct Drive Standard" },
+        { "extruder_printable_height",      "0,0" },
+        { "single_extruder_multi_material", 0 },
+        { "filament_map_mode",              "Manual" },
+        { "enable_prime_tower",             0 },
+    });
+    two_nozzles.set_key_value("filament_map", new ConfigOptionInts(filament_map));
+    size_flush_to_nozzles(two_nozzles);
+    Print print;
+    Model model;
+    init_print({ cube(20) }, print, model, two_nozzles);
+    REQUIRE(print.get_filament_maps() == filament_map);
+
+    PrintRegionConfig config = print.objects().front()->printing_region(0).config();
+    config.outer_wall_filament_id.value = wall_filament;
+    config.inner_wall_filament_id.value = wall_filament;
+    // Zero-based, as the per-nozzle values are indexed. At the other nozzle both regions have overhang speed the other
+    // way round from the first region at the wall nozzle.
+    const size_t wall_nozzle = size_t(filament_map[wall_filament - 1] - 1);
+    config.enable_overhang_speed.values              = { !first_on, !first_on };
+    config.enable_overhang_speed.values[wall_nozzle] = first_on;
+    PrintRegionConfig changed = config;
+    changed.enable_overhang_speed.values[wall_nozzle] = second_on;
+    if (option == "allow_overhang_speedup")
+        for (unsigned char &value : changed.allow_overhang_speedup.values)
+            value = ! value;
+    else
+        for (FloatOrPercent &value : changed.overhang_0_4_speed.values)
+            value.value += 10.;
+    const bool shared = Layer::is_perimeter_compatible(print, PrintRegion(config), PrintRegion(changed));
+    CHECK(shared == (!first_on && !second_on));
+}
+
+// Regression: whether overhang speed is on was read only at the nozzle of the outer wall. Where the inner walls print
+// with a filament on another nozzle that has it on, regions that differ in their overhang speed-up settings there
+// shared walls, and the inner walls of one region printed with the other's settings.
+TEST_CASE("Regions with other overhang speed-up settings keep walls of their own where overhang speed is on at the "
+          "inner wall's nozzle", "[Perimeters]")
+{
+    // The outer wall's filament; the inner walls print with the other one, on the other nozzle.
+    const int         outer_filament = GENERATE(1, 2);
+    // With a single wall loop the inner wall's filament prints nothing, so its nozzle does not count.
+    const int         wall_loops     = GENERATE(1, 2);
+    const std::string option         = GENERATE(as<std::string>{}, "allow_overhang_speedup", "overhang_0_4_speed");
+    CAPTURE(outer_filament, wall_loops, option);
+    DynamicPrintConfig two_nozzles = multifilament_config(2, {
+        { "nozzle_diameter",                "0.4,0.4" },
+        { "printer_extruder_id",            "1,2" },
+        { "printer_extruder_variant",       "Direct Drive Standard;Direct Drive Standard" },
+        { "extruder_printable_height",      "0,0" },
+        { "single_extruder_multi_material", 0 },
+        { "filament_map_mode",              "Manual" },
+        { "enable_prime_tower",             0 },
+    });
+    const std::vector<int> filament_map = { 1, 2 };
+    two_nozzles.set_key_value("filament_map", new ConfigOptionInts(filament_map));
+    size_flush_to_nozzles(two_nozzles);
+    Print print;
+    Model model;
+    init_print({ cube(20) }, print, model, two_nozzles);
+    REQUIRE(print.get_filament_maps() == filament_map);
+
+    PrintRegionConfig config = print.objects().front()->printing_region(0).config();
+    config.outer_wall_filament_id.value = outer_filament;
+    config.inner_wall_filament_id.value = 3 - outer_filament;
+    config.wall_loops.value             = wall_loops;
+    // Zero-based, as the per-nozzle values are indexed; each filament is on its own nozzle. Overhang speed is on only
+    // where the inner walls print.
+    const size_t outer_nozzle = size_t(outer_filament - 1);
+    config.enable_overhang_speed.values               = { true, true };
+    config.enable_overhang_speed.values[outer_nozzle] = false;
+    PrintRegionConfig changed = config;
+    if (option == "allow_overhang_speedup")
+        for (unsigned char &value : changed.allow_overhang_speedup.values)
+            value = ! value;
+    else
+        for (FloatOrPercent &value : changed.overhang_0_4_speed.values)
+            value.value += 10.;
+    const bool shared = Layer::is_perimeter_compatible(print, PrintRegion(config), PrintRegion(changed));
+    CHECK(shared == (wall_loops == 1));
 }
 
 // The area every layer of the object keeps clear of the walls for gap fill and concentric infill.

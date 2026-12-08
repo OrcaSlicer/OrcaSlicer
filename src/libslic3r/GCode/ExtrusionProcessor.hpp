@@ -168,6 +168,10 @@ std::vector<ExtendedPoint<L::Dim>> estimate_points_properties(const POINTS&     
     auto slower_or_cooled = [&distance_to_speed, &fan_on](float a, float b) {
         return distance_to_speed(a) < distance_to_speed(b) - 1.f || (fan_on(a) && !fan_on(b));
     };
+    // Whether an overhang distance prints faster than a supported point, beyond the 1mm/sec gcode.cpp tolerance.
+    auto speeds_up = [&distance_to_speed](float distance) {
+        return distance_to_speed(distance) > distance_to_speed(0.f) + 1.f;
+    };
 
     // ORCA: Interior sampling
     // The passes below infer the support under a span from its endpoints alone, so a part that is supported
@@ -179,12 +183,12 @@ std::vector<ExtendedPoint<L::Dim>> estimate_points_properties(const POINTS&     
     // which samples would change the G-code.
     if (PREV_LAYER_BOUNDARY_OFFSET && ADD_INTERSECTIONS && distance_to_speed && (min_distance > 0 || fan_overlap_threshold >= 0.f || preserve_speedups)) {
         // Probe at least this densely before treating matching samples as evidence that a span is uniform. The
-        // segmentation pass below only splits lines of 2mm or more, and every pass here drops points closer
-        // together than min_spacing, so finer discovery would not produce a more precise transition.
+        // segmentation pass below splits a slowdown only on lines of 2mm or more, and every pass here drops points
+        // closer together than min_spacing, so finer discovery would not produce a more precise transition. A
+        // speed-up only the middle of a shorter line reads goes unseen, and that line prints at its ends' speed.
         const double max_probe_spacing = std::max(2., 4. * min_spacing);
         // A backstop for that length test, which on a non-finite length would never be met.
         constexpr int max_bisection_depth = 10;
-        const float supported_speed = distance_to_speed(0.f);
 
         // Part of a segment still to bisect: its positions along the segment and bisections left.
         struct Subspan { double t0, t1; int depth; };
@@ -234,7 +238,7 @@ std::vector<ExtendedPoint<L::Dim>> estimate_points_properties(const POINTS&     
                     const float after     = at_end ? next.distance : interior[i + 1].second;
                     // Retain interior slowdowns, fan switches and speed-ups. Supported samples
                     // between slow corners still rely on the endpoint segmentation below.
-                    const bool speedup = preserve_speedups && distance_to_speed(sample) > supported_speed + 1.f;
+                    const bool speedup = preserve_speedups && speeds_up(sample);
                     const bool worth_before = !same_speed_and_fan(sample, before) && (!at_start || slower_or_cooled(sample, before) || speedup);
                     const bool worth_after  = !same_speed_and_fan(sample, after) && (!at_end || slower_or_cooled(sample, after) || speedup);
                     if (worth_before || worth_after)
@@ -278,11 +282,17 @@ std::vector<ExtendedPoint<L::Dim>> estimate_points_properties(const POINTS&     
                 // slower or cooled compared with a supported point (overhang distance 0). Deciding on how the end
                 // prints, rather than on its overhang distance against min_distance, also catches an end whose overhang
                 // distance is exactly where the slowdown begins, such as an outline crossing at half a line width.
-                // Speed-up transitions also need cuts to separate faster spans from supported ones.
+                // Speed-up transitions also need cuts to separate faster spans from supported ones. A line where only
+                // one end speeds up needs them under 2mm too, wherever it leaves room for a cut: a stretch prints fast
+                // only between two fast readings, so a speed-up read at a single point, such as the probe in the middle
+                // of a short wall with supported ends, would otherwise print at its neighbours' speed.
                 // Without distance_to_speed, split every line over 4mm.
+                const bool speed_changes = distance_to_speed && preserve_speedups &&
+                                           !same_speed_and_fan(curr.distance, next.distance);
                 const bool split_line = distance_to_speed ?
-                    line_len >= 2.f && (slower_or_cooled(curr.distance, 0.f) || slower_or_cooled(next.distance, 0.f) ||
-                        (preserve_speedups && !same_speed_and_fan(curr.distance, next.distance))) :
+                    (line_len >= 2.f && (slower_or_cooled(curr.distance, 0.f) || slower_or_cooled(next.distance, 0.f) ||
+                                         speed_changes)) ||
+                        (speed_changes && speeds_up(curr.distance) != speeds_up(next.distance)) :
                     line_len > 4.0f;
                 if (split_line) {
                     // Each end's piece is that end's overhang distance plus 1.5 line widths (3 * boundary_offset) long:
@@ -320,9 +330,25 @@ std::vector<ExtendedPoint<L::Dim>> estimate_points_properties(const POINTS&     
                             keep[1] = !same_speed_and_fan(cut[1].distance, keep[0] ? cut[0].distance : curr.distance) ||
                                       !same_speed_and_fan(cut[1].distance, next.distance);
                         // Two cuts closer together than min_spacing would leave a micro segment between them, so only the
-                        // first is kept.
-                        if (keep[0] && keep[1] && (cut[1].position - cut[0].position).norm() <= min_spacing)
-                            keep[1] = false;
+                        // first is kept. Where either speeds up, the one that matters more is kept instead, whichever
+                        // way the line runs: one that slows down or turns the fan on, then the faster speed-up.
+                        if (keep[0] && keep[1] && (cut[1].position - cut[0].position).norm() <= min_spacing) {
+                            auto rank = [&](float distance) {
+                                return slower_or_cooled(distance, 0.f) ? 2 : speeds_up(distance) ? 1 : 0;
+                            };
+                            const int rank0 = rank(cut[0].distance);
+                            const int rank1 = rank(cut[1].distance);
+                            if (preserve_speedups && (rank0 == 1 || rank1 == 1) &&
+                                (rank1 > rank0 ||
+                                 (rank1 == rank0 &&
+                                  distance_to_speed(cut[1].distance) > distance_to_speed(cut[0].distance) + 1.f))) {
+                                keep[0] = false;
+                                // Without the first cut, the second lies between the line's two ends.
+                                keep[1] = !same_speed_and_fan(cut[1].distance, curr.distance) ||
+                                          !same_speed_and_fan(cut[1].distance, next.distance);
+                            } else
+                                keep[1] = false;
+                        }
                     }
                     for (int k = 0; k < 2; ++k)
                         if (keep[k])
