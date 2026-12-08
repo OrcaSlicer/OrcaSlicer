@@ -84,6 +84,9 @@ InstallDir "${MACHINE_DIR}"
 !define MUI_ICON   "${__FILEDIR__}\..\..\resources\images\OrcaSlicer.ico"
 !define MUI_UNICON "${MUI_ICON}"
 !define MUI_ABORTWARNING
+; MUI2 defines .onUserAbort itself, so the updater's abort handling is a hook
+; that MUI2 calls from it.
+!define MUI_CUSTOMFUNCTION_ABORT OnInstallAbort
 
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_LICENSE "${__FILEDIR__}\..\..\LICENSE.txt"
@@ -629,8 +632,8 @@ FunctionEnd
 
 ; A wizard the user closes without finishing still answers the copy that waits
 ; for it, which would otherwise time out. A result that was already written is
-; left alone.
-Function .onUserAbort
+; left alone. MUI2 calls this from its own .onUserAbort.
+Function OnInstallAbort
   StrCmp $ResultWritten "1" on_user_abort_done
   !insertmacro SetResult 2 user_abort
 on_user_abort_done:
