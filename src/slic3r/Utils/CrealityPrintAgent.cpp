@@ -1,5 +1,6 @@
 #include "CrealityPrintAgent.hpp"
 #include "CrealityPrint.hpp"
+#include "PrintHost.hpp"
 #include "MoonrakerPrinterAgent.hpp"
 #include "IPrinterAgent.hpp"
 #include "NetworkAgentFactory.hpp"
@@ -16,6 +17,7 @@
 #include "libslic3r/Config.hpp"
 #include <exception>
 #include <nlohmann/json.hpp>
+#include <wx/string.h>
 
 #include <algorithm>
 #include <cctype>
