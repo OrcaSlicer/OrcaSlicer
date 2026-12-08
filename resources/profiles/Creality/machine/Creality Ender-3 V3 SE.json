@@ -1,7 +1,7 @@
 {
 	"type": "machine_model",
 	"name": "Creality Ender-3 V3 SE",
-	"model_id": "Creality-Ender3-V3-SE",
+	"model_id": "creality-creality-ender-3-v3-se",
 	"nozzle_diameter": "0.2;0.4;0.6;0.8",
 	"machine_tech": "FFF",
 	"family": "Creality",
