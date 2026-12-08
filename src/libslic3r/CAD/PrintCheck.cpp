@@ -4,11 +4,15 @@
 #include <array>
 #include <cmath>
 #include <map>
+#include <math.h>
 #include <stdexcept>
 
-#include <TopAbs.hxx>
+#include <TopAbs_ShapeEnum.hxx>
 #include <TopExp_Explorer.hxx>
+#include <TopoDS_Shape.hxx>
 
+#include "libslic3r/BoundingBox.hpp"
+#include "libslic3r/Point.hpp"
 #include "libslic3r/TriangleMesh.hpp"
 
 namespace Slic3r { namespace PrintCheck {

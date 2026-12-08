@@ -8,8 +8,8 @@ Its design is the test_cad_curve_sweep entry of tools/mcp/test-entries/design.md
 Every part makes its own project and design, and O is the design's modeling_origin, (125, 125, 0). The curve's points
 are written from O, as every position a reply gives is read back through it. The path
 is the straight 30 from O up, so the tube the circle of radius 2 sweeps along it is a closed form, pi 4 30, held to
-1e-2 on its volume and to 1e-2 on the corners of its bounding box (the display mesh). `smooth` and `closed` are left alone, as is a path
-with a corner. The file check saves its part to curve.3mf in a temporary folder; the last design is left
+1e-2 on its volume and to 1e-2 on the corners of its bounding box (the display mesh). A second path turns a corner, and its tube
+is held to its volume within 5% and to reaching the curve's end. `smooth` and `closed` are left alone. The file check saves its part to curve.3mf in a temporary folder; the last design is left
 unsaved. Exits 0 when every check passes.
 """
 

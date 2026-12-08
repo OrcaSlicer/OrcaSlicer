@@ -1168,7 +1168,7 @@ every argument, its default and its range are in the command's schema.
 | `sketch_offset` | An offset copy of lines, arcs and circles; one entity's copy is bound Parallel or Concentric to it | `distance`, `entities` |
 | `sketch_transform` | Move, rotate or scale entities | `type`: move, rotate, scale; `dx`, `dy`; `angle`; `scale`; `pivot`; `entities` |
 | `sketch_blend_curve` | A smooth curve joining the ends of two entities of a committed sketch | `sketch`, `ent_a`, `end_a`, `ent_b`, `end_b` |
-| `construct_curve_3d` | A 3D polyline or spline through points in world coordinates, a path for `solid_sweep` | `points`, `smooth`, `closed` |
+| `construct_curve_3d` | A 3D polyline or spline through points measured from the modeling origin, a path for `solid_sweep` | `points`, `smooth`, `closed` |
 | `sketch_toggle_construction` | Switch entities between construction and normal | `entities` |
 | `sketch_delete` | Delete entities | `entities` |
 | `sketch_repair` | Weld endpoints that nearly meet and constrain them coincident, so loops close | `tolerance`, `ignore_construction` |
