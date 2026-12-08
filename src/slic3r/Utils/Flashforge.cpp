@@ -39,6 +39,7 @@
 #include <nlohmann/json.hpp>
 #include <wx/string.h>
 
+#include "FlashforgeDeviceServer.hpp"
 #include "FlashforgeGX.hpp"
 #include "Http.hpp"
 #include "PrintHost.hpp"
@@ -262,6 +263,25 @@ Flashforge::Flashforge(DynamicPrintConfig *config)
 
 const char *Flashforge::get_name() const { return "Flashforge"; }
 
+std::string Flashforge::get_print_host_webui(DynamicPrintConfig *config)
+{
+    if (config == nullptr)
+        return {};
+
+    // Explicit Device UI override (camera URL, external bridge, etc.) wins.
+    std::string override_url = config->opt_string("print_host_webui");
+    if (!override_url.empty())
+        return override_url;
+
+    const std::string host = config->opt_string("print_host");
+    if (host.empty())
+        return {};
+
+    // Prefer the built-in localhost device dashboard over bare http://print_host,
+    // which connection-refuses on stock Flashforge firmware (#6106).
+    return FlashforgeDeviceServer::instance().ensure_url_for_host(host, "8899");
+}
+
 bool Flashforge::discover_printers(std::vector<FlashforgeDiscoveredPrinter> &printers, wxString &msg, int timeout_ms, int idle_timeout_ms, int max_retries)
 {
     printers.clear();
@@ -399,6 +419,9 @@ bool Flashforge::upload(PrintHostUpload upload_data, ProgressFn progress_fn, Err
 {
     if (uses_local_api())
         return upload_local_api(std::move(upload_data), std::move(progress_fn), std::move(error_fn));
+
+    // Hold the console exclusively: Device View snapshots on 8899 will corrupt M28 otherwise.
+    FlashforgeDeviceServer::PrinterIoLock printer_lock;
 
     Utils::TCPConsole client(m_host, m_console_port);
     client.set_line_delimiter("\r\n");
