@@ -14,6 +14,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -1254,6 +1255,20 @@ TEST_CASE("The camera is the first enabled webcam the player can open", "[Moonra
                                   {{"service", "mjpegstreamer"}, {"stream_url", "/two"}}});
         CHECK(camera.url == "http://192.0.2.10/two");
     }
+    SECTION("The webcam's flip and rotation give the camera's orientation")
+    {
+        const auto camera = pick({{{"service", "mjpegstreamer"}, {"stream_url", "/one"}, {"flip_horizontal", true},
+                                   {"flip_vertical", true}, {"rotation", 90}}});
+        CHECK(camera.orientation.flip_horizontal);
+        CHECK(camera.orientation.flip_vertical);
+        CHECK(camera.orientation.rotation == 90);
+        CHECK(pick({{{"service", "mjpegstreamer"}, {"stream_url", "/one"}}}).orientation.is_identity());
+        // A rotation other than a quarter turn, or a value of the wrong type, is none
+        const auto odd = pick({{{"service", "mjpegstreamer"}, {"stream_url", "/one"}, {"flip_horizontal", "yes"}, {"rotation", 45}}});
+        CHECK(odd.orientation.is_identity());
+        // A snapshot camera has its orientation too
+        CHECK(pick({{{"service", "webrtc-camerastreamer"}, {"snapshot_url", "/s.jpg"}, {"rotation", 270}}}).orientation.rotation == 270);
+    }
     SECTION("No webcam, no camera")
     {
         CHECK(pick(nlohmann::json::array()).mode == CameraStreamMode::none);
@@ -1328,6 +1343,21 @@ TEST_CASE("Status reports show the chamber LED as the chamber light and the cham
     CHECK_FALSE(MoonrakerPrinterAgent::build_print_payload({{"led cavity_led", {{"color_data", {{1, 1, 1, 1}}}}}}, {}, true)
                     .at("print")
                     .contains("lights_report"));
+}
+
+TEST_CASE("The chamber sensor is the one named chamber, else one with chamber in its name", "[MoonrakerPrinterAgent][Status]")
+{
+    const std::string preferred = "temperature_sensor chamber";
+    const auto        find      = [&](const std::set<std::string>& objects) { return MoonrakerPrinterAgent::find_chamber_sensor(objects, preferred); };
+    CHECK(find({"temperature_sensor chamber_temp", "temperature_sensor chamber"}) == preferred);
+    CHECK(find({"extruder", "temperature_sensor Chamber_Temp"}) == "temperature_sensor Chamber_Temp");
+    CHECK(find({"heater_generic chamber_heater"}) == "heater_generic chamber_heater");
+    CHECK(find({"temperature_fan chamber_fan"}) == "temperature_fan chamber_fan");
+    // Only objects that read a temperature, and only by the name after the type
+    CHECK(find({"led chamber_light", "fan_generic chamber_fan", "temperature_sensor mcu"}).empty());
+    CHECK(find({}).empty());
+    // An agent that has no chamber sensor gets none
+    CHECK(MoonrakerPrinterAgent::find_chamber_sensor({"temperature_sensor chamber"}, "").empty());
 }
 
 TEST_CASE("The printed file's thumbnail is its largest one, in the file's folder", "[MoonrakerPrinterAgent][Status]")

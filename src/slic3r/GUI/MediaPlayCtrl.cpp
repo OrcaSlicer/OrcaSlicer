@@ -406,6 +406,10 @@ void MediaPlayCtrl::Play()
 
     auto printer_agent = agent ? agent->get_printer_agent() : nullptr;
     const bool is_bbl = (printer_agent ? printer_agent->get_agent_info().id : "") == BBL_PRINTER_AGENT_ID;
+    const CameraOrientation orientation = printer_agent ? printer_agent->get_camera_orientation() : CameraOrientation{};
+    m_media_ctrl->SetOrientation(orientation);
+    if (auto *web_ctrl = dynamic_cast<WebMediaController *>(m_web_ctrl))
+        web_ctrl->set_orientation(orientation);
 
     if (!is_bbl) {
         const bool is_webrtc = mode == CameraStreamMode::webrtc;

@@ -1974,7 +1974,7 @@ void MoonrakerPrinterAgent::run_status_stream(std::string dev_id, std::string ba
                 if (const std::string led = chamber_led(); !led.empty() && this->available_objects.count("led " + led) != 0) {
                     subscribe_objects.insert("led " + led);
                 }
-                if (const std::string sensor = chamber_sensor(); !sensor.empty() && this->available_objects.count(sensor) != 0) {
+                if (const std::string sensor = find_chamber_sensor(this->available_objects, chamber_sensor()); !sensor.empty()) {
                     subscribe_objects.insert(sensor);
                 }
 
@@ -2250,7 +2250,8 @@ void MoonrakerPrinterAgent::update_status_cache(const nlohmann::json& updates)
 
 nlohmann::json MoonrakerPrinterAgent::build_print_payload_locked() const
 {
-    nlohmann::json payload = build_print_payload(status_cache, available_objects, has_storage.load(), chamber_led(), chamber_sensor());
+    nlohmann::json payload = build_print_payload(status_cache, available_objects, has_storage.load(), chamber_led(),
+                                                 find_chamber_sensor(available_objects, chamber_sensor()));
     payload["print"]["thumbnail_url"] = job_thumbnail_url;
     return payload;
 }
@@ -2870,6 +2871,12 @@ std::string MoonrakerPrinterAgent::get_camera_url() const
     return camera.url;
 }
 
+CameraOrientation MoonrakerPrinterAgent::get_camera_orientation() const
+{
+    std::lock_guard<std::mutex> lock(camera_mutex);
+    return camera.orientation;
+}
+
 MoonrakerPrinterAgent::CameraSource MoonrakerPrinterAgent::fetch_camera(const std::string&           base_url,
                                                                         const std::string&           api_key,
                                                                         const std::function<bool()>& cancelled) const
@@ -2930,16 +2937,43 @@ MoonrakerPrinterAgent::CameraSource MoonrakerPrinterAgent::pick_webcam(const nlo
         }
         const std::string service = boost::algorithm::to_lower_copy(text(cam, "service"));
         const std::string stream  = absolute(text(cam, "stream_url"));
+        CameraOrientation orientation;
+        orientation.flip_horizontal = cam.contains("flip_horizontal") && cam["flip_horizontal"].is_boolean() && cam["flip_horizontal"].get<bool>();
+        orientation.flip_vertical   = cam.contains("flip_vertical") && cam["flip_vertical"].is_boolean() && cam["flip_vertical"].get<bool>();
+        if (const int rotation = cam.contains("rotation") && cam["rotation"].is_number_integer() ? cam["rotation"].get<int>() : 0;
+            rotation == 90 || rotation == 180 || rotation == 270) {
+            orientation.rotation = rotation;
+        }
         // The player opens MJPEG over HTTP and RTSP; WebRTC, HLS and the like fall back to the snapshot
         if (boost::algorithm::istarts_with(stream, "rtsp://") || boost::algorithm::istarts_with(stream, "rtsps://")) {
-            return {CameraStreamMode::rtsp, stream};
+            return {CameraStreamMode::rtsp, stream, orientation};
         }
         if (!stream.empty() && (service.empty() || boost::algorithm::starts_with(service, "mjpegstreamer"))) {
-            return {boost::algorithm::istarts_with(stream, "https://") ? CameraStreamMode::https : CameraStreamMode::http, stream};
+            return {boost::algorithm::istarts_with(stream, "https://") ? CameraStreamMode::https : CameraStreamMode::http, stream,
+                    orientation};
         }
         const std::string snapshot = absolute(text(cam, "snapshot_url"));
         if (boost::algorithm::istarts_with(snapshot, "http://") || boost::algorithm::istarts_with(snapshot, "https://")) {
-            return {CameraStreamMode::http_snapshot, snapshot};
+            return {CameraStreamMode::http_snapshot, snapshot, orientation};
+        }
+    }
+    return {};
+}
+
+std::string MoonrakerPrinterAgent::find_chamber_sensor(const std::set<std::string>& objects, const std::string& preferred)
+{
+    if (preferred.empty() || objects.count(preferred) != 0) {
+        return preferred;
+    }
+    for (const std::string& object : objects) {
+        const auto space = object.find(' ');
+        if (space == std::string::npos) {
+            continue;
+        }
+        const std::string type = object.substr(0, space);
+        if ((type == "temperature_sensor" || type == "temperature_fan" || type == "heater_generic") &&
+            boost::algorithm::icontains(object.substr(space + 1), "chamber")) {
+            return object;
         }
     }
     return {};
