@@ -3,7 +3,6 @@
 	"name": "fdm_filament_petg_gf_uv",
 	"inherits": "fdm_filament_common",
 	"from": "system",
-	"filament_id": "OFQQ8S8S",
 	"instantiation": "false",
 	"default_filament_colour": [
 		"#C0CA33"

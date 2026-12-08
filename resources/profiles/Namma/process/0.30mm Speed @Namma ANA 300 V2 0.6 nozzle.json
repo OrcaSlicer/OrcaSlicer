@@ -5,7 +5,7 @@
   "from": "system",
   "setting_id": "fYeWYQnvPIzIIVo8",
   "instantiation": "true",
-  "compatible_printers": ["Namma ANA 300 V2 0.6 nozzle", "Namma ANA 300 V2 0.6 nozzle - Mode Copie", "Namma ANA 300 V2 0.6 nozzle - Mode Miroir"],
+  "compatible_printers": ["Namma ANA 300 V2 0.6 nozzle", "Namma ANA 300 V2 0.6 nozzle - COPY MODE", "Namma ANA 300 V2 0.6 nozzle - MIRROR MODE"],
   "default_acceleration": "4000",
   "outer_wall_acceleration": "2000",
   "travel_acceleration": "7000",

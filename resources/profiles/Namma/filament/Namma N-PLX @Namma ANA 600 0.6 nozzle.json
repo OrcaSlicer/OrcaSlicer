@@ -6,6 +6,6 @@
   "setting_id": "GOUgHPEmuYWHHJ82",
   "filament_id": "OF2dBu39",
   "instantiation": "true",
-  "compatible_printers": ["Namma ANA 600 0.6 nozzle", "Namma ANA 600 0.6 nozzle - Mode Copie", "Namma ANA 600 0.6 nozzle - Mode Miroir"],
+  "compatible_printers": ["Namma ANA 600 0.6 nozzle", "Namma ANA 600 0.6 nozzle - COPY MODE", "Namma ANA 600 0.6 nozzle - MIRROR MODE"],
   "pressure_advance": ["0.032"]
 }

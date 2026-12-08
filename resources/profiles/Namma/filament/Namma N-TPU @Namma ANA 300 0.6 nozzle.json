@@ -7,5 +7,5 @@
   "filament_id": "OFMw1kUo",
   "instantiation": "true",
   "filament_max_volumetric_speed": ["4"],
-  "compatible_printers": ["Namma ANA 300 0.6 nozzle", "Namma ANA 300G 0.6 nozzle", "Namma Lucy 300 0.6 nozzle", "Namma ANA 300 0.6 nozzle - Mode Copie", "Namma ANA 300 0.6 nozzle - Mode Miroir"]
+  "compatible_printers": ["Namma ANA 300 0.6 nozzle", "Namma ANA 300G 0.6 nozzle", "Namma Lucy 300 0.6 nozzle", "Namma ANA 300 0.6 nozzle - COPY MODE", "Namma ANA 300 0.6 nozzle - MIRROR MODE"]
 }

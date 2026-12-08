@@ -3,7 +3,6 @@
 	"name": "fdm_filament_tpu",
 	"inherits": "fdm_filament_common",
 	"from": "system",
-	"filament_id": "OFdnqiSu",
 	"instantiation": "false",
 	"default_filament_colour": [
 		"#8E24AA"

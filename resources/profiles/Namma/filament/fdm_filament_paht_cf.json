@@ -3,7 +3,6 @@
 	"name": "fdm_filament_paht_cf",
 	"inherits": "fdm_filament_common",
 	"from": "system",
-	"filament_id": "OFO8ZlmV",
 	"instantiation": "false",
 	"default_filament_colour": [
 		"#37474F"

@@ -3,7 +3,6 @@
 	"name": "fdm_filament_peek",
 	"inherits": "fdm_filament_common",
 	"from": "system",
-	"filament_id": "OFB0yLna",
 	"instantiation": "false",
 	"default_filament_colour": [
 		"#A1887F"

@@ -3,8 +3,8 @@
 	"name": "fdm_filament_plx",
 	"inherits": "fdm_filament_common",
 	"from": "system",
-	"filament_id": "OFAdEQPC",
 	"instantiation": "false",
+	"filament_type": ["PLA"],
 	"default_filament_colour": [
 		"#3949AB"
 	],

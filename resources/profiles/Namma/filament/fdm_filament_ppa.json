@@ -3,7 +3,6 @@
 	"name": "fdm_filament_ppa",
 	"inherits": "fdm_filament_common",
 	"from": "system",
-	"filament_id": "OFuLMoMY",
 	"instantiation": "false",
 	"default_filament_colour": [
 		"#5C6BC0"

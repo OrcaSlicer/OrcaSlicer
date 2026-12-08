@@ -5,7 +5,7 @@
   "from": "system",
   "setting_id": "a2ZUfKPj0DWfc0I6",
   "instantiation": "true",
-  "compatible_printers": ["Namma ANA 300 0.6 nozzle", "Namma ANA 300 0.6 nozzle - Mode Copie", "Namma ANA 300 0.6 nozzle - Mode Miroir"],
+  "compatible_printers": ["Namma ANA 300 0.6 nozzle", "Namma ANA 300 0.6 nozzle - COPY MODE", "Namma ANA 300 0.6 nozzle - MIRROR MODE"],
   "wall_loops": "4",
   "bottom_shell_layers": "6",
   "bottom_shell_thickness": "1.5",

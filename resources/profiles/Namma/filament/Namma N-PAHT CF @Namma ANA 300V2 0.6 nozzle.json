@@ -6,6 +6,6 @@
   "setting_id": "tuiIBfpUv3jNTRxI",
   "filament_id": "OFOSJVkq",
   "instantiation": "true",
-  "compatible_printers": ["Namma ANA 300 V2 0.6 nozzle", "Namma ANA 300 V2 0.6 nozzle - Mode Copie", "Namma ANA 300 V2 0.6 nozzle - Mode Miroir"],
+  "compatible_printers": ["Namma ANA 300 V2 0.6 nozzle", "Namma ANA 300 V2 0.6 nozzle - COPY MODE", "Namma ANA 300 V2 0.6 nozzle - MIRROR MODE"],
   "pressure_advance": ["0.018"]
 }

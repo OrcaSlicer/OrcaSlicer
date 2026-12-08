@@ -3,7 +3,6 @@
 	"name": "fdm_filament_pps",
 	"inherits": "fdm_filament_common",
 	"from": "system",
-	"filament_id": "OFu1e36p",
 	"instantiation": "false",
 	"default_filament_colour": [
 		"#00897B"

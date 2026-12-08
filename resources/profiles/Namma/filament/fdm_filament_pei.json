@@ -3,7 +3,6 @@
 	"name": "fdm_filament_pei",
 	"inherits": "fdm_filament_common",
 	"from": "system",
-	"filament_id": "OFxAhMBn",
 	"instantiation": "false",
 	"default_filament_colour": [
 		"#FFB300"

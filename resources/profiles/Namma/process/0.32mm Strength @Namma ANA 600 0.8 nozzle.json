@@ -5,7 +5,7 @@
   "from": "system",
   "setting_id": "qX7fac5BhHOgNxWx",
   "instantiation": "true",
-  "compatible_printers": ["Namma ANA 600 0.8 nozzle", "Namma ANA 600 0.8 nozzle - Mode Copie", "Namma ANA 600 0.8 nozzle - Mode Miroir"],
+  "compatible_printers": ["Namma ANA 600 0.8 nozzle", "Namma ANA 600 0.8 nozzle - COPY MODE", "Namma ANA 600 0.8 nozzle - MIRROR MODE"],
   "inner_wall_speed": "80",
   "wall_loops": "4",
   "bottom_shell_layers": "6",

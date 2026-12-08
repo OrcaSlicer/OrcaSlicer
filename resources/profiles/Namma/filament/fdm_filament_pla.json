@@ -3,8 +3,8 @@
 	"name": "fdm_filament_pla",
 	"inherits": "fdm_filament_common",
 	"from": "system",
-	"filament_id": "OFVxqMGd",
 	"instantiation": "false",
+	"filament_type": ["PLA"],
 	"default_filament_colour": [
 		"#1E88E5"
 	],

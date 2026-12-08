@@ -5,7 +5,7 @@
   "from": "system",
   "setting_id": "oNyoqyOYVKsuGrrw",
   "instantiation": "true",
-  "compatible_printers": ["Namma ANA 300 0.6 nozzle", "Namma ANA 300 0.6 nozzle - Mode Copie", "Namma ANA 300 0.6 nozzle - Mode Miroir"],
+  "compatible_printers": ["Namma ANA 300 0.6 nozzle", "Namma ANA 300 0.6 nozzle - COPY MODE", "Namma ANA 300 0.6 nozzle - MIRROR MODE"],
   "gap_infill_speed": "80",
   "initial_layer_infill_speed": "60",
   "support_speed": "80",

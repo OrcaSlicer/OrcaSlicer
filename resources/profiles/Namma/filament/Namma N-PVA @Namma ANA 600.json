@@ -7,5 +7,5 @@
   "filament_id": "OFrml3o5",
   "instantiation": "true",
   "pressure_advance": ["0.018"],
-  "compatible_printers": ["Namma ANA 600 0.8 nozzle", "Namma ANA 600 0.8 nozzle - Mode Copie", "Namma ANA 600 0.8 nozzle - Mode Miroir", "Namma ANA 600 1.0 nozzle", "Namma ANA 600 1.0 nozzle - Mode Copie", "Namma ANA 600 1.0 nozzle - Mode Miroir"]
+  "compatible_printers": ["Namma ANA 600 0.8 nozzle", "Namma ANA 600 0.8 nozzle - COPY MODE", "Namma ANA 600 0.8 nozzle - MIRROR MODE", "Namma ANA 600 1.0 nozzle", "Namma ANA 600 1.0 nozzle - COPY MODE", "Namma ANA 600 1.0 nozzle - MIRROR MODE"]
 }

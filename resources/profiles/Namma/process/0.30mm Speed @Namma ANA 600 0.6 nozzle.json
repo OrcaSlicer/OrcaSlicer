@@ -5,7 +5,7 @@
   "from": "system",
   "setting_id": "LayVPvAqUlKMtAfb",
   "instantiation": "true",
-  "compatible_printers": ["Namma ANA 600 0.6 nozzle", "Namma ANA 600 0.6 nozzle - Mode Copie", "Namma ANA 600 0.6 nozzle - Mode Miroir"],
+  "compatible_printers": ["Namma ANA 600 0.6 nozzle", "Namma ANA 600 0.6 nozzle - COPY MODE", "Namma ANA 600 0.6 nozzle - MIRROR MODE"],
   "default_acceleration": "3000",
   "outer_wall_acceleration": "1800",
   "travel_acceleration": "6000",

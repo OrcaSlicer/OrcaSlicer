@@ -3,7 +3,6 @@
 	"name": "fdm_filament_asa",
 	"inherits": "fdm_filament_common",
 	"from": "system",
-	"filament_id": "OFTW0Fmx",
 	"instantiation": "false",
 	"default_filament_colour": [
 		"#FB8C00"

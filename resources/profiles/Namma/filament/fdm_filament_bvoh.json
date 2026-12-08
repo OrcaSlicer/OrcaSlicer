@@ -3,7 +3,6 @@
 	"name": "fdm_filament_bvoh",
 	"inherits": "fdm_filament_common",
 	"from": "system",
-	"filament_id": "OFu5Iz3Z",
 	"instantiation": "false",
 	"default_filament_colour": [
 		"#F9A825"

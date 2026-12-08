@@ -3,7 +3,6 @@
 	"name": "fdm_filament_soluble",
 	"inherits": "fdm_filament_common",
 	"from": "system",
-	"filament_id": "OFGviElM",
 	"instantiation": "false",
 	"default_filament_colour": [
 		"#FFF176"

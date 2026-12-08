@@ -3,7 +3,6 @@
 	"name": "fdm_filament_easy_v0",
 	"inherits": "fdm_filament_pla",
 	"from": "system",
-	"filament_id": "OFUXASoC",
 	"instantiation": "false",
 	"default_filament_colour": [
 		"#D81B60"

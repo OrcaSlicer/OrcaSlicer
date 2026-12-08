@@ -3,7 +3,6 @@
 	"name": "fdm_filament_pva",
 	"inherits": "fdm_filament_pla",
 	"from": "system",
-	"filament_id": "OFfA0Ax0",
 	"instantiation": "false",
 	"default_filament_colour": [
 		"#FDD835"

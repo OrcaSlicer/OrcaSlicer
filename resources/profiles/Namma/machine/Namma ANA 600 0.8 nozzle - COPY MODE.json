@@ -1,0 +1,16 @@
+{
+  "type": "machine",
+  "name": "Namma ANA 600 0.8 nozzle - COPY MODE",
+  "renamed_from": "Namma ANA 600 0.8 nozzle - Mode Copie",
+  "inherits": "Namma ANA 600 0.8 nozzle",
+  "from": "system",
+  "setting_id": "a7Gfn8t95R039Tz6",
+  "instantiation": "true",
+  "nozzle_diameter": ["0.8"],
+  "printer_model": "Namma ANA 600",
+  "printer_variant": "0.8",
+  "default_filament_profile": ["Namma N-ABS @Namma ANA 600"],
+  "default_print_profile": "0.32mm Standard @Namma ANA 600 0.8 nozzle",
+  "machine_start_gcode": "M220 S100\nG92 E0\nM140 S[first_layer_bed_temperature] ; set bed temp\n\nG10 P0 S{nozzle_temperature[0]}\nG10 P1 S{nozzle_temperature[0]}\n\nM98 P\"0:/sys/start_print_ANA.g\" T2 X{first_layer_print_min[0]} Y{first_layer_print_min[1]} C{chamber_minimal_temperature[0]} D{nozzle_diameter[0]} F{nozzle_diameter[0]}{if filament_notes[0] != \"\"} K\"{filament_notes[0]}\" L\"{filament_notes[0]}\"{endif}",
+  "printable_area": ["0x0", "295x0", "295x600", "0x600"]
+}
