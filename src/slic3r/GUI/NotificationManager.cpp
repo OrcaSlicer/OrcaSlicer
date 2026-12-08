@@ -632,6 +632,15 @@ void NotificationManager::PopNotification::init()
 	if (ImGui::GetFont() == nullptr)
 		return;
 
+	// Text is measured with the font ImGuiWrapper::new_frame() builds on the first ImGui frame. A
+	// notification pushed or updated before that (the app starts on Home, and slicing or arranging
+	// begins before the 3D view is drawn) is measured in render(), which inits it again because its
+	// line height then differs from the font's.
+	if (ImGui::GetFont() == nullptr) {
+		m_line_height = 0.f;
+		return;
+	}
+
 	count_spaces();
 	count_lines();
 
@@ -824,6 +833,24 @@ void NotificationManager::PopNotification::render_hypertext(ImGuiWrapper& imgui,
                                         IM_COL32((int) (HyperColor.x * 255), (int) (HyperColor.y * 255), (int) (HyperColor.z * 255),
                                                  (int) (HyperColor.w * 255.f * (m_state == EState::FadingOut ? m_current_fade_opacity : 1.f))));
 
+}
+
+float NotificationManager::PopNotification::render_text_lines(ImGuiWrapper& imgui)
+{
+	const float starting_y = m_line_height / 2;
+	size_t last_end = 0;
+	for (size_t i = 0; i < m_endlines.size(); i++) {
+		if (m_text1.size() >= m_endlines[i]) {
+			const std::string line = m_text1.substr(last_end, m_endlines[i] - last_end);
+			last_end = m_endlines[i];
+			if (m_text1.size() > m_endlines[i])
+				last_end += (m_text1[m_endlines[i]] == '\n' || m_text1[m_endlines[i]] == ' ' ? 1 : 0);
+			ImGui::SetCursorPosX(m_left_indentation);
+			ImGui::SetCursorPosY(starting_y + i * m_line_height);
+			imgui.text(line.c_str());
+		}
+	}
+	return starting_y + m_endlines.size() * m_line_height;
 }
 
 void NotificationManager::PopNotification::render_hyperlink_action(ImGuiWrapper& imgui, float text_x, float text_y,
@@ -2327,6 +2354,13 @@ void NotificationManager::push_exporting_finished_notification(const std::string
 	set_slicing_progress_hidden();
 }
 
+void NotificationManager::push_file_saved_notification(const std::string& text, const std::string& path, const std::string& dir_path)
+{
+    close_notification_of_type(NotificationType::ExportFinished);
+    NotificationData data{ NotificationType::ExportFinished, NotificationLevel::RegularNotificationLevel, 20, text + "\n" + path };
+    push_notification_data(std::make_unique<NotificationManager::ExportFinishedNotification>(data, m_id_provider, m_evt_handler, false, path, dir_path), 0);
+}
+
 void NotificationManager::push_import_finished_notification(const std::string& path, const std::string& dir_path, bool on_removable)
 {
     close_notification_of_type(NotificationType::ExportFinished);
@@ -2442,6 +2476,36 @@ void NotificationManager::SharedProfilesNotification::render_hypertext(ImGuiWrap
 	    render_hyperlink_action(imgui, text_x, text_y, text, "##browse_btn", [this] { if (on_text_click()) close(); });
 }
 
+void NotificationManager::PreviewSlowRenderNotification::init()
+{
+	PopNotification::init();
+	// A row for each link, so that a long translation of one does not push the other out.
+	m_lines_count = m_lines_count + 2;
+}
+
+void NotificationManager::PreviewSlowRenderNotification::render_text(ImGuiWrapper& imgui,
+	const float win_size_x, const float win_size_y,
+	const float win_pos_x, const float win_pos_y)
+{
+	const float x_offset = m_left_indentation;
+	const float action_y = render_text_lines(imgui);
+	// TRN Links in the slow preview notification. "Shell only" and "Solid model" are options of "Simplify preview while dragging" in Preferences.
+	const std::string use_text = m_mode == "solid" ? _u8L("Use Solid model") : _u8L("Use Shell only");
+	render_hyperlink_action(imgui, x_offset, action_y, use_text, "##preview_slow_use", [this] {
+		wxGetApp().CallAfter([mode = m_mode] {
+			if (Plater* plater = wxGetApp().plater())
+				if (GLCanvas3D* canvas = plater->get_preview_canvas3D())
+					canvas->apply_preview_reduced_detail_mode(mode);
+		});
+		close();
+	});
+	render_hyperlink_action(imgui, x_offset, action_y + m_line_height, _u8L("Don't show again"), "##preview_slow_dont_show", [this] {
+		wxGetApp().app_config->set_bool("show_preview_slow_render_hint", false);
+		wxGetApp().app_config->save();
+		close();
+	});
+}
+
 void NotificationManager::OrcaSyncConflictNotification::init()
 {
 	PopNotification::init();
@@ -2453,25 +2517,8 @@ void NotificationManager::OrcaSyncConflictNotification::render_text(ImGuiWrapper
 	const float win_size_x, const float win_size_y,
 	const float win_pos_x, const float win_pos_y)
 {
-	float x_offset = m_left_indentation;
-	float shift_y = m_line_height;
-	float starting_y = m_line_height / 2;
-
-	int last_end = 0;
-	std::string line;
-	for (size_t i = 0; i < m_endlines.size(); i++) {
-		if (m_text1.size() >= m_endlines[i]) {
-			line = m_text1.substr(last_end, m_endlines[i] - last_end);
-			last_end = m_endlines[i];
-			if (m_text1.size() > m_endlines[i])
-				last_end += (m_text1[m_endlines[i]] == '\n' || m_text1[m_endlines[i]] == ' ' ? 1 : 0);
-			ImGui::SetCursorPosX(x_offset);
-			ImGui::SetCursorPosY(starting_y + i * shift_y);
-			imgui.text(line.c_str());
-		}
-	}
-
-	const float action_y = starting_y + m_endlines.size() * shift_y;
+	const float x_offset = m_left_indentation;
+	const float action_y = render_text_lines(imgui);
 	const std::string pull_text = conflict_code == -3 ? _u8L("Delete") : _u8L("Pull");
 	render_hyperlink_action(imgui, x_offset, action_y, pull_text, "##orca_sync_pull",
 		[this] { if (m_pull_callback && m_pull_callback(m_evt_handler)) close(); });
@@ -2490,6 +2537,18 @@ void NotificationManager::push_shared_profiles_notification(const std::string& e
 		_u8L("Shared profiles may be available for this printer."),
 		_u8L("Browse shared profiles") };
 	push_notification_data(std::make_unique<NotificationManager::SharedProfilesNotification>(data, m_id_provider, m_evt_handler, explore_url), 0);
+}
+
+void NotificationManager::push_preview_slow_render_notification(int fps, const std::string& mode)
+{
+	close_notification_of_type(NotificationType::PreviewSlowRender);
+	const std::string text = mode == "solid" ?
+		// TRN %1% is the measured frame rate. "Solid model" is an option of "Simplify preview while dragging" in Preferences.
+		format(_u8L("The preview is rendering slowly (about %1% fps) while you move it. Solid model draws the objects as solid shapes while dragging so the view moves faster."), fps) :
+		// TRN %1% is the measured frame rate. "Shell only" is an option of "Simplify preview while dragging" in Preferences.
+		format(_u8L("The preview is rendering slowly (about %1% fps) while you move it. Shell only hides the infill while dragging so the view moves faster."), fps);
+	NotificationData data{ NotificationType::PreviewSlowRender, NotificationLevel::RegularNotificationLevel, 0, text };
+	push_notification_data(std::make_unique<NotificationManager::PreviewSlowRenderNotification>(data, m_id_provider, m_evt_handler, mode), 0);
 }
 
 void NotificationManager::push_orca_sync_conflict_notification(const std::string& text,
@@ -3337,6 +3396,8 @@ void NotificationManager::set_in_preview(bool preview)
             notification->hide(preview);
         if (notification->get_type() == NotificationType::SignDetected)
             notification->hide(!preview);
+        if (notification->get_type() == NotificationType::PreviewSlowRender)
+            notification->hide(!preview);
         if (notification->get_type() == NotificationType::BBLObjectInfo)
             notification->hide(preview);
         if (notification->get_type() == NotificationType::BBLSeqPrintInfo)
@@ -3380,6 +3441,35 @@ void NotificationManager::device_ejected()
 			notification->close();
 	}
 }
+std::vector<NotificationSummary> NotificationManager::summaries() const
+{
+    std::vector<NotificationSummary> out;
+    for (const std::unique_ptr<PopNotification>& n : m_pop_notifications) {
+        if (n->is_finished())
+            continue;
+        const NotificationData& data = n->get_data();
+        NotificationSummary     s;
+        s.type = int(data.type);
+        switch (data.level) {
+        case NotificationLevel::ErrorNotificationLevel: s.level = "error"; break;
+        case NotificationLevel::WarningNotificationLevel:
+        case NotificationLevel::SeriousWarningNotificationLevel: s.level = "warning"; break;
+        case NotificationLevel::ProgressBarNotificationLevel: s.level = "progress"; break;
+        case NotificationLevel::HintNotificationLevel: s.level = "hint"; break;
+        default: s.level = "info"; break;
+        }
+        s.text = data.text1;
+        if (!data.hypertext.empty())
+            s.text += " " + data.hypertext;
+        if (!data.text2.empty())
+            s.text += " " + data.text2;
+        if (s.text.find_first_not_of(" \n") == std::string::npos)
+            continue; // progress bars and other notifications without text
+        out.push_back(std::move(s));
+    }
+    return out;
+}
+
 size_t NotificationManager::get_notification_count() const
 {
 	size_t ret = 0;

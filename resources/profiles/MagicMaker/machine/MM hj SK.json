@@ -1,7 +1,7 @@
 {
 	"type": "machine_model",
 	"name": "MM hj SK",
-	"model_id": "MM-hj-SK",
+	"model_id": "magicmaker-mm-hj-sk",
 	"nozzle_diameter": "0.4",
 	"machine_tech": "FFF",
 	"family": "magicmaker",
