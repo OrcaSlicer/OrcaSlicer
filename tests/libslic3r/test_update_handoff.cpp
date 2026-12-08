@@ -948,8 +948,8 @@ TEST_CASE("A failure note written without an install key is still read", "[Updat
     clear_updater_cache_dir();
 }
 
-// The record in the machine hive used to decide this as well. An unelevated install now
-// writes only inside the tree, so whether the tree can be written is the whole question.
+// A per-user tree, which is what a fresh install is, is writable by the account
+// that runs the application.
 TEST_CASE("An install into a writable tree runs without the administrator prompt", "[UpdateHandoff]")
 {
     CHECK_FALSE(Slic3r::Updater::install_needs_elevation(true));

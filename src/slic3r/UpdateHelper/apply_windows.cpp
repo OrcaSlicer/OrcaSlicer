@@ -9,7 +9,6 @@
         #define NOMINMAX
     #endif
     #include <windows.h>
-    #include <sddl.h>
     #include <shellapi.h>
     #include <softpub.h>
     #include <wincrypt.h>
@@ -162,8 +161,8 @@ bool verify_signature(const std::string& artifact_path, std::string& error)
     return true;
 }
 
-// True when this user can write inside the install root. A tree the installer
-// granted this user access to is writable; a protected tree is not. The probe
+// True when this user can write inside the install root. A tree in the user's
+// profile is writable; a protected one under Program Files is not. The probe
 // file goes away with its handle.
 bool install_root_writable(const std::wstring& root)
 {
@@ -194,31 +193,6 @@ std::wstring current_directory()
         return std::wstring();
     directory.resize(written);
     return directory;
-}
-
-// The SID of the account this process runs as, as "S-1-5-...". The helper runs
-// unelevated as the user, so this names the account the installer must give
-// write access to, and not the administrator it may elevate to.
-std::wstring current_user_sid()
-{
-    HANDLE token = nullptr;
-    if (!::OpenProcessToken(::GetCurrentProcess(), TOKEN_QUERY, &token))
-        return std::wstring();
-
-    DWORD needed = 0;
-    ::GetTokenInformation(token, TokenUser, nullptr, 0, &needed);
-    std::vector<BYTE> buffer(needed);
-    const BOOL        read = needed != 0 && ::GetTokenInformation(token, TokenUser, buffer.data(), needed, &needed);
-    ::CloseHandle(token);
-    if (!read)
-        return std::wstring();
-
-    LPWSTR text = nullptr;
-    if (!::ConvertSidToStringSidW(reinterpret_cast<TOKEN_USER*>(buffer.data())->User.Sid, &text))
-        return std::wstring();
-    std::wstring sid(text);
-    ::LocalFree(text);
-    return sid;
 }
 
 enum class InstallerResult { Done, Failed, StillRunning, HandedOff };
@@ -258,10 +232,11 @@ InstallerResult wait_for_installer(HANDLE process, std::string& error)
         }
         if (got_exit && exit_code == 2) {
             // The installer's own code for "nothing was written": the tree was in use, the
-            // stage could not be created, or a leftover of a crashed run could not be
-            // cleared. Its silent message never reaches the user.
+            // stage could not be created, a leftover of a crashed run could not be
+            // cleared, or the administrator prompt was declined. Its silent message
+            // never reaches the user.
             error = "The installer made no changes: another OrcaSlicer window kept the folder in use, "
-                    "or the new files could not be written.";
+                    "the administrator prompt was declined, or the new files could not be written.";
         } else {
             error = "The installer reported a failure (exit code " +
                     std::to_string(static_cast<long long>(got_exit ? exit_code : 1)) + ").";
@@ -285,17 +260,17 @@ InstallerResult run_installer(const std::string& artifact_path, const std::strin
     while (root.size() > 3 && (root.back() == '\\' || root.back() == '/'))
         root.pop_back();
 
-    const std::wstring parameters        = L"/S --tree-named /D=" + boost::nowide::widen(root);
+    const std::wstring directory         = boost::nowide::widen(root);
+    const std::wstring parameters        = L"/S --tree-named /D=" + directory;
 
     const std::wstring file              = boost::nowide::widen(artifact_path);
-    const std::wstring directory         = boost::nowide::widen(root);
     const std::wstring working_directory = current_directory();
     const bool         tree_writable     = install_root_writable(directory);
 
-    // Whether this user can write the tree decides the prompt. An install it
-    // can do writes only inside the tree, never to the machine hive; one it
-    // cannot needs the token before it can move a single file. The record in
-    // the hive does not enter into it any more.
+    // Writability decides who asks for a token, not the scope: this process runs
+    // the installer here, and the installer asks for the token itself when the
+    // tree turns out to be shared. A tree this user cannot write needs it before
+    // a single file can move, so it is asked for here instead.
     if (!install_needs_elevation(tree_writable)) {
         STARTUPINFOW startup;
         ::ZeroMemory(&startup, sizeof(startup));
@@ -322,13 +297,9 @@ InstallerResult run_installer(const std::string& artifact_path, const std::strin
     info.fMask  = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_FLAG_NO_UI;
     info.lpVerb = L"runas";
     info.lpFile = file.c_str();
-    // The installer grants write access to the account named here, not to the
-    // administrator it is running as: an administrator may elevate on someone
-    // else's behalf, and the account that runs OrcaSlicer is this one. It goes
-    // before /D=, which NSIS requires to be last.
-    const std::wstring sid      = current_user_sid();
-    const std::wstring elevated = sid.empty() ? parameters : L"/S --grant-sid=" + sid + L" --tree-named /D=" + directory;
-    info.lpParameters = elevated.c_str();
+    // An all-users tree: the token is taken through the prompt, as the 2.5.x
+    // installer took it, and nothing is granted to anyone afterwards.
+    info.lpParameters = parameters.c_str();
     // Same working directory as the unelevated branch, for the same reason.
     info.lpDirectory = working_directory.empty() ? nullptr : working_directory.c_str();
     info.nShow       = SW_SHOWNORMAL;

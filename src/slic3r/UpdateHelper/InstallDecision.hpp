@@ -3,11 +3,12 @@
 
 // How the Windows helper runs the downloaded installer.
 //
-// The record in the machine hive used to decide this too: a tree the record
-// named was replaced through the administrator prompt even when this user
-// could write to it, because the entry had to be rewritten. An unelevated
-// install now writes only inside the tree, so being unable to write it is the
-// whole question.
+// A fresh install is per-user, under %LOCALAPPDATA%, so the tree is in the
+// user's profile and writable by the account that runs it: an update of it needs
+// no token. A tree outside the profile - Program Files, which the CPack
+// installer used - is not writable, and replacing it goes through the
+// administrator prompt. A shared tree that happens to be writable still takes
+// that prompt, from the installer rather than from here.
 //
 // Pure, so the answer is tested without Windows.
 

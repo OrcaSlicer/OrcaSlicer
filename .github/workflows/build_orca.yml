@@ -721,12 +721,12 @@ jobs:
             exit 1
           }
 
-      # The installer registers its Apps & features entry in one registry view, and a
-      # second entry is invisible until a user opens Control Panel. Install it the way
-      # a user would, read the key back, and uninstall it. No signature is checked, so
-      # this runs on an unsigned pull-request build too. The timeout has to cover the
-      # install and the script's 10-minute wait for the uninstall, or a slow removal
-      # is cut off with the install still on the machine.
+      # A fresh install is per-user, so its Apps & features entry is in the user's own
+      # hive and a machine entry would be a second OrcaSlicer in the list. Install it
+      # the way a user would, read the key back, and uninstall it. No signature is
+      # checked, so this runs on an unsigned pull-request build too. The timeout has to
+      # cover the install and the script's 10-minute wait for the uninstall, or a slow
+      # removal is cut off with the install still on the machine.
       - name: Smoke-test the Windows installer
         if: runner.os == 'Windows' && !vars.SELF_HOSTED && inputs.arch != 'arm64' && inputs.compiler == 'clang'
         working-directory: ${{ github.workspace }}

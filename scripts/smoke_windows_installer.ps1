@@ -4,28 +4,34 @@
     uninstall it again.
 
 .DESCRIPTION
-    The Apps & features entry is one key in one registry view, and a second entry
-    is invisible until a user opens Control Panel. This runs the installer the way
-    a user would, reads the key back, and undoes it. It needs a machine with no
-    OrcaSlicer installed, and an elevated shell, because the installer writes HKLM.
+    A fresh install is per-user: the tree, the Apps & features entry in HKCU and
+    the shortcuts in the user's own profile. This runs the installer the way a
+    user would, reads the entry back, and undoes it. It needs a machine with no
+    OrcaSlicer installed, and no administrator rights: the installer asks for
+    none when it installs per-user.
     No signature is checked here, so an unsigned CI build can run it.
 
 .PARAMETER Installer
     Path to the built OrcaSlicer_Windows_Installer_*.exe.
 
 .PARAMETER Tree
-    Install directory, default %ProgramFiles%\OrcaSlicer.
+    Install directory, default %LOCALAPPDATA%\Programs\OrcaSlicer. A tree outside the
+    user's profile is an all-users install and registers in HKLM instead, which
+    this check does not cover.
 #>
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$Installer,
-    [string]$Tree = (Join-Path $env:ProgramFiles 'OrcaSlicer')
+    [string]$Tree = (Join-Path $env:LOCALAPPDATA 'Programs\OrcaSlicer')
 )
 
 $ErrorActionPreference = 'Stop'
 
-$key64 = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\OrcaSlicer'
-$key32 = 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\OrcaSlicer'
+$key = 'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\OrcaSlicer'
+# The machine entry of an all-users install, which a per-user run must never
+# write and must never remove.
+$keyMachine64 = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\OrcaSlicer'
+$keyMachine32 = 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\OrcaSlicer'
 
 $failures = 0
 function Fail($message) {
@@ -39,12 +45,19 @@ function Ok($message) {
 if (-not (Test-Path -LiteralPath $Installer)) { throw "not found: $Installer" }
 $Installer = (Resolve-Path -LiteralPath $Installer).Path
 if (Test-Path -LiteralPath $Tree) { throw "$Tree is already installed; this check needs a machine without OrcaSlicer" }
-if (Test-Path -LiteralPath $key64) { throw "$key64 exists already; this check needs a machine without OrcaSlicer" }
-if (Test-Path -LiteralPath $key32) { throw "$key32 exists already; this check needs a machine without OrcaSlicer" }
+if (Test-Path -LiteralPath $key) { throw "$key exists already; this check needs a machine without OrcaSlicer" }
+foreach ($machine in $keyMachine64, $keyMachine32) {
+    if (Test-Path -LiteralPath $machine) { throw "$machine exists already; this check needs a machine without OrcaSlicer" }
+}
+
+# /D= names the tree, and --tree-named says a caller chose it: NSIS strips /D=
+# from its own command line, and the installer treats a tree it was not told
+# about as its own default. /D= must come last and unquoted.
+$arguments = @('/S', '--tree-named', "/D=$Tree")
 
 try {
     Write-Host "installing $Installer into $Tree"
-    $install = Start-Process -FilePath $Installer -ArgumentList '/S' -Wait -PassThru
+    $install = Start-Process -FilePath $Installer -ArgumentList $arguments -Wait -PassThru
     # 0 is a finished install. 5 is one that finished and left the previous tree
     # behind, which cannot happen on a clean machine but is still a success.
     if ($install.ExitCode -notin 0, 5) {
@@ -57,16 +70,17 @@ try {
         else { Fail "$Tree\$name is missing" }
     }
 
-    # One entry, in the 32-bit view: the key name is the product, and that is the
-    # view every installer so far has written it in.
-    $has64 = Test-Path -LiteralPath $key64
-    $has32 = Test-Path -LiteralPath $key32
-    if ($has64) { Fail "$key64 exists; the entry belongs in the 32-bit view only" }
-    if (-not $has32) { Fail "$key32 is missing; the installer registered nothing" }
-    if ($has32 -and -not $has64) { Ok "the entry is in the 32-bit view alone" }
+    # One entry, in the user's own hive: a per-user install writes nothing that
+    # needs an administrator, and a machine entry here would be a second
+    # OrcaSlicer for a user who already had one.
+    if (-not (Test-Path -LiteralPath $key)) { Fail "$key is missing; the installer registered nothing" }
+    else { Ok 'the entry is in the user hive' }
+    foreach ($machine in $keyMachine64, $keyMachine32) {
+        if (Test-Path -LiteralPath $machine) { Fail "$machine exists; a per-user install must not write the machine hive" }
+    }
 
-    if ($has32) {
-        $entry = Get-ItemProperty -LiteralPath $key32
+    if (Test-Path -LiteralPath $key) {
+        $entry = Get-ItemProperty -LiteralPath $key
         if ($entry.InstallLocation -eq $Tree) { Ok 'InstallLocation names the tree' }
         else { Fail "InstallLocation is '$($entry.InstallLocation)', expected '$Tree'" }
         if ($entry.DisplayVersion) { Ok "DisplayVersion is $($entry.DisplayVersion)" }
@@ -91,7 +105,7 @@ try {
     Write-Host 'upgrading with a file the swap cannot move'
     $hold = [System.IO.File]::Open((Join-Path $Tree 'uninstall.exe'), 'Open', 'Read', 'None')
     try {
-        $rolled_back = Start-Process -FilePath $Installer -ArgumentList '/S' -Wait -PassThru
+        $rolled_back = Start-Process -FilePath $Installer -ArgumentList $arguments -Wait -PassThru
     }
     finally {
         $hold.Dispose()
@@ -109,7 +123,7 @@ try {
 
     # Then a real upgrade: a payload file is replaced and the kept files stay.
     Set-Content -LiteralPath $exe -Value 'replaced by the upgrade' -NoNewline
-    $upgrade = Start-Process -FilePath $Installer -ArgumentList '/S' -Wait -PassThru
+    $upgrade = Start-Process -FilePath $Installer -ArgumentList $arguments -Wait -PassThru
     if ($upgrade.ExitCode -notin 0, 5) {
         throw "the upgrade exited $($upgrade.ExitCode); 2 means nothing was written, 3 means the tree is half replaced, 4 means the elevated copy did not report"
     }
@@ -144,8 +158,7 @@ finally {
         while ((Get-Date) -lt $deadline) {
             # The kept folder makes the tree stay on purpose, so it is not waited for.
             $gone = -not (Test-Path -LiteralPath (Join-Path $Tree 'orca-slicer.exe')) -and
-                    -not (Test-Path -LiteralPath $key64) -and
-                    -not (Test-Path -LiteralPath $key32)
+                    -not (Test-Path -LiteralPath $key)
             if ($gone) { break }
             Start-Sleep -Seconds 2
         }
@@ -163,11 +176,9 @@ finally {
 
         $left = @()
         if (Test-Path -LiteralPath (Join-Path $Tree 'orca-slicer.exe')) { $left += (Join-Path $Tree 'orca-slicer.exe') }
-        foreach ($key in $key64, $key32) {
-            if (Test-Path -LiteralPath $key) { $left += $key }
-        }
+        if (Test-Path -LiteralPath $key) { $left += $key }
         if ($left.Count -eq 0) {
-            Ok 'the payload and both entries are gone after the uninstall'
+            Ok 'the payload and the entry are gone after the uninstall'
         }
         else {
             # The wait ran out with something still in place. That is not the same as a

@@ -186,43 +186,76 @@ new build's own startup settles those records, and must not find the lock held.
 
 **Windows.** The installer is `packaging/windows/orca-slicer.nsi`, built by `makensis`
 over a tree staged with `cmake --install`; it is not a CPack generator, because CPack's
-template forces administrator rights and Program Files. It has one scope, the one the
-CPack installer had: an all-users tree under `%PROGRAMFILES64%\OrcaSlicer`, an entry in
-HKLM's 32-bit view, which is where every installer so far has written it, and
-shortcuts in the all-users profile.
+template forces administrator rights and Program Files.
 
-The entry stays in that view because the key is the product, not the tree: an upgrade
-from any earlier installer rewrites the same key instead of adding a second OrcaSlicer
-to the installed-apps list, and Windows reads both views alike. Before writing it, the
-installer deletes the entry wherever an earlier install left one: both views of HKLM,
-and the starting account's own hive under `HKU`, which is where a per-user build of an
-earlier revision wrote it. It deletes such a key only when it names the tree being
-installed, or when the tree it names no longer holds the executable. A key naming
-another live tree stays, because that install still runs and its entry is true.
+A fresh install is per-user: `%LOCALAPPDATA%\Programs\OrcaSlicer`, an entry in the
+user's own hive, and shortcuts in the user's own profile. Writing those needs no
+token, so the install asks for none, and an in-app update of it is promptless. This
+is the default because it is the only scope where nothing privileged ever reads from
+a folder the user can write.
 
-A tree a record in the machine hive names is used when the installer is started
-without `/D=`, and a tree the caller marks with `--tree-named` — the marker the
-helper's install job passes — is used as given unless it disagrees with that
-record; either way the scope is the same. The marker exists because NSIS strips
-`/D=` from its own command line, so a tree named as the default and a
-double-click are indistinguishable once the parameters are parsed, and a copy
-that named its own tree must not be taken for one that named nothing. A named
-tree that disagrees with the record is refused rather than installed: the
-payload would replace the recorded tree and leave that install's record pointing
-at a different copy.
+An all-users tree is one outside this user's profile: `%PROGRAMFILES64%\OrcaSlicer`,
+which every install the CPack installer made sits in, or any other shared folder a
+`/D=` names. Such a tree is replaced in place, and that run needs the administrator
+token: one prompt per update, as the 2.5.x installer had. It is never granted to the
+installing user, so an elevation that reads a file from it reads a file only an
+administrator could have written.
+
+The all-users entry is in HKLM's 32-bit view, which is where every installer so far
+has written it, and it stays there because the key is the product, not the tree: an
+upgrade from any earlier installer rewrites the same key instead of adding a second
+OrcaSlicer to the installed-apps list, and Windows reads both views alike. Before
+writing it, the installer deletes the entry wherever an earlier install left one:
+both views of HKLM, and the user's own hive. It deletes such a key only when it names
+the tree being installed, or when the tree it names no longer holds the executable. A
+key naming another live tree stays, because that install still runs and its entry is
+true.
+
+A record is used when the installer is started without `/D=`, which is how a
+double-click on an earlier install keeps updating it rather than adding a second copy
+beside it: this user's own record first, then the machine's, and only when the tree it
+names still holds the executable. The user's own record is followed only when its tree
+is inside this user's profile, because the record is user-writable: a tree outside the
+profile would turn the run into an all-users one, and the installer would then elevate
+and write there with the administrator token. A `/D=` tree whose path contains `..` is
+refused outright, because the scope test compares path prefixes and `..` in the middle
+would make it decide about a different path. A tree the caller marks with
+`--tree-named` — the marker the helper's install job passes — is used as given. The
+marker exists because NSIS strips `/D=` from its own command line, so a tree named as
+the default and a double-click are indistinguishable once the parameters are parsed,
+and a copy that named its own tree must not be taken for one that named nothing.
 
 The installer is the only one that resolves the record; the helper decides
-elevation from writability alone and reads no record. The installer takes the
-64-bit view first, then WOW6432Node, which is where the 32-bit installers write and
-where this one writes its own, and within a view `InstallLocation`, else the CPack-era
+elevation from writability alone and reads no record: a per-user tree in the profile is
+writable, and a tree under Program Files never is. The installer takes the 64-bit
+view first, then WOW6432Node, which is where the 32-bit installers write and where this
+one writes its own, and within a view `InstallLocation`, else the CPack-era
 `Software\SoftFever\OrcaSlicer` default value, else `UninstallString`. It
 expands a `REG_EXPAND_SZ` value and drops trailing separators before comparing,
 so one tree never reads as two strings.
 
+Which scope a run is in follows from the folder alone: a tree inside this user's
+profile, or inside `%LOCALAPPDATA%` — which a redirect can put elsewhere — is a per-user
+install, and every other tree is an all-users one. The answer does
+not depend on the token, so a run and the elevated copy it starts agree, and an
+administrator who installs into Program Files writes the machine hive instead of a
+per-user entry for a shared folder. The scope fixes the hive, the shortcut context and
+whether the run elevates; a per-user tree this user cannot write is elevated for too,
+and stays per-user. The directory page decides it again when it is left, so a folder
+typed there is held to the same rule: one outside the profile, or one this user cannot
+write, stops the wizard with a message instead of failing in the install. Both the rule
+and that message use `$PROFILE`, so an installer started with another account's
+credentials decides for *that* account; see Limits.
+
+A shared tree this user can write is the one case where the helper takes no token and
+the installer still does: the helper cannot see that the tree is shared, so the
+installer asks from inside `.onInit`. The result is the same install with one prompt.
+
 Install and update both write a stage and swap it in, entirely inside the tree: a
-sibling `<tree>.new` would need create and delete rights on `%PROGRAMFILES64%`, which
-the user does not have. The new tree is written to `<tree>\.stage`, with a stage left
-behind by an earlier failed run removed first so it cannot merge with the payload.
+sibling `<tree>.new` would need create and delete rights on the tree's parent, which
+an unprivileged run on a shared tree does not have. The new tree is written to
+`<tree>\.stage`, with a stage left behind by an earlier failed run removed first so it
+cannot merge with the payload.
 
 The old uninstaller is not run. It removes the whole tree, including the stage. A
 top-level child of the old tree is renamed into `<tree>\.old` instead, but only when
@@ -230,7 +263,7 @@ the payload carries a name of its own: a `data_dir` folder (the portable data
 directory, presets and configuration) or a file the user keeps there is not the
 installer's to delete. Then the staged children are moved up, `orca-slicer.exe` last
 so the tree never becomes runnable half-written, and `.old` is deleted. Because the
-tree directory itself is never deleted, its DACL, and the ACE above, survive every
+tree directory itself is never deleted, the permissions it already has survive every
 update.
 
 A rename that fails is rolled back before it is reported: the children that went up
@@ -250,8 +283,8 @@ everything but `data_dir`.
 
 The installer reports five codes of its own. 1 is unused. 2 means nothing was written:
 the stage could not be written, a tree left by a crashed install could not be
-cleared, a failed swap was rolled back, or the tree the caller named disagrees with
-the record. 3 means the tree changed and the new one could not be put in place, and
+cleared, a failed swap was rolled back, or the administrator prompt was declined. 3
+means the tree changed and the new one could not be put in place, and
 the rollback could not restore it. 4 means a re-launched elevated copy never reported
 its result within 30 minutes: the copy that started it waits for the result file and
 exits with the real code when it arrives. 5 means the swap completed and the previous
@@ -260,37 +293,26 @@ build is in place, so it records it and starts it, and the next update clears wh
 was left behind.
 
 **Authorization.** The installer never asks for a token it was not started with.
-`.onInit` re-launches itself through `runas`, forwarding `/S` and the `/D=` it was
-given, unless an HKLM record names this tree *and* this process can write to it. So a
-first install elevates whatever the folder's current permissions are, because writing
-the HKLM entry needs the token even where the tree itself is writable, and every later
-update runs unelevated.
+`.onInit` re-launches itself through `runas`, forwarding the parameters it was given
+plus `/D=` with the tree it settled on, for an all-users tree, or a tree this user
+cannot write, and does not write the machine hive any other way. A per-user install
+needs no token at all: it writes the tree, one key in the user's own hive, and the
+shortcuts in the user's own profile.
+Nothing is granted to anyone, so there is no user-writable tree under Program Files for
+a later elevation to read from.
 
-That works because an elevated install grants an inheritable ACE on the tree: `modify`,
-for the account named on the command line. That account is granted only when it is the
-one the elevated process runs as, and only on the default tree or the one a record names:
-the command line is caller-controlled and the UAC prompt shows none of it, so an
-administrator who consents on someone else's behalf grants nothing, and that install's
-later updates need an administrator. The grant is applied only when elevated, and it
-survives every update because the swap never deletes the tree itself. A tree that
-predates the grant — a CPack-era install — elevates once for its first update and is
-quiet afterwards.
+The re-launched copy reports its exit code through a file, because `ExecShell` does
+not wait: the copy that started it waits for that file and exits with the code it
+reads, so a caller gets the result of the install and not "handed off". The path is
+only accepted when it is this installer's own file name under `$TEMP`, because the
+copy that writes it holds an administrator token and would otherwise delete and
+rewrite whatever path the command line named. A prompt that is declined, or a result
+that never arrives within 30 minutes, is 2 and 4.
 
-The grant goes through `icacls.exe` in System32, a Microsoft-signed program, called as
-`icacls "$INSTDIR" /grant "*<SID>:(OI)(CI)M"` after the stage is written and before the
-swap. The letters make the entry inheritable by everything the tree holds, which is what
-the rename-swap needs. icacls adds it to the directory's list and leaves the rest of the
-list alone, and it rewrites the entry that SID already has instead of adding a second, so
-a repeated run changes nothing.
-
-The SID comes from the unelevated process, which is the one that runs as the user: the
-helper passes its own token's user SID as `--grant-sid`, and the installer passes what
-`whoami` reports when it re-launches itself. The elevated copy checks that SID against
-its own token's account before it grants anything. Nothing OrcaSlicer builds is executed
-under an administrator token, and that is the point of the indirection: the tree is
-writable by the user the grant is for, so a binary read from it between extraction and
-execution could be another one. A missing or malformed SID skips the grant with the same
-note a failed one prints; the install still goes in.
+A per-user install started with "Run as administrator" and another account's
+credentials installs into *that* account's profile, entry and shortcuts, and a `/D=`
+tree outside that profile is an all-users install to it. It is what the installer was
+told to be by the account that consented; see Limits.
 
 The helper decides nothing but writability: it starts the installer unelevated when the
 tree is writable and through `runas` otherwise. It verifies the downloaded artifact and
@@ -302,24 +324,26 @@ has no window. The installer rolls a failed swap back itself, so the note that t
 version is not in place only appears when that rollback failed too; the helper then does
 not start the application again.
 
-The Apps & features entry is written only by an elevated run, because HKLM needs the
-token. `DisplayIcon`, `InstallLocation` and `UninstallString` do not change between
-releases, so the only thing that lags is `DisplayVersion`, which shows the version
-last installed with a token.
+The Apps & features entry follows the scope: a per-user install writes it in the
+user's own hive, an all-users install in HKLM, where only an elevated run can write it.
+`DisplayIcon`, `InstallLocation` and `UninstallString` do not change between releases,
+so the only thing that can lag is `DisplayVersion` of an all-users install.
 
-**Uninstalling.** The uninstaller removes the machine record when it names the tree it
-sits in, and nothing when the tree is not recorded: a copied tree has no entry to
-remove. The Start-menu folder and the desktop shortcut are deleted from the all-users
-profile. The CPack-era value in `Software\SoftFever\OrcaSlicer` that names the tree is
-removed with it, in both registry views, and an install that replaces a tree removes
-the value naming that tree too. A leftover would let the next uninstall or the next
-double-click read a folder that no longer exists as a machine-wide record, and retarget
-to it. It removes a `.stage` and an `.old` left by a failed update as well, since those
-are this install's payload.
+**Uninstalling.** The uninstaller removes the entry when it names the tree it sits in,
+and nothing when the tree is not recorded: a copied tree has no entry to remove. The
+Start-menu folder and the desktop shortcut are deleted from the profile the scope uses
+— the user's own for a per-user install, the all-users one otherwise. The CPack-era
+value in `Software\SoftFever\OrcaSlicer` that names the tree is removed with it, in both
+registry views, and an install that replaces a tree removes the value naming that tree
+too. A leftover would let the next uninstall or the next double-click read a folder
+that no longer exists as a machine-wide record, and retarget to it. It removes a
+`.stage` and an `.old` left by a failed update as well, since those are this install's
+payload.
 
-The uninstaller still needs a token for the HKLM entry and the all-users shortcuts, so
-`un.onInit` re-launches it through `runas`. That is also the one elevated path into a
-user-writable tree that the grant leaves open; see Limits.
+Only an all-users tree, which a machine record names, needs a token to uninstall, and
+`un.onInit` re-launches the uninstaller through `runas` for one, because removing the
+HKLM entry needs it. A per-user uninstall never elevates, so nothing here reads a file
+from a folder the user can write.
 
 **macOS.** Sparkle owns the update. `MacUpdater.mm` holds one
 `SPUStandardUpdaterController`, and the only thing OrcaSlicer decides is which channel it
@@ -386,20 +410,24 @@ cache holds, which is what makes a local rebuild cheap.
 
 - Windows portable and AppImage builds download through the browser, so the digest is
   not checked for them; they also cannot replace themselves.
-- **Known and accepted:** the Windows tree is writable by the user it was installed for,
-  which is what makes an update promptless. Anything running as that user can replace the
-  binaries and the DLLs beside them. An update never runs anything from the tree as
-  administrator, but Windows still uninstalls from there: Apps & features, winget and
-  SCCM run `uninstall.exe`, which elevates itself and then loads the DLLs in that folder.
-  So an administrator who uninstalls this copy, or a managed uninstall that runs as
-  SYSTEM, executes files the installing user could have replaced. A maintenance service
-  is the way out, by keeping the payload out of the tree; until one exists this is the
-  price of an update that asks nothing.
-- The grant is for the installing user. A second account on the same machine can run the
-  application but not update it, and its update prompts.
-- The ACE is applied through a junction or a substituted drive when `$INSTDIR` is one,
-  because icacls follows the link.
-- `DisplayVersion` in Apps & features lags: only an elevated run writes HKLM.
+- Every Windows account has its own copy of a per-user install, and its own update of
+  it. Two accounts on one machine therefore run two builds, and neither sees the other's
+  version. An all-users install is what a lab or an IT deployment wants, and it prompts
+  once per update.
+- An all-users tree installed by an earlier version keeps prompting, because nothing is
+  granted to the installing user. Moving such a machine to a per-user install means
+  uninstalling the all-users copy first: a double-click on the installer retargets to
+  the recorded tree rather than adding a second copy beside it, so the two do not
+  silently diverge.
+- A per-user install started with "Run as administrator" and another account's
+  credentials installs into that account's profile: its tree, its entry, its shortcuts.
+  The installer cannot tell that apart from an administrator installing for themselves.
+- An all-users tree a second account can run is not one it can update: the update runs
+  through the prompt, and an account without administrator rights cannot consent.
+- When the prompt takes another administrator's credentials, the copy that waits cannot
+  read the result the elevated copy writes, because `$TEMP` belongs to the other
+  account. It reports 4 after its 30-minute wait although the install did finish, and the
+  next start settles the records.
 - On macOS the update is whatever Sparkle does; a release whose metadata was never
   uploaded is a release nobody is offered.
 - The macOS floor is the deployment target the build was configured with, not a number in
@@ -445,13 +473,13 @@ unit-tested without the release credentials:
   deployment target the build was configured with, and a release build carries
   `SUPublicEDKey`. A wrong value there is an update path nobody notices until a user does.
 - `scripts/smoke_windows_installer.ps1` installs the built installer silently on the
-  Windows job, asserts one Apps & features entry in the 32-bit view with the right
-  `InstallLocation`, then upgrades over the same tree twice: once with a payload file
-  held open, which must make the swap roll back and keep `data_dir` out of `.stage`,
-  and once normally, which must replace the payload and keep `data_dir`. It then
-  uninstalls and asserts the payload and both entries are gone while `data_dir` is
-  kept. An entry added in the wrong registry view shows up as a second OrcaSlicer in
-  the installed-apps list, and nothing else on that machine would say so.
+  Windows job, asserts one Apps & features entry in the user's own hive with the right
+  `InstallLocation` and no machine entry at all, then upgrades over the same tree twice:
+  once with a payload file held open, which must make the swap roll back and keep
+  `data_dir` out of `.stage`, and once normally, which must replace the payload and keep
+  `data_dir`. It then uninstalls and asserts the payload and the entry are gone while
+  `data_dir` is kept. A machine entry written by a per-user install would be a second
+  OrcaSlicer in the installed-apps list, and nothing else on that machine would say so.
 
 What none of them covers is the install itself: Sparkle's verification and bundle swap,
 and Authenticode on Windows, need the release certificate and the appcast key on a
