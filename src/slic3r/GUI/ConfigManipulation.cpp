@@ -509,6 +509,23 @@ void ConfigManipulation::update_print_fff_config(DynamicPrintConfig* config, con
         is_msg_dlg_already_exist = false;
     }
 
+    // Height range modifier: auto-adjust for per-range spiral (no solid bottom inside the band).
+    if (is_object_config && !config->opt_bool("spiral_mode") && config->opt_bool("range_spiral_mode") &&
+        ! (config->opt_int("wall_loops") == 1 &&
+           config->opt_int("top_shell_layers") == 0 &&
+           sparse_infill_density == 0 &&
+           config->opt_int("bottom_shell_layers") == 0 &&
+           !config->opt_bool("alternate_extra_wall"))) {
+        DynamicPrintConfig new_conf = *config;
+        new_conf.set_key_value("wall_loops", new ConfigOptionInt(1));
+        new_conf.set_key_value("top_shell_layers", new ConfigOptionInt(0));
+        new_conf.set_key_value("sparse_infill_density", new ConfigOptionPercent(0));
+        new_conf.set_key_value("bottom_shell_layers", new ConfigOptionInt(0));
+        new_conf.set_key_value("alternate_extra_wall", new ConfigOptionBool(false));
+        apply(config, &new_conf);
+        sparse_infill_density = 0;
+    }
+
     if (config->opt_bool("alternate_extra_wall") &&
         (config->opt_enum<EnsureVerticalShellThickness>("ensure_vertical_shell_thickness") == evstAll)) {
         wxString msg_text = _(L("Alternate extra wall doesn't work well when ensure vertical shell thickness is set to All."));
@@ -890,7 +907,16 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, in
     bool is_3Dhoneycomb = config->option<ConfigOptionEnum<InfillPattern>>("sparse_infill_pattern")->value == InfillPattern::ip3DHoneycomb;
     toggle_line("infill_complete_top", have_infill && is_3Dhoneycomb, -1, _L("Select 3D Honeycomb infill with nonzero sparse infill density to use this setting."));
 
-    bool has_spiral_vase         = config->opt_bool("spiral_mode");
+    bool has_spiral_vase = config->has("spiral_mode") && config->opt_bool("spiral_mode");
+    const bool has_range_spiral_vase = config->has("range_spiral_mode") && config->opt_bool("range_spiral_mode");
+    if (config->has("range_spiral_mode_smooth"))
+        toggle_line("range_spiral_mode_smooth", has_range_spiral_vase);
+    if (config->has("range_spiral_max_xy_smoothing"))
+        toggle_line("range_spiral_max_xy_smoothing", has_range_spiral_vase && config->opt_bool("range_spiral_mode_smooth"));
+    if (config->has("range_spiral_starting_flow_ratio"))
+        toggle_line("range_spiral_starting_flow_ratio", has_range_spiral_vase);
+    if (config->has("range_spiral_finishing_flow_ratio"))
+        toggle_line("range_spiral_finishing_flow_ratio", has_range_spiral_vase);
     const wxString spiral_mode_reason = _L("Enable spiral vase mode to use this setting.");
     toggle_line("spiral_mode_smooth", has_spiral_vase, -1, spiral_mode_reason);
     toggle_line("spiral_mode_max_xy_smoothing", has_spiral_vase && config->opt_bool("spiral_mode_smooth"), -1, _L("Enable spiral vase mode and spiral smoothing to use this setting."));

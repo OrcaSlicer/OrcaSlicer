@@ -185,7 +185,7 @@ The regions of a band share their walls, so there only what nothing covers count
   and profiles slice unchanged.
 - **Arachne only.** With the Classic wall generator a modifier set to a tapered wall
   uses the Default transition, and `Print::validate()` warns once per object.
-- **No spiral vase mode.** A tapered wall modifier is an error there.
+- **No spiral vase mode.** A tapered wall modifier is an error there, also when only a height range of its object turns spiral vase mode on.
 - **Consistent settings.** A modifier whose tapered wall settings, part wall
   count or wall compatibility differ between the object's height ranges falls
   back to Default, with a warning. A taper that reaches a range the modifier is

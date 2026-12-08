@@ -1127,6 +1127,24 @@ void PrintConfigDef::init_common_params()
     def->gui_type = ConfigOptionDef::GUIType::one_string;
     def->set_default_value(new ConfigOptionString());
 
+    // The printer asset packs whose files bed_custom_model / bed_custom_texture refer to
+    // ("orcacloud-asset/<plugin id>/<file>"), by capability name. Plugin-backed, so the packs land in
+    // the printer preset's manifest and a machine without them is offered the install.
+    def = this->add("printer_asset_plugins", coStrings);
+    def->label = L("Printer asset plugins");
+    def->tooltip = L("Resource printer asset plugins whose bed model or texture this printer uses.");
+    def->mode = comDevelop;
+    def->plugin_type = "resource-printer-asset";
+    def->set_default_value(new ConfigOptionStrings());
+
+    // A printer preset's plugin manifest. It is kept apart from the process preset's "plugins": the
+    // full print config applies the printer preset last, so a shared key would replace that manifest.
+    def = this->add("printer_plugins", coStrings);
+    def->label = L("Printer plugins used");
+    def->tooltip = L("Plugin capabilities referenced by this printer preset, stored as name;uuid;capability.");
+    def->mode = comDevelop;
+    def->set_default_value(new ConfigOptionStrings());
+
     def = this->add("elefant_foot_compensation", coFloat);
     def->label = L("Elephant foot compensation");
     def->category = L("Quality");
@@ -1580,6 +1598,59 @@ void PrintConfigDef::init_fff_params()
     def->min = 0;
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionInt(0));
+
+    def = this->add("range_spiral_mode", coBool);
+    def->label = L("Spiral vase");
+    def->category = L("Others");
+    def->tooltip = L("When enabled on a height range modifier, this Z band is printed in spiral vase mode "
+                     "(single continuous wall, no infill or top solid layers). Use with wall loops = 1 and zero infill. "
+                     "Global Spiral vase in print settings overrides this. "
+                     "Unlike global Spiral vase, there are no solid bottom layers inside the band: spiral slicing starts on the first layer of the modifier. "
+                     "Place solid floors and walls in the print settings below the band; the slicer adds top solid layers on the last normal layer before the band.");
+    def->mode = comSimple;
+    def->set_default_value(new ConfigOptionBool(false));
+
+    def = this->add("range_spiral_mode_smooth", coBool);
+    def->label = L("Smooth Spiral");
+    def->tooltip = L("Smooth Spiral smooths out X and Y moves as well, "
+                     "resulting in no visible seam at all, even in the XY directions on walls that are not vertical.");
+    def->mode = comSimple;
+    def->set_default_value(new ConfigOptionBool(false));
+
+    def = this->add("range_spiral_max_xy_smoothing", coFloatOrPercent);
+    def->label = L("Max XY Smoothing");
+    // xgettext:no-c-format, no-boost-format
+    def->tooltip = L("Maximum distance to move points in XY to try to achieve a smooth spiral. "
+                     "If expressed as a %, it will be computed over nozzle diameter.");
+    def->sidetext = L("mm or %");
+    def->ratio_over = "nozzle_diameter";
+    def->min = 0;
+    def->max = 1000;
+    def->max_literal = 10;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloatOrPercent(200, true));
+
+    def = this->add("range_spiral_starting_flow_ratio", coFloat);
+    def->label = L("Spiral starting flow ratio");
+    // xgettext:no-c-format, no-boost-format
+    def->tooltip = L("Sets the starting flow ratio while transitioning from the last bottom layer to the spiral. "
+                    "Normally the spiral transition scales the flow ratio from 0% to 100% during the first loop "
+                    "which can in some cases lead to under extrusion at the start of the spiral.");
+    def->min = 0;
+    def->max = 1;
+    def->set_default_value(new ConfigOptionFloat(0));
+    def->mode = comAdvanced;
+
+    def = this->add("range_spiral_finishing_flow_ratio", coFloat);
+    def->label = L("Spiral finishing flow ratio");
+    // xgettext:no-c-format, no-boost-format
+    def->tooltip = L("Sets the finishing flow ratio while ending the spiral. "
+                    "Normally the spiral transition scales the flow ratio from 100% to 0% during the last loop "
+                    "which can in some cases lead to under extrusion at the end of the spiral.");
+    def->min = 0;
+    def->max = 1;
+    def->set_default_value(new ConfigOptionFloat(0));
+    def->mode = comAdvanced;
 
     def = this->add("gap_fill_target", coEnum);
     def->label = L("Apply gap fill");
@@ -7167,7 +7238,7 @@ void PrintConfigDef::init_fff_params()
 
     def = this->add("spiral_mode", coBool);
     def->label = L("Spiral vase");
-    def->tooltip = L("This enables spiraling, which smooths out the Z moves of the outer contour and turns a solid model into a single walled print with solid bottom layers. The final generated model has no seam.");
+    def->tooltip = L("This enables spiraling, which smooths out the Z moves of the outer contour and turns a solid model into a single walled print with solid bottom layers. The final generated model has no seam. Global Spiral vase overrides height-range spiral modifiers.");
     def->mode = comSimple;
     def->set_default_value(new ConfigOptionBool(false));
 
@@ -11728,6 +11799,20 @@ void normalize_filament_values_to_variants(DynamicPrintConfig &config)
         for (size_t variant = 0; variant < self_index->size(); ++variant)
             opt->set_at(source.get(), variant, variant_index[variant]);
     }
+}
+
+void ensure_filament_variant_columns(DynamicPrintConfig &config, size_t filament_count)
+{
+    const auto *columns = config.option<ConfigOptionInts>("filament_self_index");
+    // Anything but 1..N is a multi-variant layout, or one that omits a filament.
+    if (columns == nullptr || columns->size() != filament_count)
+        return;
+    for (size_t filament = 0; filament < filament_count; ++filament)
+        if (columns->values[filament] != int(filament) + 1)
+            return;
+    auto *variants = config.option<ConfigOptionStrings>("filament_extruder_variant", true);
+    if (variants->size() < filament_count)
+        variants->values.resize(filament_count, get_extruder_variant_string(etDirectDrive, nvtStandard));
 }
 
 void set_filament_dev_options(DynamicPrintConfig &config, const std::vector<const DynamicPrintConfig *> &filament_configs)

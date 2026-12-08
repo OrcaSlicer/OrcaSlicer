@@ -3331,6 +3331,29 @@ TEST_CASE("A modifier with the Taper transition that cannot share the part's wal
     check_falls_back(config, { part }, { modifier_box(15., 25., variant.modifier) }, variant.reason, variant.edit);
 }
 
+// A height range may turn spiral vase mode on for its layers. The zone of a Taper modifier spans the object's whole height,
+// so validation rejects it there as with global spiral vase mode, before the height range's checks of its regions.
+TEST_CASE("Print validation rejects a Taper modifier on an object with a spiral vase height range", "[Perimeters][WallTaper]")
+{
+    const bool taper = GENERATE(true, false);
+    CAPTURE(taper);
+    DynamicPrintConfig config = wall_taper_config("arachne");
+    config.set_deserialize_strict({ { "layer_change_gcode", "G92 E0" } });
+    const DynamicPrintConfig modifier = taper ? taper_to(4) : walls_of(4);
+    Print print;
+    Model model;
+    apply_parts_with_modifiers(print, model, config, wall_parts({ -1 }), { modifier_box(15., 25., modifier) }, upper_range({ { "range_spiral_mode", 1 } }));
+    REQUIRE(print.has_spiral_mode());
+
+    const StringObjectException result = print.validate();
+    if (taper) {
+        CHECK_THAT(result.string, Catch::Matchers::ContainsSubstring("can't be used with Spiral vase mode"));
+        CHECK(result.opt_key == "wall_thickness_transition");
+    } else {
+        CHECK(result.string.find("tapered wall") == std::string::npos);
+    }
+}
+
 // The walls of a part whose mixed filament has a gradient per part are kept apart from all others.
 TEST_CASE("A modifier with the Taper transition on a part with a per-part gradient slices as on Default and warns", "[Perimeters][WallTaper]")
 {

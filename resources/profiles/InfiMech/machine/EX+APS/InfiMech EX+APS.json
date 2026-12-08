@@ -1,7 +1,7 @@
 {
 	"type": "machine_model",
 	"name": "InfiMech EX+APS",
-	"model_id": "InfiMech_EX+APS",
+	"model_id": "infimech-infimech-ex-plus-aps",
 	"nozzle_diameter": "0.4",
 	"machine_tech": "FFF",
 	"family": "InfiMechDesign",
