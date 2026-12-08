@@ -551,8 +551,10 @@ int MoonrakerPrinterAgent::start_local_print(PrintParams params, OnUpdateStatusF
 
 bool MoonrakerPrinterAgent::print_uploaded_file(const PrintParams& /*params*/, const std::string& filename)
 {
-    // Start print via gcode script (simpler than JSON-RPC); quoted so spaces and apostrophes stay part of the name
-    return send_gcode_sync(device_info.dev_id, "SDCARD_PRINT_FILE FILENAME=\"" + filename + "\"");
+    // Let Moonraker handle print startup, including printer-specific preparation.
+    std::string response;
+    return send_jsonrpc_command(device_info.base_url, device_info.api_key,
+                                nlohmann::json{{"filename", filename}}, response);
 }
 
 bool MoonrakerPrinterAgent::accepts_3mf() const
@@ -2492,8 +2494,8 @@ bool MoonrakerPrinterAgent::send_jsonrpc_command(const std::string&    base_url,
     http.header("Content-Type", "application/json")
         .set_post_body(request_str)
         .timeout_connect(5)
-        // Some firmware, like Qidi's, copies the file before starting the print and only answers afterwards
-        .timeout_max(60)
+        // Print preparation and start macros can take longer than ordinary commands.
+        .timeout_max(120)
         .on_complete([&](std::string body, unsigned status) {
             if (status == 200) {
                 response = body;
