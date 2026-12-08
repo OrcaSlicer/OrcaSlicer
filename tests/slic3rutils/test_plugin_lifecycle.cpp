@@ -17,6 +17,9 @@
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/catch_message.hpp>
+#include <catch2/generators/catch_generators.hpp>
+#include <catch2/matchers/catch_matchers.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
 #include "plugin_test_utils.hpp"
 #include "test_utils.hpp"
 
@@ -153,18 +156,14 @@ class LifecycleTestPlugin(orca.base):
 )PY";
 
 // In production GUI_App::init_plugin_gui_wiring subscribes the agent-registry
-// callbacks. The test binary has no GUI, so install the same unload-side wiring
-// once so these tests exercise the production deregister-on-unload path.
+// callbacks. The test binary has no GUI, so it installs the same unload-side wiring
+// to exercise the production deregister-on-unload path.
+// PluginManager::shutdown() drops every subscription, so each test installs it again.
 //
 // The load-side (register) wiring is deliberately not installed: duplicate-id
 // coverage registers agents manually in a deterministic order instead.
 void install_agent_registry_wiring()
 {
-    static bool installed = false;
-    if (installed)
-        return;
-    installed = true;
-
     PluginManager& manager = PluginManager::instance();
     manager.subscribe_on_unload_callback(NetworkAgentFactory::deregister_python_plugin);
     manager.subscribe_on_capability_unload_callback([](const PluginCapabilityId& capability) {
@@ -1023,6 +1022,44 @@ TEST_CASE("A compiled-only module keeps its plain directory path", "[PluginLifec
     CHECK_FALSE(error.empty());
     REQUIRE(paths.size() == 1);
     CHECK(paths.front() == path_utf8(module_parent));
+
+    Plugin loaded;
+    loaded.module           = module;
+    loaded.module_name      = module_name;
+    loaded.plugin_sys_paths = paths;
+    loaded.plugin_modules   = modules;
+    loaded.release_module();
+}
+
+TEST_CASE("A module that raises on import reports the exception", "[PluginLifecycle][Python]")
+{
+    ScopedPluginManager plugin_system;
+    if (!plugin_system.initialized)
+        SKIP("Bundled Python interpreter unavailable: " + PythonInterpreter::instance().last_error());
+
+    ScopedTemporaryDir dir("import-raises");
+    const bool         as_package  = GENERATE(false, true);
+    const std::string  module_name = "orca_test_import_raises";
+    const fs::path     source      = as_package ? dir.path() / module_name / "__init__.py" : dir.path() / (module_name + ".py");
+    fs::create_directories(source.parent_path());
+    {
+        std::ofstream file(source.string());
+        file << "raise RuntimeError(\"broken on purpose\")\n";
+        REQUIRE(file.good());
+    }
+
+    PythonInterpreter&       interpreter = PythonInterpreter::instance();
+    std::vector<std::string> paths;
+    std::vector<std::string> modules;
+    std::string              error;
+    PyObject*                module = nullptr;
+    if (as_package)
+        module = interpreter.load_module_from_directory(path_utf8(dir.path()), module_name, error, &paths, &modules);
+    else
+        module = interpreter.load_module_from_file(path_utf8(source), error, &paths, &modules);
+    CHECK(module == nullptr);
+    CHECK_THAT(error, Catch::Matchers::ContainsSubstring("RuntimeError: broken on purpose"));
+    CHECK_THAT(error, Catch::Matchers::ContainsSubstring("Traceback"));
 
     Plugin loaded;
     loaded.module           = module;
