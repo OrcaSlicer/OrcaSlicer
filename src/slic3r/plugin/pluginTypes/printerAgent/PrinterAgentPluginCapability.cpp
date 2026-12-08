@@ -22,6 +22,11 @@ void PrinterAgentPluginCapability::RegisterBindings(pybind11::module_& module)
 {
     auto printer_agent_module = module.def_submodule("printer_agent", "Printer Agent API");
 
+    // The base class now also has per-job tool-map overloads of these names.
+    // Select the legacy signatures explicitly for the Python bindings.
+    using StartPrintFn      = int (PrinterAgentPluginCapability::*)(PrintParams, OnUpdateStatusFn, WasCancelledFn, OnWaitFn);
+    using StartSdcardPrintFn = int (PrinterAgentPluginCapability::*)(PrintParams, OnUpdateStatusFn, WasCancelledFn);
+
     py::enum_<FilamentSyncMode>(printer_agent_module, "FilamentSyncMode",
                                 "How the host gets a printer's filament (AMS) data; returned by\n"
                                 "PrinterAgentBase.get_filament_sync_mode().")
@@ -286,7 +291,7 @@ void PrinterAgentPluginCapability::RegisterBindings(pybind11::module_& module)
              "print or send, the host also calls it as a connection check, with project_name \"verify_job\", a\n"
              "small temporary file and None for all three callables; return 0 when that upload works. See\n"
              "start_print() for the callables and the return value.")
-        .def("start_local_print", &PrinterAgentPluginCapability::start_local_print, py::arg("params"),
+        .def("start_local_print", static_cast<StartSdcardPrintFn>(&PrinterAgentPluginCapability::start_local_print), py::arg("params"),
              py::arg("update_fn"), py::arg("cancel_fn"),
              "Required. Upload the job to a printer in LAN-only mode and start it. params is a PrintParams; see\n"
              "start_print() for the callables and the return value.")
@@ -329,7 +334,7 @@ void PrinterAgentPluginCapability::RegisterBindings(pybind11::module_& module)
              "finished, code 0 or a negative error code. Return 0 on success.")
         .def("unbind", &PrinterAgentPluginCapability::unbind, py::arg("dev_id"),
              "Required. Remove the printer from the signed-in account. Return 0 on success.")
-        .def("start_print", &PrinterAgentPluginCapability::start_print, py::arg("params"), py::arg("update_fn"),
+        .def("start_print", static_cast<StartPrintFn>(&PrinterAgentPluginCapability::start_print), py::arg("params"), py::arg("update_fn"),
              py::arg("cancel_fn"), py::arg("wait_fn"),
              "Required. Start a print through the cloud, for a printer that is not in LAN-only mode. params is a\n"
              "PrintParams. Report progress by calling update_fn(stage, code, msg): stage 0 create, 1 upload,\n"
@@ -338,12 +343,12 @@ void PrinterAgentPluginCapability::RegisterBindings(pybind11::module_& module)
              "cancelled; return -18 then. wait_fn(stage, job_info_json) waits until the printer has taken the\n"
              "job and returns True. Any callable may be None. Return 0 on success or a negative error code,\n"
              "e.g. -14 file not found, -4020 LAN upload failed, -5010 upload to storage failed.")
-        .def("start_local_print_with_record", &PrinterAgentPluginCapability::start_local_print_with_record,
+        .def("start_local_print_with_record", static_cast<StartPrintFn>(&PrinterAgentPluginCapability::start_local_print_with_record),
              py::arg("params"), py::arg("update_fn"), py::arg("cancel_fn"), py::arg("wait_fn"),
              "Required. Upload the job over the LAN to a printer that is not in LAN-only mode and start it, also\n"
              "recording it with the cloud. After a negative result the host normally falls back to start_print().\n"
              "See start_print() for the arguments and the return value.")
-        .def("start_sdcard_print", &PrinterAgentPluginCapability::start_sdcard_print, py::arg("params"),
+        .def("start_sdcard_print", static_cast<StartSdcardPrintFn>(&PrinterAgentPluginCapability::start_sdcard_print), py::arg("params"),
              py::arg("update_fn"), py::arg("cancel_fn"),
              "Required. Print a file already on the printer's storage, named by params.dst_file. See\n"
              "start_print() for the callables and the return value.");

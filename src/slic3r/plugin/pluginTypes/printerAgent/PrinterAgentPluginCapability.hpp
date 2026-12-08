@@ -31,6 +31,13 @@ public:
 
     AgentInfo get_agent_info() override = 0;
 
+    // Keep the base per-job tool-map overloads visible alongside the pure
+    // legacy signatures, or the derived declarations hide them.
+    using IPrinterAgent::start_print;
+    using IPrinterAgent::start_local_print_with_record;
+    using IPrinterAgent::start_local_print;
+    using IPrinterAgent::start_sdcard_print;
+
     int connect_printer(const PrinterConnectionParams& params) override                                                                 = 0;
     int send_message(std::string dev_id, std::string json_str, int qos, int flag) override                                              = 0;
     int send_message_to_printer(std::string dev_id, std::string json_str, int qos, int flag) override                                   = 0;

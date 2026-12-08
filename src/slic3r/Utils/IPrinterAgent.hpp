@@ -15,6 +15,7 @@
 #include <functional>
 #include <cstdint>
 #include <cmath>
+#include <utility>
 #include <nlohmann/json.hpp>
 #include <boost/format.hpp>
 
@@ -108,6 +109,12 @@ using PrinterFileDeleteFn = std::function<void(int result)>;
 // Async fetch of one G-code file's Moonraker metadata. `meta` fields default to 0.
 using PrinterFileMetadataFn = std::function<void(int result, PrinterFileMetadata meta)>;
 
+// Per-print logical T<n> -> printer T<m> map. The first element is the source
+// tool number in the G-code, the second the existing printer tool to invoke.
+// Empty means no tool map was requested. The map is carried beside PrintParams,
+// never inside it, because PrintParams is the network-plugin ABI.
+using PrintToolMapping = std::vector<std::pair<int, int>>;
+
 /**
  * IPrinterAgent - Interface for printer operations.
  *
@@ -153,6 +160,12 @@ public:
     // Legacy agents keep their existing behavior unless they override these.
     virtual bool supports_command(const std::string& /*dev_id*/, const std::string& /*command*/) const { return true; }
     virtual bool supports_feature(const std::string& /*dev_id*/, const std::string& /*feature*/) const { return false; }
+
+    // Exact printer tool numbers reported by the connector topology, sorted.
+    // Empty means the agent has no authoritative tool list. These are the T<m>
+    // targets a per-print tool map may name; they are never synthesized from an
+    // extruder count or a default.
+    virtual std::vector<int> printer_tool_ids(const std::string& /*dev_id*/) const { return {}; }
 
     // Whether this agent serializes AMS lane selection into print.gcode_file's
     // per-print filament_mapping field. A dialect question, not a capability one:
@@ -484,6 +497,45 @@ public:
      * Start a print from printer's SD card.
      */
     virtual int start_sdcard_print(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn) = 0;
+
+    // ========================================================================
+    // Print Job Operations with a per-print tool map
+    // ========================================================================
+    // The overloads below carry a logical->printer tool map beside PrintParams
+    // (which is the network-plugin ABI and must not grow). An agent that cannot
+    // apply the map refuses a mapped start instead of silently dropping it; the
+    // empty-map call keeps the legacy signature's behaviour exactly.
+    virtual int start_print(PrintParams params, const PrintToolMapping& tool_mapping,
+                            OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn)
+    {
+        if (!tool_mapping.empty())
+            return ORCA_NETWORK_ERR_CAP_NOT_AVAILABLE;
+        return start_print(std::move(params), std::move(update_fn), std::move(cancel_fn), std::move(wait_fn));
+    }
+
+    virtual int start_local_print_with_record(PrintParams params, const PrintToolMapping& tool_mapping,
+                                              OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn)
+    {
+        if (!tool_mapping.empty())
+            return ORCA_NETWORK_ERR_CAP_NOT_AVAILABLE;
+        return start_local_print_with_record(std::move(params), std::move(update_fn), std::move(cancel_fn), std::move(wait_fn));
+    }
+
+    virtual int start_local_print(PrintParams params, const PrintToolMapping& tool_mapping,
+                                  OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn)
+    {
+        if (!tool_mapping.empty())
+            return ORCA_NETWORK_ERR_CAP_NOT_AVAILABLE;
+        return start_local_print(std::move(params), std::move(update_fn), std::move(cancel_fn));
+    }
+
+    virtual int start_sdcard_print(PrintParams params, const PrintToolMapping& tool_mapping,
+                                   OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn)
+    {
+        if (!tool_mapping.empty())
+            return ORCA_NETWORK_ERR_CAP_NOT_AVAILABLE;
+        return start_sdcard_print(std::move(params), std::move(update_fn), std::move(cancel_fn));
+    }
 
     // ========================================================================
     // Callback Registration

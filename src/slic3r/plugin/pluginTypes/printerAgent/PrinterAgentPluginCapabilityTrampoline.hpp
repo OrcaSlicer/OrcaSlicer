@@ -75,6 +75,13 @@ class PyPrinterAgentPluginCapabilityTrampoline : public PyPluginCommonTrampoline
 public:
     using PyPluginCommonTrampoline<PrinterAgentPluginCapability>::PyPluginCommonTrampoline;
 
+    // Keep the base per-job tool-map overloads visible alongside the legacy
+    // overrides below; otherwise -Woverloaded-virtual fires here too.
+    using PrinterAgentPluginCapability::start_print;
+    using PrinterAgentPluginCapability::start_local_print_with_record;
+    using PrinterAgentPluginCapability::start_local_print;
+    using PrinterAgentPluginCapability::start_sdcard_print;
+
     AgentInfo get_agent_info() override
     {
         ORCA_PY_AGENT_OVERRIDE(AgentInfo, get_agent_info);
