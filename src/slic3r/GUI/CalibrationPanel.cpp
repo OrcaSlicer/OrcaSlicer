@@ -2,6 +2,7 @@
 #include "slic3r/GUI/Widgets/StateColor.hpp"
 #include <wx/dcclient.h>
 #include <wx/dc.h>
+#include <wx/debug.h>
 #include "slic3r/GUI/Widgets/Label.hpp"
 #include "slic3r/GUI/Widgets/PopupWindow.hpp"
 #include <boost/log/trivial.hpp>
@@ -15,6 +16,7 @@
 #include "slic3r/GUI/Tabbook.hpp"
 #include <wx/colour.h>
 #include "slic3r/GUI/CalibrationWizard.hpp"
+#include "slic3r/GUI/CalibrationRegistry.hpp"
 #include "slic3r/GUI/CalibrationWizardPage.hpp"
 #include "slic3r/GUI/CalibrationWizardPresetPage.hpp"
 #include "slic3r/GUI/CalibrationWizardSavePage.hpp"
@@ -66,6 +68,21 @@ wxString get_calibration_type_name(CalibMode cali_mode)
         return "";
     }
 }
+
+namespace {
+
+// Maps a registry hosted-page target to the wizard page CalibrationPanel has always hosted. The page
+// classes stay in this panel; the registry only names and orders them.
+CalibrationWizard* make_hosted_calibration_page(CalibrationHostedPage page, wxWindow* parent)
+{
+    switch (page) {
+    case CalibrationHostedPage::PressureAdvance: return new PressureAdvanceWizard(parent);
+    case CalibrationHostedPage::FlowRate: return new FlowRateWizard(parent);
+    }
+    return nullptr;
+}
+
+} // namespace
 
 MObjectPanel::MObjectPanel(wxWindow* parent, wxWindowID id, const wxPoint& pos, const wxSize& size, long style, const wxString& name)
 {
@@ -508,9 +525,25 @@ void CalibrationPanel::init_tabpanel() {
     m_side_tools->set_table_panel(m_tabpanel);
     m_tabpanel->SetBackgroundColour(wxColour("#FEFFFF")); // ORCA match sidebar background color
 
-    m_cali_panels[0] = new PressureAdvanceWizard(m_tabpanel);
-    m_cali_panels[1] = new FlowRateWizard(m_tabpanel);
-    //m_cali_panels[2] = new MaxVolumetricSpeedWizard(m_tabpanel);
+    // Tabbook binds its direct page-selection handler in its constructor. Binding after it makes this
+    // handler run first; handling the request here routes it through the calibration session boundary and
+    // still ends in the normal SetSelection/page-changed path. Placement, page lifetime and polling are
+    // unchanged.
+    m_tabpanel->Bind(wxCUSTOMEVT_TABBOOK_SEL_CHANGED, &CalibrationPanel::on_calibration_page_requested, this);
+
+    // The printer-connected wizards are persistent panel pages. The registry names and orders them;
+    // this panel maps each hosted target to the wizard page it has always hosted.
+    const std::vector<const CalibrationEntry*> hosted_pages = calibration_registry().hosted_pages();
+    wxASSERT(hosted_pages.size() == CALI_MODE_COUNT);
+    for (int i = 0; i < (int)CALI_MODE_COUNT; i++) {
+        wxASSERT(i < (int)hosted_pages.size());
+        const CalibrationEntry* entry = i < (int)hosted_pages.size() ? hosted_pages[i] : nullptr;
+        CalibrationWizard* page       = nullptr;
+        if (entry != nullptr && entry->hosted_page.has_value())
+            page = make_hosted_calibration_page(*entry->hosted_page, m_tabpanel);
+        m_cali_panels[i] = page;
+        wxASSERT(m_cali_panels[i] != nullptr);
+    }
 
     for (int i = 0; i < (int)CALI_MODE_COUNT; i++) {
         bool selected = false;
@@ -530,6 +563,47 @@ void CalibrationPanel::init_tabpanel() {
 
     //auto padding_size = m_tabpanel->GetBtnsListCtrl()->GetPaddingSize(0);
     //m_tabpanel->GetBtnsListCtrl()->SetPaddingSize({ FromDIP(15), padding_size.y });
+}
+
+bool CalibrationPanel::select_hosted_page_index(int index)
+{
+    if (m_tabpanel == nullptr || index < 0 || index >= int(CALI_MODE_COUNT))
+        return false;
+    m_tabpanel->SetSelection(size_t(index));
+    return true;
+}
+
+void CalibrationPanel::on_calibration_page_requested(wxCommandEvent& event)
+{
+    const int index                                   = event.GetId();
+    const std::vector<const CalibrationEntry*> hosted = calibration_registry().hosted_pages();
+    if (index < 0 || index >= int(CALI_MODE_COUNT) || size_t(index) >= hosted.size() || !hosted[index]->kind.has_value()) {
+        select_hosted_page_index(index);
+        return;
+    }
+
+    const CalibrationEntry* requested = hosted[index];
+    CalibrationSessionHost host;
+    host.activate_page = [this, index, requested](const CalibrationSession& session) {
+        if (session.entry != requested)
+            return false;
+        return select_hosted_page_index(index);
+    };
+    if (!activate_calibration_session(*requested->kind, host))
+        select_hosted_page_index(index);
+}
+
+bool CalibrationPanel::activate_hosted_page(const CalibrationSession& session)
+{
+    if (session.target != CalibrationSessionTarget::HostedPage || session.entry == nullptr || m_tabpanel == nullptr)
+        return false;
+
+    const std::vector<const CalibrationEntry*> hosted = calibration_registry().hosted_pages();
+    for (size_t i = 0; i < hosted.size() && i < size_t(CALI_MODE_COUNT); ++i) {
+        if (hosted[i] == session.entry)
+            return select_hosted_page_index(int(i));
+    }
+    return false;
 }
 
 void CalibrationPanel::init_timer()

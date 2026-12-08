@@ -34,6 +34,7 @@
 #include "Event.hpp"
 #include "IdleScheduler.hpp"
 #include "wxExtensions.hpp"
+#include "CalibrationRegistry.hpp"
 
 
 #include <boost/property_tree/ptree_fwd.hpp>
@@ -87,15 +88,6 @@ class ProjectPanel;
 class CalibrationPanel;
 class PrinterWebView;
 class FilamentGroupPopup;
-class PA_Calibration_Dlg;
-class FlowRateCalibrationDialog;
-class Temp_Calibration_Dlg;
-class MaxVolumetricSpeed_Test_Dlg;
-class VFA_Test_Dlg;
-class Retraction_Test_Dlg;
-class Input_Shaping_Freq_Test_Dlg;
-class Input_Shaping_Damp_Test_Dlg;
-class Cornering_Test_Dlg;
 template <class Panel> class LazyPage;
 class Plater;
 #ifdef SLIC3R_CAD
@@ -146,19 +138,7 @@ protected:
     void on_dpi_changed(const wxRect& suggested_rect) override;
 };
 
-// Calibration wizard identity, shared by MainFrame::run_calibration and the Speed Dial command runners.
-enum class CalibKind : int
-{ 
-    Temperature, 
-    MaxVolumetric, 
-    PressureAdvance, 
-    FlowRatio, 
-    Retraction,
-    Cornering, 
-    InputShapingFreq, 
-    InputShapingDamp,
-    VFA
-};
+// CalibKind and the built-in calibration entries live in CalibrationRegistry.hpp.
 
 class MainFrame : public DPIFrame
 {
@@ -522,10 +502,11 @@ public:
 
     void        technology_changed();
 
-    // Opens the calibration wizard for `kind`. Single source of truth for the wizard lifecycle:
-    // the Calibration menu handlers and the Speed Dial native commands both call this. Most wizards
-    // are cached members; cornering/input-shaping are transient. Call while the Prepare (3D) panel
-    // is shown (menu items are gated on is_view3D_shown; the speed dial ensures it first).
+    // Opens a calibration wizard for `kind`. Single source of truth for the wizard lifecycle: the
+    // Calibration menu handlers and the Speed Dial native commands both call this. Cached wizards reuse
+    // their dialog from m_calibration_dialogs; cornering and input shaping create and destroy a fresh
+    // dialog each time. Call while the Prepare (3D) panel is shown (menu items are gated on
+    // is_view3D_shown; the speed dial ensures it first).
     void        run_calibration(CalibKind calib_kind);
 
     //BBS
@@ -543,17 +524,12 @@ public:
     bool is_prepare_or_preview_tab() const;
     PluginPages& plugin_pages() { return *m_plugin_pages; }
 
-    PA_Calibration_Dlg* m_pa_calib_dlg{ nullptr };
-    FlowRateCalibrationDialog* m_flow_rate_calib_dlg{ nullptr };
-    Temp_Calibration_Dlg* m_temp_calib_dlg{ nullptr };
-    MaxVolumetricSpeed_Test_Dlg* m_vol_test_dlg { nullptr };
-    VFA_Test_Dlg* m_vfa_test_dlg { nullptr };
-    Retraction_Test_Dlg* m_retraction_calib_dlg{ nullptr };
-    Input_Shaping_Freq_Test_Dlg* m_IS_freq_calib_dlg{ nullptr };
-    Input_Shaping_Damp_Test_Dlg* m_IS_damp_calib_dlg{ nullptr };
-    Cornering_Test_Dlg* m_cornering_calib_dlg{ nullptr };
     // Modeless and owned by this frame; the weak ref clears when it is destroyed.
     wxWeakRef<wxDialog> m_action_replay;
+
+    // Calibration dialogs reused across launches. The weak refs clear if wx destroys a dialog, and the
+    // cache is owned by this frame, not by the registry, so it cannot outlive the frame.
+    std::map<CalibKind, wxWeakRef<wxDialog>> m_calibration_dialogs;
 
     // BBS. Replace title bar and menu bar with top bar.
     BBLTopbar*            m_topbar{ nullptr };

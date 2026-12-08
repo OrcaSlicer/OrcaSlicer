@@ -28,6 +28,8 @@
 #include "MainFrame.hpp"
 #include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/Preset.hpp"
+#include "slic3r/GUI/CalibrationWorkflow.hpp"
+#include "libslic3r/CalibrationRequest.hpp"
 #include "format.hpp"
 #include "PresetComboBoxes.hpp"
 #include "Tab.hpp"
@@ -118,7 +120,57 @@ bool is_belt_printer_selected()
     return false;
 }
 
+// A request carries the dialog's original Calib_Params unchanged.
+CalibrationRequest make_calibration_request(const char* id, const Calib_Params& params)
+{
+    CalibrationRequest request;
+    request.calibration_id = id;
+    request.params         = params;
+    return request;
 }
+
+// Applies the outcome of the shared preparation workflow. Prepared and Cancelled keep the dialog's
+// original close behavior. Failed leaves the dialog open and adds a generic warning because preparation
+// may have replaced the project and loaded part of a test before failing; specific asset errors may
+// already have been shown, but the user still needs to know the current project can be incomplete.
+// A Prepared result whose recipe was not fully stored still closes, with a warning that the test cannot
+// be resumed later. InvalidRequest is reported here because the request was refused before Plater ran.
+void handle_calibration_preparation(wxDialog& dialog, const CalibrationPreparationResult& result)
+{
+    switch (result.status) {
+    case CalibrationPreparationStatus::Prepared: {
+        if (!result.recipe.has_value() || !result.objects_complete) {
+            MessageDialog
+                msg_dlg(&dialog,
+                        _L("The calibration test was prepared successfully, but its recipe could not be fully saved and cannot be resumed "
+                           "later. You can continue using this test."),
+                        _L("Calibration"), wxICON_WARNING | wxOK);
+            msg_dlg.ShowModal();
+        }
+        dialog.EndModal(wxID_OK);
+        return;
+    }
+    case CalibrationPreparationStatus::Cancelled: dialog.EndModal(wxID_OK); return;
+    case CalibrationPreparationStatus::Failed: {
+        MessageDialog msg_dlg(&dialog,
+                              _L("The calibration test could not be prepared. The current project may contain an incomplete test, and the "
+                                 "previous project may not have been restored. Check the printer, filament, and model before continuing."),
+                              _L("Calibration"), wxICON_ERROR | wxOK);
+        msg_dlg.ShowModal();
+        return;
+    }
+    case CalibrationPreparationStatus::InvalidRequest: {
+        MessageDialog
+            msg_dlg(&dialog,
+                    _L("The calibration settings cannot be used with the current printer or filament. Check the values and try again."),
+                    _L("Calibration"), wxICON_ERROR | wxOK);
+        msg_dlg.ShowModal();
+        return;
+    }
+    }
+}
+
+} // namespace
 
 int calib_filament_extruder(size_t filament_id)
 {
@@ -143,7 +195,7 @@ CalibFilamentSelector::CalibFilamentSelector(wxWindow* parent) : m_parent(parent
             m_on_change();
         event.Skip();
     });
-    // The dialogs are reused, so the list follows the project's filaments each time one opens.
+    // The list follows the project's filaments on every show, including when a cached dialog is reopened.
     parent->Bind(wxEVT_SHOW, [this](wxShowEvent& event) {
         if (event.IsShown()) {
             refresh();
@@ -436,8 +488,7 @@ void PA_Calibration_Dlg::on_start(wxCommandEvent& event) {
     }
 
     m_filament->apply_to(m_params);
-    m_plater->calib_pa(m_params);
-    EndModal(wxID_OK);
+    handle_calibration_preparation(*this, prepare_calibration(*m_plater, make_calibration_request(kCalibrationIdPressureAdvance, m_params)));
 
 }
 void PA_Calibration_Dlg::on_extruder_type_changed(wxCommandEvent& event) {
@@ -649,8 +700,7 @@ void Temp_Calibration_Dlg::on_start(wxCommandEvent& event) {
     // Picker only exists on belt printers; default non-belt to the Standard model.
     m_params.test_model = m_rbModel ? m_rbModel->GetSelection() : 0;
     m_filament->apply_to(m_params);
-    m_plater->calib_temp(m_params);
-    EndModal(wxID_OK);
+    handle_calibration_preparation(*this, prepare_calibration(*m_plater, make_calibration_request(kCalibrationIdTemperature, m_params)));
 
 }
 
@@ -779,8 +829,7 @@ void MaxVolumetricSpeed_Test_Dlg::on_start(wxCommandEvent& event) {
     }
 
     m_filament->apply_to(m_params);
-    m_plater->calib_max_vol_speed(m_params);
-    EndModal(wxID_OK);
+    handle_calibration_preparation(*this, prepare_calibration(*m_plater, make_calibration_request(kCalibrationIdMaxVolumetric, m_params)));
 
 }
 
@@ -911,6 +960,10 @@ void VFA_Test_Dlg::on_start(wxCommandEvent& event)
         return;
     }
 
+    // Preserve the end speed the user entered before auto-adjust can lower m_params.end for the fit.
+    const double requested_end = m_params.end;
+    const bool auto_adjust     = m_cbAutoAdjust->GetValue();
+
     // If the requested end speed would exceed the filament's maximum volumetric speed, the slicer clamps the
     // outer wall speed, so the upper blocks of the tower would all print at the same (clamped) speed instead of
     // the requested one. Depending on the "Auto-adjust" option, either fix it automatically or just warn.
@@ -919,7 +972,6 @@ void VFA_Test_Dlg::on_start(wxCommandEvent& event)
     m_params.nozzle_based_resize = m_cbResize->GetValue();
     if (const auto* preset_bundle = wxGetApp().preset_bundle) {
         const auto& printer_config  = preset_bundle->printers.get_edited_preset().config;
-        const bool    auto_adjust     = m_cbAutoAdjust->GetValue();
         const Preset* filament        = m_filament->preset();
         const auto&   filament_config = (filament != nullptr ? *filament : preset_bundle->filaments.get_edited_preset()).config;
         const VfaSpeedFit fit = fit_vfa_speed(m_params, printer_config, preset_bundle->prints.get_edited_preset().config, filament_config,
@@ -980,8 +1032,12 @@ void VFA_Test_Dlg::on_start(wxCommandEvent& event)
         }
     }
 
-    m_plater->calib_VFA(m_params);
-    EndModal(wxID_OK);
+    CalibrationRequest request = make_calibration_request(kCalibrationIdVfa, m_params);
+    CalibrationVfaRequest vfa;
+    vfa.requested_end = requested_end;
+    vfa.auto_adjust   = auto_adjust;
+    request.vfa       = vfa;
+    handle_calibration_preparation(*this, prepare_calibration(*m_plater, request));
 }
 
 void VFA_Test_Dlg::on_dpi_changed(const wxRect& suggested_rect)
@@ -1098,8 +1154,7 @@ void Retraction_Test_Dlg::on_start(wxCommandEvent& event) {
     }
 
     m_filament->apply_to(m_params);
-    m_plater->calib_retraction(m_params);
-    EndModal(wxID_OK);
+    handle_calibration_preparation(*this, prepare_calibration(*m_plater, make_calibration_request(kCalibrationIdRetraction, m_params)));
 
 }
 
@@ -1326,8 +1381,8 @@ void Input_Shaping_Freq_Test_Dlg::on_start(wxCommandEvent& event) {
     m_params.test_model = m_rbModel->GetSelection() == 0 ? 0 : 1; // 0 = Ringing Tower, 1 = Fast Tower
     
     m_filament->apply_to(m_params);
-    m_plater->calib_input_shaping_freq(m_params);
-    EndModal(wxID_OK);
+    handle_calibration_preparation(
+        *this, prepare_calibration(*m_plater, make_calibration_request(kCalibrationIdInputShapingFrequency, m_params)));
 }
 
 void Input_Shaping_Freq_Test_Dlg::on_dpi_changed(const wxRect& suggested_rect) {
@@ -1529,8 +1584,8 @@ void Input_Shaping_Damp_Test_Dlg::on_start(wxCommandEvent& event) {
     m_params.test_model = m_rbModel->GetSelection() == 0 ? 0 : 1; // 0 = Ringing Tower, 1 = Fast Tower
     
     m_filament->apply_to(m_params);
-    m_plater->calib_input_shaping_damp(m_params);
-    EndModal(wxID_OK);
+    handle_calibration_preparation(
+        *this, prepare_calibration(*m_plater, make_calibration_request(kCalibrationIdInputShapingDamping, m_params)));
 }
 
 void Input_Shaping_Damp_Test_Dlg::on_dpi_changed(const wxRect& suggested_rect) {
@@ -1695,8 +1750,7 @@ void Cornering_Test_Dlg::on_start(wxCommandEvent& event) {
     m_params.test_model = m_rbModel->GetSelection();
 
     m_filament->apply_to(m_params);
-    m_plater->Calib_Cornering(m_params);
-    EndModal(wxID_OK);
+    handle_calibration_preparation(*this, prepare_calibration(*m_plater, make_calibration_request(kCalibrationIdCornering, m_params)));
 }
 
 void Cornering_Test_Dlg::on_dpi_changed(const wxRect& suggested_rect) {
@@ -1814,8 +1868,18 @@ void FlowRateCalibrationDialog::on_start(wxCommandEvent& event) {
     bool is_linear = (type >= 2);
     int pass = (type % 2) + 1;
 
-    m_plater->calib_flowrate(is_linear, pass, pattern, m_filament->filament_id(), m_filament->extruder_id());
-    EndModal(wxID_OK);
+    CalibrationRequest request;
+    request.calibration_id = kCalibrationIdFlowRatio;
+    request.params.mode    = CalibMode::Calib_Flow_Rate;
+    CalibrationFlowRatioRequest flow;
+    flow.is_linear     = is_linear;
+    flow.pass          = pass;
+    flow.pattern       = pattern;
+    flow.filament_id   = m_filament->filament_id();
+    flow.extruder_id   = m_filament->extruder_id();
+    request.flow_ratio = flow;
+
+    handle_calibration_preparation(*this, prepare_calibration(*m_plater, request));
 }
 
 void FlowRateCalibrationDialog::on_dpi_changed(const wxRect& suggested_rect) {

@@ -347,8 +347,8 @@ AppActionRunResult NativeCommands::stop_recording_in_app()
 
 namespace {
 
-// Calibration wizards. Routes through MainFrame::run_calibration, the same entry point as the
-// Calibration menu (which caches most of the wizard dialogs).
+// Calibration wizards. Routes through MainFrame::run_calibration, the same entry point and dialog
+// lifecycle as the Calibration menu.
 AppActionRunResult calib_command(CalibKind kind)
 {
     MainFrame* mf = wxGetApp().mainframe;

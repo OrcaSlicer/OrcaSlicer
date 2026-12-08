@@ -482,19 +482,30 @@ public:
     // SoftFever
     // Each test starts a new project; Prompts::Skip skips its prompts (save the project, keep or
     // discard modified presets), keeping the modified presets, for a caller that has decided both.
-    void calib_pa(const Calib_Params& params, Ops::Prompts prompts = Ops::Prompts::Ask);
+    // The outcome separates a prompt the person declined (Cancelled) from preparation that could
+    // not be completed (Failed); Prepared means the project holds the ready-to-slice test. Callers
+    // that only start the test may ignore it.
+    enum class CalibrationOutcome { Cancelled, Failed, Prepared };
+    CalibrationOutcome calib_pa(const Calib_Params& params, Ops::Prompts prompts = Ops::Prompts::Ask);
     //ORCA: Add pattern parameter to calib_flowrate
-    void calib_flowrate(bool is_linear, int pass, InfillPattern pattern = ipArchimedeanChords, int filament_id = 0, int extruder_id = 0,
-                        Ops::Prompts prompts = Ops::Prompts::Ask);
+    CalibrationOutcome calib_flowrate(bool is_linear, int pass, InfillPattern pattern = ipArchimedeanChords,
+                                      int filament_id = 0, int extruder_id = 0, Ops::Prompts prompts = Ops::Prompts::Ask);
     // True from calib_flowrate() until other files are loaded, like the print's calibration mode
     bool is_flowrate_calib() const;
-    void calib_temp(const Calib_Params& params, Ops::Prompts prompts = Ops::Prompts::Ask);
-    void calib_max_vol_speed(const Calib_Params& params, Ops::Prompts prompts = Ops::Prompts::Ask);
-    void calib_retraction(const Calib_Params& params, Ops::Prompts prompts = Ops::Prompts::Ask);
-    void calib_VFA(const Calib_Params& params, Ops::Prompts prompts = Ops::Prompts::Ask);
-    void calib_input_shaping_freq(const Calib_Params& params, Ops::Prompts prompts = Ops::Prompts::Ask);
-    void calib_input_shaping_damp(const Calib_Params& params, Ops::Prompts prompts = Ops::Prompts::Ask);
-    void Calib_Cornering(const Calib_Params& params, Ops::Prompts prompts = Ops::Prompts::Ask);
+    CalibrationOutcome calib_temp(const Calib_Params& params, Ops::Prompts prompts = Ops::Prompts::Ask);
+    CalibrationOutcome calib_max_vol_speed(const Calib_Params& params, Ops::Prompts prompts = Ops::Prompts::Ask);
+    CalibrationOutcome calib_retraction(const Calib_Params& params, Ops::Prompts prompts = Ops::Prompts::Ask);
+    CalibrationOutcome calib_VFA(const Calib_Params& params, Ops::Prompts prompts = Ops::Prompts::Ask);
+    CalibrationOutcome calib_input_shaping_freq(const Calib_Params& params, Ops::Prompts prompts = Ops::Prompts::Ask);
+    CalibrationOutcome calib_input_shaping_damp(const Calib_Params& params, Ops::Prompts prompts = Ops::Prompts::Ask);
+    CalibrationOutcome Calib_Cornering(const Calib_Params& params, Ops::Prompts prompts = Ops::Prompts::Ask);
+
+    // Called by CalibrationWorkflow immediately after a calibration's new_project() succeeds and
+    // before the calibration modifies any presets. It lets the workflow snapshot the prompt-resolved
+    // precondition (Discard / partial Keep / Save) that preparation actually uses. The hook must be a
+    // pure read and is cleared after the calibration call.
+    using CalibrationContextHook = std::function<void()>;
+    void set_calibration_context_hook(CalibrationContextHook hook);
 
     BuildVolume_Type get_build_volume_type() const;
 
@@ -1336,16 +1347,19 @@ private:
     // BBS: add project slice related functions
     int start_next_slice();
 
-    void _calib_pa_pattern(const Calib_Params& params);
+    bool _calib_pa_pattern(const Calib_Params& params);
     void _calib_pa_pattern_gen_gcode();
-    void _calib_pa_tower(const Calib_Params& params);
+    bool _calib_pa_tower(const Calib_Params& params);
     void _calib_pa_select_added_objects();
     void _calib_apply_belt_mode();
+    // Calls the workflow's post-new_project context hook, if one is installed.
+    void _calib_notify_context();
+    CalibrationContextHook m_calibration_context_hook;
     // Loads the filament a calibration prints with into the filament tab, so the test edits its settings.
     bool _calib_select_filament(int filament_id);
     // Makes every test object print with that filament.
     void _calib_assign_filament(int filament_id);
-    void _calib_temp_belt_sectioned(const Calib_Params& params, double belt_angle_rad);
+    bool _calib_temp_belt_sectioned(const Calib_Params& params, double belt_angle_rad);
 
     void cut_horizontal(size_t obj_idx, size_t instance_idx, double z, ModelObjectCutAttributes attributes);
 

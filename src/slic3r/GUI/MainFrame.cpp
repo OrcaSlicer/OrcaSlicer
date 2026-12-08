@@ -20,6 +20,7 @@
 #include <set>
 #include <wx/busycursor.h>
 #include <cstddef>
+#include <cstring>
 #include "slic3r/GUI/Project.hpp"
 #include <wx/bookctrl.h>
 #include "slic3r/GUI/LazyPage.hpp"
@@ -51,7 +52,8 @@
 #include <ctime>
 #include <boost/filesystem/operations.hpp>
 #include <boost/filesystem/path.hpp>
-#include "slic3r/GUI/calib_dlg.hpp"
+#include "slic3r/GUI/CalibrationRegistry.hpp"
+#include "slic3r/GUI/CalibrationWorkflow.hpp"
 #include "slic3r/GUI/ParamsPanel.hpp"
 #include "slic3r/GUI/UnsavedChangesDialog.hpp"
 #include "slic3r/GUI/Widgets/SideButton.hpp"
@@ -3194,6 +3196,141 @@ void MainFrame::add_common_view_menu_items(wxMenu* view_menu, std::function<bool
         "", nullptr, [can_change_view]() { return can_change_view(); }, this);
 }
 
+namespace {
+
+void resume_project_calibration(MainFrame* frame)
+{
+    Plater* plater = frame->plater();
+    PresetBundle* bundle = wxGetApp().preset_bundle;
+    if (plater == nullptr || bundle == nullptr) {
+        WarningDialog(frame, _L("The calibration cannot be resumed because the current project settings are unavailable."),
+                      _L("Resume project calibration")).ShowModal();
+        return;
+    }
+
+    const CalibrationResumeInspection inspection = inspect_calibration_resume(plater->model(), *bundle);
+    if (!inspection.available()) {
+        bool no_recipe = false, malformed = false, version = false, provider = false, context = false, objects = false;
+        bool presets = false, embedded = false, unverifiable = false;
+        bool temperature_bound = false, temperature_exceeds = false;
+        for (const CalibrationResumeIssue& issue : inspection.issues) {
+            switch (issue.code) {
+            case CalibrationResumeIssueCode::NoRecipe: no_recipe = true; break;
+            case CalibrationResumeIssueCode::UnsupportedRecipeVersion: version = true; break;
+            case CalibrationResumeIssueCode::UnknownProvider:
+            case CalibrationResumeIssueCode::UnknownCalibrationId: provider = true; break;
+            case CalibrationResumeIssueCode::UnsavedPresetChanges: presets = true; break;
+            case CalibrationResumeIssueCode::ProjectEmbeddedPresetContext: embedded = true; break;
+            case CalibrationResumeIssueCode::TemperatureBoundUnavailable: temperature_bound = true; break;
+            case CalibrationResumeIssueCode::TemperatureExceedsFilamentRange: temperature_exceeds = true; break;
+            case CalibrationResumeIssueCode::UnsupportedShaperType:
+            case CalibrationResumeIssueCode::InputShapingAxesMismatch:
+            case CalibrationResumeIssueCode::EffectiveConfigMismatch:
+            case CalibrationResumeIssueCode::PrinterConfigMismatch:
+            case CalibrationResumeIssueCode::ProcessConfigMismatch:
+            case CalibrationResumeIssueCode::FilamentConfigMismatch:
+            case CalibrationResumeIssueCode::NozzleConfigMismatch:
+            case CalibrationResumeIssueCode::BedConfigMismatch:
+            case CalibrationResumeIssueCode::ProjectMappingMismatch:
+            case CalibrationResumeIssueCode::PrinterPresetMismatch:
+            case CalibrationResumeIssueCode::ProcessPresetMismatch:
+            case CalibrationResumeIssueCode::FilamentPresetMismatch:
+            case CalibrationResumeIssueCode::FilamentIndexInvalid:
+            case CalibrationResumeIssueCode::ExtruderIndexInvalid: context = true; break;
+            case CalibrationResumeIssueCode::MissingContextSnapshot:
+            case CalibrationResumeIssueCode::UnsupportedContextVerification: unverifiable = true; break;
+            case CalibrationResumeIssueCode::MissingObjectRoleMetadata:
+            case CalibrationResumeIssueCode::UnsupportedObjectRoleVerification:
+            case CalibrationResumeIssueCode::IncompleteObjectRoles:
+            case CalibrationResumeIssueCode::ObjectCountMismatch:
+            case CalibrationResumeIssueCode::ObjectTargetMissing:
+            case CalibrationResumeIssueCode::ObjectTargetDuplicate: objects = true; break;
+            case CalibrationResumeIssueCode::MalformedRecipe:
+            case CalibrationResumeIssueCode::InvalidRecipe:
+            case CalibrationResumeIssueCode::InvalidParameters: malformed = true; break;
+            }
+        }
+        wxString message = _L("This calibration cannot be resumed.");
+        if (no_recipe) message += "\n\n" + _L("This project does not contain a calibration recipe.");
+        if (malformed) message += "\n\n" + _L("The calibration recipe or its parameters are invalid.");
+        if (version) message += "\n\n" + _L("This calibration recipe version is not supported.");
+        if (provider) message += "\n\n" + _L("The calibration provider or calibration is unavailable.");
+        if (temperature_bound) message += "\n\n" + _L("The maximum temperature for the selected trusted filament preset is unavailable, so the calibration temperature cannot be verified.");
+        if (temperature_exceeds) message += "\n\n" + _L("The requested calibration temperature exceeds the maximum temperature for the selected trusted filament preset.");
+        if (context) message += "\n\n" + _L("The current printer, process, filament, or project settings do not match this calibration. Adjust the settings using the normal preset controls, then try again.");
+        if (presets) message += "\n\n" + _L("Resolve the unsaved preset edits using the normal preset controls, then try again.");
+        if (embedded) message += "\n\n" + _L("A selected preset is embedded in this project. Select a matching preset using the normal preset controls, then try again.");
+        if (unverifiable) message += "\n\n" + _L("Some saved calibration settings cannot be verified in this project.");
+        if (objects) message += "\n\n" + _L("The calibration objects are missing, changed, or cannot be verified.");
+        message += "\n\n" + _L("You can still slice this project normally, but the result may not reproduce the calibration.");
+        WarningDialog(frame, message, _L("Resume project calibration")).ShowModal();
+        return;
+    }
+
+    MessageDialog confirm(frame,
+        _L("Resuming will regenerate the calibration and replace the current project.\n\n"
+           "The checks do not cover every project setting or object change, so the regenerated calibration may differ.\n\n"
+           "Do you want to continue?"),
+        _L("Resume project calibration"), wxYES_NO | wxNO_DEFAULT | wxICON_WARNING);
+    // MsgDialog ignores wxNO_DEFAULT when assigning focus.
+    confirm.SetButtonLabel(wxID_NO, _L("No"), /*set_focus=*/true);
+    if (confirm.ShowModal() != wxID_YES)
+        return;
+
+    const CalibrationPreparationResult result = execute_calibration_resume(*plater, inspection, true);
+    if (result.status != CalibrationPreparationStatus::Prepared && result.status != CalibrationPreparationStatus::Cancelled)
+        WarningDialog(frame, _L("The calibration could not be resumed. The project or its settings may have changed."),
+                      _L("Resume project calibration")).ShowModal();
+}
+
+// Adds the built-in calibration wizards, in registry order, to either the top bar's Calibration menu or
+// the native menu bar's Calibration menu. Both menus share labels, order and 3D-view gating; only the
+// native menu bar may override an entry's tooltip. The calibration guide is an external link, not a
+// calibration session, so it is appended after the registry entries.
+void append_calibration_menu_items(wxMenu* menu, MainFrame* frame, bool native_menubar)
+{
+    const auto can_run        = [frame]() { return frame->plater()->is_view3D_shown(); };
+    wxMenu* target            = menu;
+    const char* submenu_label = nullptr;
+    for (const CalibrationEntry& entry : calibration_registry().entries()) {
+        // Hosted printer wizards are CalibrationPanel pages, never menu items.
+        if (entry.hosted_page.has_value())
+            continue;
+        if (entry.submenu != nullptr) {
+            if (submenu_label == nullptr || std::strcmp(submenu_label, entry.submenu) != 0) {
+                wxMenu* submenu = new wxMenu();
+                menu->AppendSubMenu(submenu, _L(entry.submenu));
+                target        = submenu;
+                submenu_label = entry.submenu;
+            }
+        } else {
+            target        = menu;
+            submenu_label = nullptr;
+        }
+
+        const char* tooltip = (native_menubar && entry.menubar_tooltip != nullptr) ? entry.menubar_tooltip : entry.tooltip;
+        if (tooltip == nullptr)
+            tooltip = entry.menu_label;
+        if (!entry.kind.has_value())
+            continue;
+        append_menu_item(
+            target, wxID_ANY, _L(entry.menu_label), _L(tooltip),
+            [frame, kind = *entry.kind](wxCommandEvent&) { frame->run_calibration(kind); }, "", nullptr, can_run, frame);
+    }
+
+    append_menu_item(
+        menu, wxID_ANY, _L("Calibration Guide"), _L("Calibration Guide"),
+        [](wxCommandEvent&) { wxLaunchDefaultBrowser("https://www.orcaslicer.com/wiki/calibration_guide", wxBROWSER_NEW_WINDOW); }, "",
+        nullptr, can_run, frame);
+
+    append_menu_item(
+        menu, wxID_ANY, _L("Resume project calibration…"), _L("Review and resume the calibration saved in this project."),
+        [frame](wxCommandEvent&) { resume_project_calibration(frame); }, "", nullptr,
+        [frame, can_run]() { return frame->plater() != nullptr && can_run() && !frame->plater()->model().calibration_recipe.empty(); }, frame);
+}
+
+} // namespace
+
 void MainFrame::init_menubar_as_editor()
 {
 #ifdef __APPLE__
@@ -3898,60 +4035,7 @@ void MainFrame::init_menubar_as_editor()
     m_topbar->AddDropDownSubMenu(helpMenu, _L("Help"));
 
     // SoftFever calibrations
-
-    // Temperature
-    append_menu_item(m_topbar->GetCalibMenu(), wxID_ANY, _L("Temperature"), _L("Temperature Calibration"),
-        [this](wxCommandEvent&) { run_calibration(CalibKind::Temperature); }, "", nullptr,
-        [this]() {return m_plater->is_view3D_shown();; }, this);
-
-    // Max Volumetric Speed
-    append_menu_item(m_topbar->GetCalibMenu(), wxID_ANY, _L("Max flowrate"), _L("Max flowrate"),
-        [this](wxCommandEvent&) { run_calibration(CalibKind::MaxVolumetric); }, "", nullptr,
-        [this]() {return m_plater->is_view3D_shown();; }, this);
-
-    // Pressure Advance
-    append_menu_item(m_topbar->GetCalibMenu(), wxID_ANY, _L("Pressure advance"), _L("Pressure advance"),
-        [this](wxCommandEvent&) { run_calibration(CalibKind::PressureAdvance); }, "", nullptr,
-        [this]() {return m_plater->is_view3D_shown();; }, this);
-
-    // Flow rate (Wizard Dialog)
-    append_menu_item(m_topbar->GetCalibMenu(), wxID_ANY, _L("Flow ratio"), _L("Flow Rate Calibration"),
-        [this](wxCommandEvent&) { run_calibration(CalibKind::FlowRatio); }, "", nullptr,
-        [this]() {return m_plater->is_view3D_shown();; }, this);
-
-    // Retraction
-    append_menu_item(m_topbar->GetCalibMenu(), wxID_ANY, _L("Retraction"), _L("Retraction"),
-        [this](wxCommandEvent&) { run_calibration(CalibKind::Retraction); }, "", nullptr,
-        [this]() {return m_plater->is_view3D_shown();; }, this);
-
-    // Cornering
-    append_menu_item(m_topbar->GetCalibMenu(), wxID_ANY, _L("Cornering"), _L("Cornering calibration"),
-        [this](wxCommandEvent&) { run_calibration(CalibKind::Cornering); }, "", nullptr,
-        [this]() {return m_plater->is_view3D_shown();; }, this);
-
-    // Input Shaping (with submenu)
-    auto input_shaping_menu = new wxMenu();
-    append_menu_item(
-        input_shaping_menu, wxID_ANY, _L("Input Shaping Frequency"), _L("Input Shaping Frequency"),
-        [this](wxCommandEvent&) { run_calibration(CalibKind::InputShapingFreq); },
-        "", nullptr,
-        [this]() {return m_plater->is_view3D_shown();; }, this);
-    append_menu_item(
-        input_shaping_menu, wxID_ANY, _L("Input Shaping Damping/zeta factor"), _L("Input Shaping Damping/zeta factor"),
-        [this](wxCommandEvent&) { run_calibration(CalibKind::InputShapingDamp); },
-        "", nullptr,
-        [this]() {return m_plater->is_view3D_shown();; }, this);
-    m_topbar->GetCalibMenu()->AppendSubMenu(input_shaping_menu, _L("Input Shaping"));
-
-    // VFA
-    append_menu_item(m_topbar->GetCalibMenu(), wxID_ANY, _L("VFA"), _L("VFA"),
-        [this](wxCommandEvent&) { run_calibration(CalibKind::VFA); }, "", nullptr,
-        [this]() {return m_plater->is_view3D_shown();; }, this);
-
-    // help
-    append_menu_item(m_topbar->GetCalibMenu(), wxID_ANY, _L("Calibration Guide"), _L("Calibration Guide"), [](wxCommandEvent &)
-                     { wxLaunchDefaultBrowser("https://www.orcaslicer.com/wiki/calibration_guide", wxBROWSER_NEW_WINDOW); }, "", nullptr, [this]()
-                     {return m_plater->is_view3D_shown();; }, this);
+    append_calibration_menu_items(m_topbar->GetCalibMenu(), this, false);
 
 #else
     // On Mac, the Apple menu ignores non-standard custom items, so add Preset Bundle to the File menu
@@ -4003,60 +4087,7 @@ void MainFrame::init_menubar_as_editor()
 
     // SoftFever calibrations
     auto calib_menu = new wxMenu();
-
-    // Temperature
-    append_menu_item(calib_menu, wxID_ANY, _L("Temperature"), _L("Temperature"),
-        [this](wxCommandEvent&) { run_calibration(CalibKind::Temperature); }, "", nullptr,
-        [this]() {return m_plater->is_view3D_shown();; }, this);
-
-    // Max Volumetric Speed
-    append_menu_item(calib_menu, wxID_ANY, _L("Max flowrate"), _L("Max flowrate"),
-        [this](wxCommandEvent&) { run_calibration(CalibKind::MaxVolumetric); }, "", nullptr,
-        [this]() {return m_plater->is_view3D_shown();; }, this);
-
-    // Pressure Advance
-    append_menu_item(calib_menu, wxID_ANY, _L("Pressure advance"), _L("Pressure advance"),
-        [this](wxCommandEvent&) { run_calibration(CalibKind::PressureAdvance); }, "", nullptr,
-        [this]() {return m_plater->is_view3D_shown();; }, this);
-
-    // Flowrate (with submenu)
-    // ORCA: Flow rate (Wizard Dialog)
-    append_menu_item(calib_menu, wxID_ANY, _L("Flow ratio"), _L("Flow Rate Calibration"),
-        [this](wxCommandEvent&) { run_calibration(CalibKind::FlowRatio); }, "", nullptr,
-        [this]() {return m_plater->is_view3D_shown();; }, this);
-
-    // Retraction
-    append_menu_item(calib_menu, wxID_ANY, _L("Retraction"), _L("Retraction"),
-        [this](wxCommandEvent&) { run_calibration(CalibKind::Retraction); }, "", nullptr,
-        [this]() {return m_plater->is_view3D_shown();; }, this);
-
-    // Cornering
-    append_menu_item(calib_menu, wxID_ANY, _L("Cornering"), _L("Cornering calibration"),
-        [this](wxCommandEvent&) { run_calibration(CalibKind::Cornering); }, "", nullptr,
-        [this]() {return m_plater->is_view3D_shown();; }, this);
-
-    // Input Shaping (with submenu)
-    auto input_shaping_menu = new wxMenu();
-    append_menu_item(
-        input_shaping_menu, wxID_ANY, _L("Input Shaping Frequency"), _L("Input Shaping Frequency"),
-        [this](wxCommandEvent&) { run_calibration(CalibKind::InputShapingFreq); },
-        "", nullptr,
-        [this]() {return m_plater->is_view3D_shown();; }, this);
-    append_menu_item(
-        input_shaping_menu, wxID_ANY, _L("Input Shaping Damping/zeta factor"), _L("Input Shaping Damping/zeta factor"),
-        [this](wxCommandEvent&) { run_calibration(CalibKind::InputShapingDamp); },
-        "", nullptr,
-        [this]() {return m_plater->is_view3D_shown();; }, this);
-    calib_menu->AppendSubMenu(input_shaping_menu, _L("Input Shaping"));
-
-    // VFA
-    append_menu_item(calib_menu, wxID_ANY, _L("VFA"), _L("VFA"),
-        [this](wxCommandEvent&) { run_calibration(CalibKind::VFA); }, "", nullptr,
-        [this]() {return m_plater->is_view3D_shown();; }, this);
-    // help
-    append_menu_item(calib_menu, wxID_ANY, _L("Calibration Guide"), _L("Calibration Guide"),
-        [](wxCommandEvent&) { wxLaunchDefaultBrowser("https://www.orcaslicer.com/wiki/calibration_guide", wxBROWSER_NEW_WINDOW); }, "", nullptr,
-        [this]() {return m_plater->is_view3D_shown();; }, this);
+    append_calibration_menu_items(calib_menu, this, true);
 
     m_menubar->Append(calib_menu,wxString::Format("&%s", _L("Calibration")));
     if (helpMenu)
@@ -4958,71 +4989,28 @@ void MainFrame::technology_changed()
 }
 
 // Opens the calibration wizard for `calib_kind`. Single source of truth for the wizard lifecycle:
-// the Calibration menu handlers and the Speed Dial native commands both call it. Most wizards are
-// cached members reused across launches; cornering/input-shaping build a fresh transient dialog.
-// Call while the Prepare (3D) panel is shown.
+// the Calibration menu handlers and the Speed Dial native commands both call it. The registry owns the
+// descriptor and factory; the six cached wizards reuse their dialog from m_calibration_dialogs, while
+// cornering and input shaping create and destroy a fresh dialog every time.
 void MainFrame::run_calibration(CalibKind calib_kind)
 {
-    switch (calib_kind) {
-    case CalibKind::Temperature: {
-        if (!m_temp_calib_dlg)
-            m_temp_calib_dlg = new Temp_Calibration_Dlg((wxWindow*) this, wxID_ANY, m_plater);
-        m_temp_calib_dlg->ShowModal();
-        break;
-    }
-    case CalibKind::MaxVolumetric: {
-        if (!m_vol_test_dlg)
-            m_vol_test_dlg = new MaxVolumetricSpeed_Test_Dlg((wxWindow*) this, wxID_ANY, m_plater);
-        m_vol_test_dlg->ShowModal();
-        break;
-    }
-    case CalibKind::PressureAdvance: {
-        if (!m_pa_calib_dlg)
-            m_pa_calib_dlg = new PA_Calibration_Dlg((wxWindow*) this, wxID_ANY, m_plater);
-        m_pa_calib_dlg->ShowModal();
-        break;
-    }
-    case CalibKind::FlowRatio: {
-        if (!m_plater)
-            break;
-        if (!m_flow_rate_calib_dlg)
-            m_flow_rate_calib_dlg = new FlowRateCalibrationDialog((wxWindow*) this, wxID_ANY, m_plater);
-        m_flow_rate_calib_dlg->ShowModal();
-        break;
-    }
-    case CalibKind::Retraction: {
-        if (!m_retraction_calib_dlg)
-            m_retraction_calib_dlg = new Retraction_Test_Dlg((wxWindow*) this, wxID_ANY, m_plater);
-        m_retraction_calib_dlg->ShowModal();
-        break;
-    }
-    case CalibKind::Cornering: {
-        auto dlg = new Cornering_Test_Dlg((wxWindow*) this, wxID_ANY, m_plater);
-        dlg->ShowModal();
-        dlg->Destroy();
-        break;
-    }
-    case CalibKind::InputShapingFreq: {
-        auto dlg = new Input_Shaping_Freq_Test_Dlg((wxWindow*) this, wxID_ANY, m_plater);
-        dlg->ShowModal();
-        dlg->Destroy();
-        break;
-    }
-    case CalibKind::InputShapingDamp: {
-        auto dlg = new Input_Shaping_Damp_Test_Dlg((wxWindow*) this, wxID_ANY, m_plater);
-        dlg->ShowModal();
-        dlg->Destroy();
-        break;
-    }
-    case CalibKind::VFA: {
-        if (!m_vfa_test_dlg)
-            m_vfa_test_dlg = new VFA_Test_Dlg((wxWindow*) this, wxID_ANY, m_plater);
-        m_vfa_test_dlg->ShowModal();
-        break;
-    }
-    }
+    CalibrationSessionHost host;
+    host.activate_dialog = [this](const CalibrationSession& session) {
+        if (session.entry == nullptr || !session.entry->kind.has_value())
+            return false;
+        const CalibKind kind = *session.entry->kind;
+        wxWeakRef<wxDialog>* cached_dialog = session.entry->lifetime == CalibrationSessionLifetime::Cached ? &m_calibration_dialogs[kind] : nullptr;
+        return run_calibration_wizard(kind, this, m_plater, cached_dialog);
+    };
+    host.activate_page = [this](const CalibrationSession& session) {
+        CalibrationPanel* panel = CalibrationPanel::if_built();
+        if (panel == nullptr)
+            return false;
+        select_tab(TAB_ID_CALIBRATION);
+        return panel->activate_hosted_page(session);
+    };
+    activate_calibration_session(calib_kind, host);
 }
-
 
 //
 // Called after the Preferences dialog is closed and the program settings are saved.
