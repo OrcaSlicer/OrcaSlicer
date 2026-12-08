@@ -917,6 +917,7 @@ installed:
   Goto section_done
 section_result:
   !insertmacro SetResult 0 section_done
+  Goto section_done
 
 app_running:
   ; 2 says nothing was written. A silent run shows no message, so the exit
