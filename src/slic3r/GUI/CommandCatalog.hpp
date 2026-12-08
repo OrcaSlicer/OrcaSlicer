@@ -125,7 +125,7 @@ struct TabWord
     const char* page;
 };
 // The words of the main window's own pages. A word is its page's id, but for the Device tab's: device, whose page is
-// monitor. The window's other pages (the web Device page, a plugin's) have no word and are named by their ids.
+// monitor. The window's other pages (a plugin's) have no word and are named by their ids.
 inline constexpr TabWord kTabWords[] = {{"home", "home"},       {"design", "design"},
                                         {"prepare", "prepare"}, {"preview", "preview"},
                                         {"device", "monitor"},  {"multi_device", "multi_device"},

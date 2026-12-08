@@ -11,6 +11,7 @@
 #include "slic3r/GUI/BBLTopbar.hpp"
 #include "slic3r/GUI/Camera.hpp"
 #include "slic3r/GUI/CommandTypes.hpp"
+#include "slic3r/GUI/CustomHitTargets.hpp"
 #include "slic3r/GUI/GLCanvas3D.hpp"
 #include "slic3r/GUI/ExtraRenderers.hpp"
 #include "slic3r/GUI/GLToolbar.hpp"
@@ -2160,7 +2161,7 @@ void UiInspector::add_canvas_items(GLCanvas3D& canvas, int depth, std::vector<Ui
     const std::string cname   = canvas_name(&canvas);
     bool              changed = false;
     for (GLToolbarItem* item : toolbar_items(canvas.get_main_toolbar(), &changed)) {
-        if (item == nullptr || item->is_separator() || !item->is_visible())
+        if (item == nullptr || item->is_separator() || !canvas.get_main_toolbar().is_item_visible(item->get_name()))
             continue;
         UiNode node;
         node.kind    = "gltoolbar";
@@ -2437,6 +2438,39 @@ void UiInspector::walk(wxWindow* w, int depth, std::vector<UiNode>& nodes, std::
             t.locator["within"] = label_of(tlw);
         push(std::move(node), std::move(t), nodes, omitted, o);
         child_depth = depth + 1;
+    }
+    // The parts the control draws itself, each listed as a checkbox of its own: a publish row's tick has
+    // no window a walk would find. Listed even when the control is not a node of its own (OG_CustomCtrl is
+    // a plain panel): its parts are what a tool reaches.
+    if (auto* targets = dynamic_cast<CustomHitTargets*>(w)) {
+        const wxPoint base  = client_pos_in_tlw(w);
+        wxWindow*     owner = owning_window(w);
+        for (const CustomHitTargets::Target& part : targets->hit_targets()) {
+            if (part.rect.IsEmpty())
+                continue;
+            UiNode child;
+            child.kind    = "checkbox";
+            child.cls     = short_class(w);
+            child.label   = into_u8(part.label);
+            child.name    = part.name;
+            child.option  = part.name;
+            child.enabled = part.enabled;
+            child.checked = part.checked ? 1 : 0;
+            child.depth   = child_depth;
+            // The part's rect is logical, as the control draws it; the node's position is in device
+            // pixels, as every other node's is.
+            const wxPoint offset(w->FromDIP(part.rect.x), w->FromDIP(part.rect.y));
+            child.x = base.x + offset.x, child.y = base.y + offset.y;
+            child.w = w->FromDIP(part.rect.GetWidth()), child.h = w->FromDIP(part.rect.GetHeight());
+            UiTarget pt;
+            pt.kind    = UiTarget::Kind::Window;
+            pt.window  = w;
+            pt.part    = part.name;
+            pt.locator = {{"part", part.name}};
+            if (owner != nullptr && owner != w && owner != wxGetApp().mainframe)
+                pt.locator["within"] = label_of(owner);
+            push(std::move(child), std::move(pt), nodes, omitted, o);
+        }
     }
     if (top && w == wxGetApp().mainframe && o.include_menus) {
         const auto menus = main_menus();
@@ -2822,6 +2856,21 @@ UiTarget UiInspector::resolve(const json& target)
     }
 
     const int index = target.value("index", -1);
+    if (target.contains("part")) {
+        const std::string name    = target["part"].get<std::string>();
+        const auto        matches = match_parts(target);
+        if (matches.empty())
+            throw ToolFailure("No shown control draws a part \"" + name + "\"; call widget_list");
+        if (matches.size() > 1 && index < 0)
+            throw ToolFailure(std::to_string(matches.size()) + " controls draw a part \"" + name +
+                              "\"; add \"within\" (the window's title) or use a ref");
+        if (index >= int(matches.size()))
+            throw ToolFailure("index " + std::to_string(index) + " is past the " + std::to_string(matches.size()) + " matches");
+        t.kind   = UiTarget::Kind::Window;
+        t.window = matches[index < 0 ? 0 : std::size_t(index)];
+        t.part   = name;
+        return t;
+    }
     if (target.contains("row")) {
         const auto matches = match_rows(target);
         if (matches.empty()) {
@@ -2872,7 +2921,8 @@ UiTarget UiInspector::resolve(const json& target)
 
     // A wx window by option key, class, label or name, optionally within a titled top-level window.
     if (!target.contains("option") && !target.contains("class") && !target.contains("label") && !target.contains("name"))
-        throw ToolFailure("A locator needs option, label, name or class (or menu, tab, row, gltoolbar, gizmo, imgui, imgui_name)");
+        throw ToolFailure("A locator needs option, label, name or class (or part, menu, tab, row, gltoolbar, gizmo, imgui, "
+                          "imgui_name)");
     const std::vector<wxWindow*> matches = match_windows(target);
     if (matches.empty())
         throw ToolFailure("Nothing matches " + target.dump() + "; call widget_list");
@@ -2988,6 +3038,31 @@ std::vector<std::pair<wxBookCtrlBase*, int>> UiInspector::match_tabs(const json&
     return out;
 }
 
+std::vector<wxWindow*> UiInspector::match_parts(const json& locator)
+{
+    const std::string name   = locator["part"].get<std::string>();
+    const std::string within = locator.value("within", "");
+    std::vector<wxWindow*> out;
+    std::function<void(wxWindow*)> visit = [&](wxWindow* w) {
+        if (!w->IsShownOnScreen())
+            return;
+        if (auto* targets = dynamic_cast<CustomHitTargets*>(w)) {
+            for (const CustomHitTargets::Target& part : targets->hit_targets())
+                if (part.name == name) {
+                    out.push_back(w);
+                    break;
+                }
+        }
+        for (wxWindow* child : w->GetChildren())
+            if (dynamic_cast<wxTopLevelWindow*>(child) == nullptr && !skipped_by_walks(child))
+                visit(child);
+    };
+    for (wxTopLevelWindow* tlw : top_level_windows(m_modals))
+        if (within.empty() || label_of(tlw) == within)
+            visit(tlw);
+    return out;
+}
+
 json UiInspector::locator_for(const UiTarget& t)
 {
     // A page element's locator comes from its page, which the tool asks (see Tools/GuiTools.cpp).
@@ -3024,6 +3099,12 @@ json UiInspector::locator_for(const UiTarget& t)
         count              = int(matches.size());
         for (int i = 0, twin = 0; i < count; ++i)
             if (matches[i].first == t.window.get() && matches[i].second.path == t.row_path && twin++ == t.row_twin)
+                position = i;
+    } else if (!t.part.empty()) {
+        const auto matches = match_parts(json{{"part", t.part}});
+        count              = int(matches.size());
+        for (int i = 0; i < count; ++i)
+            if (matches[i] == t.window.get())
                 position = i;
     } else if (t.kind == UiTarget::Kind::Window && t.page >= 0 && loc.contains("tab")) {
         const auto matches = match_tabs(loc);
@@ -3062,16 +3143,25 @@ void UiInspector::reveal(UiTarget& target)
         target.canvas->render();
         item = imgui_record(target);
     }
+    // A scroll can carry the item past the middle. ImGui truncates line positions toward zero, so a
+    // row a fraction of a pixel high takes a pixel more above the screen's top edge than below it,
+    // and the item moves a pixel further for each row the scroll takes past that edge: Text's font
+    // list puts a font 200 rows down 200 px below where it was aimed. So each window is scrolled
+    // again from where the item landed until it shows or moves no more.
+    constexpr int max_scroll_steps = 4;
     for (ImGuiWindow* w = ImGui::FindWindowByName(item.window.c_str()); item.clipped && w != nullptr;
          w = (w->Flags & ImGuiWindowFlags_ChildWindow) != 0 ? w->ParentWindow : nullptr) {
-        if (w->ScrollMax.y <= 0.f)
-            continue;
-        ImGui::SetScrollFromPosY(w, item.y + item.h / 2.f - w->Pos.y, 0.5f);
-        for (int frame = 0; frame < 2; ++frame) {
-            target.canvas->set_as_dirty();
-            target.canvas->render();
+        for (int step = 0; item.clipped && w->ScrollMax.y > 0.f && step < max_scroll_steps; ++step) {
+            const float landed = item.y;
+            ImGui::SetScrollFromPosY(w, item.y + item.h / 2.f - w->Pos.y, 0.5f);
+            for (int frame = 0; frame < 2; ++frame) {
+                target.canvas->set_as_dirty();
+                target.canvas->render();
+            }
+            item = imgui_record(target);
+            if (item.y == landed) // the window scrolls no further that way
+                break;
         }
-        item = imgui_record(target);
     }
     if (item.clipped)
         throw ToolFailure("\"" + target.imgui_label + "\" is outside the visible part of its panel, which does not scroll to it; "
@@ -3131,6 +3221,13 @@ json UiInspector::click(const UiTarget& t, const ClickOptions& o)
         GLToolbarItem* item = tb.get_item(t.name);
         if (item == nullptr)
             throw ToolFailure("The toolbar item is gone");
+        // A hidden item has no icon to click, and pressing a hidden toggable one disables the rest. An item folded into
+        // its group's button is not hidden: the group's list shows it.
+        if (!tb.is_item_visible(t.name)) {
+            if (!t.canvas->is_toolbar_item_available(t.name))
+                throw ToolFailure("The toolbar item " + t.name + " is not on the toolbar for the current printer");
+            throw ToolFailure("The toolbar item " + t.name + " is hidden; show it in View > Customize Toolbar");
+        }
         if (item->is_disabled())
             throw ToolFailure("The toolbar item " + t.name + " is disabled");
         // The toolbar ignores actions while another togglable item is pressed.
@@ -3257,6 +3354,25 @@ json UiInspector::click(const UiTarget& t, const ClickOptions& o)
     // A control's update-UI handlers set its state at idle (Compare presets' Transfer), so they run first, as the next
     // idle would: a click right after the change that enables the control finds it enabled, as a person's would.
     w->UpdateWindowUI();
+    if (!t.part.empty()) {
+        // A drawn part is clicked by its name: the control finds where it is, so a row a rule hides or
+        // the filter removes is never clicked at a stale point.
+        auto* targets = dynamic_cast<CustomHitTargets*>(w);
+        if (targets == nullptr)
+            throw ToolFailure("The element is gone; call widget_list again");
+        if (o.button != "left" || o.at_point || o.double_click || !o.modifiers.empty())
+            throw ToolFailure("A drawn part takes a plain left click, without x/y: widget_click names it, and it has none of "
+                              "the modifiers or the double click");
+        for (const CustomHitTargets::Target& part : targets->hit_targets())
+            if (part.name == t.part) {
+                if (!part.enabled)
+                    throw ToolFailure("\"" + t.part + "\" is disabled");
+                if (!targets->set_hit_target(t.part, !part.checked))
+                    throw ToolFailure("\"" + t.part + "\" is gone; call widget_list again");
+                return {{ "clicked", t.part }, { "checked", !part.checked }};
+            }
+        throw ToolFailure("\"" + t.part + "\" is gone; call widget_list again");
+    }
     if (!check_part(w)->IsEnabled())
         throw ToolFailure("The element is disabled");
     scroll_into_view(w);
@@ -3340,6 +3456,16 @@ json UiInspector::input(const UiTarget& t, const json& value, bool submit)
         throw ToolFailure("widget_set_value works on controls, list rows and ImGui fields");
     wxWindow* w = t.window.get();
     w->UpdateWindowUI(); // its state as the next idle sets it, as for a click
+    if (!t.part.empty()) {
+        auto* targets = dynamic_cast<CustomHitTargets*>(w);
+        if (targets == nullptr)
+            throw ToolFailure("The element is gone; call widget_list again");
+        const std::string shown = value.is_string() ? value.get<std::string>() : value.is_boolean() ? (value.get<bool>() ? "1" : "0") : value.dump();
+        const bool        want  = value.is_boolean() ? value.get<bool>() : (shown == "1" || lower(shown) == "true");
+        if (!targets->set_hit_target(t.part, want))
+            throw ToolFailure("\"" + t.part + "\" is gone or disabled; call widget_list again");
+        return {{ "checked", want }};
+    }
     if (!check_part(w)->IsEnabled())
         throw ToolFailure("The control is disabled");
     scroll_into_view(w);
