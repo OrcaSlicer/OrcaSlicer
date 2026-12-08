@@ -32,6 +32,10 @@ class SketchInlineEditor
 public:
     SketchInlineEditor() = default;
 
+    // Reads a typed value: a point or a comma as the decimal separator, whatever the locale, and
+    // nothing after the number but blanks. False if the text is not a number.
+    static bool parse_value(const char* text, double& out);
+
     // Open the field anchored at `canvas_px` (canvas DEVICE pixels, the coordinate space the
     // sketch tool works in), pre-filled with `value` and pre-selected. on_commit(parsed) fires
     // on Enter with a valid number; on_cancel() on Esc.
