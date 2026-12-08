@@ -467,7 +467,8 @@ filament id, else a generic preset of the slot's type, else the project's preset
 a notice for every fallback except a type match for a slot without an id.
 
 A mapped print carries `filament_mapping` with one entry per used filament, its position in the job as
-`filament_index`; unused filaments are left out. The agent refuses a mapped start unless the Printer advertises
+`filament_index`; unused filaments are left out. The send dialog requests a per-print mapping only after
+the user changes a slot. The agent refuses a mapped start unless the Printer advertises
 `filament_mapping` for LAN or `project_file_mapping` for Cloud
 ([Per-print filament mapping](../OPCP/opcp/06-filament.md#per-print-filament-mapping)). Automatic matching
 needs an exact type and takes the nearest colour, ranking a different alpha last; it does not check a

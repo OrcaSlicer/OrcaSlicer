@@ -58,6 +58,27 @@ inline void drop_forced_external_selection(bool device_has_ams, std::string& ams
         ams_mapping2.clear();
 }
 
+// A user changes the per-filament slot assignment only when the picked AMS/slot
+// address differs from the one currently shown. The tray index is topology
+// dependent (AMS count/order), so it must not decide this. Opening the picker or
+// re-clicking the current slot is not a change; changing back is still a change
+// relative to the current target.
+inline bool manual_mapping_selection_changed(const FilamentInfo& current,
+                                             const std::string& ams_id,
+                                             const std::string& slot_id)
+{
+    return current.ams_id != ams_id || current.slot_id != slot_id;
+}
+
+// The per-print mapping capability is advertised per transport: LAN puts the map
+// on print.gcode_file.filament_mapping, Cloud on print.project_file. Accept either
+// at the GUI gate; the transport agent enforces the one it actually sends.
+inline bool printer_supports_per_print_mapping(const MachineObject* obj)
+{
+    return obj && (obj->printer_supports_feature("filament_mapping") ||
+                   obj->printer_supports_feature("project_file_mapping"));
+}
+
 // A used filament with no target would be silently dropped from the wire
 // mapping, so the print must be refused rather than run the wrong material.
 // m_ams_mapping_result carries exactly the filaments the slice uses.
@@ -93,19 +114,34 @@ enum class MappingSendError {
 
 // Applies the send-time mapping policy and normalizes ams_mapping2 in place.
 // Agents that do not speak filament_mapping keep their legacy payload untouched.
+// `has_user_selection` says whether the user actually picked a different slot for
+// at least one filament. For the filament_mapping dialect, no user choice means the
+// printer's own tool assignment is authoritative: the serialized map is cleared so
+// print.gcode_file carries no filament_mapping at all, and no mapping-only gate may
+// refuse that default send. Once a slot was changed, the selections are sent and the
+// existing unsupported/incomplete guards still apply.
 inline MappingSendError prepare_filament_mapping_for_send(MachineObject* obj,
                                                           std::string& ams_mapping2,
-                                                          const std::vector<FilamentInfo>& mapping_result)
+                                                          const std::vector<FilamentInfo>& mapping_result,
+                                                          bool has_user_selection = true)
 {
     if (!obj || !obj->printer_uses_filament_mapping())
         return MappingSendError::none;
+
+    if (!has_user_selection) {
+        // Clear the whole serialized map instead of emitting sentinel entries: an
+        // empty string is what makes the agent omit the field, not an array that
+        // happens to contain only {255,255}.
+        ams_mapping2.clear();
+        return MappingSendError::none;
+    }
 
     // A device with no AMS units has one source, the external spool:
     // auto-mapping force-selects it, which is not a lane choice. Drop it before
     // the capability gate so it cannot refuse a print nobody mapped.
     drop_forced_external_selection(obj->HasAms(), ams_mapping2);
 
-    if (!obj->printer_supports_feature("filament_mapping") && has_engaged_filament_mapping(ams_mapping2))
+    if (!printer_supports_per_print_mapping(obj) && has_engaged_filament_mapping(ams_mapping2))
         return MappingSendError::unsupported;
     if (has_any_mapped_target(mapping_result) && has_used_filament_without_target(mapping_result))
         return MappingSendError::incomplete;

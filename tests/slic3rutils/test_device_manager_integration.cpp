@@ -636,6 +636,158 @@ TEST_CASE("A legacy printer agent keeps its mapping payload untouched", "[Device
     CHECK(external_only == R"([{"ams_id":255,"slot_id":0}])");
 }
 
+// The user's rule: a print only carries a per-print filament_mapping when the user
+// actually changed a slot. Automatic matching in the dialog is not a change, so the
+// OPCP payload must leave the field absent and use the printer's own tool assignments,
+// even when the connector does not advertise filament_mapping.
+TEST_CASE("An unchanged automatic mapping sends no per-print mapping", "[DeviceManager][integration]")
+{
+    using Slic3r::GUI::has_engaged_filament_mapping;
+
+    auto orca_agent = std::make_shared<TestPrinterAgent>("orca");
+    NetworkAgent network(nullptr, orca_agent);
+    MachineObject obj(nullptr, &network, "test", "orca-auto-mapping", "127.0.0.1");
+    obj.printer_agent_id = "orca";
+    // An AMS is required for the capability gate to see a real target: without one
+    // the send policy first drops the forced external selection and returns none.
+    obj.GetFilaSystem()->GetAmsList()["0"] = new DevAms("0", 0, DevAms::AMS);
+
+    FilamentInfo first;  first.ams_id  = "0"; first.slot_id  = "0";
+    FilamentInfo second; second.ams_id = "0"; second.slot_id = "1";
+
+    std::string automatic = R"([{"ams_id":0,"slot_id":0},{"ams_id":0,"slot_id":1}])";
+    CHECK(prepare_filament_mapping_for_send(&obj, automatic, {first, second}, /*has_user_selection=*/false) ==
+          MappingSendError::none);
+    CHECK(automatic.empty());
+    CHECK_FALSE(has_engaged_filament_mapping(automatic));
+
+    // The capability gate still refuses the same map once the user actually chose it.
+    std::string chosen = R"([{"ams_id":0,"slot_id":0},{"ams_id":0,"slot_id":1}])";
+    CHECK(prepare_filament_mapping_for_send(&obj, chosen, {first, second}, /*has_user_selection=*/true) ==
+          MappingSendError::unsupported);
+    CHECK(chosen == R"([{"ams_id":0,"slot_id":0},{"ams_id":0,"slot_id":1}])");
+}
+
+// Cloud sends its map through print.project_file and advertises
+// project_file_mapping instead of the LAN filament_mapping key. The shared GUI
+// gate accepts either; the transport enforces the one it actually uses.
+TEST_CASE("A Cloud-only connector passes the GUI mapping gate", "[DeviceManager][integration]")
+{
+    using Slic3r::GUI::printer_supports_per_print_mapping;
+
+    auto orca_agent = std::make_shared<TestPrinterAgent>("orca");
+    NetworkAgent network(nullptr, orca_agent);
+    MachineObject obj(nullptr, &network, "test", "orca-cloud-mapping", "127.0.0.1");
+    obj.printer_agent_id = "orca";
+    obj.GetFilaSystem()->GetAmsList()["0"] = new DevAms("0", 0, DevAms::AMS);
+    orca_agent->deliver_to_sink(obj.get_dev_id(),
+                        R"({"info":{"command":"get_capabilities","supported_features":{"project_file_mapping":true}}})",
+                        false);
+    REQUIRE(obj.printer_supports_feature("project_file_mapping"));
+    REQUIRE_FALSE(obj.printer_supports_feature("filament_mapping"));
+    CHECK(printer_supports_per_print_mapping(&obj));
+
+    std::string selected = R"([{"ams_id":0,"slot_id":0}])";
+    CHECK(prepare_filament_mapping_for_send(&obj, selected, {}, /*has_user_selection=*/true) ==
+          MappingSendError::none);
+    CHECK(selected == R"([{"ams_id":0,"slot_id":0}])");
+
+    std::string automatic = R"([{"ams_id":0,"slot_id":0}])";
+    CHECK(prepare_filament_mapping_for_send(&obj, automatic, {}, /*has_user_selection=*/false) ==
+          MappingSendError::none);
+    CHECK(automatic.empty());
+}
+
+// Without a user change there is nothing to serialize, including the unmatched
+// sentinels the dialog builds for unused filaments: the field is absent, not an
+// array that happens to contain only {255,255}.
+TEST_CASE("An unchanged sentinel-only mapping is omitted rather than serialized", "[DeviceManager][integration]")
+{
+    using Slic3r::GUI::has_engaged_filament_mapping;
+
+    auto orca_agent = std::make_shared<TestPrinterAgent>("orca");
+    NetworkAgent network(nullptr, orca_agent);
+    MachineObject obj(nullptr, &network, "test", "orca-sentinel-mapping", "127.0.0.1");
+    obj.printer_agent_id = "orca";
+    // An AMS keeps this on the intended no-user-change path; a no-AMS printer
+    // would also clear the map through the forced-external-spool rule.
+    obj.GetFilaSystem()->GetAmsList()["0"] = new DevAms("0", 0, DevAms::AMS);
+
+    std::string sentinels = R"([{"ams_id":255,"slot_id":255},{"ams_id":255,"slot_id":255}])";
+    CHECK(prepare_filament_mapping_for_send(&obj, sentinels, {}, /*has_user_selection=*/false) ==
+          MappingSendError::none);
+    CHECK(sentinels.empty());
+    CHECK_FALSE(has_engaged_filament_mapping(sentinels));
+}
+
+// A partial automatic result must not block the printer-default send. If the user
+// did choose a target, the existing guard still refuses the partial map instead of
+// silently dropping the used filament that has no target.
+TEST_CASE("An unchanged partial automatic mapping does not block the printer-default send",
+          "[DeviceManager][integration]")
+{
+    auto orca_agent = std::make_shared<TestPrinterAgent>("orca");
+    NetworkAgent network(nullptr, orca_agent);
+    MachineObject obj(nullptr, &network, "test", "orca-partial-mapping", "127.0.0.1");
+    obj.printer_agent_id = "orca";
+    // Keep the printer in the AMS case so a user-chosen map reaches the
+    // capability/completeness gates instead of the no-AMS external-drop path.
+    obj.GetFilaSystem()->GetAmsList()["0"] = new DevAms("0", 0, DevAms::AMS);
+    orca_agent->deliver_to_sink(obj.get_dev_id(),
+                        R"({"info":{"command":"get_capabilities","supported_features":{"filament_mapping":true}}})",
+                        false);
+    REQUIRE(obj.printer_supports_feature("filament_mapping"));
+
+    FilamentInfo mapped;   mapped.ams_id   = "0"; mapped.slot_id   = "0";
+    FilamentInfo unmapped;
+
+    std::string automatic = R"([{"ams_id":0,"slot_id":0},{"ams_id":255,"slot_id":255}])";
+    CHECK(prepare_filament_mapping_for_send(&obj, automatic, {mapped, unmapped}, /*has_user_selection=*/false) ==
+          MappingSendError::none);
+    CHECK(automatic.empty());
+
+    std::string chosen = R"([{"ams_id":0,"slot_id":0},{"ams_id":255,"slot_id":255}])";
+    CHECK(prepare_filament_mapping_for_send(&obj, chosen, {mapped, unmapped}, /*has_user_selection=*/true) ==
+          MappingSendError::incomplete);
+    CHECK(chosen == R"([{"ams_id":0,"slot_id":0},{"ams_id":255,"slot_id":255}])");
+}
+
+// A legacy agent never speaks the per-print dialect, so the new decision is inert
+// for it: the mapping string is sent exactly as before.
+TEST_CASE("A legacy printer keeps its mapping when no slot is marked as changed", "[DeviceManager][integration]")
+{
+    NetworkAgent network(nullptr, std::make_shared<TestPrinterAgent>("bbl"));
+    MachineObject obj(nullptr, &network, "test", "bbl-unmarked-mapping", "127.0.0.1");
+    obj.printer_agent_id = "bbl";
+
+    std::string payload = R"([{"ams_id":0,"slot_id":0}])";
+    CHECK(prepare_filament_mapping_for_send(&obj, payload, {}, /*has_user_selection=*/false) ==
+          MappingSendError::none);
+    CHECK(payload == R"([{"ams_id":0,"slot_id":0}])");
+}
+
+// Only an actually different target is a user choice. Opening the picker or
+// re-clicking the current slot must not mark the print as manually mapped, while
+// changing back to an earlier slot is still a change from the current target.
+TEST_CASE("A manual slot pick counts only when the target differs", "[DeviceManager][integration]")
+{
+    using Slic3r::GUI::manual_mapping_selection_changed;
+
+    FilamentInfo current;
+    current.ams_id   = "0";
+    current.slot_id  = "1";
+    current.tray_id  = 99; // topology-dependent index must not decide
+
+    CHECK_FALSE(manual_mapping_selection_changed(current, "0", "1")); // same address
+    CHECK(manual_mapping_selection_changed(current, "0", "2"));       // other slot
+    CHECK(manual_mapping_selection_changed(current, "1", "1"));       // other AMS
+
+    FilamentInfo previous;
+    previous.ams_id  = "1";
+    previous.slot_id = "1";
+    CHECK(manual_mapping_selection_changed(previous, "0", "1"));      // changed back
+}
+
 TEST_CASE("AMS metadata retains setting_id for legacy printer agents", "[DeviceManager][integration]")
 {
     ScopedAppConfig app_config;
