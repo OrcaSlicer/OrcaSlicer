@@ -3,19 +3,27 @@
 
 #include <boost/filesystem/path.hpp>
 #include <boost/filesystem/operations.hpp>
+#include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <string>
 #include <wx/string.h>
 #include <exception>
-#include <cstddef>
 #include "libslic3r/PrintConfig.hpp"
 #include "Job.hpp"
 #include "slic3r/GUI/DeviceCore/DevStorage.h" 
 
 namespace Slic3r {
+class MachineObject;
+
 namespace GUI {
 
 class Plater;
+
+// Text for a refused Orca Cloud print job: the catalogue message with the full
+// eight-digit OPCP code, or the HTTP status when no numeric code is known. A payload
+// with neither a code nor a status is not a refusal and gets the generic send text.
+wxString cloud_print_error_text(const MachineObject* obj, uint32_t code, unsigned http_status);
 
 #define PRINT_JOB_SENDING_TIMEOUT   25
 

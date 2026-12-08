@@ -6,6 +6,7 @@
 #include "slic3r/GUI/GUI_App.hpp"
 #include "slic3r/GUI/MainFrame.hpp"
 #include "slic3r/GUI/format.hpp"
+#include "slic3r/GUI/HMS.hpp"
 #include "bambu_networking.hpp"
 
 #include "slic3r/GUI/DeviceCore/DevManager.h"
@@ -13,12 +14,16 @@
 
 #include "slic3r/Utils/FileTransferUtils.hpp"
 #include "slic3r/Utils/BBLNetworkPlugin.hpp"
+#include "slic3r/Utils/NetworkAgentFactory.hpp"
+#include "slic3r/Utils/OrcaCloudPrintError.hpp"
 #include "NetworkAgent.hpp"
 #include <string>
 #include "libslic3r/Utils.hpp"
 #include <boost/log/trivial.hpp>
 #include <functional>
 #include <cstddef>
+#include <cstdint>
+#include <cstdio>
 #include <nlohmann/json.hpp>
 #include <wx/string.h>
 #include "slic3r/GUI/PartPlate.hpp"
@@ -50,6 +55,9 @@ static auto     timeout_to_upload_str       = _u8L("Upload task timed out. Pleas
 static auto     failed_in_cloud_service_str = _u8L("Cloud service connection failed. Please try again.");
 static auto     file_is_not_exists_str      = _u8L("Print file not found; please slice again.");
 static auto file_over_size_str = _u8L("The print file exceeds the maximum allowable size (1GB). Please simplify the model and slice again.");
+// The Cloud single-request fallback refuses files over 200 MiB locally, before any
+// upload. That is the route's limit, not the printer storage limit above.
+static auto cloud_file_over_size_str = _u8L("The print file is too large for a Cloud upload (limit 200 MiB). Please simplify the model or use a LAN connection.");
 static auto print_canceled_str    = _u8L("Task canceled.");
 static auto send_print_failed_str = _u8L("Failed to send the print job. Please try again.");
 static auto upload_ftp_failed_str = _u8L("Failed to upload file to ftp. Please try again.");
@@ -66,6 +74,45 @@ static auto sending_over_cloud_str      = _u8L("Sending print job through cloud 
 static wxString wait_sending_finish         = _L("Print task sending times out.");
 //static wxString desc_wait_sending_finish    = _L("The printer timed out while receiving a print job. Please check if the network is functioning properly and send the print again.");
 //static wxString desc_wait_sending_finish    = _L("The printer timed out while receiving a print job. Please check if the network is functioning properly.");
+
+// Text for a refused Cloud print-job request. A numeric OPCP code selects the catalogue
+// message; the reply's own message is supplemental and never replaces it. An answer
+// without a usable OPCP envelope is described by its HTTP status instead.
+wxString cloud_print_error_text(const MachineObject* obj, uint32_t code, unsigned http_status)
+{
+    if (code == 0) {
+        if (http_status == 0)
+            // TRN: The Cloud print job did not reach the server; this is not a refusal.
+            return _L("Failed to send the print job. Please try again.");
+        // TRN: A Cloud print-job request was refused without an OPCP error code.
+        return format_wxstr(_L("The Cloud print job was refused (HTTP %1%)."), http_status);
+    }
+
+    char key_buffer[9];
+    std::snprintf(key_buffer, sizeof(key_buffer), "%08X", static_cast<unsigned>(code));
+    const std::string key = key_buffer;
+
+    wxString message;
+    bool     catalogued = false;
+    if (HMSQuery* query = wxGetApp().get_hms_query()) {
+        const PrinterErrorInfo info =
+            query->lookup_error(HMSQuery::context_for(obj), PrinterErrorKind::dialog, key, key);
+        if (info.message.has_value()) {
+            catalogued = true;
+            message    = wxString::FromUTF8(*info.message);
+        }
+    }
+
+    const wxString full_code = wxString::FromUTF8(MachineObject::get_error_code_str(code));
+    if (catalogued && message.empty())
+        return full_code; // a present-but-empty message deliberately suppresses text
+    if (!catalogued) {
+        // TRN: The full eight-digit OPCP error code, e.g. 8700-4018.
+        return format_wxstr(_L("Unknown error: %1%"), full_code);
+    }
+    // TRN: A catalogued error message followed by its full eight-digit code.
+    return format_wxstr(_L("%1% (code %2%)"), message, full_code);
+}
 
 PrintJob::PrintJob(std::string dev_id)
 : m_plater{wxGetApp().plater()},
@@ -436,15 +483,35 @@ void PrintJob::process(Ctl &ctl)
     bool is_try_lan_mode_failed = false;
     // Whether the agent described a failure itself, with a code and its own detail.
     bool error_info_reported = false;
+    // Filled by the agent's PrintingStageERROR update: a full unsigned OPCP code, or the
+    // HTTP status when the answer had no usable OPCP envelope.
+    uint32_t cloud_error_code = 0;
+    unsigned cloud_error_http = 0;
+    wxString cloud_error_text;
 
     auto update_fn = [this, &ctl,
         &is_try_lan_mode,
         &is_try_lan_mode_failed,
         &error_info_reported,
+        &cloud_error_code,
+        &cloud_error_http,
         &msg,
         &curr_percent,
         StagePercentPoint
     ](int stage, int code, std::string info) {
+
+                        // The Cloud reports a structured refusal as PrintingStageERROR with a
+                        // marked payload. Other agents also use this stage with signed vendor
+                        // codes, so only an exact marked payload is treated as OPCP; every
+                        // other callback keeps the existing handling below.
+                        if (stage == SendingPrintJobStage::PrintingStageERROR) {
+                            if (const auto marked = OrcaCloudPrintError::parse(info)) {
+                                error_info_reported = true;
+                                cloud_error_code = marked->code;
+                                cloud_error_http = marked->http_status;
+                                return;
+                            }
+                        }
 
                         if (stage == SendingPrintJobStage::PrintingStageCreate && !is_try_lan_mode_failed) {
                             if (this->connection_type == "lan") {
@@ -481,9 +548,14 @@ void PrintJob::process(Ctl &ctl)
                             }
                         }
                         else if (stage == SendingPrintJobStage::PrintingStageFinished) {
-                            msg = format(_u8L("Successfully sent. Will automatically jump to the device page in %ss"), info);
-                            if (m_print_job_completed_id == wxGetApp().plater()->get_send_calibration_finished_event()) {
-                                msg = format(_u8L("Successfully sent. Will automatically jump to the next page in %ss"), info);
+                            if (info.empty()) {
+                                // The agent only says the command was sent or accepted.
+                                msg = _u8L("Successfully sent.");
+                            } else {
+                                msg = format(_u8L("Successfully sent. Will automatically jump to the device page in %ss"), info);
+                                if (m_print_job_completed_id == wxGetApp().plater()->get_send_calibration_finished_event()) {
+                                    msg = format(_u8L("Successfully sent. Will automatically jump to the next page in %ss"), info);
+                                }
                             }
                             ctl.clear_percent();
                         } else {
@@ -701,6 +773,13 @@ void PrintJob::process(Ctl &ctl)
             msg_text = file_is_not_exists_str;
         } else if (result == BAMBU_NETWORK_ERR_PRINT_SP_FILE_OVER_SIZE || result == BAMBU_NETWORK_ERR_PRINT_WR_FILE_OVER_SIZE) {
             msg_text = file_over_size_str;
+        } else if (result == BAMBU_NETWORK_ERR_FILE_OVER_SIZE) {
+            // This is a shared vendor code. Only the Orca Cloud fallback means its 200 MiB
+            // single-request route limit; other agents keep the existing generic handling.
+            if (obj != nullptr && obj->printer_agent_id == ORCA_PRINTER_AGENT_ID && this->connection_type != "lan")
+                msg_text = cloud_file_over_size_str;
+            else
+                msg_text = send_print_failed_str;
         } else if (result == BAMBU_NETWORK_ERR_PRINT_WR_CHECK_MD5_FAILED || result == BAMBU_NETWORK_ERR_PRINT_SP_CHECK_MD5_FAILED) {
             msg_text = failed_in_cloud_service_str;
         } else if (result == BAMBU_NETWORK_ERR_PRINT_WR_GET_NOTIFICATION_TIMEOUT || result == BAMBU_NETWORK_ERR_PRINT_SP_GET_NOTIFICATION_TIMEOUT) {
@@ -720,6 +799,18 @@ void PrintJob::process(Ctl &ctl)
             ctl.update_status(0, msg_text);
         } else {
             msg_text = send_print_failed_str;
+        }
+
+        if (cloud_error_code != 0 || cloud_error_http != 0) {
+            // The agent reported a structured Cloud refusal. Resolve its catalogue text
+            // and fill the panel on the main thread: both touch GUI state, and the panel
+            // reads only what update_print_error_info() stores. The panel formats its
+            // code field as a signed int, so the full unsigned code lives in the text.
+            ctl.call_on_main_thread([this, obj, &cloud_error_text, &cloud_error_code, &cloud_error_http] {
+                cloud_error_text = cloud_print_error_text(obj, cloud_error_code, cloud_error_http);
+                m_plater->update_print_error_info(0, cloud_error_text.utf8_string(), "");
+            }).wait();
+            msg_text = cloud_error_text.utf8_string();
         }
 
         if (result != BAMBU_NETWORK_ERR_CANCELED) {

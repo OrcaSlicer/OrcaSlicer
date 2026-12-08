@@ -1543,6 +1543,12 @@ int MachineObject::command_request_push_all(bool request_now)
     }
 
     json j = OPCP::pushing::pushall(MachineObject::m_sequence_id++);
+    // A forced request is the connection-callback path: the Orca agent is starting a
+    // new session, so the cached health list is stale until that snapshot arrives.
+    // Ordinary periodic polling is not a reconnect and must not disturb fresh data.
+    // Other agents keep their existing cache behavior.
+    if (request_now && printer_agent_id == ORCA_PRINTER_AGENT_ID && m_hms_system)
+        m_hms_system->MarkStale();
     return this->publish_json(j);
 }
 
@@ -2617,6 +2623,11 @@ void MachineObject::reset_update_time()
 void MachineObject::reset()
 {
     BOOST_LOG_TRIVIAL(trace) << "reset dev_id=" << dev_id;
+    // reset() is the session boundary for a reselected or reconnected printer. The
+    // Orca agent's cached health list belongs to the old session until a new full
+    // snapshot replaces it; other agents keep their existing cache behavior.
+    if (printer_agent_id == ORCA_PRINTER_AGENT_ID && m_hms_system)
+        m_hms_system->MarkStale();
     last_update_time = std::chrono::system_clock::now();
     subscribe_counter = SUBSCRIBE_RETRY_COUNT;
     m_push_count = 0;
@@ -2702,6 +2713,11 @@ static bool connects_through_moonraker_agent(const std::string& agent_id)
 int MachineObject::connect()
 {
     if (m_access_revoked || get_dev_ip().empty()) return -1;
+    // A new session replaces the Orca agent's status cache; until its full snapshot
+    // arrives the cached health list cannot be assumed to describe the printer.
+    // Other agents keep their existing cache behavior.
+    if (printer_agent_id == ORCA_PRINTER_AGENT_ID && m_hms_system)
+        m_hms_system->MarkStale();
     std::string username = m_agent ? m_agent->default_lan_username() : std::string();
     // The stored access code may be the "no API key" sentinel; agents expect an empty credential.
     std::string password = normalize_access_code(get_access_code());
@@ -2805,6 +2821,11 @@ void MachineObject::set_online_state(bool on_off)
     m_is_online = on_off;
     if (!on_off) m_active_state = NotActive;
     if (changed) {
+        // Both going offline and coming back online invalidate the Orca agent's
+        // cached health state. A reconnect must wait for the new session's full
+        // snapshot. Other agents keep their existing cache behavior.
+        if (printer_agent_id == ORCA_PRINTER_AGENT_ID && m_hms_system)
+            m_hms_system->MarkStale();
         LifecycleEventContext ctx;
         ctx.name  = dev_id;
         ctx.code  = LifecycleEvtCode::Ok;
@@ -2988,15 +3009,101 @@ static bool device_reports_nozzle_flow_type(const json& device)
     return false;
 }
 
+// OPCP defines reply `errno` and `err_code` as unsigned 32-bit catalogue codes,
+// unlike the signed legacy vendor values.
+static bool read_uint32(const json& value, uint32_t& out)
+{
+    if (value.is_number_unsigned()) {
+        const auto number = value.get<uint64_t>();
+        if (number > UINT32_MAX)
+            return false;
+        out = static_cast<uint32_t>(number);
+        return true;
+    }
+    if (value.is_number_integer()) {
+        const auto number = value.get<int64_t>();
+        if (number < 0 || number > static_cast<int64_t>(UINT32_MAX))
+            return false;
+        out = static_cast<uint32_t>(number);
+        return true;
+    }
+    return false;
+}
+
+// True when a Bambu reply is a valid OPCP reply: the result and errno agree and the
+// optional running marker is well formed. Legacy vendor replies (for example an
+// uppercase result or an inconsistent pair) are not OPCP and stay on their legacy
+// err_code path. Non-Bambu replies never consult this classifier, so their malformed
+// handling is unchanged.
+static bool is_opcp_command_reply(const json& reply)
+{
+    if (!reply.is_object())
+        return false;
+    const auto command_it = reply.find("command");
+    if (command_it == reply.end() || !command_it->is_string() ||
+        command_it->get<std::string>() == "push_status")
+        return false;
+    const auto sequence_it = reply.find("sequence_id");
+    if (sequence_it == reply.end() || !sequence_it->is_string())
+        return false;
+    try {
+        std::stoi(sequence_it->get<std::string>());
+    } catch (...) {
+        return false;
+    }
+
+    const auto result_it   = reply.find("result");
+    const auto errno_it    = reply.find("errno");
+    uint32_t   reply_errno = 0;
+    if (result_it == reply.end() || !result_it->is_string() ||
+        errno_it == reply.end() || !read_uint32(*errno_it, reply_errno))
+        return false;
+
+    // OPCP spells the result lowercase and requires success to be errno 0 and fail to
+    // be nonzero. A mismatch is a legacy or malformed reply, not an OPCP command reply.
+    const std::string result  = result_it->get<std::string>();
+    const bool        success = result == "success";
+    if (!success && result != "fail")
+        return false;
+    if (success != (reply_errno == 0))
+        return false;
+
+    const auto running_it = reply.find("running");
+    if (running_it != reply.end()) {
+        if (!running_it->is_boolean())
+            return false;
+        if (running_it->get<bool>() && !success)
+            return false;
+    }
+    return true;
+}
+
+bool should_route_agent_command_reply(const std::string& printer_agent_id, const json& reply)
+{
+    return printer_agent_id != BBL_PRINTER_AGENT_ID || is_opcp_command_reply(reply);
+}
+
+// A legacy Bambu command reply may report a device err_code without OPCP's reply
+// envelope. Preserve the old negative-value behavior (no dialog) and show a valid
+// unsigned code with all its bits.
+static void add_legacy_command_error_code_dlg(MachineObject* obj, const json& reply,
+                                              const json& action_json)
+{
+    const auto err_code_it = reply.find("err_code");
+    uint32_t   err_code    = 0;
+    if (err_code_it == reply.end() || !read_uint32(*err_code_it, err_code))
+        return;
+    obj->add_command_error_code_dlg(err_code, action_json);
+}
+
 // A bounded OPCP command reply is request-scoped: it may surface a failure, but it never
-// becomes persistent printer state. `require_reply_fields` makes non-print domains ignore
-// anything that is not clearly a reply, so status and event reports are never interpreted
-// as one. Each domain's existing handler keeps its own state handling.
+// becomes persistent printer state. `require_reply_fields` makes callers that also see
+// legacy messages ignore anything that is not clearly a reply, so status and event
+// reports are never interpreted as one. Each domain's existing handler keeps its own
+// state handling.
 static void handle_opcp_command_reply(MachineObject* obj, const json& reply, bool require_reply_fields)
 {
-    if (!obj || obj->printer_agent_id == BBL_PRINTER_AGENT_ID)
-        return;
-    if (!reply.is_object())
+    if (!obj || !reply.is_object())
         return;
 
     const auto command_it = reply.find("command");
@@ -3018,31 +3125,13 @@ static void handle_opcp_command_reply(MachineObject* obj, const json& reply, boo
     if (!obj->is_studio_cmd(sequence_id))
         return;
 
-    // Non-print namespaces also see legacy and out-of-protocol messages. Only a message
-    // carrying both reply markers is an OPCP reply.
+    // Namespaces that also see legacy and out-of-protocol messages only treat a message
+    // carrying both reply markers as an OPCP reply.
     if (require_reply_fields && (!reply.contains("result") || !reply.contains("errno")))
         return;
 
     // OPCP defines a reply `errno` as an unsigned 32-bit catalogue code,
     // unlike the signed legacy vendor values.
-    auto read_uint32 = [](const json& value, uint32_t& out) {
-        if (value.is_number_unsigned()) {
-            const auto number = value.get<uint64_t>();
-            if (number > UINT32_MAX)
-                return false;
-            out = static_cast<uint32_t>(number);
-            return true;
-        }
-        if (value.is_number_integer()) {
-            const auto number = value.get<int64_t>();
-            if (number < 0 || number > static_cast<int64_t>(UINT32_MAX))
-                return false;
-            out = static_cast<uint32_t>(number);
-            return true;
-        }
-        return false;
-    };
-
     const auto result_it   = reply.find("result");
     const auto errno_it    = reply.find("errno");
     uint32_t   reply_errno = 0;
@@ -3074,13 +3163,19 @@ static void handle_opcp_command_reply(MachineObject* obj, const json& reply, boo
         GUI::wxGetApp().push_notification(obj, _L("Unknown error: malformed command reply"));
         return;
     }
-    if (success)
-        return; // A valid success needs no notification; `running: true` is not completion.
+
+    const auto err_code_it      = reply.find("err_code");
+    uint32_t   err_code         = 0;
+    const bool has_err_code     = err_code_it != reply.end() && read_uint32(*err_code_it, err_code);
+    const bool has_device_error = has_err_code && err_code != 0;
+
+    // A valid success needs no presentation unless it also reports a device error.
+    if (success && !has_device_error)
+        return;
 
     // A catalogued failure shows its message and full code; an uncatalogued one shows the
-    // generic text and code. An optional err_code is extra device-dialog detail, not a second
-    // outcome. Never show the raw reason and never make the reply persistent.
-    // The effective lookup uses this device's owning agent, then its advertised vendor, then Orca.
+    // generic text and code. The effective lookup uses this device's owning agent, then
+    // its advertised vendor, then Orca. Never show the raw reason.
     const GUI::ErrorLookupContext context = GUI::HMSQuery::context_for(obj);
     GUI::HMSQuery*              query     = GUI::wxGetApp().get_hms_query();
 
@@ -3103,17 +3198,32 @@ static void handle_opcp_command_reply(MachineObject* obj, const json& reply, boo
         return generic_fallback ? GUI::format_wxstr(_L("Unknown error: %1%"), full_code) : full_code;
     };
 
-    wxString text = code_text(reply_errno, true);
-
-    const auto err_code_it = reply.find("err_code");
-    uint32_t   err_code    = 0;
-    if (err_code_it != reply.end() && read_uint32(*err_code_it, err_code) &&
-        err_code != 0 && err_code != reply_errno) {
-        // TRN: The request failure followed by optional device-error detail.
-        text = GUI::format_wxstr(_L("%1%\nDevice error: %2%"), text, code_text(err_code, false));
+    // A nonzero err_code is a device error and opens the shared device-error dialog for
+    // every agent. It stays request-scoped: origin Command means no system.uiop
+    // acknowledgement and no persistent status text. The dialog itself resolves and
+    // suppresses found-empty/internal catalogue entries.
+    if (has_device_error) {
+        // Bambu legacy replies carry their dialog action data under err_index.
+        const json action_json = reply.contains("err_index") ? reply : json{};
+        std::string detail;
+        if (!success && err_code != reply_errno) {
+            // TRN: A device-error dialog opened by err_code, with the distinct request
+            // failure shown beneath it.
+            detail = std::string(
+                GUI::format_wxstr(_L("Command failed: %1%"), code_text(reply_errno, true))
+                    .ToUTF8().data());
+        }
+        if (obj->add_command_error_code_dlg(err_code, action_json, detail))
+            return;
     }
 
-    GUI::wxGetApp().push_notification(obj, text);
+    // A successful reply that identified only a suppressed device error shows nothing.
+    if (success)
+        return;
+
+    // No valid err_code, or its catalogue entry suppresses the dialog: the request
+    // failure is still the outcome, so surface it once as a notification.
+    GUI::wxGetApp().push_notification(obj, code_text(reply_errno, true));
 }
 
 int MachineObject::parse_json(std::string tunnel, std::string payload, bool key_field_only)
@@ -3131,6 +3241,11 @@ int MachineObject::parse_json(std::string tunnel, std::string payload, bool key_
 
     json j_pre;
     bool parse_ok = false;
+    // Captured from the raw report before diff restoration: diff2all_base_reset can merge
+    // compatible settings into j_pre, so the hms field and msg type must not be re-read later.
+    bool hms_report_is_full = false;
+    bool hms_report_has_list = false;
+    json hms_report_list;
     try {
         j_pre = json::parse(payload);
         parse_ok = true;
@@ -3176,49 +3291,70 @@ int MachineObject::parse_json(std::string tunnel, std::string payload, bool key_
             if (m_active_state == NotActive) m_active_state = Active;
             if (j_pre["print"].contains("command")) {
                 if (j_pre["print"]["command"].get<std::string>() == "push_status") {
-                    // Inspect the original report before diff restoration: restoring an
-                    // omitted message from the previous fault would attach stale text.
-                    if (printer_agent_id != BBL_PRINTER_AGENT_ID) {
-                        const auto& report = j_pre["print"];
-                        const auto error_it = report.find("print_error");
-                        bool valid_code = false;
-                        uint32_t reported_code = 0;
-                        if (error_it != report.end() && error_it->is_number_integer()) {
-                            if (error_it->is_number_unsigned()) {
-                                const auto value = error_it->get<uint64_t>();
-                                if (value <= UINT32_MAX) {
-                                    reported_code = static_cast<uint32_t>(value);
-                                    valid_code = true;
-                                }
-                            } else {
-                                const auto value = error_it->get<int64_t>();
-                                if (value >= 0 && static_cast<uint64_t>(value) <= UINT32_MAX) {
-                                    reported_code = static_cast<uint32_t>(value);
-                                    valid_code = true;
-                                }
-                            }
-                        }
-                        if (error_it != report.end()) {
-                            if (!valid_code && !m_opcp_error_malformed)
-                                GUI::wxGetApp().push_notification(this, _L("Unknown error: malformed printer error code."));
-                            m_opcp_error_malformed = !valid_code;
-                        }
-                        const auto message_it = report.find("message");
-                        const bool full_snapshot = !report.contains("msg") ||
-                            (report["msg"].is_number_integer() && report["msg"] == 0);
-                        if (valid_code && reported_code != print_error)
-                            m_opcp_error_message.clear();
-                        if (valid_code && reported_code == 0)
-                            m_opcp_error_message.clear();
-                        else if ((valid_code || error_it == report.end()) && message_it != report.end()) {
-                            if (message_it->is_string())
-                                m_opcp_error_message = message_it->get<std::string>();
-                            else
-                                m_opcp_error_message.clear();
-                        } else if (full_snapshot && message_it == report.end()) {
-                            m_opcp_error_message.clear();
+                    if (printer_agent_id == ORCA_PRINTER_AGENT_ID) {
+                        const auto& raw_report  = j_pre["print"];
+                        const auto  msg_it      = raw_report.find("msg");
+                        hms_report_is_full      = (msg_it == raw_report.end()) ||
+                            (msg_it->is_number_integer() && msg_it->get<int64_t>() == 0);
+                        const auto hms_it       = raw_report.find("hms");
+                        if (hms_it != raw_report.end()) {
+                            hms_report_has_list = true;
+                            hms_report_list     = *hms_it;
                         }
                     }
+                    // Inspect the original report before diff restoration: restoring an
+                    // omitted message from the previous fault would attach stale text.
+                    // Compute the proposed text from the raw report here, but only store it
+                    // once the report is accepted; a rejected diff must not change it.
+                    bool        error_state_pending = false;
+                    bool        proposed_error_malformed = false;
+                    bool        notify_malformed = false;
+                    std::string proposed_error_message;
+                    const auto& report        = j_pre["print"];
+                    const auto  error_it      = report.find("print_error");
+                    bool        valid_code    = false;
+                    uint32_t    reported_code = 0;
+                    if (error_it != report.end() && error_it->is_number_integer()) {
+                        if (error_it->is_number_unsigned()) {
+                            const auto value = error_it->get<uint64_t>();
+                            if (value <= UINT32_MAX) {
+                                reported_code = static_cast<uint32_t>(value);
+                                valid_code = true;
+                            }
+                        } else {
+                            const auto value = error_it->get<int64_t>();
+                            if (value >= 0 && static_cast<uint64_t>(value) <= UINT32_MAX) {
+                                reported_code = static_cast<uint32_t>(value);
+                                valid_code = true;
+                            }
+                        }
+                    }
+                    proposed_error_malformed = m_opcp_error_malformed;
+                    // Bambu legacy replies keep their existing malformed-code policy: no
+                    // malformed notice and no flag update. The message tracking below is
+                    // shared so a print.message is associated with print_error for every
+                    // agent.
+                    if (error_it != report.end() && printer_agent_id != BBL_PRINTER_AGENT_ID) {
+                        proposed_error_malformed = !valid_code;
+                        notify_malformed = !valid_code && !m_opcp_error_malformed;
+                    }
+                    const auto message_it = report.find("message");
+                    const bool full_snapshot = !report.contains("msg") ||
+                        (report["msg"].is_number_integer() && report["msg"] == 0);
+                    proposed_error_message = m_opcp_error_message;
+                    if (valid_code && reported_code != print_error)
+                        proposed_error_message.clear();
+                    if (valid_code && reported_code == 0)
+                        proposed_error_message.clear();
+                    else if ((valid_code || error_it == report.end()) && message_it != report.end()) {
+                        if (message_it->is_string())
+                            proposed_error_message = message_it->get<std::string>();
+                        else
+                            proposed_error_message.clear();
+                    } else if (full_snapshot && message_it == report.end()) {
+                        proposed_error_message.clear();
+                    }
+                    error_state_pending = true;
                     if (j_pre["print"].contains("msg")) {
                         if (j_pre["print"]["msg"].get<int>() == 0) {           //all message
                             BOOST_LOG_TRIVIAL(trace) << "static: get push_all msg, dev_id=" << dev_id;
@@ -3235,10 +3371,14 @@ int MachineObject::parse_json(std::string tunnel, std::string payload, bool key_
                                 BOOST_LOG_TRIVIAL(trace) << "parse_json: restore failed! count = " << parse_msg_count;
                                 if (print_json.is_need_request()) {
                                     BOOST_LOG_TRIVIAL(trace) << "parse_json: need request pushall, count = " << parse_msg_count;
-                                    // request new push
-                                    GUI::wxGetApp().CallAfter([this]{
-                                        this->command_request_push_all();
-                                    });
+                                    // request new push. parse_json already runs on the GUI
+                                    // thread in the app; keep the dispatch there, and only
+                                    // when the installed app is OrcaSlicer's own GUI app.
+                                    if (auto* app = dynamic_cast<GUI::GUI_App*>(wxTheApp)) {
+                                        app->CallAfter([this]{
+                                            this->command_request_push_all();
+                                        });
+                                    }
                                     return -1;
                                 }
                                 return -1;
@@ -3254,6 +3394,16 @@ int MachineObject::parse_json(std::string tunnel, std::string payload, bool key_
                         }
 
                         print_json.diff2all_base_reset(j_pre);
+                    }
+
+                    // The report was accepted (full snapshot or merged diff); only now
+                    // publish the error state computed from its raw fields. A rejected diff
+                    // returned above and leaves the shown text and flags untouched.
+                    if (error_state_pending) {
+                        m_opcp_error_message = proposed_error_message;
+                        if (notify_malformed)
+                            GUI::wxGetApp().push_notification(this, _L("Unknown error: malformed printer error code."));
+                        m_opcp_error_malformed = proposed_error_malformed;
                     }
 
                     if (j_pre["print"].contains("s_obj")){
@@ -3665,25 +3815,24 @@ int MachineObject::parse_json(std::string tunnel, std::string payload, bool key_
 
                 if (!key_field_only)
                 {
-                    // OPCP replies report a request-scoped outcome through `errno`; the
-                    // dialog below is the Bambu device-error path and would duplicate it.
-                    if (printer_agent_id == BBL_PRINTER_AGENT_ID &&
-                        is_studio_cmd(sequence_id) && jj.contains("command") && jj.contains("err_code"))
+                    // A Bambu legacy reply can report err_code without OPCP's result/errno
+                    // envelope. Those keep the legacy device-error dialog; a reply with the
+                    // envelope is handled once by the shared OPCP handler below. A negative
+                    // legacy value had no dialog before and still has none.
+                    const bool opcp_reply = is_opcp_command_reply(jj);
+                    if (printer_agent_id == BBL_PRINTER_AGENT_ID && !opcp_reply &&
+                        is_studio_cmd(sequence_id) && jj.contains("err_code"))
                     {
-                        if (jj["err_code"].is_number())
-                        {
-                            /* proceed action*/
-                            json action_json = jj.contains("err_index") ? jj : json();
-
-                            add_command_error_code_dlg(jj["err_code"].get<int>(), action_json);
-                        }
+                        /* proceed action*/
+                        json action_json = jj.contains("err_index") ? jj : json();
+                        add_legacy_command_error_code_dlg(this, jj, action_json);
                     }
-                }
 
-                // Print replies share the bounded OPCP reply handler with the non-print
-                // domains below; the existing Bambu handlers above are untouched.
-                if (!key_field_only)
-                    handle_opcp_command_reply(this, jj, false);
+                    // Non-Bambu print replies are always OPCP. Bambu legacy replies stay on
+                    // the branch above and must not produce a malformed-reply notice.
+                    if (printer_agent_id != BBL_PRINTER_AGENT_ID || opcp_reply)
+                        handle_opcp_command_reply(this, jj, printer_agent_id == BBL_PRINTER_AGENT_ID);
+                }
 
                 if (jj["command"].get<std::string>() == "push_status") {
                     m_push_count++;
@@ -4378,8 +4527,29 @@ int MachineObject::parse_json(std::string tunnel, std::string payload, bool key_
 #pragma endregion
 
 #pragma region hms
-                    if (!key_field_only && jj.contains("hms")) {
-                        m_hms_system->ParseHMSItems(jj["hms"]);
+                    if (!key_field_only) {
+                        if (printer_agent_id == ORCA_PRINTER_AGENT_ID) {
+                            // The captured raw values come from push_status before diff
+                            // restoration. A merged report can carry an hms field that this
+                            // update omitted.
+                            if (hms_report_has_list) {
+                                m_hms_system->ParseHMSItems(hms_report_list);
+                                // A diff may replace the list, but only a complete,
+                                // well-formed full snapshot proves the list is current.
+                                if (m_hms_system->HasMalformedHMS())
+                                    m_hms_system->MarkStale();
+                                else if (hms_report_is_full)
+                                    m_hms_system->MarkFresh();
+                            } else if (hms_report_is_full) {
+                                // Every full snapshot must carry the complete list, [] included.
+                                // Without it the cached health state is unknown, not healthy.
+                                m_hms_system->MarkStale();
+                            }
+                        } else if (jj.contains("hms")) {
+                            // Preserve the original merged-report behavior for every other
+                            // agent, including Bambu's LAN full/diff handling.
+                            m_hms_system->ParseHMSItems(jj["hms"]);
+                        }
                     }
 #pragma endregion
 
@@ -5025,10 +5195,14 @@ int MachineObject::parse_json(std::string tunnel, std::string payload, bool key_
                             catch (...) { }
                         }
 
-                        if (check_studio_cmd && j["upgrade"].contains("err_code")) {
-                            if (j["upgrade"]["err_code"].is_number()) {
-                                add_command_error_code_dlg(j["upgrade"]["err_code"].get<int>());
-                            }
+                        // A Bambu legacy reply can report err_code without OPCP's
+                        // result/errno envelope. Those keep the legacy device-error dialog;
+                        // a reply with the envelope is handled once by the shared handler
+                        // below.
+                        if (printer_agent_id == BBL_PRINTER_AGENT_ID && check_studio_cmd &&
+                            !is_opcp_command_reply(j["upgrade"]) &&
+                            j["upgrade"].contains("err_code")) {
+                            add_legacy_command_error_code_dlg(this, j["upgrade"], json{});
                         }
                     }
                 }
@@ -5042,30 +5216,34 @@ int MachineObject::parse_json(std::string tunnel, std::string payload, bool key_
             // Non-print OPCP replies that reach parse_json. The domain handlers above keep
             // their own state handling; this only surfaces a failed request or a malformed
             // reply. A message is treated as a reply only when it carries both `result` and
-            // `errno`, so status and event reports are left untouched.
+            // `errno`, so status and event reports are left untouched. Bambu additionally
+            // requires a valid OPCP result pair below.
+            //
+            // A Bambu legacy reply can omit OPCP's result/errno or carry a negative vendor
+            // value. Leave those alone rather than reporting them as malformed; non-Bambu
+            // replies always go through, so malformed OPCP replies are still reported, and
+            // a valid Bambu OPCP reply is routed normally.
+            const auto route_agent_reply = [this](const json& reply) {
+                if (should_route_agent_command_reply(printer_agent_id, reply))
+                    handle_opcp_command_reply(this, reply, true);
+            };
+            if (j.contains("info"))
+                route_agent_reply(j["info"]);
+            if (j.contains("pushing"))
+                route_agent_reply(j["pushing"]);
             if (j.contains("system"))
-                handle_opcp_command_reply(this, j["system"], true);
+                route_agent_reply(j["system"]);
             if (j.contains("camera"))
-                handle_opcp_command_reply(this, j["camera"], true);
+                route_agent_reply(j["camera"]);
             if (j.contains("xcam"))
-                handle_opcp_command_reply(this, j["xcam"], true);
+                route_agent_reply(j["xcam"]);
+            if (j.contains("files"))
+                route_agent_reply(j["files"]);
             if (j.contains("upgrade")) {
-                // The existing upgrade handler opens a device-error dialog for an err_code
-                // that fits its int interface; keep that presentation and avoid a duplicate
-                // notification. Other err_code values stay with the OPCP handler.
-                const bool device_dialog_handles = [&] {
-                    const auto err_code_it = j["upgrade"].find("err_code");
-                    if (err_code_it == j["upgrade"].end() || !err_code_it->is_number_integer())
-                        return false;
-                    if (err_code_it->is_number_unsigned()) {
-                        const auto value = err_code_it->get<uint64_t>();
-                        return value > 0 && value <= static_cast<uint64_t>(std::numeric_limits<int>::max());
-                    }
-                    const auto value = err_code_it->get<int64_t>();
-                    return value > 0 && value <= std::numeric_limits<int>::max();
-                }();
-                if (!device_dialog_handles)
-                    handle_opcp_command_reply(this, j["upgrade"], true);
+                // OPCP upgrade replies carry both errno and err_code; route the whole
+                // reply through the shared handler. A Bambu legacy reply stays with its
+                // device-error dialog above and must not produce a malformed notice.
+                route_agent_reply(j["upgrade"]);
             }
         }
 
@@ -6493,38 +6671,46 @@ std::string MachineObject::get_error_code_str(uint32_t error_code)
     return print_error_str;
 }
 
-void MachineObject::add_command_error_code_dlg(int command_err, json action_json)
+bool MachineObject::add_command_error_code_dlg(uint32_t command_err, json action_json, const std::string& detail)
 {
-    bool internal = false;
-    if (command_err > 0) {
-        GUI::HMSQuery* query = Slic3r::GUI::wxGetApp().get_hms_query();
-        if (query) {
-            char buffer[9];
-            std::snprintf(buffer, sizeof(buffer), "%08X", static_cast<unsigned>(command_err));
-            const std::string key = buffer;
-            internal = query
-                           ->lookup_error(GUI::HMSQuery::context_for(this), Slic3r::PrinterErrorKind::dialog, key, key)
-                           .internal;
-        }
-    }
+    if (command_err == 0)
+        return false;
 
-    if (command_err > 0 && !internal)
+    // Resolve suppression before scheduling so a found-empty or internal entry opens no
+    // dialog and the caller can still surface the reply's request failure. Without the
+    // query the dialog cannot render at all, so treat that like suppression rather than
+    // losing the failure notification.
+    GUI::HMSQuery* query = Slic3r::GUI::wxGetApp().get_hms_query();
+    if (!query)
+        return false;
+
+    char buffer[9];
+    std::snprintf(buffer, sizeof(buffer), "%08X", static_cast<unsigned>(command_err));
+    const std::string key = buffer;
+    const Slic3r::PrinterErrorInfo info =
+        query->lookup_error(GUI::HMSQuery::context_for(this), Slic3r::PrinterErrorKind::dialog, key, key);
+    if (info.internal || (info.message.has_value() && info.message->empty()))
+        return false;
+
+    GUI::wxGetApp().CallAfter([this, command_err, action_json, detail, token = std::weak_ptr<int>(m_token)]
     {
-        GUI::wxGetApp().CallAfter([this, command_err, action_json, token = std::weak_ptr<int>(m_token)]
-        {
-            if (token.expired()) { return;}
-            GUI::DeviceErrorDialog* device_error_dialog = new GUI::DeviceErrorDialog(this, (wxWindow*)GUI::wxGetApp().mainframe);
-            device_error_dialog->Bind(wxEVT_DESTROY, [this, token = std::weak_ptr<int>(m_token)](auto& event)
-                {
-                    if (!token.expired()) { m_command_error_code_dlgs.erase((GUI::DeviceErrorDialog*)event.GetEventObject());}
-                    event.Skip();
-                });
+        if (token.expired()) { return;}
+        GUI::DeviceErrorDialog* device_error_dialog = new GUI::DeviceErrorDialog(this, (wxWindow*)GUI::wxGetApp().mainframe);
+        device_error_dialog->Bind(wxEVT_DESTROY, [this, token = std::weak_ptr<int>(m_token)](auto& event)
+            {
+                if (!token.expired()) { m_command_error_code_dlgs.erase((GUI::DeviceErrorDialog*)event.GetEventObject());}
+                event.Skip();
+            });
 
-            if(!action_json.is_null()) device_error_dialog->set_action_json(action_json);
-            device_error_dialog->show_error_code(command_err);
-            m_command_error_code_dlgs.insert(device_error_dialog);
-        });
-    };
+        if(!action_json.is_null()) device_error_dialog->set_action_json(action_json);
+        if(!detail.empty()) device_error_dialog->set_command_detail(detail);
+        // A command reply is not the printer's status error: no system.uiop
+        // acknowledgement and no persistent status text.
+        device_error_dialog->set_error_origin(GUI::DeviceErrorOrigin::Command);
+        device_error_dialog->show_error_code(command_err);
+        m_command_error_code_dlgs.insert(device_error_dialog);
+    });
+    return true;
 }
 
 bool MachineObject::is_multi_extruders() const

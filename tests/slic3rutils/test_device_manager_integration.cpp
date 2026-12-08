@@ -23,6 +23,7 @@
 #include <slic3r/GUI/DeviceCore/DevManager.h>
 #include <slic3r/GUI/DeviceManager.hpp>
 #include <slic3r/GUI/DeviceCore/DevFilaSystem.h>
+#include <slic3r/GUI/DeviceCore/DevHMS.h>
 #include <slic3r/GUI/DeviceCore/DevChamber.h>
 #include <slic3r/GUI/DeviceCore/DevCtrl.h>
 #include <slic3r/GUI/DeviceCore/DevDefs.h>
@@ -44,6 +45,7 @@
 #include <slic3r/Utils/NetworkAgentFactory.hpp>
 #include <slic3r/Utils/OrcaCloudServiceAgent.hpp>
 #include <slic3r/Utils/OrcaPrinterAgent.hpp>
+#include <slic3r/Utils/json_diff.hpp>
 
 #include <nlohmann/json.hpp>
 
@@ -692,6 +694,158 @@ TEST_CASE("A legacy printer agent keeps its mapping payload untouched", "[Device
     CHECK(external_only == R"([{"ams_id":255,"slot_id":0}])");
 }
 
+// The user's rule: a print only carries a per-print filament_mapping when the user
+// actually changed a slot. Automatic matching in the dialog is not a change, so the
+// OPCP payload must leave the field absent and use the printer's own tool assignments,
+// even when the connector does not advertise filament_mapping.
+TEST_CASE("An unchanged automatic mapping sends no per-print mapping", "[DeviceManager][integration]")
+{
+    using Slic3r::GUI::has_engaged_filament_mapping;
+
+    auto orca_agent = std::make_shared<TestPrinterAgent>("orca");
+    NetworkAgent network(nullptr, orca_agent);
+    MachineObject obj(nullptr, &network, "test", "orca-auto-mapping", "127.0.0.1");
+    obj.printer_agent_id = "orca";
+    // An AMS is required for the capability gate to see a real target: without one
+    // the send policy first drops the forced external selection and returns none.
+    obj.GetFilaSystem()->GetAmsList()["0"] = new DevAms("0", 0, DevAms::AMS);
+
+    FilamentInfo first;  first.ams_id  = "0"; first.slot_id  = "0";
+    FilamentInfo second; second.ams_id = "0"; second.slot_id = "1";
+
+    std::string automatic = R"([{"ams_id":0,"slot_id":0},{"ams_id":0,"slot_id":1}])";
+    CHECK(prepare_filament_mapping_for_send(&obj, automatic, {first, second}, /*has_user_selection=*/false) ==
+          MappingSendError::none);
+    CHECK(automatic.empty());
+    CHECK_FALSE(has_engaged_filament_mapping(automatic));
+
+    // The capability gate still refuses the same map once the user actually chose it.
+    std::string chosen = R"([{"ams_id":0,"slot_id":0},{"ams_id":0,"slot_id":1}])";
+    CHECK(prepare_filament_mapping_for_send(&obj, chosen, {first, second}, /*has_user_selection=*/true) ==
+          MappingSendError::unsupported);
+    CHECK(chosen == R"([{"ams_id":0,"slot_id":0},{"ams_id":0,"slot_id":1}])");
+}
+
+// Cloud sends its map through print.project_file and advertises
+// project_file_mapping instead of the LAN filament_mapping key. The shared GUI
+// gate accepts either; the transport enforces the one it actually uses.
+TEST_CASE("A Cloud-only connector passes the GUI mapping gate", "[DeviceManager][integration]")
+{
+    using Slic3r::GUI::printer_supports_per_print_mapping;
+
+    auto orca_agent = std::make_shared<TestPrinterAgent>("orca");
+    NetworkAgent network(nullptr, orca_agent);
+    MachineObject obj(nullptr, &network, "test", "orca-cloud-mapping", "127.0.0.1");
+    obj.printer_agent_id = "orca";
+    obj.GetFilaSystem()->GetAmsList()["0"] = new DevAms("0", 0, DevAms::AMS);
+    orca_agent->deliver_to_sink(obj.get_dev_id(),
+                        R"({"info":{"command":"get_capabilities","supported_features":{"project_file_mapping":true}}})",
+                        false);
+    REQUIRE(obj.printer_supports_feature("project_file_mapping"));
+    REQUIRE_FALSE(obj.printer_supports_feature("filament_mapping"));
+    CHECK(printer_supports_per_print_mapping(&obj));
+
+    std::string selected = R"([{"ams_id":0,"slot_id":0}])";
+    CHECK(prepare_filament_mapping_for_send(&obj, selected, {}, /*has_user_selection=*/true) ==
+          MappingSendError::none);
+    CHECK(selected == R"([{"ams_id":0,"slot_id":0}])");
+
+    std::string automatic = R"([{"ams_id":0,"slot_id":0}])";
+    CHECK(prepare_filament_mapping_for_send(&obj, automatic, {}, /*has_user_selection=*/false) ==
+          MappingSendError::none);
+    CHECK(automatic.empty());
+}
+
+// Without a user change there is nothing to serialize, including the unmatched
+// sentinels the dialog builds for unused filaments: the field is absent, not an
+// array that happens to contain only {255,255}.
+TEST_CASE("An unchanged sentinel-only mapping is omitted rather than serialized", "[DeviceManager][integration]")
+{
+    using Slic3r::GUI::has_engaged_filament_mapping;
+
+    auto orca_agent = std::make_shared<TestPrinterAgent>("orca");
+    NetworkAgent network(nullptr, orca_agent);
+    MachineObject obj(nullptr, &network, "test", "orca-sentinel-mapping", "127.0.0.1");
+    obj.printer_agent_id = "orca";
+    // An AMS keeps this on the intended no-user-change path; a no-AMS printer
+    // would also clear the map through the forced-external-spool rule.
+    obj.GetFilaSystem()->GetAmsList()["0"] = new DevAms("0", 0, DevAms::AMS);
+
+    std::string sentinels = R"([{"ams_id":255,"slot_id":255},{"ams_id":255,"slot_id":255}])";
+    CHECK(prepare_filament_mapping_for_send(&obj, sentinels, {}, /*has_user_selection=*/false) ==
+          MappingSendError::none);
+    CHECK(sentinels.empty());
+    CHECK_FALSE(has_engaged_filament_mapping(sentinels));
+}
+
+// A partial automatic result must not block the printer-default send. If the user
+// did choose a target, the existing guard still refuses the partial map instead of
+// silently dropping the used filament that has no target.
+TEST_CASE("An unchanged partial automatic mapping does not block the printer-default send",
+          "[DeviceManager][integration]")
+{
+    auto orca_agent = std::make_shared<TestPrinterAgent>("orca");
+    NetworkAgent network(nullptr, orca_agent);
+    MachineObject obj(nullptr, &network, "test", "orca-partial-mapping", "127.0.0.1");
+    obj.printer_agent_id = "orca";
+    // Keep the printer in the AMS case so a user-chosen map reaches the
+    // capability/completeness gates instead of the no-AMS external-drop path.
+    obj.GetFilaSystem()->GetAmsList()["0"] = new DevAms("0", 0, DevAms::AMS);
+    orca_agent->deliver_to_sink(obj.get_dev_id(),
+                        R"({"info":{"command":"get_capabilities","supported_features":{"filament_mapping":true}}})",
+                        false);
+    REQUIRE(obj.printer_supports_feature("filament_mapping"));
+
+    FilamentInfo mapped;   mapped.ams_id   = "0"; mapped.slot_id   = "0";
+    FilamentInfo unmapped;
+
+    std::string automatic = R"([{"ams_id":0,"slot_id":0},{"ams_id":255,"slot_id":255}])";
+    CHECK(prepare_filament_mapping_for_send(&obj, automatic, {mapped, unmapped}, /*has_user_selection=*/false) ==
+          MappingSendError::none);
+    CHECK(automatic.empty());
+
+    std::string chosen = R"([{"ams_id":0,"slot_id":0},{"ams_id":255,"slot_id":255}])";
+    CHECK(prepare_filament_mapping_for_send(&obj, chosen, {mapped, unmapped}, /*has_user_selection=*/true) ==
+          MappingSendError::incomplete);
+    CHECK(chosen == R"([{"ams_id":0,"slot_id":0},{"ams_id":255,"slot_id":255}])");
+}
+
+// A legacy agent never speaks the per-print dialect, so the new decision is inert
+// for it: the mapping string is sent exactly as before.
+TEST_CASE("A legacy printer keeps its mapping when no slot is marked as changed", "[DeviceManager][integration]")
+{
+    NetworkAgent network(nullptr, std::make_shared<TestPrinterAgent>("bbl"));
+    MachineObject obj(nullptr, &network, "test", "bbl-unmarked-mapping", "127.0.0.1");
+    obj.printer_agent_id = "bbl";
+
+    std::string payload = R"([{"ams_id":0,"slot_id":0}])";
+    CHECK(prepare_filament_mapping_for_send(&obj, payload, {}, /*has_user_selection=*/false) ==
+          MappingSendError::none);
+    CHECK(payload == R"([{"ams_id":0,"slot_id":0}])");
+}
+
+// Only an actually different target is a user choice. Opening the picker or
+// re-clicking the current slot must not mark the print as manually mapped, while
+// changing back to an earlier slot is still a change from the current target.
+TEST_CASE("A manual slot pick counts only when the target differs", "[DeviceManager][integration]")
+{
+    using Slic3r::GUI::manual_mapping_selection_changed;
+
+    FilamentInfo current;
+    current.ams_id   = "0";
+    current.slot_id  = "1";
+    current.tray_id  = 99; // topology-dependent index must not decide
+
+    CHECK_FALSE(manual_mapping_selection_changed(current, "0", "1")); // same address
+    CHECK(manual_mapping_selection_changed(current, "0", "2"));       // other slot
+    CHECK(manual_mapping_selection_changed(current, "1", "1"));       // other AMS
+
+    FilamentInfo previous;
+    previous.ams_id  = "1";
+    previous.slot_id = "1";
+    CHECK(manual_mapping_selection_changed(previous, "0", "1"));      // changed back
+}
+
 TEST_CASE("AMS metadata retains setting_id for legacy printer agents", "[DeviceManager][integration]")
 {
     ScopedAppConfig app_config;
@@ -1120,10 +1274,11 @@ struct ConnectedPrinter
     DeviceManager                     manager{&network, false, &app_config.config};
     MachineObject                     printer{&manager, &network, "Test printer", "SERIAL-0123", "192.0.2.10"};
 
-    explicit ConnectedPrinter(const std::string& state)
+    explicit ConnectedPrinter(const std::string& state, std::string agent_id = {})
     {
         printer.print_status        = state;
         printer.dev_connection_type = "lan";
+        printer.printer_agent_id    = std::move(agent_id);
     }
 };
 
@@ -1436,4 +1591,314 @@ TEST_CASE("A non-Bambu printer error report updates the dialog's code, generatio
     p.printer.parse_json("", R"({"print":{"command":"push_status","msg":0,"print_error":0,"message":"stale detail"}})", false);
     CHECK(p.printer.print_error == 0u);
     CHECK(p.printer.m_opcp_error_message.empty());
+}
+
+TEST_CASE("A Bambu printer error report tracks the status message with the same full and diff rules",
+          "[DeviceManager][Errors][integration]")
+{
+    ConnectedPrinter p("RUNNING");
+    p.printer.printer_agent_id = BBL_PRINTER_AGENT_ID;
+
+    REQUIRE(p.printer.parse_json(
+                "", R"({"print":{"command":"push_status","msg":0,"print_error":1342177281,"message":"first detail"}})", false) == 0);
+    REQUIRE(p.printer.print_error == 1342177281u);
+    REQUIRE(p.printer.m_opcp_error_message == "first detail");
+    const std::uint64_t generation = p.printer.print_error_generation;
+
+    // A diff that carries the same code and new text updates only the text.
+    REQUIRE(p.printer.parse_json(
+                "", R"({"print":{"command":"push_status","msg":1,"print_error":1342177281,"message":"diff detail"}})", false) == 0);
+    CHECK(p.printer.print_error == 1342177281u);
+    CHECK(p.printer.m_opcp_error_message == "diff detail");
+    CHECK(p.printer.print_error_generation == generation);
+
+    // A rejected diff must not publish the raw text it carried.
+    ConnectedPrinter rejected("RUNNING");
+    rejected.printer.printer_agent_id = BBL_PRINTER_AGENT_ID;
+    rejected.printer.print_error          = 1342177281u;
+    rejected.printer.m_opcp_error_message = "kept detail";
+    CHECK(rejected.printer.parse_json(
+              "", R"({"print":{"command":"push_status","msg":1,"print_error":1342177282,"message":"rejected detail"}})", false) == -1);
+    CHECK(rejected.printer.print_error == 1342177281u);
+    CHECK(rejected.printer.m_opcp_error_message == "kept detail");
+}
+
+TEST_CASE("Bambu legacy or inconsistent replies are not routed as OPCP replies", "[DeviceManager][Errors][integration]")
+{
+    const json legacy_negative_errno = {{"command", "ipcam_timelapse"},
+                                        {"sequence_id", "20010"},
+                                        {"result", "success"},
+                                        {"errno", -1}};
+    const json legacy_missing_errno  = {{"command", "ipcam_timelapse"},
+                                        {"sequence_id", "20010"},
+                                        {"result", "success"}};
+    const json legacy_uppercase      = {{"command", "get_version"},
+                                        {"sequence_id", "20003"},
+                                        {"result", "FAIL"},
+                                        {"errno", 0}};
+    const json legacy_success_errno  = {{"command", "get_version"},
+                                        {"sequence_id", "20003"},
+                                        {"result", "success"},
+                                        {"errno", 5}};
+    const json legacy_fail_zero      = {{"command", "get_version"},
+                                        {"sequence_id", "20003"},
+                                        {"result", "fail"},
+                                        {"errno", 0}};
+    const json legacy_running_fail   = {{"command", "get_version"},
+                                        {"sequence_id", "20003"},
+                                        {"result", "fail"},
+                                        {"errno", 5},
+                                        {"running", true}};
+    const json legacy_no_sequence    = {{"command", "upgrade_confirm"},
+                                        {"result", "success"},
+                                        {"errno", 0},
+                                        {"err_code", 50348044}};
+    const json opcp_success          = {{"command", "ipcam_timelapse"},
+                                        {"sequence_id", "20010"},
+                                        {"result", "success"},
+                                        {"errno", 0}};
+    const json opcp_failure          = {{"command", "files"},
+                                        {"sequence_id", "20010"},
+                                        {"result", "fail"},
+                                        {"errno", 5}};
+    const json opcp_pushall          = {{"command", "pushall"},
+                                        {"sequence_id", "20002"},
+                                        {"result", "success"},
+                                        {"errno", 0}};
+
+    CHECK_FALSE(should_route_agent_command_reply(BBL_PRINTER_AGENT_ID, legacy_negative_errno));
+    CHECK_FALSE(should_route_agent_command_reply(BBL_PRINTER_AGENT_ID, legacy_missing_errno));
+    CHECK_FALSE(should_route_agent_command_reply(BBL_PRINTER_AGENT_ID, legacy_uppercase));
+    CHECK_FALSE(should_route_agent_command_reply(BBL_PRINTER_AGENT_ID, legacy_success_errno));
+    CHECK_FALSE(should_route_agent_command_reply(BBL_PRINTER_AGENT_ID, legacy_fail_zero));
+    CHECK_FALSE(should_route_agent_command_reply(BBL_PRINTER_AGENT_ID, legacy_running_fail));
+    CHECK_FALSE(should_route_agent_command_reply(BBL_PRINTER_AGENT_ID, legacy_no_sequence));
+    CHECK(should_route_agent_command_reply(BBL_PRINTER_AGENT_ID, opcp_success));
+    CHECK(should_route_agent_command_reply(BBL_PRINTER_AGENT_ID, opcp_failure));
+    CHECK(should_route_agent_command_reply(BBL_PRINTER_AGENT_ID, opcp_pushall));
+
+    // Non-Bambu replies always reach the handler, so malformed OPCP still reports.
+    CHECK(should_route_agent_command_reply("integration-agent", legacy_negative_errno));
+    CHECK(should_route_agent_command_reply("integration-agent", legacy_uppercase));
+}
+
+TEST_CASE("A rejected status diff leaves the shown printer error text unchanged", "[DeviceManager][Errors][integration]")
+{
+    ConnectedPrinter p("RUNNING");
+    p.printer.printer_agent_id     = "integration-agent";
+    p.printer.print_error          = 1342177281u;
+    p.printer.m_opcp_error_message = "kept detail";
+
+    // No full snapshot has been seen, so the diff cannot be merged and is rejected.
+    // Its raw new code and text must not be saved.
+    const int result = p.printer.parse_json(
+        "", R"({"print":{"command":"push_status","msg":1,"print_error":1342177282,"message":"rejected detail"}})", false);
+
+    CHECK(result == -1);
+    CHECK(p.printer.print_error == 1342177281u);
+    CHECK(p.printer.m_opcp_error_message == "kept detail");
+}
+
+TEST_CASE("A status diff before the first full snapshot requests one immediately", "[DeviceManager][Errors][integration]")
+{
+    json_diff diff;
+    json      merged;
+    const json report = {{"print", {{"command", "push_status"}, {"msg", 1}, {"print_error", 7}, {"message", "rejected"}}}};
+
+    CHECK(diff.diff2all(report, merged) == -1);
+    CHECK(diff.is_need_request());
+
+    // A full snapshot becomes the new base and clears the pending request at once.
+    json snapshot = {{"print", {{"command", "push_status"}, {"msg", 0}, {"print_error", 7}}}};
+    diff.diff2all_base_reset(snapshot);
+    CHECK_FALSE(diff.is_need_request());
+
+    // Against that base a diff merges, keeping the fields it omits.
+    const json update = {{"print", {{"command", "push_status"}, {"msg", 1}, {"mc_print_percent", 42}}}};
+    CHECK(diff.diff2all(update, merged) == 0);
+    CHECK_FALSE(diff.is_need_request());
+    CHECK(merged["print"]["print_error"] == 7);
+    CHECK(merged["print"]["mc_print_percent"] == 42);
+}
+
+TEST_CASE("An accepted status diff commits the printer error text from its raw fields", "[DeviceManager][Errors][integration]")
+{
+    ConnectedPrinter p("RUNNING");
+    p.printer.printer_agent_id = "integration-agent";
+
+    REQUIRE(p.printer.parse_json(
+                "", R"({"print":{"command":"push_status","msg":0,"print_error":1342177281,"message":"first detail"}})", false) == 0);
+    REQUIRE(p.printer.m_opcp_error_message == "first detail");
+
+    // A diff that omits the error keeps the text shown for the same code.
+    REQUIRE(p.printer.parse_json("", R"({"print":{"command":"push_status","msg":1,"mc_print_percent":55}})", false) == 0);
+    CHECK(p.printer.print_error == 1342177281u);
+    CHECK(p.printer.m_opcp_error_message == "first detail");
+
+    // A diff that carries a new code and text commits both.
+    REQUIRE(p.printer.parse_json(
+                "", R"({"print":{"command":"push_status","msg":1,"print_error":1342177282,"message":"diff detail"}})", false) == 0);
+    CHECK(p.printer.print_error == 1342177282u);
+    CHECK(p.printer.m_opcp_error_message == "diff detail");
+}
+
+TEST_CASE("HMS health data is stale until a full status snapshot establishes it", "[DeviceManager][HMS][integration]")
+{
+    ConnectedPrinter p("RUNNING", ORCA_PRINTER_AGENT_ID);
+
+    // A new object has no snapshot and must not imply the printer is healthy.
+    CHECK(p.printer.GetHMS()->IsStale());
+    CHECK(p.printer.GetHMS()->GetHMSItems().empty());
+
+    REQUIRE(p.printer.parse_json(
+                "", R"({"print":{"command":"push_status","msg":0,"hms":[{"attr":50663936,"code":201268,"message":"nozzle fault"}]}})",
+                false) == 0);
+    CHECK_FALSE(p.printer.GetHMS()->IsStale());
+    REQUIRE(p.printer.GetHMS()->GetHMSItems().size() == 1);
+    CHECK(p.printer.GetHMS()->GetHMSItems().front().get_message() == "nozzle fault");
+
+    // A complete empty list is a valid healthy snapshot.
+    REQUIRE(p.printer.parse_json("", R"({"print":{"command":"push_status","msg":0,"hms":[]}})", false) == 0);
+    CHECK_FALSE(p.printer.GetHMS()->IsStale());
+    CHECK(p.printer.GetHMS()->GetHMSItems().empty());
+}
+
+TEST_CASE("A full status snapshot without an HMS list leaves the cached list stale", "[DeviceManager][HMS][integration]")
+{
+    ConnectedPrinter p("RUNNING", ORCA_PRINTER_AGENT_ID);
+    REQUIRE(p.printer.parse_json(
+                "", R"({"print":{"command":"push_status","msg":0,"hms":[{"attr":50663936,"code":201268,"message":"nozzle fault"}]}})",
+                false) == 0);
+    REQUIRE_FALSE(p.printer.GetHMS()->IsStale());
+
+    REQUIRE(p.printer.parse_json("", R"({"print":{"command":"push_status","msg":0,"mc_print_percent":7}})", false) == 0);
+
+    // The cached entry stays available, but the snapshot did not prove it current.
+    CHECK(p.printer.GetHMS()->IsStale());
+    REQUIRE(p.printer.GetHMS()->GetHMSItems().size() == 1);
+    CHECK(p.printer.GetHMS()->GetHMSItems().front().get_message() == "nozzle fault");
+}
+
+TEST_CASE("A malformed full HMS report leaves the cached list stale", "[DeviceManager][HMS][integration]")
+{
+    ConnectedPrinter p("RUNNING", ORCA_PRINTER_AGENT_ID);
+    REQUIRE(p.printer.parse_json(
+                "", R"({"print":{"command":"push_status","msg":0,"hms":[{"attr":50663936,"code":201268,"message":"nozzle fault"}]}})",
+                false) == 0);
+    REQUIRE_FALSE(p.printer.GetHMS()->IsStale());
+
+    // A full snapshot must carry an array; an object is not a list.
+    REQUIRE(p.printer.parse_json("", R"({"print":{"command":"push_status","msg":0,"hms":{"attr":50663936}}})", false) == 0);
+    CHECK(p.printer.GetHMS()->IsStale());
+    REQUIRE(p.printer.GetHMS()->GetHMSItems().size() == 1);
+    CHECK(p.printer.GetHMS()->GetHMSItems().front().get_message() == "nozzle fault");
+
+    // A list with an unusable item is not a complete snapshot either.
+    REQUIRE(p.printer.parse_json("", R"({"print":{"command":"push_status","msg":0,"hms":[{"attr":50663936}]}})", false) == 0);
+    CHECK(p.printer.GetHMS()->IsStale());
+    CHECK(p.printer.GetHMS()->HasMalformedHMS());
+}
+
+TEST_CASE("A status diff can update HMS data but never makes a stale list fresh", "[DeviceManager][HMS][integration]")
+{
+    ConnectedPrinter p("RUNNING", ORCA_PRINTER_AGENT_ID);
+    REQUIRE(p.printer.parse_json(
+                "", R"({"print":{"command":"push_status","msg":0,"hms":[{"attr":50663936,"code":201268,"message":"nozzle fault"}]}})",
+                false) == 0);
+    REQUIRE_FALSE(p.printer.GetHMS()->IsStale());
+
+    // A minimal keep-alive is a diff, not a full snapshot, so it cannot invalidate the list.
+    REQUIRE(p.printer.parse_json("", R"({"print":{"command":"push_status","msg":1}})", false) == 0);
+    CHECK_FALSE(p.printer.GetHMS()->IsStale());
+    REQUIRE(p.printer.GetHMS()->GetHMSItems().size() == 1);
+
+    // An actual offline and reconnect transition invalidates the cached health list.
+    p.printer.set_online_state(false);
+    CHECK(p.printer.GetHMS()->IsStale());
+    p.printer.set_online_state(true);
+    CHECK(p.printer.GetHMS()->IsStale());
+
+    // A diff carrying a list replaces the items but remains unproven.
+    REQUIRE(p.printer.parse_json(
+                "", R"({"print":{"command":"push_status","msg":1,"hms":[{"attr":50663937,"code":201269,"message":"door open"}]}})",
+                false) == 0);
+    CHECK(p.printer.GetHMS()->IsStale());
+    REQUIRE(p.printer.GetHMS()->GetHMSItems().size() == 1);
+    CHECK(p.printer.GetHMS()->GetHMSItems().front().get_message() == "door open");
+
+    // A diff without a list leaves both the items and the freshness untouched.
+    REQUIRE(p.printer.parse_json("", R"({"print":{"command":"push_status","msg":1,"mc_print_percent":9}})", false) == 0);
+    CHECK(p.printer.GetHMS()->IsStale());
+    REQUIRE(p.printer.GetHMS()->GetHMSItems().size() == 1);
+    CHECK(p.printer.GetHMS()->GetHMSItems().front().get_message() == "door open");
+
+    // Only the next full snapshot makes it fresh.
+    REQUIRE(p.printer.parse_json("", R"({"print":{"command":"push_status","msg":0,"hms":[]}})", false) == 0);
+    CHECK_FALSE(p.printer.GetHMS()->IsStale());
+    CHECK(p.printer.GetHMS()->GetHMSItems().empty());
+}
+
+TEST_CASE("A reconnect signal and full-state request make a fresh HMS list stale again", "[DeviceManager][HMS][integration]")
+{
+    ConnectedPrinter p("RUNNING", ORCA_PRINTER_AGENT_ID);
+    REQUIRE(p.printer.parse_json(
+                "", R"({"print":{"command":"push_status","msg":0,"hms":[{"attr":50663936,"code":201268,"message":"nozzle fault"}]}})",
+                false) == 0);
+    REQUIRE_FALSE(p.printer.GetHMS()->IsStale());
+
+    // A repeated online report is not a transition and must not invalidate fresh data.
+    p.printer.set_online_state(true);
+    CHECK_FALSE(p.printer.GetHMS()->IsStale());
+
+    // The client asks for the complete state on reconnect; until it arrives the cache is
+    // unknown even when the agent did not report an offline transition.
+    REQUIRE(p.printer.command_request_push_all(true) == 0);
+    CHECK(p.printer.GetHMS()->IsStale());
+
+    REQUIRE(p.printer.parse_json("", R"({"print":{"command":"push_status","msg":0,"hms":[]}})", false) == 0);
+    CHECK_FALSE(p.printer.GetHMS()->IsStale());
+}
+
+TEST_CASE("Periodic full-state polling does not make a fresh HMS list stale", "[DeviceManager][HMS][integration]")
+{
+    ConnectedPrinter p("RUNNING", ORCA_PRINTER_AGENT_ID);
+    REQUIRE(p.printer.parse_json(
+                "", R"({"print":{"command":"push_status","msg":0,"hms":[{"attr":50663936,"code":201269,"message":"nozzle fault"}]}})",
+                false) == 0);
+    REQUIRE_FALSE(p.printer.GetHMS()->IsStale());
+
+    // The ordinary full-state poll is not a reconnect; it must not replace fresh
+    // health data with a waiting state.
+    REQUIRE(p.printer.command_request_push_all() == 0);
+    CHECK_FALSE(p.printer.GetHMS()->IsStale());
+    REQUIRE(p.printer.GetHMS()->GetHMSItems().size() == 1);
+}
+
+TEST_CASE("Starting a new connection makes the cached HMS list stale", "[DeviceManager][HMS][integration]")
+{
+    ConnectedPrinter p("RUNNING", ORCA_PRINTER_AGENT_ID);
+    REQUIRE(p.printer.parse_json(
+                "", R"({"print":{"command":"push_status","msg":0,"hms":[{"attr":50663936,"code":201268,"message":"nozzle fault"}]}})",
+                false) == 0);
+    REQUIRE_FALSE(p.printer.GetHMS()->IsStale());
+
+    REQUIRE(p.printer.connect() == 0);
+    CHECK(p.printer.GetHMS()->IsStale());
+    REQUIRE(p.printer.GetHMS()->GetHMSItems().size() == 1);
+
+    // Resetting the per-session state is also a reconnect boundary.
+    p.printer.GetHMS()->MarkFresh();
+    p.printer.reset();
+    CHECK(p.printer.GetHMS()->IsStale());
+}
+
+TEST_CASE("Full-snapshot requests keep the request throttle", "[DeviceManager][Errors][integration]")
+{
+    ConnectedPrinter p("IDLE");
+    REQUIRE(p.printer.command_request_push_all(true) == 0);
+    REQUIRE(p.agent->sent.size() == 1);
+
+    // The next default request is inside the three-second window and is dropped.
+    CHECK(p.printer.command_request_push_all() == -1);
+    CHECK(p.agent->sent.size() == 1);
 }

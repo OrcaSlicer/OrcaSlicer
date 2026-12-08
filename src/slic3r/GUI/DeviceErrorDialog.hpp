@@ -16,6 +16,7 @@
 #include <wx/toplevel.h>
 #include <wx/webrequest.h>
 
+#include "DeviceErrorText.hpp"
 #include "GUI_Utils.hpp"
 #include "Widgets/StateColor.hpp"
 #include <nlohmann/json.hpp>
@@ -104,6 +105,13 @@ public:
     // can be restored when the user switches printers back. Other dialogs keep the
     // default close behaviour and are destroyed when the user closes them.
     void set_keep_alive_on_close(bool keep_alive) { m_keep_alive_on_close = keep_alive; }
+    // A failed command or upgrade reply shares this dialog with the printer's
+    // status error. Command is the default so those callers keep their existing
+    // behavior; the status panel selects Status explicitly.
+    void set_error_origin(DeviceErrorOrigin origin) { m_origin = origin; }
+    // Command and upgrade errors are identified by err_code, but a distinct errno is
+    // still the request outcome; show it as supplementary text in the same dialog.
+    void set_command_detail(const std::string& detail) { m_command_detail = detail; }
     void     set_action_json(const nlohmann::json &action_json) { m_action_json = action_json; }
 
 protected:
@@ -119,8 +127,9 @@ protected:
     void update_contents(const wxString& title, const wxString& text, const wxString& error_code,const wxString& image_url, const std::vector<int>& btns);
 
     void on_button_click(ActionButton btn_id);
-    // Send system.uiop once for the displayed error when the user dismisses the
-    // dialog. Programmatic Destroy(), refresh and printer switch never call this.
+    // Send system.uiop once for the displayed status error when the user dismisses
+    // the dialog. Command and upgrade errors share the dialog but are not
+    // acknowledged; programmatic Destroy(), refresh and printer switch never call this.
     void acknowledge_dismissal();
     void on_webrequest_state(wxWebRequestEvent& evt);
     void on_request_timeout(wxTimerEvent& event);
@@ -138,6 +147,10 @@ private:
     // so the system.uiop acknowledgement is sent at most once per shown error.
     bool m_dismiss_ack_sent{ false };
     bool m_keep_alive_on_close{ false };
+    DeviceErrorOrigin m_origin{ DeviceErrorOrigin::Command };
+    // Supplementary request-failure text for a command dialog; never combined with
+    // the persistent status detail, which belongs to a status error.
+    std::string m_command_detail;
     std::unordered_set<Button*> m_used_button;
 
     wxWebRequest web_request;

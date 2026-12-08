@@ -9,6 +9,7 @@
 // -70xx is free: the vendor occupies -1..-25 and -10xx through -60xx.
 #define ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED -7010 // no translation exists for this command
 #define ORCA_NETWORK_ERR_CAP_NOT_AVAILABLE -7020 // a translation exists; this printer lacks the capability
+#define ORCA_NETWORK_ERR_REQUEST_FAILED -7030 // the printer rejected the request; the reply's errno carries the reason
 #include <string>
 #include <memory>
 #include <optional>

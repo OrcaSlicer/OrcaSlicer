@@ -63,6 +63,19 @@ enum class RefreshResult {
     Transient      // network/server problem -> keep the session and retry later
 };
 
+// A failed Cloud request as the OPCP error envelope reports it:
+// {"error":{"code":<unsigned 32-bit>,"message":"<optional>"}}.
+// `code` keeps every bit of the catalogue key (display it as eight hex digits); it is
+// 0 when the answer carried no numeric OPCP code, and the caller must not invent one.
+// `message` is the optional supplemental text; the catalogue entry is looked up by code.
+// `http_code` is the transport status (0 when the request never got one).
+struct CloudRequestError
+{
+    uint32_t     code      = 0;
+    std::string  message;
+    unsigned int http_code = 0;
+};
+
 // Constants for OAuth loopback server
 namespace auth_constants {
     constexpr int LOOPBACK_PORT = 41172;
@@ -263,18 +276,36 @@ public:
     int del_subscribe(std::vector<std::string> dev_list) override;
     void enable_multi_machine(bool enable) override;
     int set_printer_status_callback(OnMessageFn fn);
-    int send_printer_command(const std::string& dev_id, const std::string& body);
+    // Sends one OPCP command over REST. `error` receives the reply's numeric OPCP code
+    // and optional message when it carries one; a 409 here is a command outcome (for
+    // example CONNECTOR_OFFLINE), never a preset sync conflict.
+    int send_printer_command(const std::string& dev_id, const std::string& body, CloudRequestError* error = nullptr);
 
+    // Uploads the G-code through the Cloud and returns the job id a later
+    // start_cloud_print_job() starts. Uses the pre-signed PUT, and the single-request
+    // POST when the Cloud answers that pre-signed uploads are unavailable. The fallback
+    // names the stored object from the local file's base name; the caller still passes
+    // the printer-side name to start_cloud_print_job(). `error` receives the OPCP code
+    // and message of a failed answer on either route.
     int upload_gcode_via_cloud(const std::string& dev_id,
                                const std::string& local_gcode_path,
                                std::string* job_id,
                                OnUpdateStatusFn update_fn,
-                               WasCancelledFn cancel_fn);
+                               WasCancelledFn cancel_fn,
+                               CloudRequestError* error = nullptr);
 
+    // Starts (or, with `start` false, stores) the uploaded job. `error` receives the
+    // OPCP code, message and status of a failed answer: 409 PRINTER_BUSY and
+    // AUDIT_WARNINGS are outcomes of this call, not preset sync conflicts.
+    // A non-empty `filament_mapping` rides the /start body, which the Cloud forwards
+    // into print.project_file; an empty one is omitted. The caller has already checked
+    // the printer's supported_features.project_file_mapping.
     int start_cloud_print_job(const std::string& dev_id,
                               const std::string& job_id,
                               const std::string& filename,
-                              bool start = true);
+                              bool start = true,
+                              CloudRequestError* error = nullptr,
+                              const nlohmann::json& filament_mapping = nlohmann::json());
 
     // ========================================================================
     // ICloudServiceAgent Interface Implementation - Settings Synchronization
@@ -518,6 +549,30 @@ private:
     // A non-empty `required_user_id` sends the request only while the session belongs to that account.
     int http_delete(const std::string& path, std::string* response_body, unsigned int* http_code, const std::string& required_user_id = {});
     std::map<std::string, std::string> data_headers();
+
+    // Print-job upload helpers.
+    // POSTs one Cloud request for the print/command paths. A transport failure keeps status 0,
+    // unlike http_post's 404, and only a surviving 401 reaches the generic HTTP-error callback,
+    // so a print refusal never becomes a preset-sync event.
+    int post_cloud_request(const std::string& path,
+                           const std::string& body,
+                           std::string* response_body,
+                           unsigned int* http_code);
+    // Reads {"error":{"code":<unsigned 32-bit>,"message":"..."}} into `error`, keeping all 32 bits
+    // of the code. Returns false and leaves `error` alone when the body has no numeric OPCP code.
+    static bool parse_cloud_request_error(const std::string& body, CloudRequestError* error);
+    // The filename sent to the single-request upload route: the local file's base name, bounded
+    // to the 160-character limit and carrying a .gcode suffix as the route expects.
+    static std::string cloud_upload_filename(const std::string& local_gcode_path);
+    // The fallback route: one POST with the raw G-code, storing the job without starting it.
+    // A later start_cloud_print_job() dispatches it like a pre-signed upload.
+    int upload_gcode_single_request(const std::string& dev_id,
+                                    const std::string& local_gcode_path,
+                                    std::string* job_id,
+                                    OnUpdateStatusFn update_fn,
+                                    WasCancelledFn cancel_fn,
+                                    CloudRequestError* error);
+
     // The agent's 401 policy: refresh even an unexpired token, and once more after 500 ms on a
     // transient failure. still_needed, when given, is asked before each attempt; false means the
     // refused token has been replaced, and the result is Success without a refresh.

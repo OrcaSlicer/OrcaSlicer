@@ -79,9 +79,12 @@ public:
 
     void clear_hms_tag();
 
+    static bool is_stale(const MachineObject *obj);
     MachineObject *obj { nullptr };
     std::vector<DevHMSItem> temp_hms_list;
     bool malformed_hms = false;
+    bool stale_hms = false;
+    bool needs_update = true;
 };
 
 wxDECLARE_EVENT(EVT_ALREADY_READ_HMS, wxCommandEvent);

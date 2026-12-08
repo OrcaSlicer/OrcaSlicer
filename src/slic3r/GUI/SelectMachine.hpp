@@ -352,6 +352,13 @@ private:
     ::ComboBox*                         m_nozzle_selector{nullptr};
     size_t                              m_display_nozzle_count{0};
     long                                m_manual_mapping_generation{0};
+    // True once the user actually picked a different AMS/slot address for a used
+    // filament. Automatic matching never sets it; auto re-mapping, a printer
+    // switch and reopening the dialog clear it.
+    bool                                m_filament_mapping_manually_changed{false};
+    // Printer that manual selection belongs to, so a same-printer refresh can
+    // keep it while a switch to another printer drops it.
+    std::string                         m_filament_mapping_printer_id;
     Label*                              m_empty_nozzle_notice{nullptr};
     std::shared_ptr<BBLStatusBarPrint>  m_status_bar;
     std::unique_ptr<Worker>             m_worker;

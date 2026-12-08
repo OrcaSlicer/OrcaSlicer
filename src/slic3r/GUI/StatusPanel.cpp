@@ -3408,6 +3408,7 @@ void StatusPanel::update_error_message()
 
         /* show device error message*/
         m_print_error_dlg = new DeviceErrorDialog(obj, this);
+        m_print_error_dlg->set_error_origin(DeviceErrorOrigin::Status);
         m_print_error_dlg->set_keep_alive_on_close(true);
         wxString error_msg = m_print_error_dlg->show_error_code(obj->print_error);
         m_error_dialog_message = obj->m_opcp_error_message;
@@ -3424,12 +3425,14 @@ void StatusPanel::update_error_message()
         // when it was still visible when the user switched away.
         if (m_error_dialog_was_visible[device]) {
             m_print_error_dlg = new DeviceErrorDialog(obj, this);
+            m_print_error_dlg->set_error_origin(DeviceErrorOrigin::Status);
             m_print_error_dlg->set_keep_alive_on_close(true);
             m_error_task_messages[device] = m_print_error_dlg->show_error_code(obj->print_error);
         } else {
             // Rebuild the diagnostic display without Show()/Raise() so a dialog the
             // user dismissed stays dismissed.
             m_print_error_dlg = new DeviceErrorDialog(obj, this);
+            m_print_error_dlg->set_error_origin(DeviceErrorOrigin::Status);
             m_print_error_dlg->set_keep_alive_on_close(true);
             m_error_task_messages[device] = m_print_error_dlg->update_opcp_message(obj->print_error);
         }

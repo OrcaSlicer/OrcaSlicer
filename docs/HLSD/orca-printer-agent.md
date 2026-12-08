@@ -264,12 +264,12 @@ command is in the [command summary](../OPCP/opcp/05-commands.md#summary).
 
 | Command | Sent | When |
 | --- | --- | --- |
-| `pushing.pushall` | Yes | Connect; the device layer's timers above; after more than five diffs it could not apply |
+| `pushing.pushall` | Yes | Connect; the device layer's timers above; a diff with no full snapshot, or after more than five failed merges; a diff-triggered request less than 3 s after the previous one is dropped |
 | `info.get_version` | Yes | Connect; re-requests; a change of `online.version`; `upgrade_state.dis_state` 3; the *Update* tab |
 | `info.get_capabilities` | Yes | Connect only |
 | `pushing.start` | Yes | The silence probe |
 | `print.pause`, `print.resume`, `print.stop` | Yes | Device page: pause while running, resume while paused, stop after a confirmation; `resume` and `stop` with `err` and `param` `"reserve"` from error-dialog buttons |
-| `system.uiop` | Yes | Closing the error dialog, with the current `print_error` |
+| `system.uiop` | Yes | Closing a printer status-error dialog, with the current `print_error` |
 | `print.clean_print_error`, `print.idle_ignore`, `print.ignore`, `print.buzzer_ctrl` | Gated | A button of the error dialog ([The error dialog](#the-error-dialog)) |
 | `print.set_bed_temp` | Gated | As `command_set_bed()` above |
 | `print.set_nozzle_temp` | Yes | Nozzle target on the device page |
@@ -286,7 +286,7 @@ command is in the [command summary](../OPCP/opcp/05-commands.md#summary).
 | `upgrade.upgrade_confirm` | Gated | *Update firmware* ([Firmware update](#firmware-update)), or the forced-update prompt |
 | `upgrade.consistency_confirm` | Gated | Status `upgrade_state.consistency_request` |
 | `system.print_cache_set` | Gated | Status `support_save_remote_print_file_to_storage` |
-| `print.gcode_file` | Yes | After a LAN upload; printing a stored file; a Cloud print. `filament_mapping` only with the `filament_mapping` feature |
+| `print.gcode_file` | Yes | After a LAN upload; printing a stored file. `filament_mapping` only with the `filament_mapping` feature |
 | `files.list`, `files.metadata`, `files.delete` | Yes | The *Storage* tab, on the LAN or the Cloud session |
 | `files.thumbnails` | Yes | The *Storage* tab on the Cloud session; on the LAN a thumbnail is an HTTP request |
 | `print.ams_*`, `print.auto_stop_ams_dry` | Gated | The manifest's filament gates ([Gating](#gating-and-lifetime)) |
@@ -324,9 +324,11 @@ Every message from either session reaches the device layer through the agent, wh
 the way:
 
 1. A `files.*` message whose string `sequence_id` and device match a pending file request completes that
-   request and goes no further. It is not printer state, and it therefore does not count as a sign of
-   life. The capture log records it as consumed
-   ([Where traffic is captured](printer-comm-log.md#where-traffic-is-captured)).
+   request. A plain success or a malformed matched reply is consumed there and goes no further, so it is
+   not printer state and does not count as a sign of life; the capture log records it as consumed
+   ([Where traffic is captured](printer-comm-log.md#where-traffic-is-captured)). A well-formed failure,
+   or a success carrying a nonzero `err_code`, still goes on to the device layer after the request is
+   settled, so the shared OPCP reply handler can show its catalogue message.
 2. A `push_status` from the selected LAN printer updates the agent's camera state from
    `ipcam.stream_mode` ([Camera](#camera)).
 3. A `get_capabilities` reply refreshes the capability cache, and its first tool with a positive
@@ -343,9 +345,11 @@ The device layer keeps one merged document per printer
 ([Full snapshots and diffs](../OPCP/opcp/04-status-reporting.md#full-snapshots-and-diffs)). A report
 with `msg` 0 replaces it, a report with `msg` 1 is merged into it, and a report without `msg` is taken as
 a full snapshot; any other `msg`, `"0"` and `"1"` as strings included, drops the report. A diff that
-arrives before any full snapshot is discarded; after more than five in a row the device layer asks for
-`pushing.pushall`, within the 3 s gap. Fields absent from a later full snapshot keep their last parsed
-value, except storage (`sdcard`), which then reads as no storage, the layer total and the queue position.
+arrives before any full snapshot is discarded and asks for `pushing.pushall` at once rather than waiting
+for repeats; a diff that cannot be merged into an existing snapshot is discarded too, and more than five
+in a row asks. A diff-triggered request less than 3 s after the previous one is dropped. Fields absent
+from a later full snapshot keep their last parsed value, except storage (`sdcard`), which then reads as
+no storage, the layer total and the queue position.
 
 Fields are read with typed reads: a field of the wrong JSON type ends the parse of its block, and an
 error in the box list also skips the external slots and the `device` block parsed after it. `t_utc` is
@@ -364,15 +368,22 @@ without `sn`, makes the device layer request the version again, and a `"fail"` r
 ### The error dialog
 
 The device page reads `print_error` about once a second while it is shown and opens the error dialog
-when the value changes to a new positive one ([L-SLICER-21](#l-slicer-21)), showing the code as
-`XXXX-XXXX` and a message on the job panel. A reply with a positive `err_code` to one of the app's own
-`print` or `upgrade` commands opens the same dialog. Closing the dialog sends `system.uiop` `close`.
+when the value changes to a new nonzero one ([L-SLICER-21](#l-slicer-21)), showing its full code and a
+message on the job panel. A command reply with a nonzero `err_code` opens a separate device-error
+dialog. For a failed OPCP reply with a distinct `errno`, the dialog also shows the command failure.
+Failures without a device-error dialog are shown as notifications. A deliberately suppressed device
+error does not hide a command failure. Closing a printer status-error dialog sends `system.uiop`
+`close`; a command dialog is not acknowledged and does not change `print_error`.
 
 For error text, the device layer asks the owning printer agent, then the advertised model's vendor
 catalogue, then Orca's bundled catalogue. If no source has the code, the dialog shows an unknown
 error and its code. Health items (`hms`) use the same lookup order
-([Errors](../OPCP/opcp/04-status-reporting.md#errors)). Vendor resources live in
-`resources/hms/<vendor>/`, and Orca's fallback lives in `resources/hms/orca/`.
+([Errors](../OPCP/opcp/04-status-reporting.md#errors)). For the Orca agent the cached health list starts
+stale and is marked stale again on a reset or reconnect, on any change of online state, on a full
+snapshot without an `hms` list, and on a malformed list. Only a complete, well-formed full snapshot that
+carries the `hms` list, empty included, makes it fresh; a diff may replace the list but does not make a
+stale cache fresh. Vendor resources live in `resources/hms/<vendor>/`, and Orca's fallback lives in
+`resources/hms/orca/`.
 
 The Bambu agent handles its own serial-prefix-specific catalogues, updates and action data. It
 fetches updates only when the Bambu network plug-in is enabled and stealth mode is off. Other
@@ -394,7 +405,7 @@ firmware image or URL: a Printer fetches its own update.
 ### Gating and lifetime
 
 The agent keeps one manifest per device and reads from it `supported_features` (`fms`, `filament_slots`,
-`filament_mapping`) and `supported_commands`, at the top level and under `capabilities.protocol`: the
+`filament_mapping`, `project_file_mapping`) and `supported_commands`, at the top level and under `capabilities.protocol`: the
 command lists add up and the `protocol` features win. It gates the filament commands, `filament_mapping`
 and `print.set_bed_temp` as OPCP's [Command gating](../OPCP/opcp/04-status-reporting.md#command-gating)
 states, and sends every other command whether or not it is listed. It never checks `result`, so a
@@ -468,8 +479,9 @@ filament id, else a generic preset of the slot's type, else the project's preset
 a notice for every fallback except a type match for a slot without an id.
 
 A mapped print carries `filament_mapping` with one entry per used filament, its position in the job as
-`filament_index`; unused filaments are left out. The agent refuses a mapped start, and the print dialog
-explains why, when the Printer has not advertised `filament_mapping`
+`filament_index`; unused filaments are left out. The send dialog requests a per-print mapping only after
+the user changes a slot. The agent refuses a mapped start unless the Printer advertises
+`filament_mapping` for LAN or `project_file_mapping` for Cloud
 ([Per-print filament mapping](../OPCP/opcp/06-filament.md#per-print-filament-mapping)). Automatic matching
 needs an exact type and takes the nearest colour, ranking a different alpha last; it does not check a
 slot's exist bit. Up to two tools the dialog offers the boxes of tools 0 and 1 and the external slots 255
@@ -520,8 +532,9 @@ at most four of each at a time.
 On the LAN a thumbnail is `GET /files/thumbnail` without credentials, with a 5 s connect and 15 s total
 timeout; `200` is the image, `404` means none, and a failed card is not asked again. Through the Cloud it
 is a `files.thumbnails` request for one path with `max_width` 64 and `max_bytes` 40960. A failed
-`files.*` request shows nothing of its `reason`, which goes to the log. Printing a stored file sends
-`print.gcode_file` with its path, a leading `/` removed, on the same session.
+`files.*` reply follows the command-error presentation above; the reply's raw `reason` is never shown.
+Printing a stored file
+sends `print.gcode_file` with its path, a leading `/` removed, on the same session.
 
 ## Camera
 
@@ -639,7 +652,7 @@ app checks the API host's health every 5 s.
 | Printer list and presence | Yes, with presence from the last checkpoint ([L-SLICER-11](#l-slicer-11)) |
 | Live status | Yes, on the account session |
 | Control (pause, resume, stop, temperatures, other commands) | Yes, the same commands on the account session |
-| Print | Uploads, then publishes `print.gcode_file` instead of starting the job ([L-SLICER-10](#l-slicer-10)) |
+| Print | Uploads through the pre-signed PUT, or through the single-request POST when the pre-signed upload endpoint answers 503 with OPCP code `0x87004018` (stored with `stage=false` and `start=false`), then calls the print job's `/start` route; acceptance means the command was accepted, not that printing has started |
 | Store-only send | No Cloud path; the LAN upload when the address is known |
 | File browser and thumbnails | Yes: `files.list`, `files.metadata`, `files.delete`, `files.thumbnails` |
 | Camera | Yes, over WebRTC |
@@ -675,12 +688,6 @@ removed when the behaviour is fixed. OPCP states only the rules; these entries a
 | Behaviour | Effect | What a Printer should do |
 | --- | --- | --- |
 | The agent uses `wss://` only for a stored address that begins with `https://`, as the add-by-address dialog stores when the user types one. It probes the identity page of such an address in plain HTTP, and a later discovery sighting replaces the address with one without a scheme. | LAN TLS works only in a narrow configuration and is lost after any discovery sighting. | Serve plain `ws://`; do not depend on TLS ([TLS](../OPCP/opcp/02-lan-connection.md#tls)). |
-
-### L-SLICER-10
-
-| Behaviour | Effect | What a Printer should do |
-| --- | --- | --- |
-| A print to a printer selected through the Cloud uploads the G-code (print-job steps 1 and 2) but never calls `/start`; the agent then publishes `print.gcode_file` on the relay, naming the file as a LAN upload would. | The Printer receives a start for a file it was never given, and the print-job API never sends `print.project_file`. | Implement `print.project_file` ([`print.project_file`](../OPCP/opcp/07-files-and-print-jobs.md#printproject_file-cloud--printer)), and answer a `print.gcode_file` for a missing file with an error ([Starting a print](../OPCP/opcp/07-files-and-print-jobs.md#starting-a-print-printgcode_file)). |
 
 ### L-SLICER-11
 

@@ -19,6 +19,7 @@
 #include <boost/nowide/convert.hpp>
 #include <boost/nowide/fstream.hpp>
 
+#include <cstdint>
 #include <fstream>
 #include <iterator>
 #include <memory>
@@ -92,6 +93,11 @@ void write_opcp_folder(const fs::path& root, const std::string& folder, const nl
                        const std::string& locale = "en")
 {
     write_text(root / "hms" / utf8_path(folder) / utf8_path("opcp_errors_" + locale + ".json"), document.dump());
+}
+
+fs::path bundled_orca_catalogue_path()
+{
+    return fs::path(PROFILES_DIR).parent_path() / "hms" / "orca" / "opcp_errors_en.json";
 }
 
 nlohmann::json bbl_info(const nlohmann::json& dialog_entries, const nlohmann::json& hms_entries,
@@ -868,4 +874,72 @@ TEST_CASE("Catalogue loading accepts a UTF-8 user-data path", "[ErrorLookup]")
     const auto message = catalog->dialog_message(0x80004002);
     REQUIRE(message.has_value());
     CHECK(*message == "unicode dialog");
+}
+
+TEST_CASE("The bundled Orca OPCP catalogue records the source revision it mirrors", "[ErrorLookup][Regression]")
+{
+    const auto catalog = OPCP::ErrorCatalog::load(path_to_utf8(bundled_orca_catalogue_path()));
+
+    REQUIRE(catalog.has_value());
+    CHECK(catalog->source().repository == "OPCP");
+    CHECK(catalog->source().revision == "0c88353e7ca2bd8d96eae35ba7a1661e324dc551");
+    CHECK(catalog->source().chapter == "opcp/14-error-identifiers.md");
+}
+
+TEST_CASE("The bundled Orca OPCP catalogue carries the current dialog messages", "[ErrorLookup][Regression]")
+{
+    const auto [code, expected] = GENERATE(table<std::uint32_t, std::string>({
+        // New module 80 and 84 conditions.
+        {0x8000400Fu, "The command arrived after its deadline and was not run."},
+        {0x80004010u, "The printer service could not determine the printer's current state."},
+        {0x84004013u, "The pre-flight audit needs review and the print was not started. Review it before acknowledging a start."},
+        // Corrected camera viewer limit.
+        {0x86004005u, "The user or printer has reached its viewer limit. Close another view and try again."},
+        // Corrected cloud connector, transfer and relay messages.
+        {0x87004003u, "The Cloud no longer knows this printer connector. Pair the printer again."},
+        {0x87004004u, "The printer connector was revoked. Pair the printer again."},
+        {0x87004005u, "The file download failed."},
+        {0x87004006u, "The file upload failed."},
+        {0x87004007u, "The file transfer timed out."},
+        {0x87004008u, "The remote print start outcome is unknown. Check the printer before trying again."},
+        {0x87004009u, "The file upload destination could not be reached."},
+        {0x8700400Au, "The file transfer was interrupted by a printer service restart."},
+        {0x8700400Bu, "The printer is not connected to the cloud."},
+        {0x8700400Cu, "The printer did not respond through the cloud in time. Check its state before trying again."},
+        {0x8700400Du, "The cloud could not relay the request to the printer."},
+        {0x8700400Eu, "The cloud is limiting requests. Try again later."},
+        {0x8700400Fu, "The cloud could not relay the camera operation."},
+        {0x87004010u, "The camera view token is invalid or expired. Reopen the camera."},
+        {0x87004011u, "The file transfer did not start in time."},
+        {0x87004012u, "The file transfer link or authorization has expired or is invalid."},
+        // New cloud conditions.
+        {0x87004013u, "The remote storage service rejected the file upload."},
+        {0x87004014u, "The pairing code is unknown, expired or already used. Get a new pairing code."},
+        {0x87004015u, "The account has reached its limit for this resource. Remove one before adding another."},
+        {0x87004016u, "A second authentication factor is required. Complete the step-up and retry."},
+        {0x87004017u, "The account has too many active pairing codes. Replace one or wait for one to expire."},
+        {0x87004018u, "Pre-signed print job uploads are unavailable. Use a single-request upload instead."},
+    }));
+
+    const auto catalog = OPCP::ErrorCatalog::load(path_to_utf8(bundled_orca_catalogue_path()));
+    REQUIRE(catalog.has_value());
+
+    CAPTURE(code);
+    const auto message = catalog->dialog_message(code);
+    REQUIRE(message.has_value());
+    CHECK(*message == expected);
+}
+
+TEST_CASE("The bundled Orca OPCP catalogue keeps the module 88 fallback and HMS allocations", "[ErrorLookup][Regression]")
+{
+    const auto catalog = OPCP::ErrorCatalog::load(path_to_utf8(bundled_orca_catalogue_path()));
+
+    REQUIRE(catalog.has_value());
+    const auto external = catalog->dialog_message(0x88004000);
+    REQUIRE(external.has_value());
+    CHECK(*external == "The printer firmware or software reported an error.");
+
+    const auto cloud_hms = catalog->hms_message(0x87000000, 0x00030001);
+    REQUIRE(cloud_hms.has_value());
+    CHECK(*cloud_hms == "Cloud authentication failed.");
 }

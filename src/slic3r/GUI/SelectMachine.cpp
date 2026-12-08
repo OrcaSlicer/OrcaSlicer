@@ -1282,6 +1282,11 @@ static int dual_tool_display_side(const std::vector<int>& filament_map, int fila
 bool SelectMachineDialog::do_ams_mapping(MachineObject *obj_,bool use_ams)
 {
     if (!obj_) return false;
+    // Automatic matching is not a user slot choice. Re-running it also drops any
+    // earlier manual choice, so the next send falls back to the printer's tools
+    // unless a slot is changed again.
+    m_filament_mapping_manually_changed = false;
+    m_filament_mapping_printer_id.clear();
     if (!obj_->HasAms()) { use_ams = false;} /*STUDIO-11971*/
     obj_->get_ams_colors(m_cur_colors_in_thumbnail);
     // try color and type mapping
@@ -3867,7 +3872,8 @@ void SelectMachineDialog::on_send_print()
 
     // The policy lives in FilamentMappingUtils.hpp; this dialog only differs
     // from the multi-device page in how it reports a refusal.
-    switch (prepare_filament_mapping_for_send(obj_, ams_mapping_array2, m_ams_mapping_result)) {
+    switch (prepare_filament_mapping_for_send(obj_, ams_mapping_array2, m_ams_mapping_result,
+                                              m_filament_mapping_manually_changed)) {
     case MappingSendError::unsupported:
         BOOST_LOG_TRIVIAL(warning) << "print_job: connector does not advertise filament_mapping; refusing mapped print";
         m_status_bar->set_status_text(_L("AMS filament mapping is not available for this printer. Clear the AMS mapping before printing."));
@@ -4181,8 +4187,15 @@ void SelectMachineDialog::on_set_finish_mapping(wxCommandEvent &evt)
         }
 
 
+        bool mapping_selection_changed = false;
         for (auto i = 0; i < m_ams_mapping_result.size(); i++) {
             if (m_ams_mapping_result[i].id == wxAtoi(selection_data_arr[5])) {
+                // Re-clicking the slot already shown is not user intent; only a
+                // different AMS/slot address (including a change back) is.
+                if (manual_mapping_selection_changed(m_ams_mapping_result[i],
+                                                      selection_data_arr[6].ToStdString(),
+                                                      selection_data_arr[7].ToStdString()))
+                    mapping_selection_changed = true;
                 m_ams_mapping_result[i].tray_id = evt.GetInt();
                 auto ams_colour = wxColour(wxAtoi(selection_data_arr[0]), wxAtoi(selection_data_arr[1]), wxAtoi(selection_data_arr[2]), wxAtoi(selection_data_arr[3]));
                 wxString color = wxString::Format("#%02X%02X%02X%02X", ams_colour.Red(), ams_colour.Green(), ams_colour.Blue(), ams_colour.Alpha());
@@ -4198,6 +4211,10 @@ void SelectMachineDialog::on_set_finish_mapping(wxCommandEvent &evt)
                 }
             }
             BOOST_LOG_TRIVIAL(trace) << "The ams mapping result: id is " << m_ams_mapping_result[i].id << "tray_id is " << m_ams_mapping_result[i].tray_id;
+        }
+        if (mapping_selection_changed) {
+            m_filament_mapping_manually_changed = true;
+            m_filament_mapping_printer_id = obj ? obj->get_dev_id() : m_printer_last_select;
         }
 
         MaterialHash::iterator iter = m_materialList.begin();
@@ -4526,7 +4543,21 @@ void SelectMachineDialog::on_selection_changed(wxCommandEvent &event)
     s_nozzle_mapping_last_request_time = 0;
     m_ams_mapping_res  = false;
     m_ams_mapping_valid  = false;
-    m_ams_mapping_result.clear();
+
+    const int selection = m_printer_box->GetPrinterComboBox()->GetSelection();
+    const std::string selected_printer =
+        (selection >= 0 && static_cast<size_t>(selection) < m_list.size())
+            ? m_list[selection]->get_dev_id() : std::string();
+    // A normal same-printer refresh keeps an explicit user selection. Only a
+    // different printer comes with its own tool assignments and drops it.
+    const bool keep_manual_mapping = m_filament_mapping_manually_changed &&
+                                     !m_filament_mapping_printer_id.empty() &&
+                                     selected_printer == m_filament_mapping_printer_id;
+    if (!keep_manual_mapping) {
+        m_ams_mapping_result.clear();
+        m_filament_mapping_manually_changed = false;
+        m_filament_mapping_printer_id.clear();
+    }
     clear_nozzle_mapping();
     m_pre_print_checker.clear();
 
@@ -4537,7 +4568,6 @@ void SelectMachineDialog::on_selection_changed(wxCommandEvent &event)
 
 
     update_print_status_msg();
-    auto selection = m_printer_box->GetPrinterComboBox()->GetSelection();
     DeviceManager* dev = Slic3r::GUI::wxGetApp().getDeviceManager();
     if (!dev) return;
 
@@ -6786,6 +6816,10 @@ void SelectMachineDialog::set_default_from_sdcard()
     }
 
     m_ams_mapping_result.clear();
+    // A different plate has its own filament list and matching; a manual choice
+    // made for the previous plate must not leak into this one's send.
+    m_filament_mapping_manually_changed = false;
+    m_filament_mapping_printer_id.clear();
     m_sizer_ams_mapping->Clear();
     m_sizer_ams_mapping_left->Clear();
     m_sizer_ams_mapping_right->Clear();
@@ -7006,6 +7040,8 @@ bool SelectMachineDialog::Show(bool show)
 
 void SelectMachineDialog::show_init() {
     m_ams_mapping_result.clear();
+    m_filament_mapping_manually_changed = false;
+    m_filament_mapping_printer_id.clear();
     m_pull_filament_pending = true;
 }
 

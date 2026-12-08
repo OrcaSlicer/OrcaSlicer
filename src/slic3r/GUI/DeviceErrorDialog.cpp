@@ -1,5 +1,6 @@
 #include "DeviceErrorDialog.hpp"
 #include "HMS.hpp"
+#include "I18N.hpp"
 
 #include "IPrinterAgent.hpp"
 #include "Widgets/Button.hpp"
@@ -15,6 +16,7 @@
 #include <wx/gdicmn.h>
 #include "slic3r/GUI/GUI_Utils.hpp"
 #include "libslic3r/Utils.hpp"
+#include "libslic3r/format.hpp"
 #include "slic3r/GUI/Widgets/Label.hpp"
 #include <wx/event.h>
 #include <boost/log/trivial.hpp>
@@ -38,6 +40,29 @@
 namespace Slic3r {
 namespace GUI
 {
+
+ComposedErrorText compose_device_error_text(const std::optional<std::string>& catalogue_message,
+                                            const std::string& status_text,
+                                            DeviceErrorOrigin origin,
+                                            const std::string& full_code)
+{
+    if (catalogue_message.has_value() && catalogue_message->empty())
+        return { {}, true };
+
+    std::string message;
+    if (catalogue_message.has_value()) {
+        message = *catalogue_message;
+    } else {
+        // TRN: Fallback when no error catalogue has a message for the code, shown with
+        // the complete code so it stays identifiable.
+        message = Slic3r::format(_u8L("Unknown error: %1%"), full_code);
+    }
+    if (origin == DeviceErrorOrigin::Status && !status_text.empty()) {
+        message += '\n';
+        message += status_text;
+    }
+    return { std::move(message), false };
+}
 
 DeviceErrorDialog::DeviceErrorDialog(MachineObject* obj, wxWindow* parent, wxWindowID id, const wxString& title, const wxPoint& pos, const wxSize& size, long style)
     :DPIDialog(parent, id, title, pos, size, style), m_obj(obj)
@@ -397,18 +422,20 @@ bool DeviceErrorDialog::render_error_contents(uint32_t error_code, wxString& err
     const PrinterErrorInfo info = query->lookup_error(context, PrinterErrorKind::dialog, code, code);
     if (info.internal)
         return false;
-    // A present but empty message is a deliberate suppression. Do not replace it
-    // with the unknown-code text.
-    if (info.message.has_value() && info.message->empty())
-        return false;
 
-    error_msg = info.message.has_value() ? from_u8(*info.message) : _L("Unknown error.");
-    if (!m_obj->m_opcp_error_message.empty()) {
+    const std::string       error_str = bbl ? m_obj->get_error_code_str(error_code) : code;
+    const ComposedErrorText text      = compose_device_error_text(info.message, m_obj->m_opcp_error_message, m_origin, error_str);
+    if (text.suppressed)
+        return false;
+    error_msg = from_u8(text.message);
+    // A command reply can report a device err_code and a distinct request errno. The
+    // errno stays supplementary detail in this dialog; it does not replace the entry
+    // or the code shown for err_code.
+    if (m_origin == DeviceErrorOrigin::Command && !m_command_detail.empty()) {
         error_msg += "\n";
-        error_msg += from_u8(m_obj->m_opcp_error_message);
+        error_msg += from_u8(m_command_detail);
     }
 
-    const std::string error_str = bbl ? m_obj->get_error_code_str(error_code) : code;
     const wxString error_level = bbl ? parse_error_level(error_code) : _L("Error");
     const wxString error_image_url = info.image.has_value() ? wxString::FromUTF8(*info.image) : wxString{};
     const std::vector<int> buttons = info.buttons.value_or(std::vector<int>{});
@@ -517,7 +544,10 @@ void DeviceErrorDialog::update_contents(const wxString& title, const wxString& t
     const bool allow_network = m_obj && HMSQuery::context_for(m_obj).allow_network;
 
     // This will be updated to be based on the printer agent, whether the hms should be fetched from the cloud or not.
-    const bool prefer_cloud_snapshot = allow_network && m_obj->printer_agent_id == BBL_PRINTER_AGENT_ID;
+    // The captured frame belongs to the printer's current status error; a command
+    // or upgrade error must not borrow it.
+    const bool prefer_cloud_snapshot = m_origin == DeviceErrorOrigin::Status && allow_network &&
+                                       m_obj->printer_agent_id == BBL_PRINTER_AGENT_ID;
     if (prefer_cloud_snapshot && get_fail_snapshot_from_cloud())
     {
         m_error_picture->SetBitmap(make_placeholder_image(_L("Loading ...")));
@@ -740,7 +770,9 @@ void DeviceErrorDialog::on_button_click(ActionButton btn_id)
 
 void DeviceErrorDialog::acknowledge_dismissal()
 {
-    if (!m_obj || m_dismiss_ack_sent)
+    // system.uiop closes a printer status error. A command or upgrade reply has no
+    // status error to close, so the shared dialog must not acknowledge it.
+    if (!m_obj || m_origin != DeviceErrorOrigin::Status || m_dismiss_ack_sent)
         return;
     m_obj->command_clean_print_error_uiop(m_error_code);
     m_dismiss_ack_sent = true;

@@ -5,11 +5,13 @@
 #include <nlohmann/json.hpp>
 
 #include <slic3r/GUI/DeviceCore/DevHMS.h>
+#include <slic3r/GUI/DeviceErrorText.hpp>
 #include <slic3r/GUI/OPCPErrorCatalog.hpp>
 #include <slic3r/Utils/OPCPCommands.hpp>
 #include <slic3r/Utils/PayloadLogRedaction.hpp>
 
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -194,6 +196,18 @@ TEST_CASE("A later HMS snapshot replaces the earlier list and an empty list clea
     CHECK_FALSE(hms.HasMalformedHMS());
 }
 
+TEST_CASE("HMS freshness starts stale and changes only when marked", "[OPCPErrors][DevHMS]")
+{
+    DevHMS hms(nullptr);
+    CHECK(hms.IsStale());
+
+    hms.MarkFresh();
+    CHECK_FALSE(hms.IsStale());
+
+    hms.MarkStale();
+    CHECK(hms.IsStale());
+}
+
 TEST_CASE("A catalogue maps known dialog and HMS keys and leaves unknown keys unresolved", "[OPCPErrors][ErrorCatalog]")
 {
     std::string error  = "stale";
@@ -318,6 +332,46 @@ TEST_CASE("A catalogue document may omit metadata and both entry sections", "[OP
     CHECK(catalog->empty());
     CHECK(catalog->locale().empty());
     CHECK(catalog->source().revision.empty());
+}
+
+TEST_CASE("An uncatalogued error keeps its complete code and a command omits printer status detail",
+          "[OPCPErrors][DeviceErrorText]")
+{
+    const std::string full_code = "8000-4002";
+
+    const auto text = GUI::compose_device_error_text(std::nullopt, "The cover is open.",
+                                                     GUI::DeviceErrorOrigin::Command, full_code);
+
+    CHECK_FALSE(text.suppressed);
+    CHECK(text.message.find(full_code) != std::string::npos);
+    // The generic fallback is identifiable as such, not just the bare code.
+    CHECK(text.message != full_code);
+    CHECK(text.message.find("The cover is open.") == std::string::npos);
+}
+
+TEST_CASE("A status error shows its printer detail while a command error keeps only the catalogue message",
+          "[OPCPErrors][DeviceErrorText]")
+{
+    const std::optional<std::string> catalogued = std::string("The cover is open.");
+
+    const auto status = GUI::compose_device_error_text(catalogued, "Close the cover.",
+                                                       GUI::DeviceErrorOrigin::Status, "8000-4002");
+    CHECK_FALSE(status.suppressed);
+    CHECK(status.message == "The cover is open.\nClose the cover.");
+
+    const auto command = GUI::compose_device_error_text(catalogued, "Close the cover.",
+                                                        GUI::DeviceErrorOrigin::Command, "8000-4002");
+    CHECK_FALSE(command.suppressed);
+    CHECK(command.message == "The cover is open.");
+}
+
+TEST_CASE("An empty catalogue message suppresses the dialog and its task text", "[OPCPErrors][DeviceErrorText]")
+{
+    const auto text = GUI::compose_device_error_text(std::optional<std::string>{std::string{}},
+                                                     "Close the cover.", GUI::DeviceErrorOrigin::Status, "8000-4002");
+
+    CHECK(text.suppressed);
+    CHECK(text.message.empty());
 }
 
 TEST_CASE("Diagnostic text is redacted wherever it appears in a payload", "[OPCPErrors][PayloadLogRedaction]")

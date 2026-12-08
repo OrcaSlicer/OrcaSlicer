@@ -113,6 +113,11 @@ bool is_stringing_prone_filament(const std::string& filament_id, float nozzle_di
 // printer profile rather than resolving to no filament list at all.
 std::string resolve_filament_printer_model(const std::string& printer_type, PresetBundle* preset_bundle);
 
+// Whether a reply from this agent should go through the common OPCP command-reply
+// handler. A Bambu reply that is not a valid OPCP reply stays on its legacy path;
+// every non-Bambu reply is routed so malformed OPCP replies are still reported.
+bool should_route_agent_command_reply(const std::string& printer_agent_id, const nlohmann::json& reply);
+
 class MachineObject
 {
 private:
@@ -158,7 +163,7 @@ private:
     DevPrintOptions* m_print_options;
 
     /*HMS*/
-    DevHMS* m_hms_system;
+    DevHMS* m_hms_system = nullptr;
 
     /*Config*/
     DevConfig* m_config;
@@ -480,7 +485,7 @@ public:
     int     mc_print_stage;
     int     mc_print_sub_stage;
     int     mc_print_error_code;
-    // Diagnostic text associated with the current OPCP print_error.
+    // Diagnostic text associated with the current print_error.
     std::string m_opcp_error_message;
     bool m_opcp_error_malformed = false;
     int     mc_print_line_number;
@@ -498,7 +503,10 @@ public:
     std::string get_print_error_str() const { return MachineObject::get_error_code_str(this->print_error); }
 
     std::unordered_set<GUI::DeviceErrorDialog*> m_command_error_code_dlgs;
-    void  add_command_error_code_dlg(int command_err, nlohmann::json action_json=nlohmann::json{});
+    // Returns false when the catalogue entry suppresses the dialog, so the caller can
+    // still surface the reply's request failure.
+    bool  add_command_error_code_dlg(uint32_t command_err, nlohmann::json action_json = nlohmann::json{},
+                                    const std::string& detail = std::string{});
 
     int     curr_layer = 0;
     int     total_layers = 0;

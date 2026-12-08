@@ -241,11 +241,13 @@ int json_diff::diff2all(json const &in, json &out)
     } else {
         BOOST_LOG_TRIVIAL(trace) << "json_c restore base empty";
         decode_error_count++;
+        diff2all_base_missing = true;
         return -1;
     }
     restore_append_objects(in, out);
     diff2all_base = out;
     decode_error_count = 0;
+    diff2all_base_missing = false;
     return 0;
 }
 
@@ -268,6 +270,11 @@ void json_diff::compare_print(json &a, json &b)
 
 bool json_diff::is_need_request()
 {
+    // One diff with no base already means the current state cannot be rebuilt;
+    // waiting for repeated failures only delays the snapshot request.
+    if (diff2all_base_missing) {
+        return true;
+    }
     if (decode_error_count > 5) {
         return true;
     }
@@ -282,5 +289,7 @@ int json_diff::diff2all_base_reset(json &base)
         merge_objects(settings_base, base);
     }
     diff2all_base = base;
+    diff2all_base_missing = false;
+    decode_error_count = 0;
     return 0;
 }
