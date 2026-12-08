@@ -1652,7 +1652,7 @@ void UnsavedChangesDialog::update_list(SyncExtruderParams *params)
         panel->SetBackgroundColour(GREY200);
         auto sizer = new wxBoxSizer(wxHORIZONTAL);
         const size_t all = add_label(panel, sizer, make_label(panel, category_name, ::Label::Head_13,
-                                     label_width(m_content_width - UNSAVE_CHANGE_DIALOG_CATEGORY_INDENT - FromDIP(8) - UNSAVE_CHANGE_DIALOG_CHECK_WIDTH), GREY800),
+                                     label_width(m_content_width - UNSAVE_CHANGE_DIALOG_CATEGORY_INDENT - FromDIP(8) - UNSAVE_CHANGE_DIALOG_CHECK_WIDTH), GREY900),
                                      UNSAVE_CHANGE_DIALOG_CATEGORY_INDENT);
         finish_row(panel, sizer);
         return all;
