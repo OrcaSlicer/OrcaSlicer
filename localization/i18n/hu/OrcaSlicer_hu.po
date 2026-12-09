@@ -15368,13 +15368,13 @@ msgstr "%1% módosító „%2%” (objektum: „%3%”, összesen: %4%) a teljes
 
 # AI Translated
 #, boost-format
-msgid "modifier \"%1%\" of \"%2%\" had no effect on the seam (it might not reach the centerline of the printed perimeter)"
-msgstr "a(z) \"%2%\" \"%1%\" módosítója nem volt hatással a varratra (lehet, hogy nem éri el a nyomtatott kerület középvonalát)"
+msgid "modifier \"%1%\" of \"%2%\" had no effect on the seam"
+msgstr "a(z) \"%2%\" \"%1%\" módosítója nem volt hatással a varratra"
 
 # AI Translated
 #, boost-format
-msgid "modifier \"%1%\" of \"%2%\" (%3% in total) had no effect on the seam (it might not reach the centerline of the printed perimeter)"
-msgstr "a(z) \"%2%\" \"%1%\" módosítója (összesen %3%) nem volt hatással a varratra (lehet, hogy nem éri el a nyomtatott kerület középvonalát)"
+msgid "modifier \"%1%\" of \"%2%\" (%3% in total) had no effect on the seam"
+msgstr "a(z) \"%2%\" \"%1%\" módosítója (összesen %3%) nem volt hatással a varratra"
 
 # AI Translated
 msgid "Seam placement may differ from expected."
@@ -15633,8 +15633,8 @@ msgstr "A kiválasztott fúvóka hőmérsékletek nem kompatibilisek. Mindegyik 
 msgid "Invalid recommended nozzle temperature range. The lower bound must be lower than the upper bound."
 msgstr "Érvénytelen ajánlott fúvóka hőmérséklet-tartomány. Az alsó határnak alacsonyabbnak kell lennie, mint a felső határnak."
 
-msgid "If you still want to print, you can enable the option in Preferences / Control / Slicing / Remove mixed temperature restriction."
-msgstr "Ha továbbra is szeretnél nyomtatni, engedélyezheted az opciót itt: Beállítások / Vezérlés / Szeletelés / Vegyes hőmérséklet korlátozás feloldása."
+msgid "If you still want to print, you can enable the option in Preferences / Behaviour / Prepare / Remove mixed temperature restriction."
+msgstr "Ha továbbra is szeretnél nyomtatni, engedélyezheted az opciót itt: Beállítások / Viselkedés / Előkészítés / Vegyes hőmérséklet korlátozás feloldása."
 
 msgid "No extrusions under current settings."
 msgstr "A jelenlegi beállításokkal nincsenek extrudálások."

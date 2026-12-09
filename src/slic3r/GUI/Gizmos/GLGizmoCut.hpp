@@ -8,6 +8,7 @@
 #include "libslic3r/TriangleMesh.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/CutUtils.hpp"
+#include "libslic3r/ObjectID.hpp"
 #include "imgui/imgui.h"
 #include "libslic3r/Point.hpp"
 #include "slic3r/GUI/MeshUtils.hpp"
@@ -33,8 +34,6 @@ struct CutConnectorAttributes;
 
 namespace GUI {
 class Selection;
-class ImGuiWrapper;
-class GLGizmoPathCut;
 
 enum class SLAGizmoEventType : unsigned char;
 
@@ -142,6 +141,8 @@ class GLGizmoCut3D : public GLGizmoBase
     // Multiple Dovetail cuts
     int m_groove_count_init { 1 };
     int m_groove_count { 1 };
+    // The active edit of an integer groove field already has its undo snapshot.
+    bool m_int_input_snapshot_taken { false };
     float m_groove_gap { 10.f }; // distance between multiple dovetail cuts
     float m_groove_gap_init { 10.f }; 
 
@@ -240,7 +241,11 @@ class GLGizmoCut3D : public GLGizmoBase
     };
 
     size_t m_mode{ size_t(CutMode::cutPlanar) };
-    bool   m_curve{ false }; // Curve mode, see set_curve()
+    // Curve mode: this tool hands rendering, the mouse and its window to m_curve_tool. Kept when the tool
+    // closes, like the other modes.
+    class Curve;
+    bool                   m_curve{ false };
+    std::unique_ptr<Curve> m_curve_tool;
 
     std::vector<std::string> m_connector_modes;
     CutConnectorMode m_connector_mode{ CutConnectorMode::Manual };
@@ -262,6 +267,7 @@ class GLGizmoCut3D : public GLGizmoBase
 
 public:
     GLGizmoCut3D(GLCanvas3D& parent, const std::string& icon_filename, unsigned int sprite_id);
+    ~GLGizmoCut3D() override;
 
     std::string get_tooltip() const override;
     bool unproject_on_cut_plane(const Vec2d& mouse_pos, Vec3d& pos, Vec3d& pos_world, bool respect_contours = true);
@@ -287,22 +293,8 @@ public:
     BoundingBoxf3   bounding_box() const;
     BoundingBoxf3   transformed_bounding_box(const Vec3d& plane_center, const Transform3d& rotation_m = Transform3d::Identity()) const;
 
-    // The cut modes, shown as a row of icon buttons. Planar and Dovetail are modes of this tool; Curve is the
-    // "Cut along path" tool (GLGizmoPathCut), a gizmo of its own that is opened from this row.
-    enum class ModeButton : int { Planar = 0, Dovetail = 1, Curve = 2 };
-    // Draws the "Mode" row, with the buttons starting at controls_x, and returns the button clicked, if any.
-    static std::optional<ModeButton> render_mode_buttons(ImGuiWrapper &imgui, ModeButton active, float controls_x, float scale, bool enabled, bool is_dark);
-    // Selects Planar or Dovetail, as when coming back from the Curve tool.
-    void select_mode(ModeButton mode);
-    // Curve mode: this tool stays the active one and lets the "Cut along path" tool draw, take the mouse and
-    // fill the window in its place, as the other modes do. Kept when the tool closes, like the other modes.
+    // Curve mode: the object is cut along a path picked on it instead of a plane (see GLGizmoCut3D::Curve).
     bool is_curve() const { return m_curve; }
-    void set_curve(bool curve);
-    // Where this tool's controls start, past the labels (0 until its window has been drawn): the Curve tool
-    // draws the mode row there too, so the buttons stay in place when the mode changes.
-    float label_width() const { return m_label_width; }
-    // The small revert button drawn right of a control; the Curve tool uses it too.
-    bool render_reset_button(const std::string& label_id, const std::string& tooltip) const;
 
 protected:
     bool               on_init() override;
@@ -377,13 +369,17 @@ protected:
 private:
     void set_center(const Vec3d&center, bool update_tbb = false);
     void switch_to_mode(size_t new_mode);
-    GLGizmoPathCut *path_cut() const;
+    // The cut modes, as a row of icon buttons; Curve is m_curve_tool.
+    enum class ModeButton : int { Planar = 0, Dovetail = 1, Curve = 2 };
+    std::optional<ModeButton> render_mode_buttons(ModeButton active, bool enabled);
     bool render_cut_mode_buttons(bool enabled);
+    void set_curve(bool curve);
     bool render_double_input(const std::string& label, double& value_in);
     bool render_slider_two_input(const std::string& label, float& value_in, float& tolerance_in, float min_val = -0.1f, float max_tolerance = -0.1f);
     bool render_slider_input(const std::string& label, float& value_in, float min_val = -0.1f, float max_val = 100.f);
     void render_move_center_input(int axis);
     void render_connect_mode_radio_button(CutConnectorMode mode);
+    bool render_reset_button(const std::string& label_id, const std::string& tooltip) const;
     bool render_connect_type_radio_button(CutConnectorType type);
     bool is_outside_of_cut_contour(size_t idx, const CutConnectors& connectors, const Vec3d cur_pos);
     bool is_conflict_for_connector(size_t idx, const CutConnectors& connectors, const Vec3d cur_pos);
@@ -426,6 +422,11 @@ private:
     indexed_triangle_set get_connector_mesh(CutConnectorAttributes connector_attributes);
     void apply_cut_connectors(ModelObject* mo, const std::string& connector_name);
 };
+
+// What Perform cut does to the cut object's cut id before it cuts, and to the model's other pieces of the same cut after
+// it, which a cut made from arguments (Ops::cut_object()) does as well.
+void update_object_cut_id(CutObjectBase& cut_id, ModelObjectCutAttributes attributes, const int dowels_count);
+void synchronize_model_after_cut(Model& model, const CutObjectBase& cut_id);
 
 } // namespace GUI
 } // namespace Slic3r
