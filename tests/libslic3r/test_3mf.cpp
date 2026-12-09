@@ -17,6 +17,7 @@
 #include "libslic3r/Zipper.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/Semver.hpp"
+#include "libslic3r/Slicing.hpp"
 #include "libslic3r/Preset.hpp"
 #include "libslic3r/MultiNozzleUtils.hpp"
 #include "libslic3r/ProjectTask.hpp"
@@ -33,7 +34,10 @@
 #include "libslic3r/TriangleMesh.hpp"
 #include "libslic3r/TriangleSelector.hpp"
 #include "libslic3r/TextureDisplacement.hpp"
+#include "libslic3r/EmbossShape.hpp"
+#include "libslic3r/TextConfiguration.hpp"
 #include <memory>
+#include <optional>
 #include <cstdint>
 #include <ios>
 #include <nlohmann/json.hpp>
@@ -2930,5 +2934,126 @@ SCENARIO("a rendered no-light thumbnail does not suppress the plate thumbnail", 
                 REQUIRE_FALSE(got.empty());
             }
         }
+    }
+}
+
+TEST_CASE("A text part's arc radius survives a project round trip", "[3mf][Emboss]")
+{
+    ScopedTemporaryDir  backup_dir("orca_arc_text_reload");
+    ScopedTemporaryFile file(".3mf");
+    Model               source;
+    ModelObject        *object = source.add_object();
+    object->add_instance();
+    // A text bent along a circle, then a straight one as every project had before the radius existed.
+    const std::optional<float> radii[] = {-12.5f, std::nullopt};
+    double                     size    = 1.;
+    for (const std::optional<float> &radius : radii) {
+        ModelVolume      *volume = object->add_volume(make_cube(size, size, size));
+        TextConfiguration text;
+        text.text                  = "Radial";
+        text.style.prop.arc_radius = radius;
+        volume->text_configuration = text;
+        volume->emboss_shape       = EmbossShape{};
+        size += 1.;
+    }
+    store_project(source, file.string(), SaveStrategy::Zip64 | SaveStrategy::Silence);
+
+    Model restored;
+    REQUIRE(load_project(file.string(), restored, backup_dir));
+    REQUIRE(restored.objects.size() == 1);
+    const ModelVolumePtrs &volumes = restored.objects.front()->volumes;
+    REQUIRE(volumes.size() == 2);
+
+    REQUIRE(volumes[0]->text_configuration.has_value());
+    const std::optional<float> &bent = volumes[0]->text_configuration->style.prop.arc_radius;
+    REQUIRE(bent.has_value());
+    CHECK_THAT(static_cast<double>(*bent), Catch::Matchers::WithinAbs(-12.5, 1e-4));
+
+    REQUIRE(volumes[1]->text_configuration.has_value());
+    CHECK_FALSE(volumes[1]->text_configuration->style.prop.arc_radius.has_value());
+}
+
+TEST_CASE("A text part's arc radius that is not a number is dropped on load", "[3mf][Emboss]")
+{
+    const std::string   bad = GENERATE("nan", "inf", "-inf");
+    ScopedTemporaryDir  backup_dir("orca_arc_text_bad");
+    ScopedTemporaryFile file(".3mf");
+    Model               source;
+    ModelObject        *object = source.add_object();
+    object->add_instance();
+    ModelVolume      *volume = object->add_volume(make_cube(1., 1., 1.));
+    TextConfiguration text;
+    text.style.prop.arc_radius = 12.5f;
+    volume->text_configuration = text;
+    volume->emboss_shape       = EmbossShape{};
+    store_project(source, file.string(), SaveStrategy::Zip64 | SaveStrategy::Silence);
+    REQUIRE(replace_in_3mf_entry(file.string(), "model_settings.config", "arc_radius=\"12.5\"", "arc_radius=\"" + bad + "\""));
+
+    Model restored;
+    REQUIRE(load_project(file.string(), restored, backup_dir));
+    REQUIRE(restored.objects.size() == 1);
+    REQUIRE(restored.objects.front()->volumes.size() == 1);
+    const ModelVolume &loaded = *restored.objects.front()->volumes.front();
+    REQUIRE(loaded.text_configuration.has_value());
+    CHECK_FALSE(loaded.text_configuration->style.prop.arc_radius.has_value());
+}
+
+TEST_CASE("Spiral height bands and their flow settings survive an Orca 3MF round trip", "[3mf][SpiralVase]")
+{
+    ScopedSlic3rTemporaryDir temporary_dir("orca_range_spiral");
+    Model model;
+    model.set_backup_path((temporary_dir.path() / "source_backup").string());
+    ModelObject *object = model.add_object();
+    object->add_volume(make_cube(20., 20., 20.));
+    object->add_instance();
+    DynamicPrintConfig source;
+    source.set_key_value("filament_settings_id", new ConfigOptionStrings{"PLA"});
+    DynamicPrintConfig band;
+    band.set_deserialize_strict({
+        { "range_spiral_mode", true }, { "range_spiral_mode_smooth", true },
+        { "range_spiral_max_xy_smoothing", "75%" },
+        { "range_spiral_starting_flow_ratio", 0.25 },
+        { "range_spiral_finishing_flow_ratio", 0.6 },
+        { "wall_loops", 1 }, { "sparse_infill_density", 0 },
+    });
+    for (const t_layer_height_range &range : {t_layer_height_range{5., 10.}, t_layer_height_range{12., 17.}}) {
+        ModelConfig config;
+        config.assign_config(band);
+        object->layer_config_ranges.emplace(range, config);
+    }
+    const std::string path = (temporary_dir.path() / "range_spiral.3mf").string();
+    StoreParams params;
+    params.path = path;
+    params.model = &model;
+    params.config = &source;
+    params.strategy = SaveStrategy::Zip64 | SaveStrategy::Silence;
+    REQUIRE(store_bbs_3mf(params));
+
+    Model reloaded_model;
+    DynamicPrintConfig reloaded_config;
+    ConfigSubstitutionContext substitutions{ForwardCompatibilitySubstitutionRule::Disable};
+    PlateDataPtrs plates;
+    std::vector<Preset *> presets;
+    bool bbl = false, orca = false;
+    Semver version;
+    const bool loaded = load_bbs_3mf(path.c_str(), &reloaded_config, &substitutions, &reloaded_model,
+        &plates, &presets, &bbl, &orca, &version, nullptr, LoadStrategy::LoadModel | LoadStrategy::LoadConfig);
+    release_PlateData_list(plates);
+    for (Preset *preset : presets)
+        delete preset;
+    REQUIRE(loaded);
+    REQUIRE(reloaded_model.objects.size() == 1);
+    const auto &ranges = reloaded_model.objects.front()->layer_config_ranges;
+    REQUIRE(ranges.size() == 2);
+    for (const auto &[range, config] : ranges) {
+        REQUIRE(object->layer_config_ranges.count(range) == 1);
+        CHECK(config.get().opt_bool("range_spiral_mode"));
+        CHECK(config.get().opt_bool("range_spiral_mode_smooth"));
+        const auto *smoothing = config.get().option<ConfigOptionFloatOrPercent>("range_spiral_max_xy_smoothing");
+        REQUIRE(smoothing != nullptr);
+        CHECK(smoothing->percent);
+        CHECK_THAT(smoothing->value, Catch::Matchers::WithinAbs(75., 1e-6));
+        CHECK_THAT(config.opt_float("range_spiral_starting_flow_ratio"), Catch::Matchers::WithinAbs(0.25, 1e-6));
+        CHECK_THAT(config.opt_float("range_spiral_finishing_flow_ratio"), Catch::Matchers::WithinAbs(0.6, 1e-6));
     }
 }

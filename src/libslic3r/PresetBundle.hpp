@@ -486,6 +486,9 @@ public:
     std::vector<Preset *> get_filament_presets_for_machine(const std::string &printer_type,
                                                            const std::string &nozzle_diameter_str,
                                                            bool               include_user_presets);
+    // Orca: the same filaments for one printer preset, which the profile library export
+    // (ProfileLibrary.hpp) applies to every system printer preset.
+    std::vector<Preset *> get_filament_presets_for_printer(const Preset &printer, bool include_user_presets);
     // Orca: the variant index of a filament preset's per-variant options on extruder extruder_id of a printer
     // preset, with the nozzle volume type the machine reports; 0 when the filament has no such variant.
     static int            get_filament_variant_index(const DynamicPrintConfig &filament_config,
