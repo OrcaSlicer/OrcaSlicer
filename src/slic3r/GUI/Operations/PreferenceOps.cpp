@@ -413,9 +413,10 @@ std::vector<Preference> build_table()
 
     //// CONTROL > Camera
     t.section(kControl, L("Camera"));
-    t.choice("camera_navigation_style", L("Camera style"), {{"0", L("Default")}, {"1", L("Touchpad")}},
+    t.choice("camera_navigation_style", L("Camera style"), {{"0", L("Default")}, {"1", L("Touchpad")}, {"2", L("Blender (touchpad)")}},
              {L("Select camera navigation style.\nDefault: LMB+move for rotation, RMB/MMB+move for panning.\nTouchpad: Alt+move for "
-                "rotation, Shift+move for panning.")});
+                "rotation, Shift+move for panning.\nBlender (touchpad): two-finger scroll to orbit, Shift+scroll to pan, "
+                "Ctrl/Cmd+scroll or pinch to zoom.")});
     Preference& orbit = t.number("camera_orbit_mult", L("Orbit speed multiplier"), 0.05, 2.0,
                                  {L("Multiplies the orbit speed for finer or coarser camera movement.")});
     orbit.decimals    = 2;

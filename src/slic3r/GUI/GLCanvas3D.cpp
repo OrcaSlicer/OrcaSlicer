@@ -5386,6 +5386,49 @@ void GLCanvas3D::on_mouse_wheel(wxMouseEvent& evt)
         }
         return;
     }
+    // Orca: Blender touchpad style. A two-finger scroll orbits, Shift + scroll pans, Ctrl/Cmd + scroll
+    // zooms (below); pinch zoom is handled by on_gesture().
+    if (m_is_blender_touchpad_navigation && !(evt.CmdDown() || evt.RawControlDown())) {
+        // Wheel units: whole steps for a wheel, fractions of one for a precision touchpad.
+        const double wheel_delta = std::max(1, evt.GetWheelDelta());
+        const double units = double(evt.GetWheelRotation()) / wheel_delta;
+        static constexpr double pixels_per_unit = 10.0;
+        const double amount = units * pixels_per_unit;
+        // A two-finger swipe delivers horizontal and vertical scroll as separate wheel events, told apart by the axis.
+        // wx reports horizontal scroll with the opposite sign to a rightward drag, so it is negated.
+        const Vec2d delta = evt.GetWheelAxis() == wxMOUSE_WHEEL_HORIZONTAL ? Vec2d(-amount, 0.) : Vec2d(0., amount);
+
+        Camera& camera = wxGetApp().plater()->get_camera();
+        if (evt.ShiftDown()) {
+            m_gesture_pan_anchor.reset();
+            const Vec3d anchor = get_camera_pan_anchor(camera, ECameraNavigationType::Mouse, Vec2d(evt.GetX(), evt.GetY()));
+            pan_camera(camera, delta, anchor);
+        } else {
+            const auto mult_pref = wxGetApp().app_config->get("camera_orbit_mult");
+            const double mult = mult_pref.empty() ? 1.0 : string_to_double_decimal_point(mult_pref);
+            const Vec3d rot = Vec3d(delta.x(), delta.y(), 0.) * (PI * TRACKBALLSIZE / 180.) * mult;
+            const GLGizmosManager::EType gizmo = m_gizmos.get_current_type();
+            const bool painting_tool = m_canvas_type == ECanvasType::CanvasAssembleView || gizmo == GLGizmosManager::FdmSupports ||
+                gizmo == GLGizmosManager::Seam || gizmo == GLGizmosManager::MmSegmentation ||
+                gizmo == GLGizmosManager::FuzzySkin || gizmo == GLGizmosManager::PaintedModifier;
+            if (!painting_tool && wxGetApp().app_config->get_bool("use_free_camera")) {
+                camera.rotate_local_around_target(Vec3d(rot.y(), rot.x(), 0.));
+            } else {
+                const bool rotate_limit = !painting_tool && current_printer_technology() != ptSLA;
+                if (!painting_tool)
+                    camera.recover_from_free_camera();
+                const std::optional<Vec3d> rotate_target = get_camera_orbit_target(ECameraNavigationType::Mouse);
+                if (rotate_target.has_value())
+                    camera.rotate_on_sphere_with_target(rot.x(), rot.y(), rotate_limit, *rotate_target);
+                else
+                    camera.rotate_on_sphere(rot.x(), rot.y(), rotate_limit);
+            }
+            camera.auto_type(Camera::EType::Perspective);
+        }
+        m_dirty = true;
+        return;
+    }
+
     // Calculate the zoom delta and apply it to the current zoom factor
     double direction_factor = wxGetApp().app_config->get_bool("reverse_mouse_wheel_zoom") ? -1.0 : 1.0;
     auto delta = direction_factor * (double)evt.GetWheelRotation() / (double)evt.GetWheelDelta();
@@ -6473,7 +6516,10 @@ void GLCanvas3D::on_set_focus(wxFocusEvent& evt)
     m_tooltip_enabled = false;
     _refresh_if_shown_on_screen();
     m_tooltip_enabled = true;
-    m_is_touchpad_navigation = wxGetApp().app_config->get_bool("camera_navigation_style");
+    // "0" default, "1" touchpad (Alt/Shift + move), "2" Blender touchpad (two-finger scroll orbits, Shift pans, Ctrl/Cmd zooms)
+    const std::string camera_style = wxGetApp().app_config->get("camera_navigation_style");
+    m_is_touchpad_navigation = camera_style == "1" || camera_style == "true";
+    m_is_blender_touchpad_navigation = camera_style == "2";
 }
 
 bool GLCanvas3D::clicked_button_matches_action(const wxMouseEvent& evt, const MouseAction action, const std::map<MouseButton, MouseAction>& mappings) const
