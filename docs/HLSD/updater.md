@@ -194,22 +194,25 @@ token, so the install asks for none, and an in-app update of it is promptless. T
 is the default because it is the only scope where nothing privileged ever reads from
 a folder the user can write.
 
-A new install can also be made for all users. The installer asks on a scope page,
-with "Just for me" preselected, and a silent caller answers with `/AllUsers` or
-`/CurrentUser` instead, which is what a package manager manifest needs. Either answer
-only sets the initial tree; the folder decides the scope from there. A tree the caller
-names with `/D=` is used as given, and an upgrade asks nothing: the tree a record names
-is kept, or a second copy would sit beside the first. A copy already installed at the
-default tree skips the page for that same reason; a switch on the command line still
-decides there, because a package manager that asks for a machine-wide install must get
-one.
+A new install can also be made for all users: the user types a folder outside their
+profile on the directory page. That folder is the only place the scope is chosen; it
+decides the hive, the shortcut context and whether the run elevates. Before a shared
+tree is chosen, the installer says what that means and asks once more. A silent
+caller uses `/AllUsers`, which starts it on the usual all-users tree, or
+`/CurrentUser` for the per-user one, because that is how a package manager manifest
+asks. The directory page is shown for a new install only. A run that starts on a tree
+which already holds the executable updates that copy, and `/D=` is how a caller names
+another tree; that tree is used as given. An upgrade asks nothing: the tree a record
+names is kept, or a second copy would sit beside the first.
 
 An all-users tree is one outside this user's profile: `%PROGRAMFILES64%\OrcaSlicer`,
 which every install the CPack installer made sits in, or any other shared folder a
 `/D=` names. Such a tree is replaced in place, and that run needs the administrator
-token: one prompt per update, as the 2.5.x installer had. It is never granted to the
-installing user, so an elevation that reads a file from it reads a file only an
-administrator could have written.
+token: one prompt per update, as the 2.5.x installer had. The token is never granted
+to the installing user, and an elevation does read files from that tree, such as the
+payload list and the uninstaller. The tree must therefore be one only administrators
+can write: one any standard user can write lets them change what an elevated update
+or uninstall reads and runs.
 
 The all-users entry is in HKLM's 32-bit view, which is where every installer so far
 has written it, and it stays there because the key is the product, not the tree: an
@@ -251,9 +254,10 @@ not depend on the token, so a run and the elevated copy it starts agree, and an
 administrator who installs into Program Files writes the machine hive instead of a
 per-user entry for a shared folder. The scope fixes the hive, the shortcut context and
 whether the run elevates; a per-user tree this user cannot write is elevated for too,
-and stays per-user. The directory page decides it again when it is left, and a folder
-typed there that needs the token this run did not take hands over to an elevated copy
-of the installer instead of failing in the install or ending the wizard. Both the rule
+and stays per-user. The directory page decides it again when it is left, on a new
+install that shows it, and a folder typed there that needs the token this run did not
+take hands over to an elevated copy of the installer instead of failing in the install
+or ending the wizard. Both the rule
 and that hand-off use `$PROFILE`, so an installer started with another account's
 credentials decides for *that* account; see Limits.
 
@@ -288,8 +292,9 @@ recorded for it.
 
 The payload's top-level names are also written into the tree as `.payload` when it is
 installed, so the uninstaller removes exactly what the installer wrote and leaves a
-`data_dir` folder alone. A tree without the list (installed by an older build) removes
-everything but `data_dir`.
+`data_dir` folder alone. A line that is not a plain top-level name is ignored when
+the list is read back, by the update and by the uninstaller. A tree without the list
+(installed by an older build) removes everything but `data_dir`.
 
 The installer reports five codes of its own. 1 is unused. 2 means nothing was written:
 the stage could not be written, a tree left by a crashed install could not be
@@ -432,11 +437,11 @@ cache holds, which is what makes a local rebuild cheap.
 - A per-user install started with "Run as administrator" and another account's
   credentials installs into that account's profile: its tree, its entry, its shortcuts.
   The installer cannot tell that apart from an administrator installing for themselves.
-- Choosing "All users" in an interactive install asks for the token at that page and
-  starts an elevated copy of the installer, which shows its pages from the start: the
-  wizard appears twice, the second time already on the all-users tree. Declining the
-  prompt changes nothing and leaves the wizard on the scope page, where the user can
-  choose "Just for me" or cancel; a run that cancels reports 2.
+- Typing a folder outside the profile in an interactive install asks for the token
+  after the directory page and starts an elevated copy of the installer, which shows
+  its pages from the start: the wizard appears twice, the second time already on the
+  typed tree. Declining the prompt changes nothing and leaves the wizard on the
+  directory page; a run that cancels reports 2.
 - An all-users tree a second account can run is not one it can update: the update runs
   through the prompt, and an account without administrator rights cannot consent.
 - When the prompt takes another administrator's credentials, the copy that waits cannot
@@ -498,9 +503,9 @@ unit-tested without the release credentials:
 
 What none of them covers is the install itself: Sparkle's verification and bundle swap,
 and Authenticode on Windows, need the release certificate and the appcast key on a
-job that a pull request can change. The interactive path has no check either: the scope
-page, and a silent `/AllUsers` run, need a desktop session, and the all-users tree
-needs an administrator's consent. `scripts/release_metadata.sh` is in the same
-position: it mounts a real DMG and signs with the real key, so it runs only on a
-published release, and a bad run is visible as a missing `release-metadata.json`
-asset on the release.
+job that a pull request can change. The interactive path has no check either: the
+directory page, its all-users confirmation and the UAC prompt need a desktop session,
+and the all-users tree needs an administrator's consent. `scripts/release_metadata.sh`
+is in the same position: it mounts a real DMG and signs with the real key, so it runs
+only on a published release, and a bad run is visible as a missing
+`release-metadata.json` asset on the release.
