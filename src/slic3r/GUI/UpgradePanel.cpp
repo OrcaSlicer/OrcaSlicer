@@ -1,6 +1,7 @@
 #include "UpgradePanel.hpp"
 #include "slic3r/GUI/Widgets/Button.hpp"
 #include "slic3r/GUI/Widgets/ProgressBar.hpp"
+#include <slic3r/GUI/Widgets/HyperLink.hpp>
 #include <exception>
 #include <boost/log/trivial.hpp>
 #include "slic3r/GUI/DeviceCore/DevDefs.h"

@@ -3,6 +3,7 @@
 #include "slic3r/GUI/GUI_Utils.hpp"
 #include <slic3r/GUI/I18N.hpp>
 #include <wx/colour.h>
+#include <slic3r/GUI/Widgets/StateColor.hpp>
 #include "slic3r/GUI/Widgets/Button.hpp"
 #include <wx/dcclient.h>
 #include <wx/dc.h>

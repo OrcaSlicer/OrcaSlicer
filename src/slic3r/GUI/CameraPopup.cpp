@@ -12,6 +12,7 @@
 #include <wx/panel.h>
 #include <wx/gdicmn.h>
 #include <cstddef>
+#include <slic3r/GUI/Widgets/StateColor.hpp>
 #include "slic3r/GUI/Widgets/RadioBox.hpp"
 #include "slic3r/GUI/Widgets/Button.hpp"
 #include "slic3r/GUI/Widgets/TextInput.hpp"
@@ -163,7 +164,13 @@ CameraPopup::CameraPopup(wxWindow *parent)
 
     main_sizer->Add(top_sizer, 0, wxALL, FromDIP(10));
 
-    vcamera_guide_link = new HyperLink(m_panel, _L("Wiki Guide"), "https://www.orcaslicer.com/wiki/"); // Orca: neutral wiki link (vendor URL removed)
+    auto wiki_btn = new Button(m_panel, "", "toolbar_wiki", 0, 15);
+    auto wiki_url = "https://www.orcaslicer.com/wiki/"; // Orca: neutral wiki link (vendor URL removed)
+    wiki_btn->SetToolTip(_L("Wiki Guide") + "\n" + wiki_url);
+    wiki_btn->SetStyle(ButtonStyle::Confirm, ButtonType::Circle);
+    wiki_btn->SetCanFocus(false);
+
+    vcamera_guide_link = wiki_btn; 
     vcamera_guide_link->Hide();
 
     main_sizer->Add(vcamera_guide_link, 0, wxLEFT | wxRIGHT | wxBOTTOM, FromDIP(15));
