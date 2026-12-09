@@ -1,7 +1,7 @@
 {
 	"type": "machine_model",
 	"name": "Creality CR-10 V3",
-	"model_id": "Creality-CR10-V3",
+	"model_id": "creality-creality-cr-10-v3",
 	"nozzle_diameter": "0.4;0.6",
 	"machine_tech": "FFF",
 	"family": "Creality",
