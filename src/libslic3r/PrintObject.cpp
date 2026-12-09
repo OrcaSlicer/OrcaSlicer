@@ -5134,8 +5134,8 @@ void PrintObject::combine_infill()
             for (size_t layer_idx = 0; layer_idx < m_layers.size(); ++ layer_idx) {
                 m_print->throw_if_canceled();
                 const Layer *layer = m_layers[layer_idx];
-                if (layer->id() == 0)
-                    // Skip first print layer (which may not be first layer in array because of raft).
+                if (layer_idx == 0)
+                    // Skip first object layer (its id is not 0 when there is a raft).
                     continue;
                 // Check whether the combination of this layer with the lower layers' buffer
                 // would exceed max layer height or max combined layer count.
