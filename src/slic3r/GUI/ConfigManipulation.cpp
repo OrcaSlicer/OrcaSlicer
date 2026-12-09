@@ -945,6 +945,14 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, in
     toggle_line("top_surface_expansion_direction", has_top_shell, -1, top_shell_reason);
     toggle_field("top_surface_expansion_direction", has_top_surface_expansion, -1, top_surface_expansion_reason);
 
+    toggle_line("bottom_surface_expansion", has_bottom_shell, -1, bottom_shell_reason);
+    toggle_line("bottom_surface_expansion_margin", has_bottom_shell, -1, bottom_shell_reason);
+    bool has_bottom_surface_expansion = config->opt_float("bottom_surface_expansion") > 0;
+    const wxString bottom_surface_expansion_reason = _L("Set bottom surface expansion above zero to use this setting.");
+    toggle_field("bottom_surface_expansion_margin", has_bottom_surface_expansion, -1, bottom_surface_expansion_reason);
+    toggle_line("bottom_surface_expansion_direction", has_bottom_shell, -1, bottom_shell_reason);
+    toggle_field("bottom_surface_expansion_direction", has_bottom_surface_expansion, -1, bottom_surface_expansion_reason);
+
     // Orca: Archimedean Chords and Octagram Spiral are the centered surface patterns that the
     // pattern-centering feature acts on.
     auto is_centered_pattern = [](InfillPattern p) {
