@@ -265,12 +265,12 @@ command is in the [command summary](../OPCP/opcp/05-commands.md#summary).
 
 | Command | Sent | When |
 | --- | --- | --- |
-| `pushing.pushall` | Yes | Connect; the device layer's timers above; a diff with no full snapshot, or after more than five failed merges; a diff-triggered request less than 3 s after the previous one is dropped |
+| `pushing.pushall` | Yes | Connect; the device layer's timers above; after more than five diffs it could not apply |
 | `info.get_version` | Yes | Connect; re-requests; a change of `online.version`; `upgrade_state.dis_state` 3; the *Update* tab |
 | `info.get_capabilities` | Yes | Connect only |
 | `pushing.start` | Yes | The silence probe |
 | `print.pause`, `print.resume`, `print.stop` | Yes | Device page: pause while running, resume while paused, stop after a confirmation; `resume` and `stop` with `err` and `param` `"reserve"` from error-dialog buttons |
-| `system.uiop` | Yes | Closing a printer status-error dialog, with the current `print_error` |
+| `system.uiop` | Yes | Closing the error dialog, with the current `print_error` |
 | `print.clean_print_error`, `print.idle_ignore`, `print.ignore`, `print.buzzer_ctrl` | Gated | A button of the error dialog ([The error dialog](#the-error-dialog)) |
 | `print.set_bed_temp` | Gated | As `command_set_bed()` above |
 | `print.set_nozzle_temp` | Yes | Nozzle target on the device page |
@@ -346,11 +346,10 @@ The device layer keeps one merged document per printer
 ([Full snapshots and diffs](../OPCP/opcp/04-status-reporting.md#full-snapshots-and-diffs)). A report
 with `msg` 0 replaces it, a report with `msg` 1 is merged into it, and a report without `msg` is taken as
 a full snapshot; any other `msg`, `"0"` and `"1"` as strings included, drops the report. A diff that
-arrives before any full snapshot is discarded and asks for `pushing.pushall` at once rather than waiting
-for repeats; a diff that cannot be merged into an existing snapshot is discarded too, and more than five
-in a row asks. A diff-triggered request less than 3 s after the previous one is dropped. Fields absent
-from a later full snapshot keep their last parsed value, except storage (`sdcard`), which then reads as
-no storage, the layer total and the queue position.
+arrives before any full snapshot is discarded. After more than five failed diffs since the last
+successful diff, the device layer asks for `pushing.pushall`. A diff-triggered request less than 3 s
+after the previous request is dropped. Fields absent from a later full snapshot keep their last parsed
+value, except storage (`sdcard`), which then reads as no storage, the layer total and the queue position.
 
 Fields are read with typed reads: a field of the wrong JSON type ends the parse of its block, and an
 error in the box list also skips the external slots and the `device` block parsed after it. `t_utc` is
@@ -373,18 +372,13 @@ when the value changes to a new nonzero one ([L-SLICER-21](#l-slicer-21)), showi
 message on the job panel. A command reply with a nonzero `err_code` opens a separate device-error
 dialog. For a failed OPCP reply with a distinct `errno`, the dialog also shows the command failure.
 Failures without a device-error dialog are shown as notifications. A deliberately suppressed device
-error does not hide a command failure. Closing a printer status-error dialog sends `system.uiop`
-`close`; a command dialog is not acknowledged and does not change `print_error`.
+error does not hide a command failure. Closing the error dialog sends `system.uiop` `close`.
 
 For error text, the device layer asks the owning printer agent, then the advertised model's vendor
 catalogue, then Orca's bundled catalogue. If no source has the code, the dialog shows an unknown
 error and its code. Health items (`hms`) use the same lookup order
-([Errors](../OPCP/opcp/04-status-reporting.md#errors)). For the Orca agent the cached health list starts
-stale and is marked stale again on a reset or reconnect, on any change of online state, on a full
-snapshot without an `hms` list, and on a malformed list. Only a complete, well-formed full snapshot that
-carries the `hms` list, empty included, makes it fresh; a diff may replace the list but does not make a
-stale cache fresh. Vendor resources live in `resources/hms/<vendor>/`, and Orca's fallback lives in
-`resources/hms/orca/`.
+([Errors](../OPCP/opcp/04-status-reporting.md#errors)). Vendor resources live in
+`resources/hms/<vendor>/`, and Orca's fallback lives in `resources/hms/orca/`.
 
 The Bambu agent handles its own serial-prefix-specific catalogues, updates and action data. It
 fetches updates only when the Bambu network plug-in is enabled and stealth mode is off. Other

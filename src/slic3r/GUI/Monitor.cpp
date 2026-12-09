@@ -452,6 +452,11 @@ void MonitorPanel::update_all()
     if (!dev) return;
     obj = dev->get_selected_machine();
 
+    // Keep the status dialog tied to the selected machine even when this update
+    // returns early for an offline/connecting printer or another page is shown.
+    if (m_status_info_panel)
+        m_status_info_panel->synchronize_error_dialog(obj);
+
     if (!obj) {
         show_status((int)MONITOR_NO_PRINTER);
         m_hms_panel->clear_hms_tag();
@@ -469,8 +474,6 @@ void MonitorPanel::update_all()
 
     if (obj->is_connecting()) {
         show_status(MONITOR_CONNECTING);
-        if (HMSPanel::is_stale(obj))
-            m_tabpanel->GetBtnsListCtrl()->showNewTag(3, false);
         return;
     } else if (!obj->is_connected()) {
         int server_status = 0;
@@ -481,8 +484,6 @@ void MonitorPanel::update_all()
             }
         }
         show_status((int) MONITOR_DISCONNECTED + server_status);
-        if (HMSPanel::is_stale(obj))
-            m_tabpanel->GetBtnsListCtrl()->showNewTag(3, false);
         return;
     }
 
@@ -503,9 +504,7 @@ void MonitorPanel::update_all()
 
     const auto& current_hms = obj->GetHMS()->GetHMSItems();
     const auto& displayed_hms = m_hms_panel->temp_hms_list;
-    bool hms_changed = m_hms_panel->needs_update ||
-                       HMSPanel::is_stale(obj) != m_hms_panel->stale_hms ||
-                       current_hms.size() != displayed_hms.size() ||
+    bool hms_changed = current_hms.size() != displayed_hms.size() ||
                        obj->GetHMS()->HasMalformedHMS() != m_hms_panel->malformed_hms;
     for (size_t i = 0; !hms_changed && i < current_hms.size(); ++i)
         hms_changed = current_hms[i].get_attr() != displayed_hms[i].get_attr() ||
@@ -519,10 +518,6 @@ void MonitorPanel::update_all()
 
 void MonitorPanel::update_hms_tag()
 {
-    if (HMSPanel::is_stale(obj)) {
-        m_tabpanel->GetBtnsListCtrl()->showNewTag(3, false);
-        return;
-    }
     if (obj && m_hms_panel->malformed_hms) {
         m_tabpanel->GetBtnsListCtrl()->showNewTag(3, true);
         return;

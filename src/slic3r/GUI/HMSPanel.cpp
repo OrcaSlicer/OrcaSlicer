@@ -3,11 +3,9 @@
 #include "IPrinterAgent.hpp"
 #include "format.hpp"
 #include "slic3r/GUI/DeviceCore/DevHMS.h"
-#include "slic3r/Utils/NetworkAgentFactory.hpp"
 #include <boost/log/trivial.hpp>
 #include <cstddef>
 #include <slic3r/GUI/Widgets/SideTools.hpp>
-#include <slic3r/GUI/Widgets/Label.hpp>
 #include <vector>
 #include <wx/event.h>
 #include <string>
@@ -260,12 +258,6 @@ void HMSPanel::clear_hms_tag()
 {
     temp_hms_list.clear();
     malformed_hms = false;
-    needs_update = true;
-}
-
-bool HMSPanel::is_stale(const MachineObject *obj)
-{
-    return obj && obj->printer_agent_id == ORCA_PRINTER_AGENT_ID && obj->GetHMS()->IsStale();
 }
 
 void HMSPanel::update(MachineObject *obj)
@@ -290,19 +282,12 @@ void HMSPanel::update(MachineObject *obj)
         }
         temp_hms_list = std::move(updated);
         malformed_hms = obj->GetHMS()->HasMalformedHMS();
-        stale_hms = is_stale(obj);
-        needs_update = false;
-        if (stale_hms) {
-            auto* waiting = new Label(m_scrolledWindow, _L("Waiting for printer health information."), LB_AUTO_WRAP);
-            m_top_sizer->Add(waiting, 0, wxALL | wxEXPAND, FromDIP(20));
-        } else {
-            const ErrorLookupContext context = HMSQuery::context_for(obj);
-            for (size_t i = 0; i < temp_hms_list.size(); ++i)
-                append_hms_panel(context, temp_hms_list[i], i);
-            if (malformed_hms) {
-                auto* warning = new wxStaticText(m_scrolledWindow, wxID_ANY, _L("Unknown HMS error: malformed data."));
-                m_top_sizer->Add(warning, 0, wxALL | wxALIGN_CENTER_HORIZONTAL, FromDIP(20));
-            }
+        const ErrorLookupContext context = HMSQuery::context_for(obj);
+        for (size_t i = 0; i < temp_hms_list.size(); ++i)
+            append_hms_panel(context, temp_hms_list[i], i);
+        if (malformed_hms) {
+            auto* warning = new wxStaticText(m_scrolledWindow, wxID_ANY, _L("Unknown HMS error: malformed data."));
+            m_top_sizer->Add(warning, 0, wxALL | wxALIGN_CENTER_HORIZONTAL, FromDIP(20));
         }
 
         Layout();
@@ -325,7 +310,6 @@ void HMSPanel::show_status(int status)
         || ((status & (int)MonitorStatus::MONITOR_NO_PRINTER) != 0)
         ) {
         delete_hms_panels();
-        needs_update = true;
         Layout();
     }
 }

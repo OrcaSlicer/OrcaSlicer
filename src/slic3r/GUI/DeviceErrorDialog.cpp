@@ -10,6 +10,8 @@
 #include "wxExtensions.hpp"
 
 #include <cstdint>
+#include <slic3r/GUI/DeviceErrorText.hpp>
+#include <optional>
 #include <slic3r/GUI/GUI.hpp>
 #include <unordered_set>
 #include <string>
@@ -127,17 +129,8 @@ DeviceErrorDialog::DeviceErrorDialog(MachineObject* obj, wxWindow* parent, wxWin
 
     Bind(wxEVT_WEBREQUEST_STATE, &DeviceErrorDialog::on_webrequest_state, this);
     Bind(wxEVT_CLOSE_WINDOW, [this](wxCloseEvent &e){
-        // A title-bar close is an actual user dismissal. Acknowledge the displayed
-        // error once; programmatic Destroy() paths (printer switch, error cleared)
-        // never run this handler.
-        acknowledge_dismissal();
-        if (m_keep_alive_on_close) {
-            // Keep the print-error dialog for a printer switch back; do not Skip so
-            // wxWidgets does not destroy it. The owning panel tears it down.
-            Hide();
-        } else {
-            e.Skip();
-        }
+        if (m_obj) { m_obj->command_clean_print_error_uiop(m_obj->print_error); }
+        e.Skip();
     });
 
     m_request_timer = new wxTimer(this);
@@ -450,8 +443,6 @@ wxString DeviceErrorDialog::show_error_code(uint32_t error_code)
         return wxEmptyString;
 
     m_error_code = error_code;
-    // A newly presented error is a new opportunity to acknowledge on dismissal.
-    m_dismiss_ack_sent = false;
 
     wxString error_msg;
     if (!render_error_contents(error_code, error_msg))
@@ -480,9 +471,8 @@ wxString DeviceErrorDialog::update_opcp_message(uint32_t error_code)
         return wxEmptyString;
 
     m_error_code = error_code;
-    // Refresh only the contents, so a dismissed dialog stays dismissed. The
-    // presentation (severity title, code format, image and buttons) is shared with
-    // show_error_code(), including the vendor-specific display rules.
+    // Refresh only the contents; never Show()/Raise() here, so a dialog the user
+    // dismissed is not reopened by a supplementary-text change.
     wxString error_msg;
     if (!render_error_contents(error_code, error_msg))
         return wxEmptyString;
@@ -754,28 +744,14 @@ void DeviceErrorDialog::on_button_click(ActionButton btn_id)
     case DeviceErrorDialog::DBL_CHECK_OK: {
         // post EVT_SECONDARY_CHECK_CONFIRM
         m_obj->command_clean_print_error(m_obj->subtask_id_, m_error_code);
+        m_obj->command_clean_print_error_uiop(m_error_code);
         break;
     }
 
     default: break;
     }
 
-    // Every branch above that reaches here hides the dialog, so this is the user
-    // dismissing it. RETRY_FILAMENT_EXTRUDED returns before this point and keeps the
-    // dialog open. The helper's guard prevents the same showing from being
-    // acknowledged twice.
-    acknowledge_dismissal();
     Hide();
-}
-
-void DeviceErrorDialog::acknowledge_dismissal()
-{
-    // system.uiop closes a printer status error. A command or upgrade reply has no
-    // status error to close, so the shared dialog must not acknowledge it.
-    if (!m_obj || m_origin != DeviceErrorOrigin::Status || m_dismiss_ack_sent)
-        return;
-    m_obj->command_clean_print_error_uiop(m_error_code);
-    m_dismiss_ack_sent = true;
 }
 
 }

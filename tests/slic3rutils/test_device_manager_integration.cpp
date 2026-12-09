@@ -23,7 +23,6 @@
 #include <slic3r/GUI/DeviceCore/DevManager.h>
 #include <slic3r/GUI/DeviceManager.hpp>
 #include <slic3r/GUI/DeviceCore/DevFilaSystem.h>
-#include <slic3r/GUI/DeviceCore/DevHMS.h>
 #include <slic3r/GUI/DeviceCore/DevChamber.h>
 #include <slic3r/GUI/DeviceCore/DevCtrl.h>
 #include <slic3r/GUI/DeviceCore/DevDefs.h>
@@ -1343,11 +1342,10 @@ struct ConnectedPrinter
     DeviceManager                     manager{&network, false, &app_config.config};
     MachineObject                     printer{&manager, &network, "Test printer", "SERIAL-0123", "192.0.2.10"};
 
-    explicit ConnectedPrinter(const std::string& state, std::string agent_id = {})
+    explicit ConnectedPrinter(const std::string& state)
     {
         printer.print_status        = state;
         printer.dev_connection_type = "lan";
-        printer.printer_agent_id    = std::move(agent_id);
     }
 };
 
@@ -1617,31 +1615,28 @@ TEST_CASE("Selecting a preset migrates only the saved name of the same printer m
     CHECK(saved.printer_agent_id == owner);
 }
 
-// The device page's error dialog is driven by these report transitions: the shown code,
-// its generation, and the supplementary text for that code. This covers the input side;
-// the wx dialog's open/hide/restore policy has no testable seam here.
-TEST_CASE("A non-Bambu printer error report updates the dialog's code, generation and text", "[DeviceManager][Errors][integration]")
+// The device page's error dialog is driven by these report transitions: the shown code
+// and the supplementary text for that code. This covers the input side; the wx dialog's
+// open/hide policy has no testable seam here.
+TEST_CASE("A non-Bambu printer error report updates the dialog's code and text", "[DeviceManager][Errors][integration]")
 {
     ConnectedPrinter p("RUNNING");
     p.printer.printer_agent_id = "integration-agent";
 
-    // A first error sets the code, increments the generation and stores the extra text.
+    // A first error sets the code and stores the extra text.
     p.printer.parse_json("", R"({"print":{"command":"push_status","msg":0,"print_error":1342177281,"message":"first detail"}})", false);
     CHECK(p.printer.print_error == 1342177281u);
     CHECK(p.printer.m_opcp_error_message == "first detail");
-    const std::uint64_t generation = p.printer.print_error_generation;
 
-    // Repeating the same code with new detail updates the text without advancing generation.
+    // Repeating the same code with new detail updates the text.
     p.printer.parse_json("", R"({"print":{"command":"push_status","msg":0,"print_error":1342177281,"message":"second detail"}})", false);
     CHECK(p.printer.print_error == 1342177281u);
     CHECK(p.printer.m_opcp_error_message == "second detail");
-    CHECK(p.printer.print_error_generation == generation);
 
     // A new code clears the old text until the new report supplies its own.
     p.printer.parse_json("", R"({"print":{"command":"push_status","msg":0,"print_error":1342177282}})", false);
     CHECK(p.printer.print_error == 1342177282u);
     CHECK(p.printer.m_opcp_error_message.empty());
-    CHECK(p.printer.print_error_generation > generation);
 
     // A full snapshot without the field clears a previously shown detail for the same code.
     p.printer.parse_json("", R"({"print":{"command":"push_status","msg":0,"print_error":1342177282,"message":"third detail"}})", false);
@@ -1672,14 +1667,12 @@ TEST_CASE("A Bambu printer error report tracks the status message with the same 
                 "", R"({"print":{"command":"push_status","msg":0,"print_error":1342177281,"message":"first detail"}})", false) == 0);
     REQUIRE(p.printer.print_error == 1342177281u);
     REQUIRE(p.printer.m_opcp_error_message == "first detail");
-    const std::uint64_t generation = p.printer.print_error_generation;
 
     // A diff that carries the same code and new text updates only the text.
     REQUIRE(p.printer.parse_json(
                 "", R"({"print":{"command":"push_status","msg":1,"print_error":1342177281,"message":"diff detail"}})", false) == 0);
     CHECK(p.printer.print_error == 1342177281u);
     CHECK(p.printer.m_opcp_error_message == "diff detail");
-    CHECK(p.printer.print_error_generation == generation);
 
     // A rejected diff must not publish the raw text it carried.
     ConnectedPrinter rejected("RUNNING");
@@ -1768,28 +1761,6 @@ TEST_CASE("A rejected status diff leaves the shown printer error text unchanged"
     CHECK(p.printer.m_opcp_error_message == "kept detail");
 }
 
-TEST_CASE("A status diff before the first full snapshot requests one immediately", "[DeviceManager][Errors][integration]")
-{
-    json_diff diff;
-    json      merged;
-    const json report = {{"print", {{"command", "push_status"}, {"msg", 1}, {"print_error", 7}, {"message", "rejected"}}}};
-
-    CHECK(diff.diff2all(report, merged) == -1);
-    CHECK(diff.is_need_request());
-
-    // A full snapshot becomes the new base and clears the pending request at once.
-    json snapshot = {{"print", {{"command", "push_status"}, {"msg", 0}, {"print_error", 7}}}};
-    diff.diff2all_base_reset(snapshot);
-    CHECK_FALSE(diff.is_need_request());
-
-    // Against that base a diff merges, keeping the fields it omits.
-    const json update = {{"print", {{"command", "push_status"}, {"msg", 1}, {"mc_print_percent", 42}}}};
-    CHECK(diff.diff2all(update, merged) == 0);
-    CHECK_FALSE(diff.is_need_request());
-    CHECK(merged["print"]["print_error"] == 7);
-    CHECK(merged["print"]["mc_print_percent"] == 42);
-}
-
 TEST_CASE("An accepted status diff commits the printer error text from its raw fields", "[DeviceManager][Errors][integration]")
 {
     ConnectedPrinter p("RUNNING");
@@ -1811,154 +1782,33 @@ TEST_CASE("An accepted status diff commits the printer error text from its raw f
     CHECK(p.printer.m_opcp_error_message == "diff detail");
 }
 
-TEST_CASE("HMS health data is stale until a full status snapshot establishes it", "[DeviceManager][HMS][integration]")
+TEST_CASE("A baseless status diff requests a full snapshot only after six failures",
+          "[DeviceManager][Errors][integration]")
 {
-    ConnectedPrinter p("RUNNING", ORCA_PRINTER_AGENT_ID);
+    json_diff diff;
+    json      merged;
+    const json baseless = {{"print", {{"command", "push_status"}, {"msg", 1}, {"print_error", 7}}}};
 
-    // A new object has no snapshot and must not imply the printer is healthy.
-    CHECK(p.printer.GetHMS()->IsStale());
-    CHECK(p.printer.GetHMS()->GetHMSItems().empty());
+    // Each of the first five baseless diffs fails without asking for a snapshot.
+    for (int i = 0; i < 5; ++i) {
+        CHECK(diff.diff2all(baseless, merged) == -1);
+        CHECK_FALSE(diff.is_need_request());
+    }
 
-    REQUIRE(p.printer.parse_json(
-                "", R"({"print":{"command":"push_status","msg":0,"hms":[{"attr":50663936,"code":201268,"message":"nozzle fault"}]}})",
-                false) == 0);
-    CHECK_FALSE(p.printer.GetHMS()->IsStale());
-    REQUIRE(p.printer.GetHMS()->GetHMSItems().size() == 1);
-    CHECK(p.printer.GetHMS()->GetHMSItems().front().get_message() == "nozzle fault");
+    // The sixth consecutive failure crosses the threshold and asks for one.
+    CHECK(diff.diff2all(baseless, merged) == -1);
+    CHECK(diff.is_need_request());
 
-    // A complete empty list is a valid healthy snapshot.
-    REQUIRE(p.printer.parse_json("", R"({"print":{"command":"push_status","msg":0,"hms":[]}})", false) == 0);
-    CHECK_FALSE(p.printer.GetHMS()->IsStale());
-    CHECK(p.printer.GetHMS()->GetHMSItems().empty());
-}
+    // A full snapshot becomes the new base; only a successfully merged diff
+    // clears the pending request.
+    json snapshot = {{"print", {{"command", "push_status"}, {"msg", 0}, {"print_error", 7}}}};
+    diff.diff2all_base_reset(snapshot);
 
-TEST_CASE("A full status snapshot without an HMS list leaves the cached list stale", "[DeviceManager][HMS][integration]")
-{
-    ConnectedPrinter p("RUNNING", ORCA_PRINTER_AGENT_ID);
-    REQUIRE(p.printer.parse_json(
-                "", R"({"print":{"command":"push_status","msg":0,"hms":[{"attr":50663936,"code":201268,"message":"nozzle fault"}]}})",
-                false) == 0);
-    REQUIRE_FALSE(p.printer.GetHMS()->IsStale());
-
-    REQUIRE(p.printer.parse_json("", R"({"print":{"command":"push_status","msg":0,"mc_print_percent":7}})", false) == 0);
-
-    // The cached entry stays available, but the snapshot did not prove it current.
-    CHECK(p.printer.GetHMS()->IsStale());
-    REQUIRE(p.printer.GetHMS()->GetHMSItems().size() == 1);
-    CHECK(p.printer.GetHMS()->GetHMSItems().front().get_message() == "nozzle fault");
-}
-
-TEST_CASE("A malformed full HMS report leaves the cached list stale", "[DeviceManager][HMS][integration]")
-{
-    ConnectedPrinter p("RUNNING", ORCA_PRINTER_AGENT_ID);
-    REQUIRE(p.printer.parse_json(
-                "", R"({"print":{"command":"push_status","msg":0,"hms":[{"attr":50663936,"code":201268,"message":"nozzle fault"}]}})",
-                false) == 0);
-    REQUIRE_FALSE(p.printer.GetHMS()->IsStale());
-
-    // A full snapshot must carry an array; an object is not a list.
-    REQUIRE(p.printer.parse_json("", R"({"print":{"command":"push_status","msg":0,"hms":{"attr":50663936}}})", false) == 0);
-    CHECK(p.printer.GetHMS()->IsStale());
-    REQUIRE(p.printer.GetHMS()->GetHMSItems().size() == 1);
-    CHECK(p.printer.GetHMS()->GetHMSItems().front().get_message() == "nozzle fault");
-
-    // A list with an unusable item is not a complete snapshot either.
-    REQUIRE(p.printer.parse_json("", R"({"print":{"command":"push_status","msg":0,"hms":[{"attr":50663936}]}})", false) == 0);
-    CHECK(p.printer.GetHMS()->IsStale());
-    CHECK(p.printer.GetHMS()->HasMalformedHMS());
-}
-
-TEST_CASE("A status diff can update HMS data but never makes a stale list fresh", "[DeviceManager][HMS][integration]")
-{
-    ConnectedPrinter p("RUNNING", ORCA_PRINTER_AGENT_ID);
-    REQUIRE(p.printer.parse_json(
-                "", R"({"print":{"command":"push_status","msg":0,"hms":[{"attr":50663936,"code":201268,"message":"nozzle fault"}]}})",
-                false) == 0);
-    REQUIRE_FALSE(p.printer.GetHMS()->IsStale());
-
-    // A minimal keep-alive is a diff, not a full snapshot, so it cannot invalidate the list.
-    REQUIRE(p.printer.parse_json("", R"({"print":{"command":"push_status","msg":1}})", false) == 0);
-    CHECK_FALSE(p.printer.GetHMS()->IsStale());
-    REQUIRE(p.printer.GetHMS()->GetHMSItems().size() == 1);
-
-    // An actual offline and reconnect transition invalidates the cached health list.
-    p.printer.set_online_state(false);
-    CHECK(p.printer.GetHMS()->IsStale());
-    p.printer.set_online_state(true);
-    CHECK(p.printer.GetHMS()->IsStale());
-
-    // A diff carrying a list replaces the items but remains unproven.
-    REQUIRE(p.printer.parse_json(
-                "", R"({"print":{"command":"push_status","msg":1,"hms":[{"attr":50663937,"code":201269,"message":"door open"}]}})",
-                false) == 0);
-    CHECK(p.printer.GetHMS()->IsStale());
-    REQUIRE(p.printer.GetHMS()->GetHMSItems().size() == 1);
-    CHECK(p.printer.GetHMS()->GetHMSItems().front().get_message() == "door open");
-
-    // A diff without a list leaves both the items and the freshness untouched.
-    REQUIRE(p.printer.parse_json("", R"({"print":{"command":"push_status","msg":1,"mc_print_percent":9}})", false) == 0);
-    CHECK(p.printer.GetHMS()->IsStale());
-    REQUIRE(p.printer.GetHMS()->GetHMSItems().size() == 1);
-    CHECK(p.printer.GetHMS()->GetHMSItems().front().get_message() == "door open");
-
-    // Only the next full snapshot makes it fresh.
-    REQUIRE(p.printer.parse_json("", R"({"print":{"command":"push_status","msg":0,"hms":[]}})", false) == 0);
-    CHECK_FALSE(p.printer.GetHMS()->IsStale());
-    CHECK(p.printer.GetHMS()->GetHMSItems().empty());
-}
-
-TEST_CASE("A reconnect signal and full-state request make a fresh HMS list stale again", "[DeviceManager][HMS][integration]")
-{
-    ConnectedPrinter p("RUNNING", ORCA_PRINTER_AGENT_ID);
-    REQUIRE(p.printer.parse_json(
-                "", R"({"print":{"command":"push_status","msg":0,"hms":[{"attr":50663936,"code":201268,"message":"nozzle fault"}]}})",
-                false) == 0);
-    REQUIRE_FALSE(p.printer.GetHMS()->IsStale());
-
-    // A repeated online report is not a transition and must not invalidate fresh data.
-    p.printer.set_online_state(true);
-    CHECK_FALSE(p.printer.GetHMS()->IsStale());
-
-    // The client asks for the complete state on reconnect; until it arrives the cache is
-    // unknown even when the agent did not report an offline transition.
-    REQUIRE(p.printer.command_request_push_all(true) == 0);
-    CHECK(p.printer.GetHMS()->IsStale());
-
-    REQUIRE(p.printer.parse_json("", R"({"print":{"command":"push_status","msg":0,"hms":[]}})", false) == 0);
-    CHECK_FALSE(p.printer.GetHMS()->IsStale());
-}
-
-TEST_CASE("Periodic full-state polling does not make a fresh HMS list stale", "[DeviceManager][HMS][integration]")
-{
-    ConnectedPrinter p("RUNNING", ORCA_PRINTER_AGENT_ID);
-    REQUIRE(p.printer.parse_json(
-                "", R"({"print":{"command":"push_status","msg":0,"hms":[{"attr":50663936,"code":201269,"message":"nozzle fault"}]}})",
-                false) == 0);
-    REQUIRE_FALSE(p.printer.GetHMS()->IsStale());
-
-    // The ordinary full-state poll is not a reconnect; it must not replace fresh
-    // health data with a waiting state.
-    REQUIRE(p.printer.command_request_push_all() == 0);
-    CHECK_FALSE(p.printer.GetHMS()->IsStale());
-    REQUIRE(p.printer.GetHMS()->GetHMSItems().size() == 1);
-}
-
-TEST_CASE("Starting a new connection makes the cached HMS list stale", "[DeviceManager][HMS][integration]")
-{
-    ConnectedPrinter p("RUNNING", ORCA_PRINTER_AGENT_ID);
-    REQUIRE(p.printer.parse_json(
-                "", R"({"print":{"command":"push_status","msg":0,"hms":[{"attr":50663936,"code":201268,"message":"nozzle fault"}]}})",
-                false) == 0);
-    REQUIRE_FALSE(p.printer.GetHMS()->IsStale());
-
-    REQUIRE(p.printer.connect() == 0);
-    CHECK(p.printer.GetHMS()->IsStale());
-    REQUIRE(p.printer.GetHMS()->GetHMSItems().size() == 1);
-
-    // Resetting the per-session state is also a reconnect boundary.
-    p.printer.GetHMS()->MarkFresh();
-    p.printer.reset();
-    CHECK(p.printer.GetHMS()->IsStale());
+    const json update = {{"print", {{"command", "push_status"}, {"msg", 1}, {"mc_print_percent", 42}}}};
+    CHECK(diff.diff2all(update, merged) == 0);
+    CHECK_FALSE(diff.is_need_request());
+    CHECK(merged["print"]["print_error"] == 7);
+    CHECK(merged["print"]["mc_print_percent"] == 42);
 }
 
 TEST_CASE("Full-snapshot requests keep the request throttle", "[DeviceManager][Errors][integration]")

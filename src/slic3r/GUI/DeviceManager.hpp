@@ -497,7 +497,6 @@ public:
     bool    is_system_printing();
 
     uint32_t print_error;
-    uint64_t print_error_generation = 0;
     std::string m_print_error_img_id;
     static std::string get_error_code_str(uint32_t error_code);
     std::string get_print_error_str() const { return MachineObject::get_error_code_str(this->print_error); }

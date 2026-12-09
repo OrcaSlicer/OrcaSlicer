@@ -6,8 +6,8 @@
 namespace Slic3r::GUI {
 
 // What opened an error dialog. The printer's status error and a failed command or
-// upgrade reply share DeviceErrorDialog, but only a status error has the printer's
-// current status detail and is acknowledged with system.uiop on dismissal.
+// upgrade reply share DeviceErrorDialog, but only a status error carries the
+// printer's current status detail.
 enum class DeviceErrorOrigin {
     Command,
     Status,

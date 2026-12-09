@@ -706,12 +706,9 @@ protected:
     AMSMaterialsSetting *m_filament_setting_dlg{nullptr};
 
     wxWeakRef<DeviceErrorDialog> m_print_error_dlg;
-    std::map<std::string, uint32_t> m_last_print_errors;
-    std::map<std::string, uint64_t> m_last_print_error_generations;
-    std::map<std::string, bool> m_error_dialog_was_visible;
-    std::map<std::string, wxString> m_error_task_messages;
-    std::string m_error_dialog_device;
-    std::string m_error_dialog_message;
+    std::string       m_error_dialog_device;
+    std::string       m_error_dialog_message;
+    uint32_t          m_last_print_error = 0;
     SecondaryCheckDialog* abort_dlg = nullptr;
     SecondaryCheckDialog* con_load_dlg = nullptr;
     MessageDialog *       ctrl_e_hint_dlg             = nullptr;
@@ -767,6 +764,7 @@ protected:
     void on_subtask_abort(wxCommandEvent &event);
     void on_print_error_clean(wxCommandEvent &event);
     void error_info_reset();
+    void destroy_error_dialog();
     void show_recenter_dialog();
 
     /* axis control */
@@ -873,6 +871,10 @@ protected:
 
 public:
     void update_error_message();
+    // Keep the status dialog tied to the selected machine even when the status
+    // page is not the one being updated. Destroys a stale dialog without
+    // acknowledging it and never opens a new one.
+    void synchronize_error_dialog(MachineObject* selected);
 
 public:
     StatusPanel(wxWindow *      parent,

@@ -18,6 +18,7 @@
 #include "MainFrame.hpp"
 #include "Plater.hpp"
 #include "ReleaseNote.hpp"
+#include <slic3r/GUI/DeviceErrorText.hpp>
 #include <string>
 #include <boost/log/trivial.hpp>
 #include <cstdlib>
@@ -1543,12 +1544,6 @@ int MachineObject::command_request_push_all(bool request_now)
     }
 
     json j = OPCP::pushing::pushall(MachineObject::m_sequence_id++);
-    // A forced request is the connection-callback path: the Orca agent is starting a
-    // new session, so the cached health list is stale until that snapshot arrives.
-    // Ordinary periodic polling is not a reconnect and must not disturb fresh data.
-    // Other agents keep their existing cache behavior.
-    if (request_now && printer_agent_id == ORCA_PRINTER_AGENT_ID && m_hms_system)
-        m_hms_system->MarkStale();
     return this->publish_json(j);
 }
 
@@ -2623,11 +2618,6 @@ void MachineObject::reset_update_time()
 void MachineObject::reset()
 {
     BOOST_LOG_TRIVIAL(trace) << "reset dev_id=" << dev_id;
-    // reset() is the session boundary for a reselected or reconnected printer. The
-    // Orca agent's cached health list belongs to the old session until a new full
-    // snapshot replaces it; other agents keep their existing cache behavior.
-    if (printer_agent_id == ORCA_PRINTER_AGENT_ID && m_hms_system)
-        m_hms_system->MarkStale();
     last_update_time = std::chrono::system_clock::now();
     subscribe_counter = SUBSCRIBE_RETRY_COUNT;
     m_push_count = 0;
@@ -2713,11 +2703,6 @@ static bool connects_through_moonraker_agent(const std::string& agent_id)
 int MachineObject::connect()
 {
     if (m_access_revoked || get_dev_ip().empty()) return -1;
-    // A new session replaces the Orca agent's status cache; until its full snapshot
-    // arrives the cached health list cannot be assumed to describe the printer.
-    // Other agents keep their existing cache behavior.
-    if (printer_agent_id == ORCA_PRINTER_AGENT_ID && m_hms_system)
-        m_hms_system->MarkStale();
     std::string username = m_agent ? m_agent->default_lan_username() : std::string();
     // The stored access code may be the "no API key" sentinel; agents expect an empty credential.
     std::string password = normalize_access_code(get_access_code());
@@ -2821,11 +2806,6 @@ void MachineObject::set_online_state(bool on_off)
     m_is_online = on_off;
     if (!on_off) m_active_state = NotActive;
     if (changed) {
-        // Both going offline and coming back online invalidate the Orca agent's
-        // cached health state. A reconnect must wait for the new session's full
-        // snapshot. Other agents keep their existing cache behavior.
-        if (printer_agent_id == ORCA_PRINTER_AGENT_ID && m_hms_system)
-            m_hms_system->MarkStale();
         LifecycleEventContext ctx;
         ctx.name  = dev_id;
         ctx.code  = LifecycleEvtCode::Ok;
@@ -3241,11 +3221,6 @@ int MachineObject::parse_json(std::string tunnel, std::string payload, bool key_
 
     json j_pre;
     bool parse_ok = false;
-    // Captured from the raw report before diff restoration: diff2all_base_reset can merge
-    // compatible settings into j_pre, so the hms field and msg type must not be re-read later.
-    bool hms_report_is_full = false;
-    bool hms_report_has_list = false;
-    json hms_report_list;
     try {
         j_pre = json::parse(payload);
         parse_ok = true;
@@ -3291,17 +3266,6 @@ int MachineObject::parse_json(std::string tunnel, std::string payload, bool key_
             if (m_active_state == NotActive) m_active_state = Active;
             if (j_pre["print"].contains("command")) {
                 if (j_pre["print"]["command"].get<std::string>() == "push_status") {
-                    if (printer_agent_id == ORCA_PRINTER_AGENT_ID) {
-                        const auto& raw_report  = j_pre["print"];
-                        const auto  msg_it      = raw_report.find("msg");
-                        hms_report_is_full      = (msg_it == raw_report.end()) ||
-                            (msg_it->is_number_integer() && msg_it->get<int64_t>() == 0);
-                        const auto hms_it       = raw_report.find("hms");
-                        if (hms_it != raw_report.end()) {
-                            hms_report_has_list = true;
-                            hms_report_list     = *hms_it;
-                        }
-                    }
                     // Inspect the original report before diff restoration: restoring an
                     // omitted message from the previous fault would attach stale text.
                     // Compute the proposed text from the raw report here, but only store it
@@ -3868,7 +3832,6 @@ int MachineObject::parse_json(std::string tunnel, std::string payload, bool key_
                     }
                     if (jj.contains("print_error")) {
                         const auto& jpe = jj["print_error"];
-                        const uint32_t previous_error = print_error;
                         // OPCP print errors are unsigned 32-bit values; a non-integer or an
                         // out-of-range value is malformed and leaves the last valid state intact.
                         if (jpe.is_number_unsigned()) {
@@ -3880,8 +3843,6 @@ int MachineObject::parse_json(std::string tunnel, std::string payload, bool key_
                             if (value >= 0 && value <= static_cast<int64_t>(UINT32_MAX))
                                 print_error = static_cast<uint32_t>(value);
                         }
-                        if (print_error != previous_error)
-                            ++print_error_generation;
                     }
                     // Orca: keep the failure-snapshot id only while an error is active, so a stale
                     // id can't leak into a later unrelated error dialog once the failure clears.
@@ -4527,29 +4488,8 @@ int MachineObject::parse_json(std::string tunnel, std::string payload, bool key_
 #pragma endregion
 
 #pragma region hms
-                    if (!key_field_only) {
-                        if (printer_agent_id == ORCA_PRINTER_AGENT_ID) {
-                            // The captured raw values come from push_status before diff
-                            // restoration. A merged report can carry an hms field that this
-                            // update omitted.
-                            if (hms_report_has_list) {
-                                m_hms_system->ParseHMSItems(hms_report_list);
-                                // A diff may replace the list, but only a complete,
-                                // well-formed full snapshot proves the list is current.
-                                if (m_hms_system->HasMalformedHMS())
-                                    m_hms_system->MarkStale();
-                                else if (hms_report_is_full)
-                                    m_hms_system->MarkFresh();
-                            } else if (hms_report_is_full) {
-                                // Every full snapshot must carry the complete list, [] included.
-                                // Without it the cached health state is unknown, not healthy.
-                                m_hms_system->MarkStale();
-                            }
-                        } else if (jj.contains("hms")) {
-                            // Preserve the original merged-report behavior for every other
-                            // agent, including Bambu's LAN full/diff handling.
-                            m_hms_system->ParseHMSItems(jj["hms"]);
-                        }
+                    if (!key_field_only && jj.contains("hms")) {
+                        m_hms_system->ParseHMSItems(jj["hms"]);
                     }
 #pragma endregion
 

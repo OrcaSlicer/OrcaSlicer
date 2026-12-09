@@ -196,18 +196,6 @@ TEST_CASE("A later HMS snapshot replaces the earlier list and an empty list clea
     CHECK_FALSE(hms.HasMalformedHMS());
 }
 
-TEST_CASE("HMS freshness starts stale and changes only when marked", "[OPCPErrors][DevHMS]")
-{
-    DevHMS hms(nullptr);
-    CHECK(hms.IsStale());
-
-    hms.MarkFresh();
-    CHECK_FALSE(hms.IsStale());
-
-    hms.MarkStale();
-    CHECK(hms.IsStale());
-}
-
 TEST_CASE("A catalogue maps known dialog and HMS keys and leaves unknown keys unresolved", "[OPCPErrors][ErrorCatalog]")
 {
     std::string error  = "stale";

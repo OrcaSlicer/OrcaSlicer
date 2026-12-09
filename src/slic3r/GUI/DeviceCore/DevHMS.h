@@ -23,19 +23,12 @@ public:
     const std::vector<DevHMSItem>& GetHMSItems() const { return m_hms_list; };
     bool HasMalformedHMS() const { return m_malformed; }
 
-    // Whether the cached list still describes the current printer session. A new
-    // DevHMS starts stale; only a complete full status snapshot makes it fresh.
-    bool IsStale() const { return m_stale; }
-    void MarkStale() { m_stale = true; }
-    void MarkFresh() { m_stale = false; }
-
 private:
     [[maybe_unused]] MachineObject* m_object = nullptr;
 
     // all hms for this machine
     std::vector<DevHMSItem>  m_hms_list;
     bool m_malformed = false;
-    bool m_stale     = true;
 };
 
 enum HMSMessageLevel
