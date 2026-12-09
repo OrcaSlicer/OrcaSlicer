@@ -7144,8 +7144,8 @@ void ObjectList::OnEditingDone(wxDataViewEvent &event)
             int plate_idx = -1;
             m_objects_model->GetItemType(event.GetItem(), plate_idx);
             if (plate_idx >= 0) {
-                auto plate = wxGetApp().plater()->get_partplate_list().get_plate(plate_idx);
-                m_objects_model->SetCurSelectedPlateFullName(plate_idx, plate->get_plate_name());
+                if (auto plate = wxGetApp().plater()->get_partplate_list().get_plate(plate_idx))
+                    m_objects_model->SetCurSelectedPlateFullName(plate_idx, plate->get_plate_name());
             }
         }
     }
