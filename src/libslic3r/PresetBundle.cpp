@@ -15,6 +15,7 @@
 #include <boost/algorithm/string/trim.hpp>
 #include <cassert>
 #include <cctype>
+#include <charconv>
 #include <chrono>
 #include <cstdio>
 #include <cstdint>
@@ -5753,6 +5754,8 @@ DynamicPrintConfig PresetBundle::full_fff_config(bool apply_extruder, std::optio
         // loop through options and apply them to the resulting config.
         std::vector<int> filament_variant_count(num_filaments, 1);
         for (const t_config_option_key &key : this->filaments.default_preset().config.keys()) {
+            if (!apply_extruder && filament_dev_options.count(key))
+                continue; // Joined below with each filament's value count.
 			if (key == "compatible_prints" || key == "compatible_printers")
 				continue;
             // Get a destination option.
@@ -5790,6 +5793,7 @@ DynamicPrintConfig PresetBundle::full_fff_config(bool apply_extruder, std::optio
         }
 
         if (!apply_extruder) {
+            set_filament_dev_options(out, filament_configs);
             //append filament_self_index
             std::vector<int>& filament_self_indice = out.option<ConfigOptionInts>("filament_self_index", true)->values;
             int index_size = out.option<ConfigOptionStrings>("filament_extruder_variant")->size();
@@ -6195,6 +6199,47 @@ void PresetBundle::convert_filament_preset_name(const std::string& machine_name,
         }
     }
 }
+
+// A project joins each device option independently. The values describe AMS models
+// and drying modes, so neither the slot count nor the extruder variants give their boundaries.
+static bool split_filament_dev_option(const DynamicPrintConfig &project, const std::string &key, std::vector<DynamicPrintConfig> &slots)
+{
+    const auto *counts = project.option<ConfigOptionStrings>("filament_dev_value_count");
+    if (!counts)
+        return false;
+
+    const auto *values = project.opt<ConfigOptionVectorBase>(key);
+    const std::string prefix = key + ':';
+    std::vector<size_t> offsets;
+    for (const std::string &entry : counts->values) {
+        if (entry.compare(0, prefix.size(), prefix) != 0)
+            continue;
+        if (!offsets.empty())
+            return false; // Ambiguous duplicate entry.
+        offsets.push_back(0);
+        const char *next = entry.data() + prefix.size();
+        const char *end  = entry.data() + entry.size();
+        for (size_t i = 0; i < slots.size(); ++i) {
+            if (i > 0 && (next == end || *next++ != ','))
+                return false;
+            size_t count;
+            auto [ptr, ec] = std::from_chars(next, end, count);
+            if (ec != std::errc{} || count == 0 || count > values->size() - offsets.back())
+                return false;
+            offsets.push_back(offsets.back() + count);
+            next = ptr;
+        }
+        if (next != end || offsets.back() != values->size())
+            return false;
+    }
+    if (offsets.empty())
+        return false;
+
+    for (size_t i = 0; i < slots.size(); ++i)
+        slots[i].opt<ConfigOptionVectorBase>(key)->set(values, offsets[i], offsets[i + 1] - offsets[i]);
+    return true;
+}
+
 // Load a config file from a boost property_tree. This is a private method called from load_config_file.
 // is_external == false on if called from ConfigWizard
 void PresetBundle::load_config_file_config(const std::string &name_or_path, bool is_external, DynamicPrintConfig &&config, Semver file_version, bool selected, PublishedConfig *published_config)
@@ -6423,6 +6468,9 @@ void PresetBundle::load_config_file_config(const std::string &name_or_path, bool
                             configs[i].option(key, false)->set(other_opt);
                     }
                     else if (key != "compatible_printers" && key != "compatible_prints") {
+                        // Without valid boundaries keep the legacy split. Installed presets may have changed.
+                        if (filament_dev_options.count(key) && split_filament_dev_option(config, key, configs))
+                            continue;
                         for (size_t i = 0; i < configs.size(); ++i) {
                             if (process_multi_extruder && (filament_options_with_variant.find(key) != filament_options_with_variant.end())) {
                                 ConfigOptionVectorBase* other_opt_vec = static_cast<ConfigOptionVectorBase*>(other_opt);
