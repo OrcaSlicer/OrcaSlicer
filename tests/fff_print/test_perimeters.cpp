@@ -593,6 +593,57 @@ TEST_CASE("Only one wall on bottom surfaces leaves the walls of an overhanging s
     CHECK_THAT(max_difference(plain.perimeters, one_wall.perimeters), Catch::Matchers::WithinAbs(0., 1.0));
 }
 
+namespace {
+
+// A 30x20x2 roof bridging from a 10x20x5 block to a wall `wall` wide at the other end.
+Print &roof_on_block_and_wall(Print &print, Model &model, const DynamicPrintConfig &config, double wall)
+{
+    TriangleMesh support = make_cube(wall, 20., 5.);
+    support.translate(float(30. - wall), 0.f, 0.f);
+    TriangleMesh roof = make_cube(30., 20., 2.);
+    roof.translate(0.f, 0.f, 5.f);
+    return object_of_parts(print, model, config, { make_cube(10., 20., 5.), std::move(support), std::move(roof) });
+}
+
+// Area of `area` on a layer, less a hairline along its edge, that no extrusion covers, in mm^2.
+double uncovered_area(const Layer &layer, const ExPolygons &area)
+{
+    Polygons covered;
+    for (const LayerRegion *region : layer.regions())
+        for (const ExtrusionEntityCollection *coll : { &region->perimeters, &region->fills, &region->thin_fills })
+            for (const ExtrusionEntity *entity : coll->flatten().entities)
+                append(covered, entity->polygons_covered_by_width());
+    double uncovered = 0.;
+    for (const ExPolygon &gap : opening_ex(diff_ex(offset_ex(area, -scaled<float>(0.05)), union_(covered)), scaled<float>(0.05)))
+        uncovered += gap.area();
+    return uncovered * SCALING_FACTOR * SCALING_FACTOR;
+}
+
+} // namespace
+
+// The walls cut over the roof's bridge can reach past it onto the 1.5mm wall carrying it, and the fill has to take all
+// they leave: no part of the wall's top is left without an extrusion.
+TEST_CASE("Only one wall on bottom surfaces leaves no gap where it cuts the walls", "[Perimeters]")
+{
+    const char *wall_generator = GENERATE("classic", "arachne");
+    CAPTURE(wall_generator);
+
+    DynamicPrintConfig config = base_config(wall_generator);
+    config.set_deserialize_strict({ { "only_one_wall_bottom", true } });
+    Print print;
+    Model model;
+    roof_on_block_and_wall(print, model, config, 1.5);
+    const Layer *roof = layer_at(print, shelf_z);
+    REQUIRE(roof != nullptr);
+    REQUIRE(roof->lower_layer != nullptr);
+    ExPolygons thin_wall;
+    for (const ExPolygon &support : roof->lower_layer->lslices)
+        if (support.area() < scaled<double>(2.) * scaled<double>(30.))
+            thin_wall.emplace_back(support);
+    REQUIRE(thin_wall.size() == 1);
+    CHECK_THAT(uncovered_area(*roof, thin_wall), Catch::Matchers::WithinAbs(0., 0.5));
+}
+
 // The bridge around the post has a hole over it, which only an inward expansion fills; the edge of the shelf's bridge
 // runs along the block, and only an outward expansion pushes it over the block. Without the expansion neither bridge
 // reaches more than its anchor into the part below.

@@ -103,9 +103,17 @@ Arachne cuts its walls out of it. Bridges are common, so the classic limit descr
 [Classic walls](#classic-walls) shows more often than for the top: the bridge over a window drops, for that layer,
 the inner loops of the whole wall around it. The walls over a bottom surface are always removed, never rerouted. Its fill
 always takes their place: the bottom surface density cannot reach 0%, and the freed space is typed as bottom
-surface or bridge like the rest of the surface, whose expansion into the sparse infill covers the margin the
-region is grown by to hide the wall line. Arachne takes the single wall route only on an island that has a bottom
-surface, so the others are not generated twice.
+surface or bridge like the rest of the surface. Arachne takes the single wall route only on an island that has a
+bottom surface, so the others are not generated twice.
+
+A bridge has to end on support, and where the support under its edge is no wider than the walls, a thin wall carrying
+a bridge, the wall straddling the edge keeps the fill off it. Arachne grows the bottom surface by half a wall before
+the cut, which then takes that wall, and not the one behind it on the support. The cut also takes a wall whose bead
+only overlaps the grown surface, so the fill takes the whole footprint of every wall it removes there; the bridge
+expansion into the sparse infill carries the bridge over that footprint, onto the support. A classic loop dropped for a
+bottom surface leaves its band to the fill as for the top: internal solid infill with Ensure vertical shell thickness
+at All, sparse infill with the other options, which leaves a strip next to the outer wall unfilled where the support is
+narrow. Bottom surface expansion fills it.
 
 `only_one_wall_bottom` leaves the first layer, all bottom surface, to `only_one_wall_first_layer`. Extra
 perimeters on overhangs still fill the overhangs they act on.
