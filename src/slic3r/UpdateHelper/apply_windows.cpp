@@ -179,8 +179,8 @@ bool install_root_writable(const std::wstring& root)
     return true;
 }
 
-// The helper's own directory. It is never the install tree: the installer
-// moves $INSTDIR's children aside and back while this process runs.
+// The helper's own directory. It is never the install tree: the installer removes
+// and rewrites that tree while this process runs.
 std::wstring current_directory()
 {
     const DWORD size = ::GetCurrentDirectoryW(0, nullptr);
@@ -223,20 +223,13 @@ InstallerResult wait_for_installer(HANDLE process, std::string& error)
             // out). The install may still be running there, so this process has none.
             return InstallerResult::HandedOff;
         }
-        if (got_exit && exit_code == 5) {
-            // The swap completed and only the old tree could not be deleted: a file
-            // in it is still held open. The new build is in place, so this is a
-            // finished install; the next update clears what was left.
-            BOOST_LOG_TRIVIAL(warning) << "The previous files could not be removed; the next update clears them.";
-            return InstallerResult::Done;
-        }
         if (got_exit && exit_code == 2) {
-            // The installer's own code for "nothing was written": the tree was in use, the
-            // stage could not be created, a leftover of a crashed run could not be
-            // cleared, or the administrator prompt was declined. Its silent message
-            // never reaches the user.
-            error = "The installer made no changes: another OrcaSlicer window kept the folder in use, "
-                    "the administrator prompt was declined, or the new files could not be written.";
+            // The installer's own code for "this run changed nothing": a tree was in use,
+            // an existing copy could not be started to be removed, a leftover of an older
+            // build could not be cleared, or the administrator prompt was declined. Its
+            // silent message never reaches the user.
+            error = "The installer made no changes: another OrcaSlicer window kept a file in use, "
+                    "the administrator prompt was declined, or an earlier install's leftover could not be cleared.";
         } else {
             error = "The installer reported a failure (exit code " +
                     std::to_string(static_cast<long long>(got_exit ? exit_code : 1)) + ").";
@@ -256,12 +249,16 @@ InstallerResult run_installer(const std::string& artifact_path, const std::strin
     // unquoted, and it must not have a trailing backslash. --tree-named marks
     // the tree as one the caller chose: NSIS strips /D= from its own command
     // line, so without the marker a named tree reads as its own default.
+    // --uninstall names the tree this update replaces. It is the target itself,
+    // named so the installer cannot fall back to the tree a registry record
+    // names, which may be a second, live install.
     std::string root = install_root;
     while (root.size() > 3 && (root.back() == '\\' || root.back() == '/'))
         root.pop_back();
 
-    const std::wstring directory         = boost::nowide::widen(root);
-    const std::wstring parameters        = L"/S --tree-named /D=" + directory;
+    const std::wstring directory  = boost::nowide::widen(root);
+    std::wstring       parameters = L"/S --tree-named --uninstall=\"" + directory + L"\"";
+    parameters += L" /D=" + directory;
 
     const std::wstring file              = boost::nowide::widen(artifact_path);
     const std::wstring working_directory = current_directory();
@@ -270,7 +267,7 @@ InstallerResult run_installer(const std::string& artifact_path, const std::strin
     // Writability decides who asks for a token, not the scope: this process runs
     // the installer here, and the installer asks for the token itself when the
     // tree turns out to be shared. A tree this user cannot write needs it before
-    // a single file can move, so it is asked for here instead.
+    // a single file can be written, so it is asked for here instead.
     if (!install_needs_elevation(tree_writable)) {
         STARTUPINFOW startup;
         ::ZeroMemory(&startup, sizeof(startup));
@@ -297,8 +294,9 @@ InstallerResult run_installer(const std::string& artifact_path, const std::strin
     info.fMask  = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_FLAG_NO_UI;
     info.lpVerb = L"runas";
     info.lpFile = file.c_str();
-    // An all-users tree: the token is taken through the prompt, as the 2.5.x
-    // installer took it, and nothing is granted to anyone afterwards.
+    // A tree this user cannot write, which an all-users tree always is: the token is
+    // taken through the prompt, as the 2.5.x installer took it, and nothing is granted
+    // to anyone afterwards.
     info.lpParameters = parameters.c_str();
     // Same working directory as the unelevated branch, for the same reason.
     info.lpDirectory = working_directory.empty() ? nullptr : working_directory.c_str();
@@ -405,10 +403,9 @@ bool apply_windows_install(const UpdateHandoff& handoff, const std::string& arti
         }
     }
 
-    // No backup folder here on purpose: the installer stages inside the tree
-    // and moves the old children aside itself, so a copy made here would only
-    // be deleted with them. The pending record still marks the install as in
-    // flight.
+    // No backup folder here on purpose: the installer removes the previous copy
+    // itself, so a copy made here would only be deleted with it. The pending
+    // record still marks the install as in flight.
     PendingInstall pending;
     pending.target  = install_root;
     pending.digest  = handoff.digest;
@@ -431,7 +428,7 @@ bool apply_windows_install(const UpdateHandoff& handoff, const std::string& arti
     }
     if (installed == InstallerResult::HandedOff) {
         // The waiter timed out: the copy that went elevated never reported a result.
-        // It may still be swapping the tree, so no install record is written, the
+        // It may still be writing the tree, so no install record is written, the
         // pending record stays for the next start to settle, and the install lock is
         // not released here.
         error = "The installer did not report whether the update finished. Start OrcaSlicer to check; "
@@ -441,16 +438,12 @@ bool apply_windows_install(const UpdateHandoff& handoff, const std::string& arti
     }
     if (installed == InstallerResult::Failed) {
         remove_pending_install();
-        // The installer moves the old tree into .old before the new one goes
-        // up. A failure in between leaves no application to start, and its own
-        // silent message never reaches the user.
-        if (!fs::is_regular_file(to_path(install_root + "\\orca-slicer.exe"), ec)) {
-            if (fs::exists(to_path(install_root + "\\.old"), ec))
-                error += " The previous version was moved into " + install_root + "\\.old and the new one was not put in place, so "
-                         "OrcaSlicer has to be installed again from the release page.";
-            else
-                error += " The new version is not in place, so OrcaSlicer has to be installed again from the release page.";
-        }
+        // The installer removes the previous copy before it writes the new one, and
+        // its own silent message never reaches the user. Only when the tree holds no
+        // executable is the application really gone.
+        const bool new_copy_missing = !fs::is_regular_file(to_path(install_root + "\\orca-slicer.exe"), ec);
+        if (new_copy_missing)
+            error += " OrcaSlicer is not installed now; run the installer again.";
         return false;
     }
 

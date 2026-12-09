@@ -2,7 +2,7 @@
 #define slic3r_Updater_InstallApply_hpp_
 
 // The seam between the updater window/downloader and the per-platform install.
-// Keeping it this small is what lets each platform's swap be written and
+// Keeping it this small is what lets each platform's install be written and
 // reviewed on its own.
 
 #include <functional>
@@ -26,7 +26,7 @@ enum class Stage {
 const char* stage_key(Stage stage); // "downloading", "verifying", ... for logs
 
 // Everything the install needs from the window: progress reports and a way to
-// notice that the user cancelled. Cancelling is only honoured before the swap
+// notice that the user cancelled. Cancelling is only honoured before the install
 // starts; once installing begins the call runs to completion or failure.
 struct ProgressSink
 {
@@ -44,9 +44,9 @@ struct ProgressSink
     }
 };
 
-// Verified artifact in hand: swap it into the install described by `handoff`,
+// Verified artifact in hand: install it into the tree described by `handoff`,
 // record it, and launch the new build. Returns false with `error` filled when
-// nothing was changed, or when a change was rolled back.
+// nothing was changed, or when it failed after the previous copy was removed.
 bool apply_update(const UpdateHandoff& handoff,
                   const std::string&   artifact_path,
                   ProgressSink&        sink,

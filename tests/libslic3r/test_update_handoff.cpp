@@ -735,6 +735,19 @@ TEST_CASE("A handoff that names no theme leaves the helper to follow the system"
     clear_updater_cache_dir();
 }
 
+TEST_CASE("A handoff that omits a field reads it as empty", "[UpdateHandoff]")
+{
+    ScopedTemporaryDir dir;
+    set_updater_cache_dir(dir.path().string());
+    write_text(updater_handoff_path(), R"({"version":"2.4.0"})");
+
+    UpdateHandoff read;
+    CHECK(read_handoff(read));
+    CHECK(read.install_root.empty());
+
+    clear_updater_cache_dir();
+}
+
 TEST_CASE("An install record round-trips with the install it describes", "[UpdateHandoff]")
 {
     InstallRecord written;

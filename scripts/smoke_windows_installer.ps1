@@ -58,10 +58,9 @@ $arguments = @('/S', '--tree-named', "/D=$Tree")
 try {
     Write-Host "installing $Installer into $Tree"
     $install = Start-Process -FilePath $Installer -ArgumentList $arguments -Wait -PassThru
-    # 0 is a finished install. 5 is one that finished and left the previous tree
-    # behind, which cannot happen on a clean machine but is still a success.
-    if ($install.ExitCode -notin 0, 5) {
-        throw "the installer exited $($install.ExitCode); 2 means nothing was written, 3 means the tree is half replaced, 4 means the elevated copy did not report"
+    # 0 is a finished install.
+    if ($install.ExitCode -ne 0) {
+        throw "the installer exited $($install.ExitCode); 2 means this run changed nothing, 3 means the new version is not in place, 4 means the elevated copy did not report"
     }
     Ok "the installer exited $($install.ExitCode)"
 
@@ -91,7 +90,7 @@ try {
 
     # A second run over the same tree is an upgrade, the path every user takes:
     # a payload file is replaced, and files the payload does not carry survive
-    # the swap and the uninstall.
+    # the upgrade.
     Write-Host 'upgrading over the same tree'
     $exe = Join-Path $Tree 'orca-slicer.exe'
     $original = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash
@@ -100,34 +99,33 @@ try {
     New-Item -ItemType Directory -Force -Path (Join-Path $Tree 'data_dir') | Out-Null
     Set-Content -LiteralPath (Join-Path $Tree 'data_dir\user-preset.ini') -Value 'keep me'
 
-    # A file the swap cannot move makes it fail halfway: it must roll back, keep
-    # data_dir out of .stage, and report 2 (nothing was written).
-    Write-Host 'upgrading with a file the swap cannot move'
+    # A file the uninstaller needs makes the old copy impossible to remove: the
+    # install must stop before writing, leave the tree intact, and report 2
+    # (nothing was changed).
+    Write-Host 'upgrading with a file the uninstaller cannot open'
     $hold = [System.IO.File]::Open((Join-Path $Tree 'uninstall.exe'), 'Open', 'Read', 'None')
     try {
-        $rolled_back = Start-Process -FilePath $Installer -ArgumentList $arguments -Wait -PassThru
+        $blocked = Start-Process -FilePath $Installer -ArgumentList $arguments -Wait -PassThru
     }
     finally {
         $hold.Dispose()
     }
-    if ($rolled_back.ExitCode -eq 2) { Ok 'the blocked swap rolled back and exited 2' }
-    else { Fail "the blocked swap exited $($rolled_back.ExitCode), expected 2" }
+    if ($blocked.ExitCode -eq 2) { Ok 'the blocked uninstall left the tree intact and exited 2' }
+    else { Fail "the blocked uninstall exited $($blocked.ExitCode), expected 2" }
     foreach ($name in $kept) {
-        if (Test-Path -LiteralPath (Join-Path $Tree $name)) { Ok "$name survived the rollback" }
-        else { Fail "the rollback moved $name away" }
+        if (Test-Path -LiteralPath (Join-Path $Tree $name)) { Ok "$name survived the failed uninstall" }
+        else { Fail "the failed uninstall moved $name away" }
     }
-    if (Test-Path -LiteralPath (Join-Path $Tree '.stage\data_dir')) { Fail 'the rollback left data_dir in .stage' }
-    else { Ok 'the rollback left nothing of data_dir in .stage' }
     if ((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -eq $original) { Ok 'the tree still holds the installed executable' }
-    else { Fail 'the rolled back tree does not hold the installed executable' }
+    else { Fail 'the failed uninstall did not keep the installed executable' }
 
     # Then a real upgrade: a payload file is replaced and the kept files stay.
     Set-Content -LiteralPath $exe -Value 'replaced by the upgrade' -NoNewline
     $upgrade = Start-Process -FilePath $Installer -ArgumentList $arguments -Wait -PassThru
-    if ($upgrade.ExitCode -notin 0, 5) {
-        # Say what the swap left, so a rolled back upgrade can be told from a half one.
+    if ($upgrade.ExitCode -ne 0) {
+        # Say what the upgrade left, so a failed one can be told from a half one.
         Write-Host ('tree: ' + ((Get-ChildItem -LiteralPath $Tree -Force | ForEach-Object Name) -join ', '))
-        throw "the upgrade exited $($upgrade.ExitCode); 2 means nothing was written, 3 means the tree is half replaced, 4 means the elevated copy did not report"
+        throw "the upgrade exited $($upgrade.ExitCode); 2 means this run changed nothing, 3 means the new version is not in place, 4 means the elevated copy did not report"
     }
     Ok "the upgrade exited $($upgrade.ExitCode)"
 

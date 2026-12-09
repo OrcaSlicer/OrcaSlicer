@@ -4,11 +4,12 @@
 ; A fresh install is per-user by default: $LOCALAPPDATA\Programs\OrcaSlicer, an
 ; entry in the user's own hive and shortcuts in the user's own profile. It writes
 ; nothing that needs a token, so it never asks for one, an in-app update of it is
-; promptless, and no write access has to be granted to anyone. A new install can
-; also be made for all users: on a new install the user types a folder outside
-; their profile, or /AllUsers or /CurrentUser set the starting tree, which is how
-; a silent caller chooses. The folder is the only place the scope is chosen, and a
-; run over an existing copy keeps the tree it started on.
+; promptless, and no write access has to be granted to anyone. An install can
+; also be made for all users: the user types a folder outside their profile, or
+; /AllUsers or /CurrentUser set the starting tree, which is how a silent caller
+; chooses. The folder is the only place the scope is chosen.
+; The folder page starts on the tree the record names, or on the per-user
+; default.
 ;
 ; An all-users tree is one outside this user's profile: Program Files, which every
 ; install the CPack installer made sits in, or any other shared folder a /D=
@@ -18,24 +19,29 @@
 ; relays the result. That is one prompt per update of an all-users tree, as the
 ; 2.5.x installer had.
 ;
-; The new tree is staged inside the target and the old children the payload
-; replaces are moved aside, so the old tree stays usable until a complete new one
-; exists and nothing outside $INSTDIR is written. A failed swap is rolled back.
+; Every run removes the previous copy first: the tree a record names that this
+; run replaces, then the target's own copy when a record names it. A tree no
+; record names is never removed. The helper's --uninstall names the tree it
+; replaces, so the fallback to another recorded tree cannot pick a second, live
+; install. The uninstaller removes exactly its payload, the shortcuts and the
+; entry, and keeps data_dir, which is not in its list. The new payload is then
+; written straight into the tree, with the executable last so the tree never
+; becomes runnable half-written; a failure leaves part of the payload and no
+; executable, and the next run overwrites it.
 ; A caller that names a tree tells this program it did so with --tree-named,
 ; because NSIS strips /D= from its own command line. /AllUsers and
 ; /CurrentUser set the starting tree of a new install; neither changes a tree
 ; that /D=, --tree-named or a record already named.
 ; The exit codes the updater's helper reads:
-;   2  nothing was written by this run: the tree is in use, the stage failed,
-;      the elevation prompt was declined, a leftover of a crashed run could not
-;      be cleared, or a failed swap was rolled back
-;   3  the tree changed, the new one is not in place, and the rollback could not
-;      restore it either
+;   2  this run changed nothing: the tree is in use, the elevation prompt was
+;      declined, an existing copy could not be started to be removed, or a
+;      leftover of an older build could not be cleared
+;   3  the tree changed and the new version is not in place: the previous copy
+;      was removed, an uninstaller that started could not remove everything, or
+;      the extraction failed
 ;   4  the elevated copy this run started did not report its result: this run
 ;      waits for it (up to 30 minutes) and relays its code, and 4 is what it
 ;      says when none arrives
-;   5  the swap completed, but the previous tree could not be deleted and is
-;      still beside the new one
 ;
 ; Supplied with -D by the caller:
 ;   STAGE             install tree to package (required)
@@ -105,11 +111,7 @@ InstallDir "${PER_USER_DIR}"
 ; shortcuts and whether this run needs the token. The line above the field says
 ; what a shared folder means, and VerifyInstallDir asks once more before one is
 ; chosen.
-!define MUI_DIRECTORYPAGE_TEXT_TOP "A folder inside your profile installs for you alone, with no administrator rights. Any other folder installs for all users, and asks for administrator rights on every update."
-; Shown for a new install only. A run that starts on a tree which already holds
-; the executable updates that copy, so the page is skipped and the tree is used
-; as it is; /D= is how a caller names another tree.
-!define MUI_PAGE_CUSTOMFUNCTION_PRE SkipDirectoryPageForUpgrade
+!define MUI_DIRECTORYPAGE_TEXT_TOP "A folder inside your profile installs for you alone, with no administrator rights. Any other folder installs for all users, and asks for administrator rights each time the installer is run."
 ; Runs when the folder page is left: it decides the scope, asks before a shared
 ; tree is taken, and rejects a folder that is a mistake. See VerifyInstallDir.
 !define MUI_PAGE_CUSTOMFUNCTION_LEAVE VerifyInstallDir
@@ -151,8 +153,9 @@ Var AllUsers
 ; double-click look the same.
 Var TreeNamed
 
-; 1 when $INSTDIR was taken from an uninstall record, so an install is already
-; there and a new scope is not the user's to choose.
+; 1 when $INSTDIR was taken from an uninstall record. The folder page still
+; shows, so the user can change the scope there; this only records where the
+; starting tree came from.
 Var TreeFromRecord
 
 ; 1 when the caller's order or a record decides the tree: /D=, --tree-named or an
@@ -164,16 +167,31 @@ Var TreeCalled
 ; run already started on, so it compares the two.
 Var StartTree
 
-; 1 when this run started on a tree that already holds the executable. Saved in
-; .onInit, so a folder typed on a failed pass through the page cannot change it.
-Var DirPageSkipped
+; The recorded tree to remove before installing, when it is not the target: the
+; one a record names, or the one the helper passes in --uninstall. Empty when
+; there is nothing to remove.
+Var OldTree
+; 1 when OldTree needs the administrator token to be uninstalled.
+Var OldNeedsToken
+; 1 when this run removed the previous copy. A later failure is then a changed
+; tree, not a run that wrote nothing.
+Var OldRemoved
 
 ; /AllUsers (1), /CurrentUser (0), or -1 when neither was given. Only a new
 ; install obeys it: a tree a record names or /D= gives wins.
 Var ScopeSwitch
 
-; 1 when the new tree is in place but the old one could not be deleted.
-Var OldLeft
+; The names already in $INSTDIR when the payload goes in: the uninstaller kept
+; them, so they are not the payload and stay out of the list it reads back. The
+; file holds them one per line, because NSIS has no arrays.
+Var KeptFile
+; 0 when that temp file could not be written. The payload list is then left out
+; entirely, so the uninstaller's fallback - everything but data_dir - is used.
+Var KeptOk
+; 1 when this run removed the target's own previous copy. 0 means the tree was
+; fresh, copied, or left by a failed extraction, so the names already in it are
+; payload leftovers and only data_dir is kept.
+Var TargetFlushed
 
 ; The exit code this copy ends with, and the file a re-launched copy writes it
 ; to: ExecShell does not wait, so the copy that started it reads the file to
@@ -189,17 +207,27 @@ Var WaitTicks
 ; answers about, which is not always $INSTDIR. NSIS has no function locals, so the
 ; strings these helpers need live here.
 Var MachineRoot
+; The tree this user's own record names, "" when there is none. It is one of the
+; two trees a record can name and this run may remove; the machine record's tree
+; is in $MachineTree.
+Var RecordTree
+; The machine record's tree when it holds ${APP_EXE}, otherwise empty. It is
+; recorded beside the per-user one, so both trees a record names can be removed.
+Var MachineTree
 Var TreeProbe
 Var RegRoot
 Var RegChar
 Var RegLen
 Var RegTmp
 ; CheckPayloadName: 1 when a payload line is a plain top-level name, and the
-; character and offset it scans with. Separate from $R0-$R9, which the swap and
-; the uninstaller loop keep live across the check.
+; character and offset it scans with. Separate from $R0-$R9, which the
+; uninstaller loop keeps live across the check.
 Var PayloadSafe
 Var PayloadChar
 Var PayloadIndex
+; 1 when a name in the payload list was still there after its removal, so the
+; list is kept for a rerun instead of falling back to "everything but data_dir".
+Var PayloadLeft
 
 ; Separators at the end are not part of the tree: "C:\Apps\OrcaSlicer\" and
 ; "C:\Apps\OrcaSlicer" name one directory. Both separators are trimmed, as the
@@ -222,8 +250,8 @@ trim_root_done_${Tag}:
 !macroend
 
 ; A payload line names one top-level entry of the install tree. The list lives
-; in the tree and is read back by an elevated update and uninstall, so a line
-; that could name another path is refused: a separator, a drive letter, a
+; in the tree and is read back by the uninstaller, which may run elevated, so a
+; line that could name another path is refused: a separator, a drive letter, a
 ; wildcard, a trailing dot or space, or a "." / ".." entry. Sets $PayloadSafe to
 ; 1 when the name is safe. Tag keeps the labels unique per insertion.
 !macro CheckPayloadName Name Tag
@@ -254,12 +282,12 @@ payload_name_done_${Tag}:
 
 ; A tree path with ".." is not resolved before the profile test compares
 ; prefixes, so it would be decided as if it were another path. Sets $0 to 1
-; when $INSTDIR holds one. Tag keeps the labels unique per insertion.
-!macro FindTreeDots Tag
+; when ${Root} holds one. Tag keeps the labels unique per insertion.
+!macro FindTreeDots Tag Root
   StrCpy $0 0
   StrCpy $R9 0
 find_tree_dots_${Tag}:
-  StrCpy $R8 $INSTDIR 2 $R9
+  StrCpy $R8 ${Root} 2 $R9
   StrCmp $R8 "" find_tree_dots_done_${Tag}
   StrCmp $R8 ".." find_tree_dots_found_${Tag}
   IntOp $R9 $R9 + 1
@@ -270,7 +298,11 @@ find_tree_dots_done_${Tag}:
 !macroend
 
 ; Both places that refuse a ".." tree show this.
-!define TREE_DOTS_MESSAGE "The folder $INSTDIR contains two dots in a row, which this installer does not read as a path.$\r$\n$\r$\nName the folder to install into without them. Nothing was changed."
+!macro TreeDotsMessage Path
+  MessageBox MB_OK|MB_ICONSTOP \
+    "The folder ${Path} contains two dots in a row, which this installer does not read as a path.$\r$\n$\r$\nName the folder to install into without them. Nothing was changed." \
+    /SD IDOK
+!macroend
 
 ; The tree one uninstall record names, read in the current registry view: the
 ; InstallLocation value, else the default value the CPack-era installer wrote,
@@ -550,7 +582,10 @@ FunctionEnd
 Function .onInit
   StrCpy $AllUsers 0
   StrCpy $TreeFromRecord 0
-  StrCpy $OldLeft 0
+  StrCpy $RecordTree ""
+  StrCpy $MachineTree ""
+  StrCpy $OldRemoved 0
+  StrCpy $TargetFlushed 0
   StrCpy $ExitCode 0
   StrCpy $ResultWritten 0
   ; Set only when a copy that waits for the result started this one.
@@ -571,6 +606,41 @@ oninit_tree_named_find:
 oninit_tree_named_set:
   StrCpy $TreeNamed 1
 oninit_tree_named_done:
+
+  ; The helper names the tree this update replaces, which is its own tree. Naming
+  ; it keeps the installer from falling back to another tree a record names, such
+  ; as a second, live install. The value is quoted by the helper; a bare one ends
+  ; at the next space.
+  StrCpy $R9 0
+oninit_uninstall_find:
+  StrCpy $R8 $R0 12 $R9
+  StrCmp $R8 "" oninit_uninstall_done
+  StrCmp $R8 "--uninstall=" oninit_uninstall_set
+  IntOp $R9 $R9 + 1
+  Goto oninit_uninstall_find
+oninit_uninstall_set:
+  IntOp $R9 $R9 + 12
+  StrCpy $R8 $R0 1 $R9
+  StrCmp $R8 "$\"" oninit_uninstall_quoted
+  StrCpy $OldTree ""
+oninit_uninstall_bare:
+  StrCpy $R7 $R0 1 $R9
+  StrCmp $R7 "" oninit_uninstall_done
+  StrCmp $R7 " " oninit_uninstall_done
+  StrCpy $OldTree "$OldTree$R7"
+  IntOp $R9 $R9 + 1
+  Goto oninit_uninstall_bare
+oninit_uninstall_quoted:
+  IntOp $R9 $R9 + 1
+  StrCpy $OldTree ""
+oninit_uninstall_quote_loop:
+  StrCpy $R7 $R0 1 $R9
+  StrCmp $R7 "" oninit_uninstall_done
+  StrCmp $R7 "$\"" oninit_uninstall_done
+  StrCpy $OldTree "$OldTree$R7"
+  IntOp $R9 $R9 + 1
+  Goto oninit_uninstall_quote_loop
+oninit_uninstall_done:
 
   ; /AllUsers and /CurrentUser set the starting tree of a new install; the last
   ; one wins.
@@ -601,11 +671,16 @@ oninit_scope_done:
   ; on. A tree the caller named is never retargeted.
   !insertmacro TrimRoot $INSTDIR init
 
-  ; Read after the tree is settled, so a record is only read for a path this run
-  ; can use.
+  ; Read after the tree is settled. The record is read even when the caller
+  ; named a tree, because it names the copy this run removes before installing
+  ; the new one. It only moves $INSTDIR when the caller named none.
   Call GetMachineRoot
-  StrCmp $TreeNamed "1" oninit_tree_known
-  StrCmp $INSTDIR "${PER_USER_DIR}" 0 oninit_tree_known
+  ; Both records can name a live install at once, and the gate below keeps
+  ; either tree, so the machine one is recorded on its own.
+  StrCmp $MachineRoot "" oninit_machine_tree_done
+  IfFileExists "$MachineRoot\${APP_EXE}" 0 oninit_machine_tree_done
+  StrCpy $MachineTree $MachineRoot
+oninit_machine_tree_done:
 
   ; This user's own record is only followed when its tree is in this user's
   ; profile. The record is user-writable, and a tree outside the profile would
@@ -614,34 +689,51 @@ oninit_scope_done:
   StrCpy $TreeProbe ""
   ReadRegStr $TreeProbe HKCU "${UNINST_KEY}" "InstallLocation"
   !insertmacro TrimRoot $TreeProbe init_user
-  StrCmp $TreeProbe "" oninit_tree_machine
+  StrCmp $TreeProbe "" oninit_record_machine
   !insertmacro InUserProfile record
-  StrCmp $0 "1" 0 oninit_tree_machine
-  ; The record names the default tree: follow it only when the tree is there, so
-  ; an entry left by a deleted copy cannot hide the all-users install below.
-  StrCmp $TreeProbe $INSTDIR oninit_tree_default
-  IfFileExists "$TreeProbe\${APP_EXE}" 0 oninit_tree_machine
+  StrCmp $0 "1" 0 oninit_record_machine
+  IfFileExists "$TreeProbe\${APP_EXE}" 0 oninit_record_machine
+  ; Where the record points is the tree this run may remove, whether or not the
+  ; caller named a tree of its own.
+  StrCpy $RecordTree $TreeProbe
+  ; The helper names the old tree itself; the record must not replace it.
+  StrCmp $OldTree "" 0 oninit_record_user_named
+  StrCpy $OldTree $TreeProbe
+oninit_record_user_named:
+  StrCmp $TreeNamed "1" oninit_tree_known
+  StrCmp $INSTDIR "${PER_USER_DIR}" 0 oninit_tree_known
   StrCpy $INSTDIR $TreeProbe
   StrCpy $TreeFromRecord 1
   Goto oninit_tree_known
-oninit_tree_default:
-  IfFileExists "$TreeProbe\${APP_EXE}" 0 oninit_tree_machine
-  StrCpy $TreeFromRecord 1
-  Goto oninit_tree_known
 
-oninit_tree_machine:
-  StrCmp $MachineRoot "" oninit_tree_known
-  IfFileExists "$MachineRoot\${APP_EXE}" 0 oninit_tree_known
-  StrCpy $INSTDIR $MachineRoot
+oninit_record_machine:
+  StrCmp $MachineTree "" oninit_tree_known
+  StrCpy $RecordTree $MachineTree
+  StrCmp $OldTree "" 0 oninit_record_machine_named
+  StrCpy $OldTree $MachineTree
+oninit_record_machine_named:
+  StrCmp $TreeNamed "1" oninit_tree_known
+  StrCmp $INSTDIR "${PER_USER_DIR}" 0 oninit_tree_known
+  StrCpy $INSTDIR $MachineTree
   StrCpy $TreeFromRecord 1
 oninit_tree_known:
 
+  ; Only a tree a record names holds an install this program may remove. A tree
+  ; the helper passed in --uninstall that no record names belongs to someone
+  ; else, and an unrecorded tree must never be removed from under it. Either
+  ; record's tree is recorded: a per-user and an all-users install can both be
+  ; live, and an update of either removes the one it names.
+  StrCmp $OldTree $RecordTree oninit_old_recorded
+  StrCmp $OldTree $MachineTree oninit_old_recorded
+  StrCpy $OldTree ""
+oninit_old_recorded:
+
   ; This covers the default, /D= and a record. A folder typed on the page is
   ; checked by VerifyInstallDir.
-  !insertmacro FindTreeDots init
+  !insertmacro FindTreeDots init $INSTDIR
   StrCmp $0 "1" 0 oninit_dots_done
   !insertmacro SetResult 2 tree_dots
-  MessageBox MB_OK|MB_ICONSTOP "${TREE_DOTS_MESSAGE}" /SD IDOK
+  !insertmacro TreeDotsMessage $INSTDIR
   Abort
 oninit_dots_done:
 
@@ -675,12 +767,25 @@ oninit_switch_done:
   ; types, but not one the caller or a record already named.
   StrCpy $StartTree $INSTDIR
 
-  ; 1 when this run started on a tree that already holds an install. Saved now,
-  ; so a folder typed on a failed pass through the page cannot change the answer.
-  StrCpy $DirPageSkipped 0
-  IfFileExists "$INSTDIR\${APP_EXE}" 0 oninit_dir_page_done
-  StrCpy $DirPageSkipped 1
-oninit_dir_page_done:
+  ; The old copy this run removes. It is trimmed and scanned like the target,
+  ; because the uninstaller runs from it.
+  StrCpy $OldNeedsToken 0
+  StrCmp $OldTree "" oninit_old_done
+  !insertmacro TrimRoot $OldTree old_trim
+  StrCmp $OldTree $INSTDIR oninit_old_done
+  !insertmacro FindTreeDots old $OldTree
+  StrCmp $0 "1" 0 oninit_old_dots_done
+  !insertmacro SetResult 2 old_dots
+  !insertmacro TreeDotsMessage $OldTree
+  Abort
+oninit_old_dots_done:
+  IfFileExists "$OldTree\${APP_EXE}" 0 oninit_old_done
+  StrCpy $TreeProbe $OldTree
+  !insertmacro InUserProfile old_token
+  StrCmp $0 "1" oninit_old_done
+  IfFileExists "$OldTree\${UNINST_EXE}" 0 oninit_old_done
+  StrCpy $OldNeedsToken 1
+oninit_old_done:
 
   ; The scope follows the folder. A tree inside this user's profile is a per-user
   ; install: the user's own hive and the user's own shortcuts, no token. Any
@@ -697,6 +802,9 @@ FunctionEnd
 ; directory page hands over a tree that needs a token.
 Function ElevateIfNeeded
   StrCmp $AllUsers "1" elevate_wanted
+  ; A machine-wide copy must be removed with the token even when the new target
+  ; is per-user.
+  StrCmp $OldNeedsToken "1" elevate_wanted
   ; A per-user tree the user cannot write still needs the token to install into;
   ; it stays a per-user install either way.
   Call CanWriteInstDir
@@ -744,7 +852,7 @@ elevate_wait_read:
   ; never deleted here, only when a code was read or the wait timed out.
   StrCmp $R1 "" elevate_wait_retry
   Delete "$ResultPath"
-  ; The codes are one digit: 0, 2, 3, 5.
+  ; The codes are one digit: 0, 2 and 3.
   StrCpy $R1 $R1 1
   SetErrorLevel $R1
   Quit
@@ -767,21 +875,11 @@ elevate_declined:
   StrCpy $ResultPath ""
   SetErrorLevel 2
   MessageBox MB_OK|MB_ICONSTOP \
-    "OrcaSlicer cannot be installed to $INSTDIR without administrator rights.$\r$\n$\r$\nNothing was changed." \
+    "Administrator rights were declined, so nothing was changed.$\r$\n$\r$\nRun the installer again and allow it when Windows asks." \
     /SD IDOK
   Abort
 
 elevate_done:
-FunctionEnd
-
-; Runs before the folder page. The page is shown only when this run started on a
-; tree that holds no executable; .onInit saved that answer, so a folder typed on
-; a failed pass cannot skip the checks below. A caller that wants another tree
-; names it with /D=, which this page never sees.
-Function SkipDirectoryPageForUpgrade
-  StrCmp $DirPageSkipped "1" skip_dir_page_done
-  Abort
-skip_dir_page_done:
 FunctionEnd
 
 ; Runs when the directory page is left. The folder chosen here is the whole
@@ -794,9 +892,9 @@ FunctionEnd
 ; this never runs there.
 Function VerifyInstallDir
   ; A folder typed here was not scanned in .onInit.
-  !insertmacro FindTreeDots verify_dir
+  !insertmacro FindTreeDots verify_dir $INSTDIR
   StrCmp $0 "1" 0 verify_dir_dots_done
-  MessageBox MB_OK|MB_ICONSTOP "${TREE_DOTS_MESSAGE}" /SD IDOK
+  !insertmacro TreeDotsMessage $INSTDIR
   Abort
 verify_dir_dots_done:
 
@@ -842,6 +940,12 @@ FunctionEnd
 ; left alone. MUI2 calls this from its own .onUserAbort.
 Function OnInstallAbort
   StrCmp $ResultWritten "1" on_user_abort_done
+  ; After the old copy is removed, a cancelled run leaves no application, so it
+  ; is not the "nothing was written" code.
+  StrCmp $OldRemoved "1" 0 on_user_abort_none
+  !insertmacro SetResult 3 user_abort_removed
+  Goto on_user_abort_done
+on_user_abort_none:
   !insertmacro SetResult 2 user_abort
 on_user_abort_done:
 FunctionEnd
@@ -856,11 +960,10 @@ apply_scope_done:
 FunctionEnd
 
 Section "!${APP_NAME}"
-  ; An installer that starts while OrcaSlicer runs from $INSTDIR would move the
-  ; tree out from under a live process, and Windows refuses to rename a mapped
-  ; image, so the swap would stop halfway. The probe is a rename aside and
-  ; back. It closes the window between the helper's own process check and the
-  ; UAC consent.
+  ; An installer that starts while OrcaSlicer runs from $INSTDIR would write
+  ; over a mapped executable, and Windows refuses that, so the extraction would
+  ; stop partway. The probe is a rename aside and back. It closes the window
+  ; between the helper's own process check and the UAC consent.
   IfFileExists "$INSTDIR\${APP_EXE}" 0 probe_done
   ClearErrors
   Rename "$INSTDIR\${APP_EXE}" "$INSTDIR\${APP_EXE}.running-probe"
@@ -870,174 +973,256 @@ Section "!${APP_NAME}"
   IfErrors probe_stuck
 probe_done:
 
-  ; The new tree is staged inside the target, so no write outside $INSTDIR is
-  ; needed and the old one stays as it is until a complete new one exists. A
-  ; stage left behind by an earlier failed run is removed first, and one that
-  ; cannot be cleared stops the install here rather than merging with this
-  ; payload.
+  ; Every run replaces the old copy from scratch. The recorded tree this run
+  ; replaces is removed first when it differs from the target, then the target's
+  ; own copy. The uninstaller keeps data_dir and removes the shortcuts and the
+  ; entry; the install writes them again below.
+  ;
+  ; _?= makes the uninstaller run in place instead of copying itself to $TEMP
+  ; and returning at once, so ExecWait really waits for the removal. It runs
+  ; from the tree it removes, so it cannot delete its own executable; that is
+  ; deleted here, after it returns.
+  StrCmp $OldTree "" uninstall_target
+  StrCmp $OldTree $INSTDIR uninstall_target
+  IfFileExists "$OldTree\${APP_EXE}" 0 uninstall_target
+  IfFileExists "$OldTree\${UNINST_EXE}" 0 uninstall_target
+  ; The same rename probe as the target's below: Windows refuses to write over
+  ; a mapped executable, and the uninstaller would stop partway.
+  ClearErrors
+  Rename "$OldTree\${APP_EXE}" "$OldTree\${APP_EXE}.running-probe"
+  IfErrors uninstall_old_running
+  ClearErrors
+  Rename "$OldTree\${APP_EXE}.running-probe" "$OldTree\${APP_EXE}"
+  IfErrors uninstall_old_running
+  ClearErrors
+  ExecWait '"$OldTree\${UNINST_EXE}" /S _?=$OldTree' $0
+  IfErrors uninstall_old_blocked
+  StrCmp $0 "0" 0 uninstall_old_failed
+  ; An uninstaller can exit 0 and still leave the executable, when a running
+  ; copy or a scanner holds it.
+  IfFileExists "$OldTree\${APP_EXE}" uninstall_old_failed
+  Delete "$OldTree\${UNINST_EXE}"
+  ; Only an empty folder goes: data_dir keeps the tree alive until it is moved.
+  RMDir "$OldTree"
+  StrCpy $OldRemoved 1
+  Goto uninstall_target
+
+uninstall_target:
+  ; Only a tree a record names is uninstalled, so the installer never runs
+  ; another folder's uninstall.exe. Either record's tree counts, because a
+  ; per-user and an all-users install can both be live; with no record at all
+  ; neither tree matches and the tree is left alone.
+  StrCmp $INSTDIR $RecordTree uninstall_target_recorded
+  StrCmp $INSTDIR $MachineTree uninstall_target_recorded
+  Goto uninstalled
+uninstall_target_recorded:
+  IfFileExists "$INSTDIR\${APP_EXE}" 0 uninstalled
+  IfFileExists "$INSTDIR\${UNINST_EXE}" 0 uninstalled
+  ClearErrors
+  ExecWait '"$INSTDIR\${UNINST_EXE}" /S _?=$INSTDIR' $0
+  IfErrors uninstall_target_blocked
+  StrCmp $0 "0" 0 uninstall_target_failed
+  IfFileExists "$INSTDIR\${APP_EXE}" uninstall_target_failed
+  Delete "$INSTDIR\${UNINST_EXE}"
+  StrCpy $OldRemoved 1
+  StrCpy $TargetFlushed 1
+  Goto uninstalled
+
+uninstall_old_running:
+  ; Nothing was written: the copy is still there and this run did not touch it.
+  !insertmacro SetResult 2 uninstall_old_running
+  MessageBox MB_OK|MB_ICONSTOP \
+    "OrcaSlicer is running from $OldTree.$\r$\n$\r$\nClose it, then run the installer again. Nothing was changed." \
+    /SD IDOK
+  Abort
+
+uninstall_old_blocked:
+  ; It could not start, so the copy in that tree is untouched.
+  !insertmacro SetResult 2 uninstall_old_blocked
+  MessageBox MB_OK|MB_ICONSTOP \
+    "The existing OrcaSlicer copy in $OldTree could not be started to remove it.$\r$\n$\r$\nClose OrcaSlicer, then run the installer again. Nothing was changed." \
+    /SD IDOK
+  Abort
+
+uninstall_old_failed:
+  ; It started, so some of that copy's files may already be gone: the tree is
+  ; not in the state a "nothing was changed" message describes.
+  !insertmacro SetResult 3 uninstall_old_half
+  MessageBox MB_OK|MB_ICONSTOP \
+    "The existing OrcaSlicer copy in $OldTree could not be removed completely, and the new version was not installed.$\r$\n$\r$\nClose any OrcaSlicer window, then run the installer again." \
+    /SD IDOK
+  Abort
+
+uninstall_target_blocked:
+  ; A copy that cannot run leaves the tree as it was, but a run that already
+  ; removed the old tree has still changed the machine, so it is not code 2.
+  StrCmp $OldRemoved "1" 0 uninstall_target_blocked_kept
+  !insertmacro SetResult 3 uninstall_target_blocked_removed
+  MessageBox MB_OK|MB_ICONSTOP \
+    "The previous OrcaSlicer copy in $OldTree was already removed, and the copy in $INSTDIR could not be started to remove it.$\r$\n$\r$\nClose OrcaSlicer, then run the installer again. The new version is not installed." \
+    /SD IDOK
+  Abort
+uninstall_target_blocked_kept:
+  !insertmacro SetResult 2 uninstall_target_blocked
+  MessageBox MB_OK|MB_ICONSTOP \
+    "The previous OrcaSlicer copy in $INSTDIR could not be started to remove it.$\r$\n$\r$\nClose OrcaSlicer, then run the installer again. Nothing was changed." \
+    /SD IDOK
+  Abort
+
+uninstall_target_failed:
+  ; A copy that stopped after its files went is not a clean "nothing was
+  ; changed": the tree may be half gone, and the new one is not in place.
+  IfFileExists "$INSTDIR\${APP_EXE}" 0 uninstall_target_partly
+  !insertmacro SetResult 3 uninstall_target_kept
+  MessageBox MB_OK|MB_ICONSTOP \
+    "The previous OrcaSlicer copy in $INSTDIR could not be removed completely, and the new version was not installed.$\r$\n$\r$\nClose any OrcaSlicer window, then run the installer again." \
+    /SD IDOK
+  Abort
+uninstall_target_partly:
+  !insertmacro SetResult 3 uninstall_target_gone
+  MessageBox MB_OK|MB_ICONSTOP \
+    "The previous OrcaSlicer copy in $INSTDIR was partly removed and the new version was not installed. Run the installer again." \
+    /SD IDOK
+  Abort
+
+uninstalled:
+  CreateDirectory "$INSTDIR"
+
+  ; A move from another tree carries the user's data across, so the install the
+  ; user replaces keeps its settings. The rename is instant on one drive; across
+  ; drives the folder is made and copied into, and a copy that fails leaves the
+  ; old folder where it is. Done before the snapshot, so it counts as kept.
+  StrCmp $OldTree "" uninstalled_carried
+  StrCmp $OldTree $INSTDIR uninstalled_carried
+  IfFileExists "$OldTree\data_dir" 0 uninstalled_carried
+  IfFileExists "$INSTDIR\data_dir" uninstalled_carried
+  ClearErrors
+  Rename "$OldTree\data_dir" "$INSTDIR\data_dir"
+  IfErrors 0 uninstalled_carried
+  ClearErrors
+  CreateDirectory "$INSTDIR\data_dir"
+  CopyFiles /SILENT "$OldTree\data_dir\*.*" "$INSTDIR\data_dir"
+uninstalled_carried:
+
+  ; A stage or an .old tree left by an older build's swap is cleared first.
+  ; This run writes neither, and anything that cannot be cleared stops the
+  ; install before the payload goes into the tree.
   RMDir /r "$INSTDIR\.stage"
-  IfFileExists "$INSTDIR\.stage\*.*" install_failed
-  ; An .old tree is a swap that stopped before the new children went up. This
-  ; run replaces the tree from the artifact, so the leftover is cleared and the
-  ; extraction below is the whole recovery. If it survives, nothing here has
-  ; been written yet, so it is the "nothing was written" code, not a swap.
+  IfFileExists "$INSTDIR\.stage\*.*" old_stuck
   RMDir /r "$INSTDIR\.old"
   IfFileExists "$INSTDIR\.old\*.*" old_stuck
 
-  SetOutPath "$INSTDIR\.stage"
+  ; The names already in the tree are what the uninstaller kept: a data_dir
+  ; folder, a file the user keeps beside the application. They are this tree's,
+  ; not the payload's, so they stay out of the list the uninstaller reads back.
+  ; NSIS has no arrays, so the names go to a file. A tree this run did not
+  ; uninstall holds payload leftovers instead, so only data_dir is kept there.
+  StrCpy $KeptOk 1
   ClearErrors
-  File /r "${STAGE}\*.*"
+  GetTempFileName $KeptFile
+  IfErrors kept_failed
+  ClearErrors
+  FileOpen $9 "$KeptFile" w
+  IfErrors kept_failed
+  StrCmp $TargetFlushed "0" kept_flushed
+  FindFirst $R0 $R1 "$INSTDIR\*.*"
+  kept_collect:
+    StrCmp $R1 "" kept_collected
+    StrCmp $R1 "." kept_collect_next
+    StrCmp $R1 ".." kept_collect_next
+    ClearErrors
+    FileWrite $9 "$R1$\r$\n"
+    IfErrors kept_write_bad
+  kept_collect_next:
+    FindNext $R0 $R1
+    Goto kept_collect
+  kept_collected:
+  FindClose $R0
+  Goto kept_written
+kept_flushed:
+  ClearErrors
+  FileWrite $9 "data_dir$\r$\n"
+  IfErrors kept_write_bad
+kept_written:
+  FileClose $9
+  Goto kept_done
+kept_write_bad:
+  FileClose $9
+kept_failed:
+  ; Without the list every name counts as payload, so the uninstaller's own
+  ; fallback, everything but data_dir, is used. That is the safe direction.
+  StrCpy $KeptOk 0
+kept_done:
+
+  ; The payload goes straight into the tree, with the executable left for last
+  ; so the tree never becomes runnable half-written and a failure leaves no
+  ; executable behind. A write that cannot overwrite a file leaves the error
+  ; flag set for the test below instead of stopping the run with a dialog.
+  SetOutPath "$INSTDIR"
+  ClearErrors
+  SetOverwrite try
+  File /r /x ${APP_EXE} "${STAGE}\*.*"
+  IfErrors install_failed
+  ClearErrors
+  File "/oname=${APP_EXE}" "${STAGE}\${APP_EXE}"
+  IfErrors install_failed
+  SetOverwrite on
+  IfFileExists "$INSTDIR\${APP_EXE}" 0 install_failed
+
+  ; Written after the payload, so a failed extraction never leaves an
+  ; uninstaller that names a half-written tree.
+  WriteUninstaller "$INSTDIR\${UNINST_EXE}"
   IfErrors install_failed
 
-  ; Written into the stage rather than into the final tree: a failure here
-  ; happens while the old tree is intact, so it is a "nothing was written"
-  ; failure (exit code 2) rather than one that lands after the swap.
-  WriteUninstaller "$INSTDIR\.stage\${UNINST_EXE}"
-  IfErrors install_failed
-  IfFileExists "$INSTDIR\.stage\${APP_EXE}" 0 install_failed
+  ; SetOutPath made the tree the working directory; leave it, so this process
+  ; holds no handle on the folder.
+  SetOutPath "$TEMP"
 
   ; The uninstaller removes only what this installer wrote, so the payload's
-  ; top-level names are listed in the tree as it is installed. A folder the
-  ; user keeps beside the application (data_dir holds the presets) is not in
-  ; the list and survives both an update and an uninstall.
-  FileOpen $9 "$INSTDIR\.stage\.payload" w
-  IfErrors install_failed
-  FindFirst $R0 $R1 "$INSTDIR\.stage\*.*"
+  ; top-level names are listed in the tree: every name there now that was not
+  ; there before the extraction. The executable and the uninstaller are named
+  ; too, because a tree with no uninstaller of its own may already have carried
+  ; them; a name written twice only gets deleted twice. Without the kept-name
+  ; file the list is left out, and the uninstaller then removes everything but
+  ; data_dir.
+  StrCmp $KeptOk "0" payload_list_done
+  ClearErrors
+  FileOpen $9 "$INSTDIR\.payload" w
+  IfErrors payload_list_done
+  FindFirst $R0 $R1 "$INSTDIR\*.*"
   payload_write:
-    StrCmp $R1 "" payload_write_done
+    StrCmp $R1 "" payload_written
     StrCmp $R1 "." payload_write_next
     StrCmp $R1 ".." payload_write_next
     StrCmp $R1 ".payload" payload_write_next
+    ClearErrors
+    FileOpen $8 "$KeptFile" r
+    IfErrors payload_keep
+  payload_kept_check:
+    FileRead $8 $R2
+    StrCmp $R2 "" payload_kept_done
+    StrCmp $R2 "$R1$\r$\n" payload_kept_skip
+    StrCmp $R2 "$R1$\n" payload_kept_skip
+    StrCmp $R2 "$R1$\r" payload_kept_skip
+    StrCmp $R2 "$R1" payload_kept_skip
+    Goto payload_kept_check
+  payload_kept_done:
+    FileClose $8
+  payload_keep:
     FileWrite $9 "$R1$\r$\n"
+    Goto payload_write_next
+  payload_kept_skip:
+    FileClose $8
   payload_write_next:
     FindNext $R0 $R1
     Goto payload_write
-  payload_write_done:
+  payload_written:
   FindClose $R0
+  FileWrite $9 "${APP_EXE}$\r$\n"
+  FileWrite $9 "${UNINST_EXE}$\r$\n"
   FileClose $9
-
-  ; SetOutPath made the stage the working directory, and Windows refuses to
-  ; rename a directory the process sits in. Leave it before any child moves.
-  SetOutPath "$TEMP"
-
-  ; The names of the payload that is installed now, read before it is moved
-  ; aside: a file this version no longer ships is still the old install's, and
-  ; it goes with it instead of being left behind for good.
-  StrCpy $R2 0
-  IfFileExists "$INSTDIR\.payload" 0 old_payload_read_done
-  ; The last FindNext above left the error flag set. Without this, IfErrors
-  ; below skips the read and the FileClose, and the open handle makes the
-  ; swap's rename of .payload fail.
-  ClearErrors
-  FileOpen $9 "$INSTDIR\.payload" r
-  IfErrors old_payload_read_done
-  old_payload_read:
-    FileRead $9 $R1
-    StrCmp $R1 "" old_payload_read_close
-    ${TrimNewLines} $R1 $R1
-    StrCmp $R1 "" old_payload_read
-    !insertmacro CheckPayloadName $R1 old_payload
-    StrCmp $PayloadSafe "0" old_payload_read
-    Push $R1
-    IntOp $R2 $R2 + 1
-    Goto old_payload_read
-  old_payload_read_close:
-  FileClose $9
-old_payload_read_done:
-
-  ; Nothing is removed before the new tree is complete: a child of the old tree
-  ; is moved aside only when the payload carries a name of its own. Anything
-  ; else in the tree - a data_dir folder, a file the user keeps there - is not
-  ; this installer's to delete. The stage is enumerated, not the tree, so a
-  ; rename cannot skip entries of the directory being read.
-  CreateDirectory "$INSTDIR\.old"
-  FindFirst $R0 $R1 "$INSTDIR\.stage\*.*"
-  swap_aside:
-    StrCmp $R1 "" swap_aside_done
-    StrCmp $R1 "." swap_aside_next
-    StrCmp $R1 ".." swap_aside_next
-    IfFileExists "$INSTDIR\$R1" swap_aside_move
-    ; An empty directory is still there under this form.
-    IfFileExists "$INSTDIR\$R1\*.*" 0 swap_aside_next
-  swap_aside_move:
-    ; FindNext leaves the error flag set when the enumeration ends, and nothing
-    ; between there and here clears it. Each rename is checked on its own, so it
-    ; is cleared first, as every other rename in this file does.
-    ClearErrors
-    Rename "$INSTDIR\$R1" "$INSTDIR\.old\$R1"
-    IfErrors swap_failed
-  swap_aside_next:
-    FindNext $R0 $R1
-    Goto swap_aside
-  swap_aside_done:
-  FindClose $R0
-
-  ; Then the rest of the installed payload, which the stage no longer carries.
-  swap_aside_old:
-    StrCmp $R2 0 swap_aside_old_done
-    Pop $R1
-    IntOp $R2 $R2 - 1
-    IfFileExists "$INSTDIR\$R1" swap_aside_old_move
-    IfFileExists "$INSTDIR\$R1\*.*" 0 swap_aside_old
-  swap_aside_old_move:
-    ClearErrors
-    Rename "$INSTDIR\$R1" "$INSTDIR\.old\$R1"
-    IfErrors swap_aside_old_failed
-    Goto swap_aside_old
-  swap_aside_old_failed:
-    ; Names still on the stack are drained before the rollback, which collects
-    ; its own.
-    StrCmp $R2 0 swap_failed
-    Pop $R9
-    IntOp $R2 $R2 - 1
-    Goto swap_aside_old_failed
-  swap_aside_old_done:
-
-  ; The staged children go up the same way, with the executable last, so the
-  ; tree never becomes runnable before what it needs is in place.
-  StrCpy $R2 0
-  FindFirst $R0 $R1 "$INSTDIR\.stage\*.*"
-  swap_up_collect:
-    StrCmp $R1 "" swap_up_collected
-    StrCmp $R1 "." swap_up_collect_next
-    StrCmp $R1 ".." swap_up_collect_next
-    StrCmp $R1 "${APP_EXE}" swap_up_collect_next
-    Push $R1
-    IntOp $R2 $R2 + 1
-  swap_up_collect_next:
-    FindNext $R0 $R1
-    Goto swap_up_collect
-  swap_up_collected:
-  FindClose $R0
-
-  swap_up:
-    StrCmp $R2 0 swap_up_done
-    Pop $R1
-    IntOp $R2 $R2 - 1
-    ClearErrors
-    Rename "$INSTDIR\.stage\$R1" "$INSTDIR\$R1"
-    IfErrors swap_up_failed
-    Goto swap_up
-  swap_up_failed:
-    ; The collected names still on the stack are drained before the rollback,
-    ; which collects its own.
-    StrCmp $R2 0 swap_failed
-    Pop $R9
-    IntOp $R2 $R2 - 1
-    Goto swap_up_failed
-  swap_up_done:
-  ClearErrors
-  Rename "$INSTDIR\.stage\${APP_EXE}" "$INSTDIR\${APP_EXE}"
-  IfErrors swap_failed
-  RMDir "$INSTDIR\.stage"
-
-  ; The old tree is thrown away only once the new one is in place. A file
-  ; something still holds open keeps its copy in .old; the next run clears it,
-  ; and the install is finished either way, so 5 says "done, leftover beside it"
-  ; rather than a failure.
-  RMDir /r "$INSTDIR\.old"
-  IfFileExists "$INSTDIR\.old\*.*" old_left
-  IfFileExists "$INSTDIR\${APP_EXE}" 0 swap_failed
+payload_list_done:
+  Delete "$KeptFile"
 
 installed:
 
@@ -1085,14 +1270,9 @@ installed_user:
   !insertmacro WriteAppsEntry HKCU
 installed_written:
 
-  ; Only an old tree that a held file kept beside the new one is reported, and
-  ; after the entry and the shortcuts are written: the install did finish.
-  ; The result is written here, so a copy waiting for this one reports the
-  ; install, not the finish page that comes after it.
-  StrCmp $OldLeft "1" 0 section_result
-  !insertmacro SetResult 5 section_left
-  Goto section_done
-section_result:
+  ; The result is written here, after the entry and the shortcuts, so a copy
+  ; waiting for this one reports the install, not the finish page that comes
+  ; after it.
   !insertmacro SetResult 0 section_done
   Goto section_done
 
@@ -1115,100 +1295,36 @@ probe_stuck:
   Abort
 
 install_failed:
-  ; The stage never became the install, so the tree in $INSTDIR, if there is
-  ; one, was not touched.
-  !insertmacro SetResult 2 install_failed
+  ; The extraction started, so the tree may already hold part of the payload;
+  ; the executable is written last, which is why it is not installed either way.
+  StrCmp $OldRemoved "1" 0 install_failed_kept
+  !insertmacro SetResult 3 install_failed_removed
   MessageBox MB_OK|MB_ICONSTOP \
-    "OrcaSlicer could not be written to $INSTDIR.$\r$\n$\r$\nNothing was changed; an installed version, if any, is still there." \
+    "OrcaSlicer could not be written to $INSTDIR.$\r$\n$\r$\nThe previous version was already removed, so OrcaSlicer is not installed now. Run the installer again." \
+    /SD IDOK
+  Abort
+install_failed_kept:
+  !insertmacro SetResult 3 install_failed
+  MessageBox MB_OK|MB_ICONSTOP \
+    "OrcaSlicer could not be written to $INSTDIR.$\r$\n$\r$\nPart of the new files may be there, but OrcaSlicer is not installed. Run the installer again." \
     /SD IDOK
   Abort
 
 old_stuck:
-  ; The leftover is from a run that stopped mid-swap, which may have left the
-  ; tree mixed already, but this run wrote nothing. 2 says so.
+  ; A stage or .old tree left by an older build could not be cleared. If this
+  ; run removed the copy, the new one is still not in place either.
+  StrCmp $OldRemoved "1" 0 old_stuck_kept
+  !insertmacro SetResult 3 old_stuck_removed
+  MessageBox MB_OK|MB_ICONSTOP \
+    "A previous install left files in $INSTDIR\.stage or $INSTDIR\.old that could not be removed.$\r$\n$\r$\nThe previous version is gone and the new one is not installed. Run the installer again." \
+    /SD IDOK
+  Abort
+old_stuck_kept:
   !insertmacro SetResult 2 old_stuck
   MessageBox MB_OK|MB_ICONSTOP \
-    "A previous install was interrupted, and its leftover files in $INSTDIR\.old could not be removed.$\r$\n$\r$\nThis run changed nothing. If OrcaSlicer does not start, install it again from the release page." \
+    "A previous install left files in $INSTDIR\.stage or $INSTDIR\.old that could not be removed.$\r$\n$\r$\nThis run changed nothing. If OrcaSlicer does not start, install it again from the release page." \
     /SD IDOK
   Abort
-
-swap_failed:
-  ; Put the old tree back before reporting. Only names that .old holds are
-  ; touched: a child the swap never saw - data_dir, a file the user keeps in
-  ; the tree - stays where it is. $R8 is set when a move back fails, so a tree
-  ; that is not fully back is reported as one.
-  StrCpy $R8 0
-  StrCpy $R2 0
-  FindFirst $R0 $R1 "$INSTDIR\.old\*.*"
-  swap_back_collect:
-    StrCmp $R1 "" swap_back_collected
-    StrCmp $R1 "." swap_back_collect_next
-    StrCmp $R1 ".." swap_back_collect_next
-    Push $R1
-    IntOp $R2 $R2 + 1
-  swap_back_collect_next:
-    FindNext $R0 $R1
-    Goto swap_back_collect
-  swap_back_collected:
-  FindClose $R0
-
-  swap_back:
-    StrCmp $R2 0 swap_back_done
-    Pop $R1
-    IntOp $R2 $R2 - 1
-    ; When the new copy already went up, it goes back into the stage first, or
-    ; the old one has nowhere to go. The tree entry says whether it went up: a
-    ; name the stage never carried was moved aside and nothing replaced it, and
-    ; its rename would fail and report a tree that is whole as half replaced.
-    ; Either form counts, as in swap_aside: a file only answers the plain one,
-    ; and an empty directory only the \*.* one.
-    IfFileExists "$INSTDIR\$R1" swap_back_move_up
-    IfFileExists "$INSTDIR\$R1\*.*" swap_back_move_up
-    Goto swap_back_restore_old
-  swap_back_move_up:
-    ClearErrors
-    Rename "$INSTDIR\$R1" "$INSTDIR\.stage\$R1"
-    IfErrors swap_back_failed
-  swap_back_restore_old:
-    ClearErrors
-    Rename "$INSTDIR\.old\$R1" "$INSTDIR\$R1"
-    IfErrors swap_back_failed
-    Goto swap_back
-  swap_back_failed:
-    StrCpy $R8 1
-    Goto swap_back
-  swap_back_done:
-
-  ClearErrors
-  RMDir "$INSTDIR\.old"
-  IfErrors swap_failed_half
-  StrCmp $R8 "1" swap_failed_half
-
-  ; The whole old tree is back: this is the "nothing was written" failure, not
-  ; a half-replaced install.
-  !insertmacro SetResult 2 swap_back_ok
-  MessageBox MB_OK|MB_ICONSTOP \
-    "OrcaSlicer could not be updated, and the version that was installed is back in place.$\r$\n$\r$\nOrcaSlicer still starts; run the installer again to retry." \
-    /SD IDOK
-  Abort
-
-swap_failed_half:
-  ; Some of the old tree is in .old and not all of the new one is in place:
-  ; this is the failure that needs the user to install from the release page.
-  !insertmacro SetResult 3 swap_back_half
-  MessageBox MB_OK|MB_ICONSTOP \
-    "The previous version was moved aside, but OrcaSlicer could not be put in place at $INSTDIR.$\r$\n$\r$\nInstall OrcaSlicer again from the release page." \
-    /SD IDOK
-  Abort
-
-old_left:
-  ; The new tree is in place and can run; only the old one is still beside it.
-  ; That is a finished install, so the entry and the shortcuts are still written
-  ; and 5 reports the leftover instead of a failure. It is said once, here, not
-  ; in a message box: the helper shows its own note and the entry must not stop.
-  StrCpy $OldLeft 1
-  DetailPrint "OrcaSlicer was updated, but its previous files in $INSTDIR\.old could not be removed."
-  Goto installed
 
 section_done:
 SectionEnd
@@ -1275,8 +1391,8 @@ un_scope_done:
 FunctionEnd
 
 Section "Uninstall"
-  ; A stage or an old tree a failed update left inside the tree is this
-  ; installer's too.
+  ; A stage or an .old tree left by an older build's swap is this installer's
+  ; too.
   RMDir /r "$INSTDIR\.stage"
   RMDir /r "$INSTDIR\.old"
 
@@ -1284,6 +1400,7 @@ Section "Uninstall"
   ; or a file the user keeps in the tree is not the uninstaller's. The list is
   ; written at install time; a tree without one removes everything but
   ; data_dir.
+  StrCpy $PayloadLeft 0
   IfFileExists "$INSTDIR\.payload" 0 un_no_payload
   FileOpen $9 "$INSTDIR\.payload" r
   IfErrors un_no_payload
@@ -1296,9 +1413,21 @@ Section "Uninstall"
     StrCmp $PayloadSafe "0" un_payload_loop
     RMDir /r "$INSTDIR\$R1"
     Delete "$INSTDIR\$R1"
+    ; The uninstaller itself is still running with _?=, so it cannot be
+    ; removed here and does not count as left behind.
+    StrCmp $R1 "${UNINST_EXE}" un_payload_loop
+    IfFileExists "$INSTDIR\$R1" un_payload_left
+    IfFileExists "$INSTDIR\$R1\*.*" un_payload_left
+    Goto un_payload_loop
+  un_payload_left:
+    StrCpy $PayloadLeft 1
     Goto un_payload_loop
   un_payload_done:
   FileClose $9
+  ; A list with a name still in the tree stays, so a rerun removes what is left
+  ; and not the user's files: without it, the fallback removes everything but
+  ; data_dir.
+  StrCmp $PayloadLeft "0" 0 un_tree_done
   Delete "$INSTDIR\.payload"
   Goto un_tree_done
 

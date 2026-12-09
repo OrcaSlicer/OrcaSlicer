@@ -14,8 +14,8 @@ The updater answers three separate questions:
   channel the user picked.
 - **What kind of install is this?** A flavour derived from the filesystem, which
   decides whether an artifact can be downloaded or installed at all.
-- **How does the swap happen?** Either the application replaces itself with a small
-  helper process, or it hands the user the right file and gets out of the way.
+- **How does the new build get in place?** Either the application replaces itself with
+  a small helper process, or it hands the user the right file and gets out of the way.
 
 The work is split so that the first question is pure and testable, and the third is
 the only part that needs a platform-specific implementation.
@@ -89,7 +89,7 @@ check → resolve_update → prefetch (download, verify, mark) → notification
                                                               ↓
                                                      user opens the dialog
                                                               ↓
-                                    install helper (lock, verify, swap, record, relaunch)
+                                    install helper (lock, verify, uninstall, extract, record, relaunch)
 ```
 
 Nothing installs without that click. There is no install at quit: quitting in any state
@@ -141,18 +141,19 @@ environment may resolve a different one. This is the Windows path; macOS hands t
 three questions to Sparkle and keeps no state of its own.
 
 Downloads are kept per install, under `downloads/<install identity>/`, keyed by the tree
-the application runs from; the extracted helper and the handoff that names the job are
-keyed the same way. Two installs share one cache, and each one downloads the artifact for
-its own platform and channel: a single directory would let one install consume a file the
-other had verified, run a helper the other extracted, or overwrite the job the other had
-handed to its helper. The pending-swap record and the installed record are keyed the same
-way, so one install cannot settle, overwrite or delete the record of another.
+the application runs from, which is the tree the update installs into. The extracted
+helper and the handoff that names the job are keyed the same way. Two installs share one
+cache, and each one downloads the artifact for its own platform and channel: a single
+directory would let one install consume a file the other had verified, run a helper the
+other extracted, or overwrite the job the other had handed to its helper. The pending
+record and the installed record are keyed the same way, so one install cannot settle,
+overwrite or delete the record of another.
 
 | File | Written by | Read by | Purpose |
 |---|---|---|---|
 | `handoff-<install>-<job>.json` | app | helper, once | the job: asset, digest, size, install root, parent pid, lock path, theme. A prefetch and an install each get their own, so neither consumes the other's |
 | `installed-<install>.json` | helper | app, next start | what was installed, and the tree it belongs to |
-| `pending-<install>.json` | helper, before the swap | app, next start | the swap in flight; a leftover is dropped on the next start, since the lock proves no helper is still running |
+| `pending-<install>.json` | helper, before the install | app, next start | the install in flight; a leftover is dropped on the next start, since the lock proves no helper is still running |
 | `install.lock` | app, then helper | both | an OS file lock held for the life of the holder |
 | `download.lock` | the helper that downloads | app, skip path | held while a download writes; a skip or an install defers while it is held |
 | `<artifact>.verified` | prefetch helper, after verification | app | the digest the artifact verified for |
@@ -194,25 +195,25 @@ token, so the install asks for none, and an in-app update of it is promptless. T
 is the default because it is the only scope where nothing privileged ever reads from
 a folder the user can write.
 
-A new install can also be made for all users: the user types a folder outside their
+An install can also be made for all users: the user types a folder outside their
 profile on the directory page. That folder is the only place the scope is chosen; it
 decides the hive, the shortcut context and whether the run elevates. Before a shared
 tree is chosen, the installer says what that means and asks once more. A silent
 caller uses `/AllUsers`, which starts it on the usual all-users tree, or
 `/CurrentUser` for the per-user one, because that is how a package manager manifest
-asks. The directory page is shown for a new install only. A run that starts on a tree
-which already holds the executable updates that copy, and `/D=` is how a caller names
-another tree; that tree is used as given. An upgrade asks nothing: the tree a record
-names is kept, or a second copy would sit beside the first.
+asks. The folder page is shown on every interactive run: it starts on the tree the
+record names, or on the per-user default, and the user can change it. `/D=` names a
+tree for a caller, and a silent run has no page.
 
 An all-users tree is one outside this user's profile: `%PROGRAMFILES64%\OrcaSlicer`,
 which every install the CPack installer made sits in, or any other shared folder a
-`/D=` names. Such a tree is replaced in place, and that run needs the administrator
-token: one prompt per update, as the 2.5.x installer had. The token is never granted
+`/D=` names. An installer run replaces such a tree in place, with one administrator
+prompt, as the 2.5.x installer had. An in-app update does the same: it installs into the
+tree it runs from, so the copy stays where it is. No write access to the tree is granted
 to the installing user, and an elevation does read files from that tree, such as the
-payload list and the uninstaller. The tree must therefore be one only administrators
-can write: one any standard user can write lets them change what an elevated update
-or uninstall reads and runs.
+payload list and the uninstaller. The tree must therefore be one only administrators can
+write: one any standard user can write lets them change what an elevated update or
+uninstall reads and runs.
 
 The all-users entry is in HKLM's 32-bit view, which is where every installer so far
 has written it, and it stays there because the key is the product, not the tree: an
@@ -224,94 +225,125 @@ the tree being installed, or when the tree it names no longer holds the executab
 key naming another live tree stays, because that install still runs and its entry is
 true.
 
-A record is used when the installer is started without `/D=`, which is how a
-double-click on an earlier install keeps updating it rather than adding a second copy
-beside it: this user's own record first, then the machine's, and only when the tree it
-names still holds the executable. The user's own record is followed only when its tree
-is inside this user's profile, because the record is user-writable: a tree outside the
-profile would turn the run into an all-users one, and the installer would then elevate
-and write there with the administrator token. A `/D=` tree whose path contains `..` is
-refused outright, because the scope test compares path prefixes and `..` in the middle
-would make it decide about a different path. A tree the caller marks with
-`--tree-named` — the marker the helper's install job passes — is used as given. The
-marker exists because NSIS strips `/D=` from its own command line, so a tree named as
-the default and a double-click are indistinguishable once the parameters are parsed,
-and a copy that named its own tree must not be taken for one that named nothing.
+A record resolves two things. On an interactive run without `/D=`, it is the folder
+the page starts on, so a double-click over an earlier install offers that tree rather
+than adding a second copy beside it: this user's own record first, then the machine's,
+and only when the tree it names still holds the executable. It also names the copy
+this run removes first, even when the user or the caller chooses another folder. The
+user's own record is followed only when its tree is inside this user's profile, because
+the record is user-writable: a tree outside the profile would turn the run into an
+all-users one, and the installer would then elevate and write there with the
+administrator token. A `/D=` tree whose path contains `..` is refused outright,
+because the scope test compares path prefixes and `..` in the middle would make it
+decide about a different path. A tree the caller marks with `--tree-named` — the
+marker the helper's install job passes — is used as given. The marker exists because
+NSIS strips `/D=` from its own command line, so a tree named as the default and a
+double-click are indistinguishable once the parameters are parsed, and a copy that
+named its own tree must not be taken for one that named nothing.
 
 The installer is the only one that resolves the record; the helper decides
 elevation from writability alone and reads no record: a per-user tree in the profile is
-writable, and a tree under Program Files never is. The installer takes the 64-bit
-view first, then WOW6432Node, which is where the 32-bit installers write and where this
-one writes its own, and within a view `InstallLocation`, else the CPack-era
-`Software\SoftFever\OrcaSlicer` default value, else `UninstallString`. It
-expands a `REG_EXPAND_SZ` value and drops trailing separators before comparing,
-so one tree never reads as two strings.
+writable, and a tree under Program Files never is. The installer takes the 64-bit view
+first, then WOW6432Node, which is where the 32-bit installers write and where this one
+writes its own, and within a view `InstallLocation`, else the CPack-era
+`Software\SoftFever\OrcaSlicer` default value, else `UninstallString`. It expands a
+`REG_EXPAND_SZ` value and drops trailing separators before comparing, so one tree never
+reads as two strings.
+
+The in-app updater has no folder page. It removes the copy in the tree the application
+runs from, then installs the new one into that same tree. A per-user install updates
+without a prompt; an all-users one prompts once per update, because writing it needs the
+token.
 
 Which scope a run is in follows from the folder alone: a tree inside this user's
 profile, or inside `%LOCALAPPDATA%` — which a redirect can put elsewhere — is a per-user
-install, and every other tree is an all-users one. The answer does
-not depend on the token, so a run and the elevated copy it starts agree, and an
+install, and every other tree is an all-users one. The answer does not depend on the
+token, so a run and the elevated copy it starts agree, and an
 administrator who installs into Program Files writes the machine hive instead of a
 per-user entry for a shared folder. The scope fixes the hive, the shortcut context and
 whether the run elevates; a per-user tree this user cannot write is elevated for too,
-and stays per-user. The directory page decides it again when it is left, on a new
-install that shows it, and a folder typed there that needs the token this run did not
-take hands over to an elevated copy of the installer instead of failing in the install
-or ending the wizard. Both the rule
+and stays per-user. The directory page decides it again when it is left, and a folder
+typed there that needs the token this run did not take hands over to an elevated copy
+of the installer instead of failing in the install or ending the wizard. Both the rule
 and that hand-off use `$PROFILE`, so an installer started with another account's
 credentials decides for *that* account; see Limits.
 
-A shared tree this user can write is the one case where the helper takes no token and
-the installer still does: the helper cannot see that the tree is shared, so the
-installer asks from inside `.onInit`. The result is the same install with one prompt.
+The helper decides the token from the target alone, because that is all it can see, and
+the installer asks for one from inside `.onInit` whenever the run needs it. The update
+installs into the tree it removes, so a per-user target is writable and the helper starts
+the installer unelevated. A target under Program Files is not writable, so the helper
+takes the token and asks once. A shared target this user can write is the other way
+round: the helper takes no token and the installer still does. The result is the same
+install with one prompt.
 
-Install and update both write a stage and swap it in, entirely inside the tree: a
-sibling `<tree>.new` would need create and delete rights on the tree's parent, which
-an unprivileged run on a shared tree does not have. The new tree is written to
-`<tree>\.stage`, with a stage left behind by an earlier failed run removed first so it
-cannot merge with the payload.
+Every install and update removes a previous copy only when a record names it: the
+target's own tree when a record names it, and the tree a record names that this run
+replaces when the user or the caller chooses another folder. A tree no record names is
+never removed; its files are overwritten in place. The helper's `--uninstall` names the
+tree it replaces, so the installer never falls back to a second, live install. Each tree
+that is removed is checked with the rename-aside probe, because Windows refuses to write
+over a running image: a copy running from one stops the run with 2 before anything is
+written. The uninstaller removes exactly its payload, the shortcuts and the entry, and
+keeps `data_dir`, which is not in its list. A copy without an uninstaller is not removed
+this way. An uninstaller that cannot be started stops the run before anything is
+written, unless an earlier tree was already removed; one that starts and cannot remove
+everything leaves that copy partly gone, and the run reports the tree as changed.
 
-The old uninstaller is not run. It removes the whole tree, including the stage. A
-top-level child of the old tree is renamed into `<tree>\.old` instead, but only when
-the payload carries a name of its own: a `data_dir` folder (the portable data
-directory, presets and configuration) or a file the user keeps there is not the
-installer's to delete. Then the staged children are moved up, `orca-slicer.exe` last
-so the tree never becomes runnable half-written, and `.old` is deleted. Because the
-tree directory itself is never deleted, the permissions it already has survive every
-update.
+The uninstaller runs with NSIS's `_?=` option. Without it an NSIS uninstaller
+copies itself to `$TEMP` and the original process returns at once, so the install
+would go on while the old files were still being removed. With `_?=` it runs in
+place and the wait is for the removal itself. It then cannot delete its own
+executable, which the installer deletes once it returns.
 
-A rename that fails is rolled back before it is reported: the children that went up
-return to `.stage`, and the old ones they replaced return to the tree. When that
-succeeds the run reports 2, "nothing was changed", like any other failure that wrote
-nothing. Only when the rollback itself fails does the tree stay half replaced (3). The
-helper starts the application again only when its executable is still there.
+The payload is then written straight into the tree. A sibling `<tree>.new` would need
+create and delete rights on the tree's parent, which an unprivileged run on a shared
+tree does not have, so everything happens inside the tree. The executable is extracted
+last, so the tree never becomes runnable half-written and a failed extraction leaves no
+executable. A `data_dir` folder (the portable data directory, presets and
+configuration) and a file the user keeps beside the application are not in the payload
+and stay where they are. On a move, the old tree's `data_dir` is renamed into the new
+tree, or copied across drives; a carry that fails leaves it in the old folder. Because
+the tree directory itself is never deleted, the permissions it already has survive
+every update.
 
-A run that stops halfway leaves `.stage` and `.old` behind. Running the installer again
-clears both and finishes; the helper's retry does exactly that, so nothing new is
-recorded for it.
+An extraction that fails partway leaves part of the payload and no executable. The run
+reports 3, "the tree changed and the new version is not in place". Extraction uses
+`SetOverwrite try`, so a write that cannot overwrite reports 3 instead of stopping at a
+dialog. The helper starts the executable again only when that copy is still there, and
+the next run overwrites what the failed one left.
 
-The payload's top-level names are also written into the tree as `.payload` when it is
-installed, so the uninstaller removes exactly what the installer wrote and leaves a
-`data_dir` folder alone. A line that is not a plain top-level name is ignored when
-the list is read back, by the update and by the uninstaller. A tree without the list
-(installed by an older build) removes everything but `data_dir`.
+The payload's top-level names are written into the tree as `.payload` when it is
+installed: every name there after the extraction that was not there before it, plus the
+executable and the uninstaller, so the uninstaller removes exactly what the installer
+wrote and leaves a `data_dir` folder alone. The names kept out of the list are
+snapshotted only when this run uninstalled the target. When it did not (a fresh tree, a
+copied tree, a retry after a failed extraction), only `data_dir` is kept, so the tree's
+old files count as payload and are removed too. When that snapshot cannot be written, no
+list is written, and the uninstaller falls back to everything but `data_dir`; so does a
+tree installed by an older build, or copied without one. A line that is not a plain
+top-level name is ignored when the uninstaller reads the list back. The uninstaller
+keeps `.payload` when a listed name could not be removed, so a rerun removes only what
+is left.
 
-The installer reports five codes of its own. 1 is unused. 2 means nothing was written:
-the stage could not be written, a tree left by a crashed install could not be
-cleared, a failed swap was rolled back, or the administrator prompt was declined. 3
-means the tree changed and the new one could not be put in place, and
-the rollback could not restore it. 4 means a re-launched elevated copy never reported
-its result within 30 minutes: the copy that started it waits for the result file and
-exits with the real code when it arrives. 5 means the swap completed and the previous
-tree could not be deleted, which the helper reports as a finished install: the new
-build is in place, so it records it and starts it, and the next update clears what
-was left behind.
+The installer reports 0 for a finished install and three failure codes of its own; 1
+and 5 are unused. 2 means nothing was changed: OrcaSlicer is running from a tree the
+run removes, the running check could not put the executable back, the administrator
+prompt was declined, a recorded copy could not be started to be removed, a leftover
+`.stage` or `.old` of an older build could not be cleared, a `/D=` or `--uninstall` tree
+held `..`, or the wizard was closed before anything was removed. 3 means the tree changed
+and the new version is not in place: the recorded copy was removed, an uninstaller that
+started could not remove everything, a target uninstall was blocked after the old tree
+went, the extraction failed, or the wizard was closed after the removal. 4 means a
+re-launched elevated copy never reported its result within 30 minutes: the copy that
+started it waits for the result file and exits with the real code when it arrives.
 
 **Authorization.** The installer never asks for a token it was not started with.
 `.onInit` re-launches itself through `runas`, forwarding the parameters it was given
-plus `/D=` with the tree it settled on, for an all-users tree, or a tree this user
-cannot write, and does not write the machine hive any other way. A per-user install
-needs no token at all: it writes the tree, one key in the user's own hive, and the
+plus `/D=` with the tree it settled on, for an all-users tree, a tree this user
+cannot write, or a recorded copy outside the profile that it removes, and does not
+write the machine hive any other way. A per-user install needs no token at all only
+when it removes no machine-wide copy; one that removes a Program Files copy takes the
+token for that copy. It writes the tree, one key in the user's own hive, and the
 shortcuts in the user's own profile.
 Nothing is granted to anyone, so there is no user-writable tree under Program Files for
 a later elevation to read from.
@@ -332,12 +364,15 @@ told to be by the account that consented; see Limits.
 The helper decides nothing but writability: it starts the installer unelevated when the
 tree is writable and through `runas` otherwise. It verifies the downloaded artifact and
 holds it open through the install, and refuses while another process runs an image from
-the tree, for up to 30 seconds.
+the tree it installs into, for up to 30 seconds.
 
 The helper reports a failure in its window, and records it for the next start only when it
-has no window. The installer rolls a failed swap back itself, so the note that the new
-version is not in place only appears when that rollback failed too; the helper then does
-not start the application again.
+has no window. It starts `exe_path`, the copy the application runs from, again when the
+install does not happen, and the new build only after a successful install. The previous
+copy was removed before the payload went in, so a failure after that point usually leaves
+no application and is reported as such; the helper starts the executable again only when
+it is still there. The pending record, the failure note and the download directory are
+keyed by the tree the update installs into, which is the tree the next start runs from.
 
 The Apps & features entry follows the scope: a per-user install writes it in the
 user's own hive, an all-users install in HKLM, where only an elevated run can write it.
@@ -352,8 +387,8 @@ value in `Software\SoftFever\OrcaSlicer` that names the tree is removed with it,
 registry views, and an install that replaces a tree removes the value naming that tree
 too. A leftover would let the next uninstall or the next double-click read a folder
 that no longer exists as a machine-wide record, and retarget to it. It removes a
-`.stage` and an `.old` left by a failed update as well, since those are this install's
-payload.
+`.stage` and an `.old` left by an older build's swap as well, since those are this
+install's payload.
 
 Only an all-users tree, which a machine record names, needs a token to uninstall, and
 `un.onInit` re-launches the uninstaller through `runas` for one, because removing the
@@ -427,21 +462,28 @@ cache holds, which is what makes a local rebuild cheap.
   not checked for them; they also cannot replace themselves.
 - Every Windows account has its own copy of a per-user install, and its own update of
   it. Two accounts on one machine therefore run two builds, and neither sees the other's
-  version. An all-users install is what a lab or an IT deployment wants, and it prompts
-  once per update.
-- An all-users tree installed by an earlier version keeps prompting, because nothing is
-  granted to the installing user. Moving such a machine to a per-user install means
-  uninstalling the all-users copy first: a double-click on the installer retargets to
-  the recorded tree rather than adding a second copy beside it, so the two do not
-  silently diverge.
+  version. An all-users install is what a lab or an IT deployment wants; an installer run
+  or an in-app update over it prompts once per update, and one copy is shared by every
+  account.
+- An in-app update never changes the install folder. To move a copy, run the installer
+  and pick another folder on the directory page; that run removes the old tree when a
+  record names it.
 - A per-user install started with "Run as administrator" and another account's
   credentials installs into that account's profile: its tree, its entry, its shortcuts.
   The installer cannot tell that apart from an administrator installing for themselves.
 - Typing a folder outside the profile in an interactive install asks for the token
   after the directory page and starts an elevated copy of the installer, which shows
   its pages from the start: the wizard appears twice, the second time already on the
-  typed tree. Declining the prompt changes nothing and leaves the wizard on the
-  directory page; a run that cancels reports 2.
+  typed tree. A move away from a machine-wide copy elevates the same way. Declining
+  the prompt changes nothing and leaves the wizard on the directory page; a wizard
+  closed before the previous copy is removed reports 2.
+- An install that fails after the previous copy is removed leaves no application. The
+  helper does not start one, and the next run writes the tree again.
+- An install that fails partway in a tree that still holds its old executable can leave
+  old and new files side by side. The run reports 3, the helper may start that copy, and
+  the next run replaces the tree again.
+- A `data_dir` that cannot be carried to the new tree stays in the old folder: the
+  install goes on and the presets are left behind.
 - An all-users tree a second account can run is not one it can update: the update runs
   through the prompt, and an account without administrator rights cannot consent.
 - When the prompt takes another administrator's credentials, the copy that waits cannot
@@ -458,8 +500,9 @@ cache holds, which is what makes a local rebuild cheap.
   deployment target is below it, so a Sparkle bump cannot silently drop macOS versions.
 - Sparkle cannot downgrade, so a Pre-Release user who switches to Stable stays on the
   pre-release until a newer stable ships.
-- A build that starts and then crashes is not rolled back on Windows: `.old` is gone and
-  the previous build with it. Sparkle keeps its own rollback on macOS.
+- A build that starts and then crashes is not rolled back on Windows: the previous
+  copy was removed before the new one was written. Sparkle keeps its own rollback on
+  macOS.
 - The Windows check for another running instance cannot see processes it has no
   permission to open.
 - Nothing installs while the application closes on Windows. Every update ends in a restart
@@ -484,7 +527,7 @@ cache holds, which is what makes a local rebuild cheap.
 
 ## What CI checks
 
-Three checks run on the artifacts themselves, because the parts that install cannot be
+Two checks run on the artifacts themselves, because the parts that install cannot be
 unit-tested without the release credentials:
 
 - `scripts/check_macos_bundle.sh` reads the built bundle's plist in the macOS build job:
@@ -495,11 +538,12 @@ unit-tested without the release credentials:
 - `scripts/smoke_windows_installer.ps1` installs the built installer silently on the
   Windows job, asserts one Apps & features entry in the user's own hive with the right
   `InstallLocation` and no machine entry at all, then upgrades over the same tree twice:
-  once with a payload file held open, which must make the swap roll back and keep
-  `data_dir` out of `.stage`, and once normally, which must replace the payload and keep
-  `data_dir`. It then uninstalls and asserts the payload and the entry are gone while
-  `data_dir` is kept. A machine entry written by a per-user install would be a second
-  OrcaSlicer in the installed-apps list, and nothing else on that machine would say so.
+  once with `uninstall.exe` held open, which must make the old copy impossible to remove
+  and leave the tree intact with exit 2, and once normally, which must replace the
+  payload and keep `data_dir`. It then uninstalls and asserts the payload and the entry
+  are gone while `data_dir` is kept. A machine entry written by a per-user install would
+  be a second OrcaSlicer in the installed-apps list, and nothing else on that machine
+  would say so.
 
 What none of them covers is the install itself: Sparkle's verification and bundle swap,
 and Authenticode on Windows, need the release certificate and the appcast key on a

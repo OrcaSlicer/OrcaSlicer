@@ -3,12 +3,11 @@
 
 // How the Windows helper runs the downloaded installer.
 //
-// A fresh install is per-user, under %LOCALAPPDATA%, so the tree is in the
-// user's profile and writable by the account that runs it: an update of it needs
-// no token. A tree outside the profile - Program Files, which the CPack
-// installer used - is not writable, and replacing it goes through the
-// administrator prompt. A shared tree that happens to be writable still takes
-// that prompt, from the installer rather than from here.
+// The helper's target is the tree this copy runs from. A per-user install makes
+// it writable by the account that runs it, so that update needs no token. The
+// helper prompts only when that tree is not writable, as an all-users tree under
+// Program Files never is; the installer then has the token for the whole run,
+// including the removal of the previous copy.
 //
 // Pure, so the answer is tested without Windows.
 

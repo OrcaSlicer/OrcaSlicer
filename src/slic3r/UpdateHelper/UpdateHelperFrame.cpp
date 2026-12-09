@@ -915,7 +915,7 @@ void UpdateHelperFrame::run()
             }
             // A cancel that reached the installers before they changed anything is not a
             // failure; they say so in `install_error`. Any other failure is reported even
-            // when Cancel was pressed after the download: the tree may be half swapped, and
+            // when Cancel was pressed after the download: the tree may be half written, and
             // "Update cancelled." with no dialog would tell the user nothing went wrong.
             if (install_error == "cancelled") {
                 m_log.write("install cancelled before it started");

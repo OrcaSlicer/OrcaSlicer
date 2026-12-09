@@ -12,8 +12,9 @@
 namespace Slic3r {
 namespace Updater {
 
-// Returns false with `error` filled when the install did not happen, or
-// when a change already made was rolled back. Starts the new build once it is in place.
+// Returns false with `error` filled when the install did not happen, or when it
+// failed after the previous copy was removed. Starts the new build once it is in
+// place.
 bool apply_windows_install(const UpdateHandoff& handoff, const std::string& artifact_path, ProgressSink& sink, std::string& error);
 
 // Shared: launch the new build detached.

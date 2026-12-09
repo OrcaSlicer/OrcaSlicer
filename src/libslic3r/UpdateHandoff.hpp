@@ -7,7 +7,7 @@
 //   handoff-<install>-<job>.json  app writes, helper reads once and deletes; one per job,
 //                                 so a prefetch and an install never consume each other's
 //   installed-<install>.json  helper writes, app reads on its next start
-//   pending-<install>.json  helper writes before swapping, app deletes after it starts
+//   pending-<install>.json  helper writes before the install, app deletes after it starts
 //   install.lock    app locks it to claim the install, helper takes it over once the app exits
 //   downloads/      partial and verified artifacts, one directory per install
 //   helper/         the helper, extracted so it can outlive the app, one directory
@@ -35,7 +35,7 @@ struct UpdateHandoff
     std::string digest;         // "sha256:<hex>"
     int64_t     size = 0;
     std::string flavour;        // install_flavour_key()
-    std::string install_root;   // install dir or .app bundle
+    std::string install_root;   // install dir or .app bundle the update installs into
     std::string exe_path;       // binary to launch when done
     std::string cache_dir;      // updater cache, resolved by the application
     int64_t     parent_pid = 0; // wait for this process to exit before installing
@@ -58,7 +58,7 @@ struct InstallRecord
     std::string target;   // install dir or .app bundle the install wrote to
 };
 
-// Written before the swap, so the next start knows an install was in flight
+// Written before the install, so the next start knows an install was in flight
 // and can settle the records it left behind.
 struct PendingInstall
 {

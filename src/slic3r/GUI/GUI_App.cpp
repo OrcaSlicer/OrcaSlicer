@@ -7005,8 +7005,9 @@ std::string extract_updater_helper()
     }
 }
 
-// The handoff the automatic paths write. The manual path builds its own, because it only
-// writes after taking the install lock.
+// The handoff the prefetch and the install paths write. It names the tree the
+// application runs from, so a prefetch and the install that follows it agree on
+// where the build goes.
 UpdateHandoff make_update_handoff(const UpdateCandidate& candidate)
 {
     UpdateHandoff handoff;
@@ -7019,6 +7020,7 @@ UpdateHandoff make_update_handoff(const UpdateCandidate& candidate)
     handoff.size          = candidate.asset.size;
     handoff.flavour       = install_flavour_key(current_install_flavour());
     handoff.install_root  = app_install_root();
+    // The tree did not move, so the new build starts from the copy this one runs from.
     handoff.exe_path      = app_exe_path();
     handoff.cache_dir     = update_cache_dir();
     handoff.parent_pid    = get_current_pid();
@@ -7436,8 +7438,8 @@ void GUI_App::finish_pending_update()
         app_config->set_installed_build(app_install_root(), record.channel, record.digest);
 
     // The lock also proves no helper is still running, so a pending record found
-    // here is a leftover of a run that stopped. The installer swaps inside the tree
-    // and rolls a partial swap back itself, so there is no tree to restore from the
+    // here is a leftover of a run that stopped. The installer removes the old copy
+    // and writes the new one in place, so there is no backup to restore from the
     // record: it is dropped.
     const std::string lock_path = updater_lock_path();
     if (!acquire_install_lock(lock_path)) {
