@@ -1987,6 +1987,15 @@ void PrintConfigDef::init_fff_params()
     def->tooltip = L("Use only one wall on first layer, to give more space to the bottom infill pattern.");
     def->set_default_value(new ConfigOptionBool(false));
 
+    def = this->add("only_one_wall_bottom", coBool);
+    def->label = L("Only one wall on bottom surfaces");
+    def->category = L("Quality");
+    def->tooltip = L("Use only one wall on bottom surfaces above the first layer, such as the underside of a part or a ledge printed on "
+                     "supports, to give more space to the bottom infill pattern. Overhangs printed without supports lose their inner walls "
+                     "too.\n\nBottom surfaces narrower than the one wall threshold keep their walls.");
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionBool(false));
+
     def = this->add("extra_perimeters_on_overhangs", coBool);
     def->label = L("Extra perimeters on overhangs");
     def->category = L("Quality");

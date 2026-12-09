@@ -425,7 +425,141 @@ double inner_wall_length_inside(const Layer &layer, const ExPolygons &area)
     return unscale<double>(len);
 }
 
+// A 40x20x5 block carrying a 40x40x3 plate, which overhangs the block by a 20mm shelf on one side. The first
+// layer of the plate has a bottom surface over the shelf and none over the block.
+Print &block_with_shelf(Print &print, Model &model, const DynamicPrintConfig &config)
+{
+    ModelObject *object = model.add_object();
+    object->name = "block_with_shelf.stl";
+    object->add_volume(make_cube(40., 20., 5.), ModelVolumeType::MODEL_PART, false);
+    TriangleMesh plate = make_cube(40., 40., 3.);
+    plate.translate(0.f, 0.f, 5.f);
+    object->add_volume(std::move(plate), ModelVolumeType::MODEL_PART, false);
+    object->add_instance();
+    object->ensure_on_bed();
+
+    print.auto_assign_extruders(object);
+    print.apply(model, config);
+    print.validate();
+    print.set_status_silent();
+    print.process();
+    return print;
+}
+
+// The first layer of the plate.
+const double shelf_z = 5.2;
+
+// The bottom surface of a layer, less 1mm along the layer below, where the walls running on over it may reach.
+ExPolygons bottom_surface_core(const Layer &layer)
+{
+    return diff_ex(layer.lslices, offset(layer.lower_layer->lslices, scaled<float>(1.)));
+}
+
+// Length of the inner walls, overhanging ones included, inside the given area on a layer.
+double inner_walls_inside(const Layer &layer, const ExPolygons &area)
+{
+    double len = 0.;
+    for (const LayerRegion *region : layer.regions())
+        for (const ExtrusionEntity *entity : region->perimeters.flatten().entities)
+            if (is_inner_wall(*entity))
+                len += total_length(intersection_pl(entity->as_polylines(), area));
+    return unscale<double>(len);
+}
+
 } // namespace
+
+// The plate's inner walls over the shelf go, cut there by Arachne and dropped whole by classic, and the bottom
+// fill takes their place. The block below and the plate's layers above have no bottom surface, so they keep their
+// walls, and the first layer is left to only_one_wall_first_layer.
+TEST_CASE("Only one wall on bottom surfaces drops the inner walls over a bottom surface", "[Perimeters]")
+{
+    const char *wall_generator = GENERATE("classic", "arachne");
+    CAPTURE(wall_generator);
+
+    struct Result {
+        double       inner_walls_over_shelf;
+        SliceLengths lengths;
+    };
+    auto slice = [wall_generator](bool only_one_wall_bottom) {
+        DynamicPrintConfig config = base_config(wall_generator);
+        config.set_deserialize_strict({ { "only_one_wall_bottom", only_one_wall_bottom } });
+        Print print;
+        Model model;
+        block_with_shelf(print, model, config);
+        const Layer *shelf = layer_at(print, shelf_z);
+        REQUIRE(shelf != nullptr);
+        REQUIRE(shelf->lower_layer != nullptr);
+        return Result{ inner_walls_inside(*shelf, bottom_surface_core(*shelf)), slice_lengths(print) };
+    };
+    const Result plain    = slice(false);
+    const Result one_wall = slice(true);
+
+    // 3 walls: the 2 inner ones run along 3 sides of the shelf.
+    REQUIRE(plain.inner_walls_over_shelf > 100.);
+    CHECK_THAT(one_wall.inner_walls_over_shelf, Catch::Matchers::WithinAbs(0., 0.1));
+
+    // Layers at initial_layer_print_height + k * layer_height.
+    const size_t shelf_layer = size_t(std::lround((shelf_z - first_layer_z) / 0.2));
+    REQUIRE(plain.lengths.fills.size() == one_wall.lengths.fills.size());
+    REQUIRE(shelf_layer + 1 < plain.lengths.fills.size());
+    CHECK(one_wall.lengths.fills[shelf_layer] > plain.lengths.fills[shelf_layer]);
+    for (size_t i = 0; i < plain.lengths.perimeters.size(); ++ i)
+        if (i != shelf_layer) {
+            CAPTURE(i);
+            CHECK_THAT(one_wall.lengths.perimeters[i], Catch::Matchers::WithinAbs(plain.lengths.perimeters[i], 1.0));
+        }
+}
+
+// Zero bottom shell layers retype the bottom surfaces as internal, so the option has nothing to act on.
+TEST_CASE("Only one wall on bottom surfaces needs a bottom shell", "[Perimeters]")
+{
+    const char *wall_generator = GENERATE("classic", "arachne");
+    CAPTURE(wall_generator);
+
+    auto shelf_perimeters_for = [wall_generator](bool only_one_wall_bottom) {
+        DynamicPrintConfig config = base_config(wall_generator);
+        config.set_deserialize_strict({
+            { "only_one_wall_bottom", only_one_wall_bottom },
+            { "bottom_shell_layers",  0 },
+        });
+        Print print;
+        Model model;
+        block_with_shelf(print, model, config);
+        return perimeter_length_at(print, shelf_z);
+    };
+
+    const double plain = shelf_perimeters_for(false);
+    REQUIRE(plain > 0.);
+    CHECK_THAT(shelf_perimeters_for(true), Catch::Matchers::WithinAbs(plain, 1.0));
+}
+
+// Each layer of an overhanging slope has a bottom surface, a strip as wide as the slope steps out per layer: 0.2mm
+// for a 45 degree slope at 0.2mm layers, narrower than the one wall threshold, so the slope keeps its walls.
+TEST_CASE("Only one wall on bottom surfaces leaves the walls of an overhanging slope", "[Perimeters]")
+{
+    const char *wall_generator = GENERATE("classic", "arachne");
+    CAPTURE(wall_generator);
+
+    auto lengths_for = [wall_generator](bool only_one_wall_bottom) {
+        DynamicPrintConfig config = base_config(wall_generator);
+        config.set_deserialize_strict({
+            { "only_one_wall_bottom",  only_one_wall_bottom },
+            { "min_width_top_surface", "300%" },
+        });
+        // A frustum from radius 20 down to 10 over a height of 10, upside down: it widens at 45 degrees.
+        TriangleMesh widening = TriangleMesh(its_make_frustum(20., 10.));
+        widening.mirror_z();
+        Print print;
+        init_and_process_print({ widening }, print, config);
+        REQUIRE_FALSE(print.objects().empty());
+        return slice_lengths(print);
+    };
+
+    const SliceLengths plain    = lengths_for(false);
+    const SliceLengths one_wall = lengths_for(true);
+    REQUIRE(plain.perimeters.size() == one_wall.perimeters.size());
+    CHECK_THAT(max_difference(plain.perimeters, one_wall.perimeters), Catch::Matchers::WithinAbs(0., 1.0));
+}
 
 // A wall runs over the top surface wherever any part of it is over that surface, which a per-vertex test does
 // not see when the wall crosses the top between two vertices that both sit over the geometry that keeps

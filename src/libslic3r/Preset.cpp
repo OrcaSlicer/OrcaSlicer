@@ -1503,6 +1503,7 @@ static std::vector<std::string> s_Preset_print_options{
     "top_solid_infill_flow_ratio",
     "bottom_solid_infill_flow_ratio",
     "only_one_wall_first_layer",
+    "only_one_wall_bottom",
     "print_flow_ratio",
     "seam_gap",
     "set_other_flow_ratios",
