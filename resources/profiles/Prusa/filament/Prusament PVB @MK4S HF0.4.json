@@ -1,0 +1,15 @@
+{
+    "type": "filament",
+    "name": "Prusament PVB @MK4S HF0.4",
+    "inherits": "Prusament PVB @MK4S",
+    "from": "system",
+    "setting_id": "Sds69fscdMiTlHlX",
+    "filament_id": "OFh7mvPO",
+    "instantiation": "true",
+    "compatible_printers": [
+        "Prusa MK4S HF0.4 nozzle"
+    ],
+    "filament_ramming_parameters": [
+        "250 100 40 40| 0.05 40 0.45 40 0.95 40 1.45 40 1.95 40 2.45 40 2.95 40 3.45 40 3.95 40 4.45 40 4.95 40"
+    ]
+}

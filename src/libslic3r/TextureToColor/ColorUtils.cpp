@@ -1,18 +1,32 @@
 #include "ColorUtils.hpp"
 
+#include <CGAL/Aff_transformation_3.h>
+#include <CGAL/boost/graph/graph_traits_Surface_mesh.h>
+#include <Eigen/Core>
+#include <CGAL/Surface_mesh/Surface_mesh.h>
+#include <CGAL/Origin.h>
+#include <CGAL/centroid.h>
+#include <CGAL/Named_function_parameters.h>
+#include <CGAL/boost/graph/helpers.h>
+#include <Eigen/Eigenvalues>
+#include <CGAL/Polygon_mesh_processing/measure.h>
 #include <algorithm>
 #include <array>
 #include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <fstream>
+#include <functional>
 #include <iostream>
+#include <limits>
+#include <map>
 #include <numeric>
 
 #include <boost/next_prior.hpp>
 
 #include <CGAL/AABB_face_graph_triangle_primitive.h>
-#include <CGAL/AABB_traits.h>
+#include <CGAL/AABB_traits_3.h>
 #include <CGAL/AABB_tree.h>
 #include <CGAL/Exact_predicates_inexact_constructions_kernel.h>
 #include <CGAL/Point_3.h>
@@ -23,11 +37,19 @@
 #include <CGAL/Polygon_mesh_processing/self_intersections.h>
 #include <CGAL/Surface_mesh.h>
 #include <CGAL/mesh_segmentation.h>
+#include <string>
 #include <tbb/parallel_for.h>
 
 #include "CgalUtils.hpp"
+#include "TriMesh.hpp"
+#include "libslic3r/Point.hpp"
 #include "libslic3r/AABBTreeIndirect.hpp"
 #include <boost/log/trivial.hpp>
+#include <vector>
+#include <utility>
+#include <unordered_map>
+#include <unordered_set>
+#include <queue>
 
 namespace Slic3r { namespace tex2color {
 namespace color_utils {
@@ -76,7 +98,7 @@ typedef boost::graph_traits<CGALMesh>::halfedge_descriptor halfedge_descriptor;
 typedef boost::graph_traits<CGALMesh>::edge_descriptor edge_descriptor;
 typedef boost::graph_traits<CGALMesh>::vertex_descriptor vertex_descriptor;
 typedef CGAL::AABB_face_graph_triangle_primitive<CGALMesh> Primitive;
-typedef CGAL::AABB_traits<CGALKernel, Primitive> Traits;
+typedef CGAL::AABB_traits_3<CGALKernel, Primitive> Traits;
 typedef CGAL::AABB_tree<Traits> Tree;
 typedef CGALMesh::template Property_map<vertex_descriptor, CGALKernel::Vector_3> VNMap;
 
@@ -237,26 +259,30 @@ static bool smooth_region_geom_boundary(CGALMesh& mesh, std::vector<std::size_t>
     std::vector<std::vector<CGAL::SM_Vertex_index>> polylines;
     std::unordered_set<CGAL::SM_Edge_index> visited_edges;
 
-    std::function<void(std::vector<CGAL::SM_Vertex_index>&)> trace_polyline = [&](std::vector<CGAL::SM_Vertex_index>& polyline) -> void {
-        if (polyline.empty()) {
-            return;
-        }
-        CGAL::SM_Vertex_index curr_vtx = polyline.back();
-        if (map_vtx_to_degree[curr_vtx] != 2) {
-            return;
-        }
-        for (const auto& halfedge : mesh.halfedges_around_target(mesh.halfedge(curr_vtx))) {
-            CGAL::SM_Edge_index edge = mesh.edge(halfedge);
-            if (visited_edges.count(edge) || !segment_boundary_edges.count(edge)) {
-                continue;
+    // Iterative: recursing once per vertex overflowed the 512 KB thread stack on macOS
+    auto trace_polyline = [&](std::vector<CGAL::SM_Vertex_index>& polyline) {
+        while (!polyline.empty()) {
+            CGAL::SM_Vertex_index curr_vtx = polyline.back();
+            if (map_vtx_to_degree[curr_vtx] != 2) {
+                return;
             }
-            visited_edges.insert(edge);
-            CGAL::SM_Vertex_index adj_vtx = mesh.source(halfedge);
-            if (!map_vtx_to_degree.count(adj_vtx)) {
-                continue;
+            bool extended = false;
+            for (const auto& halfedge : mesh.halfedges_around_target(mesh.halfedge(curr_vtx))) {
+                CGAL::SM_Edge_index edge = mesh.edge(halfedge);
+                if (visited_edges.count(edge) || !segment_boundary_edges.count(edge)) {
+                    continue;
+                }
+                visited_edges.insert(edge);
+                CGAL::SM_Vertex_index adj_vtx = mesh.source(halfedge);
+                if (!map_vtx_to_degree.count(adj_vtx)) {
+                    continue;
+                }
+                polyline.push_back(adj_vtx);
+                extended = true;
+                break;
             }
-            polyline.push_back(adj_vtx);
-            return trace_polyline(polyline);
+            if (!extended)
+                return;
         }
     };
 

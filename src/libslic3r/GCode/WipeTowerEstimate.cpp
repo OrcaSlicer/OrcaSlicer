@@ -1,14 +1,27 @@
 #include "WipeTowerEstimate.hpp"
 
+#include "libslic3r/Polygon.hpp"
 #include "WipeTower.hpp"
 #include "WipeTower2.hpp"
+#include "../ClipperUtils.hpp"
 #include "../Config.hpp"
+#include "../ExPolygon.hpp"
+#include "../Geometry/ConvexHull.hpp"
+#include "../Line.hpp"
+#include "../FilamentMixer.hpp"
+#include "../Point.hpp"
 #include "../PrintConfig.hpp"
 #include "../libslic3r.h"
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
+#include <limits>
+#include <optional>
 #include <set>
+#include <utility>
+#include <vector>
+#include "libslic3r/clonable_ptr.hpp"
 
 namespace Slic3r {
 
@@ -22,6 +35,26 @@ static const ConfigOption *option_of(const ConfigBase &config, const char *key)
         if (const ConfigOptionDef *opt_def = def->get(key); opt_def != nullptr)
             return opt_def->default_value.get();
     return nullptr;
+}
+
+bool prime_tower_is_printed(const ConfigBase &config, PrintSequence print_sequence, int used_filaments, int num_instances, bool has_mixed_filament)
+{
+    const auto *ept = config.option<ConfigOptionBool>("enable_prime_tower");
+    if (ept == nullptr || !ept->value)
+        return false;
+    // normalize_fdm_2 only reconsiders the option when the plate uses a filament; below that it
+    // leaves the user's choice alone, and there is no tower to reason about either way.
+    if (used_filaments <= 0)
+        return true;
+
+    const ConfigOption *timelapse = option_of(config, "timelapse_type");
+    const bool smooth_timelapse = timelapse != nullptr && timelapse->getInt() == int(TimelapseType::tlSmooth);
+    const auto *wrapping = config.option<ConfigOptionBool>("enable_wrapping_detection");
+    const bool enable_wrapping = wrapping != nullptr && wrapping->value;
+    if (smooth_timelapse || enable_wrapping)
+        return true;
+
+    return !((used_filaments == 1 && !has_mixed_filament) || (print_sequence == PrintSequence::ByObject && num_instances > 1));
 }
 
 WipeTowerType resolve_wipe_tower_type(const ConfigBase &config)
@@ -48,10 +81,19 @@ Polygon estimate_wipe_tower_first_layer_outline(const ConfigBase &config, WipeTo
     return WipeTower2::cone_base_polygon(width, depth, height, cone ? cone_angle->getFloat() : 0.);
 }
 
-WipeTowerFootprint estimate_wipe_tower_footprint(const ConfigBase &config, WipeTowerType tower_type, const std::vector<unsigned int> &filament_ids, double layer_height, double max_object_height)
+WipeTowerFootprint estimate_wipe_tower_footprint(const ConfigBase &config, WipeTowerType tower_type, const std::vector<unsigned int> &filament_slots, double layer_height, double max_object_height)
 {
     WipeTowerFootprint footprint;
     footprint.height = max_object_height;
+    // A mixed slot is virtual: the tool ordering resolves it to one of its physical components
+    // on every layer, with or without colour sublayers, so the tower only ever purges those.
+    // Validation passes the slots as Print::extruders() lists them; the GUI and CLI placement
+    // expand them beforehand, which repeating here leaves unchanged.
+    std::vector<unsigned int> filament_ids = filament_slots;
+    const auto *is_mixed_opt   = dynamic_cast<const ConfigOptionBools *>(option_of(config, "filament_is_mixed"));
+    const auto *components_opt = dynamic_cast<const ConfigOptionStrings *>(option_of(config, "filament_mixed_components"));
+    if (is_mixed_opt != nullptr && components_opt != nullptr && has_any_mixed_filament(is_mixed_opt->values))
+        filament_ids = expand_mixed_filaments(filament_slots, is_mixed_opt->values, components_opt->values);
     const size_t filaments_cnt = filament_ids.size();
     if (filaments_cnt == 0 || layer_height < EPSILON)
         return footprint;
@@ -69,10 +111,6 @@ WipeTowerFootprint estimate_wipe_tower_footprint(const ConfigBase &config, WipeT
         return opt != nullptr ? opt->getInt() : fallback;
     };
     auto floats_of = [&config](const char *key) { return dynamic_cast<const ConfigOptionFloats *>(option_of(config, key)); };
-    auto max_of = [&floats_of](const char *key, double fallback) {
-        const auto *opt = floats_of(key);
-        return (opt != nullptr && !opt->values.empty()) ? *std::max_element(opt->values.begin(), opt->values.end()) : fallback;
-    };
     auto float_at = [&floats_of](const char *key, unsigned int id, double fallback) {
         const auto *opt = floats_of(key);
         return (opt != nullptr && !opt->values.empty()) ? opt->get_at(id) : fallback;
@@ -107,19 +145,23 @@ WipeTowerFootprint estimate_wipe_tower_footprint(const ConfigBase &config, WipeT
     // normalize_fdm_2 clearing enable_prime_tower. Its mixed-filament case is not modelled.
     const bool   need_wipe_tower  = smooth_timelapse || wrapping;
 
+    // Fewer than two filaments cannot make a tool change, so only wrapping detection or smooth
+    // timelapse print a tower then. The flush volume is no proof of one: it is read from the
+    // matrix of every configured slot, nonzero even when a single one of them is used.
+    if (filaments_cnt < 2 && !need_wipe_tower)
+        return footprint;
+
     // A tower printed for one of the reasons above has no tool change to purge for; both
     // planners give it the idle depth below and nothing more.
     const size_t purge_count = filaments_cnt > 1 ? (dual_nozzle ? filaments_cnt : filaments_cnt - 1) : 0;
 
-    // Type2 purges one volume per tool change. Type1 plans per filament below; here the volume
-    // only decides whether a tower exists.
-    double volume = prime_volume * double(purge_count);
-    if (dual_nozzle) {
-        // Dual-nozzle printers also purge the filament change length on the tower.
-        const double length   = max_of("filament_change_length", 0.);
-        const double diameter = max_of("filament_diameter", 1.75);
-        volume += length * PI * diameter * diameter / 4. * double(filaments_cnt / 2);
-    }
+    // Type2 purges one volume per tool change, at least the filament's minimal purge, and nothing
+    // for the filament change length: only Type1 rams that, and Type1 sizes itself from the
+    // per-filament plan below.
+    double purge_volume = prime_volume;
+    for (const unsigned int id : filament_ids)
+        purge_volume = std::max(purge_volume, float_at("filament_minimal_purge_on_wipe_tower", id, 0.));
+    double volume = purge_volume * double(purge_count);
     // Single-extruder multi-material purges the flush matrix instead of the prime volume.
     const bool semm_flush = opt_bool("purge_in_prime_tower") && opt_bool("single_extruder_multi_material");
     if (semm_flush)
@@ -151,14 +193,6 @@ WipeTowerFootprint estimate_wipe_tower_footprint(const ConfigBase &config, WipeT
             purges[longest_ramming].filament_change_length = float(float_at("filament_change_length", filament_ids[longest_ramming], 0.) * double(nozzles.size() - 1));
     }
 
-    // Both wall types decide this together: over-reserving only wastes bed area, but reporting
-    // no tower for one that is built collapses the validation hull to a point.
-    // A tool change is a reason on its own (see the base commit); Type1 already reserves
-    // per filament, Type2 has only the volume, which can resolve to zero.
-    const bool has_purge = type1 ? !purges.empty() : volume > EPSILON;
-    if (!has_purge && filaments_cnt < 2 && !need_wipe_tower)
-        return footprint;
-
     const double min_depth      = WipeTower::get_limit_depth_by_height(float(max_object_height));
     const float  perimeter_width = float(nozzle_diameter) * 1.25f; // Width_To_Nozzle_Ratio
     // With nothing to purge, plan_tower_new sizes the tower for wrapping detection or the
@@ -171,7 +205,10 @@ WipeTowerFootprint estimate_wipe_tower_footprint(const ConfigBase &config, WipeT
         if (!purges.empty())
             side = WipeTower::estimate_rib_tower_bbox_side(purges, float(width), float(layer_height), float(nozzle_diameter), float(extra_spacing), float(rib_width), float(extra_rib_length), float(max_object_height));
         else {
-            const double square = has_purge ? std::sqrt(volume / layer_height * extra_spacing) : idle_depth;
+            // Type2 squares the tower from its purge volume; Type1 with no purge list (a lone
+            // filament kept for timelapse or wrapping) sizes for the idle depth.
+            const bool   has_purge = !type1 && volume > EPSILON;
+            const double square    = has_purge ? std::sqrt(volume / layer_height * extra_spacing) : idle_depth;
             side = WipeTower::rib_footprint_side(float(square), float(square), float(rib_width), float(extra_rib_length), float(max_object_height));
         }
         footprint.width = footprint.depth = side;
@@ -197,6 +234,46 @@ WipeTowerFootprint estimate_wipe_tower_footprint(const ConfigBase &config, WipeT
         footprint.brim_width = WipeTower::get_auto_brim_by_height(float(max_object_height));
     footprint.brim_width = WipeTower::estimate_brim_real_width(float(footprint.brim_width), float(nozzle_diameter), float(first_layer_height > EPSILON ? first_layer_height : layer_height), !type1);
     return footprint;
+}
+
+std::optional<Point> nearest_clear_wipe_tower_anchor(const BoundingBox &anchor_bounds, const Polygon &footprint,
+                                                     const Polygons &obstacles, const Point &target)
+{
+    // The anchors that put the footprint on a convex obstacle form the obstacle grown by the
+    // reflected footprint. For two convex shapes that Minkowski sum is the hull of the
+    // differences of their vertices.
+    const Polygon tower = Geometry::convex_hull(footprint.points);
+    Polygons      blocked;
+    blocked.reserve(obstacles.size());
+    for (const Polygon &obstacle : obstacles) {
+        Points differences;
+        differences.reserve(obstacle.size() * tower.size());
+        for (const Point &o : obstacle.points)
+            for (const Point &f : tower.points)
+                differences.emplace_back(o - f);
+        blocked.emplace_back(Geometry::convex_hull(std::move(differences)));
+    }
+
+    // Grown by a hair so bounds pinned to one coordinate on a cramped plate still have an area.
+    BoundingBox bounds = anchor_bounds;
+    bounds.offset(SCALED_EPSILON);
+    const ExPolygons clear = diff_ex(Polygons{ bounds.polygon() }, blocked);
+
+    std::optional<Point> nearest;
+    double               nearest_distance = std::numeric_limits<double>::max();
+    for (const ExPolygon &region : clear) {
+        if (region.contains(target))
+            return target;
+        for (const Line &edge : to_lines(region)) {
+            Point        closest;
+            const double distance = edge.distance_to_squared(target, &closest);
+            if (distance < nearest_distance) {
+                nearest_distance = distance;
+                nearest          = closest;
+            }
+        }
+    }
+    return nearest;
 }
 
 } // namespace Slic3r

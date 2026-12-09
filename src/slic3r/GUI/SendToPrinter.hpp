@@ -1,13 +1,25 @@
 #ifndef slic3r_GUI_SendToSDcard_hpp_
 #define slic3r_GUI_SendToSDcard_hpp_
 
+#include <string>
+#include "slic3r/GUI/Widgets/TextInput.hpp"
+#include "slic3r/GUI/Widgets/HyperLink.hpp"
+#include "slic3r/GUI/Widgets/StateColor.hpp"
+#include "slic3r/GUI/PrePrintChecker.hpp"
+#include <vector>
+#include <map>
+#include <memory>
+#include "slic3r/GUI/Jobs/Worker.hpp"
+#include <wx/datetime.h>
+#include <wx/event.h>
+#include "slic3r/GUI/GUI_App.hpp"
+#include <cstddef>
 #include <wx/wx.h>
 #include <wx/intl.h>
 #include <wx/collpane.h>
 #include <wx/dataview.h>
 #include <wx/artprov.h>
 #include <wx/xrc/xmlres.h>
-#include <wx/dataview.h>
 #include <wx/gdicmn.h>
 #include <wx/font.h>
 #include <wx/colour.h>
@@ -20,7 +32,6 @@
 #include <wx/dialog.h>
 #include <wx/popupwin.h>
 #include <wx/spinctrl.h>
-#include <wx/artprov.h>
 #include <wx/wrapsizer.h>
 #include <wx/srchctrl.h>
 
@@ -78,18 +89,19 @@ private:
     Plater*                             m_plater{ nullptr };
     ThumbnailPanel*                     m_thumbnailPanel{ nullptr };
     ComboBox*                           m_comboBox_printer{ nullptr };
+    wxStaticBitmap*                     m_img_time{ nullptr };      // ORCA for DPI change
+    wxStaticBitmap*                     m_img_weight{ nullptr };    // ORCA
+    wxStaticBitmap*                     m_img_completed{ nullptr }; // ORCA
     Button*                             m_rename_button{ nullptr };
     Button*                             m_button_refresh{ nullptr };
     Button*                             m_button_ensure{ nullptr };
     wxPanel*                            m_scrollable_region;
-    wxPanel*                            m_line_schedule{ nullptr };
     wxPanel*                            m_panel_sending{ nullptr };
     wxPanel*                            m_panel_prepare{ nullptr };
     wxPanel*                            m_panel_finish{ nullptr };
     wxPanel*                            m_line_top{ nullptr };
     wxPanel*                            m_panel_image{ nullptr };
     wxPanel*                            m_rename_normal_panel{ nullptr };
-    wxPanel*                            m_line_materia{ nullptr };
     wxBoxSizer*                         m_storage_sizer{ nullptr };
     wxPanel*                            m_storage_panel{ nullptr };
     wxPanel *                           m_connecting_panel{nullptr};
@@ -97,7 +109,6 @@ private:
     wxStaticText*                       m_statictext_finish{ nullptr };
     wxStaticText*                       m_statictext_printer_msg{ nullptr };
     wxStaticText *                      m_connecting_printer_msg{nullptr};
-    wxStaticText*                       m_stext_printer_title{ nullptr };
     wxStaticText*                       m_rename_text{ nullptr };
     wxStaticText*                       m_stext_time{ nullptr };
     wxStaticText*                       m_stext_weight{ nullptr };
@@ -181,7 +192,6 @@ public:
     void reset_timeout();
     void update_user_printer();
     void update_show_status();
-    bool is_blocking_printing(MachineObject* obj_);
     void prepare(int print_plate_idx);
     void check_focus(wxWindow* window);
     void check_fcous_state(wxWindow* window);
@@ -208,7 +218,6 @@ public:
     std::string get_storage_selected();
 
     wxString format_text(wxString& m_msg);
-    std::vector<std::string> sort_string(std::vector<std::string> strArray);
     void GetConnection();
 
 private:
