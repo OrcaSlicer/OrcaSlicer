@@ -3303,6 +3303,106 @@ static std::vector<std::vector<const ExtrusionEntity *>> top_surface_fills(const
     return fills;
 }
 
+TEST_CASE("Contour concentric fill follows the outer contour and stops at the holes", "[Fill]")
+{
+    const double spacing = 0.45;
+    ExPolygon    region  = rectangle(0, 0, 30, 20);
+    Polygon      hole;
+    for (int i = 0; i < 64; ++ i) {
+        const double angle = - 2. * PI * i / 64.; // clockwise, so it reads as a hole
+        hole.points.emplace_back(Point::new_scale(11. + 4.6 * std::cos(angle), 8. + 4.6 * std::sin(angle)));
+    }
+    region.holes.emplace_back(hole);
+    hole.reverse();
+
+    const PrintConfig       print_config;
+    const PrintObjectConfig object_config;
+    const bool              variable_width = GENERATE(false, true);
+    CAPTURE(variable_width);
+    auto fill = [&](const std::string &pattern) {
+        std::unique_ptr<Fill> filler(Fill::new_from_type(pattern));
+        filler->spacing             = spacing;
+        filler->loop_clipping       = scaled<coord_t>(0.04);
+        filler->print_config        = &print_config;
+        filler->print_object_config = &object_config;
+        FillParams params;
+        params.density      = 1.f;
+        params.layer_height = 0.2;
+        params.use_arachne  = variable_width;
+        params.dont_adjust  = ! variable_width;
+        const Surface surface(stTop, region);
+        if (! variable_width)
+            return filler->fill_surface(&surface, params);
+        const ThickPolylines lines = filler->fill_surface_arachne(&surface, params);
+        for (const ThickPolyline &line : lines)
+            REQUIRE(line.width.size() == 2 * (line.points.size() - 1));
+        return Polylines(lines.begin(), lines.end());
+    };
+    // Fraction of the length that runs along a side of the rectangle.
+    auto along_the_sides = [](const Polylines &lines) {
+        double along = 0., all = 0.;
+        for (const Polyline &polyline : lines)
+            for (const Line &line : polyline.lines()) {
+                const Vec2d v = (line.b - line.a).cast<double>();
+                all += v.norm();
+                if (std::min(std::abs(v.x()), std::abs(v.y())) < 0.02 * v.norm())
+                    along += v.norm();
+            }
+        return along / all;
+    };
+
+    CHECK(along_the_sides(fill("concentric")) < 0.9);
+    const Polylines lines = fill("contourconcentric");
+    CHECK(along_the_sides(lines) > 0.99);
+    CHECK(intersection_pl(lines, hole).empty());
+
+    // The hole cuts loops in pieces that reach up to it, and leaves the others whole.
+    size_t ends_at_hole = 0, whole = 0;
+    for (const Polyline &line : lines) {
+        for (const Point &end : { line.first_point(), line.last_point() })
+            ends_at_hole += unscale<double>((end - hole.point_projection(end)).cast<double>().norm()) < spacing;
+        whole += unscale<double>((line.last_point() - line.first_point()).cast<double>().norm()) < 0.1;
+    }
+    CHECK(ends_at_hole > 10);
+    CHECK(whole > 5);
+}
+
+TEST_CASE("Contour concentric top surfaces print their loops in the fill order", "[Fill]")
+{
+    const std::string order = GENERATE("outward", "inward");
+    CAPTURE(order);
+    auto config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({{"top_surface_pattern", "contourconcentric"},
+                                   {"top_surface_fill_order", order},
+                                   {"gap_fill_target", "nowhere"},
+                                   {"top_shell_layers", 3},
+                                   {"layer_height", 0.2},
+                                   {"initial_layer_print_height", 0.2}});
+    Print print;
+    Model model;
+    // The hole cuts the inner loops, and the outer contour has a notch.
+    Slic3r::Test::init_print({Slic3r::Test::TestMesh::cube_with_concave_hole}, print, model, config);
+    print.process();
+
+    const ExPolygons &slices = print.objects().front()->layers().back()->lslices;
+    REQUIRE(slices.size() == 1);
+    auto depth = [&slices](const Point &p) {
+        return unscale<double>((p - slices.front().contour.point_projection(p)).cast<double>().norm());
+    };
+    const auto fills = top_surface_fills(print);
+    REQUIRE(fills.size() == 1);
+    REQUIRE(fills.front().size() > 10);
+    for (size_t i = 1; i < fills.front().size(); ++ i) {
+        const double before = depth(fills.front()[i - 1]->last_point());
+        const double after  = depth(fills.front()[i]->first_point());
+        CAPTURE(i, before, after);
+        if (order == "inward")
+            CHECK(after > before - 0.1);
+        else
+            CHECK(after < before + 0.1);
+    }
+}
+
 static double travel_between(const std::vector<const ExtrusionEntity *> &extrusions)
 {
     double travel = 0.;
