@@ -220,6 +220,11 @@ public:
         ORCA_PY_AGENT_OVERRIDE_DEFAULT(std::string, get_printer_web_url, dev_id);
     }
 
+    std::string get_printer_admin_url(const std::string& dev_id) const override
+    {
+        ORCA_PY_AGENT_OVERRIDE_DEFAULT(std::string, get_printer_admin_url, dev_id);
+    }
+
     bool fetch_filament_info(std::string dev_id, FilamentSyncMode sync_mode) override
     {
         ORCA_PY_AGENT_OVERRIDE_DEFAULT(bool, fetch_filament_info, dev_id, sync_mode);

@@ -310,6 +310,9 @@ void PrinterAgentPluginCapability::RegisterBindings(pybind11::module_& module)
         .def("get_printer_web_url", &PrinterAgentPluginCapability::get_printer_web_url, py::arg("dev_id"),
              "Return the web interface URL of the printer with device id dev_id, such as \"http://192.168.0.2\",\n"
              "or \"\" when no web interface is available. The default returns \"\".")
+        .def("get_printer_admin_url", &PrinterAgentPluginCapability::get_printer_admin_url, py::arg("dev_id"),
+             "Return the administration page URL of the printer with device id dev_id, or \"\" when no\n"
+             "administration page is available. The default returns \"\".")
         .def("check_cert", &PrinterAgentPluginCapability::check_cert,
              "Return 0 when the user's certificate for the printer is valid. The host does not call it.")
         .def("install_device_cert", &PrinterAgentPluginCapability::install_device_cert, py::arg("dev_id"),
