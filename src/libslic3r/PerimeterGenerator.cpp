@@ -2799,13 +2799,14 @@ void PerimeterGenerator::process_arachne()
             // ORCA: skip if the top surface area is smaller than "min_width_top_surface"
             const float top_surface_min_width = std::max<float>(float(ext_perimeter_spacing) / 4.f + scaled<float>(0.00001), float(scale_(config->min_width_top_surface.get_abs_value(unscale_(perimeter_width)))) / 4.f);
 
-            // ORCA: filtered and grown as the top ones below, but bridges count.
+            // ORCA: filtered as the top ones below, but bridges count, and grown by half a wall: the cut below then takes the
+            // wall straddling the edge, which would keep the fill off the support, and not the one behind it.
             auto get_bottom_expolygons = [&](const ExPolygons &contour) {
                 const BoundingBox contour_bbox = get_extents(contour).inflated(SCALED_EPSILON);
                 ExPolygons bottom = diff_ex(contour, ClipperUtils::clip_clipper_polygons_with_subject_bbox(*lower_slices, contour_bbox));
                 if (bottom.empty())
                     return bottom;
-                bottom = offset2_ex(bottom, -top_surface_min_width, top_surface_min_width + float(perimeter_width * 0.85));
+                bottom = offset2_ex(bottom, -top_surface_min_width, top_surface_min_width + float(perimeter_width) / 2.f);
                 return intersection_ex(bottom, contour);
             };
             // ORCA: islands without a bottom surface skip the second wall pass.
@@ -2932,6 +2933,11 @@ void PerimeterGenerator::process_arachne()
                     Arachne::WallToolPaths inner_wall_tool_paths(inner_region, perimeter_spacing, perimeter_spacing, coord_t(inner_loop_number + 1), 0, layer_height, input_params_tmp);
                     std::vector<Arachne::VariableWidthLines> inner_perimeters = inner_wall_tool_paths.getToolPaths();
 
+                    // A wall cut for a bottom surface can reach past it; the fill takes all it leaves.
+                    Polygons walls_before_bottom;
+                    if (! bottom_expolygons.empty())
+                        for (const Arachne::VariableWidthLines &walls : inner_perimeters)
+                            append(walls_before_bottom, walls_footprint(walls));
                     if (clip_walls_over_top || ! bottom_expolygons.empty()) {
                         const ExPolygons cut_region = ! clip_walls_over_top     ? bottom_expolygons :
                                                       bottom_expolygons.empty() ? top_expolygons :
@@ -2961,6 +2967,13 @@ void PerimeterGenerator::process_arachne()
                     infill_contour = union_ex(top_expolygons, inner_wall_tool_paths.getInnerContour());
                     if (! bottom_expolygons.empty())
                         infill_contour = union_ex(infill_contour, bottom_expolygons);
+                    if (! walls_before_bottom.empty()) {
+                        Polygons walls_after;
+                        for (const Arachne::VariableWidthLines &walls : inner_perimeters)
+                            append(walls_after, walls_footprint(walls));
+                        infill_contour = union_ex(infill_contour, intersection_ex(diff_ex(walls_before_bottom, walls_after),
+                                                                                  offset(bottom_expolygons, float(perimeter_width))));
+                    }
                 } else {
                     // There is no top or bottom surface ExPolygon, so use the walls generated like when the single
                     // perimeter feature is disabled.
