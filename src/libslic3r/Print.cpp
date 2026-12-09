@@ -6284,11 +6284,9 @@ float Print::object_skirt_offset(const Polygon* hull, const PrintObjectConfig* o
 DynamicConfig PrintStatistics::config() const
 {
     DynamicConfig config;
-    std::string normal_print_time = short_time(this->estimated_normal_print_time);
-    std::string silent_print_time = short_time(this->estimated_silent_print_time);
-    config.set_key_value("print_time", new ConfigOptionString(normal_print_time));
-    config.set_key_value("normal_print_time", new ConfigOptionString(normal_print_time));
-    config.set_key_value("silent_print_time", new ConfigOptionString(silent_print_time));
+    config.set_key_value("print_time",                new ConfigOptionString(this->estimated_normal_print_time));
+    config.set_key_value("normal_print_time",         new ConfigOptionString(this->estimated_normal_print_time));
+    config.set_key_value("silent_print_time",         new ConfigOptionString(this->estimated_silent_print_time));
     config.set_key_value("used_filament",             new ConfigOptionFloat(this->total_used_filament / 1000.));
     config.set_key_value("extruded_volume",           new ConfigOptionFloat(this->total_extruded_volume));
     config.set_key_value("total_cost",                new ConfigOptionFloat(this->total_cost));
