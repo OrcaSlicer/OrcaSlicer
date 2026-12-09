@@ -421,12 +421,17 @@ set(lisbslic3r_sources
     PresetBundle.cpp
     PresetBundle.hpp
     PrinterBedAssets.hpp
+    PrinterAssetRef.hpp
     PresetCacheFormat.cpp
     PresetCacheFormat.hpp
     Preset.cpp
     Preset.hpp
     PrincipalComponents2D.cpp
     PrincipalComponents2D.hpp
+    ProfileLibrary.cpp
+    ProfileLibrary.hpp
+    PublishSelection.cpp
+    PublishSelection.hpp
     PublishSettings.cpp
     PublishSettings.hpp
     PrintApply.cpp
