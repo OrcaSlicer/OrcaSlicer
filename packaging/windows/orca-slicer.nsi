@@ -323,6 +323,22 @@ delete_stale_done_${Tag}:
   WriteRegDWORD ${Hive} "${UNINST_KEY}" "NoRepair" 1
 !macroend
 
+; Rename that retries for up to 10 seconds: a scanner or indexer that has just
+; opened a freshly written file makes a directory rename fail for a moment. The
+; error flag is left set when every try failed. Uses $R7.
+!macro RenameRetry From To Tag
+  StrCpy $R7 0
+rename_try_${Tag}:
+  ClearErrors
+  Rename "${From}" "${To}"
+  IfErrors 0 rename_done_${Tag}
+  IntOp $R7 $R7 + 1
+  IntCmp $R7 20 0 rename_done_${Tag} rename_done_${Tag}
+  Sleep 500
+  Goto rename_try_${Tag}
+rename_done_${Tag}:
+!macroend
+
 ; $0 is 1 when this process holds an administrator token. $WINDIR is writable
 ; by administrators only, so a write there is the answer.
 Function IsElevated
@@ -921,8 +937,7 @@ old_payload_read_done:
     ; FindNext leaves the error flag set when the enumeration ends, and nothing
     ; between there and here clears it. Each rename is checked on its own, so it
     ; is cleared first, as every other rename in this file does.
-    ClearErrors
-    Rename "$INSTDIR\$R1" "$INSTDIR\.old\$R1"
+    !insertmacro RenameRetry "$INSTDIR\$R1" "$INSTDIR\.old\$R1" swap_aside
     IfErrors swap_failed
   swap_aside_next:
     FindNext $R0 $R1
@@ -938,8 +953,7 @@ old_payload_read_done:
     IfFileExists "$INSTDIR\$R1" swap_aside_old_move
     IfFileExists "$INSTDIR\$R1\*.*" 0 swap_aside_old
   swap_aside_old_move:
-    ClearErrors
-    Rename "$INSTDIR\$R1" "$INSTDIR\.old\$R1"
+    !insertmacro RenameRetry "$INSTDIR\$R1" "$INSTDIR\.old\$R1" swap_aside_old
     IfErrors swap_aside_old_failed
     Goto swap_aside_old
   swap_aside_old_failed:
@@ -972,8 +986,7 @@ old_payload_read_done:
     StrCmp $R2 0 swap_up_done
     Pop $R1
     IntOp $R2 $R2 - 1
-    ClearErrors
-    Rename "$INSTDIR\.stage\$R1" "$INSTDIR\$R1"
+    !insertmacro RenameRetry "$INSTDIR\.stage\$R1" "$INSTDIR\$R1" swap_up
     IfErrors swap_up_failed
     Goto swap_up
   swap_up_failed:
@@ -984,8 +997,7 @@ old_payload_read_done:
     IntOp $R2 $R2 - 1
     Goto swap_up_failed
   swap_up_done:
-  ClearErrors
-  Rename "$INSTDIR\.stage\${APP_EXE}" "$INSTDIR\${APP_EXE}"
+  !insertmacro RenameRetry "$INSTDIR\.stage\${APP_EXE}" "$INSTDIR\${APP_EXE}" swap_up_exe
   IfErrors swap_failed
   RMDir "$INSTDIR\.stage"
 

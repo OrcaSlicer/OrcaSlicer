@@ -125,6 +125,8 @@ try {
     Set-Content -LiteralPath $exe -Value 'replaced by the upgrade' -NoNewline
     $upgrade = Start-Process -FilePath $Installer -ArgumentList $arguments -Wait -PassThru
     if ($upgrade.ExitCode -notin 0, 5) {
+        # Say what the swap left, so a rolled back upgrade can be told from a half one.
+        Write-Host ('tree: ' + ((Get-ChildItem -LiteralPath $Tree -Force | ForEach-Object Name) -join ', '))
         throw "the upgrade exited $($upgrade.ExitCode); 2 means nothing was written, 3 means the tree is half replaced, 4 means the elevated copy did not report"
     }
     Ok "the upgrade exited $($upgrade.ExitCode)"
