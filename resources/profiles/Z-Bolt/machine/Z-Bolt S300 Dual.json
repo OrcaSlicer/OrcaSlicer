@@ -1,7 +1,7 @@
 {
 	"type": "machine_model",
 	"name": "Z-Bolt S300 Dual",
-	"model_id": "Z-Bolt-S300 Dual",
+	"model_id": "z-bolt-z-bolt-s300-dual",
 	"nozzle_diameter": "0.4;0.6;0.8",
 	"machine_tech": "FFF",
 	"family": "Z-Bolt",
