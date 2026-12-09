@@ -3387,16 +3387,18 @@ void StatusPanel::synchronize_error_dialog(MachineObject* selected)
         m_error_dialog_device = device;
         m_error_dialog_message.clear();
         m_last_print_error = 0;
+        m_last_print_error_raw.clear();
         error_info_reset();
         return;
     }
 
     // A printer whose error cleared has no status dialog, even while another
-    // monitor page is being shown.
-    if (selected && selected->print_error == 0) {
+    // monitor page is being shown. A text identity is still an active error.
+    if (selected && !selected->has_print_error()) {
         destroy_error_dialog();
         m_error_dialog_message.clear();
         m_last_print_error = 0;
+        m_last_print_error_raw.clear();
         error_info_reset();
     }
 }
@@ -3407,22 +3409,30 @@ void StatusPanel::update_error_message()
 
     synchronize_error_dialog(obj);
 
-    if (obj->print_error == 0) {
+    if (!obj->has_print_error()) {
         error_info_reset();
         m_last_print_error = 0;
+        m_last_print_error_raw.clear();
         return;
     }
 
-    if (obj->print_error != m_last_print_error) {
+    const bool identity_changed = obj->print_error != m_last_print_error ||
+                                  obj->m_print_error_raw != m_last_print_error_raw;
+    if (identity_changed) {
         /* clear old dialog */
         destroy_error_dialog();
 
-        /* show device error message*/
+        /* show device error message; a text identity has no numeric code */
         m_print_error_dlg = new DeviceErrorDialog(obj, this);
         m_print_error_dlg->set_error_origin(DeviceErrorOrigin::Status);
-        wxString error_msg = m_print_error_dlg->show_error_code(obj->print_error);
+        wxString error_msg = obj->m_print_error_raw.empty()
+            ? m_print_error_dlg->show_error_code(obj->print_error)
+            : m_print_error_dlg->show_error_identity(obj->m_print_error_raw);
         m_error_dialog_message = obj->m_opcp_error_message;
-        BOOST_LOG_TRIVIAL(info) << "print error: device error code = "<< obj->print_error;
+        if (obj->m_print_error_raw.empty())
+            BOOST_LOG_TRIVIAL(info) << "print error: device error code = " << obj->print_error;
+        else
+            BOOST_LOG_TRIVIAL(info) << "print error: device error identity is non-numeric";
 
         /* show error message on task panel; a suppressed entry clears the old text */
         if (!error_msg.IsEmpty())
@@ -3434,7 +3444,9 @@ void StatusPanel::update_error_message()
         // without reopening a dialog the user has dismissed.
         m_error_dialog_message = obj->m_opcp_error_message;
         if (m_print_error_dlg) {
-            wxString error_msg = m_print_error_dlg->update_opcp_message(obj->print_error);
+            wxString error_msg = obj->m_print_error_raw.empty()
+                ? m_print_error_dlg->update_opcp_message(obj->print_error)
+                : m_print_error_dlg->update_opcp_message(obj->m_print_error_raw);
             if (!error_msg.IsEmpty())
                 m_project_task_panel->show_error_msg(error_msg);
             else
@@ -3443,6 +3455,7 @@ void StatusPanel::update_error_message()
     }
 
     m_last_print_error = obj->print_error;
+    m_last_print_error_raw = obj->m_print_error_raw;
 }
 
 void StatusPanel::show_printing_status(bool ctrl_area, bool temp_area)

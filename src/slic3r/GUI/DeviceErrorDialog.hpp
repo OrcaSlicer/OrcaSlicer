@@ -96,10 +96,24 @@ public:
 
 public:
     wxString show_error_code(uint32_t error_code);
+    // Show an error whose identity is not a numeric code. The dialog is
+    // informational: no printer command can acknowledge it.
+    wxString show_error_identity(const std::string& identity);
+    // A numeric identity keeps the catalogue's actions exactly as before. A raw
+    // identity keeps only navigation/dismissal actions, drops the remove-close
+    // marker and always leaves a safe dismissal. Pure so it can be tested without
+    // constructing the dialog.
+    static std::vector<int> filter_actions_for_identity(const std::vector<int>& actions,
+                                                        bool numeric_identity);
+    // True only while a status dialog's displayed numeric code still matches the
+    // machine's current numeric error and no raw identity has replaced it.
+    static bool displayed_identity_matches(uint32_t displayed_code, bool numeric_identity,
+                                           const std::string& current_raw, uint32_t current_code);
     // Recompute the current diagnostic with the same presentation as
     // show_error_code(), but without Show()/Raise(), so a dismissed dialog
     // stays dismissed.
     wxString update_opcp_message(uint32_t error_code);
+    wxString update_opcp_message(const std::string& identity);
     // Invalidate any in-flight snapshot request before the owner destroys the dialog.
     void prepare_for_destroy();
     // A failed command or upgrade reply shares this dialog with the printer's
@@ -117,9 +131,15 @@ protected:
 
     wxString parse_error_level(uint32_t error_code);
 
-    // Resolve the code and render it. Returns false when the catalogue suppresses
+    // Resolve the identity and render it. Returns false when the catalogue suppresses
     // the dialog; error_msg is then empty and the caller must not show anything.
-    bool render_error_contents(uint32_t error_code, wxString& error_msg);
+    bool render_error_contents(uint32_t error_code, const std::string& identity,
+                               bool numeric_identity, wxString& error_msg);
+    wxString show_error_contents(uint32_t error_code, const std::string& identity,
+                                 bool numeric_identity);
+    // A status dialog may send only while its displayed numeric identity still
+    // matches the machine. Command dialogs remain independent, as before.
+    bool can_send_printer_command() const;
 
     void update_contents(const wxString& title, const wxString& text, const wxString& error_code,const wxString& image_url, const std::vector<int>& btns);
 
@@ -136,6 +156,9 @@ private:
     MachineObject* m_obj;
 
     uint32_t m_error_code = 0;
+    // False for a text identity: commands that accept an error code must not be
+    // sent with a fabricated zero.
+    bool m_has_numeric_code{ true };
     DeviceErrorOrigin m_origin{ DeviceErrorOrigin::Command };
     // Supplementary request-failure text for a command dialog; never combined with
     // the persistent status detail, which belongs to a status error.

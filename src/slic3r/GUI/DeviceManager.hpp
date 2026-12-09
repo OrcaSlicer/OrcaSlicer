@@ -487,7 +487,6 @@ public:
     int     mc_print_error_code;
     // Diagnostic text associated with the current print_error.
     std::string m_opcp_error_message;
-    bool m_opcp_error_malformed = false;
     int     mc_print_line_number;
     int     mc_print_percent;       /* left print progess in percent */
     int     mc_left_time;           /* left time in seconds */
@@ -497,6 +496,10 @@ public:
     bool    is_system_printing();
 
     uint32_t print_error;
+    // A print_error that is not a valid uint32 keeps its text here instead of being
+    // folded into a numeric code. Empty means print_error alone identifies the error.
+    std::string m_print_error_raw;
+    bool has_print_error() const { return print_error != 0 || !m_print_error_raw.empty(); }
     std::string m_print_error_img_id;
     static std::string get_error_code_str(uint32_t error_code);
     std::string get_print_error_str() const { return MachineObject::get_error_code_str(this->print_error); }

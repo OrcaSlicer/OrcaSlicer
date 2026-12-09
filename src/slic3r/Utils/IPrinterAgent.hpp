@@ -55,9 +55,9 @@ struct PrinterErrorQuery {
     PrinterErrorKind kind = PrinterErrorKind::dialog;
     std::string      code;
     std::string      raw_code;
-    // False when policy forbids network access: stealth mode, or the owning agent's
-    // own preference (the Bambu plug-in checks installed_networking itself). Remote
-    // images and wiki links must not be returned when this is false.
+    // False when policy forbids network access. The caller combines stealth mode with
+    // the owning agent's allows_diagnostic_network() answer, so remote images and wiki
+    // links must not be returned when this is false.
     bool             allow_network = false;
 };
 
@@ -194,7 +194,7 @@ public:
 
     // Load or refresh whatever this agent needs before error lookups for one device.
     // Called before lookup_error() for the device's owning agent. A caller passes
-    // allow_network=false when stealth mode or networking-disabled policy forbids
+    // allow_network=false when stealth mode or the device's owning agent forbids
     // downloads; the agent must still use local caches and bundled data.
     virtual void initialize_error_lookup(const std::string& /*dev_id*/, const std::string& /*model_id*/,
                                          const std::string& /*locale*/, bool /*allow_network*/)
@@ -652,6 +652,21 @@ public:
      * The default returns an empty string.
      */
     virtual std::string get_printer_web_url(const std::string& dev_id) const { (void) dev_id; return {}; }
+
+    /**
+     * Whether this agent's diagnostic sources for the device (error catalogues, remote
+     * images and help links) may use the network.
+     *
+     * Stealth mode is a global policy the caller applies and is not repeated here. An
+     * agent returns false to narrow that policy further, for example when its network
+     * plug-in is disabled. It defaults to true, and local caches and bundled data must
+     * stay available either way.
+     */
+    virtual bool allows_diagnostic_network(const std::string& dev_id) const
+    {
+        (void) dev_id;
+        return true;
+    }
 };
 
 } // namespace Slic3r

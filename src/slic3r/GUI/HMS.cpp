@@ -37,30 +37,17 @@ namespace GUI {
 
 namespace {
 
-// Stealth mode disables network access globally. The Bambu plug-in's
-// installed_networking preference is Bambu-only and is checked inside BBLPrinterAgent,
-// so it must not suppress vendor or Orca lookups for other agents.
-static bool network_allowed()
+// The device's owning agent, never the selected global agent, decides whether its
+// diagnostic sources may use the network. Stealth mode is the global stop; a missing
+// agent fails closed because no agent can vouch for remote sources. Local catalogues
+// and bundled images stay available either way.
+static bool device_diagnostic_network_allowed(const std::string& dev_id, const std::string& printer_agent_id)
 {
     Slic3r::AppConfig* config = Slic3r::GUI::wxGetApp().app_config;
     if (!config)
         return false;
-    return !config->get_stealth_mode();
-}
-
-// installed_networking controls the Bambu network plug-in only. Other agents keep
-// their networking whenever stealth mode is off.
-static bool agent_network_allowed(const std::string& printer_agent_id)
-{
-    if (!network_allowed())
-        return false;
-    
-    // This will be updated to be based on the printer agent, whether the hms should be fetched from the cloud or not.
-    if (printer_agent_id == BBL_PRINTER_AGENT_ID) {
-        Slic3r::AppConfig* config = Slic3r::GUI::wxGetApp().app_config;
-        return config && config->get_bool("installed_networking");
-    }
-    return true;
+    const std::shared_ptr<IPrinterAgent> agent = NetworkAgentFactory::find_cached_printer_agent(printer_agent_id);
+    return HMSQuery::diagnostic_network_allowed(*config, agent.get(), dev_id);
 }
 
 // UTF-8 path helpers matching the project's other filesystem boundaries. On
@@ -273,6 +260,14 @@ std::string HMSQuery::vendor_folder_name(const std::string& vendor_id)
     return folder;
 }
 
+bool HMSQuery::diagnostic_network_allowed(AppConfig& config, const IPrinterAgent* owning_agent,
+                                          const std::string& dev_id)
+{
+    if (config.get_stealth_mode())
+        return false;
+    return owning_agent && owning_agent->allows_diagnostic_network(dev_id);
+}
+
 ErrorLookupContext HMSQuery::context_for(const MachineObject* obj)
 {
     ErrorLookupContext context;
@@ -283,7 +278,7 @@ ErrorLookupContext HMSQuery::context_for(const MachineObject* obj)
     context.printer_agent_id      = obj->printer_agent_id;
     context.locale                = HMSQuery::hms_language_code();
     context.has_advertised_model  = obj->has_advertised_printer_model();
-    context.allow_network         = agent_network_allowed(obj->printer_agent_id);
+    context.allow_network         = device_diagnostic_network_allowed(context.dev_id, context.printer_agent_id);
     return context;
 }
 
@@ -293,7 +288,7 @@ ErrorLookupContext HMSQuery::context_for(const std::string& dev_id, const std::s
     context.dev_id           = dev_id;
     context.printer_agent_id = printer_agent_id;
     context.locale           = HMSQuery::hms_language_code();
-    context.allow_network    = agent_network_allowed(printer_agent_id);
+    context.allow_network    = device_diagnostic_network_allowed(dev_id, printer_agent_id);
     return context;
 }
 

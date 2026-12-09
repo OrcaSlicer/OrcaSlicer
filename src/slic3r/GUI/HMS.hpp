@@ -25,6 +25,7 @@
 
 namespace Slic3r {
 
+class AppConfig;
 class MachineObject;
 
 namespace GUI {
@@ -76,6 +77,13 @@ public:
 
     static ErrorLookupContext context_for(const MachineObject* obj);
     static ErrorLookupContext context_for(const std::string& dev_id, const std::string& printer_agent_id);
+
+    // Network policy for one device's diagnostic sources. Stealth mode always wins;
+    // an owning agent may narrow the policy but not widen it. With no owning agent the
+    // result is false, since no agent can vouch for remote sources. Local catalogue and
+    // bundled image data remain available when this returns false.
+    static bool diagnostic_network_allowed(AppConfig& config, const IPrinterAgent* owning_agent,
+                                           const std::string& dev_id);
 
     // Vendor id to a safe flat folder name. ASCII letters are lowercased; digits,
     // spaces, '_', '-', and non-ASCII UTF-8 bytes survive. Separators, control

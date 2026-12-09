@@ -270,7 +270,7 @@ command is in the [command summary](../OPCP/opcp/05-commands.md#summary).
 | `info.get_capabilities` | Yes | Connect only |
 | `pushing.start` | Yes | The silence probe |
 | `print.pause`, `print.resume`, `print.stop` | Yes | Device page: pause while running, resume while paused, stop after a confirmation; `resume` and `stop` with `err` and `param` `"reserve"` from error-dialog buttons |
-| `system.uiop` | Yes | Closing the error dialog, with the current `print_error` |
+| `system.uiop` | Yes | Closing a numeric error dialog. A status dialog sends the error it still shows; a command-error dialog sends the current `print_error`. A raw status error sends no acknowledgement |
 | `print.clean_print_error`, `print.idle_ignore`, `print.ignore`, `print.buzzer_ctrl` | Gated | A button of the error dialog ([The error dialog](#the-error-dialog)) |
 | `print.set_bed_temp` | Gated | As `command_set_bed()` above |
 | `print.set_nozzle_temp` | Yes | Nozzle target on the device page |
@@ -368,16 +368,21 @@ without `sn`, makes the device layer request the version again, and a `"fail"` r
 ### The error dialog
 
 The device page reads `print_error` about once a second while it is shown and opens the error dialog
-when the value changes to a new nonzero one ([L-SLICER-21](#l-slicer-21)), showing its full code and a
-message on the job panel. A command reply with a nonzero `err_code` opens a separate device-error
-dialog. For a failed OPCP reply with a distinct `errno`, the dialog also shows the command failure.
-Failures without a device-error dialog are shown as notifications. A deliberately suppressed device
-error does not hide a command failure. Closing the error dialog sends `system.uiop` `close`.
+when the value changes to a new active error ([L-SLICER-21](#l-slicer-21)), showing its code or raw
+value and a message on the job panel. A numeric error is a nonzero unsigned 32-bit code; any other
+value is carried as a raw identity. A command reply with a nonzero `err_code` opens a separate
+device-error dialog. For a failed OPCP reply with a distinct `errno`, the dialog also shows the
+command failure. Failures without a device-error dialog are shown as notifications. A deliberately
+suppressed device error does not hide a command failure. Closing a numeric status-error dialog for
+the error it still shows, or a numeric command-error dialog with the current `print_error`, sends
+`system.uiop` `close`; a raw identity, or a status error that changed while the dialog was open,
+sends no acknowledgement. A raw status dialog offers only navigation and a plain dismissal, never a
+printer action.
 
 For error text, the device layer asks the owning printer agent, then the advertised model's vendor
-catalogue, then Orca's bundled catalogue. If no source has the code, the dialog shows an unknown
-error and its code. Health items (`hms`) use the same lookup order
-([Errors](../OPCP/opcp/04-status-reporting.md#errors)). Vendor resources live in
+catalogue, then Orca's bundled catalogue, using the numeric code or raw identity as the key. If no
+source has it, the dialog shows an unknown error and that value. Health items (`hms`) use the same
+lookup order ([Errors](../OPCP/opcp/04-status-reporting.md#errors)). Vendor resources live in
 `resources/hms/<vendor>/`, and Orca's fallback lives in `resources/hms/orca/`.
 
 The Bambu agent handles its own serial-prefix-specific catalogues, updates and action data. It

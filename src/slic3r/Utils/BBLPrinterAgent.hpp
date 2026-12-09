@@ -11,7 +11,7 @@
 #include <set>
 #include <vector>
 
-namespace Slic3r { class ICloudServiceAgent; }
+namespace Slic3r { class ICloudServiceAgent; class AppConfig; }
 
 namespace Slic3r {
 
@@ -69,6 +69,12 @@ public:
     void initialize_error_lookup(const std::string& dev_id, const std::string& model_id,
                                  const std::string& locale, bool allow_network) override;
     std::optional<PrinterErrorInfo> lookup_error(const PrinterErrorQuery& query) const override;
+
+    // The Bambu plug-in is the source of this agent's online catalogues and images, so
+    // its installed_networking preference narrows the global policy. The predicate is
+    // separate from the wxGetApp lookup so the policy stays explicit and reusable.
+    bool allows_diagnostic_network(const std::string& dev_id) const override;
+    static bool network_plugin_enabled(const AppConfig* config);
 
     // Machine Selection
     std::string get_user_selected_machine() override;

@@ -353,6 +353,27 @@ TEST_CASE("A status error shows its printer detail while a command error keeps o
     CHECK(command.message == "The cover is open.");
 }
 
+TEST_CASE("An unrecognised text identity uses the same unknown-error fallback", "[OPCPErrors][DeviceErrorText]")
+{
+    const std::string identity = R"({"code":"E-42"})";
+
+    const auto text = GUI::compose_device_error_text(std::nullopt, "Door is open.",
+                                                     GUI::DeviceErrorOrigin::Status, identity);
+
+    CHECK_FALSE(text.suppressed);
+    CHECK(text.message.find(identity) != std::string::npos);
+    CHECK(text.message.find("Door is open.") != std::string::npos);
+}
+
+TEST_CASE("An empty catalogue message suppresses a text identity too", "[OPCPErrors][DeviceErrorText]")
+{
+    const auto text = GUI::compose_device_error_text(std::optional<std::string>{std::string{}},
+                                                     "", GUI::DeviceErrorOrigin::Status, "E-42");
+
+    CHECK(text.suppressed);
+    CHECK(text.message.empty());
+}
+
 TEST_CASE("An empty catalogue message suppresses the dialog and its task text", "[OPCPErrors][DeviceErrorText]")
 {
     const auto text = GUI::compose_device_error_text(std::optional<std::string>{std::string{}},

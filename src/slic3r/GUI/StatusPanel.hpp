@@ -709,6 +709,7 @@ protected:
     std::string       m_error_dialog_device;
     std::string       m_error_dialog_message;
     uint32_t          m_last_print_error = 0;
+    std::string       m_last_print_error_raw;
     SecondaryCheckDialog* abort_dlg = nullptr;
     SecondaryCheckDialog* con_load_dlg = nullptr;
     MessageDialog *       ctrl_e_hint_dlg             = nullptr;

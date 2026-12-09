@@ -217,11 +217,18 @@ void CalibrationCaliPage::update(MachineObject* obj)
         }
 
         // A calibration can run before the Device tab is ever opened, and only its status
-        // panel shows a print error.
-        if (obj->print_error != 0) {
+        // panel shows a print error. A text identity is an active error too.
+        if (obj->has_print_error()) {
             StatusPanel* status_panel = MonitorPanel::ensure()->get_status_panel();
             status_panel->obj = obj;
             status_panel->update_error_message();
+        } else if (MonitorPanel* monitor = MonitorPanel::if_built()) {
+            // Clear a dialog this path already opened, without building the Device
+            // panel for a healthy printer or touching another printer's dialog.
+            if (StatusPanel* status_panel = monitor->get_status_panel();
+                status_panel && status_panel->obj == obj) {
+                status_panel->update_error_message();
+            }
         }
 
         if (obj->print_status == "RUNNING")

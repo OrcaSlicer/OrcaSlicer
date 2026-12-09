@@ -169,6 +169,46 @@ const std::unordered_set<std::string>* pick_stringing_set(float nozzle_diameter)
     return &g_stringing_prone_for_0_6_0_8;                 // 0.6 / 0.8 nozzles
 }
 
+// A print_error is normally an unsigned 32-bit code. Any other value is still a
+// usable identity for the error dialog, so keep its text rather than inventing a
+// numeric code. An empty JSON string is dumped as `""` so it cannot be mistaken
+// for "no error".
+struct PrintErrorIdentity
+{
+    bool        numeric{ false };
+    uint32_t    code{ 0 };
+    std::string raw;
+};
+
+PrintErrorIdentity parse_print_error_identity(const json& value)
+{
+    PrintErrorIdentity identity;
+    if (value.is_number_unsigned()) {
+        const uint64_t number = value.get<uint64_t>();
+        if (number <= UINT32_MAX) {
+            identity.numeric = true;
+            identity.code    = static_cast<uint32_t>(number);
+            return identity;
+        }
+    } else if (value.is_number_integer()) {
+        const int64_t number = value.get<int64_t>();
+        if (number >= 0 && number <= static_cast<int64_t>(UINT32_MAX)) {
+            identity.numeric = true;
+            identity.code    = static_cast<uint32_t>(number);
+            return identity;
+        }
+    }
+
+    if (value.is_string()) {
+        identity.raw = value.get<std::string>();
+        if (identity.raw.empty())
+            identity.raw = value.dump();
+    } else {
+        identity.raw = value.dump();
+    }
+    return identity;
+}
+
 } // namespace
 
 bool Slic3r::is_stringing_prone_filament(const std::string& filament_id, float nozzle_diameter)
@@ -765,6 +805,7 @@ MachineObject::MachineObject(DeviceManager* manager, NetworkAgent* agent, std::s
     mc_print_stage = 0;
     mc_print_error_code = 0;
     print_error = 0;
+    m_print_error_raw.clear();
     mc_print_line_number = 0;
     mc_print_percent = 0;
     mc_print_sub_stage = 0;
@@ -3271,46 +3312,32 @@ int MachineObject::parse_json(std::string tunnel, std::string payload, bool key_
                     // Compute the proposed text from the raw report here, but only store it
                     // once the report is accepted; a rejected diff must not change it.
                     bool        error_state_pending = false;
-                    bool        proposed_error_malformed = false;
-                    bool        notify_malformed = false;
                     std::string proposed_error_message;
                     const auto& report        = j_pre["print"];
                     const auto  error_it      = report.find("print_error");
-                    bool        valid_code    = false;
-                    uint32_t    reported_code = 0;
-                    if (error_it != report.end() && error_it->is_number_integer()) {
-                        if (error_it->is_number_unsigned()) {
-                            const auto value = error_it->get<uint64_t>();
-                            if (value <= UINT32_MAX) {
-                                reported_code = static_cast<uint32_t>(value);
-                                valid_code = true;
-                            }
-                        } else {
-                            const auto value = error_it->get<int64_t>();
-                            if (value >= 0 && static_cast<uint64_t>(value) <= UINT32_MAX) {
-                                reported_code = static_cast<uint32_t>(value);
-                                valid_code = true;
-                            }
-                        }
-                    }
-                    proposed_error_malformed = m_opcp_error_malformed;
-                    // Bambu legacy replies keep their existing malformed-code policy: no
-                    // malformed notice and no flag update. The message tracking below is
-                    // shared so a print.message is associated with print_error for every
-                    // agent.
-                    if (error_it != report.end() && printer_agent_id != BBL_PRINTER_AGENT_ID) {
-                        proposed_error_malformed = !valid_code;
-                        notify_malformed = !valid_code && !m_opcp_error_malformed;
-                    }
+                    // Any print_error value identifies the error: a valid uint32 keeps
+                    // the numeric code, everything else is carried as raw text.
+                    PrintErrorIdentity reported_identity;
+                    const bool          has_reported_identity = error_it != report.end();
+                    if (has_reported_identity)
+                        reported_identity = parse_print_error_identity(*error_it);
+                    const bool identity_changed =
+                        has_reported_identity &&
+                        (reported_identity.numeric
+                             ? (reported_identity.code != print_error || !m_print_error_raw.empty())
+                             : (reported_identity.raw != m_print_error_raw || print_error != 0));
                     const auto message_it = report.find("message");
                     const bool full_snapshot = !report.contains("msg") ||
                         (report["msg"].is_number_integer() && report["msg"] == 0);
                     proposed_error_message = m_opcp_error_message;
-                    if (valid_code && reported_code != print_error)
+                    // A changed identity starts without the previous fault's text. This is
+                    // a separate step from the message chain below: a report that carries a
+                    // new identity and its own message must keep that message.
+                    if (identity_changed)
                         proposed_error_message.clear();
-                    if (valid_code && reported_code == 0)
+                    if (reported_identity.numeric && reported_identity.code == 0)
                         proposed_error_message.clear();
-                    else if ((valid_code || error_it == report.end()) && message_it != report.end()) {
+                    else if (message_it != report.end()) {
                         if (message_it->is_string())
                             proposed_error_message = message_it->get<std::string>();
                         else
@@ -3362,13 +3389,9 @@ int MachineObject::parse_json(std::string tunnel, std::string payload, bool key_
 
                     // The report was accepted (full snapshot or merged diff); only now
                     // publish the error state computed from its raw fields. A rejected diff
-                    // returned above and leaves the shown text and flags untouched.
-                    if (error_state_pending) {
+                    // returned above and leaves the shown text untouched.
+                    if (error_state_pending)
                         m_opcp_error_message = proposed_error_message;
-                        if (notify_malformed)
-                            GUI::wxGetApp().push_notification(this, _L("Unknown error: malformed printer error code."));
-                        m_opcp_error_malformed = proposed_error_malformed;
-                    }
 
                     if (j_pre["print"].contains("s_obj")){
                         if(j_pre["print"]["s_obj"].is_array()){
@@ -3731,6 +3754,8 @@ int MachineObject::parse_json(std::string tunnel, std::string payload, bool key_
             if (jj.contains("command")) {
                 m_nozzle_mapping_ptr->ParseAutoNozzleMapping(jj);
 
+                // These warnings interpret Bambu's legacy errno values; do not
+                // interpret another agent's reply codes as Bambu warning codes.
                 if (printer_agent_id == BBL_PRINTER_AGENT_ID &&
                     jj["command"].get<std::string>() == "ams_change_filament") {
                     if (jj.contains("errno")) {
@@ -3830,29 +3855,37 @@ int MachineObject::parse_json(std::string tunnel, std::string payload, bool key_
                         else if (jj["mc_remaining_time"].is_number_integer())
                             mc_left_time = j["print"]["mc_remaining_time"].get<int>() * 60;
                     }
+                    bool identity_changed = false;
                     if (jj.contains("print_error")) {
-                        const auto& jpe = jj["print_error"];
-                        // OPCP print errors are unsigned 32-bit values; a non-integer or an
-                        // out-of-range value is malformed and leaves the last valid state intact.
-                        if (jpe.is_number_unsigned()) {
-                            const uint64_t value = jpe.get<uint64_t>();
-                            if (value <= UINT32_MAX)
-                                print_error = static_cast<uint32_t>(value);
-                        } else if (jpe.is_number_integer()) {
-                            const int64_t value = jpe.get<int64_t>();
-                            if (value >= 0 && value <= static_cast<int64_t>(UINT32_MAX))
-                                print_error = static_cast<uint32_t>(value);
+                        // A valid uint32 is the numeric identity; anything else keeps its
+                        // text so the dialog can show the value without a fake code.
+                        PrintErrorIdentity identity = parse_print_error_identity(jj["print_error"]);
+                        identity_changed = identity.numeric
+                            ? (identity.code != print_error || !m_print_error_raw.empty())
+                            : (identity.raw != m_print_error_raw || print_error != 0);
+                        if (identity.numeric) {
+                            print_error = identity.code;
+                            m_print_error_raw.clear();
+                        } else {
+                            print_error = 0;
+                            m_print_error_raw = std::move(identity.raw);
                         }
                     }
-                    // Orca: keep the failure-snapshot id only while an error is active, so a stale
-                    // id can't leak into a later unrelated error dialog once the failure clears.
-                    if (print_error == 0) {
+                    // Orca: the failure snapshot belongs to one fault. A changed identity
+                    // drops the old frame, and only an img_id explicitly present in this
+                    // accepted report may replace it; a diff's restored err2 belongs to
+                    // the previous fault.
+                    if (print_error == 0 && m_print_error_raw.empty()) {
                         m_print_error_img_id.clear();
-                    }
-                    else if (jj.contains("err2") && jj["err2"].is_object()) {
-                        json err2 = jj["err2"];
-                        if (err2.contains("img_id") && err2["img_id"].is_string()) {
-                            m_print_error_img_id = err2["img_id"].get<std::string>();
+                    } else {
+                        if (identity_changed)
+                            m_print_error_img_id.clear();
+                        const auto& accepted_report = j_pre["print"];
+                        const auto  err2_it         = accepted_report.find("err2");
+                        if (err2_it != accepted_report.end() && err2_it->is_object()) {
+                            const auto img_it = err2_it->find("img_id");
+                            if (img_it != err2_it->end() && img_it->is_string())
+                                m_print_error_img_id = img_it->get<std::string>();
                         }
                     }
 

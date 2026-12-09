@@ -4,6 +4,7 @@
 #include "NetworkAgentFactory.hpp"
 #include "PrinterCommLogger.hpp"
 #include "bambu_networking.hpp"
+#include "libslic3r/AppConfig.hpp"
 #include "libslic3r/Utils.hpp"
 #include "slic3r/Utils/Http.hpp"
 #include "slic3r/GUI/GUI_App.hpp"
@@ -44,6 +45,7 @@
 #include <system_error>
 #include <utility>
 #include <vector>
+#include <wx/app.h>
 using json = nlohmann::json;
 
 #include <type_traits>
@@ -658,6 +660,19 @@ std::string BBLPrinterAgent::from_orca_payload(std::string json_text)
 BBLPrinterAgent::BBLPrinterAgent() : m_error_lookup(std::make_unique<BblErrorLookupState>()) {}
 
 BBLPrinterAgent::~BBLPrinterAgent() = default;
+
+bool BBLPrinterAgent::network_plugin_enabled(const AppConfig* config)
+{
+    return config && config->get_bool("installed_networking");
+}
+
+bool BBLPrinterAgent::allows_diagnostic_network(const std::string& /*dev_id*/) const
+{
+    // A missing GUI application or configuration means the plug-in is not available,
+    // so its online sources are unavailable too.
+    const GUI::GUI_App* app = dynamic_cast<const GUI::GUI_App*>(wxTheApp);
+    return app && network_plugin_enabled(app->app_config);
+}
 
 void BBLPrinterAgent::initialize_error_lookup(const std::string& dev_id, const std::string& /*model_id*/,
                                               const std::string& locale, bool allow_network)

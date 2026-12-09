@@ -3,6 +3,7 @@
 #include <catch2/catch_all.hpp>
 
 #include <ios>
+#include <libslic3r/AppConfig.hpp>
 #include <slic3r/GUI/DeviceCore/DevConfigUtil.h>
 #include <slic3r/GUI/HMS.hpp>
 #include <slic3r/GUI/OPCPErrorCatalog.hpp>
@@ -167,7 +168,10 @@ public:
         return answer;
     }
 
+    bool allows_diagnostic_network(const std::string&) const override { return diagnostic_network; }
+
     std::optional<PrinterErrorInfo> answer;
+    bool                            diagnostic_network = true;
     mutable bool                    initialize_called = false;
     mutable std::string             last_dev_id;
     mutable std::string             last_model_id;
@@ -572,6 +576,41 @@ TEST_CASE("Default agent error hooks are a no-op and not found", "[ErrorLookup]"
     MoonrakerPrinterAgent agent("");
     CHECK_NOTHROW(agent.initialize_error_lookup("dev", "model", "en", false));
     CHECK_FALSE(agent.lookup_error(PrinterErrorQuery{}).has_value());
+    CHECK(agent.allows_diagnostic_network("dev"));
+}
+
+TEST_CASE("Diagnostic network policy follows stealth mode before the owning agent", "[ErrorLookup]")
+{
+    AppConfig config;
+    config.set("firstguide", "finish", true);
+
+    ErrorLookupProbeAgent allowing("");
+    ErrorLookupProbeAgent denying("");
+    denying.diagnostic_network = false;
+
+    // The global stop wins even for an agent that would allow its sources.
+    config.set_bool("stealth_mode", true);
+    CHECK_FALSE(HMSQuery::diagnostic_network_allowed(config, &allowing, "printer-1"));
+
+    config.set_bool("stealth_mode", false);
+    CHECK(HMSQuery::diagnostic_network_allowed(config, &allowing, "printer-1"));
+    // An agent may narrow the policy.
+    CHECK_FALSE(HMSQuery::diagnostic_network_allowed(config, &denying, "printer-1"));
+    // A device with no cached owning agent has no one to vouch for remote sources.
+    CHECK_FALSE(HMSQuery::diagnostic_network_allowed(config, nullptr, "printer-1"));
+}
+
+TEST_CASE("Bambu diagnostic network follows the network plug-in preference", "[ErrorLookup][BBL]")
+{
+    AppConfig config;
+    CHECK_FALSE(BBLPrinterAgent::network_plugin_enabled(nullptr));
+    CHECK_FALSE(BBLPrinterAgent::network_plugin_enabled(&config));
+
+    config.set_bool("installed_networking", true);
+    CHECK(BBLPrinterAgent::network_plugin_enabled(&config));
+
+    config.set_bool("installed_networking", false);
+    CHECK_FALSE(BBLPrinterAgent::network_plugin_enabled(&config));
 }
 
 TEST_CASE("Bambu reads a legacy writable HMS cache before bundled and copies it forward", "[ErrorLookup][BBL]")
