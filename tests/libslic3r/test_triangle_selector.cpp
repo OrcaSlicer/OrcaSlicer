@@ -241,7 +241,8 @@ static double painted_area(const TriangleMesh &mesh, const TriangleSelector::Tri
     return painted_area_and_centroid(mesh, data, state).first;
 }
 
-// Brush strokes of alternating colors over the sphere, deep enough to subdivide the facets.
+// Brush strokes cycling through every paint state over the sphere, deep enough to subdivide the facets.
+// States 18 and up are serialized with an extra nibble, so they need covering too.
 static TriangleSelector::TriangleSplittingData brush_paint(const TriangleMesh &mesh, int strokes)
 {
     TriangleSelector selector(mesh);
@@ -251,7 +252,7 @@ static TriangleSelector::TriangleSplittingData brush_paint(const TriangleMesh &m
         const Vec3f center = (mesh.its.vertices[f(0)] + mesh.its.vertices[f(1)] + mesh.its.vertices[f(2)]) / 3.f;
         auto cursor = std::make_unique<TriangleSelector::Sphere>(center, 2.f * center, 1.f, Transform3d::Identity(),
                                                                  TriangleSelector::ClippingPlane());
-        selector.select_patch(facet, std::move(cursor), EnforcerBlockerType(1 + i % 3), Transform3d::Identity(), true);
+        selector.select_patch(facet, std::move(cursor), EnforcerBlockerType(1 + i % int(EnforcerBlockerType::ExtruderMax)), Transform3d::Identity(), true);
     }
     return selector.serialize();
 }
@@ -259,7 +260,7 @@ static TriangleSelector::TriangleSplittingData brush_paint(const TriangleMesh &m
 TEST_CASE("Remapping paint onto an unchanged mesh copies it exactly", "[TriangleSelector]")
 {
     const TriangleMesh mesh  = make_sphere(20., 2 * PI / 48);
-    const auto         paint = brush_paint(mesh, 40);
+    const auto         paint = brush_paint(mesh, 64);
     REQUIRE(!paint.triangles_to_split.empty());
 
     SECTION("same coordinates") {
@@ -276,7 +277,7 @@ TEST_CASE("Remapping paint onto an unchanged mesh copies it exactly", "[Triangle
 TEST_CASE("Remapping paint onto a mesh with rotated triangle vertices keeps the paint", "[TriangleSelector]")
 {
     const TriangleMesh mesh  = make_sphere(20., 2 * PI / 48);
-    const auto         paint = brush_paint(mesh, 40);
+    const auto         paint = brush_paint(mesh, 64);
 
     TriangleMesh rotated = mesh;
     for (size_t i = 0; i < rotated.its.indices.size(); ++i) {
@@ -286,7 +287,7 @@ TEST_CASE("Remapping paint onto a mesh with rotated triangle vertices keeps the 
     }
 
     const auto remapped = TriangleSelector::remap_painting(mesh.its, paint, rotated.its, Transform3d::Identity(), {});
-    for (int state = 1; state <= 3; ++state) {
+    for (int state = 1; state <= int(EnforcerBlockerType::ExtruderMax); ++state) {
         const auto [expected_area, expected_centroid] = painted_area_and_centroid(mesh, paint, EnforcerBlockerType(state));
         const auto [area, centroid]                   = painted_area_and_centroid(rotated, remapped, EnforcerBlockerType(state));
         REQUIRE(expected_area > 0.);
@@ -326,7 +327,7 @@ TEST_CASE("Remapping paint onto a changed triangle still paints it", "[TriangleS
 TEST_CASE("Remapping ignores existing paint whose triangle index is out of range", "[TriangleSelector][Regression]")
 {
     const TriangleMesh mesh  = make_sphere(20., 2 * PI / 48);
-    const auto         paint = brush_paint(mesh, 40);
+    const auto         paint = brush_paint(mesh, 64);
 
     // deserialize() rejects this stream as a whole, so it must not keep any face from being copied either.
     TriangleSelector::TriangleSplittingData existing;
@@ -340,7 +341,7 @@ TEST_CASE("Remapping ignores existing paint whose triangle index is out of range
 TEST_CASE("Remapping paint from an inside out mesh does not copy it to faces facing the other way", "[TriangleSelector]")
 {
     const TriangleMesh mesh  = make_sphere(20., 2 * PI / 48);
-    const auto         paint = brush_paint(mesh, 40);
+    const auto         paint = brush_paint(mesh, 64);
 
     // The same winding means the opposite facing here, as the source's normals are turned around.
     REQUIRE(TriangleSelector::remap_painting(mesh.its, paint, mesh.its, Transform3d::Identity(), {}, true).triangles_to_split.empty());
