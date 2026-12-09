@@ -1334,8 +1334,12 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, in
     // Orca: the one-wall options act on top/bottom surfaces, which exist only with a shell. An unfilled surface
     // (0% surface density) is still a surface, so these are gated on the layer counts alone.
     toggle_line("only_one_wall_first_layer", has_bottom_shell, -1, bottom_shell_reason);
+    toggle_line("only_one_wall_bottom", has_bottom_shell, -1, bottom_shell_reason);
     toggle_line("only_one_wall_top", has_top_shell_layers, -1, top_shell_layers_reason);
-    toggle_line("min_width_top_surface", (has_top_shell_layers && config->opt_bool("only_one_wall_top")) || ((config->opt_float("min_length_factor") > 0.5f) && have_arachne), -1, _L("Enable only one wall on top surfaces with top shell layers, or use Arachne with a minimum wall length factor above 0.5.")); // 0.5 is default value
+    toggle_line("min_width_top_surface",
+                (has_top_shell_layers && config->opt_bool("only_one_wall_top")) || (has_bottom_shell && config->opt_bool("only_one_wall_bottom")) ||
+                    ((config->opt_float("min_length_factor") > 0.5f) && have_arachne),
+                -1, _L("Enable only one wall on top or bottom surfaces with shell layers, or use Arachne with a minimum wall length factor above 0.5.")); // 0.5 is default value
 
     for (auto el : { "hole_to_polyhole_threshold", "hole_to_polyhole_twisted", "hole_to_polyhole_max_edges" })
         toggle_line(el, config->opt_bool("hole_to_polyhole"), -1, _L("Enable converting holes to polyholes to use this setting."));
