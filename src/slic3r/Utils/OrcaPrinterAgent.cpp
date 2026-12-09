@@ -1955,11 +1955,11 @@ int OrcaPrinterAgent::start_send_gcode_to_sdcard(PrintParams params,
     // Native upload: exactly one multipart "file" part, no Moonraker root/print
     // fields. Redirects are disabled because the request carries the access code.
     auto http = Http::post(origin + "/files/upload");
+    // No total timeout: a large G-code over a slow link can take many minutes.
     http.follow_redirects(false)
         .tls_verify(origin_is_tls)
         .size_limit(8 * 1024)
-        .timeout_connect(5)
-        .timeout_max(300); // large G-code over a slow link
+        .timeout_connect(5);
     if (!ca_file.empty())
         http.ca_file(ca_file);
     if (!access_code.empty())

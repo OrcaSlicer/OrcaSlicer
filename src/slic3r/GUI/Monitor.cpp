@@ -75,6 +75,12 @@ public:
     explicit SidebarPrinterWebView(wxWindow* parent) : PrinterWebView(parent, true) {}
 };
 
+class SidebarAdminWebView : public PrinterWebView
+{
+public:
+    explicit SidebarAdminWebView(wxWindow* parent) : PrinterWebView(parent, true) {}
+};
+
 #define REFRESH_INTERVAL       1000
 
 AddMachinePanel::AddMachinePanel(wxWindow* parent, wxWindowID id, const wxPoint& pos, const wxSize& size, long style, const wxString& name)
@@ -217,7 +223,7 @@ void MonitorPanel::init_tabpanel()
             auto title = m_tabpanel->GetPageText(m_tabpanel->GetSelection());
             m_storage_panel->SwitchStorage(title == _L("Storage"));
         }
-        if (page == m_web_page)
+        if (page == m_web_page || page == m_admin_page)
             wxGetApp().mainframe->load_printer_url();
         // The first page is selected while the panel is built off screen.
         if (page->IsShownOnScreen())
@@ -245,6 +251,12 @@ void MonitorPanel::init_tabpanel()
             [this](wxWindow* parent) {
                 auto* view = new SidebarPrinterWebView(parent);
                 view->load_agent_url(m_web_url);
+                return view;
+            });
+        m_admin_page = new LazyPage<SidebarAdminWebView>(m_tabpanel, "device_sidebar_admin", -1,
+            [this](wxWindow* parent) {
+                auto* view = new SidebarAdminWebView(parent);
+                view->load_agent_url(m_admin_url);
                 return view;
             });
 
@@ -275,30 +287,47 @@ void MonitorPanel::update_web_tab()
 
     const std::string url_str = machine ? agent->get_printer_web_url(device_id) : std::string();
     const wxString url = wxString::FromUTF8(url_str.c_str());
+    const std::string admin_url_str = machine ? agent->get_printer_admin_url(device_id) : std::string();
+    const wxString admin_url = wxString::FromUTF8(admin_url_str.c_str());
 
     if (m_web_agent.lock() != agent || m_web_device_id != device_id) {
         if (auto* view = m_web_page->get())
+            view->clear_agent_page();
+        if (auto* view = m_admin_page->get())
             view->clear_agent_page();
     }
     m_web_agent = agent;
     m_web_device_id = device_id;
     m_web_url = url;
-    if (auto* view = m_web_page->get())
-        view->load_agent_url(url);
+    m_admin_url = admin_url;
 
-    const bool show_web = !url.empty();
-    const int side_index = m_tabpanel->FindPage(m_web_page);
-    if (show_web && side_index == wxNOT_FOUND) {
-        m_tabpanel->AddPage(m_web_page, _L("Web interface"), false);
-    } else if (!show_web && side_index != wxNOT_FOUND) {
-        m_tabpanel->RemovePage(side_index);
-        m_web_page->Hide();
-    }
+    auto update_page = [this](auto* page, const wxString& page_url, const wxString& title, int insert_before) {
+        if (auto* view = page->get())
+            view->load_agent_url(page_url);
+        const int index = m_tabpanel->FindPage(page);
+        if (!page_url.empty() && index == wxNOT_FOUND) {
+            if (insert_before != wxNOT_FOUND)
+                m_tabpanel->InsertPage(insert_before, page, title, false);
+            else
+                m_tabpanel->AddPage(page, title, false);
+        } else if (page_url.empty() && index != wxNOT_FOUND) {
+            m_tabpanel->RemovePage(index);
+            page->Hide();
+        }
+    };
+    update_page(m_web_page, m_web_url, _L("Web interface"), m_tabpanel->FindPage(m_admin_page));
+    // TRN: A tab showing the selected printer's administration page.
+    update_page(m_admin_page, m_admin_url, _L_CONTEXT("Admin", "Printer administration tab"), wxNOT_FOUND);
 }
 
 PrinterWebView* MonitorPanel::web_view() const
 {
     return m_web_page ? m_web_page->get() : nullptr;
+}
+
+PrinterWebView* MonitorPanel::admin_web_view() const
+{
+    return m_admin_page ? m_admin_page->get() : nullptr;
 }
 
 void MonitorPanel::set_default()
@@ -582,6 +611,8 @@ bool MonitorPanel::Show(bool show)
     // may have deferred a new URL while the top-level Device tab was hidden.
     if (show && m_web_page && m_tabpanel->GetCurrentPage() == m_web_page)
         m_web_page->Show(true);
+    if (show && m_admin_page && m_tabpanel->GetCurrentPage() == m_admin_page)
+        m_admin_page->Show(true);
     return changed;
 }
 

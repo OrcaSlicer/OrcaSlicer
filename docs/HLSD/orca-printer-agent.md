@@ -500,8 +500,9 @@ start ([A LAN print job](../OPCP/opcp/07-files-and-print-jobs.md#a-lan-print-job
 2. **Space.** `GET /files/space` must answer 200 with an unsigned `free_bytes` at least the file's size,
    or the job fails without uploading.
 3. **Upload.** `POST /files/upload` with one multipart `file` part and the access code as `X-Api-Key`
-   (omitted when there is none), redirects off because the request carries the code, a 5 s connect and
-   300 s total timeout, and progress from the bytes sent. Only `201` counts as success. A file over 1 GiB
+   (omitted when there is none), redirects off because the request carries the code, a 5 s connect
+   timeout and no total timeout, so a large file over a slow link takes as long as it needs; the user
+   can cancel it. Progress comes from the bytes sent. Only `201` counts as success. A file over 1 GiB
    is refused before connecting.
 4. **Start.** `print.gcode_file` naming the uploaded file. A long upload can starve the session's
    keep-alive, so the session may still be reconnecting when the upload ends; the start then waits for it

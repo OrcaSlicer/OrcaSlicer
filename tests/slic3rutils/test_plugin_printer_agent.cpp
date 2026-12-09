@@ -71,7 +71,8 @@ Agent make_agent(const std::string& body)
 // One operation per return type and dispatch shape; the rest share their macro.
 const std::string OPERATIONS[] = {"get_agent_info", "initialize_error_lookup", "lookup_error", "disconnect_printer",
                                   "start_discovery", "get_user_selected_machine", "get_filament_sync_mode",
-                                  "install_device_cert", "start_local_print", "request_bind_ticket", "get_printer_web_url"};
+                                  "install_device_cert", "start_local_print", "request_bind_ticket", "get_printer_web_url",
+                                  "get_printer_admin_url"};
 
 // What NetworkAgent answers when no printer agent is set.
 void check_answers_like_no_agent(IPrinterAgent& agent)
@@ -90,6 +91,7 @@ void check_answers_like_no_agent(IPrinterAgent& agent)
     CHECK(agent.request_bind_ticket(&ticket) == -1);
     CHECK(ticket == "untouched");
     CHECK(agent.get_printer_web_url("dev").empty());
+    CHECK(agent.get_printer_admin_url("dev").empty());
 }
 
 std::string define_all(const std::string& signature_tail, const std::string& statement)
@@ -179,6 +181,7 @@ TEST_CASE("A working printer agent's answers reach the host unchanged", "[Plugin
                             "    def get_user_selected_machine(self): return 'machine'\n"
                             "    def get_filament_sync_mode(self): return orca.printer_agent.FilamentSyncMode.Pull\n"
                             "    def get_printer_web_url(self, dev_id): return 'http://' + dev_id\n"
+                            "    def get_printer_admin_url(self, dev_id): return 'http://' + dev_id + '/admin'\n"
                             "    def request_bind_ticket(self): return (3, 'ticket')\n"
                             "    def bind_detect(self, dev_ip, sec_link, detect):\n"
                             "        detect.dev_id = dev_ip\n"
@@ -206,6 +209,7 @@ TEST_CASE("A working printer agent's answers reach the host unchanged", "[Plugin
     CHECK(agent->get_user_selected_machine() == "machine");
     CHECK(agent->get_filament_sync_mode() == FilamentSyncMode::pull);
     CHECK(agent->get_printer_web_url("printer") == "http://printer");
+    CHECK(agent->get_printer_admin_url("printer") == "http://printer/admin");
     CHECK(agent->request_bind_ticket(&ticket) == 3);
     CHECK(ticket == "ticket");
     CHECK(agent->bind_detect("192.168.0.2", "secure", detect) == 0);

@@ -667,6 +667,12 @@ public:
         (void) dev_id;
         return true;
     }
+
+    /**
+     * Get the administration page URL for the given printer.
+     * Returns an empty string when no administration page is available.
+     */
+    virtual std::string get_printer_admin_url(const std::string& dev_id) const { (void) dev_id; return {}; }
 };
 
 } // namespace Slic3r

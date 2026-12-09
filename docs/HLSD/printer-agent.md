@@ -94,7 +94,7 @@ printer communication to obtain cloud tokens without depending on a concrete clo
 - printer file listing, thumbnails, metadata and deletion;
 - filament synchronization;
 - camera capability and local camera URL reporting;
-- optional device-scoped web interface URL reporting;
+- optional device-scoped web interface and administration page URL reporting;
 - printer command methods.
 
 Concrete built-in implementations include the Bambu wrapper, the native Orca/Moonraker path, and
@@ -108,8 +108,12 @@ and the Bambu two-tool convention when the corresponding agent is unavailable. I
 are rejected. This order controls presentation, not the preset's `physical_extruder_map`, which
 routes logical tools to physical tools.
 
-The Device sidebar shows a web interface only when the selected printer's agent returns a URL.
-Moonraker returns the connected host and scheme, including the connection port when present.
+The Device sidebar shows Web interface and Admin tabs independently when the selected printer's
+agent returns the corresponding device-scoped URL. Both pages are loaded on demand and cleared
+when the selected printer or agent changes. The default for either URL is empty; no built-in agent
+currently supplies an Admin URL.
+
+For the web interface, Moonraker returns the connected host and scheme, including the connection port when present.
 For an active OrcaSonar LAN printer, the Orca agent returns its host on the default HTTP
 port. This opens an installed printer interface such as Fluidd or Mainsail, or OrcaSonar's
 interface when it is configured to listen on that port. Cloud printers have no web URL yet.

@@ -61,6 +61,7 @@ namespace GUI {
 class StoragePanel;
 class PrinterWebView;
 class SidebarPrinterWebView;
+class SidebarAdminWebView;
 template <class Panel> class LazyPage;
 
 class AddMachinePanel : public wxPanel
@@ -91,9 +92,11 @@ private:
     UpgradePanel*       m_upgrade_panel{ nullptr };
     HMSPanel*           m_hms_panel{ nullptr };
     LazyPage<SidebarPrinterWebView>* m_web_page{ nullptr };
+    LazyPage<SidebarAdminWebView>* m_admin_page{ nullptr };
     std::weak_ptr<IPrinterAgent> m_web_agent;
     std::string m_web_device_id;
     wxString m_web_url;
+    wxString m_admin_url;
 
 	/* side tools */
     SideTools*      m_side_tools{nullptr};
@@ -168,6 +171,7 @@ public:
     void update_network_version_footer();
     void update_web_tab();
     PrinterWebView* web_view() const;
+    PrinterWebView* admin_web_view() const;
 };
 
 
