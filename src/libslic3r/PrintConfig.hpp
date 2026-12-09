@@ -124,7 +124,7 @@ enum AuthorizationType {
 };
 
 enum InfillPattern : int {
-    ipMonotonic, ipMonotonicLine,
+    ipMonotonic, ipMonotonicLine, ipGlobalMonotonicLine,
     ipRectilinear, ipAlignedRectilinear, ipZigZag, ipCrossZag, ipLockedZag,
     ipLine, ipGrid,
     ipTriangles, ipStars,
@@ -142,6 +142,7 @@ inline bool is_separable_infill_pattern(InfillPattern pattern)
     switch (pattern) {
     case ipMonotonic:
     case ipMonotonicLine:
+    case ipGlobalMonotonicLine:
     case ipRectilinear:
     case ipAlignedRectilinear:
     case ipZigZag:

@@ -2750,6 +2750,31 @@ static void polylines_from_paths(const std::vector<MonotonicRegionLink> &path, c
     }
 }
 
+// Produce the lines from left to right, each vertical line in the direction opposite to the one before.
+static void polylines_from_global_sweep(const std::vector<SegmentedIntersectionLine> &segs, Polylines &polylines_out)
+{
+    bool going_up = true;
+    for (const SegmentedIntersectionLine &vline : segs) {
+        const size_t first = polylines_out.size();
+        for (auto low = vline.intersections.begin(); low != vline.intersections.end();) {
+            const auto high = std::find_if(low, vline.intersections.end(), [](const SegmentIntersection &is) { return is.type == SegmentIntersection::OUTER_HIGH; });
+            assert(high != vline.intersections.end());
+            // Like the monotonic regions, skip what does not reach into the inner contour.
+            if (high - low > 1 && high->pos() - low->pos() > SCALED_EPSILON)
+                polylines_out.emplace_back(Point(vline.pos, low->pos()), Point(vline.pos, high->pos()));
+            low = high + 1;
+        }
+        if (polylines_out.size() == first)
+            continue;
+        if (! going_up) {
+            std::reverse(polylines_out.begin() + first, polylines_out.end());
+            for (auto it = polylines_out.begin() + first; it != polylines_out.end(); ++ it)
+                it->reverse();
+        }
+        going_up = ! going_up;
+    }
+}
+
 bool FillRectilinear::fill_surface_by_lines(const Surface *surface, const FillParams &params, float angleBase, float pattern_shift, Polylines &polylines_out)
 {
     // At the end, only the new polylines will be rotated back.
@@ -2860,7 +2885,9 @@ bool FillRectilinear::fill_surface_by_lines(const Surface *surface, const FillPa
 
     //FIXME this is a hack to get the monotonic infill rolling. We likely want a smarter switch, likely based on user decison.
     bool monotonic_infill = params.monotonic; // || params.density > 0.99;
-    if (monotonic_infill) {
+    if (monotonic_infill && this->global_monotonic_sweep()) {
+        polylines_from_global_sweep(segs, polylines_out);
+    } else if (monotonic_infill) {
         // Sometimes the outer contour pinches the inner contour from both sides along a single vertical line.
         // This situation is not handled correctly by generate_montonous_regions().
         // Insert phony OUTER_HIGH / OUTER_LOW pairs at the position where the contour is pinched.
