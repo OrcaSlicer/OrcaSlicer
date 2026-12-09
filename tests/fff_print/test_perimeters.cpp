@@ -425,16 +425,13 @@ double inner_wall_length_inside(const Layer &layer, const ExPolygons &area)
     return unscale<double>(len);
 }
 
-// A 40x20x5 block carrying a 40x40x3 plate, which overhangs the block by a 20mm shelf on one side. The first
-// layer of the plate has a bottom surface over the shelf and none over the block.
-Print &block_with_shelf(Print &print, Model &model, const DynamicPrintConfig &config)
+// One object made of the given parts, sliced.
+Print &object_of_parts(Print &print, Model &model, const DynamicPrintConfig &config, std::vector<TriangleMesh> parts)
 {
     ModelObject *object = model.add_object();
-    object->name = "block_with_shelf.stl";
-    object->add_volume(make_cube(40., 20., 5.), ModelVolumeType::MODEL_PART, false);
-    TriangleMesh plate = make_cube(40., 40., 3.);
-    plate.translate(0.f, 0.f, 5.f);
-    object->add_volume(std::move(plate), ModelVolumeType::MODEL_PART, false);
+    object->name = "parts.stl";
+    for (TriangleMesh &part : parts)
+        object->add_volume(std::move(part), ModelVolumeType::MODEL_PART, false);
     object->add_instance();
     object->ensure_on_bed();
 
@@ -446,8 +443,46 @@ Print &block_with_shelf(Print &print, Model &model, const DynamicPrintConfig &co
     return print;
 }
 
+// A 40x20x5 block carrying a 40x40 plate, which overhangs the block by a 20mm shelf on one side. The first
+// layer of the plate has a bottom surface over the shelf and none over the block.
+Print &block_with_shelf(Print &print, Model &model, const DynamicPrintConfig &config, double plate_height = 3.)
+{
+    TriangleMesh plate = make_cube(40., 40., plate_height);
+    plate.translate(0.f, 0.f, 5.f);
+    return object_of_parts(print, model, config, { make_cube(40., 20., 5.), std::move(plate) });
+}
+
+// A 40x40x3 plate on a 10x10x5 post under its middle. The first layer of the plate is a bridge around the post.
+Print &plate_on_post(Print &print, Model &model, const DynamicPrintConfig &config)
+{
+    TriangleMesh post = make_cube(10., 10., 5.);
+    post.translate(15.f, 15.f, 0.f);
+    TriangleMesh plate = make_cube(40., 40., 3.);
+    plate.translate(0.f, 0.f, 5.f);
+    return object_of_parts(print, model, config, { std::move(post), std::move(plate) });
+}
+
 // The first layer of the plate.
 const double shelf_z = 5.2;
+
+// A frustum from radius 20 down to 10 over a height of 10, upside down: it widens at 45 degrees.
+TriangleMesh widening_frustum()
+{
+    TriangleMesh mesh(its_make_frustum(20., 10.));
+    mesh.mirror_z();
+    return mesh;
+}
+
+// Length of the bridge infill inside the given area on a layer.
+double bridge_fill_inside(const Layer &layer, const ExPolygons &area)
+{
+    double len = 0.;
+    for (const LayerRegion *region : layer.regions())
+        for (const ExtrusionEntity *entity : region->fills.flatten().entities)
+            if (is_bridge(entity->role()))
+                len += total_length(intersection_pl(entity->as_polylines(), area));
+    return unscale<double>(len);
+}
 
 // The bottom surface of a layer, less 1mm along the layer below, where the walls running on over it may reach.
 ExPolygons bottom_surface_core(const Layer &layer)
@@ -546,11 +581,8 @@ TEST_CASE("Only one wall on bottom surfaces leaves the walls of an overhanging s
             { "only_one_wall_bottom",  only_one_wall_bottom },
             { "min_width_top_surface", "300%" },
         });
-        // A frustum from radius 20 down to 10 over a height of 10, upside down: it widens at 45 degrees.
-        TriangleMesh widening = TriangleMesh(its_make_frustum(20., 10.));
-        widening.mirror_z();
         Print print;
-        init_and_process_print({ widening }, print, config);
+        init_and_process_print({ widening_frustum() }, print, config);
         REQUIRE_FALSE(print.objects().empty());
         return slice_lengths(print);
     };
@@ -559,6 +591,93 @@ TEST_CASE("Only one wall on bottom surfaces leaves the walls of an overhanging s
     const SliceLengths one_wall = lengths_for(true);
     REQUIRE(plain.perimeters.size() == one_wall.perimeters.size());
     CHECK_THAT(max_difference(plain.perimeters, one_wall.perimeters), Catch::Matchers::WithinAbs(0., 1.0));
+}
+
+// The bridge around the post has a hole over it, which only an inward expansion fills; the edge of the shelf's bridge
+// runs along the block, and only an outward expansion pushes it over the block. Without the expansion neither bridge
+// reaches more than its anchor into the part below.
+TEST_CASE("Bottom surface expansion grows a bridge over the part below it in the chosen direction", "[Perimeters]")
+{
+    const std::string direction = GENERATE(as<std::string>{}, "inward_and_outward", "inward", "outward");
+    CAPTURE(direction);
+
+    // Bridge infill on the first layer of the plate, more than 3mm inside the part below it.
+    auto bridge_over_part_below = [](const Print &print) {
+        const Layer *layer = layer_at(print, shelf_z);
+        REQUIRE(layer != nullptr);
+        REQUIRE(layer->lower_layer != nullptr);
+        return bridge_fill_inside(*layer, offset_ex(layer->lower_layer->lslices, -scaled<float>(3.)));
+    };
+    auto config_for = [&direction](double expansion) {
+        DynamicPrintConfig config = base_config("arachne");
+        config.set_deserialize_strict({
+            { "bottom_surface_expansion",           expansion },
+            { "bottom_surface_expansion_direction", direction },
+        });
+        return config;
+    };
+    auto over_post = [&](double expansion) {
+        Print print;
+        Model model;
+        plate_on_post(print, model, config_for(expansion));
+        return bridge_over_part_below(print);
+    };
+    auto over_block = [&](double expansion) {
+        Print print;
+        Model model;
+        block_with_shelf(print, model, config_for(expansion));
+        return bridge_over_part_below(print);
+    };
+
+    CHECK_THAT(over_post(0.), Catch::Matchers::WithinAbs(0., 0.5));
+    CHECK_THAT(over_block(0.), Catch::Matchers::WithinAbs(0., 0.5));
+    if (direction == "outward")
+        CHECK_THAT(over_post(6.), Catch::Matchers::WithinAbs(0., 0.5));
+    else
+        CHECK(over_post(6.) > 10.);
+    if (direction == "inward")
+        CHECK_THAT(over_block(6.), Catch::Matchers::WithinAbs(0., 0.5));
+    else
+        CHECK(over_block(6.) > 10.);
+}
+
+// A one-layer plate on a block is a bridge over the shelf and a top surface over the block, with nothing else on that
+// layer for the bridge to grow into: the top surface is never claimed.
+TEST_CASE("Bottom surface expansion never claims a top surface", "[Perimeters]")
+{
+    auto fills_for = [](double expansion) {
+        DynamicPrintConfig config = base_config("arachne");
+        config.set_deserialize_strict({ { "bottom_surface_expansion", expansion } });
+        Print print;
+        Model model;
+        block_with_shelf(print, model, config, 0.2);
+        return slice_lengths(print).fills;
+    };
+
+    const std::vector<double> plain    = fills_for(0.);
+    const std::vector<double> expanded = fills_for(6.);
+    REQUIRE_FALSE(plain.empty());
+    CHECK_THAT(max_difference(plain, expanded), Catch::Matchers::WithinAbs(0., 1.0));
+}
+
+// The bottom surface each layer of a 45 degree slope steps out by is a 0.2mm strip, narrower than two infill lines,
+// so the expansion leaves it alone.
+TEST_CASE("Bottom surface expansion leaves the steps of an overhanging slope alone", "[Perimeters]")
+{
+    auto lengths_for = [](double expansion) {
+        DynamicPrintConfig config = base_config("arachne");
+        config.set_deserialize_strict({ { "bottom_surface_expansion", expansion } });
+        Print print;
+        init_and_process_print({ widening_frustum() }, print, config);
+        REQUIRE_FALSE(print.objects().empty());
+        return slice_lengths(print);
+    };
+
+    const SliceLengths plain    = lengths_for(0.);
+    const SliceLengths expanded = lengths_for(6.);
+    REQUIRE(plain.fills.size() == expanded.fills.size());
+    CHECK_THAT(max_difference(plain.fills, expanded.fills), Catch::Matchers::WithinAbs(0., 1.0));
+    CHECK_THAT(max_difference(plain.perimeters, expanded.perimeters), Catch::Matchers::WithinAbs(0., 1.0));
 }
 
 // A wall runs over the top surface wherever any part of it is over that surface, which a per-vertex test does
