@@ -124,6 +124,10 @@ public:
 	std::string get_language_code();
 	std::string get_hms_host();
 	bool get_stealth_mode();
+	// The user's own setting, without the pre-wizard default.
+	bool get_stealth_mode_setting() { return get_bool("stealth_mode"); }
+	// Session state, not persisted.
+	void set_cloud_logged_in(bool logged_in) { m_cloud_logged_in = logged_in; }
 	bool get_hide_login_side_panel();
 
 	// Clear and reset to defaults.
@@ -491,6 +495,7 @@ private:
 	Semver                                                      m_orig_version;
 	// Whether the existing version is before system profiles & configuration updating
 	bool                                                        m_legacy_datadir;
+	bool                                                        m_cloud_logged_in{false};
 
 	std::string                                                 m_loading_path;
 

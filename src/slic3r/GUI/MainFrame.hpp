@@ -72,6 +72,7 @@ class wxProgressDialog;
 namespace Slic3r {
 
 class PluginPages;
+struct PublishedSelection;
 
 namespace GUI
 {
@@ -207,6 +208,9 @@ class MainFrame : public DPIFrame
     // The latest EVT_LOAD_PRINTER_URL, applied when the web Device view is built.
     wxString              m_printer_url;
     wxString              m_printer_api_key;
+    bool                  m_printer_url_refresh_pending{false};
+    void                  set_printer_url(wxString url, wxString apikey);
+    void                  refresh_printer_url();
 
     wxString    m_qs_last_input_file = wxEmptyString;
     wxString    m_qs_last_output_file = wxEmptyString;
@@ -300,6 +304,8 @@ class MainFrame : public DPIFrame
     }
     // Runs the Global shortcut bound to chord; false when the focused control should see the key as well.
     bool handle_global_shortcut(const KeyChord& chord);
+    // Runs a canvas edit shortcut (cut, copy, paste, delete) pressed while the canvas lacks the focus.
+    bool handle_canvas_edit_shortcut(const KeyChord& chord, bool repeat);
     // Sends a Save or Edit menu action to the code editor that has the focus; false when none has it.
     bool forward_to_editor(const char* action);
     // Cut ('x'), copy ('c') or paste ('v') in the code editor that has the focus; false when none has it.
@@ -507,8 +513,11 @@ public:
     bool can_upload() const;
     void save_project();
     bool save_project_as(const wxString& filename = wxString());
-    // Open the Publish dialog and export the selected settings as a published 3MF.
-    void publish_project();
+    // Open the Publish dialog and export the selected settings as a published 3MF. With `selection`
+    // the file is written from those settings instead, and `path` writes it without the save dialog.
+    // Returns the path written, empty when nothing was, and `error` says why when the write failed.
+    std::string publish_project(const Slic3r::PublishedSelection* selection = nullptr, const std::string* path = nullptr,
+                                std::string* error = nullptr);
 
     void        add_to_recent_projects(const wxString& filename);
     void        get_recent_projects(boost::property_tree::wptree &tree, int images);
