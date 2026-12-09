@@ -36,6 +36,10 @@ static bool is_infill(const PathVertex& v)
 
 void Layers::update(const PathVertex& vertex, uint32_t vertex_id)
 {
+    // ORCA: the start G-code is tagged as custom G-code, so the print starts at the first extrusion of any other role.
+    // G-code without role tags starts it at its first extrusion.
+    if (!m_printing && vertex.type == EMoveType::Extrude && vertex.role != EGCodeExtrusionRole::Custom)
+        m_printing = true;
     if (m_items.empty() || vertex.layer_id == m_items.size()) {
         // this code assumes that gcode paths are sent sequentially, one layer after the other
         assert(vertex.layer_id == static_cast<uint32_t>(m_items.size()));
@@ -44,6 +48,8 @@ void Layers::update(const PathVertex& vertex, uint32_t vertex_id)
             item.z = vertex.position[2];
         item.range.set(vertex_id, vertex_id);
         item.times = vertex.times;
+        if (m_printing)
+            item.print_times = vertex.times;
         item.has_infill = is_infill(vertex);
         item.has_sparse_infill = vertex.type == EMoveType::Extrude && vertex.role == EGCodeExtrusionRole::InternalInfill;
         if (vertex.is_extrusion())
@@ -56,6 +62,8 @@ void Layers::update(const PathVertex& vertex, uint32_t vertex_id)
         item.range.set_max(vertex_id);
         for (size_t i = 0; i < TIME_MODES_COUNT; ++i) {
             item.times[i] += vertex.times[i];
+            if (m_printing)
+                item.print_times[i] += vertex.times[i];
         }
         item.has_infill |= is_infill(vertex);
         item.has_sparse_infill |= vertex.type == EMoveType::Extrude && vertex.role == EGCodeExtrusionRole::InternalInfill;
@@ -128,6 +136,7 @@ void Layers::reset()
     m_closed_known = false;
     m_open_options.clear();
     m_tool_changed = false;
+    m_printing = false;
 }
 
 void Layers::set_closed_layers(const std::vector<uint8_t>& closed)
@@ -145,6 +154,18 @@ std::vector<float> Layers::get_times(ETimeMode mode) const
     if (mode < ETimeMode::COUNT) {
         for (const Item& item : m_items) {
             ret.emplace_back(item.times[static_cast<size_t>(mode)]);
+        }
+    }
+    return ret;
+}
+
+std::vector<float> Layers::get_print_times(ETimeMode mode) const
+{
+    std::vector<float> ret;
+    if (mode < ETimeMode::COUNT) {
+        ret.reserve(m_items.size());
+        for (const Item& item : m_items) {
+            ret.emplace_back(item.print_times[static_cast<size_t>(mode)]);
         }
     }
     return ret;

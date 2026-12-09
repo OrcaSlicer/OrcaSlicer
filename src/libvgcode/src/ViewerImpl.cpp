@@ -2306,7 +2306,8 @@ void ViewerImpl::update_color_ranges()
         }
     }
 
-    const std::vector<float> times = m_layers.get_times(m_settings.time_mode);
+    // ORCA: from the layers' print times, which leave out the start G-code, as the layers are colored by them.
+    const std::vector<float> times = m_layers.get_print_times(m_settings.time_mode);
     for (size_t i = 0; i < m_layer_time_range.size(); ++i) {
         for (float t : times) {
             m_layer_time_range[i].update(t);
