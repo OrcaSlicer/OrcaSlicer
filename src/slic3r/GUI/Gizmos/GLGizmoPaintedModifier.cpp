@@ -56,6 +56,12 @@ bool GLGizmoPaintedModifier::on_init()
     m_desc["depth"]            = _L("Depth");
     m_desc["depth_tooltip"]    = _L("How far the painted area reaches into the part, measured from the painted surface.\n"
                                     "0 reaches across the whole part, up to the nearest unpainted surface.");
+    m_desc["target_tooltip"]   = _L("The painted modifier your strokes go to: one of this object's, or New painted modifier, "
+                                    "which makes the next stroke create one. Its settings are edited in the object list, "
+                                    "like those of any modifier.");
+    m_desc["depth_disabled"]   = _L("Paint first: the new painted modifier is created by your first stroke.");
+    m_desc["remove_all_tooltip"] = _L("Removes the paint of this painted modifier, so it covers nothing. The modifier stays in "
+                                      "the object list with its settings. Can be undone.");
     m_desc["no_host"]          = _L("The part this modifier was painted on has been removed.");
     m_desc["remove_all"]       = _L("Erase all");
     m_desc["tool_type"]        = _L("Tool type");
@@ -164,7 +170,6 @@ void GLGizmoPaintedModifier::on_render_input_window(float x, float y, float bott
     const float drag_left_width    = ImGui::GetStyle().WindowPadding.x + sliders_width - space_size;
     const float slider_icon_width  = m_imgui->get_slider_icon_size().x;
     const float empty_button_width = m_imgui->calc_button_size("").x;
-    const float max_tooltip_width  = ImGui::GetFontSize() * 20.0f;
 
     // The painted modifier the strokes go to, or a new one created by the next stroke.
     std::vector<ModelVolume *> painted_modifiers;
@@ -187,6 +192,7 @@ void GLGizmoPaintedModifier::on_render_input_window(float x, float y, float bott
         if (selected)
             wxGetApp().obj_list()->select_item(ObjectVolumeID{mo, selected});
     }
+    panel_tooltip(m_desc["target_tooltip"]);
     ImGuiWrapper::pop_combo_style();
 
     m_imgui->disabled_begin(painted_modifier == nullptr);
@@ -200,8 +206,8 @@ void GLGizmoPaintedModifier::on_render_input_window(float x, float y, float bott
         painted_modifier->painted_modifier_depth = std::max(0.f, m_depth);
         m_parent.post_event(SimpleEvent(EVT_GLCANVAS_SCHEDULE_BACKGROUND_PROCESS));
     }
-    if (ImGui::IsItemHovered())
-        m_imgui->tooltip(m_desc["depth_tooltip"], max_tooltip_width);
+    panel_tooltip(painted_modifier == nullptr ? m_desc["depth_tooltip"] + "\n" + m_desc["depth_disabled"] : m_desc["depth_tooltip"],
+                  {{"painting/modifier_depth.png", _L("With a depth")}, {"painting/modifier_depth_zero.png", _L("At 0")}});
     m_imgui->disabled_end();
 
     ImGui::Separator();
@@ -213,7 +219,7 @@ void GLGizmoPaintedModifier::on_render_input_window(float x, float y, float bott
     const std::array<wchar_t, 4> icons    = m_is_dark_mode ?
         std::array<wchar_t, 4>{ImGui::CircleButtonDarkIcon, ImGui::SphereButtonDarkIcon, ImGui::TriangleButtonDarkIcon, ImGui::FillButtonDarkIcon} :
         tool_ids;
-    const std::array<wxString, 4> tool_tips = {_L("Circle"), _L("Sphere"), _L("Triangle"), _L("Fill")};
+    const std::array<PainterTip, 4> tool_tips = {PainterTip::Circle, PainterTip::Sphere, PainterTip::Triangle, PainterTip::SmartFill};
     for (int i = 0; i < int(tool_ids.size()); i++) {
         if (i != 0)
             ImGui::SameLine((empty_button_width + m_imgui->scaled(1.75f)) * i + m_imgui->scaled(1.5f));
@@ -239,8 +245,7 @@ void GLGizmoPaintedModifier::on_render_input_window(float x, float y, float bott
                 triangle_selector->request_update_render_data();
             }
         }
-        if (ImGui::IsItemHovered())
-            m_imgui->tooltip(tool_tips[i], max_tooltip_width);
+        painter_tooltip(tool_tips[i]);
     }
 
     ImGui::Dummy(ImVec2(0.0f, ImGui::GetFontSize() * 0.1));
@@ -254,9 +259,11 @@ void GLGizmoPaintedModifier::on_render_input_window(float x, float y, float bott
         ImGui::SameLine(sliders_left_width);
         ImGui::PushItemWidth(sliders_width);
         m_imgui->bbl_slider_float_style("##cursor_radius", &m_cursor_radius, CursorRadiusMin, CursorRadiusMax, "%.2f", 1.0f, true);
+        painter_tooltip(PainterTip::BrushSize);
         ImGui::SameLine(drag_left_width + sliders_left_width);
         ImGui::PushItemWidth(1.5 * slider_icon_width);
         ImGui::BBLDragFloat("##cursor_radius_input", &m_cursor_radius, 0.05f, 0.0f, 0.0f, "%.2f");
+        painter_tooltip(PainterTip::BrushSize);
 
         render_ortho_switch(scale);
     } else if (m_current_tool == ImGui::TriangleButtonIcon) {
@@ -282,9 +289,11 @@ void GLGizmoPaintedModifier::on_render_input_window(float x, float y, float bott
                     triangle_selector->seed_fill_unselect_all_triangles();
                     triangle_selector->request_update_render_data();
                 }
+            painter_tooltip(PainterTip::SmartFillAngle);
             ImGui::SameLine(drag_left_width + sliders_left_width);
             ImGui::PushItemWidth(1.5 * slider_icon_width);
             ImGui::BBLDragFloat("##smart_fill_angle_input", &m_smart_fill_angle, 0.05f, 0.0f, 0.0f, "%.2f");
+            painter_tooltip(PainterTip::SmartFillAngle);
         } else if (m_fill_mode == FillMode::Planar) {
             render_planar_fill_options(m_desc["planar_fill_offset"], sliders_left_width, drag_left_width, sliders_width, slider_icon_width);
         }
@@ -303,12 +312,14 @@ void GLGizmoPaintedModifier::on_render_input_window(float x, float y, float bott
         update_model_object();
         m_parent.set_as_dirty();
     }
+    panel_tooltip(m_desc["remove_all_tooltip"]);
     m_imgui->disabled_end();
 
     ImGui::SameLine();
     GLGizmoUtils::begin_right_aligned_buttons({_L("Done")});
     if (m_imgui->button(_L("Done")))
         m_parent.reset_all_gizmos();
+    painter_tooltip(PainterTip::Done);
 
     if (painted_modifier != nullptr && m_target_mesh_id < 0) {
         ImGui::Separator();

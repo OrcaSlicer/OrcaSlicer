@@ -528,6 +528,57 @@ def planar_connected_on(k, n):
     return _planar(_left_pad, SIZE)
 
 
+# --- Painted modifier: the part of the model behind the paint ------------------------------------
+#
+# A block with a patch painted on its front face, cut open across the patch. The modifier covers the part
+# of the block behind the paint: everything closer to the painted face than to an unpainted one, or with
+# a Depth set, only that far in from the paint. The toolbar's animation (toolbar.py) uses the same block.
+
+PM_HALF = (0.75, 0.55)  # the block's half width and half depth
+PM_H = 0.9
+
+
+def pm_block(p, top=PM_H):
+    """The block, cut off at height `top`."""
+    return sd_box(p, (0.0, 0.0, top / 2.0), (PM_HALF[0], PM_HALF[1], top / 2.0), 0.01)
+
+
+def pm_region(p, painted_xz, depth=0.0):
+    """Which points of the block the painted modifier covers: those whose nearest side is the front one
+    and whose nearest point on it is painted (`painted_xz(x, z)`), and no further from it than `depth`
+    unless that is 0."""
+    a, b = PM_HALF
+    x, y = p[:, 0], p[:, 1]
+    front = y + b
+    covered = (front <= np.minimum.reduce([b - y, x + a, a - x])) & painted_xz(x, p[:, 2])
+    if depth > 0.0:
+        covered &= front < depth
+    return covered
+
+
+def _pm_patch(x, z):
+    return (np.abs(x) <= 0.38) & (z >= 0.15) & (z <= 0.75)
+
+
+def _modifier_depth(depth):
+    top = 0.55  # cut open across the patch, to show how far in the modifier reaches
+
+    def scene(p):
+        d = pm_block(p, top)
+        return union(bed(p), (d, _shade(d, p, lambda q: np.where(pm_region(q, _pm_patch, depth), M_ACCENT, M_PART))))
+
+    cam = Camera(SIZE, target=(0.0, 0.0, 0.3), extent=2.3, el=50.0)
+    return Overlay(render(scene, cam), cam).finish(SIZE)
+
+
+def modifier_depth(k, n):
+    return _modifier_depth(0.22)
+
+
+def modifier_depth_zero(k, n):
+    return _modifier_depth(0.0)
+
+
 # name -> frame count (0 = a still, written as PNG)
 FRAMES = {
     "brush_circle": 0,
@@ -549,4 +600,6 @@ FRAMES = {
     "overhang_highlight_high": 0,
     "overhangs_only_off": 0,
     "overhangs_only_on": 0,
+    "modifier_depth": 0,
+    "modifier_depth_zero": 0,
 }

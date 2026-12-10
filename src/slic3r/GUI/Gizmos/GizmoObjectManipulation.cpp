@@ -1136,8 +1136,8 @@ void GizmoObjectManipulation::do_render_move_window(ImGuiWrapper *imgui_wrapper,
         UpdateAndShow(true);
     }
     imgui_wrapper->disabled_end();
-    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-        imgui_wrapper->tooltip(_L("Move the selection in X and Y to the center of the current plate, even if it is on another plate."), ImGui::GetFontSize() * 20.0f);
+    panel_tooltip(_u8L("Move the selection in X and Y to the center of the current plate, even if it is on another plate."),
+                  {{"transform/center.gif", {}}});
 
     ImGui::SameLine();
     GLGizmoUtils::begin_right_aligned_buttons({ _L("Done") });
