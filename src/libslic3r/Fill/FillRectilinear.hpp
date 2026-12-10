@@ -42,9 +42,6 @@ protected:
     };
     bool fill_surface_by_multilines(const Surface *surface, FillParams params, const std::initializer_list<SweepParams> &sweep_params, Polylines &polylines_out);
     bool fill_surface_trapezoidal(const Surface *surface, FillParams params, Polylines &polylines_out, int Pattern_type);
-
-    // Whether a monotonic fill crosses the surface once, instead of splitting it into regions printed one after the other.
-    virtual bool global_monotonic_sweep() const { return false; }
 };
 
 class FillAlignedRectilinear : public FillRectilinear
@@ -183,16 +180,6 @@ public:
     ~FillMonotonicLines() override = default;
     Polylines fill_surface(const Surface *surface, const FillParams &params) override;
     bool no_sort() const override { return true; }
-};
-
-class FillGlobalMonotonicLine : public FillMonotonicLines
-{
-public:
-    Fill* clone() const override { return new FillGlobalMonotonicLine(*this); }
-    ~FillGlobalMonotonicLine() override = default;
-
-protected:
-    bool global_monotonic_sweep() const override { return true; }
 };
 
 //Orca: Replaced with FillMonotonicLines, inheriting from FillRectilinear

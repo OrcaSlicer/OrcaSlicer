@@ -341,6 +341,7 @@ struct SurfaceFillParams
 
     // Orca: forced print order of surface fill loops/fragments for center-based patterns.
     SurfaceFillOrder fill_order = SurfaceFillOrder::Default;
+    bool             global_fill{false};
 
 	bool operator<(const SurfaceFillParams &rhs) const {
 #define RETURN_COMPARE_NON_EQUAL(KEY) if (this->KEY < rhs.KEY) return true; if (this->KEY > rhs.KEY) return false;
@@ -386,6 +387,7 @@ struct SurfaceFillParams
         RETURN_COMPARE_NON_EQUAL(center_of_surface_pattern);
         RETURN_COMPARE_NON_EQUAL(separated_infills);
 		RETURN_COMPARE_NON_EQUAL_TYPED(unsigned, fill_order);
+        RETURN_COMPARE_NON_EQUAL(global_fill);
 
 		return false;
 	}
@@ -422,7 +424,8 @@ struct SurfaceFillParams
                 this->adaptive_infill_interior_density   == rhs.adaptive_infill_interior_density   &&
                 this->adaptive_infill_gradient  == rhs.adaptive_infill_gradient  &&
                 this->smooth_factor           == rhs.smooth_factor           &&
-                this->fill_order              == rhs.fill_order;
+                this->fill_order              == rhs.fill_order              &&
+                this->global_fill             == rhs.global_fill;
 	}
 };
 
@@ -693,8 +696,7 @@ void split_solid_surface(size_t layer_id, const SurfaceFill &fill, ExPolygons &n
 
     const bool line_based_pattern =
         fill.params.pattern == ipRectilinear || fill.params.pattern == ipMonotonic ||
-        fill.params.pattern == ipMonotonicLine || fill.params.pattern == ipGlobalMonotonicLine ||
-        fill.params.pattern == ipAlignedRectilinear;
+        fill.params.pattern == ipMonotonicLine || fill.params.pattern == ipAlignedRectilinear;
 
     // ORCA: For non-line patterns, split by a geometric "core" so only thin areas get rerouted.
     if (!line_based_pattern) {
@@ -998,8 +1000,7 @@ std::vector<SurfaceFill> group_fills(const Layer &layer, LockRegionParam &lock_p
                         params.pattern = region_config.internal_solid_infill_pattern.value;
                         params.density = 100.f;
                     } else {
-                        if (region_config.top_surface_pattern == ipMonotonic || region_config.top_surface_pattern == ipMonotonicLine ||
-                            region_config.top_surface_pattern == ipGlobalMonotonicLine)
+                        if (region_config.top_surface_pattern == ipMonotonic || region_config.top_surface_pattern == ipMonotonicLine)
                             params.pattern = ipMonotonic;
                         else
                             params.pattern = ipRectilinear;
@@ -1037,6 +1038,15 @@ std::vector<SurfaceFill> group_fills(const Layer &layer, LockRegionParam &lock_p
                         params.fill_order = region_config.top_surface_fill_order.value;
                     else if (params.extrusion_role == erBottomSurface)
                         params.fill_order = region_config.bottom_surface_fill_order.value;
+                }
+                if (is_global_fill_pattern(params.pattern) &&
+                    ((params.extrusion_role == erTopSolidInfill && region_config.top_surface_global_fill) ||
+                     (params.extrusion_role == erBottomSurface && region_config.bottom_surface_global_fill))) {
+                    // Orca: a fill order already prints rings and spirals along their own path, across the holes.
+                    if (params.pattern == ipMonotonicLine || params.pattern == ipRectilinear || params.pattern == ipAlignedRectilinear)
+                        params.global_fill = true;
+                    else if (params.fill_order == SurfaceFillOrder::Default)
+                        params.fill_order = params.pattern == ipContourConcentric ? SurfaceFillOrder::Inward : SurfaceFillOrder::Outward;
                 }
                 // Orca: apply fill multiline only for sparse infill
                 params.multiline = params.extrusion_role == erInternalInfill ? int(region_config.fill_multiline) : 1;
@@ -1277,7 +1287,7 @@ std::vector<SurfaceFill> group_fills(const Layer &layer, LockRegionParam &lock_p
 	        	// Produce another solid fill.
 		        params.extruder 	 = layerm.region().extruder(frSolidInfill);
                 const auto top_pattern = layerm.region().config().top_surface_pattern;
-                if(top_pattern == ipMonotonic || top_pattern == ipMonotonicLine || top_pattern == ipGlobalMonotonicLine)
+                if(top_pattern == ipMonotonic || top_pattern == ipMonotonicLine)
                     params.pattern = top_pattern;
                 else
                     params.pattern 		 = ipRectilinear;
@@ -1488,6 +1498,7 @@ void Layer::make_fills(const FillAdaptive::RegionOctrees* fill_octrees, FillLigh
         params.config               = &region_config;
         params.pattern              = surface_fill.params.pattern;
         params.fill_order           = surface_fill.params.fill_order;
+        params.global_fill          = surface_fill.params.global_fill;
 
         // Orca: Checking the filling of a centered surface by drawing for each model parts
         bool is_top_or_bottom = params.extrusion_role == erTopSolidInfill || params.extrusion_role == erBottomSurface;
@@ -1622,7 +1633,6 @@ Polylines Layer::generate_sparse_infill_polylines_for_anchoring(const FillAdapti
         case ipRectilinear:
         case ipMonotonic:
         case ipMonotonicLine:
-        case ipGlobalMonotonicLine:
         case ipAlignedRectilinear:
         case ipGrid:
         case ipLateralLattice:

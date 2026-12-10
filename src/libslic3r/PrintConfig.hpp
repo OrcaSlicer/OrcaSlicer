@@ -124,7 +124,7 @@ enum AuthorizationType {
 };
 
 enum InfillPattern : int {
-    ipMonotonic, ipMonotonicLine, ipGlobalMonotonicLine,
+    ipMonotonic, ipMonotonicLine,
     ipRectilinear, ipAlignedRectilinear, ipZigZag, ipCrossZag, ipLockedZag,
     ipLine, ipGrid,
     ipTriangles, ipStars,
@@ -136,13 +136,19 @@ enum InfillPattern : int {
     ipCount,
 };
 
+// Orca: Surface patterns that the "global fill" options can fill in a single sweep across the holes.
+inline bool is_global_fill_pattern(InfillPattern pattern)
+{
+    return pattern == ipMonotonicLine || pattern == ipRectilinear || pattern == ipAlignedRectilinear ||
+           pattern == ipContourConcentric || pattern == ipArchimedeanChords || pattern == ipOctagramSpiral;
+}
+
 // Orca: Infill patterns that the "separated_infills" option can center on each connected body.
 inline bool is_separable_infill_pattern(InfillPattern pattern)
 {
     switch (pattern) {
     case ipMonotonic:
     case ipMonotonicLine:
-    case ipGlobalMonotonicLine:
     case ipRectilinear:
     case ipAlignedRectilinear:
     case ipZigZag:
@@ -1519,6 +1525,8 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionEnum<InfillPattern>,  bottom_surface_pattern))
     ((ConfigOptionEnum<SurfaceFillOrder>, top_surface_fill_order))
     ((ConfigOptionEnum<SurfaceFillOrder>, bottom_surface_fill_order))
+    ((ConfigOptionBool,                 top_surface_global_fill))
+    ((ConfigOptionBool,                 bottom_surface_global_fill))
     ((ConfigOptionEnum<InfillPattern>, internal_solid_infill_pattern))
     ((ConfigOptionFloatOrPercent,       outer_wall_line_width))
     ((ConfigOptionFloatsNullable,       outer_wall_speed))

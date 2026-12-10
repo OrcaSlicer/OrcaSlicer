@@ -1374,6 +1374,32 @@ TEST_CASE("A project's edited process missing locally loads over its system pare
     CHECK(edited.config.option<ConfigOptionStrings>("compatible_printers")->values.empty());
 }
 
+TEST_CASE("A Bambu Studio project's Global monotonic line loads as Monotonic line with global fill", "[Preset][Bundle]")
+{
+    const bool top = GENERATE(true, false);
+    CAPTURE(top);
+    const std::string side  = top ? "top" : "bottom";
+    const std::string other = top ? "bottom" : "top";
+
+    PresetBundle bundle;
+    Preset      &parent = add_inmemory_preset(bundle.prints, "System Process");
+    parent.is_system    = true;
+
+    DynamicPrintConfig config = published_pla_file_config();
+    config.set_deserialize_strict(side + "_surface_pattern", "globalmonotonicline");
+    config.opt_string("print_settings_id", true) = "Their Process";
+    config.set_key_value("inherits_group", new ConfigOptionStrings({"System Process", "", ""}));
+    config.set_key_value("different_settings_to_system", new ConfigOptionStrings({side + "_surface_pattern", "", ""}));
+    Preset::normalize(config);
+    bundle.load_config_model("test.3mf", std::move(config));
+
+    const Preset &edited = bundle.prints.get_edited_preset();
+    REQUIRE(edited.name == "System Process");
+    CHECK(edited.config.opt_enum<InfillPattern>(side + "_surface_pattern") == ipMonotonicLine);
+    CHECK(edited.config.opt_bool(side + "_surface_global_fill"));
+    CHECK_FALSE(edited.config.opt_bool(other + "_surface_global_fill"));
+}
+
 TEST_CASE("A project's edited filament keeps the preset's compatible printers and processes", "[Preset][Bundle][Regression]")
 {
     enum class Load { FirstSlotSelected, FirstSlotParentSelected, LaterSlotEmbedded, LaterSlotCopied };

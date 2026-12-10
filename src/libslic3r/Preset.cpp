@@ -1304,6 +1304,8 @@ static std::vector<std::string> s_Preset_print_options{
     "bottom_surface_pattern",
     "top_surface_fill_order",
     "bottom_surface_fill_order",
+    "top_surface_global_fill",
+    "bottom_surface_global_fill",
     "infill_direction",
     "solid_infill_direction",
     "top_layer_direction",
