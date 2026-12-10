@@ -30,6 +30,8 @@
 #include "Tesselate.hpp"
 #include "TriangleMeshSlicer.hpp"
 #include "Utils.hpp"
+#include "WallBand.hpp"
+#include "WallThicknessField.hpp"
 #include "Fill/FillAdaptive.hpp"
 #include "Fill/Fill.hpp"
 #include "Fill/FillLightning.hpp"
@@ -535,6 +537,53 @@ static void anchor_bridges_in_neighbours(const LayerPtrs &layers, ThrowOnCancel 
     throw_on_cancel();
 }
 
+// Orca: Whether any layer has slices of the region. A modifier overlapping only the bounding box of a part gets a region
+// without any.
+static bool region_has_slices(const LayerPtrs &layers, int region_id)
+{
+    return std::any_of(layers.begin(), layers.end(), [region_id](const Layer *layer) { return ! layer->get_region(region_id)->slices.empty(); });
+}
+
+// Orca: The warning about a modifier set to the Taper transition that uses the Default transition instead.
+static std::string taper_fallback_warning(TaperFallback fallback, const std::string &modifier, const std::string &object)
+{
+    switch (fallback) {
+    case TaperFallback::ZeroTaperRatio:
+        // TRN: %1% is the name of a modifier, %2% the name of an object. "Default (full modifier loop)" is a value of the setting "Wall thickness
+        // transition", and a tapered wall is its value "Tapered wall (no inner loops)".
+        return Slic3r::format(_u8L("Modifier %1% of object %2% falls back to Default (full modifier loop): a tapered wall needs "
+                                   "a taper ratio above 0."), modifier, object);
+    case TaperFallback::AlternateExtraWall:
+        // TRN: %1% is the name of a modifier, %2% the name of an object. "Default (full modifier loop)" is a value of the setting "Wall thickness
+        // transition", and a tapered wall is its value "Tapered wall (no inner loops)". "Alternate extra wall" is the name of a setting.
+        return Slic3r::format(_u8L("Modifier %1% of object %2% falls back to Default (full modifier loop): a tapered wall is not "
+                                   "available together with Alternate extra wall."), modifier, object);
+    case TaperFallback::ExtraPerimetersOnOverhangs:
+        // TRN: %1% is the name of a modifier, %2% the name of an object. "Default (full modifier loop)" is a value of the setting "Wall thickness
+        // transition", and a tapered wall is its value "Tapered wall (no inner loops)". "Extra perimeters on overhangs" is the name of a setting.
+        return Slic3r::format(_u8L("Modifier %1% of object %2% falls back to Default (full modifier loop): a tapered wall is not "
+                                   "available together with Extra perimeters on overhangs."), modifier, object);
+    case TaperFallback::PerPartGradient:
+        // TRN: %1% is the name of a modifier, %2% the name of an object. "Default (full modifier loop)" is a value of the setting "Wall thickness
+        // transition", and a tapered wall is its value "Tapered wall (no inner loops)".
+        return Slic3r::format(_u8L("Modifier %1% of object %2% falls back to Default (full modifier loop): a tapered wall is not "
+                                   "available together with a per-part gradient."), modifier, object);
+    case TaperFallback::WallSettings:
+        // TRN: %1% is the name of a modifier, %2% the name of an object. "Default (full modifier loop)" is a value of the setting "Wall thickness
+        // transition", and a tapered wall is its value "Tapered wall (no inner loops)". "Wall loops", "Only one wall on top surfaces" and "One wall
+        // threshold" are the names of settings.
+        return Slic3r::format(_u8L("Modifier %1% of object %2% falls back to Default (full modifier loop): a tapered wall needs "
+                                   "the same wall settings as the part, except for Wall loops, Only one wall on top surfaces and One wall threshold."), modifier, object);
+    case TaperFallback::HeightRanges:
+        // TRN: %1% is the name of a modifier, %2% the name of an object. "Default (full modifier loop)" is a value of the setting "Wall thickness
+        // transition", and a tapered wall is its value "Tapered wall (no inner loops)".
+        return Slic3r::format(_u8L("Modifier %1% of object %2% falls back to Default (full modifier loop): a tapered wall needs "
+                                   "the same wall settings in every height range."), modifier, object);
+    case TaperFallback::None: break;
+    }
+    return {};
+}
+
 // 1) Merges typed region slices into stInternal type.
 // 2) Increases an "extra perimeters" counter at region slices where needed.
 // 3) Generates perimeters, gap fills and fill regions (fill regions of type stInternal).
@@ -548,6 +597,13 @@ void PrintObject::make_perimeters()
 
     m_print->set_status(15, L("Generating walls"));
     BOOST_LOG_TRIVIAL(info) << "Generating walls..." << log_memory_info();
+
+    // Orca: Warn about modifiers set to the Taper transition that use the Default transition instead, see decide_tapers() in PrintApply.cpp.
+    for (const PrintObjectRegions::LayerRangeRegions &layer_range : m_shared_regions->layer_ranges)
+        for (const PrintObjectRegions::VolumeRegion &volume_region : layer_range.volume_regions)
+            if (volume_region.taper_fallback != TaperFallback::None && region_has_slices(m_layers, volume_region.region->print_object_region_id()))
+                this->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL,
+                    taper_fallback_warning(volume_region.taper_fallback, volume_region.model_volume->name, this->model_object()->name));
 
     // Revert the typed slices into untyped slices, together with the anchors handed to bridges by a previous run.
     for (Layer *layer : m_layers) {
@@ -628,13 +684,32 @@ void PrintObject::make_perimeters()
         BOOST_LOG_TRIVIAL(debug) << "Generating extra perimeters for region " << region_id << " in parallel - end";
     }
 
+    // Orca: the walls of modifiers with the Taper transition follow the object's thickness field, see WallBand.hpp.
+    // Only Arachne walls follow it, and spiral vase mode builds none, see wall_taper_active() and LayerRegion::make_perimeters().
+    std::shared_ptr<const WallThicknessField> wall_thickness_field;
+    if (wall_taper_active(m_print->config(), m_config)) {
+        std::set<WallTaperCut> cuts;
+        wall_thickness_field = build_wall_thickness_field(*this, &cuts);
+        for (const WallTaperCut &cut : cuts)
+            this->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL, cut.negative ?
+                // TRN: %1% is the name of a modifier, %2% the name of an object. A tapered wall is the value "Tapered wall (no inner loops)" of the
+                // setting "Wall thickness transition". A negative volume is a volume type that is cut from the object.
+                Slic3r::format(_u8L("The tapered wall of modifier %1% of object %2% does not apply to the walls around negative volumes. "
+                                    "They keep the wall count of the part."), cut.modifier->name, this->model_object()->name) :
+                // TRN: %1% is the name of a modifier, %2% the name of an object. A tapered wall is the value "Tapered wall (no inner loops)" of the
+                // setting "Wall thickness transition".
+                Slic3r::format(_u8L("The tapered wall of modifier %1% of object %2% does not apply to the walls around other modifiers with their own walls. "
+                                    "They keep the wall count of the part."), cut.modifier->name, this->model_object()->name));
+    }
+    m_print->throw_if_canceled();
+
     BOOST_LOG_TRIVIAL(debug) << "Generating perimeters in parallel - start";
     tbb::parallel_for(
         tbb::blocked_range<size_t>(0, m_layers.size()),
-        [this](const tbb::blocked_range<size_t>& range) {
+        [this, &wall_thickness_field](const tbb::blocked_range<size_t>& range) {
             for (size_t layer_idx = range.begin(); layer_idx < range.end(); ++ layer_idx) {
                 m_print->throw_if_canceled();
-                m_layers[layer_idx]->make_perimeters();
+                m_layers[layer_idx]->make_perimeters(wall_thickness_field.get());
             }
         }
     );
@@ -1530,6 +1605,8 @@ bool PrintObject::invalidate_state_by_config_options(
             }
         } else if (
                opt_key == "wall_loops"
+            || opt_key == "wall_thickness_transition"
+            || opt_key == "wall_transition_taper_ratio"
             || opt_key == "alternate_extra_wall"
             || opt_key == "top_one_wall_type"
             || opt_key == "min_width_top_surface"

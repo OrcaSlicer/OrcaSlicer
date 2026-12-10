@@ -3569,6 +3569,8 @@ void TabPrint::build()
     page = add_options_page(L("Strength"), "custom-gcode_strength"); // ORCA: icon only visible on placeholders
         optgroup = page->new_optgroup(L("Walls"), L"param_wall");
         optgroup->append_single_option_line("wall_loops", "strength_settings_walls#wall-loops");
+        optgroup->append_single_option_line("wall_thickness_transition", "strength_settings_walls#wall-thickness-transition");
+        optgroup->append_single_option_line("wall_transition_taper_ratio", "strength_settings_walls#wall-transition-taper-ratio");
         optgroup->append_single_option_line("alternate_extra_wall", "strength_settings_walls#alternate-extra-wall");
         optgroup->append_single_option_line("detect_thin_wall", "strength_settings_walls#detect-thin-wall");
 
@@ -4380,6 +4382,24 @@ void TabPrintModel::reset_model_config()
 bool TabPrintModel::has_key(std::string const& key)
 {
     return std::find(m_keys.begin(), m_keys.end(), key) != m_keys.end();
+}
+
+void TabPrintModel::toggle_options()
+{
+    TabPrint::toggle_options();
+    if (!m_active_page)
+        return;
+    // Orca: the wall thickness transition acts only on mesh modifiers, see PrintApply.cpp taper_key(), so show it only for those.
+    // Painted modifiers are no zone sources: they share their host's mesh, so their zone would be the whole part.
+    const bool modifiers = !m_object_configs.empty() && std::all_of(m_object_configs.begin(), m_object_configs.end(), [](const auto &object_config) {
+        const auto *volume = dynamic_cast<const ModelVolume *>(object_config.first);
+        return volume != nullptr && volume->is_modifier();
+    });
+    if (modifiers)
+        return;
+    const wxString reason = _L("This setting is available only in modifier settings.");
+    for (const char *opt_key : { "wall_thickness_transition", "wall_transition_taper_ratio" })
+        toggle_line(opt_key, false, -1, reason);
 }
 
 void TabPrintModel::activate_selected_page(std::function<void()> throw_if_canceled)

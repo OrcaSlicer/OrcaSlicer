@@ -1284,6 +1284,13 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, in
 
     toggle_line("flush_into_objects", !is_global_config, -1, _L("This setting is available in object settings rather than global print settings."));
 
+    // Orca: the wall thickness transition acts only on modifiers, see TabPrintModel::toggle_options(), and its taper ratio only on the Taper.
+    const wxString modifier_reason = _L("This setting is available only in modifier settings.");
+    toggle_line("wall_thickness_transition", !is_global_config, -1, modifier_reason);
+    toggle_line("wall_transition_taper_ratio", !is_global_config, -1, modifier_reason);
+    toggle_field("wall_transition_taper_ratio", config->opt_enum<WallThicknessTransition>("wall_thickness_transition") == WallThicknessTransition::Taper, -1,
+                 _L("Set Wall thickness transition to Tapered wall (no inner loops) to edit its taper ratio."));
+
     toggle_line("support_interface_not_for_body",config->opt_int("support_interface_filament")&&!config->opt_int("support_filament"), -1,
                 _L("Select a specific support interface filament and use the default support filament to show this setting."));
 
