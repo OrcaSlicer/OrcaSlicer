@@ -8,11 +8,13 @@
 #include "libslic3r/TriangleMesh.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/CutUtils.hpp"
+#include "libslic3r/CutBounded.hpp"
 #include "libslic3r/ObjectID.hpp"
 #include "imgui/imgui.h"
 #include "libslic3r/Point.hpp"
 #include "slic3r/GUI/MeshUtils.hpp"
 #include <map>
+#include <optional>
 #include <vector>
 #include <memory>
 #include "slic3r/GUI/SceneRaycaster.hpp"
@@ -48,6 +50,16 @@ class GLGizmoCut3D : public GLGizmoBase
         CutPlaneZRotation,
         CutPlaneXMove,
         CutPlaneYMove,
+        // ---- Bounded cut: handles that resize the cut area ----
+        ResizeXPos,
+        ResizeXNeg,
+        ResizeYPos,
+        ResizeYNeg,
+        ResizeCorner0,
+        ResizeCorner1,
+        ResizeCorner2,
+        ResizeCorner3,
+        // ---- end of bounded cut ----
         Count,
     };
 
@@ -60,6 +72,20 @@ class GLGizmoCut3D : public GLGizmoBase
     Transform3d m_start_dragging_m{ Transform3d::Identity() };
 
     Vec3d m_plane_center{ Vec3d::Zero() };
+
+    // ---- Bounded cut: limit the cut to a rectangle on the plane ("Limit cut area") ----
+    bool  m_bounded_plane{ false };
+    Vec2d m_rect_min{ Vec2d::Zero() };       // the cut area in the plane's own X/Y, relative to m_plane_center
+    Vec2d m_rect_max{ Vec2d::Zero() };
+    Vec2d m_ar_rect_min{ Vec2d::Zero() };   // archived cut area for undo/redo, like m_ar_plane_center
+    Vec2d m_ar_rect_max{ Vec2d::Zero() };
+    bool  m_rect_fit_pending{ false };        // fit the area to the cross-section when the cut is next planned
+    bool  m_bounded_rebuild_pending{ false }; // the infinite cut must be made again (the plane moved)
+    bool  m_rect_input_snapshot_taken{ false };
+    bool  m_area_straddles_live{ false };     // a cut face crosses the area's edge, as the clipper sees it now
+    GLModel m_cut_area_outline;               // unit square outline
+    // ---- end of bounded cut ----
+
     // data to check position of the cut palne center on gizmo activation
     Vec3d m_min_pos{ Vec3d::Zero() };
     Vec3d m_max_pos{ Vec3d::Zero() };
@@ -114,11 +140,15 @@ class GLGizmoCut3D : public GLGizmoBase
     {
         unsigned int    outside_cut_contour;
         unsigned int    outside_bb;
+        unsigned int    outside_cut_area; // bounded cut: footprint leaves the cut area
+        unsigned int    on_flipped_face;  // bounded cut: on a face whose pieces swap sides
         bool            is_overlap;
 
         void invalidate() {
             outside_cut_contour = 0;
             outside_bb = 0;
+            outside_cut_area = 0;
+            on_flipped_face = 0;
             is_overlap = false;
         } 
     } m_info_stats;
@@ -185,6 +215,18 @@ class GLGizmoCut3D : public GLGizmoBase
         PartSelection() = default;
         PartSelection(const ModelObject* mo, const Transform3d& cut_matrix, int instance_idx, const Vec3d& center, const Vec3d& normal, const CommonGizmosDataObjects::ObjectClipper& oc);
         PartSelection(const ModelObject* mo, int instance_idx_in);
+        // ---- Bounded cut: parts and sides come from the cut planner, without ray casts ----
+        PartSelection(const ModelObject* mo, const Transform3d& cut_matrix, int instance_idx, const CutRect& rect);
+        bool                  bounded() const { return m_bounded_plan.has_value(); }
+        const BoundedCutPlan* bounded_plan() const { return m_bounded_plan ? &*m_bounded_plan : nullptr; }
+        // Classifies the cut faces against a new area; the split object is kept.
+        void                  replan(const CutRect& rect);
+        // The bounding rectangle of the whole cross-section, in the plane's own X/Y.
+        std::optional<CutRect> cross_section_rect() const;
+        // Maps the clipper's contours to the planner's faces (once the clipper has made them).
+        void                  map_clipper_contours(const CommonGizmosDataObjects::ObjectClipper& oc, const Transform3d& world_to_plane);
+        bool                  needs_contour_map(const CommonGizmosDataObjects::ObjectClipper& oc) const;
+        // ---- end of bounded cut ----
         ~PartSelection() { m_model.clear_objects(); }
 
         struct Part {
@@ -212,11 +254,17 @@ class GLGizmoCut3D : public GLGizmoBase
         bool m_valid = false;
         std::vector<std::pair<std::vector<size_t>, std::vector<size_t>>> m_contour_to_parts; // for each contour, there is a vector of parts above and a vector of parts below
         std::vector<size_t> m_ignored_contours; // contour that should not be rendered (the parts on both sides will both be parts of the same object)
+        std::optional<BoundedCutPlan> m_bounded_plan; // bounded cut only
+        Transform3d m_cut_matrix{ Transform3d::Identity() }; // bounded cut only
+        std::vector<int> m_clipper_to_plan;   // bounded cut only: clipper contour -> planner contour (or -1)
+        bool             m_contour_map_valid{ false };
 
         std::vector<Vec3d> m_contour_points;         // Debugging
         std::vector<std::vector<Vec3d>> m_debug_pts; // Debugging
 
         void add_object(const ModelObject* object);
+        void update_ignored_contours();
+        void apply_bounded_plan(BoundedCutPlan plan);
     };
 
     PartSelection m_part_selection;
@@ -330,6 +378,25 @@ protected:
     bool render_angle_input(const std::string& label, float& in_val, const float& init_val, float min_val, float max_val);
     void render_snap_specific_input(const std::string& label, const wxString& tooltip, float& in_val, const float& init_val, const float min_val, const float max_val);
     void render_cut_plane_input_window(CutConnectors &connectors, float x, float y, float bottom_limit);
+
+    // ---- Bounded cut ----
+    bool               is_bounded_cut() const { return m_bounded_plane && CutMode(m_mode) == CutMode::cutPlanar; }
+    static bool        is_resize_grabber(int id) { return id >= ResizeXPos && id <= ResizeCorner3; }
+    CutRect            cut_rect() const { return { m_rect_min, m_rect_max }; }
+    Transform3d        cut_rect_matrix() const; // unit square centred at the origin -> the cut area in world coordinates
+    std::vector<Vec3d> cut_rect_world() const;
+    Vec2d              resize_grabber_pos(int id) const;
+    void               dragging_grabber_resize(const GLGizmoBase::UpdateData& data);
+    void               rebuild_bounded_plan();
+    void               build_bounded_part_selection();
+    void               update_clipper_cut_area();
+    void               set_bounded_plane(bool bounded);
+    void               set_cut_rect(const Vec2d& min, const Vec2d& max, bool archive = true);
+    void               fit_cut_rect();
+    void               render_cut_area_input();
+    void               render_cut_area_size_input(const wxString& label, int axis);
+    void               render_cut_area_grabbers(const Transform3d& view_matrix);
+    // ---- end of bounded cut ----
     void init_input_window_data(CutConnectors &connectors);
     void render_input_window_warning() const;
     bool add_connector(CutConnectors&connectors, const Vec2d&mouse_position);

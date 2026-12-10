@@ -305,7 +305,7 @@ void ObjectClipper::on_release()
     m_old_meshes.clear();
     m_clp.reset();
     m_clp_ratio = 0.;
-
+    m_cut_area.clear(); // bounded cut
 }
 
 void ObjectClipper::render_cut(const std::vector<size_t>* ignore_idxs) const
@@ -323,6 +323,7 @@ void ObjectClipper::render_cut(const std::vector<size_t>* ignore_idxs) const
         clipper.first->set_plane(*m_clp);
         clipper.first->set_transformation(trafo);
         clipper.first->set_limiting_plane(ClippingPlane(Vec3d::UnitZ(), -SINKING_Z_THRESHOLD));
+        clipper.first->set_cut_area(m_cut_area); // bounded cut: cheap when the area is unchanged
 		// BBS      
         clipper.first->render_cut({ 0.25f, 0.25f, 0.25f, 1.0f }, &ignore_idxs_local);
         clipper.first->render_contour({ 1.f, 1.f, 1.f, 1.f },  &ignore_idxs_local);
@@ -341,6 +342,21 @@ void ObjectClipper::set_position_to_init_layer()
     m_clp.reset(new ClippingPlane({0, 0, 1}, 0.1));
     get_pool()->get_canvas()->set_as_dirty();
 }
+
+// ---- Bounded cut ----
+bool ObjectClipper::set_cut_area(const std::vector<Vec3d>& area_world)
+{
+    const bool changed = area_world.size() != m_cut_area.size() ||
+                         !std::equal(area_world.begin(), area_world.end(), m_cut_area.begin(), [](const Vec3d& a, const Vec3d& b) { return a.isApprox(b); });
+    m_cut_area     = area_world;
+    bool straddles = false;
+    for (auto& clipper : m_clippers)
+        straddles |= clipper.first->set_cut_area(m_cut_area);
+    if (changed)
+        get_pool()->get_canvas()->set_as_dirty();
+    return straddles;
+}
+// ---- end of bounded cut ----
 
 int ObjectClipper::get_number_of_contours() const
 {

@@ -64,7 +64,12 @@ struct BoundedCutPlan
 
     // The Inside contour holding the point (cut plane X/Y, mm), or -1.
     int  inside_contour_at(const Vec2d& pt) const;
+    // The contour of any class holding the point (index into contours), or -1.
+    int  contour_at(const Vec2d& pt) const;
     bool any_flipped() const;
+    // Applies a side chosen by hand for some shells (upper = true, one entry per volume of the split object). Every
+    // weld group takes the side of its first member, then the flipped faces and `separates` are worked out again.
+    void set_selection(std::vector<bool> upper);
 };
 
 // `split_object` is the KeepAsParts infinite cut with every volume split into connected shells, as

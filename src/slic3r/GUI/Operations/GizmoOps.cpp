@@ -21,6 +21,7 @@
 #include "libslic3r/AppConfig.hpp"
 #include "libslic3r/BrimEarsPoint.hpp"
 #include "libslic3r/Config.hpp"
+#include "libslic3r/CutBounded.hpp"
 #include "libslic3r/CutUtils.hpp"
 #include "libslic3r/Geometry.hpp"
 #include "libslic3r/LocalesUtils.hpp"
@@ -379,15 +380,38 @@ Outcome<Targets> cut_object(const CutObjectArgs& args)
     if (std::optional<Refusal> refused = cut_refusal(*object, args.instance, args.point, args.normal, sla_shift_z))
         return *refused;
 
+    const Transform3d matrix = cut_matrix(*object, args.instance, args.point, args.normal, sla_shift_z);
+
+    // ---- Limit cut area: planned as the gizmo plans it, before anything changes ----
+    Model                         split_model;
+    ModelObject*                  split = nullptr;
+    std::optional<BoundedCutPlan> plan;
+    if (args.area) {
+        if (args.to_parts)
+            return refusal("area_with_parts", L("Limit cut area does not cut to parts: leave out one of the two."));
+        if (args.area->empty())
+            return refusal("area_empty", L("The cut area is empty: give it a width and a length."));
+        split = make_bounded_split_object(split_model, *object, args.instance, matrix);
+        if (split == nullptr)
+            return refusal("plane_misses_object", L("The cut plane does not cross the object: all of it lies on one side of the plane."));
+        plan = plan_bounded_cut(*split, args.instance, matrix, *args.area);
+        if (plan->has_straddling)
+            return refusal("area_straddles_face", L("Resize the cut area so each cut face is fully inside or outside it."));
+        if (!plan->separates)
+            return refusal("area_does_not_separate", L("The cut area does not separate the object."));
+    }
+    // ---- end of limit cut area ----
+
     // The open gizmo writes its own state to the model as it closes, so it closes before the object is read for the cut.
     close_open_gizmo();
     Plater::TakeSnapshot snapshot(&plater, _u8L("Cut by Plane"));
+    ModelObject* cut_mo = split != nullptr ? split : object;
     const ModelObjectCutAttributes attributes = cut_attributes(args, wxGetApp().app_config->get_bool("keep_painting"),
-                                                               !object->cut_id.id().invalid());
-    update_object_cut_id(object->cut_id, attributes, 0);
-    Cut cut(object, args.instance, cut_matrix(*object, args.instance, args.point, args.normal, sla_shift_z), attributes);
-    const ModelObjectPtrs& pieces = cut.perform_with_plane();
-    const CutObjectBase    cut_id = object->cut_id;
+                                                               !cut_mo->cut_id.id().invalid());
+    update_object_cut_id(cut_mo->cut_id, attributes, 0);
+    Cut cut(cut_mo, args.instance, matrix, attributes);
+    const ModelObjectPtrs& pieces = plan ? cut.perform_by_contour(object, plan->parts, 0, &*plan) : cut.perform_with_plane();
+    const CutObjectBase    cut_id = cut_mo->cut_id;
     plater.apply_cut_object_to_model(std::size_t(args.object), pieces);
     synchronize_model_after_cut(model, cut_id);
 

@@ -842,3 +842,50 @@ TEST_CASE("Bounded cut keeps paint next to a welded seam", "[Cut][Bounded]")
     CHECK(std::abs(centre.x() - 6.5 * CELL) < 0.5);
     CHECK(std::abs(centre.y()) < 0.5);
 }
+
+TEST_CASE("Bounded cut follows a side chosen by hand and keeps joined shells together", "[Cut][Bounded]")
+{
+    Model             model;
+    std::vector<Cell> cells;
+    add_box(cells, 0, 2, 0, 2, 0, 2); // cube A, cut
+    add_box(cells, 5, 7, 0, 2, 0, 2); // cube B, outside the area, so joined again
+    ModelObject* object = add_voxel_object(model, cells);
+
+    const Transform3d cut_matrix = plane_at(7.5);
+    BoundedRun        run;
+    plan_run(run, *object, cut_matrix, rect_mm(-1., -1., 16., 16.));
+    REQUIRE(run.plan.separates);
+    REQUIRE(run.plan.weld_groups.size() == 1);
+    const std::vector<size_t> group = run.plan.weld_groups.front();
+    REQUIRE(group.size() == 2);
+
+    // Moving one shell of the joined group moves the whole group.
+    std::vector<bool> upper;
+    for (const Cut::Part& p : run.plan.parts)
+        upper.push_back(p.selected);
+    upper[group.back()] = !upper[group.back()];
+    run.plan.set_selection(upper);
+    CHECK(run.plan.parts[group.front()].selected == run.plan.parts[group.back()].selected);
+    CHECK(run.plan.separates);
+
+    // Putting both halves of the cut cube on one side leaves nothing cut.
+    size_t inside = run.plan.contours.size();
+    for (size_t i = 0; i < run.plan.contours.size(); ++i)
+        if (run.plan.contours[i].cls == CapClass::Inside)
+            inside = i;
+    REQUIRE(inside < run.plan.contours.size());
+    const BoundedCutPlan::Contour& face = run.plan.contours[inside];
+    REQUIRE(!face.above.empty());
+    REQUIRE(!face.below.empty());
+    upper.clear();
+    for (const Cut::Part& p : run.plan.parts)
+        upper.push_back(p.selected);
+    for (size_t b : face.below)
+        upper[b] = upper[face.above.front()];
+    run.plan.set_selection(upper);
+    CHECK_FALSE(run.plan.separates);
+
+    // The face is found by a point inside it, whatever its class.
+    CHECK(run.plan.contour_at(Vec2d(7.5, 7.5)) == int(inside));
+    CHECK(run.plan.contour_at(Vec2d(200., 200.)) == -1);
+}

@@ -175,6 +175,47 @@ int BoundedCutPlan::inside_contour_at(const Vec2d& pt) const
     return -1;
 }
 
+int BoundedCutPlan::contour_at(const Vec2d& pt) const
+{
+    const Point p = to_scaled_point(pt);
+    for (size_t i = 0; i < contours.size(); ++i)
+        if (contours[i].shape.contains(p))
+            return int(i);
+    return -1;
+}
+
+void BoundedCutPlan::set_selection(std::vector<bool> upper)
+{
+    if (upper.size() != parts.size())
+        return;
+    for (const std::vector<size_t>& group : weld_groups)
+        for (size_t member : group)
+            upper[member] = upper[group.front()];
+
+    bool has_upper = false, has_lower = false;
+    for (size_t i = 0; i < parts.size(); ++i) {
+        parts[i].selected = upper[i];
+        if (!parts[i].is_modifier)
+            (upper[i] ? has_upper : has_lower) = true;
+    }
+
+    contour_flipped.clear();
+    bool any_cut = false;
+    for (Contour& c : contours) {
+        if (c.cls == CapClass::Outside)
+            continue;
+        const bool above_upper = !c.above.empty() && upper[c.above.front()];
+        if (!c.above.empty() &&
+            std::any_of(c.below.begin(), c.below.end(), [&upper, above_upper](size_t b) { return upper[b] != above_upper; }))
+            any_cut = true;
+        if (c.cls == CapClass::Inside) {
+            c.flipped = !c.above.empty() && !above_upper;
+            contour_flipped.push_back(c.flipped);
+        }
+    }
+    separates = any_cut && has_upper && has_lower;
+}
+
 bool BoundedCutPlan::any_flipped() const
 {
     return std::any_of(contour_flipped.begin(), contour_flipped.end(), [](bool f) { return f; });

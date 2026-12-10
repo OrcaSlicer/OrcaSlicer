@@ -39,6 +39,7 @@
 #include "libslic3r/TriangleMesh.hpp"
 #include "slic3r/GUI/MeshUtils.hpp"
 #include "libslic3r/CutUtils.hpp"
+#include "libslic3r/CutBounded.hpp"
 #include "libslic3r/AABBMesh.hpp"
 #include <wx/busycursor.h>
 #include <sstream>
@@ -322,6 +323,15 @@ std::string GLGizmoCut3D::get_tooltip() const
                     "Drag to move the cut plane\n"
                     "Right-click a part to assign it to the other side");
     }
+
+    // ---- Bounded cut ----
+    if (is_resize_grabber(m_hover_id)) {
+        const double koef = m_imperial_units ? GizmoObjectManipulation::mm_to_in : 1.0;
+        const std::string unit_str = " " + (m_imperial_units ? _u8L_CONTEXT("in", "inches") : _u8L("mm"));
+        return _u8L("Width") + ": " + format(float((m_rect_max.x() - m_rect_min.x()) * koef), 2) + unit_str + "\n" +
+               _u8L("Length") + ": " + format(float((m_rect_max.y() - m_rect_min.y()) * koef), 2) + unit_str;
+    }
+    // ---- end of bounded cut ----
 
     if (tooltip.empty() && (m_hover_id == X || m_hover_id == Y || m_hover_id == CutPlaneZRotation)) {
         std::string axis = m_hover_id == X ? "X" : m_hover_id == Y ? "Y" : "Z";
@@ -1143,12 +1153,16 @@ void GLGizmoCut3D::render_cut_plane()
 
     shader->set_uniform("projection_matrix", camera.get_projection_matrix());
 
-    ColorRGBA cp_clr = can_perform_cut() && has_valid_groove() ? CUT_PLANE_DEF_COLOR : CUT_PLANE_ERR_COLOR;
+    bool can_cut = can_perform_cut() && has_valid_groove();
+    if (is_bounded_cut() && m_area_straddles_live) // bounded cut: shows at once while the area is resized
+        can_cut = false;
+    ColorRGBA cp_clr = can_cut ? CUT_PLANE_DEF_COLOR : CUT_PLANE_ERR_COLOR;
     if (m_mode == size_t(CutMode::cutTongueAndGroove))
         cp_clr.a(cp_clr.a() - 0.1f);
     m_plane.model.set_color(cp_clr);
 
-    const Transform3d view_model_matrix = camera.get_view_matrix() * translation_transform(m_plane_center) * m_rotation_m;
+    const Transform3d view_model_matrix = camera.get_view_matrix() *
+        (is_bounded_cut() ? cut_rect_matrix() : Transform3d(translation_transform(m_plane_center) * m_rotation_m));
     shader->set_uniform("view_model_matrix", view_model_matrix);
     m_plane.model.render();
 
@@ -1374,6 +1388,9 @@ void GLGizmoCut3D::render_cut_plane_grabbers()
             render_model(m_cone.model, color, view_matrix * translation_transform(offset) * rotation_transform(-0.5 * PI * Vec3d::UnitX()) * scale_transform(cone_scale));
         }
     }
+
+    if (is_bounded_cut())
+        render_cut_area_grabbers(view_matrix);
 }
 
 void GLGizmoCut3D::render_cut_line()
@@ -1428,11 +1445,17 @@ void GLGizmoCut3D::on_load(cereal::BinaryInputArchive& ar)
     float groove_width_tolerance;
     int   groove_count;
     float groove_gap;
+    // ---- Bounded cut ----
+    bool  bounded_plane;
+    Vec2d rect_min, rect_max;
+    const Vec3d       old_plane_center = m_plane_center;
+    const Transform3d old_rotation     = m_rotation_m;
+    // ---- end of bounded cut ----
 
     ar( m_keep_upper, m_keep_lower, m_rotate_lower, m_rotate_upper, m_hide_cut_plane, mode, m_connectors_editing,
         m_ar_plane_center, m_rotation_m,
         groove_depth, groove_width, groove_flaps_angle, groove_angle, groove_depth_tolerance, groove_width_tolerance,
-        groove_count, groove_gap);
+        groove_count, groove_gap, bounded_plane, rect_min, rect_max);
 
     m_start_dragging_m = m_rotation_m;
 
@@ -1459,6 +1482,17 @@ void GLGizmoCut3D::on_load(cereal::BinaryInputArchive& ar)
         m_groove_gap            = groove_gap;
     }
 
+    // ---- Bounded cut: restore the cut area; plan again only as far as needed ----
+    const bool bounded_changed = m_bounded_plane != bounded_plane;
+    const bool rect_changed    = (m_rect_min - rect_min).norm() > EPSILON || (m_rect_max - rect_max).norm() > EPSILON;
+    const bool plane_changed   = !m_plane_center.isApprox(old_plane_center) || !m_rotation_m.isApprox(old_rotation);
+    m_bounded_plane    = bounded_plane;
+    m_rect_fit_pending = false;
+    set_cut_rect(rect_min, rect_max);
+    if (bounded_changed)
+        update_plane_model();
+    // ---- end of bounded cut ----
+
     if (m_mode != mode)
         switch_to_mode(mode);
     else if (CutMode(m_mode) == CutMode::cutTongueAndGroove) {
@@ -1466,6 +1500,12 @@ void GLGizmoCut3D::on_load(cereal::BinaryInputArchive& ar)
             update_plane_model();
         reset_cut_by_contours();
     }
+    // ---- Bounded cut ----
+    else if (bounded_changed || (is_bounded_cut() && plane_changed))
+        reset_cut_by_contours();
+    else if (rect_changed)
+        rebuild_bounded_plan();
+    // ---- end of bounded cut ----
 
     m_parent.request_extra_frame();
 }
@@ -1475,7 +1515,7 @@ void GLGizmoCut3D::on_save(cereal::BinaryOutputArchive& ar) const
     ar( m_keep_upper, m_keep_lower, m_rotate_lower, m_rotate_upper, m_hide_cut_plane, m_mode, m_connectors_editing,
         m_ar_plane_center, m_start_dragging_m,
         m_groove.depth, m_groove.width, m_groove.flaps_angle, m_groove.angle, m_groove.depth_tolerance, m_groove.width_tolerance,
-        m_groove_count, m_groove_gap);
+        m_groove_count, m_groove_gap, m_bounded_plane, m_ar_rect_min, m_ar_rect_max);
 }
 
 std::string GLGizmoCut3D::on_get_name() const
@@ -1552,6 +1592,11 @@ void GLGizmoCut3D::on_register_raycasters_for_picking()
         m_raycasters.emplace_back(m_parent.add_raycaster_for_picking(SceneRaycaster::EType::Gizmo, Z, *m_sphere.mesh_raycaster, Transform3d::Identity()));
 
         m_raycasters.emplace_back(m_parent.add_raycaster_for_picking(SceneRaycaster::EType::FallbackGizmo, CutPlane, *m_plane.mesh_raycaster, Transform3d::Identity()));
+
+        // ---- Bounded cut: resize handles, in GrabberID order ----
+        if (is_bounded_cut())
+            for (int id = ResizeXPos; id <= ResizeCorner3; ++id)
+                m_raycasters.emplace_back(m_parent.add_raycaster_for_picking(SceneRaycaster::EType::Gizmo, id, *m_cube.mesh_raycaster, Transform3d::Identity()));
 
         if (CutMode(m_mode) == CutMode::cutTongueAndGroove) {
             m_raycasters.emplace_back(m_parent.add_raycaster_for_picking(SceneRaycaster::EType::Gizmo, CutPlaneZRotation, *m_sphere.mesh_raycaster, Transform3d::Identity()));
@@ -1658,7 +1703,16 @@ void GLGizmoCut3D::update_raycasters_for_picking_transform()
 
         m_raycasters[id++]->set_transform(trafo * translation_transform(m_grabber_connection_len * Vec3d::UnitZ()) * scale_transform(size));
 
-        m_raycasters[id++]->set_transform(trafo);
+        m_raycasters[id++]->set_transform(is_bounded_cut() ? cut_rect_matrix() : trafo);
+
+        // ---- Bounded cut: resize handles ----
+        if (is_bounded_cut()) {
+            const double handle = 0.6 * size;
+            for (int rid = ResizeXPos; rid <= ResizeCorner3; ++rid) {
+                const Vec2d p = resize_grabber_pos(rid);
+                m_raycasters[id++]->set_transform(trafo * translation_transform(Vec3d(p.x(), p.y(), 0.) - 0.5 * handle * Vec3d::Ones()) * scale_transform(handle));
+            }
+        }
 
         if (CutMode(m_mode) == CutMode::cutTongueAndGroove) {
 
@@ -1873,6 +1927,8 @@ void GLGizmoCut3D::on_dragging(const UpdateData& data)
         dragging_grabber_move(data);
     else if (m_hover_id == X || m_hover_id == Y || m_hover_id == CutPlaneZRotation)
         dragging_grabber_rotation(data);
+    else if (is_resize_grabber(m_hover_id)) // bounded cut
+        dragging_grabber_resize(data);
     else if (m_hover_id >= m_connectors_group_id && m_connector_mode == CutConnectorMode::Manual)
         dragging_connector(data);
     check_and_update_connectors_state();
@@ -1904,6 +1960,17 @@ void GLGizmoCut3D::on_stop_dragging()
             Plater::TakeSnapshot snapshot(wxGetApp().plater(), _u8L("Move cut plane"), UndoRedo::SnapshotType::GizmoAction);
         m_ar_plane_center = m_plane_center;
     }
+
+    // ---- Bounded cut: classify the faces against the new area; the infinite cut is kept ----
+    else if (is_resize_grabber(m_hover_id)) {
+        if ((m_rect_min - m_ar_rect_min).norm() > EPSILON || (m_rect_max - m_ar_rect_max).norm() > EPSILON) {
+            Plater::TakeSnapshot snapshot(wxGetApp().plater(), _u8L("Resize cut area"), UndoRedo::SnapshotType::GizmoAction);
+            m_ar_rect_min = m_rect_min;
+            m_ar_rect_max = m_rect_max;
+        }
+        rebuild_bounded_plan();
+    }
+    // ---- end of bounded cut ----
 
     if (CutMode(m_mode) == CutMode::cutTongueAndGroove)
         reset_cut_by_contours();
@@ -1993,6 +2060,7 @@ void GLGizmoCut3D::update_bb()
             m_mode = size_t(CutMode::cutPlanar);
 
         invalidate_cut_plane();
+        m_rect_fit_pending = true; // bounded cut: another object or size, so fit the area again
         reset_cut_by_contours();
         apply_color_clip_plane_colors();
 
@@ -2062,6 +2130,11 @@ void GLGizmoCut3D::init_picking_models()
         const double cp_width = 0.02 * get_grabber_mean_size(m_bounding_box);
         indexed_triangle_set its = m_mode == size_t(CutMode::cutTongueAndGroove) ? its_make_groove_plane() :
                                    its_make_frustum_dowel((double)m_cut_plane_radius_koef * m_radius, cp_width, m_cut_plane_as_circle ? 180 : 4);
+        // ---- Bounded cut: a unit slab centred at the origin, scaled to the cut area when drawn ----
+        if (is_bounded_cut()) {
+            its = its_make_cube(1., 1., cp_width);
+            its_translate(its, Vec3f(-0.5f, -0.5f, -0.5f * float(cp_width)));
+        }
 
         m_plane.model.init_from(its);
         m_plane.mesh_raycaster = std::make_unique<MeshRaycaster>(std::make_shared<const TriangleMesh>(std::move(its)));
@@ -2344,22 +2417,57 @@ bool GLGizmoCut3D::PartSelection::toggle_selection(const Vec2d& mouse_pos)
             [](const std::pair<size_t, double>& a, const std::pair<size_t, double>& b) { return a.second < b.second; })->first;
         m_parts[id].selected = ! m_parts[id].selected;
 
-        // And now recalculate the contours which should be ignored.
-        m_ignored_contours.clear();
-        size_t cont_id = 0;
-        for (const auto& [parts_above, parts_below] : m_contour_to_parts) {
-            for (size_t upper : parts_above) {
-                bool upper_sel = m_parts[upper].selected;
-                if (std::find_if(parts_below.begin(), parts_below.end(), [this, &upper_sel](const size_t& i) { return m_parts[i].selected == upper_sel; }) != parts_below.end()) {
-                    m_ignored_contours.emplace_back(cont_id);
-                    break;
-                }
-            }
-            ++cont_id;
+        // ---- Bounded cut: shells joined into one keep one side, and the planner says which faces are cut ----
+        if (m_bounded_plan) {
+            std::vector<bool> upper;
+            for (const Part& part : m_parts)
+                upper.push_back(part.selected);
+            m_bounded_plan->set_selection(std::move(upper));
+            for (size_t i = 0; i < m_parts.size() && i < m_bounded_plan->parts.size(); ++i)
+                m_parts[i].selected = m_bounded_plan->parts[i].selected;
         }
+        // ---- end of bounded cut ----
+
+        // And now recalculate the contours which should be ignored.
+        update_ignored_contours();
         return true;
     }
     return false;
+}
+
+void GLGizmoCut3D::PartSelection::update_ignored_contours()
+{
+    m_ignored_contours.clear();
+
+    // ---- Bounded cut: hide a face only when nothing is cut across it ----
+    // Faces outside the cut area stay visible: the clipper draws them grey.
+    if (m_bounded_plan) {
+        for (size_t ci = 0; ci < m_clipper_to_plan.size(); ++ci) {
+            const int pi = m_clipper_to_plan[ci];
+            if (pi < 0)
+                continue;
+            const BoundedCutPlan::Contour& c = m_bounded_plan->contours[size_t(pi)];
+            if (c.cls != CapClass::Inside || c.above.empty())
+                continue;
+            const bool upper_sel = m_parts[c.above.front()].selected;
+            if (std::none_of(c.below.begin(), c.below.end(), [this, upper_sel](size_t i) { return m_parts[i].selected != upper_sel; }))
+                m_ignored_contours.emplace_back(ci);
+        }
+        return;
+    }
+    // ---- end of bounded cut ----
+
+    size_t cont_id = 0;
+    for (const auto& [parts_above, parts_below] : m_contour_to_parts) {
+        for (size_t upper : parts_above) {
+            bool upper_sel = m_parts[upper].selected;
+            if (std::find_if(parts_below.begin(), parts_below.end(), [this, &upper_sel](const size_t& i) { return m_parts[i].selected == upper_sel; }) != parts_below.end()) {
+                m_ignored_contours.emplace_back(cont_id);
+                break;
+            }
+        }
+        ++cont_id;
+    }
 }
 
 void GLGizmoCut3D::PartSelection::turn_over_selection()
@@ -2367,6 +2475,325 @@ void GLGizmoCut3D::PartSelection::turn_over_selection()
     for (Part& part : m_parts)
         part.selected = !part.selected;
 }
+
+// ---- Bounded cut: part selection backed by the cut planner ----
+
+GLGizmoCut3D::PartSelection::PartSelection(const ModelObject* mo, const Transform3d& cut_matrix, int instance_idx_in, const CutRect& rect)
+    : m_instance_idx(instance_idx_in)
+    , m_cut_matrix(cut_matrix)
+{
+    {
+        Model split_model;
+        const ModelObject* split = make_bounded_split_object(split_model, *mo, instance_idx_in, cut_matrix);
+        if (split == nullptr)
+            return;
+        add_object(split);
+    }
+
+    m_parts.clear();
+    for (const ModelVolume* volume : model_object()->volumes) {
+        assert(volume != nullptr);
+        m_parts.emplace_back(Part{ GLModel(), MeshRaycaster(volume->mesh()), true, !volume->is_model_part() });
+        m_parts.back().glmodel.set_color({ 0.f, 0.f, 1.f, 1.f });
+        m_parts.back().glmodel.init_from(volume->mesh());
+    }
+
+    apply_bounded_plan(plan_bounded_cut(*model_object(), m_instance_idx, m_cut_matrix, rect));
+    m_valid = true;
+}
+
+void GLGizmoCut3D::PartSelection::apply_bounded_plan(BoundedCutPlan plan)
+{
+    m_bounded_plan = std::move(plan);
+    for (size_t i = 0; i < m_parts.size() && i < m_bounded_plan->parts.size(); ++i)
+        m_parts[i].selected = m_bounded_plan->parts[i].selected;
+    // The planner's faces may come in another order: map the clipper's contours again on the next frame.
+    m_clipper_to_plan.clear();
+    m_contour_map_valid = false;
+    update_ignored_contours();
+}
+
+void GLGizmoCut3D::PartSelection::replan(const CutRect& rect)
+{
+    if (!m_valid || !m_bounded_plan)
+        return;
+    apply_bounded_plan(plan_bounded_cut(*model_object(), m_instance_idx, m_cut_matrix, rect));
+}
+
+std::optional<CutRect> GLGizmoCut3D::PartSelection::cross_section_rect() const
+{
+    if (!m_bounded_plan || m_bounded_plan->contours.empty())
+        return std::nullopt;
+    BoundingBox bb;
+    for (const BoundedCutPlan::Contour& c : m_bounded_plan->contours)
+        bb.merge(get_extents(c.shape.contour));
+    if (!bb.defined)
+        return std::nullopt;
+    return CutRect{ unscaled(bb.min), unscaled(bb.max) };
+}
+
+bool GLGizmoCut3D::PartSelection::needs_contour_map(const CommonGizmosDataObjects::ObjectClipper& oc) const
+{
+    if (!m_valid || !m_bounded_plan)
+        return false;
+    const int count = oc.get_number_of_contours();
+    return count > 0 && (!m_contour_map_valid || m_clipper_to_plan.size() != size_t(count));
+}
+
+void GLGizmoCut3D::PartSelection::map_clipper_contours(const CommonGizmosDataObjects::ObjectClipper& oc, const Transform3d& world_to_plane)
+{
+    if (!m_bounded_plan)
+        return;
+    const std::vector<Vec3d> pts = oc.point_per_contour();
+    m_clipper_to_plan.assign(pts.size(), -1);
+    for (size_t i = 0; i < pts.size(); ++i) {
+        const Vec3d p = world_to_plane * pts[i];
+        m_clipper_to_plan[i] = m_bounded_plan->contour_at(Vec2d(p.x(), p.y()));
+    }
+    m_contour_map_valid = true;
+    update_ignored_contours();
+}
+
+Transform3d GLGizmoCut3D::cut_rect_matrix() const
+{
+    const Vec2d c = 0.5 * (m_rect_min + m_rect_max);
+    const Vec2d sz = (m_rect_max - m_rect_min).cwiseMax(Vec2d(1e-3, 1e-3));
+    return translation_transform(m_plane_center) * m_rotation_m * translation_transform(Vec3d(c.x(), c.y(), 0.)) *
+           scale_transform(Vec3d(sz.x(), sz.y(), 1.));
+}
+
+std::vector<Vec3d> GLGizmoCut3D::cut_rect_world() const
+{
+    const Transform3d to_world = translation_transform(m_plane_center) * m_rotation_m;
+    return { to_world * Vec3d(m_rect_min.x(), m_rect_min.y(), 0.), to_world * Vec3d(m_rect_max.x(), m_rect_min.y(), 0.),
+             to_world * Vec3d(m_rect_max.x(), m_rect_max.y(), 0.), to_world * Vec3d(m_rect_min.x(), m_rect_max.y(), 0.) };
+}
+
+Vec2d GLGizmoCut3D::resize_grabber_pos(int id) const
+{
+    const Vec2d c = 0.5 * (m_rect_min + m_rect_max);
+    switch (id) {
+    case ResizeXPos:    return { m_rect_max.x(), c.y() };
+    case ResizeXNeg:    return { m_rect_min.x(), c.y() };
+    case ResizeYPos:    return { c.x(), m_rect_max.y() };
+    case ResizeYNeg:    return { c.x(), m_rect_min.y() };
+    case ResizeCorner0: return { m_rect_min.x(), m_rect_min.y() };
+    case ResizeCorner1: return { m_rect_max.x(), m_rect_min.y() };
+    case ResizeCorner2: return { m_rect_max.x(), m_rect_max.y() };
+    case ResizeCorner3: return { m_rect_min.x(), m_rect_max.y() };
+    default:            return c;
+    }
+}
+
+void GLGizmoCut3D::dragging_grabber_resize(const GLGizmoBase::UpdateData& data)
+{
+    // The mouse ray in the plane's own frame, meeting the plane z = 0.
+    const Transform3d to_plane = (translation_transform(m_plane_center) * m_rotation_m).inverse();
+    const Vec3d a   = to_plane * data.mouse_ray.a;
+    const Vec3d b   = to_plane * data.mouse_ray.b;
+    const Vec3d dir = b - a;
+    if (std::abs(dir.z()) < EPSILON)
+        return;
+    const double t = -a.z() / dir.z();
+    Vec2d p = (a + t * dir).head<2>();
+    if (!p.allFinite())
+        return;
+    if (Slic3r::GUI::get_key_state(WXK_SHIFT))
+        p = (p / m_snap_step).array().round().matrix() * m_snap_step;
+
+    const double min_size = 1.; // mm
+    Vec2d mn = m_rect_min, mx = m_rect_max;
+    const int id = m_hover_id;
+    const bool moves_max_x = id == ResizeXPos || id == ResizeCorner1 || id == ResizeCorner2;
+    const bool moves_min_x = id == ResizeXNeg || id == ResizeCorner0 || id == ResizeCorner3;
+    const bool moves_max_y = id == ResizeYPos || id == ResizeCorner2 || id == ResizeCorner3;
+    const bool moves_min_y = id == ResizeYNeg || id == ResizeCorner0 || id == ResizeCorner1;
+    if (moves_max_x) mx.x() = std::max(p.x(), mn.x() + min_size);
+    if (moves_min_x) mn.x() = std::min(p.x(), mx.x() - min_size);
+    if (moves_max_y) mx.y() = std::max(p.y(), mn.y() + min_size);
+    if (moves_min_y) mn.y() = std::min(p.y(), mx.y() - min_size);
+
+    // The archived area stays as it was until the drag ends, so undo goes back to it.
+    set_cut_rect(mn, mx, false);
+}
+
+void GLGizmoCut3D::set_cut_rect(const Vec2d& min, const Vec2d& max, bool archive /*= true*/)
+{
+    m_rect_min = min;
+    m_rect_max = max;
+    if (archive) {
+        m_ar_rect_min = min;
+        m_ar_rect_max = max;
+    }
+    m_parent.request_extra_frame();
+}
+
+void GLGizmoCut3D::fit_cut_rect()
+{
+    CutRect r;
+    if (std::optional<CutRect> cs = m_part_selection.cross_section_rect())
+        r = *cs;
+    else {
+        r.min = m_transformed_bounding_box.min.head<2>();
+        r.max = m_transformed_bounding_box.max.head<2>();
+    }
+    const double margin = 1.; // mm, so the outline stays clear of the faces it holds
+    set_cut_rect(r.min - Vec2d(margin, margin), r.max + Vec2d(margin, margin));
+}
+
+void GLGizmoCut3D::rebuild_bounded_plan()
+{
+    if (!is_bounded_cut())
+        return;
+    if (!m_part_selection.valid() || !m_part_selection.bounded()) {
+        m_bounded_rebuild_pending = true;
+        return;
+    }
+    // Only the faces are classified again; the infinite cut and the shells are kept.
+    m_part_selection.replan(cut_rect());
+    check_and_update_connectors_state();
+    m_parent.request_extra_frame();
+}
+
+void GLGizmoCut3D::build_bounded_part_selection()
+{
+    m_bounded_rebuild_pending = false;
+    const Selection& selection = m_parent.get_selection();
+    const int instance_idx = selection.get_instance_idx();
+    const int object_idx   = selection.get_object_idx();
+    if (instance_idx < 0 || object_idx < 0)
+        return;
+    const ModelObjectPtrs& model_objects = selection.get_model()->objects;
+
+    wxBusyCursor wait;
+    const bool fit = m_rect_fit_pending || !((m_rect_max.x() > m_rect_min.x()) && (m_rect_max.y() > m_rect_min.y()));
+    m_part_selection = PartSelection(model_objects[object_idx], get_cut_matrix(selection), instance_idx, cut_rect());
+    if (fit && m_part_selection.valid()) {
+        m_rect_fit_pending = false;
+        fit_cut_rect();
+        m_part_selection.replan(cut_rect());
+    }
+    toggle_model_objects_visibility();
+    check_and_update_connectors_state();
+    m_parent.request_extra_frame();
+}
+
+void GLGizmoCut3D::update_clipper_cut_area()
+{
+    CommonGizmosDataObjects::ObjectClipper* oc = m_c->object_clipper();
+    if (oc == nullptr)
+        return;
+    m_area_straddles_live = oc->set_cut_area(is_bounded_cut() ? cut_rect_world() : std::vector<Vec3d>());
+    if (is_bounded_cut() && m_part_selection.needs_contour_map(*oc))
+        m_part_selection.map_clipper_contours(*oc, (translation_transform(m_plane_center) * m_rotation_m).inverse());
+}
+
+void GLGizmoCut3D::set_bounded_plane(bool bounded)
+{
+    if (m_bounded_plane == bounded)
+        return;
+    m_bounded_plane = bounded;
+    if (bounded)
+        m_rect_fit_pending = true;
+    update_plane_model();
+    reset_cut_by_contours();
+    check_and_update_connectors_state();
+    m_parent.request_extra_frame();
+}
+
+void GLGizmoCut3D::render_cut_area_grabbers(const Transform3d& view_matrix)
+{
+    if (!m_cut_area_outline.is_initialized()) {
+        GLModel::Geometry init_data;
+        init_data.format = { GLModel::Geometry::EPrimitiveType::Lines, GLModel::Geometry::EVertexLayout::P3 };
+        init_data.reserve_vertices(4);
+        init_data.reserve_indices(8);
+        init_data.add_vertex(Vec3f(-0.5f, -0.5f, 0.f));
+        init_data.add_vertex(Vec3f( 0.5f, -0.5f, 0.f));
+        init_data.add_vertex(Vec3f( 0.5f,  0.5f, 0.f));
+        init_data.add_vertex(Vec3f(-0.5f,  0.5f, 0.f));
+        init_data.add_line(0, 1);
+        init_data.add_line(1, 2);
+        init_data.add_line(2, 3);
+        init_data.add_line(3, 0);
+        m_cut_area_outline.init_from(std::move(init_data));
+    }
+
+    const Camera& camera = wxGetApp().plater()->get_camera();
+    const ColorRGBA outline_color = m_area_straddles_live ? CUT_PLANE_ERR_COLOR : GRABBER_COLOR;
+    render_line(m_cut_area_outline, ColorRGBA(outline_color.r(), outline_color.g(), outline_color.b(), 1.f),
+                camera.get_view_matrix() * cut_rect_matrix(), 0.2f);
+
+    const double handle = 0.6 * get_half_size(get_grabber_mean_size(m_bounding_box));
+    for (int id = ResizeXPos; id <= ResizeCorner3; ++id) {
+        const Vec2d p = resize_grabber_pos(id);
+        const ColorRGBA color = m_hover_id == id ? GRABBER_COLOR : ColorRGBA::GRAY();
+        render_model(m_cube.model, color, view_matrix * translation_transform(Vec3d(p.x(), p.y(), 0.) - 0.5 * handle * Vec3d::Ones()) * scale_transform(handle));
+    }
+}
+
+void GLGizmoCut3D::render_cut_area_size_input(const wxString& label, int axis)
+{
+    ImGui::AlignTextToFramePadding();
+    m_imgui->text(label);
+    ImGui::SameLine(m_label_width);
+    ImGui::PushItemWidth(0.3f * m_control_width);
+
+    const double koef = m_imperial_units ? GizmoObjectManipulation::mm_to_in : 1.0;
+    const double in_size = m_rect_max[axis] - m_rect_min[axis];
+    double value = in_size * koef;
+    ImGui::InputDouble(("##cut_area_" + std::to_string(axis)).c_str(), &value, 0.0, 0.0, "%.2f", ImGuiInputTextFlags_CharsDecimal);
+    const bool editing_done = ImGui::IsItemDeactivatedAfterEdit();
+    ImGui::PopItemWidth();
+
+    const double val = std::max(1., value / koef); // keep at least 1 mm
+    if (std::abs(val - in_size) > EPSILON) {
+        if (!m_rect_input_snapshot_taken) {
+            // One undo step per edit: the snapshot keeps the area as it was before the edit.
+            Plater::TakeSnapshot snapshot(wxGetApp().plater(), _u8L("Resize cut area"), UndoRedo::SnapshotType::GizmoAction);
+            m_rect_input_snapshot_taken = true;
+        }
+        const double c = 0.5 * (m_rect_min[axis] + m_rect_max[axis]); // resize about the centre
+        Vec2d mn = m_rect_min, mx = m_rect_max;
+        mn[axis] = c - 0.5 * val;
+        mx[axis] = c + 0.5 * val;
+        set_cut_rect(mn, mx, false);
+    }
+    if (editing_done && m_rect_input_snapshot_taken) {
+        m_rect_input_snapshot_taken = false;
+        set_cut_rect(m_rect_min, m_rect_max);
+        rebuild_bounded_plan();
+    }
+}
+
+void GLGizmoCut3D::render_cut_area_input()
+{
+    const bool groove = CutMode(m_mode) == CutMode::cutTongueAndGroove;
+    m_imgui->disabled_begin(groove);
+    bool bounded = m_bounded_plane;
+    if (m_imgui->bbl_checkbox(_L("Limit cut area"), bounded)) {
+        Plater::TakeSnapshot snapshot(wxGetApp().plater(), _u8L("Limit cut area"), UndoRedo::SnapshotType::GizmoAction);
+        set_bounded_plane(bounded);
+    }
+    if (ImGui::IsItemHovered())
+        m_imgui->tooltip(_u8L("Cut only inside a rectangle on the cut plane. Faces outside it stay joined.").c_str(), ImGui::GetFontSize() * 20.0f);
+    m_imgui->disabled_end();
+
+    if (!is_bounded_cut())
+        return;
+
+    render_cut_area_size_input(_L("Width"), 0);
+    ImGui::SameLine();
+    const std::string fit_name = _u8L("Fit cut area to the object");
+    if (render_reset_button("cut_area", fit_name)) {
+        Plater::TakeSnapshot snapshot(wxGetApp().plater(), fit_name, UndoRedo::SnapshotType::GizmoAction);
+        fit_cut_rect();
+        rebuild_bounded_plan();
+    }
+    render_cut_area_size_input(_L("Length"), 1);
+}
+
+// ---- end of bounded cut ----
 
 void GLGizmoCut3D::on_render()
 {
@@ -2380,6 +2807,14 @@ void GLGizmoCut3D::on_render()
     toggle_model_objects_visibility();
 
     update_clipper();
+
+    // ---- Bounded cut: make the infinite cut again once the plane has stopped moving ----
+    if (!is_bounded_cut())
+        m_bounded_rebuild_pending = false;
+    else if (m_bounded_rebuild_pending && !m_dragging)
+        build_bounded_part_selection();
+    update_clipper_cut_area();
+    // ---- end of bounded cut ----
 
     init_picking_models();
 
@@ -2584,6 +3019,7 @@ void GLGizmoCut3D::reset_cut_plane()
     set_center(m_bb_center);
     m_start_dragging_m = m_rotation_m = Transform3d::Identity();
     m_ar_plane_center  = m_plane_center;
+    m_rect_fit_pending = true; // bounded cut: fit the area to the new cross-section
 
     reset_cut_by_contours();
     m_parent.request_extra_frame();
@@ -2616,20 +3052,33 @@ void GLGizmoCut3D::flip_cut_plane()
 {
     m_rotation_m = m_rotation_m * rotation_transform(PI * Vec3d::UnitX());
     m_transformed_bounding_box = transformed_bounding_box(m_plane_center, m_rotation_m);
+    // ---- Bounded cut: the plane's own Y turns over, so mirror the area to keep it in place ----
+    if (m_bounded_plane)
+        set_cut_rect(Vec2d(m_rect_min.x(), -m_rect_max.y()), Vec2d(m_rect_max.x(), -m_rect_min.y()), false);
 
     Plater::TakeSnapshot snapshot(wxGetApp().plater(), _u8L("Flip cut plane"), UndoRedo::SnapshotType::GizmoAction);
     m_start_dragging_m = m_rotation_m;
+    if (m_bounded_plane)
+        set_cut_rect(m_rect_min, m_rect_max);
 
     update_clipper();
     m_part_selection.turn_over_selection();
 
-    if (CutMode(m_mode) == CutMode::cutTongueAndGroove)
+    if (CutMode(m_mode) == CutMode::cutTongueAndGroove || is_bounded_cut())
         reset_cut_by_contours();
 }
 
 void GLGizmoCut3D::reset_cut_by_contours()
 {
     m_part_selection = PartSelection();
+
+    // ---- Bounded cut: the cut is planned again on a later frame, once the plane stops moving ----
+    if (is_bounded_cut()) {
+        m_bounded_rebuild_pending = true;
+        toggle_model_objects_visibility();
+        return;
+    }
+    // ---- end of bounded cut ----
 
     if (CutMode(m_mode) == CutMode::cutTongueAndGroove) {
         if (m_dragging || m_groove_editing || !has_valid_groove())
@@ -2660,6 +3109,10 @@ void GLGizmoCut3D::process_contours()
                 m_part_selection = PartSelection(new_objects.front(), instance_idx);
         }
     }
+    // ---- Bounded cut ----
+    else if (is_bounded_cut())
+        build_bounded_part_selection();
+    // ---- end of bounded cut ----
     else {
         reset_cut_by_contours();
         m_part_selection = PartSelection(model_objects[object_idx], get_cut_matrix(selection), instance_idx, m_plane_center, m_cut_normal, *m_c->object_clipper());
@@ -2985,6 +3438,8 @@ void GLGizmoCut3D::render_cut_plane_input_window(CutConnectors &connectors, floa
             }
         m_imgui->disabled_end();
 
+        render_cut_area_input(); // bounded cut
+
         if (mode == CutMode::cutPlanar) {
             ImGui::Separator();
 
@@ -3217,8 +3672,14 @@ void GLGizmoCut3D::render_input_window_warning() const
     const bool keep_after_cut_warning    = !m_keep_upper && !m_keep_lower;
     const bool invalid_contour_warning   = !has_valid_contour();
     const bool invalid_groove_warning    = !has_valid_groove();
+    // ---- Bounded cut ----
+    const BoundedCutPlan* bounded_plan   = is_bounded_cut() && m_part_selection.valid() ? m_part_selection.bounded_plan() : nullptr;
+    const bool area_straddle_warning     = is_bounded_cut() && (m_area_straddles_live || (bounded_plan && bounded_plan->has_straddling));
+    const bool area_no_split_warning     = !area_straddle_warning && bounded_plan && !bounded_plan->separates;
+    // ---- end of bounded cut ----
 
-    if (invalid_connector_warning || keep_after_cut_warning || invalid_contour_warning || invalid_groove_warning) {
+    if (invalid_connector_warning || keep_after_cut_warning || invalid_contour_warning || invalid_groove_warning ||
+        area_straddle_warning || area_no_split_warning) {
         ImGui::Separator();
     }
 
@@ -3232,6 +3693,13 @@ void GLGizmoCut3D::render_input_window_warning() const
                                            m_info_stats.outside_bb);
         if (m_info_stats.is_overlap)
             out += "\n - " + _L("Some connectors are overlapped");
+        // ---- Bounded cut ----
+        if (m_info_stats.outside_cut_area > size_t(0))
+            out += "\n - " + format_wxstr(_L_PLURAL("%1$d connector is outside the cut area", "%1$d connectors are outside the cut area", m_info_stats.outside_cut_area),
+                                          m_info_stats.outside_cut_area);
+        if (m_info_stats.on_flipped_face > size_t(0))
+            out += "\n - " + _L("This cut face joins pieces in reverse; connectors here are not supported.");
+        // ---- end of bounded cut ----
         m_imgui->warning_text(out);
     }
     if (keep_after_cut_warning)
@@ -3240,6 +3708,12 @@ void GLGizmoCut3D::render_input_window_warning() const
         m_imgui->warning_text(/*wxString(ImGui::WarningMarkerSmall)*/ _L("Warning") + ": " + _L("Cut plane is placed out of object"));
     else if (invalid_groove_warning)
         m_imgui->warning_text(/*wxString(ImGui::WarningMarkerSmall)*/ _L("Warning") + ": " + _L("Cut plane with groove is invalid"));
+    // ---- Bounded cut ----
+    if (area_straddle_warning)
+        m_imgui->warning_text(_L("Warning") + ": " + _L("Resize the cut area so each cut face is fully inside or outside it."));
+    else if (area_no_split_warning)
+        m_imgui->warning_text(_L("Warning") + ": " + _L("The cut area does not separate the object."));
+    // ---- end of bounded cut ----
 }
 
 void GLGizmoCut3D::on_render_input_window(float x, float y, float bottom_limit)
@@ -3302,6 +3776,28 @@ bool GLGizmoCut3D::is_outside_of_cut_contour(size_t idx, const CutConnectors& co
         vertices.emplace_back(Vec3f(p(0), p(1), 0.f));
     }
     its_transform(mesh, translation_transform(cur_pos) * m_rotation_m);
+
+    // ---- Bounded cut: the footprint must lie inside the cut area, and not on a face cut in reverse ----
+    if (is_bounded_cut()) {
+        const Transform3d to_plane = (translation_transform(m_plane_center) * m_rotation_m).inverse();
+        const double eps = 1e-6;
+        for (const Vec3f& vertex : vertices) {
+            const Vec3d p = to_plane * vertex.cast<double>();
+            if (p.x() < m_rect_min.x() - eps || p.x() > m_rect_max.x() + eps || p.y() < m_rect_min.y() - eps || p.y() > m_rect_max.y() + eps) {
+                m_info_stats.outside_cut_area++;
+                return true;
+            }
+        }
+        if (const BoundedCutPlan* plan = m_part_selection.valid() ? m_part_selection.bounded_plan() : nullptr) {
+            const Vec3d c = to_plane * cur_pos;
+            const int inside = plan->inside_contour_at(Vec2d(c.x(), c.y()));
+            if (inside >= 0 && size_t(inside) < plan->contour_flipped.size() && plan->contour_flipped[size_t(inside)]) {
+                m_info_stats.on_flipped_face++;
+                return true;
+            }
+        }
+    }
+    // ---- end of bounded cut ----
 
     for (const Vec3f& vertex : vertices) {
         if (m_c->object_clipper()) {
@@ -3481,6 +3977,14 @@ bool GLGizmoCut3D::can_perform_cut() const
 
     if (CutMode(m_mode) == CutMode::cutTongueAndGroove)
         return has_valid_groove();
+
+    // ---- Bounded cut: needs a plan whose faces each lie fully inside or outside the area ----
+    if (is_bounded_cut()) {
+        const BoundedCutPlan* plan = m_part_selection.valid() ? m_part_selection.bounded_plan() : nullptr;
+        return plan != nullptr && !plan->has_straddling && plan->separates && !m_area_straddles_live &&
+               !m_part_selection.is_one_object();
+    }
+    // ---- end of bounded cut ----
 
     if (m_part_selection.valid())
         return ! m_part_selection.is_one_object();
@@ -3687,7 +4191,7 @@ void GLGizmoCut3D::perform_cut(const Selection& selection)
         update_object_cut_id(cut_mo->cut_id, attributes, dowels_count);
 
         Cut cut(cut_mo, instance_idx, get_cut_matrix(selection), attributes);
-        const ModelObjectPtrs& new_objects = cut_by_contour    ? cut.perform_by_contour(mo, m_part_selection.get_cut_parts(), dowels_count):
+        const ModelObjectPtrs& new_objects = cut_by_contour    ? cut.perform_by_contour(mo, m_part_selection.get_cut_parts(), dowels_count, m_part_selection.bounded_plan()):
                                              cut_with_groove   ? cut.perform_with_groove(m_groove, m_rotation_m, m_groove_count, m_groove_gap, m_radius) :
                                                                  cut.perform_with_plane();
 
@@ -3915,6 +4419,38 @@ bool GLGizmoCut3D::process_cut_line(SLAGizmoEventType action, const Vec2d& mouse
                 set_center(new_plane_center);
                 m_start_dragging_m = m_rotation_m = m;
                 m_ar_plane_center = m_plane_center;
+
+                // ---- Bounded cut: the area runs along the line and is as long as the line ----
+                if (is_bounded_cut()) {
+                    Vec3d y_dir = line_dir - cross_dir * cross_dir.dot(line_dir);
+                    if (y_dir.norm() > EPSILON) {
+                        y_dir.normalize();
+                        // Turning the plane about its own normal keeps the cut where it is.
+                        Transform3d r = Transform3d::Identity();
+                        r.matrix().block(0, 0, 3, 1) = y_dir.cross(cross_dir);
+                        r.matrix().block(0, 1, 3, 1) = y_dir;
+                        r.matrix().block(0, 2, 3, 1) = cross_dir;
+                        m_start_dragging_m = m_rotation_m = r;
+                        m_transformed_bounding_box = transformed_bounding_box(m_plane_center, m_rotation_m);
+
+                        const Transform3d to_plane = (translation_transform(m_plane_center) * m_rotation_m).inverse();
+                        const double y0 = (to_plane * m_line_beg).y();
+                        const double y1 = (to_plane * m_line_end).y();
+                        double x0 = std::numeric_limits<double>::max(), x1 = -std::numeric_limits<double>::max();
+                        for (int c = 0; c < 8; ++c) {
+                            const Vec3d corner((c & 1) ? m_bounding_box.max.x() : m_bounding_box.min.x(),
+                                               (c & 2) ? m_bounding_box.max.y() : m_bounding_box.min.y(),
+                                               (c & 4) ? m_bounding_box.max.z() : m_bounding_box.min.z());
+                            const double x = (to_plane * corner).x();
+                            x0 = std::min(x0, x);
+                            x1 = std::max(x1, x);
+                        }
+                        const double ymin = std::min(y0, y1), ymax = std::max(std::max(y0, y1), std::min(y0, y1) + 1.);
+                        set_cut_rect(Vec2d(x0 - 1., ymin), Vec2d(x1 + 1., ymax));
+                        m_rect_fit_pending = false;
+                    }
+                }
+                // ---- end of bounded cut ----
             }
 
             m_angle_arc.reset();
