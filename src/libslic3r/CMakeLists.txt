@@ -430,6 +430,8 @@ set(lisbslic3r_sources
     PrincipalComponents2D.hpp
     ProfileLibrary.cpp
     ProfileLibrary.hpp
+    PublishSelection.cpp
+    PublishSelection.hpp
     PublishSettings.cpp
     PublishSettings.hpp
     PrintApply.cpp

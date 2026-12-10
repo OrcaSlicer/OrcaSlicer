@@ -4,6 +4,7 @@
 #include <map>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "Config.hpp"
@@ -19,6 +20,28 @@ std::string string_option(const DynamicPrintConfig &config, const char *key)
 {
     const auto *opt = config.option<ConfigOptionString>(key);
     return opt == nullptr ? std::string() : opt->value;
+}
+
+// The first value of a per-filament integer option, or 0 when the preset has none.
+int first_int(const DynamicPrintConfig &config, const char *key)
+{
+    const auto *opt = config.option<ConfigOptionInts>(key);
+    return opt == nullptr || opt->values.empty() ? 0 : opt->values.front();
+}
+
+// Sets the product's nozzle range from the preset's. Readers copy it into a printer's slot record
+// as it stands, so one a printer could not use (an end missing or zero, or the minimum above the
+// maximum) is left out.
+void set_nozzle_range(nlohmann::json &product, const Preset &preset)
+{
+    const int low  = first_int(preset.config, "nozzle_temperature_range_low");
+    const int high = first_int(preset.config, "nozzle_temperature_range_high");
+    product.erase("nozzle_temp_min");
+    product.erase("nozzle_temp_max");
+    if (low > 0 && high > 0 && low <= high) {
+        product["nozzle_temp_min"] = low;
+        product["nozzle_temp_max"] = high;
+    }
 }
 
 // The product a filament_id stands for is named by the preset's alias, or else by its name
@@ -73,12 +96,20 @@ nlohmann::json collect_profile_library(PresetBundle &bundle)
     for (const Preset &preset : bundle.filaments) {
         if (!preset.is_system || preset.filament_id.empty())
             continue;
+        const bool for_every_printer = fits_every_printer(preset);
         // Where two presets give one id different identities, the first loaded wins, as in the app.
-        if (!filaments.contains(preset.filament_id))
-            filaments[preset.filament_id] = {{"vendor", preset.config.get_filament_vendor()},
-                                             {"name", product_name(preset)},
-                                             {"type", preset.config.get_filament_type()}};
-        if (fits_every_printer(preset))
+        if (!filaments.contains(preset.filament_id)) {
+            nlohmann::json product = {{"vendor", preset.config.get_filament_vendor()},
+                                      {"name", product_name(preset)},
+                                      {"type", preset.config.get_filament_type()}};
+            set_nozzle_range(product, preset);
+            filaments[preset.filament_id] = std::move(product);
+        } else if (for_every_printer && universal.count(preset.filament_id) == 0) {
+            // A vendor's tuned copy of a library product can sort ahead of the library's own preset.
+            // The range is the library's, which holds for every printer, not that printer's.
+            set_nozzle_range(filaments[preset.filament_id], preset);
+        }
+        if (for_every_printer)
             universal.insert(preset.filament_id);
     }
 
