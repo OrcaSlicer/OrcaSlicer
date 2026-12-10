@@ -7,5 +7,5 @@
   "machine_tech": "FFF",
   "bed_model": "",
   "bed_texture": "",
-  "default_materials": "Namma N-ABS-CF Granulé @Namma EVA 500 - 3DP25 - 3.0 nozzle;Namma N-PC-ABS-GF Granulé @Namma EVA 500 - 3DP25 - 3.0 nozzle;Namma N-PLA Granulé @Namma EVA 500 - 3DP25 - 3.0 nozzle;Namma N-PETG Granulé @Namma EVA 500 - 3DP25 - 3.0 nozzle;Namma Granulé Générique @Namma EVA 500 - 3DP25 - 3.0 nozzle"
+  "default_materials": "Namma N-ABS-CF Granule @Namma EVA 500 - 3DP25 - 3.0 nozzle;Namma N-PC-ABS-GF Granule @Namma EVA 500 - 3DP25 - 3.0 nozzle;Namma N-PLA Granule @Namma EVA 500 - 3DP25 - 3.0 nozzle;Namma N-PETG Granule @Namma EVA 500 - 3DP25 - 3.0 nozzle;Namma Generic Granule @Namma EVA 500 - 3DP25 - 3.0 nozzle"
 }

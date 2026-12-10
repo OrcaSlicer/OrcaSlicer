@@ -1047,8 +1047,8 @@
 			"sub_path": "filament/Namma N-PEI @Namma ANA 300HT.json"
 		},
 		{
-			"name": "Namma Granulé @Namma ANA 300G",
-			"sub_path": "filament/Namma Granulé @Namma ANA 300G.json"
+			"name": "Namma Granule @Namma ANA 300G",
+			"sub_path": "filament/Namma Granule @Namma ANA 300G.json"
 		},
 		{
 			"name": "Namma N-PETG @Namma ANA 300HT",
@@ -1671,12 +1671,12 @@
 			"sub_path": "filament/Namma N-BVOH @Namma ANA 600X 0.6 nozzle.json"
 		},
 		{
-			"name": "Namma N-ABS-CF Granulé @Namma EVA 1000 - 3DP25 - 3.0 nozzle",
-			"sub_path": "filament/Namma N-ABS-CF Granulé @Namma EVA 1000 - 3DP25 - 3.0 nozzle.json"
+			"name": "Namma N-ABS-CF Granule @Namma EVA 1000 - 3DP25 - 3.0 nozzle",
+			"sub_path": "filament/Namma N-ABS-CF Granule @Namma EVA 1000 - 3DP25 - 3.0 nozzle.json"
 		},
 		{
-			"name": "Namma N-ABS-CF Granulé @Namma EVA 500 - 3DP25 - 3.0 nozzle",
-			"sub_path": "filament/Namma N-ABS-CF Granulé @Namma EVA 500 - 3DP25 - 3.0 nozzle.json"
+			"name": "Namma N-ABS-CF Granule @Namma EVA 500 - 3DP25 - 3.0 nozzle",
+			"sub_path": "filament/Namma N-ABS-CF Granule @Namma EVA 500 - 3DP25 - 3.0 nozzle.json"
 		},
 		{
 			"name": "fdm_filament_generic_granule",
@@ -1687,20 +1687,20 @@
 			"sub_path": "filament/fdm_filament_pc_abs_gf_granule.json"
 		},
 		{
-			"name": "Namma N-PETG Granulé @Namma EVA 1000 - 3DP25 - 3.0 nozzle",
-			"sub_path": "filament/Namma N-PETG Granulé @Namma EVA 1000 - 3DP25 - 3.0 nozzle.json"
+			"name": "Namma N-PETG Granule @Namma EVA 1000 - 3DP25 - 3.0 nozzle",
+			"sub_path": "filament/Namma N-PETG Granule @Namma EVA 1000 - 3DP25 - 3.0 nozzle.json"
 		},
 		{
-			"name": "Namma N-PETG Granulé @Namma EVA 500 - 3DP25 - 3.0 nozzle",
-			"sub_path": "filament/Namma N-PETG Granulé @Namma EVA 500 - 3DP25 - 3.0 nozzle.json"
+			"name": "Namma N-PETG Granule @Namma EVA 500 - 3DP25 - 3.0 nozzle",
+			"sub_path": "filament/Namma N-PETG Granule @Namma EVA 500 - 3DP25 - 3.0 nozzle.json"
 		},
 		{
-			"name": "Namma N-PLA Granulé @Namma EVA 1000 - 3DP25 - 3.0 nozzle",
-			"sub_path": "filament/Namma N-PLA Granulé @Namma EVA 1000 - 3DP25 - 3.0 nozzle.json"
+			"name": "Namma N-PLA Granule @Namma EVA 1000 - 3DP25 - 3.0 nozzle",
+			"sub_path": "filament/Namma N-PLA Granule @Namma EVA 1000 - 3DP25 - 3.0 nozzle.json"
 		},
 		{
-			"name": "Namma N-PLA Granulé @Namma EVA 500 - 3DP25 - 3.0 nozzle",
-			"sub_path": "filament/Namma N-PLA Granulé @Namma EVA 500 - 3DP25 - 3.0 nozzle.json"
+			"name": "Namma N-PLA Granule @Namma EVA 500 - 3DP25 - 3.0 nozzle",
+			"sub_path": "filament/Namma N-PLA Granule @Namma EVA 500 - 3DP25 - 3.0 nozzle.json"
 		},
 		{
 			"name": "Namma N-PAHT CF @Namma ANA 300HT 0.4 nozzle",
@@ -1791,16 +1791,16 @@
 			"sub_path": "filament/Namma N-PEI @Namma ANA 300HT 0.6 nozzle.json"
 		},
 		{
-			"name": "Namma Granulé @Namma ANA 300G 0.4 nozzle",
-			"sub_path": "filament/Namma Granulé @Namma ANA 300G 0.4 nozzle.json"
+			"name": "Namma Granule @Namma ANA 300G 0.4 nozzle",
+			"sub_path": "filament/Namma Granule @Namma ANA 300G 0.4 nozzle.json"
 		},
 		{
-			"name": "Namma Granulé @Namma ANA 300G 0.6 nozzle",
-			"sub_path": "filament/Namma Granulé @Namma ANA 300G 0.6 nozzle.json"
+			"name": "Namma Granule @Namma ANA 300G 0.6 nozzle",
+			"sub_path": "filament/Namma Granule @Namma ANA 300G 0.6 nozzle.json"
 		},
 		{
-			"name": "Namma Granulé @Namma ANA 300G 0.8 nozzle",
-			"sub_path": "filament/Namma Granulé @Namma ANA 300G 0.8 nozzle.json"
+			"name": "Namma Granule @Namma ANA 300G 0.8 nozzle",
+			"sub_path": "filament/Namma Granule @Namma ANA 300G 0.8 nozzle.json"
 		},
 		{
 			"name": "Namma N-PETG @Namma ANA 300HT 0.4 nozzle",
@@ -2247,20 +2247,20 @@
 			"sub_path": "filament/Namma N-ABS-INDUS @Namma ANA 600X 0.6 nozzle.json"
 		},
 		{
-			"name": "Namma Granulé Générique @Namma EVA 1000 - 3DP25 - 3.0 nozzle",
-			"sub_path": "filament/Namma Granulé Générique @Namma EVA 1000 - 3DP25 - 3.0 nozzle.json"
+			"name": "Namma Generic Granule @Namma EVA 1000 - 3DP25 - 3.0 nozzle",
+			"sub_path": "filament/Namma Generic Granule @Namma EVA 1000 - 3DP25 - 3.0 nozzle.json"
 		},
 		{
-			"name": "Namma Granulé Générique @Namma EVA 500 - 3DP25 - 3.0 nozzle",
-			"sub_path": "filament/Namma Granulé Générique @Namma EVA 500 - 3DP25 - 3.0 nozzle.json"
+			"name": "Namma Generic Granule @Namma EVA 500 - 3DP25 - 3.0 nozzle",
+			"sub_path": "filament/Namma Generic Granule @Namma EVA 500 - 3DP25 - 3.0 nozzle.json"
 		},
 		{
-			"name": "Namma N-PC-ABS-GF Granulé @Namma EVA 1000 - 3DP25 - 3.0 nozzle",
-			"sub_path": "filament/Namma N-PC-ABS-GF Granulé @Namma EVA 1000 - 3DP25 - 3.0 nozzle.json"
+			"name": "Namma N-PC-ABS-GF Granule @Namma EVA 1000 - 3DP25 - 3.0 nozzle",
+			"sub_path": "filament/Namma N-PC-ABS-GF Granule @Namma EVA 1000 - 3DP25 - 3.0 nozzle.json"
 		},
 		{
-			"name": "Namma N-PC-ABS-GF Granulé @Namma EVA 500 - 3DP25 - 3.0 nozzle",
-			"sub_path": "filament/Namma N-PC-ABS-GF Granulé @Namma EVA 500 - 3DP25 - 3.0 nozzle.json"
+			"name": "Namma N-PC-ABS-GF Granule @Namma EVA 500 - 3DP25 - 3.0 nozzle",
+			"sub_path": "filament/Namma N-PC-ABS-GF Granule @Namma EVA 500 - 3DP25 - 3.0 nozzle.json"
 		},
 		{
 			"name": "Namma N-PETG-CF @Namma ANA 300HT 0.4 nozzle",

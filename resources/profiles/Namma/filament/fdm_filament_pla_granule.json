@@ -6,7 +6,7 @@
   "instantiation": "false",
   "filament_type": ["PLA"],
   "default_filament_colour": ["#64B5F6"],
-  "filament_notes": ["N-PLA Granulé"],
+  "filament_notes": ["N-PLA Granule"],
   "filament_density": ["1.24"],
   "filament_shrinkage_compensation_z": ["100%"],
   "temperature_vitrification": ["60"],

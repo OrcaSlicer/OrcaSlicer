@@ -7,5 +7,5 @@
   "machine_tech": "FFF",
   "bed_model": "Namma 300_buildplate_model.stl",
   "bed_texture": "Namma 300_buildplate_texture.png",
-  "default_materials": "Namma N-ABS @Namma ANA 300X 0.4 nozzle;Namma Granulé @Namma ANA 300G 0.4 nozzle;Namma N-ABS @Namma ANA 300X 0.6 nozzle;Namma Granulé @Namma ANA 300G 0.6 nozzle;Namma N-ABS @Namma ANA 300X 0.8 nozzle;Namma Granulé @Namma ANA 300G 0.8 nozzle"
+  "default_materials": "Namma N-ABS @Namma ANA 300X 0.4 nozzle;Namma Granule @Namma ANA 300G 0.4 nozzle;Namma N-ABS @Namma ANA 300X 0.6 nozzle;Namma Granule @Namma ANA 300G 0.6 nozzle;Namma N-ABS @Namma ANA 300X 0.8 nozzle;Namma Granule @Namma ANA 300G 0.8 nozzle"
 }

@@ -1,9 +1,9 @@
 {
   "type": "filament",
-  "name": "Namma Granulé @Namma ANA 300G",
+  "name": "Namma Granule @Namma ANA 300G",
   "inherits": "fdm_filament_petg",
   "from": "system",
-  "filament_id": "OFigV1jS",
+  "filament_id": "OFcjttGb",
   "instantiation": "false",
   "default_filament_colour": ["#FF6D00"],
   "filament_notes": ["Granule"],

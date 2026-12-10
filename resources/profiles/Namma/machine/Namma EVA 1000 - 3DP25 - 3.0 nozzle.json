@@ -9,7 +9,7 @@
   "max_layer_height": ["2.4"],
   "printer_model": "Namma EVA 1000 - 3DP25",
   "printer_variant": "3.0",
-  "default_filament_profile": ["Namma N-ABS-CF Granulé @Namma EVA 1000 - 3DP25 - 3.0 nozzle"],
+  "default_filament_profile": ["Namma N-ABS-CF Granule @Namma EVA 1000 - 3DP25 - 3.0 nozzle"],
   "default_print_profile": "1.50mm Standard @Namma EVA 1000 3.0 nozzle",
   "printable_area": ["0x0", "1000x0", "1000x500", "0x500"],
   "machine_start_gcode": "M220 S100\nG92 E0\nM140 S[first_layer_bed_temperature] ; set bed temp\n\nM98 P\"0:/sys/start_print.g\" T[current_extruder] X{first_layer_print_min[0]} A{first_layer_print_max[0]} Y{first_layer_print_min[1]} B{first_layer_print_max[1]}\n\nM116 S10"

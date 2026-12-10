@@ -5,7 +5,7 @@
   "from": "system",
   "instantiation": "false",
   "default_filament_colour": ["#00FFFF"],
-  "filament_notes": ["N-ABS-CF Granulé"],
+  "filament_notes": ["N-ABS-CF Granule"],
   "filament_type": ["ABS"],
   "filament_density": ["1.27"],
   "filament_shrink": ["99.5%"],

@@ -5,6 +5,6 @@
   "from": "system",
   "instantiation": "false",
   "default_filament_colour": ["#BCAAA4"],
-  "filament_notes": ["N-PC-ABS-GF Granulé"],
+  "filament_notes": ["N-PC-ABS-GF Granule"],
   "filament_type": ["PC"]
 }
