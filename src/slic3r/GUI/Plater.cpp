@@ -89,6 +89,7 @@
 #include "slic3r/GUI/PrintOptionsDialog.hpp"
 #include "slic3r/GUI/CalibrationPanel.hpp"
 #include "slic3r/GUI/CalibrationWizard.hpp"
+#include "slic3r/GUI/PluginCalibrationPlan.hpp"
 #include "slic3r/GUI/Monitor.hpp"
 #include <slic3r/plugin/PluginDescriptor.hpp>
 #include <slic3r/plugin/PluginManager.hpp>
@@ -18185,6 +18186,176 @@ Plater::CalibrationOutcome Plater::calib_flowrate(const Calib_Params& params, Op
 
 bool Plater::is_flowrate_calib() const { return p->m_flowrate_calib; }
 
+namespace {
+
+// Build the plan's meshes in a scratch Model before new_project() can replace the current project.
+// The scratch model is never marked for backup, so add_object()/add_instance() do no file I/O.
+Model make_plugin_calibration_model(const PluginCalibrationPlan& plan)
+{
+    Model model;
+    for (const PluginCalibrationObject& plan_object : plan.objects) {
+        std::vector<Vec3f> vertices;
+        vertices.reserve(plan_object.vertices.size());
+        for (const PluginCalibrationPoint& point : plan_object.vertices)
+            vertices.emplace_back(float(point[0]), float(point[1]), float(point[2]));
+
+        std::vector<Vec3i32> triangles;
+        triangles.reserve(plan_object.triangles.size());
+        for (const PluginCalibrationTriangle& triangle : plan_object.triangles)
+            triangles.emplace_back(int32_t(triangle[0]), int32_t(triangle[1]), int32_t(triangle[2]));
+
+        ModelObject* object = model.add_object(plan_object.name.c_str(), "", TriangleMesh(std::move(vertices), std::move(triangles)));
+        if (plan_object.print_flow_ratio)
+            object->config.set_key_value("print_flow_ratio", new ConfigOptionFloat(*plan_object.print_flow_ratio));
+
+        // The plan's translation is the object's pose, not a change to the mesh coordinates.
+        object->add_instance()->set_offset(Vec3d(plan_object.translation[0], plan_object.translation[1], plan_object.translation[2]));
+    }
+    return model;
+}
+
+bool plugin_calibration_plan_is_applicable(const PluginCalibrationPlan& plan)
+{
+    if (plan.objects.empty() || plan.objects.size() > plugin_calibration_plan_max_objects)
+        return false;
+
+    size_t total_vertices  = 0;
+    size_t total_triangles = 0;
+    std::unordered_set<std::string> names;
+    for (const PluginCalibrationObject& object : plan.objects) {
+        if (object.name.empty() || object.name.size() > plugin_calibration_plan_max_name_length)
+            return false;
+        if (!names.insert(object.name).second)
+            return false;
+        if (object.vertices.size() < 3 || object.vertices.size() > plugin_calibration_plan_max_vertices_per_object)
+            return false;
+        if (object.triangles.empty() || object.triangles.size() > plugin_calibration_plan_max_triangles_per_object)
+            return false;
+        if (object.vertices.size() > plugin_calibration_plan_max_total_vertices - total_vertices ||
+            object.triangles.size() > plugin_calibration_plan_max_total_triangles - total_triangles)
+            return false;
+        total_vertices += object.vertices.size();
+        total_triangles += object.triangles.size();
+
+        for (const PluginCalibrationPoint& point : object.vertices) {
+            for (const double coordinate : point) {
+                if (!std::isfinite(coordinate) || std::abs(coordinate) > plugin_calibration_plan_max_coordinate_abs)
+                    return false;
+            }
+        }
+        for (const double coordinate : object.translation) {
+            if (!std::isfinite(coordinate) || std::abs(coordinate) > plugin_calibration_plan_max_translation_abs)
+                return false;
+        }
+        if (object.print_flow_ratio &&
+            (!std::isfinite(*object.print_flow_ratio) || *object.print_flow_ratio < plugin_calibration_plan_min_flow_ratio ||
+             *object.print_flow_ratio > plugin_calibration_plan_max_flow_ratio))
+            return false;
+
+        for (const PluginCalibrationTriangle& triangle : object.triangles) {
+            if (triangle[0] >= object.vertices.size() || triangle[1] >= object.vertices.size() || triangle[2] >= object.vertices.size())
+                return false;
+            if (triangle[0] == triangle[1] || triangle[1] == triangle[2] || triangle[0] == triangle[2])
+                return false;
+        }
+    }
+    return true;
+}
+
+// Matches the checks load_model_objects() runs after cloning the objects into the project: it would
+// prompt to scale objects larger than 10x the bed (in X/Y) and would silently lift objects below Z=0
+// even with auto_drop disabled. Rejecting those here keeps the plan from changing after replacement.
+bool plugin_calibration_objects_fit_import_path(const ModelObjectPtrs& objects, const Vec3d& bed_size)
+{
+    if (bed_size.x() <= 0.0 || bed_size.y() <= 0.0)
+        return false;
+    for (const ModelObject* object : objects) {
+        if (object->instances.empty() || object->min_z() < 0.0)
+            return false;
+        for (size_t i = 0; i < object->instances.size(); ++i) {
+            const Vec3d size  = object->instance_bounding_box(i).size();
+            const Vec3d ratio = size.cwiseQuotient(bed_size);
+            if (std::max(ratio.x(), ratio.y()) > 10.0)
+                return false;
+        }
+    }
+    return true;
+}
+
+} // namespace
+
+Plater::CalibrationOutcome Plater::calib_plugin_plan(const PluginCalibrationPlan& plan, Ops::Prompts prompts, std::optional<int> filament_id)
+{
+    // The caller passes a validated plan. Still refuse what would make the host reference an
+    // out-of-range vertex, so a caller mistake cannot replace the project with unusable geometry.
+    if (!plugin_calibration_plan_is_applicable(plan)) {
+        BOOST_LOG_TRIVIAL(warning) << "Plugin calibration plan is malformed or outside its finite bounds; refusing to replace the project";
+        return CalibrationOutcome::Failed;
+    }
+
+    Model plan_model;
+    try {
+        plan_model = make_plugin_calibration_model(plan);
+    } catch (const std::exception& error) {
+        BOOST_LOG_TRIVIAL(error) << "Plugin calibration plan geometry could not be built: " << error.what();
+        return CalibrationOutcome::Failed;
+    }
+
+    // load_model_objects() prompts to scale an object larger than 10x the bed and silently lifts an
+    // object whose bottom is below Z=0. Check the scratch objects against the current bed first so
+    // such a plan is refused before the replacement rather than prompting or shifting after it.
+    const Vec3d bed_size = Slic3r::to_3d(p->bed.build_volume().bounding_volume2d().size(), 1.0) - 2.0 * Vec3d::Ones();
+    if (!plugin_calibration_objects_fit_import_path(plan_model.objects, bed_size)) {
+        BOOST_LOG_TRIVIAL(warning)
+            << "Plugin calibration plan would be rescaled or lifted by the import path; refusing to replace the project";
+        return CalibrationOutcome::Failed;
+    }
+
+    if (new_project(prompts, /*silent=*/false, _L("Plugin Calibration")) == wxID_CANCEL)
+        return CalibrationOutcome::Cancelled;
+
+    _calib_notify_context();
+
+    // The previous project has been replaced; clear the flow calibration state that lives outside
+    // the project so the new objects are not treated as a built-in flow-rate test.
+    p->background_process.fff_print()->calib_mode() = CalibMode::Calib_None;
+    p->m_flowrate_calib                             = false;
+
+    wxGetApp().mainframe->select_tab(TAB_ID_PREPARE);
+
+    if (filament_id && !_calib_select_filament(*filament_id))
+        return CalibrationOutcome::Failed;
+
+    // new_project() may discard modified presets, or the tab switch above may let a queued preset
+    // update arrive, and either can change the bed. Check again immediately before insertion so the
+    // import prompts are never reached even in that case.
+    const Vec3d new_bed_size = Slic3r::to_3d(p->bed.build_volume().bounding_volume2d().size(), 1.0) - 2.0 * Vec3d::Ones();
+    if (!plugin_calibration_objects_fit_import_path(plan_model.objects, new_bed_size)) {
+        BOOST_LOG_TRIVIAL(warning) << "Plugin calibration plan no longer fits the new project's bed; leaving the new project empty";
+        return CalibrationOutcome::Failed;
+    }
+
+    // load_model_objects() does not take a snapshot; keep the inserted objects on the new project's
+    // undo stack as the other model-insertion paths do.
+    Plater::TakeSnapshot snapshot(this, _u8L("Add Plugin Calibration Objects"));
+
+    std::vector<size_t> object_idxs;
+    try {
+        object_idxs = p->load_model_objects(plan_model.objects, /*allow_negative_z=*/false,
+                                            /*split_object=*/false, /*auto_drop=*/false);
+    } catch (const std::exception& error) {
+        BOOST_LOG_TRIVIAL(error) << "Plugin calibration plan objects could not be inserted: " << error.what();
+        return CalibrationOutcome::Failed;
+    }
+    if (object_idxs.size() != plan.objects.size())
+        return CalibrationOutcome::Failed;
+
+    if (filament_id)
+        _calib_assign_filament(*filament_id);
+
+    changed_objects(object_idxs);
+    return CalibrationOutcome::Prepared;
+}
 
 Plater::CalibrationOutcome Plater::calib_temp(const Calib_Params& params, Ops::Prompts prompts) {
     constexpr double base_temp_tower_nozzle_diameter = 0.4;

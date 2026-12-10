@@ -19,6 +19,7 @@ class PresetBundle;
 namespace GUI {
 
 class Plater;
+struct PluginCalibrationPlan;
 
 // Host-side result of preparing one desktop calibration. InvalidRequest means the codec or the
 // printer-dependent checks refused the request before the project was touched. The other values
@@ -93,6 +94,11 @@ struct CalibrationPreparationResult
 CalibrationPreparationResult prepare_calibration(Plater& plater, const CalibrationRequest& request,
                                                  Ops::Prompts prompts = Ops::Prompts::Ask);
 
+CalibrationPreparationResult prepare_plugin_calibration_plan(Plater& plater, const std::string& provider,
+                                                            const std::string& id, const nlohmann::json& parameters,
+                                                            const PluginCalibrationPlan& plan, Ops::Prompts prompts);
+nlohmann::json plugin_calibration_context(const PresetBundle& bundle);
+
 // Host-defined content fingerprint of one generated object. Mesh geometry is hashed relative to the
 // volume's first vertex, volume placement as the linear part plus the object-space anchor of that
 // vertex, instance rotation/scale plus XY placement, object/volume configuration, layer config ranges,
@@ -157,6 +163,8 @@ struct CalibrationResumeInspection
     std::optional<CalibrationRecipe> recipe;
     // Present only when the document parsed and its parameters decoded for its exact calibration id.
     std::optional<CalibrationRequest> request;
+    // True only after an exact plugin provider and its supported recipe version were resolved.
+    bool plugin_request = false;
     // Blocking reasons. Empty means the recipe and the currently selected trusted context match.
     std::vector<CalibrationResumeIssue> issues;
     // The verification scope declared by the recipe, when its object-role metadata was accepted.
@@ -174,7 +182,7 @@ struct CalibrationResumeInspection
     // size_t(-1) means the role could not be matched uniquely.
     std::vector<std::size_t> matched_object_indices;
 
-    bool available() const { return issues.empty() && recipe.has_value() && request.has_value(); }
+    bool available() const { return issues.empty() && recipe.has_value() && (request.has_value() || plugin_request); }
 };
 
 // Reads `model.calibration_recipe` and validates it against the current bundle without changing the

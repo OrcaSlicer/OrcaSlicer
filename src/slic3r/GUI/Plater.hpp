@@ -121,6 +121,7 @@ class PartPlateList;
 class ObjectDataViewModelNode;
 class SyncNozzleAndAmsDialog;
 class FinishSyncAmsDialog;
+struct PluginCalibrationPlan;
 
 class Plater;
 enum class ActionButtonType : int;
@@ -498,6 +499,20 @@ public:
     CalibrationOutcome calib_input_shaping_freq(const Calib_Params& params, Ops::Prompts prompts = Ops::Prompts::Ask);
     CalibrationOutcome calib_input_shaping_damp(const Calib_Params& params, Ops::Prompts prompts = Ops::Prompts::Ask);
     CalibrationOutcome Calib_Cornering(const Calib_Params& params, Ops::Prompts prompts = Ops::Prompts::Ask);
+
+    // Apply a plan produced by parse_plugin_calibration_plan() / validate_plugin_calibration_plan()
+    // as a new project. Each plan object becomes a model object with the plan's name, translation
+    // and object-level print_flow_ratio; `filament_id` optionally assigns every object to that
+    // filament slot. The method rechecks the plan's finite bounds and the geometry, and refuses a
+    // plan that would make load_model_objects() prompt to rescale an object larger than 10x the bed
+    // or silently lift an object below Z=0. Rejection before the replacement keeps the current
+    // project. Once new_project() has succeeded, a failure (for example while cloning the objects
+    // into the project, or if the new preset reload changes the bed so the plan no longer fits)
+    // returns Failed with the new project already in place and possibly holding only some of the
+    // plan's objects. The plan itself is not read from or written to a file.
+    CalibrationOutcome calib_plugin_plan(const PluginCalibrationPlan& plan,
+                                         Ops::Prompts prompts           = Ops::Prompts::Ask,
+                                         std::optional<int> filament_id = std::nullopt);
 
     // Called by CalibrationWorkflow immediately after a calibration's new_project() succeeds and
     // before the calibration modifies any presets. It lets the workflow snapshot the prompt-resolved

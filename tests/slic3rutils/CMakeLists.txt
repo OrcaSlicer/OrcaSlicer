@@ -56,6 +56,10 @@ add_executable(${_TEST_NAME}_tests
     test_calibration_registry.cpp
     # Resume inspection against a real model and preset bundle.
     test_calibration_workflow.cpp
+    # Declarative calibration plan parsing, bounds and mesh validation.
+    test_plugin_calibration_plan.cpp
+    # Calibration capability identity and the Python JSON hooks.
+    test_calibration_plugin_capability.cpp
     test_plugin_host_api.cpp
     # Exercise seam enums and predicates through the embedded Python host API.
     test_precise_seam_plugin.cpp

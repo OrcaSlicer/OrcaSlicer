@@ -3,6 +3,8 @@
 #include "CalibrationRegistry.hpp"
 #include "GUI_App.hpp"
 #include "Plater.hpp"
+#include "PluginCalibrationPlan.hpp"
+#include "PluginCalibrationBridge.hpp"
 #include "Tab.hpp"
 
 #include "libslic3r/Model.hpp"
@@ -1297,6 +1299,118 @@ CalibrationPreparationResult prepare_calibration(Plater& plater, const Calibrati
     return result;
 }
 
+nlohmann::json plugin_calibration_context(const PresetBundle& bundle)
+{
+    const CalibrationContextCapture context = capture_calibration_context(bundle, 0);
+    return {{"printer_preset", context.printer_preset}, {"process_preset", context.process_preset},
+            {"filament_preset", context.filament_preset}, {"settings", context.snapshot}};
+}
+
+CalibrationPreparationResult prepare_plugin_calibration_plan(Plater& plater, const std::string& provider,
+                                                            const std::string& id, const nlohmann::json& parameters,
+                                                            const PluginCalibrationPlan& plan, Ops::Prompts prompts)
+{
+    CalibrationPreparationResult result;
+    PresetBundle* bundle = wxGetApp().preset_bundle;
+    if (bundle == nullptr) {
+        result.status = CalibrationPreparationStatus::Failed;
+        result.error = "no preset bundle is loaded";
+        return result;
+    }
+    // Check the recipe's bounded payload before the project replacement prompt. In particular,
+    // a large but otherwise valid parameters object must not destroy the project and only then
+    // fail recipe serialization.
+    CalibrationRecipe draft;
+    draft.version = calibration_recipe_version;
+    draft.provider = provider;
+    draft.calibration_id = id;
+    draft.parameters = parameters;
+    const CalibrationContextCapture before = capture_calibration_context(*bundle, 0);
+    draft.context.printer_preset = before.printer_preset;
+    draft.context.process_preset = before.process_preset;
+    draft.context.filament_preset = before.filament_preset;
+    draft.context.extensions.emplace(kCalibrationContextSnapshotMember, before.snapshot);
+    draft.extensions.emplace("orca.plugin_calibration_version", 1);
+    for (const auto& object : plan.objects) {
+        CalibrationRecipeObjectRole role;
+        role.role = object.role;
+        role.name = object.name;
+        role.fingerprint = "0000000000000000";
+        draft.objects.push_back(std::move(role));
+    }
+    const CalibrationRecipeSerializeResult preflight = serialize_calibration_recipe(draft);
+    if (!preflight.ok()) {
+        result.status = CalibrationPreparationStatus::InvalidRequest;
+        result.error = "invalid plugin calibration recipe: " + preflight.error;
+        return result;
+    }
+    std::optional<CalibrationContextCapture> context;
+    Plater::CalibrationOutcome outcome;
+    {
+        CalibrationContextHookGuard guard(plater, [&] { context = capture_calibration_context(*bundle, 0); });
+        outcome = plater.calib_plugin_plan(plan, prompts);
+    }
+    if (outcome != Plater::CalibrationOutcome::Prepared) {
+        result.status = outcome == Plater::CalibrationOutcome::Cancelled ? CalibrationPreparationStatus::Cancelled :
+                                                                         CalibrationPreparationStatus::Failed;
+        result.error = outcome == Plater::CalibrationOutcome::Failed ? "the plugin calibration could not be prepared" : "";
+        return result;
+    }
+    result.status = CalibrationPreparationStatus::Prepared;
+    if (!context) {
+        result.limitations.push_back("the calibration context was not captured; the recipe was not written");
+        return result;
+    }
+    if (context->snapshot != before.snapshot || context->printer_preset != before.printer_preset ||
+        context->process_preset != before.process_preset || context->filament_preset != before.filament_preset) {
+        result.limitations.push_back("the calibration context changed during project replacement; the recipe was not written");
+        return result;
+    }
+    CalibrationRecipe recipe;
+    recipe.version = calibration_recipe_version;
+    recipe.provider = provider;
+    recipe.calibration_id = id;
+    recipe.parameters = parameters;
+    recipe.extensions.emplace("orca.plugin_calibration_version", 1);
+    recipe.context.printer_preset = context->printer_preset;
+    recipe.context.process_preset = context->process_preset;
+    recipe.context.filament_preset = context->filament_preset;
+    recipe.context.filament_index = 0;
+    recipe.context.extruder_index = 0;
+    recipe.context.extensions.emplace(kCalibrationContextSnapshotMember, context->snapshot);
+
+    CollectedObjectRoles roles = collect_object_roles(plater, CalibrationRequest{});
+    for (auto& role : roles.roles) {
+        const auto found = std::find_if(plan.objects.begin(), plan.objects.end(),
+                                        [&role](const auto& object) { return object.name == role.name; });
+        if (found == plan.objects.end()) {
+            roles.complete = false;
+            roles.limitations.push_back("an object could not be matched to its plugin calibration role");
+        } else {
+            role.role = found->role;
+        }
+    }
+    recipe.objects = std::move(roles.roles);
+    recipe.extensions.emplace(kCalibrationObjectRolesMember,
+                              nlohmann::json{{"version", calibration_object_roles_version}, {"complete", roles.complete},
+                                             {"expected_count", plater.model().objects.size()},
+                                             {"recorded_count", recipe.objects.size()},
+                                             {"verification_scope", calibration_object_verification_scope},
+                                             {"full_verification", false}, {"limitations", roles.limitations}});
+    result.objects_complete = roles.complete;
+    result.limitations = std::move(roles.limitations);
+    const CalibrationRecipeSerializeResult serialized = serialize_calibration_recipe(recipe);
+    if (!serialized.ok()) {
+        result.objects_complete = false;
+        result.limitations.push_back("the calibration recipe was not written: " + serialized.error);
+        return result;
+    }
+    plater.model().calibration_recipe = serialized.json;
+    result.recipe = std::move(recipe);
+    result.recipe_json = serialized.json;
+    return result;
+}
+
 const char* calibration_resume_issue_code_name(CalibrationResumeIssueCode code)
 {
     switch (code) {
@@ -1360,7 +1474,25 @@ CalibrationResumeInspection inspect_calibration_resume(const Model& model, const
     const CalibrationRecipe& recipe = *inspection.recipe;
 
     if (recipe.provider != kCalibrationRequestProvider) {
-        // No plugin fallback and no same-named provider substitution.
+        if (recipe.provider.rfind("plugin:", 0) == 0 && plugin_calibration_available(recipe.provider, recipe.calibration_id)) {
+            const auto version = recipe.extensions.find("orca.plugin_calibration_version");
+            if (version == recipe.extensions.end() || !version->second.is_number_integer() || version->second != 1 ||
+                !recipe.parameters.is_object()) {
+                add_resume_issue(inspection, CalibrationResumeIssueCode::InvalidParameters,
+                                 "the plugin calibration recipe version or parameters are unsupported");
+                return inspection;
+            }
+            CalibrationRequest context_request;
+            context_request.params.filament_id = recipe.context.filament_index;
+            context_request.params.extruder_id = recipe.context.extruder_index;
+            inspection.plugin_request = true;
+            inspect_current_context(recipe, context_request, bundle, inspection);
+            inspect_context_snapshot(recipe, bundle, inspection);
+            inspect_object_roles(model, recipe, inspection);
+            add_resume_limitations(inspection);
+            return inspection;
+        }
+        // No same-named provider substitution when the exact plugin is missing.
         add_resume_issue(inspection, CalibrationResumeIssueCode::UnknownProvider,
                          "the recipe provider \"" + recipe.provider + "\" is not the built-in \"" +
                              std::string(kCalibrationRequestProvider) + "\"");
@@ -1422,7 +1554,7 @@ CalibrationPreparationResult execute_calibration_resume(Plater& plater, const Ca
     // project-embedded selected presets are refused by the inspection before any mutation, so the
     // prompt cannot change the context the caller approved.
     const CalibrationResumeInspection current = inspect_calibration_resume(plater.model(), *bundle);
-    if (!current.available() || !current.request) {
+    if (!current.available()) {
         result.status = CalibrationPreparationStatus::Failed;
         result.error  = "the calibration recipe is not resume-ready: " + resume_issue_summary(current.issues);
         return result;
@@ -1433,6 +1565,18 @@ CalibrationPreparationResult execute_calibration_resume(Plater& plater, const Ca
         return result;
     }
 
+    if (current.plugin_request) {
+        std::string error;
+        bool cancelled = false;
+        if (!prepare_plugin_calibration(plater, current.recipe->provider, current.recipe->calibration_id,
+                                        current.recipe->parameters, Ops::Prompts::Ask, error, &cancelled)) {
+            result.status = cancelled ? CalibrationPreparationStatus::Cancelled : CalibrationPreparationStatus::Failed;
+            result.error = std::move(error);
+            return result;
+        }
+        result.status = CalibrationPreparationStatus::Prepared;
+        return result;
+    }
     // The ordinary preparation path preserves the normal project save/discard/cancel prompt.
     return prepare_calibration(plater, *current.request, Ops::Prompts::Ask);
 }

@@ -1,4 +1,5 @@
 #include "MainFrame.hpp"
+#include "PluginCalibrationBridge.hpp"
 #include "ToolbarCustomizeDialog.hpp"
 #include "slic3r/plugin/host/PluginPages.hpp"
 
@@ -3318,6 +3319,10 @@ void append_calibration_menu_items(wxMenu* menu, MainFrame* frame, bool native_m
             target, wxID_ANY, _L(entry.menu_label), _L(tooltip),
             [frame, kind = *entry.kind](wxCommandEvent&) { frame->run_calibration(kind); }, "", nullptr, can_run, frame);
     }
+
+    append_menu_item(
+        menu, wxID_ANY, _L("Plugin calibrations…"), _L("Open plugin calibrations."),
+        [frame](wxCommandEvent&) { show_plugin_calibrations(frame, *frame->plater()); }, "", nullptr, can_run, frame);
 
     append_menu_item(
         menu, wxID_ANY, _L("Calibration Guide"), _L("Calibration Guide"),

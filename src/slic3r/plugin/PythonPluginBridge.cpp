@@ -32,6 +32,7 @@
 #include "PyPluginTrampoline.hpp"
 #include "pluginTypes/printerAgent/PrinterAgentPluginCapability.hpp"
 #include "pluginTypes/pages/PagesPluginCapability.hpp"
+#include "pluginTypes/calibration/CalibrationPluginCapability.hpp"
 #include "pluginTypes/resourceTexture/ResourceTexturePluginCapability.hpp"
 #include "pluginTypes/resourcePrinterAsset/ResourcePrinterAssetPluginCapability.hpp"
 #include "pluginTypes/script/ScriptPluginCapability.hpp"
@@ -307,6 +308,20 @@ std::vector<CapturedCapability> PythonPluginBridge::finalize_plugin_capture(cons
                 return {};
             }
 
+            // A calibration capability's name is a durable provider-qualified identity
+            // ("<provider-uuid>/<local-id>"), not a display name, so reject a malformed one here while
+            // the whole plugin capture can still fail as a unit. The duplicate check remains in
+            // PluginLoader, after materialization.
+            if (dynamic_cast<CalibrationPluginCapability*>(capability_iface.get()) != nullptr) {
+                std::string identity_error;
+                if (!is_valid_calibration_capability_name(name, identity_error)) {
+                    error = std::move(identity_error);
+                    BOOST_LOG_TRIVIAL(error) << "Python plugin capture rejected calibration capability for key "
+                                             << capture_key << " error=" << error;
+                    return {};
+                }
+            }
+
             auto handle        = std::make_shared<PluginInstanceHandle>();
             handle->keep_alive = instance;
             handle->plugin     = std::move(capability_iface);
@@ -412,6 +427,7 @@ void bind_python_api(pybind11::module_& m)
         .value("SlicingPipeline", PluginCapabilityType::SlicingPipeline)
         .value("ResourceTexture", PluginCapabilityType::ResourceTexture)
         .value("ResourcePrinterAsset", PluginCapabilityType::ResourcePrinterAsset)
+        .value("Calibration", PluginCapabilityType::Calibration)
         .value("Unknown", PluginCapabilityType::Unknown)
         .export_values();
 
@@ -585,7 +601,8 @@ void bind_python_api(pybind11::module_& m)
         "on_load(), on_unload() and on_lifecycle_event() hooks, and the capability's config. Subclass one of\n"
         "the typed bases rather than this class: orca.script.ScriptPluginCapabilityBase,\n"
         "orca.pages.PagesPluginCapabilityBase, orca.printer_agent.PrinterAgentBase,\n"
-        "orca.slicing.SlicingPipelineCapabilityBase or orca.resource_texture.ResourceTexturePluginCapabilityBase.")
+        "orca.slicing.SlicingPipelineCapabilityBase, orca.resource_texture.ResourceTexturePluginCapabilityBase or\n"
+        "orca.calibration.CalibrationCapabilityBase.")
         .def(py::init<>())
         .def("get_name", &PluginCapabilityInterface::get_name,
              "Required. Return this capability's name. The host reads it once when the plugin loads, shows it\n"
@@ -671,6 +688,7 @@ void bind_python_api(pybind11::module_& m)
     // Make sure you register your bindings here
     PrinterAgentPluginCapability::RegisterBindings(m);
     PagesPluginCapability::RegisterBindings(m);
+    CalibrationPluginCapability::RegisterBindings(m);
     ScriptPluginCapability::RegisterBindings(m);
     SlicingPipelinePluginCapability::RegisterBindings(m);
     ResourceTexturePluginCapability::RegisterBindings(m);

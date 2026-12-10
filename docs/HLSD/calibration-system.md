@@ -129,12 +129,25 @@ Registration does not send a printer job or save a preset.
 
 ## Plugin boundary
 
-Calibration plugin capabilities are not implemented. `Calibration` is the
-seam a future provider would implement, but implementing it alone is not
-enough to run a provider. The registry has no plugin registration path, the
-request codec and resume validation accept only the built-in ids, and there is
-no Python bridge or plugin UI adapter. Provider lifecycle, permissions,
-cancellation, thread ownership, project operations and any permitted G-code or
-toolpath interface are also out of scope. Missing or unavailable providers must
-never be replaced by another provider with a matching display name, and
-ordinary slicing must not depend on a calibration recipe's provider.
+Python plugins register `orca.calibration.CalibrationCapabilityBase` capabilities.
+Each capability names a lowercase provider UUID and local calibration id, provides
+defaults, validates JSON parameters and returns a declarative geometry plan.
+The host validates the plan before replacing a project and applies its meshes
+and permitted object flow-ratio overrides. The host owns the picker, JSON
+parameter editor and project replacement prompts. Plugin calls currently run
+synchronously; the HTML UI hook is reserved and is not displayed. Plugin plans
+use filament slot 1 and cannot supply print-time G-code or slicing hooks through
+this interface.
+
+Plugin identity is separate from the display label and the installed filename.
+Recipes store the provider, local id, parameters, host-captured context and
+generated-object roles. Resume requires the exact enabled provider and repeats
+the host's context and object checks before generating a new project. Missing
+providers are not replaced by another provider with a matching label, and
+ordinary slicing does not depend on a recipe's provider.
+
+The Python capability is adapted separately from the built-in C++ `Calibration`
+interface, whose typed `Calib_Params` and modes remain specific to built-ins.
+The plugin runtime is in-process and is not an operating-system sandbox; the
+plan restrictions do not prevent other plugin APIs from changing state when
+their permissions allow it.

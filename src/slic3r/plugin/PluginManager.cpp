@@ -255,6 +255,12 @@ std::string PluginManager::check_registry_locked(const std::string& plugin_key, 
             if (!other.is_loaded() || other.descriptor.plugin_key == plugin_key)
                 continue;
             for (const auto& existing : other.capabilities) {
+                if (existing && existing->type() == PluginCapabilityType::Calibration &&
+                    capability->type() == PluginCapabilityType::Calibration &&
+                    existing->name().substr(0, existing->name().find('/')) ==
+                        capability->name().substr(0, capability->name().find('/')))
+                    return GUI::format(_u8L("Calibration provider is already registered by another plugin: %1%"),
+                                       capability->name().substr(0, capability->name().find('/')));
                 if (existing && existing->type() == capability->type() && existing->name() == capability->name())
                     // TRN %1% is the capability type (e.g. Script), %2% the capability name.
                     return GUI::format(_u8L("Capability collision for type %1% and name '%2%'"),

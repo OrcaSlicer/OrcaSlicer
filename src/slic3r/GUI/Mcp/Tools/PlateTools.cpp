@@ -17,6 +17,7 @@
 #include "slic3r/GUI/calib_dlg.hpp"
 #include "slic3r/GUI/CalibrationRegistry.hpp"
 #include "slic3r/GUI/CalibrationWorkflow.hpp"
+#include "slic3r/GUI/PluginCalibrationBridge.hpp"
 #include "slic3r/GUI/CommandCatalog.hpp"
 #include "slic3r/GUI/CommandTypes.hpp"
 #include "slic3r/GUI/FilamentMapPanel.hpp"
@@ -1732,6 +1733,44 @@ void register_plate_tools(CommandCatalog& catalog)
                 return MenuItems::calib(item.kind);
         return AppActionRunResult{AppActionRunResult::Level::Error, from_u8("Unknown test \"" + test + "\""), false};
     }));
+
+    catalog.add(inspect_tool(
+        "calibration_plugin_list", L("List plugin calibrations"),
+        "List enabled plugin calibrations with their provider, id, label and default parameters.",
+        object_schema({}),
+        [](const json&, ToolContext& ctx) {
+            return ToolResult::ok(ctx.run_ui([] {
+                json entries = json::array();
+                for (const auto& entry : list_plugin_calibrations())
+                    entries.push_back({{"provider", entry.provider}, {"id", entry.id}, {"label", entry.label},
+                                       {"defaults", json::parse(entry.defaults_json)}});
+                return json{{"calibrations", std::move(entries)}};
+            }));
+        }));
+
+    catalog.add(mutate_tool(
+        "calibration_plugin_prepare", L("Prepare a plugin calibration"),
+        "Prepare an enabled plugin calibration without opening its UI, using filament slot 1. Replaces the project. "
+        "Pass discard_changes to permit discarding unsaved project changes; modified presets must be resolved first.",
+        object_schema({{"provider", prop("string", "Provider returned by calibration_plugin_list.")},
+                       {"id", prop("string", "Calibration id returned by calibration_plugin_list.")},
+                       {"parameters", {{"type", "object"}, {"description", "Plugin calibration parameters."}}},
+                       {"discard_changes", prop("boolean", "Allow discarding unsaved project changes.")}},
+                      {"provider", "id", "parameters"}),
+        [](const json& args, ToolContext& ctx) {
+            const bool discard = arg_bool(args, "discard_changes", false) || ctx.runtime().jobs().discard_allowed_in(ctx.lineage());
+            return ToolResult::ok(ctx.run_ui([&] {
+                Plater& plater = ui_plater();
+                require_project_discardable(discard);
+                if (wxGetApp().has_current_preset_changes())
+                    throw ToolFailure("Save or discard modified presets before preparing a plugin calibration.");
+                std::string error;
+                if (!prepare_plugin_calibration(plater, args.at("provider").get<std::string>(), args.at("id").get<std::string>(),
+                                                args.at("parameters"), Ops::Prompts::Skip, error))
+                    throw ToolFailure(error);
+                return json{{"provider", args.at("provider")}, {"id", args.at("id")}, {"prepared", true}};
+            }));
+        }));
 
     const json plate_prop = {{"type", "integer"}, {"minimum", 0}, {"description", "Plate index; default: the current plate."}};
 
