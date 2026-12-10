@@ -1,753 +1,559 @@
 #include "HMS.hpp"
 
+#include "DeviceCore/DevConfigUtil.h"
+#include "DeviceManager.hpp"
 #include "GUI.hpp"
 #include "GUI_App.hpp"
-#include "DeviceManager.hpp"
-#include "DeviceCore/DevManager.h"
-#include "DeviceCore/DevUtil.h"
-#include "Http.hpp"
-#include <nlohmann/json.hpp>
+#include "IPrinterAgent.hpp"
+#include "OPCPErrorCatalog.hpp"
 #include "libslic3r/AppConfig.hpp"
+#include "libslic3r/Utils.hpp"
+#include "slic3r/Utils/NetworkAgentFactory.hpp"
 
 #include <boost/filesystem/operations.hpp>
-#include <boost/filesystem/directory.hpp>
-#include <boost/algorithm/string/case_conv.hpp>
+#include <boost/filesystem/path.hpp>
+#include <boost/format.hpp>
 #include <boost/log/trivial.hpp>
-#include <unordered_set>
-#include <string>
-#include "libslic3r/Utils.hpp"
-#include <fstream>
-#include <ostream>
-#include <wx/string.h>
-#include <vector>
+#include <boost/nowide/convert.hpp>
+
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
 #include <cstdio>
-#include <wx/image.h>
+#include <exception>
+#include <memory>
 #include <mutex>
-#include <ctime>
+#include <optional>
+#include <string>
+#include <utility>
+#include <vector>
+#include <wx/image.h>
+#include <wx/string.h>
 
 namespace fs = boost::filesystem;
-using json = nlohmann::json;
-
-static const char* HMS_PATH = "hms";
-static const char* HMS_LOCAL_IMG_PATH = "hms/local_image";
-
-// the local HMS info
-// Orca: dev-id-type set trimmed to the devices Orca ships local HMS images for
-static std::unordered_set<std::string> package_dev_id_types {"094", "239", "093", "22E", "20P", "26A", "31B"};
-
-// Orca: HMS should be disabled when stealth mode is on or networking is not installed
-static bool should_disable_hms()
-{
-    Slic3r::AppConfig* config = Slic3r::GUI::wxGetApp().app_config;
-    if (!config) return true;
-    return config->get_stealth_mode() || !config->get_bool("installed_networking");
-}
 
 namespace Slic3r {
 namespace GUI {
 
-int get_hms_info_version(std::string& version)
+namespace {
+
+// The device's owning agent, never the selected global agent, decides whether its
+// diagnostic sources may use the network. Stealth mode is the global stop; a missing
+// agent fails closed because no agent can vouch for remote sources. Local catalogues
+// and bundled images stay available either way.
+static bool device_diagnostic_network_allowed(const std::string& dev_id, const std::string& printer_agent_id)
 {
-    AppConfig* config = wxGetApp().app_config;
+    Slic3r::AppConfig* config = Slic3r::GUI::wxGetApp().app_config;
     if (!config)
-        return -1;
-    if (should_disable_hms())
-        return -1;
-    std::string hms_host = config->get_hms_host();
-    if(hms_host.empty()) {
-        BOOST_LOG_TRIVIAL(error) << "hms_host is empty";
-        return -1;
-    }
-    int result = -1;
-    version = "";
-    std::string lang;
-    std::string query_params = HMSQuery::build_query_params(lang);
-    std::string url = (boost::format("https://%1%/GetVersion.php?%2%") % hms_host % query_params).str();
-    Slic3r::Http http = Slic3r::Http::get(url);
-    http.timeout_max(10)
-        .on_complete([&version](std::string body, unsigned status){
-            try {
-                json j = json::parse(body);
-                if (j.contains("ver")) {
-                    version = DevJsonValParser::get_longlong_val(j["ver"]);
-                }
-            } catch (...) {
-                ;
-            }
-        })
-        .on_error([&result](std::string body, std::string error, unsigned status) {
-            BOOST_LOG_TRIVIAL(error) << "get_hms_info_version: body = " << body << ", status = " << status << ", error = " << error;
-            result = -1;
-            })
-        .perform_sync();
-    return result;
+        return false;
+    const std::shared_ptr<IPrinterAgent> agent = NetworkAgentFactory::find_cached_printer_agent(printer_agent_id);
+    return HMSQuery::diagnostic_network_allowed(*config, agent.get(), dev_id);
 }
 
-// Note:  Download the hms into receive_json
-int HMSQuery::download_hms_related(const std::string& hms_type, const std::string& dev_id_type, json* receive_json)
+// UTF-8 path helpers matching the project's other filesystem boundaries. On
+// Windows, boost::filesystem::path stores native wide characters, so never pass a
+// UTF-8 byte string to path::string() or construct a path from it directly.
+fs::path path_from_utf8(const std::string& utf8)
 {
-    std::string local_version = "0";
-    load_from_local(hms_type, dev_id_type, receive_json, local_version);
-
-    AppConfig* config = wxGetApp().app_config;
-    if (!config) return -1;
-    if (should_disable_hms()) return -1;
-
-    std::string hms_host = wxGetApp().app_config->get_hms_host();
-    std::string lang;
-    std::string query_params = HMSQuery::build_query_params(lang);
-    std::string url;
-    if (hms_type.compare(QUERY_HMS_INFO) == 0) {
-        url = (boost::format("https://%1%/query.php?%2%") % hms_host % query_params).str();
-    }
-    else if (hms_type.compare(QUERY_HMS_ACTION) == 0) {
-        url = (boost::format("https://%1%/hms/GetActionImage.php?") % hms_host).str();
-    }
-
-    if (!local_version.empty()) { url += (url.find('?') != std::string::npos ? "&" : "?") + (boost::format("v=%1%") % local_version).str(); }
-
-    if (!dev_id_type.empty()) { url += (url.find('?') != std::string::npos ? "&" : "?") + (boost::format("d=%1%") % dev_id_type).str(); }
-
-
-    bool to_save_local = false;
-    json j;
-
-    BOOST_LOG_TRIVIAL(info) << "hms: download url = " << url;
-    Slic3r::Http http = Slic3r::Http::get(url);
-    http.on_complete([receive_json, hms_type, &to_save_local, &j, & local_version](std::string body, unsigned status) {
-        try {
-            j = json::parse(body);
-            if (j.contains("result")) {
-                if (j["result"] == 0 && j.contains("data")) {
-
-                    if (!j.contains("ver"))
-                    {
-                        return;
-                    }
-
-                    const std::string& remote_ver = DevJsonValParser::get_longlong_val(j["ver"]);
-                    if (remote_ver <= local_version)
-                    {
-                        return;
-                    }
-                    (*receive_json)["version"] = remote_ver;
-
-                    if (hms_type.compare(QUERY_HMS_INFO) == 0)
-                    {
-                        (*receive_json) = j["data"];
-                        to_save_local = true;
-                    }
-                    else if (hms_type.compare(QUERY_HMS_ACTION) == 0)
-                    {
-                        (*receive_json)["data"] = j["data"];
-                        to_save_local = true;
-                    }
-                } else if (j["result"] == 201){
-                    BOOST_LOG_TRIVIAL(info) << "HMSQuery: HMS info is the latest version";
-                }else{
-                    BOOST_LOG_TRIVIAL(info) << "HMSQuery: update hms info error = " << j["result"].get<int>();
-                }
-            }
-        } catch (...) {
-            ;
-        }
-        })
-        .timeout_max(20)
-        .on_error([](std::string body, std::string error, unsigned status) {
-            BOOST_LOG_TRIVIAL(error) << "HMSQuery: update hms info error = " << error << ", body = " << body << ", status = " << status;
-        }).perform_sync();
-
-        if (to_save_local && !receive_json->empty()) {
-            save_to_local(lang, hms_type, dev_id_type, j);
-        }
-    return 0;
+#ifdef _WIN32
+    return fs::path(boost::nowide::widen(utf8));
+#else
+    return fs::path(utf8);
+#endif
 }
 
-
-static void
-_copy_dir(const fs::path& from_dir, const fs::path& to_dir) /* copy and override with local files*/
+// resources_dir() is set from boost::filesystem::path::string() in OrcaSlicer.cpp,
+// i.e. the native narrow code page on Windows, not UTF-8. Construct the native path
+// directly; path_to_utf8() converts it back to UTF-8 for nowide streams and display.
+fs::path path_from_native(const std::string& native)
 {
-    try
-    {
-	    if (!fs::exists(from_dir))
-	    {
-	        return;
-	    }
-
-	    if (!fs::exists(to_dir))
-	    {
-	        fs::create_directory(to_dir);
-	    }
-
-	    for (const auto &entry : fs::directory_iterator(from_dir))
-	    {
-	        const fs::path &source_path   = entry.path();
-	        const fs::path &relative_path = fs::relative(source_path, from_dir);
-	        const fs::path &dest_path     = to_dir / relative_path;
-
-	        if (fs::is_regular_file(source_path))
-            {
-                if (fs::exists(dest_path))
-                {
-                    fs::remove(dest_path);
-                }
-
-                copy_file(source_path, dest_path);
-            }
-            else if (fs::is_directory(source_path))
-            {
-                _copy_dir(source_path, dest_path);
-            }
-	    }
-    }
-    catch (...)
-    {
-
-    }
+    return fs::path(native);
 }
 
-void HMSQuery::copy_from_data_dir_to_local()
+std::string path_to_utf8(const fs::path& path)
 {
-    const fs::path& from_dir = fs::path(Slic3r::resources_dir()) / HMS_PATH;
-    const fs::path& to_dir = fs::path(Slic3r::data_dir()) / HMS_PATH;
-    _copy_dir(from_dir, to_dir);
+#ifdef _WIN32
+    return boost::nowide::narrow(path.wstring());
+#else
+    return path.string();
+#endif
 }
 
-int HMSQuery::load_from_local(const std::string& hms_type, const std::string& dev_id_type, json* load_json, std::string& load_version)
+std::string trim_ascii(std::string value)
 {
-    if (data_dir().empty()) {
-        load_version = "0";
-        BOOST_LOG_TRIVIAL(error) << "HMS: load_from_local, data_dir() is empty";
-        return -1;
-    }
-    std::string filename = get_hms_file(hms_type, HMSQuery::hms_language_code(), dev_id_type);
-    auto hms_folder = (boost::filesystem::path(data_dir()) / "hms");
-    if (!fs::exists(hms_folder))
-        fs::create_directory(hms_folder);
+    const auto first = value.find_first_not_of(" \t\r\n");
+    if (first == std::string::npos)
+        return {};
+    const auto last = value.find_last_not_of(" \t\r\n");
+    return value.substr(first, last - first + 1);
+}
 
-    std::string dir_str = (hms_folder / filename).make_preferred().string();
-    std::ifstream json_file(encode_path(dir_str.c_str()));
+bool has_uri_scheme(const std::string& value)
+{
+    const std::size_t colon = value.find(':');
+    if (colon == std::string::npos || colon == 0)
+        return false;
+    // A Windows drive path (C:\ or C:/) is local, not a URI.
+    if (colon == 1 && value.size() >= 3 && (value[2] == '\\' || value[2] == '/'))
+        return false;
+    const std::size_t slash = value.find_first_of("/\\");
+    if (slash != std::string::npos && slash < colon)
+        return false;
+    if (!((value[0] >= 'a' && value[0] <= 'z') || (value[0] >= 'A' && value[0] <= 'Z')))
+        return false;
+    for (std::size_t i = 1; i < colon; ++i) {
+        const char c = value[i];
+        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '+' ||
+              c == '-' || c == '.'))
+            return false;
+    }
+    return true;
+}
+
+std::string ascii_scheme(const std::string& value)
+{
+    const std::size_t colon = value.find(':');
+    if (colon == std::string::npos)
+        return {};
+    std::string scheme = value.substr(0, colon);
+    for (char& c : scheme) {
+        if (c >= 'A' && c <= 'Z')
+            c = static_cast<char>(c - 'A' + 'a');
+    }
+    return scheme;
+}
+
+std::string error_code_text(uint32_t code)
+{
+    char buffer[9];
+    std::snprintf(buffer, sizeof(buffer), "%08X", static_cast<unsigned>(code));
+    return std::string(buffer);
+}
+
+std::optional<uint32_t> parse_hex_code(const std::string& text, std::size_t width)
+{
+    if (text.size() != width)
+        return std::nullopt;
     try {
-        if (json_file.is_open())
-        {
-            const json &j = json::parse(json_file);
-            if (hms_type.compare(QUERY_HMS_INFO) == 0) {
-                if (j.contains("data")) { (*load_json) = j["data"]; }
-            } else if (hms_type.compare(QUERY_HMS_ACTION) == 0) {
-                if (j.contains("data")) { (*load_json)["data"] = j["data"]; }
-            }
-
-            if (j.contains("version")) {
-                load_version = DevJsonValParser::get_longlong_val(j["version"]);
-            }
-            else if (j.contains("ver")) {
-                load_version = DevJsonValParser::get_longlong_val(j["ver"]);
-            }
-            else
-            {
-                BOOST_LOG_TRIVIAL(warning) << "HMS: load_from_local, no version info";
-            }
-
-            return 0;
-        }
-    } catch(...) {
-        load_version = "0";
-        BOOST_LOG_TRIVIAL(error) << "HMS: load_from_local failed";
-        return -1;
+        return static_cast<uint32_t>(std::stoul(text, nullptr, 16));
+    } catch (...) {
+        return std::nullopt;
     }
-    load_version = "0";
-    return 0;
 }
 
-int HMSQuery::save_to_local(std::string lang, std::string hms_type, std::string dev_id_type, json save_json)
+std::optional<std::pair<uint32_t, uint32_t>> parse_hms_key(const std::string& raw_code)
 {
-    if (data_dir().empty()) {
-        BOOST_LOG_TRIVIAL(error) << "HMS: save_to_local, data_dir() is empty";
-        return -1;
+    if (raw_code.size() != 16)
+        return std::nullopt;
+    try {
+        return std::make_pair(static_cast<uint32_t>(std::stoul(raw_code.substr(0, 8), nullptr, 16)),
+                              static_cast<uint32_t>(std::stoul(raw_code.substr(8, 8), nullptr, 16)));
+    } catch (...) {
+        return std::nullopt;
     }
-    std::string filename = get_hms_file(hms_type,lang, dev_id_type);
-    auto hms_folder = (boost::filesystem::path(data_dir()) / "hms");
-    if (!fs::exists(hms_folder))
-        fs::create_directory(hms_folder);
-    std::string dir_str = (hms_folder / filename).make_preferred().string();
-    std::ofstream json_file(encode_path(dir_str.c_str()));
-    if (json_file.is_open()) {
-        json_file << save_json.dump(1, '\t') << std::endl; // Orca: tab-indented dump
-        json_file.close();
-        return 0;
+}
+
+std::optional<std::string> catalogue_message(const OPCP::ErrorCatalog& catalogue, PrinterErrorKind kind,
+                                             const std::string& code, const std::string& raw_code)
+{
+    if (kind == PrinterErrorKind::dialog) {
+        if (auto value = parse_hex_code(code, 8))
+            return catalogue.dialog_message(*value);
+        return std::nullopt;
     }
-    BOOST_LOG_TRIVIAL(error) << "HMS: save_to_local failed";
-    return -1;
+
+    if (!raw_code.empty()) {
+        if (auto key = parse_hms_key(raw_code))
+            return catalogue.hms_message(key->first, key->second);
+        return std::nullopt;
+    }
+    if (auto key = parse_hms_key(code))
+        return catalogue.hms_message(key->first, key->second);
+    return std::nullopt;
+}
+
+// Future Orca cloud catalogues can refresh resources/hms/orca here. No network work is
+// done today; the folder is a static bundled fallback.
+void initialize_orca_error_catalogue(const ErrorLookupContext& /*context*/)
+{
+}
+
+} // namespace
+
+bool is_http_url(const std::string& value)
+{
+    const std::string text = trim_ascii(value);
+    if (!has_uri_scheme(text))
+        return false;
+    const std::string scheme = ascii_scheme(text);
+    return scheme == "http" || scheme == "https";
+}
+
+bool is_remote_or_network_path(const std::string& value)
+{
+    const std::string text = trim_ascii(value);
+    if (text.empty())
+        return false;
+
+    // Any leading separator pair is a network path on at least one platform:
+    // //server/share, \\server\share, and the mixed /\server and \/server forms.
+    if (text.size() >= 2 && (text[0] == '/' || text[0] == '\\') && (text[1] == '/' || text[1] == '\\'))
+        return true;
+    // Windows device namespace (\\?\, \\.\) is never a normal shipped image path.
+    if (text.rfind("\\\\?\\", 0) == 0 || text.rfind("\\\\.\\", 0) == 0)
+        return true;
+    // Any URI scheme, including HTTP(S), file, ftp, smb or an uppercase variant.
+    return has_uri_scheme(text);
 }
 
 std::string HMSQuery::hms_language_code()
 {
     AppConfig* config = wxGetApp().app_config;
     if (!config)
-        // set language code to en by default
         return "en";
     std::string lang_code = wxGetApp().app_config->get_language_code();
-    // Orca: the HMS host ships no catalog for these locales, so fall back to english to avoid empty texts + retries
-    if (lang_code.compare("uk") == 0
-        || lang_code.compare("cs") == 0
-        || lang_code.compare("ru") == 0
-        || lang_code.compare("tr") == 0
-        || lang_code.compare("pt") == 0
-        || lang_code.compare("ko") == 0
-        )
-    {
-        BOOST_LOG_TRIVIAL(info) << "HMS: using english for lang_code = " << lang_code;
+    if (lang_code.empty())
         return "en";
-    }
-    else if (lang_code.empty()) {
-        // set language code to en by default
-        return "en";
-    }
     return lang_code;
 }
 
 std::string HMSQuery::build_query_params(std::string& lang)
 {
-    std::string lang_code = HMSQuery::hms_language_code();
+    const std::string lang_code = HMSQuery::hms_language_code();
     lang = lang_code;
-    std::string query_params = (boost::format("lang=%1%") % lang_code).str();
-    return query_params;
+    return (boost::format("lang=%1%") % lang_code).str();
 }
 
-std::string HMSQuery::get_hms_file(std::string hms_type, std::string lang, std::string dev_id_type)
+std::string HMSQuery::vendor_folder_name(const std::string& vendor_id)
 {
-    //return hms action filename
-    if (hms_type.compare(QUERY_HMS_ACTION) == 0) {
-        return (boost::format("hms_action_%1%.json") % dev_id_type).str();
+    if (vendor_id.empty())
+        return {};
+
+    std::string folder;
+    folder.reserve(vendor_id.size());
+    for (const unsigned char c : vendor_id) {
+        if (c < 0x20 || c == 0x7f)
+            return {};
+        if (c >= 'A' && c <= 'Z')
+            folder.push_back(static_cast<char>(c - 'A' + 'a'));
+        else if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == ' ' || c == '_' || c == '-' ||
+                 c >= 0x80)
+            folder.push_back(static_cast<char>(c));
+        else
+            return {}; // separators, drive/stream markers, and Windows-invalid characters
     }
-    //return hms filename
-    return (boost::format("hms_%1%_%2%.json") % lang % dev_id_type).str();
+
+    // A single safe path component: no "." / "..", no leading/trailing space, no
+    // trailing dot, and no Windows device name.
+    if (folder == "." || folder == ".." || folder.front() == ' ' || folder.back() == ' ' || folder.back() == '.')
+        return {};
+
+    const std::size_t dot = folder.find('.');
+    const std::string base = folder.substr(0, dot);
+    static const char* const reserved[] = {"con", "prn", "aux", "nul", "clock$",
+                                           "com1", "com2", "com3", "com4", "com5", "com6", "com7", "com8", "com9",
+                                           "lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9"};
+    for (const char* name : reserved) {
+        if (base == name)
+            return {};
+    }
+    return folder;
 }
 
-wxString HMSQuery::query_hms_msg(const MachineObject* obj, const std::string& long_error_code)
+bool HMSQuery::diagnostic_network_allowed(AppConfig& config, const IPrinterAgent* owning_agent,
+                                          const std::string& dev_id)
 {
+    if (config.get_stealth_mode())
+        return false;
+    return owning_agent && owning_agent->allows_diagnostic_network(dev_id);
+}
+
+ErrorLookupContext HMSQuery::context_for(const MachineObject* obj)
+{
+    ErrorLookupContext context;
     if (!obj)
-    {
-        return wxEmptyString;
-    }
-
-    AppConfig* config = wxGetApp().app_config;
-    if (!config) return wxEmptyString;
-    const std::string& lang_code = HMSQuery::hms_language_code();
-    return _query_hms_msg(get_dev_id_type(obj),long_error_code, lang_code);
+        return context;
+    context.dev_id                = obj->get_dev_id();
+    context.model_id              = obj->printer_type;
+    context.printer_agent_id      = obj->printer_agent_id;
+    context.locale                = HMSQuery::hms_language_code();
+    context.has_advertised_model  = obj->has_advertised_printer_model();
+    context.allow_network         = device_diagnostic_network_allowed(context.dev_id, context.printer_agent_id);
+    return context;
 }
 
-wxString HMSQuery::query_hms_msg(const std::string& dev_id, const std::string& long_error_code)
+ErrorLookupContext HMSQuery::context_for(const std::string& dev_id, const std::string& printer_agent_id)
 {
-    AppConfig* config = wxGetApp().app_config;
-    if (!config) return wxEmptyString;
-    const std::string& lang_code = HMSQuery::hms_language_code();
-    return _query_hms_msg(dev_id.substr(0, 3), long_error_code, lang_code);
+    ErrorLookupContext context;
+    context.dev_id           = dev_id;
+    context.printer_agent_id = printer_agent_id;
+    context.locale           = HMSQuery::hms_language_code();
+    context.allow_network    = device_diagnostic_network_allowed(dev_id, printer_agent_id);
+    return context;
 }
 
-std::string HMSQuery::get_dev_id_type(const MachineObject* obj) const
+std::shared_ptr<const OPCP::ErrorCatalog> HMSQuery::load_error_catalogue(const std::string& folder,
+                                                                         const std::string& locale)
 {
-    if (obj)
-    {
-        return obj->get_dev_id().substr(0, 3);
-    }
+    const std::string key = folder + "|" + locale;
+    std::lock_guard<std::mutex> lock(m_error_catalogue_mutex);
+    const auto it = m_error_catalogues.find(key);
+    if (it != m_error_catalogues.end())
+        return it->second;
 
-    return std::string();
+    auto catalog = load_error_catalogue_file(folder, locale);
+    if (catalog)
+        m_error_catalogues.emplace(key, catalog);
+    return catalog;
 }
 
-wxString HMSQuery::_query_hms_msg(const std::string& dev_id_type, const std::string& long_error_code, const std::string& lang_code)
+std::shared_ptr<const OPCP::ErrorCatalog> HMSQuery::load_error_catalogue_file(const std::string& folder,
+                                                                              const std::string& locale)
 {
-    if (long_error_code.empty())
-    {
-        return wxEmptyString;
-    }
+    if (folder.empty())
+        return nullptr;
 
-    init_hms_info(dev_id_type);
-    auto iter = m_hms_info_jsons.find(dev_id_type);
-    if (iter == m_hms_info_jsons.end())
-    {
-        BOOST_LOG_TRIVIAL(error) << "there are no hms info for the device";
-        return wxEmptyString;
-    }
+    std::vector<std::string> locales{locale};
+    if (locale != "en")
+        locales.emplace_back("en");
 
-    const json& m_hms_info_json = iter->second;
-    if (!m_hms_info_json.is_object())
-    {
-        BOOST_LOG_TRIVIAL(error) << "the hms info is not a valid json object";
-        return wxEmptyString;
-    }
+    std::vector<fs::path> roots;
+    if (!data_dir().empty())
+        roots.emplace_back(path_from_utf8(data_dir()) / "hms" / path_from_utf8(folder));
+    if (!resources_dir().empty())
+        roots.emplace_back(path_from_native(resources_dir()) / "hms" / path_from_utf8(folder));
 
-    const json& device_hms_json = m_hms_info_json.value("device_hms", json());
-    if (device_hms_json.is_null() || !device_hms_json.is_object())
-    {
-        BOOST_LOG_TRIVIAL(error) << "there are no valid json object named device_hms";
-        return wxEmptyString;
-    }
-
-    const json& device_hms_msg_json = device_hms_json.value(lang_code, json());
-    if (device_hms_msg_json.is_null())
-    {
-        BOOST_LOG_TRIVIAL(error) << "hms: query_hms_msg, do not contains lang_code = " << lang_code;
-        if (lang_code.empty()) /*traverse all if lang_code is empty*/
-        {
-            for (const auto& lang_item : device_hms_json)
-            {
-                for (const auto& msg_item : lang_item)
-                {
-                    if (msg_item.is_object())
-                    {
-                        const std::string& error_code = msg_item.value("ecode", json()).get<std::string>();
-                        if (boost::to_upper_copy(error_code) == long_error_code && msg_item.contains("intro"))
-                        {
-                            BOOST_LOG_TRIVIAL(info) << "retry without lang_code successed.";
-                            return wxString::FromUTF8(msg_item["intro"].get<std::string>());
-                        }
-                    }
-                }
-            }
-        }
-
-        return wxEmptyString;
-    }
-
-    for (const auto& item : device_hms_msg_json)
-    {
-        if (item.is_object())
-        {
-            const std::string& error_code = item.value("ecode", json()).get<std::string>();
-            if (boost::to_upper_copy(error_code) == long_error_code && item.contains("intro"))
-            {
-                return wxString::FromUTF8(item["intro"].get<std::string>());
-            }
+    for (const std::string& language : locales) {
+        // Same locale: writable user data before bundled resources. Only after the
+        // requested locale is exhausted in both roots do we try English.
+        for (const fs::path& root : roots) {
+            const std::string file_name = (boost::format("opcp_errors_%1%.json") % language).str();
+            const fs::path path = root / path_from_utf8(file_name);
+            if (!fs::exists(path))
+                continue;
+            std::string error;
+            if (auto catalog = OPCP::ErrorCatalog::load(path_to_utf8(path), &error))
+                return std::make_shared<const OPCP::ErrorCatalog>(std::move(*catalog));
+            BOOST_LOG_TRIVIAL(warning) << "HMS: ignoring invalid error catalogue " << path << ": " << error;
         }
     }
-
-    BOOST_LOG_TRIVIAL(error) << "hms: query_hms_msg, do not contains valid message, lang_code = " << lang_code << " long_error_code = " << long_error_code;
-    return wxEmptyString;
+    return nullptr;
 }
 
-bool HMSQuery::_is_internal_error(const std::string &dev_id_type,
-                                  const std::string &error_code,
-                                  const std::string &lang_code)
+PrinterErrorInfo HMSQuery::lookup_error(const ErrorLookupContext& context, PrinterErrorKind kind,
+                                        const std::string& code, const std::string& raw_code)
 {
-    init_hms_info(dev_id_type);
-    auto iter = m_hms_info_jsons.find(dev_id_type);
-    if (iter == m_hms_info_jsons.end()) { return false; }
+    PrinterErrorInfo result;
 
-    const json &m_hms_info_json = iter->second;
-    if (m_hms_info_json.contains("device_error")) {
-        if (m_hms_info_json["device_error"].contains(lang_code)) {
-            for (auto item = m_hms_info_json["device_error"][lang_code].begin(); item != m_hms_info_json["device_error"][lang_code].end(); item++) {
-                if (item->contains("ecode") && boost::to_upper_copy((*item)["ecode"].get<std::string>()) == error_code) {
-                    if (item->contains("intro")) { return wxString::FromUTF8((*item)["intro"].get<std::string>()).IsEmpty(); }
-                }
-            }
-        } else {
-            // return first language
-            if (!m_hms_info_json["device_error"].empty()) {
-                for (auto lang : m_hms_info_json["device_error"]) {
-                    for (auto item = lang.begin(); item != lang.end(); item++) {
-                        if (item->contains("ecode") && boost::to_upper_copy((*item)["ecode"].get<std::string>()) == error_code) {
-                            if (item->contains("intro")) { return wxString::FromUTF8((*item)["intro"].get<std::string>()).IsEmpty(); }
-                        }
-                    }
-                }
-            }
+    // (1) The device's owning agent, never the selected global agent.
+    if (auto agent = NetworkAgentFactory::find_cached_printer_agent(context.printer_agent_id)) {
+        try {
+            agent->initialize_error_lookup(context.dev_id, context.model_id, context.locale, context.allow_network);
+        } catch (const std::exception& exception) {
+            BOOST_LOG_TRIVIAL(warning) << "HMS: printer agent error initialization failed: " << exception.what();
+        } catch (...) {
+            BOOST_LOG_TRIVIAL(warning) << "HMS: printer agent error initialization failed";
+        }
+
+        PrinterErrorQuery query;
+        query.dev_id   = context.dev_id;
+        query.model_id = context.model_id;
+        query.locale   = context.locale;
+        query.kind          = kind;
+        query.code          = code;
+        query.raw_code      = raw_code;
+        query.allow_network = context.allow_network;
+        try {
+            if (auto info = agent->lookup_error(query))
+                result = std::move(*info);
+        } catch (const std::exception& exception) {
+            BOOST_LOG_TRIVIAL(warning) << "HMS: printer agent error lookup failed: " << exception.what();
+        } catch (...) {
+            BOOST_LOG_TRIVIAL(warning) << "HMS: printer agent error lookup failed";
         }
     }
 
-    return false;
-}
-
-wxString HMSQuery::_query_error_msg(const std::string &dev_id_type,
-                                    const std::string& error_code,
-                                    const std::string& lang_code)
-{
-    init_hms_info(dev_id_type);
-    auto iter = m_hms_info_jsons.find(dev_id_type);
-    if (iter == m_hms_info_jsons.end())
-    {
-        return wxEmptyString;
+    // Never expose a remote image or help link when policy forbids networking. Local
+    // images from the agent or bundled resources stay available.
+    if (result.image.has_value() && is_remote_or_network_path(*result.image)) {
+        // HTTP(S) images are usable only when networking is permitted. UNC, device
+        // namespace and non-HTTP schemes are never handed to the UI.
+        if (!context.allow_network || !is_http_url(*result.image))
+            result.image.reset();
+    }
+    if (!context.allow_network) {
+        // Wiki links are always external help; suppress them when networking is off.
+        result.wiki_url.reset();
     }
 
-    const json& m_hms_info_json = iter->second;
-    if (m_hms_info_json.contains("device_error")) {
-        if (m_hms_info_json["device_error"].contains(lang_code)) {
-            for (auto item = m_hms_info_json["device_error"][lang_code].begin(); item != m_hms_info_json["device_error"][lang_code].end(); item++) {
-                if (item->contains("ecode") && boost::to_upper_copy((*item)["ecode"].get<std::string>()) == error_code) {
-                    if (item->contains("intro")) {
-                        return wxString::FromUTF8((*item)["intro"].get<std::string>());
-                    }
-                }
-            }
-            BOOST_LOG_TRIVIAL(info) << "hms: query_error_msg, not found error_code = " << error_code;
-        } else {
-            BOOST_LOG_TRIVIAL(error) << "hms: query_error_msg, do not contains lang_code = " << lang_code;
-            // return first language
-            if (!m_hms_info_json["device_error"].empty()) {
-                for (auto lang : m_hms_info_json["device_error"]) {
-                    for (auto item = lang.begin(); item != lang.end(); item++) {
-                        if (item->contains("ecode") && boost::to_upper_copy((*item)["ecode"].get<std::string>()) == error_code) {
-                            if (item->contains("intro")) {
-                                return wxString::FromUTF8((*item)["intro"].get<std::string>());
-                            }
-                        }
-                    }
+    // A present message, including an empty one, is final: some vendor catalogues use
+    // empty intros deliberately and must not fall through to another catalogue.
+    if (result.message.has_value())
+        return result;
+
+    // (2) The vendor folder selected by the advertised model's preset vendor.
+    if (context.has_advertised_model && !context.model_id.empty()) {
+        const std::string vendor_id = DevPrinterConfigUtil::resolve_printer_vendor_id(context.model_id);
+        const std::string folder    = vendor_folder_name(vendor_id);
+        if (!folder.empty()) {
+            if (auto catalogue = load_error_catalogue(folder, context.locale)) {
+                if (auto message = catalogue_message(*catalogue, kind, code, raw_code)) {
+                    result.message = std::move(*message);
+                    return result;
                 }
             }
         }
     }
-    else {
-        BOOST_LOG_TRIVIAL(info) << "device_error is not exists";
-        return wxEmptyString;
+
+    // (3) Orca fallback.
+    initialize_orca_error_catalogue(context);
+    if (auto catalogue = load_error_catalogue("orca", context.locale)) {
+        if (auto message = catalogue_message(*catalogue, kind, code, raw_code))
+            result.message = std::move(*message);
     }
 
-    return wxEmptyString;
-}
-
-wxString HMSQuery::_query_error_image_action(const std::string& dev_id_type, const std::string& long_error_code, std::vector<int>& button_action)
-{
-    init_hms_info(dev_id_type);
-
-    auto iter = m_hms_action_jsons.find(dev_id_type);
-    if (iter == m_hms_action_jsons.end())
-    {
-        return wxEmptyString;
-    }
-
-    const json& m_hms_action_json = iter->second;
-    if (m_hms_action_json.contains("data")) {
-        for (auto item = m_hms_action_json["data"].begin(); item != m_hms_action_json["data"].end(); item++) {
-            if (item->contains("ecode") && boost::to_upper_copy((*item)["ecode"].get<std::string>()) == long_error_code) {
-                if (item->contains("device") && (boost::to_upper_copy((*item)["device"].get<std::string>()) == dev_id_type ||
-                    (*item)["device"].get<std::string>() == "default")) {
-                    if (item->contains("actions")) {
-                        for (auto item_actions = (*item)["actions"].begin(); item_actions != (*item)["actions"].end(); item_actions++) {
-                            button_action.emplace_back(item_actions->get<int>());
-                        }
-                    }
-                    if (item->contains("image")) {
-                        return wxString::FromUTF8((*item)["image"].get<std::string>());
-                    }
-                }
-            }
-        }
-    }
-    else {
-        BOOST_LOG_TRIVIAL(info) << "data is not exists";
-        return wxEmptyString;
-    }
-    return wxEmptyString;
-}
-
-
-bool HMSQuery::is_internal_error(const MachineObject *obj, int print_error)
-{
-    char buf[32];
-    ::sprintf(buf, "%08X", print_error);
-    std::string lang_code = HMSQuery::hms_language_code();
-    return _is_internal_error(get_dev_id_type(obj), std::string(buf), lang_code);
-}
-
-wxString HMSQuery::query_print_error_msg(const MachineObject *obj, int print_error)
-{
-    if (!obj)
-    {
-        return wxEmptyString;
-    }
-
-    char buf[32];
-    ::sprintf(buf, "%08X", print_error);
-    std::string lang_code = HMSQuery::hms_language_code();
-    return _query_error_msg(get_dev_id_type(obj), std::string(buf), lang_code);
-}
-
-wxString HMSQuery::query_print_error_msg(const std::string& dev_id, int print_error)
-{
-    char buf[32];
-    ::sprintf(buf, "%08X", print_error);
-    std::string lang_code = HMSQuery::hms_language_code();
-    return _query_error_msg(dev_id.substr(0, 3), std::string(buf), lang_code);
-}
-
-
-wxString HMSQuery::query_print_image_action(const MachineObject* obj, int print_error, std::vector<int>& button_action)
-{
-    if (!obj)
-    {
-        return wxEmptyString;
-    }
-
-    char buf[32];
-    ::sprintf(buf, "%08X", print_error);
-    //The first three digits of SN number
-    const auto result = _query_error_image_action(get_dev_id_type(obj),std::string(buf), button_action);
-    if (should_disable_hms() && result.Contains("http")) {
-        return wxEmptyString;
-    }
     return result;
 }
 
-wxImage HMSQuery::query_image_from_local(const wxString& image_name)
+wxString HMSQuery::query_hms_msg(const ErrorLookupContext& context, const std::string& normalized_code,
+                                 const std::string& raw_code)
 {
-    if (image_name.empty() || image_name.Contains("http"))
-    {
+    const PrinterErrorInfo info = lookup_error(context, PrinterErrorKind::hms, normalized_code, raw_code);
+    if (!info.message.has_value() || info.message->empty())
+        return wxEmptyString;
+    return wxString::FromUTF8(*info.message);
+}
+
+wxString HMSQuery::query_hms_msg(const MachineObject* obj, const std::string& normalized_code,
+                                 const std::string& raw_code)
+{
+    return query_hms_msg(context_for(obj), normalized_code, raw_code);
+}
+
+bool HMSQuery::is_internal_error(const MachineObject* obj, uint32_t print_error)
+{
+    const ErrorLookupContext context = context_for(obj);
+    return lookup_error(context, PrinterErrorKind::dialog, error_code_text(print_error), error_code_text(print_error))
+        .internal;
+}
+
+wxString HMSQuery::query_print_error_msg(const MachineObject* obj, uint32_t print_error)
+{
+    const ErrorLookupContext context = context_for(obj);
+    const PrinterErrorInfo info =
+        lookup_error(context, PrinterErrorKind::dialog, error_code_text(print_error), error_code_text(print_error));
+    if (!info.message.has_value() || info.message->empty())
+        return wxEmptyString;
+    return wxString::FromUTF8(*info.message);
+}
+
+wxString HMSQuery::query_print_error_msg(const std::string& dev_id, const std::string& printer_agent_id, int print_error)
+{
+    const ErrorLookupContext context = context_for(dev_id, printer_agent_id);
+    const std::string code = error_code_text(static_cast<uint32_t>(print_error));
+    const PrinterErrorInfo info = lookup_error(context, PrinterErrorKind::dialog, code, code);
+    if (!info.message.has_value() || info.message->empty())
+        return wxEmptyString;
+    return wxString::FromUTF8(*info.message);
+}
+
+wxString HMSQuery::query_print_image_action(const MachineObject* obj, uint32_t print_error,
+                                            std::vector<int>& button_action)
+{
+    const ErrorLookupContext context = context_for(obj);
+    const std::string code = error_code_text(print_error);
+    const PrinterErrorInfo info = lookup_error(context, PrinterErrorKind::dialog, code, code);
+
+    if (info.buttons.has_value())
+        button_action = *info.buttons;
+    if (!info.image.has_value())
+        return wxEmptyString;
+    return wxString::FromUTF8(*info.image);
+}
+
+std::optional<std::string> HMSQuery::resolve_local_image_path(const ErrorLookupContext& context,
+                                                             const std::string& image_name)
+{
+    if (image_name.empty())
+        return std::nullopt;
+    if (is_remote_or_network_path(image_name))
+        return std::nullopt;
+
+    // An agent may return the resolved path of an image it ships or cached. Only an
+    // absolute path is trusted directly; a bare or relative name must be resolved in
+    // the device's designated vendor/Orca folders, so a same-named file in the
+    // process working directory cannot leak into another vendor's error display.
+    const fs::path image_path = path_from_utf8(image_name);
+    if (image_path.is_absolute() && fs::is_regular_file(image_path))
+        return path_to_utf8(image_path);
+
+    const fs::path    wanted_path = image_path.filename();
+    const std::string wanted      = path_to_utf8(wanted_path);
+    if (wanted.empty() || wanted == "." || wanted == "..")
+        return std::nullopt;
+
+    std::vector<fs::path> image_dirs;
+
+    // The owning agent resolves any image it ships or caches to an absolute path, so
+    // a bare filename only searches the generic vendor and Orca folders. That keeps
+    // one vendor's image from leaking into another vendor's error display.
+    std::string vendor_folder;
+    if (context.has_advertised_model && !context.model_id.empty())
+        vendor_folder = vendor_folder_name(DevPrinterConfigUtil::resolve_printer_vendor_id(context.model_id));
+    if (!vendor_folder.empty()) {
+        if (!data_dir().empty())
+            image_dirs.emplace_back(path_from_utf8(data_dir()) / "hms" / path_from_utf8(vendor_folder) / "local_image");
+        if (!resources_dir().empty())
+            image_dirs.emplace_back(path_from_native(resources_dir()) / "hms" / path_from_utf8(vendor_folder) / "local_image");
+    }
+
+    // Orca fallback, unless the designated vendor already is Orca. In that case the
+    // vendor branch above already searched Orca exactly once.
+    if (vendor_folder != "orca") {
+        if (!data_dir().empty())
+            image_dirs.emplace_back(path_from_utf8(data_dir()) / "hms" / "orca" / "local_image");
+        if (!resources_dir().empty())
+            image_dirs.emplace_back(path_from_native(resources_dir()) / "hms" / "orca" / "local_image");
+    }
+
+    for (const fs::path& directory : image_dirs) {
+        const fs::path candidate = directory / path_from_utf8(wanted);
+        if (fs::is_regular_file(candidate))
+            return path_to_utf8(candidate);
+    }
+    return std::nullopt;
+}
+
+wxImage HMSQuery::query_image_from_local(const ErrorLookupContext& context, const wxString& image_name)
+{
+    const std::string utf8_name = image_name.utf8_string();
+    const auto path = resolve_local_image_path(context, utf8_name);
+    if (!path)
         return wxImage();
-    }
-
-    if (m_hms_local_images.empty())
-    {
-        const fs::path& local_img_dir = fs::path(Slic3r::data_dir()) / HMS_LOCAL_IMG_PATH;
-        if (fs::exists(local_img_dir))
-        {
-            for (const auto &entry : fs::directory_iterator(local_img_dir))
-            {
-                const fs::path& image_path = entry.path();
-                const fs::path& image_name = fs::relative(image_path, local_img_dir);
-                // Orca: from_path() for correct UTF-8 path encoding
-                m_hms_local_images[from_path(image_name)] = wxImage(from_path(image_path));
-            }
-        }
-    }
-
-    auto iter = m_hms_local_images.find(image_name);
-    if (iter != m_hms_local_images.end())
-    {
-        return iter->second;
-    }
-
-    return wxImage();
+    return wxImage(from_path(path_from_utf8(*path)));
 }
 
 void HMSQuery::clear_hms_info()
 {
-    std::unique_lock unique_lock(m_hms_mutex);
-    m_hms_info_jsons.clear();
-    m_hms_action_jsons.clear();
-    m_cloud_hms_last_update_time.clear();
-}
-
-void HMSQuery::init_hms_info(const std::string& dev_type_id)
-{
-    std::unique_lock unique_lock(m_hms_mutex);
-    if (package_dev_id_types.count(dev_type_id) != 0)
     {
-        /*the local one only load once*/
-        if (m_hms_info_jsons.count(dev_type_id) == 0) {
-
-            std::string load_version;
-            load_from_local(QUERY_HMS_INFO, dev_type_id, &m_hms_info_jsons[dev_type_id], load_version);/*load from local first*/
-            if (load_version.empty() || load_version == "0") {
-                copy_from_data_dir_to_local(); // STUDIO-9512
-                load_from_local(QUERY_HMS_INFO, dev_type_id, &m_hms_info_jsons[dev_type_id], load_version);/*copy files to local, and retry load*/
-            }
-        }
-
-        if (m_hms_action_jsons.count(dev_type_id) == 0) {
-            std::string load_version;
-            load_from_local(QUERY_HMS_ACTION, dev_type_id, &m_hms_action_jsons[dev_type_id], load_version);/*load from local first*/
-            if (load_version.empty() || load_version == "0") {
-                copy_from_data_dir_to_local(); // STUDIO-9512
-                load_from_local(QUERY_HMS_ACTION, dev_type_id, &m_hms_action_jsons[dev_type_id], load_version);/*copy files to local, and retry load*/
-            }
-        }
-    }
-
-    /*download from cloud*/
-    time_t info_last_update_time = m_cloud_hms_last_update_time[dev_type_id];
-
-    /* check hms is valid or not */
-    bool retry = false;
-    if(m_hms_info_jsons[dev_type_id].empty() || m_hms_action_jsons[dev_type_id].empty()){
-        retry =time(nullptr) - info_last_update_time > (60 * 1); // retry after 1 minute
-    }
-
-    if (time(nullptr) - info_last_update_time > (60 * 60 * 24) || retry)/*do not update in one day to reduce waiting*/
-    {
-        download_hms_related(QUERY_HMS_INFO, dev_type_id, &m_hms_info_jsons[dev_type_id]);
-        download_hms_related(QUERY_HMS_ACTION, dev_type_id, &m_hms_action_jsons[dev_type_id]);
-        m_cloud_hms_last_update_time[dev_type_id] = time(nullptr);
+        std::lock_guard<std::mutex> lock(m_error_catalogue_mutex);
+        m_error_catalogues.clear();
     }
 }
 
-std::string get_hms_wiki_url(std::string error_code)
+std::string get_hms_wiki_url(const MachineObject* obj, std::string code)
 {
-    AppConfig* config = wxGetApp().app_config;
-    if (!config) return "";
-    if (should_disable_hms()) return "";
+    if (!obj)
+        return {};
 
-    std::string hms_host = wxGetApp().app_config->get_hms_host();
-    std::string lang_code = HMSQuery::hms_language_code();
-    std::string url = (boost::format("https://%1%/index.php?e=%2%&s=device_hms&lang=%3%")
-        % hms_host
-        % error_code
-        % lang_code).str();
+    HMSQuery* query = wxGetApp().get_hms_query();
+    if (!query)
+        return {};
 
-    DeviceManager* dev = Slic3r::GUI::wxGetApp().getDeviceManager();
-    if (!dev) return url;
-    MachineObject* obj = dev->get_selected_machine();
-    if (!obj) return url;
-
-    if (!obj->get_dev_id().empty()) {
-        url = (boost::format("https://%1%/index.php?e=%2%&d=%3%&s=device_hms&lang=%4%")
-                       % hms_host
-                       % error_code
-                       % obj->get_dev_id()
-                       % lang_code).str();
-    }
-    return url;
+    const ErrorLookupContext context = HMSQuery::context_for(obj);
+    const PrinterErrorInfo info = query->lookup_error(context, PrinterErrorKind::hms, code, code);
+    return info.wiki_url.value_or(std::string());
 }
 
-std::string get_error_message(int error_code)
-{
-    if (should_disable_hms()) return "";
-
-	char buf[64];
-    std::string result_str = "";
-    std::sprintf(buf,"%08X",error_code);
-    std::string hms_host = wxGetApp().app_config->get_hms_host();
-    std::string get_lang = wxGetApp().app_config->get_language_code();
-
-    std::string url = (boost::format("https://%1%/query.php?lang=%2%&e=%3%")
-                        %hms_host
-                        %get_lang
-                        %buf).str();
-
-    Slic3r::Http http = Slic3r::Http::get(url);
-    http.header("accept", "application/json")
-        .timeout_max(10)
-        .on_complete([get_lang, &result_str](std::string body, unsigned status) {
-            try {
-                json j = json::parse(body);
-                if (j.contains("result")) {
-                    if (j["result"].get<int>() == 0) {
-                        if (j.contains("data")) {
-                            json jj = j["data"];
-                            if (jj.contains("device_error")) {
-                                if (jj["device_error"].contains(get_lang)) {
-                                    if (jj["device_error"][get_lang].size() > 0) {
-                                        if (!jj["device_error"][get_lang][0]["intro"].empty() || !jj["device_error"][get_lang][0]["ecode"].empty()) {
-                                            std::string error_info = jj["device_error"][get_lang][0]["intro"].get<std::string>();
-                                            std::string error_code = jj["device_error"][get_lang][0]["ecode"].get<std::string>();
-                                            error_code.insert(4, " ");
-                                            result_str = from_u8(error_info).ToStdString() + "[" + error_code + "]";
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            } catch (...) {
-             ;
-        }
-        })
-        .on_error([](std::string body, std::string error, unsigned status) {
-            BOOST_LOG_TRIVIAL(info) << boost::format("[BBL ErrorMessage]: status=%1%, error=%2%, body=%3%") % status % error % body;
-        }).perform_sync();
-
-        return result_str;
-}
-
-}
-}
+} // namespace GUI
+} // namespace Slic3r

@@ -1,17 +1,28 @@
 #include "DeviceErrorDialog.hpp"
 #include "HMS.hpp"
+#include "I18N.hpp"
 
+#include "IPrinterAgent.hpp"
 #include "Widgets/Button.hpp"
 #include "GUI_App.hpp"
 #include "MainFrame.hpp"
 #include "ReleaseNote.hpp"
 #include "wxExtensions.hpp"
 
+#include <boost/nowide/utf/utf.hpp>
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <nlohmann/json.hpp>
+#include <slic3r/GUI/DeviceErrorText.hpp>
+#include <optional>
+#include <slic3r/GUI/GUI.hpp>
 #include <unordered_set>
 #include <string>
 #include <wx/gdicmn.h>
 #include "slic3r/GUI/GUI_Utils.hpp"
 #include "libslic3r/Utils.hpp"
+#include "libslic3r/format.hpp"
 #include "slic3r/GUI/Widgets/Label.hpp"
 #include <wx/event.h>
 #include <boost/log/trivial.hpp>
@@ -19,7 +30,7 @@
 #include <utility>
 #include <vector>
 #include "slic3r/GUI/Monitor.hpp"
-#include "slic3r/Utils/NetworkAgent.hpp"
+#include "slic3r/Utils/NetworkAgentFactory.hpp"
 #include <wx/mstream.h>
 #include <wx/dcmemory.h>
 #include <wx/statbmp.h>
@@ -35,17 +46,118 @@ namespace Slic3r {
 namespace GUI
 {
 
-static std::unordered_set<std::string> message_containing_retry{
-    "0701-8004",
-    "0701-8005",
-    "0701-8007",
-    "0701-8012",
-    "0702-8012",
-    "0703-8012",
-    "07FF-8012",
-    "07FF-8013",
-};
+namespace {
 
+// Characters that could change how a one-line notification or label renders.
+bool is_layout_control(std::uint32_t scalar)
+{
+    return scalar < 0x20 || scalar == 0x7F || (scalar >= 0x80 && scalar <= 0x9F) || scalar == 0x200E || scalar == 0x200F ||
+           (scalar >= 0x202A && scalar <= 0x202E) || (scalar >= 0x2066 && scalar <= 0x2069) || scalar == 0x2028 || scalar == 0x2029;
+}
+
+std::string sanitize_opcp_reason(const std::string& reason)
+{
+    std::string text;
+    text.reserve(reason.size() < OPCP_REPLY_REASON_MAX_BYTES ? reason.size() : OPCP_REPLY_REASON_MAX_BYTES);
+
+    using utf8_traits = boost::nowide::utf::utf_traits<char>;
+
+    const char* const begin = reason.data();
+    const char* const end   = begin + reason.size();
+    const char* position    = begin;
+    bool pending_space      = false;
+    while (position < end) {
+        const char* const sequence_start            = position;
+        const boost::nowide::utf::code_point scalar = utf8_traits::decode(position, end);
+        if (scalar == boost::nowide::utf::illegal || scalar == boost::nowide::utf::incomplete) {
+            // decode may have consumed trailing bytes; recover from the byte after
+            // the lead so a malformed sequence cannot swallow the text after it.
+            pending_space = true;
+            position      = sequence_start + 1;
+            continue;
+        }
+
+        const std::size_t length = static_cast<std::size_t>(position - sequence_start);
+        if (is_layout_control(scalar) || scalar == ' ') {
+            pending_space = true;
+            continue;
+        }
+
+        if (pending_space && !text.empty()) {
+            if (text.size() + 1 > OPCP_REPLY_REASON_MAX_BYTES)
+                break;
+            text.push_back(' ');
+        }
+        pending_space = false;
+
+        if (text.size() + length > OPCP_REPLY_REASON_MAX_BYTES)
+            break;
+        text.append(sequence_start, length);
+    }
+    return text;
+}
+
+std::string escape_label_ampersands(const std::string& text)
+{
+    std::string escaped;
+    escaped.reserve(text.size());
+    for (const char character : text) {
+        escaped.push_back(character);
+        if (character == '&')
+            escaped.push_back('&');
+    }
+    return escaped;
+}
+
+} // namespace
+
+std::string append_opcp_reply_reason(const std::string& command_text, const nlohmann::json& reply, bool for_notification)
+{
+    if (!reply.is_object())
+        return command_text;
+
+    const auto reason_it = reply.find("reason");
+    if (reason_it == reply.end() || !reason_it->is_string())
+        return command_text;
+
+    std::string reason = sanitize_opcp_reason(reason_it->get<std::string>());
+    if (reason.empty())
+        return command_text;
+
+    // MsgDialog selects the HTML branch from the whole notification. The newline
+    // inserted below cannot join a tag across the two parts. Keep this predicate
+    // in sync with add_msg_content()'s msg.Contains("<tr>") check.
+    const bool html_branch = command_text.find("<tr>") != std::string::npos || reason.find("<tr>") != std::string::npos;
+    if (for_notification && !html_branch)
+        reason = escape_label_ampersands(reason);
+
+    if (command_text.empty())
+        return reason;
+    return command_text + '\n' + reason;
+}
+
+ComposedErrorText compose_device_error_text(const std::optional<std::string>& catalogue_message,
+                                            const std::string& status_text,
+                                            DeviceErrorOrigin origin,
+                                            const std::string& full_code)
+{
+    if (catalogue_message.has_value() && catalogue_message->empty())
+        return { {}, true };
+
+    std::string message;
+    if (catalogue_message.has_value()) {
+        message = *catalogue_message;
+    } else {
+        // TRN: Fallback when no error catalogue has a message for the code, shown with
+        // the complete code so it stays identifiable.
+        message = Slic3r::format(_u8L("Unknown error: %1%"), full_code);
+    }
+    if (origin == DeviceErrorOrigin::Status && !status_text.empty()) {
+        message += '\n';
+        message += status_text;
+    }
+    return { std::move(message), false };
+}
 
 DeviceErrorDialog::DeviceErrorDialog(MachineObject* obj, wxWindow* parent, wxWindowID id, const wxString& title, const wxPoint& pos, const wxSize& size, long style)
     :DPIDialog(parent, id, title, pos, size, style), m_obj(obj)
@@ -110,7 +222,10 @@ DeviceErrorDialog::DeviceErrorDialog(MachineObject* obj, wxWindow* parent, wxWin
 
     Bind(wxEVT_WEBREQUEST_STATE, &DeviceErrorDialog::on_webrequest_state, this);
     Bind(wxEVT_CLOSE_WINDOW, [this](wxCloseEvent &e){
-        if (m_obj) { m_obj->command_clean_print_error_uiop(m_obj->print_error); }
+        // Only the error the dialog still represents may be acknowledged. A
+        // status error that changed since the dialog opened sends nothing, and a
+        // text identity has no code to acknowledge.
+        if (can_send_printer_command()) { m_obj->command_clean_print_error_uiop(m_obj->print_error); }
         e.Skip();
     });
 
@@ -135,6 +250,16 @@ DeviceErrorDialog::~DeviceErrorDialog()
         web_request.Cancel();
     }
     m_error_picture->SetBitmap(wxBitmap());
+}
+
+void DeviceErrorDialog::prepare_for_destroy()
+{
+    *m_alive = false;
+    ++m_request_seq;
+    m_request_cancelled.store(true);
+    clear_request_timer();
+    if (web_request.IsOk() && web_request.GetState() == wxWebRequest::State_Active)
+        web_request.Cancel();
 }
 
 void DeviceErrorDialog::on_webrequest_state(wxWebRequestEvent& evt)
@@ -224,7 +349,10 @@ bool DeviceErrorDialog::get_fail_snapshot_from_cloud()
 {
     if (!m_obj || m_obj->m_print_error_img_id.empty()) { return false; }
 
-    NetworkAgent* agent = wxGetApp().getAgent();
+    // Orca: the captured frame belongs to the device, so ask the device's owning agent rather
+    // than the selected global agent. An agent without the capability returns its unsupported
+    // default, and the caller falls back to the local illustration.
+    std::shared_ptr<IPrinterAgent> agent = NetworkAgentFactory::find_cached_printer_agent(m_obj->printer_agent_id);
     if (!agent) { return false; }
 
     // Orca: the cloud request has no cancel handle, so guard the callback against dialog
@@ -272,16 +400,18 @@ bool DeviceErrorDialog::get_fail_snapshot_from_local(const wxString& image_url)
 {
     if (image_url.empty()) { return false; }
 
-    const wxImage& img = wxGetApp().get_hms_query()->query_image_from_local(image_url);
-    if (!img.IsOk() && image_url.Contains("http"))
-    {
-        web_request = wxWebSession::GetDefault().CreateRequest(this, image_url);
-        BOOST_LOG_TRIVIAL(trace) << "monitor: create new webrequest, state = " << web_request.GetState();
-        if (web_request.GetState() == wxWebRequest::State_Idle) web_request.Start();
-        BOOST_LOG_TRIVIAL(trace) << "monitor: start new webrequest, state = " << web_request.GetState();
-    }
-    else
-    {
+    const wxImage& img = wxGetApp().get_hms_query()->query_image_from_local(HMSQuery::context_for(m_obj), image_url);
+    if (!img.IsOk()) {
+        const bool allow_network = m_obj && HMSQuery::context_for(m_obj).allow_network;
+        if (allow_network && is_http_url(image_url.utf8_string())) {
+            web_request = wxWebSession::GetDefault().CreateRequest(this, image_url);
+            BOOST_LOG_TRIVIAL(trace) << "monitor: create new webrequest, state = " << web_request.GetState();
+            if (web_request.GetState() == wxWebRequest::State_Idle) web_request.Start();
+            BOOST_LOG_TRIVIAL(trace) << "monitor: start new webrequest, state = " << web_request.GetState();
+        } else {
+            return false;
+        }
+    } else {
         m_request_cancelled.store(true);
         clear_request_timer();
         const wxImage& resize_img = img.Scale(FromDIP(320), FromDIP(180), wxIMAGE_QUALITY_HIGH);
@@ -358,7 +488,7 @@ void DeviceErrorDialog::on_dpi_changed(const wxRect& suggested_rect)
     Refresh();
 }
 
-wxString DeviceErrorDialog::parse_error_level(int error_code)
+wxString DeviceErrorDialog::parse_error_level(uint32_t error_code)
 {
     int level = (error_code & 0x0000F000) >> 12;
     switch (level) {
@@ -369,39 +499,107 @@ wxString DeviceErrorDialog::parse_error_level(int error_code)
     }
 }
 
-static const std::unordered_set<std::string> s_jump_liveview_error_codes = { "0300-8003", "0300-8002", "0300-800A"};
-wxString DeviceErrorDialog::show_error_code(int error_code)
+std::vector<int> DeviceErrorDialog::filter_actions_for_identity(const std::vector<int>& actions,
+                                                                bool numeric_identity)
 {
-    if (m_error_code == error_code) { return wxEmptyString;}
-    m_error_code = error_code;
-    if (wxGetApp().get_hms_query()->is_internal_error(m_obj, error_code)) { return wxEmptyString;}
+    if (numeric_identity)
+        return actions;
 
-    /* error code str*/
-    std::string error_str = m_obj->get_error_code_str(error_code);
+    const auto is_navigation = [](int id) {
+        return id == CHECK_ASSISTANT || id == JUMP_TO_LIVEVIEW || id == OK_JUMP_RACK;
+    };
+    const auto is_dismiss = [](int id) {
+        return id == CANCEL || id == DBL_CHECK_CANCEL || id == OK_JUMP_RACK;
+    };
 
-    /* error code message*/
-    wxString error_msg = wxGetApp().get_hms_query()->query_print_error_msg(m_obj, error_code);
-    if (error_msg.IsEmpty()) { error_msg = _L("Unknown error.");}
-
-    /* parse error level */
-    wxString error_level = parse_error_level(error_code);
-
-    /* error_str is old error code*/
-    if (message_containing_retry.count(error_str)) {
-        /* convert old error code to pseudo buttons*/
-        std::vector<int> pseudo_button = convert_to_pseudo_buttons(error_str);
-
-        /* do update*/
-        update_contents(error_level, error_msg, error_str, wxEmptyString, pseudo_button);
-    } else {
-        /* action buttons*/
-        std::vector<int> used_button;
-        wxString         error_image_url = wxGetApp().get_hms_query()->query_print_image_action(m_obj, error_code, used_button);
-        if (s_jump_liveview_error_codes.count(error_str)) { used_button.emplace_back(DeviceErrorDialog::JUMP_TO_LIVEVIEW); } // special case
-
-        /* do update*/
-        update_contents(error_level, error_msg, error_str, error_image_url, used_button);
+    std::vector<int> filtered;
+    bool             has_dismiss = false;
+    for (int id : actions) {
+        // The remove-close marker would hide the only dismissal a raw identity
+        // can offer. OK_BUTTON is re-added below as a plain dismissal.
+        if (id == REMOVE_CLOSE_BTN || id == OK_BUTTON)
+            continue;
+        if (is_navigation(id) || is_dismiss(id)) {
+            filtered.push_back(id);
+            has_dismiss = has_dismiss || is_dismiss(id);
+        }
     }
+    if (!has_dismiss)
+        filtered.push_back(OK_BUTTON);
+    return filtered;
+}
+
+bool DeviceErrorDialog::displayed_identity_matches(uint32_t displayed_code, bool numeric_identity,
+                                                   const std::string& current_raw, uint32_t current_code)
+{
+    return numeric_identity && displayed_code != 0 && current_raw.empty() &&
+           current_code == displayed_code;
+}
+
+bool DeviceErrorDialog::can_send_printer_command() const
+{
+    if (!m_obj || !m_has_numeric_code)
+        return false;
+    // A command dialog describes its own reply; it must keep answering for that
+    // reply regardless of the printer's current status error.
+    if (m_origin != DeviceErrorOrigin::Status)
+        return true;
+    return displayed_identity_matches(m_error_code, m_has_numeric_code,
+                                      m_obj->m_print_error_raw, m_obj->print_error);
+}
+
+bool DeviceErrorDialog::render_error_contents(uint32_t error_code, const std::string& identity,
+                                              bool numeric_identity, wxString& error_msg)
+{
+    if (!m_obj)
+        return false;
+
+    const bool bbl = m_obj->printer_agent_id == BBL_PRINTER_AGENT_ID;
+    const std::string code = numeric_identity
+        ? wxString::Format("%08X", static_cast<unsigned>(error_code)).ToStdString()
+        : identity;
+    const ErrorLookupContext context = HMSQuery::context_for(m_obj);
+    HMSQuery* query = wxGetApp().get_hms_query();
+    if (!query)
+        return false;
+
+    // The owning agent gets first refusal for a text identity too; the shared
+    // unknown-error fallback covers an identity it does not recognise.
+    const PrinterErrorInfo info = query->lookup_error(context, PrinterErrorKind::dialog, code, code);
+    if (info.internal)
+        return false;
+
+    const std::string       error_str = (numeric_identity && bbl) ? m_obj->get_error_code_str(error_code) : code;
+    const ComposedErrorText text      = compose_device_error_text(info.message, m_obj->m_opcp_error_message, m_origin, error_str);
+    if (text.suppressed)
+        return false;
+    error_msg = from_u8(text.message);
+    // A command reply can report a device err_code and a distinct request errno. The
+    // errno stays supplementary detail in this dialog; it does not replace the entry
+    // or the code shown for err_code.
+    if (m_origin == DeviceErrorOrigin::Command && !m_command_detail.empty()) {
+        error_msg += "\n";
+        error_msg += from_u8(m_command_detail);
+    }
+
+    const wxString error_level = (numeric_identity && bbl) ? parse_error_level(error_code) : _L("Error");
+    const wxString error_image_url = info.image.has_value() ? wxString::FromUTF8(*info.image) : wxString{};
+    const std::vector<int> buttons = filter_actions_for_identity(
+        info.buttons.value_or(std::vector<int>{}), numeric_identity);
+
+    update_contents(error_level, error_msg, from_u8(error_str), error_image_url, buttons);
+    return true;
+}
+
+wxString DeviceErrorDialog::show_error_contents(uint32_t error_code, const std::string& identity,
+                                                bool numeric_identity)
+{
+    if (!m_obj)
+        return wxEmptyString;
+
+    wxString error_msg;
+    if (!render_error_contents(error_code, identity, numeric_identity, error_msg))
+        return wxEmptyString;
 
     wxGetApp().UpdateDlgDarkUI(this);
     Show();
@@ -420,14 +618,46 @@ wxString DeviceErrorDialog::show_error_code(int error_code)
     return error_msg;
 }
 
-std::vector<int> DeviceErrorDialog::convert_to_pseudo_buttons(std::string error_str)
+wxString DeviceErrorDialog::show_error_code(uint32_t error_code)
 {
-    std::vector<int> pseudo_button;
+    m_error_code = error_code;
+    m_has_numeric_code = true;
+    return show_error_contents(error_code, wxString::Format("%08X", static_cast<unsigned>(error_code)).ToStdString(), true);
+}
 
-    pseudo_button.emplace_back(DBL_CHECK_RETRY);
-    pseudo_button.emplace_back(DBL_CHECK_OK);
+wxString DeviceErrorDialog::show_error_identity(const std::string& identity)
+{
+    m_error_code = 0;
+    m_has_numeric_code = false;
+    return show_error_contents(0, identity, false);
+}
 
-    return pseudo_button;
+wxString DeviceErrorDialog::update_opcp_message(uint32_t error_code)
+{
+    if (!m_obj)
+        return wxEmptyString;
+
+    m_error_code = error_code;
+    m_has_numeric_code = true;
+    // Refresh only the contents; never Show()/Raise() here, so a dialog the user
+    // dismissed is not reopened by a supplementary-text change.
+    wxString error_msg;
+    if (!render_error_contents(error_code, wxString::Format("%08X", static_cast<unsigned>(error_code)).ToStdString(), true, error_msg))
+        return wxEmptyString;
+    return error_msg;
+}
+
+wxString DeviceErrorDialog::update_opcp_message(const std::string& identity)
+{
+    if (!m_obj)
+        return wxEmptyString;
+
+    m_error_code = 0;
+    m_has_numeric_code = false;
+    wxString error_msg;
+    if (!render_error_contents(0, identity, false, error_msg))
+        return wxEmptyString;
+    return error_msg;
 }
 
 void DeviceErrorDialog::update_contents(const wxString& title, const wxString& text, const wxString& error_code, const wxString& image_url, const std::vector<int>& btns)
@@ -482,13 +712,19 @@ void DeviceErrorDialog::update_contents(const wxString& title, const wxString& t
     m_request_cancelled.store(false);
     ++m_request_seq; // invalidate any snapshot fetch still in flight for the previous error
     clear_request_timer();
-    if (get_fail_snapshot_from_cloud())
+    const bool allow_network = m_obj && HMSQuery::context_for(m_obj).allow_network;
+
+    // The owning agent decides whether it can supply a cloud snapshot. The captured frame
+    // belongs to the printer's current status error; a command or upgrade error must not
+    // borrow it.
+    const bool prefer_cloud_snapshot = m_origin == DeviceErrorOrigin::Status && allow_network;
+    if (prefer_cloud_snapshot && get_fail_snapshot_from_cloud())
     {
         m_error_picture->SetBitmap(make_placeholder_image(_L("Loading ...")));
         m_request_timer->StartOnce(10000);
         m_error_picture->Show();
     }
-    else if (get_fail_snapshot_from_local(image_url))
+    else if (!image_url.empty() && get_fail_snapshot_from_local(image_url))
     {
         m_error_picture->Show();
     }
@@ -537,11 +773,22 @@ void DeviceErrorDialog::update_contents(const wxString& title, const wxString& t
 
         Layout();
         Fit();
+        m_scroll_area->FitInside();
     }
 };
 
 void DeviceErrorDialog::on_button_click(ActionButton btn_id)
 {
+    // Keep the informational navigation actions, but send a printer command only
+    // for the identity the dialog still represents. A text identity, or a status
+    // error that changed while the dialog was open, sends nothing.
+    const bool ui_only_action = btn_id == CHECK_ASSISTANT || btn_id == JUMP_TO_LIVEVIEW ||
+                                btn_id == OK_JUMP_RACK || btn_id == CANCEL || btn_id == DBL_CHECK_CANCEL;
+    if (!ui_only_action && !can_send_printer_command()) {
+        Hide();
+        return;
+    }
+
     switch (btn_id) {
     case DeviceErrorDialog::RESUME_PRINTING: {
         m_obj->command_hms_resume(std::to_string(m_error_code), m_obj->job_id_);

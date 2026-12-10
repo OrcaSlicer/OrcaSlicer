@@ -173,11 +173,9 @@ MonitorPanel::MonitorPanel(wxWindow* parent, wxWindowID id, const wxPoint& pos, 
         });
 
     Bind(EVT_ALREADY_READ_HMS, [this](wxCommandEvent& e) {
-        auto key = e.GetString().ToStdString();
-        auto iter = m_hms_panel->temp_hms_list.find(key);
-        if (iter != m_hms_panel->temp_hms_list.end()) {
-            m_hms_panel->temp_hms_list[key].set_read();
-        }
+        const int index = e.GetInt();
+        if (index >= 0 && static_cast<size_t>(index) < m_hms_panel->temp_hms_list.size())
+            m_hms_panel->temp_hms_list[index].set_read();
 
         update_hms_tag();
         e.Skip();
@@ -483,6 +481,11 @@ void MonitorPanel::update_all()
     if (!dev) return;
     obj = dev->get_selected_machine();
 
+    // Keep the status dialog tied to the selected machine even when this update
+    // returns early for an offline/connecting printer or another page is shown.
+    if (m_status_info_panel)
+        m_status_info_panel->synchronize_error_dialog(obj);
+
     if (!obj) {
         show_status((int)MONITOR_NO_PRINTER);
         m_hms_panel->clear_hms_tag();
@@ -528,23 +531,41 @@ void MonitorPanel::update_all()
         m_storage_panel->UpdateByObj(obj);
     }
 
-    if (current_page == m_hms_panel || (obj->GetHMS()->GetHMSItems().size() != m_hms_panel->temp_hms_list.size())) {
+    const auto& current_hms = obj->GetHMS()->GetHMSItems();
+    const auto& displayed_hms = m_hms_panel->temp_hms_list;
+    bool hms_changed = current_hms.size() != displayed_hms.size() ||
+                       obj->GetHMS()->HasMalformedHMS() != m_hms_panel->malformed_hms;
+    for (size_t i = 0; !hms_changed && i < current_hms.size(); ++i)
+        hms_changed = current_hms[i].get_attr() != displayed_hms[i].get_attr() ||
+                      current_hms[i].get_code() != displayed_hms[i].get_code() ||
+                      current_hms[i].get_message() != displayed_hms[i].get_message();
+    if (current_page == m_hms_panel || hms_changed)
         m_hms_panel->update(obj);
-    }
 
     update_hms_tag();
 }
 
 void MonitorPanel::update_hms_tag()
 {
+    if (obj && m_hms_panel->malformed_hms) {
+        m_tabpanel->GetBtnsListCtrl()->showNewTag(3, true);
+        return;
+    }
     for (auto hmsitem : m_hms_panel->temp_hms_list) {
 
         if (!obj) { break;}
 
-        const wxString &msg = wxGetApp().get_hms_query()->query_hms_msg(obj->get_dev_id(), hmsitem.second.get_long_error_code());
-        if (msg.empty()){ continue;} /*STUDIO-10363 it's hidden message*/
+        HMSQuery* query = wxGetApp().get_hms_query();
+        if (query) {
+            const PrinterErrorInfo info =
+                query->lookup_error(HMSQuery::context_for(obj), PrinterErrorKind::hms,
+                                    hmsitem.get_long_error_code(), hmsitem.get_raw_error_code());
+            // A present but empty message is a deliberate suppression (STUDIO-10363).
+            if (info.message.has_value() && info.message->empty())
+                continue;
+        }
 
-        if (!hmsitem.second.has_read()) {
+        if (!hmsitem.has_read()) {
             //show HMS new tag
             m_tabpanel->GetBtnsListCtrl()->showNewTag(3, true);
             return;

@@ -3,9 +3,10 @@
 #include "IPrinterAgent.hpp"
 #include "Http.hpp"
 #include "NetworkAgentFactory.hpp"
-#include "OrcaCloudPrintError.hpp"
 #include "OrcaCloudServiceAgent.hpp"
+#include "OrcaCloudPrintError.hpp"
 #include "OrcaMqttConnection.hpp"
+#include "PayloadLogRedaction.hpp"
 #include "PrinterCommLogger.hpp"
 #include "PrinterSequenceIds.hpp"
 #include "bambu_networking.hpp"
@@ -901,10 +902,17 @@ void OrcaPrinterAgent::deliver_to_sink(const std::string& dev_id, const std::str
         }
     }
 
-    // A files.* reply answers a pending request and is not printer state. It never reaches the
-    // message callbacks, which record every other inbound message, so the capture records it here.
-    if (PRINTER_COMM_RESULT(try_consume_files_reply(dev_id, payload),
-                            if (rc) PrinterCommLogger::instance().log_mqtt_raw(local ? "lan-mqtt" : "cloud-mqtt", dev_id, payload, true)))
+    // A files.* reply answers a pending request and is not printer state. A plain
+    // success or a malformed reply is consumed here, and because it never reaches the
+    // message callbacks the capture has to record it here. A well-formed failure, or a
+    // success carrying a nonzero err_code, still goes on to the machine sink so the
+    // GUI's OPCP reply handler can show the catalogue message; the downstream capture
+    // records it and the request itself has already been settled.
+    const FilesReplyOutcome files_outcome = PRINTER_COMM_RESULT(try_consume_files_reply(dev_id, payload),
+        if (rc == FilesReplyOutcome::success || rc == FilesReplyOutcome::malformed)
+            PrinterCommLogger::instance().log_mqtt_raw(local ? "lan-mqtt" : "cloud-mqtt", dev_id, payload, true));
+    if (files_outcome != FilesReplyOutcome::not_matched && files_outcome != FilesReplyOutcome::failed &&
+        files_outcome != FilesReplyOutcome::success_with_err_code)
         return;
 
     parse_ipcam_info(dev_id, payload);
@@ -918,7 +926,7 @@ void OrcaPrinterAgent::deliver_to_sink(const std::string& dev_id, const std::str
         q  = queue_on_main_fn;
     }
     BOOST_LOG_TRIVIAL(info) << "Orca diagnostic: delivering " << (local ? "local" : "cloud") << " report payload dev_id=" << dev_id
-                            << " payload=" << merged_payload
+                            << " payload=" << redact_diagnostic_text(merged_payload)
                             << " callback=" << (fn ? "set" : "null") << " queue_on_main=" << (q ? "set" : "null");
     if (!fn) {
         BOOST_LOG_TRIVIAL(warning) << "Orca diagnostic: dropping " << (local ? "local" : "cloud") << " message because on_message_fn is not set"
@@ -1937,7 +1945,7 @@ int OrcaPrinterAgent::start_print(PrintParams params, OnUpdateStatusFn update_fn
     const nlohmann::json filament_mapping = build_filament_mapping(params.ams_mapping2);
     if (!filament_mapping.empty() && !supports_feature(params.dev_id, "project_file_mapping")) {
         BOOST_LOG_TRIVIAL(warning) << "OrcaPrinterAgent: refusing mapped cloud print, connector does not advertise project_file_mapping";
-        // 85004004: filament mapping is unavailable or invalid.
+        // 85004004: the printer service's filament mapping is unavailable or invalid.
         CloudRequestError mapping_error;
         mapping_error.code = 0x85004004u;
         report_cloud_print_error(update_fn, mapping_error);
@@ -2301,23 +2309,23 @@ int OrcaPrinterAgent::send_files_request(const std::string& dev_id, const std::s
     return BAMBU_NETWORK_SUCCESS;
 }
 
-bool OrcaPrinterAgent::try_consume_files_reply(const std::string& dev_id, const std::string& payload)
+FilesReplyOutcome OrcaPrinterAgent::try_consume_files_reply(const std::string& dev_id, const std::string& payload)
 {
     if (payload.find("\"files\"") == std::string::npos)
-        return false;
+        return FilesReplyOutcome::not_matched;
 
     const nlohmann::json envelope = nlohmann::json::parse(payload, nullptr, false);
     if (envelope.is_discarded() || !envelope.is_object())
-        return false;
+        return FilesReplyOutcome::not_matched;
 
     const auto files_it = envelope.find("files");
     if (files_it == envelope.end() || !files_it->is_object())
-        return false;
+        return FilesReplyOutcome::not_matched;
 
     const auto sequence_it = files_it->find("sequence_id");
     if (sequence_it == files_it->end() || !sequence_it->is_string()) {
         BOOST_LOG_TRIVIAL(warning) << "Orca diagnostic: files frame without string sequence_id dev_id=" << dev_id;
-        return false;
+        return FilesReplyOutcome::not_matched;
     }
     const std::string sequence_id = sequence_it->get<std::string>();
 
@@ -2328,27 +2336,90 @@ bool OrcaPrinterAgent::try_consume_files_reply(const std::string& dev_id, const 
         if (it == m_files_replies->entries.end()) {
             BOOST_LOG_TRIVIAL(warning) << "Orca diagnostic: files reply sequence_id=" << sequence_id
                                        << " has no pending request dev_id=" << dev_id;
-            return false;
+            return FilesReplyOutcome::not_matched;
         }
         if (it->second.device_id != dev_id) {
             BOOST_LOG_TRIVIAL(warning) << "Orca diagnostic: files reply sequence_id=" << sequence_id << " device mismatch: pending="
                                        << it->second.device_id << " reply=" << dev_id;
-            return false;
+            return FilesReplyOutcome::not_matched;
         }
         complete = it->second.complete;
         m_files_replies->entries.erase(it);
     }
 
-    // A non-string result (e.g. null) is a failure, never a throw.
-    const auto result_it = files_it->find("result");
-    const bool ok        = result_it != files_it->end() && result_it->is_string() && result_it->get<std::string>() == "success";
-    if (!ok) {
-        const auto reason_it = files_it->find("reason");
-        BOOST_LOG_TRIVIAL(warning) << "Orca diagnostic: files reply result=fail sequence_id=" << sequence_id
-                                   << " reason=" << (reason_it != files_it->end() && reason_it->is_string() ? reason_it->get<std::string>() : std::string());
+    // OPCP defines a reply `errno` as an unsigned 32-bit catalogue code, unlike the
+    // signed legacy vendor values. The envelope echoes a non-empty string `command`; it
+    // is required but not compared with the pending request (the reply is matched by
+    // sequence_id and device). The envelope is consistent only when `result` is
+    // success with errno 0 or fail with a nonzero errno; anything else is malformed.
+    auto read_uint32 = [](const nlohmann::json& value, std::uint32_t& out) {
+        if (value.is_number_unsigned()) {
+            const auto number = value.get<std::uint64_t>();
+            if (number > UINT32_MAX)
+                return false;
+            out = static_cast<std::uint32_t>(number);
+            return true;
+        }
+        if (value.is_number_integer()) {
+            const auto number = value.get<std::int64_t>();
+            if (number < 0 || number > static_cast<std::int64_t>(UINT32_MAX))
+                return false;
+            out = static_cast<std::uint32_t>(number);
+            return true;
+        }
+        return false;
+    };
+
+    const auto    command_it  = files_it->find("command");
+    const auto    result_it   = files_it->find("result");
+    const auto    errno_it    = files_it->find("errno");
+    std::uint32_t reply_errno = 0;
+    bool          valid       = command_it != files_it->end() && command_it->is_string() &&
+                                !command_it->get<std::string>().empty() &&
+                                result_it != files_it->end() && result_it->is_string() &&
+                                errno_it != files_it->end() && read_uint32(*errno_it, reply_errno);
+    bool          success     = false;
+    if (valid) {
+        const std::string result = result_it->get<std::string>();
+        success                  = result == "success";
+        valid                    = success || result == "fail";
+        if (valid && success != (reply_errno == 0))
+            valid = false;
     }
-    complete(ok ? BAMBU_NETWORK_SUCCESS : BAMBU_NETWORK_ERR_CONNECTION_TO_SERVER_FAILED, ok ? payload : std::string());
-    return true;
+    if (valid) {
+        const auto running_it = files_it->find("running");
+        if (running_it != files_it->end()) {
+            if (!running_it->is_boolean())
+                valid = false;
+            else if (running_it->get<bool>() && !success)
+                valid = false; // running acknowledges accepted work, never a failure
+        }
+    }
+
+    if (!valid) {
+        BOOST_LOG_TRIVIAL(warning) << "Orca diagnostic: malformed files reply sequence_id=" << sequence_id
+                                   << " dev_id=" << dev_id;
+        complete(BAMBU_NETWORK_ERR_INVALID_RESULT, {});
+        return FilesReplyOutcome::malformed;
+    }
+
+    if (!success) {
+        BOOST_LOG_TRIVIAL(warning) << "Orca diagnostic: files reply failed sequence_id=" << sequence_id
+                                   << " dev_id=" << dev_id << " errno=" << reply_errno;
+        complete(ORCA_NETWORK_ERR_REQUEST_FAILED, {});
+        return FilesReplyOutcome::failed;
+    }
+
+    // err_code is optional and does not change the outcome. A valid nonzero value names
+    // an additional device error the catalogue handler reports even for a success; zero
+    // and invalid values are ignored, never turned into a failure.
+    const auto    err_code_it = files_it->find("err_code");
+    std::uint32_t err_code    = 0;
+    const bool    has_device_error =
+        err_code_it != files_it->end() && read_uint32(*err_code_it, err_code) && err_code != 0;
+
+    complete(BAMBU_NETWORK_SUCCESS, payload);
+    return has_device_error ? FilesReplyOutcome::success_with_err_code : FilesReplyOutcome::success;
 }
 
 // List the printer's G-code files over the LAN MQTT files.list command — the same

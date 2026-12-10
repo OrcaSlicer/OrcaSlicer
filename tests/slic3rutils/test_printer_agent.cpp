@@ -467,7 +467,7 @@ TEST_CASE("orca.printer_agent binding surface", "[integration][Python]")
     // The base class every printer-agent plugin subclasses.
     REQUIRE(py::hasattr(pa, "PrinterAgentBase"));
     py::object base = pa.attr("PrinterAgentBase");
-    for (const char* method : { "get_agent_info", "connect_printer", "disconnect_printer",
+    for (const char* method : { "get_agent_info", "initialize_error_lookup", "lookup_error", "connect_printer", "disconnect_printer",
                                 "send_message", "send_message_to_printer",
                                 "command_ams_refresh_rfid", "command_ams_calibrate",
                                 "command_ams_select_tray", "command_start_camera",
@@ -497,6 +497,21 @@ TEST_CASE("orca.printer_agent binding surface", "[integration][Python]")
     py::object camera_mode = pa.attr("CameraStreamMode");
     CHECK(py::hasattr(camera_mode, "HTTPS"));
     CHECK_FALSE(py::hasattr(camera_mode, "WebRTC"));
+
+    REQUIRE(py::hasattr(pa, "PrinterErrorKind"));
+    py::object error_kind = pa.attr("PrinterErrorKind");
+    CHECK(py::hasattr(error_kind, "HMS"));
+    CHECK(py::hasattr(error_kind, "Dialog"));
+
+    REQUIRE(py::hasattr(pa, "PrinterErrorQuery"));
+    py::object error_query = pa.attr("PrinterErrorQuery")();
+    CHECK(py::hasattr(error_query, "allow_network"));
+
+    REQUIRE(py::hasattr(pa, "PrinterErrorInfo"));
+    py::object error_info = pa.attr("PrinterErrorInfo")();
+    CHECK(py::hasattr(error_info, "message"));
+    CHECK(py::hasattr(error_info, "buttons"));
+    CHECK(py::hasattr(error_info, "wiki_url"));
 
     // Plugin-type enum exposed at module root (host reads it without the GIL).
     CHECK(py::hasattr(orca, "PluginType"));

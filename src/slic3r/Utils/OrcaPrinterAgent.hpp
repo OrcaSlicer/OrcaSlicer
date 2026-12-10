@@ -15,6 +15,7 @@
 #include <memory>
 #include <thread>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace Slic3r { class ICloudServiceAgent; }
@@ -22,6 +23,17 @@ namespace Slic3r { class ICloudServiceAgent; }
 namespace Slic3r {
 
 class OrcaCloudServiceAgent;
+
+// What an inbound files.* report did to a pending request. Every outcome except
+// `not_matched` settles the request. `failed` and `success_with_err_code` continue to
+// the machine sink for the GUI's catalogue handler.
+enum class FilesReplyOutcome {
+    not_matched,           // not a files.* reply, or no pending request matches sequence + device
+    success,               // matched, consistent success: the request completed with the reply payload
+    success_with_err_code, // matched success carrying an additional device error to report
+    failed,                // matched, consistent failure: the reply still needs the catalogue handler
+    malformed,             // matched, but result/errno are absent, mistyped or contradictory
+};
 
 /**
  * OrcaPrinterAgent - OrcaSonar MQTT printer agent.
@@ -133,6 +145,17 @@ public:
     // Test-only: the same for the (independent) cloud selection epoch.
     void bump_cloud_generation_for_test() { ++m_cloud_generation; }
 
+    // Test-only: register a pending files.* request without a live connection. The entry
+    // lasts until a matching reply consumes it or the agent is destroyed; no timeout
+    // watchdog is started, so a test must keep whatever its callback captures alive as
+    // long as the entry.
+    void register_files_reply_for_test(const std::string& dev_id, const std::string& sequence_id,
+                                       std::function<void(int, const std::string&)> complete)
+    {
+        std::lock_guard<std::mutex> lock(m_files_replies->mutex);
+        m_files_replies->entries[sequence_id] = FilesReply{dev_id, std::move(complete)};
+    }
+
     FilamentSyncMode get_filament_sync_mode() const override { return FilamentSyncMode::subscription; }
 
 protected:
@@ -225,9 +248,16 @@ protected:
     int send_files_request(const std::string& dev_id, const std::string& command, nlohmann::json fields,
                            std::function<void(int result, const std::string& payload)> complete);
 
-    // Consume an inbound report that answers a pending files.* request. Returns true
-    // when it matched, so the caller does not forward it to the machine-state sink.
-    bool try_consume_files_reply(const std::string& dev_id, const std::string& payload);
+    // Settle a pending files.* request with an inbound report matched by sequence_id
+    // and device. A matched reply is validated as an OPCP reply: it must carry a
+    // non-empty string `command` (the spec echoes the request's command; it is not
+    // compared), and `result` must be success with errno 0 or fail with a nonzero
+    // unsigned 32-bit errno. A success completes with the payload; a valid nonzero
+    // err_code on it keeps the reply for the catalogue handler. A malformed reply
+    // fails with BAMBU_NETWORK_ERR_INVALID_RESULT, and a valid failure fails with
+    // ORCA_NETWORK_ERR_REQUEST_FAILED so the caller can forward it to the GUI's
+    // catalogue handler instead of reporting a connection failure.
+    FilesReplyOutcome try_consume_files_reply(const std::string& dev_id, const std::string& payload);
 
     // Test hook: the ws:// URL connect_printer built for the current LAN session ("" if none).
     std::string lan_connection_target() const;

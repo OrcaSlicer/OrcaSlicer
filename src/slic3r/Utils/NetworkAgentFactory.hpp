@@ -142,6 +142,13 @@ public:
                                       const std::string&                                                            log_dir);
 
     /**
+     * The cached instance for `id`, or nullptr when that agent has not been created. Creates
+     * nothing. Used to resolve per-device state, such as error lookup, by the agent id stored
+     * on the device rather than by the currently selected agent.
+     */
+    static std::shared_ptr<IPrinterAgent> find_cached_printer_agent(const std::string& id);
+
+    /**
      * The agents that may discover in the background: every registered agent's cached instance. Each
      * one's discovers_on_lan() then decides whether it scans, so an agent scans without a preset having
      * selected it. Creates nothing.

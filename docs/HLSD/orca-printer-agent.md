@@ -270,7 +270,7 @@ command is in the [command summary](../OPCP/opcp/05-commands.md#summary).
 | `info.get_capabilities` | Yes | Connect only |
 | `pushing.start` | LAN only | The silence probe; the cloud leg swallows it instead of publishing |
 | `print.pause`, `print.resume`, `print.stop` | Yes | Device page: pause while running, resume while paused, stop after a confirmation; `resume` and `stop` with `err` and `param` `"reserve"` from error-dialog buttons |
-| `system.uiop` | Yes | Closing the error dialog, with the current `print_error` |
+| `system.uiop` | Yes | Closing a numeric error dialog. A status dialog sends the error it still shows; a command-error dialog sends the current `print_error`. A raw status error sends no acknowledgement |
 | `print.clean_print_error`, `print.idle_ignore`, `print.ignore`, `print.buzzer_ctrl` | Gated | A button of the error dialog ([The error dialog](#the-error-dialog)) |
 | `print.set_bed_temp` | Gated | As `command_set_bed()` above |
 | `print.set_nozzle_temp` | Yes | Nozzle target on the device page |
@@ -313,7 +313,7 @@ meets few of them:
   O-series model ids; `print.extrusion_cali_sel` only through the Bambu agent.
 - The remaining device-layer commands outside the protocol (`print.set_airduct`, the nozzle-rack
   commands, `camera.ipcam_get_media_info` and others) reach a Printer unchanged when their control is
-  shown, and a Printer answers them `-19`
+  shown, and a Printer answers an unsupported command with `errno 2147500034` (`0x80004002`)
   ([Commands outside the protocol](../OPCP/opcp/05-commands.md#commands-outside-the-protocol)).
   `print.ams_reset` and `print.ams_filament_drying` are refused locally unless the manifest lists them.
 
@@ -325,9 +325,11 @@ Every message from either session reaches the device layer through the agent, wh
 the way:
 
 1. A `files.*` message whose string `sequence_id` and device match a pending file request completes that
-   request and goes no further. It is not printer state, and it therefore does not count as a sign of
-   life. The capture log records it as consumed
-   ([Where traffic is captured](printer-comm-log.md#where-traffic-is-captured)).
+   request. A plain success or a malformed matched reply is consumed there and goes no further, so it is
+   not printer state and does not count as a sign of life; the capture log records it as consumed
+   ([Where traffic is captured](printer-comm-log.md#where-traffic-is-captured)). A well-formed failure,
+   or a success carrying a nonzero `err_code`, still goes on to the device layer after the request is
+   settled, so the shared OPCP reply handler can show its catalogue message.
 2. A `push_status` from the selected LAN printer updates the agent's camera state from
    `ipcam.stream_mode` ([Camera](#camera)).
 3. A `get_capabilities` reply refreshes the capability cache, and its first tool with a positive
@@ -344,8 +346,9 @@ The device layer keeps one merged document per printer
 ([Full snapshots and diffs](../OPCP/opcp/04-status-reporting.md#full-snapshots-and-diffs)). A report
 with `msg` 0 replaces it, a report with `msg` 1 is merged into it, and a report without `msg` is taken as
 a full snapshot; any other `msg`, `"0"` and `"1"` as strings included, drops the report. A diff that
-arrives before any full snapshot is discarded; after more than five in a row the device layer asks for
-`pushing.pushall`, within the 3 s gap. Fields absent from a later full snapshot keep their last parsed
+arrives before any full snapshot is discarded. After more than five failed diffs since the last
+successful diff, the device layer asks for `pushing.pushall`. A diff-triggered request less than 3 s
+after the previous request is dropped. Fields absent from a later full snapshot keep their last parsed
 value, except storage (`sdcard`), which then reads as no storage, the layer total and the queue position.
 
 Fields are read with typed reads: a field of the wrong JSON type ends the parse of its block, and an
@@ -365,17 +368,26 @@ without `sn`, makes the device layer request the version again, and a `"fail"` r
 ### The error dialog
 
 The device page reads `print_error` about once a second while it is shown and opens the error dialog
-when the value changes to a new positive one ([L-SLICER-21](#l-slicer-21)), showing the code as
-`XXXX-XXXX` and a message on the job panel. A reply with a positive `err_code` to one of the app's own
-`print` or `upgrade` commands opens the same dialog. Closing the dialog sends `system.uiop` `close`.
+when the value changes to a new active error ([L-SLICER-21](#l-slicer-21)), showing its code or raw
+value and a message on the job panel. A numeric error is a nonzero unsigned 32-bit code; any other
+value is carried as a raw identity. A command reply with a nonzero `err_code` opens a separate
+device-error dialog. For a failed OPCP reply with a distinct `errno`, the dialog also shows the
+command failure. Failures without a device-error dialog are shown as notifications. A deliberately
+suppressed device error does not hide a command failure. Closing a numeric status-error dialog for
+the error it still shows, or a numeric command-error dialog with the current `print_error`, sends
+`system.uiop` `close`; a raw identity, or a status error that changed while the dialog was open,
+sends no acknowledgement. A raw status dialog offers only navigation and a plain dismissal, never a
+printer action.
 
-Texts and action buttons come from the error catalogue, keyed by the first three characters of the
-device id. Catalogues for Bambu serial prefixes ship in `resources/hms/`; others are fetched online only
-while the Bambu network plug-in is enabled and stealth mode is off. A device id such as
-`printer-0a1b2c3d4e` has no catalogue, so the dialog says "Unknown error." and offers no button, apart
-from eight AMS codes that always get *Retry* and *OK*; *OK* sends `print.clean_print_error` and
-`system.uiop`. Health items (`hms`) find their descriptions the same way
-([Errors](../OPCP/opcp/04-status-reporting.md#errors)).
+For error text, the device layer asks the owning printer agent, then the advertised model's vendor
+catalogue, then Orca's bundled catalogue, using the numeric code or raw identity as the key. If no
+source has it, the dialog shows an unknown error and that value. Health items (`hms`) use the same
+lookup order ([Errors](../OPCP/opcp/04-status-reporting.md#errors)). Vendor resources live in
+`resources/hms/<vendor>/`, and Orca's fallback lives in `resources/hms/orca/`.
+
+The Bambu agent handles its own serial-prefix-specific catalogues, updates and action data. It
+fetches updates only when the Bambu network plug-in is enabled and stealth mode is off. Other
+agents may supply their own messages; the default agent lookup and update hooks do nothing.
 
 ### Firmware update
 
@@ -524,8 +536,9 @@ at most four of each at a time.
 On the LAN a thumbnail is `GET /files/thumbnail` without credentials, with a 5 s connect and 15 s total
 timeout; `200` is the image, `404` means none, and a failed card is not asked again. Through the Cloud it
 is a `files.thumbnails` request for one path with `max_width` 64 and `max_bytes` 40960. A failed
-`files.*` request shows nothing of its `reason`, which goes to the log. Printing a stored file sends
-`print.gcode_file` with its path, a leading `/` removed, on the same session.
+`files.*` reply follows the command-error presentation above; its `reason` is shown as bounded plain supplementary text.
+Printing a stored file
+sends `print.gcode_file` with its path, a leading `/` removed, on the same session.
 
 ## Camera
 
@@ -661,7 +674,7 @@ reviewed; this section states the behaviour the Cloud already serves.
 | Printer list and presence | Yes, with presence from the last checkpoint ([L-SLICER-11](#l-slicer-11)) |
 | Live status | Yes, on the account session |
 | Control (pause, resume, stop, temperatures, other commands) | Yes, the same commands on the account session; one the Cloud refuses is reported to the user from its relay reply |
-| Print | Uploads the G-code and calls the print job's `/start` route |
+| Print | Uploads through the pre-signed PUT, or through the single-request POST when the pre-signed upload endpoint answers 503 with OPCP code `0x87004018` (stored with `stage=false` and `start=false`), then calls the print job's `/start` route; acceptance means the command was accepted, not that printing has started |
 | Store-only send | No Cloud path; the LAN upload when the address is known |
 | File browser and thumbnails | Yes: `files.list`, `files.metadata`, `files.delete`, `files.thumbnails` |
 | Camera | Yes, over WebRTC |
@@ -714,7 +727,7 @@ removed when the behaviour is fixed. OPCP states only the rules; these entries a
 
 | Behaviour | Effect | What a Printer should do |
 | --- | --- | --- |
-| With a Bambu vendor printer preset, loading from any external spool sends `print.ams_change_filament` with `ams_id` and `target` 254, the first tool's spool included. | The Printer is told to load from the second tool's external spool, which a single-tool Printer does not have. | Follow [Slot identity](../OPCP/opcp/06-filament.md#slot-identity) and refuse an address it does not have with `errno -19` rather than guess ([`print.ams_change_filament`](../OPCP/opcp/06-filament.md#printams_change_filament--load-or-unload)). |
+| With a Bambu vendor printer preset, loading from any external spool sends `print.ams_change_filament` with `ams_id` and `target` 254, the first tool's spool included. | The Printer is told to load from the second tool's external spool, which a single-tool Printer does not have. | Follow [Slot identity](../OPCP/opcp/06-filament.md#slot-identity) and refuse an address it does not have with `errno 2231386114` (`0x85004002`) rather than guess ([`print.ams_change_filament`](../OPCP/opcp/06-filament.md#printams_change_filament--load-or-unload)). |
 
 ### L-SLICER-16
 

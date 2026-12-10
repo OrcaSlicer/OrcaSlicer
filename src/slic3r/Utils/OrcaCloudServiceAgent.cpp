@@ -1258,27 +1258,6 @@ int OrcaCloudServiceAgent::set_printer_status_callback(OnMessageFn fn)
     return BAMBU_NETWORK_SUCCESS;
 }
 
-int OrcaCloudServiceAgent::send_printer_command(const std::string& dev_id, const std::string& body)
-{
-    BOOST_LOG_TRIVIAL(info) << "Orca diagnostic: send_printer_command dev_id=" << dev_id
-                            << " body_bytes=" << body.size() << " logged_in=" << is_user_login();
-    if (dev_id.empty() || !is_user_login()) {
-        BOOST_LOG_TRIVIAL(warning) << "Orca diagnostic: send_printer_command rejected";
-        return BAMBU_NETWORK_ERR_INVALID_HANDLE;
-    }
-
-    const std::string path = std::string(ORCA_CLOUD_PRINTER) + "/" + dev_id + "/commands";
-    std::string  response;
-    unsigned int http_code = 0;
-    int          result    = http_post(path, body, &response, &http_code);
-    BOOST_LOG_TRIVIAL(info) << "OrcaCloudServiceAgent: command dev=" << dev_id
-                            << " http=" << http_code << " result=" << result
-                            << " response_bytes=" << response.size();
-    return (result == BAMBU_NETWORK_SUCCESS && http_code >= 200 && http_code < 300)
-               ? BAMBU_NETWORK_SUCCESS
-               : BAMBU_NETWORK_ERR_CONNECT_FAILED;
-}
-
 int OrcaCloudServiceAgent::post_cloud_request(const std::string& path,
                                               const std::string& body,
                                               std::string* response_body,
@@ -1338,6 +1317,37 @@ int OrcaCloudServiceAgent::post_cloud_request(const std::string& path,
 
     return (res.success && res.status >= 200 && res.status < 300) ? BAMBU_NETWORK_SUCCESS
                                                                   : BAMBU_NETWORK_ERR_CONNECT_FAILED;
+}
+
+int OrcaCloudServiceAgent::send_printer_command(const std::string& dev_id, const std::string& body, CloudRequestError* error)
+{
+    if (error)
+        *error = CloudRequestError{};
+
+    BOOST_LOG_TRIVIAL(info) << "Orca diagnostic: send_printer_command dev_id=" << dev_id
+                            << " body_bytes=" << body.size() << " logged_in=" << is_user_login();
+    if (dev_id.empty() || !is_user_login()) {
+        BOOST_LOG_TRIVIAL(warning) << "Orca diagnostic: send_printer_command rejected";
+        return BAMBU_NETWORK_ERR_INVALID_HANDLE;
+    }
+
+    const std::string path = std::string(ORCA_CLOUD_PRINTER) + "/" + dev_id + "/commands";
+    std::string  response;
+    unsigned int http_code = 0;
+    int          result    = post_cloud_request(path, body, &response, &http_code);
+    const bool   failed    = result != BAMBU_NETWORK_SUCCESS || http_code < 200 || http_code >= 300;
+    if (failed && error) {
+        error->http_code = http_code;
+        parse_cloud_request_error(response, error);
+    }
+    BOOST_LOG_TRIVIAL(info) << "OrcaCloudServiceAgent: command dev=" << dev_id
+                            << " http=" << http_code << " result=" << result
+                            << " response_bytes=" << response.size();
+    // post_cloud_request keeps print/command refusals out of the generic HTTP-error
+    // callback, which the GUI treats as a preset sync conflict; only a surviving 401
+    // reaches it, for logout. The reply's OPCP code is what makes the failure actionable,
+    // so it rides the out parameter instead.
+    return failed ? cloud_http_failure_result(http_code) : BAMBU_NETWORK_SUCCESS;
 }
 
 bool OrcaCloudServiceAgent::parse_cloud_request_error(const std::string& body, CloudRequestError* error)

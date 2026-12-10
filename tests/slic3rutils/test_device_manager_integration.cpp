@@ -22,6 +22,7 @@
 #include <slic3r/GUI/DeviceCore/DevConfigUtil.h>
 #include <slic3r/GUI/DeviceCore/DevManager.h>
 #include <slic3r/GUI/DeviceManager.hpp>
+#include <slic3r/GUI/DeviceErrorDialog.hpp>
 #include <slic3r/GUI/DeviceCore/DevFilaSystem.h>
 #include <slic3r/GUI/DeviceCore/DevChamber.h>
 #include <slic3r/GUI/DeviceCore/DevCtrl.h>
@@ -44,6 +45,7 @@
 #include <slic3r/Utils/NetworkAgentFactory.hpp>
 #include <slic3r/Utils/OrcaCloudServiceAgent.hpp>
 #include <slic3r/Utils/OrcaPrinterAgent.hpp>
+#include <slic3r/Utils/json_diff.hpp>
 
 #include <nlohmann/json.hpp>
 
@@ -550,6 +552,62 @@ TEST_CASE("Model recognition follows the live registry and keeps Bambu legacy al
         CHECK(DevPrinterConfigUtil::resolve_printer_model_id("Bambu Lab P1P") == "C11");
     }
     CHECK(DevPrinterConfigUtil::resolve_printer_model_id("C11").empty());
+}
+
+TEST_CASE("An installed model resolves to its preset vendor", "[DeviceManager][integration]")
+{
+    const ScopedPrinterModelRegistry registry({{"C11", {"C11", "Bambu Lab P1P"}, "BBL"},
+                                               {"Qidi-Q2", {"Qidi-Q2", "Qidi Q2"}, "Qidi"}});
+
+    CHECK(DevPrinterConfigUtil::resolve_printer_vendor_id("C11") == "BBL");
+    CHECK(DevPrinterConfigUtil::resolve_printer_vendor_id("Bambu Lab P1P") == "BBL");
+    CHECK(DevPrinterConfigUtil::resolve_printer_vendor_id("Qidi Q2") == "Qidi");
+}
+
+TEST_CASE("An unknown or unadvertised model has no preset vendor", "[DeviceManager][integration]")
+{
+    const ScopedPrinterModelRegistry registry({{"C11", {"C11", "Bambu Lab P1P"}, "BBL"}});
+
+    CHECK(DevPrinterConfigUtil::resolve_printer_vendor_id("").empty());
+    CHECK(DevPrinterConfigUtil::resolve_printer_vendor_id("NewModel").empty());
+    // The legacy Bambu name maps to a canonical id, but that id is not installed here.
+    CHECK(DevPrinterConfigUtil::resolve_printer_vendor_id("3DPrinter-X1").empty());
+}
+
+TEST_CASE("A model claimed by two vendors resolves to no vendor", "[DeviceManager][integration]")
+{
+    const ScopedPrinterModelRegistry registry({{"ModelX", {"ModelX"}, "VendorA"},
+                                               {"ModelX", {"ModelX"}, "VendorB"}});
+
+    CHECK(DevPrinterConfigUtil::resolve_printer_model_id("ModelX") == "ModelX");
+    CHECK(DevPrinterConfigUtil::resolve_printer_vendor_id("ModelX").empty());
+}
+
+TEST_CASE("A model alias shared by two vendors does not confer a vendor", "[DeviceManager][integration]")
+{
+    const ScopedPrinterModelRegistry registry({{"A-1", {"A-1", "Shared Name"}, "VendorA"},
+                                               {"B-1", {"B-1", "Shared Name"}, "VendorB"}});
+
+    CHECK(DevPrinterConfigUtil::resolve_printer_model_id("Shared Name").empty());
+    CHECK(DevPrinterConfigUtil::resolve_printer_vendor_id("Shared Name").empty());
+    CHECK(DevPrinterConfigUtil::resolve_printer_vendor_id("A-1") == "VendorA");
+    CHECK(DevPrinterConfigUtil::resolve_printer_vendor_id("B-1") == "VendorB");
+}
+
+TEST_CASE("A model registered without a vendor has no preset vendor", "[DeviceManager][integration]")
+{
+    const ScopedPrinterModelRegistry registry({{"C11", {"C11", "Bambu Lab P1P"}}});
+
+    CHECK(DevPrinterConfigUtil::resolve_printer_model_id("C11") == "C11");
+    CHECK(DevPrinterConfigUtil::resolve_printer_vendor_id("C11").empty());
+}
+
+TEST_CASE("A Bambu legacy model name resolves through the installed vendor", "[DeviceManager][integration]")
+{
+    const ScopedPrinterModelRegistry registry({{"BL-P002", {"BL-P002"}, "BBL"}});
+
+    CHECK(DevPrinterConfigUtil::resolve_printer_vendor_id("3DPrinter-X1") == "BBL");
+    CHECK(DevPrinterConfigUtil::resolve_printer_vendor_id("BL-P002") == "BBL");
 }
 
 TEST_CASE("A capability report advertises its printer model without capability flags", "[DeviceManager][integration]")
@@ -1556,4 +1614,423 @@ TEST_CASE("Selecting a preset migrates only the saved name of the same printer m
     const auto& saved = config.get_local_machines().at(machine.get_dev_id());
     CHECK(saved.printer_type == expected_model);
     CHECK(saved.printer_agent_id == owner);
+}
+
+// The device page's error dialog is driven by these report transitions: the shown code
+// and the supplementary text for that code. This covers the input side; the wx dialog's
+// open/hide policy has no testable seam here.
+TEST_CASE("A non-Bambu printer error report updates the dialog's code and text", "[DeviceManager][Errors][integration]")
+{
+    ConnectedPrinter p("RUNNING");
+    p.printer.printer_agent_id = "integration-agent";
+
+    // A first error sets the code and stores the extra text.
+    p.printer.parse_json("", R"({"print":{"command":"push_status","msg":0,"print_error":1342177281,"message":"first detail"}})", false);
+    CHECK(p.printer.print_error == 1342177281u);
+    CHECK(p.printer.m_opcp_error_message == "first detail");
+
+    // Repeating the same code with new detail updates the text.
+    p.printer.parse_json("", R"({"print":{"command":"push_status","msg":0,"print_error":1342177281,"message":"second detail"}})", false);
+    CHECK(p.printer.print_error == 1342177281u);
+    CHECK(p.printer.m_opcp_error_message == "second detail");
+
+    // A new code clears the old text until the new report supplies its own.
+    p.printer.parse_json("", R"({"print":{"command":"push_status","msg":0,"print_error":1342177282}})", false);
+    CHECK(p.printer.print_error == 1342177282u);
+    CHECK(p.printer.m_opcp_error_message.empty());
+
+    // A full snapshot without the field clears a previously shown detail for the same code.
+    p.printer.parse_json("", R"({"print":{"command":"push_status","msg":0,"print_error":1342177282,"message":"third detail"}})", false);
+    REQUIRE(p.printer.m_opcp_error_message == "third detail");
+    p.printer.parse_json("", R"({"print":{"command":"push_status","msg":0,"print_error":1342177282}})", false);
+    CHECK(p.printer.m_opcp_error_message.empty());
+
+    // A non-string detail is not presented as diagnostic text.
+    p.printer.parse_json("", R"({"print":{"command":"push_status","msg":0,"print_error":1342177281,"message":7}})", false);
+    CHECK(p.printer.print_error == 1342177281u);
+    CHECK(p.printer.m_opcp_error_message.empty());
+
+    // Zero clears both the code and its text.
+    p.printer.parse_json("", R"({"print":{"command":"push_status","msg":0,"print_error":1342177281,"message":"stale detail"}})", false);
+    REQUIRE(p.printer.m_opcp_error_message == "stale detail");
+    p.printer.parse_json("", R"({"print":{"command":"push_status","msg":0,"print_error":0,"message":"stale detail"}})", false);
+    CHECK(p.printer.print_error == 0u);
+    CHECK(p.printer.m_opcp_error_message.empty());
+}
+
+TEST_CASE("A non-numeric printer error report keeps a visible text identity", "[DeviceManager][Errors][integration]")
+{
+    ConnectedPrinter p("RUNNING");
+    p.printer.printer_agent_id = "integration-agent";
+
+    // A string identity is not folded into a numeric code.
+    p.printer.parse_json("", R"({"print":{"command":"push_status","msg":0,"print_error":"E-42","message":"door open"}})", false);
+    CHECK(p.printer.print_error == 0u);
+    CHECK(p.printer.m_print_error_raw == "E-42");
+    CHECK(p.printer.m_opcp_error_message == "door open");
+    CHECK(p.printer.has_print_error());
+
+    // Repeating the same identity with new detail updates the text.
+    p.printer.parse_json("", R"({"print":{"command":"push_status","msg":0,"print_error":"E-42","message":"door still open"}})", false);
+    CHECK(p.printer.print_error == 0u);
+    CHECK(p.printer.m_print_error_raw == "E-42");
+    CHECK(p.printer.m_opcp_error_message == "door still open");
+
+    // A new identity clears the old detail until its own report supplies one.
+    p.printer.parse_json("", R"({"print":{"command":"push_status","msg":0,"print_error":"E-43"}})", false);
+    CHECK(p.printer.m_print_error_raw == "E-43");
+    CHECK(p.printer.m_opcp_error_message.empty());
+
+    // An empty string is still an identity, not "no error".
+    p.printer.parse_json("", R"({"print":{"command":"push_status","msg":0,"print_error":""}})", false);
+    CHECK(p.printer.m_print_error_raw == "\"\"");
+    CHECK(p.printer.has_print_error());
+
+    // An invalid numeric identity is shown verbatim too.
+    p.printer.parse_json("", R"({"print":{"command":"push_status","msg":0,"print_error":-1}})", false);
+    CHECK(p.printer.print_error == 0u);
+    CHECK(p.printer.m_print_error_raw == "-1");
+
+    // A structured identity is shown as its compact JSON rather than discarded.
+    p.printer.parse_json("", R"({"print":{"command":"push_status","msg":0,"print_error":{"code":"E-9"}}})", false);
+    CHECK(p.printer.m_print_error_raw == R"({"code":"E-9"})");
+
+    // A valid numeric code returns to the numeric path and drops the raw identity.
+    p.printer.parse_json("", R"({"print":{"command":"push_status","msg":0,"print_error":1342177281,"message":"numeric detail"}})", false);
+    CHECK(p.printer.print_error == 1342177281u);
+    CHECK(p.printer.m_print_error_raw.empty());
+    CHECK(p.printer.m_opcp_error_message == "numeric detail");
+
+    // Zero clears the identity.
+    p.printer.parse_json("", R"({"print":{"command":"push_status","msg":0,"print_error":0,"message":"stale"}})", false);
+    CHECK(p.printer.print_error == 0u);
+    CHECK(p.printer.m_print_error_raw.empty());
+    CHECK_FALSE(p.printer.has_print_error());
+    CHECK(p.printer.m_opcp_error_message.empty());
+}
+
+TEST_CASE("A rejected status diff does not publish a text error identity", "[DeviceManager][Errors][integration]")
+{
+    ConnectedPrinter p("RUNNING");
+    p.printer.printer_agent_id     = "integration-agent";
+    p.printer.m_print_error_raw    = "kept";
+    p.printer.m_print_error_img_id = "kept-img";
+    p.printer.m_opcp_error_message = "kept detail";
+
+    // No full snapshot has been seen, so the diff cannot be merged and is rejected.
+    const int result = p.printer.parse_json(
+        "", R"({"print":{"command":"push_status","msg":1,"print_error":"rejected","message":"rejected detail","err2":{"img_id":"rejected-img"}}})", false);
+
+    CHECK(result == -1);
+    CHECK(p.printer.print_error == 0u);
+    CHECK(p.printer.m_print_error_raw == "kept");
+    CHECK(p.printer.m_print_error_img_id == "kept-img");
+    CHECK(p.printer.m_opcp_error_message == "kept detail");
+}
+
+TEST_CASE("An accepted status diff moves between numeric and text error identities",
+          "[DeviceManager][Errors][integration]")
+{
+    ConnectedPrinter p("RUNNING");
+    p.printer.printer_agent_id = "integration-agent";
+
+    REQUIRE(p.printer.parse_json(
+                "", R"({"print":{"command":"push_status","msg":0,"print_error":1342177281,"message":"numeric detail"}})", false) == 0);
+    REQUIRE(p.printer.print_error == 1342177281u);
+    REQUIRE(p.printer.m_opcp_error_message == "numeric detail");
+
+    // A diff can replace the code with a text identity and its own message.
+    REQUIRE(p.printer.parse_json(
+                "", R"({"print":{"command":"push_status","msg":1,"print_error":"E-7","message":"text detail"}})", false) == 0);
+    CHECK(p.printer.print_error == 0u);
+    CHECK(p.printer.m_print_error_raw == "E-7");
+    CHECK(p.printer.m_opcp_error_message == "text detail");
+
+    // A later numeric diff with its own message returns to the numeric path
+    // without dropping that message.
+    REQUIRE(p.printer.parse_json(
+                "", R"({"print":{"command":"push_status","msg":1,"print_error":1342177282,"message":"numeric diff detail"}})", false) == 0);
+    CHECK(p.printer.print_error == 1342177282u);
+    CHECK(p.printer.m_print_error_raw.empty());
+    CHECK(p.printer.m_opcp_error_message == "numeric diff detail");
+
+    // A numeric diff that changes the code without a message clears the old text.
+    REQUIRE(p.printer.parse_json(
+                "", R"({"print":{"command":"push_status","msg":1,"print_error":1342177283}})", false) == 0);
+    CHECK(p.printer.print_error == 1342177283u);
+    CHECK(p.printer.m_print_error_raw.empty());
+    CHECK(p.printer.m_opcp_error_message.empty());
+
+    // Zero clears the error.
+    REQUIRE(p.printer.parse_json("", R"({"print":{"command":"push_status","msg":1,"print_error":0}})", false) == 0);
+    CHECK(p.printer.print_error == 0u);
+    CHECK(p.printer.m_print_error_raw.empty());
+    CHECK_FALSE(p.printer.has_print_error());
+}
+
+TEST_CASE("A raw error identity filters printer actions from the dialog", "[DeviceManager][Errors][integration]")
+{
+    using Dialog = Slic3r::GUI::DeviceErrorDialog;
+
+    const std::vector<int> numeric_actions = {
+        Dialog::STOP_PRINTING, Dialog::REMOVE_CLOSE_BTN, Dialog::OK_BUTTON};
+    CHECK(Dialog::filter_actions_for_identity(numeric_actions, true) == numeric_actions);
+
+    const std::vector<int> command_only = {Dialog::STOP_PRINTING, Dialog::REMOVE_CLOSE_BTN};
+    const std::vector<int> safe_ok      = {Dialog::OK_BUTTON};
+    CHECK(Dialog::filter_actions_for_identity(command_only, false) == safe_ok);
+
+    const std::vector<int> navigation = {Dialog::CHECK_ASSISTANT, Dialog::JUMP_TO_LIVEVIEW,
+                                         Dialog::REMOVE_CLOSE_BTN};
+    const std::vector<int> navigation_with_ok = {Dialog::CHECK_ASSISTANT, Dialog::JUMP_TO_LIVEVIEW,
+                                                 Dialog::OK_BUTTON};
+    CHECK(Dialog::filter_actions_for_identity(navigation, false) == navigation_with_ok);
+
+    const std::vector<int> with_cancel = {Dialog::CANCEL, Dialog::STOP_PRINTING,
+                                          Dialog::REMOVE_CLOSE_BTN};
+    const std::vector<int> cancel_only = {Dialog::CANCEL};
+    CHECK(Dialog::filter_actions_for_identity(with_cancel, false) == cancel_only);
+
+    const std::vector<int> rack = {Dialog::OK_JUMP_RACK, Dialog::STOP_PRINTING};
+    const std::vector<int> rack_only = {Dialog::OK_JUMP_RACK};
+    CHECK(Dialog::filter_actions_for_identity(rack, false) == rack_only);
+
+    const std::vector<int> no_actions;
+    CHECK(Dialog::filter_actions_for_identity(no_actions, false) == safe_ok);
+}
+
+TEST_CASE("A status dialog sends only while its numeric identity still matches",
+          "[DeviceManager][Errors][integration]")
+{
+    using Dialog = Slic3r::GUI::DeviceErrorDialog;
+
+    CHECK(Dialog::displayed_identity_matches(100, true, "", 100));
+    CHECK_FALSE(Dialog::displayed_identity_matches(100, true, "E-9", 0));
+    CHECK_FALSE(Dialog::displayed_identity_matches(100, true, "", 0));
+    CHECK_FALSE(Dialog::displayed_identity_matches(100, true, "", 200));
+    CHECK_FALSE(Dialog::displayed_identity_matches(0, true, "", 0));
+    CHECK_FALSE(Dialog::displayed_identity_matches(100, false, "", 100));
+}
+
+TEST_CASE("A changed printer error replaces its own failure snapshot",
+          "[DeviceManager][Errors][integration]")
+{
+    ConnectedPrinter p("RUNNING");
+    p.printer.printer_agent_id = "integration-agent";
+
+    // A full snapshot attaches its captured frame.
+    REQUIRE(p.printer.parse_json(
+                "", R"({"print":{"command":"push_status","msg":0,"print_error":100,"err2":{"img_id":"A"}}})", false) == 0);
+    REQUIRE(p.printer.print_error == 100u);
+    REQUIRE(p.printer.m_print_error_img_id == "A");
+
+    // The same identity without a new frame keeps the previous one.
+    REQUIRE(p.printer.parse_json(
+                "", R"({"print":{"command":"push_status","msg":0,"print_error":100}})", false) == 0);
+    CHECK(p.printer.m_print_error_img_id == "A");
+
+    // A diff with a new code but no frame must not inherit the old frame.
+    REQUIRE(p.printer.parse_json(
+                "", R"({"print":{"command":"push_status","msg":1,"print_error":200}})", false) == 0);
+    CHECK(p.printer.print_error == 200u);
+    CHECK(p.printer.m_print_error_img_id.empty());
+
+    // A same-identity diff may attach its own fresh frame.
+    REQUIRE(p.printer.parse_json(
+                "", R"({"print":{"command":"push_status","msg":1,"print_error":200,"err2":{"img_id":"B"}}})", false) == 0);
+    CHECK(p.printer.m_print_error_img_id == "B");
+
+    // A same-identity diff without a frame keeps it.
+    REQUIRE(p.printer.parse_json(
+                "", R"({"print":{"command":"push_status","msg":1,"print_error":200}})", false) == 0);
+    CHECK(p.printer.m_print_error_img_id == "B");
+
+    // A raw identity change without a frame clears the old frame.
+    REQUIRE(p.printer.parse_json(
+                "", R"({"print":{"command":"push_status","msg":1,"print_error":"E-9"}})", false) == 0);
+    CHECK(p.printer.m_print_error_raw == "E-9");
+    CHECK(p.printer.m_print_error_img_id.empty());
+
+    // A same-identity diff may attach a fresh frame for the raw error.
+    REQUIRE(p.printer.parse_json(
+                "", R"({"print":{"command":"push_status","msg":1,"print_error":"E-9","err2":{"img_id":"C"}}})", false) == 0);
+    CHECK(p.printer.m_print_error_img_id == "C");
+
+    // A full snapshot with a new numeric identity replaces the frame.
+    REQUIRE(p.printer.parse_json(
+                "", R"({"print":{"command":"push_status","msg":0,"print_error":300,"err2":{"img_id":"D"}}})", false) == 0);
+    CHECK(p.printer.print_error == 300u);
+    CHECK(p.printer.m_print_error_raw.empty());
+    CHECK(p.printer.m_print_error_img_id == "D");
+
+    // A full snapshot with a new identity and no frame also clears it.
+    REQUIRE(p.printer.parse_json(
+                "", R"({"print":{"command":"push_status","msg":0,"print_error":400}})", false) == 0);
+    CHECK(p.printer.print_error == 400u);
+    CHECK(p.printer.m_print_error_img_id.empty());
+}
+
+TEST_CASE("A Bambu printer error report tracks the status message with the same full and diff rules",
+          "[DeviceManager][Errors][integration]")
+{
+    ConnectedPrinter p("RUNNING");
+    p.printer.printer_agent_id = BBL_PRINTER_AGENT_ID;
+
+    REQUIRE(p.printer.parse_json(
+                "", R"({"print":{"command":"push_status","msg":0,"print_error":1342177281,"message":"first detail"}})", false) == 0);
+    REQUIRE(p.printer.print_error == 1342177281u);
+    REQUIRE(p.printer.m_opcp_error_message == "first detail");
+
+    // A diff that carries the same code and new text updates only the text.
+    REQUIRE(p.printer.parse_json(
+                "", R"({"print":{"command":"push_status","msg":1,"print_error":1342177281,"message":"diff detail"}})", false) == 0);
+    CHECK(p.printer.print_error == 1342177281u);
+    CHECK(p.printer.m_opcp_error_message == "diff detail");
+
+    // A rejected diff must not publish the raw text it carried.
+    ConnectedPrinter rejected("RUNNING");
+    rejected.printer.printer_agent_id = BBL_PRINTER_AGENT_ID;
+    rejected.printer.print_error          = 1342177281u;
+    rejected.printer.m_opcp_error_message = "kept detail";
+    CHECK(rejected.printer.parse_json(
+              "", R"({"print":{"command":"push_status","msg":1,"print_error":1342177282,"message":"rejected detail"}})", false) == -1);
+    CHECK(rejected.printer.print_error == 1342177281u);
+    CHECK(rejected.printer.m_opcp_error_message == "kept detail");
+}
+
+TEST_CASE("Bambu legacy or inconsistent replies are not routed as OPCP replies", "[DeviceManager][Errors][integration]")
+{
+    const json legacy_negative_errno = {{"command", "ipcam_timelapse"},
+                                        {"sequence_id", "20010"},
+                                        {"result", "success"},
+                                        {"errno", -1}};
+    const json legacy_missing_errno  = {{"command", "ipcam_timelapse"},
+                                        {"sequence_id", "20010"},
+                                        {"result", "success"}};
+    const json legacy_uppercase      = {{"command", "get_version"},
+                                        {"sequence_id", "20003"},
+                                        {"result", "FAIL"},
+                                        {"errno", 0}};
+    const json legacy_success_errno  = {{"command", "get_version"},
+                                        {"sequence_id", "20003"},
+                                        {"result", "success"},
+                                        {"errno", 5}};
+    const json legacy_fail_zero      = {{"command", "get_version"},
+                                        {"sequence_id", "20003"},
+                                        {"result", "fail"},
+                                        {"errno", 0}};
+    const json legacy_running_fail   = {{"command", "get_version"},
+                                        {"sequence_id", "20003"},
+                                        {"result", "fail"},
+                                        {"errno", 5},
+                                        {"running", true}};
+    const json legacy_no_sequence    = {{"command", "upgrade_confirm"},
+                                        {"result", "success"},
+                                        {"errno", 0},
+                                        {"err_code", 50348044}};
+    const json opcp_success          = {{"command", "ipcam_timelapse"},
+                                        {"sequence_id", "20010"},
+                                        {"result", "success"},
+                                        {"errno", 0}};
+    const json opcp_failure          = {{"command", "files"},
+                                        {"sequence_id", "20010"},
+                                        {"result", "fail"},
+                                        {"errno", 5}};
+    const json opcp_pushall          = {{"command", "pushall"},
+                                        {"sequence_id", "20002"},
+                                        {"result", "success"},
+                                        {"errno", 0}};
+
+    CHECK_FALSE(should_route_agent_command_reply(BBL_PRINTER_AGENT_ID, legacy_negative_errno));
+    CHECK_FALSE(should_route_agent_command_reply(BBL_PRINTER_AGENT_ID, legacy_missing_errno));
+    CHECK_FALSE(should_route_agent_command_reply(BBL_PRINTER_AGENT_ID, legacy_uppercase));
+    CHECK_FALSE(should_route_agent_command_reply(BBL_PRINTER_AGENT_ID, legacy_success_errno));
+    CHECK_FALSE(should_route_agent_command_reply(BBL_PRINTER_AGENT_ID, legacy_fail_zero));
+    CHECK_FALSE(should_route_agent_command_reply(BBL_PRINTER_AGENT_ID, legacy_running_fail));
+    CHECK_FALSE(should_route_agent_command_reply(BBL_PRINTER_AGENT_ID, legacy_no_sequence));
+    CHECK(should_route_agent_command_reply(BBL_PRINTER_AGENT_ID, opcp_success));
+    CHECK(should_route_agent_command_reply(BBL_PRINTER_AGENT_ID, opcp_failure));
+    CHECK(should_route_agent_command_reply(BBL_PRINTER_AGENT_ID, opcp_pushall));
+
+    // Non-Bambu replies always reach the handler, so malformed OPCP still reports.
+    CHECK(should_route_agent_command_reply("integration-agent", legacy_negative_errno));
+    CHECK(should_route_agent_command_reply("integration-agent", legacy_uppercase));
+}
+
+TEST_CASE("A rejected status diff leaves the shown printer error text unchanged", "[DeviceManager][Errors][integration]")
+{
+    ConnectedPrinter p("RUNNING");
+    p.printer.printer_agent_id     = "integration-agent";
+    p.printer.print_error          = 1342177281u;
+    p.printer.m_opcp_error_message = "kept detail";
+
+    // No full snapshot has been seen, so the diff cannot be merged and is rejected.
+    // Its raw new code and text must not be saved.
+    const int result = p.printer.parse_json(
+        "", R"({"print":{"command":"push_status","msg":1,"print_error":1342177282,"message":"rejected detail"}})", false);
+
+    CHECK(result == -1);
+    CHECK(p.printer.print_error == 1342177281u);
+    CHECK(p.printer.m_opcp_error_message == "kept detail");
+}
+
+TEST_CASE("An accepted status diff commits the printer error text from its raw fields", "[DeviceManager][Errors][integration]")
+{
+    ConnectedPrinter p("RUNNING");
+    p.printer.printer_agent_id = "integration-agent";
+
+    REQUIRE(p.printer.parse_json(
+                "", R"({"print":{"command":"push_status","msg":0,"print_error":1342177281,"message":"first detail"}})", false) == 0);
+    REQUIRE(p.printer.m_opcp_error_message == "first detail");
+
+    // A diff that omits the error keeps the text shown for the same code.
+    REQUIRE(p.printer.parse_json("", R"({"print":{"command":"push_status","msg":1,"mc_print_percent":55}})", false) == 0);
+    CHECK(p.printer.print_error == 1342177281u);
+    CHECK(p.printer.m_opcp_error_message == "first detail");
+
+    // A diff that carries a new code and text commits both.
+    REQUIRE(p.printer.parse_json(
+                "", R"({"print":{"command":"push_status","msg":1,"print_error":1342177282,"message":"diff detail"}})", false) == 0);
+    CHECK(p.printer.print_error == 1342177282u);
+    CHECK(p.printer.m_opcp_error_message == "diff detail");
+}
+
+TEST_CASE("A baseless status diff requests a full snapshot only after six failures",
+          "[DeviceManager][Errors][integration]")
+{
+    json_diff diff;
+    json      merged;
+    const json baseless = {{"print", {{"command", "push_status"}, {"msg", 1}, {"print_error", 7}}}};
+
+    // Each of the first five baseless diffs fails without asking for a snapshot.
+    for (int i = 0; i < 5; ++i) {
+        CHECK(diff.diff2all(baseless, merged) == -1);
+        CHECK_FALSE(diff.is_need_request());
+    }
+
+    // The sixth consecutive failure crosses the threshold and asks for one.
+    CHECK(diff.diff2all(baseless, merged) == -1);
+    CHECK(diff.is_need_request());
+
+    // A full snapshot becomes the new base; only a successfully merged diff
+    // clears the pending request.
+    json snapshot = {{"print", {{"command", "push_status"}, {"msg", 0}, {"print_error", 7}}}};
+    diff.diff2all_base_reset(snapshot);
+
+    const json update = {{"print", {{"command", "push_status"}, {"msg", 1}, {"mc_print_percent", 42}}}};
+    CHECK(diff.diff2all(update, merged) == 0);
+    CHECK_FALSE(diff.is_need_request());
+    CHECK(merged["print"]["print_error"] == 7);
+    CHECK(merged["print"]["mc_print_percent"] == 42);
+}
+
+TEST_CASE("Full-snapshot requests keep the request throttle", "[DeviceManager][Errors][integration]")
+{
+    ConnectedPrinter p("IDLE");
+    REQUIRE(p.printer.command_request_push_all(true) == 0);
+    REQUIRE(p.agent->sent.size() == 1);
+
+    // The next default request is inside the three-second window and is dropped.
+    CHECK(p.printer.command_request_push_all() == -1);
+    CHECK(p.agent->sent.size() == 1);
 }

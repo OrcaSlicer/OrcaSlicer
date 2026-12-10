@@ -55,6 +55,22 @@ struct Probe : OrcaPrinterAgent {
     using OrcaPrinterAgent::wait_for_lan_session;
 };
 
+// Records the one completion of a registered files.* request.
+struct FilesReplyProbe {
+    int         calls     = 0;
+    int         result    = 0;
+    std::string payload;
+
+    std::function<void(int, const std::string&)> callback()
+    {
+        return [this](int r, const std::string& p) {
+            ++calls;
+            result  = r;
+            payload = p;
+        };
+    }
+};
+
 // Records the LAN connect statuses an agent reports, so a test can wait for one.
 struct LocalConnectLog {
     std::mutex              mutex;
@@ -534,9 +550,224 @@ TEST_CASE("OrcaPrinterAgent::parse_files_thumbnail_reply is empty for malformed 
 
 TEST_CASE("OrcaPrinterAgent::try_consume_files_reply ignores reports it did not request", "[OrcaPrinterAgent]") {
     Probe agent("/tmp");
-    CHECK_FALSE(agent.try_consume_files_reply("dev-1", R"({"print": {"command": "push_status"}})"));
-    CHECK_FALSE(agent.try_consume_files_reply("dev-1", R"({"files": {"command": "list"}})"));  // no sequence_id
-    CHECK_FALSE(agent.try_consume_files_reply("dev-1", R"({"files": {"command": "list", "sequence_id": "999"}})"));  // not pending
+    CHECK(agent.try_consume_files_reply("dev-1", "not json") == Slic3r::FilesReplyOutcome::not_matched);
+    CHECK(agent.try_consume_files_reply("dev-1", R"({"print": {"command": "push_status"}})") ==
+          Slic3r::FilesReplyOutcome::not_matched);
+    CHECK(agent.try_consume_files_reply("dev-1", R"({"files": "nope"})") ==
+          Slic3r::FilesReplyOutcome::not_matched);  // not an object
+    CHECK(agent.try_consume_files_reply("dev-1", R"({"files": {"command": "list"}})") ==
+          Slic3r::FilesReplyOutcome::not_matched);  // no sequence_id
+    CHECK(agent.try_consume_files_reply("dev-1", R"({"files": {"command": "list", "sequence_id": 42}})") ==
+          Slic3r::FilesReplyOutcome::not_matched);  // sequence_id is not a string
+    CHECK(agent.try_consume_files_reply("dev-1", R"({"files": {"command": "list", "sequence_id": "999"}})") ==
+          Slic3r::FilesReplyOutcome::not_matched);  // not pending
+}
+
+TEST_CASE("OrcaPrinterAgent consumes a consistent files.* success reply", "[OrcaPrinterAgent]") {
+    FilesReplyProbe reply_probe;
+    Probe           agent("/tmp");
+    const std::string reply =
+        R"({"files":{"command":"list","sequence_id":"20010","result":"success","errno":0}})";
+
+    agent.register_files_reply_for_test("dev-1", "20010", reply_probe.callback());
+    CHECK(agent.try_consume_files_reply("dev-1", reply) == Slic3r::FilesReplyOutcome::success);
+    CHECK(reply_probe.calls == 1);
+    CHECK(reply_probe.result == BAMBU_NETWORK_SUCCESS);
+    CHECK(reply_probe.payload == reply);
+}
+
+TEST_CASE("OrcaPrinterAgent rejects a malformed files.* reply as an invalid result", "[OrcaPrinterAgent]") {
+    Probe agent("/tmp");
+    const std::vector<std::string> replies = {
+        // command is required, non-empty and a string; it need not equal the pending request's.
+        R"({"files":{"sequence_id":"20010","result":"success","errno":0}})",
+        R"({"files":{"command":"","sequence_id":"20010","result":"success","errno":0}})",
+        R"({"files":{"command":7,"sequence_id":"20010","result":"success","errno":0}})",
+        R"({"files":{"command":null,"sequence_id":"20010","result":"success","errno":0}})",
+        // result and errno must agree: success is 0, fail is nonzero.
+        R"({"files":{"command":"list","sequence_id":"20010","result":"success","errno":5}})",
+        R"({"files":{"command":"list","sequence_id":"20010","result":"fail","errno":0}})",
+        // missing result or errno
+        R"({"files":{"command":"list","sequence_id":"20010","result":"success"}})",
+        R"({"files":{"command":"list","sequence_id":"20010","errno":5}})",
+        // wrong type
+        R"({"files":{"command":"list","sequence_id":"20010","result":1,"errno":0}})",
+        R"({"files":{"command":"list","sequence_id":"20010","result":"fail","errno":"5"}})",
+        // negative, fractional and wider-than-32-bit errno
+        R"({"files":{"command":"list","sequence_id":"20010","result":"fail","errno":-1}})",
+        R"({"files":{"command":"list","sequence_id":"20010","result":"fail","errno":1.5}})",
+        R"({"files":{"command":"list","sequence_id":"20010","result":"fail","errno":4294967296}})",
+        // unknown result word
+        R"({"files":{"command":"list","sequence_id":"20010","result":"ok","errno":0}})",
+        // running acknowledges accepted work, never a failure; it must be a boolean.
+        R"({"files":{"command":"list","sequence_id":"20010","result":"fail","errno":5,"running":true}})",
+        R"({"files":{"command":"list","sequence_id":"20010","result":"success","errno":0,"running":"yes"}})",
+    };
+
+    for (const std::string& reply : replies) {
+        FilesReplyProbe reply_probe;
+        agent.register_files_reply_for_test("dev-1", "20010", reply_probe.callback());
+        CHECK(agent.try_consume_files_reply("dev-1", reply) == Slic3r::FilesReplyOutcome::malformed);
+        CHECK(reply_probe.calls == 1);
+        CHECK(reply_probe.result == BAMBU_NETWORK_ERR_INVALID_RESULT);
+        CHECK(reply_probe.payload.empty());
+    }
+}
+
+TEST_CASE("OrcaPrinterAgent reports a consistent files.* failure as a request failure", "[OrcaPrinterAgent]") {
+    Probe agent("/tmp");
+    const std::vector<std::string> replies = {
+        // The command is validated as a string, not compared with the pending request.
+        // err_code adds device detail but never overrides the failed outcome.
+        R"({"files":{"command":"delete","sequence_id":"20010","result":"fail","errno":5,"err_code":50348044}})",
+        R"({"files":{"command":"metadata","sequence_id":"20010","result":"fail","errno":4294967295}})",  // UINT32_MAX
+    };
+
+    for (const std::string& reply : replies) {
+        FilesReplyProbe reply_probe;
+        agent.register_files_reply_for_test("dev-1", "20010", reply_probe.callback());
+        CHECK(agent.try_consume_files_reply("dev-1", reply) == Slic3r::FilesReplyOutcome::failed);
+        CHECK(reply_probe.calls == 1);
+        CHECK(reply_probe.result == ORCA_NETWORK_ERR_REQUEST_FAILED);
+        CHECK(reply_probe.result != BAMBU_NETWORK_ERR_CONNECTION_TO_SERVER_FAILED);
+        CHECK(reply_probe.payload.empty());
+    }
+}
+
+TEST_CASE("OrcaPrinterAgent forwards a valid files.* failure but consumes success and malformed replies", "[OrcaPrinterAgent]") {
+    std::vector<std::string> forwarded;
+    std::vector<std::string> local_forwarded;
+    FilesReplyProbe          failure_probe;
+    FilesReplyProbe          success_probe;
+    FilesReplyProbe          malformed_probe;
+    FilesReplyProbe          local_failure_probe;
+    Probe                    agent("/tmp");
+    agent.set_on_message_fn([&](std::string, std::string p) { forwarded.push_back(std::move(p)); });
+    agent.set_on_local_message_fn([&](std::string, std::string p) { local_forwarded.push_back(std::move(p)); });
+
+    const std::string failure = R"({"files":{"command":"list","sequence_id":"20010","result":"fail","errno":5,"err_code":50348044}})";
+    agent.register_files_reply_for_test("dev-1", "20010", failure_probe.callback());
+    agent.deliver_to_sink("dev-1", failure, /*local=*/false);
+    CHECK(failure_probe.calls == 1);
+    CHECK(failure_probe.result == ORCA_NETWORK_ERR_REQUEST_FAILED);
+    REQUIRE(forwarded.size() == 1);
+    CHECK(forwarded[0] == failure);
+    CHECK(local_forwarded.empty());
+
+    // The LAN sink takes the same path, so the GUI handler sees a LAN failure too.
+    const std::string local_failure = R"({"files":{"command":"delete","sequence_id":"20013","result":"fail","errno":19}})";
+    agent.register_files_reply_for_test("dev-1", "20013", local_failure_probe.callback());
+    agent.deliver_to_sink("dev-1", local_failure, /*local=*/true);
+    CHECK(local_failure_probe.calls == 1);
+    CHECK(local_failure_probe.result == ORCA_NETWORK_ERR_REQUEST_FAILED);
+    REQUIRE(local_forwarded.size() == 1);
+    CHECK(local_forwarded[0] == local_failure);
+    CHECK(forwarded.size() == 1);
+
+    const std::string success = R"({"files":{"command":"list","sequence_id":"20011","result":"success","errno":0}})";
+    agent.register_files_reply_for_test("dev-1", "20011", success_probe.callback());
+    agent.deliver_to_sink("dev-1", success, /*local=*/false);
+    CHECK(success_probe.calls == 1);
+    CHECK(success_probe.result == BAMBU_NETWORK_SUCCESS);
+    CHECK(forwarded.size() == 1);
+    CHECK(local_forwarded.size() == 1);
+
+    const std::string malformed = R"({"files":{"command":"list","sequence_id":"20012","result":"success","errno":7}})";
+    agent.register_files_reply_for_test("dev-1", "20012", malformed_probe.callback());
+    agent.deliver_to_sink("dev-1", malformed, /*local=*/false);
+    CHECK(malformed_probe.calls == 1);
+    CHECK(malformed_probe.result == BAMBU_NETWORK_ERR_INVALID_RESULT);
+    CHECK(forwarded.size() == 1);
+    CHECK(local_forwarded.size() == 1);
+}
+
+TEST_CASE("OrcaPrinterAgent forwards a successful files.* reply only for a valid nonzero err_code", "[OrcaPrinterAgent]") {
+    std::vector<std::string> forwarded;
+    std::vector<std::string> local_forwarded;
+    FilesReplyProbe          outcome_probe;
+    FilesReplyProbe          cloud_probe;
+    FilesReplyProbe          lan_probe;
+    FilesReplyProbe          invalid_delivery_probe;
+    Probe                    agent("/tmp");
+    agent.set_on_message_fn([&](std::string, std::string p) { forwarded.push_back(std::move(p)); });
+    agent.set_on_local_message_fn([&](std::string, std::string p) { local_forwarded.push_back(std::move(p)); });
+
+    // A success with a valid nonzero err_code still settles the request as a success and
+    // asks the catalogue handler to report the additional device error.
+    const std::string outcome_reply =
+        R"({"files":{"command":"list","sequence_id":"20020","result":"success","errno":0,"err_code":50348044}})";
+    agent.register_files_reply_for_test("dev-1", "20020", outcome_probe.callback());
+    CHECK(agent.try_consume_files_reply("dev-1", outcome_reply) == Slic3r::FilesReplyOutcome::success_with_err_code);
+    CHECK(outcome_probe.calls == 1);
+    CHECK(outcome_probe.result == BAMBU_NETWORK_SUCCESS);
+    CHECK(outcome_probe.payload == outcome_reply);
+
+    const std::string cloud_reply =
+        R"({"files":{"command":"list","sequence_id":"20021","result":"success","errno":0,"err_code":50348044}})";
+    agent.register_files_reply_for_test("dev-1", "20021", cloud_probe.callback());
+    agent.deliver_to_sink("dev-1", cloud_reply, /*local=*/false);
+    CHECK(cloud_probe.calls == 1);
+    CHECK(cloud_probe.result == BAMBU_NETWORK_SUCCESS);
+    CHECK(cloud_probe.payload == cloud_reply);
+    REQUIRE(forwarded.size() == 1);
+    CHECK(forwarded[0] == cloud_reply);
+    CHECK(local_forwarded.empty());
+
+    // The LAN sink takes the same path.
+    const std::string lan_reply =
+        R"({"files":{"command":"delete","sequence_id":"20022","result":"success","errno":0,"err_code":50348044}})";
+    agent.register_files_reply_for_test("dev-1", "20022", lan_probe.callback());
+    agent.deliver_to_sink("dev-1", lan_reply, /*local=*/true);
+    CHECK(lan_probe.calls == 1);
+    CHECK(lan_probe.result == BAMBU_NETWORK_SUCCESS);
+    CHECK(lan_probe.payload == lan_reply);
+    REQUIRE(local_forwarded.size() == 1);
+    CHECK(local_forwarded[0] == lan_reply);
+    CHECK(forwarded.size() == 1);
+
+    // Zero or an invalid err_code is not an additional device error: the reply stays a
+    // consumed success and the optional detail is ignored, never made a failure.
+    const std::vector<std::string> no_detail = {
+        R"({"files":{"command":"list","sequence_id":"20023","result":"success","errno":0,"err_code":0}})",
+        R"({"files":{"command":"list","sequence_id":"20023","result":"success","errno":0,"err_code":-1}})",
+        R"({"files":{"command":"list","sequence_id":"20023","result":"success","errno":0,"err_code":"42"}})",
+        R"({"files":{"command":"list","sequence_id":"20023","result":"success","errno":0,"err_code":1.5}})",
+        R"({"files":{"command":"list","sequence_id":"20023","result":"success","errno":0,"err_code":4294967296}})",
+        R"({"files":{"command":"list","sequence_id":"20023","result":"success","errno":0,"err_code":null}})",
+    };
+    for (const std::string& reply : no_detail) {
+        FilesReplyProbe reply_probe;
+        agent.register_files_reply_for_test("dev-1", "20023", reply_probe.callback());
+        CHECK(agent.try_consume_files_reply("dev-1", reply) == Slic3r::FilesReplyOutcome::success);
+        CHECK(reply_probe.calls == 1);
+        CHECK(reply_probe.result == BAMBU_NETWORK_SUCCESS);
+        CHECK(reply_probe.payload == reply);
+    }
+
+    // The sink also stays untouched when an invalid detail is present in an otherwise
+    // successful reply.
+    const std::string invalid_delivery_reply =
+        R"({"files":{"command":"list","sequence_id":"20024","result":"success","errno":0,"err_code":-1}})";
+    agent.register_files_reply_for_test("dev-1", "20024", invalid_delivery_probe.callback());
+    agent.deliver_to_sink("dev-1", invalid_delivery_reply, /*local=*/false);
+    CHECK(invalid_delivery_probe.result == BAMBU_NETWORK_SUCCESS);
+    CHECK(forwarded.size() == 1);
+    CHECK(local_forwarded.size() == 1);
+}
+
+TEST_CASE("OrcaPrinterAgent matches a files.* reply by sequence and device", "[OrcaPrinterAgent]") {
+    FilesReplyProbe reply_probe;
+    Probe           agent("/tmp");
+    const std::string reply = R"({"files":{"command":"list","sequence_id":"20010","result":"success","errno":0}})";
+
+    agent.register_files_reply_for_test("dev-1", "20010", reply_probe.callback());
+    // Another device's report must not settle this request.
+    CHECK(agent.try_consume_files_reply("dev-2", reply) == Slic3r::FilesReplyOutcome::not_matched);
+    CHECK(reply_probe.calls == 0);
+    // The pending request survives and the right device completes it.
+    CHECK(agent.try_consume_files_reply("dev-1", reply) == Slic3r::FilesReplyOutcome::success);
+    CHECK(reply_probe.calls == 1);
+    CHECK(reply_probe.result == BAMBU_NETWORK_SUCCESS);
 }
 
 TEST_CASE("OrcaPrinterAgent::parse_files_metadata_reply parses the metadata fields", "[OrcaPrinterAgent]") {
@@ -721,8 +952,8 @@ TEST_CASE("an engaged mapping is refused when the connector never advertised fil
 }
 
 // The Cloud /start route forwards the map into print.project_file, gated by its own
-// manifest key. A mapped Cloud print is refused visibly, with the OPCP code for an
-// unavailable mapping, rather than started with the map dropped.
+// manifest key. A mapped Cloud print is refused visibly, with the catalogue code for
+// an unavailable mapping, rather than started with the map dropped.
 TEST_CASE("an engaged mapping is refused for a cloud print without project_file_mapping", "[OrcaPrinterAgent]") {
     Probe agent("/tmp");
     agent.set_cloud_agent(std::make_shared<Slic3r::OrcaCloudServiceAgent>("/tmp"));

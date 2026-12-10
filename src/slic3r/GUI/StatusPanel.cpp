@@ -21,6 +21,7 @@
 #include <boost/algorithm/string/replace.hpp>
 #include <cassert>
 #include <cstddef>
+#include <cstdint>
 #include <ctime>
 #include "slic3r/GUI/DeviceManager.hpp"
 #include "slic3r/GUI/DeviceCore/DevExtruderSystem.h"
@@ -58,6 +59,7 @@
 #include "slic3r/GUI/GUI_Utils.hpp"
 #include <set>
 #include "libslic3r/libslic3r.h"
+#include <slic3r/GUI/DeviceErrorText.hpp>
 #include <slic3r/GUI/Widgets/ProgressDialog.hpp>
 #include <wx/colour.h>
 #include <string>
@@ -3153,7 +3155,7 @@ void StatusPanel::on_print_error_clean(wxCommandEvent &event)
     error_info_reset();
     skip_print_error = obj->print_error;
     char buf[32];
-    ::sprintf(buf, "%08X", skip_print_error);
+    ::sprintf(buf, "%08X", static_cast<unsigned>(skip_print_error));
     BOOST_LOG_TRIVIAL(info) << "skip_print_error: " << buf;
     before_error_code = obj->print_error;
 }
@@ -3365,28 +3367,95 @@ void StatusPanel::show_recenter_dialog() {
 }
 
 
+void StatusPanel::destroy_error_dialog()
+{
+    if (m_print_error_dlg) {
+        m_print_error_dlg->prepare_for_destroy();
+        m_print_error_dlg->Destroy();
+        m_print_error_dlg = nullptr;
+    }
+}
+
+void StatusPanel::synchronize_error_dialog(MachineObject* selected)
+{
+    const std::string device = selected ? selected->get_dev_id() : std::string();
+
+    if (m_error_dialog_device != device) {
+        // The selected printer changed, including to none: drop the previous
+        // printer's dialog without acknowledging it and forget its comparison.
+        destroy_error_dialog();
+        m_error_dialog_device = device;
+        m_error_dialog_message.clear();
+        m_last_print_error = 0;
+        m_last_print_error_raw.clear();
+        error_info_reset();
+        return;
+    }
+
+    // A printer whose error cleared has no status dialog, even while another
+    // monitor page is being shown. A text identity is still an active error.
+    if (selected && !selected->has_print_error()) {
+        destroy_error_dialog();
+        m_error_dialog_message.clear();
+        m_last_print_error = 0;
+        m_last_print_error_raw.clear();
+        error_info_reset();
+    }
+}
+
 void StatusPanel::update_error_message()
 {
     if (!obj) return;
 
-    static int last_error = -1;
+    synchronize_error_dialog(obj);
 
-    if (obj->print_error <= 0) {
+    if (!obj->has_print_error()) {
         error_info_reset();
-    } else if (obj->print_error != last_error) {
-        /* clear old dialog */
-        if (m_print_error_dlg) { delete m_print_error_dlg; }
-
-        /* show device error message*/
-        m_print_error_dlg = new DeviceErrorDialog(obj, this);
-        wxString error_msg = m_print_error_dlg->show_error_code(obj->print_error);
-        BOOST_LOG_TRIVIAL(info) << "print error: device error code = "<< obj->print_error;
-
-        /* show error message on task panel */
-        if(!error_msg.IsEmpty()) { m_project_task_panel->show_error_msg(error_msg); }
+        m_last_print_error = 0;
+        m_last_print_error_raw.clear();
+        return;
     }
 
-    last_error = obj->print_error;
+    const bool identity_changed = obj->print_error != m_last_print_error ||
+                                  obj->m_print_error_raw != m_last_print_error_raw;
+    if (identity_changed) {
+        /* clear old dialog */
+        destroy_error_dialog();
+
+        /* show device error message; a text identity has no numeric code */
+        m_print_error_dlg = new DeviceErrorDialog(obj, this);
+        m_print_error_dlg->set_error_origin(DeviceErrorOrigin::Status);
+        wxString error_msg = obj->m_print_error_raw.empty()
+            ? m_print_error_dlg->show_error_code(obj->print_error)
+            : m_print_error_dlg->show_error_identity(obj->m_print_error_raw);
+        m_error_dialog_message = obj->m_opcp_error_message;
+        if (obj->m_print_error_raw.empty())
+            BOOST_LOG_TRIVIAL(info) << "print error: device error code = " << obj->print_error;
+        else
+            BOOST_LOG_TRIVIAL(info) << "print error: device error identity is non-numeric";
+
+        /* show error message on task panel; a suppressed entry clears the old text */
+        if (!error_msg.IsEmpty())
+            m_project_task_panel->show_error_msg(error_msg);
+        else
+            error_info_reset();
+    } else if (m_error_dialog_message != obj->m_opcp_error_message) {
+        // Same error with changed supplementary text: refresh the presentation
+        // without reopening a dialog the user has dismissed.
+        m_error_dialog_message = obj->m_opcp_error_message;
+        if (m_print_error_dlg) {
+            wxString error_msg = obj->m_print_error_raw.empty()
+                ? m_print_error_dlg->update_opcp_message(obj->print_error)
+                : m_print_error_dlg->update_opcp_message(obj->m_print_error_raw);
+            if (!error_msg.IsEmpty())
+                m_project_task_panel->show_error_msg(error_msg);
+            else
+                error_info_reset();
+        }
+    }
+
+    m_last_print_error = obj->print_error;
+    m_last_print_error_raw = obj->m_print_error_raw;
 }
 
 void StatusPanel::show_printing_status(bool ctrl_area, bool temp_area)

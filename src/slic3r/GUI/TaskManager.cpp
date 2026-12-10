@@ -7,6 +7,12 @@
 #include "MainFrame.hpp"
 #include "GUI_App.hpp"
 #include "I18N.hpp"
+#include "slic3r/GUI/format.hpp"
+#include "slic3r/GUI/Plater.hpp"
+#include "slic3r/GUI/DeviceCore/DevManager.h"
+#include "slic3r/GUI/Jobs/PrintJob.hpp"
+#include "slic3r/GUI/NotificationManager.hpp"
+#include "slic3r/Utils/OrcaCloudPrintError.hpp"
 
 #include <cassert>
 #include <boost/log/trivial.hpp>
@@ -103,6 +109,38 @@ TaskStateInfo::TaskStateInfo(PrintParams param)
             GUI::wxGetApp().mainframe->CallAfter([]() {
                 GUI::wxGetApp().show_dialog(_L("The printing task exceeds the limit, supporting a maximum of 6 printers."));
             });
+        }
+
+        // An Orca Cloud refusal arrives as a marked PrintingStageERROR payload. Other
+        // agents also use this stage with their own codes, so only the marked format is
+        // interpreted. The notification is queued to the GUI thread; the regular
+        // single-printer path reports through PrintJob, and this path is the
+        // multi-printer one, so the same failure is never shown twice.
+        if (stage == PrintingStageERROR) {
+            if (const auto marked = OrcaCloudPrintError::parse(msg)) {
+                const std::string dev_id      = m_params.dev_id;
+                const std::string device_name = m_params.dev_name.empty() ? m_params.dev_id : m_params.dev_name;
+                const uint32_t    code        = marked->code;
+                const unsigned    http        = marked->http_status;
+                GUI::wxGetApp().CallAfter([dev_id, device_name, code, http] {
+                    if (GUI::wxGetApp().is_closing())
+                        return;
+                    DeviceManager* manager = GUI::wxGetApp().getDeviceManager();
+                    MachineObject* obj     = manager ? manager->get_my_machine(dev_id) : nullptr;
+                    const wxString error   = GUI::cloud_print_error_text(obj, code, http);
+                    // TRN: A Cloud print-job request failed on a named printer. %1% is the
+                    // printer name, %2% is the error text, which includes its full code.
+                    const wxString text = GUI::format_wxstr(_L("Print job failed on %1%: %2%"), wxString::FromUTF8(device_name), error);
+                    if (GUI::Plater* plater = GUI::wxGetApp().plater()) {
+                        if (GUI::NotificationManager* notifications = plater->get_notification_manager()) {
+                            notifications->push_notification(GUI::NotificationType::CustomNotification,
+                                                             GUI::NotificationManager::NotificationLevel::ErrorNotificationLevel,
+                                                             text.utf8_string());
+                        }
+                    }
+                });
+                return;
+            }
         }
 
         const int StagePercentPoint[(int)PrintingStageFinished + 1] = {

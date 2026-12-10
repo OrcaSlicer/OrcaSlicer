@@ -14,6 +14,7 @@
 #include <memory>
 #include <string>
 #include <thread>
+#include <vector>
 
 #include <catch2/catch_test_macros.hpp>
 #include "plugin_test_utils.hpp"
@@ -68,9 +69,10 @@ Agent make_agent(const std::string& body)
 }
 
 // One operation per return type and dispatch shape; the rest share their macro.
-const std::string OPERATIONS[] = {"get_agent_info", "disconnect_printer", "start_discovery", "get_user_selected_machine",
-                                  "get_filament_sync_mode", "install_device_cert", "start_local_print", "request_bind_ticket",
-                                  "get_printer_web_url", "get_printer_admin_url"};
+const std::string OPERATIONS[] = {"get_agent_info", "initialize_error_lookup", "lookup_error", "disconnect_printer",
+                                  "start_discovery", "get_user_selected_machine", "get_filament_sync_mode",
+                                  "install_device_cert", "start_local_print", "request_bind_ticket", "get_printer_web_url",
+                                  "get_printer_admin_url"};
 
 // What NetworkAgent answers when no printer agent is set.
 void check_answers_like_no_agent(IPrinterAgent& agent)
@@ -78,6 +80,8 @@ void check_answers_like_no_agent(IPrinterAgent& agent)
     std::string ticket = "untouched";
 
     CHECK(agent.get_agent_info().id.empty());
+    CHECK_NOTHROW(agent.initialize_error_lookup("dev", "model", "en", false));
+    CHECK_FALSE(agent.lookup_error(PrinterErrorQuery{}).has_value());
     CHECK(agent.disconnect_printer() == -1);
     CHECK_FALSE(agent.start_discovery(true, false));
     CHECK(agent.get_user_selected_machine().empty());
@@ -166,6 +170,12 @@ TEST_CASE("A working printer agent's answers reach the host unchanged", "[Plugin
     py::gil_scoped_acquire gil;
 
     auto agent = make_agent("    def get_agent_info(self): return orca.printer_agent.AgentInfo('id', 'name', '1', 'description')\n"
+                            "    def lookup_error(self, query):\n"
+                            "        info = orca.printer_agent.PrinterErrorInfo()\n"
+                            "        info.message = 'agent message'\n"
+                            "        info.image = '/tmp/agent.png'\n"
+                            "        info.buttons = [5, 11]\n"
+                            "        return info\n"
                             "    def disconnect_printer(self): return 7\n"
                             "    def start_discovery(self, start, sending): return start and not sending\n"
                             "    def get_user_selected_machine(self): return 'machine'\n"
@@ -182,6 +192,18 @@ TEST_CASE("A working printer agent's answers reach the host unchanged", "[Plugin
     detectResult detect;
 
     CHECK(agent->get_agent_info().id == "id");
+    PrinterErrorQuery query;
+    query.kind = PrinterErrorKind::hms;
+    const auto error_info = agent->lookup_error(query);
+    REQUIRE(error_info.has_value());
+    REQUIRE(error_info->message.has_value());
+    CHECK(*error_info->message == "agent message");
+    REQUIRE(error_info->image.has_value());
+    CHECK(*error_info->image == "/tmp/agent.png");
+    REQUIRE(error_info->buttons.has_value());
+    REQUIRE(error_info->buttons->size() == 2);
+    CHECK((*error_info->buttons)[0] == 5);
+    CHECK((*error_info->buttons)[1] == 11);
     CHECK(agent->disconnect_printer() == 7);
     CHECK(agent->start_discovery(true, false));
     CHECK(agent->get_user_selected_machine() == "machine");

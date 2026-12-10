@@ -1,5 +1,6 @@
 #include "OPCPCommands.hpp"
 
+#include <cstdint>
 #include <cstdio>
 #include <string>
 #include <vector>
@@ -38,7 +39,7 @@ json pushing(int sequence_id, const std::string& command) { return Slic3r::OPCP:
 namespace system {
 json get_access_code(int sequence_id) { return command("system", "get_access_code", sequence_id); }
 
-json close_print_error_dialog(int sequence_id, int print_error)
+json close_print_error_dialog(int sequence_id, uint32_t print_error)
 {
     json j                = command("system", "uiop", sequence_id);
     j["system"]["name"]   = "print_error";
@@ -111,7 +112,7 @@ json with_param(const char* name, int sequence_id, const std::string& param)
 }
 } // namespace
 
-json clean_print_error(int sequence_id, const std::string& subtask_id, int print_error)
+json clean_print_error(int sequence_id, const std::string& subtask_id, uint32_t print_error)
 {
     json j                    = command("print", "clean_print_error", sequence_id);
     j["print"]["subtask_id"]  = subtask_id;

@@ -182,6 +182,33 @@ through its message callbacks, one for the LAN and one for the cloud relay, in t
 the Orca agent adds fields from the printer's capability manifest and consumes the replies to its own
 file requests.
 
+### Error catalogues
+
+An error lookup first asks the device's owning printer agent. If that agent has no matching
+message, the client looks in the catalogue for the vendor of the advertised model, then in the
+Orca catalogue. A missing or unrecognized model skips the vendor step. The printer's owner and
+vendor are independent: an OrcaSonar agent can own a device from another vendor.
+
+The optional `IPrinterAgent::initialize_error_lookup()` and `lookup_error()` methods provide
+per-device, per-language lookup. The default methods do no initialization and return no match.
+An agent can return an empty message as a match to suppress an error, which must not fall through
+to another catalogue. Printer-agent plugins can override the same methods.
+
+`IPrinterAgent::allows_diagnostic_network(dev_id)` reports whether an agent's own diagnostic
+sources may use the network; it defaults to true. The lookup policy applies stealth mode first,
+then the owning agent's answer, so the Bambu agent narrows it to its network plug-in preference
+(`installed_networking`) and other agents keep their sources while stealth mode is off. A device
+whose owning agent is not cached fails closed, because no agent can vouch for its remote sources.
+A denied network only removes downloads, remote images and help links: bundled and writable
+catalogues and local images remain available. The policy never lets an agent widen the global
+stealth-mode stop.
+
+Bundled catalogues live under `resources/hms/<vendor>/`; downloaded data lives in the
+corresponding writable data directory. Orca's fallback is under `resources/hms/orca/`. OPCP
+catalogues use separate `dialog` and `hms` entries with exact hexadecimal keys; matching does not
+interpret the bits in the error code. The Bambu agent owns its serial-prefix-specific files,
+download behavior and error actions.
+
 When an agent reports a connection, the device layer sends requests of its own through the same funnel:
 a full status push and the firmware versions when the local-connect callback reports a LAN connection
 up, and the access code as well when the printer-connected callback reports a cloud subscription. The

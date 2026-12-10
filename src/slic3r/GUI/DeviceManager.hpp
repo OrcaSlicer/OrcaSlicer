@@ -113,6 +113,11 @@ bool is_stringing_prone_filament(const std::string& filament_id, float nozzle_di
 // printer profile rather than resolving to no filament list at all.
 std::string resolve_filament_printer_model(const std::string& printer_type, PresetBundle* preset_bundle);
 
+// Whether a reply from this agent should go through the common OPCP command-reply
+// handler. A Bambu reply that is not a valid OPCP reply stays on its legacy path;
+// every non-Bambu reply is routed so malformed OPCP replies are still reported.
+bool should_route_agent_command_reply(const std::string& printer_agent_id, const nlohmann::json& reply);
+
 class MachineObject
 {
 private:
@@ -158,7 +163,7 @@ private:
     DevPrintOptions* m_print_options;
 
     /*HMS*/
-    DevHMS* m_hms_system;
+    DevHMS* m_hms_system = nullptr;
 
     /*Config*/
     DevConfig* m_config;
@@ -480,6 +485,8 @@ public:
     int     mc_print_stage;
     int     mc_print_sub_stage;
     int     mc_print_error_code;
+    // Diagnostic text associated with the current print_error.
+    std::string m_opcp_error_message;
     int     mc_print_line_number;
     int     mc_print_percent;       /* left print progess in percent */
     int     mc_left_time;           /* left time in seconds */
@@ -488,13 +495,20 @@ public:
     int     hw_switch_state;
     bool    is_system_printing();
 
-    int     print_error;
+    uint32_t print_error;
+    // A print_error that is not a valid uint32 keeps its text here instead of being
+    // folded into a numeric code. Empty means print_error alone identifies the error.
+    std::string m_print_error_raw;
+    bool has_print_error() const { return print_error != 0 || !m_print_error_raw.empty(); }
     std::string m_print_error_img_id;
-    static std::string get_error_code_str(int error_code);
+    static std::string get_error_code_str(uint32_t error_code);
     std::string get_print_error_str() const { return MachineObject::get_error_code_str(this->print_error); }
 
     std::unordered_set<GUI::DeviceErrorDialog*> m_command_error_code_dlgs;
-    void  add_command_error_code_dlg(int command_err, nlohmann::json action_json=nlohmann::json{});
+    // Returns false when the catalogue entry suppresses the dialog, so the caller can
+    // still surface the reply's request failure.
+    bool  add_command_error_code_dlg(uint32_t command_err, nlohmann::json action_json = nlohmann::json{},
+                                    const std::string& detail = std::string{});
 
     int     curr_layer = 0;
     int     total_layers = 0;
@@ -781,8 +795,8 @@ public:
     int command_get_version(bool with_retry = true);
     int command_request_push_all(bool request_now = false);
     int command_pushing(std::string cmd);
-    int command_clean_print_error(std::string task_id, int print_error);
-    int command_clean_print_error_uiop(int print_error);
+    int command_clean_print_error(std::string task_id, uint32_t print_error);
+    int command_clean_print_error_uiop(uint32_t print_error);
     int command_set_printer_nozzle(std::string nozzle_type, float diameter);
     int command_set_printer_nozzle2(int id, std::string nozzle_type, float diameter);
     int command_get_access_code();

@@ -2,6 +2,7 @@
 #define slic3r_StatusPanel_hpp_
 
 #include <vector>
+#include <cstdint>
 
 #include "libslic3r/ProjectTask.hpp"
 #include "DeviceManager.hpp"
@@ -40,6 +41,7 @@
 #include <wx/gbsizer.h>
 #include <wx/string.h>
 #include <wx/webrequest.h>
+#include <wx/weakref.h>
 #include <memory>
 #include <wx/webview.h>
 #include "MediaPlayCtrl.h"
@@ -661,8 +663,8 @@ public:
     wxBoxSizer *create_extruder_control(wxWindow *parent);
 
     void reset_temp_misc_control();
-    int before_error_code = 0;
-    int skip_print_error = 0;
+    uint32_t before_error_code = 0;
+    uint32_t skip_print_error = 0;
     wxBoxSizer *create_ams_group(wxWindow *parent);
     wxBoxSizer *create_settings_group(wxWindow *parent);
     wxBoxSizer* create_filament_group(wxWindow* parent);
@@ -703,7 +705,11 @@ protected:
     CalibrationDialog*   calibration_dlg {nullptr};
     AMSMaterialsSetting *m_filament_setting_dlg{nullptr};
 
-    DeviceErrorDialog* m_print_error_dlg = nullptr;
+    wxWeakRef<DeviceErrorDialog> m_print_error_dlg;
+    std::string       m_error_dialog_device;
+    std::string       m_error_dialog_message;
+    uint32_t          m_last_print_error = 0;
+    std::string       m_last_print_error_raw;
     SecondaryCheckDialog* abort_dlg = nullptr;
     SecondaryCheckDialog* con_load_dlg = nullptr;
     MessageDialog *       ctrl_e_hint_dlg             = nullptr;
@@ -759,6 +765,7 @@ protected:
     void on_subtask_abort(wxCommandEvent &event);
     void on_print_error_clean(wxCommandEvent &event);
     void error_info_reset();
+    void destroy_error_dialog();
     void show_recenter_dialog();
 
     /* axis control */
@@ -865,6 +872,10 @@ protected:
 
 public:
     void update_error_message();
+    // Keep the status dialog tied to the selected machine even when the status
+    // page is not the one being updated. Destroys a stale dialog without
+    // acknowledging it and never opens a new one.
+    void synchronize_error_dialog(MachineObject* selected);
 
 public:
     StatusPanel(wxWindow *      parent,
