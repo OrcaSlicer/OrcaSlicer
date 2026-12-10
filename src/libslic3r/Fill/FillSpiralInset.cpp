@@ -262,8 +262,27 @@ void FillSpiralInset::_fill_surface_single(const FillParams& params,
     coord_t min_spacing = scaled<coord_t>(this->spacing);
     if (min_spacing <= 0)
         return;
+    const coord_t nozzle = scaled<coord_t>(params.flow.nozzle_diameter());
+    if (ThickPolylines loops = ring_loops(expolygon, min_spacing, nozzle); !loops.empty()) {
+        ThickPolyline spiral;
+        for (ThickPolyline& loop : loops) {
+            // The end of each loop makes room for the run across to the next.
+            loop.clip_end(loop_clip_length(loop, loop.width.front()));
+            if (!loop.is_valid())
+                continue;
+            loop.width.resize(2 * loop.points.size() - 2);
+            if (!spiral.empty())
+                append(spiral.width, {spiral.width.back(), loop.width.front()});
+            append(spiral.points, std::move(loop.points));
+            append(spiral.width, std::move(loop.width));
+        }
+        if (params.fill_order != SurfaceFillOrder::Inward)
+            spiral.reverse();
+        thick_polylines_out.emplace_back(std::move(spiral));
+        return;
+    }
     // The open lines fill what the loops leave. They cannot join a spiral, so they go out as they are.
-    auto [loops, open_lines] = concentric_loops(expolygon, min_spacing);
+    auto [loops, open_lines] = concentric_loops(expolygon, min_spacing, nozzle);
     ThickPolylines spirals   = to_thick_polylines(generate_spiral_insets(params, union_pt_chained_outside_in(loops), min_spacing, expolygon), min_spacing);
     if (spirals.empty()) {
         append(thick_polylines_out, std::move(open_lines));

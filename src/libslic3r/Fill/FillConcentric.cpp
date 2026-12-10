@@ -16,6 +16,9 @@
 #include <cstddef>
 #include <limits>
 #include <libslic3r/ShortestPath.hpp>
+#include <cmath>
+#include <limits>
+#include <tuple>
 #include <utility>
 #include <vector>
 #include "libslic3r/ExtrusionEntity.hpp"
@@ -44,7 +47,69 @@ ExPolygons concentric_outline(const ExPolygons &surface, coord_t width, coord_t 
     return outline;
 }
 
-std::pair<Polygons, ThickPolylines> concentric_loops(const ExPolygon &surface, coord_t &spacing)
+// Arachne's limit on the width of a line, or that of lines set finer than it. Two lines go where one would be twice as wide.
+static double slimmest_line(coord_t spacing, coord_t nozzle) { return 0.85 * std::min(spacing, nozzle); }
+
+// Lines across a ring, from a corner of its contour to one of its hole, in order round it: the shorter of the next two each time.
+static std::vector<std::pair<Vec2d, Vec2d>> ring_spokes(const ExPolygon &ring)
+{
+    Points contour = ring.contour.points;
+    Points hole    = ring.holes.front().points;
+    std::reverse(hole.begin(), hole.end());
+    std::rotate(contour.begin(), std::min_element(contour.begin(), contour.end()), contour.end());
+    std::rotate(hole.begin(), hole.begin() + contour.front().nearest_point_index(hole), hole.end());
+    contour.push_back(contour.front());
+    hole.push_back(hole.front());
+
+    std::vector<std::pair<Vec2d, Vec2d>> spokes;
+    for (size_t i = 0, j = 0; i + 1 < contour.size() || j + 1 < hole.size();) {
+        spokes.emplace_back(contour[i].cast<double>(), (hole[j] - contour[i]).cast<double>());
+        if (j + 1 == hole.size() ||
+            (i + 1 < contour.size() && (contour[i + 1] - hole[j]).squaredNorm() < (contour[i] - hole[j + 1]).squaredNorm()))
+            ++i;
+        else
+            ++j;
+    }
+    return spokes;
+}
+
+ThickPolylines ring_loops(const ExPolygon &surface, coord_t spacing, coord_t nozzle)
+{
+    coord_t          unused = spacing;
+    const ExPolygons rings  = offset_ex(concentric_outline({surface}, spacing, unused), 0.5f * spacing);
+    if (rings.size() != 1 || rings.front().holes.size() != 1)
+        return {};
+    const ExPolygon &ring   = rings.front();
+    const auto       spokes = ring_spokes(ring);
+    const double     across = 2. * ring.area() / (ring.contour.length() + ring.holes.front().length());
+    // As many loops as keep all of them wide enough.
+    for (int count = int(std::lround(across / spacing)); count > 0; --count) {
+        ThickPolylines loops(count);
+        double         narrowest = std::numeric_limits<double>::max(), widest = 0.;
+        for (int k = 0; k < count; ++k)
+            for (size_t i = 0; i < spokes.size(); ++i) {
+                const auto &[from0, across0] = spokes[i];
+                const auto &[from1, across1] = spokes[(i + 1) % spokes.size()];
+                const Vec2d p0 = from0 + across0 * (k + 0.5) / count, p1 = from1 + across1 * (k + 0.5) / count;
+                if ((p1 - p0).norm() < SCALED_EPSILON)
+                    continue;
+                // A loop is as wide as the spokes step across it.
+                const Vec2d  step = perp(Vec2d(p1 - p0)).normalized() / count;
+                const double w0 = across0.dot(step), w1 = across1.dot(step);
+                if (loops[k].empty())
+                    loops[k].points.emplace_back(p0.cast<coord_t>());
+                loops[k].points.emplace_back(i + 1 == spokes.size() ? loops[k].points.front() : Point(p1.cast<coord_t>()));
+                append(loops[k].width, {w0, w1});
+                narrowest = std::min({narrowest, w0, w1});
+                widest    = std::max({widest, w0, w1});
+            }
+        if (const double slimmest = slimmest_line(spacing, nozzle); narrowest >= slimmest)
+            return widest <= 2. * slimmest ? loops : ThickPolylines();
+    }
+    return {};
+}
+
+std::pair<Polygons, ThickPolylines> concentric_loops(const ExPolygon &surface, coord_t &spacing, coord_t nozzle)
 {
     const ExPolygons outline = concentric_outline({surface}, spacing, spacing);
 
@@ -58,8 +123,12 @@ std::pair<Polygons, ThickPolylines> concentric_loops(const ExPolygon &surface, c
         rest = offset_ex(loop, -0.5f * spacing);
     }
     ThickPolylines lines;
-    for (const ExPolygon &gap : opening_ex(gaps, 0.1f * spacing))
-        gap.medial_axis(0.2 * spacing, 3. * spacing, &lines);
+    for (const ExPolygon &gap : opening_ex(gaps, 0.125f * nozzle))
+        gap.medial_axis(0.25 * nozzle, 3. * spacing, &lines);
+    const double slimmest = slimmest_line(spacing, nozzle);
+    for (ThickPolyline &line : lines)
+        for (coordf_t &width : line.width)
+            width = std::clamp(width, slimmest, 2. * slimmest);
     // The gap fill setting decides about the short ones.
     lines.erase(std::remove_if(lines.begin(), lines.end(), [spacing](const ThickPolyline &line) { return line.length() < 4. * spacing; }), lines.end());
     return {std::move(loops), std::move(lines)};
@@ -168,25 +237,34 @@ void FillConcentric::_fill_surface_single(const FillParams& params,
         return;
 
     if (params.density > 0.9999f && !params.dont_adjust) {
-        auto [loops, gaps] = concentric_loops(expolygon, min_spacing);
+        const coord_t  nozzle = scaled<coord_t>(params.flow.nozzle_diameter());
+        ThickPolylines paths  = ring_loops(expolygon, min_spacing, nozzle), gaps;
+        if (paths.empty()) {
+            Polygons loops;
+            std::tie(loops, gaps) = concentric_loops(expolygon, min_spacing, nozzle);
+            // Split paths using a nearest neighbor search.
+            Polylines polylines;
+            Point     last_pos(0, 0);
+            for (const Polygon &loop : loops) {
+                polylines.emplace_back(loop.split_at_index(last_pos.nearest_point_index(loop.points)));
+                last_pos = polylines.back().last_point();
+            }
+            paths = to_thick_polylines(std::move(polylines), min_spacing);
+        }
+        // Clip the paths to prevent the extruder from getting exactly on the first point of the loop.
+        for (ThickPolyline &path : paths) {
+            path.clip_end(this->loop_clipping);
+            path.width.resize(path.is_valid() ? 2 * path.points.size() - 2 : 0);
+        }
+        paths.erase(std::remove_if(paths.begin(), paths.end(), [](const ThickPolyline &path) { return path.width.empty(); }), paths.end());
+
         // Orca: a forced fill order prints the loops in strictly monotonic depth order so
         // that surfaces broken up by holes or slots cannot hop outward and back inward.
         if (params.fill_order == SurfaceFillOrder::Outward)
-            std::reverse(loops.begin(), loops.end());
-
-        // Split paths using a nearest neighbor search, and clip them to prevent the extruder from getting exactly on the first point of the loop.
-        Polylines paths;
-        Point     last_pos(0, 0);
-        for (const Polygon &loop : loops) {
-            Polyline path = loop.split_at_index(last_pos.nearest_point_index(loop.points));
-            last_pos      = path.last_point();
-            path.clip_end(this->loop_clipping);
-            if (path.is_valid())
-                paths.emplace_back(std::move(path));
-        }
-        if (params.fill_order == SurfaceFillOrder::Default)
+            std::reverse(paths.begin(), paths.end());
+        else if (params.fill_order == SurfaceFillOrder::Default)
             reorder_by_shortest_traverse(paths);
-        append(thick_polylines_out, to_thick_polylines(std::move(paths), min_spacing));
+        append(thick_polylines_out, std::move(paths));
 
         reorder_by_shortest_traverse(gaps);
         append(thick_polylines_out, std::move(gaps));

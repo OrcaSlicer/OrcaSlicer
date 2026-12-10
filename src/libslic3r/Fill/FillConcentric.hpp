@@ -54,8 +54,10 @@ private:
 
 // Orca: the outline concentric loops step in from, squared and without notches, and their spacing fitted to it (docs/HLSD/concentric-fill.md).
 ExPolygons concentric_outline(const ExPolygons &surface, coord_t width, coord_t &spacing);
+// Orca: the loops of a solid surface with one hole, all the way round it and as wide as they are apart, or none.
+ThickPolylines ring_loops(const ExPolygon &surface, coord_t spacing, coord_t nozzle);
 // Orca: the loops of a solid surface, their spacing fitted to it, and the lines filling what they leave.
-std::pair<Polygons, ThickPolylines> concentric_loops(const ExPolygon &surface, coord_t &spacing);
+std::pair<Polygons, ThickPolylines> concentric_loops(const ExPolygon &surface, coord_t &spacing, coord_t nozzle);
 
 } // namespace Slic3r
 
