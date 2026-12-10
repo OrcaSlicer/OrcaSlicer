@@ -844,7 +844,7 @@ AppActionRunResult MenuItems::open_web_page(const std::string& page)
 
 AppActionRunResult MenuItems::check_for_updates()
 {
-    wxGetApp().check_new_version_sf(true, 1);
+    wxGetApp().check_new_version_sf(1);
     return AppActionRunResult{AppActionRunResult::Level::Succeeded};
 }
 

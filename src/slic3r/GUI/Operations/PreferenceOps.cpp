@@ -532,7 +532,8 @@ std::vector<Preference> build_table()
                                           {L("Choose which releases Orca Slicer offers as updates.")});
     update_channel.shown       = not_in_store_package;
     // TRN %1% is the key of a setting of the Preferences dialog; the sentence says why a script may not change it.
-    update_channel.refused     = L("%1%: changing the update channel checks for updates and discards the downloaded one.");
+    update_channel.refused = L(
+        "%1%: changing the update channel checks for updates; an update already downloaded is ignored and removed later.");
     t.checkbox("sync_user_preset", L("Auto sync user presets (Printer/Filament/Process)"));
     t.choice("sync_ams_filament_mode", L("Filament sync mode"), {{"0", L("Filament & Color")}, {"1", L("Color only")}},
              {L("Choose whether sync updates both filament preset and color, or only color.")});

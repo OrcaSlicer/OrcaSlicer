@@ -550,6 +550,12 @@ void UpdateVersionDialog::update_version_info(wxString release_note, wxString ve
         // it thinking it is an update.
         // TRN %1% is the version on offer, %2% the version installed now.
         m_text_up_info->SetLabel(format_wxstr(_L("Version %1% is older than the installed version, %2%."), version, SoftFever_VERSION));
+    else if (m_same_version)
+        // A channel switch can offer the build already installed: say so, so nobody takes
+        // the reinstall for an update.
+        // TRN %1% is both the version on offer and the version installed now.
+        m_text_up_info->SetLabel(
+            format_wxstr(_L("Version %1% is already installed. Installing this release replaces it with this channel's build."), version));
     else if (m_install_in_app)
         m_text_up_info->SetLabel(wxString::Format(_L("New version available: %s"), version));
     else
@@ -587,6 +593,11 @@ void UpdateVersionDialog::set_channel_label(const wxString& label)
 void UpdateVersionDialog::set_downgrade(bool downgrade)
 {
     m_downgrade = downgrade;
+}
+
+void UpdateVersionDialog::set_same_version(bool same_version)
+{
+    m_same_version = same_version;
 }
 
 void UpdateVersionDialog::set_release_url(const wxString& url)

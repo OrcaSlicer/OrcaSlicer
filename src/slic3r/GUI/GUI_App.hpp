@@ -645,7 +645,7 @@ public:
     bool            m_studio_active = true;
     std::chrono::system_clock::time_point  last_active_point;
 
-    void            check_new_version_sf(bool show_tips = false, int by_user = 0);
+    void            check_new_version_sf(int by_user = 0);
     // Hands the resolved update to the helper: writes the handoff, extracts and spawns the
     // helper, and closes the app. False when the install did not start, so the caller keeps
     // the candidate on offer.
@@ -1012,6 +1012,9 @@ private:
 
     bool            config_wizard_startup();
 	void            check_updates(const bool verbose);
+    // Answers a manual update check that failed: shows the try-again message on the UI
+    // thread unless the update dialog is open. Callers gate on the check being manual.
+    void            report_update_check_failed();
 
     // select or add MachineObject
     void            select_machine(const std::string& agent_id);

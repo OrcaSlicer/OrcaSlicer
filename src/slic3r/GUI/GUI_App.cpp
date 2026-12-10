@@ -3590,6 +3590,7 @@ bool GUI_App::on_init_inner()
             request.user_initiated = evt.GetInt() != 0;
             request.download_ready = ready;
             request.downgrade      = m_update_candidate.is_downgrade;
+            request.same_version   = m_update_candidate.same_version;
 
             switch (update_action(request)) {
             case UpdateAction::None:
@@ -6634,7 +6635,7 @@ void maybe_attach_updater_signature(Http& http, const std::string& canonical_que
 
 } // namespace
 
-void GUI_App::check_new_version_sf(bool show_tips, int by_user)
+void GUI_App::check_new_version_sf(int by_user)
 {
 #ifdef __APPLE__
     // Sparkle runs the check and the install on macOS. The automatic call only schedules
@@ -6681,16 +6682,18 @@ void GUI_App::check_new_version_sf(bool show_tips, int by_user)
         .tls_verify(true)
         .timeout_connect(5)
         .timeout_max(10)
-        .on_error([](std::string body, std::string error, unsigned http_status) {
+        .on_error([this, by_user](std::string body, std::string error, unsigned http_status) {
           (void)body;
           BOOST_LOG_TRIVIAL(error) << format("Error getting: `%1%`: HTTP %2%, %3%", "check_new_version_sf", http_status,
                                              error);
+          if (by_user != 0)
+              report_update_check_failed();
         })
         .on_complete([this, by_user, channel, installed_artifact, installed_channel, flavour](std::string body, unsigned http_status) {
           // Both answers are applied on the UI thread. While the update dialog is modal it owns
           // the candidate it shows, so a check that completes meanwhile is dropped rather than
           // replacing or clearing that candidate under the user.
-          auto clear_candidate = [this, by_user, channel, flavour] {
+          auto clear_candidate = [this, by_user, channel, flavour](const std::string& reason) {
             if (m_update_dialog_open)
                 return;
             // The channel may have changed while the request was in flight: a reply for
@@ -6705,13 +6708,19 @@ void GUI_App::check_new_version_sf(bool show_tips, int by_user)
                 m_update_ready_timer->Stop();
             if (NotificationManager* notifications = notification_manager())
                 notifications->close_notification_of_type(NotificationType::AppUpdateReady);
-            if (by_user != 0)
-                no_new_version();
+            if (by_user != 0) {
+                if (reason_is_up_to_date(reason))
+                    no_new_version();
+                else
+                    report_update_check_failed();
+            }
           };
           if (http_status != 200) {
             // The request failed, which says nothing about the release on offer: keep the
             // candidate, its notification and its poll rather than discard a verified update.
             BOOST_LOG_TRIVIAL(warning) << "Update check answered HTTP " << http_status << "; keeping the current release";
+            if (http_status != 304 && by_user != 0)
+                report_update_check_failed();
             return;
           }
           try {
@@ -6725,21 +6734,14 @@ void GUI_App::check_new_version_sf(bool show_tips, int by_user)
                 // reply. That is a failed check, so the release on offer stays, and a manual
                 // check says so rather than claiming the running build is the newest.
                 BOOST_LOG_TRIVIAL(warning) << "Could not read the update response; keeping the current release";
-                if (by_user != 0) {
-                    GUI::wxGetApp().CallAfter([this] {
-                        if (m_update_dialog_open)
-                            return;
-                        wxCommandEvent* evt = new wxCommandEvent(EVT_SHOW_DIALOG);
-                        evt->SetString(_L("Could not check for updates. Try again later."));
-                        QueueEvent(evt);
-                    });
-                }
+                if (by_user != 0)
+                    report_update_check_failed();
                 return;
             }
 
             if (!candidate.available) {
                 BOOST_LOG_TRIVIAL(info) << "No update offered: " << candidate.reason;
-                GUI::wxGetApp().CallAfter(clear_candidate);
+                GUI::wxGetApp().CallAfter([clear_candidate, reason = candidate.reason] { clear_candidate(reason); });
                 return;
             }
 
@@ -6759,6 +6761,8 @@ void GUI_App::check_new_version_sf(bool show_tips, int by_user)
             });
           } catch (...) {
             BOOST_LOG_TRIVIAL(warning) << "Could not read the update response; keeping the current release";
+            if (by_user != 0)
+                report_update_check_failed();
           }
         });
 
@@ -7304,6 +7308,7 @@ void GUI_App::show_update_dialog()
         dialog.set_release_url(wxString::FromUTF8(m_update_candidate.release_url));
         dialog.set_install_in_app(can_install_in_app(m_update_candidate, current_install_flavour()));
         dialog.set_downgrade(m_update_candidate.is_downgrade);
+        dialog.set_same_version(m_update_candidate.same_version);
         dialog.update_version_info(wxString::FromUTF8(m_update_candidate.release_notes),
                                    wxString::FromUTF8(m_update_candidate.version_label));
         answer = dialog.ShowModal();
@@ -7581,6 +7586,15 @@ void GUI_App::no_new_version()
 {
     wxCommandEvent* evt = new wxCommandEvent(EVT_SHOW_NO_NEW_VERSION);
     GUI::wxGetApp().QueueEvent(evt);
+}
+
+void GUI_App::report_update_check_failed()
+{
+    CallAfter([this] {
+        if (m_update_dialog_open)
+            return;
+        show_dialog(_L("Could not check for updates. Try again later."));
+    });
 }
 
 void GUI_App::no_update_checker()
@@ -9971,7 +9985,7 @@ void GUI_App::open_preferences(PreferencesTab tab, const std::string& highlight_
         // Sparkle reads the feed of the stored channel before each check.
         MacUpdater::channel_changed();
 #endif
-        check_new_version_sf(true, 1);
+        check_new_version_sf(1);
     }
 }
 
