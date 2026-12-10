@@ -922,7 +922,7 @@ TEST_CASE("The bundled Orca OPCP catalogue records the source revision it mirror
 
     REQUIRE(catalog.has_value());
     CHECK(catalog->source().repository == "OPCP");
-    CHECK(catalog->source().revision == "bcc0f09a8e01845da37c762f223703b4fca4fee5");
+    CHECK(catalog->source().revision == "de1626c827cfd62f9cbf59da07f53b9fd09a20c1");
     CHECK(catalog->source().chapter == "opcp/14-error-identifiers.md");
 }
 
@@ -949,7 +949,7 @@ TEST_CASE("The bundled Orca OPCP catalogue carries the current dialog messages",
         {0x8700400Du, "The cloud could not relay the request to the printer."},
         {0x8700400Eu, "The cloud is limiting requests. Try again later."},
         {0x8700400Fu, "The cloud could not relay the camera operation."},
-        {0x87004010u, "The camera view token is invalid or expired. Reopen the camera."},
+        {0x87004010u, "The live-view token or relay ticket is invalid or expired. Reopen the view or relay session."},
         {0x87004011u, "The file transfer did not start in time."},
         {0x87004012u, "The file transfer link or authorization has expired or is invalid."},
         // New cloud conditions.
@@ -961,15 +961,15 @@ TEST_CASE("The bundled Orca OPCP catalogue carries the current dialog messages",
         {0x87004018u, "Pre-signed print job uploads are unavailable. Use a single-request upload instead."},
         // Conditions clients tell apart by code alone.
         {0x80004011u, "The request conflicts with the current state."},
-        {0x84004014u, "The file transfer was cancelled."},
+        {0x84004014u, "The file export was cancelled."},
         {0x84004015u, "The sliced file is not ready to print. Slice it again."},
         {0x84004016u, "The sliced file was not made for this printer or its nozzle. Slice it again."},
         {0x85004007u, "The chosen slot does not hold the material this file was sliced for. Pick another slot or slice again."},
         {0x85004008u, "The filament mapping does not cover every filament this print uses."},
-        {0x87004019u, "The file transfer connection to the printer is not open yet. Try again in a moment."},
-        {0x8700401Au, "This account does not have access to the printers beta."},
-        {0x8700401Bu, "Beta access for this account has ended. It cannot apply again."},
-        {0x8700401Cu, "No account has that username."},
+        {0x87004019u, "The account may not pair printers."},
+        {0x8700401Au, "The timelapse viewer is still connecting to the printer. Retry the timelapse."},
+        {0x8700401Bu, "No account has that username."},
+        {0x8700401Cu, "Beta access for this account has ended. It cannot apply again."},
         {0x8700401Du, "The account already owns this printer."},
         {0x8700401Eu, "This team already holds the most printers allowed."},
         {0x8700401Fu, "This team has too many members to share a printer with."},
