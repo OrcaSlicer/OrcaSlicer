@@ -28,6 +28,8 @@
 ; written straight into the tree, with the executable last so the tree never
 ; becomes runnable half-written; a failure leaves part of the payload and no
 ; executable, and the next run overwrites it.
+; A copy the folder page re-launches elevated also gets --skip-intro, so it
+; starts on the folder page instead of repeating Welcome and License.
 ; A caller that names a tree tells this program it did so with --tree-named,
 ; because NSIS strips /D= from its own command line. /AllUsers and
 ; /CurrentUser set the starting tree of a new install; neither changes a tree
@@ -39,9 +41,9 @@
 ;   3  the tree changed and the new version is not in place: the previous copy
 ;      was removed, an uninstaller that started could not remove everything, or
 ;      the extraction failed
-;   4  the elevated copy this run started did not report its result: this run
-;      waits for it (up to 30 minutes) and relays its code, and 4 is what it
-;      says when none arrives
+;   4  the elevated copy this run started could not be followed: this run waits
+;      for it to end and relays its exit code, and 4 is what it says when the
+;      wait fails
 ;
 ; Supplied with -D by the caller:
 ;   STAGE             install tree to package (required)
@@ -86,6 +88,12 @@ Unicode true
   !error "APP_VERSION is not set: pass -DAPP_VERSION=<version>."
 !endif
 
+; The top-level names of the stage, plus the uninstaller, one per line. The
+; uninstaller removes exactly these, so it never touches another file in a folder
+; the user chose. "dir" runs through cmd, as every !system on Windows does.
+!tempfile PAYLOAD_LIST
+!system '(dir /b /a "${STAGE}" & echo ${UNINST_EXE})>"${PAYLOAD_LIST}"' = 0
+
 Name "${APP_NAME}"
 OutFile "${OUTFILE}"
 SetCompressor lzma
@@ -105,7 +113,10 @@ InstallDir "${PER_USER_DIR}"
 ; that MUI2 calls from it.
 !define MUI_CUSTOMFUNCTION_ABORT OnInstallAbort
 
+; An elevated copy the folder page started skips Welcome and License.
+!define MUI_PAGE_CUSTOMFUNCTION_PRE SkipIntroPage
 !insertmacro MUI_PAGE_WELCOME
+!define MUI_PAGE_CUSTOMFUNCTION_PRE SkipIntroPage
 !insertmacro MUI_PAGE_LICENSE "${__FILEDIR__}\..\..\LICENSE.txt"
 ; The folder is the only scope choice: where it sits decides the hive, the
 ; shortcuts and whether this run needs the token. The line above the field says
@@ -115,6 +126,9 @@ InstallDir "${PER_USER_DIR}"
 ; Runs when the folder page is left: it decides the scope, asks before a shared
 ; tree is taken, and rejects a folder that is a mistake. See VerifyInstallDir.
 !define MUI_PAGE_CUSTOMFUNCTION_LEAVE VerifyInstallDir
+; Back from the folder page of a copy that skipped the intro would close the wizard
+; with exit code 0, which the waiting copy would relay as a finished install.
+!define MUI_PAGE_CUSTOMFUNCTION_SHOW DirPageShow
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
 !insertmacro MUI_PAGE_FINISH
@@ -181,25 +195,13 @@ Var OldRemoved
 ; install obeys it: a tree a record names or /D= gives wins.
 Var ScopeSwitch
 
-; The names already in $INSTDIR when the payload goes in: the uninstaller kept
-; them, so they are not the payload and stay out of the list it reads back. The
-; file holds them one per line, because NSIS has no arrays.
-Var KeptFile
-; 0 when that temp file could not be written. The payload list is then left out
-; entirely, so the uninstaller's fallback - everything but data_dir - is used.
-Var KeptOk
-; 1 when this run removed the target's own previous copy. 0 means the tree was
-; fresh, copied, or left by a failed extraction, so the names already in it are
-; payload leftovers and only data_dir is kept.
-Var TargetFlushed
-
-; The exit code this copy ends with, and the file a re-launched copy writes it
-; to: ExecShell does not wait, so the copy that started it reads the file to
-; report the real result instead of "handed off".
-Var ExitCode
-Var ResultPath
-Var ResultWritten
-Var WaitTicks
+; 1 when the elevated copy this run started from the folder page asked to skip the
+; Welcome and License pages the user already went through.
+Var SkipIntro
+; 1 while the folder page hands over, so ElevateIfNeeded adds that request.
+Var FromFolderPage
+; 1 once the install finished, so closing the Finish page cannot change its exit code.
+Var InstallDone
 
 
 ; A record names the tree its uninstaller sits in: $MachineRoot is the root the machine
@@ -486,110 +488,13 @@ can_write_no:
 can_write_done:
 FunctionEnd
 
-; Sets the exit code of this copy and reports it to the waiter, if any. The
-; tag keeps the label unique: a macro is expanded per insertion.
-; The code is written under another name and renamed into place, because the
-; waiter polls the final name: a file created but not yet written reads as empty.
-!macro SetResult Code Tag
-  StrCpy $ExitCode ${Code}
-  SetErrorLevel ${Code}
-  StrCmp $ResultPath "" set_result_done_${Tag}
-  StrCmp $ResultWritten "1" set_result_done_${Tag}
-  ; A flag left by an earlier registry read or a failed shortcut would make the
-  ; FileOpen below look failed, and the waiter would time out on an install that
-  ; did finish.
-  ClearErrors
-  FileOpen $9 "$ResultPath.tmp" w
-  IfErrors set_result_done_${Tag}
-  FileWrite $9 "$ExitCode"
-  FileClose $9
-  ; The waiter polls the final name, so it only ever sees the complete file.
-  Delete "$ResultPath"
-  ClearErrors
-  Rename "$ResultPath.tmp" "$ResultPath"
-  IfErrors set_result_done_${Tag}
-  StrCpy $ResultWritten 1
-set_result_done_${Tag}:
-!macroend
-
-; $ResultPath is the --result= value, "" when this copy was started directly.
-; The value may be quoted, because the path is under $TEMP and a user name can
-; hold a space.
-Function GetResultPath
-  StrCpy $ResultPath ""
-  ${GetParameters} $R0
-  StrCpy $R2 0
-result_path_find:
-  StrCpy $R3 $R0 9 $R2
-  StrCmp $R3 "" result_path_done
-  StrCmp $R3 "--result=" result_path_value
-  IntOp $R2 $R2 + 1
-  Goto result_path_find
-result_path_value:
-  IntOp $R2 $R2 + 9
-  StrCpy $R3 $R0 1 $R2
-  StrCmp $R3 '"' 0 result_path_unquoted
-  IntOp $R2 $R2 + 1
-  StrCpy $ResultPath $R0 "" $R2
-  StrCpy $R2 0
-result_path_close:
-  StrCpy $R3 $ResultPath 1 $R2
-  StrCmp $R3 "" result_path_done
-  StrCmp $R3 '"' result_path_cut
-  IntOp $R2 $R2 + 1
-  Goto result_path_close
-result_path_cut:
-  StrCpy $ResultPath $ResultPath $R2
-  Goto result_path_done
-result_path_unquoted:
-  StrCpy $ResultPath $R0 "" $R2
-  StrCpy $R2 0
-result_path_space:
-  StrCpy $R3 $ResultPath 1 $R2
-  StrCmp $R3 "" result_path_done
-  StrCmp $R3 " " result_path_space_cut
-  IntOp $R2 $R2 + 1
-  Goto result_path_space
-result_path_space_cut:
-  StrCpy $ResultPath $ResultPath $R2
-result_path_done:
-  ; The value comes from the command line, and the elevated copy would delete the
-  ; file it names and rename "<name>.tmp" onto it with an administrator token. So
-  ; only this installer's own file is accepted: $TEMP\OrcaSlicer-install-, then a
-  ; file name with no separator in it, then .result.
-  StrCmp $ResultPath "" get_result_done
-  StrCpy $R0 "$TEMP\OrcaSlicer-install-"
-  StrLen $R1 $R0
-  StrCpy $R2 $ResultPath $R1
-  StrCmp $R2 $R0 0 result_path_reject
-  StrCpy $R2 $ResultPath "" $R1
-  StrCpy $R3 0
-result_path_rest:
-  StrCpy $R4 $R2 1 $R3
-  StrCmp $R4 "" result_path_rest_done
-  StrCmp $R4 "\" result_path_reject
-  StrCmp $R4 "/" result_path_reject
-  IntOp $R3 $R3 + 1
-  Goto result_path_rest
-result_path_rest_done:
-  StrCpy $R4 $ResultPath 7 -7
-  StrCmp $R4 ".result" get_result_done
-result_path_reject:
-  StrCpy $ResultPath ""
-get_result_done:
-FunctionEnd
-
 Function .onInit
   StrCpy $AllUsers 0
   StrCpy $TreeFromRecord 0
   StrCpy $RecordTree ""
   StrCpy $MachineTree ""
   StrCpy $OldRemoved 0
-  StrCpy $TargetFlushed 0
-  StrCpy $ExitCode 0
-  StrCpy $ResultWritten 0
-  ; Set only when a copy that waits for the result started this one.
-  Call GetResultPath
+  StrCpy $InstallDone 0
 
   ; A caller names its tree with --tree-named, because NSIS strips /D= from
   ; $CMDLINE: without the marker a tree named as the default and a double-click
@@ -606,6 +511,21 @@ oninit_tree_named_find:
 oninit_tree_named_set:
   StrCpy $TreeNamed 1
 oninit_tree_named_done:
+
+  ; Set by a copy the folder page started elevated: the pages before it were
+  ; already answered.
+  StrCpy $SkipIntro 0
+  StrCpy $FromFolderPage 0
+  StrCpy $R9 0
+oninit_skip_intro_find:
+  StrCpy $R8 $R0 12 $R9
+  StrCmp $R8 "" oninit_skip_intro_done
+  StrCmp $R8 "--skip-intro" oninit_skip_intro_set
+  IntOp $R9 $R9 + 1
+  Goto oninit_skip_intro_find
+oninit_skip_intro_set:
+  StrCpy $SkipIntro 1
+oninit_skip_intro_done:
 
   ; The helper names the tree this update replaces, which is its own tree. Naming
   ; it keeps the installer from falling back to another tree a record names, such
@@ -732,7 +652,7 @@ oninit_old_recorded:
   ; checked by VerifyInstallDir.
   !insertmacro FindTreeDots init $INSTDIR
   StrCmp $0 "1" 0 oninit_dots_done
-  !insertmacro SetResult 2 tree_dots
+  SetErrorLevel 2
   !insertmacro TreeDotsMessage $INSTDIR
   Abort
 oninit_dots_done:
@@ -775,7 +695,7 @@ oninit_switch_done:
   StrCmp $OldTree $INSTDIR oninit_old_done
   !insertmacro FindTreeDots old $OldTree
   StrCmp $0 "1" 0 oninit_old_dots_done
-  !insertmacro SetResult 2 old_dots
+  SetErrorLevel 2
   !insertmacro TreeDotsMessage $OldTree
   Abort
 oninit_old_dots_done:
@@ -798,7 +718,7 @@ FunctionEnd
 
 ; Takes the administrator token for $INSTDIR when it is needed and this process
 ; does not hold one: starts an elevated copy of itself with the same arguments and
-; leaves, waiting for that copy's result. Called from .onInit, and again when the
+; leaves, waiting for that copy to end. Called from .onInit, and again when the
 ; directory page hands over a tree that needs a token.
 Function ElevateIfNeeded
   StrCmp $AllUsers "1" elevate_wanted
@@ -816,63 +736,56 @@ elevate_wanted:
 
   ; This process cannot write the machine hive, so it starts an elevated copy of
   ; itself with the same arguments and leaves. /D= is not part of $CMDLINE, so
-  ; the tree it chose is added back, last and unquoted, as NSIS requires, with
-  ; the file the elevated copy writes its exit code to. --tree-named says the
-  ; tree is already chosen, so the elevated copy neither retargets it to a
-  ; record nor takes a switch.
-  System::Call 'kernel32::GetCurrentProcessId() i .r0'
-  StrCpy $ResultPath "$TEMP\OrcaSlicer-install-$0.result"
-  Delete "$ResultPath"
-  Delete "$ResultPath.tmp"
+  ; the tree it chose is added back, last and unquoted, as NSIS requires.
+  ; --tree-named says the tree is already chosen, so the elevated copy neither
+  ; retargets it to a record nor takes a switch. A copy started from the folder
+  ; page also skips the two pages before it.
   ${GetParameters} $R0
-  StrCpy $R0 '$R0 --tree-named --result="$ResultPath"'
-  ClearErrors
-  ExecShell "runas" "$EXEPATH" '$R0 /D=$INSTDIR'
-  IfErrors elevate_declined
+  StrCpy $R0 '$R0 --tree-named'
+  StrCmp $FromFolderPage "1" 0 elevate_args_done
+  StrCpy $R0 '$R0 --skip-intro'
+elevate_args_done:
+  StrCpy $2 "$EXEPATH"
+  StrCpy $3 '$R0 /D=$INSTDIR'
 
-  ; The elevated copy reports through the file, so this one waits for it and
-  ; exits with the real code: a caller that started this installer gets the
-  ; result of the install, not an early "handed off". The window is hidden
-  ; while it waits, and the elevated copy has its own.
+  ; SHELLEXECUTEINFOW, 60 bytes in this 32-bit program: SEE_MASK_NOCLOSEPROCESS
+  ; and SEE_MASK_FLAG_NO_UI, the "runas" verb, SW_SHOWNORMAL. The handle of the
+  ; elevated copy is what this one waits on, so nothing has to be written to a
+  ; folder both accounts can reach: the prompt may take another account's
+  ; credentials, and that account's $TEMP is not this one's.
+  System::Call '*(i 60, i 0x440, p $HWNDPARENT, t "runas", t r2, t r3, p 0, i 1, p 0, p 0, p 0, p 0, p 0, p 0, p 0) p .r1'
+  System::Call 'shell32::ShellExecuteExW(p r1) i .r0'
+  StrCmp $0 "0" elevate_declined_free
+  ; hProcess is the 15th field.
+  System::Call '*$1(i, i, i, i, i, i, i, i, i, i, i, i, i, i, p .r4)'
+  System::Free $1
+  StrCmp $4 "0" elevate_lost
+
+  ; This one exits with the code the elevated copy exits with: a caller that
+  ; started this installer gets the result of the install, not an early "handed
+  ; off". The window is hidden while it waits, and the elevated copy has its own.
   HideWindow
-  StrCpy $WaitTicks 0
-elevate_wait:
-  IfFileExists "$ResultPath" elevate_wait_read
-  Sleep 500
-  IntOp $WaitTicks $WaitTicks + 1
-  ; 30 minutes, the same limit the helper gives the installer.
-  IntCmp $WaitTicks 3600 elevate_wait_timeout
-  Goto elevate_wait
-elevate_wait_read:
-  FileOpen $9 "$ResultPath" r
-  IfErrors elevate_wait_retry
-  FileRead $9 $R1
-  FileClose $9
-  ; An empty read is not a result: the writer may still be at it. The file is
-  ; never deleted here, only when a code was read or the wait timed out.
-  StrCmp $R1 "" elevate_wait_retry
-  Delete "$ResultPath"
-  ; The codes are one digit: 0, 2 and 3.
-  StrCpy $R1 $R1 1
-  SetErrorLevel $R1
+  System::Call 'kernel32::WaitForSingleObject(p r4, i -1) i .r5'
+  StrCmp $5 "0" 0 elevate_lost_close
+  System::Call 'kernel32::GetExitCodeProcess(p r4, *i .r6)'
+  System::Call 'kernel32::CloseHandle(p r4)'
+  ; -1 means "no level set" to SetErrorLevel, so a killed copy would read as 0.
+  StrCmp $6 "-1" 0 +2
+  StrCpy $6 4
+  SetErrorLevel $6
   Quit
-elevate_wait_retry:
-  Sleep 500
-  IntOp $WaitTicks $WaitTicks + 1
-  IntCmp $WaitTicks 3600 elevate_wait_timeout
-  Goto elevate_wait
-elevate_wait_timeout:
-  Delete "$ResultPath"
-  Delete "$ResultPath.tmp"
-  ; Nothing came back: the elevated copy never reported its result.
+
+elevate_lost_close:
+  System::Call 'kernel32::CloseHandle(p r4)'
+elevate_lost:
+  ; The elevated copy started but cannot be followed, so what it did is unknown.
   SetErrorLevel 4
   Quit
 
+elevate_declined_free:
+  System::Free $1
 elevate_declined:
-  ; A declined prompt has changed nothing. Nothing waits for this copy, so a
-  ; later SetResult must not write a result file either.
-  Delete "$ResultPath"
-  StrCpy $ResultPath ""
+  ; A declined prompt has changed nothing.
   SetErrorLevel 2
   MessageBox MB_OK|MB_ICONSTOP \
     "Administrator rights were declined, so nothing was changed.$\r$\n$\r$\nRun the installer again and allow it when Windows asks." \
@@ -914,7 +827,9 @@ verify_dir_dots_done:
   Abort
 verify_dir_scope_ok:
 
+  StrCpy $FromFolderPage 1
   Call ElevateIfNeeded
+  StrCpy $FromFolderPage 0
 
   IfFileExists "$INSTDIR\${APP_EXE}" verify_dir_done
   FindFirst $0 $1 "$INSTDIR\*.*"
@@ -924,7 +839,7 @@ verify_dir_scan:
   StrCmp $1 ".." verify_dir_next
   FindClose $0
   MessageBox MB_YESNO|MB_ICONEXCLAMATION \
-    "$INSTDIR is not empty, and it holds no OrcaSlicer install. Files there with the same names as OrcaSlicer's are replaced.$\r$\n$\r$\nInstall here anyway?" \
+    "$INSTDIR is not empty, and it holds no OrcaSlicer install. Files and folders there with the same names as OrcaSlicer's are replaced, and removed again when OrcaSlicer is uninstalled.$\r$\n$\r$\nInstall here anyway?" \
     /SD IDNO IDYES verify_dir_done
   Abort
 verify_dir_next:
@@ -935,18 +850,31 @@ verify_dir_empty:
 verify_dir_done:
 FunctionEnd
 
-; A wizard the user closes without finishing still answers the copy that waits
-; for it, which would otherwise time out. A result that was already written is
-; left alone. MUI2 calls this from its own .onUserAbort.
+Function DirPageShow
+  StrCmp $SkipIntro "1" 0 dir_page_show_done
+  GetDlgItem $0 $HWNDPARENT 3
+  EnableWindow $0 0
+dir_page_show_done:
+FunctionEnd
+
+; Abort in a page's pre function skips the page.
+Function SkipIntroPage
+  StrCmp $SkipIntro "1" 0 skip_intro_show
+  Abort
+skip_intro_show:
+FunctionEnd
+
+; A wizard the user closes without finishing still gives the copy that waits an
+; exit code. After the old copy is removed, a cancelled run leaves no application,
+; so it is not the "nothing was written" code. MUI2 calls this from its own
+; .onUserAbort.
 Function OnInstallAbort
-  StrCmp $ResultWritten "1" on_user_abort_done
-  ; After the old copy is removed, a cancelled run leaves no application, so it
-  ; is not the "nothing was written" code.
+  StrCmp $InstallDone "1" on_user_abort_done
   StrCmp $OldRemoved "1" 0 on_user_abort_none
-  !insertmacro SetResult 3 user_abort_removed
+  SetErrorLevel 3
   Goto on_user_abort_done
 on_user_abort_none:
-  !insertmacro SetResult 2 user_abort
+  SetErrorLevel 2
 on_user_abort_done:
 FunctionEnd
 
@@ -1025,12 +953,11 @@ uninstall_target_recorded:
   IfFileExists "$INSTDIR\${APP_EXE}" uninstall_target_failed
   Delete "$INSTDIR\${UNINST_EXE}"
   StrCpy $OldRemoved 1
-  StrCpy $TargetFlushed 1
   Goto uninstalled
 
 uninstall_old_running:
   ; Nothing was written: the copy is still there and this run did not touch it.
-  !insertmacro SetResult 2 uninstall_old_running
+  SetErrorLevel 2
   MessageBox MB_OK|MB_ICONSTOP \
     "OrcaSlicer is running from $OldTree.$\r$\n$\r$\nClose it, then run the installer again. Nothing was changed." \
     /SD IDOK
@@ -1038,7 +965,7 @@ uninstall_old_running:
 
 uninstall_old_blocked:
   ; It could not start, so the copy in that tree is untouched.
-  !insertmacro SetResult 2 uninstall_old_blocked
+  SetErrorLevel 2
   MessageBox MB_OK|MB_ICONSTOP \
     "The existing OrcaSlicer copy in $OldTree could not be started to remove it.$\r$\n$\r$\nClose OrcaSlicer, then run the installer again. Nothing was changed." \
     /SD IDOK
@@ -1047,7 +974,7 @@ uninstall_old_blocked:
 uninstall_old_failed:
   ; It started, so some of that copy's files may already be gone: the tree is
   ; not in the state a "nothing was changed" message describes.
-  !insertmacro SetResult 3 uninstall_old_half
+  SetErrorLevel 3
   MessageBox MB_OK|MB_ICONSTOP \
     "The existing OrcaSlicer copy in $OldTree could not be removed completely, and the new version was not installed.$\r$\n$\r$\nClose any OrcaSlicer window, then run the installer again." \
     /SD IDOK
@@ -1057,13 +984,13 @@ uninstall_target_blocked:
   ; A copy that cannot run leaves the tree as it was, but a run that already
   ; removed the old tree has still changed the machine, so it is not code 2.
   StrCmp $OldRemoved "1" 0 uninstall_target_blocked_kept
-  !insertmacro SetResult 3 uninstall_target_blocked_removed
+  SetErrorLevel 3
   MessageBox MB_OK|MB_ICONSTOP \
     "The previous OrcaSlicer copy in $OldTree was already removed, and the copy in $INSTDIR could not be started to remove it.$\r$\n$\r$\nClose OrcaSlicer, then run the installer again. The new version is not installed." \
     /SD IDOK
   Abort
 uninstall_target_blocked_kept:
-  !insertmacro SetResult 2 uninstall_target_blocked
+  SetErrorLevel 2
   MessageBox MB_OK|MB_ICONSTOP \
     "The previous OrcaSlicer copy in $INSTDIR could not be started to remove it.$\r$\n$\r$\nClose OrcaSlicer, then run the installer again. Nothing was changed." \
     /SD IDOK
@@ -1073,13 +1000,13 @@ uninstall_target_failed:
   ; A copy that stopped after its files went is not a clean "nothing was
   ; changed": the tree may be half gone, and the new one is not in place.
   IfFileExists "$INSTDIR\${APP_EXE}" 0 uninstall_target_partly
-  !insertmacro SetResult 3 uninstall_target_kept
+  SetErrorLevel 3
   MessageBox MB_OK|MB_ICONSTOP \
     "The previous OrcaSlicer copy in $INSTDIR could not be removed completely, and the new version was not installed.$\r$\n$\r$\nClose any OrcaSlicer window, then run the installer again." \
     /SD IDOK
   Abort
 uninstall_target_partly:
-  !insertmacro SetResult 3 uninstall_target_gone
+  SetErrorLevel 3
   MessageBox MB_OK|MB_ICONSTOP \
     "The previous OrcaSlicer copy in $INSTDIR was partly removed and the new version was not installed. Run the installer again." \
     /SD IDOK
@@ -1091,7 +1018,7 @@ uninstalled:
   ; A move from another tree carries the user's data across, so the install the
   ; user replaces keeps its settings. The rename is instant on one drive; across
   ; drives the folder is made and copied into, and a copy that fails leaves the
-  ; old folder where it is. Done before the snapshot, so it counts as kept.
+  ; old folder where it is.
   StrCmp $OldTree "" uninstalled_carried
   StrCmp $OldTree $INSTDIR uninstalled_carried
   IfFileExists "$OldTree\data_dir" 0 uninstalled_carried
@@ -1112,48 +1039,6 @@ uninstalled_carried:
   RMDir /r "$INSTDIR\.old"
   IfFileExists "$INSTDIR\.old\*.*" old_stuck
 
-  ; The names already in the tree are what the uninstaller kept: a data_dir
-  ; folder, a file the user keeps beside the application. They are this tree's,
-  ; not the payload's, so they stay out of the list the uninstaller reads back.
-  ; NSIS has no arrays, so the names go to a file. A tree this run did not
-  ; uninstall holds payload leftovers instead, so only data_dir is kept there.
-  StrCpy $KeptOk 1
-  ClearErrors
-  GetTempFileName $KeptFile
-  IfErrors kept_failed
-  ClearErrors
-  FileOpen $9 "$KeptFile" w
-  IfErrors kept_failed
-  StrCmp $TargetFlushed "0" kept_flushed
-  FindFirst $R0 $R1 "$INSTDIR\*.*"
-  kept_collect:
-    StrCmp $R1 "" kept_collected
-    StrCmp $R1 "." kept_collect_next
-    StrCmp $R1 ".." kept_collect_next
-    ClearErrors
-    FileWrite $9 "$R1$\r$\n"
-    IfErrors kept_write_bad
-  kept_collect_next:
-    FindNext $R0 $R1
-    Goto kept_collect
-  kept_collected:
-  FindClose $R0
-  Goto kept_written
-kept_flushed:
-  ClearErrors
-  FileWrite $9 "data_dir$\r$\n"
-  IfErrors kept_write_bad
-kept_written:
-  FileClose $9
-  Goto kept_done
-kept_write_bad:
-  FileClose $9
-kept_failed:
-  ; Without the list every name counts as payload, so the uninstaller's own
-  ; fallback, everything but data_dir, is used. That is the safe direction.
-  StrCpy $KeptOk 0
-kept_done:
-
   ; The payload goes straight into the tree, with the executable left for last
   ; so the tree never becomes runnable half-written and a failure leaves no
   ; executable behind. A write that cannot overwrite a file leaves the error
@@ -1161,6 +1046,13 @@ kept_done:
   SetOutPath "$INSTDIR"
   ClearErrors
   SetOverwrite try
+  ; The names the uninstaller removes were written at build time from the stage,
+  ; so the list holds the payload and nothing else in the folder. It goes in
+  ; first, so a run that stops partway is already described.
+  File "/oname=.payload" "${PAYLOAD_LIST}"
+  !delfile "${PAYLOAD_LIST}"
+  IfErrors install_failed
+  ClearErrors
   File /r /x ${APP_EXE} "${STAGE}\*.*"
   IfErrors install_failed
   ClearErrors
@@ -1177,52 +1069,6 @@ kept_done:
   ; SetOutPath made the tree the working directory; leave it, so this process
   ; holds no handle on the folder.
   SetOutPath "$TEMP"
-
-  ; The uninstaller removes only what this installer wrote, so the payload's
-  ; top-level names are listed in the tree: every name there now that was not
-  ; there before the extraction. The executable and the uninstaller are named
-  ; too, because a tree with no uninstaller of its own may already have carried
-  ; them; a name written twice only gets deleted twice. Without the kept-name
-  ; file the list is left out, and the uninstaller then removes everything but
-  ; data_dir.
-  StrCmp $KeptOk "0" payload_list_done
-  ClearErrors
-  FileOpen $9 "$INSTDIR\.payload" w
-  IfErrors payload_list_done
-  FindFirst $R0 $R1 "$INSTDIR\*.*"
-  payload_write:
-    StrCmp $R1 "" payload_written
-    StrCmp $R1 "." payload_write_next
-    StrCmp $R1 ".." payload_write_next
-    StrCmp $R1 ".payload" payload_write_next
-    ClearErrors
-    FileOpen $8 "$KeptFile" r
-    IfErrors payload_keep
-  payload_kept_check:
-    FileRead $8 $R2
-    StrCmp $R2 "" payload_kept_done
-    StrCmp $R2 "$R1$\r$\n" payload_kept_skip
-    StrCmp $R2 "$R1$\n" payload_kept_skip
-    StrCmp $R2 "$R1$\r" payload_kept_skip
-    StrCmp $R2 "$R1" payload_kept_skip
-    Goto payload_kept_check
-  payload_kept_done:
-    FileClose $8
-  payload_keep:
-    FileWrite $9 "$R1$\r$\n"
-    Goto payload_write_next
-  payload_kept_skip:
-    FileClose $8
-  payload_write_next:
-    FindNext $R0 $R1
-    Goto payload_write
-  payload_written:
-  FindClose $R0
-  FileWrite $9 "${APP_EXE}$\r$\n"
-  FileWrite $9 "${UNINST_EXE}$\r$\n"
-  FileClose $9
-payload_list_done:
-  Delete "$KeptFile"
 
 installed:
 
@@ -1270,16 +1116,14 @@ installed_user:
   !insertmacro WriteAppsEntry HKCU
 installed_written:
 
-  ; The result is written here, after the entry and the shortcuts, so a copy
-  ; waiting for this one reports the install, not the finish page that comes
-  ; after it.
-  !insertmacro SetResult 0 section_done
+  SetErrorLevel 0
+  StrCpy $InstallDone 1
   Goto section_done
 
 app_running:
   ; 2 says nothing was written. A silent run shows no message, so the exit
   ; code is the report.
-  !insertmacro SetResult 2 app_running
+  SetErrorLevel 2
   MessageBox MB_OK|MB_ICONSTOP \
     "OrcaSlicer is running from $INSTDIR.$\r$\n$\r$\nClose OrcaSlicer, then run this installer again." \
     /SD IDOK
@@ -1288,7 +1132,7 @@ app_running:
 probe_stuck:
   ; The probe could not put the executable back, so the tree is not in the
   ; state the failure messages claim. Name the file that has to be renamed.
-  !insertmacro SetResult 2 probe_stuck
+  SetErrorLevel 2
   MessageBox MB_OK|MB_ICONSTOP \
     "OrcaSlicer could not be put back after the running check.$\r$\n$\r$\nRename $INSTDIR\${APP_EXE}.running-probe back to ${APP_EXE}, then run this installer again." \
     /SD IDOK
@@ -1298,13 +1142,13 @@ install_failed:
   ; The extraction started, so the tree may already hold part of the payload;
   ; the executable is written last, which is why it is not installed either way.
   StrCmp $OldRemoved "1" 0 install_failed_kept
-  !insertmacro SetResult 3 install_failed_removed
+  SetErrorLevel 3
   MessageBox MB_OK|MB_ICONSTOP \
     "OrcaSlicer could not be written to $INSTDIR.$\r$\n$\r$\nThe previous version was already removed, so OrcaSlicer is not installed now. Run the installer again." \
     /SD IDOK
   Abort
 install_failed_kept:
-  !insertmacro SetResult 3 install_failed
+  SetErrorLevel 3
   MessageBox MB_OK|MB_ICONSTOP \
     "OrcaSlicer could not be written to $INSTDIR.$\r$\n$\r$\nPart of the new files may be there, but OrcaSlicer is not installed. Run the installer again." \
     /SD IDOK
@@ -1314,13 +1158,13 @@ old_stuck:
   ; A stage or .old tree left by an older build could not be cleared. If this
   ; run removed the copy, the new one is still not in place either.
   StrCmp $OldRemoved "1" 0 old_stuck_kept
-  !insertmacro SetResult 3 old_stuck_removed
+  SetErrorLevel 3
   MessageBox MB_OK|MB_ICONSTOP \
     "A previous install left files in $INSTDIR\.stage or $INSTDIR\.old that could not be removed.$\r$\n$\r$\nThe previous version is gone and the new one is not installed. Run the installer again." \
     /SD IDOK
   Abort
 old_stuck_kept:
-  !insertmacro SetResult 2 old_stuck
+  SetErrorLevel 2
   MessageBox MB_OK|MB_ICONSTOP \
     "A previous install left files in $INSTDIR\.stage or $INSTDIR\.old that could not be removed.$\r$\n$\r$\nThis run changed nothing. If OrcaSlicer does not start, install it again from the release page." \
     /SD IDOK
@@ -1398,8 +1242,8 @@ Section "Uninstall"
 
   ; Only the names the installed payload listed are removed: a data_dir folder
   ; or a file the user keeps in the tree is not the uninstaller's. The list is
-  ; written at install time; a tree without one removes everything but
-  ; data_dir.
+  ; made from the stage when the installer was built; a tree without one
+  ; removes everything but data_dir.
   StrCpy $PayloadLeft 0
   IfFileExists "$INSTDIR\.payload" 0 un_no_payload
   FileOpen $9 "$INSTDIR\.payload" r

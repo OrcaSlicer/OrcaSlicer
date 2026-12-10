@@ -219,8 +219,8 @@ InstallerResult wait_for_installer(HANDLE process, std::string& error)
     }
     if (!got_exit || exit_code != 0) {
         if (got_exit && exit_code == 4) {
-            // The copy that went elevated never reported its result (its waiter timed
-            // out). The install may still be running there, so this process has none.
+            // The installer could not follow the copy it re-launched elevated. The
+            // install may still be running there, so this process has no result.
             return InstallerResult::HandedOff;
         }
         if (got_exit && exit_code == 2) {
@@ -427,7 +427,7 @@ bool apply_windows_install(const UpdateHandoff& handoff, const std::string& arti
         return false;
     }
     if (installed == InstallerResult::HandedOff) {
-        // The waiter timed out: the copy that went elevated never reported a result.
+        // The installer could not follow the copy it re-launched elevated.
         // It may still be writing the tree, so no install record is written, the
         // pending record stays for the next start to settle, and the install lock is
         // not released here.
@@ -440,10 +440,11 @@ bool apply_windows_install(const UpdateHandoff& handoff, const std::string& arti
         remove_pending_install();
         // The installer removes the previous copy before it writes the new one, and
         // its own silent message never reaches the user. Only when the tree holds no
-        // executable is the application really gone.
+        // executable is the application really gone, and the downloaded installer
+        // is still the way back.
         const bool new_copy_missing = !fs::is_regular_file(to_path(install_root + "\\orca-slicer.exe"), ec);
         if (new_copy_missing)
-            error += " OrcaSlicer is not installed now; run the installer again.";
+            error += " OrcaSlicer is not installed now. Run the downloaded installer again: " + artifact_path;
         return false;
     }
 

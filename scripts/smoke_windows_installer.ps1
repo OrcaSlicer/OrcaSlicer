@@ -14,6 +14,13 @@
 .PARAMETER Installer
     Path to the built OrcaSlicer_Windows_Installer_*.exe.
 
+.PARAMETER LegacyInstaller
+    Path to the 2.5.x installer (the CPack one). When given, it is installed
+    silently first, for all users, and the built installer is run over it the way a
+    2.5.x user's first upgrade runs. That install is in Program Files and needs an
+    elevated shell, which the GitHub Windows runners are. The check is one Apps &
+    features entry and one Start menu shortcut afterwards, and no per-user copy.
+
 .PARAMETER Tree
     Install directory, default %LOCALAPPDATA%\Programs\OrcaSlicer. A tree outside the
     user's profile is an all-users install and registers in HKLM instead, which
@@ -22,7 +29,8 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$Installer,
-    [string]$Tree = (Join-Path $env:LOCALAPPDATA 'Programs\OrcaSlicer')
+    [string]$Tree = (Join-Path $env:LOCALAPPDATA 'Programs\OrcaSlicer'),
+    [string]$LegacyInstaller
 )
 
 $ErrorActionPreference = 'Stop'
@@ -44,10 +52,142 @@ function Ok($message) {
 
 if (-not (Test-Path -LiteralPath $Installer)) { throw "not found: $Installer" }
 $Installer = (Resolve-Path -LiteralPath $Installer).Path
-if (Test-Path -LiteralPath $Tree) { throw "$Tree is already installed; this check needs a machine without OrcaSlicer" }
-if (Test-Path -LiteralPath $key) { throw "$key exists already; this check needs a machine without OrcaSlicer" }
-foreach ($machine in $keyMachine64, $keyMachine32) {
-    if (Test-Path -LiteralPath $machine) { throw "$machine exists already; this check needs a machine without OrcaSlicer" }
+
+function Assert-Clean {
+    if (Test-Path -LiteralPath $Tree) { throw "$Tree is already installed; this check needs a machine without OrcaSlicer" }
+    if (Test-Path -LiteralPath $key) { throw "$key exists already; this check needs a machine without OrcaSlicer" }
+    foreach ($machine in $keyMachine64, $keyMachine32) {
+        if (Test-Path -LiteralPath $machine) { throw "$machine exists already; this check needs a machine without OrcaSlicer" }
+    }
+}
+Assert-Clean
+
+# Every Apps & features entry named OrcaSlicer, in all three places one can be
+# written: a second one beside the first is what an upgrade must never leave.
+function Get-AppEntries {
+    $roots = @(
+        'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall',
+        'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall',
+        'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall'
+    )
+    foreach ($root in $roots) {
+        if (-not (Test-Path -LiteralPath $root)) { continue }
+        foreach ($item in Get-ChildItem -LiteralPath $root) {
+            $name = (Get-ItemProperty -LiteralPath $item.PSPath).DisplayName
+            if ($name -like 'OrcaSlicer*') { $item.PSPath }
+        }
+    }
+}
+
+# The OrcaSlicer Start menu folder, the user's and the all-users one.
+function Get-StartFolders {
+    foreach ($root in $env:APPDATA, $env:ProgramData) {
+        $folder = Join-Path $root 'Microsoft\Windows\Start Menu\Programs\OrcaSlicer'
+        if (Test-Path -LiteralPath $folder) { $folder }
+    }
+}
+
+# Start menu shortcuts named OrcaSlicer.lnk, the user's and the all-users ones.
+function Get-StartShortcuts {
+    $roots = @(
+        (Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs'),
+        (Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs')
+    )
+    foreach ($root in $roots) {
+        if (Test-Path -LiteralPath $root) {
+            Get-ChildItem -LiteralPath $root -Recurse -Filter 'OrcaSlicer.lnk' -ErrorAction SilentlyContinue |
+                ForEach-Object FullName
+        }
+    }
+}
+
+# Desktop links named OrcaSlicer.lnk, the user's and the all-users ones.
+function Get-DesktopShortcuts {
+    foreach ($desktop in [Environment]::GetFolderPath('Desktop'), [Environment]::GetFolderPath('CommonDesktopDirectory')) {
+        $link = Join-Path $desktop 'OrcaSlicer.lnk'
+        if (Test-Path -LiteralPath $link) { $link }
+    }
+}
+
+# The first upgrade of every 2.5.x user: the CPack installer put the tree in
+# Program Files and its entry in the machine hive, and this installer has to
+# remove that copy with its own uninstaller and leave one copy behind.
+if ($LegacyInstaller) {
+    if (-not (Test-Path -LiteralPath $LegacyInstaller)) { throw "not found: $LegacyInstaller" }
+    $LegacyInstaller = (Resolve-Path -LiteralPath $LegacyInstaller).Path
+    $principal = [Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()
+    if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+        throw 'the 2.5.x upgrade check installs into Program Files and needs an elevated shell'
+    }
+    $machineTree = Join-Path $env:ProgramFiles 'OrcaSlicer'
+    if (Test-Path -LiteralPath $machineTree) { throw "$machineTree is already installed; this check needs a machine without OrcaSlicer" }
+
+    try {
+        Write-Host "installing the 2.5.x release into $machineTree"
+        $legacy = Start-Process -FilePath $LegacyInstaller -ArgumentList '/S' -Wait -PassThru
+        if ($legacy.ExitCode -ne 0) { throw "the 2.5.x installer exited $($legacy.ExitCode)" }
+        if (-not (Test-Path -LiteralPath (Join-Path $machineTree 'orca-slicer.exe'))) { throw "the 2.5.x installer left no $machineTree\orca-slicer.exe" }
+        $legacyHash = (Get-FileHash -LiteralPath (Join-Path $machineTree 'orca-slicer.exe') -Algorithm SHA256).Hash
+        if (@(Get-AppEntries).Count -eq 1) { Ok 'the 2.5.x install has one Apps & features entry' }
+        else { throw "the 2.5.x install has $(@(Get-AppEntries).Count) Apps & features entries, expected 1" }
+
+        # No /D= and no switch: the installer has to find the copy from the record.
+        Write-Host 'upgrading over the 2.5.x install'
+        $first = Start-Process -FilePath $Installer -ArgumentList '/S' -Wait -PassThru
+        if ($first.ExitCode -ne 0) {
+            Write-Host ('tree: ' + ((Get-ChildItem -LiteralPath $machineTree -Force -ErrorAction SilentlyContinue | ForEach-Object Name) -join ', '))
+            throw "the upgrade over 2.5.x exited $($first.ExitCode); 2 means this run changed nothing, 3 means the new version is not in place, 4 means the elevated copy could not be followed"
+        }
+        Ok "the upgrade over 2.5.x exited $($first.ExitCode)"
+
+        $exeNow = Join-Path $machineTree 'orca-slicer.exe'
+        if (-not (Test-Path -LiteralPath $exeNow)) { Fail 'the upgrade over 2.5.x left no executable' }
+        elseif ((Get-FileHash -LiteralPath $exeNow -Algorithm SHA256).Hash -ne $legacyHash) { Ok 'the upgrade replaced the 2.5.x executable' }
+        else { Fail 'the executable is still the 2.5.x one' }
+        if (Test-Path -LiteralPath (Join-Path $machineTree 'uninstall.exe')) { Ok 'the upgraded tree has its uninstaller' }
+        else { Fail 'the upgraded tree has no uninstall.exe' }
+        if (Test-Path -LiteralPath $Tree) { Fail "the upgrade made a second copy in $Tree" }
+
+        $entries = @(Get-AppEntries)
+        if ($entries.Count -eq 1) { Ok 'one Apps & features entry after the upgrade' }
+        else { Fail "$($entries.Count) Apps & features entries after the upgrade, expected 1: $($entries -join ', ')" }
+
+        $shortcuts = @(Get-StartShortcuts)
+        if ($shortcuts.Count -eq 1) { Ok 'one Start menu shortcut after the upgrade' }
+        else { Fail "$($shortcuts.Count) Start menu shortcuts after the upgrade, expected 1: $($shortcuts -join ', ')" }
+        $oldUninstall = @(Get-StartFolders | ForEach-Object {
+            Get-ChildItem -LiteralPath $_ -Filter 'Uninstall*.lnk' -ErrorAction SilentlyContinue })
+        if ($oldUninstall.Count -eq 0) { Ok 'the 2.5.x uninstall shortcut is gone' }
+        else { Fail "the 2.5.x uninstall shortcut is still there: $($oldUninstall.FullName -join ', ')" }
+    }
+    finally {
+        # _?= keeps the uninstaller in place, so -Wait waits for the removal itself.
+        $uninstaller = Join-Path $machineTree 'uninstall.exe'
+        if (Test-Path -LiteralPath $uninstaller) {
+            Write-Host "uninstalling from $machineTree"
+            $removal = Start-Process -FilePath $uninstaller -ArgumentList "/S _?=$machineTree" -Wait -PassThru
+            if ($removal.ExitCode -ne 0) { Fail "the uninstaller exited $($removal.ExitCode)" }
+            # What the uninstaller did, read before the forced cleanup below hides it.
+            $leftEntries = @(Get-AppEntries)
+            if ($leftEntries.Count -eq 0) { Ok 'the uninstall removed the Apps & features entry' }
+            else { Fail "the uninstall left $($leftEntries.Count) Apps & features entries: $($leftEntries -join ', ')" }
+            $leftLinks = @(Get-StartShortcuts) + @(Get-DesktopShortcuts)
+            if ($leftLinks.Count -eq 0) { Ok 'the uninstall removed the shortcuts' }
+            else { Fail "the uninstall left shortcuts: $($leftLinks -join ', ')" }
+            # The uninstaller cannot delete itself while it runs with _?=.
+            $leftFiles = @(Get-ChildItem -LiteralPath $machineTree -Force -ErrorAction SilentlyContinue |
+                Where-Object Name -ne 'uninstall.exe')
+            if ($leftFiles.Count -eq 0) { Ok 'the uninstall removed the payload' }
+            else { Fail "the uninstall left: $($leftFiles.Name -join ', ')" }
+        }
+        # Forced cleanup so the per-user check below starts clean whatever happened.
+        if (Test-Path -LiteralPath $machineTree) { Remove-Item -LiteralPath $machineTree -Recurse -Force -ErrorAction SilentlyContinue }
+        foreach ($machine in $keyMachine64, $keyMachine32) {
+            if (Test-Path -LiteralPath $machine) { Remove-Item -LiteralPath $machine -Recurse -Force -ErrorAction SilentlyContinue }
+        }
+        foreach ($link in @(Get-StartShortcuts) + @(Get-DesktopShortcuts)) { Remove-Item -LiteralPath $link -Force -ErrorAction SilentlyContinue }
+    }
+    Assert-Clean
 }
 
 # /D= names the tree, and --tree-named says a caller chose it: NSIS strips /D=
@@ -60,7 +200,7 @@ try {
     $install = Start-Process -FilePath $Installer -ArgumentList $arguments -Wait -PassThru
     # 0 is a finished install.
     if ($install.ExitCode -ne 0) {
-        throw "the installer exited $($install.ExitCode); 2 means this run changed nothing, 3 means the new version is not in place, 4 means the elevated copy did not report"
+        throw "the installer exited $($install.ExitCode); 2 means this run changed nothing, 3 means the new version is not in place, 4 means the elevated copy could not be followed"
     }
     Ok "the installer exited $($install.ExitCode)"
 
@@ -125,7 +265,7 @@ try {
     if ($upgrade.ExitCode -ne 0) {
         # Say what the upgrade left, so a failed one can be told from a half one.
         Write-Host ('tree: ' + ((Get-ChildItem -LiteralPath $Tree -Force | ForEach-Object Name) -join ', '))
-        throw "the upgrade exited $($upgrade.ExitCode); 2 means this run changed nothing, 3 means the new version is not in place, 4 means the elevated copy did not report"
+        throw "the upgrade exited $($upgrade.ExitCode); 2 means this run changed nothing, 3 means the new version is not in place, 4 means the elevated copy could not be followed"
     }
     Ok "the upgrade exited $($upgrade.ExitCode)"
 

@@ -312,18 +312,17 @@ reports 3, "the tree changed and the new version is not in place". Extraction us
 dialog. The helper starts the executable again only when that copy is still there, and
 the next run overwrites what the failed one left.
 
-The payload's top-level names are written into the tree as `.payload` when it is
-installed: every name there after the extraction that was not there before it, plus the
-executable and the uninstaller, so the uninstaller removes exactly what the installer
-wrote and leaves a `data_dir` folder alone. The names kept out of the list are
-snapshotted only when this run uninstalled the target. When it did not (a fresh tree, a
-copied tree, a retry after a failed extraction), only `data_dir` is kept, so the tree's
-old files count as payload and are removed too. When that snapshot cannot be written, no
-list is written, and the uninstaller falls back to everything but `data_dir`; so does a
-tree installed by an older build, or copied without one. A line that is not a plain
-top-level name is ignored when the uninstaller reads the list back. The uninstaller
-keeps `.payload` when a listed name could not be removed, so a rerun removes only what
-is left.
+The payload's top-level names are written into the tree as `.payload`. The list is made
+when the installer is built, from the staged tree, plus the uninstaller, so it names
+exactly what the installer writes and nothing that was already in the folder. That
+matters for a folder the user typed: an install into a shared folder that holds other
+programs lists none of them, so the uninstaller leaves them alone, and a `data_dir`
+folder is not in the list either. A file or folder that already has the name of a
+payload entry is replaced, and is removed with it; the directory page's warning says so. A line that is not a plain top-level name is ignored
+when the uninstaller reads the list back. The list is extracted before the payload, so
+a run that stops partway is already described. The uninstaller keeps `.payload` when a
+listed name could not be removed, so a rerun removes only what is left. A tree with no
+list, such as one copied without it, falls back to everything but `data_dir`.
 
 The installer reports 0 for a finished install and three failure codes of its own; 1
 and 5 are unused. 2 means nothing was changed: OrcaSlicer is running from a tree the
@@ -334,8 +333,9 @@ held `..`, or the wizard was closed before anything was removed. 3 means the tre
 and the new version is not in place: the recorded copy was removed, an uninstaller that
 started could not remove everything, a target uninstall was blocked after the old tree
 went, the extraction failed, or the wizard was closed after the removal. 4 means a
-re-launched elevated copy never reported its result within 30 minutes: the copy that
-started it waits for the result file and exits with the real code when it arrives.
+re-launched elevated copy could not be followed: the copy that started it waits on the
+elevated copy's process handle and exits with the code it exits with, and 4 is what it
+says when that wait fails.
 
 **Authorization.** The installer never asks for a token it was not started with.
 `.onInit` re-launches itself through `runas`, forwarding the parameters it was given
@@ -348,13 +348,17 @@ shortcuts in the user's own profile.
 Nothing is granted to anyone, so there is no user-writable tree under Program Files for
 a later elevation to read from.
 
-The re-launched copy reports its exit code through a file, because `ExecShell` does
-not wait: the copy that started it waits for that file and exits with the code it
-reads, so a caller gets the result of the install and not "handed off". The path is
-only accepted when it is this installer's own file name under `$TEMP`, because the
-copy that writes it holds an administrator token and would otherwise delete and
-rewrite whatever path the command line named. A prompt that is declined, or a result
-that never arrives within 30 minutes, is 2 and 4.
+The re-launched copy is started with `ShellExecuteEx` and the `runas` verb, and the copy
+that started it waits on that process's handle and exits with its exit code, so a caller
+gets the result of the install and not "handed off". Nothing is written to a folder
+both copies share, so a prompt that takes another account's credentials, whose `$TEMP`
+is not this account's, reports the real result. A prompt that is declined is 2.
+
+A copy the directory page re-launches also gets `--skip-intro`, which skips the Welcome
+and License pages the user already answered, so it starts on the directory page. A
+copy started from `.onInit` shows every page. The directory page of a copy that skipped
+them has its Back button disabled: Back would skip both pages again and close the wizard
+with exit code 0, which the waiting copy would relay as a finished install.
 
 A per-user install started with "Run as administrator" and another account's
 credentials installs into *that* account's profile, entry and shortcuts, and a `/D=`
@@ -486,10 +490,6 @@ cache holds, which is what makes a local rebuild cheap.
   install goes on and the presets are left behind.
 - An all-users tree a second account can run is not one it can update: the update runs
   through the prompt, and an account without administrator rights cannot consent.
-- When the prompt takes another administrator's credentials, the copy that waits cannot
-  read the result the elevated copy writes, because `$TEMP` belongs to the other
-  account. It reports 4 after its 30-minute wait although the install did finish, and the
-  next start settles the records.
 - On macOS the update is whatever Sparkle does; a release whose metadata was never
   uploaded is a release nobody is offered.
 - The macOS floor is the deployment target the build was configured with, not a number in
@@ -536,8 +536,12 @@ unit-tested without the release credentials:
   deployment target the build was configured with, and a release build carries
   `SUPublicEDKey`. A wrong value there is an update path nobody notices until a user does.
 - `scripts/smoke_windows_installer.ps1` installs the built installer silently on the
-  Windows job, asserts one Apps & features entry in the user's own hive with the right
-  `InstallLocation` and no machine entry at all, then upgrades over the same tree twice:
+  Windows job. It first installs the 2.5.3 release for all users, which the elevated
+  runner can do, upgrades over it with no switch, and asserts one Apps & features entry,
+  one Start menu shortcut, no per-user copy and no 2.5.x uninstall shortcut; the 2.5.3
+  installer is downloaded and checked against its pinned SHA-256. It then asserts one
+  Apps & features entry in the user's own hive with the right `InstallLocation` and no
+  machine entry at all, then upgrades over the same tree twice:
   once with `uninstall.exe` held open, which must make the old copy impossible to remove
   and leave the tree intact with exit 2, and once normally, which must replace the
   payload and keep `data_dir`. It then uninstalls and asserts the payload and the entry

@@ -725,16 +725,24 @@ jobs:
       # hive and a machine entry would be a second OrcaSlicer in the list. Install it
       # the way a user would, read the key back, and uninstall it. No signature is
       # checked, so this runs on an unsigned pull-request build too. The timeout has to
-      # cover the install and the script's 10-minute wait for the uninstall, or a slow
-      # removal is cut off with the install still on the machine.
+      # cover the installs and the script's 10-minute waits for the uninstalls, or a slow
+      # removal is cut off with the install still on the machine. The runner is elevated,
+      # so the script also installs the 2.5.3 release for all users and upgrades over it,
+      # which is the first upgrade of every 2.5.x user.
       - name: Smoke-test the Windows installer
         if: runner.os == 'Windows' && !vars.SELF_HOSTED && inputs.arch != 'arm64' && inputs.compiler == 'clang'
         working-directory: ${{ github.workspace }}
         shell: pwsh
-        timeout-minutes: 25
+        timeout-minutes: 40
         run: |
+          $legacy = Join-Path $env:RUNNER_TEMP 'OrcaSlicer_Windows_Installer_V2.5.3_x64.exe'
+          curl.exe -fsSL --retry 5 --retry-all-errors --retry-delay 15 -o $legacy "https://github.com/OrcaSlicer/OrcaSlicer/releases/download/v2.5.3/OrcaSlicer_Windows_Installer_V2.5.3_x64.exe"
+          if ($LASTEXITCODE -ne 0) { throw "The 2.5.3 installer download failed." }
+          if ((Get-FileHash $legacy -Algorithm SHA256).Hash -ne 'ea19b629da6b115e71ad2c0fc100dfe8ae3839207dadb596834cd9daa945be8b') {
+            throw "The 2.5.3 installer does not match its pinned SHA256."
+          }
           $installer = Join-Path $env:BUILD_DIR "OrcaSlicer_Windows_Installer_${{ env.ver }}${{ env.ARCH_SUFFIX }}.exe"
-          ./scripts/smoke_windows_installer.ps1 -Installer $installer
+          ./scripts/smoke_windows_installer.ps1 -Installer $installer -LegacyInstaller $legacy
 
       - name: Pack app
         if: runner.os == 'Windows'
