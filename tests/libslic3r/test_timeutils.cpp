@@ -4,6 +4,7 @@
 #include "libslic3r/Time.hpp"
 #include "libslic3r/Utils.hpp"
 
+#include <catch2/matchers/catch_matchers.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <boost/date_time/c_time.hpp>
