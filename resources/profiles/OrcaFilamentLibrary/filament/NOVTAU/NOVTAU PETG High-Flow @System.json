@@ -1,9 +1,0 @@
-{
-	"type": "filament",
-	"name": "NOVTAU PETG High-Flow @System",
-	"inherits": "NOVTAU PETG High-Flow @base",
-	"from": "system",
-	"setting_id": "muVFY3NI2YkKZnS6",
-	"instantiation": "true",
-	"compatible_printers": []
-}
