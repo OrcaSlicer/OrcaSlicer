@@ -410,6 +410,10 @@ if (MSVC)
         endif ()
         add_compile_options(/Zc:lambda)
     endif ()
+    # Reduce object and archive size by omitting unreferenced inline definitions.
+    if (NOT IS_CLANG_CL)
+        add_compile_options("$<$<COMPILE_LANGUAGE:CXX>:/Zc:inline>")
+    endif ()
     # /bigobj (Increase Number of Sections in .Obj file)
     add_compile_options(-bigobj)
     # error C3859: virtual memory range for PCH exceeded; please recompile with a command line option of '-Zm90' or greater
