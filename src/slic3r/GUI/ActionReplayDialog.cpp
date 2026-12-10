@@ -347,6 +347,7 @@ nlohmann::json ActionReplayDialog::localized_strings() const
         {"key_save", ctrl + "S"},
         {"key_save_as", ctrl + shortkey_shift_prefix() + "S"},
         {"open_replay", _u8L("Open replay…")},
+        {"open_replay_tip", _u8L("Open a replay file to see its steps, edit it and replay it.")},
         {"save", _u8L("Save")},
         // TRN Saves a new replay file: the button opens a file dialog.
         {"save_new", _u8L("Save…")},
@@ -369,10 +370,13 @@ nlohmann::json ActionReplayDialog::localized_strings() const
         // TRN The first %s is a key such as Ctrl+Space, the second one such as Ctrl+Enter.
         {"draft_keys", _u8L("%s shows suggestions, %s replays the file.")},
         {"run", _u8L("Replay")},
+        {"run_tip", _u8L("Run the steps of the replay file in order, the way an AI agent would.")},
         {"run_again", _u8L("Replay again")},
         {"stop", _u8L("Stop")},
+        {"stop_tip", _u8L("Stop the replay. The steps already run keep what they changed.")},
         {"close", _u8L("Close")},
         {"open_output", _u8L("Open output folder")},
+        {"open_output_tip", _u8L("Open the folder where this run saved its files.")},
         {"run_this_step", _u8L("Run this step")},
         {"show_raw", _u8L("Show raw result")},
         {"hide_raw", _u8L("Hide raw result")},

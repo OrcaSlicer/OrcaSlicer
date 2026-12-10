@@ -21,7 +21,7 @@
 <body onload="OnInit()">
   <div class="runner">
     <header class="source-bar">
-      <button type="button" id="open-file" class="btn" data-i18n="open_replay">Open replay…</button>
+      <button type="button" id="open-file" class="btn" data-i18n="open_replay" title="Open a replay file to see its steps, edit it and replay it." data-i18n-title="open_replay_tip">Open replay…</button>
       <span class="chip">
         <span id="chip-name"></span>
         <span id="chip-edited" class="chip-note" hidden data-i18n="edited">(edited)</span>
@@ -66,9 +66,9 @@
         <span id="outcome"></span>
         <span id="outcome-detail" class="outcome-detail"></span>
       </div>
-      <button type="button" id="open-output" class="btn" hidden data-i18n="open_output">Open output folder</button>
-      <button type="button" id="stop" class="btn" hidden data-i18n="stop">Stop</button>
-      <button type="button" id="run" class="btn primary" disabled data-i18n="run">Replay</button>
+      <button type="button" id="open-output" class="btn" hidden data-i18n="open_output" title="Open the folder where this run saved its files." data-i18n-title="open_output_tip">Open output folder</button>
+      <button type="button" id="stop" class="btn" hidden data-i18n="stop" title="Stop the replay. The steps already run keep what they changed." data-i18n-title="stop_tip">Stop</button>
+      <button type="button" id="run" class="btn primary" disabled data-i18n="run" title="Run the steps of the replay file in order, the way an AI agent would." data-i18n-title="run_tip">Replay</button>
       <button type="button" id="close" class="btn" data-i18n="close">Close</button>
     </footer>
   </div>
