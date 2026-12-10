@@ -762,6 +762,9 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
         if (PresetUpdater* updater = wxGetApp().get_preset_updater())
             updater->stop();
 
+        // shutdown() ends an open name editor, which then reads its row; reset() deletes the rows.
+        if (ObjectList* obj_list = wxGetApp().obj_list())
+            obj_list->cancel_item_editing();
         m_plater->reset();
         this->shutdown();
         // propagate event
