@@ -174,6 +174,9 @@ private:
     // The toolbar icon under the pointer, whether or not its tool can be opened (m_hover is only set when
     // it can), and the tooltip that explains it.
     EType m_tooltip_hover;
+    // The member hovered in the open group's list, written while the list is drawn, or Undefined. Its
+    // tooltip is the one it has on the bar.
+    mutable EType m_group_tip_hover{Undefined};
     IllustratedTooltip m_toolbar_tip{"gizmo_toolbar"};
     void render_toolbar_tooltip();
     // Screen x, in pixels, of the left edge of the first icon on the toolbar.
