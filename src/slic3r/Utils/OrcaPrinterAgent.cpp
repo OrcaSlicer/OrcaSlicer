@@ -39,9 +39,9 @@
 #include <cctype>
 #include <cstdint>
 #include <cstdio>
-#include <condition_variable>
 #include <cmath>
 #include <limits>
+#include <map>
 #include <mutex>
 #include <random>
 #include <set>
@@ -311,7 +311,6 @@ public:
         std::lock_guard<std::mutex> lock(m_lifecycle_mutex);
         if (!m_running.exchange(false))
             return;
-        m_wait_cv.notify_all();
         if (m_thread.joinable())
             m_thread.join();
     }
@@ -421,6 +420,28 @@ private:
         return true;
     }
 
+    // One SSDP datagram (M-SEARCH reply or ssdp:alive NOTIFY): if it names
+    // a verified OrcaSonar printer, emit its machine JSON once per seen_ids.
+    bool handle_datagram(const std::string& datagram, const std::string& sender_ip,
+                         std::set<std::string>& seen_ids)
+    {
+        std::string usn;
+        std::string location;
+        std::string server;
+        if (!get_header(datagram, "USN", usn) || !get_header(datagram, "LOCATION", location) ||
+            (get_header(datagram, "SERVER", server) &&
+             lower_ascii(server).find("orcasonar") == std::string::npos))
+            return false;
+        std::string machine_alive;
+        if (!make_machine_alive_json(usn, sender_ip, location, machine_alive))
+            return false;
+        const std::string device_id = nlohmann::json::parse(machine_alive)["dev_id"].get<std::string>();
+        if (!seen_ids.insert(device_id).second || !m_emit)
+            return false;
+        m_emit(machine_alive);
+        return true;
+    }
+
     bool ssdp_round()
     {
         bool emitted = false;
@@ -452,21 +473,7 @@ private:
                 const std::size_t received = socket.receive_from(asio::buffer(buffer), sender, 0, error);
                 if (!error) {
                     const std::string datagram(buffer.data(), received);
-                    std::string usn;
-                    std::string location;
-                    std::string server;
-                    if (get_header(datagram, "USN", usn) && get_header(datagram, "LOCATION", location) &&
-                        (!get_header(datagram, "SERVER", server) || lower_ascii(server).find("orcasonar") != std::string::npos)) {
-                        std::string machine_alive;
-                        if (make_machine_alive_json(usn, sender.address().to_string(), location, machine_alive)) {
-                            nlohmann::json machine      = nlohmann::json::parse(machine_alive);
-                            const std::string device_id = machine["dev_id"].get<std::string>();
-                            if (seen_ids.insert(device_id).second && m_emit) {
-                                m_emit(machine_alive);
-                                emitted = true;
-                            }
-                        }
-                    }
+                    emitted = handle_datagram(datagram, sender.address().to_string(), seen_ids) || emitted;
                 } else if (error != asio::error::would_block && error != asio::error::try_again) {
                     BOOST_LOG_TRIVIAL(warning) << "OrcaSonarDiscovery: SSDP receive failed: " << error.message();
                     break;
@@ -482,12 +489,67 @@ private:
 
     void browse_loop()
     {
+        namespace asio = boost::asio;
+        asio::io_context io_context;
+        std::unique_ptr<asio::ip::udp::socket> passive;
+        try {
+            auto sock = std::make_unique<asio::ip::udp::socket>(io_context, asio::ip::udp::v4());
+            sock->set_option(asio::ip::udp::socket::reuse_address(true));
+            sock->bind(asio::ip::udp::endpoint(asio::ip::udp::v4(), 1900));
+            sock->set_option(asio::ip::multicast::join_group(asio::ip::make_address_v4("239.255.255.250")));
+            sock->non_blocking(true);
+            passive = std::move(sock);
+        } catch (const std::exception& error) {
+            // Best-effort: another SSDP app may own port 1900. Active rounds continue.
+            BOOST_LOG_TRIVIAL(warning) << "OrcaSonarDiscovery: passive listen unavailable: " << error.what();
+        }
+
+        // Announcements repeat; suppress re-probing the same printer for a minute.
+        std::map<std::string, std::chrono::steady_clock::time_point> passive_seen;
+        auto announce_wait = [&](std::chrono::seconds wait) {
+            const auto deadline = std::chrono::steady_clock::now() + wait;
+            std::array<char, 4096> buffer{};
+            asio::ip::udp::endpoint sender;
+            while (m_running.load() && std::chrono::steady_clock::now() < deadline) {
+                if (passive) {
+                    boost::system::error_code error;
+                    const std::size_t received =
+                        passive->receive_from(asio::buffer(buffer), sender, 0, error);
+                    if (!error) {
+                        const std::string datagram(buffer.data(), received);
+                        std::string nts;
+                        std::string location;
+                        if (get_header(datagram, "NTS", nts) && lower_ascii(nts) == "ssdp:alive" &&
+                            get_header(datagram, "LOCATION", location)) {
+                            const std::string sender_ip = sender.address().to_string();
+                            const std::string key       = sender_ip + "|" + location;
+                            const auto now              = std::chrono::steady_clock::now();
+                            for (auto it = passive_seen.begin(); it != passive_seen.end();) {
+                                if (now - it->second >= std::chrono::seconds(60))
+                                    it = passive_seen.erase(it);
+                                else
+                                    ++it;
+                            }
+                            auto it = passive_seen.find(key);
+                            if (it == passive_seen.end()) {
+                                passive_seen[key] = now;
+                                std::set<std::string> seen_ids;
+                                handle_datagram(datagram, sender_ip, seen_ids);
+                            }
+                        }
+                    }
+                }
+                std::this_thread::sleep_for(std::chrono::milliseconds(50));
+            }
+        };
+
         // Idle rounds back off to avoid a permanent 8s M-SEARCH when no OrcaSonar is present.
+        // The waits listen for ssdp:alive announcements, which still arrive on networks
+        // that drop this station's outbound M-SEARCH.
         std::chrono::seconds interval(5);
         while (m_running.load()) {
             const bool found = ssdp_round();
-            std::unique_lock<std::mutex> lock(m_wait_mutex);
-            m_wait_cv.wait_for(lock, found ? std::chrono::seconds(5) : interval, [this] { return !m_running.load(); });
+            announce_wait(found ? std::chrono::seconds(5) : interval);
             interval = found ? std::chrono::seconds(5)
                              : std::chrono::seconds(std::min<long long>(interval.count() * 2, 60));
         }
@@ -497,8 +559,6 @@ private:
     std::atomic<bool> m_running{false};
     std::thread m_thread;
     std::mutex m_lifecycle_mutex;
-    std::mutex m_wait_mutex;
-    std::condition_variable m_wait_cv;
 };
 
 OrcaPrinterAgent::OrcaPrinterAgent(std::string log_dir) : log_dir(std::move(log_dir)) {}
