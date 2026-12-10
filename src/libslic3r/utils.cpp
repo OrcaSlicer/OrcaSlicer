@@ -1392,11 +1392,15 @@ std::string get_bbl_monitor_end_time_dhm(float time_in_secs, bool use_12h_format
 
     // Both instants go through the local time zone on their own, so the end time is what the wall clock
     // will read then, also when a daylight saving change falls in between.
-    const std::time_t end = now + static_cast<std::time_t>(time_in_secs);
-    std::tm           now_tm{};
-    std::tm           end_tm{};
-    boost::date_time::c_time::localtime(&now, &now_tm);
-    boost::date_time::c_time::localtime(&end, &end_tm);
+    // Boost fills the buffer it is given only where the C library has localtime_r; elsewhere, as on Windows, it
+    // returns the library's own buffer instead, so the result is copied from what it returns.
+    const auto local_tm = [](std::time_t t) {
+        std::tm buffer{};
+        return *boost::date_time::c_time::localtime(&t, &buffer);
+    };
+    const std::time_t end    = now + static_cast<std::time_t>(time_in_secs);
+    const std::tm     now_tm = local_tm(now);
+    const std::tm     end_tm = local_tm(end);
 
     std::string result = format_clock_time(end_tm.tm_hour, end_tm.tm_min, use_12h_format);
 

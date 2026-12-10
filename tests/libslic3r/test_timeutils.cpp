@@ -72,11 +72,11 @@ TEST_CASE("A clock time reads as 24-hour, or as 12-hour with AM or PM", "[Timeut
     REQUIRE(format_clock_time(13, 30, true) == "01:30 PM");
 }
 
+// Copied from what Boost returns: on Windows it leaves the buffer it is given untouched.
 static std::tm local_tm(std::time_t t)
 {
-    std::tm tm{};
-    boost::date_time::c_time::localtime(&t, &tm);
-    return tm;
+    std::tm buffer{};
+    return *boost::date_time::c_time::localtime(&t, &buffer);
 }
 
 // The instant at which the local clock reads the given date and time.
