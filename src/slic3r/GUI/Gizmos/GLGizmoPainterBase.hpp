@@ -340,7 +340,7 @@ protected:
     // and looks the same in every panel that has it.
     enum class PainterTip {
         Circle, Sphere, Triangle, HeightRange, SmartFill, BucketFill, GapFill, // the tool row
-        BrushSize, SmartFillAngle, CursorHeight, GapArea, ApplyGapFill, Vertical, Horizontal, EraseAll, Done
+        BrushSize, SmartFillAngle, CursorHeight, GapArea, ApplyGapFill, EraseAll, Done
     };
     // The tooltip of one of those controls: call it right after the control, like panel_tooltip().
     void painter_tooltip(PainterTip tip);
