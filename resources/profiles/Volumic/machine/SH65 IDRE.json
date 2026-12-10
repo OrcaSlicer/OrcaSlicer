@@ -1,7 +1,7 @@
 {
 	"type": "machine_model",
 	"name": "SH65 IDRE",
-	"model_id": "V650300I",
+	"model_id": "volumic-sh65-idre",
 	"nozzle_diameter": "0.4",
 	"machine_tech": "FFF",
 	"family": "VOLUMIC",

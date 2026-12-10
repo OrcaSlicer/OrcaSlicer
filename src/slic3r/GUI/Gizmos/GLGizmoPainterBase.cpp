@@ -49,9 +49,10 @@
 #include "slic3r/GUI/MeshUtils.hpp"
 #include "slic3r/GUI/Selection.hpp"
 #include "slic3r/GUI/I18N.hpp"
-#include <imgui/imgui.h>
+#include "slic3r/GUI/ImGuiWrapper.hpp"
 
-namespace Slic3r::GUI { class ImGuiWrapper; }
+#include <imgui.h>
+
 namespace cereal { class BinaryInputArchive; }
 
 namespace Slic3r::GUI {
@@ -150,15 +151,20 @@ void GLGizmoPainterBase::painter_tooltip(PainterTip tip)
                       {{"painting/tool_height_range.gif", {}}});
         break;
     case PainterTip::SmartFill:
-        panel_tooltip(_u8L("Smart fill - paints the connected area around the face you click, spreading until it meets "
-                           "an edge sharper than the Smart fill angle. Hover to see the area before you click."),
-                      {{"painting/tool_smart_fill.gif", {}}});
+        panel_tooltip(_u8L("Fill - paints a whole area with one click: in Smart mode the connected faces up to an edge "
+                           "sharper than the Smart fill angle, in Planar mode the faces on the plane of the one you click. "
+                           "Hover to see the area before you click."),
+                      {{"painting/tool_smart_fill.gif", _L_CONTEXT("Smart", "Fill mode")},
+                       {"painting/fill_planar.gif", _L_CONTEXT("Planar", "Fill mode")}});
         break;
     case PainterTip::BucketFill:
-        panel_tooltip(_u8L("Fill - paints the connected area of the color you click, up to where another color begins. "
-                           "With Edge detection on, it also stops at sharp edges of the model. Hover to see the area "
-                           "before you click."),
-                      {{"painting/tool_bucket_fill.gif", {}}});
+        panel_tooltip(_u8L("Fill - paints a whole area with one click: in Connected mode the area of the color you click, "
+                           "up to where another color begins; in Smart mode it also stops at edges sharper than the Smart "
+                           "fill angle; in Planar mode it paints the faces on the plane of the one you click. Hover to see "
+                           "the area before you click."),
+                      {{"painting/tool_bucket_fill.gif", _L_CONTEXT("Connected", "Fill mode")},
+                       {"painting/tool_smart_fill.gif", _L_CONTEXT("Smart", "Fill mode")},
+                       {"painting/fill_planar.gif", _L_CONTEXT("Planar", "Fill mode")}});
         break;
     case PainterTip::GapFill:
         panel_tooltip(_u8L("Gap fill - cleans up the small specks and slivers painting leaves behind. Patches smaller than "
@@ -187,16 +193,6 @@ void GLGizmoPainterBase::painter_tooltip(PainterTip tip)
         panel_tooltip(_u8L("Merges every patch smaller than the Gap area into the paint around it, so the stray specks "
                            "and slivers do not end up in the print. Can be undone."),
                       {{"painting/gap_fill_before.png", _L("Before")}, {"painting/gap_fill_after.png", _L("After")}});
-        break;
-    case PainterTip::Vertical:
-        panel_tooltip(_u8L("Keeps a brush stroke on a straight vertical line on the screen, however much the mouse "
-                           "wanders sideways. Handy for straight seams and stripes."),
-                      {{"painting/stroke_vertical_off.gif", _L("Off")}, {"painting/stroke_vertical_on.gif", _L("On")}});
-        break;
-    case PainterTip::Horizontal:
-        panel_tooltip(_u8L("Keeps a brush stroke on a straight horizontal line on the screen, however much the mouse "
-                           "wanders up and down. Handy for straight stripes."),
-                      {{"painting/stroke_horizontal_off.gif", _L("Off")}, {"painting/stroke_horizontal_on.gif", _L("On")}});
         break;
     case PainterTip::EraseAll:
         panel_tooltip(_u8L("Removes all the paint of this tool from the object. What the other painting tools painted "
@@ -308,6 +304,123 @@ bool GLGizmoPainterBase::render_follows_cursor() const
         return false;
     update_raycast_cache(m_parent.get_local_mouse_position(), wxGetApp().plater()->get_camera(), mesh_trafo_matrices());
     return m_rr.mesh_id != -1;
+}
+
+// ORCA: Free / Vertical / Horizontal switch constraining brush strokes, shared by the painter gizmos.
+// A gizmo can leave out the Vertical or the Horizontal option. A hidden option is also switched off,
+// so that a constraint the user cannot see in the switch never stays active.
+void GLGizmoPainterBase::render_ortho_switch(float scale, bool show_vertical, bool show_horizontal)
+{
+    m_vertical_only   = m_vertical_only   && show_vertical;
+    m_horizontal_only = m_horizontal_only && show_horizontal;
+    if (!show_vertical && !show_horizontal)
+        return; // only Free is left, so there is nothing to choose
+
+    // Free is first and Horizontal is last, which puts Vertical at 1 whenever it is shown.
+    std::vector<std::string> labels = { _u8L_CONTEXT("Free", "Paint stroke direction") };
+    if (show_vertical)   labels.emplace_back(_u8L("Vertical"));
+    if (show_horizontal) labels.emplace_back(_u8L("Horizontal"));
+
+    const int vertical_idx   = show_vertical ? 1 : -1;
+    const int horizontal_idx = show_horizontal ? int(labels.size()) - 1 : -1;
+
+    ImGui::PushStyleColor(ImGuiCol_FrameBg        , m_is_dark_mode ? ImVec4(.153f, .153f, .165f, 1.f)  : ImVec4(.851f, .851f, .851f, 1.f)); // #27272A : #D9D9D9
+    ImGui::PushStyleColor(ImGuiCol_Button         , m_is_dark_mode ? ImGuiWrapper::COL_ORCA_DARK       : ImGuiWrapper::COL_ORCA);
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered  , m_is_dark_mode ? ImGuiWrapper::COL_ORCA_HOVER_DARK : ImGuiWrapper::COL_ORCA_HOVER);
+    ImGui::PushStyleColor(ImGuiCol_Text           , m_is_dark_mode ? ImVec4(1.f, 1.f, 1.f, .55f) : ImVec4(0.f, 0.f, 0.f, .55f));
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(10.f * scale, 5.f * scale));
+
+    int ortho_mode = m_vertical_only ? vertical_idx : m_horizontal_only ? horizontal_idx : 0;
+    if (m_imgui->multi_switch("##ortho", labels, ortho_mode)) {
+        m_vertical_only   = ortho_mode == vertical_idx;
+        m_horizontal_only = ortho_mode == horizontal_idx;
+    }
+    if (ImGui::IsItemHovered()) {
+        std::string                         tip   = _u8L("Free: paint in any direction.");
+        std::vector<IllustratedTooltip::Media> media = {{"painting/stroke_vertical_off.gif", _L_CONTEXT("Free", "Paint stroke direction")}};
+        if (show_vertical) {
+            tip += "\n" + _u8L("Vertical: keep the stroke on a vertical line.");
+            media.push_back({"painting/stroke_vertical_on.gif", _L("Vertical")});
+        }
+        if (show_horizontal) {
+            tip += "\n" + _u8L("Horizontal: keep the stroke on a horizontal line.");
+            media.push_back({"painting/stroke_horizontal_on.gif", _L("Horizontal")});
+        }
+        panel_tooltip(tip, media);
+    }
+    ImGui::PopStyleColor(4);
+    ImGui::PopStyleVar(1);
+}
+
+// ORCA: Connected / Smart / Planar switch of the fill tools. Connected needs bucket fill, so only its gizmo shows it.
+void GLGizmoPainterBase::render_fill_mode_switch(float scale, bool show_connected)
+{
+    // Segments follow the FillMode order, starting at first_mode
+    std::vector<std::string> labels;
+    if (show_connected) labels.emplace_back(_u8L_CONTEXT("Connected", "Fill mode"));
+    labels.emplace_back(_u8L_CONTEXT("Smart", "Fill mode"));
+    labels.emplace_back(_u8L_CONTEXT("Planar", "Fill mode"));
+    const int first_mode = show_connected ? 0 : 1;
+
+    ImGui::PushStyleColor(ImGuiCol_FrameBg        , m_is_dark_mode ? ImVec4(.153f, .153f, .165f, 1.f)  : ImVec4(.851f, .851f, .851f, 1.f)); // #27272A : #D9D9D9
+    ImGui::PushStyleColor(ImGuiCol_Button         , m_is_dark_mode ? ImGuiWrapper::COL_ORCA_DARK       : ImGuiWrapper::COL_ORCA);
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered  , m_is_dark_mode ? ImGuiWrapper::COL_ORCA_HOVER_DARK : ImGuiWrapper::COL_ORCA_HOVER);
+    ImGui::PushStyleColor(ImGuiCol_Text           , m_is_dark_mode ? ImVec4(1.f, 1.f, 1.f, .55f) : ImVec4(0.f, 0.f, 0.f, .55f));
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(10.f * scale, 5.f * scale));
+
+    int fill_mode = int(m_fill_mode) - first_mode;
+    if (m_imgui->multi_switch("##fill_mode", labels, fill_mode)) {
+        m_fill_mode = FillMode(fill_mode + first_mode);
+        // Drop the previous mode's hover preview
+        for (auto &triangle_selector : m_triangle_selectors) {
+            triangle_selector->seed_fill_unselect_all_triangles();
+            triangle_selector->request_update_render_data();
+        }
+    }
+    if (ImGui::IsItemHovered()) {
+        std::string                            tip;
+        std::vector<IllustratedTooltip::Media> media;
+        if (show_connected) {
+            tip += _u8L("Connected: fill all connected faces with the same color as the clicked face, whatever the angle between them.") + "\n";
+            media.push_back({"painting/tool_bucket_fill.gif", _L_CONTEXT("Connected", "Fill mode")});
+        }
+        tip += _u8L("Smart: fill connected faces until the angle between them exceeds the threshold.") + "\n";
+        tip += _u8L("Planar: fill faces on the plane of the clicked face, or up to the plane offset away from it.");
+        media.push_back({"painting/tool_smart_fill.gif", _L_CONTEXT("Smart", "Fill mode")});
+        media.push_back({"painting/fill_planar.gif", _L_CONTEXT("Planar", "Fill mode")});
+        panel_tooltip(tip, media);
+    }
+    ImGui::PopStyleColor(4);
+    ImGui::PopStyleVar(1);
+}
+
+// ORCA: Planar mode settings: plane offset row and connected faces checkbox
+void GLGizmoPainterBase::render_planar_fill_options(const wxString& label, float sliders_left_width, float drag_left_width, float sliders_width, float slider_icon_width)
+{
+    ImGui::AlignTextToFramePadding();
+    m_imgui->text(label);
+    ImGui::SameLine(sliders_left_width);
+    ImGui::PushItemWidth(sliders_width);
+    // TRN Tooltip of the Plane offset of the Planar fill mode, in the painting tools.
+    const std::string offset_tip = _u8L("How far, in millimeters, a face parallel to the one you click may be from its plane and "
+                                        "still be filled. At 0 only the faces on that very plane are filled; raise it to take in "
+                                        "steps and pads a little higher or lower, or to fill a plane of a rough or reduced mesh.");
+    const std::vector<IllustratedTooltip::Media> offset_media = {{"painting/planar_offset_zero.png", _L("Low")},
+                                                                 {"painting/planar_offset_more.png", _L("High")}};
+    bool changed = m_imgui->bbl_slider_float_style("##planar_fill_offset", &m_planar_fill_offset, PlanarFillOffsetMin, PlanarFillOffsetMax, "%.2f mm", 1.0f, true);
+    panel_tooltip(offset_tip, offset_media);
+    ImGui::SameLine(drag_left_width + sliders_left_width);
+    ImGui::PushItemWidth(1.5 * slider_icon_width);
+    changed |= ImGui::BBLDragFloat("##planar_fill_offset_input", &m_planar_fill_offset, 0.05f, PlanarFillOffsetMin, PlanarFillOffsetMax, "%.2f");
+    panel_tooltip(offset_tip, offset_media);
+    changed |= m_imgui->bbl_checkbox(_L("Include connected faces"), m_planar_fill_connected);
+    panel_tooltip(_u8L("Fill only the parallel faces connected to the clicked face, together with the faces between them and the parallel faces they enclose."),
+                  {{"painting/planar_connected_off.png", _L("Off")}, {"painting/planar_connected_on.png", _L("On")}});
+    if (changed)
+        for (auto &triangle_selector : m_triangle_selectors) {
+            triangle_selector->seed_fill_unselect_all_triangles();
+            triangle_selector->request_update_render_data();
+        }
 }
 
 void GLGizmoPainterBase::render_cursor()
@@ -840,8 +953,15 @@ bool GLGizmoPainterBase::gizmo_event(SLAGizmoEventType action, const Vec2d& mous
             }
 
             if (m_tool_type == ToolType::BUCKET_FILL || m_tool_type == ToolType::SMART_FILL) {
-                m_smart_fill_angle = action == SLAGizmoEventType::MouseWheelDown ? std::max(m_smart_fill_angle - SmartFillAngleStep, SmartFillAngleMin)
-                                                                                : std::min(m_smart_fill_angle + SmartFillAngleStep, SmartFillAngleMax);
+                // Connected has no setting to change, so the wheel zooms
+                if (m_fill_mode == FillMode::Connected)
+                    return false;
+                if (m_fill_mode == FillMode::Planar)
+                    m_planar_fill_offset = action == SLAGizmoEventType::MouseWheelDown ? std::max(m_planar_fill_offset - PlanarFillOffsetStep, PlanarFillOffsetMin)
+                                                                                      : std::min(m_planar_fill_offset + PlanarFillOffsetStep, PlanarFillOffsetMax);
+                else
+                    m_smart_fill_angle = action == SLAGizmoEventType::MouseWheelDown ? std::max(m_smart_fill_angle - SmartFillAngleStep, SmartFillAngleMin)
+                                                                                    : std::min(m_smart_fill_angle + SmartFillAngleStep, SmartFillAngleMax);
                 m_parent.set_as_dirty();
                 if (m_rr.mesh_id != -1) {
                     const Selection     &selection                 = m_parent.get_selection();
@@ -853,8 +973,12 @@ bool GLGizmoPainterBase::gizmo_event(SLAGizmoEventType action, const Vec2d& mous
                     const Transform3d   trafo_matrix = m_parent.get_canvas_type() == GLCanvas3D::CanvasAssembleView ?
                         mi->get_assemble_transformation().get_matrix() * mo->volumes[m_rr.mesh_id]->get_matrix() :
                         mi->get_transformation().get_matrix() * mo->volumes[m_rr.mesh_id]->get_matrix();
-                    m_triangle_selectors[m_rr.mesh_id]->seed_fill_select_triangles(m_rr.hit, int(m_rr.facet), trafo_matrix_not_translate, this->get_clipping_plane_in_volume_coordinates(trafo_matrix), m_smart_fill_angle,
-                                                                                   m_paint_on_overhangs_only ? get_highlight_angle_limit_deg() : 0.f, get_tilt_up_direction(), true);
+                    if (m_fill_mode == FillMode::Planar)
+                        m_triangle_selectors[m_rr.mesh_id]->coplanar_select_triangles(m_rr.hit, int(m_rr.facet), trafo_matrix_not_translate, m_planar_fill_offset, m_planar_fill_connected,
+                                                                                      m_paint_on_overhangs_only ? get_highlight_angle_limit_deg() : 0.f, get_tilt_up_direction(), true);
+                    else
+                        m_triangle_selectors[m_rr.mesh_id]->seed_fill_select_triangles(m_rr.hit, int(m_rr.facet), trafo_matrix_not_translate, this->get_clipping_plane_in_volume_coordinates(trafo_matrix), m_smart_fill_angle,
+                                                                                       m_paint_on_overhangs_only ? get_highlight_angle_limit_deg() : 0.f, get_tilt_up_direction(), true);
                     m_triangle_selectors[m_rr.mesh_id]->request_update_render_data();
                     m_seed_fill_last_mesh_id = m_rr.mesh_id;
                 }
@@ -1001,6 +1125,13 @@ bool GLGizmoPainterBase::gizmo_event(SLAGizmoEventType action, const Vec2d& mous
                     assert(projected_mouse_position.mesh_idx == mesh_idx);
                     const Vec3f mesh_hit = projected_mouse_position.mesh_hit;
                     const int facet_idx = int(projected_mouse_position.facet_idx);
+                    if (m_fill_mode == FillMode::Planar && (m_tool_type == ToolType::SMART_FILL || m_tool_type == ToolType::BUCKET_FILL)) {
+                        // Planar fill cuts faces at the section plane, which painting the preview cannot do. It previews again itself.
+                        m_triangle_selectors[mesh_idx]->coplanar_paint_triangles(facet_idx, trafo_matrix_not_translate, clp, m_planar_fill_offset, m_planar_fill_connected,
+                                                                                 m_paint_on_overhangs_only ? get_highlight_angle_limit_deg() : 0.f, get_tilt_up_direction(), new_state);
+                        m_seed_fill_last_mesh_id = -1;
+                        continue;
+                    }
                     m_triangle_selectors[mesh_idx]->seed_fill_apply_on_triangles(new_state);
                     if (m_tool_type == ToolType::SMART_FILL)
                         m_triangle_selectors[mesh_idx]->seed_fill_select_triangles(mesh_hit, facet_idx, trafo_matrix_not_translate, clp, m_smart_fill_angle,
@@ -1010,7 +1141,7 @@ bool GLGizmoPainterBase::gizmo_event(SLAGizmoEventType action, const Vec2d& mous
                         m_triangle_selectors[mesh_idx]->bucket_fill_select_triangles(mesh_hit, facet_idx, clp, -1.f, false, true);
                     else if (m_tool_type == ToolType::BUCKET_FILL)
                         // BBS: add infill_angle parameter
-                        m_triangle_selectors[mesh_idx]->bucket_fill_select_triangles(mesh_hit, facet_idx, clp, m_smart_fill_angle, true, true);
+                        m_triangle_selectors[mesh_idx]->bucket_fill_select_triangles(mesh_hit, facet_idx, clp, m_fill_mode == FillMode::Connected ? -1.f : m_smart_fill_angle, true, true);
 
                     m_seed_fill_last_mesh_id = -1;
                 }
@@ -1100,7 +1231,10 @@ bool GLGizmoPainterBase::gizmo_event(SLAGizmoEventType action, const Vec2d& mous
 
         assert(m_rr.mesh_id < int(m_triangle_selectors.size()));
         const TriangleSelector::ClippingPlane &clp = this->get_clipping_plane_in_volume_coordinates(trafo_matrix);
-        if (m_tool_type == ToolType::SMART_FILL)
+        if (m_fill_mode == FillMode::Planar && (m_tool_type == ToolType::SMART_FILL || m_tool_type == ToolType::BUCKET_FILL))
+            m_triangle_selectors[m_rr.mesh_id]->coplanar_select_triangles(m_rr.hit, int(m_rr.facet), trafo_matrix_not_translate, m_planar_fill_offset, m_planar_fill_connected,
+                                                                          m_paint_on_overhangs_only ? get_highlight_angle_limit_deg() : 0.f, get_tilt_up_direction());
+        else if (m_tool_type == ToolType::SMART_FILL)
             m_triangle_selectors[m_rr.mesh_id]->seed_fill_select_triangles(m_rr.hit, int(m_rr.facet), trafo_matrix_not_translate, clp, m_smart_fill_angle,
                                                                            m_paint_on_overhangs_only ? get_highlight_angle_limit_deg() : 0.f, get_tilt_up_direction(), false);
         else if (m_tool_type == ToolType::BRUSH && m_cursor_type == TriangleSelector::CursorType::POINTER)
@@ -1108,7 +1242,7 @@ bool GLGizmoPainterBase::gizmo_event(SLAGizmoEventType action, const Vec2d& mous
             m_triangle_selectors[m_rr.mesh_id]->bucket_fill_select_triangles(m_rr.hit, int(m_rr.facet), clp, -1.f, false);
         else if (m_tool_type == ToolType::BUCKET_FILL)
             // BBS: add infill_angle parameter
-            m_triangle_selectors[m_rr.mesh_id]->bucket_fill_select_triangles(m_rr.hit, int(m_rr.facet), clp, m_smart_fill_angle, true);
+            m_triangle_selectors[m_rr.mesh_id]->bucket_fill_select_triangles(m_rr.hit, int(m_rr.facet), clp, m_fill_mode == FillMode::Connected ? -1.f : m_smart_fill_angle, true);
         m_triangle_selectors[m_rr.mesh_id]->request_update_render_data();
         m_seed_fill_last_mesh_id = m_rr.mesh_id;
         return true;
