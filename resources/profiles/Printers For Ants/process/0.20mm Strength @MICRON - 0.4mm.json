@@ -37,7 +37,6 @@
 	"support_interface_spacing": "0.2",
 	"support_interface_speed": "50",
 	"tree_support_tip_diameter": "0.8",
-	"gcode_resolution": "0.008",
 	"filename_format": "{input_filename_base}_0.4n_{layer_height}mm_{filament_type[initial_tool]}_{printer_model}_{print_time}.gcode",
 	"inner_wall_acceleration": "2500",
 	"outer_wall_acceleration": "1500",
@@ -55,6 +54,7 @@
 	"raft_first_layer_density": "80%",
 	"min_bead_width": "85%",
 	"thick_bridges": "0",
+	"resolution": "0.008",
 	"elefant_foot_compensation": "0.2",
 	"compatible_printers": [
 		"Micron 120 0.4 nozzle",
