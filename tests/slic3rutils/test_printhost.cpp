@@ -3,6 +3,7 @@
 #include <memory>
 #include <optional>
 #include <stdexcept>
+#include <cstdint>
 #include <string>
 #include <utility>
 #include <vector>
@@ -21,6 +22,9 @@
 #include "libslic3r/PrintConfig.hpp"
 #include "slic3r/GUI/Operations/Outcome.hpp"
 #include "slic3r/GUI/Operations/PrinterOps.hpp"
+#include <boost/asio/ip/address.hpp>
+
+#include "slic3r/Utils/Bonjour.hpp"
 #include "slic3r/Utils/PrintHost.hpp"
 #include "slic3r/Utils/Flashforge.hpp"
 #include "slic3r/Utils/Http.hpp"
@@ -415,4 +419,21 @@ TEST_CASE("A print host is tested only with an address and a test of its kind", 
     // A kind of host with no test.
     const TestPrintHost untestable;
     CHECK(code(&untestable, "192.168.1.20") == "host_cannot_be_tested");
+}
+
+// A discovered address is written host[:port]: an IPv6 literal needs
+// brackets, or its port reads as part of the address ("fd00::5:7125").
+TEST_CASE("A discovered IPv6 address is bracketed so its port stays readable", "[PrintHost][Bonjour]")
+{
+    const auto address = [](const char* ip, uint16_t port, BonjourReply::TxtData txt = {}) {
+        return BonjourReply(boost::asio::ip::make_address(ip), port, "octoprint", "printer.local",
+                            std::move(txt))
+            .full_address;
+    };
+    CHECK(address("192.168.1.20", 7125) == "192.168.1.20:7125");
+    CHECK(address("192.168.1.20", 80) == "192.168.1.20");
+    CHECK(address("fd00::5", 7125) == "[fd00::5]:7125");
+    CHECK(address("fd00::5", 80) == "[fd00::5]");
+    CHECK(address("fd00::5", 443) == "https://[fd00::5]");
+    CHECK(address("fd00::5", 7125, {{"path", "/api"}}) == "[fd00::5]:7125/api");
 }
