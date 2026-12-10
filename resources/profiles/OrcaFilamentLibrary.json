@@ -1,6 +1,6 @@
 {
 	"name": "OrcaFilamentLibrary",
-	"version": "02.04.00.26",
+	"version": "02.04.00.27",
 	"force_update": "0",
 	"description": "Orca Filament Library",
 	"filament_list": [
@@ -635,6 +635,10 @@
 		{
 			"name": "PrintaLot PETG @base",
 			"sub_path": "filament/Printalot/PrintaLot PETG @base.json"
+		},
+		{
+			"name": "Professional Lab PETG @base",
+			"sub_path": "filament/Professional Lab/Professional Lab PETG @base.json"
 		},
 		{
 			"name": "Recycling Fabrik rPETG @base",
@@ -2511,6 +2515,10 @@
 		{
 			"name": "PrintaLot PETG @BBL X2D 0.4 nozzle",
 			"sub_path": "filament/Printalot/BBL/PrintaLot PETG @BBL X2D 0.4 nozzle.json"
+		},
+		{
+			"name": "Professional Lab PETG @System",
+			"sub_path": "filament/Professional Lab/Professional Lab PETG @System.json"
 		},
 		{
 			"name": "Recycling Fabrik rPETG @System",
