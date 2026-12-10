@@ -4,8 +4,6 @@
 
 #include <nlohmann/json_fwd.hpp>
 
-#include <boost/system/error_code.hpp>
-
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -75,33 +73,6 @@ private:
         // The bearer that session used, for the refresh to compare against. A secret: never logged.
         std::string rejected_token;
     };
-    // What close()'s best-effort peer-closed write did, for a test to explain a missing
-    // webrtc.closed frame. Fixed size, and free of payloads and identifiers.
-    struct CloseTrace {
-        enum class Outcome {
-            not_requested,        // the session sent no offer, so close() sent nothing
-            no_socket,            // close() found no socket to write to
-            handler_not_reached,  // the posted close never ran: the socket's I/O loop had stopped
-            socket_unavailable,   // the socket had not opened, or had already ended
-            busy,                 // a write was in flight or queued, so the frame was dropped
-            initiation_attempted, // the frame was chosen, but async_write never accepted it
-            write_started,        // the frame's write started
-        };
-        explicit CloseTrace(Outcome first = Outcome::not_requested) : outcome(first) {}
-
-        Outcome outcome = Outcome::not_requested;
-        // The socket's state when the frame was attempted: whether it had opened and ended, and
-        // whether a write was already in flight or queued.
-        bool        opened  = false;
-        bool        ended   = false;
-        bool        writing = false;
-        std::size_t outbox  = 0;
-        // The started write's completion: unseen until the I/O thread reports it.
-        bool                      completion_seen = false;
-        boost::system::error_code error{};
-        // The bytes the write reported as written.
-        std::size_t bytes = 0;
-    };
     void       run();
     void       run_sessions();
     // reattach: the peer outlived an earlier socket.
@@ -154,12 +125,6 @@ private:
     // An offer went out, so the printer may hold a peer for this channel to end.
     bool m_negotiated = false;
 
-    // What the latest close() attempted with the peer-closed frame: copied from its socket
-    // once the worker has joined, so it is final. The first close() to record it keeps it; a
-    // later one, the destructor's included, leaves it alone.
-    CloseTrace m_close_trace;
-    bool       m_close_trace_recorded = false;
-
     // Test seams, set only through OrcaCloudSignalingChannelTestAccess before open().
     // Called with each wait the worker chooses before reopening a socket.
     std::function<void(std::chrono::milliseconds)> m_on_reconnect_wait;
@@ -167,9 +132,12 @@ private:
     std::function<std::chrono::steady_clock::time_point()> m_now;
     // Called on the I/O thread with each frame's size when its write starts.
     std::function<void(std::size_t)> m_on_write_started;
-    // Leaves a successful write's completion unbooked, with `writing` still set, as a completion
-    // whose handler had not run yet would: a simulated late completion, not a kernel backlog.
-    bool m_simulate_delayed_write_completion = false;
+    // Called on the I/O thread once the first reattach socket's outbox has drained, so a test can
+    // wait for the reattachment frame to be written before closing. Moved into that socket once.
+    std::function<void()> m_on_reattach_write_idle;
+    // Keeps a reattach socket from arming the keepalive, so the reattachment frame stays its last
+    // write. A first session's socket is never affected.
+    bool m_disable_keepalive_on_reattach = false;
 };
 
 } // namespace Slic3r

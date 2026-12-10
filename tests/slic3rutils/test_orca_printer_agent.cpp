@@ -142,7 +142,7 @@ TEST_CASE("a LAN report carrying relay_code is forwarded unchanged", "[OrcaPrint
     Probe agent("/tmp");
     std::string got_payload;
     int relay_errors = 0;
-    agent.set_on_message_fn([&](std::string, std::string p) { got_payload = std::move(p); });
+    agent.set_on_local_message_fn([&](std::string, std::string p) { got_payload = std::move(p); });
     agent.set_on_relay_error_fn([&](std::string, std::string) { ++relay_errors; });
 
     const std::string frame = R"({"print":{"command":"pause","result":"success","relay_code":"CONNECTOR_OFFLINE"}})";
