@@ -14,6 +14,7 @@
 #include <cstddef>
 #include "slic3r/GUI/SelectMachinePop.hpp"
 #include "slic3r/GUI/HMSPanel.hpp"
+#include "slic3r/GUI/IllustratedTipPopup.hpp"
 #include "slic3r/GUI/Tabbook.hpp"
 #include "slic3r/GUI/StatusPanel.hpp"
 #include "slic3r/GUI/UpgradePanel.hpp"
@@ -292,6 +293,11 @@ void MonitorPanel::update_web_tab()
     const int side_index = m_tabpanel->FindPage(m_web_page);
     if (show_web && side_index == wxNOT_FOUND) {
         m_tabpanel->AddPage(m_web_page, _L("Web interface"), false);
+        // The tab's button is made anew each time the tab comes back.
+        if (wxWindow* btn = m_tabpanel->GetBtnsListCtrl()->GetPageButton(m_tabpanel->GetPageCount() - 1))
+            set_illustrated_tooltip(btn, _L("The printer's own web interface (Mainsail, Fluidd or similar), shown inside "
+                                            "OrcaSlicer. Use it for what the Device page has no control for, such as macros, "
+                                            "the console or the printer's configuration files."));
     } else if (!show_web && side_index != wxNOT_FOUND) {
         m_tabpanel->RemovePage(side_index);
         m_web_page->Hide();
