@@ -92,18 +92,6 @@ bool is_supported_calibration_shaper_type(std::string_view type);
 // rejected because the GUI/MCP workflows always set a selected shaper.
 bool is_calibration_shaper_type_supported_for_printer(std::string_view shaper_type, const DynamicPrintConfig& printer);
 
-// Flow ratio's inputs. Unlike the other built-in tests it identifies its 0-based filament and extruder
-// directly, which is what Plater::calib_flowrate takes. For this id, `Calib_Params` carries only the
-// mode; these fields are the filament and extruder identity.
-struct CalibrationFlowRatioRequest
-{
-    bool is_linear        = false;
-    int pass              = 1;
-    InfillPattern pattern = ipArchimedeanChords;
-    int filament_id       = 0;
-    int extruder_id       = 0;
-};
-
 // VFA input kept alongside the resolved Calib_Params. `requested_end` is the end speed the user asked
 // for before auto-adjust could lower Calib_Params::end; `auto_adjust` is the user's choice, including
 // an explicit false. Both are optional so requests that never recorded them, including saved requests
@@ -117,15 +105,14 @@ struct CalibrationVfaRequest
 };
 
 // One invocation of a built-in desktop calibration. `params` carries Calib_Params unchanged, including
-// the mode that distinguishes the three pressure advance tests. `flow_ratio` is present for the flow
-// ratio id and absent for every other id; `vfa` records VFA's requested end and auto-adjust choice when
-// the workflow has them and is absent otherwise. Decode never fills in a missing workflow, defaults an
-// absent VFA choice, or substitutes one mode for another.
+// the mode that distinguishes the three pressure advance tests and the flow ratio test's own fields
+// (`is_linear`, `pass` and `pattern`, plus its `filament_id` and `extruder_id`). `vfa` records VFA's
+// requested end and auto-adjust choice when the workflow has them and is absent otherwise. Decode never
+// fills in a missing workflow, defaults an absent VFA choice, or substitutes one mode for another.
 struct CalibrationRequest
 {
     std::string calibration_id;
     Calib_Params params;
-    std::optional<CalibrationFlowRatioRequest> flow_ratio;
     std::optional<CalibrationVfaRequest> vfa;
 };
 
@@ -160,15 +147,15 @@ struct CalibrationRequestDecodeResult
     bool ok() const { return status == CalibrationRequestStatus::Ok; }
 };
 
-// Encode a request into the calibration-specific parameter object. The id, mode and the presence of
-// flow_ratio are checked, then the produced object is decoded again so encode and decode enforce the
-// same schema. VFA's requested_end and auto_adjust are written only when recorded, so a VFA request
-// without them remains compatible with payloads saved before those fields existed. Every payload
-// carries a stable `mode` discriminator: "line", "pattern" or "tower" for pressure advance, and
-// "temperature", "max_volumetric", "flow_ratio", "retraction", "cornering", "input_shaping.frequency",
-// "input_shaping.damping" or "vfa" for the other ids. Unsupported enums (an InfillPattern other than
-// the two the desktop dialog offers, a non-pressure-advance mode under the pressure advance id, and so
-// on) are rejected, never mapped to a nearby value.
+// Encode a request into the calibration-specific parameter object. The id and mode are checked, then
+// the produced object is decoded again so encode and decode enforce the same schema. VFA's requested_end
+// and auto_adjust are written only when recorded, so a VFA request without them remains compatible with
+// payloads saved before those fields existed. Every payload carries a stable `mode` discriminator:
+// "line", "pattern" or "tower" for pressure advance, and "temperature", "max_volumetric", "flow_ratio",
+// "retraction", "cornering", "input_shaping.frequency", "input_shaping.damping" or "vfa" for the other
+// ids. Unsupported enums (an InfillPattern other than the two the desktop dialog offers, a
+// non-pressure-advance mode under the pressure advance id, and so on) are rejected, never mapped to a
+// nearby value.
 CalibrationRequestEncodeResult encode_calibration_request(const CalibrationRequest& request);
 
 // Decode a calibration-specific parameter object for one exact stable id. The object is strict: unknown

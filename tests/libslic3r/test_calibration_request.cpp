@@ -50,10 +50,8 @@ CalibrationRequestDecodeResult roundtrip(const CalibrationRequest& request)
     REQUIRE(decoded.ok());
     CHECK(decoded.request.calibration_id == request.calibration_id);
     CHECK(decoded.request.params.mode == request.params.mode);
-    if (!request.flow_ratio.has_value()) {
-        CHECK(decoded.request.params.filament_id == request.params.filament_id);
-        CHECK(decoded.request.params.extruder_id == request.params.extruder_id);
-    }
+    CHECK(decoded.request.params.filament_id == request.params.filament_id);
+    CHECK(decoded.request.params.extruder_id == request.params.extruder_id);
     return decoded;
 }
 
@@ -397,15 +395,13 @@ TEST_CASE("Flow ratio requests round-trip every desktop option", "[CalibrationRe
         {true, 2, ipMonotonic, "monotonic"},
     }));
 
-    CalibrationRequest request = make_request(kCalibrationIdFlowRatio);
-    request.params.mode        = CalibMode::Calib_Flow_Rate;
-    CalibrationFlowRatioRequest flow;
-    flow.is_linear     = test_case.is_linear;
-    flow.pass          = test_case.pass;
-    flow.pattern       = test_case.pattern;
-    flow.filament_id   = 4;
-    flow.extruder_id   = 3;
-    request.flow_ratio = flow;
+    CalibrationRequest request   = make_request(kCalibrationIdFlowRatio);
+    request.params.mode          = CalibMode::Calib_Flow_Rate;
+    request.params.is_linear     = test_case.is_linear;
+    request.params.pass          = test_case.pass;
+    request.params.pattern       = test_case.pattern;
+    request.params.filament_id   = 4;
+    request.params.extruder_id   = 3;
 
     const CalibrationRequestEncodeResult encoded = encode_calibration_request(request);
     REQUIRE(encoded.ok());
@@ -413,12 +409,102 @@ TEST_CASE("Flow ratio requests round-trip every desktop option", "[CalibrationRe
     CHECK(encoded.parameters.at("filament_id") == 4);
 
     const CalibrationRequestDecodeResult decoded = roundtrip(request);
-    REQUIRE(decoded.request.flow_ratio.has_value());
-    CHECK(decoded.request.flow_ratio->is_linear == test_case.is_linear);
-    CHECK(decoded.request.flow_ratio->pass == test_case.pass);
-    CHECK(decoded.request.flow_ratio->pattern == test_case.pattern);
-    CHECK(decoded.request.flow_ratio->filament_id == 4);
-    CHECK(decoded.request.flow_ratio->extruder_id == 3);
+    CHECK(decoded.request.params.is_linear == test_case.is_linear);
+    CHECK(decoded.request.params.pass == test_case.pass);
+    CHECK(decoded.request.params.pattern == test_case.pattern);
+    CHECK(decoded.request.params.filament_id == 4);
+    CHECK(decoded.request.params.extruder_id == 3);
+}
+
+TEST_CASE("Flow ratio requests encode the exact version 1 parameter object", "[CalibrationRequest]")
+{
+    CalibrationRequest request   = make_request(kCalibrationIdFlowRatio);
+    request.params.mode          = CalibMode::Calib_Flow_Rate;
+    request.params.is_linear     = true;
+    request.params.pass          = 2;
+    request.params.pattern       = ipMonotonic;
+    request.params.filament_id   = 4;
+    request.params.extruder_id   = 3;
+
+    const CalibrationRequestEncodeResult encoded = encode_calibration_request(request);
+    REQUIRE(encoded.ok());
+
+    const nlohmann::json expected = {
+        {"mode", "flow_ratio"},
+        {"is_linear", true},
+        {"pass", 2},
+        {"infill_pattern", "monotonic"},
+        {"filament_id", 4},
+        {"extruder_id", 3},
+    };
+    CHECK(encoded.parameters == expected);
+
+    CalibrationRecipe recipe;
+    recipe.provider                = kCalibrationRequestProvider;
+    recipe.calibration_id          = request.calibration_id;
+    recipe.context.printer_preset  = "printer";
+    recipe.context.process_preset  = "process";
+    recipe.context.filament_preset = "filament";
+    recipe.parameters              = encoded.parameters;
+
+    const CalibrationRecipeSerializeResult serialized = serialize_calibration_recipe(recipe);
+    REQUIRE(serialized.ok());
+    const nlohmann::json document = nlohmann::json::parse(serialized.json);
+    CHECK(document.at("version") == 1);
+    CHECK(document.at("parameters") == expected);
+}
+
+TEST_CASE("Decoding a legacy flow ratio payload keeps distinct filament and extruder slots", "[CalibrationRequest]")
+{
+    // The saved v1 payload from before Calib_Params carried the flow options itself. Its JSON shape is
+    // unchanged by that refactor, so decode must still recover both nonzero slot indexes.
+    const nlohmann::json parameters = {
+        {"mode", "flow_ratio"},
+        {"is_linear", true},
+        {"pass", 2},
+        {"infill_pattern", "monotonic"},
+        {"filament_id", 3},
+        {"extruder_id", 2},
+    };
+
+    const CalibrationRequestDecodeResult decoded = decode_calibration_request(kCalibrationIdFlowRatio, parameters);
+    REQUIRE(decoded.ok());
+    CHECK(decoded.request.params.mode == CalibMode::Calib_Flow_Rate);
+    CHECK(decoded.request.params.is_linear);
+    CHECK(decoded.request.params.pass == 2);
+    CHECK(decoded.request.params.pattern == ipMonotonic);
+    CHECK(decoded.request.params.filament_id == 3);
+    CHECK(decoded.request.params.extruder_id == 2);
+}
+
+TEST_CASE("Flow-only fields do not leak into another calibration's encoding", "[CalibrationRequest]")
+{
+    CalibrationRequest request         = make_request(kCalibrationIdTemperature);
+    request.params.mode                = CalibMode::Calib_Temp_Tower;
+    request.params.start               = 230.0;
+    request.params.end                 = 190.0;
+    request.params.step                = 5.0;
+    request.params.is_linear           = true;
+    request.params.pass                = 2;
+    request.params.pattern             = ipMonotonic;
+
+    const CalibrationRequestEncodeResult encoded = encode_calibration_request(request);
+    REQUIRE(encoded.ok());
+
+    const nlohmann::json expected = {
+        {"mode", "temperature"},
+        {"filament_index", 2},
+        {"extruder_index", 1},
+        {"start", 230.0},
+        {"end", 190.0},
+        {"step", 5.0},
+        {"test_model", 0},
+        {"nozzle_based_resize", true},
+    };
+    CHECK(encoded.parameters == expected);
+    CHECK_FALSE(encoded.parameters.contains("is_linear"));
+    CHECK_FALSE(encoded.parameters.contains("pass"));
+    CHECK_FALSE(encoded.parameters.contains("infill_pattern"));
 }
 
 TEST_CASE("Retraction requests round-trip", "[CalibrationRequest]")
@@ -851,14 +937,9 @@ TEST_CASE("Calibration requests reject an id and mode that do not match", "[Cali
     pressure_advance_with_wrong_mode.params.mode        = CalibMode::Calib_Temp_Tower;
     expect_invalid(pressure_advance_with_wrong_mode);
 
-    CalibrationRequest flow_without_flow_fields = make_request(kCalibrationIdFlowRatio);
-    flow_without_flow_fields.params.mode        = CalibMode::Calib_Flow_Rate;
-    expect_invalid(flow_without_flow_fields);
-
-    CalibrationRequest temperature_with_flow_fields = make_request(kCalibrationIdTemperature);
-    temperature_with_flow_fields.params.mode        = CalibMode::Calib_Temp_Tower;
-    temperature_with_flow_fields.flow_ratio         = CalibrationFlowRatioRequest{};
-    expect_invalid(temperature_with_flow_fields);
+    CalibrationRequest flow_with_wrong_mode = make_request(kCalibrationIdFlowRatio);
+    flow_with_wrong_mode.params.mode        = CalibMode::Calib_Temp_Tower;
+    expect_invalid(flow_with_wrong_mode);
 }
 
 TEST_CASE("Calibration requests reject unsupported enums and bounds", "[CalibrationRequest]")
@@ -872,17 +953,16 @@ TEST_CASE("Calibration requests reject unsupported enums and bounds", "[Calibrat
 
     CalibrationRequest flow      = make_request(kCalibrationIdFlowRatio);
     flow.params.mode             = CalibMode::Calib_Flow_Rate;
-    flow.flow_ratio              = CalibrationFlowRatioRequest{};
-    flow.flow_ratio->filament_id = 4;
-    flow.flow_ratio->pattern     = ipGrid;
+    flow.params.filament_id      = 4;
+    flow.params.pattern          = ipGrid;
     expect_invalid(flow);
 
-    flow.flow_ratio->pattern = ipArchimedeanChords;
-    flow.flow_ratio->pass    = 3;
+    flow.params.pattern = ipArchimedeanChords;
+    flow.params.pass    = 3;
     expect_invalid(flow);
 
-    flow.flow_ratio->pass        = 1;
-    flow.flow_ratio->filament_id = calibration_recipe_max_slot_index + 1;
+    flow.params.pass        = 1;
+    flow.params.filament_id = calibration_recipe_max_slot_index + 1;
     expect_invalid(flow);
 
     CalibrationRequest temperature = make_request(kCalibrationIdTemperature);
@@ -1028,9 +1108,8 @@ TEST_CASE("Untrusted-resume validation accepts normal calibration requests", "[C
 
     CalibrationRequest flow      = make_request(kCalibrationIdFlowRatio);
     flow.params.mode             = CalibMode::Calib_Flow_Rate;
-    flow.flow_ratio              = CalibrationFlowRatioRequest{};
-    flow.flow_ratio->filament_id = 2;
-    flow.flow_ratio->extruder_id = 1;
+    flow.params.filament_id      = 2;
+    flow.params.extruder_id      = 1;
     requests.push_back(flow);
 
     CalibrationRequest shaping = make_request(kCalibrationIdInputShapingFrequency);
@@ -1254,8 +1333,7 @@ TEST_CASE("The host printer range check reuses check_calib_params", "[Calibratio
 
     CalibrationRequest flow      = make_request(kCalibrationIdFlowRatio);
     flow.params.mode             = CalibMode::Calib_Flow_Rate;
-    flow.flow_ratio              = CalibrationFlowRatioRequest{};
-    flow.flow_ratio->filament_id = 4;
+    flow.params.filament_id      = 4;
     CHECK(check_calibration_request(flow, printer) == CalibParamsError::None);
 }
 

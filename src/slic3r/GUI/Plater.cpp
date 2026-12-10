@@ -18120,8 +18120,12 @@ void adjust_settings_for_flowrate_calib(ModelObjectPtrs& objects, bool linear, i
 }
 
 // ORCA: Add pattern parameter
-Plater::CalibrationOutcome Plater::calib_flowrate(bool is_linear, int pass, InfillPattern pattern, int filament_id,
-                                                 int extruder_id, Ops::Prompts prompts) {
+Plater::CalibrationOutcome Plater::calib_flowrate(const Calib_Params& params, Ops::Prompts prompts) {
+    const bool          is_linear   = params.is_linear;
+    const int           pass        = params.pass;
+    const InfillPattern pattern     = params.pattern;
+    const int           filament_id = params.filament_id;
+    const int           extruder_id = params.extruder_id;
     if (pass != 1 && pass != 2)
         return CalibrationOutcome::Failed;
     wxString calib_name;

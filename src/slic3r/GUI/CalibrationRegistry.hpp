@@ -1,8 +1,12 @@
 #pragma once
 
+#include "slic3r/GUI/CalibrationInterface.hpp"
+
 #include <functional>
+#include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 class wxDialog;
@@ -29,25 +33,17 @@ enum class CalibKind : int {
     FlowRatePage
 };
 
-// The provider identity of Orca's built-in desktop calibration descriptors. Plugin calibrations use
-// their own provider identity, and a provider never replaces another provider's calibration.
+// The provider identity of Orca's built-in desktop calibration descriptors. Orca's built-ins all use
+// this value; a future provider would use its own identity, but no plugin registration exists yet.
 inline constexpr const char* kBuiltinCalibrationProvider = "orca";
-
-// How a dialog wizard is kept across invocations.
-enum class CalibrationSessionLifetime {
-    // A new dialog is created for the invocation and destroyed after it.
-    Fresh,
-    // The owner's dialog slot is reused until the owner (MainFrame) is destroyed.
-    Cached
-};
 
 // Printer-connected wizards live as persistent pages of CalibrationPanel, not as dialogs. The target
 // names the page a hosted registry entry builds; page order comes from the registry order.
 enum class CalibrationHostedPage { PressureAdvance, FlowRate };
 
-// One built-in calibration wizard. The id is a stable, namespaced name that does not depend on the
-// display label or the UI language; a dialog factory starts or reopens a dialog for one invocation, and
-// the registry holds only calibrations, not external links such as the calibration guide.
+// One built-in calibration descriptor. A desktop entry's id and provider must match its Calibration
+// object; the object owns defaults, check, preparation and activation. The registry holds only
+// calibrations, not external links such as the calibration guide.
 struct CalibrationEntry
 {
     using DialogFactory = wxDialog* (*)(wxWindow* parent, Plater* plater);
@@ -61,8 +57,13 @@ struct CalibrationEntry
     std::optional<CalibKind> kind;
     bool requires_plater{false};
     CalibrationSessionLifetime lifetime{CalibrationSessionLifetime::Fresh};
+    // Descriptor metadata retained for existing consumers. The Calibration object's open_ui is the
+    // activation route, so this factory is not required when calibration is set.
     DialogFactory create_dialog{nullptr};
     std::optional<CalibrationHostedPage> hosted_page;
+    // The object that carries this entry's defaults, check, preparation and UI. Null for a hosted
+    // printer page, which is not a desktop calibration request.
+    std::shared_ptr<const Calibration> calibration;
 };
 
 // One activation of a built-in calibration. The session is short-lived and only identifies the target;
@@ -91,12 +92,15 @@ struct CalibrationSessionHost
 class CalibrationRegistry
 {
 public:
-    // Returns false and leaves the registry unchanged when a required field is missing, or when the
-    // id or wizard kind is already registered.
+    // Returns false and leaves the registry unchanged when a required field is missing, when the
+    // entry's id/provider disagree with its Calibration object, or when the id or wizard kind is
+    // already registered. A desktop entry needs a Calibration, not a dialog factory.
     bool add(CalibrationEntry entry);
 
     const CalibrationEntry* find(const std::string& id) const;
     const CalibrationEntry* find(CalibKind kind) const;
+    // The entry whose Calibration supports `mode`, or null when no entry does.
+    const CalibrationEntry* find(CalibMode mode) const;
     const std::vector<CalibrationEntry>& entries() const { return m_entries; }
     // The hosted printer-wizard pages, in the order CalibrationPanel must add them.
     std::vector<const CalibrationEntry*> hosted_pages() const;
@@ -107,6 +111,16 @@ private:
 
 // The built-in desktop calibrations, built once on first use.
 const CalibrationRegistry& calibration_registry();
+
+// The registered calibration with this exact stable id, or null. Only desktop entries carry one.
+const Calibration* find_calibration(std::string_view id);
+// The registered calibration that prepares `mode`, or null.
+const Calibration* find_calibration(CalibMode mode);
+
+// The registered calibration's dialog defaults and parameter check, with the library's mode rules as
+// the fallback when no entry claims the mode. These are the routes the GUI dialogs and MCP use.
+Calib_Params calibration_default_params(CalibMode mode, const DynamicPrintConfig& printer, bool bowden = false);
+CalibParamsError check_calibration_params(const Calib_Params& params, const DynamicPrintConfig& printer);
 
 // Resolves one built-in calibration invocation. Returns nothing when no registry entry has `kind`.
 std::optional<CalibrationSession> find_calibration_session(CalibKind kind);

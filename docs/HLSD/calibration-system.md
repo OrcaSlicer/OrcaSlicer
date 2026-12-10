@@ -15,6 +15,33 @@ descriptors. A short-lived session resolves a descriptor and delegates its
 activation to the owning host. The existing dialog cache and hosted panel
 retain their original lifetimes and user interface state.
 
+## The calibration interface
+
+`Slic3r::GUI::Calibration` is the object behind each registered desktop
+calibration. It exposes the stable id and provider, whether it prepares a
+given `CalibMode`, the `Calib_Params` its dialog opens with for a printer, the
+first parameter rule its dialog would reject, the step that hands validated
+parameters to the existing `Plater` preparation method, and UI activation.
+`BuiltinCalibration` implements the interface for Orca's nine desktop tests
+from one configuration: the id, the modes it owns, the member pointer to the
+existing `Plater::calib_*` method, the existing dialog factory and the entry's
+cache lifetime. The interface is only the seam. The registry is a fixed
+built-in table, the request codec and resume validation recognize only the
+built-in ids, and no plugin registration path or Python bridge exists. A
+provider would need those pieces, not only a `Calibration` implementation,
+before it could participate.
+
+The registry stores the object beside the menu metadata and requires their id
+and provider to agree. Menu construction and the session boundary still read
+the descriptor; `run_calibration_wizard` delegates UI activation to the
+object, so `MainFrame` keeps its parent and dialog-cache ownership. The
+dialogs and automation resolve the same object for defaults and checks, with
+the library's mode defaults and `check_calib_params()` as the fallback when no
+registered calibration claims the mode. The object's prepare step is the
+existing `Plater` method that replaces the project with the test and may change
+presets and print state; the host coordinates validation, prompts and recipe
+recording around it.
+
 ## Desktop preparation
 
 The Calibration menu is populated from registered desktop calibrations.
@@ -102,9 +129,12 @@ Registration does not send a printer job or save a preset.
 
 ## Plugin boundary
 
-Calibration plugin capabilities are not implemented. A future capability
-must define provider lifecycle, permissions, cancellation, thread ownership,
-project operations and any permitted G-code or toolpath interface before it
-can participate in this registry. Missing or unavailable providers must never
-be replaced by another provider with a matching display name, and ordinary
-slicing must not depend on a calibration recipe's provider.
+Calibration plugin capabilities are not implemented. `Calibration` is the
+seam a future provider would implement, but implementing it alone is not
+enough to run a provider. The registry has no plugin registration path, the
+request codec and resume validation accept only the built-in ids, and there is
+no Python bridge or plugin UI adapter. Provider lifecycle, permissions,
+cancellation, thread ownership, project operations and any permitted G-code or
+toolpath interface are also out of scope. Missing or unavailable providers must
+never be replaced by another provider with a matching display name, and
+ordinary slicing must not depend on a calibration recipe's provider.

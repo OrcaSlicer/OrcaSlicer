@@ -613,8 +613,7 @@ bool decode_fields(RequestKind kind, const json& parameters, CalibrationRequest&
             return false;
         if (!read_workflow_mode(parameters, kind, error))
             return false;
-        CalibrationFlowRatioRequest flow;
-        if (!read_bool(parameters, "is_linear", flow.is_linear, error))
+        if (!read_bool(parameters, "is_linear", request.params.is_linear, error))
             return false;
         long long pass = 0;
         if (!read_integer(parameters, "pass", pass, error))
@@ -623,11 +622,11 @@ bool decode_fields(RequestKind kind, const json& parameters, CalibrationRequest&
             error = "pass: expected 1 or 2";
             return false;
         }
-        flow.pass = static_cast<int>(pass);
+        request.params.pass = static_cast<int>(pass);
         std::string pattern;
         if (!read_string(parameters, "infill_pattern", calibration_request_max_text_length, false, pattern, error))
             return false;
-        if (!flow_pattern_from_token(pattern, flow.pattern)) {
+        if (!flow_pattern_from_token(pattern, request.params.pattern)) {
             error = "infill_pattern: unsupported pattern \"" + pattern + "\"";
             return false;
         }
@@ -645,10 +644,9 @@ bool decode_fields(RequestKind kind, const json& parameters, CalibrationRequest&
             error = "extruder_id: must be between 0 and " + std::to_string(calibration_recipe_max_slot_index);
             return false;
         }
-        flow.filament_id    = static_cast<int>(filament_id);
-        flow.extruder_id    = static_cast<int>(extruder_id);
-        request.params.mode = CalibMode::Calib_Flow_Rate;
-        request.flow_ratio  = std::move(flow);
+        request.params.filament_id = static_cast<int>(filament_id);
+        request.params.extruder_id = static_cast<int>(extruder_id);
+        request.params.mode        = CalibMode::Calib_Flow_Rate;
         return true;
     }
     case RequestKind::Retraction: {
@@ -854,16 +852,11 @@ CalibrationRequestEncodeResult encode_calibration_request(const CalibrationReque
         return result;
     }
 
-    const bool flow_ratio = kind == RequestKind::FlowRatio;
-    if (flow_ratio != request.flow_ratio.has_value()) {
-        result.error = flow_ratio ? "flow ratio requires its flow fields" : "flow fields are only valid for the flow ratio id";
-        return result;
-    }
     if (kind != RequestKind::Vfa && request.vfa.has_value()) {
         result.error = "VFA fields are only valid for the vfa id";
         return result;
     }
-    if (flow_ratio) {
+    if (kind == RequestKind::FlowRatio) {
         CalibMode mode;
         expected_mode(kind, mode);
         if (request.params.mode != mode) {
@@ -935,16 +928,16 @@ CalibrationRequestEncodeResult encode_calibration_request(const CalibrationReque
         parameters["speeds"]         = make_number_list(request.params.speeds);
         break;
     case RequestKind::FlowRatio: {
-        const char* pattern = flow_pattern_token(request.flow_ratio->pattern);
+        const char* pattern = flow_pattern_token(request.params.pattern);
         if (pattern == nullptr) {
             result.error = "infill_pattern: unsupported pattern";
             return result;
         }
-        parameters["is_linear"]      = request.flow_ratio->is_linear;
-        parameters["pass"]           = request.flow_ratio->pass;
+        parameters["is_linear"]      = request.params.is_linear;
+        parameters["pass"]           = request.params.pass;
         parameters["infill_pattern"] = pattern;
-        parameters["filament_id"]    = request.flow_ratio->filament_id;
-        parameters["extruder_id"]    = request.flow_ratio->extruder_id;
+        parameters["filament_id"]    = request.params.filament_id;
+        parameters["extruder_id"]    = request.params.extruder_id;
         break;
     }
     case RequestKind::Retraction:

@@ -15,6 +15,7 @@
 #include "slic3r/GUI/Mcp/UiInspector.hpp"
 #include "slic3r/GUI/ActionRegistry.hpp"
 #include "slic3r/GUI/calib_dlg.hpp"
+#include "slic3r/GUI/CalibrationRegistry.hpp"
 #include "slic3r/GUI/CalibrationWorkflow.hpp"
 #include "slic3r/GUI/CommandCatalog.hpp"
 #include "slic3r/GUI/CommandTypes.hpp"
@@ -1360,7 +1361,7 @@ Calib_Params calib_params_from_args(const json& args, const DynamicPrintConfig& 
     const auto*  extruder_type = printer.option<ConfigOptionEnumsGeneric>("extruder_type");
     const bool   bowden        = extruder_type != nullptr && !extruder_type->values.empty() && extruder_type->values.front() == int(etBowden);
     const bool   rrf           = is_rrf(printer);
-    Calib_Params p             = calib_default_params(mode, printer, bowden);
+    Calib_Params p             = calibration_default_params(mode, printer, bowden);
     if (mode == CalibMode::Calib_Input_shaping_freq) {
         if (rrf && (args.contains("start_y") || args.contains("end_y")))
             throw ToolFailure("RepRapFirmware takes one frequency range for both axes; leave start_y and end_y out");
@@ -1429,7 +1430,7 @@ Calib_Params calib_params_from_args(const json& args, const DynamicPrintConfig& 
                               " firmware: " + boost::algorithm::join(types, ", "));
     }
 
-    if (const CalibParamsError error = check_calib_params(p, printer); error != CalibParamsError::None)
+    if (const CalibParamsError error = check_calibration_params(p, printer); error != CalibParamsError::None)
         throw ToolFailure(calib_rule(error, p, printer));
     if (mode == CalibMode::Calib_Cornering && p.end > cornering_end_limits(printer).second)
         warnings.push_back("end " + num(p.end) + " is above " + num(cornering_end_limits(printer).second) + ": high values may cause layer shifts");
@@ -1583,48 +1584,16 @@ void register_plate_tools(CommandCatalog& catalog)
                 const auto make_calibration_request = [&args, requested_end, auto_adjust](const Calib_Params& calib) {
                     CalibrationRequest request;
                     request.params = calib;
-                    switch (calib.mode) {
-                    case CalibMode::Calib_Temp_Tower:
-                        request.calibration_id = kCalibrationIdTemperature;
-                        break;
-                    case CalibMode::Calib_Vol_speed_Tower:
-                        request.calibration_id = kCalibrationIdMaxVolumetric;
-                        break;
-                    case CalibMode::Calib_PA_Tower:
-                    case CalibMode::Calib_PA_Line:
-                    case CalibMode::Calib_PA_Pattern:
-                        request.calibration_id = kCalibrationIdPressureAdvance;
-                        break;
-                    case CalibMode::Calib_Flow_Rate: {
+                    if (const Calibration* calibration = find_calibration(calib.mode))
+                        request.calibration_id = std::string(calibration->id());
+                    if (calib.mode == CalibMode::Calib_Flow_Rate) {
                         const std::string method = arg_string(args, "method", "yolo");
-                        const InfillPattern pattern =
+                        request.params.is_linear     = method == "yolo" || method == "yolo_perfectionist";
+                        request.params.pass          = method == "pass2" || method == "yolo_perfectionist" ? 2 : 1;
+                        request.params.pattern       =
                             arg_string(args, "top_surface_pattern") == "monotonic" ? ipMonotonic : ipArchimedeanChords;
-                        request.calibration_id = kCalibrationIdFlowRatio;
-                        request.flow_ratio      = CalibrationFlowRatioRequest{
-                            method == "yolo" || method == "yolo_perfectionist",
-                            method == "pass2" || method == "yolo_perfectionist" ? 2 : 1,
-                            pattern,
-                            calib.filament_id,
-                            calib.extruder_id};
-                        break;
-                    }
-                    case CalibMode::Calib_Retraction_tower:
-                        request.calibration_id = kCalibrationIdRetraction;
-                        break;
-                    case CalibMode::Calib_VFA_Tower:
-                        request.calibration_id = kCalibrationIdVfa;
-                        request.vfa             = CalibrationVfaRequest{requested_end, auto_adjust};
-                        break;
-                    case CalibMode::Calib_Input_shaping_freq:
-                        request.calibration_id = kCalibrationIdInputShapingFrequency;
-                        break;
-                    case CalibMode::Calib_Input_shaping_damp:
-                        request.calibration_id = kCalibrationIdInputShapingDamping;
-                        break;
-                    case CalibMode::Calib_Cornering:
-                        request.calibration_id = kCalibrationIdCornering;
-                        break;
-                    default: break;
+                    } else if (calib.mode == CalibMode::Calib_VFA_Tower) {
+                        request.vfa = CalibrationVfaRequest{requested_end, auto_adjust};
                     }
                     return request;
                 };
@@ -1654,7 +1623,7 @@ void register_plate_tools(CommandCatalog& catalog)
                 const auto                  encoded  = encode_calibration_request(preflight);
                 if (!encoded.ok())
                     throw ToolFailure(std::string(calibration_request_status_name(encoded.status)) + ": " + encoded.error);
-                if (const CalibParamsError error = check_calibration_request(preflight, printer); error != CalibParamsError::None)
+                if (const CalibParamsError error = check_calibration_params(preflight.params, printer); error != CalibParamsError::None)
                     throw ToolFailure(calib_rule(error, params, printer));
 
                 if (discard_presets && wxGetApp().has_current_preset_changes())

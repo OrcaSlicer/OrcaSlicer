@@ -59,6 +59,12 @@ struct Calib_Params
     // When false the 0.4 mm / 0.2 mm reference model is printed as-is.
     bool nozzle_based_resize = true;
 
+    // Flow ratio test's options; the other tests ignore them. The defaults are the desktop dialog's
+    // first choice: pass 1 of the non-linear test, with Archimedean chords as the top-surface pattern.
+    bool          is_linear = false;
+    int           pass      = 1;
+    InfillPattern pattern   = ipArchimedeanChords;
+
     CalibMode mode;
 };
 

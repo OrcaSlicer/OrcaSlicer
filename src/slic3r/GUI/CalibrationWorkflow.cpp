@@ -1,5 +1,6 @@
 #include "CalibrationWorkflow.hpp"
 
+#include "CalibrationRegistry.hpp"
 #include "GUI_App.hpp"
 #include "Plater.hpp"
 #include "Tab.hpp"
@@ -428,15 +429,11 @@ std::string selected_filament_preset(const PresetBundle& bundle, int index)
 
 int request_filament_index(const CalibrationRequest& request)
 {
-    if (request.calibration_id == kCalibrationIdFlowRatio && request.flow_ratio)
-        return request.flow_ratio->filament_id;
     return request.params.filament_id;
 }
 
 int request_extruder_index(const CalibrationRequest& request)
 {
-    if (request.calibration_id == kCalibrationIdFlowRatio && request.flow_ratio)
-        return request.flow_ratio->extruder_id;
     return request.params.extruder_id;
 }
 
@@ -456,31 +453,12 @@ bool validate_slot_indexes(const PresetBundle& bundle, int filament_index, int e
     return true;
 }
 
-Plater::CalibrationOutcome dispatch_calibration(Plater& plater, const CalibrationRequest& request, Ops::Prompts prompts)
+CalibrationPrepareOutcome dispatch_calibration(Plater& plater, const CalibrationRequest& request, Ops::Prompts prompts)
 {
-    if (request.calibration_id == kCalibrationIdTemperature)
-        return plater.calib_temp(request.params, prompts);
-    if (request.calibration_id == kCalibrationIdMaxVolumetric)
-        return plater.calib_max_vol_speed(request.params, prompts);
-    if (request.calibration_id == kCalibrationIdPressureAdvance)
-        return plater.calib_pa(request.params, prompts);
-    if (request.calibration_id == kCalibrationIdFlowRatio) {
-        if (!request.flow_ratio)
-            return Plater::CalibrationOutcome::Failed;
-        return plater.calib_flowrate(request.flow_ratio->is_linear, request.flow_ratio->pass, request.flow_ratio->pattern,
-                                     request.flow_ratio->filament_id, request.flow_ratio->extruder_id, prompts);
-    }
-    if (request.calibration_id == kCalibrationIdRetraction)
-        return plater.calib_retraction(request.params, prompts);
-    if (request.calibration_id == kCalibrationIdCornering)
-        return plater.Calib_Cornering(request.params, prompts);
-    if (request.calibration_id == kCalibrationIdInputShapingFrequency)
-        return plater.calib_input_shaping_freq(request.params, prompts);
-    if (request.calibration_id == kCalibrationIdInputShapingDamping)
-        return plater.calib_input_shaping_damp(request.params, prompts);
-    if (request.calibration_id == kCalibrationIdVfa)
-        return plater.calib_VFA(request.params, prompts);
-    return Plater::CalibrationOutcome::Failed;
+    const Calibration* calibration = find_calibration(request.calibration_id);
+    if (calibration == nullptr)
+        return CalibrationPrepareOutcome::Failed;
+    return calibration->prepare(plater, request.params, prompts);
 }
 
 struct CollectedObjectRoles
@@ -1219,8 +1197,11 @@ CalibrationPreparationResult prepare_calibration(Plater& plater, const Calibrati
         return result;
     }
 
-    if (const CalibParamsError params_error = check_calibration_request(request, bundle->printers.get_edited_preset().config);
-        params_error != CalibParamsError::None) {
+    const Calibration* calibration = find_calibration(request.calibration_id);
+    const CalibParamsError params_error =
+        calibration != nullptr ? calibration->check(request.params, bundle->printers.get_edited_preset().config) :
+                                 check_calibration_request(request, bundle->printers.get_edited_preset().config);
+    if (params_error != CalibParamsError::None) {
         result.status = CalibrationPreparationStatus::InvalidRequest;
         result.error  = calibration_params_error_text(params_error);
         return result;
@@ -1242,7 +1223,7 @@ CalibrationPreparationResult prepare_calibration(Plater& plater, const Calibrati
     // Discard / partial Keep / Save. Plater invokes this hook immediately after new_project succeeds
     // and before it modifies any presets.
     std::optional<CalibrationContextCapture> context_capture;
-    Plater::CalibrationOutcome            outcome;
+    CalibrationPrepareOutcome                outcome;
     {
         CalibrationContextHookGuard hook_guard(plater, [&context_capture, bundle, filament_index]() {
             context_capture = capture_calibration_context(*bundle, filament_index);
@@ -1252,14 +1233,14 @@ CalibrationPreparationResult prepare_calibration(Plater& plater, const Calibrati
         outcome = dispatch_calibration(plater, request, prompts);
     }
     switch (outcome) {
-    case Plater::CalibrationOutcome::Cancelled:
+    case CalibrationPrepareOutcome::Cancelled:
         result.status = CalibrationPreparationStatus::Cancelled;
         return result;
-    case Plater::CalibrationOutcome::Failed:
+    case CalibrationPrepareOutcome::Failed:
         result.status = CalibrationPreparationStatus::Failed;
         result.error  = "the calibration test could not be prepared";
         return result;
-    case Plater::CalibrationOutcome::Prepared: break;
+    case CalibrationPrepareOutcome::Prepared: break;
     }
 
     result.status = CalibrationPreparationStatus::Prepared;

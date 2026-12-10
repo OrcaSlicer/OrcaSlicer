@@ -80,10 +80,11 @@ struct CalibrationPreparationResult
 // automation. It:
 //   1. validates the request's structure with the CalibrationRequest codec;
 //   2. validates the selected filament and extruder against the current bundle using the same
-//      selectable range as the calibration dialogs, and the printer-dependent ranges with
-//      check_calibration_request();
-//   3. calls the exact Plater::calib_* method with `prompts` unchanged, so the normal new-project
-//      prompts, preset handling, print behavior and G-code are preserved;
+//      selectable range as the calibration dialogs, and the printer-dependent ranges through the
+//      registered Calibration's check;
+//   3. asks the registered Calibration for that id to call the exact Plater::calib_* method with
+//      `prompts` unchanged, so the normal new-project prompts, preset handling, print behavior and
+//      G-code are preserved;
 //   4. only when that method returns Prepared, encodes the request's original parameters (before any
 //      per-test unit conversion), records the prompt-resolved pre-calibration context captured by
 //      Plater's post-new_project hook, records the generated objects' roles and persisted role

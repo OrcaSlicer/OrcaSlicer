@@ -488,8 +488,7 @@ public:
     enum class CalibrationOutcome { Cancelled, Failed, Prepared };
     CalibrationOutcome calib_pa(const Calib_Params& params, Ops::Prompts prompts = Ops::Prompts::Ask);
     //ORCA: Add pattern parameter to calib_flowrate
-    CalibrationOutcome calib_flowrate(bool is_linear, int pass, InfillPattern pattern = ipArchimedeanChords,
-                                      int filament_id = 0, int extruder_id = 0, Ops::Prompts prompts = Ops::Prompts::Ask);
+    CalibrationOutcome calib_flowrate(const Calib_Params& params, Ops::Prompts prompts = Ops::Prompts::Ask);
     // True from calib_flowrate() until other files are loaded, like the print's calibration mode
     bool is_flowrate_calib() const;
     CalibrationOutcome calib_temp(const Calib_Params& params, Ops::Prompts prompts = Ops::Prompts::Ask);
