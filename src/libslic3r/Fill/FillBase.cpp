@@ -66,6 +66,7 @@ Fill* Fill::new_from_type(const InfillPattern type)
 {
     switch (type) {
     case ipConcentric:          return new FillConcentric();
+    case ipContourConcentric:   return new FillContourConcentric();
     case ipSpiralInset:    return new FillSpiralInset();
     case ipHoneycomb:           return new FillHoneycomb();
     case ipLateralHoneycomb:         return new FillLateralHoneycomb();
@@ -199,7 +200,7 @@ void Fill::fill_surface_extrusion(const Surface* surface, const FillParams& para
         // Orca: a forced surface fill order must survive the G-code path planner, which would
         // otherwise re-chain and possibly reverse the paths. The same applies to the flow rate
         // calibration's special toolpath order.
-        const bool keep_fill_order = params.fill_order != SurfaceFillOrder::Default;
+        const bool keep_fill_order = params.fill_order != SurfaceFillOrder::Default || params.global_fill;
         if (is_flow_calib || keep_fill_order) {
             eec->no_sort = true;
         }

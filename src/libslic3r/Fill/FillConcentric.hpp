@@ -5,6 +5,7 @@
 #include "FillBase.hpp"
 #include <utility>
 #include "libslic3r/Polyline.hpp"
+#include "libslic3r/PrintConfig.hpp"
 
 namespace Slic3r { class Point; }
 
@@ -32,6 +33,21 @@ protected:
 		ThickPolylines& thick_polylines_out) override;
 
     bool no_sort() const override { return true; }
+};
+
+// Orca: concentric loops of the outer contour alone, interrupted by the holes.
+class FillContourConcentric : public FillConcentric
+{
+public:
+    ~FillContourConcentric() override = default;
+    Polylines      fill_surface(const Surface *surface, const FillParams &params) override;
+    ThickPolylines fill_surface_arachne(const Surface *surface, const FillParams &params) override;
+
+protected:
+    Fill* clone() const override { return new FillContourConcentric(*this); };
+
+private:
+    ThickPolylines cut_at_holes(ThickPolylines &&loops, const ExPolygon &region, SurfaceFillOrder fill_order) const;
 };
 
 } // namespace Slic3r
