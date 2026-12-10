@@ -326,6 +326,20 @@ std::vector<Preference> build_table()
     t.checkbox("remember_print_action", L("Remember last print action"),
                {L("If enabled, OrcaSlicer will remember the last selected option in the print button's dropdown (e.g. Print, Export plate "
                   "sliced file, Export G-code file) and use it as the default on next startup.")});
+    t.checkbox("auto_reload_confirm_paint_loss", L("Ask before a reload discards painted features"),
+               {L("A reload that might remove painted supports, seam, color or fuzzy skin asks first, whether it's "
+                  "triggered manually (\"Reload from disk\"/\"Reload all from disk\") or automatically by the option below. "
+                  "Disable this, or use the confirmation dialog's own \"Reload without warning\" option, to reload such "
+                  "objects without asking, discarding the painted areas silently if they aren't preserved.")});
+    t.checkbox("auto_reload_on_source_change", L("Reload objects when their source file changes"),
+               {L("If enabled, OrcaSlicer will automatically reload objects from disk when the file they were imported from changes on "
+                  "disk, e.g. after re-exporting from CAD software. "
+                  "\"Auto slice after changes\" does not cover this, it only reacts to print/printer setting changes -- see \"Also slice "
+                  "after auto-reloading a model\", below, for that.")});
+    t.checkbox("auto_slice_after_reload", L("Also slice after auto-reloading a model"),
+               {L("If enabled, OrcaSlicer will also slice the plate(s) containing the reloaded objects after an automatic reload triggered "
+                  "by the option above, and switch to Preview, "
+                  "as clicking \"Slice\" would.")});
 
     //// BEHAVIOUR > Preview
     t.section(kBehaviour, L("Preview"));
@@ -818,6 +832,11 @@ void apply_preference(const std::string& key)
     } else if (key == "stealth_mode") {
         if (config.get_stealth_mode())
             app.on_stealth_mode_enter();
+    } else if (key == "auto_reload_on_source_change") {
+        // Apply immediately: start/stop watching the currently loaded objects' source files rather than waiting for the
+        // next unrelated object-list change.
+        if (Plater* plater = app.plater())
+            plater->object_list_changed();
     } else if (key == "hide_login_side_panel") {
         if (WebViewPanel* home = WebViewPanel::if_built())
             home->SendCloudProvidersInfo();
