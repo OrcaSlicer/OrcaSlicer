@@ -4,6 +4,7 @@
 #include "GUI_App.hpp"
 #include "GUI_Utils.hpp"
 #include "I18N.hpp"
+#include "IllustratedTipPopup.hpp"
 #include "MainFrame.hpp"
 #include "format.hpp"
 #include "Mcp/McpPaths.hpp"
@@ -205,9 +206,11 @@ RecordingDialog::RecordingDialog(wxWindow* parent, const Mcp::RecordingSettings&
         label->SetForegroundColour(secondary_text());
         return label;
     };
-    // A field under its label; an encoding one turns off with the stage.
-    const auto field = [&](const wxString& text, wxWindow* control) {
+    // A field under its label; an encoding one turns off with the stage. The tooltip says what the label does not.
+    const auto field = [&](const wxString& text, wxWindow* control, const wxString& tooltip) {
         auto* label  = field_label(text);
+        set_illustrated_tooltip(label, tooltip);
+        set_illustrated_tooltip(control, tooltip);
         auto* column = new wxBoxSizer(wxVERTICAL);
         column->Add(label, 0, wxBOTTOM, FromDIP(4));
         column->Add(control, 0, wxEXPAND);
@@ -232,8 +235,13 @@ RecordingDialog::RecordingDialog(wxWindow* parent, const Mcp::RecordingSettings&
     m_quality = new SpinInput(this, wxEmptyString, "", wxDefaultPosition, wxSize(FromDIP(140), -1), wxSP_ARROW_KEYS, 30, 95,
                               settings.quality);
     m_quality->SetName("jpeg_quality");
-    auto* quality = new wxBoxSizer(wxVERTICAL);
-    quality->Add(field_label(_L("JPEG quality")), 0, wxBOTTOM, FromDIP(4));
+    const wxString quality_tip = _L("How much detail each frame of the raw recording keeps. The MP4 can be no sharper than these "
+                                    "frames, so lower it only to save disk space during a long recording.");
+    set_illustrated_tooltip(m_quality, quality_tip);
+    auto* quality       = new wxBoxSizer(wxVERTICAL);
+    auto* quality_label = field_label(_L("JPEG quality"));
+    set_illustrated_tooltip(quality_label, quality_tip);
+    quality->Add(quality_label, 0, wxBOTTOM, FromDIP(4));
     quality->Add(m_quality, 0);
     auto* quality_row = new wxBoxSizer(wxHORIZONTAL);
     quality_row->Add(quality, 0);
@@ -243,11 +251,13 @@ RecordingDialog::RecordingDialog(wxWindow* parent, const Mcp::RecordingSettings&
     // A setting switched at its row's end, as encoding is in its stage's header, `gap` below what is above it.
     // An encoding one turns off with the stage.
     const auto switch_row = [&](wxSizer* stage, int gap, bool encoding, const char* name, bool on, const wxString& title,
-                                const wxString& hint) {
+                                const wxString& hint, const wxString& tooltip) {
         auto* toggle = new ::SwitchButton(this);
         toggle->SetName(name);
         toggle->SetValue(on);
+        set_illustrated_tooltip(toggle, tooltip);
         auto* title_label = new ::Label(this, Label::Body_14, title);
+        set_illustrated_tooltip(title_label, tooltip);
         auto* hint_label  = field_label(hint);
         auto* text        = new wxBoxSizer(wxVERTICAL);
         text->Add(title_label, 0);
@@ -261,9 +271,11 @@ RecordingDialog::RecordingDialog(wxWindow* parent, const Mcp::RecordingSettings&
         return toggle;
     };
     m_pointer  = switch_row(record, FromDIP(8), false, "pointer", settings.pointer, _L("Highlight the pointer"),
-                            _L("A ring follows the pointer, and its clicks ripple."));
+                            _L("A ring follows the pointer, and its clicks ripple."),
+                            _L("Drawn into the video only, not on your screen. Useful when viewers have to follow where you click."));
     m_captions = switch_row(record, FromDIP(8), false, "captions", settings.captions, _L("Caption each step"),
-                            _L("Names each step an agent or script takes, at the bottom."));
+                            _L("Names each step an agent or script takes, at the bottom."),
+                            _L("Drawn into the video only. What you do yourself with the mouse and keyboard gets no caption."));
     record->AddSpacer(FromDIP(14));
     auto* record_row = new wxBoxSizer(wxHORIZONTAL);
     record_row->Add(m_record_rail, 0, wxEXPAND | wxRIGHT, FromDIP(14));
@@ -306,7 +318,9 @@ RecordingDialog::RecordingDialog(wxWindow* parent, const Mcp::RecordingSettings&
     for (const Mcp::EncodePreset& p : Mcp::encode_presets())
         m_preset->Append(_L(p.name));
     m_preset->Append(_L("Custom"));
-    encode->Add(field(_L("Preset"), m_preset), 0, wxEXPAND | wxTOP, FromDIP(8));
+    encode->Add(field(_L("Preset"), m_preset,
+                      _L("Sets the codec, profile, quality and speed below together. Changing any of them by hand shows Custom.")),
+                0, wxEXPAND | wxTOP, FromDIP(8));
 
     m_codec = combo("codec");
     for (const auto& codec : codecs())
@@ -320,13 +334,28 @@ RecordingDialog::RecordingDialog(wxWindow* parent, const Mcp::RecordingSettings&
     auto* grid = new wxFlexGridSizer(2, FromDIP(12), FromDIP(12));
     grid->AddGrowableCol(0, 1);
     grid->AddGrowableCol(1, 1);
-    grid->Add(field(_L("Codec"), m_codec), 0, wxEXPAND);
-    grid->Add(field(_L("Profile"), m_profile), 0, wxEXPAND);
-    grid->Add(field(_L("Quality (CRF), lower is sharper"), m_crf), 0, wxEXPAND);
-    grid->Add(field(_L("Speed, slower is smaller"), m_speed), 0, wxEXPAND);
+    grid->Add(field(_L("Codec"), m_codec,
+                    _L("H.265 makes a smaller file at the same quality. Choose H.264 when the video has to play on older players, "
+                       "browsers or editing tools.")),
+              0, wxEXPAND);
+    grid->Add(field(_L("Profile"), m_profile,
+                    // TRN main, main10 and baseline are names of codec profiles; keep them as they are.
+                    _L("The codec features a player has to support. Keep the first one unless a player or a site refuses the file: "
+                       "baseline plays on the oldest devices, main10 keeps 10 bits per color.")),
+              0, wxEXPAND);
+    grid->Add(field(_L("Quality (CRF), lower is sharper"), m_crf,
+                    _L("The encoder's constant rate factor, 0 to 51. Each step of 6 down roughly doubles the file size; "
+                       "18 to 28 suits most screen recordings.")),
+              0, wxEXPAND);
+    grid->Add(field(_L("Speed, slower is smaller"), m_speed,
+                    _L("How long ffmpeg spends compressing after the recording ends. A slower speed makes a smaller file at the "
+                       "same quality; the recording itself is not affected.")),
+              0, wxEXPAND);
     encode->Add(grid, 0, wxEXPAND | wxTOP, FromDIP(12));
     m_keep_raw = switch_row(encode, FromDIP(12), true, "keep_raw_video_file", settings.keep_raw_video_file,
-                            _L("Keep the raw video file"), _L("The .mkv stays beside the MP4; off, it is deleted once encoded."));
+                            _L("Keep the raw video file"), _L("The .mkv stays beside the MP4; off, it is deleted once encoded."),
+                            _L("Keep it to encode again with other settings, or to edit the frames in a video editor. It is much "
+                               "larger than the MP4."));
     if (m_has_ffmpeg) {
         auto* uses = field_label(format_wxstr(_L("Uses %1%"), from_path(*ffmpeg)));
         m_encoding.push_back(uses);
@@ -341,11 +370,14 @@ RecordingDialog::RecordingDialog(wxWindow* parent, const Mcp::RecordingSettings&
     m_folder_text->SetName("folder");
     m_change_folder = new ::Button(this, _L("Change..."));
     m_change_folder->SetStyle(ButtonStyle::Regular, ButtonType::Parameter);
+    set_illustrated_tooltip(m_change_folder, _L("Choose another folder. It is kept for the next recordings."));
     auto* folder_row = new wxBoxSizer(wxHORIZONTAL);
     folder_row->Add(m_folder_text, 1, wxALIGN_CENTER_VERTICAL);
     folder_row->Add(m_change_folder, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(8));
     m_default_link = new ::Label(this, Label::Body_12, _L("Use the default folder"));
     m_default_link->SetWindowStyleFlag(m_default_link->GetWindowStyle() | LB_HYPERLINK);
+    set_illustrated_tooltip(m_default_link, _L("Save in your Downloads folder again, or in a folder of OrcaSlicer's own when there "
+                                               "is no Downloads folder."));
     auto* folder_note = new wxBoxSizer(wxHORIZONTAL);
     folder_note->Add(field_label(_L("Recordings, their MP4s and screenshots are saved here.")), 0, wxALIGN_CENTER_VERTICAL);
     folder_note->Add(m_default_link, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(6));

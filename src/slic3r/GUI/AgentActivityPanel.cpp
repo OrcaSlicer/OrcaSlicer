@@ -70,16 +70,21 @@ json page_strings()
         {"pane", _u8L("Agent Activity")},
         // TRN A button of the Agent Activity pane: it empties the list of calls.
         {"clear", _u8L("Clear list")},
+        {"clear_tip", _u8L("Empty the list. What the calls changed stays as it is.")},
         {"show", _u8L("Show")},
         // TRN Agent Activity pane: show every call, reads included.
         {"show_all", _u8L("Everything")},
+        {"show_all_tip", _u8L("Show every call, also those that only read.")},
         // TRN Agent Activity pane: show only the calls that change something.
         {"show_changes", _u8L("Changes")},
+        {"show_changes_tip", _u8L("Show only the calls that change something.")},
         // TRN Agent Activity pane: show only the calls that failed.
         {"show_failures", _u8L("Failures")},
+        {"show_failures_tip", _u8L("Show only the calls that failed.")},
         // TRN Agent Activity pane, before who made the calls listed, such as "Everyone" or "Claude Code".
         {"from", _u8L("From:")},
         {"everyone", _u8L("Everyone")},
+        {"from_tip", _u8L("Show the calls of one agent, script or plugin, or of everyone.")},
         {"find", _u8L("Find a call")},
         {"empty", _u8L("Calls from agents, Action Replay, Run Script and plugins appear here as they run.")},
         {"no_match", _u8L("No call matches.")},
@@ -93,6 +98,7 @@ json page_strings()
         {"failed", _u8L("Failed: %s")},
         // TRN Agent Activity pane: a button that scrolls to calls that came while the person read further up. %s is their number.
         {"new_calls", _u8L("New calls: %s")},
+        {"new_calls_tip", _u8L("Scroll down to the newest calls.")},
         // TRN A duration under a minute. %s is the seconds, with one decimal under ten.
         {"seconds", _u8L("%s s")},
         // TRN A duration of a minute or more: the minutes, then the seconds.
