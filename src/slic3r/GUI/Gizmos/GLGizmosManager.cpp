@@ -896,6 +896,10 @@ ToolbarTip toolbar_tip(GLGizmosManager::EType type)
     case T::FuzzySkin:
         return {_u8L("Paint the areas that get a fuzzy skin: a rough, textured outer wall printed only where it is painted."),
                 {{"fuzzy_skin_painting.gif", {}}}};
+    case T::PaintedModifier:
+        return {_u8L("Paint an area of a part to give it settings of its own, such as more walls or denser infill, "
+                     "without making a modifier shape. The area reaches into the part behind the paint, as deep as you set."),
+                {{"painted_modifier.gif", {}}}};
     case T::MmSegmentation:
         return {_u8L("Paint areas of the model in different filaments, with a brush, by filling connected faces, or by "
                      "height."),
@@ -936,6 +940,32 @@ ToolbarTip toolbar_tip(GLGizmosManager::EType type)
 // and so would cover the next icons along the toolbar while the user is reading along it.
 void GLGizmosManager::render_toolbar_tooltip()
 {
+    ImGuiWrapper &imgui = *wxGetApp().imgui();
+    const float   cnv_w = (float) m_parent.get_canvas_size().get_width();
+    auto render_tip = [this, &imgui](EType type, auto place) {
+        const ToolbarTip  tip   = toolbar_tip(type);
+        const std::string title = m_gizmos[type]->get_name();
+        const float       width = IllustratedTooltip::width(title + "\n" + tip.text, !tip.media.empty(), imgui.scaled(20.f));
+        m_toolbar_tip.render(place(width), width, title, tip.text, tip.media, m_parent);
+    };
+
+    // A member of the open group's list: beside the list, level with the icon, so the tooltip covers
+    // neither the list nor the bar.
+    if (m_group_popup.is_open() && m_group_tip_hover != Undefined) {
+        const EType  type = m_group_tip_hover;
+        const Vec4f &list = m_group_popup.rect;
+        const Vec4f &icon = m_group_popup.hovered_rect;
+        if (!m_toolbar_tip.ready(ImVec2(icon(0), icon(1)), m_parent))
+            return;
+        render_tip(type, [&](float width) {
+            const float gap   = imgui.scaled(0.5f);
+            const float right = list(2) + gap;
+            const float left  = list(0) - gap - width;
+            return ImVec2(right + width <= cnv_w || left < 0.f ? right : left, icon(1));
+        });
+        return;
+    }
+
     // A group's button names the group in the text tooltip; its list shows the members.
     if (m_tooltip_hover == Undefined || m_tooltip_group >= 0)
         return;
@@ -946,16 +976,11 @@ void GLGizmosManager::render_toolbar_tooltip()
     const float icon_left = get_icons_left() + float(it - selectable.begin()) * m_layout.scaled_stride_x();
     if (!m_toolbar_tip.ready(ImVec2(icon_left, 0.f), m_parent))
         return;
-
-    const ToolbarTip  tip   = toolbar_tip(m_tooltip_hover);
-    const std::string title = m_gizmos[m_tooltip_hover]->get_name();
-    ImGuiWrapper     &imgui = *wxGetApp().imgui();
-    const float       width = IllustratedTooltip::width(title + "\n" + tip.text, !tip.media.empty(), imgui.scaled(20.f));
     // Under the icon and centred on it, kept inside the canvas.
-    const float cnv_w = (float) m_parent.get_canvas_size().get_width();
-    const float x     = std::clamp(icon_left + 0.5f * (m_layout.scaled_icons_size() - width), 0.f, std::max(0.f, cnv_w - width));
-    const float y     = get_scaled_total_height() + imgui.scaled(0.3f);
-    m_toolbar_tip.render(ImVec2(x, y), width, title, tip.text, tip.media, m_parent);
+    render_tip(m_tooltip_hover, [&](float width) {
+        return ImVec2(std::clamp(icon_left + 0.5f * (m_layout.scaled_icons_size() - width), 0.f, std::max(0.f, cnv_w - width)),
+                      get_scaled_total_height() + imgui.scaled(0.3f));
+    });
 }
 
 size_t GLGizmosManager::get_overlay_state_hash() const
@@ -1555,7 +1580,8 @@ void GLGizmosManager::render_group_list(int group, float left, float top) const
             for (const std::string& id : slot.members)
                 if (const EType type = gizmo_type_of(id); type != Undefined) {
                     types.push_back(type);
-                    icons.push_back({m_gizmos[type]->get_sprite_id(), m_gizmos[type]->is_activable(), m_gizmos[type]->get_name()});
+                    // No text tooltip: render_toolbar_tooltip() gives the member the illustrated one it has on the bar.
+                    icons.push_back({m_gizmos[type]->get_sprite_id(), m_gizmos[type]->is_activable(), {}});
                 }
 
     // The bar's sprite sheet: one row per gizmo, six state columns (normal, hovered, disabled at 0, 1, 3), tiles 1 px apart.
@@ -1571,6 +1597,7 @@ void GLGizmosManager::render_group_list(int group, float left, float top) const
                                           static_cast<float>(m_parent.get_canvas_size().get_width()), m_group_popup);
     if (picked >= 0)
         m_group_pending_open = types[static_cast<size_t>(picked)];
+    m_group_tip_hover = m_group_popup.hovered >= 0 ? types[static_cast<size_t>(m_group_popup.hovered)] : Undefined;
 }
 
 void GLGizmosManager::do_render_overlay(bool draw_icons) const
