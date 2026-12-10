@@ -306,6 +306,14 @@ BoundedCutPlan plan_bounded_cut(const ModelObject& split_object, int instance, c
         }
     }
 
+    // Material of each joined piece above and below the plane, used to settle ties and pieces that touch no cut face.
+    std::vector<double> volume_up(n, 0.), volume_down(n, 0.);
+    for (size_t i = 0; i < n; ++i)
+        if (volumes[i]->is_model_part()) {
+            const double v = std::abs(double(its_volume(volumes[i]->mesh().its)));
+            (above[i] ? volume_up : volume_down)[shell_uf.find(i)] += v;
+        }
+
     std::vector<int> color(n, -1); // 1 = upper
     for (size_t g = 0; g < n; ++g) {
         if (shell_uf.find(g) != g || color[g] != -1 || adj[g].empty())
@@ -331,18 +339,22 @@ BoundedCutPlan plan_bounded_cut(const ModelObject& split_object, int instance, c
                 if (std::find(component.begin(), component.end(), ga) != component.end())
                     (color[ga] == 1 ? agree : disagree) += 1;
             }
-        if (disagree > agree)
+        // On a tie, keep the orientation that leaves more material on its own side of the plane.
+        bool flip = disagree > agree;
+        if (disagree == agree) {
+            double kept = 0., swapped = 0.;
+            for (size_t cg : component) {
+                kept    += color[cg] == 1 ? volume_up[cg] : volume_down[cg];
+                swapped += color[cg] == 1 ? volume_down[cg] : volume_up[cg];
+            }
+            flip = swapped > kept;
+        }
+        if (flip)
             for (size_t cg : component)
                 color[cg] ^= 1;
     }
 
     // Groups touching no cut face keep the side of the plane most of their material lies on.
-    std::vector<double> volume_up(n, 0.), volume_down(n, 0.);
-    for (size_t i = 0; i < n; ++i)
-        if (volumes[i]->is_model_part()) {
-            const double v = std::abs(double(its_volume(volumes[i]->mesh().its)));
-            (above[i] ? volume_up : volume_down)[shell_uf.find(i)] += v;
-        }
     for (size_t g = 0; g < n; ++g)
         if (shell_uf.find(g) == g && color[g] == -1)
             color[g] = volume_up[g] >= volume_down[g] ? 1 : 0;

@@ -682,11 +682,34 @@ TEST_CASE("Bounded cut with the area's edge across a cut face is refused", "[Cut
     CHECK(count_inside(run.plan, CapClass::Straddling) == 1);
 }
 
+// True when the point lies inside the closed mesh: counts crossings of a ray along +x, nudged off the voxel lattice.
+static bool point_in_solid(const indexed_triangle_set& its, const Vec3d& point)
+{
+    const Vec3d p = point + Vec3d(0., 0.0123, 0.0071);
+    size_t      crossings = 0;
+    for (const stl_triangle_vertex_indices& f : its.indices) {
+        const Vec3d a = its.vertices[f[0]].cast<double>(), b = its.vertices[f[1]].cast<double>(), c = its.vertices[f[2]].cast<double>();
+        // Solve p + t * x = a + u * (b - a) + v * (c - a) in the y-z plane.
+        const Vec2d e1 = (b - a).tail<2>(), e2 = (c - a).tail<2>(), d = (p - a).tail<2>();
+        const double det = e1.x() * e2.y() - e1.y() * e2.x();
+        if (std::abs(det) < 1e-12)
+            continue;
+        const double u = (d.x() * e2.y() - d.y() * e2.x()) / det;
+        const double v = (e1.x() * d.y() - e1.y() * d.x()) / det;
+        if (u < 0. || v < 0. || u + v > 1.)
+            continue;
+        const double x = a.x() + u * (b.x() - a.x()) + v * (c.x() - a.x());
+        if (x > p.x())
+            ++crossings;
+    }
+    return crossings % 2 == 1;
+}
+
 TEST_CASE("Bounded cut puts a plug on a flipped face into the pieces that hold material", "[Cut][Bounded]")
 {
     // Base with a left leg (L), a right post (R) carrying a bar that ends in a hook hanging down at x = 2.
     // The plane cuts L, R and the hook. The area covers L and the hook but not R, so R stays whole and joins the
-    // base to the bar: the top of L then sits above a face whose lower side goes to the upper object.
+    // base to the bar. One of the faces at L and at the hook then has its lower side going to the upper object.
     Model             model;
     std::vector<Cell> cells;
     add_box(cells, 0, 5, 0, 0, 0, 0); // base
@@ -703,15 +726,19 @@ TEST_CASE("Bounded cut puts a plug on a flipped face into the pieces that hold m
     REQUIRE(run.plan.separates);
     REQUIRE(run.plan.any_flipped());
 
-    const Vec2d at_l(2.5, 2.5);
-    const int   l_face = run.plan.inside_contour_at(at_l);
+    const Vec2d at_l(2.5, 2.5), at_hook(12.5, 2.5);
+    const int   l_face    = run.plan.inside_contour_at(at_l);
+    const int   hook_face = run.plan.inside_contour_at(at_hook);
     REQUIRE(l_face >= 0);
-    CHECK(run.plan.contour_flipped[size_t(l_face)]);
+    REQUIRE(hook_face >= 0);
+    // Exactly one of the two faces is flipped: they sit on opposite sides of the joined base and bar.
+    REQUIRE(run.plan.contour_flipped[size_t(l_face)] != run.plan.contour_flipped[size_t(hook_face)]);
+    const Vec2d at = run.plan.contour_flipped[size_t(l_face)] ? at_l : at_hook;
 
-    // A plug at L, placed as the gizmo places it: shifted half its height above the plane.
+    // A plug on the flipped face, placed as the gizmo places it: shifted half its height above the plane.
     const float  depth     = 3.f;
     ModelVolume* connector = run.split->add_volume(TriangleMesh(its_make_cylinder(1., 1.)), ModelVolumeType::NEGATIVE_VOLUME);
-    connector->set_transformation(Geometry::translation_transform(Vec3d(at_l.x(), at_l.y(), plane_z + 0.5 * depth)) *
+    connector->set_transformation(Geometry::translation_transform(Vec3d(at.x(), at.y(), plane_z + 0.5 * depth)) *
                                   Geometry::scale_transform(Vec3d(2., 2., double(depth))));
     connector->cut_info = { CutConnectorType::Plug, 0.f, 0.1f };
 
@@ -719,21 +746,20 @@ TEST_CASE("Bounded cut puts a plug on a flipped face into the pieces that hold m
     const ModelObjectPtrs& objects = cut_bounded(cut, *object, run);
     REQUIRE(objects.size() == 2);
 
-    // The object holding the base has material below the face at L, so it takes the peg; the other one holds the
-    // top of L, above the face, so it takes the hole.
+    // The object holding the material just above the face takes the hole, the one holding the material just below
+    // it takes the peg, whichever of them is called upper.
     for (const ModelObject* o : objects) {
-        const indexed_triangle_set solid = solid_of(*o);
-        float min_z = std::numeric_limits<float>::max();
-        for (const Vec3f& v : solid.vertices)
-            min_z = std::min(min_z, v.z());
-        const bool holds_base = min_z < 1.f;
-        size_t      holes = 0, pegs = 0;
+        const indexed_triangle_set solid      = solid_of(*o);
+        const bool                 holds_above = point_in_solid(solid, Vec3d(at.x(), at.y(), plane_z + 1.));
+        const bool                 holds_below = point_in_solid(solid, Vec3d(at.x(), at.y(), plane_z - 1.));
+        REQUIRE(holds_above != holds_below);
+        size_t holes = 0, pegs = 0;
         for (const ModelVolume* v : o->volumes)
             if (v->is_cut_connector())
                 (v->is_negative_volume() ? holes : pegs) += 1;
-        INFO("object " << o->name << " holds base " << holds_base);
-        CHECK(holes == (holds_base ? 0u : 1u));
-        CHECK(pegs == (holds_base ? 1u : 0u));
+        INFO("object " << o->name << " holds material above the face " << holds_above);
+        CHECK(holes == (holds_above ? 1u : 0u));
+        CHECK(pegs == (holds_above ? 0u : 1u));
     }
 }
 
