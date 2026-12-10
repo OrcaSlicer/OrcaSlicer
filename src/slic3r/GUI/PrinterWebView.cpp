@@ -127,9 +127,14 @@ static void add_page_strings(wxWebView *webView)
         {"printer_connection_setup", _u8L("Please set up your printer connection to view the device.")},
     };
     webView->AddUserScript(wxString::FromUTF8(WebViewHostDialog::localized_strings_script(strings)));
+    // Stamps data-orca-theme before first paint; the view is in g_webviews, so a theme change reloads it.
+    // This view also shows third-party printer UIs (OctoPrint, Fluidd, Mainsail), so the theme is
+    // limited to Orca's own local pages.
+    webView->AddUserScript(wxString::FromUTF8(
+        "if(location.protocol==='file:'){" + WebViewHostDialog::theme_user_script() + "}"));
 }
 
-PrinterWebView::PrinterWebView(wxWindow *parent)
+PrinterWebView::PrinterWebView(wxWindow *parent, bool agent_view)
         : wxPanel(parent, wxID_ANY, wxDefaultPosition, wxDefaultSize)
     , m_browser(nullptr)
     , m_zoomFactor(100)
@@ -137,6 +142,7 @@ PrinterWebView::PrinterWebView(wxWindow *parent)
     , m_apikey_sent(false)
     , m_url_deferred()
     , m_handler(std::make_unique<PrinterWebViewHandler>(*this))
+    , m_agent_view(agent_view)
  {
 
     wxBoxSizer* topsizer = new wxBoxSizer(wxVERTICAL);
@@ -213,6 +219,8 @@ void PrinterWebView::reset_browser()
     m_apikey_sent  = false;
     m_url_loaded   = false;
     m_url_deferred = m_url;
+    m_agent_loading = false;
+    m_agent_attempted = false;
 }
 
 // Same lookup as create_printer_webview_handler().
@@ -239,7 +247,10 @@ void PrinterWebView::load_url(wxString& url, wxString apikey)
     m_url_loaded = false;
     m_handler = create_printer_webview_handler(*this);
 
-    if (this->IsShown()) {
+    // Orca: IsShownOnScreen(), not IsShown(): the idle prebuild builds this view inside the hidden
+    // Device tab, and a new panel counts as shown, so the page and its camera stream would start
+    // before the tab is opened. Show() loads the deferred page.
+    if (this->IsShownOnScreen()) {
         //ORCA: m_url_deferred will be cleared on load success
         //m_url_deferred.clear();
         m_browser->LoadURL(url);
@@ -250,12 +261,45 @@ void PrinterWebView::load_url(wxString& url, wxString apikey)
     UpdateState();
 }
 
+void PrinterWebView::load_agent_url(const wxString& url)
+{
+    if (url == m_url)
+        return;
+    clear_agent_page();
+    m_url = url;
+    m_url_deferred = url;
+    m_url_loaded = false;
+    if (!url.empty() && IsShownOnScreen()) {
+        m_agent_loading = true;
+        m_agent_attempted = true;
+        m_browser->LoadURL(url);
+    }
+}
+
+void PrinterWebView::clear_agent_page()
+{
+    if (m_url.empty())
+        return;
+    m_url.clear();
+    m_url_deferred.clear();
+    // Navigation to about:blank is asynchronous. Hide and replace the old browser
+    // immediately so its printer page cannot remain visible during a switch.
+    m_browser->Hide();
+    reset_browser();
+}
+
 bool PrinterWebView::Show(bool show)
 {
     if (show && std::exchange(m_reset_on_show, false))
         reset_browser();
-    if (show && !m_url_deferred.empty()) {
-        m_browser->LoadURL(m_url_deferred);
+    if (show && !m_url_deferred.empty() &&
+        (!m_agent_view || (!m_agent_loading && (!m_agent_attempted || !IsShown())))) {
+        const wxString url = m_url_deferred;
+        if (m_agent_view) {
+            m_agent_loading = true;
+            m_agent_attempted = true;
+        }
+        m_browser->LoadURL(url);
         //ORCA: m_url_deferred will be cleared on load success
         //m_url_deferred.clear();
     }
@@ -308,8 +352,7 @@ void PrinterWebView::SendAPIKey()
     // RemoveAllUserScripts causes WebView to forget about our script message handler, 
     // so re-add it here.
     m_browser->RemoveScriptMessageHandler("wx");
-    // Mark before adding: on WKWebView the add yields in RunScript() after registering "wx",
-    // and CreateWebView()'s deferred add, if it runs in that yield, would register it again.
+    // Marked so that CreateWebView()'s deferred add, if it is still queued, skips the duplicate.
     WebView::MarkScriptMessageHandlerAdded(m_browser);
     if (!m_browser->AddScriptMessageHandler("wx"))
         wxLogError("Could not add script message handler");
@@ -354,6 +397,9 @@ void PrinterWebView::OnError(wxWebViewEvent &evt)
         break;
       }
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__<< boost::format(": error loading page %1% %2% %3% %4%") %evt.GetURL() %evt.GetTarget() %e %evt.GetString();
+    // Some wx backends do not set the event object, but all supply the browser's id.
+    if (m_agent_view && evt.GetId() == m_browser->GetId() && m_agent_loading)
+        m_agent_loading = false;
 }
 
 void PrinterWebView::OnLoaded(wxWebViewEvent& evt)
@@ -361,6 +407,14 @@ void PrinterWebView::OnLoaded(wxWebViewEvent& evt)
     // The web view's initial empty document (about:blank on WebKit) is not the requested page.
     if (evt.GetURL().IsEmpty() || evt.GetURL() == "about:blank")
         return;
+    if (m_agent_view) {
+        if (evt.GetId() == m_browser->GetId() && m_agent_loading) {
+            m_agent_loading = false;
+            m_url_loaded = true;
+            m_url_deferred.clear();
+        }
+        return;
+    }
     //ORCA: url loaded successfully, safe to clear
     m_url_deferred.clear();
     m_url_loaded = true;
