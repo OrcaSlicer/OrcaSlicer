@@ -922,7 +922,7 @@ TEST_CASE("The bundled Orca OPCP catalogue records the source revision it mirror
 
     REQUIRE(catalog.has_value());
     CHECK(catalog->source().repository == "OPCP");
-    CHECK(catalog->source().revision == "0c88353e7ca2bd8d96eae35ba7a1661e324dc551");
+    CHECK(catalog->source().revision == "bcc0f09a8e01845da37c762f223703b4fca4fee5");
     CHECK(catalog->source().chapter == "opcp/14-error-identifiers.md");
 }
 
@@ -959,6 +959,25 @@ TEST_CASE("The bundled Orca OPCP catalogue carries the current dialog messages",
         {0x87004016u, "A second authentication factor is required. Complete the step-up and retry."},
         {0x87004017u, "The account has too many active pairing codes. Replace one or wait for one to expire."},
         {0x87004018u, "Pre-signed print job uploads are unavailable. Use a single-request upload instead."},
+        // Conditions clients tell apart by code alone.
+        {0x80004011u, "The request conflicts with the current state."},
+        {0x84004014u, "The file transfer was cancelled."},
+        {0x84004015u, "The sliced file is not ready to print. Slice it again."},
+        {0x84004016u, "The sliced file was not made for this printer or its nozzle. Slice it again."},
+        {0x85004007u, "The chosen slot does not hold the material this file was sliced for. Pick another slot or slice again."},
+        {0x85004008u, "The filament mapping does not cover every filament this print uses."},
+        {0x87004019u, "The file transfer connection to the printer is not open yet. Try again in a moment."},
+        {0x8700401Au, "This account does not have access to the printers beta."},
+        {0x8700401Bu, "Beta access for this account has ended. It cannot apply again."},
+        {0x8700401Cu, "No account has that username."},
+        {0x8700401Du, "The account already owns this printer."},
+        {0x8700401Eu, "This team already holds the most printers allowed."},
+        {0x8700401Fu, "This team has too many members to share a printer with."},
+        {0x87004020u, "The account has reached its daily limit for cloud prints. Try again after the limit resets."},
+        {0x87004021u, "The cloud did not accept the command. It was not sent to the printer."},
+        {0x87004022u, "The account has this printer through a team. Leave the team to give it up."},
+        {0x87004023u, "This printer is already shared with the most teams allowed."},
+        {0x88004001u, "The printer firmware has shut down or failed to start. Check the printer, then restart the firmware."},
     }));
 
     const auto catalog = OPCP::ErrorCatalog::load(path_to_utf8(bundled_orca_catalogue_path()));
