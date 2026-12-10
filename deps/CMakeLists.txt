@@ -504,6 +504,11 @@ set(_dep_list
     dep_AsyncMqtt
     )
 
+if (WIN32 AND DEPS_ARCH MATCHES "^(x64|x86|arm64)$")
+    include(mesa/mesa.cmake)
+    list(APPEND _dep_list dep_Mesa)
+endif ()
+
 if (MSVC)
     # Experimental
     #list(APPEND _dep_list "dep_qhull")
