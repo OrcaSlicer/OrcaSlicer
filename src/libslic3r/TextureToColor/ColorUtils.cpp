@@ -259,26 +259,30 @@ static bool smooth_region_geom_boundary(CGALMesh& mesh, std::vector<std::size_t>
     std::vector<std::vector<CGAL::SM_Vertex_index>> polylines;
     std::unordered_set<CGAL::SM_Edge_index> visited_edges;
 
-    std::function<void(std::vector<CGAL::SM_Vertex_index>&)> trace_polyline = [&](std::vector<CGAL::SM_Vertex_index>& polyline) -> void {
-        if (polyline.empty()) {
-            return;
-        }
-        CGAL::SM_Vertex_index curr_vtx = polyline.back();
-        if (map_vtx_to_degree[curr_vtx] != 2) {
-            return;
-        }
-        for (const auto& halfedge : mesh.halfedges_around_target(mesh.halfedge(curr_vtx))) {
-            CGAL::SM_Edge_index edge = mesh.edge(halfedge);
-            if (visited_edges.count(edge) || !segment_boundary_edges.count(edge)) {
-                continue;
+    // Iterative: recursing once per vertex overflowed the 512 KB thread stack on macOS
+    auto trace_polyline = [&](std::vector<CGAL::SM_Vertex_index>& polyline) {
+        while (!polyline.empty()) {
+            CGAL::SM_Vertex_index curr_vtx = polyline.back();
+            if (map_vtx_to_degree[curr_vtx] != 2) {
+                return;
             }
-            visited_edges.insert(edge);
-            CGAL::SM_Vertex_index adj_vtx = mesh.source(halfedge);
-            if (!map_vtx_to_degree.count(adj_vtx)) {
-                continue;
+            bool extended = false;
+            for (const auto& halfedge : mesh.halfedges_around_target(mesh.halfedge(curr_vtx))) {
+                CGAL::SM_Edge_index edge = mesh.edge(halfedge);
+                if (visited_edges.count(edge) || !segment_boundary_edges.count(edge)) {
+                    continue;
+                }
+                visited_edges.insert(edge);
+                CGAL::SM_Vertex_index adj_vtx = mesh.source(halfedge);
+                if (!map_vtx_to_degree.count(adj_vtx)) {
+                    continue;
+                }
+                polyline.push_back(adj_vtx);
+                extended = true;
+                break;
             }
-            polyline.push_back(adj_vtx);
-            return trace_polyline(polyline);
+            if (!extended)
+                return;
         }
     };
 
@@ -619,7 +623,7 @@ static double ciede2000(const std::array<double, 3>& lab1, const std::array<doub
 
     // Compute T
     double T = 1.0 - 0.17 * std::cos(h_prime_avg - M_PI / 6.0) + 0.24 * std::cos(2.0 * h_prime_avg) + 0.32 * std::cos(3.0 * h_prime_avg + M_PI / 30.0) -
-               0.20 * std::cos(4.0 * h_prime_avg - 3.0 * M_PI / 6.0);
+               0.20 * std::cos(4.0 * h_prime_avg - 63.0 * M_PI / 180.0);
 
     // Compute rotation term R_T = -R_C * sin(2*delta_theta), where delta_theta = 30 * exp(-((h_bar'-275)/25)^2)
     // h_prime_avg is in radians; convert to degrees for delta_theta; 2*delta_theta = 60 * exp(...), convert back to radians for sin
