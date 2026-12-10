@@ -30,7 +30,9 @@ Contents: [Rules](#rules) · [1. Choosing the window kind](#1-choosing-the-windo
 2. Size the popup (`SetSizerAndFit`/`SetSize`) **before** `Position()`, and pass the *anchor's* height as the
    second argument: `Position(anchor->ClientToScreen({0,0}), {0, anchor->GetSize().y})`. (§3)
 3. On macOS, anchor a hover-driven transient popup flush against its opener, with no pixel gap. (§3)
-4. Never call `Popup()` on a popup that is already shown: guard with `if (!popup->IsShown())`. (§2)
+4. Never call `Popup()` on a popup that is already shown: guard with `if (!popup->IsShown())`. On macOS and GTK
+   a repeat hangs a raw `wxPopupTransientWindow`; `PopupWindow::Popup()` ignores it there. On MSW a repeat moves
+   the focus into the popup again, the one case to call it on purpose (`DropDown::mouseReleased`). (§2, §6)
 5. Destroy a popup with one `Destroy()`, typically from `wxEVT_SHOW` when it hides. Never `delete` it or
    call `Destroy()` twice. (§2)
 6. Command events from controls inside a popup stop at the popup (`wxWS_EX_BLOCK_EVENTS`) on MSW and macOS,
@@ -41,7 +43,9 @@ Contents: [Rules](#rules) · [1. Choosing the window kind](#1-choosing-the-windo
    `OnDismiss()`. (§2)
 9. `ProcessLeftDown` is never called on MSW. Keep-open logic needs a per-platform path. (§2, §5)
 10. A control that opens a popup on click must debounce reopening right after a dismissal
-    (`DropDown::HasDismissLongTime`), because the dismissing click reaches the opener on MSW and macOS. (§5)
+    (`DropDown::HasDismissLongTime`), because the dismissing click reaches the opener on MSW and macOS. An
+    opener whose next click closes its `PopupWindow` starts its handler with `if (popup.CloseOnToggle()) return;`,
+    so a click that reaches it while the popup is shown closes the popup instead of reopening it. (§5, §6)
 11. On MSW, a popup that must close when the frame deactivates or minimizes calls `BindUnfocusEvent()`. On
     macOS, nothing dismisses a popup on app deactivation. (§5, §6)
 12. On macOS, re-verify the cursor with `GetClientRect().Contains(ScreenToClient(wxGetMousePosition()))`
@@ -73,6 +77,19 @@ Contents: [Rules](#rules) · [1. Choosing the window kind](#1-choosing-the-windo
 27. Build `MenuFactory` menus once. Pass `parent` to `append_menu_item` only for items that persist. (§16)
 28. macOS: bind `wxID_EXIT` on `OSXGetAppleMenu()` to `Close()`, only insert into the Apple menu, and always
     `Skip()` a frame's `wxEVT_ACTIVATE`. (§15)
+29. On Wayland, a popup that can open while a GTK tooltip is shown hides every visible tooltip window before
+    it maps. `PopupWindow::Show` does it for every Orca popup; a popup outside `PopupWindow` opened from a
+    widget with a GTK tooltip must do it itself. Only a popup that cannot map while a GTK tooltip is visible,
+    such as one opened from the GL canvas (whose tooltips are ImGui), needs nothing. (§9)
+30. On Wayland, a hook that dismisses a popup when its toplevel deactivates ignores the deactivation while a GTK
+    tooltip of a widget in that popup, or in a popup opened from it, is on screen: the tooltip has taken the
+    keyboard while the user is still on the popup. `PopupWindow::topWindowActiavate` does it for every Orca popup;
+    a popup outside `PopupWindow` with such a hook must do it itself. (§9)
+31. When a dialog that hides on deactivation closes by itself, find the code that activated another window
+    instead of hardening the hook: on wxGTK, `SetFocus()` on a child of a visible, inactive toplevel presents
+    that toplevel. A handler bound on a book control acts only on events whose object is that book, because a
+    page-changed event from a book inside a page propagates up to it. A deferred, re-checked hide tolerates only
+    a focus bounce shorter than its delay. (§10)
 
 ## 1. Choosing the window kind
 
@@ -115,11 +132,16 @@ Contents: [Rules](#rules) · [1. Choosing the window kind](#1-choosing-the-windo
   (`src/common/popupcmn.cpp:536-543`, inside `#ifndef __WXMSW__`). `src/msw/popupwin.cpp` has no click
   handler. An override that returns true does not keep the popup open on Windows (§5).
 - **`Popup()` must not run on a shown popup (non-MSW).** `Popup()` pushes `m_handlerPopup` onto `m_child` and
-  `m_handlerFocus` onto the focus window every time (`popupcmn.cpp:308-332`). The "still in use" asserts are
-  compiled out in Orca. A second push links the handler chain into a cycle, and the next event that no handler
+  `m_handlerFocus` onto the focus window every time (`popupcmn.cpp:308-332`). The "still in use" asserts there
+  and `PushEventHandler`'s "shouldn't be part of a wxEvtHandler chain" assert (`src/common/wincmn.cpp:1414-1416`)
+  are compiled out in Orca. A second push links the handler chain into a cycle, and the next event that no handler
   in the cycle consumes loops forever in `wxEvtHandler::DoTryChain` (`src/common/event.cpp:1591-1640`), so the
   app hangs. On MSW, `Popup()` is just `Show()` plus an optional `SetFocus` (`src/msw/popupwin.cpp:184-193`), so
   a repeat is harmless there.
+- **Only `Dismiss()` removes the handlers.** `PopHandlers()` removes them and clears `m_child` and `m_focus`; wx
+  calls it from `Dismiss()` and from the destructor (`popupcmn.cpp:246-284`, 432-436). `Hide()` (`Show(false)`,
+  335-430) leaves them pushed, so a `Hide()` followed by `Popup()` builds the same cycle as a repeated `Popup()`.
+  `PopupWindow::Popup` guards both cases (§6).
 - **`Destroy()` is deferred.** The popup goes into `wxPendingDelete`, and a second `Destroy()` fails a silent
   `wxCHECK` "Shouldn't destroy the popup twice." (`popupcmn.cpp:209-221`). The comment explains why: "The popup
   window can be deleted at any moment, even while some events are still being processed for it".
@@ -157,7 +179,9 @@ A popup created per open is a child of its parent until it is destroyed. Destroy
 **Pitfalls.**
 - **Rule:** Guard every `Popup()` call with `IsShown()`.
   **Why:** On non-MSW ports the second push creates a cycle in the handler chain and the app hangs on the next
-  unconsumed event. MSW is unaffected, which hides the bug from Windows testing.
+  unconsumed event. MSW is unaffected, which hides the bug from Windows testing. `PopupWindow::Popup()` ignores a
+  repeat on macOS and GTK, so a missing guard on a `PopupWindow` no longer hangs, but a raw
+  `wxPopupTransientWindow` (or a `wxTipWindow`) still does, and on MSW the repeat still moves the focus.
   ```cpp
   // Wrong: re-pops on every motion or click
   void on_motion(wxMouseEvent&) { m_popup->Popup(); }
@@ -165,8 +189,8 @@ A popup created per open is a child of its parent until it is destroyed. Destroy
   void on_motion(wxMouseEvent&) { if (!m_popup->IsShown()) m_popup->Popup(); }
   ```
   Cite: `DropDown::mouseMove` (`if (!drop.IsShown()) drop.Popup(&drop)`), `SearchObjectDialog::Popup`
-  (`if (m_is_dismissing || this->IsShown()) return;`). `Button::OnParentMotion` may re-pop its `wxTipWindow` on
-  every move only because `Button::EnableTooltipEvenDisabled` is MSW-only.
+  (`if (m_is_dismissing || this->IsShown()) return;`), `PopupWindow::Popup`. `Button::OnParentMotion` may re-pop
+  its `wxTipWindow` on every move only because `Button::EnableTooltipEvenDisabled` is MSW-only.
 - **Rule:** Veto in `Dismiss()`. In `OnDismiss()`, act only if the popup really closed.
   **Why:** `DismissAndNotify` calls `OnDismiss` unconditionally after `Dismiss`.
   ```cpp
@@ -390,6 +414,10 @@ compensates for (§6).
   on older GTK and GTK2. On hide: `gdk_seat_ungrab` + `gtk_grab_remove` (`popupcmn.cpp:335-403`).
   `gdk_seat_ungrab` releases the *seat's* grab, whichever popup took it, so hiding a sub-popup also drops the
   parent popup's pointer grab.
+- The window is mapped before the grab is taken (`wxPopupWindow::Show` at `popupcmn.cpp:370`, the grab from
+  375). Under Wayland the popup itself therefore maps as an `xdg_popup` without an explicit grab, while GDK
+  records the grab seat on its window, and a popup mapped later as its transient child (a sub-dropdown, a GTK
+  tooltip of a widget inside it) inherits that seat and maps with `xdg_popup.grab` (§9).
 - An outside press arrives at the grab widget. `gtk_popup_button_press` sends `wxEVT_KILL_FOCUS` to the popup
   and **consumes the click** (`return TRUE`, `src/gtk/popupwin.cpp:28-58`). Presses older than the popup's
   creation time are ignored (33-34).
@@ -417,6 +445,21 @@ geometry-based dismissal checks must use focus instead (§8).
   ```
   Cite: `DropDown::HasDismissLongTime` (≥20 ms after `OnDismiss`, used by `ComboBox::mouseDown`),
   `StatusPanel::on_switch_speed` (`speed_dismiss_time`, 200 ms).
+- **Rule:** An opener whose next click closes its popup closes a shown popup with `CloseOnToggle()` before it
+  does anything else.
+  **Why:** A click can reach the opener while the popup is still shown. A person's click never does on macOS or
+  GTK, where the popup's capture or grab takes the click and closes the popup first. A mouse event sent straight
+  to the opener does, such as the MCP server's `widget_click`, and calling `Popup()` from it would re-pop the
+  shown popup. On MSW a person's click does too, before the deferred deactivation closes a
+  `wxPU_CONTAINS_CONTROLS` popup. wx's own combo control toggles the same way: `wxComboCtrlBase::OnButtonClick`
+  hides a shown popup and opens a hidden one (`src/common/combocmn.cpp:2060-2079`).
+  ```cpp
+  // Wrong: a click that arrives while the popup is shown re-pops it
+  void on_opener_click(wxMouseEvent&) { if (!in_debounce()) m_popup.Popup(); }
+  // Right
+  void on_opener_click(wxMouseEvent&) { if (m_popup.CloseOnToggle()) return; if (!in_debounce()) m_popup.Popup(); }
+  ```
+  Cite: `MonitorPanel::on_printer_clicked`, `CalibrationPanel::on_printer_clicked`.
 - **Rule:** Don't rely on `ProcessLeftDown` to keep a popup open on Windows.
   **Why:** MSW never calls it.
   ```cpp
@@ -439,6 +482,11 @@ class PopupWindow : public wxPopupTransientWindow {
 public:
     PopupWindow(wxWindow* parent, int style = wxBORDER_NONE);
     bool Create(wxWindow* parent, int flags = wxBORDER_NONE);
+    void Popup(wxWindow* focus = nullptr) override;                       // macOS/GTK: no-op while shown (§2)
+    bool CloseOnToggle();                                                 // for an opener that toggles it (§5)
+#ifdef __WXGTK__
+    bool Show(bool show = true) override;                                 // hides GTK tooltips first on Wayland (§9)
+#endif
 #ifdef __WXMSW__
     void BindUnfocusEvent();                                              // opt-in
 #endif
@@ -451,11 +499,25 @@ What it adds per platform:
 
 | Port | Behaviour |
 |---|---|
-| GTK | `Create` binds `wxEVT_ACTIVATE` on `GetTopParent(parent)`. `topWindowActiavate` calls `event.Skip()`, then `DismissAndNotify()` if the toplevel deactivated, the popup is shown and `ShouldDismissOnTopWindowDeactivate()` returns true. This supplies the app/toplevel deactivation dismissal that stock wxGTK lacks. |
+| GTK | `Create` binds `wxEVT_ACTIVATE` on `GetTopParent(parent)`. `topWindowActiavate` calls `event.Skip()`, then `DismissAndNotify()` if the toplevel deactivated, the popup is shown, `ShouldDismissOnTopWindowDeactivate()` returns true and, under Wayland, no GTK tooltip of the popup's own is on screen (§9). This supplies the app/toplevel deactivation dismissal that stock wxGTK lacks. Under Wayland, `Show(true)` on a hidden popup first hides every visible GTK tooltip window (§9). |
 | MSW | Nothing automatic. `BindUnfocusEvent()` binds the toplevel's `wxEVT_ACTIVATE`/`wxEVT_ICONIZE`/`wxEVT_SHOW` to `Dismiss()` (no `OnDismiss`). It is for default-style popups: they are desktop children that Windows does not hide with the frame, and stock wx closes them on deactivation or minimizing only if a focus message reaches a wx window (§4, §5). `topWindowActivate` does **not** `Skip()`, so while the popup lives it swallows the frame's `wxEVT_ACTIVATE`, and with it `wxTopLevelWindowMSW::OnActivate`'s focus save and restore (`src/msw/toplevel.cpp:1326-1360`). |
 | macOS | Only with `wxPU_CONTAINS_CONTROLS`: `OnMouseEvent2`, bound on the popup for `LEFT_DOWN/UP/DCLICK`, `MOTION` and `MOUSEWHEEL`, hit-tests the children (static `HitTest`) and re-dispatches the event to the deepest child under the cursor with `ProcessEventLocally`. On `MOTION` it synthesizes `ENTER`/`LEAVE` for the hovered target. This compensates for the capture rerouting in §5. |
 
 Details [source] (`Widgets/PopupWindow.cpp`).
+- `Popup()`: on macOS and GTK it returns at once while `IsShown()`, and when `m_child` or `m_focus` is still set
+  (a `Hide()` without `Dismiss()` left the handlers pushed) it calls `PopHandlers()` before wx's `Popup()` (§2).
+  `m_child`, `m_focus` and `PopHandlers()` are protected members of wx's non-MSW `wxPopupTransientWindow`
+  (`include/wx/popupwin.h:178-193`). The test wx's destructor uses, `m_handlerPopup->GetNextHandler()`, does not
+  compile outside wx: `wxPopupWindowHandler` is only forward-declared there (`include/wx/popupwin.h:154`). On MSW
+  it is wx's `Popup()`, unchanged: a repeat there moves the focus into the popup, which `DropDown::mouseReleased`
+  relies on to focus a sub-list that hovering already showed. An override of `Popup()` keeps the guard only if it
+  ends in `PopupWindow::Popup(focus)`, as `DropDown::Popup` and `SearchDialog::Popup` do.
+- `CloseOnToggle()` returns false while the popup is hidden. While it is shown it returns true, and on macOS and
+  GTK it first closes the popup with `DismissAndNotify()`, so `OnDismiss()` runs as for a click outside. On MSW it
+  only returns true. A person's click that reached the opener also deactivated a `wxPU_CONTAINS_CONTROLS` popup,
+  and wx's deferred `DismissOnDeactivate` calls `DismissAndNotify()` without checking `IsShown()`
+  (`src/msw/popupwin.cpp:200-216`), so closing it here would run `OnDismiss()` twice. A click sent straight to the
+  opener deactivates nothing, so on MSW it leaves the popup open.
 - `GetTopParent(w)` returns the first *strict* ancestor of `w` that is a `wxNonOwnedWindow`, or the root if there
   is none. `Create` starts from `parent`, while `BindUnfocusEvent` and the destructor start from the popup. When
   `parent` is itself a top-level window with a parent (a dialog), `Create` therefore binds the dialog's parent
@@ -721,6 +783,85 @@ fights the grab and focus model (§10). Two more [source] facts:
   `DropDown::Popup`, applied when `!mainDropDown && m_widget`).
 - **Rule:** Don't open a grabbing popup on hover on Linux if the opener must stay clickable.
   Cite: `MainFrame` slice-button hover handlers (`#ifndef __linux__`).
+- **Rule:** On Wayland, hide every visible GTK tooltip window right before mapping a popup that can open
+  while one is shown.
+  **Why:** A GTK3 tooltip is a `GTK_WINDOW_POPUP` with the `tooltip` type hint, placed with
+  `gdk_window_move_to_rect` (`gtktooltip.c:974-983`), so GDK Wayland maps it as an `xdg_popup` of the
+  hovered widget's toplevel (`should_map_as_popup`, `gdkwindow-wayland.c:3198-3199`). GDK refuses to map a
+  popup whose parent is not the last popup it mapped, warning "Tried to map a popup with a non-top most
+  parent" (`gdkwindow-wayland.c:3040-3046`), and the window stays invisible while wx believes it is shown.
+  GTK hides the tooltip on a button or key press, but only after the event has been propagated to the
+  widgets (`gtkmain.c:1949-1961`, `_gtk_tooltip_handle_event`). A dropdown opened from the click is therefore
+  mapped while the opener's tooltip is still up, and the click that opens it after the tooltip delay does
+  nothing. The same holds for a sub-dropdown opened on hover while the main dropdown shows an item tooltip.
+  GTK hides the current tooltip the same way before mapping its own menus (`gtk_menu_popup_internal`,
+  `gtkmenu.c:1837`), but through the private `_gtk_tooltip_hide_in_display` (`gtktooltip.c:1297`); apps have
+  no public call, so hide the window: `gtk_widget_hide` unmaps the `xdg_popup` at once, and GtkTooltip treats
+  the tooltip as no longer visible (`GTK_TOOLTIP_VISIBLE`, `gtktooltip.c:135`). Its own hide on the press
+  then returns early, before it times out browse mode (`gtk_tooltip_hide_tooltip`, `gtktooltip.c:1078`,
+  1092), so the next tooltip shows after the 60 ms browse delay instead of 500 ms. A tooltip GTK tries to
+  show while a popup is open fails to map with the same warning and stays hidden, unless its widget is in
+  the topmost popup (a dropdown's own item tooltip maps as that popup's child); that happens with or without
+  this step and is harmless. X11 has no popup stacking rule, so the step is gated on
+  `is_running_on_wayland()`. (Line numbers are GTK 3.24.52.)
+  ```cpp
+  // Wrong: map the popup with the opener's tooltip still on top
+  drop.Popup(&drop);
+  // Right (wxGTK, Wayland): PopupWindow::Show does this before every map
+  GList* toplevels = gtk_window_list_toplevels();
+  for (GList* l = toplevels; l; l = l->next)
+      if (gtk_window_get_type_hint(GTK_WINDOW(l->data)) == GDK_WINDOW_TYPE_HINT_TOOLTIP && gtk_widget_get_visible(GTK_WIDGET(l->data)))
+          gtk_widget_hide(GTK_WIDGET(l->data));
+  g_list_free(toplevels);
+  ```
+  Cite: `PopupWindow::Show` (#16595).
+
+- **Rule:** On Wayland, don't dismiss a shown popup on a toplevel deactivation while a GTK tooltip of one of its
+  widgets is on screen.
+  **Why:** GTK makes a tooltip transient for the toplevel of the widget it describes (`gtktooltip.c:974`), which
+  for a widget inside a popup, or the popup itself (`DropDown` sets its item tooltips on itself), is the popup's
+  own `GtkWindow`. The popup's window holds the seat grab (§5), and `find_grab_input_seat` walks the transient
+  parents to it (`gdkwindow-wayland.c:3142-3147`), so GDK maps the tooltip with an explicit `xdg_popup.grab`
+  (3100); the walk passes through every popup in a chain, so a tooltip in a popup opened from inside another
+  popup grabs too. The compositor gives the keyboard to the topmost grabbing popup: KWin sends `wl_keyboard.leave`
+  for the main window and `enter` for the tooltip (observed with `WAYLAND_DEBUG=client`). wxGTK turns the
+  toplevel's focus-out into `wxEVT_ACTIVATE(false)` (`src/gtk/toplevel.cpp:192-205`), so a deactivation hook closes
+  the popup as the tooltip appears, and GDK warns "Tried to unmap the parent of a popup"
+  (`gdkwindow-wayland.c:3429`) because the tooltip is still mapped as its child. The focus returns to the toplevel
+  when the tooltip hides. Ask GDK whether the tooltip is mapped (`gdk_window_is_visible`): when the compositor
+  dismisses a tooltip, `xdg_popup_done` hides only its `GdkWindow` (`gdkwindow-wayland.c:2289`,
+  `gdkwindow.c:5684-5690`), and `gtk_widget_get_visible` stays TRUE until GTK hides the tooltip itself. Alt+Tab with
+  a tooltip showing still closes the popup (observed): the Alt press reaches the app, which hides the tooltip after
+  handling the key (`gtkmain.c:1949-1961`). X11 tooltips never take the focus, so the check is gated on
+  `is_running_on_wayland()`. (Line numbers are GTK 3.24.52.)
+  **Limit:** wxGTK sends `wxEVT_ACTIVATE(false)` only while it holds an active frame and then clears it
+  (`g_activeFrame`, `src/gtk/toplevel.cpp:196-202`), so a deactivation ignored this way is never repeated. If the
+  app loses the focus while the tooltip holds it, without Orca seeing a key or the pointer leave first (another
+  app's window taking the focus, a gesture), the popup stays open until the user returns, and the first click
+  closes it (observed with a dialog from another app). Closing that gap means waiting for the compositor to
+  reactivate the toplevel, which takes a timer or a blocking round trip.
+  ```cpp
+  // Wrong: every toplevel deactivation dismisses, including the one the popup's own tooltip causes
+  if (!event.GetActive() && IsShown() && ShouldDismissOnTopWindowDeactivate())
+      DismissAndNotify();
+  // Right (wxGTK): Wayland only, skip it while a tooltip of this popup or of a popup opened from it is mapped
+  static bool own_tooltip_mapped(GtkWindow *popup)
+  {
+      bool mapped = false;
+      for_each_tooltip_window([popup, &mapped](GtkWindow *win) {   // GDK_WINDOW_TYPE_HINT_TOOLTIP toplevels
+          GdkWindow *gdk_win = gtk_widget_get_window(GTK_WIDGET(win));
+          if (!gdk_win || !gdk_window_is_visible(gdk_win))
+              return;
+          for (GtkWindow *w = gtk_window_get_transient_for(win); w && !mapped; w = gtk_window_get_transient_for(w))
+              mapped = w == popup;
+      });
+      return mapped;
+  }
+  if (!event.GetActive() && IsShown() && ShouldDismissOnTopWindowDeactivate() &&
+      !(Slic3r::GUI::is_running_on_wayland() && own_tooltip_mapped(GTK_WINDOW(m_widget))))
+      DismissAndNotify();
+  ```
+  Cite: `PopupWindow::topWindowActiavate` (#16800).
 
 ## 10. Frameless dialog instead of a popup
 
@@ -733,8 +874,9 @@ created with `wxBORDER_NONE | wxFRAME_NO_TASKBAR | wxFRAME_FLOAT_ON_PARENT | wxF
 - `wxFRAME_NO_TASKBAR` gives no taskbar entry on MSW/GTK, on GTK only when the WM supports
   `_NET_WM_STATE_SKIP_TASKBAR` (`interface/wx/frame.h:97-103`).
 - `wxFRAME_FLOAT_ON_PARENT` requires a non-null parent (`interface/wx/frame.h:104-106`).
-- Its `wxEVT_ACTIVATE` handler hides on deactivation and `Skip()`s. On activation it focuses the web view, because
-  modeless focus is granted asynchronously and a focus request made right after `Show()` is dropped.
+- Its `wxEVT_ACTIVATE` handler focuses the web view on activation, because modeless focus is granted
+  asynchronously and a focus request made right after `Show()` is dropped. It hides on deactivation after a
+  short settle delay and a re-check of `gtk_window_is_active()` (Pitfalls below), and it `Skip()`s.
 - On Linux `focus_webview` grabs focus on the WebKit native widget (`gtk_widget_grab_focus` on
   `GetNativeBackend()`). `browser()->SetFocus()` focuses only the container.
 - Display-only web content can stay in a transient popup (`MarkdownTip`).
@@ -753,13 +895,39 @@ created with `wxBORDER_NONE | wxFRAME_NO_TASKBAR | wxFRAME_FLOAT_ON_PARENT | wxF
                           wxBORDER_NONE | wxFRAME_NO_TASKBAR | wxFRAME_FLOAT_ON_PARENT | wxFRAME_SHAPED)
   {
       Bind(wxEVT_ACTIVATE, [this](wxActivateEvent& e) {
-          if (e.GetActive() && IsShown())       focus_webview(browser(), m_page_ready);
-          else if (!e.GetActive() && IsShown()) Hide();
+          if (!IsShown())    { e.Skip(); return; }
+          if (e.GetActive()) { m_hide_timer.Stop(); focus_webview(browser(), m_page_ready); }
+          else               schedule_hide();   // validated, see the next rule
           e.Skip();
       });
   }
   ```
   Cite: f142716e51, a86202b45b (`SpeedDialPopup.cpp` replaced by `SpeedDialDialog.{hpp,cpp}`; `GUI_App.cpp`).
+- **Rule:** When a dialog that hides on deactivation closes by itself, find the code that activated another
+  window; do not harden the dismissal hook. A handler bound on a book control checks that `e.GetEventObject()`
+  is that book before acting.
+  **Why:** On wxGTK, `wxWindow::SetFocus()` on a child of a visible but inactive toplevel calls
+  `gtk_window_present` on that toplevel (`src/gtk/window.cpp:5157-5162`), so an unexpected `SetFocus()` anywhere
+  in the main frame takes the keyboard from a modeless dialog that hides on deactivation. The Speed Dial closed
+  by itself a moment after the first Space on Linux (GNOME and KDE, X11 and Wayland): the idle builder
+  constructed the Calibration page, whose `Tabbook::InsertPage` emitted `wxEVT_BOOKCTRL_PAGE_CHANGED`; the event
+  propagated, as every `wxNotifyEvent` does, to the main frame's `m_tabpanel` handler
+  (`wxEVT_NOTEBOOK_PAGE_CHANGED` is the same type, `include/wx/bookctrl.h:434`), which treated it as a main tab
+  change and ended with `panel->SetFocus()`. Found with a 10 ms focus poller and a backtrace on
+  `gtk_window_present`. MSW and macOS `SetFocus()` do not activate the toplevel, so the bug was Linux-only. The
+  dial's deferred, re-checked hide (`kHideSettleMs`, `gtk_window_is_active()`, since `wxTopLevelWindowGTK::IsActive()`
+  answers from `g_activeFrame`, which the deactivation has already cleared) absorbs only a focus bounce shorter
+  than the delay; it did not stop this.
+  ```cpp
+  // Wrong: the main book's handler acts on every page-changed event that reaches it
+  m_tabpanel->Bind(wxEVT_NOTEBOOK_PAGE_CHANGED, [this](wxBookCtrlEvent& e) { /* ... */ panel->SetFocus(); });
+  // Right: only the book's own events
+  m_tabpanel->Bind(wxEVT_NOTEBOOK_PAGE_CHANGED, [this](wxBookCtrlEvent& e) {
+      if (e.GetEventObject() != m_tabpanel) { e.Skip(); return; }
+      /* ... */
+  });
+  ```
+  Cite: #17245 (`MainFrame::init_tabpanel`; `SpeedDialWebDialog::on_hide_timer`).
 - **Rule:** When restoring the main frame after hiding a popup or overlay frame, call `Show()` only if
   `!IsShown()`, and `Raise()` unconditionally (top-level `Show`/`Raise` are owned by
   `references/windows-dialogs.md`).
@@ -1116,6 +1284,10 @@ macOS. On MSW it breaks `wxTopLevelWindowMSW::OnActivate`'s focus restore in the
 - `append_shortcut_item` records the item in `m_shortcut_menu_items`, and `update_shortcut_labels()` rewrites the
   labels with `SetItemLabel` after the user rebinds a key. Menu text for a registry shortcut always goes through
   these helpers, never through a hard-coded `"\tCtrl+X"`.
+- `GetItemLabelText()` drops a key after `"\t"` but keeps one after `" - "`, so on macOS it returns the label with
+  the key text. `MainFrame::menu_item_label()` gives a menu bar item's label without it, from the label the item was
+  made with: the MCP server names menu items by it, so a menu path is the same on every platform. A menu bar item
+  that writes a fixed key after `sep` itself, outside these helpers, records its plain label in `m_key_text_items`.
 
 **`Plater::PopupMenu(menu, pos)`** (`Plater.cpp`).
 - It calls `wxGetApp().mainframe->PopupMenu(menu, pos)`. The invoking window is MainFrame, so **`pos` is in
@@ -1170,7 +1342,9 @@ wxMenuItem* append_menu_check_item(wxMenu*, int id, const wxString&, const wxStr
   pass `nullptr`.
 - A non-null `parent` binds a `wxEVT_UPDATE_UI` handler for that id on `parent` that is never unbound. It calls
   `enable_menu_item` (`evt.Enable(cb_condition())`), which on macOS also re-applies the icon, grayscale when
-  disabled, on every validation (§14). `append_menu_check_item` binds `Enable` + `Check` the same way.
+  disabled, on every validation (§14). It finds the item by the event's id in the menu that sent the event and
+  keeps no pointer to it: the handler outlives a menu that is destroyed and an item that is removed.
+  `append_menu_check_item` binds `Enable` + `Check` the same way.
   `append_menu_radio_item` takes no conditions.
 - Without `parent`, `cb_condition` is ignored: no enable callback is wired.
 

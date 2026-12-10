@@ -27,27 +27,57 @@ parent-centering constraint and reapplies its native position after showing,
 bypassing wxGTK's requested-position cache. Absolute top-level placement remains
 subject to the window manager; Wayland compositors control it. The official filament palette's
 existing placement is independent of this custom panel.
-A solid selection contains one color; a gradient contains exactly two ordered
-endpoints. The bridge represents these as `{"type":"solid|gradient",
+A solid selection contains one color. A multi-color selection (`ColorMulti`) holds two through
+`COLOR_PICKER_MAX_GRADIENT_COLORS` ordered colors (currently seven). With `gradient` set it
+blends from one color to the next; otherwise it is co-extruded, for filament whose colors run
+side by side along its length, drawn as equal segments with hard edges.
+The bridge represents these as `{"type":"solid|gradient|coextruded",
 "colors":["#RRGGBBAA", ...]}`. RGB input is also accepted and becomes opaque.
 Native validation rejects malformed hex and incorrect cardinality.
+`ColorPickerOptions::max_gradient_colors` lets each caller lower the editing limit
+for gradients and co-extruded colors; it defaults to seven and is clamped to two through seven. Native selection validation
+and the page use the same effective limit. Shared favorites retain up to seven colors
+regardless of the current caller's limit.
 
 The project filament color action and the official filament picker's More Colors
-action enable two-endpoint gradients and independent endpoint alpha. The preset
+action enable ordered gradients, co-extruded colors and independent alpha for each color. Co-extruded colors
+are saved as the project's segmented multicolor type (`filament_colour_type` `1`). The preset
 combo box reads project colors in their stored vector order locally and applies
 changes through `sync_colour_config`,
 retaining the existing RGB/RGBA profile/project formats and dirty marking.
 Sidebar gradient and segmented multicolor swatches draw colors in the supplied
 order without sorting them.
+The filament rack, Change Filament menus, object-list icons and selectors, and
+feature-filament selectors share the numbered extruder-color icons. Nonopaque
+single colors, gradients and multicolor layouts composite over the same checkerboard
+as AMS custom colors. Two- and three-color stripes and four-color quadrants retain
+their layouts. Icon caches distinguish gradient and segmented modes and include
+every RGBA component; label contrast uses the composited color for single colors.
+All composited filament preview bitmaps use opaque RGB storage, including single,
+gradient, segmented and vertical-ramp swatches. The color's alpha affects its
+appearance over the checkerboard; the finished preview carries no alpha channel.
+On Windows this also prevents GDI label drawing from leaving alpha bytes that
+native menu conversion treats as transparent text.
 Opaque colors use `#RRGGBB`; nonopaque colors use `#RRGGBBAA`, including fully
 transparent alpha `00`. Initial selections, alpha-only edits and cancellation
 retain stored alpha. Ordered
 custom results bypass the official palette's `FilamentColor` set. Choosing an
 official swatch retains its existing palette behavior.
 The Linux sidebar's Change extruder color menu uses this same custom editor and
-the filament swatch anchor, including alpha, ordered gradients and configuration syncing.
+the filament swatch anchor, including alpha, ordered gradients, co-extruded colors and configuration syncing.
 
-Striped colors and gradients with more than two endpoints cannot be represented
+Co-extruded colors are edited in Solid mode: where the caller allows multi-color
+selections (`allow_gradient`), Solid shows its colors as blocks on the third row, with
+the same − and + buttons as a gradient. Two or more blocks are a co-extruded selection
+and one block is a plain solid color. Solid and Gradient each keep their own colors. The
+first switch to a mode converts the other mode's colors: several colors carry over in
+order, and a single solid color starts a new gradient with its contrast color. After that,
+switching only changes which list is edited, so it never overwrites the other mode's
+colors. Each block's thumb sits in its middle, and a click on the bar selects the block
+under the pointer. A solid palette color replaces only the selected color, in Solid and
+in Gradient alike.
+
+Gradients and co-extruded colors exceeding the configured color limit cannot be represented
 by this editor. A notice explains that the current selection is retained; the
 editor starts from the first color, and unchanged confirmation is a no-op.
 Cancellation is also a no-op. If the WebView backend cannot initialize, a local
@@ -62,11 +92,29 @@ changes. Programmatic assignments remain silent, and reading a field never
 writes legacy favorites.
 
 AMS material settings retain their fixed/AMS swatches and first-level popup. Only
-its custom-color action opens the solid, opaque editor, anchored to that custom
-control. The transient popup releases its grab while the modal is open and returns
-to the same selection on cancellation. Confirmation uses the existing default-color
-and packed RGBA event path. Device permission/status checks remain at the first-level
-entry.
+its custom-color action opens the editor with alpha enabled, anchored to that custom
+control. Firmware advertising manual multi-color support (`fun2[23]`) also enables
+ordered gradients and co-extruded colors with at most four colors, matching the AMS manual-write limit.
+AMS and preset swatches exceeding four colors are unavailable for selection;
+the editor also filters oversized palette entries and favorites without deleting them.
+Other printers only offer single-color swatches and favorites.
+The transient popup releases its grab while the modal is open and returns
+to the same selection on cancellation. Unchanged confirmation is a no-op. Existing
+oversized selections start from their first color with the preservation notice.
+Confirmed edits retain the complete ordered RGBA list and color type in the popup;
+the existing packed RGBA event carries the representative first color. Device
+permission/status checks remain at the first-level entry. Saving uses `RRGGBBAA`
+for `tray_color` and, on capable firmware, `cols`, with `ctype=0` for gradients,
+`ctype=1` for co-extruded colors and `ctype=2` for single colors. The edited tray updates locally while device status
+is pending. AMS custom swatches interpolate every gradient stop. Single colors,
+gradients and segmented swatches with any nonopaque component composite over a
+rounded checkerboard, including the shared AMS preview renderer. The circular
+settings and palette previews and the device panel's gradient cards also use this
+renderer, including AMS Lite, external spools, remaining-material regions and
+four-slot thumbnails. Each keeps its existing shape and material bounds.
+Opaque swatches retain their existing background.
+Rounded gradient and segmented swatches use the same graphics-context renderer.
+Alpha rendering requires a graphics-capable DC, and callers invoke this renderer directly.
 
 Texture import's color-mapping Add Material action opens a solid, opaque editor
 anchored to the mapping row. The existing filament limit is checked before opening.
@@ -93,9 +141,10 @@ editor recovery, ordered endpoint alpha, favorites, gettext keys, and live theme
 changes. These browser checks complement native contract/persistence tests; they
 do not establish the full native modal confirmation and favorites journey.
 
-Gradient and alpha capabilities are independent and default off. Unsupported
-gradients are rejected; disabled alpha normalizes the selected result to opaque.
-Favorites retain both capabilities independently of the current caller. The page
+The multi-color capability (`allow_gradient`, which covers gradients and co-extruded colors) and
+the alpha capability are independent and default off. Unsupported gradients and co-extruded
+colors are rejected; disabled alpha normalizes the selected result to opaque.
+Favorites retain every capability independently of the current caller. The page
 stores alpha as a byte and only converts to percentage when displaying or editing
 opacity, so switching endpoints does not change alpha precision.
 

@@ -7,7 +7,6 @@
 
 
 #include <cstddef>
-#include <glad/gl.h>
 #include "slic3r/GUI/Selection.hpp"
 #include <limits>
 #include "libslic3r/Model.hpp"
@@ -123,8 +122,10 @@ void SelectionInfo::on_update()
 
     // BBS still keep object pointer when selection is volume
     // if (selection.is_single_full_instance()) {
-    if (!selection.is_empty()) {
-        m_model_object = selection.get_model()->objects[selection.get_object_idx()];
+    // A selection of several objects has no object index
+    const int object_idx = selection.get_object_idx();
+    if (!selection.is_empty() && object_idx >= 0 && object_idx < int(selection.get_model()->objects.size())) {
+        m_model_object = selection.get_model()->objects[object_idx];
         m_z_shift = selection.get_first_volume()->get_sla_shift_z();
     }
 }
@@ -174,6 +175,9 @@ void InstancesHider::on_update()
                 m_clippers.emplace_back(new MeshClipper);
                 m_clippers.back()->set_plane(ClippingPlane(-Vec3d::UnitZ(), z_min));
                 m_clippers.back()->set_mesh(mesh->its);
+                // Outline only: a filled cap would read as a surface the object does not have, and it
+                // covers the model below it. 0.4 mm matches the cut gizmo's contour width.
+                m_clippers.back()->set_behaviour(false, 0.4);
             }
             m_old_meshes = meshes;
         }
@@ -214,10 +218,7 @@ void InstancesHider::render_cut() const
         else
             clipper->set_limiting_plane(ClippingPlane::ClipsNothing());
 
-        glsafe(::glPushAttrib(GL_DEPTH_TEST));
-        glsafe(::glDisable(GL_DEPTH_TEST));
-        clipper->render_cut(mv->is_model_part() ? ColorRGBA(0.8f, 0.3f, 0.0f, 1.0f) : color_from_model_volume(*mv));
-        glsafe(::glPopAttrib());
+        clipper->render_contour(mv->is_model_part() ? ColorRGBA(0.8f, 0.3f, 0.0f, 1.0f) : color_from_model_volume(*mv));
 
         ++clipper_id;
     }

@@ -3,6 +3,7 @@
 #include "libslic3r/Color.hpp"
 #include "Widgets/WebViewHostDialog.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <variant>
@@ -18,22 +19,42 @@ class wxWindow;
 
 namespace Slic3r::GUI {
 
-// Most colors an ordered gradient may hold. This is the native switch for multi-color gradients:
-// 2 keeps the classic two-color gradients. The page receives it as options.max_gradient_colors
-// and never offers more, so the picker, favorites and project colors all share one limit.
+// Shared storage limit; individual picker callers may request a lower editing limit.
+// The same limit applies to gradients and co-extruded colors.
 inline constexpr std::size_t COLOR_PICKER_MAX_GRADIENT_COLORS = 7;
 
-// Gradient colors retain their order (2..COLOR_PICKER_MAX_GRADIENT_COLORS); a solid has exactly one color.
-using ColorGradient = std::vector<ColorRGBA>;
-using ColorSelection = std::variant<ColorRGBA, ColorGradient>;
+// Two or more ordered colors (2..COLOR_PICKER_MAX_GRADIENT_COLORS). A gradient blends from one to the
+// next; otherwise the colors are co-extruded, side by side along the filament and drawn as equal segments.
+struct ColorMulti {
+    std::vector<ColorRGBA> colors;
+    bool gradient;
+};
+// A solid has exactly one color.
+using ColorSelection = std::variant<ColorRGBA, ColorMulti>;
 
 struct ColorPickerOptions {
     bool allow_gradient = false;
     bool allow_alpha = false;
+    std::size_t max_gradient_colors = COLOR_PICKER_MAX_GRADIENT_COLORS;
+
+    constexpr std::size_t gradient_color_limit() const
+    {
+        return std::clamp(max_gradient_colors, std::size_t{2}, COLOR_PICKER_MAX_GRADIENT_COLORS);
+    }
+
+    // Multi-color selections: gradients and co-extruded colors share this capability and the color limit.
+    constexpr bool supports_gradient(std::size_t count) const
+    {
+        return allow_gradient && count >= 2 && count <= gradient_color_limit();
+    }
 };
+
+// Every capability, for project colors and favorites that are stored whatever a caller can edit.
+inline constexpr ColorPickerOptions COLOR_PICKER_ALL_CAPABILITIES{true, true, COLOR_PICKER_MAX_GRADIENT_COLORS};
 
 // Project storage preserves direction; FilamentColor's set is only for the
 // official palette and cannot represent ordered custom gradients.
+// More than one color without `gradient` is stored as co-extruded (filament_colour_type "1").
 struct FilamentColorPickerValue {
     std::vector<std::string> colors;
     bool gradient = false;
@@ -60,6 +81,7 @@ private:
     void handle_web_command(const nlohmann::json& payload);
     void send_initial_state();
     void finish(int return_code);
+    void sample_screen(); // Native screen eyedropper (ColorSampler); dialog only offers it where one is available
     void position_panel();
     void move_to_anchor();
     void resize_to_content(int height);
@@ -77,6 +99,9 @@ private:
     bool m_init_sent = false;
     bool m_page_ready = false;
     bool m_closing = false;
+#if defined(__WXOSX__) || defined(__WXMSW__) || defined(__WXGTK__)
+    bool m_sampling = false; // A screen sampler is open; only platforms with one use this.
+#endif
     bool m_favorites_writable = false;
     bool m_sidebar_open = false;
     std::string m_palette;
@@ -85,6 +110,9 @@ private:
     wxRect m_work_area;
     int m_content_height = 360;
     int m_content_width = 330;
+    // Window pixels (DIP) per CSS pixel of the page. Not always 1: WebKitGTK zooms the whole
+    // page by the system font DPI / text scaling. Measured from the page's "resize" message.
+    double m_page_zoom = 1.0;
     bool m_positioning = false;
     std::shared_ptr<std::atomic<bool>> m_alive = std::make_shared<std::atomic<bool>>(true);
 };

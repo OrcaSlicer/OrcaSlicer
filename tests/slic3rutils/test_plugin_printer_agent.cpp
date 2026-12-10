@@ -10,8 +10,10 @@
 #include <pybind11/embed.h>
 #include <pybind11/pybind11.h>
 
+#include <chrono>
 #include <memory>
 #include <string>
+#include <thread>
 
 #include <catch2/catch_test_macros.hpp>
 #include "plugin_test_utils.hpp"
@@ -26,7 +28,9 @@ using namespace Slic3r;
 namespace {
 
 // Same idiom as ScopedPluginManager in test_plugin_lifecycle.cpp: the trampolines refuse to call
-// into Python unless PythonInterpreter::instance() reports initialized.
+// into Python unless PythonInterpreter::instance() reports initialized. Only the manager is torn
+// down here; the interpreter is finalized once per test process by PythonInterpreterRunEnd in
+// slic3rutils_tests_main.cpp.
 struct ScopedPluginManager
 {
     // Before initialize(): the interpreter creates {data_dir}/python/packages and {data_dir}/log,
@@ -34,11 +38,7 @@ struct ScopedPluginManager
     ScopedDataDir python_data_dir{"plugin-python"};
     bool initialized = PluginManager::instance().initialize();
 
-    ~ScopedPluginManager()
-    {
-        PluginManager::instance().shutdown();
-        PythonInterpreter::instance().shutdown();
-    }
+    ~ScopedPluginManager() { PluginManager::instance().shutdown(); }
 };
 
 // The host reaches a printer agent plugin through IPrinterAgent, so the tests do too. The Python
@@ -69,7 +69,8 @@ Agent make_agent(const std::string& body)
 
 // One operation per return type and dispatch shape; the rest share their macro.
 const std::string OPERATIONS[] = {"get_agent_info", "disconnect_printer", "start_discovery", "get_user_selected_machine",
-                                  "get_filament_sync_mode", "install_device_cert", "start_local_print", "request_bind_ticket"};
+                                  "get_filament_sync_mode", "install_device_cert", "start_local_print", "request_bind_ticket",
+                                  "get_printer_web_url"};
 
 // What NetworkAgent answers when no printer agent is set.
 void check_answers_like_no_agent(IPrinterAgent& agent)
@@ -85,6 +86,7 @@ void check_answers_like_no_agent(IPrinterAgent& agent)
     CHECK(agent.start_local_print(PrintParams{}, nullptr, nullptr) == -1);
     CHECK(agent.request_bind_ticket(&ticket) == -1);
     CHECK(ticket == "untouched");
+    CHECK(agent.get_printer_web_url("dev").empty());
 }
 
 std::string define_all(const std::string& signature_tail, const std::string& statement)
@@ -167,6 +169,7 @@ TEST_CASE("A working printer agent's answers reach the host unchanged", "[Plugin
                             "    def start_discovery(self, start, sending): return start and not sending\n"
                             "    def get_user_selected_machine(self): return 'machine'\n"
                             "    def get_filament_sync_mode(self): return orca.printer_agent.FilamentSyncMode.Pull\n"
+                            "    def get_printer_web_url(self, dev_id): return 'http://' + dev_id\n"
                             "    def request_bind_ticket(self): return (3, 'ticket')\n"
                             "    def bind_detect(self, dev_ip, sec_link, detect):\n"
                             "        detect.dev_id = dev_ip\n"
@@ -181,8 +184,74 @@ TEST_CASE("A working printer agent's answers reach the host unchanged", "[Plugin
     CHECK(agent->start_discovery(true, false));
     CHECK(agent->get_user_selected_machine() == "machine");
     CHECK(agent->get_filament_sync_mode() == FilamentSyncMode::pull);
+    CHECK(agent->get_printer_web_url("printer") == "http://printer");
     CHECK(agent->request_bind_ticket(&ticket) == 3);
     CHECK(ticket == "ticket");
     CHECK(agent->bind_detect("192.168.0.2", "secure", detect) == 0);
     CHECK(detect.dev_id == "192.168.0.2");
+}
+
+TEST_CASE("A printer agent's disconnect_printer is not waited for past its deadline while the app closes", "[PluginPrinterAgent][Python]")
+{
+    ScopedPluginManager plugin_system;
+    if (!plugin_system.initialized)
+        SKIP("Bundled Python interpreter unavailable: " + PythonInterpreter::instance().last_error());
+    py::gil_scoped_acquire gil;
+
+    auto agent = make_agent("    release = __import__('threading').Event()\n"
+                            "    calls = 0\n"
+                            "    def disconnect_printer(self):\n"
+                            "        type(self).calls += 1\n"
+                            "        type(self).release.wait()\n"
+                            "        return 0\n");
+    REQUIRE(agent.agent);
+    const auto capability = std::dynamic_pointer_cast<PluginCapabilityInterface>(agent.agent);
+    REQUIRE(capability);
+
+    PluginManager::instance().set_shutting_down();
+    int                                 first = 0;
+    int                                 second = 0;
+    std::chrono::steady_clock::duration waited{};
+    {
+        // As at app exit: the closing UI thread does not hold the GIL. It disconnects the agent twice,
+        // once as the live agent and once from the agent cache.
+        py::gil_scoped_release nogil;
+        const auto start = std::chrono::steady_clock::now();
+        first            = agent->disconnect_printer();
+        second           = agent->disconnect_printer();
+        waited           = std::chrono::steady_clock::now() - start;
+    }
+    CHECK(first == -1);
+    CHECK(second == -1);
+    CHECK(waited < std::chrono::seconds(5)); // one 3 s deadline, not two
+    // At most once: on a slow machine the call can be abandoned before its thread reaches Python.
+    CHECK(agent.instance.attr("calls").cast<int>() <= 1);
+
+    // Let the abandoned call finish before the agent is destroyed.
+    agent.instance.attr("release").attr("set")();
+    {
+        py::gil_scoped_release nogil;
+        for (int i = 0; i < 500 && capability->ref_count() > 0; ++i)
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    CHECK(capability->ref_count() == 0);
+}
+
+TEST_CASE("A printer agent's disconnect_printer still answers while the app closes", "[PluginPrinterAgent][Python]")
+{
+    ScopedPluginManager plugin_system;
+    if (!plugin_system.initialized)
+        SKIP("Bundled Python interpreter unavailable: " + PythonInterpreter::instance().last_error());
+    py::gil_scoped_acquire gil;
+
+    auto agent = make_agent("    def disconnect_printer(self): return 5\n");
+    REQUIRE(agent.agent);
+
+    PluginManager::instance().set_shutting_down();
+    int result = 0;
+    {
+        py::gil_scoped_release nogil;
+        result = agent->disconnect_printer();
+    }
+    CHECK(result == 5);
 }

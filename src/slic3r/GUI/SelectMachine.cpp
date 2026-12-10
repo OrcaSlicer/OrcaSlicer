@@ -12,7 +12,7 @@
 #include "Widgets/ProgressDialog.hpp"
 #include "Widgets/RoundedRectangle.hpp"
 #include "Widgets/StaticBox.hpp"
-#include "Widgets/CheckBox.hpp"
+#include "Widgets/LabeledCheckBox.hpp"
 #include "Widgets/Label.hpp"
 #include "Widgets/RadioBox.hpp"
 #include "ConnectPrinter.hpp"
@@ -58,6 +58,7 @@
 #include "slic3r/GUI/Widgets/HyperLink.hpp"
 #include "slic3r/GUI/DeviceCore/DevDefs.h"
 #include <wx/busycursor.h>
+#include <boost/lexical_cast.hpp>
 #include <boost/log/trivial.hpp>
 #include <cstdio>
 #include <cstddef>
@@ -100,6 +101,7 @@
 #include <wx/progdlg.h>
 #include <wx/clipbrd.h>
 #include <wx/dcgraph.h>
+#include <wx/dcbuffer.h>
 #include <wx/mstream.h>
 #include <miniz.h>
 #include <algorithm>
@@ -130,7 +132,10 @@
 #include "slic3r/GUI/Tabbook.hpp"
 #include "slic3r/GUI/Widgets/ComboBox.hpp"
 #include "slic3r/GUI/Widgets/PopupWindow.hpp"
+#include "slic3r/GUI/Widgets/StaticLine.hpp"
+#include "slic3r/Utils/IPrinterAgent.hpp"
 #include "slic3r/Utils/NetworkAgent.hpp"
+#include "slic3r/Utils/NetworkAgentFactory.hpp"
 #include <boost/filesystem.hpp>
 
 using json = nlohmann::json;
@@ -181,6 +186,16 @@ std::string get_nozzle_volume_type_cloud_string(NozzleVolumeType nozzle_volume_t
 // Throttle so the rack print-dispatch nozzle-mapping request isn't re-sent on every status poll.
 static int s_nozzle_mapping_last_request_time = 0;
 
+// Printer agents name a printer after its model, so two printers of one model are told apart by their address.
+wxString get_shown_printer_name(const MachineObject* obj)
+{
+    const wxString name = wxString::FromUTF8(obj->get_dev_name());
+    if (!obj->printer_agent_id.empty() && obj->printer_agent_id != BBL_PRINTER_AGENT_ID && !obj->get_dev_ip().empty() &&
+        obj->get_dev_ip() != obj->get_dev_name())
+        return name + " (" + wxString::FromUTF8(obj->get_dev_ip()) + ")";
+    return obj->is_lan_mode_printer() ? name + _L("(LAN)") : name;
+}
+
 std::vector<wxString> SelectMachineDialog::MACHINE_BED_TYPE_STRING;
 std::vector<std::string> SelectMachineDialog::MachineBedTypeString;
 void                SelectMachineDialog::init_machine_bed_types()
@@ -211,22 +226,13 @@ SelectMachineDialog::SelectMachineDialog(Plater *plater)
     SetDoubleBuffered(true);
 #endif //__WINDOWS__
 
+    // ORCA support translations on all languages
+    ops_auto.push_back(POItem{"auto", _L("Auto")});
+    ops_auto.push_back(POItem{"on"  , _L("On")});
+    ops_auto.push_back(POItem{"off" , _L("Off")});
 
-    if (wxGetApp().app_config->get("language") == "zh_CN") {
-        ops_auto.push_back(POItem{"auto", _L("Auto")});
-        ops_auto.push_back(POItem{"on", _L("On")});
-        ops_auto.push_back(POItem{"off", _L("Off")});
-
-        ops_no_auto.push_back(POItem{"on", _L("On")});
-        ops_no_auto.push_back(POItem{"off", _L("Off")});
-    } else {
-        ops_auto.push_back(POItem{"auto", "Auto"});
-        ops_auto.push_back(POItem{"on", "On"});
-        ops_auto.push_back(POItem{"off", "Off"});
-
-        ops_no_auto.push_back(POItem{"on", "On"});
-        ops_no_auto.push_back(POItem{"off", "Off"});
-    }
+    ops_no_auto.push_back(POItem{"on" , _L("On")});
+    ops_no_auto.push_back(POItem{"off", _L("Off")});
 
     // bind
     Bind(wxEVT_CLOSE_WINDOW, &SelectMachineDialog::on_cancel, this);
@@ -295,6 +301,10 @@ SelectMachineDialog::SelectMachineDialog(Plater *plater)
     /*basic info right*/
     auto  sizer_basic_right_info = new wxBoxSizer(wxVERTICAL);
 
+    auto m_model_title = new StaticLine(m_basic_panel, false, _L("Model Information"));
+    m_model_title->SetFont(::Label::Head_14);
+    m_model_title->SetForegroundColour(0x363636);
+
     /*rename*/
     auto sizer_rename = new wxBoxSizer(wxHORIZONTAL);
 
@@ -313,8 +323,8 @@ SelectMachineDialog::SelectMachineDialog(Plater *plater)
     m_rename_text->SetFont(::Label::Head_14);
     m_rename_text->SetBackgroundColour(*wxWHITE);
     m_rename_text->SetMaxSize(wxSize(FromDIP(340), -1));
-    rename_editable       = new ScalableBitmap(m_scroll_area, "rename_edit", FromDIP(13)); // ORCA Match edit icon and its size
-    rename_editable_light = new ScalableBitmap(m_scroll_area, "rename_edit", FromDIP(13)); // ORCA Match edit icon and its size
+    rename_editable       = new ScalableBitmap(m_scroll_area, "rename_edit", 13); // ORCA Match edit icon and its size
+    rename_editable_light = new ScalableBitmap(m_scroll_area, "rename_edit", 13); // ORCA Match edit icon and its size
     m_rename_button = new wxStaticBitmap(m_rename_normal_panel, wxID_ANY, rename_editable->bmp(), wxDefaultPosition, wxSize(FromDIP(20), FromDIP(20)), 0);
     m_rename_button->Bind(wxEVT_ENTER_WINDOW, [this](auto& e) {SetCursor(wxCURSOR_HAND); });
     m_rename_button->Bind(wxEVT_LEAVE_WINDOW, [this](auto& e) {SetCursor(wxCURSOR_ARROW); });
@@ -434,10 +444,12 @@ SelectMachineDialog::SelectMachineDialog(Plater *plater)
     m_saveTimeText->Bind(wxEVT_LEAVE_WINDOW, [this](wxMouseEvent&) { m_saveTimeText->SetCursor(wxCURSOR_DEFAULT); });
     Bind(wxEVT_REFRESH_DATA, &SelectMachineDialog::update_best_pos_dialog, this);
 
+    sizer_basic_right_info->Add(m_model_title, 0, wxEXPAND, 0);
+    sizer_basic_right_info->Add(0, 0, 0, wxTOP, FromDIP(10));
     sizer_basic_right_info->Add(sizer_rename, 0, wxTOP, 0);
     sizer_basic_right_info->Add(0, 0, 0, wxTOP, FromDIP(5));
     sizer_basic_right_info->Add(m_sizer_basic_weight_time, 0, wxTOP, 0);
-    sizer_basic_right_info->Add(0, 0, 0, wxTOP, FromDIP(10));
+    sizer_basic_right_info->Add(0, 0, 0, wxTOP, FromDIP(5));
     sizer_basic_right_info->Add(m_printer_box, 0, wxTOP, 0);
     sizer_basic_right_info->Add(0, 0, 0, wxTOP, FromDIP(4));
     sizer_basic_right_info->Add(m_text_printer_msg, 0, wxLEFT, 0);
@@ -447,8 +459,8 @@ SelectMachineDialog::SelectMachineDialog(Plater *plater)
 
 
     m_basicl_sizer->Add(m_sizer_thumbnail_area, 0, wxLEFT, 0);
-    m_basicl_sizer->Add(0, 0, 0, wxLEFT, FromDIP(8));
-    m_basicl_sizer->Add(sizer_basic_right_info, 0, wxLEFT, 0);
+    m_basicl_sizer->Add(0, 0, 0, wxLEFT, FromDIP(15));
+    m_basicl_sizer->Add(sizer_basic_right_info, 1, wxLEFT, 0);
 
     m_basic_panel->SetSizer(m_basicl_sizer);
     m_basic_panel->Layout();
@@ -457,14 +469,9 @@ SelectMachineDialog::SelectMachineDialog(Plater *plater)
     /*filaments info*/
     wxBoxSizer* sizer_split_filament = new wxBoxSizer(wxHORIZONTAL);
 
-    auto m_stext_filament_title = new Label(m_scroll_area, _L("Filament"));
-    m_stext_filament_title->SetFont(::Label::Head_13);
-    m_stext_filament_title->SetForegroundColour(0x909090);
-
-    auto m_split_line_filament = new wxPanel(m_scroll_area, wxID_ANY, wxDefaultPosition, wxSize(-1, 1), wxTAB_TRAVERSAL);
-    m_split_line_filament->SetBackgroundColour(0xeeeeee);
-    m_split_line_filament->SetMinSize(wxSize(-1, 1));
-    m_split_line_filament->SetMaxSize(wxSize(-1, 1));
+    auto m_stext_filament_title = new StaticLine(m_scroll_area, false, _L("Filament"));
+    m_stext_filament_title->SetFont(::Label::Head_14);
+    m_stext_filament_title->SetForegroundColour(0x363636);
 
     m_sizer_autorefill = new wxBoxSizer(wxHORIZONTAL);
     m_ams_backup_tip = new Label(m_scroll_area, _L("Auto Refill"));
@@ -491,16 +498,15 @@ SelectMachineDialog::SelectMachineDialog(Plater *plater)
     img_ams_backup->Bind(wxEVT_LEFT_DOWN, [this](auto& e) {if (!m_is_in_sending_mode) popup_filament_backup(); on_rename_enter(); });
 
     sizer_split_filament->Add(0, 0, 0, wxEXPAND, 0);
-    sizer_split_filament->Add(m_stext_filament_title, 0, wxALIGN_CENTER, 0);
-    sizer_split_filament->Add(m_split_line_filament, 1, wxALIGN_CENTER_VERTICAL, 0);
+    sizer_split_filament->Add(m_stext_filament_title, 1, wxALIGN_CENTER, 0);
     sizer_split_filament->Add(m_sizer_autorefill, 0, wxALIGN_CENTER, 0);
     /*filament area*/
     /*1 extruder*/
     m_filament_panel = new StaticBox(m_scroll_area);
     m_filament_panel->SetBackgroundColour(wxColour("#F8F8F8"));
     m_filament_panel->SetBorderWidth(0);
-    m_filament_panel->SetMinSize(wxSize(FromDIP(637), -1));
-    m_filament_panel->SetMaxSize(wxSize(FromDIP(637), -1));
+    m_filament_panel->SetMinSize(wxSize(FromDIP(670), -1)); // dialog size (700) - 15x2 side margin
+    m_filament_panel->SetMaxSize(wxSize(FromDIP(670), -1));
     m_filament_panel_sizer = new wxBoxSizer(wxVERTICAL);
 
     m_sizer_ams_mapping = new wxGridSizer(0, 10, FromDIP(7), FromDIP(7));
@@ -566,14 +572,8 @@ SelectMachineDialog::SelectMachineDialog(Plater *plater)
 
     /*ams mapping suggestions*/
 
-    m_link_edit_nozzle = new Label(m_scroll_area, wxEmptyString);
-    m_link_edit_nozzle->SetFont(::Label::Body_13);
-    m_link_edit_nozzle->SetForegroundColour("#009688");
-    m_link_edit_nozzle->SetBackgroundColour(*wxWHITE);
-    m_link_edit_nozzle->Bind(wxEVT_ENTER_WINDOW, [this](auto &e) { SetCursor(wxCURSOR_HAND); });
-    m_link_edit_nozzle->Bind(wxEVT_LEAVE_WINDOW, [this](auto &e) { SetCursor(wxCURSOR_ARROW); });
-    m_link_edit_nozzle->SetLabel(_L("Not satisfied with the grouping of filaments? Regroup and slice ->"));
-
+    m_link_edit_nozzle = new HyperLink(m_scroll_area, _L("Not satisfied with the grouping of filaments? Regroup and slice ->"));
+    m_link_edit_nozzle->SetFont(Label::Body_13);
     m_link_edit_nozzle->Bind(wxEVT_LEFT_DOWN, [this](auto &e) {
 
         if (m_is_in_sending_mode) {
@@ -591,24 +591,14 @@ SelectMachineDialog::SelectMachineDialog(Plater *plater)
         wxPostEvent(plater, evt);
     });
 
-    m_check_ext_change_assist = new CheckBox(m_scroll_area, wxID_ANY);
+    m_check_ext_change_assist = new LabeledCheckBox(m_scroll_area, _L("Multi-color with external"));
     m_check_ext_change_assist->SetValue(false);
-    m_check_ext_change_assist->SetBackgroundColour(*wxWHITE);
     m_check_ext_change_assist->SetToolTip(_L("Manually change external spool during printing for multi-color printing"));
     m_check_ext_change_assist->Hide();
-    m_label_ext_change_assist = new Label(m_scroll_area, _L("Multi-color with external"));
-    m_label_ext_change_assist->Wrap(-1);
-    m_label_ext_change_assist->Hide();
-    m_label_ext_change_assist->SetMaxSize(wxSize(FromDIP(200), -1));
-    m_label_ext_change_assist->SetFont(::Label::Body_13);
-    m_label_ext_change_assist->SetBackgroundColour(*wxWHITE);
-    m_label_ext_change_assist->SetToolTip(_L("Manually change external spool during printing for multi-color printing"));
 
-    wxSizer* suggestion_sizer = new wxBoxSizer(wxHORIZONTAL);
-    suggestion_sizer->Add(m_link_edit_nozzle, 0, wxLEFT, 0);
-    suggestion_sizer->Add(0, 0, 1, wxEXPAND, 0);
-    suggestion_sizer->Add(m_check_ext_change_assist, 0, wxRIGHT, FromDIP(10));
-    suggestion_sizer->Add(m_label_ext_change_assist, 0, wxRIGHT, 0);
+    wxSizer* suggestion_sizer = new wxBoxSizer(wxVERTICAL); // ORCA use vertical layout for ensuring all items fits without wrapping
+    suggestion_sizer->Add(m_link_edit_nozzle, 0, wxBOTTOM, FromDIP(5));
+    suggestion_sizer->Add(m_check_ext_change_assist, 0, wxALIGN_RIGHT);
 
     m_mapping_sugs_sizer = new wxBoxSizer(wxHORIZONTAL);
     //auto m_img_mapping_sugs = new wxStaticBitmap(this, wxID_ANY, create_scaled_bitmap("warning", this, 16), wxDefaultPosition, wxSize(FromDIP(16), FromDIP(16)));
@@ -643,14 +633,9 @@ SelectMachineDialog::SelectMachineDialog(Plater *plater)
     m_warn_when_drying_sizer->Add(m_txt_warn_when_drying, 0, wxTOP, FromDIP(2));
 
     /*Advanced Options*/
-    wxBoxSizer* sizer_split_options = new wxBoxSizer(wxHORIZONTAL);
-    auto m_split_options_line = new wxPanel(m_scroll_area, wxID_ANY);
-    m_split_options_line->SetBackgroundColour(0xEEEEEE);
-    m_split_options_line->SetSize(wxSize(-1, FromDIP(1)));
-    m_split_options_line->SetMinSize(wxSize(-1, FromDIP(1)));
-    m_split_options_line->SetMaxSize(wxSize(-1, FromDIP(1)));
-    sizer_split_options->Add(0, 0, 0, wxEXPAND, 0);
-    sizer_split_options->Add(m_split_options_line, 1, wxALIGN_CENTER, 0);
+    auto m_settings_title = new StaticLine(m_scroll_area, false, _L("Settings"));
+    m_settings_title->SetFont(::Label::Head_14);
+    m_settings_title->SetForegroundColour(0x363636);
 
     m_options_other = new wxPanel(m_scroll_area);
     m_options_other->SetBackgroundColour(*wxWHITE);
@@ -706,7 +691,7 @@ SelectMachineDialog::SelectMachineDialog(Plater *plater)
         ops_no_auto, "pa_value"
     );
 
-    m_sizer_options = new wxGridSizer(0, 2, FromDIP(5), FromDIP(10));
+    m_sizer_options = new wxGridSizer(0, 1, FromDIP(5), FromDIP(10)); // ORCA use all options on single row to improve readability. prevents overflowing and supports longer translations
     m_sizer_options->Add(option_timelapse, 0, wxEXPAND);
     m_sizer_options->Add(option_auto_bed_level, 0, wxEXPAND);
     m_sizer_options->Add(option_flow_dynamics_cali, 0, wxEXPAND);
@@ -876,13 +861,12 @@ SelectMachineDialog::SelectMachineDialog(Plater *plater)
     sizer_print_failed_info->Add(sizer_extra_info, 0, wxLEFT, 5);
 
     m_scroll_sizer->Add(m_line_top, 0, wxEXPAND, 0);
-    m_scroll_sizer->Add(0, 0, 0, wxTOP, FromDIP(11));
-    //m_sizer_main->Add(m_sizer_mode_switch, 0, wxALIGN_CENTER, 0);
-    //m_scroll_sizer->Add(0, 0, 0, wxTOP, FromDIP(15));
-    m_scroll_sizer->AddStretchSpacer();
+    m_scroll_sizer->Add(0, 0, 0, wxTOP, FromDIP(15));
     m_scroll_sizer->Add(m_basic_panel, 0, wxEXPAND|wxLEFT|wxRIGHT, FromDIP(15));
-    m_scroll_sizer->Add(0, 0, 0, wxTOP, FromDIP(14));
-    m_scroll_sizer->Add(sizer_split_filament, 1, wxEXPAND|wxLEFT|wxRIGHT, FromDIP(15));
+    m_scroll_sizer->Add(0, 0, 0, wxTOP, FromDIP(5));
+    m_scroll_sizer->AddStretchSpacer();
+    m_scroll_sizer->Add(sizer_split_filament, 0, wxEXPAND|wxLEFT|wxRIGHT, FromDIP(15));
+    m_scroll_sizer->Add(0, 0, 0, wxTOP, FromDIP(5));
     m_scroll_sizer->Add(m_filament_panel, 0, wxALIGN_CENTER|wxLEFT|wxRIGHT, FromDIP(15));
     m_scroll_sizer->Add(m_sizer_filament_2extruder, 0, wxEXPAND|wxLEFT|wxRIGHT, FromDIP(15));
     m_scroll_sizer->Add(0, 0, 0, wxTOP, FromDIP(6));
@@ -890,12 +874,13 @@ SelectMachineDialog::SelectMachineDialog(Plater *plater)
     m_scroll_sizer->Add(0, 0, 0, wxTOP, FromDIP(10));
     m_scroll_sizer->Add(m_mapping_sugs_sizer, 0, wxLEFT|wxRIGHT, FromDIP(15));
     m_scroll_sizer->Add(m_change_filament_times_sizer, 0,wxLEFT|wxRIGHT, FromDIP(15));
-    // m_scroll_sizer->Add(m_link_edit_nozzle, 0, wxLEFT|wxRIGHT, FromDIP(15));
     m_scroll_sizer->Add(suggestion_sizer, 0, wxLEFT|wxRIGHT|wxEXPAND, FromDIP(15));
     m_scroll_sizer->Add(0, 0, 0, wxTOP, FromDIP(10));
     m_scroll_sizer->Add(m_warn_when_drying_sizer, 0, wxLEFT|wxRIGHT, FromDIP(15));
-    m_scroll_sizer->Add(sizer_split_options, 1, wxEXPAND|wxLEFT|wxRIGHT, FromDIP(15));
-    m_scroll_sizer->Add(0, 0, 0, wxTOP, FromDIP(10));
+    m_scroll_sizer->Add(0, 0, 0, wxTOP, FromDIP(5));
+    m_scroll_sizer->AddStretchSpacer();
+    m_scroll_sizer->Add(m_settings_title, 0, wxEXPAND|wxLEFT|wxRIGHT, FromDIP(15));
+    m_scroll_sizer->Add(0, 0, 0, wxTOP, FromDIP(5));
     m_scroll_sizer->Add(m_options_other, 0, wxEXPAND|wxLEFT|wxRIGHT, FromDIP(15));
     m_scroll_sizer->Add(0, 0, 0, wxTOP, FromDIP(30));
 
@@ -908,7 +893,7 @@ SelectMachineDialog::SelectMachineDialog(Plater *plater)
     sizer_main->Add(m_simplebook, 0, wxALIGN_CENTER, 0);
     sizer_main->Add(0, 0, 0, wxTOP, FromDIP(10));
     sizer_main->Add(m_sw_print_failed_info, 0, wxALIGN_CENTER, 0);
-    sizer_main->Add(0, 0, 0, wxTOP, FromDIP(18));
+    sizer_main->Add(0, 0, 0, wxTOP, FromDIP(15));
 
     SetSizer(sizer_main);
     Layout();
@@ -946,7 +931,7 @@ void SelectMachineDialog::init_bind()
             if (!obj) return;
 
             if (obj->get_dev_id() == e.GetString()) {
-                m_printer_box->SetPrinterName(wxString::FromUTF8(obj->get_dev_name()) + _L("(LAN)"));
+                m_printer_box->SetPrinterName(get_shown_printer_name(obj));
             }
         }
     });
@@ -968,11 +953,6 @@ void SelectMachineDialog::init_bind()
             Layout();
         }
     });
-
-    m_check_ext_change_assist->Bind(wxEVT_TOGGLEBUTTON, [this](auto &e) {
-        m_ext_change_assist = e.IsChecked();
-        e.Skip();
-    });
 }
 
 void SelectMachineDialog::show_print_failed_info(bool show, int code, wxString description, wxString extra)
@@ -989,6 +969,9 @@ void SelectMachineDialog::show_print_failed_info(bool show, int code, wxString d
             m_st_txt_error_code->Wrap(FromDIP(500));
             m_st_txt_error_desc->Wrap(FromDIP(500));
             m_st_txt_extra_info->Wrap(FromDIP(500));
+
+            // Lays out the fixed-size panel, which gets no size event on macOS
+            m_sw_print_failed_info->FitInside();
         }
         else {
             m_sw_print_failed_info->Show(false);
@@ -2759,7 +2742,7 @@ void SelectMachineDialog::on_ok_btn(wxCommandEvent &event)
     }
 
     if (main_external_spool_filas.size() > 1 || deputy_external_spool_filas.size() > 1) {
-        if(!m_ext_change_assist ){
+        if (!is_ext_change_assist()) { // ORCA
             confirm_text.push_back(ConfirmBeforeSendInfo(_L("More than one filament types have been mapped to the same external spool, which may cause printing issues. The printer won't pause during printing.")));
             has_slice_warnings = true;
         }
@@ -3177,6 +3160,12 @@ static bool _HasAms(const std::vector<FilamentInfo> &ams_mapping_result) {
     return false;
 }
 
+// ORCA read the checkbox itself. A cached flag missed it being cleared by code or hidden for another printer
+bool SelectMachineDialog::is_ext_change_assist() const
+{
+    return m_check_ext_change_assist->IsShown() && m_check_ext_change_assist->GetValue();
+}
+
 bool SelectMachineDialog::is_enable_external_change_assist(std::vector<FilamentInfo>& ams_mapping_result) {
     // if (_HasAms(ams_mapping_result)) return false;
 
@@ -3201,8 +3190,17 @@ void SelectMachineDialog::load_option_vals(MachineObject *obj)
     if (!config) return;
     if (!obj) return;
 
+    /*STUDIO-9197*/
+    wxString error_messgae;
+    const bool can_timelapse = obj->canEnableTimelapse(error_messgae) && !has_timelapse_warning(error_messgae);
+
     for (auto item : m_checkbox_list) {
         PrintOption       *opt = item.second;
+        // ORCA set the forced value only. Setting the saved value first, then "off", repainted it on every timer tick
+        if (item.first == "timelapse" && !can_timelapse) {
+            opt->setValue("off");
+            continue;
+        }
         const std::string &val = config->get(obj->printer_type, item.first);
         if (opt->contain_opt(val)) {
             opt->setValue(val);
@@ -3213,14 +3211,11 @@ void SelectMachineDialog::load_option_vals(MachineObject *obj)
         }
     }
 
-    /*STUDIO-9197*/
-    wxString error_messgae;
-    if (obj->canEnableTimelapse(error_messgae) && !has_timelapse_warning(error_messgae)) {
+    if (can_timelapse) {
         m_checkbox_list["timelapse"]->enable(true);
-        m_checkbox_list["timelapse"]->update_tooltip(wxEmptyString);
+        m_checkbox_list["timelapse"]->update_tooltip(_L("If timelapse is enabled, the camera will take a snapshot after each layer is printed, and once the print job is complete, all snapshots will be compiled into a timelapse video."));
     } else {
         m_checkbox_list["timelapse"]->enable(false);
-        m_checkbox_list["timelapse"]->setValue("off");
         m_checkbox_list["timelapse"]->update_tooltip(error_messgae);
     }
 }
@@ -3752,7 +3747,7 @@ void SelectMachineDialog::on_send_print()
         false,
         timelapse_option,
         true,
-        m_ext_change_assist,
+        is_ext_change_assist(), // ORCA
         m_checkbox_list["bed_leveling"]->getValueInt(),
         m_checkbox_list["flow_cali"]->getValueInt(),
         m_checkbox_list["nozzle_offset_cali"]->getValueInt(),
@@ -3859,6 +3854,7 @@ void SelectMachineDialog::on_refresh(wxCommandEvent &event)
 {
     BOOST_LOG_TRIVIAL(info) << "m_printer_last_select: on_refresh";
     show_status(PrintDialogStatus::PrintStatusRefreshingMachineList);
+    m_pull_filament_pending = true;
     update_user_machine_list();
 }
 
@@ -4087,7 +4083,7 @@ void SelectMachineDialog::update_user_printer()
     {
         m_printer_last_select = "";
         update_select_layout(nullptr);
-        m_printer_box->GetPrinterComboBox()->SetTextLabel("");
+        m_printer_box->GetPrinterComboBox()->SetValue(_L("No available printers"));
     }
 
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << "for send task, current printer id =  " << m_printer_last_select << std::endl;
@@ -4288,6 +4284,7 @@ void SelectMachineDialog::on_selection_changed(wxCommandEvent &event)
 
         // Has changed machine unrecoverably
         m_check_flag = false;
+        m_pull_filament_pending = true;
     } else {
         BOOST_LOG_TRIVIAL(error) << "on_selection_changed dev_id not found";
         return;
@@ -4441,7 +4438,7 @@ static std::unordered_multimap<int, NozzleDef> s_get_slicing_extuder_nozzles()
             const auto& used_nozzles = nozzle_group_res->get_used_nozzles_in_extruder();
             for (const auto& used_nozzle : used_nozzles) {
                 NozzleDef nozzle_data;
-                nozzle_data.nozzle_diameter = std::stof(used_nozzle.diameter);
+                nozzle_data.nozzle_diameter = boost::lexical_cast<float>(used_nozzle.diameter);
                 nozzle_data.nozzle_flow_type = DevNozzle::ToNozzleFlowType(used_nozzle.volume_type);
                 if (used_nozzle.extruder_id == 0) {
                     used_extuder_nozzles.insert({ DEPUTY_EXTRUDER_ID, nozzle_data });
@@ -4549,7 +4546,7 @@ void SelectMachineDialog::CheckWarningRackStatus(MachineObject* obj_)
     for (const auto& slicing_nozzle : nozzle_vec) {
         try {
             NozzleDef data;
-            data.nozzle_diameter = std::stof(slicing_nozzle.diameter);
+            data.nozzle_diameter = boost::lexical_cast<float>(slicing_nozzle.diameter);
             data.nozzle_flow_type = DevNozzle::ToNozzleFlowType(slicing_nozzle.volume_type);
             need_nozzle_map[data]++;
         } catch (const std::exception& e) {
@@ -4810,6 +4807,18 @@ void SelectMachineDialog::update_show_status(MachineObject* obj_)
 
     reset_timeout();
 
+    // Orca: pull-mode agents only refresh their filament data when asked, so ask before the mapping uses it
+    if (m_pull_filament_pending) {
+        m_pull_filament_pending = false;
+        if (agent->get_filament_sync_mode() == FilamentSyncMode::pull) {
+            wxBusyCursor busy;
+            if (agent->fetch_filament_info(obj_->get_dev_id())) {
+                m_ams_mapping_result.clear();
+                m_check_flag = false;
+            }
+        }
+    }
+
     /*check print all*/
     if (!obj_->GetConfig()->SupportPrintAllPlates() && m_print_plate_idx == PLATE_ALL_IDX)
     {
@@ -4834,10 +4843,8 @@ void SelectMachineDialog::update_show_status(MachineObject* obj_)
     bool is_support_mutile_color = obj_->is_support_ext_change_assist_old || obj_->is_support_ext_change_assist;
     if (is_support_mutile_color && !m_check_ext_change_assist->IsShown()) {
         m_check_ext_change_assist->Show(true);
-        m_label_ext_change_assist->Show(true);
     } else if (!is_support_mutile_color && m_check_ext_change_assist->IsShown()) {
         m_check_ext_change_assist->Hide();
-        m_label_ext_change_assist->Hide();
     }
     /*check external change assist*/
     if(!m_ams_mapping_result.empty() && is_enable_external_change_assist(m_ams_mapping_result)){
@@ -5403,12 +5410,15 @@ void SelectMachineDialog::on_dpi_changed(const wxRect &suggested_rect)
     weightimg->SetBitmap(print_weight->bmp());
     rename_editable->msw_rescale();
     rename_editable_light->msw_rescale();
+    sys_color_changed(); // ORCA puts the rescaled edit icon on the button
     if (ams_mapping_help_icon != nullptr) {
         ams_mapping_help_icon->msw_rescale();
         if (img_amsmapping_tip)img_amsmapping_tip->SetBitmap(ams_mapping_help_icon->bmp());
     }
     m_button_ensure->Rescale(); // ORCA
     m_status_bar->msw_rescale();
+    m_thumbnailPanel->msw_rescale(); // ORCA
+    m_printer_box->Rescale(); // ORCA
 
     for (auto material1 : m_materialList) {
         material1.second->item->msw_rescale();
@@ -5738,8 +5748,9 @@ void SelectMachineDialog::reset_and_sync_ams_list()
 }
 
 // Orca: collapse the per-nozzle material items into the single panel when the printer has one
-// extruder or a filament switch (both feed a single logical mapping surface); otherwise keep the
-// left/right split. Early-returns unless an item is actually in the wrong panel.
+// extruder or a filament switch (both feed a single logical mapping surface), or when the plate is
+// sliced for one nozzle (it has no left/right filament map); otherwise keep the left/right split.
+// Early-returns unless an item is actually in the wrong panel.
 void SelectMachineDialog::update_material_item_pos(MachineObject* obj_)
 {
     if (!obj_) {
@@ -5748,7 +5759,10 @@ void SelectMachineDialog::update_material_item_pos(MachineObject* obj_)
 
     const bool is_single_head = obj_->GetExtderSystem()->GetTotalExtderCount() < 2;
     const bool has_switcher = obj_->GetFilaSwitch()->IsInstalled();
-    const bool use_single_panel = is_single_head || has_switcher;
+    // reset_and_sync_ams_list() fills m_filaments_map only for a multi-nozzle plate
+    const auto& full_config = wxGetApp().preset_bundle->full_config();
+    const bool single_nozzle_plate = full_config.option<ConfigOptionFloats>("nozzle_diameter")->values.size() < 2;
+    const bool use_single_panel = is_single_head || has_switcher || single_nozzle_plate;
 
     bool to_change_pos = false;
     for (const auto& iter : m_materialList) {
@@ -6109,7 +6123,6 @@ void SelectMachineDialog::set_default_normal(const ThumbnailData &data)
                 image.SetAlpha((int) c, (int) r, px[3]);
             }
         }
-        image = image.Rescale(FromDIP(198), FromDIP(198));
         m_thumbnailPanel->set_thumbnail(image);
     }
 
@@ -6162,7 +6175,6 @@ void SelectMachineDialog::set_default_from_sdcard()
     if (data.pixels.size() > 0) {
         wxMemoryInputStream mis((unsigned char*)data.pixels.data(), data.pixels.size());
         wxImage image = wxImage(mis);
-        image = image.Rescale(FromDIP(198), FromDIP(198));
         m_thumbnailPanel->set_thumbnail(image);
     }
 
@@ -6437,6 +6449,7 @@ bool SelectMachineDialog::Show(bool show)
 
 void SelectMachineDialog::show_init() {
     m_ams_mapping_result.clear();
+    m_pull_filament_pending = true;
 }
 
 SelectMachineDialog::~SelectMachineDialog()
@@ -6499,7 +6512,8 @@ void SelectMachineDialog::UpdateStatusCheckWarning_ExtensionTool(MachineObject* 
  void ThumbnailPanel::set_thumbnail(wxImage &img)
  {
      m_brightness_value = get_brightness_value(img);
-     m_bitmap = img;
+     m_image = img;
+     m_bitmap = img.Scale(GetMinSize().x, GetMinSize().y); // ORCA min size follows DPI changes
      //Paint the background bitmap to the thumbnail bitmap with wxMemoryDC
      wxMemoryDC dc;
      bitmap_with_background.Create(wxSize(m_bitmap.GetWidth(), m_bitmap.GetHeight()));
@@ -6508,6 +6522,13 @@ void SelectMachineDialog::UpdateStatusCheckWarning_ExtensionTool(MachineObject* 
      dc.DrawBitmap(m_bitmap, 0, 0);
      dc.SelectObject(wxNullBitmap);
      Refresh();
+ }
+
+ void ThumbnailPanel::msw_rescale()
+ {
+     m_background_bitmap.msw_rescale();
+     if (m_image.IsOk())
+         set_thumbnail(m_image);
  }
 
  void ThumbnailPanel::OnPaint(wxPaintEvent& event) {
@@ -6555,19 +6576,18 @@ void SelectMachineDialog::UpdateStatusCheckWarning_ExtensionTool(MachineObject* 
      wxBoxSizer *sizer = new wxBoxSizer(wxHORIZONTAL);
 
      m_printoption_title = new Label(this, title);
-     m_printoption_title->SetFont(Label::Body_13);
+     m_printoption_title->SetFont(Label::Body_14);
+     m_printoption_title->SetForegroundColour(StateColor::darkModeColorFor("#363636"));
 
      update_title_display();
 
-     m_printoption_tips = new ScalableButton(this, wxID_ANY, "icon_qusetion", wxEmptyString, wxDefaultSize, wxDefaultPosition, wxBU_EXACTFIT | wxNO_BORDER, true);
-     m_printoption_tips->SetMinSize(wxSize(FromDIP(18), FromDIP(18)));
-     m_printoption_tips->SetMaxSize(wxSize(FromDIP(18), FromDIP(18)));
+     m_printoption_tips = new ScalableButton(this, wxID_ANY, "icon_qusetion", wxEmptyString, wxDefaultSize, wxDefaultPosition, wxBU_EXACTFIT | wxNO_BORDER, true, 18);
 
      m_printoption_item = new PrintOptionItem(this, m_ops, param);
      m_printoption_item->SetFont(Label::Body_13);
 
+     sizer->Add(m_printoption_tips, 0, wxALIGN_LEFT | wxRIGHT | wxALIGN_CENTER_VERTICAL | wxRESERVE_SPACE_EVEN_IF_HIDDEN, FromDIP(10)); // ORCA keep label position same even tooltip icon hidden
      sizer->Add(m_printoption_title, 0, wxALIGN_LEFT | wxALIGN_CENTER_VERTICAL, 0);
-     sizer->Add(m_printoption_tips, 0, wxLEFT | wxALIGN_LEFT | wxALIGN_CENTER_VERTICAL, FromDIP(2));
      sizer->AddStretchSpacer();
      sizer->Add(m_printoption_item, 0, wxALIGN_RIGHT | wxALIGN_CENTER_VERTICAL, 0);
 
@@ -6619,11 +6639,7 @@ void PrintOption::enable(bool en)
     {
         m_printoption_item->enable(en);
 
-        if (en) {
-            m_printoption_title->SetForegroundColour(StateColor::darkModeColorFor("#262E30"));
-        } else {
-            m_printoption_title->SetForegroundColour(StateColor::darkModeColorFor(wxColour(144, 144, 144)));
-        }
+        m_printoption_title->SetForegroundColour(StateColor::darkModeColorFor(en ? "#363636" : "#6B6B6B"));
     }
 }
 
@@ -6687,9 +6703,10 @@ void PrintOption::update_title_display()
         return;
     }
 
-    wxGCDC dc;
+    wxClientDC dc(m_printoption_title); // ORCA measure with the label's font at its DPI
+    dc.SetFont(m_printoption_title->GetFont());
     wxSize titleSize = dc.GetTextExtent(m_full_title);
-    int maxTitleWidth = FromDIP(150);
+    int maxTitleWidth = FromDIP(250);
 
     wxString displayTitle = m_full_title;
     if (titleSize.x > maxTitleWidth) {
@@ -6711,62 +6728,61 @@ void PrintOption::msw_rescale()
 
 void PrintOption::insert_extra_widget(wxWindow* widget)
 {
-    // insert after title (index 0), before tips (index 1)
-    // sizer layout: [title][tips][stretch][item]
-    // after insert:  [title][widget][tips][stretch][item]
+    // ORCA show the widget after the title. Only used for the timelapse folder icon
+    // sizer layout: [tips][title][stretch][item]
+    // after insert: [tips][title][widget][stretch][item]
     wxSizer* sizer = GetSizer();
     if (!sizer || !widget) return;
     widget->Reparent(this);
-    sizer->Insert(1, widget, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(4));
+    sizer->Insert(2, widget, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(8));
     Layout();
 }
 
 PrintOptionItem::PrintOptionItem(wxWindow* parent, std::vector<POItem> ops, std::string param)
     : wxPanel(parent, wxID_ANY, wxDefaultPosition, wxDefaultSize)
 {
-#ifdef __WINDOWS__
-    SetDoubleBuffered(true);
-#endif //__WINDOWS__
-
     m_param = param;
-    SetBackgroundColour(PRINT_OPT_ITEM_BG_GRAY);
+    SetBackgroundColour(parent->GetBackgroundColour());
+    SetBackgroundStyle(wxBG_STYLE_PAINT); // ORCA doRender fills the background. No separate erase that shows between frames
 
     Bind(wxEVT_PAINT, &PrintOptionItem::OnPaint, this);
     Bind(wxEVT_ENTER_WINDOW, [this](auto& e) { SetCursor(wxCURSOR_HAND); });
     Bind(wxEVT_LEAVE_WINDOW, [this](auto& e) { SetCursor(wxCURSOR_ARROW); });
     Bind(wxEVT_LEFT_DOWN, &PrintOptionItem::on_left_down, this);
 
-    m_selected_bk = ScalableBitmap(this, "print_options_bg", 22);
-    m_selected_bk_dark = ScalableBitmap(this, "print_options_bg_dark", 22);
-    m_selected_disabled_bk = ScalableBitmap(this, "print_options_bg_disabled", 22);
-    m_selected_disabled_bk_dark = ScalableBitmap(this, "print_options_bg_disabled_dark", 22);
-
     // update the options
     update_options(ops);
 }
 
-void PrintOptionItem::OnPaint(wxPaintEvent& event)
+bool PrintOptionItem::SetFont(const wxFont& font)
 {
-    wxPaintDC dc(this);
-    doRender(dc);
+    const bool changed = wxPanel::SetFont(font);
+    update_size();
+    return changed;
 }
 
-void PrintOptionItem::render(wxDC& dc)
+// ORCA segments as wide as the longest label, at least PRINT_OPT_WIDTH. Height matches the PrintOption row
+void PrintOptionItem::update_size()
 {
+    wxClientDC dc(this);
+    dc.SetFont(GetFont());
+    m_opt_width = PRINT_OPT_WIDTH;
+    // every row uses these labels. Measuring all of them lines up the On and Off columns on rows with and without Auto
+    for (const wxString& label : {_L("Auto"), _L("On"), _L("Off")})
+        m_opt_width = std::max(m_opt_width, dc.GetTextExtent(label).x + FromDIP(16));
+
+    const wxSize size(int(m_ops.size()) * m_opt_width + FromDIP(8), FromDIP(22) + FromDIP(6));
+    SetMinSize(size);
+    SetMaxSize(size);
+}
+
+void PrintOptionItem::OnPaint(wxPaintEvent& event)
+{
+    // ORCA a buffered DC on MSW: the frame reaches the screen in one blit. It knows its window, so text uses this window's DPI
+    wxAutoBufferedPaintDC dc(this);
 #ifdef __WXMSW__
-    wxSize     size = GetSize();
-    wxMemoryDC memdc;
-    wxBitmap   bmp(size.x, size.y);
-    memdc.SelectObject(bmp);
-    memdc.Blit({ 0, 0 }, size, &dc, { 0, 0 });
-
-    {
-        wxGCDC dc2(memdc);
-        doRender(dc2);
-    }
-
-    memdc.SelectObject(wxNullBitmap);
-    dc.DrawBitmap(bmp, 0, 0);
+    wxGCDC gcdc(dc); // anti-aliased rounded shapes
+    doRender(gcdc);
 #else
     doRender(dc);
 #endif
@@ -6779,21 +6795,10 @@ void PrintOptionItem::on_left_down(wxMouseEvent& evt)
         return;
     }
 
-    auto pos = ClientToScreen(evt.GetPosition());
-    auto rect = ClientToScreen(wxPoint(0, 0));
-    auto select_size = GetSize().x / m_ops.size();
-
-    int i = 0;
-    for (const auto& entry : m_ops)
-    {
-        auto left_edge = rect.x + i * select_size;
-        auto right_edge = rect.x + (i + 1) * select_size;
-
-        if (pos.x > left_edge && pos.x < right_edge)
-        {
-            selected_key = entry.key;
-        }
-        i++;
+    // ORCA hit test the drawn segments: FromDIP(4) padding, then m_opt_width each
+    if (!m_ops.empty() && m_opt_width > 0) {
+        const int i = std::clamp((evt.GetPosition().x - FromDIP(4)) / m_opt_width, 0, int(m_ops.size()) - 1);
+        selected_key = m_ops[i].key;
     }
 
     wxCommandEvent event(EVT_SWITCH_PRINT_OPTION);
@@ -6807,9 +6812,11 @@ void PrintOptionItem::on_left_down(wxMouseEvent& evt)
 void PrintOptionItem::doRender(wxDC& dc)
 {
     auto size = GetSize();
+    dc.SetBackground(wxBrush(GetBackgroundColour())); // ORCA corners outside the rounded track
+    dc.Clear();
     dc.SetPen(wxPen(*wxTRANSPARENT_PEN));
-    dc.SetBrush(GetBackgroundColour());
-    dc.DrawRoundedRectangle(0, 0, size.x, size.y, FromDIP(5));
+    dc.SetBrush(StateColor::darkModeColorFor(PRINT_OPT_ITEM_BG_GRAY));
+    dc.DrawRoundedRectangle(0, 0, size.x, size.y, size.y / 2);
 
     auto left = FromDIP(4);
 
@@ -6824,21 +6831,11 @@ void PrintOptionItem::doRender(wxDC& dc)
     }
 
     /*selected*/
-    auto selected_left = selected * PRINT_OPT_WIDTH + FromDIP(4);
-    if (m_enable) {
-        if (!wxGetApp().dark_mode()) {
-            dc.DrawBitmap(m_selected_bk.bmp(), selected_left, (size.y - m_selected_bk.GetBmpHeight()) / 2);
-        } else {
-            dc.DrawBitmap(m_selected_bk_dark.bmp(), selected_left, (size.y - m_selected_bk_dark.GetBmpHeight()) / 2);
-        }
-
-    } else {
-        if (!wxGetApp().dark_mode()) {
-            dc.DrawBitmap(m_selected_disabled_bk.bmp(), selected_left, (size.y - m_selected_disabled_bk.GetBmpHeight()) / 2);
-        } else {
-            dc.DrawBitmap(m_selected_bk_dark.bmp(), selected_left, (size.y - m_selected_bk_dark.GetBmpHeight()) / 2);
-        }
-    }
+    // ORCA draw the selected pill instead of using bitmaps
+    const int pill_h    = FromDIP(22);
+    const int pill_left = selected * m_opt_width + FromDIP(4);
+    dc.SetBrush(StateColor::darkModeColorFor(m_enable ? "#009688" : "#DFDFDF"));
+    dc.DrawRoundedRectangle(pill_left, (size.y - pill_h) / 2, m_opt_width, pill_h, pill_h / 2);
 
     for (auto it = m_ops.begin(); it != m_ops.end(); ++it)
     {
@@ -6847,30 +6844,30 @@ void PrintOptionItem::doRender(wxDC& dc)
 
         if (text_key == selected_key)
         {
-            const wxColour& clr = m_enable ? StateColor::darkModeColorFor("#009688") : StateColor::darkModeColorFor(wxColour(144, 144, 144));
+            const wxColour& clr = StateColor::darkModeColorFor(m_enable ? "#FEFEFE" : "#6B6A6A");
             dc.SetPen(wxPen(clr));
             dc.SetTextForeground(clr);
 
-            dc.SetFont(::Label::Body_13);
+            dc.SetFont(GetFont()); // ORCA own font, wx rescales it on DPI change
             auto text_size = dc.GetTextExtent(text_value);
-            auto text_left = left + (PRINT_OPT_WIDTH - text_size.x) / 2;
+            auto text_left = left + (m_opt_width - text_size.x) / 2;
             auto text_top = (size.y - text_size.y) / 2;
             dc.DrawText(text_value, wxPoint(text_left, text_top));
         }
         else
         {
-            const wxColour& clr = m_enable ? StateColor::darkModeColorFor("#262E30") : StateColor::darkModeColorFor(wxColour(144, 144, 144));
+            const wxColour& clr = StateColor::darkModeColorFor(m_enable ? "#6B6B6B" : "#6B6A6A");
             dc.SetPen(wxPen(clr));
             dc.SetTextForeground(clr);
 
-            dc.SetFont(::Label::Body_13);
+            dc.SetFont(GetFont()); // ORCA own font, wx rescales it on DPI change
             auto text_size = dc.GetTextExtent(text_value);
-            auto text_left = left + (PRINT_OPT_WIDTH - text_size.x) / 2;
+            auto text_left = left + (m_opt_width - text_size.x) / 2;
             auto text_top = (size.y - text_size.y) / 2;
             dc.DrawText(text_value, wxPoint(text_left, text_top));
         }
 
-        left += PRINT_OPT_WIDTH;
+        left += m_opt_width;
     }
 }
 
@@ -7013,11 +7010,17 @@ void PrinterInfoBox::UpdatePlate(const std::string& plate_name)
             name = _L("Textured PEI Plate");
             m_bed_image->SetBitmap(create_scaled_bitmap("bed_pei", this, 40));
         }
+        else if (plate_name == "Textured Cool Plate") { // ORCA
+            name = _L("Textured Cool Plate");
+            m_bed_image->SetBitmap(create_scaled_bitmap("bed_pei_cool", this, 40));
+        }
         else if (plate_name == "Supertack Plate" || plate_name == "SuperTack Plate") {
             name = _L("Cool Plate (SuperTack)");
             m_bed_image->SetBitmap(create_scaled_bitmap("bed_cool_supertack", this, 40));
         }
 
+        if (!name.empty())
+            m_plate_name = plate_name; // ORCA plate of the shown icon, for Rescale()
         m_bed_image->SetToolTip(name);
 
         //if (name.length() > 8) {
@@ -7038,7 +7041,9 @@ static wxString _get_tips(MachineObject* obj_)
 
     wxString ext_diameter;
     if (obj_->GetExtderSystem()->GetTotalExtderCount() == 1) {
-        ext_diameter += format_nozzle_diameter(obj_->GetExtderSystem()->GetNozzleDiameter(0));
+        // A nozzle the printer hasn't reported shows no size rather than "Unknown"
+        if (const float diameter = obj_->GetExtderSystem()->GetNozzleDiameter(0); diameter > 0.0f)
+            ext_diameter += format_nozzle_diameter(diameter);
     } else if (obj_->GetExtderSystem()->GetTotalExtderCount() == 2) {
         ext_diameter += format_nozzle_diameter(obj_->GetExtderSystem()->GetNozzleDiameter(1));//Left
         ext_diameter += "/";
@@ -7055,39 +7060,67 @@ static wxString _get_tips(MachineObject* obj_)
     return tips;
 }
 
+// ORCA printer preview icons of a combo box item, BL-P001 when the printer type has none
+static void _set_printer_icons(DropDown::Item& item, const std::string& printer_type, wxWindow* win)
+{
+    try
+    {
+        item.icon          = create_scaled_bitmap("printer_preview_" + printer_type, win, 32);
+        item.icon_textctrl = create_scaled_bitmap("printer_preview_" + printer_type, win, 52);
+    }
+    catch (const std::exception&)
+    {   // use placeholder image for all brands when printer cover not found
+        item.icon          = create_scaled_bitmap("printer_placeholder", win, 32); 
+        item.icon_textctrl = create_scaled_bitmap("printer_placeholder", win, 52);
+    }
+}
+
 void PrinterInfoBox::SetPrinters(const std::vector<MachineObject*>& sorted_printers)
 {
     m_comboBox_printer->Clear();
+    m_printer_types.clear();
 
     std::vector<DropDown::Item> drop_items;
     for (MachineObject* obj : sorted_printers)
     {
-        wxString shown_dev_name = wxString::FromUTF8(obj->get_dev_name());
-        if (obj->is_lan_mode_printer()) {
-            shown_dev_name += _L("(LAN)");
-        }
-
         DropDown::Item drop_item;
-        drop_item.text = shown_dev_name;
+        drop_item.text = get_shown_printer_name(obj);
         drop_item.text_static_tips = _get_tips(obj);
 
         // update image
-        try
-        {
-            drop_item.icon = create_scaled_bitmap("printer_preview_" + obj->printer_type, this, 32);
-            drop_item.icon_textctrl = create_scaled_bitmap("printer_preview_" + obj->printer_type, this, 52);
-        }
-        catch (const std::exception&)
-        {
-            drop_item.icon = create_scaled_bitmap("printer_preview_BL-P001", this, 32);
-            drop_item.icon_textctrl = create_scaled_bitmap("printer_preview_BL-P001", this, 52);
-        }
+        _set_printer_icons(drop_item, obj->printer_type, this);
 
         drop_item.tip = obj->get_printer_type_display_str();
         drop_items.emplace_back(drop_item);
+        m_printer_types.push_back(obj->printer_type);
     }
 
     m_comboBox_printer->SetItems(drop_items);
+}
+
+// ORCA images here are plain bitmaps, recreate them for the new DPI
+void PrinterInfoBox::Rescale()
+{
+    m_button_question->msw_rescale();
+    m_button_refresh->msw_rescale();
+
+    if (m_plate_name.empty())
+        m_bed_image->SetBitmap(create_scaled_bitmap("bed_cool", this, 40));
+    else
+        UpdatePlate(m_plate_name);
+
+    std::vector<DropDown::Item> items = m_comboBox_printer->GetDropDown().GetItems();
+    for (size_t i = 0; i < items.size() && i < m_printer_types.size(); ++i)
+        _set_printer_icons(items[i], m_printer_types[i], this);
+    m_comboBox_printer->SetItems(items); // keeps the selection
+    m_comboBox_printer->Rescale();
+
+    // select again by index (names may repeat) to show the selected printer's new icon in the box
+    const int sel = m_comboBox_printer->GetSelection();
+    if (sel >= 0) {
+        m_comboBox_printer->SetSelection(-1);
+        m_comboBox_printer->SetSelection(sel);
+    }
 }
 
 void PrinterInfoBox::EnableEditing(bool enable)
@@ -7126,14 +7159,12 @@ void PrinterInfoBox::Create()
     /*printer combobox*/
     wxBoxSizer* sizer_split_printer = new wxBoxSizer(wxHORIZONTAL);
     m_stext_printer_title = new Label(this, _L("Printer"), wxALIGN_TOP);
-    m_stext_printer_title->SetFont(::Label::Head_13);
-    m_stext_printer_title->SetForegroundColour(0x909090);
+    m_stext_printer_title->SetFont(::Label::Head_14);
+    m_stext_printer_title->SetForegroundColour(0x363636);
 
-    m_button_question = new ScalableButton(this, wxID_ANY, "icon_qusetion", wxEmptyString, wxDefaultSize, wxDefaultPosition, wxBU_EXACTFIT | wxNO_BORDER, true);
+    m_button_question = new ScalableButton(this, wxID_ANY, "icon_qusetion", wxEmptyString, wxDefaultSize, wxDefaultPosition, wxBU_EXACTFIT | wxNO_BORDER, true, 18);
     m_button_question->Bind(wxEVT_BUTTON, &PrinterInfoBox::OnBtnQuestionClicked, this);
     m_button_question->SetToolTip(_L("Click here if you can't connect to the printer"));
-    m_button_question->SetMinSize(wxSize(FromDIP(18), FromDIP(18)));
-    m_button_question->SetMaxSize(wxSize(FromDIP(18), FromDIP(18)));
 
     auto m_split_line = new wxPanel(this, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxTAB_TRAVERSAL);
     m_split_line->SetBackgroundColour(0xeeeeee);
@@ -7143,6 +7174,7 @@ void PrinterInfoBox::Create()
     sizer_split_printer->Add(m_stext_printer_title, 0, wxALIGN_CENTER_VERTICAL, 0);
     sizer_split_printer->AddSpacer(FromDIP(5));
     sizer_split_printer->Add(m_button_question, 0, wxALIGN_CENTER_VERTICAL, 0);
+    sizer_split_printer->AddSpacer(FromDIP(5));
     sizer_split_printer->Add(m_split_line, 1, wxALIGN_CENTER_VERTICAL, 0);
 
     wxBoxSizer* sizer_printer_area = new wxBoxSizer(wxHORIZONTAL);
@@ -7151,14 +7183,14 @@ void PrinterInfoBox::Create()
 
     /*printer area*/
     auto printer_staticbox = new StaticBox(this);
-    printer_staticbox->SetMinSize(wxSize(FromDIP(338), FromDIP(68)));
-    printer_staticbox->SetMaxSize(wxSize(FromDIP(338), FromDIP(68)));
+    printer_staticbox->SetMinSize(wxSize(FromDIP(385), FromDIP(68))); // ORCA row fits 670: thumbnail 198 + 15 + 385 + 4 + plate 68
+    printer_staticbox->SetMaxSize(wxSize(FromDIP(385), FromDIP(68)));
     printer_staticbox->SetBorderColor(wxColour("#CECECE"));
 
     m_comboBox_printer = new ComboBox(printer_staticbox, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, 0, nullptr, wxCB_READONLY);
     m_comboBox_printer->SetBorderWidth(0);
-    m_comboBox_printer->SetMinSize(wxSize(FromDIP(300), FromDIP(60)));
-    m_comboBox_printer->SetMaxSize(wxSize(FromDIP(300), FromDIP(60)));
+    m_comboBox_printer->SetMinSize(wxSize(FromDIP(347), FromDIP(60)));
+    m_comboBox_printer->SetMaxSize(wxSize(FromDIP(347), FromDIP(60)));
     m_comboBox_printer->SetBackgroundColor(*wxWHITE);
     m_comboBox_printer->Bind(wxEVT_COMBOBOX, &SelectMachineDialog::on_selection_changed, m_select_dialog);
 

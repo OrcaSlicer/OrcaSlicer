@@ -1,30 +1,38 @@
 #include "PrinterWebView.hpp"
 
 #include "PrinterWebViewHandler.hpp"
+#include "I18N.hpp"
+
 #include "slic3r/GUI/PrinterWebView.hpp"
 #include "slic3r/GUI/GUI_App.hpp"
 #include "slic3r/GUI/MainFrame.hpp"
-#include "libslic3r_version.h"
+#include <slic3r/GUI/Widgets/WebView.hpp>
+#include <slic3r/GUI/Widgets/WebViewHostDialog.hpp>
 
+#include "libslic3r_version.h"
+#include <libslic3r/PrintConfig.hpp>
+#include "libslic3r/Utils.hpp"
+#include "libslic3r/Config.hpp"
+#include "libslic3r/PresetBundle.hpp"
+
+#include <boost/log/trivial.hpp>
 #include <boost/filesystem/path.hpp>
-#include <utility>
+#include <boost/format.hpp>
+
+#include <nlohmann/json.hpp>
+
+#include <wx/event.h>
 #include <wx/panel.h>
 #include <wx/gdicmn.h>
-#include <memory>
 #include <wx/log.h>
-#include "libslic3r/Utils.hpp"
-#include <wx/event.h>
-#include <boost/log/trivial.hpp>
 #include <wx/sizer.h>
 #include <wx/string.h>
 #include <wx/toolbar.h>
-
-#include <slic3r/GUI/Widgets/WebView.hpp>
-#include <slic3r/GUI/Widgets/WebViewHostDialog.hpp>
-#include "I18N.hpp"
-#include <nlohmann/json.hpp>
 #include <wx/utils.h>
 #include <wx/webview.h>
+
+#include <memory>
+#include <utility>
 
 class wxWindow;
 
@@ -119,9 +127,14 @@ static void add_page_strings(wxWebView *webView)
         {"printer_connection_setup", _u8L("Please set up your printer connection to view the device.")},
     };
     webView->AddUserScript(wxString::FromUTF8(WebViewHostDialog::localized_strings_script(strings)));
+    // Stamps data-orca-theme before first paint; the view is in g_webviews, so a theme change reloads it.
+    // This view also shows third-party printer UIs (OctoPrint, Fluidd, Mainsail), so the theme is
+    // limited to Orca's own local pages.
+    webView->AddUserScript(wxString::FromUTF8(
+        "if(location.protocol==='file:'){" + WebViewHostDialog::theme_user_script() + "}"));
 }
 
-PrinterWebView::PrinterWebView(wxWindow *parent)
+PrinterWebView::PrinterWebView(wxWindow *parent, bool agent_view)
         : wxPanel(parent, wxID_ANY, wxDefaultPosition, wxDefaultSize)
     , m_browser(nullptr)
     , m_zoomFactor(100)
@@ -129,6 +142,7 @@ PrinterWebView::PrinterWebView(wxWindow *parent)
     , m_apikey_sent(false)
     , m_url_deferred()
     , m_handler(std::make_unique<PrinterWebViewHandler>(*this))
+    , m_agent_view(agent_view)
  {
 
     wxBoxSizer* topsizer = new wxBoxSizer(wxVERTICAL);
@@ -203,19 +217,40 @@ void PrinterWebView::reset_browser()
 
     // OnLoaded may have cleared m_url_deferred already, so requeue the last url for Show().
     m_apikey_sent  = false;
+    m_url_loaded   = false;
     m_url_deferred = m_url;
+    m_agent_loading = false;
+    m_agent_attempted = false;
+}
+
+// Same lookup as create_printer_webview_handler().
+static PrintHostType active_host_type()
+{
+    if (wxGetApp().preset_bundle == nullptr)
+        return htOctoPrint;
+    return wxGetApp().preset_bundle->printers.get_edited_preset().config.option<ConfigOptionEnum<PrintHostType>>("host_type")->value;
 }
 
 void PrinterWebView::load_url(wxString& url, wxString apikey)
 {
 //    this->Show();
 //    this->Raise();
+    const PrintHostType host_type = active_host_type();
+    // Selecting the tab requests the same page again; navigating would reload it and drop its state.
+    if (m_url_loaded && url == m_url && apikey == m_apikey && host_type == m_host_type)
+        return;
+
     m_url = url;
     m_apikey = apikey;
+    m_host_type = host_type;
     m_apikey_sent = false;
+    m_url_loaded = false;
     m_handler = create_printer_webview_handler(*this);
 
-    if (this->IsShown()) {
+    // Orca: IsShownOnScreen(), not IsShown(): the idle prebuild builds this view inside the hidden
+    // Device tab, and a new panel counts as shown, so the page and its camera stream would start
+    // before the tab is opened. Show() loads the deferred page.
+    if (this->IsShownOnScreen()) {
         //ORCA: m_url_deferred will be cleared on load success
         //m_url_deferred.clear();
         m_browser->LoadURL(url);
@@ -226,12 +261,45 @@ void PrinterWebView::load_url(wxString& url, wxString apikey)
     UpdateState();
 }
 
+void PrinterWebView::load_agent_url(const wxString& url)
+{
+    if (url == m_url)
+        return;
+    clear_agent_page();
+    m_url = url;
+    m_url_deferred = url;
+    m_url_loaded = false;
+    if (!url.empty() && IsShownOnScreen()) {
+        m_agent_loading = true;
+        m_agent_attempted = true;
+        m_browser->LoadURL(url);
+    }
+}
+
+void PrinterWebView::clear_agent_page()
+{
+    if (m_url.empty())
+        return;
+    m_url.clear();
+    m_url_deferred.clear();
+    // Navigation to about:blank is asynchronous. Hide and replace the old browser
+    // immediately so its printer page cannot remain visible during a switch.
+    m_browser->Hide();
+    reset_browser();
+}
+
 bool PrinterWebView::Show(bool show)
 {
     if (show && std::exchange(m_reset_on_show, false))
         reset_browser();
-    if (show && !m_url_deferred.empty()) {
-        m_browser->LoadURL(m_url_deferred);
+    if (show && !m_url_deferred.empty() &&
+        (!m_agent_view || (!m_agent_loading && (!m_agent_attempted || !IsShown())))) {
+        const wxString url = m_url_deferred;
+        if (m_agent_view) {
+            m_agent_loading = true;
+            m_agent_attempted = true;
+        }
+        m_browser->LoadURL(url);
         //ORCA: m_url_deferred will be cleared on load success
         //m_url_deferred.clear();
     }
@@ -284,9 +352,9 @@ void PrinterWebView::SendAPIKey()
     // RemoveAllUserScripts causes WebView to forget about our script message handler, 
     // so re-add it here.
     m_browser->RemoveScriptMessageHandler("wx");
-    if (m_browser->AddScriptMessageHandler("wx"))
-        WebView::MarkScriptMessageHandlerAdded(m_browser);
-    else
+    // Marked so that CreateWebView()'s deferred add, if it is still queued, skips the duplicate.
+    WebView::MarkScriptMessageHandlerAdded(m_browser);
+    if (!m_browser->AddScriptMessageHandler("wx"))
         wxLogError("Could not add script message handler");
 
 #ifdef __linux__
@@ -329,14 +397,27 @@ void PrinterWebView::OnError(wxWebViewEvent &evt)
         break;
       }
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__<< boost::format(": error loading page %1% %2% %3% %4%") %evt.GetURL() %evt.GetTarget() %e %evt.GetString();
+    // Some wx backends do not set the event object, but all supply the browser's id.
+    if (m_agent_view && evt.GetId() == m_browser->GetId() && m_agent_loading)
+        m_agent_loading = false;
 }
 
 void PrinterWebView::OnLoaded(wxWebViewEvent& evt)
 {
-    if (evt.GetURL().IsEmpty())
+    // The web view's initial empty document (about:blank on WebKit) is not the requested page.
+    if (evt.GetURL().IsEmpty() || evt.GetURL() == "about:blank")
         return;
+    if (m_agent_view) {
+        if (evt.GetId() == m_browser->GetId() && m_agent_loading) {
+            m_agent_loading = false;
+            m_url_loaded = true;
+            m_url_deferred.clear();
+        }
+        return;
+    }
     //ORCA: url loaded successfully, safe to clear
     m_url_deferred.clear();
+    m_url_loaded = true;
     SendAPIKey();
   
     if (m_handler != nullptr) {

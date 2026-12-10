@@ -739,6 +739,12 @@ plain window.
   static `GetParentBackgroundColor(wxWindow*)`. Protected members: `radius`, `border_width`,
   `top_margin`, `border_style`, `state_handler`, `border_color`, `background_color`,
   `background_color2`, `badge`.
+- **Input corner radius:** the boxed inputs (`TextInput` and so `ComboBox`, `SpinInput`, `TempInput`)
+  share `StaticBox::InputCornerRadius` (DIP). Their constructor sets the protected `input_corner_radius`
+  flag, and `Create()` and `Rescale()` call `apply_input_corner_radius()`, which re-applies
+  `FromDIP(InputCornerRadius)` at the current DPI. `SetCornerRadius()` clears the flag, so an explicit
+  radius (`0` for square cells in tables and grids) survives a DPI change. A new boxed input follows
+  the same three steps.
 - **`SetBackgroundColor` ≠ wx `SetBackgroundColour`.** The former sets the `StateColor` fill that
   `doRender` paints; the latter is the wx window colour that the erase pass uses outside the
   rounded rect. They are different things on purpose.
@@ -774,6 +780,11 @@ rounded border and the label in the gap. Its guards are the model for that situa
   `wxGCDC` block cleared with `GetBackgroundColour()`. Being bound after `wxStaticBox::Create`, it
   runs before, and without `Skip()` instead of, the `wxStaticBox::OnPaint` that wxMSW binds there
   (`src/msw/statbox.cpp` `wxStaticBox::UseCustomPaint`).
+- MSW: `PickDC` retains the native static box's exclusion of child and sibling controls via
+  `MSWGetRegionWithoutChildren`, translates its screen-coordinate region into window coordinates,
+  and applies it with `SetDeviceClippingRegion` before painting. Keep the full region, including
+  its holes: `wxDCClipper` reduces a region to its bounding box in the pinned wx version
+  (`include/wx/dc.h:1608-1610`).
 - macOS: `staticbox_remove_margin` and a `GetBordersForSizer` override so sizer padding matches
   the other ports.
 - The label is measured with the window `GetTextExtent(…, &m_font)`; the widget calls

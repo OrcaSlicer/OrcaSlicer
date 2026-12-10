@@ -27,6 +27,7 @@
 #include <wx/sizer.h>
 #include <boost/algorithm/string/replace.hpp>
 #include <boost/log/trivial.hpp>
+#include <boost/format.hpp>
 #include <wx/utils.h>
 #include <wx/string.h>
 
@@ -70,19 +71,26 @@ void msw_rescale_menu(wxMenu* menu)
 #endif /* __WXMSW__ */
 #endif /* no __WXGTK__ */
 
-void enable_menu_item(wxUpdateUIEvent& evt, std::function<bool()> const cb_condition, wxMenuItem* item, wxWindow* win)
+// A menu item's wxEVT_UPDATE_UI handler, bound to `win` for the item's id: enables the item as `cb_condition`
+// says and, on macOS, gives it the icon of that state. The item is looked up in the menu that sent the event,
+// which is the one holding it (wxMenuBase::UpdateUI(), wxMenu::HandleCommandUpdateStatus()), rather than kept by
+// the handler: the handler stays bound to `win` after its menu, and the item with it, is gone.
+void enable_menu_item(wxUpdateUIEvent& evt, std::function<bool()> const cb_condition, wxWindow* win)
 {
     const bool enable = cb_condition();
     evt.Enable(enable);
 
 #ifdef __WXOSX__
-    const auto it = msw_menuitem_bitmaps.find(item->GetId());
-    if (it != msw_menuitem_bitmaps.end())
-    {
-        const wxBitmap& item_icon = create_scaled_bitmap(it->second, win, 16, !enable);
-        if (item_icon.IsOk())
-            item->SetBitmap(item_icon);
-    }
+    const auto it = msw_menuitem_bitmaps.find(evt.GetId());
+    if (it == msw_menuitem_bitmaps.end())
+        return;
+    const auto* menu = dynamic_cast<const wxMenu*>(evt.GetEventObject());
+    wxMenuItem* item = menu != nullptr ? menu->FindItem(evt.GetId()) : nullptr;
+    if (item == nullptr)
+        return;
+    const wxBitmap& item_icon = create_scaled_bitmap(it->second, win, 16, !enable);
+    if (item_icon.IsOk())
+        item->SetBitmap(item_icon);
 #endif // __WXOSX__
 }
 
@@ -110,8 +118,8 @@ wxMenuItem* append_menu_item(wxMenu* menu, int id, const wxString& string, const
         menu->Bind(wxEVT_MENU, cb, id);
 
     if (parent) {
-        parent->Bind(wxEVT_UPDATE_UI, [cb_condition, item, parent](wxUpdateUIEvent& evt) {
-            enable_menu_item(evt, cb_condition, item, parent); }, id);
+        parent->Bind(wxEVT_UPDATE_UI, [cb_condition, parent](wxUpdateUIEvent& evt) {
+            enable_menu_item(evt, cb_condition, parent); }, id);
     }
 
     return item;
@@ -155,8 +163,8 @@ wxMenuItem* append_submenu(wxMenu* menu, wxMenu* sub_menu, int id, const wxStrin
         menu->Insert(insert_pos, item);
 
     if (parent) {
-        parent->Bind(wxEVT_UPDATE_UI, [cb_condition, item, parent](wxUpdateUIEvent& evt) {
-            enable_menu_item(evt, cb_condition, item, parent); }, id);
+        parent->Bind(wxEVT_UPDATE_UI, [cb_condition, parent](wxUpdateUIEvent& evt) {
+            enable_menu_item(evt, cb_condition, parent); }, id);
     }
 
     return item;
@@ -642,7 +650,7 @@ wxBitmap *get_extruder_color_icon(std::vector<std::string> colors, bool is_gradi
         static const char hex_digits[] = "0123456789ABCDEF";
         bitmap_key = "grad_";
         for (const wxColour &c : *ramp)
-            for (unsigned char v : {c.Red(), c.Green(), c.Blue()}) {
+            for (unsigned char v : {c.Red(), c.Green(), c.Blue(), c.Alpha()}) {
                 bitmap_key += hex_digits[v >> 4];
                 bitmap_key += hex_digits[v & 0x0F];
             }
@@ -652,6 +660,7 @@ wxBitmap *get_extruder_color_icon(std::vector<std::string> colors, bool is_gradi
             bitmap_key += color + "_";
         }
     }
+    bitmap_key += is_gradient ? "gradient-" : "segmented-";
     bitmap_key += "h" + std::to_string(icon_height) + "-w" + std::to_string(icon_width) + "-i" + label;
 
     wxBitmap *bitmap = bmp_cache.find(bitmap_key);
@@ -711,7 +720,7 @@ wxBitmap *get_extruder_color_icon(std::vector<std::string> colors, bool is_gradi
             int text_y = (icon_height - size.y) / 2;
 
             // Draw very thin border with lighter color and fewer directions
-            dc.SetTextForeground(wxColor("262E30")); // Semi-transparent dark gray
+            dc.SetTextForeground(wxColour("#262E30")); // Dark outline
             dc.DrawText(label, text_x - 1, text_y);     // Left
             dc.DrawText(label, text_x + 1, text_y);     // Right
             dc.DrawText(label, text_x, text_y - 1);     // Up
@@ -750,9 +759,11 @@ wxBitmap *get_extruder_color_icon(std::string color, std::string label, int icon
         // Slic3r::GUI::BitmapCache::parse_color(color, rgb);
         // there is no neede to scale created solid bitmap
         wxColor clr(color);
-        bitmap = bmp_cache.insert(bitmap_key, wxBitmap(icon_width, icon_height));
+        const bool alpha = clr.Alpha() < 255;
+        const wxBitmap base = alpha ? Slic3r::GUI::create_filament_bitmap({clr}, wxSize(icon_width, icon_height))
+                                    : wxBitmap(icon_width, icon_height, 24);
+        bitmap = bmp_cache.insert(bitmap_key, base);
 #ifdef __WXOSX__
-        bitmap->UseAlpha();
         wxMemoryDC dc(*bitmap);
 #elif defined(__WXMSW__)
         wxClientDC cdc(win);
@@ -764,16 +775,11 @@ wxBitmap *get_extruder_color_icon(std::string color, std::string label, int icon
 #endif
         dc.SetFont(::Label::Body_12);
         Slic3r::GUI::WxFontUtils::get_suitable_font_size(icon_height - 2, dc);
-        if (clr.Alpha() == 0) {
-            int             size        = icon_height * 2;
-            static wxBitmap transparent = *Slic3r::GUI::BitmapCache().load_svg("transparent", size, size);
-            if (transparent.GetHeight() != size) transparent = *Slic3r::GUI::BitmapCache().load_svg("transparent", size, size);
-            wxPoint pt(0, 0);
-            while (pt.x < icon_width) {
-                dc.DrawBitmap(transparent, pt);
-                pt.x += size;
-            }
-            clr.SetRGB(0xffffff); // for text color
+        if (alpha) {
+            // Choose text contrast from the color composited over the checkerboard's average shade.
+            const int opacity = clr.Alpha();
+            auto composite = [opacity](unsigned char channel) { return (channel * opacity + 236 * (255 - opacity) + 127) / 255; };
+            clr = wxColour(composite(clr.Red()), composite(clr.Green()), composite(clr.Blue()));
             dc.SetBrush(*wxTRANSPARENT_BRUSH);
         } else {
             dc.SetBackground(wxBrush(clr));

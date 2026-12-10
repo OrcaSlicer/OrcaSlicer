@@ -1,4 +1,5 @@
 #include "IMSlider.hpp"
+#include "slic3r/GUI/SyntheticInput.hpp"
 #include "GUI_App.hpp"
 #include "GUI.hpp"
 #include "NotificationManager.hpp"
@@ -276,8 +277,6 @@ void IMSlider::SetTicksValues(const Info &custom_gcode_per_print_z)
         return;
     }
 
-    static bool last_spiral_vase_status = false;
-
     const bool was_empty = m_ticks.empty();
 
     m_ticks.ticks.clear();
@@ -291,14 +290,6 @@ void IMSlider::SetTicksValues(const Info &custom_gcode_per_print_z)
         if (!wxGetApp().plater()->only_gcode_mode() && !wxGetApp().plater()->using_exported_file())
         {
             m_ticks.erase_all_ticks_with_code(ToolChange);
-            post_ticks_changed_event();
-        }
-    }
-
-    if (last_spiral_vase_status != m_is_spiral_vase) {
-        last_spiral_vase_status = m_is_spiral_vase;
-        if (!m_ticks.empty()) {
-            m_ticks.ticks.clear();
             post_ticks_changed_event();
         }
     }
@@ -372,10 +363,7 @@ void IMSlider::SetModeAndOnlyExtruder(const bool is_one_extruder_printed_model, 
 
     m_is_wipe_tower = m_mode != SingleExtruder;
 
-    auto config = wxGetApp().preset_bundle->full_config();
-    m_is_spiral_vase = config.option<ConfigOptionBool>("spiral_mode")->value;
-
-    m_can_change_color = can_change_color && !m_is_spiral_vase;
+    m_can_change_color = can_change_color;
 
     // close opened menu window after reslice
     m_show_menu = false;
@@ -406,10 +394,12 @@ void IMSlider::post_ticks_changed_event(Type type)
     m_is_need_post_tick_changed_event = true;
 }
 
-void IMSlider::add_custom_gcode(std::string custom_gcode)
+void IMSlider::add_custom_gcode(std::string custom_gcode, int tick)
 {
-    if (m_selection == ssUndef) return;
-    const int tick = m_selection == ssLower ? m_lower_value : m_higher_value;
+    if (tick < 0) {
+        if (m_selection == ssUndef) return;
+        tick = m_selection == ssLower ? m_lower_value : m_higher_value;
+    }
 
     const auto it = m_ticks.ticks.find(TickCode{ tick });
 
@@ -421,14 +411,16 @@ void IMSlider::add_custom_gcode(std::string custom_gcode)
     post_ticks_changed_event(Custom);
 }
 
-void IMSlider::add_code_as_tick(Type type, int selected_extruder)
+bool IMSlider::add_code_as_tick(Type type, int selected_extruder, int tick)
 {
-    if (m_selection == ssUndef) return;
-    const int tick = m_selection == ssLower ? m_lower_value : m_higher_value;
+    if (tick < 0) {
+        if (m_selection == ssUndef) return false;
+        tick = m_selection == ssLower ? m_lower_value : m_higher_value;
+    }
 
     if (!check_ticks_changed_event(type)) {
         BOOST_LOG_TRIVIAL(trace) << "check ticks change event false";
-        return;
+        return false;
     }
 
     if (type == ColorChange && gcode(ColorChange).empty()) GUI::wxGetApp().plater()->get_notification_manager()->push_notification(GUI::NotificationType::EmptyColorChangeCode);
@@ -438,14 +430,15 @@ void IMSlider::add_code_as_tick(Type type, int selected_extruder)
 
     if (it == m_ticks.ticks.end()) {
         // try to add tick
-        if (!m_ticks.add_tick(tick, type, extruder, m_values[tick])) return;
+        if (!m_ticks.add_tick(tick, type, extruder, m_values[tick])) return false;
     } else if (type == ToolChange || type == ColorChange) {
         // try to switch tick code to ToolChange or ColorChange accordingly
-        if (!m_ticks.switch_code_for_tick(it, type, extruder)) return;
+        if (!m_ticks.switch_code_for_tick(it, type, extruder)) return false;
     } else
-        return;
+        return false;
 
     post_ticks_changed_event(type);
+    return true;
 }
 
 void IMSlider::delete_tick(const TickCode& tick) {
@@ -520,6 +513,11 @@ void IMSlider::draw_background_and_groove(const ImRect& bg_rect, const ImRect& g
     ImGui::RenderFrame(groove.Min, groove.Max, groove_col, false, 0.5 * groove.GetWidth());
 }
 
+bool IMSlider::is_dragging() const
+{
+    return GImGui != nullptr && m_imgui_id != 0 && GImGui->ActiveId == m_imgui_id && GImGui->IO.MouseDown[0];
+}
+
 bool IMSlider::horizontal_slider(const char* str_id, int* value, int v_min, int v_max, const ImVec2& size, float scale)
 {
     ImGuiWindow* window = ImGui::GetCurrentWindow();
@@ -528,6 +526,7 @@ bool IMSlider::horizontal_slider(const char* str_id, int* value, int v_min, int 
 
     ImGuiContext& context = *GImGui;
     const ImGuiID id = window->GetID(str_id);
+    m_imgui_id = id;
 
     const ImVec2 pos = window->DC.CursorPos;
     const ImRect draw_region(pos, pos + size);
@@ -920,6 +919,7 @@ bool IMSlider::vertical_slider(const char* str_id, int* higher_value, int* lower
 
     ImGuiContext& context = *GImGui;
     const ImGuiID id = window->GetID(str_id);
+    m_imgui_id = id;
 
     const ImVec2 pos = window->DC.CursorPos;
     const ImRect draw_region(pos, pos + size);
@@ -1659,14 +1659,14 @@ void IMSlider::on_mouse_wheel(wxMouseEvent& evt) {
     wheel = wheel > 0 ? 1.0f : -1.0f;
 
 #ifdef __WXOSX__
-    if (wxGetKeyState(WXK_SHIFT)) {
+    if (Slic3r::GUI::get_key_state(WXK_SHIFT)) {
         wheel *= -5;
     }
-    else if (wxGetKeyState(WXK_RAW_CONTROL)) {
+    else if (Slic3r::GUI::get_key_state(WXK_RAW_CONTROL)) {
         wheel *= 5;
     }
 #else
-    if (wxGetKeyState(WXK_COMMAND) || wxGetKeyState(WXK_SHIFT))
+    if (Slic3r::GUI::get_key_state(WXK_COMMAND) || Slic3r::GUI::get_key_state(WXK_SHIFT))
         wheel *= 5;
 #endif
     if (is_horizontal()) {
@@ -1792,9 +1792,9 @@ double IMSlider::get_double_value(const SelectedSlider &selection)
     return m_values[selection == ssLower ? m_lower_value : m_higher_value];
 }
 
-int IMSlider::get_tick_from_value(double value, bool force_lower_bound /* = false*/)
+int IMSlider::get_tick_from_value(double value, bool force_lower_bound /* = false*/) const
 {
-    std::vector<double>::iterator it;
+    std::vector<double>::const_iterator it;
     if (m_is_wipe_tower && !force_lower_bound)
         it = std::find_if(m_values.begin(), m_values.end(), [value](const double &val) { return fabs(value - val) <= epsilon(); });
     else

@@ -312,3 +312,68 @@ test("Native focus hook waits for initialization and preserves active partial ed
   await page.locator("#rValue").press("Escape");
   assert.equal(await count(page, "cancel"), 1);
 });
+
+test("Native screen sampling replaces RGB, keeps alpha and is cancellable", options, async t => {
+  const {page, ready, send} = await open(t);
+  assert.equal(await send({...init(ready, false, true), can_sample_screen: "yes"}), false);
+  assert.equal(await send({...init(ready, false, true), can_sample_screen: true}), true);
+  const button = page.locator("#eyedropperBtn");
+  assert.equal(await button.isVisible(), true);
+  await button.click();
+  assert.equal(await page.evaluate(() => messages.at(-1).command), "sample_screen");
+  assert.equal(await button.getAttribute("aria-pressed"), "true");
+  await button.click();
+  assert.equal(await count(page, "sample_screen"), 1, "no second request while the loupe is open");
+  assert.equal(await send({command: "sampled_color", page_id: ready.page_id, picked: true, rgb: [256, 0, 0]}), false);
+  assert.equal(await send({command: "sampled_color", page_id: "stale", picked: true, rgb: [1, 2, 3]}), false);
+  assert.equal(await send({command: "sampled_color", page_id: ready.page_id, picked: true, rgb: [0x12, 0xAB, 0xEF]}), true);
+  assert.equal(await button.getAttribute("aria-pressed"), "false");
+  assert.deepEqual(await page.evaluate(() => ColorPickerDialog.exportSelection()), {type: "solid", colors: ["#12ABEF67"]});
+  await button.click();
+  assert.equal(await send({command: "sampled_color", page_id: ready.page_id, picked: false}), true);
+  assert.equal(await button.getAttribute("aria-pressed"), "false");
+  assert.deepEqual(await page.evaluate(() => ColorPickerDialog.exportSelection()), {type: "solid", colors: ["#12ABEF67"]});
+});
+
+test("The eyedropper stays hidden without a native sampler, even where the WebView has EyeDropper", options, async t => {
+  const {page, ready, send} = await open(t);
+  await page.evaluate(() => { window.EyeDropper = class { async open() { return {sRGBHex: "#336699"}; } }; });
+  assert.equal(await send(init(ready)), true);
+  assert.equal(await page.locator("#eyedropperBtn").isVisible(), false);
+  await page.locator("#eyedropperBtn").evaluate(element => element.click());
+  assert.equal(await count(page, "sample_screen"), 0);
+});
+
+test("Solid adds co-extruded color blocks only where the caller allows multi-color selections", options, async t => {
+  for (const coextruded of [false, true]) {
+    const {page, ready, send} = await open(t);
+    const payload = init(ready, true, true);
+    assert.equal(await send({...payload, options: {...payload.options, allow_gradient: coextruded, max_gradient_colors: 7}}), true);
+    assert.equal(await page.locator("#modeSwitch").isChecked(), false);
+    assert.equal(await page.locator("#gradientCtrlBar").isVisible(), coextruded, "Solid shows its color bar only with co-extruded colors");
+    if (!coextruded) continue;
+    assert.equal(await page.locator("#gradientRemove").isVisible(), false, "a single solid color has nothing to remove");
+    await page.locator("#gradientAdd").click();
+    await page.locator("#gradientAdd").click();
+    const thumbs = await page.locator(".gradient-thumb").evaluateAll(elements => elements.map(element => {
+      const rect = element.getBoundingClientRect(), track = element.parentElement.getBoundingClientRect();
+      return Math.round((rect.left + rect.width / 2 - track.left) / track.width * 100);
+    }));
+    assert.deepEqual(thumbs, [17, 50, 83], "each color block's thumb sits in the middle of its block");
+    // A click on the track selects the color block under the pointer.
+    const box = await page.locator("#gradientStops").boundingBox();
+    await page.mouse.click(box.x + box.width * 0.05, box.y + box.height / 2);
+    assert.equal(await page.locator(".gradient-thumb").first().getAttribute("aria-pressed"), "true");
+    await page.locator("#hexInput").fill("112233");
+    const selection = await page.evaluate(() => ColorPickerDialog.exportSelection());
+    assert.equal(selection.type, "coextruded");
+    assert.equal(selection.colors.length, 3);
+    assert.equal(selection.colors[0], "#11223367");
+    await page.locator("label[for=modeSwitch]").click();
+    assert.deepEqual(await page.evaluate(() => ColorPickerDialog.exportSelection()), {...selection, type: "gradient"});
+    await page.locator("label[for=modeSwitch]").click();
+    assert.deepEqual(await page.evaluate(() => ColorPickerDialog.exportSelection()), selection, "the colors carry over and back");
+    await page.locator("#confirmBtn").click();
+    assert.deepEqual(await page.evaluate(() => messages.at(-1)), {command: "confirm", page_id: ready.page_id, selection});
+  }
+});

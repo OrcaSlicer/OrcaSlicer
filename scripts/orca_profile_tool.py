@@ -7,11 +7,13 @@ usage: python scripts/orca_profile_tool.py <command> [options]
 commands:
   check            validate the whole tree -- what CI runs
   fix-variant      resize the variant arrays check rejects
-  generate-id      write the filament_id / setting_id each profile's identity implies
+  generate-id      write the filament_id / setting_id / model_id each identity implies
   normalize        rewrite profile files into their canonical shape
   trim             delete profile files no <vendor>.json list references
   update-index     regenerate the *_list sections of <vendor>.json
   legacy-compat    write the printers user presets can be migrated back to
+  gcode-diff       print a readable markdown diff of changed custom G-code
+  version-check    fail unless every changed bundle's version was bumped
 
 options shared by several commands:
   --vendor VENDOR      act on one vendor bundle only; repeatable, empty means all
@@ -34,8 +36,8 @@ the current index and can delete newly added, unindexed presets.
 Run from anywhere; "python scripts/orca_profile_tool.py --help" repeats this list
 and "... <command> --help" documents one command in full.
 
-The two id rules are the heart of it. Both ids are pure functions of the thing
-they name, so nothing here is ever invented: the tool only writes the id the
+The three id rules are the heart of it. Each id is a pure function of the thing
+it names, so nothing here is ever invented: the tool only writes the id the
 rules below already imply, and a tree that already satisfies them is left
 untouched.
 
@@ -83,8 +85,24 @@ setting_id policy (see AGENTS.md "Critical Constraints"):
     base / template profiles do not.
   * Bambu (BBL) owns the authoritative "G*" setting_id space and is the only
     reserved vendor: its setting_ids are never rewritten, which keeps
-    Bambu-synced presets backward compatible. That exemption is setting_id's
-    alone — BBL's filament_ids are minted like every other vendor's.
+    Bambu-synced presets backward compatible. BBL's filament_ids are minted
+    like every other vendor's.
+
+model_id policy:
+  * model_id is a PRINTER MODEL id, the one devices, printer agents, OPCP
+    discovery and Orca's cloud services match a printer by. Outside BBL it is
+    readable and a pure function of the model's bundle and name:
+        model_id = slug(<vendor folder>) + "-" + slug(<model name>)
+    where slug lower-cases to ASCII, reads "+" as "plus", keeps a dot only
+    between digits and joins the remaining words with "-". Prusa's "Prusa MK4S"
+    is "prusa-prusa-mk4s". Renaming a model or moving it to another bundle
+    changes the id BY DESIGN.
+  * BBL keeps the codes its printers report about themselves (N1, BL-P001),
+    which resources/printers/<model_id>.json is named after; the tool never
+    writes them and check only requires one.
+  * Ids are unique across the tree ignoring case, so two names in one bundle
+    that differ only by punctuation are an error check reports; the remedy is
+    a rename.
 
 The effective-id resolution below is loader-faithful (PresetBundle.cpp
 load_vendor_configs_from_json): own filament_id key, else walk `inherits` within
@@ -94,12 +112,16 @@ parent in the OFL map. filament_vendor / filament_type resolve the same way.
 """
 
 import argparse
+import difflib
 import functools
+import html
 import json
 import os
 import posixpath
 import re
+import subprocess
 import sys
+import unicodedata
 import uuid
 from collections import Counter, defaultdict
 from pathlib import Path
@@ -129,8 +151,9 @@ OFL = "OrcaFilamentLibrary"
 # not a vendor bundle, so an unscoped pass leaves it alone.
 USER_DIR = "user"
 
-# Bambu (BBL) is the only vendor exempt from the setting_id rule: it keeps its
-# authoritative "G*" cloud ids. No vendor is exempt from the filament_id rule.
+# Bambu (BBL) is the only vendor exempt from the setting_id rule, keeping its
+# authoritative "G*" cloud ids, and from the model_id rule, keeping the model
+# codes its printers report. No vendor is exempt from the filament_id rule.
 RESERVED_VENDORS = {"BBL"}
 
 # The profile types that carry a setting_id; the subdir name is also the type
@@ -192,6 +215,7 @@ VECTOR_KEYS = {
 
 PRINT_CONFIG_CPP = os.path.normpath(
     os.path.join(SCRIPTS_DIR, "..", "src", "libslic3r", "PrintConfig.cpp"))
+TAB_CPP = os.path.normpath(os.path.join(SCRIPTS_DIR, "..", "src", "slic3r", "GUI", "Tab.cpp"))
 
 
 @functools.lru_cache(maxsize=None)
@@ -292,6 +316,7 @@ _JSON_STR = r'"(?:[^"\\]|\\.)*"'
 
 GENERATE_CMD = "python scripts/orca_profile_tool.py generate-id"
 SETTING_ID_CMD = '"python scripts/orca_profile_tool.py generate-id --setting-id"'
+MODEL_ID_CMD = '"python scripts/orca_profile_tool.py generate-id --model-id"'
 BAMBU_MAP_HINT = 'regenerate the map with "python scripts/update_bambu_filament_ids.py" and commit the diff for maintainer review'
 NORMALIZE_HINT = 'try "python scripts/orca_profile_tool.py normalize" to fix common issues automatically'
 
@@ -313,11 +338,11 @@ REMEDY_HINTS = {
 }
 
 
-def print_error(msg):
-    print(f"\033[91m[ERROR]\033[0m {msg}")  # Red
+def print_error(msg, file=None):
+    print(f"\033[91m[ERROR]\033[0m {msg}", file=file)  # Red
 
-def print_warning(msg):
-    print(f"\033[93m[WARNING]\033[0m {msg}")  # Yellow
+def print_warning(msg, file=None):
+    print(f"\033[93m[WARNING]\033[0m {msg}", file=file)  # Yellow
 
 def print_info(msg):
     print(f"\033[94m[INFO]\033[0m {msg}")  # Blue
@@ -383,6 +408,27 @@ def generate_filament_id(filament_vendor, filament_type, filament_name):
     key = f"filament_product/{filament_vendor}/{filament_type}/{filament_name}"
     u = uuid.uuid5(FILAMENT_ID_NAMESPACE, key)
     return "OF" + _base62_tail(int.from_bytes(u.bytes, "big"), FILAMENT_ID_LENGTH)
+
+
+def _model_id_slug(text):
+    """Lower-case ASCII words joined by "-": "+" reads as "plus", and a dot is
+    kept only between digits, so "2.4" stays distinct from "24"."""
+    text = (unicodedata.normalize("NFKD", text).encode("ascii", "ignore")
+            .decode("ascii").lower().replace("+", " plus "))
+    text = re.sub(r"(?<=\d)\.(?=\d)", "\0", text)
+    return re.sub(r"[^a-z0-9\0]+", "-", text).strip("-").replace("\0", ".")
+
+
+def generate_model_id(vendor, name):
+    """Readable model_id for a printer model: "<vendor>-<name>", slugged.
+
+    Prusa's "Prusa MK4S" mints "prusa-prusa-mk4s". The bundle prefix names the
+    vendor in every id, and the whole id is a pure function of (bundle, model
+    name), so renaming a model or moving it to another bundle changes its id.
+    Returns "" when the name slugs to nothing.
+    """
+    name_slug = _model_id_slug(name)
+    return f"{_model_id_slug(vendor)}-{name_slug}" if name_slug else ""
 
 
 # ---------------------------------------------------------------------------
@@ -929,6 +975,27 @@ def check_setting_id_uniqueness(profiles_dir):
     return errors
 
 
+def iter_machine_models(profiles_dir):
+    """Yield (vendor, relative path, data) for every machine_model file in the tree.
+
+    Walks the files on disk, indexed or not, so a cross-vendor check also sees a
+    model whose index entry has not landed yet.
+    """
+    for vendor in list_profile_dirs(profiles_dir):
+        for path, _sub in iter_profile_files(os.path.join(profiles_dir, vendor)):
+            if os.path.basename(path) in NON_PROFILE_FILES:
+                continue
+            try:
+                data = load_json(path)
+            except (ValueError, OSError):
+                # Parse failures are reported by the checks that walk the same
+                # files; reporting them here too would double-count.
+                continue
+            if isinstance(data, dict) and data.get("type") == "machine_model":
+                yield (vendor, os.path.relpath(path, profiles_dir).replace(os.sep, "/"),
+                       data)
+
+
 def check_machine_model_name_uniqueness(profiles_dir):
     """No two bundles may declare a machine_model with the same name.
 
@@ -949,22 +1016,10 @@ def check_machine_model_name_uniqueness(profiles_dir):
     """
     errors = 0
     owners = defaultdict(list)  # model name -> [relative path]
-    for vendor in list_profile_dirs(profiles_dir):
-        for path, _sub in iter_profile_files(os.path.join(profiles_dir, vendor)):
-            if os.path.basename(path) in NON_PROFILE_FILES:
-                continue
-            try:
-                data = load_json(path)
-            except (ValueError, OSError):
-                # Parse failures are reported by the checks that walk the same
-                # files; reporting them here too would double-count.
-                continue
-            if not isinstance(data, dict) or data.get("type") != "machine_model":
-                continue
-            name = data.get("name")
-            if name:
-                owners[name].append(
-                    os.path.relpath(path, profiles_dir).replace(os.sep, "/"))
+    for _vendor, rel, data in iter_machine_models(profiles_dir):
+        name = data.get("name")
+        if name:
+            owners[name].append(rel)
 
     for name, paths in sorted(owners.items()):
         if len(paths) < 2:
@@ -975,6 +1030,76 @@ def check_machine_model_name_uniqueness(profiles_dir):
             f'({", ".join(sorted(paths))}); a machine model name is global, so the '
             f"printer type resolves to whichever bundle is seen first and the Add "
             f"Printer list shows it twice - rename or delete the duplicate")
+    return errors
+
+
+def check_machine_model_ids(profiles_dir):
+    """Every machine_model carries the model_id its bundle and name mint.
+
+    model_id is a printer model's identity outside the profiles:
+    Preset::get_printer_type returns it, the send dialog and filament sync compare
+    it with a connected printer's type, printer agents save it with each printer
+    the user adds, OPCP printers report it in discovery, and OrcaSonar and
+    OrcaCloud look printer models up by it. So every model needs one, and no two
+    may share one.
+
+    Outside BBL the id is generate_model_id(vendor, name), so it is checked for
+    equality with that mint. BBL keeps the codes its printers report about
+    themselves (N1, BL-P001), which resources/printers/<model_id>.json is named
+    after; those are only required to be present. Uniqueness, over the whole tree,
+    ignores case: case-insensitive file systems fold per-id file names, and an id
+    is typed by hand when a printer is set up.
+
+    Cross-vendor by nature, so it always runs over the whole tree, never narrowed
+    by --vendor. Returns the error count.
+    """
+    errors = 0
+    owners = defaultdict(list)  # lower-cased model_id -> [(model_id, relative path)]
+    for vendor, rel, data in iter_machine_models(profiles_dir):
+        name = data.get("name")
+        model_id = data.get("model_id")
+        where = f'{rel}: machine_model "{name or ""}"'
+        if vendor in RESERVED_VENDORS:
+            if not isinstance(model_id, str) or not model_id.strip():
+                errors += 1
+                print_error(f"{where} has no model_id; a {vendor} model carries the "
+                            f"code its printers report about themselves")
+                continue
+        elif isinstance(name, str) and name:
+            expected = generate_model_id(vendor, name)
+            if not expected:
+                errors += 1
+                print_error(f"{where} has a name that gives no model_id; name it "
+                            f"with ASCII letters or digits")
+                continue
+            if model_id is None or (isinstance(model_id, str) and not model_id.strip()):
+                errors += 1
+                print_error(f'{where} needs the model_id "{expected}", which its bundle '
+                            f"and name give; run {MODEL_ID_CMD} or paste it")
+                continue
+            if model_id != expected:
+                errors += 1
+                # A rename is the one legitimate way to get here, and its cost is
+                # invisible in the diff, so the message names it.
+                print_error(f"{where} has the model_id {json.dumps(model_id)} but its "
+                            f'bundle and name give "{expected}"; run {MODEL_ID_CMD} or '
+                            f"paste it. If you renamed the model, the new id is "
+                            f"expected: printers users added with the old id must be "
+                            f"added again")
+                continue
+        else:
+            continue  # a model with no name is reported by the name checks
+        owners[model_id.lower()].append((model_id, rel))
+
+    for _key, entries in sorted(owners.items()):
+        if len(entries) < 2:
+            continue
+        errors += 1
+        spellings = " / ".join(sorted({model_id for model_id, _rel in entries}))
+        files = ", ".join(sorted(rel for _model_id, rel in entries))
+        print_error(f'model_id "{spellings}" is shared by {len(entries)} machine '
+                    f"models ({files}); a model_id identifies one printer model "
+                    f"across all bundles, ignoring case - rename one of the models")
     return errors
 
 
@@ -1996,11 +2121,12 @@ def check_profiles(profiles_dir=PROFILES_DIR, vendors=None, strict=False):
         if remedies[category]:
             print_warning(f"{remedies[category]} {hint}")
 
-    # Cross-vendor checks: setting_id and machine_model name uniqueness and the
-    # whole filament_id state, all validated over the entire tree regardless of
-    # --vendor.
+    # Cross-vendor checks: setting_id uniqueness, machine_model names and
+    # model_ids, and the whole filament_id state, all validated over the entire
+    # tree regardless of --vendor.
     errors_found += check_setting_id_uniqueness(profiles_dir)
     errors_found += check_machine_model_name_uniqueness(profiles_dir)
+    errors_found += check_machine_model_ids(profiles_dir)
     errors_found += check_filament_ids(profiles_dir)
 
     print("\n==================== SUMMARY ====================")
@@ -2460,22 +2586,95 @@ def generate_setting_ids(profiles_dir=PROFILES_DIR, vendors=None, dry_run=False,
     return files_changed, errors
 
 
-def run_generate_id(profiles_dir, vendors, filament_id, setting_id, dry_run):
+def generate_model_ids(profiles_dir=PROFILES_DIR, vendors=None, dry_run=False,
+                       changed_paths=None):
+    """Make every machine_model carry the model_id its bundle and name mint.
+
+    BBL's models are left alone: they keep the codes their printers report.
+    `changed_paths`, when a set is passed, collects the files that changed.
+    Returns (files_changed, errors).
+    """
+    _utf8_console()
+    profiles_dir = str(profiles_dir)
+    names = list_profile_dirs(profiles_dir)
+    if vendors is not None:
+        wanted = set(vendors)
+        unknown = sorted(wanted - set(names))
+        if unknown:
+            for v in unknown:
+                print_error(f'unknown vendor "{v}" in {profiles_dir}')
+            return 0, len(unknown)
+        names = [v for v in names if v in wanted]
+        for v in sorted(wanted & RESERVED_VENDORS):
+            print_info(f"{v} keeps the model_ids its printers report")
+
+    verb = "would " if dry_run else ""
+    files_changed = errors = 0
+    for vendor in names:
+        if vendor in RESERVED_VENDORS:
+            continue
+        for path, _sub in iter_profile_files(os.path.join(profiles_dir, vendor)):
+            if os.path.basename(path) in NON_PROFILE_FILES:
+                continue
+            try:
+                data = load_json(path)
+            except (ValueError, OSError) as e:
+                print_error(f"unreadable profile {path}: {e}")
+                errors += 1
+                continue
+            if not isinstance(data, dict) or data.get("type") != "machine_model":
+                continue
+            name = data.get("name")
+            new_id = generate_model_id(vendor, name) if isinstance(name, str) else ""
+            if not new_id:
+                print_error(f"machine_model has no name that gives a model_id: {path}")
+                errors += 1
+                continue
+            old_id = data.get("model_id")
+            if old_id == new_id:
+                continue
+            if old_id is None:
+                # After the last identifying key, so normalize's identity block stays
+                # a prefix of the file.
+                edit = lambda text, new=new_id: insert_key_line(
+                    text, "model_id", new, after=tuple(reversed(NORMALIZE_FIELD_ORDER)))
+            else:
+                edit = lambda text, new=new_id, old=old_id: replace_key_value(
+                    text, "model_id", new, old)
+            try:
+                _edit_profile(path, edit, dry_run)
+            except (OSError, RuntimeError, ValueError) as e:
+                print_error(str(e))
+                errors += 1
+                continue
+            files_changed += 1
+            if changed_paths is not None:
+                changed_paths.add(os.path.normpath(path))
+            rel = os.path.relpath(path, profiles_dir).replace(os.sep, "/")
+            print_info(f'{verb}update {rel}: model_id {json.dumps(old_id)} -> "{new_id}"')
+
+    print_info(f"model_ids assigned              : {files_changed}")
+    return files_changed, errors
+
+
+def run_generate_id(profiles_dir, vendors, filament_id, setting_id, model_id, dry_run):
     """The generate-id command: write the ids the tree's identities imply.
 
     Returns the process exit code.
     """
-    # Both by default. filament_id runs first so its keys are in place before the
-    # setting_id pass reads the files back.
-    do_filament = filament_id or not setting_id
-    do_setting = setting_id or not filament_id
-    changed = set()  # one file the two passes both touch is still one file
+    # All three by default, or only the one asked for. filament_id runs first so
+    # its keys are in place before the setting_id pass reads the files back.
+    everything = not (filament_id or setting_id or model_id)
+    changed = set()  # one file two passes both touch is still one file
     errors = 0
-    if do_filament:
+    if filament_id or everything:
         _n, e = generate_filament_ids(profiles_dir, vendors, dry_run, changed)
         errors += e
-    if do_setting:
+    if setting_id or everything:
         _n, e = generate_setting_ids(profiles_dir, vendors, dry_run, changed)
+        errors += e
+    if model_id or everything:
+        _n, e = generate_model_ids(profiles_dir, vendors, dry_run, changed)
         errors += e
 
     summary = (f"dry run: {len(changed)} file(s) would change; nothing written"
@@ -3210,6 +3409,384 @@ def run_legacy_compat(base_dir, profiles_dir, output, check):
 
 
 # ---------------------------------------------------------------------------
+# gcode-diff
+# ---------------------------------------------------------------------------
+
+# UTF-8 bytes, kept well under GitHub's 65,536-character comment limit.
+GCODE_DIFF_BUDGET = 60000
+# The file names a section's summary shows before "and N more".
+GCODE_DIFF_SUMMARY_FILES = 3
+
+GCODE_DIFF_HEADER = (
+    "## Custom G-code changes\n"
+    "\n"
+    "GitHub shows custom G-code in a profile as one long line, so below is a line by line "
+    "diff of each changed G-code or other text setting.\n")
+
+
+@functools.lru_cache(maxsize=None)
+def _text_option_keys():
+    """The string options PrintConfig.cpp defines as G-code or other multi-line text
+    (every *_gcode option, and every one it marks multiline, such as notes), plus the
+    ones Tab.cpp edits as code, such as filename_format."""
+    with open(PRINT_CONFIG_CPP, encoding="utf-8") as f:
+        source = f.read()
+    keys = set()
+    for body in re.split(r"\bdef\s*=\s*this->add(?:_nullable)?\(", source)[1:]:
+        match = re.match(r'"(\w+)",\s*coStrings?\b', body)
+        if match and (match.group(1).endswith("_gcode")
+                      or re.search(r"def->multiline\s*=\s*true", body)):
+            keys.add(match.group(1))
+    if "machine_start_gcode" not in keys:
+        raise RuntimeError(f"{PRINT_CONFIG_CPP} no longer defines machine_start_gcode")
+    # Tab.cpp only adds keys, so a missing file is not an error.
+    try:
+        with open(TAB_CPP, encoding="utf-8") as f:
+            gui = f.read()
+    except OSError:
+        gui = ""
+    keys.update(re.findall(r'get_option\("(\w+)"\);(?:(?!get_option\().)*?\bis_code\s*=\s*true',
+                           gui, re.DOTALL))
+    return frozenset(keys)
+
+
+def _git(cwd, *args, stdin=None):
+    return subprocess.run(["git", "-C", cwd, *args], input=stdin, check=True,
+                          capture_output=True).stdout
+
+
+def _blobs_at(profiles_dir, specs):
+    """{(ref, path): bytes, or None if not a file there} for (ref, path relative to
+    profiles_dir) pairs, all read by one git cat-file process."""
+    prefix = _git(profiles_dir, "rev-parse", "--show-prefix").decode("utf-8").strip()
+    out = _git(profiles_dir, "cat-file", "--batch",
+               stdin="".join(f"{ref}:{prefix}{rel}\n" for ref, rel in specs).encode("utf-8"))
+    blobs, pos = {}, 0
+    for spec in specs:
+        end = out.index(b"\n", pos)
+        header = out[pos:end]
+        pos = end + 1
+        # "<name> missing" and "<name> ambiguous" have no content; "<oid> <type> <size>" does.
+        if header.endswith((b" missing", b" ambiguous")):
+            blobs[spec] = None
+            continue
+        _oid, kind, size = header.split()
+        blobs[spec] = out[pos:pos + int(size)] if kind == b"blob" else None
+        pos += int(size) + 1
+    return blobs
+
+
+def _parse_profile(raw, rel, where):
+    """The JSON in raw, or None with a warning when it is absent or not JSON."""
+    if raw is None:
+        print_warning(f"{rel}: skipped, not found at {where}", file=sys.stderr)
+        return None
+    try:
+        return json.loads(raw.decode("utf-8-sig"))
+    except ValueError as e:
+        print_warning(f"{rel}: skipped, cannot read it at {where}: {e}", file=sys.stderr)
+        return None
+
+
+def _changed_profiles(profiles_dir, base, head):
+    """(old path, new path) of each JSON file under profiles_dir that differs between
+    base and head (the working tree, untracked files included, when None); the absent
+    side of an added or deleted file is None, and so is a side that is not JSON. Renames
+    are paired."""
+    out = _git(profiles_dir, "diff", "--name-status", "-z", "-M", "--relative", base,
+               *([head] if head else []), "--", ".")
+    fields = out.decode("utf-8").split("\0")
+    pairs, i = [], 0
+    while i + 1 < len(fields):
+        status = fields[i]
+        old = new = fields[i + 1]
+        if status[0] in "RC":
+            new = fields[i + 2]
+            i += 3
+        else:
+            i += 2
+        old = None if status[0] == "A" or not old.endswith(".json") else old
+        new = None if status[0] == "D" or not new.endswith(".json") else new
+        if old or new:
+            pairs.append((old, new))
+    if head is None:
+        out = _git(profiles_dir, "ls-files", "-z", "--others", "--exclude-standard", "--", ".")
+        pairs += [(None, rel) for rel in out.decode("utf-8").split("\0")
+                  if rel.endswith(".json") and rel.split("/")[0] != USER_DIR]
+    return pairs
+
+
+def _text_lines(value):
+    return [line.rstrip() for line in value.split("\n")] if value else []
+
+
+def _text_changes(old, new):
+    """(setting, unified diff) for every G-code or other text value that differs
+    between two profiles; a vector option with several values gives one per value."""
+    changes = []
+    for key in list(new) + [k for k in old if k not in new]:
+        a, b = _as_list(old.get(key, [])), _as_list(new.get(key, []))
+        if a == b or not all(isinstance(v, str) for v in a + b):
+            continue
+        if key not in _text_option_keys() and not any("\n" in v for v in a + b):
+            continue
+        width = max(len(a), len(b))
+        for i in range(width):
+            diff = list(difflib.unified_diff(
+                _text_lines(a[i] if i < len(a) else ""), _text_lines(b[i] if i < len(b) else ""),
+                lineterm=""))[2:]  # drops the ---/+++ file header
+            if diff:
+                changes.append((key if width == 1 else f"{key}[{i}]", "\n".join(diff)))
+    return changes
+
+
+def _gcode_diff_section(files, setting, diff):
+    # A fence longer than any backtick run in the G-code cannot be closed by it.
+    fence = "`" * max([3] + [len(run) + 1 for run in re.findall(r"`+", diff)])
+    # In <code>, the "@BBL" of a filament file name does not mention a GitHub user.
+    def code(text):
+        return f"<code>{html.escape(text, quote=False)}</code>"
+    names, listing = ", ".join(map(code, files)), ""
+    if len(files) > GCODE_DIFF_SUMMARY_FILES + 1:  # never "and 1 more"
+        listing = f"<p>{names}</p>\n\n"  # an HTML block, so markdown in names stays literal
+        names = (", ".join(map(code, files[:GCODE_DIFF_SUMMARY_FILES]))
+                 + f" and {len(files) - GCODE_DIFF_SUMMARY_FILES} more")
+    return (f"\n<details>\n<summary><b>{names} - {code(setting)} (click to expand)</b>"
+            f"</summary>\n\n{listing}{fence}diff\n{diff}\n{fence}\n\n</details>\n")
+
+
+def gcode_diff(profiles_dir, base, head=None, vendors=None):
+    """Markdown with one collapsed diff per changed G-code setting between base and
+    head, or "" when none changed. Files whose diff of a setting is identical share
+    one section. Cut to whole sections under GCODE_DIFF_BUDGET."""
+    pairs = [(old, new) for old, new in _changed_profiles(profiles_dir, base, head)
+             if not vendors or any(p and p.split("/")[0] in vendors for p in (old, new))]
+    specs = ([(base, old) for old, _ in pairs if old]
+             + [(head, new) for _, new in pairs if new and head])
+    blobs = _blobs_at(profiles_dir, specs) if specs else {}
+
+    def load(ref, rel):
+        if rel is None:
+            return {}
+        if ref:
+            return _parse_profile(blobs[(ref, rel)], rel, ref)
+        try:
+            return _parse_profile(Path(profiles_dir, rel).read_bytes(), rel, "the working tree")
+        except OSError as e:
+            print_warning(f"{rel}: skipped, cannot read it: {e}", file=sys.stderr)
+            return None
+
+    groups = {}  # (setting, diff) -> files, in the order git lists them
+    for old_rel, new_rel in pairs:
+        old, new = load(base, old_rel), load(head, new_rel)
+        if not isinstance(old, dict) or not isinstance(new, dict):
+            continue
+        for setting, diff in _text_changes(old, new):
+            groups.setdefault((setting, diff), []).append(new_rel or old_rel)
+    if not groups:
+        return ""
+
+    sections = [_gcode_diff_section(files, setting, diff)
+                for (setting, diff), files in groups.items()]
+    budget = GCODE_DIFF_BUDGET - len(GCODE_DIFF_HEADER.encode("utf-8"))
+    shown = 0
+    for section in sections:
+        budget -= len(section.encode("utf-8"))
+        if budget < 0:
+            break
+        shown += 1
+    note, hidden = "", len(sections) - shown
+    if hidden:
+        note = (f"\n{hidden} of {len(sections)} sections {'is' if hidden == 1 else 'are'} not "
+                "shown because the comment would be too long for GitHub. See the Files "
+                "changed tab for the rest.\n")
+    return GCODE_DIFF_HEADER + "".join(sections[:shown]) + note
+
+
+def _default_diff_base(profiles_dir, head):
+    for main in ("upstream/main", "origin/main"):
+        try:
+            return _git(profiles_dir, "merge-base", head or "HEAD", main).decode().strip()
+        except subprocess.CalledProcessError:
+            continue
+    raise RuntimeError("no --base given, and neither upstream/main nor origin/main exists")
+
+
+def run_gcode_diff(profiles_dir, vendors, base, head):
+    try:
+        markdown = gcode_diff(profiles_dir, base or _default_diff_base(profiles_dir, head),
+                              head, vendors)
+    # UnicodeDecodeError means git listed a file name that is not UTF-8.
+    except (OSError, RuntimeError, UnicodeDecodeError, subprocess.CalledProcessError) as e:
+        stderr = getattr(e, "stderr", None)
+        print_error(stderr.decode(errors="replace").strip() if stderr else str(e), file=sys.stderr)
+        return 1
+    sys.stdout.write(markdown)
+    return 0
+
+
+# ---------------------------------------------------------------------------
+# version-check
+# ---------------------------------------------------------------------------
+
+# What the app's Semver::parse reads: three or four dot-separated numbers. Bundles write
+# four, MM.mm.pp.bb, and the OTA profile update's asset name requires all four.
+VERSION_RE = re.compile(r"^\d+\.\d+\.\d+(?:\.\d+)?$")
+# The files a version-check error names before "and N more".
+VERSION_CHECK_SUMMARY_FILES = 3
+
+
+def _version_key(version):
+    """The version as the app orders it, or None when it does not parse. The fourth
+    component is folded into the third (patch * 100 + build), so 02.04.00.100 is not
+    newer than 02.04.01.00."""
+    if not isinstance(version, str) or not VERSION_RE.match(version):
+        return None
+    parts = [int(part) for part in version.split(".")]
+    build = parts[3] if len(parts) == 4 else 0
+    return (parts[0], parts[1], parts[2] * 100 + build)
+
+
+def next_version(version):
+    """The version after this one, in its own notation: the last component plus one,
+    carrying .99 into the third (02.03.02.99 -> 02.03.03.00). A three-part version
+    gains the fourth component (1.0.0 -> 1.0.0.01)."""
+    parts = version.split(".")
+    if len(parts) == 3:
+        return version + ".01"
+    patch, build = int(parts[2]), int(parts[3]) + 1
+    if build > 99:
+        patch, build = patch + 1, 0
+    return ".".join((parts[0], parts[1], str(patch).zfill(len(parts[2])),
+                     str(build).zfill(len(parts[3]))))
+
+
+def _changed_paths(profiles_dir, base, head):
+    """Every path under profiles_dir, relative to it, that differs between base and
+    head (the working tree, untracked files included, when None). Renames are not
+    paired, so a file moved between bundles changes both."""
+    out = _git(profiles_dir, "diff", "--name-only", "-z", "--no-renames", "--relative", base,
+               *([head] if head else []), "--", ".")
+    paths = [rel for rel in out.decode("utf-8").split("\0") if rel]
+    if head is None:
+        out = _git(profiles_dir, "ls-files", "-z", "--others", "--exclude-standard", "--", ".")
+        paths += [rel for rel in out.decode("utf-8").split("\0") if rel]
+    return paths
+
+
+def _is_dir_at(profiles_dir, ref, rel):
+    """Whether rel (relative to profiles_dir) is a directory at ref, or in the working
+    tree when ref is None."""
+    if ref is None:
+        return os.path.isdir(os.path.join(profiles_dir, rel))
+    prefix = _git(profiles_dir, "rev-parse", "--show-prefix").decode("utf-8").strip()
+    try:
+        return _git(profiles_dir, "cat-file", "-t", f"{ref}:{prefix}{rel}").strip() == b"tree"
+    except subprocess.CalledProcessError:
+        return False
+
+
+def _file_summary(files):
+    shown = ", ".join(files[:VERSION_CHECK_SUMMARY_FILES])
+    if len(files) > VERSION_CHECK_SUMMARY_FILES + 1:  # never "and 1 more"
+        return f"{shown} and {len(files) - VERSION_CHECK_SUMMARY_FILES} more"
+    return ", ".join(files)
+
+
+def version_check(profiles_dir, base, head=None, vendors=None):
+    """(bumped, errors) over the vendor bundles with a file that differs between base
+    and head: bumped lists (vendor, old version or None, new version, changed file
+    count) for each whose <Vendor>.json version at head is newer than at base (or that
+    base does not have); errors describes each whose version is unchanged, older,
+    missing, or not four numbers, and one whose index is gone while <Vendor>/ remains.
+    A top-level .json without a version and without a <Vendor>/ directory, such as
+    blacklist.json, is not a bundle; nor is one head deletes whole."""
+    files_by_vendor = defaultdict(list)
+    for rel in _changed_paths(profiles_dir, base, head):
+        top, sep, _ = rel.partition("/")
+        vendor = top if sep else (top[:-5] if top.endswith(".json") else "")
+        if vendor and vendor != USER_DIR and (not vendors or vendor in vendors):
+            files_by_vendor[vendor].append(rel)
+    if not files_by_vendor:
+        return [], []
+
+    specs = [(base, f"{vendor}.json") for vendor in files_by_vendor]
+    if head:
+        specs += [(head, f"{vendor}.json") for vendor in files_by_vendor]
+    blobs = _blobs_at(profiles_dir, specs)
+
+    def index_version(ref, vendor):
+        """(found, version) of <vendor>.json at ref, or in the working tree."""
+        if ref:
+            raw = blobs[(ref, f"{vendor}.json")]
+        else:
+            try:
+                raw = Path(profiles_dir, f"{vendor}.json").read_bytes()
+            except FileNotFoundError:
+                raw = None
+        if raw is None:
+            return False, None
+        try:
+            index = json.loads(raw.decode("utf-8-sig"))
+        except ValueError:
+            return True, None
+        return True, index.get("version") if isinstance(index, dict) else None
+
+    bumped, errors = [], []
+    where = head or "the working tree"
+    for vendor, files in sorted(files_by_vendor.items()):
+        found, new = index_version(head, vendor)
+        if not found:
+            if _is_dir_at(profiles_dir, head, vendor):
+                errors.append(f"{vendor}.json is missing in {where} while {vendor}/ still has "
+                              f"files; restore the index or delete the directory")
+            continue
+        if new is None:
+            if _is_dir_at(profiles_dir, head, vendor):
+                errors.append(f"{vendor}.json has no version in {where}, so the app never "
+                              f"installs the bundle; write one (MM.mm.pp.bb)")
+            continue
+        new_key = _version_key(new)
+        if new_key is None or new.count(".") != 3:
+            errors.append(f'{vendor}.json: version "{new}" in {where} is not four numbers '
+                          f"(MM.mm.pp.bb), which the profile update needs")
+            continue
+        found, old = index_version(base, vendor)
+        old_key = _version_key(old)
+        if old_key is None or new_key > old_key:
+            # No comparable base: a bundle base lacks, or whose index there has no
+            # usable version.
+            label = None if not found else ("no version" if old is None else str(old))
+            bumped.append((vendor, label, new, len(files)))
+        else:
+            what = (f"version {new} was not bumped" if new == old
+                    else f"version {new} is not newer than {old} at {base}")
+            count = f"{len(files)} file" + ("" if len(files) == 1 else "s")
+            errors.append(f"{vendor}.json: {what}, but {count} of the bundle changed "
+                          f"({_file_summary(files)}); bump it to {next_version(old)}")
+    return bumped, errors
+
+
+def run_version_check(profiles_dir, vendors, base, head):
+    try:
+        base = base or _default_diff_base(profiles_dir, head)
+        bumped, errors = version_check(profiles_dir, base, head, vendors)
+    # UnicodeDecodeError means git listed a file name that is not UTF-8.
+    except (OSError, RuntimeError, UnicodeDecodeError, subprocess.CalledProcessError) as e:
+        stderr = getattr(e, "stderr", None)
+        print_error(stderr.decode(errors="replace").strip() if stderr else str(e))
+        return 1
+    for vendor, old, new, count in bumped:
+        print(f"{vendor}: {old or 'new bundle'} -> {new}, {count} file"
+              f"{'' if count == 1 else 's'} changed")
+    for error in errors:
+        print_error(error)
+    if not bumped and not errors:
+        print(f"no profile bundle changed since {base}")
+    return 1 if errors else 0
+
+
+# ---------------------------------------------------------------------------
 # CLI
 # ---------------------------------------------------------------------------
 
@@ -3218,8 +3795,8 @@ examples:
   orca_profile_tool.py check
       validate the whole tree, exactly as CI does
   orca_profile_tool.py check --vendor Creality
-      the per-vendor checks for one bundle; setting_id and filament_id are
-      cross-vendor properties, so those two always cover the whole tree
+      the per-vendor checks for one bundle; setting_id, filament_id and model_id
+      are cross-vendor properties, so those always cover the whole tree
   orca_profile_tool.py generate-id
       give every profile the id its identity mints, in every vendor bundle
   orca_profile_tool.py generate-id --dry-run
@@ -3233,6 +3810,12 @@ examples:
   orca_profile_tool.py legacy-compat --base /tmp/v2.4.2/resources/profiles
       rewrite resources/info/legacy_compatible_printers.json against 2.4.2's
       profiles (git archive v2.4.2 resources/profiles | tar -x -C /tmp/v2.4.2)
+  orca_profile_tool.py gcode-diff > gcode.md
+      the changed custom G-code of the working tree since it left upstream/main,
+      as markdown with one collapsed diff per setting
+  orca_profile_tool.py version-check
+      fail unless every bundle the working tree changed since it left
+      upstream/main has a newer version in its <Vendor>.json
 
 after adding, renaming or deleting profile files, run in this order:
   normalize -> update-index -> generate-id -> check
@@ -3322,15 +3905,18 @@ def build_parser():
         "write the id each profile's identity implies",
         "Write the id every profile should carry: filament_id from each filament's\n"
         "(filament_vendor, filament_type, name) triple, setting_id from each preset's\n"
-        "(vendor, type, name). Idempotent and byte-preserving.\n"
+        "(vendor, type, name), model_id from each printer model's (vendor, name),\n"
+        "BBL's models excepted. Idempotent and byte-preserving.\n"
         "\n"
         "The id is a function of the triple alone, so a narrowed run writes exactly\n"
         "what a full one would; check reports whatever it left outside.")
     which = generate_cmd.add_mutually_exclusive_group()
     which.add_argument("--filament-id", action="store_true", dest="filament_id",
-                       help="write filament_id only, skipping setting_id")
+                       help="write filament_id only")
     which.add_argument("--setting-id", action="store_true", dest="setting_id",
-                       help="write setting_id only, skipping filament_id")
+                       help="write setting_id only")
+    which.add_argument("--model-id", action="store_true", dest="model_id",
+                       help="write model_id only")
 
     normalize_cmd = add(
         "normalize", [vendor_opt, type_opt, dry_run_opt, profiles_opt],
@@ -3387,6 +3973,37 @@ def build_parser():
     legacy_cmd.add_argument("--check", action="store_true",
                             help="fail if the map differs from what --base implies; write nothing")
 
+    gcode_cmd = add(
+        "gcode-diff", [vendor_opt, profiles_opt],
+        "print a readable markdown diff of changed custom G-code",
+        "Print, as markdown, a unified diff of every G-code or other multi-line\n"
+        "setting that differs between --base and --head in each changed profile\n"
+        "file, one collapsed section per setting. Files whose diff of a setting is\n"
+        "identical share a section. Trailing spaces are removed from every line, and\n"
+        "the output is cut to whole sections to fit a GitHub comment. Prints nothing\n"
+        "when no such setting changed. CI posts it on profile PRs.\n"
+        "\n"
+        "The settings are the *_gcode and multiline string options PrintConfig.cpp\n"
+        "defines, the options Tab.cpp edits as code (such as filename_format), and any\n"
+        "string value that spans several lines.")
+
+    version_cmd = add(
+        "version-check", [vendor_opt, profiles_opt],
+        "fail unless every changed bundle's version was bumped",
+        "Fail unless every vendor bundle with a file that differs between --base and\n"
+        "--head (<Vendor>.json, or anything under <Vendor>/) has, at --head, a version\n"
+        "in <Vendor>.json that is newer than at --base and written as four numbers\n"
+        "(MM.mm.pp.bb). A bundle --base does not have passes. The app installs a\n"
+        "bundled profile only when its version is newer than the installed one, and\n"
+        "the OTA profile update is named after it, so a change without a bump never\n"
+        "reaches users. CI runs it on profile PRs against the branch they merge into.")
+    for cmd in (gcode_cmd, version_cmd):
+        cmd.add_argument("--base", metavar="REF",
+                         help="compare against this git ref (default: the merge base "
+                              "with upstream/main, else origin/main)")
+        cmd.add_argument("--head", metavar="REF",
+                         help="compare this git ref (default: the working tree)")
+
     return parser
 
 
@@ -3418,10 +4035,16 @@ def main(argv=None):
 
     if args.command == "generate-id":
         return run_generate_id(profiles_dir, vendors, args.filament_id, args.setting_id,
-                               args.dry_run)
+                               args.model_id, args.dry_run)
 
     if args.command == "legacy-compat":
         return run_legacy_compat(args.base, profiles_dir, args.output, args.check)
+
+    if args.command == "gcode-diff":
+        return run_gcode_diff(profiles_dir, vendors, args.base, args.head)
+
+    if args.command == "version-check":
+        return run_version_check(profiles_dir, vendors, args.base, args.head)
 
     if args.command == "fix-variant":
         _changed, errors = fix_variant_arrays(profiles_dir, vendors, dry_run=args.dry_run,

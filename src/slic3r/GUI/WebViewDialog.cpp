@@ -4,6 +4,7 @@
 #include "I18N.hpp"
 #include "slic3r/GUI/GUI_App.hpp"
 #include "slic3r/GUI/MainFrame.hpp"
+#include "slic3r/GUI/SyntheticInput.hpp"
 #include "libslic3r_version.h"
 
 #include <boost/filesystem/path.hpp>
@@ -20,6 +21,8 @@
 #include "libslic3r/Utils.hpp"
 #include <wx/log.h>
 #include "libslic3r/Config.hpp"
+#include "slic3r/Utils/NetworkAgent.hpp"
+#include "Plater.hpp"
 #include <wx/filefn.h>
 #include <wx/filename.h>
 #include <sstream>
@@ -37,6 +40,8 @@
 #include <wx/toplevel.h>
 #include <wx/url.h>
 #include <wx/uri.h>
+#include <wx/menu.h>
+#include <wx/button.h>
 
 #include <slic3r/GUI/Widgets/WebView.hpp>
 #include <slic3r/GUI/Widgets/WebViewHostDialog.hpp>
@@ -65,7 +70,7 @@ namespace GUI {
 static const char *const kCloudUrl = "https://cloud.orcaslicer.com";
 // #LeftBoard in resources/web/homepage/css/home.css is a 262px column plus a 1px right
 // border; the homepage keeps that width as the nav column while the cloud pane is open.
-static const int kLeftNavWidth = 263;
+static const int kLeftNavWidth = 220 + 1; // 1px border
 
 // The home page's strings (resources/web/homepage), keyed by their data-i18n and T() ids.
 static json home_page_strings()
@@ -84,7 +89,7 @@ static json home_page_strings()
         {"recently_opened", _u8L("Recently opened")},
         {"clear_all", _u8L("Clear all")},
         {"remove", _u8L("Remove")},
-        {"open_containing_folder", _u8L("Open Containing Folder")},
+        {"show_in_folder", _u8L("Show in folder")},
     };
 }
 
@@ -304,6 +309,7 @@ void WebViewPanel::create_browser()
     // Created empty and loaded after the strings are added, so the first load already has them.
     m_browser = WebView::CreateWebView(this, wxEmptyString);
     m_browser->AddUserScript(wxString::FromUTF8(WebViewHostDialog::localized_strings_script(home_page_strings())));
+    m_browser->AddUserScript(wxString::FromUTF8(WebViewHostDialog::theme_user_script()));
     WebView::LoadUrl(m_browser, m_home_url);
     m_browser->Hide();
 }
@@ -568,6 +574,8 @@ void WebViewPanel::set_cloud_mode(bool on, const wxString& url, const wxString& 
         // Closing keeps the pane alive with its session, so re-opening does not have to sign in
         // again (guide §10). Nothing is cleared here.
         m_cloud_browser->Hide();
+        // A bundle subscribed in the pane never takes the focus from the main window, so ask for it here.
+        wxGetApp().request_subscriptions_fetch();
     }
     apply_cloud_layout(on && m_cloud_browser != nullptr);
 }
@@ -605,7 +613,7 @@ void WebViewPanel::load_url(wxString& url)
 {
     this->Show();
     this->Raise();
-    m_url->SetLabelText(url);
+    m_url->ChangeValue(url);
 
     if (wxGetApp().get_mode() == comDevelop)
         wxLogMessage(m_url->GetValue());
@@ -832,7 +840,7 @@ void WebViewPanel::SendDesignStaffpick(bool on)
 void WebViewPanel::OpenModelDetail(std::string id, NetworkAgent *agent)
 {
     std::string url;
-    if ((agent ? agent->get_model_mall_detail_url(&url, id) : get_model_mall_detail_url(&url, id)) == 0) 
+    if ((agent ? agent->get_model_mall_detail_url(&url, id, wxGetApp().get_printer_cloud_provider()) : get_model_mall_detail_url(&url, id)) == 0)
     {
         if (url.find("?") != std::string::npos) 
         { 
@@ -1129,7 +1137,7 @@ void WebViewPanel::OnToolsClicked(wxCommandEvent& WXUNUSED(evt))
     m_dev_tools->Check(m_browser->IsAccessToDevToolsEnabled());
 
     wxPoint position = ScreenToClient(wxGetMousePosition());
-    PopupMenu(m_tools_menu, position.x, position.y);
+    popup_menu(*this, *m_tools_menu, position);
 }
 
 void WebViewPanel::RunScript(const wxString& javascript)

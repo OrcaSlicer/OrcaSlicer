@@ -26,6 +26,7 @@
 #include <boost/filesystem/path.hpp>
 #include <boost/system/error_code.hpp>
 #include <catch2/catch_all.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 
@@ -69,8 +70,10 @@ namespace fs = boost::filesystem;
 
 namespace {
 
-// Brings the plugin system up, and tears it down explicitly at the end of the test, as
-// test_plugin_lifecycle.cpp does. Declare this FIRST in a test so it is destroyed last.
+// Brings the plugin system up for the duration of one test and tears the manager down at the end,
+// as test_plugin_lifecycle.cpp does. The interpreter is process-wide and finalized once by
+// PythonInterpreterRunEnd in slic3rutils_tests_main.cpp; CPython cannot be reinitialized after
+// Py_Finalize. Declare this FIRST in a test so it is destroyed last.
 struct ScopedPluginManager
 {
     // Before initialize(): the interpreter creates {data_dir}/python/packages and {data_dir}/log.
@@ -78,22 +81,14 @@ struct ScopedPluginManager
     bool          initialized = false;
 
     ScopedPluginManager() { initialized = PluginManager::instance().initialize(); }
-    ~ScopedPluginManager()
-    {
-        PluginManager::instance().shutdown();
-        PythonInterpreter::instance().shutdown();
-    }
+    ~ScopedPluginManager() { PluginManager::instance().shutdown(); }
 };
 
 // The app installs these in GUI_App::init_plugin_gui_wiring. Without an app the callbacks run inline
 // on the load worker, which is what lets the tests observe the registry right after the wait.
+// PluginManager::shutdown() drops every subscription, so each test installs these again.
 void install_resource_texture_wiring()
 {
-    static bool installed = false;
-    if (installed)
-        return;
-    installed = true;
-
     PluginManager& manager = PluginManager::instance();
     manager.subscribe_on_load_callback([](const std::string& plugin_key) {
         PluginResourceTextures::instance().on_plugin_register(plugin_key);
@@ -262,12 +257,10 @@ std::vector<unsigned char> make_gray_bmp(int width, int height, uint8_t value)
 // wxImageModule, which registers the standard handlers. wxInitAllImageHandlers() adds PNG, JPEG and
 // the rest but NOT the BMP handler, so a test binary without a wxApp must add the standard set too or
 // a .bmp texture cannot be loaded here at all.
+// Wx cleanup in another test removes every handler, and adding one that is already registered
+// does nothing.
 void ensure_wx_image_handlers()
 {
-    static bool initialized = false;
-    if (initialized)
-        return;
-    initialized = true;
     wxImage::InitStandardHandlers();
     wxInitAllImageHandlers();
 }
@@ -307,6 +300,26 @@ bool load_project(const std::string& path, Model& model, const ScopedTemporaryDi
     return loaded;
 }
 
+// A gray texture (".png", or ".bmp" for the decode fallback) whose full path is longer than the
+// 260-character MAX_PATH the Win32 APIs enforce when LongPathsEnabled is off. A 240-character name stays
+// under the NTFS 255 limit per component. It is written through extended_path(), as plugin extraction
+// writes it.
+fs::path write_long_path_texture(const fs::path& dir, const std::string& ext = ".png")
+{
+    const fs::path file = dir / (std::string(240, 'a') + ext);
+    REQUIRE(file.string().size() > 260);
+
+    ScopedTemporaryDir staging("tex-long-src");
+    const fs::path     source = staging.path() / ("src" + ext);
+    if (ext == ".bmp")
+        write_bytes(source, make_gray_bmp(4, 4, 128));
+    else
+        write_gray_png(source, 128);
+    fs::create_directories(dir);
+    fs::copy_file(source, extended_path(file));
+    return file;
+}
+
 } // namespace
 
 // ── Validation (collect_resource_texture_files, no Python) ──────────────────────────────────────
@@ -323,6 +336,41 @@ TEST_CASE("A texture file directly inside the plugin folder is listed", "[Plugin
     CHECK(error.empty());
     REQUIRE(files.size() == 1);
     CHECK(fs::path(files.front()).filename() == "grain.png");
+}
+
+TEST_CASE("A texture whose full path is longer than MAX_PATH is listed", "[PluginResourceTexture]")
+{
+    ScopedTemporaryDir root("tex-long");
+    const fs::path     file = write_long_path_texture(root.path() / "textures");
+
+    std::string error;
+    const std::vector<std::string> files =
+        collect_resource_texture_files((root.path() / "textures").string(), root.string(), error);
+
+    CHECK(error.empty());
+    REQUIRE(files.size() == 1);
+    CHECK(fs::path(files.front()).filename() == file.filename());
+
+    // ScopedTemporaryDir's plain remove_all cannot reach past MAX_PATH on Windows.
+    fs::remove(extended_path(file));
+}
+
+TEST_CASE("A texture whose full path is longer than MAX_PATH loads", "[PluginResourceTexture]")
+{
+    ensure_wx_image_handlers();
+    const std::string ext = GENERATE(".png", ".bmp");
+    ScopedTemporaryDir root("tex-long");
+    const fs::path     file = write_long_path_texture(root.path() / "textures", ext);
+
+    std::string error;
+    const auto  bytes = GUI::load_texture_image_data(file.string(), error);
+
+    CHECK(error.empty());
+    REQUIRE(bytes != nullptr);
+    CHECK_FALSE(bytes->empty());
+
+    // ScopedTemporaryDir's plain remove_all cannot reach past MAX_PATH on Windows.
+    fs::remove(extended_path(file));
 }
 
 TEST_CASE("A directory reached with a parent-directory escape is refused", "[PluginResourceTexture]")

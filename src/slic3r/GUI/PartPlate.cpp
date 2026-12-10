@@ -4,6 +4,7 @@
 #include <boost/algorithm/string/erase.hpp>
 #include <boost/algorithm/string/split.hpp>
 #include <boost/algorithm/string/classification.hpp>
+#include <boost/lexical_cast.hpp>
 #include <cstddef>
 #include <algorithm>
 #include "libslic3r/Color.hpp"
@@ -76,6 +77,8 @@
 #include "libslic3r/GCode/WipeTowerEstimate.hpp"
 #include "libslic3r/ClipperUtils.hpp"
 #include "libslic3r/BoundingBox.hpp"
+#include "libslic3r/ExclusionVolumeGeometry.hpp"
+#include "libslic3r/Tesselate.hpp"
 #include "libslic3r/Geometry.hpp"
 #include "libslic3r/GCode/ThumbnailData.hpp"
 #include "libslic3r/IMEXHelpers.hpp"
@@ -115,6 +118,7 @@
 #include "libslic3r/TriangleMesh.hpp"
 #include "slic3r/GUI/GLCanvas3D.hpp"
 #include "slic3r/GUI/GLModel.hpp"
+#include <nlohmann/json.hpp>
 
 class wxFont;
 
@@ -469,7 +473,7 @@ std::string PartPlate::get_effective_imex_mode() const
     std::string mode = get_imex_mode();
     if (mode != kImexPrimaryMode)
         return mode;
-    // wxGetApp() is not available headless -- see build_imex_cache_key, which guards on the
+    // wxGetApp() is not available headless -- see refresh_imex_layout_key, which guards on the
     // same thing. Nothing calls this from the CLI today; this keeps that from being fatal.
     if (!m_plater)
         return mode;
@@ -489,16 +493,14 @@ void PartPlate::set_imex_mode(const std::string& mode)
         m_config.set_key_value("imex_parallel_mode", new ConfigOptionString(mode));
     }
     update_slice_result_valid_state(false);
-    m_imex_zones_mode_cache = "\x01"; // force zone rebuild
-    m_imex_ghost_cache_key = "\x01";  // force ghost rebuild
+    m_imex_layout_key.reset(); // force zone and ghost rebuild
 }
 
 void PartPlate::reset_imex_mode()
 {
     m_config.erase("imex_parallel_mode");
     update_slice_result_valid_state(false);
-    m_imex_zones_mode_cache = "\x01";
-    m_imex_ghost_cache_key  = "\x01";
+    m_imex_layout_key.reset();
 }
 
 std::map<int,int> PartPlate::get_imex_head_filament_map() const
@@ -652,8 +654,29 @@ void PartPlate::calc_exclude_triangles(const ExPolygon &poly)
 {
     m_exclude_triangles.reset();
 
-    if (!init_model_from_poly(m_exclude_triangles, poly, GROUND_Z))
-		BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << ":Unable to create exclude triangles\n";
+    // ORCA improved logging of exclude area
+    const size_t count    = m_exclude_area.size();
+    const bool   is_valid = is_valid_bed_exclude_area(m_exclude_area);
+    const bool   drawn    = init_model_from_poly(m_exclude_triangles, poly, GROUND_Z);
+
+    if (drawn && is_valid)
+        BOOST_LOG_TRIVIAL(info)    << __FUNCTION__ << ": "
+                                   << "configured with " << count << " points";
+    else if (drawn)
+        BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << ": "
+                                   << count << " points do not form a simple polygon; exclude area drawn as is";
+    else if (count <= 1) // Empty, or the single-point default "0x0".
+        BOOST_LOG_TRIVIAL(info)    << __FUNCTION__ << ": "
+                                   << "not configured or has 1 point, exclude area not drawn";
+    else if (count < 3)
+        BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << ": "
+                                   << "has " << count << " points, at least 3 are needed to form an area; exclude area not drawn";
+    else if (!is_valid)
+        BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << ": "
+                                   << count << " points not forming an area or a simple polygon; exclude area not drawn";
+    else
+        BOOST_LOG_TRIVIAL(error)   << __FUNCTION__ << ": "
+                                   << "failed to triangulate a valid area with " << count << " points";
 }
 
 // Forward declaration (defined later in this file)
@@ -675,7 +698,6 @@ void PartPlate::calc_imex_zones()
     m_imex_margin_overlay.clear();
     m_imex_primary_zone_box = std::nullopt;
     m_imex_head_zone_centers.clear();
-    m_imex_primary_head = -1;
 
     if (!wxGetApp().preset_bundle)
         return;
@@ -692,7 +714,6 @@ void PartPlate::calc_imex_zones()
     const ImexZoneLayout layout = compute_imex_zone_layout(printer_cfg, get_imex_mode(),
                                                            process_mode, get_extents(m_shape));
 
-    m_imex_primary_head         = layout.primary_head;
     m_imex_head_zone_centers    = layout.head_zone_centers;
     m_imex_primary_zone_box     = layout.primary_zone_box;
     m_imex_secondary_zone_boxes = layout.secondary_zone_boxes;
@@ -734,62 +755,32 @@ void PartPlate::calc_imex_zones()
         push_zone_fill(m_imex_margin_overlay, b.min.x(), b.max.x(), b.min.y(), b.max.y());
 }
 
-// Build a cache key from the current IDEX/IQEX config options, or "" if IDEX/IQEX is off.
-// Reads per-plate mode from m_config first, falling back to the process preset.
-//
-// Inputs that contribute to the key (any change must invalidate the IMEX zone cache):
-//   - active_mode (per-plate or process-preset fallback)
-//   - imex_tools_per_gantry, imex_gantry_count                  (grid shape)
-//   - imex_tool_layout                                          (which corner tool 0 occupies)
-//   - imex_nozzle_clearance_x, imex_nozzle_clearance_y          (zone widths / collision strips)
-//   - imex_carriage_margin                                       (zone shrink)
-//   - the active mode's tool roster and its Primary head        (same name, different roster)
-//   - imex_firmware_managed_zones                               (suppresses ghost generation)
-//
-// IMPORTANT: if you add a printer config option that affects zone geometry, ghost transforms,
-// or collision strips, it MUST be incorporated here — otherwise ghost meshes and zone overlays
-// will go stale silently after a config change. Float values are scaled by 10 before integer
-// cast so 0.1 mm steps invalidate the cache; if you add a float option needing finer precision,
-// adjust the scale.
-std::string PartPlate::build_imex_cache_key() const
+void PartPlate::refresh_imex_layout_key()
 {
     // CLI / headless slice: no GUI_App is initialized, so `wxGetApp()` returns
     // memory that segfaults on member access. `m_plater` is set only by the GUI
-    // construction path; treat its absence as "no IMEX state to compute" and
-    // return an empty key. Same guard pattern used by calc_imex_ghosts.
-    if (!m_plater || !wxGetApp().preset_bundle)
-        return "";
-    const DynamicPrintConfig& printer_cfg = wxGetApp().preset_bundle->printers.get_edited_preset().config;
-    auto* is_imex_opt = printer_cfg.option<ConfigOptionBool>("is_imex");
-    if (!is_imex_opt || !is_imex_opt->value)
-        return "";
-    std::string active_mode = get_effective_imex_mode();
-    // Mode NAME alone is not printer identity: two presets can define the same mode
-    // name with different tool rosters/primary, and imex_firmware_managed_zones
-    // suppresses ghost generation entirely. Both shape the baked zone/ghost set, so
-    // key them directly (previously caught only incidentally, via the ghost key's
-    // since-removed pem entry).
-    std::string active_tools;
-    int         primary_phys = -1;
-    resolve_active_mode_tools(active_tools, primary_phys); // empty on failure — keyed as such
-    // imex_tool_layout decides which physical corner tool 0 occupies (flip_x / flip_y inside
-    // compute_imex_zone_layout), so every zone rectangle, collision strip and ghost offset moves
-    // when it changes while every other keyed field stays put. Without it the key is identical
-    // across a layout change and the baked zones go stale; that this currently appears to work is
-    // incidental -- some other path happens to rebuild -- not something to rely on.
-    // Geometry values go through imex_cfg_* so the key is built from the same numbers
-    // compute_imex_zone_layout() lays out with; a literal here could key on a value the layout
-    // never used.
-    return active_mode
-         + "|" + std::to_string(imex_cfg_int(printer_cfg, "imex_tools_per_gantry"))
-         + "x" + std::to_string(imex_cfg_int(printer_cfg, "imex_gantry_count"))
-         + "|ly" + std::to_string((int)imex_cfg_enum<ImexToolLayout>(printer_cfg, "imex_tool_layout"))
-         + "|cw" + std::to_string((int)(imex_cfg_float(printer_cfg, "imex_nozzle_clearance_x") * 10))
-         + "|ch" + std::to_string((int)(imex_cfg_float(printer_cfg, "imex_nozzle_clearance_y") * 10))
-         + "|mg" + std::to_string((int)(imex_cfg_float(printer_cfg, "imex_carriage_margin") * 10))
-         + "|t" + active_tools
-         + "|p" + std::to_string(primary_phys)
-         + "|fw" + (imex_cfg_bool(printer_cfg, "imex_firmware_managed_zones") ? "1" : "0");
+    // construction path; treat its absence as "IMEX off". Same guard pattern used
+    // by calc_imex_ghosts.
+    const DynamicPrintConfig* printer_cfg = nullptr;
+    if (m_plater && wxGetApp().preset_bundle) {
+        const DynamicPrintConfig& cfg     = wxGetApp().preset_bundle->printers.get_edited_preset().config;
+        const auto*               is_imex = cfg.option<ConfigOptionBool>("is_imex");
+        if (is_imex != nullptr && is_imex->value)
+            printer_cfg = &cfg;
+    }
+    // With IMEX off the key ignores the mode, so don't resolve it.
+    if (!update_imex_layout_key(m_imex_layout_key, printer_cfg, printer_cfg != nullptr ? get_effective_imex_mode() : std::string()))
+        return;
+
+    ++m_imex_layout_key_version;
+    m_imex_zones_stale = true;
+    m_imex_active_mode = {};
+    if (m_imex_layout_key->s.imex && m_imex_layout_key->mode != kImexPrimaryMode) {
+        // A mode missing from the table, or past the end of a short imex_mode_active_tools, gets
+        // empty tools, which declare no Primary, so the mode stays unresolved.
+        m_imex_active_mode.tools   = find_imex_mode(*printer_cfg, m_imex_layout_key->mode).active_tools;
+        m_imex_active_mode.primary = imex_primary_tool_for_mode(m_imex_active_mode.tools);
+    }
 }
 
 // Reposition the IMEX mode icon without requiring a full set_shape() rebuild.
@@ -821,66 +812,36 @@ void PartPlate::refresh_imex_icon()
 }
 
 // Ensure zone geometry (secondary boxes, collision strips, visual meshes) is up to date.
-// Called before any collision check AND before rendering so both paths share the same data.
 void PartPlate::ensure_imex_zones()
 {
     // CLI / headless slice: no GUI_App, no plater, no IMEX state to track. Bail out
     // before touching `wxGetApp()` (which segfaults without a GUI_App) — placement
     // checks reach this from the headless 3MF-load path through `check_outside`.
     if (!m_plater) return;
-    std::string cache_key = build_imex_cache_key();
-    if (cache_key != m_imex_zones_mode_cache) {
-        m_imex_zones_mode_cache = cache_key;
-        calc_imex_zones();
-    }
+    refresh_imex_layout_key();
+    rebuild_stale_imex_zones();
 }
 
-std::string PartPlate::build_imex_ghost_cache_key() const
+void PartPlate::rebuild_stale_imex_zones()
 {
-    // Ghost shape depends on: mode topology (same inputs as zone key) + set of
-    // objects on plate + each primary instance's transform. Filament routing and
-    // colors are deliberately NOT keyed: ghost RGB is restamped live every frame
-    // by update_imex_ghost_colors, so color-only changes never need a mesh rebuild.
-    std::string k = build_imex_cache_key();
-    if (k.empty()) return "";  // ghost-off when zones-off
-
-    k += "|obj";
-    for (const auto& oi : obj_to_instance_set)
-        k += std::to_string(oi.first) + "." + std::to_string(oi.second) + ",";
-    return k;
+    if (!m_plater || !m_imex_zones_stale) return;
+    m_imex_zones_stale = false;
+    calc_imex_zones();
 }
 
 void PartPlate::ensure_imex_ghosts()
 {
-    std::string key = build_imex_ghost_cache_key();
-    if (key != m_imex_ghost_cache_key) {
-        m_imex_ghost_cache_key = key;
-        calc_imex_ghosts();
-    }
-}
-
-bool PartPlate::resolve_active_mode_tools(std::string& out_tools_str, int& out_primary_phys) const
-{
-    if (!wxGetApp().preset_bundle) return false;
-    const DynamicPrintConfig& printer_cfg = wxGetApp().preset_bundle->printers.get_edited_preset().config;
-    auto* is_imex_opt = printer_cfg.option<ConfigOptionBool>("is_imex");
-    if (!is_imex_opt || !is_imex_opt->value) return false;
-
-    const std::string active_mode = get_effective_imex_mode();
-    if (active_mode == kImexPrimaryMode) return false;
-
-    const ImexMode mode = find_imex_mode(printer_cfg, active_mode);
-    if (!mode.found()) return false;
-
-    // Also the ragged case: a tools array too short to reach this row hands back an empty
-    // string, which has no declared primary, which is the same "no zones here" answer the
-    // explicit bounds check used to give.
-    const int primary_phys = imex_primary_tool_for_mode(mode.active_tools);
-    if (primary_phys < 0) return false;
-
-    out_tools_str    = mode.active_tools;
-    out_primary_phys = primary_phys;
-    return true;
+    // Ghost meshes depend on: mode topology (the layout key) + set of objects on
+    // plate. Instance transforms are applied live by update_imex_ghost_transforms.
+    // Filament routing and colors are deliberately NOT keyed: ghost RGB is restamped
+    // live every frame by update_imex_ghost_colors, so color-only changes never need
+    // a mesh rebuild. With IMEX off there are no ghosts, whatever the plate holds.
+    if (m_imex_ghost_layout_version == m_imex_layout_key_version &&
+        (!m_imex_layout_key || !m_imex_layout_key->s.imex || m_imex_ghost_objects == obj_to_instance_set))
+        return;
+    m_imex_ghost_layout_version = m_imex_layout_key_version;
+    m_imex_ghost_objects        = obj_to_instance_set;
+    calc_imex_ghosts();
 }
 
 // Ghost opacity, stamped together with RGB by update_imex_ghost_colors every
@@ -893,9 +854,10 @@ void PartPlate::calc_imex_ghosts()
     if (!m_plater || !m_model) return;
     if (obj_to_instance_set.empty()) return;
 
-    std::string active_tools_str;
-    int primary_phys = -1;
-    if (!resolve_active_mode_tools(active_tools_str, primary_phys)) return;
+    const ImexActiveMode& active = m_imex_active_mode;
+    if (!active.resolved()) return;
+    const std::string& active_tools_str = active.tools;
+    const int          primary_phys     = active.primary;
 
     // IMEX firmware-managed zones: the slicer emits a centered single-half slice and the
     // firmware fans copies/mirrors out from there — placement is not slicer-authoritative.
@@ -908,9 +870,8 @@ void PartPlate::calc_imex_ghosts()
         return;
 
     // Zone centers are the basis for ghost placement; make sure they exist before
-    // we read them. render_imex_zones already ensures this, but ghost rebuild can
-    // also be driven from mode/preset invalidation paths that don't touch zones.
-    ensure_imex_zones();
+    // we read them.
+    rebuild_stale_imex_zones();
 
     const auto heads = parse_imex_active_tools(active_tools_str);
 
@@ -1048,13 +1009,13 @@ void PartPlate::update_imex_ghost_transforms(
 {
     if (m_imex_ghost_volumes.empty() || !m_plater || !m_model) return;
 
-    std::string active_tools_str;
-    int primary_phys = -1;
-    if (!resolve_active_mode_tools(active_tools_str, primary_phys)) return;
-
     // Reuse zone-center-derived offsets (same source calc_imex_ghosts uses), so
     // update and rebuild paths always agree on where each ghost belongs.
     ensure_imex_zones();
+    const ImexActiveMode& active = m_imex_active_mode;
+    if (!active.resolved()) return;
+    const std::string& active_tools_str = active.tools;
+    const int          primary_phys     = active.primary;
     auto center_for = [&](int phys) -> Vec2d {
         auto it = m_imex_head_zone_centers.find(phys);
         return (it == m_imex_head_zone_centers.end()) ? Vec2d::Zero() : it->second;
@@ -1196,16 +1157,12 @@ Polygon PartPlate::imex_wipe_tower_hull() const
     // for a plate that switched the tower off or prints by object, which would hard-block a
     // plate with nothing drawn on screen to move.
     //
-    // Counts are the ones normalize_fdm_2 is handed: filament slots as authored, so a mixed
-    // slot counts once, and distinct objects rather than instances. filament_is_mixed is a
-    // project option, hence read separately.
+    // Use the plate's effective print sequence and count its printable instances. As in
+    // normalize_fdm_2, each mixed slot counts once. The mixed flags are project settings.
     const auto* mixed_opt = preset_bundle->project_config.option<ConfigOptionBools>("filament_is_mixed");
     const bool  has_mixed = mixed_opt != nullptr && has_any_mixed_filament(mixed_opt->values);
-    std::set<int> plate_objects;
-    for (const auto& pr : obj_to_instance_set)
-        plate_objects.insert(pr.first);
-    if (!prime_tower_is_printed(print_cfg, (int) get_extruders(true, /*expand_mixed_slots=*/false).size(),
-                                (int) plate_objects.size(), has_mixed))
+    if (!prime_tower_is_printed(print_cfg, get_real_print_seq(), (int) get_extruders(true, /*expand_mixed_slots=*/false).size(),
+                                printable_instance_size(), has_mixed))
         return Polygon();
 
     // The estimate's floor counts what is purged, so a mixed slot counts as its components here.
@@ -1291,11 +1248,11 @@ bool PartPlate::has_imex_multimaterial_conflict() const
     // which the raw key's single default entry does not describe.
     const ConfigOptionInts pem = effective_physical_extruder_map(*pb);
 
-    // Resolve the active mode's tools string from the printer config. Print::validate()
+    // The active mode's roster, as refresh_imex_layout_key() resolved it. Print::validate()
     // resolves the same name the same way and keeps going on an empty result -- the mixed
     // filament rule below does not depend on the roster -- so this must too, or the badge
     // goes quiet on exactly the plates the slicer refuses.
-    const std::string active_tools_str = find_imex_mode(printer_cfg, mode).active_tools;
+    const std::string& active_tools_str = m_imex_active_mode.tools;
 
     // Convert PartPlate's 1-based extruder list to the 0-based form the helper expects.
     //
@@ -1327,7 +1284,7 @@ void PartPlate::render_imex_zones(bool force_default_color)
     if (force_default_color)
         return;
 
-    ensure_imex_zones();
+    rebuild_stale_imex_zones();
     ensure_imex_ghosts();
 
     // Read visualization theme from printer config.
@@ -1463,6 +1420,144 @@ static bool init_model_from_lines(GLModel &model, const Lines3 &lines)
     }
 
     model.init_from(std::move(init_data));
+
+    return true;
+}
+
+static ExPolygon expolygon_from_polygon(const Polygon &polygon)
+{
+    ExPolygon expolygon;
+    expolygon.contour = polygon;
+    expolygon.contour.make_counter_clockwise();
+    return expolygon;
+}
+
+static void append_expolygon_triangles(GLModel::Geometry &init_data, const ExPolygon &expolygon, float z)
+{
+    const std::vector<Vec2f> triangles = triangulate_expolygon_2f(expolygon, NORMALS_UP);
+    if (triangles.empty() || triangles.size() % 3 != 0)
+        return;
+
+    Vec2f min = triangles.front();
+    Vec2f max = min;
+    for (const Vec2f &v : triangles) {
+        min = min.cwiseMin(v).eval();
+        max = max.cwiseMax(v).eval();
+    }
+
+    const Vec2f size = max - min;
+    if (size.x() <= 0.0f || size.y() <= 0.0f)
+        return;
+
+    Vec2f inv_size = size.cwiseInverse();
+    inv_size.y() *= -1.0f;
+
+    init_data.reserve_vertices(init_data.vertices_count() + triangles.size());
+    init_data.reserve_indices(init_data.indices_count() + triangles.size());
+    for (const Vec2f &v : triangles) {
+        init_data.add_vertex(Vec3f(v.x(), v.y(), z), (Vec2f)(v - min).cwiseProduct(inv_size).eval());
+        const unsigned int vertices_counter = (unsigned int)init_data.vertices_count();
+        if (vertices_counter % 3 == 0)
+            init_data.add_triangle(vertices_counter - 3, vertices_counter - 2, vertices_counter - 1);
+    }
+}
+
+static bool init_model_from_polygons(GLModel &model, const Polygons &polygons, float z)
+{
+    model.reset();
+    if (polygons.empty())
+        return true;
+
+    GLModel::Geometry init_data;
+    init_data.format = { GLModel::Geometry::EPrimitiveType::Triangles, GLModel::Geometry::EVertexLayout::P3T2 };
+
+    for (const Polygon &polygon : polygons) {
+        if (polygon.points.size() < 3)
+            continue;
+
+        append_expolygon_triangles(init_data, expolygon_from_polygon(polygon), z);
+    }
+
+    if (!init_data.is_empty())
+        model.init_from(std::move(init_data));
+
+    return true;
+}
+
+static bool init_model_from_expolygons(GLModel &model, const ExPolygons &expolygons, float z)
+{
+    model.reset();
+    if (expolygons.empty())
+        return true;
+
+    GLModel::Geometry init_data;
+    init_data.format = { GLModel::Geometry::EPrimitiveType::Triangles, GLModel::Geometry::EVertexLayout::P3T2 };
+
+    for (const ExPolygon &expolygon : expolygons) {
+        if (expolygon.contour.points.size() < 3)
+            continue;
+
+        append_expolygon_triangles(init_data, expolygon, z);
+    }
+
+    if (!init_data.is_empty())
+        model.init_from(std::move(init_data));
+
+    return true;
+}
+
+struct ExclusionVolumePrismPreview
+{
+    Polygon footprint;
+    double  z_min { 0.0 };
+    double  z_max { 0.0 };
+};
+
+static bool init_exclusion_volume_prism_model(GLModel &model, const std::vector<ExclusionVolumePrismPreview> &prisms)
+{
+    model.reset();
+    if (prisms.empty())
+        return true;
+
+    GLModel::Geometry init_data;
+    init_data.format = { GLModel::Geometry::EPrimitiveType::Triangles, GLModel::Geometry::EVertexLayout::P3 };
+
+    for (const ExclusionVolumePrismPreview &prism : prisms) {
+        const Polygon &polygon = prism.footprint;
+        const float z_min = static_cast<float>(prism.z_min);
+        const float z_max = static_cast<float>(prism.z_max);
+        if (polygon.points.size() < 3 || z_max <= z_min)
+            continue;
+
+        init_data.reserve_vertices(init_data.vertices_count() + 4 * polygon.points.size());
+        init_data.reserve_indices(init_data.indices_count() + 6 * polygon.points.size());
+        for (size_t i = 0; i < polygon.points.size(); ++i) {
+            const Point &p0 = polygon.points[i];
+            const Point &p1 = polygon.points[(i + 1) % polygon.points.size()];
+
+            init_data.add_vertex(Vec3f(unscale<float>(p0.x()), unscale<float>(p0.y()), z_min));
+            init_data.add_vertex(Vec3f(unscale<float>(p1.x()), unscale<float>(p1.y()), z_min));
+            init_data.add_vertex(Vec3f(unscale<float>(p1.x()), unscale<float>(p1.y()), z_max));
+            init_data.add_vertex(Vec3f(unscale<float>(p0.x()), unscale<float>(p0.y()), z_max));
+
+            const unsigned int base = (unsigned int)init_data.vertices_count() - 4;
+            init_data.add_triangle(base, base + 1, base + 2);
+            init_data.add_triangle(base, base + 2, base + 3);
+        }
+
+        const ExPolygon expolygon = expolygon_from_polygon(polygon);
+        const std::vector<Vec2f> triangles = triangulate_expolygon_2f(expolygon, NORMALS_UP);
+        init_data.reserve_vertices(init_data.vertices_count() + triangles.size());
+        init_data.reserve_indices(init_data.indices_count() + triangles.size());
+        const unsigned int cap_base = (unsigned int)init_data.vertices_count();
+        for (const Vec2f &v : triangles)
+            init_data.add_vertex(Vec3f(v.x(), v.y(), z_max));
+        for (size_t i = 0; i + 2 < triangles.size(); i += 3)
+            init_data.add_triangle(cap_base + (unsigned int)i, cap_base + (unsigned int)i + 1, cap_base + (unsigned int)i + 2);
+    }
+
+    if (!init_data.is_empty())
+        model.init_from(std::move(init_data));
 
     return true;
 }
@@ -1886,6 +1981,410 @@ void PartPlate::render_exclude_area(bool force_default_color) {
 	glsafe(::glDepthMask(GL_TRUE));
 }
 
+double PartPlate::max_broad_phase_intersecting_object_height(const Polygons& regions) const
+{
+    if (m_model == nullptr)
+        return 0.0;
+
+    double max_height = 0.0;
+
+    for (const std::pair<int, int> &object_instance : obj_to_instance_set) {
+        const int obj_id = object_instance.first;
+        const int instance_id = object_instance.second;
+        if (obj_id < 0 || obj_id >= int(m_model->objects.size()))
+            continue;
+
+        ModelObject *object = m_model->objects[obj_id];
+        if (instance_id < 0 || instance_id >= int(object->instances.size()))
+            continue;
+
+        ModelInstance *instance = object->instances[instance_id];
+        if (!instance->printable)
+            continue;
+
+        Polygon hull = instance->convex_hull_2d();
+        bool intersects_region = false;
+        for (const Polygon &region : regions) {
+            if (!intersection(Polygons{ region }, Polygons{ hull }).empty()) {
+                intersects_region = true;
+                break;
+            }
+        }
+
+        if (!intersects_region)
+            continue;
+
+        const BoundingBoxf3 instance_box = object->instance_convex_hull_bounding_box(instance_id);
+        max_height = std::max(max_height, instance_box.max.z());
+    }
+
+    return max_height;
+}
+
+std::string PartPlate::exclusion_volume_preview_cache_key(const std::vector<BedExcludeRegion> &regions) const
+{
+    std::ostringstream key;
+    key << std::setprecision(17);
+    key << "plate:" << m_origin.x() << ',' << m_origin.y() << ',' << m_height << ';';
+
+    key << "regions:" << regions.size() << ';';
+    for (const BedExcludeRegion &region : regions) {
+        key << region.z_min << ".." << region.z_max << ':'
+            << int(region.purpose) << ':' << region.has_z_range << ':'
+            << region.polygon.points.size();
+        for (const Point &point : region.polygon.points)
+            key << ',' << point.x() << 'x' << point.y();
+        key << ';';
+    }
+
+    key << "instances:" << obj_to_instance_set.size() << ';';
+    if (m_model != nullptr) {
+        for (const std::pair<int, int> &object_instance : obj_to_instance_set) {
+            const int obj_id = object_instance.first;
+            const int instance_id = object_instance.second;
+            key << obj_id << ':' << instance_id << ':';
+            if (obj_id < 0 || obj_id >= int(m_model->objects.size())) {
+                key << "invalid;";
+                continue;
+            }
+
+            const ModelObject *object = m_model->objects[obj_id];
+            if (instance_id < 0 || instance_id >= int(object->instances.size())) {
+                key << "invalid;";
+                continue;
+            }
+
+            const ModelInstance *instance = object->instances[instance_id];
+            key << static_cast<const void*>(object) << ':' << static_cast<const void*>(instance) << ':'
+                << object->volumes.size() << ':' << instance->printable << ':';
+
+            const Transform3d instance_matrix = instance->get_matrix();
+            for (int r = 0; r < int(instance_matrix.matrix().rows()); ++r)
+                for (int c = 0; c < int(instance_matrix.matrix().cols()); ++c)
+                    key << instance_matrix.matrix()(r, c) << ',';
+
+            for (const ModelVolume *volume : object->volumes) {
+                key << static_cast<const void*>(volume) << ':';
+                for (const int filament_id : volume->get_extruders())
+                    key << 'f' << filament_id << ',';
+                const Transform3d volume_matrix = volume->get_matrix();
+                for (int r = 0; r < int(volume_matrix.matrix().rows()); ++r)
+                    for (int c = 0; c < int(volume_matrix.matrix().cols()); ++c)
+                        key << volume_matrix.matrix()(r, c) << ',';
+            }
+            key << ';';
+        }
+    }
+
+    return key.str();
+}
+
+void PartPlate::update_exclusion_volume_preview_models()
+{
+    if (!m_exclusion_volume_preview_dirty)
+        return;
+    m_exclusion_volume_preview_dirty = false;
+
+    const DynamicPrintConfig *config = m_plater != nullptr ? m_plater->config() : nullptr;
+    if (config == nullptr) {
+        m_exclusion_volume_preview_cache_key.clear();
+        m_exclusion_volume_floor_triangles.reset();
+        m_exclusion_volume_border_triangles.reset();
+        m_extruder_exclusion_volume_borders.clear();
+        m_active_exclusion_volume_prisms.reset();
+        m_exclusion_volume_intersection_triangles.reset();
+        m_exclusion_volume_intersections_cleared = false;
+        return;
+    }
+
+    const std::vector<std::vector<BedExcludeRegion>> regions_by_extruder = get_bed_excluded_regions_by_extruder(*config);
+    std::vector<BedExcludeRegion> regions;
+    const BedExcludeVolumeMode mode = active_bed_exclude_volume_mode(*config);
+    for (size_t extruder_id = 0; extruder_id < regions_by_extruder.size(); ++extruder_id) {
+        if (mode == BedExcludeVolumeMode::Shared && extruder_id > 0)
+            break;
+        for (const BedExcludeRegion &region : regions_by_extruder[extruder_id]) {
+            if (!region.is_collision_volume() && extruder_id > 0)
+                continue;
+            regions.emplace_back(region);
+        }
+    }
+    // A coloured border communicates which physical nozzle owns a footprint.
+    // With only one nozzle the exclusion applies to every filament, so using
+    // the first filament colour would incorrectly imply material ownership.
+    const bool show_nozzle_ownership =
+        regions_by_extruder.size() > 1 && mode != BedExcludeVolumeMode::Shared;
+    std::ostringstream grouped_key;
+    const bool show_all_volumes = m_plater->are_collision_volumes_shown();
+    grouped_key << exclusion_volume_preview_cache_key(regions) << "mode:" << int(mode)
+                << ";show_all:" << show_all_volumes << ";groups:";
+    for (const std::vector<BedExcludeRegion> &group : regions_by_extruder)
+        grouped_key << group.size() << ',';
+    const std::vector<std::string> filament_colors = m_plater->get_extruder_colors_from_plater_config();
+    std::vector<std::string> preview_colors(regions_by_extruder.size());
+
+    // Use the same effective filament-to-nozzle policy as collision checks so
+    // the coloured border never implies a mapping the validator does not use.
+    const DynamicPrintConfig &project_config = wxGetApp().preset_bundle->project_config;
+    const std::vector<int> filament_map = get_effective_exclusion_filament_maps(
+        project_config, filament_colors.size(), regions_by_extruder.size());
+    grouped_key << "map:";
+    for (const int extruder_id : filament_map)
+        grouped_key << extruder_id << ',';
+    grouped_key << ';';
+    grouped_key << "object_maps:";
+    if (m_model != nullptr) {
+        for (const std::pair<int, int> &object_instance : obj_to_instance_set) {
+            const int object_id = object_instance.first;
+            if (object_id < 0 || object_id >= int(m_model->objects.size()))
+                continue;
+            grouped_key << object_id << ':';
+            for (const auto &[filament_id, extruder_id] : get_object_filament_extruders(
+                     *m_model->objects[object_id], project_config, regions_by_extruder.size()))
+                grouped_key << filament_id << '>' << extruder_id << ',';
+            grouped_key << ';';
+        }
+    }
+    for (size_t filament_id = 0; filament_id < filament_colors.size(); ++filament_id) {
+        const int mapped_extruder = filament_id < filament_map.size() ? filament_map[filament_id] - 1 : int(filament_id);
+        if (mapped_extruder >= 0 && size_t(mapped_extruder) < preview_colors.size() && preview_colors[mapped_extruder].empty())
+            preview_colors[mapped_extruder] = filament_colors[filament_id];
+    }
+
+    if (const ConfigOptionStrings *extruder_colors = config->opt<ConfigOptionStrings>("extruder_colour");
+        extruder_colors != nullptr) {
+        for (size_t extruder_id = 0; extruder_id < preview_colors.size() && extruder_id < extruder_colors->size(); ++extruder_id)
+            if (preview_colors[extruder_id].empty())
+                preview_colors[extruder_id] = extruder_colors->values[extruder_id];
+    }
+    for (const std::string &color : preview_colors)
+        grouped_key << color << ',';
+    const std::string cache_key = grouped_key.str();
+    if (cache_key == m_exclusion_volume_preview_cache_key && !m_exclusion_volume_intersections_cleared)
+        return;
+    m_exclusion_volume_preview_cache_key = cache_key;
+    m_exclusion_volume_intersections_cleared = false;
+
+    m_exclusion_volume_floor_triangles.reset();
+    m_exclusion_volume_border_triangles.reset();
+    m_extruder_exclusion_volume_borders.clear();
+    m_active_exclusion_volume_prisms.reset();
+    m_exclusion_volume_intersection_triangles.reset();
+
+    const Point plate_offset(scale_(m_origin.x()), scale_(m_origin.y()));
+    Polygons floor_regions;
+    ExPolygons border_regions;
+    const coord_t ribbon_width = scale_(1.6);
+    struct PreviewRegion {
+        BedExcludeRegion region;
+        Polygon          footprint;
+        size_t           extruder_id;
+    };
+    std::vector<PreviewRegion> preview_regions;
+    Polygons preview_footprints;
+    std::vector<ExclusionVolumePrismPreview> active_prisms;
+
+    if (show_nozzle_ownership) {
+        static const std::array<ColorRGBA, 6> fallback_colors = {
+            ColorRGBA{ .18f, .52f, .95f, .92f }, ColorRGBA{ .95f, .35f, .22f, .92f },
+            ColorRGBA{ .25f, .72f, .38f, .92f }, ColorRGBA{ .72f, .34f, .88f, .92f },
+            ColorRGBA{ .95f, .68f, .16f, .92f }, ColorRGBA{ .18f, .76f, .78f, .92f }
+        };
+        const coord_t tool_border_width = scale_(0.55);
+        for (size_t extruder_id = 0; extruder_id < regions_by_extruder.size(); ++extruder_id) {
+            ColorRGBA color = fallback_colors[extruder_id % fallback_colors.size()];
+            if (extruder_id < preview_colors.size()) {
+                ColorRGBA decoded;
+                if (decode_color(preview_colors[extruder_id], decoded)) {
+                    color = decoded;
+                    color.a(0.92f);
+                }
+            }
+
+            for (const BedExcludeRegion &region_src : regions_by_extruder[extruder_id]) {
+                if (!region_src.is_collision_volume())
+                    continue;
+                Polygon footprint = region_src.polygon;
+                footprint.translate(plate_offset);
+                footprint.make_counter_clockwise();
+                const Polygons inner = offset(Polygons{ footprint }, -tool_border_width, jtMiter, 2.0);
+                const ExPolygons border = inner.empty() ? ExPolygons{ expolygon_from_polygon(footprint) } : diff_ex(Polygons{ footprint }, inner);
+                auto model = std::make_unique<GLModel>();
+                // Nozzle colours identify the bed footprint, not the volume's
+                // vertical position, so keep this border with the grey preview.
+                const float border_z = GROUND_Z + 0.026f;
+                if (init_model_from_expolygons(*model, border, border_z) && model->is_initialized())
+                    m_extruder_exclusion_volume_borders.emplace_back(std::move(model), color);
+            }
+        }
+    }
+
+    for (size_t extruder_id = 0; extruder_id < regions_by_extruder.size(); ++extruder_id) {
+        // Shared regions are identical for every nozzle. Keeping one copy
+        // avoids duplicate floor, prism and intersection geometry.
+        if (mode == BedExcludeVolumeMode::Shared && extruder_id > 0)
+            break;
+
+        for (const BedExcludeRegion &region_src : regions_by_extruder[extruder_id]) {
+            // The legacy area is shared and bed-fixed, even when nozzle-specific
+            // collision volumes are active. Keep only one preview copy.
+            if (!region_src.is_collision_volume() && extruder_id > 0)
+                continue;
+            Polygon region = region_src.polygon;
+            region.translate(plate_offset);
+            region.make_counter_clockwise();
+            BedExcludeRegion translated_region = region_src;
+            translated_region.polygon = region;
+            preview_regions.push_back({ std::move(translated_region), region, extruder_id });
+            preview_footprints.emplace_back(region);
+
+            // Legacy polygons continue to use Orca's existing grey bed preview;
+            // the additional floor/ribbon belongs only to collision volumes.
+            if (region_src.is_collision_volume()) {
+                if (!region_src.has_z_range || region_src.z_min <= EPSILON) {
+                    floor_regions.emplace_back(region);
+                } else {
+                    const Polygons inner = offset(Polygons{ region }, -ribbon_width, jtMiter, 2.0);
+                    ExPolygons border = inner.empty() ? ExPolygons{ expolygon_from_polygon(region) } : diff_ex(Polygons{ region }, inner);
+                    border_regions.insert(border_regions.end(), border.begin(), border.end());
+                }
+            }
+        }
+    }
+
+    // Automatic previews stay limited to nearby objects. The View toggle lets
+    // profile authors inspect the complete configured height on an empty bed.
+    const double preview_height = show_all_volumes ? 0.0 :
+        max_broad_phase_intersecting_object_height(preview_footprints);
+    if (show_all_volumes || preview_height > EPSILON) {
+        for (const PreviewRegion &preview_region : preview_regions) {
+            const BedExcludeRegion &region_src = preview_region.region;
+            if (!region_src.is_collision_volume())
+                continue;
+            const double z_min = region_src.has_z_range ? region_src.z_min : 0.0;
+            const double z_max = show_all_volumes ? region_src.z_max : std::min(region_src.z_max, preview_height);
+            if (z_max > z_min + EPSILON)
+                active_prisms.push_back({ preview_region.footprint, z_min, z_max });
+        }
+    }
+
+    indexed_triangle_set intersection_triangles;
+    if (m_model != nullptr && !preview_regions.empty()) {
+        for (const std::pair<int, int> &object_instance : obj_to_instance_set) {
+            const int obj_id = object_instance.first;
+            const int instance_id = object_instance.second;
+            if (obj_id < 0 || obj_id >= int(m_model->objects.size()))
+                continue;
+
+            ModelObject *object = m_model->objects[obj_id];
+            if (instance_id < 0 || instance_id >= int(object->instances.size()))
+                continue;
+
+            ModelInstance *instance = object->instances[instance_id];
+            if (!instance->printable)
+                continue;
+
+            std::set<size_t> relevant_extruders;
+            if (mode != BedExcludeVolumeMode::Shared) {
+                for (const auto &mapping : get_object_filament_extruders(
+                         *object, project_config, regions_by_extruder.size()))
+                    relevant_extruders.emplace(mapping.second);
+            }
+
+            Polygon hull = instance->convex_hull_2d();
+            const BoundingBoxf3 instance_box = object->instance_convex_hull_bounding_box(instance_id);
+            for (const PreviewRegion &preview_region : preview_regions) {
+                if (preview_region.region.is_collision_volume() && mode != BedExcludeVolumeMode::Shared &&
+                    relevant_extruders.find(preview_region.extruder_id) == relevant_extruders.end())
+                    continue;
+
+                const BedExcludeRegion &region = preview_region.region;
+                if (intersection(Polygons{ preview_region.footprint }, Polygons{ hull }).empty())
+                    continue;
+                if (instance_box.max.z() < region.z_min || instance_box.min.z() > region.z_max)
+                    continue;
+
+                // The preview path intentionally requests the full clipped mesh.
+                // Boolean-only placement checks call this without an output mesh.
+                indexed_triangle_set region_intersections;
+                if (instance->intersects_bed_exclude_region(region, &region_intersections) && !region_intersections.empty())
+                    its_merge(intersection_triangles, region_intersections);
+            }
+        }
+    }
+
+    if (!floor_regions.empty() && !init_model_from_polygons(m_exclusion_volume_floor_triangles, floor_regions, GROUND_Z + 0.01f))
+        BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << ":Unable to create exclusion volume floor preview triangles\n";
+
+    if (!border_regions.empty() && !init_model_from_expolygons(m_exclusion_volume_border_triangles, border_regions, GROUND_Z + 0.018f))
+        BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << ":Unable to create exclusion volume preview border\n";
+
+    if (!active_prisms.empty() && !init_exclusion_volume_prism_model(m_active_exclusion_volume_prisms, active_prisms))
+        BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << ":Unable to create active exclusion volume preview prisms\n";
+
+    if (!intersection_triangles.empty())
+        m_exclusion_volume_intersection_triangles.init_from(intersection_triangles);
+}
+
+void PartPlate::render_exclusion_volume_previews(bool force_default_color)
+{
+    if (force_default_color)
+        return;
+
+    update_exclusion_volume_preview_models();
+
+    const ColorRGBA floor_color = m_selected ? ColorRGBA{ .86f, .86f, .86f, .70f } : ColorRGBA{ .60f, .60f, .60f, .30f };
+    const ColorRGBA ribbon_color{ .60f, .60f, .60f, .70f };
+    const ColorRGBA prism_color{ .52f, .52f, .52f, .38f };
+
+    glsafe(::glDepthMask(GL_FALSE));
+
+    m_exclusion_volume_floor_triangles.set_color(floor_color);
+    m_exclusion_volume_floor_triangles.render();
+
+    m_exclusion_volume_border_triangles.set_color(ribbon_color);
+    m_exclusion_volume_border_triangles.render();
+
+    for (auto &colored_border : m_extruder_exclusion_volume_borders) {
+        colored_border.first->set_color(colored_border.second);
+        colored_border.first->render();
+    }
+
+    m_active_exclusion_volume_prisms.set_color(prism_color);
+    m_active_exclusion_volume_prisms.render();
+
+    glsafe(::glLineWidth(1.0f * m_scale_factor));
+    glsafe(::glDepthMask(GL_TRUE));
+}
+
+void PartPlate::render_exclusion_volume_intersections()
+{
+    if (!m_exclusion_volume_intersection_triangles.is_initialized())
+        return;
+
+    const ColorRGBA intersection_color{ .68f, .02f, .02f, .58f };
+
+    glsafe(::glEnable(GL_POLYGON_OFFSET_FILL));
+    glsafe(::glPolygonOffset(-1.0f, -1.0f));
+
+    m_exclusion_volume_intersection_triangles.set_color(intersection_color);
+    m_exclusion_volume_intersection_triangles.render();
+
+    glsafe(::glDisable(GL_POLYGON_OFFSET_FILL));
+}
+
+void PartPlate::clear_exclusion_volume_intersections()
+{
+    m_exclusion_volume_intersection_triangles.reset();
+    m_exclusion_volume_intersections_cleared = true;
+}
+
+void PartPlate::invalidate_exclusion_volume_preview()
+{
+    m_exclusion_volume_preview_dirty = true;
+}
+
+
 /*void PartPlate::render_background_for_picking(const ColorRGBA render_color) const
 {
 	unsigned int triangles_vcount = m_triangles.get_vertices_count();
@@ -2128,11 +2627,8 @@ void PartPlate::render_icons(bool bottom, bool only_name, int hover_id)
                 auto* is_imex_opt = pb ? pb->printers.get_edited_preset().config.option<ConfigOptionBool>("is_imex") : nullptr;
                 if (is_imex_opt && is_imex_opt->value) {
                     // The icon shows the mode the plate slices as, the one its ghosts follow.
-                    std::string  active_tools;
-                    int          primary_phys = -1;
-                    const size_t kind = size_t(resolve_active_mode_tools(active_tools, primary_phys) ?
-                                                   imex_mode_kind(active_tools) :
-                                                   ImexModeKind::Primary);
+                    const ImexActiveMode& active = m_imex_active_mode;
+                    const size_t kind = size_t(active.resolved() ? imex_mode_kind(active.tools) : ImexModeKind::Primary);
                     // Both the mode name and the conflict warning describe the same hovered icon,
                     // and set_hover_tooltip records one string per frame, so they are composed here.
                     std::string hover_tip;
@@ -2515,19 +3011,69 @@ int PartPlate::picking_id_component(int idx) const
     return this->m_plate_index * GRABBER_COUNT + idx;
 }
 
+static int filament_slot_count(const DynamicPrintConfig& config)
+{
+    const auto* colours = config.option<ConfigOptionStrings>("filament_colour");
+    return colours != nullptr ? int(colours->values.size()) : std::numeric_limits<int>::max();
+}
+
+// The slicer prints an object's, part's or layer range's filament id past the last slot with filament 1.
+static int printed_filament(int filament_id, int filament_count)
+{
+    return filament_id <= filament_count ? filament_id : 1;
+}
+
+static int print_wide_filament(const DynamicPrintConfig& config, const char* key, int filament_count, int past_last_slot)
+{
+    const ConfigOption* opt = config.option(key);
+    const int filament_id = opt != nullptr ? opt->getInt() : 0;
+    return filament_id <= filament_count ? filament_id : past_last_slot;
+}
+
+static void append_filament_setting(const ModelConfig& config, const char* key, int filament_count, std::vector<int>& filaments)
+{
+    if (const ConfigOption* opt = config.option(key); opt != nullptr && opt->getInt() > 0)
+        filaments.push_back(printed_filament(opt->getInt(), filament_count));
+}
+
+static void append_feature_filaments(const ModelConfig& config, int filament_count, std::vector<int>& filaments)
+{
+    for (const char* key : {"outer_wall_filament_id", "inner_wall_filament_id", "sparse_infill_filament_id",
+                            "internal_solid_filament_id", "top_surface_filament_id", "bottom_surface_filament_id"})
+        append_filament_setting(config, key, filament_count, filaments);
+}
+
+static void append_volume_and_layer_range_filaments(const ModelObject& object, int filament_count, std::vector<int>& filaments)
+{
+    for (const ModelVolume* mv : object.volumes) {
+        std::vector<int> volume_extruders = mv->get_extruders();
+        // The slicer prints the volume's own filament id past the last slot with filament 1.
+        if (const int own_filament = mv->extruder_id(); own_filament > filament_count)
+            std::replace(volume_extruders.begin(), volume_extruders.end(), own_filament, 1);
+        filaments.insert(filaments.end(), volume_extruders.begin(), volume_extruders.end());
+        // Only parts and modifiers make print regions, so another volume's feature filaments never print.
+        if (mv->is_model_part() || mv->is_region_modifier())
+            append_feature_filaments(mv->config, filament_count, filaments);
+    }
+    for (const auto& [range, config] : object.layer_config_ranges) {
+        append_filament_setting(config, "extruder", filament_count, filaments);
+        append_feature_filaments(config, filament_count, filaments);
+    }
+}
+
 std::vector<int> PartPlate::get_extruders(bool conside_custom_gcode, bool expand_mixed_slots) const
 {
 	std::vector<int> plate_extruders;
     if (check_objects_empty_and_gcode3mf(plate_extruders)) {
         return plate_extruders;
     }
-	return get_extruders(conside_custom_gcode, wxGetApp().preset_bundle->prints.get_edited_preset().config, wxGetApp().preset_bundle->project_config, expand_mixed_slots);
+	return get_extruders(conside_custom_gcode, wxGetApp().preset_bundle->prints.get_edited_preset().config, wxGetApp().preset_bundle->project_config, expand_mixed_slots, true);
 }
 
 // The plate's filaments, with the global keys read from the given configs rather than the
 // application's presets: the wipe tower estimate is also called under the CLI, which has no
 // application object. get_extruders(bool) passes the edited presets; a full config serves both.
-std::vector<int> PartPlate::get_extruders(bool conside_custom_gcode, const DynamicPrintConfig& glb_config, const DynamicPrintConfig& project_config, bool expand_mixed_slots) const
+std::vector<int> PartPlate::get_extruders(bool conside_custom_gcode, const DynamicPrintConfig& glb_config, const DynamicPrintConfig& project_config, bool expand_mixed_slots, bool reset_print_wide_ids) const
 {
 	std::vector<int> plate_extruders;
 	// A plate from a sliced .gcode.3mf holds no objects, so report the filaments the G-code
@@ -2538,18 +3084,24 @@ std::vector<int> PartPlate::get_extruders(bool conside_custom_gcode, const Dynam
 			plate_extruders.push_back(info.id + 1);
 		return plate_extruders;
 	}
-	int glb_support_intf_extr = glb_config.opt_int("support_interface_filament");
-	int glb_support_extr = glb_config.opt_int("support_filament");
-	int glb_outer_wall_extr = glb_config.opt_int("outer_wall_filament_id");
-	int glb_inner_wall_extr = glb_config.opt_int("inner_wall_filament_id");
+	const int filament_count = filament_slot_count(project_config);
+	// PresetBundle::full_config() resets a print-wide feature id past the last slot to the default and caps a support
+	// id at the last slot, while the slicer prints either with filament 1.
+	const int stale_feature_extr = reset_print_wide_ids ? 0 : 1;
+	const int stale_support_extr = reset_print_wide_ids ? filament_count : 1;
+	int glb_support_intf_extr = print_wide_filament(glb_config, "support_interface_filament", filament_count, stale_support_extr);
+	int glb_support_extr = print_wide_filament(glb_config, "support_filament", filament_count, stale_support_extr);
+	int glb_outer_wall_extr = print_wide_filament(glb_config, "outer_wall_filament_id", filament_count, stale_feature_extr);
+	int glb_inner_wall_extr = print_wide_filament(glb_config, "inner_wall_filament_id", filament_count, stale_feature_extr);
 	if (glb_outer_wall_extr == 0) glb_outer_wall_extr = glb_inner_wall_extr;
 	if (glb_inner_wall_extr == 0) glb_inner_wall_extr = glb_outer_wall_extr;
-	int glb_sparse_infill_extr = glb_config.opt_int("sparse_infill_filament_id");
-	int glb_internal_solid_extr = glb_config.opt_int("internal_solid_filament_id");
-	int glb_top_surface_extr = glb_config.opt_int("top_surface_filament_id");
-	int glb_bottom_surface_extr = glb_config.opt_int("bottom_surface_filament_id");
-	if (glb_top_surface_extr == 0) glb_top_surface_extr = glb_internal_solid_extr;
-	if (glb_bottom_surface_extr == 0) glb_bottom_surface_extr = glb_internal_solid_extr;
+	int glb_sparse_infill_extr = print_wide_filament(glb_config, "sparse_infill_filament_id", filament_count, stale_feature_extr);
+	int glb_internal_solid_extr = print_wide_filament(glb_config, "internal_solid_filament_id", filament_count, stale_feature_extr);
+	int glb_top_surface_extr = print_wide_filament(glb_config, "top_surface_filament_id", filament_count, stale_feature_extr);
+	int glb_bottom_surface_extr = print_wide_filament(glb_config, "bottom_surface_filament_id", filament_count, stale_feature_extr);
+	// PresetBundle::full_config() and the slicer both reset a print-wide brim filament id past the last slot to the default.
+	const int glb_brim_extr = print_wide_filament(glb_config, "brim_filament_id", filament_count, 0);
+	const bool glb_brim = glb_config.option("brim_type")->getInt() != int(BrimType::btNoBrim);
 	bool glb_support = glb_config.opt_bool("enable_support");
     glb_support |= glb_config.opt_int("raft_layers") > 0;
 
@@ -2560,18 +3112,7 @@ std::vector<int> PartPlate::get_extruders(bool conside_custom_gcode, const Dynam
 			continue;
 
 		ModelObject* mo = m_model->objects[obj_idx];
-		for (ModelVolume* mv : mo->volumes) {
-			std::vector<int> volume_extruders = mv->get_extruders();
-			plate_extruders.insert(plate_extruders.end(), volume_extruders.begin(), volume_extruders.end());
-		}
-
-		// layer range
-        for (auto layer_range : mo->layer_config_ranges) {
-            if (layer_range.second.has("extruder")) {
-                if (auto id = layer_range.second.option("extruder")->getInt(); id > 0)
-					plate_extruders.push_back(id);
-			}
-		}
+		append_volume_and_layer_range_filaments(*mo, filament_count, plate_extruders);
 
 		bool obj_support = false;
 		const ConfigOption* obj_support_opt = mo->config.option("enable_support");
@@ -2591,7 +3132,7 @@ std::vector<int> PartPlate::get_extruders(bool conside_custom_gcode, const Dynam
             if (support_intf_extr_opt != nullptr)
                 obj_support_intf_extr = support_intf_extr_opt->getInt();
             if (obj_support_intf_extr != 0)
-                plate_extruders.push_back(obj_support_intf_extr);
+                plate_extruders.push_back(printed_filament(obj_support_intf_extr, filament_count));
             else if (glb_support_intf_extr != 0)
                 plate_extruders.push_back(glb_support_intf_extr);
 
@@ -2600,7 +3141,7 @@ std::vector<int> PartPlate::get_extruders(bool conside_custom_gcode, const Dynam
             if (support_extr_opt != nullptr)
                 obj_support_extr = support_extr_opt->getInt();
             if (obj_support_extr != 0)
-                plate_extruders.push_back(obj_support_extr);
+                plate_extruders.push_back(printed_filament(obj_support_extr, filament_count));
             else if (glb_support_extr != 0)
                 plate_extruders.push_back(glb_support_extr);
         }
@@ -2612,7 +3153,7 @@ std::vector<int> PartPlate::get_extruders(bool conside_custom_gcode, const Dynam
 			if (const ConfigOption* wall_opt = mo->config.option("inner_wall_filament_id"); wall_opt != nullptr)
 				obj_outer_wall_extr = wall_opt->getInt();
 		if (obj_outer_wall_extr != 0)
-			plate_extruders.push_back(obj_outer_wall_extr);
+			plate_extruders.push_back(printed_filament(obj_outer_wall_extr, filament_count));
 		else if (glb_outer_wall_extr != 0)
 			plate_extruders.push_back(glb_outer_wall_extr);
 
@@ -2623,7 +3164,7 @@ std::vector<int> PartPlate::get_extruders(bool conside_custom_gcode, const Dynam
 			if (const ConfigOption* wall_opt = mo->config.option("outer_wall_filament_id"); wall_opt != nullptr)
 				obj_inner_wall_extr = wall_opt->getInt();
 		if (obj_inner_wall_extr != 0)
-			plate_extruders.push_back(obj_inner_wall_extr);
+			plate_extruders.push_back(printed_filament(obj_inner_wall_extr, filament_count));
 		else if (glb_inner_wall_extr != 0)
 			plate_extruders.push_back(glb_inner_wall_extr);
 
@@ -2632,7 +3173,7 @@ std::vector<int> PartPlate::get_extruders(bool conside_custom_gcode, const Dynam
 		if (sparse_infill_opt != nullptr)
 			obj_sparse_infill_extr = sparse_infill_opt->getInt();
 		if (obj_sparse_infill_extr != 0)
-			plate_extruders.push_back(obj_sparse_infill_extr);
+			plate_extruders.push_back(printed_filament(obj_sparse_infill_extr, filament_count));
 		else if (glb_sparse_infill_extr != 0)
 			plate_extruders.push_back(glb_sparse_infill_extr);
 
@@ -2640,30 +3181,33 @@ std::vector<int> PartPlate::get_extruders(bool conside_custom_gcode, const Dynam
 		if (const ConfigOption* solid_opt = mo->config.option("internal_solid_filament_id"); solid_opt != nullptr)
 			obj_internal_solid_extr = solid_opt->getInt();
 		if (obj_internal_solid_extr != 0)
-			plate_extruders.push_back(obj_internal_solid_extr);
+			plate_extruders.push_back(printed_filament(obj_internal_solid_extr, filament_count));
 		else if (glb_internal_solid_extr != 0)
 			plate_extruders.push_back(glb_internal_solid_extr);
 
 		int obj_top_surface_extr = 0;
 		if (const ConfigOption* top_opt = mo->config.option("top_surface_filament_id"); top_opt != nullptr)
 			obj_top_surface_extr = top_opt->getInt();
-		if (obj_top_surface_extr == 0)
-			obj_top_surface_extr = obj_internal_solid_extr;
 		if (obj_top_surface_extr != 0)
-			plate_extruders.push_back(obj_top_surface_extr);
+			plate_extruders.push_back(printed_filament(obj_top_surface_extr, filament_count));
 		else if (glb_top_surface_extr != 0)
 			plate_extruders.push_back(glb_top_surface_extr);
 
 		int obj_bottom_surface_extr = 0;
 		if (const ConfigOption* bottom_opt = mo->config.option("bottom_surface_filament_id"); bottom_opt != nullptr)
 			obj_bottom_surface_extr = bottom_opt->getInt();
-		if (obj_bottom_surface_extr == 0)
-			obj_bottom_surface_extr = obj_internal_solid_extr;
 		if (obj_bottom_surface_extr != 0)
-			plate_extruders.push_back(obj_bottom_surface_extr);
+			plate_extruders.push_back(printed_filament(obj_bottom_surface_extr, filament_count));
 		else if (glb_bottom_surface_extr != 0)
 			plate_extruders.push_back(glb_bottom_surface_extr);
 
+		const ConfigOption* brim_type_opt = mo->config.option("brim_type");
+		if (brim_type_opt != nullptr ? brim_type_opt->getInt() != int(BrimType::btNoBrim) : glb_brim) {
+			const ConfigOption* brim_opt = mo->config.option("brim_filament_id");
+			// The slicer resets an object's brim filament id past the last slot to the default.
+			if (const int brim_extr = brim_opt != nullptr ? brim_opt->getInt() : glb_brim_extr; brim_extr != 0 && brim_extr <= filament_count)
+				plate_extruders.push_back(brim_extr);
+		}
 	}
 
 	if (conside_custom_gcode) {
@@ -2707,20 +3251,23 @@ std::vector<int> PartPlate::get_extruders(bool conside_custom_gcode, const Dynam
 std::vector<int> PartPlate::get_extruders_under_cli(bool conside_custom_gcode, DynamicPrintConfig& full_config, bool expand_mixed_slots) const
 {
     std::vector<int> plate_extruders;
+    const int filament_count = filament_slot_count(full_config);
 
     // if 3mf file
-    int glb_support_intf_extr = full_config.opt_int("support_interface_filament");
-    int glb_support_extr = full_config.opt_int("support_filament");
-	int glb_outer_wall_extr = full_config.opt_int("outer_wall_filament_id");
-	int glb_inner_wall_extr = full_config.opt_int("inner_wall_filament_id");
+    // The slicer prints a print-wide support or feature filament id past the last slot with filament 1.
+    int glb_support_intf_extr = print_wide_filament(full_config, "support_interface_filament", filament_count, 1);
+    int glb_support_extr = print_wide_filament(full_config, "support_filament", filament_count, 1);
+	int glb_outer_wall_extr = print_wide_filament(full_config, "outer_wall_filament_id", filament_count, 1);
+	int glb_inner_wall_extr = print_wide_filament(full_config, "inner_wall_filament_id", filament_count, 1);
 	if (glb_outer_wall_extr == 0) glb_outer_wall_extr = glb_inner_wall_extr;
 	if (glb_inner_wall_extr == 0) glb_inner_wall_extr = glb_outer_wall_extr;
-	int glb_sparse_infill_extr = full_config.opt_int("sparse_infill_filament_id");
-	int glb_internal_solid_extr = full_config.opt_int("internal_solid_filament_id");
-	int glb_top_surface_extr = full_config.opt_int("top_surface_filament_id");
-	int glb_bottom_surface_extr = full_config.opt_int("bottom_surface_filament_id");
-	if (glb_top_surface_extr == 0) glb_top_surface_extr = glb_internal_solid_extr;
-	if (glb_bottom_surface_extr == 0) glb_bottom_surface_extr = glb_internal_solid_extr;
+	int glb_sparse_infill_extr = print_wide_filament(full_config, "sparse_infill_filament_id", filament_count, 1);
+	int glb_internal_solid_extr = print_wide_filament(full_config, "internal_solid_filament_id", filament_count, 1);
+	int glb_top_surface_extr = print_wide_filament(full_config, "top_surface_filament_id", filament_count, 1);
+	int glb_bottom_surface_extr = print_wide_filament(full_config, "bottom_surface_filament_id", filament_count, 1);
+	// The slicer resets a print-wide brim filament id past the last slot to the default.
+	const int glb_brim_extr = print_wide_filament(full_config, "brim_filament_id", filament_count, 0);
+	const bool glb_brim = full_config.option("brim_type")->getInt() != int(BrimType::btNoBrim);
 
     bool glb_support = full_config.opt_bool("enable_support");
     glb_support |= full_config.opt_int("raft_layers") > 0;
@@ -2738,18 +3285,7 @@ std::vector<int> PartPlate::get_extruders_under_cli(bool conside_custom_gcode, D
             if (!instance->printable)
                 continue;
 
-            for (ModelVolume* mv : object->volumes) {
-                std::vector<int> volume_extruders = mv->get_extruders();
-                plate_extruders.insert(plate_extruders.end(), volume_extruders.begin(), volume_extruders.end());
-            }
-
-            // layer range
-            for (auto layer_range : object->layer_config_ranges) {
-                if (layer_range.second.has("extruder")) {
-                    if (auto id = layer_range.second.option("extruder")->getInt(); id > 0)
-                        plate_extruders.push_back(id);
-                }
-            }
+            append_volume_and_layer_range_filaments(*object, filament_count, plate_extruders);
 
             bool obj_support = false;
             const ConfigOption* obj_support_opt = object->config.option("enable_support");
@@ -2769,7 +3305,7 @@ std::vector<int> PartPlate::get_extruders_under_cli(bool conside_custom_gcode, D
                 if (support_intf_extr_opt != nullptr)
                     obj_support_intf_extr = support_intf_extr_opt->getInt();
                 if (obj_support_intf_extr != 0)
-                    plate_extruders.push_back(obj_support_intf_extr);
+                    plate_extruders.push_back(printed_filament(obj_support_intf_extr, filament_count));
                 else if (glb_support_intf_extr != 0)
                     plate_extruders.push_back(glb_support_intf_extr);
 
@@ -2778,7 +3314,7 @@ std::vector<int> PartPlate::get_extruders_under_cli(bool conside_custom_gcode, D
                 if (support_extr_opt != nullptr)
                     obj_support_extr = support_extr_opt->getInt();
                 if (obj_support_extr != 0)
-                    plate_extruders.push_back(obj_support_extr);
+                    plate_extruders.push_back(printed_filament(obj_support_extr, filament_count));
                 else if (glb_support_extr != 0)
                     plate_extruders.push_back(glb_support_extr);
             }
@@ -2790,7 +3326,7 @@ std::vector<int> PartPlate::get_extruders_under_cli(bool conside_custom_gcode, D
 				if (const ConfigOption* wall_opt = object->config.option("inner_wall_filament_id"); wall_opt != nullptr)
 					obj_outer_wall_extr = wall_opt->getInt();
 			if (obj_outer_wall_extr != 0)
-				plate_extruders.push_back(obj_outer_wall_extr);
+				plate_extruders.push_back(printed_filament(obj_outer_wall_extr, filament_count));
 			else if (glb_outer_wall_extr != 0)
 				plate_extruders.push_back(glb_outer_wall_extr);
 
@@ -2801,7 +3337,7 @@ std::vector<int> PartPlate::get_extruders_under_cli(bool conside_custom_gcode, D
 				if (const ConfigOption* wall_opt = object->config.option("outer_wall_filament_id"); wall_opt != nullptr)
 					obj_inner_wall_extr = wall_opt->getInt();
 			if (obj_inner_wall_extr != 0)
-				plate_extruders.push_back(obj_inner_wall_extr);
+				plate_extruders.push_back(printed_filament(obj_inner_wall_extr, filament_count));
 			else if (glb_inner_wall_extr != 0)
 				plate_extruders.push_back(glb_inner_wall_extr);
 
@@ -2810,7 +3346,7 @@ std::vector<int> PartPlate::get_extruders_under_cli(bool conside_custom_gcode, D
 			if (sparse_infill_opt != nullptr)
 				obj_sparse_infill_extr = sparse_infill_opt->getInt();
 			if (obj_sparse_infill_extr != 0)
-				plate_extruders.push_back(obj_sparse_infill_extr);
+				plate_extruders.push_back(printed_filament(obj_sparse_infill_extr, filament_count));
 			else if (glb_sparse_infill_extr != 0)
 				plate_extruders.push_back(glb_sparse_infill_extr);
 
@@ -2818,29 +3354,33 @@ std::vector<int> PartPlate::get_extruders_under_cli(bool conside_custom_gcode, D
 			if (const ConfigOption* solid_opt = object->config.option("internal_solid_filament_id"); solid_opt != nullptr)
 				obj_internal_solid_extr = solid_opt->getInt();
 			if (obj_internal_solid_extr != 0)
-				plate_extruders.push_back(obj_internal_solid_extr);
+				plate_extruders.push_back(printed_filament(obj_internal_solid_extr, filament_count));
 			else if (glb_internal_solid_extr != 0)
 				plate_extruders.push_back(glb_internal_solid_extr);
 
 			int obj_top_surface_extr = 0;
 			if (const ConfigOption* top_opt = object->config.option("top_surface_filament_id"); top_opt != nullptr)
 				obj_top_surface_extr = top_opt->getInt();
-			if (obj_top_surface_extr == 0)
-				obj_top_surface_extr = obj_internal_solid_extr;
 			if (obj_top_surface_extr != 0)
-				plate_extruders.push_back(obj_top_surface_extr);
+				plate_extruders.push_back(printed_filament(obj_top_surface_extr, filament_count));
 			else if (glb_top_surface_extr != 0)
 				plate_extruders.push_back(glb_top_surface_extr);
 
 			int obj_bottom_surface_extr = 0;
 			if (const ConfigOption* bottom_opt = object->config.option("bottom_surface_filament_id"); bottom_opt != nullptr)
 				obj_bottom_surface_extr = bottom_opt->getInt();
-			if (obj_bottom_surface_extr == 0)
-				obj_bottom_surface_extr = obj_internal_solid_extr;
 			if (obj_bottom_surface_extr != 0)
-				plate_extruders.push_back(obj_bottom_surface_extr);
+				plate_extruders.push_back(printed_filament(obj_bottom_surface_extr, filament_count));
 			else if (glb_bottom_surface_extr != 0)
 				plate_extruders.push_back(glb_bottom_surface_extr);
+
+			const ConfigOption* brim_type_opt = object->config.option("brim_type");
+			if (brim_type_opt != nullptr ? brim_type_opt->getInt() != int(BrimType::btNoBrim) : glb_brim) {
+				const ConfigOption* brim_opt = object->config.option("brim_filament_id");
+				// The slicer resets an object's brim filament id past the last slot to the default.
+				if (const int brim_extr = brim_opt != nullptr ? brim_opt->getInt() : glb_brim_extr; brim_extr != 0 && brim_extr <= filament_count)
+					plate_extruders.push_back(brim_extr);
+			}
         }
     }
 
@@ -2966,19 +3506,22 @@ std::vector<int> PartPlate::get_extruders_without_support(bool conside_custom_gc
 int PartPlate::get_physical_extruder_by_filament_id(const DynamicConfig& g_config, int idx) const
 {
 	const std::vector<int>& filament_map = get_real_filament_maps(g_config);
-	if (filament_map.size() < idx)
+	if (idx <= 0 || idx > static_cast<int>(filament_map.size()))
 	{
 		return -1;
 	}
 
-	const auto the_map = g_config.option<ConfigOptionInts>("physical_extruder_map");
-	if (!the_map)
+	// A multi-nozzle printer whose profile never sets physical_extruder_map carries the
+	// single-element default, so the raw option cannot be indexed by logical extruder.
+	const auto* nozzles = g_config.option<ConfigOptionFloats>("nozzle_diameter");
+	const ConfigOptionInts pem = effective_physical_extruder_map(g_config.option<ConfigOptionInts>("physical_extruder_map"),
+	                                                             nozzles ? static_cast<int>(nozzles->values.size()) : 0);
+	const int zero_base_logical_idx = filament_map[idx - 1] - 1;
+	if (zero_base_logical_idx < 0 || zero_base_logical_idx >= static_cast<int>(pem.values.size()))
 	{
 		return -1;
 	}
-
-	int zero_base_logical_idx = filament_map[idx - 1] - 1;
-	return the_map->values[zero_base_logical_idx];
+	return pem.values[zero_base_logical_idx];
 }
 
 int PartPlate::get_logical_extruder_by_filament_id(const DynamicConfig& g_config, int idx) const
@@ -2990,6 +3533,128 @@ int PartPlate::get_logical_extruder_by_filament_id(const DynamicConfig& g_config
 	}
 
 	return filament_map[idx - 1] - 1;
+}
+
+std::vector<int> PartPlate::get_effective_exclusion_filament_maps(
+    const DynamicConfig &g_config, const size_t filament_count, const size_t extruder_count) const
+{
+    std::vector<int> result(filament_count, 0);
+    if (extruder_count == 0)
+        return result;
+
+    const std::vector<int> configured_map = get_real_filament_maps(g_config);
+    const FilamentMapMode map_mode = get_real_filament_map_mode(g_config);
+    PresetBundle *preset_bundle = wxGetApp().preset_bundle;
+    const bool is_bambu = preset_bundle != nullptr && preset_bundle->is_bbl_vendor();
+    const bool automatic = is_auto_filament_map_mode(map_mode);
+    const bool automatic_map_resolved = !automatic || !get_filament_maps().empty();
+    for (size_t filament_id = 0; filament_id < filament_count; ++filament_id) {
+        const int extruder_id = bed_exclusion_extruder_for_filament(
+            filament_id, configured_map, map_mode, is_bambu, automatic_map_resolved, extruder_count);
+        if (extruder_id >= 0)
+            result[filament_id] = extruder_id + 1;
+    }
+    return result;
+}
+
+std::map<int, size_t> PartPlate::get_object_filament_extruders(
+    const ModelObject &object, const DynamicConfig &g_config, const size_t extruder_count) const
+{
+    std::set<int> filament_ids;
+    const DynamicPrintConfig &process_config = wxGetApp().preset_bundle->prints.get_edited_preset().config;
+    const auto effective_option = [&object, &process_config](const char *key) -> const ConfigOption * {
+        if (const ConfigOption *option = object.config.option(key); option != nullptr)
+            return option;
+        return process_config.option(key);
+    };
+    const auto effective_int = [&effective_option](const char *key) {
+        const ConfigOption *option = effective_option(key);
+        return option != nullptr ? option->getInt() : 0;
+    };
+    const auto effective_float = [&effective_option](const char *key) {
+        const ConfigOption *option = effective_option(key);
+        return option != nullptr ? option->getFloat() : 0.0;
+    };
+    const auto effective_bool = [&effective_option](const char *key) {
+        const ConfigOption *option = effective_option(key);
+        return option != nullptr && option->getBool();
+    };
+
+    const bool has_brim = effective_int("brim_type") != int(BrimType::btNoBrim) && effective_float("brim_width") > 0.0;
+    const int wall_loops = effective_int("wall_loops");
+    const double sparse_infill_density = effective_float("sparse_infill_density");
+    const int top_shell_layers = effective_int("top_shell_layers");
+    const int bottom_shell_layers = effective_int("bottom_shell_layers");
+    const std::array<std::pair<const char *, bool>, 6> feature_filament_keys = {
+        std::pair{ "outer_wall_filament_id", wall_loops > 0 || has_brim },
+        std::pair{ "inner_wall_filament_id", wall_loops > 1 },
+        std::pair{ "sparse_infill_filament_id", sparse_infill_density > 0.0 },
+        std::pair{ "internal_solid_filament_id", sparse_infill_density > 0.0 || top_shell_layers > 0 || bottom_shell_layers > 0 },
+        std::pair{ "top_surface_filament_id", top_shell_layers > 0 },
+        std::pair{ "bottom_surface_filament_id", bottom_shell_layers > 0 }
+    };
+    auto collect_config_filaments = [&filament_ids, &feature_filament_keys](const DynamicConfig &config) {
+        for (const auto &[key, active] : feature_filament_keys) {
+            if (active) {
+                if (const ConfigOption *option = config.option(key); option != nullptr && option->getInt() > 0)
+                    filament_ids.emplace(option->getInt());
+            }
+        }
+        if (const ConfigOption *option = config.option("extruder"); option != nullptr && option->getInt() > 0)
+            filament_ids.emplace(option->getInt());
+    };
+
+    for (const ModelVolume *volume : object.volumes) {
+        const std::vector<int> volume_filaments = volume->get_extruders();
+        filament_ids.insert(volume_filaments.begin(), volume_filaments.end());
+        collect_config_filaments(volume->config.get());
+    }
+    collect_config_filaments(object.config.get());
+    for (const auto &layer_range : object.layer_config_ranges)
+        collect_config_filaments(layer_range.second.get());
+
+    // Process-level feature assignments also apply when the object has no
+    // override. This mirrors the relevant parts of PrintObject::printing_extruders()
+    // closely enough for an unsliced placement preview.
+    for (const auto &[key, active] : feature_filament_keys) {
+        if (active && !object.config.has(key) && process_config.has(key) && process_config.opt_int(key) > 0)
+            filament_ids.emplace(process_config.opt_int(key));
+    }
+
+    if (has_brim && effective_int("brim_filament_id") > 0)
+        filament_ids.emplace(effective_int("brim_filament_id"));
+
+    const bool has_support = effective_bool("enable_support") || effective_int("raft_layers") > 0;
+    if (has_support) {
+        const int support_filament = effective_int("support_filament");
+        const int interface_filament = effective_int("support_interface_filament");
+        if (support_filament > 0)
+            filament_ids.emplace(support_filament);
+        if (interface_filament > 0)
+            filament_ids.emplace(interface_filament);
+    }
+
+    // A mixed filament prints with its component filaments.
+    std::vector<int> physical_filament_ids =
+        expand_mixed_filament_ids(std::vector<int>(filament_ids.begin(), filament_ids.end()), g_config);
+    // Match Orca's normal fallback for an unassigned object.
+    if (physical_filament_ids.empty())
+        physical_filament_ids.emplace_back(1);
+
+    const size_t required_filament_count = size_t(physical_filament_ids.back());
+    const std::vector<int> filament_map = get_effective_exclusion_filament_maps(
+        g_config, required_filament_count, extruder_count);
+    std::map<int, size_t> result;
+    for (const int filament_id : physical_filament_ids) {
+        if (filament_id <= 0)
+            continue;
+
+        const int mapped_extruder = size_t(filament_id) <= filament_map.size() && filament_map[filament_id - 1] > 0 ?
+            filament_map[filament_id - 1] - 1 : -1;
+        if (mapped_extruder >= 0 && size_t(mapped_extruder) < extruder_count)
+            result.emplace(filament_id, size_t(mapped_extruder));
+    }
+    return result;
 }
 
 std::vector<int> PartPlate::get_used_filaments()
@@ -3121,8 +3786,12 @@ bool PartPlate::check_mixture_of_pla_and_petg(const DynamicPrintConfig &config)
     std::vector<int> used_filaments = get_extruders(true); // 1-based
     if (!used_filaments.empty()) {
         const auto *filament_types = config.option<ConfigOptionStrings>("filament_type");
+        const auto *is_support     = config.option<ConfigOptionBools>("filament_is_support");
         for (auto filament_idx : used_filaments) {
             int filament_id = filament_idx - 1;
+            // A support filament such as Support for PLA/PETG takes the type of its base filament
+            if (is_support && is_support->get_at(filament_id))
+                continue;
             if (filament_id < (int)filament_types->values.size()) {
                 const std::string &filament_type = filament_types->values[filament_id];
                 if (filament_type == "PLA") {
@@ -3372,7 +4041,37 @@ WipeTowerFootprint PartPlate::estimate_wipe_tower_footprint(const DynamicPrintCo
     return Slic3r::estimate_wipe_tower_footprint(config, resolve_wipe_tower_type(config), filament_ids, layer_height, max_height);
 }
 
-arrangement::ArrangePolygon PartPlate::estimate_wipe_tower_polygon(const DynamicPrintConfig& config, int plate_index, Vec3d& wt_pos, Vec3d& wt_size, int plate_extruder_size, bool use_global_objects) const
+Polygons PartPlate::wipe_tower_obstacles(const DynamicPrintConfig &config) const
+{
+	Polygons obstacles;
+	for (const auto &[obj_id, instance_id] : obj_to_instance_set) {
+		if (!valid_instance(obj_id, instance_id))
+			continue;
+		const ModelObject   *object   = m_model->objects[obj_id];
+		const ModelInstance *instance = object->instances[instance_id];
+		if (!instance->printable)
+			continue;
+		// A sinking object counts its whole outline, the part below the bed included.
+		Polygon hull = object->convex_hull_2d(instance->get_matrix());
+		if (hull.size() < 3)
+			continue;
+		hull.translate(-scaled(m_origin.x()), -scaled(m_origin.y()));
+		// An object's own setting wins over the print preset's.
+		auto option_of = [&object, &config](const char *key) {
+			const ConfigOption *opt = object->config.option(key);
+			return opt != nullptr ? opt : config.option(key);
+		};
+		// An auto brim is only sized while slicing, so it is taken at the brim width option too.
+		const ConfigOption *brim_type  = option_of("brim_type");
+		const ConfigOption *brim_width = option_of("brim_width");
+		const double brim = brim_type != nullptr && brim_width != nullptr && brim_type->getInt() != static_cast<int>(btNoBrim) ? brim_width->getFloat() : 0.;
+		append(obstacles, offset(hull, static_cast<float>(scaled(brim + WIPE_TOWER_MARGIN))));
+	}
+	return obstacles;
+}
+
+arrangement::ArrangePolygon PartPlate::estimate_wipe_tower_polygon(const DynamicPrintConfig& config, int plate_index, Vec3d& wt_pos, Vec3d& wt_size, int plate_extruder_size, bool use_global_objects,
+                                                            WipeTowerRelocation *relocation) const
 {
 	float x = dynamic_cast<const ConfigOptionFloats*>(config.option("wipe_tower_x"))->get_at(plate_index);
 	float y = dynamic_cast<const ConfigOptionFloats*>(config.option("wipe_tower_y"))->get_at(plate_index);
@@ -3394,21 +4093,56 @@ arrangement::ArrangePolygon PartPlate::estimate_wipe_tower_polygon(const Dynamic
 	// on cramped plates). std::clamp is UB if lo > hi, so keep every hi >= lo.
 	const float margin = WIPE_TOWER_MARGIN + wp_brim_width;
 	BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format("arrange wipe_tower: wp_brim_width %1%") % wp_brim_width;
-	const float x_hi   = std::max(margin, (float) plate_width - w - margin);
-	const float y_hi   = std::max(margin, (float) plate_depth - depth - margin);
+	// The position is in the printer's frame, where a bed may start below 0 (centred origin).
+	const float bed_x  = float(m_bounding_box.min.x() - m_origin.x());
+	const float bed_y  = float(m_bounding_box.min.y() - m_origin.y());
+	const float x_lo   = bed_x + margin;
+	const float y_lo   = bed_y + margin;
+	const float x_hi   = std::max(x_lo, bed_x + plate_width - w - margin);
+	const float y_hi   = std::max(y_lo, bed_y + plate_depth - depth - margin);
 	const float margin_c = (float) WIPE_TOWER_AUTO_MARGIN + wp_brim_width;
-	float x_lo_c = margin_c, x_hi_c = (float) plate_width - w - margin_c;
-	if (x_lo_c > x_hi_c) { x_lo_c = margin; x_hi_c = x_hi; }
-	float y_lo_c = margin_c, y_hi_c = (float) plate_depth - depth - margin_c;
-	if (y_lo_c > y_hi_c) { y_lo_c = margin; y_hi_c = y_hi; }
+	float x_lo_c = bed_x + margin_c, x_hi_c = bed_x + plate_width - w - margin_c;
+	if (x_lo_c > x_hi_c) { x_lo_c = x_lo; x_hi_c = x_hi; }
+	float y_lo_c = bed_y + margin_c, y_hi_c = bed_y + plate_depth - depth - margin_c;
+	if (y_lo_c > y_hi_c) { y_lo_c = y_lo; y_hi_c = y_hi; }
 	// Drag clamps reach this limit through the volume's bounding box (post-slice: the real
 	// mesh, a couple of mm inside this reserved estimate), so a drop can land slightly out
 	// of bounds — snap it onto the bound; only far-out positions get the comfort re-place.
 	const float tol = 5.f;
-	if (x < margin - tol || x > x_hi + tol) x = std::clamp(x, x_lo_c, x_hi_c);
-	else                                    x = std::clamp(x, margin, x_hi);
-	if (y < margin - tol || y > y_hi + tol) y = std::clamp(y, y_lo_c, y_hi_c);
-	else                                    y = std::clamp(y, margin, y_hi);
+	const float saved_x = x, saved_y = y;
+	const bool  replace_x = x < x_lo - tol || x > x_hi + tol;
+	const bool  replace_y = y < y_lo - tol || y > y_hi + tol;
+	x = replace_x ? std::clamp(x, x_lo_c, x_hi_c) : std::clamp(x, x_lo, x_hi);
+	y = replace_y ? std::clamp(y, y_lo_c, y_hi_c) : std::clamp(y, y_lo, y_hi);
+	if (relocation != nullptr && (replace_x || replace_y)) {
+		relocation->moved = true;
+		// The footprint keeps clear of every object and its brim, and turns about its anchor
+		// as the tower does.
+		Polygon tower({ {scaled(-wp_brim_width), scaled(-wp_brim_width)},
+		                {scaled(w + wp_brim_width), scaled(-wp_brim_width)},
+		                {scaled(w + wp_brim_width), scaled(depth + wp_brim_width)},
+		                {scaled(-wp_brim_width), scaled(depth + wp_brim_width)} });
+		if (const auto *rotation = config.option<ConfigOptionFloat>("wipe_tower_rotation_angle"); rotation != nullptr && rotation->value != 0.)
+			tower.rotate(Geometry::deg2rad(rotation->value));
+		const Polygons objects = wipe_tower_obstacles(config);
+		const Point    placed(scaled(x), scaled(y));
+		// The re-placed spot stands when it is clear. Otherwise take the clear spot nearest the
+		// saved position, keeping the comfort margin where the plate leaves room for it.
+		if (!nearest_clear_wipe_tower_anchor(BoundingBox(placed, placed), tower, objects, placed)) {
+			const Point saved(scaled(saved_x), scaled(saved_y));
+			std::optional<Point> clear = nearest_clear_wipe_tower_anchor(
+				BoundingBox(Point(scaled(x_lo_c), scaled(y_lo_c)), Point(scaled(x_hi_c), scaled(y_hi_c))), tower, objects, saved);
+			if (!clear)
+				clear = nearest_clear_wipe_tower_anchor(BoundingBox(Point(scaled(x_lo), scaled(y_lo)), Point(scaled(x_hi), scaled(y_hi))),
+				                                        tower, objects, saved);
+			if (clear) {
+				x = static_cast<float>(unscaled(clear->x()));
+				y = static_cast<float>(unscaled(clear->y()));
+			} else {
+				relocation->overlaps_objects = true;
+			}
+		}
+	}
     wt_pos(0) = x;
     wt_pos(1) = y;
     wt_pos(2) = 0.f;
@@ -3453,6 +4187,7 @@ void PartPlate::clear(bool clear_sliced_result)
 {
 	obj_to_instance_set.clear();
 	instance_outside_set.clear();
+    invalidate_exclusion_volume_preview();
 	if (clear_sliced_result) {
 		m_ready_for_slice = true;
 		update_slice_result_valid_state(false);
@@ -3532,6 +4267,7 @@ void PartPlate::set_pos_and_size(Vec3d& origin, int width, int depth, double hei
 	m_width = width;
 	m_depth = depth;
 	m_height = height;
+    invalidate_exclusion_volume_preview();
 
 	if (with_instance_move && m_plater)
 		m_plater->mark_plate_toolbar_image_dirty();
@@ -3612,6 +4348,32 @@ void PartPlate::invalidate_plate_name_texture()
 	}
 }
 
+// True if a G-code template uses {plate_name}. filename_format is skipped: the file name is
+// built from the current plate name at export time, so it never needs a new export.
+static bool uses_plate_name(const DynamicPrintConfig& config)
+{
+    for (const std::string& key : config.keys()) {
+        if (key == "filename_format")
+            continue;
+        const ConfigOption* opt = config.option(key);
+        if ((opt->type() == coString || opt->type() == coStrings) && opt->serialize().find("plate_name") != std::string::npos)
+            return true;
+    }
+    return false;
+}
+
+void PartPlate::sync_plate_name_to_print()
+{
+    if (m_print == nullptr || m_print->get_plate_name() == m_name)
+        return;
+    // The G-code may hold the old name. Invalidate first so a running export stops.
+    if (!(m_plater && m_plater->is_loading_project()) && uses_plate_name(m_print->full_print_config())) {
+        m_print->set_gcode_file_invalidated();
+        update_slice_result_valid_state(false);
+    }
+    m_print->set_plate_name(m_name);
+}
+
 void PartPlate::set_plate_name(const std::string& name) 
 { 
 	// compare if name equal to m_name, case sensitive
@@ -3620,8 +4382,7 @@ void PartPlate::set_plate_name(const std::string& name)
 
 	const std::string previous_name = m_name;
 	m_name = name;
-    if (m_print != nullptr)
-        m_print->set_plate_name(name);
+    sync_plate_name_to_print();
 
 	invalidate_plate_name_texture();
 
@@ -3661,6 +4422,9 @@ void PartPlate::set_print(PrintBase* print, GCodeResult* result, int index)
 		m_print_index = index;
 
 	m_print->set_plate_origin(m_origin);
+    invalidate_exclusion_volume_preview();
+    // Undo/redo reattaches Prints that may still carry another name.
+    sync_plate_name_to_print();
 
 	return;
 }
@@ -3781,7 +4545,14 @@ bool PartPlate::check_outside(int obj_id, int instance_id, BoundingBoxf3* boundi
 	ModelInstance* instance = object->instances[instance_id];
 
 	BoundingBoxf3 instance_box = bounding_box? *bounding_box: object->instance_convex_hull_bounding_box(instance_id);
-	Polygon hull = instance->convex_hull_2d();
+	// Reuse the hull across exclusion and IMEX checks, but do not build it for
+	// instances rejected by the plate bounds or printers with no relevant zones.
+	std::optional<Polygon> instance_hull;
+	const auto get_instance_hull = [&]() -> const Polygon & {
+		if (!instance_hull)
+			instance_hull = instance->convex_hull_2d();
+		return *instance_hull;
+	};
 	BoundingBoxf3 plate_box = get_plate_box();
 	this->open_belt_y(plate_box);
 	if (instance_box.max.z() > plate_box.min.z())
@@ -3800,34 +4571,66 @@ bool PartPlate::check_outside(int obj_id, int instance_id, BoundingBoxf3* boundi
 	else
 	if (plate_box.contains(instance_box))
 	{
-		if (m_exclude_bounding_box.size() > 0)
-		{
-			Polygon hull = instance->convex_hull_2d();
-			int index;
-			for (index = 0; index < m_exclude_bounding_box.size(); index ++)
-			{
-				Polygon p = m_exclude_bounding_box[index].polygon(true);  // instance convex hull is scaled, so we need to scale here
-				if (intersection({ p }, { hull }).empty() == false)
-				//if (m_exclude_bounding_box[index].intersects(instance_box))
-				{
-					break;
-				}
-			}
-			if (index >= m_exclude_bounding_box.size())
-				outside = false;
-		}
-		else
-			outside = false;
+        outside = false;
+        const DynamicPrintConfig *config = m_plater != nullptr ? m_plater->config() : nullptr;
+        bool checked_config_regions = false;
+        if (config != nullptr) {
+            const std::vector<std::vector<BedExcludeRegion>> regions_by_extruder =
+                get_bed_excluded_regions_by_extruder(*config);
+            const BedExcludeVolumeMode mode = active_bed_exclude_volume_mode(*config);
+            // The legacy outside flag has no filament/nozzle context. Always
+            // check the shared legacy area here, but let the newer per-extruder
+            // pipeline handle nozzle-specific collision volumes.
+            const Point plate_offset(scale_(m_origin.x()), scale_(m_origin.y()));
+            const Polygon &hull = get_instance_hull();
+
+            const size_t groups_to_check = regions_by_extruder.empty() ? 0 : 1;
+            for (size_t group_id = 0; group_id < groups_to_check; ++group_id) {
+                const std::vector<BedExcludeRegion> &extruder_regions = regions_by_extruder[group_id];
+                for (const BedExcludeRegion &region_src : extruder_regions) {
+                    if (mode != BedExcludeVolumeMode::Shared && region_src.is_collision_volume())
+                        continue;
+                    checked_config_regions = true;
+                    Polygon region = region_src.polygon;
+                    region.translate(plate_offset);
+                    region.make_counter_clockwise();
+
+                    if (intersection(Polygons{ region }, Polygons{ hull }).empty())
+                        continue;
+
+                    if (instance_box.max.z() < region_src.z_min || instance_box.min.z() > region_src.z_max)
+                        continue;
+
+                    BedExcludeRegion translated_region = region_src;
+                    translated_region.polygon = std::move(region);
+                    if (instance->intersects_bed_exclude_region(translated_region)) {
+                        outside = true;
+                        break;
+                    }
+                }
+                if (outside)
+                    break;
+            }
+        }
+
+        if (!checked_config_regions && m_exclude_bounding_box.size() > 0) {
+            const Polygon &hull = get_instance_hull();
+            for (const BoundingBoxf3 &exclude_box : m_exclude_bounding_box) {
+                Polygon p = exclude_box.polygon(true);  // instance convex hull is scaled, so we need to scale here
+                if (!intersection({ p }, { hull }).empty()) {
+                    outside = true;
+                    break;
+                }
+            }
+        }
 	}
 
     // IDEX/IQEX placement check (prepare-mode bounding-box test).
     // Block objects that overlap secondary (copy/mirror) zones or the carriage
     // danger strip at the primary zone boundary.  Reuses the existing
     // outside=true → instance_outside_set → update_states() → blocks slicing path.
-    // Reuse the hull computed above: ModelInstance::convex_hull_2d() is NOT cached
-    // (Model.cpp has the validity guard commented out), so recomputing it here would
-    // cost every user a per-instance hull rebuild, including on non-IMEX printers.
-    if (!outside && imex_hull_violates(hull))
+    if (!outside && (!m_imex_secondary_zone_boxes.empty() || !m_imex_collision_zones.empty()) &&
+        imex_hull_violates(get_instance_hull()))
         outside = true;
 
 	return outside;
@@ -3893,6 +4696,7 @@ int PartPlate::add_instance(int obj_id, int instance_id, bool move_position, Bou
 	std::pair<int, int> pair(obj_id, instance_id);
 
     obj_to_instance_set.insert(pair);
+    invalidate_exclusion_volume_preview();
 
 	BOOST_LOG_TRIVIAL(debug) << __FUNCTION__ << boost::format(": plate_id %1%, add instance obj_id %2%, instance_id %3%, move_position %4%") % m_plate_index % obj_id % instance_id % move_position;
 
@@ -3935,6 +4739,7 @@ int PartPlate::remove_instance(int obj_id, int instance_id)
 	it = obj_to_instance_set.find(std::pair(obj_id, instance_id));
 	if (it != obj_to_instance_set.end()) {
 		obj_to_instance_set.erase(it);
+        invalidate_exclusion_volume_preview();
 		BOOST_LOG_TRIVIAL(debug) << __FUNCTION__ << boost::format(":plate_id %1%, found obj_id %2%, instance_id %3%") % m_plate_index % obj_id % instance_id;
 		result = 0;
 	}
@@ -3994,6 +4799,7 @@ void PartPlate::translate_all_instance(Vec3d position)
             }
         }
     }
+    invalidate_exclusion_volume_preview();
     return;
 }
 
@@ -4028,6 +4834,7 @@ void PartPlate::duplicate_all_instance(unsigned int dup_count, bool need_skip, s
                 for ( size_t new_instance_id = 0; new_instance_id < newObj->instances.size(); new_instance_id++ )
                 {
                     obj_to_instance_set.emplace(std::pair(new_obj_id, new_instance_id));
+                    invalidate_exclusion_volume_preview();
                     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(": duplicate object into plate: index_pair [%1%,%2%], obj_id %3%") % new_obj_id % new_instance_id % newObj->id().id;
                 }
             }
@@ -4071,6 +4878,7 @@ void PartPlate::update_instance_exclude_status(int obj_id, int instance_id, Boun
 	std::set<std::pair<int, int>>::iterator it;
 
 	outside = check_outside(obj_id, instance_id, bounding_box);
+    invalidate_exclusion_volume_preview();
 
 	it = instance_outside_set.find(std::pair(obj_id, instance_id));
 	if (it == instance_outside_set.end()) {
@@ -4098,6 +4906,7 @@ void PartPlate::update_object_index(int obj_idx_removed, int obj_idx_max)
 	}
 	obj_to_instance_set.clear();
 	obj_to_instance_set = temp_set;
+    invalidate_exclusion_volume_preview();
 
 	//update the instance_outside_set
 	temp_set.clear();
@@ -4149,13 +4958,10 @@ void PartPlate::set_vase_mode_related_object_config(int obj_id) {
 	//wxGetApp().obj_list()->update_selections();
 }
 
-int PartPlate::printable_instance_size()
+int PartPlate::printable_instance_size() const
 {
     int size = 0;
-    for (std::set<std::pair<int, int>>::iterator it = obj_to_instance_set.begin(); it != obj_to_instance_set.end(); ++it) {
-        int obj_id      = it->first;
-        int instance_id = it->second;
-
+    for (const auto &[obj_id, instance_id] : obj_to_instance_set) {
         if (!valid_instance(obj_id, instance_id))
             continue;
 
@@ -4353,6 +5159,8 @@ void PartPlate::generate_exclude_polygon(ExPolygon &exclude_polygon)
 
 bool PartPlate::set_shape(const Pointfs& shape, const Pointfs& exclude_areas, const std::vector<Pointfs>& extruder_areas, const std::vector<double>& extruder_heights, Vec2d position, float height_to_lid, float height_to_rod)
 {
+    invalidate_exclusion_volume_preview();
+
 	Pointfs new_shape, new_exclude_areas;
 	m_extruder_heights = extruder_heights;
 	for (const Vec2d& p : shape) {
@@ -4421,7 +5229,7 @@ bool PartPlate::set_shape(const Pointfs& shape, const Pointfs& exclude_areas, co
 
 			const BoundingBox& pp_bbox = poly.contour.bounding_box();
 			calc_gridlines(poly, pp_bbox);
-			m_imex_zones_mode_cache = "\x01"; // force rebuild on next render
+			m_imex_zones_stale = true; // force rebuild on next render
 			calc_imex_zones();
 
 			calc_vertex_for_icons(0, m_del_icon);
@@ -4467,8 +5275,9 @@ BoundingBoxf3 PartPlate::get_build_volume(bool use_share)
     auto  eps=Slic3r::BuildVolume::SceneEpsilon;
 	Vec3d up_point;
 	Vec3d low_point;
-	if (use_share && !m_extruder_areas.empty()) {
-		Polygon bed_poly = get_shared_poly(m_extruder_areas);
+	// Extruder areas that share nothing leave the whole plate to place on.
+	const Polygon bed_poly = use_share && !m_extruder_areas.empty() ? get_shared_poly(m_extruder_areas, m_shape) : Polygon();
+	if (!bed_poly.points.empty()) {
 		BoundingBox bbox = bed_poly.bounding_box();
 
 		up_point = Vec3d(unscale_(bbox.max.x()) + eps,  unscale_(bbox.max.y()) + eps, m_origin.z() + m_height + eps);
@@ -4485,7 +5294,7 @@ BoundingBoxf3 PartPlate::get_build_volume(bool use_share)
 
 Polygon PartPlate::get_shared_printable_polygon() const
 {
-	return m_extruder_areas.empty() ? Polygon::new_scale(m_shape) : get_shared_poly(m_extruder_areas);
+	return m_extruder_areas.empty() ? Polygon::new_scale(m_shape) : get_shared_poly(m_extruder_areas, m_shape);
 }
 
 
@@ -4539,6 +5348,8 @@ bool PartPlate::intersects(const BoundingBoxf3& bb) const
 
 void PartPlate::render(const Transform3d& view_matrix, const Transform3d& projection_matrix, bool bottom, bool only_body, bool force_background_color, HeightLimitMode mode, int hover_id, bool render_cali, bool show_grid, bool hide_chrome)
 {
+    refresh_imex_layout_key();
+
     glsafe(::glEnable(GL_DEPTH_TEST));
 
     GLShaderProgram *shader = wxGetApp().get_shader("flat");
@@ -4573,6 +5384,7 @@ void PartPlate::render(const Transform3d& view_matrix, const Transform3d& projec
                 }
                 render_wrapping_detection_area(force_background_color);
             }
+            render_exclusion_volume_previews(force_background_color);
         }
 
         render_height_limit(mode);
@@ -4730,9 +5542,6 @@ int PartPlate::load_gcode_from_file(const std::string& filename)
 	}
 	DynamicPrintConfig full_config   = preset_bundle->full_config(false, filament_maps, f_volume_maps);
 	full_config.apply(m_config, true);
-	m_print->apply(*m_model, full_config, false);
-	//BBS: need to apply two times, for after the first apply, the m_print got its object,
-	//which will affect the config when new_full_config.normalize_fdm(used_filaments);
 	m_print->apply(*m_model, full_config, false);
 
 	// BBS: use backup path to save temp gcode
@@ -5013,6 +5822,7 @@ void PartPlate::set_filament_map_mode(const FilamentMapMode& mode)
 		clear_filament_map_mode();
 	else
 		m_config.option<ConfigOptionEnum<FilamentMapMode>>("filament_map_mode", true)->value = mode;
+    invalidate_exclusion_volume_preview();
 }
 
 std::vector<int> PartPlate::get_filament_maps() const
@@ -5027,12 +5837,14 @@ std::vector<int> PartPlate::get_filament_maps() const
 void PartPlate::set_filament_maps(const std::vector<int>& f_maps)
 {
     m_config.option<ConfigOptionInts>("filament_map", true)->values = f_maps;
+    invalidate_exclusion_volume_preview();
 }
 
 void PartPlate::clear_filament_map()
 {
     if (m_config.has("filament_map"))
         m_config.erase("filament_map");
+    invalidate_exclusion_volume_preview();
 }
 
 std::vector<int> PartPlate::get_filament_volume_maps() const
@@ -5614,6 +6426,9 @@ void PartPlateList::set_default_wipe_tower_pos_for_plate(int plate_idx, bool ini
     // prime tower is validated against the real outline — pull it onto the bed before storing.
     {
         Polygons bed{part_plate->get_shared_printable_polygon()};
+        // Without an area every extruder reaches the tower cannot be printed, but it still stays on the plate.
+        if (bed.front().points.empty())
+            bed.front() = Polygon::new_scale(part_plate->get_shape());
         bed.front().translate(Point(-scaled(plate_origin.x()), -scaled(plate_origin.y()))); // into the frame x/y live in
         const BoundingBox tower(Point::new_scale(x, y),
                                 Point::new_scale(x + wipe_tower_size(0), y + wipe_tower_size(1)));
@@ -5750,6 +6565,39 @@ void PartPlateList::update_plates()
     set_shapes(m_shape, m_exclude_areas, m_wrapping_exclude_areas, m_extruder_areas, m_extruder_heights, m_logo_texture_filename, m_height_to_lid, m_height_to_rod);
 }
 
+void PartPlateList::invalidate_exclusion_volume_previews()
+{
+    for (PartPlate *plate : m_plate_list)
+        if (plate != nullptr)
+            plate->invalidate_exclusion_volume_preview();
+}
+
+void PartPlateList::render_exclusion_volume_intersections(
+    const Transform3d &view_matrix,
+    const Transform3d &projection_matrix)
+{
+    GLShaderProgram *shader = wxGetApp().get_shader("flat");
+    if (shader == nullptr)
+        return;
+
+    shader->start_using();
+    shader->set_uniform("view_model_matrix", view_matrix);
+    shader->set_uniform("projection_matrix", projection_matrix);
+
+    glsafe(::glEnable(GL_DEPTH_TEST));
+    glsafe(::glEnable(GL_BLEND));
+    glsafe(::glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA));
+    glsafe(::glDepthMask(GL_FALSE));
+
+    for (PartPlate *plate : m_plate_list)
+        if (plate != nullptr)
+            plate->render_exclusion_volume_intersections();
+
+    glsafe(::glDepthMask(GL_TRUE));
+    glsafe(::glDisable(GL_BLEND));
+    shader->stop_using();
+}
+
 int PartPlateList::create_plate(bool adjust_position)
 {
 	PartPlate* plate = NULL;
@@ -5858,6 +6706,7 @@ int PartPlateList::duplicate_plate(int index)
         // go over the instances and pair with the object
         for (size_t new_instance_id = 0; new_instance_id < object_copy->instances.size(); new_instance_id++){
             new_plate->obj_to_instance_set.emplace(std::pair(new_obj_id, new_instance_id));
+            new_plate->invalidate_exclusion_volume_preview();
             BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(": duplicate object into plate: index_pair [%1%,%2%], obj_id %3%") % new_obj_id % new_instance_id % object_copy->id().id;
         }
     }
@@ -5931,6 +6780,7 @@ int PartPlateList::delete_plate(int index)
 		return -1;
 	}
 	const std::string plate_name = plate->get_plate_name();
+	const std::vector<ObjectID> plate_ids_before = get_plate_ids();
 
 	if (m_plater) {
 		// In GUI mode
@@ -5951,6 +6801,8 @@ int PartPlateList::delete_plate(int index)
 	int old_cols = compute_colum_count(m_plate_list.size());
 
 	m_plate_list.erase(m_plate_list.begin() + index);
+	// Orca: custom G-codes are keyed by plate index, so re-key them for the plates after it.
+	remap_custom_gcodes(plate_ids_before);
 	update_plate_cols();
 	//update this plate
 	//move this plate's instance to the end
@@ -6133,7 +6985,7 @@ int PartPlateList::select_plate(int index)
 	// BBS: erase unnecessary snapshot
 	if (get_curr_plate_index() != index && m_intialized) {
 		if (m_plater)
-			m_plater->take_snapshot("select partplate!");
+			m_plater->take_plate_selection_snapshot();
 	}
 
 	std::vector<PartPlate *>::iterator it = m_plate_list.begin();
@@ -6302,6 +7154,24 @@ int PartPlateList::move_plate_to_index(int old_index, int new_index)
 		delta = -1;
 	}
 
+	const std::vector<ObjectID> plate_ids_before = get_plate_ids();
+
+	// Orca: wipe tower positions are stored per plate index, so move them with the plate.
+	if (m_plater) {
+		DynamicConfig& proj_cfg = wxGetApp().preset_bundle->project_config;
+		for (const char* key : { "wipe_tower_x", "wipe_tower_y" }) {
+			ConfigOptionFloats* opt = proj_cfg.opt<ConfigOptionFloats>(key);
+			if (opt->empty())
+				continue;
+			// Missing entries fall back to the first one; resize() fills them in with it.
+			if (opt->size() < m_plate_list.size())
+				opt->resize(m_plate_list.size());
+			const double moved = opt->values[old_index];
+			opt->values.erase(opt->values.begin() + old_index);
+			opt->values.insert(opt->values.begin() + new_index, moved);
+		}
+	}
+
 	PartPlate* plate = m_plate_list[old_index];
 	//update the plates between old_index and new_index
 	for (unsigned int i = (unsigned int)old_index; i != (unsigned int)new_index; i = i + delta)
@@ -6320,7 +7190,46 @@ int PartPlateList::move_plate_to_index(int old_index, int new_index)
 	//update the new plate index
 	m_current_plate = new_index;
 
+	remap_custom_gcodes(plate_ids_before);
+
 	return ret;
+}
+
+std::vector<ObjectID> PartPlateList::get_plate_ids() const
+{
+	std::vector<ObjectID> ids;
+	for (const PartPlate* plate : m_plate_list)
+		ids.push_back(plate->id());
+	return ids;
+}
+
+void PartPlateList::remap_custom_gcodes(const std::vector<ObjectID>& plate_ids_before)
+{
+	if (!m_model)
+		return;
+
+	// Move each plate's entry into the map keyed by plate ID; entries without a plate keep their index.
+	std::map<int, CustomGCode::Info> remapped;
+	for (auto& [idx, info] : m_model->plates_custom_gcodes) {
+		if (idx >= 0 && idx < (int)plate_ids_before.size())
+			m_custom_gcodes_by_plate_id[plate_ids_before[idx]] = std::move(info);
+		else
+			remapped[idx] = std::move(info);
+	}
+
+	// Put back the entries of plates that exist now.
+	for (auto it = m_custom_gcodes_by_plate_id.begin(); it != m_custom_gcodes_by_plate_id.end();) {
+		const ObjectID plate_id = it->first;
+		auto plate = std::find_if(m_plate_list.begin(), m_plate_list.end(), [plate_id](const PartPlate* p) { return p->id() == plate_id; });
+		if (plate == m_plate_list.end()) {
+			++it;
+			continue;
+		}
+		remapped[int(plate - m_plate_list.begin())] = std::move(it->second);
+		it = m_custom_gcodes_by_plate_id.erase(it);
+	}
+
+	m_model->plates_custom_gcodes = std::move(remapped);
 }
 
 //lock plate
@@ -6591,6 +7500,19 @@ int PartPlateList::notify_instance_removed(int obj_id, int instance_id)
 	}
 
 	if (instance_id == -1) {
+		// The object's other instances go with it, and may sit on other plates: left in place,
+		// update_object_index below would renumber them onto the previous object.
+		std::set<int> other_instances;
+		for (PartPlate* p : m_plate_list)
+			for (const std::pair<int, int>& obj_inst : p->obj_to_instance_set)
+				if (obj_inst.first == obj_id)
+					other_instances.insert(obj_inst.second);
+		for (const std::pair<int, int>& obj_inst : unprintable_plate.obj_to_instance_set)
+			if (obj_inst.first == obj_id)
+				other_instances.insert(obj_inst.second);
+		for (int other_instance : other_instances)
+			notify_instance_removed(obj_id, other_instance);
+
 		//update all the obj_ids which is bigger
 		for (unsigned int i = 0; i < (unsigned int)m_plate_list.size(); ++i)
 		{
@@ -6843,7 +7765,8 @@ bool PartPlateList::preprocess_arrange_polygon_other_locked(int obj_index, int i
 	return locked;
 }
 
-bool PartPlateList::preprocess_exclude_areas(arrangement::ArrangePolygons &unselected, bool enable_wrapping_detect, int num_plates, float inflation)
+bool PartPlateList::preprocess_exclude_areas(arrangement::ArrangePolygons &unselected, const DynamicPrintConfig &config,
+                                             bool enable_wrapping_detect, int num_plates, float inflation)
 {
 	bool added = false;
 
@@ -6875,10 +7798,47 @@ bool PartPlateList::preprocess_exclude_areas(arrangement::ArrangePolygons &unsel
 		}
 		added = true;
 	}
+    const BedExcludeVolumeMode mode = active_bed_exclude_volume_mode(config);
+    const bool use_resolved_regions = has_bed_exclude_volumes(config);
 
-	// excluded area
-	if (m_exclude_areas.size() > 0)
-	{
+    if (use_resolved_regions) {
+        const std::vector<std::vector<BedExcludeRegion>> regions_by_extruder =
+            get_bed_excluded_regions_by_extruder(config);
+        const size_t extruder_count = mode == BedExcludeVolumeMode::Shared ?
+            std::min<size_t>(1, regions_by_extruder.size()) : regions_by_extruder.size();
+
+        for (size_t extruder_id = 0; extruder_id < extruder_count; ++extruder_id) {
+            for (size_t region_id = 0; region_id < regions_by_extruder[extruder_id].size(); ++region_id) {
+                const BedExcludeRegion &region = regions_by_extruder[extruder_id][region_id];
+                if (!region.is_collision_volume() || region.polygon.points.size() < 3 ||
+                    (region.has_z_range && region.z_max <= region.z_min + EPSILON))
+                    continue;
+
+                for (int plate_idx = 0; plate_idx < num_plates; ++plate_idx) {
+                    arrangement::ArrangePolygon blocker;
+                    blocker.poly.contour = bed_exclusion_arrange_polygon(region.polygon);
+                    blocker.translation = Vec2crd::Zero();
+                    blocker.rotation = 0.0;
+                    blocker.is_virt_object = true;
+                    blocker.is_bed_exclusion = true;
+                    blocker.bed_exclusion_extruder_id = mode == BedExcludeVolumeMode::Shared ? -1 : int(extruder_id);
+                    blocker.bed_idx = plate_idx;
+                    blocker.height = std::max(0.0, region.z_max - region.z_min);
+                    blocker.z_min = region.z_min;
+                    blocker.z_max = region.z_max;
+                    blocker.has_z_range = region.has_z_range;
+                    blocker.name = "BedExclusionVolume" + std::to_string(extruder_id) + "_" + std::to_string(region_id);
+                    blocker.inflation = inflation;
+                    unselected.emplace_back(std::move(blocker));
+                }
+                added = true;
+            }
+        }
+    }
+
+    // Keep Orca's established legacy-area arrange obstacle alongside any
+    // explicit collision-volume blockers. The two settings are additive.
+    if (!m_exclude_areas.empty()) {
 		//has exclude areas
 		PartPlate *plate = m_plate_list[0];
 
@@ -7048,19 +8008,14 @@ void PartPlateList::postprocess_arrange_polygon(arrangement::ArrangePolygon& arr
 {
 	BOOST_LOG_TRIVIAL(debug) << __FUNCTION__ << boost::format(": bed_idx %1%, selected %2%, translation(x) %3%, (y) %4%") % arrange_polygon.bed_idx % selected % unscale<double>(arrange_polygon.translation(X)) % unscale<double>(arrange_polygon.translation(Y));
 
+	// UNARRANGED means the item could not be placed, so it has no bed to map onto and
+	// must be left where the user had it. Moving it to a virtual bed here would shift
+	// it off the plate, because no such plate is created for it afterwards.
+	if (arrange_polygon.bed_idx == arrangement::UNARRANGED)
+		return;
+
 	if ((selected) || (arrange_polygon.bed_idx != PartPlateList::MAX_PLATES_COUNT))
 	{
-		if (arrange_polygon.bed_idx == -1)
-		{
-			// outarea for large object
-			arrange_polygon.bed_idx = m_plate_list.size();
-			BoundingBox apbox = get_extents(arrange_polygon.transformed_poly());  // the item may have been rotated
-			auto        apbox_size = apbox.size();
-
-			arrange_polygon.translation(X) = 0.5 * apbox_size[0];
-			arrange_polygon.translation(Y) = scaled<double>(static_cast<double>(m_plate_depth)) - 0.5 * apbox_size[1];
-		}
-
 		arrange_polygon.row = arrange_polygon.bed_idx / m_plate_cols;
 		arrange_polygon.col = arrange_polygon.bed_idx % m_plate_cols;
 		arrange_polygon.translation(X) += scaled<double>(plate_stride_x() * arrange_polygon.col);
@@ -7742,7 +8697,7 @@ int PartPlateList::load_from_3mf_structure(PlateDataPtrs& plate_data_list, int f
                 std::replace(s.begin(), s.end(), ',', ' ');
                 std::istringstream iss(s);
                 std::string tok;
-                while (iss >> tok) { try { out.push_back(std::stod(tok)); } catch (...) {} }
+                while (iss >> tok) { try { out.push_back(boost::lexical_cast<double>(tok)); } catch (...) {} }
                 return out;
             };
 

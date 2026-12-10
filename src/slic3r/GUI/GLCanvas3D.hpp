@@ -17,6 +17,7 @@
 #include "libslic3r/Polygon.hpp"
 #include "libslic3r/Technologies.hpp"
 #include "libslic3r/Model.hpp"
+#include "libslic3r/ObjectID.hpp"
 #include "libvgcode/include/Types.hpp"
 #include "libslic3r/libslic3r.h"
 #include "libslic3r/Line.hpp"
@@ -39,7 +40,9 @@
 #include "Camera.hpp"
 #include "SceneRaycaster.hpp"
 #include "SceneCache.hpp"
+#include "SelectionOutline.hpp"
 #include "FrameProfiler.hpp"
+#include "PreviewFrameRateMonitor.hpp"
 #include "IMToolbar.hpp"
 #include "slic3r/GUI/3DBed.hpp"
 #include "libslic3r/Slicing.hpp"
@@ -50,8 +53,11 @@
 #include <wx/event.h>
 #include <utility>
 #include <vector>
+#include <set>
 #include <string>
 #include <wx/string.h>
+
+class wxImage;
 #include <wx/colour.h>
 #include <wx/time.h>
 #include <wx/timer.h>
@@ -267,6 +273,11 @@ class GLCanvas3D
         const DynamicPrintConfig* m_config{ nullptr };
         // ModelObject for the currently selected object (Model::objects[last_object_id]).
         const ModelObject* m_model_object{ nullptr };
+        // Orca: the other selected objects, edited along with the one shown. Indices into m_model->objects.
+        const Model*                m_model{ nullptr };
+        std::vector<int>            m_other_object_ids;
+        // Orca: whether several selected objects each get a profile of their own, or share one.
+        bool                        m_each_separately{ false };
         // Maximum z of the currently selected object (Model::objects[last_object_id]).
         float                       m_object_max_z{ 0.0f };
         // Owned by LayersEditing.
@@ -295,8 +306,58 @@ class GLCanvas3D
             size_t              cells{ 0 };
             // Does it need to be refreshed?
             bool                valid{ false };
+            // Orca: whether the GPU has the data as it is now.
+            bool                uploaded{ false };
         };
         LayersTexture   m_layers_texture;
+        // Orca: counts the times m_layers_texture was generated, so that the other objects can tell
+        // whether they still are on the layers it shows.
+        size_t          m_layers_texture_version{ 0 };
+        // Orca: counts the calls to set_config(), after which the other objects check their slicing
+        // parameters and their profiles again.
+        size_t          m_config_version{ 0 };
+        // Orca: the layer heights of the other selected objects, keyed by ModelObject ID. The texture is
+        // generated and sent to the GPU only when the object is drawn with it, and only again when the
+        // profile or the slicing parameters it shows change.
+        struct ObjectTexture
+        {
+            LayersTexture       texture;
+            unsigned int        texture_id{ 0 };
+            // What the profile was read from: the object's own profile, its height and the configuration.
+            ObjectWithTimestamp::Timestamp model_profile_timestamp{ 0 };
+            double              max_z{ 0. };
+            size_t              config_version{ size_t(-1) };
+            SlicingParameters   slicing_parameters;
+            // The profile the object is sliced with: its own, or the one of its height ranges.
+            std::vector<double> profile;
+            // Whether it is on the layers of m_layers_texture, as of shares_version.
+            bool                shares{ false };
+            size_t              shares_version{ size_t(-1) };
+        };
+        std::map<size_t, ObjectTexture> m_other_textures;
+        // Orca: the bars and the lines over them are rebuilt only when what they show changes.
+        struct BarModels
+        {
+            GLModel             background;
+            std::vector<float>  background_layout;
+            GLModel             profile;
+            std::vector<float>  profile_layout;
+            std::vector<double> profile_source;
+        };
+        std::vector<BarModels> m_bar_models;
+        GLModel             m_bar_lines;
+        GLModel             m_bar_frame;
+        std::vector<float>  m_bar_lines_layout;
+        // Orca: the objects that have a bar of their own, the rightmost bar first. With one profile
+        // shared between the selected objects that is the tallest object alone; with a profile each,
+        // the tallest ones, up to MAX_BARS. The object shown (last_object_id) is one of them.
+        static constexpr size_t MAX_BARS = 3;
+        std::vector<int> m_bar_object_ids;
+        // Height of each bar as a fraction of the canvas height: the bars share one scale, set by the
+        // tallest object, so a lower object has a lower bar.
+        std::vector<float> m_bar_fractions;
+        // Whether the notice that some selected objects have no bar is up.
+        bool m_bars_notice_shown{ false };
 
     public:
         EState state{ Unknown };
@@ -305,15 +366,11 @@ class GLCanvas3D
         int last_object_id{ -1 };
         float last_z{ 0.0f };
         LayerHeightEditActionType last_action{ LAYER_HEIGHT_EDIT_ACTION_INCREASE };
-        struct Profile
-        {
-            GLModel baseline;
-            GLModel profile;
-            GLModel background;
-            float old_canvas_width{ 0.0f };
-            std::vector<double> old_layer_height_profile;
-        };
-        Profile m_profile;
+        // Orca: The stroke was started on an object in the scene, not on a bar.
+        bool editing_on_object{ false };
+        // Orca: The height under the cursor on an object a press would paint, where the band is drawn before
+        // the press. -1000 when the cursor is not on one. Set by GLCanvas3D::_picking_pass().
+        float hover_z{ -1000.0f };
 
         LayersEditing() = default;
         ~LayersEditing();
@@ -322,6 +379,17 @@ class GLCanvas3D
 
         void set_config(const DynamicPrintConfig* config);
         void select_object(const Model& model, int object_id);
+        void set_other_objects(std::vector<int> object_ids) { m_other_object_ids = std::move(object_ids); }
+        // Orca: lays out the bars for the selected objects (tallest first) and returns the object to
+        // show and edit: the one whose bar the mouse is on, or else the one shown so far.
+        // An object under the mouse that has a bar (hover_object_id) is shown, as it is with its bar under the mouse.
+        int choose_shown_object(const GLCanvas3D& canvas, const Model& model, const std::vector<int>& object_ids, int hover_object_id = -1);
+        // Orca: frees the textures of the objects that are no longer selected. Needs the GL context.
+        void release_unselected_textures(const Model& model, const std::vector<int>& object_ids);
+        // Orca: whether the tool paints this object with its layer heights.
+        bool is_edited_object(int object_id) const;
+        // Orca: whether a stroke painted on this object in the scene edits the profile of the object shown.
+        bool is_painted_object(int object_id);
 
         bool is_allowed() const;
 
@@ -342,6 +410,8 @@ class GLCanvas3D
         static bool bar_rect_contains(const GLCanvas3D& canvas, float x, float y);
         static Rect get_bar_rect_screen(const GLCanvas3D& canvas);
         static float get_overlay_window_width() { return LayersEditing::s_overlay_window_width; }
+        // Orca: the width taken by the bars beyond the first one, which notifications have to clear too.
+        float extra_bars_width() const { return m_enabled && m_bar_object_ids.size() > 1 ? float(m_bar_object_ids.size() - 1) * THICKNESS_BAR_WIDTH : 0.0f; }
 
         float object_max_z() const { return m_object_max_z; }
 
@@ -350,9 +420,36 @@ class GLCanvas3D
     private:
         bool is_initialized() const;
         void generate_layer_height_texture();
+        // Orca: the layer heights of another selected object, read again when they may have changed.
+        ObjectTexture& other_object(int object_id);
+        // Orca: its texture, generated and sent to the GPU if needed, and bound.
+        const LayersTexture& bind_object_texture(ObjectTexture& object);
+        // Orca: the texture of the object shown, sent to the GPU if needed, and bound.
+        void bind_shown_texture();
+        // Orca: whether the object is drawn with the texture of the object shown.
+        bool shares_shown_layers(ObjectTexture& object) const;
+        // Orca: whether an object with these slicing parameters takes the profile of the object shown when
+        // they share one. It has to start its layers where that profile does.
+        bool follows_shown_object(const SlicingParameters& slicing_parameters) const;
+        static unsigned int create_texture();
+        static void load_texture(const LayersTexture& texture, unsigned int texture_id);
+        void release_object_texture(ObjectTexture& object);
+        void reset_bar_models(size_t bars);
+        // Index into m_bar_object_ids of the bar of the object shown.
+        size_t active_bar() const;
+        bool bar_in_focus(const GLCanvas3D& canvas) const;
+        float bar_fraction(size_t bar) const { return bar < m_bar_fractions.size() ? m_bar_fractions[bar] : 1.0f; }
+        // Index of the bar under the given point, or -1.
+        static int bar_at(const GLCanvas3D& canvas, float x, float y);
+        // Draws the object with the texture that is bound.
+        void render_object_volumes(const GLVolumeCollection& volumes, GLShaderProgram& shader, int object_id, const LayersTexture& texture, double object_max_z, float z_cursor, float dimming);
         void render_active_object_annotations(const GLCanvas3D& canvas);
         void render_profile(const GLCanvas3D& canvas);
         void update_slicing_parameters();
+        // Orca: the object shown, followed by the other selected ones.
+        std::vector<int> edited_object_ids() const;
+        SlicingParameters slicing_parameters_of(const ModelObject& model_object) const;
+        void set_profiles(GLCanvas3D& canvas, const std::vector<int>& object_ids, const std::vector<std::vector<double>>& profiles);
 
         static float thickness_bar_width(const GLCanvas3D& canvas);
     };
@@ -370,6 +467,7 @@ class GLCanvas3D
             int move_volume_idx{ -1 };
             bool move_requires_threshold{ false };
             Point move_start_threshold_position_2D{ Invalid_2D_Point };
+            Point camera_start_position_2D{ Invalid_2D_Point };
             // Orca: Keep the world-space point selected at the start of a mouse pan.
             std::optional<Vec3d> camera_pan_anchor;
         };
@@ -378,7 +476,10 @@ class GLCanvas3D
         Vec2d position{ DBL_MAX, DBL_MAX };
         bool ignore_left_up{ false };
         Drag drag;
-        bool ignore_right_up;
+        bool ignore_right_up{ false };
+        // ORCA a button was pressed on toolbar empty areas, swallow events until it is released
+        bool down_on_toolbar{ false };
+        bool menu_armed{ false }; // a right press on the top toolbars, whose release opens their menu
 
         // Orca: The screen-space start and world-space anchor describe the same pan session.
         // Invalidating one must invalidate the other so a new drag cannot reuse stale depth.
@@ -388,13 +489,21 @@ class GLCanvas3D
         }
         void set_start_position_3D_as_invalid() { drag.start_position_3D = Drag::Invalid_3D_Point; }
         void set_move_start_threshold_position_2D_as_invalid() { drag.move_start_threshold_position_2D = Drag::Invalid_2D_Point; }
+        void set_camera_start_position_2D_as_invalid() { drag.camera_start_position_2D = Drag::Invalid_2D_Point; }
 
         bool is_start_position_2D_defined() const { return (drag.start_position_2D != Drag::Invalid_2D_Point); }
         bool is_start_position_3D_defined() const { return (drag.start_position_3D != Drag::Invalid_3D_Point); }
         bool is_move_start_threshold_position_2D_defined() const { return (drag.move_start_threshold_position_2D != Drag::Invalid_2D_Point); }
-        bool is_move_threshold_met(const Point& mouse_pos) const {
-            return (std::abs(mouse_pos(0) - drag.move_start_threshold_position_2D(0)) > Drag::MoveThresholdPx)
-                || (std::abs(mouse_pos(1) - drag.move_start_threshold_position_2D(1)) > Drag::MoveThresholdPx);
+        static bool is_threshold_met(const Point& mouse_pos, const Point& start_pos) {
+            return (std::abs(mouse_pos(0) - start_pos(0)) > Drag::MoveThresholdPx)
+                || (std::abs(mouse_pos(1) - start_pos(1)) > Drag::MoveThresholdPx);
+        }
+        bool is_move_threshold_met(const Point& mouse_pos) const { return is_threshold_met(mouse_pos, drag.move_start_threshold_position_2D); }
+        // Pointer jitter during a plain click must not read as a camera drag, or it silently cancels
+        // the context menu. An undefined start position means the drag began elsewhere: assume a drag.
+        bool is_camera_drag_threshold_met(const Point& mouse_pos) const {
+            return drag.camera_start_position_2D == Drag::Invalid_2D_Point
+                || is_threshold_met(mouse_pos, drag.camera_start_position_2D);
         }
     };
 
@@ -542,6 +651,14 @@ class GLCanvas3D
         // Shows the details of the marker under the mouse, else hides them; whether it hit one.
         bool on_left_down(GLCanvas3D& canvas, const Vec2d& mouse);
         void render_details(GLCanvas3D& canvas);
+        // Whether the mouse is over the details.
+        bool details_hovered() const;
+        // Whether the details cover a point, also when ImGui has not seen the mouse move there.
+        bool details_contain(const Vec2d& point) const;
+        // Whether a button held down was pressed on the details, off their close button.
+        bool details_pressed() const;
+        // Whether there were details to hide.
+        bool hide_details(GLCanvas3D& canvas);
     };
 
     class Tooltip
@@ -611,6 +728,16 @@ public:
         //BBS: add more arrangeSettings
         bool is_seq_print        = false;
         bool  align_to_y_axis    = false;
+
+        // The Arrange options panel's rule between two of its options: Align to Y axis is off while auto
+        // rotation is on. Returns whether that turned it off.
+        bool apply_option_rules()
+        {
+            const bool turned_off = enable_rotation && align_to_y_axis;
+            if (turned_off)
+                align_to_y_axis = false;
+            return turned_off;
+        }
     };
 
     struct OrientSettings
@@ -643,6 +770,10 @@ private:
 #endif
     unsigned int m_last_w, m_last_h;
     bool m_in_render;
+    // Set only during render_and_capture(): the frame is read back into it before the swap.
+    wxImage* m_frame_capture{ nullptr };
+    // Frames presented so far; see presented_frames().
+    uint64_t m_presented_frames{ 0 };
     // How many canvases are inside _render_frame() right now - see is_frame_in_progress().
     static int s_frames_in_progress;
     wxTimer m_timer;
@@ -668,7 +799,9 @@ private:
     mutable IMReturnToolbar m_return_toolbar;
     mutable Vec2i32 m_canvas_toolbar_pos = {140, 5};
     mutable float m_sc{1};
-    mutable float m_paint_toolbar_width;
+    mutable float m_return_toolbar_right{0.f};
+    // Filament bar: the cursor is still where a scroll arrow was when it hid, {left, right}.
+    mutable std::array<bool, 2> m_paint_toolbar_arrow_held{false, false};
     bool m_collapse_toolbar_enabled{true};
     // The collapse button of a sidebar other than Prepare's, from set_collapse_toolbar().
     GLToolbar*                    m_collapse_toolbar{nullptr};
@@ -713,6 +846,7 @@ private:
         double ratio{ 0. }; // 0 = off
         double last_ratio{ 0. }; // before it was switched off
         Vec3d  normal{ Vec3d::Zero() }; // zero until first aimed
+        bool   follow_camera{ false };
         bool   panel_open{ false };
         const GLCanvas3D* owner; // whose objects place the plane
     };
@@ -778,6 +912,19 @@ private:
     ECursorType m_cursor_type;
     GLSelectionRectangle m_rectangle_selection;
     bool m_navigator_dragging{ false };
+    // whether a click on the navigator is still turning the camera, over the frames that follow it
+    bool m_navigator_animating{ false };
+    // until when a wheel step keeps the preview's reduced set drawn
+    std::chrono::time_point<std::chrono::steady_clock> m_preview_interaction_until{};
+    // whether the frame that restores the toolpaths once that time is up is still owed
+    bool m_preview_settle_pending{ false };
+    // whether this frame is drawn while the user moves the preview (a drag or a wheel step's settle time)
+    bool m_preview_interacting{ false };
+    // watches those frames for a preview too slow to move in its current drag mode
+    PreviewFrameRateMonitor m_preview_frame_monitor;
+    // the drag modes the slow preview notification has offered, each once per run; static, so that
+    // rebuilding the GUI does not reset them
+    inline static std::set<std::string> s_preview_slow_hints_shown;
 
     //BBS:add plate related logic
     mutable std::vector<int> m_hover_volume_idxs;
@@ -852,6 +999,9 @@ public:
 
     void load_arrange_settings();
     ArrangeSettings& get_arrange_settings();
+    // Saves the current print mode's spacing, rotation and material rule to the app config under the
+    // keys the Arrange options panel writes, for settings changed outside the panel.
+    void store_arrange_settings();
 
     class SequentialPrintClearance
     {
@@ -920,12 +1070,16 @@ public:
 #endif // ENABLE_SHOW_CAMERA_TARGET
     GLModel m_background;
     unsigned int m_fxaa_texture_id{ 0 };
+    unsigned int m_fxaa_framebuffer_id{ 0 };
     std::array<unsigned int, 2> m_fxaa_texture_size{ 0, 0 };
     unsigned int m_ssao_color_texture_id{ 0 };
     unsigned int m_ssao_depth_texture_id{ 0 };
     std::array<unsigned int, 2> m_ssao_texture_size{ { 0, 0 } };
     // The last scene pass, for frames that only rebuild the overlay.
     SceneCache m_scene_cache;
+    SelectionOutline m_selection_outline;
+    // Volumes the object passes of this frame drew and collected for outlining after them.
+    std::vector<GLVolume*> m_outlined_volumes;
     // Signature of the overlay on screen; empty after render(), a paint request or a frame drawn but
     // not shown, so the next frame is presented regardless.
     std::optional<size_t> m_presented_signature;
@@ -1005,6 +1159,9 @@ private:
 public:
     //BBS
     GCodeViewer& get_gcode_viewer() { return m_gcode_viewer; }
+    // Hands the layers and moves sliders' positions to the toolpaths, which otherwise take them when the canvas next
+    // draws. Returns whether either slider had moved.
+    bool apply_gcode_sliders();
     void init_gcode_viewer(ConfigOptionMode mode, Slic3r::PresetBundle* preset_bundle) { m_gcode_viewer.init(mode, preset_bundle); }
     void reset_gcode_toolpaths() { _set_shown_canvas_current(); m_gcode_viewer.reset(); }
     const GCodeViewer::SequentialView& get_gcode_sequential_view() const { return m_gcode_viewer.get_sequential_view(); }
@@ -1030,6 +1187,7 @@ public:
 
     const GLGizmosManager& get_gizmos_manager() const { return m_gizmos; }
     GLGizmosManager& get_gizmos_manager() { return m_gizmos; }
+    GLToolbar& get_main_toolbar() { return m_main_toolbar; }
 
     void bed_shape_changed();
 
@@ -1066,6 +1224,7 @@ public:
     void share_section_view(const GLCanvas3D& owner) { m_section_view = owner.m_section_view; }
 
     void toggle_world_axes_visibility(bool force_show = false);
+    bool are_world_axes_shown() const { return m_show_world_axes; }
     void refresh_camera_scene_box();
     void set_color_by(const std::string& value);
 
@@ -1075,6 +1234,8 @@ public:
 
     bool is_layers_editing_enabled() const { return m_layers_editing.is_enabled(); }
     bool is_layers_editing_allowed() const { return m_layers_editing.is_allowed(); }
+    // Orca: the selected objects the variable layer height tool edits, tallest first. The tallest is the one it shows.
+    std::vector<int> get_layers_editing_object_idxs() const;
 
     void reset_layer_height_profile();
     void adaptive_layer_height_profile(float quality_factor);
@@ -1134,12 +1295,18 @@ public:
     void select_plate();
     //BBS: GUI refactor: GLToolbar&&gizmo
     int get_main_toolbar_offset() const;
+    // ORCA the top toolbar row: main toolbar, separator, gizmo bar and assemble view toolbar (not the collapse toolbar)
+    float get_top_toolbar_width() const;
+    float get_top_toolbar_height() const;
     int get_main_toolbar_height() const { return m_main_toolbar.get_height(); }
     int get_main_toolbar_width() const { return m_main_toolbar.get_width(); }
     float get_assemble_view_toolbar_width() const { return m_assemble_view_toolbar.get_width(); }
     float get_assemble_view_toolbar_height() const { return m_assemble_view_toolbar.get_height(); }
-    float get_assembly_paint_toolbar_width() const { return m_paint_toolbar_width; }
-    float get_separator_toolbar_width() const { return m_separator_toolbar.get_width(); }
+    float get_assemble_view_toolbar_margin() const { return m_assemble_view_toolbar.get_scaled_icon_size() * .2f; }
+    // Left edge, in pixels, of the gizmo bar in the assemble view: right aligned, inside the collapse button.
+    float get_assemble_view_gizmos_left() const;
+    // Half the separator toolbar follows each bar that shows icons: left the main toolbar, right the gizmo bar.
+    float get_separator_toolbar_width(bool left) const;
     float get_separator_toolbar_height() const { return m_separator_toolbar.get_height(); }
     bool  is_collapse_toolbar_on_left() const;
     float get_collapse_toolbar_width() const;
@@ -1154,6 +1321,14 @@ public:
     bool has_mouse_capture() const;
 
     void render(bool only_init = false);
+    // Draws a full frame now and copies it, as presented (scene, toolpaths, toolbars and ImGui
+    // overlays), into `out` at the canvas's pixel size, after any extra frames a change asked for to
+    // settle. Used by automation screenshots. Fails with `err` when the canvas is hidden, not
+    // drawable, or already inside a frame (a dialog opened from one of its panels). UI thread.
+    bool render_and_capture(wxImage& out, std::string& err);
+    // How many frames this canvas has presented. While it stays the same, the frame on screen is the last
+    // one presented, so a recording can reuse its capture of it instead of drawing another.
+    uint64_t presented_frames() const { return m_presented_frames; }
     bool is_rendering_enabled()
     {
         return m_enable_render;
@@ -1248,6 +1423,9 @@ public:
     void reset_gcode_layers_times_cache() { m_gcode_layers_times_cache.clear(); }
     void set_volumes_z_range(const std::array<double, 2>& range) { m_volumes.set_range(range[0] - 1e-6, range[1] + 1e-6); }
     size_t get_gcode_extruders_count() { return m_gcode_viewer.get_extruders_count(); }
+    // Hands the layer slider's tick edits, if any, to the plater (EVT_CUSTOMEVT_TICKSCHANGED), which writes
+    // them into the plate's custom G-codes. Each Preview frame calls it; so does MCP after editing ticks.
+    void send_layer_ticks_changes();
 
     std::vector<int> load_object(const ModelObject& model_object, int obj_idx, std::vector<int> instance_idxs);
     std::vector<int> load_object(const Model& model, int obj_idx);
@@ -1275,19 +1453,33 @@ public:
     void on_idle(wxIdleEvent& evt);
     void on_char(wxKeyEvent& evt);
     void on_key(wxKeyEvent& evt);
+    // Sends a key-up for each modifier still held, whose own key-up is sent to the window that takes the focus.
+    void release_held_modifiers();
     // Runs the Plater/Preview shortcut bound to chord, swallowing auto-repeats of one-shot
     // shortcuts; false when nothing is bound.
     bool handle_shortcut(const KeyChord& chord);
+    // handle_shortcut() for a key press another window received; repeat says whether it was an auto-repeat.
+    bool handle_forwarded_shortcut(const KeyChord& chord, bool repeat);
     void apply_selection_move(bool slow, bool camera_space);
     void apply_selection_rotate(double angle_z_rad);
     void finish_selection_edit();
     void update_shortcut_tooltips();
+    // Rebuilds the Prepare canvas's main toolbar and gizmo bar from the saved toolbar layout.
+    void apply_toolbar_layout();
+    void close_toolbar_group_lists();
+    // The stock visibility rule of a toolbar item or gizmo id, ignoring the user's layout.
+    bool is_toolbar_item_available(const std::string& id) const;
     void on_mouse_wheel(wxMouseEvent& evt);
     void on_timer(wxTimerEvent& evt);
     void on_render_timer(wxTimerEvent& evt);
     void on_set_color_timer(wxTimerEvent& evt);
     void on_fps_overlay_timer(wxTimerEvent& evt);
     void on_mouse(wxMouseEvent& evt);
+    // A click on a plate or one of its icons, by its bed picking id, as on_mouse() does it for the one
+    // under the pointer (MCP calls it for an icon it names): a left click selects the plate or runs the
+    // icon; a right click selects the plate, then opens the plate menu unless the icon opened its own.
+    // `logical_pos` is where the plate menu opens. The caller checks what on_mouse() checks first.
+    void click_plate(int picking_id, bool right_click, const Vec2d& logical_pos);
     void on_gesture(wxGestureEvent& evt);
     void on_paint(wxPaintEvent& evt);
     void on_set_focus(wxFocusEvent& evt);
@@ -1381,6 +1573,11 @@ public:
     void msw_rescale() { m_gcode_viewer.invalidate_legend(); }
 
     void request_extra_frame() { m_extra_frame_requested = true; }
+    // Stores what the preview draws while dragging ("off", "solid" or "shell") and applies it to this canvas.
+    // Inside a frame, call it through CallAfter: switching can upload volumes.
+    void apply_preview_reduced_detail_mode(const std::string& mode);
+    // whether the user is holding the camera, the navigator, a gizmo, the rectangle selection or a preview slider
+    bool is_user_interacting() const;
 
     void schedule_extra_frame(int milliseconds);
 
@@ -1389,7 +1586,7 @@ public:
     FrameProfiler& get_frame_profiler() { return m_frame_profiler; }
 
     int get_main_toolbar_item_id(const std::string& name) const { return m_main_toolbar.get_item_id(name); }
-    void force_main_toolbar_left_action(int item_id) { m_main_toolbar.force_left_action(item_id, *this); }
+    void force_main_toolbar_left_action(int item_id);
     void force_main_toolbar_right_action(int item_id) { m_main_toolbar.force_right_action(item_id, *this); }
 
     bool has_toolpaths_to_export() const { return m_gcode_viewer.can_export_toolpaths(); }
@@ -1456,6 +1653,9 @@ public:
     void apply_retina_scale(Vec2d &screen_coordinate) const;
 
     void _perform_layer_editing_action(wxMouseEvent* evt = nullptr);
+    // Orca: hands the variable layer height tool the selected objects and the one to show. While
+    // rendering, it also frees the textures of the objects no longer selected.
+    void _update_layers_editing_objects(bool rendering, int hover_object_idx = -1);
 
     // Convert the screen space coordinate to an object space coordinate.
     // If the Z screen space coordinate is not provided, a depth buffer value is substituted.
@@ -1469,6 +1669,10 @@ private:
     bool _is_shown_on_screen() const;
 
     void _update_slice_error_status();
+
+    // Picks what the variable layer height actions edit: the open panel's objects, else the selected
+    // object. False when there is none.
+    bool _select_layers_editing_object();
 
     void _switch_toolbars_icon_filename();
     bool _init_toolbars();
@@ -1551,12 +1755,24 @@ private:
     // IMEX ghost hover tooltip: filament swatch + label drawn as an ImGui overlay.
     void _render_imex_ghost_tooltip();
     void _render_section_view_caps();
+    void _render_selection_outline();
     void _render_wireframe_overlay();
+    bool _is_below_plate_view_active() const;
+    void _render_below_plate_volumes();
     bool _is_xray_view_active() const;
     void _render_xray_volumes();
     //BBS: GUI refactor: add canvas size as parameters
     void _render_gcode(int canvas_width, int canvas_height);
+    // The translucent toolpaths, after the occlusion pass, which would shade them as the surface behind them.
+    void _render_gcode_translucent(int canvas_width, int canvas_height);
+    // Realistic view: binds, or unbinds, the shadow map the toolpaths read on texture unit 4. False without a map.
+    bool _bind_gcode_shadow_map(bool bind) const;
     void _render_gcode_overlay(int canvas_width, int canvas_height);
+    // decides whether the preview draws its reduced set this frame and returns whether what the scene
+    // pass draws changed; runs before the cached scene is consulted
+    bool _update_preview_interaction();
+    // feeds the render time of a frame drawn while the user moves the preview to the slow preview monitor
+    void _track_preview_frame_time(double frame_ms);
     //BBS: render a plane for assemble
     void _render_plane() const;
     void _render_selection();
@@ -1572,6 +1788,7 @@ private:
     void _render_volumes_for_picking(const Camera& camera) const;
     void _render_current_gizmo() const;
     void _render_gizmos_overlay();
+    void _place_main_toolbar();
     void _render_main_toolbar();
     void _render_imgui_select_plate_toolbar();
     // Prepare: picks the plate to show while the inactive ones are hidden.
@@ -1582,6 +1799,7 @@ private:
     void _render_section_view_panel(const ImVec2& bottom_left);
     void _render_separator_toolbar_right() const;
     void _render_separator_toolbar_left() const;
+    bool _is_mouse_over_top_toolbar(const Vec2d& mouse_pos) const;
     void _render_collapse_toolbar() const;
     // BBS
     //void _render_view_toolbar() const;
@@ -1651,7 +1869,7 @@ private:
     bool _deactivate_layersediting_menu();
 
     // BBS FIXME
-    float get_overlay_window_width() { return 0; /*LayersEditing::get_overlay_window_width();*/ }
+    float get_overlay_window_width() { return m_layers_editing.extra_bars_width(); /*LayersEditing::get_overlay_window_width();*/ }
 };
 
 const ModelVolume *get_model_volume(const GLVolume &v, const Model &model);

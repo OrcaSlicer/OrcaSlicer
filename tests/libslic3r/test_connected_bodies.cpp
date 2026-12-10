@@ -23,6 +23,21 @@ namespace {
 
 ExPolygon rectangle(double x, double width) { return ExPolygon(Polygon::new_scale({ { x, 0. }, { x + width, 0. }, { x + width, 10. }, { x, 10. } })); }
 
+// A ring from 0 to 30 mm with a hole from 5 to 25 mm, an island from 10 to 20 mm in that hole, and one from 40 to 50 mm alone.
+ExPolygons ring_inner_alone()
+{
+    const auto square = [](double from, double to) {
+        return Polygon::new_scale({ { from, from }, { to, from }, { to, to }, { from, to } });
+    };
+    Polygon hole = square(5., 25.);
+    hole.make_clockwise();
+    ExPolygon ring(square(0., 30.));
+    ring.holes.emplace_back(hole);
+    return { ring, ExPolygon(square(10., 20.)), ExPolygon(square(40., 50.)) };
+}
+
+Point at(double x, double y) { return Point::new_scale(x, y); }
+
 } // namespace
 
 TEST_CASE("Islands overlapping their neighbors' make one body", "[ConnectedBodies]")
@@ -46,19 +61,47 @@ TEST_CASE("Islands overlapping their neighbors' make one body", "[ConnectedBodie
     CHECK(count == 2);
 }
 
+TEST_CASE("Islands in the holes of a sheet stay apart unless they reach it", "[ConnectedBodies]")
+{
+    // A sheet with a grid of square holes and a small island in each hole, apart from the sheet, for three layers, as on a
+    // relief print. On the layer above, a cap over every seventh hole reaches both the island below it and the sheet.
+    constexpr int    holes = 40;
+    constexpr double pitch = 2.5;
+    const auto       square = [](double x, double y, double half) {
+        return Polygon::new_scale({ { x - half, y - half }, { x + half, y - half }, { x + half, y + half }, { x - half, y + half } });
+    };
+    ExPolygon sheet(Polygon::new_scale({ { 0., 0. }, { holes * pitch, 0. }, { holes * pitch, holes * pitch }, { 0., holes * pitch } }));
+    ExPolygons islands, caps;
+    for (int i = 0; i < holes * holes; ++i) {
+        const double x = (i % holes + 0.5) * pitch;
+        const double y = (i / holes + 0.5) * pitch;
+        Polygon      hole = square(x, y, 0.9);
+        hole.make_clockwise();
+        sheet.holes.emplace_back(hole);
+        islands.emplace_back(square(x, y, 0.5));
+        caps.emplace_back(square(x, y, i % 7 == 0 ? 1.2 : 0.5));
+    }
+    ExPolygons layer = islands;
+    layer.emplace_back(sheet);
+    size_t                                 count  = 0;
+    const std::vector<std::vector<size_t>> bodies = connected_bodies({ &layer, &layer, &layer, &caps }, count);
+
+    // The islands come first on each layer. The first is capped, so the sheet's body is 0, and the others are numbered in turn.
+    size_t apart = 0;
+    for (int i = 0; i < holes * holes; ++i) {
+        const size_t body = i % 7 == 0 ? 0 : ++apart;
+        for (size_t l = 0; l < 4; ++l)
+            CHECK(bodies[l][i] == body);
+    }
+    for (size_t l = 0; l < 3; ++l)
+        CHECK(bodies[l][holes * holes] == 0);
+    CHECK(count == apart + 1);
+}
+
 TEST_CASE("The island locator tests the outlines only where boxes overlap", "[ConnectedBodies]")
 {
-    const auto square = [](double from, double to) {
-        return Polygon::new_scale({ { from, from }, { to, from }, { to, to }, { from, to } });
-    };
-    Polygon hole = square(5., 25.);
-    hole.make_clockwise();
-    ExPolygon ring(square(0., 30.));
-    ring.holes.emplace_back(hole);
-    ExPolygon alone(square(40., 50.));
-    const ExPolygons    islands = { ring, ExPolygon(square(10., 20.)), alone };
+    const ExPolygons    islands = ring_inner_alone();
     const IslandLocator locator(islands, scaled<coord_t>(1.));
-    const auto          at = [](double x, double y) { return Point::new_scale(x, y); };
 
     CHECK(locator.find(at(2., 2.)).first == 0);
     CHECK(locator.find(at(15., 15.)).first == 1);
@@ -75,6 +118,23 @@ TEST_CASE("The island locator tests the outlines only where boxes overlap", "[Co
     CHECK(locator.holds(2, at(50.5, 45.)));
     CHECK_FALSE(locator.holds(1, at(7., 15.)));
     CHECK(locator.find(at(35., 45.)).first == -1);
+}
+
+TEST_CASE("Islands not told apart are found by their boxes", "[ConnectedBodies]")
+{
+    const ExPolygons    islands = ring_inner_alone();
+    const IslandLocator locator(islands, scaled<coord_t>(1.), false);
+
+    // In the ring's hole, outside the island within it, the ring's box holds the point.
+    CHECK(locator.holds(0, at(7., 15.)));
+    const auto [island, distance] = locator.find(at(7., 15.));
+    CHECK(island == 0);
+    CHECK_THAT(distance, WithinAbs(0., 0.));
+    // A strict call still tests the outline: the ring is only the nearest, 2 mm away.
+    CHECK_FALSE(locator.holds(0, at(7., 15.), true));
+    const auto [nearest, strict_distance] = locator.find(at(7., 15.), true);
+    CHECK(nearest == 0);
+    CHECK_THAT(strict_distance, WithinRel(sqr(scaled<double>(2.)), 1e-6));
 }
 
 TEST_CASE("Separate solids are separate bodies", "[ConnectedBodies]")
