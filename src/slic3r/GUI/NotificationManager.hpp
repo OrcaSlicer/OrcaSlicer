@@ -4,6 +4,7 @@
 #include "GUI_App.hpp"
 #include "Plater.hpp"
 #include "GLCanvas3D.hpp"
+#include "IllustratedTooltip.hpp"
 #include "Event.hpp"
 #include "I18N.hpp"
 #include "Jobs/ProgressIndicator.hpp"
@@ -21,6 +22,7 @@
 #include <limits>
 #include <memory>
 #include <wx/time.h>
+#include <wx/string.h>
 
 #include <string>
 #include <functional>
@@ -565,10 +567,13 @@ private:
 		                              const std::string text,
 		                              bool more = false);
 		// Renders an underlined, hyperlink-style clickable label backed by an invisible button.
-		// on_click runs when pressed; the callback itself decides whether to close().
+		// on_click runs when pressed; the callback itself decides whether to close(). A tooltip, if
+		// given, shows while the pointer is over the label, with pictures from resources/images/viewport.
 		void render_hyperlink_action(ImGuiWrapper& imgui, float text_x, float text_y,
 		                             const std::string& text, const char* button_id,
-		                             const std::function<void()>& on_click);
+		                             const std::function<void()>& on_click,
+		                             const wxString& tooltip = wxString(),
+		                             const std::vector<IllustratedTooltip::Media>& media = {});
 		virtual void bbl_render_block_notif_text(ImGuiWrapper& imgui,
 			const float win_size_x, const float win_size_y,
 			const float win_pos_x, const float win_pos_y);
