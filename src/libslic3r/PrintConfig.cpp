@@ -4211,9 +4211,9 @@ void PrintConfigDef::init_fff_params()
     def->enum_values.push_back("lateral-honeycomb");
     def->enum_values.push_back("lateral-lattice");
     def->enum_values.push_back("crosshatch");
+    def->enum_values.push_back("gyroid");
     def->enum_values.push_back("tpmsd");
     def->enum_values.push_back("tpmsfk");
-    def->enum_values.push_back("gyroid");
     def->enum_values.push_back("concentric");
     def->enum_values.push_back("hilbertcurve");
     def->enum_values.push_back("archimedeanchords");
@@ -4237,9 +4237,9 @@ void PrintConfigDef::init_fff_params()
     def->enum_labels.push_back(L("Lateral Honeycomb"));
     def->enum_labels.push_back(L("Lateral Lattice"));
     def->enum_labels.push_back(L("Cross Hatch"));
+    def->enum_labels.push_back(L("Gyroid"));
     def->enum_labels.push_back(L("TPMS-D"));
     def->enum_labels.push_back(L("TPMS-FK"));
-    def->enum_labels.push_back(L("Gyroid"));
     def->enum_labels.push_back(L("Concentric"));
     def->enum_labels.push_back(L("Hilbert Curve"));
     def->enum_labels.push_back(L("Archimedean Chords"));
