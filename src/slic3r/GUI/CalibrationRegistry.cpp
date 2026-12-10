@@ -7,8 +7,12 @@
 #include <algorithm>
 #include <functional>
 #include <initializer_list>
+#include <libslic3r/calib.hpp>
+#include <libslic3r/PrintConfig.hpp>
 #include <memory>
 #include <optional>
+#include <slic3r/GUI/Operations/Outcome.hpp>
+#include <slic3r/GUI/CalibrationInterface.hpp>
 #include <string>
 #include <string_view>
 #include <vector>

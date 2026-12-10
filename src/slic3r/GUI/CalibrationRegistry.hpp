@@ -3,6 +3,7 @@
 #include "slic3r/GUI/CalibrationInterface.hpp"
 
 #include <functional>
+#include <libslic3r/calib.hpp>
 #include <memory>
 #include <optional>
 #include <string>

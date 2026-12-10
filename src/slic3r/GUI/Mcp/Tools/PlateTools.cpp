@@ -62,6 +62,7 @@
 #include "libvgcode/include/Types.hpp"
 #include "libvgcode/include/Viewer.hpp"
 
+#include <slic3r/GUI/CalibrationInterface.hpp>
 #include <wx/defs.h>
 #include <wx/event.h>
 #include <wx/gdicmn.h>

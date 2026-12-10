@@ -2,6 +2,7 @@
 #include "ToolbarCustomizeDialog.hpp"
 #include "slic3r/plugin/host/PluginPages.hpp"
 
+#include <slic3r/GUI/CalibrationInterface.hpp>
 #include <wx/event.h>
 #include "slic3r/GUI/Event.hpp"
 #include <wx/gdicmn.h>

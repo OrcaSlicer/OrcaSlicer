@@ -2,12 +2,16 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
+#include "catch2/matchers/catch_matchers.hpp"
 #include "slic3r/GUI/CalibrationRegistry.hpp"
 
 #include "libslic3r/PrintConfig.hpp"
 
+#include <libslic3r/calib.hpp>
 #include <memory>
 #include <optional>
+#include <slic3r/GUI/CalibrationInterface.hpp>
+#include <slic3r/GUI/Operations/Outcome.hpp>
 #include <string>
 #include <string_view>
 #include <utility>

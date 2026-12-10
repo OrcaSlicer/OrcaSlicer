@@ -28,6 +28,7 @@
 #include <map>
 #include <optional>
 #include <set>
+#include <slic3r/GUI/CalibrationInterface.hpp>
 #include <slic3r/GUI/Operations/Outcome.hpp>
 #include <sstream>
 #include <string>
