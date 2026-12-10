@@ -1381,11 +1381,11 @@ TEST_CASE("Spiral inset fill starts on a convex corner", "[Fill][Regression]")
         }
 }
 
-TEST_CASE("Spiral inset fill closes the gaps with variable width walls", "[Fill]")
+TEST_CASE("Spiral inset fill closes the gaps with variable width lines", "[Fill]")
 {
     // Fixed width loops cannot fill a region that is not a whole number of lines across and leave the
-    // remainder open, which on a ring shows up as a wedge several lines wide. Plain concentric avoids
-    // that by building solid surfaces out of Arachne's variable width walls, and so must this pattern.
+    // remainder open, which on a ring shows up as a wedge several lines wide. Solid surfaces get lines
+    // of varying width there.
     const double spacing = 0.45;
     Slic3r::ExPolygon ring = rectangle(0, 0, 24, 24);
     Slic3r::Polygon   hole;
@@ -1429,11 +1429,10 @@ TEST_CASE("Spiral inset fill closes the gaps with variable width walls", "[Fill]
     CHECK(variable_gaps.second < 0.5 * fixed_gaps.second);
     CHECK(variable_gaps.first < fixed_gaps.first);
 
-    // And it is still a spiral: far fewer paths than the ring has loops.
-    // And the walls are still chained into spirals rather than printed one path per wall. The ring is
+    // And the loops are still chained into spirals rather than printed one path per loop. The ring is
     // at its narrowest (12 - 7.3) mm across and is filled from both sides, so it is at least this many
-    // walls thick there and thicker elsewhere. Arachne's short thin feature walls cannot join a spiral,
-    // so only the substantial paths count towards this.
+    // loops thick there and thicker elsewhere. The lines in the gaps cannot join a spiral, so only the
+    // substantial paths count towards this.
     const size_t walls_across = size_t(2.0 * (12.0 - 7.3) / spacing);
     size_t       spirals      = 0;
     for (const Slic3r::ThickPolyline &path : variable_width)
@@ -1443,167 +1442,9 @@ TEST_CASE("Spiral inset fill closes the gaps with variable width walls", "[Fill]
     CHECK(2 * spirals < walls_across);
 }
 
-namespace {
-
-Slic3r::ThickPolylines solid_fill(const Slic3r::ExPolygon &shape, double spacing, Slic3r::InfillPattern pattern = Slic3r::ipConcentric)
+TEST_CASE("Spiral inset fill prints the open lines at the centre end of the spiral", "[Fill][Regression]")
 {
-    Slic3r::PrintConfig           print_config;
-    Slic3r::PrintObjectConfig     object_config;
-    std::unique_ptr<Slic3r::Fill> filler(Slic3r::Fill::new_from_type(pattern));
-    filler->spacing             = spacing;
-    filler->overlap             = 0.5 * spacing; // cancel the contraction, so the fill sees the shape as given
-    filler->print_config        = &print_config;
-    filler->print_object_config = &object_config;
-
-    Slic3r::FillParams params;
-    params.density      = 1.f;
-    params.dont_adjust  = false;
-    params.use_arachne  = true;
-    params.layer_height = 0.2;
-    const Slic3r::Surface surface(Slic3r::stTop, shape);
-    return filler->fill_surface_arachne(&surface, params);
-}
-
-Slic3r::ExPolygon frame(double size, double left, double bottom, double right, double top)
-{
-    Slic3r::ExPolygon ring = rectangle(0, 0, size, size);
-    Slic3r::Polygon   hole = rectangle(left, bottom, size - left - right, size - bottom - top).contour;
-    hole.reverse();
-    ring.holes.push_back(hole);
-    return ring;
-}
-
-std::pair<double, double> width_range(const Slic3r::ThickPolylines &paths)
-{
-    double lo = std::numeric_limits<double>::max(), hi = 0.;
-    for (const Slic3r::ThickPolyline &path : paths)
-        for (const double width : path.width) {
-            lo = std::min(lo, unscale<double>(width));
-            hi = std::max(hi, unscale<double>(width));
-        }
-    return {lo, hi};
-}
-
-} // namespace
-
-TEST_CASE("Concentric fill runs every loop of a square frame all the way round", "[Fill]")
-{
-    // A frame is thicker across its corners, where Arachne adds walls that close into short loops around them.
-    const double                 spacing = 0.45;
-    const double                 side    = 8.;
-    const Slic3r::ExPolygon      ring    = frame(30., side, side, side, side);
-    const Slic3r::ThickPolylines paths   = solid_fill(ring, spacing);
-
-    // The outermost loops are centred on the edges, so a side is (side + spacing) / spacing loops across.
-    CHECK(paths.size() == size_t(std::lround((side + spacing) / spacing)));
-    const Slic3r::Point centre = Slic3r::Point::new_scale(15., 15.);
-    for (const Slic3r::ThickPolyline &path : paths)
-        CHECK(Slic3r::Polygon(path.points).contains(centre));
-
-    // The outer loops turn each corner of the frame at one point, as an offset of its contour would, not
-    // across a short cut, where a spiral handing over at the corner would zigzag.
-    std::vector<const Slic3r::ThickPolyline *> longest;
-    for (const Slic3r::ThickPolyline &path : paths)
-        longest.push_back(&path);
-    std::sort(longest.begin(), longest.end(), [](auto *a, auto *b) { return a->length() > b->length(); });
-    for (size_t k = 0; k < 3 && k < longest.size(); ++k) {
-        const Slic3r::Points &pts     = longest[k]->points;
-        const size_t          n       = pts.size() - 1; // closed, the first point repeated at the end
-        size_t                corners = 0;
-        for (size_t i = 0; i < n; ++i) {
-            const Vec2d in  = (pts[i] - pts[(i + n - 1) % n]).cast<double>();
-            const Vec2d out = (pts[(i + 1) % n] - pts[i]).cast<double>();
-            if (std::atan2(std::abs(in.x() * out.y() - in.y() * out.x()), in.dot(out)) > PI / 3.)
-                ++corners;
-        }
-        CAPTURE(k);
-        CHECK(corners == 4);
-    }
-
-    // The loops widen across the corners instead, within what Arachne prints.
-    const auto [narrowest, widest] = width_range(paths);
-    CAPTURE(narrowest, widest);
-    CHECK(narrowest >= 0.85 * spacing);
-    CHECK(widest <= 1.5 * spacing);
-    const auto [uncovered, biggest_gap] = uncovered_area(ring, beads_of(paths));
-    CAPTURE(uncovered, biggest_gap);
-    CHECK(uncovered < 0.01 * unscale<double>(unscale<double>(ring.area())));
-
-    // Without overlapping: the material matches the ring grown by the half line the outermost loops reach past it.
-    double laid = 0.;
-    for (const Slic3r::ThickPolyline &path : paths)
-        for (size_t i = 0; i + 1 < path.points.size(); ++i)
-            laid += unscale<double>((path.points[i + 1] - path.points[i]).cast<double>().norm()) *
-                    unscale<double>(0.5 * (path.width[2 * i] + path.width[2 * i + 1]));
-    double outline = 0.;
-    for (const Slic3r::ExPolygon &grown : Slic3r::offset_ex(ring, float(scale_(0.5 * spacing))))
-        outline += unscale<double>(unscale<double>(grown.area()));
-    CHECK_THAT(laid, Catch::Matchers::WithinRel(outline, 0.01));
-}
-
-TEST_CASE("Spiral inset fill runs a square frame as a single spiral", "[Fill]")
-{
-    // Arachne's walls closing round the corners of a frame are islands of their own, each a separate spiral.
-    const double                 spacing = 0.45;
-    const Slic3r::ExPolygon      ring    = frame(30., 8., 8., 8., 8.);
-    const Slic3r::ThickPolylines paths   = solid_fill(ring, spacing, Slic3r::ipSpiralInset);
-    CHECK(paths.size() == 1);
-
-    const auto [narrowest, widest] = width_range(paths);
-    CAPTURE(narrowest, widest);
-    CHECK(narrowest >= 0.85 * spacing);
-    CHECK(widest <= 1.5 * spacing);
-    const auto [uncovered, biggest_gap] = uncovered_area(ring, beads_of(paths));
-    CAPTURE(uncovered, biggest_gap);
-    CHECK(uncovered < 0.01 * unscale<double>(unscale<double>(ring.area())));
-}
-
-TEST_CASE("Sparse concentric fill spaces the loops of a frame evenly across it", "[Fill]")
-{
-    // Offsets from both edges of an 8 mm side at 3 mm meet 2 mm apart, the leftover crowding one pair of loops.
-    const double      spacing = 0.45;
-    const double      density = 0.15;
-    const double      gap     = spacing / density;
-    const ExPolygon   ring    = frame(30., 8., 8., 8., 8.);
-    std::unique_ptr<Slic3r::Fill> filler(Slic3r::Fill::new_from_type(Slic3r::ipConcentric));
-    filler->spacing = spacing;
-    filler->overlap = 0.5 * spacing; // cancel the contraction, so the fill sees the shape as given
-    Slic3r::FillParams params;
-    params.density = float(density);
-    const Slic3r::Surface   surface(Slic3r::stInternal, ring);
-    const Slic3r::Polylines paths = filler->fill_surface(&surface, params);
-    REQUIRE(paths.size() >= 2);
-
-    double closest = std::numeric_limits<double>::max();
-    for (size_t a = 0; a < paths.size(); ++a)
-        for (size_t b = a + 1; b < paths.size(); ++b)
-            for (const Slic3r::Point &p : paths[a].equally_spaced_points(scale_(0.2)))
-                for (const Slic3r::Line &line : paths[b].lines())
-                    closest = std::min(closest, unscale<double>(line.distance_to(p)));
-    CAPTURE(paths.size(), closest, gap);
-    CHECK(closest >= 0.7 * gap);
-}
-
-TEST_CASE("Concentric fill leaves a ring too uneven for one loop count to Arachne", "[Fill]")
-{
-    // Sides of 2 and 12 mm: the same loops on both would be several times wider on one side.
-    const double                 spacing = 0.45;
-    const Slic3r::ExPolygon      ring    = frame(30., 2., 2., 12., 2.);
-    const Slic3r::ThickPolylines paths   = solid_fill(ring, spacing);
-    REQUIRE_FALSE(paths.empty());
-
-    const auto [narrowest, widest] = width_range(paths);
-    CAPTURE(narrowest, widest, paths.size());
-    CHECK(narrowest >= 0.5 * spacing);
-    CHECK(widest <= 2. * spacing);
-    const auto [uncovered, biggest_gap] = uncovered_area(ring, beads_of(paths));
-    CAPTURE(uncovered, biggest_gap);
-    CHECK(uncovered < 0.01 * unscale<double>(unscale<double>(ring.area())));
-}
-
-TEST_CASE("Spiral inset fill prints the open walls at the centre end of the spiral", "[Fill][Regression]")
-{
-    // Arachne leaves the middle of this ellipse as an open wall. Printed after an outward spiral, which
+    // The middle of this ellipse is an open line. Printed after an outward spiral, which
     // ends at the edge, it sent the nozzle back across the surface to the centre.
     const double    spacing = 0.45;
     Slic3r::Polygon ellipse;
@@ -1642,13 +1483,106 @@ TEST_CASE("Spiral inset fill prints the open walls at the centre end of the spir
     });
     CHECK(spiral == (order == Slic3r::SurfaceFillOrder::Inward ? paths.begin() : paths.end() - 1));
 
-    // Internal solid infill gets the same walls rather than fixed width loops, which leave gaps.
+    // Internal solid infill gets the same lines rather than fixed width loops, which leave gaps.
     const Slic3r::ThickPolylines solid = fill(Slic3r::erSolidInfill);
     REQUIRE(solid.size() == paths.size());
     for (size_t i = 0; i < paths.size(); ++i) {
         CHECK(solid[i].points == paths[i].points);
         CHECK(solid[i].width == paths[i].width);
     }
+}
+
+namespace {
+
+Slic3r::ThickPolylines concentric_fill(const Slic3r::ExPolygon &shape, double spacing)
+{
+    std::unique_ptr<Slic3r::Fill> filler(Slic3r::Fill::new_from_type(Slic3r::ipConcentric));
+    filler->spacing = spacing;
+    filler->overlap = 0.5 * spacing; // cancel the contraction, so the fill sees the shape as given
+    Slic3r::FillParams params;
+    params.density     = 1.f;
+    params.dont_adjust = false;
+    params.use_arachne = true;
+    const Slic3r::Surface surface(Slic3r::stTop, shape);
+    return filler->fill_surface_arachne(&surface, params);
+}
+
+Slic3r::ExPolygon frame(double left, double hole_radius)
+{
+    Slic3r::ExPolygon ring = rectangle(0, 0, 30, 30);
+    Slic3r::Polygons  hole{rectangle(left, 8, 14, 14).contour};
+    if (hole_radius > 0)
+        hole = Slic3r::offset(Slic3r::offset(hole, -float(scale_(hole_radius))), float(scale_(hole_radius)), Slic3r::jtRound, scale_(0.005));
+    hole.front().reverse();
+    ring.holes = hole;
+    return ring;
+}
+
+} // namespace
+
+TEST_CASE("Concentric fill nests squares round a square hole", "[Fill]")
+{
+    // Variable width walls round the corners of a hole by about the width of the walls.
+    const double hole_radius = GENERATE(0., 0.45, 0.9);
+    CAPTURE(hole_radius);
+    const double                 spacing = 0.45;
+    const Slic3r::ThickPolylines paths   = concentric_fill(frame(8., hole_radius), spacing);
+
+    // Loops on the edges of the 8 mm sides and evenly between them, an odd number of spacings across.
+    CHECK(paths.size() == 18);
+    for (const Slic3r::ThickPolyline &path : paths) {
+        CHECK(path.points.size() == 5);
+        for (const Slic3r::Line &line : path.lines())
+            CHECK(std::min(std::abs(line.vector().x()), std::abs(line.vector().y())) <= SCALED_EPSILON);
+        for (const double width : path.width)
+            CHECK_THAT(unscale<double>(width), Catch::Matchers::WithinRel(8. / 17., 0.001));
+    }
+}
+
+TEST_CASE("Concentric fill does not repeat a notch in the edge in every loop", "[Fill]")
+{
+    // Where a wall ends beside a top surface, its corner can be short of the edge by a fraction of a line.
+    const double                 spacing = 0.32;
+    const Slic3r::ExPolygon      shape(Slic3r::Polygon::new_scale({{0., 0.}, {5.45, 0.}, {5.45, 0.4}, {5.58, 0.4}, {5.58, 20.}, {0., 20.}}));
+    const Slic3r::ThickPolylines paths   = concentric_fill(shape, spacing);
+    CHECK(paths.size() == 9);
+    // Only the two loops nearest the notch follow it.
+    CHECK(std::count_if(paths.begin(), paths.end(), [](const Slic3r::ThickPolyline &path) { return path.points.size() == 5; }) == 7);
+}
+
+TEST_CASE("Sparse concentric fill spaces the loops of a frame evenly across it", "[Fill]")
+{
+    // Offsets from both edges of an 8 mm side at 3 mm meet 2 mm apart, the leftover crowding one pair of loops.
+    const std::string             pattern = GENERATE("concentric", "spiralinset");
+    CAPTURE(pattern);
+    std::unique_ptr<Slic3r::Fill> filler(Slic3r::Fill::new_from_type(pattern));
+    filler->spacing = 0.45;
+    filler->overlap = 0.5 * filler->spacing; // cancel the contraction, so the fill sees the shape as given
+    Slic3r::FillParams params;
+    params.density = 0.15f;
+    const Slic3r::Surface   surface(Slic3r::stInternal, frame(8., 0.9));
+    const Slic3r::Polylines paths = filler->fill_surface(&surface, params);
+
+    std::vector<double> at;
+    for (const Slic3r::Polyline &path : paths)
+        for (const Slic3r::Line &line : path.lines())
+            if ((line.a.y() < scale_(15.)) != (line.b.y() < scale_(15.)) && line.a.x() < scale_(15.))
+                at.push_back(unscale<double>(line.a.x()));
+    std::sort(at.begin(), at.end());
+    REQUIRE(at.size() == 4);
+    for (size_t i = 1; i < at.size(); ++i)
+        CHECK_THAT(at[i] - at[i - 1], Catch::Matchers::WithinRel(8. / 3., 0.01));
+}
+
+TEST_CASE("Concentric fill leaves no gap where its loops do not fit", "[Fill]")
+{
+    // Sides of 6 and 10 mm: no spacing fits both.
+    const double                 spacing = 0.45;
+    const Slic3r::ExPolygon      ring    = frame(6., 0.);
+    const Slic3r::ThickPolylines paths   = concentric_fill(ring, spacing);
+    const auto [uncovered, biggest_gap]  = uncovered_area(ring, beads_of(paths));
+    CAPTURE(paths.size(), uncovered, biggest_gap);
+    CHECK(uncovered < 0.02 * unscale<double>(unscale<double>(ring.area())));
 }
 
 TEST_CASE("Honeycomb infill rounds its cell corners with the smooth factor", "[Fill]")
