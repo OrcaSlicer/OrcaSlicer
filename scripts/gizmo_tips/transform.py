@@ -133,6 +133,21 @@ def align_plate(k, n):
     return _align(k, n, to_plate=True)
 
 
+# --- Move: center on the plate -----------------------------------------------------------------------
+
+
+def center(k, n):
+    # The model slides in X and Y to the middle of the plate, marked by a cross; its height stays.
+    start = np.array([-0.7, 0.6])
+    xy = start * (1.0 - _hold_move_hold(k, 4, 9))
+    half = np.array([0.32, 0.26, 0.3])
+    body = lambda p: sd_box(p, (xy[0], xy[1], half[2]), half, 0.02)
+    floor = painted(painted(plate, (-0.25, 0.0), (0.25, 0.0)), (0.0, -0.25), (0.0, 0.25))
+    scene = lambda p: union(floor(p), (body(p), M_PART))
+    cam = Camera(GIF_SIZE, target=(0.0, 0.0, 0.15), extent=3.3, el=42.0)
+    return Overlay(render(scene, cam), cam).finish(GIF_SIZE)
+
+
 # --- Scale: the coordinate system ----------------------------------------------------------------
 
 
@@ -203,6 +218,7 @@ FRAMES = {
     "drop": 18,
     "align_selection": 20,
     "align_plate": 20,
+    "center": 18,
     "scale_world": 16,
     "scale_object": 16,
     "uniform_on": 16,

@@ -278,6 +278,10 @@ struct GroupPopupState
 {
     int   open{-1};
     Vec4f rect{Vec4f::Zero()};
+    // The icon under the pointer when the list was last drawn, or -1, and its screen rectangle: for a bar
+    // that draws the icons' tooltips itself, from icons given no tooltip text.
+    int   hovered{-1};
+    Vec4f hovered_rect{Vec4f::Zero()};
 
     bool is_open() const { return open >= 0; }
     // Whether a press at pos, over the button of group_at_pos (-1 for none), closes the open list.
@@ -292,6 +296,7 @@ struct GroupPopupState
         const bool was_open = is_open();
         open                = -1;
         rect                = Vec4f::Zero();
+        hovered             = -1;
         return was_open;
     }
 };
