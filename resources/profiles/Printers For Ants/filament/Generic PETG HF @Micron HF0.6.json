@@ -1,0 +1,22 @@
+{
+	"type": "filament",
+	"name": "Generic PETG HF @Micron HF0.6",
+	"inherits": "fdm_filament_micron_petg",
+	"from": "system",
+	"setting_id": "iFksnW6BpguKWPGf",
+	"filament_id": "OF7lOgYF",
+	"instantiation": "true",
+	"filament_max_volumetric_speed": [
+		"27"
+	],
+	"filament_type": [
+		"PETG"
+	],
+	"filament_vendor": [
+		"Generic"
+	],
+	"compatible_printers": [
+		"Micron 120 0.6 nozzle",
+		"Micron 180 0.6 nozzle"
+	]
+}
