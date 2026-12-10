@@ -54,7 +54,7 @@ static inline FlowRole opt_key_to_flow_role(const std::string &opt_key)
         return frExternalPerimeter;
     else if (opt_key == "sparse_infill_line_width")
         return frInfill;
-    else if (opt_key == "internal_solid_infill_line_width")
+    else if (opt_key == "internal_solid_infill_line_width" || opt_key == "initial_layer_infill_line_width")
         return frSolidInfill;
     else if (opt_key == "bridge_line_width")
         return frSolidInfill;
@@ -149,6 +149,39 @@ Flow Flow::new_from_config_width(FlowRole role, const ConfigOptionFloatOrPercent
     }
     
     return Flow(w, height, rounded_rectangle_extrusion_spacing(w, height), nozzle_diameter, false);
+}
+
+double Flow::extrusion_width_for_nozzle(const ConfigOptionFloatOrPercent &width, float preset_nozzle_diameter,
+                                       float nozzle_diameter, bool multi_diameter)
+{
+    if (width.percent || !multi_diameter || width.value == 0. || preset_nozzle_diameter <= 0.f)
+        return width.get_abs_value(nozzle_diameter);
+    return width.value * nozzle_diameter / preset_nozzle_diameter;
+}
+
+double Flow::resolve_extrusion_width_for_nozzle(const std::string &opt_key, const ConfigOptionResolver &config,
+                                               float preset_nozzle_diameter, float nozzle_diameter, bool multi_diameter)
+{
+    const ConfigOptionFloatOrPercent *width = config.option<ConfigOptionFloatOrPercent>(opt_key);
+    if (width == nullptr)
+        throw_on_missing_variable(opt_key, opt_key.c_str());
+    if (width->value == 0.) {
+        width = config.option<ConfigOptionFloatOrPercent>("line_width");
+        if (width == nullptr)
+            throw_on_missing_variable(opt_key, "line_width");
+    }
+    if (width->value == 0.)
+        return auto_extrusion_width(opt_key_to_flow_role(opt_key), nozzle_diameter);
+    return extrusion_width_for_nozzle(*width, preset_nozzle_diameter, nozzle_diameter, multi_diameter);
+}
+
+Flow Flow::new_from_config_width(FlowRole role, const ConfigOptionFloatOrPercent &width, float preset_nozzle_diameter,
+                                 float nozzle_diameter, float height, bool multi_diameter)
+{
+    if (!multi_diameter)
+        return new_from_config_width(role, width, nozzle_diameter, height);
+    const ConfigOptionFloatOrPercent resolved(extrusion_width_for_nozzle(width, preset_nozzle_diameter, nozzle_diameter, true), false);
+    return new_from_config_width(role, resolved, nozzle_diameter, height);
 }
 
 // Adjust extrusion flow for new extrusion line spacing, maintaining the old spacing between extrusions.

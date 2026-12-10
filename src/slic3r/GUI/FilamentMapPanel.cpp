@@ -7,6 +7,8 @@
 #include <wx/colour.h>
 #include "libslic3r/Config.hpp"
 #include "libslic3r/PresetBundle.hpp"
+#include "libslic3r/NozzleInventory.hpp"
+#include "libslic3r/Utils.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include <map>
 #include <optional>
@@ -21,6 +23,7 @@
 #include "slic3r/GUI/Widgets/StateColor.hpp"
 #include <wx/dcbuffer.h>
 #include <wx/event.h>
+#include <wx/panel.h>
 #include <wx/timer.h>
 #include <wx/object.h>
 #include <wx/string.h>
@@ -116,6 +119,378 @@ std::optional<NozzleShortage> manual_map_nozzle_shortage(const NozzleInventory  
                 return NozzleShortage{eid, needed};
     }
     return std::nullopt;
+}
+
+// ---- Single-extruder hotend rack (Bambu Lab P3C) ----
+
+bool is_rack_printer(const ConfigBase &config) { return is_single_extruder_rack(config); }
+
+// The diameter the rack prints with outside the multi-diameter mode, as the inventory spells it.
+static std::string rack_active_diameter(const ConfigBase &config)
+{
+    const auto *diameters = config.option<ConfigOptionFloats>("nozzle_diameter");
+    return diameters != nullptr && !diameters->values.empty() ? format_diameter_to_str(diameters->values.front()) : std::string();
+}
+
+// Installed nozzles of the active diameter by flow type; rack_fixed_nozzle_counts leaves the AMS-fed nozzle out.
+static std::map<NozzleVolumeType, int> rack_nozzle_counts(const ConfigBase &config)
+{
+    return wxGetApp().preset_bundle->nozzle_inventory.counts(0, rack_active_diameter(config));
+}
+
+int rack_ams_nozzle_idx(const ConfigBase &config)
+{
+    if (!is_rack_printer(config))
+        return -1;
+    // Studio's ams_nozzle_idx printer option; its default, and the value of every rack profile, is slot 1.
+    const auto *ams_idx_opt = config.option<ConfigOptionInts>("ams_nozzle_idx");
+    const int   ams_idx     = ams_idx_opt != nullptr && !ams_idx_opt->values.empty() ? ams_idx_opt->values.front() : 0;
+    const PresetBundle  &bundle = *wxGetApp().preset_bundle;
+    const ExtruderSlots &slots  = bundle.nozzle_inventory.slots(0);
+    if (ams_idx < 0 || ams_idx >= int(slots.size()) || slots[ams_idx].empty())
+        return -1;
+    // Studio (get_effective_ams_nozzle_idx_for_active_diameter): with one diameter for the whole print, an AMS-fed
+    // nozzle of another diameter feeds nothing.
+    if (!multi_nozzle_diameter_mode_enabled(bundle.project_config) && slots[ams_idx].diameter != rack_active_diameter(config))
+        return -1;
+    for (const auto &extruder : bundle.extruder_ams_counts)
+        for (const auto &[slot_count, ams_count] : extruder)
+            if (ams_count > 0)
+                return ams_idx;
+    return -1;
+}
+
+// Bambu Studio (get_ams_nozzle_label / get_fixed_nozzle_label): the nozzles by their 1-based rack slot.
+static wxString get_ams_nozzle_label(int ams_index_0based)
+{
+    return wxString::Format(_L("Nozzle %s"), wxString::Format("%d", ams_index_0based + 1));
+}
+
+static wxString get_fixed_nozzle_label(int total_count, int ams_index_0based)
+{
+    std::vector<int> indices;
+    for (int i = 0; i < total_count; ++i)
+        if (i != ams_index_0based)
+            indices.push_back(i);
+    if (indices.empty())
+        return _L("Nozzle");
+    wxString indices_label;
+    for (size_t i = 0; i < indices.size(); ++i) {
+        const int start = indices[i] + 1;
+        int       end   = start;
+        while (i + 1 < indices.size() && indices[i + 1] == indices[i] + 1)
+            end = indices[++i] + 1;
+        if (!indices_label.empty())
+            indices_label += "/";
+        indices_label += start == end ? wxString::Format("%d", start) : wxString::Format("%d-%d", start, end);
+    }
+    return wxString::Format(_L("Nozzle %s"), indices_label);
+}
+
+// The fixed nozzles of the active diameter by flow type: the AMS-fed nozzle does not count (Bambu Studio:
+// get_fixed_nozzle_counts_from_full_stat).
+static std::map<NozzleVolumeType, int> rack_fixed_nozzle_counts(const ConfigBase &config, int ams_idx)
+{
+    std::map<NozzleVolumeType, int> counts = rack_nozzle_counts(config);
+    const ExtruderSlots &slots = wxGetApp().preset_bundle->nozzle_inventory.slots(0);
+    if (ams_idx >= 0 && ams_idx < int(slots.size()) && !slots[ams_idx].empty()) {
+        auto it = counts.find(slots[ams_idx].volume_type);
+        if (it != counts.end() && --it->second <= 0)
+            counts.erase(it);
+    }
+    return counts;
+}
+
+std::vector<FilamentMapMode> get_single_ext_multi_nozzle_auto_modes(const ConfigBase &config)
+{
+    if (rack_ams_nozzle_idx(config) >= 0 || !multi_nozzle_diameter_mode_enabled(config))
+        return {fmmAutoForFlush, fmmAutoForMatch};
+    return {fmmAutoForMatch};
+}
+
+bool should_skip_filament_grouping(const ConfigBase &config)
+{
+    if (!is_rack_printer(config))
+        return false;
+    if (rack_ams_nozzle_idx(config) >= 0)
+        return false;
+    // Multi-diameter mode places each filament by the nozzle chosen in its row.
+    if (multi_nozzle_diameter_mode_enabled(config))
+        return true;
+    // One flow type at the active diameter leaves nothing to group.
+    return !wxGetApp().preset_bundle->nozzle_inventory.slots(0).empty() && rack_nozzle_counts(config).size() == 1;
+}
+
+bool edited_printer_is_rack()
+{
+    const PresetBundle *bundle = wxGetApp().preset_bundle;
+    return bundle != nullptr && is_rack_printer(bundle->printers.get_edited_preset().config);
+}
+
+bool rack_filament_grouping_shown()
+{
+    const PresetBundle *bundle = wxGetApp().preset_bundle;
+    if (bundle == nullptr)
+        return false;
+    const DynamicPrintConfig &printer = bundle->printers.get_edited_preset().config;
+    if (!is_rack_printer(printer))
+        return false;
+    if (rack_ams_nozzle_idx(printer) >= 0)
+        return true;
+    if (multi_nozzle_diameter_mode_enabled(bundle->project_config))
+        return false;
+    return bundle->nozzle_inventory.slots(0).empty() || rack_nozzle_counts(printer).size() != 1;
+}
+
+bool can_customize_filament_grouping(const ConfigBase &config)
+{
+    if (!is_rack_printer(config))
+        return true;
+    // The nozzle chip of each filament row is the custom placement of the multi-diameter mode.
+    if (multi_nozzle_diameter_mode_enabled(config))
+        return false;
+    // Bambu Studio: the filaments can be moved between the AMS-fed nozzle and the fixed nozzles.
+    if (rack_ams_nozzle_idx(config) >= 0)
+        return true;
+    return rack_nozzle_counts(config).size() > 1;
+}
+
+FilamentMapMultiNozzlePanel::FilamentMapMultiNozzlePanel(wxWindow                       *parent,
+                                                         const std::vector<std::string> &color,
+                                                         const std::vector<std::string> &type,
+                                                         const std::vector<int>         &filament_list,
+                                                         const std::vector<int>         &filament_map,
+                                                         const std::vector<int>         &filament_volume_map,
+                                                         const std::vector<int>         &filament_nozzle_map)
+    : wxPanel(parent), m_filament_map(filament_map), m_filament_volume_map(filament_volume_map), m_filament_nozzle_map(filament_nozzle_map)
+{
+    SetName(wxT("FilamentMapMultiNozzlePanel"));
+    SetBackgroundColour(BgNormalColor);
+
+    const PresetBundle &bundle      = *wxGetApp().preset_bundle;
+    const auto          full_config = bundle.full_config();
+    // Bambu Studio: with an AMS connected, the AMS-fed nozzle has a box of its own next to the fixed nozzles.
+    m_ams_nozzle_idx = multi_nozzle_diameter_mode_enabled(bundle.project_config) ? -1 : rack_ams_nozzle_idx(full_config);
+    m_counts = m_ams_nozzle_idx >= 0 ? rack_fixed_nozzle_counts(full_config, m_ams_nozzle_idx) : rack_nozzle_counts(full_config);
+    if (m_counts.empty())
+        m_counts[nvtStandard] = 0;
+
+    auto *top_sizer = new wxBoxSizer(wxVERTICAL);
+
+    auto *description = new Label(this, _L("We will slice according to this arrangement:"));
+    description->Wrap(FromDIP(520));
+    top_sizer->Add(description, 0, wxALIGN_LEFT | wxLEFT, FromDIP(15));
+    top_sizer->AddSpacer(FromDIP(8));
+
+    // As Bambu Studio (FilamentMapPanel): the title counts the nozzles of the rack, extruder_max_nozzle_count.
+    int total = 0;
+    if (const auto *count = bundle.printers.get_edited_preset().config.option<ConfigOptionInts>("extruder_max_nozzle_count");
+        count != nullptr && !count->values.empty() && count->values.front() > 0)
+        total = count->values.front();
+    else
+        for (const NozzleSlot &slot : bundle.nozzle_inventory.slots(0))
+            total += slot.empty() ? 0 : 1;
+    auto *title = new Label(this, m_ams_nozzle_idx >= 0 ? get_fixed_nozzle_label(total, m_ams_nozzle_idx) :
+                                                         wxString::Format(_L("Nozzle (%d)"), total));
+    title->SetFont(Label::Head_13);
+
+    auto *drag_sizer = new wxBoxSizer(wxHORIZONTAL);
+    drag_sizer->AddSpacer(FromDIP(15));
+    if (m_ams_nozzle_idx >= 0) {
+        // The AMS box, titled by its slot as in Bambu Studio, left of the fixed nozzles.
+        const ExtruderSlots &slots = bundle.nozzle_inventory.slots(0);
+        m_ams_volume_type = slots[m_ams_nozzle_idx].volume_type;
+        auto *ams_sizer = new wxBoxSizer(wxVERTICAL);
+        auto *ams_title = new Label(this, get_ams_nozzle_label(m_ams_nozzle_idx));
+        ams_title->SetFont(Label::Head_13);
+        ams_sizer->Add(ams_title, 0, wxALIGN_LEFT);
+        ams_sizer->AddSpacer(FromDIP(6));
+        m_ams_zone = new DragDropPanel(this, _L("AMS") + " · " + _L(get_nozzle_volume_type_string(m_ams_volume_type)), false);
+        m_ams_zone->SetMinSize({FromDIP(160), FromDIP(110)});
+        ams_sizer->Add(m_ams_zone, 1, wxEXPAND);
+        drag_sizer->Add(ams_sizer, 0, wxEXPAND);
+        drag_sizer->AddSpacer(FromDIP(10));
+    } else {
+        top_sizer->Add(title, 0, wxALIGN_LEFT | wxLEFT, FromDIP(15));
+        top_sizer->AddSpacer(FromDIP(6));
+    }
+    auto *fixed_sizer = new wxBoxSizer(wxVERTICAL);
+    if (m_ams_nozzle_idx >= 0) {
+        fixed_sizer->Add(title, 0, wxALIGN_LEFT);
+        fixed_sizer->AddSpacer(FromDIP(6));
+    }
+    auto *zone_sizer = new wxBoxSizer(wxHORIZONTAL);
+    for (const auto &[volume_type, count] : m_counts) {
+        const wxString label = _L(get_nozzle_volume_type_string(volume_type)) + wxString::Format(" (%d)", count);
+        auto          *zone  = new DragDropPanel(this, label, false);
+        zone->SetMinSize({FromDIP(160), FromDIP(110)});
+        if (!m_zones.empty())
+            zone_sizer->AddSpacer(FromDIP(10));
+        zone_sizer->Add(zone, 1, wxEXPAND);
+        m_zones.push_back({volume_type, zone});
+    }
+    fixed_sizer->Add(zone_sizer, 1, wxEXPAND);
+    drag_sizer->Add(fixed_sizer, 1, wxEXPAND);
+    drag_sizer->AddSpacer(FromDIP(15));
+    top_sizer->Add(drag_sizer, 0, wxEXPAND);
+
+    for (size_t idx = 0; idx < m_filament_map.size(); ++idx) {
+        if (std::find(filament_list.begin(), filament_list.end(), int(idx) + 1) == filament_list.end())
+            continue;
+        // Bambu Studio: a filament whose nozzle map entry is the AMS slot is in the AMS group.
+        if (m_ams_zone != nullptr && (idx >= m_filament_nozzle_map.size() || m_filament_nozzle_map[idx] == m_ams_nozzle_idx)) {
+            m_ams_zone->AddColorBlock(Hex2Color(idx < color.size() ? color[idx] : std::string("#FFFFFF")),
+                                      idx < type.size() ? type[idx] : std::string(), int(idx) + 1, false);
+            continue;
+        }
+        const int wanted = idx < m_filament_volume_map.size() ? m_filament_volume_map[idx] : int(nvtStandard);
+        auto      zone   = std::find_if(m_zones.begin(), m_zones.end(), [wanted](const Zone &z) { return int(z.type) == wanted; });
+        if (zone == m_zones.end())
+            zone = m_zones.begin();
+        zone->panel->AddColorBlock(Hex2Color(idx < color.size() ? color[idx] : std::string("#FFFFFF")),
+                                   idx < type.size() ? type[idx] : std::string(), int(idx) + 1, false);
+    }
+
+    auto *tips = new Label(this, _L("Tips: You can drag the filaments to reassign them to different nozzles."));
+    tips->SetFont(Label::Body_13);
+    tips->SetForegroundColour(TextNormalGreyColor);
+    tips->Wrap(FromDIP(520));
+    top_sizer->AddSpacer(FromDIP(20));
+    top_sizer->Add(tips, 0, wxALIGN_LEFT | wxLEFT, FromDIP(15));
+
+    m_errors = new Label(this, "");
+    m_errors->SetFont(Label::Body_13);
+    m_errors->SetForegroundColour(TextErrorColor);
+    top_sizer->AddSpacer(FromDIP(10));
+    top_sizer->Add(m_errors, 0, wxALIGN_LEFT | wxLEFT, FromDIP(15));
+    m_errors->Hide();
+
+    m_timer = new wxTimer(this);
+    Bind(wxEVT_TIMER, &FilamentMapMultiNozzlePanel::OnTimer, this);
+    Bind(wxEVT_DRAG_DROP_COMPLETED, [this](wxCommandEvent &event) {
+        CallAfter([this] { Relayout(); });
+        event.Skip();
+    });
+
+    SetSizer(top_sizer);
+    SetMinSize(wxSize(FromDIP(580), -1));
+    Layout();
+    Fit();
+    GUI::wxGetApp().UpdateDarkUIWin(this);
+}
+
+FilamentMapMultiNozzlePanel::~FilamentMapMultiNozzlePanel()
+{
+    m_timer->Stop();
+    delete m_timer;
+}
+
+std::vector<int> FilamentMapMultiNozzlePanel::GetFilamentMaps() const
+{
+    // One real extruder: the grouping lives in the volume map alone.
+    return std::vector<int>(m_filament_map.size(), 1);
+}
+
+std::vector<int> FilamentMapMultiNozzlePanel::GetFilamentVolumeMaps() const
+{
+    std::vector<int> volume_map = m_filament_volume_map;
+    volume_map.resize(m_filament_map.size(), int(m_zones.front().type));
+    // A filament the plate does not print has no block; keep it on a flow type the rack has.
+    for (int &volume : volume_map)
+        if (m_counts.count(NozzleVolumeType(volume)) == 0)
+            volume = int(m_zones.front().type);
+    for (const Zone &zone : m_zones)
+        for (int filament_id : zone.panel->GetAllFilaments())
+            if (filament_id >= 1 && filament_id <= int(volume_map.size()))
+                volume_map[filament_id - 1] = int(zone.type);
+    // Bambu Studio: the filaments of the AMS group take the flow type of the AMS-fed nozzle.
+    if (m_ams_zone != nullptr)
+        for (int filament_id : m_ams_zone->GetAllFilaments())
+            if (filament_id >= 1 && filament_id <= int(volume_map.size()))
+                volume_map[filament_id - 1] = int(m_ams_volume_type);
+    return volume_map;
+}
+
+std::vector<int> FilamentMapMultiNozzlePanel::GetFilamentNozzleMaps() const
+{
+    if (m_ams_zone == nullptr)
+        return {};
+    // Bambu Studio (build_multi_nozzle_manual_maps): the AMS group is stored as the AMS slot, the fixed group as the first
+    // other slot; the engine picks the fixed nozzle of each filament. A filament the plate does not print keeps its group.
+    int total = 0;
+    if (const auto *count = wxGetApp().preset_bundle->printers.get_edited_preset().config.option<ConfigOptionInts>("extruder_max_nozzle_count");
+        count != nullptr && !count->values.empty())
+        total = count->values.front();
+    int fixed_idx = 0;
+    for (int nozzle = 0; nozzle < total; ++nozzle)
+        if (nozzle != m_ams_nozzle_idx) {
+            fixed_idx = nozzle;
+            break;
+        }
+    std::vector<int> nozzle_map(m_filament_map.size(), m_ams_nozzle_idx);
+    for (size_t idx = 0; idx < nozzle_map.size(); ++idx)
+        if (idx < m_filament_nozzle_map.size() && m_filament_nozzle_map[idx] != m_ams_nozzle_idx)
+            nozzle_map[idx] = fixed_idx;
+    for (int filament_id : m_ams_zone->GetAllFilaments())
+        if (filament_id >= 1 && filament_id <= int(nozzle_map.size()))
+            nozzle_map[filament_id - 1] = m_ams_nozzle_idx;
+    for (const Zone &zone : m_zones)
+        for (int filament_id : zone.panel->GetAllFilaments())
+            if (filament_id >= 1 && filament_id <= int(nozzle_map.size()))
+                nozzle_map[filament_id - 1] = fixed_idx;
+    return nozzle_map;
+}
+
+void FilamentMapMultiNozzlePanel::Relayout()
+{
+    Layout();
+    Fit();
+    if (GetParent()) {
+        GetParent()->Layout();
+        GetParent()->Fit();
+    }
+}
+
+void FilamentMapMultiNozzlePanel::OnTimer(wxTimerEvent &)
+{
+    // A zone whose nozzles have all been removed since the dialog opened cannot print its filaments.
+    const auto     full_config = wxGetApp().preset_bundle->full_config();
+    const auto     counts = m_ams_zone != nullptr ? rack_fixed_nozzle_counts(full_config, m_ams_nozzle_idx) : rack_nozzle_counts(full_config);
+    const wxString error  = [&]() -> wxString {
+        if (m_ams_zone != nullptr && rack_ams_nozzle_idx(full_config) != m_ams_nozzle_idx && !m_ams_zone->GetAllFilaments().empty())
+            return _L("Error: The AMS nozzle is not available, current group result is invalid.");
+        for (const Zone &zone : m_zones) {
+            const auto it = counts.find(zone.type);
+            if ((it == counts.end() || it->second <= 0) && !zone.panel->GetAllFilaments().empty())
+                return wxString::Format(_L("Error: No %s nozzle is installed, current group result is invalid."),
+                                        _L(get_nozzle_volume_type_string(zone.type)));
+        }
+        return wxString();
+    }();
+    const bool valid = error.empty();
+    if (valid != m_last_valid || (!valid && m_errors->GetLabel() != error)) {
+        m_errors->SetLabel(error);
+        m_errors->Wrap(FromDIP(520));
+        m_errors->Show(!valid);
+        Relayout();
+    }
+    if (valid != m_last_valid || m_force_validation) {
+        wxCommandEvent event(wxEVT_INVALID_MANUAL_MAP);
+        event.SetInt(valid);
+        ProcessEvent(event);
+        m_force_validation = false;
+    }
+    m_last_valid = valid;
+}
+
+bool FilamentMapMultiNozzlePanel::Show(bool show)
+{
+    m_force_validation = show;
+    if (show)
+        m_timer->Start(500);
+    else
+        m_timer->Stop();
+    return wxPanel::Show(show);
 }
 
 void FilamentMapManualPanel::OnTimer(wxTimerEvent &)
@@ -246,7 +621,9 @@ std::vector<int> FilamentMapManualPanel::GetFilamentVolumeMaps() const
             volume_map[i] = static_cast<int>(NozzleVolumeType::nvtStandard);
         }
         else if (std::find(right_tpu_high_flow_filaments.begin(), right_tpu_high_flow_filaments.end(), filament_id) != right_tpu_high_flow_filaments.end()) {
-            volume_map[i] = static_cast<int>(NozzleVolumeType::nvtTPUHighFlow);
+            volume_map[i] = nozzle_volume_values.size() > right_extruder_id &&
+                            nozzle_volume_values[right_extruder_id] == static_cast<int>(NozzleVolumeType::nvtTPU285) ?
+                                static_cast<int>(NozzleVolumeType::nvtTPU285) : static_cast<int>(NozzleVolumeType::nvtTPUHighFlow);
         }
     }
 
@@ -699,9 +1076,18 @@ bool GUI::FilamentMapBtnPanel::Show(bool show)
 
 FilamentMapAutoPanel::FilamentMapAutoPanel(wxWindow *parent, FilamentMapMode mode, bool machine_synced) : wxPanel(parent)
 {
-    const wxString AutoForFlushDetail = _L("Generates filament grouping for the left and right nozzles based on the most filament-saving principles to minimize waste.");
+    // A hotend rack has no left and right nozzle; it uses the wording of Bambu Studio's Slice button popup.
+    const auto full_config = wxGetApp().preset_bundle->full_config();
+    const bool rack        = is_rack_printer(full_config);
+    const wxString AutoForFlushDetail = rack ?
+        _L("Automatically and intelligently assigns filaments to minimize filament time consumption") :
+        _L("Generates filament grouping for the left and right nozzles based on the most filament-saving principles to minimize waste.");
 
-    const wxString AutoForMatchDetail = _L("Generates filament grouping for the left and right nozzles based on the printer's actual filament status, reducing the need for manual filament adjustment.");
+    const wxString AutoForMatchDetail = rack ?
+        (rack_ams_nozzle_idx(full_config) < 0 ?
+             _L("Intelligently assigns filaments based on the filaments currently loaded in the printer's nozzles") :
+             _L("Intelligently assigns filaments based on the filaments currently installed in the printer's AMS")) :
+        _L("Generates filament grouping for the left and right nozzles based on the printer's actual filament status, reducing the need for manual filament adjustment.");
 
     auto                  sizer              = new wxBoxSizer(wxHORIZONTAL);
     m_flush_panel                            = new FilamentMapBtnPanel(this, _L("Filament-Saving Mode"), AutoForFlushDetail, "flush_mode_panel_icon");

@@ -39,6 +39,7 @@ namespace Slic3r
             // algorithm does not read it yet; defaulted so a default-built FilamentInfo
             // is deterministic. The nozzle-centric engine consumes it later.
             FilamentUsageType usage_type = FilamentUsageType::ModelOnly;
+            float diameter = 0.f; // Unknown in legacy grouping data.
         };
 
         struct MachineFilamentInfo: public FilamentInfo {

@@ -1096,6 +1096,34 @@ std::vector<SurfaceFill> group_fills(const Layer &layer, LockRegionParam &lock_p
 					//Orca: enable thick bridge based on config
 					layerm.bridging_flow(extrusion_role, is_thick_bridge) :
 					layerm.flow(extrusion_role, (surface.thickness == -1) ? layer.height : surface.thickness);
+                if (multi_nozzle_diameter_mode_enabled(layer.object()->print()->full_print_config())) {
+                    // Multi-diameter (after Bambu Studio 2.9.2): a fill merged over a nozzle's band of grid layers
+                    // is extruded on the band top. A band resting on the object base is a first layer extrusion
+                    // although its layer is not the first one.
+                    const double surface_height        = (surface.thickness == -1) ? layer.height : surface.thickness;
+                    const double object_base_z         = layer.object()->layers().front()->bottom_z();
+                    const bool   starts_at_object_base = std::abs(layer.print_z - surface_height - object_base_z) <= EPSILON;
+                    const bool   first_layer_flow      = layer.id() == 0 || starts_at_object_base;
+                    if (! params.bridge) {
+                        params.flow = layerm.region().flow(*layer.object(), extrusion_role, surface_height, first_layer_flow);
+                    } else {
+                        const bool merged_span = is_bridge && surface_height > layer.height + EPSILON;
+                        // A thick bridge is a rounded extrusion as tall as the nozzle is wide, which covers the
+                        // merged span on its own when it is at least as tall.
+                        Flow thick_flow;
+                        if (is_thick_bridge)
+                            thick_flow = layerm.bridging_flow(extrusion_role, true);
+                        if (is_thick_bridge && (! merged_span || double(thick_flow.height()) + EPSILON >= surface_height))
+                            params.flow = thick_flow;
+                        else if (merged_span)
+                            // This bridge is the only extrusion filling the merged span, so it has to be extruded
+                            // at the merged height. A thin bridging flow derives its height from the grid layer.
+                            params.flow = layerm.region().flow(*layer.object(), extrusion_role, surface_height, first_layer_flow)
+                                              .with_flow_ratio(region_config.bridge_flow);
+                        else
+                            params.flow = layerm.bridging_flow(extrusion_role, false);
+                    }
+                }
 
 				params.role_speed = 0;
 				params.role_flow_ratio = 1.;
@@ -1143,11 +1171,11 @@ std::vector<SurfaceFill> group_fills(const Layer &layer, LockRegionParam &lock_p
 				if (params.pattern == ipLockedZag){
 					const PrintObject *object = layerm.layer()->object();
 					auto nozzle_diameter = float(nozzle_diameter_for_filament(object->print()->config(), layerm.region().extruder(extrusion_role), object->print()->is_BBL_printer()));
-					Flow skin_flow = params.bridge ? params.flow : Flow::new_from_config_width(extrusion_role, region_config.skin_infill_line_width, nozzle_diameter, float((surface.thickness == -1) ? layer.height : surface.thickness));
+					Flow skin_flow = params.bridge ? params.flow : Flow::new_from_config_width(extrusion_role, region_config.skin_infill_line_width, float(primary_nozzle_diameter(object->print()->full_print_config())), nozzle_diameter, float((surface.thickness == -1) ? layer.height : surface.thickness), multi_nozzle_diameter_mode_enabled(object->print()->full_print_config()));
 					//add skin flow
 					append_flow_param(lock_param.skin_flow_params, skin_flow, surface.expolygon);
 
-					Flow skeleton_flow = params.bridge ? params.flow : Flow::new_from_config_width(extrusion_role, region_config.skeleton_infill_line_width, nozzle_diameter, float((surface.thickness == -1) ? layer.height : surface.thickness)) ;
+					Flow skeleton_flow = params.bridge ? params.flow : Flow::new_from_config_width(extrusion_role, region_config.skeleton_infill_line_width, float(primary_nozzle_diameter(object->print()->full_print_config())), nozzle_diameter, float((surface.thickness == -1) ? layer.height : surface.thickness), multi_nozzle_diameter_mode_enabled(object->print()->full_print_config())) ;
 					// add skeleton flow
 					append_flow_param(lock_param.skeleton_flow_params, skeleton_flow, surface.expolygon);
 
@@ -1471,6 +1499,7 @@ void Layer::make_fills(const FillAdaptive::RegionOctrees* fill_octrees, FillLigh
         params.lateral_lattice_angle_2   = surface_fill.params.lateral_lattice_angle_2;
         params.infill_overhang_angle   = surface_fill.params.infill_overhang_angle;
         params.gyroid_optimized          = surface_fill.params.gyroid_optimized;
+        params.gyroid_grid_origin        = this->object()->print()->config().handle_hotend_as_extruder.value;
         params.adaptive_infill_mode             = surface_fill.params.adaptive_infill_mode;
         params.adaptive_infill_interior_density     = float(0.01 * surface_fill.params.adaptive_infill_interior_density);
         params.adaptive_infill_gradient    = surface_fill.params.adaptive_infill_gradient;
@@ -1539,13 +1568,16 @@ void Layer::make_fills(const FillAdaptive::RegionOctrees* fill_octrees, FillLigh
 			f->spacing = surface_fill.params.spacing;
 			surface_fill.surface.expolygon = std::move(expoly);
 
+			// Rack printers follow Bambu Studio 2.9.2, which has no bridge density: a full density bridge has its
+			// line spacing adjusted to fill the span evenly, and its flow follows the adjusted spacing.
+			const bool rack_printer = this->object()->print()->config().handle_hotend_as_extruder.value;
 			if(surface_fill.params.bridge && surface_fill.surface.is_external() && surface_fill.params.density > 99.0){
 				params.density = layerm->region().config().bridge_density.get_abs_value(1.0);
-				params.dont_adjust = true;
+				params.dont_adjust = ! (rack_printer && params.density > 0.999f && params.density < 1.001f);
 			}
             if(surface_fill.surface.is_internal_bridge()){
                 params.density = f->print_object_config->internal_bridge_density.get_abs_value(1.0);
-                params.dont_adjust = true;
+                params.dont_adjust = ! (rack_printer && params.density > 0.999f && params.density < 1.001f);
             }
             // Orca: Elephant foot compensation for solid layers above bottommost by infill density manipulation.
             float elefant_density = f->print_object_config->elefant_foot_layers_density.get_abs_value(1.0);
@@ -1695,6 +1727,7 @@ Polylines Layer::generate_sparse_infill_polylines_for_anchoring(const FillAdapti
         params.multiline         = surface_fill.params.multiline;
         params.infill_strategy   = surface_fill.params.infill_strategy;
         params.gyroid_optimized          = surface_fill.params.gyroid_optimized;
+        params.gyroid_grid_origin        = this->object()->print()->config().handle_hotend_as_extruder.value;
         params.adaptive_infill_mode             = surface_fill.params.adaptive_infill_mode;
         params.adaptive_infill_interior_density     = float(0.01 * surface_fill.params.adaptive_infill_interior_density);
         params.adaptive_infill_gradient    = surface_fill.params.adaptive_infill_gradient;
@@ -1825,6 +1858,10 @@ void Layer::make_ironing()
                 ironing_params.inset = (!config.filament_ironing_inset.is_nil(extruder_idx)
 					? config.filament_ironing_inset.get_at(extruder_idx)
 					: config.ironing_inset);
+                // Multi-diameter: the ironing inset follows the rule set of the nozzle that irons.
+                if (multi_nozzle_diameter_mode_enabled(this->object()->print()->full_print_config()))
+                    ironing_params.inset = multi_nozzle_ironing_inset(this->object()->print()->full_print_config(),
+                        nozzle_diameter_for_filament(this->object()->print()->config(), unsigned(ironing_params.extruder)), ironing_params.inset);
 				ironing_params.height = default_layer_height * 0.01 * (!config.filament_ironing_flow.is_nil(extruder_idx)
 					? config.filament_ironing_flow.get_at(extruder_idx)
 					: config.ironing_flow);

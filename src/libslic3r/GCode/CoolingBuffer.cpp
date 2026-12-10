@@ -584,7 +584,10 @@ std::vector<PerExtruderAdjustments> CoolingBuffer::parse_layer_gcode(const std::
 
             if (! layer_had_extrusion && boost::contains(sline, ";_EXTRUDE_SET_SPEED")) {
                 layer_had_extrusion = true;
-                if (changed_filament) {
+                // Rack printers follow Bambu Studio 2.9.2, which times the whole layer: the prime tower and the travels
+                // of a hotend swap at the start of a layer count towards its minimum layer time. In multi-diameter
+                // mode every layer of a nozzle starts with such a swap.
+                if (changed_filament && ! m_config.handle_hotend_as_extruder.value) {
                     m_timed_from  = line.line_start;
                     m_timer_setup = this->timer_setup(current_extruder, current_pos);
                     for (PerExtruderAdjustments &adj : per_extruder_adjustments)
@@ -834,12 +837,19 @@ float CoolingBuffer::calculate_layer_slowdown(std::vector<PerExtruderAdjustments
         [](const PerExtruderAdjustments *adj1, const PerExtruderAdjustments *adj2)
             { return adj1->slow_down_layer_time < adj2->slow_down_layer_time; });
 
+    // Rack printers follow Bambu Studio 2.9.2, whose slowdown helpers leave time_total at the time before any
+    // slowdown: a filament slowed with an earlier one of the layer is measured at its original time again.
+    std::vector<float> times_before_slowdown;
+    if (m_config.handle_hotend_as_extruder.value)
+        for (const PerExtruderAdjustments *adj : by_slowdown_time)
+            times_before_slowdown.emplace_back(adj->time_total);
+
     for (auto cur_begin = by_slowdown_time.begin(); cur_begin != by_slowdown_time.end(); ++ cur_begin) {
         PerExtruderAdjustments &adj = *(*cur_begin);
         // Calculate the current adjusted elapsed_time_total over the non-finalized extruders.
         float total = elapsed_time_total0;
         for (auto it = cur_begin; it != by_slowdown_time.end(); ++ it)
-            total += (*it)->time_total;
+            total += times_before_slowdown.empty() ? (*it)->time_total : times_before_slowdown[it - by_slowdown_time.begin()];
         float slow_down_layer_time = adj.slow_down_layer_time * time_scale * 1.001f;
         if (total > slow_down_layer_time) {
             // The current total time is above the minimum threshold of the rest of the extruders, don't adjust anything.
@@ -895,6 +905,11 @@ float CoolingBuffer::estimate_layer_time(const std::string &gcode, const std::ve
 
 float CoolingBuffer::slow_down_layer(const std::string &gcode, std::vector<PerExtruderAdjustments> &per_extruder_adjustments)
 {
+    // Rack printers follow Bambu Studio 2.9.2 ("uniform cooling"): the layer time is the sum of the move lengths
+    // over their feed rates, without acceleration, and the slowdown stretches that sum to the minimum layer time.
+    if (m_config.handle_hotend_as_extruder.value)
+        return this->calculate_layer_slowdown(per_extruder_adjustments, 1.f);
+
     float time_at_feed_rates = 0.f;
     for (const PerExtruderAdjustments &adj : per_extruder_adjustments)
         time_at_feed_rates += adj.elapsed_time_total();
@@ -1126,7 +1141,7 @@ std::string CoolingBuffer::apply_layer_cooldown(
         if (additional_fan_speed_new != m_additional_fan_speed) {
             m_additional_fan_speed = additional_fan_speed_new;
             if (immediately_apply && m_config.auxiliary_fan.value)
-                new_gcode += GCodeWriter::set_additional_fan(m_additional_fan_speed);
+                new_gcode += GCodeWriter::set_additional_fan(m_additional_fan_speed, m_config.sync_auxiliary_fan_to_second_fan.value);
         }
     };
 
@@ -1209,7 +1224,7 @@ std::string CoolingBuffer::apply_layer_cooldown(
                 need_set_fan = true;
             }
             if (m_additional_fan_speed != -1 && m_config.auxiliary_fan.value)
-                new_gcode += GCodeWriter::set_additional_fan(m_additional_fan_speed);
+                new_gcode += GCodeWriter::set_additional_fan(m_additional_fan_speed, m_config.sync_auxiliary_fan_to_second_fan.value);
         }
         else if (line->type & CoolingLine::TYPE_BELT_BAND_START) {
             m_belt_band_active = true;

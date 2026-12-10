@@ -1,5 +1,5 @@
 {
-  "bambustudio_commit": "66e405477",
+  "bambustudio_commit": "23a3375",
   "filaments": {
     "OF0UJcb6": {
       "bambu_id": "GFG60",
@@ -385,6 +385,12 @@
       "type": "PE-CF",
       "vendor": "Generic"
     },
+    "OFdcTYDD": {
+      "bambu_id": "GFU06",
+      "name": "Bambu TPU 75A(2.85mm)",
+      "type": "TPU",
+      "vendor": "Bambu Lab"
+    },
     "OFdyfQvU": {
       "bambu_id": "GFG03",
       "name": "Bambu PETG Matte",
@@ -529,6 +535,12 @@
       "type": "PLA",
       "vendor": "eSUN"
     },
+    "OFqlaiXi": {
+      "bambu_id": "GFU97",
+      "name": "Generic TPU(2.85mm)",
+      "type": "TPU",
+      "vendor": "Generic"
+    },
     "OFrKLeE3": {
       "bambu_id": "GFA02",
       "name": "Bambu PLA Metal",
@@ -602,6 +614,6 @@
       "vendor": "Bambu Lab"
     }
   },
-  "generated": "2026-09-04",
+  "generated": "2026-12-06",
   "source": "https://github.com/bambulab/BambuStudio"
 }

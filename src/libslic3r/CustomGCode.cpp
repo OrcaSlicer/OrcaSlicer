@@ -1,4 +1,6 @@
 #include "CustomGCode.hpp"
+#include "PrintConfig.hpp"
+#include <algorithm>
 #include <vector>
 #include <utility>
 #include <cstddef>
@@ -110,6 +112,21 @@ std::vector<std::pair<double, unsigned int>> custom_tool_changes(const Info& cus
             custom_tool_changes.emplace_back(custom_gcode.print_z, static_cast<unsigned int>(size_t(custom_gcode.extruder) > num_extruders ? 1 : custom_gcode.extruder));
         }
     return custom_tool_changes;
+}
+
+bool tool_changes_active(const ConfigOptionResolver &config)
+{
+    return ! multi_nozzle_diameter_mode_enabled(config);
+}
+
+Info effective_custom_gcodes(const Info &custom_gcode_per_print_z, const ConfigOptionResolver &config)
+{
+    Info effective = custom_gcode_per_print_z;
+    if (! tool_changes_active(config))
+        effective.gcodes.erase(std::remove_if(effective.gcodes.begin(), effective.gcodes.end(),
+                                              [](const Item &item) { return item.type == ToolChange; }),
+                               effective.gcodes.end());
+    return effective;
 }
 
 } // namespace CustomGCode

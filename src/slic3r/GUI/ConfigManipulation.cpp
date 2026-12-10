@@ -9,6 +9,7 @@
 #include "libslic3r/MaterialType.hpp"
 #include "MsgDialog.hpp"
 #include "libslic3r/PrintConfig.hpp"
+#include "libslic3r/NozzleInventory.hpp" // is_single_extruder_rack
 #include "libslic3r/FilamentMixer.hpp"
 #include "libslic3r/GCode/AdaptivePAProcessor.hpp"
 #include "Plater.hpp"
@@ -1002,6 +1003,16 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, in
         "top_surface_acceleration", "travel_acceleration", "bridge_acceleration", "sparse_infill_acceleration", "internal_solid_infill_acceleration"})
         toggle_field(el, have_default_acceleration, variant_index, _L("Set default acceleration above zero to edit acceleration for individual extrusion roles."));
 
+    {
+        // Ported from Bambu Studio 2.9.2 and read for rack printers (handle_hotend_as_extruder) only.
+        const auto *hotend_as_extruder = preset_bundle->printers.get_edited_preset().config.option<ConfigOptionBool>("handle_hotend_as_extruder");
+        const bool rack_printer = hotend_as_extruder != nullptr && hotend_as_extruder->value;
+        const wxString rack_reason = _L("This setting applies to printers with a hotend rack.");
+        toggle_line("initial_layer_infill_line_width", rack_printer, -1, rack_reason);
+        toggle_line("travel_short_distance_acceleration", rack_printer, variant_index, rack_reason);
+        toggle_field("travel_short_distance_acceleration", have_default_acceleration, variant_index, _L("Set default acceleration above zero to edit acceleration for individual extrusion roles."));
+    }
+
     bool machine_supports_junction_deviation = false;
     if (gcf_is_marlin_firmware) {
         if (const auto *machine_jd = preset_bundle->printers.get_edited_preset().config.option<ConfigOptionFloats>("machine_max_junction_deviation")) {
@@ -1099,7 +1110,13 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, in
 
     SupportType support_type = config->opt_enum<SupportType>("support_type");
     bool have_support_interface = config->opt_int("support_interface_top_layers") > 0 || config->opt_int("support_interface_bottom_layers") > 0;
-    bool have_support_soluble = have_support_material && config->opt_float("support_top_z_distance") == 0;
+    // Studio: in multi-diameter mode a gap set on the project replaces the preset one; auto keeps reading the preset.
+    double top_z_distance = config->opt_float("support_top_z_distance");
+    if (is_global_config && multi_nozzle_diameter_mode_enabled(wxGetApp().preset_bundle->project_config))
+        if (const double project_gap = project_support_z_distance(wxGetApp().preset_bundle->project_config, "support_top_z_distance");
+            project_gap >= 0.)
+            top_z_distance = project_gap;
+    bool have_support_soluble = have_support_material && top_z_distance == 0;
     auto support_style = config->opt_enum<SupportMaterialStyle>("support_style");
     for (auto el : { "support_style", "support_base_pattern",
         "support_base_pattern_spacing", "support_expansion", "support_angle",
@@ -1230,6 +1247,12 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, in
     for (auto el : {"prime_tower_width", "prime_tower_brim_width", "prime_tower_skip_points", "wipe_tower_wall_type", "prime_tower_infill_gap","prime_tower_enable_framework", "enable_tower_interface_features"})
         toggle_line(el, have_prime_tower && !is_belt_printer, -1, prime_tower_reason);
 
+    const bool have_type1_tower = have_prime_tower && !supports_wipe_tower_2 && !is_belt_printer;
+    const wxString type1_tower_reason = _L("Enable a Type 1 prime tower on a non-belt printer to use this setting.");
+    toggle_line("prime_tower_line_width", have_type1_tower, -1, type1_tower_reason);
+    toggle_line("prime_tower_line_ironing", have_type1_tower && config->opt_bool("prime_tower_skip_points"), -1,
+                _L("Enable a Type 1 prime tower with skip points to use this setting."));
+
     toggle_line("enable_tower_interface_cooldown_during_tower",
                 have_prime_tower && !is_belt_printer && config->opt_bool("enable_tower_interface_features"), -1, _L("Enable the prime tower and tower interface features on a non-belt printer to use this setting."));
 
@@ -1253,6 +1276,21 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, in
     toggle_line("wipe_tower_rib_width", have_rib_wall, -1, rib_wall_reason);
     toggle_line("wipe_tower_fillet_wall", have_rib_wall, -1, rib_wall_reason);
     toggle_field("prime_tower_width", have_prime_tower && !have_rib_wall && !is_belt_printer, -1, _L("Enable the prime tower on a non-belt printer and choose a wall type other than Rib to edit tower width."));
+
+    {
+        // Bambu Studio's rack prime tower options. Studio shows the tail slowdown on
+        // handle_hotend_as_extruder machines only; here the whole group is tied to the single-extruder
+        // rack (P3C), the one tower generator in this tree that reads these options.
+        const bool rack_tower = have_prime_tower && !is_belt_printer &&
+                                is_single_extruder_rack(preset_bundle->printers.get_edited_preset().config);
+        const wxString rack_tower_reason = _L("Enable the prime tower on a printer with a hotend rack to use this setting.");
+        for (auto el : {"prime_tower_tail_speed_factor", "prime_tower_tail_slowdown_volume", "prime_tower_acceleration", "prime_tower_side_scrape"})
+            toggle_line(el, rack_tower, -1, rack_tower_reason);
+        const bool have_side_scrape = rack_tower && config->opt_bool("prime_tower_side_scrape");
+        for (auto el : {"prime_tower_side_scrape_face", "prime_tower_side_scrape_length", "prime_tower_side_scrape_height", "prime_tower_side_scrape_speed",
+                        "prime_tower_side_scrape_wall_gap", "prime_tower_side_scrape_point_spacing", "prime_tower_side_scrape_along_length"})
+            toggle_line(el, have_side_scrape, -1, _L("Enable the prime tower side scrape on a printer with a hotend rack to use this setting."));
+    }
 
     toggle_line("single_extruder_multi_material_priming", !bSEMM && have_prime_tower && supports_wipe_tower_2 && !is_belt_printer, -1, _L("Enable a Type 2 prime tower on a non-Bambu, non-belt printer and disable single extruder multimaterial mode."));
 

@@ -5,6 +5,9 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <libslic3r/GCode/GCodeProcessor.hpp>
+#include <libslic3r/ExtrusionEntity.hpp>
+#include <libvgcode/include/GCodeInputData.hpp>
 #include <utility>
 #include <vector>
 
@@ -389,4 +392,57 @@ TEST_CASE("Of two pauses on a layer only the one at a tool change is part of it"
     const Layers layers = layers_of({ { 0, EMoveType::Extrude }, { 0, EMoveType::PausePrint }, { 0, EMoveType::Extrude },
                                       { 0, EMoveType::PausePrint }, { 0, EMoveType::ToolChange }, { 0, EMoveType::Extrude } });
     CHECK(layers.layer_contains_colorprint_options(0));
+}
+
+namespace {
+
+// The layers convert() gives a result whose source layers alternate between one that extrudes at its height and one
+// that only travels (as the fine Z grid of a multi-diameter plate does), the last source layer only travelling.
+std::vector<uint32_t> converted_layer_ids(bool printed_layers_only, std::vector<float> &extrusion_zs)
+{
+    Slic3r::GCodeProcessorResult result;
+    result.filament_densities = { 1.24f };
+    auto add = [&result](unsigned int layer, Slic3r::EMoveType type, float x, float z) {
+        Slic3r::GCodeProcessorResult::MoveVertex move;
+        move.type           = type;
+        move.extrusion_role = type == Slic3r::EMoveType::Extrude ? Slic3r::erExternalPerimeter : Slic3r::erNone;
+        move.layer_id       = layer;
+        move.position       = { x, 0.f, z };
+        move.width = move.height = 0.2f;
+        move.mm3_per_mm     = type == Slic3r::EMoveType::Extrude ? 0.05f : 0.f;
+        result.moves.emplace_back(move);
+    };
+    add(0, Slic3r::EMoveType::Travel, 0.f, 0.2f);
+    for (unsigned int layer = 0; layer < 6; ++layer) {
+        const float z = 0.1f * float(layer + 1);
+        add(layer, Slic3r::EMoveType::Travel, 1.f, z);
+        if (layer % 2 == 1)
+            add(layer, Slic3r::EMoveType::Extrude, 10.f, z);
+    }
+    libvgcode::Viewer viewer;
+    const libvgcode::GCodeInputData data = libvgcode::convert(result, { "#FF0000" }, {}, viewer, nullptr, printed_layers_only);
+    std::vector<uint32_t> ids;
+    extrusion_zs.clear();
+    for (const libvgcode::PathVertex &vertex : data.vertices) {
+        if (ids.empty() || ids.back() != vertex.layer_id)
+            ids.push_back(vertex.layer_id);
+        if (vertex.type == EMoveType::Extrude && (extrusion_zs.empty() || extrusion_zs.back() != vertex.position[2]))
+            extrusion_zs.push_back(vertex.position[2]);
+    }
+    return ids;
+}
+
+} // namespace
+
+// Bambu Studio 2.9.2 lists the heights something is extruded at, on a multi-diameter plate 134 layers where the
+// G-code has 200 layer changes.
+TEST_CASE("Converting with printed layers only joins the layers that extrude nothing to the next one that does", "[Libvgcode]")
+{
+    std::vector<float> zs;
+    // Every source layer is a layer of its own.
+    CHECK(converted_layer_ids(false, zs) == std::vector<uint32_t>{ 0, 1, 2, 3, 4, 5 });
+    // The travel-only layers join the next printed layer, the trailing one the last printed layer.
+    CHECK(converted_layer_ids(true, zs) == std::vector<uint32_t>{ 0, 1, 2 });
+    // One printed height per layer.
+    CHECK(zs == std::vector<float>{ 0.2f, 0.4f, 0.6f });
 }

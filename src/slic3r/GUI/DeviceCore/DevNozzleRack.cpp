@@ -4,6 +4,7 @@
 #include <wx/event.h>
 #include "slic3r/GUI/DeviceCore/DevNozzleSystem.h"
 #include "slic3r/GUI/DeviceCore/DevFirmware.h"
+#include "slic3r/GUI/DeviceManager.hpp"
 #include <boost/log/trivial.hpp>
 #include <nlohmann/json.hpp>
 
@@ -30,6 +31,14 @@ void DevNozzleRack::SendReadingFinished()
    wxCommandEvent evt(DEV_RACK_EVENT_READING_FINISHED);
    evt.SetEventObject(this);
    wxPostEvent(this, evt);
+}
+
+bool DevNozzleRack::IsDirectConnectedRack() const
+{
+    // Bambu Studio reads the rack type from the rack's "info2" field. Orca does not parse it yet,
+    // so recognise the one such printer by model.
+    const MachineObject* owner = m_nozzle_system ? m_nozzle_system->GetOwner() : nullptr;
+    return owner && owner->printer_type == "N11";
 }
 
 DevNozzle DevNozzleRack::GetNozzle(int idx) const

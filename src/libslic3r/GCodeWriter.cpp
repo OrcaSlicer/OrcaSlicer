@@ -1222,7 +1222,8 @@ std::string GCodeWriter::_spiral_travel_to_z(double z, const Vec2d &ij_offset, c
                                  : this->config.travel_speed.get_at(m_cached_extruder_idx);
     }
 
-    if (this->config.enable_arc_fitting.value == ArcFittingMode::Disabled) { // Orca: if arc fitting is disabled, approximate the arc with small linear segments
+    // Rack printers, as Bambu Studio: the spiral lift is always one G3 arc, also with arc fitting disabled.
+    if (this->config.enable_arc_fitting.value == ArcFittingMode::Disabled && !this->config.handle_hotend_as_extruder.value) { // Orca: if arc fitting is disabled, approximate the arc with small linear segments
         const double z_start = m_pos(2); // starting Z height
 
         const double px = m_pos(0) - m_x_offset;        // take plate offset into consideration
@@ -1603,6 +1604,13 @@ std::string GCodeWriter::set_fan(unsigned int speed) const
 }
 
 //BBS: set additional fan speed for BBS machine only
+std::string GCodeWriter::set_additional_fan(unsigned int speed, bool sync_second_fan)
+{
+    const std::string gcode = set_additional_fan(speed);
+    // The second auxiliary fan of Bambu Lab printers is fan 10 (Bambu Studio's AUX_FAN_OPTIONAL_GCODE_INDEX).
+    return sync_second_fan ? gcode + "M106 P10" + gcode.substr(std::string("M106 P2").size()) : gcode;
+}
+
 std::string GCodeWriter::set_additional_fan(unsigned int speed)
 {
     std::ostringstream gcode;

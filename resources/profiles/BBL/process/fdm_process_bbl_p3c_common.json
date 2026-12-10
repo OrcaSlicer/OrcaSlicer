@@ -1,0 +1,107 @@
+{
+	"type": "process",
+	"name": "fdm_process_bbl_p3c_common",
+	"from": "system",
+	"instantiation": "false",
+	"elefant_foot_compensation": "0.18",
+	"enable_tower_interface_features": "1",
+	"initial_layer_travel_acceleration": [
+		"6000",
+		"6000",
+		"6000"
+	],
+	"prime_tower_width": "60",
+	"prime_tower_acceleration": "20000",
+	"prime_tower_line_width": "0.8",
+	"prime_tower_line_ironing": "0",
+	"prime_tower_side_scrape": "1",
+	"prime_tower_tail_slowdown_volume": "3",
+	"prime_tower_tail_speed_factor": "50%",
+	"support_interface_speed": [
+		"80",
+		"80",
+		"80"
+	],
+	"support_speed": [
+		"150",
+		"150",
+		"150"
+	],
+	"top_solid_infill_flow_ratio": [
+		"1",
+		"1",
+		"1"
+	],
+	"travel_acceleration": [
+		"25000",
+		"25000",
+		"25000"
+	],
+	"travel_speed": [
+		"1400",
+		"1400",
+		"1400"
+	],
+	"enable_overhang_speed": [
+		"1",
+		"1",
+		"1"
+	],
+	"initial_layer_acceleration": [
+		"500",
+		"500",
+		"500"
+	],
+	"overhang_4_4_speed": [
+		"10",
+		"10",
+		"10"
+	],
+	"print_extruder_id": [
+		"1",
+		"1",
+		"1"
+	],
+	"print_extruder_variant": [
+		"Direct Drive Standard",
+		"Direct Drive High Flow",
+		"Direct Drive TPU285"
+	],
+	"small_perimeter_speed": [
+		"50%",
+		"50%",
+		"50%"
+	],
+	"small_perimeter_threshold": [
+		"0",
+		"0",
+		"0"
+	],
+	"sparse_infill_acceleration": [
+		"100%",
+		"100%",
+		"100%"
+	],
+	"top_surface_acceleration": [
+		"2000",
+		"2000",
+		"2000"
+	],
+	"travel_speed_z": [
+		"0",
+		"0",
+		"0"
+	],
+	"precise_outer_wall": "0",
+	"internal_solid_infill_pattern": "rectilinear",
+	"seam_gap": "15%",
+	"seam_slope_conditional": "1",
+	"seam_slope_inner_walls": "1",
+	"min_width_top_surface": "100%",
+	"gap_fill_target": "topbottom",
+	"internal_bridge_speed": [
+		"100%",
+		"100%",
+		"100%"
+	]
+}

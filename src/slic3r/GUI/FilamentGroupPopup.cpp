@@ -29,6 +29,7 @@
 #include "slic3r/GUI/Widgets/SwitchButton.hpp"
 #include "slic3r/GUI/Widgets/Button.hpp"
 #include <wx/tglbtn.h>
+#include "slic3r/GUI/FilamentMapPanel.hpp"
 
 namespace Slic3r { namespace GUI {
 
@@ -43,7 +44,8 @@ static bool should_pop_up()
     if (!preset_bundle->is_bbl_vendor()) return false;
     const auto &full_config      = preset_bundle->full_config();
     const auto  nozzle_diameters = full_config.option<ConfigOptionFloats>("nozzle_diameter");
-    return nozzle_diameters->size() > 1;
+    // As in Bambu Studio, a single-extruder hotend rack (P3C) groups filaments too.
+    return nozzle_diameters->size() > 1 || is_rack_printer(full_config);
 }
 
 static FilamentMapMode get_prefered_map_mode()
@@ -137,6 +139,9 @@ FilamentGroupPopup::FilamentGroupPopup(wxWindow *parent) : PopupWindow(parent, w
     button_labels.resize(ButtonType::btCount);
     button_desps.resize(ButtonType::btCount);
     detail_infos.resize(ButtonType::btCount);
+    button_sizers.resize(ButtonType::btCount);
+    label_sizers.resize(ButtonType::btCount);
+    mode_spacers.resize(ButtonType::btCount);
     //global_mode_tags.resize(ButtonType::btCount);
 
     std::vector<wxString> btn_texts    = {AutoForFlushLabel, AutoForMatchLabel, ManualLabel};
@@ -186,7 +191,9 @@ FilamentGroupPopup::FilamentGroupPopup(wxWindow *parent) : PopupWindow(parent, w
 
         top_sizer->Add(button_sizer, 0, wxLEFT | wxRIGHT, horizontal_margin);
         top_sizer->Add(label_sizer, 0, wxLEFT | wxRIGHT, horizontal_margin);
-        top_sizer->AddSpacer(vertical_padding);
+        button_sizers[idx] = button_sizer;
+        label_sizers[idx]  = label_sizer;
+        mode_spacers[idx]  = top_sizer->AddSpacer(vertical_padding);
 
         radio_btns[idx]->Bind(wxEVT_LEFT_DOWN, [this, idx](auto &) { OnRadioBtn(idx);});
 
@@ -222,6 +229,7 @@ FilamentGroupPopup::FilamentGroupPopup(wxWindow *parent) : PopupWindow(parent, w
 
         button_sizer->Add(wiki_btn , 0, wxLEFT, horizontal_margin + FromDIP(3));
         button_sizer->Add(video_btn, 0, wxLEFT, FromDIP(10));
+        m_video_btn = video_btn;
 
         top_sizer->Add(button_sizer, 0, wxEXPAND | wxLEFT | wxRIGHT, horizontal_margin);
     }
@@ -265,6 +273,34 @@ void FilamentGroupPopup::Init()
     const wxString AutoForMatchDesp = "";// _L("(Pre-slicing arrangement)");
     const wxString MachineSyncTip   = _L("(Sync with printer)");
 
+    // Wording and rows per printer kind. A hotend rack uses Bambu Studio's rack texts, has no dual-extruder
+    // video and offers Custom Mode only while it carries more than one nozzle flow type.
+    {
+        const wxString labels[ButtonType::btCount] = {
+            _L("Filament-Saving Mode"), _L("Convenience Mode"), m_rack && m_rack_no_ams ? _L("Custom") : _L("Custom Mode")};
+        const wxString details[ButtonType::btCount] = {
+            m_rack ? _L("Automatically and intelligently assigns filaments to minimize filament time consumption") :
+                     _L("Generates filament grouping for the left and right nozzles based on the most filament-saving principles to minimize waste."),
+            m_rack ? (m_rack_no_ams ? _L("Intelligently assigns filaments based on the filaments currently loaded in the printer's nozzles") :
+                                      _L("Intelligently assigns filaments based on the filaments currently installed in the printer's AMS")) :
+                     _L("Generates filament grouping for the left and right nozzles based on the printer's actual filament status, reducing the need for manual filament adjustment."),
+            m_rack ? _L("Manually assign filaments by nozzle type") : _L("Manually assign filament to the left or right nozzle")};
+        for (int i = 0; i < ButtonType::btCount; ++i) {
+            if (button_labels[i]->GetLabel() != labels[i])
+                button_labels[i]->SetLabel(labels[i]);
+            if (detail_infos[i]->GetLabel() != details[i]) {
+                detail_infos[i]->SetLabel(details[i]);
+                detail_infos[i]->Wrap(FromDIP(320));
+            }
+        }
+        const bool show_manual = !m_rack || m_show_manual;
+        button_sizers[ButtonType::btManual]->ShowItems(show_manual);
+        label_sizers[ButtonType::btManual]->ShowItems(show_manual);
+        mode_spacers[ButtonType::btManual]->Show(show_manual);
+        if (m_video_btn)
+            m_video_btn->Show(!m_rack);
+    }
+
     if (m_connected) {
         button_labels[ButtonType::btForMatch]->SetForegroundColour(LabelEnableColor);
         button_desps[ButtonType::btForMatch]->SetForegroundColour(LabelEnableColor);
@@ -281,31 +317,56 @@ void FilamentGroupPopup::Init()
     }
 
     m_mode = GetFilamentMapMode();
+    // fmmNozzleManual is how a custom placement is stored for multi-nozzle machines; show it as Custom Mode.
+    const bool nozzle_manual = m_mode == fmmNozzleManual;
+    if (nozzle_manual)
+        m_mode = fmmManual;
     if (m_mode == fmmAutoForMatch && !m_connected) {
         SetFilamentMapMode(fmmAutoForFlush);
         m_mode = fmmAutoForFlush;
     }
-    else if (m_slice_all) {
+    else if (m_slice_all && !nozzle_manual) {
         // reset the filament map mode in slice all mode
         SetFilamentMapMode(m_mode);
     }
 
     UpdateSmartFilamentSection();
     UpdateButtonStatus();
+    // The rows shown can change between printers; let the window shrink to what is left.
+    GetSizer()->SetSizeHints(this);
     GUI::wxGetApp().UpdateDarkUIWin(this);
 }
 
 void FilamentGroupPopup::tryPopup(Plater* plater,PartPlate* partplate,bool slice_all)
 {
+    if (plater == nullptr || partplate == nullptr)
+        return;
+    const auto full_config = wxGetApp().preset_bundle->full_config();
+    // Bambu Studio: a rack with nothing to group (no AMS and one nozzle flow type, or the multi-diameter mode
+    // where each filament row picks its nozzle) shows no popup.
+    if (should_skip_filament_grouping(full_config)) {
+        if (m_active)
+            Dismiss();
+        return;
+    }
+
     if (should_pop_up()) {
         bool connect_status = plater->get_machine_sync_status();
+        const bool rack        = is_rack_printer(full_config);
+        const bool rack_no_ams = rack && rack_ams_nozzle_idx(full_config) < 0;
+        const bool show_manual = can_customize_filament_grouping(full_config);
+        const bool kind_changed = rack != m_rack || rack_no_ams != m_rack_no_ams || show_manual != m_show_manual;
+        m_rack        = rack;
+        m_rack_no_ams = rack_no_ams;
+        m_show_manual = show_manual;
         this->partplate_ref = partplate;
         this->plater_ref = plater;
         this->m_sync_plate = true;
         this->m_slice_all = slice_all;
         if (m_active) {
-            if (m_connected != connect_status) { Init(); }
+            const bool connection_changed = m_connected != connect_status;
             m_connected = connect_status;
+            if (connection_changed || kind_changed) { Init(); }
             ResetTimer();
         }
         else {
@@ -363,6 +424,8 @@ void FilamentGroupPopup::ResetTimer()
 void FilamentGroupPopup::OnRadioBtn(int idx)
 {
     if (mode_list.at(idx) == FilamentMapMode::fmmAutoForMatch && !m_connected)
+        return;
+    if (mode_list.at(idx) == FilamentMapMode::fmmManual && m_rack && !m_show_manual)
         return;
     if (m_mode != mode_list.at(idx)) {
         m_mode = mode_list.at(idx);

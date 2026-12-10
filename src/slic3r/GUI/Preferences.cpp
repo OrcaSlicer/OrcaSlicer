@@ -2093,6 +2093,12 @@ void PreferencesDialog::create_items()
     });
     g_sizer->Add(item_restore_hide_pop_ups);
 
+    // As Bambu Studio (Preferences, reset of the warnings): shows the TPU usage notes of a hotend rack printer again.
+    auto item_tpu_tips = create_item_button(_L("TPU usage notes"), _L("Clear"), L"", _L("Clear my choice for the TPU usage notes shown when a TPU filament is selected on a printer with a hotend rack."), []() {
+        wxGetApp().app_config->erase("app", "no_show_tpu_tips");
+    });
+    g_sizer->Add(item_tpu_tips);
+
     end_tab();
 
     //////////////////////////

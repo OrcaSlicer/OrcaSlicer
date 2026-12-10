@@ -291,6 +291,18 @@ jobs:
         with:
           name: ${{ github.sha }}-profile-validator-linux-${{ vars.SELF_HOSTED && 'x86_64' || 'aarch64' }}
           path: validator-bin
+      - name: Validate system and custom profiles with the PR validator
+        if: ${{ github.event_name == 'pull_request' }}
+        timeout-minutes: 20
+        run: |
+          git fetch --no-tags --depth=2 origin "$(git rev-parse HEAD)"
+          engine_files=$(git diff --name-only HEAD^1 HEAD -- src/)
+          if [ -z "$engine_files" ]; then
+            exit 0
+          fi
+          chmod +x validator-bin/OrcaSlicer_profile_validator
+          bash scripts/check_profile.sh --validator "$PWD/validator-bin/OrcaSlicer_profile_validator" \
+            --work-dir "$RUNNER_TEMP/branch-profile-checks" validate_system validate_filament_subtypes validate_custom
       - name: Validate slice (expand custom g-code)
         timeout-minutes: 60
         env:

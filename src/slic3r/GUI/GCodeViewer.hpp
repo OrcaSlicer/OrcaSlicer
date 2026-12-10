@@ -234,6 +234,11 @@ private:
     std::vector<ExtruderFilament> m_left_extruder_filament;
     std::vector<ExtruderFilament> m_right_extruder_filament;
     size_t m_nozzle_nums;
+    // Rack printers (P3C): the nozzle each filament prints with, e.g. "0.4 Std", for the
+    // "Nozzle" column of the Filament legend. Empty on every other printer.
+    std::vector<std::string> m_filament_nozzle_labels;
+    // Print time per filament and time mode, for the "Time" column beside it. Filled from the G-code moves.
+    std::array<std::vector<float>, static_cast<size_t>(PrintEstimatedStatistics::ETimeMode::Count)> m_filament_times;
 
     // bounding box of toolpaths
     BoundingBoxf3 m_paths_bounding_box;
