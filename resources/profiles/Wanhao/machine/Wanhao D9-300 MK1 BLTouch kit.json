@@ -1,7 +1,7 @@
 {
 	"type": "machine_model",
 	"name": "Wanhao D9-300 MK1 BLTouch kit",
-	"model_id": "Wanhao-D9-300-MK1u2",
+	"model_id": "wanhao-wanhao-d9-300-mk1-bltouch-kit",
 	"nozzle_diameter": "0.4",
 	"machine_tech": "FFF",
 	"family": "Wanhao",

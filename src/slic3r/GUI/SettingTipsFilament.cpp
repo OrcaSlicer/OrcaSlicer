@@ -97,6 +97,10 @@ void add_filament_setting_tips(SettingTips &tips)
     for (const char *key : {"filament_minimal_purge_on_wipe_tower", "filament_multitool_ramming", "filament_multitool_ramming_volume",
                             "filament_multitool_ramming_flow"})
         tips[key].media = {feature("prime_tower")};
+    // The prime of the new filament on the tower: after a filament change in the same hotend, and after
+    // a change to another hotend of the rack.
+    tips["filament_prime_volume"].media    = one("prime_filament_change.png");
+    tips["filament_prime_volume_nc"].media = one("prime_hotend_change.png");
     for (const char *key : {"filament_tower_interface_pre_extrusion_dist", "filament_tower_interface_pre_extrusion_length",
                             "filament_tower_ironing_area", "filament_tower_interface_purge_volume", "filament_tower_interface_print_temp"})
         tips[key].media = one("tower_interface.png");

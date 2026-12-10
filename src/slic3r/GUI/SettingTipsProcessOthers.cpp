@@ -132,6 +132,11 @@ void add_process_others_setting_tips(SettingTips &tips)
     tips["spiral_mode"].media = off_on("spiral_0", "spiral_1");
     tips["spiral_starting_flow_ratio"].media = compare("spiral_start_0", wxString("0"), "spiral_start_half", wxString("0.5"));
     tips["spiral_finishing_flow_ratio"].media = compare("spiral_finish_0", wxString("0"), "spiral_finish_half", wxString("0.5"));
+    // The same settings on a height range modifier: only the switch itself looks different, spiralling the
+    // modifier's band alone; the flow ramps are the same at the band's ends.
+    tips["range_spiral_mode"].media = off_on("spiral_0", "range_spiral_1");
+    tips["range_spiral_starting_flow_ratio"].media = tips["spiral_starting_flow_ratio"].media;
+    tips["range_spiral_finishing_flow_ratio"].media = tips["spiral_finishing_flow_ratio"].media;
 
     // Others: fuzzy skin.
     tips["fuzzy_skin_mode"].values = per_value({{"displacement", "fuzzy_mode_displacement"},

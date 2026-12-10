@@ -11,7 +11,7 @@ import numpy as np
 from .render import ACCENT, CURSOR, GIF_SIZE, M_ACCENT, M_PART, M_PART2, PART, SIZE, Camera, Overlay, bed, render, \
     sd_box, smooth, union
 from .settings_filament import (BG, C_ACCENT, C_ACCENT_LIGHT, C_AXIS, C_DARK, C_GRID, C_PART, C_PART2, Flat, _AX0, _AX1,
-                                _AY0, _AY1, _NOZZLE_TIP, _TUBE_BOTTOM, _TUBE_TOP, _chart_axes, _filament, _hotend,
+                                _AY0, _AY1, _NOZZLE_TIP, _TUBE_BOTTOM, _TUBE_TOP, _bead, _chart_axes, _filament, _hotend,
                                 _tube_marks)
 
 OUT = "settings/filament"  # resources/images/<OUT>
@@ -389,6 +389,62 @@ def idle_temperature(k, n):
     return f.finish()
 
 
+# --- the prime on the tower after a filament change and after a hotend change ---------------------
+#
+# The prime tower from the side, its layer being printed seen end on: one oval per line across the tower.
+# The lines the new filament primes with are in ACCENT, as many as its prime volume fills - 45 and 60 mm3,
+# the defaults - and above them the toolhead that printed them. A filament change keeps the hotend and
+# swaps the filament in it; a hotend change takes another hotend from the printer's rack, which is primed
+# by a volume of its own, larger by default.
+
+_PRIME_LINES = 13
+
+
+def _prime(lines, hotend_change):
+    f = Flat(SIZE)
+    bed_y, top = 0.86, 0.62
+    f.line([(0.04, bed_y), (0.96, bed_y)], C_AXIS, 2.4)
+    f.rect(0.18, top, 0.86, bed_y, C_PART2, r=0.006)  # the layers below
+    for y in np.arange(top + 0.03, bed_y, 0.03):
+        f.line([(0.18, y), (0.86, y)], C_DARK, 1.0)
+    pitch = 0.68 / _PRIME_LINES
+    for i in range(_PRIME_LINES):
+        if i < lines:
+            _bead(f, 0.18 + pitch * (i + 0.5), top - 0.014, pitch * 0.5, 0.016, C_ACCENT_LIGHT)
+    x = 0.18 + pitch * (lines - 0.5)
+    tip = top - 0.04
+    if hotend_change:
+        # The rack the new hotend came from: its slot empty now, beside the one still parked.
+        f.rect(0.04, 0.08, 0.32, 0.105, C_DARK, r=0.006)
+        for hx, there in ((0.11, True), (0.25, False)):
+            if there:
+                f.rect(hx - 0.05, 0.105, hx + 0.05, 0.16, (122, 110, 108), r=0.008)
+                f.poly([(hx - 0.025, 0.16), (hx + 0.025, 0.16), (hx + 0.007, 0.195), (hx - 0.007, 0.195)], C_PART2)
+            else:
+                f.dashed((hx - 0.05, 0.105), (hx - 0.05, 0.16), C_AXIS)
+                f.dashed((hx + 0.05, 0.105), (hx + 0.05, 0.16), C_AXIS)
+                f.dashed((hx - 0.05, 0.16), (hx + 0.05, 0.16), C_AXIS)
+        f.arrow((0.27, 0.22), (x - 0.10, tip - 0.07), C_ACCENT_LIGHT, 2.0)
+        _toolhead(f, x, tip, C_PART2, C_ACCENT_LIGHT)
+        f.rect(x - 0.012, tip - 0.30 - 0.20, x + 0.012, tip - 0.30, C_ACCENT)  # the filament, the same one
+    else:
+        _toolhead(f, x, tip)
+        # The old filament pulled out, the new one fed in.
+        f.rect(x - 0.052, tip - 0.30 - 0.20, x - 0.028, tip - 0.30, C_PART)
+        f.arrow((x - 0.085, tip - 0.36), (x - 0.085, tip - 0.48), C_PART, 1.8, 0.03)
+        f.rect(x + 0.028, tip - 0.30 - 0.20, x + 0.052, tip - 0.30, C_ACCENT)
+        f.arrow((x + 0.085, tip - 0.48), (x + 0.085, tip - 0.36), C_ACCENT_LIGHT, 1.8, 0.03)
+    return f.finish()
+
+
+def prime_filament_change(k, n):
+    return _prime(6, False)
+
+
+def prime_hotend_change(k, n):
+    return _prime(8, True)
+
+
 # name -> frame count (0 = a still, written as PNG)
 FRAMES = {
     "flow_ratio_low": 0,
@@ -411,4 +467,6 @@ FRAMES = {
     "toolchange_load": 20,
     "tower_interface": 0,
     "idle_temperature": 0,
+    "prime_filament_change": 0,
+    "prime_hotend_change": 0,
 }

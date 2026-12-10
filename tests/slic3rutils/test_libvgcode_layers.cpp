@@ -1,9 +1,11 @@
 // The end bands of the reduced toolpath set, decided by libvgcode's layer table from the roles
 // each layer was printed with.
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <cstddef>
 #include <cstdint>
+#include <utility>
 #include <vector>
 
 #include "libvgcode/include/PathVertex.hpp"
@@ -284,4 +286,107 @@ TEST_CASE("Between the end layers the shell view drops only the infill under the
     CHECK(keep_in_reduced_set(shell, true, move_of(EMoveType::Extrude, EGCodeExtrusionRole::ExternalPerimeter), false));
     CHECK_FALSE(keep_in_reduced_set(shell, true, move_of(EMoveType::Extrude, EGCodeExtrusionRole::InternalInfill), false));
     CHECK(keep_in_reduced_set(shell, false, move_of(EMoveType::Extrude, EGCodeExtrusionRole::InternalInfill), false));
+}
+
+TEST_CASE("The layer table records which extrusion roles each layer has", "[Libvgcode]")
+{
+    const std::vector<EGCodeExtrusionRole> top = { EGCodeExtrusionRole::ExternalPerimeter, EGCodeExtrusionRole::TopSolidInfill };
+    const Layers layers = layers_with(3, { walls_and_infill, top, support_only });
+    CHECK(layers.layer_has_role(0, EGCodeExtrusionRole::InternalInfill));
+    CHECK(!layers.layer_has_role(0, EGCodeExtrusionRole::TopSolidInfill));
+    CHECK(layers.layer_has_role(1, EGCodeExtrusionRole::TopSolidInfill));
+    CHECK(layers.layer_has_role(1, EGCodeExtrusionRole::ExternalPerimeter));
+    CHECK(!layers.layer_has_role(2, EGCodeExtrusionRole::ExternalPerimeter));
+    // the travel that opens each layer counts for no role
+    CHECK(!layers.layer_has_role(2, EGCodeExtrusionRole::None));
+    CHECK(!layers.layer_has_role(3, EGCodeExtrusionRole::SupportMaterial));
+}
+
+TEST_CASE("A layer that opens with an extrusion records its role", "[Libvgcode]")
+{
+    Layers layers;
+    PathVertex v;
+    v.type = EMoveType::Extrude;
+    v.role = EGCodeExtrusionRole::BridgeInfill;
+    v.layer_id = 0;
+    v.position = { 0.0f, 0.0f, 0.2f };
+    layers.update(v, 0);
+    CHECK(layers.layer_has_role(0, EGCodeExtrusionRole::BridgeInfill));
+    CHECK(!layers.layer_has_role(0, EGCodeExtrusionRole::ExternalPerimeter));
+}
+
+namespace {
+
+// The given moves, in order, each on its layer: an extrusion opens the print on layer 0.
+Layers layers_of(const std::vector<std::pair<uint32_t, EMoveType>>& moves)
+{
+    Layers layers;
+    uint32_t id = 0;
+    for (const auto& [layer, type] : moves) {
+        PathVertex v;
+        v.layer_id = layer;
+        v.position = { 0.0f, 0.0f, 0.2f * static_cast<float>(layer + 1) };
+        v.type = type;
+        v.role = type == EMoveType::Extrude ? EGCodeExtrusionRole::ExternalPerimeter : EGCodeExtrusionRole::None;
+        layers.update(v, id++);
+    }
+    return layers;
+}
+
+} // namespace
+
+// A pause added at a layer, where the user may swap the filament by hand, with no tool change after it.
+TEST_CASE("A pause or custom G-code between extrusions of one tool leaves the color of its layer unknown", "[Libvgcode]")
+{
+    const EMoveType option = GENERATE(EMoveType::PausePrint, EMoveType::CustomGCode);
+    const EMoveType next = GENERATE(EMoveType::Travel, EMoveType::Retract, EMoveType::Unretract, EMoveType::Extrude);
+    const Layers layers = layers_of({ { 0, EMoveType::Extrude }, { 0, option }, { 0, next }, { 0, EMoveType::Extrude } });
+    CHECK(layers.layer_contains_colorprint_options(0));
+}
+
+// The processor stores the pause of a filament change G-code just before the next extrusion, after the tool change.
+TEST_CASE("A pause or custom G-code stored after its tool change keeps the layer's colors", "[Libvgcode]")
+{
+    const EMoveType option = GENERATE(EMoveType::PausePrint, EMoveType::CustomGCode);
+    const Layers layers = layers_of({ { 0, EMoveType::Extrude }, { 0, EMoveType::ToolChange }, { 0, EMoveType::Travel },
+                                      { 0, EMoveType::Unretract }, { 0, option }, { 0, EMoveType::Extrude } });
+    CHECK_FALSE(layers.layer_contains_colorprint_options(0));
+}
+
+TEST_CASE("A pause or custom G-code before a tool change keeps the layer's colors", "[Libvgcode]")
+{
+    const EMoveType option = GENERATE(EMoveType::PausePrint, EMoveType::CustomGCode);
+    const Layers layers = layers_of({ { 0, EMoveType::Extrude }, { 0, option }, { 0, EMoveType::Travel }, { 0, EMoveType::ToolChange },
+                                      { 0, EMoveType::Extrude } });
+    CHECK_FALSE(layers.layer_contains_colorprint_options(0));
+}
+
+// The start G-code loads the first filament with the filament change G-code.
+TEST_CASE("A pause with the first tool change before the first extrusion keeps the layer's colors", "[Libvgcode]")
+{
+    const Layers layers = layers_of({ { 0, EMoveType::ToolChange }, { 0, EMoveType::Travel }, { 0, EMoveType::PausePrint },
+                                      { 0, EMoveType::Extrude } });
+    CHECK_FALSE(layers.layer_contains_colorprint_options(0));
+}
+
+TEST_CASE("A pause at the end of a layer is part of the tool change that opens the next one", "[Libvgcode]")
+{
+    const Layers layers = layers_of({ { 0, EMoveType::Extrude }, { 0, EMoveType::PausePrint }, { 1, EMoveType::ToolChange },
+                                      { 1, EMoveType::Extrude } });
+    CHECK_FALSE(layers.layer_contains_colorprint_options(0));
+    CHECK_FALSE(layers.layer_contains_colorprint_options(1));
+}
+
+TEST_CASE("A tool change before the extrusion that precedes a pause is not part of it", "[Libvgcode]")
+{
+    const Layers layers = layers_of({ { 0, EMoveType::ToolChange }, { 0, EMoveType::Extrude }, { 0, EMoveType::PausePrint },
+                                      { 0, EMoveType::Extrude } });
+    CHECK(layers.layer_contains_colorprint_options(0));
+}
+
+TEST_CASE("Of two pauses on a layer only the one at a tool change is part of it", "[Libvgcode]")
+{
+    const Layers layers = layers_of({ { 0, EMoveType::Extrude }, { 0, EMoveType::PausePrint }, { 0, EMoveType::Extrude },
+                                      { 0, EMoveType::PausePrint }, { 0, EMoveType::ToolChange }, { 0, EMoveType::Extrude } });
+    CHECK(layers.layer_contains_colorprint_options(0));
 }

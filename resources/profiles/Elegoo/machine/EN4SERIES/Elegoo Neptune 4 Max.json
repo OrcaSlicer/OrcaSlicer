@@ -1,7 +1,7 @@
 {
 	"type": "machine_model",
 	"name": "Elegoo Neptune 4 Max",
-	"model_id": "Elegoo-N4Max",
+	"model_id": "elegoo-elegoo-neptune-4-max",
 	"nozzle_diameter": "0.4;0.2;0.6;0.8;1.0",
 	"machine_tech": "FFF",
 	"family": "Elegoo",

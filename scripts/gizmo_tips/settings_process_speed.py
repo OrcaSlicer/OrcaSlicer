@@ -282,8 +282,10 @@ def _flow_step(slope=None, steps=None):
 # --- overhangs in section ----------------------------------------------------------------------
 #
 # A wall two lines thick, seen end on: four layers straight up, then each layer hangs further out over
-# the one below - by 10-25%, 25-50%, 50-75% and 75-100% of a line's width, the four overhang speeds. Beside
-# each layer, a bar as long as its speed: the further a line hangs out, the slower it is printed.
+# the one below - by 10-25%, 25-50%, 50-75% and 75-87% of a line's width, the four overhang speeds. Beside
+# each layer, a bar as long as its speed: the further a line hangs out, the slower it is printed. The speed
+# blends from one step to the next across a range, so a layer inside a range gets a speed between two of
+# them; each layer here sits in its own range, which is all a picture of one of the speeds has to show.
 
 BEAD_W, BEAD_H = 1.0, 0.45  # a line's section, in units of its width
 OVERHANG = (0.0, 0.0, 0.0, 0.0, 0.18, 0.37, 0.62, 0.87)  # how far each layer hangs over the one below

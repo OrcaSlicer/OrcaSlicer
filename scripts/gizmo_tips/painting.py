@@ -292,7 +292,7 @@ def smart_fill_angle_high(k, n):
     return _smart_fill_angle(True)
 
 
-# --- Bucket fill and edge detection (color painting) ----------------------------------------------
+# --- Bucket fill (color painting) ---------------------------------------------------------------------
 
 
 def tool_bucket_fill(k, n):
@@ -320,34 +320,6 @@ def tool_bucket_fill(k, n):
     if k < 14:
         o.pointer(click)
     return o.finish(GIF_SIZE)
-
-
-def _edge_detection(on):
-    h = 0.5
-    band = (0.34, 0.5)
-
-    def painted(q):
-        in_band = (q[:, 2] > band[0]) & (q[:, 2] < band[1])
-        top = q[:, 2] > 2.0 * h - 0.01
-        filled = top if on else (q[:, 2] >= band[1])
-        return np.where(in_band, M_PART2, np.where(filled, M_ACCENT, M_PART))
-
-    def scene(p):
-        d = sd_box(p, (0.0, 0.0, h), (h, h, h), 0.01)
-        return union(bed(p), (d, _shade(d, p, painted)))
-
-    cam = Camera(SIZE, target=(0.0, 0.0, 0.5), extent=2.2)
-    o = Overlay(render(scene, cam), cam)
-    o.pointer((-0.1, -0.15, 2.0 * h))
-    return o.finish(SIZE)
-
-
-def edge_detection_off(k, n):
-    return _edge_detection(False)
-
-
-def edge_detection_on(k, n):
-    return _edge_detection(True)
 
 
 # --- Gap fill --------------------------------------------------------------------------------------
@@ -479,6 +451,134 @@ def overhangs_only_on(k, n):
     return _overhangs_only(True)
 
 
+# --- Planar fill mode ------------------------------------------------------------------------------
+# A low slab with two pads on it whose tops lie on one plane, apart from each other, and a tower a little
+# taller between them. Planar fill paints the faces on the plane of the face clicked, connected or not; a
+# plane offset also takes parallel faces that far from it, and Include connected faces keeps it to the
+# faces reached from the one clicked.
+
+_PL_SLAB, _PL_PAD, _PL_TOWER = 0.22, 0.62, 0.86
+_PL_CLICK = (-0.5, -0.12, _PL_PAD)
+
+
+def _planar_body(p):
+    slab = sd_box(p, (0.0, 0.0, _PL_SLAB / 2.0), (0.95, 0.55, _PL_SLAB / 2.0), 0.01)
+    left = sd_box(p, (-0.55, 0.0, _PL_PAD / 2.0), (0.3, 0.4, _PL_PAD / 2.0), 0.01)
+    right = sd_box(p, (0.55, 0.0, _PL_PAD / 2.0), (0.3, 0.4, _PL_PAD / 2.0), 0.01)
+    tower = sd_box(p, (0.0, 0.1, _PL_TOWER / 2.0), (0.14, 0.14, _PL_TOWER / 2.0), 0.01)
+    return np.minimum.reduce([slab, left, right, tower])
+
+
+def _planar(painted_top, size, pointer=True, reach=None):
+    """`painted_top(q)` picks the top faces painted among those of the pads, the tower and the slab;
+    `reach`, when given, limits the paint to that distance from the click, for the animation."""
+
+    def painted(q):
+        top = _normals(_planar_body, q)[:, 2] > 0.9
+        hit = top & painted_top(q)
+        if reach is not None:
+            hit &= np.linalg.norm(q[:, :2] - np.array(_PL_CLICK[:2]), axis=1) < reach
+        return np.where(hit, M_ACCENT, M_PART)
+
+    def scene(p):
+        d = _planar_body(p)
+        return union(bed(p), (d, _shade(d, p, painted)))
+
+    cam = Camera(size, target=(0.0, 0.0, 0.4), extent=2.5)
+    o = Overlay(render(scene, cam), cam)
+    if pointer:
+        o.pointer(np.array(_PL_CLICK))
+    return o.finish(size)
+
+
+def _on(z):
+    return lambda q: np.abs(q[:, 2] - z) < 0.01
+
+
+def _pads(q):
+    return _on(_PL_PAD)(q)
+
+
+def _pads_and_tower(q):
+    return _on(_PL_PAD)(q) | _on(_PL_TOWER)(q)
+
+
+def _left_pad(q):
+    return _on(_PL_PAD)(q) & (q[:, 0] < 0.0)
+
+
+def fill_planar(k, n):
+    reach = smooth(phase(k, 5, 7)) * 1.6 if k >= 5 else -1.0
+    return _planar(_pads, GIF_SIZE, pointer=k < 14, reach=reach)
+
+
+def planar_offset_zero(k, n):
+    return _planar(_pads, SIZE)
+
+
+def planar_offset_more(k, n):
+    return _planar(_pads_and_tower, SIZE)
+
+
+def planar_connected_off(k, n):
+    return _planar(_pads, SIZE)
+
+
+def planar_connected_on(k, n):
+    return _planar(_left_pad, SIZE)
+
+
+# --- Painted modifier: the part of the model behind the paint ------------------------------------
+#
+# A block with a patch painted on its front face, cut open across the patch. The modifier covers the part
+# of the block behind the paint: everything closer to the painted face than to an unpainted one, or with
+# a Depth set, only that far in from the paint. The toolbar's animation (toolbar.py) uses the same block.
+
+PM_HALF = (0.75, 0.55)  # the block's half width and half depth
+PM_H = 0.9
+
+
+def pm_block(p, top=PM_H):
+    """The block, cut off at height `top`."""
+    return sd_box(p, (0.0, 0.0, top / 2.0), (PM_HALF[0], PM_HALF[1], top / 2.0), 0.01)
+
+
+def pm_region(p, painted_xz, depth=0.0):
+    """Which points of the block the painted modifier covers: those whose nearest side is the front one
+    and whose nearest point on it is painted (`painted_xz(x, z)`), and no further from it than `depth`
+    unless that is 0."""
+    a, b = PM_HALF
+    x, y = p[:, 0], p[:, 1]
+    front = y + b
+    covered = (front <= np.minimum.reduce([b - y, x + a, a - x])) & painted_xz(x, p[:, 2])
+    if depth > 0.0:
+        covered &= front < depth
+    return covered
+
+
+def _pm_patch(x, z):
+    return (np.abs(x) <= 0.38) & (z >= 0.15) & (z <= 0.75)
+
+
+def _modifier_depth(depth):
+    top = 0.55  # cut open across the patch, to show how far in the modifier reaches
+
+    def scene(p):
+        d = pm_block(p, top)
+        return union(bed(p), (d, _shade(d, p, lambda q: np.where(pm_region(q, _pm_patch, depth), M_ACCENT, M_PART))))
+
+    cam = Camera(SIZE, target=(0.0, 0.0, 0.3), extent=2.3, el=50.0)
+    return Overlay(render(scene, cam), cam).finish(SIZE)
+
+
+def modifier_depth(k, n):
+    return _modifier_depth(0.22)
+
+
+def modifier_depth_zero(k, n):
+    return _modifier_depth(0.0)
+
+
 # name -> frame count (0 = a still, written as PNG)
 FRAMES = {
     "brush_circle": 0,
@@ -489,12 +589,17 @@ FRAMES = {
     "smart_fill_angle_low": 0,
     "smart_fill_angle_high": 0,
     "tool_bucket_fill": 18,
-    "edge_detection_off": 0,
-    "edge_detection_on": 0,
+    "fill_planar": 18,
+    "planar_offset_zero": 0,
+    "planar_offset_more": 0,
+    "planar_connected_off": 0,
+    "planar_connected_on": 0,
     "gap_fill_before": 0,
     "gap_fill_after": 0,
     "overhang_highlight_low": 0,
     "overhang_highlight_high": 0,
     "overhangs_only_off": 0,
     "overhangs_only_on": 0,
+    "modifier_depth": 0,
+    "modifier_depth_zero": 0,
 }

@@ -7,6 +7,7 @@ the sloped underside, which is what the overhang highlight colours.
 """
 
 import math
+import sys
 
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter
@@ -429,6 +430,128 @@ def assembly_explode(k, n):
     return Overlay(render(scene, cam), cam).finish(GIF_SIZE)
 
 
+# --- the preview while dragging -----------------------------------------------------------------
+#
+# The View menu's two lighter ways to draw the sliced preview while the camera or a slider moves. Each
+# picture has two copies of a sliced cylinder: on the left its full toolpaths, on the right what the
+# preview draws while the pointer drags. The toolpaths wear the preview's feature colours: orange outer
+# wall, yellow inner walls, red top surface, purple solid infill, brown sparse infill.
+#
+# Shell only leaves out the infill the walls hide, which from outside looks the same; so both copies of
+# its picture are cut open at the front, a cut of the picture's own, to show what is no longer drawn.
+
+_render_module = sys.modules[__package__ + ".render"]
+_TOOLPATH_COLOURS = np.array([
+    [1.00, 0.49, 0.22],  # outer wall
+    [1.00, 0.86, 0.32],  # inner wall
+    [0.94, 0.26, 0.26],  # top surface
+    [0.62, 0.36, 0.82],  # solid infill
+    [0.72, 0.22, 0.18],  # sparse infill
+])
+M_OUTER, M_INNER, M_TOP, M_SOLID, M_SPARSE = range(len(MATERIALS), len(MATERIALS) + len(_TOOLPATH_COLOURS))
+# render() looks its colours up in render.MATERIALS, so the feature colours go on its end.
+_render_module.MATERIALS = np.vstack([_render_module.MATERIALS, _TOOLPATH_COLOURS])
+
+_CYL_R, _CYL_H, _LAYER = 0.40, 0.70, 0.05
+_LINE_W = 0.045  # the width of a wall's line
+_SHELL_LAYERS = 3  # solid layers at the top and the bottom
+_DRAG_CAM = dict(target=(0.0, 0.0, 0.30), extent=2.25, az=35.0, el=26.0)
+
+
+def _side_by_side():
+    """The two copies' centres: across the picture, along the camera's right."""
+    right = Camera(SIZE, **_DRAG_CAM).right
+    return [-0.52 * right * np.array([1.0, 1.0, 0.0]), 0.52 * right * np.array([1.0, 1.0, 0.0])]
+
+
+def _bead(f):
+    """How far a line's surface sinks from its crest, f running 0..1 across the line: the groove
+    between two neighbouring lines, which is what makes a toolpath read as one."""
+    return 0.010 * (2.0 * f - 1.0) ** 2
+
+
+def _sliced(p, c, walls_only=False, cut=False, solid_sides=False):
+    """The cylinder as its toolpaths. walls_only: the walls and the end layers, the infill inside left
+    out. cut: the quarter facing the camera taken away. solid_sides: the walls drawn as one smooth body
+    in the outer wall's colour, as the solid model is."""
+    q = p - c
+    r = np.hypot(q[:, 0], q[:, 1])
+    z = q[:, 2]
+    layer = np.clip(np.floor(z / _LAYER), 0, round(_CYL_H / _LAYER) - 1)
+    fz = z / _LAYER - layer
+    top_layer = z > _CYL_H - _LAYER
+
+    # The sides, one bead per layer; the top, one bead per line - rings round the edge, straight lines
+    # across the middle.
+    sink = np.where(solid_sides & ~top_layer, 0.0, _bead(np.clip(fz, 0.0, 1.0)))
+    side = r - (_CYL_R - sink)
+    ring = (_CYL_R - r) / _LINE_W
+    across = (q[:, 0] + q[:, 1]) / math.sqrt(2.0) / _LINE_W
+    on_rings = ring < 3.0
+    top = z - (_CYL_H - np.where(on_rings, _bead(ring % 1.0), _bead(across % 1.0)))
+    body = np.maximum.reduce([side, top, -z])
+
+    if walls_only:
+        # The walls, the bottom layer and the top layer; nothing between them inside.
+        hollow = np.maximum.reduce([r - (_CYL_R - 3.0 * _LINE_W), _LAYER - z, z - (_CYL_H - _LAYER)])
+        body = np.maximum(body, -hollow)
+    else:
+        # Sparse infill between the solid layers: a grid of thin walls at 45 degrees.
+        spacing, half = 0.15, 0.012
+        a = (q[:, 0] + q[:, 1]) / math.sqrt(2.0)
+        b = (q[:, 0] - q[:, 1]) / math.sqrt(2.0)
+        grid = np.minimum(np.abs((a + 0.5 * spacing) % spacing - 0.5 * spacing),
+                          np.abs((b + 0.5 * spacing) % spacing - 0.5 * spacing)) - half
+        solid_band = _SHELL_LAYERS * _LAYER
+        cells = np.maximum.reduce([r - (_CYL_R - 3.0 * _LINE_W), solid_band - z, z - (_CYL_H - solid_band), -grid])
+        body = np.maximum(body, -cells)
+
+    if cut:
+        # The quarter between the two directions 45 degrees either side of the camera.
+        toward = np.array([math.sin(math.radians(_DRAG_CAM["az"])), -math.cos(math.radians(_DRAG_CAM["az"]))])
+        u = rot_z(math.radians(45.0))[:2, :2] @ toward
+        v = rot_z(math.radians(-45.0))[:2, :2] @ toward
+        body = np.maximum(body, np.minimum(q[:, :2] @ u, q[:, :2] @ v))
+
+    wall = np.where(r > _CYL_R - _LINE_W - 0.004, M_OUTER, M_INNER)
+    inside = np.where((z > _CYL_H - _SHELL_LAYERS * _LAYER) | (z < _SHELL_LAYERS * _LAYER), M_SOLID, M_SPARSE)
+    inside = np.where(top_layer, M_TOP, inside)
+    mat = np.where(r > _CYL_R - 3.0 * _LINE_W - 0.006, wall, inside)
+    if solid_sides:
+        mat = np.where(top_layer, mat, M_OUTER)
+    return body, mat
+
+
+def _drag_picture(full, dragged):
+    left, right = _side_by_side()
+
+    def scene(p):
+        return union(bed(p), full(p, left), dragged(p, right))
+
+    cam = Camera(SIZE, **_DRAG_CAM)
+    o = Overlay(render(scene, cam), cam)
+    # The pointer above the right copy, dragging: an arc round it, the way the view is turned.
+    x, y = o.pt(right + np.array([0.0, 0.0, _CYL_H + 0.30]))
+    rx, ry = 34.0 * SS, 11.0 * SS
+    arc = [(x + rx * math.cos(a), y + ry * math.sin(a)) for a in np.linspace(math.radians(200), math.radians(340), 24)]
+    o.draw.line(arc, fill=CURSOR, width=int(2 * SS), joint="curve")
+    tip, before = np.array(arc[-1]), np.array(arc[-3])
+    v = (tip - before) / np.linalg.norm(tip - before)
+    w = np.array([-v[1], v[0]])
+    h = 8.0 * SS
+    o.draw.polygon([tuple(tip + v * h * 0.5), tuple(tip - v * h * 0.6 + w * h * 0.45), tuple(tip - v * h * 0.6 - w * h * 0.45)], fill=CURSOR)
+    o.pointer(xy=(x - 4 * SS, y - 4 * SS))
+    return o.finish(SIZE)
+
+
+def drag_solid_model(k, n):
+    return _drag_picture(lambda p, c: _sliced(p, c), lambda p, c: _sliced(p, c, solid_sides=True))
+
+
+def drag_shell_only(k, n):
+    return _drag_picture(lambda p, c: _sliced(p, c, cut=True), lambda p, c: _sliced(p, c, walls_only=True, cut=True))
+
+
 # name -> frame count (0 = a still, written as PNG)
 FRAMES = {
     "view_overhangs": 0,
@@ -440,4 +563,6 @@ FRAMES = {
     "vlh_adaptive": 0,
     "vlh_smooth": 0,
     "assembly_explode": 22,
+    "drag_solid_model": 0,
+    "drag_shell_only": 0,
 }

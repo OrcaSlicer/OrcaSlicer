@@ -5,6 +5,7 @@ import math
 import numpy as np
 
 from .render import *  # noqa: F401,F403 - the scenes are written against the renderer's whole vocabulary
+from .painting import PM_H, PM_HALF, pm_block, pm_region
 from .render import Camera, Overlay, render
 
 OUT = "gizmo_toolbar"  # resources/images/<OUT>
@@ -410,6 +411,45 @@ def brim_ears(k, n):
     return o.finish(GIF_SIZE)
 
 
+def painted_modifier(k, n):
+    # A patch is painted on the front of a block; then the block is cut open across it, and the infill
+    # behind the paint is denser than elsewhere: the painted area has settings of its own.
+    r, zs, x0 = 0.2, 0.45, -0.4
+    x_end = x0 + 0.8 * phase(k, 0, 10)
+    top = PM_H - (PM_H - zs) * smooth(phase(k, 11, 5)) if k >= 11 else PM_H
+
+    def painted_xz(x, z):
+        h = np.clip((x - x0) / max(x_end - x0, 1e-9), 0.0, 1.0)
+        return np.hypot(x - (x0 + h * (x_end - x0)), z - zs) < r
+
+    def shade(q):
+        covered = pm_region(q, painted_xz)
+        mat = np.where(covered & (q[:, 1] < -PM_HALF[1] + 0.012), M_ACCENT, M_PART)
+        if k >= 11:  # the cut face shows the infill: sparse, and dense where the modifier is
+            cut = q[:, 2] > top - 0.012
+            u, v = q[:, 0] + q[:, 1], q[:, 0] - q[:, 1]  # diagonal lines, as infill is laid
+            spacing = np.where(covered, 0.09, 0.22)
+            line = np.minimum(np.abs((u / spacing + 0.5) % 1.0 - 0.5), np.abs((v / spacing + 0.5) % 1.0 - 0.5)) * spacing < 0.014
+            mat = np.where(cut & line, np.where(covered, M_ACCENT, M_PART2), np.where(cut, M_PART, mat))
+        return mat
+
+    def scene(p):
+        d = pm_block(p, top)
+        m = np.full(len(d), M_PART)
+        near = np.abs(d) < 0.02
+        if near.any():
+            m[near] = shade(p[near])
+        return union(bed(p), (d, m))
+
+    cam = Camera(GIF_SIZE, target=(0.0, 0.0, 0.4), extent=2.4, el=40.0)
+    o = Overlay(render(scene, cam), cam)
+    if k < 11:
+        centre = np.array([x_end, -PM_HALF[1], zs])
+        o.circle_on(centre, (0.0, -1.0, 0.0), r, CURSOR)
+        o.pointer(centre)
+    return o.finish(GIF_SIZE)
+
+
 # --- the main toolbar, left of the gizmos (GLCanvas3D::_render_toolbar_tooltip()) ------------------
 
 
@@ -594,6 +634,7 @@ FRAMES = {
     "seam_painting": 22,
     "fuzzy_skin_painting": 22,
     "color_painting": 20,
+    "painted_modifier": 22,
     "texture_displacement": 16,
     "text": 16,
     "svg": 16,
