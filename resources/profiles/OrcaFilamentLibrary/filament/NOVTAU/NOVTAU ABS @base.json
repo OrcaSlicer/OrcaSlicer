@@ -11,15 +11,6 @@
 	"filament_type": [
 		"ABS"
 	],
-	"filament_density": [
-		"1.04"
-	],
-	"filament_flow_ratio": [
-		"0.95"
-	],
-	"filament_max_volumetric_speed": [
-		"15"
-	],
 	"nozzle_temperature": [
 		"255"
 	],

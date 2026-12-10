@@ -1,9 +1,0 @@
-{
-	"type": "filament",
-	"name": "NOVTAU PAHT-CF @System",
-	"inherits": "NOVTAU PAHT-CF @base",
-	"from": "system",
-	"setting_id": "hQygf4P4ZIWOoPnC",
-	"instantiation": "true",
-	"compatible_printers": []
-}

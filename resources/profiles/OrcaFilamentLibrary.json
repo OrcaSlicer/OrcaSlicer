@@ -381,10 +381,6 @@
 			"sub_path": "filament/INSLOGIC/INSLOGIC PA6-CF @base.json"
 		},
 		{
-			"name": "NOVTAU PAHT-CF @base",
-			"sub_path": "filament/NOVTAU/NOVTAU PAHT-CF @base.json"
-		},
-		{
 			"name": "Bambu PC @base",
 			"sub_path": "filament/Bambu/Bambu PC @base.json"
 		},
@@ -651,10 +647,6 @@
 		{
 			"name": "NOVTAU PETG Basic @base",
 			"sub_path": "filament/NOVTAU/NOVTAU PETG Basic @base.json"
-		},
-		{
-			"name": "NOVTAU PETG High-Flow @base",
-			"sub_path": "filament/NOVTAU/NOVTAU PETG High-Flow @base.json"
 		},
 		{
 			"name": "NOVTAU PETG Marble @base",
@@ -1929,10 +1921,6 @@
 			"sub_path": "filament/INSLOGIC/Prusa/INSLOGIC PA6-CF @Prusa CORE One.json"
 		},
 		{
-			"name": "NOVTAU PAHT-CF @System",
-			"sub_path": "filament/NOVTAU/NOVTAU PAHT-CF @System.json"
-		},
-		{
 			"name": "Bambu PC @System",
 			"sub_path": "filament/Bambu/Bambu PC @System.json"
 		},
@@ -2547,10 +2535,6 @@
 		{
 			"name": "NOVTAU PETG Basic @System",
 			"sub_path": "filament/NOVTAU/NOVTAU PETG Basic @System.json"
-		},
-		{
-			"name": "NOVTAU PETG High-Flow @System",
-			"sub_path": "filament/NOVTAU/NOVTAU PETG High-Flow @System.json"
 		},
 		{
 			"name": "NOVTAU PETG Marble @System",

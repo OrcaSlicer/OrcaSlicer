@@ -11,14 +11,8 @@
 	"filament_type": [
 		"PET-CF"
 	],
-	"filament_density": [
-		"1.25"
-	],
 	"filament_flow_ratio": [
 		"0.95"
-	],
-	"filament_max_volumetric_speed": [
-		"11.5"
 	],
 	"nozzle_temperature": [
 		"285"
