@@ -44,6 +44,7 @@
 #include "FrameProfiler.hpp"
 #include "PreviewFrameRateMonitor.hpp"
 #include "IMToolbar.hpp"
+#include "IllustratedTooltip.hpp"
 #include "slic3r/GUI/3DBed.hpp"
 #include "libslic3r/Slicing.hpp"
 
@@ -851,6 +852,10 @@ private:
         const GLCanvas3D* owner; // whose objects place the plane
     };
     std::shared_ptr<SectionView> m_section_view{ std::make_shared<SectionView>(this) };
+    // The tooltips of the canvas's own ImGui controls: the view menu, the section view and variable
+    // layer height panels, the Preview legend, layer slider and plate strip, the assembly controls. One for
+    // all of them, since only one tooltip is up at a time. See view_tooltip().
+    IllustratedTooltip m_view_tip{ "viewport" };
     std::map<const GLVolume*, MeshClipper> m_section_view_caps;
     // Its release would open the hidden window menu on Windows.
     bool m_alt_wheel_used{ false };
@@ -961,6 +966,8 @@ private:
     CenterOfMass m_center_of_mass;
     Tooltip m_tooltip;
     bool m_tooltip_enabled{ true };
+    // The tooltips with pictures of the main and assemble view toolbars' tools, see _render_toolbar_tooltip().
+    IllustratedTooltip m_toolbar_tip{"gizmo_toolbar"};
     Slope m_slope;
 
     OrientSettings m_orient_settings_fff, m_orient_settings_sla;
@@ -1573,6 +1580,11 @@ public:
     void msw_rescale() { m_gcode_viewer.invalidate_legend(); }
 
     void request_extra_frame() { m_extra_frame_requested = true; }
+    // The tooltip of the ImGui item just submitted in one of the canvas's own panels (the view menu, the
+    // variable layer height panel, the Preview legend, layer slider and plate strip, the assembly
+    // controls), shown once the pointer has rested on it. Call it on every frame, right after the item.
+    // Pictures are named within resources/images/viewport. See IllustratedTooltip.
+    void view_tooltip(const wxString& text, const std::vector<IllustratedTooltip::Media>& media = {});
     // Stores what the preview draws while dragging ("off", "solid" or "shell") and applies it to this canvas.
     // Inside a frame, call it through CallAfter: switching can upload volumes.
     void apply_preview_reduced_detail_mode(const std::string& mode);
@@ -1815,6 +1827,7 @@ private:
     //BBS: GUI refactor: adjust main toolbar position
     bool _render_orient_menu(float left, float right, float bottom, float top);
     void _render_arrange_menu(float left, float right, float bottom, float top);
+    bool _render_toolbar_tooltip(GLToolbar &toolbar);
     void _render_3d_navigator();
 
     void _update_volumes_hover_state();
