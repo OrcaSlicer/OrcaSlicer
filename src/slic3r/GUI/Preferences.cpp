@@ -10,6 +10,7 @@
 #include "WebViewDialog.hpp"
 #include "Plater.hpp"
 #include "MsgDialog.hpp"
+#include "MultiChoiceDialog.hpp"
 #include "I18N.hpp"
 #include "libslic3r/AppConfig.hpp"
 #include "libslic3r/Color.hpp"
@@ -23,7 +24,7 @@
 #include <wx/dc.h>
 #include <wx/pen.h>
 #include <wx/arrstr.h>
-#include <wx/sizer.h>
+#include <wx/dynarray.h>
 #include "slic3r/GUI/Widgets/Label.hpp"
 #include <wx/event.h>
 #include <wx/dcclient.h>
@@ -1245,41 +1246,32 @@ wxBoxSizer *PreferencesDialog::create_item_checkbox(wxString title, wxString too
     return m_sizer;
 }
 
-wxBoxSizer* PreferencesDialog::create_item_favorite_patterns()
+// Picks the patterns of the Favorites group of the sparse infill pattern list.
+static void show_favorite_patterns_dialog(wxWindow* parent)
 {
-    const ConfigOptionDef* def     = print_config_def.get("sparse_infill_pattern");
-    const wxString         tooltip = _L("Shows the pattern in the Favorites group of the sparse infill pattern list.");
-    auto*                  grid    = new wxFlexGridSizer(0, 3, FromDIP(4), FromDIP(20));
-    const std::vector<std::string> favorites = app_config->get_favorite_sparse_infill_patterns();
+    AppConfig*                     app_config = wxGetApp().app_config;
+    const ConfigOptionDef*         def        = print_config_def.get("sparse_infill_pattern");
+    const std::vector<std::string> favorites  = app_config->get_favorite_sparse_infill_patterns();
+    wxArrayString                  labels;
+    wxArrayInt                     selections;
     for (size_t i = 0; i < def->enum_values.size(); ++i) {
-        const std::string key      = def->enum_values[i];
-        auto*             checkbox = new ::CheckBox(m_parent);
-        checkbox->SetValue(std::find(favorites.begin(), favorites.end(), key) != favorites.end());
-        checkbox->SetToolTip(tooltip);
-        auto* label = new wxStaticText(m_parent, wxID_ANY, _(def->enum_labels[i]));
-        label->SetForegroundColour(DESIGN_GRAY900_COLOR);
-        label->SetFont(::Label::Body_14);
-        label->SetToolTip(tooltip);
-        // Saved in the order of the pattern list.
-        checkbox->Bind(wxEVT_TOGGLEBUTTON, [this, def, key, checkbox](wxCommandEvent& e) {
-            const std::vector<std::string> old = app_config->get_favorite_sparse_infill_patterns();
-            std::vector<std::string>       favorites;
-            for (const std::string& value : def->enum_values)
-                if (value == key ? checkbox->GetValue() : std::find(old.begin(), old.end(), value) != old.end())
-                    favorites.push_back(value);
-            app_config->set_favorite_sparse_infill_patterns(favorites);
-            app_config->save();
-            e.Skip();
-        });
-        auto* item = new wxBoxSizer(wxHORIZONTAL);
-        item->Add(checkbox, 0, wxALIGN_CENTER_VERTICAL);
-        item->Add(label, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(5));
-        grid->Add(item);
+        labels.Add(_(def->enum_labels[i]));
+        if (std::find(favorites.begin(), favorites.end(), def->enum_values[i]) != favorites.end())
+            selections.Add(int(i));
     }
-    auto* sizer = new wxBoxSizer(wxHORIZONTAL);
-    sizer->AddSpacer(FromDIP(DESIGN_LEFT_MARGIN));
-    sizer->Add(grid, 0, wxTOP | wxBOTTOM, FromDIP(3));
-    return sizer;
+
+    MultiChoiceDialog dlg(parent, _L("Select patterns"), _L("Sparse infill favorites"), labels);
+    dlg.SetSelections(selections);
+    dlg.SetSize(dlg.FromDIP(wxSize(360, 480)));
+    dlg.CenterOnParent();
+    if (dlg.ShowModal() != wxID_OK)
+        return;
+
+    std::vector<std::string> patterns;
+    for (const int i : dlg.GetSelections())
+        patterns.push_back(def->enum_values[i]);
+    app_config->set_favorite_sparse_infill_patterns(patterns);
+    app_config->save();
 }
 
 wxBoxSizer* PreferencesDialog::create_item_button(wxString title, wxString title2, wxString tooltip, wxString tooltip2, std::function<void()> onclick, const wxString wiki_url)
@@ -2185,16 +2177,6 @@ void PreferencesDialog::create_items()
     end_tab();
 
     //////////////////////////
-    //// FAVORITES TAB
-    /////////////////////////////////////
-    g_sizer = add_tab(PreferencesTab::Favorites, _L("Favorites"));
-
-    //// FAVORITES > Sparse Infill Patterns
-    g_sizer->Add(create_item_title(_L("Sparse Infill Patterns")), 1, wxEXPAND);
-    g_sizer->Add(create_item_favorite_patterns());
-    end_tab();
-
-    //////////////////////////
     //// ONLINE TAB
     /////////////////////////////////////
     g_sizer = add_tab(PreferencesTab::Online, _L("Online"));
@@ -2342,6 +2324,10 @@ void PreferencesDialog::add_rows_after(wxFlexGridSizer* g_sizer, const Ops::Pref
         auto item_customize_toolbar = create_item_button(_L("Toolbar"), _L("Customize"), "",
             _L("Choose which toolbar icons are shown and in what order."), [this]() { show_toolbar_customize_dialog(this); });
         g_sizer->Add(item_customize_toolbar);
+    } else if (p.key == "remember_print_action") {
+        auto item_favorite_patterns = create_item_button(_L("Sparse infill favorites"), _L("Set") + dots, "",
+            _L("Choose the patterns shown in the Favorites pattern group."), [this]() { show_favorite_patterns_dialog(this); });
+        g_sizer->Add(item_favorite_patterns);
     }
 #ifdef SLIC3R_CAD
     else if (p.key == "enable_cad_feature") {
