@@ -2684,8 +2684,12 @@ void GLGizmoCut3D::update_clipper_cut_area()
     if (oc == nullptr)
         return;
     m_area_straddles_live = oc->set_cut_area(is_bounded_cut() ? cut_rect_world() : std::vector<Vec3d>());
-    if (is_bounded_cut() && m_part_selection.needs_contour_map(*oc))
+    if (is_bounded_cut() && m_part_selection.needs_contour_map(*oc)) {
         m_part_selection.map_clipper_contours(*oc, (translation_transform(m_plane_center) * m_rotation_m).inverse());
+        // The connectors were checked before the clipper had these faces, for instance when the gizmo
+        // opens again after an undo, so check them again against the faces as they are now.
+        check_and_update_connectors_state();
+    }
 }
 
 void GLGizmoCut3D::set_bounded_plane(bool bounded)
