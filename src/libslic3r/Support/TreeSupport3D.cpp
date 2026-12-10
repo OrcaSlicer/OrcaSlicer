@@ -1474,7 +1474,8 @@ static void generate_initial_areas(
             const bool         min_xy_dist     = config.xy_distance > xy_min_distance;
             const coord_t      collision_radius = config.getRadius(0) +
                 (min_xy_dist ? std::max(coord_t(0), xy_min_distance - config.xy_min_distance) : 0);
-            const coord_t      extra_outset = std::max(coord_t(0), config.min_radius - config.support_line_width / 2) + (min_xy_dist ? config.support_line_width / 2 : 0);
+            // Not reduced without min_xy_dist: the lag insertion below that made up for it is disabled.
+            const coord_t      extra_outset = std::max(coord_t(0), config.min_radius - config.support_line_width / 2) + config.support_line_width / 2;
             RichInterfacePlacer::Placement &placement = placements[raw_overhang_idx];
 
             // take the least restrictive avoidance possible
