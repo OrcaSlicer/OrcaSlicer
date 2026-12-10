@@ -2,7 +2,8 @@ name: Publish to draft release
 
 # Manually pulls the platform binaries produced by a "Build all" run and uploads
 # them to an existing DRAFT release. Decoupled from the build so you can test a
-# build first, then publish exactly that run's artifacts once you're happy.
+# build first, then publish exactly that run's artifacts once you're happy. Only a
+# successful "Build all" run from main or release/* is accepted.
 # It also writes an ordered download table into the draft's release notes.
 #
 # With "msstore_only" ticked it instead sends that run's MSIX packages to the
@@ -24,7 +25,7 @@ on:
   workflow_dispatch:
     inputs:
       run_id:
-        description: 'Run ID of the "Build all" workflow to pull binaries from (the number in the Actions run URL)'
+        description: 'Run ID of the "Build all" workflow to pull binaries from (the number in the Actions run URL); must be a successful run from main or release/*'
         required: true
         type: string
       tag:
@@ -72,13 +73,35 @@ jobs:
 
       - name: Verify source build run
         run: |
-          info=$(gh run view "$RUN_ID" --repo "$GITHUB_REPOSITORY" --json workflowName,conclusion,headBranch)
+          info=$(gh run view "$RUN_ID" --repo "$GITHUB_REPOSITORY" --json workflowName,conclusion,headBranch,event)
           name=$(echo "$info" | jq -r '.workflowName')
           conclusion=$(echo "$info" | jq -r '.conclusion')
           branch=$(echo "$info" | jq -r '.headBranch')
-          echo "Source run #$RUN_ID: '$name' on '$branch' (conclusion: $conclusion)"
+          event=$(echo "$info" | jq -r '.event')
+          echo "Source run #$RUN_ID: '$name' on '$branch' (event: $event, conclusion: $conclusion)"
+          # Mirror the release condition in build_orca.yml: only a non-pull_request
+          # run from main or release/* gets ORCA_RELEASE_BUILD and the updater's
+          # signature pins, so only such a "Build all" run may be published.
           if [ "$conclusion" != "success" ]; then
-            echo "::warning::Source run did not conclude 'success' ($conclusion). Some assets may be missing."
+            echo "::error::Expected source run #$RUN_ID to have concluded 'success', got '$conclusion'. Pick a completed successful 'Build all' run."
+            exit 1
+          fi
+          if [ "$name" != "Build all" ]; then
+            echo "::error::Expected source run #$RUN_ID to be the 'Build all' workflow, got '$name'. Pick a 'Build all' run."
+            exit 1
+          fi
+          if [ "$branch" != "main" ]; then
+            case "$branch" in
+              release/*) ;;
+              *)
+                echo "::error::Expected source run #$RUN_ID to be on branch 'main' or 'release/*', got '$branch'. Pull-request and feature-branch runs build without the release signature pins and must not be published; pick a 'main' or 'release/*' run."
+                exit 1
+                ;;
+            esac
+          fi
+          if [ "$event" = "pull_request" ] || [ -z "$event" ] || [ "$event" = "null" ]; then
+            echo "::error::Expected source run #$RUN_ID to not be a pull_request run, got event '$event'. Pull-request runs build without the release signature pins and must not be published; pick a 'main' or 'release/*' run."
+            exit 1
           fi
 
   publish:

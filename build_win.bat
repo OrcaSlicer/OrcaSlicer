@@ -1049,7 +1049,7 @@ REM get_str_len <string> -> length in %ret%
     echo    ORCA_SLICER_CMAKE_ARGS    Extra arguments for the slicer configure
     echo    ORCA_UPDATER_SIG_KEY      Update signing key baked into the slicer
     echo    ORCA_UPDATER_PUBLISHER    Signer the updater requires of a download
-    echo    ORCA_BUILD_TIMESTAMP      Build id, as CI stamps it
+    echo    ORCA_BUILD_TIMESTAMP      Build id, as CI stamps it (not required on Windows)
     echo    ORCA_RELEASE_BUILD        Set to ON to refuse a build without those pins
     echo    git_commit_hash           Revision to stamp into the build, as CI does
     echo    NINJA_STATUS              Ninja progress format, if you want your own

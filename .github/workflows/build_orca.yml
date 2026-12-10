@@ -135,7 +135,8 @@ jobs:
           echo "ver=$ver" >> $GITHUB_ENV
           echo "ver_pure=$ver_pure" >> $GITHUB_ENV
           echo "date=$(date +'%Y%m%d')" >> $GITHUB_ENV
-          # Build id baked into the binary; it tells the updater how old this build is.
+          # Timestamp env var; on macOS it is packed into the bundle version, which Sparkle
+          # orders updates by. Nothing reads it on Ubuntu.
           echo "ORCA_BUILD_TIMESTAMP=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> $GITHUB_ENV
           echo "git_commit_hash=$git_commit_hash" >> $GITHUB_ENV
           # Per-arch Linux AppImage naming: amd64 keeps the historical unsuffixed
@@ -167,7 +168,8 @@ jobs:
 
           echo "ver=$ver" | Out-File -Append -FilePath $env:GITHUB_ENV -Encoding utf8
           echo "date=$date" | Out-File -Append -FilePath $env:GITHUB_ENV -Encoding utf8
-          # Build id baked into the binary; it tells the updater how old this build is.
+          # Timestamp env var, stamped as on the other platforms; a Windows release
+          # build does not require it (only the macOS bundle-version math reads it).
           $build_timestamp = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
           echo "ORCA_BUILD_TIMESTAMP=$build_timestamp" | Out-File -Append -FilePath $env:GITHUB_ENV -Encoding utf8
           echo "git_commit_hash=$git_commit_hash" | Out-File -Append -FilePath $env:GITHUB_ENV -Encoding utf8
@@ -320,7 +322,7 @@ jobs:
         if: runner.os == 'macOS' && inputs.macos-combine-only
         working-directory: ${{ github.workspace }}
         run: |
-          ./build_release_macos.sh -u -x ${{ !vars.SELF_HOSTED && '-j 3' || '' }} -a universal -t 10.15
+          ./build_release_macos.sh -u -x ${{ !vars.SELF_HOSTED && '-j 3' || '' }} -a universal -t "$MACOS_DEPLOYMENT_TARGET"
 
       # xcrun stapler fetches the notarization ticket over HTTP/3 (UDP 443),
       # which GitHub-hosted macOS runners drop, failing with Error 68
@@ -703,6 +705,13 @@ jobs:
           if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
           cmake --install $build --prefix $stage --config Release
           if ($LASTEXITCODE -ne 0) { exit 1 }
+
+          # The install tree only carries the helper when the tree was configured
+          # with this feature; without it the installer would ship with no working updates.
+          if (-not (Test-Path (Join-Path $stage 'updater/OrcaSlicerUpdater.exe'))) {
+            Write-Host "::error::The installer stage has no updater helper; reconfigure the tree."
+            exit 1
+          }
 
           # The nightly deploy and the signature check name this file, so keep the pattern.
           $installer = Join-Path $build "OrcaSlicer_Windows_Installer_${{ env.ver }}${{ env.ARCH_SUFFIX }}.exe"
