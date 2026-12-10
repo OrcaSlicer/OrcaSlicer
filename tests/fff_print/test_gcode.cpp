@@ -473,6 +473,16 @@ TEST_CASE("The G-code header names the first layer temperatures of the filament 
     }
 }
 
+TEST_CASE("Start G-code reads the inlet extrusion temperature of each filament", "[GCode]")
+{
+    DynamicPrintConfig config = Test::multifilament_config(2, {
+        {"fins_extrude_safe_temp", "0,75"},
+        {"machine_start_gcode", "; inlet temperatures {fins_extrude_safe_temp[0]}/{fins_extrude_safe_temp[1]}"},
+    });
+    const std::string gcode = Test::slice({Test::cube(20)}, config);
+    CHECK(gcode.find("; inlet temperatures 0/75") != std::string::npos);
+}
+
 // Printing by object reassigns the initial filament to each object's first filament while it emits the objects, so
 // the header must still name the filament the print starts with: the firmware heats the bed for the first object.
 TEST_CASE("The G-code header names the first object's filament when printing by object", "[GCode]")
