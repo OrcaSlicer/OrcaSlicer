@@ -42,8 +42,11 @@
         "properties": {
           "vendor": { "type": "string" },
           "name": { "type": "string" },
-          "type": { "type": "string" }
-        }
+          "type": { "type": "string" },
+          "nozzle_temp_min": { "description": "The low end of the product's nozzle temperature range, in °C. Never above nozzle_temp_max.", "type": "integer", "minimum": 1 },
+          "nozzle_temp_max": { "description": "The high end of the product's nozzle temperature range, in °C.", "type": "integer", "minimum": 1 }
+        },
+        "dependentRequired": { "nozzle_temp_min": ["nozzle_temp_max"], "nozzle_temp_max": ["nozzle_temp_min"] }
       }
     },
     "universal_filaments": {
