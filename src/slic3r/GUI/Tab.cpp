@@ -8268,15 +8268,13 @@ bool Tab::select_preset(
                             if (!compatible_target_profiles.empty() &&
                                 (print_update->old_preset_dirty || compatible_target_profiles.size() > 1 ||
                                  has_transferable_process_settings(prints, transfer_source, simulated_bundle.prints, no_transfer_variant))) {
-                                DiffPresetDialog transfer_dialog(wxGetApp().mainframe);
                                 const wxString project_path = wxGetApp().plater()->get_project_filename(".3mf");
                                 const wxString project_file_name = project_path.empty() ?
                                                                        wxString() :
                                                                        from_path(into_path(project_path).filename());
-                                const int action = transfer_dialog.show_process_transfer(
-                                    simulated_bundle, transfer_source.profile_name, predicted_target_profile_name,
-                                    transfer_source.settings.saved_settings, transfer_source.settings.edited_settings,
-                                    transfer_source.settings.parent_settings(), project_file_name, no_transfer_variant);
+                                ProcessTransferDialog transfer_dialog(wxGetApp().mainframe, simulated_bundle, transfer_source.profile_name,
+                                                                      predicted_target_profile_name, transfer_source.settings, project_file_name, no_transfer_variant);
+                                const int action = transfer_dialog.ShowModal();
                                 process_transfer_handled = true;
                                 if (action == wxID_SAVE)
                                     canceled = !target_print_tab->save_preset();

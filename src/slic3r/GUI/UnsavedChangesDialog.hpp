@@ -34,6 +34,8 @@
 
 class ScalableButton;
 class wxStaticText;
+class wxChoice;
+class wxCheckBox;
 class CheckBox;
 
 namespace Slic3r {
@@ -149,6 +151,7 @@ class DiffModel : public wxDataViewModel
     wxWindow*               m_parent_win { nullptr };
     ModelNodePtrArray       m_preset_nodes;
 
+    std::unique_ptr<ModelNode> m_hidden_preset;
     wxDataViewCtrl*         m_ctrl{ nullptr };
 
     ModelNode *AddOption(ModelNode *group_node,
@@ -192,6 +195,7 @@ public:
     wxDataViewItem  AddOption(Preset::Type type, wxString category_name, wxString group_name, wxString option_name,
                               wxString old_value, wxString new_value, const std::string category_icon_name, const std::string& group_id = "");
 
+    void            ShowPreset(const wxDataViewItem& root, bool show);
     void            UpdateItemEnabling(wxDataViewItem item);
     bool            IsEnabledItem(const wxDataViewItem& item);
 
@@ -467,12 +471,8 @@ class DiffPresetDialog : public DPIDialog, public LazyInstance<DiffPresetDialog>
 {
     DiffViewCtrl*           m_tree              { nullptr };
     wxBoxSizer*             m_presets_sizer     { nullptr };
-    wxBoxSizer*             m_transfer_details_sizer { nullptr };
     wxStaticText*           m_top_info_line     { nullptr };
     wxStaticText*           m_bottom_info_line  { nullptr };
-    wxStaticText*           m_nozzle_transfer_warning { nullptr };
-    wxStaticText*           m_transfer_project_file { nullptr };
-    wxStaticText*           m_transfer_unsaved_legend { nullptr };
     LabeledCheckBox*        m_show_all_presets  { nullptr };
     LabeledCheckBox*        m_use_for_transfer  { nullptr };
     wxBoxSizer*             m_buttons           { nullptr };
@@ -482,36 +482,20 @@ class DiffPresetDialog : public DPIDialog, public LazyInstance<DiffPresetDialog>
     PrinterTechnology       m_pr_technology;
     std::unique_ptr<PresetBundle>   m_preset_bundle_left;
     std::unique_ptr<PresetBundle>   m_preset_bundle_right;
-    bool                    m_process_transfer_mode { false };
-    bool                    m_no_transfer_variant { false };
-    Button*                 m_save_process_btn { nullptr };
-    DynamicPrintConfig      m_transfer_saved_config;
-    DynamicPrintConfig      m_transfer_edited_config;
-    DynamicPrintConfig      m_transfer_parent_config;
-    bool                    m_has_transfer_parent_config { false };
-    std::string             m_transfer_source_profile_name;
-    std::string             m_transfer_initial_target_profile_name;
-    wxString                m_transfer_project_file_name;
-
-    struct DiffPresets;
 
     void create_buttons();
     void create_edit_sizer();
     void complete_dialog_creation();
     void create_presets_sizer();
-    void create_transfer_details_sizer();
     void create_info_lines();
     void create_tree();
     void create_show_all_presets_chb();
 
     void update_bottom_info(wxString bottom_info = "");
     void update_tree();
-    void update_transfer_tree();
-    void update_transfer_details();
     void update_bundles_from_app();
     void update_controls_visibility(Preset::Type type = Preset::TYPE_INVALID);
     void update_compatibility(const std::string& preset_name, Preset::Type type, PresetBundle* preset_bundle);
-    DiffPresets* find_preset_combo(Preset::Type type);
          
     void button_event(Action act);
 
@@ -519,33 +503,16 @@ class DiffPresetDialog : public DPIDialog, public LazyInstance<DiffPresetDialog>
     {
         PresetComboBox* presets_left    { nullptr };
         ScalableButton* equal_bmp       { nullptr };
-        wxStaticText*   transfer_arrow  { nullptr };
         PresetComboBox* presets_right   { nullptr };
     };
 
-    struct TransferIdentityControls
-    {
-        Preset::Type  type { Preset::TYPE_INVALID };
-        wxStaticText* source { nullptr };
-        wxStaticText* relation { nullptr };
-        wxStaticText* target { nullptr };
-    };
-
     std::vector<DiffPresets> m_preset_combos;
-    std::vector<TransferIdentityControls> m_transfer_identity_controls;
 
 public:
     DiffPresetDialog(MainFrame*mainframe);
     ~DiffPresetDialog() override = default;
 
     void show(Preset::Type type = Preset::TYPE_INVALID);
-    int  show_process_transfer(const PresetBundle& target_bundle,
-                               const std::string& source_profile_name,
-                               const std::string& initial_target_profile,
-                               const DynamicPrintConfig& saved_config,
-                               const DynamicPrintConfig& edited_config,
-                               const DynamicPrintConfig* parent_config,
-                               const wxString& project_file_name, bool no_transfer_variant);
     void update_presets(Preset::Type type = Preset::TYPE_INVALID);
 
     Preset::Type        view_type() const           { return m_view_type; }
@@ -555,13 +522,54 @@ public:
     std::string get_right_preset_name(Preset::Type type);
 
     std::vector<std::string> get_selected_options(Preset::Type type) const { return m_tree->options(type, true); }
-    ProcessSettingsMerger::TransferSelection selected_transfer_options() const;
-    std::string selected_transfer_source_profile_name() const;
-    std::string selected_transfer_target_profile_name() const;
 
     std::array<Preset::Type, 3>         types_list() const;
 
     void on_dpi_changed(const wxRect& suggested_rect) override;
+    void on_sys_color_changed() override;
+};
+
+class ProcessTransferDialog : public DPIDialog
+{
+public:
+    ProcessTransferDialog(MainFrame* parent, const PresetBundle& target, const std::string& source_name,
+                          const std::string& target_name, const ProcessSettingsMerger::TransferSourceSettings& source,
+                          const wxString& project_file, bool no_transfer_variant);
+
+    ProcessSettingsMerger::TransferSelection selected_transfer_options() const;
+    const std::string& selected_transfer_source_profile_name() const;
+    const std::string& selected_transfer_target_profile_name() const;
+
+private:
+    const PresetBundle& m_target;
+    const std::string m_initial_source;
+    const ProcessSettingsMerger::TransferSourceSettings& m_source;
+    const bool m_no_transfer_variant;
+    wxChoice* m_source_choice;
+    wxChoice* m_target_choice;
+    wxStaticText* m_source_label;
+    wxStaticText* m_process_relation;
+    wxStaticText* m_legend;
+    wxStaticText* m_info;
+    wxStaticText* m_warning;
+    wxStaticText* m_hidden_count;
+    Button* m_save;
+    wxCheckBox* m_show_differences;
+    DiffViewCtrl* m_tree;
+    std::vector<std::string> m_sources;
+    std::vector<std::string> m_targets;
+    const DynamicPrintConfig* m_saved;
+    const Preset* m_target_preset;
+    ProcessSettingsMerger::TransferableSettings m_settings;
+    wxDataViewItem m_optional_root;
+    bool m_other_unsaved { false };
+
+    void update_pair();
+    void show_differences();
+    wxDataViewItem append_group(const std::string& group_id, const wxString& label, bool checked,
+                                const ProcessSettingsMerger::OptionKeys& keys, const DynamicPrintConfig& config);
+    void fit_content();
+    void on_dpi_changed(const wxRect&) override;
     void on_sys_color_changed() override;
 };
 
