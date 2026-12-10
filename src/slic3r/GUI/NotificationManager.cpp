@@ -854,7 +854,8 @@ float NotificationManager::PopNotification::render_text_lines(ImGuiWrapper& imgu
 }
 
 void NotificationManager::PopNotification::render_hyperlink_action(ImGuiWrapper& imgui, float text_x, float text_y,
-	const std::string& text, const char* button_id, const std::function<void()>& on_click)
+	const std::string& text, const char* button_id, const std::function<void()>& on_click,
+	const wxString& tooltip, const std::vector<IllustratedTooltip::Media>& media)
 {
 	// Invisible button over the label
 	ImVec2 part_size = ImGui::CalcTextSize(text.c_str());
@@ -865,6 +866,8 @@ void NotificationManager::PopNotification::render_hyperlink_action(ImGuiWrapper&
 	ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(.0f, .0f, .0f, .0f));
 	if (imgui.button(button_id, part_size.x + 6, part_size.y + 10) && on_click)
 		on_click();
+	if (!tooltip.empty())
+		wxGetApp().plater()->get_current_canvas3D()->view_tooltip(tooltip, media);
 	ImGui::PopStyleColor(3);
 
 	// Hover color
@@ -2495,7 +2498,11 @@ void NotificationManager::PreviewSlowRenderNotification::render_text(ImGuiWrappe
 	const float x_offset = m_left_indentation;
 	const float action_y = render_text_lines(imgui);
 	// TRN Links in the slow preview notification. "Shell only" and "Solid model" are options of "Simplify preview while dragging" in Preferences.
-	const std::string use_text = m_mode == "solid" ? _u8L("Use Solid model") : _u8L("Use Shell only");
+	const bool solid = m_mode == "solid";
+	const std::string use_text = solid ? _u8L("Use Solid model") : _u8L("Use Shell only");
+	const wxString use_tip = solid ?
+		_L("Draws the objects as solid shapes while you move the camera or a slider, which keeps the preview smooth. The full toolpaths return when you let go. \"Solid model while dragging\" in the view's menu turns it off again.") :
+		_L("Leaves out the infill hidden under the walls while you move the camera or a slider, which keeps the preview smooth. The full toolpaths return when you let go. \"Shell only while dragging\" in the view's menu turns it off again.");
 	render_hyperlink_action(imgui, x_offset, action_y, use_text, "##preview_slow_use", [this] {
 		wxGetApp().CallAfter([mode = m_mode] {
 			if (Plater* plater = wxGetApp().plater())
@@ -2503,12 +2510,12 @@ void NotificationManager::PreviewSlowRenderNotification::render_text(ImGuiWrappe
 					canvas->apply_preview_reduced_detail_mode(mode);
 		});
 		close();
-	});
+	}, use_tip, { { solid ? "drag_solid_model.png" : "drag_shell_only.png", {} } });
 	render_hyperlink_action(imgui, x_offset, action_y + m_line_height, _u8L("Don't show again"), "##preview_slow_dont_show", [this] {
 		wxGetApp().app_config->set_bool("show_preview_slow_render_hint", false);
 		wxGetApp().app_config->save();
 		close();
-	});
+	}, _L("Closes this notice and does not show it again. Both ways to lighten the preview while dragging stay in the view's menu."));
 }
 
 void NotificationManager::OrcaSyncConflictNotification::init()

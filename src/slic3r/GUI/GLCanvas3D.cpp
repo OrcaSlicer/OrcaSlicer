@@ -12575,7 +12575,7 @@ void GLCanvas3D::_render_canvas_toolbar()
 
         // Both eyes closed means the full toolpaths are drawn while dragging.
         const std::string reduced_detail_mode = cfg->get("preview_reduced_detail_mode");
-        auto create_drag_mode_item = [&](const std::string& name, const std::string& mode, const wxString& tooltip) {
+        auto create_drag_mode_item = [&](const std::string& name, const std::string& mode, const wxString& tooltip, const std::string& picture) {
             const bool on = reduced_detail_mode == mode;
             create_menu_item(name,
                 m_canvas_type == ECanvasType::CanvasPreview, // work only on preview
@@ -12583,17 +12583,20 @@ void GLCanvas3D::_render_canvas_toolbar()
                 [this, p, next = on ? std::string("off") : mode]{
                     p->CallAfter([this, next]{ apply_preview_reduced_detail_mode(next); });
                 },
-                tooltip
+                tooltip,
+                { { picture, {} } }
             );
         };
         // TRN View menu toggle: what the sliced preview draws while the camera or a slider is dragged.
         create_drag_mode_item(_utf8(L("Solid model while dragging")), "solid",
             _L("While you drag the camera or a preview slider, or zoom, the sliced objects are drawn as solid shapes. "
-                 "The full toolpaths return when you let go. A print made object by object, or one on a belt printer, keeps its full toolpaths."));
+                 "The full toolpaths return when you let go. A print made object by object, or one on a belt printer, keeps its full toolpaths."),
+            "drag_solid_model.png");
         // TRN View menu toggle: what the sliced preview draws while the camera or a slider is dragged.
         create_drag_mode_item(_utf8(L("Shell only while dragging")), "shell",
             _L("While you drag the camera or a preview slider, or zoom, the toolpaths are drawn without the infill hidden under the walls. "
-                 "The full toolpaths return when you let go."));
+                 "The full toolpaths return when you let go."),
+            "drag_shell_only.png");
 
         // Belt printers, G-code preview only: show the raw machine-frame G-code instead of
         // the designed (upright) view. This menu is the only place the toggle lives (plus
