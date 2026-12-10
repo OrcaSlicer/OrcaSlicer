@@ -1,6 +1,6 @@
 {
 	"name": "OrcaFilamentLibrary",
-	"version": "02.04.00.31",
+	"version": "02.04.00.32",
 	"force_update": "0",
 	"description": "Orca Filament Library",
 	"filament_list": [
@@ -1411,6 +1411,10 @@
 		{
 			"name": "Overture TPU @base",
 			"sub_path": "filament/Overture/Overture TPU @base.json"
+		},
+		{
+			"name": "PrintaLot Sensaflex @base",
+			"sub_path": "filament/Printalot/PrintaLot Sensaflex @base.json"
 		},
 		{
 			"name": "School House Spools TPU 95A @base",
@@ -4823,6 +4827,22 @@
 		{
 			"name": "Overture TPU @System",
 			"sub_path": "filament/Overture/Overture TPU @System.json"
+		},
+		{
+			"name": "PrintaLot Sensaflex @BBL A1",
+			"sub_path": "filament/Printalot/BBL/PrintaLot Sensaflex @BBL A1.json"
+		},
+		{
+			"name": "PrintaLot Sensaflex @BBL P1P",
+			"sub_path": "filament/Printalot/BBL/PrintaLot Sensaflex @BBL P1P.json"
+		},
+		{
+			"name": "PrintaLot Sensaflex @BBL P1S",
+			"sub_path": "filament/Printalot/BBL/PrintaLot Sensaflex @BBL P1S.json"
+		},
+		{
+			"name": "PrintaLot Sensaflex @Qidi Q2",
+			"sub_path": "filament/Printalot/Qidi/PrintaLot Sensaflex @Qidi Q2.json"
 		},
 		{
 			"name": "School House Spools TPU 95A @System",
