@@ -550,6 +550,11 @@ jobs:
           # -l compiles with Visual Studio's clang-cl and -x builds with Ninja; --msvc --msbuild is cl under the Visual Studio generator.
           # The clang build is the one that ships: a cl build packs and uploads under _msvc names, and only the clang build is tested, checked and deployed.
           $flags = if ("${{ inputs.compiler }}" -eq "clang") { "-l", "-x" } else { "--msvc", "--msbuild" }
+          if ("${{ inputs.compiler }}" -eq "msvc") {
+            # Test whether removing unused inline definitions keeps the GUI library under the MSVC archive size limit.
+            $env:CXXFLAGS = "$env:CXXFLAGS /Zc:inline".Trim()
+            Write-Host "MSVC CXXFLAGS: $env:CXXFLAGS"
+          }
           .\build_win.bat -s --tests -i --arch ${{ inputs.arch }} --build-dir $env:BUILD_DIR --deps-dir $deps @flags
         shell: pwsh
 

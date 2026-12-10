@@ -9,6 +9,7 @@
 #include "test_utils.hpp"
 
 #include <boost/asio/buffer.hpp>
+#include <boost/asio/error.hpp>
 #include <boost/asio/io_context.hpp>
 #include <boost/asio/ip/address.hpp>
 #include <boost/asio/ip/tcp.hpp>
@@ -81,6 +82,21 @@ struct OrcaCloudSignalingChannelTestAccess
     {
         channel.m_on_write_started = std::move(on_write);
     }
+
+    using CloseTrace = OrcaCloudSignalingChannel::CloseTrace;
+
+    static const CloseTrace& close_trace(const OrcaCloudSignalingChannel& channel) { return channel.m_close_trace; }
+
+    static void set_simulate_delayed_write_completion(OrcaCloudSignalingChannel& channel, bool simulate)
+    {
+        channel.m_simulate_delayed_write_completion = simulate;
+    }
+
+    static void set_negotiated(OrcaCloudSignalingChannel& channel, bool negotiated)
+    {
+        std::lock_guard<std::mutex> lock(channel.m_mutex);
+        channel.m_negotiated = negotiated;
+    }
 };
 
 } // namespace Slic3r
@@ -97,6 +113,36 @@ namespace {
 constexpr auto WAIT = 5s;
 // Another never-expiring access token, as a refresh returns it.
 constexpr const char* REFRESHED_JWT = "eyJhbGciOiJub25lIn0.eyJleHAiOjQxMDI0NDQ4MDAsImp0aSI6InJlZnJlc2hlZCJ9.sig";
+
+// What close()'s peer-closed write did, as one line for an expectation about the webrtc.closed
+// frame. delivery is unknown for an attempted write: the frame can still be aborted or lost in
+// the network, so a local success does not promise the Cloud received it.
+std::string describe_close_trace(const OrcaCloudSignalingChannelTestAccess::CloseTrace& trace)
+{
+    using Outcome = OrcaCloudSignalingChannelTestAccess::CloseTrace::Outcome;
+    switch (trace.outcome) {
+    case Outcome::not_requested: return "outcome=not_attempted reason=no_offer_sent";
+    case Outcome::no_socket: return "outcome=socket_unavailable reason=no_socket";
+    case Outcome::handler_not_reached: return "outcome=not_attempted reason=handler_not_run";
+    case Outcome::socket_unavailable:
+        return std::string("outcome=socket_unavailable reason=") + (trace.ended ? "ended" : "not_opened") +
+               " opened=" + (trace.opened ? "1" : "0") + " ended=" + (trace.ended ? "1" : "0");
+    case Outcome::busy:
+        return "outcome=busy writing=" + std::to_string(trace.writing ? 1 : 0) + " outbox=" + std::to_string(trace.outbox) +
+               " delivery=unknown";
+    case Outcome::initiation_attempted: return "outcome=initiation_attempted delivery=unknown";
+    case Outcome::write_started:
+        if (!trace.completion_seen)
+            return "outcome=completion_not_observed delivery=unknown";
+        if (!trace.error)
+            return "outcome=local_write_success bytes=" + std::to_string(trace.bytes) + " delivery=unknown";
+        if (trace.error == boost::asio::error::operation_aborted)
+            return "outcome=operation_aborted bytes=" + std::to_string(trace.bytes) + " delivery=unknown";
+        return "outcome=non_abort_error error=" + trace.error.message() + " bytes=" + std::to_string(trace.bytes) +
+               " delivery=unknown";
+    }
+    return "outcome=unknown";
+}
 
 // State that another thread changes, and a bounded wait for it to reach a condition.
 class WatchedState
@@ -711,6 +757,44 @@ std::vector<std::chrono::milliseconds> ms(std::initializer_list<long long> value
 
 } // namespace
 
+TEST_CASE("The close trace formatter names how the peer-closed write ended", "[OrcaCloudSignalingChannel]")
+{
+    using Trace   = OrcaCloudSignalingChannelTestAccess::CloseTrace;
+    using Outcome = Trace::Outcome;
+
+    CHECK(describe_close_trace(Trace{Outcome::not_requested}) == "outcome=not_attempted reason=no_offer_sent");
+    CHECK(describe_close_trace(Trace{Outcome::no_socket}) == "outcome=socket_unavailable reason=no_socket");
+    CHECK(describe_close_trace(Trace{Outcome::handler_not_reached}) == "outcome=not_attempted reason=handler_not_run");
+
+    Trace busy{Outcome::busy};
+    busy.writing = true;
+    busy.outbox  = 2;
+    CHECK(describe_close_trace(busy) == "outcome=busy writing=1 outbox=2 delivery=unknown");
+
+    Trace unavailable{Outcome::socket_unavailable};
+    unavailable.opened = true;
+    unavailable.ended  = true;
+    CHECK(describe_close_trace(unavailable) == "outcome=socket_unavailable reason=ended opened=1 ended=1");
+
+    CHECK(describe_close_trace(Trace{Outcome::write_started}) == "outcome=completion_not_observed delivery=unknown");
+    CHECK(describe_close_trace(Trace{Outcome::initiation_attempted}) ==
+          "outcome=initiation_attempted delivery=unknown");
+
+    Trace local_success{Outcome::write_started};
+    local_success.completion_seen = true;
+    CHECK(describe_close_trace(local_success) == "outcome=local_write_success bytes=0 delivery=unknown");
+
+    Trace aborted{Outcome::write_started};
+    aborted.completion_seen = true;
+    aborted.error           = boost::asio::error::make_error_code(boost::asio::error::operation_aborted);
+    CHECK(describe_close_trace(aborted) == "outcome=operation_aborted bytes=0 delivery=unknown");
+
+    Trace failed{Outcome::write_started};
+    failed.completion_seen = true;
+    failed.error           = boost::asio::error::make_error_code(boost::asio::error::timed_out);
+    CHECK(describe_close_trace(failed).rfind("outcome=non_abort_error error=", 0) == 0);
+}
+
 TEST_CASE("The Cloud endpoint follows the API base URL's scheme, port and path", "[OrcaCloudSignalingChannel]")
 {
     using Endpoint = OrcaCloudSignalingChannelTestAccess::Endpoint;
@@ -1156,6 +1240,42 @@ TEST_CASE_METHOD(SignalingFixture, "Closing the channel while a write is stuck r
     CHECK(close_within(*channel, 2s, [&] { cloud.pause_reading(0, false); }));
 }
 
+TEST_CASE_METHOD(SignalingFixture, "Closing the channel while a write's completion is unbooked drops the peer-closed frame",
+                 "[OrcaCloudSignalingChannel]")
+{
+    // The seam leaves a completed write's bookkeeping undone: the offer reached the Cloud, but
+    // `writing` stays set as it would while a real write were still in flight. close() then sees
+    // a busy socket and drops the peer-closed frame; no kernel backlog is involved. Bounded close
+    // has its own test; this one only checks the drop.
+    OrcaCloudSignalingChannelTestAccess::set_simulate_delayed_write_completion(*channel, true);
+    negotiate();
+
+    channel->close();
+    const auto& trace = OrcaCloudSignalingChannelTestAccess::close_trace(*channel);
+    INFO(describe_close_trace(trace));
+    CHECK(trace.outcome == OrcaCloudSignalingChannelTestAccess::CloseTrace::Outcome::busy);
+    REQUIRE(cloud.wait_for_closed(0));
+    CHECK(cloud.frame_count(0, "webrtc.closed") == 0);
+    CHECK(log.unavailable_count() == 0);
+}
+
+TEST_CASE_METHOD(SignalingFixture, "Closing an idle socket with a negotiated peer starts the peer-closed frame",
+                 "[OrcaCloudSignalingChannel]")
+{
+    open_channel();
+    // send_offer is the production writer of m_negotiated; setting it here keeps this test on
+    // the idle socket alone.
+    OrcaCloudSignalingChannelTestAccess::set_negotiated(*channel, true);
+    channel->close();
+
+    const auto& trace = OrcaCloudSignalingChannelTestAccess::close_trace(*channel);
+    INFO(describe_close_trace(trace));
+    CHECK(trace.outcome == OrcaCloudSignalingChannelTestAccess::CloseTrace::Outcome::write_started);
+    // The socket was idle, so the write was attempted. Its local end is not asserted: the close
+    // right after can still abort it, and success does not mean the Cloud received the frame.
+    CHECK(trace.completion_seen);
+}
+
 TEST_CASE_METHOD(SignalingFixture, "Closing a reattached channel tells the Cloud the viewer ended its peer",
                  "[OrcaCloudSignalingChannel]")
 {
@@ -1164,6 +1284,8 @@ TEST_CASE_METHOD(SignalingFixture, "Closing a reattached channel tells the Cloud
     REQUIRE(cloud.wait_for_frame(1, "camera.mode").is_object());
     channel->close();
 
+    // The frame is best-effort, and the camera.mode frame just written can leave the socket busy.
+    INFO(describe_close_trace(OrcaCloudSignalingChannelTestAccess::close_trace(*channel)));
     REQUIRE(cloud.wait_for_closed(1));
     CHECK(cloud.frame_count(1, "webrtc.closed") == 1);
 }

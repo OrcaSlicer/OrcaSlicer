@@ -128,8 +128,13 @@ struct OrcaCloudSignalingChannel::Socket {
     bool ended = false;
     // When the upgrade completed, after which frames can be written.
     std::optional<std::chrono::steady_clock::time_point> opened_at;
-    // Test seam, copied from the channel.
+    // What close()'s peer-closed write did, written on this socket's thread and copied out by
+    // close() after the worker has joined. Starts as handler_not_reached: close() posted its
+    // handler, but the I/O loop had already stopped, so it never ran.
+    CloseTrace close_trace{CloseTrace::Outcome::handler_not_reached};
+    // Test seams, copied from the channel.
     std::function<void(std::size_t)> on_write_started;
+    bool                             simulate_delayed_write_completion = false;
 
     // tls: wss, with the Cloud's certificate checked against the system's and the platform's
     // root certificates.
@@ -187,32 +192,58 @@ struct OrcaCloudSignalingChannel::Socket {
         }
     }
 
-    // Queues a text frame. A write error fails the socket.
-    void send(std::string text)
+    // Queues a text frame. A write error fails the socket. peer_close tags close()'s
+    // best-effort peer-closed frame, whose outcome close()'s trace records.
+    void send(std::string text, bool peer_close = false)
     {
         outbox.push_back(std::move(text));
         if (!writing)
-            write_next();
+            write_next(peer_close);
     }
-    // Sends text only when the socket is open with nothing queued or being written. Then the
-    // write's first attempt, made during this call, puts the frame in the kernel's send buffer,
-    // which a close right after still delivers. Behind a backlog the frame couldn't be sent in
-    // time, so it is dropped rather than waited for.
+    // Sends text only when the socket is open with nothing queued or being written, and records
+    // what that attempt did. A started write is still aborted if the socket closes before the
+    // kernel takes the frame, so nothing is promised about delivery. Behind a backlog the frame
+    // couldn't be sent in time, so it is dropped rather than waited for.
     void send_if_idle(std::string text)
     {
-        if (opened_at && !ended && !writing && outbox.empty())
-            send(std::move(text));
+        close_trace         = CloseTrace{};
+        close_trace.opened  = opened_at.has_value();
+        close_trace.ended   = ended;
+        close_trace.writing = writing;
+        close_trace.outbox  = outbox.size();
+        if (!opened_at || ended || writing || !outbox.empty()) {
+            close_trace.outcome = (opened_at && !ended) ? CloseTrace::Outcome::busy
+                                                        : CloseTrace::Outcome::socket_unavailable;
+            return;
+        }
+        // Reaching the write is an attempt, but not yet a started write: write_next replaces
+        // this with write_started only once async_write has accepted the frame. A throw before
+        // that (queue allocation, write hook) leaves the attempt visible.
+        close_trace.outcome = CloseTrace::Outcome::initiation_attempted;
+        send(std::move(text), true);
     }
 
 private:
-    void write_next()
+    void write_next(bool peer_close = false)
     {
         if (ended || outbox.empty())
             return;
         writing = true;
         if (on_write_started)
             on_write_started(outbox.front().size());
-        websocket.async_write(outbox.front(), [this](boost::system::error_code ec, std::size_t) {
+        websocket.async_write(outbox.front(), [this, peer_close](boost::system::error_code ec, std::size_t written) {
+            // Recorded before the ended check below, which would otherwise leave a started
+            // write's completion unseen.
+            if (peer_close) {
+                close_trace.completion_seen = true;
+                close_trace.error           = ec;
+                close_trace.bytes           = written;
+            }
+            // Test seam: a completion that succeeded on an open socket is left unbooked, so
+            // `writing` stays set as it would while the write's handler had not run yet. The
+            // write itself has completed; only its bookkeeping is simulated as late.
+            if (simulate_delayed_write_completion && !ec && !ended)
+                return;
             writing = false;
             if (ended)
                 return;
@@ -221,6 +252,10 @@ private:
             outbox.pop_front();
             write_next();
         });
+        // Reaching here means async_write accepted the frame. Record the peer-closed frame as
+        // initiated only now, so a throw above leaves the attempt unstarted.
+        if (peer_close)
+            close_trace.outcome = CloseTrace::Outcome::write_started;
     }
 
     std::deque<std::string> outbox;
@@ -268,7 +303,8 @@ void OrcaCloudSignalingChannel::close()
         // a socket after this point sees m_stop and never starts. Held weakly: if run() has
         // already returned the handler never runs, and must not keep the io_context alive.
         // When an offer went out, the Cloud is told the viewer ended its peer, best-effort:
-        // nothing waits for the frame (Socket::send_if_idle).
+        // nothing waits for the frame (Socket::send_if_idle), and its outcome is recorded in the
+        // socket's close trace rather than logged here.
         boost::asio::post(socket->io_context, [weak = std::weak_ptr<Socket>(socket), negotiated] {
             const auto live = weak.lock();
             if (!live)
@@ -281,6 +317,18 @@ void OrcaCloudSignalingChannel::close()
     // The worker may be in a step that blocks (see the class comment); this waits for it.
     if (m_thread.joinable())
         m_thread.join();
+    // The trace is written only on the socket's I/O thread, which has now stopped; the local
+    // shared_ptr above keeps the socket alive for this last read. close() can run again (the
+    // destructor calls it), and a repeat must not replace what the first close attempted.
+    if (!m_close_trace_recorded) {
+        if (!negotiated)
+            m_close_trace = CloseTrace{CloseTrace::Outcome::not_requested};
+        else if (socket)
+            m_close_trace = socket->close_trace;
+        else
+            m_close_trace = CloseTrace{CloseTrace::Outcome::no_socket};
+        m_close_trace_recorded = true;
+    }
     m_open.store(false);
 }
 
@@ -548,8 +596,9 @@ OrcaCloudSignalingChannel::SessionEnd OrcaCloudSignalingChannel::run_session(boo
         return {Reason::Error, detail, {}, http_code};
     }
 
-    const auto socket        = std::make_shared<Socket>(endpoint->tls);
-    socket->on_write_started = m_on_write_started;
+    const auto socket                         = std::make_shared<Socket>(endpoint->tls);
+    socket->on_write_started                  = m_on_write_started;
+    socket->simulate_delayed_write_completion = m_simulate_delayed_write_completion;
     // curl has just looked the same host up, so the system's cache usually answers this one.
     boost::system::error_code         lookup_error;
     const tcp::resolver::results_type addresses = tcp::resolver(socket->io_context).resolve(endpoint->host, endpoint->port,
