@@ -276,7 +276,7 @@ void StepCtrl::doRender(wxDC &dc)
 
 StepIndicator::StepIndicator(wxWindow *parent, wxWindowID id, const wxPoint &pos, const wxSize &size, long style)
     : StepCtrlBase(parent, id, pos, size, style)
-    , bmp_ok(this, "step_ok", 12)
+    , bmp_ok(this, "step_ok", 16)
 {
     SetFont(Label::Body_12);
     font_tip = Label::Body_10;
@@ -288,7 +288,7 @@ StepIndicator::StepIndicator(wxWindow *parent, wxWindowID id, const wxPoint &pos
             std::make_pair(0xACACAC, (int) StateColor::Disabled),
             std::make_pair(0x323A3D, (int) StateColor::Checked),
             std::make_pair(0x363636, 0));
-    clr_tip = *wxWHITE;
+    clr_tip = wxColour("#FEFEFE"); // ORCA fixed color for visibility
     StaticBox::border_width = 0;
     radius    = bmp_ok.GetBmpHeight() / 2;
     bar_width = bmp_ok.GetBmpHeight() / 20;
