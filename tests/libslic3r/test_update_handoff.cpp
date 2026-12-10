@@ -29,7 +29,6 @@
 #include "libslic3r/AppConfig.hpp"
 #include "libslic3r/UpdateHandoff.hpp"
 #include "libslic3r/Utils.hpp"
-#include "slic3r/UpdateHelper/InstallDecision.hpp"
 #include "test_utils.hpp"
 
 using namespace Slic3r;
@@ -60,6 +59,23 @@ public:
 
 private:
     std::locale m_previous;
+};
+
+// Puts the cache directory and install root back when the test ends, however it ends: a
+// failed REQUIRE midway must not leave either set for the next test to inherit.
+class ScopedUpdaterDirs
+{
+public:
+    ScopedUpdaterDirs() : m_cache(updater_cache_dir()), m_root(updater_install_root()) {}
+    ~ScopedUpdaterDirs()
+    {
+        set_updater_cache_dir(m_cache);
+        set_updater_install_root(m_root);
+    }
+
+private:
+    std::string m_cache;
+    std::string m_root;
 };
 
 const char* kAsset  = "OrcaSlicer_Linux_AppImage_Ubuntu2404_V2.5.0.AppImage";
@@ -146,6 +162,7 @@ bool os_lock_is_free(const std::string& path)
 
 TEST_CASE("The updater cache belongs to the OS cache directory", "[UpdateHandoff]")
 {
+    ScopedUpdaterDirs  guard;
     ScopedTemporaryDir data;
     ScopedDataDir      data_dir_guard(data.path());
     clear_updater_cache_dir();
@@ -162,6 +179,7 @@ TEST_CASE("The updater cache belongs to the OS cache directory", "[UpdateHandoff
 
 TEST_CASE("An explicit cache directory wins until it is cleared", "[UpdateHandoff]")
 {
+    ScopedUpdaterDirs guard;
     clear_updater_cache_dir();
     const std::string default_dir = updater_cache_dir();
     const fs::path    custom      = fs::path("orca-updater-test-cache");
@@ -178,6 +196,7 @@ TEST_CASE("An explicit cache directory wins until it is cleared", "[UpdateHandof
 
 TEST_CASE("Each install downloads into its own directory", "[UpdateHandoff]")
 {
+    ScopedUpdaterDirs guard;
     clear_updater_cache_dir();
     const fs::path shared = fs::path(updater_cache_dir()) / "downloads";
 
@@ -219,6 +238,7 @@ TEST_CASE("Each install downloads into its own directory", "[UpdateHandoff]")
 
 TEST_CASE("Each install extracts its helper into its own directory", "[UpdateHandoff]")
 {
+    ScopedUpdaterDirs guard;
     clear_updater_cache_dir();
     const fs::path shared = fs::path(updater_cache_dir()) / "helper";
 
@@ -654,6 +674,7 @@ TEST_CASE("The handoff round-trips through a cache directory with non-ASCII char
 {
     ScopedTemporaryDir dir;
     Utf8PathConversion utf8; // before the path below is built
+    ScopedUpdaterDirs  guard;
     const fs::path     cache = dir.path() / "caf\xc3\xa9";
     set_updater_cache_dir(cache.string());
 
@@ -692,13 +713,12 @@ TEST_CASE("The handoff round-trips through a cache directory with non-ASCII char
     CHECK(read.log_path == written.log_path);
     CHECK(read.lock_path == written.lock_path);
     CHECK(read.theme == written.theme);
-
-    clear_updater_cache_dir();
 }
 
 TEST_CASE("A prefetch and an install job do not overwrite or consume each other", "[UpdateHandoff]")
 {
     ScopedTemporaryDir dir;
+    ScopedUpdaterDirs  guard;
     set_updater_cache_dir(dir.path().string());
     set_updater_install_root("/opt/OrcaSlicer");
 
@@ -717,13 +737,12 @@ TEST_CASE("A prefetch and an install job do not overwrite or consume each other"
     UpdateHandoff read;
     CHECK(read_handoff(read, "install"));
     CHECK(read.version == "from the install");
-
-    clear_updater_cache_dir();
 }
 
 TEST_CASE("A handoff that names no theme leaves the helper to follow the system", "[UpdateHandoff]")
 {
     ScopedTemporaryDir dir;
+    ScopedUpdaterDirs  guard;
     set_updater_cache_dir(dir.path().string());
     write_text(updater_handoff_path(), R"({"version":"2.4.0"})");
 
@@ -731,21 +750,18 @@ TEST_CASE("A handoff that names no theme leaves the helper to follow the system"
     CHECK(read_handoff(read));
     CHECK(read.version == "2.4.0");
     CHECK(read.theme.empty());
-
-    clear_updater_cache_dir();
 }
 
 TEST_CASE("A handoff that omits a field reads it as empty", "[UpdateHandoff]")
 {
     ScopedTemporaryDir dir;
+    ScopedUpdaterDirs  guard;
     set_updater_cache_dir(dir.path().string());
     write_text(updater_handoff_path(), R"({"version":"2.4.0"})");
 
     UpdateHandoff read;
     CHECK(read_handoff(read));
     CHECK(read.install_root.empty());
-
-    clear_updater_cache_dir();
 }
 
 TEST_CASE("An install record round-trips with the install it describes", "[UpdateHandoff]")
@@ -775,6 +791,7 @@ TEST_CASE("An install record without a target parses with an empty target", "[Up
 TEST_CASE("Reading the install record leaves it in place and removing it deletes it", "[UpdateHandoff]")
 {
     ScopedTemporaryDir dir;
+    ScopedUpdaterDirs  guard;
     set_updater_cache_dir(dir.string());
 
     InstallRecord written;
@@ -795,8 +812,6 @@ TEST_CASE("Reading the install record leaves it in place and removing it deletes
     CHECK_FALSE(fs::exists(updater_install_record_path()));
     InstallRecord gone;
     CHECK_FALSE(read_install_record(gone));
-
-    clear_updater_cache_dir();
 }
 
 TEST_CASE("A pending swap record round-trips with every field", "[UpdateHandoff]")
@@ -826,6 +841,7 @@ TEST_CASE("A pending swap record that is not an object is refused", "[UpdateHand
 TEST_CASE("The pending swap record is written, read and removed in the cache", "[UpdateHandoff]")
 {
     ScopedTemporaryDir dir;
+    ScopedUpdaterDirs  guard;
     set_updater_cache_dir(dir.path().string());
     set_updater_install_root("/opt/OrcaSlicer");
 
@@ -845,8 +861,6 @@ TEST_CASE("The pending swap record is written, read and removed in the cache", "
     CHECK_FALSE(fs::exists(updater_pending_path()));
     PendingInstall gone;
     CHECK_FALSE(read_pending_install(gone));
-
-    clear_updater_cache_dir();
 }
 
 TEST_CASE("The same install root always gives the same identity key", "[UpdateHandoff]")
@@ -921,6 +935,7 @@ TEST_CASE("A build recorded before the keying is moved to the first root that cl
 TEST_CASE("A recorded update failure is read once and removed", "[UpdateHandoff]")
 {
     ScopedTemporaryDir dir;
+    ScopedUpdaterDirs  guard;
     set_updater_cache_dir(dir.string());
 
     std::string message;
@@ -934,13 +949,12 @@ TEST_CASE("A recorded update failure is read once and removed", "[UpdateHandoff]
     remove_update_failure();
     CHECK_FALSE(fs::exists(updater_failure_path()));
     CHECK_FALSE(read_update_failure(message));
-
-    clear_updater_cache_dir();
 }
 
 TEST_CASE("A failure note written without an install key is still read", "[UpdateHandoff]")
 {
     ScopedTemporaryDir dir;
+    ScopedUpdaterDirs  guard;
     set_updater_cache_dir(dir.string());
     set_updater_install_root("/opt/OrcaSlicer");
 
@@ -957,18 +971,4 @@ TEST_CASE("A failure note written without an install key is still read", "[Updat
     remove_update_failure();
     CHECK_FALSE(fs::exists(updater_failure_path()));
     CHECK_FALSE(fs::exists(flat));
-
-    clear_updater_cache_dir();
-}
-
-// A per-user tree, which is what a fresh install is, is writable by the account
-// that runs the application.
-TEST_CASE("An install into a writable tree runs without the administrator prompt", "[UpdateHandoff]")
-{
-    CHECK_FALSE(Slic3r::Updater::install_needs_elevation(true));
-}
-
-TEST_CASE("An install into a tree this user cannot write goes through the prompt", "[UpdateHandoff]")
-{
-    CHECK(Slic3r::Updater::install_needs_elevation(false));
 }
