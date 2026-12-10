@@ -832,7 +832,8 @@ void FlashforgePrintHostSendDialog::init()
     if (printer_model == "Flashforge Creator 5" || printer_model == "Flashforge Creator 5 Pro") {
         add_option_checkbox(m_flashforge_options_sizer, _L("Flow calibration"), m_flow_calibration,
                             [this](bool checked) { m_flow_calibration = checked; }, nullptr,
-                            _L("Have the printer measure and correct the extrusion flow before it starts printing."), {});
+                            _L("Have the printer measure and correct the extrusion flow before it starts printing."),
+                            {{"device/flow_calibration.gif", {}}});
     }
 
     if (m_checkbox_ifs != nullptr && !m_supports_material_station)

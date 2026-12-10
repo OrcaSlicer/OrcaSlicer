@@ -1,5 +1,6 @@
-"""The send-print dialog's tooltips: what bed leveling and the two timelapse modes do on the printer
-(see PrintOption::set_about() in SelectMachine.cpp and the printing options of SendMultiMachinePage)."""
+"""The send-print dialog's tooltips: what bed leveling, the two timelapse modes and flow calibration do on
+the printer (see PrintOption::set_about() in SelectMachine.cpp, the printing options of SendMultiMachinePage
+and the Flashforge options of PrintHostDialogs.cpp)."""
 
 import numpy as np
 
@@ -110,8 +111,45 @@ def timelapse_smooth(k, n):
     return _timelapse(k, True)
 
 
+# --- flow calibration ----------------------------------------------------------------------------
+#
+# Before the print, the nozzle draws a line across the front of the bed, the printer measures it (the
+# line lights up) and only then starts on the part.
+
+_LINE_Y, _LINE_X0, _LINE_X1 = -0.85, -0.85, 0.85
+_DRAW, _MEASURE, _PRINT = 8, 3, 6
+_FLOW_LAYER_H = 0.07
+
+
+def flow_calibration(k, n):
+    measured = k >= _DRAW
+    layers = max(0, k - _DRAW - _MEASURE + 1)
+    if k < _DRAW:
+        x_end = _LINE_X0 + (_LINE_X1 - _LINE_X0) * (k + 1) / _DRAW
+        tip = (x_end, _LINE_Y, 0.03)
+    elif layers == 0:
+        x_end = _LINE_X1
+        tip = (_LINE_X1, _LINE_Y, 0.3)
+    else:
+        x_end = _LINE_X1
+        top = _FLOW_LAYER_H * min(layers, _PRINT - 1)
+        tip = (0.25 if layers % 2 else -0.25, 0.25, top)
+
+    def scene(p):
+        line = sd_box(p, (0.5 * (_LINE_X0 + x_end), _LINE_Y, 0.015), (0.5 * (x_end - _LINE_X0), 0.035, 0.015), 0.012)
+        items = [bed(p), (line, M_ACCENT if measured else M_PART), (_head(p, tip), M_HEAD)]
+        if layers > 0:
+            top = _FLOW_LAYER_H * min(layers, _PRINT - 1)
+            items.append((sd_box(p, (0.0, 0.25, 0.5 * top), (0.45, 0.35, 0.5 * top), 0.02), M_PART))
+        return union(*items)
+
+    cam = Camera(GIF_SIZE, target=(0.0, 0.0, 0.3), extent=2.9)
+    return Overlay(render(scene, cam), cam).finish(GIF_SIZE)
+
+
 FRAMES = {
     "bed_leveling": _PROBE_FRAMES + 3,
     "timelapse_traditional": _LAYERS * _PER_LAYER,
     "timelapse_smooth": _LAYERS * _PER_LAYER,
+    "flow_calibration": _DRAW + _MEASURE + _PRINT,
 }
