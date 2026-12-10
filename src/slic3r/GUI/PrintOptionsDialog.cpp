@@ -9,6 +9,7 @@
 #include <utility>
 #include "slic3r/GUI/GUI_Utils.hpp"
 #include <wx/wx.h>
+#include <functional>
 #include <wx/gdicmn.h>
 #include <wx/toplevel.h>
 #include <wx/scrolwin.h>
