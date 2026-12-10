@@ -38,7 +38,9 @@ StepCtrlBase::StepCtrlBase(wxWindow *      parent,
     , font_tip(Label::Body_14)
     , clr_bar(0xACACAC)
     , clr_step(0xACACAC)
-    , clr_text(std::make_pair(0x009688, (int) StateColor::Checked),
+    // ORCA slighly changed brand color so it doesnt get dark variant
+    // dark variant is not readable on dark mode
+    , clr_text(std::make_pair(0x009687, (int) StateColor::Checked),
             std::make_pair(0x363636, (int) StateColor::Normal))
     , clr_tip(0x363636)
 {
@@ -246,7 +248,7 @@ void StepCtrl::doRender(wxDC &dc)
         dc.SetPen(wxPen(clr_step.colorForStates(states)));
         dc.SetBrush(wxBrush(clr_step.colorForStates(states)));
         dc.DrawEllipse(circleX - radius, circleY - radius, radius * 2, radius * 2);
-        dc.SetFont(GetFont());
+        dc.SetFont(check ? GetFont().Bold() : GetFont()); // ORCA bold font for active item to improve readability
         dc.SetTextForeground(clr_text.colorForStates(states | (check ? StateColor::Checked : 0)));
         wxSize sz = dc.GetTextExtent(steps[i]);
         dc.DrawText(steps[i], circleX - sz.x / 2, circleY + 20);
