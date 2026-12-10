@@ -262,8 +262,8 @@ const std::map<std::string, ParameterClass>& classes_by_name()
         {"instance_id", objects}, {"instance_ids", objects}, {"fill_object", objects}, {"fill_object_id", objects},
         {"order", objects}, {"order_ids", objects}, {"replace", objects}, {"replace_ids", objects},
         {"plate", plates}, {"plates", plates},
-        {"filament_slot", slots}, {"filament", slots}, {"components", slots}, {"merge_into", slots},
-        {"prime_volume_mode", slots},
+        {"filament_slot", slots}, {"slot", slots}, {"filament", slots}, {"components", slots},
+        {"merge_into", slots}, {"prime_volume_mode", slots},
         {"layer", layers}, {"layer_range", layers}, {"layer_z", layers},
         // Presets, printer models and plugins.
         {"preset", presets}, {"printer", presets}, {"names", presets}, {"vendor", presets}, {"filament_type", presets},
