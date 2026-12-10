@@ -4,6 +4,7 @@
 #include "CloudProvider.hpp"
 #include "ColorPickerDialog.hpp"
 #include "OptionsGroup.hpp"
+#include "IllustratedTipPopup.hpp"
 #include "GUI_App.hpp"
 #include "MainFrame.hpp"
 #include "WebViewDialog.hpp"
@@ -413,7 +414,7 @@ wxBoxSizer *PreferencesDialog::create_item_label(wxString label, wxString toolti
 
     auto label_ctrl = new WikiLabel(m_parent, label, url, wxDefaultPosition, DESIGN_TITLE_SIZE);
 
-    label_ctrl->SetToolTip(tooltip);
+    set_illustrated_tooltip(label_ctrl, tooltip);
 
     sizer->Add(label_ctrl, 0, wxALIGN_CENTER | wxTOP | wxBOTTOM, FromDIP(3));
     sizer->AddSpacer(FromDIP(5));
@@ -429,7 +430,7 @@ std::tuple<wxBoxSizer*, ComboBox*> PreferencesDialog::create_item_combobox_base(
 
     auto combobox = new ::ComboBox(m_parent, wxID_ANY, wxEmptyString, wxDefaultPosition, DESIGN_LARGE_COMBOBOX_SIZE, 0, nullptr, wxCB_READONLY);
     combobox->GetDropDown().SetUseContentWidth(true);
-    combobox->SetToolTip(tip);
+    set_illustrated_tooltip(combobox, tip);
     combobox->SetName(param);   // select_tab() and automation find the control by its AppConfig key
 
     std::vector<wxString>::iterator iter;
@@ -525,7 +526,7 @@ wxBoxSizer *PreferencesDialog::create_item_language_combobox(wxString title, wxS
 
     auto combobox = new ::ComboBox(m_parent, wxID_ANY, wxEmptyString, wxDefaultPosition, DESIGN_LARGE_COMBOBOX_SIZE, 0, nullptr, wxCB_READONLY);
     combobox->GetDropDown().SetUseContentWidth(true);
-    combobox->SetToolTip(tip);
+    set_illustrated_tooltip(combobox, tip);
     combobox->SetName(param);
 
     auto language = app_config->get(param);
@@ -686,7 +687,7 @@ wxBoxSizer *PreferencesDialog::create_item_region_combobox(wxString title, wxStr
 
     auto combobox = new ::ComboBox(m_parent, wxID_ANY, wxEmptyString, wxDefaultPosition, DESIGN_LARGE_COMBOBOX_SIZE, 0, nullptr, wxCB_READONLY);
     combobox->GetDropDown().SetUseContentWidth(true);
-    combobox->SetToolTip(tip);
+    set_illustrated_tooltip(combobox, tip);
     combobox->SetName("region");
 
     m_sizer->Add(combobox, 0, wxALIGN_CENTER);
@@ -761,7 +762,7 @@ wxBoxSizer *PreferencesDialog::create_item_loglevel_combobox(wxString title, wxS
 
     auto combobox = new ::ComboBox(m_parent, wxID_ANY, wxEmptyString, wxDefaultPosition, DESIGN_COMBOBOX_SIZE, 0, nullptr, wxCB_READONLY);
     combobox->GetDropDown().SetUseContentWidth(true);
-    combobox->SetToolTip(tip);
+    set_illustrated_tooltip(combobox, tip);
     combobox->SetName("log_severity_level");
 
     std::vector<wxString>::iterator iter;
@@ -793,14 +794,14 @@ wxBoxSizer *PreferencesDialog::create_item_input(wxString title, wxString title2
     input->SetBackgroundColor(input_bg);
     input->GetTextCtrl()->SetValue(app_config->get(param));
     wxTextValidator validator(wxFILTER_DIGITS);
-    input->SetToolTip(tip);
+    set_illustrated_tooltip(input, tip);
     input->GetTextCtrl()->SetValidator(validator);
     input->SetName(param);
 
     auto second_title = new wxStaticText(m_parent, wxID_ANY, title2, wxDefaultPosition, wxDefaultSize, 0);
     second_title->SetForegroundColour(DESIGN_GRAY900_COLOR);
     second_title->SetFont(::Label::Body_14);
-    second_title->SetToolTip(tip);
+    set_illustrated_tooltip(second_title, tip);
     second_title->Wrap(-1);
 
     m_sizer->Add(input       , 0, wxALIGN_CENTER_VERTICAL);
@@ -831,7 +832,7 @@ wxBoxSizer *PreferencesDialog::create_item_spinctrl(wxString title, wxString tit
     wxBoxSizer *m_sizer = create_item_label(title, tip, wiki_url);
 
     auto input = new SpinInput(m_parent, wxEmptyString, side_label, wxDefaultPosition, DESIGN_INPUT_SIZE, wxSP_ARROW_KEYS, min, max, stoi(app_config->get(param)));
-    input->SetToolTip(tip);
+    set_illustrated_tooltip(input, tip);
     input->SetName(param);
 
     // ORCA: this one is only meaningful while the dimming it controls is enabled
@@ -846,7 +847,7 @@ wxBoxSizer *PreferencesDialog::create_item_spinctrl(wxString title, wxString tit
         auto second_title = new wxStaticText(m_parent, wxID_ANY, title2, wxDefaultPosition, wxDefaultSize, 0);
         second_title->SetForegroundColour(DESIGN_GRAY900_COLOR);
         second_title->SetFont(::Label::Body_14);
-        second_title->SetToolTip(tip);
+        set_illustrated_tooltip(second_title, tip);
         m_sizer->Add(second_title, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(5));
     }
 
@@ -889,7 +890,7 @@ wxBoxSizer *PreferencesDialog::create_camera_orbit_mult_input(wxString title, wx
     input->SetBackgroundColor(input_bg);
     input->GetTextCtrl()->SetValue(app_config->get(param));
     wxTextValidator validator(wxFILTER_NUMERIC);
-    input->SetToolTip(tip);
+    set_illustrated_tooltip(input, tip);
     input->GetTextCtrl()->SetValidator(validator);
     input->SetName(param);
 
@@ -937,7 +938,7 @@ wxBoxSizer *PreferencesDialog::create_item_decimal_input(wxString title, wxStrin
     input->SetBackgroundColor(input_bg);
     input->GetTextCtrl()->SetValue(app_config->get(param));
     wxTextValidator validator(wxFILTER_NUMERIC);
-    input->SetToolTip(tooltip);
+    set_illustrated_tooltip(input, tooltip);
     input->GetTextCtrl()->SetValidator(validator);
     input->SetName(param);
 
@@ -976,7 +977,7 @@ wxBoxSizer *PreferencesDialog::create_item_backup(wxString title, wxString toolt
 
     auto checkbox = new ::CheckBox(m_parent);
     checkbox->SetValue(app_config->get_bool("backup_switch"));
-    checkbox->SetToolTip(tip);
+    set_illustrated_tooltip(checkbox, tip);
     checkbox->SetName("backup_switch");
 
     checkbox->Bind(wxEVT_TOGGLEBUTTON, [this, checkbox](wxCommandEvent &e) {
@@ -997,7 +998,7 @@ wxBoxSizer *PreferencesDialog::create_item_backup(wxString title, wxString toolt
     input->SetBackgroundColor(input_bg);
     input->GetTextCtrl()->SetValue(m_backup_interval_time);
     wxTextValidator validator(wxFILTER_DIGITS);
-    input->SetToolTip(tooltip_of(interval));
+    set_illustrated_tooltip(input, tooltip_of(interval));
     input->GetTextCtrl()->SetValidator(validator);
     input->SetName("backup_interval");
 
@@ -1039,7 +1040,7 @@ wxBoxSizer *PreferencesDialog::create_item_auto_reslice(wxString title, wxString
 
     auto checkbox = new ::CheckBox(m_parent);
     checkbox->SetValue(app_config->get_bool("auto_slice_after_change"));
-    checkbox->SetToolTip(checkbox_tooltip);
+    set_illustrated_tooltip(checkbox, checkbox_tooltip);
     checkbox->SetName("auto_slice_after_change");
 
     wxString delay_value = app_config->get("auto_slice_change_delay_seconds");
@@ -1052,7 +1053,7 @@ wxBoxSizer *PreferencesDialog::create_item_auto_reslice(wxString title, wxString
     input->SetBackgroundColor(input_bg);
     input->GetTextCtrl()->SetValue(delay_value);
     wxTextValidator validator(wxFILTER_DIGITS);
-    input->SetToolTip(delay_tooltip);
+    set_illustrated_tooltip(input, delay_tooltip);
     input->GetTextCtrl()->SetValidator(validator);
     input->SetName("auto_slice_change_delay_seconds");
 
@@ -1103,7 +1104,7 @@ wxBoxSizer* PreferencesDialog::create_item_darkmode(wxString title,wxString tool
 
     auto checkbox = new ::CheckBox(m_parent);
     checkbox->SetValue((app_config->get(param) == "1") ? true : false);
-    checkbox->SetToolTip(tip);
+    set_illustrated_tooltip(checkbox, tip);
     checkbox->SetName(param);
     m_dark_mode_ckeckbox = checkbox;
 
@@ -1147,7 +1148,7 @@ wxBoxSizer *PreferencesDialog::create_item_checkbox(wxString title, wxString too
 
     auto checkbox = new ::CheckBox(m_parent);
     checkbox->SetValue(app_config->get_bool(param));
-    checkbox->SetToolTip(tip);
+    set_illustrated_tooltip(checkbox, tip);
     checkbox->SetName(param);
 
     if (param == "sync_user_preset") { m_sync_user_preset_checkbox = checkbox; }
@@ -1160,7 +1161,7 @@ wxBoxSizer *PreferencesDialog::create_item_checkbox(wxString title, wxString too
         sec_title->SetForegroundColour(DESIGN_GRAY900_COLOR);
         sec_title->SetFont(::Label::Body_14);
         sec_title->Wrap(-1);
-        sec_title->SetToolTip(tip);
+        set_illustrated_tooltip(sec_title, tip);
         m_sizer->Add(sec_title, 0, wxALIGN_CENTER | wxLEFT, FromDIP(5));
     }
 
@@ -1250,7 +1251,7 @@ wxBoxSizer* PreferencesDialog::create_item_button(wxString title, wxString title
 
     auto m_button_download = new Button(m_parent, title2);
     m_button_download->SetStyle(title2 == _L("Clear") ? ButtonStyle::Alert : ButtonStyle::Regular, ButtonType::Parameter);
-    m_button_download->SetToolTip(tooltip2.IsEmpty() ? tooltip : tooltip2); // use label tooltip if button tooltip empty
+    set_illustrated_tooltip(m_button_download, tooltip2.IsEmpty() ? tooltip : tooltip2); // use label tooltip if button tooltip empty
 
     m_button_download->Bind(wxEVT_BUTTON, [onclick](auto &e) { onclick(); });
 
@@ -1269,11 +1270,11 @@ wxBoxSizer* PreferencesDialog::create_item_downloads(wxString title, wxString to
     m_staticTextPath->SetForegroundColour(DESIGN_GRAY600_COLOR);
     m_staticTextPath->SetFont(::Label::Body_14);
     m_staticTextPath->Wrap(-1);
-    m_staticTextPath->SetToolTip(download_path);
+    set_illustrated_tooltip(m_staticTextPath, download_path);
 
     auto m_button_download = new Button(m_parent, _L("Browse") + dots);
     m_button_download->SetStyle(ButtonStyle::Regular, ButtonType::Parameter);
-    m_button_download->SetToolTip(_L("Choose folder for downloaded items"));
+    set_illustrated_tooltip(m_button_download, _L("Choose folder for downloaded items"));
     m_button_download->SetName("download_path"); // select_tab() and automation find the row by its AppConfig key
 
     m_button_download->Bind(wxEVT_BUTTON, [this](auto& e) {
@@ -1302,7 +1303,7 @@ void PreferencesDialog::show_download_path()
         return;
     const wxString path = wxString::FromUTF8(app_config->get("download_path"));
     m_download_path_text->SetLabelText(path);
-    m_download_path_text->SetToolTip(path);
+    set_illustrated_tooltip(m_download_path_text, path);
     m_download_path_row->Layout();
 }
 
@@ -1365,7 +1366,7 @@ wxBoxSizer *PreferencesDialog::create_item_mcp_server(wxString title, wxString t
     // Checked while the server runs, also when --mcp started it for this session only.
     auto checkbox = new ::CheckBox(m_parent);
     checkbox->SetValue(Ops::mcp_switch_shown());
-    checkbox->SetToolTip(tooltip);
+    set_illustrated_tooltip(checkbox, tooltip);
     checkbox->SetName("mcp_enabled");
 
     // The dot sits on the first line, so a reason that wraps reads as one block beside it.
@@ -1473,7 +1474,7 @@ wxBoxSizer *PreferencesDialog::create_item_mcp_port(wxString title, wxString too
     input->SetBackgroundColor(input_bg);
     input->GetTextCtrl()->SetValue(std::to_string(*shown));
     input->GetTextCtrl()->SetValidator(wxTextValidator(wxFILTER_DIGITS));
-    input->SetToolTip(tooltip);
+    set_illustrated_tooltip(input, tooltip);
     input->SetName("mcp_port");
     m_sizer->Add(input, 0, wxALIGN_CENTER_VERTICAL);
 
@@ -1507,7 +1508,7 @@ wxBoxSizer *PreferencesDialog::create_item_mcp_address(wxString title, wxString 
 {
     wxBoxSizer *m_sizer = create_item_label(title, tooltip);
     m_mcp_address       = new ::Label(m_parent, wxEmptyString);
-    m_mcp_address->SetToolTip(tooltip);
+    set_illustrated_tooltip(m_mcp_address, tooltip);
     m_sizer->Add(m_mcp_address, 0, wxALIGN_CENTER_VERTICAL);
     return m_sizer;
 }
@@ -1519,6 +1520,7 @@ wxBoxSizer *PreferencesDialog::create_item_mcp_transport(wxString title, wxStrin
     // The names agents' own settings use, untranslated. The hint says what each choice means for the
     // agent, so it stays in view rather than in a tooltip.
     m_mcp_transport      = new RadioGroup(m_parent, {"HTTP", "stdio"}, wxHORIZONTAL);
+    set_illustrated_tooltip(m_mcp_transport, tooltip);
     m_mcp_transport_hint = new ::Label(m_parent, ::Label::Body_13, wxEmptyString);
     auto show_transport  = [this]() {
         m_mcp_transport_hint->SetLabel(Mcp::Transport(m_mcp_transport->GetSelection()) == Mcp::Transport::Http ?
@@ -1569,11 +1571,12 @@ wxBoxSizer *PreferencesDialog::create_item_mcp_connect(wxString title, wxString 
     for (const Agent &agent : agents)
         picker->Append(agent.name);
     picker->SetSelection(0);
+    set_illustrated_tooltip(picker, _L("The agent to set up. The hint under it says where the copied setup goes."));
 
     auto copy_button = new Button(m_parent, _L("Copy"));
     copy_button->SetStyle(ButtonStyle::Regular, ButtonType::Parameter);
     copy_button->SetMinSize(FromDIP(MCP_COPY_BUTTON_SIZE));
-    copy_button->SetToolTip(tooltip);
+    set_illustrated_tooltip(copy_button, tooltip);
     m_mcp_copy_button = copy_button;
 
     m_mcp_agent_hint = new ::Label(m_parent, ::Label::Body_13, wxEmptyString);
@@ -1645,7 +1648,7 @@ wxBoxSizer *PreferencesDialog::create_item_mcp_python(wxString title, wxString t
 
     auto button = new Button(m_parent, _L("Change"));
     button->SetStyle(ButtonStyle::Regular, ButtonType::Parameter);
-    button->SetToolTip(tooltip);
+    set_illustrated_tooltip(button, tooltip);
     button->Bind(wxEVT_BUTTON, [this, show_state](wxCommandEvent &) {
         if (Mcp::show_python_scripts_dialog(this))
             show_state();
@@ -1665,7 +1668,7 @@ wxBoxSizer *PreferencesDialog::create_item_bambu_cloud(wxString title, wxString 
     auto cb = new ::CheckBox(m_parent);
     m_bambu_cloud_checkbox = cb;
     cb->SetValue(app_config->has_cloud_provider(BBL_CLOUD_PROVIDER));
-    cb->SetToolTip(tooltip);
+    set_illustrated_tooltip(cb, tooltip);
 
     cb->Bind(wxEVT_TOGGLEBUTTON, [this, cb](wxCommandEvent &e) {
         e.Skip(); // let CheckBox::update() refresh the bitmap
@@ -1692,7 +1695,7 @@ wxBoxSizer *PreferencesDialog::create_item_network_plugin_version(wxString title
 
     m_network_version_combo = new ::ComboBox(m_parent, wxID_ANY, wxEmptyString, wxDefaultPosition, DESIGN_LARGE_COMBOBOX_SIZE, 0, nullptr, wxCB_READONLY);
     m_network_version_combo->GetDropDown().SetUseContentWidth(true);
-    m_network_version_combo->SetToolTip(tooltip);
+    set_illustrated_tooltip(m_network_version_combo, tooltip);
     m_network_version_combo->SetName(SETTING_NETWORK_PLUGIN_VERSION);
 
     std::string current_version = app_config->get_network_plugin_version();
@@ -1792,7 +1795,7 @@ wxBoxSizer *PreferencesDialog::create_item_network_plugin_version(wxString title
 
     auto reload_btn = new Button(m_parent, wxEmptyString, "refresh", 0, 16);
     reload_btn->SetStyle(ButtonStyle::Regular, ButtonType::Icon);
-    reload_btn->SetToolTip(_L("Reload the network plug-in without restarting the application"));
+    set_illustrated_tooltip(reload_btn, _L("Reload the network plug-in without restarting the application"));
     reload_btn->Bind(wxEVT_BUTTON, [this](auto& e) {
         if (wxGetApp().hot_reload_network_plugin()) {
             MessageDialog dlg(this, _L("Network plug-in reloaded successfully."), _L("Reload"), wxOK | wxICON_INFORMATION);
@@ -1823,12 +1826,12 @@ wxBoxSizer* PreferencesDialog::create_item_link_association( wxString url_prefix
 
     // build checkbox
     auto checkbox = new ::CheckBox(m_parent);
-    checkbox->SetToolTip(tooltip);
+    set_illustrated_tooltip(checkbox, tooltip);
     checkbox->SetValue(reg_to_current_instance); // If registered to the current instance, checkbox should be checked
 
     // build text next to checkbox
     auto checkbox_title = new wxStaticText(m_parent, wxID_ANY, title, wxDefaultPosition, DESIGN_TITLE_SIZE);
-    checkbox_title->SetToolTip(tooltip);
+    set_illustrated_tooltip(checkbox_title, tooltip);
     checkbox_title->SetForegroundColour(DESIGN_GRAY900_COLOR);
     checkbox_title->SetFont(::Label::Body_14);
     checkbox_title->Wrap(-1);
@@ -1859,12 +1862,12 @@ wxBoxSizer* PreferencesDialog::create_item_link_association( wxString url_prefix
         wxString current_association_str = _L("Current Association: ");
         if (reg_to_current_instance) {
             current_association_str += _L("Current Instance");
-            registered_instance_title->SetToolTip(_L("Current Instance Path: ") + registered_bin);
+            set_illustrated_tooltip(registered_instance_title, _L("Current Instance Path: ") + registered_bin);
         } else if (registered_bin.empty())
             current_association_str += _L("None");
         else{
             current_association_str += registered_bin;
-            registered_instance_title->SetToolTip(current_association_str);
+            set_illustrated_tooltip(registered_instance_title, current_association_str);
         }
 
         registered_instance_title->SetLabel(current_association_str);
@@ -2078,12 +2081,12 @@ void PreferencesDialog::create_items()
     //// GENERAL > Clear my choice on ...
     g_sizer->Add(create_item_title(_L("Clear my choice on...")), 1, wxEXPAND);
 
-    auto item_save_choise      = create_item_button(_L("Unsaved projects"), _L("Clear"), "", _L("Clear my choice on the unsaved projects."), []() {
+    auto item_save_choise      = create_item_button(_L("Unsaved projects"), _L("Clear"), _L("Ask again whether to save a modified project before it is closed or replaced, instead of using the answer you chose to remember."), "", []() {
         wxGetApp().app_config->set("save_project_choise", "");
     });
     g_sizer->Add(item_save_choise);
 
-    auto item_save_presets     = create_item_button(_L("Unsaved presets"), _L("Clear"), "", _L("Clear my choice on the unsaved presets."), []() {
+    auto item_save_presets     = create_item_button(_L("Unsaved presets"), _L("Clear"), _L("Ask again what to do with modified presets when switching to another preset, instead of using the answer you chose to remember."), "", []() {
         wxGetApp().app_config->set("save_preset_choise", "");
     });
     g_sizer->Add(item_save_presets);
@@ -2290,7 +2293,8 @@ void PreferencesDialog::add_rows_after(wxFlexGridSizer* g_sizer, const Ops::Pref
 {
     if (p.key == "enable_high_low_temp_mixed_printing") {
         auto item_customize_toolbar = create_item_button(_L("Toolbar"), _L("Customize"), "",
-            _L("Choose which toolbar icons are shown and in what order."), [this]() { show_toolbar_customize_dialog(this); });
+            _L("Choose which icons the toolbar above the 3D view shows, in what order, and which of them share one button as a group."),
+            [this]() { show_toolbar_customize_dialog(this); });
         g_sizer->Add(item_customize_toolbar);
     }
 #ifdef SLIC3R_CAD
@@ -2302,19 +2306,23 @@ void PreferencesDialog::add_rows_after(wxFlexGridSizer* g_sizer, const Ops::Pref
 #endif
     else if (p.key == "mcp_port") {
         auto item_mcp_address = create_item_mcp_address(_L("Server address"),
-            _L("The address agents connect to over HTTP, with the access token."));
+            _L("The address agents connect to over HTTP, with the access token. It is greyed out while the server is off. "
+               "Add to an agent below copies it into the agent's setup, so you rarely need to type it."));
         g_sizer->Add(item_mcp_address);
 
         auto item_mcp_transport = create_item_mcp_transport(_L("Connection type"),
-            _L("How the agent you set up below connects to OrcaSlicer."));
+            _L("How the agent you set up below connects to OrcaSlicer. HTTP works with most agents; choose stdio for an agent that can "
+               "only start programs, not connect to a server."));
         g_sizer->Add(item_mcp_transport);
 
         auto item_mcp_connect = create_item_mcp_connect(_L("Add to an agent"),
-            _L("Copy the setup that connects the chosen agent to OrcaSlicer."));
+            _L("Copy the setup that connects the chosen agent to OrcaSlicer, for the connection type chosen above. "
+               "Copy it again after changing the port or the connection type."));
         g_sizer->Add(item_mcp_connect);
 
         auto item_mcp_python = create_item_mcp_python(_L("Python scripts"),
-            _L("Whether Python scripts are subject to the same permission checks as plugins, or bypass them."));
+            _L("Restricted: Python scripts, from the Run Script panel, --run or an AI agent, go through the same permission checks as "
+               "plugins. Unrestricted: they bypass those checks. Change opens a window of its own, which agents cannot reach."));
         g_sizer->Add(item_mcp_python);
         update_mcp_status();
     } else if (p.key == "drc_bits") {
@@ -2350,7 +2358,7 @@ void PreferencesDialog::add_rows_after(wxFlexGridSizer* g_sizer, const Ops::Pref
         auto add_outline_color_item = [this, g_sizer](const wxString& label, const wxString& tooltip, const std::string& key) {
             auto sizer  = create_item_label(label, tooltip);
             auto button = new ColorSwatchButton(m_parent, from_u8(app_config->get(key)));
-            button->SetToolTip(tooltip);
+            set_illustrated_tooltip(button, tooltip);
             button->Bind(wxEVT_BUTTON, [this, button, key](wxCommandEvent& event) {
                 event.Skip();
                 ColorRGBA initial;

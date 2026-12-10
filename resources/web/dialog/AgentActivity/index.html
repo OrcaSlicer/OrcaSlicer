@@ -17,13 +17,13 @@
 <body onload="OnInit()">
   <div class="pane">
     <div class="toolbar" role="toolbar" aria-label="Agent Activity" data-i18n-aria-label="pane">
-      <button type="button" id="clear" class="btn" data-i18n="clear">Clear list</button>
+      <button type="button" id="clear" class="btn" data-i18n="clear" title="Empty the list. What the calls changed stays as it is." data-i18n-title="clear_tip">Clear list</button>
       <span class="tsep"></span>
       <div class="seg" role="group" aria-label="Show" data-i18n-aria-label="show">
-        <button type="button" data-show="all" aria-pressed="true" data-i18n="show_all">Everything</button><button type="button" data-show="changes" aria-pressed="false" data-i18n="show_changes">Changes</button><button type="button" data-show="failures" aria-pressed="false" data-i18n="show_failures">Failures</button>
+        <button type="button" data-show="all" aria-pressed="true" data-i18n="show_all" title="Show every call, also those that only read." data-i18n-title="show_all_tip">Everything</button><button type="button" data-show="changes" aria-pressed="false" data-i18n="show_changes" title="Show only the calls that change something." data-i18n-title="show_changes_tip">Changes</button><button type="button" data-show="failures" aria-pressed="false" data-i18n="show_failures" title="Show only the calls that failed." data-i18n-title="show_failures_tip">Failures</button>
       </div>
       <div class="menu-wrap">
-        <button type="button" id="src-btn" class="btn" aria-haspopup="menu" aria-expanded="false"><span class="t-opt" data-i18n="from">From:</span><span id="src-label"></span><svg viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M2 3.5 5 6.5 8 3.5"/></svg></button>
+        <button type="button" id="src-btn" class="btn" aria-haspopup="menu" aria-expanded="false" title="Show the calls of one agent, script or plugin, or of everyone." data-i18n-title="from_tip"><span class="t-opt" data-i18n="from">From:</span><span id="src-label"></span><svg viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M2 3.5 5 6.5 8 3.5"/></svg></button>
         <div class="menu" id="src-menu" role="menu" hidden></div>
       </div>
       <input class="find" id="find" type="search" placeholder="Find a call" aria-label="Find a call" data-i18n-placeholder="find" data-i18n-aria-label="find" />
@@ -34,7 +34,7 @@
         <p class="empty" id="empty"></p>
         <ol class="rail" id="rail"></ol>
       </div>
-      <button type="button" class="latest" id="latest" hidden><svg viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2 3.5 5 6.5 8 3.5"/></svg><span id="latest-n"></span></button>
+      <button type="button" class="latest" id="latest" hidden title="Scroll down to the newest calls." data-i18n-title="new_calls_tip"><svg viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2 3.5 5 6.5 8 3.5"/></svg><span id="latest-n"></span></button>
     </div>
   </div>
 </body>

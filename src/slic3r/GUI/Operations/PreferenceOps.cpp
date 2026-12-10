@@ -136,15 +136,18 @@ std::vector<Preference> build_table()
 
     //// GENERAL > Settings
     t.section(kGeneral, L("Settings"));
-    Preference& language = t.choice("language", L("Language"), {});
+    Preference& language = t.choice("language", L("Language"), {},
+                                     {L("The language of the menus, dialogs and settings. Changing it restarts OrcaSlicer, after asking to save the project.")});
     // TRN %1% is the key of a setting of the Preferences dialog; the sentence says why a script may not change it.
     language.refused     = L("%1%: changing the language restarts OrcaSlicer.");
     language.own_row     = true; // the languages are the translations installed
     // The dialog's labels add the units to the translated names.
-    t.choice("use_inches", L("Units"), {{"0", "Metric (mm, g)"}, {"1", "Imperial (in, oz)"}}).own_row = true;
+    t.choice("use_inches", L("Units"), {{"0", "Metric (mm, g)"}, {"1", "Imperial (in, oz)"}},
+             {L("Show sizes in inches and weights in ounces in the object size and move fields and in the slicing results. Print settings stay in millimeters.")})
+        .own_row = true;
     t.choice("default_page", L("Default page"), {{"0", L("Home")}, {"1", L("Prepare")}}, {L("Set the page opened on startup.")});
 #ifdef _WIN32
-    Preference& dark_mode = t.checkbox("dark_color_mode", L("Enable dark Mode"));
+    Preference& dark_mode = t.checkbox("dark_color_mode", L("Enable dark Mode"), {L("Show OrcaSlicer with dark colors. It changes at once.")});
     dark_mode.fallback    = "0"; // stored as 1 or 0
     dark_mode.own_row     = true;
 #endif
@@ -161,7 +164,9 @@ std::vector<Preference> build_table()
                {L("Tooltips of settings and tools show a picture or an animation of what they do. Turn this off to keep their "
                   "text only; they still open beside the control.")});
 #ifdef __linux__
-    t.checkbox("window_buttons_on_left", L("Use window buttons on left side")).note = L("(Requires restart)");
+    t.checkbox("window_buttons_on_left", L("Use window buttons on left side"),
+               {L("Put the close, maximize and minimize buttons at the left end of the title bar, as some Linux desktops do.")})
+        .note = L("(Requires restart)");
     table.back().restart_needed = true;
     t.checkbox("prefer_discrete_gpu",
                // TRN "GPU" is the graphics card; the option only matters on computers that have two of them.
@@ -196,7 +201,9 @@ std::vector<Preference> build_table()
     mcp.own_row     = true; // checked while the server runs, and it turns the server on and off
     // TRN %1% is the key of a setting of the Preferences dialog; the sentence says why a script may not change it.
     mcp.refused     = L("%1%: turning the MCP server off ends the connection of the agents that use it.");
-    Preference& port = t.number("mcp_port", L("Server port"), 1024, 65535, {L("Local port of the MCP server.")});
+    Preference& port = t.number("mcp_port", L("Server port"), 1024, 65535,
+                                {L("The port on this computer the MCP server listens on. Change it only when another program already "
+                                   "uses it; agents set up over HTTP then need their setup copied again.")});
     port.own_row     = true; // it shows the port the server is on, and moves the server
     // TRN %1% is the key of a setting of the Preferences dialog; the sentence says why a script may not change it.
     port.refused     = L("%1%: changing the port moves the MCP server the agents connect to.");
@@ -225,7 +232,8 @@ std::vector<Preference> build_table()
     //// FILES > Recent files
     t.section(kFiles, L("Recent files"));
     t.number("max_recent_count", L("Maximum recent files"), 0, std::nullopt, {L("Maximum count of recent files")}).own_row = true;
-    t.checkbox("recent_models", L("Add STL/STEP files to recent files list"));
+    t.checkbox("recent_models", L("Add STL/STEP files to recent files list"),
+               {L("List the model files you import in the recent files too, not only projects.")});
 
     //// FILES > Folder paths
     t.section(kFiles, L("Folder paths"));
@@ -244,7 +252,9 @@ std::vector<Preference> build_table()
                {L("Show original-name and sorting options when importing a 3MF without project settings into the current project.")});
     t.checkbox("import_names_3mf_keep", L("Keep original names"),
                {L("Use the body names stored in the imported file when it contains them.")});
-    t.checkbox("no_warn_when_modified_gcodes", L("Don't warn when loading 3MF with modified G-code"));
+    t.checkbox("no_warn_when_modified_gcodes", L("Don't warn when loading 3MF with modified G-code"),
+               {L("Open 3MF files without the warning about printer or filament presets whose custom G-code differs from the "
+                  "built-in presets. Custom G-code runs on the printer, so turn this on only for files you trust.")});
 
     //// FILES > STEP import
     t.section(kFiles, L("STEP import"));
@@ -310,7 +320,8 @@ std::vector<Preference> build_table()
     t.choice("auto_calculate_flush", L("Auto flush after changing..."),
              {{"all", L("All")}, {"color change", L("Color")}, {"disabled", L("None")}},
              {L("Auto calculate flushing volumes when selected values changed")});
-    t.checkbox("auto_arrange", L("Auto arrange plate after cloning"));
+    t.checkbox("auto_arrange", L("Auto arrange plate after cloning"),
+               {L("Whether the Clone dialog arranges the plate after adding the copies, until you change it there.")});
     // The checkbox and the delay's field share a row.
     t.checkbox("auto_slice_after_change", L("Auto slice after changes"),
                {L("If enabled, OrcaSlicer will re-slice automatically whenever slicing-related settings change.")})
@@ -521,7 +532,8 @@ std::vector<Preference> build_table()
                                    {"China", "China"},
                                    {"Europe", "Europe"},
                                    {"North America", "North America"},
-                                   {"Others", "Others"}});
+                                   {"Others", "Others"}},
+                                  {L("The region of the servers your account and the online services use. Changing it logs you out.")});
     region.fallback    = ""; // no region is shown where none is stored
     region.own_row     = true;
     // TRN %1% is the key of a setting of the Preferences dialog; the sentence says why a script may not change it.
@@ -533,8 +545,11 @@ std::vector<Preference> build_table()
 
     //// ONLINE > Update & sync
     t.section(kOnline, L("Update & sync"));
-    t.checkbox("check_stable_update_only", L("Check for stable updates only"));
-    t.checkbox("sync_user_preset", L("Auto sync user presets (Printer/Filament/Process)"));
+    t.checkbox("check_stable_update_only", L("Check for stable updates only"),
+               {L("When looking for a new version of OrcaSlicer, skip beta and other pre-release versions.")});
+    t.checkbox("sync_user_preset", L("Auto sync user presets (Printer/Filament/Process)"),
+               {L("While you are logged in, keep your own printer, filament and process presets in step with your cloud account, "
+                  "so they are the same on every computer.")});
     t.choice("sync_ams_filament_mode", L("Filament sync mode"), {{"0", L("Filament & Color")}, {"1", L("Color only")}},
              {L("Choose whether sync updates both filament preset and color, or only color.")});
     t.checkbox("sync_system_preset", L("Update built-in presets automatically."));
@@ -544,7 +559,10 @@ std::vector<Preference> build_table()
 
     //// ONLINE > Network plugin
     t.section(kOnline, L("Bambu network plug-in"));
-    t.checkbox("installed_networking", L("Enable Bambu network plug-in")).refused =
+    t.checkbox("installed_networking", L("Enable Bambu network plug-in"),
+               {L("Load the Bambu network plug-in, which logging in to Bambu Cloud and printing to Bambu Lab printers need. It is "
+                  "downloaded the first time.")})
+        .refused =
         // TRN %1% is the key of a setting of the Preferences dialog; the sentence says why a script may not change it.
         L("%1%: enabling the Bambu network plug-in downloads and installs it.");
     Preference& plugin_version = t.choice(SETTING_NETWORK_PLUGIN_VERSION, L("Network plug-in version"), {},
@@ -555,8 +573,12 @@ std::vector<Preference> build_table()
 
     //// DEVELOPER > Settings
     t.section(kDeveloper, L("Settings"));
-    t.checkbox("developer_mode", L("Developer mode")).wiki = "option_mode#developer+mode";
-    t.checkbox("skip_ams_blacklist_check", L("Skip AMS blacklist check"));
+    t.checkbox("developer_mode", L("Developer mode"),
+               {L("Show every setting in the settings tabs, including those meant for testing and development.")})
+        .wiki = "option_mode#developer+mode";
+    t.checkbox("skip_ams_blacklist_check", L("Skip AMS blacklist check"),
+               {L("Let filaments that Bambu Lab lists as unsuitable for the AMS or the printer be used anyway: the check warns "
+                  "instead of blocking.")});
     t.checkbox("show_unsupported_presets", L("Show unsupported presets"),
                {L("Show incompatible/unsupported presets in the printer and filament dropdown lists. These presets cannot be selected.")});
     t.checkbox("export_statistics", L("Export statistics with G-code"),

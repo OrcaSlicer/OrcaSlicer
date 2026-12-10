@@ -5,6 +5,7 @@
 #include "GUI_App.hpp"
 #include "GUI_Utils.hpp"
 #include "I18N.hpp"
+#include "IllustratedTipPopup.hpp"
 #include "KeyChord.hpp"
 #include "MainFrame.hpp"
 #include "Plater.hpp"
@@ -106,6 +107,8 @@ public:
         auto* sizer = new wxBoxSizer(wxVERTICAL);
         m_input     = new ::TextInput(this, name, wxEmptyString, wxEmptyString, wxDefaultPosition, wxSize(FromDIP(280), -1), wxTE_PROCESS_ENTER);
         m_input->Bind(wxEVT_TEXT_ENTER, [this](wxCommandEvent&) { EndModal(wxID_OK); });
+        set_illustrated_tooltip(m_input, _L("The group's button on the toolbar shows this name as its tooltip, and its list of icons "
+                                            "shows it as a title."));
         sizer->Add(m_input, 0, wxEXPAND | wxALL, FromDIP(12));
         auto* btns = new DialogButtons(this, {"OK", "Cancel"});
         btns->GetOK()->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { EndModal(wxID_OK); });
@@ -146,12 +149,18 @@ public:
 
         auto* sizer = new wxBoxSizer(wxVERTICAL);
         auto* hint  = new Label(this, _L("Uncheck an icon to hide it. Select a row and move it to change the order."));
+        set_illustrated_tooltip(hint, _L("The toolbar above the 3D view of the Prepare tab changes when you click OK. "
+                                         "Reset to default brings back the stock order, with every icon shown and no groups."));
         sizer->Add(hint, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, FromDIP(12));
 
         auto* lists = new wxBoxSizer(wxHORIZONTAL);
         add_actions(lists);
-        m_main_panel  = add_list(lists, _L("Object tools"));
-        m_gizmo_panel = add_list(lists, _L("Gizmos"));
+        m_main_panel  = add_list(lists, _L("Object tools"),
+                                 _L("The icons that act at once on the plate or the selected objects, such as Add, Arrange, Auto orient "
+                                    "and Split. A row moved up goes further left on the toolbar."));
+        m_gizmo_panel = add_list(lists, _L("Gizmos"),
+                                 _L("The tools that open a panel for the selected object, such as Move, Rotate, Cut and the painting "
+                                    "tools. A row moved up goes further left on the toolbar."));
         sizer->Add(lists, 1, wxEXPAND | wxALL, FromDIP(12));
 
         auto* btns = new DialogButtons(this, {L("Reset to default"), "OK", "Cancel"}, "", 1 /*left_aligned*/);
@@ -233,10 +242,12 @@ private:
         int                      headers{0};
     };
 
-    wxPanel* add_list(wxBoxSizer* lists, const wxString& title)
+    wxPanel* add_list(wxBoxSizer* lists, const wxString& title, const wxString& tooltip)
     {
         auto* column = new wxBoxSizer(wxVERTICAL);
-        column->Add(new Label(this, Label::Head_14, title), 0, wxBOTTOM, FromDIP(6));
+        auto* label  = new Label(this, Label::Head_14, title);
+        set_illustrated_tooltip(label, tooltip);
+        column->Add(label, 0, wxBOTTOM, FromDIP(6));
         auto* panel = new wxPanel(this);
         panel->SetBackgroundColour(*wxWHITE);
         panel->SetSizer(new wxBoxSizer(wxVERTICAL));
@@ -268,13 +279,22 @@ private:
         m_move_down->SetCanFocus(false);
         press_on_double_click(m_move_up);
         press_on_double_click(m_move_down);
+        set_illustrated_tooltip(m_rename_button, _L("Give the selected group another name. Double-clicking a group's name does the same."));
         // TRN Tooltip of the Move up button in the Customize Toolbar dialog. %1% is a key chord such as "Alt+Arrow Up".
-        m_move_up->SetToolTip(format_wxstr(_L("Move up (%1%)"), from_u8(move_up_key().display())));
+        set_illustrated_tooltip(m_move_up, format_wxstr(_L("Move the selected rows one place up, which moves their icons one place "
+                                                           "to the left on the toolbar. Shortcut: %1%"),
+                                                        from_u8(move_up_key().display())));
         // TRN Tooltip of the Move down button in the Customize Toolbar dialog. %1% is a key chord such as "Alt+Arrow Down".
-        m_move_down->SetToolTip(format_wxstr(_L("Move down (%1%)"), from_u8(move_down_key().display())));
+        set_illustrated_tooltip(m_move_down, format_wxstr(_L("Move the selected rows one place down, which moves their icons one "
+                                                             "place to the right on the toolbar. Shortcut: %1%"),
+                                                          from_u8(move_down_key().display())));
         // TRN Tooltip of the "Group" button. %1% and %2% are key names such as "Ctrl" and "Shift".
-        m_group_button->SetToolTip(format_wxstr(_L("%1%+click or %2%+click icons of one list to select several, then group them under one toolbar button."),
-                                                from_u8(KeyChord::modifier_name(wxMOD_CONTROL)), from_u8(KeyChord::modifier_name(wxMOD_SHIFT))));
+        set_illustrated_tooltip(m_group_button,
+                                format_wxstr(_L("%1%+click or %2%+click icons of one list to select several, then group them under one toolbar button."),
+                                             from_u8(KeyChord::modifier_name(wxMOD_CONTROL)), from_u8(KeyChord::modifier_name(wxMOD_SHIFT))),
+                                {{"app_ui/toolbar_group.gif", {}}});
+        set_illustrated_tooltip(m_ungroup_button, _L("Take the selected group apart, so each of its icons has a button of its own again. "
+                                                     "With only some of its icons selected, just those leave the group."));
         lists->Add(actions, 0, wxRIGHT, FromDIP(16));
     }
 
@@ -693,6 +713,9 @@ private:
 
         auto* check = new ::CheckBox(row);
         check->SetValue(shown);
+        set_illustrated_tooltip(check, model.kind == ToolbarRowKind::Header ? _L("Show or hide every icon of this group.") :
+                                       model.id == TOOLBAR_SEPARATOR_ID   ? _L("Show the separator line at this place on the toolbar.") :
+                                                                            _L("Show this icon on the toolbar. Uncheck it to hide the icon."));
         check->Bind(wxEVT_TOGGLEBUTTON, [this, key](wxCommandEvent& e) {
             toggle_box(key);
             e.Skip();
@@ -739,7 +762,7 @@ private:
             btn->SetPaddingSize(FromDIP(wxSize(2, 2)));
             btn->SetMinSize(FromDIP(wxSize(22, 22)));
             btn->SetCornerRadius(FromDIP(3));
-            btn->SetToolTip(tip);
+            set_illustrated_tooltip(btn, tip);
             // Mouse only: a focused arrow that gets disabled at the end of a list would hand the focus to
             // another control on Windows, and the next Space would act on that control.
             btn->SetCanFocus(false);
