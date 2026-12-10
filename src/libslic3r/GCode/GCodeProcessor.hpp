@@ -615,6 +615,8 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
         // reference them single-sourced. The MACHINE_*_GCODE_* emission (GCode.cpp, gated
         // enable_pre_heating) activates the usage-block builder.
         static const std::string Machine_Start_GCode_End_Tag;
+        static const std::string Filament_Change_GCode_Start_Tag;
+        static const std::string Filament_Change_GCode_End_Tag;
         static const std::string Machine_End_GCode_Start_Tag;
         static const std::string Nozzle_Change_Start_Tag;
         static const std::string Nozzle_Change_End_Tag;
@@ -1011,6 +1013,7 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
             };
 
             void process_pre_cooling_and_heating(TimeProcessor::InsertedLinesMap& inserted_operation_lines);
+            void set_min_temperature_when_ec(const std::vector<double> &values) { min_temperature_when_ec = values; }
             void build_extruder_free_blocks(const std::vector<ExtruderPreHeating::FilamentUsageBlock>& filament_usage_blocks, const std::vector<ExtruderPreHeating::ExtruderUsageBlcok>& extruder_usage_blocks);
 
             PreCoolingInjector(
@@ -1026,6 +1029,7 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
                 bool has_filament_switcher_,
                 const std::vector<int>& pre_cooling_temp_,
                 const std::vector<double>& cooling_rate_,
+                const std::vector<double>& cooling_rate_on_rack_,
                 const std::vector<double>& heating_rate_,
                 const std::vector<std::pair<unsigned int, unsigned int>>& skippable_blocks_,
                 const std::vector<int>& extruder_max_nozzle_count_,
@@ -1048,6 +1052,7 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
                 has_filament_switcher(has_filament_switcher_),
                 filament_pre_cooling_temps(pre_cooling_temp_),
                 cooling_rate(cooling_rate_),
+                cooling_rate_on_rack(cooling_rate_on_rack_),
                 heating_rate(heating_rate_),
                 skippable_blocks(skippable_blocks_),
                 extruder_max_nozzle_count(extruder_max_nozzle_count_),
@@ -1073,11 +1078,14 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
             const bool handle_hotend_as_extruder;
             const bool has_filament_switcher;
             const std::vector<double>& cooling_rate;
+            const std::vector<double>& cooling_rate_on_rack;
             const std::vector<double>& heating_rate;
             const std::vector<int>& filament_pre_cooling_temps; // target cooling temp during post extrusion
             const std::vector<std::pair<unsigned int, unsigned int>>& skippable_blocks;
             const std::vector<int>& extruder_max_nozzle_count;
             const std::vector<double>& filament_preheat_temperature_delta;
+            // Lowest temperature of a parked hotend per filament, negative for none. Set by the caller for rack printers.
+            std::vector<double> min_temperature_when_ec;
             const std::vector<double>& filament_max_temperature_drop_when_ec;
             const unsigned int machine_start_gcode_end_id;
             const unsigned int machine_end_gcode_start_id;
@@ -1299,9 +1307,11 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
         std::vector<std::string> m_filament_types;
         std::vector<double> m_nozzle_diameter;
         std::vector<double> m_hotend_cooling_rate{ 2.f };
+        std::vector<double> m_hotend_cooling_rate_on_rack{ 2.f };
         std::vector<double> m_hotend_heating_rate{ 2.f };
         std::vector<int> m_filament_pre_cooling_temp{ 0 };
         std::vector<double> m_filament_preheat_temperature_delta;
+        std::vector<double> m_min_temperature_when_ec;
         bool m_enable_pre_heating{ false };
         bool m_handle_hotend_as_extruder{ false };
         bool m_has_filament_switcher{ false };

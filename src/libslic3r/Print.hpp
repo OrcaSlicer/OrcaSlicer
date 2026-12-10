@@ -552,6 +552,10 @@ public:
 
     // BBS: returns 1-based indices of extruders used to print the first layer wall of objects
     std::vector<int>            object_first_layer_wall_extruders;
+    // Multi-diameter mode: the 1-based wall filament whose band is the lowest one resting on the bed, and the
+    // print_z of that band's top, where the brim of the object is printed. 0 when there is none.
+    int                         object_brim_filament = 0;
+    double                      object_brim_print_z  = 0.;
 
     // SoftFever
     size_t get_id() const { return m_id; }
@@ -577,11 +581,17 @@ public:
         const ConfigOptionResolver &old_config, const ConfigOptionResolver &new_config, const std::vector<t_config_option_key> &opt_keys);
     // If ! m_slicing_params.valid, recalculate.
     void                    update_slicing_parameters();
+    // Slicing parameters of a multi-diameter plate sliced straight for single_diameter_layering_nozzle
+    // (0 for the fine grid). update_slicing_parameters() stores them with Print::single_diameter_layering_nozzle().
+    SlicingParameters       compute_slicing_parameters(double single_diameter_layering_nozzle) const;
 
     static PrintObjectConfig object_config_from_model_object(const PrintObjectConfig &default_object_config, const ModelObject &object, size_t num_extruders, std::vector<int>& variant_index);
 
 private:
     void make_perimeters();
+    // Multi-diameter: plan which fine-grid layers every nozzle merges into one extrusion.
+    void compute_adaptive_merge_groups();
+    void combine_adaptive_infill();
     void prepare_infill();
     void infill();
     void ironing();
@@ -1105,6 +1115,15 @@ public:
     bool                finished() const override { return this->is_step_done(psGCodeExport); }
 
     bool                has_infinite_skirt() const;
+    // Multi-diameter mode: the print is sliced on the fine layer grid and merged per nozzle. As Bambu Studio, a
+    // plate whose filaments all print with one nozzle diameter is sliced straight at that nozzle's band height
+    // (see single_diameter_layering_nozzle()), so it never needs the merge.
+    bool                uses_multiple_nozzle_diameters() const;
+    // Multi-diameter mode: 0-based filaments the plate prints with (objects, supports, brim, prime tower).
+    std::vector<unsigned int> printed_filaments() const;
+    // Multi-diameter mode: the one nozzle diameter of a plate whose filaments all share it, 0 otherwise.
+    // Such a plate is sliced at the layer height the merged band of that nozzle would have.
+    double              single_diameter_layering_nozzle() const { return m_single_diameter_layering_nozzle; }
     bool                has_skirt() const;
     bool                has_brim() const;
     // True when the belt is tilted enough that the BELT plane, not the bed plane, is
@@ -1128,6 +1147,11 @@ public:
     double              skirt_first_layer_height() const;
     Flow                brim_flow() const;
     Flow                skirt_flow() const;
+    // Multi-diameter mode: the brim of an object is printed by its brim filament (1-based) at the top of that
+    // filament's first band, as tall as the band. brim_flow() outside the mode.
+    Flow                multi_diameter_brim_flow(const PrintObject &object, unsigned int filament_id) const;
+    // Multi-diameter mode: the skirt flow of one filament (1-based) on its own nozzle. skirt_flow() is the widest of them.
+    Flow                skirt_flow(unsigned int filament_id) const;
 
     std::vector<unsigned int> object_extruders() const;
     std::vector<unsigned int> support_material_extruders() const;
@@ -1196,6 +1220,9 @@ public:
 
     // Wipe tower support.
     bool                        has_wipe_tower() const;
+    // The prime tower ported from Bambu Studio 2.9.2 (MultiDiameter::WipeTower) builds the tower of
+    // multi-diameter mode and of every print of a rack printer (handle_hotend_as_extruder).
+    bool                        uses_rack_prime_tower() const;
     // Orca: has_wipe_tower() only says the prime tower is enabled for a plate that may change filaments.
     // This says the plate prints a tower whatever slicing finds; when false, whether it does depends on
     // the support that slicing generates.
@@ -1504,6 +1531,8 @@ private:
 
     void                _make_skirt();
     void                _make_wipe_tower();
+    // Multi-diameter mode: the tower that plans its Z ladder and line widths per nozzle diameter.
+    void                _make_multi_diameter_wipe_tower(unsigned int number_of_extruders, bool foundation_required);
     // Belt mode: route filament-change purging into the belt purge prism
     // (flush-into-objects) without generating a classic wipe tower.
     void                _plan_belt_purge();
@@ -1605,6 +1634,9 @@ private:
     PrintStatistics                         m_print_statistics;
     bool                                    m_support_used {false};
     bool                                    m_precise_z_height_overridden {false};
+    // Multi-diameter mode: see single_diameter_layering_nozzle(). Resolved by apply().
+    double                                  m_single_diameter_layering_nozzle {0.};
+    double                                  resolve_single_diameter_layering_nozzle() const;
     StatisticsByExtruderCount               m_statistics_by_extruder_count;
 
     std::vector<unsigned int> m_slice_used_filaments;

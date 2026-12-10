@@ -3436,6 +3436,8 @@ void TabPrint::build()
         optgroup = page->new_optgroup(L("Line width"), L"param_line_width");
         optgroup->append_single_option_line("line_width","quality_settings_line_width");
         optgroup->append_single_option_line("initial_layer_line_width","quality_settings_line_width#first-layer");
+        // Rack printers only, see ConfigManipulation::toggle_print_fff_options().
+        optgroup->append_single_option_line("initial_layer_infill_line_width","quality_settings_line_width#first-layer");
         optgroup->append_single_option_line("outer_wall_line_width","quality_settings_line_width#outer-wall");
         optgroup->append_single_option_line("inner_wall_line_width","quality_settings_line_width#inner-wall");
         optgroup->append_single_option_line("top_surface_line_width","quality_settings_line_width#top-surface");
@@ -3713,6 +3715,8 @@ void TabPrint::build()
         optgroup->append_single_option_line("initial_layer_travel_acceleration", "speed_settings_acceleration#initial-layer-travel", 0);
         optgroup->append_single_option_line("top_surface_acceleration", "speed_settings_acceleration#top-surface", 0);
         optgroup->append_single_option_line("travel_acceleration", "speed_settings_acceleration#travel", 0);
+        // Rack printers only, see ConfigManipulation::toggle_print_fff_options().
+        optgroup->append_single_option_line("travel_short_distance_acceleration", "speed_settings_acceleration#travel", 0);
         optgroup->append_single_option_line("accel_to_decel_enable", "speed_settings_acceleration#enable-accel-to-decel");
         optgroup->append_single_option_line("accel_to_decel_factor", "speed_settings_acceleration#accel-to-decel");
 
@@ -3806,6 +3810,8 @@ void TabPrint::build()
         optgroup = page->new_optgroup(L("Prime tower"), L"param_tower");
         optgroup->append_single_option_line("enable_prime_tower", "multimaterial_settings_prime_tower");
         optgroup->append_single_option_line("prime_tower_skip_points", "multimaterial_settings_prime_tower#skip-points");
+        optgroup->append_single_option_line("prime_tower_line_width", "multimaterial_settings_prime_tower");
+        optgroup->append_single_option_line("prime_tower_line_ironing", "multimaterial_settings_prime_tower");
         optgroup->append_single_option_line("enable_tower_interface_features", "multimaterial_settings_prime_tower#enable-tower-interface-features");
         optgroup->append_single_option_line("enable_tower_interface_cooldown_during_tower", "multimaterial_settings_prime_tower#cool-down-from-interface-boost-during-prime-tower");
         optgroup->append_single_option_line("prime_tower_enable_framework", "multimaterial_settings_prime_tower#internal-ribs");

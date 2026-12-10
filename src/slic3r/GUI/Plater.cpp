@@ -2232,6 +2232,8 @@ std::optional<NozzleOption> Sidebar::priv::get_nozzle_options(MachineObject* obj
                         std::vector<NozzleVolumeType> reset_types{nvtStandard, nvtHighFlow};
                         if (extruder_supports_tpu_high_flow(preset_bundle, extruder_id))
                             reset_types.push_back(nvtTPUHighFlow);
+                        if (get_extruder_supported_nozzle_volume_types(preset_bundle->printers.get_edited_preset().config, extruder_id).count(nvtTPU285))
+                            reset_types.push_back(nvtTPU285);
                         for (NozzleVolumeType vt : reset_types) {
                             volume_type = vt;
                             setExtruderNozzleCount(preset_bundle, extruder_id, volume_type, nozzle_count, clear_all);
@@ -6233,10 +6235,13 @@ std::map<int, DynamicPrintConfig> Sidebar::build_filament_ams_list(MachineObject
     for (auto ams : list) {
         int ams_id   = std::stoi(ams.first);
         int extruder = ams.second->GetExtruderId() ? 0 : 0x10000; // Main (first) extruder at right
+        const bool is_ams_3p = ams.second->GetAmsType() == DevAmsType::ZMULTI_B;
         for (auto tray : ams.second->GetTrays()) {
-            int  slot_id = std::stoi(tray.first);
-            filament_ams_list.emplace(extruder + (ams_id * 4 + slot_id),
-                                      build_tray_config(*tray.second, get_ams_name(ams_id, slot_id), std::to_string(ams_id), std::to_string(slot_id)));
+            const int slot_id = std::stoi(tray.first);
+            const int tray_index = is_ams_3p ? AMS_3P_TRAY_INDEX_OFFSET + slot_id : ams_id * 4 + slot_id;
+            const std::string name = is_ams_3p ? into_u8(ams.second->GetDisplayName()) + "-" + std::to_string(slot_id + 1)
+                                               : get_ams_name(ams_id, slot_id);
+            filament_ams_list.emplace(extruder + tray_index, build_tray_config(*tray.second, name, ams.first, tray.first));
         }
     }
     return filament_ams_list;
@@ -8082,7 +8087,9 @@ Plater::priv::priv(Plater *q, MainFrame *main_frame)
         "wipe_tower_wall_type", "wipe_tower_extra_rib_length","wipe_tower_rib_width","wipe_tower_fillet_wall",
         "wipe_tower_filament",
         "best_object_pos",  "master_extruder_id",
-        "is_imex"
+        "is_imex",
+        // Picks the coordinate grid of hotend rack printers in set_bed_shape().
+        "handle_hotend_as_extruder"
         }))
     , sidebar(new Sidebar(q))
     , notification_manager(std::make_unique<NotificationManager>(q))
@@ -15675,6 +15682,10 @@ void Plater::priv::set_bed_shape(const Pointfs       &shape,
         SCALING_FACTOR = SCALING_FACTOR_INTERNAL;
     else
         SCALING_FACTOR = SCALING_FACTOR_INTERNAL_LARGE_PRINTER;
+    // Hotend rack printers are sliced on the coordinate grid of Bambu Studio, as in the CLI.
+    // Read the edited printer preset: the plater config may not have received the printer keys yet at start-up.
+    if (const PresetBundle *bundle = wxGetApp().preset_bundle; bundle != nullptr)
+        SCALING_FACTOR = printer_scaling_factor(bundle->printers.get_edited_preset().config, SCALING_FACTOR);
 
     //BBS: add shape position
     Vec2d shape_position = partplate_list.get_current_shape_position();
@@ -22604,7 +22615,9 @@ void Plater::on_config_change(const DynamicPrintConfig &config)
             || opt_key == "bed_exclude_volumes" || opt_key == "extruder_bed_exclude_volumes" || opt_key == "extruder_offset"
             || opt_key == "bed_custom_texture" || opt_key == "bed_custom_model"
             || opt_key == "extruder_clearance_height_to_lid"
-            || opt_key == "extruder_clearance_height_to_rod") {
+            || opt_key == "extruder_clearance_height_to_rod"
+            // picks the coordinate grid in set_bed_shape()
+            || opt_key == "handle_hotend_as_extruder") {
             bed_shape_changed = true;
             update_scheduled = true;
         }

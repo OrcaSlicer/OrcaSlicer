@@ -33,6 +33,7 @@ struct NozzleInfo
     NozzleVolumeType volume_type;
     int              extruder_id{-1}; // logical extruder id
     int              group_id{-1};    // logical nozzle id
+    bool             installed{true}; // false for a rack slot the printer reports as empty
 
     std::string serialize() const;
 

@@ -9,6 +9,7 @@
 #include <iostream>
 #include <map>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <limits>
 #include <math.h>
@@ -50,10 +51,40 @@ static constexpr int    arc_fit_size = 20;
 enum class LimitFlow { None, LimitPrintFlow, LimitRammingFlow, LimitRammingFlowNC};//nc:nozzle change
 static const std::map<float, float> nozzle_diameter_to_nozzle_change_width{{0.2f, 0.5f}, {0.4f, 1.0f}, {0.6f, 1.2f}, {0.8f, 1.4f}};
 
+static std::vector<float> parse_wipe_speed_factors(std::string_view curve)
+{
+    std::vector<float> factors;
+    while (!curve.empty()) {
+        const auto separator = curve.find(',');
+        auto token = curve.substr(0, separator);
+        const auto first = token.find_first_not_of(" \t");
+        if (first == std::string_view::npos)
+            return {};
+        token = token.substr(first, token.find_last_not_of(" \t") - first + 1);
+        size_t parsed = 0;
+        const double value = string_to_double_decimal_point(token, &parsed);
+        if (parsed != token.size() || !std::isfinite(value))
+            return {};
+        factors.push_back(float(std::clamp(value, 0.01, 5.)));
+        if (separator == std::string_view::npos)
+            return factors;
+        curve.remove_prefix(separator + 1);
+    }
+    return {};
+}
+
 bool wipe_tower_sparse_layers_skipped(const PrintConfig &config)
 {
     return config.wipe_tower_no_sparse_layers.value && config.timelapse_type.value != TimelapseType::tlSmooth &&
            ! config.enable_wrapping_detection.value;
+}
+
+double prime_tower_side_scrape_margin(const PrintConfig &config)
+{
+    // The prime tower of the rack printers scrapes in single-diameter prints as well, see Print::uses_rack_prime_tower().
+    if (! (config.multi_nozzle_diameter_mode.value || config.handle_hotend_as_extruder.value) || ! config.prime_tower_side_scrape.value)
+        return 0.;
+    return std::max(0., config.prime_tower_side_scrape_wall_gap.value + config.prime_tower_side_scrape_length.value);
 }
 
 bool wipe_tower_layer_is_sparse(const std::vector<WipeTower::ToolChangeResult> &layer_tool_changes)
@@ -1735,11 +1766,11 @@ float WipeTower::get_auto_brim_by_height(float max_height) {
     return 8.f;
 }
 
-float WipeTower::estimate_brim_real_width(float brim_width, float nozzle_diameter, float first_layer_height, bool type2)
+float WipeTower::estimate_brim_real_width(float brim_width, float nozzle_diameter, float first_layer_height, bool type2, float configured_line_width)
 {
     if (brim_width <= 0.f)
         return brim_width;
-    const float spacing = nozzle_diameter * 1.25f - first_layer_height * float(1. - M_PI_4); // Width_To_Nozzle_Ratio
+    const float spacing = perimeter_width(nozzle_diameter, configured_line_width) - first_layer_height * float(1. - M_PI_4);
     if (spacing <= EPSILON)
         return brim_width;
     const int loops_num = int((brim_width + spacing / 2.f) / spacing);
@@ -1757,11 +1788,11 @@ float WipeTower::nozzle_change_perimeter_width(float nozzle_diameter)
     return it != nozzle_diameter_to_nozzle_change_width.end() ? it->second : 2.f * nozzle_diameter * 1.25f;
 }
 
-float WipeTower::estimate_tower_blocks_depth(const std::vector<PurgeEstimate> &purges, float width, float layer_height, float nozzle_diameter, float extra_spacing)
+float WipeTower::estimate_tower_blocks_depth(const std::vector<PurgeEstimate> &purges, float width, float layer_height, float nozzle_diameter, float extra_spacing, float configured_line_width)
 {
     if (purges.empty() || layer_height < EPSILON || nozzle_diameter < EPSILON)
         return 0.f;
-    const float pw         = nozzle_diameter * 1.25f; // Width_To_Nozzle_Ratio
+    const float pw         = perimeter_width(nozzle_diameter, configured_line_width);
     const float ncpw       = nozzle_change_perimeter_width(nozzle_diameter);
     const float line_width = width - 2.f * pw;
     if (line_width <= EPSILON)
@@ -1813,13 +1844,13 @@ float WipeTower::rib_footprint_side(float width, float depth, float rib_width, f
     return std::max(width, depth) + 2.f * per_side;
 }
 
-float WipeTower::estimate_rib_tower_bbox_side(const std::vector<PurgeEstimate> &purges, float width, float layer_height, float nozzle_diameter, float extra_spacing, float rib_width, float extra_rib_length, float max_height)
+float WipeTower::estimate_rib_tower_bbox_side(const std::vector<PurgeEstimate> &purges, float width, float layer_height, float nozzle_diameter, float extra_spacing, float rib_width, float extra_rib_length, float max_height, float configured_line_width)
 {
     if (purges.empty() || width < EPSILON || layer_height < EPSILON || nozzle_diameter < EPSILON)
         return 0.f;
-    const float pw     = nozzle_diameter * 1.25f; // Width_To_Nozzle_Ratio
-    const float square = align_ceil(std::sqrt(estimate_tower_blocks_depth(purges, width, layer_height, nozzle_diameter, extra_spacing) * width), pw);
-    const float depth  = estimate_tower_blocks_depth(purges, square, layer_height, nozzle_diameter, extra_spacing);
+    const float pw     = perimeter_width(nozzle_diameter, configured_line_width);
+    const float square = align_ceil(std::sqrt(estimate_tower_blocks_depth(purges, width, layer_height, nozzle_diameter, extra_spacing, configured_line_width) * width), pw);
+    const float depth  = estimate_tower_blocks_depth(purges, square, layer_height, nozzle_diameter, extra_spacing, configured_line_width);
     return rib_footprint_side(square, depth, rib_width, extra_rib_length, max_height);
 }
 
@@ -1995,6 +2026,7 @@ WipeTower::WipeTower(const PrintConfig& config, int plate_idx, Vec3d plate_origi
     m_wrapping_detection_layers(config.wrapping_detection_layers.value && (config.wrapping_exclude_area.values.size() > 2)),
     m_slice_used_filaments(slice_used_filaments.size()),
     m_is_multi_extruder(config.nozzle_diameter.size() > 1),
+    m_handle_hotend_as_extruder(config.handle_hotend_as_extruder.value),
     m_use_gap_wall(config.prime_tower_skip_points.value),
     // Orca: rib-wall options live under wipe_tower_* names and the wall type is an enum
     m_use_rib_wall(config.wipe_tower_wall_type.value == WipeTowerWallType::wtwRib),
@@ -2005,10 +2037,12 @@ WipeTower::WipeTower(const PrintConfig& config, int plate_idx, Vec3d plate_origi
     m_tower_framework(config.prime_tower_enable_framework.value),
     // Orca: prime_tower_max_speed is named wipe_tower_max_purge_speed (same default/min)
     m_max_speed((float)config.wipe_tower_max_purge_speed.value*60.f),
+    m_wipe_feedrate_factor(float(config.prime_tower_feedrate_factor.value)),
     m_accel_to_decel_enable(config.accel_to_decel_enable.value),
     m_accel_to_decel_factor(config.accel_to_decel_factor.value),
     m_printable_height(config.extruder_printable_height.values),
     m_flat_ironing(config.prime_tower_flat_ironing.value),
+    m_line_ironing(config.prime_tower_line_ironing.value),
     m_enable_tower_interface_features(config.enable_tower_interface_features.value),
     m_physical_extruder_map(config.physical_extruder_map.values),
     m_enable_arc_fitting(config.enable_arc_fitting.value == ArcFittingMode::Enabled)
@@ -2020,6 +2054,9 @@ WipeTower::WipeTower(const PrintConfig& config, int plate_idx, Vec3d plate_origi
     m_filaments_change_length.second = config.filament_change_length_nc.values;
     m_hotend_heating_rate            = config.hotend_heating_rate.values;
     m_hotend_cooling_rate            = config.hotend_cooling_rate.values;
+    const float max_x = config.machine_max_speed_x.values.empty() ? 500.f : float(config.machine_max_speed_x.values.front());
+    const float max_y = config.machine_max_speed_y.values.empty() ? 500.f : float(config.machine_max_speed_y.values.front());
+    m_machine_max_wipe_speed = std::min(max_x, max_y) * 60.f;
     m_flat_ironing = (m_flat_ironing && m_use_gap_wall);
     // Orca: default/initial-layer/travel acceleration are object-scope options here (PrintConfig
     // members in BBS), so Print pushes the resolved columns in via set_accelerations() instead of
@@ -2124,6 +2161,8 @@ void WipeTower::set_extruder(size_t idx, const PrintConfig& config)
     }
 
     float max_vol_speed = float(config.filament_max_volumetric_speed.get_at(idx));
+    if (m_handle_hotend_as_extruder && !config.filament_prime_tower_speed_factor_curve.values.empty())
+        m_filpar[idx].wipe_speed_factors = parse_wipe_speed_factors(config.filament_prime_tower_speed_factor_curve.get_at(idx));
     if (max_vol_speed!= 0.f)
         m_filpar[idx].max_e_speed = (max_vol_speed / filament_area());
 
@@ -2181,12 +2220,12 @@ void WipeTower::set_extruder(size_t idx, const PrintConfig& config)
         if (!config.filament_ramming_travel_time.is_nil(idx)) m_filpar[idx].ramming_travel_time.first = float(config.filament_ramming_travel_time.get_at(idx));
         if (!config.filament_ramming_travel_time_nc.is_nil(idx)) m_filpar[idx].ramming_travel_time.second = float(config.filament_ramming_travel_time_nc.get_at(idx));
     }
-    m_perimeter_width = nozzle_diameter * Width_To_Nozzle_Ratio; // all extruders are now assumed to have the same diameter
+    m_perimeter_width = perimeter_width(nozzle_diameter, float(config.prime_tower_line_width.value));
     // Orca: custom presets may use nozzle diameters outside the BBS table; fall back to the
     // previous 2*perimeter_width rule (identical to the table for 0.4) instead of throwing.
     {
         auto nc_width_it = nozzle_diameter_to_nozzle_change_width.find(nozzle_diameter);
-        m_nozzle_change_perimeter_width = nc_width_it != nozzle_diameter_to_nozzle_change_width.end() ? nc_width_it->second : 2.f * m_perimeter_width;
+        m_nozzle_change_perimeter_width = nc_width_it != nozzle_diameter_to_nozzle_change_width.end() ? nc_width_it->second : 2.f * perimeter_width(nozzle_diameter, 0.f);
     }
     // BBS: remove useless config
 #if 0
@@ -3155,7 +3194,9 @@ void WipeTower::plan_toolchange(float z_par, float layer_height_par, unsigned in
     if (width <= EPSILON)
         return;
     int   layer_id    = static_cast<int>(m_plan.size()) - 1;
-    float wipe_volume = is_same_extruder(old_tool, new_tool, layer_id) && !is_same_nozzle(old_tool, new_tool, layer_id) ? wipe_volume_nc : wipe_volume_ec;
+    // A rack swap uses a complete hotend, even when both hotends share the same extruder drive.
+    const bool carousel_change = !m_handle_hotend_as_extruder && is_same_extruder(old_tool, new_tool, layer_id) && !is_same_nozzle(old_tool, new_tool, layer_id);
+    const float wipe_volume = carousel_change ? wipe_volume_nc : wipe_volume_ec;
     // BBS: remove old filament ramming and first line
 #if 0
 	float length_to_extrude = volume_to_length(0.25f * std::accumulate(m_filpar[old_tool].ramming_speed.begin(), m_filpar[old_tool].ramming_speed.end(), 0.f),
@@ -4254,7 +4295,7 @@ void WipeTower::toolchange_wipe_new(WipeTowerWriter &writer, const box_coordinat
     const float &xl = cleaning_box.ld.x();
     const float &xr = cleaning_box.rd.x();
     bool         should_flat_ironging = m_flat_ironing;
-    bool         should_line_ironing  = true;
+    bool         should_line_ironing  = m_line_ironing;
     if (!m_contact_ironing && solid_tool_toolchange) {
         should_flat_ironging     = false;
         should_line_ironing = false;
@@ -4268,31 +4309,33 @@ void WipeTower::toolchange_wipe_new(WipeTowerWriter &writer, const box_coordinat
         dy = m_perimeter_width;
     x_to_wipe                = solid_tool_toolchange ? std::numeric_limits<float>::max(): x_to_wipe;
     float target_speed       = is_first_layer() ? std::min(m_first_layer_speed * 60.f, m_max_speed) : m_max_speed;
+    const auto &filament = m_filpar[m_current_tool];
+    if (m_handle_hotend_as_extruder && !is_first_layer() && m_extrusion_flow > 0.f &&
+        m_machine_max_wipe_speed > 0.f && m_wipe_feedrate_factor > 0.f && std::isfinite(m_wipe_feedrate_factor))
+        target_speed = std::min(60.f * filament.max_e_speed / m_extrusion_flow * m_wipe_feedrate_factor, m_machine_max_wipe_speed);
     target_speed             = solid_tool_toolchange ? m_contact_speed : target_speed;
-    const std::vector<float> WipeSpeedMap{0.33f * target_speed, 0.375f * target_speed, 0.458f * target_speed, 0.875f * target_speed,
-                                                       std::min(target_speed, 0.875f * target_speed + 50.f)};
-    float                    wipe_speed = WipeSpeedMap[0];
+    std::vector<float> wipe_speeds{0.33f * target_speed, 0.375f * target_speed, 0.458f * target_speed, 0.875f * target_speed,
+                                   std::min(target_speed, 0.875f * target_speed + 50.f)};
+    if (!filament.wipe_speed_factors.empty()) {
+        wipe_speeds.clear();
+        for (const float factor : filament.wipe_speed_factors)
+            wipe_speeds.push_back(target_speed * factor);
+    }
+    const auto speed_for_line = [&wipe_speeds](size_t line) { return wipe_speeds[std::min(line, wipe_speeds.size() - 1)]; };
+    float wipe_speed = speed_for_line(0);
 
     m_left_to_right = ((m_cur_layer_id + 3) % 4 >= 2);
 
     bool is_from_up = (m_cur_layer_id % 2 == 1);
 
-    auto estimate_time_kernel = [&WipeSpeedMap,&xr,&xl](int n) {
-        float time = std::numeric_limits<float>::max();
-        float one_line_len = xr - xl;
-        if (n <= 1)
-            time = one_line_len / WipeSpeedMap[0];
-        else if (n <= 2)
-            time = one_line_len / WipeSpeedMap[0] + one_line_len / WipeSpeedMap[1];
-        else if (n <= 3)
-            time = one_line_len / WipeSpeedMap[0] + one_line_len / WipeSpeedMap[1] + one_line_len / WipeSpeedMap[2];
-        else if (n <= 4)
-            time = one_line_len / WipeSpeedMap[0] + one_line_len / WipeSpeedMap[1] + one_line_len / WipeSpeedMap[2] + one_line_len / WipeSpeedMap[3];
-        else {
-            time = one_line_len / WipeSpeedMap[0] + one_line_len / WipeSpeedMap[1] + one_line_len / WipeSpeedMap[2] + one_line_len / WipeSpeedMap[3];
-            time += (n - 4) * one_line_len / WipeSpeedMap[4];
-        }
-        return time * 60.f;
+    auto estimate_time_kernel = [&wipe_speeds, &xr, &xl](int n) {
+        const size_t lines = size_t(std::max(1, n));
+        const size_t ramp_lines = std::min(lines, wipe_speeds.size() - 1);
+        const float line_length = xr - xl;
+        float time = 0.f;
+        for (size_t line = 0; line < ramp_lines; ++line)
+            time += line_length / wipe_speeds[line];
+        return (time + (lines - ramp_lines) * line_length / wipe_speeds.back()) * 60.f;
     };
     auto estimate_wipe_time = [&estimate_time_kernel, & cleaning_box, &x_to_wipe, &xr, &xl, &dy, &solid_tool_toolchange](int begin_line) -> float {
         int                      n            = std::ceil(x_to_wipe / (xr - xl));
@@ -4338,7 +4381,7 @@ void WipeTower::toolchange_wipe_new(WipeTowerWriter &writer, const box_coordinat
 
 
     for (int i = 0; true; ++i) {
-        if (i < WipeSpeedMap.size()) wipe_speed = WipeSpeedMap[i] * speed_factor;
+        wipe_speed = speed_for_line(size_t(i)) * speed_factor;
 
         bool need_change_flow = need_thick_bridge_flow(writer.y());
         // BBS: check the bridging area and use the bridge flow

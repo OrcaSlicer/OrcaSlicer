@@ -203,14 +203,17 @@ int reorder_filaments_for_minimum_flush_volume(const std::vector<unsigned int> &
 
 // Order filaments within a per-nozzle grouping result (multi-nozzle extruders). Threads a
 // NozzleStatusRecorder describing the initial physical nozzle occupancy so the reorder can reward
-// keeping an already-loaded filament in place.
+// keeping an already-loaded filament in place. On a layer the nozzles of an extruder start with the one that printed last
+// on the layer below; last_nozzle_first keeps the others in ascending order after it, as Bambu Studio 2.9.2 does for rack
+// printers, instead of rotating the whole order.
 int reorder_filaments_for_multi_nozzle_extruder(const std::vector<unsigned int>& filament_lists,
                                                 const MultiNozzleUtils::LayeredNozzleGroupResult& nozzle_group_result,
                                                 const std::vector<std::vector<unsigned int>>& layer_filaments,
                                                 const std::vector<FlushMatrix>& flush_matrix,
                                                 const std::function<bool(int,std::vector<int>&)> get_custom_seq,
                                                 std::vector<std::vector<unsigned int>> * filament_sequences,
-                                                const MultiNozzleUtils::NozzleStatusRecorder& initial_status = {});
+                                                const MultiNozzleUtils::NozzleStatusRecorder& initial_status = {},
+                                                bool last_nozzle_first = false);
 
 }
 #endif // !TOOL_ORDER_UTILS_HPP

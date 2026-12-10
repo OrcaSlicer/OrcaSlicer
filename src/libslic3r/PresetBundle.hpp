@@ -3,6 +3,7 @@
 
 #include "Config.hpp"
 #include "Preset.hpp"
+#include "NozzleInventory.hpp"
 #include "PresetCacheFormat.hpp"
 #include "AppConfig.hpp"
 #include "PrintConfig.hpp"
@@ -366,6 +367,19 @@ public:
     //BBS: add function to generate differed preset for save
     //the pointer should be freed by the caller
     Preset* get_preset_differed_for_save(Preset& preset);
+    struct FilamentNozzleOption {
+        std::string diameter;
+        NozzleVolumeType volume_type;
+        std::string filament_preset;
+    };
+    std::vector<FilamentNozzleOption> filament_nozzle_options(size_t filament_index) const;
+    bool set_filament_nozzle(size_t filament_index, const std::string &diameter, NozzleVolumeType volume_type);
+    void seed_filament_nozzles_for_multi_diameter(const std::string &fallback_diameter);
+    void stamp_process_nozzle_diameter_mode();
+    void stamp_printer_nozzle_diameter_mode();
+    // Pin to BS's canonical system printer/process. Returns false without changing the gate
+    // when the required presets are missing. GUI callers handle dirty presets before calling.
+    bool set_multi_nozzle_diameter_mode(bool enabled);
     int get_differed_values_to_update(Preset& preset, std::map<std::string, std::string>& key_values);
 
 
@@ -422,6 +436,7 @@ public:
         Collection                      prints, filaments, printers;
         std::vector<std::string>        filament_presets;
         DynamicPrintConfig              project_config;
+        NozzleInventory::Snapshot        nozzle_inventory;
         std::vector<std::map<int, int>> extruder_ams_counts;
     };
     // Nothing while project-embedded presets exist: a restore drops them, which would lose a loaded project's presets.
@@ -532,6 +547,7 @@ public:
     // they are being serialized / deserialized from / to the .amf, .3mf, .config, .gcode,
     // and they are being used by slicing core.
     DynamicPrintConfig          project_config;
+    NozzleInventory             nozzle_inventory{project_config};
 
     // There will be an entry for each system profile loaded,
     // and the system profiles will point to the VendorProfile instances owned by PresetBundle::vendors.

@@ -52,6 +52,29 @@ namespace Slic3r
         return weighted_color_cost + (filament_id_match ? 0 : 1);
     }
 
+    static bool filament_diameter_matches_nozzle_volume(const FilamentGroupUtils::FilamentInfo &filament,
+                                                        NozzleVolumeType volume_type)
+    {
+        if (filament.diameter <= 0.f)
+            return true;
+        const bool uses_285_filament = filament.diameter > 2.5f;
+        const bool uses_285_path     = volume_type == NozzleVolumeType::nvtTPU285;
+        return uses_285_filament == uses_285_path;
+    }
+
+    static bool filament_matches_nozzle(const FilamentGroupContext &ctx, unsigned int filament,
+                                        const MultiNozzleUtils::NozzleInfo &nozzle)
+    {
+        if (!nozzle.installed)
+            return false;
+        const auto &selected = ctx.model_info.selected_nozzle_diameters;
+        if (!selected.empty() && (filament >= selected.size() ||
+            (!selected[filament].empty() && selected[filament] != nozzle.diameter)))
+            return false;
+        return filament >= ctx.model_info.filament_info.size() ||
+               filament_diameter_matches_nozzle_volume(ctx.model_info.filament_info[filament], nozzle.volume_type);
+    }
+
     // clear the array and heap,save the groups in heap to the array
     static void change_memoryed_heaps_to_arrays(MemoryedGroupHeap& heap,const int total_filament_num,const std::vector<unsigned int>& used_filaments, std::vector<std::vector<int>>& arrs)
     {
@@ -339,6 +362,16 @@ namespace Slic3r
                 groups_count[g_id]++;
             }
 
+            // Orca: ordinary unprintable limits are preferences here; filament
+            // diameter is a physical constraint and must never be relaxed.
+            bool diameter_matches = true;
+            for (int i = 0; i < n; ++i)
+                if (!filament_matches_nozzle(ctx, used_filaments[i], ctx.nozzle_info.nozzle_list[used_labels[i]])) {
+                    diameter_matches = false;
+                    break;
+                }
+            if (!diameter_matches) continue;
+
             // Hash dedup
             group_hashs.clear();
             for (auto& nf : nozzles_filaments) {
@@ -349,7 +382,7 @@ namespace Slic3r
                 group_hashs.emplace_back(gh);
             }
             std::sort(group_hashs.begin(), group_hashs.end());
-            if (group_set.find(group_hashs) != group_set.end()) continue;
+            if (ctx.model_info.selected_nozzle_diameters.empty() && group_set.find(group_hashs) != group_set.end()) continue;
             group_set.insert(group_hashs);
 
             // Prefer level
@@ -955,6 +988,12 @@ namespace Slic3r
     std::vector<int> FilamentGroup::calc_min_flush_group(int* cost)
     {
         auto used_filaments = collect_sorted_used_filaments(ctx.model_info.layer_filaments);
+        for (unsigned int filament : used_filaments)
+            if ((filament < ctx.model_info.filament_info.size() || !ctx.model_info.selected_nozzle_diameters.empty()) &&
+                std::none_of(ctx.nozzle_info.nozzle_list.begin(), ctx.nozzle_info.nozzle_list.end(), [&](const MultiNozzleUtils::NozzleInfo &nozzle) {
+                    return filament_matches_nozzle(ctx, filament, nozzle);
+                }))
+                throw FilamentGroupException(FilamentGroupException::ConflictLimits, "No nozzle supports the filament diameter.");
         int n = (int)used_filaments.size();
         int k = (int)ctx.nozzle_info.nozzle_list.size();
 
@@ -1106,6 +1145,10 @@ namespace Slic3r
 
     std::vector<int> FilamentGroup::calc_filament_group_for_match(int* cost)
     {
+        // Orca's colour matcher works in extruder space and cannot distinguish rack diameters.
+        // Use the constrained nozzle solver until diameter-aware loaded-nozzle matching is ported.
+        if (!ctx.model_info.selected_nozzle_diameters.empty())
+            return calc_filament_group_for_flush(cost);
         using namespace FlushPredict;
         constexpr int SupportPreferScore = 3;
 
@@ -1319,6 +1362,20 @@ namespace Slic3r
         std::vector<std::vector<int>> memoryed_maps = this->m_memoryed_groups;
         memoryed_maps.insert(memoryed_maps.begin(), ret);
 
+        // The k-medoids fallback also relaxes limits when no feasible match is
+        // found. Do not pass such a diameter mismatch to the AMS colour selector.
+        memoryed_maps.erase(std::remove_if(memoryed_maps.begin(), memoryed_maps.end(), [&](const std::vector<int> &map) {
+            for (unsigned int filament : used_filaments) {
+                if (ctx.model_info.selected_nozzle_diameters.empty() && filament >= ctx.model_info.filament_info.size()) continue;
+                if (filament >= map.size() || map[filament] < 0 || size_t(map[filament]) >= ctx.nozzle_info.nozzle_list.size() ||
+                    !filament_matches_nozzle(ctx, filament, ctx.nozzle_info.nozzle_list[map[filament]]))
+                    return true;
+            }
+            return false;
+        }), memoryed_maps.end());
+        if (memoryed_maps.empty())
+            throw FilamentGroupException(FilamentGroupException::ConflictLimits, "No grouping supports the filament diameter.");
+
         std::vector<FilamentGroupUtils::FilamentInfo> used_filament_info;
         for (auto f : used_filaments) {
             used_filament_info.emplace_back(ctx.model_info.filament_info[f]);
@@ -1394,6 +1451,7 @@ namespace Slic3r
                 auto nozzle_info = ctx.nozzle_info.nozzle_list[nozzle_idx];
 
                 if(std::find(unexpected_extruders.begin(), unexpected_extruders.end(), nozzle_info.extruder_id)!= unexpected_extruders.end() || (expected_volume!=nvtHybrid && expected_volume != nozzle_info.volume_type) ||
+                  !filament_matches_nozzle(ctx, used_filaments[fidx], nozzle_info) ||
                   (unprintable_volumes.count(nozzle_info.volume_type) != 0))
                     unprintable_nozzles.push_back(nozzle_idx);
             }
@@ -1424,6 +1482,9 @@ namespace Slic3r
 
     std::vector<FilamentPlanRes> plan_filament_nozzle_mapping_and_order(const FilamentGroupContext &ctx)
     {
+        if (!ctx.model_info.selected_nozzle_diameters.empty())
+            throw FilamentGroupException(FilamentGroupException::ConflictLimits, "Multi-diameter dynamic nozzle mapping is not available.");
+
         std::vector<FilamentPlanRes> res;
 
         // right nodes: nozzles

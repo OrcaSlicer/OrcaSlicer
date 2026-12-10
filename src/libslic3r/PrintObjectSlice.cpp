@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <boost/log/trivial.hpp>
+#include <cstdint>
 #include <limits>
 
 #include <cstddef>
@@ -10,6 +11,7 @@
 #include <math.h>
 #include <cmath>
 #include <iterator>
+#include <string>
 #include <tbb/parallel_for.h>
 #include <vector>
 #include <utility>
@@ -28,6 +30,7 @@
 #include "Point.hpp"
 #include "Polygon.hpp"
 #include "Print.hpp"
+#include "AdaptiveLayerMerge.hpp"
 #include "BeltTransform.hpp"
 #include "BeltSliceStrategy.hpp"
 #include "Geometry.hpp"
@@ -1107,12 +1110,707 @@ void PrintObject::slice()
     this->set_done(posSlice);
 }
 
+// Ported from Bambu Studio 2.9.2 (PrintObjectSlice.cpp), multi-diameter mode.
+// A nozzle coarser than the finest one on the plate does not print every layer: it covers a whole band of
+// them with a single extrusion shaped like the band's top layer. Painting, however, is done in object space
+// and knows nothing about that. Paint that never reaches a band top would be decimated away together with
+// the layers it sits on, leaving a void that nobody fills, while paint that does reach one silently owns
+// the layers underneath, where a finer nozzle would otherwise lay a second colour into the same Z.
+//
+// Both are settled here, before the paint is cut into regions, by making each coarse extruder's paint
+// constant across its own bands: empty on the band top means the paint is dropped and the area falls back
+// to whoever owned it before painting, which is what never having painted it looks like. A coarse colour
+// left thinner than its nozzle can extrude is finally handed to a neighbouring colour.
+//
+// The bands of one nozzle never share a layer, and a band reads and writes only the layers it covers, so the
+// bands of one extruder (one diameter in the base pass) are settled in parallel. Extruders still go one after
+// the other: a later one trims what an earlier one has claimed.
+static void normalize_mm_segmentation_to_layer_bands(PrintObject &print_object,
+                                                     std::vector<std::vector<ExPolygons>> &segmentation,
+                                                     const std::function<void()> &throw_on_cancel)
+{
+    auto area_mm2 = [](const ExPolygons &expolygons) {
+        return ::Slic3r::area(expolygons) * SCALING_FACTOR * SCALING_FACTOR;
+    };
+    auto printable_pieces = [](ExPolygons pieces, double diameter) {
+        return adaptive_printable_pieces(std::move(pieces), diameter);
+    };
+
+    const size_t layer_count = segmentation.size();
+    // Enter only when the print uses the adaptive diameter ladder. A single coarse filament may pass this
+    // gate, but without a second painted diameter there is no cross-diameter segmentation to normalize.
+    if (layer_count < 2 || ! print_object.print()->uses_multiple_nozzle_diameters()) {
+        BOOST_LOG_TRIVIAL(debug) << "[mm_band] skip: layers=" << layer_count
+                                 << " multi_diameter=" << print_object.print()->uses_multiple_nozzle_diameters();
+        return;
+    }
+    const size_t extruder_count = segmentation.front().size();
+    if (extruder_count < 2) {
+        BOOST_LOG_TRIVIAL(debug) << "[mm_band] skip: extruder_count=" << extruder_count;
+        return;
+    }
+    for (const std::vector<ExPolygons> &layer : segmentation)
+        if (layer.size() != extruder_count) {
+            BOOST_LOG_TRIVIAL(debug) << "[mm_band] skip: ragged segmentation, expected " << extruder_count
+                                     << " extruders per layer";
+            return;
+        }
+
+    const PrintConfig &print_config = print_object.print()->config();
+    // Only the extruders the paint actually hands area to take part. The region set carries an entry per
+    // filament of the plate, and an entry this object never prints has no filament to read a diameter from,
+    // so it would report a diameter the plate never uses.
+    std::vector<double> extruder_nozzles(extruder_count, 0.);
+    double              min_nozzle = 0.;
+    double              max_nozzle = 0.;
+    for (size_t extruder_id = 0; extruder_id < extruder_count; ++ extruder_id) {
+        bool prints_anything = false;
+        for (const std::vector<ExPolygons> &layer : segmentation)
+            if (! layer[extruder_id].empty()) {
+                prints_anything = true;
+                break;
+            }
+        if (! prints_anything)
+            continue;
+        const double diameter = nozzle_diameter_for_filament(print_config, (unsigned int) extruder_id + 1);
+        if (diameter <= EPSILON)
+            continue;
+        extruder_nozzles[extruder_id] = diameter;
+        if (min_nozzle <= EPSILON || diameter < min_nozzle)
+            min_nozzle = diameter;
+        if (diameter > max_nozzle)
+            max_nozzle = diameter;
+    }
+    {
+        std::string painted;
+        for (size_t extruder_id = 0; extruder_id < extruder_count; ++ extruder_id) {
+            if (extruder_nozzles[extruder_id] <= EPSILON)
+                continue;
+            size_t layers_painted = 0;
+            double total          = 0.;
+            for (const std::vector<ExPolygons> &layer : segmentation)
+                if (! layer[extruder_id].empty()) {
+                    ++ layers_painted;
+                    total += area_mm2(layer[extruder_id]);
+                }
+            painted += " E" + std::to_string(extruder_id) + "(d=" + std::to_string(extruder_nozzles[extruder_id])
+                     + ",layers=" + std::to_string(layers_painted) + ",area=" + std::to_string(total) + ")";
+        }
+        BOOST_LOG_TRIVIAL(debug) << "[mm_band] painted extruders:" << (painted.empty() ? " none" : painted);
+    }
+    // Whatever the paint leaves alone keeps its region's own filament. That area is absent from
+    // `segmentation`, yet it is extruded in bands like everything else, so its nozzle counts as in use too -
+    // without it an object painted with a single colour looks like a single nozzle here and nothing below
+    // is normalized at all.
+    std::vector<double> base_nozzles;
+    for (size_t layer_idx = 0; layer_idx < layer_count; ++ layer_idx)
+        for (const LayerRegion *layerm : print_object.get_layer(int(layer_idx))->regions()) {
+            if (layerm->slices.surfaces.empty())
+                continue;
+            const double diameter = nozzle_diameter_for_filament(print_config, layerm->region().config().outer_wall_filament_id.value);
+            if (diameter <= EPSILON)
+                continue;
+            if (std::none_of(base_nozzles.begin(), base_nozzles.end(),
+                             [diameter](double known) { return std::abs(known - diameter) <= EPSILON; }))
+                base_nozzles.emplace_back(diameter);
+            if (min_nozzle <= EPSILON || diameter < min_nozzle)
+                min_nozzle = diameter;
+            if (diameter > max_nozzle)
+                max_nozzle = diameter;
+        }
+    if (min_nozzle <= EPSILON) {
+        BOOST_LOG_TRIVIAL(debug) << "[mm_band] skip: no usable nozzle in this object";
+        return;
+    }
+    // Bands are counted off the grid the plate was sliced on, not off the nozzles it happens to use, so that
+    // this grid is the one compute_adaptive_merge_groups() decimates on. Both the reference diameter and the
+    // base height must come from the sliced layer stack: the process preset's layer height is only the
+    // authored value, which SlicingParameters may have subdivided to resolve a finer nozzle.
+    const double primary          = layer_grid_nozzle_diameter(print_object.print()->full_print_config());
+    const double reference_nozzle = primary > EPSILON ? primary : min_nozzle;
+    const double base_layer_height = print_object.slicing_parameters().layer_height;
+    const auto uses_merged_ladder = [reference_nozzle, base_layer_height](double diameter) {
+        return diameter > EPSILON &&
+               adaptive_layer_band_size(diameter, reference_nozzle, base_layer_height) >= 2;
+    };
+    const bool has_merged_ladder = std::any_of(
+        extruder_nozzles.begin(), extruder_nozzles.end(),
+        uses_merged_ladder) ||
+        std::any_of(base_nozzles.begin(), base_nozzles.end(), uses_merged_ladder);
+    if (! has_merged_ladder) {
+        BOOST_LOG_TRIVIAL(debug) << "[mm_band] skip: every painted nozzle prints the base grid";
+        return;
+    }
+    {
+        std::string bases;
+        for (double diameter : base_nozzles)
+            bases += " " + std::to_string(diameter);
+        BOOST_LOG_TRIVIAL(debug) << "[mm_band] layers=" << layer_count << " extruders=" << extruder_count
+                                 << " base_nozzles:" << (bases.empty() ? " none" : bases)
+                                 << " min=" << min_nozzle << " max=" << max_nozzle
+                                 << " primary=" << primary << " reference=" << reference_nozzle
+                                 << " base_layer_height=" << base_layer_height;
+    }
+
+    std::vector<double> layer_heights(layer_count, 0.);
+    for (size_t layer_idx = 0; layer_idx < layer_count; ++ layer_idx)
+        layer_heights[layer_idx] = print_object.get_layer(int(layer_idx))->height;
+
+    // Keep every nozzle on its own fixed ladder. Colour ownership is normalized to the band's anchor
+    // contour below; colour starts, stops and layer-to-layer footprint changes must not split the ladder.
+    const std::vector<uint8_t> band_tops;
+    BOOST_LOG_TRIVIAL(debug) << "[mm_band] band_tops=none (fixed nozzle ladders)";
+
+    // A coarse colour discarded below its band top may have overpainted another colour there. Restore
+    // that colour from the immutable top-layer ownership before normalizing any extruder; otherwise the
+    // vacated area is absent from segmentation altogether and falls through to the model's base filament.
+    // Doing this as a pre-pass also lets a restored coarse owner pass through its own normalization below.
+    const std::vector<std::vector<ExPolygons>> original_segmentation = segmentation;
+    auto build_painted_bands = [&](size_t band_size, const AdaptiveLayerHeightRange &range) {
+        // The ladder belongs to the nozzle diameter, not to a colour. Colours sharing one diameter must
+        // use the same phase; ownership changes only at the common band's anchor layer.
+        return build_adaptive_layer_bands(layer_heights, band_size, range, band_tops);
+    };
+    // Two ladders of incommensurate band sizes (a 0.6 and a 0.8 on the same grid) make a colour's band top
+    // land on a layer the other colour owns over and over. Anchoring on that layer would release the whole
+    // band, so the top is pulled down to the last layer this colour really owns - the same shortening
+    // compute_adaptive_merge_groups() applies, which is what keeps the two passes describing one band.
+    auto pull_painted_band = [&](const AdaptiveLayerBand &src, size_t extruder_id,
+                                 const AdaptiveLayerHeightRange &range, AdaptiveLayerBand &out) {
+        out = src;
+        if (src.bottom_idx == 0)
+            return true;
+        std::vector<unsigned char> has_material(src.top_idx + 1, 0);
+        for (size_t layer_idx = src.bottom_idx;
+             layer_idx <= src.top_idx && layer_idx < original_segmentation.size(); ++ layer_idx)
+            has_material[layer_idx] = ! original_segmentation[layer_idx][extruder_id].empty();
+        return pull_adaptive_band_top_to_material(out, layer_heights, range, has_material);
+    };
+    // Ownership on a band's anchor layer is a real extrusion. Protect it from another nozzle whose
+    // differently aligned band merely passes through that layer on the way to its own anchor.
+    std::vector<std::vector<ExPolygons>> painted_anchor_claims(
+        layer_count, std::vector<ExPolygons>(extruder_count));
+    for (size_t extruder_id = 0; extruder_id < extruder_count; ++ extruder_id) {
+        const double nozzle = extruder_nozzles[extruder_id];
+        if (nozzle <= EPSILON)
+            continue;
+        const size_t band_size = adaptive_layer_band_size(nozzle, reference_nozzle, base_layer_height);
+        if (band_size < 2) {
+            // An unmerged nozzle anchors a real extrusion on every physical layer.
+            for (size_t layer_idx = 0; layer_idx < layer_count; ++ layer_idx)
+                painted_anchor_claims[layer_idx][extruder_id] =
+                    original_segmentation[layer_idx][extruder_id];
+            continue;
+        }
+        const AdaptiveLayerHeightRange range = adaptive_layer_height_range(nozzle);
+        for (const AdaptiveLayerBand &band : build_painted_bands(band_size, range)) {
+            AdaptiveLayerBand live;
+            if (! pull_painted_band(band, extruder_id, range, live))
+                continue;
+            const size_t anchor_idx = band.bottom_idx == 0 ? 0 : live.top_idx;
+            painted_anchor_claims[anchor_idx][extruder_id] =
+                original_segmentation[anchor_idx][extruder_id];
+        }
+    }
+    auto other_anchor_claims = [&](size_t layer_idx, size_t extruder_id) {
+        Polygons protected_area;
+        for (size_t other_id = 0; other_id < extruder_count; ++ other_id)
+            if (other_id != extruder_id)
+                polygons_append(protected_area, to_polygons(painted_anchor_claims[layer_idx][other_id]));
+        return protected_area.empty() ? ExPolygons{} : union_ex(protected_area);
+    };
+    auto all_anchor_claims = [&](size_t layer_idx) {
+        Polygons protected_area;
+        for (size_t extruder_id = 0; extruder_id < extruder_count; ++ extruder_id)
+            polygons_append(protected_area, to_polygons(painted_anchor_claims[layer_idx][extruder_id]));
+        return protected_area.empty() ? ExPolygons{} : union_ex(protected_area);
+    };
+    for (size_t extruder_id = 0; extruder_id < extruder_count; ++ extruder_id) {
+        const double nozzle = extruder_nozzles[extruder_id];
+        if (nozzle <= EPSILON)
+            continue;
+        const size_t band_size = adaptive_layer_band_size(nozzle, reference_nozzle, base_layer_height);
+        if (band_size < 2)
+            continue;
+        const AdaptiveLayerHeightRange range = adaptive_layer_height_range(nozzle);
+        const std::vector<AdaptiveLayerBand> bands = build_painted_bands(band_size, range);
+        tbb::parallel_for(tbb::blocked_range<size_t>(0, bands.size()), [&](const tbb::blocked_range<size_t> &band_range) {
+            for (size_t band_idx = band_range.begin(); band_idx < band_range.end(); ++ band_idx) {
+                throw_on_cancel();
+                const AdaptiveLayerBand &band = bands[band_idx];
+                AdaptiveLayerBand live;
+                if (! pull_painted_band(band, extruder_id, range, live))
+                    continue;
+                const size_t anchor_idx = band.bottom_idx == 0 ? 0 : live.top_idx;
+                for (size_t layer_idx = live.bottom_idx; layer_idx <= live.top_idx; ++ layer_idx) {
+                    if (layer_idx == anchor_idx)
+                        continue;
+                    const ExPolygons vacated = diff_ex(original_segmentation[layer_idx][extruder_id],
+                                                       original_segmentation[anchor_idx][extruder_id]);
+                    if (vacated.empty())
+                        continue;
+                    for (size_t other_id = 0; other_id < extruder_count; ++ other_id) {
+                        if (other_id == extruder_id || original_segmentation[anchor_idx][other_id].empty())
+                            continue;
+                        ExPolygons restored = intersection_ex(vacated, original_segmentation[anchor_idx][other_id]);
+                        if (restored.empty())
+                            continue;
+                        const double before = area_mm2(segmentation[layer_idx][other_id]);
+                        Polygons combined = to_polygons(segmentation[layer_idx][other_id]);
+                        polygons_append(combined, to_polygons(restored));
+                        segmentation[layer_idx][other_id] = union_ex(combined);
+                        BOOST_LOG_TRIVIAL(debug) << "[mm_band]   restore E" << extruder_id
+                                                 << " band=[" << live.bottom_idx << "," << live.top_idx << "]"
+                                                 << " layer=" << layer_idx << " -> E" << other_id
+                                                 << " " << before << " -> " << area_mm2(segmentation[layer_idx][other_id]);
+                    }
+                }
+            }
+        });
+    }
+
+    // Ascending extruder id, the order painted_regions are applied in, so a contested area goes to the
+    // same extruder here as it would in apply_mm_segmentation() below.
+    std::vector<ExPolygons> claimed(layer_count);
+    for (size_t extruder_id = 0; extruder_id < extruder_count; ++ extruder_id) {
+        const double nozzle = extruder_nozzles[extruder_id];
+        if (nozzle <= EPSILON)
+            continue;
+        const size_t band_size = adaptive_layer_band_size(nozzle, reference_nozzle, base_layer_height);
+        if (band_size < 2) {
+            BOOST_LOG_TRIVIAL(debug) << "[mm_band] pass1 E" << extruder_id << " d=" << nozzle
+                                     << " band_size=" << band_size << " -> prints every layer, untouched";
+            continue;
+        }
+        const AdaptiveLayerHeightRange range = adaptive_layer_height_range(nozzle);
+        const std::vector<AdaptiveLayerBand> bands = build_painted_bands(band_size, range);
+        BOOST_LOG_TRIVIAL(debug) << "[mm_band] pass1 E" << extruder_id << " d=" << nozzle
+                                 << " band_size=" << band_size << " bands=" << bands.size();
+        tbb::parallel_for(tbb::blocked_range<size_t>(0, bands.size()), [&](const tbb::blocked_range<size_t> &band_range) {
+            for (size_t band_idx = band_range.begin(); band_idx < band_range.end(); ++ band_idx) {
+                throw_on_cancel();
+                const AdaptiveLayerBand &band = bands[band_idx];
+                AdaptiveLayerBand live;
+                if (! pull_painted_band(band, extruder_id, range, live))
+                    continue;
+                // The band shows one face over its whole Z range and takes its ownership from that face: the
+                // top layer normally, the object base for the band that starts at layer 0. That band is the
+                // bottom of the print, so paint reaching it only down a vertical wall must not claim it.
+                const bool       anchored_on_base = band.bottom_idx == 0;
+                const size_t     anchor_idx       = anchored_on_base ? 0 : live.top_idx;
+                const ExPolygons retained         = segmentation[anchor_idx][extruder_id];
+                for (size_t layer_idx = live.bottom_idx; layer_idx <= live.top_idx; ++ layer_idx) {
+                    const double before = area_mm2(segmentation[layer_idx][extruder_id]);
+                    // The band lays the top contour down and nothing else, so a footprint this extruder painted
+                    // further down is not extruded at all. It still belongs to this nozzle: releasing it lets the
+                    // base filament print it layer by layer inside the Z range the band already owns, which comes
+                    // out as a rim of the model colour tracing every band step - a colour change on every layer
+                    // instead of the step the decimation implies. Only what another colour holds on the band top
+                    // is given up, and the restore pass above has moved exactly that to its owner already.
+                    ExPolygons own = retained;
+                    // Never on a base-anchored band: what it would recover there is exactly the side paint the
+                    // first band must not carry, and layer 0 has already said who owns the bottom face.
+                    if (! retained.empty() && ! anchored_on_base && layer_idx != anchor_idx) {
+                        ExPolygons orphaned = diff_ex(original_segmentation[layer_idx][extruder_id],
+                                                      original_segmentation[anchor_idx][extruder_id]);
+                        for (size_t other_id = 0; other_id < extruder_count && ! orphaned.empty(); ++ other_id)
+                            if (other_id != extruder_id && ! original_segmentation[anchor_idx][other_id].empty())
+                                orphaned = diff_ex(orphaned, original_segmentation[anchor_idx][other_id]);
+                        if (! orphaned.empty()) {
+                            const double orphaned_area = area_mm2(orphaned);
+                            const double retained_area = area_mm2(retained);
+                            BOOST_LOG_TRIVIAL(debug) << "[mm_band]   pass1 E" << extruder_id
+                                                     << " band=[" << live.bottom_idx << "," << live.top_idx << "]"
+                                                     << " layer=" << layer_idx << " keeps vacated "
+                                                     << orphaned_area << " unclaimed by any other colour";
+                            // What is kept here is extruded on the band top and nowhere else, so a top holding
+                            // less than this layer owns means the forced-boundary pass above missed a step:
+                            // the kept area has no merged extrusion to land on and no other colour prints it.
+                            if (orphaned_area > retained_area)
+                                BOOST_LOG_TRIVIAL(warning) << "[mm_band]   pass1 E" << extruder_id
+                                                           << " band=[" << live.bottom_idx << "," << live.top_idx << "]"
+                                                           << " layer=" << layer_idx << " keeps " << orphaned_area
+                                                           << " the band top cannot carry (top holds "
+                                                           << retained_area << ")";
+                            Polygons combined = to_polygons(own);
+                            polygons_append(combined, to_polygons(orphaned));
+                            own = union_ex(combined);
+                        }
+                    }
+                    const ExPolygons protected_area = other_anchor_claims(layer_idx, extruder_id);
+                    if (! own.empty() && ! protected_area.empty())
+                        own = diff_ex(own, protected_area);
+                    ExPolygons area = own.empty() || claimed[layer_idx].empty() ?
+                        std::move(own) : diff_ex(own, claimed[layer_idx]);
+                    double stolen = 0.;
+                    if (! area.empty()) {
+                        // One extrusion fills the band's whole Z range, so no other extruder can keep a share
+                        // of these layers.
+                        for (size_t other_id = 0; other_id < extruder_count; ++ other_id)
+                            if (other_id != extruder_id && ! segmentation[layer_idx][other_id].empty()) {
+                                const double other_before = area_mm2(segmentation[layer_idx][other_id]);
+                                // Preserve the colour ownership even when the remainder is narrow. Returning
+                                // such a boundary strip to the base region inserts a third colour between the
+                                // two painted colours; the wall generator is the right place to decide whether
+                                // it becomes a variable-width wall or gap fill.
+                                segmentation[layer_idx][other_id] =
+                                    diff_ex(segmentation[layer_idx][other_id], area);
+                                stolen += other_before - area_mm2(segmentation[layer_idx][other_id]);
+                            }
+                        Polygons combined = to_polygons(claimed[layer_idx]);
+                        polygons_append(combined, to_polygons(area));
+                        claimed[layer_idx] = union_ex(combined);
+                    }
+                    const double after = area_mm2(area);
+                    if (std::abs(after - before) > 1e-4 || stolen > 1e-4)
+                        BOOST_LOG_TRIVIAL(debug) << "[mm_band]   pass1 E" << extruder_id
+                                                 << " band=[" << live.bottom_idx << "," << live.top_idx << "]"
+                                                 << " layer=" << layer_idx
+                                                 << (layer_idx == anchor_idx ? " (anchor)" : "")
+                                                 << " own " << before << " -> " << after
+                                                 << " took_from_others=" << stolen;
+                    segmentation[layer_idx][extruder_id] = std::move(area);
+                }
+            }
+        });
+    }
+
+    // The unpainted footprint prints in bands as well, and the band carrying the object's top surface has
+    // to own its whole Z range. A colour painted on a side wall that keeps extruding on the layers inside
+    // that band leaves the merged slab nowhere to go: compute_adaptive_merge_groups() trims the slab
+    // against what the finer nozzle already laid down, so the top face comes out short of the model
+    // outline by that strip and stops being the shape the user drew.
+    auto base_at = [&](size_t layer_idx, double diameter) -> ExPolygons {
+        Polygons base;
+        for (const LayerRegion *layerm : print_object.get_layer(int(layer_idx))->regions())
+            if (! layerm->slices.surfaces.empty() &&
+                std::abs(nozzle_diameter_for_filament(print_config, layerm->region().config().outer_wall_filament_id.value) - diameter) <= EPSILON)
+                polygons_append(base, to_polygons(layerm->slices.surfaces));
+        return base.empty() ? ExPolygons{} : union_ex(base);
+    };
+    auto unpainted_at = [&](size_t layer_idx, double diameter) -> ExPolygons {
+        ExPolygons base = base_at(layer_idx, diameter);
+        if (base.empty()) {
+            BOOST_LOG_TRIVIAL(debug) << "[mm_band]   unpainted_at layer=" << layer_idx << " d=" << diameter
+                                     << " no region carries this diameter -> empty";
+            return {};
+        }
+        Polygons painted;
+        for (size_t extruder_id = 0; extruder_id < extruder_count; ++ extruder_id)
+            polygons_append(painted, to_polygons(segmentation[layer_idx][extruder_id]));
+        if (painted.empty()) {
+            BOOST_LOG_TRIVIAL(debug) << "[mm_band]   unpainted_at layer=" << layer_idx << " d=" << diameter
+                                     << " slice=" << area_mm2(base) << " painted=0 -> whole slice";
+            return base;
+        }
+        // Only what this nozzle could actually lay down may evict paint. A layer the paint covers entirely
+        // still differs from its own slice by a hairline, and keeping that hairline would slit the wider
+        // layers below this one in two - it falls inside their paint, not outside it - and the wall
+        // generator would then follow the slit instead of the model outline.
+        const ExPolygons raw  = diff_ex(base, union_ex(painted));
+        const ExPolygons kept = printable_pieces(raw, diameter);
+        BOOST_LOG_TRIVIAL(debug) << "[mm_band]   unpainted_at layer=" << layer_idx << " d=" << diameter
+                                 << " slice=" << area_mm2(base)
+                                 << " painted=" << area_mm2(union_ex(painted))
+                                 << " raw_unpainted=" << area_mm2(raw) << " (" << raw.size() << " pieces)"
+                                 << " printable=" << area_mm2(kept) << " (" << kept.size() << " pieces)";
+        return kept;
+    };
+    std::vector<ExPolygons> base_claimed(layer_count);
+    for (double diameter : base_nozzles) {
+        const size_t band_size = adaptive_layer_band_size(diameter, reference_nozzle, base_layer_height);
+        if (band_size < 2) {
+            BOOST_LOG_TRIVIAL(debug) << "[mm_band] pass2 base d=" << diameter << " band_size=" << band_size
+                                     << " -> prints every layer, untouched";
+            continue;
+        }
+        const AdaptiveLayerHeightRange range = adaptive_layer_height_range(diameter);
+        const std::vector<AdaptiveLayerBand> bands =
+            build_adaptive_layer_bands(layer_heights, band_size, range, band_tops);
+        BOOST_LOG_TRIVIAL(debug) << "[mm_band] pass2 base d=" << diameter << " band_size=" << band_size
+                                 << " bands=" << bands.size();
+        tbb::parallel_for(tbb::blocked_range<size_t>(0, bands.size()), [&](const tbb::blocked_range<size_t> &band_range) {
+            for (size_t band_idx = band_range.begin(); band_idx < band_range.end(); ++ band_idx) {
+                throw_on_cancel();
+                const AdaptiveLayerBand &band = bands[band_idx];
+                AdaptiveLayerBand live = band;
+                // A band carries one contour over its whole Z range, and that contour is taken from the face
+                // the band shows: the top layer for an ordinary band, the object base for the first one. The
+                // first band is the bottom face of the print, so a colour painted on a vertical wall must not
+                // decide its ownership - it starts above the band, exactly as a side colour ends below the
+                // band carrying the top face.
+                const bool anchored_on_base = band.bottom_idx == 0;
+                if (! anchored_on_base && unpainted_at(band.top_idx, diameter).empty()) {
+                    std::vector<unsigned char> has_material(band.top_idx + 1, 0);
+                    for (size_t layer_idx = band.bottom_idx; layer_idx <= band.top_idx; ++ layer_idx)
+                        has_material[layer_idx] = ! unpainted_at(layer_idx, diameter).empty();
+                    if (! pull_adaptive_band_top_to_material(live, layer_heights, range, has_material))
+                        continue;
+                }
+                const size_t     anchor_idx = anchored_on_base ? 0 : live.top_idx;
+                const ExPolygons retained   = unpainted_at(anchor_idx, diameter);
+                if (retained.empty())
+                    continue;
+                for (size_t layer_idx = live.bottom_idx; layer_idx <= live.top_idx; ++ layer_idx) {
+                    ExPolygons area = retained;
+                    const ExPolygons protected_area = all_anchor_claims(layer_idx);
+                    if (! protected_area.empty())
+                        area = diff_ex(area, protected_area);
+                    if (area.empty())
+                        continue;
+                    Polygons claimed = to_polygons(base_claimed[layer_idx]);
+                    polygons_append(claimed, to_polygons(area));
+                    base_claimed[layer_idx] = union_ex(claimed);
+                    for (size_t other_id = 0; other_id < extruder_count; ++ other_id)
+                        if (! segmentation[layer_idx][other_id].empty()) {
+                            const double before = area_mm2(segmentation[layer_idx][other_id]);
+                            segmentation[layer_idx][other_id] = printable_pieces(
+                                diff_ex(segmentation[layer_idx][other_id], area), extruder_nozzles[other_id]);
+                            const double after = area_mm2(segmentation[layer_idx][other_id]);
+                            if (before - after > 1e-4)
+                                BOOST_LOG_TRIVIAL(debug) << "[mm_band]   pass2 d=" << diameter
+                                                         << " band=[" << live.bottom_idx << "," << live.top_idx << "]"
+                                                         << " layer=" << layer_idx
+                                                         << (layer_idx == anchor_idx ? " (anchor)" : "")
+                                                         << " E" << other_id << " " << before << " -> " << after
+                                                         << " lost=" << (before - after)
+                                                         << " pieces=" << segmentation[layer_idx][other_id].size();
+                        }
+                }
+            }
+        });
+    }
+
+    // The handovers above cannot be made to agree on their own. An extruder decides what to give up from
+    // the paint of its own band top, while what the receiver actually keeps is decided by the receiver's
+    // band top and by every extruder that takes a share of that layer after it. Where the two disagree the
+    // footprint is left owned by nobody, and nobody means the region's own filament: that is the finest
+    // nozzle of the plate, the one nozzle that prints every layer, so a strip too narrow for any painted
+    // nozzle still reaches the plate - as a line of the model colour drawn between two painted ones.
+    //
+    // Rather than chase every handover, hold the invariant that matters: paint that went into this pass
+    // comes out of it painted. The colour holding most of a lost piece takes it back, which is the colour
+    // that was drawn there. Pieces too small for even the reference nozzle are left alone - they never
+    // reach an extruder, and re-uniting the fringe of every colour boundary would cost far more than it
+    // could ever change.
+    //
+    // Each layer reads only its own paint and writes only its own segmentation, so the layers are settled in
+    // parallel. Within a layer a piece is a sliver while the paint it is matched against spans the whole
+    // layer: clipping that paint to the piece's bounding box first leaves the intersection unchanged and
+    // keeps Clipper from walking every edge of the layer once per piece. An owner is chosen from the paint
+    // before this pass, never from what an earlier piece reclaimed, so merging all pieces of one owner in a
+    // single union yields the same footprint as merging them one by one.
+    const double reclaim_min_area = 0.25 * reference_nozzle * reference_nozzle;
+    tbb::parallel_for(tbb::blocked_range<size_t>(0, layer_count), [&](const tbb::blocked_range<size_t> &range) {
+        for (size_t layer_idx = range.begin(); layer_idx < range.end(); ++ layer_idx) {
+            throw_on_cancel();
+            Polygons before;
+            Polygons after;
+            for (size_t extruder_id = 0; extruder_id < extruder_count; ++ extruder_id) {
+                polygons_append(before, to_polygons(original_segmentation[layer_idx][extruder_id]));
+                polygons_append(after, to_polygons(segmentation[layer_idx][extruder_id]));
+            }
+            if (before.empty())
+                continue;
+            ExPolygons lost_areas = after.empty() ? union_ex(before) : diff_ex(union_ex(before), union_ex(after));
+            if (! base_claimed[layer_idx].empty())
+                lost_areas = diff_ex(lost_areas, base_claimed[layer_idx]);
+            std::vector<Polygons> reclaimed(extruder_count);
+            for (const ExPolygon &piece : lost_areas) {
+                const ExPolygons one { piece };
+                const double     lost = area_mm2(one);
+                if (lost < reclaim_min_area)
+                    continue;
+                const BoundingBox piece_bbox = get_extents(piece).inflated(SCALED_EPSILON);
+                size_t owner = extruder_count;
+                double held  = 0.;
+                for (size_t extruder_id = 0; extruder_id < extruder_count; ++ extruder_id) {
+                    const ExPolygons &paint = original_segmentation[layer_idx][extruder_id];
+                    if (paint.empty())
+                        continue;
+                    const Polygons clip = ClipperUtils::clip_clipper_polygons_with_subject_bbox(paint, piece_bbox);
+                    if (clip.empty())
+                        continue;
+                    const double painted = area_mm2(intersection_ex(one, clip));
+                    if (painted > held) {
+                        held  = painted;
+                        owner = extruder_id;
+                    }
+                }
+                if (owner == extruder_count)
+                    continue;
+                polygons_append(reclaimed[owner], to_polygons(one));
+                BOOST_LOG_TRIVIAL(debug) << "[mm_band]   reclaim layer=" << layer_idx << " E" << owner << " lost=" << lost;
+            }
+            for (size_t owner = 0; owner < extruder_count; ++ owner) {
+                if (reclaimed[owner].empty())
+                    continue;
+                const double was = area_mm2(segmentation[layer_idx][owner]);
+                polygons_append(reclaimed[owner], to_polygons(segmentation[layer_idx][owner]));
+                segmentation[layer_idx][owner] = union_ex(reclaimed[owner]);
+                BOOST_LOG_TRIVIAL(debug) << "[mm_band]   reclaim layer=" << layer_idx << " E" << owner << " "
+                                         << was << " -> " << area_mm2(segmentation[layer_idx][owner]);
+            }
+        }
+    });
+
+    // A coarse colour holding a footprint for fewer layers than its nozzle's minimum height cannot extrude
+    // it: the band would have to reach into the colours above and below, and a fine colour there prints every
+    // layer and cannot give way. Typical cases are a 0.1 mm stroke of a 0.8 colour on its band's bottom layer,
+    // or a 0.8 body that 0.2 paint above and below leaves 0.1 mm of. Left alone, the merge planner has no
+    // same-colour slab to fold it into, and the step stays empty across the whole footprint.
+    //
+    // Such a piece takes the colour standing on it one layer up, and that colour plans it like any other
+    // footprint it owns: a fine nozzle prints it as sliced, a coarse one merges it with its own slab above.
+    // This is what single-diameter printing does with paint that misses a layer's sampling height - the colour
+    // drawn there is not the colour printed. What no other colour stands on goes to the colour below, and what
+    // has neither keeps its colour. The first band of each ladder rests on the bed and keeps its own rule.
+    {
+        struct Owner {
+            // The unpainted footprint of the regions carrying this nozzle, or a painted extruder.
+            bool                     base;
+            size_t                   extruder_id;
+            double                   nozzle;
+            AdaptiveLayerHeightRange range;
+            // Last layer of the first band; layers up to it are left alone. -1 when this nozzle prints every
+            // layer and nothing of it can be thin.
+            long long                first_band_top;
+        };
+        std::vector<Owner> owners;
+        auto add_owner = [&](bool base, size_t extruder_id, double nozzle) {
+            const size_t band_size = adaptive_layer_band_size(nozzle, reference_nozzle, base_layer_height);
+            const AdaptiveLayerHeightRange range = adaptive_layer_height_range(nozzle);
+            long long first_band_top = -1;
+            if (band_size >= 2) {
+                const std::vector<AdaptiveLayerBand> bands = build_adaptive_layer_bands(layer_heights, band_size, range, band_tops);
+                first_band_top = bands.empty() || bands.front().bottom_idx != 0 ? 0 : (long long) bands.front().top_idx;
+            }
+            owners.push_back({ base, extruder_id, nozzle, range, band_size >= 2 ? first_band_top : -1 });
+        };
+        for (size_t extruder_id = 0; extruder_id < extruder_count; ++ extruder_id)
+            if (extruder_nozzles[extruder_id] > EPSILON)
+                add_owner(false, extruder_id, extruder_nozzles[extruder_id]);
+        for (double diameter : base_nozzles)
+            add_owner(true, 0, diameter);
+
+        // The unpainted footprint is recomputed only for a layer whose paint changed.
+        std::vector<std::vector<ExPolygons>> unpainted_cache(owners.size(), std::vector<ExPolygons>(layer_count));
+        std::vector<std::vector<unsigned char>> unpainted_valid(owners.size(), std::vector<unsigned char>(layer_count, 0));
+        auto owned = [&](const Owner &owner, size_t layer_idx) -> ExPolygons {
+            if (! owner.base)
+                return segmentation[layer_idx][owner.extruder_id];
+            const size_t owner_idx = &owner - owners.data();
+            if (! unpainted_valid[owner_idx][layer_idx]) {
+                ExPolygons base = base_at(layer_idx, owner.nozzle);
+                if (! base.empty()) {
+                    Polygons painted;
+                    for (size_t extruder_id = 0; extruder_id < extruder_count; ++ extruder_id)
+                        polygons_append(painted, to_polygons(segmentation[layer_idx][extruder_id]));
+                    if (! painted.empty())
+                        base = diff_ex(base, union_ex(painted));
+                }
+                unpainted_cache[owner_idx][layer_idx] = std::move(base);
+                unpainted_valid[owner_idx][layer_idx] = 1;
+            }
+            return unpainted_cache[owner_idx][layer_idx];
+        };
+        auto paint_changed = [&](size_t layer_idx) {
+            for (std::vector<unsigned char> &valid : unpainted_valid)
+                valid[layer_idx] = 0;
+        };
+        auto span_height = [&layer_heights](size_t bottom_idx, size_t top_idx) {
+            double height = 0.;
+            for (size_t layer_idx = bottom_idx; layer_idx <= top_idx; ++ layer_idx)
+                height += layer_heights[layer_idx];
+            return height;
+        };
+
+        // Bottom to top, so a piece given to the colour above already lengthens that colour's run when the
+        // layers above are judged.
+        for (size_t layer_idx = 0; layer_idx < layer_count; ++ layer_idx) {
+            throw_on_cancel();
+            for (const Owner &owner : owners) {
+                if (owner.first_band_top < 0 || (long long) layer_idx <= owner.first_band_top)
+                    continue;
+                const ExPolygons here = owned(owner, layer_idx);
+                if (here.empty())
+                    continue;
+
+                // Whatever this colour holds through some run of layers around this one that reaches its
+                // minimum height is printable. Only the shortest such runs need checking: for each bottom, the
+                // lowest top that reaches the height; from the bottom where this layer alone reaches it on, a
+                // lower bottom only gives a longer run.
+                Polygons printable;
+                for (size_t bottom_idx = layer_idx + 1; bottom_idx-- > 0;) {
+                    size_t top_idx = layer_idx;
+                    while (top_idx + 1 < layer_count && span_height(bottom_idx, top_idx) < owner.range.min_height - EPSILON)
+                        ++ top_idx;
+                    if (span_height(bottom_idx, top_idx) >= owner.range.min_height - EPSILON) {
+                        ExPolygons run = here;
+                        for (size_t idx = bottom_idx; idx <= top_idx && ! run.empty(); ++ idx)
+                            if (idx != layer_idx)
+                                run = intersection_ex(run, owned(owner, idx));
+                        polygons_append(printable, to_polygons(run));
+                    }
+                    if (span_height(bottom_idx, layer_idx) >= owner.range.min_height - EPSILON)
+                        break;
+                }
+                ExPolygons thin = printable.empty() ? here : diff_ex(here, union_ex(printable));
+                // Pieces even the finest nozzle could not print - hairlines between two polygonisations - are
+                // left where they are.
+                thin = printable_pieces(std::move(thin), reference_nozzle);
+                if (thin.empty())
+                    continue;
+
+                for (size_t neighbour_idx : { layer_idx + 1, layer_idx - 1 }) {
+                    if (thin.empty() || neighbour_idx >= layer_count)
+                        continue;
+                    for (const Owner &receiver : owners) {
+                        if (thin.empty())
+                            break;
+                        if (&receiver == &owner || (receiver.base && owner.base))
+                            continue;
+                        ExPolygons taken = intersection_ex(thin, owned(receiver, neighbour_idx));
+                        // Removing the paint hands the footprint to whichever region holds it on this layer, which
+                        // is the receiver only where that region is there too: two parts may meet at this layer.
+                        if (receiver.base && ! taken.empty())
+                            taken = intersection_ex(taken, base_at(layer_idx, receiver.nozzle));
+                        if (taken.empty())
+                            continue;
+                        // Painted area leaves its extruder; the unpainted footprint is whatever no paint covers,
+                        // so it is given up by painting it and taken back by removing the paint.
+                        if (! owner.base)
+                            segmentation[layer_idx][owner.extruder_id] =
+                                diff_ex(segmentation[layer_idx][owner.extruder_id], taken);
+                        if (! receiver.base) {
+                            Polygons combined = to_polygons(segmentation[layer_idx][receiver.extruder_id]);
+                            polygons_append(combined, to_polygons(taken));
+                            segmentation[layer_idx][receiver.extruder_id] = union_ex(combined);
+                        }
+                        paint_changed(layer_idx);
+                        thin = diff_ex(thin, taken);
+                        BOOST_LOG_TRIVIAL(debug) << "[mm_band]   thin layer=" << layer_idx
+                                                 << (owner.base ? " base d=" + std::to_string(owner.nozzle) :
+                                                                  " E" + std::to_string(owner.extruder_id))
+                                                 << " -> " << (neighbour_idx > layer_idx ? "above" : "below")
+                                                 << (receiver.base ? " base d=" + std::to_string(receiver.nozzle) :
+                                                                     " E" + std::to_string(receiver.extruder_id))
+                                                 << " area=" << area_mm2(taken);
+                    }
+                }
+            }
+        }
+    }
+}
+
 template<typename ThrowOnCancel>
 static inline void apply_mm_segmentation(PrintObject &print_object, ThrowOnCancel throw_on_cancel)
 {
     // Returns MM segmentation based on painting in MM segmentation gizmo
     std::vector<std::vector<ExPolygons>> segmentation = multi_material_segmentation_by_painting(print_object, throw_on_cancel);
     assert(segmentation.size() == print_object.layer_count());
+    // Multi-diameter: make the paint of a coarse nozzle constant across its layer bands.
+    normalize_mm_segmentation_to_layer_bands(print_object, segmentation, throw_on_cancel);
     tbb::parallel_for(
         tbb::blocked_range<size_t>(0, segmentation.size(), std::max(segmentation.size() / 128, size_t(1))),
         [&print_object, &segmentation, throw_on_cancel](const tbb::blocked_range<size_t> &range) {

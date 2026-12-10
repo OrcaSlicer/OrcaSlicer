@@ -53,7 +53,11 @@ public:
     // differs from the configured one. WipeTower reports it with half a spacing of line width
     // added, WipeTower2 reports the loops alone; an estimate has to round like the generator
     // whose G-code it stands in for.
-    static float estimate_brim_real_width(float brim_width, float nozzle_diameter, float first_layer_height, bool type2);
+    static float estimate_brim_real_width(float brim_width, float nozzle_diameter, float first_layer_height, bool type2, float configured_line_width = 0.f);
+    static constexpr float perimeter_width(float nozzle_diameter, float configured_width)
+    {
+        return configured_width > 0.f ? configured_width : nozzle_diameter * 1.25f;
+    }
     // Depth a Type1 tower reserves once nothing but wrapping detection asks for one.
     static float get_wrapping_detection_depth();
     // Line width of the nozzle-change purge lines at this nozzle diameter.
@@ -72,13 +76,13 @@ public:
     // Depth of the Type1 purge stack at the given width (also the rectangle-wall depth): each
     // purge is whole lines at the block infill gap, one block per adhesiveness category sized by
     // its worst layer, stacked behind one perimeter width.
-    static float estimate_tower_blocks_depth(const std::vector<PurgeEstimate> &purges, float width, float layer_height, float nozzle_diameter, float extra_spacing);
+    static float estimate_tower_blocks_depth(const std::vector<PurgeEstimate> &purges, float width, float layer_height, float nozzle_diameter, float extra_spacing, float configured_line_width = 0.f);
     // Side of the square bounding a rib-wall tower's first layer, brim excluded: the body plus the
     // rib bulge, with the ribs extended to the height-based minimum as both generators do.
     static float rib_footprint_side(float width, float depth, float rib_width, float extra_rib_length, float max_height);
     // Type1 rib tower: plan_tower_new() squares the tower from the depth at the configured width,
     // then re-plans the depth at the squared width.
-    static float estimate_rib_tower_bbox_side(const std::vector<PurgeEstimate> &purges, float width, float layer_height, float nozzle_diameter, float extra_spacing, float rib_width, float extra_rib_length, float max_height);
+    static float estimate_rib_tower_bbox_side(const std::vector<PurgeEstimate> &purges, float width, float layer_height, float nozzle_diameter, float extra_spacing, float rib_width, float extra_rib_length, float max_height, float configured_line_width = 0.f);
     // Translation that brings a footprint inside the printable outline, padded by offset. The prime
     // tower is validated against the real outline (see layered_print_cleareance_valid), so clamping
     // against the bounding box alone would leave it off a delta or hexagonal bed. box and polygons
@@ -108,6 +112,10 @@ public:
 
         std::vector<Vec2f> wipe_path;
         bool is_extruder_change{true};
+        // Set by the multi-diameter tower only (Bambu Studio's nozzle change without ramming): the idle hotend
+        // cools during a travel, or its heater is only switched off and the nozzle does not visit the tower.
+        bool zero_flush_idle_cooling{false};
+        bool heater_off_only{false};
     };
 
 	struct ToolChangeResult
@@ -155,6 +163,14 @@ public:
         // But if finish_layer_tcr is before tool_change_tcr, we have to travel to the wipe tower before
         // executing the gcode finish_layer_tcr.
         bool is_finish_first = false;
+
+        // Set by the multi-diameter tower only (Bambu Studio's side scrape): the tool change scrapes the nozzle
+        // along the tower side wall and its G-code carries the [wipe_tower_deretract_gcode],
+        // [wipe_tower_scrape_z_top] and [wipe_tower_scrape_z_low] placeholders.
+        bool  side_scrape = false;
+        float side_scrape_z_low = 0.f;                 // lowest scrape Z in the planned layer frame
+        float side_scrape_depth = 0.f;                 // requested descent below the tower top
+        float side_scrape_min_height_above_base = 0.f; // keep this far above the tower's first layer
 
         bool               is_contact = false;
         NozzleChangeResult nozzle_change_result;
@@ -388,6 +404,7 @@ public:
         float               ramming_line_width_multiplicator = 1.f;
         float               ramming_step_multiplicator = 1.f;
         float               max_e_speed = std::numeric_limits<float>::max();
+        std::vector<float>  wipe_speed_factors;
         std::vector<float>  ramming_speed;
         float               nozzle_diameter;
         float               filament_area;
@@ -522,6 +539,7 @@ private:
     NozzleChangeResult m_nozzle_change_result;
     bool               m_has_tpu_filament{false};
     bool               m_is_multi_extruder{false};
+    bool               m_handle_hotend_as_extruder{false};
     bool               m_use_gap_wall{false};
     bool               m_use_rib_wall{false};
     float              m_rib_length=0.f;
@@ -593,12 +611,15 @@ private:
 	float			m_extra_spacing   = 1.f;
 	float           m_tpu_fixed_spacing = 2;
     float           m_max_speed = 5400.f;  // the maximum printing speed on the prime tower.
+    float           m_machine_max_wipe_speed = 30000.f;
+    float           m_wipe_feedrate_factor = 1.f;
     std::vector<std::vector<Vec2f>> m_wall_skip_points;
     std::map<float,Polylines> m_outer_wall;
     std::vector<double>        m_printable_height;
     bool is_first_layer() const { return size_t(m_layer_info - m_plan.begin()) == m_first_layer_idx; }
     bool                       is_valid_last_layer(int tool, int layer_id, double layer_z) const;
     bool                       m_flat_ironing=false;
+    bool                       m_line_ironing=true;
     bool                       m_contact_ironing = false;
     bool                       m_has_filament_switcher = false;
     float                      m_contact_speed   = 20 * 60.f;
@@ -712,6 +733,10 @@ private:
 // tower keeps following the object even though the option is on. Tower planning, G-code emission and
 // the clearance validator all ask this single question, so none of them can compact on its own.
 bool wipe_tower_sparse_layers_skipped(const PrintConfig &config);
+
+// How far outside the tower wall the side scrape of the rack printers' prime tower takes the nozzle: one scrape length
+// outside the line that sits the wall gap outside the wall. Zero without a side scrape.
+double prime_tower_side_scrape_margin(const PrintConfig &config);
 
 // A planned layer prints no tower at all when its only toolchange keeps the same filament.
 bool wipe_tower_layer_is_sparse(const std::vector<WipeTower::ToolChangeResult> &layer_tool_changes);
