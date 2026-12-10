@@ -1567,7 +1567,10 @@ void AppConfig::set_recent_projects(const std::vector<std::string>& recent_proje
 std::vector<std::string> AppConfig::get_favorite_sparse_infill_patterns() const
 {
     std::vector<std::string> patterns;
-    const std::string        value = get(SETTING_FAVORITE_SPARSE_INFILL_PATTERNS);
+    std::string              value;
+    // Until some are picked, the most common patterns.
+    if (!get("app", SETTING_FAVORITE_SPARSE_INFILL_PATTERNS, value))
+        value = "rectilinear;grid;cubic;adaptivecubic;lightning;crosshatch;gyroid";
     if (!value.empty())
         boost::split(patterns, value, boost::is_any_of(";"));
     return patterns;
