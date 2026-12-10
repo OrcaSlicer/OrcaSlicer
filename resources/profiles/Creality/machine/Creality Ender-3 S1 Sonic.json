@@ -8,6 +8,6 @@
 	"family": "Creality",
 	"hotend_model": "",
 	"machine_tech": "FFF",
-	"model_id": "Creality_Sonic_Ender_3_S1",
+	"model_id": "creality-creality-ender-3-s1-sonic",
 	"default_materials": "HP-TPU @Ender-3 S1 Sonic-all;CR-PETG @Ender-3 S1 Sonic-all;CR-ABS @Ender-3 S1 Sonic-all;CR-PLA @Ender-3 S1 Sonic-all;Hyper PLA @Ender-3 S1 Sonic-all"
 }
