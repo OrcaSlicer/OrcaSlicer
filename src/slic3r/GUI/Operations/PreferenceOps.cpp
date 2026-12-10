@@ -201,7 +201,9 @@ std::vector<Preference> build_table()
     mcp.own_row     = true; // checked while the server runs, and it turns the server on and off
     // TRN %1% is the key of a setting of the Preferences dialog; the sentence says why a script may not change it.
     mcp.refused     = L("%1%: turning the MCP server off ends the connection of the agents that use it.");
-    Preference& port = t.number("mcp_port", L("Server port"), 1024, 65535, {L("Local port of the MCP server.")});
+    Preference& port = t.number("mcp_port", L("Server port"), 1024, 65535,
+                                {L("The port on this computer the MCP server listens on. Change it only when another program already "
+                                   "uses it; agents set up over HTTP then need their setup copied again.")});
     port.own_row     = true; // it shows the port the server is on, and moves the server
     // TRN %1% is the key of a setting of the Preferences dialog; the sentence says why a script may not change it.
     port.refused     = L("%1%: changing the port moves the MCP server the agents connect to.");

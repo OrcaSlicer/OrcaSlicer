@@ -2,6 +2,7 @@
 
 #include "GUI_App.hpp"
 #include "I18N.hpp"
+#include "IllustratedTipPopup.hpp"
 #include "NativeCommands.hpp"
 #include "Widgets/Label.hpp"
 
@@ -52,7 +53,8 @@ RecordingIndicator::RecordingIndicator(wxWindow* parent)
     SetFont(Label::Head_10);
     // TRN Short label of the indicator the main window shows while a recording runs, as on a camera.
     SetLabel(_L("REC"));
-    SetToolTip(_L("Recording. Click to stop."));
+    set_illustrated_tooltip(this, _L("OrcaSlicer is recording what it shows. Click to stop; when encoding to MP4 is on, the MP4 is "
+                                     "made right after."));
 
     m_pulse.Bind(wxEVT_TIMER, [this](wxTimerEvent&) {
         if (!m_hover)

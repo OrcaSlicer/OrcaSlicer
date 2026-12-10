@@ -1,11 +1,12 @@
 """Tooltips of the general dialogs, second set: the STEP, AMF and 3MF import options (how the bodies
-load, how fine a STEP is meshed), the texture import (colour count, smoothing) and the roles of an
-IDEX/IQEX mode (Copy, Mirror).
+load, how fine a STEP is meshed), the texture import (colour count, smoothing), the roles of an
+IDEX/IQEX mode (Copy, Mirror) and the Group button of the Customize Toolbar dialog.
 """
 
 import math
 
 import numpy as np
+from PIL import Image, ImageDraw
 
 from . import render as R
 from .render import (GIF_SIZE, M_ACCENT, M_PART, M_PART2, SIZE, Camera, Overlay, bed, extrude, render,
@@ -254,6 +255,132 @@ def imex_mirror(k, n):
     return _imex(k, n, mirror=True)
 
 
+# --- toolbar group: several icons gathered under one button ----------------------------------------
+#
+# A flat toolbar over the bed grid. Three of its icons are picked, they slide into the first one's place
+# and leave one button with a corner mark, and a click on that button opens the list of its members.
+# Drawn flat, as the toolbar is: no 3D scene would say more.
+
+TB_ICONS = 5
+TB_PICKED = (1, 2, 4)  # not all side by side: a group gathers its members wherever they were
+TB_BAR = (58, 61, 64)
+TB_EDGE = (30, 32, 34)
+TB_GLYPH = (168, 176, 178)
+TB_ACCENT = tuple(int(round(v * 255.0)) for v in R.ACCENT)
+TB_CURSOR = R.CURSOR
+
+
+def _tb_glyph(d, i, cx, cy, s, colour):
+    """Icon `i`'s shape, centred on (cx, cy), `s` its half size."""
+    w = max(1, int(round(0.28 * s)))
+    if i == 0:
+        d.rectangle([cx - 0.7 * s, cy - 0.7 * s, cx + 0.7 * s, cy + 0.7 * s], fill=colour)
+    elif i == 1:
+        d.ellipse([cx - 0.75 * s, cy - 0.75 * s, cx + 0.75 * s, cy + 0.75 * s], fill=colour)
+    elif i == 2:
+        d.polygon([(cx, cy - 0.8 * s), (cx + 0.8 * s, cy + 0.65 * s), (cx - 0.8 * s, cy + 0.65 * s)], fill=colour)
+    elif i == 3:
+        d.ellipse([cx - 0.75 * s, cy - 0.75 * s, cx + 0.75 * s, cy + 0.75 * s], outline=colour, width=w)
+    else:
+        d.polygon([(cx, cy - 0.85 * s), (cx + 0.85 * s, cy), (cx, cy + 0.85 * s), (cx - 0.85 * s, cy)], fill=colour)
+
+
+def _tb_button(d, i, x, y, cell, picked, alpha=1.0, bg=TB_BAR):
+    """One toolbar button with its top-left corner at (x, y); `alpha` fades it into `bg`."""
+    mix = lambda c: tuple(int(round(a * alpha + b * (1.0 - alpha))) for a, b in zip(c, bg))
+    r = int(0.16 * cell)
+    if picked:
+        d.rounded_rectangle([x, y, x + cell, y + cell], radius=r, fill=mix(tuple(int(0.35 * a + 0.65 * b) for a, b in
+                                                                            zip(TB_ACCENT, TB_BAR))),
+                            outline=mix(TB_ACCENT), width=2 * R.SS)
+    _tb_glyph(d, i, x + cell / 2.0, y + cell / 2.0, 0.36 * cell, mix(TB_GLYPH))
+
+
+def toolbar_group(k, n):
+    px = GIF_SIZE * R.SS
+    bg = tuple(int(v * 0.92 * 255.0) for v in R.BED)
+    im = Image.new("RGB", (px, px), bg)
+    d = ImageDraw.Draw(im)
+    grid = tuple(int(v * 255.0) for v in R.GRID)
+    step = px // 8
+    for i in range(0, px, step):
+        d.rectangle([0, i, px, i + R.SS - 1], fill=grid)
+        d.rectangle([i, 0, i + R.SS - 1, px], fill=grid)
+
+    cell, gap, pad = int(0.15 * px), int(0.035 * px), int(0.03 * px)
+    top = int(0.14 * px)
+
+    def bar_width(slots):
+        return slots * cell + (slots - 1) * gap + 2 * pad
+
+    # The picks, one every two frames; the gathering; the grouped bar; the click that opens the list.
+    picks = [j for j, _ in enumerate(TB_PICKED) if k >= 2 * j]
+    merge = R.smooth((k - 7) / 5.0)
+    grouped = k >= 12
+
+    # Where each icon sits: in its own slot before, at its slot in the grouped bar after.
+    slot_after = {}
+    s = 0
+    for i in range(TB_ICONS):
+        if i in TB_PICKED[1:]:
+            slot_after[i] = slot_after[TB_PICKED[0]]
+        else:
+            slot_after[i] = s
+            s += 1
+    slots_after = s
+    width = (1.0 - merge) * bar_width(TB_ICONS) + merge * bar_width(slots_after)
+    left0 = (px - bar_width(TB_ICONS)) / 2.0
+    left1 = (px - bar_width(slots_after)) / 2.0
+    left = (1.0 - merge) * left0 + merge * left1
+    d.rounded_rectangle([left, top - pad, left + width, top + cell + pad], radius=int(0.05 * px), fill=TB_BAR,
+                        outline=TB_EDGE, width=R.SS)
+
+    def x_of(i):
+        x0 = left0 + pad + i * (cell + gap)
+        x1 = left1 + pad + slot_after[i] * (cell + gap)
+        return (1.0 - merge) * x0 + merge * x1
+
+    first = TB_PICKED[0]
+    # The members that slide under the first one are drawn first, fading as they arrive.
+    for i in range(TB_ICONS):
+        if i == first:
+            continue
+        picked = i in TB_PICKED and TB_PICKED.index(i) in picks and not grouped
+        alpha = 1.0 - merge if i in TB_PICKED[1:] else 1.0
+        if alpha > 0.02:
+            _tb_button(d, i, x_of(i), top, cell, picked, alpha)
+    gx = x_of(first)
+    _tb_button(d, first, gx, top, cell, picked=not grouped)
+    if grouped:
+        # The corner mark of a group button.
+        m = 0.22 * cell
+        d.polygon([(gx + cell - 2 * R.SS, top + cell - m - 2 * R.SS), (gx + cell - 2 * R.SS, top + cell - 2 * R.SS),
+                   (gx + cell - m - 2 * R.SS, top + cell - 2 * R.SS)], fill=TB_ACCENT)
+
+    # The pointer comes to the group button, clicks, and its list opens under it.
+    opened = k >= 17
+    if k >= 13:
+        t = R.smooth((k - 13) / 3.0)
+        start = (0.72 * px, 0.78 * px)
+        end = (gx + 0.6 * cell, top + 0.62 * cell)
+        if opened:
+            lt = top + cell + pad + int(0.03 * px)
+            lw = cell + 2 * pad
+            lh = len(TB_PICKED) * cell + (len(TB_PICKED) - 1) * gap + 2 * pad
+            lx = gx - pad
+            d.rounded_rectangle([lx, lt, lx + lw, lt + lh], radius=int(0.05 * px), fill=TB_BAR, outline=TB_EDGE,
+                                width=R.SS)
+            for j, i in enumerate(TB_PICKED):
+                _tb_button(d, i, gx, lt + pad + j * (cell + gap), cell, picked=False)
+        x = start[0] + (end[0] - start[0]) * t
+        y = start[1] + (end[1] - start[1]) * t
+        kk = 10.5 * R.SS
+        d.polygon([(x, y), (x, y + 1.45 * kk), (x + 0.38 * kk, y + 1.05 * kk), (x + 0.62 * kk, y + 1.55 * kk),
+                   (x + 0.90 * kk, y + 1.40 * kk), (x + 0.66 * kk, y + 0.92 * kk), (x + 1.05 * kk, y + 0.84 * kk)],
+                  fill=TB_CURSOR, outline=TB_EDGE, width=max(1, R.SS))
+    return np.asarray(im.resize((GIF_SIZE, GIF_SIZE), Image.LANCZOS))
+
+
 # name -> frame count (0 = a still, written as PNG)
 FRAMES = {
     "load_separate": 0,
@@ -267,4 +394,5 @@ FRAMES = {
     "tex_smooth_high": 0,
     "imex_copy": 20,
     "imex_mirror": 20,
+    "toolbar_group": 26,
 }

@@ -172,7 +172,7 @@ wxBitmapButton* make_filament_badge(wxWindow* parent, const std::string& hex, co
     auto* button = new wxBitmapButton(parent, wxID_ANY, *chip, wxDefaultPosition, wxSize(size, size),
                                       wxBU_EXACTFIT | wxBU_AUTODRAW | wxBORDER_NONE);
     button->SetBackgroundColour(StateColor::darkModeColorFor(*wxWHITE));
-    button->SetToolTip(_L("Click to select filament color"));
+    set_illustrated_tooltip(button, _L("Choose the color this filament slot prints with. It changes the project's filament color too."));
 #ifdef __WXGTK__
     RemoveButtonBorder(button);
 #endif
@@ -1538,7 +1538,8 @@ size_t PublishSettingsDialog::category_index_for(const wxString& title,
             category.color_check = new ::CheckBox(category.page, wxID_ANY);
             category.color_label =
                 add_checkbox_label(category.page, flags_sizer, category.color_check, _L_CONTEXT("Color", "Publish"),
-                                   _L("Publish this filament slot's color in the 3MF file"));
+                                   _L("Write the color this slot prints with, shown beside it, into the 3MF file. Full Publish "
+                                      "already includes it, so this is unavailable while Full Publish is on."));
             category.color_value = make_color_value_chip(category.page, hex, chip_label, FromDIP(16));
             if (category.color_value != nullptr)
                 flags_sizer->Add(category.color_value, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(6));
@@ -1547,7 +1548,8 @@ size_t PublishSettingsDialog::category_index_for(const wxString& title,
             category.type_check = new ::CheckBox(category.page, wxID_ANY);
             category.type_label =
                 add_checkbox_label(category.page, flags_sizer, category.type_check, _L_CONTEXT("Type", "Publish"),
-                                   _L("Publish this filament slot's material type in the 3MF file"));
+                                   _L("Write this slot's material type, shown beside it, into the 3MF file. Full Publish "
+                                      "already includes it, so this is unavailable while Full Publish is on."));
             category.type_value = new wxStaticText(category.page, wxID_ANY, from_u8(normalize_filament_type(category.filament_type)));
             category.type_value->SetFont(Label::Body_13);
             category.type_value->SetForegroundColour(StateColor::darkModeColorFor(wxColour("#363636")));
