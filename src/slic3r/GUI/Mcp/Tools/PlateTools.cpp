@@ -16,7 +16,6 @@
 #include "slic3r/GUI/ActionRegistry.hpp"
 #include "slic3r/GUI/calib_dlg.hpp"
 #include "slic3r/GUI/CalibrationRegistry.hpp"
-#include "slic3r/GUI/CalibrationWorkflow.hpp"
 #include "slic3r/GUI/CommandCatalog.hpp"
 #include "slic3r/GUI/CommandTypes.hpp"
 #include "slic3r/GUI/FilamentMapPanel.hpp"
@@ -44,7 +43,6 @@
 
 #include "libslic3r/BoundingBox.hpp"
 #include "libslic3r/calib.hpp"
-#include "libslic3r/CalibrationRequest.hpp"
 #include "libslic3r/Config.hpp"
 #include "libslic3r/CustomGCode.hpp"
 #include "libslic3r/ExtrusionEntity.hpp"
@@ -1562,42 +1560,9 @@ void register_plate_tools(CommandCatalog& catalog)
                                           "Filament slot " + std::to_string(slot) + " is a mixed filament; a test prints with a " +
                                               "physical one, slot 1.." + std::to_string(physical) :
                                           "filament_slot must be 1.." + std::to_string(physical) + ", the physical filaments");
-                // The extruder follows the same saved/edited printer context the test's parameters were
-                // validated against; discarding modified presets must not change it afterwards.
-                const auto* nozzle_diameters = printer.option<ConfigOptionFloats>("nozzle_diameter");
-                if (nozzle_diameters == nullptr || nozzle_diameters->values.empty())
-                    throw ToolFailure("The printer preset has no nozzle diameters");
-                const int extruder = bed_exclusion_extruder_for_filament(
-                    size_t(slot - 1), plater.get_global_filament_map(), plater.get_global_filament_map_mode(),
-                    bundle.is_bbl_vendor(), false, nozzle_diameters->values.size());
+                const int extruder = calib_filament_extruder(size_t(slot - 1));
                 params.filament_id = slot - 1;
                 params.extruder_id = std::max(extruder, 0);
-
-                // VFA keeps the end the user asked for beside the end auto-adjust may lower, and the
-                // auto-adjust choice actually used. Capture both before the fit mutates params; the
-                // same values go into the preflight and the final request.
-                const double requested_end = params.end;
-                const bool   auto_adjust   = params.mode == CalibMode::Calib_VFA_Tower ? arg_bool(args, "auto_adjust", true) : true;
-
-                // One request shape for both the preflight and the dispatch. The preflight uses the
-                // pre-fit params; VFA's fit only lowers end within the existing range and sets a
-                // positive layer height, so it cannot turn that request into an invalid one.
-                const auto make_calibration_request = [&args, requested_end, auto_adjust](const Calib_Params& calib) {
-                    CalibrationRequest request;
-                    request.params = calib;
-                    if (const Calibration* calibration = find_calibration(calib.mode))
-                        request.calibration_id = std::string(calibration->id());
-                    if (calib.mode == CalibMode::Calib_Flow_Rate) {
-                        const std::string method = arg_string(args, "method", "yolo");
-                        request.params.is_linear     = method == "yolo" || method == "yolo_perfectionist";
-                        request.params.pass          = method == "pass2" || method == "yolo_perfectionist" ? 2 : 1;
-                        request.params.pattern       =
-                            arg_string(args, "top_surface_pattern") == "monotonic" ? ipMonotonic : ipArchimedeanChords;
-                    } else if (calib.mode == CalibMode::Calib_VFA_Tower) {
-                        request.vfa = CalibrationVfaRequest{requested_end, auto_adjust};
-                    }
-                    return request;
-                };
                 require_project_discardable(discard);
                 // The GUI asks whether to keep or discard modified presets here; the caller answers with preset_changes.
                 const json before = unsaved_changes();
@@ -1617,16 +1582,6 @@ void register_plate_tools(CommandCatalog& catalog)
                     throw ToolFailure("The filament tab edits \"" + bundle.filaments.get_edited_preset().name +
                                       "\", which has unsaved changes, and the test prints with filament slot " + std::to_string(slot) +
                                       " (\"" + slot_preset + "\"); pass preset_changes: \"discard\", or save or drop those changes first");
-                // Codec and context validation, matching what prepare_calibration will check. Doing
-                // it before the preset discard and filament switch means an invalid request cannot
-                // cost the caller modified presets or move the filament tab.
-                const CalibrationRequest preflight = make_calibration_request(params);
-                const auto                  encoded  = encode_calibration_request(preflight);
-                if (!encoded.ok())
-                    throw ToolFailure(std::string(calibration_request_status_name(encoded.status)) + ": " + encoded.error);
-                if (const CalibParamsError error = check_calibration_params(preflight.params, printer); error != CalibParamsError::None)
-                    throw ToolFailure(calib_rule(error, params, printer));
-
                 if (discard_presets && wxGetApp().has_current_preset_changes())
                     wxGetApp().discard_current_preset_changes();
                 const std::string switched_from = edit_filament_slot(slot);
@@ -1634,16 +1589,21 @@ void register_plate_tools(CommandCatalog& catalog)
                 // The journal keeps VFA's end as asked, since the fit recomputes it from the presets.
                 recorded.update(calib_params_json(args, params, printer));
                 const json adjusted = params.mode == CalibMode::Calib_VFA_Tower ?
-                                          apply_vfa_fit(params, auto_adjust, bundle, warnings) :
+                                          apply_vfa_fit(params, arg_bool(args, "auto_adjust", true), bundle, warnings) :
                                           json();
                 const DynamicPrintConfig process_before = bundle.prints.get_edited_preset().config;
                 const DynamicPrintConfig filament_before = bundle.filaments.get_edited_preset().config;
                 const DynamicPrintConfig printer_before = bundle.printers.get_edited_preset().config;
 
-                const CalibrationRequest calibration = make_calibration_request(params);
-
-                const CalibrationPreparationResult preparation =
-                    prepare_calibration(plater, calibration, Ops::Prompts::Skip);
+                // Flow ratio's dialog selections live in Calib_Params; Plater::calib_flowrate reads them from there.
+                if (params.mode == CalibMode::Calib_Flow_Rate) {
+                    const std::string method = arg_string(args, "method", "yolo");
+                    params.is_linear = method == "yolo" || method == "yolo_perfectionist";
+                    params.pass      = method == "pass2" || method == "yolo_perfectionist" ? 2 : 1;
+                    params.pattern   = arg_string(args, "top_surface_pattern") == "monotonic" ? ipMonotonic : ipArchimedeanChords;
+                }
+                if (const Calibration* calibration = find_calibration(params.mode))
+                    calibration->prepare(plater, params, Ops::Prompts::Skip);
 
                 json presets_changed = json::object();
                 const auto changed_preset = [&presets_changed](const char* type, const PresetCollection& presets, const DynamicPrintConfig& config_before) {
@@ -1661,13 +1621,7 @@ void register_plate_tools(CommandCatalog& catalog)
                     presets_changed["filament"]["extruder"] = extruder + 1;
                 if (!switched_from.empty())
                     presets_changed["filament"]["tab_switched_from"] = switched_from;
-                if (preparation.status == CalibrationPreparationStatus::InvalidRequest) {
-                    throw ToolFailure(preparation.error.empty() ? "The calibration request is invalid" : preparation.error,
-                                      {{"presets_changed", presets_changed}});
-                }
-                if (preparation.status == CalibrationPreparationStatus::Cancelled)
-                    throw ToolFailure("The calibration test was cancelled", {{"presets_changed", presets_changed}});
-                if (preparation.status == CalibrationPreparationStatus::Failed || plater.model().objects.empty())
+                if (plater.model().objects.empty())
                     throw ToolFailure("The project was replaced but the test model was not added; see app_log",
                                       {{"presets_changed", presets_changed}});
 

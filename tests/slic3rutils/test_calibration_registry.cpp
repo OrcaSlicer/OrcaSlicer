@@ -7,6 +7,7 @@
 
 #include "libslic3r/PrintConfig.hpp"
 
+#include <initializer_list>
 #include <libslic3r/calib.hpp>
 #include <memory>
 #include <optional>
@@ -85,6 +86,22 @@ TEST_CASE("The calibration registry refuses a duplicate id without replacing the
     REQUIRE(registry.entries().size() == 1);
     REQUIRE(registry.entries().front().kind.has_value());
     CHECK(*registry.entries().front().kind == CalibKind::Temperature);
+}
+
+TEST_CASE("Pressure advance calibration accepts fine ranges through the shared interface", "[CalibrationRegistry]")
+{
+    const DynamicPrintConfig printer = DynamicPrintConfig::full_print_config();
+    for (CalibMode mode : {CalibMode::Calib_PA_Line, CalibMode::Calib_PA_Pattern}) {
+        Calib_Params params;
+        params.mode  = mode;
+        params.start = 0.0;
+        params.end   = 1.0;
+        params.step  = 0.001;
+        const Calibration* calibration = find_calibration(mode);
+        REQUIRE(calibration != nullptr);
+        CHECK(calibration->check(params, printer) == CalibParamsError::None);
+        CHECK(check_calibration_params(params, printer) == CalibParamsError::None);
+    }
 }
 
 TEST_CASE("The calibration registry refuses a second wizard with the same kind", "[CalibrationRegistry]")

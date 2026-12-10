@@ -468,17 +468,6 @@ static std::string make_cad_recipe()
 static const std::string CAD_RECIPE_ENTRY        = "Metadata/orca_cad.bin";
 static const std::string LEGACY_CAD_RECIPE_ENTRY = "Metadata/SnapOrca_cad.bin";
 
-// The calibration recipe is opaque to the 3MF layer even though its entry is named .json: the
-// host writes and reads it, and the byte content is deliberately not valid text so any parse or
-// XML round-trip would show up as a changed or truncated value.
-static const std::string CALIBRATION_RECIPE_ENTRY = "Metadata/orca_calibration_recipe.json";
-
-static std::string make_calibration_recipe()
-{
-    static const char blob[] = "{\"recipe\":\"pa-tower\",\0\"roles\":[\"\xff\xfe\"]}";
-    return std::string(blob, sizeof(blob) - 1);
-}
-
 // Pulls one named entry out of a 3mf archive; false when it is absent.
 static bool read_cad_recipe_entry(const std::string& path, std::string& out,
                                   const std::string& entry = CAD_RECIPE_ENTRY)
@@ -607,10 +596,7 @@ static void store_painted_cube(const std::string& path)
 
 // Loads `path` through the BBS importer into `model`, releasing the plates it returns. The
 // importer stages metadata through `backup_dir`, which has to outlive the model.
-static bool load_project(const std::string& path,
-                         Model& model,
-                         const ScopedTemporaryDir& backup_dir,
-                         LoadStrategy strategy = LoadStrategy::LoadModel | LoadStrategy::LoadConfig)
+static bool load_project(const std::string& path, Model& model, const ScopedTemporaryDir& backup_dir)
 {
     model.set_backup_path(backup_dir.string());
     DynamicPrintConfig        config;
@@ -619,8 +605,8 @@ static bool load_project(const std::string& path,
     std::vector<Preset*>      project_presets;
     bool   is_bbl_3mf = false, is_orca_3mf = false;
     Semver file_version;
-    const bool loaded = load_bbs_3mf(path.c_str(), &config, &ctxt, &model, &plates, &project_presets, &is_bbl_3mf, &is_orca_3mf,
-                                     &file_version, nullptr, strategy);
+    const bool loaded = load_bbs_3mf(path.c_str(), &config, &ctxt, &model, &plates, &project_presets, &is_bbl_3mf,
+                                     &is_orca_3mf, &file_version, nullptr, LoadStrategy::LoadModel | LoadStrategy::LoadConfig);
     release_PlateData_list(plates);
     return loaded;
 }
@@ -1169,236 +1155,6 @@ SCENARIO("a project saved under the pre-rename recipe name still loads", "[3mf][
             }
         }
     }
-}
-
-// The calibration recipe shares the project-persistence rules of the CAD recipe: one optional
-// archive entry, written only when non-empty, carried byte-for-byte, and independent of the
-// CAD blob. The loads go through the real importer, since that is what the app uses.
-TEST_CASE("A calibration recipe round-trips through the BBS 3mf archive", "[3mf][Calibration]")
-{
-    Model model;
-    const std::string src = std::string(TEST_DATA_DIR) + "/test_3mf/Prusa.stl";
-    REQUIRE(load_stl(src.c_str(), &model));
-    model.add_default_instances();
-    model.cad_recipe         = make_cad_recipe(); // the sibling recipe must stay untouched
-    const std::string recipe = make_calibration_recipe();
-    model.calibration_recipe = recipe;
-
-    ScopedTemporaryFile temp(".3mf");
-    const std::string test_file = temp.string();
-    store_project(model, test_file, SaveStrategy::Zip64 | SaveStrategy::Silence);
-
-    std::string stored;
-    REQUIRE(read_cad_recipe_entry(test_file, stored, CALIBRATION_RECIPE_ENTRY));
-    CHECK(stored.size() == recipe.size());
-    CHECK(stored == recipe);
-
-    Model loaded;
-    ScopedTemporaryDir backup_dir("orca_calibration_load");
-    REQUIRE(load_project(test_file, loaded, backup_dir));
-    CHECK(loaded.calibration_recipe == recipe);
-    CHECK(loaded.cad_recipe == model.cad_recipe);
-}
-
-// A cleared calibration recipe must not be written as an empty entry that a reader would adopt.
-TEST_CASE("A cleared calibration recipe is left out of the next save", "[3mf][Calibration]")
-{
-    Model model;
-    const std::string src = std::string(TEST_DATA_DIR) + "/test_3mf/Prusa.stl";
-    REQUIRE(load_stl(src.c_str(), &model));
-    model.add_default_instances();
-    model.calibration_recipe = make_calibration_recipe();
-    model.calibration_recipe.clear();
-
-    ScopedTemporaryFile temp(".3mf");
-    const std::string test_file = temp.string();
-    store_project(model, test_file, SaveStrategy::Zip64 | SaveStrategy::Silence);
-
-    std::string stored;
-    CHECK_FALSE(read_cad_recipe_entry(test_file, stored, CALIBRATION_RECIPE_ENTRY));
-}
-
-// MinimalPublished is a published payload, not the author's project; the calibration recipe is
-// project state and must not be published.
-TEST_CASE("A minimal published export omits the calibration recipe", "[3mf][Calibration]")
-{
-    Model model;
-    const std::string src = std::string(TEST_DATA_DIR) + "/test_3mf/Prusa.stl";
-    REQUIRE(load_stl(src.c_str(), &model));
-    model.add_default_instances();
-    model.calibration_recipe = make_calibration_recipe();
-
-    ScopedTemporaryDir backup_dir("orca_calibration_min_pub");
-    model.set_backup_path(backup_dir.string());
-
-    ScopedTemporaryFile temp(".3mf");
-    const std::string test_file = temp.string();
-    DynamicPrintConfig cfg;
-    StoreParams sp;
-    sp.path     = test_file.c_str();
-    sp.model    = &model;
-    sp.config   = &cfg;
-    sp.strategy = SaveStrategy::Zip64 | SaveStrategy::Silence | SaveStrategy::MinimalPublished;
-    REQUIRE(store_bbs_3mf(sp));
-
-    std::string stored;
-    CHECK_FALSE(read_cad_recipe_entry(test_file, stored, CALIBRATION_RECIPE_ENTRY));
-}
-
-// The reader refuses anything over its 16 MiB cap. The writer must refuse the same input rather
-// than produce a project whose recipe the same build would silently drop on load.
-TEST_CASE("An oversized calibration recipe is rejected by the writer", "[3mf][Calibration]")
-{
-    Model model;
-    const std::string src = std::string(TEST_DATA_DIR) + "/test_3mf/Prusa.stl";
-    REQUIRE(load_stl(src.c_str(), &model));
-    model.add_default_instances();
-    model.calibration_recipe.assign((size_t(16) << 20) + 1, 'x');
-
-    ScopedTemporaryDir backup_dir("orca_calibration_oversize");
-    model.set_backup_path(backup_dir.string());
-    ScopedTemporaryDir out_dir("orca_calibration_oversize_out");
-    const std::string test_file = (out_dir.path() / "test.3mf").string();
-
-    DynamicPrintConfig cfg;
-    StoreParams sp;
-    sp.path     = test_file.c_str();
-    sp.model    = &model;
-    sp.config   = &cfg;
-    sp.strategy = SaveStrategy::Zip64 | SaveStrategy::Silence;
-    CHECK_FALSE(store_bbs_3mf(sp));
-}
-
-// A project that carries a recipe the reader refuses must fail to load, not load as a project
-// without it: saving that recipe-less model would overwrite the file and destroy the entry.
-TEST_CASE("An oversized calibration recipe fails the project load", "[3mf][Calibration]")
-{
-    Model source;
-    const std::string src = std::string(TEST_DATA_DIR) + "/test_3mf/Prusa.stl";
-    REQUIRE(load_stl(src.c_str(), &source));
-    source.add_default_instances();
-    source.calibration_recipe = make_calibration_recipe();
-
-    ScopedTemporaryFile temp(".3mf");
-    const std::string test_file = temp.string();
-    store_project(source, test_file, SaveStrategy::Zip64 | SaveStrategy::Silence);
-
-    const bool replaced = rewrite_3mf_entries(test_file, [](std::string& name, std::string& data) {
-        if (!boost::algorithm::iequals(name, CALIBRATION_RECIPE_ENTRY))
-            return false;
-        data.assign((size_t(16) << 20) + 1, 'x');
-        return true;
-    });
-    REQUIRE(replaced);
-
-    Model destination;
-    ScopedTemporaryDir backup_dir("orca_calibration_oversize_load");
-    CHECK_FALSE(load_project(test_file, destination, backup_dir));
-    CHECK(destination.calibration_recipe.empty());
-}
-
-// An STL import produces geometry only; it has no project-level calibration state, so both the
-// model and the project it is saved into stay free of the recipe.
-TEST_CASE("A geometry-only import carries no calibration recipe", "[3mf][Calibration]")
-{
-    Model model;
-    const std::string src = std::string(TEST_DATA_DIR) + "/test_3mf/Prusa.stl";
-    REQUIRE(load_stl(src.c_str(), &model));
-    model.add_default_instances();
-    CHECK(model.calibration_recipe.empty());
-
-    ScopedTemporaryFile temp(".3mf");
-    const std::string test_file = temp.string();
-    store_project(model, test_file, SaveStrategy::Zip64 | SaveStrategy::Silence);
-
-    std::string stored;
-    CHECK_FALSE(read_cad_recipe_entry(test_file, stored, CALIBRATION_RECIPE_ENTRY));
-}
-
-// Choosing "import geometry" on a project loads its objects without its config, and a G-code
-// 3MF is a sliced result rather than a project. Neither may pick the calibration recipe up.
-TEST_CASE("A calibration recipe belongs only to a project load and a project save", "[3mf][Calibration]")
-{
-    Model source;
-    const std::string src = std::string(TEST_DATA_DIR) + "/test_3mf/Prusa.stl";
-    REQUIRE(load_stl(src.c_str(), &source));
-    source.add_default_instances();
-    source.calibration_recipe = make_calibration_recipe();
-
-    ScopedTemporaryFile temp(".3mf");
-    const std::string test_file = temp.string();
-    store_project(source, test_file, SaveStrategy::Zip64 | SaveStrategy::Silence);
-
-    Model geometry;
-    ScopedTemporaryDir geometry_backup("orca_calibration_geometry");
-    REQUIRE(load_project(test_file, geometry, geometry_backup, LoadStrategy::LoadModel));
-    CHECK(geometry.calibration_recipe.empty());
-
-    // The file itself still carries the recipe, so the empty result above came from the load
-    // strategy and not from the save having dropped it.
-    Model project;
-    ScopedTemporaryDir project_backup("orca_calibration_project");
-    REQUIRE(load_project(test_file, project, project_backup));
-    CHECK(project.calibration_recipe == source.calibration_recipe);
-
-    // A sliced result is not a project: even a model that carries a recipe writes none here.
-    // store_project already asserts that the export itself succeeded.
-    ScopedTemporaryFile gcode(".3mf");
-    const std::string gcode_file = gcode.string();
-    store_project(source, gcode_file, SaveStrategy::Zip64 | SaveStrategy::Silence | SaveStrategy::SkipModel);
-
-    std::string stored;
-    CHECK_FALSE(read_cad_recipe_entry(gcode_file, stored, CALIBRATION_RECIPE_ENTRY));
-}
-
-// The recipe is Model-level state, so every transfer the app performs (project load, autosave
-// handoff) must keep it. clear_objects() deliberately does not clear it; the Plater's reset does.
-TEST_CASE("Copying or moving a model keeps its calibration recipe", "[3mf][Calibration]")
-{
-    Model source;
-    const std::string recipe  = make_calibration_recipe();
-    source.calibration_recipe = recipe;
-
-    Model copied(source);
-    CHECK(copied.calibration_recipe == recipe);
-
-    Model moved(std::move(source));
-    CHECK(moved.calibration_recipe == recipe);
-
-    Model assigned;
-    assigned = copied;
-    CHECK(assigned.calibration_recipe == recipe);
-
-    Model move_assigned;
-    move_assigned = std::move(copied);
-    CHECK(move_assigned.calibration_recipe == recipe);
-
-    move_assigned.clear_objects();
-    CHECK(move_assigned.calibration_recipe == recipe);
-}
-
-// Plater hands a loaded model's backup path and project metadata to the model it already owns
-// through Model::load_from. The calibration recipe is deliberately not part of that handoff: a
-// geometry-only or config-only load runs the same call, and it must neither adopt nor clear the
-// current project's recipe. Plater applies the recipe only after a full project load succeeds.
-TEST_CASE("Loading a model's backup data leaves the calibration recipe untouched", "[3mf][Calibration]")
-{
-    ScopedSlic3rTemporaryDir temporary_dir("orca_calibration_load_from");
-    Model source;
-    const std::string recipe  = make_calibration_recipe();
-    source.calibration_recipe = recipe;
-
-    Model destination;
-    destination.calibration_recipe = "previous";
-    destination.load_from(source);
-
-    CHECK(destination.calibration_recipe == "previous");
-    CHECK(source.calibration_recipe == recipe);
-
-    // A source with no recipe must not clear the destination either.
-    Model without_recipe;
-    destination.load_from(without_recipe);
-    CHECK(destination.calibration_recipe == "previous");
 }
 
 // .3mf multi-nozzle round-trip.

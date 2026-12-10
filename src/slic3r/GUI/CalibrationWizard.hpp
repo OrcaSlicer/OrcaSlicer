@@ -20,7 +20,6 @@
 #include "libslic3r/Config.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include <functional>
-#include <optional>
 #include <wx/scrolwin.h>
 #include <wx/sizer.h>
 #include <vector>
@@ -50,23 +49,6 @@ struct ConfigIndexValue
 {
     float value{0};
     int   index{0};
-};
-
-// One observable printer-connected calibration run. It records only what the wizard can actually
-// observe: the selected printer at start, the chosen mode/method/stage, and transitions driven by
-// accepted sends, device status/result reports, save completion and explicit cancellation.
-enum class CalibrationRunStatus { Started, Sending, Printing, Result, Saved, Cancelled, Failed };
-
-struct CalibrationRunRecord
-{
-    std::string dev_id;
-    std::string dev_name;
-    std::string dev_ip;
-    std::string connection_type;
-    CalibMode mode{CalibMode::Calib_None};
-    CalibrationMethod method{CalibrationMethod::CALI_METHOD_MANUAL};
-    int stage{0};
-    CalibrationRunStatus status{CalibrationRunStatus::Started};
 };
 
 class CalibrationWizard : public wxPanel, public StagedBuild {
@@ -99,9 +81,6 @@ public:
 
     CalibMode get_calibration_mode() { return m_mode; }
 
-    // The latest run started from this wizard; null until a test is actually started.
-    const CalibrationRunRecord* calibration_run() const { return m_run ? &*m_run : nullptr; }
-
     bool save_preset(const std::string &old_preset_name, const std::string &new_preset_name, const std::map<std::string, ConfigOption *> &key_values, wxString& message);
     bool save_preset_with_index(const std::string &old_preset_name, const std::string &new_preset_name, const std::map<std::string, ConfigIndexValue> &key_values, wxString &message);
 
@@ -114,12 +93,6 @@ public:
 
 protected:
     void on_cali_go_home();
-
-    // Records one run from `curr_obj` and updates it only from observable hooks.
-    void begin_calibration_run(CalibMode mode, CalibrationMethod method, int stage = 0);
-    void set_calibration_run_status(CalibrationRunStatus status);
-    void observe_calibration_run(MachineObject* obj);
-    bool calibration_run_belongs_to(const MachineObject* obj) const;
 
     // Queues a page as a build step, created hidden and added to the pages sizer.
     void add_page_step(CalibrationWizardPageStep*& step, std::function<CalibrationWizardPage*()> make);
@@ -149,8 +122,6 @@ protected:
 
     /* save steps of calibration pages */
     std::vector<CalibrationWizardPageStep*> m_page_steps;
-
-    std::optional<CalibrationRunRecord> m_run;
 
     SecondaryCheckDialog *go_home_dialog = nullptr;
 };

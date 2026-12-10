@@ -54,7 +54,6 @@
 #include <boost/filesystem/operations.hpp>
 #include <boost/filesystem/path.hpp>
 #include "slic3r/GUI/CalibrationRegistry.hpp"
-#include "slic3r/GUI/CalibrationWorkflow.hpp"
 #include "slic3r/GUI/ParamsPanel.hpp"
 #include "slic3r/GUI/UnsavedChangesDialog.hpp"
 #include "slic3r/GUI/Widgets/SideButton.hpp"
@@ -3199,91 +3198,6 @@ void MainFrame::add_common_view_menu_items(wxMenu* view_menu, std::function<bool
 
 namespace {
 
-void resume_project_calibration(MainFrame* frame)
-{
-    Plater* plater = frame->plater();
-    PresetBundle* bundle = wxGetApp().preset_bundle;
-    if (plater == nullptr || bundle == nullptr) {
-        WarningDialog(frame, _L("The calibration cannot be resumed because the current project settings are unavailable."),
-                      _L("Resume project calibration")).ShowModal();
-        return;
-    }
-
-    const CalibrationResumeInspection inspection = inspect_calibration_resume(plater->model(), *bundle);
-    if (!inspection.available()) {
-        bool no_recipe = false, malformed = false, version = false, provider = false, context = false, objects = false;
-        bool presets = false, embedded = false, unverifiable = false;
-        bool temperature_bound = false, temperature_exceeds = false;
-        for (const CalibrationResumeIssue& issue : inspection.issues) {
-            switch (issue.code) {
-            case CalibrationResumeIssueCode::NoRecipe: no_recipe = true; break;
-            case CalibrationResumeIssueCode::UnsupportedRecipeVersion: version = true; break;
-            case CalibrationResumeIssueCode::UnknownProvider:
-            case CalibrationResumeIssueCode::UnknownCalibrationId: provider = true; break;
-            case CalibrationResumeIssueCode::UnsavedPresetChanges: presets = true; break;
-            case CalibrationResumeIssueCode::ProjectEmbeddedPresetContext: embedded = true; break;
-            case CalibrationResumeIssueCode::TemperatureBoundUnavailable: temperature_bound = true; break;
-            case CalibrationResumeIssueCode::TemperatureExceedsFilamentRange: temperature_exceeds = true; break;
-            case CalibrationResumeIssueCode::UnsupportedShaperType:
-            case CalibrationResumeIssueCode::InputShapingAxesMismatch:
-            case CalibrationResumeIssueCode::EffectiveConfigMismatch:
-            case CalibrationResumeIssueCode::PrinterConfigMismatch:
-            case CalibrationResumeIssueCode::ProcessConfigMismatch:
-            case CalibrationResumeIssueCode::FilamentConfigMismatch:
-            case CalibrationResumeIssueCode::NozzleConfigMismatch:
-            case CalibrationResumeIssueCode::BedConfigMismatch:
-            case CalibrationResumeIssueCode::ProjectMappingMismatch:
-            case CalibrationResumeIssueCode::PrinterPresetMismatch:
-            case CalibrationResumeIssueCode::ProcessPresetMismatch:
-            case CalibrationResumeIssueCode::FilamentPresetMismatch:
-            case CalibrationResumeIssueCode::FilamentIndexInvalid:
-            case CalibrationResumeIssueCode::ExtruderIndexInvalid: context = true; break;
-            case CalibrationResumeIssueCode::MissingContextSnapshot:
-            case CalibrationResumeIssueCode::UnsupportedContextVerification: unverifiable = true; break;
-            case CalibrationResumeIssueCode::MissingObjectRoleMetadata:
-            case CalibrationResumeIssueCode::UnsupportedObjectRoleVerification:
-            case CalibrationResumeIssueCode::IncompleteObjectRoles:
-            case CalibrationResumeIssueCode::ObjectCountMismatch:
-            case CalibrationResumeIssueCode::ObjectTargetMissing:
-            case CalibrationResumeIssueCode::ObjectTargetDuplicate: objects = true; break;
-            case CalibrationResumeIssueCode::MalformedRecipe:
-            case CalibrationResumeIssueCode::InvalidRecipe:
-            case CalibrationResumeIssueCode::InvalidParameters: malformed = true; break;
-            }
-        }
-        wxString message = _L("This calibration cannot be resumed.");
-        if (no_recipe) message += "\n\n" + _L("This project does not contain a calibration recipe.");
-        if (malformed) message += "\n\n" + _L("The calibration recipe or its parameters are invalid.");
-        if (version) message += "\n\n" + _L("This calibration recipe version is not supported.");
-        if (provider) message += "\n\n" + _L("The calibration provider or calibration is unavailable.");
-        if (temperature_bound) message += "\n\n" + _L("The maximum temperature for the selected trusted filament preset is unavailable, so the calibration temperature cannot be verified.");
-        if (temperature_exceeds) message += "\n\n" + _L("The requested calibration temperature exceeds the maximum temperature for the selected trusted filament preset.");
-        if (context) message += "\n\n" + _L("The current printer, process, filament, or project settings do not match this calibration. Adjust the settings using the normal preset controls, then try again.");
-        if (presets) message += "\n\n" + _L("Resolve the unsaved preset edits using the normal preset controls, then try again.");
-        if (embedded) message += "\n\n" + _L("A selected preset is embedded in this project. Select a matching preset using the normal preset controls, then try again.");
-        if (unverifiable) message += "\n\n" + _L("Some saved calibration settings cannot be verified in this project.");
-        if (objects) message += "\n\n" + _L("The calibration objects are missing, changed, or cannot be verified.");
-        message += "\n\n" + _L("You can still slice this project normally, but the result may not reproduce the calibration.");
-        WarningDialog(frame, message, _L("Resume project calibration")).ShowModal();
-        return;
-    }
-
-    MessageDialog confirm(frame,
-        _L("Resuming will regenerate the calibration and replace the current project.\n\n"
-           "The checks do not cover every project setting or object change, so the regenerated calibration may differ.\n\n"
-           "Do you want to continue?"),
-        _L("Resume project calibration"), wxYES_NO | wxNO_DEFAULT | wxICON_WARNING);
-    // MsgDialog ignores wxNO_DEFAULT when assigning focus.
-    confirm.SetButtonLabel(wxID_NO, _L("No"), /*set_focus=*/true);
-    if (confirm.ShowModal() != wxID_YES)
-        return;
-
-    const CalibrationPreparationResult result = execute_calibration_resume(*plater, inspection, true);
-    if (result.status != CalibrationPreparationStatus::Prepared && result.status != CalibrationPreparationStatus::Cancelled)
-        WarningDialog(frame, _L("The calibration could not be resumed. The project or its settings may have changed."),
-                      _L("Resume project calibration")).ShowModal();
-}
-
 // Adds the built-in calibration wizards, in registry order, to either the top bar's Calibration menu or
 // the native menu bar's Calibration menu. Both menus share labels, order and 3D-view gating; only the
 // native menu bar may override an entry's tooltip. The calibration guide is an external link, not a
@@ -3323,11 +3237,6 @@ void append_calibration_menu_items(wxMenu* menu, MainFrame* frame, bool native_m
         menu, wxID_ANY, _L("Calibration Guide"), _L("Calibration Guide"),
         [](wxCommandEvent&) { wxLaunchDefaultBrowser("https://www.orcaslicer.com/wiki/calibration_guide", wxBROWSER_NEW_WINDOW); }, "",
         nullptr, can_run, frame);
-
-    append_menu_item(
-        menu, wxID_ANY, _L("Resume project calibration…"), _L("Review and resume the calibration saved in this project."),
-        [frame](wxCommandEvent&) { resume_project_calibration(frame); }, "", nullptr,
-        [frame, can_run]() { return frame->plater() != nullptr && can_run() && !frame->plater()->model().calibration_recipe.empty(); }, frame);
 }
 
 } // namespace

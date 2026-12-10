@@ -499,13 +499,6 @@ public:
     CalibrationOutcome calib_input_shaping_damp(const Calib_Params& params, Ops::Prompts prompts = Ops::Prompts::Ask);
     CalibrationOutcome Calib_Cornering(const Calib_Params& params, Ops::Prompts prompts = Ops::Prompts::Ask);
 
-    // Called by CalibrationWorkflow immediately after a calibration's new_project() succeeds and
-    // before the calibration modifies any presets. It lets the workflow snapshot the prompt-resolved
-    // precondition (Discard / partial Keep / Save) that preparation actually uses. The hook must be a
-    // pure read and is cleared after the calibration call.
-    using CalibrationContextHook = std::function<void()>;
-    void set_calibration_context_hook(CalibrationContextHook hook);
-
     BuildVolume_Type get_build_volume_type() const;
 
     //BBS: add only gcode mode
@@ -1346,19 +1339,16 @@ private:
     // BBS: add project slice related functions
     int start_next_slice();
 
-    bool _calib_pa_pattern(const Calib_Params& params);
+    void _calib_pa_pattern(const Calib_Params& params);
     void _calib_pa_pattern_gen_gcode();
-    bool _calib_pa_tower(const Calib_Params& params);
+    void _calib_pa_tower(const Calib_Params& params);
     void _calib_pa_select_added_objects();
     void _calib_apply_belt_mode();
-    // Calls the workflow's post-new_project context hook, if one is installed.
-    void _calib_notify_context();
-    CalibrationContextHook m_calibration_context_hook;
     // Loads the filament a calibration prints with into the filament tab, so the test edits its settings.
     bool _calib_select_filament(int filament_id);
     // Makes every test object print with that filament.
     void _calib_assign_filament(int filament_id);
-    bool _calib_temp_belt_sectioned(const Calib_Params& params, double belt_angle_rad);
+    void _calib_temp_belt_sectioned(const Calib_Params& params, double belt_angle_rad);
 
     void cut_horizontal(size_t obj_idx, size_t instance_idx, double z, ModelObjectCutAttributes attributes);
 

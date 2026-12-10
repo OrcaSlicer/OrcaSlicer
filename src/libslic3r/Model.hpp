@@ -1780,11 +1780,6 @@ public:
     // the 3MF as Metadata/orca_cad.bin. Empty for non-CAD projects.
     std::string cad_recipe;
 
-    // Opaque calibration recipe, round-tripped through the 3MF as
-    // Metadata/orca_calibration_recipe.json. The 3MF layer never parses or interprets it.
-    // Empty for projects that hold no calibration.
-    std::string calibration_recipe;
-
     void SetDesigner(std::string designer, std::string designer_user_id) {
         if (design_info == nullptr) {
             design_info = std::make_shared<ModelDesignInfo>();
@@ -1965,13 +1960,11 @@ private:
 	friend class UndoRedo::StackImpl;
     template<class Archive> void load(Archive& ar) {
         Internal::StaticSerializationWrapper<ModelWipeTower> wipe_tower_wrapper(wipe_tower);
-        // Calibration recipe is part of the project state the Undo stack restores. Snapshots are
-        // in-memory and session-scoped, so extending the layout at the end is safe.
-        ar(materials, objects, wipe_tower_wrapper, calibration_recipe);
+        ar(materials, objects, wipe_tower_wrapper);
     }
     template<class Archive> void save(Archive& ar) const {
         Internal::StaticSerializationWrapper<ModelWipeTower const> wipe_tower_wrapper(wipe_tower);
-        ar(materials, objects, wipe_tower_wrapper, calibration_recipe);
+        ar(materials, objects, wipe_tower_wrapper);
     }
 
     //BBS: add aux temp directory

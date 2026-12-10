@@ -241,12 +241,6 @@ const std::string ORCA_CAD_RECIPE_FILE = "Metadata/orca_cad.bin";
 // Read-only: the recipe entry's pre-rename name. A reader that knows only the new one drops the
 // feature tree of every project written before the move, without a word. Never written.
 const std::string LEGACY_CAD_RECIPE_FILE = "Metadata/SnapOrca_cad.bin";
-// Opaque calibration recipe. The .json suffix follows the payload's shape but the backend never
-// parses it. Optional and project-level: absent from geometry-only imports and G-code exports.
-const std::string ORCA_CALIBRATION_RECIPE_FILE = "Metadata/orca_calibration_recipe.json";
-// The calibration recipe is project metadata, not geometry. The reader and the writer share one
-// bound so a file this build writes is always loadable by this build.
-constexpr size_t MAX_CALIBRATION_RECIPE_SIZE = size_t(16) << 20;   // 16 MiB
 const std::string LAYER_CONFIG_RANGES_FILE = "Metadata/layer_config_ranges.xml";
 const std::string BRIM_EAR_POINTS_FILE = "Metadata/brim_ear_points.txt";
 /*const std::string SLA_SUPPORT_POINTS_FILE = "Metadata/Slic3r_PE_sla_support_points.txt";
@@ -2080,29 +2074,6 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                         std::string buf((size_t)stat.m_uncomp_size, '\0');
                         if (mz_zip_reader_extract_to_mem(&archive, stat.m_file_index, buf.data(), buf.size(), 0))
                             model.cad_recipe = std::move(buf);
-                    }
-                }
-                else if (!dont_load_config && boost::algorithm::iequals(name, ORCA_CALIBRATION_RECIPE_FILE)) {
-                    // The calibration recipe is project metadata, carried as an opaque string.
-                    // It is not parsed here, does not select a print mode, and does nothing on
-                    // its own. A project load restores it byte-for-byte.
-                    //
-                    // A recipe that is present but cannot be read must fail the load rather than
-                    // leave the model without it: saving that model would silently drop the
-                    // entry. The size is checked before allocating, and extraction is bounded by
-                    // the same limit. Geometry-only imports never reach this branch because
-                    // `dont_load_config` is true, so they keep ignoring project metadata.
-                    if (stat.m_uncomp_size > MAX_CALIBRATION_RECIPE_SIZE) {
-                        add_error("Calibration recipe exceeds the 16 MiB limit and cannot be loaded");
-                        return false;
-                    }
-                    if (stat.m_uncomp_size > 0) {
-                        std::string buf((size_t)stat.m_uncomp_size, '\0');
-                        if (!mz_zip_reader_extract_to_mem(&archive, stat.m_file_index, buf.data(), buf.size(), 0)) {
-                            add_error("Unable to read the calibration recipe from the archive");
-                            return false;
-                        }
-                        model.calibration_recipe = std::move(buf);
                     }
                 }
                 else if (boost::algorithm::iequals(name, CUT_INFORMATION_FILE)) {
@@ -6372,7 +6343,6 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
         bool _add_build_to_model_stream(std::stringstream& stream, const BuildItemsList& build_items) const;
         bool _add_layer_height_profile_file_to_archive(mz_zip_archive& archive, Model& model);
         bool _add_cad_recipe_file_to_archive(mz_zip_archive& archive, Model& model);
-        bool _add_calibration_recipe_file_to_archive(mz_zip_archive& archive, Model& model);
         bool _add_layer_config_ranges_file_to_archive(mz_zip_archive& archive, Model& model);
         bool _add_brim_ear_points_file_to_archive(mz_zip_archive& archive, Model& model);
         bool _add_sla_support_points_file_to_archive(mz_zip_archive& archive, Model& model);
@@ -6783,11 +6753,6 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
             }
 
             if (!_add_cad_recipe_file_to_archive(archive, model)) {
-                close_zip_writer(&archive);
-                return false;
-            }
-
-            if (!_add_calibration_recipe_file_to_archive(archive, model)) {
                 close_zip_writer(&archive);
                 return false;
             }
@@ -8091,29 +8056,6 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                 (const void*)model.cad_recipe.data(), model.cad_recipe.length(),
                 MZ_DEFAULT_COMPRESSION)) {
             add_error("Unable to add CAD recipe file to archive");
-            return false;
-        }
-        return true;
-    }
-
-    bool _BBS_3MF_Exporter::_add_calibration_recipe_file_to_archive(mz_zip_archive& archive, Model& model)
-    {
-        // A SkipModel export is a sliced result, not a project: the recipe belongs to the
-        // project and must not ride along in a G-code 3MF. A MinimalPublished export is a
-        // published payload, not the author's project. .json is already a declared content type,
-        // and the bytes are stored as-is; the .json suffix does not imply parsing.
-        if (m_skip_model || m_minimal_published || model.calibration_recipe.empty())
-            return true;
-        // The reader refuses anything larger; refusing it here keeps a saved project loadable by
-        // the same build instead of writing an entry the reader would silently drop.
-        if (model.calibration_recipe.size() > MAX_CALIBRATION_RECIPE_SIZE) {
-            add_error("Calibration recipe exceeds the 16 MiB limit");
-            return false;
-        }
-        if (!mz_zip_writer_add_mem(&archive, ORCA_CALIBRATION_RECIPE_FILE.c_str(),
-                (const void*)model.calibration_recipe.data(), model.calibration_recipe.length(),
-                MZ_DEFAULT_COMPRESSION)) {
-            add_error("Unable to add calibration recipe file to archive");
             return false;
         }
         return true;
