@@ -15937,13 +15937,13 @@ msgstr "「%3%」的%1%修改器「%2%」（共 %4% 個）覆蓋整道牆"
 
 # AI Translated
 #, boost-format
-msgid "modifier \"%1%\" of \"%2%\" had no effect on the seam (it might not reach the centerline of the printed perimeter)"
-msgstr "「%2%」的修改器「%1%」對接縫沒有作用（可能未觸及所列印牆的中心線）"
+msgid "modifier \"%1%\" of \"%2%\" had no effect on the seam"
+msgstr "「%2%」的修改器「%1%」對接縫沒有作用"
 
 # AI Translated
 #, boost-format
-msgid "modifier \"%1%\" of \"%2%\" (%3% in total) had no effect on the seam (it might not reach the centerline of the printed perimeter)"
-msgstr "「%2%」的修改器「%1%」（共 %3% 個）對接縫沒有作用（可能未觸及所列印牆的中心線）"
+msgid "modifier \"%1%\" of \"%2%\" (%3% in total) had no effect on the seam"
+msgstr "「%2%」的修改器「%1%」（共 %3% 個）對接縫沒有作用"
 
 # AI Translated
 msgid "Seam placement may differ from expected."
@@ -16209,8 +16209,8 @@ msgstr "所選的噴嘴溫度不相容。每種線材的噴嘴溫度都必須落
 msgid "Invalid recommended nozzle temperature range. The lower bound must be lower than the upper bound."
 msgstr "建議的噴嘴溫度範圍無效。下限必須低於上限。"
 
-msgid "If you still want to print, you can enable the option in Preferences / Control / Slicing / Remove mixed temperature restriction."
-msgstr "如果您仍想列印，可以在「偏好設定 / 控制 / 切片 / 移除混合溫度限制」中啟用該選項。"
+msgid "If you still want to print, you can enable the option in Preferences / Behaviour / Prepare / Remove mixed temperature restriction."
+msgstr "如果您仍想列印，可以在「偏好設定 / 行為 / 準備 / 移除混合溫度限制」中啟用該選項。"
 
 msgid "No extrusions under current settings."
 msgstr "根據目前設定，不會進行任何列印。"
