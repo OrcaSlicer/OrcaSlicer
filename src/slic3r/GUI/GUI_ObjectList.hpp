@@ -248,7 +248,7 @@ private:
 
     wxDataViewItem m_last_selected_item {nullptr};
 
-    // The cell the tooltip was last set for: moving to another cell with the same text still sets it again, so it follows the pointer.
+    // The cell the tooltip was last set for: moving to another cell with the same text sets it again, so it follows the pointer.
     wxDataViewItem          m_tooltip_item {nullptr};
     const wxDataViewColumn* m_tooltip_col {nullptr};
 
