@@ -10,6 +10,7 @@
 #include "GUI_Preview.hpp"
 #include "MainFrame.hpp"
 #include "Widgets/WebView.hpp"
+#include "Widgets/WebViewHostDialog.hpp"
 #include "Jobs/BoostThreadWorker.hpp"
 #include "Jobs/PlaterWorker.hpp"
 
@@ -434,6 +435,8 @@ UpdateVersionDialog::~UpdateVersionDialog() {}
 wxWebView* UpdateVersionDialog::CreateTipView(wxWindow* parent)
 {
 	wxWebView* tipView = WebView::CreateWebView(parent, "");
+	// guide/0 themes on data-orca-theme, so it needs the theme script like every other page host.
+	tipView->AddUserScript(wxString::FromUTF8(WebViewHostDialog::theme_user_script()));
 	tipView->Bind(wxEVT_WEBVIEW_LOADED, &UpdateVersionDialog::OnLoaded, this);
 	tipView->Bind(wxEVT_WEBVIEW_NAVIGATED, &UpdateVersionDialog::OnTitleChanged, this);
 	tipView->Bind(wxEVT_WEBVIEW_ERROR, &UpdateVersionDialog::OnError, this);

@@ -146,6 +146,10 @@ using PrinterFileDeleteFn = std::function<void(int result)>;
 // Async fetch of one G-code file's Moonraker metadata. `meta` fields default to 0.
 using PrinterFileMetadataFn = std::function<void(int result, PrinterFileMetadata meta)>;
 
+// A Cloud relay error: the Cloud refused a command itself and the printer never received
+// it (`relay_code` is the Cloud's code, `command` the "<namespace>.<command>" it names).
+using OnRelayErrorFn = std::function<void(std::string relay_code, std::string command)>;
+
 /**
  * IPrinterAgent - Interface for printer operations.
  *
@@ -578,6 +582,16 @@ public:
      * Register LAN message callback.
      */
     virtual int set_on_local_message_fn(OnMessageFn fn) = 0;
+
+    /**
+     * Register the Cloud relay error callback: a command the Cloud refused in the
+     * printer's place. Agents without a relay leg leave this at the default no-op.
+     */
+    virtual int set_on_relay_error_fn(OnRelayErrorFn fn)
+    {
+        (void) fn;
+        return BAMBU_NETWORK_SUCCESS;
+    }
 
     /**
      * Provide main thread queue callback.

@@ -498,7 +498,7 @@ public:
         return mqtt_connection.get();
     }
 
-    // Account-scoped cloud socket: wss://<api_base_url>/api/v1/printers/mqtt.
+    // Account-scoped cloud socket: wss://<api_base_url>/api/v1/printers/mqtt?relay_replies=1.
     // configure_ blocks for the duration of the initial connect attempt, so callers
     // drive it off the UI thread; teardown_ is synchronous. The dev_id argument is
     // retained for source compatibility with the printer-agent lifecycle; it does

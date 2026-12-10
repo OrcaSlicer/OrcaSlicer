@@ -116,7 +116,8 @@ currently supplies an Admin URL.
 For the web interface, Moonraker returns the connected host and scheme, including the connection port when present.
 For an active OrcaSonar LAN printer, the Orca agent returns its host on the default HTTP
 port. This opens an installed printer interface such as Fluidd or Mainsail, or OrcaSonar's
-interface when it is configured to listen on that port. Cloud printers have no web URL yet.
+interface when it is configured to listen on that port. For a cloud printer, the Orca agent returns
+the OrcaCloud printer page at the cloud agent's frontend address.
 
 ### `ICloudServiceAgent`
 

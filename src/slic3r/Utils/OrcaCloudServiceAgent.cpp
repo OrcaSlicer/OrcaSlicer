@@ -1190,7 +1190,9 @@ int OrcaCloudServiceAgent::configure_selected_printer_mqtt(const std::string& de
     }
 
     OrcaMqttConnection::Config cfg;
-    cfg.url               = "wss://" + get_cloud_service_host() + "/api/v1/printers/mqtt";
+    // relay_replies=1 makes the Cloud answer a command it does not pass to the printer,
+    // so an offline printer fails visibly here instead of being dropped in silence.
+    cfg.url               = "wss://" + get_cloud_service_host() + "/api/v1/printers/mqtt?relay_replies=1";
     cfg.use_tls           = true;
     cfg.bearer_provider   = [this] { return get_access_token(); };
     cfg.client_id         = "OrcaSlicer";

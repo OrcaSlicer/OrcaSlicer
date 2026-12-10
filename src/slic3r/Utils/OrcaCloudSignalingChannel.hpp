@@ -132,6 +132,12 @@ private:
     std::function<std::chrono::steady_clock::time_point()> m_now;
     // Called on the I/O thread with each frame's size when its write starts.
     std::function<void(std::size_t)> m_on_write_started;
+    // Called on the I/O thread once the first reattach socket's outbox has drained, so a test can
+    // wait for the reattachment frame to be written before closing. Moved into that socket once.
+    std::function<void()> m_on_reattach_write_idle;
+    // Keeps a reattach socket from arming the keepalive, so the reattachment frame stays its last
+    // write. A first session's socket is never affected.
+    bool m_disable_keepalive_on_reattach = false;
 };
 
 } // namespace Slic3r

@@ -630,7 +630,7 @@ TEST_CASE("A misplaced hole goes to the innermost contour around it, an island i
 
 TEST_CASE("A misplaced hole touching the contour around it goes to that contour", "[ClipperUtils]") {
     // The first two vertices of the hole the subject's triangle cuts round a fraction of a unit outside the outline, the
-    // third is well inside it. Reduced from a sliced layer; Clipper2 puts the hole at the top level of its PolyTree.
+    // third is well inside it. Reduced from a sliced layer; Clipper2 2.0.1 put the hole at the top level of its PolyTree.
     const Polygons subject{
         Polygon({ { 1000000, 5000000 }, { 1000000, 4000000 }, { 6000000, 0 } }),
         Polygon({ { 1024999, 4500000 }, { 1100011, 4574998 }, { 1100011, 4450000 } }),
@@ -646,8 +646,8 @@ TEST_CASE("A misplaced hole touching the contour around it goes to that contour"
 }
 
 TEST_CASE("A misplaced island comes out as an expolygon of its own", "[ClipperUtils]") {
-    // Clipper2 puts the island of this result directly under the outer contour, at the level of its holes, instead of
-    // under the hole around it. Reduced from a sliced layer.
+    // Clipper2 2.0.1 put the island of this result directly under the outer contour, at the level of its holes, instead
+    // of under the hole around it. Reduced from a sliced layer.
     const Polygons subject{
         Polygon({ { 5200000, 700000 }, { 0, 5000000 }, { 0, 0 } }),
         Polygon({ { 3100000, 825000 }, { 3250000, 900001 }, { 3250000, 1000000 }, { 4000000, 1500000 }, { 3000000, 500000 } }),
@@ -685,7 +685,7 @@ TEST_CASE("Loops chained outside in keep their nesting where Clipper2 misplaces 
     Polygons loops = misnesting_subject;
     polygons_append(loops, misnesting_clip);
     const Polygons chained = union_pt_chained_outside_in(loops);
-    REQUIRE(chained.size() == 7);
+    REQUIRE(chained.size() == 6);
     for (const Polygon &loop : chained)
         CHECK(loop.is_counter_clockwise());
     // The hole's loop comes right after the outline's, which has no other loop inside it.
@@ -792,15 +792,15 @@ TEST_CASE("Loops of a correctly nested union chain in the order of its tree", "[
     CHECK(union_pt_chained_outside_in(loops) == expected);
 }
 
-TEST_CASE("A clockwise sliver with nothing around it comes back as Clipper2 returned it", "[ClipperUtils]") {
-    // Rounding leaves a clockwise sliver of half a square unit beside the result's one piece, outside it. Reduced from a
-    // sliced layer. It is no hole of anything, so it stays a contour of its own, neither dropped nor given to the piece.
+TEST_CASE("Rounding leaves no clockwise sliver beside a boolean result", "[ClipperUtils]") {
+    // Clipper2 2.0.1 left a clockwise sliver of half a square unit beside the result's one piece, outside it. Reduced from
+    // a sliced layer.
     const Polygons subject{ Polygon({ { 875000, 200000 }, { 900002, 175002 }, { 950001, 150004 } }) };
     const Polygons clip{ Polygon({ { 879409, 185299 }, { 950000, 150004 }, { 1000000, 200000 } }) };
     const ExPolygons result = diff_ex(subject, clip);
-    REQUIRE(result.size() == 2);
-    CHECK(std::count_if(result.begin(), result.end(), [](const ExPolygon &expoly) { return expoly.contour.is_clockwise() && expoly.holes.empty(); }) == 1);
-    CHECK(std::all_of(result.begin(), result.end(), [](const ExPolygon &expoly) { return expoly.holes.empty(); }));
+    REQUIRE(result.size() == 1);
+    CHECK(result.front().contour.is_counter_clockwise());
+    CHECK(result.front().holes.empty());
     CHECK_THAT(area(result), Catch::Matchers::WithinRel(area(diff(subject, clip)), 1e-9));
 }
 

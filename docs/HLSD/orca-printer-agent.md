@@ -182,7 +182,7 @@ requests within milliseconds of the SUBACK, some of them repeats, on every sessi
 | PINGREQ | Every 30 s from the CONNACK, whatever other traffic flows | Always |
 | PINGRESP deadline | 30 s after an unanswered PINGREQ; the session is then closed and counts as lost | Always |
 | Shown as disconnected | No message for 30 s; the session is kept and the next message restores it | Selected printer |
-| `pushing.start` silence probe | After 20 s without a message, at most once per 15 s, until `support_mqtt_alive` is `true` | Selected printer, signed in |
+| `pushing.start` silence probe | After 20 s without a message, at most once per 15 s, until `support_mqtt_alive` is `true` | Selected printer, signed in; published on the LAN only |
 | `pushing.pushall` until the first status | On every 5 s tick while no full snapshot has arrived | Selected printer, signed in |
 | `pushing.pushall` keep-alive | Every 5 min | Selected printer, signed in |
 | Gap between non-forced `pushing.pushall` | At least 3 s | Always |
@@ -268,7 +268,7 @@ command is in the [command summary](../OPCP/opcp/05-commands.md#summary).
 | `pushing.pushall` | Yes | Connect; the device layer's timers above; after more than five diffs it could not apply |
 | `info.get_version` | Yes | Connect; re-requests; a change of `online.version`; `upgrade_state.dis_state` 3; the *Update* tab |
 | `info.get_capabilities` | Yes | Connect only |
-| `pushing.start` | Yes | The silence probe |
+| `pushing.start` | LAN only | The silence probe; the cloud leg swallows it instead of publishing |
 | `print.pause`, `print.resume`, `print.stop` | Yes | Device page: pause while running, resume while paused, stop after a confirmation; `resume` and `stop` with `err` and `param` `"reserve"` from error-dialog buttons |
 | `system.uiop` | Yes | Closing a numeric error dialog. A status dialog sends the error it still shows; a command-error dialog sends the current `print_error`. A raw status error sends no acknowledgement |
 | `print.clean_print_error`, `print.idle_ignore`, `print.ignore`, `print.buzzer_ctrl` | Gated | A button of the error dialog ([The error dialog](#the-error-dialog)) |
@@ -634,8 +634,8 @@ the Cloud, so the Cloud's name returns with the next list.
 
 ### The relay session
 
-The cloud agent opens one account session, `wss://<API host>/api/v1/printers/mqtt`, the first time the
-user selects a printer through the Cloud, and keeps it across selections
+The cloud agent opens one account session, `wss://<API host>/api/v1/printers/mqtt?relay_replies=1`, the
+first time the user selects a printer through the Cloud, and keeps it across selections
 ([The relay session](../OPCP/opcp/10-cloud-client.md#the-relay-session)). The upgrade carries the access
 token as a bearer, `User-Agent: OrcaSlicer` and `Sec-WebSocket-Protocol: mqtt`. The CONNECT carries a
 clean session, keep-alive 300 s, client id `OrcaSlicer` and no credentials; PINGREQ goes every 150 s and
@@ -645,9 +645,27 @@ of the LAN session.
 Selecting a printer subscribes its report topic, unsubscribes the previous printer's, which is how the
 Cloud learns the client stopped watching, and sends the three connect requests; each reconnection sends
 them again. The device layer's connect-time requests are not sent on this leg
-([Message and command flow](printer-agent.md#message-and-command-flow)), while its liveness timers apply
-as on the LAN ([L-SLICER-23](#l-slicer-23)). While a printer is selected and the user is signed in, the
-app checks the API host's health every 5 s.
+([Message and command flow](printer-agent.md#message-and-command-flow)), and neither is its `pushing.start`
+silence probe: the Cloud reserves the `pushing` commands for itself and counts one published by a client
+as a policy strike. Its other liveness timers apply as on the LAN. While a printer is selected and the
+user is signed in, the app checks the API host's health every 5 s.
+
+The upgrade asks for relay replies (`relay_replies=1`), so the Cloud answers in the printer's place when
+it does not pass a command on: an error reply in the command's namespace, carrying the command's
+`command` and `sequence_id`, on the printer's report topic, with `relay_code` naming the case. Such a
+frame is the Cloud's, not the printer's, so the agent stops it before the device layer sees it — an
+offline printer would otherwise be marked online — and reports it instead: `CONNECTOR_OFFLINE` as
+"The printer is offline. The command was not sent.", `FORBIDDEN` as "You do not have permission to
+control this printer.", `RATE_LIMITED` as "Too many requests. Please wait a moment and try again.".
+`VALIDATION_ERROR` means the app sent a command the Cloud's policy rejects, which is a mismatch to fix
+rather than something the user can act on, so it goes to the log only. A reply for a `pushing.*` command
+is swallowed without a notice. A `files.*` command the Cloud refuses goes through the same mapping and
+notice as the others, at once, and the pending request itself then still ends as failed through its own
+10 s watchdog.
+
+OPCP describes relay replies only from the revision after the one `docs/OPCP` pins. That revision also
+rewrites the REST status, console and LAN file contracts, so the pin stays until those changes are
+reviewed; this section states the behaviour the Cloud already serves.
 
 ### What OrcaSlicer does through the Cloud
 
@@ -655,7 +673,7 @@ app checks the API host's health every 5 s.
 | --- | --- |
 | Printer list and presence | Yes, with presence from the last checkpoint ([L-SLICER-11](#l-slicer-11)) |
 | Live status | Yes, on the account session |
-| Control (pause, resume, stop, temperatures, other commands) | Yes, the same commands on the account session |
+| Control (pause, resume, stop, temperatures, other commands) | Yes, the same commands on the account session; one the Cloud refuses is reported to the user from its relay reply |
 | Print | Uploads through the pre-signed PUT, or through the single-request POST when the pre-signed upload endpoint answers 503 with OPCP code `0x87004018` (stored with `stage=false` and `start=false`), then calls the print job's `/start` route; acceptance means the command was accepted, not that printing has started |
 | Store-only send | No Cloud path; the LAN upload when the address is known |
 | File browser and thumbnails | Yes: `files.list`, `files.metadata`, `files.delete`, `files.thumbnails` |
@@ -746,12 +764,6 @@ removed when the behaviour is fixed. OPCP states only the rules; these entries a
 | Behaviour | Effect | What a Printer should do |
 | --- | --- | --- |
 | OrcaSlicer does not read `ipcam.flip_horizontal`, `ipcam.flip_vertical` or `ipcam.rotation`, and shows the camera's frames as the Printer sends them, over the LAN and through the Cloud. | A camera mounted upside down plays upside down in the device view, while Mainsail and Fluidd show it upright. | Report the orientation anyway, and do not turn the frames on the Printer to make up for it: a viewer that applies the orientation would then turn them twice ([Camera orientation](../OPCP/opcp/08-camera.md#camera-orientation)). |
-
-### L-SLICER-23
-
-| Behaviour | Effect | What a Printer should do |
-| --- | --- | --- |
-| The silence probe runs for a printer selected through the Cloud too: while the user is signed in and the Printer has not reported `support_mqtt_alive: true`, the device layer publishes `pushing.start` on the relay session after 20 s without a message, at most once per 15 s. | The Cloud drops each such publish and counts it as a policy strike, bringing the session closer to the eight strikes in 60 s that close it ([Publishing commands](../OPCP/opcp/10-cloud-client.md#publishing-commands)). | Publish at least every 10 s on the Cloud leg while awake, and report `support_mqtt_alive: true`, so that the probe never runs ([Keep-alive and liveness](../OPCP/opcp/02-lan-connection.md#keep-alive-and-liveness)). |
 
 ## Main implementation locations
 

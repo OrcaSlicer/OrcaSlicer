@@ -81,6 +81,16 @@ struct OrcaCloudSignalingChannelTestAccess
     {
         channel.m_on_write_started = std::move(on_write);
     }
+
+    static void set_on_reattach_write_idle(OrcaCloudSignalingChannel& channel, std::function<void()> on_idle)
+    {
+        channel.m_on_reattach_write_idle = std::move(on_idle);
+    }
+
+    static void set_disable_keepalive_on_reattach(OrcaCloudSignalingChannel& channel, bool disable)
+    {
+        channel.m_disable_keepalive_on_reattach = disable;
+    }
 };
 
 } // namespace Slic3r
@@ -1159,9 +1169,21 @@ TEST_CASE_METHOD(SignalingFixture, "Closing the channel while a write is stuck r
 TEST_CASE_METHOD(SignalingFixture, "Closing a reattached channel tells the Cloud the viewer ended its peer",
                  "[OrcaCloudSignalingChannel]")
 {
+    // Shared, so a failed wait below cannot leave the callback's promise dangling.
+    auto reattach_written = std::make_shared<std::promise<void>>();
+    auto reattach_done    = reattach_written->get_future();
+    OrcaCloudSignalingChannelTestAccess::set_on_reattach_write_idle(
+        *channel, [reattach_written] { reattach_written->set_value(); });
+    // Keep the keepalive from writing after camera.mode, so the barrier below is the socket's last
+    // write and close() really finds it idle.
+    OrcaCloudSignalingChannelTestAccess::set_disable_keepalive_on_reattach(*channel, true);
+
     connect_peer();
     cloud.drop(0);
     REQUIRE(cloud.wait_for_frame(1, "camera.mode").is_object());
+    // The Cloud received the frame; the client may still be writing it. Waiting for the write to
+    // finish makes close() see an idle socket instead of racing it for the peer-closed frame.
+    REQUIRE(reattach_done.wait_for(WAIT) == std::future_status::ready);
     channel->close();
 
     REQUIRE(cloud.wait_for_closed(1));

@@ -119,7 +119,9 @@ private:
     std::string              m_tab, m_section;
 };
 
+#ifdef SLIC3R_CAD
 bool cad_feature_on() { return wxGetApp().is_enable_cad_feature(); }
+#endif
 
 #ifdef _WIN32
 // The Microsoft Store package declares its file associations in its manifest, so the dialog shows a link to Windows'

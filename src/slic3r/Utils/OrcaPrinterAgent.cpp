@@ -18,6 +18,7 @@
 #include <boost/asio/ip/udp.hpp>
 #include <boost/asio/io_context.hpp>
 #include <boost/asio/ip/address_v4.hpp>
+#include <boost/asio/ip/multicast.hpp>
 #include <boost/asio/buffer.hpp>
 #include <boost/asio/error.hpp>
 #include <boost/filesystem.hpp>
@@ -26,6 +27,7 @@
 #include <boost/log/trivial.hpp>
 #include <boost/property_tree/ptree.hpp>
 #include <boost/property_tree/xml_parser.hpp>
+#include <boost/system/error_code.hpp>
 #include <boost/beast/core/detail/base64.hpp>
 
 #include <exception>
@@ -38,11 +40,12 @@
 #include <array>
 #include <chrono>
 #include <cctype>
+#include <cstddef>
 #include <cstdint>
 #include <cstdio>
-#include <condition_variable>
 #include <cmath>
 #include <limits>
+#include <map>
 #include <mutex>
 #include <random>
 #include <set>
@@ -312,7 +315,6 @@ public:
         std::lock_guard<std::mutex> lock(m_lifecycle_mutex);
         if (!m_running.exchange(false))
             return;
-        m_wait_cv.notify_all();
         if (m_thread.joinable())
             m_thread.join();
     }
@@ -422,6 +424,28 @@ private:
         return true;
     }
 
+    // One SSDP datagram (M-SEARCH reply or ssdp:alive NOTIFY): if it names
+    // a verified OrcaSonar printer, emit its machine JSON once per seen_ids.
+    bool handle_datagram(const std::string& datagram, const std::string& sender_ip,
+                         std::set<std::string>& seen_ids)
+    {
+        std::string usn;
+        std::string location;
+        std::string server;
+        if (!get_header(datagram, "USN", usn) || !get_header(datagram, "LOCATION", location) ||
+            (get_header(datagram, "SERVER", server) &&
+             lower_ascii(server).find("orcasonar") == std::string::npos))
+            return false;
+        std::string machine_alive;
+        if (!make_machine_alive_json(usn, sender_ip, location, machine_alive))
+            return false;
+        const std::string device_id = nlohmann::json::parse(machine_alive)["dev_id"].get<std::string>();
+        if (!seen_ids.insert(device_id).second || !m_emit)
+            return false;
+        m_emit(machine_alive);
+        return true;
+    }
+
     bool ssdp_round()
     {
         bool emitted = false;
@@ -453,21 +477,7 @@ private:
                 const std::size_t received = socket.receive_from(asio::buffer(buffer), sender, 0, error);
                 if (!error) {
                     const std::string datagram(buffer.data(), received);
-                    std::string usn;
-                    std::string location;
-                    std::string server;
-                    if (get_header(datagram, "USN", usn) && get_header(datagram, "LOCATION", location) &&
-                        (!get_header(datagram, "SERVER", server) || lower_ascii(server).find("orcasonar") != std::string::npos)) {
-                        std::string machine_alive;
-                        if (make_machine_alive_json(usn, sender.address().to_string(), location, machine_alive)) {
-                            nlohmann::json machine      = nlohmann::json::parse(machine_alive);
-                            const std::string device_id = machine["dev_id"].get<std::string>();
-                            if (seen_ids.insert(device_id).second && m_emit) {
-                                m_emit(machine_alive);
-                                emitted = true;
-                            }
-                        }
-                    }
+                    emitted = handle_datagram(datagram, sender.address().to_string(), seen_ids) || emitted;
                 } else if (error != asio::error::would_block && error != asio::error::try_again) {
                     BOOST_LOG_TRIVIAL(warning) << "OrcaSonarDiscovery: SSDP receive failed: " << error.message();
                     break;
@@ -483,12 +493,67 @@ private:
 
     void browse_loop()
     {
+        namespace asio = boost::asio;
+        asio::io_context io_context;
+        std::unique_ptr<asio::ip::udp::socket> passive;
+        try {
+            auto sock = std::make_unique<asio::ip::udp::socket>(io_context, asio::ip::udp::v4());
+            sock->set_option(asio::ip::udp::socket::reuse_address(true));
+            sock->bind(asio::ip::udp::endpoint(asio::ip::udp::v4(), 1900));
+            sock->set_option(asio::ip::multicast::join_group(asio::ip::make_address_v4("239.255.255.250")));
+            sock->non_blocking(true);
+            passive = std::move(sock);
+        } catch (const std::exception& error) {
+            // Best-effort: another SSDP app may own port 1900. Active rounds continue.
+            BOOST_LOG_TRIVIAL(warning) << "OrcaSonarDiscovery: passive listen unavailable: " << error.what();
+        }
+
+        // Announcements repeat; suppress re-probing the same printer for a minute.
+        std::map<std::string, std::chrono::steady_clock::time_point> passive_seen;
+        auto announce_wait = [&](std::chrono::seconds wait) {
+            const auto deadline = std::chrono::steady_clock::now() + wait;
+            std::array<char, 4096> buffer{};
+            asio::ip::udp::endpoint sender;
+            while (m_running.load() && std::chrono::steady_clock::now() < deadline) {
+                if (passive) {
+                    boost::system::error_code error;
+                    const std::size_t received =
+                        passive->receive_from(asio::buffer(buffer), sender, 0, error);
+                    if (!error) {
+                        const std::string datagram(buffer.data(), received);
+                        std::string nts;
+                        std::string location;
+                        if (get_header(datagram, "NTS", nts) && lower_ascii(nts) == "ssdp:alive" &&
+                            get_header(datagram, "LOCATION", location)) {
+                            const std::string sender_ip = sender.address().to_string();
+                            const std::string key       = sender_ip + "|" + location;
+                            const auto now              = std::chrono::steady_clock::now();
+                            for (auto it = passive_seen.begin(); it != passive_seen.end();) {
+                                if (now - it->second >= std::chrono::seconds(60))
+                                    it = passive_seen.erase(it);
+                                else
+                                    ++it;
+                            }
+                            auto it = passive_seen.find(key);
+                            if (it == passive_seen.end()) {
+                                passive_seen[key] = now;
+                                std::set<std::string> seen_ids;
+                                handle_datagram(datagram, sender_ip, seen_ids);
+                            }
+                        }
+                    }
+                }
+                std::this_thread::sleep_for(std::chrono::milliseconds(50));
+            }
+        };
+
         // Idle rounds back off to avoid a permanent 8s M-SEARCH when no OrcaSonar is present.
+        // The waits listen for ssdp:alive announcements, which still arrive on networks
+        // that drop this station's outbound M-SEARCH.
         std::chrono::seconds interval(5);
         while (m_running.load()) {
             const bool found = ssdp_round();
-            std::unique_lock<std::mutex> lock(m_wait_mutex);
-            m_wait_cv.wait_for(lock, found ? std::chrono::seconds(5) : interval, [this] { return !m_running.load(); });
+            announce_wait(found ? std::chrono::seconds(5) : interval);
             interval = found ? std::chrono::seconds(5)
                              : std::chrono::seconds(std::min<long long>(interval.count() * 2, 60));
         }
@@ -498,8 +563,6 @@ private:
     std::atomic<bool> m_running{false};
     std::thread m_thread;
     std::mutex m_lifecycle_mutex;
-    std::mutex m_wait_mutex;
-    std::condition_variable m_wait_cv;
 };
 
 OrcaPrinterAgent::OrcaPrinterAgent(std::string log_dir) : log_dir(std::move(log_dir)) {}
@@ -753,8 +816,92 @@ void OrcaPrinterAgent::forget_device_capabilities(const std::string& dev_id)
     g_capabilities.erase(dev_id);
 }
 
+namespace {
+
+// The Cloud's own refusal of a command it did not pass to the printer, which it sends on
+// the report topic when the session asked for relay replies. It echoes the command's
+// namespace, command and sequence_id and adds relay_code; a printer's report never has it.
+struct RelayErrorReply
+{
+    std::string relay_code;
+    std::string command;     // "<namespace>.<command>", the form prepare_outgoing_request uses
+    std::string sequence_id;
+};
+
+bool parse_relay_error_reply(const std::string& payload, RelayErrorReply& reply)
+{
+    // Runs on every inbound cloud report, so reject the common case before parsing.
+    if (payload.find("relay_code") == std::string::npos)
+        return false;
+
+    const nlohmann::json envelope = nlohmann::json::parse(payload, nullptr, false);
+    if (envelope.is_discarded() || !envelope.is_object())
+        return false;
+
+    for (auto namespace_it = envelope.begin(); namespace_it != envelope.end(); ++namespace_it) {
+        const nlohmann::json& namespace_body = namespace_it.value();
+        if (!namespace_body.is_object())
+            continue;
+        const auto code_it = namespace_body.find("relay_code");
+        if (code_it == namespace_body.end() || !code_it->is_string())
+            continue;
+        const std::string relay_code = code_it->get<std::string>();
+        if (relay_code.empty())
+            continue;
+
+        reply.relay_code = relay_code;
+        const auto command_it = namespace_body.find("command");
+        reply.command = command_it != namespace_body.end() && command_it->is_string()
+                            ? namespace_it.key() + "." + command_it->get<std::string>()
+                            : namespace_it.key();
+        const auto sequence_it = namespace_body.find("sequence_id");
+        reply.sequence_id = sequence_it != namespace_body.end() && sequence_it->is_string() ? sequence_it->get<std::string>()
+                                                                                          : std::string();
+        return true;
+    }
+    return false;
+}
+
+} // namespace
+
 void OrcaPrinterAgent::deliver_to_sink(const std::string& dev_id, const std::string& payload, bool local)
 {
+    // A relay reply comes from the Cloud, not from the printer: the printer never received the
+    // command. Handing it to the device layer would mark an offline printer online on the next
+    // parse_json, so it stops here. A cloud files.* refusal is reported to the user at once,
+    // through the same relay_code mapping as every other namespace, while the pending request
+    // itself still ends as failed through its existing 10 s watchdog.
+    if (!local) {
+        RelayErrorReply reply;
+        if (parse_relay_error_reply(payload, reply)) {
+            OnRelayErrorFn relay_fn;
+            QueueOnMainFn q;
+            {
+                std::lock_guard<std::mutex> l(state_mutex);
+                relay_fn = on_relay_error_fn;
+                q        = queue_on_main_fn;
+            }
+            // pushing.* is the Cloud's own liveness channel: its refusals need no notice.
+            const bool report_to_user = reply.command.rfind("pushing.", 0) != 0;
+            if (report_to_user)
+                BOOST_LOG_TRIVIAL(warning) << "Orca diagnostic: cloud relay refused a command dev_id=" << dev_id
+                                           << " relay_code=" << reply.relay_code << " command=" << reply.command
+                                           << " sequence_id=" << reply.sequence_id << " callback=" << (relay_fn ? "set" : "null");
+            else
+                BOOST_LOG_TRIVIAL(trace) << "Orca diagnostic: cloud relay refused a command dev_id=" << dev_id
+                                         << " relay_code=" << reply.relay_code << " command=" << reply.command
+                                         << " sequence_id=" << reply.sequence_id;
+            if (report_to_user && relay_fn) {
+                auto dispatch = [relay_fn, relay_code = reply.relay_code, command = reply.command] { relay_fn(relay_code, command); };
+                if (q)
+                    q(dispatch);
+                else
+                    dispatch();
+            }
+            return;
+        }
+    }
+
     // A files.* reply answers a pending request and is not printer state. A plain
     // success or a malformed reply is consumed here, and because it never reaches the
     // message callbacks the capture has to record it here. A well-formed failure, or a
@@ -1263,19 +1410,30 @@ std::string OrcaPrinterAgent::lan_connection_target() const
 
 std::string OrcaPrinterAgent::get_printer_web_url(const std::string& dev_id) const
 {
-    std::lock_guard<std::mutex> lock(state_mutex);
-    if (m_current_connection == LAN) {
-        if (m_lan_dev_id.empty() || dev_id != m_lan_dev_id)
+    std::shared_ptr<ICloudServiceAgent> cloud_agent;
+    {
+        std::lock_guard<std::mutex> lock(state_mutex);
+        if (m_current_connection == LAN) {
+            if (m_lan_dev_id.empty() || dev_id != m_lan_dev_id)
+                return {};
+            std::string host, port;
+            if (!parse_lan_endpoint(http_origin_from_lan_ws(m_lan_url), host, port))
+                return {};
+            return "http://" + host;
+        }
+        if (m_current_connection != CLOUD || dev_id.empty() || dev_id != selected_machine)
             return {};
-        std::string host, port;
-        if (!parse_lan_endpoint(http_origin_from_lan_ws(m_lan_url), host, port))
-            return {};
-        return "http://" + host;
-    } else if (m_current_connection == CLOUD) {
-        // OrcaCloud does not yet provide a printer web page.
-        return {};
+        cloud_agent = m_cloud_agent;
     }
-    return {};
+    // Outside the lock: the cloud agent owns the frontend base URL.
+    auto* cloud = dynamic_cast<OrcaCloudServiceAgent*>(cloud_agent.get());
+    if (!cloud)
+        return {};
+    const std::string base = cloud->get_cloud_base_url();
+    if (base.empty())
+        return {};
+    // The cloud printer page is the printer's web interface in the cloud.
+    return base + "/app/printers?printer=" + Http::url_encode(dev_id);
 }
 
 std::string OrcaPrinterAgent::seq(int n) { return std::to_string(20000 + (n % 10000)); }
@@ -1481,6 +1639,14 @@ int OrcaPrinterAgent::route_send(bool is_lan, const std::string& dev_id, const s
     if (prepare_rc != BAMBU_NETWORK_SUCCESS) {
         BOOST_LOG_TRIVIAL(warning) << "OrcaPrinterAgent: refusing unsupported command " << command << " for dev_id=" << dev_id;
         return prepare_rc;
+    }
+    // The device layer's silence probe asks the printer to start reporting. The Cloud reserves
+    // the pushing commands for itself and counts such a publish as a policy strike, so the cloud
+    // leg drops it here, as a success: it is not a command the printer failed to take. The LAN
+    // leg still sends it.
+    if (!is_lan && command == "pushing.start") {
+        BOOST_LOG_TRIVIAL(trace) << "OrcaPrinterAgent::route_send dropping the pushing.start probe on the cloud leg dev_id=" << dev_id;
+        return BAMBU_NETWORK_SUCCESS;
     }
     // Held for the whole send: a racing disconnect must not free the connection mid-publish,
     // and a LAN session belongs to exactly one printer. Publishing through it for another
@@ -2681,6 +2847,14 @@ int OrcaPrinterAgent::set_on_local_message_fn(OnMessageFn fn)
     std::lock_guard<std::mutex> lock(state_mutex);
     on_local_message_fn = fn;
     BOOST_LOG_TRIVIAL(info) << "OrcaPrinterAgent::set_on_local_message_fn: callback=" << (fn ? "set" : "clear");
+    return BAMBU_NETWORK_SUCCESS;
+}
+
+int OrcaPrinterAgent::set_on_relay_error_fn(OnRelayErrorFn fn)
+{
+    std::lock_guard<std::mutex> lock(state_mutex);
+    on_relay_error_fn = fn;
+    BOOST_LOG_TRIVIAL(info) << "OrcaPrinterAgent::set_on_relay_error_fn: callback=" << (fn ? "set" : "clear");
     return BAMBU_NETWORK_SUCCESS;
 }
 

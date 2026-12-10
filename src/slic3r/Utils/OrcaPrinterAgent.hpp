@@ -113,6 +113,7 @@ public:
     int set_on_user_message_fn(OnMessageFn fn) override;
     int set_on_local_connect_fn(OnLocalConnectedFn fn) override;
     int set_on_local_message_fn(OnMessageFn fn) override;
+    int set_on_relay_error_fn(OnRelayErrorFn fn) override;
     int set_queue_on_main_fn(QueueOnMainFn fn) override;
 
     int command_ams_refresh_rfid(std::string dev_id, int ams_id, int tray_id, int sequence_id, bool lan_mode) override;
@@ -348,6 +349,7 @@ private:
     OnMessageFn on_user_message_fn;
     OnLocalConnectedFn on_local_connect_fn;
     OnMessageFn on_local_message_fn;
+    OnRelayErrorFn on_relay_error_fn;
     QueueOnMainFn queue_on_main_fn;
     OnServerErrFn on_server_err_fn;
 

@@ -128,8 +128,12 @@ struct OrcaCloudSignalingChannel::Socket {
     bool ended = false;
     // When the upgrade completed, after which frames can be written.
     std::optional<std::chrono::steady_clock::time_point> opened_at;
-    // Test seam, copied from the channel.
+    // Test seams, copied from the channel.
     std::function<void(std::size_t)> on_write_started;
+    // Called on this socket's thread once its outbox first drains; cleared after it runs.
+    std::function<void()> on_write_idle;
+    // Test seam: a reattach socket with this set never arms the keepalive.
+    bool keepalive_disabled = false;
 
     // tls: wss, with the Cloud's certificate checked against the system's and the platform's
     // root certificates.
@@ -194,10 +198,10 @@ struct OrcaCloudSignalingChannel::Socket {
         if (!writing)
             write_next();
     }
-    // Sends text only when the socket is open with nothing queued or being written. Then the
-    // write's first attempt, made during this call, puts the frame in the kernel's send buffer,
-    // which a close right after still delivers. Behind a backlog the frame couldn't be sent in
-    // time, so it is dropped rather than waited for.
+    // Sends text only when the socket is open with nothing queued or being written. The write's
+    // first attempt, made during this call, usually puts the frame in the kernel's send buffer,
+    // but a close right after can still abort it: delivery is best-effort. Behind a backlog the
+    // frame couldn't be sent in time, so it is dropped rather than waited for.
     void send_if_idle(std::string text)
     {
         if (opened_at && !ended && !writing && outbox.empty())
@@ -220,6 +224,13 @@ private:
                 return fail(ec.message());
             outbox.pop_front();
             write_next();
+            // Test seam: report the first moment the outbox is empty again, so a test can tell
+            // nothing is queued or in flight. Cleared before it runs, so it fires once.
+            if (on_write_idle && !writing && outbox.empty()) {
+                auto idle     = std::move(on_write_idle);
+                on_write_idle = nullptr;
+                idle();
+            }
         });
     }
 
@@ -548,8 +559,9 @@ OrcaCloudSignalingChannel::SessionEnd OrcaCloudSignalingChannel::run_session(boo
         return {Reason::Error, detail, {}, http_code};
     }
 
-    const auto socket        = std::make_shared<Socket>(endpoint->tls);
-    socket->on_write_started = m_on_write_started;
+    const auto socket          = std::make_shared<Socket>(endpoint->tls);
+    socket->on_write_started   = m_on_write_started;
+    socket->keepalive_disabled = reattach && m_disable_keepalive_on_reattach;
     // curl has just looked the same host up, so the system's cache usually answers this one.
     boost::system::error_code         lookup_error;
     const tcp::resolver::results_type addresses = tcp::resolver(socket->io_context).resolve(endpoint->host, endpoint->port,
@@ -558,6 +570,9 @@ OrcaCloudSignalingChannel::SessionEnd OrcaCloudSignalingChannel::run_session(boo
         return {Reason::Error, "Unable to look up " + endpoint->host + ": " + lookup_error.message(), {}, http_code};
     if (!install(socket))
         return {Reason::Closed, "closed", {}, http_code};
+    // The test seam belongs to the first reattach socket; moving it leaves later sockets without.
+    if (reattach)
+        socket->on_write_idle = std::move(m_on_reattach_write_idle);
     socket->async_open(*endpoint, addresses,
                        printer_path + "/camera/live?token=" + Http::url_encode(token_response["token"].get<std::string>()),
                        m_open_timeout, [this, socket, reattach, &token_response](boost::system::error_code ec) {
@@ -581,7 +596,8 @@ OrcaCloudSignalingChannel::SessionEnd OrcaCloudSignalingChannel::run_session(boo
                            } else if (on_ready) {
                                on_ready(parse_ice_servers(token_response));
                            }
-                           schedule_keepalive(socket);
+                           if (!socket->keepalive_disabled)
+                               schedule_keepalive(socket);
                            do_read(socket);
                        });
     socket->run();

@@ -171,6 +171,7 @@ public:
     int set_on_user_message_fn(OnMessageFn fn);
     int set_on_local_connect_fn(OnLocalConnectedFn fn);
     int set_on_local_message_fn(OnMessageFn fn);
+    int set_on_relay_error_fn(OnRelayErrorFn fn);
     int set_server_callback(OnServerErrFn fn);
     int send_message(std::string dev_id, std::string json_str, int qos, int flag);
     bool owns_agent(const std::string& expected_agent_id) const;
@@ -231,6 +232,7 @@ private:
         OnMessageFn on_user_message_fn = nullptr;
         OnLocalConnectedFn on_local_connect_fn = nullptr;
         OnMessageFn on_local_message_fn = nullptr;
+        OnRelayErrorFn on_relay_error_fn = nullptr;
         QueueOnMainFn queue_on_main_fn = nullptr;
         OnServerErrFn on_server_err_fn = nullptr;
     };
