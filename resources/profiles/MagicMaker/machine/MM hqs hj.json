@@ -1,7 +1,7 @@
 {
 	"type": "machine_model",
 	"name": "MM hqs hj",
-	"model_id": "MM-hqs-hj",
+	"model_id": "magicmaker-mm-hqs-hj",
 	"nozzle_diameter": "0.4",
 	"machine_tech": "FFF",
 	"family": "magicmaker",
