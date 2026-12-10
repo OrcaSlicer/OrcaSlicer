@@ -422,6 +422,7 @@ static constexpr const char* SUPPORT_USED_ATTR = "support_used";
 static constexpr const char* LABEL_OBJECT_ENABLED_ATTR = "label_object_enabled";
 static constexpr const char* ENABLE_FILAMENT_DYNAMIC_MAP_ATTR = "enable_filament_dynamic_map";
 static constexpr const char* HAS_FILAMENT_SWITCHER_ATTR = "has_filament_switcher";
+static constexpr const char* MULTI_NOZZLE_DIAMETER_MODE_ATTR = "multi_nozzle_diameter_mode";
 static constexpr const char* SKIPPED_ATTR = "skipped";
 
 static constexpr const char* OBJECT_TYPE = "object";
@@ -2832,6 +2833,17 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
             }
             BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(", load project config file successfully from %1%\n") %dest_file;
 
+            // ConfigOptionFloats reads an empty JSON array as {0}. An empty rack has no
+            // flat nozzle entries; keep its diameter array parallel to the empty slot/type arrays.
+            const auto *nozzle_counts = config.option<ConfigOptionInts>("extruder_nozzle_count");
+            const auto *nozzle_slots = config.option<ConfigOptionInts>("extruder_nozzle_slot");
+            const auto *nozzle_types = config.option<ConfigOptionEnumsGeneric>("extruder_nozzle_volume_type");
+            auto *nozzle_diameters = config.option<ConfigOptionFloats>("extruder_nozzle_diameter");
+            if (nozzle_counts && nozzle_counts->values == std::vector<int>{0} &&
+                nozzle_slots && nozzle_slots->values.empty() && nozzle_types && nozzle_types->values.empty() &&
+                nozzle_diameters && nozzle_diameters->values == std::vector<double>{0.})
+                nozzle_diameters->values.clear();
+
             // Heal any gradient-curve slots corrupted by the legacy "|" separator collision
             // (see FilamentMixer::sanitize_mixed_gradient_curve_array). The 3MF JSON itself
             // is safe (";" + C-style escape), but older projects saved through the buggy
@@ -4723,11 +4735,10 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                 if (m_curr_plater){
                     auto filament_volume_map = get_vector_from_string(value);
                     for (size_t idx = 0; idx < filament_volume_map.size(); ++idx) {
-                        // The map feeds per-filament slot resolution and grouping. Clamp any
-                        // higher volume-type back to Standard(0) on load: Hybrid(2) is only an
-                        // in-memory grouping seed that is never persisted, and TPU High Flow(3)
-                        // is clamped with the same information loss on every load.
-                        if (filament_volume_map[idx] > 1) {
+                        // Orca: retain the legacy import behaviour for existing types,
+                        // but never downgrade TPU285 to an incompatible filament path.
+                        if (filament_volume_map[idx] < 0 ||
+                            (filament_volume_map[idx] > 1 && filament_volume_map[idx] != nvtTPU285)) {
                             filament_volume_map[idx] = 0;
                         }
                     }
@@ -4837,6 +4848,11 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                     std::istringstream(value) >> std::boolalpha >> has_filament_switcher;
                     m_curr_plater->config.set_key_value("has_filament_switcher", new ConfigOptionBool(has_filament_switcher));
                 }
+            }
+            else if (key == MULTI_NOZZLE_DIAMETER_MODE_ATTR)
+            {
+                if (m_curr_plater)
+                    m_curr_plater->config.set_key_value("multi_nozzle_diameter_mode", new ConfigOptionBool(value == "1"));
             }
             else if (key == PRINTER_MODEL_ID_ATTR)
             {
@@ -8863,6 +8879,22 @@ bool _BBS_3MF_Exporter::_add_model_config_file_to_archive(mz_zip_archive& archiv
                     std::any_of(extruder_max_nozzle_count_option->values.begin(), extruder_max_nozzle_count_option->values.end(),
                                 [](int v) { return v > 1; });
 
+                // Multi-diameter mode: the config's nozzle_diameter is only the slicing baseline. Several
+                // extruders: each one the slice used reports the diameter of its used nozzle. One extruder:
+                // it reports the diameter of its first filament, slice_filaments_info lists them by slot.
+                if (multi_nozzle_diameter_mode_enabled(config) && nozzle_diameter_option != nullptr) {
+                    std::vector<double> diameters = nozzle_diameter_option->values;
+                    if (diameters.size() > 1) {
+                        if (plate_data->nozzle_group_result)
+                            for (const MultiNozzleUtils::NozzleInfo &nozzle : plate_data->nozzle_group_result->get_used_nozzles_in_extruder())
+                                if (nozzle.extruder_id >= 0 && size_t(nozzle.extruder_id) < diameters.size())
+                                    diameters[nozzle.extruder_id] = string_to_double_decimal_point(nozzle.diameter);
+                    } else if (!plate_data->slice_filaments_info.empty() && plate_data->slice_filaments_info.front().nozzle_diameter > 0.) {
+                        std::fill(diameters.begin(), diameters.end(), plate_data->slice_filaments_info.front().nozzle_diameter);
+                    }
+                    nozzle_diameters_str = ConfigOptionFloats(diameters).serialize();
+                }
+
                 stream << "    <" << METADATA_TAG << " " << KEY_ATTR << "=\"" << PRINTER_MODEL_ID_ATTR       << "\" " << VALUE_ATTR << "=\"" << plate_data->printer_model_id << "\"/>\n";
                 stream << "    <" << METADATA_TAG << " " << KEY_ATTR << "=\"" << NOZZLE_DIAMETERS_ATTR       << "\" " << VALUE_ATTR << "=\"" << nozzle_diameters_str << "\"/>\n";
                 stream << "    <" << METADATA_TAG << " " << KEY_ATTR << "=\"" << TIMELAPSE_TYPE_ATTR << "\" " << VALUE_ATTR << "=\"" << timelapse_type << "\"/>\n";
@@ -8885,6 +8917,10 @@ bool _BBS_3MF_Exporter::_add_model_config_file_to_archive(mz_zip_archive& archiv
                     bool has_filament_switcher = config.has("has_filament_switcher") ? config.opt_bool("has_filament_switcher") : false;
                     stream << "    <" << METADATA_TAG << " " << KEY_ATTR << "=\"" << HAS_FILAMENT_SWITCHER_ATTR << "\" " << VALUE_ATTR << "=\"" << std::boolalpha << has_filament_switcher << "\"/>\n";
                 }
+                // Only written when the mode is on, a single-diameter project keeps its metadata unchanged.
+                if (multi_nozzle_diameter_mode_enabled(config))
+                    stream << "    <" << METADATA_TAG << " " << KEY_ATTR << "=\"" << MULTI_NOZZLE_DIAMETER_MODE_ATTR
+                           << "\" " << VALUE_ATTR << "=\"1\"/>\n";
 
                 std::vector<int> filament_maps = plate_data->filament_maps;
                 if (filament_maps.empty())

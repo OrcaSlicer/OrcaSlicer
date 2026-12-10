@@ -19,6 +19,7 @@
 #include <vector>
 #include "slic3r/GUI/TickCode.hpp"
 #include <boost/log/trivial.hpp>
+#include <wx/app.h>
 #include <wx/colour.h>
 #include "libslic3r/Color.hpp"
 #include "slic3r/GUI/GUI_Utils.hpp"
@@ -411,8 +412,19 @@ void IMSlider::add_custom_gcode(std::string custom_gcode, int tick)
     post_ticks_changed_event(Custom);
 }
 
+bool IMSlider::tool_changes_active() const
+{
+    // No application without a GUI (the slider tests): nothing turns filament changes off.
+    if (wxTheApp == nullptr)
+        return true;
+    const PresetBundle *bundle = wxGetApp().preset_bundle;
+    return bundle == nullptr || CustomGCode::tool_changes_active(bundle->project_config);
+}
+
 bool IMSlider::add_code_as_tick(Type type, int selected_extruder, int tick)
 {
+    if (type == ToolChange && !tool_changes_active())
+        return false;
     if (tick < 0) {
         if (m_selection == ssUndef) return false;
         tick = m_selection == ssLower ? m_lower_value : m_higher_value;
@@ -616,7 +628,7 @@ bool IMSlider::horizontal_slider(const char* str_id, int* value, int v_min, int 
 }
 
 void IMSlider::draw_colored_band(const ImRect& groove, const ImRect& slideable_region) {
-    if (!m_ticks.has_tick_with_code(ToolChange))
+    if (!m_ticks.has_tick_with_code(ToolChange) || !tool_changes_active())
         return;
 
     ImRect main_band = groove;
@@ -687,7 +699,7 @@ void IMSlider::draw_colored_band(const ImRect& groove, const ImRect& slideable_r
     }
 }
 
-void IMSlider::draw_custom_label_block(const ImVec2 anchor, Type type)
+void IMSlider::draw_custom_label_block(const ImVec2 anchor, Type type, bool inactive)
 {
     wxString label;
     switch (type)
@@ -714,7 +726,7 @@ void IMSlider::draw_custom_label_block(const ImVec2 anchor, Type type)
     }
     const ImVec2 text_size = ImGui::CalcTextSize(into_u8(label).c_str());
     const ImVec2 padding = ImVec2(4, 2) * m_scale;
-    const ImU32  clr = IM_COL32(255, 111, 0, 255);
+    const ImU32  clr = inactive ? IM_COL32(144, 144, 144, 255) : IM_COL32(255, 111, 0, 255);
     const float  rounding = 2.0f * m_scale;
     ImVec2 block_pos = { anchor.x - text_size.x - padding.x * 2, anchor.y - text_size.y / 2 - padding.y };
     ImVec2 block_size = { text_size.x + padding.x * 2, text_size.y + padding.y * 2 };
@@ -800,7 +812,7 @@ void IMSlider::draw_ticks(const ImRect& slideable_region) {
 
         //draw label block
         ImVec2 label_block_anchor = ImVec2(slideable_region.GetCenter().x - tick_offset.y, tick_pos);
-        draw_custom_label_block(label_block_anchor, tick_it->type);
+        draw_custom_label_block(label_block_anchor, tick_it->type, tick_it->type == ToolChange && !tool_changes_active());
 
         ++tick_it;
     }
@@ -811,7 +823,7 @@ void IMSlider::draw_ticks(const ImRect& slideable_region) {
     if (tick_it != m_ticks.ticks.end()) {
         //draw label block again, to keep it in front
         ImVec2 label_block_anchor = ImVec2(slideable_region.GetCenter().x - tick_offset.y, get_tick_pos(tick_it->tick));
-        draw_custom_label_block(label_block_anchor, tick_it->type);
+        draw_custom_label_block(label_block_anchor, tick_it->type, tick_it->type == ToolChange && !tool_changes_active());
 
         // draw delete icon
         ImVec2      icon_pos       = ImVec2(slideable_region.GetCenter().x + icon_offset.x, get_tick_pos(tick_it->tick) - icon_offset.y);
@@ -858,7 +870,10 @@ void IMSlider::show_tooltip(const TickCode& tick){
         show_tooltip(time_str + _u8L("Pause:") + " \"" + gcode(PausePrint) + "\"");
         break;
     case CustomGCode::ToolChange:
-        show_tooltip(time_str + _u8L("Change Filament"));
+        if (tool_changes_active())
+            show_tooltip(time_str + _u8L("Change Filament"));
+        else
+            show_tooltip(time_str + _u8L("Change Filament") + "\n" + _u8L("Does not take effect in multi-diameter mode."));
         break;
     case CustomGCode::Template:
         show_tooltip(time_str + _u8L("Custom Template:") + " \"" + gcode(Template) + "\"");
@@ -1163,7 +1178,7 @@ bool IMSlider::vertical_slider(const char* str_id, int* higher_value, int* lower
         // draw colored band
         draw_colored_band(groove, h_selected ? higher_slideable_region : lower_slideable_region);
 
-        if (!m_ticks.has_tick_with_code(ToolChange)) {
+        if (!m_ticks.has_tick_with_code(ToolChange) || !tool_changes_active()) {
             // draw scroll line
             ImRect scroll_line = ImRect(ImVec2(groove.Min.x - 2.0f * m_scale, higher_handle_center.y),
                 ImVec2(groove.Max.x + 2.0f * m_scale, lower_handle_center.y));
@@ -1555,7 +1570,7 @@ void IMSlider::render_add_menu()
 
         //BBS render this menu item only when extruder_num > 1
         if (extruder_num > 1) {
-            if (!m_can_change_color) {
+            if (!m_can_change_color || !tool_changes_active()) {
                 begin_menu(_u8L("Change Filament").c_str(), false);
             }
             else if (begin_menu(_u8L("Change Filament").c_str())) {
@@ -1607,7 +1622,7 @@ void IMSlider::render_edit_menu(const TickCode& tick)
         case CustomGCode::ToolChange: {
             int extruder_num = m_extruder_colors.size();
             if (extruder_num > 1) {
-                if (!m_can_change_color) {
+                if (!m_can_change_color || !tool_changes_active()) {
                     begin_menu(_u8L("Change Filament").c_str(), false);
                 }
                 else if (begin_menu(_u8L("Change Filament").c_str())) {

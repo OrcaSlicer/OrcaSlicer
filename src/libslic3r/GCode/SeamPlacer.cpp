@@ -2097,6 +2097,10 @@ void SeamPlacer::align_seam_points(const PrintObject *po, const SeamPlacerImpl::
   double max_nozzle_diameter = 0.0;
   for (double diameter : po->print()->config().nozzle_diameter.values)
     max_nozzle_diameter = std::max(max_nozzle_diameter, diameter);
+  // Multi-diameter: the nozzles mapped to the filaments, not the preset's baseline diameter.
+  if (po->print()->config().multi_nozzle_diameter_mode.value)
+    for (unsigned int filament : po->object_extruders())
+      max_nozzle_diameter = std::max(max_nozzle_diameter, double(nozzle_diameter_for_filament(po->print()->config(), filament + 1)));
   // Reuse immutable contour geometry across all alternative string starts.
   std::unique_ptr<SeamContour::Resolver> contour_resolver;
   {

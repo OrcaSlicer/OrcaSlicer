@@ -1703,7 +1703,7 @@ void AMSMaterialsSetting::on_select_filament(wxCommandEvent &evt)
     NozzleVolumeType nozzle_volume_type = NozzleVolumeType::nvtStandard;
     if (nozzle_flow_type != NozzleFlowType::NONE_FLOWTYPE)
     {
-        nozzle_volume_type = NozzleVolumeType(nozzle_flow_type - 1);
+        nozzle_volume_type = DevNozzle::ToNozzleVolumeType(nozzle_flow_type);
     }
 
     if (obj->cali_version >= 0) {

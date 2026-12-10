@@ -173,6 +173,13 @@ enum class NotificationType
     BBLFlushingVolumeZero,
     // A mixed-color filament references a deleted component, or its components disagree in type.
     BBLMixedFilamentBroken,
+    // Multi-diameter mode (hotend rack): a filament the current plate prints is set to a nozzle it cannot use.
+    // One card per way out, as in Bambu Studio: change the nozzle or filament, add the nozzle, create a preset.
+    BBLFilamentNozzleDiameterMismatch,
+    BBLFilamentNozzleNotInstalled,
+    BBLFilamentNozzleNoPreset,
+    // Multi-diameter mode: filament changes set on the layer slider of the sliced plate are ignored.
+    BBLInactiveFilamentChange,
 	BBLPluginUpdateAvailable,
 	BBLPreviewOnlyMode,
     BBLPrinterConfigUpdateAvailable,

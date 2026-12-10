@@ -5,6 +5,7 @@
 #include <string>
 #include "libslic3r/PrintConfig.hpp"
 #include <vector>
+#include <wx/panel.h>
 #include <wx/string.h>
 #include <wx/event.h>
 #include "CapsuleButton.hpp"
@@ -52,7 +53,8 @@ public:
         const FilamentMapMode mode,
         bool machine_synced,
         bool show_default=true,
-        bool with_checkbox = false
+        bool with_checkbox = false,
+        const std::vector<int> &filament_nozzle_map = {}
     );
 
     FilamentMapMode get_mode();
@@ -68,6 +70,13 @@ public:
         return {};
     }
 
+    // A rack printer with an AMS box: the AMS group as filament_nozzle_map (Bambu Studio); empty otherwise.
+    std::vector<int> get_filament_nozzle_maps() const {
+        if (m_page_type == PageType::ptManual)
+            return m_filament_nozzle_map;
+        return {};
+    }
+
     int ShowModal();
     void set_modal_btn_labels(const wxString& left_label, const wxString& right_label);
 private:
@@ -79,7 +88,12 @@ private:
     void update_panel_status(PageType page);
 
  private:
-    FilamentMapManualPanel* m_manual_map_panel;
+    // The Custom page: the dual-nozzle panel, or the rack panel (also kept typed in m_rack_map_panel); none on a
+    // rack with nothing to customize.
+    wxPanel* m_manual_map_panel{nullptr};
+    FilamentMapMultiNozzlePanel* m_rack_map_panel{nullptr};
+    bool m_rack{false};
+    bool m_show_manual{true};
     FilamentMapAutoPanel* m_auto_map_panel;
     FilamentMapDefaultPanel* m_default_map_panel;
 
@@ -87,7 +101,7 @@ private:
     CapsuleButton* m_manual_btn;
     CapsuleButton* m_default_btn;
 
-    Button* m_ok_btn;
+    Button* m_ok_btn{nullptr};
     Button* m_cancel_btn;
     CheckBox* m_checkbox;
     SmartFilamentPanel* m_smart_filament{nullptr};
@@ -99,6 +113,7 @@ private:
 private:
     std::vector<int> m_filament_map;
     std::vector<int> m_filament_volume_map;
+    std::vector<int> m_filament_nozzle_map;
     std::vector<std::string> m_filament_color;
     std::vector<std::string> m_filament_type;
 };

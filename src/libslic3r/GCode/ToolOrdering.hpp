@@ -167,6 +167,8 @@ public:
     unsigned int internal_solid_filament_id(const PrintRegion &region) const;
 	// Returns a zero based extruder this eec should be printed with, according to PrintRegion config or extruder_override if overriden.
 	unsigned int extruder(const ExtrusionEntityCollection &extrusions, const PrintRegion &region) const;
+    // 1 based filament slot an island's extrusions print with by their role, before any override.
+    static unsigned int filament_slot_by_role(const ExtrusionEntityCollection &extrusions, const PrintRegionConfig &config);
 
     coordf_t 					print_z	= 0.;
     bool 						has_object = false;
@@ -269,6 +271,10 @@ private:
 class ToolOrdering
 {
 public:
+    // Multi-diameter mode: gives a tower layer no object prints on the filament of its tower extrusions, so that
+    // the G-code export emits them. One entry per tower layer, -1 where the tower prints nothing.
+    void seed_tower_layers(const std::vector<int> &filaments);
+
     enum FilamentChangeMode {
         SingleExt,
         MultiExtBest,

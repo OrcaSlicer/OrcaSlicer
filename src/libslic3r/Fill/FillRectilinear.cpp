@@ -3855,6 +3855,18 @@ Polylines FillMonotonicLines::fill_surface(const Surface *surface, const FillPar
     params2.monotonic = true;
     params2.anchor_length_max = 0.0f;
     Polylines polylines_out;
+    if (this->print_config != nullptr && this->print_config->handle_hotend_as_extruder.value && params.full_infill() && ! this->no_overlap_expolygons.empty()) {
+        // Rack printers follow Bambu Studio 2.9.2 (FillMonotonicLineWGapFill): the line spacing of a top surface is
+        // never adjusted, and the lines fill the area without the infill / wall overlap to avoid overflow.
+        params2.dont_adjust = true;
+        Surface area_surface{ *surface };
+        for (const ExPolygon &area : this->no_overlap_expolygons) {
+            area_surface.expolygon = area;
+            if (! fill_surface_by_lines(&area_surface, params2, 0.f, 0.f, polylines_out))
+                BOOST_LOG_TRIVIAL(error) << "FillMonotonicLines::fill_surface() failed to fill a region.";
+        }
+        return polylines_out;
+    }
     if (! fill_surface_by_lines(surface, params2, 0.f, 0.f, polylines_out))
         BOOST_LOG_TRIVIAL(error) << "FillMonotonicLines::fill_surface() failed to fill a region.";
     return polylines_out;

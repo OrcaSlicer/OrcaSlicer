@@ -379,6 +379,161 @@ TEST_CASE("Line ends of the exported G-code mark every newline in the file", "[G
     CHECK(difference.first == result.lines_ends.end());
 }
 
+TEST_CASE("Rack hotend heating and cooling stay outside filament changes", "[GCodeProcessor][MultiNozzle]")
+{
+    const auto [rack_hotends, pva] = GENERATE(table<bool, bool>({{false, false}, {true, false}, {true, true}}));
+    CAPTURE(rack_hotends, pva);
+    DynamicPrintConfig config = Test::multifilament_config(2, {
+        { "enable_pre_heating", 1 },
+        { "extruder_max_nozzle_count", "2" },
+        { "hotend_cooling_rate_on_rack", "0.8" },
+        { "hotend_heating_rate", "7.5" },
+        { "nozzle_temperature", "210,220" },
+        { "nozzle_temperature_initial_layer", "210,220" },
+        { "filament_preheat_temperature_delta", "10,10" },
+        { "change_filament_gcode", "M400\nT[next_filament_id]\nM400\n" },
+        { "machine_start_gcode", "T[initial_no_support_extruder]\n" },
+    });
+    config.set_key_value("handle_hotend_as_extruder", new ConfigOptionBool(rack_hotends));
+    if (!rack_hotends) {
+        // Two physical extruders give the non-rack scheduler independent idle windows.
+        config.set_num_extruders(2);
+        config.set_deserialize_strict({
+            { "single_extruder_multi_material", false },
+            { "nozzle_diameter", "0.4,0.4" },
+            { "printer_extruder_id", "1,2" },
+            { "printer_extruder_variant", "Direct Drive Standard,Direct Drive Standard" },
+            { "extruder_max_nozzle_count", "1,1" },
+            { "extruder_printable_height", "0,0" },
+            { "filament_map_mode", "Manual" },
+            { "filament_map", "1,2" },
+        });
+        Test::size_flush_to_nozzles(config);
+    }
+    if (pva)
+        config.set_deserialize_strict("filament_type", "PLA;PVA");
+    Print print;
+    print.is_BBL_printer() = true;
+    Model model;
+    const std::vector<std::vector<ConfigBase::SetDeserializeItem>> overrides{{{ "extruder", 1 }}, {{ "extruder", 2 }}};
+    Test::init_print({Test::cube(20), Test::cube(20)}, print, model, config, &overrides);
+    std::istringstream gcode(Test::gcode(print));
+
+    bool in_change = false;
+    size_t changes = 0;
+    std::set<char> heated;
+    std::set<char> cooled;
+    std::set<char> extruders_preheated;
+    std::string previous;
+    for (std::string line; std::getline(gcode, line); previous = line) {
+        if (line == ";" + GCodeProcessor::Filament_Change_GCode_Start_Tag) {
+            CHECK_FALSE(in_change);
+            in_change = true;
+            ++changes;
+        } else if (line == ";" + GCodeProcessor::Filament_Change_GCode_End_Tag) {
+            CHECK(in_change);
+            in_change = false;
+        } else if (line.rfind("M104 I", 0) == 0) {
+            CHECK_FALSE(in_change);
+            const auto flag = line.find(" N0 ");
+            REQUIRE(flag != std::string::npos);
+            REQUIRE(line.size() > flag + 4);
+            if (line[flag + 4] == 'W') {
+                REQUIRE(previous.rfind("M632 S", 0) == 0);
+                REQUIRE(previous.size() > 6);
+                CHECK(previous[6] == line[6]);
+                // Without a prime tower no nozzle change primes the hotend after the swap, so, as in
+                // Bambu Studio, the pre-heat runs to the full print temperature rather than stopping
+                // filament_preheat_temperature_delta short of it.
+                CHECK(line.substr(7, flag - 7) == (line[6] == '0' ? " S210" : " S220"));
+                heated.insert(line[6]);
+            } else {
+                CHECK(line[flag + 4] == 'C');
+                CHECK(previous == "M400");
+                cooled.insert(line[6]);
+            }
+        } else if (line.rfind("M104 T", 0) == 0 && line.find(" N0 ;Multi extruder pre heating") != std::string::npos) {
+            extruders_preheated.insert(line[6]);
+        }
+    }
+    CHECK_FALSE(in_change);
+    if (rack_hotends) {
+        CHECK(changes > 1);
+        CHECK(heated == (pva ? std::set<char>{'0'} : std::set<char>{'0', '1'}));
+        const std::set<char> filaments{'0', '1'};
+        CHECK(cooled == filaments);
+        CHECK(extruders_preheated.empty());
+    } else {
+        CHECK(changes == 0);
+        CHECK(heated.empty());
+        CHECK(cooled.empty());
+        const std::set<char> extruders{'0', '1'};
+        CHECK(extruders_preheated == extruders);
+    }
+}
+
+TEST_CASE("Rack printers flush only a hotend that held another filament and count the changes down", "[GCodeProcessor][MultiNozzle]")
+{
+    // Two hotends give each filament one of its own, so a swap finds its filament already loaded. One hotend is
+    // shared by both filaments and has to be flushed at every change.
+    const int hotends = GENERATE(1, 2);
+    CAPTURE(hotends);
+    DynamicPrintConfig config = Test::multifilament_config(2, {
+        { "enable_pre_heating", 1 },
+        { "enable_prime_tower", 0 },
+        { "extruder_max_nozzle_count", std::to_string(hotends) },
+        { "hotend_cooling_rate_on_rack", "0.8" },
+        { "hotend_heating_rate", "7.5" },
+        { "flush_volumes_matrix", "0,300,300,0" },
+        { "flush_multiplier", "1" },
+        // A hotend parked on the rack is never cooled below this.
+        { "min_temperature_when_ec", "80,80" },
+        { "change_filament_gcode", "; FLUSH {flush_length}\nM400\nT[next_filament_id]\nM400\n" },
+        { "machine_start_gcode", "T[initial_no_support_extruder]\n" },
+    });
+    config.set_key_value("handle_hotend_as_extruder", new ConfigOptionBool(true));
+    Print print;
+    print.is_BBL_printer() = true;
+    Model model;
+    const std::vector<std::vector<ConfigBase::SetDeserializeItem>> overrides{{{ "extruder", 1 }}, {{ "extruder", 2 }}};
+    Test::init_print({Test::cube(20), Test::cube(20)}, print, model, config, &overrides);
+    std::istringstream gcode(Test::gcode(print));
+
+    std::vector<double> flushes;
+    std::vector<int>    remaining;
+    std::vector<int>    cooled_to;
+    for (std::string line; std::getline(gcode, line);) {
+        if (line.rfind("; FLUSH ", 0) == 0)
+            flushes.push_back(std::stod(line.substr(8)));
+        else if (line.rfind("M73 E", 0) == 0)
+            remaining.push_back(std::stoi(line.substr(5)));
+        else if (line.rfind("M104 I", 0) == 0 && line.find(" N0 C") != std::string::npos) {
+            const size_t target = line.find(" S");
+            REQUIRE(target != std::string::npos);
+            cooled_to.push_back(std::stoi(line.substr(target + 2)));
+        }
+    }
+    if (hotends == 2) {
+        // The hotend that is not needed again is cooled to the floor of its filament, the others stay above it.
+        REQUIRE_FALSE(cooled_to.empty());
+        CHECK(*std::min_element(cooled_to.begin(), cooled_to.end()) == 80);
+    }
+    REQUIRE(flushes.size() > 2);
+    // The first change loads an empty hotend, so it is left out in both cases.
+    for (size_t i = 1; i < flushes.size(); ++i) {
+        CAPTURE(i);
+        if (hotends == 2)
+            CHECK_THAT(flushes[i], Catch::Matchers::WithinAbs(0., 1e-6));
+        else
+            CHECK(flushes[i] > 1.);
+    }
+    // One "M73 E" after each change tells the printer how many changes are left.
+    REQUIRE(remaining.size() > 2);
+    CHECK(remaining.back() == 0);
+    for (size_t i = 1; i < remaining.size(); ++i)
+        CHECK(remaining[i] == remaining[i - 1] - 1);
+}
+
 TEST_CASE("Reloaded moves name their lines in G-code a script rewrote in place", "[GCodeProcessor]")
 {
     Print print;

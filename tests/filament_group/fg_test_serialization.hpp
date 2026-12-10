@@ -150,6 +150,8 @@ inline void to_json(nlohmann::json& j, const FilamentGroupContext::ModelInfo& mi
         j["filament_info"].push_back(fi);
 
     j["filament_ids"] = mi.filament_ids;
+    if (!mi.selected_nozzle_diameters.empty())
+        j["selected_nozzle_diameters"] = mi.selected_nozzle_diameters;
 
     j["unprintable_filaments"] = nlohmann::json::array();
     for (auto& s : mi.unprintable_filaments)
@@ -171,6 +173,7 @@ inline void from_json(const nlohmann::json& j, FilamentGroupContext::ModelInfo& 
         mi.filament_info.push_back(item.get<FilamentGroupUtils::FilamentInfo>());
 
     j.at("filament_ids").get_to(mi.filament_ids);
+    mi.selected_nozzle_diameters = j.value("selected_nozzle_diameters", std::vector<std::string>{});
 
     mi.unprintable_filaments.clear();
     for (auto& item : j.at("unprintable_filaments"))

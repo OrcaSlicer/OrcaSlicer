@@ -5,6 +5,7 @@
 #include <boost/log/trivial.hpp>
 #include <cstddef>
 #include <cassert>
+#include <cstdlib>
 #include <math.h>
 #include <limits>
 #include "../libslic3r.h"
@@ -23,6 +24,44 @@ inline int number_of_support_interface_bottom_layers(const PrintObjectConfig& ob
     return object_config.support_interface_bottom_layers.value < 0 ?
         object_config.support_interface_top_layers.value :
         object_config.support_interface_bottom_layers.value;
+}
+
+// The support style a print is generated with: a style that does not fit the support type falls back to the
+// default one, which is organic for tree supports. Multi-diameter mode of a rack printer takes tree hybrid as
+// Bambu Studio does, the tree whose support layers follow the slabs of each nozzle.
+inline SupportMaterialStyle resolved_support_style(SupportMaterialStyle support_style, SupportType support_type, bool multi_diameter_mode)
+{
+    if (support_style != smsDefault) {
+        if ((support_style == smsSnug || support_style == smsGrid) && is_tree(support_type)) support_style = smsDefault;
+        if ((support_style == smsTreeSlim || support_style == smsTreeStrong || support_style == smsTreeHybrid || support_style == smsTreeOrganic) &&
+            !is_tree(support_type))
+            support_style = smsDefault;
+    }
+    if (support_style == smsDefault) {
+        if (is_tree(support_type)) {
+            // Orca: use organic as default
+            support_style = multi_diameter_mode ? smsTreeHybrid : smsTreeOrganic;
+        } else {
+            support_style = smsGrid;
+        }
+    }
+    return support_style;
+}
+
+// Whether the default tree support style is the hybrid tree instead of the organic one: in multi-diameter mode and,
+// on rack printers as Bambu Studio 2.9.2, with variable layer heights or a zero top Z gap.
+inline bool default_tree_style_is_hybrid(const PrintObject &object)
+{
+    if (object.print()->uses_multiple_nozzle_diameters())
+        return true;
+    if (! object.print()->config().handle_hotend_as_extruder.value)
+        return false;
+    if (object.slicing_parameters().zero_gap_interface_top)
+        return true;
+    for (size_t i = 2; i < object.layer_count(); ++ i)
+        if (std::abs(object.get_layer(int(i))->height - object.get_layer(int(i) - 1)->height) > EPSILON)
+            return true;
+    return false;
 }
 
 struct SupportParameters {
@@ -67,11 +106,43 @@ struct SupportParameters {
                 // Keep at least one configured layer on the interface filament.
                 this->num_bottom_base_interface_layers = different_support_interface_filament && num_bottom_interface_layers > 1 ? 1 : 0;
             }
+
+            // Rack printers, as Bambu Studio 2.9.2 (SupportParameters.hpp): grid and snug supports print a dense
+            // "Support transition" layer of the support base filament below the top interface layers, two of them
+            // below an interface of another filament. generate_interface_layers() counts them in addition to the
+            // interface layers.
+            if (print_config.handle_hotend_as_extruder.value && ! is_tree(object_config.support_type)) {
+                if (non_soluble_base_top)
+                    this->num_top_base_interface_layers = num_top_interface_layers > 0 ? 2 : 0;
+                else
+                    this->num_top_base_interface_layers = num_top_interface_layers > 0 ? (different_support_interface_filament ? 2 : 1) : 0;
+                if (! non_soluble_base_bottom)
+                    this->num_bottom_base_interface_layers = different_support_interface_filament ? 1 : 0;
+            }
 	    }
         this->first_layer_flow = Slic3r::support_material_1st_layer_flow(&object, float(slicing_params.first_print_layer_height));
         this->support_material_flow = Slic3r::support_material_flow(&object, float(slicing_params.layer_height));
         this->support_material_interface_flow = Slic3r::support_material_interface_flow(&object, float(slicing_params.layer_height));
     	this->raft_interface_flow                = support_material_interface_flow;
+        // Multi-diameter mode (Bambu Studio): kept so the support flows can be rebuilt for the nozzle the support
+        // merge plan picked. support_material_flow() derives the nozzle from support_filament, which is 0 then.
+        this->support_base_width = (object_config.support_line_width.value > 0) ? object_config.support_line_width : object_config.line_width;
+        this->support_first_layer_width = (print_config.initial_layer_line_width.value > 0) ?
+            print_config.initial_layer_line_width : this->support_base_width;
+        this->preset_nozzle_diameter = float(primary_nozzle_diameter(object.print()->full_print_config()));
+        // The mode, also on a plate sliced straight for one nozzle diameter: the widths scale with the nozzle.
+        this->multi_nozzle_diameter_mode = multi_nozzle_diameter_mode_enabled(object.print()->full_print_config());
+        this->rack_printer = print_config.handle_hotend_as_extruder.value;
+        this->raft_base_flow = this->support_material_flow;
+        // An automatic raft is pinned to one filament, size its lines for that nozzle.
+        // With a raft no other support reaches the bed, so the first layer flow only serves the raft.
+        if (slicing_params.raft_nozzle_diameter > EPSILON) {
+            const double raft_nozzle = slicing_params.raft_nozzle_diameter;
+            this->first_layer_flow    = this->support_material_first_layer_flow_for_nozzle(raft_nozzle, float(slicing_params.raft_first_layer_height));
+            this->raft_base_flow      = this->support_material_flow_for_nozzle(raft_nozzle, float(slicing_params.base_raft_layer_height));
+            this->raft_interface_flow = this->support_material_interface_flow_for_nozzle(
+                slicing_params.raft_interface_nozzle_diameter, float(slicing_params.interface_raft_layer_height));
+        }
 
         this->ironing = object_config.support_ironing;
         this->ironing_flow = support_material_interface_flow.with_height(support_material_interface_flow.height() * 0.01 * object_config.support_ironing_flow.value);
@@ -150,7 +221,9 @@ struct SupportParameters {
             this->zero_gap_interface_top : this->zero_gap_interface_bottom;
         if (object_config.support_interface_pattern == smipGrid)
             this->contact_fill_pattern = ipGrid;
-        else if (object_config.support_interface_pattern == smipRectilinearInterlaced)
+        else if (object_config.support_interface_pattern == smipRectilinearInterlaced ||
+                 // Rack printers, as Bambu Studio 2.9.2: the default interface is plain rectilinear lines.
+                 (this->rack_printer && object_config.support_interface_pattern == smipAuto))
             this->contact_fill_pattern = ipRectilinear;
         else if (object_config.support_interface_pattern == smipSpiralInset)
             this->contact_fill_pattern = ipSpiralInset;
@@ -204,22 +277,8 @@ struct SupportParameters {
                                                        object_config.tree_support_wall_count.value == 0 ? 0.25 * sqr(scaled<double>(5.0)) * M_PI :
                                                                                                           std::numeric_limits<double>::max();
 
-        support_style = object_config.support_style;
+        support_style = resolved_support_style(object_config.support_style, object_config.support_type, default_tree_style_is_hybrid(object));
         support_interface_pattern = object_config.support_interface_pattern;
-        if (support_style != smsDefault) {
-            if ((support_style == smsSnug || support_style == smsGrid) && is_tree(object_config.support_type)) support_style = smsDefault;
-            if ((support_style == smsTreeSlim || support_style == smsTreeStrong || support_style == smsTreeHybrid || support_style == smsTreeOrganic) &&
-                !is_tree(object_config.support_type))
-                support_style = smsDefault;
-        }
-        if (support_style == smsDefault) {
-            if (is_tree(object_config.support_type)) {
-                // Orca: use organic as default
-                support_style = smsTreeOrganic;
-            } else {
-                support_style = smsGrid;
-            }
-        }
     }
     // Zero-gap interface flags for top / bottom contact.
     bool                    zero_gap_interface_top;
@@ -255,6 +314,28 @@ struct SupportParameters {
 	Flow 					support_material_bottom_interface_flow;
 	// Flow at raft interface & contact layers.
 	Flow    				raft_interface_flow;
+    // Flow at raft base layers. The support base flow unless a multi-diameter raft is pinned to its own nozzle.
+    Flow                    raft_base_flow;
+    // Multi-diameter mode (Bambu Studio): the line width options behind the support flows, so base and
+    // interface slabs can be rebuilt for the nozzle selected by the support merge plan.
+    ConfigOptionFloatOrPercent support_base_width;
+    ConfigOptionFloatOrPercent support_first_layer_width;
+    float                   preset_nozzle_diameter { 0.f };
+    bool                    multi_nozzle_diameter_mode { false };
+    // Hotend rack printer (Bambu Lab P3C): tree supports are laid as Bambu Studio 2.9.2 lays them.
+    bool                    rack_printer { false };
+    Flow support_material_flow_for_nozzle(double nozzle_diameter, float layer_height) const {
+        return Flow::new_from_config_width(frSupportMaterial, support_base_width, preset_nozzle_diameter,
+            float(nozzle_diameter), layer_height, multi_nozzle_diameter_mode);
+    }
+    Flow support_material_interface_flow_for_nozzle(double nozzle_diameter, float layer_height) const {
+        return Flow::new_from_config_width(frSupportMaterialInterface, support_base_width, preset_nozzle_diameter,
+            float(nozzle_diameter), layer_height, multi_nozzle_diameter_mode);
+    }
+    Flow support_material_first_layer_flow_for_nozzle(double nozzle_diameter, float layer_height) const {
+        return Flow::new_from_config_width(frSupportMaterial, support_first_layer_width, preset_nozzle_diameter,
+            float(nozzle_diameter), layer_height, multi_nozzle_diameter_mode);
+    }
     coordf_t support_extrusion_width;
 	// Is merging of regions allowed? Could the interface & base support regions be printed with the same extruder?
 	bool 					can_merge_support_regions;
@@ -307,6 +388,13 @@ struct SupportParameters {
     // Angle will be shifted/rotated based on interface pattern.
     float 					support_interface_angle(size_t interface_id) const 
     	{ 
+            if (this->rack_printer) {
+                // As Bambu Studio 2.9.2: grid supports and the rectilinear pattern keep the interface angle,
+                // everything else alternates +/-45 degrees.
+                if (this->support_style == smsGrid || this->support_interface_pattern == smipRectilinear)
+                    return this->interface_angle;
+                return this->interface_angle + ((interface_id & 1) ? float(- M_PI_4) : float(+ M_PI_4));
+            }
             float angle;
             
             switch (this->support_interface_pattern) {

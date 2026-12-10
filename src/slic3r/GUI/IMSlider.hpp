@@ -174,7 +174,10 @@ protected:
     void render_edit_menu(const TickCode& tick); //menu
     void draw_background_and_groove(const ImRect& bg_rect, const ImRect& groove);
     void draw_colored_band(const ImRect& groove, const ImRect& slideable_region);
-    void draw_custom_label_block(const ImVec2 anchor, CustomGCode::Type type);
+    // inactive: drawn grey, a filament change that does not take effect (multi-diameter mode).
+    void draw_custom_label_block(const ImVec2 anchor, CustomGCode::Type type, bool inactive = false);
+    // As Bambu Studio: filament changes set on the slider take no effect in multi-diameter mode.
+    bool tool_changes_active() const;
     void draw_ticks(const ImRect& slideable_region);
     void draw_tick_on_mouse_position(const ImRect& slideable_region);
     void show_tooltip(const TickCode& tick); //menu

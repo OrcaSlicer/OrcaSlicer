@@ -124,6 +124,7 @@ Slic3r::ExtrusionRole convert(EGCodeExtrusionRole role)
     case EGCodeExtrusionRole::Brim:                     { return Slic3r::ExtrusionRole::erBrim; }
     case EGCodeExtrusionRole::SupportTransition:        { return Slic3r::ExtrusionRole::erSupportTransition; }
     case EGCodeExtrusionRole::Mixed:                    { return Slic3r::ExtrusionRole::erMixed; }
+    case EGCodeExtrusionRole::FloatingVerticalShell:    { return Slic3r::ExtrusionRole::erFloatingVerticalShell; }
     default:                                            { return Slic3r::ExtrusionRole::erNone; }
     }
 }
@@ -153,6 +154,7 @@ EGCodeExtrusionRole convert(Slic3r::ExtrusionRole role)
     case Slic3r::ExtrusionRole::erBrim:                        { return EGCodeExtrusionRole::Brim; }
     case Slic3r::ExtrusionRole::erSupportTransition:           { return EGCodeExtrusionRole::SupportTransition; }
     case Slic3r::ExtrusionRole::erMixed:                       { return EGCodeExtrusionRole::Mixed; }
+    case Slic3r::ExtrusionRole::erFloatingVerticalShell:       { return EGCodeExtrusionRole::FloatingVerticalShell; }
     default:                                                   { return EGCodeExtrusionRole::None; }
     }
 }
@@ -297,7 +299,7 @@ std::vector<uint8_t> LayersClosedByInfill::finish(size_t layers_count) const
 
 GCodeInputData convert(const Slic3r::GCodeProcessorResult& result, const std::vector<std::string>& str_tool_colors,
     const std::vector<std::string>& str_color_print_colors, const Viewer& viewer,
-    const Slic3r::Transform3d* belt_xform)
+    const Slic3r::Transform3d* belt_xform, bool printed_layers_only)
 {
     GCodeInputData ret;
 
@@ -329,6 +331,33 @@ GCodeInputData convert(const Slic3r::GCodeProcessorResult& result, const std::ve
     // (a belt file can carry layer changes that print nothing) would leave a gap, and
     // every later vertex would then be folded into the last layer created.  Renumber
     // the ids consecutively over the moves that exist.
+    // Bambu Studio's layer slider counts the heights at which something is extruded. With printed_layers_only, the
+    // source layer of a move is replaced by the first layer at or after it that extrudes (or by the last one that
+    // does, after the last extrusion), so the layers without any extrusion vanish.
+    std::vector<uint32_t> printed_layer_of;
+    if (printed_layers_only) {
+        std::vector<bool> extrudes;
+        for (size_t i = 1; i < moves.size(); ++i) {
+            if (moves[i].layer_id >= extrudes.size())
+                extrudes.resize(size_t(moves[i].layer_id) + 1, false);
+            if (moves[i].type == Slic3r::EMoveType::Extrude)
+                extrudes[moves[i].layer_id] = true;
+        }
+        printed_layer_of.assign(extrudes.size(), 0);
+        uint32_t next = std::numeric_limits<uint32_t>::max();
+        for (size_t id = extrudes.size(); id > 0; --id) {
+            if (extrudes[id - 1])
+                next = uint32_t(id - 1);
+            printed_layer_of[id - 1] = next;
+        }
+        uint32_t last = 0;
+        for (size_t id = 0; id < extrudes.size(); ++id) {
+            if (extrudes[id])
+                last = uint32_t(id);
+            if (printed_layer_of[id] == std::numeric_limits<uint32_t>::max())
+                printed_layer_of[id] = last;
+        }
+    }
     uint32_t src_layer_id = std::numeric_limits<uint32_t>::max();
     uint32_t layer_id     = 0;
     LayersClosedByInfill closed_layers;
@@ -337,10 +366,11 @@ GCodeInputData convert(const Slic3r::GCodeProcessorResult& result, const std::ve
         const Slic3r::GCodeProcessorResult::MoveVertex& prev = moves[i - 1];
         const EMoveType curr_type = convert(curr.type);
         const EGCodeExtrusionRole curr_role = convert(curr.extrusion_role);
-        if (curr.layer_id != src_layer_id) {
+        const uint32_t curr_layer_id = printed_layer_of.empty() ? curr.layer_id : printed_layer_of[curr.layer_id];
+        if (curr_layer_id != src_layer_id) {
             if (src_layer_id != std::numeric_limits<uint32_t>::max())
                 ++ layer_id;
-            src_layer_id = curr.layer_id;
+            src_layer_id = curr_layer_id;
         }
         closed_layers.add(layer_id, curr.object_label_id, curr_role, curr_type);
         if (starts_path(prev, curr, i == 1)) {

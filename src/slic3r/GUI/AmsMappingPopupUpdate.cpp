@@ -226,6 +226,8 @@ static std::optional<TrayData> sGetTrayData(DevAmsTray* tray,
         td.id = ams_id * 4 + tray_id;
     } else if (ams_type == DevAmsType::N3S) {
         td.id = ams_id + tray_id;
+    } else if (ams_type == DevAmsType::ZMULTI_B) {
+        td.id = AMS_3P_TRAY_INDEX_OFFSET + tray_id;
     } else if(ams_type == DevAmsType::EXT_SPOOL){
         td.id = tray_id;
     }
@@ -523,8 +525,10 @@ void AmsMapingPopup::update_rack_select(MachineObject* obj, bool use_dynamic_swi
     m_rack = obj ? obj->GetNozzleSystem()->GetNozzleRack() : nullptr;
 
     bool show_rack_select_area = false;
+    // No hotend picker where the AMS slot already decides the hotend.
     if (!m_mapping_from_multi_machines && !m_use_in_sync_dialog &&
         obj && obj->GetNozzleSystem()->GetNozzleRack()->IsSupported() &&
+        !obj->GetNozzleSystem()->GetNozzleRack()->IsDirectConnectedRack() &&
         print_from_type.has_value() && print_from_type.value() == PrintFromType::FROM_NORMAL) {
         const auto& nozzle_pos_vec = obj->get_nozzle_mapping_result()->GetMappedNozzlePosVecByFilaId(m_current_filament_id);
         m_rack_nozzle_select->UpdatSelectedNozzles(obj->GetNozzleSystem()->GetNozzleRack(), nozzle_pos_vec, use_dynamic_switch, print_from_type);
