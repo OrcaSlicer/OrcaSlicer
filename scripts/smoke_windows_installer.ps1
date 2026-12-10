@@ -259,6 +259,22 @@ try {
     if ((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -eq $original) { Ok 'the tree still holds the installed executable' }
     else { Fail 'the failed uninstall did not keep the installed executable' }
 
+    # Sharing reads and deletion, as a mapped image does, this hold lets the
+    # executable be renamed but refuses a write-open, so only the installer's
+    # append-open probe exits 2 here, with the tree left intact.
+    Write-Host 'upgrading with the executable held open, as a running copy holds it'
+    $hold = [System.IO.File]::Open($exe, 'Open', 'Read', [System.IO.FileShare]::Read -bor [System.IO.FileShare]::Delete)
+    try {
+        $running = Start-Process -FilePath $Installer -ArgumentList $arguments -Wait -PassThru
+    }
+    finally {
+        $hold.Dispose()
+    }
+    if ($running.ExitCode -eq 2) { Ok 'the running copy left the tree intact and exited 2' }
+    else { Fail "the running copy exited $($running.ExitCode), expected 2" }
+    if ((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -eq $original) { Ok 'the tree still holds the installed executable' }
+    else { Fail 'the running copy did not keep the installed executable' }
+
     # Then a real upgrade: a payload file is replaced and the kept files stay.
     Set-Content -LiteralPath $exe -Value 'replaced by the upgrade' -NoNewline
     $upgrade = Start-Process -FilePath $Installer -ArgumentList $arguments -Wait -PassThru

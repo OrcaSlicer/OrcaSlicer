@@ -890,15 +890,17 @@ FunctionEnd
 Section "!${APP_NAME}"
   ; An installer that starts while OrcaSlicer runs from $INSTDIR would write
   ; over a mapped executable, and Windows refuses that, so the extraction would
-  ; stop partway. The probe is a rename aside and back. It closes the window
-  ; between the helper's own process check and the UAC consent.
+  ; stop partway. The probe opens the executable for appending and closes it
+  ; untouched: "a" preserves the contents ("w" would destroy them), and
+  ; Windows refuses to open a mapped executable for writing. A rename probe
+  ; would not tell, because Windows lets a running executable be renamed. It
+  ; closes the window between the helper's own process check and the UAC
+  ; consent.
   IfFileExists "$INSTDIR\${APP_EXE}" 0 probe_done
   ClearErrors
-  Rename "$INSTDIR\${APP_EXE}" "$INSTDIR\${APP_EXE}.running-probe"
+  FileOpen $9 "$INSTDIR\${APP_EXE}" a
   IfErrors app_running
-  ClearErrors
-  Rename "$INSTDIR\${APP_EXE}.running-probe" "$INSTDIR\${APP_EXE}"
-  IfErrors probe_stuck
+  FileClose $9
 probe_done:
 
   ; Every run replaces the old copy from scratch. The recorded tree this run
@@ -914,14 +916,12 @@ probe_done:
   StrCmp $OldTree $INSTDIR uninstall_target
   IfFileExists "$OldTree\${APP_EXE}" 0 uninstall_target
   IfFileExists "$OldTree\${UNINST_EXE}" 0 uninstall_target
-  ; The same rename probe as the target's below: Windows refuses to write over
-  ; a mapped executable, and the uninstaller would stop partway.
+  ; The same append-open probe as the target's above: Windows refuses to open
+  ; a mapped executable for writing, and the uninstaller would stop partway.
   ClearErrors
-  Rename "$OldTree\${APP_EXE}" "$OldTree\${APP_EXE}.running-probe"
+  FileOpen $9 "$OldTree\${APP_EXE}" a
   IfErrors uninstall_old_running
-  ClearErrors
-  Rename "$OldTree\${APP_EXE}.running-probe" "$OldTree\${APP_EXE}"
-  IfErrors uninstall_old_running
+  FileClose $9
   ClearErrors
   ExecWait '"$OldTree\${UNINST_EXE}" /S _?=$OldTree' $0
   IfErrors uninstall_old_blocked
@@ -959,7 +959,7 @@ uninstall_old_running:
   ; Nothing was written: the copy is still there and this run did not touch it.
   SetErrorLevel 2
   MessageBox MB_OK|MB_ICONSTOP \
-    "OrcaSlicer is running from $OldTree.$\r$\n$\r$\nClose it, then run the installer again. Nothing was changed." \
+    "$OldTree\${APP_EXE} could not be opened for writing.$\r$\n$\r$\nIt is probably running, held by another program, or read-only. Close OrcaSlicer, check that no other program is holding it, then run the installer again. Nothing was changed." \
     /SD IDOK
   Abort
 
@@ -1125,16 +1125,7 @@ app_running:
   ; code is the report.
   SetErrorLevel 2
   MessageBox MB_OK|MB_ICONSTOP \
-    "OrcaSlicer is running from $INSTDIR.$\r$\n$\r$\nClose OrcaSlicer, then run this installer again." \
-    /SD IDOK
-  Abort
-
-probe_stuck:
-  ; The probe could not put the executable back, so the tree is not in the
-  ; state the failure messages claim. Name the file that has to be renamed.
-  SetErrorLevel 2
-  MessageBox MB_OK|MB_ICONSTOP \
-    "OrcaSlicer could not be put back after the running check.$\r$\n$\r$\nRename $INSTDIR\${APP_EXE}.running-probe back to ${APP_EXE}, then run this installer again." \
+    "$INSTDIR\${APP_EXE} could not be opened for writing.$\r$\n$\r$\nIt is probably running, held by another program, or read-only. Close OrcaSlicer, check that no other program is holding it, then run this installer again." \
     /SD IDOK
   Abort
 
