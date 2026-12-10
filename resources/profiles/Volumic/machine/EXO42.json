@@ -1,7 +1,7 @@
 {
 	"type": "machine_model",
 	"name": "EXO42",
-	"model_id": "V420",
+	"model_id": "volumic-exo42",
 	"nozzle_diameter": "0.4",
 	"machine_tech": "FFF",
 	"family": "VOLUMIC",

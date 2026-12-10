@@ -669,3 +669,35 @@ TEST_CASE("The printer's status is read from the machine, publishes nothing and 
     p.printer.printer_type = "orcasonar";
     CHECK(GUI::Ops::printer_model_name(p.printer, nullptr) == "OrcaSonar Printer");
 }
+
+TEST_CASE("Selecting a preset migrates only the saved name of the same printer model", "[DeviceManager][SavedModel][Regression]")
+{
+    auto [saved_model, owner, model_id, expected_model] = GENERATE(table<std::string, std::string, std::string, std::string>({
+        {"Target model", "moonraker", "target-model", "target-model"},
+        {"saved-model", "moonraker", "target-model", "saved-model"},
+        {"Other model", "moonraker", "target-model", "Other model"},
+        {"target-model", "moonraker", "target-model", "target-model"},
+        {"", "moonraker", "target-model", ""},
+        {"Target model", "moonraker", "", "Target model"},
+        {"Target model", "other-agent", "target-model", "Target model"},
+    }));
+    CAPTURE(saved_model, owner, model_id);
+
+    AppConfig config;
+    DeviceManager manager(nullptr, false, &config);
+    MachineObject machine(nullptr, nullptr, "Saved printer", "192.0.2.10:7125", "192.0.2.10:7125");
+    machine.printer_agent_id = owner;
+    machine.printer_type = saved_model;
+    machine.dev_connection_type = "lan";
+    machine.bind_state = "free";
+    machine.set_access_code("fixture-key", false);
+    DeviceManager::update_local_machine(machine, &config);
+    REQUIRE(config.get_local_machines().at(machine.get_dev_id()).printer_type == saved_model);
+
+    manager.migrate_local_machine_model(machine, "moonraker", "Target model", model_id);
+
+    CHECK(machine.printer_type == expected_model);
+    const auto& saved = config.get_local_machines().at(machine.get_dev_id());
+    CHECK(saved.printer_type == expected_model);
+    CHECK(saved.printer_agent_id == owner);
+}

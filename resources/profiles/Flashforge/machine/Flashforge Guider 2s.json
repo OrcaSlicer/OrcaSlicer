@@ -1,7 +1,7 @@
 {
 	"type": "machine_model",
 	"name": "Flashforge Guider 2s",
-	"model_id": "Flashforge-Guider-2s",
+	"model_id": "flashforge-flashforge-guider-2s",
 	"nozzle_diameter": "0.4",
 	"machine_tech": "FFF",
 	"family": "Flashforge",

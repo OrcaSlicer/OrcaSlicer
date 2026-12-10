@@ -25,6 +25,7 @@
     "test_presets": {"path": "test_presets.py", "timeout_s": 1500},
     "test_printers": {"path": "test_printers.py"},
     "test_project_open_settings": {"path": "test_project_open_settings.py", "launch": "own", "args": ["--bin", "{bin}"]},
+    "test_publish": {"path": "test_publish.py"},
     "test_recording": {"path": "test_recording.py"},
     "test_run_sweep": {"path": "test_run_sweep.py", "launch": "none"},
     "test_runtime_calls": {"path": "test_runtime_calls.py"},
