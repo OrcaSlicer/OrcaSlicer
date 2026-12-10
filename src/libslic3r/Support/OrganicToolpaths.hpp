@@ -35,10 +35,11 @@ class ToolOrdering;
 
 // Reserve dense feet only in a sparse first-layer flange; fill a solid flange as one region. A foot is reserved only
 // where what the first layer prints, island by island, would leave what it holds over nothing: a lone foot, which
-// starts no tree, in part, the foot of a tree whole.
+// starts no tree, in part, the foot of a tree whole. beside holds the paths the layer prints beside the flange, which
+// hold what lies over them as its lines do.
 void organic_fill_first_layer(ExtrusionEntitiesPtr &dst, const Polygons &polygons, const Polygons &feet, const Polygons &lone_feet,
     Fill *filler, float density, ExtrusionRole role, const Flow &flow, const SupportParameters &support_params,
-    const PrintObject &object);
+    const PrintObject &object, const ExtrusionEntitiesPtr &beside = {});
 
 // Print inner tree loops beside the material already printed on their layer, splicing loops touching a base wall into it.
 // The walls are the support paths of dst, or those given where dst holds fill lines too, as a raft layer does.
