@@ -123,6 +123,87 @@ float GLGizmoPainterBase::get_highlight_angle_limit_deg() const
     return m_highlight_by_angle_threshold_deg > 0.f ? std::min(m_highlight_by_angle_threshold_deg + 1.f, 90.f) : 0.f;
 }
 
+void GLGizmoPainterBase::painter_tooltip(PainterTip tip)
+{
+    // Nothing to build while the pointer is elsewhere: this runs for every control on every frame.
+    if (!ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+        return;
+
+    switch (tip) {
+    case PainterTip::Circle:
+        panel_tooltip(_u8L("Circle - paints everything inside the circle as you see it, however far back the surface is: "
+                           "down into recesses and across steps alike. Only faces turned towards you are painted."),
+                      {{"painting/brush_circle.png", _L("Circle")}, {"painting/brush_sphere.png", _L("Sphere")}});
+        break;
+    case PainterTip::Sphere:
+        panel_tooltip(_u8L("Sphere - paints only the surface within a ball around the point under the cursor, so it "
+                           "stays on the part you point at and does not reach surfaces further back."),
+                      {{"painting/brush_circle.png", _L("Circle")}, {"painting/brush_sphere.png", _L("Sphere")}});
+        break;
+    case PainterTip::Triangle:
+        panel_tooltip(_u8L("Triangle - paints whole triangles of the mesh: the one you click and every one you drag "
+                           "across. Suits models with large flat faces."),
+                      {{"painting/tool_triangle.gif", {}}});
+        break;
+    case PainterTip::HeightRange:
+        panel_tooltip(_u8L("Height range - paints a horizontal band all the way around the object, starting at the "
+                           "height you click and as tall as the Height range set below. Good for stripes of color."),
+                      {{"painting/tool_height_range.gif", {}}});
+        break;
+    case PainterTip::SmartFill:
+        panel_tooltip(_u8L("Fill - paints a whole area with one click: in Smart mode the connected faces up to an edge "
+                           "sharper than the Smart fill angle, in Planar mode the faces on the plane of the one you click. "
+                           "Hover to see the area before you click."),
+                      {{"painting/tool_smart_fill.gif", _L_CONTEXT("Smart", "Fill mode")},
+                       {"painting/fill_planar.gif", _L_CONTEXT("Planar", "Fill mode")}});
+        break;
+    case PainterTip::BucketFill:
+        panel_tooltip(_u8L("Fill - paints a whole area with one click: in Connected mode the area of the color you click, "
+                           "up to where another color begins; in Smart mode it also stops at edges sharper than the Smart "
+                           "fill angle; in Planar mode it paints the faces on the plane of the one you click. Hover to see "
+                           "the area before you click."),
+                      {{"painting/tool_bucket_fill.gif", _L_CONTEXT("Connected", "Fill mode")},
+                       {"painting/tool_smart_fill.gif", _L_CONTEXT("Smart", "Fill mode")},
+                       {"painting/fill_planar.gif", _L_CONTEXT("Planar", "Fill mode")}});
+        break;
+    case PainterTip::GapFill:
+        panel_tooltip(_u8L("Gap fill - cleans up the small specks and slivers painting leaves behind. Patches smaller than "
+                           "the Gap area are shown in the paint around them, and Apply makes that permanent."),
+                      {{"painting/gap_fill_before.png", _L("Before")}, {"painting/gap_fill_after.png", _L("After")}});
+        break;
+    case PainterTip::BrushSize:
+        panel_tooltip(_u8L("Radius of the brush, in millimeters. A small brush follows fine details, a large one covers "
+                           "big areas quickly."));
+        break;
+    case PainterTip::SmartFillAngle:
+        panel_tooltip(_u8L("How sharp an edge has to be to stop the fill. A low angle keeps the fill on one flat face, a "
+                           "high one lets it run over bevels and rounded edges."),
+                      {{"painting/smart_fill_angle_low.png", _L("Low")}, {"painting/smart_fill_angle_high.png", _L("High")}});
+        break;
+    case PainterTip::CursorHeight:
+        panel_tooltip(_u8L("How tall a band the Height range tool paints, in millimeters, measured up from the height "
+                           "you click."));
+        break;
+    case PainterTip::GapArea:
+        panel_tooltip(_u8L("Patches of paint, or gaps in it, smaller than this area in square millimeters count as "
+                           "specks. They are shown in the paint around them, and Apply merges them into it."),
+                      {{"painting/gap_fill_before.png", _L("Before")}, {"painting/gap_fill_after.png", _L("After")}});
+        break;
+    case PainterTip::ApplyGapFill:
+        panel_tooltip(_u8L("Merges every patch smaller than the Gap area into the paint around it, so the stray specks "
+                           "and slivers do not end up in the print. Can be undone."),
+                      {{"painting/gap_fill_before.png", _L("Before")}, {"painting/gap_fill_after.png", _L("After")}});
+        break;
+    case PainterTip::EraseAll:
+        panel_tooltip(_u8L("Removes all the paint of this tool from the object. What the other painting tools painted "
+                           "stays. Can be undone."));
+        break;
+    case PainterTip::Done:
+        panel_tooltip(_u8L("Closes the tool. Your paint stays on the object."));
+        break;
+    }
+}
+
 void GLGizmoPainterBase::render_triangles(const Selection& selection, const ModelVolume* skip) const
 {
     render_triangles(selection, skip == nullptr ? std::vector<const ModelVolume*>{} : std::vector<const ModelVolume*>{skip});
@@ -255,10 +336,17 @@ void GLGizmoPainterBase::render_ortho_switch(float scale, bool show_vertical, bo
         m_horizontal_only = ortho_mode == horizontal_idx;
     }
     if (ImGui::IsItemHovered()) {
-        std::string          tip =         _u8L("Free: paint in any direction.");
-        if (show_vertical)   tip += "\n" + _u8L("Vertical: keep the stroke on a vertical line.");
-        if (show_horizontal) tip += "\n" + _u8L("Horizontal: keep the stroke on a horizontal line.");
-        m_imgui->tooltip(tip, ImGui::GetFontSize() * 20.0f);
+        std::string                         tip   = _u8L("Free: paint in any direction.");
+        std::vector<IllustratedTooltip::Media> media = {{"painting/stroke_vertical_off.gif", _L_CONTEXT("Free", "Paint stroke direction")}};
+        if (show_vertical) {
+            tip += "\n" + _u8L("Vertical: keep the stroke on a vertical line.");
+            media.push_back({"painting/stroke_vertical_on.gif", _L("Vertical")});
+        }
+        if (show_horizontal) {
+            tip += "\n" + _u8L("Horizontal: keep the stroke on a horizontal line.");
+            media.push_back({"painting/stroke_horizontal_on.gif", _L("Horizontal")});
+        }
+        panel_tooltip(tip, media);
     }
     ImGui::PopStyleColor(4);
     ImGui::PopStyleVar(1);
@@ -290,11 +378,17 @@ void GLGizmoPainterBase::render_fill_mode_switch(float scale, bool show_connecte
         }
     }
     if (ImGui::IsItemHovered()) {
-        std::string         tip;
-        if (show_connected) tip += _u8L("Connected: fill all connected faces with the same color as the clicked face, whatever the angle between them.") + "\n";
-        tip +=                     _u8L("Smart: fill connected faces until the angle between them exceeds the threshold.") + "\n";
-        tip +=                     _u8L("Planar: fill faces on the plane of the clicked face, or up to the plane offset away from it.");
-        m_imgui->tooltip(tip, ImGui::GetFontSize() * 20.0f);
+        std::string                            tip;
+        std::vector<IllustratedTooltip::Media> media;
+        if (show_connected) {
+            tip += _u8L("Connected: fill all connected faces with the same color as the clicked face, whatever the angle between them.") + "\n";
+            media.push_back({"painting/tool_bucket_fill.gif", _L_CONTEXT("Connected", "Fill mode")});
+        }
+        tip += _u8L("Smart: fill connected faces until the angle between them exceeds the threshold.") + "\n";
+        tip += _u8L("Planar: fill faces on the plane of the clicked face, or up to the plane offset away from it.");
+        media.push_back({"painting/tool_smart_fill.gif", _L_CONTEXT("Smart", "Fill mode")});
+        media.push_back({"painting/fill_planar.gif", _L_CONTEXT("Planar", "Fill mode")});
+        panel_tooltip(tip, media);
     }
     ImGui::PopStyleColor(4);
     ImGui::PopStyleVar(1);
@@ -307,13 +401,21 @@ void GLGizmoPainterBase::render_planar_fill_options(const wxString& label, float
     m_imgui->text(label);
     ImGui::SameLine(sliders_left_width);
     ImGui::PushItemWidth(sliders_width);
+    // TRN Tooltip of the Plane offset of the Planar fill mode, in the painting tools.
+    const std::string offset_tip = _u8L("How far, in millimeters, a face parallel to the one you click may be from its plane and "
+                                        "still be filled. At 0 only the faces on that very plane are filled; raise it to take in "
+                                        "steps and pads a little higher or lower, or to fill a plane of a rough or reduced mesh.");
+    const std::vector<IllustratedTooltip::Media> offset_media = {{"painting/planar_offset_zero.png", _L("Low")},
+                                                                 {"painting/planar_offset_more.png", _L("High")}};
     bool changed = m_imgui->bbl_slider_float_style("##planar_fill_offset", &m_planar_fill_offset, PlanarFillOffsetMin, PlanarFillOffsetMax, "%.2f mm", 1.0f, true);
+    panel_tooltip(offset_tip, offset_media);
     ImGui::SameLine(drag_left_width + sliders_left_width);
     ImGui::PushItemWidth(1.5 * slider_icon_width);
     changed |= ImGui::BBLDragFloat("##planar_fill_offset_input", &m_planar_fill_offset, 0.05f, PlanarFillOffsetMin, PlanarFillOffsetMax, "%.2f");
+    panel_tooltip(offset_tip, offset_media);
     changed |= m_imgui->bbl_checkbox(_L("Include connected faces"), m_planar_fill_connected);
-    if (ImGui::IsItemHovered())
-        m_imgui->tooltip(_u8L("Fill only the parallel faces connected to the clicked face, together with the faces between them and the parallel faces they enclose."), ImGui::GetFontSize() * 20.0f);
+    panel_tooltip(_u8L("Fill only the parallel faces connected to the clicked face, together with the faces between them and the parallel faces they enclose."),
+                  {{"painting/planar_connected_off.png", _L("Off")}, {"painting/planar_connected_on.png", _L("On")}});
     if (changed)
         for (auto &triangle_selector : m_triangle_selectors) {
             triangle_selector->seed_fill_unselect_all_triangles();
