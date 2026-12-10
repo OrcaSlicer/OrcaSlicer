@@ -9,8 +9,9 @@ with the inner walls that run over it.
 
 The option needs a top shell to act on. With `top_shell_layers` at 0 the top surfaces are retyped as internal (see
 `LayerRegion::prepare_fill_surfaces()`), so `has_top_shell_layers()` switches the option off and the GUI hides it.
-`only_one_wall_first_layer` is its bottom counterpart: it thins the first layer to one wall, and needs bottom shell
-layers in the same way.
+Two options are its bottom counterparts and need bottom shell layers in the same way: `only_one_wall_first_layer`
+thins the first layer to one wall, and `only_one_wall_bottom` does for the bottom surfaces above it what this option
+does for the top ones (see [Bottom surfaces](#bottom-surfaces)).
 
 A top surface is the part of an island that the next layer leaves uncovered. Bridges keep their walls, and a top
 surface narrower than `min_width_top_surface` next to the geometry above is not treated as top, so thin features
@@ -86,6 +87,37 @@ wall narrower than three outer walls, which leaves no room for the inner walls o
 outer walls run more than a tenth of an outer wall width away from the full pass's, for more than a wall width
 outside the top surface, the full pass's outer walls and the area inside them are used instead.
 
+## Bottom surfaces
+
+A bottom surface is the part of an island that the layer below leaves open: the underside of a part or a ledge
+printed on supports, such as parts stacked with support interfaces between them. The walls are generated before
+the supports, so a bottom surface over nothing, a bridge or an overhang, looks the same and loses its inner walls
+too. Bridges are not left out, as they are from the top surfaces, because a bottom surface above the first layer is
+a bridge wherever nothing supports it. The one wall threshold applies as for the top: each layer of an overhanging
+slope has a bottom surface as wide as the slope steps out, narrower than the threshold except on a nearly
+horizontal slope, so slopes keep their walls.
+
+The bottom surfaces go through the same code as the top ones, merged with them into one region per island: the
+classic generator drops the loops over it whole (`split_bottom_surfaces()` mirrors `split_top_surfaces()`), and
+Arachne cuts its walls out of it. Bridges are common, so the classic limit described under
+[Classic walls](#classic-walls) shows more often than for the top: the bridge over a window drops, for that layer,
+the inner loops of the whole wall around it. The walls over a bottom surface are always removed, never rerouted. Its fill
+always takes their place: the bottom surface density cannot reach 0%, and the freed space is typed as bottom
+surface or bridge like the rest of the surface. Arachne takes the single wall route only on an island that has a
+bottom surface, so the others are not generated twice.
+
+A bridge has to end on support, and where the support under its edge is no wider than the walls, a thin wall carrying
+a bridge, the wall straddling the edge keeps the fill off it. Arachne grows the bottom surface by half a wall before
+the cut, which then takes that wall, and not the one behind it on the support. The cut also takes a wall whose bead
+only overlaps the grown surface, so the fill takes the whole footprint of every wall it removes there; the bridge
+expansion into the sparse infill carries the bridge over that footprint, onto the support. A classic loop dropped for a
+bottom surface leaves its band to the fill as for the top: internal solid infill with Ensure vertical shell thickness
+at All, sparse infill with the other options, which leaves a strip next to the outer wall unfilled where the support is
+narrow. Bottom surface expansion fills it.
+
+`only_one_wall_bottom` leaves the first layer, all bottom surface, to `only_one_wall_first_layer`. Extra
+perimeters on overhangs still fill the overhangs they act on.
+
 ## Constraints
 
 - A kept inner wall is never under the top fill; a wall that grazes the top has the fill routed around it.
@@ -93,4 +125,5 @@ outside the top surface, the full pass's outer walls and the area inside them ar
 - Classic walls are dropped whole, Arachne walls are cut. Cutting classic walls would need open inner walls through
   the loop pipeline, with a start and an end at every cut.
 - The cost is one clip per inner wall whose bounding box meets the top region, on islands with a top surface below
-  the topmost layer.
+  the topmost layer. `only_one_wall_bottom` adds one difference with the layer below per island, and Arachne's
+  second wall pass on the islands that have a bottom surface.

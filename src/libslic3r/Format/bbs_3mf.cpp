@@ -9475,6 +9475,14 @@ private:
     }
 
     ~_BBS_Backup_Manager() {
+#ifdef _WIN32
+        // Runs at DLL unload, after ExitProcess killed the worker, which may have died holding m_mutex.
+        if (!m_mutex.try_lock()) {
+            m_thread.detach();
+            return;
+        }
+        m_mutex.unlock();
+#endif
         push_task({Exit});
         m_thread.join();
     }

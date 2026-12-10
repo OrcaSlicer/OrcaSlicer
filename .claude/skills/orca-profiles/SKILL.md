@@ -65,7 +65,9 @@ for `python3`.
 7. **Write overrides only.** Inherit the bundle's bases and restate just what differs; follow the
    bundle's existing layering and style, except that a new filament prefers the library's bases. A
    value that every preset of a group shares goes on the group's base
-   ([shared bases](references/shared-bases.md)).
+   ([shared bases](references/shared-bases.md)). A built-in default, a key OrcaSlicer does not define
+   and a value the printer never reads change nothing: leave them out
+   ([values that change nothing](references/filament-profiles.md#values-that-change-nothing)).
 8. **One load error can discard a whole vendor bundle**: an unresolved `inherits`, a missing indexed
    file, two selectable presets with one name, an unknown `printer_model` or `printer_variant`, a
    filament with no resolvable `filament_id`, `nil` in a non-nullable key. `inherits` and `include`
@@ -168,6 +170,7 @@ filename rules are in [naming.md](references/naming.md).
 | Values land on the wrong extruder or mode after a variant was added | [inserting a variant](references/extruder-variants.md#adding-a-variant-inserts-its-values-at-its-variant-index), [padding and composition](references/extruder-variants.md#padding-truncation-and-composition) |
 | A resolved value matches neither the file nor its `inherits` parent; an array is not the width the file wrote, or a child got only a base's first value | [composition order and `include`](references/vendor-bundle.md#inherits-and-include) |
 | A bed temperature is ignored | [the twelve plate keys](references/filament-profiles.md#bed-temperature-is-twelve-keys-not-one) |
+| A library brand filament breaks tool changes (`nan` in the G-code) or prints unlike the printer's Generic | [deriving a tune from a vendor's Generic](references/filament-profiles.md#deriving-a-tune-from-a-printer-vendors-generic) |
 | A change is absent from the running app | version bump and [installed profile location](references/validation.md#testing-in-the-app) |
 | A check fails | [error → remedy](references/validation.md#error--remedy) |
 

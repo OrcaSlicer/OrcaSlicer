@@ -56,6 +56,7 @@
 #include "libslic3r/AppConfig.hpp"
 #include "libslic3r/Config.hpp"
 #include "libslic3r/Preset.hpp"
+#include "libslic3r/PublishSettings.hpp"
 #include "libslic3r/Utils.hpp"
 #include <boost/algorithm/string/join.hpp>
 #include <boost/algorithm/string/predicate.hpp>
@@ -521,6 +522,105 @@ AppActionRunResult MenuItems::export_sliced_file(bool all_plates)
         return AppActionRunResult{};
     plater->export_gcode_3mf(all_plates);
     return AppActionRunResult{AppActionRunResult::Level::Succeeded};
+}
+
+// A refusal of an automated call, in English: a client reads what went wrong, where a person's form shows the UI's
+// language.
+namespace {
+AppActionRunResult publish_error(const std::string& message)
+{
+    return AppActionRunResult{AppActionRunResult::Level::Error, from_u8(message), false};
+}
+} // namespace
+
+AppActionRunResult MenuItems::publish_3mf(const std::string &path)
+{
+    MainFrame* mf     = wxGetApp().mainframe;
+    Plater*    plater = wxGetApp().plater();
+    if (mf == nullptr || plater == nullptr)
+        return AppActionRunResult{};
+    if (plater->model().objects.empty())
+        return AppActionRunResult{AppActionRunResult::Level::Info, _L("Add a model to the plate first."), false};
+    std::string       error;
+    const std::string written = mf->publish_project(nullptr, path.empty() ? nullptr : &path, &error);
+    // A person's pick has no path: the dialog and its message box already said what happened, so
+    // nothing goes on as a notification. An automated call reads the result instead.
+    if (path.empty())
+        return AppActionRunResult{AppActionRunResult::Level::Succeeded};
+    if (!error.empty())
+        return publish_error(error);
+    // A dialog closed without publishing wrote nothing, which is the person's decision, not a failure.
+    if (written.empty())
+        return AppActionRunResult{AppActionRunResult::Level::Info, _L("Nothing was published."), false};
+    return AppActionRunResult{AppActionRunResult::Level::Succeeded, wxString(), true, json{{ "path", written }}.dump()};
+}
+
+AppActionRunResult MenuItems::publish_3mf_from(const Slic3r::PublishedSelection &selection, const std::string &path, bool force)
+{
+    MainFrame* mf     = wxGetApp().mainframe;
+    Plater*    plater = wxGetApp().plater();
+    if (mf == nullptr || plater == nullptr)
+        return AppActionRunResult{};
+    if (plater->model().objects.empty())
+        return AppActionRunResult{AppActionRunResult::Level::Info, _L("Add a model to the plate first."), false};
+    const DynamicPrintConfig project = wxGetApp().preset_bundle->full_config_secure();
+    // filter_published_config() skips a key it cannot place without a word, so a caller that names
+    // one has to be told here.
+    if (const std::vector<std::string> unknown = publish_unknown_keys(selection.keys, project); !unknown.empty())
+        return publish_error("publish names keys the project has no value for: " + json(unknown).dump());
+    // A filament setting belongs to a material entry, which names its slot: the top-level list has
+    // none, so the file would carry every slot's value (see publish_is_material_key).
+    std::vector<std::string> material_keys;
+    for (const std::string& key : selection.keys)
+        if (publish_is_material_key(key))
+            material_keys.push_back(key);
+    if (!material_keys.empty())
+        return publish_error("publish names filament settings in keys: " + json(material_keys).dump() +
+                             " belong in a filaments entry, which names its slot");
+    const auto*          types = project.opt<ConfigOptionStrings>("filament_type");
+    const auto*          mixed = project.opt<ConfigOptionBools>("filament_is_mixed");
+    PublishedSelection filled = selection;
+    for (PublishedMaterialEntry& entry : filled.materials) {
+        if (entry.slot < 0 || types == nullptr || size_t(entry.slot) >= types->size())
+            return publish_error("publish names filament slot " + std::to_string(entry.slot + 1) +
+                                 ", which the project has no filament for");
+        // A mixed slot publishes its definition as a whole, the way the dialog's checkbox does.
+        const bool is_mixed = mixed != nullptr && size_t(entry.slot) < mixed->size() && mixed->values[size_t(entry.slot)];
+        if (is_mixed) {
+            entry.keys.clear();
+            for (const std::string& key : publish_mixed_keys())
+                entry.keys.push_back(key);
+        } else if (const std::vector<std::string> unknown = publish_unknown_keys(entry.keys, project); !unknown.empty())
+            return publish_error("publish names filament " + std::to_string(entry.slot + 1) +
+                                 " keys the project has no value for: " + json(unknown).dump());
+        publish_fill_material_identity(entry, project);
+        // The identity travels only where the entry publishes it, as the dialog's Color and Type rows do:
+        // a type with no value, and a colour the entry turned off, ship neither.
+        entry.publish_color = entry.publish_color && !entry.color.empty();
+        if (!entry.publish_color)
+            entry.color.clear();
+        const std::string type = normalize_filament_type(entry.filament_type);
+        entry.publish_type       = entry.publish_type && !type.empty();
+        entry.publish_type_value = entry.publish_type ? type : std::string();
+    }
+    if (!force) {
+        // The dialog asks about this in its own warning; a caller that never sees it has to be told
+        // which component would ship without its material.
+        if (const std::vector<MixedDependencyIssue> issues = publish_unpublished_mixed_components(filled, project);
+            !issues.empty()) {
+            std::string slots;
+            for (const MixedDependencyIssue& issue : issues)
+                slots += (slots.empty() ? "" : ", ") + std::to_string(issue.component_slot + 1) + " (mixed slot " +
+                         std::to_string(issue.mixed_slot + 1) + ")";
+            return publish_error("Filament " + slots +
+                                 " would ship without its material: publish its type (type: true) or the whole preset "
+                                 "(full: true), or publish anyway with force: true.");
+        }
+    }
+    std::string error;
+    if (mf->publish_project(&filled, &path, &error).empty())
+        return publish_error(error.empty() ? "Nothing was written." : error);
+    return AppActionRunResult{AppActionRunResult::Level::Succeeded, wxString(), true, json{{ "path", path }}.dump()};
 }
 
 AppActionRunResult MenuItems::calib(CalibKind kind) { return calib_command(kind); }
