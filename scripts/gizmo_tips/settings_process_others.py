@@ -484,6 +484,29 @@ _pair("spiral", ("0", "1"), lambda v: (lambda k, n: _model(
     dict(target=(0.0, 0.0, 0.45), extent=2.1, el=42.0))))
 
 
+def _range_spiral_layers(band=4.0):
+    """A height range modifier with Spiral vase on, from 4 mm to the top: the part below the band printed
+    as usual, its last layers a top shell that closes the infill, and the band a spiral. Put together from
+    the two values of the global setting, whose cylinder is the same all the way up: the normal layers
+    below the band from Off, the top shell of Off moved down under the band, and the spiral above it
+    from On."""
+    normal, spiral = _case("spiral", "spiral_0"), _case("spiral", "spiral_1")
+    top = max(layer["z"] for layer in normal)
+    shell = [layer for layer in normal if layer["z"] > top - 0.9]
+    below = [layer for layer in normal if layer["z"] < band - 0.9]
+    return below + [dict(layer, z=layer["z"] - top + band) for layer in shell] + \
+        [layer for layer in spiral if layer["z"] > band + 0.01]
+
+
+def range_spiral_1(k, n):
+    # The band in ACCENT, the normal layers under it grey.
+    return _model(_items(_range_spiral_layers(), lambda p, layer: ACC if layer["z"] > 4.01 else PART),
+                  dict(target=(0.0, 0.0, 0.45), extent=2.1, el=42.0))
+
+
+FRAMES["range_spiral_1"] = 0
+
+
 # --- Others: fuzzy skin ----------------------------------------------------------------------------
 
 FUZZY_VIEW = dict(target=(0.0, 0.0, 0.4), extent=1.85, el=30.0)

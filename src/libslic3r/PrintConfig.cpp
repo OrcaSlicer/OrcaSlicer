@@ -1606,15 +1606,15 @@ void PrintConfigDef::init_fff_params()
 
     def = this->add("range_spiral_mode_smooth", coBool);
     def->label = L("Smooth Spiral");
-    def->tooltip = L("Smooth Spiral smooths out X and Y moves as well, "
-                     "resulting in no visible seam at all, even in the XY directions on walls that are not vertical.");
+    def->tooltip = L("Smooths out the X and Y moves of this height range's spiral as well, "
+                     "so its wall has no visible seam at all, even where the wall is not vertical.");
     def->mode = comSimple;
     def->set_default_value(new ConfigOptionBool(false));
 
     def = this->add("range_spiral_max_xy_smoothing", coFloatOrPercent);
     def->label = L("Max XY Smoothing");
     // xgettext:no-c-format, no-boost-format
-    def->tooltip = L("Maximum distance to move points in XY to try to achieve a smooth spiral. "
+    def->tooltip = L("Maximum distance a point of this height range's spiral may be moved in XY to make the spiral smooth. "
                      "If expressed as a %, it will be computed over nozzle diameter.");
     def->sidetext = L("mm or %");
     def->ratio_over = "nozzle_diameter";
@@ -1627,9 +1627,9 @@ void PrintConfigDef::init_fff_params()
     def = this->add("range_spiral_starting_flow_ratio", coFloat);
     def->label = L("Spiral starting flow ratio");
     // xgettext:no-c-format, no-boost-format
-    def->tooltip = L("Sets the starting flow ratio while transitioning from the last bottom layer to the spiral. "
-                    "Normally the spiral transition scales the flow ratio from 0% to 100% during the first loop "
-                    "which can in some cases lead to under extrusion at the start of the spiral.");
+    def->tooltip = L("The flow ratio this height range's spiral starts with, on its first loop above the last normal layer under the band. "
+                    "Normally the flow rises from 0% to 100% over the first loop, "
+                    "which can leave the start of the spiral under-extruded.");
     def->min = 0;
     def->max = 1;
     def->set_default_value(new ConfigOptionFloat(0));
@@ -1638,9 +1638,9 @@ void PrintConfigDef::init_fff_params()
     def = this->add("range_spiral_finishing_flow_ratio", coFloat);
     def->label = L("Spiral finishing flow ratio");
     // xgettext:no-c-format, no-boost-format
-    def->tooltip = L("Sets the finishing flow ratio while ending the spiral. "
-                    "Normally the spiral transition scales the flow ratio from 100% to 0% during the last loop "
-                    "which can in some cases lead to under extrusion at the end of the spiral.");
+    def->tooltip = L("The flow ratio this height range's spiral ends with, on its last loop at the top of the band. "
+                    "Normally the flow falls from 100% to 0% over the last loop, "
+                    "which can leave the end of the spiral under-extruded.");
     def->min = 0;
     def->max = 1;
     def->set_default_value(new ConfigOptionFloat(0));
