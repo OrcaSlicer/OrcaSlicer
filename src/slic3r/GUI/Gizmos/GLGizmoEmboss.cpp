@@ -3079,9 +3079,13 @@ void GLGizmoEmboss::draw_advanced()
     };
     // TRN - Tooltip of the Curve and Radius rows while they are disabled. "Per glyph" is the label of the checkbox above them.
     const std::string per_glyph_tooltip = _u8L("Curve does not apply to letters placed one by one (Per glyph).");
-    auto tooltip_when_disabled = [&]() {
-        if (font_prop.per_glyph && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-            m_imgui->tooltip(per_glyph_tooltip, m_gui_cfg->max_tooltip_width);
+    const std::vector<TipMedia> curve_media = {{"emboss/curve.gif", {}}};
+    // The tooltip of a control of the two rows: what it does, or why it cannot be used.
+    auto curve_tooltip = [&](const std::string &tooltip, const std::vector<TipMedia> &media) {
+        if (font_prop.per_glyph)
+            panel_tooltip(per_glyph_tooltip);
+        else
+            panel_tooltip(tooltip, media);
     };
     // letters placed one by one on the model do not follow the circle
     m_imgui->disabled_begin(font_prop.per_glyph);
@@ -3093,15 +3097,12 @@ void GLGizmoEmboss::draw_advanced()
         ImGui::SetNextItemWidth(m_gui_cfg->input_width);
         const float shown   = to_percent(arc_radius);
         float       percent = shown;
-        // no tooltip while dragging: it would cover the Radius row, which follows the drag
-        const std::string label    = "##" + tr.curve;
-        const bool        dragging = ImGui::GetActiveID() == ImGui::GetID(label.c_str());
-        ImGui::BeginGroup();
-        bool changed = m_imgui->slider_float(label, &percent, -100.f, 100.f, "%.0f %%", 1.f, true,
-                                             dragging ? wxString() :
-                                                        _L("Bend the text along a circle. 0 keeps it straight, 100 closes it into a ring, negative values bend it the other way."));
-        ImGui::EndGroup();
-        tooltip_when_disabled();
+        // The panel tooltip waits while the slider is dragged, so it does not cover the Radius row, which follows the drag.
+        const bool changed = slider_with_tooltip(
+            [&]() { return m_imgui->slider_float("##" + tr.curve, &percent, -100.f, 100.f, "%.0f %%", 1.f, true, wxString()); },
+            font_prop.per_glyph ? wxString::FromUTF8(per_glyph_tooltip) :
+                                  _L("Bend the text along a circle. 0 keeps it straight, 100 closes it into a ring, negative values bend it the other way."),
+            font_prop.per_glyph ? std::vector<TipMedia>{} : curve_media);
         // a percentage worked out from a radius is rarely whole, and the slider reports it changed whenever its rounding differs
         if (!changed || std::round(percent) == std::round(shown))
             return false;
@@ -3127,9 +3128,8 @@ void GLGizmoEmboss::draw_advanced()
     // The field writes what is typed even when it reports no change, as for text that reads as the value it started with.
     if (radius_changed || ImGui::IsItemActive())
         m_arc_radius_typed = shown_radius;
-    if (ImGui::IsItemHovered() && !font_prop.per_glyph)
-        m_imgui->tooltip(_u8L("The radius of that circle. A negative radius bends the text the other way."), m_gui_cfg->max_tooltip_width);
-    tooltip_when_disabled();
+    curve_tooltip(_u8L("The radius of that circle. A negative radius bends the text the other way."),
+                  {{"emboss/curve_radius.png", {}}});
     std::optional<float> radius_edit; // [in mm]
     if (ImGui::IsItemDeactivatedAfterEdit()) {
         // Escape gives the field back its value but still ends it as an edit
@@ -3156,11 +3156,17 @@ void GLGizmoEmboss::draw_advanced()
     ImGui::SameLine(0.f, spacing);
     if (ImGui::Button("-", ImVec2(button_size, button_size)))
         radius_edit = step_radius(-step);
-    tooltip_when_disabled();
+    // TRN - Tooltip of the "-" button beside the Radius field of the text tool.
+    curve_tooltip(_u8L("Lowers the radius by one step: 1 mm, or 0.1 in when the units are inches, and ten steps with Ctrl "
+                       "held. Hold the button to repeat."),
+                  {});
     ImGui::SameLine(0.f, spacing);
     if (ImGui::Button("+", ImVec2(button_size, button_size)))
         radius_edit = step_radius(step);
-    tooltip_when_disabled();
+    // TRN - Tooltip of the "+" button beside the Radius field of the text tool.
+    curve_tooltip(_u8L("Raises the radius by one step: 1 mm, or 0.1 in when the units are inches, and ten steps with Ctrl "
+                       "held. Hold the button to repeat."),
+                  {});
     ImGui::PopButtonRepeat();
     if (radius_edit.has_value()) {
         arc_radius        = *radius_edit;
