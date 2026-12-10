@@ -356,6 +356,8 @@ wxPanel* BedShapePanel::init_texture_panel()
 
         Button* pack_btn = new Button(parent, _L("From asset pack..."));
         pack_btn->SetStyle(ButtonStyle::Regular, ButtonType::Expanded);
+        set_illustrated_tooltip(pack_btn, _L("Pick a bed texture (PNG or SVG) from a printer asset pack you have installed from "
+                                             "Orca Cloud, instead of a file on this computer."));
 
         wxSizer* pack_sizer = new wxBoxSizer(wxHORIZONTAL);
         pack_sizer->Add(pack_btn, 1, wxEXPAND);
@@ -445,6 +447,8 @@ wxPanel* BedShapePanel::init_model_panel()
 
         Button* pack_btn = new Button(parent, _L("From asset pack..."));
         pack_btn->SetStyle(ButtonStyle::Regular, ButtonType::Expanded);
+        set_illustrated_tooltip(pack_btn, _L("Pick a bed model (STL) from a printer asset pack you have installed from Orca "
+                                             "Cloud, instead of a file on this computer."));
 
         wxSizer* pack_sizer = new wxBoxSizer(wxHORIZONTAL);
         pack_sizer->Add(pack_btn, 1, wxEXPAND);
