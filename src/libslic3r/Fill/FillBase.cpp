@@ -46,6 +46,7 @@
 #include "FillLightning.hpp"
 // BBS: new infill pattern header
 #include "FillConcentricInternal.hpp"
+#include "FillFloatingConcentric.hpp"
 #include "FillCrossHatch.hpp"
 #include "libslic3r/Polyline.hpp"
 #include "libslic3r/ShortestPath.hpp"
@@ -93,6 +94,7 @@ Fill* Fill::new_from_type(const InfillPattern type)
     case ipLightning:           return new FillLightning::Filler();
     // BBS: for internal solid infill only
     case ipConcentricInternal:  return new FillConcentricInternal();
+    case ipFloatingConcentric:  return new FillFloatingConcentric();
     // BBS: for bottom and top surface only
     // Orca: Replace BBS implementation with Prusa implementation
     case ipMonotonicLine:       return new FillMonotonicLines();

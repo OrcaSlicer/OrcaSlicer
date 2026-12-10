@@ -62,6 +62,7 @@ enum DevAmsType : int
     N3F = 3,            // N3F, AMS 2PRO
     N3S = 4,            // N3S, AMS HT
     AMS_LITE_MIXED = 5, // AMS-Lite for N9
+    ZMULTI_B = 7,       // AMS-3P
 };
 
 enum DevFilamentStep
@@ -94,6 +95,7 @@ enum DevFilamentStep
 
 // Tray index offsets for different AMS types
 #define AMS_LITE_MIXED_TRAY_INDEX_OFFSET 24 // Offset for AMS_LITE_MIXED tray index (24)
+inline constexpr int AMS_3P_TRAY_INDEX_OFFSET = 37;
 
 #define INVALID_AMS_TEMPERATURE std::numeric_limits<float>::min()
 
@@ -119,6 +121,7 @@ enum NozzleFlowType : int
     H_FLOW,
     U_FLOW, // TPU 1.75 High Flow
     E_FLOW, // E3D High Flow
+    T_FLOW, // TPU 2.85; appended to preserve cached flow-type integers.
 };
 /* 0.2mm  0.4mm  0.6mm 0.8mm */
 enum NozzleDiameterType : int

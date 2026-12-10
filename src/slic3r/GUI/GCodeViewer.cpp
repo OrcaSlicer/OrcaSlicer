@@ -23,6 +23,9 @@
 #include "GUI.hpp"
 #include "GLCanvas3D.hpp"
 #include "FilamentGroupPopup.hpp"
+#include "ExtruderHelpers.hpp" // nozzle_volume_short_string
+#include "libslic3r/NozzleInventory.hpp" // is_single_extruder_rack
+#include "libslic3r/MultiNozzleUtils.hpp"
 #include "GLToolbar.hpp"
 #include "libslic3r/BeltTransform.hpp"
 #include "MsgDialog.hpp"
@@ -449,6 +452,7 @@ static std::string to_string(libvgcode::EGCodeExtrusionRole role)
     case libvgcode::EGCodeExtrusionRole::Brim:                     { return _u8L("Brim"); }
     case libvgcode::EGCodeExtrusionRole::SupportTransition:        { return _u8L("Support transition"); }
     case libvgcode::EGCodeExtrusionRole::Mixed:                    { return _u8L("Mixed"); }
+    case libvgcode::EGCodeExtrusionRole::FloatingVerticalShell:    { return _u8L("Floating vertical shell"); }
     default:                                                       { return _u8L("Unknown"); }
     }
 }
@@ -1614,7 +1618,7 @@ void GCodeViewer::load_as_gcode(const GCodeProcessorResult& gcode_result, const 
                 mass.transform(belt_inv);
     }
     libvgcode::GCodeInputData data = libvgcode::convert(gcode_result, str_tool_colors, str_color_print_colors, m_viewer,
-        apply_belt ? &belt_inv : nullptr);
+        apply_belt ? &belt_inv : nullptr, print.uses_multiple_nozzle_diameters());
     // ORCA Tilt the marker to the layer normal of the designed belt view
     Vec3d nozzle_axis = Vec3d::UnitZ();
     if (apply_belt)
@@ -1779,7 +1783,8 @@ void GCodeViewer::load_as_gcode(const GCodeProcessorResult& gcode_result, const 
             libvgcode::EGCodeExtrusionRole::WipeTower,
             // ORCA
             libvgcode::EGCodeExtrusionRole::BottomSurface, libvgcode::EGCodeExtrusionRole::InternalBridgeInfill, libvgcode::EGCodeExtrusionRole::Brim,
-            libvgcode::EGCodeExtrusionRole::SupportTransition, libvgcode::EGCodeExtrusionRole::Mixed
+            libvgcode::EGCodeExtrusionRole::SupportTransition, libvgcode::EGCodeExtrusionRole::Mixed,
+            libvgcode::EGCodeExtrusionRole::FloatingVerticalShell
             });
     m_paths_bounding_box = BoundingBoxf3(libvgcode::convert(bbox[0]).cast<double>(), libvgcode::convert(bbox[1]).cast<double>());
     m_max_bounding_box = m_paths_bounding_box;
@@ -1807,9 +1812,31 @@ void GCodeViewer::load_as_gcode(const GCodeProcessorResult& gcode_result, const 
     for (auto& move_type_times : m_move_type_times)
         move_type_times.fill(0.0f);
     m_move_type_distances.fill(0.0f);
+    // Studio (GCodeProcessor::get_filaments_time): the time each filament prints for. The time before the
+    // first tool change (the start G-code) counts for the filament that tool change loads.
+    for (auto& filament_times : m_filament_times)
+        filament_times.clear();
+    bool   tool_changed   = false;
+    size_t first_filament = 0;
+    std::array<float, static_cast<size_t>(PrintEstimatedStatistics::ETimeMode::Count)> time_before_first_tool{};
     for (const GCodeProcessorResult::MoveVertex& move : gcode_result.moves) {
         if (move.internal_only)
             continue;
+
+        if (!tool_changed && move.type == EMoveType::Tool_change) {
+            tool_changed   = true;
+            first_filament = move.extruder_id;
+        }
+        for (size_t mode = 0; mode < move.time.size() && mode < m_filament_times.size(); ++mode) {
+            if (!tool_changed) {
+                time_before_first_tool[mode] += move.time[mode];
+                continue;
+            }
+            auto& filament_times = m_filament_times[mode];
+            if (filament_times.size() <= move.extruder_id)
+                filament_times.resize(size_t(move.extruder_id) + 1, 0.0f);
+            filament_times[move.extruder_id] += move.time[mode];
+        }
 
         const size_t move_type = static_cast<size_t>(move.type);
         if (move_type < m_move_type_counts.size()) {
@@ -1821,6 +1848,13 @@ void GCodeViewer::load_as_gcode(const GCodeProcessorResult& gcode_result, const 
             else
                 m_move_type_distances[move_type] += move.travel_dist;
         }
+    }
+    for (size_t mode = 0; mode < m_filament_times.size(); ++mode) {
+        if (time_before_first_tool[mode] <= 0.0f)
+            continue;
+        if (m_filament_times[mode].size() <= first_filament)
+            m_filament_times[mode].resize(first_filament + 1, 0.0f);
+        m_filament_times[mode][first_filament] += time_before_first_tool[mode];
     }
     m_only_gcode_in_preview = only_gcode;
 
@@ -1851,6 +1885,42 @@ void GCodeViewer::load_as_gcode(const GCodeProcessorResult& gcode_result, const 
     m_viewer.set_reduced_detail_hide_infill(m_reduced_detail_hides_infill);
     // Orca hack: Hide filament group for non-bbl printers
     if (!print.is_BBL_printer()) m_nozzle_nums = 1;
+    // Bambu Studio's Filament legend names the nozzle each filament was assigned on a single-extruder
+    // rack printer ("0.4 Std"), in single- and multi-diameter mode alike. The grouping result is
+    // what the slice used; the config is the fallback when a path did not publish one.
+    m_filament_nozzle_labels.clear();
+    if (is_single_extruder_rack(print.config()) || supports_multi_nozzle_diameter_mode(print.config())) {
+        const PrintConfig& cfg = print.config();
+        const bool multi_diameter = multi_nozzle_diameter_mode_enabled(cfg) && supports_multi_nozzle_diameter_mode(cfg);
+        const size_t filament_count = cfg.filament_colour.values.size();
+        auto volume_abbr = [](NozzleVolumeType type) {
+            const std::string abbr = nozzle_volume_short_string(type);
+            return abbr.empty() ? std::string("Std") : abbr;
+        };
+        m_filament_nozzle_labels.resize(filament_count);
+        for (size_t i = 0; i < filament_count; ++i) {
+            std::string diameter;
+            NozzleVolumeType volume = nvtStandard;
+            std::optional<MultiNozzleUtils::NozzleInfo> nozzle;
+            if (gcode_result.nozzle_group_result)
+                nozzle = gcode_result.nozzle_group_result->get_first_nozzle_for_filament(static_cast<int>(i));
+            if (nozzle && !nozzle->diameter.empty()) {
+                diameter = nozzle->diameter;
+                volume   = nozzle->volume_type;
+            } else {
+                if (multi_diameter && i < cfg.filament_diameter_map.values.size())
+                    diameter = cfg.filament_diameter_map.values[i];
+                if (diameter.empty() && !cfg.nozzle_diameter.values.empty())
+                    diameter = format_diameter_to_str(cfg.nozzle_diameter.values.front());
+                if (multi_diameter && i < cfg.filament_volume_map.values.size())
+                    volume = static_cast<NozzleVolumeType>(cfg.filament_volume_map.values[i]);
+                else if (!cfg.nozzle_volume_type.values.empty())
+                    volume = static_cast<NozzleVolumeType>(cfg.nozzle_volume_type.values.front());
+            }
+            if (!diameter.empty())
+                m_filament_nozzle_labels[i] = diameter + " " + volume_abbr(volume);
+        }
+    }
     std::vector<int>         filament_maps = print.get_filament_maps();
     std::vector<std::string> color_opt     = print.config().option<ConfigOptionStrings>("filament_colour")->values;
     std::vector<std::string> type_opt      = print.config().option<ConfigOptionStrings>("filament_type")->values;
@@ -2060,6 +2130,9 @@ void GCodeViewer::reset()
     m_body_masses.clear();
     m_support_masses.clear();
     m_left_extruder_filament.clear();
+    m_filament_nozzle_labels.clear();
+    for (auto& filament_times : m_filament_times)
+        filament_times.clear();
     m_right_extruder_filament.clear();
     m_sequential_view.gcode_window.reset();
     m_contained_in_bed = true;
@@ -5198,6 +5271,7 @@ void GCodeViewer::render_legend(float &legend_height, int canvas_width, int canv
     };
     int displayed_columns = 0;
     std::map<std::string, float> color_print_offsets;
+    std::vector<std::string> filament_time_labels; // the "Time" column of the Filament legend, rack printers only
     const PrintStatistics& ps = wxGetApp().plater()->get_partplate_list().get_current_fff_print().print_statistics();
     double koef = imperial_units ? GizmoObjectManipulation::in_to_mm : 1000.0;
     double unit_conver = imperial_units ? GizmoObjectManipulation::oz_to_g : 1;
@@ -5392,7 +5466,23 @@ void GCodeViewer::render_legend(float &legend_height, int canvas_width, int canv
         std::vector<std::pair<std::string, std::vector<std::string>>> title_columns;
         if (displayed_columns & ColumnData::Model) {
             title_columns.push_back({ _u8L("Filament"), {""} });
-            title_columns.push_back({ _u8L("Model"), total_filaments });
+            // Rack printers: with the Model column alone each row prints it on one line ("x m    y g", below), so the
+            // column is sized from those cells, else the Nozzle and Time columns land on the weight (Studio sizes every
+            // column from its real cells).
+            if (!m_filament_nozzle_labels.empty() && (displayed_columns & ~ColumnData::Model) == 0) {
+                auto one_line_cell = [imperial_units](double length, double weight) {
+                    const std::string weight_text = format_compact_weight(weight, imperial_units);
+                    char cell[64];
+                    ::sprintf(cell, imperial_units ? "%.2f in    %s" : "%.2f m    %s", length, weight_text.c_str());
+                    return std::string(cell);
+                };
+                std::vector<std::string> model_cells;
+                for (size_t j = 0; j < model_used_filaments_m.size() && j < model_used_filaments_g.size(); ++j)
+                    model_cells.push_back(one_line_cell(model_used_filaments_m[j], model_used_filaments_g[j]));
+                model_cells.push_back(one_line_cell(total_model_used_filament_m, total_model_used_filament_g));
+                title_columns.push_back({ _u8L("Model"), model_cells });
+            } else
+                title_columns.push_back({ _u8L("Model"), total_filaments });
         }
         if (displayed_columns & ColumnData::Support) {
             title_columns.push_back({ _u8L("Support"), total_filaments });
@@ -5405,6 +5495,22 @@ void GCodeViewer::render_legend(float &legend_height, int canvas_width, int canv
         }
         if ((displayed_columns & ~ColumnData::Model) > 0) {
             title_columns.push_back({ _u8L("Total"), total_filaments });
+        }
+        // Rack printers: the nozzle each filament prints with, as in Bambu Studio's Filament legend.
+        // And the time it prints for (Studio's "Time" column of the same table).
+        filament_time_labels.clear();
+        if (!m_filament_nozzle_labels.empty() && !title_columns.empty()) {
+            title_columns.push_back({ _u8L("Nozzle"), m_filament_nozzle_labels });
+            const auto& filament_times = m_filament_times[std::min(current_time_mode, m_filament_times.size() - 1)];
+            bool any_time = false;
+            for (const float filament_time : filament_times) {
+                filament_time_labels.push_back(filament_time > 0.0f ? short_time(get_time_dhms(filament_time)) : std::string());
+                any_time |= filament_time > 0.0f;
+            }
+            if (any_time)
+                title_columns.push_back({ _u8L("Time"), filament_time_labels });
+            else
+                filament_time_labels.clear();
         }
         title_columns.push_back({ _u8L("Display"), {""}}); // ORCA Add spacing for eye icon. used as color_print_offsets[_u8L("Display")]
         auto offsets_ = calculate_offsets(title_columns, icon_size);
@@ -5723,6 +5829,13 @@ void GCodeViewer::render_legend(float &legend_height, int canvas_width, int canv
                     ::sprintf(buf, imperial_units ? "%.2f in\n%s" : "%.2f m\n%s", column_sum_m, weight_text.c_str());
                     columns_offsets.push_back({ buf, color_print_offsets[_u8L("Total")] });
                 }
+
+                if (extruder_idx < m_filament_nozzle_labels.size() && color_print_offsets.count(_u8L("Nozzle")) > 0 &&
+                    !m_filament_nozzle_labels[extruder_idx].empty())
+                    columns_offsets.push_back({ m_filament_nozzle_labels[extruder_idx], color_print_offsets[_u8L("Nozzle")] });
+                if (extruder_idx < filament_time_labels.size() && color_print_offsets.count(_u8L("Time")) > 0 &&
+                    !filament_time_labels[extruder_idx].empty())
+                    columns_offsets.push_back({ filament_time_labels[extruder_idx], color_print_offsets[_u8L("Time")] });
 
                 float checkbox_pos = std::max(predictable_icon_pos, color_print_offsets[_u8L("Display")]); // ORCA prefer predictable_icon_pos when header not reacing end
                 append_item(EItemType::Rect, shown_filament_color(libvgcode::convert(tool_colors[extruder_idx])), columns_offsets, false, checkbox_pos/*ORCA*/, true, []() {});

@@ -3,6 +3,7 @@
 #include "PresetHints.hpp"
 #include "libslic3r/IMEXHelpers.hpp"
 #include "libslic3r/PresetBundle.hpp"
+#include "libslic3r/NozzleInventory.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/BeltTransform.hpp"
 #include "libslic3r/FilamentMixer.hpp"
@@ -502,6 +503,17 @@ void Tab::create_preset_tab()
                     std::string selected_label = Preset::remove_suffix_modified(
                         m_presets_choice->GetString(selection).ToUTF8().data());
                     preset_name = m_preset_bundle->get_preset_name_by_alias(m_type, selected_label);
+                }
+                // Studio: a single-diameter variant picked in multi-diameter mode switches the mode. Deferred,
+                // the switch rebuilds this very combo.
+                if (m_type == Preset::TYPE_PRINTER && wxGetApp().plater() != nullptr &&
+                    multi_nozzle_diameter_mode_enabled(m_preset_bundle->project_config)) {
+                    wxGetApp().CallAfter([this, preset_name]() {
+                        if (wxGetApp().plater() == nullptr) return;
+                        if (!wxGetApp().plater()->sidebar().select_printer_across_multi_nozzle_mode(preset_name))
+                            select_preset(preset_name);
+                    });
+                    return;
                 }
                 select_preset(preset_name);
             }
@@ -3428,20 +3440,29 @@ void TabPrint::build()
     load_initial_data();
 
     auto page = add_options_page(L("Quality"), "custom-gcode_quality"); // ORCA: icon only visible on placeholders
+        // Studio (append_nozzle_scaled_option): in multi-diameter mode these lines expand read-only rows with the value
+        // each nozzle diameter prints with.
+        auto append_nozzle_scaled_option = [](const ConfigOptionsGroupShp& group, const std::string& key, const std::string& path) {
+            Line line = group->create_single_option_line(key, path);
+            line.nozzle_diameter_mirror = true;
+            group->append_line(line);
+        };
         auto optgroup = page->new_optgroup(L("Layer height"), L"param_layer_height");
-        optgroup->append_single_option_line("layer_height","quality_settings_layer_height");
-        optgroup->append_single_option_line("initial_layer_print_height","quality_settings_layer_height");
+        append_nozzle_scaled_option(optgroup, "layer_height","quality_settings_layer_height");
+        append_nozzle_scaled_option(optgroup, "initial_layer_print_height","quality_settings_layer_height");
         optgroup->append_single_option_line("enable_mixed_color_sublayer");
 
         optgroup = page->new_optgroup(L("Line width"), L"param_line_width");
-        optgroup->append_single_option_line("line_width","quality_settings_line_width");
-        optgroup->append_single_option_line("initial_layer_line_width","quality_settings_line_width#first-layer");
-        optgroup->append_single_option_line("outer_wall_line_width","quality_settings_line_width#outer-wall");
-        optgroup->append_single_option_line("inner_wall_line_width","quality_settings_line_width#inner-wall");
-        optgroup->append_single_option_line("top_surface_line_width","quality_settings_line_width#top-surface");
-        optgroup->append_single_option_line("sparse_infill_line_width","quality_settings_line_width#sparse-infill");
-        optgroup->append_single_option_line("internal_solid_infill_line_width","quality_settings_line_width#internal-solid-infill");
-        optgroup->append_single_option_line("support_line_width","quality_settings_line_width#support");
+        append_nozzle_scaled_option(optgroup, "line_width","quality_settings_line_width");
+        append_nozzle_scaled_option(optgroup, "initial_layer_line_width","quality_settings_line_width#first-layer");
+        // Rack printers only, see ConfigManipulation::toggle_print_fff_options().
+        append_nozzle_scaled_option(optgroup, "initial_layer_infill_line_width","quality_settings_line_width#first-layer");
+        append_nozzle_scaled_option(optgroup, "outer_wall_line_width","quality_settings_line_width#outer-wall");
+        append_nozzle_scaled_option(optgroup, "inner_wall_line_width","quality_settings_line_width#inner-wall");
+        append_nozzle_scaled_option(optgroup, "top_surface_line_width","quality_settings_line_width#top-surface");
+        append_nozzle_scaled_option(optgroup, "sparse_infill_line_width","quality_settings_line_width#sparse-infill");
+        append_nozzle_scaled_option(optgroup, "internal_solid_infill_line_width","quality_settings_line_width#internal-solid-infill");
+        append_nozzle_scaled_option(optgroup, "support_line_width","quality_settings_line_width#support");
         optgroup->append_single_option_line("bridge_line_width","quality_settings_line_width#bridge");
 
         optgroup = page->new_optgroup(L("Seam"), L"param_seam");
@@ -3642,6 +3663,8 @@ void TabPrint::build()
         optgroup->append_single_option_line("infill_combination_max_layer_height", "strength_settings_advanced#max-layer-height");
         optgroup->append_single_option_line("detect_narrow_internal_solid_infill", "strength_settings_advanced#detect-narrow-internal-solid-infill");
         optgroup->append_single_option_line("ensure_vertical_shell_thickness", "strength_settings_advanced#ensure-vertical-shell-thickness");
+        // Bambu Studio 2.9.2, shown for printers with a hotend rack (see ConfigManipulation).
+        optgroup->append_single_option_line("detect_floating_vertical_shell");
 
     page = add_options_page(L("Speed"), "custom-gcode_speed"); // ORCA: icon only visible on placeholders
         // Orca: each speed below is followed by its volumetric alternative; ConfigManipulation shows one of the two.
@@ -3665,6 +3688,8 @@ void TabPrint::build()
         optgroup->append_single_option_line("sparse_infill_volumetric_flow", "speed_settings_other_layers_speed#sparse-infill", 0);
         optgroup->append_single_option_line("internal_solid_infill_speed", "speed_settings_other_layers_speed#internal-solid-infill", 0);
         optgroup->append_single_option_line("internal_solid_infill_volumetric_flow", "speed_settings_other_layers_speed#internal-solid-infill", 0);
+        // Bambu Studio 2.9.2, shown for printers with a hotend rack (see ConfigManipulation).
+        optgroup->append_single_option_line("vertical_shell_speed", "", 0);
         optgroup->append_single_option_line("top_surface_speed", "speed_settings_other_layers_speed#top-surface", 0);
         optgroup->append_single_option_line("top_surface_volumetric_flow", "speed_settings_other_layers_speed#top-surface", 0);
         optgroup->append_single_option_line("gap_infill_speed", "speed_settings_other_layers_speed#gap-infill", 0);
@@ -3713,6 +3738,8 @@ void TabPrint::build()
         optgroup->append_single_option_line("initial_layer_travel_acceleration", "speed_settings_acceleration#initial-layer-travel", 0);
         optgroup->append_single_option_line("top_surface_acceleration", "speed_settings_acceleration#top-surface", 0);
         optgroup->append_single_option_line("travel_acceleration", "speed_settings_acceleration#travel", 0);
+        // Rack printers only, see ConfigManipulation::toggle_print_fff_options().
+        optgroup->append_single_option_line("travel_short_distance_acceleration", "speed_settings_acceleration#travel", 0);
         optgroup->append_single_option_line("accel_to_decel_enable", "speed_settings_acceleration#enable-accel-to-decel");
         optgroup->append_single_option_line("accel_to_decel_factor", "speed_settings_acceleration#accel-to-decel");
 
@@ -3770,6 +3797,28 @@ void TabPrint::build()
         optgroup = page->new_optgroup(L("Advanced"), L"param_advanced");
         optgroup->append_single_option_line("support_top_z_distance", "support_settings_advanced#z-distance");
         optgroup->append_single_option_line("support_bottom_z_distance", "support_settings_advanced#z-distance");
+        if (m_type == Preset::TYPE_PRINT) {
+            // Studio: the multi-diameter stand-ins for the two lines above, edited on the project config. Only one
+            // pair shows, see toggle_project_support_z_distance_lines(). Object pages show the gaps as "Auto".
+            optgroup->append_single_option_line(project_support_top_z_distance_key, "support_settings_advanced#z-distance");
+            optgroup->append_single_option_line(project_support_bottom_z_distance_key, "support_settings_advanced#z-distance");
+            optgroup->m_redirect_config = [](const std::string &opt_key) -> DynamicPrintConfig * {
+                return project_support_z_distance_key("support_top_z_distance") == opt_key ||
+                               project_support_z_distance_key("support_bottom_z_distance") == opt_key ?
+                           &wxGetApp().preset_bundle->project_config : nullptr;
+            };
+            // Like a preset value, a set gap reads as a change from auto, and both undo targets are auto.
+            auto with_auto_gaps = [](std::function<DynamicPrintConfig()> base) {
+                return [base]() {
+                    DynamicPrintConfig config = base();
+                    config.set_key_value(project_support_top_z_distance_key, new ConfigOptionFloat(-1));
+                    config.set_key_value(project_support_bottom_z_distance_key, new ConfigOptionFloat(-1));
+                    return config;
+                };
+            };
+            optgroup->m_get_initial_config = with_auto_gaps(optgroup->m_get_initial_config);
+            optgroup->m_get_sys_config     = with_auto_gaps(optgroup->m_get_sys_config);
+        }
         optgroup->append_single_option_line("tree_support_wall_count", "support_settings_advanced#support-wall-loops");
         optgroup->append_single_option_line("support_base_pattern", "support_settings_advanced#base-pattern");
         optgroup->append_single_option_line("support_base_pattern_spacing", "support_settings_advanced#base-pattern-spacing");
@@ -3806,11 +3855,16 @@ void TabPrint::build()
         optgroup = page->new_optgroup(L("Prime tower"), L"param_tower");
         optgroup->append_single_option_line("enable_prime_tower", "multimaterial_settings_prime_tower");
         optgroup->append_single_option_line("prime_tower_skip_points", "multimaterial_settings_prime_tower#skip-points");
+        optgroup->append_single_option_line("prime_tower_line_width", "multimaterial_settings_prime_tower");
+        optgroup->append_single_option_line("prime_tower_line_ironing", "multimaterial_settings_prime_tower");
         optgroup->append_single_option_line("enable_tower_interface_features", "multimaterial_settings_prime_tower#enable-tower-interface-features");
         optgroup->append_single_option_line("enable_tower_interface_cooldown_during_tower", "multimaterial_settings_prime_tower#cool-down-from-interface-boost-during-prime-tower");
         optgroup->append_single_option_line("prime_tower_enable_framework", "multimaterial_settings_prime_tower#internal-ribs");
         optgroup->append_single_option_line("prime_tower_width", "multimaterial_settings_prime_tower#width");
         optgroup->append_single_option_line("belt_purge_tower_width", "multimaterial_settings_prime_tower#belt-purge-tower-width");
+        // Bambu Studio's rack prime tower: slow the tail of each tower visit (shown for rack printers).
+        optgroup->append_single_option_line("prime_tower_tail_speed_factor", "multimaterial_settings_prime_tower");
+        optgroup->append_single_option_line("prime_tower_tail_slowdown_volume", "multimaterial_settings_prime_tower");
         optgroup->append_single_option_line("prime_volume", "multimaterial_settings_prime_tower#prime-volume");
         optgroup->append_single_option_line("prime_tower_brim_width", "multimaterial_settings_prime_tower#brim-width");
         optgroup->append_single_option_line("prime_tower_infill_gap", "multimaterial_settings_prime_tower#infill-gap");
@@ -3824,6 +3878,15 @@ void TabPrint::build()
         optgroup->append_single_option_line("wipe_tower_extra_rib_length", "multimaterial_settings_prime_tower#extra-rib-length");
         optgroup->append_single_option_line("wipe_tower_rib_width", "multimaterial_settings_prime_tower#rib-width");
         optgroup->append_single_option_line("wipe_tower_fillet_wall", "multimaterial_settings_prime_tower#fillet-wall");
+        optgroup->append_single_option_line("prime_tower_acceleration", "multimaterial_settings_prime_tower");
+        optgroup->append_single_option_line("prime_tower_side_scrape", "multimaterial_settings_prime_tower");
+        optgroup->append_single_option_line("prime_tower_side_scrape_face", "multimaterial_settings_prime_tower");
+        optgroup->append_single_option_line("prime_tower_side_scrape_length", "multimaterial_settings_prime_tower");
+        optgroup->append_single_option_line("prime_tower_side_scrape_height", "multimaterial_settings_prime_tower");
+        optgroup->append_single_option_line("prime_tower_side_scrape_speed", "multimaterial_settings_prime_tower");
+        optgroup->append_single_option_line("prime_tower_side_scrape_wall_gap", "multimaterial_settings_prime_tower");
+        optgroup->append_single_option_line("prime_tower_side_scrape_point_spacing", "multimaterial_settings_prime_tower");
+        optgroup->append_single_option_line("prime_tower_side_scrape_along_length", "multimaterial_settings_prime_tower");
         optgroup->append_single_option_line("wipe_tower_no_sparse_layers", "multimaterial_settings_prime_tower#no-sparse-layers");
         optgroup->append_single_option_line("wipe_tower_sparse_layers_combination", "multimaterial_settings_prime_tower#combine-sparse-layers");
         optgroup->append_single_option_line("single_extruder_multi_material_priming", "multimaterial_settings_prime_tower#prime-all-printing-extruders");
@@ -4014,6 +4077,7 @@ void TabPrint::toggle_options()
     }
 
     m_config_manipulation.toggle_print_fff_options(m_config, int(intptr_t(m_extruder_switch->GetClientData())), m_type < Preset::TYPE_COUNT);
+    toggle_project_support_z_distance_lines();
 
     if (m_type == Preset::TYPE_PLATE) {
         const auto &printer_config = m_preset_bundle->printers.get_edited_preset().config;
@@ -4159,6 +4223,68 @@ void TabPrint::clear_pages()
 
     m_recommended_thin_wall_thickness_description_line = nullptr;
     m_top_bottom_shell_thickness_explanation = nullptr;
+}
+
+static bool is_project_support_z_distance_key(const std::string &opt_key)
+{
+    return opt_key == project_support_top_z_distance_key || opt_key == project_support_bottom_z_distance_key;
+}
+
+void TabPrint::init_options_list()
+{
+    Tab::init_options_list();
+    if (m_type == Preset::TYPE_PRINT) {
+        m_options_list.emplace(project_support_top_z_distance_key, m_opt_status_value);
+        m_options_list.emplace(project_support_bottom_z_distance_key, m_opt_status_value);
+    }
+}
+
+// Studio: the project gaps have no preset value; auto stands in for it, so a set gap is both modified and non-system.
+void TabPrint::update_custom_dirty(std::vector<std::string> &dirty_options, std::vector<std::string> &nonsys_options)
+{
+    if (m_type != Preset::TYPE_PRINT)
+        return;
+    for (const char *opt_key : {"support_top_z_distance", "support_bottom_z_distance"})
+        if (project_support_z_distance(wxGetApp().preset_bundle->project_config, opt_key) >= 0.) {
+            dirty_options.emplace_back(project_support_z_distance_key(opt_key));
+            nonsys_options.emplace_back(project_support_z_distance_key(opt_key));
+        }
+}
+
+void TabPrint::toggle_project_support_z_distance_lines()
+{
+    if (m_type != Preset::TYPE_PRINT || !m_active_page)
+        return;
+    const bool multi_nozzle = multi_nozzle_diameter_mode_enabled(wxGetApp().preset_bundle->project_config);
+    const bool have_support = m_config->opt_bool("enable_support") || m_config->opt_int("raft_layers") > 0;
+    for (const char *opt_key : {"support_top_z_distance", "support_bottom_z_distance"}) {
+        toggle_line(opt_key, !multi_nozzle);
+        toggle_line(project_support_z_distance_key(opt_key), multi_nozzle);
+        toggle_option(project_support_z_distance_key(opt_key), have_support);
+    }
+}
+
+void TabPrint::on_value_change(const std::string &opt_key, const boost::any &value)
+{
+    // The project gaps are no preset option, none of the preset handling of Tab applies to them.
+    if (!is_project_support_z_distance_key(opt_key)) {
+        Tab::on_value_change(opt_key, value);
+        return;
+    }
+    // Anything below 0 is auto, stored as -1 exactly.
+    if (auto *gap = wxGetApp().preset_bundle->project_config.option<ConfigOptionFloat>(opt_key); gap && gap->value < 0. && gap->value != -1.) {
+        gap->value = -1.;
+        reload_config();
+        update_dirty();
+    }
+    wxGetApp().plater()->set_plater_dirty(true);
+    wxGetApp().plater()->update();
+    if (m_postpone_update_ui)
+        return;
+    update();
+    if (m_active_page)
+        m_active_page->update_visibility(m_mode, true);
+    m_page_view->GetParent()->Layout();
 }
 
 //BBS: GUI refactor
@@ -6965,17 +7091,22 @@ void TabPrinter::on_preset_loaded()
     m_extruder_variant_list = m_config->option<ConfigOptionStrings>("printer_extruder_variant")->values;
 
     if (base_name != m_base_preset_name) {
-        bool use_default_nozzle_volume_type = true;
         m_base_preset_name = base_name;
-        std::string prev_nozzle_volume_type = wxGetApp().app_config->get_nozzle_volume_types_from_config(base_name);
-        if (!prev_nozzle_volume_type.empty()) {
-            ConfigOptionEnumsGeneric* nozzle_volume_type_option = m_preset_bundle->project_config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type");
-            if (nozzle_volume_type_option->deserialize(prev_nozzle_volume_type)) {
-                use_default_nozzle_volume_type = false;
+        if (is_single_extruder_rack(*m_config)) {
+            m_preset_bundle->nozzle_inventory.select_printer(m_preset_bundle->printers);
+        } else {
+            bool use_default_nozzle_volume_type = true;
+            std::string prev_nozzle_volume_type = wxGetApp().app_config->get_nozzle_volume_types_from_config(base_name);
+            if (!prev_nozzle_volume_type.empty()) {
+                ConfigOptionEnumsGeneric* nozzle_volume_type_option = m_preset_bundle->project_config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type");
+                if (nozzle_volume_type_option->deserialize(prev_nozzle_volume_type)) {
+                    use_default_nozzle_volume_type = false;
+                }
             }
-        }
-        if (use_default_nozzle_volume_type) {
-            m_preset_bundle->project_config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type")->values = current_printer.config.option<ConfigOptionEnumsGeneric>("default_nozzle_volume_type")->values;
+            if (use_default_nozzle_volume_type) {
+                m_preset_bundle->project_config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type")->values = current_printer.config.option<ConfigOptionEnumsGeneric>("default_nozzle_volume_type")->values;
+            }
+
         }
 
         // Changing printer model drops any Filament Track Switch context from the previous
@@ -8845,6 +8976,10 @@ bool Tab::save_preset(std::string name /*= ""*/, bool detach, bool save_to_proje
     }
 
     // Save the preset into Slic3r::data_dir / presets / section_name / preset_name.json
+    if (m_type == Preset::TYPE_PRINT)
+        m_preset_bundle->stamp_process_nozzle_diameter_mode();
+    else if (m_type == Preset::TYPE_PRINTER)
+        m_preset_bundle->stamp_printer_nozzle_diameter_mode();
     m_presets->save_current_preset(name, detach, save_to_project, nullptr);
 
     //BBS create new settings
@@ -9268,7 +9403,7 @@ void TabPrinter::set_extruder_volume_type(int extruder_id, NozzleVolumeType type
     on_value_change((boost::format("nozzle_volume_type#%1%") % extruder_id).str(), int(type));
 
     //save to app config
-    if (!m_base_preset_name.empty()) {
+    if (!m_base_preset_name.empty() && !m_preset_bundle->nozzle_inventory.active()) {
         // do not save hybrid flow status to config: it depends on the nozzles currently installed
         // on the connected printer, so it must not be restored in a later session
         ConfigOptionEnumsGeneric nozzle_volume_type_option = *m_preset_bundle->project_config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type");

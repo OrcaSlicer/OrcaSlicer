@@ -36,12 +36,14 @@ namespace Slic3r
 
    public:
        int             m_nozzle_id = -1;
+       std::optional<int> m_addr_id; // physical rack slot, including a hotend mounted on the extruder
+       bool            m_present = true; // device existence bit; legacy messages omit it
        NozzleFlowType  m_nozzle_flow = NozzleFlowType::S_FLOW;// 0-common 1-high flow
        NozzleType      m_nozzle_type = NozzleType::ntUndefine;// 0-stainless_steel 1-hardened_steel 5-tungsten_carbide
        float           m_diameter = 0.0f;// unknown until reported by the printer
 
    public:
-       // flow/volume conversions (Standard / High Flow / TPU High Flow / E3D High Flow)
+       // flow/volume conversions (Standard / High Flow / TPU High Flow / TPU285 / E3D High Flow)
        static NozzleFlowType       ToNozzleFlowType(const NozzleVolumeType& type);
        static NozzleVolumeType     ToNozzleVolumeType(const NozzleFlowType& type);
 
@@ -56,6 +58,8 @@ namespace Slic3r
        void     SetRack(const std::weak_ptr<DevNozzleRack>& rack) { m_nozzle_rack = rack; }
 
        int            GetNozzleId() const { return m_nozzle_id; }
+       std::optional<int> GetAddrId() const { return m_addr_id; }
+       bool           IsPresent() const { return !IsEmpty() && m_present; }
        int            GetNozzlePosId() const;// physical position id: rack nozzle -> id + 0x10, else id
        NozzleType     GetNozzleType() const { return m_nozzle_type; }
        NozzleFlowType GetNozzleFlowType() const { return m_nozzle_flow; }

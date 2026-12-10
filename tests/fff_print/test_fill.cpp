@@ -23,6 +23,7 @@
 #include <memory>
 #include <math.h>
 #include <numeric>
+#include <set>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -43,6 +44,7 @@
 #include "libslic3r/Fill/AdaptiveInfillField.hpp"
 #include "libslic3r/Flow.hpp"
 #include "libslic3r/GCodeReader.hpp"
+#include "libslic3r/GCode/GCodeProcessor.hpp"
 #include "libslic3r/Geometry.hpp"
 #include "libslic3r/IntersectionPoints.hpp"
 #include "libslic3r/Layer.hpp"
@@ -3334,4 +3336,165 @@ TEST_CASE("Gap fill of a fill that keeps its order prints after the extrusions i
     INFO(pattern << " on " << Slic3r::Test::mesh_names.at(mesh));
     REQUIRE(gap_fills > 0);
     CHECK(before == 0);
+}
+
+// Orca: every extrusion path of a role in the fills of a print, with the index of its layer.
+static std::vector<std::pair<size_t, const ExtrusionPath *>> fill_paths_of_role(const Print &print, ExtrusionRole role)
+{
+    std::vector<std::pair<size_t, const ExtrusionPath *>> paths;
+    std::function<void(size_t, const ExtrusionEntity *)> collect = [&](size_t layer_idx, const ExtrusionEntity *entity) {
+        if (auto *collection = dynamic_cast<const ExtrusionEntityCollection *>(entity)) {
+            for (const ExtrusionEntity *child : collection->entities)
+                collect(layer_idx, child);
+        } else if (auto *path = dynamic_cast<const ExtrusionPath *>(entity); path && path->role() == role)
+            paths.emplace_back(layer_idx, path);
+    };
+    const auto &layers = print.objects().front()->layers();
+    for (size_t layer_idx = 0; layer_idx < layers.size(); ++ layer_idx)
+        for (const LayerRegion *region : layers[layer_idx]->regions())
+            collect(layer_idx, &region->fills);
+    return paths;
+}
+
+static DynamicPrintConfig floating_vertical_shell_config(bool rack_printer, bool detect_floating)
+{
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({
+        { "layer_height", "0.2" },
+        { "initial_layer_print_height", "0.2" },
+        { "wall_loops", "2" },
+        { "top_shell_layers", "5" },
+        { "bottom_shell_layers", "3" },
+        { "sparse_infill_density", "15%" },
+        { "sparse_infill_pattern", "grid" },
+        { "top_surface_pattern", "monotonicline" },
+        { "detect_narrow_internal_solid_infill", "1" },
+        { "detect_floating_vertical_shell", detect_floating ? "1" : "0" },
+        { "internal_solid_infill_speed", "100" },
+        { "bridge_speed", "25" },
+        { "filament_max_volumetric_speed", "100" },
+        { "slow_down_for_layer_cooling", "0" },
+        { "machine_start_gcode", "" },
+        { "machine_end_gcode", "" },
+        { "handle_hotend_as_extruder", rack_printer ? "1" : "0" },
+    });
+    return config;
+}
+
+TEST_CASE("A hotend rack printer fills a narrow internal solid ring over sparse infill as a floating vertical shell", "[Fill][Rack]")
+{
+    const bool rack_printer    = GENERATE(false, true);
+    const bool detect_floating = GENERATE(false, true);
+    CAPTURE(rack_printer, detect_floating);
+    Print print;
+    Slic3r::Test::init_and_process_print({ make_cube(20., 20., 4.) }, print, floating_vertical_shell_config(rack_printer, detect_floating));
+
+    const auto &layers = print.objects().front()->layers();
+    const auto  shells = fill_paths_of_role(print, erFloatingVerticalShell);
+    size_t      shell_surfaces = 0;
+    for (const Layer *layer : layers)
+        for (const LayerRegion *region : layer->regions())
+            shell_surfaces += std::count_if(region->fill_surfaces.surfaces.begin(), region->fill_surfaces.surfaces.end(),
+                                            [](const Surface &surface) { return surface.surface_type == stFloatingVerticalShell; });
+    if (! rack_printer) {
+        // The role and the surface type belong to rack printers alone.
+        CHECK(shells.empty());
+        CHECK(shell_surfaces == 0);
+        return;
+    }
+
+    REQUIRE(! shells.empty());
+    double length = 0.;
+    size_t floating = 0;
+    for (const auto &[layer_idx, path] : shells) {
+        // The shell lies over the sparse infill of the layer below, and it is as solid as the infill it replaces.
+        REQUIRE(layer_idx > 0);
+        const SurfaceCollection &below = layers[layer_idx - 1]->regions().front()->fill_surfaces;
+        CHECK(std::any_of(below.surfaces.begin(), below.surfaces.end(), [](const Surface &surface) { return surface.surface_type == stInternal; }));
+        CHECK(is_solid_infill(path->role()));
+        length += unscale<double>(path->length());
+        floating += path->floating_vertical_shell;
+    }
+    // One ring next to the walls of the 20 mm cube, under the first layer of its top shell.
+    const std::set<size_t> shell_layers = [&shells]() { std::set<size_t> out; for (const auto &shell : shells) out.insert(shell.first); return out; }();
+    CHECK(shell_layers == std::set<size_t>{ layers.size() - 6 });
+    CHECK_THAT(length, Catch::Matchers::WithinAbs(72., 1.5));
+    // Only the detection marks the stretches that hang between the infill lines.
+    CHECK((floating > 0) == detect_floating);
+}
+
+TEST_CASE("A hotend rack printer prints the hanging stretches of a floating vertical shell at bridge speed and the rest at the vertical shell speed", "[Fill][Rack]")
+{
+    const bool detect_floating = GENERATE(false, true);
+    CAPTURE(detect_floating);
+    const DynamicPrintConfig config = floating_vertical_shell_config(true, detect_floating);
+    const std::string output = Slic3r::Test::slice({ make_cube(20., 20., 4.) }, config);
+
+    const std::string &role_tag = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Role);
+    ExtrusionRole role = erNone;
+    std::set<int> speeds;
+    GCodeReader parser;
+    parser.apply_config(config);
+    parser.parse_buffer(output, [&](GCodeReader &self, const GCodeReader::GCodeLine &line) {
+        if (line.comment().find(role_tag) == 0)
+            role = ExtrusionEntity::string_to_role(line.comment().substr(role_tag.size()));
+        if (role == erFloatingVerticalShell && line.extruding(self) && line.dist_XY(self) > EPSILON)
+            speeds.insert(int(std::lround(self.f() / 60.)));
+    });
+
+    // The vertical shell speed defaults to 80% of the internal solid infill speed, the hanging stretches bridge.
+    REQUIRE(! speeds.empty());
+    if (detect_floating) {
+        CHECK(speeds.count(25) == 1);
+        CHECK(std::all_of(speeds.begin(), speeds.end(), [](int speed) { return speed == 25 || speed == 80; }));
+    } else
+        CHECK(speeds == std::set<int>{ 80 });
+}
+
+TEST_CASE("A hotend rack printer keeps the lines of a monotonic line top surface out of the wall overlap, at the nominal spacing", "[Fill][Rack]")
+{
+    // The extent of the lines of the topmost layer along X, and the distances between neighbouring lines across them.
+    auto top_surface = [](bool rack_printer, double &spacing, double &min_gap, double &max_gap) {
+        DynamicPrintConfig config = floating_vertical_shell_config(rack_printer, true);
+        config.set_deserialize_strict({ { "top_bottom_infill_wall_overlap", "25%" } });
+        Print print;
+        Slic3r::Test::init_and_process_print({ make_cube(20., 20., 4.) }, print, config);
+        const size_t top_layer = print.objects().front()->layers().size() - 1;
+        std::vector<double> offsets;
+        BoundingBox bbox;
+        for (const auto &[layer_idx, path] : fill_paths_of_role(print, erTopSolidInfill)) {
+            if (layer_idx != top_layer)
+                continue;
+            spacing = path->width - path->height * (1. - 0.25 * PI);
+            const Polyline polyline = path->as_polyline();
+            bbox.merge(get_extents(polyline));
+            for (size_t i = 1; i < polyline.points.size(); ++ i) {
+                const Vec2d a = unscaled<double>(polyline.points[i - 1]), b = unscaled<double>(polyline.points[i]);
+                // The long lines run along one diagonal.
+                if ((b - a).norm() > 2. && std::abs(std::abs(b.x() - a.x()) - std::abs(b.y() - a.y())) < 0.01)
+                    offsets.push_back(((b.x() - a.x()) * (b.y() - a.y()) > 0. ? a.x() - a.y() : a.x() + a.y()) / std::sqrt(2.));
+            }
+        }
+        REQUIRE(offsets.size() > 20);
+        std::sort(offsets.begin(), offsets.end());
+        min_gap = std::numeric_limits<double>::max();
+        max_gap = 0.;
+        for (size_t i = 1; i < offsets.size(); ++ i)
+            if (const double gap = offsets[i] - offsets[i - 1]; gap > 0.01) {
+                min_gap = std::min(min_gap, gap);
+                max_gap = std::max(max_gap, gap);
+            }
+        return unscale<double>(bbox.size().x());
+    };
+
+    double spacing = 0., min_gap = 0., max_gap = 0.;
+    const double extent = top_surface(false, spacing, min_gap, max_gap);
+    double rack_spacing = 0., rack_min_gap = 0., rack_max_gap = 0.;
+    const double rack_extent = top_surface(true, rack_spacing, rack_min_gap, rack_max_gap);
+    CAPTURE(extent, rack_extent, rack_spacing, rack_min_gap, rack_max_gap);
+    // Bambu Studio fills the area without the overlap: a quarter of a line less at either wall.
+    CHECK_THAT(extent - rack_extent, Catch::Matchers::WithinAbs(2. * 0.25 * 0.5 * (spacing + rack_spacing), 0.05));
+    // And it does not stretch the spacing to fit a whole number of lines in.
+    CHECK_THAT(rack_min_gap, Catch::Matchers::WithinAbs(rack_spacing, 0.002));
+    CHECK_THAT(rack_max_gap, Catch::Matchers::WithinAbs(rack_spacing, 0.002));
 }

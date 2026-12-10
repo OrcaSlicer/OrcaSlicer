@@ -257,6 +257,99 @@ static std::string sliced_wipe_tower(const DynamicPrintConfig &config)
     return tower;
 }
 
+TEST_CASE("Rack hotends use their normal prime volume and configured tower geometry", "[WipeTower][Regression]")
+{
+    const bool line_ironing = GENERATE(false, true);
+    CAPTURE(line_ironing);
+    constexpr double filament_area = PI * 1.75 * 1.75 / 4.;
+    constexpr double layer_height = 0.2;
+    constexpr double line_width = 0.8;
+    constexpr double filament_flow = 15.;
+    constexpr double feedrate_factor = 0.8;
+    constexpr double line_area = layer_height * (line_width - layer_height * (1. - PI / 4.));
+    constexpr double target_feedrate = filament_flow * feedrate_factor * 60. / line_area;
+    const bool previous_bbl = GCodeProcessor::s_IsBBLPrinter;
+    const ScopeGuard restore_bbl([previous_bbl] { GCodeProcessor::s_IsBBLPrinter = previous_bbl; });
+
+    DynamicPrintConfig config = wipe_tower_toolchange_config("marlin");
+    config.set_deserialize_strict({
+        { "layer_height", layer_height },
+        { "initial_layer_print_height", layer_height },
+        { "extruder_max_nozzle_count", "2" },
+        { "handle_hotend_as_extruder", true },
+        { "filament_prime_volume", "30,30" },
+        { "filament_prime_volume_nc", "60,60" },
+        { "filament_max_volumetric_speed", "15,15" },
+        { "filament_prime_tower_speed_factor_curve", "0.50, 1;0.50, 1" },
+        { "machine_max_speed_x", "200,200" },
+        { "machine_max_speed_y", "200,200" },
+        { "prime_tower_width", 60. },
+        { "prime_tower_skip_points", true },
+        { "prime_tower_line_width", line_width },
+        { "prime_tower_feedrate_factor", feedrate_factor },
+        { "prime_tower_line_ironing", line_ironing },
+        { "use_relative_e_distances", true },
+    });
+    Print print;
+    print.is_BBL_printer() = true;
+    Model model;
+    init_print({ cube(10) }, print, model, config);
+    print.apply(model, config);
+    const std::string output = gcode(print);
+
+    const std::string wipe_tag = ";" + GCodeProcessor::Toolchange_Wipe_Tag + " CT0 FL0";
+    const std::string wipe_end = ";" + GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_Tower_End);
+    GCodeReader parser;
+    parser.apply_config(config);
+    bool in_wipe = false;
+    bool uses_configured_width = false;
+    bool has_ironing_move = false;
+    double filament_length = 0.;
+    size_t ordinary_wipes = 0;
+    size_t wipe_lines = 0;
+    parser.parse_buffer(output, [&](GCodeReader &reader, const GCodeReader::GCodeLine &line) {
+        const std::string_view raw = line.raw();
+        if (raw == wipe_tag) {
+            in_wipe = true;
+            filament_length = 0.;
+            wipe_lines = 0;
+        } else if (in_wipe && raw == wipe_end) {
+            const double volume = filament_length * filament_area;
+            CHECK(volume > 25.);
+            CHECK(volume < 45.); // Room for the full wipe strokes without using the 60 mm³ carousel prime.
+            CHECK(wipe_lines > 1);
+            in_wipe = false;
+            ++ordinary_wipes;
+        } else if (in_wipe && line.cmd_is("G1") && (line.has_x() || line.has_y())) {
+            if (line.extruding(reader)) {
+                const double length = line.dist_E(reader);
+                const double distance = line.dist_XY(reader);
+                filament_length += length;
+                if (distance > 10.) {
+                    const double width = length * filament_area / (distance * layer_height) + layer_height * (1. - PI / 4.);
+                    uses_configured_width |= std::abs(width - line_width) < 0.005;
+                }
+                // Every stroke moves in X and the steps between them only in Y. The first stroke starts where the
+                // hotend swap left the nozzle, so it is told by its X word rather than by its length.
+                if (line.has_x()) {
+                    // Ironing can split the first stroke into multiple moves. With ironing off,
+                    // each X move is a full stroke and can be matched to the configured ramp.
+                    if (!line_ironing) {
+                        const double expected_feedrate = wipe_lines == 0 ? 0.5 * target_feedrate : target_feedrate;
+                        CHECK_THAT(line.new_F(reader), Catch::Matchers::WithinAbs(expected_feedrate, 1.));
+                    }
+                    ++wipe_lines;
+                }
+            } else if (!line.has_e() && raw.find(" F600") != std::string_view::npos)
+                has_ironing_move = true;
+        }
+    });
+    CHECK(ordinary_wipes > 1);
+    CHECK_FALSE(in_wipe);
+    CHECK(uses_configured_width);
+    CHECK(has_ironing_move == line_ironing);
+}
+
 TEST_CASE("Tower consumption is classified separately for each printer kind", "[WipeTower][Regression]")
 {
     const auto [is_bbl, tower_type] = GENERATE(table<bool, std::string>({

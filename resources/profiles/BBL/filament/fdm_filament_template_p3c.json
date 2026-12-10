@@ -1,0 +1,78 @@
+{
+	"type": "filament",
+	"name": "fdm_filament_template_p3c",
+	"from": "system",
+	"instantiation": "false",
+	"complete_print_exhaust_fan_speed": [
+		"70",
+		"70"
+	],
+	"during_print_exhaust_fan_speed": [
+		"70",
+		"70"
+	],
+	"filament_adaptive_volumetric_speed": [
+		"0",
+		"0"
+	],
+	"filament_change_length_nc": [
+		"0"
+	],
+	"filament_cooling_before_tower": [
+		"0",
+		"0"
+	],
+	"filament_extruder_variant": [
+		"Direct Drive Standard",
+		"Direct Drive High Flow"
+	],
+	"filament_flush_temp_fast": [
+		"0",
+		"0"
+	],
+	"filament_long_retractions_when_cut": [
+		"nil",
+		"nil"
+	],
+	"filament_minimal_purge_on_wipe_tower": [
+		"15",
+		"15"
+	],
+	"filament_prime_tower_speed_factor_curve": [
+		"0.5,1"
+	],
+	"filament_ramming_travel_time_nc": [
+		"0",
+		"0"
+	],
+	"filament_ramming_volumetric_speed_nc": [
+		"-1",
+		"-1"
+	],
+	"filament_retract_before_wipe": [
+		"nil",
+		"nil"
+	],
+	"filament_retract_length_nc": [
+		"14",
+		"14"
+	],
+	"filament_retract_restart_extra": [
+		"nil",
+		"nil"
+	],
+	"filament_retract_when_changing_layer": [
+		"nil",
+		"nil"
+	],
+	"filament_retraction_minimum_travel": [
+		"nil",
+		"nil"
+	],
+	"dont_slow_down_outer_wall": [
+		"0"
+	],
+	"min_temperature_when_ec": [
+		"80"
+	]
+}

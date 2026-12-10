@@ -173,6 +173,8 @@ enum class EGCodeExtrusionRole : uint8_t
       Brim,
       SupportTransition,
       Mixed,
+      // Narrow internal solid infill over sparse infill (rack printers, as Bambu Studio)
+      FloatingVerticalShell,
     COUNT
 };
 

@@ -1,4 +1,6 @@
 #include "Plater.hpp"
+#include "ExtruderPanel.hpp"
+#include "Widgets/NozzleChipButton.hpp"
 #include "LazyPage.hpp"
 #include "../Utils/NetworkAgent.hpp"
 #include "IPrinterAgent.hpp"
@@ -187,6 +189,7 @@
 #include "libslic3r/SLAPrint.hpp"
 #include "libslic3r/Utils.hpp"
 #include "libslic3r/PresetBundle.hpp"
+#include "libslic3r/NozzleInventory.hpp"
 #include "libslic3r/IMEXHelpers.hpp"
 #include "libslic3r/PublishSettings.hpp"
 #include "libslic3r/TriangleMesh.hpp"
@@ -257,6 +260,10 @@
 #include "NotificationManager.hpp"
 #include "PresetComboBoxes.hpp"
 #include "MsgDialog.hpp"
+#include "ExtruderPanelGroup.hpp"
+#include "ExtruderHelpers.hpp"
+#include "Widgets/NozzleSettingsCardDialog.hpp"
+#include "Widgets/NozzleDetailPopup.hpp"
 #include "Widgets/MultiNozzleSync.hpp"           // NozzleOption, tryPopUpMultiNozzleDialog, setExtruderNozzleCount
 #include "DeviceCore/DevNozzleSystem.h"          // DevNozzle, GetExtNozzles / GetRackNozzles
 #include "ProjectDirtyStateManager.hpp"
@@ -313,6 +320,7 @@
 #include "libslic3r/Utils.hpp"
 #include <stdexcept>
 #include "FilamentMapDialog.hpp"
+#include "MultiNozzleTpuTipsDialog.hpp"
 #include "CloneDialog.hpp"
 #include "PurgeModeDialog.hpp"
 #include "Operations/ObjectOps.hpp"
@@ -891,6 +899,7 @@ struct ExtruderGroup : StaticBox
 struct Sidebar::priv
 {
     Plater *plater;
+    Sidebar *q = nullptr;
 
     wxPanel *scrolled = nullptr;
     PlaterPresetComboBox *combo_sla_print = nullptr;
@@ -928,6 +937,63 @@ struct Sidebar::priv
     ExtruderGroup *left_extruder = nullptr;
     ExtruderGroup *right_extruder = nullptr;
     ExtruderGroup *single_extruder = nullptr;
+    NozzleRackPanelGroup *nozzle_card = nullptr;
+    NozzleDetailPopup *nozzle_detail_popup = nullptr;
+    DiameterButtonPanel *diameter_btns = nullptr;
+    void update_rack_panel();
+    void open_rack_settings();
+    void update_nozzle_chips();
+    std::vector<NozzleChipButton *> nozzle_chips;
+    // Bambu Studio marks a filament set to a nozzle it cannot print with: an error icon in the row, a red
+    // outline on its preset combo and corner notifications (Sidebar::priv::refresh_filament_nozzle_label,
+    // Sidebar::update_incompatible_nozzle_notifications). One icon per chip, same order.
+    std::vector<wxStaticBitmap *> nozzle_incompatible_icons;
+    std::vector<size_t> incompatible_nozzle_slots() const;
+    void update_incompatible_nozzle_notifications();
+    std::string notified_nozzle_unsupported_text;
+    std::string notified_nozzle_missing_text;
+    std::string notified_nozzle_no_preset_text;
+    // One sizer per physical filament (colour swatch, preset combo, nozzle chip, menu button), in
+    // slot order. arrange_filament_rows() places them: Orca's two columns normally, one filament
+    // per full-width row in multi-diameter mode, where the chip would otherwise squeeze the preset
+    // name down to an ellipsis (Bambu Studio lists one filament per row).
+    std::vector<wxSizer *> filament_rows;
+    bool filament_rows_single_column = false;
+    bool filament_rows_want_single_column() const;
+    void arrange_filament_rows();
+    // Lays the sidebar content out at the visible width. `scrolled` is a plain panel: FitInside() on it pins a
+    // virtual size wider than the panel whenever the content's minimum is, and every later Layout() then
+    // places the content at that width, cut off at the right edge.
+    void relayout_sidebar_content()
+    {
+        if (!scrolled) return;
+        scrolled->SetVirtualSize(wxDefaultSize);
+        scrolled->Layout();
+    }
+    void remove_last_filament_row();
+    // Bambu Studio seeds a new filament slot's nozzle from the slot it copies its preset from
+    // (PresetBundle::set_num_filaments), so a new row never reads "Select nozzle".
+    void seed_unset_filament_nozzles();
+    // Per-slot nozzle picks taken when multi-diameter mode is turned off, restored when it is
+    // turned back on from the same single diameter (Studio: Sidebar::switch_multi_nozzle_diameter_mode).
+    struct {
+        bool valid = false;
+        std::string diameter;
+        std::vector<std::string> diameters;
+        std::vector<int> volumes;
+    } saved_filament_nozzles;
+    // Studio (MultiNozzleAutoProcessCache): unsaved process edits of the options multi-diameter mode shows as "Auto",
+    // taken out of the edited process when the mode is turned on and put back when it is turned off on the same
+    // preset. There they are neither shown nor undoable, yet would still mark the preset dirty and be saved.
+    struct MultiNozzleAutoProcessCache {
+        std::string              preset_name;
+        std::vector<std::string> keys;
+        DynamicPrintConfig       values;
+    };
+    std::optional<MultiNozzleAutoProcessCache> process_auto_cache;
+    void stash_multi_nozzle_auto_process_edits();
+    void restore_multi_nozzle_auto_process_edits();
+
 
     int  FromDIP(int n) { return plater->FromDIP(n); }
     void layout_printer(bool isBBL, bool isDual);
@@ -1111,6 +1177,7 @@ void Sidebar::priv::layout_printer(bool isBBL, bool isDual)
         wxBoxSizer * extruder_sizer = new wxBoxSizer(wxVERTICAL);
         extruder_sizer->Add(extruder_dual_sizer  , 0, wxEXPAND | wxLEFT | wxRIGHT, FromDIP(SidebarProps::ContentMargin()));
         extruder_sizer->Add(extruder_single_sizer, 0, wxEXPAND | wxLEFT | wxRIGHT, FromDIP(SidebarProps::ContentMargin()));
+        extruder_sizer->Add(nozzle_card, 0, wxEXPAND | wxLEFT | wxRIGHT, FromDIP(SidebarProps::ContentMargin()));
 
         vsizer_printer->Add(extruder_sizer, 1, wxEXPAND | wxTOP, FromDIP(2));
 
@@ -1157,6 +1224,14 @@ void Sidebar::priv::layout_printer(bool isBBL, bool isDual)
         single_extruder->SetNozzleRowCount(1);
     }
 
+    const bool rack = is_single_extruder_rack(cfg);
+    nozzle_card->Show(rack);
+    if (rack) {
+        panel_nozzle_dia->Hide();
+        extruder_single_sizer->Show(false);
+        update_rack_panel();
+    }
+
     // ORCA ensure printer section is visible after changing printer from printer selection dialog
     // this will inform user on printer change when printer section is collapsed
     if (m_panel_printer_content){
@@ -1166,6 +1241,446 @@ void Sidebar::priv::layout_printer(bool isBBL, bool isDual)
             m_panel_printer_content->Show();
         }
     }
+}
+
+void Sidebar::priv::update_rack_panel()
+{
+    auto &bundle = *wxGetApp().preset_bundle;
+    bundle.nozzle_inventory.select_printer(bundle.printers);
+    if (!bundle.nozzle_inventory.active()) return;
+    std::vector<wxString> choices;
+    for (const auto &diameter : bundle.printers.diameters_of_selected_printer()) choices.push_back(from_u8(diameter));
+    diameter_btns->RefreshLayout(choices);
+    diameter_btns->ShowModeSelector(supports_multi_nozzle_diameter_mode(bundle.printers.get_edited_preset().config));
+    diameter_btns->SetMultiDiameterMode(multi_nozzle_diameter_mode_enabled(bundle.project_config));
+    diameter_btns->SetSelectedDiameter(from_u8(bundle.printers.get_edited_preset().config.opt_string("printer_variant")));
+    nozzle_card->UpdateNozzles({nozzle_configs_of(bundle.nozzle_inventory.slots(0))}, diameter_btns->GetSelectedDiameter());
+}
+
+bool Sidebar::priv::filament_rows_want_single_column() const
+{
+    const auto &bundle = *wxGetApp().preset_bundle;
+    return multi_nozzle_diameter_mode_enabled(bundle.project_config) &&
+           supports_multi_nozzle_diameter_mode(bundle.printers.get_edited_preset().config);
+}
+
+void Sidebar::priv::arrange_filament_rows()
+{
+    if (!sizer_filaments) return;
+    const bool single = filament_rows_want_single_column();
+    filament_rows_single_column = single;
+    wxSizer *columns[2] = {sizer_filaments->GetItem((size_t) 0)->GetSizer(), sizer_filaments->GetItem(1)->GetSizer()};
+    for (wxSizer *column : columns) {
+        for (wxSizer *row : filament_rows) column->Detach(row);
+        column->Clear(); // only the spacer balancing the two columns is left
+    }
+    // The left column carries the content margin; a right-column row follows the left row's
+    // trailing margin instead.
+    const int margin = m_panel_filament_content->FromDIP(12);
+    for (size_t i = 0; i < filament_rows.size(); ++i) {
+        const size_t side = single ? 0 : i % 2;
+        columns[side]->Add(filament_rows[i], 1, wxEXPAND | wxLEFT, side == 0 ? margin : 0);
+    }
+    if (!single && filament_rows.size() > 1 && filament_rows.size() % 2 == 1)
+        columns[1]->AddStretchSpacer(1);
+    sizer_filaments->GetItem(1)->SetProportion(single ? 0 : 1);
+    // With its chip a one-per-row filament must still fit the panel: let the preset name give way before
+    // the row outgrows the width and pushes its menu button past the right edge.
+    const int min_width = single ? m_panel_filament_content->FromDIP(80) : -1;
+    for (PlaterPresetComboBox *combo : combos_filament)
+        if (combo && combo->GetMinSize().x != min_width) combo->SetMinSize(wxSize(min_width, combo->GetMinSize().y));
+}
+
+void Sidebar::priv::remove_last_filament_row()
+{
+    if (filament_rows.empty()) return;
+    wxSizer *row = filament_rows.back();
+    filament_rows.pop_back();
+    for (size_t side = 0; side < 2; ++side)
+        if (sizer_filaments->GetItem(side)->GetSizer()->Detach(row)) break;
+    delete row; // the row's windows are destroyed by the caller
+    if (!nozzle_chips.empty()) {
+        nozzle_chips.back()->Destroy();
+        nozzle_chips.pop_back();
+    }
+    if (!nozzle_incompatible_icons.empty()) {
+        nozzle_incompatible_icons.back()->Destroy();
+        nozzle_incompatible_icons.pop_back();
+    }
+}
+
+// Why a filament slot cannot print with the nozzle its row names (Studio: filament_nozzle_slot_state).
+struct FilamentNozzleSlotState
+{
+    std::string      diameter;
+    NozzleVolumeType type = nvtStandard;
+    bool             incompatible = false;
+    // The filament prints with such a nozzle; the rack just carries none. Adding the nozzle helps.
+    bool             missing = false;
+    // A user preset exists per nozzle; a system filament's set is complete.
+    bool             custom_preset = false;
+    // The filament cannot print with this flow type at any diameter.
+    bool             flow_unprintable = false;
+};
+
+static FilamentNozzleSlotState single_diameter_slot_state(const PresetBundle &bundle, size_t idx)
+{
+    const PresetBundle::SingleDiameterNozzleCheck check = bundle.check_single_diameter_filament_nozzle(idx);
+    FilamentNozzleSlotState state;
+    state.diameter         = check.diameter;
+    state.type             = check.type;
+    state.incompatible     = check.incompatible;
+    state.missing          = check.missing;
+    state.custom_preset    = check.custom_preset;
+    state.flow_unprintable = check.flow_unprintable;
+    return state;
+}
+
+static FilamentNozzleSlotState filament_nozzle_slot_state(const PresetBundle &bundle, size_t idx)
+{
+    FilamentNozzleSlotState state;
+    if (idx >= bundle.filament_presets.size() || bundle.is_mixed_filament(idx))
+        return state;
+    const auto &printer_config = bundle.printers.get_edited_preset().config;
+    if (!multi_nozzle_diameter_mode_enabled(bundle.project_config) || !supports_multi_nozzle_diameter_mode(printer_config)) {
+        if (is_single_extruder_rack(printer_config) && bundle.nozzle_inventory.active())
+            return single_diameter_slot_state(bundle, idx);
+        return state;
+    }
+    const auto *selected = bundle.project_config.option<ConfigOptionStrings>("filament_diameter_map");
+    const auto *volumes  = bundle.project_config.option<ConfigOptionInts>("filament_volume_map");
+    state.diameter = selected && idx < selected->values.size() ? selected->values[idx] : std::string();
+    state.type     = volumes && idx < volumes->values.size() ? NozzleVolumeType(volumes->values[idx]) : nvtStandard;
+    const auto options = bundle.filament_nozzle_options(idx);
+    // An unset slot with usable nozzles is seeded on the next refresh; nothing to flag yet.
+    state.incompatible = state.diameter.empty() ? options.empty() :
+        std::none_of(options.begin(), options.end(), [&state](const PresetBundle::FilamentNozzleOption &option) {
+            return option.diameter == state.diameter && option.volume_type == state.type;
+        });
+    if (!state.incompatible)
+        return state;
+    if (state.diameter.empty())
+        state.diameter = bundle.printers.get_edited_preset().config.opt_string("printer_variant");
+
+    std::vector<std::string> variants;
+    bool                     complete = false, wide = false;
+    if (const Preset *preset = bundle.filaments.find_preset(bundle.filament_presets[idx], false)) {
+        state.custom_preset = !preset->is_system;
+        if (const auto *opt = preset->config.option<ConfigOptionStrings>("filament_extruder_variant"))
+            variants = opt->values;
+        const auto *vendor = preset->config.option<ConfigOptionStrings>("filament_vendor");
+        complete = preset->is_system && vendor && !vendor->values.empty() && vendor->values.front() == "Bambu Lab";
+        const auto *filament_diameter = preset->config.option<ConfigOptionFloats>("filament_diameter");
+        wide = filament_diameter && !filament_diameter->values.empty() && filament_diameter->values.front() > 2.5;
+    }
+    // A 2.85 mm filament prints with the TPU285 hotend only, and nothing else does.
+    state.flow_unprintable = !is_nozzle_printable_for_filament(state.type, variants, complete) || wide != (state.type == nvtTPU285);
+    const auto &slots = bundle.nozzle_inventory.slots(0);
+    const bool installed = std::any_of(slots.begin(), slots.end(), [&state](const NozzleSlot &slot) {
+        return slot.status == NozzleSlotStatus::Normal && slot.diameter == state.diameter && slot.volume_type == state.type;
+    });
+    state.missing = !installed && !state.flow_unprintable && rack_nozzle_variant_exists(state.diameter, state.type);
+    return state;
+}
+
+// Whether something `plate` prints uses one of the 1-based filament slots: an object or part extruder,
+// colour painting or a height range modifier (Studio: plate_uses_filament_slots).
+static bool plate_uses_filament_slots(Plater *plater, const PartPlate *plate, const std::set<size_t> &slots_1based)
+{
+    if (plater == nullptr || plate == nullptr || slots_1based.empty())
+        return false;
+    for (auto &entry : plater->model().objects) {
+        if (!plate->contain_instance_totally(entry, 0))
+            continue;
+        const int obj_ext = entry->config.has("extruder") ? entry->config.extruder() : 1;
+        if (slots_1based.count((size_t) obj_ext))
+            return true;
+        for (auto *vol : entry->volumes) {
+            const int vol_ext = vol->config.has("extruder") ? vol->config.extruder() : obj_ext;
+            if (slots_1based.count((size_t) vol_ext))
+                return true;
+            if (vol->is_model_part() && !vol->mmu_segmentation_facets.empty())
+                for (size_t slot : slots_1based)
+                    if (vol->mmu_segmentation_facets.has_facets(*vol, EnforcerBlockerType(slot)))
+                        return true;
+        }
+        for (auto &[range, cfg] : entry->layer_config_ranges)
+            if (cfg.has("extruder")) {
+                const int layer_ext = cfg.option("extruder")->getInt();
+                if (layer_ext > 0 && slots_1based.count((size_t) layer_ext))
+                    return true;
+            }
+    }
+    return false;
+}
+
+std::vector<size_t> Sidebar::priv::incompatible_nozzle_slots() const
+{
+    std::vector<size_t> slots;
+    const auto &bundle = *wxGetApp().preset_bundle;
+    // Studio: single-diameter mode flags slots as well (filament_nozzle_slot_state() answers for both).
+    for (size_t i = 0; i < bundle.filament_presets.size(); ++i)
+        if (filament_nozzle_slot_state(bundle, i).incompatible)
+            slots.push_back(i);
+    return slots;
+}
+
+void Sidebar::priv::update_incompatible_nozzle_notifications()
+{
+    // The sidebar refreshes while the plater is still being built.
+    if (plater == nullptr || wxGetApp().plater_ == nullptr || wxGetApp().preset_bundle == nullptr)
+        return;
+    auto *notify = plater->get_notification_manager();
+    if (notify == nullptr)
+        return;
+    const auto &bundle = *wxGetApp().preset_bundle;
+    PartPlate  *plate  = plater->get_partplate_list().get_curr_plate();
+
+    struct FlaggedSlots
+    {
+        wxString slots;   // 1-based slot numbers
+        wxString nozzles; // the nozzle of each, same order
+        void add(size_t idx, const FilamentNozzleSlotState &state)
+        {
+            if (!slots.empty()) {
+                slots += ", ";
+                nozzles += ", ";
+            }
+            slots += wxString::Format("%d", int(idx) + 1);
+            nozzles += from_u8(state.diameter + " " + nozzle_volume_short_string(state.type));
+        }
+    };
+    FlaggedSlots unsupported; // the filament cannot print on that nozzle: change one of them
+    FlaggedSlots missing;     // the rack carries no such nozzle: add it in the nozzle settings
+    FlaggedSlots no_preset;   // a custom filament without a preset for that nozzle: create one
+    const bool per_slot_nozzles = filament_rows_want_single_column();
+    // A plate that never prints with a flagged slot is unaffected by it.
+    for (size_t idx : incompatible_nozzle_slots()) {
+        if (!plate_uses_filament_slots(plater, plate, {idx + 1}))
+            continue;
+        const FilamentNozzleSlotState state = filament_nozzle_slot_state(bundle, idx);
+        // Studio: in single-diameter mode the flow is the grouping's, not a user choice, so an unprintable flow
+        // is only fixed by adding the nozzle that fits.
+        FlaggedSlots &bucket = state.flow_unprintable ? (per_slot_nozzles ? unsupported : missing) :
+                               state.missing ? missing : state.custom_preset ? no_preset : unsupported;
+        bucket.add(idx, state);
+    }
+
+    // Studio: outside multi-diameter mode every slot prints on the one nozzle the printer is set to, so the cards
+    // speak of the current nozzle settings instead of naming it.
+    const std::string unsupported_text = unsupported.slots.empty() ? std::string() :
+        into_u8(per_slot_nozzles ?
+            wxString::Format(_L("Filament %s is not configured for the %s nozzle. Please change the nozzle or the filament before use."),
+                             unsupported.slots, unsupported.nozzles) :
+            wxString::Format(_L("Filament %s is not configured for the current nozzle settings. Please change the nozzle or the filament before use."),
+                             unsupported.slots));
+    const std::string missing_text = missing.slots.empty() ? std::string() :
+        into_u8(per_slot_nozzles ?
+            wxString::Format(_L("Filament %s uses a %s nozzle, which is not available on this printer. Add it or select an available nozzle."),
+                             missing.slots, missing.nozzles) :
+            wxString::Format(_L("Filament %s has no nozzle in the nozzle settings that fits it. Please add that nozzle type before use."),
+                             missing.slots));
+    const std::string no_preset_text = no_preset.slots.empty() ? std::string() :
+        into_u8(per_slot_nozzles ?
+            wxString::Format(_L("Filament %s has no preset for the %s nozzle. Please create the matching filament preset."),
+                             no_preset.slots, no_preset.nozzles) :
+            wxString::Format(_L("Filament %s has no preset for the current nozzle settings. Please create the matching filament preset."),
+                             no_preset.slots));
+
+    // Push or close only on a change, which includes the user having closed a card that still applies.
+    auto sync = [notify](NotificationType type, const std::string &text, std::string &notified, const std::string &link,
+                         std::function<bool(wxEvtHandler *)> callback) {
+        const bool dismissed = !text.empty() && !notify->has_notification_of_type(type);
+        if (text == notified && !dismissed)
+            return;
+        notify->close_notification_of_type(type);
+        if (!text.empty())
+            notify->push_notification(type, NotificationManager::NotificationLevel::ErrorNotificationLevel, text, link, callback);
+        notified = text;
+    };
+    sync(NotificationType::BBLFilamentNozzleDiameterMismatch, unsupported_text, notified_nozzle_unsupported_text, "", {});
+    // Opened after the card is gone: a dialog opened from inside its callback goes down with it.
+    sync(NotificationType::BBLFilamentNozzleNotInstalled, missing_text, notified_nozzle_missing_text, _u8L("Add the nozzle"),
+         [](wxEvtHandler *) {
+             wxGetApp().CallAfter([] {
+                 if (wxGetApp().plater_ != nullptr)
+                     wxGetApp().sidebar().open_rack_settings();
+             });
+             return false;
+         });
+    // As Bambu Studio, the card links to creating a filament preset (Orca's Create Filament dialog).
+    sync(NotificationType::BBLFilamentNozzleNoPreset, no_preset_text, notified_nozzle_no_preset_text, _u8L("Add a new preset"),
+         [](wxEvtHandler *) {
+             if (wxGetApp().plater_ != nullptr)
+                 wxQueueEvent(wxGetApp().plater(), new SimpleEvent(EVT_CREATE_FILAMENT));
+             return false;
+         });
+}
+
+void Sidebar::priv::seed_unset_filament_nozzles()
+{
+    auto &bundle = *wxGetApp().preset_bundle;
+    if (!filament_rows_want_single_column()) return;
+    auto &selected = bundle.project_config.option<ConfigOptionStrings>("filament_diameter_map", true)->values;
+    auto &volumes = bundle.project_config.option<ConfigOptionInts>("filament_volume_map", true)->values;
+    selected.resize(bundle.filament_presets.size());
+    volumes.resize(bundle.filament_presets.size(), static_cast<int>(nvtStandard));
+    for (size_t i = 0; i < bundle.filament_presets.size(); ++i) {
+        if (!selected[i].empty() || bundle.is_mixed_filament(i)) continue;
+        const auto options = bundle.filament_nozzle_options(i);
+        if (options.empty()) continue; // nothing installed prints this filament; the chip says so
+        // Inherit the pair of the slot this one copied its preset from: the nearest physical slot
+        // before it. Fall back to that slot's diameter in another flow, then to the first option.
+        std::string diameter;
+        int volume = static_cast<int>(nvtStandard);
+        for (size_t source = i; source-- > 0;)
+            if (!bundle.is_mixed_filament(source)) {
+                diameter = selected[source];
+                volume = volumes[source];
+                break;
+            }
+        auto pick = std::find_if(options.begin(), options.end(), [&](const PresetBundle::FilamentNozzleOption &option) {
+            return option.diameter == diameter && static_cast<int>(option.volume_type) == volume;
+        });
+        if (pick == options.end())
+            pick = std::find_if(options.begin(), options.end(), [&](const PresetBundle::FilamentNozzleOption &option) {
+                return option.diameter == diameter;
+            });
+        if (pick == options.end()) pick = options.begin();
+        bundle.set_filament_nozzle(i, pick->diameter, pick->volume_type);
+    }
+}
+
+void Sidebar::priv::update_nozzle_chips()
+{
+    const auto &bundle = *wxGetApp().preset_bundle;
+    const bool show = filament_rows_want_single_column();
+    if (show != filament_rows_single_column) {
+        arrange_filament_rows();
+        if (m_panel_filament_content && m_panel_filament_content->GetSizer()) {
+            m_panel_filament_content->Layout();
+            q->update_filaments_area_height();
+            q->Layout();
+        }
+    }
+    const auto *selected = bundle.project_config.option<ConfigOptionStrings>("filament_diameter_map");
+    const auto *volumes = bundle.project_config.option<ConfigOptionInts>("filament_volume_map");
+    for (size_t i = 0; i < nozzle_chips.size(); ++i) {
+        NozzleChipButton *chip = nozzle_chips[i];
+        chip->Show(show);
+        if (show) {
+            const std::string diameter = selected && i < selected->size() ? selected->values[i] : "";
+            const NozzleVolumeType type = volumes && i < volumes->size() ? NozzleVolumeType(volumes->values[i]) : nvtStandard;
+            chip->SetChipTexts(diameter.empty() ? _L("Select nozzle") : from_u8(diameter),
+                               diameter.empty() ? wxString() : from_u8(nozzle_volume_short_string(type)), type == nvtTPU285);
+            chip->Enable(!bundle.filament_nozzle_options(i).empty());
+        }
+        // Studio: an error icon in the row and a red outline on the preset combo mark a filament that cannot
+        // print with the nozzle its chip names.
+        // Studio: single-diameter mode marks the rows too, its tooltips speak of the current nozzle settings.
+        const FilamentNozzleSlotState state = filament_nozzle_slot_state(bundle, i);
+        if (i < nozzle_incompatible_icons.size() && nozzle_incompatible_icons[i] != nullptr) {
+            wxStaticBitmap *icon = nozzle_incompatible_icons[i];
+            if (state.incompatible && show) {
+                const wxString nozzle_name = from_u8(state.diameter + " " + nozzle_volume_short_string(state.type));
+                icon->SetToolTip(state.missing && !state.flow_unprintable ?
+                    _L("The current nozzle settings have no nozzle of this type") :
+                    wxString::Format(_L("This filament does not support printing with the %s nozzle"), nozzle_name));
+            } else if (state.incompatible)
+                icon->SetToolTip(state.flow_unprintable || state.missing ?
+                    _L("The current nozzle settings have no nozzle that fits this filament") :
+                    _L("This filament does not support printing with the current nozzle"));
+            icon->Show(state.incompatible);
+        }
+        if (i < combos_filament.size() && combos_filament[i] != nullptr) {
+            const wxColour danger(0xE1, 0x47, 0x47);
+            const wxColour normal_color  = state.incompatible ? danger : wxColour(0xDB, 0xDB, 0xDB);
+            const wxColour hovered_color = state.incompatible ? danger : wxColour(0x00, 0x96, 0x88);
+            combos_filament[i]->SetBorderColor(StateColor(std::make_pair(wxColour(0xDB, 0xDB, 0xDB), (int) StateColor::Disabled),
+                                                          std::make_pair(hovered_color, (int) StateColor::Hovered),
+                                                          std::make_pair(normal_color, (int) StateColor::Normal)));
+            combos_filament[i]->Refresh();
+        }
+        if (show) chip->GetContainingSizer()->Layout();
+    }
+    if (m_panel_filament_content) m_panel_filament_content->Layout();
+    update_incompatible_nozzle_notifications();
+}
+
+void Sidebar::priv::open_rack_settings()
+{
+    auto &bundle = *wxGetApp().preset_bundle;
+    if (!bundle.nozzle_inventory.active()) return;
+    std::vector<NozzleConfig> new_configs;
+    bool accepted = false;
+    {
+        // Scoped: on Cancel the dialog reverts its AMS edits as it is destroyed, before the row below is redrawn.
+        NozzleSettingsCardDialog dialog(plater, diameter_btns->GetSelectedDiameter(), nozzle_configs_of(bundle.nozzle_inventory.slots(0)));
+        accepted = dialog.ShowModal() == wxID_OK;
+        if (accepted) new_configs = dialog.GetExtruderConfigs(0);
+    }
+    if (!accepted) {
+        // Studio: the dialog reverted its AMS edits when it closed; show the reverted units.
+        nozzle_card->RefreshAms();
+        m_panel_printer_content->Layout();
+        return;
+    }
+    auto installed_kinds = [&bundle] {
+        std::set<std::pair<std::string, NozzleVolumeType>> kinds;
+        for (const auto &slot : bundle.nozzle_inventory.slots(0))
+            if (slot.status == NozzleSlotStatus::Normal) kinds.insert({slot.diameter, slot.volume_type});
+        return kinds;
+    };
+    const auto kinds_before = installed_kinds();
+    bundle.nozzle_inventory.user_set_slots(0, nozzle_slots_of(new_configs));
+    // Studio (common_nozzle_diameter): a setup levelled onto one diameter no longer mixes anything, so the
+    // multi-diameter mode is left here and the printer follows that diameter. Nothing turns it back on.
+    wxString levelled_diameter;
+    if (multi_nozzle_diameter_mode_enabled(bundle.project_config)) {
+        bool common = true;
+        for (const NozzleConfig &config : new_configs) {
+            if (config.is_empty()) continue;
+            if (levelled_diameter.empty()) levelled_diameter = config.diameter;
+            else if (levelled_diameter != config.diameter) common = false;
+        }
+        if (!common || levelled_diameter.empty() || !q->apply_multi_nozzle_diameter_mode(false)) levelled_diameter.clear();
+    }
+    // As in Bambu Studio (Sidebar::priv::open_extruder_settings_dialog): in multi-diameter mode a
+    // filament whose nozzle just left the rack moves to 0.4 Standard rather than keep naming a
+    // nozzle that is no longer there.
+    if (filament_rows_want_single_column()) {
+        const auto kinds_after = installed_kinds();
+        auto &selected = bundle.project_config.option<ConfigOptionStrings>("filament_diameter_map", true)->values;
+        auto &volumes = bundle.project_config.option<ConfigOptionInts>("filament_volume_map", true)->values;
+        selected.resize(bundle.filament_presets.size());
+        volumes.resize(bundle.filament_presets.size(), static_cast<int>(nvtStandard));
+        for (size_t i = 0; i < selected.size(); ++i) {
+            if (bundle.is_mixed_filament(i) || selected[i].empty()) continue;
+            const std::pair<std::string, NozzleVolumeType> kind(selected[i], NozzleVolumeType(volumes[i]));
+            if (kinds_after.count(kind) != 0 || kinds_before.count(kind) == 0) continue;
+            // Switches to the filament's 0.4 preset when it has one; otherwise the request is
+            // recorded as it is so the slot shows what it was moved to.
+            if (!bundle.set_filament_nozzle(i, "0.4", nvtStandard)) {
+                selected[i] = "0.4";
+                volumes[i] = static_cast<int>(nvtStandard);
+            }
+        }
+        seed_unset_filament_nozzles();
+    }
+    const auto diameter = usable_nozzle_diameter(levelled_diameter.empty() ? diameter_btns->GetSelectedDiameter() : levelled_diameter,
+                                                 nozzle_configs_of(bundle.nozzle_inventory.slots(0)));
+    if (!multi_nozzle_diameter_mode_enabled(bundle.project_config) && diameter != diameter_btns->GetSelectedDiameter()) {
+        is_switching_diameter = true;
+        switch_diameter_to(diameter);
+        is_switching_diameter = false;
+    }
+    update_rack_panel();
+    q->update_all_preset_comboboxes(); // filament presets and chips may have moved with the rack
+    plater->on_config_change(bundle.full_config());
+    plater->update();
+    plater->update_project_dirty_from_presets();
+    m_panel_printer_content->Layout();
+    scrolled->Layout();
 }
 
 void Sidebar::priv::flush_printer_sync(bool restart)
@@ -2232,6 +2747,8 @@ std::optional<NozzleOption> Sidebar::priv::get_nozzle_options(MachineObject* obj
                         std::vector<NozzleVolumeType> reset_types{nvtStandard, nvtHighFlow};
                         if (extruder_supports_tpu_high_flow(preset_bundle, extruder_id))
                             reset_types.push_back(nvtTPUHighFlow);
+                        if (get_extruder_supported_nozzle_volume_types(preset_bundle->printers.get_edited_preset().config, extruder_id).count(nvtTPU285))
+                            reset_types.push_back(nvtTPU285);
                         for (NozzleVolumeType vt : reset_types) {
                             volume_type = vt;
                             setExtruderNozzleCount(preset_bundle, extruder_id, volume_type, nozzle_count, clear_all);
@@ -2439,16 +2956,25 @@ bool Sidebar::priv::sync_extruder_list(bool &only_external_material, bool is_man
     bool support_multi_nozzle = extruder_max_nozzle_count != nullptr &&
                                 std::any_of(extruder_max_nozzle_count->values.begin(), extruder_max_nozzle_count->values.end(),
                                             [](int val) { return val > 1 && val != ConfigOptionIntsNullable::nil_value(); });
-    auto nozzle_option = get_nozzle_options(obj, extruder_nums, support_multi_nozzle, is_manual);
-    if (!nozzle_option && support_multi_nozzle)
+    const bool single_rack = is_single_extruder_rack(cur_preset.config);
+    if (single_rack) {
+        preset_bundle->nozzle_inventory.select_printer(preset_bundle->printers);
+        preset_bundle->nozzle_inventory.sync_machine(cur_preset.config.opt_string("printer_model"),
+            {collect_rack_slots(obj, extruder_max_nozzle_count->values[0])});
+    }
+    auto nozzle_option = single_rack ? std::optional<NozzleOption>{} : get_nozzle_options(obj, extruder_nums, support_multi_nozzle, is_manual);
+    if (!nozzle_option && support_multi_nozzle && !single_rack)
         return false;
 
+    const wxString rack_diameter = single_rack
+        ? usable_nozzle_diameter(from_u8(cur_preset.config.opt_string("printer_variant")), nozzle_configs_of(preset_bundle->nozzle_inventory.slots(0)))
+        : wxString{};
     std::vector<float> nozzle_diameters;
     nozzle_diameters.resize(extruder_nums);
     std::vector<NozzleVolumeType> target_types(extruder_nums, NozzleVolumeType::nvtStandard);
     for (size_t index = 0; index < extruder_nums; ++index) {
         int extruder_id = extruder_map[index];
-        nozzle_diameters[extruder_id] = nozzle_option ? string_to_double_decimal_point(nozzle_option->diameter) : obj->GetExtderSystem()->GetNozzleDiameter(index);
+        nozzle_diameters[extruder_id] = single_rack ? string_to_double_decimal_point(into_u8(rack_diameter)) : nozzle_option ? string_to_double_decimal_point(nozzle_option->diameter) : obj->GetExtderSystem()->GetNozzleDiameter(index);
         NozzleVolumeType target_type = NozzleVolumeType::nvtStandard;
         std::optional<NozzleVolumeType> select_type;
         if (nozzle_option && nozzle_option->extruder_nozzle_stats.count(index)) {
@@ -2532,7 +3058,7 @@ bool Sidebar::priv::sync_extruder_list(bool &only_external_material, bool is_man
     // set nozzle volume type after switching prset, so this value can override the old value stored in conf
     auto printer_tab = dynamic_cast<TabPrinter *>(wxGetApp().get_tab(Preset::TYPE_PRINTER));
     for (size_t idx = 0; idx < target_types.size(); ++idx) {
-        printer_tab->set_extruder_volume_type(idx, target_types[idx]);
+        printer_tab->set_extruder_volume_type(idx, single_rack ? preset_bundle->nozzle_inventory.volume_type(0) : target_types[idx]);
     }
 
     if (extruder_nums > 1) {
@@ -2551,6 +3077,11 @@ bool Sidebar::priv::sync_extruder_list(bool &only_external_material, bool is_man
     if (auto *has_switcher = project_config.opt<ConfigOptionBool>("has_filament_switcher"))
         has_switcher->value = is_fila_switch_ready();
 
+    if (single_rack) {
+        preset_bundle->nozzle_inventory.refresh_mirror();
+        update_rack_panel();
+        plater->on_config_change(preset_bundle->full_config());
+    }
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << __LINE__ << " finish sync_extruder_list";
     return true;
 }
@@ -2812,6 +3343,7 @@ void Sidebar::update_sync_ams_btn_enable(wxUpdateUIEvent &e)
 Sidebar::Sidebar(Plater *parent)
     : wxPanel(parent, wxID_ANY, wxDefaultPosition, wxSize(39 * wxGetApp().em_unit(), -1)), p(new priv(parent))
 {
+    p->q = this;
     Choice::register_dynamic_list("support_filament", &dynamic_physical_filament_list);
     Choice::register_dynamic_list("support_interface_filament", &dynamic_physical_filament_list);
     for (const char *key : feature_filament_keys)
@@ -3254,6 +3786,26 @@ Sidebar::Sidebar(Plater *parent)
         p->left_extruder->SetOnHoverClick([]() { GUI::manuallySetNozzleCount(0); });
         p->right_extruder->SetOnHoverClick([]() { GUI::manuallySetNozzleCount(1); });
         p->single_extruder->SetEditEnabled(false);
+        p->nozzle_card = new NozzleRackPanelGroup(p->m_panel_printer_content);
+        p->diameter_btns = new DiameterButtonPanel(p->m_panel_printer_content, {}, false,
+                                                  DiameterButtonPanel::PrinterContext, true);
+        p->nozzle_card->AttachDiameterPanel(p->diameter_btns);
+        p->diameter_btns->AttachModePill(p->nozzle_card->GetModePill());
+        p->diameter_btns->SetMultiDiameterModeCallback([this](bool enabled) {
+            CallAfter([this, enabled] { apply_multi_nozzle_diameter_mode(enabled); });
+        });
+        p->diameter_btns->SetNozzleQueryCallback([](const wxString &diameter) {
+            return wxGetApp().preset_bundle->nozzle_inventory.count(0, std::nullopt, into_u8(diameter)) > 0;
+        });
+        p->diameter_btns->Bind(wxEVT_BUTTON, [this](wxCommandEvent &) {
+            p->is_switching_diameter = true;
+            p->switch_diameter_to(p->diameter_btns->GetSelectedDiameter());
+            p->is_switching_diameter = false;
+            p->update_rack_panel();
+        });
+        p->nozzle_card->SetOnClick([this] { p->open_rack_settings(); });
+        p->nozzle_detail_popup = new NozzleDetailPopup(p->m_panel_printer_content);
+
         // Orca: keep the floating switcher icon aligned with the left extruder's AMS row when the
         // extruder card is resized (the overlay is absolutely positioned, not managed by a sizer).
         p->left_extruder->Bind(wxEVT_SIZE, [this](wxSizeEvent &evt) {
@@ -3747,13 +4299,35 @@ void Sidebar::init_filament_combo(PlaterPresetComboBox **combo, const int filame
 
     // BBS:  filament double columns
 
-    // int em = wxGetApp().em_unit();
-    if ((filament_idx % 2) == 0) // Dont add right column item. this one create equal spacing on left, right & middle
-        combo_and_btn_sizer->AddSpacer(FromDIP((filament_idx % 2) == 0 ? 12 : 3)); // Content Margin
+    // The content margin on the left of a row is applied by arrange_filament_rows(), which knows
+    // which column the row lands in.
 
     (*combo)->clr_picker->SetLabel(wxString::Format("%d", filament_idx + 1));
     combo_and_btn_sizer->Add((*combo)->clr_picker, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(SidebarProps::ElementSpacing()) - FromDIP(2)); // ElementSpacing - 2 (from combo box))
     combo_and_btn_sizer->Add(*combo, 1, wxALL | wxEXPAND, FromDIP(2))->SetMinSize({-1, 30 * wxGetApp().em_unit() / 10}); // ORCA ensure height matches with PlaterPresetComboBox
+
+    // Shown by update_nozzle_chips() while the filament cannot print with the nozzle its chip names.
+    auto *incompatible_icon = new wxStaticBitmap(p->m_panel_filament_content, wxID_ANY, create_scaled_bitmap("error", p->m_panel_filament_content, 16));
+    incompatible_icon->SetToolTip(_L("This filament does not support printing with the current nozzle"));
+    incompatible_icon->Hide();
+    p->nozzle_incompatible_icons.push_back(incompatible_icon);
+    combo_and_btn_sizer->Add(incompatible_icon, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(2));
+
+    auto *nozzle_chip = new NozzleChipButton(p->m_panel_filament_content);
+    nozzle_chip->SetToolTip(_L("Select the nozzle diameter and flow for this filament."));
+    nozzle_chip->Hide();
+    p->nozzle_chips.push_back(nozzle_chip);
+    combo_and_btn_sizer->Add(nozzle_chip, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(2));
+    nozzle_chip->Bind(wxEVT_BUTTON, [this, nozzle_chip, filament_idx](wxCommandEvent &event) {
+        event.Skip();
+        show_filament_nozzle_menu(nozzle_chip, filament_idx, [this] {
+            update_all_preset_comboboxes();
+            p->update_nozzle_chips();
+            p->plater->on_config_change(wxGetApp().preset_bundle->full_config());
+            p->plater->update();
+            p->plater->update_project_dirty_from_presets();
+        });
+    });
 
     /* BBS hide del_btn
     ScalableButton* del_btn = new ScalableButton(p->m_panel_filament_content, wxID_ANY, "delete_filament");
@@ -3799,15 +4373,9 @@ void Sidebar::init_filament_combo(PlaterPresetComboBox **combo, const int filame
 
     combo_and_btn_sizer->AddSpacer(FromDIP(SidebarProps::ContentMargin()));
 
-    // BBS:  filament double columns
-    auto side = filament_idx % 2;
-    auto /***/sizer_filaments = this->p->sizer_filaments->GetItem(side)->GetSizer();
-    if (side == 1 && filament_idx > 1) sizer_filaments->Remove(filament_idx / 2);
-    sizer_filaments->Add(combo_and_btn_sizer, 1, wxEXPAND);
-    if (side == 0 && filament_idx > 0) {
-        sizer_filaments = this->p->sizer_filaments->GetItem(1)->GetSizer();
-        sizer_filaments->AddStretchSpacer(1);
-    }
+    // BBS:  filament double columns (one column in multi-diameter mode)
+    p->filament_rows.push_back(combo_and_btn_sizer);
+    p->arrange_filament_rows();
 }
 
 void Sidebar::remove_unused_filament_combos(const size_t current_extruder_count)
@@ -3816,24 +4384,12 @@ void Sidebar::remove_unused_filament_combos(const size_t current_extruder_count)
         return;
     while (p->combos_filament.size() > current_extruder_count) {
         const int last = p->combos_filament.size() - 1;
-        auto sizer_filaments = this->p->sizer_filaments->GetItem(last % 2)->GetSizer();
-        sizer_filaments->Remove(last / 2);
+        p->remove_last_filament_row();
         (*p->combos_filament[last]).Destroy();
         p->combos_filament.pop_back();
     }
     // BBS:  filament double columns
-    auto sizer_filaments0 = this->p->sizer_filaments->GetItem((size_t)0)->GetSizer();
-    auto sizer_filaments1 = this->p->sizer_filaments->GetItem(1)->GetSizer();
-    if (current_extruder_count < 2) {
-        sizer_filaments1->Clear();
-    } else {
-        size_t c0 = sizer_filaments0->GetChildren().GetCount();
-        size_t c1 = sizer_filaments1->GetChildren().GetCount();
-        if (c0 < c1)
-            sizer_filaments1->Remove(c1 - 1);
-        else if (c0 > c1)
-            sizer_filaments1->AddStretchSpacer(1);
-    }
+    p->arrange_filament_rows();
 }
 
 void Sidebar::update_all_preset_comboboxes(bool update_filament_combos)
@@ -3959,12 +4515,14 @@ void Sidebar::update_all_preset_comboboxes(bool update_filament_combos)
         update_printer_thumbnail();
     }
 
+    p->update_nozzle_chips();
     p_mainframe->show_device(use_native_device_tab);
     p_mainframe->m_tabpanel->SetSelection(p_mainframe->m_tabpanel->GetSelection());
 }
 
 void Sidebar::update_presets(Preset::Type preset_type)
 {
+    p->update_nozzle_chips();
     PresetBundle &preset_bundle = *wxGetApp().preset_bundle;
     const auto print_tech = preset_bundle.printers.get_edited_preset().printer_technology();
 
@@ -4352,6 +4910,237 @@ static std::string blend_mixed_color(const std::vector<unsigned int> &comp_ids,
         hex_colors.push_back((id >= 1 && id <= color_strs.size()) ? color_strs[id - 1] : "#808080");
     return Slic3r::blend_color_multi(hex_colors, ratios);
 }
+
+void Sidebar::priv::stash_multi_nozzle_auto_process_edits()
+{
+    process_auto_cache.reset();
+    PresetCollection &prints = wxGetApp().preset_bundle->prints;
+    std::set<std::string> keys;
+    for (const std::string &opt_key : prints.current_dirty_options(true))
+        if (is_multi_nozzle_auto_option(opt_key))
+            keys.insert(opt_key.substr(0, opt_key.find('#')));
+    if (keys.empty())
+        return;
+    MultiNozzleAutoProcessCache cache;
+    cache.preset_name = prints.get_edited_preset().name;
+    cache.keys.assign(keys.begin(), keys.end());
+    cache.values.apply_only(prints.get_edited_preset().config, cache.keys);
+    prints.get_edited_preset().config.apply_only(prints.get_selected_preset().config, cache.keys);
+    process_auto_cache = std::move(cache);
+}
+
+// The stash only belongs to the process preset it was taken from; a different one drops it.
+void Sidebar::priv::restore_multi_nozzle_auto_process_edits()
+{
+    if (!process_auto_cache)
+        return;
+    MultiNozzleAutoProcessCache cache = std::move(*process_auto_cache);
+    process_auto_cache.reset();
+    PresetCollection &prints = wxGetApp().preset_bundle->prints;
+    if (prints.get_edited_preset().name == cache.preset_name)
+        prints.get_edited_preset().config.apply_only(cache.values, cache.keys);
+}
+
+// Studio (replace_mismatched_user_process_for_multi_nozzle_mode): user/project processes of the other multi-diameter
+// mode are greyed out and unselectable. If a mode switch left one active, fall back to the printer's default process.
+// Unsaved edits go through the usual unsaved-changes handling of the process switch.
+static void replace_mismatched_user_process_for_multi_nozzle_mode()
+{
+    PresetBundle *bundle = wxGetApp().preset_bundle;
+    if (bundle == nullptr || !bundle->is_other_multi_nozzle_mode_process_preset(bundle->prints.get_selected_preset()))
+        return;
+    const Preset &printer  = bundle->printers.get_edited_preset();
+    const Preset *fallback = bundle->prints.find_preset(printer.config.opt_string("default_print_profile"), false);
+    if (fallback == nullptr || !fallback->is_compatible || (!fallback->is_system && !fallback->is_default)) {
+        fallback = nullptr;
+        for (const Preset &candidate : bundle->prints.get_presets())
+            if (candidate.is_compatible && (candidate.is_system || candidate.is_default)) {
+                fallback = &candidate;
+                break;
+            }
+    }
+    if (fallback == nullptr) {
+        BOOST_LOG_TRIVIAL(warning) << "no compatible system process preset to replace " << bundle->prints.get_selected_preset_name()
+                                   << " after switching multi-diameter mode";
+        return;
+    }
+    if (Tab *print_tab = wxGetApp().get_tab(Preset::TYPE_PRINT); print_tab != nullptr && !print_tab->select_preset(fallback->name))
+        BOOST_LOG_TRIVIAL(warning) << "could not select fallback process preset " << fallback->name << " after switching multi-diameter mode";
+}
+
+// Turns the hotend rack's multi-diameter mode on or off, from the mode pill or when the Nozzle Settings dialog
+// leaves every slot on one diameter. False when the switch was refused (unsaved preset edits, missing presets).
+bool Sidebar::apply_multi_nozzle_diameter_mode(bool enabled, const std::string &target_printer)
+{
+    auto &bundle = *wxGetApp().preset_bundle;
+    const std::string fallback = bundle.printers.get_edited_preset().config.opt_string("printer_variant");
+    // Let the existing preset-switch UI handle unsaved edits before pinning the project.
+    if (enabled) {
+        // Studio (select_printer_preset_for_multi_nozzle_mode): land on target_printer when given, keep a
+        // multi-diameter user/project printer already in use, else the canonical system printer.
+        std::string target_name = target_printer;
+        if (target_name.empty() && bundle.is_multi_nozzle_user_printer_preset(bundle.printers.get_edited_preset()))
+            target_name = bundle.printers.get_edited_preset().name;
+        Preset *canonical = nullptr;
+        if (!target_name.empty()) {
+            // The target must derive from the canonical system printer of the rack printer.
+            Preset       *target = bundle.printers.find_preset(target_name, false);
+            const Preset *base   = target != nullptr ? bundle.printers.get_preset_base(*target) : nullptr;
+            if (base != nullptr && base->is_system && supports_multi_nozzle_diameter_mode(base->config) &&
+                base->config.opt_string("printer_variant") == canonical_multi_nozzle_printer_variant()) {
+                canonical = target;
+                canonical->is_visible = true;
+            }
+        } else {
+            for (Preset &printer : bundle.printers)
+                if (printer.is_system && supports_multi_nozzle_diameter_mode(printer.config) &&
+                    printer.config.opt_string("printer_variant") == canonical_multi_nozzle_printer_variant()) {
+                    canonical = &printer;
+                    break;
+                }
+        }
+        if (!canonical || (canonical->name != bundle.printers.get_selected_preset_name() &&
+            !wxGetApp().get_tab(Preset::TYPE_PRINTER)->select_preset(canonical->name))) {
+            p->update_rack_panel();
+            return false;
+        }
+    }
+    // Turning the mode off clears the per-slot picks; keep them so that turning it back
+    // on from the same single diameter restores what the user had set.
+    std::vector<std::string> picked_diameters;
+    std::vector<int> picked_volumes;
+    if (!enabled && multi_nozzle_diameter_mode_enabled(bundle.project_config)) {
+        if (const auto *selected = bundle.project_config.option<ConfigOptionStrings>("filament_diameter_map"))
+            picked_diameters = selected->values;
+        if (const auto *volumes = bundle.project_config.option<ConfigOptionInts>("filament_volume_map"))
+            picked_volumes = volumes->values;
+    }
+    if (!bundle.set_multi_nozzle_diameter_mode(enabled)) {
+        p->update_rack_panel();
+        show_error(this, _L("Multi-diameter mode requires the canonical P3C printer and a compatible process preset. Save your preset edits before switching modes."));
+        return false;
+    }
+    auto &saved = p->saved_filament_nozzles;
+    if (!enabled) {
+        saved.valid = !picked_diameters.empty();
+        saved.diameters = std::move(picked_diameters);
+        saved.volumes = std::move(picked_volumes);
+        // The single diameter the project is left on; a later switch back must start from it.
+        saved.diameter = bundle.printers.get_edited_preset().config.opt_string("printer_variant");
+    } else {
+        // First switch into the mode, or the single diameter moved since the picks were
+        // saved: pin every slot to the diameter that was selected before the switch.
+        bundle.seed_filament_nozzles_for_multi_diameter(fallback);
+        if (saved.valid && saved.diameter == fallback)
+            for (size_t i = 0; i < bundle.filament_presets.size() && i < saved.diameters.size(); ++i)
+                if (!saved.diameters[i].empty() && !bundle.is_mixed_filament(i))
+                    bundle.set_filament_nozzle(i, saved.diameters[i],
+                        i < saved.volumes.size() ? NozzleVolumeType(saved.volumes[i]) : nvtStandard);
+        saved = {};
+        p->seed_unset_filament_nozzles();
+    }
+    if (enabled)
+        p->stash_multi_nozzle_auto_process_edits();
+    else
+        p->restore_multi_nozzle_auto_process_edits();
+    bundle.update_compatible(PresetSelectCompatibleType::Never, PresetSelectCompatibleType::Never);
+    replace_mismatched_user_process_for_multi_nozzle_mode();
+    wxGetApp().get_tab(Preset::TYPE_PRINTER)->load_current_preset();
+    wxGetApp().get_tab(Preset::TYPE_PRINT)->load_current_preset();
+    update_all_preset_comboboxes();
+    // Orca: the process combo lives in the print tab, not the sidebar (combo_print is unused).
+    wxGetApp().get_tab(Preset::TYPE_PRINT)->update_tab_ui();
+    p->update_rack_panel();
+    p->update_nozzle_chips();
+    p->plater->on_config_change(bundle.full_config());
+    p->plater->update();
+    p->plater->update_project_dirty_from_presets();
+    p->m_panel_printer_content->Layout();
+    p->relayout_sidebar_content();
+    return true;
+}
+
+void Sidebar::update_incompatible_nozzle_notifications() { p->update_incompatible_nozzle_notifications(); }
+
+// Studio (Sidebar::select_printer_across_multi_nozzle_mode, the ">single" entries of the printer combo): picking a
+// single-diameter system variant of the rack printer while multi-diameter mode is on leaves the mode and lands
+// on that variant, instead of being pulled back to the canonical printer.
+bool Sidebar::select_printer_across_multi_nozzle_mode(const std::string &preset_name, bool allow_canonical)
+{
+    auto &bundle = *wxGetApp().preset_bundle;
+    if (!multi_nozzle_diameter_mode_enabled(bundle.project_config))
+        return false;
+    const Preset *target = bundle.printers.find_preset(preset_name, false);
+    const Preset &current = bundle.printers.get_edited_preset();
+    Tab *printer_tab = wxGetApp().get_tab(Preset::TYPE_PRINTER);
+    // Studio (find_restorable_printer_preset): a single-diameter user/project printer of the same rack printer is
+    // a target too.
+    const Preset *target_base = target != nullptr ? bundle.printers.get_preset_base(*target) : nullptr;
+    const bool user_target = target != nullptr && !target->is_system && !target->is_default && target_base != nullptr &&
+        target_base->is_system && supports_multi_nozzle_diameter_mode(target_base->config) &&
+        !bundle.is_multi_nozzle_user_printer_preset(*target);
+    if (target == nullptr || printer_tab == nullptr || (!target->is_system && !user_target) ||
+        (target->name == current.name && !allow_canonical) ||
+        !supports_multi_nozzle_diameter_mode(target->config) ||
+        target->config.opt_string("printer_model") != current.config.opt_string("printer_model") ||
+        (!allow_canonical && target->is_system && target->config.opt_string("printer_variant") == canonical_multi_nozzle_printer_variant()))
+        return false;
+    const std::string name = target->name; // the mode switch reloads presets
+    if (apply_multi_nozzle_diameter_mode(false)) {
+        p->is_switching_diameter = true;
+        printer_tab->select_preset(name);
+        p->is_switching_diameter = false;
+        p->update_rack_panel();
+        p->update_nozzle_chips();
+    }
+    update_all_preset_comboboxes();
+    printer_tab->update_tab_ui();
+    return true;
+}
+
+bool Sidebar::switch_printer_multi_nozzle_mode(const std::string &preset_name, bool to_multi)
+{
+    auto &bundle = *wxGetApp().preset_bundle;
+    // Studio: the combo can be out of date; when the project is already in the mode of this printer the pick is an
+    // ordinary one.
+    if (to_multi == multi_nozzle_diameter_mode_enabled(bundle.project_config)) {
+        if (Tab *printer_tab = wxGetApp().get_tab(Preset::TYPE_PRINTER))
+            printer_tab->select_preset(preset_name);
+        return true;
+    }
+    if (!to_multi)
+        return select_printer_across_multi_nozzle_mode(preset_name, true);
+    // Studio (switch_multi_nozzle_diameter_mode(true, printer)): land on the picked printer, the canonical system
+    // printer or a multi-diameter user/project printer derived from it.
+    const bool switched = apply_multi_nozzle_diameter_mode(true, preset_name);
+    if (Tab *printer_tab = wxGetApp().get_tab(Preset::TYPE_PRINTER))
+        printer_tab->update_tab_ui();
+    return switched;
+}
+
+// Studio (Sidebar::sync_multi_nozzle_mode_from_project): after a project is opened the rack card, the mode pill
+// and the filament rows follow the mode the project was saved in.
+void Sidebar::sync_multi_nozzle_mode_from_project()
+{
+    auto &bundle = *wxGetApp().preset_bundle;
+    // A return point taken in the previous project must not be restored into this one.
+    p->saved_filament_nozzles = {};
+    if (!is_single_extruder_rack(bundle.printers.get_edited_preset().config))
+        return;
+    if (multi_nozzle_diameter_mode_enabled(bundle.project_config)) {
+        if (bundle.printers.get_edited_preset().config.opt_string("printer_variant") != canonical_multi_nozzle_printer_variant()) {
+            p->is_switching_diameter = true;
+            p->switch_diameter_to(canonical_multi_nozzle_printer_variant());
+            p->is_switching_diameter = false;
+        }
+        p->seed_unset_filament_nozzles();
+    }
+    p->update_rack_panel();
+    p->update_nozzle_chips();
+    if (p->m_panel_printer_content) p->m_panel_printer_content->Layout();
+    p->relayout_sidebar_content();
+}
+void Sidebar::open_rack_settings() { p->open_rack_settings(); }
 
 void Sidebar::update_mixed_filament_list()
 {
@@ -5491,7 +6280,8 @@ void Sidebar::update_filaments_area_height()
     // ORCA use a height with user preference
     auto left_sizer          = p->sizer_filaments->GetItem((size_t) 0)->GetSizer();
     auto combo_sizer         = left_sizer->GetItem((size_t) 0)->GetSizer();
-    int  preferred_rows      = std::ceil(0.5 * std::stoi(wxGetApp().app_config->get("filaments_area_preferred_count")));
+    // The preference counts filaments: two per row normally, one per row in multi-diameter mode.
+    int  preferred_rows      = std::ceil((p->filament_rows_single_column ? 1.0 : 0.5) * std::stoi(wxGetApp().app_config->get("filaments_area_preferred_count")));
     auto height_with_borders = combo_sizer->GetSize().GetHeight(); // gets height from sizer instead static numbers
     p->m_panel_filament_content->SetMaxSize(wxSize{-1, preferred_rows * height_with_borders});
 
@@ -5524,6 +6314,7 @@ void Sidebar::update_filaments_counter(bool force_layout)
 
 void Sidebar::msw_rescale()
 {
+    if (p->nozzle_card) p->nozzle_card->Rescale();
     SetMinSize(wxSize(39 * wxGetApp().em_unit(), -1));
     p->m_panel_printer_title->GetSizer()->SetMinSize(-1, 3 * wxGetApp().em_unit());
     p->m_panel_filament_title->GetSizer()
@@ -5629,6 +6420,7 @@ void Sidebar::msw_rescale()
 
 void Sidebar::sys_color_changed()
 {
+    if (p->nozzle_card) { wxGetApp().UpdateDarkUIWin(p->nozzle_card); p->nozzle_card->Rescale(); }
     wxWindowUpdateLocker noUpdates(this);
 
 #if 0
@@ -5740,6 +6532,8 @@ void Sidebar::jump_to_option(size_t selected)
 // BBS. Move logic from Plater::on_extruders_change() to Sidebar::on_filament_count_change().
 void Sidebar::on_filament_count_change(size_t num_filaments)
 {
+    // A slot added in multi-diameter mode takes its nozzle from the slot it was copied from.
+    p->seed_unset_filament_nozzles();
     // num_filaments counts every slot; mixed-color slots are virtual and get no combo of
     // their own (they are rendered by update_mixed_filament_list instead), so the physical
     // subset drives the combo list.
@@ -5763,6 +6557,7 @@ void Sidebar::on_filament_count_change(size_t num_filaments)
         recalc_filament_scroll_sizes();
         update_mixed_filament_list();
         update_dynamic_filament_list();
+        p->update_nozzle_chips();
         return;
     }
 
@@ -5793,6 +6588,7 @@ void Sidebar::on_filament_count_change(size_t num_filaments)
 
     // remove unused choices if any
     remove_unused_filament_combos(num_physical);
+    p->update_nozzle_chips(); // the new rows' chips, seeded above
 
     show_SEMM_buttons(); // ORCA
 
@@ -5821,26 +6617,14 @@ void Sidebar::on_filaments_delete(size_t filament_id)
         // delete UI item
         {
             const int last            = p->combos_filament.size() - 1;
-            auto      sizer_filaments = this->p->sizer_filaments->GetItem(last % 2)->GetSizer();
-            sizer_filaments->Remove(last / 2);
+            // Also drops the row's nozzle chip, which would otherwise stay behind without a sizer.
+            p->remove_last_filament_row();
 
-            PlaterPresetComboBox* to_delete_combox = p->combos_filament[filament_id];
             (*p->combos_filament[last]).Destroy();
             p->combos_filament.pop_back();
 
             // BBS:  filament double columns
-            auto sizer_filaments0 = this->p->sizer_filaments->GetItem((size_t) 0)->GetSizer();
-            auto sizer_filaments1 = this->p->sizer_filaments->GetItem(1)->GetSizer();
-            if (p->combos_filament.size() < 2) {
-                sizer_filaments1->Clear();
-            } else {
-                size_t c0 = sizer_filaments0->GetChildren().GetCount();
-                size_t c1 = sizer_filaments1->GetChildren().GetCount();
-                if (c0 < c1)
-                    sizer_filaments1->Remove(c1 - 1);
-                else if (c0 > c1)
-                    sizer_filaments1->AddStretchSpacer(1);
-            }
+            p->arrange_filament_rows();
         }
 
         show_SEMM_buttons(); // ORCA
@@ -6068,6 +6852,7 @@ void Sidebar::add_custom_filament(wxColour new_col, const std::string& preset_na
         rotate_ints("filament_map");
         rotate_ints("filament_nozzle_map");
         rotate_ints("filament_volume_map");
+        rotate_strings("filament_diameter_map");
         rotate_bools("filament_is_mixed");
         rotate_strings("filament_mixed_components");
         rotate_strings("filament_mixed_sublayer_ratios");
@@ -6233,10 +7018,13 @@ std::map<int, DynamicPrintConfig> Sidebar::build_filament_ams_list(MachineObject
     for (auto ams : list) {
         int ams_id   = std::stoi(ams.first);
         int extruder = ams.second->GetExtruderId() ? 0 : 0x10000; // Main (first) extruder at right
+        const bool is_ams_3p = ams.second->GetAmsType() == DevAmsType::ZMULTI_B;
         for (auto tray : ams.second->GetTrays()) {
-            int  slot_id = std::stoi(tray.first);
-            filament_ams_list.emplace(extruder + (ams_id * 4 + slot_id),
-                                      build_tray_config(*tray.second, get_ams_name(ams_id, slot_id), std::to_string(ams_id), std::to_string(slot_id)));
+            const int slot_id = std::stoi(tray.first);
+            const int tray_index = is_ams_3p ? AMS_3P_TRAY_INDEX_OFFSET + slot_id : ams_id * 4 + slot_id;
+            const std::string name = is_ams_3p ? into_u8(ams.second->GetDisplayName()) + "-" + std::to_string(slot_id + 1)
+                                               : get_ams_name(ams_id, slot_id);
+            filament_ams_list.emplace(extruder + tray_index, build_tray_config(*tray.second, name, ams.first, tray.first));
         }
     }
     return filament_ams_list;
@@ -7844,6 +8632,7 @@ struct Plater::priv
     void on_action_split_volumes(SimpleEvent&);
     void on_action_layersediting(SimpleEvent&);
     void on_create_filament(SimpleEvent &);
+    void update_inactive_filament_change_warning();
     void on_modify_filament(SimpleEvent &);
     void on_add_filament(SimpleEvent &);
     void on_delete_filament(SimpleEvent &);
@@ -8082,7 +8871,9 @@ Plater::priv::priv(Plater *q, MainFrame *main_frame)
         "wipe_tower_wall_type", "wipe_tower_extra_rib_length","wipe_tower_rib_width","wipe_tower_fillet_wall",
         "wipe_tower_filament",
         "best_object_pos",  "master_extruder_id",
-        "is_imex"
+        "is_imex",
+        // Picks the coordinate grid of hotend rack printers in set_bed_shape().
+        "handle_hotend_as_extruder"
         }))
     , sidebar(new Sidebar(q))
     , notification_manager(std::make_unique<NotificationManager>(q))
@@ -10192,6 +10983,7 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
                             } else {
                                 wxGetApp().plater()->sidebar().update_presets(Preset::TYPE_FILAMENT);
                             }
+                            wxGetApp().plater()->sidebar().sync_multi_nozzle_mode_from_project();
                             // The loaded project supplies nozzle_volume_type; refresh the sidebar
                             // nozzle-count badges against it.
                             if (auto *nozzle_volumes = wxGetApp().preset_bundle->project_config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type")) {
@@ -13554,6 +14346,8 @@ void Plater::priv::filament_preset_picked(int idx, const std::string& preset_nam
     if (combo != nullptr && item >= 0)
         combo->set_sync_badge(combo->GetFlag(item) == (int)PresetComboBox::FilamentAMSType::FROM_AMS);
     q->on_filament_change(idx);
+    // Studio (Plater::priv::on_select_preset): TPU usage notes when a slot of a rack printer is switched to TPU.
+    const bool show_tpu_tips = MultiNozzleTpuTipsDialog::should_show(preset_name);
 
     if (sidebar->is_multifilament()) {
         // Only update the plater UI for the 2nd and other filaments.
@@ -13595,6 +14389,12 @@ void Plater::priv::filament_preset_picked(int idx, const std::string& preset_nam
     for (auto plate : plate_list) {
          plate->update_slice_result_valid_state(false);
     }
+
+    if (show_tpu_tips)
+        q->CallAfter([this]() {
+            MultiNozzleTpuTipsDialog dlg(q);
+            dlg.ShowModal();
+        });
 }
 
 void Plater::priv::on_select_preset(wxCommandEvent &evt)
@@ -13660,9 +14460,21 @@ void Plater::priv::on_select_preset(wxCommandEvent &evt)
             }
             std::string old_preset_name = wxGetApp().preset_bundle->printers.get_edited_preset().name;
 
-            update_objects_position_when_select_preset([this, &preset_type, &preset_name]() {
+            const bool picked_printer_model = combo->is_selected_printer_model();
+            update_objects_position_when_select_preset([this, &preset_type, &preset_name, picked_printer_model]() {
                 wxWindowUpdateLocker noUpdates2(sidebar->filament_panel());
-                wxGetApp().get_tab(preset_type)->select_preset(preset_name);
+                // Studio: a user/project printer of the rack printer saved in the other multi-diameter mode switches
+                // the mode and lands on that preset.
+                PresetBundle *bundle      = wxGetApp().preset_bundle;
+                const Preset *picked      = bundle->printers.find_preset(preset_name, false);
+                const Preset *picked_base = picked != nullptr ? bundle->printers.get_preset_base(*picked) : nullptr;
+                const bool    picked_multi = picked != nullptr && bundle->is_multi_nozzle_user_printer_preset(*picked);
+                if (!picked_printer_model && picked != nullptr && !picked->is_system && !picked->is_default &&
+                    picked_base != nullptr && picked_base->is_system && supports_multi_nozzle_diameter_mode(picked_base->config) &&
+                    picked_multi != multi_nozzle_diameter_mode_enabled(bundle->project_config))
+                    sidebar->switch_printer_multi_nozzle_mode(preset_name, picked_multi);
+                else if (!sidebar->select_printer_across_multi_nozzle_mode(preset_name))
+                    wxGetApp().get_tab(preset_type)->select_preset(preset_name);
                 // update plater with new config
                 q->on_config_change(wxGetApp().preset_bundle->full_config());
             });
@@ -14073,6 +14885,8 @@ void Plater::priv::on_process_completed(SlicingProcessCompletedEvent &evt)
                                  (evt.export_failed() && printer_technology == ptFFF && this->background_process.finished());
         this->background_process.get_current_plate()->update_slice_result_valid_state(slice_valid);
     }
+    if (evt.success() && !evt.cancelled() && this->printer_technology == ptFFF)
+        update_inactive_filament_change_warning();
 
     //BBS: update the action button according to the current plate's status
     bool ready_to_slice = !this->partplate_list.get_curr_plate()->is_slice_result_valid();
@@ -14692,6 +15506,8 @@ void Plater::priv::on_plate_selected(SimpleEvent&)
 {
     BOOST_LOG_TRIVIAL(debug) << __FUNCTION__ << ":received plate selected event\n" ;
     sidebar->obj_list()->on_plate_selected(partplate_list.get_curr_plate_index());
+    // The nozzle notifications cover the filaments the current plate prints.
+    sidebar->update_incompatible_nozzle_notifications();
 }
 
 void Plater::priv::on_action_request_model_id(wxCommandEvent& evt)
@@ -15675,6 +16491,10 @@ void Plater::priv::set_bed_shape(const Pointfs       &shape,
         SCALING_FACTOR = SCALING_FACTOR_INTERNAL;
     else
         SCALING_FACTOR = SCALING_FACTOR_INTERNAL_LARGE_PRINTER;
+    // Hotend rack printers are sliced on the coordinate grid of Bambu Studio, as in the CLI.
+    // Read the edited printer preset: the plater config may not have received the printer keys yet at start-up.
+    if (const PresetBundle *bundle = wxGetApp().preset_bundle; bundle != nullptr)
+        SCALING_FACTOR = printer_scaling_factor(bundle->printers.get_edited_preset().config, SCALING_FACTOR);
 
     //BBS: add shape position
     Vec2d shape_position = partplate_list.get_current_shape_position();
@@ -15845,6 +16665,28 @@ void Plater::priv::on_action_layersediting(SimpleEvent&)
     }
     view3D->enable_layers_editing(!view3D->is_layers_editing_enabled());
     notification_manager->set_move_from_overlay(view3D->is_layers_editing_enabled());
+}
+
+// As Bambu Studio: filament changes set on the layer slider take no effect in multi-diameter mode, say so once the
+// plate carrying them is sliced.
+void Plater::priv::update_inactive_filament_change_warning()
+{
+    notification_manager->close_notification_of_type(NotificationType::BBLInactiveFilamentChange);
+
+    PartPlate *sliced_plate = background_process.get_current_plate();
+    if (sliced_plate == nullptr || sliced_plate != partplate_list.get_curr_plate())
+        return;
+    if (CustomGCode::tool_changes_active(wxGetApp().preset_bundle->project_config))
+        return;
+    const auto plate_custom_gcodes = model.plates_custom_gcodes.find(sliced_plate->get_index());
+    if (plate_custom_gcodes == model.plates_custom_gcodes.end())
+        return;
+    const auto &gcodes = plate_custom_gcodes->second.gcodes;
+    if (std::none_of(gcodes.begin(), gcodes.end(), [](const CustomGCode::Item &item) { return item.type == CustomGCode::ToolChange; }))
+        return;
+    notification_manager->push_notification(NotificationType::BBLInactiveFilamentChange,
+        NotificationManager::NotificationLevel::WarningNotificationLevel,
+        _u8L("Filament changes on this plate do not take effect in multi-diameter mode. They take effect again after switching to single-diameter mode."));
 }
 
 void Plater::priv::on_create_filament(SimpleEvent &)
@@ -16760,6 +17602,11 @@ int Plater::new_project(Ops::Prompts prompts, bool silent, const wxString& proje
         return wxID_CANCEL;
 
     // Only once the question has let the current project go: Cancel keeps them, and Save writes them to its file.
+    wxGetApp().preset_bundle->nozzle_inventory.close_project();
+    wxGetApp().preset_bundle->set_multi_nozzle_diameter_mode(false);
+    // Studio: the multi-diameter support gaps belong to the project, a new project starts on auto.
+    for (const char *opt_key : {"support_top_z_distance", "support_bottom_z_distance"})
+        wxGetApp().preset_bundle->project_config.set_key_value(project_support_z_distance_key(opt_key), new ConfigOptionFloat(-1));
     model().calib_pa_pattern.reset(nullptr);
     model().plates_custom_gcodes.clear();
 
@@ -22604,7 +23451,9 @@ void Plater::on_config_change(const DynamicPrintConfig &config)
             || opt_key == "bed_exclude_volumes" || opt_key == "extruder_bed_exclude_volumes" || opt_key == "extruder_offset"
             || opt_key == "bed_custom_texture" || opt_key == "bed_custom_model"
             || opt_key == "extruder_clearance_height_to_lid"
-            || opt_key == "extruder_clearance_height_to_rod") {
+            || opt_key == "extruder_clearance_height_to_rod"
+            // picks the coordinate grid in set_bed_shape()
+            || opt_key == "handle_hotend_as_extruder") {
             bed_shape_changed = true;
             update_scheduled = true;
         }
@@ -24291,6 +25140,10 @@ void Plater::open_filament_map_setting_dialog(wxCommandEvent &evt)
     int value = evt.GetInt(); //1 means from gcode view
     bool need_slice = value ==1;  // If from gcode view, should slice
 
+    // Bambu Studio: a hotend rack with nothing to group has no grouping dialog.
+    if (curr_plate == nullptr || should_skip_filament_grouping(wxGetApp().preset_bundle->full_config()))
+        return;
+
     const auto& project_config = wxGetApp().preset_bundle->project_config;
     auto filament_colors = config()->option<ConfigOptionStrings>("filament_colour")->values;
     auto filament_types = config()->option<ConfigOptionStrings>("filament_type")->values;
@@ -24303,6 +25156,10 @@ void Plater::open_filament_map_setting_dialog(wxCommandEvent &evt)
     if (plate_filament_volume_maps.size() != filament_colors.size())
         plate_filament_volume_maps.resize(filament_colors.size(), 0);
 
+    // Bambu Studio: a rack printer keeps the AMS group of the manual grouping in the plate's filament_nozzle_map.
+    auto plate_filament_nozzle_maps = curr_plate->get_filament_nozzle_maps();
+    plate_filament_nozzle_maps.resize(filament_colors.size(), 0);
+
     FilamentMapDialog filament_dlg(this,
         filament_colors,
         filament_types,
@@ -24311,7 +25168,9 @@ void Plater::open_filament_map_setting_dialog(wxCommandEvent &evt)
         curr_plate->get_extruders(true),
         plate_filament_map_mode,
         this->get_machine_sync_status(),
-        false
+        false,
+        false,
+        plate_filament_nozzle_maps
     );
 
     if (filament_dlg.ShowModal() == wxID_OK) {
@@ -24328,14 +25187,25 @@ void Plater::open_filament_map_setting_dialog(wxCommandEvent &evt)
             curr_plate->set_filament_map_mode(new_map_mode);
         }
 
+        std::vector<int> new_filament_nozzle_maps = filament_dlg.get_filament_nozzle_maps();
+        bool             nozzle_maps_changed      = false;
         if (new_map_mode == fmmManual){
             curr_plate->set_filament_maps(new_filament_maps);
             curr_plate->set_filament_volume_maps(new_filament_volume_maps);
+            if (!new_filament_nozzle_maps.empty()) {
+                // Only a filament moved to the other group regroups the plate; the engine picks the fixed nozzles.
+                const int ams_idx   = rack_ams_nozzle_idx(wxGetApp().preset_bundle->full_config());
+                nozzle_maps_changed = new_filament_nozzle_maps.size() != plate_filament_nozzle_maps.size() ||
+                    !std::equal(new_filament_nozzle_maps.begin(), new_filament_nozzle_maps.end(), plate_filament_nozzle_maps.begin(),
+                                [ams_idx](int a, int b) { return (a == ams_idx) == (b == ams_idx); });
+                curr_plate->set_filament_nozzle_maps(new_filament_nozzle_maps);
+            }
         }
 
         bool need_invalidate = (old_map_mode != new_map_mode ||
                                 old_filament_maps != new_filament_maps ||
-                                old_filament_volume_maps != new_filament_volume_maps);
+                                old_filament_volume_maps != new_filament_volume_maps ||
+                                nozzle_maps_changed);
 
         if (need_invalidate) {
             if (need_slice) {

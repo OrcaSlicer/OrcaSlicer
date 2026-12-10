@@ -109,6 +109,13 @@ public:
 
     static Flow new_from_config_width(FlowRole role, const ConfigOptionFloatOrPercent &width, float nozzle_diameter, float height);
 
+    static double extrusion_width_for_nozzle(const ConfigOptionFloatOrPercent &width, float preset_nozzle_diameter, float nozzle_diameter, bool multi_diameter);
+    static Flow new_from_config_width(FlowRole role, const ConfigOptionFloatOrPercent &width, float preset_nozzle_diameter, float nozzle_diameter, float height, bool multi_diameter);
+    // Studio: the width `opt_key` (0 falls back to line_width, then to the automatic width) resolves to on a nozzle of
+    // nozzle_diameter, as the engine resolves it. Shown by the per-nozzle rows of the print settings.
+    static double resolve_extrusion_width_for_nozzle(const std::string &opt_key, const ConfigOptionResolver &config,
+                                                     float preset_nozzle_diameter, float nozzle_diameter, bool multi_diameter);
+
     // Spacing of extrusions with rounded extrusion model.
     static float rounded_rectangle_extrusion_spacing(float width, float height);
     // Width of extrusions with rounded extrusion model.
@@ -141,6 +148,12 @@ private:
     bool        m_bridge { false };
 };
 
+// Nozzle a support filament prints with. Multi-diameter mode: an automatic support filament (0) of a plate printing
+// with one nozzle diameter prints with that nozzle.
+extern float support_nozzle_diameter(const PrintObject *object, int filament_id);
+// Multi-diameter mode: the line width the support generators filter overhangs and thin areas with, authored for
+// the preset nozzle and scaled to the nozzle of the support filament (as Bambu Studio).
+extern double multi_diameter_support_detection_width(const PrintObject *object);
 extern Flow support_material_flow(const PrintObject* object, float layer_height = 0.f);
 extern Flow support_transition_flow(const PrintObject *object); //BBS
 extern Flow support_material_1st_layer_flow(const PrintObject *object, float layer_height = 0.f);

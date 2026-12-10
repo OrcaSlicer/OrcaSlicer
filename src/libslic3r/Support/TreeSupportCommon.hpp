@@ -13,6 +13,7 @@
 #include "../Polygon.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/Slicing.hpp"
+#include "libslic3r/AdaptiveLayerMerge.hpp"
 #include "libslic3r/Print.hpp"
 #include "libslic3r/Flow.hpp"
 #include "libslic3r/Point.hpp"
@@ -71,8 +72,15 @@ struct TreeSupportMeshGroupSettings {
             external_perimeter_width = std::max<coordf_t>(external_perimeter_width, region.flow(print_object, frExternalPerimeter, config.layer_height).width());
         }
 
-        this->layer_height              = scaled<coord_t>(config.layer_height.value);
+        // The tree grows one object layer per step, and multi-diameter slicing cuts the layer height of the preset
+        // into layer_grid_subdivision object layers. Every per-layer increment below is derived from this.
+        const bool multi_diameter       = print_object.print()->uses_multiple_nozzle_diameters();
+        // A plate sliced straight for one nozzle diameter grows the tree by that nozzle's layer height.
+        this->layer_height              = scaled<coord_t>(multi_nozzle_diameter_mode_enabled(print_object.print()->full_print_config()) ?
+            slicing_params.layer_height : config.layer_height.value);
         this->resolution                = scaled<coord_t>(print_config.resolution.value);
+        // Hotend rack printers grow the organic tree as Bambu Studio 2.9.2 does.
+        this->rack_printer              = print_config.handle_hotend_as_extruder.value;
         // Arache feature
         this->min_feature_size          = scaled<coord_t>(config.min_feature_size.value);
         // +1 makes the threshold inclusive
@@ -90,6 +98,24 @@ struct TreeSupportMeshGroupSettings {
         // Separation of interfaces, it is likely smaller than support_xy_distance.
         this->support_xy_distance_overhang = std::min(this->support_xy_distance, scaled<coord_t>(0.5 * external_perimeter_width));
         this->support_top_distance      = scaled<coord_t>(slicing_params.gap_support_object);
+        // Multi-diameter (Bambu Studio): the gap follows the nozzle printing the overhang. One gap serves the whole
+        // object here, so take the largest region gap, capped at 0.2 mm as it also applies to the fine regions.
+        // A zero gap is the soluble interface contract and is never replaced, and neither is a gap the user set.
+        if (multi_diameter && slicing_params.gap_support_object > EPSILON && ! print_object.support_top_z_fixed()) {
+            static constexpr double max_organic_top_gap = 0.2;
+            double top_gap = 0.;
+            for (size_t region_id = 0; region_id < print_object.num_printing_regions(); ++ region_id) {
+                const PrintRegionConfig &region_config = print_object.printing_region(region_id).config();
+                const double nozzle = std::max(nozzle_diameter_for_filament(print_config, unsigned(region_config.outer_wall_filament_id.value)),
+                                               nozzle_diameter_for_filament(print_config, unsigned(region_config.internal_solid_filament_id.value)));
+                top_gap = std::max(top_gap, std::min(double(support_top_z_for_nozzle(nozzle)), max_organic_top_gap));
+            }
+            if (top_gap > EPSILON) {
+                // The collision is built from whole object layers, see TreeModelVolumes.
+                top_gap = std::ceil(top_gap / slicing_params.layer_height - EPSILON) * slicing_params.layer_height;
+                this->support_top_distance = scaled<coord_t>(top_gap);
+            }
+        }
         this->support_bottom_distance   = scaled<coord_t>(slicing_params.gap_object_support);
         this->support_roof_enable       = config.support_interface_top_layers.value > 0;
         this->support_roof_layers       = config.support_interface_top_layers.value;
@@ -189,6 +215,9 @@ struct TreeSupportMeshGroupSettings {
     // Support Pattern
     // The pattern of the support structures of the print. The different options available result in sturdy or easy to remove support.
     SupportMaterialPattern          support_pattern                         { smpRectilinear };
+    // Hotend rack printer (Bambu Lab P3C): the organic tree follows Bambu Studio 2.9.2. The trunks are not
+    // flared towards the bed while they are routed, they get a short plate foot when they are sliced.
+    bool                            rack_printer                            { false };
     // Support Line Distance
     // Distance between the printed support structure lines. This setting is calculated by the support density.
     coord_t                         support_line_spacing                    { scaled<coord_t>(2.66 - 0.4) };
@@ -341,7 +370,7 @@ public:
         if (slicing_params.raft_layers() > 0) {
             // Fill in raft_layers with the heights of the layers below the first object layer.
             // First layer
-            double z = slicing_params.first_print_layer_height;
+            double z = slicing_params.raft_first_layer_height;
             this->raft_layers.emplace_back(z);
             // Raft base layers
             for (size_t i = 1; i < slicing_params.base_raft_layers; ++ i) {

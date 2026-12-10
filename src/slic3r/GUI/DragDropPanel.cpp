@@ -355,7 +355,7 @@ void DragDropPanel::NotifyDragDropCompleted()
     wxWindow *parent = GetParent();
     while (parent) {
         auto name = parent->GetName();
-        if (name == wxT("FilamentMapManualPanel")) {
+        if (name == wxT("FilamentMapManualPanel") || name == wxT("FilamentMapMultiNozzlePanel")) {
             parent->GetEventHandler()->ProcessEvent(event);
             break;
         }
@@ -621,7 +621,8 @@ std::vector<int> SeparatedDragDropPanel::GetTPUHighFlowFilaments() const
     const int right_eid = 1;
     if (nozzle_volumes->values.size() > right_eid) {
         int volume_type = nozzle_volumes->values[right_eid];
-        if (volume_type == static_cast<int>(NozzleVolumeType::nvtTPUHighFlow)) {
+        if (volume_type == static_cast<int>(NozzleVolumeType::nvtTPUHighFlow) ||
+            volume_type == static_cast<int>(NozzleVolumeType::nvtTPU285)) {
             return m_unified_panel->GetAllFilaments();
         }
     }

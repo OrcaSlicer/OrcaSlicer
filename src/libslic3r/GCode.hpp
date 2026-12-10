@@ -141,9 +141,16 @@ public:
     }
 
     std::string prime(GCode &gcodegen);
+    // Print z of the first layer the compacted tower really prints, 0 when the tower is not compacted.
+    double compacted_tower_base_z() const;
     void next_layer() { ++ m_layer_idx; m_tool_change_idx = 0; m_layer_joined = false; }
     // The next object layer joined the current tower layer, so its purges print down at that layer's z.
     void join_layer() { m_layer_joined = true; }
+    // Multi-diameter mode: the tower printed nothing at this layer, it is part of a slab printed above.
+    bool layer_without_tower() const {
+        return m_print_config->multi_nozzle_diameter_mode.value && m_layer_idx >= 0 &&
+               m_layer_idx < (int) m_tool_changes.size() && m_tool_changes[m_layer_idx].empty();
+    }
     std::string tool_change(GCode &gcodegen, int extruder_id, bool finish_layer);
     bool is_empty_wipe_tower_gcode(GCode &gcodegen, int extruder_id, bool finish_layer);
     std::string finalize(GCode &gcodegen);
@@ -606,17 +613,25 @@ protected:
     // Adaptive PA last set flow to enable issuing of PA change commands when adaptive PA for overhangs
     // is enabled
     double          m_last_mm3_mm = 0;
+    // Rack printers: the speeds of the overhang walls before and after the wall path being extruded, 0 for none.
+    // Set by extrude_loop() for the speed transition of Bambu Studio (smooth_speed_discontinuity_area).
+    double          m_rack_smooth_prev_speed = 0;
+    double          m_rack_smooth_next_speed = 0;
     // Orca: Adaptive PA code segment end
 
     // Extruding multiple objects with soluble / non-soluble / combined supports
     // on a multi-material printer, trying to minimize tool switches.
     // Following structures sort extrusions by the extruder ID, by an order of objects and object islands.
+    // Set from ObjectByExtruder::support_transition_with_interface for extrude_support().
+    bool m_support_transition_with_interface { false };
     struct ObjectByExtruder
     {
         ObjectByExtruder() : support(nullptr), support_extrusion_role(erNone) {}
         const ExtrusionEntityCollection  *support;
         // erSupportMaterial / erSupportMaterialInterface / erSupportTransition or erMixed.
         ExtrusionRole                     support_extrusion_role;
+        // Multi-diameter mode: the transition layer is extruded with the support interface, not with the base.
+        bool                              support_transition_with_interface { false };
 
         struct Island
         {
@@ -921,6 +936,14 @@ protected:
     
     // Heights (print_z) at which each grouped skirt has already been extruded.
     std::vector<std::vector<coordf_t>>   m_skirt_group_done;
+    // Multi-diameter mode: the filament that printed the last skirt layer of each group, and the loops decided
+    // for the layer at decided_z (the decision is taken once per layer, before the filament that prints it is up).
+    struct MultiDiameterSkirtState {
+        unsigned int last_filament { (unsigned int)-1 };
+        coordf_t     decided_z { -1. };
+        std::map<unsigned int, std::pair<size_t, size_t>> loops;
+    };
+    std::vector<MultiDiameterSkirtState> m_skirt_group_multi_diameter;
     // Has the brim been extruded already? Brim is being extruded only for the first object of a multi-object print.
     bool                                m_brim_done;
     // Flag indicating whether the nozzle temperature changes from 1st to 2nd layer were performed.
@@ -965,6 +988,10 @@ protected:
         VecOfPoints              objects_instances_shift;
     } m_overhang_layers_cache;
     unsigned int m_toolchange_count;
+    // Rack printers (handle_hotend_as_extruder): the filament each hotend holds, as Bambu Studio's
+    // GCodeProcessor::get_nozzle_status(). A swap to a hotend that already holds the filament flushes nothing.
+    MultiNozzleUtils::NozzleStatusRecorder m_rack_nozzle_status;
+    void record_rack_nozzle_filament(int filament_id);
     coordf_t m_nominal_z;
     // Mixed-color sublayer state. Non-zero only while emitting a mixed slot's sub-layer:
     // scales extrusion flow to the sub-layer's share of the nominal layer height, and
@@ -1034,6 +1061,32 @@ protected:
     // On the first printing layer. This flag triggers first layer speeds.
     //BBS
     bool    on_first_layer() const { return m_layer != nullptr && m_layer->id() == 0 && abs(m_layer->bottom_z()) < EPSILON; }
+    // Whether the first layer temperatures still apply. Multi-diameter mode extrudes a nozzle's bed-contact
+    // band on the top grid layer of that band, so the first layer phase lasts up to the highest such layer.
+    bool    in_first_layer_phase() const {
+        if (m_multi_diameter_first_band_z > 0. && m_layer != nullptr)
+            return m_layer->print_z <= m_multi_diameter_first_band_z + EPSILON;
+        return on_first_layer();
+    }
+    // Multi-diameter: print_z of the highest layer extruding a band that rests on the bed, 0 when the mode is off.
+    double  m_multi_diameter_first_band_z { 0. };
+    // Multi-diameter: the same per filament (0-based), 0 for a filament that prints nothing onto the bed.
+    std::vector<double> m_multi_diameter_filament_first_band_z;
+    // Multi-diameter: filaments that left their first layer temperature at a layer change.
+    std::set<unsigned int> m_nozzle_temp_transition_done;
+public:
+    // Whether this filament still prints with its first layer temperature (after Bambu Studio 2.9.2): until the
+    // top of its own highest bed-contact band. A filament that never touches the bed, and every filament
+    // outside multi-diameter mode, is in the phase on the first layer only.
+    bool    filament_in_first_layer_phase(unsigned int filament_id) const {
+        if (m_multi_diameter_first_band_z <= 0.)
+            return this->on_first_layer();
+        if (m_layer == nullptr)
+            return false;
+        const double band_z = filament_id < m_multi_diameter_filament_first_band_z.size() ? m_multi_diameter_filament_first_band_z[filament_id] : 0.;
+        return band_z > EPSILON ? m_layer->print_z <= band_z + EPSILON : this->on_first_layer();
+    }
+protected:
     // Per-point first-layer test.  On a belt printer the result depends on the
     // supplied slicing-frame point (its height above the belt); otherwise we
     // delegate to the legacy per-layer test.  This is the entry point used by

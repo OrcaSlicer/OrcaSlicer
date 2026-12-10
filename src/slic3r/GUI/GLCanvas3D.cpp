@@ -13874,7 +13874,9 @@ void GLCanvas3D::_set_warning_notification(EWarning warning, bool state)
                     return false;
                 };
                 // Only Bambu printers can regroup; without the link the callback is unreachable.
-                const std::string regroup = wxGetApp().preset_bundle->is_bbl_vendor() ? _u8L("Click here to regroup") : "";
+                // Nor can a hotend rack with nothing to group (Bambu Studio: should_skip_filament_grouping).
+                const std::string regroup = wxGetApp().preset_bundle->is_bbl_vendor() &&
+                                            !should_skip_filament_grouping(wxGetApp().preset_bundle->full_config()) ? _u8L("Click here to regroup") : "";
                 notification_manager.push_slicing_customize_error_notification(NotificationType::BBLFilamentPrintableError, NotificationLevel::ErrorNotificationLevel, text,  regroup, callback);
             }
             else

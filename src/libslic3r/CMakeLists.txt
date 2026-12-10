@@ -167,6 +167,8 @@ set(lisbslic3r_sources
     Fill/FillSpiralInset.hpp
     Fill/FillConcentricInternal.cpp
     Fill/FillConcentricInternal.hpp
+    Fill/FillFloatingConcentric.cpp
+    Fill/FillFloatingConcentric.hpp
     Fill/FillCornerSmoothing.cpp
     Fill/FillCornerSmoothing.hpp
     Fill/Fill.cpp
@@ -210,6 +212,10 @@ set(lisbslic3r_sources
     TextureToColor/TextureToColor.cpp
     TextureToColor/ColorUtils.hpp
     TextureToColor/ColorUtils.cpp
+    AdaptiveLayerMerge.cpp
+    AdaptiveLayerMerge.hpp
+    SupportMergePlan.cpp
+    SupportMergePlan.hpp
     Flow.cpp
     Flow.hpp
     FlushVolCalc.cpp
@@ -315,6 +321,8 @@ set(lisbslic3r_sources
     GCode/WipeTower.cpp
     GCode/WipeTower.hpp
     GCode/WipeTowerEstimate.cpp
+    GCode/WipeTowerMultiDiameter.cpp
+    GCode/WipeTowerMultiDiameter.hpp
     GCode/WipeTowerEstimate.hpp
     GCodeWriter.cpp
     GCodeWriter.hpp
@@ -439,6 +447,8 @@ set(lisbslic3r_sources
     PrintBase.hpp
     MaterialType.cpp
     MaterialType.hpp
+    NozzleInventory.cpp
+    NozzleInventory.hpp
     PrintConfig.cpp
     PrintConfig.hpp
     Print.cpp
@@ -518,6 +528,10 @@ set(lisbslic3r_sources
     Support/TreeSupportCommon.hpp
     Support/TreeSupport.cpp
     Support/TreeSupport.hpp
+    Support/TreeSupportBS.cpp
+    Support/TreeSupportBS.hpp
+    Support/TreeSupportBSCompat.hpp
+    Support/SupportParametersBS.hpp
     SurfaceCollection.cpp
     SurfaceCollection.hpp
     Surface.cpp

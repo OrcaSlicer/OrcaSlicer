@@ -4,6 +4,24 @@ project(libslic3r_gui)
 include(PrecompiledHeader)
 
 set(SLIC3R_GUI_SOURCES
+    GUI/ExtruderHelpers.cpp
+    GUI/ExtruderHelpers.hpp
+    GUI/ExtruderPanel.cpp
+    GUI/ExtruderPanel.hpp
+    GUI/ExtruderPanelGroup.cpp
+    GUI/ExtruderPanelGroup.hpp
+    GUI/Widgets/NozzleDetailPopup.cpp
+    GUI/Widgets/NozzleDetailPopup.hpp
+    GUI/Widgets/NozzleAmsRow.cpp
+    GUI/Widgets/NozzleAmsRow.hpp
+    GUI/Widgets/NozzleSettingsCardDialog.cpp
+    GUI/Widgets/NozzleSettingsCardDialog.hpp
+    GUI/Widgets/NozzleChipButton.cpp
+    GUI/Widgets/NozzleChipButton.hpp
+    GUI/Widgets/NozzleVariantSwitcher.cpp
+    GUI/Widgets/NozzleVariantSwitcher.hpp
+    GUI/Widgets/PillView.cpp
+    GUI/Widgets/PillView.hpp
     GUI/Widgets/AnimaController.hpp
     GUI/Widgets/AnimaController.cpp
     Config/Snapshot.cpp
@@ -395,6 +413,8 @@ set(SLIC3R_GUI_SOURCES
     GUI/FilamentMapPanel.hpp
     GUI/FilamentMapDialog.cpp
     GUI/FilamentMapDialog.hpp
+    GUI/MultiNozzleTpuTipsDialog.cpp
+    GUI/MultiNozzleTpuTipsDialog.hpp
     GUI/IconManager.cpp
     GUI/IconManager.hpp
     GUI/IMEXFilamentPickerPopover.cpp

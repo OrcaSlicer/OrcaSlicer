@@ -564,10 +564,23 @@ void PrintObjectSupportMaterial::generate(PrintObject &object)
 //    intermediate_layers.clear();
 //    interface_layers.clear();
 
+    // Multi-diameter mode (Bambu Studio): merge the support areas into slabs a coarse nozzle can extrude. This
+    // has to run before generate_support_layers() installs them, because that is where the Z ladder is frozen.
+    SupportMergeResult merge_result;
+    const bool multi_diameter = object.print()->uses_multiple_nozzle_diameters();
+    if (multi_diameter)
+        merge_support_layers_multi_diameter(object, m_support_params, m_slicing_params, raft_layers,
+            bottom_contacts, top_contacts, intermediate_layers, interface_layers, base_interface_layers,
+            merge_result.planned_filaments, merge_result.planned_interface_filaments,
+            merge_result.planned_base_heights, merge_result.planned_interface_heights);
+
 #ifdef SLIC3R_DEBUG
     SupportGeneratorLayersPtr layers_sorted =
 #endif // SLIC3R_DEBUG
     generate_support_layers(object, raft_layers, bottom_contacts, top_contacts, intermediate_layers, interface_layers, base_interface_layers);
+
+    if (multi_diameter)
+        apply_support_merge_result(object, merge_result);
 
     BOOST_LOG_TRIVIAL(info) << "Support generator - Generating tool paths";
 
@@ -2211,7 +2224,9 @@ SupportGeneratorLayersPtr PrintObjectSupportMaterial::top_contact_layers(
 
     // check if the sharp tails should be extended higher
     bool detect_first_sharp_tail_only = false;
-    const coordf_t extrusion_width = m_object_config->line_width.get_abs_value(nozzle_diameter_for_filament(object.print()->config(), object.config().support_interface_filament, object.print()->is_BBL_printer()));
+    const coordf_t extrusion_width = multi_nozzle_diameter_mode_enabled(object.print()->full_print_config()) ?
+        multi_diameter_support_detection_width(&object) :
+        m_object_config->line_width.get_abs_value(nozzle_diameter_for_filament(object.print()->config(), object.config().support_interface_filament, object.print()->is_BBL_printer()));
     const coordf_t extrusion_width_scaled = scale_(extrusion_width);
     if (is_auto(m_object_config->support_type.value) && g_config_support_sharp_tails && !detect_first_sharp_tail_only) {
         for (size_t layer_nr = layer_id_start; layer_nr < num_layers; layer_nr++) {
