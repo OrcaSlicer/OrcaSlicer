@@ -9302,7 +9302,9 @@ void PrintConfigDef::init_fff_params()
     // filament_prime_volume_nc on a hotend/nozzle change. Type2 uses prime_volume instead.
     def           = this->add("filament_prime_volume", coFloats);
     def->label    = L("Filament change");
-    def->tooltip  = L("The volume of material required to prime the extruder on the tower, excluding a hotend change.");
+    def->tooltip  = L("How much of this filament is extruded on the prime tower after a change to it, so that it flows steadily "
+                      "before it prints on the part. Used for every change that keeps the hotend, including a change of extruder. "
+                      "The flushing volumes, which clear out the previous filament, are set separately.");
     def->sidetext = L("mm³");
     def->min      = 1.0;
     def->mode     = comSimple;
@@ -9310,7 +9312,9 @@ void PrintConfigDef::init_fff_params()
 
     def           = this->add("filament_prime_volume_nc", coFloats);
     def->label    = L("Hotend change");
-    def->tooltip  = L("The volume of material required to prime the extruder for a hotend change on the tower.");
+    def->tooltip  = L("How much of this filament is extruded on the prime tower after the extruder changes to another hotend for it, "
+                      "so that the new hotend flows steadily before it prints on the part. "
+                      "Used instead of the filament change volume on printers that swap hotends.");
     def->sidetext = L("mm³");
     def->min      = 1.0;
     def->mode     = comSimple;
