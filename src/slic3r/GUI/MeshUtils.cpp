@@ -166,7 +166,10 @@ void MeshClipper::render_contour(const ColorRGBA& color, const std::vector<size_
             if (ignore_idxs && std::binary_search(ignore_idxs->begin(), ignore_idxs->end(), i))
                 continue;
             CutIsland& isl = m_result->cut_islands[i];
-            isl.model_expanded.set_color(isl.disabled ? ColorRGBA(1.f, 0.f, 0.f, 1.f) : color);
+            // ---- Bounded cut: only a face outside the cut area is disabled, and it is outlined grey, not red,
+            // because red marks a cut that cannot be done.
+            isl.model_expanded.set_color(isl.disabled ? ColorRGBA(0.5f, 0.5f, 0.5f, 1.f) : color);
+            // ---- Bounded cut end
             isl.model_expanded.render();
         }
         shader->stop_using();

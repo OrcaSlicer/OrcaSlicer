@@ -634,6 +634,130 @@ TEST_CASE("Bounded cut of a U through one leg leaves the other leg attached", "[
     CHECK(std::abs(std::abs(its_volume(upper)) - 2.5 * CELL * CELL * CELL) < 1e-2);
 }
 
+TEST_CASE("Bounded cut through a row of mesh vertices still welds the shells outside the area", "[Cut][Bounded]")
+{
+    // The plane runs exactly along the voxel grid, so every cut face is bounded by existing mesh edges, and the cap
+    // triangulation can leave zero area faces along a straight run of edge vertices.
+    Model             model;
+    std::vector<Cell> cells;
+    add_box(cells, 0, 6, 0, 3, 0, 1); // base
+    add_box(cells, 0, 0, 0, 3, 2, 5); // left leg
+    add_box(cells, 6, 6, 0, 3, 2, 5); // right leg
+    ModelObject* object = add_voxel_object(model, cells);
+
+    const Transform3d cut_matrix = plane_at(4. * CELL);
+    BoundedRun        run;
+    plan_run(run, *object, cut_matrix, rect_mm(-1., -1., 6., 21.));
+    REQUIRE(run.plan.separates);
+
+    Cut cut(run.split, 0, cut_matrix, ModelObjectCutAttribute::KeepUpper | ModelObjectCutAttribute::KeepLower);
+    const ModelObjectPtrs& objects = cut_bounded(cut, *object, run);
+    CHECK(cut.weld_fallbacks() == 0);
+    REQUIRE(objects.size() == 2);
+
+    const indexed_triangle_set upper = solid_of(*objects[0]);
+    const indexed_triangle_set lower = solid_of(*objects[1]);
+    CHECK(its_num_open_edges(upper) == 0);
+    CHECK(its_number_of_patches(upper) == 1);
+    CHECK(its_num_open_edges(lower) == 0);
+    CHECK(its_number_of_patches(lower) == 1);
+    CHECK(std::abs(std::abs(its_volume(upper)) - 8. * CELL * CELL * CELL) < 1e-2);
+}
+
+TEST_CASE("Bounded cut through mesh vertices of an object placed on the bed still welds", "[Cut][Bounded]")
+{
+    // As loaded in the app: the mesh is centred on its volume origin and the instance sits off the world origin,
+    // so the vertices on the plane are only on it to within float rounding.
+    Model             model;
+    std::vector<Cell> cells;
+    add_box(cells, 0, 6, 0, 3, 0, 1); // base
+    add_box(cells, 0, 0, 0, 3, 2, 5); // left leg
+    add_box(cells, 6, 6, 0, 3, 2, 5); // right leg
+    ModelObject* object = add_voxel_object(model, cells);
+    object->center_around_origin();
+    const Vec3d at(128.37, 91.13, 15.);
+    object->instances.front()->set_offset(at);
+
+    // The plane goes through the bounding box centre, as the gizmo places it, at the height of a row of vertices.
+    // As in GLGizmoCut3D::get_cut_matrix(), the cut matrix is taken relative to the instance offset.
+    const BoundingBoxf3 bb         = object->instance_bounding_box(0);
+    const Vec3d         center     = Vec3d(bb.center().x(), bb.center().y(), bb.min.z() + 4. * CELL);
+    const Transform3d   cut_matrix = Geometry::translation_transform(center - object->instances.front()->get_offset());
+    const double        half_x     = 0.5 * bb.size().x();
+    BoundedRun          run;
+    plan_run(run, *object, cut_matrix, rect_mm(-half_x - 1.5, -20., -half_x + CELL + 1.5, 20.));
+    REQUIRE(run.plan.separates);
+
+    Cut cut(run.split, 0, cut_matrix, ModelObjectCutAttribute::KeepUpper | ModelObjectCutAttribute::KeepLower);
+    const ModelObjectPtrs& objects = cut_bounded(cut, *object, run);
+    CHECK(cut.weld_fallbacks() == 0);
+    REQUIRE(objects.size() == 2);
+
+    const indexed_triangle_set upper = solid_of(*objects[0]);
+    const indexed_triangle_set lower = solid_of(*objects[1]);
+    CHECK(its_num_open_edges(upper) == 0);
+    CHECK(its_number_of_patches(upper) == 1);
+    CHECK(its_num_open_edges(lower) == 0);
+    CHECK(its_number_of_patches(lower) == 1);
+    CHECK(std::abs(std::abs(its_volume(upper)) - 8. * CELL * CELL * CELL) < 1e-2);
+}
+
+TEST_CASE("Bounded cut weld drops the zero area faces a cap fan leaves along a straight edge", "[Cut][Bounded]")
+{
+    // A 20 mm square cut through a row of vertices, its walls split every 5 mm, both caps closed by a fan from the
+    // middle of one side, as the cap triangulation can do: the fan's first and last faces have no area.
+    auto half_box = [](bool upper) {
+        std::vector<Cell> cells;
+        add_box(cells, 0, 3, 0, 3, upper ? 0 : -2, upper ? 1 : -1);
+        indexed_triangle_set its = voxel_mesh(cells).its;
+        its.indices.erase(std::remove_if(its.indices.begin(), its.indices.end(),
+                                         [&its](const stl_triangle_vertex_indices& f) {
+                                             return its.vertices[f[0]].z() == 0.f && its.vertices[f[1]].z() == 0.f &&
+                                                    its.vertices[f[2]].z() == 0.f;
+                                         }),
+                          its.indices.end());
+        // The outline at z = 0, counterclockwise seen from above, starting in the middle of the side y = 0.
+        std::vector<Vec2f> outline;
+        for (int x = 2; x < 4; ++x) outline.emplace_back(x * CELL, 0.f);
+        for (int y = 0; y < 4; ++y) outline.emplace_back(4 * CELL, y * CELL);
+        for (int x = 4; x > 0; --x) outline.emplace_back(x * CELL, 4 * CELL);
+        for (int y = 4; y > 0; --y) outline.emplace_back(0.f, y * CELL);
+        for (int x = 0; x < 2; ++x) outline.emplace_back(x * CELL, 0.f);
+        std::vector<int> loop;
+        for (const Vec2f& p : outline) {
+            const auto it = std::find(its.vertices.begin(), its.vertices.end(), Vec3f(p.x(), p.y(), 0.f));
+            REQUIRE(it != its.vertices.end());
+            loop.push_back(int(it - its.vertices.begin()));
+        }
+        // The upper box is closed from below, so its cap faces down; the lower one's faces up.
+        for (size_t i = 1; i + 1 < loop.size(); ++i)
+            its.indices.emplace_back(loop[0], upper ? loop[i + 1] : loop[i], upper ? loop[i] : loop[i + 1]);
+        its_compactify_vertices(its);
+        return its;
+    };
+
+    Model        model;
+    ModelObject* object = model.add_object();
+    object->add_volume(TriangleMesh(half_box(true)));
+    object->add_volume(TriangleMesh(half_box(false)));
+    object->add_instance();
+    for (const ModelVolume* v : object->volumes)
+        REQUIRE(its_num_open_edges(v->mesh().its) == 0);
+
+    // The cut area is away from the face, so the two halves are rejoined.
+    const Transform3d    cut_matrix = Transform3d::Identity();
+    const BoundedCutPlan plan       = plan_bounded_cut(*object, 0, cut_matrix, rect_mm(100., 100., 110., 110.));
+    REQUIRE(plan.contours.size() == 1);
+    CHECK(plan.contours.front().cls == CapClass::Outside);
+    REQUIRE(plan.weld_groups.size() == 1);
+
+    CHECK(weld_rejoined_shells(*object, plan, 0, cut_matrix) == 0);
+    const indexed_triangle_set& welded = object->volumes[plan.weld_groups.front().front()]->mesh().its;
+    CHECK(its_num_open_edges(welded) == 0);
+    CHECK(its_number_of_patches(welded) == 1);
+    CHECK(std::abs(std::abs(its_volume(welded)) - 8000.) < 1e-2);
+}
+
 TEST_CASE("Bounded cut of a ring at one of its two crossings does not separate it", "[Cut][Bounded]")
 {
     Model             model;
