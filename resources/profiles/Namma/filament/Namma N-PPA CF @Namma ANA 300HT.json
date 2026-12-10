@@ -6,6 +6,8 @@
   "setting_id": "6CMDxjThwduwZRBr",
   "filament_id": "OFup2zPf",
   "instantiation": "true",
+  "overhang_fan_speed": ["30"],
+  "internal_bridge_fan_speed": ["15"],
   "chamber_temperature": ["80"],
   "chamber_minimal_temperature": ["80"],
   "pressure_advance": ["0.015"],

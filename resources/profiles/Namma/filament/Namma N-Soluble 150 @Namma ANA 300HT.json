@@ -6,6 +6,7 @@
   "setting_id": "kvGreDzRmDg9sVdd",
   "filament_id": "OFYrYQFL",
   "instantiation": "true",
+  "internal_bridge_fan_speed": ["10"],
   "chamber_temperature": ["90"],
   "chamber_minimal_temperature": ["90"],
   "pressure_advance": ["0.015"],

@@ -6,6 +6,7 @@
   "setting_id": "fEi1FKWWYiX9BHcF",
   "filament_id": "OF2dBu39",
   "instantiation": "true",
+  "internal_bridge_fan_speed": ["60"],
   "pressure_advance": ["0.023"],
   "compatible_printers": ["Namma ANA 300 HT 0.8 nozzle"]
 }
