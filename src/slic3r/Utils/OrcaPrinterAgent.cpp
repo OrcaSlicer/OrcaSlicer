@@ -815,8 +815,92 @@ void OrcaPrinterAgent::forget_device_capabilities(const std::string& dev_id)
     g_capabilities.erase(dev_id);
 }
 
+namespace {
+
+// The Cloud's own refusal of a command it did not pass to the printer, which it sends on
+// the report topic when the session asked for relay replies. It echoes the command's
+// namespace, command and sequence_id and adds relay_code; a printer's report never has it.
+struct RelayErrorReply
+{
+    std::string relay_code;
+    std::string command;     // "<namespace>.<command>", the form prepare_outgoing_request uses
+    std::string sequence_id;
+};
+
+bool parse_relay_error_reply(const std::string& payload, RelayErrorReply& reply)
+{
+    // Runs on every inbound cloud report, so reject the common case before parsing.
+    if (payload.find("relay_code") == std::string::npos)
+        return false;
+
+    const nlohmann::json envelope = nlohmann::json::parse(payload, nullptr, false);
+    if (envelope.is_discarded() || !envelope.is_object())
+        return false;
+
+    for (auto namespace_it = envelope.begin(); namespace_it != envelope.end(); ++namespace_it) {
+        const nlohmann::json& namespace_body = namespace_it.value();
+        if (!namespace_body.is_object())
+            continue;
+        const auto code_it = namespace_body.find("relay_code");
+        if (code_it == namespace_body.end() || !code_it->is_string())
+            continue;
+        const std::string relay_code = code_it->get<std::string>();
+        if (relay_code.empty())
+            continue;
+
+        reply.relay_code = relay_code;
+        const auto command_it = namespace_body.find("command");
+        reply.command = command_it != namespace_body.end() && command_it->is_string()
+                            ? namespace_it.key() + "." + command_it->get<std::string>()
+                            : namespace_it.key();
+        const auto sequence_it = namespace_body.find("sequence_id");
+        reply.sequence_id = sequence_it != namespace_body.end() && sequence_it->is_string() ? sequence_it->get<std::string>()
+                                                                                          : std::string();
+        return true;
+    }
+    return false;
+}
+
+} // namespace
+
 void OrcaPrinterAgent::deliver_to_sink(const std::string& dev_id, const std::string& payload, bool local)
 {
+    // A relay reply comes from the Cloud, not from the printer: the printer never received the
+    // command. Handing it to the device layer would mark an offline printer online on the next
+    // parse_json, so it stops here. A cloud files.* refusal is reported to the user at once,
+    // through the same relay_code mapping as every other namespace, while the pending request
+    // itself still ends as failed through its existing 10 s watchdog.
+    if (!local) {
+        RelayErrorReply reply;
+        if (parse_relay_error_reply(payload, reply)) {
+            OnRelayErrorFn relay_fn;
+            QueueOnMainFn q;
+            {
+                std::lock_guard<std::mutex> l(state_mutex);
+                relay_fn = on_relay_error_fn;
+                q        = queue_on_main_fn;
+            }
+            // pushing.* is the Cloud's own liveness channel: its refusals need no notice.
+            const bool report_to_user = reply.command.rfind("pushing.", 0) != 0;
+            if (report_to_user)
+                BOOST_LOG_TRIVIAL(warning) << "Orca diagnostic: cloud relay refused a command dev_id=" << dev_id
+                                           << " relay_code=" << reply.relay_code << " command=" << reply.command
+                                           << " sequence_id=" << reply.sequence_id << " callback=" << (relay_fn ? "set" : "null");
+            else
+                BOOST_LOG_TRIVIAL(trace) << "Orca diagnostic: cloud relay refused a command dev_id=" << dev_id
+                                         << " relay_code=" << reply.relay_code << " command=" << reply.command
+                                         << " sequence_id=" << reply.sequence_id;
+            if (report_to_user && relay_fn) {
+                auto dispatch = [relay_fn, relay_code = reply.relay_code, command = reply.command] { relay_fn(relay_code, command); };
+                if (q)
+                    q(dispatch);
+                else
+                    dispatch();
+            }
+            return;
+        }
+    }
+
     // A files.* reply answers a pending request and is not printer state. It never reaches the
     // message callbacks, which record every other inbound message, so the capture records it here.
     if (PRINTER_COMM_RESULT(try_consume_files_reply(dev_id, payload),
@@ -1547,6 +1631,14 @@ int OrcaPrinterAgent::route_send(bool is_lan, const std::string& dev_id, const s
     if (prepare_rc != BAMBU_NETWORK_SUCCESS) {
         BOOST_LOG_TRIVIAL(warning) << "OrcaPrinterAgent: refusing unsupported command " << command << " for dev_id=" << dev_id;
         return prepare_rc;
+    }
+    // The device layer's silence probe asks the printer to start reporting. The Cloud reserves
+    // the pushing commands for itself and counts such a publish as a policy strike, so the cloud
+    // leg drops it here, as a success: it is not a command the printer failed to take. The LAN
+    // leg still sends it.
+    if (!is_lan && command == "pushing.start") {
+        BOOST_LOG_TRIVIAL(trace) << "OrcaPrinterAgent::route_send dropping the pushing.start probe on the cloud leg dev_id=" << dev_id;
+        return BAMBU_NETWORK_SUCCESS;
     }
     // Held for the whole send: a racing disconnect must not free the connection mid-publish,
     // and a LAN session belongs to exactly one printer. Publishing through it for another
@@ -2684,6 +2776,14 @@ int OrcaPrinterAgent::set_on_local_message_fn(OnMessageFn fn)
     std::lock_guard<std::mutex> lock(state_mutex);
     on_local_message_fn = fn;
     BOOST_LOG_TRIVIAL(info) << "OrcaPrinterAgent::set_on_local_message_fn: callback=" << (fn ? "set" : "clear");
+    return BAMBU_NETWORK_SUCCESS;
+}
+
+int OrcaPrinterAgent::set_on_relay_error_fn(OnRelayErrorFn fn)
+{
+    std::lock_guard<std::mutex> lock(state_mutex);
+    on_relay_error_fn = fn;
+    BOOST_LOG_TRIVIAL(info) << "OrcaPrinterAgent::set_on_relay_error_fn: callback=" << (fn ? "set" : "clear");
     return BAMBU_NETWORK_SUCCESS;
 }
 

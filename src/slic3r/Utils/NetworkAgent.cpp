@@ -160,6 +160,7 @@ void NetworkAgent::apply_printer_callbacks(const std::shared_ptr<IPrinterAgent>&
     printer_agent->set_on_user_message_fn(callbacks.on_user_message_fn);
     printer_agent->set_on_local_connect_fn(callbacks.on_local_connect_fn);
     printer_agent->set_on_local_message_fn(callbacks.on_local_message_fn);
+    printer_agent->set_on_relay_error_fn(callbacks.on_relay_error_fn);
     printer_agent->set_queue_on_main_fn(callbacks.queue_on_main_fn);
     printer_agent->set_server_callback(callbacks.on_server_err_fn);
 }
@@ -880,6 +881,14 @@ int NetworkAgent::set_on_local_message_fn(OnMessageFn fn)
     m_printer_callbacks.on_local_message_fn = fn;
     if (m_printer_agent)
         return m_printer_agent->set_on_local_message_fn(fn);
+    return -1;
+}
+
+int NetworkAgent::set_on_relay_error_fn(OnRelayErrorFn fn)
+{
+    m_printer_callbacks.on_relay_error_fn = fn;
+    if (m_printer_agent)
+        return m_printer_agent->set_on_relay_error_fn(fn);
     return -1;
 }
 

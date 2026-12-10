@@ -9,11 +9,15 @@
 #include <slic3r/Utils/OrcaPrinterAgent.hpp>
 
 #include "catch2/matchers/catch_matchers.hpp"
+#include "orca_cloud_test_utils.hpp"
 #include "orca_mqtt_mock_broker.hpp"
 #include "test_utils.hpp"
 
 #include <algorithm>
 #include <atomic>
+#include <boost/asio/io_context.hpp>
+#include <boost/asio/ip/address.hpp>
+#include <boost/asio/ip/tcp.hpp>
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
@@ -22,6 +26,7 @@
 #include <future>
 #include <memory>
 #include <mutex>
+#include <nlohmann/json.hpp>
 #include <slic3r/Utils/bambu_networking.hpp>
 #include <string>
 #include <thread>
@@ -91,6 +96,72 @@ TEST_CASE("OrcaPrinterAgent forwards a status payload to on_message_fn", "[OrcaP
     agent.deliver_to_sink("dev-1", R"({"print":{"command":"push_status"}})", /*local=*/false);
     CHECK(got_id == "dev-1");
     CHECK(got_payload.find("push_status") != std::string::npos);
+}
+
+// The Cloud answers in the printer's place when it does not pass a command on. Such a frame
+// must not reach the device layer, which would mark the offline printer online.
+TEST_CASE("a cloud relay error is reported without reaching the message sink", "[OrcaPrinterAgent]") {
+    Probe agent("/tmp");
+    int                 forwarded = 0;
+    std::vector<std::pair<std::string, std::string>> relay_errors;
+    agent.set_on_message_fn([&](std::string, std::string) { ++forwarded; });
+    agent.set_on_relay_error_fn([&](std::string code, std::string command) {
+        relay_errors.emplace_back(std::move(code), std::move(command));
+    });
+
+    agent.deliver_to_sink(
+        "dev-relay-1",
+        R"({"print":{"command":"pause","sequence_id":"1000000042","result":"fail","errno":-1,"reason":"Printer is offline.","relay_code":"CONNECTOR_OFFLINE"}})",
+        /*local=*/false);
+    CHECK(forwarded == 0);
+    REQUIRE(relay_errors.size() == 1);
+    CHECK(relay_errors[0].first == "CONNECTOR_OFFLINE");
+    CHECK(relay_errors[0].second == "print.pause");
+}
+
+// pushing.* is the Cloud's own channel, and the cloud leg no longer publishes the probe:
+// its refusal is swallowed without a notice to the user.
+TEST_CASE("a cloud relay error for pushing is swallowed silently", "[OrcaPrinterAgent]") {
+    Probe agent("/tmp");
+    int forwarded = 0;
+    int relay_errors = 0;
+    agent.set_on_message_fn([&](std::string, std::string) { ++forwarded; });
+    agent.set_on_relay_error_fn([&](std::string, std::string) { ++relay_errors; });
+
+    agent.deliver_to_sink(
+        "dev-relay-1",
+        R"({"pushing":{"command":"start","sequence_id":"20002","result":"fail","errno":-19,"reason":"reserved","relay_code":"VALIDATION_ERROR"}})",
+        /*local=*/false);
+    CHECK(forwarded == 0);
+    CHECK(relay_errors == 0);
+}
+
+// Only the cloud leg carries relay replies: a LAN report is the printer's own message and is
+// delivered unchanged, whatever fields it holds.
+TEST_CASE("a LAN report carrying relay_code is forwarded unchanged", "[OrcaPrinterAgent]") {
+    Probe agent("/tmp");
+    std::string got_payload;
+    int relay_errors = 0;
+    agent.set_on_message_fn([&](std::string, std::string p) { got_payload = std::move(p); });
+    agent.set_on_relay_error_fn([&](std::string, std::string) { ++relay_errors; });
+
+    const std::string frame = R"({"print":{"command":"pause","result":"success","relay_code":"CONNECTOR_OFFLINE"}})";
+    agent.deliver_to_sink("dev-relay-1", frame, /*local=*/true);
+    CHECK(got_payload == frame);
+    CHECK(relay_errors == 0);
+}
+
+TEST_CASE("a malformed relay_code does not swallow a cloud report", "[OrcaPrinterAgent]") {
+    Probe agent("/tmp");
+    std::string got_payload;
+    int relay_errors = 0;
+    agent.set_on_message_fn([&](std::string, std::string p) { got_payload = std::move(p); });
+    agent.set_on_relay_error_fn([&](std::string, std::string) { ++relay_errors; });
+
+    const std::string frame = R"({"print":{"command":"push_status","relay_code":""}})";
+    agent.deliver_to_sink("dev-relay-1", frame, /*local=*/false);
+    CHECK(got_payload == frame);
+    CHECK(relay_errors == 0);
 }
 
 TEST_CASE("OrcaPrinterAgent stamps the get_capabilities nozzle diameter onto push_status frames", "[OrcaPrinterAgent]") {
@@ -796,6 +867,29 @@ TEST_CASE("a LAN session sends neither pushing.start nor pushing.stop", "[OrcaPr
     }
 }
 
+// The default-suite copy of the check below: the same stored URL, through the same production
+// path, with an in-memory session and a loopback port nothing listens on. configure_ stores the
+// URL before it dials, and the attempt is refused at once, so this needs no network. The session
+// goes in through the string overload with persist=false: the JSON overload forwards with
+// persist=true and would write this fake session into the real token store.
+TEST_CASE("the cloud relay session asks the Cloud for relay replies", "[OrcaPrinterAgent][OrcaCloud]") {
+    using boost::asio::ip::tcp;
+    boost::asio::io_context io;
+    tcp::acceptor           reserved(io, tcp::endpoint(boost::asio::ip::make_address("127.0.0.1"), 0));
+    const unsigned short    port = reserved.local_endpoint().port();
+    reserved.close(); // closed again before the agent dials it, so the connect is refused, never served
+
+    Slic3r::OrcaCloudServiceAgent cloud("/tmp");
+    cloud.set_api_base_url("127.0.0.1:" + std::to_string(port));
+    REQUIRE(cloud.set_user_session(Slic3r::FAR_FUTURE_JWT, "relay-url-test",
+                                   /*username=*/"", /*nickname=*/"", /*avatar=*/"",
+                                   /*refresh_token=*/"", /*persist=*/false));
+
+    cloud.configure_selected_printer_mqtt("printer-uuid-1");
+    CHECK(cloud.selected_printer_mqtt_url() ==
+          "wss://127.0.0.1:" + std::to_string(port) + "/api/v1/printers/mqtt?relay_replies=1");
+}
+
 // Hidden: spawns the connect worker and attempts a real (failing) connect.
 TEST_CASE("selecting a cloud printer configures the fleet socket", "[OrcaPrinterAgent][.integration]") {
     auto cloud = std::make_shared<Slic3r::OrcaCloudServiceAgent>("/tmp");
@@ -811,10 +905,10 @@ TEST_CASE("selecting a cloud printer configures the fleet socket", "[OrcaPrinter
         if (!url.empty()) break;
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
-    CHECK(url == "wss://api.example.com/api/v1/printers/mqtt");
+    CHECK(url == "wss://api.example.com/api/v1/printers/mqtt?relay_replies=1");
 
     agent.set_user_selected_machine("");     // selection changes do not tear down the fleet socket
-    CHECK(cloud->selected_printer_mqtt_url() == "wss://api.example.com/api/v1/printers/mqtt");
+    CHECK(cloud->selected_printer_mqtt_url() == "wss://api.example.com/api/v1/printers/mqtt?relay_replies=1");
 }
 
 TEST_CASE("a stale-generation inbound message is dropped", "[OrcaPrinterAgent]") {
@@ -849,6 +943,18 @@ TEST_CASE("send_message* reject when there is no connection", "[OrcaPrinterAgent
     CHECK(agent.send_message("", "{}", 0, 0)             == BAMBU_NETWORK_ERR_INVALID_HANDLE);   // empty dev_id
 }
 
+// The test agent has no relay session, so a publish would report the missing connection. The
+// probe answers success instead: it never reaches the socket, so the Cloud cannot count it as
+// a policy strike. Nothing observes the socket here; this pins the send path's decision only.
+TEST_CASE("the cloud leg swallows the pushing.start probe before publishing it", "[OrcaPrinterAgent]") {
+    OrcaPrinterAgent agent("/tmp");
+    // A normal command still reports the missing relay session.
+    CHECK(agent.send_message("dev-1", R"({"print":{"command":"pause","sequence_id":"20007"}})", 0, 0)
+          == BAMBU_NETWORK_ERR_INVALID_HANDLE);
+    CHECK(agent.send_message("dev-1", R"({"pushing":{"command":"start","sequence_id":"20007"}})", 0, 0)
+          == BAMBU_NETWORK_SUCCESS);
+}
+
 TEST_CASE("send_message_to_printer publishes on the LAN connection", "[OrcaPrinterAgent]") {
     orca_mqtt_test::MockBroker broker;
     OrcaPrinterAgent agent("/tmp");
@@ -869,6 +975,29 @@ TEST_CASE("send_message_to_printer publishes on the LAN connection", "[OrcaPrint
         std::this_thread::sleep_for(std::chrono::milliseconds(20));
     }
     CHECK(saw_pause);
+    agent.disconnect_printer();
+}
+
+// The probe is dropped only on the cloud leg: a LAN printer still receives it.
+TEST_CASE("a LAN session still publishes the pushing.start probe", "[OrcaPrinterAgent]") {
+    orca_mqtt_test::MockBroker broker;
+    OrcaPrinterAgent agent("/tmp");
+    agent.connect_printer(Slic3r::PrinterConnectionParams{"dev-1", "127.0.0.1:" + std::to_string(broker.port()), "", "orcasonar", "code", false, ""});
+
+    for (int i = 0; i < 150 && broker.connect_count() == 0; ++i)
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    REQUIRE(broker.connect_count() >= 1);
+
+    CHECK(agent.send_message_to_printer("dev-1", R"({"pushing":{"command":"start","sequence_id":"20007"}})", 0, 0)
+          == BAMBU_NETWORK_SUCCESS);
+
+    bool saw_start = false;
+    for (int i = 0; i < 150 && !saw_start; ++i) {
+        for (const auto& r : broker.received_requests())
+            if (r.find("\"start\"") != std::string::npos) { saw_start = true; break; }
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+    CHECK(saw_start);
     agent.disconnect_printer();
 }
 

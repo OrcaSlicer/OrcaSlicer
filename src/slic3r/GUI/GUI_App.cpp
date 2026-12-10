@@ -2101,6 +2101,7 @@ bool GUI_App::hot_reload_network_plugin()
         m_agent->set_on_user_message_fn(nullptr);
         m_agent->set_on_local_connect_fn(nullptr);
         m_agent->set_on_local_message_fn(nullptr);
+        m_agent->set_on_relay_error_fn(nullptr);
         m_agent->set_queue_on_main_fn(nullptr);
 
         // Phase 2: Drain pending CallAfter callbacks (bounded)
@@ -2623,6 +2624,36 @@ void GUI_App::init_networking_callbacks()
                 });
         };
         m_agent->set_on_local_message_fn(lan_message_arrive_fn);
+
+        // A command the Cloud refused in the printer's place never reached the printer. Show it:
+        // a Pause that silently did nothing is the bug this reports. VALIDATION_ERROR means the
+        // app sent a command the Cloud's policy rejects, which is ours to fix, not the user's.
+        m_agent->set_on_relay_error_fn([this](std::string relay_code, std::string command) {
+            if (is_closing())
+                return;
+            CallAfter([this, relay_code, command] {
+                if (is_closing())
+                    return;
+                wxString text;
+                if (relay_code == "CONNECTOR_OFFLINE")
+                    text = _L("The printer is offline. The command was not sent.");
+                else if (relay_code == "FORBIDDEN")
+                    text = _L("You do not have permission to control this printer.");
+                else if (relay_code == "RATE_LIMITED")
+                    text = _L("Too many requests. Please wait a moment and try again.");
+                else {
+                    BOOST_LOG_TRIVIAL(warning) << "cloud relay error: unhandled relay_code=" << relay_code << " command=" << command;
+                    return;
+                }
+                Plater* plater = this->plater();
+                if (!plater)
+                    return;
+                plater->get_notification_manager()->push_notification(
+                    NotificationType::CustomNotification, NotificationManager::NotificationLevel::RegularNotificationLevel,
+                    into_u8(text));
+            });
+        });
+
         m_agent->set_queue_on_main_fn([this](std::function<void()> callback) {
             CallAfter(callback);
         });
