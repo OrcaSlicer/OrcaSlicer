@@ -54,11 +54,15 @@ struct ShellCaps
     ExPolygons up;   // caps closing the shell from above: the shell lies below the plane there
 };
 
+bool is_on_plane(const std::array<Vec3d, 3>& v)
+{
+    return std::all_of(v.begin(), v.end(), [](const Vec3d& p) { return std::abs(p.z()) <= CAP_Z_TOL; });
+}
+
 bool is_cap_triangle(const std::array<Vec3d, 3>& v, int& facing)
 {
-    for (const Vec3d& p : v)
-        if (std::abs(p.z()) > CAP_Z_TOL)
-            return false;
+    if (!is_on_plane(v))
+        return false;
     const Vec3d  n   = (v[1] - v[0]).cross(v[2] - v[0]);
     const double len = n.norm();
     if (len <= 0.)
@@ -545,8 +549,9 @@ size_t weld_rejoined_shells(ModelObject& object, const BoundedCutPlan& plan, int
                         std::swap(f[1], f[2]);
                     std::array<Vec3d, 3> v{ part.vertices[f[0]].cast<double>(), part.vertices[f[1]].cast<double>(),
                                             part.vertices[f[2]].cast<double>() };
-                    int facing = 0;
-                    if (!removable.empty() && is_cap_triangle(v, facing)) {
+                    // Every face lying in the plane over a removed cap goes, also the zero area ones the cap
+                    // triangulation leaves along a straight run of edge vertices, which have no normal to test.
+                    if (!removable.empty() && is_on_plane(v)) {
                         const Point c = to_scaled_point(((v[0] + v[1] + v[2]) / 3.).head<2>());
                         if (removable_bb.contains(c) &&
                             std::any_of(removable.begin(), removable.end(), [&c](const ExPolygon& e) { return e.contains(c); }))

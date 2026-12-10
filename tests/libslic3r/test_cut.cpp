@@ -704,8 +704,9 @@ TEST_CASE("Bounded cut through mesh vertices of an object placed on the bed stil
 
 TEST_CASE("Bounded cut weld drops the zero area faces a cap fan leaves along a straight edge", "[Cut][Bounded]")
 {
-    // A 20 mm square cut through a row of vertices, its walls split every 5 mm, both caps closed by a fan from the
-    // middle of one side, as the cap triangulation can do: the fan's first and last faces have no area.
+    // A 20 mm square cut through a row of vertices, its walls split every 5 mm, each cap closed by a fan from the
+    // middle of a side, as the cap triangulation can do: the fan's first and last faces have no area. The two caps
+    // fan out from different sides, so those faces do not pair up across the weld.
     auto half_box = [](bool upper) {
         std::vector<Cell> cells;
         add_box(cells, 0, 3, 0, 3, upper ? 0 : -2, upper ? 1 : -1);
@@ -723,6 +724,8 @@ TEST_CASE("Bounded cut weld drops the zero area faces a cap fan leaves along a s
         for (int x = 4; x > 0; --x) outline.emplace_back(x * CELL, 4 * CELL);
         for (int y = 4; y > 0; --y) outline.emplace_back(0.f, y * CELL);
         for (int x = 0; x < 2; ++x) outline.emplace_back(x * CELL, 0.f);
+        if (!upper)
+            std::rotate(outline.begin(), outline.begin() + 4, outline.end()); // from the middle of the side x = 20
         std::vector<int> loop;
         for (const Vec2f& p : outline) {
             const auto it = std::find(its.vertices.begin(), its.vertices.end(), Vec3f(p.x(), p.y(), 0.f));
