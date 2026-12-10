@@ -14,6 +14,7 @@
 #include <algorithm>
 #include "slic3r/GUI/Widgets/StateColor.hpp"
 #include <wx/dcgraph.h>
+#include <wx/region.h>
 
 LabeledStaticBox::LabeledStaticBox()
     : state_handler(this)
@@ -142,6 +143,15 @@ void LabeledStaticBox::PickDC(wxDC& dc)
     wxSize size = GetSize();
     if (size.x <= 0 || size.y <= 0)
         return;
+
+    // This handler replaces wxStaticBox::OnPaint, including its clipping of
+    // controls parented to the box or to its parent (as in calibration dialogs).
+    // The native helper returns screen coordinates; the paint DC uses local ones.
+    wxRegion clip_region(MSWGetRegionWithoutChildren());
+    const wxPoint screen_pos = GetScreenPosition();
+    clip_region.Offset(-screen_pos.x, -screen_pos.y);
+    dc.SetDeviceClippingRegion(clip_region);
+
     wxMemoryDC memdc(&dc);
     if (!memdc.IsOk()) {
         DrawBorderAndLabel(dc);

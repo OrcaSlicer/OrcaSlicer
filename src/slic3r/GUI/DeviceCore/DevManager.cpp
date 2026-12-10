@@ -18,7 +18,9 @@
 #include <vector>
 #include <set>
 #include <wx/object.h>
+#include <wx/app.h>
 #include <wx/timer.h>
+#include <wx/thread.h>
 #include "CloudProvider.hpp"
 #include "DevUtil.h"
 
@@ -26,6 +28,7 @@
 #include "slic3r/GUI/DeviceManager.hpp"
 #include "slic3r/GUI/I18N.hpp"
 #include "slic3r/GUI/GUI_App.hpp"
+#include "slic3r/GUI/Monitor.hpp"
 #include "slic3r/GUI/Plater.hpp"
 #include "slic3r/plugin/PluginManager.hpp"
 #include "slic3r/Utils/NetworkAgentFactory.hpp"
@@ -37,6 +40,22 @@
 using namespace nlohmann;
 
 namespace {
+    void refresh_printer_web_view()
+    {
+        if (!wxTheApp)
+            return;
+        auto refresh = [] {
+            auto& app = Slic3r::GUI::wxGetApp();
+            if (!app.is_closing() && app.app_config && app.app_config->get_bool("use_printer_agents"))
+                if (auto* monitor = Slic3r::GUI::MonitorPanel::if_built())
+                    monitor->update_web_tab();
+        };
+        if (wxIsMainThread())
+            refresh();
+        else
+            Slic3r::GUI::wxGetApp().CallAfter(refresh);
+    }
+
     // The printer last selected under each printer agent, keyed by agent id.
     const std::string LAST_SELECTED_MACHINE_SECTION = "last_selected_machine";
     // Builds before that kept one printer for every agent in this app key.
@@ -146,6 +165,17 @@ namespace Slic3r
             } else {
                 config->erase_local_machine(m.get_dev_id());
             }
+        }
+    }
+
+    void DeviceManager::migrate_local_machine_model(MachineObject& machine, const std::string& agent_id,
+                                                    const std::string& model_name, const std::string& model_id)
+    {
+        // Older connections stored the model name. Upgrade only that model's alias.
+        if (!model_id.empty() && machine.printer_agent_id == agent_id && machine.printer_type == model_name &&
+            machine.printer_type != model_id) {
+            machine.printer_type = model_id;
+            update_local_machine(machine, get_app_config());
         }
     }
 
@@ -282,6 +312,7 @@ namespace Slic3r
     void DeviceManager::on_machine_alive(std::string json_str)
     {
         try {
+            bool refresh_web_view = false;
             json j = json::parse(json_str);
             std::string dev_name        = j["dev_name"].get<std::string>();
             std::string dev_id          = j["dev_id"].get<std::string>();
@@ -371,6 +402,7 @@ namespace Slic3r
                         BOOST_LOG_TRIVIAL(info) << "MachineObject IP changed from " << obj->get_dev_ip()
                                                 << " to " << dev_ip;
                         obj->set_dev_ip(dev_ip);
+                        refresh_web_view = true;
                     }
                     else {
                         if ( obj->dev_connection_name.empty() || obj->dev_connection_name.compare(connection_name) == 0) {
@@ -378,6 +410,7 @@ namespace Slic3r
                                                     << " to " << dev_ip << " connection_name is " << connection_name;
                             if(obj->dev_connection_name.empty()){obj->dev_connection_name = connection_name;}
                             obj->set_dev_ip(dev_ip);
+                            refresh_web_view = true;
                         }
                     }
                     /* ip changed reconnect mqtt */
@@ -459,6 +492,7 @@ namespace Slic3r
                     obj->set_ca_file(get_stored_ca_file(config, dev_id, obj->printer_agent_id), false);
                 }
                 localMachineList.insert(std::make_pair(dev_id, obj));
+                refresh_web_view = true;
 
                 /* if (!obj->dev_ip.empty()) {
                 Slic3r::GUI::wxGetApp().app_config->set_str("ip_address", obj->dev_id, obj->dev_ip);
@@ -478,6 +512,8 @@ namespace Slic3r
                 }
             }
             update_local_machine(*obj, config);
+            if (refresh_web_view)
+                refresh_printer_web_view();
         }
         catch (...) {
             ;
@@ -502,10 +538,12 @@ namespace Slic3r
             obj->printer_agent_id = get_current_printer_agent_id();
             localMachineList.insert(std::make_pair(machine.dev_id, obj));
         }
-        if (machine.printer_type.empty())
-            obj->printer_type = _parse_printer_type("C11");
-        else
+        // Only Bambu printers use the C11 fallback. Other agents may not report a model,
+        // so leave their existing model unchanged when none is provided.
+        if (!machine.printer_type.empty())
             obj->printer_type = _parse_printer_type(machine.printer_type);
+        else if (obj->printer_agent_id == BBL_PRINTER_AGENT_ID)
+            obj->printer_type = _parse_printer_type("C11");
         obj->dev_connection_type = connection_type == "farm" ? "lan":connection_type;
         obj->bind_state          = connection_type == "farm" ? "free":bind_state;
         obj->bind_sec_link = "secure";
@@ -777,12 +815,18 @@ namespace Slic3r
             }
         }
 
-        if (selected_machine != dev_id) {
+        const bool selection_changed = selected_machine != dev_id;
+        if (selection_changed) {
             OnSelectedMachineChanged(selected_machine, dev_id);
         }
 
         selected_machine = dev_id;
         record_user_last_machine(selected_machine);
+        if (selection_changed) {
+            // Selection may complete after an agent switch and after the web page was shown.
+            // Resolve the current selection on the GUI thread, not the outgoing machine here.
+            refresh_printer_web_view();
+        }
         BOOST_LOG_TRIVIAL(trace) << "Orca diagnostic: DeviceManager selection complete selected_machine="
                                 << selected_machine;
         return true;
@@ -863,6 +907,23 @@ namespace Slic3r
             m_agent->del_subscribe(unsub_list);
         if (!dev_list.empty())
             m_agent->add_subscribe(subscribe_list_cache);
+    }
+
+    void DeviceManager::reselect_cloud_machine()
+    {
+        if (!m_agent)
+            return;
+
+        // The selection is a cloud subscription, and a LAN printer has none. Selecting one makes the
+        // Bambu network plugin unsubscribe the device, which drops the LAN session that connected it:
+        // a connect still in flight fails, and one that already succeeded stays down with no connect
+        // result to say so.
+        const std::string dev_id = m_agent->get_user_selected_machine();
+        const MachineObject* obj = get_my_machine(dev_id);
+        if (obj && obj->is_lan_mode_printer())
+            return;
+
+        m_agent->set_user_selected_machine(dev_id);
     }
 
     std::map<std::string, MachineObject*> DeviceManager::get_my_machine_list(const std::string& agent_id)

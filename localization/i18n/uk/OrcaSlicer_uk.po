@@ -15533,13 +15533,13 @@ msgstr "Модифікатор «%2%» (%1%) обʼєкта «%3%» (усьог�
 
 # AI Translated
 #, boost-format
-msgid "modifier \"%1%\" of \"%2%\" had no effect on the seam (it might not reach the centerline of the printed perimeter)"
-msgstr "модифікатор \"%1%\" обʼєкта \"%2%\" не вплинув на шов (можливо, він не досягає осьової лінії надрукованого периметра)"
+msgid "modifier \"%1%\" of \"%2%\" had no effect on the seam"
+msgstr "модифікатор \"%1%\" обʼєкта \"%2%\" не вплинув на шов"
 
 # AI Translated
 #, boost-format
-msgid "modifier \"%1%\" of \"%2%\" (%3% in total) had no effect on the seam (it might not reach the centerline of the printed perimeter)"
-msgstr "модифікатор \"%1%\" обʼєкта \"%2%\" (усього %3%) не вплинув на шов (можливо, він не досягає осьової лінії надрукованого периметра)"
+msgid "modifier \"%1%\" of \"%2%\" (%3% in total) had no effect on the seam"
+msgstr "модифікатор \"%1%\" обʼєкта \"%2%\" (усього %3%) не вплинув на шов"
 
 # AI Translated
 msgid "Seam placement may differ from expected."
@@ -15809,8 +15809,8 @@ msgid "Invalid recommended nozzle temperature range. The lower bound must be low
 msgstr "Некоректний рекомендований діапазон температур сопла. Нижня межа має бути меншою за верхню."
 
 # AI Translated
-msgid "If you still want to print, you can enable the option in Preferences / Control / Slicing / Remove mixed temperature restriction."
-msgstr "Якщо ви все одно хочете друкувати, можете увімкнути опцію в Параметри / Керування / Нарізка / Зняти обмеження змішаних температур."
+msgid "If you still want to print, you can enable the option in Preferences / Behaviour / Prepare / Remove mixed temperature restriction."
+msgstr "Якщо ви все одно хочете друкувати, можете увімкнути опцію в Налаштування / Поведінка / Підготовка / Вилучити обмеження змішаної температури."
 
 msgid "No extrusions under current settings."
 msgstr "Немає екструзій під час поточних налаштувань."
