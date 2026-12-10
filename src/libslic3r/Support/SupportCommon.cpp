@@ -2001,26 +2001,57 @@ void generate_support_toolpaths(
                         extrusion_entities_append_paths(shell.entities, draw_perimeters(body, 0.15 * flow.scaled_spacing()),
                             ExtrusionRole::erSupportMaterial, flow.mm3_per_mm(), flow.width(), flow.height());
                 shell_coverage = union_(shell.polygons_covered_by_spacing());
-                for_each_extrusion_path(shell, [&](const ExtrusionPath &path) {
-                    Polylines unassigned{path.as_polyline()};
-                    for (auto *item : shell_interfaces) {
-                        const bool interface_material = item != &base_interface_layer &&
-                            (item->layer->layer_type == SupporLayerType::BottomInterface ? bottom_interfaces : top_interfaces);
-                        Polylines inside, outside;
-                        for (const Polyline &axis : unassigned) {
-                            auto [axis_inside, axis_outside] = organic_split_wall_axis(axis, item->polygons_to_extrude(), flow.scaled_width());
-                            append(inside, std::move(axis_inside));
-                            append(outside, std::move(axis_outside));
+                // What of a path of the shell runs under each interface sharing it, and the rest.
+                struct ShellPieces
+                {
+                    const ExtrusionPath   *path;
+                    std::vector<Polylines> inside;
+                    Polylines              outside;
+                };
+                for (ExtrusionEntity *&entity : shell.entities) {
+                    std::vector<ShellPieces> pieces;
+                    bool                     under = false;
+                    for_each_extrusion_path(*entity, [&](const ExtrusionPath &path) {
+                        ShellPieces &piece = pieces.emplace_back(ShellPieces{ &path, {}, { path.as_polyline() } });
+                        for (const SupportGeneratorLayerExtruded *item : shell_interfaces) {
+                            Polylines inside, outside;
+                            for (const Polyline &axis : piece.outside) {
+                                auto [axis_inside, axis_outside] = organic_split_wall_axis(axis,
+                                    item->polygons_to_extrude(), flow.scaled_width());
+                                append(inside, std::move(axis_inside));
+                                append(outside, std::move(axis_outside));
+                            }
+                            under = under || ! inside.empty();
+                            piece.inside.emplace_back(std::move(inside));
+                            piece.outside = std::move(outside);
                         }
-                        // Each piece keeps the bead of the path it comes from, as wide as a neck where it is one.
-                        extrusion_entities_append_paths(item->extrusions, std::move(inside),
-                            interface_material ? ExtrusionRole::erSupportMaterialInterface : ExtrusionRole::erSupportMaterial,
-                            path.mm3_per_mm, path.width, path.height, false);
-                        unassigned = std::move(outside);
+                    });
+                    // A bead running under no interface goes to the base as it is, as a layer without a shared shell
+                    // prints it: a bead along a middle as one bead of its paths, which the warning and the cleanup
+                    // judge as a whole, see remove_floating_support_crumbs(), and two walls in their order, the inner
+                    // first.
+                    if (! under) {
+                        base_layer.extrusions.push_back(entity);
+                        entity = nullptr;
+                        continue;
                     }
-                    extrusion_entities_append_paths(base_layer.extrusions, std::move(unassigned),
-                        ExtrusionRole::erSupportMaterial, path.mm3_per_mm, path.width, path.height, false);
-                });
+                    for (ShellPieces &piece : pieces) {
+                        const ExtrusionPath &path = *piece.path;
+                        for (size_t i = 0; i < shell_interfaces.size(); ++ i) {
+                            SupportGeneratorLayerExtruded *item = shell_interfaces[i];
+                            const bool interface_material = item != &base_interface_layer &&
+                                (item->layer->layer_type == SupporLayerType::BottomInterface ? bottom_interfaces :
+                                                                                               top_interfaces);
+                            // Each piece keeps the bead of the path it comes from, as wide as a neck where it is one.
+                            extrusion_entities_append_paths(item->extrusions, std::move(piece.inside[i]),
+                                interface_material ? ExtrusionRole::erSupportMaterialInterface :
+                                                     ExtrusionRole::erSupportMaterial,
+                                path.mm3_per_mm, path.width, path.height, false);
+                        }
+                        extrusion_entities_append_paths(base_layer.extrusions, std::move(piece.outside),
+                            ExtrusionRole::erSupportMaterial, path.mm3_per_mm, path.width, path.height, false);
+                    }
+                }
                 base_layer.set_polygons_to_extrude(diff(base_layer.polygons_to_extrude(), shell_coverage));
             }
             // The body remains independent of interface masks through geometry
@@ -2228,11 +2259,16 @@ void generate_support_toolpaths(
                     sheath = false;
                 }
                 if (! done) {
-                    if (hollow_tree && ! is_belt_printer && base_layer.layer->bottom_z < EPSILON)
-                        organic_fill_first_layer(base_layer.extrusions, base_layer.polygons_to_extrude(), base_layer.layer->inner_trees,
-                            base_layer.layer->lone_feet, filler, density, ExtrusionRole::erSupportMaterial, flow, support_params,
-                            *support_layer.object());
-                    else
+                    if (hollow_tree && ! is_belt_printer && base_layer.layer->bottom_z < EPSILON) {
+                        // The interfaces the first layer prints beside the flange.
+                        ExtrusionEntitiesPtr beside;
+                        for (const SupportGeneratorLayerExtruded *item :
+                             { &top_contact_layer, &interface_layer, &base_interface_layer })
+                            beside.insert(beside.end(), item->extrusions.begin(), item->extrusions.end());
+                        organic_fill_first_layer(base_layer.extrusions, base_layer.polygons_to_extrude(),
+                            base_layer.layer->inner_trees, base_layer.layer->lone_feet, filler, density,
+                            ExtrusionRole::erSupportMaterial, flow, support_params, *support_layer.object(), beside);
+                    } else
                         fill_expolygons_with_sheath_generate_paths(base_layer.extrusions, base_layer.polygons_to_extrude(),
                             filler, density, ExtrusionRole::erSupportMaterial, flow, support_params, sheath, no_sort);
                 }

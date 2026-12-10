@@ -72,23 +72,26 @@ interface only where the tip diameter exceeds 1.13 mm, and with the default
 0.8 mm tips none at all.
 
 At small top Z distances, a fine-layer slope can leave no admissible tip area
-after the minimum XY clearance is applied: each layer overhangs the one below
-it by a sliver within the clearance of the model below. Placement retries such
-a fully blocked overhang on successively lower layers while retaining the
-original overhang as the contact target. It stops at the first admissible
+after the minimum XY clearance is applied: each layer overhangs the one below it
+by a sliver within the clearance of the model below. Placement retries each part
+of an overhang left with no admissible area of its own, whether or not other
+parts of the same layer find room, on successively lower layers while retaining
+the original overhang as the contact target. It stops at the first admissible
 area, within twice the configured overhang slope's XY travel, at most 50 layers
 or 3 mm, so the recovered tips lie that many layers lower. Collision and
 build-plate reachability checks still apply on every attempted layer. A blocked
-overhang is retried part by part, each part only where the ordinary placement
-put no tip within twice the XY distance and a branch radius around it, down to
-the layers a retry goes to, or above it, whose branch comes down past it, clear
-of the model in between: a retried tip would merge into it at once, while a tip
-over the model there comes down elsewhere, if at all. Retrying each blocked
-layer beside existing contacts added tips under slivers a thousandth of a square
-millimetre in area, which changed how the branches merged, and new trees under
-slivers beside a branch coming down. A horn rising from the model, whose every
-layer is blocked, keeps its contacts beside the other overhangs of the object,
-whatever another horn far from it carries on the same layers.
+part is retried only where the ordinary placement put no tip within twice the XY
+distance and a branch radius around it, down to the layers a retry puts its tips
+on, as many roof layers below those it goes to, or above it, whose branch comes
+down past it, clear of the model in between: a retried tip would merge into it
+at once, while a tip over the model there comes down elsewhere, if at all.
+Retrying each blocked layer beside existing contacts added tips under slivers a
+thousandth of a square millimetre in area, which changed how the branches
+merged, and new trees under slivers beside a branch coming down. A horn rising
+from the model, whose every layer is blocked, keeps its contacts beside the
+other overhangs of the object, whatever another horn far from it carries on the
+same layers, and a short steep slope keeps its contacts beside a shallow slope
+whose every layer finds room on the same heights.
 
 Under a roof of its own the tips hold the interface, which bridges between
 them, so how far its points lie from the nearest tip matters, at an edge and a
@@ -324,7 +327,12 @@ layer, on raft layers, on bridging layers, or with Interface loop pattern
 (`support_interface_loop_pattern`). Inside a dense
 interface the wall takes the interface role; a stretch of the wall shorter than
 a bead between two parts on the other side of the interface boundary takes their
-role, so the wall does not change its role for a dot. The interface pattern fills
+role, so the wall does not change its role for a dot. A bead running under no
+interface, a wall or a bead along the middle of a narrow part, goes to the base
+as it is, as on a layer without a dense interface: a bead along a middle stays
+one bead, which the checks of what the base stands on judge as a whole, not path
+by path, and two walls keep their order, the inner one first. A bead running in
+part under an interface is split, each of its paths apart. The interface pattern fills
 the whole interface, edge included, and the wall is printed only where its axis
 lies outside the fill beads. Inside them the wall would pass over the fill again;
 outside them the fill does not reach the axis. Where the fill runs along the
@@ -382,15 +390,24 @@ as does the default one right under the model, with no gap between them. Under a
 of them the support may be set to print a base interface, in lines in the direction
 of the interface: where it prints the lowest layer of a roof, that part is held as
 lines in that direction, and the loops of the rest run along its outline; within a
-line of a contact or an interface of its layer the base interface prints nothing,
-and that part is held as the rest is. Where the
-model cuts the stack of a roof short before its base interface, the lowest layer
-prints loops and is held as loops. The outermost
-loop is taken half a line in from the outline, and the others a quarter of a line apart
-inside it; a part narrower than a line gets none. The fill takes its outermost loop
-in by half its spacing, a little less, so a part a little narrower than a line may
-print a loop all the same, and a narrower one a dot: such a part is held point by
-point, every point of it within reach, as a roof whose lines are not known. A loop
+line of a contact or an interface of its layer the base interface prints
+nothing, and that strip is held neither as lines nor as loops: the loops of a
+contact beside it run along the outline of the contact, along the strip, where
+loops along the outline of both, across the strip, would leave them hanging over
+a gap below it. Where the model cuts the stack of a roof short before its base
+interface, the lowest layer prints loops and is held as loops. The outermost
+loop is taken half a line in from the outline, and the others a quarter of a
+line apart inside it; a part narrower than a line gets none. The fill takes its
+outermost loop in by half its spacing, a little less than half a line, so a part
+as wide as that spacing prints a loop closed on itself along its middle, held as
+the other loops are, and a narrower one nothing; every point of such a part is
+held within reach as well, as a roof whose lines are not known. A loop the fill
+runs on from such a part into the rest of the roof is held whole: across a neck
+between two wider parts it runs from one to the other, held by both as a line
+across a gap is. A spiral clips the end of its last loop by half the distance
+between its loops, and a path shorter than a quarter of a line is left out, so a
+loop through a part narrower than a line no longer than both together prints
+nothing and is not held as a loop. A loop
 hangs as a line does: a loop
 running along a gap between two bodies passes over neither, though every point of
 it lies within reach of them. A loop also bends, and a bend of a bead over nothing
@@ -433,7 +450,9 @@ the flares whose steps pay for themselves, the one that
 leaves the least of it hanging: a step through layers a body leans on by the
 limit gains nothing, and one more, down to where it stands straight, may, so the
 search ends only at a step that neither leaves less hanging than the one before
-nor reaches a layer lower down. A roof reaching past an edge of the model over a
+nor reaches a layer lower down; nor at one that leaves a piece of the flare apart
+from its body, cut off by the model below, which a step more may reach round. A
+roof reaching past an edge of the model over a
 body too short to flare far enough is not held there: the flare would have to
 hang over nothing below it, and the roof hangs instead, which, with a hollow
 base, the warning of parts printed with nothing under them reports. On a belt
@@ -587,7 +606,11 @@ printed. The bead is as narrow as the second layer may print one, as Arachne
 narrows the spiral of a solid part. A foot printed apart surely holds by the
 loop along its outline and by its lines where the fill area is wide enough for
 one to pass; elsewhere its paths decide. Each island of the first layer is
-checked by what it prints alone, and only its lone feet change that: the part of
+checked by what it prints alone and by what the layer prints beside the flange,
+its interfaces, which hold as its lines do: a strip of the flange between the
+beads of a roof, too narrow for a line of its own, is held by those beads where
+they run along it. Only the lone feet on an island change what it is checked by:
+the part of
 them within their cover of a place over nothing is printed apart, or a whole
 foot where that part is too narrow or none of the foot is left there, and the
 layer is filled and checked again. After a few rounds every island with a place
@@ -688,7 +711,8 @@ the room a step a layer. Half a line a layer is 80° from the vertical at
 support may not rest on the model, a body widens over the model of the layers
 below by the branch angle only, as the trees lean. Elsewhere it keeps half a
 line: the branches of a tree splitting going up move apart by more than the
-branch angle, and cut, would leave their tops in the air. A body standing on
+branch angle, and cut, would leave their tops in the air; at fine layers a top
+so left leaning out is reached from below, as told further on. A body standing on
 none of them is left to the checks below, but where the support may not rest
 on the model, a part over the model of the layers below that touches neither
 the layer below nor its roofs stands on nothing at all, as the bottom of a
@@ -714,6 +738,24 @@ wide at least, in a hollow body. A body over a part dropped does not reach from
 it; over such a part and a strip, it keeps within reach of the strip. On a belt
 a body is not limited either.
 
+The first layer on the bed keeps the first layer gap from the model, which is
+cut out of it once the bodies are drawn, while the layers above come as near the
+model as the least XY distance lets them, half a line under a ledge: at fine
+layers the beads of the second layer would print over the gap, over nothing. So
+the first layer is cut by the gap before the bodies are limited, but for a foot
+the gap leaves nothing of a line wide, which is kept whole, and the branch over
+it with it: cut, it would leave that branch over nothing for as many layers as
+the reach takes to cross the gap. Such a foot prints only as far as the first
+layer, grown step by step and cut after each, takes it out of the gap, and the
+branch over it hangs over the gap by the rest. Going up, the bodies and the
+roofs of each layer above keep within reach of the
+support of the layer below over the gap, its bodies without their parts narrower
+than a line: the move of the branch angle a layer, as a body widens over the room
+the model leaves, or as far as a body reaches from what it stands on where the
+support may rest on the model. They come back to the model as that reach crosses
+the gap. The roofs of the first layer stand on the bed, and the gap is held as
+the model of the first layer for the rest.
+
 A hollow body is walls only, so a wall that goes in by more than half a line
 prints over the inside of the body below, and at layers lower than a sixth of a
 line, one that goes in by more than a layer height leans out over it by more than
@@ -736,12 +778,42 @@ bodies, a gap where branches merged round it, which would show from above as a
 tube: the dome closes over the hole as over an inside. A hole round any of them
 stays, as a dome over it would start its walls over nothing.
 
+At the same fine layers a hollow body still widens going up by half a line a
+layer, 80°, where the limit lets it regrow after a cut and where it stands on a
+strip narrower than a line, which prints no wall; on the side of a flare its
+body leans to, it widens by the lean and the step of the flare together, 59° at
+0.02 mm layers and a branch angle of 40°. So once the flares are made, under
+each top of a hollow body that stands farther than the step, a layer height or
+the move of the branch angle where that is more, from the walls below it, a
+wedge goes down, narrower by the step a layer, until it lies within the step of
+the body below; the wedge and the body it lies on make the top of the layer
+below, so a top a millimetre out reaches fifty layers down. Nothing is taken
+away, so no roof loses what holds it, and where no wedge can go the top stays as
+it was: over a hole of what it stands on, which it closes as a dome does, so a
+gap between bodies may still close going up faster than the step; standing on
+nothing; over the model and the roofs, and where the support may not rest on the
+model, over the model of the layers below; and a line and a half off the bodies
+below that the top does not stand on, as a wedge merging with one going down
+would part from it going up over its inside. Going up, a wedge is kept where it
+stands within the step of what lies below it, the model counting only where the
+support may rest on it, and as the model under the bodies, not the gap round it
+or a support blocker, which hold nothing up: one whose foot was cut off would
+stand in the air, and kept as far out as the limit keeps a body, it would climb
+over the cut by half a line a layer, as the top did, only lower down. So over
+the cut it grows back by the step a layer, and what it does not reach of the top
+stays as the limit left it. A wedge narrows from every side, so under a top less
+than twice as wide as it reaches out it ends before it reaches the body below,
+its foot cut off so: under the flare of a tip a few lines across, the walls keep
+the lean of the flare. The corner of a wedge stands a step out from both sides
+of the corner below, a diagonal of the step, which no bead tells from the step.
+
 After the paths are generated, an island of the support smaller than a bead a
 millimetre long that stands on nothing, on neither the support below nor the
 model within the bottom Z distance as the trees round it to whole layers, or the
 0.1 mm a bead sags across, is dropped: a crumb left where a wall is cut short.
 So is a dot of the base, a bead in one path or several no longer than it is
-wide, none of whose axes lies over either:
+wide, none of whose paths is longer than it is wide, and none of whose axes lies
+over either:
 touching what is below only by its edge, it hangs, though a bead beside it keeps
 it in a rooted island and the bead-scale test below leaves runs that short out.
 Arachne lays such dots where a solid part runs out, over the slit between the
@@ -778,9 +850,16 @@ width or with the round caps of its ends touching for one of several, is
 closed, and its runs are rejoined across the seam. Between the ends of a bead
 of several widths only those caps lie over the gap, so its seam is held only
 where their cross-section meets the material below, and a seam nothing holds
-joins the free stretches on both sides of it however short it is.
+joins the free stretches on both sides of it however short it is. Of a bead of
+one width or several, the seam prints nothing between those caps, so what a run
+across it carries, see below, is looked for only over the stretches of its
+paths.
 
-A wall excursion is shortened only when nothing needs it. With support on the
+A wall excursion is shortened only when nothing needs it. An excursion is a run
+the warning finds hanging, see above, along the whole of a bead printed in
+several paths, and what a cut leaves of such a bead stays one bead where its
+paths still meet end to end: taken apart, a path of it no longer than it is wide
+over a gap would be a dot standing on nothing. With support on the
 build plate only, the upward load check must find no interface or model contact
 before a rooted join; where the support may stand on the model, the excursion must
 hang over the model too, and carry neither support of the layer above nor model
@@ -808,7 +887,16 @@ A connection lying on the edge of what the material
 below holds touches it, and the warning and the search for excursions take it
 as standing there: by rounding, it would otherwise hang off that edge. The new bead stays inside the support region and away
 from interface beads. A closed wall stays closed, including when the cut
-crosses its seam. If no shorter legal connection exists, the wall is retained
+crosses its seam. A cut across the ends of the paths of a bead printed in
+several, each of which is shortened on its own, connects the bearings on both
+sides of it as those of one path are, the two connections not weighed against
+each other. Each path of such a bead is held as far as it is wide, so the
+bearing of the wider of two paths lies out of what holds the narrower one by
+half the difference of their widths: the connection, as wide as the narrower
+path, steps from it straight onto that edge first.
+Such a bead whose ends lie no farther apart than the mean width of its end
+paths is closed across a cut that crosses its seam, as one path is. If no
+shorter legal connection exists, the wall is retained
 and the warning reports its excursion. Cleanup repeats on that layer to remove
 small fill paths disconnected by the repair. Required contacts remain.
 
