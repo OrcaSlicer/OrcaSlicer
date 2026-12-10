@@ -54,7 +54,8 @@ and a click would replace a newer build with an older one.
 
 `resolve_update()` performs the whole decision and returns a candidate plus a reason
 string for the log. It is pure — no network, no wx, no globals — so every rule above
-is covered by `tests/libslic3r/update_channel_tests.cpp` without a fixture.
+is covered by `tests/libslic3r/test_update_channel.cpp` without a fixture; the cache,
+marker and lock rules below are covered by `tests/libslic3r/test_update_handoff.cpp`.
 
 ## Install flavours
 
@@ -281,9 +282,9 @@ target's own tree when a record names it, and the tree a record names that this 
 replaces when the user or the caller chooses another folder. A tree no record names is
 never removed; its files are overwritten in place. The helper's `--uninstall` names the
 tree it replaces, so the installer never falls back to a second, live install. Each tree
-that is removed is checked with the rename-aside probe, because Windows refuses to write
-over a running image: a copy running from one stops the run with 2 before anything is
-written. The uninstaller removes exactly its payload, the shortcuts and the entry, and
+that is removed is checked with an append-open probe, because Windows refuses to open a
+running image for writing: a copy running from one stops the run with 2 before anything
+is written. The uninstaller removes exactly its payload, the shortcuts and the entry, and
 keeps `data_dir`, which is not in its list. A copy without an uninstaller is not removed
 this way. An uninstaller that cannot be started stops the run before anything is
 written, unless an earlier tree was already removed; one that starts and cannot remove
@@ -325,8 +326,8 @@ listed name could not be removed, so a rerun removes only what is left. A tree w
 list, such as one copied without it, falls back to everything but `data_dir`.
 
 The installer reports 0 for a finished install and three failure codes of its own; 1
-and 5 are unused. 2 means nothing was changed: OrcaSlicer is running from a tree the
-run removes, the running check could not put the executable back, the administrator
+and 5 are unused. 2 means nothing was changed: the executable in a tree the run removes
+could not be opened for writing (running, or held by another program), the administrator
 prompt was declined, a recorded copy could not be started to be removed, a leftover
 `.stage` or `.old` of an older build could not be cleared, a `/D=` or `--uninstall` tree
 held `..`, or the wizard was closed before anything was removed. 3 means the tree changed
@@ -411,9 +412,9 @@ It also draws the update window, keeps Skip, and schedules its own checks.
 Nothing on macOS goes through the handoff, the cache, the locks, the records or the
 helper.
 
-What OrcaSlicer still owes Sparkle is the signed metadata. When a release is
-published, a macOS job mounts the DMG, reads its `CFBundleVersion`, signs the
-DMG's bytes with the EdDSA key, and uploads `release-metadata.json` to the
+What OrcaSlicer still owes Sparkle is the DMG's signature in the release metadata.
+When a release is published, a macOS job mounts the DMG, reads its `CFBundleVersion`,
+signs the DMG's bytes with the EdDSA key, and uploads `release-metadata.json` to the
 release. The updater worker (`orcaslicer_updater`) reads that file and builds
 `appcast.xml` in its Cloudflare KV store (`APPCAST_KV`), served at
 `https://check-version.orcaslicer.com/appcast.xml`. The worker takes the download
@@ -446,19 +447,24 @@ depends on the user reading a dialog:
 Checks 3 and 4 together are what let a single click install the file without the user
 judging what it is.
 
-macOS gets the same properties from Sparkle, by a different mechanism: the feed entry's
-EdDSA signature is checked against the key compiled into the bundle, and the downloaded
-bundle must satisfy the running bundle's designated requirement, which names the same
-Team ID. The archive is not hashed again; the signature covers it.
+macOS gets the archive-integrity checks from Sparkle, by a different mechanism: the
+downloaded archive's EdDSA signature is checked against the key compiled into the
+bundle, and the downloaded bundle must satisfy the running bundle's designated
+requirement, which names the same Team ID. The archive is not hashed again; the
+signature covers it. The feed that names the archive is not signed, so the checks do
+not authenticate which releases are offered or what their notes say; see Limits.
 
-A release build carries the pin of its platform and cannot be configured without it:
-`ORCA_RELEASE_BUILD=ON` makes the configure fail when Windows has no publisher, macOS
-has no Sparkle public key, or either has no build timestamp to identify the build by,
-and every release build sets it. Each pin is read from the
-environment, which overrides the cached value whenever it is set — including set empty, which
-clears it — so a tree reconfigured after a publisher, key or timestamp was rotated or
-cleared cannot keep the old one. A developer tree that sets none of them keeps whatever its
-cache holds, which is what makes a local rebuild cheap.
+A release build carries the pins it needs and cannot be configured without them:
+`ORCA_RELEASE_BUILD=ON` makes the configure fail when any platform has no updater
+signature key — without it the app cannot sign update-check requests — when Windows
+has no publisher, or macOS has no Sparkle public key or build timestamp (the timestamp
+is a macOS-only pin, because only the macOS bundle-version math reads it), or the
+Sparkle framework is not found, and every release build sets it.
+Each pin is read from the environment, which overrides the cached value whenever it is
+set — including set empty, which clears it — so a tree reconfigured after a publisher,
+signature key or timestamp was rotated or cleared cannot keep the old one. A developer
+tree that sets none of them keeps whatever its cache holds, which is what makes a local
+rebuild cheap.
 
 ## Limits
 
@@ -492,6 +498,16 @@ cache holds, which is what makes a local rebuild cheap.
   through the prompt, and an account without administrator rights cannot consent.
 - On macOS the update is whatever Sparkle does; a release whose metadata was never
   uploaded is a release nobody is offered.
+- The macOS appcast feed is not signed (`SURequireSignedFeed` is not set in the
+  bundle plist), so the feed itself is not authenticated. Sparkle still verifies
+  the archive's EdDSA signature against the key compiled into the bundle, so a
+  forged archive cannot be installed from a tampered feed. Whoever controls the
+  feed can still withhold an update, or mislead about its availability or release
+  notes. It can also re-offer any past validly signed DMG that still sorts newer
+  than the installed build — for example a vulnerable older release — and Sparkle
+  accepts it because the archive signature is genuine. The external updater
+  worker (`orcaslicer_updater`) that builds the feed is therefore a trust root,
+  and its code is not in this repository.
 - The macOS floor is the deployment target the build was configured with, not a number in
   this file: the bundle's `LSMinimumSystemVersion` follows `CMAKE_OSX_DEPLOYMENT_TARGET`,
   and CI builds with 10.15. Sparkle is pinned to 2.9.6 for that reason alone — 2.10 raised
@@ -536,7 +552,9 @@ unit-tested without the release credentials:
   deployment target the build was configured with, and a release build carries
   `SUPublicEDKey`. A wrong value there is an update path nobody notices until a user does.
 - `scripts/smoke_windows_installer.ps1` installs the built installer silently on the
-  Windows job. It first installs the 2.5.3 release for all users, which the elevated
+  Windows job. That job runs only for a non-arm64 clang build, so the arm64 installer
+  is built and, on a signing job, signed, but is never put through this smoke test.
+  The script first installs the 2.5.3 release for all users, which the elevated
   runner can do, upgrades over it with no switch, and asserts one Apps & features entry,
   one Start menu shortcut, no per-user copy and no 2.5.x uninstall shortcut; the 2.5.3
   installer is downloaded and checked against its pinned SHA-256. It then asserts one
@@ -550,7 +568,7 @@ unit-tested without the release credentials:
   would say so.
 
 What none of them covers is the install itself: Sparkle's verification and bundle swap,
-and Authenticode on Windows, need the release certificate and the appcast key on a
+and Authenticode on Windows, need the release certificate and the DMG signing key on a
 job that a pull request can change. The interactive path has no check either: the
 directory page, its all-users confirmation and the UAC prompt need a desktop session,
 and the all-users tree needs an administrator's consent. `scripts/release_metadata.sh`
