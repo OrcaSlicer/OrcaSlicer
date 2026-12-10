@@ -62,6 +62,26 @@ const char* stable_releases_json()
     ])JSON";
 }
 
+// A single release object, as a custom version_check_url endpoint returns it.
+const char* single_release_json()
+{
+    return R"JSON({
+        "tag_name": "v2.5.0",
+        "prerelease": false,
+        "html_url": "https://example.invalid/releases/v2.5.0",
+        "body": "newer release",
+        "updated_at": "2026-10-01T10:00:00Z",
+        "assets": [
+            {
+                "name": "OrcaSlicer_Windows_Installer_V2.5.0_x64.exe",
+                "browser_download_url": "https://example.invalid/OrcaSlicer_Windows_Installer_V2.5.0_x64.exe",
+                "digest": "sha256:2222",
+                "size": 200
+            }
+        ]
+    })JSON";
+}
+
 // The release lists the discontinued _belt AppImage before the main one.
 const char* belt_first_releases_json()
 {
@@ -231,6 +251,44 @@ const char* prerelease_releases_json()
                     "browser_download_url": "https://example.invalid/OrcaSlicer_Windows_Installer_V2.6.0-alpha_x64.exe",
                     "digest": "sha256:2600alpha",
                     "size": 380
+                }
+            ]
+        }
+    ])JSON";
+}
+
+// Two release candidates of one version, the tenth listed ahead of the second. Both
+// carry the prerelease flag, and the tag numbers are the only thing that orders them.
+const char* numbered_rc_releases_json()
+{
+    return R"JSON([
+        {
+            "tag_name": "v2.6.0-rc10",
+            "prerelease": true,
+            "html_url": "https://example.invalid/releases/v2.6.0-rc10",
+            "body": "2.6.0 rc10",
+            "updated_at": "2026-11-08T10:00:00Z",
+            "assets": [
+                {
+                    "name": "OrcaSlicer_Windows_Installer_V2.6.0-rc10_x64.exe",
+                    "browser_download_url": "https://example.invalid/OrcaSlicer_Windows_Installer_V2.6.0-rc10_x64.exe",
+                    "digest": "sha256:2600rc10",
+                    "size": 396
+                }
+            ]
+        },
+        {
+            "tag_name": "v2.6.0-rc2",
+            "prerelease": true,
+            "html_url": "https://example.invalid/releases/v2.6.0-rc2",
+            "body": "2.6.0 rc2",
+            "updated_at": "2026-10-30T10:00:00Z",
+            "assets": [
+                {
+                    "name": "OrcaSlicer_Windows_Installer_V2.6.0-rc2_x64.exe",
+                    "browser_download_url": "https://example.invalid/OrcaSlicer_Windows_Installer_V2.6.0-rc2_x64.exe",
+                    "digest": "sha256:2600rc2",
+                    "size": 394
                 }
             ]
         }
@@ -411,12 +469,14 @@ TEST_CASE("A stable release equal to the running version is not offered", "[Upda
 
     CHECK_FALSE(candidate.available);
     CHECK(candidate.reason == "up_to_date");
+    CHECK(reason_is_up_to_date(candidate.reason));
     CHECK(candidate.version == "2.5.0");
 }
 
 TEST_CASE("A body that is not a release list is reported as unreadable, not as no release", "[UpdateChannel]")
 {
-    for (const char* body : { "<html>a proxy's page</html>", "{\"message\":\"rate limited\"}", "" }) {
+    for (const char* body : { "<html>a proxy's page</html>", "{\"message\":\"rate limited\"}", "{\"tag_name\":\"\"}",
+                             "\"not a release list\"", "" }) {
         const UpdateCandidate candidate = resolve_update(body, UpdateChannel::Stable, "", "", "2.4.9",
                                                          InstallFlavour::WindowsInstaller, "x86_64");
 
@@ -435,6 +495,17 @@ TEST_CASE("An empty release list is reported as no release", "[UpdateChannel]")
         CHECK_FALSE(candidate.available);
         CHECK(candidate.reason == "no_release");
     }
+}
+
+TEST_CASE("A single release object is accepted in place of a release list", "[UpdateChannel]")
+{
+    const UpdateCandidate candidate = resolve_update(single_release_json(), UpdateChannel::Stable, "", "", "2.4.9",
+                                                     InstallFlavour::WindowsInstaller, "x86_64");
+
+    CHECK(candidate.available);
+    CHECK(candidate.version == "2.5.0");
+    CHECK(candidate.asset.name == "OrcaSlicer_Windows_Installer_V2.5.0_x64.exe");
+    CHECK(candidate.asset.digest == "sha256:2222");
 }
 
 TEST_CASE("A hand-installed dev build is not downgraded by the channel it infers", "[UpdateChannel]")
@@ -509,6 +580,35 @@ TEST_CASE("A recorded prerelease channel still switches to the stable channel", 
     CHECK(candidate.is_downgrade);
 }
 
+TEST_CASE("A recorded prerelease channel switching to the stable release of the same version is not a downgrade",
+          "[UpdateChannel]")
+{
+    // The stable artifact is the same version as the running build: the switch offers a
+    // repair/reinstall of that version. It is therefore a same_version switch, not a
+    // downgrade, and update_action() takes it only on a manual check.
+    const UpdateCandidate candidate = resolve_update(stable_releases_json(), UpdateChannel::Stable, "", "prerelease",
+                                                     "2.5.0", InstallFlavour::WindowsInstaller, "x86_64");
+
+    CHECK(candidate.available);
+    CHECK(candidate.reason == "channel_switch");
+    CHECK(candidate.version == "2.5.0");
+    CHECK_FALSE(candidate.is_downgrade);
+    CHECK(candidate.same_version);
+}
+
+TEST_CASE("A recorded prerelease channel with an incomparable running version is a downgrade", "[UpdateChannel]")
+{
+    // The running version does not parse, so the stable candidate cannot be ordered
+    // against it: the recorded switch is still offered, but fail-closed as a downgrade.
+    const UpdateCandidate candidate = resolve_update(stable_releases_json(), UpdateChannel::Stable, "", "prerelease",
+                                                     "dev build", InstallFlavour::WindowsInstaller, "x86_64");
+
+    CHECK(candidate.available);
+    CHECK(candidate.reason == "channel_switch");
+    CHECK(candidate.is_downgrade);
+    CHECK_FALSE(candidate.same_version);
+}
+
 TEST_CASE("The channel of a version follows its suffix", "[UpdateChannel]")
 {
     // A dev build is a pre-release: it follows the newest release of any kind.
@@ -540,6 +640,18 @@ TEST_CASE("The pre-release channel offers a prerelease newer than the newest fin
 
     CHECK(candidate.available);
     CHECK(candidate.version == "2.7.0-alpha");
+}
+
+TEST_CASE("The pre-release channel orders numbered release candidates by their number", "[UpdateChannel]")
+{
+    // rc10 is listed ahead of rc2, and "rc10" sorts below "rc2" compared as strings: the
+    // picker has to read the number the tag ends with, not the text.
+    const UpdateCandidate candidate = resolve_update(numbered_rc_releases_json(), UpdateChannel::PreRelease, "",
+                                                     "", "2.5.0", InstallFlavour::WindowsInstaller, "x86_64");
+
+    CHECK(candidate.available);
+    CHECK(candidate.version == "2.6.0-rc10");
+    CHECK(candidate.asset.name == "OrcaSlicer_Windows_Installer_V2.6.0-rc10_x64.exe");
 }
 
 TEST_CASE("The pre-release channel offers the newest final release when no prerelease exists", "[UpdateChannel]")
@@ -611,6 +723,7 @@ TEST_CASE("Switching to pre-release does not offer a prerelease older than the r
 
     CHECK_FALSE(candidate.available);
     CHECK(candidate.reason == "up_to_date");
+    CHECK(reason_is_up_to_date(candidate.reason));
 }
 
 TEST_CASE("Switching to pre-release offers a prerelease newer than the running build", "[UpdateChannel]")
@@ -650,9 +763,10 @@ TEST_CASE("An asset version matches regardless of case", "[UpdateChannel]")
 
 TEST_CASE("A release asset without a digest is offered but cannot be installed in-app", "[UpdateChannel]")
 {
-    const UpdateCandidate candidate = resolve_update(stable_release_without_digest_json(), UpdateChannel::Stable,
-                                                     "", "", "2.4.9", InstallFlavour::WindowsInstaller,
-                                                     "x86_64");
+    UpdateCandidate candidate = resolve_update(stable_release_without_digest_json(), UpdateChannel::Stable, "",
+                                               "", "2.4.9", InstallFlavour::WindowsInstaller, "x86_64");
+    candidate.asset.url =
+        "https://github.com/OrcaSlicer/OrcaSlicer/releases/download/v2.5.0/OrcaSlicer_Windows_Installer_V2.5.0_x64.exe";
 
     CHECK(candidate.available);
     CHECK(candidate.reason == "no_digest");
@@ -677,8 +791,10 @@ TEST_CASE("A supported flavour with no matching asset is offered so the release 
 
 TEST_CASE("Only a candidate with an asset, URL, digest and size is installed in-app", "[UpdateChannel]")
 {
-    const UpdateCandidate candidate = resolve_update(stable_releases_json(), UpdateChannel::Stable, "", "",
-                                                     "2.4.9", InstallFlavour::WindowsInstaller, "x86_64");
+    UpdateCandidate candidate = resolve_update(stable_releases_json(), UpdateChannel::Stable, "", "", "2.4.9",
+                                               InstallFlavour::WindowsInstaller, "x86_64");
+    candidate.asset.url =
+        "https://github.com/OrcaSlicer/OrcaSlicer/releases/download/v2.5.0/OrcaSlicer_Windows_Installer_V2.5.0_x64.exe";
 
     CHECK(can_install_in_app(candidate, InstallFlavour::WindowsInstaller));
     CHECK_FALSE(can_install_in_app(candidate, InstallFlavour::Msix));
@@ -689,14 +805,87 @@ TEST_CASE("An asset without a size is not installed in-app", "[UpdateChannel]")
     // prepare_download_dir can never call a zero-sized download complete, so it would be
     // fetched again on every start and the quit-time install would never run.
     UpdateCandidate candidate;
-    candidate.asset.name   = "OrcaSlicer_Windows_Installer_V2.5.0_x64.exe";
-    candidate.asset.url    = "https://example.invalid/OrcaSlicer_Windows_Installer_V2.5.0_x64.exe";
+    candidate.asset.name = "OrcaSlicer_Windows_Installer_V2.5.0_x64.exe";
+    candidate.asset.url =
+        "https://github.com/OrcaSlicer/OrcaSlicer/releases/download/v2.5.0/OrcaSlicer_Windows_Installer_V2.5.0_x64.exe";
     candidate.asset.digest = "sha256:2222";
     candidate.asset.size   = 0;
 
     CHECK_FALSE(can_install_in_app(candidate, InstallFlavour::WindowsInstaller));
 
     candidate.asset.size = 200;
+    CHECK(can_install_in_app(candidate, InstallFlavour::WindowsInstaller));
+}
+
+TEST_CASE("A candidate whose URL is not an OrcaSlicer release download is not installed in-app", "[UpdateChannel]")
+{
+    UpdateCandidate candidate;
+    candidate.asset.name   = "OrcaSlicer_Windows_Installer_V2.5.0_x64.exe";
+    candidate.asset.url    = "https://example.com/OrcaSlicer_Windows_Installer_V2.5.0_x64.exe";
+    candidate.asset.digest = "sha256:2222";
+    candidate.asset.size   = 200;
+
+    CHECK_FALSE(can_install_in_app(candidate, InstallFlavour::WindowsInstaller));
+}
+
+TEST_CASE("A candidate whose digest has no sha256 prefix is not installed in-app", "[UpdateChannel]")
+{
+    UpdateCandidate candidate;
+    candidate.asset.name = "OrcaSlicer_Windows_Installer_V2.5.0_x64.exe";
+    candidate.asset.url =
+        "https://github.com/OrcaSlicer/OrcaSlicer/releases/download/v2.5.0/OrcaSlicer_Windows_Installer_V2.5.0_x64.exe";
+    candidate.asset.digest = "sha512:2222";
+    candidate.asset.size   = 200;
+
+    CHECK_FALSE(can_install_in_app(candidate, InstallFlavour::WindowsInstaller));
+}
+
+TEST_CASE("A candidate whose digest is a bare hex value is not installed in-app", "[UpdateChannel]")
+{
+    UpdateCandidate candidate;
+    candidate.asset.name = "OrcaSlicer_Windows_Installer_V2.5.0_x64.exe";
+    candidate.asset.url =
+        "https://github.com/OrcaSlicer/OrcaSlicer/releases/download/v2.5.0/OrcaSlicer_Windows_Installer_V2.5.0_x64.exe";
+    candidate.asset.digest = "2222";
+    candidate.asset.size   = 200;
+
+    CHECK_FALSE(can_install_in_app(candidate, InstallFlavour::WindowsInstaller));
+}
+
+TEST_CASE("A candidate whose sha256 digest is empty is not installed in-app", "[UpdateChannel]")
+{
+    UpdateCandidate candidate;
+    candidate.asset.name = "OrcaSlicer_Windows_Installer_V2.5.0_x64.exe";
+    candidate.asset.url =
+        "https://github.com/OrcaSlicer/OrcaSlicer/releases/download/v2.5.0/OrcaSlicer_Windows_Installer_V2.5.0_x64.exe";
+    candidate.asset.digest = "sha256:";
+    candidate.asset.size   = 200;
+
+    CHECK_FALSE(can_install_in_app(candidate, InstallFlavour::WindowsInstaller));
+}
+
+TEST_CASE("A candidate with an allowlisted URL and a sha256 digest is installed in-app", "[UpdateChannel]")
+{
+    UpdateCandidate candidate;
+    candidate.asset.name = "OrcaSlicer_Windows_Installer_V2.5.0_x64.exe";
+    candidate.asset.url =
+        "https://github.com/OrcaSlicer/OrcaSlicer/releases/download/v2.5.0/OrcaSlicer_Windows_Installer_V2.5.0_x64.exe";
+    candidate.asset.digest = "sha256:2222";
+    candidate.asset.size   = 200;
+
+    CHECK(can_install_in_app(candidate, InstallFlavour::WindowsInstaller));
+}
+
+TEST_CASE("An uppercase SHA256 digest prefix is installed in-app", "[UpdateChannel]")
+{
+    // The helper lowercases the digest before checking the prefix, so the gate does the same.
+    UpdateCandidate candidate;
+    candidate.asset.name = "OrcaSlicer_Windows_Installer_V2.5.0_x64.exe";
+    candidate.asset.url =
+        "https://github.com/OrcaSlicer/OrcaSlicer/releases/download/v2.5.0/OrcaSlicer_Windows_Installer_V2.5.0_x64.exe";
+    candidate.asset.digest = "SHA256:2222";
+    candidate.asset.size   = 200;
+
     CHECK(can_install_in_app(candidate, InstallFlavour::WindowsInstaller));
 }
 
@@ -921,6 +1110,19 @@ TEST_CASE("A downgrade is never downloaded in the background", "[UpdateChannel]"
     CHECK(update_action(request) == UpdateAction::Prefetch);
 }
 
+TEST_CASE("A same-version switch is never downloaded in the background", "[UpdateChannel]")
+{
+    UpdateRequest request;
+    request.available    = true;
+    request.same_version = true;
+
+    CHECK(update_action(request) == UpdateAction::None);
+
+    // A check the user started still opens the dialog, where the choice is theirs.
+    request.user_initiated = true;
+    CHECK(update_action(request) == UpdateAction::Prefetch);
+}
+
 TEST_CASE("A manual check still offers a skipped update", "[UpdateChannel]")
 {
     UpdateRequest request;
@@ -954,4 +1156,22 @@ TEST_CASE("Only pre-release entries ask Sparkle for a channel", "[UpdateChannel]
     // Stable is the default channel of its feed.
     CHECK(sparkle_channel_key(UpdateChannel::Stable).empty());
     CHECK(sparkle_channel_key(UpdateChannel::PreRelease) == "prerelease");
+}
+
+TEST_CASE("The up-to-date reasons count as up to date", "[UpdateChannel]")
+{
+    // no_asset_for_platform and no_digest are offered as available whenever the release is
+    // newer, so they count here only in the not-newer case a caller sees them as unavailable.
+    CHECK(reason_is_up_to_date("up_to_date"));
+    CHECK(reason_is_up_to_date("no_asset_for_platform"));
+    CHECK(reason_is_up_to_date("no_digest"));
+}
+
+TEST_CASE("Other reasons do not count as up to date", "[UpdateChannel]")
+{
+    CHECK_FALSE(reason_is_up_to_date("no_release"));
+    CHECK_FALSE(reason_is_up_to_date("store_channel"));
+    CHECK_FALSE(reason_is_up_to_date("unreadable"));
+    CHECK_FALSE(reason_is_up_to_date("channel_switch"));
+    CHECK_FALSE(reason_is_up_to_date(""));
 }

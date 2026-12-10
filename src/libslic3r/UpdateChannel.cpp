@@ -1,6 +1,7 @@
 #include "UpdateChannel.hpp"
 
 #include "Semver.hpp"
+#include "UpdateHandoff.hpp"
 
 #include <cstdint>
 #include <exception>
@@ -155,6 +156,15 @@ bool is_newer_version(const std::string& candidate_version, const std::string& r
     return *candidate > *running;
 }
 
+bool is_same_version(const std::string& candidate_version, const std::string& running_version)
+{
+    auto candidate = Semver::parse(candidate_version);
+    auto running   = Semver::parse(running_version);
+    if (!candidate || !running)
+        return false;
+    return *candidate == *running;
+}
+
 } // namespace
 
 std::string update_channel_key(UpdateChannel channel)
@@ -237,10 +247,20 @@ bool is_download_only(InstallFlavour flavour)
 
 bool can_install_in_app(const UpdateCandidate& candidate, InstallFlavour flavour)
 {
+    // The helper refuses a URL that is not the named asset of an OrcaSlicer release and a
+    // digest it cannot verify as sha256, so deciding here lets the caller fall back to the
+    // browser or the notification instead of handing that job to the helper. The helper
+    // lowercases the digest (classic locale) before checking the "sha256:" prefix and
+    // rejects an empty hex part afterwards, so mirror both here.
+    const std::string prefix       = "sha256:";
+    const std::string lower_digest = boost::algorithm::to_lower_copy(candidate.asset.digest, std::locale::classic());
+    const bool        has_sha256   = lower_digest.size() > prefix.size() &&
+                                     boost::algorithm::starts_with(lower_digest, prefix);
     // A zero size can never be reported complete by prepare_download_dir, so the artifact
     // would be swept and fetched again on every start.
     return in_app_install_supported(flavour) && !candidate.asset.name.empty() && !candidate.asset.url.empty() &&
-           !candidate.asset.digest.empty() && candidate.asset.size > 0;
+           has_sha256 && is_release_download_url(candidate.asset.url, candidate.asset.name) &&
+           candidate.asset.size > 0;
 }
 
 UpdateChannel channel_of_version(const std::string& version)
@@ -279,6 +299,14 @@ UpdateCandidate resolve_update(const std::string& releases_json,
         // "nothing newer", so a proxy's page or a truncated reply keeps the offer alive.
         candidate.reason = "unreadable";
         return candidate;
+    }
+    if (releases.is_object() && !string_field(releases, "tag_name").empty()) {
+        // A custom version_check_url endpoint may return the single newest release
+        // as one object rather than a list; treat it as a one-element list. The
+        // tag_name gate matters because error bodies are objects too: a GitHub
+        // {"message":"rate limited"} reply must stay unreadable, not become an
+        // empty release list.
+        releases = json::array({releases});
     }
     if (!releases.is_array()) {
         candidate.reason = "unreadable";
@@ -332,10 +360,16 @@ UpdateCandidate resolve_update(const std::string& releases_json,
         channel_switch = is_newer_version(candidate.version, running_version);
 
     bool release_is_newer = is_newer_version(candidate.version, running_version);
-    // A switch to another channel may go back in version: it is offered, because
-    // that is what the user asked for, but the caller must not download it in the
-    // background or install it without a word.
-    candidate.is_downgrade = channel_switch && !release_is_newer;
+    bool release_is_same  = is_same_version(candidate.version, running_version);
+    // A switch that does not sort above the running build is still offered,
+    // because that is what the user asked for, but it must be called out:
+    // strictly older is a downgrade, and so is a version that cannot be
+    // compared at all (fail closed, as the inferred-channel path above does).
+    // Only a parseable-equal version is neither: it is a same_version switch,
+    // a repair/reinstall of that version, offered on a manual check but never
+    // fetched in the background.
+    candidate.same_version = channel_switch && release_is_same;
+    candidate.is_downgrade = channel_switch && !release_is_newer && !release_is_same;
 
     // Whether the release itself is worth offering, whether or not an asset fits this flavour.
     if (candidate.asset.name.empty() || candidate.asset.digest.empty()) {
@@ -378,6 +412,11 @@ bool update_is_skipped(const UpdateCandidate& candidate,
     return candidate.version <= skip_version;
 }
 
+bool reason_is_up_to_date(const std::string& reason)
+{
+    return reason == "up_to_date" || reason == "no_asset_for_platform" || reason == "no_digest";
+}
+
 void update_skip_values(const UpdateCandidate& candidate,
                         std::string&           skip_version)
 {
@@ -393,9 +432,9 @@ UpdateAction update_action(const UpdateRequest& request)
     if (request.skipped && !request.user_initiated)
         return UpdateAction::None;
 
-    // A switch that goes back in version is never fetched in the background: the
-    // user has to see it and ask for it.
-    if (request.downgrade && !request.user_initiated)
+    // A switch that goes back in version, or to the same version, is never
+    // fetched in the background: the user has to see it and ask for it.
+    if ((request.downgrade || request.same_version) && !request.user_initiated)
         return UpdateAction::None;
 
     if (request.download_ready)

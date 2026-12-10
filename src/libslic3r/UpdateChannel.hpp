@@ -59,10 +59,14 @@ struct UpdateCandidate {
     // There is something to install right now.
     bool          available = false;
     UpdateChannel channel   = UpdateChannel::Stable;
-    // The user switched channel and the candidate sorts below the running build.
-    // It is still offered, because that is what the switch asks for, but it is
-    // never downloaded in the background.
+    // The user switched channel and the candidate sorts below the running build,
+    // or the two versions cannot be compared. It is still offered, because that
+    // is what the switch asks for, but it is never downloaded in the background.
     bool          is_downgrade = false;
+    // The user switched channel and the candidate is the same version as the
+    // running build, both versions parseable and comparing equal. It is still
+    // offered on a manual check, but never downloaded in the background.
+    bool          same_version = false;
     // Release version, e.g. "2.5.0".
     std::string   version;
     // What the dialog shows, e.g. "2.5.0".
@@ -91,8 +95,9 @@ UpdateChannel channel_of_version(const std::string& version);
 // the build that is running now (empty on the first run after this feature ships).
 // A switch to another channel is offered even for a lower version, except when the
 // current channel had to be inferred from running_version: then the candidate must
-// not sort below the running build. A switch that does sort lower is marked
-// UpdateCandidate::is_downgrade.
+// not sort below the running build. A switch that sorts lower, or whose versions
+// cannot be compared, is marked UpdateCandidate::is_downgrade; a switch to the
+// running build's own parseable version is marked UpdateCandidate::same_version.
 UpdateCandidate resolve_update(const std::string& releases_json,
                                UpdateChannel       channel,
                                const std::string&  installed_artifact,
@@ -104,6 +109,13 @@ UpdateCandidate resolve_update(const std::string& releases_json,
 // True when this candidate is the one the user asked not to see again.
 bool update_is_skipped(const UpdateCandidate& candidate,
                        const std::string&     skip_version);
+
+// True when this candidate's reason means the running build had nothing newer to take:
+// "up_to_date" outright, and "no_asset_for_platform"/"no_digest" only in the sense that
+// resolve_update offers those reasons as available whenever the release is newer or the
+// channel switched, so they reach a caller as not-available only when it is not newer.
+// Every other reason is a failed or inconclusive check, not proof of being current.
+bool reason_is_up_to_date(const std::string& reason);
 
 // The version to persist when the user skips.
 void update_skip_values(const UpdateCandidate& candidate,
@@ -123,7 +135,8 @@ struct UpdateRequest
     bool skipped        = false;  // update_is_skipped() answered true for this check
     bool user_initiated = false;  // Help > Check for Updates
     bool download_ready = false;  // download_is_verified(): the artifact is in the cache
-    bool downgrade      = false;  // the candidate sorts below the running build
+    bool downgrade      = false;  // the candidate sorts below the running build, or cannot be compared with it
+    bool same_version   = false;  // channel switch to the running build's own parseable version
 };
 
 UpdateAction update_action(const UpdateRequest& request);
