@@ -275,6 +275,70 @@ def skew(k, n):
     return _relief(k, n, lambda x, y: letters(x, y, 1.0, skew=s))
 
 
+# --- curve: the text bent along a circle ---------------------------------------------------------
+#
+# 'ABCABC', long enough to close into a ring. Curve is the share of the tightest circle the text fits
+# on: 1 closes it into a ring, a negative curve bends it the other way, round a circle below.
+
+CURVE_SCALE = 0.62
+CURVE_LEN = 2.9 * CURVE_SCALE  # the length of the line
+CURVE_R_OUT = CURVE_LEN / (2.0 * math.pi)  # the ring
+CURVE_R_IN = CURVE_R_OUT + 0.2  # bent the other way, the letters need room inside the circle
+
+
+def _line(x, y):
+    return np.minimum(letters(x + 0.75 * CURVE_SCALE, y, CURVE_SCALE), letters(x - 0.75 * CURVE_SCALE, y, CURVE_SCALE))
+
+
+def _curved(x, y, curve):
+    """The line as a 2D distance field, bent by `curve` and kept centred on the plate."""
+    if abs(curve) < 0.02:
+        return _line(x, y)
+    outward = curve > 0.0
+    r_min = CURVE_R_OUT if outward else CURVE_R_IN
+    radius = r_min / abs(curve)
+    mid = curve * r_min  # where the middle of the line sits: the ring's centre comes to the origin
+    if outward:  # the centre below the line, the tops of the letters away from it
+        cy = mid - radius
+        theta = np.arctan2(x, y - cy)
+        return _line(radius * theta, np.hypot(x, y - cy) - radius)
+    cy = mid + radius  # the centre above, the tops of the letters towards it
+    theta = np.arctan2(x, cy - y)
+    return _line(radius * theta, radius - np.hypot(x, y - cy))
+
+
+def _curve_scene(curve, size):
+    def scene(p):
+        raised = extrude(_curved(p[:, 0], p[:, 1], curve), TOP - 0.02, TOP + 0.08)(p)
+        return union(bed(p), (_plate(p, (1.05, 0.85)), M_PART), (raised * 0.8, M_ACCENT))
+
+    cam = Camera(size, target=(0.0, 0.0, 0.2), extent=2.4, az=0.0, el=60.0)
+    return cam, scene
+
+
+def curve(k, n):
+    # Straight, bent up into a ring, straight again, then bent the other way.
+    c = math.sin(2.0 * math.pi * k / n)
+    c = min(1.25 * c, 1.0) if c > 0.0 else max(1.1 * c, -0.85)
+    cam, scene = _curve_scene(c, GIF_SIZE)
+    return Overlay(render(scene, cam), cam).finish(GIF_SIZE)
+
+
+def curve_radius(k, n):
+    # Half bent, with the circle it follows and its radius drawn in.
+    c = 0.5
+    cam, scene = _curve_scene(c, SIZE)
+    o = Overlay(render(scene, cam), cam)
+    radius = CURVE_R_OUT / c
+    centre = np.array([0.0, c * CURVE_R_OUT - radius, TOP + 0.08])
+    ring = [centre + radius * np.array([math.cos(a), math.sin(a), 0.0]) for a in np.linspace(0.0, 2.0 * math.pi, 96)]
+    o.polyline(ring, (235, 242, 242, 120), width=1.2)
+    o.dot(centre, 2.6, (245, 248, 248), outline=(30, 32, 34))
+    o.arrow(centre, centre + radius * np.array([math.cos(math.radians(-35.0)), math.sin(math.radians(-35.0)), 0.0]),
+            (245, 248, 248), width=1.8, head=8.0)
+    return o.finish(SIZE)
+
+
 # name -> frame count (0 = a still, written as PNG)
 FRAMES = {
     "part": 0,
@@ -291,4 +355,6 @@ FRAMES = {
     "line_gap": 16,
     "boldness": 16,
     "skew": 16,
+    "curve": 24,
+    "curve_radius": 0,
 }
