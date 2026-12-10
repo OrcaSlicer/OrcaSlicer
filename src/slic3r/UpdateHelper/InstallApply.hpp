@@ -36,6 +36,10 @@ struct ProgressSink
     // started: the helper releases the install lock here so the new build's own startup
     // can settle the install records instead of finding the lock still held.
     std::function<void()> release_lock;
+    // Called when the previous copy was removed but the new version is not in
+    // place: the tree must not be started again, even when an executable file
+    // is still there beside the files that are gone.
+    std::function<void()> previous_copy_removed;
 
     void say(Stage stage, int percent, const std::string& message) const
     {

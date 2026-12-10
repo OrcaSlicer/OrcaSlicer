@@ -485,12 +485,14 @@ void UpdateHelperFrame::finish(int code, const wxString& message, bool alert)
     // The application closed itself for this update: if the update does not go
     // through, start it again rather than leave the user without one. A silent run
     // has no window to say that in, so it leaves the message for the next start.
-    // After a half-replaced tree the executable may be gone, and starting it would
-    // only fail in a way the user cannot read: the message says to reinstall.
+    // After a half-replaced tree the executable may be gone, or may remain beside
+    // the files that are gone: starting it would only fail in a way the user
+    // cannot read, or run a broken copy. The message says to reinstall instead,
+    // so a tree the installer left half-removed is never relaunched.
     boost::system::error_code exe_ec;
     const bool exe_present = !m_handoff.exe_path.empty() &&
                              fs::is_regular_file(fs::path(m_handoff.exe_path), exe_ec);
-    const bool relaunch = code != 0 && m_parent_gone && !silent() && exe_present;
+    const bool relaunch = code != 0 && m_parent_gone && !m_previous_copy_removed && !silent() && exe_present;
     wxTheApp->CallAfter([this, message, alert, relaunch, code]() {
         // The run is over, so there is nothing left to cancel.
         if (m_cancel != nullptr)
@@ -905,6 +907,7 @@ void UpdateHelperFrame::run()
             hold.close();
             Slic3r::release_install_lock(m_handoff.lock_path);
         };
+        sink.previous_copy_removed = [this]() { m_previous_copy_removed = true; };
 
         std::string install_error;
         if (!apply_update(m_handoff, artifact.string(), sink, install_error)) {

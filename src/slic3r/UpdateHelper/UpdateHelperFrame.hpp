@@ -115,6 +115,10 @@ private:
     std::atomic<int>   m_exit_code{ 1 };
     // Worker thread only. Set once the parent is gone, so the application can be started again.
     bool               m_parent_gone = false;
+    // Worker thread only. Set when an install removed the previous copy without
+    // putting the new version in place, so the half-removed tree is not started
+    // again even when its executable is still there.
+    bool               m_previous_copy_removed = false;
     // Worker thread only. Set by an install that stopped without failing: the Windows
     // installer outlived its timeout, or the new build is in place but did not start.
     std::string        m_install_notice;

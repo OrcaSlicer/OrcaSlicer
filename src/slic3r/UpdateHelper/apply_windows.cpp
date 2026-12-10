@@ -195,7 +195,7 @@ std::wstring current_directory()
     return directory;
 }
 
-enum class InstallerResult { Done, Failed, StillRunning, HandedOff };
+enum class InstallerResult { Done, Failed, StillRunning, HandedOff, PreviousRemoved };
 
 // Waits for the installer to exit, and takes ownership of its handle. A timeout and a
 // handoff to an elevated copy are not failures: in both the tree is being written by
@@ -230,6 +230,14 @@ InstallerResult wait_for_installer(HANDLE process, std::string& error)
             // silent message never reaches the user.
             error = "The installer made no changes: another OrcaSlicer window kept a file in use, "
                     "the administrator prompt was declined, or an earlier install's leftover could not be cleared.";
+        } else if (got_exit && exit_code == 3) {
+            // The installer's code for a changed tree with the new version not in
+            // place: the previous copy was gone or partly gone, or writing the new
+            // one stopped over it. An executable may still be there, but the tree
+            // is changed, so it must not be started again.
+            error = "The installer changed the installation folder, but the new version was not installed "
+                    "(exit code 3).";
+            return InstallerResult::PreviousRemoved;
         } else {
             error = "The installer reported a failure (exit code " +
                     std::to_string(static_cast<long long>(got_exit ? exit_code : 1)) + ").";
@@ -435,6 +443,18 @@ bool apply_windows_install(const UpdateHandoff& handoff, const std::string& arti
                 "if it does not start, install it again from the release page.";
         sink.say(Stage::Installing, 100, error);
         return true;
+    }
+    if (installed == InstallerResult::PreviousRemoved) {
+        remove_pending_install();
+        // Unlike the generic failure below, this is known without looking at the
+        // tree: exit code 3 means the folder was changed and the new version is
+        // not in place, whether the previous copy is gone, partly gone, or still
+        // there under a partial overlay, and even when the executable survived.
+        // Name the way back, and tell the helper not to start what is left.
+        error += " Run the downloaded installer again: " + artifact_path;
+        if (sink.previous_copy_removed)
+            sink.previous_copy_removed();
+        return false;
     }
     if (installed == InstallerResult::Failed) {
         remove_pending_install();
