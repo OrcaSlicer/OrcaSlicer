@@ -45,6 +45,8 @@ public:
     bool SetPageImage(size_t n, const std::string& bmp_name);
     void SetPageText(size_t n, const wxString& strText);
     wxString GetPageText(size_t n) const;
+    // The button of page n, for its tooltip; nullptr when out of range.
+    wxWindow* GetPageButton(size_t n) const;
     const wxSize& GetPaddingSize(size_t n);
     void SetPaddingSize(const wxSize& size);
     void SetFooterText(const wxString& text);
