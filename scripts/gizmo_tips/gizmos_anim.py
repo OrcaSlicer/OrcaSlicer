@@ -188,7 +188,6 @@ def _mode_point(k):
 _PICTURES = {
     "painting/stroke_vertical_off": lambda k, n: _stroke(k, "vertical", False),
     "painting/stroke_vertical_on": lambda k, n: _stroke(k, "vertical", True),
-    "painting/stroke_horizontal_off": lambda k, n: _stroke(k, "horizontal", False),
     "painting/stroke_horizontal_on": lambda k, n: _stroke(k, "horizontal", True),
     "cut/upper_on_cut": lambda k, n: _part_turn(k, True, "on_cut"),
     "cut/upper_flip": lambda k, n: _part_turn(k, True, "flip"),

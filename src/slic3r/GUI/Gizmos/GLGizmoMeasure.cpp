@@ -1,4 +1,5 @@
 #include "GLGizmoMeasure.hpp"
+#include "slic3r/GUI/SyntheticInput.hpp"
 #include "slic3r/GUI/GUI.hpp"
 #include "slic3r/GUI/GLCanvas3D.hpp"
 #include "slic3r/GUI/GUI_App.hpp"
@@ -522,6 +523,11 @@ void GLGizmoMeasure::on_set_state()
         m_is_editing_distance_first_frame = true;
         std::map<GLVolume *, std::shared_ptr<Measure::Measuring>>().swap(m_mesh_measure_map);
         m_mesh_measure_transform.clear();
+        // The raycasters point into the scene's volumes, which a reload frees while the gizmo is
+        // closed; the next open rebuilds them in data_changed(), which must not take the path kept
+        // for the gizmo's own pending transform.
+        reset_all_pick();
+        m_pending_scale = 0;
     }
     else {
         m_mode = EMode::FeatureSelection;
@@ -714,7 +720,7 @@ void GLGizmoMeasure::on_render()
         else {
             std::optional<Measure::SurfaceFeature> curr_feature = std::nullopt;
             if (m_curr_measuring) {
-                curr_feature = wxGetMouseState().LeftIsDown() ? m_curr_feature :
+                curr_feature = Slic3r::GUI::get_mouse_state().LeftIsDown() ? m_curr_feature :
                                mouse_on_object                ? m_curr_measuring->get_feature(model_facet_idx,
                                                                                m_mesh_measure_transform.at(m_last_hit_volume) * position_on_model,
                                                                                m_mesh_raycaster_map[m_last_hit_volume]->get_transform() * m_mesh_measure_transform.at(m_last_hit_volume).inverse(), m_only_select_plane) :
@@ -1300,7 +1306,7 @@ void GLGizmoMeasure::render_dimensioning()
             m_imgui->text(txt);
             if (m_hit_different_volumes.size() < 2 && wxGetApp().plater()->canvas3D()->get_canvas_type() == GLCanvas3D::ECanvasType::CanvasView3D) {
                 ImGui::SameLine();
-                if (m_imgui->image_button(ImGui::SliderFloatEditBtnIcon, wxEmptyString)) {
+                if (m_imgui->image_button(ImGui::SliderFloatEditBtnIcon, wxEmptyString, "Edit to scale")) {
                     m_editing_distance = true;
                     edit_value         = curr_value;
                     m_imgui->requires_extra_frame();
@@ -1902,7 +1908,7 @@ void GLGizmoMeasure::show_selection_ui()
             ImGui::SameLine(selection_cap_length + feature_first_text_length + space_size * 2);
             ImGui::PushItemWidth(space_size * 2);
             ImGui::PushID("Reset1"); // for image_button
-            if (m_imgui->image_button(m_is_dark_mode ? ImGui::RevertBtn : ImGui::RevertBtn, wxEmptyString)) { reset_feature1(); }
+            if (m_imgui->image_button(m_is_dark_mode ? ImGui::RevertBtn : ImGui::RevertBtn, wxEmptyString, "Reset feature 1")) { reset_feature1(); }
             panel_tooltip(_u8L("Clears the first selection. If a second one is picked, it takes the first one's place."));
             ImGui::PopID();
         }
@@ -1929,7 +1935,7 @@ void GLGizmoMeasure::show_selection_ui()
             ImGui::SameLine(selection_cap_length + feature_second_text_length + space_size * 2);
             ImGui::PushItemWidth(space_size * 2);
             ImGui::PushID("Reset2");
-            if (m_imgui->image_button(m_is_dark_mode ? ImGui::RevertBtn : ImGui::RevertBtn, wxEmptyString)) { reset_feature2(); }
+            if (m_imgui->image_button(m_is_dark_mode ? ImGui::RevertBtn : ImGui::RevertBtn, wxEmptyString, "Reset feature 2")) { reset_feature2(); }
             panel_tooltip(_u8L("Clears the second selection, so that another feature can be picked in its place."));
             ImGui::PopID();
         }
@@ -1962,7 +1968,7 @@ void GLGizmoMeasure::show_distance_xyz_ui()
         ImGui::TableSetColumnIndex(1);
         m_imgui->text_colored(col_2_color, col_2);
         ImGui::TableSetColumnIndex(2);
-        if (m_imgui->image_button(m_is_dark_mode ? ImGui::ClipboardBtnDarkIcon : ImGui::ClipboardBtnIcon, wxEmptyString)) {
+        if (m_imgui->image_button(m_is_dark_mode ? ImGui::ClipboardBtnDarkIcon : ImGui::ClipboardBtnIcon, wxEmptyString, "Copy to clipboard")) {
             wxTheClipboard->Open();
             wxTheClipboard->SetData(new wxTextDataObject(wxString((col_1 + ": " + col_2).c_str(), wxConvUTF8)));
             wxTheClipboard->Close();
