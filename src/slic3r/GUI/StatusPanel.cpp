@@ -1482,6 +1482,11 @@ StatusBasePanel::StatusBasePanel(wxWindow *parent, wxWindowID id, const wxPoint 
 
 StatusBasePanel::~StatusBasePanel()
 {
+    // First: destroying this window sends it a last wxEVT_SHOW, which must not reach the custom camera view deleted below.
+    Unbind(wxEVT_SHOW, &StatusBasePanel::on_custom_camera_show_hide, this);
+    if (m_device_page)
+        m_device_page->Unbind(wxEVT_SHOW, &StatusBasePanel::on_custom_camera_show_hide, this);
+
     delete m_media_play_ctrl;
 
     if (m_custom_camera_view) {
@@ -1646,6 +1651,11 @@ wxBoxSizer *StatusBasePanel::create_monitoring_page()
     if (const std::string url = CameraPopup::custom_source_url(); !url.empty())
         apply_custom_camera_source(url);
 
+    // As MediaPlayCtrl does for the printer's own stream: hiding this panel or the Device tab unloads the custom page.
+    Bind(wxEVT_SHOW, &StatusBasePanel::on_custom_camera_show_hide, this);
+    if (wxWindow* parent = GetParent(); parent != nullptr && (m_device_page = parent->GetParent()) != nullptr)
+        m_device_page->Bind(wxEVT_SHOW, &StatusBasePanel::on_custom_camera_show_hide, this);
+
     return sizer;
 }
 
@@ -1664,6 +1674,7 @@ void StatusBasePanel::sync_custom_camera_source(const std::string& url)
 {
     if (!url.empty() != m_custom_camera_applied)
         apply_custom_camera_source(url);
+    refresh_custom_camera_load();
 }
 
 // The custom page is only loaded while it is on screen, so a hidden view pulls no stream.
@@ -1672,11 +1683,31 @@ void StatusBasePanel::show_custom_camera(const std::string& url)
     const bool show = !url.empty();
     if (show)
         m_media_play_ctrl->StopPlayback();
-    m_custom_camera_view->LoadURL(url.empty() ? wxString("about:blank") : wxString::FromUTF8(url));
+    m_custom_camera_live = show && IsShownOnScreen();
+    m_custom_camera_view->LoadURL(m_custom_camera_live ? wxString::FromUTF8(url) : wxString("about:blank"));
     m_custom_camera_view->Show(show);
     m_media_ctrl->Show(!show);
     m_media_play_ctrl->Show(!show);
     Layout();
+}
+
+// Loads the custom page when this panel comes on screen and unloads it when the panel leaves: another tab, or another
+// page of the Device tab.
+void StatusBasePanel::refresh_custom_camera_load()
+{
+    if (!m_custom_camera_applied || !m_custom_camera_view->IsShown())
+        return;
+    const bool live = IsShownOnScreen();
+    if (live == m_custom_camera_live)
+        return;
+    m_custom_camera_live = live;
+    m_custom_camera_view->LoadURL(live ? wxString::FromUTF8(CameraPopup::custom_source_url()) : wxString("about:blank"));
+}
+
+void StatusBasePanel::on_custom_camera_show_hide(wxShowEvent& event)
+{
+    event.Skip();
+    refresh_custom_camera_load();
 }
 
 void StatusBasePanel::on_camera_switch_toggled(wxMouseEvent& event)

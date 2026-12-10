@@ -493,6 +493,8 @@ protected:
     wxWebView *     m_custom_camera_view{nullptr};
     std::unique_ptr<WebMediaController> m_web_media_controller;
     bool            m_custom_camera_applied{false};
+    bool            m_custom_camera_live{false};   // the custom source is loaded, not about:blank
+    wxWindow*       m_device_page{nullptr};        // its wxEVT_SHOW reports the Device tab shown or hidden
 
     wxSimplebook*   m_extruder_book;
     std::vector<ExtruderImage *> m_extruderImage;
@@ -651,6 +653,8 @@ public:
 private:
     void on_ams_rack_switch(wxCommandEvent& event);
     void show_custom_camera(const std::string& url);
+    void refresh_custom_camera_load();
+    void on_custom_camera_show_hide(wxShowEvent& event);
     void on_camera_switch_toggled(wxMouseEvent& event);
 };
 
