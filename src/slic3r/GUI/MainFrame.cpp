@@ -4806,8 +4806,9 @@ void MainFrame::get_recent_projects(boost::property_tree::wptree &tree, int imag
         if (!ec) {
             const wxDateTime date(t);
             const bool       use_12h = wxGetApp().app_config->get_bool("use_12h_time_format");
-            // "YYYY-MM-DD HH:MM:SS", or "YYYY-MM-DD hh:MM:SS AM/PM" with the 12-hour option
-            std::wstring time = use_12h ? (date.FormatISODate() + " " + from_u8(format_clock_time(date.GetHour(), date.GetMinute(), true, date.GetSecond()))).ToStdWstring() :
+            // "YYYY-MM-DD HH:MM:SS", or "YYYY-MM-DD hh:MM AM/PM" with the 12-hour option: without the seconds,
+            // the AM/PM still fits the home page's recent-project tile.
+            std::wstring time = use_12h ? (date.FormatISODate() + " " + from_u8(format_clock_time(date.GetHour(), date.GetMinute(), true))).ToStdWstring() :
                                           date.FormatISOCombined(' ').ToStdWstring();
             item.put(L"time", time);
             if (i <= images) {

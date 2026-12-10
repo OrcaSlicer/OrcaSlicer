@@ -7,6 +7,7 @@
 #include <boost/algorithm/string/predicate.hpp>
 #include <cstdint>
 #include <cstdio>
+#include <ctime>
 #include <algorithm>
 #include <iomanip>
 #include <limits>
@@ -90,7 +91,6 @@
 
 
 namespace boost { namespace filesystem { class directory_entry; }}
-namespace boost { namespace posix_time { class ptime; }}
 
 namespace Slic3r {
 
@@ -737,14 +737,12 @@ inline std::string get_bbl_monitor_time_dhm(float time_in_secs)
     return buffer;
 }
 
-// Clock time as "HH:MM" (24 h) or "hh:MM AM/PM" (12 h); ":SS" is added when second >= 0.
-inline std::string format_clock_time(int hour, int minute, bool use_12h_format, int second = -1)
+// Clock time as "HH:MM" (24 h) or "hh:MM AM/PM" (12 h).
+inline std::string format_clock_time(int hour, int minute, bool use_12h_format)
 {
     std::ostringstream stream;
     stream << std::setfill('0') << std::setw(2) << (use_12h_format ? (hour % 12 == 0 ? 12 : hour % 12) : hour)
            << ':' << std::setw(2) << minute;
-    if (second >= 0)
-        stream << ':' << std::setw(2) << second;
     if (use_12h_format)
         stream << (hour >= 12 ? " PM" : " AM");
     return stream.str();
@@ -752,7 +750,7 @@ inline std::string format_clock_time(int hour, int minute, bool use_12h_format, 
 
 // The time of day a print ends (24 h, or 12 h when `use_12h_format`), followed by "+N" when that is N days
 // after `now`, e.g. "14:30 +1".
-std::string get_bbl_monitor_end_time_dhm(float time_in_secs, bool use_12h_format, const boost::posix_time::ptime& now);
+std::string get_bbl_monitor_end_time_dhm(float time_in_secs, bool use_12h_format, std::time_t now);
 
 std::string get_bbl_monitor_end_time_dhm(float time_in_secs, bool use_12h_format = false);
 
