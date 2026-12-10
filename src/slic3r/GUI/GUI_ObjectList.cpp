@@ -694,9 +694,15 @@ void ObjectList::set_tooltip_for_item(const wxPoint& pt)
     if (item && col && GetSelectedItemsCount() <= 1)
         tooltip = get_tooltip_for_item(pt, item, col);
 
-    // Called on every mouse move: setting the same text again makes GTK query the tooltip again.
-    if (GetMainWindow()->GetToolTipText() != tooltip)
-        GetMainWindow()->SetToolTip(tooltip);
+    // Called on every mouse move: setting the same text again makes GTK query the tooltip again,
+    // so only set it when the text or the hovered cell changes. The cell matters too: on Windows
+    // the tooltip moves only when it is set, so the next row's identical tooltip must be set again.
+    if (GetMainWindow()->GetToolTipText() == tooltip && item == m_tooltip_item && col == m_tooltip_col)
+        return;
+
+    m_tooltip_item = item;
+    m_tooltip_col  = col;
+    GetMainWindow()->SetToolTip(tooltip);
 }
 
 wxString ObjectList::get_tooltip_for_item(const wxPoint& pt, const wxDataViewItem& item, const wxDataViewColumn* col) const

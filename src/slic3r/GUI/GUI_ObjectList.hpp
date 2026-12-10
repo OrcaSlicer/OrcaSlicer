@@ -248,6 +248,10 @@ private:
 
     wxDataViewItem m_last_selected_item {nullptr};
 
+    // The cell the tooltip was last set for: moving to another cell with the same text still sets it again, so it follows the pointer.
+    wxDataViewItem          m_tooltip_item {nullptr};
+    const wxDataViewColumn* m_tooltip_col {nullptr};
+
 #ifdef __WXMSW__
     // Workaround for entering the column editing mode on Windows. Simulate keyboard enter when another column of the active line is selected.
     int 	    m_last_selected_column = -1;
