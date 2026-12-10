@@ -3,6 +3,8 @@
 #include "MsgDialog.hpp"
 #include "I18N.hpp"
 #include <algorithm>
+#include <slic3r/GUI/CalibrationInterface.hpp>
+#include <slic3r/GUI/Operations/Outcome.hpp>
 #include <sstream>
 #include <iterator>
 #include "slic3r/GUI/Widgets/CheckBox.hpp"
