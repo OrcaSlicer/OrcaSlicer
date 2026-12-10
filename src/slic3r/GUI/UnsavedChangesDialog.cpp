@@ -113,6 +113,12 @@ static std::string def_text_color()
     wxColour def_colour = wxGetApp().get_label_clr_default();//wxSystemSettings::GetColour(wxSYS_COLOUR_WINDOWTEXT);
     return encode_color(ColorRGB(def_colour.Red(), def_colour.Green(), def_colour.Blue()));
 }
+// Amber identifies the incoming values in the process transfer dialog.
+static wxColour transfer_colour()
+{
+    return wxGetApp().dark_mode() ? wxColour(255, 170, 102) : wxColour(148, 66, 0);
+}
+
 static std::string grey     = "#808080";
 static std::string orange   = "#ed6b21";
 
@@ -238,8 +244,10 @@ ModelNode::ModelNode(ModelNode* parent, const wxString& text, const wxString& ol
     }
 
     // "color" strings
-    color_string(m_old_value, def_text_color());
-    color_string(m_new_value, orange);
+    if (m_group_id.empty()) {
+        color_string(m_old_value, def_text_color());
+        color_string(m_new_value, orange);
+    }
 
     UpdateEnabling();
 }
@@ -255,15 +263,12 @@ void ModelNode::UpdateEnabling()
 #endif
     };
 
-    if (!m_toggle) {
-        change_text_color(m_text,      def_text_color(), grey);
-        change_text_color(m_old_value, def_text_color(), grey);
-        change_text_color(m_new_value, orange,grey);
-    }
-    else {
-        change_text_color(m_text,      grey, def_text_color());
-        change_text_color(m_old_value, grey, def_text_color());
-        change_text_color(m_new_value, grey, orange);
+    const std::string normal = def_text_color();
+    change_text_color(m_text, m_toggle ? grey : normal, m_toggle ? normal : grey);
+    // Transfer value columns use native cell attributes and keep the raw setting text.
+    if (m_group_id.empty()) {
+        change_text_color(m_old_value, m_toggle ? grey : normal, m_toggle ? normal : grey);
+        change_text_color(m_new_value, m_toggle ? grey : orange, m_toggle ? orange : grey);
     }
     // update icons for the colors
     UpdateIcons();
@@ -522,6 +527,15 @@ bool DiffModel::SetValue(const wxVariant& variant, const wxDataViewItem& item, u
     return false;
 }
 
+bool DiffModel::GetAttr(const wxDataViewItem& item, unsigned int col, wxDataViewItemAttr& attr) const
+{
+    const auto* node = static_cast<const ModelNode*>(item.GetID());
+    if (col != colOldValue || !node || node->group_id().empty() || node->IsContainer() || !node->IsToggled())
+        return false;
+    attr.SetColour(transfer_colour());
+    return true;
+}
+
 bool DiffModel::IsEnabled(const wxDataViewItem& item, unsigned int col) const
 {
     assert(item.IsOk());
@@ -732,17 +746,17 @@ DiffViewCtrl::~DiffViewCtrl() {
     delete model;
 }
 
-void DiffViewCtrl::AppendBmpTextColumn(const wxString& label, unsigned model_column, int width, bool set_expander/* = false*/)
+void DiffViewCtrl::AppendBmpTextColumn(const wxString& label, unsigned model_column, int width, bool set_expander, bool use_markup)
 {
     m_columns_width.emplace(this->GetColumnCount(), width);
 #ifdef __linux__
     wxDataViewIconTextRenderer* rd = new wxDataViewIconTextRenderer();
 #ifdef SUPPORTS_MARKUP
-    rd->EnableMarkup(true);
+    rd->EnableMarkup(use_markup);
 #endif
     wxDataViewColumn* column = new wxDataViewColumn(label, rd, model_column, width * m_em_unit, wxALIGN_TOP, wxDATAVIEW_COL_RESIZABLE | wxDATAVIEW_CELL_INERT);
 #else
-    wxDataViewColumn* column = new wxDataViewColumn(label, new BitmapTextRenderer(true, wxDATAVIEW_CELL_INERT), model_column, width * m_em_unit, wxALIGN_TOP, wxDATAVIEW_COL_RESIZABLE);
+    wxDataViewColumn* column = new wxDataViewColumn(label, new BitmapTextRenderer(use_markup, wxDATAVIEW_CELL_INERT), model_column, width * m_em_unit, wxALIGN_TOP, wxDATAVIEW_COL_RESIZABLE);
 #endif //__linux__
     this->AppendColumn(column);
     if (set_expander)
@@ -2893,8 +2907,9 @@ ProcessTransferDialog::ProcessTransferDialog(MainFrame* parent, const PresetBund
         auto* label = new wxStaticText(this, wxID_ANY, heading);
         label->SetFont(GetFont().Bold());
         grid->Add(label);
+        return label;
     };
-    add_heading(_L("Source"));
+    m_source_heading = add_heading(_L("Source"));
     grid->AddSpacer(1);
     add_heading(_L("Target"));
     auto identity_label = [&](const wxString& text) {
@@ -2986,8 +3001,8 @@ ProcessTransferDialog::ProcessTransferDialog(MainFrame* parent, const PresetBund
     m_tree = new DiffViewCtrl(this, wxDefaultSize);
     m_tree->AppendToggleColumn_(L"\u2714", DiffModel::colToggle, wxLinux ? 6 : 4);
     m_tree->AppendBmpTextColumn(_L("Settings"), DiffModel::colIconText, 24, true);
-    m_tree->AppendBmpTextColumn(_L("Transfer Value"), DiffModel::colOldValue, 11);
-    m_tree->AppendBmpTextColumn(_L("Target Preset Value"), DiffModel::colNewValue, 12);
+    m_tree->AppendBmpTextColumn(_L("Transfer Value"), DiffModel::colOldValue, 11, false, false);
+    m_tree->AppendBmpTextColumn(_L("Target Preset Value"), DiffModel::colNewValue, 12, false, false);
     layout->Add(m_tree, 1, wxEXPAND | wxLEFT | wxRIGHT, gap * 2);
     m_info = new wxStaticText(this, wxID_ANY, wxEmptyString);
     layout->Add(m_info, 0, wxLEFT | wxRIGHT, gap * 2);
@@ -3013,7 +3028,7 @@ ProcessTransferDialog::ProcessTransferDialog(MainFrame* parent, const PresetBund
     m_warning->Hide();
     SetSizerAndFit(layout);
     update_pair();
-    wxGetApp().UpdateDlgDarkUI(this);
+    on_sys_color_changed();
     CentreOnParent();
 }
 
@@ -3116,7 +3131,12 @@ void ProcessTransferDialog::on_dpi_changed(const wxRect&)
 void ProcessTransferDialog::on_sys_color_changed()
 {
     wxGetApp().UpdateDlgDarkUI(this);
+    const wxColour incoming = transfer_colour();
+    m_source_heading->SetForegroundColour(incoming);
+    m_source_label->SetForegroundColour(incoming);
+    m_hidden_count->SetForegroundColour(incoming);
     m_tree->Rescale();
+    Refresh();
 }
 
 wxDataViewItem ProcessTransferDialog::append_group(const std::string& group_id, const wxString& root_label, bool checked,

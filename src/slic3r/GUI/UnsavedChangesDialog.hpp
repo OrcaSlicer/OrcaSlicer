@@ -212,6 +212,7 @@ public:
     void GetValue(wxVariant& variant, const wxDataViewItem& item, unsigned int col) const override;
     bool SetValue(const wxVariant& variant, const wxDataViewItem& item, unsigned int col) override;
 
+    bool GetAttr(const wxDataViewItem& item, unsigned int col, wxDataViewItemAttr& attr) const override;
     bool IsEnabled(const wxDataViewItem& item, unsigned int col) const override;
     bool IsContainer(const wxDataViewItem& item) const override;
     // Is the container just a header or an item with all columns
@@ -251,7 +252,7 @@ public:
 
     DiffModel* model{ nullptr };
 
-    void    AppendBmpTextColumn(const wxString& label, unsigned model_column, int width, bool set_expander = false);
+    void    AppendBmpTextColumn(const wxString& label, unsigned model_column, int width, bool set_expander = false, bool use_markup = true);
     void    AppendToggleColumn_(const wxString& label, unsigned model_column, int width);
     void    Rescale(int em = 0);
     void    Append(const std::string& opt_key, Preset::Type type, wxString category_name, wxString group_name, wxString option_name,
@@ -547,6 +548,7 @@ private:
     const bool m_no_transfer_variant;
     wxChoice* m_source_choice;
     wxChoice* m_target_choice;
+    wxStaticText* m_source_heading;
     wxStaticText* m_source_label;
     wxStaticText* m_process_relation;
     wxStaticText* m_legend;
