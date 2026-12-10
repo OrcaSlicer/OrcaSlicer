@@ -233,9 +233,13 @@ PyObject* import_plugin_module(const PluginDescriptor& descriptor,
         error = "Python interpreter is shutting down";
         return nullptr;
     }
-    // Import executes plugin module bodies, not just host-owned module discovery.
-    ScopedPluginAuditDenialState denial_cleanup;
-    ScopedPluginAuditContext audit(descriptor.plugin_key);
+
+    // Keep the plugin identity for host APIs and the thread shim while suppressing audit
+    // decisions on this thread for the whole module import. Spawned plugin threads do not inherit
+    // the suppression, so operations they start during import are still audited.
+    ScopedPluginAuditDenialState      denial_cleanup;
+    ScopedPluginAuditContext          audit(descriptor.plugin_key);
+    ScopedPluginAuditImportSuppression suppression;
 
     if (descriptor.entry_package.empty())
         return interpreter.load_module_from_file(descriptor.entry_path, error, &plugin_paths, &plugin_modules);

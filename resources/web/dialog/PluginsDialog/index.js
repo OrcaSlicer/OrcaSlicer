@@ -1160,7 +1160,7 @@ function RenderPermissions(plugin) {
   const fullAccessHelp = document.createElement("p");
   fullAccessHelp.id = "permissionFullAccessHelp";
   fullAccessHelp.className = "permission-full-access-help";
-  fullAccessHelp.textContent = T("permissions_full_access_help", "Full access bypasses permission checks. The plugin can read and write most files you can access; modifying startup or application files can let code run outside these checks. Direct Python access to OrcaSlicer's configuration, secret, certificate and install-state paths stays blocked, but subprocesses are not restricted.");
+  fullAccessHelp.textContent = T("permissions_full_access_help", "Full access bypasses permission checks. The plugin can read and write most files you can access; modifying startup or application files can let code run outside these checks. Code run while the plugin imports on that thread is not audited, including direct file access; threads started during import are still audited. During audited calls, direct Python access to OrcaSlicer's configuration, secret, certificate and install-state paths stays blocked, but subprocesses are not restricted. UI callbacks that run without the plugin's audit identity are outside these checks.");
   accessCard.appendChild(fullAccessHelp);
   checkbox.setAttribute("aria-describedby", fullAccessHelp.id);
   if (!fullAccessAvailable) {
@@ -1349,7 +1349,7 @@ function RenderFolderModes(plugin, pluginKey, draft, editable) {
   const guidance = document.createElement("p");
   guidance.className = "permission-guidance";
   guidance.id = "permission-guidance-folder-modes";
-  guidance.textContent = T("permissions_folder_modes_help", "Choose none, selected folders, or all folders. Enter an absolute folder path to allow operations directly inside it, or add /* to include all nested folders. No other wildcard is accepted. Delete access allows deleting files and folders inside the granted scope; deleting the granted folder itself requires access to its parent. Some folders are allowed automatically, while protected paths remain blocked. Other operations may require approval. A background operation needing approval is denied first; after approval, a retry may succeed.");
+  guidance.textContent = T("permissions_folder_modes_help", "Choose none, selected folders, or all folders. Enter an absolute folder path to allow operations directly inside it, or add /* to include all nested folders. No other wildcard is accepted. Delete access allows deleting files and folders inside the granted scope; deleting the granted folder itself requires access to its parent. During audited calls, some folders are allowed automatically, while protected paths remain blocked. Other operations may require approval. A background operation needing approval is denied first; after approval, a retry may succeed.");
   description.appendChild(guidance);
   const controls = document.createElement("div");
   controls.className = "permission-controls";

@@ -779,6 +779,7 @@ thread_local std::vector<AllowedRoot> PluginAuditManager::m_scoped_allowed_roots
 thread_local std::vector<PluginAuditManager::RootFrame> PluginAuditManager::m_root_frames;
 thread_local int PluginAuditManager::m_non_interactive = 0;
 thread_local bool PluginAuditManager::m_audit_denial_pending = false;
+thread_local int PluginAuditManager::m_audit_import_suppression_depth = 0;
 thread_local bool PluginAuditManager::m_has_last_violation = false;
 thread_local AuditViolation PluginAuditManager::m_last_violation;
 
@@ -835,6 +836,17 @@ ScopedPluginAuditReporting::~ScopedPluginAuditReporting()
     PluginAuditManager::m_audit_denial_pending = m_denial_pending;
     PluginAuditManager::m_has_last_violation   = m_has_violation;
     PluginAuditManager::m_last_violation       = std::move(m_violation);
+}
+
+ScopedPluginAuditImportSuppression::ScopedPluginAuditImportSuppression()
+    : m_previous(PluginAuditManager::m_audit_import_suppression_depth)
+{
+    PluginAuditManager::m_audit_import_suppression_depth = m_previous + 1;
+}
+
+ScopedPluginAuditImportSuppression::~ScopedPluginAuditImportSuppression()
+{
+    PluginAuditManager::m_audit_import_suppression_depth = m_previous;
 }
 
 // ---------------------------------------------------------------------------
@@ -4634,6 +4646,11 @@ int PluginAuditManager::audit_hook(const char* event, PyObject* args, void* user
     std::string event_name(event ? event : "");
 
     if (event_name.empty())
+        return 0;
+
+    // Module import runs with its plugin audit identity in place, but without audit decisions on
+    // the importing thread. A spawned thread starts with depth zero and stays audited.
+    if (PluginAuditManager::m_audit_import_suppression_depth > 0)
         return 0;
 
     // Verbose logging of every audit event (can be noisy)

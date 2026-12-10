@@ -1871,7 +1871,7 @@ cache_fd_outcome = attempt(lambda: open(CACHE_TEST_FD, "r", closefd=False).close
     CHECK(harness.saved_permissions(key).events.empty());
 }
 
-TEST_CASE("Plugin loading audits every plugin-authored initialization step", "[PluginAudit][Python][Regression]")
+TEST_CASE("Plugin load audits registration and later steps, not module import", "[PluginAudit][Python][Regression]")
 {
     AuditHarness harness;
     if (!harness.initialized)
@@ -1893,6 +1893,7 @@ TEST_CASE("Plugin loading audits every plugin-authored initialization step", "[P
 # ///
 import os
 import orca
+import dep_pkg.config
 
 STEP = ")PY") + step + R"PY("
 TARGET = os.path.join(os.path.dirname(__file__), ".install_state.json.audit_load_probe")
@@ -1903,6 +1904,20 @@ def probe(step):
             f.write("unblocked")
 
 probe("module")
+
+if STEP == "module":
+    import threading
+    def worker():
+        with open(os.path.join(os.path.dirname(__file__), "worker_ran.txt"), "w") as f:
+            f.write("ran")
+        try:
+            with open(os.path.join(os.path.dirname(__file__), ".install_state.json.worker_probe"), "w") as f:
+                f.write("unblocked")
+        except PermissionError:
+            pass
+    thread = threading.Thread(target=worker)
+    thread.start()
+    thread.join()
 
 # Typed script trampolines return their C++ type directly. Use the generic base only to exercise
 # the Python get_type override; the successful control uses a real script capability.
@@ -1935,6 +1950,9 @@ class Package(orca.base):
         orca.register_capability(Capability)
 )PY";
         harness.add_plugin(key, source.c_str());
+        const fs::path dependency = harness.data.plugins_dir() / key / "dep_pkg" / "config";
+        fs::create_directories(dependency);
+        std::ofstream((dependency / "__init__.py").string()) << "VALUE = 1\n";
 
         PluginManager& manager = PluginManager::instance();
         manager.load_plugin(key, /*skip_deps=*/true);
@@ -1942,7 +1960,8 @@ class Package(orca.base):
         const bool loaded = manager.wait_for_plugin_load(key, std::chrono::seconds(120), error);
         INFO("load error: " << error);
 
-        if (step == "none") {
+        const fs::path probe_file = harness.data.plugins_dir() / key / ".install_state.json.audit_load_probe";
+        if (step == "none" || step == "module") {
             CHECK(loaded);
             CHECK(manager.is_plugin_loaded(key));
         } else {
@@ -1952,9 +1971,67 @@ class Package(orca.base):
             CHECK(error.find("denied path") != std::string::npos);
             CHECK(error.find(".install_state.json.audit_load_probe") != std::string::npos);
         }
-        CHECK_FALSE(fs::exists(harness.data.plugins_dir() / key / ".install_state.json.audit_load_probe"));
+
+        // Audit decisions are suppressed during module import. Registration and the later
+        // initialization steps remain audited and are denied.
+        if (step == "module") {
+            REQUIRE(fs::is_regular_file(probe_file));
+            CHECK(read_text_file(probe_file) == "unblocked");
+            // A worker started during import does not inherit the import suppression: it keeps
+            // the plugin identity and its denied write is audited. Without the shim's identity
+            // there would be no plugin context and the write would be allowed.
+            CHECK(fs::is_regular_file(harness.data.plugins_dir() / key / "worker_ran.txt"));
+            CHECK_FALSE(fs::exists(harness.data.plugins_dir() / key / ".install_state.json.worker_probe"));
+        } else {
+            CHECK_FALSE(fs::exists(probe_file));
+        }
         CHECK(harness.prompts.empty());
+
+        // A successful load must release its capability name and dependency modules before the
+        // next loop iteration creates another plugin with the same capability.
+        if (loaded)
+            REQUIRE(manager.unload_plugin(key));
     }
+}
+
+TEST_CASE("Import suppression is restored after a failed import", "[PluginAudit][Python][Regression]")
+{
+    AuditHarness harness;
+    if (!harness.initialized)
+        SKIP("Bundled Python interpreter unavailable: " + PythonInterpreter::instance().last_error());
+
+    const std::string key        = "Audit_Suppression_Restore";
+    const fs::path    plugin_dir = harness.data.plugins_dir() / key;
+    fs::create_directories(plugin_dir);
+    const fs::path probe = plugin_dir / ".install_state.json.suppression_probe";
+
+    py::gil_scoped_acquire gil;
+    py::dict globals;
+    py::exec(R"PY(
+def attempt(f):
+    try:
+        f()
+        return "allowed"
+    except PermissionError:
+        return "denied"
+)PY", globals);
+    globals["TARGET"] = probe.string();
+
+    {
+        ScopedPluginAuditDenialState denial_state;
+        ScopedPluginAuditContext     audit(key);
+        try {
+            ScopedPluginAuditImportSuppression suppression;
+            py::exec("during_import = attempt(lambda: open(TARGET, 'w').close())", globals);
+            throw std::runtime_error("import failure");
+        } catch (const std::runtime_error&) {
+        }
+        py::exec("after_failure = attempt(lambda: open(TARGET, 'w').close())", globals);
+    }
+
+    CHECK(py::str(globals["during_import"]).cast<std::string>() == "allowed");
+    CHECK(py::str(globals["after_failure"]).cast<std::string>() == "denied");
+    CHECK(harness.prompts.empty());
 }
 
 TEST_CASE("Exception reporting keeps plugin audit restrictions after a denial", "[PluginAudit][Python][Regression]")
@@ -2050,13 +2127,7 @@ def fail():
 class Unprintable(Exception):
     def __str__(self):
         fixture.calls.append("outside_unprintable")
-        try:
-            with open(os.path.join(OUTSIDE_PROBE_DIR, "outside_unprintable"), "w") as f:
-                f.write("unblocked")
-        except PermissionError:
-            fixture.denied.append("outside_unprintable")
-            raise
-        return "unexpectedly allowed"
+        raise RuntimeError("unprintable")
 
 def fail_unprintable():
     raise Unprintable()
@@ -2161,8 +2232,15 @@ class Capability(orca.script.ScriptPluginCapabilityBase):
     CHECK(manager.is_plugin_load_failed(import_key));
     CHECK(import_error.find("Failed to import module") != std::string::npos);
     CHECK(import_error.find("Failure: original plugin failure") != std::string::npos);
-    CHECK(python.eval("fixture.denied.count('outside_str')") != "0");
-    CHECK_FALSE(fs::exists(harness.outside.path() / "outside_str"));
+    // Import audit decisions are suppressed, so the exception's __str__ probe is not denied.
+    CHECK(python.eval("fixture.denied.count('outside_str')") == "0");
+    CHECK(fs::exists(harness.outside.path() / "outside_str"));
+    // These artifacts were created unaudited during import. Later audited checks expect them
+    // absent, so remove them before continuing.
+    boost::system::error_code cleanup_ec;
+    fs::remove(harness.outside.path() / "outside_str", cleanup_ec);
+    fs::remove(harness.data.plugins_dir() / key / ".install_state.json.original_denial", cleanup_ec);
+    fs::remove(harness.data.plugins_dir() / key / ".install_state.json.str", cleanup_ec);
     INFO("Prompts after import:" << prompt_details());
     CHECK(harness.prompts.empty());
     CHECK_FALSE(runtime_queue.queue.has_pending());
@@ -2179,19 +2257,17 @@ class Capability(orca.script.ScriptPluginCapabilityBase):
     CHECK_FALSE(broken_str_loaded);
     CHECK(manager.is_plugin_load_failed(broken_str_key));
     CHECK(broken_str_error.find("Unprintable: <exception message unavailable>") != std::string::npos);
-    CHECK(python.eval("fixture.denied.count('outside_unprintable')") != "0");
-    CHECK_FALSE(fs::exists(harness.outside.path() / "outside_unprintable"));
     INFO("Prompts after unprintable import:" << prompt_details());
     CHECK(harness.prompts.empty());
     CHECK_FALSE(runtime_queue.queue.has_pending());
 
     // Repeat the raw import on this thread to check its Python error indicator immediately.
+    // Module import is not audited, so no plugin audit scope is opened here.
     std::string direct_error;
     std::vector<std::string> import_paths, import_modules;
     PyObject* module;
     bool python_error_pending;
     {
-        ScopedPluginAuditContext audit(broken_str_key);
         module = PythonInterpreter::instance().load_module_from_file(
             (harness.data.plugins_dir() / broken_str_key / (broken_str_key + ".py")).string(),
             direct_error, &import_paths, &import_modules);
@@ -2203,7 +2279,6 @@ class Capability(orca.script.ScriptPluginCapabilityBase):
     CHECK(module == nullptr);
     CHECK_FALSE(python_error_pending);
     CHECK(direct_error.find("Unprintable: <exception message unavailable>") != std::string::npos);
-    CHECK_FALSE(fs::exists(harness.outside.path() / "outside_unprintable"));
     CHECK(harness.prompts.empty());
     CHECK_FALSE(runtime_queue.queue.has_pending());
 

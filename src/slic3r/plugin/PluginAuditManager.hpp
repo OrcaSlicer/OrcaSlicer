@@ -413,6 +413,7 @@ private:
     friend class ScopedPluginAuditContext;
     friend class ScopedPluginAuditReporting;
     friend class ScopedPluginAuditDenialState;
+    friend class ScopedPluginAuditImportSuppression;
 
     PluginAuditManager() = default;
 
@@ -444,6 +445,7 @@ private:
     static thread_local std::vector<RootFrame>         m_root_frames;
     static thread_local int                            m_non_interactive;
     static thread_local bool                           m_audit_denial_pending;
+    static thread_local int                            m_audit_import_suppression_depth;
     static thread_local bool                           m_has_last_violation;
     static thread_local AuditViolation                 m_last_violation;
 
@@ -512,6 +514,21 @@ public:
 
 private:
     bool m_previous;
+};
+
+// Suppress audit decisions for this thread only while module import runs. The plugin audit context
+// stays active, so host APIs and the thread shim keep the plugin identity. A spawned thread has
+// its own thread-local depth of zero, so import-started worker operations are audited.
+class ScopedPluginAuditImportSuppression
+{
+public:
+    ScopedPluginAuditImportSuppression();
+    ~ScopedPluginAuditImportSuppression();
+    ScopedPluginAuditImportSuppression(const ScopedPluginAuditImportSuppression&) = delete;
+    ScopedPluginAuditImportSuppression& operator=(const ScopedPluginAuditImportSuppression&) = delete;
+
+private:
+    int m_previous;
 };
 
 // What a queued prompt asks the user. A runtime event, a create/delete target and a recursive
