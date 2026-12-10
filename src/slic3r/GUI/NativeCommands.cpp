@@ -462,6 +462,7 @@ constexpr std::pair<const char*, PreferencesTab> kPreferencesTabs[] = {{"general
                                                                      {"behaviour", PreferencesTab::Behaviour},
                                                                      {"control", PreferencesTab::Control},
                                                                      {"graphics", PreferencesTab::Graphics},
+                                                                     {"favorites", PreferencesTab::Favorites},
                                                                      {"online", PreferencesTab::Online},
                                                                      {"developer", PreferencesTab::Developer}};
 
@@ -996,7 +997,7 @@ AppActionRunResult MenuItems::open_window(const std::string& window, const json&
         const auto it = std::find_if(std::begin(kPreferencesTabs), std::end(kPreferencesTabs), [&](const auto& t) { return tab == t.first; });
         if (it == std::end(kPreferencesTabs))
             return AppActionRunResult{AppActionRunResult::Level::Error,
-                                      from_u8("tab is required: general, files, behaviour, control, graphics, online or developer")};
+                                      from_u8("tab is required: general, files, behaviour, control, graphics, favorites, online or developer")};
         app.open_preferences(it->second, args.value("key", std::string()));
     } else if (window == "plugins") {
         app.open_plugins_dialog();
