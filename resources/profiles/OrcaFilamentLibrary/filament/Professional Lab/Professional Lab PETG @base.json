@@ -20,11 +20,13 @@
 	"filament_diameter": [
 		"1.75"
 	],
-	"filament_colour": [
+	"default_filament_colour": [
 		"#D6C3A5"
 	],
-	"filament_ids": [
-		"OF2GCW1l"
+	"filament_notes": [
+		"SKU: FG-P203-E1",
+		"GTIN/EAN: 5903707923748",
+		"Product page: https://b2b.smartprint24.com/products/filaments/petg/petg-standard/fg-p203-e1-fg-p203-e1-petg-beige-_-prof-lab.html"
 	],
 	"nozzle_temperature": [
 		"240"
@@ -124,112 +126,5 @@
 	],
 	"filament_flush_volumetric_speed": [
 		"0"
-	],
-	"wall_loops": [
-		"10"
-	],
-	"wall_generator": [
-		"arachne"
-	],
-	"wall_sequence": [
-		"outer wall/inner wall"
-	],
-	"wall_direction": [
-		"ccw"
-	],
-	"wall_maximum_deviation": [
-		"0.025"
-	],
-	"wall_maximum_resolution": [
-		"0.5"
-	],
-	"sparse_infill_density": [
-		"15%"
-	],
-	"sparse_infill_pattern": [
-		"gyroid"
-	],
-	"sparse_infill_flow_ratio": [
-		"1"
-	],
-	"sparse_infill_line_width": [
-		"0.45"
-	],
-	"sparse_infill_speed": [
-		"270"
-	],
-	"top_shell_layers": [
-		"10"
-	],
-	"bottom_shell_layers": [
-		"3"
-	],
-	"support_type": [
-		"tree(auto)"
-	],
-	"support_threshold_angle": [
-		"25"
-	],
-	"support_base_pattern": [
-		"rectilinear"
-	],
-	"support_interface_pattern": [
-		"auto"
-	],
-	"support_interface_bottom_layers": [
-		"2"
-	],
-	"support_interface_top_layers": [
-		"2"
-	],
-	"support_interface_spacing": [
-		"0.3"
-	],
-	"support_interface_flow_ratio": [
-		"1"
-	],
-	"support_bottom_z_distance": [
-		"0.32"
-	],
-	"support_top_z_distance": [
-		"0.18"
-	],
-	"support_speed": [
-		"150"
-	],
-	"support_object_xy_distance": [
-		"0.4"
-	],
-	"support_expansion": [
-		"0"
-	],
-	"support_flow_ratio": [
-		"1"
-	],
-	"support_on_build_plate_only": [
-		"1"
-	],
-	"bridge_speed": [
-		"55"
-	],
-	"bridge_flow": [
-		"1.2"
-	],
-	"bridge_density": [
-		"115%"
-	],
-	"z_hop": [
-		"0.4"
-	],
-	"z_hop_types": [
-		"Auto Lift"
-	],
-	"wipe": [
-		"1"
-	],
-	"notes": [
-		"SKU: FG-P203-E1",
-		"GTIN/EAN: 5903707923748",
-		"Product page: https://b2b.smartprint24.com/products/filaments/petg/petg-standard/fg-p203-e1-fg-p203-e1-petg-beige-_-prof-lab.html"
 	]
 }
