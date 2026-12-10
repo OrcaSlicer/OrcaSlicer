@@ -3196,7 +3196,8 @@ static void handle_opcp_command_reply(MachineObject* obj, const json& reply, boo
 
     // A catalogued failure shows its message and full code; an uncatalogued one shows the
     // generic text and code. The effective lookup uses this device's owning agent, then
-    // its advertised vendor, then Orca. Never show the raw reason.
+    // its advertised vendor, then Orca. An optional reply reason follows as safe
+    // supplemental text; it never replaces the code or the catalogue fallback.
     const GUI::ErrorLookupContext context = GUI::HMSQuery::context_for(obj);
     GUI::HMSQuery*              query     = GUI::wxGetApp().get_hms_query();
 
@@ -3234,6 +3235,8 @@ static void handle_opcp_command_reply(MachineObject* obj, const json& reply, boo
                 GUI::format_wxstr(_L("Command failed: %1%"), code_text(reply_errno, true))
                     .ToUTF8().data());
         }
+        if (!success)
+            detail = GUI::append_opcp_reply_reason(detail, reply);
         if (obj->add_command_error_code_dlg(err_code, action_json, detail))
             return;
     }
@@ -3244,7 +3247,11 @@ static void handle_opcp_command_reply(MachineObject* obj, const json& reply, boo
 
     // No valid err_code, or its catalogue entry suppresses the dialog: the request
     // failure is still the outcome, so surface it once as a notification.
-    GUI::wxGetApp().push_notification(obj, code_text(reply_errno, true));
+    // The notification renders either a Label (where `&` is a mnemonic) or an
+    // HTML page (where XML escaping handles it). The helper escapes only on the
+    // Label branch and leaves the existing command text unchanged.
+    const std::string failure_text = GUI::append_opcp_reply_reason(code_text(reply_errno, true).ToUTF8().data(), reply, true);
+    GUI::wxGetApp().push_notification(obj, wxString::FromUTF8(failure_text));
 }
 
 int MachineObject::parse_json(std::string tunnel, std::string payload, bool key_field_only)

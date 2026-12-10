@@ -4,12 +4,14 @@
 
 #include <nlohmann/json.hpp>
 
+#include <libslic3r/Utils.hpp>
 #include <slic3r/GUI/DeviceCore/DevHMS.h>
 #include <slic3r/GUI/DeviceErrorText.hpp>
 #include <slic3r/GUI/OPCPErrorCatalog.hpp>
 #include <slic3r/Utils/OPCPCommands.hpp>
 #include <slic3r/Utils/PayloadLogRedaction.hpp>
 
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -381,6 +383,107 @@ TEST_CASE("An empty catalogue message suppresses the dialog and its task text", 
 
     CHECK(text.suppressed);
     CHECK(text.message.empty());
+}
+
+TEST_CASE("An OPCP reply reason follows the command failure text as supplemental text", "[OPCPErrors][DeviceErrorText]")
+{
+    const std::string base = "Unknown error: 8000-4002";
+
+    const std::string text = GUI::append_opcp_reply_reason(base, nlohmann::json{{"reason", "Move out of range"}});
+
+    CHECK(text == base + "\nMove out of range");
+}
+
+TEST_CASE("An OPCP reply reason escapes ampersands for the plain notification label", "[OPCPErrors][DeviceErrorText]")
+{
+    const std::string base   = "Unknown error: 8000-4002";
+    const std::string reason = "A&B && C&D <b>bold</b> &amp;";
+
+    const std::string dialog_text = GUI::append_opcp_reply_reason(base, nlohmann::json{{"reason", reason}});
+    CHECK(dialog_text == base + "\nA&B && C&D <b>bold</b> &amp;");
+
+    const std::string notification_text = GUI::append_opcp_reply_reason(base, nlohmann::json{{"reason", reason}}, true);
+    CHECK(notification_text == base + "\nA&&B &&&& C&&D <b>bold</b> &&amp;");
+
+    const std::string reason_only = GUI::append_opcp_reply_reason("", nlohmann::json{{"reason", reason}}, true);
+    CHECK(reason_only == "A&&B &&&& C&&D <b>bold</b> &&amp;");
+}
+
+TEST_CASE("An OPCP reply reason is not escaped when the notification uses the HTML branch", "[OPCPErrors][DeviceErrorText]")
+{
+    const std::string base   = "Unknown error: 8000-4002";
+    const std::string reason = "A&B && C&D <tr> E&F";
+
+    const std::string dialog_text = GUI::append_opcp_reply_reason(base, nlohmann::json{{"reason", reason}});
+    CHECK(dialog_text == base + "\nA&B && C&D <tr> E&F");
+
+    const std::string notification_text = GUI::append_opcp_reply_reason(base, nlohmann::json{{"reason", reason}}, true);
+    CHECK(notification_text == base + "\nA&B && C&D <tr> E&F");
+    CHECK(Slic3r::xml_escape(notification_text) == base + "\nA&amp;B &amp;&amp; C&amp;D &lt;tr&gt; E&amp;F");
+
+    // The command text can select the HTML branch too; the reason then stays as is.
+    const std::string table_text = GUI::append_opcp_reply_reason("table <tr>", nlohmann::json{{"reason", "A&B"}}, true);
+    CHECK(table_text == "table <tr>\nA&B");
+}
+
+TEST_CASE("An absent, empty or non-string OPCP reply reason leaves the command text unchanged", "[OPCPErrors][DeviceErrorText]")
+{
+    const std::string base = "Unknown error: 8000-4002";
+
+    CHECK(GUI::append_opcp_reply_reason(base, nlohmann::json::object()) == base);
+    CHECK(GUI::append_opcp_reply_reason(base, nlohmann::json{{"reason", ""}}) == base);
+    CHECK(GUI::append_opcp_reply_reason(base, nlohmann::json{{"reason", 7}}) == base);
+    CHECK(GUI::append_opcp_reply_reason(base, nlohmann::json{{"reason", nullptr}}) == base);
+    CHECK(GUI::append_opcp_reply_reason(base, nlohmann::json::array({"reason"})) == base);
+    CHECK(GUI::append_opcp_reply_reason(base, nlohmann::json{{"reason", " \r\n\t\x01 "}}) == base);
+}
+
+TEST_CASE("An OPCP reply reason is shown as plain text without control characters", "[OPCPErrors][DeviceErrorText]")
+{
+    const std::string text = GUI::append_opcp_reply_reason("", nlohmann::json{{"reason", std::string("  line\r\n\ttext\x01  ")}});
+
+    CHECK(text == "line text");
+}
+
+TEST_CASE("An OPCP reply reason replaces malformed UTF-8 instead of passing it through", "[OPCPErrors][DeviceErrorText]")
+{
+    const std::string reason("bad\xfftext", 8);
+
+    const std::string text = GUI::append_opcp_reply_reason("", nlohmann::json{{"reason", reason}});
+
+    CHECK(text == "bad text");
+}
+
+TEST_CASE("An OPCP reply reason recovers from malformed UTF-8 at the byte after the lead", "[OPCPErrors][DeviceErrorText]")
+{
+    const auto reason_text = [](const std::string& reason) { return GUI::append_opcp_reply_reason("", nlohmann::json{{"reason", reason}}); };
+
+    // Malformed continuation: the next byte is handled on its own.
+    const std::string malformed_continuation = std::string("a\xE2\x28\xA1", 4) + "b";
+    CHECK(reason_text(malformed_continuation) == "a ( b");
+    // Truncated three-byte sequence at the end.
+    CHECK(reason_text(std::string("a\xE2\x82", 3)) == "a");
+    // Overlong three-byte sequence for U+0000.
+    const std::string overlong = std::string("a\xE0\x80\xAF", 4) + "b";
+    CHECK(reason_text(overlong) == "a b");
+}
+
+TEST_CASE("An OPCP reply reason is bounded without splitting a UTF-8 character", "[OPCPErrors][DeviceErrorText]")
+{
+    const std::size_t limit = GUI::OPCP_REPLY_REASON_MAX_BYTES;
+
+    const std::string long_reason(limit * 2, 'a');
+    const std::string bounded = GUI::append_opcp_reply_reason("", nlohmann::json{{"reason", long_reason}});
+    CHECK(bounded.size() == limit);
+
+    const std::string one_short = std::string(limit - 1, 'a') + "\xC3\xA9"; // é
+    const std::string kept      = GUI::append_opcp_reply_reason("", nlohmann::json{{"reason", one_short}});
+    CHECK(kept == std::string(limit - 1, 'a'));
+
+    const std::string two_short = std::string(limit - 2, 'a') + "\xC3\xA9";
+    const std::string fitted    = GUI::append_opcp_reply_reason("", nlohmann::json{{"reason", two_short}});
+    CHECK(fitted.size() == limit);
+    CHECK(fitted == two_short);
 }
 
 TEST_CASE("Diagnostic text is redacted wherever it appears in a payload", "[OPCPErrors][PayloadLogRedaction]")

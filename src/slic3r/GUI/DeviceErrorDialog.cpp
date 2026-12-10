@@ -9,8 +9,11 @@
 #include "ReleaseNote.hpp"
 #include "wxExtensions.hpp"
 
+#include <boost/nowide/utf/utf.hpp>
+#include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <nlohmann/json.hpp>
 #include <slic3r/GUI/DeviceErrorText.hpp>
 #include <optional>
 #include <slic3r/GUI/GUI.hpp>
@@ -42,6 +45,96 @@
 namespace Slic3r {
 namespace GUI
 {
+
+namespace {
+
+// Characters that could change how a one-line notification or label renders.
+bool is_layout_control(std::uint32_t scalar)
+{
+    return scalar < 0x20 || scalar == 0x7F || (scalar >= 0x80 && scalar <= 0x9F) || scalar == 0x200E || scalar == 0x200F ||
+           (scalar >= 0x202A && scalar <= 0x202E) || (scalar >= 0x2066 && scalar <= 0x2069) || scalar == 0x2028 || scalar == 0x2029;
+}
+
+std::string sanitize_opcp_reason(const std::string& reason)
+{
+    std::string text;
+    text.reserve(reason.size() < OPCP_REPLY_REASON_MAX_BYTES ? reason.size() : OPCP_REPLY_REASON_MAX_BYTES);
+
+    using utf8_traits = boost::nowide::utf::utf_traits<char>;
+
+    const char* const begin = reason.data();
+    const char* const end   = begin + reason.size();
+    const char* position    = begin;
+    bool pending_space      = false;
+    while (position < end) {
+        const char* const sequence_start            = position;
+        const boost::nowide::utf::code_point scalar = utf8_traits::decode(position, end);
+        if (scalar == boost::nowide::utf::illegal || scalar == boost::nowide::utf::incomplete) {
+            // decode may have consumed trailing bytes; recover from the byte after
+            // the lead so a malformed sequence cannot swallow the text after it.
+            pending_space = true;
+            position      = sequence_start + 1;
+            continue;
+        }
+
+        const std::size_t length = static_cast<std::size_t>(position - sequence_start);
+        if (is_layout_control(scalar) || scalar == ' ') {
+            pending_space = true;
+            continue;
+        }
+
+        if (pending_space && !text.empty()) {
+            if (text.size() + 1 > OPCP_REPLY_REASON_MAX_BYTES)
+                break;
+            text.push_back(' ');
+        }
+        pending_space = false;
+
+        if (text.size() + length > OPCP_REPLY_REASON_MAX_BYTES)
+            break;
+        text.append(sequence_start, length);
+    }
+    return text;
+}
+
+std::string escape_label_ampersands(const std::string& text)
+{
+    std::string escaped;
+    escaped.reserve(text.size());
+    for (const char character : text) {
+        escaped.push_back(character);
+        if (character == '&')
+            escaped.push_back('&');
+    }
+    return escaped;
+}
+
+} // namespace
+
+std::string append_opcp_reply_reason(const std::string& command_text, const nlohmann::json& reply, bool for_notification)
+{
+    if (!reply.is_object())
+        return command_text;
+
+    const auto reason_it = reply.find("reason");
+    if (reason_it == reply.end() || !reason_it->is_string())
+        return command_text;
+
+    std::string reason = sanitize_opcp_reason(reason_it->get<std::string>());
+    if (reason.empty())
+        return command_text;
+
+    // MsgDialog selects the HTML branch from the whole notification. The newline
+    // inserted below cannot join a tag across the two parts. Keep this predicate
+    // in sync with add_msg_content()'s msg.Contains("<tr>") check.
+    const bool html_branch = command_text.find("<tr>") != std::string::npos || reason.find("<tr>") != std::string::npos;
+    if (for_notification && !html_branch)
+        reason = escape_label_ampersands(reason);
+
+    if (command_text.empty())
+        return reason;
+    return command_text + '\n' + reason;
+}
 
 ComposedErrorText compose_device_error_text(const std::optional<std::string>& catalogue_message,
                                             const std::string& status_text,

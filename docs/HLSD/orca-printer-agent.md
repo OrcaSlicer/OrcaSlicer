@@ -536,7 +536,7 @@ at most four of each at a time.
 On the LAN a thumbnail is `GET /files/thumbnail` without credentials, with a 5 s connect and 15 s total
 timeout; `200` is the image, `404` means none, and a failed card is not asked again. Through the Cloud it
 is a `files.thumbnails` request for one path with `max_width` 64 and `max_bytes` 40960. A failed
-`files.*` reply follows the command-error presentation above; the reply's raw `reason` is never shown.
+`files.*` reply follows the command-error presentation above; its `reason` is shown as bounded plain supplementary text.
 Printing a stored file
 sends `print.gcode_file` with its path, a leading `/` removed, on the same session.
 
