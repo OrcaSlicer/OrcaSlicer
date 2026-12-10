@@ -9,6 +9,8 @@
 #include "Flow.hpp"
 #include "SurfaceCollection.hpp"
 #include "ExtrusionEntityCollection.hpp"
+#include "AdaptiveLayerMerge.hpp"
+#include <utility>
 #include <vector>
 #include <cstddef>
 #include <algorithm>
@@ -23,6 +25,7 @@ namespace Slic3r {
 
 class ExPolygon;
 using ExPolygons = std::vector<ExPolygon>;
+namespace MultiDiameterTree { class TreeSupport; }
 class Layer;
 using LayerPtrs = std::vector<Layer*>;
 class LayerRegion;
@@ -74,6 +77,10 @@ public:
     // BBS: Unspecified fill polygons, used for interecting when we don't want the infill/perimeter overlap
     ExPolygons                  fill_no_overlap_expolygons;
 
+    // Multi nozzle diameter adaptive layer height (runtime only, recomputed every make_perimeters, never
+    // serialized). Bands are a global grid per nozzle diameter, so a region holds at most one patch on a layer.
+    std::vector<AdaptiveMergePatch> adaptive_merge_patches;
+
     // collection of expolygons representing the bridged areas (thus not
     // needing support material)
 //    Polygons                    bridged;
@@ -96,7 +103,11 @@ public:
     void    slices_to_fill_surfaces_clipped();
     void    prepare_fill_surfaces();
     //BBS
-    void    make_perimeters(const SurfaceCollection &slices, const LayerRegionPtrs &compatible_regions, SurfaceCollection* fill_surfaces, ExPolygons* fill_no_overlap);
+    // perimeter_layer_height > 0 prints the walls of a multi nozzle diameter merged band at that height.
+    // fill_only runs shell discovery for a layer swallowed by a band without keeping any extrusion.
+    void    make_perimeters(const SurfaceCollection &slices, const LayerRegionPtrs &compatible_regions, SurfaceCollection* fill_surfaces, ExPolygons* fill_no_overlap,
+                            double perimeter_layer_height = 0., bool clear_outputs = true, const ExPolygons *lower_slices_override = nullptr,
+                            const ExPolygons *upper_slices_override = nullptr, bool fill_only = false, bool starts_at_object_base = false);
     void    process_external_surfaces(const Layer *lower_layer, const Polygons *lower_layer_covered);
     double  infill_area_threshold() const;
     // Trim surfaces by trimming polygons. Used by the elephant foot compensation at the 1st layer.
@@ -181,6 +192,8 @@ public:
 
     // BBS
     ExPolygons              loverhangs;
+    // Overhang parts with their OverhangType bits, filled only by the multi nozzle diameter tree support.
+    std::vector<std::pair<ExPolygon, int>> loverhangs_with_type;
     BoundingBox             loverhangs_bbox;
     size_t                  region_count() const { return m_regions.size(); }
     const LayerRegion*      get_region(int idx) const { return m_regions[idx]; }
@@ -215,6 +228,7 @@ public:
     // True if any region on this layer is in spiral vase mode (global or per-height-range).
     bool                    any_spiral_vase_active() const;
     void                    make_perimeters();
+    void                    make_adaptive_merged_perimeters(LayerRegion &layerm, size_t region_id);
     // Phony version of make_fills() without parameters for Perl integration only.
     void                    make_fills() { this->make_fills(nullptr); }
     void                    make_fills(const FillAdaptive::RegionOctrees* fill_octrees, FillLightning::Generator* lightning_generator = nullptr);
@@ -236,6 +250,30 @@ public:
 
     // Is there any valid extrusion assigned to this LayerRegion?
     virtual bool            has_extrusions() const { for (auto layerm : m_regions) if (layerm->has_extrusions()) return true; return false; }
+
+    // Multi nozzle diameter adaptive layer height: the maximum Z span covered by any group-top patch.
+    virtual coordf_t        effective_print_height() const {
+        coordf_t h = this->height;
+        for (const LayerRegion *layerm : m_regions)
+            for (const AdaptiveMergePatch &patch : layerm->adaptive_merge_patches)
+                if (patch.group_top && patch.merged_height > h)
+                    h = patch.merged_height;
+        return h;
+    }
+    // Multi nozzle diameter adaptive layer height: true when this layer takes part in adaptive merging and
+    // carries no extrusions of its own, so the layer above must not be reported as unsupported.
+    bool                    is_adaptive_merged_out() const {
+        if (m_regions.empty() || this->has_extrusions())
+            return false;
+        for (const LayerRegion *layerm : m_regions)
+            if (! layerm->adaptive_merge_patches.empty())
+                return true;
+        return false;
+    }
+    // The object's first layer on the bed, the one that gets first-layer settings, brim and skirt. Without
+    // multi nozzle diameter merging that is layer 0 starting at Z=0. With it, a band starting on the bed is
+    // printed at its top and the layers it swallowed carry nothing, so the lowest layer that prints is the first.
+    bool                    is_first_printed_layer() const;
 
     //BBS
     void simplify_wall_extrusion_path() { for (auto layerm : m_regions) layerm->simplify_wall_extrusion_entity();}
@@ -321,9 +359,25 @@ public:
     // for tree supports
     ExPolygons base_areas;
 
+    // Multi nozzle diameter: filament (1 based) this support layer's base was planned for while support_filament
+    // is 0. Set only on layers the merge plan made thicker than the object layers, because those can no longer be
+    // extruded by an arbitrary "don't care" filament. 0 keeps the default resolution in GCode::process_layer().
+    int                         planned_filament_id { 0 };
+    // Nozzle diameter of planned_filament_id, so the toolpath generator knows which nozzle extrudes this base.
+    double                      planned_nozzle_diameter { 0. };
+    // Contact/interface counterpart.
+    int                         planned_interface_filament_id { 0 };
+    double                      planned_interface_nozzle_diameter { 0. };
+    // Height of the merged base and of merged roof/contact areas. 0 means the layer height.
+    double                      base_slab_height { 0. };
+    double                      interface_slab_height { 0. };
 
     // Is there any valid extrusion assigned to this LayerRegion?
     virtual bool                has_extrusions() const { return ! support_fills.empty(); }
+    // No 'override' keyword: clang's -Winconsistent-missing-override would then demand it on every member.
+    virtual coordf_t            effective_print_height() const {
+        return std::max({Layer::effective_print_height(), coordf_t(base_slab_height), coordf_t(interface_slab_height)});
+    }
 
     // Zero based index of an interface layer, used for alternating direction of interface / contact layers.
     size_t                      interface_id() const { return m_interface_id; }
@@ -333,6 +387,7 @@ public:
 protected:
     friend class PrintObject;
     friend class TreeSupport;
+    friend class MultiDiameterTree::TreeSupport;
 
     // The constructor has been made public to be able to insert additional support layers for the skirt or a wipe tower
     // between the raft and the object first layer.
@@ -357,6 +412,9 @@ protected:
         coordf_t   dist_to_top; // mm dist to top
         bool need_infill = false;
         bool need_extra_wall = false;
+        // Multi nozzle diameter tree support only: cooling hint and widened wall width at a nozzle change (0 = layer default).
+        bool       need_cooling = false;
+        coordf_t   line_width   = 0.;
         AreaGroup(ExPolygon *a, int t, coordf_t d) : area(a), type(t), dist_to_top(d) {}
     };
     std::vector<AreaGroup>                    area_groups;

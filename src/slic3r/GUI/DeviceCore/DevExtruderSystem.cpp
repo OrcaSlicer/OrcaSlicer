@@ -315,7 +315,13 @@ namespace Slic3r
             DevExtder extder_obj(system);
 
             const auto&  njon = it.value();
-            extder_obj.SetExtId(njon["id"].get<int>());
+            // Read keys with defaults: a const json's operator[] on a missing key is undefined
+            // behaviour (it crashed on an H3C, whose extruder reports carry no "filam_bak").
+            auto int_of = [&njon](const char* key, int fallback = 0) {
+                auto f = njon.find(key);
+                return (f != njon.end() && f->is_number()) ? f->get<int>() : fallback;
+            };
+            extder_obj.SetExtId(int_of("id"));
 
             extder_obj.m_filam_bak.clear();
             // A Bambu Lab H3C's status can leave out filam_bak.
@@ -327,26 +333,26 @@ namespace Slic3r
                 }
             }
 
-            extder_obj.m_ext_has_filament = (DevUtil::get_flag_bits(njon["info"].get<int>(), 1) != 0);
-            extder_obj.m_buffer_has_filament = (DevUtil::get_flag_bits(njon["info"].get<int>(), 2) != 0);
-            extder_obj.m_has_nozzle = (DevUtil::get_flag_bits(njon["info"].get<int>(), 3) != 0);
-            extder_obj.m_cur_temp = DevUtil::get_flag_bits(njon["temp"].get<int>(), 0, 16);
-            extder_obj.m_target_temp = DevUtil::get_flag_bits(njon["temp"].get<int>(), 16, 16);
+            extder_obj.m_ext_has_filament = (DevUtil::get_flag_bits(int_of("info"), 1) != 0);
+            extder_obj.m_buffer_has_filament = (DevUtil::get_flag_bits(int_of("info"), 2) != 0);
+            extder_obj.m_has_nozzle = (DevUtil::get_flag_bits(int_of("info"), 3) != 0);
+            extder_obj.m_cur_temp = DevUtil::get_flag_bits(int_of("temp"), 0, 16);
+            extder_obj.m_target_temp = DevUtil::get_flag_bits(int_of("temp"), 16, 16);
 
-            extder_obj.m_spre.slot_id = std::to_string(DevUtil::get_flag_bits(njon["spre"].get<int>(), 0, 8));
-            extder_obj.m_spre.ams_id = std::to_string(DevUtil::get_flag_bits(njon["spre"].get<int>(), 8, 8));
+            extder_obj.m_spre.slot_id = std::to_string(DevUtil::get_flag_bits(int_of("spre"), 0, 8));
+            extder_obj.m_spre.ams_id = std::to_string(DevUtil::get_flag_bits(int_of("spre"), 8, 8));
 
-            extder_obj.m_snow.slot_id = std::to_string(DevUtil::get_flag_bits(njon["snow"].get<int>(), 0, 8));
-            extder_obj.m_snow.ams_id = std::to_string(DevUtil::get_flag_bits(njon["snow"].get<int>(), 8, 8));
+            extder_obj.m_snow.slot_id = std::to_string(DevUtil::get_flag_bits(int_of("snow"), 0, 8));
+            extder_obj.m_snow.ams_id = std::to_string(DevUtil::get_flag_bits(int_of("snow"), 8, 8));
 
-            extder_obj.m_star.slot_id = std::to_string(DevUtil::get_flag_bits(njon["star"].get<int>(), 0, 8));
-            extder_obj.m_star.ams_id = std::to_string(DevUtil::get_flag_bits(njon["star"].get<int>(), 8, 8));
+            extder_obj.m_star.slot_id = std::to_string(DevUtil::get_flag_bits(int_of("star"), 0, 8));
+            extder_obj.m_star.ams_id = std::to_string(DevUtil::get_flag_bits(int_of("star"), 8, 8));
 
-            extder_obj.m_ams_stat = DevUtil::get_flag_bits(njon["stat"].get<int>(), 0, 16);
-            extder_obj.m_rfid_stat = DevUtil::get_flag_bits(njon["stat"].get<int>(), 16, 16);
+            extder_obj.m_ams_stat = DevUtil::get_flag_bits(int_of("stat"), 0, 16);
+            extder_obj.m_rfid_stat = DevUtil::get_flag_bits(int_of("stat"), 16, 16);
 
             //current nozzle info
-            extder_obj.m_current_nozzle_id = njon["hnow"].get<int>();
+            extder_obj.m_current_nozzle_id = int_of("hnow");
             system->m_extders.push_back(extder_obj);
         }
     }

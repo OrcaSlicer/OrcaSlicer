@@ -1,0 +1,114 @@
+{
+    "type": "filament",
+    "name": "Generic TPU for AMS @BBL H3C",
+    "inherits": "Generic TPU for AMS @base",
+    "from": "system",
+    "setting_id": "GFSU98_13",
+    "instantiation": "true",
+    "additional_cooling_fan_speed": [
+        "80",
+        "80"
+    ],
+    "close_optional_fan_first_x_layers": [
+        "1"
+    ],
+    "eng_plate_temp": [
+        "35"
+    ],
+    "eng_plate_temp_initial_layer": [
+        "35"
+    ],
+    "fan_cooling_layer_time": [
+        "40"
+    ],
+    "fan_max_speed": [
+        "50",
+        "50"
+    ],
+    "fan_min_speed": [
+        "10",
+        "10"
+    ],
+    "filament_change_length": [
+        "0"
+    ],
+    "filament_change_length_nc": [
+        "0"
+    ],
+    "filament_flow_ratio": [
+        "1",
+        "1"
+    ],
+    "filament_long_retractions_when_cut": [
+        "nil",
+        "0"
+    ],
+    "filament_max_volumetric_speed": [
+        "10.5",
+        "10.5"
+    ],
+    "filament_pre_cooling_temperature": [
+        "195",
+        "195"
+    ],
+    "filament_prime_tower_speed_factor_curve": [
+        "0.5,1"
+    ],
+    "filament_ramming_travel_time": [
+        "0",
+        "0"
+    ],
+    "filament_retraction_length": [
+        "0.8",
+        "0.8"
+    ],
+    "fins_extrude_safe_temp": [
+        "0"
+    ],
+    "first_x_layer_optional_fan_speed": [
+        "0"
+    ],
+    "include": [
+        "fdm_filament_template_direct_dual",
+        "fdm_filament_template_h3c"
+    ],
+    "long_retractions_when_ec": [
+        "0",
+        "0"
+    ],
+    "nozzle_temperature": [
+        "230",
+        "230"
+    ],
+    "nozzle_temperature_initial_layer": [
+        "230",
+        "230"
+    ],
+    "optional_cooling_fan_speed": [
+        "75"
+    ],
+    "optional_fan_full_speed_layer": [
+        "0"
+    ],
+    "overhang_fan_threshold": [
+        "25%"
+    ],
+    "slow_down_layer_time": [
+        "10"
+    ],
+    "slow_down_min_speed": [
+        "20",
+        "20"
+    ],
+    "compatible_printers": [
+        "Bambu Lab H3C 0.4 nozzle",
+        "Bambu Lab H3C 0.6 nozzle",
+        "Bambu Lab H3C 0.8 nozzle"
+    ],
+    "filament_start_gcode": [
+        "; filament start gcode\n"
+    ],
+    "filament_end_gcode": [
+        "; filament end gcode \n"
+    ]
+}
