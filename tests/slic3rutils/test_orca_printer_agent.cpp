@@ -733,6 +733,22 @@ TEST_CASE("An Orca printer's web address uses the default HTTP port for its LAN 
     agent.disconnect_printer();
 }
 
+// Hidden: selecting a cloud printer spawns the connect worker, as in the
+// fleet-socket test below; the URL itself is set synchronously.
+TEST_CASE("a cloud printer's web address is its cloud printer page",
+          "[OrcaPrinterAgent][WebUrl][.integration]") {
+    auto cloud = std::make_shared<Slic3r::OrcaCloudServiceAgent>("/tmp");
+    Probe agent("/tmp");
+    agent.set_cloud_agent(cloud);
+
+    CHECK(agent.get_printer_web_url("printer-uuid-1").empty());
+    REQUIRE(agent.set_user_selected_machine("printer-uuid-1") == BAMBU_NETWORK_SUCCESS);
+    CHECK(agent.get_printer_web_url("printer-uuid-1") ==
+          "https://cloud.orcaslicer.com/app/printers?printer=printer-uuid-1");
+    CHECK(agent.get_printer_web_url("printer-uuid-2").empty());
+    CHECK(agent.get_printer_web_url("").empty());
+}
+
 TEST_CASE("post-connect sequence is subscribe then 3 requests in order", "[OrcaPrinterAgent]") {
     struct SeqProbe : OrcaPrinterAgent {
         using OrcaPrinterAgent::OrcaPrinterAgent;

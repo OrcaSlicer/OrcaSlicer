@@ -1315,19 +1315,30 @@ std::string OrcaPrinterAgent::lan_connection_target() const
 
 std::string OrcaPrinterAgent::get_printer_web_url(const std::string& dev_id) const
 {
-    std::lock_guard<std::mutex> lock(state_mutex);
-    if (m_current_connection == LAN) {
-        if (m_lan_dev_id.empty() || dev_id != m_lan_dev_id)
+    std::shared_ptr<ICloudServiceAgent> cloud_agent;
+    {
+        std::lock_guard<std::mutex> lock(state_mutex);
+        if (m_current_connection == LAN) {
+            if (m_lan_dev_id.empty() || dev_id != m_lan_dev_id)
+                return {};
+            std::string host, port;
+            if (!parse_lan_endpoint(http_origin_from_lan_ws(m_lan_url), host, port))
+                return {};
+            return "http://" + host;
+        }
+        if (m_current_connection != CLOUD || dev_id.empty() || dev_id != selected_machine)
             return {};
-        std::string host, port;
-        if (!parse_lan_endpoint(http_origin_from_lan_ws(m_lan_url), host, port))
-            return {};
-        return "http://" + host;
-    } else if (m_current_connection == CLOUD) {
-        // OrcaCloud does not yet provide a printer web page.
-        return {};
+        cloud_agent = m_cloud_agent;
     }
-    return {};
+    // Outside the lock: the cloud agent owns the frontend base URL.
+    auto* cloud = dynamic_cast<OrcaCloudServiceAgent*>(cloud_agent.get());
+    if (!cloud)
+        return {};
+    const std::string base = cloud->get_cloud_base_url();
+    if (base.empty())
+        return {};
+    // The cloud printer page is the printer's web interface in the cloud.
+    return base + "/app/printers?printer=" + Http::url_encode(dev_id);
 }
 
 std::string OrcaPrinterAgent::seq(int n) { return std::to_string(20000 + (n % 10000)); }
