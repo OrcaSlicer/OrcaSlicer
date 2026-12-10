@@ -70,6 +70,7 @@
 #include "slic3r/GUI/KeyChord.hpp"
 #include "slic3r/GUI/MeshUtils.hpp"
 #include "slic3r/GUI/Selection.hpp"
+#include "slic3r/GUI/IllustratedTooltip.hpp"
 #include "slic3r/GUI/ToolbarCustomizeDialog.hpp"
 
 namespace Slic3r {
@@ -89,7 +90,7 @@ GLGizmosManager::GLGizmosManager(GLCanvas3D& parent)
     , m_icons_texture_dirty(true)
     , m_current(Undefined)
     , m_hover(Undefined)
-    , m_tooltip("")
+    , m_tooltip_hover(Undefined)
     , m_serializing(false)
     //BBS: GUI refactor: add object manipulation in gizmo
     , m_object_manipulation(parent)
@@ -212,16 +213,7 @@ GLGizmosManager::EType GLGizmosManager::get_gizmo_from_mouse(const Vec2d &mouse_
 
     float icons_size = m_layout.scaled_icons_size();
     float border     = m_layout.scaled_border();
-
-    //BBS: GUI refactor: GLToolbar&&Gizmo adjust
-    //float space_width = GLGizmosManager::Default_Icons_Size * wxGetApp().toolbar_icon_scale();;
-    float top_x;
-    if (m_parent.get_canvas_type() == GLCanvas3D::CanvasAssembleView) {
-        top_x = m_parent.get_assemble_view_gizmos_left() + border; // the icons start after the border, as in do_render_overlay()
-    } else {
-        top_x = m_parent.get_main_toolbar_offset();
-        top_x += m_parent.get_main_toolbar_width() + m_parent.get_separator_toolbar_width(true) + border;
-    }
+    float top_x      = get_icons_left();
     float top_y = 0;
     float stride_x = m_layout.scaled_stride_x();
 
@@ -240,6 +232,15 @@ GLGizmosManager::EType GLGizmosManager::get_gizmo_from_mouse(const Vec2d &mouse_
         }
     }
     return Undefined;
+}
+
+float GLGizmosManager::get_icons_left() const
+{
+    //BBS: GUI refactor: GLToolbar&&Gizmo adjust
+    if (m_parent.get_canvas_type() == GLCanvas3D::CanvasAssembleView)
+        return m_parent.get_assemble_view_gizmos_left() + m_layout.scaled_border(); // the icons start after the border, as in do_render_overlay()
+    return m_parent.get_main_toolbar_offset() + m_parent.get_main_toolbar_width() + m_parent.get_separator_toolbar_width(true) +
+           m_layout.scaled_border();
 }
 
 void GLGizmosManager::switch_gizmos_icon_filename()
@@ -839,6 +840,7 @@ void GLGizmosManager::render_overlay_input_window()
     }
 
     do_render_overlay(false);
+    render_toolbar_tooltip();
 
     // A member picked in a group list opens after drawing, which must not change the bar it is drawing.
     if (m_group_pending_open != Undefined) {
@@ -848,11 +850,145 @@ void GLGizmosManager::render_overlay_input_window()
     }
 }
 
+namespace {
+
+// What a toolbar tool's tooltip says under its name, and the pictures under that, named by file within
+// resources/images/gizmo_toolbar. scripts/gen_gizmo_tips.py (scripts/gizmo_tips/toolbar.py) draws them.
+struct ToolbarTip
+{
+    std::string                            text;
+    std::vector<IllustratedTooltip::Media> media;
+};
+
+ToolbarTip toolbar_tip(GLGizmosManager::EType type)
+{
+    using T = GLGizmosManager::EType;
+    switch (type) {
+    case T::Move:
+        return {_u8L("Moves the selected objects or parts. Drag an arrow to move along one axis, or type the position."),
+                {{"move.gif", {}}}};
+    case T::Rotate:
+        return {_u8L("Turns the selected objects or parts. Drag a ring to turn around one axis, or type the angles."),
+                {{"rotate.gif", {}}}};
+    case T::Scale:
+        return {_u8L("Resizes the selected objects or parts, evenly or along one axis, by a percentage or to a size in mm."),
+                {{"scale.gif", {}}}};
+    case T::Flatten:
+        return {_u8L("Click a face of the object to lay it flat on the plate, so that face prints first."),
+                {{"lay_on_face.gif", {}}}};
+    case T::Cut:
+        return {_u8L("Splits an object in two along a plane you place and tilt. Connectors such as plugs and dowels "
+                     "can be added to fit the halves back together."),
+                {{"cut.gif", {}}}};
+    case T::MeshBoolean:
+        return {_u8L("Combines two parts of an object into one shape: joins them, subtracts one from the other, or "
+                     "keeps only where they overlap."),
+                {{"boolean_union.png", _L("Union")},
+                 {"boolean_difference.png", _L("Difference")},
+                 {"boolean_intersection.png", _L("Intersection")}}};
+    case T::FdmSupports:
+        return {_u8L("Paint where supports must be generated, or where they must not be, regardless of the automatic "
+                     "support settings."),
+                {{"support_painting.gif", {}}}};
+    case T::Seam:
+        return {_u8L("Paint where the seam of each wall should go, or where it must not, to keep it off a visible face."),
+                {{"seam_painting.gif", {}}}};
+    case T::FuzzySkin:
+        return {_u8L("Paint the areas that get a fuzzy skin: a rough, textured outer wall printed only where it is painted."),
+                {{"fuzzy_skin_painting.gif", {}}}};
+    case T::PaintedModifier:
+        return {_u8L("Paint an area of a part to give it settings of its own, such as more walls or denser infill, "
+                     "without making a modifier shape. The area reaches into the part behind the paint, as deep as you set."),
+                {{"painted_modifier.gif", {}}}};
+    case T::MmSegmentation:
+        return {_u8L("Paint areas of the model in different filaments, with a brush, by filling connected faces, or by "
+                     "height."),
+                {{"color_painting.gif", {}}}};
+    case T::TextureDisplacement:
+        return {_u8L("Covers the surface in a pattern taken from an image, raised and lowered by its brightness, and "
+                     "turns it into real geometry."),
+                {{"texture_displacement.gif", {}}}};
+    case T::Emboss:
+        return {_u8L("Adds text that sits on the surface of the model, raised from it or cut into it."),
+                {{"text.gif", {}}}};
+    case T::Svg:
+        return {_u8L("Adds a shape from an SVG file onto the surface of the model, raised from it or cut into it."),
+                {{"svg.gif", {}}}};
+    case T::Measure:
+        return {_u8L("Measures distances and angles between points, edges, circles and faces of the model."),
+                {{"measure.gif", {}}}};
+    case T::Assembly:
+        return {_u8L("Brings two parts together: pick a face or a point on each, and the second part is moved to meet "
+                     "the first."),
+                {{"assembly.gif", {}}}};
+    case T::Simplify:
+        return {_u8L("Reduces the number of triangles in a mesh, which keeps its shape while making it lighter to slice "
+                     "and to work with."),
+                {{"simplify.gif", {}}}};
+    case T::BrimEars:
+        return {_u8L("Adds small round brim pads at chosen points of the first layer, such as sharp corners, to stop "
+                     "them lifting. They are printed when the brim type is set to Painted."),
+                {{"brim_ears.gif", {}}}};
+    default: return {};
+    }
+}
+
+} // namespace
+
+// The tooltip of the toolbar icon under the pointer: the tool's name and shortcut, what it is for, and
+// a picture of it at work. Drawn here rather than by GLCanvas3D's text tooltip, which follows the mouse
+// and so would cover the next icons along the toolbar while the user is reading along it.
+void GLGizmosManager::render_toolbar_tooltip()
+{
+    ImGuiWrapper &imgui = *wxGetApp().imgui();
+    const float   cnv_w = (float) m_parent.get_canvas_size().get_width();
+    auto render_tip = [this, &imgui](EType type, auto place) {
+        const ToolbarTip  tip   = toolbar_tip(type);
+        const std::string title = m_gizmos[type]->get_name();
+        const float       width = IllustratedTooltip::width(title + "\n" + tip.text, !tip.media.empty(), imgui.scaled(20.f));
+        m_toolbar_tip.render(place(width), width, title, tip.text, tip.media, m_parent);
+    };
+
+    // A member of the open group's list: beside the list, level with the icon, so the tooltip covers
+    // neither the list nor the bar.
+    if (m_group_popup.is_open() && m_group_tip_hover != Undefined) {
+        const EType  type = m_group_tip_hover;
+        const Vec4f &list = m_group_popup.rect;
+        const Vec4f &icon = m_group_popup.hovered_rect;
+        if (!m_toolbar_tip.ready(ImVec2(icon(0), icon(1)), m_parent))
+            return;
+        render_tip(type, [&](float width) {
+            const float gap   = imgui.scaled(0.5f);
+            const float right = list(2) + gap;
+            const float left  = list(0) - gap - width;
+            return ImVec2(right + width <= cnv_w || left < 0.f ? right : left, icon(1));
+        });
+        return;
+    }
+
+    // A group's button names the group in the text tooltip; its list shows the members.
+    if (m_tooltip_hover == Undefined || m_tooltip_group >= 0)
+        return;
+    const std::vector<size_t> selectable = get_selectable_idxs();
+    const auto                it         = std::find(selectable.begin(), selectable.end(), size_t(m_tooltip_hover));
+    if (it == selectable.end())
+        return;
+    const float icon_left = get_icons_left() + float(it - selectable.begin()) * m_layout.scaled_stride_x();
+    if (!m_toolbar_tip.ready(ImVec2(icon_left, 0.f), m_parent))
+        return;
+    // Under the icon and centred on it, kept inside the canvas.
+    render_tip(m_tooltip_hover, [&](float width) {
+        return ImVec2(std::clamp(icon_left + 0.5f * (m_layout.scaled_icons_size() - width), 0.f, std::max(0.f, cnv_w - width)),
+                      get_scaled_total_height() + imgui.scaled(0.3f));
+    });
+}
+
 size_t GLGizmosManager::get_overlay_state_hash() const
 {
     size_t hash = 0;
     boost::hash_combine(hash, m_enabled);
     boost::hash_combine(hash, (int)m_hover);
+    boost::hash_combine(hash, (int)m_tooltip_hover);
     boost::hash_combine(hash, (int)m_current);
     boost::hash_combine(hash, (int)m_highlight.first);
     boost::hash_combine(hash, m_highlight.second);
@@ -864,6 +1000,10 @@ size_t GLGizmosManager::get_overlay_state_hash() const
 
 std::string GLGizmosManager::get_tooltip() const
 {
+    // A toolbar icon under the pointer draws its own tooltip, see render_toolbar_tooltip(); a group's button keeps
+    // the group's name as its text tooltip.
+    if (m_tooltip_hover != Undefined && m_tooltip_group < 0)
+        return {};
     // The open list already shows its group's name, so its button's tooltip would only cover it.
     if (m_tooltip_group >= 0 && m_tooltip_group == m_group_popup.open)
         return {};
@@ -1440,7 +1580,8 @@ void GLGizmosManager::render_group_list(int group, float left, float top) const
             for (const std::string& id : slot.members)
                 if (const EType type = gizmo_type_of(id); type != Undefined) {
                     types.push_back(type);
-                    icons.push_back({m_gizmos[type]->get_sprite_id(), m_gizmos[type]->is_activable(), m_gizmos[type]->get_name()});
+                    // No text tooltip: render_toolbar_tooltip() gives the member the illustrated one it has on the bar.
+                    icons.push_back({m_gizmos[type]->get_sprite_id(), m_gizmos[type]->is_activable(), {}});
                 }
 
     // The bar's sprite sheet: one row per gizmo, six state columns (normal, hovered, disabled at 0, 1, 3), tiles 1 px apart.
@@ -1456,6 +1597,7 @@ void GLGizmosManager::render_group_list(int group, float left, float top) const
                                           static_cast<float>(m_parent.get_canvas_size().get_width()), m_group_popup);
     if (picked >= 0)
         m_group_pending_open = types[static_cast<size_t>(picked)];
+    m_group_tip_hover = m_group_popup.hovered >= 0 ? types[static_cast<size_t>(m_group_popup.hovered)] : Undefined;
 }
 
 void GLGizmosManager::do_render_overlay(bool draw_icons) const
@@ -1658,15 +1800,17 @@ bool GLGizmosManager::generate_icons_texture()
 void GLGizmosManager::update_hover_state(const EType &type)
 {
     assert(m_enabled);
-    if (type == Undefined) { 
+    m_tooltip_hover = type;
+    if (type == Undefined) {
         m_hover = Undefined;
+        m_toolbar_tip.reset();
         m_tooltip.clear();
         m_tooltip_group = -1;
         return;
     }
 
     const GLGizmoBase &hovered_gizmo = *m_gizmos[type];
-    m_hover = hovered_gizmo.is_activable() ? type : Undefined;    
+    m_hover = hovered_gizmo.is_activable() ? type : Undefined;
     const int group = group_of_slot(type);
     m_tooltip       = group >= 0 ? m_groups[static_cast<size_t>(group)].name : hovered_gizmo.get_name();
     m_tooltip_group = group;
