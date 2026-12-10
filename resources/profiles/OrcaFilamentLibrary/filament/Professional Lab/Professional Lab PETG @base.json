@@ -218,15 +218,6 @@
 	"bridge_density": [
 		"115%"
 	],
-	"travel_speed": [
-		"500"
-	],
-	"outer_wall_speed": [
-		"150"
-	],
-	"inner_wall_speed": [
-		"300"
-	],
 	"z_hop": [
 		"0.4"
 	],

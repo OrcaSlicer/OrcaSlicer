@@ -637,12 +637,12 @@
 			"sub_path": "filament/Printalot/PrintaLot PETG @base.json"
 		},
 		{
-			"name": "Professional Lab PETG @base",
-			"sub_path": "filament/Professional Lab/Professional Lab PETG @base.json"
-		},
-		{
 			"name": "PrintaLot PETG-CF @base",
 			"sub_path": "filament/Printalot/PrintaLot PETG-CF @base.json"
+		},
+		{
+			"name": "Professional Lab PETG @base",
+			"sub_path": "filament/Professional Lab/Professional Lab PETG @base.json"
 		},
 		{
 			"name": "Recycling Fabrik rPETG @base",
@@ -2533,10 +2533,6 @@
 			"sub_path": "filament/Printalot/BBL/PrintaLot PETG @BBL X2D 0.4 nozzle.json"
 		},
 		{
-			"name": "Professional Lab PETG @System",
-			"sub_path": "filament/Professional Lab/Professional Lab PETG @System.json"
-		},
-		{
 			"name": "PrintaLot PETG-CF @BBL A1",
 			"sub_path": "filament/Printalot/BBL/PrintaLot PETG-CF @BBL A1.json"
 		},
@@ -2591,6 +2587,10 @@
 		{
 			"name": "PrintaLot PETG-CF @Qidi Q2",
 			"sub_path": "filament/Printalot/Qidi/PrintaLot PETG-CF @Qidi Q2.json"
+		},
+		{
+			"name": "Professional Lab PETG @System",
+			"sub_path": "filament/Professional Lab/Professional Lab PETG @System.json"
 		},
 		{
 			"name": "Recycling Fabrik rPETG @System",
