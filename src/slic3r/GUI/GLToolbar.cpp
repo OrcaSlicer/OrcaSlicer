@@ -494,6 +494,14 @@ int GLToolbar::get_item_id(const std::string& name) const
     return -1;
 }
 
+const GLToolbarItem* GLToolbar::get_hovered_item() const
+{
+    for (const GLToolbarItem* item : m_items)
+        if (item->is_hovered())
+            return item;
+    return nullptr;
+}
+
 std::string GLToolbar::get_tooltip() const
 {
     std::string tooltip;
@@ -1950,6 +1958,7 @@ int render_group_popup(const char* window_id, const std::string& name, const std
     // Bar-sized icons, so they stay pixel-exact, in a grid that widens with the group: 3x3, then 4x4, then five to a row.
     const size_t columns = icons.size() > 16 ? 5 : icons.size() > 9 ? 4 : 3;
     int          clicked = -1;
+    state.hovered        = -1;
     for (size_t i = 0; i < icons.size(); ++i) {
         const GroupPopupIcon& icon = icons[i];
         if (i % columns != 0)
@@ -1960,6 +1969,10 @@ int render_group_popup(const char* window_id, const std::string& name, const std
             clicked = static_cast<int>(i);
         const bool hovered = ImGui::IsItemHovered();
         ImGui::PopID();
+        if (hovered) {
+            state.hovered      = static_cast<int>(i);
+            state.hovered_rect = Vec4f(at.x, at.y, at.x + icon_size, at.y + icon_size);
+        }
 
         const int   column = icon.enabled ? (hovered ? sprites.hover_column : sprites.normal_column) : sprites.disabled_column;
         const float u_left = u_offset + static_cast<float>(column) * sprites.du;

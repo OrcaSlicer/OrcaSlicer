@@ -172,6 +172,11 @@ void TabButtonsListCtrl::RemovePage(size_t n)
     m_sizer->Layout();
 }
 
+wxWindow* TabButtonsListCtrl::GetPageButton(size_t n) const
+{
+    return n < m_pageButtons.size() ? m_pageButtons[n] : nullptr;
+}
+
 bool TabButtonsListCtrl::SetPageImage(size_t n, const std::string &bmp_name)
 {
     if (n >= m_pageButtons.size())

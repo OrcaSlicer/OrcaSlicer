@@ -157,6 +157,9 @@ std::vector<Preference> build_table()
                   "instance will be reactivated instead.")});
 #endif
     t.checkbox("show_splash_screen", L("Show splash screen"), {L("Show the splash screen during startup.")});
+    t.checkbox("show_tooltip_pictures", L("Show pictures in tooltips"),
+               {L("Tooltips of settings and tools show a picture or an animation of what they do. Turn this off to keep their "
+                  "text only; they still open beside the control.")});
 #ifdef __linux__
     t.checkbox("window_buttons_on_left", L("Use window buttons on left side")).note = L("(Requires restart)");
     table.back().restart_needed = true;
