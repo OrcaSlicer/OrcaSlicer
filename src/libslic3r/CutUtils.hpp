@@ -11,6 +11,7 @@
 namespace Slic3r {
 
 using ModelObjectPtrs = std::vector<ModelObject*>;
+struct BoundedCutPlan;
 
 // A connector hole reaches this far out of the cut face, so the face is open instead of covered by a coplanar skin.
 inline constexpr double CONNECTOR_HOLE_OVERLAP = 0.05;
@@ -26,6 +27,7 @@ class Cut {
     int                         m_instance;
     const Transform3d           m_cut_matrix;
     ModelObjectCutAttributes    m_attributes;
+    size_t                      m_weld_fallbacks{ 0 };
 
     void post_process(ModelObject* object, ModelObjectPtrs& objects, bool keep, bool place_on_cut, bool flip);
     void post_process(ModelObject* upper_object, ModelObject* lower_object, ModelObjectPtrs& objects);
@@ -60,7 +62,12 @@ public:
     };
 
     const ModelObjectPtrs& perform_with_plane();
-    const ModelObjectPtrs& perform_by_contour(const ModelObject* src_object, std::vector<Part> parts, int dowels_count);
+    // With a bounded cut plan (see CutBounded.hpp) the shells rejoined outside the cut area are welded first and the
+    // connectors follow the side their cut face went to. Without one the cut is made exactly as before.
+    const ModelObjectPtrs& perform_by_contour(const ModelObject* src_object, std::vector<Part> parts, int dowels_count,
+                                              const BoundedCutPlan* plan = nullptr);
+    // Rejoined shell groups the last bounded cut could not weld into one watertight shell.
+    size_t weld_fallbacks() const { return m_weld_fallbacks; }
     const ModelObjectPtrs& perform_with_groove(const Groove&      groove,
                                                const Transform3d& rotation_m,
                                                const int          groove_count,

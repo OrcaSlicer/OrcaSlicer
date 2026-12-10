@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "libslic3r/Config.hpp"
+#include "libslic3r/CutBounded.hpp"
 #include "libslic3r/CutUtils.hpp"
 #include "libslic3r/Geometry.hpp"
 #include "libslic3r/enum_bitmask.hpp"
@@ -462,4 +463,356 @@ TEST_CASE("Cut by contour keeps each part's filament", "[Cut]")
         filaments.push_back(part->extruder_id());
     std::sort(filaments.begin(), filaments.end());
     REQUIRE(filaments == std::vector<int>{ 1, 2 });
+}
+
+
+// ---- Bounded ("Limit cut area") cuts ------------------------------------------------------------------------------
+
+namespace {
+
+constexpr double CELL = 5.; // mm
+
+struct Cell { int x, y, z; };
+
+// A watertight mesh made of unit cells: only the faces between a filled and an empty cell are kept, and they share
+// lattice vertices, so any shape whose cells touch by whole faces closes into one manifold shell per piece.
+TriangleMesh voxel_mesh(const std::vector<Cell>& cells)
+{
+    auto filled = [&cells](int x, int y, int z) {
+        return std::any_of(cells.begin(), cells.end(), [x, y, z](const Cell& c) { return c.x == x && c.y == y && c.z == z; });
+    };
+    indexed_triangle_set its;
+    std::vector<std::pair<Vec3i32, int>> index;
+    auto vertex = [&](int x, int y, int z) {
+        const Vec3i32 key(x, y, z);
+        for (const auto& [k, i] : index)
+            if (k == key)
+                return i;
+        its.vertices.emplace_back(float(x * CELL), float(y * CELL), float(z * CELL));
+        index.emplace_back(key, int(its.vertices.size()) - 1);
+        return int(its.vertices.size()) - 1;
+    };
+    auto quad = [&](std::array<Vec3i32, 4> q) {
+        int i[4];
+        for (int k = 0; k < 4; ++k)
+            i[k] = vertex(q[k].x(), q[k].y(), q[k].z());
+        its.indices.emplace_back(i[0], i[1], i[2]);
+        its.indices.emplace_back(i[0], i[2], i[3]);
+    };
+    for (const Cell& c : cells) {
+        const int x = c.x, y = c.y, z = c.z;
+        if (!filled(x + 1, y, z)) quad({ Vec3i32(x + 1, y, z), Vec3i32(x + 1, y + 1, z), Vec3i32(x + 1, y + 1, z + 1), Vec3i32(x + 1, y, z + 1) });
+        if (!filled(x - 1, y, z)) quad({ Vec3i32(x, y, z), Vec3i32(x, y, z + 1), Vec3i32(x, y + 1, z + 1), Vec3i32(x, y + 1, z) });
+        if (!filled(x, y + 1, z)) quad({ Vec3i32(x, y + 1, z), Vec3i32(x, y + 1, z + 1), Vec3i32(x + 1, y + 1, z + 1), Vec3i32(x + 1, y + 1, z) });
+        if (!filled(x, y - 1, z)) quad({ Vec3i32(x, y, z), Vec3i32(x + 1, y, z), Vec3i32(x + 1, y, z + 1), Vec3i32(x, y, z + 1) });
+        if (!filled(x, y, z + 1)) quad({ Vec3i32(x, y, z + 1), Vec3i32(x + 1, y, z + 1), Vec3i32(x + 1, y + 1, z + 1), Vec3i32(x, y + 1, z + 1) });
+        if (!filled(x, y, z - 1)) quad({ Vec3i32(x, y, z), Vec3i32(x, y + 1, z), Vec3i32(x + 1, y + 1, z), Vec3i32(x + 1, y, z) });
+    }
+    return TriangleMesh(its);
+}
+
+void add_box(std::vector<Cell>& cells, int x0, int x1, int y0, int y1, int z0, int z1)
+{
+    for (int x = x0; x <= x1; ++x)
+        for (int y = y0; y <= y1; ++y)
+            for (int z = z0; z <= z1; ++z)
+                cells.push_back({ x, y, z });
+}
+
+ModelObject* add_voxel_object(Model& model, const std::vector<Cell>& cells)
+{
+    ModelObject* object = model.add_object();
+    object->add_volume(voxel_mesh(cells));
+    object->add_instance();
+    return object;
+}
+
+// A horizontal cut plane at height z (mm).
+Transform3d plane_at(double z) { return Geometry::translation_transform(Vec3d(0., 0., z)); }
+
+CutRect rect_mm(double x0, double y0, double x1, double y1) { return CutRect{ Vec2d(x0, y0), Vec2d(x1, y1) }; }
+
+struct BoundedRun
+{
+    Model          split_model;
+    ModelObject*   split = nullptr;
+    BoundedCutPlan plan;
+};
+
+void plan_run(BoundedRun& run, const ModelObject& object, const Transform3d& cut_matrix, const CutRect& rect)
+{
+    run.split = make_bounded_split_object(run.split_model, object, 0, cut_matrix);
+    REQUIRE(run.split != nullptr);
+    run.plan = plan_bounded_cut(*run.split, 0, cut_matrix, rect);
+}
+
+const ModelObjectPtrs& cut_bounded(Cut& cut, const ModelObject& object, const BoundedRun& run, int dowels = 0)
+{
+    return cut.perform_by_contour(&object, run.plan.parts, dowels, &run.plan);
+}
+
+// Every model part of an object merged into one mesh, in object coordinates.
+indexed_triangle_set solid_of(const ModelObject& object)
+{
+    indexed_triangle_set its;
+    for (const ModelVolume* v : model_parts(object)) {
+        TriangleMesh m = v->mesh();
+        m.transform(v->get_matrix());
+        its_merge(its, m.its);
+    }
+    return its;
+}
+
+size_t count_inside(const BoundedCutPlan& plan, CapClass cls)
+{
+    return size_t(std::count_if(plan.contours.begin(), plan.contours.end(), [cls](const BoundedCutPlan::Contour& c) { return c.cls == cls; }));
+}
+
+} // namespace
+
+TEST_CASE("Bounded cut of two cubes cuts only the one inside the area", "[Cut][Bounded]")
+{
+    Model        model;
+    std::vector<Cell> cells;
+    add_box(cells, 0, 2, 0, 2, 0, 2); // cube A, 15 mm
+    add_box(cells, 5, 7, 0, 2, 0, 2); // cube B
+    ModelObject* object = add_voxel_object(model, cells);
+
+    const Transform3d cut_matrix = plane_at(7.5);
+    BoundedRun        run;
+    plan_run(run, *object, cut_matrix, rect_mm(-1., -1., 16., 16.));
+
+    REQUIRE(run.plan.contours.size() == 2);
+    CHECK(count_inside(run.plan, CapClass::Inside) == 1);
+    CHECK(count_inside(run.plan, CapClass::Outside) == 1);
+    CHECK_FALSE(run.plan.has_straddling);
+    CHECK(run.plan.separates);
+    REQUIRE(run.plan.weld_groups.size() == 1);
+    CHECK(run.plan.weld_groups.front().size() == 2);
+
+    Cut cut(run.split, 0, cut_matrix, ModelObjectCutAttribute::KeepUpper | ModelObjectCutAttribute::KeepLower);
+    const ModelObjectPtrs& objects = cut_bounded(cut, *object, run);
+    CHECK(cut.weld_fallbacks() == 0);
+
+    REQUIRE(objects.size() == 2);
+    size_t shells = 0;
+    for (const ModelObject* o : objects) {
+        const indexed_triangle_set its = solid_of(*o);
+        CHECK(its_num_open_edges(its) == 0);
+        shells += its_number_of_patches(its);
+    }
+    CHECK(shells == 3);
+}
+
+TEST_CASE("Bounded cut of a U through one leg leaves the other leg attached", "[Cut][Bounded]")
+{
+    Model             model;
+    std::vector<Cell> cells;
+    add_box(cells, 0, 6, 0, 0, 0, 1); // base
+    add_box(cells, 0, 0, 0, 0, 2, 5); // left leg
+    add_box(cells, 6, 6, 0, 0, 2, 5); // right leg
+    ModelObject* object = add_voxel_object(model, cells);
+
+    const Transform3d cut_matrix = plane_at(17.5);
+    BoundedRun        run;
+    plan_run(run, *object, cut_matrix, rect_mm(-1., -1., 6., 6.));
+    REQUIRE(run.plan.separates);
+
+    Cut cut(run.split, 0, cut_matrix, ModelObjectCutAttribute::KeepUpper | ModelObjectCutAttribute::KeepLower);
+    const ModelObjectPtrs& objects = cut_bounded(cut, *object, run);
+    CHECK(cut.weld_fallbacks() == 0);
+    REQUIRE(objects.size() == 2);
+
+    // The upper object is the top of the left leg alone, the lower one the rest of the U in one piece.
+    const indexed_triangle_set upper = solid_of(*objects[0]);
+    const indexed_triangle_set lower = solid_of(*objects[1]);
+    CHECK(its_num_open_edges(upper) == 0);
+    CHECK(its_number_of_patches(upper) == 1);
+    CHECK(its_num_open_edges(lower) == 0);
+    CHECK(its_number_of_patches(lower) == 1);
+    CHECK(std::abs(its_volume(upper)) < std::abs(its_volume(lower)));
+    CHECK(std::abs(std::abs(its_volume(upper)) - 2.5 * CELL * CELL * CELL) < 1e-2);
+}
+
+TEST_CASE("Bounded cut of a ring at one of its two crossings does not separate it", "[Cut][Bounded]")
+{
+    Model             model;
+    std::vector<Cell> cells;
+    for (int x = 0; x <= 4; ++x)
+        for (int z = 0; z <= 4; ++z)
+            if (x == 0 || x == 4 || z == 0 || z == 4)
+                cells.push_back({ x, 0, z });
+    ModelObject* object = add_voxel_object(model, cells);
+
+    BoundedRun run;
+    plan_run(run, *object, plane_at(12.5), rect_mm(-1., -1., 6., 6.));
+    CHECK(count_inside(run.plan, CapClass::Inside) == 1);
+    CHECK(count_inside(run.plan, CapClass::Outside) == 1);
+    CHECK_FALSE(run.plan.separates);
+}
+
+TEST_CASE("Bounded cut classifies a tube face inside the area as Inside", "[Cut][Bounded]")
+{
+    Model             model;
+    std::vector<Cell> cells;
+    for (int x = 0; x <= 2; ++x)
+        for (int y = 0; y <= 2; ++y)
+            if (x != 1 || y != 1)
+                add_box(cells, x, x, y, y, 0, 3);
+    ModelObject* object = add_voxel_object(model, cells);
+
+    BoundedRun run;
+    plan_run(run, *object, plane_at(7.5), rect_mm(-1., -1., 16., 16.));
+    REQUIRE(run.plan.contours.size() == 1);
+    CHECK(run.plan.contours.front().cls == CapClass::Inside);
+    CHECK(run.plan.contours.front().shape.holes.size() == 1);
+    CHECK(run.plan.separates);
+}
+
+TEST_CASE("Bounded cut with the area's edge across a cut face is refused", "[Cut][Bounded]")
+{
+    Model             model;
+    std::vector<Cell> cells;
+    add_box(cells, 0, 2, 0, 2, 0, 2);
+    ModelObject* object = add_voxel_object(model, cells);
+
+    BoundedRun run;
+    plan_run(run, *object, plane_at(7.5), rect_mm(-1., -1., 7., 16.));
+    CHECK(run.plan.has_straddling);
+    CHECK(count_inside(run.plan, CapClass::Straddling) == 1);
+}
+
+TEST_CASE("Bounded cut puts a plug on a flipped face into the pieces that hold material", "[Cut][Bounded]")
+{
+    // Base with a left leg (L), a right post (R) carrying a bar that ends in a hook hanging down at x = 2.
+    // The plane cuts L, R and the hook. The area covers L and the hook but not R, so R stays whole and joins the
+    // base to the bar: the top of L then sits above a face whose lower side goes to the upper object.
+    Model             model;
+    std::vector<Cell> cells;
+    add_box(cells, 0, 5, 0, 0, 0, 0); // base
+    add_box(cells, 0, 0, 0, 0, 1, 3); // L
+    add_box(cells, 5, 5, 0, 0, 1, 5); // R
+    add_box(cells, 2, 4, 0, 0, 5, 5); // bar
+    add_box(cells, 2, 2, 0, 0, 2, 4); // hook, clear of the base
+    ModelObject* object = add_voxel_object(model, cells);
+
+    const double      plane_z    = 12.5;
+    const Transform3d cut_matrix = plane_at(plane_z);
+    BoundedRun        run;
+    plan_run(run, *object, cut_matrix, rect_mm(-1., -1., 16., 6.));
+    REQUIRE(run.plan.separates);
+    REQUIRE(run.plan.any_flipped());
+
+    const Vec2d at_l(2.5, 2.5);
+    const int   l_face = run.plan.inside_contour_at(at_l);
+    REQUIRE(l_face >= 0);
+    CHECK(run.plan.contour_flipped[size_t(l_face)]);
+
+    // A plug at L, placed as the gizmo places it: shifted half its height above the plane.
+    const float  depth     = 3.f;
+    ModelVolume* connector = run.split->add_volume(TriangleMesh(its_make_cylinder(1., 1.)), ModelVolumeType::NEGATIVE_VOLUME);
+    connector->set_transformation(Geometry::translation_transform(Vec3d(at_l.x(), at_l.y(), plane_z + 0.5 * depth)) *
+                                  Geometry::scale_transform(Vec3d(2., 2., double(depth))));
+    connector->cut_info = { CutConnectorType::Plug, 0.f, 0.1f };
+
+    Cut cut(run.split, 0, cut_matrix, ModelObjectCutAttribute::KeepUpper | ModelObjectCutAttribute::KeepLower);
+    const ModelObjectPtrs& objects = cut_bounded(cut, *object, run);
+    REQUIRE(objects.size() == 2);
+
+    // The object holding the base has material below the face at L, so it takes the peg; the other one holds the
+    // top of L, above the face, so it takes the hole.
+    for (const ModelObject* o : objects) {
+        const indexed_triangle_set solid = solid_of(*o);
+        float min_z = std::numeric_limits<float>::max();
+        for (const Vec3f& v : solid.vertices)
+            min_z = std::min(min_z, v.z());
+        const bool holds_base = min_z < 1.f;
+        size_t      holes = 0, pegs = 0;
+        for (const ModelVolume* v : o->volumes)
+            if (v->is_cut_connector())
+                (v->is_negative_volume() ? holes : pegs) += 1;
+        INFO("object " << o->name << " holds base " << holds_base);
+        CHECK(holes == (holds_base ? 0u : 1u));
+        CHECK(pegs == (holds_base ? 1u : 0u));
+    }
+}
+
+TEST_CASE("Bounded cut with an area larger than the cross-section matches the plane cut", "[Cut][Bounded]")
+{
+    Model             model;
+    std::vector<Cell> cells;
+    add_box(cells, 0, 2, 0, 1, 0, 3);
+    ModelObject*      object     = add_voxel_object(model, cells);
+    const Transform3d cut_matrix = Geometry::translation_transform(Vec3d(7., 5., 9.)) * Geometry::rotation_transform(Vec3d(0.3, 0.2, 0.));
+
+    BoundedRun run;
+    plan_run(run, *object, cut_matrix, rect_mm(-100., -100., 100., 100.));
+    REQUIRE(run.plan.separates);
+    CHECK(run.plan.weld_groups.empty());
+
+    const ModelObjectCutAttributes keep_both = ModelObjectCutAttribute::KeepUpper | ModelObjectCutAttribute::KeepLower;
+    Cut                    bounded(run.split, 0, cut_matrix, keep_both);
+    const ModelObjectPtrs& a = cut_bounded(bounded, *object, run);
+    Cut                    plain(object, 0, cut_matrix, keep_both);
+    const ModelObjectPtrs& b = plain.perform_with_plane();
+
+    REQUIRE(a.size() == 2);
+    REQUIRE(b.size() == 2);
+    for (size_t i = 0; i < 2; ++i) {
+        const indexed_triangle_set sa = solid_of(*a[i]);
+        const indexed_triangle_set sb = solid_of(*b[i]);
+        CHECK(sa.indices.size() == sb.indices.size());
+        CHECK(std::abs(its_volume(sa) - its_volume(sb)) < 1e-3);
+        const BoundingBoxf3 ba = a[i]->instance_bounding_box(0);
+        const BoundingBoxf3 bb = b[i]->instance_bounding_box(0);
+        CHECK((ba.min - bb.min).norm() < 1e-3);
+        CHECK((ba.max - bb.max).norm() < 1e-3);
+    }
+}
+
+TEST_CASE("Bounded cut keeps paint next to a welded seam", "[Cut][Bounded]")
+{
+    Model             model;
+    std::vector<Cell> cells;
+    add_box(cells, 0, 2, 0, 2, 0, 2); // A, cut
+    add_box(cells, 5, 7, 0, 2, 0, 2); // B, rejoined
+    ModelObject* object = add_voxel_object(model, cells);
+    ModelVolume* volume = object->volumes.front();
+
+    // Paint B's front face (y = 0), which crosses the plane and so lies on the welded seam.
+    const indexed_triangle_set& its = volume->mesh().its;
+    const Transform3d           to_object = volume->get_matrix();
+    TriangleSelector            selector(volume->mesh());
+    for (size_t i = 0; i < its.indices.size(); ++i) {
+        bool on_face = true;
+        for (int k = 0; k < 3; ++k) {
+            const Vec3d p = to_object * its.vertices[its.indices[i](k)].cast<double>();
+            on_face &= std::abs(p.y()) < 1e-3 && p.x() > 5. * CELL - 1e-3;
+        }
+        if (on_face)
+            selector.set_facet(int(i), EnforcerBlockerType::Extruder2);
+    }
+    REQUIRE(volume->mmu_segmentation_facets.set(selector));
+
+    const Transform3d cut_matrix = plane_at(7.5);
+    BoundedRun        run;
+    plan_run(run, *object, cut_matrix, rect_mm(-1., -1., 16., 16.));
+    REQUIRE(run.plan.separates);
+
+    Cut cut(run.split, 0, cut_matrix,
+            ModelObjectCutAttribute::KeepUpper | ModelObjectCutAttribute::KeepLower | ModelObjectCutAttribute::KeepPaint);
+    const ModelObjectPtrs& objects = cut_bounded(cut, *object, run);
+    REQUIRE(objects.size() == 2);
+
+    PaintStats painted;
+    for (const ModelObject* o : objects)
+        for (const ModelVolume* part : model_parts(*o))
+            add_paint_stats(painted, part->mmu_segmentation_facets.get_facets(*part, EnforcerBlockerType::Extruder2),
+                            o->instances.front()->get_matrix() * part->get_matrix(), Vec3d::Zero());
+    const double face_area = 3. * CELL * 3. * CELL;
+    CHECK(std::abs(painted.area - face_area) < 0.01 * face_area);
+    // The paint stays on B: its centre is the centre of B's front face.
+    const Vec3d centre = painted.centroid / painted.area;
+    CHECK(std::abs(centre.x() - 6.5 * CELL) < 0.5);
+    CHECK(std::abs(centre.y()) < 0.5);
 }
