@@ -3,21 +3,25 @@
 #include "libslic3r/Polygon.hpp"
 #include "libslic3r/Point.hpp"
 #include "libslic3r/Polyline.hpp"
+#include "libslic3r/Arachne/utils/ExtrusionLine.hpp"
 #include "libslic3r/libslic3r.h"
 #include "libslic3r/Fill/FillBase.hpp"
-#include "libslic3r/BoundingBox.hpp"
 #include "libslic3r/PrintConfig.hpp"
+#include "libslic3r/BoundingBox.hpp"
 
 #include "FillConcentric.hpp"
 #include "FillSpiralInset.hpp"
 
 #include <algorithm>
+#include <cassert>
 #include <cmath>
 #include <cstddef>
+#include <functional>
 #include <limits>
 #include <math.h>
 #include <utility>
 #include <vector>
+#include "libslic3r/Arachne/utils/ExtrusionJunction.hpp"
 #include "libslic3r/ExtrusionEntity.hpp"
 #include "libslic3r/Line.hpp"
 
@@ -106,13 +110,104 @@ static double loop_clip_length(const Polyline& loop_path, const double gap)
     return (alpha > M_PI / 4 && alpha < 2 * M_PI / 3) ? gap / std::sin(alpha) : gap;
 }
 
-// Chain the loops of one surface into as few continuous spirals as its shape allows. The loops arrive
-// ordered outside in, depth first.
-static Polylines generate_spiral_insets(const FillParams& params, const Polygons& loops, const coord_t distance, const ExPolygon& original_expoly)
+// The chaining below drives two kinds of loop: the plain offset polygons of the classic path, and
+// Arachne's variable width walls. These are the only four steps that differ between them. Widths run
+// two per segment, so every point added or removed takes a pair with it.
+static Polyline open_loop(const Polygon& loop, int start_index) { return loop.split_at_index(start_index); }
+
+static ThickPolyline open_loop(const Arachne::ExtrusionLine& loop, int start_index)
 {
-    Polylines output;
-    Polyline  spiral;
-    Point     current_pos(0, 0);
+    ThickPolyline path = Arachne::to_thick_polyline(loop);
+    // start_at_index() rotates a closed path, and wants it closed with a matching width at both ends.
+    if (path.points.front() != path.points.back()) {
+        const coordf_t w_first = path.width.front(), w_last = path.width.back();
+        path.points.emplace_back(path.points.front());
+        path.width.emplace_back(w_last);
+        path.width.emplace_back(w_first);
+    }
+    path.start_at_index(start_index);
+    return path;
+}
+
+static void clip_path_end(Polyline& path, double distance) { path.clip_end(distance); }
+
+static void clip_path_end(ThickPolyline& path, double distance)
+{
+    // Polyline::clip_end() knows nothing about the widths, so walk back trimming the two together.
+    while (distance > 0 && path.points.size() >= 2) {
+        const Point    last  = path.points.back();
+        const coordf_t w_end = path.width.back();
+        path.points.pop_back();
+        path.width.pop_back();
+        const coordf_t w_start = path.width.back();
+        path.width.pop_back();
+
+        const Vec2d  v   = (path.points.back() - last).cast<double>();
+        const double len = v.norm();
+        if (len > distance) {
+            const double t = distance / len;
+            path.points.emplace_back((last.cast<double>() + v * t).cast<coord_t>());
+            path.width.emplace_back(w_start);
+            path.width.emplace_back(w_start + (w_end - w_start) * (1.0 - t));
+            return;
+        }
+        distance -= len;
+    }
+    path.clear();
+}
+
+static void append_path(Polyline& dst, Polyline&& src) { dst.append(std::move(src)); }
+
+static void append_path(ThickPolyline& dst, ThickPolyline&& src)
+{
+    if (dst.empty()) {
+        dst = std::move(src);
+        return;
+    }
+    if (dst.points.back() == src.points.front()) {
+        // Carrying straight on from the same point, so there is no run across to give a width to.
+        src.points.erase(src.points.begin());
+        src.width.erase(src.width.begin(), src.width.begin() + 2);
+    } else {
+        // The run across to the next loop tapers between the two ends it joins.
+        const coordf_t w_from = dst.width.back(), w_to = src.width.front();
+        dst.width.emplace_back(w_from);
+        dst.width.emplace_back(w_to);
+    }
+    append(dst.points, std::move(src.points));
+    append(dst.width, std::move(src.width));
+}
+
+// The classic loops all carry the same width, so the innermost one of an island can still ring an
+// unfilled pin hole, which the spiral plugs by running into the middle. Arachne's walls widen to take
+// up whatever is left over, so there is nothing there to plug and the stub would only double back
+// over the wall that just filled it.
+static bool leaves_a_centre_hole(const Polygon&) { return true; }
+static bool leaves_a_centre_hole(const Arachne::ExtrusionLine&) { return false; }
+
+static void append_path_point(Polyline& path, const Point& point) { path.points.emplace_back(point); }
+
+static void append_path_point(ThickPolyline& path, const Point& point)
+{
+    const coordf_t w = path.width.back();
+    path.points.emplace_back(point);
+    path.width.emplace_back(w);
+    path.width.emplace_back(w);
+}
+
+// Chain the loops of one surface into as few continuous spirals as its shape allows. The loops arrive
+// ordered outside in, depth first, each paired with its outline in loop_outlines; every decision here
+// is made on those outlines, so the two kinds of loop take exactly the same route.
+template<class LoopType, class PathType>
+static std::vector<PathType> generate_spiral_insets(const FillParams&                   params,
+                                                         const std::vector<const LoopType*>& loops,
+                                                         const Polygons&                     loop_outlines,
+                                                         const coord_t                       distance,
+                                                         const ExPolygon&                    original_expoly)
+{
+    std::vector<PathType> output;
+    PathType              spiral;
+    Point                 current_pos(0, 0);
     // Index into loops of the innermost loop appended to the spiral currently being built.
     int innermost_loop = -1;
 
@@ -148,13 +243,13 @@ static Polylines generate_spiral_insets(const FillParams& params, const Polygons
         // left as a pin hole. Only where there is a hole to fill: the loop has to still enclose open
         // space once its own bead is accounted for, or the stub just runs back over that bead. And
         // the point has to sit inside the loop and be reachable, or it runs off across the surface.
-        if (innermost_loop >= 0) {
-            const Polygon& innermost = loops[innermost_loop];
+        if (innermost_loop >= 0 && leaves_a_centre_hole(*loops[innermost_loop])) {
+            const Polygon& innermost = loop_outlines[innermost_loop];
             const Point    centroid  = innermost.centroid();
             if (!offset(innermost, -float(0.5 * double(distance))).empty() && centroid != spiral.last_point() &&
                 spiral.last_point().distance_to(centroid) <= max_center_stub && innermost.contains(centroid) &&
                 reachable(spiral.last_point(), centroid))
-                spiral.points.emplace_back(centroid);
+                append_path_point(spiral, centroid);
         }
         output.emplace_back(std::move(spiral));
         spiral.clear();
@@ -163,13 +258,14 @@ static Polylines generate_spiral_insets(const FillParams& params, const Polygons
     };
 
     for (size_t i = 0; i < loops.size(); ++i) {
-        const Polygon& loop = loops[i];
-        if (loop.points.empty())
+        const Polygon& outline = loop_outlines[i];
+        if (outline.points.empty())
             continue;
 
         // The loop is opened into a path with the split point repeated at both ends, so a usable one
-        // has at least 3 points.
-        Polyline loop_path = loop.split_at_index(spiral.empty() ? find_spiral_start_corner(loop) : current_pos.nearest_point_index(loop.points));
+        // has at least 3 points. Both kinds of loop share the outline's indices, hence its start point.
+        PathType loop_path = open_loop(*loops[i], spiral.empty() ? find_spiral_start_corner(outline) :
+                                                                  current_pos.nearest_point_index(outline.points));
         if (loop_path.size() < 3)
             continue;
 
@@ -178,23 +274,23 @@ static Polylines generate_spiral_insets(const FillParams& params, const Polygons
         // cannot stand in for that test: at a sharp corner the next ring retreats along the bisector
         // by spacing/sin(angle), which leaves it several spacings away while still being the very
         // next ring in, and the spiral would break off at every spike.
-        const bool same_island = innermost_loop >= 0 && loops[innermost_loop].contains(loop_path.points.front());
+        const bool same_island = innermost_loop >= 0 && loop_outlines[innermost_loop].contains(loop_path.points.front());
         if (!spiral.empty() && (!same_island || !reachable(spiral.last_point(), loop_path.points.front()))) {
             flush_spiral();
-            loop_path = loop.split_at_index(find_spiral_start_corner(loop));
+            loop_path = open_loop(*loops[i], find_spiral_start_corner(outline));
             if (loop_path.size() < 3)
                 continue;
         }
 
         // Clip the end of the loop to leave room for the run into the next one. The last loop of the
         // surface has no successor, so it only gives up half of the gap.
-        loop_path.clip_end(loop_clip_length(loop_path, (i + 1 == loops.size() ? 0.5 : 1.0) * double(distance)));
+        clip_path_end(loop_path, loop_clip_length(loop_path, (i + 1 == loops.size() ? 0.5 : 1.0) * double(distance)));
         // Clipping empties the path when the loop is shorter than the clipping length, which happens
         // on the degenerate slivers that offsetting leaves behind. Such a loop carries no extrusion.
         if (loop_path.size() < 2)
             continue;
 
-        spiral.append(std::move(loop_path));
+        append_path(spiral, std::move(loop_path));
         innermost_loop = int(i);
         current_pos    = spiral.last_point();
     }
@@ -203,7 +299,7 @@ static Polylines generate_spiral_insets(const FillParams& params, const Polygons
 
     // An outward fill order runs every spiral from its centre to its outer edge, innermost island first.
     if (params.fill_order != SurfaceFillOrder::Inward) {
-        for (Polyline& path : output)
+        for (PathType& path : output)
             path.reverse();
         std::reverse(output.begin(), output.end());
     }
@@ -230,10 +326,13 @@ void FillSpiralInset::_fill_surface_single(const FillParams& params,
     // Orca: a copy, as the chaining below still tests its runs across against the surface.
     ExPolygons last{expolygon};
     // Orca: the loops of both edges of a sparse ring meet evenly, not two crowded together in the middle.
-    if (params.density <= 0.9999f && !expolygon.holes.empty())
-        last = concentric_outline(last, min_spacing, distance);
+    if (params.density <= 0.9999f && !expolygon.holes.empty()) {
+        last     = concentric_outline(last, min_spacing);
+        distance = concentric_spacing(last, distance);
+    }
 
     Polygons loops = to_polygons(last);
+
     while (!last.empty()) {
         last = offset2_ex(last, -(distance + min_spacing / 2), +min_spacing / 2);
         append(loops, to_polygons(last));
@@ -242,7 +341,14 @@ void FillSpiralInset::_fill_surface_single(const FillParams& params,
     // Orders the loops outside in, depth first, which is the order the chaining below expects.
     loops = union_pt_chained_outside_in(loops);
 
-    append(polylines_out, generate_spiral_insets(params, loops, distance, expolygon));
+    std::vector<const Polygon*> loop_refs;
+    loop_refs.reserve(loops.size());
+    for (const Polygon& loop : loops)
+        loop_refs.emplace_back(&loop);
+
+    Polylines spiral_result = generate_spiral_insets<Polygon, Polyline>(params, loop_refs, loops, distance, expolygon);
+
+    append(polylines_out, spiral_result);
 }
 
 void FillSpiralInset::_fill_surface_single(const FillParams& params,
@@ -251,7 +357,10 @@ void FillSpiralInset::_fill_surface_single(const FillParams& params,
                                                 ExPolygon expolygon,
                                                 ThickPolylines& thick_polylines_out)
 {
-    // Only a solid surface is worth fitting the loops to; a sparse one falls back to plain loops.
+    assert(params.use_arachne);
+    assert(this->print_config != nullptr && this->print_object_config != nullptr);
+
+    // Only a solid surface is worth the variable width walls; a sparse one falls back to plain loops.
     if (params.density <= 0.9999f || params.dont_adjust) {
         Polylines polylines;
         this->_fill_surface_single(params, thickness_layers, direction, expolygon, polylines);
@@ -259,44 +368,76 @@ void FillSpiralInset::_fill_surface_single(const FillParams& params,
         return;
     }
 
+    // no rotation is supported for this infill pattern
     coord_t min_spacing = scaled<coord_t>(this->spacing);
-    if (min_spacing <= 0)
-        return;
-    const coord_t nozzle = scaled<coord_t>(params.flow.nozzle_diameter());
-    if (ThickPolylines loops = ring_loops(expolygon, min_spacing, nozzle); !loops.empty()) {
-        ThickPolyline spiral;
-        for (ThickPolyline& loop : loops) {
-            // The end of each loop makes room for the run across to the next.
-            loop.clip_end(loop_clip_length(loop, loop.width.front()));
-            if (!loop.is_valid())
+    std::vector<Arachne::VariableWidthLines> walls_by_inset = concentric_walls(expolygon, min_spacing, *this->print_config, params.layer_height);
+
+    // Open walls are the thin features Arachne fits between the closed ones. They cannot join a
+    // spiral, so they go out as they are; leaving them behind is what would put the gaps back.
+    std::vector<const Arachne::ExtrusionLine*> walls;
+    Polygons                                   wall_outlines;
+    ThickPolylines                             open_walls;
+    for (const Arachne::VariableWidthLines& inset : walls_by_inset)
+        for (const Arachne::ExtrusionLine& wall : inset) {
+            if (wall.empty())
                 continue;
-            loop.width.resize(2 * loop.points.size() - 2);
-            if (!spiral.empty())
-                append(spiral.width, {spiral.width.back(), loop.width.front()});
-            append(spiral.points, std::move(loop.points));
-            append(spiral.width, std::move(loop.width));
+            if (wall.is_closed) {
+                walls.emplace_back(&wall);
+                wall_outlines.emplace_back(wall.toPolygon());
+            } else {
+                open_walls.emplace_back(Arachne::to_thick_polyline(wall));
+            }
         }
-        if (params.fill_order != SurfaceFillOrder::Inward)
-            spiral.reverse();
-        thick_polylines_out.emplace_back(std::move(spiral));
-        return;
-    }
-    // The open lines fill what the loops leave. They cannot join a spiral, so they go out as they are.
-    auto [loops, open_lines] = concentric_loops(expolygon, min_spacing, nozzle);
-    ThickPolylines spirals   = to_thick_polylines(generate_spiral_insets(params, union_pt_chained_outside_in(loops), min_spacing, expolygon), min_spacing);
+
+    // Arachne hands the walls back grouped by inset, which is not their nesting: around a hole the
+    // wall of a given inset lies inside the wall of that same inset around the contour. Nest them by
+    // containment instead, so the spiral follows one island all the way in before starting the next,
+    // the same order union_pt_chained_outside_in gives the classic path above.
+    const size_t      wall_count = walls.size();
+    std::vector<int>  nesting_depth(wall_count, 0), parent(wall_count, -1);
+    std::vector<char> inside(wall_count * wall_count, 0);
+    for (size_t i = 0; i < wall_count; ++i)
+        for (size_t j = 0; j < wall_count; ++j)
+            if (i != j && wall_outlines[j].contains(walls[i]->junctions.front().p)) {
+                inside[i * wall_count + j] = 1;
+                ++nesting_depth[i];
+            }
+    // The innermost of the walls containing this one, which is the deepest of them, is its parent.
+    for (size_t i = 0; i < wall_count; ++i)
+        for (size_t j = 0; j < wall_count; ++j)
+            if (inside[i * wall_count + j] && (parent[i] < 0 || nesting_depth[parent[i]] < nesting_depth[j]))
+                parent[i] = int(j);
+
+    std::vector<const Arachne::ExtrusionLine*> ordered;
+    Polygons                                   outlines;
+    ordered.reserve(wall_count);
+    outlines.reserve(wall_count);
+    std::function<void(int)> descend = [&](int idx) {
+        ordered.emplace_back(walls[idx]);
+        outlines.emplace_back(wall_outlines[idx]);
+        for (size_t k = 0; k < wall_count; ++k)
+            if (parent[k] == idx)
+                descend(int(k));
+    };
+    for (size_t i = 0; i < wall_count; ++i)
+        if (parent[i] < 0)
+            descend(int(i));
+
+    ThickPolylines spirals =
+        generate_spiral_insets<Arachne::ExtrusionLine, ThickPolyline>(params, ordered, outlines, min_spacing, expolygon);
     if (spirals.empty()) {
-        append(thick_polylines_out, std::move(open_lines));
+        append(thick_polylines_out, std::move(open_walls));
         return;
     }
 
-    // The open lines lie mostly down the middle of an island, so each one prints at the centre end
+    // The open walls lie mostly down the middle of an island, so each one prints at the centre end
     // of the nearest spiral, before an outward spiral and after an inward one, rather than after
     // every spiral, which brought the nozzle back across the surface for them.
     const bool outward = params.fill_order != SurfaceFillOrder::Inward;
     auto centre = [outward](const ThickPolyline& spiral) { return outward ? spiral.first_point() : spiral.last_point(); };
     auto dist2  = [](const Point& a, const Point& b) { return (a - b).cast<double>().squaredNorm(); };
     std::vector<ThickPolylines> beside(spirals.size());
-    for (ThickPolyline& wall : open_lines) {
+    for (ThickPolyline& wall : open_walls) {
         size_t nearest = 0;
         double best    = std::numeric_limits<double>::max();
         for (size_t k = 0; k < spirals.size(); ++k) {
