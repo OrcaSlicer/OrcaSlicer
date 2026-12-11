@@ -326,6 +326,9 @@ std::vector<Preference> build_table()
                {L("With this option enabled, you can print materials with a large temperature difference together.")})
         // TRN %1% is the key of a setting of the Preferences dialog; the sentence says why a script may not change it.
         .refused = L("%1%: turning it on asks to confirm a warning first.");
+    t.checkbox("enable_incompatible_material_mixed_printing", L("Remove incompatible material type restriction"),
+               {L("With this option enabled, you can print materials that are not known to bond with each other together.")})
+        .refused = L("%1%: turning it on asks to confirm a warning first.");
     t.checkbox("remember_print_action", L("Remember last print action"),
                {L("If enabled, OrcaSlicer will remember the last selected option in the print button's dropdown (e.g. Print, Export plate "
                   "sliced file, Export G-code file) and use it as the default on next startup.")});

@@ -1232,6 +1232,30 @@ wxBoxSizer *PreferencesDialog::create_item_checkbox(wxString title, wxString too
             }
         }
 
+        if (param == "enable_incompatible_material_mixed_printing") {
+            if (checkbox->GetValue()) {
+                const wxString warning_title = _L("Material Compatibility Warning");
+                const wxString warning_message =
+                    _L("Printing materials that are not known to bond with each other may cause:\n"
+                        "• Poor layer adhesion between materials\n"
+                        "• Delamination of the printed parts\n\n"
+                        "Continue with enabling this feature?");
+
+                MessageDialog msg_dialog(
+                    nullptr,
+                    warning_message,
+                    warning_title,
+                    wxICON_WARNING | wxYES_NO | wxYES_DEFAULT | wxCENTRE
+                );
+
+                if (msg_dialog.ShowModal() != wxID_YES) {
+                    checkbox->SetValue(false);
+                    app_config->set_bool(param, false);
+                    app_config->save();
+                }
+            }
+        }
+
         e.Skip();
     });
 
