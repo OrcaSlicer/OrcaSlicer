@@ -8,6 +8,7 @@
 #include "ExtrusionCalibration.hpp"
 #include "MsgDialog.hpp"
 #include "GUI_App.hpp"
+#include "Operations/PrinterOps.hpp"
 #include "GUI.hpp"
 #include "slic3r/Utils/NetworkAgent.hpp"
 #include "libslic3r/Preset.hpp"
@@ -1336,7 +1337,7 @@ void AMSMaterialsSetting::Popup(wxString filament, wxString sn, wxString temp_mi
     if (preset_bundle) {
         BOOST_LOG_TRIVIAL(trace) << "system_preset_bundle filament number=" << preset_bundle->filaments.size();
         for (Preset *filament_it : preset_bundle->get_filament_presets_for_machine(
-                 obj->get_printer_type_display_str().ToStdString(), nozzle_diameter_str, obj->is_support_user_preset)) {
+                 Ops::printer_model_name(*obj, preset_bundle), nozzle_diameter_str, obj->is_support_user_preset)) {
             if (!filament_id_set.insert(filament_it->filament_id).second)
                 continue;
             const wxString alias = from_u8(preset_bundle->filaments.get_preset_alias(*filament_it, true));
@@ -1568,7 +1569,7 @@ int AMSMaterialsSetting::get_filament_variant_index(const Preset &filament, cons
     if (!obj || !preset_bundle)
         return 0;
     const std::set<std::string> printer_names =
-        preset_bundle->get_printer_names_by_printer_type_and_nozzle(obj->get_printer_type_display_str().ToStdString(), nozzle_diameter_str);
+        preset_bundle->get_printer_names_by_printer_type_and_nozzle(Ops::printer_model_name(*obj, preset_bundle), nozzle_diameter_str);
     const Preset *printer = printer_names.empty() ? nullptr : preset_bundle->printers.find_preset(*printer_names.begin());
     if (!printer)
         return 0;
@@ -1609,7 +1610,7 @@ void AMSMaterialsSetting::on_select_filament(wxCommandEvent &evt)
         if (selected_info) {
             const std::string& filament_id = selected_info->filament_id;
             for (Preset *it : preset_bundle->get_filament_presets_for_machine(
-                     obj->get_printer_type_display_str().ToStdString(), nozzle_diameter_str, obj->is_support_user_preset)) {
+                     Ops::printer_model_name(*obj, preset_bundle), nozzle_diameter_str, obj->is_support_user_preset)) {
                 if (it->filament_id != filament_id)
                     continue;
                 // ) if nozzle_temperature_range is found
