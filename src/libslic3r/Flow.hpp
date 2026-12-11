@@ -107,6 +107,10 @@ public:
 
     static Flow bridging_flow(float dmr, float nozzle_diameter) { return Flow { dmr, dmr, bridge_extrusion_spacing(dmr), nozzle_diameter, true }; }
 
+    // Multi nozzle diameter mode: an absolute width was authored for the preset's own nozzle, so it is turned
+    // into the same fraction of the preset nozzle, which the percent conversion then applies to the nozzle that
+    // really extrudes. Unchanged outside the mode, for percentages and for 0 (auto).
+    static ConfigOptionFloatOrPercent width_for_nozzle(const ConfigOptionFloatOrPercent &width, const ConfigOptionResolver &full_config);
     static Flow new_from_config_width(FlowRole role, const ConfigOptionFloatOrPercent &width, float nozzle_diameter, float height);
 
     // Spacing of extrusions with rounded extrusion model.
@@ -141,10 +145,11 @@ private:
     bool        m_bridge { false };
 };
 
-extern Flow support_material_flow(const PrintObject* object, float layer_height = 0.f);
+// nozzle_diameter > 0 overrides the support filament's nozzle (multi nozzle diameter support merge plan).
+extern Flow support_material_flow(const PrintObject* object, float layer_height = 0.f, double nozzle_diameter = 0.);
 extern Flow support_transition_flow(const PrintObject *object); //BBS
-extern Flow support_material_1st_layer_flow(const PrintObject *object, float layer_height = 0.f);
-extern Flow support_material_interface_flow(const PrintObject *object, float layer_height = 0.f);
+extern Flow support_material_1st_layer_flow(const PrintObject *object, float layer_height = 0.f, double nozzle_diameter = 0.);
+extern Flow support_material_interface_flow(const PrintObject *object, float layer_height = 0.f, double nozzle_diameter = 0.);
 
 }
 
