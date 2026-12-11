@@ -1,13 +1,13 @@
 {
 	"type": "filament",
-	"name": "Generic ABS HF @Micron HF0.6",
+	"name": "Generic ABS @Micron HF0.5",
 	"inherits": "fdm_filament_micron_abs",
 	"from": "system",
-	"setting_id": "dm4TKoT47o7MEqS2",
-	"filament_id": "OF55jHAJ",
+	"setting_id": "G5TIIMyMe2CSBaXI",
+	"filament_id": "OFY9muEs",
 	"instantiation": "true",
 	"filament_max_volumetric_speed": [
-		"29"
+		"27"
 	],
 	"filament_type": [
 		"ABS"
@@ -16,7 +16,7 @@
 		"Generic"
 	],
 	"compatible_printers": [
-		"Micron 120 0.6 nozzle",
-		"Micron 180 0.6 nozzle"
+		"Micron 120 HF 0.5 nozzle",
+		"Micron 180 HF 0.5 nozzle"
 	]
 }

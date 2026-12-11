@@ -9,8 +9,16 @@
 			"sub_path": "machine/Micron 120.json"
 		},
 		{
+			"name": "Micron 120 HF",
+			"sub_path": "machine/Micron 120 HF.json"
+		},
+		{
 			"name": "Micron 180",
 			"sub_path": "machine/Micron 180.json"
+		},
+		{
+			"name": "Micron 180 HF",
+			"sub_path": "machine/Micron 180 HF.json"
 		}
 	],
 	"process_list": [
@@ -285,20 +293,20 @@
 			"sub_path": "filament/Generic ABS @Micron 0.8.json"
 		},
 		{
-			"name": "Generic ABS HF @Micron HF0.4",
-			"sub_path": "filament/Generic ABS HF @Micron HF0.4.json"
+			"name": "Generic ABS @Micron HF0.4",
+			"sub_path": "filament/Generic ABS @Micron HF0.4.json"
 		},
 		{
-			"name": "Generic ABS HF @Micron HF0.5",
-			"sub_path": "filament/Generic ABS HF @Micron HF0.5.json"
+			"name": "Generic ABS @Micron HF0.5",
+			"sub_path": "filament/Generic ABS @Micron HF0.5.json"
 		},
 		{
-			"name": "Generic ABS HF @Micron HF0.6",
-			"sub_path": "filament/Generic ABS HF @Micron HF0.6.json"
+			"name": "Generic ABS @Micron HF0.6",
+			"sub_path": "filament/Generic ABS @Micron HF0.6.json"
 		},
 		{
-			"name": "Generic ABS HF @Micron HF0.8",
-			"sub_path": "filament/Generic ABS HF @Micron HF0.8.json"
+			"name": "Generic ABS @Micron HF0.8",
+			"sub_path": "filament/Generic ABS @Micron HF0.8.json"
 		},
 		{
 			"name": "Generic ASA @Micron 0.25",
@@ -325,20 +333,20 @@
 			"sub_path": "filament/Generic ASA @Micron 0.8.json"
 		},
 		{
-			"name": "Generic ASA HF @Micron HF0.4",
-			"sub_path": "filament/Generic ASA HF @Micron HF0.4.json"
+			"name": "Generic ASA @Micron HF0.4",
+			"sub_path": "filament/Generic ASA @Micron HF0.4.json"
 		},
 		{
-			"name": "Generic ASA HF @Micron HF0.5",
-			"sub_path": "filament/Generic ASA HF @Micron HF0.5.json"
+			"name": "Generic ASA @Micron HF0.5",
+			"sub_path": "filament/Generic ASA @Micron HF0.5.json"
 		},
 		{
-			"name": "Generic ASA HF @Micron HF0.6",
-			"sub_path": "filament/Generic ASA HF @Micron HF0.6.json"
+			"name": "Generic ASA @Micron HF0.6",
+			"sub_path": "filament/Generic ASA @Micron HF0.6.json"
 		},
 		{
-			"name": "Generic ASA HF @Micron HF0.8",
-			"sub_path": "filament/Generic ASA HF @Micron HF0.8.json"
+			"name": "Generic ASA @Micron HF0.8",
+			"sub_path": "filament/Generic ASA @Micron HF0.8.json"
 		},
 		{
 			"name": "Generic PETG @Micron 0.25",
@@ -365,20 +373,20 @@
 			"sub_path": "filament/Generic PETG @Micron 0.8.json"
 		},
 		{
-			"name": "Generic PETG HF @Micron HF0.4",
-			"sub_path": "filament/Generic PETG HF @Micron HF0.4.json"
+			"name": "Generic PETG @Micron HF0.4",
+			"sub_path": "filament/Generic PETG @Micron HF0.4.json"
 		},
 		{
-			"name": "Generic PETG HF @Micron HF0.5",
-			"sub_path": "filament/Generic PETG HF @Micron HF0.5.json"
+			"name": "Generic PETG @Micron HF0.5",
+			"sub_path": "filament/Generic PETG @Micron HF0.5.json"
 		},
 		{
-			"name": "Generic PETG HF @Micron HF0.6",
-			"sub_path": "filament/Generic PETG HF @Micron HF0.6.json"
+			"name": "Generic PETG @Micron HF0.6",
+			"sub_path": "filament/Generic PETG @Micron HF0.6.json"
 		},
 		{
-			"name": "Generic PETG HF @Micron HF0.8",
-			"sub_path": "filament/Generic PETG HF @Micron HF0.8.json"
+			"name": "Generic PETG @Micron HF0.8",
+			"sub_path": "filament/Generic PETG @Micron HF0.8.json"
 		},
 		{
 			"name": "Generic PLA @Micron 0.25",
@@ -405,20 +413,20 @@
 			"sub_path": "filament/Generic PLA @Micron 0.8.json"
 		},
 		{
-			"name": "Generic PLA HF @Micron HF0.4",
-			"sub_path": "filament/Generic PLA HF @Micron HF0.4.json"
+			"name": "Generic PLA @Micron HF0.4",
+			"sub_path": "filament/Generic PLA @Micron HF0.4.json"
 		},
 		{
-			"name": "Generic PLA HF @Micron HF0.5",
-			"sub_path": "filament/Generic PLA HF @Micron HF0.5.json"
+			"name": "Generic PLA @Micron HF0.5",
+			"sub_path": "filament/Generic PLA @Micron HF0.5.json"
 		},
 		{
-			"name": "Generic PLA HF @Micron HF0.6",
-			"sub_path": "filament/Generic PLA HF @Micron HF0.6.json"
+			"name": "Generic PLA @Micron HF0.6",
+			"sub_path": "filament/Generic PLA @Micron HF0.6.json"
 		},
 		{
-			"name": "Generic PLA HF @Micron HF0.8",
-			"sub_path": "filament/Generic PLA HF @Micron HF0.8.json"
+			"name": "Generic PLA @Micron HF0.8",
+			"sub_path": "filament/Generic PLA @Micron HF0.8.json"
 		}
 	],
 	"machine_list": [
@@ -429,6 +437,10 @@
 		{
 			"name": "fdm_klipper_common",
 			"sub_path": "machine/fdm_klipper_common.json"
+		},
+		{
+			"name": "fdm_machine_micron_common",
+			"sub_path": "machine/fdm_machine_micron_common.json"
 		},
 		{
 			"name": "Micron 120 0.25 nozzle",
@@ -455,6 +467,22 @@
 			"sub_path": "machine/Micron 120 0.8 nozzle.json"
 		},
 		{
+			"name": "Micron 120 HF 0.4 nozzle",
+			"sub_path": "machine/Micron 120 HF 0.4 nozzle.json"
+		},
+		{
+			"name": "Micron 120 HF 0.5 nozzle",
+			"sub_path": "machine/Micron 120 HF 0.5 nozzle.json"
+		},
+		{
+			"name": "Micron 120 HF 0.6 nozzle",
+			"sub_path": "machine/Micron 120 HF 0.6 nozzle.json"
+		},
+		{
+			"name": "Micron 120 HF 0.8 nozzle",
+			"sub_path": "machine/Micron 120 HF 0.8 nozzle.json"
+		},
+		{
 			"name": "Micron 180 0.25 nozzle",
 			"sub_path": "machine/Micron 180 0.25 nozzle.json"
 		},
@@ -477,6 +505,22 @@
 		{
 			"name": "Micron 180 0.8 nozzle",
 			"sub_path": "machine/Micron 180 0.8 nozzle.json"
+		},
+		{
+			"name": "Micron 180 HF 0.4 nozzle",
+			"sub_path": "machine/Micron 180 HF 0.4 nozzle.json"
+		},
+		{
+			"name": "Micron 180 HF 0.5 nozzle",
+			"sub_path": "machine/Micron 180 HF 0.5 nozzle.json"
+		},
+		{
+			"name": "Micron 180 HF 0.6 nozzle",
+			"sub_path": "machine/Micron 180 HF 0.6 nozzle.json"
+		},
+		{
+			"name": "Micron 180 HF 0.8 nozzle",
+			"sub_path": "machine/Micron 180 HF 0.8 nozzle.json"
 		}
 	]
 }

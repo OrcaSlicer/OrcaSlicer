@@ -1,10 +1,10 @@
 {
 	"type": "filament",
-	"name": "Generic ASA HF @Micron HF0.5",
+	"name": "Generic ASA @Micron HF0.5",
 	"inherits": "fdm_filament_micron_asa",
 	"from": "system",
-	"setting_id": "GLNW4BfLsn2baFvv",
-	"filament_id": "OFzRtFM9",
+	"setting_id": "rqCKygOmDnsgJGS4",
+	"filament_id": "OFLPAxz3",
 	"instantiation": "true",
 	"filament_max_volumetric_speed": [
 		"27"
@@ -19,7 +19,7 @@
 		"Generic"
 	],
 	"compatible_printers": [
-		"Micron 120 0.5 nozzle",
-		"Micron 180 0.5 nozzle"
+		"Micron 120 HF 0.5 nozzle",
+		"Micron 180 HF 0.5 nozzle"
 	]
 }

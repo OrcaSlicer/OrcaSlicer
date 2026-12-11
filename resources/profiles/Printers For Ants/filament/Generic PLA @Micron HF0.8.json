@@ -1,13 +1,13 @@
 {
 	"type": "filament",
-	"name": "Generic PLA HF @Micron HF0.4",
+	"name": "Generic PLA @Micron HF0.8",
 	"inherits": "fdm_filament_micron_pla",
 	"from": "system",
-	"setting_id": "sCylJECdMg1fIfEF",
-	"filament_id": "OFZr862X",
+	"setting_id": "tq4sjGHaTuxqWhup",
+	"filament_id": "OFDSrzZ8",
 	"instantiation": "true",
 	"filament_max_volumetric_speed": [
-		"21"
+		"28"
 	],
 	"filament_type": [
 		"PLA"
@@ -16,7 +16,7 @@
 		"Generic"
 	],
 	"compatible_printers": [
-		"Micron 120 0.4 nozzle",
-		"Micron 180 0.4 nozzle"
+		"Micron 120 HF 0.8 nozzle",
+		"Micron 180 HF 0.8 nozzle"
 	]
 }

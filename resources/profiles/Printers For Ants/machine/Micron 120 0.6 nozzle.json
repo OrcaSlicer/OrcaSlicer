@@ -1,7 +1,7 @@
 {
 	"type": "machine",
 	"name": "Micron 120 0.6 nozzle",
-	"inherits": "fdm_klipper_common",
+	"inherits": "fdm_machine_micron_common",
 	"from": "system",
 	"setting_id": "usB2OyEPHD5IG055",
 	"instantiation": "true",
@@ -22,87 +22,11 @@
 		"0.6"
 	],
 	"printer_variant": "0.6",
-	"machine_start_gcode": "PRINT_START EXTRUDER=[nozzle_temperature_initial_layer] BED=[bed_temperature_initial_layer_single] CHAMBER=[chamber_temperature]",
-	"before_layer_change_gcode": ";BEFORE_LAYER_CHANGE\nG92 E0\n;[layer_z]",
-	"change_filament_gcode": "M600",
-	"extruder_clearance_height_to_lid": "33",
-	"extruder_clearance_radius": "75",
-	"retraction_length": [
-		"0.5"
-	],
-	"retraction_speed": [
-		"35"
-	],
 	"z_hop": [
 		"0.2"
 	],
-	"retract_lift_above": [
-		"0.25"
-	],
-	"retract_lift_below": [
-		"0"
-	],
-	"retraction_minimum_travel": [
-		"2.0"
-	],
 	"retract_before_wipe": [
 		"80%"
-	],
-	"retract_when_changing_layer": [
-		"0"
-	],
-	"wipe": [
-		"0"
-	],
-	"deretraction_speed": [
-		"35"
-	],
-	"retract_length_toolchange": [
-		"0"
-	],
-	"machine_max_acceleration_x": [
-		"10000",
-		"2500"
-	],
-	"machine_max_acceleration_y": [
-		"10000",
-		"2500"
-	],
-	"machine_max_acceleration_z": [
-		"400",
-		"200"
-	],
-	"machine_max_acceleration_e": [
-		"5000",
-		"2500"
-	],
-	"machine_max_acceleration_extruding": [
-		"7000",
-		"2500"
-	],
-	"machine_max_acceleration_retracting": [
-		"2500",
-		"2500"
-	],
-	"machine_max_acceleration_travel": [
-		"7000",
-		"2500"
-	],
-	"machine_max_speed_x": [
-		"350",
-		"175"
-	],
-	"machine_max_speed_y": [
-		"350",
-		"175"
-	],
-	"machine_max_speed_z": [
-		"15",
-		"15"
-	],
-	"machine_max_speed_e": [
-		"100",
-		"100"
 	],
 	"machine_max_jerk_x": [
 		"10",
@@ -112,30 +36,6 @@
 		"10",
 		"8"
 	],
-	"machine_max_jerk_z": [
-		"2",
-		"2"
-	],
-	"machine_max_jerk_e": [
-		"10",
-		"10"
-	],
-	"use_relative_e_distances": "1",
-	"printer_notes": "Do not remove the following keywords! These keywords are used in the \"compatible printer\" condition of the print and filament profiles to link the particular print and filament profiles to this printer profile.\\nPRINTER_MODEL_MICRON\\nPG\\nNO_TEMPLATES",
-	"thumbnails": "32x32/PNG, 300x300/PNG, 400x300/PNG",
-	"cooling_tube_length": "20",
-	"cooling_tube_retraction": "45",
-	"parking_pos_retraction": "84",
-	"extra_loading_move": "-52",
-	"extruder_colour": [
-		"#FFFFFF"
-	],
-	"extruder_type": [
-		"Direct Drive"
-	],
-	"printer_extruder_id": [
-		"1"
-	],
 	"printer_model": "Micron 120",
-	"default_print_profile": "0.32mm Standard @MICRON - HF0.6mm"
+	"default_print_profile": "0.25mm Standard @MICRON - 0.6mm"
 }

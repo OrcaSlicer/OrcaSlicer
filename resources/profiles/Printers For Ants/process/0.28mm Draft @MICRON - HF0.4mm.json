@@ -61,7 +61,7 @@
 	"resolution": "0.008",
 	"elefant_foot_compensation": "0.2",
 	"compatible_printers": [
-		"Micron 120 0.4 nozzle",
-		"Micron 180 0.4 nozzle"
+		"Micron 120 HF 0.4 nozzle",
+		"Micron 180 HF 0.4 nozzle"
 	]
 }
