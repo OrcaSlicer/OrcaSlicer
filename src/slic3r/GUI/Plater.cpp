@@ -5760,6 +5760,9 @@ void Sidebar::on_filament_count_change(size_t num_filaments)
         // any layout pass has sized the scroll areas; refresh them here as well.
         // Adding a mixed slot also lands here, since only the virtual count changed, so the
         // per-feature filament lists - which do list mixed slots - have to be refreshed too.
+        // A printer switch can keep the count but swap the presets behind it.
+        for (PlaterPresetComboBox *choice : choices)
+            choice->update();
         recalc_filament_scroll_sizes();
         update_mixed_filament_list();
         update_dynamic_filament_list();

@@ -370,7 +370,8 @@ std::vector<Preference> build_table()
     //// BEHAVIOUR > Preset
     t.section(kBehaviour, L("Preset"));
     t.checkbox("remember_printer_config", L("Remember printer configuration"),
-               {L("If enabled, Orca will remember and switch filament/process configuration for each printer automatically.")});
+               {L("If enabled, Orca will remember and switch filament/process configuration for each printer automatically. "
+                  "A saved project, or one that uses a filament other than the first, keeps its filaments.")});
     t.choice("group_filament_presets", L("Group user filament presets"),
              {{"0", L("All")}, {"1", L("None")}, {"2", L("By type")}, {"3", L("By vendor")}},
              {L("Group user filament presets based on selection")});
