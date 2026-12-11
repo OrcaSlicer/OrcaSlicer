@@ -6,6 +6,18 @@
     "setting_id": "YB1aMpM57M1Wrhnw",
     "filament_id": "OFkR8E2c",
     "instantiation": "true",
+    "hot_plate_temp": [
+        "90"
+    ],
+    "textured_plate_temp": [
+        "90"
+    ],
+    "hot_plate_temp_initial_layer": [
+        "85"
+    ],
+    "textured_plate_temp_initial_layer": [
+        "85"
+    ],
     "compatible_printers": [
         "Prusa MK4 0.25 nozzle",
         "Prusa MK4 0.4 nozzle",
