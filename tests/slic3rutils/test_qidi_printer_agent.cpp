@@ -3,6 +3,7 @@
 #include <catch2/generators/catch_generators.hpp>
 
 #include <string>
+#include <vector>
 
 #include <nlohmann/json.hpp>
 
@@ -81,4 +82,44 @@ TEST_CASE("A Box slot's filament name does not match a preset for a different ma
     // The slot's name and type disagree, so the preset with that name is for another material.
     CHECK_FALSE(QidiPrinterAgent::preset_matches_slot("QIDI PETG Tough @Qidi X-Max 4 0.4 nozzle", "PETG", "QIDI PETG Tough", "PLA"));
     CHECK_FALSE(QidiPrinterAgent::preset_matches_slot("QIDI PETG Tough", "PETG", "QIDI PETG Tough", ""));
+}
+
+TEST_CASE("The external spool's filament is read from the controller's extra object", "[QidiPrinterAgent]")
+{
+    // As a Q2 on firmware that stores the external spool as slot16 reports it
+    const auto status = nlohmann::json::parse(R"({"multi_color_controller": {"extra": {"identity": "external",
+        "filament_info": {"filament_id": "QFB54", "filament_str": "ABS Rapido", "filament_type": "ABS",
+                          "color_rgb_str": ["#060606"], "vendor_str": "QIDI", "min_temp": 240, "max_temp": 280}}}})");
+
+    QidiPrinterAgent::ExternalSpool spool;
+    REQUIRE(QidiPrinterAgent::parse_external_spool(status, spool));
+    CHECK(spool.name == "QIDI ABS Rapido");
+    CHECK(spool.type == "ABS");
+    CHECK(spool.colors == std::vector<std::string>{"#060606"});
+}
+
+TEST_CASE("An external spool without a vendor or product keeps its type but no name", "[QidiPrinterAgent]")
+{
+    const auto status = nlohmann::json::parse(R"({"multi_color_controller": {"extra": {
+        "filament_info": {"filament_type": "PETG", "vendor_str": "", "filament_str": "PETG Tough", "color_rgb_str": []}}}})");
+
+    QidiPrinterAgent::ExternalSpool spool;
+    REQUIRE(QidiPrinterAgent::parse_external_spool(status, spool));
+    CHECK(spool.name.empty());
+    CHECK(spool.type == "PETG");
+    CHECK(spool.colors.empty());
+}
+
+TEST_CASE("No external spool is read when the printer reports no material for it", "[QidiPrinterAgent]")
+{
+    const std::string status = GENERATE(as<std::string>{},
+                                        R"({})",                                                          // older firmware
+                                        R"({"multi_color_controller": {"extra": {}}})",                    // no filament info
+                                        R"({"multi_color_controller": {"extra": {"filament_info": []}}})", // not an object
+                                        R"({"multi_color_controller": {"extra": {"filament_info": {"filament_type": " "}}}})",
+                                        R"({"multi_color_controller": {"extra": {"filament_info": {"filament_type": 3}}}})");
+    CAPTURE(status);
+
+    QidiPrinterAgent::ExternalSpool spool;
+    CHECK_FALSE(QidiPrinterAgent::parse_external_spool(nlohmann::json::parse(status), spool));
 }
