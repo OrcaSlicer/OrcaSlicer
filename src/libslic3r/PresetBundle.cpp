@@ -2659,8 +2659,15 @@ bool PresetBundle::import_json_presets(PresetsConfigSubstitutions &            s
                 config.option<ConfigOptionString>(entry.first, true)->value = entry.second;
         }
         if (inherit_preset) {
+            // Merge as a user preset is loaded, so a "nil" variant slot keeps the parent's value.
+            std::string            extruder_id_name, extruder_variant_name;
+            std::set<std::string> *key_set1 = nullptr, *key_set2 = nullptr;
+            Preset::get_extruder_names_and_keysets(collection->type(), extruder_id_name, extruder_variant_name, &key_set1, &key_set2);
             new_config = inherit_preset->config;
-            new_config.apply(std::move(config));
+            extend_parent_extruders_to_child(new_config, config, collection->type());
+            extend_default_config_length(config, false, {});
+            new_config.update_diff_values_to_child_config(config, extruder_id_name, extruder_variant_name, *key_set1, *key_set2);
+            pad_printer_variant_vectors(new_config);
         } else {
             // We support custom root preset now
             auto inherits_config2 = dynamic_cast<ConfigOptionString *>(inherits_config);
@@ -4352,9 +4359,14 @@ void PresetBundle::export_selections(AppConfig &config)
 void PresetBundle::set_num_filaments(unsigned int n, std::string new_color)
 {
     unsigned old_filament_count = this->filament_presets.size();
-    if (n > old_filament_count && old_filament_count != 0)
-        filament_presets.resize(n, filament_presets.back());
-    else {
+    if (n > old_filament_count && old_filament_count != 0) {
+        // Copy the last physical filament: mixed slots sit after the physical ones.
+        size_t source_slot = old_filament_count - 1;
+        while (source_slot > 0 && is_mixed_filament(source_slot))
+            --source_slot;
+        const std::string source_preset = filament_presets[source_slot];
+        filament_presets.resize(n, source_preset);
+    } else {
         filament_presets.resize(n);
     }
     ConfigOptionStrings* filament_color = project_config.option<ConfigOptionStrings>("filament_colour");
@@ -5243,15 +5255,19 @@ std::vector<Preset *> PresetBundle::get_filament_presets_for_machine(const std::
     const Preset *printer = printer_names.empty() ? nullptr : printers.find_preset(*printer_names.begin());
     if (printer == nullptr)
         return {};
+    return get_filament_presets_for_printer(*printer, include_user_presets);
+}
 
+std::vector<Preset *> PresetBundle::get_filament_presets_for_printer(const Preset &printer, bool include_user_presets)
+{
     // Preset::is_visible is deliberately not consulted: it tracks what the Configuration Wizard
     // installed, while the caller identifies a physically connected machine the user may never
     // have installed - gating on it would empty the list for exactly those machines.
-    const PresetWithVendorProfile active_printer = printers.get_preset_with_vendor_profile(*printer);
+    const PresetWithVendorProfile active_printer = printers.get_preset_with_vendor_profile(printer);
     // Loop invariant - the two argument is_compatible_with_printer() would rebuild it per preset.
     DynamicPrintConfig printer_config;
-    printer_config.set_key_value("printer_preset", new ConfigOptionString(printer->name));
-    if (const ConfigOption *opt = printer->config.option("nozzle_diameter"))
+    printer_config.set_key_value("printer_preset", new ConfigOptionString(printer.name));
+    if (const ConfigOption *opt = printer.config.option("nozzle_diameter"))
         printer_config.set_key_value("num_extruders", new ConfigOptionInt((int) static_cast<const ConfigOptionFloats *>(opt)->values.size()));
 
     std::vector<Preset *> compatible;
@@ -5545,6 +5561,11 @@ std::set<std::string> PresetBundle::project_different_keys(const std::string &di
     Slic3r::unescape_strings_cstyle(different_settings, keys);
     std::set<std::string> keys_set(keys.begin(), keys.end());
     keys_set.insert(ignore_settings_list.begin(), ignore_settings_list.end());
+    // Orca: a Bambu Studio project's pattern may imply global fill, which it cannot list.
+    if (keys_set.count("top_surface_pattern") > 0)
+        keys_set.insert("top_surface_global_fill");
+    if (keys_set.count("bottom_surface_pattern") > 0)
+        keys_set.insert("bottom_surface_global_fill");
     return keys_set;
 }
 
@@ -6346,6 +6367,9 @@ void PresetBundle::load_config_file_config(const std::string &name_or_path, bool
             if (!print_compatible_printers.empty()) {
                 ConfigOptionStrings* compatible_printers = config.option<ConfigOptionStrings>("compatible_printers", true);
                 compatible_printers->values = print_compatible_printers;
+            } else {
+                // Without a stored list, load_external_preset does not apply compatible_printers over the local process the project names.
+                config.erase("compatible_printers");
             }
 
             load_preset(this->prints, 0, "print_settings_id", print_different_keys_set, std::string());
@@ -6357,6 +6381,10 @@ void PresetBundle::load_config_file_config(const std::string &name_or_path, bool
             //BBS: add config related logs
             BOOST_LOG_TRIVIAL(debug) << __FUNCTION__ << boost::format(": load printer preset from printer_settings_id");
             load_preset(this->printers, num_filaments + 1, "printer_settings_id", printer_different_keys_set, std::string());
+            // Resets an edited process to the project's empty list when its local list leaves out the project's printer.
+            if (print_compatible_printers.empty() && this->prints.current_is_dirty() &&
+                !is_compatible_with_printer(this->prints.get_edited_preset_with_vendor_profile(), this->printers.get_edited_preset_with_vendor_profile()))
+                this->prints.get_edited_preset().config.option<ConfigOptionStrings>("compatible_printers", true)->values.clear();
 
             // 3) Now load the filaments. If there are multiple filament presets, split them and load them.
             auto old_filament_profile_names = config.option<ConfigOptionStrings>("filament_settings_id", true);

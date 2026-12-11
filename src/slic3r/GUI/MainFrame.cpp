@@ -1,4 +1,5 @@
 #include "MainFrame.hpp"
+#include "ToolbarCustomizeDialog.hpp"
 #include "slic3r/plugin/host/PluginPages.hpp"
 
 #include <wx/event.h>
@@ -18,6 +19,7 @@
 #include <memory>
 #include <set>
 #include <wx/busycursor.h>
+#include <wx/datetime.h>
 #include <cstddef>
 #include "slic3r/GUI/Project.hpp"
 #include <wx/bookctrl.h>
@@ -49,6 +51,7 @@
 #include <wx/base64.h>
 #include <ctime>
 #include <boost/filesystem/operations.hpp>
+#include <boost/filesystem/path.hpp>
 #include "slic3r/GUI/calib_dlg.hpp"
 #include "slic3r/GUI/ParamsPanel.hpp"
 #include "slic3r/GUI/UnsavedChangesDialog.hpp"
@@ -65,7 +68,7 @@
 #include <wx/menu.h>
 #include <wx/progdlg.h>
 #include <wx/tooltip.h>
-//#include <wx/glcanvas.h>
+#include <wx/glcanvas.h>
 #include <wx/filename.h>
 #include <wx/debug.h>
 #include <wx/toplevel.h>
@@ -116,6 +119,7 @@
 #include "BindDialog.hpp"
 #include "../Utils/MacDarkMode.hpp"
 #include "../Utils/NetworkAgentFactory.hpp"
+#include "../Utils/PresetUpdater.hpp"
 #include "../Utils/PrintHost.hpp"
 
 #include "GUI_App.hpp"
@@ -755,7 +759,13 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
         // Prevent queued selection/UI refresh work from running as normal during reset.
         wxGetApp().set_closing(true);
         wxGetApp().start_exit_watchdog();
+        // The preset sync threads use the plater, which is deleted with this window.
+        if (PresetUpdater* updater = wxGetApp().get_preset_updater())
+            updater->stop();
 
+        // shutdown() ends an open name editor, which then reads its row; reset() deletes the rows.
+        if (ObjectList* obj_list = wxGetApp().obj_list())
+            obj_list->cancel_item_editing();
         m_plater->reset();
         this->shutdown();
         // propagate event
@@ -770,6 +780,8 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
     Bind(wxEVT_ACTIVATE, [this](wxActivateEvent& event) {
         if (m_plater != nullptr && event.GetActive())
             m_plater->on_activate();
+        if (event.GetActive())
+            wxGetApp().request_subscriptions_fetch();
         event.Skip();
     });
 
@@ -843,7 +855,8 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             evt.Skip();
             return;
         }
-        if (!handle_global_shortcut(KeyChord::from_event(evt)))
+        const KeyChord chord = KeyChord::from_event(evt);
+        if (!handle_global_shortcut(chord) && !handle_canvas_edit_shortcut(chord, evt.IsAutoRepeat()))
             evt.Skip();
     });
 
@@ -1004,6 +1017,31 @@ bool MainFrame::handle_global_shortcut(const KeyChord& chord)
     default: return false;
     }
     return true;
+}
+
+bool MainFrame::handle_canvas_edit_shortcut(const KeyChord& chord, bool repeat)
+{
+#ifdef __APPLE__
+    // The macOS Edit menu runs these from anywhere through its key equivalents.
+    return false;
+#else
+    // Off macOS the Edit menu lives in the topbar dropdown, which registers no accelerator, so these
+    // shortcuts only run while the canvas holds the keyboard focus, and GTK drops that focus silently
+    // (#10268). Text fields and the sidebar (object list included) give these keys their own meaning.
+    if (m_plater == nullptr || !is_prepare_or_preview_tab())
+        return false;
+    GLCanvas3D* const canvas = m_plater->get_current_canvas3D();
+    wxWindow* const   focus  = wxWindow::FindFocus();
+    if (canvas == nullptr || focus == canvas->get_wxglcanvas() || focus_is_text_field(focus) || m_plater->sidebar().IsDescendant(focus))
+        return false;
+    switch (wxGetApp().shortcuts().lookup(ShortcutContext::Plater, chord).value_or(Shortcut::Count)) {
+    case Shortcut::Cut:
+    case Shortcut::Copy:
+    case Shortcut::Paste:
+    case Shortcut::DeleteSelected: return canvas->handle_forwarded_shortcut(chord, repeat);
+    default: return false;
+    }
+#endif
 }
 
 DiffPresetDialog* MainFrame::make_diff_dialog()
@@ -1566,6 +1604,12 @@ void MainFrame::init_tabpanel() {
         //BBS
         wxWindow* panel = m_tabpanel->GetCurrentPage();
         //wxString page_text = m_tabpanel->GetPageText(sel);
+        // Leaving the Home tab with the cloud pane open: a bundle subscribed there never took the focus from
+        // the main window, so ask for it here. The old page comes from the event: the Home page shown at
+        // startup is never recorded in m_last_selected_tab.
+        if (const int old_sel = e.GetOldSelection(); old_sel != wxNOT_FOUND && m_tabpanel->GetPageName(size_t(old_sel)) == TAB_ID_HOME)
+            if (WebViewPanel* home = WebViewPanel::if_built(); home && home->cloud_mode_active())
+                wxGetApp().request_subscriptions_fetch();
         m_last_selected_tab = m_tabpanel->GetSelectedPageName();
         if (panel == m_plater) {
             if (m_last_selected_tab == TAB_ID_PREPARE) {
@@ -1675,11 +1719,7 @@ void MainFrame::init_tabpanel() {
     });
     m_lazy_pages.push_back(m_printer_view_page);
     Bind(EVT_LOAD_PRINTER_URL, [this](LoadPrinterViewEvent &evt) {
-        //select_tab(MainFrame::tpMonitor);
-        m_printer_url     = evt.GetString();
-        m_printer_api_key = evt.GetAPIkey();
-        if (PrinterWebView* view = PrinterWebView::if_built())
-            view->load_url(m_printer_url, m_printer_api_key);
+        set_printer_url(evt.GetString(), evt.GetAPIkey());
     });
 
     m_multi_machine_page = new LazyPage<MultiMachinePage>(m_tabpanel, TAB_ID_MULTI_DEVICE, 40);
@@ -1723,19 +1763,8 @@ void MainFrame::show_device(bool should_use_native) {
 
     const bool use_printer_agents = wxGetApp().app_config->get_bool("use_printer_agents");
 
-    // The web Device page is the extra tab printer-agents mode shows alongside the native one.
-    // Printers that drive the native Bambu device tab have nothing to put in it, so they don't
-    // get it — otherwise a Bambu user sees two Device tabs, one of them permanently empty.
-    const bool want_web_device_tab = use_printer_agents && wxGetApp().preset_bundle != nullptr &&
-                                     !wxGetApp().preset_bundle->use_bbl_device_tab();
-
-    // Remove the extra page before switching to any layout that shouldn't have it.
-    if (!want_web_device_tab) {
-        if ((idx = m_tabpanel->FindPageByName(TAB_ID_MONITOR_WEB)) != wxNOT_FOUND) {
-            m_printer_view_page->Show(false);
-            m_tabpanel->RemovePage(idx);
-        }
-    }
+    if (MonitorPanel* monitor = MonitorPanel::if_built())
+        monitor->update_web_tab();
 
     if (use_printer_agents) {
         if (!m_monitor_page->in_book()) {
@@ -1752,9 +1781,7 @@ void MainFrame::show_device(bool should_use_native) {
             // TODO: change the bitmap
             if (!m_multi_machine_page->in_book()) {
                 m_multi_machine_page->Show(false);
-                // Past the web Device tab when it is already there, so enabling multi-machine
-                // later can't wedge this page between the two Device tabs.
-                m_tabpanel->InsertPage(m_tabpanel->PositionAfter({TAB_ID_MONITOR_WEB, TAB_ID_MONITOR}),
+                m_tabpanel->InsertPage(m_tabpanel->PositionAfter({TAB_ID_MONITOR}),
                                        TAB_ID_MULTI_DEVICE, m_multi_machine_page, _L("Multi-device"), "tab_multi_active");
             }
         }
@@ -1762,17 +1789,6 @@ void MainFrame::show_device(bool should_use_native) {
             m_calibration_page->Show(false);
             m_tabpanel->InsertPage(m_tabpanel->PositionAfter({TAB_ID_PROJECT}), TAB_ID_CALIBRATION, m_calibration_page,
                                    _L("Calibration"), "tab_calibration_active");
-        }
-
-        if (want_web_device_tab) {
-            if ((idx = m_tabpanel->FindPage(m_printer_view_page)) == wxNOT_FOUND) {
-                m_printer_view_page->Show(false);
-                // Immediately right of the native Device tab, not at the end of the tab bar.
-                m_tabpanel->InsertPage(m_tabpanel->PositionAfter({TAB_ID_MONITOR}), TAB_ID_MONITOR_WEB,
-                                       m_printer_view_page, _L("Device (Web)"), "tab_monitor_active");
-            } else {
-                m_tabpanel->SetPageText(idx, _L("Device (Web)"));
-            }
         }
 
 #ifdef _MSW_DARK_MODE
@@ -2066,22 +2082,31 @@ bool MainFrame::save_project_as(const wxString& filename)
     return ret;
 }
 
-void MainFrame::publish_project()
+std::string MainFrame::publish_project(const Slic3r::PublishedSelection* selection, const std::string* path, std::string* error)
 {
     if (m_plater == nullptr)
-        return;
-    // Seed the dialog from the session selection (a remembered state or a freshly loaded
-    // published 3MF); a null pointer means "fresh", keeping the dirty defaults.
-    std::vector<std::string> pending_keys;
-    std::vector<Slic3r::PublishedMaterialEntry> pending_material;
-    bool pending_legacy_process = false;
-    const bool has_prior = m_plater->get_pending_published(pending_keys, pending_material, pending_legacy_process);
-    PublishSettingsDialog dlg(this, has_prior ? &pending_keys : nullptr, has_prior ? &pending_material : nullptr,
-                              pending_legacy_process);
-    if (dlg.ShowModal() != wxID_OK)
-        return;
-    m_plater->set_pending_published(dlg.GetPublishedKeys(), dlg.GetPublishedMaterialKeys());
-    m_plater->export_published_3mf(dlg.GetPublishedKeys(), dlg.GetPublishedMaterialKeys());
+        return {};
+    Slic3r::PublishedSelection chosen;
+    if (selection == nullptr) {
+        // Seed the dialog from the session selection (a remembered state or a freshly loaded
+        // published 3MF); a null pointer means "fresh", keeping the dirty defaults.
+        std::vector<std::string> pending_keys;
+        std::vector<Slic3r::PublishedMaterialEntry> pending_material;
+        bool pending_legacy_process = false;
+        const bool has_prior = m_plater->get_pending_published(pending_keys, pending_material, pending_legacy_process);
+        PublishSettingsDialog dlg(this, has_prior ? &pending_keys : nullptr, has_prior ? &pending_material : nullptr,
+                                  pending_legacy_process);
+        if (dlg.ShowModal() != wxID_OK)
+            return {};
+        chosen.keys      = dlg.GetPublishedKeys();
+        chosen.materials = dlg.GetPublishedMaterialKeys();
+        m_plater->set_pending_published(chosen.keys, chosen.materials);
+    } else {
+        chosen = *selection;
+    }
+    if (path != nullptr)
+        return m_plater->export_published_3mf_to(*path, chosen, error) == 0 ? *path : std::string();
+    return m_plater->export_published_3mf(chosen, error);
 }
 
 bool MainFrame::can_upload() const
@@ -3714,6 +3739,11 @@ void MainFrame::init_menubar_as_editor()
             this);
 
         append_menu_item(
+            viewMenu, wxID_ANY, _L("Customize Toolbar..."), _L("Choose which toolbar icons are shown and in what order."),
+            [this](wxCommandEvent&) { show_toolbar_customize_dialog(this); }, "", this,
+            [this]() { return m_plater != nullptr && m_plater->is_view3D_shown(); }, this);
+
+        append_menu_item(
             viewMenu, wxID_ANY, _L("Reset Window Layout"), _L("Reset to default window layout"),
             [this](wxCommandEvent&) { m_plater->reset_window_layout(); }, "", this,
             [this]() {
@@ -4250,7 +4280,7 @@ void MainFrame::load_config_file()
  //   if (!wxGetApp().check_and_save_current_preset_changes(_L("Loading profile file"), "", false))
  //       return;
     wxFileDialog dlg(this, _L("Select profile to load:"),
-        !m_last_config.IsEmpty() ? get_dir_name(m_last_config) : wxGetApp().app_config->get_last_dir(),
+        from_u8(!m_last_config.IsEmpty() ? get_dir_name(m_last_config) : wxGetApp().app_config->get_last_dir()),
         "config.json", _L("Config files (*.json;*.zip;*.orca_printer;*.orca_bundle;*.orca_filament)|*.json;*.zip;*.orca_printer;*.orca_bundle;*.orca_filament"), wxFD_OPEN | wxFD_MULTIPLE | wxFD_FILE_MUST_EXIST);
      wxArrayString files;
     if (dlg.ShowModal() != wxID_OK)
@@ -4777,7 +4807,12 @@ void MainFrame::get_recent_projects(boost::property_tree::wptree &tree, int imag
         boost::system::error_code ec;
         std::time_t t = boost::filesystem::last_write_time(proj, ec);
         if (!ec) {
-            std::wstring time = wxDateTime(t).FormatISOCombined(' ').ToStdWstring();
+            const wxDateTime date(t);
+            const bool       use_12h = wxGetApp().app_config->get_bool("use_12h_time_format");
+            // "YYYY-MM-DD HH:MM:SS", or "YYYY-MM-DD hh:MM AM/PM" with the 12-hour option: without the seconds,
+            // the AM/PM still fits the home page's recent-project tile.
+            std::wstring time = use_12h ? (date.FormatISODate() + " " + from_u8(format_clock_time(date.GetHour(), date.GetMinute(), true))).ToStdWstring() :
+                                          date.FormatISOCombined(' ').ToStdWstring();
             item.put(L"time", time);
             if (i <= images) {
                 auto thumbnail = m_recent_projects.GetThumbnailUrl(i);
@@ -4861,16 +4896,45 @@ void MainFrame::load_printer_url(wxString url, wxString apikey)
 
 void MainFrame::load_printer_url()
 {
+    // Resolve on the GUI thread, after queued agent/machine changes. Do not queue a
+    // snapshot of the outgoing agent's URL for delivery after the switch.
+    if (m_printer_url_refresh_pending)
+        return;
+    m_printer_url_refresh_pending = true;
+    CallAfter([this] {
+        m_printer_url_refresh_pending = false;
+        if (!wxGetApp().is_closing())
+            refresh_printer_url();
+    });
+}
+
+void MainFrame::set_printer_url(wxString url, wxString apikey)
+{
+    m_printer_url = std::move(url);
+    m_printer_api_key = std::move(apikey);
+    if (PrinterWebView* view = PrinterWebView::if_built())
+        view->load_url(m_printer_url, m_printer_api_key);
+}
+
+void MainFrame::refresh_printer_url()
+{
+    const bool use_printer_agents = wxGetApp().app_config->get_bool("use_printer_agents");
+    if (MonitorPanel* monitor = MonitorPanel::if_built())
+        monitor->update_web_tab();
+    if (use_printer_agents)
+        return;
+
     PresetBundle &preset_bundle = *wxGetApp().preset_bundle;
-    if (preset_bundle.use_bbl_device_tab() && !wxGetApp().app_config->get_bool("use_printer_agents"))
+    if (preset_bundle.use_bbl_device_tab())
         return;
 
     auto     cfg = preset_bundle.printers.get_edited_preset().config;
     if (cfg.opt_string("print_host").empty()) {
         if (auto *device_manager = wxGetApp().getDeviceManager()) {
+            const std::string agent_id = device_manager->get_current_printer_agent_id();
             auto *machine = device_manager->get_selected_machine();
             if (!machine) {
-                auto machines = device_manager->get_my_machine_list(device_manager->get_current_printer_agent_id());
+                auto machines = device_manager->get_my_machine_list(agent_id);
                 if (machines.size() == 1)
                     machine = machines.begin()->second;
             }
@@ -4884,7 +4948,7 @@ void MainFrame::load_printer_url()
     if (cfg.has("printhost_apikey") && host_type != htSimplyPrint)
         apikey = cfg.opt_string("printhost_apikey");
     if (!url.empty()) {
-        load_printer_url(url, apikey);
+        set_printer_url(url, apikey);
     }
 }
 
