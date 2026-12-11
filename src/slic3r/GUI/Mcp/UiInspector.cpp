@@ -3329,7 +3329,7 @@ json UiInspector::click(const UiTarget& t, const ClickOptions& o)
         json out{{"clicked", t.name}, {"plate", t.plate}};
         if (right)
             return out;
-        if (t.plate_action == 0 || t.plate_action == plate_icon_action("move_to_front") || t.plate_action == plate_icon_action("delete"))
+        if (t.plate_action == 0 || t.plate_action == plate_icon_action("delete"))
             out["current"] = plates.get_curr_plate_index();
         if (t.plate_action == plate_icon_action("delete"))
             out["plates"] = plates.get_plate_count();
