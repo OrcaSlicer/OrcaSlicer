@@ -1,21 +1,29 @@
 #include "CrealityPrintAgent.hpp"
 #include "CrealityPrint.hpp"
+#include "PrintHost.hpp"
 #include "MoonrakerPrinterAgent.hpp"
 #include "IPrinterAgent.hpp"
 #include "NetworkAgentFactory.hpp"
 #include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/PrintConfig.hpp"
+#include "bambu_networking.hpp"
+#include "slic3r/Utils/Http.hpp"
+#include "slic3r/GUI/I18N.hpp"
 #include "slic3r/GUI/GUI_App.hpp"
 
 #include <boost/log/trivial.hpp>
+#include <boost/filesystem/operations.hpp>
+#include <boost/filesystem/path.hpp>
 #include "libslic3r/Config.hpp"
 #include <exception>
 #include <nlohmann/json.hpp>
+#include <wx/string.h>
 
 #include <algorithm>
 #include <cctype>
 #include <cstddef>
 #include <map>
+#include <memory>
 #include <set>
 #include <string>
 #include <vector>
@@ -52,6 +60,21 @@ std::vector<std::string> name_words(const std::string& name)
     if (!word.empty())
         words.push_back(word);
     return words;
+}
+
+// The K2 protocol needs the CrealityPrint host (port-9999 WebSocket, /upload/) built
+// with the printer's base URL and access code. Its constructor copies the config values,
+// so the local config can go away.
+std::unique_ptr<CrealityPrint> make_creality_host(const std::string& base_url, const std::string& api_key)
+{
+    DynamicPrintConfig cfg;
+    cfg.set_key_value("print_host", new ConfigOptionString(base_url));
+    cfg.set_key_value("print_host_webui", new ConfigOptionString(""));
+    cfg.set_key_value("printhost_cafile", new ConfigOptionString(""));
+    cfg.set_key_value("printhost_port", new ConfigOptionString(""));
+    cfg.set_key_value("printhost_apikey", new ConfigOptionString(api_key));
+    cfg.set_key_value("printhost_ssl_ignore_revoke", new ConfigOptionBool(false));
+    return std::make_unique<CrealityPrint>(&cfg);
 }
 
 } // namespace
@@ -285,6 +308,114 @@ bool CrealityPrintAgent::parse_cfs_response(const std::string&    response,
     return true;
 }
 
+bool CrealityPrintAgent::upload_gcode(const std::string& local_path,
+                                      const std::string& filename,
+                                      const std::string& base_url,
+                                      const std::string& api_key,
+                                      OnUpdateStatusFn update_fn,
+                                      WasCancelledFn cancel_fn)
+{
+    namespace fs = boost::filesystem;
+
+    fs::path source_path(local_path);
+    if (!fs::exists(source_path)) {
+        BOOST_LOG_TRIVIAL(error) << "CrealityPrintAgent: File does not exist: " << local_path;
+        return false;
+    }
+
+    // K2 firmware implements Creality's own /upload/ endpoint; Moonraker's
+    // /server/files/upload answers 501 on it. print_uploaded_file starts the job once
+    // this returns.
+    auto host = make_creality_host(base_url, api_key);
+
+    PrintHostUpload upload_data;
+    upload_data.source_path = source_path;
+    upload_data.upload_path = fs::path(filename); // CrealityPrint::upload applies safe_filename()
+    upload_data.post_action = PrintHostPostUploadAction::None;
+
+    bool result = true;
+    std::string error;
+    host->upload(
+        upload_data,
+        [&](Http::Progress progress, bool& cancel) {
+            if (cancel_fn && cancel_fn()) {
+                cancel = true;
+                result = false;
+                return;
+            }
+            if (update_fn && progress.ultotal > 0)
+                update_fn(PrintingStageUpload, static_cast<int>((progress.ulnow * 100) / progress.ultotal), _u8L("Uploading..."));
+        },
+        [&](wxString err) {
+            error  = err.ToStdString();
+            result = false;
+        },
+        [](wxString /*tag*/, wxString /*status*/) {});
+
+    if (!result) {
+        BOOST_LOG_TRIVIAL(error) << "CrealityPrintAgent: upload failed: " << error;
+        return false;
+    }
+    return true;
+}
+
+bool CrealityPrintAgent::print_uploaded_file(const PrintParams& params, const std::string& filename)
+{
+    if (device_info.dev_ip.empty()) {
+        BOOST_LOG_TRIVIAL(error) << "CrealityPrintAgent::print_uploaded_file: no device IP";
+        return false;
+    }
+
+    // K2 firmware starts a print over the port-9999 CuraPrint WebSocket, not Moonraker's
+    // /printer/gcode/script (which answers 501).
+    auto host = make_creality_host("http://" + device_info.dev_ip, device_info.api_key);
+
+    // Build the tool-to-slot mapping the firmware needs to feed from the CFS. Keys are
+    // written densely (colorMatch_0..n) so the command builder never drops a mapped
+    // tool, while each entry's id carries its own filament's extruder name.
+    std::map<std::string, std::string> extended_info;
+    extended_info["enableSelfTest"] = "0";
+    if (!params.ams_mapping_info.empty()) {
+        try {
+            const nlohmann::json mapping = nlohmann::json::parse(params.ams_mapping_info);
+            int next = 0;
+            for (size_t idx = 0; idx < mapping.size(); ++idx) {
+                const int tray = mapping[idx].value("ams", -1);
+                if (tray < 0)
+                    continue;
+                std::string color = mapping[idx].value("targetColor", std::string());
+                if (color.empty())
+                    color = mapping[idx].value("sourceColor", std::string());
+                if (!color.empty() && color[0] != '#')
+                    color.insert(color.begin(), '#');
+                if (color.size() == 9)
+                    color.resize(7); // #RRGGBBAA
+                else if (color.size() == 8 && color[1] == '0')
+                    color = "#" + color.substr(2); // #0RRGGBB
+                const std::string type = mapping[idx].value("filamentType", std::string());
+                const int box          = tray >= 250 ? 0 : tray / 4 + 1;
+                const int slot         = tray >= 250 ? 0 : tray % 4;
+                // Creality Print derives the tool name from the 1-based extruder index.
+                const int extruder          = static_cast<int>(idx) + 1;
+                const int box_index         = (extruder - 1) / 4 + 1;
+                const char slot_char        = static_cast<char>('A' + (extruder - 1) % 4);
+                const std::string tool_name = "T" + std::to_string(box_index) + std::string(1, slot_char);
+                extended_info["colorMatch_" + std::to_string(next++)] =
+                    tool_name + "\t" + type + "\t" + color + "\t" + std::to_string(box) + "\t" + std::to_string(slot);
+            }
+        } catch (const std::exception& e) {
+            BOOST_LOG_TRIVIAL(warning) << "CrealityPrintAgent: cannot parse ams_mapping_info: " << e.what();
+        }
+    }
+
+    wxString error;
+    if (!host->start_print_file(filename, error, extended_info)) {
+        BOOST_LOG_TRIVIAL(error) << "CrealityPrintAgent: start print failed: " << error.ToStdString();
+        return false;
+    }
+    return true;
+}
+
 bool CrealityPrintAgent::fetch_filament_info(std::string dev_id, FilamentSyncMode /*sync_mode*/)
 {
     if (device_info.dev_ip.empty()) {
@@ -293,18 +424,9 @@ bool CrealityPrintAgent::fetch_filament_info(std::string dev_id, FilamentSyncMod
         return MoonrakerPrinterAgent::fetch_filament_info(std::move(dev_id));
     }
 
-    // Build a CrealityPrint helper so we can use its model detection + WS helpers
-    // (added in upstream PR #13291).
-    DynamicPrintConfig cfg;
-    cfg.set_key_value("print_host",                  new ConfigOptionString("http://" + device_info.dev_ip));
-    cfg.set_key_value("print_host_webui",            new ConfigOptionString(""));
-    cfg.set_key_value("printhost_cafile",            new ConfigOptionString(""));
-    cfg.set_key_value("printhost_port",              new ConfigOptionString(""));
-    cfg.set_key_value("printhost_apikey",            new ConfigOptionString(device_info.api_key));
-    cfg.set_key_value("printhost_ssl_ignore_revoke", new ConfigOptionBool(false));
-
-    CrealityPrint             host(&cfg);
-    const CrealityPrinterInfo info = host.read_printer_info();
+    // CrealityPrint's model detection and WS helpers (added in upstream PR #13291).
+    auto                host = make_creality_host("http://" + device_info.dev_ip, device_info.api_key);
+    const CrealityPrinterInfo info = host->read_printer_info();
 
     // Defer to base if this isn't a K-series board with CFS firmware support.
     if (!info.multi_color) {

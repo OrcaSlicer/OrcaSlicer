@@ -34,6 +34,7 @@
 #include <boost/beast/core/flat_buffer.hpp>
 #include <boost/beast/core/stream_traits.hpp>
 #include <boost/beast/core/string_type.hpp>
+#include <boost/beast/http/field.hpp>
 #include <boost/beast/http/message.hpp>
 #include <boost/beast/http/read.hpp>
 #include <boost/beast/http/status.hpp>
@@ -60,6 +61,7 @@
 #include "slic3r/GUI/DeviceCore/DevStorage.h"
 #include "slic3r/Utils/IPrinterAgent.hpp"
 #include "slic3r/Utils/MoonrakerPrinterAgent.hpp"
+#include "slic3r/Utils/CrealityPrintAgent.hpp"
 #include "slic3r/Utils/NetworkAgentFactory.hpp"
 #include "slic3r/Utils/SnapmakerPrinterAgent.hpp"
 #include "slic3r/Utils/bambu_networking.hpp"
@@ -277,6 +279,18 @@ public:
         return m_upload;
     }
 
+    // The target and Authorization header of the last HTTP request.
+    std::string last_path()
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        return m_last_path;
+    }
+    std::string last_auth()
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        return m_last_auth;
+    }
+
     // The last G-code script sent to the printer.
     std::string script()
     {
@@ -392,6 +406,9 @@ private:
         {
             std::lock_guard<std::mutex> lock(m_mutex);
             ++m_http_requests;
+            m_last_path = std::string(request.target());
+            auto auth    = request.find(http::field::authorization);
+            m_last_auth  = auth != request.end() ? std::string(auth->value()) : std::string();
             m_changed.notify_all();
         }
         if (m_behavior == Behavior::StallsObjectList) {
@@ -418,6 +435,16 @@ private:
             }
             response.result(http::status::ok);
             response.body() = nlohmann::json{{"result", result}}.dump();
+        } else if (request.target() == "/info") {
+            // CrealityPrint::upload probes /info before the transfer; a CFS-capable
+            // model keeps the file at the upload root.
+            response.result(http::status::ok);
+            response.body() = R"({"model": "F012", "version": "1.0.0"})";
+        } else if (request.target().rfind("/upload/", 0) == 0) {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            m_upload = request.body();
+            response.result(http::status::created);
+            response.body() = "{}";
         } else if (request.target() == "/server/files/upload") {
             std::lock_guard<std::mutex> lock(m_mutex);
             m_upload = request.body();
@@ -526,6 +553,8 @@ private:
     std::string m_upload;
     std::string m_script;
     std::vector<std::string> m_ws_messages;
+    std::string m_last_path;
+    std::string m_last_auth;
 };
 
 // Records when the agent dispatches a status report.
@@ -1572,4 +1601,32 @@ TEST_CASE("Moonraker reconnects a saved printer with its own model while another
     CHECK(announcement.at("dev_type") == (saved_identity ? saved_model.model_id : edited_model.model_id));
     CHECK(announcement.at("dev_name") == (saved_identity ? saved_model.name : edited_model.name));
     CHECK(agent.fetch_count == 0);
+}
+
+TEST_CASE("A Creality printer opts into the LAN send behaviours only it needs", "[MoonrakerPrinterAgent][CrealityPrintAgent]")
+{
+    CrealityPrintAgent   creality("");
+    MoonrakerPrinterAgent moonraker("");
+
+    // The K2 validates the access code on the real /upload transfer, so the dummy
+    // "verify_job" upload would only leave a file on the printer.
+    CHECK_FALSE(creality.requires_upload_check());
+    CHECK(moonraker.requires_upload_check());
+
+    // Its status only exists once the agent asks for it.
+    CHECK(creality.needs_status_pull_before_ready());
+    CHECK_FALSE(moonraker.needs_status_pull_before_ready());
+}
+
+TEST_CASE("CrealityPrint uploads G-code to /upload/<name> with the Bearer header", "[CrealityPrintAgent]")
+{
+    FakePrinter         printer(Behavior::AnswersPings);
+    CrealityPrintAgent  agent("");
+    ScopedTemporaryDir  dir("creality-upload");
+    const std::string   gcode = (dir.path() / "part.gcode").string();
+    boost::filesystem::ofstream(gcode, std::ios::binary) << "G28\n";
+
+    CHECK(agent.upload_gcode(gcode, "part.gcode", printer.base_url(), "secret-key", nullptr, nullptr));
+    CHECK(printer.last_path() == "/upload/part.gcode");
+    CHECK(printer.last_auth() == "Bearer secret-key");
 }
