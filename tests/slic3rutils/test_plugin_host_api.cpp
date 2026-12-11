@@ -26,6 +26,7 @@
 #include <slic3r/GUI/AuiPaneLayout.hpp>
 #include <slic3r/GUI/OptionsGroup.hpp>
 #include <slic3r/GUI/Widgets/WebHosting.hpp>
+#include <slic3r/plugin/host/PluginPages.hpp>
 
 #include <map>
 #include <utility>
@@ -416,15 +417,32 @@ TEST_CASE("Plugin host API exposes the UI module and guards it before Orca app i
     }
 }
 
-TEST_CASE("A plugin page can show its own tab and is guarded before Orca app initialization", "[PluginHost][Python]")
+TEST_CASE("Plugins can show any main window tab and are guarded before Orca app initialization", "[PluginHost][Python]")
 {
     ensure_python_initialized();
     py::gil_scoped_acquire gil;
     py::module_ orca = import_orca_module();
+    py::object  ui   = orca.attr("host").attr("ui");
     py::object  base = orca.attr("pages").attr("PagesPluginCapabilityBase");
+    REQUIRE(has_attr(ui, "show_page"));
     REQUIRE(has_attr(base, "show_page"));
-    // A method of the capability itself, taking no page id: a plugin can only bring its own page forward.
-    CHECK_FALSE(has_attr(orca.attr("host").attr("ui"), "show_page"));
+    REQUIRE(has_attr(base, "page_id"));
+
+    // An empty id is refused before the application is needed.
+    try {
+        ui.attr("show_page")("");
+        FAIL("orca.host.ui.show_page accepted an empty id");
+    } catch (const py::error_already_set& error) {
+        CHECK(error.matches(PyExc_ValueError));
+    }
+
+    try {
+        ui.attr("show_page")("monitor");
+        FAIL("orca.host.ui.show_page unexpectedly succeeded without a wx application");
+    } catch (const py::error_already_set& error) {
+        CHECK(error.matches(PyExc_RuntimeError));
+        CHECK(std::string(error.what()).find("OrcaSlicer application is not initialized") != std::string::npos);
+    }
 
     py::dict globals;
     globals["orca"] = orca;
@@ -442,6 +460,12 @@ TEST_CASE("A plugin page can show its own tab and is guarded before Orca app ini
         CHECK(error.matches(PyExc_RuntimeError));
         CHECK(std::string(error.what()).find("OrcaSlicer application is not initialized") != std::string::npos);
     }
+}
+
+TEST_CASE("A plugin page's tab id is plugin.<plugin_key>.<page name>", "[PluginHost]")
+{
+    const Slic3r::PluginCapabilityId id{Slic3r::PluginCapabilityType::Pages, "My Page", "example_plugin"};
+    CHECK(Slic3r::PluginPages::page_tab_id(id).utf8_string() == "plugin.example_plugin.My Page");
 }
 
 TEST_CASE("Plugin pane names identify the plugin and title without layout delimiters", "[PluginHost]")
