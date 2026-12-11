@@ -24,6 +24,10 @@ public:
 
     static void run_on_ui_thread(std::function<void()> fn);
 
+    // From any thread, without waiting: selects the main window tab `id` on the UI thread afterwards, a built-in tab
+    // ("prepare", "monitor", ...) or a plugin page ("plugin.<plugin_key>.<page name>"). An unknown id does nothing.
+    static void show_page(const std::string& id);
+
     // Lifecycle hook: close and tear down every UI window owned by a plugin. PluginManager invokes
     // this after plugin teardown and also for bulk unload during application shutdown.
     static void close_windows_for_plugin(const std::string& plugin_key);

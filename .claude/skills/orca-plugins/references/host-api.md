@@ -44,9 +44,14 @@ the UI thread.
   `PD_CAN_ABORT`, `PD_ELAPSED_TIME`, `PD_ESTIMATED_TIME`, `PD_REMAINING_TIME`.
 - `push_notification(notification_level, text, hyper_text="", on_click=None)` - plater
   notification; levels are `NotificationLevel.*`.
+- `show_page(id)` - brings a main window tab to the front, as clicking it does. Built-in ids:
+  `home`, `prepare`, `preview`, `monitor` (Device), `monitor_web` (the printer's web page in printer
+  agents mode), `multi_device`, `project`, `calibration`, `design`. A plugin page is
+  `plugin.<plugin_key>.<page name>`, as its `page_id` gives it. An id with no open tab does
+  nothing. It returns at once and may be called from any thread, a slicing hook included.
 
-Calls are marshalled to the UI thread and block the calling worker until they return. Never call
-them from a slicing hook. Once the app is closing, a call from a background thread raises
+Except `show_page`, calls are marshalled to the UI thread and block the calling worker until they
+return. Never call them from a slicing hook. Once the app is closing, a call from a background thread raises
 `RuntimeError`.
 
 ### The `window.orca` bridge in HTML

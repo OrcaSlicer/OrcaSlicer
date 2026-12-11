@@ -423,6 +423,17 @@ void PluginPages::select_page(const PluginCapabilityId& id)
     m_parent->SelectPageByName(page_tab_id(id));
 }
 
+bool PluginPages::select_page(const wxString& tab_id)
+{
+    for (const auto& [id, page] : m_pages) {
+        if (page_tab_id(id) == tab_id) {
+            select_page(id);
+            return true;
+        }
+    }
+    return false;
+}
+
 void PluginPages::show_overflow_menu()
 {
     const int visible_slots = std::max(1, m_visible_page_count);
