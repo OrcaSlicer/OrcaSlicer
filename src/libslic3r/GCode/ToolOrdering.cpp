@@ -451,7 +451,7 @@ bool ToolOrdering::insert_wipe_tower_extruder()
     return changed;
 }
 
-// A column that starts high on the model still needs a foundation at bed level.
+// Keep each column supported through its last use, including gaps between model colors.
 // Schedule the owning nozzle while the surrounding print is at that height.
 static bool schedule_column_foundations(const Print &print, std::vector<LayerTools> &layers)
 {
@@ -460,13 +460,13 @@ static bool schedule_column_foundations(const Print &print, std::vector<LayerToo
         config.single_extruder_multi_material.value || !has_extruder_layer_heights(config))
         return false;
 
-    std::map<unsigned, size_t> first_use;
+    std::map<unsigned, size_t> last_use;
     for (size_t i = 0; i < layers.size(); ++i)
         for (unsigned tool : layers[i].extruders)
-            first_use.emplace(tool, i);
+            last_use[tool] = i;
     const double fallback = print.default_object_config().layer_height.value;
     double min_height = std::numeric_limits<double>::max(), max_height = 0.;
-    for (const auto &[tool, first] : first_use) {
+    for (const auto &[tool, last] : last_use) {
         const double height = extruder_layer_height_for_filament(config, tool + 1, fallback);
         min_height = std::min(min_height, height);
         max_height = std::max(max_height, height);
@@ -475,21 +475,32 @@ static bool schedule_column_foundations(const Print &print, std::vector<LayerToo
         return false;
 
     bool changed = false;
-    for (const auto &[tool, first] : first_use) {
+    for (const auto &[tool, last] : last_use) {
         const double height = extruder_layer_height_for_filament(config, tool + 1, fallback);
-        double next_z = 0.;
-        for (size_t i = 0; i < first; ++i) {
-            auto &layer = layers[i];
-            if (!layer.has_wipe_tower || layer.extruders.empty() || layer.wipe_tower_print_z + EPSILON < next_z)
+        // A thick tower band can span several object layers. Prefer any existing
+        // visit in the band before adding a tower-only visit on its last layer.
+        for (size_t i = 0; i <= last;) {
+            if (!layers[i].has_wipe_tower || layers[i].extruders.empty()) {
+                ++i;
                 continue;
-            layer.extruders.push_back(tool);
-            layer.foundation_tools.push_back(tool);
-            changed = true;
-            if (next_z == 0.)
-                next_z = layer.wipe_tower_print_z;
+            }
+            const double first_z = layers.front().wipe_tower_print_z;
+            const double z = layers[i].wipe_tower_print_z;
+            const double band_top = first_z + std::ceil((z - first_z - EPSILON) / height) * height;
+            size_t destination = i;
+            bool visited = false;
             do {
-                next_z += height;
-            } while (next_z <= layer.wipe_tower_print_z + EPSILON);
+                if (layers[i].has_wipe_tower && !layers[i].extruders.empty()) {
+                    destination = i;
+                    visited |= layers[i].has_extruder(tool);
+                }
+                ++i;
+            } while (i <= last && layers[i].print_z <= band_top + EPSILON);
+            if (!visited) {
+                layers[destination].extruders.push_back(tool);
+                layers[destination].foundation_tools.push_back(tool);
+                changed = true;
+            }
         }
     }
     return changed;
