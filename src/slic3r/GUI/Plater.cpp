@@ -13264,6 +13264,9 @@ void Plater::priv::set_current_panel(wxPanel* panel, bool no_slice)
     preview->get_canvas3d()->reset_select_plate_toolbar_selection();
 
     wxPanel* old_panel = current_panel;
+    // Leaving the Preview for the 3D or assemble view stops toolpath playback there.
+    if (old_panel == preview && panel != preview)
+        preview->get_canvas3d()->stop_path_preview();
 //#if BBL_HAS_FIRST_PAGE
     if (!old_panel) {
         // Wayland may report the first canvas as not yet shown while the frame is still mapping.
