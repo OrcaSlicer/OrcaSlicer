@@ -945,6 +945,14 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, in
     toggle_line("top_surface_expansion_direction", has_top_shell, -1, top_shell_reason);
     toggle_field("top_surface_expansion_direction", has_top_surface_expansion, -1, top_surface_expansion_reason);
 
+    toggle_line("bottom_surface_expansion", has_bottom_shell, -1, bottom_shell_reason);
+    toggle_line("bottom_surface_expansion_margin", has_bottom_shell, -1, bottom_shell_reason);
+    bool has_bottom_surface_expansion = config->opt_float("bottom_surface_expansion") > 0;
+    const wxString bottom_surface_expansion_reason = _L("Set bottom surface expansion above zero to use this setting.");
+    toggle_field("bottom_surface_expansion_margin", has_bottom_surface_expansion, -1, bottom_surface_expansion_reason);
+    toggle_line("bottom_surface_expansion_direction", has_bottom_shell, -1, bottom_shell_reason);
+    toggle_field("bottom_surface_expansion_direction", has_bottom_surface_expansion, -1, bottom_surface_expansion_reason);
+
     // Orca: Archimedean Chords and Octagram Spiral are the centered surface patterns that the
     // pattern-centering feature acts on.
     auto is_centered_pattern = [](InfillPattern p) {
@@ -961,9 +969,17 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, in
     toggle_line("separated_infills", is_separable_infill_pattern(pattern), -1, _L("The selected sparse infill pattern does not support separated infills."));
 
     // Fill order is only meaningful for the center-based surface fill patterns; hide it otherwise.
-    auto is_centered_fill = [](InfillPattern p) { return p == ipConcentric || p == ipSpiralInset || p == ipArchimedeanChords || p == ipOctagramSpiral; };
-    toggle_line("top_surface_fill_order", has_top_shell && is_centered_fill(config->opt_enum<InfillPattern>("top_surface_pattern")), -1, _L("Use a top shell with nonzero surface density and the Concentric, Spiral Inset, Archimedean Chords or Octagram Spiral surface pattern."));
-    toggle_line("bottom_surface_fill_order", has_bottom_shell && is_centered_fill(config->opt_enum<InfillPattern>("bottom_surface_pattern")), -1, _L("Use bottom shell layers and the Concentric, Spiral Inset, Archimedean Chords or Octagram Spiral surface pattern."));
+    auto is_centered_fill = [](InfillPattern p) { return p == ipConcentric || p == ipContourConcentric || p == ipSpiralInset || p == ipArchimedeanChords || p == ipOctagramSpiral; };
+    toggle_line("top_surface_fill_order", has_top_shell && is_centered_fill(config->opt_enum<InfillPattern>("top_surface_pattern")), -1, _L("Use a top shell with nonzero surface density and the Concentric, Contour Concentric, Spiral Inset, Archimedean Chords or Octagram Spiral surface pattern."));
+    toggle_line("bottom_surface_fill_order", has_bottom_shell && is_centered_fill(config->opt_enum<InfillPattern>("bottom_surface_pattern")), -1, _L("Use bottom shell layers and the Concentric, Contour Concentric, Spiral Inset, Archimedean Chords or Octagram Spiral surface pattern."));
+
+    auto can_fill_globally = [config, &is_centered_fill](const char *pattern_key, const char *order_key) {
+        const InfillPattern p = config->opt_enum<InfillPattern>(pattern_key);
+        // Outward and Inward already print in a single sweep.
+        return is_global_fill_pattern(p) && (! is_centered_fill(p) || config->opt_enum<SurfaceFillOrder>(order_key) == SurfaceFillOrder::Default);
+    };
+    toggle_line("top_surface_global_fill", has_top_shell && can_fill_globally("top_surface_pattern", "top_surface_fill_order"), -1, _L("Use a top shell with nonzero surface density, and the Monotonic line, Rectilinear or Aligned Rectilinear surface pattern, or the Contour Concentric, Archimedean Chords or Octagram Spiral surface pattern with the Default fill order."));
+    toggle_line("bottom_surface_global_fill", has_bottom_shell && can_fill_globally("bottom_surface_pattern", "bottom_surface_fill_order"), -1, _L("Use bottom shell layers, and the Monotonic line, Rectilinear or Aligned Rectilinear surface pattern, or the Contour Concentric, Archimedean Chords or Octagram Spiral surface pattern with the Default fill order."));
 
     const wxString infill_or_shell_reason = _L("Use nonzero sparse infill density or top or bottom shell layers to edit this setting.");
     for (auto el : { "infill_direction", "sparse_infill_line_width", "gap_fill_target","filter_out_gap_fill","infill_wall_overlap",
@@ -1334,8 +1350,12 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, in
     // Orca: the one-wall options act on top/bottom surfaces, which exist only with a shell. An unfilled surface
     // (0% surface density) is still a surface, so these are gated on the layer counts alone.
     toggle_line("only_one_wall_first_layer", has_bottom_shell, -1, bottom_shell_reason);
+    toggle_line("only_one_wall_bottom", has_bottom_shell, -1, bottom_shell_reason);
     toggle_line("only_one_wall_top", has_top_shell_layers, -1, top_shell_layers_reason);
-    toggle_line("min_width_top_surface", (has_top_shell_layers && config->opt_bool("only_one_wall_top")) || ((config->opt_float("min_length_factor") > 0.5f) && have_arachne), -1, _L("Enable only one wall on top surfaces with top shell layers, or use Arachne with a minimum wall length factor above 0.5.")); // 0.5 is default value
+    toggle_line("min_width_top_surface",
+                (has_top_shell_layers && config->opt_bool("only_one_wall_top")) || (has_bottom_shell && config->opt_bool("only_one_wall_bottom")) ||
+                    ((config->opt_float("min_length_factor") > 0.5f) && have_arachne),
+                -1, _L("Enable only one wall on top or bottom surfaces with shell layers, or use Arachne with a minimum wall length factor above 0.5.")); // 0.5 is default value
 
     for (auto el : { "hole_to_polyhole_threshold", "hole_to_polyhole_twisted", "hole_to_polyhole_max_edges" })
         toggle_line(el, config->opt_bool("hole_to_polyhole"), -1, _L("Enable converting holes to polyholes to use this setting."));
