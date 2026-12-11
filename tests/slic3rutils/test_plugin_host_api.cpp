@@ -26,6 +26,7 @@
 #include <slic3r/GUI/AuiPaneLayout.hpp>
 #include <slic3r/GUI/OptionsGroup.hpp>
 #include <slic3r/GUI/Widgets/WebHosting.hpp>
+#include <slic3r/plugin/PythonPluginInterface.hpp>
 #include <slic3r/plugin/host/PluginPages.hpp>
 
 #include <map>
