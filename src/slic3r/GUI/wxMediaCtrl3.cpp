@@ -101,6 +101,48 @@ void wxMediaCtrl3::Stop()
     Refresh();
 }
 
+void wxMediaCtrl3::SetFrameOrientation(bool flip_horizontal, bool flip_vertical, int rotation)
+{
+    // Only a quarter turn is a rotation; a Printer may report a stray value.
+    if (rotation != 90 && rotation != 180 && rotation != 270)
+        rotation = 0;
+    std::unique_lock<std::mutex> lk(m_mutex);
+    m_flip_horizontal = flip_horizontal;
+    m_flip_vertical   = flip_vertical;
+    m_rotation        = rotation;
+}
+
+wxImage wxMediaCtrl3::orient_frame(const wxImage& frame, bool flip_horizontal, bool flip_vertical, int rotation)
+{
+    // An upright frame is the common case: hand it back without touching its pixels.
+    if (rotation == 0 && !flip_horizontal && !flip_vertical)
+        return frame;
+    wxImage image = frame;
+    switch (rotation) {
+    case 90:  image = image.Rotate90(true);  break;
+    case 180: image = image.Rotate180();     break;
+    case 270: image = image.Rotate90(false); break;
+    default: break;
+    }
+    if (flip_horizontal)
+        image = image.Mirror(true);
+    if (flip_vertical)
+        image = image.Mirror(false);
+    return image;
+}
+
+void wxMediaCtrl3::apply_frame_geometry(wxSize videoSize)
+{
+    // The reported size describes the frame before the turn.
+    if (!videoSize.IsFullySpecified())
+        m_video_size = m_frame.GetSize();
+    else if (m_rotation == 90 || m_rotation == 270)
+        m_video_size = wxSize(videoSize.y, videoSize.x);
+    else
+        m_video_size = videoSize;
+    adjust_frame_size(m_frame_size, m_video_size, GetSize());
+}
+
 void wxMediaCtrl3::SetExternalFrame(const wxImage& frame, wxSize videoSize)
 {
     if (!frame.IsOk())
@@ -109,9 +151,8 @@ void wxMediaCtrl3::SetExternalFrame(const wxImage& frame, wxSize videoSize)
         std::unique_lock<std::mutex> lk(m_mutex);
         if (!m_external)
             return;
-        m_frame = frame;
-        m_video_size = videoSize.IsFullySpecified() ? videoSize : frame.GetSize();
-        adjust_frame_size(m_frame_size, m_video_size, GetSize());
+        m_frame = orient_frame(frame, m_flip_horizontal, m_flip_vertical, m_rotation);
+        apply_frame_geometry(videoSize);
     }
     CallAfter([this] { Refresh(); });
 }
@@ -125,9 +166,8 @@ void wxMediaCtrl3::SetExternalFrame(const wxBitmap& frame, wxSize videoSize)
         std::unique_lock<std::mutex> lk(m_mutex);
         if (!m_external)
             return;
-        m_frame = frame;
-        m_video_size = videoSize.IsFullySpecified() ? videoSize : frame.GetSize();
-        adjust_frame_size(m_frame_size, m_video_size, GetSize());
+        m_frame = wxBitmap(orient_frame(frame.ConvertToImage(), m_flip_horizontal, m_flip_vertical, m_rotation));
+        apply_frame_geometry(videoSize);
     }
     CallAfter([this] { Refresh(); });
 }
@@ -455,8 +495,16 @@ int wxMediaCtrl3::PlayFfmpeg(std::shared_ptr<wxURI> const &url, std::unique_lock
                 lock.lock();
                 if (m_url != url)
                     break;
-                if (frame.IsOk())
-                    m_frame = frame;
+                if (frame.IsOk()) {
+#ifdef _WIN32
+                    // An upright frame is kept as decoded; a turned one goes through wxImage.
+                    const bool turned = m_rotation != 0 || m_flip_horizontal || m_flip_vertical;
+                    m_frame = turned ? wxBitmap(orient_frame(frame.ConvertToImage(), m_flip_horizontal, m_flip_vertical, m_rotation))
+                                     : frame;
+#else
+                    m_frame = orient_frame(frame, m_flip_horizontal, m_flip_vertical, m_rotation);
+#endif
+                }
                 if (!m_refresh_pending.exchange(true)) {
                     CallAfter([this] {
                         m_refresh_pending.store(false);

@@ -250,6 +250,18 @@ CameraStreamMode MediaPlayCtrl::current_mode() const
     return agent ? agent->get_camera_stream_mode() : CameraStreamMode::none;
 }
 
+void MediaPlayCtrl::apply_camera_orientation()
+{
+    bool flip_horizontal = false;
+    bool flip_vertical   = false;
+    int  rotation        = 0;
+    // A printer that reports none gets the plain frame, not the previous printer's turn.
+    auto agent = wxGetApp().getAgent();
+    if (agent)
+        agent->get_camera_orientation(flip_horizontal, flip_vertical, rotation);
+    m_media_ctrl->SetFrameOrientation(flip_horizontal, flip_vertical, rotation);
+}
+
 void MediaPlayCtrl::update_idle_image()
 {
     if (wxGetApp().preset_bundle && wxGetApp().preset_bundle->is_bbl_vendor())
@@ -271,6 +283,7 @@ void MediaPlayCtrl::SetMachineObject(MachineObject* obj)
         m_last_mode = mode;
     }
     set_active_media_controller(mode);
+    apply_camera_orientation();
 
     const bool uses_local_camera_url = mode == CameraStreamMode::http || mode == CameraStreamMode::https ||
                                        mode == CameraStreamMode::http_snapshot || mode == CameraStreamMode::rtsp;
@@ -815,6 +828,7 @@ void MediaPlayCtrl::TogglePlay()
             m_last_user_play = wxDateTime::Now();
         }
         m_next_retry = wxDateTime::Now();
+        apply_camera_orientation();
         Play();
     }
 }
