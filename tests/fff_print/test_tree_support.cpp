@@ -8329,7 +8329,7 @@ TEST_CASE("Organic bodies do not widen under a neck narrower than a line the loo
     const double reach = .5 * (unscaled(organic_base_span(object)) + width);
     REQUIRE(diff(roof, offset(trunks, scaled<float>(reach))).empty());
     TreeSupport3D::organic_widen_bodies_under_roofs(bodies, roofs, model_of, {}, true, scaled<coord_t>(width),
-        scaled<coord_t>(.4), scaled<coord_t>(std::tan(40. * M_PI / 180.) * .2), scaled<coord_t>(reach));
+        scaled<coord_t>(.4), scaled<coord_t>(std::tan(40. * PI / 180.) * .2), scaled<coord_t>(reach));
     CHECK(intersection(layers.back().polygons, organic_rectangle(.05, -.39, .75, .39)).empty());
 }
 
