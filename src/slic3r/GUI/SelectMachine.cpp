@@ -4794,6 +4794,20 @@ void SelectMachineDialog::update_show_status(MachineObject* obj_)
         return;
     }
 
+    // Orca: Creality K-series agents publish their first status only when asked, and
+    // MachineObject::is_info_ready() counts those status pushes, so the request has to
+    // come before the readiness wait -- otherwise the dialog times out on a healthy printer.
+    if (m_pull_filament_pending && agent->needs_status_pull_before_ready()) {
+        m_pull_filament_pending = false;
+        if (agent->get_filament_sync_mode() == FilamentSyncMode::pull) {
+            wxBusyCursor busy;
+            if (agent->fetch_filament_info(obj_->get_dev_id())) {
+                m_ams_mapping_result.clear();
+                m_check_flag = false;
+            }
+        }
+    }
+
     if (!obj_->is_info_ready()) {
         if (is_timeout()) {
             m_ams_mapping_result.clear();
