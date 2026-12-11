@@ -6,6 +6,7 @@
 #include "libslic3r/FilamentGroup.hpp"
 #include "Print.hpp"
 #include "ToolOrdering.hpp"
+#include "../AdaptiveLayerMerge.hpp"
 #include "Layer.hpp"
 #include "ClipperUtils.hpp"
 #include "ParameterUtils.hpp"
@@ -450,6 +451,61 @@ bool ToolOrdering::insert_wipe_tower_extruder()
     return changed;
 }
 
+// Keep each column supported through its last use, including gaps between model colors.
+// Schedule the owning nozzle while the surrounding print is at that height.
+static bool schedule_column_foundations(const Print &print, std::vector<LayerTools> &layers)
+{
+    const auto &config = print.config();
+    if (!print.has_wipe_tower() || print.wipe_tower_type() != WipeTowerType::Type2 ||
+        config.single_extruder_multi_material.value || !has_extruder_layer_heights(config))
+        return false;
+
+    std::map<unsigned, size_t> last_use;
+    for (size_t i = 0; i < layers.size(); ++i)
+        for (unsigned tool : layers[i].extruders)
+            last_use[tool] = i;
+    const double fallback = print.default_object_config().layer_height.value;
+    double min_height = std::numeric_limits<double>::max(), max_height = 0.;
+    for (const auto &[tool, last] : last_use) {
+        const double height = extruder_layer_height_for_filament(config, tool + 1, fallback);
+        min_height = std::min(min_height, height);
+        max_height = std::max(max_height, height);
+    }
+    if (max_height - min_height <= 1e-3)
+        return false;
+
+    bool changed = false;
+    for (const auto &[tool, last] : last_use) {
+        const double height = extruder_layer_height_for_filament(config, tool + 1, fallback);
+        // A thick tower band can span several object layers. Prefer any existing
+        // visit in the band before adding a tower-only visit on its last layer.
+        for (size_t i = 0; i <= last;) {
+            if (!layers[i].has_wipe_tower || layers[i].extruders.empty()) {
+                ++i;
+                continue;
+            }
+            const double first_z = layers.front().wipe_tower_print_z;
+            const double z = layers[i].wipe_tower_print_z;
+            const double band_top = first_z + std::ceil((z - first_z - EPSILON) / height) * height;
+            size_t destination = i;
+            bool visited = false;
+            do {
+                if (layers[i].has_wipe_tower && !layers[i].extruders.empty()) {
+                    destination = i;
+                    visited |= layers[i].has_extruder(tool);
+                }
+                ++i;
+            } while (i <= last && layers[i].print_z <= band_top + EPSILON);
+            if (!visited) {
+                layers[destination].extruders.push_back(tool);
+                layers[destination].foundation_tools.push_back(tool);
+                changed = true;
+            }
+        }
+    }
+    return changed;
+}
+
 void ToolOrdering::sort_and_build_data(const Print& print, unsigned int first_extruder, bool prime_multi_material)
 {
     // if first extruder is -1, we can decide the first layer tool order before doing reorder function
@@ -483,6 +539,8 @@ void ToolOrdering::sort_and_build_data(const Print& print, unsigned int first_ex
         this->fill_wipe_tower_partitions(print.config(), object_bottom_z, max_layer_height);
     }
 
+    if (schedule_column_foundations(print, m_layer_tools))
+        this->fill_wipe_tower_partitions(print.config(), object_bottom_z, max_layer_height);
     this->collect_extruder_statistics(prime_multi_material);
 }
 
@@ -507,6 +565,8 @@ void ToolOrdering::sort_and_build_data(const PrintObject& object , unsigned int 
         this->fill_wipe_tower_partitions(object.print()->config(), object.layers().front()->print_z - object.layers().front()->height, max_layer_height);
     }
 
+    if (schedule_column_foundations(*object.print(), m_layer_tools))
+        this->fill_wipe_tower_partitions(object.print()->config(), object.layers().front()->print_z - object.layers().front()->height, max_layer_height);
     this->collect_extruder_statistics(prime_multi_material);
 }
 

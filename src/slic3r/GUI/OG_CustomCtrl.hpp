@@ -126,7 +126,7 @@ class OG_CustomCtrl :public wxPanel, public CustomHitTargets
         std::vector<wxRect> rects_undo_to_sys_icon;
         std::vector<wxRect> rects_edit_icon;
         wxRect              rect_label;
-        wxRect              rect_row_toggle;
+        wxRect              row_toggle_rect(wxCoord top) const;
         bool                is_row_toggle_hover{ false };
     };
 
@@ -163,6 +163,7 @@ public:
 
     //BBS
     int    get_title_width();
+    wxCoord row_start_x() { return get_title_width() * m_em_unit + 4; }
     // BBS
     void fixup_items_positions();
 
