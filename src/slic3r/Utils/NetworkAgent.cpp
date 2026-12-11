@@ -1182,6 +1182,13 @@ int NetworkAgent::start_send_gcode_to_sdcard(PrintParams params, OnUpdateStatusF
     return -1;
 }
 
+int NetworkAgent::send_gcode_to_storage(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn)
+{
+    if (m_printer_agent)
+        return m_printer_agent->send_gcode_to_storage(params, update_fn, cancel_fn);
+    return -1;
+}
+
 int NetworkAgent::start_local_print(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn)
 {
     if (m_printer_agent)

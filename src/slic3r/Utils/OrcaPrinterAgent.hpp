@@ -91,6 +91,7 @@ public:
     // start_print() instead of treating the missing send as success.
     int start_local_print_with_record(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn) override;
     int start_send_gcode_to_sdcard(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn) override;
+    int send_gcode_to_storage(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn) override;
     int start_local_print(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn) override;
     int start_sdcard_print(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn) override;
 
@@ -314,6 +315,10 @@ private:
     std::shared_ptr<FilesReplyRegistry> m_files_replies = std::make_shared<FilesReplyRegistry>();
 
     OrcaCloudServiceAgent* get_orca_cloud_agent();
+
+    // Uploads a job through the Cloud and asks it to hand the file to the printer, starting it or
+    // only storing it. The shared body of start_print and send_gcode_to_storage.
+    int run_cloud_job(PrintParams params, bool start, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn);
 
     OrcaMqttConnection* get_appropriate_mqtt_connection(bool is_lan = true);
     static bool parse_nonnegative_command_id(const std::string& value, int& result);

@@ -1156,6 +1156,23 @@ TEST_CASE_METHOD(HealthCheckFixture, "Starting a cloud print job sends the targe
     CHECK_FALSE(body.contains("filament_mapping"));
 }
 
+TEST_CASE_METHOD(HealthCheckFixture, "A store-only cloud send asks for the file without starting it", "[OrcaCloudServiceAgent]")
+{
+    sign_in("A");
+    server.set_reply("200 OK", R"({"accepted":true,"job_id":"job-1","sequence_id":"2004211337","filename":"Cube.gcode","size":28,"audit":{}})");
+
+    CloudRequestError error;
+    CHECK(agent->start_cloud_print_job("dev-1", "job-1", "Cube.gcode", /*start=*/false, &error) == BAMBU_NETWORK_SUCCESS);
+    CHECK(error.code == 0);
+
+    const auto requests = server.requests();
+    REQUIRE(requests.size() == 1);
+    const nlohmann::json body = nlohmann::json::parse(requests[0].body);
+    // The printer downloads and stores the file, and starts nothing.
+    CHECK(body.at("start") == false);
+    CHECK(body.at("filename") == "Cube.gcode");
+}
+
 TEST_CASE_METHOD(HealthCheckFixture, "Starting a cloud print job forwards the per-print filament mapping", "[OrcaCloudServiceAgent]")
 {
     sign_in("A");

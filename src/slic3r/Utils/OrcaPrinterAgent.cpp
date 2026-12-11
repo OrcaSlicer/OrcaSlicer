@@ -2015,13 +2015,11 @@ static void report_cloud_print_error(const OnUpdateStatusFn& update_fn, const Cl
     update_fn(PrintingStageERROR, 0, OrcaCloudPrintError::encode(error.code, error.http_code));
 }
 
-// Uploads the G-code through the Cloud, then asks the Cloud to start it. The Cloud
-// dispatches print.project_file to the printer; a successful /start means the command
-// was accepted, not that the printer has begun printing.
-int OrcaPrinterAgent::start_print(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn)
+// Uploads the G-code through the Cloud and asks the Cloud to hand it to the printer, starting the
+// print or only storing the file. A successful /start means the command was accepted, not that the
+// printer has downloaded it.
+int OrcaPrinterAgent::run_cloud_job(PrintParams params, bool start, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn)
 {
-    (void) wait_fn;
-
     if (update_fn)
         update_fn(PrintingStageCreate, 0, "Preparing...");
 
@@ -2039,11 +2037,12 @@ int OrcaPrinterAgent::start_print(PrintParams params, OnUpdateStatusFn update_fn
         return BAMBU_NETWORK_ERR_FILE_NOT_EXIST;
     }
 
-    // Per-print mapping for the Cloud job. /start forwards it into print.project_file,
-    // and a printer advertises that separately from the LAN print.gcode_file key in
-    // supported_features.project_file_mapping. Refuse rather than let the Cloud start
-    // an unmapped print with an explicitly selected map dropped.
-    const nlohmann::json filament_mapping = build_filament_mapping(params.ams_mapping2);
+    // Per-print mapping for a Cloud print. /start forwards it into print.project_file, and a printer
+    // advertises that separately from the LAN print.gcode_file key in
+    // supported_features.project_file_mapping. Refuse rather than let the Cloud start an unmapped
+    // print with an explicitly selected map dropped. A store-only send starts nothing, so it
+    // carries no map.
+    const nlohmann::json filament_mapping = start ? build_filament_mapping(params.ams_mapping2) : nlohmann::json();
     if (!filament_mapping.empty() && !supports_feature(params.dev_id, "project_file_mapping")) {
         BOOST_LOG_TRIVIAL(warning) << "OrcaPrinterAgent: refusing mapped cloud print, connector does not advertise project_file_mapping";
         // 85004004: filament mapping is unavailable or invalid.
@@ -2074,10 +2073,10 @@ int OrcaPrinterAgent::start_print(PrintParams params, OnUpdateStatusFn update_fn
         return BAMBU_NETWORK_ERR_CANCELED;
 
     if (update_fn)
-        update_fn(PrintingStageSending, 0, "Starting print...");
+        update_fn(PrintingStageSending, 0, start ? "Starting print..." : "Sending to printer storage...");
 
     CloudRequestError start_error;
-    result = cloud->start_cloud_print_job(params.dev_id, job_id, remote_gcode_name(params), true, &start_error,
+    result = cloud->start_cloud_print_job(params.dev_id, job_id, remote_gcode_name(params), start, &start_error,
                                           filament_mapping);
     if (result != BAMBU_NETWORK_SUCCESS) {
         report_cloud_print_error(update_fn, start_error);
@@ -2088,6 +2087,20 @@ int OrcaPrinterAgent::start_print(PrintParams params, OnUpdateStatusFn update_fn
         update_fn(PrintingStageFinished, 100, "");
 
     return BAMBU_NETWORK_SUCCESS;
+}
+
+int OrcaPrinterAgent::start_print(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn)
+{
+    (void) wait_fn;
+    return run_cloud_job(std::move(params), /*start=*/true, update_fn, cancel_fn);
+}
+
+// Stores the job's G-code on the printer without starting it. This is the only route a printer
+// reached through the Cloud has: the protocol defines no REST store-only call, and the LAN upload
+// needs local credentials the Cloud does not hand over.
+int OrcaPrinterAgent::send_gcode_to_storage(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn)
+{
+    return run_cloud_job(std::move(params), /*start=*/false, update_fn, cancel_fn);
 }
 
 int OrcaPrinterAgent::start_local_print_with_record(PrintParams /*params*/,

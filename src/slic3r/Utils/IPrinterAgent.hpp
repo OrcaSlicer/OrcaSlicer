@@ -480,6 +480,15 @@ public:
     virtual int start_send_gcode_to_sdcard(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn) = 0;
 
     /**
+     * Store the job's G-code on the printer through the Cloud, without starting a print. Only an
+     * agent with a Cloud path implements this; the rest answer unsupported and the caller reports it.
+     */
+    virtual int send_gcode_to_storage(PrintParams /*params*/, OnUpdateStatusFn /*update_fn*/, WasCancelledFn /*cancel_fn*/)
+    {
+        return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
+    }
+
+    /**
      * Start a LAN-only print.
      */
     virtual int start_local_print(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn) = 0;

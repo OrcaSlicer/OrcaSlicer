@@ -509,8 +509,10 @@ address, without ever turning a TLS session's printer into a plain-HTTP target.
 `print.gcode_file` carries only `param` and, for a mapped print, `filament_mapping`. The print dialog's
 other options (bed levelling, flow dynamics, timelapse, use of the AMS) are not transmitted.
 
-A store-only send is the same without the start. For a printer selected through the Cloud it uses the
-LAN upload when the printer's address, access code and storage are known; there is no Cloud path.
+A store-only send uploads the file through the Cloud and asks the Cloud to hand the printer the job
+with `start` false, so the printer downloads it into its storage and starts nothing
+([`print.project_file`](../OPCP/opcp/07-files-and-print-jobs.md#printproject_file-cloud--printer)).
+When the printer's address and access code are known on this network, the LAN upload is tried first.
 
 ### The Storage tab
 
@@ -670,7 +672,7 @@ reviewed; this section states the behaviour the Cloud already serves.
 | Live status | Yes, on the account session |
 | Control (pause, resume, stop, temperatures, other commands) | Yes, the same commands on the account session; one the Cloud refuses is reported to the user from its relay reply |
 | Print | Uploads the G-code, calls the print job's `/start` route, then follows that command's outcome and reports one the printer refused or could not carry out |
-| Store-only send | No Cloud path; the LAN upload when the address is known |
+| Store-only send | Yes: the same upload and `/start` route with `start` false, so the printer downloads and stores the file |
 | File browser and thumbnails | Yes: `files.list`, `files.metadata`, `files.delete`, `files.thumbnails` |
 | Camera | Yes, over WebRTC |
 | Pairing, rename, removal, sharing, printer information, console, REST commands | No |

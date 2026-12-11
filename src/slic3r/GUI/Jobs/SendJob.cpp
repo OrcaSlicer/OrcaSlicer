@@ -332,6 +332,7 @@ void SendJob::process(Ctl &ctl)
         else if (params.password.empty())
             params.comments = "no_password";
 
+        // A direct upload is faster when the printer answers on this network.
         if (!params.password.empty()
             && !params.dev_ip.empty()
             && this->has_sdcard) {
@@ -344,14 +345,15 @@ void SendJob::process(Ctl &ctl)
             } else {
                 params.comments = (boost::format("failed(%1%)") % result).str();
             }
-            if (result < 0) {
-                // try to send with cloud
-                BOOST_LOG_TRIVIAL(info) << "send_job: try to send gcode file to printer";
-                ctl.update_status(curr_percent, _u8L("Sending G-code file over LAN"));
-            }
-        } else {
-            BOOST_LOG_TRIVIAL(info) << "send_job: try to send gcode file to printer";
-            ctl.update_status(curr_percent, _u8L("Sending G-code file over LAN"));
+        }
+
+        if (result < 0) {
+            // The Cloud stores the file and has the printer fetch it, without starting a print.
+            BOOST_LOG_TRIVIAL(info) << "send_job: send gcode file through the cloud";
+            ctl.update_status(curr_percent, _u8L("Sending print job through cloud service"));
+            result = agent->send_gcode_to_storage(params, update_fn, cancel_fn);
+            if (result < 0)
+                params.comments = (boost::format("cloud failed(%1%)") % result).str();
         }
     } else {
           switch(this->sdcard_state) {
