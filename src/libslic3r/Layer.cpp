@@ -204,16 +204,20 @@ bool Layer::is_perimeter_compatible(const Print& print, const PrintRegion& a, co
     const PrintRegionConfig& other_config = b.config();
     // The overhang speed-up switch and the 0-10% overhang speed change how a wall prints only with overhang speed
     // on, so regions that both have it off share their walls whatever these are. That is checked at each nozzle that
-    // prints walls: the outer wall's and, with more than one wall loop, the inner wall's. Filament ids are one-based,
-    // while get_extruder_id() takes a zero-based one.
+    // prints walls: the outer wall's and, where there may be inner walls, the inner wall's. Besides more than one wall
+    // loop, an extra wall on alternate layers adds one to a single loop over sparse infill. Shared walls are generated
+    // with the settings of the region with the densest infill, so the extra wall counts where either region has it on,
+    // whatever its own infill. Filament ids are one-based, while get_extruder_id() takes a zero-based one.
     const auto same_overhang_speedup_at = [&](int filament_id) {
         const size_t nozzle = print.get_extruder_id(std::max(filament_id, 1) - 1);
         return (!config.enable_overhang_speed.get_at(nozzle) && !other_config.enable_overhang_speed.get_at(nozzle)) ||
                (config.allow_overhang_speedup.get_at(nozzle) == other_config.allow_overhang_speedup.get_at(nozzle) &&
                 config.overhang_0_4_speed.get_at(nozzle) == other_config.overhang_0_4_speed.get_at(nozzle));
     };
+    const bool alternate_extra_wall = config.alternate_extra_wall.value || other_config.alternate_extra_wall.value;
+    const bool inner_walls = config.wall_loops.value > 1 || (config.wall_loops.value == 1 && alternate_extra_wall);
     const bool same_overhang_speedup = same_overhang_speedup_at(config.outer_wall_filament_id.value) &&
-        (config.wall_loops.value < 2 || same_overhang_speedup_at(config.inner_wall_filament_id.value));
+        (!inner_walls || same_overhang_speedup_at(config.inner_wall_filament_id.value));
 
         return config.outer_wall_filament_id       == other_config.outer_wall_filament_id
 		&& config.inner_wall_filament_id       == other_config.inner_wall_filament_id

@@ -3211,6 +3211,29 @@ TEST_CASE("Changing G-code precision invalidates only G-code export", "[Print][R
     CHECK(print.objects().front()->is_step_done(posPerimeters));
 }
 
+// Regression: Layer::is_perimeter_compatible() decides by these settings which regions share walls, but changing them
+// redid only the G-code export, so a part or modifier changed on its own kept the walls it shared with another region.
+TEST_CASE("Changing the overhang speed-up settings generates the walls again", "[Print][Regression]")
+{
+    const std::string key   = GENERATE(as<std::string>{}, "allow_overhang_speedup", "overhang_0_4_speed");
+    const std::string value = key == "allow_overhang_speedup" ? "1" : "50";
+    CAPTURE(key);
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    Print print;
+    Model model;
+    init_print({cube(2.0)}, print, model, config);
+    print.process();
+    REQUIRE(print.objects().front()->is_step_done(posSlice));
+    REQUIRE(print.objects().front()->is_step_done(posPerimeters));
+
+    config.set_deserialize_strict(key, value);
+    print.apply(model, config);
+
+    CHECK_FALSE(print.objects().front()->is_step_done(posPerimeters));
+    // A key that is not listed at all would invalidate the slices too.
+    CHECK(print.objects().front()->is_step_done(posSlice));
+}
+
 namespace {
 
 // A plate printed by layer with the prime tower on and both filaments loaded. The tower stands in a corner
