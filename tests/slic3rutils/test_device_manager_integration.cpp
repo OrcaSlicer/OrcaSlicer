@@ -192,6 +192,30 @@ std::string machine_list_response(const std::string& provider, const std::string
     return response.dump();
 }
 
+// The device array get_user_print_info emits for an account with a printer of its own and one
+// shared to it read-only: presence comes from relay.connector_online, and the viewer is listed.
+std::string cloud_machine_list_response(std::uint64_t generation)
+{
+    json owned;
+    owned["dev_id"]      = "cloud-owned-device";
+    owned["dev_name"]    = "Owned printer";
+    owned["dev_online"]  = true;       // relay.connector_online
+    owned["task_status"] = "printing"; // the checkpoint's job state, which may lag
+
+    json shared;
+    shared["dev_id"]      = "cloud-shared-device";
+    shared["dev_name"]    = "Shared printer";
+    shared["dev_online"]  = false;
+    shared["task_status"] = "idle";
+
+    json response;
+    response["provider"]   = ORCA_CLOUD_PROVIDER;
+    response["agent_id"]   = "integration-agent";
+    response["generation"] = generation;
+    response["devices"]    = json::array({owned, shared});
+    return response.dump();
+}
+
 } // namespace
 
 TEST_CASE("Network agent stamps user-machine responses with request context", "[DeviceManager][integration]")
@@ -238,6 +262,27 @@ TEST_CASE("Device manager ignores stale cloud machine responses", "[DeviceManage
     machines = manager.get_user_machinelist();
     REQUIRE(machines.size() == 1);
     CHECK(machines.at("integration-device")->get_dev_name() == "Fresh name");
+}
+
+TEST_CASE("A shared printer the Cloud lists as viewer reaches the device manager", "[DeviceManager][integration]")
+{
+    ScopedAppConfig app_config;
+    NetworkAgent network(nullptr, std::make_shared<TestPrinterAgent>("integration-agent"));
+    DeviceManager manager(&network, false, &app_config.config);
+
+    manager.parse_user_print_info(cloud_machine_list_response(network.get_user_machine_list_generation()));
+
+    auto machines = manager.get_user_machinelist();
+    REQUIRE(machines.size() == 2);
+
+    // Read-only, so controlling it is refused by the Cloud, but its status is still the user's to see.
+    REQUIRE(machines.count("cloud-shared-device") == 1);
+    CHECK_FALSE(machines.at("cloud-shared-device")->is_online());
+    CHECK(machines.at("cloud-shared-device")->connection_type() == "cloud");
+
+    REQUIRE(machines.count("cloud-owned-device") == 1);
+    CHECK(machines.at("cloud-owned-device")->is_online());
+    CHECK(machines.at("cloud-owned-device")->iot_print_status == "printing");
 }
 
 TEST_CASE("Device manager filters and rehomes devices by printer-agent ownership", "[DeviceManager][integration]")
@@ -359,6 +404,54 @@ TEST_CASE("An agent switch keeps the devices the other agents discovered", "[Dev
     rig.agent_a->deliver_discovery(discovery_payload("late-device-found-by-a", "192.0.2.53"));
     REQUIRE(rig.manager.get_local_machine("late-device-found-by-a") != nullptr);
     CHECK(rig.manager.get_local_machine("late-device-found-by-a")->printer_agent_id == "discovery-agent-a");
+}
+
+// The add-by-address dialog can save a typed https://host:port, while discovery only ever
+// reports host:port. Writing the bare address back would drop the session to ws://.
+TEST_CASE("A discovery sighting keeps the https scheme of the same LAN endpoint", "[DeviceManager][integration]")
+{
+    ScopedAppConfig app_config;
+    auto agent = std::make_shared<TestPrinterAgent>("integration-agent");
+    NetworkAgent network(nullptr, agent);
+    DeviceManager manager(&network, false, &app_config.config);
+
+    BBLocalMachine machine;
+    machine.dev_id   = "tls-lan-device";
+    machine.dev_name = "TLS LAN printer";
+    machine.dev_ip   = "https://192.0.2.10:8080";
+    MachineObject* object = manager.insert_local_device(machine, "lan", "free", "", "access-code");
+    REQUIRE(object != nullptr);
+    REQUIRE(object->get_dev_ip() == "https://192.0.2.10:8080");
+
+    // The same endpoint sighted without a scheme keeps the stored one. connection_name is
+    // written by the address-change branch only for an existing device, so its staying empty
+    // shows this sighting was not taken for a change, while the one below was.
+    manager.on_machine_alive(R"({
+        "dev_name":"TLS LAN printer",
+        "dev_id":"tls-lan-device",
+        "dev_ip":"192.0.2.10:8080",
+        "dev_type":"",
+        "dev_signal":"strong",
+        "connect_type":"lan",
+        "bind_state":"free",
+        "connection_name":"eth"
+    })", "integration-agent");
+    CHECK(object->get_dev_ip() == "https://192.0.2.10:8080");
+    CHECK(object->dev_connection_name.empty());
+
+    // A different port is a different endpoint: the sighted address replaces it as reported.
+    manager.on_machine_alive(R"({
+        "dev_name":"TLS LAN printer",
+        "dev_id":"tls-lan-device",
+        "dev_ip":"192.0.2.10:9000",
+        "dev_type":"",
+        "dev_signal":"strong",
+        "connect_type":"lan",
+        "bind_state":"free",
+        "connection_name":"eth"
+    })", "integration-agent");
+    CHECK(object->get_dev_ip() == "192.0.2.10:9000");
+    CHECK(object->dev_connection_name == "eth");
 }
 
 TEST_CASE("A saved printer model is unverified until the printer advertises it", "[DeviceManager][integration]")

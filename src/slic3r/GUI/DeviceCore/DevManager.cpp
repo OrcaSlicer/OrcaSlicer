@@ -1,6 +1,7 @@
 #include "DevManager.h"
 #include "libslic3r/Utils.hpp"
 #include <boost/log/trivial.hpp>
+#include <boost/algorithm/string/predicate.hpp>
 #include <mutex>
 #include <chrono>
 #include "libslic3r/LifecycleEvents.hpp"
@@ -92,6 +93,19 @@ namespace {
         const auto& machines = config->get_local_machines();
         auto        it       = machines.find(dev_id);
         return it != machines.end() && it->second.printer_agent_id == agent_id ? it->second.ca_file : "";
+    }
+
+    // A discovery sighting names the printer's LAN address without a scheme. Rewriting a typed
+    // https://host:port to a bare host:port would drop the session back to ws://, so a sighting
+    // of the same endpoint keeps the scheme the address was stored with.
+    std::string keep_stored_tls_scheme(const std::string& stored, const std::string& reported)
+    {
+        if (reported.empty() || reported.find("://") != std::string::npos)
+            return reported;
+        const auto scheme_end = stored.find("://");
+        if (scheme_end == std::string::npos || !boost::iequals(stored.substr(0, scheme_end), "https"))
+            return reported;
+        return stored.substr(scheme_end + 3) == reported ? stored : reported;
     }
 }
 
@@ -376,7 +390,8 @@ namespace Slic3r
             if (it != userMachineList.end() && !owned_by_other(it->second->printer_agent_id)) {
                 // An unowned entry takes the finder as its owner, so agent-scoped lists show it.
                 it->second->printer_agent_id = agent_id;
-                if (it->second->get_dev_ip() != dev_ip ||
+                const std::string announced_ip = keep_stored_tls_scheme(it->second->get_dev_ip(), dev_ip);
+                if (it->second->get_dev_ip() != announced_ip ||
                     it->second->bind_state != bind_state ||
                     it->second->bind_sec_link != sec_link ||
                     it->second->dev_connection_type != connect_type ||
@@ -386,14 +401,14 @@ namespace Slic3r
                         OnMachineBindStateChanged(it->second, bind_state);
                     }
 
-                    it->second->set_dev_ip(dev_ip);
+                    it->second->set_dev_ip(announced_ip);
                     it->second->bind_state          = bind_state;
                     it->second->bind_sec_link       = sec_link;
                     it->second->dev_connection_type = connect_type;
                     it->second->bind_ssdp_version   = ssdp_version;
                     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << " UpdateUserMachineInfo"
                         << ", dev_id= " << dev_id
-                        << ", ip = "  <<dev_ip
+                        << ", ip = "  << announced_ip
                         << ", printer_name= " << dev_name
                         << ", con_type= " << connect_type << ", signal= " << printer_signal
                         << ", bind_state= " << bind_state;
@@ -417,19 +432,20 @@ namespace Slic3r
                     (clear_printer_model ? (!obj->printer_type.empty() || obj->printer_model_advertised)
                                          : (obj->printer_type != reported_printer_type || !obj->printer_model_advertised));
 
-                if (obj->get_dev_ip().compare(dev_ip) != 0) {
+                const std::string announced_ip = keep_stored_tls_scheme(obj->get_dev_ip(), dev_ip);
+                if (obj->get_dev_ip().compare(announced_ip) != 0) {
                     if ( connection_name.empty() ) {
                         BOOST_LOG_TRIVIAL(info) << "MachineObject IP changed from " << obj->get_dev_ip()
-                                                << " to " << dev_ip;
-                        obj->set_dev_ip(dev_ip);
+                                                << " to " << announced_ip;
+                        obj->set_dev_ip(announced_ip);
                         refresh_web_view = true;
                     }
                     else {
                         if ( obj->dev_connection_name.empty() || obj->dev_connection_name.compare(connection_name) == 0) {
                             BOOST_LOG_TRIVIAL(info) << "MachineObject IP changed from " << obj->get_dev_ip()
-                                                    << " to " << dev_ip << " connection_name is " << connection_name;
+                                                    << " to " << announced_ip << " connection_name is " << connection_name;
                             if(obj->dev_connection_name.empty()){obj->dev_connection_name = connection_name;}
-                            obj->set_dev_ip(dev_ip);
+                            obj->set_dev_ip(announced_ip);
                             refresh_web_view = true;
                         }
                     }

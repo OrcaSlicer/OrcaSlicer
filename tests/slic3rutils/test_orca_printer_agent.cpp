@@ -47,6 +47,7 @@ struct Probe : OrcaPrinterAgent {
     using OrcaPrinterAgent::build_filament_mapping;
     using OrcaPrinterAgent::build_gcode_file_payload;
     using OrcaPrinterAgent::prepare_outgoing_request;
+    using OrcaPrinterAgent::forget_device_capabilities;
     using OrcaPrinterAgent::parse_files_list_reply;
     using OrcaPrinterAgent::parse_files_space_reply;
     using OrcaPrinterAgent::parse_files_metadata_reply;
@@ -198,6 +199,33 @@ TEST_CASE("OrcaPrinterAgent stamps the get_capabilities nozzle diameter onto pus
     CHECK(last_payload.find("N/A") == std::string::npos);
 }
 
+// The cached diameter belongs to the device's capabilities: forgetting them must drop it too,
+// or a nozzle change keeps being overwritten on every later push_status.
+TEST_CASE("OrcaPrinterAgent forgets the cached nozzle diameter with the device capabilities", "[OrcaPrinterAgent]") {
+    Probe agent("/tmp");
+    std::string last_payload;
+    agent.set_on_message_fn([&](std::string, std::string p){ last_payload = std::move(p); });
+
+    agent.deliver_to_sink(
+        "dev-nozzle",
+        R"({"info":{"command":"get_capabilities","capabilities":{"topology":{"tools":[{"id":"T0","nozzle":{"diameter_mm":0.4}}]}}}})",
+        /*local=*/false);
+    agent.deliver_to_sink("dev-nozzle", R"({"print":{"command":"push_status"}})", /*local=*/false);
+    REQUIRE(last_payload.find("\"nozzle_diameter\":0.4") != std::string::npos);
+
+    agent.forget_device_capabilities("dev-nozzle");
+    agent.deliver_to_sink("dev-nozzle", R"({"print":{"command":"push_status"}})", /*local=*/false);
+    CHECK(last_payload.find("nozzle_diameter") == std::string::npos);
+
+    // The next capabilities reply seeds the cache again, with the printer's new nozzle.
+    agent.deliver_to_sink(
+        "dev-nozzle",
+        R"({"info":{"command":"get_capabilities","capabilities":{"topology":{"tools":[{"id":"T0","nozzle":{"diameter_mm":0.6}}]}}}})",
+        /*local=*/false);
+    agent.deliver_to_sink("dev-nozzle", R"({"print":{"command":"push_status"}})", /*local=*/false);
+    CHECK(last_payload.find("\"nozzle_diameter\":0.6") != std::string::npos);
+}
+
 TEST_CASE("OrcaPrinterAgent owns connector capabilities and fails closed for AMS commands", "[OrcaPrinterAgent]") {
     Probe agent("/tmp");
     agent.deliver_to_sink("orca-caps", R"({
@@ -262,6 +290,78 @@ TEST_CASE("Cloud project_file_mapping is tracked apart from LAN filament_mapping
     })", false);
     CHECK(agent.supports_feature("cloud-map", "filament_mapping"));
     CHECK(agent.supports_feature("cloud-map", "project_file_mapping"));
+}
+
+// The active LAN printer's camera orientation, as OPCP's ipcam object reports it.
+TEST_CASE("OrcaPrinterAgent records the active LAN camera's orientation", "[OrcaPrinterAgent]") {
+    orca_mqtt_test::MockBroker broker;
+    Probe agent("/tmp");
+    REQUIRE(agent.connect_printer(Slic3r::PrinterConnectionParams{"dev-cam", "127.0.0.1:" + std::to_string(broker.port()), "", "orcasonar", "code", false, ""}) == BAMBU_NETWORK_SUCCESS);
+
+    bool flip_horizontal = false;
+    bool flip_vertical   = false;
+    int  rotation        = 45;
+    CHECK_FALSE(agent.get_camera_orientation(flip_horizontal, flip_vertical, rotation)); // nothing reported yet
+
+    // A full push_status (no msg) carries the whole ipcam domain, orientation included.
+    agent.deliver_to_sink(
+        "dev-cam",
+        R"({"print":{"command":"push_status","ipcam":{"flip_horizontal":true,"flip_vertical":true,"rotation":90}}})",
+        /*local=*/true);
+    REQUIRE(agent.get_camera_orientation(flip_horizontal, flip_vertical, rotation));
+    CHECK(flip_horizontal);
+    CHECK(flip_vertical);
+    CHECK(rotation == 90);
+
+    // Another printer's report never touches the active one.
+    agent.deliver_to_sink("dev-other", R"({"print":{"command":"push_status","ipcam":{"rotation":180}}})", /*local=*/true);
+    REQUIRE(agent.get_camera_orientation(flip_horizontal, flip_vertical, rotation));
+    CHECK(rotation == 90);
+
+    // A diff that omits ipcam says nothing about the camera and keeps the standing values.
+    agent.deliver_to_sink("dev-cam", R"({"print":{"command":"push_status","msg":1,"mc_percent":30}})", /*local=*/true);
+    REQUIRE(agent.get_camera_orientation(flip_horizontal, flip_vertical, rotation));
+    CHECK(flip_horizontal);
+    CHECK(rotation == 90);
+
+    // A full snapshot with ipcam but no orientation keys means the defaults.
+    agent.deliver_to_sink("dev-cam", R"({"print":{"command":"push_status","ipcam":{}}})", /*local=*/true);
+    REQUIRE(agent.get_camera_orientation(flip_horizontal, flip_vertical, rotation));
+    CHECK_FALSE(flip_horizontal);
+    CHECK_FALSE(flip_vertical);
+    CHECK(rotation == 0);
+
+    // A full snapshot without ipcam at all forgets the camera, orientation included: the
+    // standing values must not outlive it.
+    agent.deliver_to_sink(
+        "dev-cam",
+        R"({"print":{"command":"push_status","ipcam":{"flip_horizontal":true,"rotation":180}}})",
+        /*local=*/true);
+    REQUIRE(agent.get_camera_orientation(flip_horizontal, flip_vertical, rotation));
+    CHECK(rotation == 180);
+    agent.deliver_to_sink("dev-cam", R"({"print":{"command":"push_status"}})", /*local=*/true);
+    CHECK_FALSE(agent.get_camera_orientation(flip_horizontal, flip_vertical, rotation));
+    // A later snapshot that carries ipcam again reports the reset values, not the old ones.
+    agent.deliver_to_sink("dev-cam", R"({"print":{"command":"push_status","ipcam":{}}})", /*local=*/true);
+    REQUIRE(agent.get_camera_orientation(flip_horizontal, flip_vertical, rotation));
+    CHECK_FALSE(flip_horizontal);
+    CHECK_FALSE(flip_vertical);
+    CHECK(rotation == 0);
+
+    // A diff merges per key: one orientation field does not replace the other two.
+    agent.deliver_to_sink(
+        "dev-cam",
+        R"({"print":{"command":"push_status","ipcam":{"flip_horizontal":true,"flip_vertical":true,"rotation":180}}})",
+        /*local=*/true);
+    REQUIRE(agent.get_camera_orientation(flip_horizontal, flip_vertical, rotation));
+    CHECK(rotation == 180);
+    agent.deliver_to_sink("dev-cam", R"({"print":{"command":"push_status","msg":1,"ipcam":{"rotation":90}}})", /*local=*/true);
+    REQUIRE(agent.get_camera_orientation(flip_horizontal, flip_vertical, rotation));
+    CHECK(flip_horizontal);
+    CHECK(flip_vertical);
+    CHECK(rotation == 90);
+
+    agent.disconnect_printer();
 }
 
 TEST_CASE("OrcaPrinterAgent clears cached capabilities when a device is unbound", "[OrcaPrinterAgent]") {
@@ -384,6 +484,15 @@ TEST_CASE("OrcaPrinterAgent::resolve_upload_origin targets the requested printer
     // requested printer.
     REQUIRE(Probe::resolve_upload_origin("printer.local", false, "dev-1", "ws://printer.local:8123/mqtt", "dev-1", origin));
     CHECK(origin == "http://printer.local:8123");
+
+    // An explicit port does not: the file API is served on the session port, which after a
+    // fallback switch is not the discovery port.
+    REQUIRE(Probe::resolve_upload_origin("printer.local:80", false, "dev-1", "ws://printer.local:8280/mqtt", "dev-1", origin));
+    CHECK(origin == "http://printer.local:8280");
+
+    // Without a matching session the explicit port stands.
+    REQUIRE(Probe::resolve_upload_origin("printer.local:80", false, "dev-2", "ws://printer.local:8280/mqtt", "dev-1", origin));
+    CHECK(origin == "http://printer.local:80");
 
     // A matching session supplies the scheme too: TLS stays TLS even when the
     // pre-connect/flag value is false, and plain stays plain when it is true.

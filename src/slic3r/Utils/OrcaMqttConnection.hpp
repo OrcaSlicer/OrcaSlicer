@@ -38,6 +38,9 @@ public:
 
     struct Config {
         std::string   url;
+        // Tried instead, once and for the rest of the connection, when an attempt fails before
+        // CONNACK: the discovery LOCATION port does not have to serve /mqtt.
+        std::string   fallback_url;
         bool          use_tls = false;
         std::string   ca_file;
         TokenProvider bearer_provider;       // set => bearer on WS upgrade, CONNECT creds omitted
@@ -64,6 +67,9 @@ public:
     bool unsubscribe(const std::string& dev_id);
     // Last MQTT CONNACK return code: 0 ok, 1..5 refusal, -1 none seen since start().
     int  last_connack_rc() const { return m_last_connack_rc.load(); }
+    // The url the later attempts and the session use. A connection that reached no broker on
+    // the url given to start() switched to fallback_url, so the two can differ.
+    std::string effective_url() const;
     void clear_subscriptions();
     bool send_request(const std::string& dev_id, const std::string& payload);
 
@@ -106,8 +112,9 @@ private:
     // Serialises start() and stop() against each other.
     std::mutex lifecycle_mutex;
     std::thread worker;
-    // Guards the members below, except the atomics.
-    std::mutex mutex;
+    // Guards the members below, except the atomics. Mutable for the const getters
+    // (effective_url()) that read them.
+    mutable std::mutex mutex;
     std::shared_ptr<Session> active_session;
     std::condition_variable state_cv;
     Config current_config;
