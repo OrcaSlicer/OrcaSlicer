@@ -1,17 +1,24 @@
 #include "PeriodicRecolor.hpp"
 
 #include <algorithm>
+#include <array>
+#include <cassert>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <cstdlib>
 #include <limits>
+#include <utility>
+#include <vector>
 
 #include <boost/log/trivial.hpp>
 
+#include "Config.hpp"
 #include "ExtrusionEntity.hpp"
 #include "ExtrusionEntityCollection.hpp"
 #include "Layer.hpp"
 #include "Print.hpp"
+#include "libslic3r.h"
 
 namespace Slic3r {
 

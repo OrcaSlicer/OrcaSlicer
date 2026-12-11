@@ -21,6 +21,7 @@
 #include "Point.hpp"
 #include "Line.hpp"
 #include "ObjectID.hpp"
+#include "PeriodicRecolor.hpp"
 #include "Layer.hpp"
 #include "Polygon.hpp"
 #include "Polyline.hpp"
