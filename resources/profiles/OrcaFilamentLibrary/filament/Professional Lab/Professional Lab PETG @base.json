@@ -77,15 +77,6 @@
 	"fan_min_speed": [
 		"30"
 	],
-	"filament_retraction_length": [
-		"0.8"
-	],
-	"pressure_advance": [
-		"0.04"
-	],
-	"enable_pressure_advance": [
-		"0"
-	],
 	"slow_down_layer_time": [
 		"12"
 	],
