@@ -26,6 +26,7 @@
 #include <functional>
 #include <ios>
 #include <istream>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -1139,8 +1140,11 @@ TEST_CASE_METHOD(HealthCheckFixture, "Starting a cloud print job sends the targe
     server.set_reply("200 OK", R"({"accepted":true,"job_id":"job-1","sequence_id":"2004211337","filename":"Cube.gcode","size":28,"audit":{}})");
 
     CloudRequestError error;
-    CHECK(agent->start_cloud_print_job("dev-1", "job-1", "Cube.gcode", true, &error) == BAMBU_NETWORK_SUCCESS);
+    std::string       sequence_id;
+    CHECK(agent->start_cloud_print_job("dev-1", "job-1", "Cube.gcode", true, &error, nlohmann::json(), &sequence_id) == BAMBU_NETWORK_SUCCESS);
     CHECK(error.code == 0);
+    // The command id the start outcome is polled under.
+    CHECK(sequence_id == "2004211337");
 
     const auto requests = server.requests();
     REQUIRE(requests.size() == 1);
@@ -1195,6 +1199,84 @@ TEST_CASE_METHOD(HealthCheckFixture, "Starting a cloud print job reports a 409 a
     CHECK(error.message == "the printer is busy");
     CHECK(error.http_code == 409);
     CHECK(log.http_errors.empty());
+}
+
+TEST_CASE_METHOD(HealthCheckFixture, "A cloud printer list takes presence from the relay, not the status checkpoint", "[OrcaCloudServiceAgent]")
+{
+    sign_in("A");
+    // Taken from an OPCP printer list entry: the checkpoint is a stored status, the relay is presence.
+    server.set_reply("200 OK", R"({
+        "data": [
+            {"id": "printer-relay-online", "name": "Relay online", "model": "C11", "access_role": "owner",
+             "relay": {"connector_online": true},
+             "status_snapshot": {"status": {"connection": {"state": "printing"}, "job": {"state": "printing"}}}},
+            {"id": "printer-relay-unknown", "name": "Relay unknown", "model": "C11", "access_role": "operator",
+             "relay": null,
+             "status_snapshot": {"status": {"connection": {"state": "online"}, "job": {"state": "idle"}}}},
+            {"id": "printer-viewer", "name": "Shared printer", "model": "C11", "access_role": "viewer",
+             "relay": {"connector_online": false},
+             "status_snapshot": null},
+            {"id": "printer-no-role", "name": "No role", "access_role": "",
+             "relay": {"connector_online": true}}
+        ]
+    })");
+
+    unsigned int http_code = 0;
+    std::string  body;
+    REQUIRE(agent->get_user_print_info(&http_code, &body) == BAMBU_NETWORK_SUCCESS);
+    CHECK(http_code == 200);
+
+    std::map<std::string, nlohmann::json> by_id;
+    const nlohmann::json                  devices = nlohmann::json::parse(body)["devices"];
+    for (const auto& device : devices)
+        by_id[device["dev_id"].get<std::string>()] = device;
+    REQUIRE(by_id.size() == 3);
+
+    REQUIRE(by_id.count("printer-relay-online") == 1);
+    CHECK(by_id.at("printer-relay-online")["dev_online"] == true);
+    // The checkpoint's job state is still what task_status reports.
+    CHECK(by_id.at("printer-relay-online")["task_status"] == "printing");
+
+    REQUIRE(by_id.count("printer-relay-unknown") == 1);
+    CHECK(by_id.at("printer-relay-unknown")["dev_online"] == true);
+
+    REQUIRE(by_id.count("printer-viewer") == 1);
+    CHECK(by_id.at("printer-viewer")["dev_online"] == false);
+
+    CHECK(by_id.count("printer-no-role") == 0);
+}
+
+TEST_CASE_METHOD(HealthCheckFixture, "Reading a cloud print start back reports how it ended", "[OrcaCloudServiceAgent]")
+{
+    sign_in("A");
+    server.set_reply("200 OK", R"({"status":"failed","stage":"downloading","percent":40,"reason":"the download failed"})");
+
+    CloudPrintStartOutcome outcome;
+    CloudRequestError      error;
+    REQUIRE(agent->get_printer_command("dev-1", "2004211337", &outcome, &error) == BAMBU_NETWORK_SUCCESS);
+    CHECK(outcome.state == CloudPrintStartOutcome::State::Failed);
+    CHECK(outcome.stage == "downloading");
+    CHECK(outcome.percent == 40);
+    CHECK(outcome.reason == "the download failed");
+    CHECK(error.code == 0);
+
+    const auto requests = server.requests();
+    REQUIRE(requests.size() == 1);
+    CHECK(request_target(requests[0].request_line) == "/api/v1/printers/dev-1/commands/2004211337");
+    CHECK(requests[0].has_authorization);
+}
+
+TEST_CASE_METHOD(HealthCheckFixture, "A command the Cloud does not hold leaves the print start outcome unknown", "[OrcaCloudServiceAgent]")
+{
+    sign_in("A");
+    server.set_reply("404 Not Found", R"({"error":{"code":2147500036,"message":"no such command"}})");
+
+    CloudPrintStartOutcome outcome;
+    outcome.state   = CloudPrintStartOutcome::State::Sent;
+    outcome.percent = 50;
+    CHECK(agent->get_printer_command("dev-1", "2004211337", &outcome) == BAMBU_NETWORK_SUCCESS);
+    CHECK(outcome.state == CloudPrintStartOutcome::State::Unknown);
+    CHECK(outcome.percent == -1);
 }
 
 TEST_CASE("An Orca Cloud print error marker round-trips the full unsigned code", "[OrcaCloudServiceAgent]")

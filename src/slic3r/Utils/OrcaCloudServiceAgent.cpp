@@ -131,11 +131,32 @@ constexpr size_t ORCA_CLOUD_FILENAME_MAX = 160;
 // The single-request upload route accepts at most 200 MiB of G-code.
 constexpr boost::uintmax_t ORCA_CLOUD_PRINT_JOB_MAX_BYTES = 209715200ull;
 
+// A dispatched Cloud print start is followed until the Cloud records the printer's answer: every
+// 5 s for the first 2 minutes, every 15 s after, and never past 16 minutes, as the web client does.
+// The /start answer only says the command reached the printer.
+constexpr std::chrono::seconds CLOUD_JOB_POLL_INTERVAL{5};
+constexpr std::chrono::seconds CLOUD_JOB_POLL_INTERVAL_LATE{15};
+constexpr std::chrono::seconds CLOUD_JOB_POLL_FAST_WINDOW{2 * 60};
+constexpr std::chrono::seconds CLOUD_JOB_GIVE_UP{16 * 60};
+
 // An HTTP answer is a refusal, not a connection failure. The OPCP code and message
 // travel through CloudRequestError; the result only says how far the request got.
 static int cloud_http_failure_result(unsigned int http_code)
 {
     return http_code != 0 ? BAMBU_NETWORK_ERR_INVALID_RESULT : BAMBU_NETWORK_ERR_CONNECT_FAILED;
+}
+
+static const char* cloud_job_state_name(CloudPrintStartOutcome::State state)
+{
+    switch (state) {
+    case CloudPrintStartOutcome::State::Pending:      return "pending";
+    case CloudPrintStartOutcome::State::Sent:         return "sent";
+    case CloudPrintStartOutcome::State::Acknowledged: return "acknowledged";
+    case CloudPrintStartOutcome::State::Refused:      return "refused";
+    case CloudPrintStartOutcome::State::Failed:       return "failed";
+    case CloudPrintStartOutcome::State::Unknown:      break;
+    }
+    return "unknown";
 }
 
 constexpr const char* ORCA_CLOUD_LOGIN_PATH = "/orcaslicer-login";
@@ -578,6 +599,7 @@ OrcaCloudServiceAgent::~OrcaCloudServiceAgent()
     if (mqtt_connection)
         mqtt_connection->stop();
     stop_health_check();
+    stop_cloud_job_polling();
     if (refresh_thread.joinable()) {
         refresh_thread.join();
     }
@@ -1258,6 +1280,12 @@ int OrcaCloudServiceAgent::set_printer_status_callback(OnMessageFn fn)
     return BAMBU_NETWORK_SUCCESS;
 }
 
+void OrcaCloudServiceAgent::set_on_job_error_fn(OnCloudJobErrorFn fn)
+{
+    std::lock_guard<std::mutex> lock(callback_mutex);
+    on_cloud_job_error_fn = std::move(fn);
+}
+
 int OrcaCloudServiceAgent::send_printer_command(const std::string& dev_id, const std::string& body)
 {
     BOOST_LOG_TRIVIAL(info) << "Orca diagnostic: send_printer_command dev_id=" << dev_id
@@ -1627,10 +1655,13 @@ int OrcaCloudServiceAgent::start_cloud_print_job(const std::string& dev_id,
                                                  const std::string& filename,
                                                  bool start,
                                                  CloudRequestError* error,
-                                                 const nlohmann::json& filament_mapping)
+                                                 const nlohmann::json& filament_mapping,
+                                                 std::string* sequence_id)
 {
     if (error)
         *error = CloudRequestError{};
+    if (sequence_id)
+        sequence_id->clear();
 
     if (dev_id.empty() || job_id.empty() || !is_user_login())
         return BAMBU_NETWORK_ERR_INVALID_HANDLE;
@@ -1672,7 +1703,289 @@ int OrcaCloudServiceAgent::start_cloud_print_job(const std::string& dev_id,
                                    << "/start did not acknowledge acceptance";
         return BAMBU_NETWORK_ERR_INVALID_RESULT;
     }
+
+    // The command id whose outcome the Cloud records; a store-only call has no start to follow.
+    const std::string command_id = get_json_string_field(accepted, "sequence_id");
+    if (sequence_id)
+        *sequence_id = command_id;
+    if (start && !command_id.empty())
+        register_cloud_job(dev_id, command_id);
     return BAMBU_NETWORK_SUCCESS;
+}
+
+int OrcaCloudServiceAgent::get_printer_command(const std::string& dev_id,
+                                               const std::string& command_id,
+                                               CloudPrintStartOutcome* outcome,
+                                               CloudRequestError* error)
+{
+    if (error)
+        *error = CloudRequestError{};
+    if (outcome)
+        *outcome = CloudPrintStartOutcome{};
+
+    if (dev_id.empty() || command_id.empty() || !is_user_login())
+        return BAMBU_NETWORK_ERR_INVALID_HANDLE;
+
+    const std::string path = std::string(ORCA_CLOUD_PRINTER) + "/" + Http::url_encode(dev_id) + "/commands/" +
+                             Http::url_encode(command_id);
+    std::string  response;
+    unsigned int http_code = 0;
+    // A short bound: the poll thread is joined on teardown, so it must not sit on a 30 s GET. A failed
+    // poll is a transient condition here, not an app-wide HTTP error, so it stays off that callback.
+    const int result = http_get(path, &response, &http_code, {}, nullptr, 5, /*report_http_error=*/false);
+
+    auto fail = [&]() {
+        CloudRequestError read_error;
+        read_error.http_code = http_code;
+        const bool has_opcp_error = parse_cloud_request_error(response, &read_error);
+        BOOST_LOG_TRIVIAL(warning) << "OrcaCloudServiceAgent: printers/commands read failed dev=" << dev_id
+                                   << " http_code=" << http_code << " code=" << (has_opcp_error ? read_error.code : 0);
+        if (error)
+            *error = std::move(read_error);
+        return BAMBU_NETWORK_ERR_CONNECT_FAILED;
+    };
+
+    // http_get reports every >= 400 answer as a connection failure, so the status is read first: a
+    // command the Cloud no longer holds is not an outcome, and says nothing about the print.
+    if (http_code == 404)
+        return BAMBU_NETWORK_SUCCESS;
+    if (result != BAMBU_NETWORK_SUCCESS)
+        return fail();
+    if (http_code < 200 || http_code >= 300)
+        return fail();
+
+    const nlohmann::json reply = nlohmann::json::parse(response, nullptr, false);
+    if (reply.is_discarded() || !reply.is_object())
+        return BAMBU_NETWORK_ERR_INVALID_RESULT;
+
+    if (outcome) {
+        // An absent or unrecognised status stays Unknown; a field of the wrong type reads as empty
+        // instead of throwing the poll away.
+        const std::string status = get_json_string_field(reply, "status");
+        if (status == "pending")
+            outcome->state = CloudPrintStartOutcome::State::Pending;
+        else if (status == "sent")
+            outcome->state = CloudPrintStartOutcome::State::Sent;
+        else if (status == "acknowledged")
+            outcome->state = CloudPrintStartOutcome::State::Acknowledged;
+        else if (status == "refused")
+            outcome->state = CloudPrintStartOutcome::State::Refused;
+        else if (status == "failed")
+            outcome->state = CloudPrintStartOutcome::State::Failed;
+
+        outcome->stage  = get_json_string_field(reply, "stage");
+        outcome->reason = get_json_string_field(reply, "reason");
+        if (reply.contains("percent") && reply["percent"].is_number()) {
+            const double percent = reply["percent"].get<double>();
+            if (percent >= 0.0 && percent <= 100.0)
+                outcome->percent = static_cast<int>(percent);
+        }
+    }
+    return BAMBU_NETWORK_SUCCESS;
+}
+
+void OrcaCloudServiceAgent::register_cloud_job(const std::string& dev_id, const std::string& command_id)
+{
+    // Signed out, nobody is waiting for the outcome, so nothing is followed and nothing reported.
+    if (!is_user_login())
+        return;
+
+    const auto now = std::chrono::steady_clock::now();
+    {
+        std::lock_guard<std::mutex> lock(cloud_job_mutex);
+        PendingCloudJob job;
+        job.dev_id       = dev_id;
+        job.command_id   = command_id;
+        job.started_at   = now;
+        job.next_poll_at = now + CLOUD_JOB_POLL_INTERVAL;
+        pending_cloud_jobs.push_back(std::move(job));
+    }
+    cloud_job_cv.notify_all(); // the loop may be waiting on a later deadline
+    start_cloud_job_polling();
+}
+
+void OrcaCloudServiceAgent::start_cloud_job_polling()
+{
+    if (cloud_job_stopped.load())
+        return;
+    bool expected = false;
+    if (!cloud_job_running.compare_exchange_strong(expected, true))
+        return; // the running loop picks the new entry up on its next pass
+    if (cloud_job_thread.joinable())
+        cloud_job_thread.join(); // the previous loop is done; only its thread exit is left
+    try {
+        cloud_job_thread = std::thread([this] {
+            try {
+                cloud_job_poll_loop();
+            } catch (...) {
+                // Callback dispatch (std::function copies, CallAfter) must not terminate the app.
+                BOOST_LOG_TRIVIAL(error) << "OrcaCloudServiceAgent: cloud job poll worker exception";
+                std::lock_guard<std::mutex> lock(cloud_job_mutex);
+                // A job left pending would sit unpolled and swallow the ones registered after it.
+                pending_cloud_jobs.clear();
+                cloud_job_running.store(false);
+            }
+        });
+    } catch (...) {
+        // std::system_error, or std::bad_alloc for the callable: leave the next start free to retry.
+        cloud_job_running.store(false);
+        BOOST_LOG_TRIVIAL(error) << "OrcaCloudServiceAgent: cannot start cloud job polling";
+    }
+}
+
+void OrcaCloudServiceAgent::cloud_job_poll_loop()
+{
+    std::unique_lock<std::mutex> lock(cloud_job_mutex);
+    while (!cloud_job_stopped.load()) {
+        if (pending_cloud_jobs.empty()) {
+            // Cleared under the lock, so a registration either sees this loop alive or starts a new
+            // one; both leave the entry that was just added polled.
+            cloud_job_running.store(false);
+            return;
+        }
+        if (!is_user_login()) {
+            // Signed out: whatever is left is not waited for, and a failure now would be stale.
+            pending_cloud_jobs.clear();
+            cloud_job_running.store(false);
+            return;
+        }
+
+        const auto now  = std::chrono::steady_clock::now();
+        auto       next = std::min_element(pending_cloud_jobs.begin(), pending_cloud_jobs.end(),
+                                           [](const PendingCloudJob& a, const PendingCloudJob& b) { return a.next_poll_at < b.next_poll_at; });
+        if (next->next_poll_at > now) {
+            cloud_job_cv.wait_until(lock, next->next_poll_at);
+            continue;
+        }
+
+        // Out of time: give up without another request rather than ask a printer that never answered.
+        if (now - next->started_at >= CLOUD_JOB_GIVE_UP) {
+            const std::string dev_id = next->dev_id;
+            const bool        seen   = next->first_ok;
+            pending_cloud_jobs.erase(next);
+            lock.unlock();
+            report_cloud_job_error(dev_id, seen ? _u8L("The printer did not start the print in time.")
+                                                : _u8L("The Cloud did not confirm the print start in time."));
+            lock.lock();
+            continue;
+        }
+
+        const PendingCloudJob job = *next;
+        lock.unlock();
+
+        CloudPrintStartOutcome outcome;
+        CloudRequestError      error;
+        const int result = get_printer_command(job.dev_id, job.command_id, &outcome, &error);
+
+        lock.lock();
+        if (cloud_job_stopped.load()) {
+            pending_cloud_jobs.clear();
+            cloud_job_running.store(false);
+            return;
+        }
+        auto entry = std::find_if(pending_cloud_jobs.begin(), pending_cloud_jobs.end(),
+                                  [&job](const PendingCloudJob& j) { return j.command_id == job.command_id; });
+        if (entry == pending_cloud_jobs.end())
+            continue;
+
+        // A poll that cannot read the outcome is not an outcome: the job keeps polling until its
+        // deadline, which then says which side stayed silent.
+        bool        settled       = false;
+        std::string failed_reason;
+        if (result == BAMBU_NETWORK_SUCCESS) {
+            // An outcome the Cloud recorded is an answer; a command it does not hold (Unknown) is not.
+            entry->first_ok = entry->first_ok || outcome.state != CloudPrintStartOutcome::State::Unknown;
+            ++entry->attempts;
+            switch (outcome.state) {
+            case CloudPrintStartOutcome::State::Acknowledged:
+                settled = true; // the printer has the job: nothing to report
+                break;
+            case CloudPrintStartOutcome::State::Refused:
+                settled       = true;
+                failed_reason = !outcome.reason.empty() ? outcome.reason : _u8L("The printer refused the print start.");
+                break;
+            case CloudPrintStartOutcome::State::Failed:
+                settled       = true;
+                failed_reason = !outcome.reason.empty() ? outcome.reason : _u8L("The printer could not start the print.");
+                break;
+            default:
+                break; // pending, sent or unknown: keep polling
+            }
+        }
+
+        if (settled) {
+            const std::string dev_id = entry->dev_id;
+            const int         tries  = entry->attempts;
+            pending_cloud_jobs.erase(entry);
+            BOOST_LOG_TRIVIAL(info) << "OrcaCloudServiceAgent: print start settled dev=" << dev_id
+                                    << " state=" << cloud_job_state_name(outcome.state) << " stage=" << outcome.stage
+                                    << " percent=" << outcome.percent << " attempts=" << tries;
+            lock.unlock();
+            if (!failed_reason.empty())
+                report_cloud_job_error(dev_id, failed_reason);
+            lock.lock();
+            continue;
+        }
+
+        // 5 s while the printer is still expected to be downloading, 15 s once it should be starting.
+        const auto after    = std::chrono::steady_clock::now();
+        const auto interval = after - entry->started_at < CLOUD_JOB_POLL_FAST_WINDOW ? CLOUD_JOB_POLL_INTERVAL
+                                                                                     : CLOUD_JOB_POLL_INTERVAL_LATE;
+        // The deadline itself is polled, so the give-up above happens on time.
+        entry->next_poll_at = std::min(after + interval, entry->started_at + CLOUD_JOB_GIVE_UP);
+    }
+
+    pending_cloud_jobs.clear();
+    cloud_job_running.store(false);
+}
+
+// Call this from any thread but the poll worker: a job outcome is reported through queue_on_main_fn,
+// so a callback that destroys the agent reaches here from the main thread. A synchronous queue function
+// would break that, and the poll loop's `this` would then outlive the object.
+void OrcaCloudServiceAgent::stop_cloud_job_polling()
+{
+    cloud_job_stopped.store(true);
+    {
+        std::lock_guard<std::mutex> lock(cloud_job_mutex);
+        pending_cloud_jobs.clear();
+    }
+    cloud_job_cv.notify_all();
+    if (!cloud_job_thread.joinable())
+        return;
+    // Reached only if a report ran on the poll thread, which queues now prevent: the agent is being
+    // destroyed on its own worker, so there is nothing to join.
+    if (cloud_job_thread.get_id() == std::this_thread::get_id()) {
+        BOOST_LOG_TRIVIAL(warning)
+            << "OrcaCloudServiceAgent: the poll thread stopped the poller itself; the agent is being destroyed on its own worker";
+        cloud_job_thread.detach();
+        return;
+    }
+    cloud_job_thread.join();
+}
+
+void OrcaCloudServiceAgent::report_cloud_job_error(const std::string& dev_id, const std::string& reason)
+{
+    OnCloudJobErrorFn callback;
+    QueueOnMainFn     queue_fn;
+    {
+        std::lock_guard<std::mutex> lock(callback_mutex);
+        callback = on_cloud_job_error_fn;
+    }
+    {
+        std::lock_guard<std::recursive_mutex> lock(state_mutex);
+        queue_fn = queue_on_main_fn;
+    }
+
+    if (!callback)
+        return;
+    // Run it on the poll thread only when nothing else answers: a callback that destroys the agent
+    // would then tear down the thread it is running on. The GUI always sets queue_on_main_fn.
+    if (!queue_fn) {
+        BOOST_LOG_TRIVIAL(warning) << "OrcaCloudServiceAgent: cloud print start failed dev=" << dev_id
+                                   << " reason=" << reason;
+        return;
+    }
+    queue_fn([callback, dev_id, reason]() { callback(dev_id, reason); });
 }
 
 void OrcaCloudServiceAgent::enable_multi_machine(bool enable)
@@ -2850,7 +3163,8 @@ bool OrcaCloudServiceAgent::resolve_unauthorized(HttpResult& res,
 }
 
 int OrcaCloudServiceAgent::http_get(const std::string& path, std::string* response_body, unsigned int* http_code,
-                                    const std::string& if_none_match, std::string* etag)
+                                    const std::string& if_none_match, std::string* etag, int timeout_seconds,
+                                    bool report_http_error)
 {
     std::string url = api_base_url + path;
     BOOST_LOG_TRIVIAL(trace) << "OrcaCloudServiceAgent: GET " << url;
@@ -2894,7 +3208,7 @@ int OrcaCloudServiceAgent::http_get(const std::string& path, std::string* respon
                     result.body    = body;
                     BOOST_LOG_TRIVIAL(error) << "OrcaCloudServiceAgent: HTTP error - " << error;
                 })
-                .timeout_max(30)
+                .timeout_max(timeout_seconds)
                 .perform_sync();
             if (etag != nullptr)
                 result.etag = etag_from_headers(received_headers);
@@ -2915,7 +3229,9 @@ int OrcaCloudServiceAgent::http_get(const std::string& path, std::string* respon
     if (etag)
         *etag = res.etag;
 
-    if (!suppress && (!res.success || res.status >= 400)) {
+    // A rejected session reaches the callback even from a quiet background poll, so the user is signed
+    // out instead of polling a dead session; the poll's other failures stay off it.
+    if (!suppress && (res.status == 401 || (report_http_error && (!res.success || res.status >= 400)))) {
         invoke_http_error_callback(res.status, res.body);
     }
 
@@ -3448,11 +3764,10 @@ int OrcaCloudServiceAgent::get_user_print_info(unsigned int* http_code, std::str
             nlohmann::json device;
             std::string role = printer.value("access_role", "");
 
-            // A printer with the role "view" only has monitoring access for orca cloud.
-            // The printer is owned by a different person and was shared to the current user without
-            // any permission to control the printer so we discard this printer. Comment this out if
-            // OrcaSlicer wants to support view only printers.
-            if (role.empty() || role == "viewer")
+            // A printer with no role carries no access the Cloud would honour. A viewer is read-only,
+            // so the Cloud refuses a control attempt with relay_code FORBIDDEN, which the relay-error
+            // path already shows the user; listing it keeps its status visible.
+            if (role.empty())
                 continue;
 
             device["dev_id"]   = printer.value("id", "");
@@ -3460,10 +3775,19 @@ int OrcaCloudServiceAgent::get_user_print_info(unsigned int* http_code, std::str
             if (printer.contains("model") && printer["model"].is_string())
                 device["dev_model_name"] = printer["model"].get<std::string>();
 
+            // Presence is the live relay field; the checkpoint below is up to 15 minutes old and its
+            // connection.state is the job-level state, not whether the printer is reachable.
             bool online = false;
+            if (printer.contains("relay") && printer["relay"].is_object() && printer["relay"].contains("connector_online") &&
+                printer["relay"]["connector_online"].is_boolean())
+                online = printer["relay"]["connector_online"].get<bool>();
+            else if (printer.contains("status_snapshot") && printer["status_snapshot"].is_object())
+                online = printer["status_snapshot"].value("status", nlohmann::json::object())
+                             .value("connection", nlohmann::json::object())
+                             .value("state", "") == "online";
+
             if (printer.contains("status_snapshot") && printer["status_snapshot"].is_object()) {
                 const auto& status = printer["status_snapshot"].value("status", nlohmann::json::object());
-                online = status.value("connection", nlohmann::json::object()).value("state", "") == "online";
                 if (status.contains("job") && status["job"].is_object())
                     device["task_status"] = status["job"].value("state", "");
             }
