@@ -26,6 +26,8 @@
 #include "slic3r/GUI/KeyChord.hpp"
 #include "test_utils.hpp"
 
+#include <string>
+
 using Catch::Matchers::WithinAbs;
 using Slic3r::GUI::ImGuiWrapper;
 using Slic3r::GUI::KeyChord;
