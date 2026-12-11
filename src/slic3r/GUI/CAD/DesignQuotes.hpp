@@ -9,7 +9,7 @@ namespace Slic3r {
 
 namespace GUI {
 
-class Camera;
+struct Camera;
 class ImGuiWrapper;
 
 // The dimensions of the body in the viewport, drawn the way a drawing office draws them: thin extension lines, a dimension line
