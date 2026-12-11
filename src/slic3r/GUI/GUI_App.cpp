@@ -5,6 +5,7 @@
 #include "OrcaCloudServiceAgent.hpp"
 #include "libslic3r/Technologies.hpp"
 #include "libslic3r/Platform.hpp"
+#include <future>
 #include "GUI_App.hpp"
 #ifdef __APPLE__
 #include "MacUpdater.hpp"
