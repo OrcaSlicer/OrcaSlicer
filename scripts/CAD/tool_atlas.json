@@ -419,7 +419,7 @@
         "details": "Draw the profile across the path's start (a helix's start and tangent are in its reply); along a helix the profile keeps its angle to the helix axis. Long sweeps take seconds and the reply may be a job. Reply: sweep_index, bodies, operation, body.",
         "params": [
           {"name": "sketch", "type": "integer", "description": "the profile: a committed sketch's feature index"},
-          {"name": "path", "type": "integer", "description": "feature index of a sketch or a helix, other than the profile"},
+          {"name": "path", "type": "integer", "description": "feature index of a sketch, a 3D curve (construct_curve_3d) or a helix, other than the profile"},
           {"name": "operation", "type": "string", "default": "new_body", "enum": ["new_body", "join", "cut", "intersect"], "description": "what the result does to the bodies: new_body makes a body of its own, join fuses it into `body`, cut removes it from `body`, intersect keeps their overlap"},
           {"name": "body", "type": "integer", "default": -1, "description": "the body a join, cut or intersect works on; omit for the last body"}
         ],
@@ -3738,7 +3738,7 @@
         "access": "read",
         "ok_false": false,
         "summary": "The Design document: features, variables with their values, bodies, undo_depth / redo_depth and generation.",
-        "details": "A feature's bound lists the fields an expression drives; a body gives bbox, where the model has it, source_feature, visible, color, moved, and placement: where the body stands for Commit to Plate and Export STEP (body_place, the Move gizmo, Place on Face), null where the model has it, else three rows of four numbers, the rotation and the translation in mm, in the world frame. commit_mode is the Commit button's mode, assembly or bodies, which design_commit_to_plate uses when given none. selection is what the right-click menu would be built for: its kind, the selection_kind a tool's opening reply gives, and its id (none, face_planar, body_solid, sk_line and the like). picked_plane is the reference plane picked in the view (XY, XZ, YZ), which the next Sketch opens on, and feature_row the selected row of the Feature list, a feature index; each is null when there is none.",
+        "details": "A feature's bound lists the fields an expression drives; a body gives bbox, where the model has it, source_feature, visible, color, moved, and placement: where the body stands for Commit to Plate and Export STEP (body_place, the Move gizmo, Place on Face), null where the model has it, else three rows of four numbers, the rotation and the translation in mm, in the world frame. commit_mode is the Commit button's mode, assembly or bodies, which design_commit_to_plate uses when given none. selection is what the right-click menu would be built for: its kind, the selection_kind a tool's opening reply gives, and its id (none, face_planar, body_solid, sk_line and the like). picked_plane is the reference plane picked in the view (XY, XZ, YZ), which the next Sketch opens on, and feature_row the selected row of the Feature list, a feature index; each is null when there is none. feature_warnings, present when a feature rebuilt but not as it says (it lost a face, edge or plane it was built on, or a join did not touch), lists {feature, reason}.",
         "params": [],
         "examples": [
           {
@@ -4169,7 +4169,7 @@
         "details": "Unbound, the field keeps its value.",
         "params": [
           {"name": "feature", "type": "integer", "description": "feature index (design_describe)"},
-          {"name": "field", "type": "string", "description": "a numeric field of feature_describe's params, e.g. width, distance, hole_diameter, thread_diameter"},
+          {"name": "field", "type": "string", "description": "a numeric field of feature_describe's params, e.g. width, distance, hole_diameter, thread_diameter; on a sketch, dim:<index> or dim:<name> (sketch_name_dimension)"},
           {"name": "expr", "type": "string", "description": "\"\" removes the binding"}
         ],
         "examples": [
@@ -4981,6 +4981,649 @@
           }
         ],
         "ids": true
+      }
+    },
+    {
+      "id": "construct_curve_3d",
+      "name": "3D Curve",
+      "section": "Construct",
+      "slot": null,
+      "action": null,
+      "gui": false,
+      "tool": {
+        "access": "change",
+        "ok_false": false,
+        "summary": "A 3D curve through points in space: a polyline or a spline, for solid_sweep to follow.",
+        "details": "Points are relative to the modeling origin (design_describe), as every coordinate of a command is, so a replay builds the same part on another printer. It makes no body. One undo step. Reply: feature_index, bodies.",
+        "params": [
+          {
+            "name": "points",
+            "type": "array",
+            "description": "two or more [x, y, z], mm, in order"
+          },
+          {
+            "name": "smooth",
+            "type": "boolean",
+            "default": false,
+            "description": "a spline through the points, not straight segments"
+          },
+          {
+            "name": "closed",
+            "type": "boolean",
+            "default": false,
+            "description": "join the last point to the first"
+          }
+        ],
+        "examples": [
+          {
+            "title": "A straight path 30 mm up",
+            "calls": [
+              {
+                "tool": "construct_curve_3d",
+                "args": {
+                  "points": [
+                    [
+                      0,
+                      0,
+                      0
+                    ],
+                    [
+                      0,
+                      0,
+                      30
+                    ]
+                  ]
+                }
+              }
+            ]
+          }
+        ],
+        "ids": false
+      }
+    },
+    {
+      "id": "body_print_check",
+      "name": "Print check",
+      "section": "Inspect",
+      "slot": null,
+      "action": null,
+      "gui": false,
+      "tool": {
+        "access": "read",
+        "ok_false": false,
+        "summary": "How a body would print: height, footprint, bed contact, overhang area and the largest overhang levels.",
+        "details": "Measured on the display mesh where the body is placed (body_place), with Z up; the model is not changed. A face leaning more than overhang_angle from vertical overhangs; a flat face at the lowest z is bed contact instead. rotate tries an orientation first. overhang_levels lists up to six, largest first, z above the lowest point and min/max in world x, y. Reply: body, height_mm, footprint_mm, bed_contact_mm2, overhang_mm2, overhang_pct, overhang_angle, overhang_levels, solids, warnings.",
+        "params": [
+          {
+            "name": "body",
+            "type": "integer",
+            "default": 0,
+            "min": 0,
+            "description": "body index (design_describe)"
+          },
+          {
+            "name": "overhang_angle",
+            "type": "number",
+            "unit": "deg",
+            "default": 45,
+            "exclusive_min": 0,
+            "max": 90,
+            "description": "from vertical"
+          },
+          {
+            "name": "rotate",
+            "type": "array",
+            "default": null,
+            "description": "[rx, ry, rz] degrees, a trial turn about the body's centre, X then Y then Z"
+          }
+        ],
+        "examples": [
+          {
+            "title": "A plate's bed contact and overhangs",
+            "calls": [
+              {
+                "tool": "solid_extrude",
+                "args": {
+                  "distance": 5,
+                  "height": 20,
+                  "width": 20
+                }
+              },
+              {
+                "tool": "body_print_check",
+                "args": {}
+              }
+            ]
+          }
+        ],
+        "ids": false
+      }
+    },
+    {
+      "id": "solid_sheet_base",
+      "name": "Base flange",
+      "section": "Solid",
+      "slot": null,
+      "action": null,
+      "gui": false,
+      "tool": {
+        "access": "change",
+        "ok_false": false,
+        "summary": "Make a base flange: a flat plate of the sheet thickness from a closed sketch, as a new body.",
+        "details": "The plate grows from the sketch plane along its normal, or the other way with flip. Thickness, bend radius and K factor come from the sheet rule in force (design_sheet_rule). Reply: feature_index, bodies.",
+        "params": [
+          {"name": "sketch", "type": "integer", "description": "a committed sketch with a closed profile (sketch_finish's sketch_index)"},
+          {"name": "flip", "type": "boolean", "default": false, "description": "grow against the sketch plane's normal"}
+        ],
+        "examples": [
+          {
+            "title": "A 40 x 20 mm sheet plate",
+            "calls": [
+              {"tool": "sketch_create", "args": {"plane": "XY"}},
+              {"tool": "sketch_draw", "args": {"type": "rectangle_2_point", "p0": [0, 0], "p1": [40, 20]}},
+              {"tool": "sketch_finish", "args": {}},
+              {"tool": "solid_sheet_base", "args": {"sketch": 0}}
+            ]
+          }
+        ],
+        "ids": false
+      }
+    },
+    {
+      "id": "solid_sheet_flange",
+      "name": "Edge flange",
+      "section": "Solid",
+      "slot": null,
+      "action": null,
+      "gui": false,
+      "tool": {
+        "access": "change",
+        "ok_false": false,
+        "summary": "Bend a flange up from end edges of a sheet body (edge ids from body_describe).",
+        "details": "height is measured along the outer face and must exceed the bend setback, (radius + thickness) x tan(angle / 2). Several edges make one feature, with the corners of 90 degree flanges closed. Thickness, bend radius and K factor come from the sheet rule in force (design_sheet_rule). Reply: feature_index, bodies.",
+        "params": [
+          {"name": "edges", "type": "integer|array", "description": "one end edge id, or an array of ids flanged together in one feature"},
+          {"name": "height", "type": "number", "unit": "mm", "default": 20, "min": 0.001, "max": 100000, "description": "flange height along its outer face"},
+          {"name": "angle", "type": "number", "unit": "deg", "default": 90, "min": 0.001, "max": 170, "description": "bend angle"},
+          {"name": "flip", "type": "boolean", "default": false, "description": "bend to the other side of the sheet"},
+          {"name": "body", "type": "integer", "default": -1, "description": "the sheet body; omit for the last body"}
+        ],
+        "examples": [
+          {
+            "title": "A 15 mm flange on one end of a plate",
+            "calls": [
+              {"tool": "sketch_create", "args": {"plane": "XY"}},
+              {"tool": "sketch_draw", "args": {"type": "rectangle_2_point", "p0": [0, 0], "p1": [40, 20]}},
+              {"tool": "sketch_finish", "args": {}},
+              {"tool": "solid_sheet_base", "args": {"sketch": 0}},
+              {"tool": "body_describe", "args": {"body": 0}},
+              {"tool": "solid_sheet_flange", "args": {"edges": 3, "height": 15, "generation": {"from_call": 4, "key": "generation"}}}
+            ]
+          }
+        ],
+        "ids": true
+      }
+    },
+    {
+      "id": "solid_sheet_contour",
+      "name": "Contour flange",
+      "section": "Solid",
+      "slot": null,
+      "action": null,
+      "gui": false,
+      "tool": {
+        "access": "change",
+        "ok_false": false,
+        "summary": "Make a contour flange: a bent sheet from an open chain of sketch lines, as a new body.",
+        "details": "Every corner of the chain becomes a bend; each line must be longer than its bends take. flip puts the thickness on the other side of the lines. Thickness, bend radius and K factor come from the sheet rule in force (design_sheet_rule). Reply: feature_index, bodies.",
+        "params": [
+          {"name": "sketch", "type": "integer", "description": "a committed sketch holding one open chain of lines"},
+          {"name": "width", "type": "number", "unit": "mm", "default": 20, "min": 0.001, "max": 100000, "description": "how far the profile is extruded from the sketch plane"},
+          {"name": "flip", "type": "boolean", "default": false, "description": "put the thickness on the other side of the lines"}
+        ],
+        "examples": [
+          {
+            "title": "An L-shaped bent sheet 25 mm wide",
+            "calls": [
+              {"tool": "sketch_create", "args": {"plane": "XZ"}},
+              {"tool": "sketch_draw", "args": {"entities": [{"type": "line", "p0": [0, 0], "p1": [40, 0]}, {"type": "line", "p0": [40, 0], "p1": [40, -30]}]}},
+              {"tool": "sketch_finish", "args": {}},
+              {"tool": "solid_sheet_contour", "args": {"sketch": 0, "width": 25}}
+            ]
+          }
+        ],
+        "ids": false
+      }
+    },
+    {
+      "id": "solid_sheet_hem",
+      "name": "Hem",
+      "section": "Solid",
+      "slot": null,
+      "action": null,
+      "gui": false,
+      "tool": {
+        "access": "change",
+        "ok_false": false,
+        "summary": "Fold a hem back along one end edge of a sheet body (edge id from body_describe).",
+        "details": "The sheet folds back on itself leaving the rule's hem gap; length must exceed the fold's outer radius. Thickness, bend radius and K factor come from the sheet rule in force (design_sheet_rule). Reply: feature_index, bodies.",
+        "params": [
+          {"name": "edges", "type": "integer|array", "description": "the one end edge to hem, an id or an array holding it"},
+          {"name": "length", "type": "number", "unit": "mm", "default": 8, "min": 0.001, "max": 100000, "description": "hem length"},
+          {"name": "body", "type": "integer", "default": -1, "description": "the sheet body; omit for the last body"}
+        ],
+        "examples": [
+          {
+            "title": "A 5 mm hem on a flange's top edge",
+            "calls": [
+              {"tool": "sketch_create", "args": {"plane": "XY"}},
+              {"tool": "sketch_draw", "args": {"type": "rectangle_2_point", "p0": [0, 0], "p1": [40, 20]}},
+              {"tool": "sketch_finish", "args": {}},
+              {"tool": "solid_sheet_base", "args": {"sketch": 0}},
+              {"tool": "body_describe", "args": {"body": 0}},
+              {"tool": "solid_sheet_flange", "args": {"edges": 3, "height": 15, "generation": {"from_call": 4, "key": "generation"}}},
+              {"tool": "body_describe", "args": {"body": 0}},
+              {"tool": "solid_sheet_hem", "args": {"edges": 1, "length": 5, "generation": {"from_call": 6, "key": "generation"}}}
+            ]
+          }
+        ],
+        "ids": true
+      }
+    },
+    {
+      "id": "solid_sheet_unfold",
+      "name": "Unfold",
+      "section": "Solid",
+      "slot": null,
+      "action": null,
+      "gui": false,
+      "tool": {
+        "access": "change",
+        "ok_false": false,
+        "summary": "Unfold a sheet body into its flat pattern.",
+        "details": "Each bend becomes a strip of angle x (radius + K factor x thickness); cuts made while flat are carried back by solid_sheet_refold. A body with no bends is refused. Called with silent true when no other argument is given. Reply: feature_index, bodies.",
+        "params": [
+          {"name": "body", "type": "integer", "default": -1, "description": "the sheet body; omit for the last body"}
+        ],
+        "examples": [
+          {
+            "title": "The flat pattern of a flanged plate",
+            "calls": [
+              {"tool": "sketch_create", "args": {"plane": "XY"}},
+              {"tool": "sketch_draw", "args": {"type": "rectangle_2_point", "p0": [0, 0], "p1": [40, 20]}},
+              {"tool": "sketch_finish", "args": {}},
+              {"tool": "solid_sheet_base", "args": {"sketch": 0}},
+              {"tool": "body_describe", "args": {"body": 0}},
+              {"tool": "solid_sheet_flange", "args": {"edges": 3, "height": 15, "generation": {"from_call": 4, "key": "generation"}}},
+              {"tool": "solid_sheet_unfold", "args": {"body": 0}}
+            ]
+          }
+        ],
+        "ids": false
+      }
+    },
+    {
+      "id": "solid_sheet_refold",
+      "name": "Refold",
+      "section": "Solid",
+      "slot": null,
+      "action": null,
+      "gui": false,
+      "tool": {
+        "access": "change",
+        "ok_false": false,
+        "summary": "Fold an unfolded sheet body back, with the cuts made while it was flat.",
+        "details": "unfold names the Unfold feature to reverse (design_describe's features[].index). Reply: feature_index, bodies.",
+        "params": [
+          {"name": "unfold", "type": "integer", "description": "the feature index of the Unfold to fold back"},
+          {"name": "body", "type": "integer", "default": -1, "description": "the sheet body; omit for the last body"}
+        ],
+        "examples": [
+          {
+            "title": "A flat pattern folded back",
+            "calls": [
+              {"tool": "sketch_create", "args": {"plane": "XY"}},
+              {"tool": "sketch_draw", "args": {"type": "rectangle_2_point", "p0": [0, 0], "p1": [40, 20]}},
+              {"tool": "sketch_finish", "args": {}},
+              {"tool": "solid_sheet_base", "args": {"sketch": 0}},
+              {"tool": "body_describe", "args": {"body": 0}},
+              {"tool": "solid_sheet_flange", "args": {"edges": 3, "height": 15, "generation": {"from_call": 4, "key": "generation"}}},
+              {"tool": "solid_sheet_unfold", "args": {"body": 0}},
+              {"tool": "solid_sheet_refold", "args": {"unfold": 3}}
+            ]
+          }
+        ],
+        "ids": false
+      }
+    },
+    {
+      "id": "design_sheet_rule",
+      "name": "Sheet rule",
+      "section": "Document",
+      "slot": null,
+      "action": null,
+      "gui": false,
+      "tool": {
+        "access": "change",
+        "ok_false": false,
+        "summary": "Set the sheet rule: the thickness, bend radius and K factor of the sheet-metal features made after it.",
+        "details": "Adds one rule feature and no body. Features already in the design keep the rule they were built with; feature_edit on the rule rebuilds what follows it. Reply: feature_index, bodies.",
+        "params": [
+          {"name": "thickness", "type": "number", "unit": "mm", "default": 2.5, "min": 0.001, "max": 1000, "description": "sheet thickness"},
+          {"name": "bend_radius", "type": "number", "unit": "mm", "default": null, "exclusive_min": 0, "max": 1000, "description": "inside bend radius; left out, equal to the thickness"},
+          {"name": "k_factor", "type": "number", "default": 0.44, "min": 0, "max": 1, "description": "neutral-fibre position as a fraction of the thickness, for the flat pattern"},
+          {"name": "hem_gap", "type": "number", "unit": "mm", "default": 0.01, "min": 0, "max": 100, "description": "gap a hem leaves between its two layers"}
+        ],
+        "examples": [
+          {
+            "title": "A 1.5 mm sheet with a 3 mm bend radius",
+            "calls": [
+              {"tool": "design_sheet_rule", "args": {"thickness": 1.5, "bend_radius": 3, "k_factor": 0.33}}
+            ]
+          }
+        ],
+        "ids": false
+      }
+    },
+    {
+      "id": "sketch_name_dimension",
+      "name": "Sketch name dimension",
+      "section": "Sketch",
+      "slot": null,
+      "action": null,
+      "gui": false,
+      "tool": {
+        "access": "change",
+        "ok_false": false,
+        "summary": "Name a committed sketch's dimension, so feature_set_expression can bind it as dim:<name>.",
+        "details": "index is the constraint's, from sketch_list_constraints {sketch}, which then reports the name and any bound expr. A name is letters, digits and _, not only digits, and unique on the sketch; \"\" removes it. One undo step. Reply: sketch, index, name.",
+        "params": [
+          {
+            "name": "sketch",
+            "type": "integer",
+            "description": "a committed Sketch feature's index"
+          },
+          {
+            "name": "index",
+            "type": "integer",
+            "min": 0,
+            "description": "the dimension's index in sketch_list_constraints"
+          },
+          {
+            "name": "name",
+            "type": "string",
+            "description": "\"\" removes the name"
+          }
+        ],
+        "examples": [
+          {
+            "title": "A line's length named width",
+            "calls": [
+              {
+                "tool": "sketch_create",
+                "args": {
+                  "plane": "XY"
+                }
+              },
+              {
+                "tool": "sketch_draw",
+                "args": {
+                  "type": "line",
+                  "p0": [
+                    0,
+                    0
+                  ],
+                  "p1": [
+                    20,
+                    0
+                  ]
+                }
+              },
+              {
+                "tool": "sketch_dimension",
+                "args": {
+                  "type": "distance",
+                  "refs": [
+                    {
+                      "entity": 0,
+                      "role": "p0"
+                    },
+                    {
+                      "entity": 0,
+                      "role": "p1"
+                    }
+                  ],
+                  "value": 20
+                }
+              },
+              {
+                "tool": "sketch_finish",
+                "args": {}
+              },
+              {
+                "tool": "sketch_name_dimension",
+                "args": {
+                  "sketch": 0,
+                  "index": 1,
+                  "name": "width"
+                }
+              }
+            ]
+          }
+        ],
+        "ids": false
+      }
+    },
+    {
+      "id": "sketch_split",
+      "name": "Sketch split",
+      "section": "Sketch",
+      "slot": null,
+      "action": null,
+      "gui": false,
+      "tool": {
+        "access": "sketch",
+        "ok_false": false,
+        "summary": "Cut the open sketch's line or arc nearest `at` in two there, as a Split click does.",
+        "details": "The first piece keeps the entity's index and the second is appended (reply: second). The pieces share the cut as one coincident point and stay one curve (parallel for a line, concentric for an arc); constraints that hold of a piece follow it, and a length or an equal length of the whole is dropped. A pick at an end of the entity, or on a circle or another type, is refused. Reply: entity, second, geometry (both pieces), entities, dof.",
+        "params": [
+          {
+            "name": "at",
+            "type": "array",
+            "description": "[x, y] in the sketch plane, mm: where to cut; the point of the entity nearest it is the cut"
+          },
+          {
+            "name": "tolerance",
+            "type": "number",
+            "unit": "mm",
+            "default": 0.05,
+            "exclusive_min": 0,
+            "description": "how far from `at` the entity may be"
+          }
+        ],
+        "examples": [
+          {
+            "title": "A line cut in two at x = 4",
+            "calls": [
+              {
+                "tool": "sketch_create",
+                "args": {
+                  "plane": "XY"
+                }
+              },
+              {
+                "tool": "sketch_draw",
+                "args": {
+                  "entities": [
+                    {
+                      "p0": [
+                        -10,
+                        0
+                      ],
+                      "p1": [
+                        10,
+                        0
+                      ],
+                      "type": "line"
+                    }
+                  ]
+                }
+              },
+              {
+                "tool": "sketch_split",
+                "args": {
+                  "at": [
+                    4,
+                    0
+                  ]
+                }
+              }
+            ]
+          }
+        ],
+        "ids": false
+      }
+    },
+    {
+      "id": "sketch_set_grid_snap",
+      "name": "Sketch grid snap",
+      "section": "Sketch",
+      "slot": null,
+      "action": null,
+      "gui": false,
+      "tool": {
+        "access": "sketch",
+        "ok_false": false,
+        "summary": "Turn the sketch's snap to grid on or off, and set its step.",
+        "details": "With it on, a point a click picks in a sketch lands on the nearest multiple of `step` in the sketch plane, unless it snapped to an endpoint, a centre or an axis, or Shift is held. It changes no document and no history, and it stays as set across sketches; sketch_draw and the other commands take exact numbers and are never snapped. `step` left out keeps the step the tool has (1 mm to start with). Reply: grid_snap, step, changed.",
+        "params": [
+          {
+            "name": "enabled",
+            "type": "boolean",
+            "description": "snap to the grid or not"
+          },
+          {
+            "name": "step",
+            "type": "number",
+            "default": null,
+            "unit": "mm",
+            "exclusive_min": 0,
+            "description": "the grid's step; left out, the step it has"
+          }
+        ],
+        "examples": [
+          {
+            "title": "The grid on at 2 mm, then off",
+            "calls": [
+              {
+                "tool": "sketch_set_grid_snap",
+                "args": {
+                  "enabled": true,
+                  "step": 2
+                }
+              },
+              {
+                "tool": "sketch_set_grid_snap",
+                "args": {
+                  "enabled": false
+                }
+              }
+            ]
+          }
+        ],
+        "ids": false
+      }
+    },
+    {
+      "id": "sketch_show_dimension_names",
+      "name": "Sketch dimension names",
+      "section": "Sketch",
+      "slot": null,
+      "action": null,
+      "gui": false,
+      "tool": {
+        "access": "sketch",
+        "ok_false": false,
+        "summary": "Label the open sketch's dimensions by their name or expression, or by their value.",
+        "details": "A dimension of a sketch opened for editing that was named with sketch_name_dimension, or is bound to an expression (feature_set_expression), shows that name, else that expression, in place of its number while this is on; the others keep their value, as does one whose value was retyped since. It changes no document and no history, and it stays as set across sketches. `show` left out is true. Reply: shown, changed, labelled (the dimensions of the open sketch that have a label).",
+        "params": [
+          {
+            "name": "show",
+            "type": "boolean",
+            "default": true,
+            "description": "show names and expressions, or values"
+          }
+        ],
+        "examples": [
+          {
+            "title": "Names on, then off",
+            "calls": [
+              {
+                "tool": "sketch_show_dimension_names",
+                "args": {
+                  "show": true
+                }
+              },
+              {
+                "tool": "sketch_show_dimension_names",
+                "args": {
+                  "show": false
+                }
+              }
+            ]
+          }
+        ],
+        "ids": false
+      }
+    },
+    {
+      "id": "design_show_dimensions",
+      "name": "Show dimensions",
+      "section": "Inspect",
+      "slot": null,
+      "action": null,
+      "gui": false,
+      "tool": {
+        "access": "ui",
+        "ok_false": false,
+        "summary": "Draw the dimensions of the selected body, or of every body, over the viewport, or hide them.",
+        "details": "The overall size and the diameter of every hole and shaft and the radius of every fillet and round, read off the shape as a drawing office puts them on a part, for an imported body as well. It changes no document and no history. Showing them where the design has no body is refused (precondition). `show` left out is true. Reply: shown, changed, quotes (how many are drawn).",
+        "params": [
+          {
+            "name": "show",
+            "type": "boolean",
+            "default": true,
+            "description": "draw the dimensions, or hide them"
+          }
+        ],
+        "examples": [
+          {
+            "title": "A plate dimensioned, then not",
+            "calls": [
+              {
+                "tool": "solid_extrude",
+                "args": {
+                  "distance": 5,
+                  "height": 20,
+                  "width": 20
+                }
+              },
+              {
+                "tool": "design_show_dimensions",
+                "args": {
+                  "show": true
+                }
+              },
+              {
+                "tool": "design_show_dimensions",
+                "args": {
+                  "show": false
+                }
+              }
+            ]
+          }
+        ],
+        "ids": false
       }
     }
   ],
