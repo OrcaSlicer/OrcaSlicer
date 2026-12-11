@@ -1125,6 +1125,7 @@ void PrintingTaskPanel::reset_printing_value()
 {
     this->set_thumbnail_img(m_thumbnail_placeholder.bmp(), m_thumbnail_placeholder.name());
     this->set_plate_index(-1);
+    update_end_time(NA_STR);
 }
 
 void PrintingTaskPanel::enable_partskip_button(MachineObject* obj, bool enable)
@@ -1237,7 +1238,17 @@ void PrintingTaskPanel::update_left_time(wxString time)
     m_staticText_progress_left->SetLabelText(time);
 }
 
-void PrintingTaskPanel::update_left_time(int mc_left_time)
+void PrintingTaskPanel::update_end_time(const wxString& text)
+{
+    // The text changes length ("14:30", "14:30 +1", "Almost complete"), so only touch the label when it
+    // really changed and let its parent re-layout to make room for it.
+    if (m_staticText_progress_end->GetLabelText() != text) {
+        m_staticText_progress_end->SetLabelText(text);
+        m_staticText_progress_end->GetParent()->Layout();
+    }
+}
+
+void PrintingTaskPanel::update_left_time(int mc_left_time, bool is_printing_finished)
 {
     // update gcode progress
     std::string left_time;
@@ -1257,16 +1268,20 @@ void PrintingTaskPanel::update_left_time(int mc_left_time)
     std::string end_time;
     wxString    end_time_text = NA_STR;
     try {
-        end_time = get_bbl_monitor_end_time_dhm(mc_left_time);
+        end_time = get_bbl_monitor_end_time_dhm(mc_left_time, wxGetApp().app_config->get_bool("use_12h_time_format"));
     } catch (...) {
         ;
     }
-    if (!end_time.empty())
+    if (is_printing_finished)
+        end_time_text = _L("Finished");
+    else if (mc_left_time <= 0)
+        end_time_text = _L("Almost complete");
+    else if (!end_time.empty())
         end_time_text = wxString::Format("%s", end_time);
     else
         end_time_text = NA_STR;
 
-    m_staticText_progress_end->SetLabelText(end_time_text);
+    update_end_time(end_time_text);
 
 }
 
@@ -3928,6 +3943,7 @@ void StatusPanel::update_subtask(MachineObject *obj)
             m_project_task_panel->update_stage_value_with_machine(prepare_text, 0, obj);
             m_project_task_panel->update_progress_percent(NA_STR, wxEmptyString);
             m_project_task_panel->update_left_time(NA_STR);
+            m_project_task_panel->update_end_time(NA_STR);
             m_project_task_panel->update_layers_num(true, wxString::Format(_L("Layer: %s"), NA_STR));
             m_project_task_panel->update_subtask_name(wxString::Format("%s", GUI::from_u8(obj->subtask_name)));
 
@@ -3947,7 +3963,7 @@ void StatusPanel::update_subtask(MachineObject *obj)
             }
             m_project_task_panel->enable_partskip_button(obj, true);
             // update printing stage
-            m_project_task_panel->update_left_time(obj->mc_left_time);
+            m_project_task_panel->update_left_time(obj->mc_left_time, obj->is_printing_finished());
             if (obj->subtask_) {
                 m_project_task_panel->update_stage_value_with_machine(obj->get_curr_stage(), obj->subtask_->task_progress, obj);
                 m_project_task_panel->update_progress_percent(wxString::Format("%d", obj->subtask_->task_progress), "%");

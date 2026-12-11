@@ -302,9 +302,9 @@ ObjectList::ObjectList(wxWindow* parent) :
             m_painted_modifier_id = ObjectID();
             selection_changed();
         }
-#ifndef __WXMSW__
+#ifdef __WXOSX__
         set_tooltip_for_item(this->get_mouse_position_in_control());
-#endif //__WXMSW__
+#endif //__WXOSX__
 
 #ifndef __WXOSX__
         list_manipulation(mouse_pos);
@@ -328,14 +328,14 @@ ObjectList::ObjectList(wxWindow* parent) :
     Bind(wxEVT_CHAR, [this](wxKeyEvent& event) { key_event(event); }); // doesn't work on OSX
 #endif
 
-#ifdef __WXMSW__
+#ifndef __WXOSX__
     GetMainWindow()->Bind(wxEVT_MOTION, [this](wxMouseEvent& event) {
         // BBS
         // this->SetFocus();
         set_tooltip_for_item(this->get_mouse_position_in_control());
         event.Skip();
     });
-#endif //__WXMSW__
+#endif //__WXOSX__
 
     Bind(wxEVT_DATAVIEW_ITEM_CONTEXT_MENU,  &ObjectList::OnContextMenu,     this);
 
@@ -682,7 +682,7 @@ MeshErrorsInfo ObjectList::get_mesh_errors_info(wxString* sidebar_info /*= nullp
 void ObjectList::set_tooltip_for_item(const wxPoint& pt)
 {
     wxDataViewItem item;
-    wxDataViewColumn* col;
+    wxDataViewColumn* col = nullptr;
     HitTest(pt, item, col);
 
     /* GetMainWindow() return window, associated with wxDataViewCtrl.
@@ -690,12 +690,32 @@ void ObjectList::set_tooltip_for_item(const wxPoint& pt)
      * Just this->SetToolTip(tooltip) => has no effect.
      */
 
-    if (!item || GetSelectedItemsCount() > 1)
-    {
-        GetMainWindow()->SetToolTip(""); // hide tooltip
+    wxString tooltip = "";
+    if (item && col && GetSelectedItemsCount() <= 1)
+        tooltip = get_tooltip_for_item(pt, item, col);
+
+    // Called on every mouse move: setting the same text again makes GTK query the tooltip again,
+    // so only set it when the text or the hovered cell changes. The cell matters too: the next
+    // row's identical tooltip must be set again for the tooltip to move there.
+    const bool same_text = GetMainWindow()->GetToolTipText() == tooltip;
+    if (same_text && item == m_tooltip_item && col == m_tooltip_col)
+        return;
+
+    m_tooltip_item = item;
+    m_tooltip_col  = col;
+#ifdef __WXGTK__
+    // GTK leaves a shown tooltip where it is when it is set to the same text. Remove it here so GTK
+    // hides it, and set the text on the next mouse move, which shows it again at the pointer.
+    if (same_text && !tooltip.empty()) {
+        GetMainWindow()->UnsetToolTip();
         return;
     }
+#endif
+    GetMainWindow()->SetToolTip(tooltip);
+}
 
+wxString ObjectList::get_tooltip_for_item(const wxPoint& pt, const wxDataViewItem& item, const wxDataViewColumn* col) const
+{
     wxString tooltip = "";
     ObjectDataViewModelNode* node = (ObjectDataViewModelNode*)item.GetID();
 
@@ -705,7 +725,7 @@ void ObjectList::set_tooltip_for_item(const wxPoint& pt)
             tooltip = _(L("Right click the icon to drop the object settings"));
 #else
             tooltip = _(L("Click the icon to reset all settings of the object"));
-#endif //__WXMSW__
+#endif //__WXOSX__
     }
     else if (col->GetModelColumn() == (unsigned int)colPrint) {
         if (node->IsPrintable() != piUndef)
@@ -713,7 +733,7 @@ void ObjectList::set_tooltip_for_item(const wxPoint& pt)
             tooltip = _(L("Right click the icon to drop the object printable property"));
 #else
             tooltip = _(L("Click the icon to toggle printable properties of the object"));
-#endif //__WXMSW__
+#endif //__WXOSX__
     }
     // BBS
     else if (col->GetModelColumn() == (unsigned int)colSupportPaint) {
@@ -731,15 +751,16 @@ void ObjectList::set_tooltip_for_item(const wxPoint& pt)
     }
     else if (col->GetModelColumn() == (unsigned int)colName && (pt.x >= 2 * wxGetApp().em_unit() && pt.x <= 4 * wxGetApp().em_unit()))
     {
+        // Only an item with a warning icon has mesh errors to describe; skip the work for the others.
         if (const ItemType type = m_objects_model->GetItemType(item);
-            type & (itObject | itVolume)) {
+            (type & (itObject | itVolume)) && m_objects_model->HasWarningIcon(item)) {
             int obj_idx = m_objects_model->GetObjectIdByItem(item);
             int vol_idx = type & itVolume ? m_objects_model->GetVolumeIdByItem(item) : -1;
             tooltip = get_mesh_errors_info(obj_idx, vol_idx).tooltip;
         }
     }
 
-    GetMainWindow()->SetToolTip(tooltip);
+    return tooltip;
 }
 
 int ObjectList::get_selected_obj_idx() const
@@ -1685,9 +1706,12 @@ void ObjectList::list_manipulation(const wxPoint& mouse_pos, bool evt_context_me
 	        extruder_editing();
 	}
 
-#ifndef __WXMSW__
+#ifdef __WXOSX__
     GetMainWindow()->SetToolTip(""); // hide tooltip
-#endif //__WXMSW__
+#else
+    // The click may have changed or removed the icon under the pointer: show its tooltip now, not after the next move.
+    set_tooltip_for_item(this->get_mouse_position_in_control());
+#endif //__WXOSX__
 }
 
 void ObjectList::show_context_menu(const bool evt_context_menu)
