@@ -7,6 +7,7 @@
 
 #include "libslic3r/PrintConfig.hpp"
 
+#include <cstddef>
 #include <initializer_list>
 #include <libslic3r/calib.hpp>
 #include <memory>
