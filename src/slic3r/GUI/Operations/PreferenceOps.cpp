@@ -15,7 +15,6 @@
 #include "slic3r/GUI/Plater.hpp"
 #include "slic3r/GUI/Preferences.hpp"
 #include "slic3r/GUI/WebViewDialog.hpp"
-#include "slic3r/plugin/host/PluginPages.hpp"
 
 #include "libslic3r/AppConfig.hpp"
 #include "libslic3r/Format/DRC.hpp"
@@ -380,12 +379,6 @@ std::vector<Preference> build_table()
         .unit = L("filaments");
     t.checkbox("show_shared_profiles_notification", L("Show shared profiles notification"),
                {L("Show a notification with a link to browse shared profiles when the selected printer is changed.")});
-
-    //// BEHAVIOUR > Plugins
-    t.section(kBehaviour, L("Plugins"));
-    t.number(SETTING_PLUGIN_PAGES_VISIBLE_COUNT, L("Visible plugin pages"), PLUGIN_PAGES_VISIBLE_COUNT_MIN, PLUGIN_PAGES_VISIBLE_COUNT_MAX,
-             {L("Number of plugin pages shown as fixed tabs before the remaining pages collapse into a dropdown on the last tab.")})
-        .unit = L("pages");
 
 #ifdef SLIC3R_CAD
     //// BEHAVIOUR > Design
@@ -884,8 +877,6 @@ void apply_preference(const std::string& key)
             sidebar.Thaw();
             plater->PostSizeEvent();
         }
-    } else if (key == SETTING_PLUGIN_PAGES_VISIBLE_COUNT) {
-        app.mainframe->plugin_pages().set_visible_page_count(std::atoi(config.get(key).c_str()));
     } else if (key == "max_recent_count") {
         long max = 0;
         if (wxString::FromUTF8(config.get(key)).ToLong(&max))

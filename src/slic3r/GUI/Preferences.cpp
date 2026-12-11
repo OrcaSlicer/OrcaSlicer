@@ -2113,7 +2113,7 @@ void PreferencesDialog::create_items()
     // prevent burst calling on keyboard / spin events
     m_filament_height_timer.Bind(wxEVT_TIMER, [](wxTimerEvent&) { Ops::apply_preference("filaments_area_preferred_count"); });
 
-    //// BEHAVIOUR > Prepare, Preview, Preset, Plugins, Design, Speed dial
+    //// BEHAVIOUR > Prepare, Preview, Preset, Design, Speed dial
     add_preference_rows(g_sizer, "behaviour");
     end_tab();
 
