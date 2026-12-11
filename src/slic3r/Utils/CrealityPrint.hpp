@@ -64,7 +64,7 @@ public:
                           wxString&                                 msg,
                           const std::map<std::string, std::string>& extended_info = {}) const
     {
-        return start_print(msg, remote_path, extended_info);
+        return start_print(msg, safe_filename(remote_path), extended_info);
     }
 
 protected:
