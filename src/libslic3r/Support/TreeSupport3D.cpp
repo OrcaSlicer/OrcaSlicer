@@ -4162,6 +4162,27 @@ void organic_keep_merged_bodies_whole(SupportGeneratorLayersPtr &bodies, const s
     }
 }
 
+// What of a layer an opening by delta keeps, which prints a bead at least twice delta wide. Shrunk with mitred joins,
+// an outline doubling back over a few micrometres stretches the offset of the short edge up to three times delta past
+// its turn, and grown back, what that cuts off comes out of the layer as a spike beside the turn. Shrunk with square
+// joins, an edge runs on by delta at most and grows back with a smaller spike if any: what of the opening lies out of
+// both the layer and that is cut off, as is a corner it squares out of the layer beside such a turn, which prints no
+// more than a spike. Each piece wider than two micrometres goes whole and a hair more, so that the cut leaves no
+// sliver along the edges of the opening it follows. Most often nothing does, and the opening is kept as it is.
+static Polygons organic_printed(const Polygons &layer, const float delta)
+{
+    Polygons opened = opening(layer, delta);
+    Polygons held   = offset(offset(layer, - delta, jtSquare), delta);
+    append(held, offset(layer, float(SCALED_EPSILON)));
+    Polygons spikes;
+    for (ExPolygon &piece : diff_ex(opened, held))
+        if (! offset(piece, - float(scaled<double>(0.001))).empty())
+            append(spikes, offset(piece, float(SCALED_EPSILON)));
+    if (spikes.empty())
+        return opened;
+    return diff(opened, spikes);
+}
+
 // A wall prints over the wall below it by half a line at most, as a wall leaning more curls up at fine layers, and a
 // branch moves by the branch angle. The bodies keep their distance from the model on each layer alone, so where the model
 // narrows going up, a body would move into the room it leaves at once, by any distance, its walls standing on nothing
@@ -4216,7 +4237,7 @@ void organic_limit_body_growth(SupportGeneratorLayersPtr &bodies, const std::vec
                 continue;
             if (kept == nullptr && first_original != bodies.size())
                 original[i] = layer->polygons;
-            Polygons footing = opening(below->polygons, 0.5f * float(line_width));
+            Polygons footing = organic_printed(below->polygons, 0.5f * float(line_width));
             append(footing, roofs[i - 1]);
             if (on_model)
                 append(footing, model[i - 1]);
@@ -4228,7 +4249,7 @@ void organic_limit_body_growth(SupportGeneratorLayersPtr &bodies, const std::vec
             // what prints no wall, and nothing more in a filled one, whose fill keeps half a line in from its outline.
             const auto limit = [&](const Polygons &parts, const bool strips) {
                 const Polygons from = strips && hollow ?
-                    union_(near.polygons, opening(below->polygons, 0.25f * float(line_width))) : near.polygons;
+                    union_(near.polygons, organic_printed(below->polygons, 0.25f * float(line_width))) : near.polygons;
                 Polygons reach = offset(from, float(step), jtRound, scaled<double>(0.005));
                 if (move < step) {
                     const Polygons over = ClipperUtils::clip_clipper_polygons_with_subject_bbox(shadow,
