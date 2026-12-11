@@ -1,6 +1,9 @@
 #ifndef slic3r_GUI_Utils_hpp_
 #define slic3r_GUI_Utils_hpp_
 
+#ifdef __WXOSX__
+#include "slic3r/Utils/MacDarkMode.hpp"
+#endif
 #include <deque>
 #include <cstddef>
 #include <cmath>
@@ -136,11 +139,6 @@ void update_dark_ui(wxWindow* window);
 
 extern std::deque<wxDialog*> dialogStack;
 
-#ifdef __WXOSX__
-// Keep dialogs above their parent frame when the app is re-activated via Cmd+Tab.
-void mac_attach_dialog_to_parent(wxWindow* win);
-#endif
-
 template<class P> class DPIAware : public P, public wxInspector::wxInspectable
 {
 public:
@@ -151,9 +149,6 @@ public:
         int dpi = get_dpi_for_window(this);
         m_scale_factor = (float)dpi / (float)DPI_DEFAULT;
         m_prev_scale_factor = m_scale_factor;
-#ifdef __WXOSX__
-        mac_attach_dialog_to_parent(this);
-#endif
 		m_normal_font = get_default_font_for_dpi(this, dpi);
 
         /* Because of default window font is a primary display font,
@@ -356,6 +351,21 @@ public:
 
         return wxDialog::EndModal(retCode);
     }
+
+#ifdef __WXOSX__
+    // Re-activating the app via Cmd+Tab orders the main frame front and buries the dialog;
+    // AppKit keeps a child window above its parent. wx detaches it in Show(false) and on destroy.
+    // ShowModal() goes through Show() too.
+    bool Show(bool show = true) override
+    {
+        if (!wxDialog::Show(show))
+            return false;
+        if (show)
+            if (wxWindow* top = wxGetTopLevelParent(GetParent()))
+                keep_window_above(GetHandle(), top->GetHandle(), true);
+        return true;
+    }
+#endif
 };
 
 
