@@ -365,6 +365,15 @@ static int wall_groups(const Layer &layer)
     return groups;
 }
 
+// Sets the given overhang speed-up setting to the default or, if `other`, to another value at the inner wall's nozzle.
+static void set_speedup_setting(DynamicPrintConfig &config, const std::string &option, bool other)
+{
+    if (option == "allow_overhang_speedup")
+        config.set_deserialize_strict({ { "allow_overhang_speedup", other ? "0,1" : "0,0" } });
+    else
+        config.set_deserialize_strict({ { "overhang_0_4_speed", other ? "0,50" : "0,0" } });
+}
+
 // Every order of the three regions over the part and its two modifiers.
 static const std::vector<std::vector<int>> region_orders = {
     { 0, 1, 2 }, { 0, 2, 1 }, { 1, 0, 2 }, { 1, 2, 0 }, { 2, 0, 1 }, { 2, 1, 0 } };
@@ -379,16 +388,17 @@ TEST_CASE("A region that can share walls with two regions that cannot share them
     // overhang speed-up setting there. Region 2 shares walls with both: it has region 0's overhang speed-up settings,
     // and with region 1 there is no inner wall, while overhang speed is off at the outer wall's nozzle.
     const std::vector<int> regions = GENERATE(from_range(region_orders));
+    const std::string      option  = GENERATE(as<std::string>{}, "allow_overhang_speedup", "overhang_0_4_speed");
     // Region 2's infill. The walls of a group are generated in its region with the densest infill, the first on a tie,
     // so with the densest one region 2 holds the walls of its group, which a second group cleared.
     const int shared_infill = GENERATE(15, 20);
-    CAPTURE(regions, shared_infill);
-    const auto region_config = [shared_infill](int region) {
+    CAPTURE(regions, option, shared_infill);
+    const auto region_config = [&option, shared_infill](int region) {
         DynamicPrintConfig config;
         const std::string infill = std::to_string(region == 2 ? shared_infill : 15);
-        config.set_deserialize_strict({ { "alternate_extra_wall",   region == 0 },
-                                        { "allow_overhang_speedup", region == 1 ? "1,1" : "0,0" },
-                                        { "sparse_infill_density",  infill } });
+        config.set_deserialize_strict({ { "alternate_extra_wall",  region == 0 },
+                                        { "sparse_infill_density", infill } });
+        set_speedup_setting(config, option, region == 1);
         return config;
     };
     Print print;
@@ -425,12 +435,13 @@ TEST_CASE("A region joins a wall group only if it can share walls with each regi
     // both others. Region 1 has the densest infill, no extra wall and another overhang speed-up setting at the inner
     // wall's nozzle. Region 2 has an extra wall and infill, so it cannot share walls with region 1.
     const std::vector<int> regions = GENERATE(from_range(region_orders));
-    CAPTURE(regions);
-    const auto region_config = [](int region) {
+    const std::string      option  = GENERATE(as<std::string>{}, "allow_overhang_speedup", "overhang_0_4_speed");
+    CAPTURE(regions, option);
+    const auto region_config = [&option](int region) {
         DynamicPrintConfig config;
-        config.set_deserialize_strict({ { "alternate_extra_wall",   region != 1 },
-                                        { "allow_overhang_speedup", region == 1 ? "1,1" : "0,0" },
-                                        { "sparse_infill_density",  region == 0 ? "0" : region == 1 ? "20" : "15" } });
+        config.set_deserialize_strict({ { "alternate_extra_wall",  region != 1 },
+                                        { "sparse_infill_density", region == 0 ? "0" : region == 1 ? "20" : "15" } });
+        set_speedup_setting(config, option, region == 1);
         return config;
     };
     Print print;
