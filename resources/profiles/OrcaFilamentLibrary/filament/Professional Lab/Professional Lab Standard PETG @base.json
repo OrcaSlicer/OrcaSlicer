@@ -1,9 +1,9 @@
 {
 	"type": "filament",
-	"name": "Professional Lab PETG @base",
+	"name": "Professional Lab Standard PETG @base",
 	"inherits": "fdm_filament_pet",
 	"from": "system",
-	"filament_id": "OFcg1tvo",
+	"filament_id": "OFky6K1F",
 	"instantiation": "false",
 	"filament_vendor": [
 		"Professional Lab"

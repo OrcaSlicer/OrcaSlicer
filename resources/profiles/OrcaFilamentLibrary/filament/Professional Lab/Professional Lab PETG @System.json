@@ -1,9 +1,0 @@
-{
-	"type": "filament",
-	"name": "Professional Lab PETG @System",
-	"inherits": "Professional Lab PETG @base",
-	"from": "system",
-	"setting_id": "JMrYCBhgeFenEehX",
-	"instantiation": "true",
-	"compatible_printers": []
-}

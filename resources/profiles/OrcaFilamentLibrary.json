@@ -641,8 +641,8 @@
 			"sub_path": "filament/Printalot/PrintaLot PETG-CF @base.json"
 		},
 		{
-			"name": "Professional Lab PETG @base",
-			"sub_path": "filament/Professional Lab/Professional Lab PETG @base.json"
+			"name": "Professional Lab Standard PETG @base",
+			"sub_path": "filament/Professional Lab/Professional Lab Standard PETG @base.json"
 		},
 		{
 			"name": "Recycling Fabrik rPETG @base",
@@ -2589,8 +2589,8 @@
 			"sub_path": "filament/Printalot/Qidi/PrintaLot PETG-CF @Qidi Q2.json"
 		},
 		{
-			"name": "Professional Lab PETG @System",
-			"sub_path": "filament/Professional Lab/Professional Lab PETG @System.json"
+			"name": "Professional Lab Standard PETG @System",
+			"sub_path": "filament/Professional Lab/Professional Lab Standard PETG @System.json"
 		},
 		{
 			"name": "Recycling Fabrik rPETG @System",
