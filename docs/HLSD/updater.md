@@ -329,8 +329,8 @@ The installer reports 0 for a finished install and three failure codes of its ow
 and 5 are unused. 2 means nothing was changed: the executable in a tree the run removes
 could not be opened for writing (running, or held by another program), the administrator
 prompt was declined, a recorded copy could not be started to be removed, a leftover
-`.stage` or `.old` of an older build could not be cleared, a `/D=` tree, a folder typed on
-the directory page or a tree read from a record held `..`, an `--uninstall` tree held `..`,
+`.stage` or `.old` of an older build could not be cleared, a tree with `..` in its path was
+refused (`/D=`, typed on the directory page, read from a record, or named by `--uninstall`),
 or the wizard was closed before anything was removed. 3 means the tree changed
 and the new version is not in place: the recorded copy was removed, an uninstaller that
 started could not remove everything, a target uninstall was blocked after the old tree
