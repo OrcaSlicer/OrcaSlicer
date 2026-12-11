@@ -58,6 +58,7 @@
 #include "IMEXHelpers.hpp"
 #include "IMEXZones.hpp"
 #include "Print.hpp"
+#include "PeriodicRecolor.hpp"
 #include "BoundingBox.hpp"
 #include "Brim.hpp"
 #include "ClipperUtils.hpp"
@@ -1950,6 +1951,22 @@ int Print::get_compatible_filament_type(const std::set<int>& filament_types)
     return HighLowCompatible;
 }
 
+// Orca: extruders() plus every object's pattern filaments, sorted and deduplicated. Kept out of extruders(),
+// whose result feeds the don't-care support filament choice, where a pattern filament could end up printing support.
+static std::vector<unsigned int> logical_extruders_of(const Print &print, std::vector<unsigned int> out)
+{
+    for (const PrintObject *object : print.objects())
+        periodic_recolor_append_targets(*object, out);
+    sort_remove_duplicates(out);
+    // Orca: extruders() adds the prime tower filament only when the print already held more than one filament, so a
+    // print whose second filament comes from a pattern leaves it out. The tower prints with it, so count it here.
+    if (out.size() > 1 && print.has_wipe_tower() && print.config().wipe_tower_filament > 0) {
+        out.emplace_back(unsigned(print.config().wipe_tower_filament - 1));
+        sort_remove_duplicates(out);
+    }
+    return out;
+}
+
 //BBS: this function is used to check whether multi filament can be printed
 StringObjectException Print::check_multi_filament_valid(const Print& print)
 {
@@ -2022,7 +2039,7 @@ StringObjectException Print::check_multi_filament_valid(const Print& print)
         }
         return ret;
     }
-    std::vector<unsigned int> extruders = print.extruders();
+    std::vector<unsigned int> extruders = logical_extruders_of(print, print.extruders());
     std::vector<std::string> filament_types;
     std::vector<int> nozzle_temperatures;
     std::vector<int> nozzle_temperature_range_lows;
@@ -2236,6 +2253,8 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
     if (extruders.empty())
         return { L("No extrusions under current settings.") };
 
+    const std::vector<unsigned int> logical_extruders = logical_extruders_of(*this, extruders);
+
     // Orca: on a printer that addresses a filament slot as a physical tool, a used slot past the
     // configured tool count can emit a tool the machine does not have. Warn without blocking.
     // Bambu Lab and single-extruder multi-material printers map several filaments onto a nozzle.
@@ -2244,7 +2263,7 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
         // extruders includes the wipe tower. Add plate tool changes that match ToolOrdering's mode,
         // sequence and index conditions, then expand mixed slots. Layers do not exist yet here, so
         // a change stored above the final printed layer can still be included.
-        std::vector<unsigned int> used = extruders;
+        std::vector<unsigned int> used = logical_extruders;
         const unsigned int         num_filaments = unsigned(m_config.filament_diameter.size());
         const CustomGCode::Info    custom_gcodes = m_model.get_curr_plate_custom_gcodes();
         if (num_filaments > 1 && this->object_extruders().size() == 1 &&
@@ -2288,7 +2307,7 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
         for (size_t column = 0; column < flow_ratios.size(); ++column) {
             // filament_self_index maps a column to its filament once the filament arrays hold one column per variant
             const unsigned int filament_id = self_index.size() == flow_ratios.size() ? self_index[column] - 1 : column;
-            if (flow_ratios[column] > 0. || !std::binary_search(extruders.begin(), extruders.end(), filament_id))
+            if (flow_ratios[column] > 0. || !std::binary_search(logical_extruders.begin(), logical_extruders.end(), filament_id))
                 continue;
             StringObjectException err;
             // TRN %1% is the filament number as shown in the filament list, starting from 1.
@@ -2311,7 +2330,7 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
         if (!parallel_mode.empty() && parallel_mode != kImexPrimaryMode) {
             // Tool changes added from the layer slider switch heads mid-print as a painted color
             // does, so they count here, as the plate's warning badge counts them.
-            const std::vector<unsigned int> imex_extruders = this->extruders(/*conside_custom_gcode=*/true);
+            const std::vector<unsigned int> imex_extruders = logical_extruders_of(*this, this->extruders(/*conside_custom_gcode=*/true));
             std::vector<int> used_filaments_0b;
             std::vector<int> used_slots_1b;
             used_filaments_0b.reserve(imex_extruders.size());
@@ -2511,7 +2530,38 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
                  "enable_mixed_color_sublayer");
     }
 
-    if (nozzles < 2 && extruders.size() > 1) {
+    // Orca: patterns must name a physical filament, not a mixed filament slot. Checked before the temperature check
+    // below, which would otherwise report a confusing error about the mixed slot. The gizmo already blocks these, so
+    // this catches loaded projects and the CLI. The same scan records whether any enabled, valid pattern exists.
+    bool any_recolor_patterns = false;
+    {
+        const auto &is_mixed = m_config.filament_is_mixed.values;
+        std::vector<unsigned int> targets;
+        for (const PrintObject *object : m_objects) {
+            targets.clear();
+            periodic_recolor_append_targets(*object, targets);
+            any_recolor_patterns |= ! targets.empty();
+            for (unsigned int t : targets)
+                if (t < is_mixed.size() && is_mixed[t])
+                    return { L("Periodic recoloring cannot target a mixed filament."), object,
+                             "periodic_recolor_patterns" };
+        }
+    }
+
+    // Orca: By object prints plan filaments per object, and those plans leave out pattern filaments.
+    if (any_recolor_patterns && m_config.print_sequence == PrintSequence::ByObject)
+        return { L("Periodic recoloring cannot be used with the By object print sequence."), nullptr, "print_sequence" };
+
+    // Orca: a custom "Other layers filament sequence" keeps only the filaments it lists, so a pattern filament it
+    // leaves out would be dropped from the tool order. Rejected rather than guessing where it belongs, even when the
+    // sequence lists it. The first-layer sequence keeps every filament, so it is not checked. `_nums` because the
+    // sequence vector defaults to {0}, not empty.
+    if (any_recolor_patterns && m_config.other_layers_print_sequence_nums.value > 0)
+        return { L("Periodic recoloring is not supported with a custom filament sequence for the "
+                   "other layers. Set it to Auto in the plate settings, or disable periodic recoloring."),
+                 nullptr, "other_layers_print_sequence" };
+
+    if (nozzles < 2 && logical_extruders.size() > 1) {
         auto ret = check_multi_filament_valid(*this);
         if (!ret.string.empty())
         {
@@ -2613,6 +2663,20 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
     } else {
         if (m_config.enable_wrapping_detection)
             warn(L("A prime tower is required for clumping detection; otherwise, there may be flaws on the model."), "enable_prime_tower");
+    }
+
+    if (any_recolor_patterns) {
+        // Spiral vase rewrites Z continuously, so a band would smear over a whole turn
+        // rather than covering the layers it names.
+        if (this->has_spiral_mode())
+            return { L("Periodic recoloring cannot be used with spiral (vase) mode."), nullptr,
+                     m_config.spiral_mode ? "spiral_mode" : "range_spiral_mode" };
+
+        const auto &diameters = m_config.nozzle_diameter.values;
+        if (diameters.size() > 1 && ! std::equal(diameters.begin() + 1, diameters.end(), diameters.begin()))
+            warn(L("This printer has nozzles of different sizes. Periodically recolored features keep the "
+                   "extrusion width of the feature they replace, the band may be printed in a different-sized "
+                   "nozzle than expected."), "periodic_recolor_patterns");
     }
 
     if (this->has_spiral_mode()) {
@@ -3254,11 +3318,11 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
 
             // check adaptive pressure advance model of every extruder variant column of the used filaments
             const std::vector<int> &self_index = m_config.filament_self_index.values;
-            const size_t pa_columns = std::max(m_config.adaptive_pressure_advance_model.size(), size_t(extruders.back()) + 1);
+            const size_t pa_columns = std::max(m_config.adaptive_pressure_advance_model.size(), size_t(logical_extruders.back()) + 1);
             for (size_t column = 0; column < pa_columns; ++column) {
                 // filament_self_index maps a column to its filament once the filament arrays hold one column per variant
                 const unsigned int filament_id = self_index.size() == pa_columns ? self_index[column] - 1 : column;
-                if (!std::binary_search(extruders.begin(), extruders.end(), filament_id))
+                if (!std::binary_search(logical_extruders.begin(), logical_extruders.end(), filament_id))
                     continue;
                 if (m_config.adaptive_pressure_advance.get_at(column) &&
                     m_config.enable_pressure_advance.get_at(column)) {
