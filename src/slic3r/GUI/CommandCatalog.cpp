@@ -139,6 +139,14 @@ const char* completion_name(CommandCompletion completion)
 
 } // namespace
 
+std::string tab_id(const std::string& page)
+{
+    for (const TabWord& w : kTabWords)
+        if (page == w.page)
+            return w.word;
+    return page;
+}
+
 const nlohmann::json* action_with_args(const NativeCommand& command, const nlohmann::json& args)
 {
     if (!command.actions.is_array())
@@ -164,10 +172,8 @@ nlohmann::json action_call_args(const nlohmann::json* action, const nlohmann::js
         return out;
     nlohmann::json value = args.at(input);
     // The Speed Dial's tab picker sends the id of a page, and view_set's tab takes the word of a page that has one.
-    if (input == "tab")
-        for (const TabWord& w : kTabWords)
-            if (value == w.page)
-                value = w.word;
+    if (input == "tab" && value.is_string())
+        value = tab_id(value.get<std::string>());
     out[action->value("input_arg", input)] = std::move(value);
     return out;
 }

@@ -362,6 +362,19 @@ TEST_CASE("Go to tab takes the Device tab as device and any other page by its id
     CHECK(argument_error(*command, plugin).empty());
 }
 
+TEST_CASE("app_state reports each tab by the id view_set opens it with", "[Mcp][SpeedDial]")
+{
+    const std::vector<std::string> pages{"home", "design", "prepare", "preview", "monitor", "multi_device", "project",
+                                         "calibration", "a_plugin_page"};
+    for (const std::string& page : pages) {
+        DYNAMIC_SECTION(page)
+        {
+            CHECK(view_tab_page(tab_id(page), pages) == std::optional<std::string>(page));
+        }
+    }
+    CHECK(tab_id("monitor") == "device");
+}
+
 TEST_CASE("preset_export takes the folder of its dialog and has no silent form", "[Mcp]")
 {
     const NativeCommand* export_ = NativeCommands::find("preset_export");
