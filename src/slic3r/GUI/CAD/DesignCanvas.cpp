@@ -1242,6 +1242,7 @@ void DesignCanvas::set_status_text(const wxString& text, const wxColour& colour)
 
 void DesignCanvas::render_hud()
 {
+    if (m_quotes_on) m_quotes.render(*wxGetApp().imgui(), wxGetApp().plater()->get_camera(), m_canvas->get_scale());
     if (m_hud_last.empty() && m_status_hud_last.IsEmpty()) return;
     ImGuiWrapper& imgui  = *wxGetApp().imgui();
     const ImVec2  ds     = ImGui::GetIO().DisplaySize;
