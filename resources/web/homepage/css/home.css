@@ -622,9 +622,17 @@ body.cloud-mode #LeftBoard
 	font-weight: 700;
 }
 
+.CalibrationMenuSubtitle
+{
+	padding: 0 12px 8px 12px;
+	color: var(--fg-color-label);
+	font-weight: 400;
+	line-height: 16px;
+}
+
 .CalibrationGroupHeader
 {
-	padding: 4px 12px 4px 38px;
+	padding: 4px 12px 4px 12px;
 	color: var(--icon-color);
 	font-size: 12px;
 	font-weight: 700;
