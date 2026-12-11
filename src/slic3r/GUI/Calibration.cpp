@@ -194,6 +194,7 @@ wxWindow* CalibrationDialog::create_check_option(wxString title, wxWindow* paren
 
     auto check = new LabeledCheckBox(checkbox, title);
     check->SetFont(Label::Head_14);
+    check->Wrap(FromDIP(270));
 
     sizer_checkbox->Add(check, 0, wxBOTTOM, parent->FromDIP(5));
 
