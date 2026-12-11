@@ -1655,13 +1655,10 @@ int OrcaCloudServiceAgent::start_cloud_print_job(const std::string& dev_id,
                                                  const std::string& filename,
                                                  bool start,
                                                  CloudRequestError* error,
-                                                 const nlohmann::json& filament_mapping,
-                                                 std::string* sequence_id)
+                                                 const nlohmann::json& filament_mapping)
 {
     if (error)
         *error = CloudRequestError{};
-    if (sequence_id)
-        sequence_id->clear();
 
     if (dev_id.empty() || job_id.empty() || !is_user_login())
         return BAMBU_NETWORK_ERR_INVALID_HANDLE;
@@ -1707,8 +1704,6 @@ int OrcaCloudServiceAgent::start_cloud_print_job(const std::string& dev_id,
     // The command id whose outcome the Cloud records. A store-only send is followed too: the
     // printer's answer says whether it took the file, and a failure is worth reporting.
     const std::string command_id = get_json_string_field(accepted, "sequence_id");
-    if (sequence_id)
-        *sequence_id = command_id;
     if (!command_id.empty())
         register_cloud_job(dev_id, command_id, start);
     return BAMBU_NETWORK_SUCCESS;
@@ -1898,8 +1893,7 @@ void OrcaCloudServiceAgent::cloud_job_poll_loop()
         lock.unlock();
 
         CloudPrintStartOutcome outcome;
-        CloudRequestError      error;
-        const int result = get_printer_command(job.dev_id, job.command_id, &outcome, &error);
+        const int result = get_printer_command(job.dev_id, job.command_id, &outcome);
 
         lock.lock();
         if (cloud_job_stopped.load()) {

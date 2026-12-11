@@ -1155,22 +1155,23 @@ TEST_CASE_METHOD(HealthCheckFixture, "A pre-signed upload failure reports the Cl
     CHECK(server.requests().size() == 1);
 }
 
-TEST_CASE_METHOD(HealthCheckFixture, "Starting a cloud print job sends the target name and start flag", "[OrcaCloudServiceAgent]")
+TEST_CASE_METHOD(HealthCheckFixture, "A cloud job sends the target name and start flag, and its outcome is followed", "[OrcaCloudServiceAgent]")
 {
+    // A print and a store-only send differ only in the flag: the printer starts the file, or it
+    // downloads and keeps it. Both are followed under the command the Cloud mints.
+    const bool starts_print = GENERATE(true, false);
     sign_in("A");
     server.set_reply("200 OK", R"({"accepted":true,"job_id":"job-1","sequence_id":"2004211337","filename":"Cube.gcode","size":28,"audit":{}})");
 
     CloudRequestError error;
-    std::string       sequence_id;
-    CHECK(agent->start_cloud_print_job("dev-1", "job-1", "Cube.gcode", true, &error, nlohmann::json(), &sequence_id) == BAMBU_NETWORK_SUCCESS);
+    CHECK(agent->start_cloud_print_job("dev-1", "job-1", "Cube.gcode", starts_print, &error) == BAMBU_NETWORK_SUCCESS);
     CHECK(error.code == 0);
-    // The command id the start outcome is polled under.
-    CHECK(sequence_id == "2004211337");
-    // The poller follows the dispatched command, worded as a print.
+
     const auto followed = CloudJobPollingTestAccess::pending(*agent);
     REQUIRE(followed.size() == 1);
     CHECK(followed[0].command_id == "2004211337");
-    CHECK(followed[0].starts_print);
+    // So a failure is reported in the words of what the job was.
+    CHECK(followed[0].starts_print == starts_print);
 
     const auto requests = server.requests();
     REQUIRE(requests.size() == 1);
@@ -1178,31 +1179,8 @@ TEST_CASE_METHOD(HealthCheckFixture, "Starting a cloud print job sends the targe
     CHECK(requests[0].has_authorization);
     const nlohmann::json body = nlohmann::json::parse(requests[0].body);
     CHECK(body.at("filename") == "Cube.gcode");
-    CHECK(body.at("start") == true);
+    CHECK(body.at("start") == starts_print);
     CHECK_FALSE(body.contains("filament_mapping"));
-}
-
-TEST_CASE_METHOD(HealthCheckFixture, "A store-only cloud send asks for the file without starting it", "[OrcaCloudServiceAgent]")
-{
-    sign_in("A");
-    server.set_reply("200 OK", R"({"accepted":true,"job_id":"job-1","sequence_id":"2004211337","filename":"Cube.gcode","size":28,"audit":{}})");
-
-    CloudRequestError error;
-    CHECK(agent->start_cloud_print_job("dev-1", "job-1", "Cube.gcode", /*start=*/false, &error) == BAMBU_NETWORK_SUCCESS);
-    CHECK(error.code == 0);
-
-    // Its outcome is followed too, and reported in the words of a store rather than a print.
-    const auto followed = CloudJobPollingTestAccess::pending(*agent);
-    REQUIRE(followed.size() == 1);
-    CHECK(followed[0].command_id == "2004211337");
-    CHECK_FALSE(followed[0].starts_print);
-
-    const auto requests = server.requests();
-    REQUIRE(requests.size() == 1);
-    const nlohmann::json body = nlohmann::json::parse(requests[0].body);
-    // The printer downloads and stores the file, and starts nothing.
-    CHECK(body.at("start") == false);
-    CHECK(body.at("filename") == "Cube.gcode");
 }
 
 TEST_CASE_METHOD(HealthCheckFixture, "Starting a cloud print job forwards the per-print filament mapping", "[OrcaCloudServiceAgent]")

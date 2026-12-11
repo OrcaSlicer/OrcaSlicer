@@ -315,15 +315,14 @@ public:
     // OPCP code, message and status of a failed answer. A non-empty `filament_mapping`
     // rides the /start body, which the Cloud forwards into print.project_file; an empty
     // one is omitted. The caller has already checked the printer's
-    // supported_features.project_file_mapping. `sequence_id` receives the command id the Cloud
-    // minted for the job; a started print and a store-only send are both followed under it.
+    // supported_features.project_file_mapping. The command the Cloud mints is followed here, so a
+    // print that never started and a file that never arrived are both reported.
     int start_cloud_print_job(const std::string& dev_id,
                               const std::string& job_id,
                               const std::string& filename,
                               bool start = true,
                               CloudRequestError* error = nullptr,
-                              const nlohmann::json& filament_mapping = nlohmann::json(),
-                              std::string* sequence_id = nullptr);
+                              const nlohmann::json& filament_mapping = nlohmann::json());
 
     // Reads back what the Cloud recorded for a dispatched job: `status`, plus the optional
     // `stage`, `percent` and `reason`. A command the Cloud does not hold is Unknown. Blocking: call
