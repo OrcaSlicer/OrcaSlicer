@@ -500,10 +500,19 @@ void Layer::make_perimeters()
                     // this is a no-op for every other configuration.
                     if (this_region.gradient_volume_id() != other_region.gradient_volume_id())
                         continue;
+                    // Other than for the overhang speed-up settings, is_perimeter_compatible() compares regions for
+                    // equality, so a member with the same speed-up settings as the candidate can share walls with it,
+                    // as both can with the first region. Only members whose speed-up settings differ are checked in
+                    // full.
+                    const PrintRegionConfig &other_config = other_region.config();
                     const auto can_share_walls = [&](const LayerRegion *member) {
-                        return is_perimeter_compatible(*m_object->print(), member->region(), other_region);
+                        const PrintRegionConfig &config = member->region().config();
+                        return (config.allow_overhang_speedup == other_config.allow_overhang_speedup &&
+                                config.overhang_0_4_speed == other_config.overhang_0_4_speed) ||
+                            is_perimeter_compatible(*m_object->print(), member->region(), other_region);
                     };
-                    if (std::all_of(layerms.begin(), layerms.end(), can_share_walls))
+                    if (is_perimeter_compatible(*m_object->print(), this_region, other_region) &&
+                        std::all_of(layerms.begin() + 1, layerms.end(), can_share_walls))
                     {
                         clear_generated_extrusions(other_layerm);
                         layerms.push_back(other_layerm);
