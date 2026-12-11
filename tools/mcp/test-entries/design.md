@@ -316,7 +316,7 @@ off when an `app_state` or screenshot probe raises, or when the build is seen ne
 
 That every example `tool_describe {tool}` documents for the Design commands, which `tool_list {group: "Design"}` lists,
 and for `undo` and `redo`, still runs as written. Two checks hold the part to its inputs: `tool_list {group: "Design"}`
-lists 88 commands, and at least one example of `solid_extrude` ran. Each example runs on a fresh empty design, with `from_call` arguments filled from earlier results.
+lists 103 commands, and at least one example of `solid_extrude` ran. Each example runs on a fresh empty design, with `from_call` arguments filled from earlier results.
 
 Its start: before each example, what `start()` closes is closed as between parts (`checks.close_open()`), and
 `design_new` discards the rest. Two examples send bodies to the plate with `design_commit_to_plate`, which places them on
@@ -445,6 +445,162 @@ screenshots unchecked, slow_build has no time bound, and the examples only run.
 - Timing drives the set-up: the coil is sized from a timed 12-turn build and grown up to 40 turns. A machine too fast or too loaded fails the "running" checks rather than passing them. The race is the app's, the hole's job outlasting its reply and the export after it, and the test holds no fixed wait for it: every set-up call's job is followed to its end, and the hole's is read once, at the export (`app_wait {for: "job"}` with `timeout_s` 0).
 
 **Strength:** Strong — the running-job bookkeeping, the failure text and the replayed result are each checked exactly.
+
+## `test_cad_sheet_metal`
+`test_cad_sheet_metal.py` · Python
+
+**Tests:** The seven sheet-metal commands, `design_sheet_rule` and `solid_sheet_{base,flange,contour,hem,unfold,refold}`: the body each builds against closed forms, that the rule drives the features after it, that a flat pattern's cut is carried back into the folded part, and each refusal with the design left as it was.
+
+**Starts from:** `start(client)` on the Generic Klipper Printer, `reset_switches()`, `exact_numbers`. Each part makes its own `project_new` and `design_new`. O is `modeling_origin`; every position is written from O. B(a, b) is a sketch on XY with a rectangle from (0, 0) to (a, b), then `solid_sheet_base`. E(y, z) is the edge `body_describe` lists as a line from (0, y, z) to (a, y, z); it is picked by its ends, never by a written id.
+
+**Leaves:** the last part's design unsaved; `sheet.3mf` in the recent projects, in the test's temporary folder.
+
+**Decides by:** Exits 1 when any check fails. "State" is `design_describe` (feature types, body count, `undo_depth`) with `body_mass_properties` (volume, area, centre of mass) and the body's bbox. Volumes and areas within 1e-3, positions within 1e-4. Each command that succeeds raises `undo_depth` by exactly 1.
+
+- Default rule: t 2.5, R = t, K 0.44, hem gap 0.01. The setback of a bend is (R + t)·tan(angle/2), 5 at 90°.
+- base: B(100, 60). Volume 15000, area 12800, centre (50, 30, 1.25), bbox (0, 0, 0) to (100, 60, 2.5). With `flip` in a new design: the same volume, bbox z -2.5 to 0.
+- flange: B(100, 60), then `solid_sheet_flange {edges: E(0, 2.5), height: 20, angle: 90}`. Volume 18972.6216, area 16057.5497, centre (50, 23.9967, 3.5725), bbox (0, 0, 0) to (100, 60, 20), one body. `undo` gives the base again (15000); `redo` gives 18972.6216.
+  - 45°, height 15, new design: volume 18450.7769, area 15629.6370.
+  - `flip`, new design, edge E(0, 2.5): volume 18972.6216, bbox z -17.5 to 2.5.
+  - Four top edges of a 100 x 60 base in one call, height 25: volume 29666.2336, area 24980.0859, bbox (0, 0, 0) to (100, 60, 25), one body.
+  - Refused: `height: 4` on a fresh B(100, 60), `rebuild_failed`, "the flange height must be more than the bend setback"; `angle: 171`, `invalid_argument`. After each: volume 15000, the features and `undo_depth` as before.
+- contour: a sketch on XZ, lines (0, 0), (40, 0), (40, 30), (70, 30) (sketch +y is world +Z). `solid_sheet_contour {sketch, width: 50}`: volume 12097.6216, area 10412.0021, bbox (0, 0, 0) to (70, 50, 32.5).
+  - Refused: the lines (0, 0), (2, 0), (2, -30): "a contour line is too short for its bends"; the design has the sketch and no body.
+- hem: the flange part at height 20, then `solid_sheet_hem {edges: E(0, 20), length: 8}`. Volume 21334.7233, area 17994.4731, bbox top z 22.5 (to 1e-3), centre (50, 21.6988, 5.2641).
+  - Refused: `length: 2` on the same flange part, "the hem is too short for its fold"; volume stays 18972.6216.
+- rule: new design, `design_sheet_rule {thickness: 1.5, bend_radius: 3, k_factor: 0.33}`: one feature, no body. Then B(80, 50) and two flanges of 20 on E(0, 1.5) and E(50, 1.5) in one call: volume 10053.7167, area 13896.2985, bbox (0, 0, 0) to (80, 50, 20).
+  - A rule drives only the features after it: B(100, 60), then a rule of thickness 1 leaves the volume 15000; a second base from a sketch of 100 x 60 after it has volume 6000.
+  - `feature_edit` of the rule's `sm_thickness` rebuilds what follows it: new design, rule t 2.5, B(100, 60) = 15000, edit to 3 gives 18000.
+  - Refused: `thickness: 0` and `k_factor: 1.5`, each `invalid_argument`; feature list unchanged.
+- unfold: the flange part, `solid_sheet_unfold`. A bend becomes a strip of angle·(R + K·t) = 5.654867. Volume 18913.7167, bbox (0, -15.654867, 0) to (100, 60, 2.5), area 16009.2477, one body.
+  - Refused: on a fresh B(100, 60), "the body has no bends"; volume 15000.
+- refold, nothing cut: after that unfold, `solid_sheet_refold {unfold: <its index>}`: volume 18972.6216, area 16057.5497, bbox (0, 0, 0) to (100, 60, 20).
+  - With a cut: B(80, 50), flanges of 20 on E(0, 2.5) and E(50, 2.5), unfold, then a sketch on XY with the rectangle x 35 to 45, y -12 to 10 and `solid_extrude {operation: "cut", end: "through_all"}`, then refold. Volume 15800.3040, area 13610.3262, bbox (0, 0, 0) to (80, 50, 20), centre (40, 25.7743, 5.5311).
+  - Refused: `unfold: 0` (a Sketch feature), `invalid_argument`, "needs 'unfold': the index of an Unfold feature"; volume unchanged.
+- file: the rule part (10053.7167) is saved as `sheet.3mf`, then `project_new`, `project_open`: the same feature types, volume 10053.7167.
+
+**Not checked:**
+- The flat pattern's outline: only its volume, area and bbox.
+- Contour `flip`, hem on a flipped flange, corners of flanges at other than 90°.
+- Cuts made while flat that do not run along or across a bend.
+
+**Strength:** Strong: every body is held to a closed form, and every command has a refusal with its state read back.
+
+## `test_cad_print_check`
+`test_cad_print_check.py` · Python
+
+**Tests:** `body_print_check`: height, footprint, bed contact, overhang area and levels of a body, with an angle and a trial rotation, changing nothing.
+
+**Starts from:** `start(client)` on the Generic Klipper Printer, `reset_switches()`, `exact_numbers`, its own `project_new` and `design_new` per part; O is `modeling_origin`, (125, 125, 0). Part tee: a sketch on XY, a 10 x 10 square centred at sketch (0, 0), extruded 10; a sketch on that body's top face, a 30 x 30 square centred on the stem, extruded 5 joined. Part slant: a sketch on XZ (sketch +y is world +Z) with (-5, 0), (5, 0), (16.917536, 10), (-16.917536, 10), closed, extruded 20; its two side faces lean 50 degrees from vertical.
+
+**Leaves:** the last design unsaved.
+
+**Decides by:** Exits 1 when any check fails. Lengths ± 1e-3, areas ± 0.01 (measured on the display mesh, in floats).
+- tee, defaults: `height_mm` 15, `footprint_mm` [30, 30], `bed_contact_mm2` 100, `overhang_mm2` 800, `overhang_pct` 28.5714, `overhang_angle` 45, `solids` 1, `warnings` [], one level: z 10, area_mm2 800, min O - 15 and max O + 15 in x and y.
+- tee, `rotate: [180, 0, 0]`: height 15, bed contact 900, overhang 0, levels [].
+- After both: `design_describe` has the same features, `undo_depth` and `redo_depth` as before them, and `body_mass_properties` volume 5500: the trial rotation moved nothing.
+- slant, 45 degrees: bed contact 200, overhang 622.29, pct 32.12. slant, `overhang_angle: 60`: overhang 0, bed contact 200.
+- slant, `overhang_angle: 90`: overhang 0.\n- placed: a new design, `solid_extrude {width: 40, height: 20, distance: 5}`, `body_place {body: 0, rotate: {axis: "x", angle: 90}}`: height 20, footprint [40, 5], bed contact 200, overhang 0.\n- Refused, error code `invalid_argument`: `overhang_angle: 91`; `body: 7` ("no body 7"). After them `undo_depth` is unchanged.
+
+**Not checked:** `solids` above 1 and its warning; curved overhangs, whose area depends on the tessellation; levels beyond the sixth.
+
+**Strength:** Strong: planar fixtures, so every figure is a closed form.
+
+## `test_cad_curve_sweep`
+`test_cad_curve_sweep.py` · Python
+
+**Tests:** `construct_curve_3d`, a free 3D polyline used as a sweep path.
+
+**Starts from:** `start(client)` on the Generic Klipper Printer, `reset_switches()`, `exact_numbers`, its own `project_new` and `design_new` per part; O is `modeling_origin`, (125, 125, 0). The curve's points are written from O.
+
+**Leaves:** `curve.3mf` in a temporary folder.
+
+**Decides by:** Exits 1 when any check fails. Volumes ± 1e-2.
+- straight: `construct_curve_3d {points: [(0, 0, 0), (0, 0, 30)]}`: one feature of the curve's type, no body, `undo_depth` 1. A sketch on XY with a circle of radius 2 at its (0, 0), `solid_sweep` along the curve: one body, volume 376.9911 (pi 4 30), bbox z 0 to 30, x and y O ± 2 within 0.01 (the display mesh).
+- bent: `construct_curve_3d {points: [(0, 0, 0), (0, 0, 30), (20, 0, 50)]}` and the same sweep: one body, volume 732.4 within 5%, bbox reaching x O + 20 and z 50 from z 0.
+- undo: one `undo` (history design) takes the sweep away, a second the sketch, a third the curve; `redo` three times brings volume 376.9911 back.
+- file: save, `project_new`, open: the same feature types and volume 376.9911.
+- Refused on a new design, error code `invalid_argument`: one point; two equal points ("at least two distinct points"); points of two numbers ("[x, y, z]"). Each leaves no feature and `undo_depth` 0.
+
+**Not checked:** `smooth` and `closed` (no closed-form volume).
+
+**Strength:** Partial: the bent path is held to its reach and its volume only roughly.
+
+## `test_cad_named_dimensions`
+`test_cad_named_dimensions.py` · Python
+
+**Tests:** `sketch_name_dimension`; the name and bound expression read back by `sketch_list_constraints`; `feature_set_expression` with `field: "dim:<name>"` and `dim:<index>`.
+
+**Starts from:** `start(client)` on the Generic Klipper Printer, `reset_switches()`, `exact_numbers`, `project_new`, `design_new`; a committed XY sketch with a 20 x 10 rectangle at its (0, 0) and a distance `sketch_dimension` of 20 on its first line; extruded 5. I is the index of the distance item in `sketch_list_constraints {sketch: 0}`, picked by its type.
+
+**Leaves:** `dims.3mf` in a temporary folder.
+
+**Decides by:** Exits 1 when any check fails. Volume ± 1e-3.
+- `sketch_name_dimension {sketch: 0, index: I, name: "width"}`: reply sketch 0, index I, name "width"; the listed item has `name` "width" and no `expr`; volume 1000; `undo_depth` up 1.
+- `design_set_variable {name: "w", expr: "30"}`, `feature_set_expression {feature: 0, field: "dim:width", expr: "w"}`: the item's value 30 and `expr` "w"; volume 1500. `w` to "40": volume 2000. Binding `dim:<I>` to "25": volume 1250.
+- `name: ""` removes the name: the item has no `name`, volume stays 1250.
+- file: name it "width" again, save, `project_new`, open: name "width", volume 1250.
+- Refused with error code `invalid_argument`, each leaving the name "width", volume 1250 and `undo_depth` as before: `name: "12"` ("cannot be only digits"), `name: "a b"` ("letters, digits and _"), `index: 99` ("no dimension 99"), an index of a constraint of the rectangle that is not a dimension, if it lists one ("is not a dimension"), a second dimension of 10 on its second line named "width" ("already on dimension"). `feature_set_expression` with `field: "dim:nope"` is refused ("no dimension named 'nope'").
+- edit: the part with both distances, the second named `height` and bound to `h` = 12 (volume 1200); `sketch_edit`, `sketch_split` 0.35 of the way along the top line `sketch_describe` reports, `sketch_finish`: volume 1200, and the one named dimension is `height`, bound to `h`, value 12.
+- warnings: a new design with a 20 x 20 x 10 extrude: `design_describe` has no `feature_warnings`; a 10 x 10 sketch away from it extruded with `operation: "join"` is then listed, with a reason.
+
+**Not checked:** angle, radius and diameter dimensions; naming a dimension of the open sketch (committed sketches only).
+
+**Strength:** Strong: the binding is shown to drive geometry, by volume.
+
+## `test_cad_sketch_split`
+`test_cad_sketch_split.py` · Python
+
+**Tests:** `sketch_split`, a Split click in the open sketch: a line and an arc cut in two, the halves joined, a refused pick leaving the sketch as it was.
+
+**Starts from:** `start(client)` on the Generic Klipper Printer, `reset_switches()`, `exact_numbers`, `project_new`, `design_new`, `sketch_create` on XY; a line from (-10, 0) to (10, 0) held horizontal with `sketch_constrain`, and an arc about (0, 30), radius 5, from 0 to 180 degrees.
+
+**Leaves:** nothing.
+
+**Decides by:** Exits 1 when any check fails. Points to 1e-6.
+- `at: [4, 0]`: reply `entity` 0, `second` 2, two geometries; `sketch_describe` lists 3 entities, entity 0 from (-10, 0) to (4, 0) and entity 2 from (4, 0) to (10, 0); `sketch_list_constraints` holds one coincident between them and a horizontal on each.
+- `at: [0, 35]` on the arc: `entity` 1, the first half ends at (0, 35) and the second starts there.
+- Refused, error code `invalid_argument` unless noted, entities and constraints as before: a point away from every entity ("no sketch entity within"), `at` on an end of the line ("at an end of"), `tolerance: 0`, `at` that is not [x, y]; with no sketch open (asked first), `precondition`.
+
+**Not checked:** a split of a spline or an ellipse (refused as "split works on lines and arcs", only by the C++ test); constraints other than coincident and horizontal following a piece (C++ test).
+
+**Strength:** Strong for the geometry.
+
+## `test_cad_grid_snap`
+`test_cad_grid_snap.py` · Python
+
+**Tests:** `sketch_set_grid_snap`: with the snap on, a click that lands off the grid is placed on it; with it off, as clicked.
+
+**Starts from:** `cad_gui`'s `start()`, then a sketch on XY opened through the UI with the Point tool armed (`enter_sketch("p")`).
+
+**Leaves:** nothing.
+
+**Decides by:** Exits 1 when any check fails. Points to 1e-6.
+- `enabled: true, step: 5`: reply `grid_snap` true, `step` 5, `changed` true; again the same call: `changed` false. `enabled: false` without `step`: `step` still 5, `grid_snap` false.
+- Snap on at step 5: points clicked at (12.2, 7.9) and (31.1, 18.6) (`click_mm`) read back from `sketch_describe` at (10, 10) and (30, 20). Snap off: a third point clicked at (-17.3, -12.4) reads back within 0.6 of the click and not on the grid.
+- Refused with `invalid_argument`: no `enabled`, `enabled: "yes"`, `step: 0`, `step: -1`; the snap and step as before.
+
+**Not checked:** Shift bypassing the snap (the held key is not sent by the UI tools); a snap to an endpoint beating the grid.
+
+**Strength:** Strong for the placement; the clicks go through the real canvas.
+
+## `test_cad_dimension_views`
+`test_cad_dimension_views.py` · Python
+
+**Tests:** `design_show_dimensions`, the body's dimensions drawn over the viewport, and `sketch_show_dimension_names`, a sketch's dimensions labelled by name.
+
+**Starts from:** `cad_gui`'s `start()`. The body dimensions use a new design with `solid_extrude {width: 20, height: 20, distance: 10}`; the names use another new design with a sketch on XY of one line from (0, 0) to (20, 0), `sketch_dimension` distance 20 on it, finished.
+
+**Leaves:** nothing.
+
+**Decides by:** Exits 1 when any check fails.
+- `design_show_dimensions {show: true}` with the plate: `shown` true, `changed` true, `quotes` at least 3 (the overall X, Y and Z sizes); the Design view's screenshot differs from the one taken before, and `{show: false}` brings the view back to the first screenshot's pixels. A repeat of `{show: true}`: `changed` false. `undo_depth` of `design_describe` unchanged by all of it.
+- With no body (`design_new`): `{show: true}` is refused, code `precondition`; `{show: false}` succeeds with `quotes` 0. `{show: 1}` is refused, `invalid_argument`.
+- `sketch_name_dimension` names the committed sketch's dimension "width"; `sketch_edit` opens it; `sketch_show_dimension_names {show: true}`: `shown` true, `labelled` 1, and the sketch view's screenshot differs from the one with `{show: false}` (`labelled` 1 still, `changed` true).
+
+**Not checked:** which text the label shows (read from pixels only as "differs"); an expression-bound dimension (the C++ test sets labels directly); the click on a quote to edit its feature (not part of this command).
+
+**Strength:** Weak for the drawing (a screenshot differs, nothing reads the text); strong for the replies and the undo depth.
 
 ## `test_cad_commands`
 `test_cad_commands.py` · Python
