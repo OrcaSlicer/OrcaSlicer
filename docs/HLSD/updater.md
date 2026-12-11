@@ -329,8 +329,9 @@ The installer reports 0 for a finished install and three failure codes of its ow
 and 5 are unused. 2 means nothing was changed: the executable in a tree the run removes
 could not be opened for writing (running, or held by another program), the administrator
 prompt was declined, a recorded copy could not be started to be removed, a leftover
-`.stage` or `.old` of an older build could not be cleared, a `/D=` or `--uninstall` tree
-held `..`, or the wizard was closed before anything was removed. 3 means the tree changed
+`.stage` or `.old` of an older build could not be cleared, a `/D=` tree, a folder typed on
+the directory page or a tree read from a record held `..`, an `--uninstall` tree held `..`,
+or the wizard was closed before anything was removed. 3 means the tree changed
 and the new version is not in place: the recorded copy was removed, an uninstaller that
 started could not remove everything, a target uninstall was blocked after the old tree
 went, the extraction failed, or the wizard was closed after the removal. 4 means a
@@ -482,11 +483,14 @@ rebuild cheap.
   credentials installs into that account's profile: its tree, its entry, its shortcuts.
   The installer cannot tell that apart from an administrator installing for themselves.
 - Typing a folder outside the profile in an interactive install asks for the token
-  after the directory page and starts an elevated copy of the installer, which shows
-  its pages from the start: the wizard appears twice, the second time already on the
-  typed tree. A move away from a machine-wide copy elevates the same way. Declining
-  the prompt changes nothing and leaves the wizard on the directory page; a wizard
-  closed before the previous copy is removed reports 2.
+  after the directory page and starts an elevated copy of the installer. That copy
+  gets `--skip-intro`: it skips the Welcome and License pages the user already
+  answered and opens on the directory page, with Back disabled because Back would
+  skip the pages again and close as a finished install. The directory page is
+  therefore answered twice, the second time already on the typed tree. A move away
+  from a machine-wide copy elevates the same way. Declining the prompt changes
+  nothing and leaves the wizard on the directory page; a wizard closed before the
+  previous copy is removed reports 2.
 - An install that fails after the previous copy is removed leaves no application. The
   helper does not start one, and the next run writes the tree again.
 - An install that fails partway in a tree that still holds its old executable can leave
@@ -559,13 +563,14 @@ unit-tested without the release credentials:
   one Start menu shortcut, no per-user copy and no 2.5.x uninstall shortcut; the 2.5.3
   installer is downloaded and checked against its pinned SHA-256. It then asserts one
   Apps & features entry in the user's own hive with the right `InstallLocation` and no
-  machine entry at all, then upgrades over the same tree twice:
+  machine entry at all, then upgrades over the same tree three times:
   once with `uninstall.exe` held open, which must make the old copy impossible to remove
-  and leave the tree intact with exit 2, and once normally, which must replace the
-  payload and keep `data_dir`. It then uninstalls and asserts the payload and the entry
-  are gone while `data_dir` is kept. A machine entry written by a per-user install would
-  be a second OrcaSlicer in the installed-apps list, and nothing else on that machine
-  would say so.
+  and leave the tree intact with exit 2; once with the executable held open the way a
+  running copy holds it, which must fail the append-open probe and leave the tree intact
+  with exit 2; and once normally, which must replace the payload and keep `data_dir`. It
+  then uninstalls and asserts the payload and the entry are gone while `data_dir` is
+  kept. A machine entry written by a per-user install would be a second OrcaSlicer in
+  the installed-apps list, and nothing else on that machine would say so.
 
 What none of them covers is the install itself: Sparkle's verification and bundle swap,
 and Authenticode on Windows, need the release certificate and the DMG signing key on a
