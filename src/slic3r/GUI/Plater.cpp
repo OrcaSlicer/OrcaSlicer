@@ -17579,7 +17579,7 @@ void Plater::_calib_assign_filament(int filament_id)
     sidebar().obj_list()->update_filament_values_for_items(size_t(wxGetApp().filaments_cnt()));
 }
 
-void Plater::calib_pa(const Calib_Params& params, Ops::Prompts prompts)
+Plater::CalibrationOutcome Plater::calib_pa(const Calib_Params& params, Ops::Prompts prompts)
 {
     // ORCA-Belt: PA Line / PA Pattern have the belt plumbing in place
     // (belt kinematics in world-coordinates mode draws them on the belt surface)
@@ -17591,15 +17591,15 @@ void Plater::calib_pa(const Calib_Params& params, Ops::Prompts prompts)
             MessageDialog msg_dlg(nullptr, _L("PA Line and PA Pattern tests are not enabled yet on belt printers.\nPlease use the PA Tower method instead."),
                                   wxEmptyString, wxICON_WARNING | wxOK);
             msg_dlg.ShowModal();
-            return;
+            return CalibrationOutcome::Failed;
         }
     }
     const auto calib_pa_name = _L("Pressure Advance Test");
     if (new_project(prompts, /*silent=*/false, calib_pa_name) == wxID_CANCEL)
-        return;
+        return CalibrationOutcome::Cancelled;
     wxGetApp().mainframe->select_tab(TAB_ID_PREPARE);
     if (!_calib_select_filament(params.filament_id))
-        return;
+        return CalibrationOutcome::Failed;
     auto print_config = &wxGetApp().preset_bundle->prints.get_edited_preset().config;
     auto printer_config = &wxGetApp().preset_bundle->printers.get_edited_preset().config;
     print_config->set_key_value("overhang_reverse", new ConfigOptionBool(false));
@@ -17621,6 +17621,7 @@ void Plater::calib_pa(const Calib_Params& params, Ops::Prompts prompts)
     }
     _calib_assign_filament(params.filament_id);
     p->background_process.fff_print()->set_calib_params(params);
+    return CalibrationOutcome::Prepared;
 }
 
 void Plater::_calib_pa_pattern(const Calib_Params& params)
@@ -18077,9 +18078,14 @@ void adjust_settings_for_flowrate_calib(ModelObjectPtrs& objects, bool linear, i
 }
 
 // ORCA: Add pattern parameter
-void Plater::calib_flowrate(bool is_linear, int pass, InfillPattern pattern, int filament_id, int extruder_id, Ops::Prompts prompts) {
+Plater::CalibrationOutcome Plater::calib_flowrate(const Calib_Params& params, Ops::Prompts prompts) {
+    const bool          is_linear   = params.is_linear;
+    const int           pass        = params.pass;
+    const InfillPattern pattern     = params.pattern;
+    const int           filament_id = params.filament_id;
+    const int           extruder_id = params.extruder_id;
     if (pass != 1 && pass != 2)
-        return;
+        return CalibrationOutcome::Failed;
     wxString calib_name;
     if (is_linear) {
         calib_name = pass == 2 ? _L("Orca YOLO Flow Calibration - Perfectionist version") : _L("Orca YOLO Flow Calibration");
@@ -18087,11 +18093,11 @@ void Plater::calib_flowrate(bool is_linear, int pass, InfillPattern pattern, int
         calib_name = wxString::Format(_L("Flowrate Test - Pass%d"), pass);
 
     if (new_project(prompts, /*silent=*/false, calib_name) == wxID_CANCEL)
-        return;
+        return CalibrationOutcome::Cancelled;
 
     wxGetApp().mainframe->select_tab(TAB_ID_PREPARE);
     if (!_calib_select_filament(filament_id))
-        return;
+        return CalibrationOutcome::Failed;
 
     if (is_linear) {
         if (pass == 1)
@@ -18122,12 +18128,13 @@ void Plater::calib_flowrate(bool is_linear, int pass, InfillPattern pattern, int
     const std::vector<size_t> object_idx(boost::counting_iterator<size_t>(0), boost::counting_iterator<size_t>(model().objects.size()));
     changed_objects(object_idx);
     p->m_flowrate_calib = true;
+    return CalibrationOutcome::Prepared;
 }
 
 bool Plater::is_flowrate_calib() const { return p->m_flowrate_calib; }
 
 
-void Plater::calib_temp(const Calib_Params& params, Ops::Prompts prompts) {
+Plater::CalibrationOutcome Plater::calib_temp(const Calib_Params& params, Ops::Prompts prompts) {
     constexpr double base_temp_tower_nozzle_diameter = 0.4;
     constexpr double base_temp_tower_block_height = 10.0;
     constexpr int base_temp_tower_temp_step = 5;
@@ -18145,18 +18152,18 @@ void Plater::calib_temp(const Calib_Params& params, Ops::Prompts prompts) {
                                            (int) lround(params.start), (int) lround(params.end)),
                               _L("Temperature tower"), wxICON_ERROR | wxOK);
             dlg.ShowModal();
-            return;
+            return CalibrationOutcome::Failed;
         }
     }
 
     const auto calib_temp_name = _L("Nozzle temperature test");
     if (new_project(prompts, /*silent=*/false, calib_temp_name) == wxID_CANCEL)
-        return;
+        return CalibrationOutcome::Cancelled;
     wxGetApp().mainframe->select_tab(TAB_ID_PREPARE);
     if (!_calib_select_filament(params.filament_id))
-        return;
+        return CalibrationOutcome::Failed;
     if (params.mode != CalibMode::Calib_Temp_Tower)
-        return;
+        return CalibrationOutcome::Failed;
 
     // Belt printers build along the conveyor, not vertically — a tall tower cannot
     // be sliced. Instead lay a row of DISCRETE provini (one per temperature) along
@@ -18177,7 +18184,7 @@ void Plater::calib_temp(const Calib_Params& params, Ops::Prompts prompts) {
                 belt_calib_rotation_params(belt_angle_rad, belt_axis);
                 _calib_temp_belt_sectioned(params, std::abs(belt_angle_rad));
                 _calib_assign_filament(params.filament_id);
-                return;
+                return CalibrationOutcome::Prepared;
             }
             constexpr int    TEMP_STEP = 5;        // matches Temp_Calibration_Dlg
             // Shared geometry contract with the offline asset generator
@@ -18210,9 +18217,9 @@ void Plater::calib_temp(const Calib_Params& params, Ops::Prompts prompts) {
 
             const std::string asset = belt_temp_tower_asset(params);
             if (!boost::filesystem::exists(asset))   // refused above, before new_project()
-                return;
+                return CalibrationOutcome::Failed;
             if (!add_model(false, asset) || model().objects.empty())
-                return;
+                return CalibrationOutcome::Failed;
 
             // Place keel-first asset at the belt entry (designed Y = 0) so Z_gcode
             // starts at 0, centered laterally on the bed, resting on the conveyor.
@@ -18247,12 +18254,12 @@ void Plater::calib_temp(const Calib_Params& params, Ops::Prompts prompts) {
             changed_objects({ 0 });
             wxGetApp().get_tab(Preset::TYPE_FILAMENT)->update_dirty();
             wxGetApp().get_tab(Preset::TYPE_FILAMENT)->reload_config();
-            return;
+            return CalibrationOutcome::Prepared;
         }
     }
 
     if (!add_model(false, Slic3r::resources_dir() + "/calib/temperature_tower/temperature_tower.drc"))
-        return;
+        return CalibrationOutcome::Failed;
     auto printer_config = &wxGetApp().preset_bundle->printers.get_edited_preset().config;
     auto filament_config = &wxGetApp().preset_bundle->filaments.get_edited_preset().config;
     auto start_temp = lround(params.start);
@@ -18323,6 +18330,7 @@ void Plater::calib_temp(const Calib_Params& params, Ops::Prompts prompts) {
 
     _calib_assign_filament(params.filament_id);
     p->background_process.fff_print()->set_calib_params(params);
+    return CalibrationOutcome::Prepared;
 }
 
 // ORCA-Belt: sectioned temperature test. Each temperature gets its own block
@@ -18426,18 +18434,18 @@ void Plater::_calib_temp_belt_sectioned(const Calib_Params& params, double belt_
     p->background_process.fff_print()->set_calib_params(params);
 }
 
-void Plater::calib_max_vol_speed(const Calib_Params& params, Ops::Prompts prompts)
+Plater::CalibrationOutcome Plater::calib_max_vol_speed(const Calib_Params& params, Ops::Prompts prompts)
 {
     const auto calib_vol_speed_name = _L("Max volumetric speed test");
     if (new_project(prompts, /*silent=*/false, calib_vol_speed_name) == wxID_CANCEL)
-        return;
+        return CalibrationOutcome::Cancelled;
     wxGetApp().mainframe->select_tab(TAB_ID_PREPARE);
     if (!_calib_select_filament(params.filament_id))
-        return;
+        return CalibrationOutcome::Failed;
     if (params.mode != CalibMode::Calib_Vol_speed_Tower)
-        return;
+        return CalibrationOutcome::Failed;
     if (!add_model(false, Slic3r::resources_dir() + "/calib/volumetric_speed/SpeedTestStructure.drc"))
-        return;
+        return CalibrationOutcome::Failed;
 
     auto print_config = &wxGetApp().preset_bundle->prints.get_edited_preset().config;
     auto filament_config = &wxGetApp().preset_bundle->filaments.get_edited_preset().config;
@@ -18510,21 +18518,22 @@ void Plater::calib_max_vol_speed(const Calib_Params& params, Ops::Prompts prompt
     new_params.step  = params.step / mm3_per_mm;
 
     p->background_process.fff_print()->set_calib_params(new_params);
+    return CalibrationOutcome::Prepared;
 }
 
-void Plater::calib_retraction(const Calib_Params& params, Ops::Prompts prompts)
+Plater::CalibrationOutcome Plater::calib_retraction(const Calib_Params& params, Ops::Prompts prompts)
 {
     const auto calib_retraction_name = _L("Retraction");
     if (new_project(prompts, /*silent=*/false, calib_retraction_name) == wxID_CANCEL)
-        return;
+        return CalibrationOutcome::Cancelled;
     wxGetApp().mainframe->select_tab(TAB_ID_PREPARE);
     if (!_calib_select_filament(params.filament_id))
-        return;
+        return CalibrationOutcome::Failed;
     if (params.mode != CalibMode::Calib_Retraction_tower)
-        return;
+        return CalibrationOutcome::Failed;
 
     if (!add_model(false, Slic3r::resources_dir() + "/calib/retraction/retraction_tower.drc"))
-        return;
+        return CalibrationOutcome::Failed;
 
     auto print_config = &wxGetApp().preset_bundle->prints.get_edited_preset().config;
     auto filament_config = &wxGetApp().preset_bundle->filaments.get_edited_preset().config;
@@ -18578,21 +18587,22 @@ void Plater::calib_retraction(const Calib_Params& params, Ops::Prompts prompts)
     _calib_assign_filament(params.filament_id);
     _calib_apply_belt_mode();
     p->background_process.fff_print()->set_calib_params(params);
+    return CalibrationOutcome::Prepared;
 }
 
-void Plater::calib_VFA(const Calib_Params& params, Ops::Prompts prompts)
+Plater::CalibrationOutcome Plater::calib_VFA(const Calib_Params& params, Ops::Prompts prompts)
 {
     const auto calib_vfa_name = _L("VFA test");
     if (new_project(prompts, /*silent=*/false, calib_vfa_name) == wxID_CANCEL)
-        return;
+        return CalibrationOutcome::Cancelled;
     wxGetApp().mainframe->select_tab(TAB_ID_PREPARE);
     if (!_calib_select_filament(params.filament_id))
-        return;
+        return CalibrationOutcome::Failed;
     if (params.mode != CalibMode::Calib_VFA_Tower)
-        return;
+        return CalibrationOutcome::Failed;
 
     if (!add_model(false, Slic3r::resources_dir() + "/calib/vfa/vfa.drc"))
-        return;
+        return CalibrationOutcome::Failed;
     auto print_config = &wxGetApp().preset_bundle->prints.get_edited_preset().config;
     auto filament_config = &wxGetApp().preset_bundle->filaments.get_edited_preset().config;
     auto printer_config  = &wxGetApp().preset_bundle->printers.get_edited_preset().config;
@@ -18666,21 +18676,22 @@ void Plater::calib_VFA(const Calib_Params& params, Ops::Prompts prompts)
     Calib_Params calib_params = params;
     calib_params.vfa_layer_height = params.nozzle_based_resize ? layer_height : 0.0;
     p->background_process.fff_print()->set_calib_params(calib_params);
+    return CalibrationOutcome::Prepared;
 }
 
-void Plater::calib_input_shaping_freq(const Calib_Params& params, Ops::Prompts prompts)
+Plater::CalibrationOutcome Plater::calib_input_shaping_freq(const Calib_Params& params, Ops::Prompts prompts)
 {
     const auto calib_input_shaping_name = _L("Input shaping Frequency test");
     if (new_project(prompts, /*silent=*/false, calib_input_shaping_name) == wxID_CANCEL)
-        return;
+        return CalibrationOutcome::Cancelled;
     wxGetApp().mainframe->select_tab(TAB_ID_PREPARE);
     if (!_calib_select_filament(params.filament_id))
-        return;
+        return CalibrationOutcome::Failed;
     if (params.mode != CalibMode::Calib_Input_shaping_freq)
-        return;
+        return CalibrationOutcome::Failed;
 
     if (!add_model(false, Slic3r::resources_dir() + (params.test_model < 1 ? "/calib/input_shaping/ringing_tower.drc" : "/calib/input_shaping/fast_tower_test.drc")))
-        return;
+        return CalibrationOutcome::Failed;
     if (params.test_model < 1)
         belt_calib_flip_ringing_tower(model());
     auto print_config = &wxGetApp().preset_bundle->prints.get_edited_preset().config;
@@ -18738,21 +18749,22 @@ void Plater::calib_input_shaping_freq(const Calib_Params& params, Ops::Prompts p
     _calib_assign_filament(params.filament_id);
     _calib_apply_belt_mode();
     p->background_process.fff_print()->set_calib_params(params);
+    return CalibrationOutcome::Prepared;
 }
 
-void Plater::calib_input_shaping_damp(const Calib_Params& params, Ops::Prompts prompts)
+Plater::CalibrationOutcome Plater::calib_input_shaping_damp(const Calib_Params& params, Ops::Prompts prompts)
 {
     const auto calib_input_shaping_name = _L("Input shaping Damping test");
     if (new_project(prompts, /*silent=*/false, calib_input_shaping_name) == wxID_CANCEL)
-        return;
+        return CalibrationOutcome::Cancelled;
     wxGetApp().mainframe->select_tab(TAB_ID_PREPARE);
     if (!_calib_select_filament(params.filament_id))
-        return;
+        return CalibrationOutcome::Failed;
     if (params.mode != CalibMode::Calib_Input_shaping_damp)
-        return;
+        return CalibrationOutcome::Failed;
 
     if (!add_model(false, Slic3r::resources_dir() + (params.test_model < 1 ? "/calib/input_shaping/ringing_tower.drc" : "/calib/input_shaping/fast_tower_test.drc")))
-        return;
+        return CalibrationOutcome::Failed;
     if (params.test_model < 1)
         belt_calib_flip_ringing_tower(model());
     auto print_config = &wxGetApp().preset_bundle->prints.get_edited_preset().config;
@@ -18809,24 +18821,25 @@ void Plater::calib_input_shaping_damp(const Calib_Params& params, Ops::Prompts p
     _calib_assign_filament(params.filament_id);
     _calib_apply_belt_mode();
     p->background_process.fff_print()->set_calib_params(params);
+    return CalibrationOutcome::Prepared;
 }
 
-void Plater::Calib_Cornering(const Calib_Params& params, Ops::Prompts prompts)
+Plater::CalibrationOutcome Plater::Calib_Cornering(const Calib_Params& params, Ops::Prompts prompts)
 {
     const auto Calib_Cornering = _L("Cornering test");
     if (new_project(prompts, /*silent=*/false, Calib_Cornering) == wxID_CANCEL)
-        return;
+        return CalibrationOutcome::Cancelled;
     wxGetApp().mainframe->select_tab(TAB_ID_PREPARE);
     if (!_calib_select_filament(params.filament_id))
-        return;
+        return CalibrationOutcome::Failed;
     if (params.mode != CalibMode::Calib_Cornering)
-        return;
+        return CalibrationOutcome::Failed;
 
     const std::string cornering_model_path = params.test_model == 0
         ? "/calib/input_shaping/ringing_tower.drc"
         : (params.test_model == 1 ? "/calib/input_shaping/fast_tower_test.drc" : "/calib/cornering/SCV-V2.drc");
     if (!add_model(false, Slic3r::resources_dir() + cornering_model_path))
-        return;
+        return CalibrationOutcome::Failed;
     if (params.test_model == 0)
         belt_calib_flip_ringing_tower(model());
     auto print_config = &wxGetApp().preset_bundle->prints.get_edited_preset().config;
@@ -18881,6 +18894,7 @@ void Plater::Calib_Cornering(const Calib_Params& params, Ops::Prompts prompts)
     _calib_assign_filament(params.filament_id);
     _calib_apply_belt_mode();
     p->background_process.fff_print()->set_calib_params(params);
+    return CalibrationOutcome::Prepared;
 }
 
 BuildVolume_Type Plater::get_build_volume_type() const { return p->bed.get_build_volume_type(); }

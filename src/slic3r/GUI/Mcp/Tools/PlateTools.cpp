@@ -15,6 +15,7 @@
 #include "slic3r/GUI/Mcp/UiInspector.hpp"
 #include "slic3r/GUI/ActionRegistry.hpp"
 #include "slic3r/GUI/calib_dlg.hpp"
+#include "slic3r/GUI/CalibrationRegistry.hpp"
 #include "slic3r/GUI/CommandCatalog.hpp"
 #include "slic3r/GUI/CommandTypes.hpp"
 #include "slic3r/GUI/FilamentMapPanel.hpp"
@@ -59,6 +60,7 @@
 #include "libvgcode/include/Types.hpp"
 #include "libvgcode/include/Viewer.hpp"
 
+#include <slic3r/GUI/CalibrationInterface.hpp>
 #include <wx/defs.h>
 #include <wx/event.h>
 #include <wx/gdicmn.h>
@@ -1358,7 +1360,7 @@ Calib_Params calib_params_from_args(const json& args, const DynamicPrintConfig& 
     const auto*  extruder_type = printer.option<ConfigOptionEnumsGeneric>("extruder_type");
     const bool   bowden        = extruder_type != nullptr && !extruder_type->values.empty() && extruder_type->values.front() == int(etBowden);
     const bool   rrf           = is_rrf(printer);
-    Calib_Params p             = calib_default_params(mode, printer, bowden);
+    Calib_Params p             = calibration_default_params(mode, printer, bowden);
     if (mode == CalibMode::Calib_Input_shaping_freq) {
         if (rrf && (args.contains("start_y") || args.contains("end_y")))
             throw ToolFailure("RepRapFirmware takes one frequency range for both axes; leave start_y and end_y out");
@@ -1427,7 +1429,7 @@ Calib_Params calib_params_from_args(const json& args, const DynamicPrintConfig& 
                               " firmware: " + boost::algorithm::join(types, ", "));
     }
 
-    if (const CalibParamsError error = check_calib_params(p, printer); error != CalibParamsError::None)
+    if (const CalibParamsError error = check_calibration_params(p, printer); error != CalibParamsError::None)
         throw ToolFailure(calib_rule(error, p, printer));
     if (mode == CalibMode::Calib_Cornering && p.end > cornering_end_limits(printer).second)
         warnings.push_back("end " + num(p.end) + " is above " + num(cornering_end_limits(printer).second) + ": high values may cause layer shifts");
@@ -1592,27 +1594,16 @@ void register_plate_tools(CommandCatalog& catalog)
                 const DynamicPrintConfig process_before = bundle.prints.get_edited_preset().config;
                 const DynamicPrintConfig filament_before = bundle.filaments.get_edited_preset().config;
                 const DynamicPrintConfig printer_before = bundle.printers.get_edited_preset().config;
-                switch (params.mode) {
-                case CalibMode::Calib_Temp_Tower: plater.calib_temp(params, Ops::Prompts::Skip); break;
-                case CalibMode::Calib_Vol_speed_Tower: plater.calib_max_vol_speed(params, Ops::Prompts::Skip); break;
-                case CalibMode::Calib_PA_Tower:
-                case CalibMode::Calib_PA_Line:
-                case CalibMode::Calib_PA_Pattern: plater.calib_pa(params, Ops::Prompts::Skip); break;
-                case CalibMode::Calib_Flow_Rate: {
+
+                // Flow ratio's dialog selections live in Calib_Params; Plater::calib_flowrate reads them from there.
+                if (params.mode == CalibMode::Calib_Flow_Rate) {
                     const std::string method = arg_string(args, "method", "yolo");
-                    plater.calib_flowrate(method == "yolo" || method == "yolo_perfectionist",
-                                          method == "pass2" || method == "yolo_perfectionist" ? 2 : 1,
-                                          arg_string(args, "top_surface_pattern") == "monotonic" ? ipMonotonic : ipArchimedeanChords,
-                                          params.filament_id, params.extruder_id, Ops::Prompts::Skip);
-                    break;
+                    params.is_linear = method == "yolo" || method == "yolo_perfectionist";
+                    params.pass      = method == "pass2" || method == "yolo_perfectionist" ? 2 : 1;
+                    params.pattern   = arg_string(args, "top_surface_pattern") == "monotonic" ? ipMonotonic : ipArchimedeanChords;
                 }
-                case CalibMode::Calib_Retraction_tower: plater.calib_retraction(params, Ops::Prompts::Skip); break;
-                case CalibMode::Calib_VFA_Tower: plater.calib_VFA(params, Ops::Prompts::Skip); break;
-                case CalibMode::Calib_Input_shaping_freq: plater.calib_input_shaping_freq(params, Ops::Prompts::Skip); break;
-                case CalibMode::Calib_Input_shaping_damp: plater.calib_input_shaping_damp(params, Ops::Prompts::Skip); break;
-                case CalibMode::Calib_Cornering: plater.Calib_Cornering(params, Ops::Prompts::Skip); break;
-                default: break;
-                }
+                if (const Calibration* calibration = find_calibration(params.mode))
+                    calibration->prepare(plater, params, Ops::Prompts::Skip);
 
                 json presets_changed = json::object();
                 const auto changed_preset = [&presets_changed](const char* type, const PresetCollection& presets, const DynamicPrintConfig& config_before) {
@@ -1664,23 +1655,24 @@ void register_plate_tools(CommandCatalog& catalog)
         const char* title;
         const char* icon;
         const char* test;
-        CalibKind   kind;
+        const char* id;
     };
     // Titles are L("...")-marked here so xgettext extracts them.
     static const CalibrationMenuItem calibration_menu_items[] = {
-        {"calib_temperature", L("Temperature Calibration"), "param_temperature", "temperature", CalibKind::Temperature},
+        {"calib_temperature", L("Temperature Calibration"), "param_temperature", "temperature", "orca.calibration.temperature"},
         {"calib_max_volumetric", L("Max Volumetric Speed Calibration"), "param_volumetric_speed", "max_volumetric",
-         CalibKind::MaxVolumetric},
+         "orca.calibration.max_volumetric"},
         {"calib_pressure_advance", L("Pressure Advance Calibration"), "param_flow_ratio_and_pressure_advance", "pressure_advance",
-         CalibKind::PressureAdvance},
-        {"calib_flow_ratio", L("Flow Ratio Calibration"), "param_flow_ratio_and_pressure_advance", "flow_ratio", CalibKind::FlowRatio},
-        {"calib_retraction", L("Retraction Calibration"), "param_retraction", "retraction", CalibKind::Retraction},
-        {"calib_cornering", L("Cornering Calibration"), "param_precision", "cornering", CalibKind::Cornering},
+         "orca.calibration.pressure_advance"},
+        {"calib_flow_ratio", L("Flow Ratio Calibration"), "param_flow_ratio_and_pressure_advance", "flow_ratio",
+         "orca.calibration.flow_ratio"},
+        {"calib_retraction", L("Retraction Calibration"), "param_retraction", "retraction", "orca.calibration.retraction"},
+        {"calib_cornering", L("Cornering Calibration"), "param_precision", "cornering", "orca.calibration.cornering"},
         {"calib_input_shaping_freq", L("Input Shaping Frequency Calibration"), "param_resonance_avoidance", "input_shaping_freq",
-         CalibKind::InputShapingFreq},
+         "orca.calibration.input_shaping.frequency"},
         {"calib_input_shaping_damp", L("Input Shaping Damping Calibration"), "param_resonance_avoidance", "input_shaping_damp",
-         CalibKind::InputShapingDamp},
-        {"calib_vfa", L("VFA Calibration"), "param_speed", "vfa", CalibKind::VFA},
+         "orca.calibration.input_shaping.damping"},
+        {"calib_vfa", L("VFA Calibration"), "param_speed", "vfa", "orca.calibration.vfa"},
     };
     calibration.actions = json::array();
     for (const CalibrationMenuItem& item : calibration_menu_items)
@@ -1692,7 +1684,7 @@ void register_plate_tools(CommandCatalog& catalog)
         const std::string test = action_args.at("test");
         for (const CalibrationMenuItem& item : calibration_menu_items)
             if (test == item.test)
-                return MenuItems::calib(item.kind);
+                return MenuItems::calib(item.id);
         return AppActionRunResult{AppActionRunResult::Level::Error, from_u8("Unknown test \"" + test + "\""), false};
     }));
 
