@@ -209,7 +209,7 @@ bool Layer::is_perimeter_compatible(const Print& print, const PrintRegion& a, co
     // with the settings of the region with the densest infill, which of two may be either, so the extra wall counts
     // where either region has it on with some infill. Filament ids are one-based, while get_extruder_id() takes a
     // zero-based one. Two regions that share walls with a third need not share them with each other, so
-    // make_perimeters() puts a region in one group only.
+    // make_perimeters() puts a region in one group only, of regions that can each share walls with it.
     const auto same_overhang_speedup_at = [&](int filament_id) {
         const size_t nozzle = print.get_extruder_id(std::max(filament_id, 1) - 1);
         return (!config.enable_overhang_speed.get_at(nozzle) && !other_config.enable_overhang_speed.get_at(nozzle)) ||
@@ -485,9 +485,11 @@ void Layer::make_perimeters()
 	        // find compatible regions
 	        LayerRegionPtrs layerms;
 	        layerms.push_back(*layerm);
-	        // Orca: A region already in an earlier group stays there. is_perimeter_compatible() leaves out settings
-	        // where they change nothing, so a region may share walls with two regions that do not share them with each
-	        // other. In both of their groups it would get its walls twice, or lose them.
+	        // Orca: A region joins a group only if it can share walls with each region in it, and a region already in
+	        // an earlier group stays there. is_perimeter_compatible() leaves out settings where they change nothing, so
+	        // a region may share walls with two regions that cannot share them with each other. In a group with all
+	        // three, the walls of one of the two could be generated with the settings of the other; in both of their
+	        // groups, the region would get its walls twice, or lose them.
 	        for (LayerRegionPtrs::const_iterator it = layerm + 1; it != m_regions.end(); ++it)
 	            if (! (*it)->slices.empty() && ! done[it - m_regions.begin()]) {
 		            LayerRegion* other_layerm = *it;
@@ -498,7 +500,10 @@ void Layer::make_perimeters()
                     // this is a no-op for every other configuration.
                     if (this_region.gradient_volume_id() != other_region.gradient_volume_id())
                         continue;
-                    if (is_perimeter_compatible(*m_object->print(), this_region, other_region))
+                    const auto can_share_walls = [&](const LayerRegion *member) {
+                        return is_perimeter_compatible(*m_object->print(), member->region(), other_region);
+                    };
+                    if (std::all_of(layerms.begin(), layerms.end(), can_share_walls))
                     {
                         clear_generated_extrusions(other_layerm);
                         layerms.push_back(other_layerm);
