@@ -373,7 +373,7 @@ TEST_CASE("One prime tower uses per-tool heights on a fine object grid", "[Extru
     REQUIRE(coarse_moves > 0);
 }
 
-TEST_CASE("A late tool builds its tower column as the model rises", "[ExtruderLayerHeight][WipeTower]")
+TEST_CASE("Tower columns stay supported before and between model uses", "[ExtruderLayerHeight][WipeTower]")
 {
     auto config = layer_config();
     config.set_deserialize_strict({{"enable_prime_tower", "1"}, {"wipe_tower_type", "type2"},
@@ -385,6 +385,12 @@ TEST_CASE("A late tool builds its tower column as the model rises", "[ExtruderLa
     init_print({make_cube(8., 8., 2.1)}, print, model, config);
     auto *object = model.objects.front();
     object->volumes.front()->config.set_key_value("extruder", new ConfigOptionInt(1));
+    const bool used_at_base = GENERATE(false, true);
+    if (used_at_base) {
+        TriangleMesh foot = make_cube(4., 4., 0.5);
+        foot.translate(10., 0., 0.);
+        object->add_volume(std::move(foot))->config.set_key_value("extruder", new ConfigOptionInt(2));
+    }
     TriangleMesh chimney = make_cube(4., 4., 1.);
     chimney.translate(0., 0., 2.1);
     object->add_volume(std::move(chimney))->config.set_key_value("extruder", new ConfigOptionInt(2));
