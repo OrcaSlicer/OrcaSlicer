@@ -69,6 +69,7 @@ namespace Slic3r {
 struct PlateData;
 typedef std::vector<PlateData*> PlateDataPtrs;
 struct PublishedMaterialEntry;
+struct PublishedSelection;
 class TriangleMesh;
 namespace Search {
 class OptionsSearcher;
@@ -685,8 +686,15 @@ public:
     // as they are, and the signed-in account is not added as the designer. False when the write fails.
     bool export_3mf_copy(const boost::filesystem::path& output_path);
     // Export a "published" 3MF embedding the author-selected settings in the file metadata; a
-    // pure export that leaves the in-memory project untouched.
-    int  export_published_3mf(const std::vector<std::string>& published_keys, const std::vector<Slic3r::PublishedMaterialEntry>& material_keys);
+    // pure export that leaves the in-memory project untouched. This form asks for the file with a
+    // save dialog; it returns the path written, empty when nothing was, and `error` says why when
+    // the write failed (no message box).
+    std::string export_published_3mf(const Slic3r::PublishedSelection& selection, std::string* error = nullptr);
+    // The same write to `path`, with no dialog and no message box: 0 on success, else 1 with the
+    // reason in `error`. `notices` gets one line per slot whose printer variant its filament does not
+    // define (the file still carries the value the slot prints with).
+    int export_published_3mf_to(const std::string& path, const Slic3r::PublishedSelection& selection,
+                                std::string* error = nullptr, std::vector<std::string>* notices = nullptr);
     // Session-level stash of the last published selection, seeded into the Publish dialog on
     // open and written on publish or on loading a published 3MF
     bool get_pending_published(std::vector<std::string>& out_keys, std::vector<Slic3r::PublishedMaterialEntry>& out_material, bool& out_legacy_process) const;
@@ -985,9 +993,11 @@ public:
     PartPlateList& get_partplate_list();
     void validate_current_plate(bool& model_fits, bool& validate_error);
     // Rebuild the missing-plugin sets from the active presets and (re)show/close their notifications.
-    // Returns true when slicing must be blocked (a referenced plugin is still missing); sets
-    // *block_toggled when the blocked state changed since the previous call (so the caller can refresh
-    // the Slice button). Helper for validate_current_plate and the reslice() gate.
+    // Returns true when slicing must be blocked: a plugin referenced by the process or filament
+    // preset is missing, inactive or broken. A printer preset's plugins (printer agent, printer
+    // assets) only notify. Sets *block_toggled when the blocked state changed since the previous call
+    // (so the caller can refresh the Slice button). Helper for validate_current_plate and the reslice()
+    // gate.
     bool refresh_missing_plugin_block(bool* block_toggled = nullptr);
     // Re-run plate validation when a plugin finishes loading, but only while a missing-plugin
     // notification is active, so it clears automatically once the required plugin is available.
@@ -1003,8 +1013,10 @@ public:
     // dialog; the loads run on a background worker that re-validates the plate once they settle, so
     // the notification clears (or flips to broken if the plugin lacks the capability).
     void enable_inactive_plugins(const std::vector<std::string>& refs);
-    // True when the active preset references plugins that are missing and not yet acknowledged, as
-    // of the last validate_current_plate. Other slice-ready writers consult this to stay consistent.
+    // True when a plugin referenced by the active process or filament preset is missing, inactive or
+    // broken, as of the last refresh of the missing-plugin sets. A printer preset's plugins are
+    // reported but never block. Other slice-ready writers consult this to stay consistent with
+    // validate_current_plate's gate.
     bool plugins_block_slicing() const;
     //BBS: select the plate by index
     int select_plate(int plate_index, bool need_slice = false);
