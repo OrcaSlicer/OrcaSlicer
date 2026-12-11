@@ -65,9 +65,6 @@
 	"filament_flow_ratio": [
 		"1"
 	],
-	"filament_shrink": [
-		"99.501%"
-	],
 	"temperature_vitrification": [
 		"70"
 	],
