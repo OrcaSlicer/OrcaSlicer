@@ -367,6 +367,13 @@ namespace GUI {
 
 class MainFrame;
 
+namespace {
+// Copies the updater helper into its cache; defined with the updater below. Declared
+// here so on_init can start it on a worker thread.
+std::string extract_updater_helper();
+std::string extract_updater_helper_from(const fs::path& exe_dir, const fs::path& helper_dir);
+} // namespace
+
 // The OrcaCloud agent behind the shared NetworkAgent, or null when networking/OrcaCloud is not
 // available (e.g. stealth mode or the network plugin still loading).
 static std::shared_ptr<OrcaCloudServiceAgent> get_orca_cloud_agent(NetworkAgent* agent)
@@ -3573,6 +3580,23 @@ bool GUI_App::on_init_inner()
         // a previous session downloaded.
         set_updater_cache_dir(update_cache_dir());
         set_updater_install_root(app_install_root());
+#ifdef _WIN32
+        // The first extraction after an update copies the helper and the libraries it
+        // imports. None of that needs the UI thread, so do it while the window is coming
+        // up; the update paths take the result. Later starts find the copy in place.
+        try {
+            // The paths are captured: the cache directory globals are set again later
+            // on the UI thread, and the worker must not read them while that happens.
+            const std::string updater_exe   = app_exe_path();
+            const std::string updater_cache = updater_helper_dir();
+            m_updater_helper_future        = std::async(std::launch::async, [updater_exe, updater_cache] {
+                return extract_updater_helper_from(fs::path(updater_exe).parent_path(), fs::path(updater_cache));
+            });
+        } catch (const std::exception& e) {
+            // The paths below extract it themselves; the background copy is only a head start.
+            BOOST_LOG_TRIVIAL(warning) << "Could not prepare the updater helper in the background: " << e.what();
+        }
+#endif
         Bind(EVT_SLIC3R_VERSION_ONLINE, [this](const wxCommandEvent& evt) {
             if (this->plater_ == nullptr || !m_update_candidate.available)
                 return;
@@ -6909,9 +6933,9 @@ std::vector<fs::path> updater_helper_candidates(const fs::path& exe_dir)
 
 // The copy extract_updater_helper() left in the cache, if any. Preferred, because a prefetch
 // helper may still run from it and Windows cannot replace a running binary.
-std::string extracted_updater_helper()
+std::string extracted_updater_helper(const fs::path& helper_dir)
 {
-    for (const fs::path& candidate : updater_helper_candidates(fs::path(updater_helper_dir()))) {
+    for (const fs::path& candidate : updater_helper_candidates(helper_dir)) {
         boost::system::error_code ec;
         if (fs::is_regular_file(candidate, ec))
             return candidate.string();
@@ -6919,11 +6943,101 @@ std::string extracted_updater_helper()
     return {};
 }
 
+// A short fingerprint of the helper, so a later start can tell that the copy in the cache
+// is the one it would write anyway.
+std::string helper_source_stamp(const fs::path& source)
+{
+    boost::system::error_code ec;
+    const auto              size = fs::file_size(source, ec);
+    if (ec)
+        return {};
+    const auto time = fs::last_write_time(source, ec);
+    if (ec)
+        return {};
+    return std::to_string(size) + "-" + std::to_string(static_cast<long long>(time));
+}
+
+std::string read_helper_stamp(const fs::path& path)
+{
+    boost::nowide::ifstream in(path.string());
+    if (!in)
+        return {};
+    std::string stamp;
+    std::getline(in, stamp);
+    return stamp;
+}
+
+void write_helper_stamp(const fs::path& path, const std::string& stamp)
+{
+    boost::nowide::ofstream out(path.string(), std::ios::trunc);
+    if (out)
+        out << stamp;
+}
+
+#ifdef _WIN32
+// Adds to `names` every DLL beside `exe_dir` that `binary` imports, directly or through
+// another of those DLLs. The images are mapped as data, so nothing runs and no dependency
+// is resolved; a DLL Windows owns is left to Windows. The helper shares this tree with the
+// whole application, and OrcaSlicer.dll alone is hundreds of megabytes it never loads.
+void collect_imported_dlls(const fs::path& binary, const fs::path& exe_dir, std::set<std::string>& names,
+                           std::set<std::string>& visited)
+{
+    std::string key = binary.filename().string();
+    boost::algorithm::to_lower(key);
+    if (!visited.insert(key).second)
+        return;
+
+    HMODULE module = ::LoadLibraryExW(binary.c_str(), nullptr, LOAD_LIBRARY_AS_IMAGE_RESOURCE);
+    if (module == nullptr)
+        return;
+    struct FreeModule
+    {
+        HMODULE module;
+        ~FreeModule() { ::FreeLibrary(module); }
+    } free_module{ module };
+
+    const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(module);
+    if (dos->e_magic != IMAGE_DOS_SIGNATURE)
+        return;
+    const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS*>(reinterpret_cast<const char*>(module) + dos->e_lfanew);
+    if (nt->Signature != IMAGE_NT_SIGNATURE)
+        return;
+
+    auto name_at = [module](DWORD rva) -> std::string {
+        return rva == 0 ? std::string() : std::string(reinterpret_cast<const char*>(module) + rva);
+    };
+    std::vector<std::string> imported;
+    const auto&              import_dir = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];
+    if (import_dir.VirtualAddress != 0 && import_dir.Size >= sizeof(IMAGE_IMPORT_DESCRIPTOR)) {
+        const auto* descriptor = reinterpret_cast<const IMAGE_IMPORT_DESCRIPTOR*>(
+            reinterpret_cast<const char*>(module) + import_dir.VirtualAddress);
+        for (; descriptor->Name != 0; ++descriptor)
+            imported.push_back(name_at(descriptor->Name));
+    }
+    const auto& delay_dir = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_DELAY_IMPORT];
+    if (delay_dir.VirtualAddress != 0 && delay_dir.Size >= sizeof(IMAGE_DELAYLOAD_DESCRIPTOR)) {
+        const auto* descriptor = reinterpret_cast<const IMAGE_DELAYLOAD_DESCRIPTOR*>(
+            reinterpret_cast<const char*>(module) + delay_dir.VirtualAddress);
+        for (; descriptor->DllNameRVA != 0; ++descriptor)
+            // The descriptor is RVA-based in every image built here, as IatHook assumes.
+            imported.push_back(name_at(descriptor->DllNameRVA));
+    }
+
+    for (const std::string& name : imported) {
+        const fs::path beside = exe_dir / name;
+        boost::system::error_code ec;
+        if (!fs::is_regular_file(beside, ec))
+            continue;
+        names.insert(name);
+        collect_imported_dlls(beside, exe_dir, names, visited);
+    }
+}
+#endif
+
 // Copies the helper into the updater cache so it outlives the application, and returns the
 // path to launch. Empty when no helper was found or the copy failed.
-std::string extract_updater_helper()
+std::string extract_updater_helper_from(const fs::path& exe_dir, const fs::path& helper_dir)
 {
-    const fs::path exe_dir = fs::path(app_exe_path()).parent_path();
     if (exe_dir.empty())
         return {};
 
@@ -6939,7 +7053,6 @@ std::string extract_updater_helper()
         return {};
 
     try {
-        const fs::path helper_dir = fs::path(updater_helper_dir());
         fs::create_directories(helper_dir);
 
         // A packaged install ships the helper in an `updater/` folder that also carries
@@ -6947,6 +7060,23 @@ std::string extract_updater_helper()
         const bool     ships_in_folder = source.parent_path().filename() == "updater";
         const fs::path source_tree     = ships_in_folder ? source.parent_path() : source;
         const fs::path target          = helper_dir / source_tree.filename();
+
+        fs::path binary = target;
+        if (ships_in_folder)
+            binary /= source.filename();
+#ifdef __APPLE__
+        if (target.extension() == ".app")
+            binary = target / "Contents/MacOS/OrcaSlicerUpdater";
+#endif
+
+        // The helper only changes when the application is updated. The stamp makes every
+        // later start reuse the copy instead of rewriting it, and the DLLs beside it,
+        // which happened on every start until a download was verified.
+        const fs::path    stamp_file = helper_dir / (target.filename().string() + ".source");
+        const std::string stamp      = helper_source_stamp(source);
+        if (!stamp.empty() && read_helper_stamp(stamp_file) == stamp && fs::is_regular_file(binary))
+            return binary.string();
+
         if (fs::exists(target)) {
             boost::system::error_code remove_ec;
             fs::remove_all(target, remove_ec);
@@ -6954,7 +7084,7 @@ std::string extract_updater_helper()
                 // Usually a prefetch helper still running from the copy, or a root-owned one an
                 // elevated install left behind. It is the same build with the same pins, so
                 // reuse it instead of reporting the updater as missing.
-                const std::string existing = extracted_updater_helper();
+                const std::string existing = extracted_updater_helper(helper_dir);
                 if (!existing.empty()) {
                     BOOST_LOG_TRIVIAL(warning) << "Could not replace the updater helper at " << target.string() << ": "
                                                << remove_ec.message() << "; using the copy already extracted at "
@@ -6968,34 +7098,53 @@ std::string extract_updater_helper()
         }
         fs::copy(source_tree, target, fs::copy_options::recursive | fs::copy_options::overwrite_existing);
 
+        bool complete = true;
 #ifdef _WIN32
         // The helper folder carries its own libraries, but wxWidgets lives beside the
-        // executable. Copy the DLLs too, or the helper cannot start once the install
-        // tree is renamed. Nothing to do when the helper already sits beside the exe.
+        // executable. Copy the DLLs it loads too, or the helper cannot start once the
+        // install tree is renamed. Nothing to do when the helper already sits beside the exe.
         if (ships_in_folder) {
-            boost::system::error_code iter_ec;
-            for (fs::directory_iterator it(exe_dir, iter_ec), end; !iter_ec && it != end; it.increment(iter_ec)) {
-                const fs::path file = it->path();
-                if (file.extension() != ".dll")
-                    continue;
+            std::set<std::string> imported;
+            std::set<std::string> visited;
+            collect_imported_dlls(source, exe_dir, imported, visited);
+
+            std::vector<fs::path> libraries;
+            if (!imported.empty()) {
+                for (const std::string& name : imported)
+                    libraries.push_back(exe_dir / name);
+            } else {
+                // The import tables could not be read: copy all of them, as before, rather
+                // than leave the helper without a library.
+                boost::system::error_code iter_ec;
+                for (fs::directory_iterator it(exe_dir, iter_ec), end; !iter_ec && it != end; it.increment(iter_ec)) {
+                    const fs::path file = it->path();
+                    if (file.extension() == ".dll")
+                        libraries.push_back(file);
+                }
+                if (iter_ec)
+                    BOOST_LOG_TRIVIAL(warning) << "Could not read " << exe_dir.string()
+                                               << " for the updater helper's libraries: " << iter_ec.message();
+            }
+
+            for (const fs::path& file : libraries) {
                 boost::system::error_code copy_ec;
                 fs::copy_file(file, target / file.filename(), fs::copy_options::overwrite_existing, copy_ec);
-                if (copy_ec)
+                if (copy_ec) {
+                    complete = false;
                     BOOST_LOG_TRIVIAL(warning) << "Could not copy " << file.string() << " next to the updater helper: "
                                                << copy_ec.message();
+                }
             }
-            if (iter_ec)
-                BOOST_LOG_TRIVIAL(warning) << "Could not read " << exe_dir.string()
-                                           << " for the updater helper's libraries: " << iter_ec.message();
         }
 #endif
 
-        fs::path binary = target;
-        if (ships_in_folder)
-            binary /= source.filename();
+        // Only a complete copy is stamped: a failed one is retried on the next start.
+        if (complete && !stamp.empty())
+            write_helper_stamp(stamp_file, stamp);
+
 #ifdef __APPLE__
         if (target.extension() == ".app")
-            binary = target / "Contents/MacOS" / "OrcaSlicerUpdater";
+            ; // the binary inside the bundle is runnable as it is
         else
             // A bare helper was copied as a file: keep it runnable.
             fs::permissions(binary, fs::status(binary).permissions() | fs::perms::owner_exe);
@@ -7007,6 +7156,28 @@ std::string extract_updater_helper()
         BOOST_LOG_TRIVIAL(error) << "Could not extract the updater helper: " << e.what();
         return {};
     }
+}
+
+// Extracts the helper from the running install into its cache.
+std::string extract_updater_helper()
+{
+    return extract_updater_helper_from(fs::path(app_exe_path()).parent_path(), fs::path(updater_helper_dir()));
+}
+
+// The helper extracted at startup, or extracted now when that copy failed or was
+// already taken. An exception from the background task must not reach the caller.
+std::string take_updater_helper(std::future<std::string>& future)
+{
+    std::string helper;
+    try {
+        if (future.valid())
+            helper = future.get();
+    } catch (const std::exception& e) {
+        BOOST_LOG_TRIVIAL(warning) << "Could not take the prepared updater helper: " << e.what();
+    }
+    if (helper.empty())
+        helper = extract_updater_helper();
+    return helper;
 }
 
 // The handoff the prefetch and the install paths write. It names the tree the
@@ -7185,7 +7356,8 @@ bool GUI_App::start_in_app_update()
         return false;
     }
 
-    const std::string helper = extract_updater_helper();
+    // Extracted at startup on Windows, unless a previous update already took it.
+    const std::string helper = take_updater_helper(m_updater_helper_future);
     if (helper.empty()) {
         release_install_lock(lock_path);
         release_install_lock(download_lock);
@@ -7255,8 +7427,16 @@ bool GUI_App::prefetch_update()
         BOOST_LOG_TRIVIAL(info) << "The background download of " << m_update_candidate.asset.name << " was already started";
         return true;
     }
+    // It failed once this session: offer the release through the dialog instead of
+    // fetching the same bytes again on every check.
+    if (artifact == m_prefetch_failed_artifact) {
+        BOOST_LOG_TRIVIAL(info) << "The background download of " << m_update_candidate.asset.name
+                                << " failed earlier; not retrying it";
+        return false;
+    }
 
-    const std::string helper = extract_updater_helper();
+    // Extracted at startup on Windows, unless a previous update already took it.
+    const std::string helper = take_updater_helper(m_updater_helper_future);
     if (helper.empty()) {
         BOOST_LOG_TRIVIAL(warning) << "Not prefetching the update: the updater helper is missing";
         return false;
@@ -7413,12 +7593,17 @@ void GUI_App::on_update_ready_timer(wxTimerEvent&)
     if (!download_is_verified(updater_download_dir(), m_update_candidate.asset.name, m_update_candidate.asset.digest,
                               m_update_candidate.asset.size)) {
         // A helper that failed writes a note and exits: stop polling for a marker that
-        // will not appear, and let a later check start the download again.
+        // will not appear, drop the note, and offer the release through the dialog. A
+        // silent failure would otherwise repeat the same download on every check, and the
+        // user would only see a vague warning with no version and no Skip.
         std::string failure;
         if (read_update_failure(failure)) {
             BOOST_LOG_TRIVIAL(warning) << "The background update failed: " << failure;
+            remove_update_failure();
+            m_prefetch_failed_artifact = m_update_candidate.identity();
             m_prefetching_artifact.clear();
             m_update_ready_timer->Stop();
+            notify_update_ready(false);
         }
         return;
     }
@@ -9900,13 +10085,17 @@ void GUI_App::open_preferences(PreferencesTab tab, const std::string& highlight_
         // the dialog needs to be destroyed before the call to recreate_GUI()
         // or sometimes the application crashes into wxDialogBase() destructor
         // so we put it into an inner scope
-        const std::string channel_before = app_config->update_channel();
+        // Compare the channel actually in effect, not the stored string: an empty value and
+        // "stable" name the same channel, and picking Stable again must not drop a verified
+        // download or run a check.
+        const UpdateChannel channel_before =
+            effective_update_channel(app_config->update_channel(), current_install_flavour());
         PreferencesDialog dlg(mainframe);
         dlg.select_tab(tab, highlight_option);
         dlg.ShowModal();
         // Checked once the dialog is closed: an update started while it is open would
         // hand its result to a dialog that is still modal.
-        if (app_config->update_channel() != channel_before) {
+        if (effective_update_channel(app_config->update_channel(), current_install_flavour()) != channel_before) {
             // The candidate, its notification and its artifact belong to the channel the user
             // has left. The deletion takes the download lock, so a prefetch still writing the
             // old build is left alone and the file is swept on a later check.

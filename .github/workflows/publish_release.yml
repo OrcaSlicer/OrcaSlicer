@@ -260,12 +260,49 @@ jobs:
     name: Sign the macOS DMG for the appcast
     if: ${{ github.event_name == 'release' && github.event.release.tag_name != 'nightly-builds' }}
     runs-on: macos-15
+    # The signing key belongs to this environment, which should have required
+    # reviewers, not to a plain repository secret any workflow on a pushed branch
+    # could read. Environment secrets of the same name win over repository ones.
+    environment: release-signing
     permissions:
       contents: write   # upload release-metadata.json to the release
+      actions: read     # read the Build all runs of the release's commit
     env:
       GH_TOKEN: ${{ github.token }}
       TAG: ${{ github.event.release.tag_name }}
     steps:
+      # The release event has no preflight job: check who is publishing here, and
+      # only sign a DMG that came from a Build all run on main or release/*.
+      - name: Restrict to the release publishers
+        env:
+          PUBLISHERS: ${{ vars.RELEASE_PUBLISHER }}
+          PUBLISHER: ${{ github.actor }}
+        run: |
+          if [ -z "$PUBLISHERS" ]; then
+            echo "::error::RELEASE_PUBLISHER repo variable is not set."
+            exit 1
+          fi
+          # Pad the space-separated list so only whole logins match.
+          if [[ " ${PUBLISHERS//,/ } " != *" $PUBLISHER "* ]]; then
+            echo "::error::Only $PUBLISHERS may publish a release (this one was published by @$PUBLISHER)."
+            exit 1
+          fi
+          echo "Authorized: @$PUBLISHER"
+
+      - name: Verify the release came from a Build all run
+        run: |
+          set -euo pipefail
+          sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq .sha)
+          runs=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow build_all.yml --commit "$sha" --limit 50 \
+                   --json conclusion,headBranch,event)
+          ok=$(jq -r '[.[] | select(.conclusion == "success" and .event != "pull_request"
+                     and (.headBranch == "main" or (.headBranch | startswith("release/"))))] | length' <<<"$runs")
+          if [ "$ok" -eq 0 ]; then
+            echo "::error::No successful Build all run from main or release/* for $TAG ($sha). Refusing to sign its DMG."
+            exit 1
+          fi
+          echo "A successful Build all run exists for $TAG ($sha)."
+
       # Always sign from the default branch: a release tag can predate this
       # tooling, and the DMG comes from the release anyway.
       - uses: actions/checkout@v7

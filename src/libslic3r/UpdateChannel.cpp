@@ -10,6 +10,7 @@
 
 #include <boost/algorithm/string/case_conv.hpp>
 #include <boost/algorithm/string/predicate.hpp>
+#include <boost/algorithm/string/trim.hpp>
 #include <nlohmann/json.hpp>
 
 namespace Slic3r {
@@ -291,6 +292,14 @@ UpdateCandidate resolve_update(const std::string& releases_json,
         return candidate;
     }
 
+    // An empty body is what the update service answers when nothing is newer, and the
+    // 2.5.x updater read it the same way. A proxy's empty reply cannot be told apart from
+    // it, and reporting a failed check every time is worse than offering nothing.
+    if (boost::algorithm::trim_copy(releases_json).empty()) {
+        candidate.reason = "up_to_date";
+        return candidate;
+    }
+
     json releases;
     try {
         releases = json::parse(releases_json);
@@ -414,7 +423,10 @@ bool update_is_skipped(const UpdateCandidate& candidate,
 
 bool reason_is_up_to_date(const std::string& reason)
 {
-    return reason == "up_to_date" || reason == "no_asset_for_platform" || reason == "no_digest";
+    // no_release: the list holds nothing this channel can offer, which is as conclusive
+    // as being current. A manual check says so instead of reporting a failed check.
+    return reason == "up_to_date" || reason == "no_release" || reason == "no_asset_for_platform" ||
+           reason == "no_digest";
 }
 
 void update_skip_values(const UpdateCandidate& candidate,

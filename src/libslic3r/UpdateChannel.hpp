@@ -111,9 +111,10 @@ bool update_is_skipped(const UpdateCandidate& candidate,
                        const std::string&     skip_version);
 
 // True when this candidate's reason means the running build had nothing newer to take:
-// "up_to_date" outright, and "no_asset_for_platform"/"no_digest" only in the sense that
-// resolve_update offers those reasons as available whenever the release is newer or the
-// channel switched, so they reach a caller as not-available only when it is not newer.
+// "up_to_date" outright, "no_release" when the list holds no release for the channel, and
+// "no_asset_for_platform"/"no_digest" only in the sense that resolve_update offers those
+// reasons as available whenever the release is newer or the channel switched, so they
+// reach a caller as not-available only when it is not newer.
 // Every other reason is a failed or inconclusive check, not proof of being current.
 bool reason_is_up_to_date(const std::string& reason);
 

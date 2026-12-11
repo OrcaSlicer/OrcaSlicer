@@ -32,7 +32,7 @@ macro(orca_signing_pin var description)
     endif ()
 endmacro()
 
-orca_signing_pin(ORCA_UPDATER_SIG_KEY "Base64url encoded updater signature key")
+orca_signing_pin(ORCA_UPDATER_SIG_KEY "Base64 encoded updater signature key (url or standard alphabet)")
 orca_signing_pin(ORCA_BUILD_TIMESTAMP "Build timestamp (UTC ISO-8601) used for the macOS bundle version")
 orca_signing_pin(ORCA_UPDATER_PUBLISHER "Expected Authenticode signer display name of update artifacts")
 orca_signing_pin(ORCA_SPARKLE_PUBLIC_KEY "EdDSA public key the macOS update feed is signed with")

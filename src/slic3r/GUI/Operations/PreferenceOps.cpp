@@ -21,6 +21,7 @@
 #include "libslic3r/Format/DRC.hpp"
 #include "libslic3r/Format/bbs_3mf.hpp"
 #include "libslic3r/Preset.hpp"
+#include "libslic3r/UpdateChannel.hpp"
 #include "libslic3r/Utils.hpp"
 
 #include <boost/lexical_cast.hpp>
@@ -751,6 +752,13 @@ json preference_value(const Preference& p, const std::string& stored)
     case PreferenceKind::Text: return stored;
     }
     return stored;
+}
+
+bool same_preference_text(const std::string& key, const std::string& a, const std::string& b)
+{
+    if (key == "update_channel")
+        return update_channel_from_key(a) == update_channel_from_key(b);
+    return a == b;
 }
 
 std::optional<Refusal> check_preferences(const std::vector<Preference>& table, const std::map<std::string, json>& values)

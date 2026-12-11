@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <cstddef>
 #include <functional>
+#include <future>
 #include <map>
 #include "libslic3r/Config.hpp"
 #include "libslic3r/PrintConfig.hpp"
@@ -368,6 +369,13 @@ private:
     Slic3r::UpdateCandidate m_update_candidate;
     // Identity of the artifact whose background download was started, so it starts once.
     std::string m_prefetching_artifact;
+    // Identity of an artifact whose background download failed, so an automatic check
+    // offers the release instead of starting the same download again this session.
+    std::string m_prefetch_failed_artifact;
+    // Started at startup on Windows: the first extraction of a new updater helper copies
+    // it and its libraries, and none of that needs the UI thread. Taken when an update
+    // needs the helper; see on_init and extract_updater_helper().
+    std::future<std::string> m_updater_helper_future;
     // Identity of the candidate the ready notification was already pushed for, so one
     // candidate notifies once per session.
     std::string m_update_notified_identity;

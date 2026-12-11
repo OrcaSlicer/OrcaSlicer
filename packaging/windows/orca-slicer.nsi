@@ -7,9 +7,10 @@
 ; promptless, and no write access has to be granted to anyone. An install can
 ; also be made for all users: the user types a folder outside their profile, or
 ; /AllUsers or /CurrentUser set the starting tree, which is how a silent caller
-; chooses. The folder is the only place the scope is chosen.
-; The folder page starts on the tree the record names, or on the per-user
-; default.
+; chooses. A silent run that is already elevated (a deployment service such as
+; winget under Intune, or SCCM) starts on the all-users tree, because a per-user
+; install there would go into the service account's profile. The folder page
+; starts on the tree the record names, or on the per-user default.
 ;
 ; An all-users tree is one outside this user's profile: Program Files, which every
 ; install the CPack installer made sits in, or any other shared folder a /D=
@@ -136,7 +137,33 @@ InstallDir "${PER_USER_DIR}"
 !insertmacro MUI_UNPAGE_CONFIRM
 !insertmacro MUI_UNPAGE_INSTFILES
 
+; The standard pages follow the Windows display language, as the CPack
+; installer's did. English stays first, the default. The program's own strings
+; below are English only; these translate the wizard's buttons and pages.
 !insertmacro MUI_LANGUAGE "English"
+!insertmacro MUI_LANGUAGE "Basque"
+!insertmacro MUI_LANGUAGE "Catalan"
+!insertmacro MUI_LANGUAGE "Czech"
+!insertmacro MUI_LANGUAGE "Dutch"
+!insertmacro MUI_LANGUAGE "French"
+!insertmacro MUI_LANGUAGE "German"
+!insertmacro MUI_LANGUAGE "Hungarian"
+!insertmacro MUI_LANGUAGE "Italian"
+!insertmacro MUI_LANGUAGE "Japanese"
+!insertmacro MUI_LANGUAGE "Korean"
+!insertmacro MUI_LANGUAGE "Lithuanian"
+!insertmacro MUI_LANGUAGE "Polish"
+!insertmacro MUI_LANGUAGE "PortugueseBR"
+!insertmacro MUI_LANGUAGE "Romanian"
+!insertmacro MUI_LANGUAGE "Russian"
+!insertmacro MUI_LANGUAGE "SimpChinese"
+!insertmacro MUI_LANGUAGE "Spanish"
+!insertmacro MUI_LANGUAGE "Swedish"
+!insertmacro MUI_LANGUAGE "Thai"
+!insertmacro MUI_LANGUAGE "TradChinese"
+!insertmacro MUI_LANGUAGE "Turkish"
+!insertmacro MUI_LANGUAGE "Ukrainian"
+!insertmacro MUI_LANGUAGE "Vietnamese"
 
 ; The payload is signed before it is compressed, the uninstaller before it is
 ; written, and the installer last. Callers that build unsigned pass no command.
@@ -202,6 +229,11 @@ Var SkipIntro
 Var FromFolderPage
 ; 1 once the install finished, so closing the Finish page cannot change its exit code.
 Var InstallDone
+; 1 when this run replaces an existing copy, so the desktop shortcut is kept only
+; when it was there before.
+Var IsUpgrade
+; 1 when a desktop shortcut existed before this run, in either shell context.
+Var HadDesktopShortcut
 
 
 ; A record names the tree its uninstaller sits in: $MachineRoot is the root the machine
@@ -683,6 +715,19 @@ oninit_switch_all:
   StrCpy $INSTDIR "${ALL_USERS_DIR}"
 oninit_switch_done:
 
+  ; A silent run that already holds the administrator token - winget run by
+  ; Intune or SCCM as SYSTEM - is installing for the machine. The per-user
+  ; default would land in that account's profile, where no user sees it. An
+  ; interactive run keeps the per-user default: its folder page shows the scope
+  ; and the user chooses.
+  StrCmp $ScopeSwitch "-1" oninit_deploy_default_done
+  StrCmp $TreeCalled "1" oninit_deploy_default_done
+  IfSilent 0 oninit_deploy_default_done
+  Call IsElevated
+  StrCmp $0 "1" 0 oninit_deploy_default_done
+  StrCpy $INSTDIR "${ALL_USERS_DIR}"
+oninit_deploy_default_done:
+
   ; The tree this run starts on. VerifyInstallDir confirms a folder the user
   ; types, but not one the caller or a record already named.
   StrCpy $StartTree $INSTDIR
@@ -692,6 +737,15 @@ oninit_switch_done:
   StrCpy $OldNeedsToken 0
   StrCmp $OldTree "" oninit_old_done
   !insertmacro TrimRoot $OldTree old_trim
+  ; A tree the machine record names was installed with the administrator token:
+  ; the CPack installer always asked for it, so its uninstaller requires it even
+  ; when the folder sits inside this user's profile. This is decided before the
+  ; target check below: when the record names the target, the section runs that
+  ; uninstaller from $INSTDIR and needs the token just the same.
+  StrCmp $OldTree $MachineTree 0 oninit_old_token_by_folder
+  IfFileExists "$OldTree\${UNINST_EXE}" 0 oninit_old_done
+  StrCpy $OldNeedsToken 1
+oninit_old_token_by_folder:
   StrCmp $OldTree $INSTDIR oninit_old_done
   !insertmacro FindTreeDots old $OldTree
   StrCmp $0 "1" 0 oninit_old_dots_done
@@ -903,6 +957,32 @@ Section "!${APP_NAME}"
   FileClose $9
 probe_done:
 
+  ; Whether this run replaces a copy, and whether a desktop shortcut was there:
+  ; the old uninstaller below removes the shortcuts, and this run writes them
+  ; again. An upgrade keeps the desktop shortcut only when it existed, so one
+  ; the user removed does not come back after every update. Both shell contexts
+  ; are checked: a CPack-era install ran elevated and used the all-users desktop
+  ; wherever its tree sat.
+  StrCpy $IsUpgrade 0
+  StrCmp $OldTree "" upgrade_check_target
+  StrCpy $IsUpgrade 1
+  Goto upgrade_known
+upgrade_check_target:
+  IfFileExists "$INSTDIR\${APP_EXE}" 0 upgrade_known
+  StrCpy $IsUpgrade 1
+upgrade_known:
+
+  StrCpy $HadDesktopShortcut 0
+  SetShellVarContext all
+  IfFileExists "$DESKTOP\${APP_NAME}.lnk" desktop_shortcut_found
+  SetShellVarContext current
+  IfFileExists "$DESKTOP\${APP_NAME}.lnk" desktop_shortcut_found
+  Goto desktop_shortcut_known
+desktop_shortcut_found:
+  StrCpy $HadDesktopShortcut 1
+desktop_shortcut_known:
+  Call ApplyScopeContext
+
   ; Every run replaces the old copy from scratch. The recorded tree this run
   ; replaces is removed first when it differs from the target, then the target's
   ; own copy. The uninstaller keeps data_dir and removes the shortcuts and the
@@ -1076,7 +1156,13 @@ installed:
   ; all-users one otherwise; .onInit set the context either way.
   CreateDirectory "$SMPROGRAMS\${APP_NAME}"
   CreateShortCut "$SMPROGRAMS\${APP_NAME}\${APP_NAME}.lnk" "$INSTDIR\${APP_EXE}"
+  ; An upgrade keeps the desktop shortcut only when it was there before: the old
+  ; uninstaller removed it, and recreating it would undo the user's removal.
+  StrCmp $IsUpgrade "1" 0 installed_desktop
+  StrCmp $HadDesktopShortcut "1" 0 installed_desktop_done
+installed_desktop:
   CreateShortCut "$DESKTOP\${APP_NAME}.lnk" "$INSTDIR\${APP_EXE}"
+installed_desktop_done:
   ; No uninstall shortcut: Windows recommends that users uninstall from Settings
   ; > Apps. The 2.5.x installer's own Uninstall.lnk is deleted here, or it would
   ; sit beside the new entry, and would be left behind after an uninstall. The
@@ -1209,10 +1295,54 @@ un_scope_all:
   SetShellVarContext all
   Call un.IsElevated
   StrCmp $0 "1" un_scope_done
-  IfSilent un_needs_admin
+  IfSilent un_silent_elevate
   ClearErrors
   ExecShell "runas" "$INSTDIR\${UNINST_EXE}" "" SW_SHOWNORMAL
   IfErrors un_needs_admin
+  Quit
+
+un_silent_elevate:
+  ; A quiet uninstall has no window to explain a refusal in, and winget runs
+  ; QuietUninstallString from a normal shell. Take the token the way the
+  ; installer does, wait for the elevated copy, and relay its exit code.
+  StrCpy $2 "$INSTDIR\${UNINST_EXE}"
+  StrCpy $3 "/S _?=$INSTDIR"
+  un.System::Call '*(i 60, i 0x440, p $HWNDPARENT, t "runas", t r2, t r3, p 0, i 1, p 0, p 0, p 0, p 0, p 0, p 0, p 0) p .r1'
+  un.System::Call 'shell32::ShellExecuteExW(p r1) i .r0'
+  StrCmp $0 "0" un_silent_declined_free
+  ; hProcess is the 15th field.
+  un.System::Call '*$1(i, i, i, i, i, i, i, i, i, i, i, i, i, i, p .r4)'
+  un.System::Free $1
+  StrCmp $4 "0" un_silent_lost
+  HideWindow
+  un.System::Call 'kernel32::WaitForSingleObject(p r4, i -1) i .r5'
+  StrCmp $5 "0" 0 un_silent_lost_close
+  StrCpy $6 1
+  un.System::Call 'kernel32::GetExitCodeProcess(p r4, *i .r6)'
+  un.System::Call 'kernel32::CloseHandle(p r4)'
+  ; -1 means "no level set" to SetErrorLevel, so a killed copy would read as 0.
+  StrCmp $6 "-1" 0 +2
+  StrCpy $6 1
+  ; The elevated copy ran in place and could not delete its own executable.
+  ; A successful uninstall leaves only that, so remove it from here.
+  StrCmp $6 "0" 0 un_silent_exit
+  Delete "$INSTDIR\${UNINST_EXE}"
+  RMDir "$INSTDIR"
+un_silent_exit:
+  SetErrorLevel $6
+  Quit
+
+un_silent_lost_close:
+  un.System::Call 'kernel32::CloseHandle(p r4)'
+un_silent_lost:
+  SetErrorLevel 1
+  Quit
+
+un_silent_declined_free:
+  un.System::Free $1
+un_silent_declined:
+  ; A declined prompt changed nothing.
+  SetErrorLevel 1
   Quit
 
 un_needs_admin:

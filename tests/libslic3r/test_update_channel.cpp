@@ -476,13 +476,24 @@ TEST_CASE("A stable release equal to the running version is not offered", "[Upda
 TEST_CASE("A body that is not a release list is reported as unreadable, not as no release", "[UpdateChannel]")
 {
     for (const char* body : { "<html>a proxy's page</html>", "{\"message\":\"rate limited\"}", "{\"tag_name\":\"\"}",
-                             "\"not a release list\"", "" }) {
+                             "\"not a release list\"" }) {
         const UpdateCandidate candidate = resolve_update(body, UpdateChannel::Stable, "", "", "2.4.9",
                                                          InstallFlavour::WindowsInstaller, "x86_64");
 
         CHECK_FALSE(candidate.available);
         CHECK(candidate.reason == "unreadable");
     }
+}
+
+TEST_CASE("An empty body counts as up to date, as it did in 2.5.x", "[UpdateChannel]")
+{
+    // The service answers this way when nothing is newer; a proxy's empty reply looks the
+    // same, and a failed check on every manual check would be worse.
+    const UpdateCandidate candidate = resolve_update("", UpdateChannel::Stable, "", "", "2.4.9",
+                                                     InstallFlavour::WindowsInstaller, "x86_64");
+
+    CHECK_FALSE(candidate.available);
+    CHECK(candidate.reason == "up_to_date");
 }
 
 TEST_CASE("An empty release list is reported as no release", "[UpdateChannel]")
@@ -1160,16 +1171,17 @@ TEST_CASE("Only pre-release entries ask Sparkle for a channel", "[UpdateChannel]
 
 TEST_CASE("The up-to-date reasons count as up to date", "[UpdateChannel]")
 {
+    // no_release: nothing on this channel to offer.
     // no_asset_for_platform and no_digest are offered as available whenever the release is
     // newer, so they count here only in the not-newer case a caller sees them as unavailable.
     CHECK(reason_is_up_to_date("up_to_date"));
+    CHECK(reason_is_up_to_date("no_release"));
     CHECK(reason_is_up_to_date("no_asset_for_platform"));
     CHECK(reason_is_up_to_date("no_digest"));
 }
 
 TEST_CASE("Other reasons do not count as up to date", "[UpdateChannel]")
 {
-    CHECK_FALSE(reason_is_up_to_date("no_release"));
     CHECK_FALSE(reason_is_up_to_date("store_channel"));
     CHECK_FALSE(reason_is_up_to_date("unreadable"));
     CHECK_FALSE(reason_is_up_to_date("channel_switch"));

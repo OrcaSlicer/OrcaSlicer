@@ -107,8 +107,10 @@ Updates: release notes, channel, "Install and restart", "Skip this Version", "Ca
 manual check opens that dialog for any offer, verified or not: "Install and restart" starts
 the helper, which downloads what the cache does not hold yet. A manual check that finds
 nothing answers "This is the newest version." The automatic check never opens it. A reply
-that is not a release list at all is a failed check, not an empty one: the release on offer
-stays, and a manual check says it could not check rather than claiming the build is newest.
+that is not a release list at all is a failed check: the release on offer stays, and a
+manual check says it could not check rather than claiming the build is newest. An empty
+reply is the exception: the service answers it when nothing is newer, so it counts as up
+to date, as 2.5.x read it.
 
 Neither the notification nor the candidate is persisted. The next check recomputes both
 from the release list and the cache, which is why an artifact that finished while the
@@ -123,15 +125,17 @@ In stealth mode the startup check does not run, because it starts a background d
 the re-check after a channel change and Help → Check for Updates still run, and both answer
 with the dialog.
 
-A failed download leaves a message in `update_failed-<install>.txt`, which the next start
-shows as a notification; the detailed trail is in `updater.log`. A failed install is
-visible in the helper window instead, because every install is started by the user.
+A failed download leaves a message in `update_failed-<install>.txt`. The running
+application reads it on its poll, offers the release through the notification and removes
+it; a note left by a run whose application did not get that far is shown as a notification
+at the next start. The detailed trail is in `updater.log`. A failed install is visible in
+the helper window instead, because every install is started by the user.
 
 The helper's window is the startup splash, in an ordinary frame so that the user can reach
 it from the taskbar. It draws in the theme the handoff names, because the application's own
 window is the one the user was using a moment before, and falls back to the system theme.
-Its Cancel button exists only while the download runs: before it the helper waits for the
-application to close, and an install already in flight cannot be undone.
+Its Cancel button is shown while the download runs and while the helper waits for the
+application to close; an install already in flight cannot be undone.
 
 ## What the two processes exchange
 
@@ -310,8 +314,8 @@ every update.
 An extraction that fails partway leaves part of the payload and no executable. The run
 reports 3, "the tree changed and the new version is not in place". Extraction uses
 `SetOverwrite try`, so a write that cannot overwrite reports 3 instead of stopping at a
-dialog. The helper starts the executable again only when that copy is still there, and
-the next run overwrites what the failed one left.
+dialog. Exit 3 never starts what is left, even when an executable survived: the tree is
+changed, and the next run overwrites what the failed one left.
 
 The payload's top-level names are written into the tree as `.payload`. The list is made
 when the installer is built, from the staged tree, plus the uninstaller, so it names
@@ -374,11 +378,11 @@ the tree it installs into, for up to 30 seconds.
 
 The helper reports a failure in its window, and records it for the next start only when it
 has no window. It starts `exe_path`, the copy the application runs from, again when the
-install does not happen, and the new build only after a successful install. The previous
-copy was removed before the payload went in, so a failure after that point usually leaves
-no application and is reported as such; the helper starts the executable again only when
-it is still there. The pending record, the failure note and the download directory are
-keyed by the tree the update installs into, which is the tree the next start runs from.
+install fails before the previous copy was removed, and the new build only after a
+successful install. A failure after the previous copy was removed leaves no application
+to start and is reported as such. The pending record, the failure note and the download
+directory are keyed by the tree the update installs into, which is the tree the next start
+runs from.
 
 The Apps & features entry follows the scope: a per-user install writes it in the
 user's own hive, an all-users install in HKLM, where only an elevated run can write it.
@@ -494,8 +498,8 @@ rebuild cheap.
 - An install that fails after the previous copy is removed leaves no application. The
   helper does not start one, and the next run writes the tree again.
 - An install that fails partway in a tree that still holds its old executable can leave
-  old and new files side by side. The run reports 3, the helper may start that copy, and
-  the next run replaces the tree again.
+  old and new files side by side. The run reports 3, the helper does not start that copy,
+  and the next run replaces the tree again.
 - A `data_dir` that cannot be carried to the new tree stays in the old folder: the
   install goes on and the presets are left behind.
 - An all-users tree a second account can run is not one it can update: the update runs

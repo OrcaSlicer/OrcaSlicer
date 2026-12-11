@@ -468,10 +468,11 @@ void UpdateHelperFrame::show_progress(Stage stage, int percent, const wxString& 
     if (m_view != nullptr)
         m_view->SetText(m_status_text, percent < 0 ? -1 : m_percent);
 
-    // The button is shown only while a download can be stopped: while the helper waits for the
-    // application to close, and while it verifies and installs, cancelling is useless or unsafe.
+    // The button is shown only while stopping is safe: a download can be stopped, and so
+    // can the wait for the application to close. Verifying and installing cannot.
     if (m_cancel != nullptr) {
-        const bool can_cancel = stage == Stage::Downloading && !m_cancel_requested.load();
+        const bool can_cancel =
+            (stage == Stage::Downloading || stage == Stage::Idle) && !m_cancel_requested.load();
         if (m_cancel->IsShown() != can_cancel)
             m_cancel->Show(can_cancel);
         m_cancel->Enable(can_cancel);
@@ -529,8 +530,12 @@ UpdateHelperFrame::WaitResult UpdateHelperFrame::wait_for_parent()
     post(Stage::Idle, -1, "Waiting for OrcaSlicer to close...");
     m_log.write("waiting for process " + std::to_string(m_handoff.parent_pid) + " to exit");
 
-    const int rounds = (kParentTimeoutSeconds * 1000) / kParentPollMs;
-    for (int i = 0; i < rounds; ++i) {
+    // A silent run has no window and no Cancel, so it gives up after a while. The
+    // interactive helper can be closed, and a save-project prompt can stay open for
+    // longer than any timeout, so it waits as long as the application is alive.
+    const bool timed = silent();
+    const int  rounds = timed ? (kParentTimeoutSeconds * 1000) / kParentPollMs : -1;
+    for (int i = 0; rounds < 0 || i < rounds; ++i) {
         if (!process_alive(m_handoff.parent_pid))
             return WaitResult::Ready;
         if (m_cancel_requested.load())

@@ -1079,11 +1079,12 @@ if(ORCA_UPDATER_SIG_KEY_B64)
 endif()
 
 # version.inc already refuses a release build with an empty key; this catches the values
-# that pass that check but cannot be used: whitespace-only, not base64url, or a base64url
-# length that cannot occur (unpadded length mod 4 == 1). CMake's regex has no bounded
-# repetition, so the padding is an optional group and the length is checked separately.
+# that pass that check but cannot be used: whitespace-only, not base64 (url or standard
+# alphabet: load_signature_key() accepts both), or a base64 length that cannot occur
+# (unpadded length mod 4 == 1). CMake's regex has no bounded repetition, so the padding
+# is an optional group and the length is checked separately.
 if (ORCA_RELEASE_BUILD)
-    string(REGEX MATCH "^[A-Za-z0-9_-]+(==?)?$" _orca_updater_sig_key_match "${ORCA_UPDATER_SIG_KEY_B64}")
+    string(REGEX MATCH "^[A-Za-z0-9_+/-]+(==?)?$" _orca_updater_sig_key_match "${ORCA_UPDATER_SIG_KEY_B64}")
     string(REGEX REPLACE "=+$" "" _orca_sig_key_unpadded "${ORCA_UPDATER_SIG_KEY_B64}")
     string(LENGTH "${_orca_sig_key_unpadded}" _orca_sig_key_len)
     math(EXPR _orca_sig_key_len_mod4 "${_orca_sig_key_len} % 4")
