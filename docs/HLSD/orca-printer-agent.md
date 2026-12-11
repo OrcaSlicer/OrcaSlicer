@@ -67,9 +67,7 @@ A response is accepted when:
 
 - its `USN` starts with `uuid:` and contains `::urn:schemas-upnp-org:device:basic:1`, compared without
   case;
-- it has a `LOCATION`, whose port must be numeric (8280 when the URL has none);
-- its `SERVER` header is absent, empty, or contains `orcasonar` in any case
-  ([L-SLICER-06](#l-slicer-06)).
+- it has a `LOCATION`, whose port must be numeric (8280 when the URL has none).
 
 Headers are matched by name without case, on LF or CRLF lines, with values trimmed; the first occurrence
 wins, an empty value counts as absent, and the status line is not checked.
@@ -104,7 +102,9 @@ The agent reports each printer as the framework's discovery record
 model id has an unknown model and the print dialog only warns
 ([Printer model identity](printer-agent.md#printer-model-identity)). Because `dev_ip` carries the
 `LOCATION` port and `connection_name` equals the device id, a later sighting moves a known printer to its
-current address and port, and the LAN session dials that port ([L-SLICER-01](#l-slicer-01)).
+current address and port, and the LAN session dials that port. An attempt that reaches no broker there
+moves the rest of that connection to 8280, which is where OPCP serves `/mqtt`, and the uploads and the
+device web page follow it ([Ports and the LAN connection](../OPCP/opcp/01-discovery.md#ports-and-the-lan-connection)).
 
 ### Adding a printer by address
 
@@ -131,7 +131,7 @@ closes the previous one. The session URL is built from the stored address:
 | --- | --- |
 | Scheme | `wss://` when the stored address begins with `https`, otherwise `ws://` |
 | Host | The stored address's host |
-| Port | The stored address's port; without one, the printer preset's print-host port; without that, 8280 ([L-SLICER-01](#l-slicer-01)) |
+| Port | The stored address's port; without one, the printer preset's print-host port; without that, 8280. An attempt that reaches no broker on another port moves the rest of the connection to 8280 |
 | Path | `/mqtt` |
 
 The WebSocket upgrade carries `User-Agent: OrcaSlicer` and `Sec-WebSocket-Protocol: mqtt`, and no
@@ -329,11 +329,12 @@ the way:
    life. The capture log records it as consumed
    ([Where traffic is captured](printer-comm-log.md#where-traffic-is-captured)).
 2. A `push_status` from the selected LAN printer updates the agent's camera state from
-   `ipcam.stream_mode` ([Camera](#camera)).
+   `ipcam.stream_mode` and its orientation ([Camera](#camera)).
 3. A `get_capabilities` reply refreshes the capability cache, and its first tool with a positive
    `nozzle.diameter_mm` is remembered; later `push_status` reports that carry no `nozzle_diameter` get
    that diameter and `nozzle_type` `"N/A"` added, because the device layer reads the nozzle only from a
-   report that carries both. The reply itself is forwarded unchanged.
+   report that carries both. The memory is cleared with the capability cache, so a nozzle change is
+   picked up at the next connection. The reply itself is forwarded unchanged.
 
 Messages are handed to the device layer on the UI thread. LAN messages from a session that has since been
 replaced are dropped.
@@ -537,8 +538,15 @@ On the LAN the agent takes the first `ipcam.stream_mode` entry whose mode it kno
 `http_snapshot`) from the selected LAN printer's reports; a full snapshot without `ipcam` means no camera,
 and a diff without it changes nothing ([`stream_mode` entries](../OPCP/opcp/08-camera.md#stream_mode-entries)).
 Playback starts when the user presses play and stops when the view is hidden or stopped or the URL or mode
-changes; a failed stream is not reopened on its own. The orientation fields are not read
-([L-SLICER-22](#l-slicer-22)).
+changes; a failed stream is not reopened on its own. The camera's orientation comes from the same reports:
+`ipcam.flip_horizontal`, `flip_vertical` and `rotation` are read per printer, a full snapshot that carries
+`ipcam` resets the three, and a diff applies only the keys it carries
+([Camera orientation](../OPCP/opcp/08-camera.md#camera-orientation)). The view turns each frame clockwise
+by `rotation` and then mirrors it, so a camera mounted upside down is shown upright. Two paths still show
+the frames as sent: a `http_snapshot` camera, which the embedded browser draws and does not turn, and a
+printer selected through the Cloud, whose orientation travels in the checkpoint's `camera` object and is
+not read yet ([L-SLICER-22](#l-slicer-22)). At 90 and 270 the picture is upright but keeps the stream's
+landscape window, because the box the decoder fits into is the unturned frame.
 
 The recording and resolution switches show the requested value at once and ignore the reported
 resolution for six reports and the reported recording state for 3 s; the AI-detection switches ignore
@@ -609,9 +617,12 @@ stored, in the system secret store or an encrypted file, never the access token
 ### The printer list
 
 The cloud agent fetches the printer list at sign-in, when a printer picker or a print, send or
-calibration dialog opens, and after a rename. It drops printers shared with the user as `viewer` or with
-no role, and takes each printer's id, name, model and job state; its online state comes from the last
-checkpoint ([L-SLICER-11](#l-slicer-11), [List printers](../OPCP/opcp/10-cloud-client.md#list-printers)).
+calibration dialog opens, and after a rename. It drops a printer with no role at all, and takes each
+printer's id, name, model and job state; its online state is the list's live `relay.connector_online`
+when that is present, and the last checkpoint's `connection.state` only when presence is unknown
+([List printers](../OPCP/opcp/10-cloud-client.md#list-printers)). A printer shared with the user as
+`viewer` is listed, and a command the Cloud refuses for lack of rights is reported through the relay
+reply it answers with.
 How the list merges with the LAN printers is the framework's
 ([Device ownership and stale responses](printer-agent.md#device-ownership-and-stale-responses)).
 
@@ -658,10 +669,10 @@ reviewed; this section states the behaviour the Cloud already serves.
 
 | Flow | Performed |
 | --- | --- |
-| Printer list and presence | Yes, with presence from the last checkpoint ([L-SLICER-11](#l-slicer-11)) |
+| Printer list and presence | Yes, presence from `relay.connector_online` |
 | Live status | Yes, on the account session |
 | Control (pause, resume, stop, temperatures, other commands) | Yes, the same commands on the account session; one the Cloud refuses is reported to the user from its relay reply |
-| Print | Uploads the G-code and calls the print job's `/start` route |
+| Print | Uploads the G-code, calls the print job's `/start` route, then follows that command's outcome and reports one the printer refused or could not carry out |
 | Store-only send | No Cloud path; the LAN upload when the address is known |
 | File browser and thumbnails | Yes: `files.list`, `files.metadata`, `files.delete`, `files.thumbnails` |
 | Camera | Yes, over WebRTC |
@@ -674,18 +685,6 @@ differs from what OPCP specifies or that a Printer has to tolerate to work with 
 gives what is observable on the wire, its effect, and what a Printer should do about it. An entry is
 removed when the behaviour is fixed. OPCP states only the rules; these entries are OrcaSlicer's.
 
-### L-SLICER-01
-
-| Behaviour | Effect | What a Printer should do |
-| --- | --- | --- |
-| The LAN session dials the port of the stored address: the `LOCATION` port of a discovered printer or the port the user typed. Only an address without a port falls back, to the printer preset's print-host port and then 8280. | A Printer that serves its device description or identity page on a port other than 8280 is dialled there for `/mqtt`, and never connects unless it serves `/mqtt` on that port as well. | Serve the device description and the identity page on 8280 and name 8280 in `LOCATION` ([Ports and the LAN connection](../OPCP/opcp/01-discovery.md#ports-and-the-lan-connection)). |
-
-### L-SLICER-06
-
-| Behaviour | Effect | What a Printer should do |
-| --- | --- | --- |
-| Discovery ignores an SSDP response whose non-empty `SERVER` header does not contain `OrcaSonar`. | A Printer that sends its own `SERVER` header never appears in the device list. | Omit `SERVER` ([Search response](../OPCP/opcp/01-discovery.md#search-response-printer--slicer)). |
-
 ### L-SLICER-07
 
 | Behaviour | Effect | What a Printer should do |
@@ -696,13 +695,7 @@ removed when the behaviour is fixed. OPCP states only the rules; these entries a
 
 | Behaviour | Effect | What a Printer should do |
 | --- | --- | --- |
-| The agent uses `wss://` only for a stored address that begins with `https://`, as the add-by-address dialog stores when the user types one. It probes the identity page of such an address in plain HTTP, and a later discovery sighting replaces the address with one without a scheme. | LAN TLS works only in a narrow configuration and is lost after any discovery sighting. | Serve plain `ws://`; do not depend on TLS ([TLS](../OPCP/opcp/02-lan-connection.md#tls)). |
-
-### L-SLICER-11
-
-| Behaviour | Effect | What a Printer should do |
-| --- | --- | --- |
-| The Cloud printer list derives "online" from the last checkpoint's `connection.state == "online"`, not from `relay.connector_online`. | A Printer whose last checkpoint says `printing`, `paused` or `error` is listed offline; a disconnected one whose last checkpoint said `online` is listed online. | Report `connection.state` as [Status checkpoints](../OPCP/opcp/09-cloud-printer.md#status-checkpoints) defines it; do not bend it to this behaviour. |
+| The agent uses `wss://` only for a stored address that begins with `https://`, as the add-by-address dialog stores when the user types one, and it probes the identity page of such an address in plain HTTP. A discovery sighting keeps the scheme while the host and port are unchanged. | LAN TLS works only for a printer the user added as an `https://` address. | Serve plain `ws://`; do not depend on TLS ([TLS](../OPCP/opcp/02-lan-connection.md#tls)). |
 
 ### L-SLICER-14
 
@@ -750,7 +743,7 @@ removed when the behaviour is fixed. OPCP states only the rules; these entries a
 
 | Behaviour | Effect | What a Printer should do |
 | --- | --- | --- |
-| OrcaSlicer does not read `ipcam.flip_horizontal`, `ipcam.flip_vertical` or `ipcam.rotation`, and shows the camera's frames as the Printer sends them, over the LAN and through the Cloud. | A camera mounted upside down plays upside down in the device view, while Mainsail and Fluidd show it upright. | Report the orientation anyway, and do not turn the frames on the Printer to make up for it: a viewer that applies the orientation would then turn them twice ([Camera orientation](../OPCP/opcp/08-camera.md#camera-orientation)). |
+| On the LAN the agent reads `ipcam.flip_horizontal`, `flip_vertical` and `rotation` and the view applies them. A printer selected through the Cloud carries its orientation only in the status checkpoint's `camera` object, which is not read, so its frames play as sent. | A cloud camera mounted upside down plays upside down, while Mainsail and Fluidd show it upright. | Report the orientation in `ipcam` and in the checkpoint's `camera` object, and do not turn the frames on the Printer: a viewer that applies the orientation would then turn them twice ([Camera orientation](../OPCP/opcp/08-camera.md#camera-orientation)). |
 
 ## Main implementation locations
 
