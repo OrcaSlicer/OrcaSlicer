@@ -2404,6 +2404,37 @@ TEST_CASE("Organic bodies widen going up by half a line a layer at most", "[Tree
     }
 }
 
+TEST_CASE("Organic bodies widen from the body below and not from what its opening adds outside it", "[TreeSupport][Material][Regression]")
+{
+    using namespace Slic3r;
+    using namespace Slic3r::TreeSupport3D;
+    // A body whose outline doubles back for 3 um at a corner, as the outline of a body cut by the model may. Its
+    // opening by half a line, what of it prints a wall to stand on, comes out of it by a wedge a tenth of a millimetre
+    // high over the edge before the corner. Over the room the model leaves, the body above widens by the branch angle
+    // from the body below, beside that edge as beside its left edge, and not from the wedge.
+    const Polygon held({ Point(2991169, -4076444), Point(2856194, -3990155), Point(2855580, -3993398),
+        Point(2507000, -3526000), Point(2507000, -4326000), Point(3146235, -4326000) });
+    const double  line_width = 0.22, move = 0.0336;
+    std::vector<SupportGeneratorLayer> storage(2);
+    std::vector<Polygons>              roofs(storage.size() + 1), model(storage.size() + 1);
+    SupportGeneratorLayersPtr          bodies(storage.size() + 1, nullptr);
+    for (size_t i = 0; i < storage.size(); ++ i) {
+        storage[i].bottom_z = 0.04 * double(i);
+        storage[i].print_z  = storage[i].bottom_z + 0.04;
+        storage[i].height   = 0.04;
+        bodies[i]           = &storage[i];
+    }
+    const Polygon room({ Point::new_scale(2.4, -4.4), Point::new_scale(3.3, -4.4), Point::new_scale(3.3, -3.4),
+        Point::new_scale(2.4, -3.4) });
+    storage[0].polygons = { held };
+    storage[1].polygons = { room };
+    model[0]            = { room };
+    organic_limit_body_growth(bodies, roofs, model, false, scaled<coord_t>(line_width), scaled<coord_t>(move));
+    CHECK(diff(storage[1].polygons, offset(Polygons{ held }, scaled<float>(move + 0.002))).empty());
+    CHECK(contains(storage[1].polygons, Point::new_scale(2.48, -4.)));
+    CHECK(contains(storage[1].polygons, Point::new_scale(2.9345, -4.0165)));
+}
+
 TEST_CASE("Organic support keeps off the gap its first layer keeps round the model a step a layer going up", "[TreeSupport][Material][Regression]")
 {
     using namespace Slic3r;
