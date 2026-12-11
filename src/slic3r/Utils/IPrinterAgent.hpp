@@ -68,6 +68,16 @@ enum class CameraStreamMode {
     http_snapshot // HTTP endpoint returning one image per request
 };
 
+// How a camera is mounted: its picture is turned clockwise by rotation degrees (0, 90, 180 or 270), then mirrored, as
+// Moonraker's webcam settings and the web frontends have it
+struct CameraOrientation {
+    int  rotation        = 0;
+    bool flip_horizontal = false;
+    bool flip_vertical   = false;
+
+    bool is_identity() const { return rotation == 0 && !flip_horizontal && !flip_vertical; }
+};
+
 /**
  * IPrinterAgent - Interface for printer operations.
  *
@@ -492,6 +502,11 @@ public:
      * Only meaningful when get_camera_stream_mode() returns an HTTP, HTTPS, or RTSP mode.
      */
     virtual std::string get_camera_url() const { return {}; }
+
+    /**
+     * Get how the camera of get_camera_url() is mounted, so its picture is shown the right way up.
+     */
+    virtual CameraOrientation get_camera_orientation() const { return {}; }
 
     /**
      * Get the web interface URL of the printer with the given device id, for opening its own page.
