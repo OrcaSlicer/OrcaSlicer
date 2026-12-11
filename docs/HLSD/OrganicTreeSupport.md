@@ -635,8 +635,15 @@ walls a body shares with an interface of its layer as well. A loop
 leaves the middle of the tree open, and the middle moves from layer to layer as
 the tree leans and as trees grow into one, as a lattice of tips under a load
 grows; so where the gap inside the beads of the loops is wider than a line,
-another loop goes round it half a line inside, until a bead over any gap touches
-the beads on both sides of it. In a
+another loop goes round it half a line inside, until a bead across any gap touches
+the beads on both sides of it. A loop of the layer above running along the gap
+left touches one side only, and over a gap half a line wide or more hangs by more
+than half its width: such a gap prints a bead along its middle, as wide as the
+gap, as a strip of a body narrower than a line does, and a narrower one is left
+open. The bead runs through a point a quarter of a line on at least, not through
+each the Voronoi diagram gives, a few microns apart, which would each print as a
+path of its own too short to extrude anything, and one shorter than a line is a
+dot and is left out. In a
 corner the part of a tree narrower than a line, which prints nothing, leaves the
 rest of it a few hundredths off the wall. As the outline the trees grow in may
 miss what the layer prints, a body cut by the interfaces of its layer for one,

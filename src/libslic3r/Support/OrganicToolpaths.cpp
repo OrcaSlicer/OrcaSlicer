@@ -411,8 +411,9 @@ void organic_fill_first_layer(ExtrusionEntitiesPtr &dst, const Polygons &polygon
 // open, which what the layer above prints over it crosses, and the middle moves from layer to layer as a tree leans and
 // trees grow into one, as a lattice of tips under a load grows. Where the gap inside the beads of the loops is wider than
 // a line, another loop goes round it half a line inside: a bead over a gap no wider than a line touches the beads on both
-// sides of it wherever it crosses it, see hanging_parts(). A loop shorter than a line is a dot and is left out.
-static Polylines organic_inward_loops(const Polygons &region, const Flow &flow)
+// sides of it wherever it crosses it, see hanging_parts(). A loop shorter than a line is a dot and is left out. What of
+// the gaps the loops leave open goes to open, when given.
+static Polylines organic_inward_loops(const Polygons &region, const Flow &flow, ExPolygons *open = nullptr)
 {
     Polylines   loops;
     const float width = float(flow.scaled_width());
@@ -424,9 +425,14 @@ static Polylines organic_inward_loops(const Polygons &region, const Flow &flow)
                 Polygons  beads;
                 for (const Polyline &loop : ring_loops)
                     append(beads, organic_bead(loop, width));
-                for (const ExPolygon &gap : diff_ex(ring, beads))
-                    if (ExPolygons ring_in = offset_ex(gap, - 0.5f * width, jtRound, scaled<double>(0.005)); ! ring_in.empty())
-                        append(inside, std::move(ring_in));
+                for (ExPolygon &gap : diff_ex(ring, beads)) {
+                    ExPolygons ring_in = offset_ex(gap, - 0.5f * width, jtRound, scaled<double>(0.005));
+                    // Less what the beads of the loops round the rings inside it cover, half a line round them.
+                    if (open != nullptr)
+                        append(*open, ring_in.empty() ? ExPolygons{ std::move(gap) } :
+                            diff_ex(gap, offset(ring_in, 0.5f * width, jtRound, scaled<double>(0.005))));
+                    append(inside, std::move(ring_in));
+                }
                 append(loops, std::move(ring_loops));
             }
             rings = std::move(inside);
@@ -436,12 +442,45 @@ static Polylines organic_inward_loops(const Polygons &region, const Flow &flow)
     return loops;
 }
 
+// The middle of a gap, as the Voronoi diagram of its rounded outline gives it, runs through a point every few microns,
+// each with a width of its own: each piece would print as a path of its own, too short for its extrusion to round to
+// more than nothing in G-code, which reads as a travel. Of the points closer than length to the last one kept, only the
+// last of the middle stays, the widths going by the ends of the segments left.
+static ThickPolyline organic_coarse_middle(const ThickPolyline &middle, const coordf_t length)
+{
+    ThickPolyline out;
+    out.endpoints = middle.endpoints;
+    out.points.push_back(middle.points.front());
+    coordf_t start_width = middle.width.front();
+    for (size_t i = 1; i < middle.points.size(); ++ i) {
+        const bool last = i + 1 == middle.points.size();
+        if ((middle.points[i] - out.points.back()).cast<double>().norm() < length) {
+            if (! last)
+                continue;
+            if (out.points.size() > 1) {
+                // The end of the middle moves the end of the segment before it.
+                out.points.back() = middle.points[i];
+                out.width.back()  = middle.width[2 * i - 1];
+                continue;
+            }
+        }
+        out.points.push_back(middle.points[i]);
+        out.width.push_back(start_width);
+        out.width.push_back(middle.width[2 * i - 1]);
+        if (! last)
+            start_width = middle.width[2 * i];
+    }
+    return out;
+}
+
 // The same inner loops are needed in the ordinary and raft passes. Cut them against what that pass actually prints
 // and splice loops touching a base wall into that wall, preserving the original path's width and flow.
 void organic_generate_inner_tree_paths(ExtrusionEntitiesPtr &dst, const Polygons &trees, const Polygons &printed, const Flow &flow,
     const ExtrusionEntitiesPtr *walls_given)
 {
-    Polylines loops = organic_inward_loops(diff(trees, offset(union_(printed), - 0.25f * float(flow.scaled_width()))), flow);
+    ExPolygons open;
+    Polylines  loops = organic_inward_loops(diff(trees, offset(union_(printed), - 0.25f * float(flow.scaled_width()))),
+        flow, &open);
     std::vector<ExtrusionPath*> walls;
     auto add_walls = [&walls](const ExtrusionEntitiesPtr &entities) {
         for (ExtrusionEntity *entity : entities)
@@ -463,6 +502,21 @@ void organic_generate_inner_tree_paths(ExtrusionEntitiesPtr &dst, const Polygons
             *walls[i] = ExtrusionPath(Polyline3(std::move(axes[i])), *walls[i]);
     extrusion_entities_append_paths(dst, std::move(loops),
         ExtrusionRole::erSupportMaterial, flow.mm3_per_mm(), flow.width(), flow.height());
+    // As the tree leans or grows, the layer above prints a loop along a gap the loops leave open, which touches one
+    // side of it only and hangs by more than half its width over a gap half a line wide or more: such a gap prints a
+    // bead along its middle, as wide as it is, as a strip of a body narrower than a line does, see
+    // organic_body_middles(), the beads of the loops round it being no walls of its own. A narrower gap is left open.
+    ExPolygons no_walls;
+    for (const ThickPolyline &middle :
+         organic_body_middles(to_polygons(std::move(open)), no_walls, flow.scaled_width(), 0.)) {
+        // A middle shorter than a line is a dot, as a loop is.
+        ThickPolyline coarse = organic_coarse_middle(middle, 0.25 * flow.scaled_width());
+        if (coarse.length() < double(flow.scaled_width()))
+            continue;
+        if (ExtrusionMultiPath bead = thick_polyline_to_multi_path(coarse, ExtrusionRole::erSupportMaterial, flow,
+                scaled<float>(0.05), float(SCALED_EPSILON)); ! bead.paths.empty())
+            dst.emplace_back(new ExtrusionMultiPath(std::move(bead)));
+    }
 }
 
 std::vector<SupportGeneratorLayer> organic_interface_layers(const SupportGeneratorLayersPtr &interfaces,

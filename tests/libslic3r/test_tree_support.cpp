@@ -128,6 +128,49 @@ TEST_CASE("Organic inner tree loops are spliced only into the walls they are giv
     CHECK(fills.entities.size() == (walls_given ? 3 : 2));
 }
 
+TEST_CASE("Organic inner trees print the gap their loops leave open along its middle", "[TreeSupport][Organic][Regression]")
+{
+    using namespace Slic3r;
+    // Lines 0.4 mm wide at layers 0.2 mm. A tree 4 mm long prints a loop half a line inside its outline, which leaves
+    // a gap 0.8 mm narrower than the tree open along its middle, too narrow for a second loop. As the tree leans or
+    // grows, the layer above prints a loop along the gap, which hangs by more than half its width over a gap half a
+    // line wide or more: such a gap prints a bead along its middle as wide as it is, and a narrower one is left open.
+    // With a block 2.4 mm square at its end, which takes three loops, the gap of the tree runs on into the gap the
+    // first loop leaves in the block, which the loops inside it fill.
+    const Flow   flow(0.4f, 0.2f, 0.4f);
+    const double gap   = GENERATE(0.1, 0.3);
+    const bool   block = GENERATE(false, true);
+    CAPTURE(gap, block);
+    const auto rectangle = [](double x0, double y0, double x1, double y1) {
+        return Polygon({ Point::new_scale(x0, y0), Point::new_scale(x1, y0), Point::new_scale(x1, y1),
+                         Point::new_scale(x0, y1) });
+    };
+    Polygons tree{ rectangle(-2., -0.5 * (0.8 + gap), 2., 0.5 * (0.8 + gap)) };
+    if (block)
+        tree = union_(tree, Polygons{ rectangle(2., -1.2, 4.4, 1.2) });
+    ExtrusionEntitiesPtr paths;
+    const ScopeGuard     release([&paths] { for (ExtrusionEntity *entity : paths) delete entity; });
+    organic_generate_inner_tree_paths(paths, tree, Polygons(), flow);
+    Polygons beads;
+    // The widest of the beads along the middle of the gap, printed apart from the loops.
+    double widest = 0.;
+    for (const ExtrusionEntity *entity : paths)
+        for_each_extrusion_path(*entity, [&](const ExtrusionPath &path) {
+            polygons_append(beads, organic_bead(path.as_polyline(), scale_(path.width)));
+            if (dynamic_cast<const ExtrusionMultiPath*>(entity) != nullptr)
+                widest = std::max(widest, double(path.width));
+        });
+    // Nothing half a line wide is left open inside the tree.
+    CHECK(opening(diff(tree, union_(beads)), scaled<float>(0.25 * 0.4 + 0.001)).empty());
+    if (gap > 0.2) {
+        // As wide as the gap, with what a path is wider than the width it fills, see thick_polyline_to_multi_path().
+        CHECK(widest > 0.);
+        CHECK(widest < gap + 0.2 * (1. - 0.25 * PI) + 0.005);
+    } else
+        // No bead stands on a gap narrower than half a line, nor hangs over it.
+        CHECK_THAT(widest, Catch::Matchers::WithinAbs(0., 1e-9));
+}
+
 TEST_CASE("Organic tree loops touching a wall are spliced into it", "[TreeSupport][WallTrim][Regression]")
 {
     using namespace Slic3r;
