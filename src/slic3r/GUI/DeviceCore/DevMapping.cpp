@@ -109,6 +109,10 @@ namespace Slic3r
             {
                 result.id = AMS_LITE_MIXED_TRAY_INDEX_OFFSET + slot_id;
             }
+            else if (type == DevAmsType::ZMULTI_A || type == DevAmsType::ZMULTI_B)
+            {
+                result.id = ams_3h_tray_index(ams_id, slot_id);
+            }
             else
             {
                 result.id = ams_id * 4 + slot_id;
@@ -148,6 +152,10 @@ namespace Slic3r
                 else if (ams_type == DevAms::AMS_LITE_MIXED)
                 {
                     tray_index = AMS_LITE_MIXED_TRAY_INDEX_OFFSET + tray_id;
+                }
+                else if (ams_type == DevAmsType::ZMULTI_A || ams_type == DevAmsType::ZMULTI_B)
+                {
+                    tray_index = ams_3h_tray_index(ams_id, tray_id);
                 }
                 else if (ams_type == DevAms::N3S)
                 {

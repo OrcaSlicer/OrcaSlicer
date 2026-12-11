@@ -1004,62 +1004,53 @@ int Tab::switch_selection() const
     return -1;
 }
 
-void Tab::parse_extruder_selection(int selection, int &extruder_id, NozzleVolumeType &nozzle_type)
+static std::vector<NozzleVolumeType> extruder_tab_flow_types(const PresetBundle &bundle, int extruder_id)
 {
-    auto nozzle_volumes = m_preset_bundle->project_config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type");
-    int  extruder_nums  = m_preset_bundle->get_printer_extruder_count();
-
-    int current_index = 0;
-
-    for (int i = 0; i < extruder_nums; ++i) {
-        NozzleVolumeType volume_type = NozzleVolumeType(nozzle_volumes->values[i]);
-
-        if (volume_type == NozzleVolumeType::nvtHybrid) {
-            if (selection == current_index) {
-                extruder_id = i;
-                nozzle_type = NozzleVolumeType::nvtStandard;
-                return;
-            } else if (selection == current_index + 1) {
-                extruder_id = i;
-                nozzle_type = NozzleVolumeType::nvtHighFlow;
-                return;
-            }
-            current_index += 2;
-        } else {
-            if (selection == current_index) {
-                extruder_id = i;
-                nozzle_type = volume_type;
-                return;
-            }
-            current_index += 1;
+    const auto *types = bundle.project_config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type");
+    const auto type = types && extruder_id < int(types->values.size()) ?
+        NozzleVolumeType(types->values[extruder_id]) : nvtStandard;
+    if (type != nvtHybrid)
+        return {type};
+    const auto *stats = bundle.printers.get_edited_preset().config.option<ConfigOptionStrings>("extruder_nozzle_stats");
+    if (stats) {
+        const auto counts = get_extruder_nozzle_stats(stats->values);
+        if (extruder_id < int(counts.size())) {
+            std::vector<NozzleVolumeType> flows;
+            for (const auto &[flow, count] : counts[extruder_id])
+                if (count > 0 && flow != nvtHybrid)
+                    flows.push_back(flow);
+            if (!flows.empty())
+                return flows;
         }
     }
+    return {nvtStandard, nvtHighFlow};
+}
 
+void Tab::parse_extruder_selection(int selection, int &extruder_id, NozzleVolumeType &nozzle_type)
+{
+    int index = 0;
+    for (int eid = 0; eid < m_preset_bundle->get_printer_extruder_count(); ++eid)
+        for (NozzleVolumeType flow : extruder_tab_flow_types(*m_preset_bundle, eid))
+            if (index++ == selection) {
+                extruder_id = eid;
+                nozzle_type = flow;
+                return;
+            }
     extruder_id = 0;
-    nozzle_type = NozzleVolumeType::nvtStandard;
+    nozzle_type = nvtStandard;
 }
 
 int Tab::calculate_selection_index_for_extruder(int extruder_id, NozzleVolumeType nozzle_type)
 {
-    auto nozzle_volumes = m_preset_bundle->project_config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type");
-    int  extruder_nums  = m_preset_bundle->get_printer_extruder_count();
-
     int index = 0;
-
-    for (int i = 0; i < extruder_nums; ++i) {
-        if (i == extruder_id) {
-            NozzleVolumeType volume_type = NozzleVolumeType(nozzle_volumes->values[i]);
-            if (volume_type == NozzleVolumeType::nvtHybrid) {
-                return nozzle_type == NozzleVolumeType::nvtHighFlow ? index + 1 : index;
-            } else {
+    for (int eid = 0; eid < m_preset_bundle->get_printer_extruder_count(); ++eid) {
+        const auto flows = extruder_tab_flow_types(*m_preset_bundle, eid);
+        for (NozzleVolumeType flow : flows) {
+            if (eid == extruder_id && flow == nozzle_type)
                 return index;
-            }
+            ++index;
         }
-
-        NozzleVolumeType volume_type = NozzleVolumeType(nozzle_volumes->values[i]);
-        index += (volume_type == NozzleVolumeType::nvtHybrid) ? 2 : 1;
     }
-
     return 0;
 }
 
@@ -1946,6 +1937,9 @@ void Tab::load_config(const DynamicPrintConfig& config)
         m_config->set_key_value(opt_key, config.option(opt_key)->clone());
         modified = 1;
     }
+    if (m_type == Preset::TYPE_PRINTER)
+        if (const auto *diameters = config.option<ConfigOptionFloats>("nozzle_diameter"))
+            static_cast<TabPrinter*>(this)->remap_extruder_layer_heights(diameters->values);
     if (modified) {
         update_dirty();
         //# Initialize UI components with the config values.
@@ -3435,6 +3429,16 @@ void TabPrint::build()
         auto optgroup = page->new_optgroup(L("Layer height"), L"param_layer_height");
         optgroup->append_single_option_line("layer_height","quality_settings_layer_height");
         optgroup->append_single_option_line("initial_layer_print_height","quality_settings_layer_height");
+        const bool height_range = dynamic_cast<TabPrintLayer *>(this) != nullptr;
+        const char *height_key = height_range ? "range_extruder_layer_height" : "extruder_layer_height";
+        if (height_range)
+            optgroup->append_single_option_line("range_height_all_extruders");
+        for (int extruder = 0; extruder < m_preset_bundle->get_printer_extruder_count(); ++extruder) {
+            Line line = optgroup->create_single_option_line(height_key, std::string(), extruder);
+            // TRN %1% is the one-based physical extruder number.
+            line.label = format_wxstr(_L("Extruder %1% layer height"), extruder + 1);
+            optgroup->append_line(line);
+        }
         optgroup->append_single_option_line("enable_mixed_color_sublayer");
 
         optgroup = page->new_optgroup(L("Line width"), L"param_line_width");
@@ -4004,6 +4008,41 @@ void TabPrint::build()
 // Reload current config (aka presets->edited_preset->config) into the UI fields.
 void TabPrint::reload_config()
 {
+    // Printer changes can add tools after the process tab's metadata was built.
+    // Keep existing rows for undo/preset switching, and hide tools absent from this printer.
+    const bool height_range = dynamic_cast<TabPrintLayer *>(this) != nullptr;
+    if (m_type == Preset::TYPE_PRINT || height_range) {
+        const std::string height_key = height_range ? "range_extruder_layer_height" : "extruder_layer_height";
+        const int count = m_preset_bundle->get_printer_extruder_count();
+        for (const PageShp &page : m_pages) {
+            for (const ConfigOptionsGroupShp &group : page->m_optgroups) {
+                size_t existing = 0;
+                for (const Line &line : group->get_lines())
+                    for (const Option &option : line.get_options())
+                        if (option.opt_id.rfind(height_key + "#", 0) == 0)
+                            ++existing;
+                if (existing == 0)
+                    continue;
+                const bool rebuild = existing < size_t(count) && group->is_activated();
+                if (rebuild)
+                    clear_pages();
+                for (int extruder = int(existing); extruder < count; ++extruder) {
+                    Line line = group->create_single_option_line(height_key, std::string(), extruder);
+                    // TRN %1% is the one-based physical extruder number.
+                    line.label = format_wxstr(_L("Extruder %1% layer height"), extruder + 1);
+                    group->append_line(line);
+                }
+                for (int extruder = 0; extruder < int(std::max(existing, size_t(count))); ++extruder)
+                    if (Line *line = page->get_line(height_key, extruder))
+                        line->toggle_visible = extruder < count;
+                if (existing < size_t(count))
+                    init_options_list();
+                if (rebuild)
+                    activate_selected_page([] {});
+            }
+        }
+    }
+
     this->compatible_widget_reload(m_compatible_printers);
     Tab::reload_config();
 }
@@ -4286,6 +4325,10 @@ void TabPrintModel::update_model_config()
         return;
     }
     m_config->apply(*m_parent_tab->m_config);
+    if (dynamic_cast<TabPrintLayer *>(this) != nullptr) {
+        auto *heights = m_config->option<ConfigOptionFloatsNullable>("range_extruder_layer_height", true);
+        heights->values.resize(m_preset_bundle->get_printer_extruder_count(), 0.);
+    }
     if (m_type != Preset::TYPE_PLATE) {
         m_config->apply_only(*wxGetApp().plate_tab->get_config(), plate_keys);
     }
@@ -5994,6 +6037,8 @@ void TabPrinter::build_fff()
 
     auto   *nozzle_diameter = dynamic_cast<const ConfigOptionFloats*>(m_config->option("nozzle_diameter"));
     m_initial_extruders_count = m_extruders_count = nozzle_diameter->values.size();
+    m_layer_height_remapper.reset(nozzle_diameter->values,
+        m_preset_bundle->prints.get_edited_preset().config.option<ConfigOptionFloats>("extruder_layer_height")->values);
     m_extruder_variant_list = m_config->option<ConfigOptionStrings>("printer_extruder_variant")->values;
     // BBS
     //wxGetApp().obj_list()->update_objects_list_filament_column(m_initial_extruders_count);
@@ -6958,6 +7003,9 @@ if (is_marlin_flavor)
 // this gets executed after preset is loaded and before GUI fields are updated
 void TabPrinter::on_preset_loaded()
 {
+    if (m_printer_technology == ptFFF)
+        m_layer_height_remapper.reset(m_config->option<ConfigOptionFloats>("nozzle_diameter")->values,
+            m_preset_bundle->prints.get_edited_preset().config.option<ConfigOptionFloats>("extruder_layer_height")->values);
     // R8: reset the belt-tilt transition tracking to reflect the freshly loaded preset WITHOUT
     // running update_fff()'s reset logic. on_preset_loaded() is called from Tab::load_current_preset()
     // on every printer preset load, right before update()->update_fff(). Seeding m_was_belt_printer
@@ -6997,7 +7045,7 @@ void TabPrinter::on_preset_loaded()
             }
         }
         if (use_default_nozzle_volume_type) {
-            m_preset_bundle->project_config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type")->values = current_printer.config.option<ConfigOptionEnumsGeneric>("default_nozzle_volume_type")->values;
+            m_preset_bundle->reset_default_nozzle_volume_type();
         }
 
         // Changing printer model drops any Filament Track Switch context from the previous
@@ -7605,6 +7653,20 @@ void TabPrinter::toggle_options()
 }
 
 // Orca:
+void TabPrinter::remap_extruder_layer_heights(const std::vector<double> &diameters)
+{
+    if (m_printer_technology != ptFFF)
+        return;
+    const DynamicPrintConfig &process = m_preset_bundle->prints.get_edited_preset().config;
+    const auto &heights = process.option<ConfigOptionFloats>("extruder_layer_height")->values;
+    const auto mapped = m_layer_height_remapper.remap(diameters, heights);
+    if (mapped != heights) {
+        DynamicPrintConfig changes;
+        changes.set_key_value("extruder_layer_height", new ConfigOptionFloats(mapped));
+        wxGetApp().get_tab(Preset::TYPE_PRINT)->load_config(changes);
+    }
+}
+
 void TabPrinter::on_value_change(const std::string& opt_key, const boost::any& value)
 {
     // This override clamps wipe options before calling the base, so the snapshot of the config
@@ -7613,6 +7675,9 @@ void TabPrinter::on_value_change(const std::string& opt_key, const boost::any& v
     PublishHandlingSnapshot snapshot(*this);
     if (wxGetApp().plater() == nullptr || m_config_manipulation.is_applying())
         return;
+
+    if (opt_key == "nozzle_diameter" || boost::starts_with(opt_key, "nozzle_diameter#"))
+        remap_extruder_layer_heights(m_config->option<ConfigOptionFloats>("nozzle_diameter")->values);
 
     const int pos = opt_key.find("#");
     // Orca: fields of the single Extruder page keep index 0 but edit the selected extruder.
@@ -9621,6 +9686,8 @@ static wxString short_nozzle_volume_name(const std::string &volume_name)
     if (volume_name == "High Flow")
         // TRN Short tag for the High Flow nozzle flow type.
         return _L_CONTEXT("HF", "Nozzle flow type");
+    if (volume_name == "TPU285")
+        return _L("TPU285");
     if (volume_name == "TPU High Flow")
         // TRN Short tag for the TPU High Flow nozzle flow type.
         return _L_CONTEXT("TPU HF", "Nozzle flow type");
@@ -9684,15 +9751,9 @@ std::vector<wxString> Tab::generate_extruder_options()
 
     for (int i = 0; i < extruder_nums; ++i) {
         wxString extruder_name = extruder_display_name(*m_preset_bundle, i, ToolHeadNameCase::TitleCase, true);
-        NozzleVolumeType volume_type = NozzleVolumeType(nozzle_volumes->values[i]);
-
-        if (volume_type == NozzleVolumeType::nvtHybrid) {
-            options.push_back(wxString::Format("%s %s", extruder_name, short_nozzle_volume_name(get_nozzle_volume_type_string(NozzleVolumeType::nvtStandard))));
-            options.push_back(wxString::Format("%s %s", extruder_name, short_nozzle_volume_name(get_nozzle_volume_type_string(NozzleVolumeType::nvtHighFlow))));
-        } else {
+        for (NozzleVolumeType flow : extruder_tab_flow_types(*m_preset_bundle, i))
             options.push_back(wxString::Format("%s %s", extruder_name,
-                                               short_nozzle_volume_name(get_nozzle_volume_type_string(volume_type))));
-        }
+                                               short_nozzle_volume_name(get_nozzle_volume_type_string(flow))));
     }
     return options;
 }
@@ -9901,6 +9962,13 @@ void Tab::switch_excluder(int extruder_id, bool reload)
         page->m_opt_id_map.clear();
         for (auto group : page->m_optgroups) {
             for (auto &opt : group->opt_map()) {
+                // These rows each name a physical tool. Unlike speed/flow variants,
+                // switching the selected tool must not retarget their array entries.
+                if (opt.second.first == "extruder_layer_height" || opt.second.first == "range_extruder_layer_height") {
+                    const_cast<int &>(opt.second.second) = std::stoi(opt.first.substr(opt.first.find('#') + 1));
+                    page->m_opt_id_map.insert({opt.first, opt.first});
+                    continue;
+                }
                 if (is_extruder && opt.second.second >= 0) {
                     // Per-variant options use the variant column, the others (nozzle_diameter,
                     // extruder_offset, ...) are sized by the extruder count and use the extruder.
@@ -9988,7 +10056,7 @@ void Tab::sync_excluder()
     for (int i = 0; i < dirty_options.size(); ++i) {
         auto &opt = dirty_options[i];
         auto n= opt.find('#');
-        if (n == std::string::npos)
+        if (n == std::string::npos || opt.substr(0, n) == "extruder_layer_height" || opt.substr(0, n) == "range_extruder_layer_height")
             continue;
         const std::string key  = opt.substr(0, n);
         const int         from = position(key, source);
