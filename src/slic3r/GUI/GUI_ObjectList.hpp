@@ -25,6 +25,7 @@
 #include "Operations/Outcome.hpp"
 #include "SyntheticInput.hpp"
 
+#include "libslic3r/ObjectID.hpp"
 #include "libslic3r/PrintConfig.hpp"
 
 class wxBitmap;
@@ -232,6 +233,7 @@ private:
     std::vector<wxBitmap*>      m_bmp_vector;
 
     int			m_selected_object_id = -1;
+    ObjectID    m_painted_modifier_id; // the selected painted modifier, once its paint tool has been opened
     bool		m_prevent_list_events = false;		// We use this flag to avoid circular event handling Select()
                                                     // happens to fire a wxEVT_LIST_ITEM_SELECTED on OSX, whose event handler
                                                     // calls this method again and again and again
@@ -437,6 +439,8 @@ public:
     // Add object's volumes to the list
     // Return selected items, if add_to_selection is defined
     wxDataViewItemArray add_volumes_to_object_in_list(size_t obj_idx, std::function<bool(const ModelVolume *)> add_to_selection = nullptr);
+    // Close an open cell editor; call it before deleting the rows it may refer to.
+    void cancel_item_editing();
     // Delete object from the list
     void delete_object_from_list();
     void delete_object_from_list(const size_t obj_idx);
@@ -578,7 +582,7 @@ public:
     ModelVolume*        add_painted_modifier(int obj_idx, const ModelVolume &host, const TriangleSelector *paint = nullptr);
     // Adds a painted modifier on the selected part or object and selects it.
     void                add_painted_modifier();
-    void                open_painted_modifier_tool(const ModelVolume &painted_modifier);
+    bool                open_painted_modifier_tool(const ModelVolume &painted_modifier);
     bool                is_painted_modifier_item(const wxDataViewItem &item) const;
     void apply_volumes_order();
 

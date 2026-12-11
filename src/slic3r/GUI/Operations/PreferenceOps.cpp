@@ -119,7 +119,9 @@ private:
     std::string              m_tab, m_section;
 };
 
+#ifdef SLIC3R_CAD
 bool cad_feature_on() { return wxGetApp().is_enable_cad_feature(); }
+#endif
 
 #ifdef _WIN32
 // The Microsoft Store package declares its file associations in its manifest, so the dialog shows a link to Windows'
@@ -155,6 +157,9 @@ std::vector<Preference> build_table()
                   "instance will be reactivated instead.")});
 #endif
     t.checkbox("show_splash_screen", L("Show splash screen"), {L("Show the splash screen during startup.")});
+    t.checkbox("use_12h_time_format", L("Use 12-hour time format"),
+               {L("Show clock times (estimated finish time, recent project dates) in 12-hour format with AM/PM instead of "
+                  "24-hour format.")});
 #ifdef __linux__
     t.checkbox("window_buttons_on_left", L("Use window buttons on left side")).note = L("(Requires restart)");
     table.back().restart_needed = true;
@@ -816,6 +821,9 @@ void apply_preference(const std::string& key)
     } else if (key == "stealth_mode") {
         if (config.get_stealth_mode())
             app.on_stealth_mode_enter();
+    } else if (key == "use_12h_time_format") {
+        if (WebViewPanel* home = WebViewPanel::if_built())
+            home->SendRecentList(-1);
     } else if (key == "hide_login_side_panel") {
         if (WebViewPanel* home = WebViewPanel::if_built())
             home->SendCloudProvidersInfo();
