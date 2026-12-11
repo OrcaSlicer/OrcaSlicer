@@ -162,55 +162,99 @@ TEST_CASE("Regions with different overhang wall speeds get walls of their own", 
     CHECK_FALSE(Layer::is_perimeter_compatible(print, PrintRegion(config), PrintRegion(changed)));
 }
 
-// On a printer with more than one nozzle, the wall settings are set per nozzle, and each wall prints at those of the
-// nozzle its filament is mapped to. The inner wall filament prints walls only with more than one wall loop. A
-// difference at a nozzle that prints no wall does not keep two regions from sharing their walls.
+// On a printer with more than one nozzle, the wall settings are set per nozzle variant, and each wall prints at a
+// variant of the nozzle its filament is mapped to: the one the nozzle grouping picks after the walls are made. The
+// inner wall filament prints walls with more than one wall loop, and with an alternate extra wall added to a single
+// one, which either region may ask for. A difference at a nozzle that prints no wall does not keep two regions from
+// sharing their walls.
 TEST_CASE("Regions are compared by the settings of the nozzles that print their walls", "[Perimeters]")
 {
     // The one-based nozzle of each filament: each on a nozzle of its own, in order and swapped.
     const std::vector<int> filament_map   = GENERATE(values<std::vector<int>>({ { 1, 2 }, { 2, 1 } }));
     const int              outer_filament = GENERATE(1, 2);
     const int              inner_filament = GENERATE(1, 2);
-    const int              wall_loops     = GENERATE(1, 3);
-    const std::string      speed          = GENERATE(as<std::string>{}, "outer_wall_speed", "inner_wall_speed");
-    CAPTURE(filament_map, outer_filament, inner_filament, wall_loops, speed);
+    // Whether the inner wall filament prints walls: with more than one wall loop, or with an alternate extra wall added
+    // to a single one on odd layers, which takes sparse infill, in either region: regions that share their walls make
+    // them with the settings of one of them. Added to no wall, the extra wall is the outer one.
+    const auto [wall_loops, alternate_extra_wall, other_alternate_extra_wall, sparse_infill_density, inner_walls] =
+        GENERATE(table<int, bool, bool, double, bool>({
+            { 1, false, false, 15., false },
+            { 3, false, false, 15., true },
+            { 1, true, true, 15., true },
+            { 1, true, false, 15., true },
+            { 1, false, true, 15., true },
+            { 1, true, true, 0., false },
+            { 0, true, true, 15., false },
+        }));
+    // The one-based nozzle that holds both a Standard and a High Flow variant, 0 for none.
+    const int hybrid_nozzle = GENERATE(0, 1, 2);
+    CAPTURE(filament_map, outer_filament, inner_filament, wall_loops, alternate_extra_wall, other_alternate_extra_wall,
+            sparse_infill_density, hybrid_nozzle);
+    // The one-based nozzle and the variant of each slot of the per-nozzle settings: a Standard slot per nozzle, and a
+    // High Flow one after it for the nozzle that holds both.
+    std::vector<int>         slot_nozzles { 1, 2 };
+    std::vector<std::string> slot_variants(2, "Direct Drive Standard");
+    std::vector<int>         volume_types(2, nvtStandard);
+    std::vector<std::string> nozzle_stats(2, "Standard#1");
+    std::vector<std::string> variant_lists(2, "Direct Drive Standard");
+    if (hybrid_nozzle > 0) {
+        slot_nozzles.insert(slot_nozzles.begin() + hybrid_nozzle, hybrid_nozzle);
+        slot_variants.insert(slot_variants.begin() + hybrid_nozzle, "Direct Drive High Flow");
+        volume_types[hybrid_nozzle - 1]  = nvtHybrid;
+        nozzle_stats[hybrid_nozzle - 1]  = "Standard#1|High Flow#1";
+        variant_lists[hybrid_nozzle - 1] = "Direct Drive Standard,Direct Drive High Flow";
+    }
     DynamicPrintConfig two_nozzles = multifilament_config(2, {
         { "nozzle_diameter",                "0.4,0.4" },
-        { "printer_extruder_id",            "1,2" },
-        { "printer_extruder_variant",       "Direct Drive Standard;Direct Drive Standard" },
         { "extruder_printable_height",      "0,0" },
         { "single_extruder_multi_material", 0 },
         { "filament_map_mode",              "Manual" },
         { "enable_prime_tower",             0 },
     });
     two_nozzles.set_key_value("filament_map", new ConfigOptionInts(filament_map));
+    two_nozzles.option<ConfigOptionEnumsGeneric>("extruder_type", true)->values      = { etDirectDrive, etDirectDrive };
+    two_nozzles.option<ConfigOptionEnumsGeneric>("nozzle_volume_type", true)->values = volume_types;
+    two_nozzles.option<ConfigOptionStrings>("extruder_nozzle_stats", true)->values   = nozzle_stats;
+    two_nozzles.option<ConfigOptionStrings>("extruder_variant_list", true)->values   = variant_lists;
+    two_nozzles.option<ConfigOptionInts>("printer_extruder_id", true)->values         = slot_nozzles;
+    two_nozzles.option<ConfigOptionStrings>("printer_extruder_variant", true)->values = slot_variants;
+    two_nozzles.option<ConfigOptionInts>("print_extruder_id", true)->values           = slot_nozzles;
+    two_nozzles.option<ConfigOptionStrings>("print_extruder_variant", true)->values   = slot_variants;
     size_flush_to_nozzles(two_nozzles);
     Print print;
     Model model;
     init_print({ cube(20) }, print, model, two_nozzles);
     REQUIRE(print.get_filament_maps() == filament_map);
+    REQUIRE(print.default_region_config().print_extruder_id.values == slot_nozzles);
 
-    const auto speeds = [&speed](PrintRegionConfig &region_config) -> std::vector<double> & {
+    const auto speeds = [](PrintRegionConfig &region_config, const std::string &speed) -> std::vector<double> & {
         return (speed == "outer_wall_speed" ? region_config.outer_wall_speed : region_config.inner_wall_speed).values;
     };
     PrintRegionConfig config = print.objects().front()->printing_region(0).config();
     config.outer_wall_filament_id.value = outer_filament;
     config.inner_wall_filament_id.value = inner_filament;
     config.wall_loops.value             = wall_loops;
-    speeds(config) = { 60., 60. };
-    // Zero-based, as the per-nozzle values are indexed.
-    const auto   nozzle_of    = [&filament_map](int filament) { return size_t(filament_map[filament - 1] - 1); };
-    const size_t outer_nozzle = nozzle_of(outer_filament);
-    const size_t inner_nozzle = nozzle_of(inner_filament);
+    config.alternate_extra_wall.value   = alternate_extra_wall;
+    config.sparse_infill_density.value  = sparse_infill_density;
+    PrintRegionConfig other_config = config;
+    other_config.alternate_extra_wall.value = other_alternate_extra_wall;
+    const int outer_nozzle = filament_map[outer_filament - 1];
+    const int inner_nozzle = filament_map[inner_filament - 1];
 
-    CHECK(Layer::is_perimeter_compatible(print, PrintRegion(config), PrintRegion(config)));
-    // Each of the two nozzles.
-    for (size_t nozzle = 0; nozzle < 2; ++ nozzle) {
-        const bool prints_walls = nozzle == outer_nozzle || (wall_loops > 1 && nozzle == inner_nozzle);
-        CAPTURE(nozzle, prints_walls);
-        PrintRegionConfig changed = config;
-        speeds(changed)[nozzle] = 90.;
-        CHECK(Layer::is_perimeter_compatible(print, PrintRegion(config), PrintRegion(changed)) == ! prints_walls);
+    for (const std::string speed : { "outer_wall_speed", "inner_wall_speed" }) {
+        CAPTURE(speed);
+        speeds(config, speed).assign(slot_nozzles.size(), 60.);
+        speeds(other_config, speed).assign(slot_nozzles.size(), 60.);
+        CHECK(Layer::is_perimeter_compatible(print, PrintRegion(config), PrintRegion(other_config)));
+        // Each slot of each nozzle.
+        for (size_t slot = 0; slot < slot_nozzles.size(); ++ slot) {
+            const int  nozzle       = slot_nozzles[slot];
+            const bool prints_walls = nozzle == outer_nozzle || (inner_walls && nozzle == inner_nozzle);
+            CAPTURE(slot, nozzle, prints_walls);
+            PrintRegionConfig changed = other_config;
+            speeds(changed, speed)[slot] = 90.;
+            CHECK(Layer::is_perimeter_compatible(print, PrintRegion(config), PrintRegion(changed)) == ! prints_walls);
+        }
     }
 }
 

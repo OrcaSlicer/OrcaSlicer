@@ -202,20 +202,44 @@ bool Layer::is_perimeter_compatible(const Print& print, const PrintRegion& a, co
 {
     const PrintRegionConfig& config       = a.config();
     const PrintRegionConfig& other_config = b.config();
-    // Per-nozzle settings are compared at the nozzles that print the walls: those the outer wall's filament and, with
-    // more than one wall loop, the inner wall's filament are mapped to. Most of the settings apply to the walls of
-    // both; comparing the others at both only keeps a few more regions apart. Filament ids are one-based, while
-    // get_extruder_id() takes a zero-based one. A resolved region config holds no "Default" (0) id; one is taken as the
-    // first filament.
-    const auto   nozzle_of            = [&print](int filament_id) {
-        return print.get_extruder_id(std::max(filament_id, 1) - 1);
+    // Per-nozzle settings are compared at the nozzles that print the walls: the one the outer wall's filament is
+    // mapped to and, with inner walls, the inner wall's. Most of the settings apply to the walls of both; comparing the
+    // others at both only keeps a few more regions apart. Inner walls come with more than one wall loop, or with the
+    // extra wall the perimeter generator adds to a single one on alternate layers when there is sparse infill, which
+    // either region may ask for: regions that share their walls make them with the settings of the one with the
+    // densest infill. Filament ids are one-based, while get_extruder_id() takes a zero-based one. A resolved region
+    // config holds no "Default" (0) id; one is taken as the first filament.
+    const auto nozzle_of  = [&print](int filament_id) { return print.get_extruder_id(std::max(filament_id, 1) - 1); };
+    const auto extra_wall = [](const PrintRegionConfig &region_config) {
+        return region_config.alternate_extra_wall.value && region_config.sparse_infill_density.value > 0;
     };
-    const size_t outer_wall_nozzle    = nozzle_of(config.outer_wall_filament_id.value);
-    const size_t inner_wall_nozzle    = config.wall_loops.value > 1 ? nozzle_of(config.inner_wall_filament_id.value)
-                                                                    : outer_wall_nozzle;
-    const auto   same_at_wall_nozzles = [outer_wall_nozzle, inner_wall_nozzle](const auto &lhs, const auto &rhs) {
-        return lhs.get_at(outer_wall_nozzle) == rhs.get_at(outer_wall_nozzle)
-            && lhs.get_at(inner_wall_nozzle) == rhs.get_at(inner_wall_nozzle);
+    const bool inner_walls = config.wall_loops.value > 1
+        || (config.wall_loops.value == 1 && (extra_wall(config) || extra_wall(other_config)));
+    std::vector<size_t> wall_nozzles { nozzle_of(config.outer_wall_filament_id.value) };
+    if (inner_walls) {
+        const size_t inner_wall_nozzle = nozzle_of(config.inner_wall_filament_id.value);
+        if (inner_wall_nozzle != wall_nozzles.front())
+            wall_nozzles.push_back(inner_wall_nozzle);
+    }
+    // A nozzle's settings take a slot for each of its variants (Standard, High Flow), and which one a filament prints
+    // with, the nozzle grouping picks only after the walls are made, so every slot of a wall nozzle is compared.
+    // print_extruder_id holds the one-based nozzle of each slot. A nozzle without a slot of its own is read at slot 0
+    // once the nozzles are grouped, and at its index before.
+    const std::vector<int> &slot_nozzles = print.default_region_config().print_extruder_id.values;
+    std::vector<size_t>     wall_slots;
+    for (const size_t nozzle : wall_nozzles) {
+        const size_t slots_before = wall_slots.size();
+        for (size_t slot = 0; slot < slot_nozzles.size(); ++ slot)
+            if (slot_nozzles[slot] == int(nozzle) + 1)
+                wall_slots.push_back(slot);
+        if (wall_slots.size() == slots_before) {
+            wall_slots.push_back(0);
+            wall_slots.push_back(nozzle);
+        }
+    }
+    const auto same_at_wall_nozzles = [&wall_slots](const auto &lhs, const auto &rhs) {
+        return std::all_of(wall_slots.begin(), wall_slots.end(),
+                           [&lhs, &rhs](size_t slot) { return lhs.get_at(slot) == rhs.get_at(slot); });
     };
 
         return config.outer_wall_filament_id       == other_config.outer_wall_filament_id
