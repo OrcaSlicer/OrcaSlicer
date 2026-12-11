@@ -12,7 +12,9 @@
 	],
 	"nozzle_temperature": "215",
 	"hot_plate_temp_initial_layer": "75",
+	"textured_plate_temp_initial_layer": "75",
 	"hot_plate_temp": "75",
+	"textured_plate_temp": "75",
 	"slow_down_min_speed": "15",
 	"filament_flow_ratio": [
 		"1"

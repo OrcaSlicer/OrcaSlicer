@@ -13,6 +13,9 @@
 	"hot_plate_temp": [
 		"110"
 	],
+	"textured_plate_temp": [
+		"110"
+	],
 	"cool_plate_temp_initial_layer": [
 		"0"
 	],
@@ -20,6 +23,9 @@
 		"110"
 	],
 	"hot_plate_temp_initial_layer": [
+		"110"
+	],
+	"textured_plate_temp_initial_layer": [
 		"110"
 	],
 	"slow_down_for_layer_cooling": [
