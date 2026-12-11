@@ -27,6 +27,7 @@ add_executable(${_TEST_NAME}_tests
     test_part_plate.cpp
     test_scene_raycaster.cpp
     test_scene_benchmark.cpp
+    test_job_worker.cpp
     test_lazy.cpp
     test_labeled_static_box.cpp
     test_prebuild_queue.cpp
