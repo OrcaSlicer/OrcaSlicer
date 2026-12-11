@@ -23,7 +23,6 @@ private:
     ScalableBitmap  m_home_bmp;
     wxString hint1;
     wxString hint2;
-    wxColour text_color;
 
     void init_bitmap();
     void OnPaint(wxPaintEvent& event);

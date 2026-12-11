@@ -20,8 +20,6 @@
 #define BORDER FromDIP(25)
 #define DRAW_PANEL_SIZE wxSize(FromDIP(475), FromDIP(100))
 
-//const wxColour text_color(107, 107, 107);
-
 namespace Slic3r { namespace GUI {
 RecenterDialog::RecenterDialog(wxWindow* parent, wxWindowID id, const wxString& title, const wxPoint& pos, const wxSize& size, long style)
       : DPIDialog(parent, id, _L("Confirm"), pos, size, style)
@@ -31,8 +29,6 @@ RecenterDialog::RecenterDialog(wxWindow* parent, wxWindowID id, const wxString& 
     const int      icon_pos = hint.Find("%1%");
     hint1 = icon_pos == wxNOT_FOUND ? hint : hint.Left(icon_pos);
     hint2 = icon_pos == wxNOT_FOUND ? wxString() : hint.Mid(icon_pos + 3);
-
-    text_color = StateColor::darkModeColorFor(wxColour("#363636")); // ORCA use readable color for dark mode
 
     init_bitmap();
 
@@ -82,7 +78,7 @@ void RecenterDialog::render(wxDC& dc) {
     wxSize     size = GetSize();
 
     dc.SetFont(Label::Body_14);
-    dc.SetTextForeground(text_color);
+    dc.SetTextForeground(StateColor::darkModeColorFor(wxColour("#363636"))); // ORCA use readable color for dark mode
     wxPoint pos_start = wxPoint(BORDER, BORDER);
 
     wxSize hint1_size = dc.GetTextExtent(hint1);
