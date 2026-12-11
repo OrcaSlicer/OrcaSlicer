@@ -2901,6 +2901,10 @@
 			"sub_path": "filament/Generic ABS @Prusa MK4S HF0.8.json"
 		},
 		{
+			"name": "Generic ABS @Prusa MINI",
+			"sub_path": "filament/Generic ABS @Prusa MINI.json"
+		},
+		{
 			"name": "Generic ABS @Prusa CORE One 0.8",
 			"sub_path": "filament/Generic ABS @Prusa CORE One 0.8.json"
 		},
@@ -2947,6 +2951,10 @@
 		{
 			"name": "Generic PETG @Prusa MK4S HF0.8",
 			"sub_path": "filament/Generic PETG @Prusa MK4S HF0.8.json"
+		},
+		{
+			"name": "Generic PETG @Prusa MINI",
+			"sub_path": "filament/Generic PETG @Prusa MINI.json"
 		},
 		{
 			"name": "Generic PETG @Prusa CORE One 0.6",

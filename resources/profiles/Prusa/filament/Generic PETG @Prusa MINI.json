@@ -1,0 +1,20 @@
+{
+	"type": "filament",
+	"name": "Generic PETG @Prusa MINI",
+	"inherits": "Generic PETG @Prusa",
+	"from": "system",
+	"setting_id": "O0m6NJVxJpN6Auk9",
+	"instantiation": "true",
+	"hot_plate_temp": [
+		"85"
+	],
+	"textured_plate_temp": [
+		"85"
+	],
+	"compatible_printers": [
+		"Prusa MINI 0.25 nozzle",
+		"Prusa MINI 0.4 nozzle",
+		"Prusa MINI 0.6 nozzle",
+		"Prusa MINI 0.8 nozzle"
+	]
+}
