@@ -1655,23 +1655,24 @@ void register_plate_tools(CommandCatalog& catalog)
         const char* title;
         const char* icon;
         const char* test;
-        CalibKind   kind;
+        const char* id;
     };
     // Titles are L("...")-marked here so xgettext extracts them.
     static const CalibrationMenuItem calibration_menu_items[] = {
-        {"calib_temperature", L("Temperature Calibration"), "param_temperature", "temperature", CalibKind::Temperature},
+        {"calib_temperature", L("Temperature Calibration"), "param_temperature", "temperature", "orca.calibration.temperature"},
         {"calib_max_volumetric", L("Max Volumetric Speed Calibration"), "param_volumetric_speed", "max_volumetric",
-         CalibKind::MaxVolumetric},
+         "orca.calibration.max_volumetric"},
         {"calib_pressure_advance", L("Pressure Advance Calibration"), "param_flow_ratio_and_pressure_advance", "pressure_advance",
-         CalibKind::PressureAdvance},
-        {"calib_flow_ratio", L("Flow Ratio Calibration"), "param_flow_ratio_and_pressure_advance", "flow_ratio", CalibKind::FlowRatio},
-        {"calib_retraction", L("Retraction Calibration"), "param_retraction", "retraction", CalibKind::Retraction},
-        {"calib_cornering", L("Cornering Calibration"), "param_precision", "cornering", CalibKind::Cornering},
+         "orca.calibration.pressure_advance"},
+        {"calib_flow_ratio", L("Flow Ratio Calibration"), "param_flow_ratio_and_pressure_advance", "flow_ratio",
+         "orca.calibration.flow_ratio"},
+        {"calib_retraction", L("Retraction Calibration"), "param_retraction", "retraction", "orca.calibration.retraction"},
+        {"calib_cornering", L("Cornering Calibration"), "param_precision", "cornering", "orca.calibration.cornering"},
         {"calib_input_shaping_freq", L("Input Shaping Frequency Calibration"), "param_resonance_avoidance", "input_shaping_freq",
-         CalibKind::InputShapingFreq},
+         "orca.calibration.input_shaping.frequency"},
         {"calib_input_shaping_damp", L("Input Shaping Damping Calibration"), "param_resonance_avoidance", "input_shaping_damp",
-         CalibKind::InputShapingDamp},
-        {"calib_vfa", L("VFA Calibration"), "param_speed", "vfa", CalibKind::VFA},
+         "orca.calibration.input_shaping.damping"},
+        {"calib_vfa", L("VFA Calibration"), "param_speed", "vfa", "orca.calibration.vfa"},
     };
     calibration.actions = json::array();
     for (const CalibrationMenuItem& item : calibration_menu_items)
@@ -1683,7 +1684,7 @@ void register_plate_tools(CommandCatalog& catalog)
         const std::string test = action_args.at("test");
         for (const CalibrationMenuItem& item : calibration_menu_items)
             if (test == item.test)
-                return MenuItems::calib(item.kind);
+                return MenuItems::calib(item.id);
         return AppActionRunResult{AppActionRunResult::Level::Error, from_u8("Unknown test \"" + test + "\""), false};
     }));
 

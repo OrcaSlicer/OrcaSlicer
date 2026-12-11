@@ -3239,11 +3239,9 @@ void append_calibration_menu_items(wxMenu* menu, MainFrame* frame, bool native_m
         const char* tooltip = (native_menubar && entry.menubar_tooltip != nullptr) ? entry.menubar_tooltip : entry.tooltip;
         if (tooltip == nullptr)
             tooltip = entry.menu_label;
-        if (!entry.kind.has_value())
-            continue;
         append_menu_item(
             target, wxID_ANY, _L(entry.menu_label), _L(tooltip),
-            [frame, kind = *entry.kind](wxCommandEvent&) { frame->run_calibration(kind); }, "", nullptr, can_run, frame);
+            [frame, id = entry.id](wxCommandEvent&) { frame->run_calibration(id); }, "", nullptr, can_run, frame);
     }
 
     append_menu_item(
@@ -4916,19 +4914,20 @@ void MainFrame::technology_changed()
         m_menubar->SetMenuLabel(id, pt == ptSLA ? _omitL("Material Settings") : _L("Filament settings"));
 }
 
-// Opens the calibration wizard for `calib_kind`. Single source of truth for the wizard lifecycle:
+// Opens the calibration wizard for `calibration_id`. Single source of truth for the wizard lifecycle:
 // the Calibration menu handlers and the Speed Dial native commands both call it. The registry owns the
 // descriptor and factory; the six cached wizards reuse their dialog from m_calibration_dialogs, while
 // cornering and input shaping create and destroy a fresh dialog every time.
-void MainFrame::run_calibration(CalibKind calib_kind)
+void MainFrame::run_calibration(const std::string& calibration_id)
 {
     CalibrationSessionHost host;
     host.activate_dialog = [this](const CalibrationSession& session) {
-        if (session.entry == nullptr || !session.entry->kind.has_value())
+        if (session.entry == nullptr)
             return false;
-        const CalibKind kind = *session.entry->kind;
-        wxWeakRef<wxDialog>* cached_dialog = session.entry->lifetime == CalibrationSessionLifetime::Cached ? &m_calibration_dialogs[kind] : nullptr;
-        return run_calibration_wizard(kind, this, m_plater, cached_dialog);
+        const std::string& id = session.entry->id;
+        wxWeakRef<wxDialog>* cached_dialog =
+            session.entry->lifetime == CalibrationSessionLifetime::Cached ? &m_calibration_dialogs[id] : nullptr;
+        return run_calibration_wizard(id, this, m_plater, cached_dialog);
     };
     host.activate_page = [this](const CalibrationSession& session) {
         CalibrationPanel* panel = CalibrationPanel::if_built();
@@ -4937,7 +4936,7 @@ void MainFrame::run_calibration(CalibKind calib_kind)
         select_tab(TAB_ID_CALIBRATION);
         return panel->activate_hosted_page(session);
     };
-    activate_calibration_session(calib_kind, host);
+    activate_calibration_session(calibration_id, host);
 }
 
 //

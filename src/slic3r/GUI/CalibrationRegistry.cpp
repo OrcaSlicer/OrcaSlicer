@@ -119,14 +119,14 @@ CalibrationRegistry make_builtin_calibration_registry()
     CalibrationRegistry registry;
 
     const auto add = [&registry](CalibrationEntry entry) {
-        // Built-ins are hand-maintained: a duplicate id (or CalibKind) is a programming error, and the
-        // registry's refusal keeps the first registration visible instead of replacing it.
+        // Built-ins are hand-maintained: a duplicate id is a programming error, and the registry's
+        // refusal keeps the first registration visible instead of replacing it.
         const bool added = registry.add(std::move(entry));
         assert(added && "duplicate calibration registry entry");
         (void) added;
     };
 
-    const auto add_wizard = [&add](const char* id, CalibKind kind, std::initializer_list<CalibMode> modes, PrepareMethod prepare,
+    const auto add_wizard = [&add](const char* id, std::initializer_list<CalibMode> modes, PrepareMethod prepare,
                                    const char* menu_label, const char* tooltip, const char* menubar_tooltip, const char* submenu,
                                    bool requires_plater, CalibrationSessionLifetime lifetime,
                                    CalibrationEntry::DialogFactory create_dialog) {
@@ -137,7 +137,6 @@ CalibrationRegistry make_builtin_calibration_registry()
         entry.tooltip         = tooltip;
         entry.menubar_tooltip = menubar_tooltip;
         entry.submenu         = submenu;
-        entry.kind            = kind;
         entry.requires_plater = requires_plater;
         entry.lifetime        = lifetime;
         entry.create_dialog   = create_dialog;
@@ -147,45 +146,44 @@ CalibrationRegistry make_builtin_calibration_registry()
 
     // Menu order, shared by the top bar and the native menu bar. The two UIs are populated from this
     // list, so a reorder here reorders both.
-    add_wizard("orca.calibration.temperature", CalibKind::Temperature, {CalibMode::Calib_Temp_Tower}, &Plater::calib_temp,
+    add_wizard("orca.calibration.temperature", {CalibMode::Calib_Temp_Tower}, &Plater::calib_temp,
                L("Temperature"), L("Temperature Calibration"), L("Temperature"), nullptr, false, CalibrationSessionLifetime::Cached,
                &make_temperature_dialog);
-    add_wizard("orca.calibration.max_volumetric", CalibKind::MaxVolumetric, {CalibMode::Calib_Vol_speed_Tower},
+    add_wizard("orca.calibration.max_volumetric", {CalibMode::Calib_Vol_speed_Tower},
                &Plater::calib_max_vol_speed, L("Max flowrate"), L("Max flowrate"), nullptr, nullptr, false,
                CalibrationSessionLifetime::Cached, &make_max_volumetric_dialog);
-    add_wizard("orca.calibration.pressure_advance", CalibKind::PressureAdvance,
+    add_wizard("orca.calibration.pressure_advance",
                {CalibMode::Calib_PA_Tower, CalibMode::Calib_PA_Line, CalibMode::Calib_PA_Pattern}, &Plater::calib_pa,
                L("Pressure advance"), L("Pressure advance"), nullptr, nullptr, false, CalibrationSessionLifetime::Cached,
                &make_pressure_advance_dialog);
-    add_wizard("orca.calibration.flow_ratio", CalibKind::FlowRatio, {CalibMode::Calib_Flow_Rate}, &Plater::calib_flowrate,
+    add_wizard("orca.calibration.flow_ratio", {CalibMode::Calib_Flow_Rate}, &Plater::calib_flowrate,
                L("Flow ratio"), L("Flow Rate Calibration"), nullptr, nullptr, true, CalibrationSessionLifetime::Cached,
                &make_flow_ratio_dialog);
-    add_wizard("orca.calibration.retraction", CalibKind::Retraction, {CalibMode::Calib_Retraction_tower}, &Plater::calib_retraction,
+    add_wizard("orca.calibration.retraction", {CalibMode::Calib_Retraction_tower}, &Plater::calib_retraction,
                L("Retraction"), L("Retraction"), nullptr, nullptr, false, CalibrationSessionLifetime::Cached, &make_retraction_dialog);
-    add_wizard("orca.calibration.cornering", CalibKind::Cornering, {CalibMode::Calib_Cornering}, &Plater::Calib_Cornering,
+    add_wizard("orca.calibration.cornering", {CalibMode::Calib_Cornering}, &Plater::Calib_Cornering,
                L("Cornering"), L("Cornering calibration"), nullptr, nullptr, false, CalibrationSessionLifetime::Fresh,
                &make_cornering_dialog);
-    add_wizard("orca.calibration.input_shaping.frequency", CalibKind::InputShapingFreq, {CalibMode::Calib_Input_shaping_freq},
+    add_wizard("orca.calibration.input_shaping.frequency", {CalibMode::Calib_Input_shaping_freq},
                &Plater::calib_input_shaping_freq, L("Input Shaping Frequency"), L("Input Shaping Frequency"), nullptr,
                L("Input Shaping"), false, CalibrationSessionLifetime::Fresh, &make_input_shaping_freq_dialog);
-    add_wizard("orca.calibration.input_shaping.damping", CalibKind::InputShapingDamp, {CalibMode::Calib_Input_shaping_damp},
+    add_wizard("orca.calibration.input_shaping.damping", {CalibMode::Calib_Input_shaping_damp},
                &Plater::calib_input_shaping_damp, L("Input Shaping Damping/zeta factor"), L("Input Shaping Damping/zeta factor"),
                nullptr, L("Input Shaping"), false, CalibrationSessionLifetime::Fresh, &make_input_shaping_damp_dialog);
-    add_wizard("orca.calibration.vfa", CalibKind::VFA, {CalibMode::Calib_VFA_Tower}, &Plater::calib_VFA, L("VFA"), L("VFA"),
+    add_wizard("orca.calibration.vfa", {CalibMode::Calib_VFA_Tower}, &Plater::calib_VFA, L("VFA"), L("VFA"),
                nullptr, nullptr, false, CalibrationSessionLifetime::Cached, &make_vfa_dialog);
 
     // Printer-connected wizard pages hosted by CalibrationPanel, in the panel's original page order.
     // They are not menu items; panel construction is their launch path.
-    const auto add_hosted = [&add](const char* id, CalibKind kind, CalibrationHostedPage page) {
+    const auto add_hosted = [&add](const char* id, CalibrationHostedPage page) {
         CalibrationEntry entry;
         entry.id          = id;
         entry.provider    = kBuiltinCalibrationProvider;
-        entry.kind        = kind;
         entry.hosted_page = page;
         add(std::move(entry));
     };
-    add_hosted("orca.calibration.printer.pressure_advance", CalibKind::PressureAdvancePage, CalibrationHostedPage::PressureAdvance);
-    add_hosted("orca.calibration.printer.flow_rate", CalibKind::FlowRatePage, CalibrationHostedPage::FlowRate);
+    add_hosted("orca.calibration.printer.pressure_advance", CalibrationHostedPage::PressureAdvance);
+    add_hosted("orca.calibration.printer.flow_rate", CalibrationHostedPage::FlowRate);
 
     return registry;
 }
@@ -194,7 +192,7 @@ CalibrationRegistry make_builtin_calibration_registry()
 
 bool CalibrationRegistry::add(CalibrationEntry entry)
 {
-    if (entry.id.empty() || entry.provider.empty() || !entry.kind.has_value())
+    if (entry.id.empty() || entry.provider.empty())
         return false;
 
     const bool hosted = entry.hosted_page.has_value();
@@ -214,7 +212,7 @@ bool CalibrationRegistry::add(CalibrationEntry entry)
         return false;
 
     for (const CalibrationEntry& existing : m_entries)
-        if (existing.id == entry.id || (entry.kind.has_value() && existing.kind.has_value() && *existing.kind == *entry.kind))
+        if (existing.id == entry.id)
             return false;
 
     m_entries.push_back(std::move(entry));
@@ -225,14 +223,6 @@ const CalibrationEntry* CalibrationRegistry::find(const std::string& id) const
 {
     for (const CalibrationEntry& entry : m_entries)
         if (entry.id == id)
-            return &entry;
-    return nullptr;
-}
-
-const CalibrationEntry* CalibrationRegistry::find(CalibKind kind) const
-{
-    for (const CalibrationEntry& entry : m_entries)
-        if (entry.kind.has_value() && *entry.kind == kind)
             return &entry;
     return nullptr;
 }
@@ -289,9 +279,9 @@ CalibParamsError check_calibration_params(const Calib_Params& params, const Dyna
     return check_calib_params(params, printer);
 }
 
-std::optional<CalibrationSession> find_calibration_session(CalibKind kind)
+std::optional<CalibrationSession> find_calibration_session(const std::string& id)
 {
-    const CalibrationEntry* entry = calibration_registry().find(kind);
+    const CalibrationEntry* entry = calibration_registry().find(id);
     if (entry == nullptr)
         return std::nullopt;
 
@@ -301,9 +291,9 @@ std::optional<CalibrationSession> find_calibration_session(CalibKind kind)
     return session;
 }
 
-bool activate_calibration_session(CalibKind kind, const CalibrationSessionHost& host)
+bool activate_calibration_session(const std::string& id, const CalibrationSessionHost& host)
 {
-    const std::optional<CalibrationSession> session = find_calibration_session(kind);
+    const std::optional<CalibrationSession> session = find_calibration_session(id);
     if (!session.has_value())
         return false;
 
@@ -315,9 +305,9 @@ bool activate_calibration_session(CalibKind kind, const CalibrationSessionHost& 
     return activate ? activate(*session) : false;
 }
 
-bool run_calibration_wizard(CalibKind kind, wxWindow* parent, Plater* plater, wxWeakRef<wxDialog>* cached_dialog)
+bool run_calibration_wizard(const std::string& id, wxWindow* parent, Plater* plater, wxWeakRef<wxDialog>* cached_dialog)
 {
-    const CalibrationEntry* entry = calibration_registry().find(kind);
+    const CalibrationEntry* entry = calibration_registry().find(id);
     if (entry == nullptr || entry->calibration == nullptr)
         return false;
     return entry->calibration->open_ui(parent, plater, entry->lifetime, cached_dialog);

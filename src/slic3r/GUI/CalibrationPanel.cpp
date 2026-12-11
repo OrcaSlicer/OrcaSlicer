@@ -577,7 +577,7 @@ void CalibrationPanel::on_calibration_page_requested(wxCommandEvent& event)
 {
     const int index                                   = event.GetId();
     const std::vector<const CalibrationEntry*> hosted = calibration_registry().hosted_pages();
-    if (index < 0 || index >= int(CALI_MODE_COUNT) || size_t(index) >= hosted.size() || !hosted[index]->kind.has_value()) {
+    if (index < 0 || index >= int(CALI_MODE_COUNT) || size_t(index) >= hosted.size() || !hosted[index]->hosted_page.has_value()) {
         select_hosted_page_index(index);
         return;
     }
@@ -589,7 +589,7 @@ void CalibrationPanel::on_calibration_page_requested(wxCommandEvent& event)
             return false;
         return select_hosted_page_index(index);
     };
-    if (!activate_calibration_session(*requested->kind, host))
+    if (!activate_calibration_session(requested->id, host))
         select_hosted_page_index(index);
 }
 
