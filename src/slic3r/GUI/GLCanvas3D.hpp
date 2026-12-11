@@ -1501,6 +1501,8 @@ public:
     void clear_popup_menu_position() { m_popup_menu_positon.reset(); }
 
     void set_tooltip(const std::string& tooltip);
+    // The hint shown while a transform field is edited and another object is hovered, or empty.
+    std::string transfer_value_tooltip();
 
     // the following methods add a snapshot to the undo/redo stack, unless the given string is empty
     void do_move(const std::string& snapshot_type, bool force_volume_move = false);
