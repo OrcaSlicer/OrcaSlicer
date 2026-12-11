@@ -31,8 +31,12 @@ void wxMediaCtrl_OnSize(wxWindow * ctrl, wxSize const & videoSize, int width, in
 #include <thread>
 #include <wx/image.h>
 #include "Printer/BambuTunnel.h"
+#include "slic3r/Utils/IPrinterAgent.hpp"
 
 class AVVideoDecoder;
+
+// A decoded frame of `size` (its padding cut off) as a camera mounted with `orientation` shows it
+wxImage orient_camera_frame(const wxImage& frame, wxSize size, const Slic3r::CameraOrientation& orientation);
 
 class wxMediaCtrl3 : public wxWindow, public Slic3r::GUI::IMediaController, BambuLib
 {
@@ -58,6 +62,9 @@ public:
     void EndExternalStream();
 
     void SetIdleImage(wxString const & image);
+
+    // How the camera of the next stream played is mounted; external frames are drawn as given
+    void SetOrientation(const Slic3r::CameraOrientation& orientation);
 
     wxMediaState GetState() override;
 
@@ -97,6 +104,7 @@ private:
     std::shared_ptr<wxURI> m_url;
     std::shared_ptr<wxURI> m_active_url;
     bool m_external = false;
+    Slic3r::CameraOrientation m_orientation;
     std::uint64_t m_last_PTS{0};
     std::chrono::system_clock::time_point m_last_PTS_expected;
     std::chrono::system_clock::time_point m_last_PTS_practical;
