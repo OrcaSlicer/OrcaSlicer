@@ -725,7 +725,7 @@ TEST_CASE("A print host reuses another dev_id's entry for its address only from 
     CHECK(found->get_dev_id() == "integration-serial");
     CHECK(dev_id == "integration-serial");
 
-    // An entry saved under the address itself is found for any agent.
+    // An entry saved under dev_id itself is found for any agent.
     dev_id = "integration-serial";
     CHECK(manager.find_local_machine_for_host("integration-agent-b", dev_id) == found);
 }

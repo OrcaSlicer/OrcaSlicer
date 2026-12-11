@@ -159,16 +159,9 @@ public:
     static void update_local_machine(const MachineObject& m, AppConfig* config);
     void migrate_local_machine_model(MachineObject& machine, const std::string& agent_id,
                                      const std::string& model_name, const std::string& model_id);
-    // The saved entry GUI_App::select_machine() reuses for a print host whose dev_id is its address:
-    // the entry saved under dev_id, else agent_id's entry for that address saved under another
-    // dev_id, whose own dev_id replaces dev_id. Another agent's entry with that address is a
-    // different printer on the same host (e.g. 127.0.0.1:7125 for "127.0.0.1"), so it is not matched.
+    // By dev_id, else agent_id's entry with this address, whose key then replaces dev_id
     MachineObject* find_local_machine_for_host(const std::string& agent_id, std::string& dev_id) const;
-    // Whether select_machine() re-inserts a saved entry for agent_id. The Orca agent never connects,
-    // so its entries hold no binding; an entry made from another agent's preset for the same print
-    // host (a LAN entry whose dev_id is its address) holds only that preset's settings. The active
-    // agent's machine list can't see either. Bambu printers and entries bound from the Device tab
-    // stay with their agent.
+    // True for Orca agent entries and for other non-Bambu LAN entries keyed by their address
     static bool local_machine_needs_rebind(const MachineObject& machine, const std::string& agent_id);
 };
 
