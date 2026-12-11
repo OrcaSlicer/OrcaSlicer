@@ -7,6 +7,8 @@
 
 Porca is a desktop FFF slicer for projects that span multiple plates and printers. It extends OrcaSlicer's C++/wxWidgets application. Each plate keeps its own printer profile, nozzle, materials, print settings and slice result. Named stages group plates by assembly step.
 
+**[Download Beta](https://github.com/Strata-Print-Works/PorcaSlicer/releases)** · [Website](https://porca.strataprintworks.com/) · [Release Notes](resources/porca-release-notes.txt) · [Report an Issue](https://github.com/Strata-Print-Works/PorcaSlicer/issues)
+
 ![Voron Trident 350 project with 19 print beds arranged in seven assembly stages](docs/screenshots/voron-trident/build-overview.jpg)
 
 ## Plates and stages
@@ -62,6 +64,18 @@ Production keeps a history of accepted parts. **Undo mark done** reopens the sta
 ## Builds and previews
 
 Porca development builds target macOS, Windows and Linux. Preview packages use ad hoc signing on macOS and are unsigned on Windows. [Build artifacts](https://github.com/Strata-Print-Works/PorcaSlicer/actions/workflows/build_all.yml?query=branch%3Amain) · [Porca releases](https://github.com/Strata-Print-Works/PorcaSlicer/releases) · [Release notes](resources/porca-release-notes.txt)
+
+<details>
+<summary>Opening unsigned preview builds on macOS and Windows</summary>
+
+- **macOS:** After dragging `Porca.app` into **Applications**, if macOS blocks the first launch or says the app is damaged/unverified, run:
+  ```sh
+  xattr -dr com.apple.quarantine /Applications/Porca.app
+  ```
+  or open **System Settings → Privacy & Security** and choose **Open Anyway**.
+- **Windows:** When SmartScreen prompts on the installer or app, choose **More info → Run anyway**.
+
+</details>
 
 With dependencies installed and a Release build tree configured at `build/prototype` with `BUILD_TESTS=ON`, build the application and run the quick offline checks from the repository root:
 

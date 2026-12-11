@@ -4,7 +4,7 @@ Open pull requests against `main` in `Strata-Print-Works/PorcaSlicer`. Describe 
 
 ## Report a problem
 
-Email Strata Printworks with the Porca version, operating system, steps to reproduce the problem and what you saw. Remove printer addresses, access codes and personal file paths from attachments. [Contact Strata Printworks](mailto:hello@strataprintworks.com) · [Report a security issue privately](SECURITY.md)
+Open an issue on [GitHub Issues](https://github.com/Strata-Print-Works/PorcaSlicer/issues) with the Porca version (from **Help → Troubleshoot Center**), operating system, steps to reproduce and what you saw. Remove printer addresses, access codes and personal file paths from attachments. You can also reach Strata Printworks by email. [Contact Strata Printworks](mailto:hello@strataprintworks.com) · [Report a security issue privately](SECURITY.md)
 
 ## Bring in an OrcaSlicer update
 

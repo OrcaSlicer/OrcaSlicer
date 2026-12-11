@@ -70,3 +70,7 @@ ctest_results.xml
 !.env.sample
 *.p12
 *.pfx
+
+# Local machine-specific agent instructions.
+AGENTS.local.md
+CLAUDE.local.md
