@@ -54,10 +54,10 @@
 		"80"
 	],
 	"cool_plate_temp": [
-		"80"
+		"0"
 	],
 	"cool_plate_temp_initial_layer": [
-		"80"
+		"0"
 	],
 	"filament_max_volumetric_speed": [
 		"16"
