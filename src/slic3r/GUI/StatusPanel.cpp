@@ -1486,6 +1486,8 @@ StatusBasePanel::~StatusBasePanel()
     Unbind(wxEVT_SHOW, &StatusBasePanel::on_custom_camera_show_hide, this);
     if (m_device_page)
         m_device_page->Unbind(wxEVT_SHOW, &StatusBasePanel::on_custom_camera_show_hide, this);
+    if (m_top_window)
+        m_top_window->Unbind(wxEVT_ICONIZE, &StatusBasePanel::on_custom_camera_iconize, this);
 
     delete m_media_play_ctrl;
 
@@ -1655,6 +1657,9 @@ wxBoxSizer *StatusBasePanel::create_monitoring_page()
     Bind(wxEVT_SHOW, &StatusBasePanel::on_custom_camera_show_hide, this);
     if (wxWindow* parent = GetParent(); parent != nullptr && (m_device_page = parent->GetParent()) != nullptr)
         m_device_page->Bind(wxEVT_SHOW, &StatusBasePanel::on_custom_camera_show_hide, this);
+    // Minimizing the window hides no window, so IsShownOnScreen() stays true and only wxEVT_ICONIZE reports it.
+    if ((m_top_window = dynamic_cast<wxTopLevelWindow*>(wxGetTopLevelParent(this))) != nullptr)
+        m_top_window->Bind(wxEVT_ICONIZE, &StatusBasePanel::on_custom_camera_iconize, this);
 
     return sizer;
 }
@@ -1683,7 +1688,8 @@ void StatusBasePanel::show_custom_camera(const std::string& url)
     const bool show = !url.empty();
     if (show)
         m_media_play_ctrl->StopPlayback();
-    m_custom_camera_live = show && IsShownOnScreen();
+    m_custom_camera_live = show && custom_camera_on_screen();
+    BOOST_LOG_TRIVIAL(info) << "custom camera: " << (m_custom_camera_live ? "page loaded" : show ? "page not loaded while hidden" : "turned off");
     m_custom_camera_view->LoadURL(m_custom_camera_live ? wxString::FromUTF8(url) : wxString("about:blank"));
     m_custom_camera_view->Show(show);
     m_media_ctrl->Show(!show);
@@ -1691,16 +1697,17 @@ void StatusBasePanel::show_custom_camera(const std::string& url)
     Layout();
 }
 
-// Loads the custom page when this panel comes on screen and unloads it when the panel leaves: another tab, or another
-// page of the Device tab.
+// Loads the custom page when this panel comes on screen and unloads it when the panel leaves: another tab, another
+// page of the Device tab, or a minimized window.
 void StatusBasePanel::refresh_custom_camera_load()
 {
     if (!m_custom_camera_applied || !m_custom_camera_view->IsShown())
         return;
-    const bool live = IsShownOnScreen();
+    const bool live = custom_camera_on_screen();
     if (live == m_custom_camera_live)
         return;
     m_custom_camera_live = live;
+    BOOST_LOG_TRIVIAL(info) << "custom camera: " << (live ? "page loaded, panel on screen" : "page unloaded, panel hidden or window minimized");
     m_custom_camera_view->LoadURL(live ? wxString::FromUTF8(CameraPopup::custom_source_url()) : wxString("about:blank"));
 }
 
@@ -1708,6 +1715,17 @@ void StatusBasePanel::on_custom_camera_show_hide(wxShowEvent& event)
 {
     event.Skip();
     refresh_custom_camera_load();
+}
+
+void StatusBasePanel::on_custom_camera_iconize(wxIconizeEvent& event)
+{
+    event.Skip();
+    refresh_custom_camera_load();
+}
+
+bool StatusBasePanel::custom_camera_on_screen() const
+{
+    return IsShownOnScreen() && !(m_top_window != nullptr && m_top_window->IsIconized());
 }
 
 void StatusBasePanel::on_camera_switch_toggled(wxMouseEvent& event)
