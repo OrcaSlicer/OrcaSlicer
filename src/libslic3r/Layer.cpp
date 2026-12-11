@@ -206,16 +206,21 @@ bool Layer::is_perimeter_compatible(const Print& print, const PrintRegion& a, co
     // on, so regions that both have it off share their walls whatever these are. That is checked at each nozzle that
     // prints walls: the outer wall's and, where there may be inner walls, the inner wall's. Besides more than one wall
     // loop, an extra wall on alternate layers adds one to a single loop over sparse infill. Shared walls are generated
-    // with the settings of the region with the densest infill, so the extra wall counts where either region has it on,
-    // whatever its own infill. Filament ids are one-based, while get_extruder_id() takes a zero-based one.
+    // with the settings of the region with the densest infill, which of two may be either, so the extra wall counts
+    // where either region has it on with some infill. Filament ids are one-based, while get_extruder_id() takes a
+    // zero-based one. Two regions that share walls with a third need not share them with each other, so
+    // make_perimeters() puts a region in one group only.
     const auto same_overhang_speedup_at = [&](int filament_id) {
         const size_t nozzle = print.get_extruder_id(std::max(filament_id, 1) - 1);
         return (!config.enable_overhang_speed.get_at(nozzle) && !other_config.enable_overhang_speed.get_at(nozzle)) ||
                (config.allow_overhang_speedup.get_at(nozzle) == other_config.allow_overhang_speedup.get_at(nozzle) &&
                 config.overhang_0_4_speed.get_at(nozzle) == other_config.overhang_0_4_speed.get_at(nozzle));
     };
-    const bool alternate_extra_wall = config.alternate_extra_wall.value || other_config.alternate_extra_wall.value;
-    const bool inner_walls = config.wall_loops.value > 1 || (config.wall_loops.value == 1 && alternate_extra_wall);
+    const auto extra_wall = [](const PrintRegionConfig &region_config) {
+        return region_config.alternate_extra_wall.value && region_config.sparse_infill_density.value > 0.;
+    };
+    const bool inner_walls = config.wall_loops.value > 1 ||
+        (config.wall_loops.value == 1 && (extra_wall(config) || extra_wall(other_config)));
     const bool same_overhang_speedup = same_overhang_speedup_at(config.outer_wall_filament_id.value) &&
         (!inner_walls || same_overhang_speedup_at(config.inner_wall_filament_id.value));
 
@@ -480,8 +485,11 @@ void Layer::make_perimeters()
 	        // find compatible regions
 	        LayerRegionPtrs layerms;
 	        layerms.push_back(*layerm);
+	        // Orca: A region already in an earlier group stays there. is_perimeter_compatible() leaves out settings
+	        // where they change nothing, so a region may share walls with two regions that do not share them with each
+	        // other. In both of their groups it would get its walls twice, or lose them.
 	        for (LayerRegionPtrs::const_iterator it = layerm + 1; it != m_regions.end(); ++it)
-	            if (! (*it)->slices.empty()) {
+	            if (! (*it)->slices.empty() && ! done[it - m_regions.begin()]) {
 		            LayerRegion* other_layerm = *it;
 		            const PrintRegion &other_region = other_layerm->region();
                     // Per-part gradient tags a region with its owning ModelVolume; merging two

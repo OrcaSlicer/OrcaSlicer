@@ -25,6 +25,8 @@
 #include "libslic3r/Point.hpp"
 #include "libslic3r/Polygon.hpp"
 #include "libslic3r/Polyline.hpp"
+#include "libslic3r/Surface.hpp"
+#include "libslic3r/SurfaceCollection.hpp"
 #include <limits>
 #include <string>
 #include <utility>
@@ -252,9 +254,9 @@ TEST_CASE("Regions with other overhang speed-up settings keep walls of their own
     // The outer wall's filament; the inner walls print with the other one, on the other nozzle.
     const int         outer_filament = GENERATE(1, 2);
     // With a single wall loop the inner wall's filament prints nothing, so its nozzle does not count, unless an extra
-    // wall on alternate layers adds an inner one. Shared walls are generated with the settings of the region with the
-    // densest infill, so either region asking for it counts, whatever its own infill. With no wall loop the extra wall
-    // is the outer one.
+    // wall on alternate layers adds an inner one, which takes sparse infill. Shared walls are generated with the
+    // settings of the region with the densest infill, so either region asking for it with some infill counts. With no
+    // wall loop the extra wall is the outer one.
     const int         wall_loops       = GENERATE(0, 1, 2);
     const bool        first_alternate  = GENERATE(false, true);
     const bool        second_alternate = GENERATE(false, true);
@@ -300,8 +302,84 @@ TEST_CASE("Regions with other overhang speed-up settings keep walls of their own
         for (FloatOrPercent &value : changed.overhang_0_4_speed.values)
             value.value += 10.;
     const bool shared = Layer::is_perimeter_compatible(print, PrintRegion(config), PrintRegion(changed));
-    const bool inner_walls = wall_loops > 1 || (wall_loops == 1 && (first_alternate || second_alternate));
+    const bool first_extra_wall = first_alternate && first_infill > 0;
+    const bool inner_walls      = wall_loops > 1 || (wall_loops == 1 && (first_extra_wall || second_alternate));
     CHECK(shared == ! inner_walls);
+}
+
+// Regression: walls are shared by groups of regions, each region compared with the first of its group. The overhang
+// speed-up settings count only where they change how a wall prints, so a region could share walls with two that do not
+// share them with each other. It then joined the groups of both and got its walls twice, or lost them.
+TEST_CASE("A region that can share walls with two regions that cannot share them with each other is walled once",
+          "[Perimeters][Regression]")
+{
+    // Which volume each region is: the part, a modifier over its middle and one over its right side, in every order.
+    // Region 0 has an extra wall on alternate layers, which prints at the inner wall's nozzle, and region 1 has another
+    // overhang speed-up setting there. Region 2 shares walls with both: it has region 0's overhang speed-up settings,
+    // and with region 1 there is no inner wall, while overhang speed is off at the outer wall's nozzle.
+    const std::vector<int> regions = GENERATE(values<std::vector<int>>(
+        { { 0, 1, 2 }, { 0, 2, 1 }, { 1, 0, 2 }, { 1, 2, 0 }, { 2, 0, 1 }, { 2, 1, 0 } }));
+    // Region 2's infill. The walls of a group are generated in its region with the densest infill, the first on a tie,
+    // so with the densest one region 2 holds the walls of its group, which a second group cleared.
+    const int shared_infill = GENERATE(15, 20);
+    CAPTURE(regions, shared_infill);
+    const auto set_region = [shared_infill](DynamicPrintConfig &config, int region) {
+        const std::string infill = std::to_string(region == 2 ? shared_infill : 15);
+        config.set_deserialize_strict({ { "alternate_extra_wall",   region == 0 },
+                                        { "allow_overhang_speedup", region == 1 ? "1,1" : "0,0" },
+                                        { "sparse_infill_density",  infill } });
+    };
+    DynamicPrintConfig config = multifilament_config(2, {
+        { "nozzle_diameter",                "0.4,0.4" },
+        { "printer_extruder_id",            "1,2" },
+        { "printer_extruder_variant",       "Direct Drive Standard;Direct Drive Standard" },
+        { "extruder_printable_height",      "0,0" },
+        { "single_extruder_multi_material", 0 },
+        { "filament_map_mode",              "Manual" },
+        { "enable_prime_tower",             0 },
+        // A process column per nozzle, or every nozzle reads the first overhang speed switch.
+        { "print_extruder_id",              "1,2" },
+        { "print_extruder_variant",         "Direct Drive Standard;Direct Drive Standard" },
+        { "outer_wall_filament_id",         1 },
+        { "inner_wall_filament_id",         2 },
+        { "wall_loops",                     1 },
+        { "enable_overhang_speed",          "0,1" },
+    });
+    config.set_key_value("filament_map", new ConfigOptionInts({ 1, 2 }));
+    size_flush_to_nozzles(config);
+    set_region(config, regions[0]);
+    Print print;
+    Model model;
+    init_print({ make_cube(30, 30, 4) }, print, model, config, nullptr, false);
+    for (size_t i = 1; i < regions.size(); ++ i) {
+        // Over x from 10 to 20 and from 20 past the part's side at 30.
+        TriangleMesh modifier = make_cube(i == 1 ? 10 : 15, 40, 10);
+        modifier.translate(float(10 * i), -5, -2);
+        DynamicPrintConfig modifier_config;
+        set_region(modifier_config, regions[i]);
+        model.objects.front()->add_volume(std::move(modifier), ModelVolumeType::PARAMETER_MODIFIER, false)
+            ->config.apply(modifier_config);
+    }
+    print.apply(model, config);
+    print.process();
+
+    // Each group keeps its walls in one of its regions, so the area of each region has the walls of exactly one.
+    for (const Layer *layer : print.objects().front()->layers()) {
+        REQUIRE(layer->regions().size() == 3);
+        for (size_t i = 0; i < layer->regions().size(); ++ i) {
+            // Shrunk a little, so that the walls of a neighbour along their shared side stay out.
+            const ExPolygons slices = to_expolygons(layer->regions()[i]->slices.surfaces);
+            const ExPolygons inside = offset_ex(slices, -scaled<float>(0.05));
+            REQUIRE(! inside.empty());
+            int walled_by = 0;
+            for (const LayerRegion *other : layer->regions()) {
+                const double length = total_length(intersection_pl(other->perimeters.as_polylines(), inside));
+                walled_by += length > scaled<double>(1.);
+            }
+            CAPTURE(layer->print_z, i);
+            CHECK(walled_by == 1);
+        }
+    }
 }
 
 // The area every layer of the object keeps clear of the walls for gap fill and concentric infill.
