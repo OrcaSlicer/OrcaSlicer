@@ -168,6 +168,38 @@ ConfigOptionInts effective_physical_extruder_map(const ConfigOptionInts* explici
     return derived;
 }
 
+bool map_device_nozzle_diameters(const std::vector<int> &physical_extruder_map,
+                                 const std::vector<double> &device_nozzle_diameters,
+                                 std::vector<double> &diameters,
+                                 std::vector<int> &invalid_preset_extruders)
+{
+    diameters.clear();
+    diameters.reserve(physical_extruder_map.size());
+    invalid_preset_extruders.clear();
+
+    for (size_t preset_index = 0; preset_index < physical_extruder_map.size(); ++preset_index) {
+        const int device_index = physical_extruder_map[preset_index];
+        if (device_index < 0 || size_t(device_index) >= device_nozzle_diameters.size()) {
+            invalid_preset_extruders.push_back(int(preset_index));
+            continue;
+        }
+        const double diameter = device_nozzle_diameters[size_t(device_index)];
+        if (!std::isfinite(diameter) || diameter <= 0.0) {
+            invalid_preset_extruders.push_back(int(preset_index));
+            continue;
+        }
+        diameters.push_back(diameter);
+    }
+
+    if (!invalid_preset_extruders.empty()) {
+        // Never return a partial order: a caller that writes what it gets must not leave the preset
+        // with some tools updated and the tools that reported nothing still holding their old value.
+        diameters.clear();
+        return false;
+    }
+    return true;
+}
+
 
 // Orca: input shaping values types by flavor
 std::vector<std::string> get_shaper_type_values_for_flavor(GCodeFlavor flavor)

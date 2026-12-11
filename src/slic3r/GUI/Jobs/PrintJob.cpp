@@ -13,12 +13,14 @@
 
 #include "slic3r/Utils/FileTransferUtils.hpp"
 #include "slic3r/Utils/BBLNetworkPlugin.hpp"
+#include "slic3r/Utils/NetworkAgentFactory.hpp"
 #include "NetworkAgent.hpp"
 #include <string>
 #include "libslic3r/Utils.hpp"
 #include <boost/log/trivial.hpp>
 #include <functional>
 #include <cstddef>
+#include <cstdint>
 #include <nlohmann/json.hpp>
 #include <wx/string.h>
 #include "slic3r/GUI/PartPlate.hpp"
@@ -35,6 +37,7 @@
 #include "libslic3r/AppConfig.hpp"
 #include "slic3r/GUI/DeviceManager.hpp"
 #include "slic3r/GUI/I18N.hpp"
+#include "slic3r/Utils/OrcaCloudPrintError.hpp"
 #include "slic3r/GUI/Jobs/SendJob.hpp"
 #include <boost/filesystem.hpp>
 
@@ -50,6 +53,9 @@ static auto     timeout_to_upload_str       = _u8L("Upload task timed out. Pleas
 static auto     failed_in_cloud_service_str = _u8L("Cloud service connection failed. Please try again.");
 static auto     file_is_not_exists_str      = _u8L("Print file not found; please slice again.");
 static auto file_over_size_str = _u8L("The print file exceeds the maximum allowable size (1GB). Please simplify the model and slice again.");
+// The Cloud single-request fallback refuses files over 200 MiB locally, before any
+// upload. That is the route's limit, not the printer storage limit above.
+static auto cloud_file_over_size_str = _u8L("The print file is too large for a Cloud upload (limit 200 MiB). Please simplify the model or use a LAN connection.");
 static auto print_canceled_str    = _u8L("Task canceled.");
 static auto send_print_failed_str = _u8L("Failed to send the print job. Please try again.");
 static auto upload_ftp_failed_str = _u8L("Failed to upload file to ftp. Please try again.");
@@ -434,14 +440,34 @@ void PrintJob::process(Ctl &ctl)
 
     bool is_try_lan_mode = false;
     bool is_try_lan_mode_failed = false;
+    // Whether the agent described a failure itself, with a code and its own detail.
+    bool error_info_reported = false;
+    // Filled by a marked PrintingStageERROR update: the full unsigned OPCP code, or the
+    // HTTP status when the answer had no usable OPCP envelope.
+    uint32_t cloud_error_code = 0;
+    unsigned cloud_error_http = 0;
 
     auto update_fn = [this, &ctl,
         &is_try_lan_mode,
         &is_try_lan_mode_failed,
+        &error_info_reported,
+        &cloud_error_code,
+        &cloud_error_http,
         &msg,
         &curr_percent,
         StagePercentPoint
     ](int stage, int code, std::string info) {
+
+                        // The Cloud reports a structured refusal as PrintingStageERROR with a
+                        // marked payload. Other agents also use this stage with signed vendor
+                        // codes, so only an exact marked payload is treated as OPCP.
+                        if (stage == SendingPrintJobStage::PrintingStageERROR) {
+                            if (const auto marked = OrcaCloudPrintError::parse(info)) {
+                                cloud_error_code = marked->code;
+                                cloud_error_http = marked->http_status;
+                                return;
+                            }
+                        }
 
                         if (stage == SendingPrintJobStage::PrintingStageCreate && !is_try_lan_mode_failed) {
                             if (this->connection_type == "lan") {
@@ -477,6 +503,9 @@ void PrintJob::process(Ctl &ctl)
                                 msg = _u8L("Sending print job through cloud service");
                             }
                         }
+                        else if (stage == SendingPrintJobStage::PrintingStageWaitPrinter) {
+                            msg = _u8L("Waiting for the printer connection...");
+                        }
                         else if (stage == SendingPrintJobStage::PrintingStageFinished) {
                             msg = format(_u8L("Successfully sent. Will automatically jump to the device page in %ss"), info);
                             if (m_print_job_completed_id == wxGetApp().plater()->get_send_calibration_finished_event()) {
@@ -492,7 +521,8 @@ void PrintJob::process(Ctl &ctl)
                         }
 
                         // update current percnet
-                        if (stage >= 0 && stage <= (int) PrintingStageFinished) {
+                        // The wait for the printer keeps the percent it had.
+                        if (stage >= 0 && stage <= (int) PrintingStageFinished && stage != SendingPrintJobStage::PrintingStageWaitPrinter) {
                             curr_percent = StagePercentPoint[stage];
                             if ((stage == SendingPrintJobStage::PrintingStageUpload
                                 || stage == SendingPrintJobStage::PrintingStageRecord)
@@ -503,6 +533,7 @@ void PrintJob::process(Ctl &ctl)
 
                         //get errors
                         if (code > 100 || code < 0 || stage == SendingPrintJobStage::PrintingStageERROR) {
+                            error_info_reported = true;
                             if (code == BAMBU_NETWORK_ERR_PRINT_WR_FILE_OVER_SIZE || code == BAMBU_NETWORK_ERR_PRINT_SP_FILE_OVER_SIZE) {
                                 m_plater->update_print_error_info(code, desc_file_too_large, info);
                             }else if (code == BAMBU_NETWORK_ERR_PRINT_WR_FILE_NOT_EXIST || code == BAMBU_NETWORK_ERR_PRINT_SP_FILE_NOT_EXIST){
@@ -638,6 +669,8 @@ void PrintJob::process(Ctl &ctl)
                     // try to send with cloud
                     BOOST_LOG_TRIVIAL(warning) << "print_job: try to send with cloud";
                     ctl.update_status(curr_percent, _u8L("Sending print job through cloud service"));
+                    // What the local attempt reported does not describe this one's result.
+                    error_info_reported = false;
                     // Started was already emitted before the local attempt.
                     result = m_agent->start_print(params, update_fn, cancel_fn, wait_fn);
                 }
@@ -695,12 +728,27 @@ void PrintJob::process(Ctl &ctl)
             msg_text = file_is_not_exists_str;
         } else if (result == BAMBU_NETWORK_ERR_PRINT_SP_FILE_OVER_SIZE || result == BAMBU_NETWORK_ERR_PRINT_WR_FILE_OVER_SIZE) {
             msg_text = file_over_size_str;
+        } else if (result == BAMBU_NETWORK_ERR_FILE_OVER_SIZE) {
+            // This is a shared vendor code. Only the Orca Cloud fallback means its 200 MiB
+            // single-request route limit; other agents keep the existing generic handling.
+            if (obj != nullptr && obj->printer_agent_id == ORCA_PRINTER_AGENT_ID && this->connection_type != "lan")
+                msg_text = cloud_file_over_size_str;
+            else
+                msg_text = send_print_failed_str;
         } else if (result == BAMBU_NETWORK_ERR_PRINT_WR_CHECK_MD5_FAILED || result == BAMBU_NETWORK_ERR_PRINT_SP_CHECK_MD5_FAILED) {
             msg_text = failed_in_cloud_service_str;
         } else if (result == BAMBU_NETWORK_ERR_PRINT_WR_GET_NOTIFICATION_TIMEOUT || result == BAMBU_NETWORK_ERR_PRINT_SP_GET_NOTIFICATION_TIMEOUT) {
             msg_text = timeout_to_upload_str;
         } else if (result == BAMBU_NETWORK_ERR_PRINT_LP_UPLOAD_FTP_FAILED || result == BAMBU_NETWORK_ERR_PRINT_SG_UPLOAD_FTP_FAILED) {
             msg_text = upload_ftp_failed_str;
+        } else if (result == BAMBU_NETWORK_ERR_PRINT_LP_PUBLISH_MSG_FAILED) {
+            // Starting the print failed. A job that sent a file has finished its upload by then;
+            // one that prints a file already on the printer sent nothing.
+            if (m_print_type == "from_sdcard_view")
+                msg_text = _u8L("The print could not be started.");
+            else
+                // TRN: the print file reached the printer, then starting the print failed.
+                msg_text = _u8L("The file was uploaded, but the print could not be started.");
         } else if (result == BAMBU_NETWORK_ERR_CANCELED) {
             msg_text = print_canceled_str;
             ctl.update_status(0, msg_text);
@@ -708,8 +756,22 @@ void PrintJob::process(Ctl &ctl)
             msg_text = send_print_failed_str;
         }
 
+        // The Cloud reported a numeric OPCP code or an HTTP status. Keep the generic
+        // send-failure text and show the code; there is no catalogue lookup here.
+        if (cloud_error_code != 0 || cloud_error_http != 0) {
+            if (cloud_error_code != 0)
+                msg_text = format("%s (code %08X)", send_print_failed_str, static_cast<unsigned>(cloud_error_code));
+            else
+                msg_text = format("%s (HTTP %u)", send_print_failed_str, cloud_error_http);
+        }
+
         if (result != BAMBU_NETWORK_ERR_CANCELED) {
-            ctl.show_error_info(msg_text, 0, "", "");
+            // The panel shows its own fields, which only update_print_error_info() fills. An agent
+            // that described the failure has filled them with more detail than is known here.
+            // The panel walks its pages, so fill the fields on the main thread.
+            if (!error_info_reported)
+                ctl.call_on_main_thread([this, result, msg_text] { m_plater->update_print_error_info(result, msg_text, ""); }).wait();
+            ctl.show_error_info(msg_text, result, msg_text, "");
         }
 
         BOOST_LOG_TRIVIAL(error) << "print_job: failed, result = " << result;

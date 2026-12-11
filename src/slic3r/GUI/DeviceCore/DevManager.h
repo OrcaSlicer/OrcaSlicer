@@ -120,7 +120,8 @@ public:
     std::string get_current_printer_agent_id() const;
 
     /* create machine or update machine properties */
-    void on_machine_alive(std::string json_str);
+    // A discovery event from printer agent `agent_id`; the device is recorded under that agent.
+    void on_machine_alive(std::string json_str, const std::string& agent_id);
     int query_bind_status(std::string& msg, const std::string& provider);
 
     // mutil-device
@@ -152,9 +153,10 @@ private:
     /*TODO*/
 public:
     // to remove
+    // model_advertised is true only when machine.printer_type came from the printer, not a preset or manual entry.
     MachineObject* insert_local_device(const BBLocalMachine& machine,
         std::string connection_type, std::string bind_state, std::string version,
-        std::string access_code);
+        std::string access_code, bool model_advertised = false);
     static void update_local_machine(const MachineObject& m);
     static void update_local_machine(const MachineObject& m, AppConfig* config);
     void migrate_local_machine_model(MachineObject& machine, const std::string& agent_id,

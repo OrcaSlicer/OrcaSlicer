@@ -1,6 +1,7 @@
 #include "NetworkAgent.hpp"
 
 #include <map>
+#include <set>
 #include <memory>
 #include <cstdint>
 #include <exception>
@@ -17,6 +18,7 @@
 #include "ICloudServiceAgent.hpp"
 #include "ICameraSignalingChannel.hpp"
 #include "IPrinterAgent.hpp"
+#include "OrcaCloudServiceAgent.hpp"
 #include "BBLNetworkPlugin.hpp"
 #include "bambu_networking.hpp"
 
@@ -122,14 +124,20 @@ void NetworkAgent::add_cloud_agent(const std::string& provider, std::shared_ptr<
 {
     if (agent) {
         m_cloud_agents[provider] = std::move(agent);
+        // A callback set before this agent existed must reach it too.
+        apply_cloud_job_error_fn(*m_cloud_agents[provider]);
     }
+}
+
+void NetworkAgent::apply_cloud_job_error_fn(ICloudServiceAgent& agent) const
+{
+    if (auto* cloud_agent = dynamic_cast<OrcaCloudServiceAgent*>(&agent))
+        cloud_agent->set_on_job_error_fn(m_printer_callbacks.on_cloud_job_error_fn);
 }
 
 void NetworkAgent::set_printer_agent(std::shared_ptr<IPrinterAgent> printer_agent)
 {
     m_user_machine_list_generation.fetch_add(1);
-    // Invalidate queued discovery even when a cached agent instance is reused.
-    m_discovery_session = std::make_shared<int>(0);
     auto old_printer_agent = m_printer_agent;
 
     m_printer_agent    = std::move(printer_agent);
@@ -155,36 +163,115 @@ void NetworkAgent::apply_printer_callbacks(const std::shared_ptr<IPrinterAgent>&
         return;
     }
 
-    apply_discovery_callback(printer_agent, callbacks);
     printer_agent->set_on_printer_connected_fn(callbacks.on_printer_connected_fn);
     printer_agent->set_on_subscribe_failure_fn(callbacks.on_subscribe_failure_fn);
     printer_agent->set_on_message_fn(callbacks.on_message_fn);
     printer_agent->set_on_user_message_fn(callbacks.on_user_message_fn);
     printer_agent->set_on_local_connect_fn(callbacks.on_local_connect_fn);
     printer_agent->set_on_local_message_fn(callbacks.on_local_message_fn);
+    printer_agent->set_on_relay_error_fn(callbacks.on_relay_error_fn);
     printer_agent->set_queue_on_main_fn(callbacks.queue_on_main_fn);
     printer_agent->set_server_callback(callbacks.on_server_err_fn);
 }
 
-int NetworkAgent::apply_discovery_callback(const std::shared_ptr<IPrinterAgent>& printer_agent,
-                                          const PrinterCallbacks& callbacks)
+void NetworkAgent::apply_discovery_callback(const std::string& agent_id, DiscoveryEntry& entry)
 {
-    if (!callbacks.on_ssdp_msg_fn)
-        return printer_agent->set_on_ssdp_msg_fn(nullptr);
+    entry.session = std::make_shared<int>(0);
+    if (!m_discovery_fn) {
+        entry.agent->set_on_ssdp_msg_fn(nullptr);
+        return;
+    }
 
-    const std::weak_ptr<int> session = m_discovery_session;
-    return printer_agent->set_on_ssdp_msg_fn(
-        [session, fn = callbacks.on_ssdp_msg_fn, queue = callbacks.queue_on_main_fn](std::string payload) {
-            // Without a UI queue this would run on the agent's thread, so drop it.
-            if (session.expired() || !queue)
-                return;
-            queue([session, fn, payload = std::move(payload)] {
-                // The agent may have changed while this event waited on the UI queue.
-                if (!session.expired())
-                    fn(payload);
-            });
+    entry.agent->set_on_ssdp_msg_fn([session = std::weak_ptr<int>(entry.session), agent_id, fn = m_discovery_fn,
+                                     queue = m_printer_callbacks.queue_on_main_fn](std::string payload) {
+        // Without a UI queue this would run on the agent's thread, so drop it.
+        if (session.expired() || !queue)
+            return;
+        queue([session, agent_id, fn, payload = std::move(payload)]() mutable {
+            // The agent may have been stopped while this event waited on the UI queue.
+            if (!session.expired())
+                fn(agent_id, std::move(payload));
         });
+    });
 }
+
+void NetworkAgent::stop_discovery_entry(DiscoveryEntry& entry)
+{
+    // Expire the session first so nothing the agent emits while stopping is delivered.
+    entry.session.reset();
+    entry.agent->start_discovery(false, false);
+    entry.agent->set_on_ssdp_msg_fn(nullptr);
+}
+
+int NetworkAgent::set_on_discovery_fn(DiscoveryFn fn)
+{
+    m_discovery_fn = std::move(fn);
+    for (auto& [agent_id, entry] : m_discovery)
+        apply_discovery_callback(agent_id, entry);
+    return m_discovery.empty() ? -1 : 0;
+}
+
+void NetworkAgent::sync_discovery(const std::vector<std::shared_ptr<IPrinterAgent>>& candidates,
+                                  const std::set<std::string>& disabled_agent_ids)
+{
+    std::map<std::string, std::shared_ptr<IPrinterAgent>> wanted;
+    const auto consider = [&](const std::shared_ptr<IPrinterAgent>& agent) {
+        if (!agent)
+            return;
+        const std::string agent_id = agent->get_agent_info().id;
+        if (agent_id.empty())
+            return;
+        // The switch only turns off scans: the live agent still reports its configured host.
+        const bool requested = m_live_discovery_requested && agent == m_printer_agent;
+        if (agent->discovers_on_lan() ? requested || disabled_agent_ids.count(agent_id) == 0 : agent == m_printer_agent)
+            wanted.emplace(agent_id, agent);
+    };
+    for (const auto& agent : candidates)
+        consider(agent);
+    consider(m_printer_agent);
+
+    for (auto it = m_discovery.begin(); it != m_discovery.end();) {
+        const auto found = wanted.find(it->first);
+        if (found != wanted.end() && found->second == it->second.agent) {
+            ++it;
+            continue;
+        }
+        stop_discovery_entry(it->second);
+        it = m_discovery.erase(it);
+    }
+
+    for (const auto& [agent_id, agent] : wanted) {
+        if (m_discovery.count(agent_id) != 0)
+            continue;
+        DiscoveryEntry& entry = m_discovery[agent_id];
+        entry.agent           = agent;
+        apply_discovery_callback(agent_id, entry);
+        agent->start_discovery(true, false);
+    }
+}
+
+void NetworkAgent::stop_all_discovery(const std::string& except_agent_id)
+{
+    for (auto it = m_discovery.begin(); it != m_discovery.end();) {
+        if (it->first == except_agent_id) {
+            ++it;
+            continue;
+        }
+        stop_discovery_entry(it->second);
+        it = m_discovery.erase(it);
+    }
+}
+
+void NetworkAgent::stop_discovery(const std::string& agent_id)
+{
+    const auto it = m_discovery.find(agent_id);
+    if (it == m_discovery.end())
+        return;
+    stop_discovery_entry(it->second);
+    m_discovery.erase(it);
+}
+
+bool NetworkAgent::is_discovering(const std::string& agent_id) const { return m_discovery.count(agent_id) != 0; }
 
 std::shared_ptr<ICloudServiceAgent> NetworkAgent::get_cloud_agent(const std::string& provider) const
 {
@@ -207,8 +294,9 @@ int NetworkAgent::set_queue_on_main_fn(QueueOnMainFn fn, const std::string& prov
         ret = cloud_agent->set_queue_on_main_fn(fn);
     if (m_printer_agent) {
         m_printer_agent->set_queue_on_main_fn(fn);
-        apply_discovery_callback(m_printer_agent, m_printer_callbacks);
     }
+    for (auto& [agent_id, entry] : m_discovery)
+        apply_discovery_callback(agent_id, entry);
     return ret;
 }
 
@@ -757,15 +845,6 @@ int NetworkAgent::get_mw_user_4ulist(int seed, int limit, std::function<void(std
 // Printer agent methods
 // ============================================================================
 
-int NetworkAgent::set_on_ssdp_msg_fn(OnMsgArrivedFn fn)
-{
-    m_discovery_session = std::make_shared<int>(0);
-    m_printer_callbacks.on_ssdp_msg_fn = fn;
-    if (m_printer_agent)
-        return apply_discovery_callback(m_printer_agent, m_printer_callbacks);
-    return -1;
-}
-
 int NetworkAgent::set_on_printer_connected_fn(OnPrinterConnectedFn fn)
 {
     m_printer_callbacks.on_printer_connected_fn = fn;
@@ -814,6 +893,21 @@ int NetworkAgent::set_on_local_message_fn(OnMessageFn fn)
     return -1;
 }
 
+int NetworkAgent::set_on_relay_error_fn(OnRelayErrorFn fn)
+{
+    m_printer_callbacks.on_relay_error_fn = fn;
+    if (m_printer_agent)
+        return m_printer_agent->set_on_relay_error_fn(fn);
+    return -1;
+}
+
+void NetworkAgent::set_on_cloud_job_error_fn(OnCloudJobErrorFn fn)
+{
+    m_printer_callbacks.on_cloud_job_error_fn = std::move(fn);
+    for (const auto& cloud_agent_pair : m_cloud_agents)
+        apply_cloud_job_error_fn(*cloud_agent_pair.second);
+}
+
 int NetworkAgent::set_server_callback(OnServerErrFn fn)
 {
     m_printer_callbacks.on_server_err_fn = fn;
@@ -827,6 +921,36 @@ int NetworkAgent::send_message(std::string dev_id, std::string json_str, int qos
     if (m_printer_agent)
         return m_printer_agent->send_message(dev_id, json_str, qos, flag);
     return -1;
+}
+
+bool NetworkAgent::owns_agent(const std::string& expected_agent_id) const
+{
+    if (!m_printer_agent)
+        return false;
+    return expected_agent_id.empty() || m_printer_agent->get_agent_info().id == expected_agent_id;
+}
+
+bool NetworkAgent::supports_command(const std::string& expected_agent_id, const std::string& dev_id,
+                                   const std::string& command) const
+{
+    if (!owns_agent(expected_agent_id))
+        return false;
+    return m_printer_agent->supports_command(dev_id, command);
+}
+
+bool NetworkAgent::supports_feature(const std::string& expected_agent_id, const std::string& dev_id,
+                                   const std::string& feature) const
+{
+    if (!owns_agent(expected_agent_id))
+        return false;
+    return m_printer_agent->supports_feature(dev_id, feature);
+}
+
+bool NetworkAgent::uses_filament_mapping(const std::string& expected_agent_id) const
+{
+    if (!owns_agent(expected_agent_id))
+        return false;
+    return m_printer_agent->uses_filament_mapping();
 }
 
 int NetworkAgent::command_ams_refresh_rfid(std::string dev_id, int ams_id, int slot_id, int sequence_id, bool lan_mode)
@@ -1108,6 +1232,13 @@ CameraStreamMode NetworkAgent::get_camera_stream_mode() const
     return CameraStreamMode::none;
 }
 
+bool NetworkAgent::get_camera_orientation(bool& flip_horizontal, bool& flip_vertical, int& rotation) const
+{
+    if (m_printer_agent)
+        return m_printer_agent->get_camera_orientation(flip_horizontal, flip_vertical, rotation);
+    return false;
+}
+
 std::string NetworkAgent::get_local_camera_stream_url() const
 {
     if (m_printer_agent)
@@ -1127,6 +1258,34 @@ int NetworkAgent::get_hms_snapshot(std::string dev_id, std::string file_name, st
     if (m_printer_agent)
         return m_printer_agent->get_hms_snapshot(dev_id, file_name, callback);
     return -1;
+}
+
+int NetworkAgent::list_printer_files(const std::string& dev_id, PrinterFileListFn callback)
+{
+    if (m_printer_agent)
+        return m_printer_agent->list_printer_files(dev_id, callback);
+    return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
+}
+
+int NetworkAgent::get_printer_file_thumbnail(const std::string& dev_id, const std::string& path, PrinterFileThumbnailFn callback)
+{
+    if (m_printer_agent)
+        return m_printer_agent->get_printer_file_thumbnail(dev_id, path, callback);
+    return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
+}
+
+int NetworkAgent::delete_printer_file(const std::string& dev_id, const std::string& path, PrinterFileDeleteFn callback)
+{
+    if (m_printer_agent)
+        return m_printer_agent->delete_printer_file(dev_id, path, callback);
+    return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
+}
+
+int NetworkAgent::get_printer_file_metadata(const std::string& dev_id, const std::string& path, PrinterFileMetadataFn callback)
+{
+    if (m_printer_agent)
+        return m_printer_agent->get_printer_file_metadata(dev_id, path, callback);
+    return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
 }
 
 } // namespace Slic3r

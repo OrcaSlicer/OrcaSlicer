@@ -553,6 +553,15 @@ std::vector<Preference> build_table()
     // TRN %1% is the key of a setting of the Preferences dialog; the sentence says why a script may not change it.
     plugin_version.refused     = L("%1%: switching the version downloads or reloads the network plug-in.");
 
+    //// ONLINE > Printer discovery
+    t.section(kOnline, L("Printer discovery"));
+    Preference& discovery = t.text(SETTING_DISABLED_DISCOVERY_AGENTS, L("Find printers on the network"),
+                                   {L("Search the local network for printers in the background. The printer list still searches while it "
+                                      "is open.")});
+    // Stored as the ids of the agents that do not search, joined by ';'; nothing stored: every agent searches.
+    discovery.fallback = "";
+    discovery.own_row  = true; // one checkbox per printer agent that searches the network
+
     //// DEVELOPER > Settings
     t.section(kDeveloper, L("Settings"));
     t.checkbox("developer_mode", L("Developer mode")).wiki = "option_mode#developer+mode";
@@ -811,7 +820,9 @@ void apply_preference(const std::string& key)
 {
     GUI_App&   app    = wxGetApp();
     AppConfig& config = *app.app_config;
-    if (key == "sync_user_preset") {
+    if (key == SETTING_DISABLED_DISCOVERY_AGENTS) {
+        app.refresh_discovery_agents();
+    } else if (key == "sync_user_preset") {
         const bool sync = config.get("sync_user_preset") == "true";
         if (sync)
             app.start_sync_user_preset();

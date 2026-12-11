@@ -49,7 +49,7 @@
 #include "LazyPage.hpp"
 #include "PrinterWebView.hpp"
 #include "MediaPlayCtrl.h"
-#include "MediaFilePanel.h"
+#include "StoragePanel.h"
 #include "BindDialog.hpp"
 
 #include "DeviceCore/DevManager.h"
@@ -73,6 +73,12 @@ class SidebarPrinterWebView : public PrinterWebView
 {
 public:
     explicit SidebarPrinterWebView(wxWindow* parent) : PrinterWebView(parent, true) {}
+};
+
+class SidebarAdminWebView : public PrinterWebView
+{
+public:
+    explicit SidebarAdminWebView(wxWindow* parent) : PrinterWebView(parent, true) {}
 };
 
 #define REFRESH_INTERVAL       1000
@@ -215,11 +221,11 @@ void MonitorPanel::init_tabpanel()
     m_tabpanel->SetBackgroundColour(wxColour("#FEFFFF"));
     m_tabpanel->Bind(wxEVT_BOOKCTRL_PAGE_CHANGED, [this](wxBookCtrlEvent& e) {
         auto page = m_tabpanel->GetCurrentPage();
-        if (page == m_media_file_panel) {
+        if (page == m_storage_panel) {
             auto title = m_tabpanel->GetPageText(m_tabpanel->GetSelection());
-            m_media_file_panel->SwitchStorage(title == _L("Storage"));
+            m_storage_panel->SwitchStorage(title == _L("Storage"));
         }
-        if (page == m_web_page)
+        if (page == m_web_page || page == m_admin_page)
             wxGetApp().mainframe->load_printer_url();
         // The first page is selected while the panel is built off screen.
         if (page->IsShownOnScreen())
@@ -233,8 +239,8 @@ void MonitorPanel::init_tabpanel()
     add_build_steps_of(*m_status_info_panel);
     m_tabpanel->AddPage(m_status_info_panel, _L("Status"), true);
     add_build_step([this] {
-        m_media_file_panel = new MediaFilePanel(m_tabpanel);
-        m_tabpanel->AddPage(m_media_file_panel, _L("Storage"), false);
+        m_storage_panel = new StoragePanel(m_tabpanel);
+        m_tabpanel->AddPage(m_storage_panel, _L("Storage"), false);
     });
     add_build_step([this] {
         m_upgrade_panel = new UpgradePanel(m_tabpanel);
@@ -247,6 +253,12 @@ void MonitorPanel::init_tabpanel()
             [this](wxWindow* parent) {
                 auto* view = new SidebarPrinterWebView(parent);
                 view->load_agent_url(m_web_url);
+                return view;
+            });
+        m_admin_page = new LazyPage<SidebarAdminWebView>(m_tabpanel, "device_sidebar_admin", -1,
+            [this](wxWindow* parent) {
+                auto* view = new SidebarAdminWebView(parent);
+                view->load_agent_url(m_admin_url);
                 return view;
             });
 
@@ -277,30 +289,47 @@ void MonitorPanel::update_web_tab()
 
     const std::string url_str = machine ? agent->get_printer_web_url(device_id) : std::string();
     const wxString url = wxString::FromUTF8(url_str.c_str());
+    const std::string admin_url_str = machine ? agent->get_printer_admin_url(device_id) : std::string();
+    const wxString admin_url = wxString::FromUTF8(admin_url_str.c_str());
 
     if (m_web_agent.lock() != agent || m_web_device_id != device_id) {
         if (auto* view = m_web_page->get())
+            view->clear_agent_page();
+        if (auto* view = m_admin_page->get())
             view->clear_agent_page();
     }
     m_web_agent = agent;
     m_web_device_id = device_id;
     m_web_url = url;
-    if (auto* view = m_web_page->get())
-        view->load_agent_url(url);
+    m_admin_url = admin_url;
 
-    const bool show_web = !url.empty();
-    const int side_index = m_tabpanel->FindPage(m_web_page);
-    if (show_web && side_index == wxNOT_FOUND) {
-        m_tabpanel->AddPage(m_web_page, _L("Web interface"), false);
-    } else if (!show_web && side_index != wxNOT_FOUND) {
-        m_tabpanel->RemovePage(side_index);
-        m_web_page->Hide();
-    }
+    auto update_page = [this](auto* page, const wxString& page_url, const wxString& title, int insert_before) {
+        if (auto* view = page->get())
+            view->load_agent_url(page_url);
+        const int index = m_tabpanel->FindPage(page);
+        if (!page_url.empty() && index == wxNOT_FOUND) {
+            if (insert_before != wxNOT_FOUND)
+                m_tabpanel->InsertPage(insert_before, page, title, false);
+            else
+                m_tabpanel->AddPage(page, title, false);
+        } else if (page_url.empty() && index != wxNOT_FOUND) {
+            m_tabpanel->RemovePage(index);
+            page->Hide();
+        }
+    };
+    update_page(m_web_page, m_web_url, _L("Web interface"), m_tabpanel->FindPage(m_admin_page));
+    // TRN: A tab showing the selected printer's administration page.
+    update_page(m_admin_page, m_admin_url, _L_CONTEXT("Admin", "Printer administration tab"), wxNOT_FOUND);
 }
 
 PrinterWebView* MonitorPanel::web_view() const
 {
     return m_web_page ? m_web_page->get() : nullptr;
+}
+
+PrinterWebView* MonitorPanel::admin_web_view() const
+{
+    return m_admin_page ? m_admin_page->get() : nullptr;
 }
 
 void MonitorPanel::set_default()
@@ -333,7 +362,8 @@ void MonitorPanel::on_sys_color_changed()
 {
     m_status_info_panel->on_sys_color_changed();
     m_upgrade_panel->on_sys_color_changed();
-    m_media_file_panel->Rescale();
+    m_storage_panel->on_sys_color_changed();
+    m_storage_panel->Rescale();
 }
 
 void MonitorPanel::msw_rescale()
@@ -345,7 +375,7 @@ void MonitorPanel::msw_rescale()
     m_tabpanel->Rescale();
     //m_status_add_machine_panel->msw_rescale();
     m_status_info_panel->msw_rescale();
-    m_media_file_panel->Rescale();
+    m_storage_panel->Rescale();
     m_upgrade_panel->msw_rescale();
     m_hms_panel->msw_rescale();
 
@@ -494,8 +524,8 @@ void MonitorPanel::update_all()
         }
     } else if (current_page == m_upgrade_panel) {
         m_upgrade_panel->update(obj);
-    } else if (current_page == m_media_file_panel) {
-        m_media_file_panel->UpdateByObj(obj);
+    } else if (current_page == m_storage_panel) {
+        m_storage_panel->UpdateByObj(obj);
     }
 
     if (current_page == m_hms_panel || (obj->GetHMS()->GetHMSItems().size() != m_hms_panel->temp_hms_list.size())) {
@@ -560,6 +590,8 @@ bool MonitorPanel::Show(bool show)
     // may have deferred a new URL while the top-level Device tab was hidden.
     if (show && m_web_page && m_tabpanel->GetCurrentPage() == m_web_page)
         m_web_page->Show(true);
+    if (show && m_admin_page && m_tabpanel->GetCurrentPage() == m_admin_page)
+        m_admin_page->Show(true);
     return changed;
 }
 

@@ -464,6 +464,68 @@ TEST_CASE("the retry delay starts over after a session that reached CONNACK", "[
     CHECK(delays[5] == 4);
 }
 
+// A port that does not answer as a broker is not replaced with another one: the connection keeps
+// dialling the url start() was given, growing its backoff.
+TEST_CASE("an attempt that fails before CONNACK keeps retrying the same url", "[OrcaMqtt]")
+{
+    MockBroker::Options upgrade_refused;
+    upgrade_refused.subprotocol = ""; // the upgrade is answered without the mqtt subprotocol
+    MockBroker         broker(upgrade_refused);
+    Inbox              inbox;
+    RetryLog           retries;
+    OrcaMqttConnection connection;
+    OrcaMqttConnectionTestAccess::set_retry_wait(connection, retries.hook());
+
+    CHECK_FALSE(connection.start(lan_config(broker), inbox.message_handler(), inbox.state_handler()));
+    REQUIRE(retries.wait_count(2));
+    const std::vector<int> delays = retries.delays();
+    CHECK(delays[0] == 1);
+    CHECK(delays[1] == 2);
+    CHECK(broker.upgrades().size() >= 2); // every attempt went back to the configured url
+    CHECK(broker.connect_count() == 0);   // no MQTT over a connection that did not agree to it
+    connection.stop();
+}
+
+TEST_CASE("retry_now ends a long backoff, but not before 1 s after the attempt", "[OrcaMqtt]")
+{
+    MockBroker         broker;
+    broker.set_close_on_accept(true); // every attempt fails at once
+    Inbox              inbox;
+    RetryLog           retries(std::chrono::seconds(30)); // a backoff the test would time out in
+    OrcaMqttConnection connection;
+    OrcaMqttConnectionTestAccess::set_retry_wait(connection, retries.hook());
+
+    CHECK_FALSE(connection.start(lan_config(broker), inbox.message_handler(), inbox.state_handler()));
+    REQUIRE(retries.wait_count(1)); // the first backoff has begun
+    const auto asked   = std::chrono::steady_clock::now();
+    const int  accepts = broker.accept_count();
+    connection.retry_now();
+    REQUIRE(broker.wait_accepts(accepts + 1));
+    const auto waited = std::chrono::steady_clock::now() - asked;
+    CHECK(waited >= std::chrono::milliseconds(900)); // one attempt a second at most
+    CHECK(waited < std::chrono::seconds(10));
+    connection.stop();
+}
+
+TEST_CASE("retry_now does nothing while connected", "[OrcaMqtt]")
+{
+    MockBroker         broker;
+    Inbox              inbox;
+    RetryLog           retries(std::chrono::seconds(30));
+    OrcaMqttConnection connection;
+    OrcaMqttConnectionTestAccess::set_retry_wait(connection, retries.hook());
+
+    REQUIRE(connection.start(lan_config(broker), inbox.message_handler(), inbox.state_handler()));
+    connection.retry_now(); // must not carry into the backoff after the drop below
+    const int accepts = broker.accept_count();
+    broker.drop_client();
+    REQUIRE(retries.wait_count(1)); // a 30 s backoff has begun
+    // A carried request would end it after 1 s.
+    std::this_thread::sleep_for(std::chrono::milliseconds(1500));
+    CHECK(broker.accept_count() == accepts);
+    connection.stop();
+}
+
 TEST_CASE("a refusal for bad credentials on a later attempt is reported to the state handler", "[OrcaMqtt]")
 {
     MockBroker         broker;

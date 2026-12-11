@@ -58,9 +58,10 @@ namespace Slic3r {
 class IPrinterAgent;
 namespace GUI {
 
-class MediaFilePanel;
+class StoragePanel;
 class PrinterWebView;
 class SidebarPrinterWebView;
+class SidebarAdminWebView;
 template <class Panel> class LazyPage;
 
 class AddMachinePanel : public wxPanel
@@ -87,13 +88,15 @@ private:
     wxSizer*        m_main_sizer{ nullptr };
 
     StatusPanel*        m_status_info_panel{ nullptr };
-    MediaFilePanel*     m_media_file_panel{ nullptr };
+    StoragePanel*       m_storage_panel{ nullptr };
     UpgradePanel*       m_upgrade_panel{ nullptr };
     HMSPanel*           m_hms_panel{ nullptr };
     LazyPage<SidebarPrinterWebView>* m_web_page{ nullptr };
+    LazyPage<SidebarAdminWebView>* m_admin_page{ nullptr };
     std::weak_ptr<IPrinterAgent> m_web_agent;
     std::string m_web_device_id;
     wxString m_web_url;
+    wxString m_admin_url;
 
 	/* side tools */
     SideTools*      m_side_tools{nullptr};
@@ -168,6 +171,7 @@ public:
     void update_network_version_footer();
     void update_web_tab();
     PrinterWebView* web_view() const;
+    PrinterWebView* admin_web_view() const;
 };
 
 

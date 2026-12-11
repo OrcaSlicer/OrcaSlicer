@@ -54,6 +54,10 @@ public:
     // True while the worker thread is alive (connected OR retrying). Lets callers
     // avoid restarting a healthy connection.
     bool is_running() const;
+    // Ends the wait before the next connection attempt, but not sooner than 1 s after the
+    // last attempt ended. Called while an attempt runs, it shortens the wait after it.
+    // Does nothing while connected or stopped.
+    void retry_now();
     // True once CONNACK has been received and the socket has not since dropped.
     bool is_connected() const { return connected.load(); }
     bool subscribe(const std::string& dev_id);
@@ -117,6 +121,7 @@ private:
     bool initial_completed{false};
     bool flushed{false}; // the session has sent what stop() found queued
     std::atomic_bool connected{false};
+    bool retry_requested{false}; // retry_now() was called since the last wait between attempts
     // Test hook: maps the retry delay in seconds to the time actually waited.
     std::function<std::chrono::milliseconds(int)> retry_wait;
 };

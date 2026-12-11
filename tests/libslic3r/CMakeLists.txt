@@ -40,6 +40,7 @@ add_executable(${_TEST_NAME}_tests
     test_parallel_for_first_error.cpp
     test_parallel_resolve.cpp
     test_preset_bundle_loading.cpp
+    test_preset_bundle_ams_sync.cpp
     test_preset_collection.cpp
     test_printer_asset_ref.cpp
     test_preset_setting_id.cpp
@@ -72,6 +73,7 @@ add_executable(${_TEST_NAME}_tests
     test_mutable_polygon.cpp
     test_mutable_priority_queue.cpp
     test_minimum_spanning_tree.cpp
+    test_nozzle_diameter_sync.cpp
     test_nozzle_volume_type.cpp
     test_obj.cpp
     test_painted_modifier.cpp

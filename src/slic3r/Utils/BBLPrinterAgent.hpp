@@ -50,6 +50,7 @@ public:
 
     // Discovery
     bool start_discovery(bool start, bool sending) override;
+    bool discovers_on_lan() const override;
 
     // Binding
     int ping_bind(std::string ping_code) override;
@@ -77,6 +78,10 @@ public:
      */
      static AgentInfo get_agent_info_static();
      AgentInfo get_agent_info() override { return get_agent_info_static(); }
+     std::vector<int> tool_display_order(const std::string&, int tool_count) const override
+     {
+         return tool_count == 2 ? std::vector<int>{1, 0} : std::vector<int>{};
+     }
 
     // Print Job Operations
     int start_print(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn) override;
@@ -124,6 +129,7 @@ public:
     static void trust_ca_file(const std::string& dev_id, const std::string& ca_file);
 
 private:
+    // why: the lan/cloud DECISION stays machine-side; keep this mechanical branch in sync with publish_json.
     int publish(const std::string& dev_id, const nlohmann::json& j, bool lan_mode);
 };
 

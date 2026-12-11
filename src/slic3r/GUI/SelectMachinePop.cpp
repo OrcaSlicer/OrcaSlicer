@@ -8,6 +8,7 @@
 
 #include "GUI.hpp"
 #include "GUI_App.hpp"
+#include "slic3r/Utils/NetworkAgent.hpp"
 #include "GUI_Preview.hpp"
 #include "MainFrame.hpp"
 #include "Widgets/ProgressDialog.hpp"
@@ -39,6 +40,7 @@
 #include "libslic3r/Preset.hpp"
 #include <cstddef>
 #include <cstring>
+#include <string>
 #include <wx/progdlg.h>
 #include <wx/clipbrd.h>
 #include <wx/dcgraph.h>
@@ -54,11 +56,56 @@
 #include "Notebook.hpp"
 #include "BindDialog.hpp"
 
+#include "DeviceCore/DevAgentOrder.h"
 #include "DeviceCore/DevManager.h"
+#include "slic3r/Utils/NetworkAgentFactory.hpp"
 #include "slic3r/Utils/NetworkAgent.hpp"
 #include <wx/textctrl.h>
 
 namespace Slic3r { namespace GUI {
+
+namespace {
+
+// Printers of the live agent first, then the other agents in registration order; the flag tells
+// whether the current preset can drive the printer.
+std::vector<std::pair<MachineObject*, bool>> order_machines_by_agent(const std::vector<MachineObject*>& machines, const std::string& live_agent_id)
+{
+    std::vector<std::string> agent_ids;
+    agent_ids.reserve(machines.size());
+    for (const MachineObject* mobj : machines)
+        agent_ids.push_back(mobj ? mobj->printer_agent_id : std::string());
+
+    std::vector<std::string> registration_order;
+    for (const auto& info : NetworkAgentFactory::get_registered_printer_agents())
+        registration_order.push_back(info.id);
+
+    std::vector<std::pair<MachineObject*, bool>> ordered;
+    ordered.reserve(machines.size());
+    for (const DevAgentListEntry& entry : order_printers_by_agent(agent_ids, live_agent_id, registration_order))
+        ordered.emplace_back(machines[entry.index], entry.usable);
+    return ordered;
+}
+
+// TRN Tooltip of a printer in the printer picker that belongs to a different printer connection type than the current printer preset.
+wxString other_agent_printer_tooltip() { return _L("Select a preset for this printer to use it."); }
+
+// Row tooltip: the full device name (the row itself may show it truncated), plus the reason
+// when the printer belongs to another agent and cannot be picked with the current preset.
+void set_row_tooltip(wxWindow* row, MachineObject* mobj, bool usable)
+{
+    wxString tip = mobj ? from_u8(mobj->get_dev_name()) : wxString();
+    if (!usable) {
+        if (!tip.IsEmpty())
+            tip += "\n";
+        tip += other_agent_printer_tooltip();
+    }
+    if (tip.IsEmpty())
+        row->UnsetToolTip();
+    else
+        row->SetToolTip(tip);
+}
+
+} // namespace
 
 wxDEFINE_EVENT(EVT_UPDATE_WINDOWS_POSITION, wxCommandEvent);
 wxDEFINE_EVENT(EVT_FINISHED_UPDATE_MACHINE_LIST, wxCommandEvent);
@@ -143,6 +190,28 @@ void MachineObjectPanel::show_edit_printer_name(bool show)
     Refresh();
 }
 
+void MachineObjectPanel::set_usable(bool usable)
+{
+    if (m_usable == usable)
+        return;
+    m_usable = usable;
+    if (usable) {
+        m_hover = false;
+        UnsetToolTip();
+    }
+    Refresh();
+}
+
+void MachineObjectPanel::set_selected(bool selected)
+{
+    if (m_selected == selected)
+        return;
+    m_selected = selected;
+    Refresh();
+}
+
+int MachineObjectPanel::selected_check_width() const { return m_selected ? FromDIP(16) : 0; }
+
 void MachineObjectPanel::show_printer_bind(bool show, PrinterBindState state)
 {
     m_show_bind   = show;
@@ -191,19 +260,21 @@ void MachineObjectPanel::doRender(wxDC &dc)
     if (m_state == PrinterState::IN_LAN) { dwbitmap = m_printer_in_lan; }
 
     // dc.DrawCircle(left, size.y / 2, 3);
-    dc.DrawBitmap(dwbitmap.bmp(), wxPoint(left, (size.y - dwbitmap.GetBmpSize().y) / 2));
+    const auto draw_icon = [this, &dc](const ScalableBitmap& icon, int x, int y) {
+        if (m_usable)
+            dc.DrawBitmap(icon.bmp(), x, y);
+        else
+            dc.DrawBitmap(icon.bmp().ConvertToDisabled(wxGetApp().dark_mode() ? 80 : 255), x, y);
+    };
+    draw_icon(dwbitmap, left, (size.y - dwbitmap.GetBmpSize().y) / 2);
 
     left += dwbitmap.GetBmpSize().x + 8;
     dc.SetFont(Label::Body_13);
     dc.SetBackgroundMode(wxTRANSPARENT);
-    dc.SetTextForeground(StateColor::darkModeColorFor(SELECT_MACHINE_GREY900));
+    dc.SetTextForeground(StateColor::darkModeColorFor(m_usable ? SELECT_MACHINE_GREY900 : SELECT_MACHINE_GREY600));
     wxString dev_name = "";
     if (m_info) {
         dev_name = from_u8(m_info->get_dev_name());
-
-         if (m_state == PrinterState::IN_LAN) {
-             dev_name += _L("(LAN)");
-         }
     }
     auto        sizet        = dc.GetTextExtent(dev_name);
     auto        text_end     = 0;
@@ -214,6 +285,10 @@ void MachineObjectPanel::doRender(wxDC &dc)
     else {
         text_end = size.x - m_unbind_img.GetBmpSize().x;
     }
+    // Keep the name clear of the selected checkmark at the right edge.
+    const int check_w      = selected_check_width();
+    const int right_offset = check_w > 0 ? check_w + 6 : 0;
+    text_end -= right_offset;
 
     wxString finally_name =  dev_name;
     if (sizet.x > (text_end - left)) {
@@ -230,7 +305,7 @@ void MachineObjectPanel::doRender(wxDC &dc)
     dc.DrawText(finally_name, wxPoint(left, (size.y - sizet.y) / 2));
 
 
-    if (m_hover || m_is_macos_special_version) {
+    if (m_usable && (m_hover || m_is_macos_special_version)) {
 
         if (m_hover && !m_is_macos_special_version) {
             dc.SetPen(SELECT_MACHINE_BRAND);
@@ -240,15 +315,24 @@ void MachineObjectPanel::doRender(wxDC &dc)
 
         if (m_show_bind) {
             if (m_bind_state == ALLOW_UNBIND) {
-                left = size.x - m_unbind_img.GetBmpSize().x - 6;
+                left = size.x - m_unbind_img.GetBmpSize().x - 6 - right_offset;
                 dc.DrawBitmap(m_unbind_img.bmp(), left, (size.y - m_unbind_img.GetBmpSize().y) / 2);
             }
         }
 
         if (m_show_edit) {
-            left = size.x - m_unbind_img.GetBmpSize().x - 6 - m_edit_name_img.GetBmpSize().x - 6;
+            left = size.x - m_unbind_img.GetBmpSize().x - 6 - m_edit_name_img.GetBmpSize().x - 6 - right_offset;
             dc.DrawBitmap(m_edit_name_img.bmp(), left, (size.y - m_edit_name_img.GetBmpSize().y) / 2);
         }
+    }
+
+    if (m_selected) {
+        const int cx = size.x - check_w - 6;
+        const int cy = size.y / 2;
+        dc.SetPen(wxPen(m_usable ? SELECT_MACHINE_BRAND : SELECT_MACHINE_GREY600, FromDIP(2)));
+        dc.SetBrush(*wxTRANSPARENT_BRUSH);
+        dc.DrawLine(cx, cy, cx + check_w / 3, cy + check_w / 3);
+        dc.DrawLine(cx + check_w / 3, cy + check_w / 3, cx + check_w, cy - check_w / 3);
     }
 
 }
@@ -256,12 +340,18 @@ void MachineObjectPanel::doRender(wxDC &dc)
 void MachineObjectPanel::update_machine_info(MachineObject *info, bool is_my_devices)
 {
     m_info = info;
+    // Panels are reused for other printers; the caller re-sets this via set_selected().
+    m_selected = false;
+    if (info == nullptr)
+        UnsetToolTip();
     m_is_my_devices = is_my_devices;
     Refresh();
 }
 
 void MachineObjectPanel::on_mouse_enter(wxMouseEvent &evt)
 {
+    if (!m_usable)
+        return;
     m_hover = true;
     Refresh();
 }
@@ -274,10 +364,14 @@ void MachineObjectPanel::on_mouse_leave(wxMouseEvent &evt)
 
 void MachineObjectPanel::on_mouse_left_up(wxMouseEvent &evt)
 {
+    if (!m_usable)
+        return;
     if (m_is_my_devices) {
         // show edit
+        const int check_w      = selected_check_width();
+        const int right_offset = check_w > 0 ? check_w + 6 : 0;
         if (m_show_edit) {
-            auto edit_left   = GetSize().x - m_unbind_img.GetBmpSize().x - 6 - m_edit_name_img.GetBmpSize().x - 6;
+            auto edit_left   = GetSize().x - m_unbind_img.GetBmpSize().x - 6 - m_edit_name_img.GetBmpSize().x - 6 - right_offset;
             auto edit_right  = edit_left + m_edit_name_img.GetBmpSize().x;
             auto edit_top    = (GetSize().y - m_edit_name_img.GetBmpSize().y) / 2;
             auto edit_bottom = (GetSize().y - m_edit_name_img.GetBmpSize().y) / 2 + m_edit_name_img.GetBmpSize().y;
@@ -289,7 +383,7 @@ void MachineObjectPanel::on_mouse_left_up(wxMouseEvent &evt)
             }
         }
         if (m_show_bind) {
-            auto left   = GetSize().x - m_unbind_img.GetBmpSize().x - 6;
+            auto left   = GetSize().x - m_unbind_img.GetBmpSize().x - 6 - right_offset;
             auto right  = left + m_unbind_img.GetBmpSize().x;
             auto top    = (GetSize().y - m_unbind_img.GetBmpSize().y) / 2;
             auto bottom = (GetSize().y - m_unbind_img.GetBmpSize().y) / 2 + m_unbind_img.GetBmpSize().y;
@@ -529,21 +623,17 @@ void SelectMachinePopup::update_other_devices()
     DeviceManager* dev = wxGetApp().getDeviceManager();
     if (!dev) return;
     m_free_machine_list = dev->get_local_machinelist();
-    const std::string current_agent_id = dev->get_current_printer_agent_id();
 
     BOOST_LOG_TRIVIAL(trace) << "SelectMachinePopup update_other_devices start";
     this->Freeze();
     m_scrolledWindow->Freeze();
     int i = 0;
 
+    std::vector<MachineObject*> candidates;
     for (auto &elem : m_free_machine_list) {
         MachineObject *     mobj = elem.second;
         /* do not show printer bind state is empty */
         if (!mobj->is_avaliable()) continue;
-
-        /* do not show devices discovered/bound by a different printer agent */
-        if (mobj->printer_agent_id != current_agent_id)
-            continue;
 
         if (!wxGetApp().is_user_login(wxGetApp().get_printer_cloud_provider()) && !mobj->is_lan_mode_printer())
             continue;
@@ -553,6 +643,13 @@ void SelectMachinePopup::update_other_devices()
         if (it != m_bind_machine_list.end())
             continue;
 
+        candidates.push_back(mobj);
+    }
+
+    const MachineObject* selected_machine = dev->get_selected_machine();
+    for (const auto &entry : order_machines_by_agent(candidates, dev->get_current_printer_agent_id())) {
+        MachineObject *mobj   = entry.first;
+        const bool     usable = entry.second;
         MachineObjectPanel* op = nullptr;
         if (i < m_other_list_machine_panel.size()) {
             op = m_other_list_machine_panel[i]->mPanel;
@@ -577,6 +674,9 @@ void SelectMachinePopup::update_other_devices()
         i++;
 
         op->update_machine_info(mobj);
+        op->set_usable(usable);
+        op->set_selected(mobj == selected_machine);
+        set_row_tooltip(op, mobj, usable);
 
         if (mobj->is_lan_mode_printer()) {
             if (mobj->has_access_right()) {
@@ -590,7 +690,6 @@ void SelectMachinePopup::update_other_devices()
             if (mobj->is_in_printing()) {
                 op->set_printer_state(PrinterState::BUSY);
             } else {
-                op->SetToolTip(_L("Online"));
                 op->set_printer_state(IDLE);
             }
         }
@@ -667,7 +766,7 @@ void SelectMachinePopup::update_user_devices()
     }
 
     m_bind_machine_list.clear();
-    m_bind_machine_list = dev->get_my_machine_list(dev->get_current_printer_agent_id());
+    m_bind_machine_list = dev->get_my_machine_list("");
 
     //sort list
     std::vector<std::pair<std::string, MachineObject*>> user_machine_list;
@@ -682,13 +781,19 @@ void SelectMachinePopup::update_user_devices()
             return false;
         });
 
+    std::vector<MachineObject*> sorted_machines;
+    for (auto& elem : user_machine_list)
+        sorted_machines.push_back(elem.second);
+
     BOOST_LOG_TRIVIAL(trace) << "SelectMachinePopup update_machine_list start";
     this->Freeze();
     m_scrolledWindow->Freeze();
     int i = 0;
 
-    for (auto& elem : user_machine_list) {
-        MachineObject* mobj = elem.second;
+    const MachineObject* selected_machine = dev->get_selected_machine();
+    for (const auto& entry : order_machines_by_agent(sorted_machines, dev->get_current_printer_agent_id())) {
+        MachineObject* mobj = entry.first;
+        const bool usable = entry.second;
         MachineObjectPanel* op = nullptr;
         if (i < m_user_list_machine_panel.size()) {
             op = m_user_list_machine_panel[i]->mPanel;
@@ -711,6 +816,9 @@ void SelectMachinePopup::update_user_devices()
         }
         i++;
         op->update_machine_info(mobj, true);
+        op->set_usable(usable);
+        op->set_selected(mobj == selected_machine);
+        set_row_tooltip(op, mobj, usable);
         //set in lan
         if (mobj->is_lan_mode_printer()) {
             if (!mobj->is_online()) {
@@ -722,7 +830,6 @@ void SelectMachinePopup::update_user_devices()
                 if (mobj->has_access_right() && mobj->is_avaliable()) {
                     op->set_printer_state(PrinterState::IN_LAN);
                     op->show_printer_bind(true, PrinterBindState::ALLOW_UNBIND);
-                    op->SetToolTip(_L("Online"));
                 }
                 else {
                     op->set_printer_state(PrinterState::LOCK);
@@ -759,18 +866,15 @@ void SelectMachinePopup::update_user_devices()
                 });
 
             if (!mobj->is_online()) {
-                op->SetToolTip(_L("Offline"));
                 op->set_printer_state(PrinterState::OFFLINE);
             }
             else {
                 op->show_edit_printer_name(true);
                 op->show_printer_bind(true, PrinterBindState::ALLOW_UNBIND);
                 if (mobj->is_in_printing()) {
-                    op->SetToolTip(_L("Busy"));
                     op->set_printer_state(PrinterState::BUSY);
                 }
                 else {
-                    op->SetToolTip(_L("Online"));
                     op->set_printer_state(PrinterState::IDLE);
                 }
             }
@@ -849,8 +953,15 @@ void SelectMachinePopup::update_machine_list(wxCommandEvent &event)
 
 void SelectMachinePopup::start_ssdp(bool start)
 {
-    return;
-    //if (wxGetApp().getAgent()) { wxGetApp().getAgent()->start_discovery(true, start); }
+    auto* agent = wxGetApp().getAgent();
+    if (!agent)
+        return;
+    // An open picker asks for devices even when the agent's background scan is disabled.
+    agent->set_live_discovery_requested(start);
+    wxGetApp().refresh_discovery_agents();
+    const auto live = agent->get_printer_agent();
+    if (live && agent->is_discovering(live->get_agent_info().id))
+        agent->start_discovery(true, start);
 }
 
 void SelectMachinePopup::OnLeftUp(wxMouseEvent &event)

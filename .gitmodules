@@ -1,0 +1,4 @@
+[submodule "docs/OPCP"]
+	path = docs/OPCP
+	url = https://github.com/OrcaSlicer/OPCP.git
+	branch = main
