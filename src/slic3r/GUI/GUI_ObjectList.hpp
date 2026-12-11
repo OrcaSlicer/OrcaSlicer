@@ -614,6 +614,7 @@ private:
     wxWindowID         m_shortcut_id_base;
 #endif /* __WXOSX__ */
     void OnContextMenu(wxDataViewEvent &event);
+    void open_filament_editor(const wxDataViewItem& item);
     void list_manipulation(const wxPoint& mouse_pos, bool evt_context_menu = false);
 
     // BBS
