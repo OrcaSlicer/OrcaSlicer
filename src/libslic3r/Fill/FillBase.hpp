@@ -129,6 +129,10 @@ struct FillParams
     // Orca: fill with lines in a single sweep across the holes.
     bool            global_fill{ false };
 
+    // Set by Layer::make_ironing(): the fill is an ironing pass. The Archimedean Chords filler then trims the
+    // spiral's dense center and drops the tangency slivers it leaves along the surface boundary.
+    bool            ironing { false };
+
     float           horiz_move{0.0}; //move infill to get cross zag pattern
     bool            symmetric_infill_y_axis{false};
     bool            infill_complete_top{false};
