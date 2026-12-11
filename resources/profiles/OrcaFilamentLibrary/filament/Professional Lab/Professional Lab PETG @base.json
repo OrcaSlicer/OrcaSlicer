@@ -23,11 +23,6 @@
 	"default_filament_colour": [
 		"#D6C3A5"
 	],
-	"filament_notes": [
-		"SKU: FG-P203-E1",
-		"GTIN/EAN: 5903707923748",
-		"Product page: https://b2b.smartprint24.com/products/filaments/petg/petg-standard/fg-p203-e1-fg-p203-e1-petg-beige-_-prof-lab.html"
-	],
 	"nozzle_temperature": [
 		"240"
 	],
