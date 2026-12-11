@@ -386,6 +386,10 @@ std::vector<Preference> build_table()
     t.number(SETTING_PLUGIN_PAGES_VISIBLE_COUNT, L("Visible plugin pages"), PLUGIN_PAGES_VISIBLE_COUNT_MIN, PLUGIN_PAGES_VISIBLE_COUNT_MAX,
              {L("Number of plugin pages shown as fixed tabs before the remaining pages collapse into a dropdown on the last tab.")})
         .unit = L("pages");
+    t.checkbox("plugin_update_keep_permissions", L("Keep permissions when updating plugins"),
+               {L("When a plugin is updated, keep the permissions you granted to the previous version, including full access. "
+                  "The new version is still asked for any permission it requests beyond those. "
+                  "Turn this off to make every updated plugin request all of its permissions again.")});
 
 #ifdef SLIC3R_CAD
     //// BEHAVIOUR > Design
