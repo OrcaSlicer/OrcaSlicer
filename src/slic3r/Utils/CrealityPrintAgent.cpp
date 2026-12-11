@@ -23,6 +23,7 @@
 #include <cctype>
 #include <cstddef>
 #include <map>
+#include <memory>
 #include <set>
 #include <string>
 #include <vector>
@@ -59,6 +60,21 @@ std::vector<std::string> name_words(const std::string& name)
     if (!word.empty())
         words.push_back(word);
     return words;
+}
+
+// The K2 protocol needs the CrealityPrint host (port-9999 WebSocket, /upload/) built
+// with the printer's base URL and access code. Its constructor copies the config values,
+// so the local config can go away.
+std::unique_ptr<CrealityPrint> make_creality_host(const std::string& base_url, const std::string& api_key)
+{
+    DynamicPrintConfig cfg;
+    cfg.set_key_value("print_host", new ConfigOptionString(base_url));
+    cfg.set_key_value("print_host_webui", new ConfigOptionString(""));
+    cfg.set_key_value("printhost_cafile", new ConfigOptionString(""));
+    cfg.set_key_value("printhost_port", new ConfigOptionString(""));
+    cfg.set_key_value("printhost_apikey", new ConfigOptionString(api_key));
+    cfg.set_key_value("printhost_ssl_ignore_revoke", new ConfigOptionBool(false));
+    return std::make_unique<CrealityPrint>(&cfg);
 }
 
 } // namespace
@@ -308,18 +324,9 @@ bool CrealityPrintAgent::upload_gcode(const std::string& local_path,
     }
 
     // K2 firmware implements Creality's own /upload/ endpoint; Moonraker's
-    // /server/files/upload answers 501 on it. Reuse the same CrealityPrint host that
-    // print_uploaded_file and fetch_filament_info build instead of a second copy of the
-    // upload loop; print_uploaded_file starts the job once this returns.
-    DynamicPrintConfig cfg;
-    cfg.set_key_value("print_host", new ConfigOptionString(base_url));
-    cfg.set_key_value("print_host_webui", new ConfigOptionString(""));
-    cfg.set_key_value("printhost_cafile", new ConfigOptionString(""));
-    cfg.set_key_value("printhost_port", new ConfigOptionString(""));
-    cfg.set_key_value("printhost_apikey", new ConfigOptionString(api_key));
-    cfg.set_key_value("printhost_ssl_ignore_revoke", new ConfigOptionBool(false));
-
-    CrealityPrint host(&cfg);
+    // /server/files/upload answers 501 on it. print_uploaded_file starts the job once
+    // this returns.
+    auto host = make_creality_host(base_url, api_key);
 
     PrintHostUpload upload_data;
     upload_data.source_path = source_path;
@@ -328,7 +335,7 @@ bool CrealityPrintAgent::upload_gcode(const std::string& local_path,
 
     bool result = true;
     std::string error;
-    host.upload(
+    host->upload(
         upload_data,
         [&](Http::Progress progress, bool& cancel) {
             if (cancel_fn && cancel_fn()) {
@@ -360,17 +367,8 @@ bool CrealityPrintAgent::print_uploaded_file(const PrintParams& params, const st
     }
 
     // K2 firmware starts a print over the port-9999 CuraPrint WebSocket, not Moonraker's
-    // /printer/gcode/script (which answers 501). Build the same CrealityPrint host that
-    // fetch_filament_info uses and hand it the tool-to-slot mapping.
-    DynamicPrintConfig cfg;
-    cfg.set_key_value("print_host", new ConfigOptionString("http://" + device_info.dev_ip));
-    cfg.set_key_value("print_host_webui", new ConfigOptionString(""));
-    cfg.set_key_value("printhost_cafile", new ConfigOptionString(""));
-    cfg.set_key_value("printhost_port", new ConfigOptionString(""));
-    cfg.set_key_value("printhost_apikey", new ConfigOptionString(device_info.api_key));
-    cfg.set_key_value("printhost_ssl_ignore_revoke", new ConfigOptionBool(false));
-
-    CrealityPrint host(&cfg);
+    // /printer/gcode/script (which answers 501).
+    auto host = make_creality_host("http://" + device_info.dev_ip, device_info.api_key);
 
     // Build the tool-to-slot mapping the firmware needs to feed from the CFS. Keys are
     // written densely (colorMatch_0..n) so the command builder never drops a mapped
@@ -411,7 +409,7 @@ bool CrealityPrintAgent::print_uploaded_file(const PrintParams& params, const st
     }
 
     wxString error;
-    if (!host.start_print_file(filename, error, extended_info)) {
+    if (!host->start_print_file(filename, error, extended_info)) {
         BOOST_LOG_TRIVIAL(error) << "CrealityPrintAgent: start print failed: " << error.ToStdString();
         return false;
     }
@@ -426,18 +424,9 @@ bool CrealityPrintAgent::fetch_filament_info(std::string dev_id, FilamentSyncMod
         return MoonrakerPrinterAgent::fetch_filament_info(std::move(dev_id));
     }
 
-    // Build a CrealityPrint helper so we can use its model detection + WS helpers
-    // (added in upstream PR #13291).
-    DynamicPrintConfig cfg;
-    cfg.set_key_value("print_host",                  new ConfigOptionString("http://" + device_info.dev_ip));
-    cfg.set_key_value("print_host_webui",            new ConfigOptionString(""));
-    cfg.set_key_value("printhost_cafile",            new ConfigOptionString(""));
-    cfg.set_key_value("printhost_port",              new ConfigOptionString(""));
-    cfg.set_key_value("printhost_apikey",            new ConfigOptionString(device_info.api_key));
-    cfg.set_key_value("printhost_ssl_ignore_revoke", new ConfigOptionBool(false));
-
-    CrealityPrint             host(&cfg);
-    const CrealityPrinterInfo info = host.read_printer_info();
+    // CrealityPrint's model detection and WS helpers (added in upstream PR #13291).
+    auto                host = make_creality_host("http://" + device_info.dev_ip, device_info.api_key);
+    const CrealityPrinterInfo info = host->read_printer_info();
 
     // Defer to base if this isn't a K-series board with CFS firmware support.
     if (!info.multi_color) {
