@@ -5,6 +5,7 @@
 #include "NetworkAgentFactory.hpp"
 #include "bambu_networking.hpp"
 #include "libslic3r/PresetBundle.hpp"
+#include "slic3r/GUI/DeviceCore/DevDefs.h"
 #include "slic3r/GUI/GUI_App.hpp"
 
 #include "nlohmann/json.hpp"
@@ -111,17 +112,32 @@ bool QidiPrinterAgent::fetch_filament_info(std::string dev_id, FilamentSyncMode 
     return true;
 }
 
-std::string QidiPrinterAgent::build_tool_slot_script(const std::string& ams_mapping)
+std::string QidiPrinterAgent::build_tool_slot_script(const std::string& ams_mapping, const std::string& ams_mapping_info)
 {
     // The firmware has value_t0 to value_t15 and slots 0 to 15
     constexpr int slot_count = 16;
+    const std::string box_on  = "SAVE_VARIABLE VARIABLE=enable_box VALUE=1";
+    const std::string box_off = "SAVE_VARIABLE VARIABLE=enable_box VALUE=0";
+
+    // One entry per filament; its "ams" is the picked tray, VIRTUAL_TRAY_MAIN_ID/VIRTUAL_TRAY_DEPUTY_ID for the external spool
+    const auto info = nlohmann::json::parse(ams_mapping_info, nullptr, false);
+    if (info.is_array()) {
+        for (const auto& item : info) {
+            if (item.is_object() && item.contains("ams") && item["ams"].is_number_integer()) {
+                const int tray = item["ams"].get<int>();
+                // The T<n> macros either all load from the Box or none do, so an external spool turns the Box off
+                if (tray == VIRTUAL_TRAY_MAIN_ID || tray == VIRTUAL_TRAY_DEPUTY_ID)
+                    return box_off;
+            }
+        }
+    }
 
     // One entry per filament: its Box slot index, negative when no slot was chosen
     const auto  mapping = nlohmann::json::parse(ams_mapping, nullptr, false);
-    std::string script;
     if (!mapping.is_array()) {
-        return script;
+        return {};
     }
+    std::string script;
     for (int filament = 0; filament < int(mapping.size()) && filament < slot_count; ++filament) {
         if (!mapping[filament].is_number_integer()) {
             continue;
@@ -130,18 +146,15 @@ std::string QidiPrinterAgent::build_tool_slot_script(const std::string& ams_mapp
         if (slot < 0 || slot >= slot_count) {
             continue;
         }
-        if (!script.empty()) {
-            script += '\n';
-        }
         // SAVE_VARIABLE reads VALUE as a Python literal, so the slot name keeps its own quotes
-        script += "SAVE_VARIABLE VARIABLE=value_t" + std::to_string(filament) + " VALUE=\"'slot" + std::to_string(slot) + "'\"";
+        script += "\nSAVE_VARIABLE VARIABLE=value_t" + std::to_string(filament) + " VALUE=\"'slot" + std::to_string(slot) + "'\"";
     }
-    return script;
+    return script.empty() ? script : box_on + script;
 }
 
 bool QidiPrinterAgent::print_uploaded_file(const PrintParams& params, const std::string& filename)
 {
-    const std::string script = build_tool_slot_script(params.ams_mapping);
+    const std::string script = build_tool_slot_script(params.ams_mapping, params.ams_mapping_info);
     if (!script.empty() && !send_gcode_sync(device_info.dev_id, script)) {
         return false;
     }

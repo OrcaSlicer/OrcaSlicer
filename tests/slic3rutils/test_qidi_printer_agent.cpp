@@ -12,18 +12,33 @@
 
 using namespace Slic3r;
 
-TEST_CASE("A filament mapped to a Box slot saves that slot in its tool variable", "[QidiPrinterAgent]")
+TEST_CASE("A filament mapped to a Box slot turns the Box on and saves that slot in its tool variable", "[QidiPrinterAgent]")
 {
     // Filament 2 is mapped to slot 5; filaments 0 and 1 have no slot.
+    // The T<n> macros only read value_t<n> while enable_box is 1.
     // SAVE_VARIABLE reads VALUE as a Python literal, so the slot name needs its own quotes.
-    CHECK(QidiPrinterAgent::build_tool_slot_script("[-1, -1, 5]") == "SAVE_VARIABLE VARIABLE=value_t2 VALUE=\"'slot5'\"");
+    CHECK(QidiPrinterAgent::build_tool_slot_script("[-1, -1, 5]", "") ==
+          "SAVE_VARIABLE VARIABLE=enable_box VALUE=1\n"
+          "SAVE_VARIABLE VARIABLE=value_t2 VALUE=\"'slot5'\"");
 }
 
 TEST_CASE("Each mapped filament gets its own tool variable line", "[QidiPrinterAgent]")
 {
-    CHECK(QidiPrinterAgent::build_tool_slot_script("[3, -1, 0]") ==
+    const std::string info = R"([{"ams": 3}, {"ams": -1}, {"ams": 0}])";
+    CHECK(QidiPrinterAgent::build_tool_slot_script("[3, -1, 0]", info) ==
+          "SAVE_VARIABLE VARIABLE=enable_box VALUE=1\n"
           "SAVE_VARIABLE VARIABLE=value_t0 VALUE=\"'slot3'\"\n"
           "SAVE_VARIABLE VARIABLE=value_t2 VALUE=\"'slot0'\"");
+}
+
+TEST_CASE("A filament mapped to the external spool turns the Box off", "[QidiPrinterAgent]")
+{
+    // The external spool is -1 in the mapping, so only the mapping info tells it from an unused filament.
+    // The T<n> macros either all load from the Box or none do, so no slot is saved.
+    const int external = GENERATE(255, 254);
+    CAPTURE(external);
+    const std::string info = R"([{"ams": 2}, {"ams": )" + std::to_string(external) + "}]";
+    CHECK(QidiPrinterAgent::build_tool_slot_script("[2, -1]", info) == "SAVE_VARIABLE VARIABLE=enable_box VALUE=0");
 }
 
 TEST_CASE("A mapping without a usable Box slot saves nothing", "[QidiPrinterAgent]")
@@ -37,7 +52,7 @@ TEST_CASE("A mapping without a usable Box slot saves nothing", "[QidiPrinterAgen
                                          "{\"0\": 1}", // not an array
                                          "[1,");       // not valid JSON
     CAPTURE(mapping);
-    CHECK(QidiPrinterAgent::build_tool_slot_script(mapping).empty());
+    CHECK(QidiPrinterAgent::build_tool_slot_script(mapping, "").empty());
 }
 
 TEST_CASE("Filaments past the firmware's last tool variable are skipped", "[QidiPrinterAgent]")
@@ -48,7 +63,9 @@ TEST_CASE("Filaments past the firmware's last tool variable are skipped", "[Qidi
         mapping += "-1, ";
     mapping += "1, 4]";
 
-    CHECK(QidiPrinterAgent::build_tool_slot_script(mapping) == "SAVE_VARIABLE VARIABLE=value_t15 VALUE=\"'slot1'\"");
+    CHECK(QidiPrinterAgent::build_tool_slot_script(mapping, "") ==
+          "SAVE_VARIABLE VARIABLE=enable_box VALUE=1\n"
+          "SAVE_VARIABLE VARIABLE=value_t15 VALUE=\"'slot1'\"");
 }
 
 TEST_CASE("The print start of a 3MF names the plate to print", "[QidiPrinterAgent]")
