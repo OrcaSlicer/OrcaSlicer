@@ -143,6 +143,8 @@ struct SyncState {
 
 #endif // ORCA_SYNC_STRUCTS_DEFINED
 
+struct CloudJobPollingTestAccess;
+
 /**
  * OrcaCloudServiceAgent - Native cloud service and authentication implementation for Orca Cloud.
  *
@@ -185,9 +187,11 @@ public:
 
     using SessionHandler = std::function<bool(const std::string&)>;
     using OnLoginCompleteHandler = std::function<void(bool success, const std::string& user_id)>;
-    // A Cloud print start that did not reach the printer. `reason` is ready to show: the Cloud's
-    // own text when it gives one.
-    using OnCloudJobErrorFn = std::function<void(const std::string& dev_id, const std::string& reason)>;
+    // A Cloud job that did not reach the printer. `reason` is ready to log: the Cloud's own text
+    // when it gives one. `starts_print` is false for a store-only send, whose failure needs the
+    // store's words rather than the print's.
+    using OnCloudJobErrorFn =
+        std::function<void(const std::string& dev_id, const std::string& reason, bool starts_print)>;
 
     explicit OrcaCloudServiceAgent(std::string log_dir);
     ~OrcaCloudServiceAgent() override;
@@ -292,7 +296,7 @@ public:
     void enable_multi_machine(bool enable) override;
     int set_printer_status_callback(OnMessageFn fn);
     int send_printer_command(const std::string& dev_id, const std::string& body);
-    // Told, on the main thread (through queue_on_main_fn when one is set), when a Cloud print start
+    // Told, on the main thread (through queue_on_main_fn when one is set), when a Cloud job
     // settles as a failure, so the GUI stops claiming the job was sent.
     void set_on_job_error_fn(OnCloudJobErrorFn fn);
 
@@ -311,8 +315,8 @@ public:
     // OPCP code, message and status of a failed answer. A non-empty `filament_mapping`
     // rides the /start body, which the Cloud forwards into print.project_file; an empty
     // one is omitted. The caller has already checked the printer's
-    // supported_features.project_file_mapping. `sequence_id` receives the command id the
-    // Cloud minted for a start; a started job's outcome is polled under it.
+    // supported_features.project_file_mapping. `sequence_id` receives the command id the Cloud
+    // minted for the job; a started print and a store-only send are both followed under it.
     int start_cloud_print_job(const std::string& dev_id,
                               const std::string& job_id,
                               const std::string& filename,
@@ -321,7 +325,7 @@ public:
                               const nlohmann::json& filament_mapping = nlohmann::json(),
                               std::string* sequence_id = nullptr);
 
-    // Reads back what the Cloud recorded for a dispatched start: `status`, plus the optional
+    // Reads back what the Cloud recorded for a dispatched job: `status`, plus the optional
     // `stage`, `percent` and `reason`. A command the Cloud does not hold is Unknown. Blocking: call
     // from a worker thread. A viewer of the printer may read it.
     int get_printer_command(const std::string& dev_id,
@@ -620,12 +624,13 @@ private:
     void invoke_server_connected_callback(int return_code, int reason_code);
     void invoke_http_error_callback(unsigned http_code, const std::string& http_body);
 
-    // Cloud print start outcomes: a dispatched start is polled until the Cloud records how it ended.
-    void register_cloud_job(const std::string& dev_id, const std::string& command_id);
+    // Cloud job outcomes: a dispatched job is polled until the Cloud records how it ended,
+    // whether it started a print or only stored the file.
+    void register_cloud_job(const std::string& dev_id, const std::string& command_id, bool starts_print);
     void start_cloud_job_polling();
     void cloud_job_poll_loop();
     void stop_cloud_job_polling();
-    void report_cloud_job_error(const std::string& dev_id, const std::string& reason);
+    void report_cloud_job_error(const std::string& dev_id, const std::string& reason, bool starts_print);
 
     // JSON helpers
     std::string map_to_json(const std::map<std::string, std::string>& map);
@@ -704,7 +709,7 @@ private:
     std::atomic_bool health_check_running{false};
     std::atomic_bool health_check_stopped{false};
 
-    // A Cloud print start whose outcome the Cloud has not settled yet.
+    // A Cloud job whose outcome the Cloud has not settled yet.
     struct PendingCloudJob
     {
         std::string                           dev_id;
@@ -714,6 +719,8 @@ private:
         int                                   attempts{0};
         // An outcome was read at least once, so a timeout is the printer's rather than the Cloud's.
         bool                                  first_ok{false};
+        // The job starts a print; false for a store-only send, which needs different words.
+        bool                                  starts_print{true};
     };
     std::vector<PendingCloudJob> pending_cloud_jobs;   // guarded by cloud_job_mutex
     mutable std::mutex           cloud_job_mutex;
@@ -721,6 +728,8 @@ private:
     std::thread                  cloud_job_thread;
     std::atomic_bool             cloud_job_running{false};
     std::atomic_bool             cloud_job_stopped{false};
+
+    friend struct CloudJobPollingTestAccess;
 };
 
 } // namespace Slic3r

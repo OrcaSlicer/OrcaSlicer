@@ -50,6 +50,27 @@
 using namespace Slic3r;
 namespace fs = boost::filesystem;
 
+namespace Slic3r {
+// Reaches the poller's queue: which dispatched job it follows, and whether it was a print.
+struct CloudJobPollingTestAccess
+{
+    struct Followed
+    {
+        std::string command_id;
+        bool        starts_print{true};
+    };
+
+    static std::vector<Followed> pending(OrcaCloudServiceAgent& agent)
+    {
+        std::lock_guard<std::mutex> lock(agent.cloud_job_mutex);
+        std::vector<Followed> jobs;
+        for (const auto& job : agent.pending_cloud_jobs)
+            jobs.push_back({job.command_id, job.starts_print});
+        return jobs;
+    }
+};
+} // namespace Slic3r
+
 namespace {
 
 fs::path secret_file(const fs::path& dir) { return dir / secret_constants::USER_SECRET_FILENAME; }
@@ -1145,6 +1166,11 @@ TEST_CASE_METHOD(HealthCheckFixture, "Starting a cloud print job sends the targe
     CHECK(error.code == 0);
     // The command id the start outcome is polled under.
     CHECK(sequence_id == "2004211337");
+    // The poller follows the dispatched command, worded as a print.
+    const auto followed = CloudJobPollingTestAccess::pending(*agent);
+    REQUIRE(followed.size() == 1);
+    CHECK(followed[0].command_id == "2004211337");
+    CHECK(followed[0].starts_print);
 
     const auto requests = server.requests();
     REQUIRE(requests.size() == 1);
@@ -1164,6 +1190,12 @@ TEST_CASE_METHOD(HealthCheckFixture, "A store-only cloud send asks for the file 
     CloudRequestError error;
     CHECK(agent->start_cloud_print_job("dev-1", "job-1", "Cube.gcode", /*start=*/false, &error) == BAMBU_NETWORK_SUCCESS);
     CHECK(error.code == 0);
+
+    // Its outcome is followed too, and reported in the words of a store rather than a print.
+    const auto followed = CloudJobPollingTestAccess::pending(*agent);
+    REQUIRE(followed.size() == 1);
+    CHECK(followed[0].command_id == "2004211337");
+    CHECK_FALSE(followed[0].starts_print);
 
     const auto requests = server.requests();
     REQUIRE(requests.size() == 1);

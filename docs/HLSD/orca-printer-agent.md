@@ -512,7 +512,9 @@ other options (bed levelling, flow dynamics, timelapse, use of the AMS) are not 
 A store-only send uploads the file through the Cloud and asks the Cloud to hand the printer the job
 with `start` false, so the printer downloads it into its storage and starts nothing
 ([`print.project_file`](../OPCP/opcp/07-files-and-print-jobs.md#printproject_file-cloud--printer)).
-When the printer's address and access code are known on this network, the LAN upload is tried first.
+Its outcome is followed under the same command id as a print's, and reported in the store's words when
+the printer refuses the file or cannot take it. When the printer's address and access code are known on
+this network, the LAN upload is tried first.
 
 ### The Storage tab
 
@@ -672,7 +674,7 @@ reviewed; this section states the behaviour the Cloud already serves.
 | Live status | Yes, on the account session |
 | Control (pause, resume, stop, temperatures, other commands) | Yes, the same commands on the account session; one the Cloud refuses is reported to the user from its relay reply |
 | Print | Uploads the G-code, calls the print job's `/start` route, then follows that command's outcome and reports one the printer refused or could not carry out |
-| Store-only send | Yes: the same upload and `/start` route with `start` false, so the printer downloads and stores the file |
+| Store-only send | Yes: the same upload and `/start` route with `start` false, so the printer downloads and stores the file; its outcome is followed like a print's, and a failure is reported as a store |
 | File browser and thumbnails | Yes: `files.list`, `files.metadata`, `files.delete`, `files.thumbnails` |
 | Camera | Yes, over WebRTC |
 | Pairing, rename, removal, sharing, printer information, console, REST commands | No |

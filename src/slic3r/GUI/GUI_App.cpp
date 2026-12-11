@@ -2655,23 +2655,26 @@ void GUI_App::init_networking_callbacks()
             });
         });
 
-        // A Cloud print start is only accepted when the command is sent; the printer's own
-        // answer comes back later through the poller. Say so when it never started.
-        m_agent->set_on_cloud_job_error_fn([this](std::string dev_id, std::string reason) {
+        // A Cloud job is only accepted when the command is sent; the printer's own answer comes
+        // back later through the poller. Say so when it never arrived, in the words of what the
+        // job was: a print that did not start, or a file that did not reach the printer.
+        m_agent->set_on_cloud_job_error_fn([this](std::string dev_id, std::string reason, bool starts_print) {
             if (is_closing())
                 return;
-            CallAfter([this, dev_id, reason] {
+            CallAfter([this, dev_id, reason, starts_print] {
                 if (is_closing())
                     return;
                 // The reason is Cloud-authored and untranslated: log it, and tell the user
-                // in their own language that the print did not start.
-                BOOST_LOG_TRIVIAL(warning) << "cloud print job error: dev_id=" << dev_id << " reason=" << reason;
+                // in their own language that the job did not arrive.
+                BOOST_LOG_TRIVIAL(warning) << "cloud job error: dev_id=" << dev_id << " starts_print=" << starts_print
+                                           << " reason=" << reason;
                 Plater* plater = this->plater();
                 if (!plater)
                     return;
                 plater->get_notification_manager()->push_notification(
                     NotificationType::CustomNotification, NotificationManager::NotificationLevel::WarningNotificationLevel,
-                    _u8L("The printer did not start the print."));
+                    starts_print ? _u8L("The printer did not start the print.")
+                                 : _u8L("The printer did not store the file."));
             });
         });
 

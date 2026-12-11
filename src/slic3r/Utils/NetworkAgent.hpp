@@ -172,9 +172,11 @@ public:
     int set_on_local_connect_fn(OnLocalConnectedFn fn);
     int set_on_local_message_fn(OnMessageFn fn);
     int set_on_relay_error_fn(OnRelayErrorFn fn);
-    // A Cloud print job the Cloud refused, forwarded to every Orca cloud service agent and
-    // remembered for one added later, so the UI can say why the job will not run.
-    using OnCloudJobErrorFn = std::function<void(const std::string& dev_id, const std::string& reason)>;
+    // A Cloud job the Cloud refused, forwarded to every Orca cloud service agent and remembered
+    // for one added later, so the UI can say why the job will not run. `starts_print` separates a
+    // print that never started from a store-only send that never arrived.
+    using OnCloudJobErrorFn =
+        std::function<void(const std::string& dev_id, const std::string& reason, bool starts_print)>;
     void set_on_cloud_job_error_fn(OnCloudJobErrorFn fn);
     int set_server_callback(OnServerErrFn fn);
     int send_message(std::string dev_id, std::string json_str, int qos, int flag);

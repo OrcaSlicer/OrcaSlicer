@@ -1704,12 +1704,13 @@ int OrcaCloudServiceAgent::start_cloud_print_job(const std::string& dev_id,
         return BAMBU_NETWORK_ERR_INVALID_RESULT;
     }
 
-    // The command id whose outcome the Cloud records; a store-only call has no start to follow.
+    // The command id whose outcome the Cloud records. A store-only send is followed too: the
+    // printer's answer says whether it took the file, and a failure is worth reporting.
     const std::string command_id = get_json_string_field(accepted, "sequence_id");
     if (sequence_id)
         *sequence_id = command_id;
-    if (start && !command_id.empty())
-        register_cloud_job(dev_id, command_id);
+    if (!command_id.empty())
+        register_cloud_job(dev_id, command_id, start);
     return BAMBU_NETWORK_SUCCESS;
 }
 
@@ -1784,7 +1785,29 @@ int OrcaCloudServiceAgent::get_printer_command(const std::string& dev_id,
     return BAMBU_NETWORK_SUCCESS;
 }
 
-void OrcaCloudServiceAgent::register_cloud_job(const std::string& dev_id, const std::string& command_id)
+// The line reported when a dispatched Cloud job never completes. A store-only send reads as a
+// store, not as a print that failed to start.
+static std::string cloud_job_timeout_reason(bool printer_seen, bool starts_print)
+{
+    if (printer_seen)
+        return starts_print ? _u8L("The printer did not start the print in time.")
+                            : _u8L("The printer did not store the file in time.");
+    return starts_print ? _u8L("The Cloud did not confirm the print start in time.")
+                        : _u8L("The Cloud did not confirm the file reached the printer in time.");
+}
+
+// The Cloud's own reason wins when it gives one; otherwise the default follows the job's kind.
+static std::string cloud_job_failure_reason(CloudPrintStartOutcome::State state, bool starts_print, const std::string& reason)
+{
+    if (!reason.empty())
+        return reason;
+    const bool refused = state == CloudPrintStartOutcome::State::Refused;
+    if (starts_print)
+        return refused ? _u8L("The printer refused the print start.") : _u8L("The printer could not start the print.");
+    return refused ? _u8L("The printer refused the file.") : _u8L("The printer could not store the file.");
+}
+
+void OrcaCloudServiceAgent::register_cloud_job(const std::string& dev_id, const std::string& command_id, bool starts_print)
 {
     // Signed out, nobody is waiting for the outcome, so nothing is followed and nothing reported.
     if (!is_user_login())
@@ -1796,6 +1819,7 @@ void OrcaCloudServiceAgent::register_cloud_job(const std::string& dev_id, const 
         PendingCloudJob job;
         job.dev_id       = dev_id;
         job.command_id   = command_id;
+        job.starts_print = starts_print;
         job.started_at   = now;
         job.next_poll_at = now + CLOUD_JOB_POLL_INTERVAL;
         pending_cloud_jobs.push_back(std::move(job));
@@ -1860,12 +1884,12 @@ void OrcaCloudServiceAgent::cloud_job_poll_loop()
 
         // Out of time: give up without another request rather than ask a printer that never answered.
         if (now - next->started_at >= CLOUD_JOB_GIVE_UP) {
-            const std::string dev_id = next->dev_id;
-            const bool        seen   = next->first_ok;
+            const std::string dev_id       = next->dev_id;
+            const bool        seen         = next->first_ok;
+            const bool        starts_print = next->starts_print;
             pending_cloud_jobs.erase(next);
             lock.unlock();
-            report_cloud_job_error(dev_id, seen ? _u8L("The printer did not start the print in time.")
-                                                : _u8L("The Cloud did not confirm the print start in time."));
+            report_cloud_job_error(dev_id, cloud_job_timeout_reason(seen, starts_print), starts_print);
             lock.lock();
             continue;
         }
@@ -1883,8 +1907,12 @@ void OrcaCloudServiceAgent::cloud_job_poll_loop()
             cloud_job_running.store(false);
             return;
         }
+        // Both fields: the same command id on another printer is a different job, with its own
+        // kind and its own words.
         auto entry = std::find_if(pending_cloud_jobs.begin(), pending_cloud_jobs.end(),
-                                  [&job](const PendingCloudJob& j) { return j.command_id == job.command_id; });
+                                  [&job](const PendingCloudJob& j) {
+                                      return j.command_id == job.command_id && j.dev_id == job.dev_id;
+                                  });
         if (entry == pending_cloud_jobs.end())
             continue;
 
@@ -1901,12 +1929,9 @@ void OrcaCloudServiceAgent::cloud_job_poll_loop()
                 settled = true; // the printer has the job: nothing to report
                 break;
             case CloudPrintStartOutcome::State::Refused:
-                settled       = true;
-                failed_reason = !outcome.reason.empty() ? outcome.reason : _u8L("The printer refused the print start.");
-                break;
             case CloudPrintStartOutcome::State::Failed:
                 settled       = true;
-                failed_reason = !outcome.reason.empty() ? outcome.reason : _u8L("The printer could not start the print.");
+                failed_reason = cloud_job_failure_reason(outcome.state, entry->starts_print, outcome.reason);
                 break;
             default:
                 break; // pending, sent or unknown: keep polling
@@ -1914,15 +1939,17 @@ void OrcaCloudServiceAgent::cloud_job_poll_loop()
         }
 
         if (settled) {
-            const std::string dev_id = entry->dev_id;
-            const int         tries  = entry->attempts;
+            const std::string dev_id       = entry->dev_id;
+            const bool        starts_print = entry->starts_print;
+            const int         tries        = entry->attempts;
             pending_cloud_jobs.erase(entry);
-            BOOST_LOG_TRIVIAL(info) << "OrcaCloudServiceAgent: print start settled dev=" << dev_id
-                                    << " state=" << cloud_job_state_name(outcome.state) << " stage=" << outcome.stage
-                                    << " percent=" << outcome.percent << " attempts=" << tries;
+            BOOST_LOG_TRIVIAL(info) << "OrcaCloudServiceAgent: cloud job settled dev=" << dev_id
+                                    << " start=" << starts_print << " state=" << cloud_job_state_name(outcome.state)
+                                    << " stage=" << outcome.stage << " percent=" << outcome.percent
+                                    << " attempts=" << tries;
             lock.unlock();
             if (!failed_reason.empty())
-                report_cloud_job_error(dev_id, failed_reason);
+                report_cloud_job_error(dev_id, failed_reason, starts_print);
             lock.lock();
             continue;
         }
@@ -1963,7 +1990,7 @@ void OrcaCloudServiceAgent::stop_cloud_job_polling()
     cloud_job_thread.join();
 }
 
-void OrcaCloudServiceAgent::report_cloud_job_error(const std::string& dev_id, const std::string& reason)
+void OrcaCloudServiceAgent::report_cloud_job_error(const std::string& dev_id, const std::string& reason, bool starts_print)
 {
     OnCloudJobErrorFn callback;
     QueueOnMainFn     queue_fn;
@@ -1981,11 +2008,11 @@ void OrcaCloudServiceAgent::report_cloud_job_error(const std::string& dev_id, co
     // Run it on the poll thread only when nothing else answers: a callback that destroys the agent
     // would then tear down the thread it is running on. The GUI always sets queue_on_main_fn.
     if (!queue_fn) {
-        BOOST_LOG_TRIVIAL(warning) << "OrcaCloudServiceAgent: cloud print start failed dev=" << dev_id
-                                   << " reason=" << reason;
+        BOOST_LOG_TRIVIAL(warning) << "OrcaCloudServiceAgent: cloud job failed dev=" << dev_id
+                                   << " start=" << starts_print << " reason=" << reason;
         return;
     }
-    queue_fn([callback, dev_id, reason]() { callback(dev_id, reason); });
+    queue_fn([callback, dev_id, reason, starts_print]() { callback(dev_id, reason, starts_print); });
 }
 
 void OrcaCloudServiceAgent::enable_multi_machine(bool enable)
