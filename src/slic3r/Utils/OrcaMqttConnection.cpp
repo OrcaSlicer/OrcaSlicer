@@ -425,6 +425,7 @@ struct OrcaMqttConnection::Session
 
     void on_connack(int rc)
     {
+        connack_seen = true;
         owner.m_last_connack_rc.store(rc);
         PRINTER_COMM_LOG(comm_lifecycle("mqtt_connack", config, {{"url", config.url}, {"rc", rc}}));
         BOOST_LOG_TRIVIAL(info) << "OrcaMqtt mqtt_connack: transport=" << transport_of(config) << " url=" << config.url << " rc=" << rc;
@@ -673,6 +674,9 @@ struct OrcaMqttConnection::Session
     bool                             pingresp_armed = false;
     unsigned                         pingresp_generation = 0; // an expiry already queued when a PINGRESP came is stale
     bool                             terminal    = false;
+    // A CONNACK came back, refused or not: the endpoint is a broker and the fallback url would
+    // not help.
+    bool                             connack_seen = false;
     bool                             clean_close = false;
     bool                             closing     = false;
     std::string                      error;
@@ -715,6 +719,12 @@ bool OrcaMqttConnection::parse_endpoint(const std::string& url, Endpoint& endpoi
 }
 
 int OrcaMqttConnection::live_sessions() { return g_live_sessions.load(); }
+
+std::string OrcaMqttConnection::effective_url() const
+{
+    std::lock_guard<std::mutex> lock(mutex);
+    return current_config.url;
+}
 
 OrcaMqttConnection::~OrcaMqttConnection() { stop(); }
 
@@ -966,10 +976,11 @@ void OrcaMqttConnection::run_attempts()
     std::uint64_t attempt       = 0;
     while (!stopping.load()) {
         ++attempt;
-        bool        established = false;
-        bool        terminal    = false;
-        bool        clean_close = false;
-        std::string error       = "cannot create a session";
+        bool        established  = false;
+        bool        connack_seen = false;
+        bool        terminal     = false;
+        bool        clean_close  = false;
+        std::string error        = "cannot create a session";
         {
             std::shared_ptr<Session> session;
             try {
@@ -980,10 +991,11 @@ void OrcaMqttConnection::run_attempts()
             if (session) {
                 if (!run_session(session))
                     break;
-                established = session->established();
-                terminal    = session->terminal;
-                clean_close = session->clean_close;
-                error       = session->error;
+                established  = session->established();
+                connack_seen = session->connack_seen;
+                terminal     = session->terminal;
+                clean_close  = session->clean_close;
+                error        = session->error;
             }
         } // the session is released here, on the worker
         if (terminal)
@@ -1009,6 +1021,24 @@ void OrcaMqttConnection::run_attempts()
         }
         if (terminal)
             break;
+        // The address reached no broker at all, so the discovery LOCATION port does not serve
+        // /mqtt. Move the rest of the attempts to the fallback url once and keep them there;
+        // the attempt keeps its place in the backoff above.
+        if (!connack_seen) {
+            std::string previous;
+            std::string fallback;
+            {
+                std::lock_guard<std::mutex> lock(mutex);
+                fallback = current_config.fallback_url;
+                current_config.fallback_url.clear();
+                if (!fallback.empty()) {
+                    previous           = current_config.url;
+                    current_config.url = fallback;
+                }
+            }
+            if (!fallback.empty())
+                BOOST_LOG_TRIVIAL(info) << "OrcaMqtt fallback: no CONNACK on " << previous << ", retrying on " << fallback;
+        }
         {
             const auto began   = std::chrono::steady_clock::now();
             const auto backoff = retry_wait ? retry_wait(retry_seconds) : std::chrono::milliseconds(retry_seconds * 1000);

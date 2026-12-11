@@ -18,6 +18,7 @@
 #include "ICloudServiceAgent.hpp"
 #include "ICameraSignalingChannel.hpp"
 #include "IPrinterAgent.hpp"
+#include "OrcaCloudServiceAgent.hpp"
 #include "BBLNetworkPlugin.hpp"
 #include "bambu_networking.hpp"
 
@@ -123,7 +124,15 @@ void NetworkAgent::add_cloud_agent(const std::string& provider, std::shared_ptr<
 {
     if (agent) {
         m_cloud_agents[provider] = std::move(agent);
+        // A callback set before this agent existed must reach it too.
+        apply_cloud_job_error_fn(*m_cloud_agents[provider]);
     }
+}
+
+void NetworkAgent::apply_cloud_job_error_fn(ICloudServiceAgent& agent) const
+{
+    if (auto* cloud_agent = dynamic_cast<OrcaCloudServiceAgent*>(&agent))
+        cloud_agent->set_on_job_error_fn(m_printer_callbacks.on_cloud_job_error_fn);
 }
 
 void NetworkAgent::set_printer_agent(std::shared_ptr<IPrinterAgent> printer_agent)
@@ -892,6 +901,13 @@ int NetworkAgent::set_on_relay_error_fn(OnRelayErrorFn fn)
     return -1;
 }
 
+void NetworkAgent::set_on_cloud_job_error_fn(OnCloudJobErrorFn fn)
+{
+    m_printer_callbacks.on_cloud_job_error_fn = std::move(fn);
+    for (const auto& cloud_agent_pair : m_cloud_agents)
+        apply_cloud_job_error_fn(*cloud_agent_pair.second);
+}
+
 int NetworkAgent::set_server_callback(OnServerErrFn fn)
 {
     m_printer_callbacks.on_server_err_fn = fn;
@@ -1214,6 +1230,13 @@ CameraStreamMode NetworkAgent::get_camera_stream_mode() const
     if (m_printer_agent)
         return m_printer_agent->get_camera_stream_mode();
     return CameraStreamMode::none;
+}
+
+bool NetworkAgent::get_camera_orientation(bool& flip_horizontal, bool& flip_vertical, int& rotation) const
+{
+    if (m_printer_agent)
+        return m_printer_agent->get_camera_orientation(flip_horizontal, flip_vertical, rotation);
+    return false;
 }
 
 std::string NetworkAgent::get_local_camera_stream_url() const

@@ -172,6 +172,10 @@ public:
     int set_on_local_connect_fn(OnLocalConnectedFn fn);
     int set_on_local_message_fn(OnMessageFn fn);
     int set_on_relay_error_fn(OnRelayErrorFn fn);
+    // A Cloud print job the Cloud refused, forwarded to every Orca cloud service agent and
+    // remembered for one added later, so the UI can say why the job will not run.
+    using OnCloudJobErrorFn = std::function<void(const std::string& dev_id, const std::string& reason)>;
+    void set_on_cloud_job_error_fn(OnCloudJobErrorFn fn);
     int set_server_callback(OnServerErrFn fn);
     int send_message(std::string dev_id, std::string json_str, int qos, int flag);
     bool owns_agent(const std::string& expected_agent_id) const;
@@ -215,6 +219,7 @@ public:
     bool fetch_filament_info(std::string dev_id, FilamentSyncMode sync_mode = FilamentSyncMode::pull);
     CameraStreamMode get_camera_stream_mode() const;
     std::string get_local_camera_stream_url() const;
+    bool get_camera_orientation(bool& flip_horizontal, bool& flip_vertical, int& rotation) const;
     std::string to_orca_filament_id(const std::string& printer_filament_id) const;
     std::string from_orca_filament_id(const std::string& orca_filament_id) const;
     int request_bind_ticket(std::string* ticket);
@@ -235,6 +240,8 @@ private:
         OnRelayErrorFn on_relay_error_fn = nullptr;
         QueueOnMainFn queue_on_main_fn = nullptr;
         OnServerErrFn on_server_err_fn = nullptr;
+        // Cloud-side: kept here so agents created or replaced later still receive it.
+        OnCloudJobErrorFn on_cloud_job_error_fn = nullptr;
     };
 
     struct DiscoveryEntry {
@@ -245,6 +252,8 @@ private:
 
     void apply_printer_callbacks(const std::shared_ptr<IPrinterAgent>& printer_agent,
                                  const PrinterCallbacks& callbacks);
+    // Hand the stored cloud job error callback to one agent, when it is one that takes it.
+    void apply_cloud_job_error_fn(ICloudServiceAgent& agent) const;
     void apply_discovery_callback(const std::string& agent_id, DiscoveryEntry& entry);
     void stop_discovery_entry(DiscoveryEntry& entry);
     std::map<std::string, DiscoveryEntry> m_discovery;

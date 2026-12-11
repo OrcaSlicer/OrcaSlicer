@@ -54,6 +54,9 @@ public:
 #ifdef _WIN32
     void SetExternalFrame(const wxBitmap& frame, wxSize videoSize);
 #endif
+    // How the camera's frames must be turned to appear upright; each frame is
+    // transformed as it arrives.
+    void SetFrameOrientation(bool flip_horizontal, bool flip_vertical, int rotation);
     void BeginExternalStream();
     void EndExternalStream();
 
@@ -83,11 +86,20 @@ protected:
     void NotifyStopped();
 
 private:
+    // Turns clockwise first, then mirrors, as the Printer describes its camera's mounting.
+    static wxImage orient_frame(const wxImage& frame, bool flip_horizontal, bool flip_vertical, int rotation);
+
+    // Fits a frame that was just stored, from the size reported before the turn. Caller holds m_mutex.
+    void apply_frame_geometry(wxSize videoSize);
+
     wxString m_idle_image;
     wxMediaState m_state  = wxMEDIASTATE_STOPPED;
     int m_error  = 0;
     wxSize m_video_size = wxDefaultSize;
     wxSize m_frame_size = wxDefaultSize;
+    bool m_flip_horizontal = false;
+    bool m_flip_vertical   = false;
+    int  m_rotation        = 0;
 #ifdef _WIN32
     wxBitmap m_frame;
 #else

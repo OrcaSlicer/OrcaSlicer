@@ -2102,6 +2102,7 @@ bool GUI_App::hot_reload_network_plugin()
         m_agent->set_on_local_connect_fn(nullptr);
         m_agent->set_on_local_message_fn(nullptr);
         m_agent->set_on_relay_error_fn(nullptr);
+        m_agent->set_on_cloud_job_error_fn(nullptr);
         m_agent->set_queue_on_main_fn(nullptr);
 
         // Phase 2: Drain pending CallAfter callbacks (bounded)
@@ -2651,6 +2652,26 @@ void GUI_App::init_networking_callbacks()
                 plater->get_notification_manager()->push_notification(
                     NotificationType::CustomNotification, NotificationManager::NotificationLevel::RegularNotificationLevel,
                     into_u8(text));
+            });
+        });
+
+        // A Cloud print start is only accepted when the command is sent; the printer's own
+        // answer comes back later through the poller. Say so when it never started.
+        m_agent->set_on_cloud_job_error_fn([this](std::string dev_id, std::string reason) {
+            if (is_closing())
+                return;
+            CallAfter([this, dev_id, reason] {
+                if (is_closing())
+                    return;
+                // The reason is Cloud-authored and untranslated: log it, and tell the user
+                // in their own language that the print did not start.
+                BOOST_LOG_TRIVIAL(warning) << "cloud print job error: dev_id=" << dev_id << " reason=" << reason;
+                Plater* plater = this->plater();
+                if (!plater)
+                    return;
+                plater->get_notification_manager()->push_notification(
+                    NotificationType::CustomNotification, NotificationManager::NotificationLevel::WarningNotificationLevel,
+                    _u8L("The printer did not start the print."));
             });
         });
 

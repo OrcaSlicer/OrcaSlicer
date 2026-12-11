@@ -569,6 +569,10 @@ public:
      */
     virtual CameraStreamMode get_camera_stream_mode() const { return CameraStreamMode::none; }
 
+    // The orientation the printer applies to its camera image; an agent that cannot report it
+    // leaves this default of false.
+    virtual bool get_camera_orientation(bool& /*flip_horizontal*/, bool& /*flip_vertical*/, int& /*rotation*/) const { return false; }
+
     /**
      * Refresh filament info from the printer.
      *

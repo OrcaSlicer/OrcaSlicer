@@ -84,6 +84,36 @@ struct OrcaDeviceCapabilities
 std::mutex g_capabilities_mutex;
 std::unordered_map<std::string, OrcaDeviceCapabilities> g_capabilities;
 
+// Per-device TLS hint: discovery rewrites a typed https:// address to a bare host:port, so
+// the address alone no longer says which scheme the printer was reached with.
+std::mutex g_use_ssl_hint_mutex;
+std::map<std::string, bool> g_use_ssl_hint;
+
+bool use_ssl_hint_for(const std::string& dev_id)
+{
+    if (dev_id.empty())
+        return false;
+    std::lock_guard<std::mutex> lock(g_use_ssl_hint_mutex);
+    const auto it = g_use_ssl_hint.find(dev_id);
+    return it != g_use_ssl_hint.end() && it->second;
+}
+
+void set_use_ssl_hint(const std::string& dev_id, bool use_ssl)
+{
+    if (dev_id.empty())
+        return;
+    std::lock_guard<std::mutex> lock(g_use_ssl_hint_mutex);
+    g_use_ssl_hint[dev_id] = use_ssl;
+}
+
+void forget_use_ssl_hint(const std::string& dev_id)
+{
+    if (dev_id.empty())
+        return;
+    std::lock_guard<std::mutex> lock(g_use_ssl_hint_mutex);
+    g_use_ssl_hint.erase(dev_id);
+}
+
 OrcaDeviceCapabilities capabilities_for(const std::string& dev_id)
 {
     std::lock_guard<std::mutex> lock(g_capabilities_mutex);
@@ -425,15 +455,14 @@ private:
 
     // One SSDP datagram (M-SEARCH reply or ssdp:alive NOTIFY): if it names
     // a verified OrcaSonar printer, emit its machine JSON once per seen_ids.
+    // SERVER is not read: it is optional, and a printer's own product token says nothing
+    // about whether it is an OrcaSonar.
     bool handle_datagram(const std::string& datagram, const std::string& sender_ip,
                          std::set<std::string>& seen_ids)
     {
         std::string usn;
         std::string location;
-        std::string server;
-        if (!get_header(datagram, "USN", usn) || !get_header(datagram, "LOCATION", location) ||
-            (get_header(datagram, "SERVER", server) &&
-             lower_ascii(server).find("orcasonar") == std::string::npos))
+        if (!get_header(datagram, "USN", usn) || !get_header(datagram, "LOCATION", location))
             return false;
         std::string machine_alive;
         if (!make_machine_alive_json(usn, sender_ip, location, machine_alive))
@@ -627,6 +656,7 @@ OrcaPrinterAgent::~OrcaPrinterAgent()
     }
     forget_device_capabilities(lan_dev_id);
     forget_device_capabilities(cloud_dev_id);
+    forget_use_ssl_hint(lan_dev_id); // the LAN session is gone with this agent
 }
 
 OrcaCloudServiceAgent* OrcaPrinterAgent::get_orca_cloud_agent()
@@ -1239,9 +1269,9 @@ bool OrcaPrinterAgent::parse_lan_endpoint(const std::string& dev_ip, std::string
 
 // Resolve the origin the native upload calls target. A dev_ip supplied with the
 // job names the printer the user asked for, even when the live session still
-// belongs to another one; the session supplies the actual port (for a bare host)
-// and the scheme for a matching printer, and is never used as the host when it
-// belongs to a different dev_id.
+// belongs to another one; the session supplies the port and the scheme for a
+// matching printer, and is never used as the host when it belongs to a different
+// dev_id.
 bool OrcaPrinterAgent::resolve_upload_origin(const std::string& dev_ip, bool pre_connect_use_ssl,
                                              const std::string& session_dev_id, const std::string& session_url,
                                              const std::string& requested_dev_id, std::string& origin)
@@ -1251,11 +1281,12 @@ bool OrcaPrinterAgent::resolve_upload_origin(const std::string& dev_ip, bool pre
 
     if (!dev_ip.empty()) {
         std::string host, port;
-        bool        explicit_port = false;
-        if (!parse_lan_endpoint(dev_ip, host, port, &explicit_port))
+        if (!parse_lan_endpoint(dev_ip, host, port))
             return false;
 
-        if (!explicit_port && session_matches) {
+        // The file API is served on the session's port (OPCP 07), which after a fallback
+        // switch is not the discovery port, so a matching session wins over an explicit one.
+        if (session_matches) {
             std::string session_host, session_port;
             if (parse_lan_endpoint(http_origin_from_lan_ws(session_url), session_host, session_port) &&
                 session_host == host && !session_port.empty())
@@ -1265,9 +1296,10 @@ bool OrcaPrinterAgent::resolve_upload_origin(const std::string& dev_ip, bool pre
         // Scheme policy: an explicit target may upgrade a plain session, but it
         // must never downgrade a TLS session and send the access code in clear.
         // A pre-connect target has no session to learn from, so it uses the MQTT
-        // TLS flag rather than the FTP/file-transfer one.
-        const bool explicit_tls   = boost::istarts_with(dev_ip, "https://");
+        // TLS flag rather than the FTP/file-transfer one. The connect-time hint covers a
+        // target whose scheme discovery rewrote away, never an explicit http://.
         const bool explicit_plain = boost::istarts_with(dev_ip, "http://");
+        const bool explicit_tls   = boost::istarts_with(dev_ip, "https://") || (!explicit_plain && use_ssl_hint_for(requested_dev_id));
         const bool session_is_tls = session_matches && boost::istarts_with(session_url, "wss://");
 
         if (session_is_tls && explicit_plain)
@@ -1344,8 +1376,36 @@ void OrcaPrinterAgent::parse_ipcam_info(const std::string& dev_id, const std::st
     CameraStreamMode stream_mode = CameraStreamMode::none;
     std::string stream_url;
     bool has_camera_update = false;
-    const auto ipcam_it    = print.find("ipcam");
-    if (ipcam_it != print.end() && ipcam_it->is_object()) {
+    // Orientation: a full snapshot replaces all three, so a key it omits is the default; a diff
+    // applies only the keys it carries and leaves the other two standing.
+    bool flip_horizontal     = false;
+    bool flip_vertical       = false;
+    int  rotation            = 0;
+    bool set_flip_horizontal = is_full_snapshot;
+    bool set_flip_vertical   = is_full_snapshot;
+    bool set_rotation        = is_full_snapshot;
+    const auto ipcam_it      = print.find("ipcam");
+    const bool has_ipcam     = ipcam_it != print.end() && ipcam_it->is_object();
+    // A full snapshot with ipcam, or any key a diff carries, says the orientation is known:
+    // a full snapshot with no ipcam at all leaves it unknown.
+    bool orientation_reported = is_full_snapshot && has_ipcam;
+    if (has_ipcam) {
+        if (const auto it = ipcam_it->find("flip_horizontal"); it != ipcam_it->end() && it->is_boolean()) {
+            flip_horizontal      = it->get<bool>();
+            set_flip_horizontal  = true;
+            orientation_reported = true;
+        }
+        if (const auto it = ipcam_it->find("flip_vertical"); it != ipcam_it->end() && it->is_boolean()) {
+            flip_vertical        = it->get<bool>();
+            set_flip_vertical    = true;
+            orientation_reported = true;
+        }
+        if (const auto it = ipcam_it->find("rotation"); it != ipcam_it->end() && it->is_number_integer()) {
+            rotation             = it->get<int>();
+            set_rotation         = true;
+            orientation_reported = true;
+        }
+
         const auto stream_modes_it = ipcam_it->find("stream_mode");
         if (stream_modes_it != ipcam_it->end() && stream_modes_it->is_array()) {
             has_camera_update = true;
@@ -1379,7 +1439,8 @@ void OrcaPrinterAgent::parse_ipcam_info(const std::string& dev_id, const std::st
         has_camera_update = true;
     }
 
-    if (!has_camera_update)
+    const bool has_orientation_update = set_flip_horizontal || set_flip_vertical || set_rotation;
+    if (!has_camera_update && !has_orientation_update)
         return;
 
     std::lock_guard<std::mutex> lock(state_mutex);
@@ -1388,12 +1449,41 @@ void OrcaPrinterAgent::parse_ipcam_info(const std::string& dev_id, const std::st
         return;
     }
 
-    m_camera_stream_mode = stream_mode;
-    m_camera_url         = std::move(stream_url);
+    if (has_camera_update) {
+        m_camera_stream_mode = stream_mode;
+        m_camera_url         = std::move(stream_url);
+    }
+    if (set_flip_horizontal)
+        m_camera_flip_horizontal = flip_horizontal;
+    if (set_flip_vertical)
+        m_camera_flip_vertical = flip_vertical;
+    if (set_rotation)
+        m_camera_rotation = rotation;
+    if (has_orientation_update)
+        m_camera_orientation_known = orientation_reported;
     BOOST_LOG_TRIVIAL(info) << "Orca diagnostic: updated camera state dev_id=" << dev_id << " transport=LAN"
-                            << " mode=" << static_cast<int>(m_camera_stream_mode) << " url=" << m_camera_url;
+                            << " mode=" << static_cast<int>(m_camera_stream_mode) << " url=" << m_camera_url
+                            << " flip_horizontal=" << m_camera_flip_horizontal << " flip_vertical=" << m_camera_flip_vertical
+                            << " rotation=" << m_camera_rotation;
 }
 
+std::string OrcaPrinterAgent::live_lan_url() const
+{
+    std::shared_ptr<OrcaMqttConnection> conn;
+    std::string cached;
+    {
+        std::lock_guard<std::mutex> l(state_mutex);
+        conn   = lan_mqtt_connection;
+        cached = m_lan_url;
+    }
+    // Outside state_mutex: the connection takes its own lock, and keep the stored URL while
+    // there is no session yet (effective_url() is empty until start()).
+    const std::string effective = conn ? conn->effective_url() : std::string();
+    return effective.empty() ? cached : effective;
+}
+
+// The target answers "what did we dial"; live_lan_url() answers "where does this printer's
+// HTTP live now".
 std::string OrcaPrinterAgent::lan_connection_target() const
 {
     std::lock_guard<std::mutex> l(state_mutex);
@@ -1403,19 +1493,25 @@ std::string OrcaPrinterAgent::lan_connection_target() const
 std::string OrcaPrinterAgent::get_printer_web_url(const std::string& dev_id) const
 {
     std::shared_ptr<ICloudServiceAgent> cloud_agent;
+    bool                                lan_selected = false;
     {
         std::lock_guard<std::mutex> lock(state_mutex);
         if (m_current_connection == LAN) {
             if (m_lan_dev_id.empty() || dev_id != m_lan_dev_id)
                 return {};
-            std::string host, port;
-            if (!parse_lan_endpoint(http_origin_from_lan_ws(m_lan_url), host, port))
-                return {};
-            return "http://" + host;
-        }
-        if (m_current_connection != CLOUD || dev_id.empty() || dev_id != selected_machine)
+            lan_selected = true;
+        } else if (m_current_connection != CLOUD || dev_id.empty() || dev_id != selected_machine) {
             return {};
-        cloud_agent = m_cloud_agent;
+        } else {
+            cloud_agent = m_cloud_agent;
+        }
+    }
+    if (lan_selected) {
+        // Outside state_mutex; the session may have moved to the fallback port.
+        std::string host, port;
+        if (!parse_lan_endpoint(http_origin_from_lan_ws(live_lan_url()), host, port))
+            return {};
+        return "http://" + host;
     }
     // Outside the lock: the cloud agent owns the frontend base URL.
     auto* cloud = dynamic_cast<OrcaCloudServiceAgent*>(cloud_agent.get());
@@ -1491,6 +1587,10 @@ int OrcaPrinterAgent::connect_printer(const PrinterConnectionParams& params)
     cfg.password          = params.password;
     cfg.client_id         = make_lan_client_id(params.dev_id);
     cfg.keepalive_seconds = 60;
+    // OPCP serves /mqtt on 8280; another port here is the discovery LOCATION port, which
+    // need not serve it, so an attempt that reaches no broker retries on 8280.
+    if (port != "8280")
+        cfg.fallback_url = (params.use_ssl ? "wss://" : "ws://") + host + ":8280/mqtt";
 
     BOOST_LOG_TRIVIAL(info) << "Orca diagnostic: LAN connection prepared generation=" << gen << " host=" << host << " port=" << port
                             << " url=" << cfg.url << " mqtt_username=" << cfg.username << " password_present=" << (!cfg.password.empty())
@@ -1507,10 +1607,14 @@ int OrcaPrinterAgent::connect_printer(const PrinterConnectionParams& params)
         m_lan_ca_file       = params.ca_file;
         m_camera_stream_mode = CameraStreamMode::none;
         m_camera_url.clear();
+        m_camera_orientation_known = false;
         m_current_connection = LAN;
         lan_mqtt_connection  = std::make_shared<OrcaMqttConnection>();
         conn                 = lan_mqtt_connection.get();
     }
+    // After disconnect_printer() cleared the old hint, so a reconnect keeps it; an upload
+    // whose dev_ip was rewritten to a bare host:port still learns the scheme.
+    set_use_ssl_hint(params.dev_id, params.use_ssl);
     BOOST_LOG_TRIVIAL(info) << "OrcaPrinterAgent: selected LAN printer dev_id=" << params.dev_id
                             << " transport=" << connection_type_name(previous_connection) << "->LAN";
 
@@ -1595,10 +1699,13 @@ int OrcaPrinterAgent::disconnect_printer()
             m_current_connection = NONE;
             m_camera_stream_mode = CameraStreamMode::none;
             m_camera_url.clear();
+            m_camera_orientation_known = false;
         }
         current_connection = m_current_connection;
     }
     forget_device_capabilities(prev_dev);
+    // The hint describes the LAN session that just ended, so it goes with it.
+    forget_use_ssl_hint(prev_dev);
     BOOST_LOG_TRIVIAL(info) << "Orca diagnostic: LAN disconnect generation=" << m_lan_generation.load() << " previous_dev_id=" << prev_dev
                             << " had_connection=" << (doomed ? "yes" : "no")
                             << " connected=" << (doomed && doomed->is_connected() ? "yes" : "no")
@@ -1882,6 +1989,8 @@ int OrcaPrinterAgent::set_user_selected_machine(std::string dev_id)
 int OrcaPrinterAgent::unbind(std::string dev_id)
 {
     forget_device_capabilities(dev_id);
+    // Nothing may keep using the scheme of a printer that is no longer bound.
+    forget_use_ssl_hint(dev_id);
     return BAMBU_NETWORK_SUCCESS;
 }
 
@@ -2025,14 +2134,19 @@ int OrcaPrinterAgent::start_send_gcode_to_sdcard(PrintParams params,
     std::string session_dev_id;
     std::string session_url;
     std::string session_ca_file;
+    bool        lan_session = false;
     {
         std::lock_guard<std::mutex> lock(state_mutex);
         if (m_current_connection == LAN) {
-            session_dev_id = m_lan_dev_id;
-            session_url    = m_lan_url;
+            lan_session     = true;
+            session_dev_id  = m_lan_dev_id;
             session_ca_file = m_lan_ca_file;
         }
     }
+    // Outside state_mutex: the session may have moved to the fallback port since it was set up,
+    // and the file API is served there, not on the discovery port.
+    if (lan_session)
+        session_url = live_lan_url();
 
     std::string origin;
     const bool  session_matches_requested =
@@ -2474,11 +2588,13 @@ int OrcaPrinterAgent::get_printer_file_thumbnail(const std::string& dev_id, cons
         cloud = m_current_connection == CLOUD;
         queue = queue_on_main_fn;
         if (live) {
-            origin  = http_origin_from_lan_ws(m_lan_url);
             use_ssl = m_lan_use_ssl;
             ca_file = m_lan_ca_file;
         }
     }
+    // Outside state_mutex: the live session may be on the fallback port, where the file API is.
+    if (live)
+        origin = http_origin_from_lan_ws(live_lan_url());
     if (cloud) {
         // No inbound HTTP path to a cloud printer: fetch the thumbnail as an OPCP
         // files.thumbnails command and decode the inline base64 image from its reply.
@@ -2808,6 +2924,17 @@ std::string OrcaPrinterAgent::get_camera_url() const
     if (m_current_connection != LAN)
         return {};
     return m_camera_url;
+}
+
+bool OrcaPrinterAgent::get_camera_orientation(bool& flip_horizontal, bool& flip_vertical, int& rotation) const
+{
+    std::lock_guard<std::mutex> lock(state_mutex);
+    if (m_current_connection != LAN || !m_camera_orientation_known)
+        return false;
+    flip_horizontal = m_camera_flip_horizontal;
+    flip_vertical   = m_camera_flip_vertical;
+    rotation        = m_camera_rotation;
+    return true;
 }
 
 } // namespace Slic3r

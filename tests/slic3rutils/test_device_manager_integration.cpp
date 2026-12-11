@@ -361,6 +361,54 @@ TEST_CASE("An agent switch keeps the devices the other agents discovered", "[Dev
     CHECK(rig.manager.get_local_machine("late-device-found-by-a")->printer_agent_id == "discovery-agent-a");
 }
 
+// The add-by-address dialog can save a typed https://host:port, while discovery only ever
+// reports host:port. Writing the bare address back would drop the session to ws://.
+TEST_CASE("A discovery sighting keeps the https scheme of the same LAN endpoint", "[DeviceManager][integration]")
+{
+    ScopedAppConfig app_config;
+    auto agent = std::make_shared<TestPrinterAgent>("integration-agent");
+    NetworkAgent network(nullptr, agent);
+    DeviceManager manager(&network, false, &app_config.config);
+
+    BBLocalMachine machine;
+    machine.dev_id   = "tls-lan-device";
+    machine.dev_name = "TLS LAN printer";
+    machine.dev_ip   = "https://192.0.2.10:8080";
+    MachineObject* object = manager.insert_local_device(machine, "lan", "free", "", "access-code");
+    REQUIRE(object != nullptr);
+    REQUIRE(object->get_dev_ip() == "https://192.0.2.10:8080");
+
+    // The same endpoint sighted without a scheme keeps the stored one. connection_name is
+    // written by the address-change branch only for an existing device, so its staying empty
+    // shows this sighting was not taken for a change, while the one below was.
+    manager.on_machine_alive(R"({
+        "dev_name":"TLS LAN printer",
+        "dev_id":"tls-lan-device",
+        "dev_ip":"192.0.2.10:8080",
+        "dev_type":"",
+        "dev_signal":"strong",
+        "connect_type":"lan",
+        "bind_state":"free",
+        "connection_name":"eth"
+    })", "integration-agent");
+    CHECK(object->get_dev_ip() == "https://192.0.2.10:8080");
+    CHECK(object->dev_connection_name.empty());
+
+    // A different port is a different endpoint: the sighted address replaces it as reported.
+    manager.on_machine_alive(R"({
+        "dev_name":"TLS LAN printer",
+        "dev_id":"tls-lan-device",
+        "dev_ip":"192.0.2.10:9000",
+        "dev_type":"",
+        "dev_signal":"strong",
+        "connect_type":"lan",
+        "bind_state":"free",
+        "connection_name":"eth"
+    })", "integration-agent");
+    CHECK(object->get_dev_ip() == "192.0.2.10:9000");
+    CHECK(object->dev_connection_name == "eth");
+}
+
 TEST_CASE("A saved printer model is unverified until the printer advertises it", "[DeviceManager][integration]")
 {
     const ScopedPrinterModelRegistry registry({{"C11", {"C11", "Bambu Lab P1P"}}});
