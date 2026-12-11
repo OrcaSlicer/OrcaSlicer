@@ -1,0 +1,27 @@
+{
+	"type": "filament",
+	"name": "Anycubic ASA @Anycubic Kobra 4 0.4 nozzle",
+	"inherits": "fdm_filament_anycubic_kobra_4_asa",
+	"from": "system",
+	"setting_id": "adtcDYBVoz7nwrX9",
+	"filament_id": "OF0yFLkY",
+	"instantiation": "true",
+	"compatible_printers": [
+		"Anycubic Kobra 4 0.4 nozzle"
+	],
+	"filament_flow_ratio": [
+		"0.98"
+	],
+	"adaptive_pressure_advance_model": [
+		"0,0,0\n0,0,0"
+	],
+	"fan_max_speed": [
+		"30"
+	],
+	"filament_retraction_length": [
+		"0.8"
+	],
+	"overhang_fan_speed": [
+		"90"
+	]
+}

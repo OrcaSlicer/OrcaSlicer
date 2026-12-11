@@ -1,0 +1,45 @@
+{
+	"type": "filament",
+	"name": "Anycubic PLA Matte @Anycubic Kobra 4 0.4 nozzle",
+	"inherits": "fdm_filament_anycubic_kobra_4_pla",
+	"from": "system",
+	"setting_id": "97ISNhuHTrGRrUPr",
+	"filament_id": "OFIE3vOf",
+	"instantiation": "true",
+	"compatible_printers": [
+		"Anycubic Kobra 4 0.4 nozzle"
+	],
+	"adaptive_pressure_advance_model": [
+		"0,0,0\n0,0,0"
+	],
+	"complete_print_exhaust_fan_speed": [
+		"80"
+	],
+	"during_print_exhaust_fan_speed": [
+		"60"
+	],
+	"fan_cooling_layer_time": [
+		"100"
+	],
+	"fan_min_speed": [
+		"60"
+	],
+	"filament_deretraction_speed": [
+		"0"
+	],
+	"filament_retraction_length": [
+		"0.8"
+	],
+	"filament_retraction_speed": [
+		"30"
+	],
+	"nozzle_temperature": [
+		"210"
+	],
+	"pressure_advance": [
+		"0.03"
+	],
+	"slow_down_layer_time": [
+		"10"
+	]
+}

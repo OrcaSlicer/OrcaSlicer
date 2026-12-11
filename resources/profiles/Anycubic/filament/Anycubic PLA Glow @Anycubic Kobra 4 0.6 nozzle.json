@@ -1,0 +1,21 @@
+{
+	"type": "filament",
+	"name": "Anycubic PLA Glow @Anycubic Kobra 4 0.6 nozzle",
+	"inherits": "fdm_filament_anycubic_kobra_4_pla",
+	"from": "system",
+	"setting_id": "gQFt7Uw98KVBYaax",
+	"filament_id": "OF5PtjTp",
+	"instantiation": "true",
+	"compatible_printers": [
+		"Anycubic Kobra 4 0.6 nozzle"
+	],
+	"nozzle_temperature_initial_layer": [
+		"215"
+	],
+	"nozzle_temperature_range_high": [
+		"230"
+	],
+	"pressure_advance": [
+		"0.03"
+	]
+}
