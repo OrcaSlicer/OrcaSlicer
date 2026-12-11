@@ -98,6 +98,7 @@
 #include "Tab.hpp"
 #include "GUI_Preview.hpp"
 #include "OpenGLManager.hpp"
+#include "PathPreviewPlayer.hpp"
 #include "Plater.hpp"
 #include "MainFrame.hpp"
 #include "WipeTowerDialog.hpp"
@@ -2222,6 +2223,8 @@ GLCanvas3D::GLCanvas3D(wxGLCanvas* canvas, Bed3D &bed)
     , m_labels(*this)
     , m_slope(m_volumes)
 {
+    m_path_preview_player = std::make_unique<PathPreviewPlayer>(*this);
+
     if (m_canvas != nullptr) {
         m_timer.SetOwner(m_canvas);
         m_render_timer.SetOwner(m_canvas);
@@ -4609,9 +4612,14 @@ void GLCanvas3D::set_shell_transparence(float alpha){
     m_gcode_viewer.set_shell_transparency(alpha);
 
 }
+void GLCanvas3D::stop_path_preview() { m_path_preview_player->leave(); }
+
 //BBS: add only gcode mode
 void GLCanvas3D::load_gcode_preview(const GCodeProcessorResult& gcode_result, const std::vector<std::string>& str_tool_colors, const std::vector<std::string>& str_color_print_colors, bool only_gcode)
 {
+    // New toolpaths replace the ones being played: stop rather than carry on through a different print.
+    m_path_preview_player->pause();
+
     PartPlateList& partplate_list = wxGetApp().plater()->get_partplate_list();
     PartPlate* plate = partplate_list.get_curr_plate();
     const std::vector<BoundingBoxf3>& exclude_bounding_box = plate->get_exclude_areas();
@@ -11086,6 +11094,8 @@ bool GLCanvas3D::_bind_gcode_shadow_map(bool bind) const
 void GLCanvas3D::_render_gcode_overlay(int canvas_width, int canvas_height)
 {
     m_gcode_viewer.render_overlay(canvas_width, canvas_height, SLIDER_RIGHT_MARGIN * GCODE_VIEWER_SLIDER_SCALE);
+    if (m_gcode_viewer.has_data())
+        m_path_preview_player->render();
 
     send_layer_ticks_changes();
 
