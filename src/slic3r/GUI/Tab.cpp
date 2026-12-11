@@ -8256,7 +8256,11 @@ bool Tab::select_preset(
 
         // Orca: update presets for the selected printer
         if (m_type == Preset::TYPE_PRINTER && wxGetApp().app_config->get_bool("remember_printer_config")) {
-            m_preset_bundle->update_selections(*wxGetApp().app_config);
+            // A saved project keeps its filaments, and so does an unsaved one using any filament but the first.
+            Plater             *plater = wxGetApp().plater();
+            const std::set<int> used   = plater->get_partplate_list().get_extruders();
+            const bool keep_project_filaments = !plater->get_project_filename().IsEmpty() || (!used.empty() && used != std::set<int>{1});
+            m_preset_bundle->update_selections(*wxGetApp().app_config, keep_project_filaments);
             const size_t filament_count = m_preset_bundle->filament_presets.size();
             wxGetApp().plater()->sidebar().on_filament_count_change(filament_count);
             // Model paint and filament assignments past the new count must survive, so switching back restores them.
