@@ -8,6 +8,7 @@
 #include "../DeviceManager.hpp"
 #include "slic3r/GUI/Event.hpp"
 #include "slic3r/GUI/AmsMappingPopup.hpp"
+#include <array>
 #include <string>
 #include <wx/anybutton.h>
 #include <wx/colour.h>
@@ -867,6 +868,8 @@ private:
     AMSinfo         m_info;
     wxBoxSizer *    sizer_can = {nullptr};
     wxGridSizer*    sizer_can_extra = { nullptr };
+    // AMS Lite grid: can index at top-left, top-right, bottom-left, bottom-right
+    std::array<int, 4> m_lite_can_order{ { 0, 3, 1, 2 } };
     wxBoxSizer *    sizer_item = { nullptr };
     AMSExtImage*    m_ext_image = { nullptr };      //the ext image upon the ext ams
     AMSExtText* m_ext_text = { nullptr };       //the ext text upon the ext ams
