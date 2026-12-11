@@ -107,6 +107,7 @@ set(SLIC3R_GUI_SOURCES
     GUI/ConnectPrinter.hpp
     GUI/CreatePresetsDialog.cpp
     GUI/CreatePresetsDialog.hpp
+    GUI/CustomHitTargets.hpp
     GUI/DailyTips.cpp
     GUI/DailyTips.hpp
     GUI/DesktopIntegrationDialog.cpp
@@ -339,6 +340,10 @@ set(SLIC3R_GUI_SOURCES
     GUI/GuiColor.cpp
     GUI/GuiColor.hpp
     GUI/GLToolbar.hpp
+    GUI/ToolbarCustomizeDialog.cpp
+    GUI/ToolbarCustomizeDialog.hpp
+    GUI/ToolbarLayout.cpp
+    GUI/ToolbarLayout.hpp
     GUI/ImageDPIFrame.cpp
     GUI/ImageDPIFrame.hpp
     GUI/IMediaController.hpp
@@ -570,6 +575,7 @@ set(SLIC3R_GUI_SOURCES
     GUI/PresetComboBoxes.hpp
     GUI/PresetHints.cpp
     GUI/PresetHints.hpp
+    GUI/PreviewFrameRateMonitor.hpp
     GUI/PrimitiveSizeDialog.cpp
     GUI/PrimitiveSizeDialog.hpp
     GUI/PrinterCloudAuthDialog.cpp
@@ -594,6 +600,8 @@ set(SLIC3R_GUI_SOURCES
     GUI/Project.hpp
     GUI/PublishSettingsDialog.cpp
     GUI/PublishSettingsDialog.hpp
+    GUI/PublishTabs.cpp
+    GUI/PublishTabs.hpp
     GUI/PurgeModeDialog.cpp
     GUI/PurgeModeDialog.hpp
     GUI/RammingChart.cpp
@@ -777,6 +785,14 @@ set(SLIC3R_GUI_SOURCES
     GUI/Widgets/WebView.cpp
     GUI/Widgets/WebView.hpp
     GUI/WipeTowerDialog.cpp
+    GUI/SmallAreaInfillFlowCompensationDialog.cpp
+    GUI/CurveEditorPanel.cpp
+    GUI/CurveEditorPanelPaint.cpp
+    GUI/CurveEditorPanel.hpp
+    GUI/CurveEditorDialog.cpp
+    GUI/CurveEditorDialog.hpp
+    GUI/CurveEditorUtils.hpp
+    GUI/SmallAreaInfillFlowCompensationDialog.hpp
     GUI/wxExtensions.cpp
     GUI/wxExtensions.hpp
     GUI/wxMediaCtrl3.cpp
@@ -812,6 +828,8 @@ set(SLIC3R_GUI_SOURCES
     plugin/host/PluginHostUi.hpp
     plugin/host/PluginPages.cpp
     plugin/host/PluginPages.hpp
+    plugin/host/PluginPrinterAssets.cpp
+    plugin/host/PluginPrinterAssets.hpp
     plugin/host/PluginResourceTextures.cpp
     plugin/host/PluginResourceTextures.hpp
     plugin/CloudPluginService.cpp
@@ -841,6 +859,9 @@ set(SLIC3R_GUI_SOURCES
     plugin/pluginTypes/resourceTexture/ResourceTexturePluginCapability.hpp
     plugin/pluginTypes/resourceTexture/ResourceTexturePluginCapability.cpp
     plugin/pluginTypes/resourceTexture/ResourceTexturePluginCapabilityTrampoline.hpp
+    plugin/pluginTypes/resourcePrinterAsset/ResourcePrinterAssetPluginCapability.hpp
+    plugin/pluginTypes/resourcePrinterAsset/ResourcePrinterAssetPluginCapability.cpp
+    plugin/pluginTypes/resourcePrinterAsset/ResourcePrinterAssetPluginCapabilityTrampoline.hpp
     plugin/pluginTypes/script/ScriptPluginCapability.hpp
     plugin/pluginTypes/script/ScriptPluginCapability.cpp
     plugin/pluginTypes/script/ScriptPluginCapabilityTrampoline.hpp
@@ -978,6 +999,8 @@ if (SLIC3R_CAD)
     list(APPEND SLIC3R_GUI_SOURCES
         GUI/CAD/DesignPanel.cpp
         GUI/CAD/DesignPanel.hpp
+        GUI/CAD/DesignQuotes.cpp
+        GUI/CAD/DesignQuotes.hpp
         GUI/CAD/DesignRowList.cpp
         GUI/CAD/DesignRowList.hpp
         GUI/CAD/DesignTextDialog.cpp
@@ -1034,6 +1057,7 @@ if (APPLE)
             GUI/Mcp/ScreenCapture_mac.mm
             GUI/Accessibility/AccessibilityMac.mm
             GUI/Accessibility/AccessibilityMac.h
+            GUI/CurveEditorPanelMac.mm
         )
     FIND_LIBRARY(DISKARBITRATION_LIBRARY DiskArbitration)
 endif ()
