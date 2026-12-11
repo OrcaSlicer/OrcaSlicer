@@ -469,8 +469,9 @@ public:
     void reset_default_nozzle_volume_type();
 
     std::vector<int> get_used_tpu_filaments(const std::vector<int> &used_filaments);
-    // Orca: update selected filament and print
-    void           update_selections(AppConfig &config);
+    // Orca: update selected filament and print. keep_project_filaments keeps the project's filaments
+    // and their colors instead of the printer's remembered ones.
+    void           update_selections(AppConfig &config, bool keep_project_filaments = false);
     void set_calibrate_printer(std::string name);
 
     void set_is_validation_mode(bool mode) { validation_mode = mode; }
@@ -486,6 +487,9 @@ public:
     std::vector<Preset *> get_filament_presets_for_machine(const std::string &printer_type,
                                                            const std::string &nozzle_diameter_str,
                                                            bool               include_user_presets);
+    // Orca: the same filaments for one printer preset, which the profile library export
+    // (ProfileLibrary.hpp) applies to every system printer preset.
+    std::vector<Preset *> get_filament_presets_for_printer(const Preset &printer, bool include_user_presets);
     // Orca: the variant index of a filament preset's per-variant options on extruder extruder_id of a printer
     // preset, with the nozzle volume type the machine reports; 0 when the filament has no such variant.
     static int            get_filament_variant_index(const DynamicPrintConfig &filament_config,

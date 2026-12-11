@@ -34,6 +34,7 @@
 #include <wx/image.h>
 #include <wx/scrolwin.h>
 #include <wx/simplebook.h>
+#include <wx/toplevel.h>
 #include <wx/sizer.h>
 #include <wx/gbsizer.h>
 #include <wx/string.h>
@@ -370,7 +371,9 @@ public:
     void update_thermal_remaining_time(MachineObject* obj);
     void update_progress_percent(wxString percent, wxString icon);
     void update_left_time(wxString time);
-    void update_left_time(int mc_left_time);
+    void update_left_time(int mc_left_time, bool is_printing_finished = false);
+    // The estimated end time, or a status such as "Finished", under the progress bar.
+    void update_end_time(const wxString& text);
     void show_layers_num(bool show) { m_staticText_layers->Show(show); }
     void update_layers_num(bool show, wxString num = wxEmptyString);
     void show_priting_use_info(bool show, wxString time = wxEmptyString, wxString weight = wxEmptyString);
@@ -491,6 +494,9 @@ protected:
     wxWebView *     m_custom_camera_view{nullptr};
     std::unique_ptr<WebMediaController> m_web_media_controller;
     bool            m_custom_camera_applied{false};
+    bool            m_custom_camera_live{false};   // the custom source is loaded, not about:blank
+    wxWindow*       m_device_page{nullptr};        // its wxEVT_SHOW reports the Device tab shown or hidden
+    wxTopLevelWindow* m_top_window{nullptr};       // its wxEVT_ICONIZE reports the window minimized or restored
 
     wxSimplebook*   m_extruder_book;
     std::vector<ExtruderImage *> m_extruderImage;
@@ -649,6 +655,10 @@ public:
 private:
     void on_ams_rack_switch(wxCommandEvent& event);
     void show_custom_camera(const std::string& url);
+    void refresh_custom_camera_load();
+    void on_custom_camera_show_hide(wxShowEvent& event);
+    void on_custom_camera_iconize(wxIconizeEvent& event);
+    bool custom_camera_on_screen() const;
     void on_camera_switch_toggled(wxMouseEvent& event);
 };
 
