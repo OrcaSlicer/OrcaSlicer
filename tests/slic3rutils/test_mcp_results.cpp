@@ -93,6 +93,7 @@
 #include <wx/simplebook.h>
 #include <wx/sizer.h>
 #include <wx/spinctrl.h>
+#include <wx/statbmp.h>
 #include <wx/statbox.h>
 #include <wx/stattext.h>
 #include <wx/string.h>
@@ -2050,6 +2051,64 @@ TEST_CASE("a childless window is a control by the label it shows, not by a defau
         auto* section = new wxWindow(&dialog, wxID_ANY);
         section->SetLabel("Text");
         CHECK(kind_of(section) == "control");
+    }
+}
+
+TEST_CASE("tooltip-bearing bitmaps and panels are named and clickable widgets", "[Mcp]")
+{
+#if defined(__linux__)
+    if (!std::getenv("DISPLAY") && !std::getenv("WAYLAND_DISPLAY"))
+        SKIP("This test needs a display (for example, xvfb-run).");
+#endif
+    GuiApp app;
+    REQUIRE(app.init.IsOk());
+    {
+        ModalTracker modals;
+        UiInspector  inspector(modals, [] { return uint64_t(1); });
+        wxFrame      frame(nullptr, wxID_ANY, "Tooltip controls");
+        auto*        sizer = new wxBoxSizer(wxVERTICAL);
+        auto*        bitmap = new wxStaticBitmap(&frame, wxID_ANY, wxBitmap(16, 16));
+        auto*        panel = new wxPanel(&frame, wxID_ANY);
+        int          bitmap_clicks = 0;
+        int          panel_clicks = 0;
+
+        bitmap->SetToolTip("Switch Camera View\nSwitch between available camera views");
+        bitmap->Bind(wxEVT_LEFT_DOWN, [&bitmap_clicks](wxMouseEvent& event) {
+            ++bitmap_clicks;
+            event.Skip();
+        });
+        panel->SetToolTip("Camera Setting\nConfigure the camera source");
+        panel->Bind(wxEVT_LEFT_DOWN, [&panel_clicks](wxMouseEvent& event) {
+            ++panel_clicks;
+            event.Skip();
+        });
+        sizer->Add(bitmap, 0, wxALL, 4);
+        sizer->Add(panel, 0, wxALL, 4);
+        frame.SetSizerAndFit(sizer);
+        frame.Show();
+        wxYield();
+
+        CHECK(kind_of(bitmap) == "control");
+        CHECK(kind_of(panel) == "control");
+        CHECK(label_of(bitmap) == "Switch Camera View");
+        CHECK(label_of(panel) == "Camera Setting");
+
+        SnapshotOptions options;
+        options.include_imgui = false;
+        options.include_menus = false;
+        options.include_web = false;
+        const std::string tree = inspector.snapshot(options)["tree"].get<std::string>();
+        CHECK(tree.find("Switch Camera View") != std::string::npos);
+        CHECK(tree.find("Camera Setting") != std::string::npos);
+
+        const UiTarget bitmap_target = inspector.resolve(
+            nlohmann::json{{"class", "wxStaticBitmap"}, {"label", "Switch Camera View"}});
+        const UiTarget panel_target = inspector.resolve(
+            nlohmann::json{{"class", "wxPanel"}, {"label", "Camera Setting"}});
+        inspector.click(bitmap_target, ClickOptions{});
+        inspector.click(panel_target, ClickOptions{});
+        CHECK(bitmap_clicks == 1);
+        CHECK(panel_clicks == 1);
     }
 }
 
