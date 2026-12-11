@@ -88,26 +88,5 @@
 	],
 	"overhang_fan_threshold": [
 		"25%"
-	],
-	"filament_loading_speed": [
-		"28"
-	],
-	"filament_loading_speed_start": [
-		"3"
-	],
-	"filament_unloading_speed": [
-		"90"
-	],
-	"filament_unloading_speed_start": [
-		"100"
-	],
-	"filament_flush_temp": [
-		"0"
-	],
-	"filament_flush_temp_fast": [
-		"0"
-	],
-	"filament_flush_volumetric_speed": [
-		"0"
 	]
 }
