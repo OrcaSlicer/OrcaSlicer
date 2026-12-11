@@ -464,53 +464,25 @@ TEST_CASE("the retry delay starts over after a session that reached CONNACK", "[
     CHECK(delays[5] == 4);
 }
 
-// OPCP serves /mqtt on 8280, but discovery may name another port for the device description.
-// An attempt that reaches no broker there moves the connection to the fallback url for good.
-TEST_CASE("an attempt that fails before CONNACK switches the connection to the fallback url", "[OrcaMqtt]")
+// A port that does not answer as a broker is not replaced with another one: the connection keeps
+// dialling the url start() was given, growing its backoff.
+TEST_CASE("an attempt that fails before CONNACK keeps retrying the same url", "[OrcaMqtt]")
 {
     MockBroker::Options upgrade_refused;
     upgrade_refused.subprotocol = ""; // the upgrade is answered without the mqtt subprotocol
-    MockBroker         discovery_port(upgrade_refused);
-    MockBroker         protocol_port;
+    MockBroker         broker(upgrade_refused);
     Inbox              inbox;
     RetryLog           retries;
     OrcaMqttConnection connection;
     OrcaMqttConnectionTestAccess::set_retry_wait(connection, retries.hook());
-    OrcaMqttConnection::Config config = lan_config(discovery_port);
-    config.fallback_url               = protocol_port.url();
 
-    CHECK_FALSE(connection.start(config, inbox.message_handler(), inbox.state_handler()));
-    // The first attempt fails at the discovery port; the next one on the fallback is accepted.
-    REQUIRE(inbox.wait_states(1));
-    CHECK(inbox.states().back() == std::make_pair(true, false));
-    CHECK(connection.is_connected());
-    CHECK(discovery_port.upgrades().size() == 1);
-    CHECK(protocol_port.connect_count() == 1);
-    connection.stop();
-}
-
-// A fallback that fails too changes nothing else: the same growing backoff carries on.
-TEST_CASE("a fallback that fails as well keeps the retry sequence", "[OrcaMqtt]")
-{
-    MockBroker::Options upgrade_refused;
-    upgrade_refused.subprotocol = "";
-    MockBroker         discovery_port(upgrade_refused);
-    MockBroker         protocol_port(upgrade_refused);
-    Inbox              inbox;
-    RetryLog           retries;
-    OrcaMqttConnection connection;
-    OrcaMqttConnectionTestAccess::set_retry_wait(connection, retries.hook());
-    OrcaMqttConnection::Config config = lan_config(discovery_port);
-    config.fallback_url               = protocol_port.url();
-
-    CHECK_FALSE(connection.start(config, inbox.message_handler(), inbox.state_handler()));
-    // The switch counts as an attempt: after it the delay is still 2, not 1 again.
+    CHECK_FALSE(connection.start(lan_config(broker), inbox.message_handler(), inbox.state_handler()));
     REQUIRE(retries.wait_count(2));
     const std::vector<int> delays = retries.delays();
     CHECK(delays[0] == 1);
     CHECK(delays[1] == 2);
-    CHECK(discovery_port.upgrades().size() == 1);
-    CHECK(protocol_port.upgrades().size() >= 1);
+    CHECK(broker.upgrades().size() >= 2); // every attempt went back to the configured url
+    CHECK(broker.connect_count() == 0);   // no MQTT over a connection that did not agree to it
     connection.stop();
 }
 

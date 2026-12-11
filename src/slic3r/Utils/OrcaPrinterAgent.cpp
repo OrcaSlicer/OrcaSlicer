@@ -1269,9 +1269,9 @@ bool OrcaPrinterAgent::parse_lan_endpoint(const std::string& dev_ip, std::string
 
 // Resolve the origin the native upload calls target. A dev_ip supplied with the
 // job names the printer the user asked for, even when the live session still
-// belongs to another one; the session supplies the port and the scheme for a
-// matching printer, and is never used as the host when it belongs to a different
-// dev_id.
+// belongs to another one; the session supplies the actual port (for a bare host)
+// and the scheme for a matching printer, and is never used as the host when it
+// belongs to a different dev_id.
 bool OrcaPrinterAgent::resolve_upload_origin(const std::string& dev_ip, bool pre_connect_use_ssl,
                                              const std::string& session_dev_id, const std::string& session_url,
                                              const std::string& requested_dev_id, std::string& origin)
@@ -1281,12 +1281,11 @@ bool OrcaPrinterAgent::resolve_upload_origin(const std::string& dev_ip, bool pre
 
     if (!dev_ip.empty()) {
         std::string host, port;
-        if (!parse_lan_endpoint(dev_ip, host, port))
+        bool        explicit_port = false;
+        if (!parse_lan_endpoint(dev_ip, host, port, &explicit_port))
             return false;
 
-        // The file API is served on the session's port (OPCP 07), which after a fallback
-        // switch is not the discovery port, so a matching session wins over an explicit one.
-        if (session_matches) {
+        if (!explicit_port && session_matches) {
             std::string session_host, session_port;
             if (parse_lan_endpoint(http_origin_from_lan_ws(session_url), session_host, session_port) &&
                 session_host == host && !session_port.empty())
@@ -1467,23 +1466,6 @@ void OrcaPrinterAgent::parse_ipcam_info(const std::string& dev_id, const std::st
                             << " rotation=" << m_camera_rotation;
 }
 
-std::string OrcaPrinterAgent::live_lan_url() const
-{
-    std::shared_ptr<OrcaMqttConnection> conn;
-    std::string cached;
-    {
-        std::lock_guard<std::mutex> l(state_mutex);
-        conn   = lan_mqtt_connection;
-        cached = m_lan_url;
-    }
-    // Outside state_mutex: the connection takes its own lock, and keep the stored URL while
-    // there is no session yet (effective_url() is empty until start()).
-    const std::string effective = conn ? conn->effective_url() : std::string();
-    return effective.empty() ? cached : effective;
-}
-
-// The target answers "what did we dial"; live_lan_url() answers "where does this printer's
-// HTTP live now".
 std::string OrcaPrinterAgent::lan_connection_target() const
 {
     std::lock_guard<std::mutex> l(state_mutex);
@@ -1493,25 +1475,19 @@ std::string OrcaPrinterAgent::lan_connection_target() const
 std::string OrcaPrinterAgent::get_printer_web_url(const std::string& dev_id) const
 {
     std::shared_ptr<ICloudServiceAgent> cloud_agent;
-    bool                                lan_selected = false;
     {
         std::lock_guard<std::mutex> lock(state_mutex);
         if (m_current_connection == LAN) {
             if (m_lan_dev_id.empty() || dev_id != m_lan_dev_id)
                 return {};
-            lan_selected = true;
-        } else if (m_current_connection != CLOUD || dev_id.empty() || dev_id != selected_machine) {
-            return {};
-        } else {
-            cloud_agent = m_cloud_agent;
+            std::string host, port;
+            if (!parse_lan_endpoint(http_origin_from_lan_ws(m_lan_url), host, port))
+                return {};
+            return "http://" + host;
         }
-    }
-    if (lan_selected) {
-        // Outside state_mutex; the session may have moved to the fallback port.
-        std::string host, port;
-        if (!parse_lan_endpoint(http_origin_from_lan_ws(live_lan_url()), host, port))
+        if (m_current_connection != CLOUD || dev_id.empty() || dev_id != selected_machine)
             return {};
-        return "http://" + host;
+        cloud_agent = m_cloud_agent;
     }
     // Outside the lock: the cloud agent owns the frontend base URL.
     auto* cloud = dynamic_cast<OrcaCloudServiceAgent*>(cloud_agent.get());
@@ -1587,10 +1563,6 @@ int OrcaPrinterAgent::connect_printer(const PrinterConnectionParams& params)
     cfg.password          = params.password;
     cfg.client_id         = make_lan_client_id(params.dev_id);
     cfg.keepalive_seconds = 60;
-    // OPCP serves /mqtt on 8280; another port here is the discovery LOCATION port, which
-    // need not serve it, so an attempt that reaches no broker retries on 8280.
-    if (port != "8280")
-        cfg.fallback_url = (params.use_ssl ? "wss://" : "ws://") + host + ":8280/mqtt";
 
     BOOST_LOG_TRIVIAL(info) << "Orca diagnostic: LAN connection prepared generation=" << gen << " host=" << host << " port=" << port
                             << " url=" << cfg.url << " mqtt_username=" << cfg.username << " password_present=" << (!cfg.password.empty())
@@ -2134,19 +2106,14 @@ int OrcaPrinterAgent::start_send_gcode_to_sdcard(PrintParams params,
     std::string session_dev_id;
     std::string session_url;
     std::string session_ca_file;
-    bool        lan_session = false;
     {
         std::lock_guard<std::mutex> lock(state_mutex);
         if (m_current_connection == LAN) {
-            lan_session     = true;
-            session_dev_id  = m_lan_dev_id;
+            session_dev_id = m_lan_dev_id;
+            session_url    = m_lan_url;
             session_ca_file = m_lan_ca_file;
         }
     }
-    // Outside state_mutex: the session may have moved to the fallback port since it was set up,
-    // and the file API is served there, not on the discovery port.
-    if (lan_session)
-        session_url = live_lan_url();
 
     std::string origin;
     const bool  session_matches_requested =
@@ -2588,13 +2555,11 @@ int OrcaPrinterAgent::get_printer_file_thumbnail(const std::string& dev_id, cons
         cloud = m_current_connection == CLOUD;
         queue = queue_on_main_fn;
         if (live) {
+            origin  = http_origin_from_lan_ws(m_lan_url);
             use_ssl = m_lan_use_ssl;
             ca_file = m_lan_ca_file;
         }
     }
-    // Outside state_mutex: the live session may be on the fallback port, where the file API is.
-    if (live)
-        origin = http_origin_from_lan_ws(live_lan_url());
     if (cloud) {
         // No inbound HTTP path to a cloud printer: fetch the thumbnail as an OPCP
         // files.thumbnails command and decode the inline base64 image from its reply.

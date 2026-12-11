@@ -457,15 +457,6 @@ TEST_CASE("OrcaPrinterAgent::resolve_upload_origin targets the requested printer
     REQUIRE(Probe::resolve_upload_origin("printer.local", false, "dev-1", "ws://printer.local:8123/mqtt", "dev-1", origin));
     CHECK(origin == "http://printer.local:8123");
 
-    // An explicit port does not: the file API is served on the session port, which after a
-    // fallback switch is not the discovery port.
-    REQUIRE(Probe::resolve_upload_origin("printer.local:80", false, "dev-1", "ws://printer.local:8280/mqtt", "dev-1", origin));
-    CHECK(origin == "http://printer.local:8280");
-
-    // Without a matching session the explicit port stands.
-    REQUIRE(Probe::resolve_upload_origin("printer.local:80", false, "dev-2", "ws://printer.local:8280/mqtt", "dev-1", origin));
-    CHECK(origin == "http://printer.local:80");
-
     // A matching session supplies the scheme too: TLS stays TLS even when the
     // pre-connect/flag value is false, and plain stays plain when it is true.
     REQUIRE(Probe::resolve_upload_origin("printer.local", false, "dev-1", "wss://printer.local:8123/mqtt", "dev-1", origin));

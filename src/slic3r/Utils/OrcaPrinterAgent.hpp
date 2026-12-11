@@ -198,13 +198,13 @@ protected:
 
     // Pure resolution of the native upload endpoint. `dev_ip`, when set, names the
     // requested printer and wins; the live session is used only when it belongs to
-    // `requested_dev_id`. A matching session for the same host supplies the port (the
-    // file API is served there, which after a fallback switch is not the discovery
-    // port). Scheme policy: a matching wss session rejects an explicit http target;
-    // otherwise an explicit http(s) scheme wins, a matching session contributes its own
-    // MQTT scheme, the connect-time TLS hint covers a rewritten bare address, and a
-    // pre-connect target uses `pre_connect_use_ssl` (the MQTT flag). Without a matching
-    // session the explicit port stands. protected static for the Probe.
+    // `requested_dev_id`. Scheme policy: a matching wss session rejects an explicit
+    // http target; otherwise an explicit http(s) scheme wins, a matching session
+    // contributes its own MQTT scheme, the connect-time TLS hint covers an address
+    // whose scheme discovery rewrote away, and a pre-connect target uses
+    // `pre_connect_use_ssl` (the MQTT flag). A bare dev_ip takes the session's
+    // actual port when the session is the same printer, otherwise the default 8280.
+    // protected static for the Probe.
     static bool resolve_upload_origin(const std::string& dev_ip, bool pre_connect_use_ssl,
                                       const std::string& session_dev_id, const std::string& session_url,
                                       const std::string& requested_dev_id, std::string& origin);
@@ -232,7 +232,6 @@ protected:
     bool try_consume_files_reply(const std::string& dev_id, const std::string& payload);
 
     // Test hook: the ws:// URL connect_printer built for the current LAN session ("" if none).
-    // This is what was dialled; live_lan_url() follows a fallback switch.
     std::string lan_connection_target() const;
     // True once the LAN session for dev_id is connected; while it is down, cuts its reconnect
     // backoff short. False on timeout, on cancel, or when the session was closed or now
@@ -255,10 +254,6 @@ protected:
 
 private:
     class OrcaSonarDiscovery;
-
-    // Where this printer's HTTP lives now: the connection's own URL, which differs from the
-    // dialled m_lan_url once a fallback switch happened. Never holds state_mutex across the call.
-    std::string live_lan_url() const;
 
     std::string log_dir;
     std::string selected_machine;
@@ -289,7 +284,7 @@ private:
     std::unique_ptr<OrcaSonarDiscovery> m_discovery;
 
     std::string m_lan_dev_id; // guarded by state_mutex
-    std::string m_lan_url;    // guarded by state_mutex — the Config.url handed to start(); live_lan_url() gives the one in effect
+    std::string m_lan_url;    // guarded by state_mutex — the Config.url of the live LAN session
     bool m_lan_use_ssl = false; // guarded by state_mutex
     std::string m_lan_ca_file; // guarded by state_mutex
     CameraStreamMode m_camera_stream_mode = CameraStreamMode::none; // guarded by state_mutex

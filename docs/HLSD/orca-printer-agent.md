@@ -102,9 +102,7 @@ The agent reports each printer as the framework's discovery record
 model id has an unknown model and the print dialog only warns
 ([Printer model identity](printer-agent.md#printer-model-identity)). Because `dev_ip` carries the
 `LOCATION` port and `connection_name` equals the device id, a later sighting moves a known printer to its
-current address and port, and the LAN session dials that port. An attempt that reaches no broker there
-moves the rest of that connection to 8280, which is where OPCP serves `/mqtt`, and the uploads and the
-device web page follow it ([Ports and the LAN connection](../OPCP/opcp/01-discovery.md#ports-and-the-lan-connection)).
+current address and port, and the LAN session dials that port ([L-SLICER-01](#l-slicer-01)).
 
 ### Adding a printer by address
 
@@ -131,7 +129,7 @@ closes the previous one. The session URL is built from the stored address:
 | --- | --- |
 | Scheme | `wss://` when the stored address begins with `https`, otherwise `ws://` |
 | Host | The stored address's host |
-| Port | The stored address's port; without one, the printer preset's print-host port; without that, 8280. An attempt that reaches no broker on another port moves the rest of the connection to 8280 |
+| Port | The stored address's port; without one, the printer preset's print-host port; without that, 8280 ([L-SLICER-01](#l-slicer-01)) |
 | Path | `/mqtt` |
 
 The WebSocket upgrade carries `User-Agent: OrcaSlicer` and `Sec-WebSocket-Protocol: mqtt`, and no
@@ -681,6 +679,12 @@ Each entry is a behaviour of the Orca agent, or of the device layer as the Orca 
 differs from what OPCP specifies or that a Printer has to tolerate to work with OrcaSlicer. Each
 gives what is observable on the wire, its effect, and what a Printer should do about it. An entry is
 removed when the behaviour is fixed. OPCP states only the rules; these entries are OrcaSlicer's.
+
+### L-SLICER-01
+
+| Behaviour | Effect | What a Printer should do |
+| --- | --- | --- |
+| The LAN session dials the port of the stored address: the `LOCATION` port of a discovered printer or the port the user typed. Only an address without a port falls back, to the printer preset's print-host port and then 8280. | A Printer that serves its device description or identity page on a port other than 8280 is dialled there for `/mqtt`, and never connects unless it serves `/mqtt` on that port as well. | Serve the device description and the identity page on 8280 and name 8280 in `LOCATION` ([Ports and the LAN connection](../OPCP/opcp/01-discovery.md#ports-and-the-lan-connection)). |
 
 ### L-SLICER-07
 
