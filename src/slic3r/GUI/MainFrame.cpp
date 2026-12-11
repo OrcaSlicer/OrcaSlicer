@@ -19,6 +19,7 @@
 #include <memory>
 #include <set>
 #include <wx/busycursor.h>
+#include <wx/datetime.h>
 #include <cstddef>
 #include "slic3r/GUI/Project.hpp"
 #include <wx/bookctrl.h>
@@ -762,6 +763,9 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
         if (PresetUpdater* updater = wxGetApp().get_preset_updater())
             updater->stop();
 
+        // shutdown() ends an open name editor, which then reads its row; reset() deletes the rows.
+        if (ObjectList* obj_list = wxGetApp().obj_list())
+            obj_list->cancel_item_editing();
         m_plater->reset();
         this->shutdown();
         // propagate event
@@ -2078,22 +2082,31 @@ bool MainFrame::save_project_as(const wxString& filename)
     return ret;
 }
 
-void MainFrame::publish_project()
+std::string MainFrame::publish_project(const Slic3r::PublishedSelection* selection, const std::string* path, std::string* error)
 {
     if (m_plater == nullptr)
-        return;
-    // Seed the dialog from the session selection (a remembered state or a freshly loaded
-    // published 3MF); a null pointer means "fresh", keeping the dirty defaults.
-    std::vector<std::string> pending_keys;
-    std::vector<Slic3r::PublishedMaterialEntry> pending_material;
-    bool pending_legacy_process = false;
-    const bool has_prior = m_plater->get_pending_published(pending_keys, pending_material, pending_legacy_process);
-    PublishSettingsDialog dlg(this, has_prior ? &pending_keys : nullptr, has_prior ? &pending_material : nullptr,
-                              pending_legacy_process);
-    if (dlg.ShowModal() != wxID_OK)
-        return;
-    m_plater->set_pending_published(dlg.GetPublishedKeys(), dlg.GetPublishedMaterialKeys());
-    m_plater->export_published_3mf(dlg.GetPublishedKeys(), dlg.GetPublishedMaterialKeys());
+        return {};
+    Slic3r::PublishedSelection chosen;
+    if (selection == nullptr) {
+        // Seed the dialog from the session selection (a remembered state or a freshly loaded
+        // published 3MF); a null pointer means "fresh", keeping the dirty defaults.
+        std::vector<std::string> pending_keys;
+        std::vector<Slic3r::PublishedMaterialEntry> pending_material;
+        bool pending_legacy_process = false;
+        const bool has_prior = m_plater->get_pending_published(pending_keys, pending_material, pending_legacy_process);
+        PublishSettingsDialog dlg(this, has_prior ? &pending_keys : nullptr, has_prior ? &pending_material : nullptr,
+                                  pending_legacy_process);
+        if (dlg.ShowModal() != wxID_OK)
+            return {};
+        chosen.keys      = dlg.GetPublishedKeys();
+        chosen.materials = dlg.GetPublishedMaterialKeys();
+        m_plater->set_pending_published(chosen.keys, chosen.materials);
+    } else {
+        chosen = *selection;
+    }
+    if (path != nullptr)
+        return m_plater->export_published_3mf_to(*path, chosen, error) == 0 ? *path : std::string();
+    return m_plater->export_published_3mf(chosen, error);
 }
 
 bool MainFrame::can_upload() const
@@ -4794,7 +4807,12 @@ void MainFrame::get_recent_projects(boost::property_tree::wptree &tree, int imag
         boost::system::error_code ec;
         std::time_t t = boost::filesystem::last_write_time(proj, ec);
         if (!ec) {
-            std::wstring time = wxDateTime(t).FormatISOCombined(' ').ToStdWstring();
+            const wxDateTime date(t);
+            const bool       use_12h = wxGetApp().app_config->get_bool("use_12h_time_format");
+            // "YYYY-MM-DD HH:MM:SS", or "YYYY-MM-DD hh:MM AM/PM" with the 12-hour option: without the seconds,
+            // the AM/PM still fits the home page's recent-project tile.
+            std::wstring time = use_12h ? (date.FormatISODate() + " " + from_u8(format_clock_time(date.GetHour(), date.GetMinute(), true))).ToStdWstring() :
+                                          date.FormatISOCombined(' ').ToStdWstring();
             item.put(L"time", time);
             if (i <= images) {
                 auto thumbnail = m_recent_projects.GetThumbnailUrl(i);

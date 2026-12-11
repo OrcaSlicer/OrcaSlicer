@@ -72,6 +72,7 @@ class wxProgressDialog;
 namespace Slic3r {
 
 class PluginPages;
+struct PublishedSelection;
 
 namespace GUI
 {
@@ -512,8 +513,11 @@ public:
     bool can_upload() const;
     void save_project();
     bool save_project_as(const wxString& filename = wxString());
-    // Open the Publish dialog and export the selected settings as a published 3MF.
-    void publish_project();
+    // Open the Publish dialog and export the selected settings as a published 3MF. With `selection`
+    // the file is written from those settings instead, and `path` writes it without the save dialog.
+    // Returns the path written, empty when nothing was, and `error` says why when the write failed.
+    std::string publish_project(const Slic3r::PublishedSelection* selection = nullptr, const std::string* path = nullptr,
+                                std::string* error = nullptr);
 
     void        add_to_recent_projects(const wxString& filename);
     void        get_recent_projects(boost::property_tree::wptree &tree, int images);
