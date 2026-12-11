@@ -5053,6 +5053,29 @@ bool GLCanvas3D::handle_shortcut(const KeyChord& chord)
         if (wxGetApp().mainframe->is_printer_view())
             wxGetApp().mainframe->load_printer_url();
         break;
+    case Shortcut::GizmoCycleNext:
+    case Shortcut::GizmoCyclePrevious:
+    case Shortcut::GizmoGroupNext:
+    case Shortcut::GizmoGroupPrevious:
+        if (!m_gizmos.cycle_gizmo(shortcut == Shortcut::GizmoGroupNext || shortcut == Shortcut::GizmoGroupPrevious,
+                                  shortcut == Shortcut::GizmoCycleNext || shortcut == Shortcut::GizmoGroupNext))
+            return false;
+        // The first time the default key is used, say what it did and that the other directions can have keys.
+        if (AppConfig* config = wxGetApp().app_config; !wxGetApp().shortcuts().is_customized(shortcut) && !config->get_bool("gizmo_cycle_hint_shown")) {
+            config->set_bool("gizmo_cycle_hint_shown", true);
+            wxGetApp().plater()->get_notification_manager()->push_notification(
+                NotificationType::CustomNotification, NotificationManager::NotificationLevel::RegularNotificationLevel,
+                // TRN %1% is a key, such as Shift+Space.
+                format(_u8L("%1% opens the next tool in the open tool's group, or the next tool on the gizmo bar. Separate keys "
+                            "can be set for the previous tool and for jumping between groups."),
+                       wxGetApp().shortcuts().display(shortcut)) + " ",
+                _u8L("Change the keys"), [](wxEvtHandler*) {
+                    wxGetApp().CallAfter([] { wxGetApp().keyboard_shortcuts(ShortcutContext::Plater); });
+                    return true;
+                });
+        }
+        m_dirty = true;
+        break;
     case Shortcut::KeyboardShortcuts: post_event(SimpleEvent(EVT_GLCANVAS_QUESTION_MARK)); break;
     case Shortcut::ToggleGcodeWindow:
         wxGetApp().toggle_show_gcode_window();

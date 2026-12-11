@@ -691,6 +691,23 @@ bool GLGizmosManager::open_gizmo_by_shortcut(Shortcut shortcut)
     return open_gizmo(EType(it - m_gizmos.begin()));
 }
 
+bool GLGizmosManager::cycle_gizmo(bool between_groups, bool forward)
+{
+    if (!m_enabled || m_current == Undefined || m_parent.get_canvas_type() == GLCanvas3D::CanvasAssembleView)
+        return false;
+
+    // The text tool adds a text part when the selection has none, so the cycle never opens it.
+    std::set<std::string> cannot_open{gizmo_id(Emboss)};
+    for (const EType type : m_bar_types)
+        if (static_cast<size_t>(type) < m_gizmos.size() && !m_gizmos[type]->is_activable())
+            cannot_open.insert(gizmo_id(type));
+    // A gizmo can still refuse to open, so try the next one until one does.
+    for (const std::string& id : bar_cycle_order(get_bar_slots(), gizmo_id(m_current), between_groups, forward, cannot_open))
+        if (const EType type = gizmo_type_of(id); type != Undefined && open_gizmo(type) && m_current == type)
+            return true;
+    return false;
+}
+
 bool GLGizmosManager::on_delete_key()
 {
     const bool processed = (m_current == Cut || m_current == Measure || m_current == Assembly) && gizmo_event(SLAGizmoEventType::Delete);
