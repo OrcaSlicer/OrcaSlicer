@@ -244,8 +244,8 @@ void AMSMaterialsSetting::create()
     m_button_close->Bind(wxEVT_BUTTON, &AMSMaterialsSetting::on_select_close, this);
 
     m_sizer_button->Add(m_wiki_ctrl, 0, wxALIGN_CENTER | wxRIGHT, FromDIP(10));
+    m_sizer_button->Add(m_button_reset  , 0, wxALIGN_CENTER | wxRIGHT, FromDIP(20));
     m_sizer_button->AddStretchSpacer();
-    m_sizer_button->Add(m_button_reset  , 0, wxALIGN_CENTER | wxRIGHT, FromDIP(10));
     m_sizer_button->Add(m_button_confirm, 0, wxALIGN_CENTER | wxRIGHT, FromDIP(10));
     m_sizer_button->Add(m_button_close  , 0, wxALIGN_CENTER, 0);
 
@@ -317,6 +317,8 @@ void AMSMaterialsSetting::create()
 
 void AMSMaterialsSetting::create_panel_normal(wxWindow* parent)
 {
+    parent->SetBackgroundColour(*wxWHITE);
+
     auto sizer = new wxBoxSizer(wxVERTICAL);
 
     wxBoxSizer* m_sizer_filament = new wxBoxSizer(wxHORIZONTAL);
@@ -477,6 +479,8 @@ void AMSMaterialsSetting::create_panel_normal(wxWindow* parent)
 
 void AMSMaterialsSetting::create_panel_kn(wxWindow* parent)
 {
+    parent->SetBackgroundColour(*wxWHITE);
+
     auto sizer = new wxBoxSizer(wxVERTICAL);
     auto cali_title_sizer = new wxBoxSizer(wxVERTICAL);
     // title
