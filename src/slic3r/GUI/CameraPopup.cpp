@@ -76,10 +76,23 @@ CameraPopup::CameraPopup(wxWindow *parent)
     m_panel->Bind(wxEVT_PAINT, [this](wxPaintEvent& evt) {
         if(!m_panel)
             return;
+
         wxPaintDC dc(m_panel);
-        dc.SetPen(wxPen(StateColor::darkModeColorFor(wxColour("#009688")), m_panel->FromDIP(3)));
+        int pen_w = std::max(2, m_panel->FromDIP(2));
+        if (pen_w % 2 != 0)
+            pen_w++; // Prevent 1px asymmetry on 125%/150% DPI scaling
+
+        int half_pen = pen_w / 2;
+        wxSize sz = m_panel->GetClientSize();
+
+        if (sz.x <= pen_w || sz.y <= pen_w)
+            return;
+
+        dc.SetPen(wxPen(StateColor::darkModeColorFor(wxColour("#009688")), pen_w));
         dc.SetBrush(*wxTRANSPARENT_BRUSH);
-        dc.DrawRoundedRectangle(0, 0, m_panel->GetSize().x, m_panel->GetSize().y, 0);
+
+        // +1 accounts for wxDC's exclusive right/bottom boundary
+        dc.DrawRoundedRectangle(half_pen, half_pen, sz.x - pen_w + 1, sz.y - pen_w + 1, 0);
     });
 
     main_sizer = new wxBoxSizer(wxVERTICAL);
