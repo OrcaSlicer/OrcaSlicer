@@ -423,6 +423,22 @@ TEST_CASE("Filament slots are independent of the printer's extruder count", "[Pr
     }
 }
 
+// Mixed filament slots sit after the physical ones, and their preset is whatever was last when the mix was made.
+TEST_CASE("A new filament slot copies the last physical filament, not a mixed one", "[Preset][Bundle][Regression]")
+{
+    PresetBundle bundle;
+    add_inmemory_preset(bundle.filaments, "PLA A");
+    add_inmemory_preset(bundle.filaments, "PLA B");
+    bundle.filament_presets = {"PLA A", "PLA B", "PLA A"};
+    bundle.project_config.option<ConfigOptionStrings>("filament_colour")->values = {"#FF0000", "#00FF00", "#808000"};
+    bundle.project_config.option<ConfigOptionBools>("filament_is_mixed", true)->values = {false, false, true};
+
+    bundle.set_num_filaments(4);
+
+    REQUIRE(bundle.filament_presets.size() == 4);
+    CHECK(bundle.filament_presets[3] == "PLA B");
+}
+
 TEST_CASE("A preset bundle builds its full config before its presets load", "[Preset][Bundle][Regression]")
 {
     PresetBundle bundle;
@@ -1372,6 +1388,32 @@ TEST_CASE("A project's edited process missing locally loads over its system pare
     REQUIRE(edited.name == "System Process");
     CHECK_THAT(edited.config.opt_float("layer_height"), Catch::Matchers::WithinAbs(0.28, 1e-6));
     CHECK(edited.config.option<ConfigOptionStrings>("compatible_printers")->values.empty());
+}
+
+TEST_CASE("A Bambu Studio project's Global monotonic line loads as Monotonic line with global fill", "[Preset][Bundle]")
+{
+    const bool top = GENERATE(true, false);
+    CAPTURE(top);
+    const std::string side  = top ? "top" : "bottom";
+    const std::string other = top ? "bottom" : "top";
+
+    PresetBundle bundle;
+    Preset      &parent = add_inmemory_preset(bundle.prints, "System Process");
+    parent.is_system    = true;
+
+    DynamicPrintConfig config = published_pla_file_config();
+    config.set_deserialize_strict(side + "_surface_pattern", "globalmonotonicline");
+    config.opt_string("print_settings_id", true) = "Their Process";
+    config.set_key_value("inherits_group", new ConfigOptionStrings({"System Process", "", ""}));
+    config.set_key_value("different_settings_to_system", new ConfigOptionStrings({side + "_surface_pattern", "", ""}));
+    Preset::normalize(config);
+    bundle.load_config_model("test.3mf", std::move(config));
+
+    const Preset &edited = bundle.prints.get_edited_preset();
+    REQUIRE(edited.name == "System Process");
+    CHECK(edited.config.opt_enum<InfillPattern>(side + "_surface_pattern") == ipMonotonicLine);
+    CHECK(edited.config.opt_bool(side + "_surface_global_fill"));
+    CHECK_FALSE(edited.config.opt_bool(other + "_surface_global_fill"));
 }
 
 TEST_CASE("A project's edited filament keeps the preset's compatible printers and processes", "[Preset][Bundle][Regression]")
