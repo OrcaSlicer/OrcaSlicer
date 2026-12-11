@@ -347,6 +347,7 @@ static t_config_enum_values s_keys_map_InfillPattern {
     { "tpmsfk", ipTpmsFK },
     { "gyroid", ipGyroid },
     { "concentric", ipConcentric },
+    { "contourconcentric", ipContourConcentric },
     { "spiralinset", ipSpiralInset },
     { "hilbertcurve", ipHilbertCurve },
     { "archimedeanchords", ipArchimedeanChords },
@@ -1987,6 +1988,15 @@ void PrintConfigDef::init_fff_params()
     def->tooltip = L("Use only one wall on first layer, to give more space to the bottom infill pattern.");
     def->set_default_value(new ConfigOptionBool(false));
 
+    def = this->add("only_one_wall_bottom", coBool);
+    def->label = L("Only one wall on bottom surfaces");
+    def->category = L("Quality");
+    def->tooltip = L("Use only one wall on bottom surfaces above the first layer, such as the underside of a part or a ledge printed on "
+                     "supports, to give more space to the bottom infill pattern. Overhangs printed without supports lose their inner walls "
+                     "too.\n\nBottom surfaces narrower than the one wall threshold keep their walls.");
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionBool(false));
+
     def = this->add("extra_perimeters_on_overhangs", coBool);
     def->label = L("Extra perimeters on overhangs");
     def->category = L("Quality");
@@ -2663,6 +2673,7 @@ void PrintConfigDef::init_fff_params()
     def->enum_values.push_back("rectilinear");
     def->enum_values.push_back("alignedrectilinear");
     def->enum_values.push_back("concentric");
+    def->enum_values.push_back("contourconcentric");
     def->enum_values.push_back("spiralinset");
     def->enum_values.push_back("hilbertcurve");
     def->enum_values.push_back("archimedeanchords");
@@ -2672,6 +2683,7 @@ void PrintConfigDef::init_fff_params()
     def->enum_labels.push_back(L("Rectilinear"));
     def->enum_labels.push_back(L("Aligned Rectilinear"));
     def->enum_labels.push_back(L("Concentric"));
+    def->enum_labels.push_back(L("Contour Concentric"));
     def->enum_labels.push_back(L("Spiral Inset"));
     def->enum_labels.push_back(L("Hilbert Curve"));
     def->enum_labels.push_back(L("Archimedean Chords"));
@@ -2731,6 +2743,47 @@ void PrintConfigDef::init_fff_params()
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionEnum<TopSurfaceExpansionDirection>(TopSurfaceExpansionDirection::InwardAndOutward));
 
+    def = this->add("bottom_surface_expansion", coFloat);
+    def->label = L("Bottom surface expansion");
+    def->category = L("Strength");
+    def->tooltip = L("Expands the bottom surfaces above the first layer, bridges included, by this distance to connect distinct bottom surfaces and fill gaps.\n"
+                     "Useful for cases where a bottom surface is interrupted by the part it rests on, such as a plate printed over posts. "
+                     "Expanding it lets the bottom or bridge infill run across the posts as one continuous layer, anchored on them.\n"
+                     "A bottom surface never grows into a top surface.");
+    def->sidetext = L("mm");
+    def->min = 0;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(0));
+
+    def = this->add("bottom_surface_expansion_margin", coFloat);
+    def->label = L("Bottom expansion wall margin");
+    def->category = L("Strength");
+    def->tooltip = L("Using “Bottom surface expansion” may cause a surface that did not previously touch the model's outer walls to now do so.\n"
+                     "This can cause contraction marks on the outer walls.\n"
+                     "By adding a small margin, this contraction will not occur directly on the walls, thereby preventing a visible mark.");
+    def->sidetext = L("mm");
+    def->min = 0;
+    def->max = 10;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(0));
+
+    def = this->add("bottom_surface_expansion_direction", coEnum);
+    def->label = L("Bottom expansion direction");
+    def->category = L("Strength");
+    def->tooltip = L("Direction in which the bottom surface expansion grows.\n"
+                     " - Inward grows into the holes and gaps left by the parts a bottom surface rests on, such as posts under a plate.\n"
+                     " - Outward grows the outer edge of the surface further over the part it rests on, connecting surfaces that part separates.\n"
+                     " - Inward and Outward does both.");
+    def->enum_keys_map = &ConfigOptionEnum<TopSurfaceExpansionDirection>::get_enum_values();
+    def->enum_values.push_back("inward_and_outward");
+    def->enum_values.push_back("inward");
+    def->enum_values.push_back("outward");
+    def->enum_labels.push_back(L("Inward and Outward"));
+    def->enum_labels.push_back(L("Inward"));
+    def->enum_labels.push_back(L("Outward"));
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionEnum<TopSurfaceExpansionDirection>(TopSurfaceExpansionDirection::InwardAndOutward));
+
     def = this->add("bottom_surface_pattern", coEnum);
     def->label = L("Bottom surface pattern");
     def->category = L("Strength");
@@ -2755,7 +2808,7 @@ void PrintConfigDef::init_fff_params()
     def->label = L("Top surface fill order");
     def->category = L("Strength");
     def->tooltip = L("Direction in which top surfaces are filled when using a center-based pattern "
-                     "(Concentric, Spiral Inset, Archimedean Chords, Octagram Spiral).\n"
+                     "(Concentric, Contour Concentric, Spiral Inset, Archimedean Chords, Octagram Spiral).\n"
                      "Outward starts at the center of the surface, so any excess material is pushed "
                      "towards the edge where it is least visible. Inward starts at the edge and ends "
                      "with the tight curves at the center.\n"
@@ -2774,7 +2827,7 @@ void PrintConfigDef::init_fff_params()
     def->label = L("Bottom surface fill order");
     def->category = L("Strength");
     def->tooltip = L("Direction in which bottom surfaces are filled when using a center-based pattern "
-                     "(Concentric, Spiral Inset, Archimedean Chords, Octagram Spiral).\n"
+                     "(Concentric, Contour Concentric, Spiral Inset, Archimedean Chords, Octagram Spiral).\n"
                      "Inward starts each surface with the wider outer curves, which improves first layer "
                      "adhesion on build plates where the tight curves at the center may not stick. "
                      "Outward starts at the center, pushing any excess material towards the edge.\n"
@@ -2784,6 +2837,28 @@ void PrintConfigDef::init_fff_params()
     def->enum_labels = def_top_fill_order->enum_labels;
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionEnum<SurfaceFillOrder>(SurfaceFillOrder::Default));
+
+    def = this->add("top_surface_global_fill", coBool);
+    def->label = L("Top surface global fill");
+    def->category = L("Strength");
+    def->tooltip = L("Fills each top surface in a single sweep across its holes, instead of filling the areas around the "
+                     "holes one after the other. This avoids a visible line where those areas meet, but the extra travel "
+                     "takes longer.\n"
+                     "Available for the Monotonic line, Rectilinear, Aligned Rectilinear, Contour Concentric, "
+                     "Archimedean Chords and Octagram Spiral patterns. The Outward and Inward fill orders already print this way.");
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionBool(false));
+
+    def = this->add("bottom_surface_global_fill", coBool);
+    def->label = L("Bottom surface global fill");
+    def->category = L("Strength");
+    def->tooltip = L("Fills each bottom surface in a single sweep across its holes, instead of filling the areas around the "
+                     "holes one after the other. This avoids a visible line where those areas meet, but the extra travel "
+                     "takes longer.\n"
+                     "Available for the Monotonic line, Rectilinear, Aligned Rectilinear, Contour Concentric, "
+                     "Archimedean Chords and Octagram Spiral patterns. The Outward and Inward fill orders already print this way.");
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionBool(false));
 
 	def                = this->add("internal_solid_infill_pattern", coEnum);
     def->label         = L("Internal solid infill pattern");
@@ -5651,17 +5726,19 @@ void PrintConfigDef::init_fff_params()
     def->set_default_value(new ConfigOptionBool(false));
 
     def = this->add("small_area_infill_flow_compensation_model", coStrings);
+    def->gui_type = ConfigOptionDef::GUIType::curve;
     def->label = L("Flow Compensation Model");
     def->tooltip = L(
         "Flow Compensation Model, used to adjust the flow for small infill "
-        "areas. The model is expressed as a comma separated pair of values for "
-        "extrusion length and flow correction factor. Each pair is on a "
-        "separate line, followed by a semicolon, in the following format: \"1.234, 5.678;\"");
+        "areas. The model is a curve through points, each a pair of an "
+        "extrusion length in mm and a flow correction factor. An extrusion "
+        "gets the factor the curve gives for its length. The points are "
+        "edited on a graph or in a table in the editor that the button opens.");
     def->mode = comAdvanced;
     def->gui_flags = "serialized";
+    // Edited in a dialog, not in a text box. Still marked as multi-line text for
+    // scripts/orca_profile_tool.py, which reads this mark from this file.
     def->multiline = true;
-    def->full_width = true;
-    def->height = 15;
     def->set_default_value(new ConfigOptionStrings{"0,0", "\n0.2,0.4444", "\n0.4,0.6145", "\n0.6,0.7059", "\n0.8,0.7619", "\n1.5,0.8571", "\n2,0.8889", "\n3,0.9231", "\n5,0.9520", "\n10,1"});
 
     def = this->add("has_scarf_joint_seam", coBool);
@@ -10165,6 +10242,9 @@ void PrintConfigDef::handle_legacy(t_config_option_key &opt_key, std::string &va
         }
     } else if (opt_key == "overhang_fan_threshold" && value == "5%") {
         value = "10%";
+    } else if ((opt_key == "top_surface_pattern" || opt_key == "bottom_surface_pattern" || opt_key == "internal_solid_infill_pattern") &&
+               value == "globalmonotonicline") { // Bambu Studio
+        value = "monotonicline";
     } else if( opt_key == "wall_infill_order" ) {
         if (value == "inner wall/outer wall/infill" || value == "infill/inner wall/outer wall") {
             opt_key = "wall_sequence";

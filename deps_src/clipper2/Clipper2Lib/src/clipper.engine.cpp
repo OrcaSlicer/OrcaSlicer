@@ -1,54 +1,22 @@
 /*******************************************************************************
 * Author    :  Angus Johnson                                                   *
-* Date      :  5 November 2025                                                 *
+* Date      :  21 February 2026                                                *
 * Website   :  https://www.angusj.com                                          *
-* Copyright :  Angus Johnson 2010-2025                                         *
+* Copyright :  Angus Johnson 2010-2026                                         *
 * Purpose   :  This is the main polygon clipping module                        *
 * License   :  https://www.boost.org/LICENSE_1_0.txt                           *
 *******************************************************************************/
 
 #include "clipper2/clipper.engine.h"
 #include "clipper2/clipper.h"
-#include <limits>
+#include <cassert>
 #include <stdexcept>
-#include <new>
-#include <oneapi/tbb/scalable_allocator.h>
+#include <cmath>
+#include <type_traits>
 
-// https://github.com/AngusJohnson/Clipper2/discussions/334
-// #discussioncomment-4248602
-#if defined(_MSC_VER) && ( defined(_M_AMD64) || defined(_M_X64) )
-#include <xmmintrin.h>
-#include <emmintrin.h>
-#define fmin(a,b) _mm_cvtsd_f64(_mm_min_sd(_mm_set_sd(a),_mm_set_sd(b)))
-#define fmax(a,b) _mm_cvtsd_f64(_mm_max_sd(_mm_set_sd(a),_mm_set_sd(b)))
-#define nearbyint(a) _mm_cvtsd_si64(_mm_set_sd(a)) /* Note: expression type is (int64_t) */
-#endif
+CLIPPER2_NO_FP_CONTRACT
 
-#ifdef USINGZ
-namespace Clipper2Lib_Z {
-#else
 namespace Clipper2Lib {
-#endif
-
-  // Orca: tbbmalloc scales far better than the default heap when all slicing threads clip at once.
-  static void* NodeAlloc(size_t size)
-  {
-    if (void* p = scalable_malloc(size)) return p;
-    throw std::bad_alloc();
-  }
-
-#define CLIPPER2_DEFINE_NODE_ALLOCATOR(T) \
-  void* T::operator new(size_t size) { return NodeAlloc(size); } \
-  void T::operator delete(void* ptr) noexcept { scalable_free(ptr); } \
-  void* T::operator new[](size_t size) { return NodeAlloc(size); } \
-  void T::operator delete[](void* ptr) noexcept { scalable_free(ptr); }
-  CLIPPER2_DEFINE_NODE_ALLOCATOR(Vertex)
-  CLIPPER2_DEFINE_NODE_ALLOCATOR(OutPt)
-  CLIPPER2_DEFINE_NODE_ALLOCATOR(OutRec)
-  CLIPPER2_DEFINE_NODE_ALLOCATOR(Active)
-  CLIPPER2_DEFINE_NODE_ALLOCATOR(LocalMinima)
-  CLIPPER2_DEFINE_NODE_ALLOCATOR(PolyPath)
-#undef CLIPPER2_DEFINE_NODE_ALLOCATOR
 
   static const Rect64 invalid_rect = Rect64(false);
 
@@ -74,13 +42,13 @@ namespace Clipper2Lib {
   };
 
   struct LocMinSorter {
-    inline bool operator()(const LocalMinima_ptr& locMin1,
-      const LocalMinima_ptr& locMin2)
+    inline bool operator()(const LocalMinima& locMin1,
+      const LocalMinima& locMin2)
     {
-      if (locMin2->vertex->pt.y != locMin1->vertex->pt.y)
-        return locMin2->vertex->pt.y < locMin1->vertex->pt.y;
-      else
-        return locMin2->vertex->pt.x > locMin1->vertex->pt.x;
+      if (locMin2.vertex->pt.y != locMin1.vertex->pt.y)
+        return locMin2.vertex->pt.y < locMin1.vertex->pt.y;
+
+      return locMin2.vertex->pt.x > locMin1.vertex->pt.x;
     }
   };
 
@@ -155,7 +123,7 @@ namespace Clipper2Lib {
   {
     if ((currentY == ae.top.y) || (ae.top.x == ae.bot.x)) return ae.top.x;
     else if (currentY == ae.bot.y) return ae.bot.x;
-    else return ae.bot.x + static_cast<int64_t>(nearbyint(ae.dx * (currentY - ae.bot.y)));
+    else return ae.bot.x + RoundToInt64(ae.dx * (currentY - ae.bot.y));
     // nb: std::nearbyint (or std::round) substantially *improves* performance here
     // as it greatly improves the likelihood of edge adjacency in ProcessIntersectList().
   }
@@ -220,25 +188,6 @@ namespace Clipper2Lib {
   }
 
 
-  inline Active* ExtractFromSEL(Active* ae)
-  {
-    Active* res = ae->next_in_sel;
-    if (res)
-      res->prev_in_sel = ae->prev_in_sel;
-    ae->prev_in_sel->next_in_sel = res;
-    return res;
-  }
-
-
-  inline void Insert1Before2InSEL(Active* ae1, Active* ae2)
-  {
-    ae1->prev_in_sel = ae2->prev_in_sel;
-    if (ae1->prev_in_sel)
-      ae1->prev_in_sel->next_in_sel = ae1;
-    ae1->next_in_sel = ae2;
-    ae2->prev_in_sel = ae1;
-  }
-
   inline bool IsMaxima(const Vertex& v)
   {
     return ((v.flags & VertexFlags::LocalMax) != VertexFlags::Empty);
@@ -290,10 +239,10 @@ namespace Clipper2Lib {
     return nullptr;
   }
 
-  inline int PointCount(OutPt* op)
+  inline size_t PointCount(OutPt* op)
   {
     OutPt* op2 = op;
-    int cnt = 0;
+    size_t cnt = 0;
     do
     {
       op2 = op2->next;
@@ -302,47 +251,21 @@ namespace Clipper2Lib {
     return cnt;
   }
 
-  inline OutPt* DuplicateOp(OutPt* op, bool insert_after)
-  {
-    OutPt* result = new OutPt(op->pt, op->outrec);
-    if (insert_after)
-    {
-      result->next = op->next;
-      result->next->prev = result;
-      result->prev = op;
-      op->next = result;
-    }
-    else
-    {
-      result->prev = op->prev;
-      result->prev->next = result;
-      result->next = op;
-      op->prev = result;
-    }
-    return result;
-  }
+  // OutPts belong to the clipper's arena, so disposing of them only unlinks them
 
   inline OutPt* DisposeOutPt(OutPt* op)
   {
     OutPt* result = op->next;
     op->prev->next = op->next;
     op->next->prev = op->prev;
-    delete op;
     return result;
   }
 
 
   inline void DisposeOutPts(OutRec* outrec)
   {
-    OutPt* op = outrec->pts;
-    op->prev->next = nullptr;
-    while (op)
-    {
-      OutPt* tmp = op;
-      op = op->next;
-      delete tmp;
-    };
     outrec->pts = nullptr;
+    outrec->is_disposed = true;
   }
 
 
@@ -449,7 +372,7 @@ namespace Clipper2Lib {
     return !testOwner;
   }
 
-  inline void UncoupleOutRec(Active ae)
+  inline void UncoupleOutRec(const Active& ae)
   {
     OutRec* outrec = ae.outrec;
     if (!outrec) return;
@@ -505,11 +428,168 @@ namespace Clipper2Lib {
   inline void SetOwner(OutRec* outrec, OutRec* new_owner)
   {
     //precondition1: new_owner is never null
-    new_owner->owner = GetRealOutRec(new_owner->owner);
+    OutRec* owner = GetRealOutRec(new_owner->owner);
+
+    if (owner != new_owner->owner)
+    {
+      new_owner->owner = owner;
+      new_owner->is_sweep_ring = false;
+    }
+
     OutRec* tmp = new_owner;
+
     while (tmp && tmp != outrec) tmp = tmp->owner;
-    if (tmp) new_owner->owner = outrec->owner;
+
+    if (tmp)
+    {
+      new_owner->owner = outrec->owner;
+      new_owner->is_sweep_ring = false;
+    }
+
     outrec->owner = new_owner;
+  }
+
+  int StripeIndex::YToStripe(int64_t y) const
+  {
+    const int64_t s = (y - y_min_) / stripe_height_;
+
+    if (s < 0) return 0;
+    if (s >= stripe_count_) return stripe_count_ - 1;
+
+    return static_cast<int>(s);
+  }
+
+  void StripeIndex::Build(std::vector<StripeEdge>&& edges)
+  {
+    edges_ = std::move(edges);
+    stripes_.clear();
+
+    if (edges_.empty())
+    {
+      y_min_ = 0;
+      stripe_height_ = 1;
+      stripe_count_ = 1;
+      return;
+    }
+
+    y_min_ = edges_[0].a.y;
+    int64_t y_max = edges_[0].a.y;
+
+    for (const StripeEdge& e : edges_)
+    {
+      y_min_ = std::min(y_min_, std::min(e.a.y, e.b.y));
+      y_max = std::max(y_max, std::max(e.a.y, e.b.y));
+    }
+
+    // Brute force calls every point outside a zero-height ring, even one on the ring,
+    // so decline it rather than answer IsOn.
+    if (y_max == y_min_)
+    {
+      edges_.clear();
+      return;
+    }
+
+    stripe_count_ = static_cast<int>(std::sqrt(static_cast<double>(edges_.size())));
+    if (stripe_count_ < 1) stripe_count_ = 1;
+    if (stripe_count_ > 65536) stripe_count_ = 65536;
+
+    stripe_height_ = (y_max - y_min_ + stripe_count_ - 1) / stripe_count_;
+
+    // Decline rings whose edges each span many stripes (tall "comb" edges); indexing
+    // loses to brute force there. Empty edges_ signals the fallback to callers.
+    int64_t total_refs = 0;
+
+    for (const StripeEdge& e : edges_)
+      total_refs += YToStripe(std::max(e.a.y, e.b.y)) - YToStripe(std::min(e.a.y, e.b.y)) + 1;
+
+    if (total_refs > static_cast<int64_t>(edges_.size()) * 8)
+    {
+      edges_.clear();
+      return;
+    }
+
+    stripes_.resize(stripe_count_);
+
+    for (size_t i = 0; i < edges_.size(); ++i)
+    {
+      const StripeEdge& e = edges_[i];
+      const int s_min = YToStripe(std::min(e.a.y, e.b.y));
+      const int s_max = YToStripe(std::max(e.a.y, e.b.y));
+
+      for (int s = s_min; s <= s_max; ++s)
+        stripes_[s].push_back(static_cast<int32_t>(i));
+    }
+  }
+
+  void StripeIndex::BuildFromPath(const Path64& path)
+  {
+    std::vector<StripeEdge> edges;
+
+    if (path.size() >= 3)
+    {
+      edges.reserve(path.size());
+
+      for (size_t i = 0, j = path.size() - 1; i < path.size(); j = i++)
+        if (path[j].x != path[i].x || path[j].y != path[i].y)
+          edges.push_back({ path[j], path[i] });
+    }
+
+    Build(std::move(edges));
+  }
+
+  void StripeIndex::BuildFromRing(const OutPt* op)
+  {
+    std::vector<StripeEdge> edges;
+
+    if (op && op->next != op && op->prev != op->next)
+    {
+      const OutPt* cur = op;
+
+      do
+      {
+        const OutPt* nxt = cur->next;
+
+        if (cur->pt.x != nxt->pt.x || cur->pt.y != nxt->pt.y)
+          edges.push_back({ cur->pt, nxt->pt });
+
+        cur = nxt;
+      } while (cur != op);
+    }
+
+    Build(std::move(edges));
+  }
+
+  PointInPolygonResult StripeIndex::PointInPolygon(const Point64& pt) const
+  {
+    if (edges_.empty()) return PointInPolygonResult::IsOutside;
+
+    const std::vector<int32_t>& stripe = stripes_[YToStripe(pt.y)];
+    bool inside = false;
+
+    for (int32_t idx : stripe)
+    {
+      const StripeEdge& e = edges_[idx];
+
+      // Skip edges that cannot meet the rightward ray.
+      if ((e.a.y < pt.y && e.b.y < pt.y) || (e.a.y > pt.y && e.b.y > pt.y) ||
+        (e.a.x < pt.x && e.b.x < pt.x))
+        continue;
+
+      const int cross = CrossProductSign(e.a, e.b, pt);
+
+      // The skip above already bounds pt.y and the upper x, so on-segment needs only the lower x.
+      if (cross == 0 && pt.x >= std::min(e.a.x, e.b.x))
+        return PointInPolygonResult::IsOn;
+
+      // Half-open crossing so horizontal edges never affect parity (IsOn only).
+      if ((e.a.y > pt.y) != (e.b.y > pt.y))
+      {
+        if (e.b.y > pt.y ? cross > 0 : cross < 0)
+          inside = !inside;
+      }
+    }
+
+    return inside ? PointInPolygonResult::IsInside : PointInPolygonResult::IsOutside;
   }
 
   static PointInPolygonResult PointInOpPolygon(const Point64& pt, OutPt* op)
@@ -625,6 +705,50 @@ namespace Clipper2Lib {
     return Path2ContainsPath1(GetCleanPath(op1), GetCleanPath(op2)); // (#973)
   }
 
+  // Path2ContainsPath1 variant using a StripeIndex cached on the owner. Small owners
+  // and the ambiguity fallback defer to the brute-force overload, so results match.
+  static bool Path2ContainsPath1Indexed(OutPt* op1, OutRec* owner, size_t index_threshold)
+  {
+    if (owner->path.size() <= index_threshold)
+      return Path2ContainsPath1(op1, owner->pts);
+
+    if (!owner->pip_index)
+    {
+      // Build into a local first so a throw cannot cache a partial index.
+      auto index = std::make_unique<StripeIndex>();
+      index->BuildFromRing(owner->pts);
+      owner->pip_index = std::move(index);
+    }
+
+    // Empty means the index declined this ring (see StripeIndex::Build).
+    if (owner->pip_index->Empty())
+      return Path2ContainsPath1(op1, owner->pts);
+
+    PointInPolygonResult pip = PointInPolygonResult::IsOn;
+    OutPt* op = op1;
+
+    do
+    {
+      switch (owner->pip_index->PointInPolygon(op->pt))
+      {
+      case PointInPolygonResult::IsOutside:
+        if (pip == PointInPolygonResult::IsOutside) return false;
+        pip = PointInPolygonResult::IsOutside;
+        break;
+      case PointInPolygonResult::IsInside:
+        if (pip == PointInPolygonResult::IsInside) return true;
+        pip = PointInPolygonResult::IsInside;
+        break;
+      default: break;
+      }
+
+      op = op->next;
+    } while (op != op1);
+
+    // ambiguous, defer to the exact cleaned-path test
+    return Path2ContainsPath1(GetCleanPath(op1), GetCleanPath(owner->pts)); // (#973)
+  }
+
   void AddLocMin(LocalMinimaList& list,
     Vertex& vert, PathType polytype, bool is_open)
   {
@@ -632,7 +756,7 @@ namespace Clipper2Lib {
     if ((VertexFlags::LocalMin & vert.flags) != VertexFlags::Empty) return;
 
     vert.flags = (vert.flags | VertexFlags::LocalMin);
-    list.emplace_back(std::make_unique <LocalMinima>(&vert, polytype, is_open));
+    list.emplace_back(&vert, polytype, is_open);
   }
 
   void AddPaths_(const Paths64& paths, PathType polytype, bool is_open,
@@ -644,7 +768,7 @@ namespace Clipper2Lib {
         {return a + path.size(); });
     if (total_vertex_count == 0) return;
 
-    Vertex* vertices = new Vertex[total_vertex_count], * v = vertices;
+    Vertex* allVertices = new Vertex[total_vertex_count], * v = allVertices;
     for (const Path64& path : paths)
     {
       //for each path create a circular double linked list of vertices
@@ -736,21 +860,12 @@ namespace Clipper2Lib {
       }
     } // end processing current path
 
-    vertexLists.emplace_back(vertices);
+    vertexLists.emplace_back(allVertices);
   }
 
   //------------------------------------------------------------------------------
   // ReuseableDataContainer64 methods ...
   //------------------------------------------------------------------------------
-
-  void ReuseableDataContainer64::AddLocMin(Vertex& vert, PathType polytype, bool is_open)
-  {
-    //make sure the vertex is added only once ...
-    if ((VertexFlags::LocalMin & vert.flags) != VertexFlags::Empty) return;
-
-    vert.flags = (vert.flags | VertexFlags::LocalMin);
-    minima_list_.emplace_back(std::make_unique <LocalMinima>(&vert, polytype, is_open));
-  }
 
   void ReuseableDataContainer64::AddPaths(const Paths64& paths,
     PathType polytype, bool is_open)
@@ -771,32 +886,71 @@ namespace Clipper2Lib {
   }
 
   //------------------------------------------------------------------------------
+  // Arena methods ...
+  //------------------------------------------------------------------------------
+
+  // Tiny operations are fastest with a small first chunk. Chunks then double up
+  // to a limit that keeps them below the size at which malloc implementations
+  // typically map pages directly.
+  constexpr size_t first_arena_chunk_size = 512;
+  constexpr size_t max_arena_chunk_size = 64 * 1024;
+
+  void Arena::AddChunk(size_t min_free_size)
+  {
+    // the header is padded so payloads have the same alignment as operator new
+    constexpr size_t header_size =
+      (sizeof(Chunk) + alignof(std::max_align_t) - 1) & ~(alignof(std::max_align_t) - 1);
+    size_t chunk_size = chunks_ ?
+      std::min(2 * chunks_->size, max_arena_chunk_size) : first_arena_chunk_size;
+    chunk_size = std::max(chunk_size, header_size + min_free_size);
+    char* mem = static_cast<char*>(::operator new(chunk_size));
+    chunks_ = new (mem) Chunk{ chunks_, chunk_size };
+    front_ = mem + header_size;
+    back_ = mem + chunk_size;
+  }
+
+  void Arena::Release()
+  {
+    while (chunks_)
+    {
+      Chunk* prev = chunks_->prev;
+      ::operator delete(chunks_);
+      chunks_ = prev;
+    }
+
+    front_ = nullptr;
+    back_ = nullptr;
+  }
+
+  //------------------------------------------------------------------------------
   // ClipperBase methods ...
   //------------------------------------------------------------------------------
+
+  // the arena doesn't run destructors, DisposeAllOutRecs destroys the OutRecs itself
+  static_assert(std::is_trivially_destructible<OutPt>::value &&
+    std::is_trivially_destructible<Active>::value, "arena objects must be trivially destructible");
 
   ClipperBase::~ClipperBase()
   {
     Clear();
   }
 
-  void ClipperBase::DeleteEdges(Active*& e)
-  {
-    while (e)
-    {
-      Active* e2 = e;
-      e = e->next_in_ael;
-      delete e2;
-    }
-  }
-
   void ClipperBase::CleanUp()
   {
-    DeleteEdges(actives_);
+    actives_ = nullptr;
+    free_actives_ = nullptr;
     scanline_list_ = std::priority_queue<int64_t>();
     intersect_nodes_.clear();
+    sel_order_.clear();
     DisposeAllOutRecs();
     horz_seg_list_.clear();
     horz_join_list_.clear();
+#ifdef USINGZ
+    collect_crossing_ops_ = false;
+    crossing_ops_.clear();
+#endif
+    arena_.Release();
+    sweep_bands_.clear();
   }
 
 
@@ -817,19 +971,8 @@ namespace Clipper2Lib {
       std::stable_sort(minima_list_.begin(), minima_list_.end(), LocMinSorter()); //#594
       minima_list_sorted_ = true;
     }
-    // Orca: PopScanline() returns each pending y once, however many times it was inserted, so only the
-    // distinct ys of the local minima are queued. Sorted by descending y they already form a max-heap;
-    // inserting them one by one in ascending order made every insertion climb to the top of the heap.
-    std::vector<int64_t> minima_ys;
-    minima_ys.reserve(minima_list_.size());
-    for (const LocalMinima_ptr& lm : minima_list_)
-      if (minima_ys.empty() || minima_ys.back() != lm->vertex->pt.y)
-        minima_ys.push_back(lm->vertex->pt.y);
-    if (scanline_list_.empty())
-      scanline_list_ = std::priority_queue<int64_t>(std::less<int64_t>(), std::move(minima_ys));
-    else
-      for (int64_t y : minima_ys) InsertScanline(y);
-
+    // the local minima aren't added to scanline_list_ since they're already
+    // sorted, instead PopScanline() merges them with scanline_list_
     current_locmin_iter_ = minima_list_.begin();
     actives_ = nullptr;
     sel_ = nullptr;
@@ -841,6 +984,12 @@ namespace Clipper2Lib {
   void ClipperBase::SetZ(const Active& e1, const Active& e2, Point64& ip)
   {
     if (!zCallback_) return;
+
+    for (OutPt*& op : crossing_ops_)
+    {
+      if (op && &op->pt == &ip) op = nullptr;
+    }
+
     // prioritize subject over clip vertices by passing
     // subject vertices before clip vertices in the callback
     if (GetPolyType(e1) == PathType::Subject)
@@ -862,6 +1011,21 @@ namespace Clipper2Lib {
       zCallback_(e2.bot, e2.top, e1.bot, e1.top, ip);
     }
   }
+
+  void ClipperBase::SetCrossingZ(const Active& e1, const Active& e2)
+  {
+    collect_crossing_ops_ = false;
+    // IntersectEdges passes the open edge first
+    const Active& first = IsOpen(e2) ? e2 : e1;
+    const Active& second = IsOpen(e2) ? e1 : e2;
+
+    for (OutPt* op : crossing_ops_)
+    {
+      if (op) SetZ(first, second, op->pt);
+    }
+
+    crossing_ops_.clear();
+  }
 #endif
 
   void ClipperBase::AddPath(const Path64& path, PathType polytype, bool is_open)
@@ -882,47 +1046,63 @@ namespace Clipper2Lib {
     // and remains responsible for their clean up.
     succeeded_ = false;
     minima_list_sorted_ = false;
-    LocalMinimaList::const_iterator i;
-    for (i = reuseable_data.minima_list_.cbegin(); i != reuseable_data.minima_list_.cend(); ++i)
+
+    for (const LocalMinima& lm : reuseable_data.minima_list_)
     {
-      minima_list_.emplace_back(std::make_unique <LocalMinima>((*i)->vertex, (*i)->polytype, (*i)->is_open));
-      if ((*i)->is_open) has_open_paths_ = true;
+      minima_list_.push_back(lm);
+      has_open_paths_ = has_open_paths_ || lm.is_open;
     }
   }
 
   void ClipperBase::InsertScanline(int64_t y)
   {
-    // Orca: a y already at the top is popped together with this one anyway.
-    if (scanline_list_.empty() || scanline_list_.top() != y)
-      scanline_list_.push(y);
+    scanline_list_.push(y);
+  }
+
+
+  bool ClipperBase::PeekLocMinY(int64_t& y) const
+  {
+    if (current_locmin_iter_ == minima_list_.end()) return false;
+
+    y = current_locmin_iter_->vertex->pt.y;
+    return true;
   }
 
 
   bool ClipperBase::PopScanline(int64_t& y)
   {
-    if (scanline_list_.empty()) return false;
-    y = scanline_list_.top();
-    scanline_list_.pop();
+    // the next scanline is the larger of the next local minima's y (local
+    // minima are sorted by descending y) and the top of scanline_list_
+    int64_t locmin_y = 0;
+    const bool has_locmin = PeekLocMinY(locmin_y);
+
+    if (!has_locmin && scanline_list_.empty()) return false;
+
+    y = has_locmin ? locmin_y : scanline_list_.top();
+
+    if (!scanline_list_.empty() && scanline_list_.top() > y) y = scanline_list_.top();
+
     while (!scanline_list_.empty() && y == scanline_list_.top())
       scanline_list_.pop();  // Pop duplicates.
+
     return true;
   }
 
 
   bool ClipperBase::PopLocalMinima(int64_t y, LocalMinima*& local_minima)
   {
-    if (current_locmin_iter_ == minima_list_.end() || (*current_locmin_iter_)->vertex->pt.y != y) return false;
-    local_minima = (current_locmin_iter_++)->get();
+    int64_t locmin_y = 0;
+
+    if (!PeekLocMinY(locmin_y) || locmin_y != y) return false;
+
+    local_minima = &*current_locmin_iter_++;
     return true;
   }
 
   void ClipperBase::DisposeAllOutRecs()
   {
-    for (auto outrec : outrec_list_)
-    {
-      if (outrec->pts) DisposeOutPts(outrec);
-      delete outrec;
-    }
+    for (auto outrec : outrec_list_) outrec->~OutRec();
+
     outrec_list_.resize(0);
   }
 
@@ -931,16 +1111,6 @@ namespace Clipper2Lib {
     minima_list_.clear();
     for (auto v : vertex_lists_) delete[] v;
     vertex_lists_.clear();
-  }
-
-
-  void ClipperBase::AddLocMin(Vertex& vert, PathType polytype, bool is_open)
-  {
-    //make sure the vertex is added only once ...
-    if ((VertexFlags::LocalMin & vert.flags) != VertexFlags::Empty) return;
-
-    vert.flags = (vert.flags | VertexFlags::LocalMin);
-    minima_list_.emplace_back(std::make_unique <LocalMinima>(&vert, polytype, is_open));
   }
 
   bool ClipperBase::IsContributingClosed(const Active& e) const
@@ -1192,7 +1362,10 @@ namespace Clipper2Lib {
   }
 
 
-  void ClipperBase::InsertLeftEdge(Active& e)
+  // finger is the left bound inserted just before e at the same y. The scan resumes there
+  // when it and its predecessor lie strictly left of e, since only a skipped join partner
+  // can precede the finger with a larger curr_x.
+  void ClipperBase::InsertLeftEdge(Active& e, Active* finger)
   {
     Active* e2;
     if (!actives_)
@@ -1211,6 +1384,11 @@ namespace Clipper2Lib {
     else
     {
       e2 = actives_;
+
+      if (finger && finger->curr_x < e.curr_x &&
+        (!finger->prev_in_ael || finger->prev_in_ael->curr_x < e.curr_x))
+        e2 = finger;
+
       while (e2->next_in_ael && IsValidAelOrder(*e2->next_in_ael, e))
         e2 = e2->next_in_ael;
       if (e2->join_with == JoinWith::Right)
@@ -1233,10 +1411,22 @@ namespace Clipper2Lib {
   }
 
 
+  inline Active* ClipperBase::NewActive()
+  {
+    if (!free_actives_) return arena_.New<Active, 64>();
+
+    Active* result = free_actives_;
+    free_actives_ = result->jump;
+    *result = Active();
+    return result;
+  }
+
+
   void ClipperBase::InsertLocalMinimaIntoAEL(int64_t bot_y)
   {
     LocalMinima* local_minima;
     Active* left_bound, * right_bound;
+    Active* finger = nullptr;
     //Add any local minima (if any) at BotY ...
     //nb: horizontal local minima edges should contain locMin.vertex.prev
 
@@ -1248,7 +1438,7 @@ namespace Clipper2Lib {
       }
       else
       {
-        left_bound = new Active();
+        left_bound = NewActive();
         left_bound->bot = local_minima->vertex->pt;
         left_bound->curr_x = left_bound->bot.x;
         left_bound->wind_dx = -1;
@@ -1264,7 +1454,7 @@ namespace Clipper2Lib {
       }
       else
       {
-        right_bound = new Active();
+        right_bound = NewActive();
         right_bound->bot = local_minima->vertex->pt;
         right_bound->curr_x = right_bound->bot.x;
         right_bound->wind_dx = 1;
@@ -1297,7 +1487,8 @@ namespace Clipper2Lib {
 
       bool contributing;
       left_bound->is_left_bound = true;
-      InsertLeftEdge(*left_bound);
+      InsertLeftEdge(*left_bound, finger);
+      finger = left_bound;
 
       if (IsOpen(*left_bound))
       {
@@ -1409,7 +1600,7 @@ namespace Clipper2Lib {
       }
     }
 
-    OutPt* op = new OutPt(pt, outrec);
+    OutPt* op = NewOutPt(pt, outrec);
     outrec->pts = op;
     return op;
   }
@@ -1442,10 +1633,14 @@ namespace Clipper2Lib {
       if (using_polytree_)
       {
         Active* e = GetPrevHotEdge(e1);
+        outrec.is_sweep_ring = true;
+        outrec.is_sweep_outer = IsFront(e1);
+
         if (!e)
           outrec.owner = nullptr;
         else
           SetOwner(&outrec, e->outrec);
+
         // nb: outRec.owner here is likely NOT the real
         // owner but this will be checked in RecursiveCheckOwners()
       }
@@ -1511,7 +1706,10 @@ namespace Clipper2Lib {
       e1.outrec->pts = nullptr;
     }
     else
+    {
       SetOwner(e2.outrec, e1.outrec);
+      e2.outrec->is_joined = !e2.outrec->is_open;
+    }
 
     //and e1 and e2 are maxima and are about to be dropped from the Actives list.
     e1.outrec = nullptr;
@@ -1520,7 +1718,9 @@ namespace Clipper2Lib {
 
   OutRec* ClipperBase::NewOutRec()
   {
-    OutRec* result = new OutRec();
+    // OutRecs come from the back of the arena so they stay together rather
+    // than being scattered among OutPts, which measured faster on large inputs
+    OutRec* result = arena_.NewAtBack<OutRec>();
     result->idx = outrec_list_.size();
     outrec_list_.emplace_back(result);
     result->pts = nullptr;
@@ -1528,6 +1728,37 @@ namespace Clipper2Lib {
     result->polypath = nullptr;
     result->is_open = false;
     result->splits = nullptr;
+    return result;
+  }
+
+
+  inline OutPt* ClipperBase::NewOutPt(const Point64& pt, OutRec* outrec)
+  {
+    OutPt* op = arena_.New<OutPt>(pt, outrec);
+#ifdef USINGZ
+    if (collect_crossing_ops_) crossing_ops_.push_back(op);
+#endif
+    return op;
+  }
+
+
+  inline OutPt* ClipperBase::DuplicateOp(OutPt* op, bool insert_after)
+  {
+    OutPt* result = NewOutPt(op->pt, op->outrec);
+    if (insert_after)
+    {
+      result->next = op->next;
+      result->next->prev = result;
+      result->prev = op;
+      op->next = result;
+    }
+    else
+    {
+      result->prev = op->prev;
+      result->prev->next = result;
+      result->next = op;
+      op->prev = result;
+    }
     return result;
   }
 
@@ -1551,7 +1782,7 @@ namespace Clipper2Lib {
     else if (pt == op_back->pt)
       return op_back;
 
-    new_op = new OutPt(pt, outrec);
+    new_op = NewOutPt(pt, outrec);
     op_back->prev = new_op;
     new_op->prev = op_front;
     new_op->next = op_back;
@@ -1564,11 +1795,18 @@ namespace Clipper2Lib {
   {
     outrec = GetRealOutRec(outrec);
     if (!outrec || outrec->is_open) return;
-    if (!IsValidClosedPath(outrec->pts))
+    // rings split off while cleaning are triangles, which cleaning leaves as they are, so by a twist's turn every ring
+    // but the pending twists has its final winding
+    const bool judged = outrec->is_pending;
+
+    if (!outrec->pts || outrec->pts->next == outrec->pts || outrec->pts->next == outrec->pts->prev ||
+      (outrec->is_pending && !IsTwistARegion(outrec)))
     {
       DisposeOutPts(outrec);
       return;
     }
+
+    outrec->is_pending = false;
 
     OutPt* startOp = outrec->pts, * op2 = startOp;
     for (; ; )
@@ -1583,7 +1821,7 @@ namespace Clipper2Lib {
         if (op2 == outrec->pts) outrec->pts = op2->prev;
 
         op2 = DisposeOutPt(op2);
-        if (!IsValidClosedPath(op2))
+        if (op2->next == op2 || op2->next == op2->prev)
         {
           DisposeOutPts(outrec);
           return;
@@ -1595,6 +1833,269 @@ namespace Clipper2Lib {
       if (op2 == startOp) break;
     }
     FixSelfIntersects(outrec);
+
+    // a very small triangle, whether cleaning or splitting left it, stays only where the input shows it's a region.
+    // It waits at the end of the list for a twist around it to be judged, and then lies inside it if it stays.
+    if (judged || !outrec->pts || !IsVerySmallTriangle(*outrec->pts)) return;
+
+    OutRec* twist = nullptr;
+
+    if (IsTwistARegion(outrec, &twist)) return;
+
+    if (!twist)
+    {
+      DisposeOutPts(outrec);
+      return;
+    }
+
+    OutRec* later = NewOutRec();
+    later->owner = twist;
+    later->is_pending = true;
+    later->pts = outrec->pts;
+    DisposeOutPts(outrec);
+    OutPt* op = later->pts;
+
+    do
+    {
+      op->outrec = later;
+      op = op->next;
+    } while (op != later->pts);
+  }
+
+  static bool IsInRange(const Point64& pt)
+  {
+    return pt.x <= MAX_COORD && pt.x >= MIN_COORD && pt.y <= MAX_COORD && pt.y >= MIN_COORD;
+  }
+
+  // Adds the winding of edge a->b around q, whose coordinates are in half units. Returns false when q is on the edge,
+  // or when an end is out of range and the doubled coordinates could overflow.
+  static bool AddEdgeWinding(const Point64& a, const Point64& b, const Point64& q, int& wind)
+  {
+    if (!IsInRange(a) || !IsInRange(b)) return false;
+
+    const Point64 a2(2 * a.x, 2 * a.y), b2(2 * b.x, 2 * b.y);
+
+    if ((a2.y <= q.y) == (b2.y <= q.y))
+      return !(a2.y == q.y && (a2.x == q.x || (b2.y == q.y && (a2.x < q.x) != (b2.x < q.x))));
+
+    const int side = CrossProductSign(a2, b2, q);
+
+    if (side == 0) return false;
+
+    if ((b2.y > a2.y) == (side > 0)) wind += side;
+
+    return true;
+  }
+
+  static bool IsFilledWinding(int wind, FillRule fillrule)
+  {
+    switch (fillrule)
+    {
+    case FillRule::EvenOdd: return wind & 1;
+    case FillRule::NonZero: return wind != 0;
+    case FillRule::Positive: return wind > 0;
+    default: return wind < 0;
+    }
+  }
+
+  // Whether segment a-b meets the interior of triangle t or runs along part of one of its sides, by exact separating
+  // axes
+  static bool SegmentEntersTriangle(const Point64* t, const Point64& a, const Point64& b)
+  {
+    if (a == b) return false;
+
+    const int orient = CrossProductSign(t[0], t[1], t[2]);
+    bool along_side = false;
+    int below = 0, above = 0;
+
+    for (int i = 0; i < 3; ++i)
+    {
+      const int side_a = CrossProductSign(t[i], t[(i + 1) % 3], a);
+      const int side_b = CrossProductSign(t[i], t[(i + 1) % 3], b);
+
+      if (side_a == 0 && side_b == 0)
+        along_side = true;
+      else if (side_a != orient && side_b != orient)
+        return false;
+
+      const int side = CrossProductSign(a, b, t[i]);
+      below += side < 0;
+      above += side > 0;
+    }
+
+    return along_side || (below && above);
+  }
+
+  // Rounding a neck narrower than a unit can twist it into an X, leaving a triangular loop beyond it with the
+  // opposite sign. The loop is a real region when, at a point q inside it and inside the rest of the ring, the
+  // input's answer is the one the loop claims, and no point of the loop farther than near_dist from the input can
+  // differ from q. The answer changes only across input edges and the ring's winding only across its own edges, so
+  // each such edge entering the loop may leave beyond it, as seen from q, only a piece within near_dist of one input
+  // edge. No other ring may enter the loop. A path or ring wholly inside the loop and beyond near_dist of its sides
+  // is left out, its winding at q too, since the loop claims only the region around it. A PolyTree may already have
+  // nested such a ring under the rest of the ring instead of under the loop, so there it still counts.
+  bool ClipperBase::IsTwistARegion(OutRec* twist, OutRec** waits_for) const
+  {
+    // a point nearer than this to an input edge may lie on either side of the rounded output's boundary
+    constexpr double near_dist = 0.7;
+    // relative to ip, doubles below this give distances to within a thousandth of a unit
+    constexpr int64_t local_limit = int64_t(1) << 40;
+    const OutRec* outrec = twist->is_twist ? twist->owner : nullptr;
+    const Point64 ip = twist->pts->pt;
+    const Point64 corners[3] = { ip, twist->pts->next->pt, twist->pts->next->next->pt };
+    const auto is_local = [&ip](const Point64& pt)
+    {
+      return std::abs(pt.x - ip.x) < local_limit && std::abs(pt.y - ip.y) < local_limit;
+    };
+    const auto is_near = [&ip](const Point64& pt, const Point64& s0, const Point64& s1)
+    {
+      const auto local = [&ip](const Point64& p) { return PointD(double(p.x - ip.x), double(p.y - ip.y)); };
+      const PointD p = local(pt);
+      return DistanceSqr(p, GetClosestPointOnSegment(p, local(s0), local(s1))) < near_dist * near_dist;
+    };
+
+    if (!std::all_of(corners, corners + 3, IsInRange) || !is_local(corners[1]) || !is_local(corners[2])) return false;
+
+    // a small triangle is a region only when it has room for a point near_dist from each of its sides
+    if (IsVerySmallTriangle(*twist->pts))
+    {
+      // from the close pair, whose differences are at most 1, the doubled area is exact
+      const int k = PtsReallyClose(corners[0], corners[1]) ? 0 : PtsReallyClose(corners[1], corners[2]) ? 1 : 2;
+      const Point64& a = corners[k], & b = corners[(k + 1) % 3], & c = corners[(k + 2) % 3];
+      const int64_t twice_area = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+      const double perimeter =
+        std::sqrt(DistanceSqr(a, b)) + std::sqrt(DistanceSqr(b, c)) + std::sqrt(DistanceSqr(c, a));
+
+      if (double(std::llabs(twice_area)) < near_dist * perimeter) return false;
+    }
+
+    // q is the loop's centroid, rounded to half units
+    const Point64 q(2 * ip.x + std::llround(2.0 * double(corners[1].x - ip.x + corners[2].x - ip.x) / 3),
+      2 * ip.y + std::llround(2.0 * double(corners[1].y - ip.y + corners[2].y - ip.y) / 3));
+    const int orient = CrossProductSign(corners[0], corners[1], corners[2]);
+    int loop_wind = 0;
+
+    for (int i = 0; i < 3; ++i)
+      if (!AddEdgeWinding(corners[i], corners[(i + 1) % 3], q, loop_wind)) return false;
+
+    const auto is_strictly_inside = [&corners, orient](const Point64& pt)
+    {
+      return CrossProductSign(corners[0], corners[1], pt) == orient &&
+        CrossProductSign(corners[1], corners[2], pt) == orient &&
+        CrossProductSign(corners[2], corners[0], pt) == orient;
+    };
+    // the part of the loop beyond u-v from q is its corners there and a chord that u-v spans when neither end is
+    // inside the loop, so it's all near s0-s1 when they are
+    const auto cut_is_near = [&](const Point64& u, const Point64& v, const Point64& s0, const Point64& s1)
+    {
+      const int q_side = CrossProductSign(Point64(2 * u.x, 2 * u.y), Point64(2 * v.x, 2 * v.y), q);
+      return !is_strictly_inside(u) && !is_strictly_inside(v) && is_near(u, s0, s1) && is_near(v, s0, s1) &&
+        std::all_of(corners, corners + 3,
+          [&](const Point64& c) { return CrossProductSign(u, v, c) * q_side > 0 || is_near(c, s0, s1); });
+    };
+    // edges outside these bounds can't come within near_dist of the loop
+    const int64_t left = std::min({ corners[0].x, corners[1].x, corners[2].x }) - 1;
+    const int64_t right = std::max({ corners[0].x, corners[1].x, corners[2].x }) + 1;
+    const int64_t top = std::min({ corners[0].y, corners[1].y, corners[2].y }) - 1;
+    const int64_t bottom = std::max({ corners[0].y, corners[1].y, corners[2].y }) + 1;
+    // a path or ring only partly this deep still vetoes the loop at its edge with exactly one deep end
+    const auto is_deep = [&](const Point64& pt)
+    {
+      return pt.x > left && pt.x < right && pt.y > top && pt.y < bottom && is_strictly_inside(pt) &&
+        std::all_of(corners, corners + 3, [&](const Point64& c)
+          { return PerpendicDistFromLineSqrd(pt, c, corners[(&c - corners + 1) % 3]) >= near_dist * near_dist; });
+    };
+    std::vector<std::pair<Point64, Point64>> near_edges;
+    int wind[2] = { 0, 0 };
+
+    for (const auto& lm : minima_list_)
+    {
+      if (lm.is_open) continue;
+
+      int& w = wind[lm.polytype == PathType::Clip];
+      const Vertex* v = lm.vertex;
+
+      // each closed path's edges run from one local minimum to the next
+      do
+      {
+        const Point64& u0 = v->pt;
+        const Point64& u1 = v->next->pt;
+        const bool deep = is_deep(u0) && is_deep(u1);
+
+        if (!deep && !AddEdgeWinding(u0, u1, q, w)) return false;
+
+        if (!deep && std::max(u0.x, u1.x) >= left && std::min(u0.x, u1.x) <= right &&
+          std::max(u0.y, u1.y) >= top && std::min(u0.y, u1.y) <= bottom)
+        {
+          const bool local = is_local(u0) && is_local(u1);
+
+          if (SegmentEntersTriangle(corners, u0, u1) && (!local || !cut_is_near(u0, u1, u0, u1))) return false;
+
+          if (local) near_edges.emplace_back(u0, u1);
+        }
+
+        v = v->next;
+      } while ((v->flags & VertexFlags::LocalMin) == VertexFlags::Empty);
+    }
+
+    int rest_wind = 0, other_wind = 0;
+
+    for (OutRec* ring : outrec_list_)
+    {
+      if (ring == twist || ring->is_open || !IsValidClosedPath(ring->pts)) continue;
+
+      OutPt* op = ring->pts;
+      int twist_wind = 0;
+
+      do
+      {
+        const Point64& u = op->pt;
+        const Point64& v = op->next->pt;
+        int& ring_wind = ring == outrec ? rest_wind : ring->is_pending ? twist_wind : other_wind;
+        const bool deep = ring != outrec && !using_polytree_ && is_deep(u) && is_deep(v);
+
+        if (!deep && !AddEdgeWinding(u, v, q, ring_wind)) return false;
+
+        if (!deep && SegmentEntersTriangle(corners, u, v) && (ring != outrec || !is_local(u) || !is_local(v) ||
+          std::none_of(near_edges.begin(), near_edges.end(),
+            [&](const auto& s) { return cut_is_near(u, v, s.first, s.second); }))) return false;
+
+        op = op->next;
+      } while (op != ring->pts);
+
+      // a twist not yet judged may still go, so a small triangle waits for it
+      if (twist_wind != 0)
+      {
+        if (!waits_for) return false;
+
+        *waits_for = ring;
+      }
+    }
+
+    if (waits_for && *waits_for) return false;
+
+    // inside an outer ring the loop claims a hole with nothing else there, and inside a hole ring an island. In a
+    // PolyTree the loop becomes a child of the ring, so the ring must be at the depth its winding claims.
+    if (!outrec)
+    {
+      // a lone small triangle claims an island where nothing else is filled, or a hole in one outer ring
+      if (loop_wind == 0 || other_wind != (loop_wind > 0 ? 0 : 1)) return false;
+
+      rest_wind = -loop_wind;
+    }
+    else if (loop_wind == 0 || rest_wind != -loop_wind || other_wind != (rest_wind > 0 ? 0 : 1) ||
+      (using_polytree_ && (!outrec->polypath || outrec->polypath->IsHole() != (rest_wind < 0)))) return false;
+
+    const bool subj = IsFilledWinding(wind[0], fillrule_), clip = IsFilledWinding(wind[1], fillrule_);
+
+    switch (cliptype_)
+    {
+    case ClipType::Intersection: return (subj && clip) == (rest_wind < 0);
+    case ClipType::Union: return (subj || clip) == (rest_wind < 0);
+    case ClipType::Difference: return (subj && !clip) == (rest_wind < 0);
+    case ClipType::Xor: return (subj != clip) == (rest_wind < 0);
+    default: return false;
+    }
   }
 
   void ClipperBase::DoSplitOp (OutRec* outrec, OutPt* splitOp)
@@ -1623,6 +2124,7 @@ namespace Clipper2Lib {
 
     double area2 = AreaTriangle(ip, splitOp->pt, splitOp->next->pt);
     double absArea2 = std::fabs(area2);
+    outrec->is_sweep_ring = false;
 
     // de-link splitOp and splitOp.next from the path
     // while inserting the intersection point
@@ -1633,7 +2135,7 @@ namespace Clipper2Lib {
     }
     else
     {
-      OutPt* newOp2 = new OutPt(ip, prevOp->outrec);
+      OutPt* newOp2 = NewOutPt(ip, prevOp->outrec);
       newOp2->prev = prevOp;
       newOp2->next = nextNextOp;
       nextNextOp->prev = newOp2;
@@ -1645,22 +2147,27 @@ namespace Clipper2Lib {
     // So the only way for these areas to have the same sign is if
     // the split triangle is larger than the path containing prevOp or
     // if there's more than one self-intersection.
-    if (absArea2 >= 1 &&
-      (absArea2 > absArea1 || (area2 > 0) == (area1 > 0)))
+    // A smaller loop of the opposite sign is a twist. It becomes a candidate hole (or island) of the ring, which
+    // CleanCollinear discards unless the input shows it is a real region.
+    const bool is_twist = absArea2 <= absArea1 && (area2 > 0) != (area1 > 0);
+
+    if (absArea2 >= 1)
     {
       OutRec* newOr = NewOutRec();
-      newOr->owner = outrec->owner;
+      newOr->owner = is_twist ? outrec : outrec->owner;
+      newOr->is_twist = is_twist;
+      newOr->is_pending = is_twist;
 
       splitOp->outrec = newOr;
       splitOp->next->outrec = newOr;
-      OutPt* newOp = new OutPt(ip, newOr);
+      OutPt* newOp = NewOutPt(ip, newOr);
       newOp->prev = splitOp->next;
       newOp->next = splitOp;
       newOr->pts = newOp;
       splitOp->prev = newOp;
       splitOp->next->next = newOp;
 
-      if (using_polytree_)
+      if (using_polytree_ && !is_twist)
       {
         if (Path2ContainsPath1(prevOp, newOp))
         {
@@ -1674,11 +2181,6 @@ namespace Clipper2Lib {
         }
       }
     }
-    else
-    {
-      delete splitOp->next;
-      delete splitOp;
-    }
   }
 
   void ClipperBase::FixSelfIntersects(OutRec* outrec)
@@ -1691,25 +2193,14 @@ namespace Clipper2Lib {
       if (SegmentsIntersect(op2->prev->pt,
         op2->pt, op2->next->pt, op2->next->next->pt))
       {
-        if (SegmentsIntersect(op2->prev->pt,
-          op2->pt, op2->next->next->pt, op2->next->next->next->pt))
-        {
-          // adjacent intersections (ie a micro self-intersections)
-          op2 = DuplicateOp(op2, false);
-          op2->pt = op2->next->next->next->pt;
-          op2 = op2->next;
-        }
-        else
-        {
-          if (op2 == outrec->pts || op2->next == outrec->pts)
-            outrec->pts = outrec->pts->prev;
-          DoSplitOp(outrec, op2);
-          if (!outrec->pts) break;
-          op2 = outrec->pts;
-          if (op2->prev == op2->next->next)
-            break; // again, because triangles can't self-intersect
-          continue;
-        }
+        if (op2 == outrec->pts || op2->next == outrec->pts)
+          outrec->pts = outrec->pts->prev;
+        DoSplitOp(outrec, op2);
+        if (!outrec->pts) break;
+        op2 = outrec->pts;
+        if (op2->prev == op2->next->next)
+          break; // again, because triangles can't self-intersect
+        continue;
       }
       else
         op2 = op2->next;
@@ -1749,7 +2240,7 @@ namespace Clipper2Lib {
 
     e.outrec = outrec;
 
-    OutPt* op = new OutPt(pt, outrec);
+    OutPt* op = NewOutPt(pt, outrec);
     outrec->pts = op;
     return op;
   }
@@ -1794,6 +2285,29 @@ namespace Clipper2Lib {
     }
 
     InsertScanline(e->top.y);
+
+    //rounded TopX values can hide a wrong order between edges leaving a shared
+    //vertex, so restore their order here rather than crossing them further on
+    Active* prev = e->prev_in_ael;
+
+    while (prev && prev->bot == e->bot && !IsHorizontal(*prev) &&
+      CrossProductSign(prev->top, e->bot, e->top) > 0)
+    {
+      IntersectEdges(*prev, *e, e->bot);
+      SwapPositionsInAEL(*prev, *e);
+      prev = e->prev_in_ael;
+    }
+
+    Active* next = e->next_in_ael;
+
+    while (next && next->bot == e->bot && !IsHorizontal(*next) &&
+      CrossProductSign(next->top, e->bot, e->top) < 0)
+    {
+      IntersectEdges(*e, *next, e->bot);
+      SwapPositionsInAEL(*e, *next);
+      next = e->next_in_ael;
+    }
+
     CheckJoinLeft(*e, e->bot);
     CheckJoinRight(*e, e->bot, true); // (#500)
   }
@@ -2144,29 +2658,80 @@ namespace Clipper2Lib {
     else
       actives_ = next;
     if (next) next->prev_in_ael = prev;
-    delete& e;
+    // cleared so that a repeat call still sees the edge as deleted
+    e.prev_in_ael = nullptr;
+    e.next_in_ael = nullptr;
+    e.jump = free_actives_;
+    free_actives_ = &e;
   }
 
 
-  inline bool ClipperBase::AdjustCurrXAndCopyToSEL(const int64_t top_y)
+  //e, at AEL position i, is left of max_x, the largest curr_x before it. Grows or starts the window that
+  //ends at e so that it holds every earlier edge further right, merging the windows it reaches.
+  void ClipperBase::AddToSelWindow(Active& e, size_t i, int64_t max_x)
+  {
+    const int64_t x = e.curr_x;
+    size_t lo = i;
+    Active* first = &e;
+
+    for (;;)
+    {
+      const size_t base = sel_windows_.empty() ? 0 : sel_windows_.back().hi;
+
+      for (Active* prev = first->prev_in_ael; lo > base && prev->curr_x > x; prev = prev->prev_in_ael)
+      {
+        first = prev;
+        --lo;
+      }
+
+      if (lo > base || sel_windows_.empty() || sel_windows_.back().max_x <= x) break;
+
+      lo = sel_windows_.back().lo;
+      first = sel_windows_.back().first;
+      sel_windows_.pop_back();
+    }
+
+    sel_windows_.push_back({ lo, i + 1, max_x, first });
+  }
+
+  // returns true when the edges are still sorted by curr_x (ie no intersections)
+  inline bool ClipperBase::AdjustCurrXAndFindSelWindows(const int64_t top_y)
   {
     Active* e = actives_;
-    sel_ = e;
-    bool sorted = true;
-    int64_t prev_x = std::numeric_limits<int64_t>::min();
+    sel_windows_.clear();
+    Active** top_tail = &top_edges_;
+    int64_t max_x = std::numeric_limits<int64_t>::min();
+    size_t i = 0;
+
     while (e)
     {
-      e->prev_in_sel = e->prev_in_ael;
-      e->next_in_sel = e->next_in_ael;
-      e->jump = e->next_in_sel;
       // it is safe to ignore 'joined' edges here because
       // if necessary they will be split in IntersectEdges()
-      e->curr_x = TopX(*e, top_y);
-      sorted = sorted && e->curr_x >= prev_x;
-      prev_x = e->curr_x;
+      // Every edge spans the scanbeam, so this matches TopX() with one test. A vertical
+      // edge has dx == +/-0.0 and gets bot.x from the formula.
+      assert(e->top.y <= top_y && top_y < e->bot.y);
+      int64_t x;
+
+      if (top_y == e->top.y)
+      {
+        x = e->top.x;
+        *top_tail = e;
+        top_tail = &e->next_at_top;
+      }
+      else
+        x = e->bot.x + RoundToInt64(e->dx * (top_y - e->bot.y));
+
+      e->curr_x = x;
+
+      if (x < max_x) AddToSelWindow(*e, i, max_x);
+      else max_x = x;
+
       e = e->next_in_ael;
+      ++i;
     }
-    return sorted;
+
+    *top_tail = nullptr;
+    return sel_windows_.empty();
   }
 
   bool ClipperBase::ExecuteInternal(ClipType ct, FillRule fillrule, bool use_polytrees)
@@ -2335,6 +2900,7 @@ namespace Clipper2Lib {
 
       if (or1 == or2) // 'join' is really a split
       {
+        or1->is_sweep_ring = false;
         or2 = NewOutRec();
         or2->pts = op1b;
         FixOutRecPts(or2);
@@ -2374,6 +2940,10 @@ namespace Clipper2Lib {
       }
       else // joining, not splitting
       {
+        if (!or2->is_sweep_ring || or1->is_sweep_outer != or2->is_sweep_outer) or1->is_sweep_ring = false;
+
+        // the sweep's side tests against or2 say nothing about or1, so a chain through or2 must stop
+        or2->is_sweep_ring = false;
         or2->pts = nullptr;
         if (using_polytree_)
         {
@@ -2389,6 +2959,7 @@ namespace Clipper2Lib {
 
   void ClipperBase::DoIntersections(const int64_t top_y)
   {
+    curr_x_at_top_ = false;
     if (BuildIntersectList(top_y))
     {
       ProcessIntersectList();
@@ -2408,17 +2979,16 @@ namespace Clipper2Lib {
     {
       double abs_dx1 = std::fabs(e1.dx);
       double abs_dx2 = std::fabs(e2.dx);
-      if (abs_dx1 > 100 && abs_dx2 > 100)
+
+      if (abs_dx1 > 100 || abs_dx2 > 100)
       {
-        if (abs_dx1 > abs_dx2)
-          ip = GetClosestPointOnSegment(ip, e1.bot, e1.top);
-        else
-          ip = GetClosestPointOnSegment(ip, e2.bot, e2.top);
+        //move onto the flatter edge, using only its part inside the scanbeam since
+        //near parallel edges can meet far beyond it
+        const Active& e = (abs_dx1 > abs_dx2) ? e1 : e2;
+        ip = GetClosestPointOnSegment(ip, Point64(TopX(e, bot_y_), bot_y_), Point64(TopX(e, top_y), top_y));
+        //the projection is rounded in double, which can overshoot with huge coordinates
+        ip.y = std::clamp(ip.y, top_y, bot_y_);
       }
-      else if (abs_dx1 > 100)
-        ip = GetClosestPointOnSegment(ip, e1.bot, e1.top);
-      else if (abs_dx2 > 100)
-        ip = GetClosestPointOnSegment(ip, e2.bot, e2.top);
       else
       {
         if (ip.y < top_y) ip.y = top_y;
@@ -2427,7 +2997,36 @@ namespace Clipper2Lib {
         else ip.x = TopX(e2, ip.y);
       }
     }
+
     intersect_nodes_.emplace_back(&e1, &e2, ip);
+  }
+
+  //Merges the sorted ranges [lo, mid) and [mid, hi) of sel_order_ in place. An edge taken from the right
+  //range intersects every edge it passes, nearest first.
+  inline void ClipperBase::MergeSelRange(size_t lo, size_t mid, size_t hi, const int64_t top_y)
+  {
+    Active** sel = sel_order_.data();
+
+    if (sel[mid - 1]->curr_x <= sel[mid]->curr_x) return;
+
+    while (lo < mid && mid < hi)
+    {
+      Active* right = sel[mid];
+
+      if (right->curr_x < sel[lo]->curr_x)
+      {
+        for (size_t i = mid; i > lo; --i)
+        {
+          AddNewIntersectNode(*sel[i - 1], *right, top_y);
+          sel[i] = sel[i - 1];
+        }
+
+        sel[lo] = right;
+        ++mid;
+      }
+
+      ++lo;
+    }
   }
 
   bool ClipperBase::BuildIntersectList(const int64_t top_y)
@@ -2436,58 +3035,49 @@ namespace Clipper2Lib {
 
     //Calculate edge positions at the top of the current scanbeam, and from this
     //we will determine the intersections required to reach these new positions.
-    // Orca: edges still in order have not crossed, which holds for most scanbeams, and the
-    // merge sort below would only confirm that in log2(n) passes over every edge.
-    if (AdjustCurrXAndCopyToSEL(top_y)) return false;
-    //Find all edge intersections in the current scanbeam using a stable merge
-    //sort that ensures only adjacent edges are intersecting. Intersect info is
-    //stored in FIntersectList ready to be processed in ProcessIntersectList.
-    //Re merge sorts see https://stackoverflow.com/a/46319131/359538
-
-    Active* left = sel_, * right, * l_end, * r_end, * curr_base, * tmp;
-
-    while (left && left->jump)
+    //If the edges are still in order there are no intersections, so the sort
+    //can be skipped.
+    if (AdjustCurrXAndFindSelWindows(top_y))
     {
-      Active* prev_base = nullptr;
-      while (left && left->jump)
-      {
-        curr_base = left;
-        right = left->jump;
-        l_end = right;
-        r_end = right->jump;
-        left->jump = r_end;
-        while (left != l_end && right != r_end)
-        {
-          if (right->curr_x < left->curr_x)
-          {
-            tmp = right->prev_in_sel;
-            for (; ; )
-            {
-              AddNewIntersectNode(*tmp, *right, top_y);
-              if (tmp == left) break;
-              tmp = tmp->prev_in_sel;
-            }
-
-            tmp = right;
-            right = ExtractFromSEL(tmp);
-            l_end = right;
-            Insert1Before2InSEL(tmp, left);
-            if (left == curr_base)
-            {
-              curr_base = tmp;
-              curr_base->jump = r_end;
-              if (!prev_base) sel_ = curr_base;
-              else prev_base->jump = curr_base;
-            }
-          }
-          else left = left->next_in_sel;
-        }
-        prev_base = curr_base;
-        left = r_end;
-      }
-      left = sel_;
+      curr_x_at_top_ = true;
+      return false;
     }
-    return intersect_nodes_.size() > 0;
+
+    //A stable bottom-up merge sort by curr_x finds the intersections, and only edges inside a window
+    //ever move. Merge blocks stay aligned to the AEL head and windows are visited left to right, which
+    //keeps the full sort's node order for intersections at the same point. sel_order_ is indexed by AEL
+    //position, though only the window slots are used.
+    if (sel_order_.size() < sel_windows_.back().hi) sel_order_.resize(sel_windows_.back().hi);
+
+    for (const SelWindow& w : sel_windows_)
+    {
+      Active* e = w.first;
+
+      for (size_t k = w.lo; k < w.hi; ++k, e = e->next_in_ael) sel_order_[k] = e;
+    }
+
+    for (size_t half = 1; !sel_windows_.empty(); half <<= 1)
+    {
+      const size_t block = half << 1;
+      size_t kept = 0;
+
+      for (size_t k = 0; k < sel_windows_.size(); ++k)
+      {
+        const SelWindow w = sel_windows_[k];
+        size_t mid = w.lo / block * block + half;
+
+        if (mid <= w.lo) mid += block;
+
+        for (; mid < w.hi; mid += block)
+          MergeSelRange(std::max(w.lo, mid - half), mid, std::min(w.hi, mid + half), top_y);
+
+        if (w.lo / block != (w.hi - 1) / block) sel_windows_[kept++] = w;
+      }
+
+      sel_windows_.resize(kept);
+    }
+
+    return !intersect_nodes_.empty();
   }
 
   void ClipperBase::ProcessIntersectList()
@@ -2497,8 +3087,10 @@ namespace Clipper2Lib {
     //that edge intersections are processed from the bottom up, but it's also
     //crucial that intersections only occur between adjacent edges.
 
-    //First we do a quicksort so intersections proceed in a bottom up order ...
-    std::sort(intersect_nodes_.begin(), intersect_nodes_.end(), IntersectListSort);
+    //First we sort so intersections proceed in a bottom up order. The sort is
+    //stable because the order of intersections at the same point changes the
+    //output, and std::sort would leave it to the standard library ...
+    std::stable_sort(intersect_nodes_.begin(), intersect_nodes_.end(), IntersectListSort);
     //Now as we process these intersections, we must sometimes adjust the order
     //to ensure that intersecting edges are always adjacent ...
 
@@ -2514,6 +3106,9 @@ namespace Clipper2Lib {
       }
 
       IntersectNode& node = *node_iter;
+#ifdef USINGZ
+      collect_crossing_ops_ = zCallback_ != nullptr;
+#endif
       IntersectEdges(*node.edge1, *node.edge2, node.pt);
       SwapPositionsInAEL(*node.edge1, *node.edge2);
 
@@ -2521,6 +3116,9 @@ namespace Clipper2Lib {
       node.edge2->curr_x = node.pt.x;
       CheckJoinLeft(*node.edge2, node.pt, true);
       CheckJoinRight(*node.edge1, node.pt, true);
+#ifdef USINGZ
+      SetCrossingZ(*node.edge1, *node.edge2);
+#endif
     }
   }
 
@@ -2689,11 +3287,18 @@ namespace Clipper2Lib {
         }
 
         pt = Point64(e->curr_x, horz.bot.y);
+#ifdef USINGZ
+        collect_crossing_ops_ = zCallback_ != nullptr;
+#endif
+
         if (is_left_to_right)
         {
           IntersectEdges(horz, *e, pt);
           SwapPositionsInAEL(horz, *e);
           CheckJoinLeft(*e, pt);
+#ifdef USINGZ
+          SetCrossingZ(horz, *e);
+#endif
           horz.curr_x = e->curr_x;
           e = horz.next_in_ael;
         }
@@ -2702,6 +3307,9 @@ namespace Clipper2Lib {
           IntersectEdges(*e, horz, pt);
           SwapPositionsInAEL(*e, horz);
           CheckJoinRight(*e, pt);
+#ifdef USINGZ
+          SetCrossingZ(*e, horz);
+#endif
           horz.curr_x = e->curr_x;
           e = horz.prev_in_ael;
         }
@@ -2750,9 +3358,35 @@ namespace Clipper2Lib {
     UpdateEdgeIntoAEL(&horz); // end of an intermediate horiz.
   }
 
+  inline void ClipperBase::DoIntermediateVertex(Active& e)
+  {
+    if (IsHotEdge(e)) AddOutPt(e, e.top);
+    UpdateEdgeIntoAEL(&e);
+    if (IsHorizontal(e))
+      PushHorz(e);  // horizontals are processed later
+  }
+
   void ClipperBase::DoTopOfScanbeam(const int64_t y)
   {
-    sel_ = nullptr;  // sel_ is reused to flag horizontals (see PushHorz below)
+    if (curr_x_at_top_)
+    {
+      //On a sorted beam every curr_x is already at y and only the edges ending at y change. Nothing
+      //below reorders the edges still to be visited, so visiting them in their AEL order matches the
+      //walk further down.
+      for (Active* e = top_edges_; e; e = e->next_at_top)
+      {
+        //a maxima partner deleted by an earlier DoMaxima
+        if (!e->prev_in_ael && !e->next_in_ael && e != actives_) continue;
+
+        if (IsMaxima(*e))
+          DoMaxima(*e);
+        else
+          DoIntermediateVertex(*e);
+      }
+
+      return;
+    }
+
     Active* e = actives_;
     while (e)
     {
@@ -2766,13 +3400,7 @@ namespace Clipper2Lib {
           continue;
         }
         else
-        {
-          //INTERMEDIATE VERTEX ...
-          if (IsHotEdge(*e)) AddOutPt(*e, e->top);
-          UpdateEdgeIntoAEL(e);
-          if (IsHorizontal(*e))
-            PushHorz(*e);  // horizontals are processed later
-        }
+          DoIntermediateVertex(*e);
       }
       else // i.e. not the top of the edge
         e->curr_x = TopX(*e, y);
@@ -2872,6 +3500,9 @@ namespace Clipper2Lib {
     else if (e.curr_x != prev->curr_x) return;
     if (!IsCollinear(e.top, pt, prev->top)) return;
 
+    // when the region between the edges is filled, it ends at pt, and linking their ends without pt would cut it off
+    if (e.outrec != prev->outrec && IsFront(*prev)) AddOutPt(e, pt);
+
     if (e.outrec->idx == prev->outrec->idx)
       AddLocalMaxPoly(*prev, e, pt);
     else if (e.outrec->idx < prev->outrec->idx)
@@ -2899,6 +3530,9 @@ namespace Clipper2Lib {
     }
     else if (e.curr_x != next->curr_x) return;
     if (!IsCollinear(e.top, pt, next->top)) return;
+
+    // when the region between the edges is filled, it ends at pt, and linking their ends without pt would cut it off
+    if (e.outrec != next->outrec && IsFront(e)) AddOutPt(e, pt);
 
     if (e.outrec->idx == next->outrec->idx)
       AddLocalMaxPoly(e, *next, pt);
@@ -2939,6 +3573,8 @@ namespace Clipper2Lib {
       return false;
 
     path.resize(0);
+    // counting first is cheaper than regrowing the path as it is built
+    path.reserve(PointCount(op));
     Point64 lastPt;
     OutPt* op2;
     if (reverse)
@@ -2967,11 +3603,10 @@ namespace Clipper2Lib {
         op2 = op2->next;
     }
 
-    if (!isOpen && path.size() == 3 && IsVerySmallTriangle(*op2)) return false;
-    else return true;
+    return true;
   }
 
-  bool ClipperBase::CheckBounds(OutRec* outrec)
+  inline bool ClipperBase::CheckBoundsImpl(OutRec* outrec)
   {
     if (!outrec->pts) return false;
     if (!outrec->bounds.IsEmpty()) return true;
@@ -2983,7 +3618,12 @@ namespace Clipper2Lib {
     return true;
   }
 
-  bool ClipperBase::CheckSplitOwner(OutRec* outrec, OutRecList* splits)
+  bool ClipperBase::CheckBounds(OutRec* outrec)
+  {
+    return CheckBoundsImpl(outrec);
+  }
+
+  bool ClipperBase::CheckSplitOwner(OutRec* outrec, OutRecList* splits, OutRec* skip_owner)
   {
     // nb: use indexing (not an iterator) in case 'splits' is modified inside this loop (#1029)
     for (size_t idx = 0; idx < splits->size(); ++idx)
@@ -2994,21 +3634,27 @@ namespace Clipper2Lib {
         if (split->recursive_split == outrec) continue;
         split->recursive_split = outrec; // emptied OutRecs can reference each other
 
-        if (CheckSplitOwner(outrec, split->splits)) return true; //#942
+        if (CheckSplitOwner(outrec, split->splits, skip_owner)) return true; //#942
       }
 
+      const bool disposed = split->is_disposed;
       split = GetRealOutRec(split);
-      if (!split || split == outrec || split->recursive_split == outrec) continue;
+
+      // a disposed split leads on to its source's owner, which is no piece of the source
+      if (!split || split == outrec || (disposed && split == skip_owner) || split->recursive_split == outrec) continue;
       split->recursive_split = outrec; // prevent infinite loops
 
-      if (split->splits && CheckSplitOwner(outrec, split->splits))
+      if (split->splits && CheckSplitOwner(outrec, split->splits, skip_owner))
         return true;    
 
-      if (!CheckBounds(split) || !split->bounds.Contains(outrec->bounds) ||
-        !Path2ContainsPath1(outrec->pts, split->pts)) continue;
+      if (!CheckBoundsImpl(split) || !split->bounds.Contains(outrec->bounds) ||
+        !Path2ContainsPath1Indexed(outrec->pts, split, pip_index_threshold_)) continue;
      
       if (!IsValidOwner(outrec, split)) // split is owned by outrec! (#957)
-          split->owner = outrec->owner;
+      {
+        split->owner = outrec->owner;
+        split->is_sweep_ring = false;
+      }
 
       outrec->owner = split;
       return true;
@@ -3017,27 +3663,167 @@ namespace Clipper2Lib {
     return false;
   }
 
+  // A vertex near the boundary can change sides after rounding
+  static bool HasVertexClearlyOn(OutPt* op1, OutPt* op2, PointInPolygonResult side)
+  {
+    constexpr int64_t k = 2;
+    OutPt* op = op1;
+
+    do
+    {
+      const Point64& p = op->pt;
+
+      if (PointInOpPolygon(p, op2) == side && PointInOpPolygon(Point64(p.x - k, p.y - k), op2) == side &&
+        PointInOpPolygon(Point64(p.x + k, p.y - k), op2) == side &&
+        PointInOpPolygon(Point64(p.x - k, p.y + k), op2) == side &&
+        PointInOpPolygon(Point64(p.x + k, p.y + k), op2) == side) return true;
+
+      op = op->next;
+    } while (op != op1);
+
+    return false;
+  }
+
+  // Beyond 2^44 the sweep's rounding has nested rings where they don't lie. Only edges in the ring's band can share a
+  // scanline with it, so input elsewhere can't change where the sweep closes it
+  bool ClipperBase::IsInputSmall(const OutRec* outrec)
+  {
+    constexpr int64_t limit = int64_t(1) << 44;
+
+    if (sweep_bands_.empty())
+    {
+      for (const LocalMinima& lm : minima_list_)
+      {
+        const Vertex* v = lm.vertex;
+        SweepBand band = { v->pt.y, v->pt.y, true };
+
+        do
+        {
+          band.top = std::min(band.top, v->pt.y);
+          band.bottom = std::max(band.bottom, v->pt.y);
+          band.is_small = band.is_small && std::llabs(v->pt.x) <= limit && std::llabs(v->pt.y) <= limit;
+          v = v->next;
+        } while ((v->flags & VertexFlags::LocalMin) == VertexFlags::Empty);
+
+        // the edge into the next minimum spans up to it
+        band.bottom = std::max(band.bottom, v->pt.y);
+        sweep_bands_.push_back(band);
+      }
+
+      std::sort(sweep_bands_.begin(), sweep_bands_.end(),
+        [](const SweepBand& a, const SweepBand& b) { return a.top < b.top; });
+      size_t n = 0;
+
+      for (const SweepBand& band : sweep_bands_)
+      {
+        if (n && band.top <= sweep_bands_[n - 1].bottom)
+        {
+          sweep_bands_[n - 1].bottom = std::max(sweep_bands_[n - 1].bottom, band.bottom);
+          sweep_bands_[n - 1].is_small = sweep_bands_[n - 1].is_small && band.is_small;
+        }
+        else
+          sweep_bands_[n++] = band;
+      }
+
+      sweep_bands_.resize(n);
+    }
+
+    auto band = std::upper_bound(sweep_bands_.begin(), sweep_bands_.end(), outrec->bounds.top,
+      [](int64_t y, const SweepBand& b) { return y < b.top; });
+    return band != sweep_bands_.begin() && std::prev(band)->is_small;
+  }
+
+  // An unplaced sibling keeps its sweep owner, and one placed as the sweep has it holds the parent the sweep gives it,
+  // so a sibling of the ring's sweep type adds no nesting level, and nor does a ring joined into its owner
+  static bool IsSweepSibling(const OutRec* owner, const OutRec* outrec)
+  {
+    return (owner->is_sweep_ring && owner->is_sweep_outer == outrec->is_sweep_outer &&
+      (!owner->polypath || owner->nests_as_sweep)) || owner->is_joined;
+  }
+
+  // At a ring's close the region right of the previous hot edge is the ring's exterior, which settles containment
+  // exactly where vertex tests can't, as when the rings overlap by under a unit (#15)
+  void ClipperBase::CheckSweepOwner(OutRec* outrec, OutRec* sweep_owner, PolyPath* polypath)
+  {
+    if (!sweep_owner->is_sweep_ring) return;
+
+    // an owner the sweep left unowned goes to the root unchanged, so it nests as the sweep has it before it's placed
+    const bool at_root = !sweep_owner->polypath && !sweep_owner->owner && CheckBoundsImpl(sweep_owner);
+
+    if (!at_root && (!sweep_owner->polypath || !sweep_owner->nests_as_sweep)) return;
+
+    const bool inside = sweep_owner->is_sweep_outer != outrec->is_sweep_outer;
+    OutRec* expected = inside ? sweep_owner : sweep_owner->owner;
+
+    if (outrec->owner != expected)
+    {
+      if ((!inside && outrec->owner != sweep_owner) || !IsInputSmall(outrec) || HasVertexClearlyOn(outrec->pts,
+        sweep_owner->pts, inside ? PointInPolygonResult::IsOutside : PointInPolygonResult::IsInside)) return;
+
+      outrec->owner = expected;
+
+      if (expected && !expected->polypath)
+        RecursiveCheckOwners(expected, polypath);
+    }
+
+    outrec->nests_as_sweep = true;
+  }
+
   void ClipperBase::RecursiveCheckOwners(OutRec* outrec, PolyPath* polypath)
   {
     // pre-condition: outrec will have valid bounds
     // post-condition: if a valid path, outrec will have a polypath
 
     if (outrec->polypath || outrec->bounds.IsEmpty()) return;
-    while (outrec->owner)
+
+    OutRec* sweep_owner = outrec->is_sweep_ring ? outrec->owner : nullptr;
+
+    while (sweep_owner && sweep_owner->is_joined) sweep_owner = sweep_owner->owner;
+
+    bool sweep_chain = outrec->is_sweep_ring;
+    OutRec* chain_end = nullptr;
+    // a disposed split leads past its source to the source's owner, which the search then skips. Once the ring lies in
+    // an owner's bounds but not inside it, they may overlap by under a unit, and from there a disposed split counts as
+    // before
+    bool skip_disposed = true;
+
+    // a twist's owner was checked when it was kept, and its corners on the owner's boundary leave containment ambiguous
+    while (outrec->owner && !outrec->is_twist)
     {
-      if (outrec->owner->splits && CheckSplitOwner(outrec, outrec->owner->splits)) break;
-      if (outrec->owner->pts && CheckBounds(outrec->owner) &&
-        outrec->owner->bounds.Contains(outrec->bounds) &&
-        Path2ContainsPath1(outrec->pts, outrec->owner->pts)) break;
+      if (outrec->owner->splits && CheckSplitOwner(outrec, outrec->owner->splits,
+        skip_disposed ? GetRealOutRec(outrec->owner->owner) : nullptr)) break;
+
+      if (outrec->owner->pts && CheckBoundsImpl(outrec->owner) && outrec->owner->bounds.Contains(outrec->bounds))
+      {
+        if (Path2ContainsPath1Indexed(outrec->pts, outrec->owner, pip_index_threshold_))
+        {
+          chain_end = outrec->owner;
+          break;
+        }
+
+        skip_disposed = false;
+      }
+
+      sweep_chain = sweep_chain && IsSweepSibling(outrec->owner, outrec);
       outrec->owner = outrec->owner->owner;
     }
 
+    if (outrec->owner && !outrec->owner->polypath)
+      RecursiveCheckOwners(outrec->owner, polypath);
+
+    // the chain ends at the root or inside a ring of the other type, as the sweep has it if that ring nests so
+    outrec->nests_as_sweep = sweep_chain && (!outrec->owner || (outrec->owner == chain_end &&
+      chain_end->is_sweep_ring && chain_end->is_sweep_outer != outrec->is_sweep_outer && chain_end->nests_as_sweep));
+
+    // past same-type siblings, the ring the climb accepts is the one the sweep puts the ring beside
+    if (sweep_chain && chain_end && chain_end->is_sweep_ring && chain_end->is_sweep_outer == outrec->is_sweep_outer)
+      sweep_owner = chain_end;
+
+    if (sweep_owner)
+      CheckSweepOwner(outrec, sweep_owner, polypath);
+
     if (outrec->owner)
-    {
-      if (!outrec->owner->polypath)
-        RecursiveCheckOwners(outrec->owner, polypath);
       outrec->polypath = outrec->owner->polypath->AddChild(outrec->path);
-    }
     else
       outrec->polypath = polypath->AddChild(outrec->path);
   }
@@ -3147,7 +3933,10 @@ namespace Clipper2Lib {
       else
         op2 = op2->next;
     }
-    if (path.size() == 3 && IsVerySmallTriangle(*op2)) return false;
+
+    // CleanCollinear judged the closed ones
+    if (isOpen && path.size() == 3 && IsVerySmallTriangle(*op2)) return false;
+
     return true;
   }
 
