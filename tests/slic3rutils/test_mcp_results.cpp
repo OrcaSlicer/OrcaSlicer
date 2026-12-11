@@ -2031,8 +2031,10 @@ TEST_CASE("a childless window is a control by the label it shows, not by a defau
         auto* bare = new wxPanel(&dialog);
         bare->SetLabel("panel");
         CHECK(kind_of(bare).empty());
+        CHECK(own_label(bare).empty());
         auto* titled = new wxWindow(&dialog, wxID_ANY);
         titled->SetLabel("Settings");
+        CHECK(own_label(titled) == "Settings");
         CHECK(kind_of(titled) == "control");
         // A label the window is also named after is still its label.
         auto* named = new wxWindow(&dialog, wxID_ANY);
@@ -2069,6 +2071,9 @@ TEST_CASE("tooltip-bearing bitmaps and panels are named and clickable widgets", 
         auto*        sizer = new wxBoxSizer(wxVERTICAL);
         auto*        bitmap = new wxStaticBitmap(&frame, wxID_ANY, wxBitmap(16, 16));
         auto*        panel = new wxPanel(&frame, wxID_ANY);
+        auto*        container_panel = new wxPanel(&frame, wxID_ANY);
+        new wxStaticText(container_panel, wxID_ANY, "Nested content");
+        auto*        parameter_panel = new wxPanel(&frame, wxID_ANY);
         int          bitmap_clicks = 0;
         int          panel_clicks = 0;
 
@@ -2082,14 +2087,21 @@ TEST_CASE("tooltip-bearing bitmaps and panels are named and clickable widgets", 
             ++panel_clicks;
             event.Skip();
         });
+        container_panel->SetToolTip("Container panel");
+        parameter_panel->SetToolTip("parameter name: layer_height\nInternal setting metadata");
         sizer->Add(bitmap, 0, wxALL, 4);
         sizer->Add(panel, 0, wxALL, 4);
+        sizer->Add(container_panel, 0, wxALL, 4);
+        sizer->Add(parameter_panel, 0, wxALL, 4);
         frame.SetSizerAndFit(sizer);
         frame.Show();
         wxYield();
 
         CHECK(kind_of(bitmap) == "control");
         CHECK(kind_of(panel) == "control");
+        CHECK(kind_of(container_panel).empty());
+        CHECK(kind_of(parameter_panel).empty());
+        CHECK(label_of(parameter_panel).empty());
         CHECK(label_of(bitmap) == "Switch Camera View");
         CHECK(label_of(panel) == "Camera Setting");
 
@@ -2100,6 +2112,8 @@ TEST_CASE("tooltip-bearing bitmaps and panels are named and clickable widgets", 
         const std::string tree = inspector.snapshot(options)["tree"].get<std::string>();
         CHECK(tree.find("Switch Camera View") != std::string::npos);
         CHECK(tree.find("Camera Setting") != std::string::npos);
+        CHECK(tree.find("Container panel") == std::string::npos);
+        CHECK(tree.find("layer_height") == std::string::npos);
 
         const UiTarget bitmap_target = inspector.resolve(
             nlohmann::json{{"class", "wxStaticBitmap"}, {"label", "Switch Camera View"}});
@@ -2109,6 +2123,19 @@ TEST_CASE("tooltip-bearing bitmaps and panels are named and clickable widgets", 
         inspector.click(panel_target, ClickOptions{});
         CHECK(bitmap_clicks == 1);
         CHECK(panel_clicks == 1);
+
+        wxDialog modal(&frame, wxID_ANY, "Tooltip modal");
+        auto* modal_panel = new wxPanel(&modal, wxID_ANY);
+        modal_panel->SetLabel("panel");
+        modal_panel->SetToolTip("Camera Setting");
+        auto* modal_bitmap = new wxStaticBitmap(&modal, wxID_ANY, wxBitmap(16, 16));
+        modal_bitmap->SetToolTip("Switch Camera View");
+        modal.Show();
+        wxYield();
+        const std::string message = describe_dialog(&modal)["message"].get<std::string>();
+        CHECK(message.find("panel") == std::string::npos);
+        CHECK(message.find("staticBitmap") == std::string::npos);
+        modal.Hide();
     }
 }
 
