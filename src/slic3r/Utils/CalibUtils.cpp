@@ -69,6 +69,17 @@ const double MAX_PA_K_VALUE = 2.0;
 
 std::unique_ptr<Worker> CalibUtils::print_worker;
 
+void CalibUtils::stop_print_worker()
+{
+    if (!print_worker)
+        return;
+
+    BOOST_LOG_TRIVIAL(info) << "calibration_print_job: stopping the worker";
+    // Dropping the worker runs ~BoostThreadWorker, which cancels the pending jobs and delivers
+    // the queued main-thread messages before joining the thread.
+    print_worker.reset();
+}
+
 // Built lazily so temporary_dir() is read on first use, after set_temporary_dir()
 // has run at startup (it isolates the temp root per user to avoid cross-user collisions).
 static const std::string& calib_temp_dir()
