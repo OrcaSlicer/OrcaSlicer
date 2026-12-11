@@ -215,11 +215,9 @@ void AppConfig::set_defaults()
         if (get("default_page").empty())
             set("default_page", "0");
 
-        // check_stable_update_only defaulted to false (pre-releases offered) before update_channel replaced
-        // it; seed prerelease for those users. The empty guard makes this one-time, and an absent old key
-        // leaves fresh installs on the new stable default.
-        if (get("update_channel").empty() && !get("check_stable_update_only").empty() && !get_bool("check_stable_update_only"))
-            set("update_channel", "prerelease");
+        // The legacy check_stable_update_only key is not migrated: it defaulted to false in every
+        // saved config, so it does not record a choice. An empty update_channel means Stable until
+        // the user picks a channel in Preferences.
     }
     else {
 #ifdef _WIN32
