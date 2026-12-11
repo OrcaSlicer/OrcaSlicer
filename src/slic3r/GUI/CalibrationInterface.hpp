@@ -33,12 +33,9 @@ enum class CalibrationPrepareOutcome {
     Prepared
 };
 
-// One calibration the host can discover, ask for defaults, validate, prepare and activate. The
-// host coordinator (prepare_calibration) owns the validation order, prompts and recipe recording;
-// a Calibration supplies its stable identity, its parameter rules, the step that hands validated
-// Calib_Params to the existing Plater method, and its UI. This is currently the seam for Orca's
-// built-ins only: registry construction is a fixed built-in table, the request codec and resume
-// validation accept only built-in ids, and no plugin registration or Python bridge exists.
+// One calibration the host can discover, ask for defaults, validate, prepare and activate.
+// A Calibration supplies its stable identity, parameter rules, preparation method and UI.
+// Registry construction currently uses a fixed table of Orca's built-ins.
 class Calibration
 {
 public:
@@ -62,8 +59,7 @@ public:
 
     // Hands validated parameters to the existing Plater preparation method with the caller's
     // prompts unchanged. That method is the mutation step: it replaces the project with the test
-    // and may change presets and print state. The host has already validated the request and
-    // coordinates the prompts and recipe recording around this call.
+    // and may change presets and print state. Callers validate their parameters before this call.
     virtual CalibrationPrepareOutcome prepare(Plater& plater, const Calib_Params& params, Ops::Prompts prompts) const = 0;
 
     // Opens the calibration's UI. `cached_dialog` is the host-owned slot for a Cached lifetime and

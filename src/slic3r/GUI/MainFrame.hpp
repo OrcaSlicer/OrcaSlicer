@@ -73,6 +73,7 @@ class wxProgressDialog;
 namespace Slic3r {
 
 class PluginPages;
+struct PublishedSelection;
 
 namespace GUI
 {
@@ -138,7 +139,7 @@ protected:
     void on_dpi_changed(const wxRect& suggested_rect) override;
 };
 
-// CalibKind and the built-in calibration entries live in CalibrationRegistry.hpp.
+// CalibrationRegistry.hpp defines the built-in calibration entries.
 
 class MainFrame : public DPIFrame
 {
@@ -492,8 +493,11 @@ public:
     bool can_upload() const;
     void save_project();
     bool save_project_as(const wxString& filename = wxString());
-    // Open the Publish dialog and export the selected settings as a published 3MF.
-    void publish_project();
+    // Open the Publish dialog and export the selected settings as a published 3MF. With `selection`
+    // the file is written from those settings instead, and `path` writes it without the save dialog.
+    // Returns the path written, empty when nothing was, and `error` says why when the write failed.
+    std::string publish_project(const Slic3r::PublishedSelection* selection = nullptr, const std::string* path = nullptr,
+                                std::string* error = nullptr);
 
     void        add_to_recent_projects(const wxString& filename);
     void        get_recent_projects(boost::property_tree::wptree &tree, int images);
@@ -502,12 +506,12 @@ public:
 
     void        technology_changed();
 
-    // Opens a calibration wizard for `kind`. Single source of truth for the wizard lifecycle: the
-    // Calibration menu handlers and the Speed Dial native commands both call this. Cached wizards reuse
-    // their dialog from m_calibration_dialogs; cornering and input shaping create and destroy a fresh
-    // dialog each time. Call while the Prepare (3D) panel is shown (menu items are gated on
+    // Opens a calibration wizard for `calibration_id`. Single source of truth for the wizard lifecycle:
+    // the Calibration menu handlers and the Speed Dial native commands both call this. Cached wizards
+    // reuse their dialog from m_calibration_dialogs; cornering and input shaping create and destroy a
+    // fresh dialog each time. Call while the Prepare (3D) panel is shown (menu items are gated on
     // is_view3D_shown; the speed dial ensures it first).
-    void        run_calibration(CalibKind calib_kind);
+    void        run_calibration(const std::string& calibration_id);
 
     //BBS
     void        load_url(wxString url);
@@ -529,7 +533,7 @@ public:
 
     // Calibration dialogs reused across launches. The weak refs clear if wx destroys a dialog, and the
     // cache is owned by this frame, not by the registry, so it cannot outlive the frame.
-    std::map<CalibKind, wxWeakRef<wxDialog>> m_calibration_dialogs;
+    std::map<std::string, wxWeakRef<wxDialog>> m_calibration_dialogs;
 
     // BBS. Replace title bar and menu bar with top bar.
     BBLTopbar*            m_topbar{ nullptr };

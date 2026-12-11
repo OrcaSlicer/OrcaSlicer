@@ -93,7 +93,7 @@ def _cube_object(flow_ratio):
 # when it stages the declarative plan.
 class FlowRatioCube(orca.calibration.CalibrationCapabilityBase):
     # The provider UUID is the plugin's own stable identifier; the local id names
-    # this test within it. Renaming either breaks recipes that reference the test.
+    # this test within it. Renaming either changes the test's identity.
     def get_name(self):
         return "2f1c9a80-7b4e-4c2d-9f6a-3e5d1b8c7a40/flow_ratio_cube"
 

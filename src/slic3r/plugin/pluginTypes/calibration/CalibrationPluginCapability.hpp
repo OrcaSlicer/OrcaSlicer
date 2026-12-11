@@ -10,8 +10,8 @@
 
 namespace Slic3r {
 
-// A calibration capability's get_name() is the stable identity stored in recipes and used to
-// resolve the exact provider and test. It is "<provider-uuid>/<local-id>": a canonical lowercase
+// A calibration capability's get_name() is the stable identity used to resolve the exact provider
+// and test. It is "<provider-uuid>/<local-id>": a canonical lowercase
 // 8-4-4-4-12 UUID owned by the plugin, followed by one non-empty local id. The local id cannot
 // contain '/', ';' or whitespace. Returns false and fills error for a malformed identity.
 bool is_valid_calibration_capability_name(std::string_view name, std::string& error);

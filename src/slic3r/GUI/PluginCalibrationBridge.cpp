@@ -3,7 +3,6 @@
 #include "GUI_App.hpp"
 #include "I18N.hpp"
 #include "Plater.hpp"
-#include "CalibrationWorkflow.hpp"
 #include "PluginCalibrationPlan.hpp"
 #include "libslic3r/PresetBundle.hpp"
 #include "slic3r/plugin/PluginManager.hpp"
@@ -31,6 +30,15 @@ std::shared_ptr<Capability> find_plugin_calibration(const std::string& provider,
     const std::string name = provider.substr(prefix.size()) + "/" + id;
     auto cap = PluginManager::instance().get_plugin_capability(name, PluginCapabilityType::Calibration);
     return std::dynamic_pointer_cast<Capability>(cap);
+}
+
+// The read-only context a capability validates and prepares against: the presets the calibration
+// would print with. It is also the token that detects a preset change while the plugin runs.
+nlohmann::json plugin_calibration_context(const PresetBundle& bundle)
+{
+    return {{"printer_preset", bundle.printers.get_edited_preset().name},
+            {"process_preset", bundle.prints.get_edited_preset().name},
+            {"filament_preset", bundle.filament_presets.empty() ? std::string() : bundle.filament_presets.front()}};
 }
 
 } // namespace
@@ -121,18 +129,13 @@ bool prepare_plugin_calibration(Plater& plater, const std::string& provider, con
             error = _u8L("The plugin or project changed while preparing the calibration.");
             return false;
         }
-        const CalibrationPreparationResult outcome =
-            prepare_plugin_calibration_plan(plater, provider, id, parameters, parsed.plan, prompts);
-        if (outcome.prepared() && outcome.recipe.has_value())
+        const Plater::CalibrationOutcome outcome = plater.calib_plugin_plan(parsed.plan, prompts);
+        if (outcome == Plater::CalibrationOutcome::Prepared)
             return true;
-        if (outcome.prepared()) {
-            error = _u8L("The calibration was prepared, but its recipe could not be recorded.");
-        } else {
-            if (cancelled != nullptr)
-                *cancelled = outcome.status == CalibrationPreparationStatus::Cancelled;
-            error = outcome.status == CalibrationPreparationStatus::Cancelled ? _u8L("Calibration cancelled.") :
-                _u8L("The calibration could not be prepared. The project may have changed.");
-        }
+        if (cancelled != nullptr)
+            *cancelled = outcome == Plater::CalibrationOutcome::Cancelled;
+        error = outcome == Plater::CalibrationOutcome::Cancelled ? _u8L("Calibration cancelled.") :
+            _u8L("The calibration could not be prepared. The project may have changed.");
     } catch (const std::exception& ex) {
         BOOST_LOG_TRIVIAL(error) << "Calibration plugin failed: " << ex.what();
         error = _u8L("The calibration plugin failed. See the log for details.");

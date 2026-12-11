@@ -48,17 +48,6 @@ static const wxString NA_STR = _L("N/A");
 static const float MIN_PA_K_VALUE_STEP = 0.001;
 static const int MAX_PA_HISTORY_RESULTS_NUMS = 16;
 
-static bool is_pa_calibration_run_mode(CalibMode mode)
-{
-    switch (mode) {
-    case CalibMode::Calib_PA_Line:
-    case CalibMode::Calib_PA_Pattern:
-    case CalibMode::Calib_PA_Tower:
-    case CalibMode::Calib_Auto_PA_Line: return true;
-    default: return false;
-    }
-}
-
 std::map<int, Preset*> get_cached_selected_filament(MachineObject* obj) {
     std::map<int, Preset*> selected_filament_map;
     if (!obj) return selected_filament_map;
@@ -181,8 +170,6 @@ void CalibrationWizard::add_page_step(CalibrationWizardPageStep*& step, std::fun
 
 void CalibrationWizard::on_cali_job_finished(wxCommandEvent& event)
 {
-    // This event reports upload completion, not print completion. Run status advances only from the
-    // selected printer's observed printing/result state in observe_calibration_run().
     this->on_cali_job_finished(event.GetString());
     event.Skip();
 }
@@ -208,7 +195,6 @@ void CalibrationWizard::show_step(CalibrationWizardPageStep* step)
 void CalibrationWizard::update(MachineObject* obj)
 {
     curr_obj = obj;
-    observe_calibration_run(obj);
 
     /* only update curr step
     if (m_curr_step) {
@@ -229,85 +215,8 @@ void CalibrationWizard::update(MachineObject* obj)
     }
 }
 
-void CalibrationWizard::begin_calibration_run(CalibMode mode, CalibrationMethod method, int stage)
-{
-    CalibrationRunRecord run;
-    if (curr_obj) {
-        run.dev_id          = curr_obj->get_dev_id();
-        run.dev_name        = curr_obj->get_dev_name();
-        run.dev_ip          = curr_obj->get_dev_ip();
-        run.connection_type = curr_obj->connection_type();
-    }
-    run.mode   = mode;
-    run.method = method;
-    run.stage  = stage;
-    run.status = CalibrationRunStatus::Started;
-    m_run      = std::move(run);
-}
-
-void CalibrationWizard::set_calibration_run_status(CalibrationRunStatus status)
-{
-    if (!m_run)
-        return;
-    switch (m_run->status) {
-    case CalibrationRunStatus::Saved:
-    case CalibrationRunStatus::Cancelled:
-    case CalibrationRunStatus::Failed: return;
-    default: break;
-    }
-    m_run->status = status;
-}
-
-bool CalibrationWizard::calibration_run_belongs_to(const MachineObject* obj) const
-{ return m_run && obj != nullptr && (m_run->dev_id.empty() || m_run->dev_id == obj->get_dev_id()); }
-
-void CalibrationWizard::observe_calibration_run(MachineObject* obj)
-{
-    if (!calibration_run_belongs_to(obj))
-        return;
-
-    switch (m_run->status) {
-    case CalibrationRunStatus::Saved:
-    case CalibrationRunStatus::Cancelled:
-    case CalibrationRunStatus::Failed: return;
-    default: break;
-    }
-
-    // An upload-complete event is not print completion. These transitions require the selected
-    // printer's own status or calibration result, after the send has been accepted.
-    if (m_run->status == CalibrationRunStatus::Started)
-        return;
-
-    const bool pa_run   = is_pa_calibration_run_mode(m_run->mode);
-    const bool flow_run = m_run->mode == CalibMode::Calib_Flow_Rate;
-    if (pa_run && (obj->get_pa_calib_result || !obj->pa_calib_results.empty())) {
-        set_calibration_run_status(CalibrationRunStatus::Result);
-        return;
-    }
-    if (flow_run && (obj->get_flow_calib_result || !obj->flow_ratio_results.empty())) {
-        set_calibration_run_status(CalibrationRunStatus::Result);
-        return;
-    }
-
-    if ((m_run->status == CalibrationRunStatus::Sending || m_run->status == CalibrationRunStatus::Printing) && obj->is_in_printing()) {
-        set_calibration_run_status(CalibrationRunStatus::Printing);
-        return;
-    }
-    if (m_run->status == CalibrationRunStatus::Printing) {
-        if (obj->print_status == "FAILED") {
-            set_calibration_run_status(CalibrationRunStatus::Failed);
-            return;
-        }
-        if (obj->is_printing_finished())
-            set_calibration_run_status(CalibrationRunStatus::Result);
-    }
-}
-
 void CalibrationWizard::on_device_connected(MachineObject* obj)
 {
-    if (obj)
-        observe_calibration_run(obj);
-
     if (!m_page_steps.empty())
         show_step(m_page_steps.front());
 
@@ -610,8 +519,6 @@ void CalibrationWizard::on_cali_go_home()
         go_home_dialog->Bind(EVT_SECONDARY_CHECK_CONFIRM, [this](wxCommandEvent &e) {
             if (curr_obj) {
                 curr_obj->command_task_abort();
-                if (calibration_run_belongs_to(curr_obj))
-                    set_calibration_run_status(CalibrationRunStatus::Cancelled);
             } else {
                 assert(false);
             }
@@ -858,16 +765,13 @@ void PressureAdvanceWizard::on_cali_start()
             calib_infos.calib_datas.push_back(calib_info);
         }
         calib_infos.cali_mode = CalibMode::Calib_PA_Line;
-        begin_calibration_run(CalibMode::Calib_PA_Line, m_cali_method, 0);
         CalibUtils::calib_PA(calib_infos, 0, wx_err_string); // mode = 0 for auto
 
         if (!wx_err_string.empty()) {
-            set_calibration_run_status(CalibrationRunStatus::Failed);
             MessageDialog msg_dlg(nullptr, wx_err_string, wxEmptyString, wxICON_WARNING | wxOK);
             msg_dlg.ShowModal();
             return;
         }
-        set_calibration_run_status(CalibrationRunStatus::Sending);
 
         show_step(m_curr_step->next);
     } else if (m_cali_method == CalibrationMethod::CALI_METHOD_MANUAL) {
@@ -941,16 +845,13 @@ void PressureAdvanceWizard::on_cali_start()
                 }
             }
 
-            begin_calibration_run(calib_info.params.mode, m_cali_method, 0);
             if (!CalibUtils::calib_generic_PA(calib_info, wx_err_string)) {
-                set_calibration_run_status(CalibrationRunStatus::Failed);
                 if (!wx_err_string.empty()) {
                     MessageDialog msg_dlg(nullptr, wx_err_string, wxEmptyString, wxICON_WARNING | wxOK);
                     msg_dlg.ShowModal();
                 }
                 return;
             }
-            set_calibration_run_status(CalibrationRunStatus::Sending);
 
             preset_page->on_cali_start_job();
         }
@@ -996,16 +897,13 @@ void PressureAdvanceWizard::on_cali_start()
             calib_infos.emplace_back(calib_info);
         }
 
-        begin_calibration_run(CalibMode::Calib_Auto_PA_Line, m_cali_method, 0);
         if (!CalibUtils::calib_generic_auto_pa_cali(calib_infos, wx_err_string)) {
-            set_calibration_run_status(CalibrationRunStatus::Failed);
             if (!wx_err_string.empty()) {
                 MessageDialog msg_dlg(nullptr, wx_err_string, wxEmptyString, wxICON_WARNING | wxOK);
                 msg_dlg.ShowModal();
             }
             return;
         }
-        set_calibration_run_status(CalibrationRunStatus::Sending);
 
         preset_page->on_cali_start_job();
     } else {
@@ -1101,8 +999,6 @@ void PressureAdvanceWizard::on_cali_save()
                     return;
                 }
                 if (save_page->is_all_failed()) {
-                    if (calibration_run_belongs_to(curr_obj))
-                        set_calibration_run_status(CalibrationRunStatus::Failed);
                     MessageDialog msg_dlg(nullptr, _L("The failed test result has been dropped."), wxEmptyString, wxOK);
                     msg_dlg.ShowModal();
                     back_preset_info(curr_obj, true);
@@ -1124,8 +1020,6 @@ void PressureAdvanceWizard::on_cali_save()
                 CalibUtils::set_PA_calib_result({ new_pa_cali_result }, false);
             }
 
-            if (calibration_run_belongs_to(curr_obj))
-                set_calibration_run_status(CalibrationRunStatus::Saved);
             MessageDialog msg_dlg(nullptr, _L("Flow Dynamics Calibration result has been saved to the printer."), wxEmptyString, wxOK);
             msg_dlg.ShowModal();
         }
@@ -1173,8 +1067,6 @@ void PressureAdvanceWizard::on_cali_save()
 
             }
 
-            if (calibration_run_belongs_to(curr_obj))
-                set_calibration_run_status(CalibrationRunStatus::Saved);
             MessageDialog msg_dlg(nullptr, _L("Flow Dynamics Calibration result has been saved to the printer."), wxEmptyString, wxOK);
             msg_dlg.ShowModal();
         }
@@ -1377,15 +1269,12 @@ void FlowRateWizard::on_cali_start(CaliPresetStage stage, float cali_value, Flow
         calib_infos.cali_mode = CalibMode::Calib_Flow_Rate;
 
         wxString wx_err_string;
-        begin_calibration_run(CalibMode::Calib_Flow_Rate, m_cali_method, 0);
         CalibUtils::calib_flowrate_X1C(calib_infos, wx_err_string);
         if (!wx_err_string.empty()) {
-            set_calibration_run_status(CalibrationRunStatus::Failed);
             MessageDialog msg_dlg(nullptr, wx_err_string, wxEmptyString, wxICON_WARNING | wxOK);
             msg_dlg.ShowModal();
             return;
         }
-        set_calibration_run_status(CalibrationRunStatus::Sending);
         show_step(m_curr_step->next);
 
         CalibrationCaliPage *cali_page = (static_cast<CalibrationCaliPage *>(cali_step->page));
@@ -1468,16 +1357,13 @@ void FlowRateWizard::on_cali_start(CaliPresetStage stage, float cali_value, Flow
             calib_info.filament_color = filament_list[selected_filaments.begin()->first].opt_string("filament_colour", 0u);
 
             if (cali_stage > 0) {
-                begin_calibration_run(CalibMode::Calib_Flow_Rate, m_cali_method, cali_stage);
                 if (!CalibUtils::calib_flowrate(cali_stage, calib_info, wx_err_string)) {
-                    set_calibration_run_status(CalibrationRunStatus::Failed);
                     if (!wx_err_string.empty()) {
                         MessageDialog msg_dlg(nullptr, wx_err_string, wxEmptyString, wxICON_WARNING | wxOK);
                         msg_dlg.ShowModal();
                     }
                     return;
                 }
-                set_calibration_run_status(CalibrationRunStatus::Sending);
             }
             else {
                 wx_err_string = _L("Internal Error") + wxString(": Invalid calibration stage");
@@ -1524,8 +1410,6 @@ void FlowRateWizard::on_cali_save()
                 return;
             }
             if (save_page->is_all_failed()) {
-                if (calibration_run_belongs_to(curr_obj))
-                    set_calibration_run_status(CalibrationRunStatus::Failed);
                 MessageDialog msg_dlg(nullptr, _L("The failed test result has been dropped."), wxEmptyString, wxOK);
                 msg_dlg.ShowModal();
                 back_preset_info(curr_obj, true);
@@ -1550,8 +1434,6 @@ void FlowRateWizard::on_cali_save()
                 }
             }
 
-            if (calibration_run_belongs_to(curr_obj))
-                set_calibration_run_status(CalibrationRunStatus::Saved);
             MessageDialog msg_dlg(nullptr, _L("Flow rate calibration result has been saved to preset."), wxEmptyString, wxOK);
             msg_dlg.ShowModal();
         }
@@ -1598,8 +1480,6 @@ void FlowRateWizard::on_cali_save()
                 return;
             }
 
-            if (calibration_run_belongs_to(curr_obj))
-                set_calibration_run_status(CalibrationRunStatus::Saved);
             MessageDialog msg_dlg(nullptr, _L("Flow rate calibration result has been saved to preset."), wxEmptyString, wxOK);
             msg_dlg.ShowModal();
         }

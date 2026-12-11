@@ -54,8 +54,6 @@ add_executable(${_TEST_NAME}_tests
     test_command_catalog.cpp
     test_option_state_registry.cpp
     test_calibration_registry.cpp
-    # Resume inspection against a real model and preset bundle.
-    test_calibration_workflow.cpp
     # Declarative calibration plan parsing, bounds and mesh validation.
     test_plugin_calibration_plan.cpp
     # Calibration capability identity and the Python JSON hooks.

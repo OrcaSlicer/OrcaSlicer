@@ -18,22 +18,6 @@ namespace Slic3r { namespace GUI {
 
 class Plater;
 
-// Calibration wizard identity, shared by MainFrame::run_calibration and the Speed Dial command runners.
-enum class CalibKind : int {
-    Temperature,
-    MaxVolumetric,
-    PressureAdvance,
-    FlowRatio,
-    Retraction,
-    Cornering,
-    InputShapingFreq,
-    InputShapingDamp,
-    VFA,
-    // Printer-connected wizards hosted as pages by CalibrationPanel; not menu entries.
-    PressureAdvancePage,
-    FlowRatePage
-};
-
 // The provider identity of Orca's built-in desktop calibration descriptors. Orca's built-ins all use
 // this value; a future provider would use its own identity, but no plugin registration exists yet.
 inline constexpr const char* kBuiltinCalibrationProvider = "orca";
@@ -55,7 +39,6 @@ struct CalibrationEntry
     const char* tooltip{nullptr};         // L("...")
     const char* menubar_tooltip{nullptr}; // optional L("...") override for the native menu bar
     const char* submenu{nullptr};         // optional L("...") group label
-    std::optional<CalibKind> kind;
     bool requires_plater{false};
     CalibrationSessionLifetime lifetime{CalibrationSessionLifetime::Fresh};
     // Descriptor metadata retained for existing consumers. The Calibration object's open_ui is the
@@ -88,18 +71,17 @@ struct CalibrationSessionHost
 };
 
 // The built-in calibrations: menu wizards in menu order, then the hosted printer-wizard pages in panel
-// order. Registration refuses an entry whose id (or wizard kind) is already present, so a duplicate
-// never replaces or shadows an existing calibration.
+// order. Registration refuses an entry whose id is already present, so a duplicate never replaces or
+// shadows an existing calibration.
 class CalibrationRegistry
 {
 public:
     // Returns false and leaves the registry unchanged when a required field is missing, when the
-    // entry's id/provider disagree with its Calibration object, or when the id or wizard kind is
-    // already registered. A desktop entry needs a Calibration, not a dialog factory.
+    // entry's id/provider disagree with its Calibration object, or when the id is already registered.
+    // A desktop entry needs a Calibration, not a dialog factory.
     bool add(CalibrationEntry entry);
 
     const CalibrationEntry* find(const std::string& id) const;
-    const CalibrationEntry* find(CalibKind kind) const;
     // The entry whose Calibration supports `mode`, or null when no entry does.
     const CalibrationEntry* find(CalibMode mode) const;
     const std::vector<CalibrationEntry>& entries() const { return m_entries; }
@@ -123,19 +105,20 @@ const Calibration* find_calibration(CalibMode mode);
 Calib_Params calibration_default_params(CalibMode mode, const DynamicPrintConfig& printer, bool bowden = false);
 CalibParamsError check_calibration_params(const Calib_Params& params, const DynamicPrintConfig& printer);
 
-// Resolves one built-in calibration invocation. Returns nothing when no registry entry has `kind`.
-std::optional<CalibrationSession> find_calibration_session(CalibKind kind);
+// Resolves one built-in calibration invocation by its stable id. Returns nothing when no registry entry
+// has `id`.
+std::optional<CalibrationSession> find_calibration_session(const std::string& id);
 
 // Activates a resolved session through the host callback for its target. The host owns UI placement,
 // lifetime, device polling and result handling. Returns false for an unknown session, a missing host
 // callback, or a host that refused the activation.
-bool activate_calibration_session(CalibKind kind, const CalibrationSessionHost& host);
+bool activate_calibration_session(const std::string& id, const CalibrationSessionHost& host);
 
-// Runs the dialog wizard `kind` names. A Cached entry reuses the dialog in `cached_dialog` when the
+// Runs the dialog wizard `id` names. A Cached entry reuses the dialog in `cached_dialog` when the
 // owner supplies a slot; a Fresh entry, or a call without a slot, creates and destroys a dialog. The
 // cache is a weak reference owned by the caller, never by the registry, so it cannot dangle after the
 // owner (MainFrame) is destroyed. Returns false when the registry has no such dialog wizard, or when the
 // wizard needs a Plater and `plater` is null.
-bool run_calibration_wizard(CalibKind kind, wxWindow* parent, Plater* plater, wxWeakRef<wxDialog>* cached_dialog = nullptr);
+bool run_calibration_wizard(const std::string& id, wxWindow* parent, Plater* plater, wxWeakRef<wxDialog>* cached_dialog = nullptr);
 
 }} // namespace Slic3r::GUI

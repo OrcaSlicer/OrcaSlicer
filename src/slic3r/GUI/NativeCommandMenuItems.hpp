@@ -9,9 +9,8 @@
 #include <vector>
 
 namespace Slic3r {
+struct PublishedSelection;
 namespace GUI {
-
-enum class CalibKind : int;
 
 // The functions of the Speed Dial's menu items that are actions of a command: each does what its item does, as a
 // person's pick of the item does it: on what is selected in the Prepare view, on the current plate, or on the app and
@@ -31,6 +30,12 @@ AppActionRunResult export_stl();
 AppActionRunResult export_3mf();
 // The current plate's sliced file, or with `all_plates` every plate's in one file.
 AppActionRunResult export_sliced_file(bool all_plates);
+// The Publish Settings dialog, which then writes a .3mf with the settings it is given; a project with no objects is
+// refused. `path` is the file its OK writes, without the save dialog; empty asks for one.
+AppActionRunResult publish_3mf(const std::string &path = {});
+// Writes a published 3MF from `selection` with no dialog, to `path`. `force` writes it even when a mixed filament's
+// component publishes no material; otherwise such a selection is refused and says which slots it is.
+AppActionRunResult publish_3mf_from(const Slic3r::PublishedSelection &selection, const std::string &path, bool force);
 // Every object as its own STL file, into the folder a dialog asks for; a project with no objects is refused.
 AppActionRunResult export_stl_multi();
 AppActionRunResult export_drc_single();
@@ -53,8 +58,8 @@ AppActionRunResult obj_arrange();
 
 // ---- Plates ----
 AppActionRunResult plate_add();
-// The calibration test's dialog, as the Calibration menu opens it.
-AppActionRunResult calib(CalibKind kind);
+// The calibration test's dialog, as the Calibration menu opens it; `id` is the calibration's stable registry id.
+AppActionRunResult calib(const std::string& id);
 
 // ---- Presets and settings ----
 // With no arguments the Import Configs file dialog, else the file `args` names ({"path", "on_conflict"?}): a preset

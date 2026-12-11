@@ -69,6 +69,7 @@ namespace Slic3r {
 struct PlateData;
 typedef std::vector<PlateData*> PlateDataPtrs;
 struct PublishedMaterialEntry;
+struct PublishedSelection;
 class TriangleMesh;
 namespace Search {
 class OptionsSearcher;
@@ -514,13 +515,6 @@ public:
                                          Ops::Prompts prompts           = Ops::Prompts::Ask,
                                          std::optional<int> filament_id = std::nullopt);
 
-    // Called by CalibrationWorkflow immediately after a calibration's new_project() succeeds and
-    // before the calibration modifies any presets. It lets the workflow snapshot the prompt-resolved
-    // precondition (Discard / partial Keep / Save) that preparation actually uses. The hook must be a
-    // pure read and is cleared after the calibration call.
-    using CalibrationContextHook = std::function<void()>;
-    void set_calibration_context_hook(CalibrationContextHook hook);
-
     BuildVolume_Type get_build_volume_type() const;
 
     //BBS: add only gcode mode
@@ -710,8 +704,15 @@ public:
     // as they are, and the signed-in account is not added as the designer. False when the write fails.
     bool export_3mf_copy(const boost::filesystem::path& output_path);
     // Export a "published" 3MF embedding the author-selected settings in the file metadata; a
-    // pure export that leaves the in-memory project untouched.
-    int  export_published_3mf(const std::vector<std::string>& published_keys, const std::vector<Slic3r::PublishedMaterialEntry>& material_keys);
+    // pure export that leaves the in-memory project untouched. This form asks for the file with a
+    // save dialog; it returns the path written, empty when nothing was, and `error` says why when
+    // the write failed (no message box).
+    std::string export_published_3mf(const Slic3r::PublishedSelection& selection, std::string* error = nullptr);
+    // The same write to `path`, with no dialog and no message box: 0 on success, else 1 with the
+    // reason in `error`. `notices` gets one line per slot whose printer variant its filament does not
+    // define (the file still carries the value the slot prints with).
+    int export_published_3mf_to(const std::string& path, const Slic3r::PublishedSelection& selection,
+                                std::string* error = nullptr, std::vector<std::string>* notices = nullptr);
     // Session-level stash of the last published selection, seeded into the Publish dialog on
     // open and written on publish or on loading a published 3MF
     bool get_pending_published(std::vector<std::string>& out_keys, std::vector<Slic3r::PublishedMaterialEntry>& out_material, bool& out_legacy_process) const;
@@ -1361,19 +1362,16 @@ private:
     // BBS: add project slice related functions
     int start_next_slice();
 
-    bool _calib_pa_pattern(const Calib_Params& params);
+    void _calib_pa_pattern(const Calib_Params& params);
     void _calib_pa_pattern_gen_gcode();
-    bool _calib_pa_tower(const Calib_Params& params);
+    void _calib_pa_tower(const Calib_Params& params);
     void _calib_pa_select_added_objects();
     void _calib_apply_belt_mode();
-    // Calls the workflow's post-new_project context hook, if one is installed.
-    void _calib_notify_context();
-    CalibrationContextHook m_calibration_context_hook;
     // Loads the filament a calibration prints with into the filament tab, so the test edits its settings.
     bool _calib_select_filament(int filament_id);
     // Makes every test object print with that filament.
     void _calib_assign_filament(int filament_id);
-    bool _calib_temp_belt_sectioned(const Calib_Params& params, double belt_angle_rad);
+    void _calib_temp_belt_sectioned(const Calib_Params& params, double belt_angle_rad);
 
     void cut_horizontal(size_t obj_idx, size_t instance_idx, double z, ModelObjectCutAttributes attributes);
 
