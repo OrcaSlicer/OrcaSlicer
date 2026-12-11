@@ -8373,17 +8373,84 @@ TEST_CASE("Reopening a project keeps each filament's drying settings and user pr
         check_double_vector(loaded->config.opt<ConfigOptionFloats>("filament_dev_ams_drying_time")->values, {8., 10., 12., 14.});
     }
 
-    SECTION("Missing or invalid boundaries keep the legacy one-value split")
+    SECTION("Missing or invalid counts use the installed lengths and keep a project's drying override")
     {
         auto project = bundle.full_config_secure();
         const std::string counts = GENERATE("", "1,3", "1,4,1", "0,5", "1,4x", "1,18446744073709551615");
         project.erase("filament_dev_value_count");
         if (!counts.empty())
             project.option<ConfigOptionStrings>("filament_dev_value_count", true)->values = {"filament_dev_ams_drying_temperature:" + counts};
+        project.opt<ConfigOptionFloats>("filament_dev_ams_drying_temperature")->values.back() = 65.;
         bundle.load_config_model("legacy.3mf", std::move(project));
         const auto *loaded = bundle.filaments.find_preset(bundle.filament_presets.at(1), false, true);
         REQUIRE(loaded != nullptr);
-        check_double_vector(loaded->config.opt<ConfigOptionFloats>("filament_dev_ams_drying_temperature")->values, {45.});
+        CHECK(loaded->is_project_embedded);
+        check_double_vector(loaded->config.opt<ConfigOptionFloats>("filament_dev_ams_drying_temperature")->values, {45., 50., 55., 65.});
+    }
+
+    SECTION("A missing preset receives the values left after the installed preset")
+    {
+        auto project = bundle.full_config_secure();
+        project.erase("filament_dev_value_count");
+        PresetBundle receiver;
+        add_inmemory_preset(receiver.filaments, "Plain PLA").config = bundle.filaments.find_preset("Plain PLA")->config;
+        receiver.load_config_model("legacy.3mf", std::move(project));
+        const auto *loaded = receiver.filaments.find_preset(receiver.filament_presets.at(1), false, true);
+        REQUIRE(loaded != nullptr);
+        check_double_vector(loaded->config.opt<ConfigOptionFloats>("filament_dev_ams_drying_temperature")->values, {45., 50., 55., 60.});
+    }
+
+    SECTION("A legacy slot without a stored name can use its installed parent's length")
+    {
+        auto project = bundle.full_config_secure();
+        project.erase("filament_dev_value_count");
+        project.erase("filament_settings_id");
+        if (GENERATE(false, true))
+            project.option<ConfigOptionStrings>("filament_settings_id", true)->values = {"Unavailable PLA"};
+        project.option<ConfigOptionStrings>("inherits_group", true)->values = {"", "", "Custom PLA", ""};
+        project.option<ConfigOptionStrings>("different_settings_to_system", true)->values = {"", "", "filament_dev_ams_drying_temperature", ""};
+        project.opt<ConfigOptionFloats>("filament_dev_ams_drying_temperature")->values.back() = 65.;
+        bundle.load_config_model("legacy.3mf", std::move(project));
+        const auto *loaded = bundle.filaments.find_preset(bundle.filament_presets.at(1), false, true);
+        REQUIRE(loaded != nullptr);
+        check_double_vector(loaded->config.opt<ConfigOptionFloats>("filament_dev_ams_drying_temperature")->values, {45., 50., 55., 65.});
+    }
+
+    SECTION("Without local presets only an evenly divisible array can be recovered")
+    {
+        auto project = bundle.full_config_secure();
+        project.erase("filament_dev_value_count");
+        const bool even = GENERATE(false, true);
+        if (even)
+            project.opt<ConfigOptionFloats>("filament_dev_ams_drying_temperature")->values.push_back(65.);
+        PresetBundle receiver;
+        receiver.load_config_model("legacy.3mf", std::move(project));
+        const auto *loaded = receiver.filaments.find_preset(receiver.filament_presets.at(1), false, true);
+        REQUIRE(loaded != nullptr);
+        if (even)
+            check_double_vector(loaded->config.opt<ConfigOptionFloats>("filament_dev_ams_drying_temperature")->values, {55., 60., 65.});
+        else
+            check_double_vector(loaded->config.opt<ConfigOptionFloats>("filament_dev_ams_drying_temperature")->values, {45.});
+    }
+
+    SECTION("An empty drying option uses its default without moving the next filament's values")
+    {
+        Preset &plain = *bundle.filaments.find_preset("Plain PLA", false, true);
+        plain.config.opt<ConfigOptionFloats>("filament_dev_ams_drying_time")->values.clear();
+        std::vector<Preset> filaments{plain, second};
+        const bool calibration_project = GENERATE(false, true);
+        auto project = calibration_project
+            ? PresetBundle::construct_full_config(bundle.printers.get_selected_preset(), bundle.prints.get_selected_preset(),
+                                                  bundle.project_config, filaments, false, std::nullopt)
+            : bundle.full_config_secure();
+        check_double_vector(project.opt<ConfigOptionFloats>("filament_dev_ams_drying_time")->values, {0., 8., 10., 12., 14.});
+        const auto *counts = project.opt<ConfigOptionStrings>("filament_dev_value_count");
+        REQUIRE(counts != nullptr);
+        CHECK(contains_key(counts->values, "filament_dev_ams_drying_time:1,4"));
+        bundle.load_config_model("empty.3mf", std::move(project));
+        const auto *loaded = bundle.filaments.find_preset(bundle.filament_presets.at(1), false, true);
+        REQUIRE(loaded != nullptr);
+        check_double_vector(loaded->config.opt<ConfigOptionFloats>("filament_dev_ams_drying_time")->values, {8., 10., 12., 14.});
     }
 
     SECTION("A changed or missing user preset keeps the project's values")
@@ -8391,9 +8458,11 @@ TEST_CASE("Reopening a project keeps each filament's drying settings and user pr
         auto project = bundle.full_config_secure();
         PresetBundle receiver;
         if (GENERATE(false, true)) {
+            // The installed lengths add up to the same total but imply a different boundary.
+            add_inmemory_preset(receiver.filaments, "Plain PLA").config.opt<ConfigOptionFloats>("filament_dev_ams_drying_time")->values = {6., 8.};
             Preset &local = add_inmemory_preset(receiver.filaments, "Custom PLA");
             local.config = second.config;
-            local.config.opt<ConfigOptionFloats>("filament_dev_ams_drying_time")->values.back() = 16.;
+            local.config.opt<ConfigOptionFloats>("filament_dev_ams_drying_time")->values = {10., 12., 16.};
         }
         receiver.load_config_model("sample.3mf", std::move(project));
         const auto *loaded = receiver.filaments.find_preset(receiver.filament_presets.at(1), false, true);
