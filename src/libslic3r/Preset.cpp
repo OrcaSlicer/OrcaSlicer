@@ -570,6 +570,9 @@ void Preset::normalize(DynamicPrintConfig &config)
             // Loaded the FFF Printer settings. Verify, that all extruder dependent values have enough values.
             config.set_num_extruders((unsigned int) n);
         }
+        // A project may hold more filaments than the printer has nozzles.
+        if (auto* filament_diameter = dynamic_cast<const ConfigOptionFloats*>(config.option("filament_diameter")))
+            n = std::max(n, filament_diameter->values.size());
     }
 
     if (config.option("filament_diameter") != nullptr) {
@@ -1301,9 +1304,14 @@ static std::vector<std::string> s_Preset_print_options{
     "top_surface_expansion",
     "top_surface_expansion_margin",
     "top_surface_expansion_direction",
+    "bottom_surface_expansion",
+    "bottom_surface_expansion_margin",
+    "bottom_surface_expansion_direction",
     "bottom_surface_pattern",
     "top_surface_fill_order",
     "bottom_surface_fill_order",
+    "top_surface_global_fill",
+    "bottom_surface_global_fill",
     "infill_direction",
     "solid_infill_direction",
     "top_layer_direction",
@@ -1503,6 +1511,7 @@ static std::vector<std::string> s_Preset_print_options{
     "top_solid_infill_flow_ratio",
     "bottom_solid_infill_flow_ratio",
     "only_one_wall_first_layer",
+    "only_one_wall_bottom",
     "print_flow_ratio",
     "seam_gap",
     "set_other_flow_ratios",

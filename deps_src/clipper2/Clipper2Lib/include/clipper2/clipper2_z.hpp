@@ -1,4 +1,4 @@
-// Hackish wrapper around the ClipperLib library to compile the Clipper2 library with the Z support.
+// Hackish wrapper around the Clipper2 library to compile it with the Z support, in a namespace of its own.
 
 #ifndef clipper2_z_hpp
 #ifdef CLIPPER_H
@@ -9,9 +9,11 @@
 
 // Enable the Z coordinate support.
 #define USINGZ
+#define Clipper2Lib Clipper2Lib_Z
 
 #include "clipper.h"
 
 #undef CLIPPER_H
+#undef Clipper2Lib
 #undef USINGZ
 #endif // clipper2_z_hpp

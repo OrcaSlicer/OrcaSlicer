@@ -785,6 +785,14 @@ set(SLIC3R_GUI_SOURCES
     GUI/Widgets/WebView.cpp
     GUI/Widgets/WebView.hpp
     GUI/WipeTowerDialog.cpp
+    GUI/SmallAreaInfillFlowCompensationDialog.cpp
+    GUI/CurveEditorPanel.cpp
+    GUI/CurveEditorPanelPaint.cpp
+    GUI/CurveEditorPanel.hpp
+    GUI/CurveEditorDialog.cpp
+    GUI/CurveEditorDialog.hpp
+    GUI/CurveEditorUtils.hpp
+    GUI/SmallAreaInfillFlowCompensationDialog.hpp
     GUI/wxExtensions.cpp
     GUI/wxExtensions.hpp
     GUI/wxMediaCtrl3.cpp
@@ -918,8 +926,6 @@ set(SLIC3R_GUI_SOURCES
     Utils/KobraX.hpp
     Utils/KobraXSession.cpp
     Utils/KobraXSession.hpp
-    Utils/minilzo_extension.cpp
-    Utils/minilzo_extension.hpp
     Utils/MKS.cpp
     Utils/MKS.hpp
     Utils/NetworkAgent.cpp
@@ -995,6 +1001,8 @@ if (SLIC3R_CAD)
     list(APPEND SLIC3R_GUI_SOURCES
         GUI/CAD/DesignPanel.cpp
         GUI/CAD/DesignPanel.hpp
+        GUI/CAD/DesignQuotes.cpp
+        GUI/CAD/DesignQuotes.hpp
         GUI/CAD/DesignRowList.cpp
         GUI/CAD/DesignRowList.hpp
         GUI/CAD/DesignTextDialog.cpp
@@ -1051,6 +1059,7 @@ if (APPLE)
             GUI/Mcp/ScreenCapture_mac.mm
             GUI/Accessibility/AccessibilityMac.mm
             GUI/Accessibility/AccessibilityMac.h
+            GUI/CurveEditorPanelMac.mm
         )
     FIND_LIBRARY(DISKARBITRATION_LIBRARY DiskArbitration)
 endif ()
@@ -1113,7 +1122,7 @@ else()
     set(_opengl_link_lib OpenGL::GL)
 endif()
 
-target_link_libraries(libslic3r_gui libslic3r libslic3r_automation cereal::cereal imgui imguizmo minilzo libvgcode md4c-html glad ${_opengl_link_lib} hidapi mdns ${wxWidgets_LIBRARIES} glfw libcurl OpenSSL::SSL OpenSSL::Crypto LibDataChannel::LibDataChannel noise::noise pybind11::embed)
+target_link_libraries(libslic3r_gui libslic3r libslic3r_automation cereal::cereal imgui imguizmo libvgcode md4c-html glad ${_opengl_link_lib} hidapi mdns ${wxWidgets_LIBRARIES} glfw libcurl OpenSSL::SSL OpenSSL::Crypto LibDataChannel::LibDataChannel noise::noise pybind11::embed)
 target_include_directories(libslic3r_gui SYSTEM PRIVATE ${ASYNC_MQTT_INCLUDE_DIR})
 
 # MCP recordings encode their frames with libjpeg directly. libslic3r links it privately, and imported
