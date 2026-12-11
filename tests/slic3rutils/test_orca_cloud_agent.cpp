@@ -1213,9 +1213,6 @@ TEST_CASE_METHOD(HealthCheckFixture, "A cloud printer list takes presence from t
             {"id": "printer-relay-unknown", "name": "Relay unknown", "model": "C11", "access_role": "operator",
              "relay": null,
              "status_snapshot": {"status": {"connection": {"state": "online"}, "job": {"state": "idle"}}}},
-            {"id": "printer-viewer", "name": "Shared printer", "model": "C11", "access_role": "viewer",
-             "relay": {"connector_online": false},
-             "status_snapshot": null},
             {"id": "printer-no-role", "name": "No role", "access_role": "",
              "relay": {"connector_online": true}}
         ]
@@ -1230,7 +1227,7 @@ TEST_CASE_METHOD(HealthCheckFixture, "A cloud printer list takes presence from t
     const nlohmann::json                  devices = nlohmann::json::parse(body)["devices"];
     for (const auto& device : devices)
         by_id[device["dev_id"].get<std::string>()] = device;
-    REQUIRE(by_id.size() == 3);
+    REQUIRE(by_id.size() == 2);
 
     REQUIRE(by_id.count("printer-relay-online") == 1);
     CHECK(by_id.at("printer-relay-online")["dev_online"] == true);
@@ -1239,9 +1236,6 @@ TEST_CASE_METHOD(HealthCheckFixture, "A cloud printer list takes presence from t
 
     REQUIRE(by_id.count("printer-relay-unknown") == 1);
     CHECK(by_id.at("printer-relay-unknown")["dev_online"] == true);
-
-    REQUIRE(by_id.count("printer-viewer") == 1);
-    CHECK(by_id.at("printer-viewer")["dev_online"] == false);
 
     CHECK(by_id.count("printer-no-role") == 0);
 }

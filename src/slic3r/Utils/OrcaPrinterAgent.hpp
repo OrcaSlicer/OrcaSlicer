@@ -147,10 +147,10 @@ protected:
 
     // Orca-dialect -> Bambu-dialect compatibility shim for inbound reports: the single
     // place Orca Protocol JSON is rewritten into the shapes MachineObject::parse_json
-    // already handles, so parse_json needs no Orca-specific changes. Its per-device caches
-    // live at file scope and forget_device_capabilities clears them, so it is deletable
-    // together with its call site once parse_json reads the Orca dialect natively. See the
-    // definition for the per-rule detail. Returns the payload unchanged when no rule applies.
+    // already handles, so parse_json needs no Orca-specific changes. Self-contained
+    // (its cache is a function-local static) and deletable together with its call site
+    // once parse_json reads the Orca dialect natively. See the definition for the
+    // per-rule detail. Returns the payload unchanged when no rule applies.
     std::string merge_capabilities(const std::string& dev_id, const std::string& payload);
     void forget_device_capabilities(const std::string& dev_id);
     int prepare_outgoing_request(const std::string& dev_id, const std::string& payload,

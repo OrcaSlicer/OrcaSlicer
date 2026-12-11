@@ -84,11 +84,6 @@ struct OrcaDeviceCapabilities
 std::mutex g_capabilities_mutex;
 std::unordered_map<std::string, OrcaDeviceCapabilities> g_capabilities;
 
-// The get_capabilities nozzle diameter of each device, stamped onto push_status frames
-// that carry none. Process-wide, keyed by the globally-unique dev_id.
-std::mutex g_nozzle_diameter_mutex;
-std::unordered_map<std::string, double> g_nozzle_diameter;
-
 // Per-device TLS hint: discovery rewrites a typed https:// address to a bare host:port, so
 // the address alone no longer says which scheme the printer was reached with.
 std::mutex g_use_ssl_hint_mutex;
@@ -715,6 +710,12 @@ std::string OrcaPrinterAgent::merge_capabilities(const std::string& dev_id, cons
     if (!envelope.is_object())
         return payload;
 
+    // Shim-local state, kept here (not on the class) so deleting this function
+    // removes its storage too. Process-wide and keyed by the globally-unique
+    // dev_id, with its own mutex; C++11 makes the one-time init thread-safe.
+    static std::unordered_map<std::string, double> nozzle_diameter_cache;
+    static std::mutex                              nozzle_diameter_cache_mutex;
+
     bool modified = false;
 
     // ---- Rule: nozzle geometry ---------------------------------------------
@@ -759,8 +760,8 @@ std::string OrcaPrinterAgent::merge_capabilities(const std::string& dev_id, cons
             }
         }
         if (nozzle_dia > 0.0) {
-            std::lock_guard<std::mutex> l(g_nozzle_diameter_mutex);
-            g_nozzle_diameter[dev_id] = nozzle_dia;
+            std::lock_guard<std::mutex> l(nozzle_diameter_cache_mutex);
+            nozzle_diameter_cache[dev_id] = nozzle_dia;
         }
 
         // Connector capabilities are retained per device for command dispatch
@@ -819,9 +820,9 @@ std::string OrcaPrinterAgent::merge_capabilities(const std::string& dev_id, cons
 
             double nozzle_dia = 0.0;
             {
-                std::lock_guard<std::mutex> l(g_nozzle_diameter_mutex);
-                const auto it = g_nozzle_diameter.find(dev_id);
-                if (it != g_nozzle_diameter.end())
+                std::lock_guard<std::mutex> l(nozzle_diameter_cache_mutex);
+                const auto it = nozzle_diameter_cache.find(dev_id);
+                if (it != nozzle_diameter_cache.end())
                     nozzle_dia = it->second;
             }
             if (nozzle_dia > 0.0) {
@@ -840,12 +841,8 @@ void OrcaPrinterAgent::forget_device_capabilities(const std::string& dev_id)
 {
     if (dev_id.empty())
         return;
-    // Both caches describe the same device, so they go together; the fixed order
-    // (capabilities, then nozzle diameter) is the only one anything takes them in.
-    std::lock_guard<std::mutex> capabilities_lock(g_capabilities_mutex);
-    std::lock_guard<std::mutex> nozzle_lock(g_nozzle_diameter_mutex);
+    std::lock_guard<std::mutex> lock(g_capabilities_mutex);
     g_capabilities.erase(dev_id);
-    g_nozzle_diameter.erase(dev_id);
 }
 
 namespace {

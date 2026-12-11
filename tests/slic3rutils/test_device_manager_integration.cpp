@@ -192,30 +192,6 @@ std::string machine_list_response(const std::string& provider, const std::string
     return response.dump();
 }
 
-// The device array get_user_print_info emits for an account with a printer of its own and one
-// shared to it read-only: presence comes from relay.connector_online, and the viewer is listed.
-std::string cloud_machine_list_response(std::uint64_t generation)
-{
-    json owned;
-    owned["dev_id"]      = "cloud-owned-device";
-    owned["dev_name"]    = "Owned printer";
-    owned["dev_online"]  = true;       // relay.connector_online
-    owned["task_status"] = "printing"; // the checkpoint's job state, which may lag
-
-    json shared;
-    shared["dev_id"]      = "cloud-shared-device";
-    shared["dev_name"]    = "Shared printer";
-    shared["dev_online"]  = false;
-    shared["task_status"] = "idle";
-
-    json response;
-    response["provider"]   = ORCA_CLOUD_PROVIDER;
-    response["agent_id"]   = "integration-agent";
-    response["generation"] = generation;
-    response["devices"]    = json::array({owned, shared});
-    return response.dump();
-}
-
 } // namespace
 
 TEST_CASE("Network agent stamps user-machine responses with request context", "[DeviceManager][integration]")
@@ -262,27 +238,6 @@ TEST_CASE("Device manager ignores stale cloud machine responses", "[DeviceManage
     machines = manager.get_user_machinelist();
     REQUIRE(machines.size() == 1);
     CHECK(machines.at("integration-device")->get_dev_name() == "Fresh name");
-}
-
-TEST_CASE("A shared printer the Cloud lists as viewer reaches the device manager", "[DeviceManager][integration]")
-{
-    ScopedAppConfig app_config;
-    NetworkAgent network(nullptr, std::make_shared<TestPrinterAgent>("integration-agent"));
-    DeviceManager manager(&network, false, &app_config.config);
-
-    manager.parse_user_print_info(cloud_machine_list_response(network.get_user_machine_list_generation()));
-
-    auto machines = manager.get_user_machinelist();
-    REQUIRE(machines.size() == 2);
-
-    // Read-only, so controlling it is refused by the Cloud, but its status is still the user's to see.
-    REQUIRE(machines.count("cloud-shared-device") == 1);
-    CHECK_FALSE(machines.at("cloud-shared-device")->is_online());
-    CHECK(machines.at("cloud-shared-device")->connection_type() == "cloud");
-
-    REQUIRE(machines.count("cloud-owned-device") == 1);
-    CHECK(machines.at("cloud-owned-device")->is_online());
-    CHECK(machines.at("cloud-owned-device")->iot_print_status == "printing");
 }
 
 TEST_CASE("Device manager filters and rehomes devices by printer-agent ownership", "[DeviceManager][integration]")

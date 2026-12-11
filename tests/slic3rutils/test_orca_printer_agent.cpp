@@ -47,7 +47,6 @@ struct Probe : OrcaPrinterAgent {
     using OrcaPrinterAgent::build_filament_mapping;
     using OrcaPrinterAgent::build_gcode_file_payload;
     using OrcaPrinterAgent::prepare_outgoing_request;
-    using OrcaPrinterAgent::forget_device_capabilities;
     using OrcaPrinterAgent::parse_files_list_reply;
     using OrcaPrinterAgent::parse_files_space_reply;
     using OrcaPrinterAgent::parse_files_metadata_reply;
@@ -197,33 +196,6 @@ TEST_CASE("OrcaPrinterAgent stamps the get_capabilities nozzle diameter onto pus
     agent.deliver_to_sink("dev-1", R"({"print":{"command":"push_status","nozzle_diameter":0.6}})", /*local=*/false);
     CHECK(last_payload.find("\"nozzle_diameter\":0.6") != std::string::npos);
     CHECK(last_payload.find("N/A") == std::string::npos);
-}
-
-// The cached diameter belongs to the device's capabilities: forgetting them must drop it too,
-// or a nozzle change keeps being overwritten on every later push_status.
-TEST_CASE("OrcaPrinterAgent forgets the cached nozzle diameter with the device capabilities", "[OrcaPrinterAgent]") {
-    Probe agent("/tmp");
-    std::string last_payload;
-    agent.set_on_message_fn([&](std::string, std::string p){ last_payload = std::move(p); });
-
-    agent.deliver_to_sink(
-        "dev-nozzle",
-        R"({"info":{"command":"get_capabilities","capabilities":{"topology":{"tools":[{"id":"T0","nozzle":{"diameter_mm":0.4}}]}}}})",
-        /*local=*/false);
-    agent.deliver_to_sink("dev-nozzle", R"({"print":{"command":"push_status"}})", /*local=*/false);
-    REQUIRE(last_payload.find("\"nozzle_diameter\":0.4") != std::string::npos);
-
-    agent.forget_device_capabilities("dev-nozzle");
-    agent.deliver_to_sink("dev-nozzle", R"({"print":{"command":"push_status"}})", /*local=*/false);
-    CHECK(last_payload.find("nozzle_diameter") == std::string::npos);
-
-    // The next capabilities reply seeds the cache again, with the printer's new nozzle.
-    agent.deliver_to_sink(
-        "dev-nozzle",
-        R"({"info":{"command":"get_capabilities","capabilities":{"topology":{"tools":[{"id":"T0","nozzle":{"diameter_mm":0.6}}]}}}})",
-        /*local=*/false);
-    agent.deliver_to_sink("dev-nozzle", R"({"print":{"command":"push_status"}})", /*local=*/false);
-    CHECK(last_payload.find("\"nozzle_diameter\":0.6") != std::string::npos);
 }
 
 TEST_CASE("OrcaPrinterAgent owns connector capabilities and fails closed for AMS commands", "[OrcaPrinterAgent]") {

@@ -333,8 +333,7 @@ the way:
 3. A `get_capabilities` reply refreshes the capability cache, and its first tool with a positive
    `nozzle.diameter_mm` is remembered; later `push_status` reports that carry no `nozzle_diameter` get
    that diameter and `nozzle_type` `"N/A"` added, because the device layer reads the nozzle only from a
-   report that carries both. The memory is cleared with the capability cache, so a nozzle change is
-   picked up at the next connection. The reply itself is forwarded unchanged.
+   report that carries both. The reply itself is forwarded unchanged.
 
 Messages are handed to the device layer on the UI thread. LAN messages from a session that has since been
 replaced are dropped.
@@ -617,12 +616,10 @@ stored, in the system secret store or an encrypted file, never the access token
 ### The printer list
 
 The cloud agent fetches the printer list at sign-in, when a printer picker or a print, send or
-calibration dialog opens, and after a rename. It drops a printer with no role at all, and takes each
-printer's id, name, model and job state; its online state is the list's live `relay.connector_online`
-when that is present, and the last checkpoint's `connection.state` only when presence is unknown
-([List printers](../OPCP/opcp/10-cloud-client.md#list-printers)). A printer shared with the user as
-`viewer` is listed, and a command the Cloud refuses for lack of rights is reported through the relay
-reply it answers with.
+calibration dialog opens, and after a rename. It drops printers shared with the user as `viewer` or with
+no role, and takes each printer's id, name, model and job state; its online state is the list's live
+`relay.connector_online` when that is present, and the last checkpoint's `connection.state` only when
+presence is unknown ([List printers](../OPCP/opcp/10-cloud-client.md#list-printers)).
 How the list merges with the LAN printers is the framework's
 ([Device ownership and stale responses](printer-agent.md#device-ownership-and-stale-responses)).
 

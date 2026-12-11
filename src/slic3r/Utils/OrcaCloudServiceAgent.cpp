@@ -3764,10 +3764,11 @@ int OrcaCloudServiceAgent::get_user_print_info(unsigned int* http_code, std::str
             nlohmann::json device;
             std::string role = printer.value("access_role", "");
 
-            // A printer with no role carries no access the Cloud would honour. A viewer is read-only,
-            // so the Cloud refuses a control attempt with relay_code FORBIDDEN, which the relay-error
-            // path already shows the user; listing it keeps its status visible.
-            if (role.empty())
+            // A printer with the role "view" only has monitoring access for orca cloud.
+            // The printer is owned by a different person and was shared to the current user without
+            // any permission to control the printer so we discard this printer. Comment this out if
+            // OrcaSlicer wants to support view only printers.
+            if (role.empty() || role == "viewer")
                 continue;
 
             device["dev_id"]   = printer.value("id", "");
