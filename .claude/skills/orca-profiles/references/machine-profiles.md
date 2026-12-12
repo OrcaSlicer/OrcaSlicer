@@ -50,16 +50,17 @@ with the connected printer's type, printer agents save it with each printer the 
 printers report it in discovery (`model_id=`, UPnP `modelNumber`), and OrcaSonar and OrcaCloud look
 printer models up by it.
 
-**Outside BBL, the id is derived, never written by hand:** the bundle's folder name and the model's
+**Outside BBL and Flashforge, the id is derived, never written by hand:** the bundle's folder name and the model's
 `name`, each lower-cased with its words joined by `-`, joined by `-`. A `+` reads as `plus`, and a dot
 survives only between digits, so `2.4` stays distinct from `24`. Prusa's `Prusa MK4S` is
 `prusa-prusa-mk4s`, Voron's `Voron 2.4 350` is `voron-voron-2.4-350`, and FELIX Printers'
 `FELIX Pro L 3.0` is `felix-printers-felix-pro-l-3.0`. Omit the key on a new model and run
 `generate-id`, which writes it; `check` fails on any other value.
 
-- **BBL keeps the codes its printers report about themselves** (`N1`, `BL-P001`), which
-  `resources/printers/<model_id>.json` is named after. The tool never writes them, and `check` only
-  requires one.
+- **BBL and Flashforge keep the codes their printers know** (`DEVICE_MODEL_ID_VENDORS` in the tool):
+  BBL's `N1` and `BL-P001`, which `resources/printers/<model_id>.json` is named after, and Flashforge's
+  `Flashforge-Creator-5-Pro`, which its firmware checks in a sliced file. The tool never writes them,
+  and `check` only requires one.
 - **Ids are unique across the tree, ignoring case.** Two names in a bundle that differ only by
   punctuation (`Foo X`, `Foo-X`) derive one id, so rename one of the models.
 - **Renaming a model, or moving it to another bundle, changes its id.** Nothing forwards the old one:

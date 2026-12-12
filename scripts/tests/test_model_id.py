@@ -199,6 +199,14 @@ class TestCheck(ModelTreeCase):
         self.assertEqual(errors, 1, out)
         self.assertIn('machine_model "Bambu Lab X1" has no model_id', out)
 
+    def test_flashforge_keeps_the_ids_its_firmware_checks(self):
+        self.t.model("Flashforge", "Flashforge Creator 5 Pro", "Flashforge-Creator-5-Pro")
+        self.t.model("Flashforge", "Flashforge Guider4", "")
+        errors, out = self.check()
+        self.assertEqual(errors, 1, out)
+        self.assertIn('machine_model "Flashforge Guider4" has no model_id', out)
+        self.assertNotIn("Creator 5 Pro", out)
+
     def test_two_names_minting_one_id_clash(self):
         self.t.model("V", "Foo X", "v-foo-x")
         self.t.model("V", "Foo-X", "v-foo-x")
@@ -271,6 +279,13 @@ class TestGenerate(ModelTreeCase):
         self.assertEqual((self.t.read("BBL", "Bambu Lab A1"),
                           self.t.read("BBL", "Bambu Lab X1")), before)
 
+    def test_flashforge_is_left_alone(self):
+        self.t.model("Flashforge", "Flashforge Creator 5 Pro", "Flashforge-Creator-5-Pro")
+        before = self.t.read("Flashforge", "Flashforge Creator 5 Pro")
+        changed, errors, out = self.generate()
+        self.assertEqual((changed, errors), (0, 0), out)
+        self.assertEqual(self.t.read("Flashforge", "Flashforge Creator 5 Pro"), before)
+
     def test_dry_run_writes_nothing(self):
         self.t.model("V", "V One", "v1")
         before = self.t.read("V", "V One")
@@ -305,6 +320,11 @@ class TestRealTree(unittest.TestCase):
         with contextlib.redirect_stdout(buf):
             errors = apt.check_machine_model_ids(REAL_PROFILES)
         self.assertEqual(errors, 0, buf.getvalue())
+
+    def test_the_creator_5_pro_keeps_the_id_its_firmware_accepts(self):
+        with open(os.path.join(REAL_PROFILES, "Flashforge", "machine",
+                               "Flashforge Creator 5 Pro.json"), encoding="utf-8") as f:
+            self.assertEqual(json.load(f)["model_id"], "Flashforge-Creator-5-Pro")
 
 
 if __name__ == "__main__":
