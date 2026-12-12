@@ -1504,8 +1504,7 @@ TEST_CASE("Smooth timelapse prints each tower layer's wall once when a layer joi
     CHECK(count_joined_layers(print) > 0);
 }
 
-// A type 2 tower toolchange on two tools with a 0.4 mm z hop. Arc fitting is off, so a spiral
-// lift is written as short G1 moves that climb while moving in XY.
+// A type 2 tower toolchange on two tools with a 0.4 mm z hop and arc fitting off.
 static DynamicPrintConfig type2_toolchange_config(bool multitool_ramming)
 {
     DynamicPrintConfig config = wipe_tower_toolchange_config("klipper");
@@ -1518,9 +1517,13 @@ static DynamicPrintConfig type2_toolchange_config(bool multitool_ramming)
     return config;
 }
 
+// Spiral Lift, because the lift in place before a filament change spirals only for Spiral and Auto.
+// Arc fitting is off, so the spiral is written as short G1 moves that climb while moving in XY.
 static std::string slice_type2_toolchange(bool multitool_ramming)
 {
-    return slice_with_prime_tower(type2_toolchange_config(multitool_ramming));
+    DynamicPrintConfig config = type2_toolchange_config(multitool_ramming);
+    config.set_deserialize_strict({ { "z_hop_types", "Spiral Lift" } });
+    return slice_with_prime_tower(config);
 }
 
 // Calls on_line for each line after a line holding `from` and before the next line holding `to`.
