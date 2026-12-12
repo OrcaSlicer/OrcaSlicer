@@ -2205,3 +2205,37 @@ TEST_CASE("A lifted travel that ends lower descends only at its destination", "[
     writer.travel_to_xyz(Vec3d(50.0, 50.0, target_z));
     CHECK(count_g1(writer.travel_to_xyz(Vec3d(50.0, 50.0, target_z), "", true)) == 1);
 }
+
+TEST_CASE("GCodeFormatter::emit_axis formats coordinates with fixed-point precision and stripped trailing zeros", "[GCodeWriter]")
+{
+    auto format_axis = [](char axis, double value, size_t digits) {
+        GCodeFormatter fmt(false);
+        fmt.emit_axis(axis, value, digits);
+        return fmt.string();
+    };
+
+    // Zero, negative zero, and tiny values that round to zero.
+    CHECK(format_axis('X', 0.0, 3) == " X0\n");
+    CHECK(format_axis('X', -0.0, 3) == " X0\n");
+    CHECK(format_axis('X', 0.0001, 3) == " X0\n");
+    CHECK(format_axis('X', -0.0001, 3) == " X0\n");
+
+    // Sub-unit values omit the leading zero, matching historical GCodeFormatter output.
+    CHECK(format_axis('E', 0.25, 5) == " E.25\n");
+    CHECK(format_axis('E', -0.25, 5) == " E-.25\n");
+    CHECK(format_axis('E', 0.00005, 5) == " E.00005\n");
+    CHECK(format_axis('E', -0.00005, 5) == " E-.00005\n");
+    CHECK(format_axis('E', 0.000005, 6) == " E.000005\n");
+    CHECK(format_axis('E', -0.000005, 6) == " E-.000005\n");
+
+    // Rounding carry across integer boundary and trailing-zero stripping.
+    CHECK(format_axis('X', 0.9996, 3) == " X1\n");
+    CHECK(format_axis('X', -0.9996, 3) == " X-1\n");
+    CHECK(format_axis('Y', 12.3000, 3) == " Y12.3\n");
+    CHECK(format_axis('Y', 12.0000, 3) == " Y12\n");
+    CHECK(format_axis('Z', -123.4567, 3) == " Z-123.457\n");
+    CHECK(format_axis('Z', -123.45678, 4) == " Z-123.4568\n");
+    CHECK(format_axis('F', 18000.4, 0) == " F18000\n");
+    CHECK(format_axis('F', 18000.6, 0) == " F18001\n");
+    CHECK(format_axis('X', 123456.789012345, 9) == " X123456.789012345\n");
+}

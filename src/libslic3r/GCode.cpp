@@ -9289,6 +9289,16 @@ void GCode::GCodeOutputStream::close()
     }
 }
 
+void GCode::GCodeOutputStream::write(const std::string &what)
+{
+    if (! what.empty()) {
+        errno = 0;
+        if (::fwrite(what.data(), 1, what.size(), this->f) != what.size() && m_write_errno == 0)
+            m_write_errno = errno;
+        m_processor.process_buffer(what);
+    }
+}
+
 void GCode::GCodeOutputStream::write(const char *what)
 {
     if (what != nullptr) {
