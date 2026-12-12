@@ -1,0 +1,38 @@
+{
+	"type": "machine",
+	"name": "Micron 120 HF 0.5 nozzle",
+	"inherits": "fdm_machine_micron_common",
+	"from": "system",
+	"setting_id": "DguqAuKOlJdfN2cw",
+	"instantiation": "true",
+	"printable_area": [
+		"0x0",
+		"120x0",
+		"120x120",
+		"0x120"
+	],
+	"printable_height": "100",
+	"min_layer_height": [
+		"0.07"
+	],
+	"nozzle_diameter": [
+		"0.5"
+	],
+	"printer_variant": "0.5",
+	"z_hop": [
+		"0.2"
+	],
+	"retract_before_wipe": [
+		"80%"
+	],
+	"machine_max_jerk_x": [
+		"10",
+		"8"
+	],
+	"machine_max_jerk_y": [
+		"10",
+		"8"
+	],
+	"printer_model": "Micron 120 HF",
+	"default_print_profile": "0.20mm Standard @MICRON - HF0.5mm"
+}

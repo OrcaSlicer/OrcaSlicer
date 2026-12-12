@@ -1,0 +1,25 @@
+{
+	"type": "filament",
+	"name": "Generic ASA @Micron HF0.8",
+	"inherits": "fdm_filament_micron_asa",
+	"from": "system",
+	"setting_id": "ze5lV7HGEfDTqsBe",
+	"filament_id": "OFLPAxz3",
+	"instantiation": "true",
+	"filament_max_volumetric_speed": [
+		"31"
+	],
+	"filament_type": [
+		"ASA"
+	],
+	"filament_density": [
+		"1.07"
+	],
+	"filament_vendor": [
+		"Generic"
+	],
+	"compatible_printers": [
+		"Micron 120 HF 0.8 nozzle",
+		"Micron 180 HF 0.8 nozzle"
+	]
+}
