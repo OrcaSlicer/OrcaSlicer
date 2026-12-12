@@ -778,7 +778,7 @@ inline std::string get_bbl_remain_time_dhms(float time_in_secs)
 
 bool bbl_calc_md5(std::string &filename, std::string &md5_out);
 
-// The opt-in MD5 header is a complete first line, not a general-purpose expression.
+// The opt-in MD5 header is a complete first line; invalid placement throws.
 bool gcode_md5_requested(std::string_view header);
 void finalize_gcode_md5(const std::string &filename);
 

@@ -84,9 +84,24 @@ TEST_CASE("G-code MD5 is opt-in and requires the complete first header line", "[
 {
     CHECK(gcode_md5_requested("; MD5:{gcode_md5}"));
     CHECK(gcode_md5_requested("; MD5:{gcode_md5}\r\n; metadata"));
-    CHECK_FALSE(gcode_md5_requested("; metadata\n; MD5:{gcode_md5}"));
-    CHECK_FALSE(gcode_md5_requested("; MD5:{gcode_md5} extra"));
+    CHECK_FALSE(gcode_md5_requested("; metadata\n; other metadata"));
     CHECK_FALSE(gcode_md5_requested(""));
+}
+
+TEST_CASE("G-code MD5 reports invalid header syntax before placeholder expansion", "[Utils]")
+{
+    const std::string header = GENERATE(as<std::string>{},
+        "; metadata\n; MD5:{gcode_md5}", "\n; MD5:{gcode_md5}",
+        "; metadata\r\n; MD5:{gcode_md5}", "; MD5:{gcode_md5} extra",
+        "; MD5: {gcode_md5}", " ; MD5:{gcode_md5}");
+    CHECK_THROWS_WITH(gcode_md5_requested(header),
+        "The first line of File header G-code must be exactly ; MD5:{gcode_md5} to enable the MD5 checksum.");
+}
+
+TEST_CASE("G-code MD5 rejects repeated placeholders in the header", "[Utils]")
+{
+    CHECK_THROWS_WITH(gcode_md5_requested("; MD5:{gcode_md5}\n; MD5:{gcode_md5}"),
+        "The G-code file contains more than one MD5 line.");
 }
 
 TEST_CASE("G-code MD5 preserves the file size and exact payload bytes", "[Utils]")

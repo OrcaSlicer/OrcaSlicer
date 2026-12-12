@@ -2029,10 +2029,19 @@ bool bbl_calc_md5(std::string &filename, std::string &md5_out)
 
 bool gcode_md5_requested(std::string_view header)
 {
-    header = header.substr(0, header.find('\n'));
-    if (!header.empty() && header.back() == '\r')
-        header.remove_suffix(1);
-    return header == "; MD5:{gcode_md5}";
+    constexpr std::string_view placeholder = "{gcode_md5}";
+    if (header.find(placeholder) == std::string_view::npos)
+        return false;
+
+    std::string_view first_line = header.substr(0, header.find('\n'));
+    if (!first_line.empty() && first_line.back() == '\r')
+        first_line.remove_suffix(1);
+    // TRN: Keep the literal G-code syntax unchanged.
+    if (first_line != "; MD5:{gcode_md5}")
+        throw RuntimeError(_u8L("The first line of File header G-code must be exactly ; MD5:{gcode_md5} to enable the MD5 checksum."));
+    if (header.find(placeholder, first_line.size()) != std::string_view::npos)
+        throw RuntimeError(_u8L("The G-code file contains more than one MD5 line."));
+    return true;
 }
 
 void finalize_gcode_md5(const std::string &filename)
