@@ -23,6 +23,7 @@
 #include "SLA/IndexedMesh.hpp"
 #include "Support/SupportMaterial.hpp"
 #include "Support/SupportCommon.hpp"
+#include "Support/SupportModelMatch.hpp"
 #include "Support/SupportSpotsGenerator.hpp"
 #include "Support/TreeSupport.hpp"
 #include "Surface.hpp"
@@ -1026,6 +1027,8 @@ void PrintObject::generate_support_material(bool with_belt_brim)
             m_print->set_status(50, L("Generating support"));
 
             this->_generate_support_material();
+            if (m_config.support_match_model_filament)
+                match_support_to_model(*this, [this] { m_print->throw_if_canceled(); });
             m_print->throw_if_canceled();
         }
         // Orca: the tree support collision/avoidance caches and support nodes are only used while this step runs
@@ -1634,6 +1637,7 @@ bool PrintObject::invalidate_state_by_config_options(
             || opt_key == "support_interface_loop_pattern"
             || opt_key == "support_interface_filament"
             || opt_key == "support_interface_not_for_body"
+            || opt_key == "support_match_model_filament"
             || opt_key == "support_interface_spacing"
             || opt_key == "support_bottom_interface_spacing" //BBS
             || opt_key == "support_base_pattern"
@@ -1967,6 +1971,9 @@ bool PrintObject::invalidate_step(PrintObjectStep step)
         // belt_floor_z_shift is preserved via m_belt_floor_z_shift_cached.
         m_slicing_params.valid = false;
     }
+    // Orca: support matched to the model takes its filaments from the walls and the fill surfaces.
+    if ((step == posPerimeters || step == posPrepareInfill) && m_config.support_match_model_filament)
+        invalidated |= this->invalidate_step(posSupportMaterial);
 
     // Wipe tower depends on the ordering of extruders, which in turn depends on everything.
     // It also decides about what the flush_into_infill / wipe_into_object / flush_into_support features will do,

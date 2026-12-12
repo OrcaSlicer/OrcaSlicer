@@ -965,14 +965,19 @@ void ToolOrdering::collect_extruders(const PrintObject &object, const std::vecto
     // Collect the support extruders.
     for (auto support_layer : object.support_layers()) {
         LayerTools   &layer_tools   = this->tools_for_layer(support_layer->print_z);
-        ExtrusionRole role          = support_layer->support_fills.role();
+        ExtrusionRole role          = support_layer->support_fills_role();
         bool          has_support   = false;
         bool          has_interface = false;
         for (const ExtrusionEntity *ee : support_layer->support_fills.entities) {
+            if (const auto *matched = dynamic_cast<const MatchedSupport*>(ee)) {
+                // Orca: support matched to the model prints with the filament of the model.
+                layer_tools.extruders.push_back(matched->filament + 1);
+                layer_tools.has_support = true;
+                continue;
+            }
             ExtrusionRole er = ee->role();
             if (er == erSupportMaterial || er == erSupportTransition) has_support = true;
             if (er == erSupportMaterialInterface) has_interface = true;
-            if (has_support && has_interface) break;
         }
         unsigned int extruder_support   = object.config().support_filament.value;
         unsigned int extruder_interface = object.config().support_interface_filament.value;
@@ -3621,7 +3626,8 @@ float WipingExtrusions::mark_wiping_extrusions(const Print& print, unsigned int 
                     if (support_overriddable && !is_support_overridden(object) && !(object_config.support_interface_not_for_body.value && !support_intf_overriddable &&(new_extruder==object_config.support_interface_filament-1||old_extruder==object_config.support_interface_filament-1))) {
                         set_support_extruder_override(object, copy, new_extruder, num_of_copies);
                         for (const ExtrusionEntity* ee : entities) {
-                            if (ee->role() == erSupportMaterial || ee->role() == erSupportTransition)
+                            // Orca: support matched to the model keeps its filament.
+                            if ((ee->role() == erSupportMaterial || ee->role() == erSupportTransition) && dynamic_cast<const MatchedSupport*>(ee) == nullptr)
                                 volume_to_wipe -= ee->total_volume();
 
                             if (volume_to_wipe <= 0.f)
@@ -3632,7 +3638,7 @@ float WipingExtrusions::mark_wiping_extrusions(const Print& print, unsigned int 
                     if (support_intf_overriddable && !is_support_interface_overridden(object)) {
                         set_support_interface_extruder_override(object, copy, new_extruder, num_of_copies);
                         for (const ExtrusionEntity* ee : entities) {
-                            if (ee->role() == erSupportMaterialInterface)
+                            if (ee->role() == erSupportMaterialInterface && dynamic_cast<const MatchedSupport*>(ee) == nullptr)
                                 volume_to_wipe -= ee->total_volume();
 
                             if (volume_to_wipe <= 0.f)

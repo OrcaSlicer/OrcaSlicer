@@ -617,6 +617,9 @@ protected:
         const ExtrusionEntityCollection  *support;
         // erSupportMaterial / erSupportMaterialInterface / erSupportTransition or erMixed.
         ExtrusionRole                     support_extrusion_role;
+        // Orca: support matched to the model that this filament prints, a child of the collection above.
+        const MatchedSupport             *matched_support { nullptr };
+        bool                              has_support() const { return (support != nullptr && ! support->empty()) || matched_support != nullptr; }
 
         struct Island
         {
@@ -675,6 +678,8 @@ protected:
     std::string     extrude_perimeters(const Print& print, const std::vector<ObjectByExtruder::Island::Region>& by_region, bool is_first_layer, bool is_infill_first, bool unsupported_loops_only = false);
     std::string     extrude_infill(const Print& print, const std::vector<ObjectByExtruder::Island::Region>& by_region, bool ironing);
     std::string     extrude_support(const ExtrusionEntityCollection& support_fills, const ExtrusionRole support_extrusion_role);
+    // Orca: The support matched to the model that the filament prints.
+    std::string     extrude_matched_support(const ObjectByExtruder &object_by_extruder);
 
     // Farthest-point timelapse: find the extrusion point farthest from camera (0,0)
     void compute_farthest_point(const std::vector<LayerToPrint> &layers, int most_used_extruder,

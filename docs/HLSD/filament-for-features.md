@@ -40,7 +40,9 @@ filament for every feature.
 Object and print keys keep 0 into the engine, and each gives it its own meaning:
 
 - Support and support interface: no tool change; the support prints with
-  whichever filament is active.
+  whichever filament is active. Where the support touches the model it can
+  print with the model's filament instead, see
+  [Support matched to the model filament](support-model-match.md).
 - Brim: the brim prints in the pass of the first filament that reaches the
   object on the first layer, see [Brim](#brim).
 - Wipe tower: any filament, preferring a non-soluble one.
