@@ -2205,3 +2205,77 @@ TEST_CASE("A lifted travel that ends lower descends only at its destination", "[
     writer.travel_to_xyz(Vec3d(50.0, 50.0, target_z));
     CHECK(count_g1(writer.travel_to_xyz(Vec3d(50.0, 50.0, target_z), "", true)) == 1);
 }
+
+// Bambu Studio travels a short distance to an outer wall at travel_short_distance_acceleration on rack printers.
+TEST_CASE("Rack printers use the short travel acceleration before an outer wall", "[GCodeWriter]")
+{
+    const bool rack = GENERATE(false, true);
+    CAPTURE(rack);
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({
+        { "default_acceleration", "500" },
+        { "outer_wall_acceleration", "300" },
+        { "inner_wall_acceleration", "400" },
+        { "travel_acceleration", "900" },
+        { "travel_short_distance_acceleration", "777" },
+        // The travel from the inner wall to the outer one is far shorter than this.
+        { "retraction_minimum_travel", "5" },
+        { "wall_loops", 2 },
+        { "handle_hotend_as_extruder", rack },
+    });
+    const std::string gcode = Slic3r::Test::slice({ Slic3r::Test::cube(20) }, config);
+    CHECK((gcode.find("M204 S777") != std::string::npos) == rack);
+}
+
+// Bambu Studio applies the volumetric speed limit to the geometric volume of a line; the flow ratio scales the
+// extruded amount only. Other printers limit the volume after the flow ratio.
+TEST_CASE("Rack printers apply the volumetric speed limit before the flow ratio", "[GCodeWriter]")
+{
+    auto fastest_extrusion = [](bool rack) {
+        DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+        config.set_deserialize_strict({
+            { "filament_max_volumetric_speed", "2" },
+            { "filament_flow_ratio", "1.5" },
+            { "slow_down_for_layer_cooling", "0" },
+            { "handle_hotend_as_extruder", rack },
+        });
+        const std::string gcode = Slic3r::Test::slice({ Slic3r::Test::cube(20) }, config);
+        double fastest = 0.;
+        bool   wall    = false;
+        GCodeReader reader;
+        reader.apply_config(config);
+        reader.parse_buffer(gcode, [&fastest, &wall](GCodeReader &self, const GCodeReader::GCodeLine &line) {
+            if (boost::starts_with(line.raw(), ";TYPE:"))
+                wall = line.raw() == ";TYPE:Outer wall" || line.raw() == ";TYPE:Inner wall";
+            else if (wall && line.cmd_is("G1") && line.extruding(self) && line.dist_XY(self) > 0.)
+                fastest = std::max(fastest, double(line.new_F(self)));
+        });
+        return fastest;
+    };
+    const double rack = fastest_extrusion(true);
+    const double other = fastest_extrusion(false);
+    REQUIRE(other > 0.);
+    // Every wall is capped by the 2 mm3/s limit, so the fastest one shows the volume the limit is applied to.
+    // (The walls only: a rack printer lays the lines of a top surface and a floating vertical shell with another
+    // cross section than other printers do, as Bambu Studio.)
+    CHECK_THAT(rack / other, Catch::Matchers::WithinRel(1.5, 0.02));
+}
+
+// Bambu Studio always lifts in one G3 arc. Other printers approximate the spiral with short lines while arc
+// fitting is disabled.
+TEST_CASE("Rack printers write the spiral lift as an arc with arc fitting disabled", "[GCodeWriter]")
+{
+    const bool rack = GENERATE(false, true);
+    CAPTURE(rack);
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({
+        { "enable_arc_fitting", "disabled" },
+        { "z_hop", "0.4" },
+        { "z_hop_types", "Spiral Lift" },
+        { "retraction_length", "0.8" },
+        { "retraction_minimum_travel", "1" },
+        { "handle_hotend_as_extruder", rack },
+    });
+    const std::string gcode = Slic3r::Test::slice({ Slic3r::Test::cube(20), Slic3r::Test::cube(20) }, config);
+    CHECK((gcode.find("\nG3 Z") != std::string::npos) == rack);
+}

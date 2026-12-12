@@ -660,7 +660,7 @@ enum NozzleVolumeType {
                      // with more than one sub-nozzle (extruder_max_nozzle_count > 1); matched as Standard for
                      // preset lookup and never emitted in profile variant strings
     nvtTPUHighFlow,  // physical variant, used on H2D/H2DP 0.4 nozzles only
-    // 4 is reserved: E3D High Flow is 5 in BambuStudio's slice_info and device numbering.
+    nvtTPU285 = 4, // dedicated 2.85 mm TPU hotend
     nvtE3DHighFlow = 5, // physical variant, E3D high-flow hotend on 0.4/0.6 nozzles
     nvtExtraHighFlow = 6, // Orca: physical variant with no BambuStudio or device counterpart; only profiles name it
     // Integer values are serialized as raw ints in 3mf plate metadata and device MQTT, so they MUST stay stable.
@@ -721,8 +721,6 @@ static std::set<NozzleVolumeType> get_valid_nozzle_volume_type() {
         // Hybrid is not a physical nozzle variant: presets never define it, so it must not
         // produce a variant string.
         if (t == nvtHybrid) continue;
-        // Skip the reserved gap between nvtTPUHighFlow (3) and nvtE3DHighFlow (5).
-        if (i > nvtTPUHighFlow && i < nvtE3DHighFlow) continue;
         type.insert(t);
     }
     return type;
@@ -732,7 +730,8 @@ static std::set<NozzleVolumeType> get_valid_nozzle_volume_type() {
 // profile's extruder_variant_list. An empty set means the profile could not be read and must be
 // treated as "unknown", not as "none". nvtHybrid is never reported: it describes an extruder
 // holding a mix of nozzles, not a nozzle the profile can offer.
-extern std::set<NozzleVolumeType> get_extruder_supported_nozzle_volume_types(const DynamicPrintConfig &printer_config, int extruder_id);
+extern std::set<NozzleVolumeType> get_extruder_supported_nozzle_volume_types(const ConfigBase &printer_config, int extruder_id);
+extern std::set<NozzleVolumeType> get_configured_nozzle_volume_types(const ConfigBase &config);
 
 std::string get_nozzle_volume_type_string(NozzleVolumeType nozzle_volume_type);
 
@@ -823,6 +822,8 @@ extern std::vector<std::string> save_extruder_ams_count_to_string(const std::vec
 
 // maps a full extruder variant string (e.g. "Direct Drive High Flow") to its NozzleVolumeType; nvtHybrid if unparsable
 extern NozzleVolumeType convert_to_nvt_type(const std::string& variant_str);
+extern bool is_nozzle_printable_for_filament(NozzleVolumeType machine_nvt, const std::vector<std::string>& filament_variants, bool variants_are_complete);
+extern NozzleVolumeType legacy_fallback_nozzle_volume_type(NozzleVolumeType nozzle_volume_type);
 
 // for parse extruder_nozzle_stats (per-extruder physical nozzle inventory by volume type)
 extern std::vector<std::map<NozzleVolumeType, int>> get_extruder_nozzle_stats(const std::vector<std::string> &strs);
@@ -1823,6 +1824,7 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionFloats,              filament_cost))
     ((ConfigOptionStrings,             default_filament_colour))
     ((ConfigOptionInts,                temperature_vitrification))  //BBS
+    ((ConfigOptionInts,                fins_extrude_safe_temp))
     ((ConfigOptionFloats,              filament_max_volumetric_speed))
     ((ConfigOptionFloats,              filament_max_external_volumetric_speed))
     ((ConfigOptionInts,                required_nozzle_HRC))
@@ -1922,6 +1924,7 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionEnumsGenericNullable,nozzle_type))
     ((ConfigOptionInt,                 nozzle_hrc))
     ((ConfigOptionBool,                auxiliary_fan))
+    ((ConfigOptionBool,                sync_auxiliary_fan_to_second_fan))
     ((ConfigOptionEnum<FanDirection>,  fan_direction))
     ((ConfigOptionBool,                support_air_filtration))
     ((ConfigOptionBool,                support_cooling_filter))
@@ -1996,7 +1999,9 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionFloat,               machine_hotend_change_time))
     ((ConfigOptionFloat,               machine_prepare_compensation_time))
     ((ConfigOptionBool,                enable_pre_heating))
+    ((ConfigOptionBool,                handle_hotend_as_extruder))
     ((ConfigOptionFloatsNullable,      hotend_cooling_rate))
+    ((ConfigOptionFloatsNullable,      hotend_cooling_rate_on_rack))
     ((ConfigOptionFloatsNullable,      hotend_heating_rate))
     ((ConfigOptionFloats,              filament_change_length_nc))
     ((ConfigOptionFloatsNullable,      filament_ramming_travel_time))
@@ -2115,6 +2120,8 @@ PRINT_CONFIG_CLASS_DERIVED_DEFINE(
     ((ConfigOptionInts,               during_print_exhaust_fan_speed))
     ((ConfigOptionInts,               complete_print_exhaust_fan_speed))
     ((ConfigOptionFloatOrPercent,     initial_layer_line_width))
+    ((ConfigOptionFloatOrPercent,     initial_layer_infill_line_width))
+    ((ConfigOptionFloats,             travel_short_distance_acceleration))
     ((ConfigOptionFloat,              initial_layer_print_height))
     ((ConfigOptionFloatsNullable,     initial_layer_speed))
     ((ConfigOptionFloatsOrPercentsNullable, initial_layer_volumetric_flow))
@@ -2179,6 +2186,9 @@ PRINT_CONFIG_CLASS_DERIVED_DEFINE(
     ((ConfigOptionFloat,              wipe_tower_rotation_angle))
     ((ConfigOptionFloat,              prime_tower_brim_width))
     ((ConfigOptionPercent,            prime_tower_infill_gap))
+    ((ConfigOptionFloat,              prime_tower_line_width))
+    ((ConfigOptionFloat,              prime_tower_feedrate_factor))
+    ((ConfigOptionBool,               prime_tower_line_ironing))
     ((ConfigOptionBool,               prime_tower_skip_points))
     ((ConfigOptionBool,               prime_tower_flat_ironing))
     ((ConfigOptionBool,               enable_tower_interface_features))
@@ -2206,7 +2216,9 @@ PRINT_CONFIG_CLASS_DERIVED_DEFINE(
     // Nozzle-change (nc) prime volume + pre-heat delta
     ((ConfigOptionFloats,             filament_prime_volume))
     ((ConfigOptionFloats,             filament_prime_volume_nc))
+    ((ConfigOptionStrings,            filament_prime_tower_speed_factor_curve))
     ((ConfigOptionFloatsNullable,     filament_preheat_temperature_delta))
+    ((ConfigOptionFloats,             min_temperature_when_ec))
     ((ConfigOptionFloats,             flush_multiplier))
     // Fast-purge mode. Kept out of the g-code config block (banned_keys in
     // GCode::append_full_config) so registering them leaves the shipping fleet's g-code byte-identical;
@@ -2859,6 +2871,12 @@ inline bool dynamic_config_range_spiral_mode(const DynamicPrintConfig *cfg)
     return opt != nullptr && opt->value;
 }
 
+// Scaling factor of the coordinates a printer is sliced with. Bambu Studio 2.9.2 computes on a 10 nm grid
+// (SCALING_FACTOR 1e-5), Orca on a 1 nm grid, and the tree support generators take discrete decisions (branch
+// merges, wall counts, vertex count limits, the vertex density of round offsets) that fall differently on the two.
+// A hotend rack printer (handle_hotend_as_extruder) is sliced on the grid of Bambu Studio, every other printer
+// keeps the factor it has. The factor is a global: the caller sets it before anything of the job is scaled.
+double printer_scaling_factor(const ConfigBase &printer_config, double current_scaling_factor);
 // physical_extruder_map has one entry per LOGICAL extruder -- the index space of
 // nozzle_diameter -- with each value a physical extruder index. It is NOT derivable from
 // printer_extruder_id, which is indexed by variant slot (one entry per extruder+variant pair):

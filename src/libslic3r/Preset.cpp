@@ -1005,6 +1005,23 @@ bool is_compatible_with_parent_printer(const PresetWithVendorProfile& preset, co
 
 bool is_compatible_with_printer(const PresetWithVendorProfile &preset, const PresetWithVendorProfile &active_printer, const DynamicPrintConfig *extra_config)
 {
+    // Orca: TPU285 is a dedicated filament path, including for partial user variants.
+    // Restrict this extra gate to printers that actually declare the hotend.
+    if (preset.preset.type == Preset::TYPE_FILAMENT) {
+        const auto &printer = active_printer.preset.config;
+        const auto *variants = preset.preset.config.option<ConfigOptionStrings>("filament_extruder_variant");
+        const auto *nozzles = printer.option<ConfigOptionEnumsGeneric>("nozzle_volume_type");
+        const auto *vendor = preset.preset.config.option<ConfigOptionStrings>("filament_vendor");
+        const bool complete = preset.preset.is_system && vendor && !vendor->values.empty() && vendor->values.front() == "Bambu Lab";
+        const auto supported = get_extruder_supported_nozzle_volume_types(printer, 0);
+        if (variants && nozzles && supported.count(nvtTPU285)) {
+            const auto configured = get_configured_nozzle_volume_types(printer);
+            if (!configured.empty() && std::none_of(configured.begin(), configured.end(), [&](NozzleVolumeType type) {
+                    return is_nozzle_printable_for_filament(type, variants->values, complete);
+                }))
+                return false;
+        }
+    }
     // Orca: we allow cross vendor compatibility
 	// if (preset.vendor != nullptr && preset.vendor != active_printer.vendor)
 	// 	// The current profile has a vendor assigned and it is different from the active print's vendor.
@@ -1397,6 +1414,7 @@ static std::vector<std::string> s_Preset_print_options{
     "interface_shells",
     "line_width",
     "initial_layer_line_width",
+    "initial_layer_infill_line_width", "travel_short_distance_acceleration",
     "inner_wall_line_width",
     "outer_wall_line_width",
     "sparse_infill_line_width",
@@ -1423,6 +1441,9 @@ static std::vector<std::string> s_Preset_print_options{
     "prime_tower_skip_points",
     "prime_volume",
     "prime_tower_infill_gap",
+    "prime_tower_line_width",
+    "prime_tower_feedrate_factor",
+    "prime_tower_line_ironing",
     "prime_tower_flat_ironing",
     "belt_purge_tower_width",
     "belt_purge_tower_object",
@@ -1625,7 +1646,7 @@ static std::vector<std::string> s_Preset_filament_options {/*"filament_colour", 
     "cool_plate_temp", "textured_cool_plate_temp", "eng_plate_temp", "hot_plate_temp", "textured_plate_temp", "cool_plate_temp_initial_layer", "textured_cool_plate_temp_initial_layer", "eng_plate_temp_initial_layer", "hot_plate_temp_initial_layer", "textured_plate_temp_initial_layer", "supertack_plate_temp_initial_layer", "supertack_plate_temp",
     // "bed_type",
     //BBS:temperature_vitrification
-    "temperature_vitrification", "reduce_fan_stop_start_freq","dont_slow_down_outer_wall", "slow_down_for_layer_cooling", "fan_min_speed",
+    "temperature_vitrification", "fins_extrude_safe_temp", "reduce_fan_stop_start_freq","dont_slow_down_outer_wall", "slow_down_for_layer_cooling", "fan_min_speed",
     "fan_max_speed", "enable_overhang_bridge_fan", "overhang_fan_speed", "overhang_fan_threshold", "close_fan_the_first_x_layers", "close_additional_fan_first_x_layers", "first_x_layer_fan_speed", "full_fan_speed_layer", "initial_layer_fan_speed", "additional_fan_full_speed_layer", "fan_cooling_layer_time", "slow_down_layer_time", "slow_down_min_speed",
     "filament_start_gcode", "filament_end_gcode", "filament_change_extrusion_role_gcode",
     //exhaust fan control
@@ -1669,8 +1690,9 @@ static std::vector<std::string> s_Preset_filament_options {/*"filament_colour", 
     "filament_ramming_volumetric_speed", "filament_ramming_volumetric_speed_nc",
     "filament_ramming_travel_time", "filament_ramming_travel_time_nc",
     "filament_pre_cooling_temperature", "filament_pre_cooling_temperature_nc",
-    "filament_preheat_temperature_delta", "filament_retract_length_nc",
+    "filament_preheat_temperature_delta", "min_temperature_when_ec", "filament_retract_length_nc",
     "filament_change_length_nc", "filament_prime_volume", "filament_prime_volume_nc",
+    "filament_prime_tower_speed_factor_curve",
     "long_retractions_when_ec", "retraction_distances_when_ec",
     "filament_plugin_config_overrides",
     //ams chamber
@@ -1711,7 +1733,7 @@ static std::vector<std::string> s_Preset_printer_options {
     "nozzle_height", "master_extruder_id",
     "default_print_profile", "inherits",
     "scan_first_layer", "enable_power_loss_recovery", "wrapping_detection_layers", "wrapping_exclude_area", "machine_load_filament_time", "machine_unload_filament_time", "machine_tool_change_time", "time_cost", "machine_pause_gcode", "template_custom_gcode",
-    "nozzle_type", "nozzle_hrc","auxiliary_fan", "fan_direction", "nozzle_volume","upward_compatible_machine", "z_hop_types", "travel_slope", "retract_lift_enforce","support_chamber_temp_control","support_air_filtration","support_cooling_filter","cooling_filter_enabled","printer_structure","farthest_point_timelapse",
+    "nozzle_type", "nozzle_hrc","auxiliary_fan", "sync_auxiliary_fan_to_second_fan", "fan_direction", "nozzle_volume","upward_compatible_machine", "z_hop_types", "travel_slope", "retract_lift_enforce","support_chamber_temp_control","support_air_filtration","support_cooling_filter","cooling_filter_enabled","printer_structure","farthest_point_timelapse",
     "best_object_pos", "head_wrap_detect_zone",
     "host_type", "print_host", "printhost_apikey", "flashforge_serial_number", "bbl_use_printhost", "printer_agent",
     "print_host_webui",
@@ -1731,7 +1753,8 @@ static std::vector<std::string> s_Preset_printer_options {
     "imex_mode_names", "imex_mode_active_tools", "imex_mode_gcodes",
     // Multi-nozzle count + pre-heat model printer options
     "extruder_max_nozzle_count", "group_algo_with_time", "enable_pre_heating", "hotend_heating_rate", "hotend_cooling_rate",
-    "machine_hotend_change_time", "machine_prepare_compensation_time",
+    "hotend_cooling_rate_on_rack",
+    "machine_hotend_change_time", "machine_prepare_compensation_time", "handle_hotend_as_extruder",
     // Fast-purge printer flag + device/firmware-facing per-variant extruder-change
     // deretraction speed (unconsumed by the slicer; carried by H2D/A2L/X2D/P2S machine profiles).
     "support_fast_purge_mode", "deretract_speed_extruder_change",
@@ -3934,6 +3957,14 @@ const Preset *PresetCollection::get_preset_base(const Preset &child) const
         return &child; // this is user root
     auto inherits = find_preset2(child.inherits(), true);
     return inherits ? get_preset_base(*inherits) : nullptr;
+}
+
+bool PresetCollection::is_bbl_brand_filament(const Preset &preset) const
+{
+    const Preset *base = get_preset_base(preset);
+    if (!base || !base->is_system) return false;
+    const auto *vendor = base->config.option<ConfigOptionStrings>("filament_vendor");
+    return vendor && !vendor->values.empty() && vendor->values.front() == "Bambu Lab";
 }
 
 // Return vendor of the first parent profile, for which the vendor is defined, or null if such profile does not exist.

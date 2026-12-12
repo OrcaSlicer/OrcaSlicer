@@ -62,6 +62,8 @@ public:
 public:
     // Is supported by the printer
     bool IsSupported() const { return m_is_supported; };
+    // Each rack hotend is fed by its own AMS slot (P3C), so the slot also picks the hotend.
+    bool IsDirectConnectedRack() const;
     void SetSupported(bool supported) { m_is_supported = supported; }
 
     // getters

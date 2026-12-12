@@ -1018,6 +1018,16 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, in
         "top_surface_acceleration", "travel_acceleration", "bridge_acceleration", "sparse_infill_acceleration", "internal_solid_infill_acceleration"})
         toggle_field(el, have_default_acceleration, variant_index, _L("Set default acceleration above zero to edit acceleration for individual extrusion roles."));
 
+    {
+        // Ported from Bambu Studio 2.9.2 and read for rack printers (handle_hotend_as_extruder) only.
+        const auto *hotend_as_extruder = preset_bundle->printers.get_edited_preset().config.option<ConfigOptionBool>("handle_hotend_as_extruder");
+        const bool rack_printer = hotend_as_extruder != nullptr && hotend_as_extruder->value;
+        const wxString rack_reason = _L("This setting applies to printers with a hotend rack.");
+        toggle_line("initial_layer_infill_line_width", rack_printer, -1, rack_reason);
+        toggle_line("travel_short_distance_acceleration", rack_printer, variant_index, rack_reason);
+        toggle_field("travel_short_distance_acceleration", have_default_acceleration, variant_index, _L("Set default acceleration above zero to edit acceleration for individual extrusion roles."));
+    }
+
     bool machine_supports_junction_deviation = false;
     if (gcf_is_marlin_firmware) {
         if (const auto *machine_jd = preset_bundle->printers.get_edited_preset().config.option<ConfigOptionFloats>("machine_max_junction_deviation")) {
@@ -1245,6 +1255,12 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, in
     const wxString prime_tower_reason = _L("Enable the prime tower on a non-belt printer to use this setting.");
     for (auto el : {"prime_tower_width", "prime_tower_brim_width", "prime_tower_skip_points", "wipe_tower_wall_type", "prime_tower_infill_gap","prime_tower_enable_framework", "enable_tower_interface_features"})
         toggle_line(el, have_prime_tower && !is_belt_printer, -1, prime_tower_reason);
+
+    const bool have_type1_tower = have_prime_tower && !supports_wipe_tower_2 && !is_belt_printer;
+    const wxString type1_tower_reason = _L("Enable a Type 1 prime tower on a non-belt printer to use this setting.");
+    toggle_line("prime_tower_line_width", have_type1_tower, -1, type1_tower_reason);
+    toggle_line("prime_tower_line_ironing", have_type1_tower && config->opt_bool("prime_tower_skip_points"), -1,
+                _L("Enable a Type 1 prime tower with skip points to use this setting."));
 
     toggle_line("enable_tower_interface_cooldown_during_tower",
                 have_prime_tower && !is_belt_printer && config->opt_bool("enable_tower_interface_features"), -1, _L("Enable the prime tower and tower interface features on a non-belt printer to use this setting."));

@@ -747,11 +747,18 @@ static const t_config_enum_values s_keys_map_NozzleVolumeType = {
     { "Standard",  nvtStandard },
     { "High Flow", nvtHighFlow },
     { "TPU High Flow", nvtTPUHighFlow },
+    { "TPU285", nvtTPU285 },
     { "Hybrid", nvtHybrid },
     { "E3D High Flow", nvtE3DHighFlow },
     { "Extra High Flow", nvtExtraHighFlow }
 };
 CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(NozzleVolumeType)
+
+NozzleVolumeType legacy_fallback_nozzle_volume_type(NozzleVolumeType nozzle_volume_type)
+{
+    static_assert(nvtTPUHighFlow == 3, "Re-check the legacy nozzle volume type cut-off");
+    return nozzle_volume_type > nvtTPUHighFlow ? nvtStandard : nozzle_volume_type;
+}
 
 static const t_config_enum_values s_keys_map_FilamentMapMode = {
     { "Auto For Flush", fmmAutoForFlush },
@@ -859,7 +866,7 @@ int get_config_index_base(NozzleVolumeType volume_type, ExtruderType extruder_ty
     return std::max(index, 0);
 }
 
-std::set<NozzleVolumeType> get_extruder_supported_nozzle_volume_types(const DynamicPrintConfig &printer_config, int extruder_id)
+std::set<NozzleVolumeType> get_extruder_supported_nozzle_volume_types(const ConfigBase &printer_config, int extruder_id)
 {
     std::set<NozzleVolumeType> supported_types;
 
@@ -877,6 +884,24 @@ std::set<NozzleVolumeType> get_extruder_supported_nozzle_volume_types(const Dyna
             supported_types.insert(volume_type);
     }
     return supported_types;
+}
+
+std::set<NozzleVolumeType> get_configured_nozzle_volume_types(const ConfigBase &config)
+{
+    std::set<NozzleVolumeType> types;
+    const auto *nozzles = config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type");
+    const auto *stats_opt = config.option<ConfigOptionStrings>("extruder_nozzle_stats");
+    const auto stats = stats_opt ? get_extruder_nozzle_stats(stats_opt->values) : std::vector<std::map<NozzleVolumeType, int>>{};
+    if (!nozzles) return types;
+    for (size_t extruder = 0; extruder < nozzles->values.size(); ++extruder) {
+        const auto type = static_cast<NozzleVolumeType>(nozzles->values[extruder]);
+        if (type != nvtHybrid)
+            types.insert(type);
+        else if (extruder < stats.size())
+            for (const auto &entry : stats[extruder])
+                if (entry.second > 0) types.insert(entry.first);
+    }
+    return types;
 }
 
 std::string get_nozzle_volume_type_string(NozzleVolumeType nozzle_volume_type)
@@ -954,6 +979,30 @@ NozzleVolumeType convert_to_nvt_type(const std::string &variant_str) {
     }
 
     return nvtHybrid;
+}
+
+double printer_scaling_factor(const ConfigBase &printer_config, double current_scaling_factor)
+{
+    const auto *hotend_as_extruder = printer_config.option<ConfigOptionBool>("handle_hotend_as_extruder");
+    return hotend_as_extruder != nullptr && hotend_as_extruder->value ? SCALING_FACTOR_INTERNAL_LARGE_PRINTER : current_scaling_factor;
+}
+
+bool is_nozzle_printable_for_filament(NozzleVolumeType machine_nvt, const std::vector<std::string> &filament_variants, bool variants_are_complete)
+{
+    if (!variants_are_complete) {
+        // A custom / third-party filament's variant list may be partial, so ordinary nozzles stay
+        // allowed. TPU285 is the dedicated 2.85mm path though: a filament declaring it (copied from a
+        // TPU285 base filament) prints only there, and no other filament may use it.
+        const bool declares_tpu285 = std::any_of(filament_variants.begin(), filament_variants.end(),
+            [](const std::string &variant) { return convert_to_nvt_type(variant) == nvtTPU285; });
+        return declares_tpu285 == (machine_nvt == nvtTPU285);
+    }
+
+    for (const std::string &variant : filament_variants) {
+        if (convert_to_nvt_type(variant) == machine_nvt)
+            return true;
+    }
+    return false;
 }
 
 // Parses the extruder_nozzle_stats option: one "|"-separated token list per
@@ -3979,6 +4028,12 @@ void PrintConfigDef::init_fff_params()
     def->mode = comSimple;
     def->set_default_value(new ConfigOptionInts{ 100 });
 
+    // Bambu tool-change G-code uses this separate firmware threshold for feeding filament through the hotend inlet.
+    def = this->add("fins_extrude_safe_temp", coInts);
+    def->mode = comDevelop;
+    def->min = 0;
+    def->set_default_value(new ConfigOptionInts{ 0 });
+
     def = this->add("filament_cost", coFloats);
     def->label = L("Price");
     def->tooltip = L("Filament price, for statistical purposes only.");
@@ -4439,6 +4494,32 @@ void PrintConfigDef::init_fff_params()
     def->max_literal = 10;
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionFloatOrPercent(0., false));
+
+    // Ported from Bambu Studio 2.9.2. Read for rack printers (handle_hotend_as_extruder) only.
+    def = this->add("initial_layer_infill_line_width", coFloatOrPercent);
+    def->label = L("First layer infill");
+    def->category = L("Quality");
+    def->tooltip = L("Line width of the infill of the first layer, including sparse infill, solid infill and top surface. "
+                     "Walls, support and everything else of the first layer keep using the line width of the first layer. "
+                     "Zero means to use the line width of the first layer.");
+    def->sidetext = L("mm or %");
+    def->ratio_over = "nozzle_diameter";
+    def->min = 0;
+    def->max = 1000;
+    def->max_literal = 10;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloatOrPercent(0., false));
+
+    // Ported from Bambu Studio 2.9.2. Read for rack printers (handle_hotend_as_extruder) only.
+    def = this->add("travel_short_distance_acceleration", coFloats);
+    def->label = L("Short travel");
+    def->category = L("Speed");
+    def->tooltip = L("Acceleration of the travel moves to an outer wall that are shorter than the travel distance threshold of the retraction. "
+                     "Lower values reduce ringing on sharp corners. Zero means to use the acceleration of the outer wall.");
+    def->sidetext = L(u8"mm/s²");
+    def->min = 0;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloats{0.});
 
     def = this->add("initial_layer_print_height", coFloat);
     def->label = L("First layer height");
@@ -4914,6 +4995,13 @@ void PrintConfigDef::init_fff_params()
     def->label = L("Auxiliary part cooling fan");
     def->tooltip = L("Enable this option if machine has auxiliary part cooling fan.\nG-code command: M106 P2 S(0-255).");
     def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionBool(false));
+
+    // Ported from Bambu Studio 2.9.2.
+    def = this->add("sync_auxiliary_fan_to_second_fan", coBool);
+    def->label = L("Sync auxiliary fan to second fan");
+    def->tooltip = L("Enable this if the printer has a second auxiliary part cooling fan that should use the same speed as the auxiliary fan.\nG-code command: M106 P10 S(0-255).");
+    def->mode = comDevelop;
     def->set_default_value(new ConfigOptionBool(false));
 
     def = this->add("fan_direction", coEnum);
@@ -6670,18 +6758,20 @@ void PrintConfigDef::init_fff_params()
     def->label = "Nozzle Volume Type";
     def->tooltip = "Nozzle volume type for extruders.";
     def->enum_keys_map = &ConfigOptionEnum<NozzleVolumeType>::get_enum_values();
-    // Listed in display order. A position is not the enum value (E3D High Flow is 5, after the reserved 4),
+    // Listed in display order. A position is not necessarily the enum value,
     // so map a position to its NozzleVolumeType through enum_keys_map.
     def->enum_values.push_back(L("Standard"));
     def->enum_values.push_back(L("High Flow"));
     def->enum_values.push_back(L("Hybrid"));
     def->enum_values.push_back(L("TPU High Flow"));
+    def->enum_values.push_back(L("TPU285"));
     def->enum_values.push_back(L("E3D High Flow"));
     def->enum_values.push_back(L("Extra High Flow"));
     def->enum_labels.push_back(L("Standard"));
     def->enum_labels.push_back(L("High Flow"));
     def->enum_labels.push_back(L("Hybrid"));
     def->enum_labels.push_back(L("TPU High Flow"));
+    def->enum_labels.push_back(L("TPU285"));
     def->enum_labels.push_back(L("E3D High Flow"));
     def->enum_labels.push_back(L("Extra High Flow"));
     def->mode = comSimple;
@@ -6696,12 +6786,14 @@ void PrintConfigDef::init_fff_params()
     def->enum_values.push_back(L("High Flow"));
     def->enum_values.push_back(L("Hybrid"));
     def->enum_values.push_back(L("TPU High Flow"));
+    def->enum_values.push_back(L("TPU285"));
     def->enum_values.push_back(L("E3D High Flow"));
     def->enum_values.push_back(L("Extra High Flow"));
     def->enum_labels.push_back(L("Standard"));
     def->enum_labels.push_back(L("High Flow"));
     def->enum_labels.push_back(L("Hybrid"));
     def->enum_labels.push_back(L("TPU High Flow"));
+    def->enum_labels.push_back(L("TPU285"));
     def->enum_labels.push_back(L("E3D High Flow"));
     def->enum_labels.push_back(L("Extra High Flow"));
     def->mode = comDevelop;
@@ -6751,11 +6843,13 @@ void PrintConfigDef::init_fff_params()
     def->enum_values.push_back("Standard");
     def->enum_values.push_back("High Flow");
     def->enum_values.push_back("TPU High Flow");
+    def->enum_values.push_back("TPU285");
     def->enum_values.push_back("E3D High Flow");
     def->enum_values.push_back("Extra High Flow");
     def->enum_labels.push_back("Standard");
     def->enum_labels.push_back("High Flow");
     def->enum_labels.push_back("TPU High Flow");
+    def->enum_labels.push_back("TPU285");
     def->enum_labels.push_back("E3D High Flow");
     def->enum_labels.push_back("Extra High Flow");
     def->mode = comDevelop;
@@ -8841,6 +8935,28 @@ void PrintConfigDef::init_fff_params()
                      "volumes below.");
     def->set_default_value(new ConfigOptionFloats { 70., 70., 70., 70., 70., 70., 70., 70., 70., 70.  });
 
+    def = this->add("prime_tower_feedrate_factor", coFloat);
+    def->label = L("Prime tower feedrate factor");
+    def->tooltip = L("Scale the flow-derived speed of prime tower wipes on rack hotend printers.");
+    def->mode = comDevelop;
+    def->min = 0.01;
+    def->set_default_value(new ConfigOptionFloat(1.));
+
+    def = this->add("prime_tower_line_width", coFloat);
+    def->label = L("Prime tower line width");
+    def->tooltip = L("Extrusion line width for the prime tower. Set to 0 to use the automatic width based on the nozzle diameter.");
+    def->sidetext = L("mm");
+    def->mode = comAdvanced;
+    def->min = 0;
+    def->max = 5;
+    def->set_default_value(new ConfigOptionFloat(0.));
+
+    def = this->add("prime_tower_line_ironing", coBool);
+    def->label = L("Prime tower line ironing");
+    def->tooltip = L("Iron the start of the wipe line on the prime tower.");
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionBool(true));
+
     def          = this->add("prime_tower_skip_points", coBool);
     def->label   = L("Skip points");
     def->tooltip = L("The wall of prime tower will skip the start points of wipe path.");
@@ -9235,8 +9351,7 @@ void PrintConfigDef::init_fff_params()
     def = this->add("enable_pre_heating", coBool);
     def->set_default_value(new ConfigOptionBool(false));
 
-    // Pre-heat injector context key. handle_hotend_as_extruder is read defensively by the injector;
-    // registered here (comDevelop, default off) as a known inert key.
+    // Rack-based printers can address preheat commands to the filament's hotend.
     def = this->add("handle_hotend_as_extruder", coBool);
     def->mode = comDevelop;
     def->set_default_value(new ConfigOptionBool(false));
@@ -9249,6 +9364,10 @@ void PrintConfigDef::init_fff_params()
     def->set_default_value(new ConfigOptionFloats{0});
 
     def = this->add("hotend_cooling_rate", coFloats);
+    def->nullable = true;
+    def->set_default_value(new ConfigOptionFloatsNullable{2});
+
+    def = this->add("hotend_cooling_rate_on_rack", coFloats);
     def->nullable = true;
     def->set_default_value(new ConfigOptionFloatsNullable{2});
 
@@ -9350,6 +9469,12 @@ void PrintConfigDef::init_fff_params()
 
     // Used by the Type1 wipe tower: filament_prime_volume on a filament change,
     // filament_prime_volume_nc on a hotend/nozzle change. Type2 uses prime_volume instead.
+    def = this->add("filament_prime_tower_speed_factor_curve", coStrings);
+    def->label = L("Prime tower wipe speed factors");
+    def->tooltip = L("Enter comma-separated fractions of the target wipe speed, one per wipe line. The last value applies to any remaining lines.");
+    def->mode = comDevelop;
+    def->set_default_value(new ConfigOptionStrings{""});
+
     def           = this->add("filament_prime_volume", coFloats);
     def->label    = L("Filament change");
     def->tooltip  = L("The volume of material required to prime the extruder on the tower, excluding a hotend change.");
@@ -9365,6 +9490,13 @@ void PrintConfigDef::init_fff_params()
     def->min      = 1.0;
     def->mode     = comSimple;
     def->set_default_value(new ConfigOptionFloats{60.});
+
+    def = this->add("min_temperature_when_ec", coFloats);
+    def->label = L("Idle hotend temperature floor");
+    def->tooltip = L("Lowest temperature a hotend parked on the rack is cooled to while it holds this filament. A negative value sets no floor.");
+    def->sidetext = L(u8"\u2103" /* °C */);	// degrees Celsius, CIS languages need translation
+    def->mode = comDevelop;
+    def->set_default_value(new ConfigOptionFloats{-1.});
 
     def = this->add("filament_preheat_temperature_delta", coFloats);
     def->label = L("Preheat temperature delta");
@@ -9454,6 +9586,7 @@ void PrintConfigDef::init_filament_option_keys()
         "deretraction_speed",
         "filament_colour",
         "filament_diameter",
+        "filament_prime_tower_speed_factor_curve",
         "filament_retract_length_nc",
         // "filament_seam_gap",
         "long_retractions_when_cut",
@@ -10678,6 +10811,7 @@ std::set<std::string> printer_options_with_variant_1 = {
     "printer_extruder_variant",
     // Per-variant hotend heat-up / cool-down rates (pre-heat time model)
     "hotend_cooling_rate",
+    "hotend_cooling_rate_on_rack",
     "hotend_heating_rate",
     "nozzle_flush_dataset"
 };

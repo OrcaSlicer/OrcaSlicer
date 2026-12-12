@@ -559,6 +559,10 @@ bool Print::invalidate_state_by_config_options(const ConfigOptionResolver & /* n
             || opt_key == "prime_tower_brim_width"
             || opt_key == "wipe_tower_type"
             || opt_key == "prime_tower_skip_points"
+            || opt_key == "prime_tower_line_width"
+            || opt_key == "prime_tower_feedrate_factor"
+            || opt_key == "prime_tower_line_ironing"
+            || opt_key == "filament_prime_tower_speed_factor_curve"
             || opt_key == "prime_tower_flat_ironing"
             || opt_key == "enable_tower_interface_features"
             || opt_key == "first_layer_print_sequence"
@@ -631,6 +635,7 @@ bool Print::invalidate_state_by_config_options(const ConfigOptionResolver & /* n
             osteps.emplace_back(posSimplifySupportPath);
         } else if (
                opt_key == "initial_layer_line_width"
+            || opt_key == "initial_layer_infill_line_width"
             || opt_key == "min_layer_height"
             || opt_key == "max_layer_height"
             //|| opt_key == "resolution"
@@ -2235,6 +2240,30 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
 
     if (extruders.empty())
         return { L("No extrusions under current settings.") };
+
+    // Orca: validate the dedicated filament path before grouping can fall back to
+    // a different nozzle. Other printers keep their existing diameter behaviour.
+    // Variant availability is metadata in the full config, not the static slicing config.
+    const bool supports_tpu285 = get_extruder_supported_nozzle_volume_types(m_full_print_config, 0).count(nvtTPU285) > 0;
+    if (supports_tpu285) {
+        const auto available = get_configured_nozzle_volume_types(m_config);
+        for (unsigned int filament : extruders) {
+            auto candidates = available;
+            const auto mode = m_config.filament_map_mode.value;
+            if ((mode == fmmManual || mode == fmmNozzleManual) && filament < m_config.filament_volume_map.size()) {
+                const auto assigned = static_cast<NozzleVolumeType>(m_config.filament_volume_map.values[filament]);
+                if (assigned != nvtHybrid) {
+                    candidates.clear();
+                    if (available.count(assigned)) candidates.insert(assigned);
+                }
+            }
+            const bool uses_285 = m_config.filament_diameter.get_at(filament) > 2.5;
+            if (!available.empty() && std::none_of(candidates.begin(), candidates.end(), [uses_285](NozzleVolumeType type) {
+                    return uses_285 == (type == nvtTPU285);
+                }))
+                return { L("The selected nozzle cannot print this filament diameter.") };
+        }
+    }
 
     // Orca: on a printer that addresses a filament slot as a physical tool, a used slot past the
     // configured tool count can emit a tool the machine does not have. Warn without blocking.
@@ -5289,8 +5318,16 @@ std::vector<std::set<int>> Print::get_physical_unprintable_filaments(const std::
 std::map<int, std::set<NozzleVolumeType>> Print::get_filament_unprintable_flow(const std::vector<unsigned int> &used_filaments) const
 {
     std::map<int, std::set<NozzleVolumeType>> ret;
+    // Only printers declaring this dedicated path need its diameter constraint;
+    // other printers may use 2.85 mm filament with an ordinary hotend.
+    if (get_extruder_supported_nozzle_volume_types(m_full_print_config, 0).count(nvtTPU285))
+        for (unsigned int filament : used_filaments) {
+            const bool uses_285 = m_config.filament_diameter.get_at(filament) > 2.5;
+            for (NozzleVolumeType type : get_valid_nozzle_volume_type())
+                if (uses_285 != (type == nvtTPU285)) ret[filament].insert(type);
+        }
     std::vector<std::string> extruder_variant_list = m_config.printer_extruder_variant.values;
-    // A filament that declares no extruder variants carries no flow restriction.
+    // A filament that declares no extruder variants carries no further flow restriction.
     const ConfigOptionStrings *filament_variant_opt = m_ori_full_print_config.option<ConfigOptionStrings>("filament_extruder_variant");
     if (filament_variant_opt == nullptr)
         return ret;
@@ -5302,20 +5339,21 @@ std::map<int, std::set<NozzleVolumeType>> Print::get_filament_unprintable_flow(c
         filament_self_index = m_ori_full_print_config.option<ConfigOptionInts>("filament_self_index")->values;
     std::unordered_set<int> used_fils_set(used_filaments.begin(), used_filaments.end());
 
-    std::unordered_map<int, std::set<NozzleVolumeType>> filament_variant_map;
+    std::unordered_map<int, std::vector<std::string>> filament_variant_map;
     for(int i = 0; i < filament_variant_list.size(); ++i){
+        if (i >= filament_self_index.size()) break;
         NozzleVolumeType volume = convert_to_nvt_type(filament_variant_list[i]);
-        if(volume != nvtHybrid) filament_variant_map[filament_self_index[i]].insert(volume);
+        if(volume != nvtHybrid) filament_variant_map[filament_self_index[i]].push_back(filament_variant_list[i]);
     }
 
     for (auto iter : filament_variant_map) {
         int fil_idx = iter.first - 1;
         if (used_fils_set.find(fil_idx) == used_fils_set.end()) continue;
-        const std::set<NozzleVolumeType> &volumes = iter.second;
         for (int exd_idx = 0; exd_idx < extruder_variant_list.size(); ++exd_idx) {
             auto exd_volume = convert_to_nvt_type(extruder_variant_list[exd_idx]);
             assert(exd_volume != nvtHybrid);
-            if (volumes.find(exd_volume) == volumes.end() && exd_volume != nvtHybrid) ret[fil_idx].insert(exd_volume);
+            if (exd_volume != nvtHybrid && !is_nozzle_printable_for_filament(exd_volume, iter.second, true))
+                ret[fil_idx].insert(exd_volume);
         }
     }
     return ret;
