@@ -68,7 +68,9 @@ private:
 public:
     void DrawSash(wxDC& dc, wxWindow* window, int orientation, const wxRect& rect) override
     {
-        wxAuiDefaultDockArt::DrawSash(dc, window, orientation, rect);
+        dc.SetPen(*wxTRANSPARENT_PEN);
+        dc.SetBrush(m_sashBrush);   // set by wxAUI_DOCKART_SASH_COLOUR
+        dc.DrawRectangle(rect);
 
         const bool is_dark = wxGetApp().dark_mode();
         dc.SetBrush(wxBrush(wxColour(is_dark ? "#848484" : "#999999")));
