@@ -74,7 +74,6 @@ public:
 
         const bool is_dark = wxGetApp().dark_mode();
         dc.SetBrush(wxBrush(wxColour(is_dark ? "#848484" : "#999999")));
-        dc.SetPen(*wxTRANSPARENT_PEN);
 
         const int  cx  = rect.x + rect.width  / 2;
         const int  cy  = rect.y + rect.height / 2;
