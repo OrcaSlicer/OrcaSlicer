@@ -283,20 +283,7 @@ protected:
 
 };
 
-// H3C_P4: small self-drawn badges, ported from Studio's RectTextPanel and wgtCircleItem
-class H3CDayBox : public wxPanel
-{
-public:
-    explicit H3CDayBox(wxWindow* parent);
-    void     SetText(const wxString& text);
-    wxString GetText() const { return m_text; }
-    void     Rescale();
-
-private:
-    void     OnPaint(wxPaintEvent& evt);
-    wxString m_text;
-};
-
+// H3C_P4: a small self-drawn badge, ported from Studio's wgtCircleItem
 class H3CNozzleBadge : public wxPanel
 {
 public:
@@ -344,7 +331,6 @@ private:
     wxStaticText*   m_staticText_progress_left;
     // Orca: show print end time
     wxStaticText * m_staticText_progress_end;
-    H3CDayBox*     m_finish_day{ nullptr };          // H3C_P4: "+N" when the print ends on a later day
     wxStaticText*  m_staticText_subtitle{ nullptr }; // H3C_P4: subtitle under the design title
     wxStaticText*   m_staticText_layers;
     wxStaticText *  m_has_rated_prompt;
@@ -401,7 +387,9 @@ public:
     void update_thermal_remaining_time(MachineObject* obj);
     void update_progress_percent(wxString percent, wxString icon);
     void update_left_time(wxString time);
-    void update_left_time(int mc_left_time);
+    void update_left_time(int mc_left_time, bool is_printing_finished = false);
+    // The estimated end time, or a status such as "Finished", under the progress bar.
+    void update_end_time(const wxString& text);
     void show_layers_num(bool show) { m_staticText_layers->Show(show); }
     void update_layers_num(bool show, wxString num = wxEmptyString);
     void show_priting_use_info(bool show, wxString time = wxEmptyString, wxString weight = wxEmptyString);

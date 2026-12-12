@@ -1,7 +1,9 @@
 // The place Design, its Solid heading: solid_extrude and solid_revolve, which grow a body from a profile;
 // solid_fillet, solid_chamfer, solid_shell, solid_draft, solid_rib and solid_hole, which shape one; solid_sweep,
 // solid_loft, solid_thicken and solid_thread; solid_boolean, solid_mirror, solid_pattern, solid_split and
-// solid_delete_face; and solid_align with solid_list_align_types, which fasten one body to another. The cad_*
+// solid_delete_face; solid_sheet_base, solid_sheet_flange, solid_sheet_contour, solid_sheet_hem,
+// solid_sheet_unfold and solid_sheet_refold, which fold and unfold a sheet body; and solid_align with
+// solid_list_align_types, which fasten one body to another. The cad_*
 // builders they share with the Design tab's cards are here too (McpToolsDesign.hpp). solid_silent_forms() binds them
 // to their tool blocks, and run_design_tool() (DesignTools.cpp) runs them behind the Design commands' gate.
 
@@ -164,6 +166,24 @@ json action_dressup(DesignPanel* panel, const json& params, bool chamfer)
 
 json action_fillet(DesignPanel* panel, const json& params) { return action_dressup(panel, params, false); }
 json action_chamfer(DesignPanel* panel, const json& params) { return action_dressup(panel, params, true); }
+
+// The sheet-metal commands' Confirm: one feature, named as its card names it, behind add_feature()'s undo step and
+// rebuild.
+json action_sheet(DesignPanel* panel, const json& params, const char* command, const wxString& label)
+{
+    CadDocument& doc = panel->mcp_doc();
+    const auto   add = cad_sheet(doc, command, params);
+    json r = add_feature(panel, "feature_index", [&] { return add(panel->mcp_feature_name(label)); });
+    r["bodies"] = int(doc.bodies.size());
+    return r;
+}
+
+json action_sheet_base(DesignPanel* panel, const json& params) { return action_sheet(panel, params, "solid_sheet_base", _L("Base flange")); }
+json action_sheet_flange(DesignPanel* panel, const json& params) { return action_sheet(panel, params, "solid_sheet_flange", _L("Edge flange")); }
+json action_sheet_contour(DesignPanel* panel, const json& params) { return action_sheet(panel, params, "solid_sheet_contour", _L("Contour flange")); }
+json action_sheet_hem(DesignPanel* panel, const json& params) { return action_sheet(panel, params, "solid_sheet_hem", _L("Hem")); }
+json action_sheet_unfold(DesignPanel* panel, const json& params) { return action_sheet(panel, params, "solid_sheet_unfold", _L("Unfold")); }
+json action_sheet_refold(DesignPanel* panel, const json& params) { return action_sheet(panel, params, "solid_sheet_refold", _L("Refold")); }
 
 // The Hole card's Confirm; the reply says where the hole went (cad_hole_placement) and the frame of its plane.
 json action_hole(DesignPanel* panel, const json& params)
@@ -880,7 +900,7 @@ std::function<int(const std::string& name)> cad_sweep(CadDocument& doc, const js
     const int pi = pv.get<int>();
     check_feature_index(pi, doc);
     const CadFeatureType pt = doc.features[pi].type;
-    if (pt != CadFeatureType::Sketch && pt != CadFeatureType::Helix)
+    if (pt != CadFeatureType::Sketch && pt != CadFeatureType::Sketch3D && pt != CadFeatureType::Helix)
         throw std::runtime_error("path " + std::to_string(pi) + " (" + feature_type_name(pt) + ") is not a sketch or a helix");
     if (pi == si) throw std::runtime_error("the path cannot be the profile sketch itself");
     const BooleanMode mode = *operation_arg(params, "new_body", kSolidOperations);
@@ -1066,6 +1086,92 @@ std::function<int(const std::string& name)> cad_dressup(CadDocument& doc, const 
     };
 }
 
+std::function<int(const std::string& name)> cad_sheet(CadDocument& doc, const std::string& command, const json& params)
+{
+    // A number in [lo, hi], `def` when the call leaves it out.
+    auto range = [&](const char* key, double def, double lo, double hi) {
+        const double v = params.value(key, def);
+        if (v < lo || v > hi)
+            throw std::runtime_error(std::string(key) + " must be between " + std::to_string(lo) + " and " + std::to_string(hi));
+        return v;
+    };
+    if (command == "design_sheet_rule") {
+        const double thickness = range("thickness", 2.5, 0.001, 1000);
+        const double k_factor  = range("k_factor", 0.44, 0.0, 1.0);
+        const double hem_gap   = range("hem_gap", 0.01, 0.0, 100.0);
+        // Left out: the rule's own default, a bend radius equal to the thickness.
+        double bend_radius = -1;
+        const json br      = params.value("bend_radius", json());
+        if (!br.is_null()) {
+            bend_radius = br.get<double>();
+            if (!(bend_radius > 0) || bend_radius > 1000) throw std::runtime_error("bend_radius must be > 0 and <= 1000");
+        }
+        return [&doc, thickness, bend_radius, k_factor, hem_gap](const std::string& name) {
+            return doc.add_sm_rule(thickness, bend_radius, k_factor, hem_gap, name);
+        };
+    }
+    if (command == "solid_sheet_base") {
+        const int  sketch = sketch_arg(params.value("sketch", json()), doc);
+        const bool flip   = params.value("flip", false);
+        return [&doc, sketch, flip](const std::string& name) { return doc.add_sm_base(sketch, flip, name); };
+    }
+    if (command == "solid_sheet_flange") {
+        const std::vector<int> edges  = edge_ids_arg(params, "solid_sheet_flange");
+        const double           height = range("height", 20.0, 0.001, 100000);
+        const double           angle  = range("angle", 90.0, 0.001, 170.0);
+        const bool             flip   = params.value("flip", false);
+        if (doc.bodies.empty()) throw CadPrecondition("no sheet body to flange");
+        const int body = target_body_arg(params, doc);
+        return [&doc, edges, height, angle, flip, body](const std::string& name) {
+            const int i = doc.add_sm_edge_flange(edges, height, angle, flip, name);
+            if (body >= 0) doc.features[i].target_body = body;   // the edge ids are resolved against this body's shape
+            return i;
+        };
+    }
+    if (command == "solid_sheet_contour") {
+        const int    sketch = sketch_arg(params.value("sketch", json()), doc);
+        const double width  = range("width", 20.0, 0.001, 100000);
+        const bool   flip   = params.value("flip", false);
+        return [&doc, sketch, width, flip](const std::string& name) {
+            return doc.add_sm_contour_flange(sketch, width, flip, name);
+        };
+    }
+    if (command == "solid_sheet_hem") {
+        const std::vector<int> edges = edge_ids_arg(params, "solid_sheet_hem");
+        if (edges.size() != 1) throw std::runtime_error("solid_sheet_hem takes one edge");
+        const double length = range("length", 8.0, 0.001, 100000);
+        if (doc.bodies.empty()) throw CadPrecondition("no sheet body to hem");
+        const int body = target_body_arg(params, doc);
+        return [&doc, edge = edges.front(), length, body](const std::string& name) {
+            const int i = doc.add_sm_hem(edge, length, name);
+            if (body >= 0) doc.features[i].target_body = body;   // the edge id is resolved against this body's shape
+            return i;
+        };
+    }
+    if (command == "solid_sheet_unfold") {
+        if (doc.bodies.empty()) throw CadPrecondition("no sheet body to unfold");
+        const int body = target_body_arg(params, doc);
+        return [&doc, body](const std::string& name) {
+            const int i = doc.add_sm_unfold(name);
+            if (body >= 0) doc.features[i].target_body = body;
+            return i;
+        };
+    }
+    if (command == "solid_sheet_refold") {
+        const json uv = params.value("unfold", json());
+        const int  u  = uv.is_number_integer() ? uv.get<int>() : -1;
+        if (u < 0 || u >= int(doc.features.size()) || doc.features[u].type != CadFeatureType::SmUnfold)
+            throw std::runtime_error("solid_sheet_refold needs 'unfold': the index of an Unfold feature");
+        const int body = target_body_arg(params, doc);
+        return [&doc, u, body](const std::string& name) {
+            const int i = doc.add_sm_refold(u, name);
+            if (body >= 0) doc.features[i].target_body = body;
+            return i;
+        };
+    }
+    throw std::runtime_error("unknown sheet command \"" + command + "\"");
+}
+
 std::function<int(const std::string& name)> cad_split(CadDocument& doc, const json& params, json& resolved)
 {
     auto given = [&](const char* k) { return params.contains(k) && !params.at(k).is_null(); };
@@ -1155,6 +1261,12 @@ void solid_silent_forms(std::vector<SilentForm>& forms)
         {"solid_draft",                  action_draft},
         {"solid_mirror",                 action_mirror},
         {"solid_thicken",                action_thicken},
+        {"solid_sheet_base",             action_sheet_base},
+        {"solid_sheet_flange",           action_sheet_flange},
+        {"solid_sheet_contour",          action_sheet_contour},
+        {"solid_sheet_hem",              action_sheet_hem},
+        {"solid_sheet_unfold",           action_sheet_unfold},
+        {"solid_sheet_refold",           action_sheet_refold},
         {"solid_split",                  action_split},
         {"solid_thread",                 action_thread},
         {"solid_sweep",                  action_sweep},

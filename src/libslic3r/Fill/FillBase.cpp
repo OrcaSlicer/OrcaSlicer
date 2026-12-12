@@ -66,6 +66,7 @@ Fill* Fill::new_from_type(const InfillPattern type)
 {
     switch (type) {
     case ipConcentric:          return new FillConcentric();
+    case ipContourConcentric:   return new FillContourConcentric();
     case ipSpiralInset:    return new FillSpiralInset();
     case ipHoneycomb:           return new FillHoneycomb();
     case ipLateralHoneycomb:         return new FillLateralHoneycomb();
@@ -199,7 +200,7 @@ void Fill::fill_surface_extrusion(const Surface* surface, const FillParams& para
         // Orca: a forced surface fill order must survive the G-code path planner, which would
         // otherwise re-chain and possibly reverse the paths. The same applies to the flow rate
         // calibration's special toolpath order.
-        const bool keep_fill_order = params.fill_order != SurfaceFillOrder::Default;
+        const bool keep_fill_order = params.fill_order != SurfaceFillOrder::Default || params.global_fill;
         if (is_flow_calib || keep_fill_order) {
             eec->no_sort = true;
         }
@@ -677,10 +678,16 @@ static inline double take_ccw_limited(Polyline &pl, const Points &contour, const
 static void take(Polyline &pl1, const Polyline &pl2, const Points &contour, size_t idx_start, size_t idx_end, bool clockwise)
 {
 #ifndef NDEBUG
-	assert(idx_start != idx_end);
     assert(pl1.size() >= 2);
     assert(pl2.size() >= 2);
 #endif /* NDEBUG */
+
+    // Both ends snapped to one contour point (a gyroid crest on the border): join them instead of looping the contour.
+    if (idx_start == idx_end) {
+        assert(pl1.points.back() == contour[idx_start] && pl2.points.front() == contour[idx_start]);
+        pl1.points.insert(pl1.points.end(), pl2.points.begin() + 1, pl2.points.end());
+        return;
+    }
 
 	{
 		// Reserve memory at pl1 for the connecting contour and pl2.

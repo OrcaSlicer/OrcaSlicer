@@ -121,8 +121,6 @@
 #include "Monitor.hpp"
 #include "slic3r/Utils/NetworkAgent.hpp"
 #include <wx/dcgraph.h>
-#include <cmath>  // H3C_P4
-#include <ctime>  // H3C_P4
 
 
 namespace Slic3r { namespace GUI {
@@ -895,9 +893,6 @@ void PrintingTaskPanel::create_panel(wxWindow* parent)
     bSizer_finish_time->Add(m_printing_stage_panel, 0, wxALIGN_LEFT | wxALIGN_CENTER_VERTICAL, 0);
     bSizer_finish_time->Add(0, 0, 1, wxEXPAND, 0);
     bSizer_finish_time->Add(m_staticText_progress_end, 0, wxLEFT | wxEXPAND, 0);
-    m_finish_day = new H3CDayBox(penel_finish_time); // H3C_P4
-    m_finish_day->Hide();
-    bSizer_finish_time->Add(m_finish_day, 0, wxLEFT | wxALIGN_CENTER_VERTICAL, FromDIP(6));
     // penel_finish_time->SetMaxSize(wxSize(FromDIP(600), -1));
     penel_finish_time->SetSizer(bSizer_finish_time);
     penel_finish_time->Layout();
@@ -1147,6 +1142,7 @@ void PrintingTaskPanel::reset_printing_value()
 {
     this->set_thumbnail_img(m_thumbnail_placeholder.bmp(), m_thumbnail_placeholder.name());
     this->set_plate_index(-1);
+    update_end_time(NA_STR);
 }
 
 void PrintingTaskPanel::enable_partskip_button(MachineObject* obj, bool enable)
@@ -1273,21 +1269,6 @@ void PrintingTaskPanel::update_left_time(wxString time)
 // ---------------------------------------------------------------------------
 // H3C_P4: helpers and badges ported from Bambu Studio's StatusPanel
 // ---------------------------------------------------------------------------
-// Studio get_bbl_finish_time(): how many calendar days after today the print ends
-static int s_h3c_finish_day_offset(int left_secs)
-{
-    if (left_secs < 1) return 0;
-    const std::time_t now = std::time(nullptr);
-    const std::time_t end = now + left_secs;
-    std::tm a{}, b{};
-    if (std::tm* p = std::localtime(&now)) { a = *p; } else { return 0; }
-    if (std::tm* p = std::localtime(&end)) { b = *p; } else { return 0; }
-    a.tm_hour = b.tm_hour = 12;
-    a.tm_min = b.tm_min = a.tm_sec = b.tm_sec = 0;
-    a.tm_isdst = b.tm_isdst = -1;
-    return (int) std::lround(std::difftime(std::mktime(&b), std::mktime(&a)) / 86400.0);
-}
-
 static wxString s_h3c_flow_long_name(NozzleFlowType flow_type)
 {
     switch (flow_type) {
@@ -1324,48 +1305,6 @@ static void s_h3c_task_display(MachineObject* obj, wxString& title, wxString& su
     } else if (!model_task->title.empty()) {
         title = GUI::from_u8(model_task->title);
     }
-}
-
-H3CDayBox::H3CDayBox(wxWindow* parent) : wxPanel(parent)
-{
-    SetBackgroundStyle(wxBG_STYLE_PAINT);
-    SetFont(::Label::Body_12);
-    Bind(wxEVT_PAINT, &H3CDayBox::OnPaint, this);
-}
-
-void H3CDayBox::SetText(const wxString& text)
-{
-    if (m_text != text) {
-        m_text = text;
-        Rescale();
-    }
-}
-
-void H3CDayBox::Rescale()
-{
-    wxSize sz = GetTextExtent(m_text.empty() ? wxString("+0") : m_text);
-    sz.x += FromDIP(8);
-    sz.y += FromDIP(4);
-    SetMinSize(sz);
-    SetMaxSize(sz);
-    SetSize(sz);
-    Refresh();
-}
-
-void H3CDayBox::OnPaint(wxPaintEvent& WXUNUSED(evt))
-{
-    wxPaintDC pdc(this);
-    wxGCDC    dc(pdc);
-    const wxSize size = GetClientSize();
-    dc.SetBackground(wxBrush(GetParent() ? GetParent()->GetBackgroundColour() : *wxWHITE));
-    dc.Clear();
-    dc.SetPen(*wxTRANSPARENT_PEN);
-    dc.SetBrush(wxBrush(wxColour("#009688")));
-    dc.DrawRoundedRectangle(wxRect(wxPoint(0, 0), size), FromDIP(4));
-    dc.SetFont(GetFont());
-    dc.SetTextForeground(*wxWHITE);
-    const wxSize ts = dc.GetTextExtent(m_text);
-    dc.DrawText(m_text, (size.x - ts.x) / 2, (size.y - ts.y) / 2);
 }
 
 H3CNozzleBadge::H3CNozzleBadge(wxWindow* parent) : wxPanel(parent)
@@ -1422,7 +1361,17 @@ void H3CNozzleBadge::OnPaint(wxPaintEvent& WXUNUSED(evt))
     dc.DrawText(m_text, circle + FromDIP(6), cy - ts.y / 2);
 }
 
-void PrintingTaskPanel::update_left_time(int mc_left_time)
+void PrintingTaskPanel::update_end_time(const wxString& text)
+{
+    // The text changes length ("14:30", "14:30 +1", "Almost complete"), so only touch the label when it
+    // really changed and let its parent re-layout to make room for it.
+    if (m_staticText_progress_end->GetLabelText() != text) {
+        m_staticText_progress_end->SetLabelText(text);
+        m_staticText_progress_end->GetParent()->Layout();
+    }
+}
+
+void PrintingTaskPanel::update_left_time(int mc_left_time, bool is_printing_finished)
 {
     // a calibration shows no time (see the constructor)
     if (m_type == PrintingTaskType::CALIBRATION)
@@ -1446,28 +1395,20 @@ void PrintingTaskPanel::update_left_time(int mc_left_time)
     std::string end_time;
     wxString    end_time_text = NA_STR;
     try {
-        end_time = get_bbl_monitor_end_time_dhm(mc_left_time);
+        end_time = get_bbl_monitor_end_time_dhm(mc_left_time, wxGetApp().app_config->get_bool("use_12h_time_format"));
     } catch (...) {
         ;
     }
-    if (!end_time.empty())
-        end_time_text = _L("Estimated finish time: ") + wxString::FromUTF8(end_time); // H3C_P4: Studio wording
+    if (is_printing_finished)
+        end_time_text = _L("Finished");
+    else if (mc_left_time <= 0)
+        end_time_text = _L("Almost complete");
+    else if (!end_time.empty())
+        end_time_text = wxString::Format("%s", end_time);
     else
         end_time_text = NA_STR;
 
-    m_staticText_progress_end->SetLabelText(end_time_text);
-
-    // H3C_P4: Studio's "+N" day box when the print ends on a later calendar day
-    if (m_finish_day) {
-        const int      day_offset = end_time.empty() ? 0 : s_h3c_finish_day_offset(mc_left_time);
-        const wxString day_text   = day_offset > 0 ? wxString::Format("+%d", day_offset) : wxString();
-        if (m_finish_day->GetText() != day_text || m_finish_day->IsShown() != !day_text.empty()) {
-            m_finish_day->SetText(day_text);
-            m_finish_day->Show(!day_text.empty());
-            if (m_finish_day->GetParent()) { m_finish_day->GetParent()->Layout(); }
-            Layout();
-        }
-    }
+    update_end_time(end_time_text);
 
 }
 
@@ -4255,6 +4196,7 @@ void StatusPanel::update_subtask(MachineObject *obj)
             m_project_task_panel->update_stage_value_with_machine(prepare_text, 0, obj);
             m_project_task_panel->update_progress_percent(NA_STR, wxEmptyString);
             m_project_task_panel->update_left_time(NA_STR);
+            m_project_task_panel->update_end_time(NA_STR);
             m_project_task_panel->update_layers_num(true, wxString::Format(_L("Layer: %s"), NA_STR));
             { wxString h3c_title, h3c_subtitle; s_h3c_task_display(obj, h3c_title, h3c_subtitle); m_project_task_panel->update_subtask_name(h3c_title); m_project_task_panel->update_task_subtitle(h3c_subtitle); } // H3C_P4
 
@@ -4274,7 +4216,7 @@ void StatusPanel::update_subtask(MachineObject *obj)
             }
             m_project_task_panel->enable_partskip_button(obj, true);
             // update printing stage
-            m_project_task_panel->update_left_time(obj->mc_left_time);
+            m_project_task_panel->update_left_time(obj->mc_left_time, obj->is_printing_finished());
             if (obj->subtask_) {
                 m_project_task_panel->update_stage_value_with_machine(obj->get_curr_stage(), obj->subtask_->task_progress, obj);
                 m_project_task_panel->update_progress_percent(wxString::Format("%d", obj->subtask_->task_progress), "%");

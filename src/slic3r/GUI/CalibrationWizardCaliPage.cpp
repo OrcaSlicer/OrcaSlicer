@@ -494,6 +494,7 @@ void CalibrationCaliPage::update_subtask(MachineObject* obj)
             m_printing_panel->update_stage_value(prepare_text, 0);
             m_printing_panel->update_progress_percent(NA_STR, wxEmptyString);
             m_printing_panel->update_left_time(NA_STR);
+            m_printing_panel->update_end_time(NA_STR);
             m_printing_panel->update_layers_num(true, wxString::Format(_L("Layer: %s"), NA_STR));
             m_printing_panel->update_subtask_name(wxString::Format("%s", GUI::from_u8(obj->subtask_name)));
 
@@ -542,7 +543,7 @@ void CalibrationCaliPage::update_subtask(MachineObject* obj)
             }
             // update printing stage
 
-            m_printing_panel->update_left_time(obj->mc_left_time);
+            m_printing_panel->update_left_time(obj->mc_left_time, obj->is_printing_finished());
             if (obj->subtask_) {
                 const int percent = get_progress_percent(obj->subtask_->task_progress);
                 m_printing_panel->update_stage_value(obj->get_curr_stage(), percent);
