@@ -2027,6 +2027,55 @@ bool bbl_calc_md5(std::string &filename, std::string &md5_out)
     return true;
 }
 
+bool gcode_md5_requested(std::string_view header)
+{
+    header = header.substr(0, header.find('\n'));
+    if (!header.empty() && header.back() == '\r')
+        header.remove_suffix(1);
+    return header == "; MD5:{gcode_md5}";
+}
+
+void finalize_gcode_md5(const std::string &filename)
+{
+    constexpr std::string_view prefix = "; MD5:";
+    boost::nowide::fstream file(filename, std::ios::in | std::ios::out | std::ios::binary);
+    std::string line;
+    if (!std::getline(file, line) || file.eof())
+        throw RuntimeError(_u8L("Cannot read the G-code MD5 header."));
+    if (!line.empty() && line.back() == '\r')
+        line.pop_back();
+    if (line.size() != prefix.size() + 32 || line.compare(0, prefix.size(), prefix) != 0 ||
+        line.find_first_not_of("0123456789abcdefABCDEF", prefix.size()) != std::string::npos)
+        throw RuntimeError(_u8L("The G-code MD5 line must be the first line of the file."));
+
+    MD5_CTX ctx;
+    if (MD5_Init(&ctx) != 1)
+        throw RuntimeError(_u8L("Cannot calculate the G-code MD5 checksum."));
+    // Hash the exact bytes following the checksum line, including CRLF and a missing final newline.
+    while (std::getline(file, line)) {
+        if (line.compare(0, prefix.size(), prefix) == 0)
+            throw RuntimeError(_u8L("The G-code file contains more than one MD5 line."));
+        if (MD5_Update(&ctx, line.data(), line.size()) != 1 ||
+            (!file.eof() && MD5_Update(&ctx, "\n", 1) != 1))
+            throw RuntimeError(_u8L("Cannot calculate the G-code MD5 checksum."));
+    }
+    if (file.bad() || !file.eof())
+        throw RuntimeError(_u8L("Cannot read the G-code file for MD5 verification."));
+    unsigned char digest[MD5_DIGEST_LENGTH];
+    if (MD5_Final(digest, &ctx) != 1)
+        throw RuntimeError(_u8L("Cannot calculate the G-code MD5 checksum."));
+    char hex[2 * MD5_DIGEST_LENGTH + 1];
+    for (size_t i = 0; i < MD5_DIGEST_LENGTH; ++i)
+        std::snprintf(hex + 2 * i, 3, "%02x", static_cast<unsigned int>(digest[i]));
+    // The line already exists, so neither the file size nor any G-code viewer offsets change.
+    file.clear();
+    file.seekp(prefix.size());
+    file.write(hex, 2 * MD5_DIGEST_LENGTH);
+    file.close();
+    if (!file)
+        throw RuntimeError(_u8L("Cannot write the G-code MD5 checksum."));
+}
+
 // SoftFever: copy directory recursively
 void copy_directory_recursively(const boost::filesystem::path& source,
                                 const boost::filesystem::path& target,

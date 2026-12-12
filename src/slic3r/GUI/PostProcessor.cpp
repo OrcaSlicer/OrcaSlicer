@@ -504,6 +504,9 @@ static bool run_post_process_scripts_impl(
         if (have_plugins) {
             run_post_process_plugins(*slicing_pipeline_plugin, config.opt<ConfigOptionStrings>("plugins"), path, host, output_name, config);
         }
+        const auto *header = config.opt<ConfigOptionString>("file_start_gcode");
+        if (header != nullptr && gcode_md5_requested(header->value))
+            finalize_gcode_md5(path);
     } catch (...) {
         remove_output_name_file();
         delete_copy();

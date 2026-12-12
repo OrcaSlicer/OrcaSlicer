@@ -80,6 +80,50 @@ TEST_CASE("per-user temp root is unchanged on Windows, isolated elsewhere", "[ut
 #endif
 }
 
+TEST_CASE("G-code MD5 is opt-in and requires the complete first header line", "[Utils]")
+{
+    CHECK(gcode_md5_requested("; MD5:{gcode_md5}"));
+    CHECK(gcode_md5_requested("; MD5:{gcode_md5}\r\n; metadata"));
+    CHECK_FALSE(gcode_md5_requested("; metadata\n; MD5:{gcode_md5}"));
+    CHECK_FALSE(gcode_md5_requested("; MD5:{gcode_md5} extra"));
+    CHECK_FALSE(gcode_md5_requested(""));
+}
+
+TEST_CASE("G-code MD5 preserves the file size and exact payload bytes", "[Utils]")
+{
+    const std::string eol = GENERATE(as<std::string>{}, "\n", "\r\n");
+    const std::string payload = GENERATE(as<std::string>{}, "", "abc", "abc\n", "G1 X1\r\nG1 X2\r\n", "; file_start_gcode = ; MD5:{gcode_md5}\n");
+    ScopedTemporaryFile file(".gcode");
+    ScopedTemporaryFile body(".gcode");
+    std::ofstream(body.string(), std::ios::binary) << payload;
+    std::string body_path = body.string();
+    std::string digest;
+    REQUIRE(bbl_calc_md5(body_path, digest));
+    std::transform(digest.begin(), digest.end(), digest.begin(), [](unsigned char ch) { return char(std::tolower(ch)); });
+    const std::string initial = "; MD5:" + std::string(32, '0') + eol + payload;
+    const std::string expected = "; MD5:" + digest + eol + payload;
+    std::ofstream(file.string(), std::ios::binary) << initial;
+    for (int i = 0; i < 2; ++i) {
+        REQUIRE_NOTHROW(finalize_gcode_md5(file.string()));
+        std::ifstream in(file.string(), std::ios::binary);
+        const std::string actual((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        CHECK(actual == expected);
+        CHECK(actual.size() == initial.size());
+    }
+}
+
+TEST_CASE("G-code MD5 rejects malformed or duplicated checksum lines without modifying the file", "[Utils]")
+{
+    const std::string initial = GENERATE(as<std::string>{}, "G1 X1\n", "; MD5:abc\n",
+        "; MD5:00000000000000000000000000000000\n; MD5:abc\n", "; MD5:00000000000000000000000000000000");
+    ScopedTemporaryFile file(".gcode");
+    std::ofstream(file.string(), std::ios::binary) << initial;
+    CHECK_THROWS(finalize_gcode_md5(file.string()));
+    std::ifstream in(file.string(), std::ios::binary);
+    const std::string actual((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    CHECK(actual == initial);
+}
+
 TEST_CASE("write_file_atomically replaces the target and leaves no temporary file", "[utils]") {
     ScopedTemporaryDir dir;
     const boost::filesystem::path target = dir.path() / "preset.json";

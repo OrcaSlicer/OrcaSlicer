@@ -4,6 +4,7 @@
 
 #include <exception>
 #include <fstream>
+#include <iterator>
 #include <string>
 #include <utility>
 #ifndef _WIN32
@@ -107,6 +108,21 @@ TEST_CASE("A post-processing script that fails reports its exit code as an expor
     REQUIRE(ex);
     CHECK_THROWS_AS(std::rethrow_exception(ex), ExportError);
     CHECK_THAT(message_of(ex), ContainsSubstring("Error code: 3"));
+}
+
+TEST_CASE("G-code MD5 is refreshed after external post-processing", "[PostProcessor]")
+{
+    ScopedTemporaryFile file(".gcode");
+    std::ofstream(file.string(), std::ios::binary) << "; MD5:00000000000000000000000000000000\nG1 X1\n";
+    DynamicPrintConfig config;
+    config.set_key_value("file_start_gcode", new ConfigOptionString("; MD5:{gcode_md5}"));
+    config.set_key_value("post_process", new ConfigOptionStrings({"sh -c 'echo \"; added by script\" >> \"$0\"'"}));
+    std::string path = file.string();
+    std::string output_name = path;
+    REQUIRE(run_post_process_scripts(path, false, "File", output_name, config));
+    std::ifstream in(path, std::ios::binary);
+    const std::string result((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    CHECK(result == "; MD5:52a7558df5569bcfc91e67119336e118\nG1 X1\n; added by script\n");
 }
 
 TEST_CASE("A shell that cannot start fails the export, not the slice", "[PostProcessor]")

@@ -3045,6 +3045,14 @@ void GCode::do_export(Print* print, const char* path, GCodeProcessorResult* resu
     m_processor.result().nozzle_group_result = m_print->get_layered_nozzle_group_result();
 
     m_processor.finalize(true);
+    if (gcode_md5_requested(print->config().file_start_gcode.value)) {
+        try {
+            finalize_gcode_md5(path_tmp);
+        } catch (...) {
+            boost::nowide::remove(path_tmp.c_str());
+            throw;
+        }
+    }
     if (m_processor.get_result().exclusion_volume_path_conflict) {
         const int extruder_id = m_processor.get_result().exclusion_volume_conflict_extruder_id;
         std::string warning = extruder_id >= 0 ?
@@ -4252,8 +4260,12 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
             "imex_mode_gcode", imex_active_mode_gcode, initial_extruder_id);
     // Expand the file header only after the start-up placeholders and writer state are ready.
     // Use the regular custom G-code path so invalid placeholders report the template name.
-    if (!print.config().file_start_gcode.value.empty())
-        file.writeln(this->placeholder_parser_process("file_start_gcode", print.config().file_start_gcode.value, initial_extruder_id));
+    if (!print.config().file_start_gcode.value.empty()) {
+        std::string header = print.config().file_start_gcode.value;
+        if (gcode_md5_requested(header))
+            header.replace(0, sizeof("; MD5:{gcode_md5}") - 1, "; MD5:" + std::string(32, '0'));
+        file.writeln(this->placeholder_parser_process("file_start_gcode", header, initial_extruder_id));
+    }
 
     // Orca: Don't output Header block if BTT thumbnail is identified in the list
     // Get the thumbnails value as a string
