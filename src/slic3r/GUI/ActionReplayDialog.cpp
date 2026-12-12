@@ -20,9 +20,6 @@
 #include "Mcp/WindowNames.hpp"
 #include "Widgets/WebViewHostDialog.hpp"
 #include "libslic3r/Utils.hpp"
-#ifdef __APPLE__
-#include "slic3r/Utils/MacDarkMode.hpp"
-#endif
 
 #include <boost/algorithm/string/classification.hpp>
 #include <boost/algorithm/string/predicate.hpp>
