@@ -1,0 +1,9 @@
+{
+	"type": "filament",
+	"name": "NOVTAU PLA Tough+ @System",
+	"inherits": "NOVTAU PLA Tough+ @base",
+	"from": "system",
+	"setting_id": "zEIdrZmUgdvRMBzN",
+	"instantiation": "true",
+	"compatible_printers": []
+}
