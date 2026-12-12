@@ -428,8 +428,12 @@ void c2_offset_setup(C2::ClipperOffset &co, float delta, JoinType joinType, doub
 }
 
 // A single group offsets like Clipper1's path by path offset only if every CW path is a hole of a CCW path.
+// Clipper2 orients a group by its largest path, so that one has to be CCW.
 bool c2_offset_as_group(const C2::Paths64 &paths, const std::vector<double> &areas)
 {
+    const auto largest = std::max_element(areas.begin(), areas.end(), [](double a, double b) { return std::abs(a) < std::abs(b); });
+    if (largest != areas.end() && *largest < 0.)
+        return false;
     std::vector<C2::Rect64> contours;
     for (size_t i = 0; i < paths.size(); ++ i)
         if (areas[i] > 0.)
@@ -468,8 +472,10 @@ void c2_offset_closed_paths(C2::Paths64 &&paths, float delta, JoinType joinType,
             continue;
         co.Clear();
         co.AddPath(paths[i], to_c2(joinType), C2::EndType::Polygon);
-        // Clipper2 reverses a lone CW path, so the flipped sign shrinks it as a hole.
-        co.Execute(areas[i] < 0. ? - delta : delta, single);
+        // Clipper2 offsets a lone CW path as a CCW one, so shrink it as a hole and turn the result back.
+        const bool hole = areas[i] < 0.;
+        co.ReverseSolution(hole);
+        co.Execute(hole ? - delta : delta, single);
         append(offsetted, std::move(single));
     }
     c2_clip(C2::ClipType::Union, offsetted, {}, delta > 0. ? C2::FillRule::NonZero : C2::FillRule::Positive, out);
@@ -592,6 +598,7 @@ Slic3r::Polygons offset(const Slic3r::Polygon &polygon, const float delta, JoinT
     co.AddPaths(paths, to_c2(joinType), C2::EndType::Polygon);
     C2::Paths64 out;
     // A CW polygon shrinks as a hole and stays CW.
+    co.ReverseSolution(area < 0.);
     co.Execute(area < 0. ? - delta : delta, out);
     return c2_to_polygons(out);
 }

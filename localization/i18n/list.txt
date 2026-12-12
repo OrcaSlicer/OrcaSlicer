@@ -353,6 +353,7 @@ src/slic3r/GUI/CAD/DesignSketchTool.cpp
 src/slic3r/GUI/CAD/SketchInlineEditor.cpp
 src/slic3r/GUI/CAD/DesignOffer.hpp
 src/slic3r/GUI/CAD/DesignTextDialog.cpp
+src/slic3r/GUI/CAD/DesignQuotes.cpp
 src/slic3r/GUI/KeyChord.cpp
 src/slic3r/GUI/Shortcuts.cpp
 src/libslic3r/CAD/CadDocument.cpp
@@ -422,6 +423,7 @@ src/slic3r/plugin/PluginManager.cpp
 src/slic3r/plugin/PythonPluginBridge.cpp
 src/libslic3r/CAD/SketchEngine.cpp
 src/libslic3r/CAD/GeometryEngine.cpp
+src/libslic3r/CAD/SheetMetal.cpp
 src/libslic3r/FilamentMixer.cpp
 src/libslic3r/Config.cpp
 src/libslic3r/Format/STEP.cpp
@@ -439,3 +441,10 @@ src/slic3r/GUI/TaskManager.cpp
 src/slic3r/GUI/Widgets/ProgressDialog.hpp
 src/slic3r/GUI/Widgets/StepCtrl.cpp
 src/slic3r/GUI/Widgets/WebViewHostDialog.cpp
+src/slic3r/GUI/CurveEditorDialog.cpp
+src/slic3r/GUI/CurveEditorPanel.cpp
+src/slic3r/GUI/CurveEditorPanelPaint.cpp
+src/slic3r/GUI/SmallAreaInfillFlowCompensationDialog.cpp
+src/libslic3r/CurveModel.cpp
+src/libslic3r/GCode/SmallAreaInfillFlowCompensationModel.cpp
+src/libslic3r/GCode/SmallAreaInfillFlowCompensator.cpp
