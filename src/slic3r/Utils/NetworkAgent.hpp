@@ -187,6 +187,8 @@ public:
     int start_send_gcode_to_sdcard(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn);
     int start_local_print(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn);
     int start_sdcard_print(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn);
+    DialogMode print_dialog_mode() const;
+    DialogMode send_dialog_mode() const;
     FilamentSyncMode get_filament_sync_mode() const;
     bool requires_upload_check() const;
     bool needs_status_pull_before_ready() const;

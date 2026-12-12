@@ -203,6 +203,8 @@ enum class NotificationType
     // One aggregate notice that installed OrcaCloud plugins have updates. "More" opens the
     // Plugins dialog, where the updates can be installed.
     OrcaCloudPluginUpdateAvailable,
+    // A printer agent shows its own print window. "Cancel" asks the agent to close it.
+    PrinterAgentHandoff,
     NotificationTypeCount
 
 };
