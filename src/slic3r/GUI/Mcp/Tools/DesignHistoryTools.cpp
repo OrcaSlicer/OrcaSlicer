@@ -130,12 +130,12 @@ json feature_card(const CadFeature& f, const Vec3d& origin)
                 using C = SketchConstraintType;
                 const SketchEntityConstraintDef& c = f.entity_constraints[k];
                 const std::string                key = "dim:" + std::to_string(k);
-                switch (c.type) {
-                case C::Distance: case C::Radius: case C::Diameter: num(key.c_str(), c.value, 0.001, 100000); break;
-                case C::DistanceX: case C::DistanceY:               num(key.c_str(), c.value, -100000, 100000); break;
-                case C::Angle:                                      num(key.c_str(), c.value * 180.0 / M_PI, -360, 360); break;
-                default: break;
-                }
+                if (c.type == C::Distance || c.type == C::Radius || c.type == C::Diameter)
+                    num(key.c_str(), c.value, 0.001, 100000);
+                else if (c.type == C::DistanceX || c.type == C::DistanceY)
+                    num(key.c_str(), c.value, -100000, 100000);
+                else if (c.type == C::Angle)
+                    num(key.c_str(), c.value * 180.0 / M_PI, -360, 360);
             }
         break;
     case T::Extrude:
