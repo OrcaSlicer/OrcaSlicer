@@ -3590,3 +3590,56 @@ TEST_CASE("Infill lines ending on the same boundary point are joined without a l
     // The lines and at most one anchor at each far end, not the 80 mm boundary.
     CHECK(length < lines_length + 2. * params.anchor_length + 0.1);
 }
+
+// A 40 x 40 mm block whose top ramps up 25 degrees along +X, from z 5 to about z 23.6.
+static TriangleMesh ramp_block()
+{
+    const float L = 40.f, h0 = 5.f, h1 = h0 + L * float(std::tan(25. * M_PI / 180.));
+    indexed_triangle_set its;
+    its.vertices = {{0, 0, 0}, {L, 0, 0}, {L, L, 0}, {0, L, 0}, {0, 0, h0}, {L, 0, h1}, {L, L, h1}, {0, L, h0}};
+    its.indices  = {{0, 3, 2}, {0, 2, 1}, {4, 5, 6}, {4, 6, 7}, {0, 1, 5}, {0, 5, 4},
+                    {1, 2, 6}, {1, 6, 5}, {2, 3, 7}, {2, 7, 6}, {3, 0, 4}, {3, 4, 7}};
+    return TriangleMesh(std::move(its));
+}
+
+// Area where the internal solid infill of the layer at `z` overlaps its walls, and its solid paths.
+static std::pair<double, Polylines> solid_wall_overlap(bool detect_narrow, double z)
+{
+    Print print;
+    Slic3r::Test::init_and_process_print({ramp_block()}, print,
+                                         {{"detect_narrow_internal_solid_infill", detect_narrow},
+                                          {"layer_height", 0.2},
+                                          {"sparse_infill_density", "5%"},
+                                          {"sparse_infill_pattern", "grid"},
+                                          {"internal_solid_infill_pattern", "monotonic"},
+                                          {"infill_wall_overlap", "50%"},
+                                          {"ensure_vertical_shell_thickness", "ensure_all"},
+                                          {"top_shell_layers", 5},
+                                          {"top_shell_thickness", 0.8},
+                                          {"wall_loops", 3}});
+    const auto &layers = print.objects().front()->layers();
+    const auto  layer  = std::find_if(layers.begin(), layers.end(), [z](const Layer *l) { return l->print_z >= z - EPSILON; });
+    REQUIRE(layer != layers.end());
+    Polygons solid, walls;
+    for (const LayerRegion *region : (*layer)->regions()) {
+        for (const ExtrusionEntity *entity : region->fills.flatten().entities)
+            if (entity->role() == erSolidInfill)
+                entity->polygons_covered_by_width(solid, 0.f);
+        for (const ExtrusionEntity *entity : region->perimeters.flatten().entities)
+            entity->polygons_covered_by_width(walls, 0.f);
+    }
+    return {area(intersection(union_(solid), union_(walls))) * SCALING_FACTOR * SCALING_FACTOR, layer_paths(**layer, erSolidInfill)};
+}
+
+TEST_CASE("Narrow internal solid infill overlaps the walls like the normal pattern", "[Fill][Regression]")
+{
+    // GH #17842: the concentric fill used for narrow solid strips stopped at the walls' inner edge,
+    // ignoring the infill/wall overlap, so the strip under a slope hung loose from the walls.
+    const auto [detected, detected_paths] = solid_wall_overlap(true, 8.3);
+    const auto [normal, normal_paths]     = solid_wall_overlap(false, 8.3);
+    CAPTURE(detected, normal, detected_paths.size(), normal_paths.size());
+    // The strip under the ramp is internal solid infill, and detection replaces its pattern.
+    REQUIRE(normal > 1.);
+    REQUIRE(detected_paths.size() != normal_paths.size());
+    CHECK(detected > 0.7 * normal);
+}
