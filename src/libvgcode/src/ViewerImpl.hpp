@@ -19,6 +19,7 @@
 #include "ToolMarker.hpp"
 #endif // VGCODE_ENABLE_COG_AND_TOOL_MARKERS
 #include "../include/PathVertex.hpp"
+#include "../include/GCodeInputData.hpp"
 #include "../include/ColorRange.hpp"
 #include "../include/ColorPrint.hpp"
 #include "Bitset.hpp"
@@ -348,6 +349,8 @@ private:
     // cpu buffer to store vertices
     //
     std::vector<PathVertex> m_vertices;
+    std::vector<ScarfSeamMarker> m_scarf_seam_markers;
+    std::vector<uint32_t> m_replaced_seam_vertices;
 
     // Cache for the colors to reduce the need to recalculate colors of all the vertices.
     std::vector<ColorWithAlpha> m_vertices_colors;

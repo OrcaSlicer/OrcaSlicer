@@ -271,6 +271,21 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
             float actual_volumetric_rate() const { return actual_feedrate * mm3_per_mm; }
         };
 
+        struct ScarfSeam
+        {
+            struct Endpoint
+            {
+                Vec3f position{ Vec3f::Zero() };
+                unsigned int gcode_id{ 0 };
+            };
+
+            Endpoint start;
+            Endpoint end;
+            unsigned int layer_id{ 0 };
+            // Includes any trailing move with extrusion rounded to zero before the end tag.
+            unsigned int last_move_gcode_id{ 0 };
+        };
+
         struct SliceWarning {
             int         level;                  // 0: normal tips, 1: warning; 2: error
             std::string msg;                    // enum string
@@ -333,6 +348,7 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
         std::string filename;
         unsigned int id;
         std::vector<MoveVertex> moves;
+        std::vector<ScarfSeam> scarf_seams;
         ObjectMass plate_mass;
         // One per object instance, and one per connected body of the instances of several, when the sliced objects were at hand.
         std::vector<ObjectMass> object_masses;
@@ -438,6 +454,7 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
             filename = std::forward<Other>(other).filename;
             id = std::forward<Other>(other).id;
             moves = std::forward<Other>(other).moves;
+            scarf_seams = std::forward<Other>(other).scarf_seams;
             plate_mass = std::forward<Other>(other).plate_mass;
             object_masses = std::forward<Other>(other).object_masses;
             body_masses = std::forward<Other>(other).body_masses;
@@ -656,6 +673,8 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
             Total_Wipe_Tower_Cost_Placeholder,
             Total_Wipe_Tower_Filament_Placeholder,
             Outer_Overhang_Wall,
+            Scarf_Seam_Start,
+            Scarf_Seam_End,
         };
 
         static const std::string& reserved_tag(ETags tag) { return s_IsBBLPrinter ? Reserved_Tags[static_cast<unsigned char>(tag)] : Reserved_Tags_compatible[static_cast<unsigned char>(tag)]; }
@@ -1409,6 +1428,7 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
         unsigned int m_layer_id;
         CpColor m_cp_color;
         SeamsDetector m_seams_detector;
+        std::optional<GCodeProcessorResult::ScarfSeam> m_pending_scarf_seam;
         // Orca: an outer wall tagged in the G-code starts on the next printing move
         // (docs/HLSD/overhang-seam-preview.md).
         bool m_outer_overhang_pending{false};

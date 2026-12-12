@@ -467,6 +467,8 @@ const char* legend_option_key(libvgcode::EOptionType type)
     case libvgcode::EOptionType::Retractions: return "retract";
     case libvgcode::EOptionType::Unretractions: return "unretract";
     case libvgcode::EOptionType::Seams: return "seams";
+    case libvgcode::EOptionType::ScarfSeamStarts: return "scarf_start";
+    case libvgcode::EOptionType::ScarfSeamEnds: return "scarf_end";
     case libvgcode::EOptionType::ToolChanges: return "filament_changes";
     case libvgcode::EOptionType::ColorChanges: return "color_changes";
     case libvgcode::EOptionType::PausePrints: return "pauses";
@@ -841,7 +843,7 @@ void register_view_tools(CommandCatalog& catalog)
                                                            "feature type again.")},
                        {"legend", {{"type", "object"}, {"additionalProperties", {{"type", "boolean"}}},
                                    {"description", "Preview: show (true) or hide (false) legend rows: feature types as `plate_slice_stats` "
-                                                   "names them (\"Sparse infill\"), travel, wipe, retract, unretract, seams, "
+                                                   "names them (\"Sparse infill\"), travel, wipe, retract, unretract, seams, scarf_start, scarf_end, "
                                                    "`filament_changes`, `color_changes`, pauses, `custom_gcode`; any case, _ or a space "
                                                    "between words. A row this print lacks is ignored. After `view_type`."}}},
                        {"time_mode", enum_prop({"normal", "silent"}, "Preview: the time estimate shown; silent only when the print has its own.")},
