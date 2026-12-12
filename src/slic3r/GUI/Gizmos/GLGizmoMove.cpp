@@ -1,4 +1,5 @@
 #include "GLGizmoMove.hpp"
+#include "slic3r/GUI/SyntheticInput.hpp"
 #include "slic3r/GUI/GLCanvas3D.hpp"
 #include "slic3r/GUI/GUI_App.hpp"
 #include "slic3r/GUI/Shortcuts.hpp"
@@ -160,6 +161,8 @@ void GLGizmoMove3D::on_dragging(const UpdateData& data)
 void GLGizmoMove3D::on_render()
 {
     const Selection& selection = m_parent.get_selection();
+    if (selection.is_empty())
+        return;
 
     glsafe(::glClear(GL_DEPTH_BUFFER_BIT));
     glsafe(::glEnable(GL_DEPTH_TEST));
@@ -343,7 +346,7 @@ double GLGizmoMove3D::calc_projection(const UpdateData& data) const
         projection = inters_vec.dot(starting_vec.normalized());
     }
 
-    if (wxGetKeyState(WXK_SHIFT))
+    if (Slic3r::GUI::get_key_state(WXK_SHIFT))
         projection = m_snap_step * (double)std::round(projection / m_snap_step);
 
     return projection;

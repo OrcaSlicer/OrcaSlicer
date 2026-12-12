@@ -21,6 +21,7 @@
 #include "libslic3r/GCode/ToolOrderUtils.hpp"
 #include "libslic3r/PrintBase.hpp"
 #include <cstddef>
+#include <functional>
 #include <map>
 #include <memory>
 #include <set>
@@ -294,6 +295,23 @@ TEST_CASE("Filament-saving grouping puts a filament on the extruder the printer 
     REQUIRE(result.get_extruder_id(0) == 0);
 }
 
+TEST_CASE("Filament-saving grouping keeps a lone filament on the master extruder when a filament switcher feeds both", "[ToolOrdering]")
+{
+    Model model;
+    model.add_object("cube", "", make_cube(20, 20, 20))->add_instance();
+    Print print;
+    print.is_BBL_printer() = true;
+    DynamicPrintConfig config = master_second_extruder_config(1, {"#F98C36"});
+    config.set_key_value("has_filament_switcher", new ConfigOptionBool(true));
+    apply_with_filament_info(print, model, config,
+                             {{loaded_filament("#F98C36", "PLA", "A1"), loaded_filament("#BCBCBC", "PETG", "A2")},
+                              {loaded_filament("#F95D73", "PETG", "Ext")}});
+
+    auto result = ToolOrdering::get_recommended_filament_maps({{0}, {0}, {0}}, &print, FilamentMapMode::fmmAutoForFlush, {}, {});
+
+    REQUIRE(result.get_extruder_id(0) == 1);
+}
+
 TEST_CASE("Filament-saving grouping keeps a lone filament on the master extruder when the printer reports none", "[ToolOrdering]")
 {
     Model model;
@@ -325,6 +343,99 @@ TEST_CASE("Filament-saving grouping prefers the master extruder when the printer
     for (int f = 0; f < 3; ++f)
         on_master += result.get_extruder_id(f) == 1;
     REQUIRE(on_master == 2);
+}
+
+namespace {
+// A Direct Drive first extruder and a Bowden second one, as on the X2D. A change from filament `from`
+// to filament `to` (0-based) flushes flush(from, to) on either extruder.
+DynamicPrintConfig bowden_second_extruder_config(int master_extruder_id, const std::vector<std::string> &colours,
+                                                 const std::function<double(int, int)> &flush)
+{
+    DynamicPrintConfig config = master_second_extruder_config(1, colours);
+    config.option<ConfigOptionInt>("master_extruder_id", true)->value = master_extruder_id;
+    config.option<ConfigOptionEnumsGeneric>("extruder_type", true)->values = {etDirectDrive, etBowden};
+    const int n = (int)colours.size();
+    std::vector<double> flush_matrix;
+    for (int extruder = 0; extruder < 2; ++extruder)
+        for (int from = 0; from < n; ++from)
+            for (int to = 0; to < n; ++to)
+                flush_matrix.push_back(from == to ? 0. : flush(from, to));
+    config.option<ConfigOptionFloats>("flush_volumes_matrix", true)->values = flush_matrix;
+    return config;
+}
+
+// One cube per 1-based filament id, printed with that filament.
+Model cubes_printed_with(const std::vector<int> &filament_ids)
+{
+    Model model;
+    for (int id : filament_ids) {
+        ModelObject *object = model.add_object("cube", "", make_cube(20, 20, 20));
+        object->add_instance();
+        object->config.set("extruder", id);
+    }
+    return model;
+}
+
+MultiNozzleUtils::LayeredNozzleGroupResult group_for_flush(const Model &model, const DynamicPrintConfig &config,
+                                                           const std::vector<unsigned int> &layer_filaments)
+{
+    Print print;
+    print.apply(model, config);
+    print.is_BBL_printer() = true;
+    return ToolOrdering::get_recommended_filament_maps({layer_filaments, layer_filaments, layer_filaments}, &print,
+                                                       FilamentMapMode::fmmAutoForFlush, {}, {});
+}
+} // namespace
+
+TEST_CASE("Filament-saving grouping puts a support interface filament on the Bowden extruder", "[ToolOrdering]")
+{
+    // The object and its support print with filament 1, the support interface with filament 2.
+    DynamicPrintConfig config = bowden_second_extruder_config(1, {"#FFFFFF", "#000000"}, [](int, int) { return 100.; });
+    config.option<ConfigOptionInt>("support_filament", true)->value = 1;
+    config.option<ConfigOptionInt>("support_interface_filament", true)->value = 2;
+
+    auto result = group_for_flush(cubes_printed_with({1}), config, {0, 1});
+
+    REQUIRE(result.get_extruder_id(0) == 0);
+    REQUIRE(result.get_extruder_id(1) == 1);
+}
+
+TEST_CASE("Filament-saving grouping keeps a support-only filament on the Bowden extruder", "[ToolOrdering]")
+{
+    // Filaments 1 and 2 print the objects and filament 3 only the support interface. In each case the
+    // least-flush grouping leaves more filaments on the non-master extruder.
+    const int master_extruder_id = GENERATE(1, 2);
+    CAPTURE(master_extruder_id);
+    const double model_change   = master_extruder_id == 1 ? 300. : 20.;
+    const double support_change = master_extruder_id == 1 ? 20. : 300.;
+    DynamicPrintConfig config = bowden_second_extruder_config(master_extruder_id, {"#FFFFFF", "#000000", "#808080"},
+        [&](int from, int to) { return from < 2 && to < 2 ? model_change : support_change; });
+    config.option<ConfigOptionInt>("support_filament", true)->value = 1;
+    config.option<ConfigOptionInt>("support_interface_filament", true)->value = 3;
+
+    auto result = group_for_flush(cubes_printed_with({1, 2}), config, {0, 1, 2});
+
+    REQUIRE(result.get_extruder_id(2) == 1);
+}
+
+TEST_CASE("Filament-saving grouping treats a filament that prints an object and its support as a model filament", "[ToolOrdering]")
+{
+    // Filament 2 prints an object, directly or through mixed slot 4, and the support interface.
+    // Changes between filaments 2 and 3 flush the least, so they share the master extruder.
+    const bool through_mixed_slot = GENERATE(false, true);
+    CAPTURE(through_mixed_slot);
+    DynamicPrintConfig config = bowden_second_extruder_config(1, {"#FFFFFF", "#000000", "#808080", "#404040"},
+        [](int from, int to) { return std::set<int>{from, to} == std::set<int>{1, 2} ? 20. : 300.; });
+    config.option<ConfigOptionInt>("support_interface_filament", true)->value = 2;
+    if (through_mixed_slot) {
+        config.option<ConfigOptionBools>("filament_is_mixed", true)->values = {0, 0, 0, 1};
+        config.option<ConfigOptionStrings>("filament_mixed_components", true)->values = {"", "", "", "1,2"};
+    }
+
+    auto result = group_for_flush(cubes_printed_with(through_mixed_slot ? std::vector<int>{4, 3} : std::vector<int>{1, 2, 3}),
+                                  config, {0, 1, 2});
+
+    REQUIRE(result.get_extruder_id(1) == 0);
 }
 
 TEST_CASE("Convenience-mode grouping puts a filament where the printer holds its sub-type", "[ToolOrdering][H2C]")

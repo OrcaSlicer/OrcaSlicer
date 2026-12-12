@@ -7,6 +7,7 @@
 #include "libslic3r/Point.hpp"
 #include "libslic3r/Polygon.hpp"
 #include <cstddef>
+#include <initializer_list>
 #include <limits>
 #include "libslic3r/Model.hpp"
 #include "libslic3r/Layer.hpp"
@@ -289,6 +290,52 @@ TEST_CASE("Tower consumption is classified separately for each printer kind", "[
     }
 }
 
+// The points of the first wipe after each prime tower region, in G-code coordinates.
+static std::vector<Vec2d> wipes_after_tower(const std::string &gcode)
+{
+    const std::string &tower_start = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_Tower_Start);
+    const std::string &tower_end   = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_Tower_End);
+    const std::string &wipe_start  = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_Start);
+    const std::string &wipe_end    = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_End);
+    std::vector<Vec2d> points;
+    for (size_t pos = gcode.find(tower_end); pos != std::string::npos; pos = gcode.find(tower_end, pos + 1)) {
+        const size_t start = gcode.find(wipe_start, pos);
+        const size_t end   = gcode.find(wipe_end, start);
+        if (start == std::string::npos || end == std::string::npos || gcode.find(tower_start, pos) < start)
+            continue;
+        GCodeReader reader;
+        reader.parse_buffer(gcode.substr(start, end - start), [&points](GCodeReader &, const GCodeReader::GCodeLine &line) {
+            if (line.has_x() && line.has_y())
+                points.emplace_back(double(line.x()), double(line.y()));
+        });
+    }
+    return points;
+}
+
+TEST_CASE("A Type1 tower wipes the same way after a toolchange on every plate", "[WipeTower][Regression]")
+{
+    DynamicPrintConfig config = wipe_tower_toolchange_config("marlin");
+    config.set_deserialize_strict({ { "wipe_tower_type", "type1" }, { "wipe", "1" }, { "wipe_distance", "2" } });
+    auto tower_wipes = [&config](const Vec3d &plate_origin) {
+        Print print;
+        Model model;
+        init_print({ cube(10) }, print, model, config);
+        print.apply(model, config);
+        // The tower position is relative to the plate, so its G-code is the same on every plate.
+        print.set_plate_origin(plate_origin);
+        return wipes_after_tower(gcode(print));
+    };
+    const std::vector<Vec2d> first_plate = tower_wipes(Vec3d::Zero());
+    const std::vector<Vec2d> other_plate = tower_wipes(Vec3d(300., 300., 0.));
+    REQUIRE_FALSE(first_plate.empty());
+    REQUIRE(other_plate.size() == first_plate.size());
+    for (size_t i = 0; i < first_plate.size(); ++i) {
+        CAPTURE(i);
+        CHECK_THAT(other_plate[i].x(), Catch::Matchers::WithinAbs(first_plate[i].x(), 0.01));
+        CHECK_THAT(other_plate[i].y(), Catch::Matchers::WithinAbs(first_plate[i].y(), 0.01));
+    }
+}
+
 TEST_CASE("The wipe tower's toolchange planner flush follows the gcode flavor", "[WipeTower]")
 {
     SECTION("klipper") {
@@ -430,6 +477,46 @@ static DynamicPrintConfig tower_estimate_config(const char *wall_type, unsigned 
         { "layer_height",                   "0.2"     },
         { "enable_wrapping_detection",      "0"       },
         { "raft_layers",                    "0"       } });
+}
+
+// The filament a Type 1 tower extrudes for two 20 mm cubes on filaments 1 and 2, so every layer changes
+// filament, given the process prime volume and the prime volume of each filament.
+static double type1_tower_filament(const char *prime_volume, const char *filament_prime_volume)
+{
+    DynamicPrintConfig config = tower_estimate_config("rectangle");
+    config.set_deserialize_strict({ { "wipe_tower_type",       "type1" },
+                                    { "prime_volume",          prime_volume },
+                                    { "filament_prime_volume", filament_prime_volume },
+                                    { "wipe_tower_x",          "120" },
+                                    { "wipe_tower_y",          "120" } });
+    const std::vector<std::vector<ConfigBase::SetDeserializeItem>> overrides = { {}, { { "extruder", "2" } } };
+    Print print;
+    Model model;
+    init_print({ cube(20), cube(20) }, print, model, config, &overrides);
+    const std::string gcode = Slic3r::Test::gcode(print);
+
+    // The filament extruded under the prime tower's role tag.
+    double      extruded = 0.;
+    bool        in_tower = false;
+    GCodeReader parser;
+    parser.apply_config(print.config());
+    parser.parse_buffer(gcode, [&](GCodeReader &self, const GCodeReader::GCodeLine &line) {
+        const std::string_view raw = line.raw();
+        if (raw.rfind(";TYPE:", 0) == 0 || raw.rfind("; FEATURE: ", 0) == 0)
+            in_tower = raw.find("Prime tower") != std::string_view::npos;
+        else if (in_tower && line.extruding(self))
+            extruded += line.dist_E(self);
+    });
+    return extruded;
+}
+
+TEST_CASE("The Type 1 tower purges the prime volume of each filament, not the process one", "[WipeTower]")
+{
+    const double filament_45 = type1_tower_filament("45", "45,45");
+    REQUIRE(filament_45 > 0.);
+    CHECK_THAT(type1_tower_filament("5", "45,45"), Catch::Matchers::WithinRel(filament_45, 1e-6));
+    CHECK_THAT(type1_tower_filament("60", "45,45"), Catch::Matchers::WithinRel(filament_45, 1e-6));
+    CHECK(type1_tower_filament("45", "15,15") < filament_45);
 }
 
 TEST_CASE("The tower is sized for the thinnest layer any object on the plate is sliced at", "[WipeTower]")
@@ -1025,6 +1112,62 @@ static StringObjectException validate_on_two_nozzle_areas(double left_max, doubl
     return print.validate();
 }
 
+// Two cubes on two nozzles, one per filament, so every layer changes nozzle on a Type2 tower:
+// the estimate validation sees, and the tower generation then prints.
+static std::pair<float, float> two_nozzle_type2_tower_depths(double filament_change_length, const char *wall_type = "rectangle",
+                                                             std::initializer_list<ConfigBase::SetDeserializeItem> extra = {})
+{
+    DynamicPrintConfig config = tower_estimate_config(wall_type);
+    config.set_num_extruders(2);
+    const std::string length = std::to_string(filament_change_length);
+    config.set_deserialize_strict({
+        { "wipe_tower_type",           "type2" },
+        { "nozzle_diameter",           "0.4,0.4" },
+        { "printer_extruder_id",       "1,2" },
+        { "printer_extruder_variant",  "Direct Drive Standard,Direct Drive Standard" },
+        { "extruder_printable_height", "0,0" },
+        { "filament_map_mode",         "Manual" },
+        { "filament_map",              "1,2" },
+        { "filament_change_length",    length + "," + length },
+        { "wipe_tower_x",              "120" },
+        { "wipe_tower_y",              "120" } });
+    config.set_deserialize_strict(extra);
+    size_flush_to_nozzles(config);
+    const std::vector<std::vector<ConfigBase::SetDeserializeItem>> overrides = { {}, { { "extruder", "2" } } };
+    TriangleMesh second = cube(20);
+    second.translate(30.f, 0.f, 0.f);
+    Print print;
+    Model model;
+    init_print({ cube(20), std::move(second) }, print, model, config, &overrides, false);
+    print.apply(model, config);
+    const float estimated = print.wipe_tower_data(2).depth;
+    print.process();
+    return { estimated, print.wipe_tower_data().depth };
+}
+
+TEST_CASE("A two-nozzle Type2 tower is sized without the filament change length", "[WipeTower]")
+{
+    // Only the Type1 planner rams the filament change length. The Type2 tower prints the same
+    // with or without it, and the estimate placement and validation use must follow.
+    const auto [estimated, printed]                 = two_nozzle_type2_tower_depths(0.);
+    const auto [estimated_long, printed_long]       = two_nozzle_type2_tower_depths(100.);
+    CHECK_THAT(printed_long, Catch::Matchers::WithinAbs(printed, 1e-4));
+    CHECK_THAT(estimated_long, Catch::Matchers::WithinAbs(estimated, 1e-4));
+    CHECK(estimated + 1e-4 >= printed);
+}
+
+TEST_CASE("A two-nozzle Type2 tower is estimated with each filament's minimal purge", "[WipeTower]")
+{
+    // The planner purges at least the filament's minimal purge at every change, so a prime volume
+    // below it must not shrink the estimate under the tower that is printed.
+    const char *wall_type = GENERATE("rectangle", "rib");
+    CAPTURE(wall_type);
+    const auto [estimated, printed] = two_nozzle_type2_tower_depths(0., wall_type, {
+        { "prime_volume",                          "10" },
+        { "filament_minimal_purge_on_wipe_tower",  "60,60" } });
+    CHECK(estimated + 1e-4 >= printed);
+}
+
 TEST_CASE("A prime tower is rejected when the extruders share no printable area", "[WipeTower]")
 {
     SECTION("areas that overlap under the tower accept it") {
@@ -1079,6 +1222,26 @@ TEST_CASE("Only a cone wall gives the tower a stabilization cone", "[WipeTower]"
         CHECK(unscaled(footprint.min.y()) > plate_max_y);
         CHECK_FALSE(print.get_conflict_result().has_value());
     }
+}
+
+TEST_CASE("The conflict check finds a Type 2 tower over an object on every plate", "[WipeTower][Regression]")
+{
+    const double plate_offset = GENERATE(0., 300.);
+    CAPTURE(plate_offset);
+    DynamicPrintConfig config = wipe_tower_toolchange_config("marlin");
+    config.set_deserialize_strict({ { "wipe_tower_type", "type2" } });
+    // The cube stands on the tower, which is at (50, 50) on the plate.
+    TriangleMesh cube = make_cube(20., 20., 10.);
+    cube.translate(float(plate_offset) + 55.f, float(plate_offset) + 55.f, 0.f);
+
+    Print print;
+    Model model;
+    init_print({ std::move(cube) }, print, model, config, nullptr, false);
+    print.apply(model, config);
+    print.set_plate_origin(Vec3d(plate_offset, plate_offset, 0.));
+    print.process();
+    REQUIRE(print.has_wipe_tower());
+    CHECK(print.get_conflict_result().has_value());
 }
 
 TEST_CASE("Without sparse layers the filament change starts at the tallest printed layer", "[WipeTower]")
@@ -1338,4 +1501,98 @@ TEST_CASE("Smooth timelapse prints each tower layer's wall once when a layer joi
     Print print;
     slice_precise_z_pair(config, "type1", 10.004, print);
     CHECK(count_joined_layers(print) > 0);
+}
+
+TEST_CASE("The travel to the Type 1 tower keeps the axis the filament change G-code does not move", "[WipeTower][Regression]")
+{
+    // The change G-code moves Y only, as some printers' does, so afterwards the head is still at the X
+    // it had before. Both cubes sit behind the tower, within its width, so the head is always above the
+    // tower then, and the travel to the wipe start on the tower's left or right side has to go round a
+    // corner of the box kept clear around the tower.
+    const std::string  change_gcode = "G1 Y190 F18000";
+    const double       change_y     = 190.;
+    DynamicPrintConfig config       = multifilament_config(2, {
+        { "enable_prime_tower",        true    },
+        { "wipe_tower_type",           "type1" },
+        { "wipe_tower_wall_type",      "rectangle" },
+        { "prime_tower_width",         40      },
+        { "prime_tower_brim_width",    3       },
+        { "prime_volume",              45      },
+        { "prime_tower_skip_points",   true    },
+        { "wipe_tower_x",              80      },
+        { "wipe_tower_y",              60      },
+        { "layer_height",              0.2     },
+        { "change_filament_gcode",     change_gcode + "\n" },
+        { "enable_arc_fitting",        false   },
+        { "timelapse_type",            "0"     },
+        { "enable_wrapping_detection", false   },
+        { "raft_layers",               "0"     } });
+    const std::vector<std::vector<ConfigBase::SetDeserializeItem>> filaments = { { { "extruder", "1" } }, { { "extruder", "2" } } };
+
+    TriangleMesh near_cube = make_cube(10., 10., 1.);
+    near_cube.translate(87.f, 105.f, 0.f);
+    TriangleMesh far_cube = make_cube(10., 10., 1.);
+    far_cube.translate(87.f, 125.f, 0.f);
+
+    Print print;
+    Model model;
+    init_print({ std::move(near_cube), std::move(far_cube) }, print, model, config, &filaments, false);
+    print.apply(model, config);
+    const std::string gcode = Slic3r::Test::gcode(print);
+
+    // For each filament change on the tower: where the head is after the change G-code, and the
+    // travel moves from there to the tower's first extrusion.
+    struct Change
+    {
+        Vec2d              head;
+        std::vector<Vec2d> route;
+    };
+    std::vector<Change> changes;
+    Vec2d               position = Vec2d::Zero();
+    bool                in_route = false;
+    GCodeReader         parser;
+    parser.parse_buffer(gcode, [&](GCodeReader &, const GCodeReader::GCodeLine &line) {
+        const std::string_view raw = line.raw();
+        if (raw == change_gcode) {
+            position.y() = change_y;
+            changes.push_back({ position, {} });
+            in_route = true;
+        } else if (raw.rfind("; CP_TOOLCHANGE", 0) == 0) {
+            in_route = false;
+        } else if (raw.rfind(";LAYER_CHANGE", 0) == 0 || raw.rfind(";TYPE:", 0) == 0) {
+            // Not a change on the tower: the first filament is loaded before anything is printed.
+            if (in_route)
+                changes.pop_back();
+            in_route = false;
+        } else if ((line.cmd_is("G0") || line.cmd_is("G1")) && (line.has_x() || line.has_y())) {
+            if (line.has_x())
+                position.x() = line.x();
+            if (line.has_y())
+                position.y() = line.y();
+            if (in_route)
+                changes.back().route.push_back(position);
+        }
+    });
+    REQUIRE(changes.size() > 1);
+
+    for (const Change &change : changes) {
+        CAPTURE(change.head.x(), change.route.size());
+        REQUIRE(change.route.size() >= 2);
+        // The route ends with a move along X into the tower. That move starts on the side of the box.
+        size_t on_side = change.route.size() - 1;
+        while (on_side > 0 && std::abs(change.route[on_side - 1].y() - change.route.back().y()) < EPSILON)
+            --on_side;
+        const Vec2d &first   = change.route.front();
+        const Vec2d &on_box  = change.route[on_side];
+        CAPTURE(first.x(), first.y(), on_box.x(), on_box.y());
+        // From above the tower the side of the box is out of sight, so the route goes round a corner.
+        REQUIRE(on_side >= 2);
+        // Its first move heads straight for that point on the side, and stops where it meets the box.
+        // The route starts from the last position tracked for the head, which can be a few millimetres
+        // from the head when the tower printed its wall first. That moves the first point by under 1 mm;
+        // a start taken from anywhere else moves it by far more.
+        const Vec2d  to_side = on_box - change.head;
+        const double off_line = std::abs(cross2(to_side, Vec2d(first - change.head))) / to_side.norm();
+        CHECK(off_line < 1.);
+    }
 }

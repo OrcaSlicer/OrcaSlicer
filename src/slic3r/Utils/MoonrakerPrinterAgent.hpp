@@ -17,7 +17,11 @@
 #include <nlohmann/json.hpp>
 #include <vector>
 
-namespace Slic3r { class ICloudServiceAgent; }
+namespace Slic3r {
+class AppConfig;
+class ICloudServiceAgent;
+class PresetBundle;
+}
 
 namespace Slic3r {
 
@@ -49,8 +53,11 @@ public:
     // Machine Selection
     std::string get_user_selected_machine() override;
     int set_user_selected_machine(std::string dev_id) override;
+    // Uses the connected printer's host, scheme and port, if configured.
+    std::string get_printer_web_url(const std::string& dev_id) const override;
 
     // Print Job Operations
+    bool supports_upload_directories() const override { return true; }
     int start_print(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn) override;
     int start_local_print_with_record(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn) override;
     int start_send_gcode_to_sdcard(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn) override;
@@ -82,6 +89,7 @@ protected:
     {
         std::string dev_id;
         std::string dev_ip;
+        std::string port;
         std::string api_key;
         std::string base_url;
         std::string model_id;
@@ -122,9 +130,14 @@ protected:
     void build_ams_payload(int ams_count, int max_lane_index, const std::vector<AmsTrayData>& trays);
     // Name shown for a filament unit, or empty for the AMS Lite name
     virtual std::string ams_unit_name(int /*ams_id*/) const { return {}; }
+    // Whether the printer answers Moonraker's /server/files/directory for the gcodes root.
+    // A printer that accepts uploads without implementing the directory listing cannot
+    // report free space, and must not be published as having no storage at all.
+    virtual bool queries_free_space() const { return true; }
 
     // Methods that derived classes may need to override or access
     virtual bool init_device_info(const std::string& dev_id, const std::string& dev_ip, const std::string& username, const std::string& password, bool use_ssl, const std::string& port);
+    void init_device_model(const std::string& dev_id, const AppConfig* app_config, PresetBundle& preset_bundle);
     // An override must give up its request once `cancelled` returns true, or the destructor waits out its timeout
     virtual bool fetch_device_info(const std::string&           base_url,
                                    const std::string&           api_key,
@@ -199,8 +212,8 @@ private:
     int cancel_print(const std::string& dev_id);
 
     // File upload
-    bool upload_gcode(const std::string& local_path, const std::string& filename,
-                      const std::string& base_url, const std::string& api_key,
+    virtual bool upload_gcode(const std::string& local_path, const std::string& filename,
+                      const std::string& directory, const std::string& base_url, const std::string& api_key,
                       OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn);
 
     // Connection thread management
@@ -254,7 +267,7 @@ private:
     // Connection thread management
     std::atomic<uint64_t>  connect_generation{0};
     std::thread            connect_thread;
-    std::recursive_mutex   connect_mutex;
+    mutable std::recursive_mutex connect_mutex; // Also read by the const get_printer_web_url()
 };
 
 } // namespace Slic3r

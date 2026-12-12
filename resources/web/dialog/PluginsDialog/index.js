@@ -102,9 +102,9 @@ function OnInit() {
   OrcaWatchThemeForFrame("configCustom");
 
   document.addEventListener("click", (event) => {
-    if (!event.target.closest(".ctx"))
+    if (!event.target.closest(".ContextMenu"))
       HideContextMenu();
-    if (!event.target.closest(".explore-dropdown"))
+    if (!event.target.closest(".SplitButton"))
       HideExploreMenu();
   });
   document.addEventListener("keydown", (event) => {
@@ -112,6 +112,14 @@ function OnInit() {
       HideContextMenu();
       HideExploreMenu();
     }
+  });
+
+  let fitColumnsTimer;
+  window.addEventListener("resize", () => {
+    clearTimeout(fitColumnsTimer);
+    fitColumnsTimer = setTimeout(() => {
+      SyncPluginListHeaderGutter();
+    }, 150);
   });
 
   ActivateDetailTab(activeDetailTab);
@@ -264,7 +272,7 @@ function OnExploreMenuButtonKeyDown(event) {
 
   event.preventDefault();
   ShowExploreMenu();
-  exploreMenu?.querySelector(".explore-menu-item")?.focus();
+  exploreMenu?.querySelector(".SplitButtonMenuItem")?.focus();
 }
 
 function OnExploreMenuClick(event) {
@@ -369,8 +377,12 @@ function HandleStudio(value) {
       delete draft.additions[request.category];
     if (payload.success === true && draft && (request.operation === "replace" || request.operation === "remove"))
       delete draft.edits[request.category]?.[request.old_value];
-    // The host sends the updated list before this result. Re-read it instead of dropping the
-    // draft: edits the user made while this request was in flight must survive the reply.
+    if (payload.success === true && draft && (request.category === "fs_create" || request.category === "fs_delete")) {
+      if (request.operation === "set_mode")
+        (draft.partialModes ||= {})[request.category] = request.value === "partial";
+      else if (request.operation === "remove")
+        (draft.partialModes ||= {})[request.category] = true;
+    }
     if (draft)
       ApplyLatestPermissionSource(request.pluginKey);
     renderedPermissionsSignature = null;
@@ -670,12 +682,16 @@ function SourceLabel(source) {
   }
 }
 
+function SourceColor(source) {
+  return { mine: "teal", subscribed: "blue", orphaned: "orange" }[source] || "neutral";
+}
+
 // Shared source pill, used both after the row name and in the info panel.
 function SourceBadge(source) {
   const normalized = String(source || "").toLowerCase();
   const variant = (normalized === "mine" || normalized === "subscribed" || normalized === "orphaned") ? normalized : "local";
   const badge = document.createElement("span");
-  badge.className = `plugin-source-badge source-${variant}`;
+  badge.className = `GlassBox glassbox-${SourceColor(variant)} source-${variant}`;
   badge.textContent = SourceLabel(source);
   return badge;
 }
@@ -685,7 +701,7 @@ function CheckCell(row, plugin) {
   checkCell.className = "check-cell";
   const isLoading = IsPluginLoading(plugin);
   const checkboxLabel = document.createElement("label");
-  checkboxLabel.className = "plugin-checkbox";
+  checkboxLabel.className = "CheckBoxContainer";
   if (isLoading)
     checkboxLabel.classList.add("loading");
   if (!plugin.can_toggle)
@@ -695,7 +711,7 @@ function CheckCell(row, plugin) {
     checkboxLabel.classList.add("mixed");
   const checkbox = document.createElement("input");
   checkbox.type = "checkbox";
-  checkbox.className = "plugin-checkbox-input";
+  checkbox.className = "CheckBoxCtrl";
   checkbox.checked = IsPluginChecked(plugin);
   checkbox.indeterminate = hasMixedCapabilityState;
   checkbox.disabled = isLoading || !plugin.can_toggle;
@@ -704,10 +720,7 @@ function CheckCell(row, plugin) {
     checkbox.setAttribute("aria-checked", "mixed");
     checkbox.setAttribute("aria-label", T("mixed_capabilities", "Some plugin capabilities are enabled"));
   }
-  const checkboxMark = document.createElement("span");
-  checkboxMark.className = "plugin-checkbox-mark";
   checkboxLabel.appendChild(checkbox);
-  checkboxLabel.appendChild(checkboxMark);
   checkCell.appendChild(checkboxLabel);
 
   return checkCell;
@@ -724,7 +737,7 @@ function LabelCell(plugin, isExpanded = false, capabilityCount = 0, nameRanges =
   if (canExpand) {
     const expandButton = document.createElement("button");
     expandButton.type = "button";
-    expandButton.className = "plugin-expand-btn";
+    expandButton.className = "plugin-expand-btn ButtonTypeIcon ButtonStyleClear";
     const labelName = pluginLabelText || "plugin";
     expandButton.setAttribute("aria-label", isExpanded
       ? T("collapse_named", "Collapse %s capabilities", labelName)
@@ -734,18 +747,15 @@ function LabelCell(plugin, isExpanded = false, capabilityCount = 0, nameRanges =
       ? T("collapse", "Collapse capabilities")
       : T("expand", "Expand capabilities");
     const icon = document.createElement("span");
-    icon.className = "plugin-expand-icon";
+    icon.className = "plugin-expand-icon icon16";
     expandButton.appendChild(icon);
     labelCell.appendChild(expandButton);
   } else {
     const spacer = document.createElement("span");
-    spacer.className = "plugin-expand-spacer";
+    spacer.className = "plugin-expand-spacer"; // empty block matching the expand button width to align labels
     spacer.setAttribute("aria-hidden", "true");
     labelCell.appendChild(spacer);
   }
-
-  const nameWrap = document.createElement("span");
-  nameWrap.className = "plugin-name-wrap";
 
   const labelElement = document.createElement(hasCloudLink ? "a" : "span");
   ApplyHighlight(labelElement, pluginLabelText, nameRanges);
@@ -754,34 +764,42 @@ function LabelCell(plugin, isExpanded = false, capabilityCount = 0, nameRanges =
   if (hasCloudLink) {
     labelElement.href = "#";
     labelElement.classList.add("plugin-cloud-link");
+    labelElement.classList.add("HyperLink");
     labelElement.title = T("open_in_browser", "Open this plugin in your browser");
   }
 
-  nameWrap.appendChild(labelElement);
+  labelCell.appendChild(labelElement);
+
   if (canExpand) {
+    const spacer = document.createElement("span");
+    spacer.className = "StretchSpacer";
+    labelCell.appendChild(spacer);
+
     const countBadge = document.createElement("span");
-    countBadge.className = "plugin-capability-count";
+    countBadge.className = "GlassBox glassbox-blue plugin-counter";
     countBadge.textContent = String(capabilityCount);
     countBadge.title = T("capability_count", "Capabilities: %s", capabilityCount);
-    nameWrap.appendChild(countBadge);
+    labelCell.appendChild(countBadge);
   }
-  labelCell.appendChild(nameWrap);
 
   return labelCell;
 }
 
 function SourceCell(plugin) {
+  const container = document.createElement("span"); // FIX container requiered otherwise control spans to all cell
+
   const cell = document.createElement("span");
   const normalized = String(plugin.source || "").toLowerCase();
   const variant = (normalized === "mine" || normalized === "subscribed" || normalized === "orphaned") ? normalized : "local";
-  cell.className = `source-cell source-${variant}`;
+  cell.className = `GlassBox glassbox-${SourceColor(variant)} ExpandHorizontally source-${variant}`;
 
   const sourceLabel = document.createElement("span");
   sourceLabel.className = "source-label";
   sourceLabel.textContent = SourceLabel(plugin.source);
   cell.appendChild(sourceLabel);
 
-  return cell;
+  container.appendChild(cell);
+  return container;
 }
 
 function RenderCapabilityTree(plugin, capabilities, capRanges = null) {
@@ -834,7 +852,7 @@ function RenderCapabilityRow(plugin, capability, isLast, capRanges = null) {
   if (CapabilityCanRun(plugin, capability)) {
     const runButton = document.createElement("button");
     runButton.type = "button";
-    runButton.className = "capability-run-btn script-run-btn";
+    runButton.className = "plugin-run-btn ButtonTypeIcon ButtonStyleClear";
     runButton.title = T("run_named", 'Run "%s"', capabilityName);
     runButton.setAttribute("aria-label", runButton.title);
     const runIcon = document.createElement("span");
@@ -861,10 +879,10 @@ function CapabilityCheckCell(plugin, capability) {
     return checkCell;
 
   const checkboxLabel = document.createElement("label");
-  checkboxLabel.className = "plugin-checkbox";
+  checkboxLabel.className = "CheckBoxContainer";
   const checkbox = document.createElement("input");
   checkbox.type = "checkbox";
-  checkbox.className = "plugin-checkbox-input capability-checkbox-input";
+  checkbox.className = "CheckBoxCtrl capability-checkbox-input";
   checkbox.checked = capability?.enabled === true;
   checkbox.dataset.pluginKey = String(plugin?.plugin_key || "");
   checkbox.dataset.capabilityToggle = "true";
@@ -872,7 +890,7 @@ function CapabilityCheckCell(plugin, capability) {
   checkbox.dataset.capabilityType = capabilityType;
   checkbox.setAttribute("aria-label", T("enable_named", "Enable %s", capabilityName));
   const checkboxMark = document.createElement("span");
-  checkboxMark.className = "plugin-checkbox-mark";
+  checkboxMark.className = "CheckBoxLabel";
   checkboxLabel.appendChild(checkbox);
   checkboxLabel.appendChild(checkboxMark);
   checkCell.appendChild(checkboxLabel);
@@ -908,7 +926,10 @@ function UpdateStatusBadge(plugin) {
     return null;
 
   const badge = document.createElement("span");
-  badge.className = "version-update-badge";
+  const inner = document.createElement("span");
+  inner.classList.add("icon16");
+  badge.appendChild(inner);
+  badge.className = "version-update-badge ButtonTypeIcon";
   if (updateStatus === "unauthorized") {
     badge.classList.add("is-warning");
     badge.title = T("unauthorized", "Unauthorized for updates");
@@ -921,17 +942,26 @@ function UpdateStatusBadge(plugin) {
   return badge;
 }
 
+function StatusColor(status) {
+  return { activated: "green", loading: "orange", error: "red", runtimeerror: "red" }[status] || "inactive";
+}
+
 function StatusCell(plugin) {
+  const container = document.createElement("span"); // requiered otherwise control spans to all cell
+
   const cell = document.createElement("span");
-  cell.className = "status-cell";
-  cell.classList.add(`status-${GetStatus(plugin).toLowerCase()}`);
+
+  const status = GetStatus(plugin).toLowerCase();
+  cell.className = `GlassBox ExpandHorizontally glassbox-${StatusColor(status)} status-${status}`;
 
   const statusLabel = document.createElement("span");
   statusLabel.className = "status-label";
   statusLabel.textContent = StatusLabel(plugin);
   cell.appendChild(statusLabel);
 
-  return cell;
+  container.appendChild(cell);
+
+  return container;
 }
 
 function RenderDetails() {
@@ -985,6 +1015,9 @@ function PrunePermissionDraftBookkeeping(draft) {
       delete draft.additions[category];
 }
 
+// The permissions that are a yes/no switch rather than a list of targets.
+const BOOLEAN_PERMISSIONS = new Set(["threading", "tools"]);
+
 // A permission grant can arrive while the tab is open. Merge the latest stored list into the
 // rows on screen, but keep every unsaved value the user typed and let the draft win a conflict.
 // Edits are keyed by the original source value, so a grant that adds or reorders rows does not
@@ -995,7 +1028,7 @@ function MergePermissionSource(draft, sourcePermissions) {
   const nextPending = {};
 
   for (const [category, entries] of Object.entries(sourcePermissions || {})) {
-    if (category === "threading" && typeof entries === "boolean") {
+    if (BOOLEAN_PERMISSIONS.has(category) && typeof entries === "boolean") {
       nextValues[category] = entries;
       continue;
     }
@@ -1086,14 +1119,14 @@ function RenderPermissions(plugin) {
   const consoleHeader = document.createElement("header");
   consoleHeader.className = "permission-console-header";
   const headerText = document.createElement("div");
+  const title = document.createElement("h2");
+  title.className = "detail-section-title";
+  title.textContent = T("permissions_tab", "Permissions");
+  headerText.appendChild(title);
   const pluginName = document.createElement("p");
   pluginName.className = "permission-console-plugin";
   pluginName.textContent = String(plugin.label || plugin.name || plugin.plugin_id || pluginKey);
   headerText.appendChild(pluginName);
-  const title = document.createElement("h2");
-  title.className = "permission-console-title";
-  title.textContent = T("permissions_tab", "Permissions");
-  headerText.appendChild(title);
   consoleHeader.appendChild(headerText);
   content.appendChild(consoleHeader);
 
@@ -1104,15 +1137,17 @@ function RenderPermissions(plugin) {
     ["network_socket", "permissions_network_socket", "Network sockets"],
     ["process", "permissions_process", "Processes"],
     ["threading", "permissions_threading", "Threading"],
+    ["tools", "permissions_tools", "OrcaSlicer tools"],
     ["events", "permissions_events", "Events"]
   ];
   const categoryGuidance = {
-    fs_read: [T("permissions_filesystem_help", "Enter an absolute path on this computer. Add /* at the end to include the folder and everything below it; no other wildcard is accepted. A read/write grant can create files through open(), but it does not cover create or delete events such as os.mkdir and os.remove. Without Full access, each such event outside allowed folders needs its own approval, which is never saved. When a plugin runs in the background, these events are denied without asking."), T("permissions_filesystem_placeholder", "/path/to/directory/*")],
-    fs_readwrite: [T("permissions_filesystem_help", "Enter an absolute path on this computer. Add /* at the end to include the folder and everything below it; no other wildcard is accepted. A read/write grant can create files through open(), but it does not cover create or delete events such as os.mkdir and os.remove. Without Full access, each such event outside allowed folders needs its own approval, which is never saved. When a plugin runs in the background, these events are denied without asking."), T("permissions_filesystem_placeholder", "/path/to/directory/*")],
+    fs_read: [T("permissions_filesystem_help", "Enter an absolute path on this computer. Add /* at the end to include the folder and everything below it; no other wildcard is accepted. A read/write grant can create files through open(), but does not cover create or delete events such as os.mkdir and os.remove."), T("permissions_filesystem_placeholder", "/path/to/directory/*")],
+    fs_readwrite: [null, ""],
     network_http: [null, "https://example.com"],
     network_socket: [null, "https://example.com"],
-    process: [T("permissions_process_help", "Enter the exact value recorded by the audit. It may be a Python representation of the command."), T("permissions_process_placeholder", "Exact audited value")],
+    process: [T("permissions_process_help", "Executable grants cover all arguments. CommandLine: entries cover only the exact command line."), T("permissions_process_placeholder", "Executable or command name")],
     threading: [T("permissions_threading_help_short", "Allow this plugin to create threads."), ""],
+    tools: [T("permissions_tools_help_short", "Allow this plugin to call OrcaSlicer's tools, as AI agents do: change your project, presets and files, run post-processing scripts, and answer dialogs, permission requests included."), ""],
     events: [T("permissions_events_help", "Enter a category and event separated by a colon, such as Socket:socket.__new__."), T("permissions_events_placeholder", "Socket:socket.__new__")]
   };
   const placeholder = document.createElement("label");
@@ -1127,10 +1162,11 @@ function RenderPermissions(plugin) {
   checkbox.checked = fullAccess;
   const fullAccessLocked = !fullAccessAvailable || !installed || !!pendingPermissionSave;
   checkbox.disabled = fullAccessLocked;
+  checkbox.classList.add("SwitchCheck");
   const checkboxInset = document.createElement("span");
-  checkboxInset.className = "permission-checkbox-inset";
+  checkboxInset.className = "SwitchContainer SwitchTypeKnob";
   const checkboxTrack = document.createElement("span");
-  checkboxTrack.className = "permission-switch-track";
+  checkboxTrack.className = "SwitchSlider";
   checkboxTrack.setAttribute("aria-hidden", "true");
   checkboxInset.append(checkbox, checkboxTrack);
   const placeholderText = document.createElement("span");
@@ -1192,7 +1228,7 @@ function RenderPermissions(plugin) {
     { keys: ["fs_read", "fs_readwrite"], title: T("permissions_group_filesystem", "File system") },
     { keys: ["network_http", "network_socket"], title: T("permissions_network_access_title", "Network access"),
       guidance: T("permissions_network_access_guidance", "Enter a full http:// or https:// URL; only its scheme and host are saved, so the grant covers every port, path, and query on that host. A network socket grant also accepts a bare host name or IP address, with or without a port, and covers every port on that host. Other schemes are not accepted. Grants in either list are checked for HTTP and socket access.") },
-    { keys: ["process", "threading"], title: T("permissions_group_execution", "Execution") },
+    { keys: ["process", "threading", "tools"], title: T("permissions_group_execution", "Execution") },
     { keys: ["events"], title: T("permissions_group_events", "Audit events") }
   ];
   const groupBodies = new Map();
@@ -1233,6 +1269,7 @@ function RenderPermissions(plugin) {
   for (const [key, translation, fallback] of categories) {
     if (key === "fs_read") {
       groupBodies.get(key).appendChild(RenderFilesystemSection(plugin, pluginKey, draft, installed, categoryGuidance.fs_read));
+      groupBodies.get(key).appendChild(RenderFolderModes(plugin, pluginKey, draft, installed));
       continue;
     }
     if (key === "fs_readwrite")
@@ -1259,7 +1296,7 @@ function RenderPermissions(plugin) {
       description.appendChild(guidance);
     }
     const entries = draft.values[key];
-    const available = key === "threading" ? typeof entries === "boolean" : Array.isArray(entries);
+    const available = BOOLEAN_PERMISSIONS.has(key) ? typeof entries === "boolean" : Array.isArray(entries);
     if (!available) {
       const unavailable = document.createElement("p");
       unavailable.className = "permission-notice";
@@ -1269,24 +1306,25 @@ function RenderPermissions(plugin) {
       continue;
     }
 
-    const categoryEnabled = installed && (key === "threading"
+    const categoryEnabled = installed && (BOOLEAN_PERMISSIONS.has(key)
       ? typeof plugin.permissions?.[key] === "boolean"
       : Array.isArray(plugin.permissions?.[key]));
-    if (key === "threading") {
+    if (BOOLEAN_PERMISSIONS.has(key)) {
       const threadLabel = document.createElement("label");
       threadLabel.className = "permission-thread-toggle";
       const threadCheckbox = document.createElement("input");
       threadCheckbox.type = "checkbox";
       threadCheckbox.setAttribute("role", "switch");
-      threadCheckbox.id = "permission-thread-toggle";
+      threadCheckbox.id = `permission-${key}-toggle`;
       threadCheckbox.checked = entries;
       threadCheckbox.disabled = !categoryEnabled;
       threadCheckbox.setAttribute("aria-labelledby", heading.id);
       threadCheckbox.setAttribute("aria-describedby", guidanceId);
+      threadCheckbox.classList.add("SwitchCheck");
       const threadInset = document.createElement("span");
-      threadInset.className = "permission-checkbox-inset";
+      threadInset.className = "SwitchContainer SwitchTypeKnob";
       const threadTrack = document.createElement("span");
-      threadTrack.className = "permission-switch-track";
+      threadTrack.className = "SwitchSlider";
       threadTrack.setAttribute("aria-hidden", "true");
       threadInset.append(threadCheckbox, threadTrack);
       threadLabel.appendChild(threadInset);
@@ -1329,6 +1367,102 @@ function RenderPermissions(plugin) {
     element.scrollLeft = left;
     element.scrollTop = top;
   }
+}
+
+function RenderFolderModes(plugin, pluginKey, draft, editable) {
+  const section = document.createElement("section");
+  section.className = "permission-section permission-filesystem";
+  const description = document.createElement("div");
+  description.className = "permission-description";
+  const guidance = document.createElement("p");
+  guidance.className = "permission-guidance";
+  guidance.id = "permission-guidance-folder-modes";
+  guidance.textContent = T("permissions_folder_modes_help", "Choose none, selected folders, or all folders. Enter an absolute folder path to allow operations directly inside it, or add /* to include all nested folders. No other wildcard is accepted. Delete access allows deleting files and folders inside the granted scope; deleting the granted folder itself requires access to its parent. Some folders are allowed automatically, while protected paths remain blocked. Other operations may require approval. A background operation needing approval is denied first; after approval, a retry may succeed.");
+  description.appendChild(guidance);
+  const controls = document.createElement("div");
+  controls.className = "permission-controls";
+  section.append(description, controls);
+  const types = [
+    { key: "fs_create", label: T("permissions_create", "Create"), name: T("permissions_create_name", "File system: Create") },
+    { key: "fs_delete", label: T("permissions_delete", "Delete"), name: T("permissions_delete_name", "File system: Delete") }
+  ];
+  for (const type of types) {
+    const bucket = document.createElement("section");
+    bucket.className = "permission-filesystem-bucket";
+    const entries = draft.values[type.key];
+    if (!Array.isArray(entries) || !Array.isArray(plugin.permissions?.[type.key])) {
+      const notice = document.createElement("p");
+      notice.className = "permission-notice";
+      notice.textContent = T("permissions_unavailable", "Permissions are unavailable.");
+      bucket.appendChild(notice);
+      controls.appendChild(bucket);
+      continue;
+    }
+    const savedEntries = plugin.permissions[type.key];
+    const mode = savedEntries.length === 1 && savedEntries[0] === "*" ? "full"
+      : savedEntries.length || draft.partialModes?.[type.key] ? "partial" : "none";
+    const fieldset = document.createElement("fieldset");
+    fieldset.className = "permission-mode";
+    fieldset.setAttribute("aria-describedby", guidance.id);
+    const legend = document.createElement("legend");
+    legend.className = "permission-heading";
+    legend.textContent = type.label;
+    fieldset.appendChild(legend);
+    for (const [value, label] of [["none", T("permissions_mode_none", "None")], ["partial", T("permissions_mode_partial", "Selected folders")], ["full", T("permissions_mode_full", "All folders")]]) {
+      const wrapper = document.createElement("label");
+      const radio = document.createElement("input");
+      radio.type = "radio";
+      radio.id = `permission-mode-${type.key}-${value}`;
+      radio.name = `permission-mode-${type.key}`;
+      radio.value = value;
+      radio.checked = mode === value;
+      radio.disabled = !editable;
+      radio.addEventListener("change", () => {
+        if (savedEntries.length === 0 && value !== "full") {
+          (draft.partialModes ||= {})[type.key] = value === "partial";
+          renderedPermissionsSignature = null;
+          RenderDetails();
+          document.getElementById(radio.id)?.focus();
+        } else {
+          CommitPermission(pluginKey, { operation: "set_mode", category: type.key, value });
+        }
+      });
+      wrapper.append(radio, document.createTextNode(label));
+      fieldset.appendChild(wrapper);
+    }
+    bucket.appendChild(fieldset);
+    if (mode !== "partial" && (draft.additions[type.key] || Object.keys(draft.edits[type.key] || {}).length)) {
+      const notice = document.createElement("p");
+      notice.className = "permission-notice";
+      notice.textContent = T("permissions_folder_drafts_retained", "Unsaved folder changes are kept. Choose Selected folders to review or discard them.");
+      bucket.appendChild(notice);
+    }
+    if (mode === "partial") {
+      if (savedEntries.includes("*")) {
+        const notice = document.createElement("p");
+        notice.className = "permission-notice";
+        notice.textContent = T("permissions_folder_invalid_wildcard", "The wildcard is ignored when combined with folder paths. Remove it or choose all folders.");
+        bucket.appendChild(notice);
+      }
+      if (savedEntries.length === 0) {
+        const notice = document.createElement("p");
+        notice.className = "permission-notice";
+        notice.textContent = T("permissions_folder_empty", "Add a folder to save selected-folder access. No selected folders are saved until you add one.");
+        bucket.appendChild(notice);
+      }
+      const list = document.createElement("ul");
+      list.className = "permission-list";
+      const placeholder = T("permissions_folder_placeholder", "Absolute folder path");
+      entries.forEach((entry, index) => {
+        const item = document.createElement("li");
+        item.appendChild(PermissionForm(pluginKey, type.key, type.name, index, editable, placeholder, guidance.id, draft));
+        list.appendChild(item);
+      });
+      bucket.append(list, PermissionForm(pluginKey, type.key, type.name, null, editable, placeholder, guidance.id, draft));
+    }
+    controls.appendChild(bucket);
+  }
+  return section;
 }
 
 function RenderFilesystemSection(plugin, pluginKey, draft, editable, guidanceText) {
@@ -1401,6 +1535,7 @@ function PermissionForm(pluginKey, category, categoryName, index, enabled, place
   form.noValidate = true;
   const input = document.createElement("input");
   input.type = "text";
+  input.className = "TextArea mono-font";
   input.id = `permission-input-${category}-${isAdd ? "add" : index}`;
   if (!isAdd) {
     input.dataset.permissionCategory = category;
@@ -1452,6 +1587,7 @@ function PermissionForm(pluginKey, category, categoryName, index, enabled, place
   });
   const submit = document.createElement("button");
   submit.type = "submit";
+  submit.className = "ButtonStyleConfirm ButtonTypeChoice";
   submit.disabled = !enabled || !input.value.trim();
   submit.hidden = !isAdd && !noLongerGranted && input.value === oldValue;
   submit.textContent = isAdd || noLongerGranted ? T("permissions_add", "Add") : T("permissions_apply", "Apply");
@@ -1471,6 +1607,7 @@ function PermissionForm(pluginKey, category, categoryName, index, enabled, place
   if (!isAdd) {
     const remove = document.createElement("button");
     remove.type = "button";
+    remove.className = "ButtonStyleAlert ButtonTypeChoice";
     remove.disabled = !enabled;
     remove.textContent = noLongerGranted ? T("permissions_discard", "Discard") : T("permissions_remove", "Remove");
     remove.setAttribute("aria-label", noLongerGranted
@@ -1560,7 +1697,7 @@ function RenderConfig(plugin) {
     const typeKey = String(capability.type_key || "");
     const item = document.createElement("button");
     item.type = "button";
-    item.className = "config-cap";
+    item.className = "SideTabBtn";
     item.dataset.capabilityName = name;
     item.dataset.capabilityType = typeKey;
     item.setAttribute("role", "option");
@@ -1570,12 +1707,12 @@ function RenderConfig(plugin) {
     item.setAttribute("aria-selected", isSelected ? "true" : "false");
 
     const label = document.createElement("span");
-    label.className = "config-cap-name";
+    label.className = "SideTabLabel";
     label.textContent = name;
     item.appendChild(label);
 
     const type = document.createElement("span");
-    type.className = "config-cap-type";
+    type.className = "SideTabDesc";
     type.textContent = String(capability.type || "");
     item.appendChild(type);
 
@@ -1584,7 +1721,7 @@ function RenderConfig(plugin) {
 }
 
 function OnConfigSidebarClick(event) {
-  const item = event.target.closest(".config-cap");
+  const item = event.target.closest(".SideTabBtn");
   if (!item)
     return;
 
@@ -1697,7 +1834,8 @@ function SetConfigValidation(message) {
   const save = document.getElementById("configSaveBtn");
   if (node) {
     node.textContent = message;
-    node.classList.toggle("invalid", message !== "");
+    node.classList.toggle("error-text", message !== "");
+    node.hidden = message == ""; // hide control if its empty to prevent unnecessary spacing
   }
   // Invalid JSON is never saved: Save is the only way to persist. The native side re-validates.
   if (save)
@@ -1832,7 +1970,7 @@ function RenderDescription(plugin) {
   if (isCloud && String(plugin?.sharing_token || "")) {
     const link = document.createElement("a");
     link.href = "#";
-    link.className = "plugin-cloud-link";
+    link.className = "plugin-cloud-link HyperLink";
     link.title = T("open_in_browser", "Open this plugin in your browser");
     link.addEventListener("click", (event) => {
       event.preventDefault();
@@ -1888,7 +2026,7 @@ function SetText(id, text) {
 }
 
 function ApplyDetailUpdateBadge(node, plugin) {
-  node.className = "version-update-badge";
+  node.className = "version-update-badge ButtonTypeIcon";
 
   // "update_available" is already the actionable Update button, so the badge only warns about
   // unauthorized.
@@ -1973,20 +2111,21 @@ function RenderDetailSummary(container, plugin) {
     return;
   }
 
+  const status = GetStatus(plugin).toLowerCase();
   const statusChip = document.createElement("span");
-  statusChip.className = `detail-status-chip status-${GetStatus(plugin).toLowerCase()}`;
+  statusChip.className = `GlassBox glassbox-${StatusColor(status)} status-${status}`;
   statusChip.textContent = StatusLabel(plugin);
   container.appendChild(statusChip);
 
   const message = document.createElement("div");
   const errorText = GetErrorText(plugin);
-  message.className = errorText ? "detail-description detail-error-text" : "detail-description";
+  message.className = "detail-description" + (errorText ? " error-text" : "");
   message.textContent = errorText || StatusDescription(plugin);
   container.appendChild(message);
 
   if (plugin.orphaned === true) {
     const warning = document.createElement("div");
-    warning.className = "detail-description detail-warning-text";
+    warning.className = "detail-description warning-text";
     warning.textContent = T("orphaned_note", "Orphaned: This plugin is no longer subscribed or available in OrcaCloud. The local copy remains installed and can still be used.");
     container.appendChild(warning);
   }
@@ -2001,7 +2140,7 @@ function RenderDetailSummary(container, plugin) {
 
   if (updateStatus === "unauthorized") {
     const note = document.createElement("div");
-    note.className = "detail-description detail-note-text is-warning";
+    note.className = "detail-description detail-note-text warning-text";
     note.textContent = T("unauthorized_note", "Cloud updates are unavailable because this plugin is unauthorized for updates.");
     container.appendChild(note);
   }
@@ -2051,10 +2190,10 @@ function OnPluginListClick(event) {
   }
 
   const checkbox = event.target.closest("input[type='checkbox']");
-  if (checkbox || event.target.closest(".plugin-checkbox"))
+  if (checkbox || event.target.closest(".CheckBoxContainer"))
     return;
 
-  if (event.target.closest(".capability-run-btn"))
+  if (event.target.closest(".plugin-run-btn"))
     return;
 
   const block = event.target.closest(".plugin-block");
@@ -2154,7 +2293,7 @@ function ShowContextMenu(x, y) {
   actions.forEach((action) => {
     const button = document.createElement("button");
     button.type = "button";
-    button.className = action.danger ? "ctx-item danger" : "ctx-item";
+    button.className = "ContextMenuItem" + (action.danger ? " alert" : "");
     button.dataset.action = String(action.id || "");
     button.textContent = String(action.label || action.id || "");
     button.disabled = action.enabled === false;

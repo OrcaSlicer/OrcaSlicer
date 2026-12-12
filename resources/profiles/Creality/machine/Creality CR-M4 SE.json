@@ -8,6 +8,6 @@
 	"family": "Creality",
 	"hotend_model": "",
 	"machine_tech": "FFF",
-	"model_id": "Creality_CR_M4_SE",
+	"model_id": "creality-creality-cr-m4-se",
 	"default_materials": "Hyper ABS @CR-M4 SE-all;CR-PLA @CR-M4 SE-all;Hyper PLA @CR-M4 SE-all;CR-PETG @CR-M4 SE-all;HP-TPU @CR-M4 SE-all;HP-ASA @CR-M4 SE-all"
 }

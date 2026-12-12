@@ -1,7 +1,7 @@
 {
 	"type": "machine_model",
 	"name": "WonderMaker ZR Ultra S",
-	"model_id": "WonderMaker ZR Ultra S",
+	"model_id": "wondermaker-wondermaker-zr-ultra-s",
 	"nozzle_diameter": "0.2;0.4;0.6;0.8",
 	"machine_tech": "FFF",
 	"family": "WonderMaker",

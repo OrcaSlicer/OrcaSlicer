@@ -9,6 +9,7 @@
 #include "GUI_Preview.hpp"
 #include "MainFrame.hpp"
 #include "Widgets/WebView.hpp"
+#include "Widgets/WebViewHostDialog.hpp"
 #include "Jobs/BoostThreadWorker.hpp"
 #include "Jobs/PlaterWorker.hpp"
 
@@ -18,6 +19,8 @@
 #include "slic3r/GUI/wxExtensions.hpp"
 #include "slic3r/GUI/Widgets/Label.hpp"
 #include "slic3r/GUI/Widgets/Button.hpp"
+#include "slic3r/GUI/Widgets/TextInput.hpp"
+#include "slic3r/GUI/Mcp/WindowNames.hpp"
 #include <boost/nowide/fstream.hpp>
 #include "slic3r/GUI/Printer/PrinterFileSystem.h"
 #include <exception>
@@ -32,6 +35,7 @@
 #include <md4c/src/md4c.h>
 #include <wx/image.h>
 #include <wx/datetime.h>
+#include <wx/display.h>
 #include <utility>
 #include "slic3r/GUI/Widgets/AMSItem.hpp"
 #include "slic3r/GUI/Widgets/TextInput.hpp"
@@ -433,6 +437,8 @@ UpdateVersionDialog::~UpdateVersionDialog() {}
 wxWebView* UpdateVersionDialog::CreateTipView(wxWindow* parent)
 {
 	wxWebView* tipView = WebView::CreateWebView(parent, "");
+	// guide/0 themes on data-orca-theme, so it needs the theme script like every other page host.
+	tipView->AddUserScript(wxString::FromUTF8(WebViewHostDialog::theme_user_script()));
 	tipView->Bind(wxEVT_WEBVIEW_LOADED, &UpdateVersionDialog::OnLoaded, this);
 	tipView->Bind(wxEVT_WEBVIEW_NAVIGATED, &UpdateVersionDialog::OnTitleChanged, this);
 	tipView->Bind(wxEVT_WEBVIEW_ERROR, &UpdateVersionDialog::OnError, this);
@@ -1492,6 +1498,7 @@ InputIpAddressDialog::InputIpAddressDialog(wxWindow *parent)
     m_tips_access_code->SetMaxSize(wxSize(FromDIP(168), -1));
 
     m_input_access_code = new TextInput(ip_input_top_panel, wxEmptyString, wxEmptyString);
+    m_input_access_code->SetName(Mcp::kSecretField);
     m_input_access_code->Bind(wxEVT_TEXT, &InputIpAddressDialog::on_text, this);
     m_input_access_code->SetMinSize(wxSize(FromDIP(168), FromDIP(28)));
     m_input_access_code->SetMaxSize(wxSize(FromDIP(168), FromDIP(28)));
@@ -1730,6 +1737,7 @@ InputIpAddressDialog::InputIpAddressDialog(wxWindow *parent)
 
     CentreOnParent(wxBOTH);
     Move(wxPoint(GetScreenPosition().x, GetScreenPosition().y - FromDIP(50)));
+    clamp_to_work_area();
     wxGetApp().UpdateDlgDarkUI(this);
 
     closeTimer = new wxTimer();
@@ -1755,6 +1763,22 @@ InputIpAddressDialog::InputIpAddressDialog(wxWindow *parent)
         Layout();
         Fit();
     });
+}
+
+void InputIpAddressDialog::clamp_to_work_area()
+{
+    // CentreOnParent picks the display from the parent, so the clamp has to use the same one.
+    const wxRect  work_area = wxDisplay(GetParent() ? GetParent() : this).GetClientArea();
+    const wxSize  size      = GetSize();
+    const wxPoint pos       = GetScreenPosition();
+
+    wxPoint clamped = pos;
+    // std::max runs last, so a dialog bigger than the work area keeps its top left corner, and its title bar, on screen.
+    clamped.x = std::max(work_area.x, std::min(clamped.x, work_area.x + work_area.width - size.x));
+    clamped.y = std::max(work_area.y, std::min(clamped.y, work_area.y + work_area.height - size.y));
+
+    if (clamped != pos)
+        Move(clamped);
 }
 
 void InputIpAddressDialog::switch_input_panel(int index)
@@ -1913,8 +1937,7 @@ void InputIpAddressDialog::on_ok(wxMouseEvent& evt)
         std::string port;
         Http::get_host_from_url(str_ip, &port);
         config.opt_string("print_host") = str_ip;
-        if (!port.empty())
-            config.opt_string("printhost_port") = port;
+        config.opt_string("printhost_port") = port;
         if (!is_bbl_agent() && Http::ca_file_supported())
             config.opt_string("printhost_cafile") = m_input_cafile->GetValue().ToStdString();
     }
@@ -2233,7 +2256,7 @@ void InputIpAddressDialog::on_text(wxCommandEvent &evt)
     m_button_ok->Enable(enable_btns);
 
     if (current_input_index == 1)
-        m_button_ok->Enable(!str_name.IsEmpty() && str_sn.length() == 15);
+        m_button_ok->Enable(!str_name.IsEmpty() && (str_sn.length() == 15 || str_sn.length() == 18)); // A2L serials have 18 characters
 
 }
 
