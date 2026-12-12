@@ -3047,7 +3047,7 @@ void GCode::do_export(Print* print, const char* path, GCodeProcessorResult* resu
     m_processor.finalize(true);
     if (gcode_md5_requested(print->config().file_start_gcode.value)) {
         try {
-            finalize_gcode_md5(path_tmp);
+            finalize_gcode_md5(path_tmp, print->config().file_start_gcode.value);
         } catch (...) {
             boost::nowide::remove(path_tmp.c_str());
             throw;
@@ -4262,8 +4262,14 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
     // Use the regular custom G-code path so invalid placeholders report the template name.
     if (!print.config().file_start_gcode.value.empty()) {
         std::string header = print.config().file_start_gcode.value;
-        if (gcode_md5_requested(header))
-            header.replace(0, sizeof("; MD5:{gcode_md5}") - 1, "; MD5:" + std::string(32, '0'));
+        if (gcode_md5_requested(header)) {
+            constexpr char placeholder[] = "{gcode_md5}";
+            header.replace(header.find(placeholder), sizeof(placeholder) - 1, std::string(32, '0'));
+            // Keep the checksum comment literal so its format can be verified after post-processing.
+            const size_t end = header.find('\n');
+            file.writeln(header.substr(0, end));
+            header = end == std::string::npos ? std::string() : header.substr(end + 1);
+        }
         file.writeln(this->placeholder_parser_process("file_start_gcode", header, initial_extruder_id));
     }
 

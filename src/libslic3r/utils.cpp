@@ -2030,40 +2030,49 @@ bool bbl_calc_md5(std::string &filename, std::string &md5_out)
 bool gcode_md5_requested(std::string_view header)
 {
     constexpr std::string_view placeholder = "{gcode_md5}";
-    if (header.find(placeholder) == std::string_view::npos)
+    const size_t offset = header.find(placeholder);
+    if (offset == std::string_view::npos)
         return false;
 
-    std::string_view first_line = header.substr(0, header.find('\n'));
-    if (!first_line.empty() && first_line.back() == '\r')
-        first_line.remove_suffix(1);
-    // TRN: Keep the literal G-code syntax unchanged.
-    if (first_line != "; MD5:{gcode_md5}")
-        throw RuntimeError(_u8L("The first line of File header G-code must be exactly ; MD5:{gcode_md5} to enable the MD5 checksum."));
-    if (header.find(placeholder, first_line.size()) != std::string_view::npos)
-        throw RuntimeError(_u8L("The G-code file contains more than one MD5 line."));
+    const std::string_view first_line = header.substr(0, header.find('\n'));
+    const size_t comment = first_line.find_first_not_of(" \t");
+    // TRN: Keep the placeholder name unchanged.
+    if (offset >= first_line.size() || comment == std::string_view::npos || first_line[comment] != ';')
+        throw RuntimeError(_u8L("The {gcode_md5} placeholder must be in a comment on the first line of File header G-code."));
+    if (header.find(placeholder, offset + placeholder.size()) != std::string_view::npos)
+        throw RuntimeError(_u8L("The {gcode_md5} placeholder must occur only once in File header G-code."));
     return true;
 }
 
-void finalize_gcode_md5(const std::string &filename)
+void finalize_gcode_md5(const std::string &filename, std::string_view header)
 {
-    constexpr std::string_view prefix = "; MD5:";
+    if (!gcode_md5_requested(header))
+        return;
+    constexpr std::string_view placeholder = "{gcode_md5}";
+    constexpr size_t digest_size = 2 * MD5_DIGEST_LENGTH;
+    header = header.substr(0, header.find('\n'));
+    if (!header.empty() && header.back() == '\r')
+        header.remove_suffix(1);
+    const size_t offset = header.find(placeholder);
+    const std::string_view prefix = header.substr(0, offset);
+    const std::string_view suffix = header.substr(offset + placeholder.size());
     boost::nowide::fstream file(filename, std::ios::in | std::ios::out | std::ios::binary);
     std::string line;
     if (!std::getline(file, line) || file.eof())
         throw RuntimeError(_u8L("Cannot read the G-code MD5 header."));
     if (!line.empty() && line.back() == '\r')
         line.pop_back();
-    if (line.size() != prefix.size() + 32 || line.compare(0, prefix.size(), prefix) != 0 ||
-        line.find_first_not_of("0123456789abcdefABCDEF", prefix.size()) != std::string::npos)
-        throw RuntimeError(_u8L("The G-code MD5 line must be the first line of the file."));
+    if (line.size() != prefix.size() + digest_size + suffix.size() ||
+        line.compare(0, prefix.size(), prefix) != 0 ||
+        line.compare(offset + digest_size, suffix.size(), suffix) != 0 ||
+        std::string_view(line).substr(offset, digest_size).find_first_not_of("0123456789abcdefABCDEF") != std::string_view::npos)
+        throw RuntimeError(_u8L("The G-code MD5 comment must be preserved as the first line of the file."));
 
     MD5_CTX ctx;
     if (MD5_Init(&ctx) != 1)
         throw RuntimeError(_u8L("Cannot calculate the G-code MD5 checksum."));
     // Hash the exact bytes following the checksum line, including CRLF and a missing final newline.
     while (std::getline(file, line)) {
-        if (line.compare(0, prefix.size(), prefix) == 0)
-            throw RuntimeError(_u8L("The G-code file contains more than one MD5 line."));
         if (MD5_Update(&ctx, line.data(), line.size()) != 1 ||
             (!file.eof() && MD5_Update(&ctx, "\n", 1) != 1))
             throw RuntimeError(_u8L("Cannot calculate the G-code MD5 checksum."));
@@ -2078,7 +2087,7 @@ void finalize_gcode_md5(const std::string &filename)
         std::snprintf(hex + 2 * i, 3, "%02x", static_cast<unsigned int>(digest[i]));
     // The line already exists, so neither the file size nor any G-code viewer offsets change.
     file.clear();
-    file.seekp(prefix.size());
+    file.seekp(offset);
     file.write(hex, 2 * MD5_DIGEST_LENGTH);
     file.close();
     if (!file)

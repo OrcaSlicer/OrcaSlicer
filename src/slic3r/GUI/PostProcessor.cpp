@@ -506,7 +506,7 @@ static bool run_post_process_scripts_impl(
         }
         const auto *header = config.opt<ConfigOptionString>("file_start_gcode");
         if (header != nullptr && gcode_md5_requested(header->value))
-            finalize_gcode_md5(path);
+            finalize_gcode_md5(path, header->value);
     } catch (...) {
         remove_output_name_file();
         delete_copy();

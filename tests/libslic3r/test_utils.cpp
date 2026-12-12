@@ -80,10 +80,12 @@ TEST_CASE("per-user temp root is unchanged on Windows, isolated elsewhere", "[ut
 #endif
 }
 
-TEST_CASE("G-code MD5 is opt-in and requires the complete first header line", "[Utils]")
+TEST_CASE("G-code MD5 accepts any first-line comment format and is opt-in", "[Utils]")
 {
     CHECK(gcode_md5_requested("; MD5:{gcode_md5}"));
     CHECK(gcode_md5_requested("; MD5:{gcode_md5}\r\n; metadata"));
+    CHECK(gcode_md5_requested(" \t; md5 = {gcode_md5} [checksum]"));
+    CHECK(gcode_md5_requested("; {gcode_md5}"));
     CHECK_FALSE(gcode_md5_requested("; metadata\n; other metadata"));
     CHECK_FALSE(gcode_md5_requested(""));
 }
@@ -92,16 +94,17 @@ TEST_CASE("G-code MD5 reports invalid header syntax before placeholder expansion
 {
     const std::string header = GENERATE(as<std::string>{},
         "; metadata\n; MD5:{gcode_md5}", "\n; MD5:{gcode_md5}",
-        "; metadata\r\n; MD5:{gcode_md5}", "; MD5:{gcode_md5} extra",
-        "; MD5: {gcode_md5}", " ; MD5:{gcode_md5}");
+        "; metadata\r\n; MD5:{gcode_md5}", "G1 X1 ; {gcode_md5}", "{gcode_md5}");
     CHECK_THROWS_WITH(gcode_md5_requested(header),
-        "The first line of File header G-code must be exactly ; MD5:{gcode_md5} to enable the MD5 checksum.");
+        "The {gcode_md5} placeholder must be in a comment on the first line of File header G-code.");
 }
 
 TEST_CASE("G-code MD5 rejects repeated placeholders in the header", "[Utils]")
 {
-    CHECK_THROWS_WITH(gcode_md5_requested("; MD5:{gcode_md5}\n; MD5:{gcode_md5}"),
-        "The G-code file contains more than one MD5 line.");
+    const std::string header = GENERATE(as<std::string>{},
+        "; MD5:{gcode_md5}\n; MD5:{gcode_md5}", "; {gcode_md5} {gcode_md5}");
+    CHECK_THROWS_WITH(gcode_md5_requested(header),
+        "The {gcode_md5} placeholder must occur only once in File header G-code.");
 }
 
 TEST_CASE("G-code MD5 preserves the file size and exact payload bytes", "[Utils]")
@@ -115,11 +118,14 @@ TEST_CASE("G-code MD5 preserves the file size and exact payload bytes", "[Utils]
     std::string digest;
     REQUIRE(bbl_calc_md5(body_path, digest));
     std::transform(digest.begin(), digest.end(), digest.begin(), [](unsigned char ch) { return char(std::tolower(ch)); });
-    const std::string initial = "; MD5:" + std::string(32, '0') + eol + payload;
-    const std::string expected = "; MD5:" + digest + eol + payload;
+    const std::string prefix = GENERATE(as<std::string>{}, "; MD5:", " \t; md5 = ", "; ");
+    const std::string suffix = GENERATE(as<std::string>{}, "", " [checksum]");
+    const std::string header = prefix + "{gcode_md5}" + suffix + eol + "; metadata";
+    const std::string initial = prefix + std::string(32, '0') + suffix + eol + payload;
+    const std::string expected = prefix + digest + suffix + eol + payload;
     std::ofstream(file.string(), std::ios::binary) << initial;
     for (int i = 0; i < 2; ++i) {
-        REQUIRE_NOTHROW(finalize_gcode_md5(file.string()));
+        REQUIRE_NOTHROW(finalize_gcode_md5(file.string(), header));
         std::ifstream in(file.string(), std::ios::binary);
         const std::string actual((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
         CHECK(actual == expected);
@@ -127,13 +133,16 @@ TEST_CASE("G-code MD5 preserves the file size and exact payload bytes", "[Utils]
     }
 }
 
-TEST_CASE("G-code MD5 rejects malformed or duplicated checksum lines without modifying the file", "[Utils]")
+TEST_CASE("G-code MD5 rejects a missing or altered checksum comment without modifying the file", "[Utils]")
 {
-    const std::string initial = GENERATE(as<std::string>{}, "G1 X1\n", "; MD5:abc\n",
-        "; MD5:00000000000000000000000000000000\n; MD5:abc\n", "; MD5:00000000000000000000000000000000");
+    const std::string initial = GENERATE(as<std::string>{}, "G1 X1\n", "; checksum = abc [end]\n",
+        "; checksum = 00000000000000000000000000000000 [changed]\n",
+        "; checksum = 0000000000000000000000000000000g [end]\n",
+        "; checksum = 00000000000000000000000000000000 [end]",
+        "\n; checksum = 00000000000000000000000000000000 [end]\n");
     ScopedTemporaryFile file(".gcode");
     std::ofstream(file.string(), std::ios::binary) << initial;
-    CHECK_THROWS(finalize_gcode_md5(file.string()));
+    CHECK_THROWS(finalize_gcode_md5(file.string(), "; checksum = {gcode_md5} [end]"));
     std::ifstream in(file.string(), std::ios::binary);
     const std::string actual((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
     CHECK(actual == initial);
