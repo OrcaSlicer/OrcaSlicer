@@ -198,6 +198,13 @@ ExPolygons Layer::merged(float offset_scaled) const
     return out;
 }
 
+// Whether the perimeter generator adds an extra wall on alternate layers. It takes the whole percent of the density:
+// under 1%, it adds none.
+static bool has_alternate_extra_wall(const PrintRegionConfig &config)
+{
+    return config.alternate_extra_wall.value && int(config.sparse_infill_density.value) > 0;
+}
+
 bool Layer::is_perimeter_compatible(const Print& print, const PrintRegion& a, const PrintRegion& b)
 {
     const PrintRegionConfig& config       = a.config();
@@ -207,15 +214,13 @@ bool Layer::is_perimeter_compatible(const Print& print, const PrintRegion& a, co
     // others at both only keeps a few more regions apart. Inner walls come with more than one wall loop, or with the
     // extra wall the perimeter generator adds to a single one on alternate layers when there is sparse infill, which
     // either region may ask for: regions that share their walls make them with the settings of the one with the
-    // densest infill. Filament ids are one-based, while get_extruder_id() takes a zero-based one. A resolved region
-    // config holds no "Default" (0) id; one is taken as the first filament.
-    const auto nozzle_of  = [&print](int filament_id) { return print.get_extruder_id(std::max(filament_id, 1) - 1); };
-    // The perimeter generator takes the whole percent of the density: under 1%, it adds no extra wall.
-    const auto extra_wall = [](const PrintRegionConfig &region_config) {
-        return region_config.alternate_extra_wall.value && int(region_config.sparse_infill_density.value) > 0;
-    };
+    // densest infill. make_perimeters() counts on no other setting being left out. Filament ids are one-based, while
+    // get_extruder_id() takes a zero-based one. A resolved region config holds no "Default" (0) id; one is taken as
+    // the first filament.
+    const auto nozzle_of = [&print](int filament_id) { return print.get_extruder_id(std::max(filament_id, 1) - 1); };
     const bool inner_walls = config.wall_loops.value > 1
-        || (config.wall_loops.value == 1 && (extra_wall(config) || extra_wall(other_config)));
+        || (config.wall_loops.value == 1
+            && (has_alternate_extra_wall(config) || has_alternate_extra_wall(other_config)));
     std::vector<size_t> wall_nozzles { nozzle_of(config.outer_wall_filament_id.value) };
     if (inner_walls) {
         const size_t inner_wall_nozzle = nozzle_of(config.inner_wall_filament_id.value);
@@ -503,8 +508,13 @@ void Layer::make_perimeters()
 	        // find compatible regions
 	        LayerRegionPtrs layerms;
 	        layerms.push_back(*layerm);
+	        // Orca: A region joins a group only if it can share walls with each region in it, and a region already in
+	        // an earlier group stays there. is_perimeter_compatible() leaves out the inner wall's nozzle where no inner
+	        // wall prints, so a region may share walls with two regions that cannot share them with each other. In a
+	        // group with all three, the walls of one of the two could be generated with the settings of the other; in
+	        // both of their groups, the region would get its walls twice, or lose those it holds for the first group.
 	        for (LayerRegionPtrs::const_iterator it = layerm + 1; it != m_regions.end(); ++it)
-	            if (! (*it)->slices.empty()) {
+	            if (! (*it)->slices.empty() && ! done[it - m_regions.begin()]) {
 		            LayerRegion* other_layerm = *it;
 		            const PrintRegion &other_region = other_layerm->region();
                     // Per-part gradient tags a region with its owning ModelVolume; merging two
@@ -513,7 +523,18 @@ void Layer::make_perimeters()
                     // this is a no-op for every other configuration.
                     if (this_region.gradient_volume_id() != other_region.gradient_volume_id())
                         continue;
-                    if (is_perimeter_compatible(*m_object->print(), this_region, other_region))
+                    // Regions are compared for equality but for the inner wall's nozzle, which with one wall loop
+                    // counts only where either region has an extra wall. A member that agrees with the candidate on
+                    // the extra wall can share walls with it, as both can with the first region, so only the others
+                    // are checked in full.
+                    const bool single_wall_loop = other_region.config().wall_loops.value == 1;
+                    const bool extra_wall       = has_alternate_extra_wall(other_region.config());
+                    const auto can_share_walls  = [&](const LayerRegion *member) {
+                        return ! single_wall_loop || has_alternate_extra_wall(member->region().config()) == extra_wall
+                            || is_perimeter_compatible(*m_object->print(), member->region(), other_region);
+                    };
+                    if (is_perimeter_compatible(*m_object->print(), this_region, other_region)
+                        && std::all_of(layerms.begin() + 1, layerms.end(), can_share_walls))
                     {
                         clear_generated_extrusions(other_layerm);
                         layerms.push_back(other_layerm);

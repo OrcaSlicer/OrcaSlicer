@@ -2,6 +2,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
+#include <catch2/generators/catch_generators_range.hpp>
 #include <catch2/catch_message.hpp>
 #include <catch2/matchers/catch_matchers.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
@@ -263,6 +264,161 @@ TEST_CASE("Regions are compared by the settings of the nozzles that print their 
             CHECK(Layer::is_perimeter_compatible(print, PrintRegion(config), PrintRegion(changed))
                   == ! (prints_walls || at_wall_index));
         }
+    }
+}
+
+// Slices a 30 x 30 x 4 mm box on two nozzles, a filament on each, with one wall loop, the outer wall on the first
+// nozzle and the inner wall on the second. Its part and the modifiers over x from 10 to 20 and from 20 past its side at
+// 30 get the settings in `regions` in turn.
+static void slice_three_regions(Print &print, Model &model, const std::vector<DynamicPrintConfig> &regions)
+{
+    DynamicPrintConfig config = multifilament_config(2, {
+        { "nozzle_diameter",                "0.4,0.4" },
+        { "printer_extruder_id",            "1,2" },
+        { "printer_extruder_variant",       "Direct Drive Standard;Direct Drive Standard" },
+        { "print_extruder_id",              "1,2" },
+        { "print_extruder_variant",         "Direct Drive Standard;Direct Drive Standard" },
+        { "extruder_printable_height",      "0,0" },
+        { "single_extruder_multi_material", 0 },
+        { "filament_map_mode",              "Manual" },
+        { "enable_prime_tower",             0 },
+        { "outer_wall_filament_id",         1 },
+        { "inner_wall_filament_id",         2 },
+        { "wall_loops",                     1 },
+        // 20 layers, with every wall loop on the top one too, so that the odd ones have the extra wall.
+        { "layer_height",                   0.2 },
+        { "initial_layer_print_height",     0.2 },
+        { "only_one_wall_top",              0 },
+    });
+    config.set_key_value("filament_map", new ConfigOptionInts({ 1, 2 }));
+    size_flush_to_nozzles(config);
+    config.apply(regions[0]);
+    init_print({ make_cube(30, 30, 4) }, print, model, config, nullptr, false);
+    for (size_t i = 1; i < regions.size(); ++ i) {
+        TriangleMesh modifier = make_cube(i == 1 ? 10 : 15, 40, 10);
+        modifier.translate(float(10 * i), -5, -2);
+        model.objects.front()->add_volume(std::move(modifier), ModelVolumeType::PARAMETER_MODIFIER, false)
+            ->config.apply(regions[i]);
+    }
+    print.apply(model, config);
+    print.process();
+}
+
+// Length of the walls one region holds inside the area of another, shrunk a little, so that the walls of a neighbour
+// along their shared side stay out.
+static double wall_length_inside(const LayerRegion &walls, const LayerRegion &area)
+{
+    const ExPolygons inside = offset_ex(to_expolygons(area.slices.surfaces), -scaled<float>(0.05));
+    REQUIRE(! inside.empty());
+    return total_length(intersection_pl(walls.perimeters.as_polylines(), inside));
+}
+
+// How many regions of the layer hold walls: one in each group of regions that share them.
+static int wall_groups(const Layer &layer)
+{
+    int groups = 0;
+    for (const LayerRegion *region : layer.regions())
+        groups += ! region->perimeters.empty();
+    return groups;
+}
+
+// Every order of the three regions over the part and its two modifiers.
+static const std::vector<std::vector<int>> region_orders = {
+    { 0, 1, 2 }, { 0, 2, 1 }, { 1, 0, 2 }, { 1, 2, 0 }, { 2, 0, 1 }, { 2, 1, 0 } };
+
+// Regression: walls are shared by groups of regions, each compared with the first region of its group. The inner wall's
+// nozzle counts only where an extra wall may print there, so a region could share walls with two that do not share them
+// with each other. It then joined the groups of both and got its walls twice, or lost the ones it held for the first
+// group, whose other region was left without walls.
+TEST_CASE("A region that can share walls with two regions that cannot share them with each other is walled once",
+          "[Perimeters][Regression]")
+{
+    // Region 0 has an extra wall on alternate layers, which prints at the inner wall's nozzle, and region 1 has another
+    // inner wall speed there. Region 2 shares walls with both: it has region 0's speed, and with region 1 there is no
+    // inner wall.
+    const std::vector<int> regions = GENERATE(from_range(region_orders));
+    // Region 2's infill. The walls of a group are generated in its region with the densest infill, the first on a tie,
+    // so with the densest one region 2 holds the walls of its group, which a second group cleared.
+    const int shared_infill = GENERATE(15, 20);
+    CAPTURE(regions, shared_infill);
+    const auto region_config = [shared_infill](int region) {
+        DynamicPrintConfig config;
+        config.set_deserialize_strict({ { "alternate_extra_wall",  region == 0 },
+                                        { "inner_wall_speed",      region == 1 ? "60,90" : "60,60" },
+                                        { "sparse_infill_density", region == 2 ? shared_infill : 15 } });
+        return config;
+    };
+    Print print;
+    Model model;
+    std::vector<DynamicPrintConfig> configs;
+    for (int region : regions)
+        configs.push_back(region_config(region));
+    slice_three_regions(print, model, configs);
+
+    // Each group keeps its walls in one of its regions, so the area of each region has the walls of exactly one.
+    // Region 2 shares them with one of the others.
+    for (const Layer *layer : print.objects().front()->layers()) {
+        REQUIRE(layer->regions().size() == 3);
+        CAPTURE(layer->print_z);
+        CHECK(wall_groups(*layer) == 2);
+        for (size_t i = 0; i < layer->regions().size(); ++ i) {
+            int walled_by = 0;
+            for (const LayerRegion *other : layer->regions())
+                walled_by += wall_length_inside(*other, *layer->regions()[i]) > scaled<double>(1.);
+            CAPTURE(i);
+            CHECK(walled_by == 1);
+        }
+    }
+}
+
+// Regression: a region joined a wall group if it could share walls with the first region of the group, though maybe not
+// with another one. Shared walls are generated with the settings of the region with the densest infill, so a region
+// lost its extra wall on alternate layers to a denser one with another speed at the inner wall's nozzle.
+TEST_CASE("A region joins a wall group only if it can share walls with each region of the group",
+          "[Perimeters][Regression]")
+{
+    // Region 0 has an extra wall on alternate layers, but not the whole percent of infill it takes, so it shares walls
+    // with both others. Region 1 has the densest infill, no extra wall and another inner wall speed. Region 2 has an
+    // extra wall and infill, so it cannot share walls with region 1.
+    const std::vector<int> regions       = GENERATE(from_range(region_orders));
+    const std::string      sparse_infill = GENERATE(as<std::string>{}, "0", "0.5");
+    CAPTURE(regions, sparse_infill);
+    const auto region_config = [&sparse_infill](int region) {
+        DynamicPrintConfig config;
+        config.set_deserialize_strict({
+            { "alternate_extra_wall",  region != 1 },
+            { "inner_wall_speed",      region == 1 ? "60,90" : "60,60" },
+            { "sparse_infill_density", region == 0 ? sparse_infill : std::string(region == 1 ? "20" : "15") } });
+        return config;
+    };
+    Print print;
+    Model model;
+    std::vector<DynamicPrintConfig> configs;
+    for (int region : regions)
+        configs.push_back(region_config(region));
+    slice_three_regions(print, model, configs);
+
+    // Region 2's area has the extra wall on each odd layer: about twice the walls of the even layer below.
+    const auto walls_of_region_2 = [&print](size_t layer_id) {
+        const Layer &layer  = *print.objects().front()->layers()[layer_id];
+        double       length = 0.;
+        for (const LayerRegion *area : layer.regions())
+            if (area->region().config().sparse_infill_density.value == 15.)
+                for (const LayerRegion *walls : layer.regions())
+                    length += wall_length_inside(*walls, *area);
+        return length;
+    };
+    const size_t layers = print.objects().front()->layers().size();
+    REQUIRE(layers > 2);
+    for (size_t layer_id = 1; layer_id < layers; layer_id += 2) {
+        CAPTURE(layer_id);
+        REQUIRE(walls_of_region_2(layer_id - 1) > 0.);
+        CHECK(walls_of_region_2(layer_id) > 1.5 * walls_of_region_2(layer_id - 1));
+    }
+    // Region 0 shares walls with one of the others.
+    for (const Layer *layer : print.objects().front()->layers()) {
+        CAPTURE(layer->print_z);
+        CHECK(wall_groups(*layer) == 2);
     }
 }
 
