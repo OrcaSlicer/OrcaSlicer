@@ -73,10 +73,11 @@
 #include <new>
 #include <optional>
 
-#if defined(__linux__) || defined(__LINUX__)
+#if defined(__linux__) || defined(__LINUX__) || defined(__APPLE__)
 #include <condition_variable>
 #include <mutex>
 #include <boost/thread.hpp>
+#include <fcntl.h>
 #endif
 
 #include "nlohmann/json.hpp"
@@ -271,7 +272,7 @@ typedef struct _sliced_info {
 }sliced_info_t;
 std::vector<PrintBase::SlicingStatus> g_slicing_warnings;
 
-#if defined(__linux__) || defined(__LINUX__)
+#if defined(__linux__) || defined(__LINUX__) || defined(__APPLE__)
 #define PIPE_BUFFER_SIZE 512
 
 typedef struct _cli_callback_mgr {
@@ -501,7 +502,7 @@ static std::vector<NozzleVolumeType> nozzle_volume_types_per_nozzle(const Dynami
 }
 
 //BBS: add flush and exit
-#if defined(__linux__) || defined(__LINUX__)
+#if defined(__linux__) || defined(__LINUX__) || defined(__APPLE__)
 #define flush_and_exit(ret)     { boost::nowide::cout << __FUNCTION__ << " found error, return "<<ret<<", exit..." << std::endl;\
     g_cli_callback_mgr.stop();\
     boost::nowide::cout.flush();\
@@ -1697,7 +1698,7 @@ int CLI::run(int argc, char **argv)
         pipe_name = pipe_option->value;
         if (!pipe_name.empty()) {
             BOOST_LOG_TRIVIAL(info) << boost::format("Will use pipe %1%")%pipe_name;
-#if defined(__linux__) || defined(__LINUX__)
+#if defined(__linux__) || defined(__LINUX__) || defined(__APPLE__)
             g_cli_callback_mgr.start(pipe_name);
             PrintBase::SlicingStatus slicing_status{1, "Start to load files"};
             cli_status_callback(slicing_status);
@@ -4993,7 +4994,7 @@ int CLI::run(int argc, char **argv)
     ArrangeParams arrange_cfg;
 
     BOOST_LOG_TRIVIAL(info) << "will start transforms, commands count " << m_transforms.size() << "\n";
-#if defined(__linux__) || defined(__LINUX__)
+#if defined(__linux__) || defined(__LINUX__) || defined(__APPLE__)
     if (g_cli_callback_mgr.is_started()) {
         PrintBase::SlicingStatus slicing_status{2, "Loading files finished"};
         cli_status_callback(slicing_status);
@@ -6437,7 +6438,7 @@ int CLI::run(int argc, char **argv)
             // Conflicting actions were rejected before loading. Finish like the end of run().
             // flush_and_exit() is not usable here: it prints "found error ..." to stdout,
             // which would corrupt the JSON.
-#if defined(__linux__) || defined(__LINUX__)
+#if defined(__linux__) || defined(__LINUX__) || defined(__APPLE__)
             if (g_cli_callback_mgr.is_started()) {
                 PrintBase::SlicingStatus slicing_status{100, "All done, Success"};
                 cli_status_callback(slicing_status);
@@ -6461,7 +6462,7 @@ int CLI::run(int argc, char **argv)
             // The tooltip promises "then exit"; conflicting actions were rejected before
             // loading. Finish like the end of run(). flush_and_exit() is not usable here:
             // it prints "found error ..." to stdout, which would corrupt the JSON.
-#if defined(__linux__) || defined(__LINUX__)
+#if defined(__linux__) || defined(__LINUX__) || defined(__APPLE__)
             if (g_cli_callback_mgr.is_started()) {
                 PrintBase::SlicingStatus slicing_status{100, "All done, Success"};
                 cli_status_callback(slicing_status);
@@ -6543,7 +6544,7 @@ int CLI::run(int argc, char **argv)
                 flush_and_exit(1);
             }*/
             BOOST_LOG_TRIVIAL(info) << "Need to slice for plate "<<plate_to_slice <<", total plate count "<<partplate_list.get_plate_count()<<" partplates!" << std::endl;
-#if defined(__linux__) || defined(__LINUX__)
+#if defined(__linux__) || defined(__LINUX__) || defined(__APPLE__)
             if (g_cli_callback_mgr.is_started()) {
                 PrintBase::SlicingStatus slicing_status{3, "Prepare slicing"};
                 cli_status_callback(slicing_status);
@@ -7152,7 +7153,7 @@ int CLI::run(int argc, char **argv)
                             try {
                                 std::string outfile_final;
                                 BOOST_LOG_TRIVIAL(info) << "start Print::process for partplate "<<index+1 << std::endl;
-#if defined(__linux__) || defined(__LINUX__)
+#if defined(__linux__) || defined(__LINUX__) || defined(__APPLE__)
                                 BOOST_LOG_TRIVIAL(info) << "cli callback mgr started:  "<<g_cli_callback_mgr.m_started << std::endl;
                                 if (g_cli_callback_mgr.is_started()) {
                                     BOOST_LOG_TRIVIAL(info) << "set print's callback to cli_status_callback.";
@@ -7196,7 +7197,7 @@ int CLI::run(int argc, char **argv)
                                     }
                                     else {
                                         BOOST_LOG_TRIVIAL(info) << "plate "<< index+1<< ": load cached data success, go on.";
-#if defined(__linux__) || defined(__LINUX__)
+#if defined(__linux__) || defined(__LINUX__) || defined(__APPLE__)
                                         if (g_cli_callback_mgr.is_started()) {
                                             PrintBase::SlicingStatus slicing_status{69, "Cache data loaded"};
                                             cli_status_callback(slicing_status);
@@ -7332,7 +7333,7 @@ int CLI::run(int argc, char **argv)
                                 //run_post_process_scripts(outfile, print->full_print_config());
                                 BOOST_LOG_TRIVIAL(info) << "Slicing result exported to " << outfile << std::endl;
                                 part_plate->update_slice_result_valid_state(true);
-#if defined(__linux__) || defined(__LINUX__)
+#if defined(__linux__) || defined(__LINUX__) || defined(__APPLE__)
                                 if (g_cli_callback_mgr.is_started()) {
                                     PrintBase::SlicingStatus slicing_status{100, "Slicing finished"};
                                     cli_status_callback(slicing_status);
@@ -7388,7 +7389,7 @@ int CLI::run(int argc, char **argv)
                         finished = true;
                 }//end for partplate
 
-#if defined(__linux__) || defined(__LINUX__)
+#if defined(__linux__) || defined(__LINUX__) || defined(__APPLE__)
                 if (g_cli_callback_mgr.is_started()) {
                     int plate_count = (plate_to_slice== 0)?partplate_list.get_plate_count():1;
                     g_cli_callback_mgr.set_plate_info(0, plate_count);
@@ -7466,7 +7467,7 @@ int CLI::run(int argc, char **argv)
             export_3mf_file = outfile_dir + "/"+export_3mf_file;
         }
 
-#if defined(__linux__) || defined(__LINUX__)
+#if defined(__linux__) || defined(__LINUX__) || defined(__APPLE__)
         if (g_cli_callback_mgr.is_started()) {
             PrintBase::SlicingStatus slicing_status{94, "Generate thumbnails"};
             cli_status_callback(slicing_status);
@@ -8151,7 +8152,7 @@ int CLI::run(int argc, char **argv)
         }
 
 
-#if defined(__linux__) || defined(__LINUX__)
+#if defined(__linux__) || defined(__LINUX__) || defined(__APPLE__)
         if (g_cli_callback_mgr.is_started()) {
             PrintBase::SlicingStatus slicing_status{97, "Exporting 3mf"};
             cli_status_callback(slicing_status);
@@ -8209,7 +8210,7 @@ int CLI::run(int argc, char **argv)
         release_PlateData_list(plate_data_src);
     }
 
-#if defined(__linux__) || defined(__LINUX__)
+#if defined(__linux__) || defined(__LINUX__) || defined(__APPLE__)
     if (g_cli_callback_mgr.is_started()) {
         PrintBase::SlicingStatus slicing_status{100, "All done, Success"};
         cli_status_callback(slicing_status);
