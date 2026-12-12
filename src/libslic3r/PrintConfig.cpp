@@ -5610,6 +5610,16 @@ void PrintConfigDef::init_fff_params()
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionFloat(20));
 
+    def           = this->add("ironing_first_pass_speed", coFloat);
+    def->label    = L("First ironing pass speed");
+    def->category = L("Quality");
+    def->tooltip  = L("The print speed of the first ironing pass.\n\nThe resulting speed is limited by the filament's "
+                      "\"Max volumetric speed\".");
+    def->sidetext = L("mm/s");	// millimeters per second, CIS languages need translation
+    def->min      = 1;
+    def->mode     = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(20));
+
     def           = this->add("ironing_angle", coFloat);
     def->label    = L("Ironing angle offset");
     def->category = L("Quality");
@@ -5626,6 +5636,48 @@ void PrintConfigDef::init_fff_params()
     def->tooltip  = L("Use a fixed absolute angle for ironing.");
     def->mode     = comAdvanced;
     def->set_default_value(new ConfigOptionBool(false));
+
+    def           = this->add("ironing_first_pass", coBool);
+    def->label    = L("First ironing pass");
+    def->category = L("Quality");
+    def->tooltip  = L("Iron each surface twice: a first pass with its own flow, line spacing, speed and angle, then the "
+                      "ironing pass. A fast first pass with little flow can flatten the surface, so the ironing pass only "
+                      "has to finish it.\n\nBoth passes use the ironing pattern, inset and fan speed. The filament's "
+                      "ironing overrides apply to the ironing pass only.");
+    def->mode     = comAdvanced;
+    def->set_default_value(new ConfigOptionBool(false));
+
+    def             = this->add("ironing_first_pass_flow", coPercent);
+    def->label      = L("First pass flow");
+    def->category   = L("Quality");
+    def->tooltip    = L("The amount of material extruded during the first ironing pass, relative to the flow of normal "
+                        "layer height.");
+    def->sidetext   = "%";
+    def->ratio_over = "layer_height";
+    def->min        = 0;
+    def->max        = 100;
+    def->mode       = comAdvanced;
+    def->set_default_value(new ConfigOptionPercent(10));
+
+    def           = this->add("ironing_first_pass_spacing", coFloat);
+    def->label    = L("First pass line spacing");
+    def->category = L("Quality");
+    def->tooltip  = L("The distance between the lines of the first ironing pass.");
+    def->sidetext = L("mm");	// millimeters, CIS languages need translation
+    def->min      = 0;
+    def->max      = 1;
+    def->mode     = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(0.1));
+
+    def           = this->add("ironing_first_pass_angle", coFloat);
+    def->label    = L("First pass angle offset");
+    def->category = L("Quality");
+    def->tooltip  = L("The angle of the first ironing pass's lines, offset from the ironing lines. At 90° the two passes cross.");
+    def->sidetext = u8"°";	// degrees, don't need translation
+    def->min      = 0;
+    def->max      = 359;
+    def->mode     = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(90));
 
     def           = this->add("ironing_expansion", coFloat);
     def->label    = L("Ironing expansion");

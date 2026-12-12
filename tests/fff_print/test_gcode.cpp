@@ -635,6 +635,52 @@ TEST_CASE("Sparse infill only arc fitting emits arcs in the sparse infill alone"
     CHECK(arcs_per_type("disabled").empty());
 }
 
+TEST_CASE("The first ironing pass is printed at its own speed, before the ironing pass", "[GCode]")
+{
+    // 50 and 20 mm/s are F3000 and F1200. Cooling is off, so it does not slow either pass down.
+    const std::string gcode = Test::slice({ Test::cube(20) }, {
+        { "ironing_type",                "topmost" },
+        { "ironing_speed",               20 },
+        { "ironing_first_pass",          1 },
+        { "ironing_first_pass_speed",    50 },
+        { "slow_down_for_layer_cooling", 0 },
+        { "use_relative_e_distances",    1 },
+        { "layer_height",                0.2 },
+    });
+
+    // The feed rate of each extruding move, per ironing block.
+    std::vector<std::vector<double>> blocks;
+    bool   in_ironing = false;
+    double feedrate   = 0.;
+    GCodeReader reader;
+    reader.parse_buffer(gcode, [&](GCodeReader &, const GCodeReader::GCodeLine &line) {
+        if (line.raw().rfind(";TYPE:", 0) == 0) {
+            in_ironing = line.raw().rfind(";TYPE:Ironing", 0) == 0;
+            if (in_ironing)
+                blocks.emplace_back();
+        }
+        if (line.has_f())
+            feedrate = line.f();
+        // With relative E distances, a positive E on an XY move is an extrusion.
+        if (in_ironing && line.cmd_is("G1") && (line.has_x() || line.has_y()) && line.has_e() && line.e() > 0.)
+            blocks.back().push_back(feedrate);
+    });
+
+    REQUIRE_FALSE(blocks.empty());
+    for (size_t i = 0; i < blocks.size(); ++i) {
+        const std::vector<double> &speeds = blocks[i];
+        CAPTURE(i, speeds.size());
+        const auto is_first  = [](double f) { return std::abs(f - 3000.) < 1e-6; };
+        const auto is_ironing = [](double f) { return std::abs(f - 1200.) < 1e-6; };
+        // Every extrusion runs at one of the two speeds, all of the first pass's before the ironing pass's.
+        CHECK(std::all_of(speeds.begin(), speeds.end(), [&](double f) { return is_first(f) || is_ironing(f); }));
+        const auto first_ironing = std::find_if(speeds.begin(), speeds.end(), is_ironing);
+        CHECK(std::count_if(speeds.begin(), first_ironing, is_first) > 0);
+        CHECK(first_ironing != speeds.end());
+        CHECK(std::none_of(first_ironing, speeds.end(), is_first));
+    }
+}
+
 TEST_CASE("Exported moves use the decimal places selected by the G-code precision option, and supports use the standard ones", "[GCode]")
 {
     const bool high_precision = GENERATE(false, true);
