@@ -3357,7 +3357,8 @@ void StatusPanel::update_temp_ctrl(MachineObject *obj)
     }
 
     // support current temp for chamber
-    if (obj->get_printer_series() == PrinterSeries::SERIES_X1)
+    DevConfig* config = obj->GetConfig();
+    if (obj->get_printer_series() == PrinterSeries::SERIES_X1 || config->SupportChamberTempDisplayExplicit())
     {
         m_tempCtrl_chamber->SetCurrTemp(obj->chamber_temp);
     }
@@ -3367,7 +3368,6 @@ void StatusPanel::update_temp_ctrl(MachineObject *obj)
     }
 
     // support edit chamber temp
-    DevConfig* config = obj->GetConfig();
     if (config->SupportChamberEdit())
     {
         m_tempCtrl_chamber->SetReadOnly(false);
@@ -3613,12 +3613,13 @@ void StatusPanel::update_ams(MachineObject *obj)
     }
 
     std::vector<AMSinfo> ext_info;
-    ext_info.clear();
-    for (auto slot : obj->vt_slot) {
-        AMSinfo info;
-        info.parse_ext_info(obj, slot);
-        if (ams_mode == AMSModel::AMS_LITE) info.ext_type = AMSModelOriginType::LITE_EXT;
-        ext_info.push_back(info);
+    if (obj->GetConfig()->SupportExternalSpool()) {
+        for (auto slot : obj->vt_slot) {
+            AMSinfo info;
+            info.parse_ext_info(obj, slot);
+            if (ams_mode == AMSModel::AMS_LITE) info.ext_type = AMSModelOriginType::LITE_EXT;
+            ext_info.push_back(info);
+        }
     }
 
     // must select a current can
