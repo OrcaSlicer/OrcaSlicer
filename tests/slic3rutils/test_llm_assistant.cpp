@@ -1,19 +1,26 @@
 // The Design tab's Assistant (GUI/CAD/Llm*): it reaches the app only through the MCP endpoint, and only by catalog commands.
 
+#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 
 #include "mcp_test_utils.hpp"
+#include "slic3r/GUI/CAD/LlmAgent.hpp"
 #include "slic3r/GUI/CAD/LlmApi.hpp"
 #include "slic3r/GUI/CAD/LlmMcp.hpp"
 #include "slic3r/GUI/CAD/LlmPrompt.hpp"
 #include "slic3r/GUI/CAD/LlmTurn.hpp"
+#include "slic3r/GUI/CommandCatalog.hpp"
+#include "slic3r/GUI/CommandTypes.hpp"
 #include "slic3r/GUI/Mcp/McpHttpServer.hpp"
 #include "slic3r/GUI/Mcp/McpProtocol.hpp"
 
+#include <cstddef>
+#include <functional>
 #include <mutex>
 #include <regex>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace Slic3r::GUI;

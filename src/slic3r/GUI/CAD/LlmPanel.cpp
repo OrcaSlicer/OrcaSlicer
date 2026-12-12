@@ -4,6 +4,7 @@
 #include "slic3r/GUI/CAD/LlmApi.hpp"
 #include "slic3r/GUI/CAD/LlmAgent.hpp"
 #include "slic3r/GUI/CAD/LlmMcp.hpp"
+#include "slic3r/GUI/CommandCatalog.hpp"
 #include "slic3r/GUI/NativeCommands.hpp"
 #include <boost/log/trivial.hpp>
 #include "libslic3r/AppConfig.hpp"
@@ -28,10 +29,18 @@
 #include <wx/image.h>
 #include <wx/stdpaths.h>
 #include <boost/filesystem.hpp>
+#include <boost/filesystem/operations.hpp>
 #include <wx/sizer.h>
 #include <wx/stattext.h>
 #include <wx/textctrl.h>
 #include <cctype>
+#include <memory>
+#include <wx/arrstr.h>
+#include <wx/colour.h>
+#include <wx/dataobj.h>
+#include <wx/font.h>
+#include <wx/types.h>
+#include <wx/utils.h>
 #include <cstddef>
 #include <functional>
 #include <string>
