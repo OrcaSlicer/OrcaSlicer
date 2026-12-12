@@ -1,6 +1,5 @@
 #include "../ClipperUtils.hpp"
 #include "../ExPolygon.hpp"
-#include "Arachne/WallToolPaths.hpp"
 #include "libslic3r/Polygon.hpp"
 #include "libslic3r/Point.hpp"
 #include "libslic3r/Polyline.hpp"
@@ -10,6 +9,7 @@
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/BoundingBox.hpp"
 
+#include "FillConcentric.hpp"
 #include "FillSpiralInset.hpp"
 
 #include <algorithm>
@@ -323,9 +323,16 @@ void FillSpiralInset::_fill_surface_single(const FillParams& params,
         this->spacing = unscale<double>(distance);
     }
 
-    Polygons loops = to_polygons(expolygon);
+    // Orca: a copy, as the chaining below still tests its runs across against the surface.
+    ExPolygons last{expolygon};
+    // Orca: the loops of both edges of a sparse ring meet evenly, not two crowded together in the middle.
+    if (params.density <= 0.9999f && !expolygon.holes.empty()) {
+        last     = concentric_outline(last, min_spacing);
+        distance = concentric_spacing(last, distance);
+    }
 
-    ExPolygons last{std::move(expolygon)};
+    Polygons loops = to_polygons(last);
+
     while (!last.empty()) {
         last = offset2_ex(last, -(distance + min_spacing / 2), +min_spacing / 2);
         append(loops, to_polygons(last));
@@ -362,23 +369,8 @@ void FillSpiralInset::_fill_surface_single(const FillParams& params,
     }
 
     // no rotation is supported for this infill pattern
-    Point   bbox_size   = expolygon.contour.bounding_box().size();
     coord_t min_spacing = scaled<coord_t>(this->spacing);
-
-    coord_t  loops_count = std::max(bbox_size.x(), bbox_size.y()) / min_spacing + 1;
-    Polygons polygons    = offset(expolygon, float(min_spacing) / 2.f);
-
-    double min_nozzle_diameter = *std::min_element(print_config->nozzle_diameter.values.begin(), print_config->nozzle_diameter.values.end());
-    Arachne::WallToolPathsParams input_params;
-    input_params.min_bead_width                = 0.85 * min_nozzle_diameter;
-    input_params.min_feature_size              = 0.25 * min_nozzle_diameter;
-    input_params.wall_transition_length        = 1.0 * min_nozzle_diameter;
-    input_params.wall_transition_angle         = 10;
-    input_params.wall_transition_filter_deviation = 0.25 * min_nozzle_diameter;
-    input_params.wall_distribution_count       = 1;
-
-    Arachne::WallToolPaths wallToolPaths(polygons, min_spacing, min_spacing, loops_count, 0, params.layer_height, input_params);
-    std::vector<Arachne::VariableWidthLines> walls_by_inset = wallToolPaths.getToolPaths();
+    std::vector<Arachne::VariableWidthLines> walls_by_inset = concentric_walls(expolygon, min_spacing, *this->print_config, params.layer_height);
 
     // Open walls are the thin features Arachne fits between the closed ones. They cannot join a
     // spiral, so they go out as they are; leaving them behind is what would put the gaps back.
