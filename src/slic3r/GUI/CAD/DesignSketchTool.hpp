@@ -15,6 +15,7 @@
 #include <cstddef>
 #include <wx/event.h>
 #include <functional>
+#include <map>
 #include <optional>
 #include "libslic3r/Color.hpp"
 #include <math.h>
@@ -643,6 +644,7 @@ public:
     bool try_add_constraints(const std::vector<SketchEntityConstraintDef>& cands);
     // Drop constraint `idx` from the live session and re-solve.
     bool remove_constraint(int idx);
+    void replace_constraint(int i, const SketchEntityConstraintDef& c);
     // The CONSTRAIN bar's commit: try_add_constraints, then the live solve that refreshes dof().
     // Returns the index of the first new constraint, -1 when the batch was rolled back.
     int  constrain_scripted(const std::vector<SketchEntityConstraintDef>& defs);
@@ -672,6 +674,31 @@ public:
     // others, as a Trim or Extend click does. `picked` receives that entity, -1 when none is that
     // close; it is also set when the entity could not be cut.
     bool trim_scripted(const Vec2d& at, double tol, bool extend, int& picked);
+    // Cut the line or arc nearest `at`, within `tol`, in two at the point of it nearest `at` (sketch_split). The first piece
+    // keeps the entity's index, the second is appended: `second` receives its index. `picked` receives the entity picked, -1
+    // when none is that close; it is also set when the entity could not be cut (another type, or `at` on an end). Constraints
+    // that hold of a piece follow it, the cut is one coincident point and the pieces stay one curve. False, changing nothing,
+    // while a gesture or a value field is pending.
+    bool split_scripted(const Vec2d& at, double tol, int& picked, int& second);
+    // Snap to grid: a point a click picks lands on the nearest multiple of `step` mm in the sketch plane, unless an endpoint, a
+    // centre or an axis was snapped to, or Shift is held. Off at start; it stays as set across sketches, and it is no step of
+    // any history. `step` must be > 0; one that is not leaves the setting as it was.
+    bool set_grid_snap(bool on, double step);
+    bool   grid_snap() const { return m_grid_snap; }
+    // Dimension names: with the setting on, a dimension that has a name (sketch_name_dimension) or is bound to an expression is
+    // labelled with it, not with its value. `labels` maps a constraint index to its label and to the value that label stands
+    // for: a label whose constraint has been given another value since (the dimension was retyped) is not shown. Set when a
+    // committed sketch is opened for editing; it follows its constraint when earlier ones are erased, and a session that
+    // starts afresh has none. The setting itself stays as set across sketches.
+    void set_dim_labels(std::map<int, std::pair<std::string, double>> labels) { m_dim_labels = std::move(labels); if (m_show_dim_names) set_show_dim_names(true); }
+    bool has_dim_labels() const { return !m_dim_labels.empty(); }
+    int  dim_label_count() const { return int(m_dim_labels.size()); }
+    bool show_dim_names() const { return m_show_dim_names; }
+    // The label constraint `con`'s dimension shows in place of its value: "" while names are off, when it has none, or when
+    // its value is no longer the one the label stands for.
+    std::string dim_label_for(int con) const;
+    void set_show_dim_names(bool on);   // a reopened sketch has no placed quotes: those it labels get one while the names show
+    double grid_step() const { return m_grid_step; }
     // Move, Rotate, Scale, Array or PolarArray `targets` as the transform gizmo's Confirm does: by
     // `delta` (Move; Array's step), `angle` (Rotate; PolarArray's whole sweep, radians) or `scale`,
     // `count` instances counting the original. About `pivot`, else the targets' centroid, the
@@ -1225,6 +1252,12 @@ private:
     std::vector<Vec2d>  m_points;       // clicks of the in-progress entity / chain
     std::vector<SketchEntity> m_entities; // committed entities of this session
     bool                m_construction{false};
+    bool                m_grid_snap{false};     // clicks land on the grid (set_grid_snap)
+    std::vector<int>    m_label_quotes;            // placed quotes set_show_dim_names() added for labelled constraints
+    bool                m_show_dim_names{false};   // a dimension shows its name or expression, not its value (set_show_dim_names)
+    std::map<int, std::pair<std::string, double>> m_dim_labels;   // constraint index -> (label, the value it stands for)
+    void remap_dim_labels(const std::vector<int>& remap);   // old constraint index -> new (-1 = erased)
+    double              m_grid_step{1.0};       // its step, mm
     int                 m_polygon_sides{6};
     bool                m_polygon_circumscribed{false};
     Vec2d               m_cursor{0,0};

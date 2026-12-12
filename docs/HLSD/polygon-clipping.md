@@ -29,19 +29,19 @@ as for predictable geometry.
 
 ## Vendored Clipper2
 
-`deps_src/clipper2` builds the static target `Clipper2`. It carries six
-changes to the upstream sources that must be carried over when Clipper2 is
-updated. The namespace switch sits at the top of every header and source, the
-other five are marked with `Orca:` comments.
+`deps_src/clipper2` builds the static target `Clipper2` from version 3.0.0 of
+[PolyClipping/Clipper2](https://github.com/PolyClipping/Clipper2). It carries
+two changes to the upstream sources, marked with `Orca:` comments, that must be
+carried over when Clipper2 is updated.
 
-| Change | Files | Why |
+| Change | File | Why |
 | --- | --- | --- |
-| Z build in its own namespace | all headers and sources, `clipper2_z.cpp`, `clipper2_z.hpp` | The library is compiled a second time with `USINGZ` in namespace `Clipper2Lib_Z`, so the 2D and the Z variants link into one binary. |
-| Engine nodes from tbbmalloc | `clipper.engine.h`, `clipper.engine.cpp` | Vertices, active edges, output points and records, local minima and `PolyTree` nodes are allocated one by one. `CLIPPER2_NODE_ALLOCATOR` routes them through `scalable_malloc`, because the default heap does not scale when all slicing threads clip at once. |
-| Concave joins at the edge crossing | `clipper.offset.cpp` | For closed paths, a concave corner is joined at the crossing of the two offset edges when that point lies within half of both adjacent edges. The upstream 3-point loop makes inward offsets of dense curves very slow to union. |
+| Concave joins at the edge crossing | `clipper.offset.cpp` | For closed paths, a concave corner is joined at the crossing of the two offset edges when that point lies within half of both adjacent edges. The upstream 3-point loop makes inward offsets of dense curves very slow to union. Upstream's `NonNegativeInput` only covers growing with round joins. |
 | Rounded arc steps | `clipper.offset.cpp` | Round joins use the rounded number of steps, not the ceiling, which keeps the vertex count of round offsets that the rest of the code is tuned for. |
-| Distinct scan lines | `clipper.engine.cpp` | `Reset()` builds the scan line heap from the distinct y of the local minima in one pass, and `InsertScanline()` skips a y already at the top. Upstream inserts the minima one by one in ascending order, so each climbs to the top of the heap. Scan lines are popped in the same order either way. |
-| No intersection sort for edges in order | `clipper.engine.h`, `clipper.engine.cpp` | `AdjustCurrXAndCopyToSEL()` reports whether the active edges kept their order at the top of the scanbeam, and `BuildIntersectList()` returns before its merge sort when they did. Most scanbeams have no crossing, and the sort was a large part of every boolean on dense support layers. |
+
+`clipper2_z.cpp` and `clipper2_z.hpp` are Orca's own. They compile the library
+a second time with `USINGZ`, its namespace renamed to `Clipper2Lib_Z` by a
+macro, so the 2D and the Z variants link into one binary.
 
 ## ClipperUtils semantics
 
@@ -92,12 +92,15 @@ the output `ExPolygons` differs from the plain call.
   otherwise. Other joins use the smaller of 0.25 and |delta| / 4 for round end
   caps.
 - A single `Polygon` keeps its orientation: a CCW polygon grows with a
-  positive delta, a CW polygon is a hole and shrinks.
+  positive delta, a CW polygon is a hole and shrinks. Clipper2 takes the
+  largest path of a group for an outer contour, however it is wound, so a lone
+  CW polygon is offset with the opposite delta and its result reversed.
 - `Polygons` follow the same rule per path. When every CW path lies strictly
-  inside the bounding box of a CCW path, which is the usual case of contours
-  with their holes, all paths are offset in one Clipper2 group. Otherwise
-  each path is offset on its own and the results are united, with the
-  non-zero rule when growing and the positive rule when shrinking.
+  inside the bounding box of a CCW path and the largest path is CCW, which is
+  the usual case of contours with their holes, all paths are offset in one
+  Clipper2 group. Otherwise each path is offset on its own and the results are
+  united, with the non-zero rule when growing and the positive rule when
+  shrinking.
 - `ExPolygons` and `Surfaces` are offset as one group after the contours are
   oriented CCW and the holes CW, whatever their input orientation.
 - Zero-area paths vanish under a negative offset instead of growing.
@@ -129,7 +132,8 @@ The Z of each output vertex follows these rules:
   crossing edges, the subject edge first.
 
 Clipper2 calls the callback only when it creates an output vertex at an
-intersection, not for every crossing it processes. A callback that records
+intersection, or adds one while splitting or joining paths there, not for every
+crossing it processes. A callback that records
 intersections, like `ClipperZIntersectionVisitor`, therefore sees only those.
 
 The users are:

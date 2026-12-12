@@ -2,7 +2,7 @@
  "commands": [
   {
    "completion": "immediate",
-   "description": "The commands the tool list does not show, each with what it does: the Design tab's (group Design, with the CAD feature on, each under its heading), the menu items that take no arguments (in their places' groups), and the operations plugins offer (group Plugins, `plugin.<plugin>.<name>`). The reply says how to read a command's manual and how to run one. `group` keeps one group's; one whose commands the tool list all shows gives none and a note. The Design tab's CAD commands (sketches, solid and surface features, bodies, measurements) follow by heading; `tool_list {group: \"Design\"}` says what each does and `tool_describe {tool}` gives one's manual. One whose schema has `silent` does what its menu item does when called with no arguments, unless `silent` is true. Document: `design_describe`, `design_import_step`, `design_import_mesh`, `design_set_variable`, `design_commit_to_plate`, `design_new`, `design_export_step`, `design_select`, `design_confirm_tool`, `design_cancel_tool`. Sketch: `sketch_create`, `sketch_project`, `sketch_text`, `sketch_insert_svg`, `sketch_offset`, `sketch_trim`, `sketch_fillet`, `sketch_chamfer`, `sketch_mirror`, `sketch_dimension`, `sketch_constrain`, `sketch_toggle_construction`, `sketch_extend`, `sketch_delete`, `sketch_describe`, `sketch_validate`, `sketch_list_constraints`, `sketch_blend_curve`, `sketch_finish`, `sketch_cancel`, `sketch_edit`, `sketch_draw`, `sketch_select`, `sketch_repair`, `sketch_set_value`, `sketch_transform`, `sketch_pattern`, `sketch_delete_constraint`. Solid: `solid_extrude`, `solid_revolve`, `solid_sweep`, `solid_loft`, `solid_thicken`, `solid_rib`, `solid_boolean`, `solid_hole`, `solid_thread`, `solid_shell`, `solid_split`, `solid_fillet`, `solid_chamfer`, `solid_draft`, `solid_pattern`, `solid_mirror`, `solid_align`, `solid_delete_face`, `solid_list_align_types`. Surface: `surface_extrude`, `surface_revolve`, `surface_loft`, `surface_patch`, `surface_offset`. Construct: `construct_plane`, `construct_axis`, `construct_coordinate_system`, `construct_helix`. Inspect: `design_measure`, `body_mass_properties`, `design_interference`, `body_describe`, `body_section`, `body_compare`. Bodies: `body_transform`, `body_delete`, `body_set`, `body_place`. History: `feature_edit`, `feature_delete`, `feature_describe`, `feature_set_expression`, `feature_move`, `feature_suppress`, `feature_rename`. Menu items, which take no arguments and do what their item of the right-click menu does: `design_rename_selected`, `design_zoom_to_selection`, `sketch_polygon_inscribed`, `sketch_polygon_circumscribed`, `sketch_constrain_selected`.",
+   "description": "The commands the tool list does not show, each with what it does: the Design tab's (group Design, with the CAD feature on, each under its heading), the menu items that take no arguments (in their places' groups), and the operations plugins offer (group Plugins, `plugin.<plugin>.<name>`). The reply says how to read a command's manual and how to run one. `group` keeps one group's; one whose commands the tool list all shows gives none and a note. The Design tab's CAD commands (sketches, solid and surface features, bodies, measurements) follow by heading; `tool_list {group: \"Design\"}` says what each does and `tool_describe {tool}` gives one's manual. One whose schema has `silent` does what its menu item does when called with no arguments, unless `silent` is true. Document: `design_describe`, `design_import_step`, `design_import_mesh`, `design_set_variable`, `design_commit_to_plate`, `design_new`, `design_export_step`, `design_select`, `design_confirm_tool`, `design_cancel_tool`, `design_sheet_rule`. Sketch: `sketch_create`, `sketch_project`, `sketch_text`, `sketch_insert_svg`, `sketch_offset`, `sketch_trim`, `sketch_fillet`, `sketch_chamfer`, `sketch_mirror`, `sketch_dimension`, `sketch_constrain`, `sketch_toggle_construction`, `sketch_extend`, `sketch_delete`, `sketch_describe`, `sketch_validate`, `sketch_list_constraints`, `sketch_blend_curve`, `sketch_finish`, `sketch_cancel`, `sketch_edit`, `sketch_draw`, `sketch_select`, `sketch_repair`, `sketch_set_value`, `sketch_transform`, `sketch_pattern`, `sketch_delete_constraint`, `sketch_name_dimension`, `sketch_split`, `sketch_set_grid_snap`, `sketch_show_dimension_names`. Solid: `solid_extrude`, `solid_revolve`, `solid_sweep`, `solid_loft`, `solid_thicken`, `solid_rib`, `solid_boolean`, `solid_hole`, `solid_thread`, `solid_shell`, `solid_split`, `solid_fillet`, `solid_chamfer`, `solid_draft`, `solid_pattern`, `solid_mirror`, `solid_align`, `solid_delete_face`, `solid_list_align_types`, `solid_sheet_base`, `solid_sheet_flange`, `solid_sheet_contour`, `solid_sheet_hem`, `solid_sheet_unfold`, `solid_sheet_refold`. Surface: `surface_extrude`, `surface_revolve`, `surface_loft`, `surface_patch`, `surface_offset`. Construct: `construct_plane`, `construct_axis`, `construct_coordinate_system`, `construct_helix`, `construct_curve_3d`. Inspect: `design_measure`, `body_mass_properties`, `design_interference`, `body_describe`, `body_section`, `body_compare`, `body_print_check`, `design_show_dimensions`. Bodies: `body_transform`, `body_delete`, `body_set`, `body_place`. History: `feature_edit`, `feature_delete`, `feature_describe`, `feature_set_expression`, `feature_move`, `feature_suppress`, `feature_rename`. Menu items, which take no arguments and do what their item of the right-click menu does: `design_rename_selected`, `design_zoom_to_selection`, `sketch_polygon_inscribed`, `sketch_polygon_circumscribed`, `sketch_constrain_selected`.",
    "destructive": false,
    "group": "Tools and actions",
    "guard": "inspect",
@@ -8484,7 +8484,7 @@
   },
   {
    "completion": "immediate",
-   "description": "The Design document: features, variables with their values, bodies, undo_depth / redo_depth and generation. A feature's bound lists the fields an expression drives; a body gives bbox, where the model has it, source_feature, visible, color, moved, and placement: where the body stands for Commit to Plate and Export STEP (body_place, the Move gizmo, Place on Face), null where the model has it, else three rows of four numbers, the rotation and the translation in mm, in the world frame. commit_mode is the Commit button's mode, assembly or bodies, which design_commit_to_plate uses when given none. selection is what the right-click menu would be built for: its kind, the selection_kind a tool's opening reply gives, and its id (none, face_planar, body_solid, sk_line and the like). picked_plane is the reference plane picked in the view (XY, XZ, YZ), which the next Sketch opens on, and feature_row the selected row of the Feature list, a feature index; each is null when there is none.",
+   "description": "The Design document: features, variables with their values, bodies, undo_depth / redo_depth and generation. A feature's bound lists the fields an expression drives; a body gives bbox, where the model has it, source_feature, visible, color, moved, and placement: where the body stands for Commit to Plate and Export STEP (body_place, the Move gizmo, Place on Face), null where the model has it, else three rows of four numbers, the rotation and the translation in mm, in the world frame. commit_mode is the Commit button's mode, assembly or bodies, which design_commit_to_plate uses when given none. selection is what the right-click menu would be built for: its kind, the selection_kind a tool's opening reply gives, and its id (none, face_planar, body_solid, sk_line and the like). picked_plane is the reference plane picked in the view (XY, XZ, YZ), which the next Sketch opens on, and feature_row the selected row of the Feature list, a feature index; each is null when there is none. feature_warnings, present when a feature rebuilt but not as it says (it lost a face, edge or plane it was built on, or a join did not touch), lists {feature, reason}.",
    "destructive": false,
    "examples": [
     {
@@ -9275,6 +9275,79 @@
    "operations": [],
    "read_only": false,
    "title": "Cancel tool"
+  },
+  {
+   "completion": "immediate",
+   "description": "Set the sheet rule: the thickness, bend radius and K factor of the sheet-metal features made after it. Adds one rule feature and no body. Features already in the design keep the rule they were built with; feature_edit on the rule rebuilds what follows it. Reply: feature_index, bodies.",
+   "destructive": false,
+   "examples": [
+    {
+     "calls": [
+      {
+       "args": {
+        "bend_radius": 3,
+        "k_factor": 0.33,
+        "thickness": 1.5
+       },
+       "tool": "design_sheet_rule"
+      }
+     ],
+     "title": "A 1.5 mm sheet with a 3 mm bend radius"
+    }
+   ],
+   "group": "Design",
+   "guard": "mutate",
+   "has_own_action": false,
+   "heading": "Document",
+   "idempotent": false,
+   "input_schema": {
+    "additionalProperties": false,
+    "properties": {
+     "bend_radius": {
+      "default": null,
+      "description": "inside bend radius; left out, equal to the thickness (mm)",
+      "exclusiveMinimum": 0,
+      "maximum": 1000,
+      "type": [
+       "number",
+       "null"
+      ]
+     },
+     "generation": {
+      "description": "The generation (design_describe, body_describe) the face and edge ids this call passes were read at. Ids expire when a feature rebuilds the model, and a stale id still names a real face or edge: with the generation, a call whose ids were read before the model changed is refused.",
+      "minimum": 0,
+      "type": "integer"
+     },
+     "hem_gap": {
+      "default": 0.01,
+      "description": "gap a hem leaves between its two layers (mm)",
+      "maximum": 100,
+      "minimum": 0,
+      "type": "number"
+     },
+     "k_factor": {
+      "default": 0.44,
+      "description": "neutral-fibre position as a fraction of the thickness, for the flat pattern",
+      "maximum": 1,
+      "minimum": 0,
+      "type": "number"
+     },
+     "thickness": {
+      "default": 2.5,
+      "description": "sheet thickness (mm)",
+      "maximum": 1000,
+      "minimum": 0.001,
+      "type": "number"
+     }
+    },
+    "type": "object"
+   },
+   "key": "design_sheet_rule",
+   "listed": false,
+   "open_world": false,
+   "operations": [],
+   "read_only": false,
+   "title": "Sheet rule"
   },
   {
    "completion": "immediate",
@@ -13122,6 +13195,301 @@
   },
   {
    "completion": "immediate",
+   "description": "Name a committed sketch's dimension, so feature_set_expression can bind it as dim:<name>. index is the constraint's, from sketch_list_constraints {sketch}, which then reports the name and any bound expr. A name is letters, digits and _, not only digits, and unique on the sketch; \"\" removes it. One undo step. Reply: sketch, index, name.",
+   "destructive": false,
+   "examples": [
+    {
+     "calls": [
+      {
+       "args": {
+        "plane": "XY"
+       },
+       "tool": "sketch_create"
+      },
+      {
+       "args": {
+        "p0": [
+         0,
+         0
+        ],
+        "p1": [
+         20,
+         0
+        ],
+        "type": "line"
+       },
+       "tool": "sketch_draw"
+      },
+      {
+       "args": {
+        "refs": [
+         {
+          "entity": 0,
+          "role": "p0"
+         },
+         {
+          "entity": 0,
+          "role": "p1"
+         }
+        ],
+        "type": "distance",
+        "value": 20
+       },
+       "tool": "sketch_dimension"
+      },
+      {
+       "args": {},
+       "tool": "sketch_finish"
+      },
+      {
+       "args": {
+        "index": 1,
+        "name": "width",
+        "sketch": 0
+       },
+       "tool": "sketch_name_dimension"
+      }
+     ],
+     "title": "A line's length named width"
+    }
+   ],
+   "group": "Design",
+   "guard": "mutate",
+   "has_own_action": false,
+   "heading": "Sketch",
+   "idempotent": false,
+   "input_schema": {
+    "additionalProperties": false,
+    "properties": {
+     "generation": {
+      "description": "The generation (design_describe, body_describe) the face and edge ids this call passes were read at. Ids expire when a feature rebuilds the model, and a stale id still names a real face or edge: with the generation, a call whose ids were read before the model changed is refused.",
+      "minimum": 0,
+      "type": "integer"
+     },
+     "index": {
+      "description": "the dimension's index in sketch_list_constraints",
+      "minimum": 0,
+      "type": "integer"
+     },
+     "name": {
+      "description": "\"\" removes the name",
+      "type": "string"
+     },
+     "sketch": {
+      "description": "a committed Sketch feature's index",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "sketch",
+     "index",
+     "name"
+    ],
+    "type": "object"
+   },
+   "key": "sketch_name_dimension",
+   "listed": false,
+   "open_world": false,
+   "operations": [],
+   "read_only": false,
+   "title": "Sketch name dimension"
+  },
+  {
+   "completion": "immediate",
+   "description": "Cut the open sketch's line or arc nearest `at` in two there, as a Split click does. The first piece keeps the entity's index and the second is appended (reply: second). The pieces share the cut as one coincident point and stay one curve (parallel for a line, concentric for an arc); constraints that hold of a piece follow it, and a length or an equal length of the whole is dropped. A pick at an end of the entity, or on a circle or another type, is refused. Reply: entity, second, geometry (both pieces), entities, dof.",
+   "destructive": false,
+   "examples": [
+    {
+     "calls": [
+      {
+       "args": {
+        "plane": "XY"
+       },
+       "tool": "sketch_create"
+      },
+      {
+       "args": {
+        "entities": [
+         {
+          "p0": [
+           -10,
+           0
+          ],
+          "p1": [
+           10,
+           0
+          ],
+          "type": "line"
+         }
+        ]
+       },
+       "tool": "sketch_draw"
+      },
+      {
+       "args": {
+        "at": [
+         4,
+         0
+        ]
+       },
+       "tool": "sketch_split"
+      }
+     ],
+     "title": "A line cut in two at x = 4"
+    }
+   ],
+   "group": "Design",
+   "guard": "mutate",
+   "has_own_action": false,
+   "heading": "Sketch",
+   "idempotent": false,
+   "input_schema": {
+    "additionalProperties": false,
+    "properties": {
+     "at": {
+      "description": "[x, y] in the sketch plane, mm: where to cut; the point of the entity nearest it is the cut",
+      "type": "array"
+     },
+     "generation": {
+      "description": "The generation (design_describe, body_describe) the face and edge ids this call passes were read at. Ids expire when a feature rebuilds the model, and a stale id still names a real face or edge: with the generation, a call whose ids were read before the model changed is refused.",
+      "minimum": 0,
+      "type": "integer"
+     },
+     "tolerance": {
+      "default": 0.05,
+      "description": "how far from `at` the entity may be (mm)",
+      "exclusiveMinimum": 0,
+      "type": "number"
+     }
+    },
+    "required": [
+     "at"
+    ],
+    "type": "object"
+   },
+   "key": "sketch_split",
+   "listed": false,
+   "open_world": false,
+   "operations": [],
+   "read_only": false,
+   "title": "Sketch split"
+  },
+  {
+   "completion": "immediate",
+   "description": "Turn the sketch's snap to grid on or off, and set its step. With it on, a point a click picks in a sketch lands on the nearest multiple of `step` in the sketch plane, unless it snapped to an endpoint, a centre or an axis, or Shift is held. It changes no document and no history, and it stays as set across sketches; sketch_draw and the other commands take exact numbers and are never snapped. `step` left out keeps the step the tool has (1 mm to start with). Reply: grid_snap, step, changed.",
+   "destructive": false,
+   "examples": [
+    {
+     "calls": [
+      {
+       "args": {
+        "enabled": true,
+        "step": 2
+       },
+       "tool": "sketch_set_grid_snap"
+      },
+      {
+       "args": {
+        "enabled": false
+       },
+       "tool": "sketch_set_grid_snap"
+      }
+     ],
+     "title": "The grid on at 2 mm, then off"
+    }
+   ],
+   "group": "Design",
+   "guard": "mutate",
+   "has_own_action": false,
+   "heading": "Sketch",
+   "idempotent": false,
+   "input_schema": {
+    "additionalProperties": false,
+    "properties": {
+     "enabled": {
+      "description": "snap to the grid or not",
+      "type": "boolean"
+     },
+     "generation": {
+      "description": "The generation (design_describe, body_describe) the face and edge ids this call passes were read at. Ids expire when a feature rebuilds the model, and a stale id still names a real face or edge: with the generation, a call whose ids were read before the model changed is refused.",
+      "minimum": 0,
+      "type": "integer"
+     },
+     "step": {
+      "default": null,
+      "description": "the grid's step; left out, the step it has (mm)",
+      "exclusiveMinimum": 0,
+      "type": [
+       "number",
+       "null"
+      ]
+     }
+    },
+    "required": [
+     "enabled"
+    ],
+    "type": "object"
+   },
+   "key": "sketch_set_grid_snap",
+   "listed": false,
+   "open_world": false,
+   "operations": [],
+   "read_only": false,
+   "title": "Sketch grid snap"
+  },
+  {
+   "completion": "immediate",
+   "description": "Label the open sketch's dimensions by their name or expression, or by their value. A dimension of a sketch opened for editing that was named with sketch_name_dimension, or is bound to an expression (feature_set_expression), shows that name, else that expression, in place of its number while this is on; the others keep their value, as does one whose value was retyped since. It changes no document and no history, and it stays as set across sketches. `show` left out is true. Reply: shown, changed, labelled (the dimensions of the open sketch that have a label).",
+   "destructive": false,
+   "examples": [
+    {
+     "calls": [
+      {
+       "args": {
+        "show": true
+       },
+       "tool": "sketch_show_dimension_names"
+      },
+      {
+       "args": {
+        "show": false
+       },
+       "tool": "sketch_show_dimension_names"
+      }
+     ],
+     "title": "Names on, then off"
+    }
+   ],
+   "group": "Design",
+   "guard": "mutate",
+   "has_own_action": false,
+   "heading": "Sketch",
+   "idempotent": false,
+   "input_schema": {
+    "additionalProperties": false,
+    "properties": {
+     "generation": {
+      "description": "The generation (design_describe, body_describe) the face and edge ids this call passes were read at. Ids expire when a feature rebuilds the model, and a stale id still names a real face or edge: with the generation, a call whose ids were read before the model changed is refused.",
+      "minimum": 0,
+      "type": "integer"
+     },
+     "show": {
+      "default": true,
+      "description": "show names and expressions, or values",
+      "type": "boolean"
+     }
+    },
+    "type": "object"
+   },
+   "key": "sketch_show_dimension_names",
+   "listed": false,
+   "open_world": false,
+   "operations": [],
+   "read_only": false,
+   "title": "Sketch dimension names"
+  },
+  {
+   "completion": "immediate",
    "description": "Extrude a committed sketch, one of its loops, a face or a drawn profile into a body. A committed sketch, or one loop of it, extrudes as the Extrude card does; push/pull grows a planar face of a body; a profile drawn here is an explicit closed `profile` (list of [x,y]) or a centred width x height rectangle on `plane`. End conditions match Onshape. Reply: extrude_index, the index of its sketch (-1 for a face), the operation and body used, end, frame.",
    "destructive": false,
    "examples": [
@@ -13701,7 +14069,7 @@
       "type": "string"
      },
      "path": {
-      "description": "feature index of a sketch or a helix, other than the profile",
+      "description": "feature index of a sketch, a 3D curve (construct_curve_3d) or a helix, other than the profile",
       "type": "integer"
      },
      "silent": {
@@ -16204,6 +16572,613 @@
   },
   {
    "completion": "immediate",
+   "description": "Make a base flange: a flat plate of the sheet thickness from a closed sketch, as a new body. The plate grows from the sketch plane along its normal, or the other way with flip. Thickness, bend radius and K factor come from the sheet rule in force (design_sheet_rule). Reply: feature_index, bodies.",
+   "destructive": false,
+   "examples": [
+    {
+     "calls": [
+      {
+       "args": {
+        "plane": "XY"
+       },
+       "tool": "sketch_create"
+      },
+      {
+       "args": {
+        "p0": [
+         0,
+         0
+        ],
+        "p1": [
+         40,
+         20
+        ],
+        "type": "rectangle_2_point"
+       },
+       "tool": "sketch_draw"
+      },
+      {
+       "args": {},
+       "tool": "sketch_finish"
+      },
+      {
+       "args": {
+        "sketch": 0
+       },
+       "tool": "solid_sheet_base"
+      }
+     ],
+     "title": "A 40 x 20 mm sheet plate"
+    }
+   ],
+   "group": "Design",
+   "guard": "mutate",
+   "has_own_action": false,
+   "heading": "Solid",
+   "idempotent": false,
+   "input_schema": {
+    "additionalProperties": false,
+    "properties": {
+     "flip": {
+      "default": false,
+      "description": "grow against the sketch plane's normal",
+      "type": "boolean"
+     },
+     "generation": {
+      "description": "The generation (design_describe, body_describe) the face and edge ids this call passes were read at. Ids expire when a feature rebuilds the model, and a stale id still names a real face or edge: with the generation, a call whose ids were read before the model changed is refused.",
+      "minimum": 0,
+      "type": "integer"
+     },
+     "sketch": {
+      "description": "a committed sketch with a closed profile (sketch_finish's sketch_index)",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "sketch"
+    ],
+    "type": "object"
+   },
+   "key": "solid_sheet_base",
+   "listed": false,
+   "open_world": false,
+   "operations": [],
+   "read_only": false,
+   "title": "Base flange"
+  },
+  {
+   "completion": "immediate",
+   "description": "Bend a flange up from end edges of a sheet body (edge ids from body_describe). height is measured along the outer face and must exceed the bend setback, (radius + thickness) x tan(angle / 2). Several edges make one feature, with the corners of 90 degree flanges closed. Thickness, bend radius and K factor come from the sheet rule in force (design_sheet_rule). Reply: feature_index, bodies.",
+   "destructive": false,
+   "examples": [
+    {
+     "calls": [
+      {
+       "args": {
+        "plane": "XY"
+       },
+       "tool": "sketch_create"
+      },
+      {
+       "args": {
+        "p0": [
+         0,
+         0
+        ],
+        "p1": [
+         40,
+         20
+        ],
+        "type": "rectangle_2_point"
+       },
+       "tool": "sketch_draw"
+      },
+      {
+       "args": {},
+       "tool": "sketch_finish"
+      },
+      {
+       "args": {
+        "sketch": 0
+       },
+       "tool": "solid_sheet_base"
+      },
+      {
+       "args": {
+        "body": 0
+       },
+       "tool": "body_describe"
+      },
+      {
+       "args": {
+        "edges": 3,
+        "generation": {
+         "from_call": 4,
+         "key": "generation"
+        },
+        "height": 15
+       },
+       "tool": "solid_sheet_flange"
+      }
+     ],
+     "title": "A 15 mm flange on one end of a plate"
+    }
+   ],
+   "group": "Design",
+   "guard": "mutate",
+   "has_own_action": false,
+   "heading": "Solid",
+   "idempotent": false,
+   "input_schema": {
+    "additionalProperties": false,
+    "properties": {
+     "angle": {
+      "default": 90,
+      "description": "bend angle (deg)",
+      "maximum": 170,
+      "minimum": 0.001,
+      "type": "number"
+     },
+     "body": {
+      "default": -1,
+      "description": "the sheet body; omit for the last body",
+      "type": "integer"
+     },
+     "edges": {
+      "description": "one end edge id, or an array of ids flanged together in one feature",
+      "type": [
+       "integer",
+       "array"
+      ]
+     },
+     "flip": {
+      "default": false,
+      "description": "bend to the other side of the sheet",
+      "type": "boolean"
+     },
+     "generation": {
+      "description": "The generation (design_describe, body_describe) the face and edge ids this call passes were read at. Ids expire when a feature rebuilds the model, and a stale id still names a real face or edge: with the generation, a call whose ids were read before the model changed is refused.",
+      "minimum": 0,
+      "type": "integer"
+     },
+     "height": {
+      "default": 20,
+      "description": "flange height along its outer face (mm)",
+      "maximum": 100000,
+      "minimum": 0.001,
+      "type": "number"
+     }
+    },
+    "required": [
+     "edges"
+    ],
+    "type": "object"
+   },
+   "key": "solid_sheet_flange",
+   "listed": false,
+   "open_world": false,
+   "operations": [],
+   "read_only": false,
+   "title": "Edge flange"
+  },
+  {
+   "completion": "immediate",
+   "description": "Make a contour flange: a bent sheet from an open chain of sketch lines, as a new body. Every corner of the chain becomes a bend; each line must be longer than its bends take. flip puts the thickness on the other side of the lines. Thickness, bend radius and K factor come from the sheet rule in force (design_sheet_rule). Reply: feature_index, bodies.",
+   "destructive": false,
+   "examples": [
+    {
+     "calls": [
+      {
+       "args": {
+        "plane": "XZ"
+       },
+       "tool": "sketch_create"
+      },
+      {
+       "args": {
+        "entities": [
+         {
+          "p0": [
+           0,
+           0
+          ],
+          "p1": [
+           40,
+           0
+          ],
+          "type": "line"
+         },
+         {
+          "p0": [
+           40,
+           0
+          ],
+          "p1": [
+           40,
+           -30
+          ],
+          "type": "line"
+         }
+        ]
+       },
+       "tool": "sketch_draw"
+      },
+      {
+       "args": {},
+       "tool": "sketch_finish"
+      },
+      {
+       "args": {
+        "sketch": 0,
+        "width": 25
+       },
+       "tool": "solid_sheet_contour"
+      }
+     ],
+     "title": "An L-shaped bent sheet 25 mm wide"
+    }
+   ],
+   "group": "Design",
+   "guard": "mutate",
+   "has_own_action": false,
+   "heading": "Solid",
+   "idempotent": false,
+   "input_schema": {
+    "additionalProperties": false,
+    "properties": {
+     "flip": {
+      "default": false,
+      "description": "put the thickness on the other side of the lines",
+      "type": "boolean"
+     },
+     "generation": {
+      "description": "The generation (design_describe, body_describe) the face and edge ids this call passes were read at. Ids expire when a feature rebuilds the model, and a stale id still names a real face or edge: with the generation, a call whose ids were read before the model changed is refused.",
+      "minimum": 0,
+      "type": "integer"
+     },
+     "sketch": {
+      "description": "a committed sketch holding one open chain of lines",
+      "type": "integer"
+     },
+     "width": {
+      "default": 20,
+      "description": "how far the profile is extruded from the sketch plane (mm)",
+      "maximum": 100000,
+      "minimum": 0.001,
+      "type": "number"
+     }
+    },
+    "required": [
+     "sketch"
+    ],
+    "type": "object"
+   },
+   "key": "solid_sheet_contour",
+   "listed": false,
+   "open_world": false,
+   "operations": [],
+   "read_only": false,
+   "title": "Contour flange"
+  },
+  {
+   "completion": "immediate",
+   "description": "Fold a hem back along one end edge of a sheet body (edge id from body_describe). The sheet folds back on itself leaving the rule's hem gap; length must exceed the fold's outer radius. Thickness, bend radius and K factor come from the sheet rule in force (design_sheet_rule). Reply: feature_index, bodies.",
+   "destructive": false,
+   "examples": [
+    {
+     "calls": [
+      {
+       "args": {
+        "plane": "XY"
+       },
+       "tool": "sketch_create"
+      },
+      {
+       "args": {
+        "p0": [
+         0,
+         0
+        ],
+        "p1": [
+         40,
+         20
+        ],
+        "type": "rectangle_2_point"
+       },
+       "tool": "sketch_draw"
+      },
+      {
+       "args": {},
+       "tool": "sketch_finish"
+      },
+      {
+       "args": {
+        "sketch": 0
+       },
+       "tool": "solid_sheet_base"
+      },
+      {
+       "args": {
+        "body": 0
+       },
+       "tool": "body_describe"
+      },
+      {
+       "args": {
+        "edges": 3,
+        "generation": {
+         "from_call": 4,
+         "key": "generation"
+        },
+        "height": 15
+       },
+       "tool": "solid_sheet_flange"
+      },
+      {
+       "args": {
+        "body": 0
+       },
+       "tool": "body_describe"
+      },
+      {
+       "args": {
+        "edges": 1,
+        "generation": {
+         "from_call": 6,
+         "key": "generation"
+        },
+        "length": 5
+       },
+       "tool": "solid_sheet_hem"
+      }
+     ],
+     "title": "A 5 mm hem on a flange's top edge"
+    }
+   ],
+   "group": "Design",
+   "guard": "mutate",
+   "has_own_action": false,
+   "heading": "Solid",
+   "idempotent": false,
+   "input_schema": {
+    "additionalProperties": false,
+    "properties": {
+     "body": {
+      "default": -1,
+      "description": "the sheet body; omit for the last body",
+      "type": "integer"
+     },
+     "edges": {
+      "description": "the one end edge to hem, an id or an array holding it",
+      "type": [
+       "integer",
+       "array"
+      ]
+     },
+     "generation": {
+      "description": "The generation (design_describe, body_describe) the face and edge ids this call passes were read at. Ids expire when a feature rebuilds the model, and a stale id still names a real face or edge: with the generation, a call whose ids were read before the model changed is refused.",
+      "minimum": 0,
+      "type": "integer"
+     },
+     "length": {
+      "default": 8,
+      "description": "hem length (mm)",
+      "maximum": 100000,
+      "minimum": 0.001,
+      "type": "number"
+     }
+    },
+    "required": [
+     "edges"
+    ],
+    "type": "object"
+   },
+   "key": "solid_sheet_hem",
+   "listed": false,
+   "open_world": false,
+   "operations": [],
+   "read_only": false,
+   "title": "Hem"
+  },
+  {
+   "completion": "immediate",
+   "description": "Unfold a sheet body into its flat pattern. Each bend becomes a strip of angle x (radius + K factor x thickness); cuts made while flat are carried back by solid_sheet_refold. A body with no bends is refused. Called with silent true when no other argument is given. Reply: feature_index, bodies.",
+   "destructive": false,
+   "examples": [
+    {
+     "calls": [
+      {
+       "args": {
+        "plane": "XY"
+       },
+       "tool": "sketch_create"
+      },
+      {
+       "args": {
+        "p0": [
+         0,
+         0
+        ],
+        "p1": [
+         40,
+         20
+        ],
+        "type": "rectangle_2_point"
+       },
+       "tool": "sketch_draw"
+      },
+      {
+       "args": {},
+       "tool": "sketch_finish"
+      },
+      {
+       "args": {
+        "sketch": 0
+       },
+       "tool": "solid_sheet_base"
+      },
+      {
+       "args": {
+        "body": 0
+       },
+       "tool": "body_describe"
+      },
+      {
+       "args": {
+        "edges": 3,
+        "generation": {
+         "from_call": 4,
+         "key": "generation"
+        },
+        "height": 15
+       },
+       "tool": "solid_sheet_flange"
+      },
+      {
+       "args": {
+        "body": 0
+       },
+       "tool": "solid_sheet_unfold"
+      }
+     ],
+     "title": "The flat pattern of a flanged plate"
+    }
+   ],
+   "group": "Design",
+   "guard": "mutate",
+   "has_own_action": false,
+   "heading": "Solid",
+   "idempotent": false,
+   "input_schema": {
+    "additionalProperties": false,
+    "properties": {
+     "body": {
+      "default": -1,
+      "description": "the sheet body; omit for the last body",
+      "type": "integer"
+     },
+     "generation": {
+      "description": "The generation (design_describe, body_describe) the face and edge ids this call passes were read at. Ids expire when a feature rebuilds the model, and a stale id still names a real face or edge: with the generation, a call whose ids were read before the model changed is refused.",
+      "minimum": 0,
+      "type": "integer"
+     }
+    },
+    "type": "object"
+   },
+   "key": "solid_sheet_unfold",
+   "listed": false,
+   "open_world": false,
+   "operations": [],
+   "read_only": false,
+   "title": "Unfold"
+  },
+  {
+   "completion": "immediate",
+   "description": "Fold an unfolded sheet body back, with the cuts made while it was flat. unfold names the Unfold feature to reverse (design_describe's features[].index). Reply: feature_index, bodies.",
+   "destructive": false,
+   "examples": [
+    {
+     "calls": [
+      {
+       "args": {
+        "plane": "XY"
+       },
+       "tool": "sketch_create"
+      },
+      {
+       "args": {
+        "p0": [
+         0,
+         0
+        ],
+        "p1": [
+         40,
+         20
+        ],
+        "type": "rectangle_2_point"
+       },
+       "tool": "sketch_draw"
+      },
+      {
+       "args": {},
+       "tool": "sketch_finish"
+      },
+      {
+       "args": {
+        "sketch": 0
+       },
+       "tool": "solid_sheet_base"
+      },
+      {
+       "args": {
+        "body": 0
+       },
+       "tool": "body_describe"
+      },
+      {
+       "args": {
+        "edges": 3,
+        "generation": {
+         "from_call": 4,
+         "key": "generation"
+        },
+        "height": 15
+       },
+       "tool": "solid_sheet_flange"
+      },
+      {
+       "args": {
+        "body": 0
+       },
+       "tool": "solid_sheet_unfold"
+      },
+      {
+       "args": {
+        "unfold": 3
+       },
+       "tool": "solid_sheet_refold"
+      }
+     ],
+     "title": "A flat pattern folded back"
+    }
+   ],
+   "group": "Design",
+   "guard": "mutate",
+   "has_own_action": false,
+   "heading": "Solid",
+   "idempotent": false,
+   "input_schema": {
+    "additionalProperties": false,
+    "properties": {
+     "body": {
+      "default": -1,
+      "description": "the sheet body; omit for the last body",
+      "type": "integer"
+     },
+     "generation": {
+      "description": "The generation (design_describe, body_describe) the face and edge ids this call passes were read at. Ids expire when a feature rebuilds the model, and a stale id still names a real face or edge: with the generation, a call whose ids were read before the model changed is refused.",
+      "minimum": 0,
+      "type": "integer"
+     },
+     "unfold": {
+      "description": "the feature index of the Unfold to fold back",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "unfold"
+    ],
+    "type": "object"
+   },
+   "key": "solid_sheet_refold",
+   "listed": false,
+   "open_world": false,
+   "operations": [],
+   "read_only": false,
+   "title": "Refold"
+  },
+  {
+   "completion": "immediate",
    "description": "Extrude a sketch wire with no end caps -> an open sheet body. A rejected rebuild is reported in the reply: ok is false or error is not empty.",
    "destructive": false,
    "examples": [
@@ -17485,6 +18460,74 @@
   },
   {
    "completion": "immediate",
+   "description": "A 3D curve through points in space: a polyline or a spline, for solid_sweep to follow. Points are relative to the modeling origin (design_describe), as every coordinate of a command is, so a replay builds the same part on another printer. It makes no body. One undo step. Reply: feature_index, bodies.",
+   "destructive": false,
+   "examples": [
+    {
+     "calls": [
+      {
+       "args": {
+        "points": [
+         [
+          0,
+          0,
+          0
+         ],
+         [
+          0,
+          0,
+          30
+         ]
+        ]
+       },
+       "tool": "construct_curve_3d"
+      }
+     ],
+     "title": "A straight path 30 mm up"
+    }
+   ],
+   "group": "Design",
+   "guard": "mutate",
+   "has_own_action": false,
+   "heading": "Construct",
+   "idempotent": false,
+   "input_schema": {
+    "additionalProperties": false,
+    "properties": {
+     "closed": {
+      "default": false,
+      "description": "join the last point to the first",
+      "type": "boolean"
+     },
+     "generation": {
+      "description": "The generation (design_describe, body_describe) the face and edge ids this call passes were read at. Ids expire when a feature rebuilds the model, and a stale id still names a real face or edge: with the generation, a call whose ids were read before the model changed is refused.",
+      "minimum": 0,
+      "type": "integer"
+     },
+     "points": {
+      "description": "two or more [x, y, z], mm, in order",
+      "type": "array"
+     },
+     "smooth": {
+      "default": false,
+      "description": "a spline through the points, not straight segments",
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "points"
+    ],
+    "type": "object"
+   },
+   "key": "construct_curve_3d",
+   "listed": false,
+   "open_world": false,
+   "operations": [],
+   "read_only": false,
+   "title": "3D Curve"
+  },
+  {
+   "completion": "immediate",
    "description": "Measure two refs, on one body or two: distance, closest points, angle and the gap between parallel faces. distance is between their representative points (a face's centroid, an edge's middle, an axis's middle); min_distance comes with closest_a and closest_b; angle_deg when both have a direction; parallel_gap across two parallel planar faces.",
    "destructive": false,
    "examples": [
@@ -18174,6 +19217,132 @@
    "operations": [],
    "read_only": true,
    "title": "Body compare"
+  },
+  {
+   "completion": "immediate",
+   "description": "How a body would print: height, footprint, bed contact, overhang area and the largest overhang levels. Measured on the display mesh where the body is placed (body_place), with Z up; the model is not changed. A face leaning more than overhang_angle from vertical overhangs; a flat face at the lowest z is bed contact instead. rotate tries an orientation first. overhang_levels lists up to six, largest first, z above the lowest point and min/max in world x, y. Reply: body, height_mm, footprint_mm, bed_contact_mm2, overhang_mm2, overhang_pct, overhang_angle, overhang_levels, solids, warnings.",
+   "destructive": false,
+   "examples": [
+    {
+     "calls": [
+      {
+       "args": {
+        "distance": 5,
+        "height": 20,
+        "width": 20
+       },
+       "tool": "solid_extrude"
+      },
+      {
+       "args": {},
+       "tool": "body_print_check"
+      }
+     ],
+     "title": "A plate's bed contact and overhangs"
+    }
+   ],
+   "group": "Design",
+   "guard": "mutate",
+   "has_own_action": false,
+   "heading": "Inspect",
+   "idempotent": true,
+   "input_schema": {
+    "additionalProperties": false,
+    "properties": {
+     "body": {
+      "default": 0,
+      "description": "body index (design_describe)",
+      "minimum": 0,
+      "type": "integer"
+     },
+     "generation": {
+      "description": "The generation (design_describe, body_describe) the face and edge ids this call passes were read at. Ids expire when a feature rebuilds the model, and a stale id still names a real face or edge: with the generation, a call whose ids were read before the model changed is refused.",
+      "minimum": 0,
+      "type": "integer"
+     },
+     "overhang_angle": {
+      "default": 45,
+      "description": "from vertical (deg)",
+      "exclusiveMinimum": 0,
+      "maximum": 90,
+      "type": "number"
+     },
+     "rotate": {
+      "default": null,
+      "description": "[rx, ry, rz] degrees, a trial turn about the body's centre, X then Y then Z",
+      "type": [
+       "array",
+       "null"
+      ]
+     }
+    },
+    "type": "object"
+   },
+   "key": "body_print_check",
+   "listed": false,
+   "open_world": false,
+   "operations": [],
+   "read_only": true,
+   "title": "Print check"
+  },
+  {
+   "completion": "immediate",
+   "description": "Draw the dimensions of the selected body, or of every body, over the viewport, or hide them. The overall size and the diameter of every hole and shaft and the radius of every fillet and round, read off the shape as a drawing office puts them on a part, for an imported body as well. It changes no document and no history. Showing them where the design has no body is refused (precondition). `show` left out is true. Reply: shown, changed, quotes (how many are drawn).",
+   "destructive": false,
+   "examples": [
+    {
+     "calls": [
+      {
+       "args": {
+        "distance": 5,
+        "height": 20,
+        "width": 20
+       },
+       "tool": "solid_extrude"
+      },
+      {
+       "args": {
+        "show": true
+       },
+       "tool": "design_show_dimensions"
+      },
+      {
+       "args": {
+        "show": false
+       },
+       "tool": "design_show_dimensions"
+      }
+     ],
+     "title": "A plate dimensioned, then not"
+    }
+   ],
+   "group": "Design",
+   "guard": "mutate",
+   "has_own_action": false,
+   "heading": "Inspect",
+   "idempotent": false,
+   "input_schema": {
+    "additionalProperties": false,
+    "properties": {
+     "generation": {
+      "description": "The generation (design_describe, body_describe) the face and edge ids this call passes were read at. Ids expire when a feature rebuilds the model, and a stale id still names a real face or edge: with the generation, a call whose ids were read before the model changed is refused.",
+      "minimum": 0,
+      "type": "integer"
+     },
+     "show": {
+      "default": true,
+      "description": "draw the dimensions, or hide them",
+      "type": "boolean"
+     }
+    },
+    "type": "object"
+   },
+   "key": "design_show_dimensions",
+   "listed": false,
+   "open_world": false,
+   "operations": [],
+   "read_only": false,
+   "title": "Show dimensions"
   },
   {
    "completion": "immediate",
@@ -19076,7 +20245,7 @@
       "type": "integer"
      },
      "field": {
-      "description": "a numeric field of feature_describe's params, e.g. width, distance, hole_diameter, thread_diameter",
+      "description": "a numeric field of feature_describe's params, e.g. width, distance, hole_diameter, thread_diameter; on a sketch, dim:<index> or dim:<name> (sketch_name_dimension)",
       "type": "string"
      },
      "generation": {
