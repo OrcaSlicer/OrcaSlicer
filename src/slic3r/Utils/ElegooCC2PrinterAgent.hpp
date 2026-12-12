@@ -132,6 +132,8 @@ public:
     FilamentSyncMode get_filament_sync_mode() const override { return FilamentSyncMode::pull; }
     // Runs on the GUI thread and returns within about three seconds.
     bool fetch_filament_info(std::string dev_id, FilamentSyncMode sync_mode = FilamentSyncMode::pull) override;
+    // The ElegooLink panel, the same page the Device tab shows without printer agents.
+    std::string get_printer_web_url(const std::string& dev_id) const override;
 
 private:
     std::mutex m_mutex;

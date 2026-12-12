@@ -5,6 +5,7 @@
 #include "IPrinterAgent.hpp"
 #include "MqttWebSocketClient.hpp"
 #include "NetworkAgentFactory.hpp"
+#include "PrintHost.hpp"
 #include "bambu_networking.hpp"
 #include "libslic3r/AppConfig.hpp"
 #include "libslic3r/Config.hpp"
@@ -567,6 +568,19 @@ bool ElegooCC2PrinterAgent::fetch_filament_info(std::string dev_id, FilamentSync
     if (obj)
         mark_snapshot_failed(*obj);
     return false;
+}
+
+std::string ElegooCC2PrinterAgent::get_printer_web_url(const std::string& dev_id) const
+{
+    PresetBundle* preset_bundle = GUI::wxGetApp().preset_bundle;
+    if (!preset_bundle)
+        return {};
+    Preset& printer     = preset_bundle->printers.get_edited_preset();
+    const auto model_id = printer_model_id(printer, preset_bundle);
+    // Only for the printer the edited preset points at, so the panel never gets another printer's access code.
+    if (!model_id || !resolve_target(printer.config, *model_id, dev_id))
+        return {};
+    return PrintHost::get_print_host_webui(&printer.config);
 }
 
 } // namespace Slic3r

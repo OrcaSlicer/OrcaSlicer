@@ -85,6 +85,8 @@ the cloud agent, a direct LAN connection, or both.
 
 The Device sidebar shows a web interface only when the selected printer's agent returns a URL.
 Moonraker returns the connected host and scheme, including the connection port when present.
+The Elegoo Centauri Carbon 2 agent returns the ElegooLink panel of the printer the edited preset
+points at, the same page the legacy Device tab loads.
 
 ### `ICloudServiceAgent`
 
