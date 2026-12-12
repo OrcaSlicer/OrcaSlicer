@@ -47,6 +47,7 @@
 #include "ConfigManipulation.hpp"
 #include "OptionsGroup.hpp"
 #include "OptionStateRegistry.hpp"
+#include "SettingsPageSwitch.hpp"
 #include "Operations/Outcome.hpp"
 #include "libslic3r/Preset.hpp"
 //BBS: GUI refactor
@@ -330,8 +331,7 @@ protected:
     std::optional<ConfigOptionStrings> m_cache_printer_plugins;
 
 
-	bool				m_page_switch_running = false;
-	bool				m_page_switch_planned = false;
+    SettingsPageSwitch m_page_switch;
 
     bool				m_is_timelapse_wipe_tower_already_prompted = false;
 

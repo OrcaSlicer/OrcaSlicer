@@ -336,16 +336,10 @@ void Tab::create_page_tree()
             m_tabctrl->SetFocus();
 #endif
             if (!m_disable_tree_sel_changed_event && !m_pages.empty()) {
-                if (m_page_switch_running)
-                    m_page_switch_planned = true;
-                else {
-                    m_page_switch_running = true;
-                    do {
-                        m_page_switch_planned = false;
-                        m_tabctrl->Update();
-                    } while (this->tree_sel_change_delayed(event));
-                    m_page_switch_running = false;
-                }
+                m_page_switch.run(m_active_page, [&] {
+                    m_tabctrl->Update();
+                    return tree_sel_change_delayed(event);
+                });
             }
         });
 
@@ -8721,7 +8715,7 @@ bool Tab::tree_sel_change_delayed(wxCommandEvent& event)
             //TODO: remove this call currently, after refactor, there is Paint event in the queue
             //this call will cause OnPaint immediately, which will cause crash
             //wxCheckForInterrupt(m_tabctrl);
-            if (m_page_switch_planned)
+            if (m_page_switch.pending())
                 throw UIBuildCanceled();
 #else // WIN32
             (void)this; // silence warning
