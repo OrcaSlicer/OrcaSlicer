@@ -1,5 +1,6 @@
 cmake_minimum_required(VERSION 3.10)
-project(Clipper2 VERSION 1.5.2 LANGUAGES C CXX)
+# https://github.com/PolyClipping/Clipper2
+project(Clipper2 VERSION 3.0.0 LANGUAGES C CXX)
 
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 set(CMAKE_CXX_STANDARD 17)
@@ -36,8 +37,15 @@ target_include_directories(Clipper2
   PUBLIC Clipper2Lib/include
 )
 
+# Keep the output independent of fused multiply-adds (see CLIPPER2_NO_FP_CONTRACT).
+target_compile_options(Clipper2 PRIVATE $<$<COMPILE_LANG_AND_ID:CXX,GNU>:-ffp-contract=off>)
+
 if (WIN32)
-  target_compile_options(Clipper2 PRIVATE /W4 /WX)
+  if (MSVC AND NOT CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+    target_compile_options(Clipper2 PRIVATE /W4 /WX)
+  elseif (CMAKE_CXX_COMPILER_ID STREQUAL "Clang" AND CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC")
+    target_compile_options(Clipper2 PRIVATE /W4)
+  endif()
 else()
   target_compile_options(Clipper2 PRIVATE -Wall -Wextra -Wpedantic -Werror)
   target_link_libraries(Clipper2 PUBLIC -lm)

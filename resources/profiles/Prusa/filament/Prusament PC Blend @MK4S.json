@@ -1,0 +1,69 @@
+{
+    "type": "filament",
+    "name": "Prusament PC Blend @MK4S",
+    "inherits": "fdm_filament_pc",
+    "from": "system",
+    "setting_id": "PnkaoPoBRavoeMJm",
+    "filament_id": "OFvDbkFq",
+    "instantiation": "true",
+    "include": [
+        "fdm_filament_template_nextruder_pet"
+    ],
+    "close_fan_the_first_x_layers": "4",
+    "compatible_printers": [
+        "Prusa MK4S 0.25 nozzle",
+        "Prusa MK4S 0.3 nozzle",
+        "Prusa MK4S 0.4 nozzle",
+        "Prusa MK4S MMU3 0.4 nozzle",
+        "Prusa MK4S 0.5 nozzle"
+    ],
+    "fan_cooling_layer_time": "30",
+    "fan_max_speed": "12",
+    "fan_min_speed": "12",
+    "filament_cost": [
+        "51.53"
+    ],
+    "filament_density": [
+        "1.22"
+    ],
+    "filament_end_gcode": [
+        "; Filament-specific end gcode"
+    ],
+    "filament_max_volumetric_speed": [
+        "12"
+    ],
+    "filament_minimal_purge_on_wipe_tower": "35",
+    "filament_notes": [
+        ""
+    ],
+    "filament_spool_weight": [
+        "278"
+    ],
+    "filament_start_gcode": [
+        "{if printer_notes!~/.*(MK4IS|XLIS|MK4S|MK3.9S|COREONE).*/}\nM900 K{if nozzle_diameter[filament_extruder_id]==0.4}0.07{elsif nozzle_diameter[filament_extruder_id]==0.3}0.09{elsif nozzle_diameter[filament_extruder_id]==0.35}0.08{elsif nozzle_diameter[filament_extruder_id]==0.6}0.04{elsif nozzle_diameter[filament_extruder_id]==0.5}0.05{elsif nozzle_diameter[filament_extruder_id]==0.8}0.02{else}0{endif} ; Legacy LA\n{else}\nM572 S{if nozzle_diameter[filament_extruder_id]==0.4}0.05{elsif nozzle_diameter[filament_extruder_id]==0.5}0.035{elsif nozzle_diameter[filament_extruder_id]==0.6}0.025{elsif nozzle_diameter[filament_extruder_id]==0.8}0.016{elsif nozzle_diameter[filament_extruder_id]==0.25}0.14{elsif nozzle_diameter[filament_extruder_id]==0.3}0.09{else}0{endif} ; Pressure advance\n{endif}\n\nM142 S45 ; set heatbreak target temp"
+    ],
+    "filament_type": [
+        "PC"
+    ],
+    "filament_vendor": [
+        "Prusa Polymers"
+    ],
+    "hot_plate_temp": [
+        "115"
+    ],
+    "hot_plate_temp_initial_layer": [
+        "110"
+    ],
+    "nozzle_temperature": [
+        "275"
+    ],
+    "nozzle_temperature_initial_layer": [
+        "275"
+    ],
+    "overhang_fan_speed": "20",
+    "slow_down_layer_time": "10",
+    "slow_down_min_speed": "15",
+    "filament_z_hop": [
+        "0.2"
+    ]
+}

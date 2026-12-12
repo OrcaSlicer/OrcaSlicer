@@ -3,6 +3,11 @@
 #include "../GUI/DeviceManager.hpp"
 #include "../GUI/Jobs/PrintJob.hpp"
 #include "slic3r/GUI/Jobs/Worker.hpp"
+#include "libslic3r/PrintConfig.hpp"
+#include <string>
+#include <memory>
+#include <wx/string.h>
+#include <vector>
 
 namespace Slic3r {
 
@@ -20,7 +25,7 @@ public:
     int                                extruder_id = 0;
     int                                ams_id = 0;
     int                                slot_id = 0;
-    float                              nozzle_diameter;
+    float                              nozzle_diameter = 0.0f;
     ExtruderType                       extruder_type{ExtruderType::etDirectDrive};
     NozzleVolumeType                   nozzle_volume_type;
     Calib_Params                       params;
@@ -39,6 +44,9 @@ class CalibUtils
 public:
     CalibUtils(){};
     static std::unique_ptr<Worker> print_worker;
+
+    // The progress indicator's controls must still be alive when this runs.
+    static void stop_print_worker();
 
     static CalibMode get_calib_mode_by_name(const std::string name, int &cali_stage);
 
@@ -94,6 +102,9 @@ extern void get_tray_ams_and_slot_id(MachineObject* obj, int in_tray_id, int &am
 
 extern void get_default_k_n_value(const std::string &filament_id, float &k, float &n);
 extern wxString get_nozzle_volume_type_name(NozzleVolumeType type);
+
+extern void update_speed_parameter(const std::string &key);
+extern std::vector<double> generate_max_speed_parameter_value(const std::string &key, float line_width, float layer_height, bool linear, int pass);
 
 }
 }

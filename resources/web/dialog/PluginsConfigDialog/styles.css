@@ -1,0 +1,124 @@
+/* Buttons (ButtonStyleRegular/ButtonStyleConfirm/ButtonTypeChoice), scrollbars (.thin-scroll) and
+   the theme (data-orca-theme, stamped by the host) come from global.css, the only shared sheet
+   index.html links. This file only carries what is unique to this page: the base layout below,
+   the new page chrome, and the config-related rules ported from PluginsDialog/styles.css (its
+   Config tab uses the same classes).
+*/
+
+/* Page base layout: global.css sets no html/body rules, and this dialog is resizable/maximizable. */
+html,
+body {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  font-family: sans-serif;
+  font-size: 15px;
+  background: var(--bg-color);
+  color: var(--fg-color-label);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.page {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  gap: var(--window-padding);
+  padding: var(--window-padding);
+}
+
+.page-header { flex: 0 0 auto; }
+
+.page-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+/* ---- Ported from resources/web/dialog/PluginsDialog/styles.css (Config tab) ---- */
+
+.detail-empty {
+  padding: 18px 8px;
+  color: var(--dimmed-color);
+}
+
+.config-layout {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 10px;
+  height: 100%;
+  box-sizing: border-box;
+  flex: 1 1 auto;
+}
+
+.config-view {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.config-error {
+  padding: 6px 8px;
+  border-radius: 4px;
+  background: var(--tone-orange-12);
+  color: var(--tone-orange);
+  font-size: 12px;
+}
+
+.config-editor {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.config-custom {
+  flex: 1;
+  width: 100%;
+  border: 1px solid var(--border-color);
+  border-radius: 4px;
+  background: var(--bg-color);
+}
+
+.config-view-footer {
+  display: flex;
+  flex-direction: column; /* Use validation text above buttons so it will not ellipsized */
+  gap: 8px;
+}
+
+.config-actions {
+  display: flex;
+  gap: 8px;
+  width: 100%;
+}
+
+.config-actions > button {
+  margin: 0; /* removes margin from ButtonTypeChoice */
+}
+
+/* Footer status bar: single-line, fixed-height strip mirroring PluginsDialog's. */
+.status-bar {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  max-height: var(--statusbar-height);
+  min-height: var(--statusbar-height);
+  padding: 6px 14px;
+  box-sizing: border-box;
+  border-top: 1px solid var(--border-color);
+  color: var(--fg-color-label);
+}
+
+.status-text {
+  min-width: 0;
+  /* truncate */ overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+
+.status-bar.level-success { --level: var(--tone-green)   }
+.status-bar.level-warn    { --level: var(--tone-orange)  }
+.status-bar.level-error   { --level: var(--tone-red)     }
+.status-bar.level-info    { --level: var(--tone-inactive)}
+.status-text { color: var(--level, inherit); }

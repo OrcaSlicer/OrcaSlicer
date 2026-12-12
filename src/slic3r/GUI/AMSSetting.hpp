@@ -12,17 +12,29 @@
 #include "Widgets/CheckBox.hpp"
 
 #include "slic3r/GUI/DeviceCore/DevFilaAmsSetting.h"
+#include <wx/anybutton.h>
+#include <wx/checklst.h>
+#include <wx/gdicmn.h>
+#include <wx/dialog.h>
+#include <string>
+#include <wx/event.h>
+#include <wx/panel.h>
+#include <wx/sizer.h>
+#include <memory>
+#include <map>
 
 #define AMS_SETTING_DEF_COLOUR wxColour(255, 255, 255)
 #define AMS_SETTING_GREY800 wxColour(50, 58, 61)
-#define AMS_SETTING_GREY700 wxColour(107, 107, 107)
+#define AMS_SETTING_GREY700 wxColour(54, 54, 54) // #363636
 #define AMS_SETTING_GREY200 wxColour(248, 248, 248)
-#define AMS_SETTING_BODY_WIDTH FromDIP(380)
+#define AMS_SETTING_BODY_WIDTH FromDIP(370)
 #define AMS_SETTING_BUTTON_SIZE wxSize(FromDIP(150), FromDIP(24))
 #define AMS_F1_SUPPORT_INSERTION_UPDATE_DEFAULT std::string("00.00.07.89")
 
 class AnimaIcon;
 class ComboBox;
+class LabeledCheckBox;
+
 namespace Slic3r { namespace GUI {
 
 class AMSSettingTypePanel;
@@ -70,27 +82,23 @@ protected:
 
     wxPanel *     m_panel_body;
     wxPanel*      m_panel_Insert_material;
-    CheckBox *    m_checkbox_Insert_material_auto_read;
-    wxStaticText *m_title_Insert_material_auto_read;
+    LabeledCheckBox* m_checkbox_Insert_material_auto_read;
     Label* m_tip_Insert_material_line1;
     Label* m_tip_Insert_material_line2;
     Label* m_tip_Insert_material_line3;
 
-    CheckBox *    m_checkbox_starting_auto_read;
+    LabeledCheckBox* m_checkbox_starting_auto_read;
     wxStaticText *m_title_starting_auto_read;
     Label* m_tip_starting_line1;
     Label* m_tip_starting_line2;
 
-    CheckBox *    m_checkbox_remain;
-    wxStaticText *m_title_remain;
+    LabeledCheckBox* m_checkbox_remain;
     Label* m_tip_remain_line1;
 
-    CheckBox* m_checkbox_switch_filament;
-    wxStaticText* m_title_switch_filament;
+    LabeledCheckBox* m_checkbox_switch_filament;
     Label* m_tip_switch_filament_line1;
 
-    CheckBox* m_checkbox_air_print;
-    wxStaticText* m_title_air_print;
+    LabeledCheckBox* m_checkbox_air_print;
     Label* m_tip_air_print_line;
 
     wxStaticText *m_tip_ams_img;
@@ -110,7 +118,7 @@ public:
     ~AMSSettingTypePanel();
 
 public:
-    void Update(const MachineObject* obj);
+    void UpdateInfo(const MachineObject* obj);
 
 private:
     void CreateGui();
@@ -120,7 +128,7 @@ private:
     std::weak_ptr<DevAmsSystemFirmwareSwitch> m_ams_firmware_switch;
 
     int m_ams_firmware_current_idx{ -1 };
-    std::unordered_map<int, DevAmsSystemFirmwareSwitch::DevAmsSystemFirmware> m_ams_firmwares;
+    std::map<int, DevAmsSystemFirmwareSwitch::DevAmsSystemFirmware> m_ams_firmwares;
 
     // widgets
     AMSSetting*     m_setting_dlg;
@@ -129,6 +137,7 @@ private:
     AnimaIcon*      m_switching_icon;
 };
 
+// Orca: the firmware AMS-reorder ("Arrange AMS Order") panel is intentionally not shipped.
 #if 0
 class AMSSettingArrangeAMSOrder : public wxPanel
 {

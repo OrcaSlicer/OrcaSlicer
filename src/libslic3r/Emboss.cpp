@@ -1,12 +1,34 @@
+#include <cmath>
+#include <cassert>
+#include <algorithm>
+#include <functional>
+#include <iterator>
+#include <cstdint>
+#include <memory>
+#include <cstdio>
+#include <cctype>
+#include <limits>
+#include <math.h>
+#include <Eigen/Geometry>
+#include <Eigen/Core>
 #include <numeric>
 #include "Emboss.hpp"
+#include <optional>
 #include <stdio.h>
-#include <numeric>
 #include <cstdlib>
 #include <boost/nowide/convert.hpp>
 #include <boost/log/trivial.hpp>
 #include <ClipperUtils.hpp> // union_ex + for boldness(polygon extend(offset))
+#include "ExPolygon.hpp"
+#include <vector>
+#include "AABBTreeIndirect.hpp"
+#include <utility>
+#include "EmbossShape.hpp"
+#include <string>
 #include "IntersectionPoints.hpp"
+#include "Polygon.hpp"
+#include "TextConfiguration.hpp"
+#include "Point.hpp"
 
 #define STB_TRUETYPE_IMPLEMENTATION // force following include to generate implementation
 #include "imgui/imstb_truetype.h" // stbtt_fontinfo
@@ -20,6 +42,7 @@
 #include "libslic3r/AABBTreeLines.hpp" // search structure for found close points
 #include "libslic3r/Line.hpp"
 #include "libslic3r/BoundingBox.hpp"
+#include <sstream>
 
 // Experimentaly suggested ration of font ascent by multiple fonts
 // to get approx center of normal text line
@@ -404,18 +427,89 @@ bool Emboss::divide_segments_for_close_point(ExPolygons &expolygons, double dist
     return true;
 }
 
+// Clipper1's CleanPolygon(): removes vertices closer than `distance` to a neighbour or to the line through their neighbours.
+static void clean_polygon(Points &points, double distance)
+{
+    auto points_are_close = [](const Point &a, const Point &b, double dist2) {
+        const double dx = double(a.x() - b.x()), dy = double(a.y() - b.y());
+        return dx * dx + dy * dy <= dist2;
+    };
+    auto distance_from_line2 = [](const Point &pt, const Point &ln1, const Point &ln2) {
+        const double A = double(ln1.y() - ln2.y());
+        const double B = double(ln2.x() - ln1.x());
+        const double C = A * pt.x() + B * pt.y() - (A * ln1.x() + B * ln1.y());
+        return (C * C) / (A * A + B * B);
+    };
+    auto slopes_near_collinear = [&distance_from_line2](const Point &pt1, const Point &pt2, const Point &pt3, double dist2) {
+        if (std::abs(pt1.x() - pt2.x()) > std::abs(pt1.y() - pt2.y())) {
+            if ((pt1.x() > pt2.x()) == (pt1.x() < pt3.x()))
+                return distance_from_line2(pt1, pt2, pt3) < dist2;
+            if ((pt2.x() > pt1.x()) == (pt2.x() < pt3.x()))
+                return distance_from_line2(pt2, pt1, pt3) < dist2;
+            return distance_from_line2(pt3, pt1, pt2) < dist2;
+        }
+        if ((pt1.y() > pt2.y()) == (pt1.y() < pt3.y()))
+            return distance_from_line2(pt1, pt2, pt3) < dist2;
+        if ((pt2.y() > pt1.y()) == (pt2.y() < pt3.y()))
+            return distance_from_line2(pt2, pt1, pt3) < dist2;
+        return distance_from_line2(pt3, pt1, pt2) < dist2;
+    };
+
+    size_t size = points.size();
+    if (size == 0)
+        return;
+    std::vector<size_t> next(size), prev(size);
+    std::vector<char>   done(size, 0);
+    for (size_t i = 0; i < size; ++i) {
+        next[i]       = (i + 1) % size;
+        prev[next[i]] = i;
+    }
+    auto exclude = [&next, &prev, &done](size_t op) {
+        const size_t result = prev[op];
+        next[result]        = next[op];
+        prev[next[op]]      = result;
+        done[result]        = 0;
+        return result;
+    };
+    const double dist2 = distance * distance;
+    size_t       op    = 0;
+    while (! done[op] && next[op] != prev[op]) {
+        if (points_are_close(points[op], points[prev[op]], dist2)) {
+            op = exclude(op);
+            -- size;
+        } else if (points_are_close(points[prev[op]], points[next[op]], dist2)) {
+            exclude(next[op]);
+            op = exclude(op);
+            size -= 2;
+        } else if (slopes_near_collinear(points[prev[op]], points[op], points[next[op]], dist2)) {
+            op = exclude(op);
+            -- size;
+        } else {
+            done[op] = 1;
+            op       = next[op];
+        }
+    }
+    if (size < 3)
+        size = 0;
+    Points out;
+    out.reserve(size);
+    for (size_t i = 0; i < size; ++i) {
+        out.emplace_back(points[op]);
+        op = next[op];
+    }
+    points = std::move(out);
+}
+
 HealedExPolygons Emboss::heal_polygons(const Polygons &shape, bool is_non_zero, unsigned int max_iteration)
 {
     const double clean_distance = 1.415; // little grater than sqrt(2)
-    ClipperLib::PolyFillType fill_type = is_non_zero ? 
-        ClipperLib::pftNonZero : ClipperLib::pftEvenOdd;
+    PolyFillType fill_type = is_non_zero ? pftNonZero : pftEvenOdd;
 
     // When edit this code check that font 'ALIENATE.TTF' and glyph 'i' still work
     // fix of self intersections
-    // http://www.angusj.com/delphi/clipper/documentation/Docs/Units/ClipperLib/Functions/SimplifyPolygon.htm
-    ClipperLib::Paths paths = ClipperLib::SimplifyPolygons(ClipperUtils::PolygonsProvider(shape), fill_type);
-    ClipperLib::CleanPolygons(paths, clean_distance);
-    Polygons polygons = to_polygons(paths);
+    Polygons polygons = union_(shape, fill_type);
+    for (Polygon &polygon : polygons)
+        clean_polygon(polygon.points, clean_distance);
     polygons.erase(std::remove_if(polygons.begin(), polygons.end(), 
         [](const Polygon &p) { return p.size() < 3; }), polygons.end());
     
@@ -968,10 +1062,10 @@ EmbossStyles Emboss::get_font_list_by_register() {
 }
 
 // TODO: Fix global function
-bool CALLBACK EnumFamCallBack(LPLOGFONT       lplf,
-                              LPNEWTEXTMETRIC lpntm,
-                              DWORD           FontType,
-                              LPVOID          aFontList)
+int CALLBACK EnumFamCallBack(const LOGFONT    *lplf,
+                             const TEXTMETRIC *lpntm,
+                             DWORD             FontType,
+                             LPARAM            aFontList)
 {
     std::vector<std::wstring> *fontList =
         (std::vector<std::wstring> *) (aFontList);
@@ -988,8 +1082,9 @@ EmbossStyles Emboss::get_font_list_by_enumeration() {
 
     HDC                       hDC = GetDC(NULL);
     std::vector<std::wstring> font_names;
-    EnumFontFamilies(hDC, (LPCTSTR) NULL, (FONTENUMPROC) EnumFamCallBack,
+    EnumFontFamilies(hDC, (LPCTSTR) NULL, EnumFamCallBack,
                      (LPARAM) &font_names);
+    ReleaseDC(NULL, hDC);
 
     EmbossStyles font_list;
     for (const std::wstring &font_name : font_names) {
@@ -1308,10 +1403,15 @@ namespace {
 /// <param name="text">To detect end of lines - to be able horizontal center the line</param>
 /// <param name="prop">Containe Horizontal and vertical alignment</param>
 /// <param name="font">Needed for scale and font size</param>
-void align_shape(ExPolygonsWithIds &shapes, const std::wstring &text, const FontProp &prop, const FontFile &font);
+/// <returns>Vertical offset added to every letter, Y of the first line's baseline</returns>
+int align_shape(ExPolygonsWithIds &shapes, const std::wstring &text, const FontProp &prop, const FontFile &font);
 }
 
-ExPolygonsWithIds Emboss::text2vshapes(FontFileWithCache &font_with_cache, const std::wstring& text, const FontProp &font_prop, const std::function<bool()>& was_canceled){
+namespace {
+// Letters of the text aligned as the property says, straight; first_baseline_y gets the first line's baseline.
+ExPolygonsWithIds layout_straight(FontFileWithCache &font_with_cache, const std::wstring &text, const FontProp &font_prop,
+                                  const std::function<bool()> &was_canceled, int &first_baseline_y)
+{
     assert(font_with_cache.has_value());
     const FontFile &font = *font_with_cache.font_file;
     unsigned int font_index = font_prop.collection_number.value_or(0);
@@ -1334,8 +1434,133 @@ ExPolygonsWithIds Emboss::text2vshapes(FontFileWithCache &font_with_cache, const
         result.push_back({id, letter2shapes(letter, cursor, font_with_cache, font_prop, font_info_cache)});
     }
 
-    align_shape(result, text, font_prop, font);
+    first_baseline_y = align_shape(result, text, font_prop, font);
     return result;
+}
+} // namespace
+
+ExPolygonsWithIds Emboss::text2vshapes(FontFileWithCache &font_with_cache, const std::wstring& text, const FontProp &font_prop, const std::function<bool()>& was_canceled){
+    int first_baseline_y = 0;
+    ExPolygonsWithIds result = layout_straight(font_with_cache, text, font_prop, was_canceled, first_baseline_y);
+    if (result.empty())
+        return result;
+    const FontFile &font = *font_with_cache.font_file;
+    // letters placed one by one on the model keep the straight layout
+    if (font_prop.arc_radius.has_value() && !font_prop.per_glyph)
+        bend_to_arc(result, *font_prop.arc_radius / get_text_shape_scale(font_prop, font), first_baseline_y, get_line_height(font, font_prop));
+    return result;
+}
+
+namespace {
+// Beyond this radius a text of any length is straight to within its coordinates.
+const double MAX_ARC_RADIUS = 1e12; // [in shape units]
+
+bool fits_on_arc(const ExPolygonsWithIds &shapes, double radius, double first_baseline_y, double line_height)
+{
+    return std::isfinite(radius) && std::abs(radius) <= MAX_ARC_RADIUS &&
+           std::abs(radius) > Emboss::min_arc_radius(shapes, first_baseline_y, line_height, radius > 0.);
+}
+} // namespace
+
+// Each line with letters has to stay clear of the circle's center and end before it meets its own start.
+// Letters stand on the baseline's circle and reach toward the center with their bottoms when it is
+// below them and with their tops when it is above, so that inner edge has the least room.
+double Emboss::min_arc_radius(const ExPolygonsWithIds &shapes, double first_baseline_y, double line_height, bool tops_outward)
+{
+    double      result     = 0.;
+    double      baseline_y = first_baseline_y;
+    BoundingBox line_bb;
+    auto add_line = [&]() {
+        if (!line_bb.defined)
+            return;
+        const double half_turn = static_cast<double>(line_bb.size().x()) / (2. * M_PI);
+        const double line = tops_outward ? half_turn - std::min(baseline_y, static_cast<double>(line_bb.min.y())) :
+                                           half_turn + std::max(baseline_y, static_cast<double>(line_bb.max.y()));
+        result = std::max(result, line);
+    };
+    for (const ExPolygonsWithId &letter : shapes) {
+        if (letter.id == ENTER_UNICODE) {
+            add_line();
+            baseline_y -= line_height;
+            line_bb = BoundingBox();
+        } else if (!letter.expoly.empty())
+            line_bb.merge(get_extents(letter.expoly));
+    }
+    add_line();
+    return result;
+}
+
+Emboss::ArcRadiusLimits Emboss::arc_radius_limits(const std::shared_ptr<const FontFile> &font, const std::wstring &text, const FontProp &prop)
+{
+    if (font == nullptr)
+        return {};
+    FontProp straight   = prop;
+    straight.arc_radius.reset();
+    straight.per_glyph  = false;
+    FontFileWithCache font_with_cache;
+    font_with_cache.font_file = font;
+    font_with_cache.cache     = std::make_shared<Glyphs>();
+    int first_baseline_y = 0;
+    const ExPolygonsWithIds shapes = layout_straight(font_with_cache, text, straight, []() { return false; }, first_baseline_y);
+    if (shapes.empty())
+        return {};
+    const double line_height = get_line_height(*font, straight);
+    const double scale       = get_text_shape_scale(straight, *font);
+    return {min_arc_radius(shapes, first_baseline_y, line_height, true) * scale,
+            min_arc_radius(shapes, first_baseline_y, line_height, false) * scale};
+}
+
+void Emboss::bend_to_arc(ExPolygonsWithIds &shapes, double radius, double first_baseline_y, double line_height)
+{
+    if (!fits_on_arc(shapes, radius, first_baseline_y, line_height))
+        return;
+
+    // Letters are spaced along the edge of their line nearest the center, so they keep their straight spacing
+    // there and never run into each other: the baseline when the center is below, the letters' tops when above.
+    std::vector<double> spacing_y;
+    {
+        double      baseline_y = first_baseline_y;
+        BoundingBox line_bb;
+        auto add_line = [&]() {
+            spacing_y.push_back(radius > 0. || !line_bb.defined ? baseline_y : std::max(baseline_y, static_cast<double>(line_bb.max.y())));
+        };
+        for (const ExPolygonsWithId &letter : shapes) {
+            if (letter.id == ENTER_UNICODE) {
+                add_line();
+                baseline_y -= line_height;
+                line_bb = BoundingBox();
+            } else if (!letter.expoly.empty())
+                line_bb.merge(get_extents(letter.expoly));
+        }
+        add_line();
+    }
+
+    size_t line = 0;
+    for (ExPolygonsWithId &letter : shapes) {
+        if (letter.id == ENTER_UNICODE) {
+            ++line;
+            continue;
+        }
+        if (letter.expoly.empty())
+            continue;
+
+        const double center_x = static_cast<double>(get_extents(letter.expoly).center().x());
+        const double angle    = center_x / (radius + spacing_y[line]);
+        const double c        = std::cos(angle);
+        const double s        = std::sin(angle);
+        auto bend = [&](Points &points) {
+            for (Point &p : points) {
+                const double x = static_cast<double>(p.x()) - center_x;
+                const double y = static_cast<double>(p.y()) + radius;
+                p = Point(static_cast<coord_t>(std::round(x * c + y * s)), static_cast<coord_t>(std::round(y * c - x * s - radius)));
+            }
+        };
+        for (ExPolygon &expolygon : letter.expoly) {
+            bend(expolygon.contour.points);
+            for (Polygon &hole : expolygon.holes)
+                bend(hole.points);
+        }
+    }
 }
 
 #include <boost/range/adaptor/reversed.hpp>
@@ -1972,7 +2197,7 @@ int32_t get_align_x_offset(FontProp::HorizontalAlign align, const BoundingBox &s
     return 0;
 }
 
-void align_shape(ExPolygonsWithIds &shapes, const std::wstring &text, const FontProp &prop, const FontFile &font)
+int align_shape(ExPolygonsWithIds &shapes, const std::wstring &text, const FontProp &prop, const FontFile &font)
 {
     // Shapes have to match letters in text
     assert(shapes.size() == text.length());
@@ -1986,7 +2211,7 @@ void align_shape(ExPolygonsWithIds &shapes, const std::wstring &text, const Font
         for (ExPolygonsWithId& shape : shapes)
             for (ExPolygon &s : shape.expoly)
                 s.translate(Point(0, y_offset));
-        return;
+        return y_offset;
     }
 
     BoundingBox shape_bb;
@@ -2014,6 +2239,7 @@ void align_shape(ExPolygonsWithIds &shapes, const std::wstring &text, const Font
         for (ExPolygon &s : shape)
             s.translate(offset);
     }
+    return y_offset;
 }
 } // namespace
 

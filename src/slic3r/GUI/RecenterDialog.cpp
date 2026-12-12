@@ -1,22 +1,34 @@
 #include "RecenterDialog.hpp"
 #include "GUI_App.hpp"
+#include "slic3r/GUI/GUI_Utils.hpp"
 #include <slic3r/GUI/I18N.hpp>
+#include <wx/colour.h>
+#include <slic3r/GUI/Widgets/StateColor.hpp>
+#include "slic3r/GUI/Widgets/Button.hpp"
+#include <wx/dcclient.h>
+#include <wx/dc.h>
 #include <wx/dcgraph.h>
 #include <wx/dcmemory.h>
 #include <slic3r/GUI/Widgets/Label.hpp>
 #include <slic3r/GUI/Widgets/DialogButtons.hpp>
+#include <wx/event.h>
+#include <wx/string.h>
+#include <wx/gdicmn.h>
+#include <wx/sizer.h>
+#include <wx/panel.h>
 
 #define BORDER FromDIP(25)
 #define DRAW_PANEL_SIZE wxSize(FromDIP(475), FromDIP(100))
-
-const wxColour text_color(107, 107, 107);
 
 namespace Slic3r { namespace GUI {
 RecenterDialog::RecenterDialog(wxWindow* parent, wxWindowID id, const wxString& title, const wxPoint& pos, const wxSize& size, long style)
       : DPIDialog(parent, id, _L("Confirm"), pos, size, style)
 {
-    hint1 = _L("Please home all axes (click ");
-    hint2 = _L(") to locate the toolhead's position. This prevents device moving beyond the printable boundary and causing equipment wear.");
+    // TRN %1% marks where the Home button icon is drawn; keep it in the translation.
+    const wxString hint = _L("Please home all axes (click %1%) to locate the toolhead's position. This prevents device moving beyond the printable boundary and causing equipment wear.");
+    const int      icon_pos = hint.Find("%1%");
+    hint1 = icon_pos == wxNOT_FOUND ? hint : hint.Left(icon_pos);
+    hint2 = icon_pos == wxNOT_FOUND ? wxString() : hint.Mid(icon_pos + 3);
 
     init_bitmap();
 
@@ -66,7 +78,7 @@ void RecenterDialog::render(wxDC& dc) {
     wxSize     size = GetSize();
 
     dc.SetFont(Label::Body_14);
-    dc.SetTextForeground(text_color);
+    dc.SetTextForeground(StateColor::darkModeColorFor(wxColour("#363636"))); // ORCA use readable color for dark mode
     wxPoint pos_start = wxPoint(BORDER, BORDER);
 
     wxSize hint1_size = dc.GetTextExtent(hint1);

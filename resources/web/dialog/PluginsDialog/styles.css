@@ -1,0 +1,790 @@
+html,
+body {
+  width: 100% !important;
+  height: 100%;
+  max-width: none !important;
+  max-height: none !important;
+  margin: 0;
+  font-family: sans-serif;
+  font-size: 15px;
+  background: var(--bg-color);
+  color: var(--fg-color-label);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.app {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  gap: var(--window-padding);
+  padding: var(--window-padding);
+  box-sizing: border-box;
+}
+
+.toolbar {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  align-items: center;
+}
+
+.left-btn {
+  margin-right: auto;
+}
+
+/* Split pane: the list keeps --plugin-list-height of the dialog's content height (set by the
+   splitter drag, see InitPaneSplitter), the details pane takes what is left. Both panes shrink
+   before the layout overflows, so a short dialog degrades instead of clipping. */
+.content {
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.pane {
+  min-height: 0;
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  background: var(--bg-color);
+  display: grid;
+}
+
+/* The pane minimums live in JS (SPLIT_MIN_LIST_PX / SPLIT_MIN_DETAILS_PX), which clamps the ratio
+   against the current height: as CSS min-heights they could not both be honored in a very short
+   dialog and the panes would overflow instead of shrinking. */
+.plugin-list-pane {
+  flex: 0 1 auto;
+  height: var(--plugin-list-height, 62%);
+  grid-template-rows: auto minmax(0, 1fr);
+}
+
+/* basis 0, so the details pane takes the space the list leaves instead of letting its own content
+   height push back and shrink the list below --plugin-list-height. */
+.details-pane {
+  flex: 1 1 0;
+  grid-template-rows: auto minmax(0, 1fr);
+  border: none;
+  padding: 0;
+  gap: 10px;
+}
+
+.hdr {
+  font-weight: 600;
+  font-size: 13px;
+  border-bottom: 1px solid var(--border-color);
+  padding: 8px calc(10px + var(--plugin-list-scrollbar-width, 0px)) 8px 10px;
+  display: grid;
+  gap: 10px;
+}
+
+.plugin-cols {
+  grid-template-columns: 32px minmax(0, 2.4fr) minmax(90px, 0.7fr) minmax(90px, 0.7fr) minmax(90px, 0.7fr);
+}
+
+.plugin-list {
+  min-height: 0;
+  overflow: auto;
+}
+
+.plugin-block.selected > .row:first-of-type{
+  background: var(--checked-bg);
+}
+
+.row,
+.capability-row  {
+  display: grid;
+  gap: 10px;
+  align-items: center;
+  padding: 0 10px;
+  border-bottom: 1px solid var(--border-color);
+  box-sizing: border-box;
+}
+
+.hdr > *,
+.row > *,
+.capability-row > * {
+  min-width: 0;
+  /* truncate */ overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  padding-right: 8px;
+  border-right: 1px solid var(--border-color);
+  box-sizing: border-box;
+}
+
+.hdr > *:last-child,
+.row > *:last-child,
+.capability-row > *:last-child {
+  border-right: none;
+  padding-right: 0;
+}
+
+.row {
+  min-height: 34px;
+}
+
+.capabilities-tree {
+  background: var(--bg-color-alt);
+}
+
+.plugin-block.selected .capabilities-tree {
+  background: var(--checked-bg);
+}
+
+.capability-row {
+  min-height: 30px;
+}
+
+.plugin-block > .row:first-of-type:hover,
+.capability-row:hover {
+  box-shadow: inset 0 0 1px 1px var(--main-color); /* Shadow method adds border without changing content size */
+}
+
+.capability-name-cell,
+.capability-type-cell,
+.capability-actions-cell {
+  display: flex;
+  align-items: center;
+}
+
+.capability-name-cell {
+  gap: 8px;
+}
+
+.capability-type-cell {
+  color: var(--dimmed-color);
+}
+
+.capability-actions-cell {
+  justify-content: center;
+}
+
+.capability-branch {
+  --branch-h: 19px;
+  margin-left: 10px;
+  position: relative;
+  width: 12px;
+  height: var(--branch-h);
+  border-left: 1px solid var(--icon-color);
+}
+
+.capability-branch::after {
+  content: "";
+  position: absolute;
+  top: 9px;
+  left: 0;
+  width: 100%;
+  border-bottom: 1px solid var(--icon-color);
+}
+
+.capability-row.is-last .capability-branch {
+  --branch-h: 9px;
+  align-self: baseline;
+}
+
+.capability-name {
+  min-width: 0;
+  /* truncate */ overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+
+.check-cell,
+.label-cell,
+.version-cell {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 4px;
+}
+
+.version-cell {
+  overflow: visible;
+}
+
+.version-value {
+  min-width: 0;
+  /* truncate */ overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+
+.status-label {
+  flex: 0 1 auto;
+  min-width: 0;
+  color: inherit;
+  /* truncate */ overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+
+.version-update-badge {
+  background: var(--gradient-green);
+}
+
+.version-update-badge > .icon16 {
+  --icon-url : var(--icon-download);
+  --icon-fill: var(--fg-light-fixed);
+}
+
+.version-update-badge.is-warning {
+  background: var(--gradient-orange);
+}
+
+.version-update-badge.is-warning > .icon16 {
+  --icon-url: var(--icon-exclamation-mark);
+}
+
+.empty-state {
+  padding: 18px;
+  color: var(--dimmed-color);
+}
+
+.detail-fields {
+  display: grid;
+  gap: 0;
+}
+
+.detail-field-row {
+  display: grid;
+  grid-template-columns: minmax(120px, 140px) minmax(0, 1fr);
+  gap: 12px;
+  align-items: center;
+  padding: 8px 0;
+  border-top: 1px solid var(--border-color);
+}
+
+@media (max-width: 700px) {
+  .detail-field-row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+  }
+}
+
+.detail-field-row:first-child {
+  padding-top: 0;
+  border-top: none;
+}
+
+.detail-label {
+  color: var(--dimmed-color);
+  line-height: 1.1;
+}
+
+.detail-value {
+  color: var(--fg-color-text);
+  min-width: 0;
+  /* truncate */ overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+
+.detail-status-body {
+  min-height: 0;
+  overflow: auto;
+  padding-right: 8px;
+}
+
+.detail-version-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  overflow: visible;
+}
+
+.plugin-update-btn {
+  color: var(--fg-light-fixed);
+  display: inline-flex;
+  align-items: center;
+  background: var(--gradient-green);
+}
+
+.plugin-run-icon {
+  --icon-url : var(--icon-run-script);
+  --icon-fill: var(--tone-green);
+}
+
+.detail-description {
+  white-space: pre-wrap;
+  line-height: 1.45;
+  color: var(--fg-color-label);
+  margin-bottom: 8px;
+}
+
+.detail-section-title {
+  margin: 4px 0 10px;
+  color: var(--fg-color-label);
+  font-weight: 600;
+  font-size: 15px;
+  line-height: 1.2;
+}
+
+.detail-note-text {
+  margin-top: 2px;
+  color: var(--dimmed-color);
+}
+
+/* Footer status bar: single-line, fixed-height strip that shows the latest script run result.
+   Reuses the shared status color tokens so it themes (light/dark) like the plugin status chips. */
+.status-bar {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-height: var(--statusbar-height);
+  min-height: var(--statusbar-height);
+  padding: 6px 14px;
+  box-sizing: border-box;
+  border-top: 1px solid var(--border-color);
+  color: var(--fg-color-label);
+}
+
+.status-dot {
+  flex: 0 0 auto;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--level, var(--dimmed-color));
+}
+
+.status-text {
+  min-width: 0;
+  color: var(--level, inherit);
+  /* truncate */ overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+
+/* Idle (no run yet): keep the strip height stable but hide the indicator dot. */
+.status-bar.is-empty .status-dot {
+  visibility: hidden;
+}
+
+.status-bar.level-success { --level: var(--tone-green)   }
+.status-bar.level-warn    { --level: var(--tone-orange)  }
+.status-bar.level-error   { --level: var(--tone-red)     }
+.status-bar.level-info    { --level: var(--tone-inactive)}
+
+.plugin-expand-icon {
+  --icon-url : var(--icon-expand-arrow);
+  --icon-fill: var(--dimmed-color);
+}
+
+.plugin-expand-btn[aria-expanded="true"] .plugin-expand-icon {
+  transform: rotate(90deg);
+}
+
+/* placeholder with the same footprint as .plugin-expand-btn (ButtonTypeIcon, 22x22) to align labels */
+.plugin-expand-spacer {
+  display: inline-block;
+  flex: none;
+  width: 22px;
+  height: 22px;
+}
+
+.plugin-name-text { /* Used for local plugins*/
+  min-width: 0;
+  font-weight:700;
+  /* truncate */ overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+
+.CheckBoxContainer {
+  margin: auto !important;
+}
+
+.CheckBoxLabel {
+  display: none !important;
+}
+
+/* Six tabs may not fit a narrow dialog; let the strip scroll instead of wrapping (from #17285) */
+.details-pane > .TabCtrl {
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+
+.details-pane > .TabCtrl::-webkit-scrollbar {
+  height: 5px;
+}
+
+.details-pane > .TabCtrl::-webkit-scrollbar-thumb {
+  border-radius: 4px;
+  background: var(--border-color);
+}
+
+.detail-tab-panels {
+  overflow: hidden;
+}
+
+.detail-tab-panel {
+  width: 100%;
+  height: 100%;
+  padding: 2px 8px;
+  box-sizing: border-box;
+  overflow: auto;
+}
+
+/* Keep the same content width when permission groups expand, including on WebViews
+   that do not support scrollbar-gutter. Overlay scrollbars remain platform-controlled. */
+#permissionsPanel {
+  overflow-y: scroll;
+}
+
+.plugin-info-layout {
+  min-height: 100%;
+  display: grid;
+  grid-template-columns: minmax(120px, 0.75fr) minmax(0, 2fr);
+  gap: 20px;
+  align-items: stretch;
+}
+
+@media (max-width: 700px) {
+  .plugin-info-layout {
+    grid-template-columns: minmax(90px, 0.6fr) minmax(0, 2fr);
+    gap: 12px;
+  }
+}
+
+.plugin-thumbnail {
+  width: 140px;
+  height: 140px;
+  box-sizing: border-box;
+  place-self: center;
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  background: var(--bg-color-secondary);
+  overflow: hidden;
+}
+
+.plugin-thumbnail img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.plugin-info-layout .detail-fields {
+  align-content: center;
+}
+
+.plugin-info-layout .detail-field-row {
+  grid-template-columns: minmax(90px, 120px) minmax(0, 1fr);
+}
+
+.detail-empty {
+  padding: 18px 8px;
+  color: var(--dimmed-color);
+}
+
+.permissions-content {
+  max-width: 960px;
+  margin: 0 auto;
+  container-type: inline-size;
+  padding: 0 0 24px;
+  color: var(--fg-color-label);
+  font-size: 13px;
+  line-height: 1.5;
+  --permission-surface: var(--bg-color-secondary);
+}
+
+/* Header: the same title the Description tab uses (.detail-section-title, set in JS), with the
+   plugin name as a dimmed line below it. */
+.permission-console-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  padding: 0 0 10px;
+  margin-bottom: 12px;
+}
+
+.permission-console-plugin {
+  margin: 0;
+  color: var(--dimmed-color);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.permission-console-header .detail-section-title {
+  margin: 0;
+}
+
+.permission-overview {
+  display: grid;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.permission-full-access-help {
+  margin: 0;
+  color: var(--dimmed-color);
+}
+
+.permissions-content label.permission-placeholder {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0;
+  margin: 0;
+  cursor: pointer;
+}
+
+.permission-access-card {
+  padding: 12px 16px;
+  border: 1px solid var(--border-color);
+  border-radius: 4px;
+  background: var(--permission-surface);
+}
+
+.permission-access-card.is-active {
+  border-color: var(--tone-orange);
+}
+
+.permission-access-card.is-disabled,
+.permission-editor:disabled {
+  opacity: 0.55;
+}
+
+/* the card itself is already dimmed; do not dim the switch a second time */
+.permission-access-card.is-disabled .SwitchCheck:disabled + .SwitchSlider {
+  opacity: 1;
+}
+
+.permission-editor {
+  min-width: 0;
+  padding: 0;
+  margin: 0;
+  border: 0;
+}
+
+.permission-section {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+  align-items: start;
+  min-width: 0;
+  padding: 14px 0;
+  border-top: 1px solid var(--border-dimmed);
+}
+
+.permission-rows {
+  display: grid;
+  gap: 12px;
+}
+
+.permission-group {
+  min-width: 0;
+  border: 1px solid var(--border-color);
+  border-radius: 4px;
+  background: var(--permission-surface);
+}
+
+.permission-group-header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 16px;
+  cursor: pointer;
+  list-style: none;
+}
+
+.permission-group-header::-webkit-details-marker { display: none; }
+.permission-group-header:focus-visible { outline: 2px solid var(--main-color); outline-offset: -2px; }
+
+.permission-group-chevron {
+  width: 7px;
+  height: 7px;
+  margin-left: auto;
+  border-right: 1.5px solid var(--dimmed-color);
+  border-bottom: 1.5px solid var(--dimmed-color);
+  transform: rotate(-45deg);
+}
+
+.permission-group[open] .permission-group-chevron { transform: rotate(45deg); }
+
+
+.permission-group-body {
+  padding: 0 16px 16px;
+}
+
+.permission-group-body .permission-section:first-child,
+.permission-group-guidance + .permission-section {
+  border-top: 0;
+}
+
+.permission-description,
+.permission-controls {
+  min-width: 0;
+}
+
+/* Sub-headings (group titles, category headings, the Full access label): one style, the
+   panel's text color at the panel's size, bold. */
+.permission-group-title,
+.permission-heading,
+.permission-placeholder {
+  margin: 0;
+  color: var(--fg-color-label);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.permission-heading {
+  margin-bottom: 4px;
+}
+
+.permission-list {
+  display: grid;
+  gap: 6px;
+  margin: 0 0 6px;
+  padding: 0;
+  list-style: none;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+.permission-notice {
+  margin: 3px 0 8px;
+  color: var(--dimmed-color);
+}
+
+.permission-access-notice {
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--border-dimmed);
+  border-left: 3px solid var(--tone-orange);
+  border-radius: 6px;
+  background: var(--permission-surface);
+}
+
+.permission-guidance {
+  margin: 0 0 8px;
+  color: var(--dimmed-color);
+}
+
+.permission-group-guidance {
+  margin: 8px 0 12px;
+}
+
+.permission-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.permission-edit-status {
+  flex-basis: 100%;
+  color: var(--dimmed-color);
+  overflow-wrap: anywhere;
+}
+
+.permission-filesystem {
+  min-width: 0;
+}
+
+.permission-filesystem-bucket + .permission-filesystem-bucket { margin-top: 17px; }
+
+.permission-mode {
+  min-width: 0;
+  margin: 0 0 10px;
+  padding: 0;
+  border: 0;
+}
+
+.permissions-content .permission-mode label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin: 4px 16px 4px 0;
+  color: var(--fg-color-label);
+}
+
+.permission-mode input { accent-color: var(--main-color); }
+.permission-mode input:focus-visible { outline: 2px solid var(--main-color); outline-offset: 2px; }
+
+.permissions-content label.permission-thread-toggle {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 0;
+  margin: 0 0 6px;
+}
+
+/* Inputs are the global TextArea (single-line use) and buttons the global ButtonTypeChoice;
+   only the sizes that make them line up in a dense form live here. */
+.permission-form .TextArea {
+  flex: 1 1 180px;
+  min-width: 0;             /* may shrink below an input's intrinsic width in a narrow dialog */
+  height: 32px;             /* same as ButtonTypeChoice */
+  padding: 0 8px;
+  line-height: 30px;
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.permission-form > button {
+  min-width: 0;             /* ButtonTypeChoice's 100px is a dialog-footer width, not an in-row one */
+  margin: 0;                /* removes margin from ButtonTypeChoice */
+}
+
+/* Config tab: fixed-width capability sidebar + the capability's configuration view. */
+.config-layout {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 10px;
+  height: 100%;
+  box-sizing: border-box;
+}
+
+.config-view {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.config-error {
+  padding: 6px 8px;
+  border-radius: 4px;
+  background: var(--tone-orange-12);
+  color: var(--tone-orange);
+  font-size: 12px;
+}
+
+.config-editor {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.config-view-footer {
+  display: flex;
+  flex-direction: column; /* Use validation text above buttons so it will not ellipsized */
+  gap: 8px;
+}
+
+.config-actions {
+  display: flex;
+  gap: 8px;
+  width: 100%;
+}
+
+.config-actions > button {
+  margin: 0; /* removes margin from ButtonTypeChoice */
+}
+
+.config-custom {
+  flex: 1;
+  width: 100%;
+  border: 1px solid var(--border-color);
+  border-radius: 4px;
+  background: var(--bg-color);
+}
+
+.changelog-table th:nth-child(1),
+.changelog-table th:nth-child(2) {
+  width: 110px;
+}
+
+#descriptionPanel .detail-description {
+  margin: 0;
+}
+
+#diagnosticsPanel .detail-status-body {
+  overflow: visible;
+  padding-right: 0;
+}
