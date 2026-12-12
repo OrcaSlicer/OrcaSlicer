@@ -244,8 +244,8 @@ elseif(APPLE)
              mkdir -p '${_python_build_python_dir}' && \
              cd '${_python_build_python_dir}' && \
              env \
-               CC='${CMAKE_C_COMPILER}' \
-               CXX='${CMAKE_CXX_COMPILER}' \
+               CC='${DEP_CC}' \
+               CXX='${DEP_CXX}' \
                CFLAGS='${_python_build_arch_flags}' \
                CXXFLAGS='${_python_build_arch_flags}' \
                LDFLAGS='${_python_build_ldflags}' \
@@ -260,8 +260,8 @@ elseif(APPLE)
              make -j${NPROC} python && \
              cd '<SOURCE_DIR>' && \
              env \
-               CC='${CMAKE_C_COMPILER}' \
-               CXX='${CMAKE_CXX_COMPILER}' \
+               CC='${DEP_CC}' \
+               CXX='${DEP_CXX}' \
                CFLAGS='${_python_arch_flags}' \
                CXXFLAGS='${_python_arch_flags}' \
                LDFLAGS='${_python_ldflags}' \
@@ -282,8 +282,8 @@ elseif(APPLE)
         set(_python_build_tgt --build=${_python_host_arch}-apple-darwin)
         set(_conf_cmd
             env
-            "CC=${CMAKE_C_COMPILER}"
-            "CXX=${CMAKE_CXX_COMPILER}"
+            "CC=${DEP_CC}"
+            "CXX=${DEP_CXX}"
             "CFLAGS=${_python_arch_flags}"
             "CXXFLAGS=${_python_arch_flags}"
             "LDFLAGS=${_python_ldflags}"
@@ -332,11 +332,20 @@ else()
     # the ELF, and the OLD_RPATH handed to relocate_linux.cmake must match it
     # exactly -- both derive from this one variable to make that structural.
     set(_python_prefix "${DESTDIR}/libpython")
+    set(_python_env "CC=${DEP_CC}" "CXX=${DEP_CXX}")
+    if(CMAKE_C_COMPILER_ID MATCHES "Clang")
+        # PGO needs llvm-profdata; distros ship it with clang but outside PATH.
+        execute_process(COMMAND ${CMAKE_C_COMPILER} -print-prog-name=llvm-profdata
+            OUTPUT_VARIABLE _llvm_profdata OUTPUT_STRIP_TRAILING_WHITESPACE)
+        if(IS_ABSOLUTE "${_llvm_profdata}" AND EXISTS "${_llvm_profdata}")
+            list(APPEND _python_env "LLVM_PROFDATA=${_llvm_profdata}")
+        endif()
+    endif()
     # The rpath points at libpython's real install dir, so the interpreter runs
     # in-tree pre-relocation -- and, critically, it reserves enough RUNPATH
     # bytes for the in-place $ORIGIN rewrite at install time (Flatpak's
     # DESTDIR is the short /app) -- see relocate_linux.cmake.
-    set(_conf_cmd ./configure
+    set(_conf_cmd env ${_python_env} ./configure
         --prefix=${_python_prefix}
         --enable-shared
         --enable-optimizations
