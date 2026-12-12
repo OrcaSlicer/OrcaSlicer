@@ -374,6 +374,7 @@ TEST_CASE("A grid support column keeps its fill lines below a distant lower supp
     const std::set<coord_t> above_low_support  = lowest_column_line(8., 25.);
     REQUIRE(beside_low_support.size() == 1);
     REQUIRE(above_low_support.size() == 1);
+    REQUIRE(*above_low_support.begin() != std::numeric_limits<coord_t>::max());
     // Up to 2 units for rounding. Before the fix the cells were 8 units apart.
     CHECK(std::abs(*beside_low_support.begin() - *above_low_support.begin()) <= 2);
 }
