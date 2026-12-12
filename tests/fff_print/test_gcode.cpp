@@ -1230,3 +1230,145 @@ TEST_CASE("A timelapse frame on a bed slinger lifts straight up with slope lift"
     REQUIRE(gcode.find(";timelapse frame") != std::string::npos);
     CHECK(gcode.find("spiral lift Z") == std::string::npos);
 }
+
+TEST_CASE("First-layer bounds are retained from G-code generation and cover printed features", "[GCode][Regression]")
+{
+    const std::string feature = GENERATE(as<std::string>{}, "model", "skirt", "brim", "support", "tower",
+                                        "PA line", "PA pattern");
+    CAPTURE(feature);
+    const bool tower = feature == "tower";
+    DynamicPrintConfig config = Test::multifilament_config(tower ? 2 : 1, {
+        { "printable_area", "-100x-100,100x-100,100x100,-100x100" },
+        { "initial_layer_print_height", 0.2 },
+        { "layer_height", 0.2 },
+        { "skirt_loops", feature == "skirt" ? 1 : 0 },
+        // Print::has_skirt() checks height, even when there are no loops.
+        { "skirt_height", feature == "skirt" ? 1 : 0 },
+        { "skirt_distance", feature == "skirt" ? 5 : 0 },
+        { "brim_type", feature == "brim" ? "outer_only" : "no_brim" },
+        { "brim_width", feature == "brim" ? 5 : 0 },
+        { "enable_support", feature == "support" },
+        { "support_type", "normal(auto)" },
+        { "enable_prime_tower", tower },
+        { "machine_start_gcode",
+          ";FLMIN:{first_layer_print_min[0]},{first_layer_print_min[1]}\n"
+          ";FLMAX:{first_layer_print_max[0]},{first_layer_print_max[1]}\n" },
+    });
+    if (tower)
+        config.set_deserialize_strict({
+            { "sparse_infill_filament_id", 1 },
+            { "internal_solid_filament_id", 1 },
+            { "top_surface_filament_id", 1 },
+            { "bottom_surface_filament_id", 1 },
+            { "outer_wall_filament_id", 2 },
+            { "inner_wall_filament_id", 2 },
+            { "wipe_tower_x", 50 },
+            { "wipe_tower_y", 50 },
+        });
+
+    TriangleMesh mesh = make_cube(10, 10, 10);
+    if (feature == "support") {
+        // A 30 mm cap on a 10 mm stem requires supports outside the first-layer object.
+        mesh.translate(10, 10, 0);
+        TriangleMesh cap = make_cube(30, 30, 2);
+        cap.translate(0, 0, 10);
+        mesh.merge(cap);
+    }
+    Print print;
+    Model model;
+    Test::init_print({mesh}, print, model, config);
+    if (tower)
+        print.apply(model, config); // See test_wipe_tower.cpp: keep the tower after filament assignment.
+    if (feature == "PA line" || feature == "PA pattern") {
+        Calib_Params params;
+        params.mode = feature == "PA line" ? CalibMode::Calib_PA_Line : CalibMode::Calib_PA_Pattern;
+        params.start = 0.;
+        params.end = 0.02;
+        params.step = 0.002;
+        params.print_numbers = false;
+        print.set_calib_params(params);
+    }
+
+    GCodeProcessorResult result;
+    const std::string gcode = Test::gcode(print, &result);
+    REQUIRE(result.first_layer_print_bbox.has_value());
+    const BoundingBoxf& bbox = *result.first_layer_print_bbox;
+    const auto check_marker = [&gcode](const std::string& tag, const Vec2d& expected) {
+        const auto pos = gcode.find(tag);
+        REQUIRE(pos != std::string::npos);
+        std::istringstream line(gcode.substr(pos + tag.size()));
+        double x = 0., y = 0.;
+        char comma = 0;
+        REQUIRE(bool(line >> x >> comma >> y));
+        REQUIRE(comma == ',');
+        CHECK_THAT(x, Catch::Matchers::WithinAbs(expected.x(), 1e-3));
+        CHECK_THAT(y, Catch::Matchers::WithinAbs(expected.y(), 1e-3));
+    };
+    check_marker(";FLMIN:", bbox.min);
+    check_marker(";FLMAX:", bbox.max);
+
+    if (feature == "PA pattern") {
+        // The existing calibration placeholders inset the configured bed by 25 mm.
+        CHECK_THAT(bbox.min.x(), Catch::Matchers::WithinAbs(-75., 1e-3));
+        CHECK_THAT(bbox.min.y(), Catch::Matchers::WithinAbs(-75., 1e-3));
+        CHECK_THAT(bbox.max.x(), Catch::Matchers::WithinAbs(75., 1e-3));
+        CHECK_THAT(bbox.max.y(), Catch::Matchers::WithinAbs(75., 1e-3));
+    } else if (feature == "PA line") {
+        CHECK_THAT(bbox.min.y(), Catch::Matchers::WithinAbs(-75., 1e-3));
+        CHECK_THAT(bbox.max.y(), Catch::Matchers::WithinAbs(75., 1e-3));
+        CHECK(bbox.size().x() > 10.);
+    } else {
+        // Check the actual first-layer extrusion endpoints, not the hull used to compute bbox.
+        // Require the requested feature to be present so an empty feature cannot pass.
+        bool found = false;
+        for (const auto& move : result.moves) {
+            if (move.type != EMoveType::Extrude || move.layer_id != 0)
+                continue;
+            const auto role = move.extrusion_role;
+            const bool matches = feature == "model" ? role == erExternalPerimeter :
+                                 feature == "skirt" ? role == erSkirt :
+                                 feature == "brim" ? role == erBrim :
+                                 feature == "support" ? is_support(role) : role == erWipeTower;
+            if (!matches)
+                continue;
+            found = true;
+            CHECK(move.position.x() >= bbox.min.x() - 0.05);
+            CHECK(move.position.y() >= bbox.min.y() - 0.05);
+            CHECK(move.position.x() <= bbox.max.x() + 0.05);
+            CHECK(move.position.y() <= bbox.max.y() + 0.05);
+        }
+        REQUIRE(found);
+        if (feature == "model")
+            CHECK_THAT(bbox.size().x(), Catch::Matchers::WithinAbs(10., 0.05));
+        else
+            CHECK(bbox.size().x() > 10.);
+    }
+}
+
+TEST_CASE("First-layer bounds survive replay and assignment but not reset", "[GCode][Regression]")
+{
+    Print print;
+    Model model;
+    Test::init_print({Test::cube(10)}, print, model, {
+        { "skirt_loops", 0 }, { "brim_type", "no_brim" },
+    });
+    ScopedTemporaryFile temp(".gcode");
+    print.process();
+    GCodeProcessorResult result;
+    print.export_gcode(temp.string(), &result);
+    REQUIRE(result.first_layer_print_bbox.has_value());
+    const BoundingBoxf expected = *result.first_layer_print_bbox;
+    print.export_gcode_from_previous_file(temp.string(), &result);
+
+    GCodeProcessorResult copy;
+    copy = result;
+    GCodeProcessorResult moved;
+    moved = std::move(copy);
+    REQUIRE(moved.first_layer_print_bbox.has_value());
+    CHECK_THAT(moved.first_layer_print_bbox->min.x(), Catch::Matchers::WithinAbs(expected.min.x(), 1e-9));
+    CHECK_THAT(moved.first_layer_print_bbox->min.y(), Catch::Matchers::WithinAbs(expected.min.y(), 1e-9));
+    CHECK_THAT(moved.first_layer_print_bbox->max.x(), Catch::Matchers::WithinAbs(expected.max.x(), 1e-9));
+    CHECK_THAT(moved.first_layer_print_bbox->max.y(), Catch::Matchers::WithinAbs(expected.max.y(), 1e-9));
+    moved.reset();
+    CHECK_FALSE(moved.first_layer_print_bbox.has_value());
+}
