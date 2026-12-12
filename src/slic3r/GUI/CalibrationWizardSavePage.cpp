@@ -33,6 +33,7 @@
 #include <boost/log/trivial.hpp>
 #include "slic3r/GUI/DeviceCore/DevCalib.h"
 #include <cassert>
+#include <cstddef>
 #include "slic3r/GUI/DeviceCore/DevDefs.h"
 #include "slic3r/GUI/Widgets/CheckBox.hpp"
 #include <wx/tglbtn.h>
@@ -92,7 +93,7 @@ static wxString get_default_name(wxString filament_name, CalibMode mode){
     return filament_name;
 }
 
-static wxString get_tray_name_by_tray_id(int tray_id)
+static wxString get_tray_name_by_tray_id(int tray_id, MachineObject* obj)
 {
     wxString tray_name;
     if (tray_id == VIRTUAL_TRAY_MAIN_ID || tray_id == VIRTUAL_TRAY_DEPUTY_ID) {
@@ -101,6 +102,14 @@ static wxString get_tray_name_by_tray_id(int tray_id)
     else {
         int  ams_id = tray_id / 4;
         int slot_id = tray_id % 4;
+        // decode through the printer's tray map, as Bambu Studio GetTrayNameByTrayId (rack AMS: 28+slot / 37+slot)
+        if (obj) {
+            auto tray_ams_slot_map = obj->GetFilaSystem()->GetTrayIndexMap();
+            if (auto it = tray_ams_slot_map.find(tray_id); it != tray_ams_slot_map.end()) {
+                ams_id  = it->second.first;
+                slot_id = it->second.second;
+            }
+        }
         if (ams_id >= 0 && ams_id < 26) {
             char prefix = 'A' + ams_id;
             char suffix = '0' + 1 + slot_id;
@@ -111,6 +120,48 @@ static wxString get_tray_name_by_tray_id(int tray_id)
         }
     }
     return tray_name;
+}
+
+// The wizard keys a slot by the printer's tray map (rack AMS: 28+slot), as Bambu Studio; a new-method result
+// carries ams_id/slot_id, so key it the same way to find the slot's preset.
+static int get_result_tray_id(const PACalibResult &result, MachineObject *obj)
+{
+    if (result.ams_id == VIRTUAL_TRAY_MAIN_ID || result.ams_id == VIRTUAL_TRAY_DEPUTY_ID)
+        return result.ams_id;
+    const int tray_id = obj->GetFilaSystem()->GetTrayIdByAmsSlotId(result.ams_id, result.slot_id);
+    return tray_id >= 0 ? tray_id : result.tray_id; // the AMS can be missing from the printer's report for a moment
+}
+
+// On a rack (H3C) one filament is often calibrated on several hotends, so name each result after its hotend:
+// "Polymaker PETG 0.4 N1", "Polymaker PETG 0.6 HF N4". Empty when the slot did not feed a rack hotend.
+static std::string get_rack_default_name(const CaliPresetInfo &info)
+{
+    if (!is_rack_nozzle_pos(info.nozzle_pos_id))
+        return {};
+    std::string name = get_default_name(from_u8(info.name), CalibMode::Calib_PA_Line).ToUTF8().data();
+    name += " " + wxString::Format("%g", info.nozzle_diameter).ToStdString();
+    if (is_high_flow_volume(info.nozzle_volume_type))
+        name += " HF";
+    name += " N" + std::to_string(rack_hotend_number(info.nozzle_pos_id));
+    return name;
+}
+
+// A column's title: the slot, and on a rack (H3C) the hotend that slot fed, since the result belongs to the hotend.
+static wxString get_result_title(int tray_id, MachineObject* obj)
+{
+    const wxString tray_name = get_tray_name_by_tray_id(tray_id, obj);
+    if (!obj)
+        return tray_name;
+    const auto &presets = obj->selected_cali_preset;
+    const auto  preset  = std::find_if(presets.begin(), presets.end(), [tray_id](const CaliPresetInfo &info) { return info.tray_id == tray_id; });
+    if (preset == presets.end() || !is_rack_nozzle_pos(preset->nozzle_pos_id))
+        return tray_name;
+    const int hotend = rack_hotend_number(preset->nozzle_pos_id);
+    if (tray_name.empty())
+        // TRN: %d is the number of a hotend in the printer's rack.
+        return wxString::Format(_L("Hotend %d"), hotend);
+    // TRN: %1% is an AMS slot such as A1, %2% the number of the rack hotend it feeds.
+    return format_wxstr(_L("%1% | Hotend %2%"), tray_name, hotend);
 }
 
 CalibrationCommonSavePage::CalibrationCommonSavePage(wxWindow* parent, wxWindowID id, const wxPoint& pos, const wxSize& size, long style)
@@ -301,6 +352,10 @@ void CaliPASaveAutoPanel::sync_cali_result(const std::vector<PACalibResult>& cal
         preset_names.push_back({ info.tray_id, info.name });
     }
     preset_names = default_naming(preset_names);
+    for (size_t i = 0; i < preset_names.size(); ++i) {
+        if (std::string rack_name = get_rack_default_name(m_obj->selected_cali_preset[i]); !rack_name.empty())
+            preset_names[i].second = std::move(rack_name);
+    }
 
     std::vector<PACalibResult> sorted_cali_result = cali_result;
     std::sort(sorted_cali_result.begin(), sorted_cali_result.end(), [](const PACalibResult &left, const PACalibResult& right) {
@@ -320,8 +375,9 @@ void CaliPASaveAutoPanel::sync_cali_result(const std::vector<PACalibResult>& cal
         wxBoxSizer* column_data_sizer = new wxBoxSizer(wxVERTICAL);
         auto tray_title = new Label(m_grid_panel, "");
         tray_title->SetFont(Label::Head_14);
-        wxString tray_name = get_tray_name_by_tray_id(item.tray_id);
-        tray_title->SetLabel(tray_name);
+        // the widgets and saved rows keep the printer's tray id; the preset lookups use the wizard's
+        const int preset_tray_id = m_obj->is_support_new_auto_cali_method ? get_result_tray_id(item, m_obj) : item.tray_id;
+        tray_title->SetLabel(get_result_title(preset_tray_id, m_obj));
 
         auto k_value = new GridTextInput(m_grid_panel, "", "", CALIBRATION_SAVE_INPUT_SIZE, item.tray_id, GridTextInputType::K, item.extruder_id);
         auto n_value = new GridTextInput(m_grid_panel, "", "", CALIBRATION_SAVE_INPUT_SIZE, item.tray_id, GridTextInputType::N, item.extruder_id);
@@ -386,7 +442,7 @@ void CaliPASaveAutoPanel::sync_cali_result(const std::vector<PACalibResult>& cal
             n_value->GetTextCtrl()->SetValue(n_str);
 
             for (auto& name : preset_names) {
-                int tray_id = item.tray_id;
+                int tray_id = preset_tray_id;
                 /* upgrade single extruder printer tray_id from 254 to 255 */
                 if (!m_obj->is_multi_extruders() && tray_id == VIRTUAL_TRAY_DEPUTY_ID) {
                     tray_id = VIRTUAL_TRAY_MAIN_ID;
@@ -509,12 +565,8 @@ void CaliPASaveAutoPanel::sync_cali_result_for_multi_extruder(const std::vector<
     if (!m_obj)
         return;
 
-    std::map<int, DynamicPrintConfig> old_full_filament_ams_list = wxGetApp().sidebar().build_filament_ams_list(m_obj);
-    std::map<int, DynamicPrintConfig> full_filament_ams_list;
-    for (auto ams_item : old_full_filament_ams_list) {
-        int key = ams_item.first & 0x0FFFF;
-        full_filament_ams_list[key] = std::move(ams_item.second);
-    }
+    // keyed by tray id, as Bambu Studio (rack AMS slots are 28+slot / 37+slot)
+    std::map<int, DynamicPrintConfig> full_filament_ams_list = CalibUtils::build_filament_ams_list(m_obj);
 
     m_is_all_failed  = true;
     bool part_failed = false;
@@ -526,10 +578,7 @@ void CaliPASaveAutoPanel::sync_cali_result_for_multi_extruder(const std::vector<
     for (auto &item : cali_result) {
         if (item.confidence == 0) {
             PACalibResult result = item;
-            result.tray_id = 4 * item.ams_id + item.slot_id;
-            if (item.ams_id == VIRTUAL_TRAY_MAIN_ID || item.ams_id == VIRTUAL_TRAY_DEPUTY_ID) {
-                result.tray_id = item.ams_id;
-            }
+            result.tray_id = get_result_tray_id(item, m_obj);
             m_calib_results.push_back(result);
         }
     }
@@ -605,7 +654,9 @@ void CaliPASaveAutoPanel::sync_cali_result_for_multi_extruder(const std::vector<
         } else if (info.tray_id == VIRTUAL_TRAY_DEPUTY_ID) {
             extruder_id = 1;
         } else {
-            int ams_id  = info.tray_id / 4;
+            auto tray_ams_slot_map = m_obj->GetFilaSystem()->GetTrayIndexMap(); // rack AMS: 28+slot / 37+slot
+            auto it = tray_ams_slot_map.find(info.tray_id);
+            int ams_id  = it != tray_ams_slot_map.end() ? it->second.first : info.tray_id / 4;
             extruder_id = m_obj->get_extruder_id_by_ams_id(std::to_string(ams_id));
         }
         {
@@ -615,8 +666,8 @@ void CaliPASaveAutoPanel::sync_cali_result_for_multi_extruder(const std::vector<
                     default_name += "_";
                     if (info.nozzle_pos_id == 0) {
                         default_name += "R";
-                    } else if (info.nozzle_pos_id >= 0x10) {
-                        default_name += std::to_string((info.nozzle_pos_id & 0x0f) + 1);
+                    } else if (is_rack_nozzle_pos(info.nozzle_pos_id)) {
+                        default_name += std::to_string(rack_hotend_number(info.nozzle_pos_id));
                     } else {
                         default_name += "N/A";
                     }
@@ -654,13 +705,8 @@ void CaliPASaveAutoPanel::sync_cali_result_for_multi_extruder(const std::vector<
     bool right_first_add_item = true;
     std::vector<PACalibResult> sorted_cali_result   = cali_result;
     if (m_obj && m_obj->is_support_new_auto_cali_method) {
-        for (auto &res : sorted_cali_result) {
-            if (res.ams_id == VIRTUAL_TRAY_MAIN_ID || res.ams_id == VIRTUAL_TRAY_DEPUTY_ID) {
-                res.tray_id = res.ams_id;
-            } else {
-                res.tray_id = res.ams_id * 4 + res.slot_id;
-            }
-        }
+        for (auto &res : sorted_cali_result)
+            res.tray_id = get_result_tray_id(res, m_obj);
     }
 
     std::sort(sorted_cali_result.begin(), sorted_cali_result.end(), [](const PACalibResult &left, const PACalibResult &right) {
@@ -675,7 +721,7 @@ void CaliPASaveAutoPanel::sync_cali_result_for_multi_extruder(const std::vector<
             m_is_all_failed = false;
         }
 
-        wxString tray_name = get_tray_name_by_tray_id(item.tray_id);
+        wxString tray_name = get_tray_name_by_tray_id(item.tray_id, m_obj);
         wxButton *tray_title = new wxButton(m_multi_extruder_grid_panel, wxID_ANY, {}, wxDefaultPosition, wxSize(FromDIP(20), FromDIP(20)), wxBU_EXACTFIT | wxBU_AUTODRAW | wxBORDER_NONE);
         tray_title->SetBackgroundColour(*wxWHITE);
         tray_title->SetBitmap(*get_extruder_color_icon(full_filament_ams_list[item.tray_id].opt_string("filament_colour", 0u), tray_name.ToStdString(), FromDIP(20), FromDIP(20)));
@@ -751,8 +797,8 @@ void CaliPASaveAutoPanel::sync_cali_result_for_multi_extruder(const std::vector<
                 wxString nozzle_id_str;
                 if (item.nozzle_pos_id == 0) {
                     nozzle_id_str += "R | ";
-                } else if (item.nozzle_pos_id >= 0x10) {
-                    nozzle_id_str += wxString::Format("%d | ", (item.nozzle_pos_id & 0x0f) + 1);
+                } else if (is_rack_nozzle_pos(item.nozzle_pos_id)) {
+                    nozzle_id_str += wxString::Format("%d | ", rack_hotend_number(item.nozzle_pos_id));
                 } else {
                     nozzle_id_str += "N/A | ";
                     BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << "Nozzle position id is -1 or invalid.";
@@ -988,6 +1034,8 @@ bool CaliPASaveManualPanel::get_result(PACalibResult& out_result) {
             out_result.setting_id = m_obj->selected_cali_preset[0].setting_id;
             out_result.extruder_id = m_obj->selected_cali_preset[0].extruder_id;
             out_result.nozzle_volume_type    = m_obj->selected_cali_preset[0].nozzle_volume_type;
+            out_result.nozzle_pos_id = m_obj->selected_cali_preset[0].nozzle_pos_id;
+            out_result.nozzle_sn     = m_obj->selected_cali_preset[0].nozzle_sn;
         }
         else {
             BOOST_LOG_TRIVIAL(trace) << "CaliPASaveManual: obj->selected_cali_preset is empty";
@@ -1018,7 +1066,9 @@ bool CaliPASaveManualPanel::Show(bool show) {
                         } else if (info.tray_id == VIRTUAL_TRAY_DEPUTY_ID) {
                             extruder_id = 1;
                         } else {
-                            int ams_id  = info.tray_id / 4;
+                            auto tray_ams_slot_map = m_obj->GetFilaSystem()->GetTrayIndexMap(); // rack AMS: 28+slot / 37+slot
+                            auto it = tray_ams_slot_map.find(info.tray_id);
+                            int ams_id  = it != tray_ams_slot_map.end() ? it->second.first : info.tray_id / 4;
                             extruder_id = m_obj->get_extruder_id_by_ams_id(std::to_string(ams_id));
                         }
 
@@ -1484,7 +1534,7 @@ void CalibrationFlowX1SavePage::sync_cali_result(const std::vector<FlowRatioCali
         wxBoxSizer* column_data_sizer = new wxBoxSizer(wxVERTICAL);
         auto tray_title = new Label(m_grid_panel, "");
         tray_title->SetFont(Label::Head_14);
-        wxString tray_name = get_tray_name_by_tray_id(item.tray_id);
+        wxString tray_name = get_tray_name_by_tray_id(item.tray_id, curr_obj);
         tray_title->SetLabel(tray_name);
 
         auto flow_ratio_value = new GridTextInput(m_grid_panel, "", "", CALIBRATION_SAVE_INPUT_SIZE, item.tray_id, GridTextInputType::FlowRatio);

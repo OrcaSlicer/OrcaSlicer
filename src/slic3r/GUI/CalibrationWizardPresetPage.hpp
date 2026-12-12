@@ -256,6 +256,11 @@ public:
     NozzleVolumeType get_nozzle_volume_type(int extruder_id) const;
     ExtruderType get_extruder_type(int extruder_id) const;
 
+    // On a direct-connected rack (H3C) each slot feeds one hotend: its id code (0x10 + rack address), the
+    // "nozzle_pos" the printer keys calibration results by. -1 on other printers or with no hotend there.
+    int get_nozzle_pos_id_by_tray_id(int tray_id) const;
+    std::string get_nozzle_sn(int nozzle_pos_id) const;
+
 protected:
     void create_selection_panel(wxWindow* parent);
     void create_filament_list_panel(wxWindow* parent);
@@ -325,6 +330,10 @@ protected:
     void update_multi_extruder_filament_combobox(const std::string &ams_id, int nozzle_id);
     void create_multi_extruder_filament_list_panel(wxWindow *parent);
     void on_select_nozzle_volume_type(wxCommandEvent &evt, size_t extruder_id);
+
+    // direct-connected rack: name each slot's hotend and leave only those of the selected size and flow selectable
+    bool is_direct_connected_rack() const;
+    void update_filament_nozzle_info();
 
     Button *m_btn_sync{nullptr};
     Label* m_sync_button_text;

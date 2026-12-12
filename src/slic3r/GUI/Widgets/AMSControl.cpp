@@ -637,7 +637,7 @@ void AMSControl::CreateAmsDoubleNozzle(const std::string &series_name, const std
     // Orca: place each AMS by its switch inlet when a Filament Track Switch is installed, else by the pinned
     // nozzle_id (routes_to_main_extruder). Switch-less machines are unaffected; ext spools keep nozzle_id.
     for (auto ams_info = m_ams_info.begin(); ams_info != m_ams_info.end(); ams_info++){
-        if (ams_info->cans.size() == GENERIC_AMS_SLOT_NUM){
+        if (ams_info->cans.size() == GENERIC_AMS_SLOT_NUM || is_rack_ams_model(ams_info->ams_type)){
             ams_info->routes_to_main_extruder() ? m_item_ids[MAIN_EXTRUDER_ID].push_back(ams_info->ams_id) : m_item_ids[DEPUTY_EXTRUDER_ID].push_back(ams_info->ams_id);
             AddAmsPreview(*ams_info, ams_info->ams_type);
             AddAms(*ams_info);
@@ -765,7 +765,7 @@ void AMSControl::CreateAmsSingleNozzle(const std::string &series_name, const std
 
     //add ams data
     for (auto ams_info = m_ams_info.begin(); ams_info != m_ams_info.end(); ams_info++) {
-        if (ams_info->cans.size() == GENERIC_AMS_SLOT_NUM) {
+        if (ams_info->cans.size() == GENERIC_AMS_SLOT_NUM || is_rack_ams_model(ams_info->ams_type)) {
             m_item_ids[DEPUTY_EXTRUDER_ID].push_back(ams_info->ams_id);
             AddAmsPreview(*ams_info, ams_info->ams_type);
             AddAms(*ams_info, AMSPanelPos::LEFT_PANEL);
@@ -796,11 +796,36 @@ void AMSControl::CreateAmsSingleNozzle(const std::string &series_name, const std
         single_info.clear();
     }
 
-    // Add an external spool only if the printer provides one.
+    std::string preferred_ext_id;
+    // Add external spools only if the printer provides one.
     if (!m_ext_info.empty()) {
-        single_info.push_back(m_ext_info[0]);
-        m_item_ids[MAIN_EXTRUDER_ID].push_back(single_info[0].ams_id);
-        AddAms(single_info, series_name, printer_type, AMSPanelPos::RIGHT_PANEL);
+        if (m_ext_info.size() > 1) {
+            // Extra external spool holders (e.g. H3C virtual slots 247..255): list every external slot,
+            // two per page on the right panel, as Bambu Studio's CreateAmsSingleNozzle does.
+            for (const auto &info : m_ext_info) {
+                single_info.push_back(info);
+                m_item_ids[MAIN_EXTRUDER_ID].push_back(info.ams_id);
+                if (preferred_ext_id.empty() && !info.cans.empty() && !info.cans[0].material_name.empty()) {
+                    preferred_ext_id = info.ams_id; // first loaded external slot
+                }
+                if (single_info.size() == MAX_AMS_NUM_IN_PANEL) {
+                    pair_id.push_back(std::make_pair(single_info[0].ams_id, single_info[1].ams_id));
+                    AddAms(single_info, series_name, printer_type, AMSPanelPos::RIGHT_PANEL);
+                    AddAmsPreview(single_info, AMSPanelPos::RIGHT_PANEL);
+                    single_info.clear();
+                }
+            }
+            if (single_info.size() > 0) {
+                AddAms(single_info, series_name, printer_type, AMSPanelPos::RIGHT_PANEL);
+                AddAmsPreview(single_info, AMSPanelPos::RIGHT_PANEL);
+                single_info.clear();
+            }
+        }
+        else {
+            single_info.push_back(m_ext_info[0]);
+            m_item_ids[MAIN_EXTRUDER_ID].push_back(single_info[0].ams_id);
+            AddAms(single_info, series_name, printer_type, AMSPanelPos::RIGHT_PANEL);
+        }
     }
     auto left_init_mode = findFirstMode(AMSPanelPos::LEFT_PANEL);
     auto right_init_mode = findFirstMode(AMSPanelPos::RIGHT_PANEL);
@@ -815,10 +840,22 @@ void AMSControl::CreateAmsSingleNozzle(const std::string &series_name, const std
         if (m_simplebook_ams_right->GetPageCount() > 0)
             m_simplebook_ams_right->SetSelection(0);
 
-        if (m_ams_info.size() > 1){
+        if (m_ams_info.size() > 1 || m_ext_info.size() > 1){
             m_sizer_prv_right->Layout();
             m_panel_prv_right->Show();
         }
+        m_down_road->UpdateLeft(1, left_init_mode);
+        m_down_road->UpdateRight(1, right_init_mode);
+    }
+    else if (m_ext_info.size() > 1) {
+        // no AMS, several external slots: keep the preview strip so every external page can be reached
+        m_panel_prv_left->Hide();
+        m_sizer_prv_right->Layout();
+        m_panel_prv_right->Show();
+        m_simplebook_ams_left->Hide();
+        m_simplebook_ams_right->Show();
+
+        m_simplebook_ams_right->SetSelection(0);
         m_down_road->UpdateLeft(1, left_init_mode);
         m_down_road->UpdateRight(1, right_init_mode);
     }
@@ -841,6 +878,11 @@ void AMSControl::CreateAmsSingleNozzle(const std::string &series_name, const std
     m_down_road->UpdatePassRoad(AMSPanelPos::RIGHT_PANEL, -1, AMSPassRoadSTEP::AMS_ROAD_STEP_NONE);
     m_extruder->updateNozzleNum(1);
     m_extruder->OnAmsLoading(false, MAIN_EXTRUDER_ID);
+
+    // open the external page that holds the first loaded slot instead of the (often empty) main slot
+    if (!preferred_ext_id.empty() && preferred_ext_id != m_current_show_ams_right) {
+        SwitchAms(preferred_ext_id);
+    }
 
     m_amswin->Layout();
     m_amswin->Fit();
@@ -986,6 +1028,12 @@ void AMSControl::UpdateAms(const std::string   &series_name,
                 if (m_ams_info[i].routes_to_main_extruder() != ams_info[i].routes_to_main_extruder()) {
                     fresh = true;
                 }
+
+                // rack AMS (ZMULTI) items are laid out from their slot count: rebuild when type or slot count changes
+                if ((is_rack_ams_model(m_ams_info[i].ams_type) || is_rack_ams_model(ams_info[i].ams_type)) &&
+                    (m_ams_info[i].ams_type != ams_info[i].ams_type || m_ams_info[i].cans.size() != ams_info[i].cans.size())) {
+                    fresh = true;
+                }
             }
         }
         else{
@@ -1017,7 +1065,8 @@ void AMSControl::UpdateAms(const std::string   &series_name,
             }
             std::string ams_id = ams_item.second->get_ams_id();
             AmsItem* cans = ams_item.second;
-            if (cans->get_ams_id() == std::to_string(VIRTUAL_TRAY_MAIN_ID) || cans->get_ams_id() == std::to_string(VIRTUAL_TRAY_DEPUTY_ID)) {
+            if (cans->get_ams_id() == std::to_string(VIRTUAL_TRAY_MAIN_ID) || cans->get_ams_id() == std::to_string(VIRTUAL_TRAY_DEPUTY_ID) ||
+                cans->get_ams_model() == AMSModel::EXT_AMS) { // extra external slots (e.g. 247..253) update from ext info too
                 for (auto ifo : m_ext_info) {
                     if (ifo.ams_id == ams_id) {
                         cans->UpdateInfo(ifo);
@@ -1155,7 +1204,7 @@ AMSRoadShowMode AMSControl::findFirstMode(AMSPanelPos pos) {
     auto item = m_ams_item_list.find(ams_id);
     if (ams_id.empty() || item == m_ams_item_list.end()) return init_mode;
 
-    if (item->second->get_can_count() == GENERIC_AMS_SLOT_NUM) {
+    if (item->second->get_can_count() == GENERIC_AMS_SLOT_NUM || is_rack_ams_model(item->second->get_ams_model())) {
         if (item->second->get_ams_model() == AMSModel::AMS_LITE) return AMSRoadShowMode::AMS_ROAD_MODE_AMS_LITE;
         if (item->second->get_ams_model() == AMSModel::EXT_AMS && item->second->get_ext_type() == AMSModelOriginType::LITE_EXT) return AMSRoadShowMode::AMS_ROAD_MODE_AMS_LITE;
         return AMSRoadShowMode::AMS_ROAD_MODE_FOUR;
@@ -1420,7 +1469,7 @@ void AMSControl::SwitchAms(std::string ams_id)
             for (auto id : ids) {
                 if (id == item->get_ams_id()) {
                     pos == AMSPanelPos::LEFT_PANEL ? m_simplebook_ams_left->SetSelection(item->get_selection()) : m_simplebook_ams_right->SetSelection(item->get_selection());
-                    if (item->get_can_count() == GENERIC_AMS_SLOT_NUM) {
+                    if (item->get_can_count() == GENERIC_AMS_SLOT_NUM || is_rack_ams_model(item->get_ams_model())) {
                         if (item->get_ams_model() == AMSModel::AMS_LITE) {
                             if (pos == AMSPanelPos::LEFT_PANEL) {
                                 m_down_road->UpdateLeft(m_total_ext_count, AMSRoadShowMode::AMS_ROAD_MODE_AMS_LITE);
@@ -1563,7 +1612,7 @@ void AMSControl::SetAmsStep(std::string ams_id, std::string canid, AMSPassRoadTy
     //Set path length in different case
     model  = ams->get_ams_model();
 
-    if (ams->get_can_count() == GENERIC_AMS_SLOT_NUM) {
+    if (ams->get_can_count() == GENERIC_AMS_SLOT_NUM || is_rack_ams_model(ams->get_ams_model())) {
         length = left ? 129 : 145;
     } else if (ams->get_can_count() == 1) {
         for (auto it : pair_id){
