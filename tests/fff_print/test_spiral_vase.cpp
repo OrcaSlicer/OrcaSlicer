@@ -104,6 +104,26 @@ TEST_CASE("Spiral vase leaves the moves of custom G-code in relative positioning
     CHECK_THAT(moves.front().precise_value(Z), Catch::Matchers::WithinAbs(0.207, 1e-9));
 }
 
+TEST_CASE("Spiral vase ramps Z up to the layer top when the layer has a segment shorter than the resolution allows", "[SpiralVase][Regression]")
+{
+    PrintConfig config;
+    config.use_relative_e_distances.value = true;
+    config.spiral_mode_smooth.value       = false;
+    // Extrusions shorter than twice the resolution (0.2 mm) are dropped from the spiral.
+    config.resolution.value               = 0.1;
+
+    SpiralVase vase(config);
+    vase.process_layer("G1 X0 Y0 Z0.2\n", false);
+
+    // A layer from Z 0.2 to 0.4: 10 mm, a 0.1 mm segment that is dropped, then 10 mm.
+    // The last extrusion has to end at the layer top, so the next layer change is not a Z-only move.
+    vase.enable(true);
+    const std::vector<GCodeReader::GCodeLine> moves = extrusions(config,
+        vase.process_layer("G1 Z0.4\nG1 X10 Y0 E0.5 F3600\nG1 X10.1 Y0 E0.005\nG1 X10.1 Y10 E0.5\n", false));
+    REQUIRE(moves.size() == 2);
+    CHECK_THAT(moves.back().precise_value(Z), Catch::Matchers::WithinAbs(0.4, 1e-6));
+}
+
 TEST_CASE("Spiral vase mode warns about an object that overrides infill, walls or top shells", "[SpiralVase]")
 {
     DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
