@@ -3,6 +3,8 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include "libslic3r/AppConfig.hpp"
+#include "libslic3r/Config.hpp"
+#include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/Thread.hpp"
 #include "../slic3rutils/plugin_test_utils.hpp"
 #include "test_utils.hpp"
@@ -12,6 +14,7 @@
 #include <fstream>
 #include <ios>
 #include <string>
+#include <vector>
 
 #include <string>
 
@@ -290,6 +293,18 @@ TEST_CASE("AppConfig Speed Dial recent count defaults, clamps and parses", "[App
         config.set(SETTING_SPEED_DIAL_RECENT_COUNT, "abc");
         REQUIRE(config.get_speed_dial_recent_count() == SPEED_DIAL_RECENT_COUNT_DEFAULT);
     }
+}
+
+TEST_CASE("Favorite sparse infill patterns start with common patterns and keep their order", "[AppConfig]")
+{
+    AppConfig config;
+    CHECK_FALSE(config.get_favorite_sparse_infill_patterns().empty());
+    for (const std::string& pattern : config.get_favorite_sparse_infill_patterns())
+        CHECK(print_config_def.get("sparse_infill_pattern")->has_enum_value(pattern));
+    config.set_favorite_sparse_infill_patterns({"gyroid", "tpmsd", "lightning"});
+    CHECK(config.get_favorite_sparse_infill_patterns() == std::vector<std::string>{"gyroid", "tpmsd", "lightning"});
+    config.set_favorite_sparse_infill_patterns({});
+    CHECK(config.get_favorite_sparse_infill_patterns().empty());
 }
 
 TEST_CASE("peek_bool reads an app boolean from a saved configuration without loading it", "[AppConfig]")
