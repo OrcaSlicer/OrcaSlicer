@@ -61,45 +61,28 @@ public:
 
 class CustomDockArt : public wxAuiDefaultDockArt
 {
-private:
-    const int  gap    = 8;
-    const int  radius = 2;
-
 public:
     void DrawSash(wxDC& dc, wxWindow* window, int orientation, const wxRect& rect) override
     {
         dc.SetPen(*wxTRANSPARENT_PEN);
         dc.SetBrush(m_sashBrush);   // set by wxAUI_DOCKART_SASH_COLOUR
         dc.DrawRectangle(rect);
-
-        const bool is_dark = wxGetApp().dark_mode();
-        dc.SetBrush(wxBrush(wxColour(is_dark ? "#848484" : "#999999")));
-
-        const int  cx  = rect.x + rect.width  / 2;
-        const int  cy  = rect.y + rect.height / 2;
-        const bool dir = orientation == wxVERTICAL;
-
-        int g = window->FromDIP(gap);
-        int r = window->FromDIP(radius);
-
-        for (int i = -2; i <= 2; i++)
-            dc.DrawCircle(cx + !dir * i * g, cy + dir * i * g, r);
     }
 
     void DrawCaption(wxDC& dc, wxWindow* window, const wxString& text, const wxRect& rect, wxAuiPaneInfo& pane) override
     {
         wxAuiDefaultDockArt::DrawCaption(dc, window, text, rect, pane);
 
-#ifndef __LINUX__ // dragging titlebar not allowed on linux. so dots not needed
         const bool is_dark = wxGetApp().dark_mode();
-        dc.SetBrush(wxBrush(wxColour(is_dark ? "#B8B8B8" : "#848484")));
+        dc.SetBrush(wxBrush(wxColour(is_dark ? "#787878" : "#999999")));
         dc.SetPen(*wxTRANSPARENT_PEN);
 
+#ifndef __LINUX__ // dragging titlebar not allowed on linux. so dots not needed
         const int cx  = rect.x + rect.width  / 2;
         const int cy  = rect.y + rect.height / 2;
 
-        int g = window->FromDIP(gap);
-        int r = window->FromDIP(radius);
+        int g = window->FromDIP(8); // gap
+        int r = window->FromDIP(2); // radius
 
         for (int i = -1; i <= 1; i++)
              dc.DrawCircle(cx + i * g, cy, r);
@@ -120,7 +103,7 @@ void AuiMgr::init(wxWindow* window)
         SetFlags(GetFlags() & ~wxAUI_MGR_ALLOW_FLOATING);
 #endif
     GetArtProvider()->SetMetric(wxAUI_DOCKART_CAPTION_SIZE, 16);
-    GetArtProvider()->SetMetric(wxAUI_DOCKART_PANE_BORDER_SIZE, 0); // remove frame border from sidebar
+    GetArtProvider()->SetMetric(wxAUI_DOCKART_PANE_BORDER_SIZE, 0); // Dont use aditional border on foating windows. it stays while its docked
     GetArtProvider()->SetMetric(wxAUI_DOCKART_SASH_SIZE, 6);
     GetArtProvider()->SetMetric(wxAUI_DOCKART_GRADIENT_TYPE, wxAUI_GRADIENT_NONE);
     apply_color_mode();
@@ -129,9 +112,9 @@ void AuiMgr::init(wxWindow* window)
 void AuiMgr::apply_color_mode()
 {
     const bool     is_dark    = wxGetApp().dark_mode();
-    GetArtProvider()->SetColour(wxAUI_DOCKART_INACTIVE_CAPTION_COLOUR,      is_dark ? wxColour("#2D2D31") : wxColour("#FFFFFF")); // Titlebar
+    GetArtProvider()->SetColour(wxAUI_DOCKART_INACTIVE_CAPTION_COLOUR,      is_dark ? wxColour("#2D2D31") : wxColour("#F9F9F9")); // Titlebar
     GetArtProvider()->SetColour(wxAUI_DOCKART_INACTIVE_CAPTION_TEXT_COLOUR, is_dark ? wxColour("#EFEFF0") : wxColour("#262E30"));
-    GetArtProvider()->SetColour(wxAUI_DOCKART_SASH_COLOUR,                  is_dark ? wxColour("#242428") : wxColour("#DBDBDB")); // Vertical resize line
+    GetArtProvider()->SetColour(wxAUI_DOCKART_SASH_COLOUR,                  is_dark ? wxColour("#242428") : wxColour("#D4D4D4")); // Resize bar
     //GetArtProvider()->SetColour(wxAUI_DOCKART_BORDER_COLOUR, is_dark ? *wxBLACK : wxColour(165, 165, 165));
 }
 
