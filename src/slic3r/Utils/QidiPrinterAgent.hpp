@@ -6,6 +6,7 @@
 #include "bambu_networking.hpp"
 
 #include <map>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -25,8 +26,10 @@ public:
     // Override filament sync (Qidi-specific implementation)
     bool fetch_filament_info(std::string dev_id, FilamentSyncMode sync_mode = FilamentSyncMode::pull) override;
 
-    // Builds the SAVE_VARIABLE lines that make each T<n> macro load the Box slot picked for filament n
-    static std::string build_tool_slot_script(const std::string& ams_mapping);
+    // Builds the SAVE_VARIABLE lines that make each T<n> macro load the Box slot picked for filament n.
+    // The T<n> macros only read value_t<n> while enable_box is 1, so the script also switches the Box on,
+    // or off when a filament is mapped to the external spool, as QIDI Studio does
+    static std::string build_tool_slot_script(const std::string& ams_mapping, const std::string& ams_mapping_info);
     // Builds the body of Moonraker's print start for an uploaded file, naming the plate to print when it is a 3MF
     static nlohmann::json print_start_request(const PrintParams& params, const std::string& filename);
     // True when a preset name without its "@<printer>" suffix is the filament name a Box slot reports (e.g. "QIDI PETG Tough")
@@ -35,6 +38,17 @@ public:
                                     const std::string& preset_type,
                                     const std::string& slot_name,
                                     const std::string& slot_type);
+
+    // The filament newer firmware reports for the external spool
+    struct ExternalSpool
+    {
+        std::string              name;   // Vendor and product, e.g. "QIDI ABS Rapido"; empty when either is missing
+        std::string              type;   // Raw type, e.g. "ABS" or "PETG-CF"
+        std::vector<std::string> colors; // "#RRGGBB" values, in order
+    };
+    // Reads the external spool from a printer objects query that includes multi_color_controller's "extra" object.
+    // Returns false when the firmware reports no external spool or no material for it.
+    static bool parse_external_spool(const nlohmann::json& status, ExternalSpool& spool);
 
 protected:
     // Saves the Box slot picked for each filament in the print dialog, then starts the print through Moonraker
@@ -49,13 +63,20 @@ private:
     };
 
     // Qidi-specific methods
-    bool fetch_slot_info(const std::string&        base_url,
-                         const std::string&        api_key,
-                         const QidiFilamentDict&   dict,
-                         const std::string&        series_id,
-                         std::vector<AmsTrayData>& trays,
-                         int&                      box_count,
-                         std::string&              error);
+    bool fetch_slot_info(const std::string&          base_url,
+                         const std::string&          api_key,
+                         const QidiFilamentDict&     dict,
+                         const std::string&          series_id,
+                         std::vector<AmsTrayData>&   trays,
+                         std::optional<AmsTrayData>& external_spool,
+                         int&                        box_count,
+                         std::string&                error);
+    // The filament id of the preset for a spool: the preset named after its filament, then the Qidi setting id,
+    // then a visible preset of its type
+    std::string resolve_filament_id(const std::string& filament_name,
+                                    const std::string& raw_type,
+                                    const std::string& type,
+                                    const std::string& setting_id) const;
     bool fetch_filament_dict(const std::string& base_url, const std::string& api_key, QidiFilamentDict& dict, std::string& error) const;
     std::string normalize_filament_type(const std::string& filament_type);
     std::string infer_series_id(const std::string& model_id, const std::string& dev_name);
