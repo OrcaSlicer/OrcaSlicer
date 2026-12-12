@@ -9,6 +9,7 @@
 #include "libslic3r/GCodeReader.hpp"
 #include "libslic3r/BoundingBox.hpp"
 #include "libslic3r/ExPolygon.hpp"
+#include "libslic3r/ExtrusionEntity.hpp"
 #include "libslic3r/ExtrusionEntityCollection.hpp"
 #include "libslic3r/Point.hpp"
 #include "libslic3r/Layer.hpp"
