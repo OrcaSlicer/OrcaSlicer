@@ -14,8 +14,8 @@ thins the first layer to one wall, and `only_one_wall_bottom` does for the botto
 does for the top ones (see [Bottom surfaces](#bottom-surfaces)).
 
 A top surface is the part of an island that the next layer leaves uncovered. Bridges keep their walls, and a top
-surface narrower than `min_width_top_surface` next to the geometry above is not treated as top, so thin features
-such as lettering on the next layer do not strip the walls under them.
+surface narrower than `min_width_top_surface` next to the geometry above is not treated as top, so the steps of a
+slope keep their walls.
 
 ## Two strategies
 
@@ -25,7 +25,9 @@ What happens to the inner walls depends on whether the top fill can take their p
 - **Rerouting.** With `top_surface_expansion` at 0 or `top_surface_density` at 0%, the inner walls are generated
   on the part of the island that is not top surface only. They stop at the top surface and run along its edge, so
   every feature rising from a top surface is ringed by inner walls. Projects that do not use the expansion get
-  this result.
+  this result. The classic generator leaves out the islands of the next layer too narrow for two walls on each
+  side, such as thin lettering: the threshold merges their strokes and the gaps between them into blocks, so their
+  walls would run across the top surface instead of under the letters.
 - **Removal.** With both set, the walls are generated on the real geometry, as with the option off, and the inner
   walls that run over the top surface are then removed. `detect_surfaces_type()` grows the top surface by
   `top_surface_expansion` under the features rising from it, inside the island less one wall, so the top fill runs
@@ -120,7 +122,8 @@ perimeters on overhangs still fill the overhangs they act on.
 
 ## Constraints
 
-- A kept inner wall is never under the top fill; a wall that grazes the top has the fill routed around it.
+- A kept inner wall is never under the top fill; a wall that grazes the top has the fill routed around it, and
+  `expand_merge_surfaces()` keeps the fills on both sides of a rerouted wall apart when it closes the gaps in them.
 - With the option off nothing changes, and without a top fill to take their place the inner walls are rerouted.
 - Classic walls are dropped whole, Arachne walls are cut. Cutting classic walls would need open inner walls through
   the loop pipeline, with a start and an end at every cut.

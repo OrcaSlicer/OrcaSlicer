@@ -806,6 +806,75 @@ TEST_CASE("Only one wall on top surfaces keeps the top fill off the inner wall b
 
 namespace {
 
+// A 40x20x5 base carrying 1mm tall blocks of the given outlines.
+Print &base_with_blocks(Print &print, Model &model, const DynamicPrintConfig &config, const std::vector<BoundingBoxf> &blocks)
+{
+    std::vector<TriangleMesh> parts{ make_cube(40., 20., 5.) };
+    for (const BoundingBoxf &block : blocks) {
+        // Sunk 1mm into the base.
+        parts.emplace_back(make_cube(block.size().x(), block.size().y(), 2.));
+        parts.back().translate(float(block.min.x()), float(block.min.y()), 4.f);
+    }
+    return object_of_parts(print, model, config, std::move(parts));
+}
+
+// Inner walls rerouted round the features on the top surface, the fill on both sides of one 0.25mm apart.
+DynamicPrintConfig rerouted_walls_config(const char *wall_generator)
+{
+    DynamicPrintConfig config = base_config(wall_generator);
+    config.set_deserialize_strict({
+        { "only_one_wall_top",                true },
+        { "min_width_top_surface",            "300%" },
+        { "wall_loops",                       2 },
+        { "outer_wall_line_width",            0.42 },
+        { "inner_wall_line_width",            0.45 },
+        { "top_surface_line_width",           0.42 },
+        { "internal_solid_infill_line_width", 0.42 },
+        { "infill_wall_overlap",              "25%" },
+        { "top_bottom_infill_wall_overlap",   "25%" },
+    });
+    return config;
+}
+
+} // namespace
+
+// The threshold takes the gap between two strokes of a letter, narrower than twice 1.35mm, for a part of the letter.
+// The strokes are too narrow for inner walls, so the top fill runs on under the letter.
+TEST_CASE("Only one wall on top surfaces leaves no inner walls round lettering", "[Perimeters]")
+{
+    const char *wall_generator = GENERATE("classic", "arachne");
+    CAPTURE(wall_generator);
+
+    Print print;
+    Model model;
+    base_with_blocks(print, model, rerouted_walls_config(wall_generator),
+                     { { { 15., 5. }, { 15.8, 15. } }, { { 17.3, 5. }, { 18.1, 15. } }, { { 15., 5. }, { 18.1, 5.8 } } });
+
+    const Layer *top = layer_at(print, ledge_z);
+    REQUIRE(top != nullptr);
+    REQUIRE(top_fill_length(*top) > 0.);
+    REQUIRE(inner_wall_length(*top->lower_layer) > 0.);
+    CHECK(inner_wall_length(*top) < 1.0);
+}
+
+// Blocks wide enough for inner walls share the ones rerouted round them, which cross the gap between the blocks with
+// the top fill on both sides.
+TEST_CASE("Only one wall on top surfaces keeps the top fill off an inner wall with fill on both sides", "[Perimeters]")
+{
+    Print print;
+    Model model;
+    base_with_blocks(print, model, rerouted_walls_config("classic"),
+                     { { { 10., 5. }, { 18., 15. } }, { { 20., 5. }, { 28., 15. } } });
+
+    const Layer *top = layer_at(print, ledge_z);
+    REQUIRE(top != nullptr);
+    REQUIRE(top_fill_length(*top) > 0.);
+    REQUIRE(inner_wall_length(*top) > 0.);
+    CHECK(inner_wall_over_top_fill(*top) < 1.0);
+}
+
+namespace {
+
 // The last layer of the tab, whose top surface shares an island with the tube walls rising past it.
 const double tab_top_z = 5.0;
 
