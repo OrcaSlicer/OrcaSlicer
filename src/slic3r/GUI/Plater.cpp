@@ -11081,10 +11081,21 @@ wxString Plater::priv::get_export_file(GUI::FileType file_type, const wxString& 
         default: break;
     }
 
-    std::string out_dir = (boost::filesystem::path(output_file).parent_path()).string();
+    // An empty start folder opens the log folder on GTK (our working directory), so skip empty and missing folders.
+    auto *app_config = wxGetApp().app_config;
+    const std::string parent_dir = output_file.parent_path().string();
+    wxString start_dir = wxGetHomeDir();
+    for (const std::string &dir : {is_shapes_dir(parent_dir) ? app_config->get_last_dir() : parent_dir,
+                                   app_config->get_last_output_dir("", false), app_config->get_last_dir()}) {
+        boost::system::error_code ec;
+        if (!dir.empty() && boost::filesystem::is_directory(dir, ec)) {
+            start_dir = from_u8(dir);
+            break;
+        }
+    }
 
     wxFileDialog dlg(q, dlg_title,
-        is_shapes_dir(out_dir) ? from_u8(wxGetApp().app_config->get_last_dir()) : from_path(output_file.parent_path()), from_path(output_file.filename()),
+        start_dir, from_path(output_file.filename()),
         wildcard, wxFD_SAVE | wxFD_OVERWRITE_PROMPT | wxPD_APP_MODAL);
 
     int result = dlg.ShowModal();
