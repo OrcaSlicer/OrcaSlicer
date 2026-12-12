@@ -1337,7 +1337,9 @@ double compacted_tower_footprint_padding(const PrintConfig &config, double brim_
     // lines, so the deposited material reaches half a line width further still. Allowing a line width
     // per side covers both, which is what keeps an estimated footprint enclosing the real one and the
     // pre-slice check stricter than the precise one.
-    return std::max(0., brim_width) + 2. * config.nozzle_diameter.get_at(0);
+    // Which filaments print the tower is unknown here; the widest nozzle covers any of them.
+    const double nozzle = config.nozzle_diameter.values.empty() ? 0. : *std::max_element(config.nozzle_diameter.values.begin(), config.nozzle_diameter.values.end());
+    return std::max(0., brim_width) + 2. * nozzle;
 }
 
 Polygons compacted_wipe_tower_rings(const CompactedTowerZone &zone, bool any_body_tier)
@@ -5578,6 +5580,17 @@ bool Print::enable_timelapse_print() const
 }
 
 
+// The smallest nozzle among the tower's filaments, so the tower stays printable by each of them.
+static float wipe_tower_nozzle_diameter(const PrintConfig &config, const std::vector<unsigned int> &filaments, bool is_bbl_printer)
+{
+    double diameter = 0.;
+    for (unsigned int filament : filaments) {
+        const double d = nozzle_diameter_for_filament(config, int(filament) + 1, is_bbl_printer);
+        diameter       = diameter == 0. ? d : std::min(diameter, d);
+    }
+    return float(diameter > 0. ? diameter : config.nozzle_diameter.get_at(0));
+}
+
 void Print::_make_wipe_tower()
 {
     // Use the printer's G-code tag format so the processor can classify wipe tower filament usage.
@@ -5680,6 +5693,7 @@ void Print::_make_wipe_tower()
         // Set the extruder & material properties at the wipe tower object.
         for (size_t i = 0; i < number_of_extruders; ++i)
             wipe_tower.set_extruder(i, m_config);
+        wipe_tower.set_nozzle_diameter(wipe_tower_nozzle_diameter(m_config, m_wipe_tower_data.tool_ordering.all_extruders(), this->is_BBL_printer()));
 
         // BBS: remove priming logic
         // m_wipe_tower_data.priming = Slic3r::make_unique<std::vector<WipeTower::ToolChangeResult>>(
@@ -5870,6 +5884,7 @@ void Print::_make_wipe_tower()
         // Set the extruder & material properties at the wipe tower object.
         for (size_t i = 0; i < number_of_extruders; ++i)
             wipe_tower.set_extruder(i, m_config);
+        wipe_tower.set_nozzle_diameter(wipe_tower_nozzle_diameter(m_config, m_wipe_tower_data.tool_ordering.all_extruders(), this->is_BBL_printer()));
 
         m_wipe_tower_data.priming = Slic3r::make_unique<std::vector<WipeTower::ToolChangeResult>>(
             wipe_tower.prime((float)this->skirt_first_layer_height(), m_wipe_tower_data.tool_ordering.all_extruders(), false));
