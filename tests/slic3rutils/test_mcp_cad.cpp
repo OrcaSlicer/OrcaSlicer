@@ -6856,3 +6856,61 @@ TEST_CASE("a typed value leaves one size on a sketch saved with two", "[Mcp][CAD
     type_value(tool, 0, 10);
     check_size(tool, SketchConstraintType::Diameter, 10, 5);
 }
+
+// --- A radius or diameter names the circle's centre in every writer -----------------------------
+
+TEST_CASE("every writer records a radius or diameter at the circle's centre", "[Mcp][CAD]")
+{
+    GUI::DesignSketchTool tool;
+    begin_sketch(tool);
+    sketch(tool, "sketch_draw", {{"type", "circle_center"}, {"center", {0, 0}}, {"radius", 3}});
+    type_value(tool, 0, 8);   // the value field: record_dimension_constraint
+    REQUIRE(sizes(tool).size() == 1);
+    CHECK(sizes(tool)[0].ra == SketchPointRole::Center);
+
+    // A quote of the Dimension tool on a circle that has no size yet: constraint_for.
+    GUI::DesignSketchTool quoted;
+    begin_sketch(quoted);
+    sketch(quoted, "sketch_draw", {{"type", "circle_center"}, {"center", {0, 0}}, {"radius", 3}});
+    GUI::DesignSketchTool::DrawnState st = quoted.drawn_state();
+    st.dimensions.emplace_back();
+    st.dimensions.back().kind = GUI::DesignSketchTool::DimType::Diameter;
+    st.dimensions.back().ea   = 0;
+    quoted.restore_drawn_state(st);
+    quoted.edit_dimension(0);
+    quoted.set_dimension_value(8);
+    REQUIRE(sizes(quoted).size() == 1);
+    CHECK(sizes(quoted)[0].ra == SketchPointRole::Center);
+}
+
+TEST_CASE("a Diameter quote typed on a circle sized by a radius keeps the radius, so hole_r = 4 stays a diameter of 8", "[Mcp][CAD]")
+{
+    GUI::DesignSketchTool tool;
+    begin_sketch(tool);
+    sketch(tool, "sketch_draw", {{"type", "circle_center"}, {"center", {0, 0}}, {"radius", 4}});
+    sketch(tool, "sketch_dimension", {{"type", "radius"}, {"entities", {0}}, {"value", 4}});
+    REQUIRE(sizes(tool).size() == 1);
+    const int radius_con = int(std::find_if(tool.constraints().begin(), tool.constraints().end(), [](const SketchEntityConstraintDef& c) {
+                               return c.type == SketchConstraintType::Radius;
+                           }) - tool.constraints().begin());
+
+    // The Dimension tool's click on that circle places a Diameter quote whose constraint is the radius.
+    GUI::DesignSketchTool::DrawnState st = tool.drawn_state();
+    st.dimensions.emplace_back();
+    st.dimensions.back().kind = GUI::DesignSketchTool::DimType::Diameter;
+    st.dimensions.back().ea   = 0;
+    st.dimensions.back().con  = radius_con;
+    tool.restore_drawn_state(st);
+    tool.edit_dimension(0);
+    tool.set_dimension_value(10);   // Ø10 is a radius of 5
+    check_size(tool, SketchConstraintType::Radius, 5, 5);
+
+    // The radius stays what hole_r drives: bound to hole_r = 4 it gives Ø8, not Ø4.
+    CadDocument doc;
+    const int sk = doc.add_sketch_entities(tool.entities(), SketchPlane::XY(), "Sketch", tool.constraints());
+    doc.variables["hole_r"] = "4";
+    doc.features[sk].expr["dim:" + std::to_string(radius_con)] = "hole_r";
+    REQUIRE(doc.recompute());
+    REQUIRE(doc.features[sk].entities.size() == 1);
+    CHECK_THAT(doc.features[sk].entities[0].radius, WithinAbs(4.0, 1e-6));
+}
