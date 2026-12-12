@@ -450,6 +450,10 @@ private:
     // plane coeffs for clipping in shaders
     std::array<double, 4> m_clipping_plane;
 
+    // ORCA: preview cuts - the X / Y range kept, x min, x max, y min, y max in world coordinates
+    std::array<double, 4> m_clipping_box{ 0., 0., 0., 0. };
+    bool m_use_clipping_box{ false };
+
     // plane coeffs for render volumes with different colors in shaders
     // used by cut gizmo
     std::array<double, 4> m_color_clip_plane;
@@ -541,6 +545,7 @@ public:
 
     void set_z_range(float min_z, float max_z) { m_z_range[0] = min_z; m_z_range[1] = max_z; }
     void set_clipping_plane(const std::array<double, 4>& coeffs) { m_clipping_plane = coeffs; }
+    void set_clipping_box(const std::array<double, 4>& box, bool use) { m_clipping_box = box; m_use_clipping_box = use; }
 
     const std::array<float, 2>& get_z_range() const { return m_z_range; }
     const std::array<double, 4>& get_clipping_plane() const { return m_clipping_plane; }
