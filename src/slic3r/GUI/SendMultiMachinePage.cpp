@@ -875,7 +875,7 @@ bool SendMultiMachinePage::Show(bool show)
            dev->subscribe_device_list(std::vector<std::string>());
         }
     }
-    return wxDialog::Show(show);
+    return DPIDialog::Show(show);
 }
 
 wxBoxSizer* SendMultiMachinePage::create_item_title(wxString title, wxWindow* parent, wxString tooltip)

@@ -1,6 +1,9 @@
 #ifndef slic3r_GUI_Utils_hpp_
 #define slic3r_GUI_Utils_hpp_
 
+#ifdef __WXOSX__
+#include "slic3r/Utils/MacDarkMode.hpp"
+#endif
 #include <deque>
 #include <cstddef>
 #include <cmath>
@@ -348,6 +351,21 @@ public:
 
         return wxDialog::EndModal(retCode);
     }
+
+#ifdef __WXOSX__
+    // Re-activating the app via Cmd+Tab orders the main frame front and buries the dialog;
+    // AppKit keeps a child window above its parent. wx detaches it in Show(false) and on destroy.
+    // ShowModal() goes through Show() too.
+    bool Show(bool show = true) override
+    {
+        if (!wxDialog::Show(show))
+            return false;
+        if (show)
+            if (wxWindow* top = wxGetTopLevelParent(GetParent()))
+                keep_window_above(GetHandle(), top->GetHandle(), true);
+        return true;
+    }
+#endif
 };
 
 
