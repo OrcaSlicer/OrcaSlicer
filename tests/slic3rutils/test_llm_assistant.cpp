@@ -199,3 +199,22 @@ TEST_CASE("a scripted turn reaches the endpoint with catalog command names only"
     CHECK(events.back().kind == LlmEvent::Result);
     CHECK(events.back().text == "Edited feature 1.");
 }
+
+// A well-formed call of a command the Assistant may run, that asks for a file to be replaced: the refusal has to see it (the call passes
+// the group and read-only checks on its own).
+TEST_CASE("the Assistant never replaces a file", "[Assistant]")
+{
+    const CommandCatalog catalog = Mcp::Test::catalog_with_cad();
+    const auto           refusal = [&](const std::string& tool, const json& args) { return llm_call_refusal(catalog, "tool_call", {{"tool", tool}, {"args", args}}); };
+
+    // design_export_step is a Design command, window_screenshot only reads: both are allowed, and both can replace a file.
+    CHECK(refusal("design_export_step", {{"path", "part.step"}}).empty());
+    CHECK(refusal("window_screenshot", {{"target", "canvas"}, {"save_path", "view.png"}}).empty());
+    CHECK(refusal("design_export_step", {{"path", "part.step"}, {"overwrite", false}}).empty());
+    CHECK_FALSE(refusal("design_export_step", {{"path", "part.step"}, {"overwrite", true}}).empty());
+    CHECK_FALSE(refusal("window_screenshot", {{"target", "canvas"}, {"save_path", "view.png"}, {"overwrite", true}}).empty());
+    // Not only the boolean: a model may write it as text or a number.
+    CHECK_FALSE(refusal("design_export_step", {{"path", "part.step"}, {"overwrite", "true"}}).empty());
+    CHECK_FALSE(refusal("design_export_step", {{"path", "part.step"}, {"overwrite", 1}}).empty());
+    CHECK_FALSE(refusal("design_export_step", {{"path", "part.step"}, {"on_conflict", "overwrite"}}).empty());
+}

@@ -38,7 +38,7 @@ struct LlmTool
 
 // "" when a model's call may be sent, else why not. The model is given only tool_list, tool_describe and tool_call; through
 // tool_call it may run a Design command, or a command that only reads (window_screenshot, app_state). It never starts a print, runs a
-// script or writes a file. Decided from the catalog, not from names written here.
+// script or replaces a file (a call that sets `overwrite` is refused). Decided from the catalog, not from names written here.
 std::string llm_call_refusal(const CommandCatalog& catalog, const std::string& name, const nlohmann::json& args);
 
 // The command a call runs: `tool` of a tool_call, else the name itself. What the panel shows and the turn counts.

@@ -84,6 +84,15 @@ std::string llm_call_refusal(const CommandCatalog& catalog, const std::string& n
     const std::shared_ptr<const NativeCommand> def = catalog.lookup(inner);
     if (def && def->group != kDesignGroup && !def->read_only)
         return inner + " is outside the Design tab and changes things: the Assistant may run Design commands and commands that only read.";
+    // Replacing a file is a write whichever group the command is in: design_export_step and window_screenshot take `overwrite` and would
+    // otherwise replace any file the user can. A command that is asked to replace anything is refused; one that makes a new file is not.
+    if (args.is_object() && args.contains("args") && args["args"].is_object()) {
+        const json& inner_args = args["args"];
+        const auto  replaces   = inner_args.find("overwrite");
+        if ((replaces != inner_args.end() && !(replaces->is_boolean() && !replaces->get<bool>()) && !replaces->is_null()) ||
+            inner_args.value("on_conflict", json("")) == "overwrite")
+            return inner + " is asked to overwrite a file: the Assistant never replaces a file.";
+    }
     return {};
 }
 
