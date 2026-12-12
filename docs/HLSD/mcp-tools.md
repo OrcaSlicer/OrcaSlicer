@@ -1386,13 +1386,20 @@ another: `feature_edit` keeps the index, takes one undo step and recomputes what
 `editable` fields of each feature, and `feature_describe` their values and ranges. A field a variable drives
 (`bound`, `expr`) is changed with `design_set_variable`; any other with `feature_edit {fields}`; a dimension of a sketch
 drawn from entities as `dim:<index>` or `dim:<name>` (`sketch_name_dimension`), the sketch's entities solved again, so a
-hole's diameter is changed on the circle sketch it was cut from. The replies of `feature_edit`, `feature_set_expression`
-and `design_set_variable` say what the change did: `recomputed` and `restored` (the body-making features rebuilt and taken
-from the cache), `body_changes` (`{body, volume: [old, new], bbox}` for each body that moved) and `warnings`
-(the kernel's, such as a face or edge reference that may now point elsewhere). Two guards keep a change from being
-made by recreating: a create command whose new feature repeats one the design has (a hole at the same place on the same
-plane, an extrude of the same sketch in the same operation, a sketch of the same shapes about the same centre) replies
-`warnings: [{code: "recreate", of_feature, use}]`, which is a hint and refuses nothing; and `design_new`, and
+hole's diameter is changed on the circle sketch it was cut from. The replies of `feature_edit`, `feature_set_expression`,
+`design_set_variable`, `feature_delete` and `undo` and `redo` of the Design history say what the change did: `recomputed`
+and `restored` (the body-making features rebuilt and taken from the cache, as of the last recompute), `body_changes` and
+`warnings`. Bodies are paired by the feature that made each, so one the change adds or takes away does not shift the others:
+`{body, volume: [old, new], bbox}` for a body that moved, `{body, added: true, volume: [0, new]}` for a new one and
+`{body, removed: true, volume: [old, 0]}` for one that went. Every `warnings` entry is an object with a `code`, as the
+create commands' are: `feature_warning` `{feature, message}` for the kernel's own, such as a face or edge reference that
+may now point elsewhere. Three guards keep a change from being made by recreating. A create command whose new feature
+repeats one the design has replies `warnings: [{code: "recreate", of_feature, use}]`: a hole at the same place on the same
+plane, a sketch of the same shapes about the same centre, an extrude of the same sketch or of one at the same place, in the
+same operation or joined to the body the first made (the box a call with a width and a height makes is such an extrude, as
+it draws a sketch each time). The kernel decides it, `CadDocument::repeats_of()`, with the rule of each kind of feature in
+that kind's code. The third `undo` of the Design history in a row, and each after it, replies with a warning
+`{code: "undo_row", steps, use}` and takes its step all the same. Both are hints that refuse nothing. `design_new`, and
 `feature_delete` of more than half the features (at least three), need `discard_changes: true`.
 
 **A feature's fields.** `feature_describe`, `feature_edit` and `feature_set_expression` use the engine's

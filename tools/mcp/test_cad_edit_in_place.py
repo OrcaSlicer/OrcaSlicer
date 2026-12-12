@@ -202,39 +202,41 @@ def scenario_wipe(client, test):
 
 
 def scenario_undo_row(client, test):
-    def undo(**args):
-        return client.call_command("undo", history="design", **args)
+    def undo():
+        return client.call_command("undo", history="design")["result"]
 
     def redo():
         return client.call_command("redo", history="design")
 
+    def said(reply):
+        return [w["code"] for w in reply.get("warnings", [])]
+
     part(client)
     full = state(client)
-    undo()
-    undo()
+    test.equal("the first undo says nothing", said(undo()), [])
+    test.equal("the second undo says nothing", said(undo()), [])
     left = state(client)
     test.equal("two undos in a row go through", left["undo"], full["undo"] - 2)
-    text = test.refused("the third undo in a row is refused", undo, code="invalid_argument", words="redo 2 times")
-    test.check("the refusal says how to go on",
-               text is not None and "feature_edit" in text and "discard_changes: true" in text, text)
-    client.call("view_set", tab="design")
-    test.refused("the Undo action is refused as the command is",
-                 lambda: client.call("action_run", id="orca_command:undo:orca"), words="redo 2 times")
-    test.equal("the refused undos change nothing", state(client), left)
-    undo(discard_changes=True)
-    test.equal("with discard_changes the third goes through", state(client)["undo"], full["undo"] - 3)
-    redo()
-    redo()
-    redo()
-    test.equal("three redos give the part back", state(client), full)
+    third = undo()
+    test.equal("the third undo in a row warns once", said(third), ["undo_row"])
+    if third.get("warnings"):
+        warning = third["warnings"][0]
+        test.equal("the warning counts the undos", warning["steps"], 3)
+        test.check("the warning says how to go on", "feature_edit" in warning["use"] and "redo 3 times" in warning["use"], warning)
+    test.equal("the third undo is not refused: it runs", state(client)["undo"], full["undo"] - 3)
+    test.equal("the fourth says so again", said(undo()), ["undo_row"])
+    test.equal("and runs", state(client)["undo"], full["undo"] - 4)
+    for _ in range(4):
+        redo()
+    test.equal("four redos give the part back", state(client), full)
 
-    undo()
+    test.equal("after the redos the count starts again", said(undo()), [])
     undo()
     test.equal("after the redos two undos go through again", state(client)["undo"], full["undo"] - 2)
     cad(client, "solid_hole", diameter=2, x=5, y=5, through=True, plane="XY")
     before = state(client)["undo"]
-    undo()
-    undo()
+    test.equal("after a new change the first undo says nothing", said(undo()), [])
+    test.equal("after a new change the second undo says nothing", said(undo()), [])
     test.equal("after a new change two undos go through again", state(client)["undo"], before - 2)
     redo()
     redo()
@@ -245,12 +247,24 @@ def scenario_undo_row(client, test):
     client.call("view_set", tab="design")
     client.call("keyboard_press", keys="Ctrl+Z", target=cad_gui.CANVAS)
     test.equal("the user's own Ctrl+Z undoes one step", state(client)["undo"], before - 1)
-    undo()
-    test.equal("after the user's own undo the count starts again", state(client)["undo"], before - 2)
+    test.equal("after the user's own undo the count starts again", said(undo()), [])
+    test.equal("and the undo ran", state(client)["undo"], before - 2)
 
     cad(client, "design_new", discard_changes=True)
     for turn in range(3):
         test.refused(f"with nothing to undo, call {turn + 1} says so", undo, code="precondition", words="Nothing to undo")
+
+
+def scenario_box_again(client, test):
+    """'make the box 30 wide' twice: the second joins the first, from a sketch of its own, and says so."""
+    cad(client, "design_new", discard_changes=True)
+    first = cad(client, "solid_extrude", width=30, height=20, distance=10)
+    test.check("the first box warns of nothing", "warnings" not in first, first)
+    again = cad(client, "solid_extrude", width=30, height=20, distance=10)
+    warnings = again.get("warnings", [])
+    test.equal("the same box made again warns once", [w["code"] for w in warnings], ["recreate"])
+    if warnings:
+        test.equal("the warning names the extrude it repeats", warnings[0]["of_feature"], first["extrude_index"])
 
 
 def main():
@@ -263,7 +277,8 @@ def main():
     test.scenario("the edits that are refused", lambda: scenario_edit_refused(client, test))
     test.scenario("a create that repeats a feature warns", lambda: scenario_recreate(client, test))
     test.scenario("a delete that wipes the design needs discard_changes", lambda: scenario_wipe(client, test))
-    test.scenario("the third undo in a row needs discard_changes", lambda: scenario_undo_row(client, test))
+    test.scenario("the third undo in a row warns, and runs", lambda: scenario_undo_row(client, test))
+    test.scenario("a box made again in one call warns", lambda: scenario_box_again(client, test))
     return test.exit_code()
 
 

@@ -58,6 +58,7 @@ namespace Slic3r {
 
 class CadDocument;
 struct CadFeature;
+struct CadUndoRun;
 struct SketchEntity;
 struct SketchEntityConstraintDef;
 struct SketchPlane;
@@ -237,7 +238,7 @@ nlohmann::json run_design_tool(const std::string& id, const nlohmann::json& args
 // sketch session the sketch's own, which takes off or puts back the last drawn shape. Returns its scope,
 // "sketch" with the sketch's entities, or "design" and the undo and redo depth, features, bodies and
 // generation. Fails (precondition) when there is nothing to take back or put back. UI thread only.
-nlohmann::json design_undo_redo(bool redo, bool discard_changes);
+nlohmann::json design_undo_redo(bool redo);
 
 // app_state's cad_note: how a person turns the CAD feature on, in the editor while the Design commands
 // cannot run, because `catalog` holds none of them (the feature was off at startup) or the feature is off
@@ -489,13 +490,16 @@ std::string cad_dimension_field(const CadFeature& f, const std::string& field);
 // them for each feature, so that a caller sees at once that what it means to change can be edited.
 nlohmann::json cad_feature_editable(const CadFeature& f);
 
-// What an edit did, for the reply of feature_edit, feature_set_expression and design_set_variable, so the caller need not
-// read the model again. cad_body_stats() is taken BEFORE the edit; cad_edit_effect() after it gives `recomputed` and
-// `restored` (features the last recompute rebuilt, and took from its cache), `body_changes` ({body, volume: [old, new],
-// bbox: {min: [old, new], max: [old, new]}} for each body whose volume or box moved) and, when the recompute raised any,
-// `warnings` ("feature N: ..." as doc.feature_warnings holds them, among them that a face or edge reference may now
-// point elsewhere).
-struct CadBodyStat { double volume{0}; Vec3d bmin{Vec3d::Zero()}, bmax{Vec3d::Zero()}; };
+// What an edit did, for the reply of feature_edit, feature_set_expression, design_set_variable, feature_delete and undo, so
+// the caller need not read the model again. cad_body_stats() is taken BEFORE the change; cad_edit_effect() after it gives
+// `recomputed` and `restored` (features the last recompute rebuilt, and took from its cache), `body_changes` and, when the
+// recompute raised any, `warnings`. Bodies are paired by the feature that made each (its identity, not its place in the
+// list), so a body that came or went does not shift the others: {body, volume: [old, new], bbox: {min: [old, new], max:
+// [old, new]}} for a body whose volume or box moved, {body, added: true, volume: [0, new]} for one the change made and
+// {body, removed: true, volume: [old, 0]} for one it took away (`body` its index before). `warnings` are objects, as a
+// create's are: {code: "feature_warning", feature, message}, the message as doc.feature_warnings holds it, among them that a
+// face or edge reference may now point elsewhere.
+struct CadBodyStat { int source{-1}, ordinal{0}; double volume{0}; Vec3d bmin{Vec3d::Zero()}, bmax{Vec3d::Zero()}; };
 std::vector<CadBodyStat> cad_body_stats(const CadDocument& doc);
 nlohmann::json cad_edit_effect(const CadDocument& doc, const std::vector<CadBodyStat>& before);
 
@@ -505,24 +509,17 @@ nlohmann::json cad_edit_effect(const CadDocument& doc, const std::vector<CadBody
 // feature_edit.
 void cad_check_delete(const CadDocument& doc, int feature, bool discard_changes);
 
-// undo's guard over the Design history: an agent's third undo in a row, whatever it would take back, needs
-// discard_changes, so that a client does not take a design back step by step to build it again. `run` holds the row
-// between calls. A new change starts it again, and so does anything else that moves the history: a redo, the user's own
-// undo, a new or opened design. Runs `undo`, which takes the step, or throws std::runtime_error with the rule and
-// leaves the design as it is. With nothing to undo it refuses nothing.
-struct CadUndoRun
-{
-    std::uint64_t checkpoints{0};
-    std::size_t   depth{0};
-    int           steps{0};
-};
-void cad_guarded_undo(const CadDocument& doc, CadUndoRun& run, bool discard_changes, const std::function<void()>& undo);
+// undo's note over the Design history: an agent's third undo in a row, whatever it would take back, is answered with a
+// `warnings` entry, {code: "undo_row", steps, use}, so that a client does not take a design back step by step to build it
+// again; the undo itself is not refused. `run` holds the row between calls (DesignPanel keeps it with the history it counts).
+// A new change starts it again, and so does anything else that moves the history: a redo, the user's own undo, a new or
+// opened design. Runs `undo`, which takes the step, and returns the `warnings` array, empty for a first or second undo and
+// when there was nothing to undo.
+nlohmann::json cad_undo_warnings(const CadDocument& doc, CadUndoRun& run, const std::function<void()>& undo);
 
 // The warning for a create command whose new feature `feature` repeats one the design has: a `warnings` array of
-// {code: "recreate", of_feature, use}, empty when it repeats none. Two features repeat each other when they are of one
-// kind in one place: a Hole on the same plane at the same centre (0.01 mm), an Extrude of the same sketch in the same
-// operation on the same target, a Sketch of the same shapes on the same plane about the same centre. Suppressed features
-// are not compared. A hint, never a refusal.
+// {code: "recreate", of_feature, use}, empty when it repeats none. What repeats what is the kernel's, CadDocument::repeats_of(),
+// which reads the design as recomputed. A hint, never a refusal.
 nlohmann::json cad_recreate_warnings(const CadDocument& doc, int feature);
 
 }}} // namespace Slic3r::GUI::Mcp
