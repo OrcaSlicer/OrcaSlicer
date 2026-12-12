@@ -259,7 +259,11 @@ json add_feature(DesignPanel* panel, const char* index_key, const std::function<
         throw ToolFailure(why, std::move(details));
     }
     panel->mcp_after_change();
-    return json{{"ok", true}, {index_key, idx}, {"bodies", int(doc.bodies.size())}};
+    json reply{{"ok", true}, {index_key, idx}, {"bodies", int(doc.bodies.size())}};
+    // A create that repeats a feature the design has is a recreate: said, not refused.
+    if (idx >= 0 && idx < int(doc.features.size()))
+        if (json warnings = cad_recreate_warnings(doc, idx); !warnings.empty()) reply["warnings"] = std::move(warnings);
+    return reply;
 }
 
 std::string input_path(const json& value, const std::string& what)
@@ -323,6 +327,8 @@ json describe_design(DesignPanel* panel)
             for (const auto& kv : f.expr) bound.push_back(kv.first);
             jf["bound"] = std::move(bound);
         }
+        // What feature_edit changes in place: an edit, not a delete and a new feature, is how to change any of them.
+        if (json editable = cad_feature_editable(f); !editable.empty()) jf["editable"] = std::move(editable);
         features.push_back(std::move(jf));
     }
 
@@ -493,6 +499,7 @@ json action_set_variable(DesignPanel* panel, const json& params)
     const bool remove = expr.empty();
     if (remove && doc.variables.count(name) == 0)
         throw std::runtime_error("there is no variable '" + name + "'");
+    const std::vector<CadBodyStat> was_bodies = cad_body_stats(doc);
     doc.checkpoint();
     if (remove)
         doc.variables.erase(name);
@@ -510,8 +517,9 @@ json action_set_variable(DesignPanel* panel, const json& params)
                                                           wxString::FromUTF8(name), wxString::FromUTF8(why)).ToUTF8().data())
                            : why;
     }
-    panel->mcp_after_change(ok);
     json r{{"ok", ok}, {"name", name}, {"error", doc.error}};
+    if (ok) r.update(cad_edit_effect(doc, was_bodies));   // before the panel's refresh, which may recompute again
+    panel->mcp_after_change(ok);
     if (remove) r["removed"] = ok;
     return r;
 }
@@ -527,8 +535,9 @@ json action_sheet_rule(DesignPanel* panel, const json& params)
 
 // Edit > Undo / Redo with the Design tab shown: the Design history, or inside a sketch session the
 // sketch's own, which takes off or puts back the last drawn shape. The project's history is undo's
-// with history "project".
-json undo_redo(DesignPanel* panel, bool redo)
+// with history "project". Only the Design history's undos in a row are guarded (cad_guarded_undo()): a sketch session
+// can be cancelled whole.
+json undo_redo(DesignPanel* panel, bool redo, bool discard_changes)
 {
     DesignCanvas* vp     = panel->mcp_viewport();
     const bool    sketch = vp != nullptr && vp->is_sketching();
@@ -537,7 +546,11 @@ json undo_redo(DesignPanel* panel, bool redo)
         throw CadPrecondition(redo ? "Nothing to redo in the Design history (history \"project\" redoes the project's)"
                                       : "Nothing to undo in the Design history (history \"project\" undoes the project's)");
     }
-    panel->menu_undo_redo(redo);
+    static CadUndoRun row;
+    if (redo || sketch)
+        panel->menu_undo_redo(redo);
+    else
+        cad_guarded_undo(panel->mcp_doc(), row, discard_changes, [panel] { panel->menu_undo_redo(false); });
     if (sketch) return json{{"scope", "sketch"}, {"entities", vp->mcp_sketch_tool().entities().size()}};
     const CadDocument& doc = panel->mcp_doc();
     return json{{"scope", "design"},
@@ -639,7 +652,8 @@ json action_new_design(DesignPanel* panel, const json& params)
     const json cleared = {{"features", doc.features.size()}, {"bodies", doc.bodies.size()}, {"variables", doc.variables.size()}};
     if (!discard.get<bool>() && !(doc.features.empty() && doc.bodies.empty() && doc.variables.empty()))
         throw std::runtime_error("The design is not empty (" + cleared.dump() +
-                                 "); pass discard_changes: true to erase it. This also clears the Design undo history; "
+                                 "). To change a value use feature_edit, not a new design; to start a different part pass "
+                                 "discard_changes: true to erase it. This also clears the Design undo history; "
                                  "committed objects stay on the plate.");
     panel->clear_document();
     return json{{"ok", true}, {"cleared", cleared}};
@@ -1168,10 +1182,10 @@ json run_design_tool(const std::string& id, const json& args)
     return run_guarded([&] { return run(panel, args); });
 }
 
-json design_undo_redo(bool redo)
+json design_undo_redo(bool redo, bool discard_changes)
 {
     DesignPanel* panel = design_gate(CadAccess::Sketch, json::object());
-    return run_guarded([&] { return undo_redo(panel, redo); });
+    return run_guarded([&] { return undo_redo(panel, redo, discard_changes); });
 }
 
 json design_input_schema(const json& block)

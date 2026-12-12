@@ -260,7 +260,7 @@
   {
    "action_group": "Commands",
    "completion": "immediate",
-   "description": "Take back the last change of a history, as Edit > Undo does. history design is the Design tab's: the last feature added, edited, deleted, moved, shown or hidden, or renamed, or variable changed, or in a sketch session the last drawn shape; project is the project's. Without history, the Design tab's while it is shown, else the project's. Reply: history and, for the Design tab's, result: scope (design or sketch), `undo_depth`, `redo_depth`, features, bodies and generation; entities in a sketch.",
+   "description": "Take back the last change of a history, as Edit > Undo does. history design is the Design tab's: the last feature added, edited, deleted, moved, shown or hidden, or renamed, or variable changed, or in a sketch session the last drawn shape; project is the project's. Without history, the Design tab's while it is shown, else the project's. Reply: history and, for the Design tab's, result: scope (design or sketch), `undo_depth`, `redo_depth`, features, bodies and generation; entities in a sketch. In the Design history, a third undo in a row is refused without discard_changes: to change something, use feature_edit, do not undo and build again.",
    "destructive": false,
    "examples": [
     {
@@ -337,6 +337,11 @@
    "input_schema": {
     "additionalProperties": false,
     "properties": {
+     "discard_changes": {
+      "default": false,
+      "description": "Design history: undo although two undos in a row have just run. Only when the user wants more steps undone.",
+      "type": "boolean"
+     },
      "history": {
       "description": "The history: design, the Design tab's (with the CAD feature on), or project. Default: the Design tab's while it is shown, else the project's.",
       "enum": [
@@ -8484,7 +8489,7 @@
   },
   {
    "completion": "immediate",
-   "description": "The Design document: features, variables with their values, bodies, undo_depth / redo_depth and generation. A feature's bound lists the fields an expression drives; a body gives bbox, where the model has it, source_feature, visible, color, moved, and placement: where the body stands for Commit to Plate and Export STEP (body_place, the Move gizmo, Place on Face), null where the model has it, else three rows of four numbers, the rotation and the translation in mm, in the world frame. commit_mode is the Commit button's mode, assembly or bodies, which design_commit_to_plate uses when given none. selection is what the right-click menu would be built for: its kind, the selection_kind a tool's opening reply gives, and its id (none, face_planar, body_solid, sk_line and the like). picked_plane is the reference plane picked in the view (XY, XZ, YZ), which the next Sketch opens on, and feature_row the selected row of the Feature list, a feature index; each is null when there is none. feature_warnings, present when a feature rebuilt but not as it says (it lost a face, edge or plane it was built on, or a join did not touch), lists {feature, reason}.",
+   "description": "The Design document: features, variables with their values, bodies, undo_depth / redo_depth and generation. A feature's bound lists the fields an expression drives, and its editable those feature_edit changes in place (to change a feature, edit it: do not recreate it); a body gives bbox, where the model has it, source_feature, visible, color, moved, and placement: where the body stands for Commit to Plate and Export STEP (body_place, the Move gizmo, Place on Face), null where the model has it, else three rows of four numbers, the rotation and the translation in mm, in the world frame. commit_mode is the Commit button's mode, assembly or bodies, which design_commit_to_plate uses when given none. selection is what the right-click menu would be built for: its kind, the selection_kind a tool's opening reply gives, and its id (none, face_planar, body_solid, sk_line and the like). picked_plane is the reference plane picked in the view (XY, XZ, YZ), which the next Sketch opens on, and feature_row the selected row of the Feature list, a feature index; each is null when there is none. feature_warnings, present when a feature rebuilt but not as it says (it lost a face, edge or plane it was built on, or a join did not touch), lists {feature, reason}.",
    "destructive": false,
    "examples": [
     {
@@ -8643,7 +8648,7 @@
   },
   {
    "completion": "immediate",
-   "description": "Set a design variable to an expression, or remove it with an empty expr. Feature fields bound with feature_set_expression follow it. A rejected rebuild is reported in the reply: ok is false or error is not empty.",
+   "description": "Set a design variable to an expression, or remove it with an empty expr. Feature fields bound with feature_set_expression follow it. Reply: recomputed, restored, body_changes and warnings, as feature_edit's. A rejected rebuild is reported in the reply: ok is false or error is not empty.",
    "destructive": false,
    "examples": [
     {
@@ -8844,7 +8849,7 @@
   },
   {
    "completion": "immediate",
-   "description": "New Design: erase every feature, body and variable and the Design undo history. Committed objects stay on the plate. Reply: cleared {features, bodies, variables}.",
+   "description": "New Design: erase everything. NOT a way to change something: edit the feature (feature_edit). Erases every feature, body and variable and the Design undo history. Committed objects stay on the plate. Reply: cleared {features, bodies, variables}.",
    "destructive": false,
    "examples": [
     {
@@ -9627,7 +9632,7 @@
   },
   {
    "completion": "immediate",
-   "description": "Add text as a Text feature on a plane or a planar face, outlined in a font, as the Text dialog adds it. It runs on the model, in one undo step, with no dialog and no placement step, and is refused while a sketch is open. Refused for a font that is not installed or cannot be loaded, and for text with no outline (spaces only). The feature keeps its words, font and height, as the dialog's does. Reply: text_index, bodies, frame (the plane's).",
+   "description": "Add text as a Text feature on a plane or a planar face, outlined in a font, as the Text dialog adds it. It runs on the model, in one undo step, with no dialog and no placement step, and is refused while a sketch is open. Refused for a font that is not installed or cannot be loaded, and for text with no outline (spaces only). The feature keeps its words, font and height, as the dialog's does. Reply: text_index, bodies, frame (the plane's). Reply gives the new feature's index; to change it later use feature_edit {feature: index}, do not create another.",
    "destructive": false,
    "examples": [
     {
@@ -11564,7 +11569,7 @@
   },
   {
    "completion": "immediate",
-   "description": "Commit the open sketch as a Sketch feature, as the sketch's Confirm does, and leave sketch mode. A new sketch left empty is refused and stays open. A sketch re-opened with sketch_edit is replaced in place, in one undo step, with what is built on it rebuilt, and the reply adds replaced: true. A replace the rebuild refuses, or a re-opened sketch left empty, ends the edit with the design as it was and replies ok false, replaced false, its sketch_index and error, which says why it was not replaced. Reply: sketch_index, name, features (the new count) and its loops (closed_loops with the index solid_extrude's loop takes, open_ends, defects, buildable). A rejected rebuild is reported in the reply: ok is false or error is not empty.",
+   "description": "Commit the open sketch as a Sketch feature, as the sketch's Confirm does, and leave sketch mode. A new sketch left empty is refused and stays open. A sketch re-opened with sketch_edit is replaced in place, in one undo step, with what is built on it rebuilt, and the reply adds replaced: true. A replace the rebuild refuses, or a re-opened sketch left empty, ends the edit with the design as it was and replies ok false, replaced false, its sketch_index and error, which says why it was not replaced. Reply: sketch_index, name, features (the new count) and its loops (closed_loops with the index solid_extrude's loop takes, open_ends, defects, buildable). Reply gives the new feature's index; to change it later use feature_edit {feature: index}, do not create another. A rejected rebuild is reported in the reply: ok is false or error is not empty.",
    "destructive": false,
    "examples": [
     {
@@ -13490,7 +13495,7 @@
   },
   {
    "completion": "immediate",
-   "description": "Extrude a committed sketch, one of its loops, a face or a drawn profile into a body. A committed sketch, or one loop of it, extrudes as the Extrude card does; push/pull grows a planar face of a body; a profile drawn here is an explicit closed `profile` (list of [x,y]) or a centred width x height rectangle on `plane`. End conditions match Onshape. Reply: extrude_index, the index of its sketch (-1 for a face), the operation and body used, end, frame.",
+   "description": "Extrude a committed sketch, one of its loops, a face or a drawn profile into a body. A committed sketch, or one loop of it, extrudes as the Extrude card does; push/pull grows a planar face of a body; a profile drawn here is an explicit closed `profile` (list of [x,y]) or a centred width x height rectangle on `plane`. End conditions match Onshape. Reply: extrude_index, the index of its sketch (-1 for a face), the operation and body used, end, frame. Reply gives the new feature's index; to change it later use feature_edit {feature: index}, do not create another.",
    "destructive": false,
    "examples": [
     {
@@ -13727,7 +13732,7 @@
   },
   {
    "completion": "immediate",
-   "description": "Revolve a committed sketch as the Revolve card does, or a profile drawn here, about an axis. A sketch turns about a line of it or a plane axis; a profile drawn here is an explicit `profile` offset from the axis, or a width x height rectangle with one edge on the axis, centred along it, so a full turn is a cylinder width long of radius height. Reply: revolve_index, the index of its sketch, the operation, body and axis used, frame.",
+   "description": "Revolve a committed sketch as the Revolve card does, or a profile drawn here, about an axis. A sketch turns about a line of it or a plane axis; a profile drawn here is an explicit `profile` offset from the axis, or a width x height rectangle with one edge on the axis, centred along it, so a full turn is a cylinder width long of radius height. Reply: revolve_index, the index of its sketch, the operation, body and axis used, frame. Reply gives the new feature's index; to change it later use feature_edit {feature: index}, do not create another.",
    "destructive": false,
    "examples": [
     {
@@ -13921,7 +13926,7 @@
   },
   {
    "completion": "immediate",
-   "description": "Sweep a committed sketch's closed profile along a path, a sketch or a helix, as the Sweep card does. Draw the profile across the path's start (a helix's start and tangent are in its reply); along a helix the profile keeps its angle to the helix axis. Long sweeps take seconds and the reply may be a job. Reply: sweep_index, bodies, operation, body.",
+   "description": "Sweep a committed sketch's closed profile along a path, a sketch or a helix, as the Sweep card does. Draw the profile across the path's start (a helix's start and tangent are in its reply); along a helix the profile keeps its angle to the helix axis. Long sweeps take seconds and the reply may be a job. Reply: sweep_index, bodies, operation, body. Reply gives the new feature's index; to change it later use feature_edit {feature: index}, do not create another.",
    "destructive": false,
    "examples": [
     {
@@ -14101,7 +14106,7 @@
   },
   {
    "completion": "immediate",
-   "description": "Loft a solid through two or more committed sketches, in order, as the Loft card does. Each sketch is on its own plane (sketch on datum planes). Lofts take seconds and the reply may be a job. Reply: loft_index, bodies, operation, body.",
+   "description": "Loft a solid through two or more committed sketches, in order, as the Loft card does. Each sketch is on its own plane (sketch on datum planes). Lofts take seconds and the reply may be a job. Reply: loft_index, bodies, operation, body. Reply gives the new feature's index; to change it later use feature_edit {feature: index}, do not create another.",
    "destructive": false,
    "examples": [
     {
@@ -14255,7 +14260,7 @@
     }
    ],
    "completion": "immediate",
-   "description": "Thicken a face of a body, or a whole sheet body, into a new solid body by a wall thickness. type face offsets one face of a body into a thin plate. type surface thickens a sheet body: a sheet of several faces whose free rims close into planar loops (the walls of a box with no lids) is capped at them and grows inward, into the closed shape that makes, whatever flip says; one whose rim can't be capped is refused. A single face or a closed shell is offset face by face along each face's normal, the one body_describe gives, or against it with flip; a closed shell can fail to thicken this way. Reply: thicken_index, bodies. Called with exactly one of these argument sets and nothing else, it opens that item's tool of the Design tab for a person, as the menu item does: {\"type\":\"face\"} (Thicken), {\"type\":\"surface\"} (Thicken Surface).",
+   "description": "Thicken a face of a body, or a whole sheet body, into a new solid body by a wall thickness. type face offsets one face of a body into a thin plate. type surface thickens a sheet body: a sheet of several faces whose free rims close into planar loops (the walls of a box with no lids) is capped at them and grows inward, into the closed shape that makes, whatever flip says; one whose rim can't be capped is refused. A single face or a closed shell is offset face by face along each face's normal, the one body_describe gives, or against it with flip; a closed shell can fail to thicken this way. Reply: thicken_index, bodies. Reply gives the new feature's index; to change it later use feature_edit {feature: index}, do not create another. Called with exactly one of these argument sets and nothing else, it opens that item's tool of the Design tab for a person, as the menu item does: {\"type\":\"face\"} (Thicken), {\"type\":\"surface\"} (Thicken Surface).",
    "destructive": false,
    "examples": [
     {
@@ -14747,7 +14752,7 @@
   },
   {
    "completion": "immediate",
-   "description": "Drill a hole, simple, counterbored or countersunk, at (x,y) or `at` on a plane. type counterbore or countersink seats a screw head: a counterbore sized by cbore_*, a countersink by csink_*, each refused with another type. designation drills a standard clearance hole (ISO 273 / ANSI) and sizes its seat to the standard, in place of diameter. Reply: hole_index, body, x and y in the frame, off_plane with at, frame.",
+   "description": "Drill a hole, simple, counterbored or countersunk, at (x,y) or `at` on a plane. type counterbore or countersink seats a screw head: a counterbore sized by cbore_*, a countersink by csink_*, each refused with another type. designation drills a standard clearance hole (ISO 273 / ANSI) and sizes its seat to the standard, in place of diameter. Reply: hole_index, body, x and y in the frame, off_plane with at, frame. Reply gives the new feature's index; to change it later use feature_edit {feature: index}, do not create another.",
    "destructive": false,
    "examples": [
     {
@@ -14968,7 +14973,7 @@
   },
   {
    "completion": "immediate",
-   "description": "Cut a thread as the Thread card does, along a cylindrical face or a circular edge, or on a plane. On a face a bore is tapped, a boss threaded; on a plane the thread goes at (x,y) or `at`. Without designation, a face or edge takes the nearest standard size, ISO metric and UTS alike. Long threads take seconds and the reply may be a job. Reply: thread_index, designation (null when custom), internal, diameter, pitch, depth, length, body, x, y, frame.",
+   "description": "Cut a thread as the Thread card does, along a cylindrical face or a circular edge, or on a plane. On a face a bore is tapped, a boss threaded; on a plane the thread goes at (x,y) or `at`. Without designation, a face or edge takes the nearest standard size, ISO metric and UTS alike. Long threads take seconds and the reply may be a job. Reply: thread_index, designation (null when custom), internal, diameter, pitch, depth, length, body, x, y, frame. Reply gives the new feature's index; to change it later use feature_edit {feature: index}, do not create another.",
    "destructive": false,
    "examples": [
     {
@@ -15317,7 +15322,7 @@
   },
   {
    "completion": "immediate",
-   "description": "Split a body with a plane, as the Cut card does, moved by offset and turned over by flip; or along the plane of a face. The upper piece is on the plane's normal side; keeping both makes two bodies, the lower one right after the upper. Reply: split_index, bodies, body, upper_body and lower_body (the pieces kept), frame (a plane's, after offset and flip).",
+   "description": "Split a body with a plane, as the Cut card does, moved by offset and turned over by flip; or along the plane of a face. The upper piece is on the plane's normal side; keeping both makes two bodies, the lower one right after the upper. Reply: split_index, bodies, body, upper_body and lower_body (the pieces kept), frame (a plane's, after offset and flip). Reply gives the new feature's index; to change it later use feature_edit {feature: index}, do not create another.",
    "destructive": false,
    "examples": [
     {
@@ -15481,7 +15486,7 @@
   },
   {
    "completion": "immediate",
-   "description": "Round measured edges of a body (edge ids from body_describe on that body). Reply: fillet_index, body, bodies.",
+   "description": "Round measured edges of a body (edge ids from body_describe on that body). Reply: fillet_index, body, bodies. Reply gives the new feature's index; to change it later use feature_edit {feature: index}, do not create another.",
    "destructive": false,
    "examples": [
     {
@@ -15623,7 +15628,7 @@
   },
   {
    "completion": "immediate",
-   "description": "Chamfer measured edges of a body (edge ids from body_describe on that body). Reply: chamfer_index, body, bodies.",
+   "description": "Chamfer measured edges of a body (edge ids from body_describe on that body). Reply: chamfer_index, body, bodies. Reply gives the new feature's index; to change it later use feature_edit {feature: index}, do not create another.",
    "destructive": false,
    "examples": [
     {
@@ -15831,7 +15836,7 @@
     }
    ],
    "completion": "immediate",
-   "description": "Replicate a body in a row, around the plane's normal, or along a sketch curve. linear places count copies along a plane axis at spacing; circular spreads them over angle about the plane's normal through its origin; curve places them at equal-parameter points on a sketch entity, each translated by (P_i - P_0). An argument of one type is refused with another. Reply: pattern_index, bodies, and for linear and circular the frame. Called with exactly one of these argument sets and nothing else, it opens that item's tool of the Design tab for a person, as the menu item does: {\"type\":\"linear\"} (Linear pattern), {\"type\":\"circular\"} (Circular pattern).",
+   "description": "Replicate a body in a row, around the plane's normal, or along a sketch curve. linear places count copies along a plane axis at spacing; circular spreads them over angle about the plane's normal through its origin; curve places them at equal-parameter points on a sketch entity, each translated by (P_i - P_0). An argument of one type is refused with another. Reply: pattern_index, bodies, and for linear and circular the frame. Reply gives the new feature's index; to change it later use feature_edit {feature: index}, do not create another. Called with exactly one of these argument sets and nothing else, it opens that item's tool of the Design tab for a person, as the menu item does: {\"type\":\"linear\"} (Linear pattern), {\"type\":\"circular\"} (Circular pattern).",
    "destructive": false,
    "examples": [
     {
@@ -16187,7 +16192,7 @@
   },
   {
    "completion": "immediate",
-   "description": "Align two bodies: transform the moving body (cs_b) so its connector lands on the fixed one (cs_a). An align that cannot hold with those before it is listed in design_describe's align_conflicts, with the reason. Reply: align_index, bodies.",
+   "description": "Align two bodies: transform the moving body (cs_b) so its connector lands on the fixed one (cs_a). An align that cannot hold with those before it is listed in design_describe's align_conflicts, with the reason. Reply: align_index, bodies. Reply gives the new feature's index; to change it later use feature_edit {feature: index}, do not create another.",
    "destructive": false,
    "examples": [
     {
@@ -16572,7 +16577,7 @@
   },
   {
    "completion": "immediate",
-   "description": "Make a base flange: a flat plate of the sheet thickness from a closed sketch, as a new body. The plate grows from the sketch plane along its normal, or the other way with flip. Thickness, bend radius and K factor come from the sheet rule in force (design_sheet_rule). Reply: feature_index, bodies.",
+   "description": "Make a base flange: a flat plate of the sheet thickness from a closed sketch, as a new body. The plate grows from the sketch plane along its normal, or the other way with flip. Thickness, bend radius and K factor come from the sheet rule in force (design_sheet_rule). Reply: feature_index, bodies. Reply gives the new feature's index; to change it later use feature_edit {feature: index}, do not create another.",
    "destructive": false,
    "examples": [
     {
@@ -16648,7 +16653,7 @@
   },
   {
    "completion": "immediate",
-   "description": "Bend a flange up from end edges of a sheet body (edge ids from body_describe). height is measured along the outer face and must exceed the bend setback, (radius + thickness) x tan(angle / 2). Several edges make one feature, with the corners of 90 degree flanges closed. Thickness, bend radius and K factor come from the sheet rule in force (design_sheet_rule). Reply: feature_index, bodies.",
+   "description": "Bend a flange up from end edges of a sheet body (edge ids from body_describe). height is measured along the outer face and must exceed the bend setback, (radius + thickness) x tan(angle / 2). Several edges make one feature, with the corners of 90 degree flanges closed. Thickness, bend radius and K factor come from the sheet rule in force (design_sheet_rule). Reply: feature_index, bodies. Reply gives the new feature's index; to change it later use feature_edit {feature: index}, do not create another.",
    "destructive": false,
    "examples": [
     {
@@ -16763,7 +16768,7 @@
   },
   {
    "completion": "immediate",
-   "description": "Make a contour flange: a bent sheet from an open chain of sketch lines, as a new body. Every corner of the chain becomes a bend; each line must be longer than its bends take. flip puts the thickness on the other side of the lines. Thickness, bend radius and K factor come from the sheet rule in force (design_sheet_rule). Reply: feature_index, bodies.",
+   "description": "Make a contour flange: a bent sheet from an open chain of sketch lines, as a new body. Every corner of the chain becomes a bend; each line must be longer than its bends take. flip puts the thickness on the other side of the lines. Thickness, bend radius and K factor come from the sheet rule in force (design_sheet_rule). Reply: feature_index, bodies. Reply gives the new feature's index; to change it later use feature_edit {feature: index}, do not create another.",
    "destructive": false,
    "examples": [
     {
@@ -16862,7 +16867,7 @@
   },
   {
    "completion": "immediate",
-   "description": "Fold a hem back along one end edge of a sheet body (edge id from body_describe). The sheet folds back on itself leaving the rule's hem gap; length must exceed the fold's outer radius. Thickness, bend radius and K factor come from the sheet rule in force (design_sheet_rule). Reply: feature_index, bodies.",
+   "description": "Fold a hem back along one end edge of a sheet body (edge id from body_describe). The sheet folds back on itself leaving the rule's hem gap; length must exceed the fold's outer radius. Thickness, bend radius and K factor come from the sheet rule in force (design_sheet_rule). Reply: feature_index, bodies. Reply gives the new feature's index; to change it later use feature_edit {feature: index}, do not create another.",
    "destructive": false,
    "examples": [
     {
@@ -16982,7 +16987,7 @@
   },
   {
    "completion": "immediate",
-   "description": "Unfold a sheet body into its flat pattern. Each bend becomes a strip of angle x (radius + K factor x thickness); cuts made while flat are carried back by solid_sheet_refold. A body with no bends is refused. Called with silent true when no other argument is given. Reply: feature_index, bodies.",
+   "description": "Unfold a sheet body into its flat pattern. Each bend becomes a strip of angle x (radius + K factor x thickness); cuts made while flat are carried back by solid_sheet_refold. A body with no bends is refused. Called with silent true when no other argument is given. Reply: feature_index, bodies. Reply gives the new feature's index; to change it later use feature_edit {feature: index}, do not create another.",
    "destructive": false,
    "examples": [
     {
@@ -17074,7 +17079,7 @@
   },
   {
    "completion": "immediate",
-   "description": "Fold an unfolded sheet body back, with the cuts made while it was flat. unfold names the Unfold feature to reverse (design_describe's features[].index). Reply: feature_index, bodies.",
+   "description": "Fold an unfolded sheet body back, with the cuts made while it was flat. unfold names the Unfold feature to reverse (design_describe's features[].index). Reply: feature_index, bodies. Reply gives the new feature's index; to change it later use feature_edit {feature: index}, do not create another.",
    "destructive": false,
    "examples": [
     {
@@ -17846,7 +17851,7 @@
   },
   {
    "completion": "immediate",
-   "description": "Add a datum plane as the Plane card does, to sketch or build on as {\"datum\": plane_index}. Offset from a base plane or a face, at an angle about an edge, midway between two faces, tangent to a cylindrical face, through two edges, or coincident with a base plane or a face. Not the `plane` param of other Design commands. Reply: plane_index, name, frame.",
+   "description": "Add a datum plane as the Plane card does, to sketch or build on as {\"datum\": plane_index}. Offset from a base plane or a face, at an angle about an edge, midway between two faces, tangent to a cylindrical face, through two edges, or coincident with a base plane or a face. Not the `plane` param of other Design commands. Reply: plane_index, name, frame. Reply gives the new feature's index; to change it later use feature_edit {feature: index}, do not create another.",
    "destructive": false,
    "examples": [
     {
@@ -18360,7 +18365,7 @@
   },
   {
    "completion": "immediate",
-   "description": "Create a helical curve, a sweep path for springs, coils and augers. It starts on the plane's x axis at `radius` from its origin. pitch = axial rise per turn. left_handed flips the winding. taper_deg != 0 gives a conical helix. Reply: helix_index, frame, start and tangent (world), to draw a sweep's profile across the curve there.",
+   "description": "Create a helical curve, a sweep path for springs, coils and augers. It starts on the plane's x axis at `radius` from its origin. pitch = axial rise per turn. left_handed flips the winding. taper_deg != 0 gives a conical helix. Reply: helix_index, frame, start and tangent (world), to draw a sweep's profile across the curve there. Reply gives the new feature's index; to change it later use feature_edit {feature: index}, do not create another.",
    "destructive": false,
    "examples": [
     {
@@ -18460,7 +18465,7 @@
   },
   {
    "completion": "immediate",
-   "description": "A 3D curve through points in space: a polyline or a spline, for solid_sweep to follow. Points are relative to the modeling origin (design_describe), as every coordinate of a command is, so a replay builds the same part on another printer. It makes no body. One undo step. Reply: feature_index, bodies.",
+   "description": "A 3D curve through points in space: a polyline or a spline, for solid_sweep to follow. Points are relative to the modeling origin (design_describe), as every coordinate of a command is, so a replay builds the same part on another printer. It makes no body. One undo step. Reply: feature_index, bodies. Reply gives the new feature's index; to change it later use feature_edit {feature: index}, do not create another.",
    "destructive": false,
    "examples": [
     {
@@ -19843,7 +19848,7 @@
   },
   {
    "completion": "immediate",
-   "description": "Change a feature's fields and what it refers to, as its card's Confirm does when editing: one undo step, a rebuild. fields, then refs, are written; a call with neither is refused, and a field an expression drives is refused. Body indices and face and edge ids in refs are those of the model just before the feature, which body_describe {before: feature} reads and feature_describe's bodies_before lists; a Plane's, an Axis's and a CoordSys's are the finished model's (feature_describe's ids_of says which). An extrude's profile and target are fixed. Reply: changed {name: [old, new]}.",
+   "description": "EDIT a feature in place, never delete and recreate it: fields, a drawn sketch's dimensions, picks. One undo step. To change something that exists, edit it: never delete it and draw it again, never design_new for it. Read feature_describe first (params, editable, expr). A field a variable drives (its expr) is changed with design_set_variable; an unbound field here; a dimension of a sketch drawn from entities as dim:<index> or dim:<name> (sketch_name_dimension) in fields, so a hole's diameter changes on the sketch it was cut from. fields, then refs, are written; a call with neither is refused, and a field an expression drives is refused. Body indices and face and edge ids in refs are those of the model just before the feature, which body_describe {before: feature} reads and feature_describe's bodies_before lists; a Plane's, an Axis's and a CoordSys's are the finished model's (feature_describe's ids_of says which). An extrude's profile and target are fixed. Reply: changed {name: [old, new]}, recomputed and restored (how many body-making features were rebuilt and taken from the cache), body_changes [{body, volume: [old, new], bbox}] and warnings when a face or edge reference may now point elsewhere.",
    "destructive": false,
    "examples": [
     {
@@ -19916,7 +19921,7 @@
      },
      "fields": {
       "default": {},
-      "description": "{field: value} from feature_describe's editable, e.g. {\"distance\": 15}: numbers within its ranges; operation new_body|join|cut|intersect; extrude_end blind|symmetric|two_sided|through_all; shape rectangle|circle; xf_* vectors [x, y, z]; imported art's import_offset [x, y]; a Text feature's text_string, text_height (0.5 to 500 mm) and text_font, a face name (with text_bold, text_italic) or the stored value, which outline it again",
+      "description": "{field: value} from feature_describe's editable, e.g. {\"distance\": 15}, or {\"dim:0\": 8} for a drawn sketch's dimension: numbers within its ranges; operation new_body|join|cut|intersect; extrude_end blind|symmetric|two_sided|through_all; shape rectangle|circle; xf_* vectors [x, y, z]; imported art's import_offset [x, y]; a Text feature's text_string, text_height (0.5 to 500 mm) and text_font, a face name (with text_bold, text_italic) or the stored value, which outline it again",
       "type": "object"
      },
      "generation": {
@@ -19953,7 +19958,7 @@
   },
   {
    "completion": "immediate",
-   "description": "Delete a feature as its tree row's Delete does; deleting a sketch also deletes the features built on it. One undo step. Later indices shift. Reply: removed (how many features went), features, bodies.",
+   "description": "Delete a feature as its row's Delete does, and what a sketch feeds. To change a feature use feature_edit. One undo step. Later indices shift. A delete that takes more than half the design is refused unless discard_changes: true. Reply: removed (how many features went), features, bodies.",
    "destructive": false,
    "examples": [
     {
@@ -20037,6 +20042,11 @@
      "minProperties": 1
     },
     "properties": {
+     "discard_changes": {
+      "default": false,
+      "description": "needed when the delete would remove more than half the design's features",
+      "type": "boolean"
+     },
      "feature": {
       "description": "feature index (design_describe)",
       "type": "integer"
@@ -20160,7 +20170,7 @@
   },
   {
    "completion": "immediate",
-   "description": "Bind a feature's numeric field to an expression over the design variables, or unbind it with an empty expr. Unbound, the field keeps its value. A rejected rebuild is reported in the reply: ok is false or error is not empty.",
+   "description": "Bind a feature's numeric field to an expression over the design variables, or unbind it with an empty expr. Unbound, the field keeps its value. Reply: recomputed, restored, body_changes and warnings, as feature_edit's. A rejected rebuild is reported in the reply: ok is false or error is not empty.",
    "destructive": false,
    "examples": [
     {
