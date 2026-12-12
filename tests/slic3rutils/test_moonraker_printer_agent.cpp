@@ -258,6 +258,12 @@ public:
         m_disk_usage = std::move(disk_usage);
     }
 
+    void set_upload_reply(std::string reply)
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_upload_reply = std::move(reply);
+    }
+
     // The multipart body of the last file upload.
     std::string upload()
     {
@@ -441,7 +447,7 @@ private:
             std::lock_guard<std::mutex> lock(m_mutex);
             m_upload = request.body();
             response.result(http::status::created);
-            response.body() = "{}";
+            response.body() = m_upload_reply;
         } else if (request.target() == "/printer/print/start") {
             std::lock_guard<std::mutex> lock(m_mutex);
             m_print_start = nlohmann::json::parse(request.body(), nullptr, false);
@@ -542,6 +548,7 @@ private:
     bool m_released     = false;
     nlohmann::json m_disk_usage = {{"total", 8e9}, {"used", 2e9}, {"free", 6e9}};
     std::string m_upload;
+    std::string m_upload_reply = "{}";
     std::string m_script;
     std::string m_last_path;
     std::string m_last_auth;
@@ -1084,8 +1091,10 @@ TEST_CASE("Destroying the agent does not wait out a connection retry's delay", "
 TEST_CASE("A .gcode.3mf goes to the printer as the printed plate's G-code unless the printer takes 3MF", "[MoonrakerPrinterAgent][Upload]")
 {
     const bool takes_3mf = GENERATE(false, true);
-    CAPTURE(takes_3mf);
+    const std::string directory = GENERATE("", "Models/Tests R\xC3\xA9glage");
+    CAPTURE(takes_3mf, directory);
     const std::string name = takes_3mf ? "Cube.gcode.3mf" : "Cube.gcode";
+    const std::string remote_path = directory.empty() ? name : directory + '/' + name;
 
     ScopedTemporaryDir dir("moonraker-upload");
     const std::string bundle = (dir.path() / ".1234.0.3mf").string();
@@ -1094,18 +1103,26 @@ TEST_CASE("A .gcode.3mf goes to the printer as the printed plate's G-code unless
     REQUIRE(boost::filesystem::equivalent(boost::filesystem::temp_directory_path(), temp.path()));
 
     FakePrinter printer(Behavior::AnswersPings);
+    printer.set_upload_reply(nlohmann::json{{"item", {{"path", remote_path}}}}.dump());
     UploadAgent agent(printer);
     agent.takes_3mf = takes_3mf;
     PrintParams params{};
     params.filename    = bundle;
     params.plate_index = 2;
+    std::string job = directory.empty() ? "Cube" : directory + "/Cube";
+    REQUIRE(agent.supports_upload_directories());
+    if (!directory.empty())
+        CHECK_FALSE(split_upload_path(job, params.ftp_folder, false));
+    REQUIRE(split_upload_path(job, params.ftp_folder, true));
+    CHECK(params.ftp_folder == directory);
+    CHECK(job == "Cube");
 
     SECTION("Print plate")
     {
         params.project_name = "Cube";
         REQUIRE(agent.start_local_print(params, nullptr, nullptr) == BAMBU_NETWORK_SUCCESS);
-        CHECK(agent.printed == name);
-        CHECK(printer.print_start() == nlohmann::json{{"filename", name}});
+        CHECK(agent.printed == remote_path);
+        CHECK(printer.print_start() == nlohmann::json{{"filename", remote_path}});
         CHECK(printer.script().empty());
     }
     SECTION("Send to printer")
@@ -1119,6 +1136,10 @@ TEST_CASE("A .gcode.3mf goes to the printer as the printed plate's G-code unless
 
     const std::string upload = printer.upload();
     CHECK(upload.find("filename=\"" + name + "\"") != std::string::npos);
+    if (directory.empty())
+        CHECK(upload.find("name=\"path\"") == std::string::npos);
+    else
+        CHECK(upload.find("name=\"path\"\r\n\r\n" + directory + "\r\n") != std::string::npos);
     if (takes_3mf) {
         CHECK(upload.find("PK\x03\x04") != std::string::npos);
     } else {
@@ -1128,6 +1149,52 @@ TEST_CASE("A .gcode.3mf goes to the printer as the printed plate's G-code unless
     // Neither the source folder nor the temp folder keeps an extracted copy
     CHECK(std::distance(boost::filesystem::directory_iterator(dir.path()), boost::filesystem::directory_iterator()) == 1);
     CHECK(boost::filesystem::is_empty(temp.path()));
+}
+
+TEST_CASE("Moonraker refuses invalid upload directories without contacting the printer", "[MoonrakerPrinterAgent][Upload]")
+{
+    const std::string directory = GENERATE("/Models", "../Models", "Models/..", "Models/./PETG", "Models//PETG",
+                                           "Models/", "C:/Models", "Models\\PETG", "Models/\"PETG", "Models\nPETG", "Models/#PETG");
+    CAPTURE(directory);
+    std::string name = directory + "/Cube";
+    std::string parsed_directory;
+    CHECK_FALSE(split_upload_path(name, parsed_directory, true));
+    ScopedTemporaryDir dir("moonraker-upload-directory");
+    const std::string bundle = (dir.path() / "source.3mf").string();
+    write_bundle(bundle, {"1"});
+    FakePrinter printer(Behavior::AnswersPings);
+    UploadAgent agent(printer);
+    PrintParams params{};
+    params.filename = bundle;
+    params.plate_index = 1;
+    params.project_name = "Cube";
+    params.ftp_folder = directory;
+    CHECK(agent.start_local_print(params, nullptr, nullptr) != BAMBU_NETWORK_SUCCESS);
+    CHECK(agent.start_send_gcode_to_sdcard(params, nullptr, nullptr, nullptr) != BAMBU_NETWORK_SUCCESS);
+    CHECK(printer.upload().empty());
+    CHECK(printer.print_start().is_null());
+    CHECK(printer.script().empty());
+}
+
+TEST_CASE("Moonraker does not start a file when the requested upload path is not confirmed", "[MoonrakerPrinterAgent][Upload]")
+{
+    const std::string reply = GENERATE("{}", R"({"item":{"path":"Cube.gcode"}})", R"({"item":{"path":null}})");
+    ScopedTemporaryDir dir("moonraker-upload-directory");
+    const std::string bundle = (dir.path() / "source.3mf").string();
+    write_bundle(bundle, {"1"});
+    FakePrinter printer(Behavior::AnswersPings);
+    printer.set_upload_reply(reply);
+    UploadAgent agent(printer);
+    PrintParams params{};
+    params.filename = bundle;
+    params.plate_index = 1;
+    params.project_name = "Cube";
+    params.ftp_folder = "Models/PETG";
+    CHECK(agent.start_local_print(params, nullptr, nullptr) != BAMBU_NETWORK_SUCCESS);
+    CHECK(agent.start_send_gcode_to_sdcard(params, nullptr, nullptr, nullptr) != BAMBU_NETWORK_SUCCESS);
+    CHECK(agent.printed.empty());
+    CHECK(printer.print_start().is_null());
+    CHECK(printer.script().empty());
 }
 
 TEST_CASE("A bundle without the printed plate's G-code is uploaded only when it holds a single plate", "[MoonrakerPrinterAgent][Upload]")
@@ -1330,7 +1397,7 @@ TEST_CASE("CrealityPrint uploads G-code to /upload/<name> with the Bearer header
     const std::string   gcode = (dir.path() / "part.gcode").string();
     boost::filesystem::ofstream(gcode, std::ios::binary) << "G28\n";
 
-    CHECK(agent.upload_gcode(gcode, "part.gcode", printer.base_url(), "secret-key", nullptr, nullptr));
+    CHECK(agent.upload_gcode(gcode, "part.gcode", "", printer.base_url(), "secret-key", nullptr, nullptr));
     CHECK(printer.last_path() == "/upload/part.gcode");
     CHECK(printer.last_auth() == "Bearer secret-key");
 }
