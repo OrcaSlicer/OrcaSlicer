@@ -14,6 +14,7 @@ add_executable(${_TEST_NAME}_tests
     test_device_access.cpp
     test_moonraker_printer_agent.cpp
     test_moonraker_filament_sources.cpp
+    test_moonraker_tool_map.cpp
     test_snapmaker_filament_match.cpp
     test_network_discovery.cpp
     test_filament_bitmap_utils.cpp

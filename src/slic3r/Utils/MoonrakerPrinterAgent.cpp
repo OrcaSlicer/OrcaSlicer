@@ -1,5 +1,6 @@
 #include "MoonrakerPrinterAgent.hpp"
 #include "MoonrakerFilamentSources.hpp"
+#include "MoonrakerToolMap.hpp"
 #include "AsioUtils.hpp"
 #include "CrealityCfs.hpp"
 #include "Http.hpp"
@@ -549,12 +550,128 @@ int MoonrakerPrinterAgent::start_local_print(PrintParams params, OnUpdateStatusF
     return BAMBU_NETWORK_SUCCESS;
 }
 
-bool MoonrakerPrinterAgent::print_uploaded_file(const PrintParams& /*params*/, const std::string& filename)
+bool MoonrakerPrinterAgent::print_uploaded_file(const PrintParams& params, const std::string& filename)
 {
+    // A print started with the wrong tools would use the wrong spools, so a mapping that can't be applied stops it
+    std::string script;
+    std::string error;
+    if (!build_tool_map_script(params.ams_mapping, script, error)) {
+        BOOST_LOG_TRIVIAL(error) << "MoonrakerPrinterAgent: Not starting the print, the filament mapping can't be applied: " << error;
+        return false;
+    }
+    if (!script.empty()) {
+        BOOST_LOG_TRIVIAL(info) << "MoonrakerPrinterAgent: Applying the filament mapping:\n" << script;
+        if (!send_gcode_sync(device_info.dev_id, script))
+            return false;
+    }
+
     // Let Moonraker handle print startup, including printer-specific preparation.
     std::string response;
     return send_jsonrpc_command(device_info.base_url, device_info.api_key,
                                 nlohmann::json{{"filename", filename}}, response);
+}
+
+bool MoonrakerPrinterAgent::build_tool_map_script(const std::string& ams_mapping, std::string& script, std::string& error) const
+{
+    script.clear();
+    const std::vector<int> mapping = parse_tray_mapping(ams_mapping);
+    if (mapping.empty())
+        return true;
+
+    // The print waits on these reads, so they are not cancelled
+    const auto            never = [] { return false; };
+    std::set<std::string> objects;
+    if (!fetch_object_list(device_info.base_url, device_info.api_key, objects, error, never)) {
+        error = "Could not list the printer's Klipper objects: " + error;
+        return false;
+    }
+
+    if (objects.count("AFC") != 0) {
+        std::vector<AfcLane>     lanes;
+        std::vector<std::string> tools;
+        bool                     multiple_mapping = false;
+        if (!fetch_afc_lanes(objects, lanes, tools, multiple_mapping, error))
+            return false;
+        return build_afc_map_script(mapping, lanes, tools, multiple_mapping, script, error);
+    }
+    if (objects.count("mmu") != 0) {
+        script = build_happy_hare_map_script(mapping);
+        return true;
+    }
+    // A printer that runs neither keeps its own mapping, as before trays could be picked for it
+    return true;
+}
+
+bool MoonrakerPrinterAgent::fetch_afc_lanes(const std::set<std::string>& objects,
+                                            std::vector<AfcLane>&        lanes,
+                                            std::vector<std::string>&    tools,
+                                            bool&                        multiple_mapping,
+                                            std::string&                 error) const
+{
+    const auto     never = [] { return false; };
+    nlohmann::json json;
+    if (!get_json(join_url(device_info.base_url, "/printer/objects/query?AFC=lanes,maps,multiple_tool_mapping"), device_info.api_key, never,
+                  json, error)) {
+        error = "Could not read AFC's status: " + error;
+        return false;
+    }
+    const nlohmann::json afc = json.contains("result") && json["result"].contains("status") && json["result"]["status"].contains("AFC") ?
+                                   json["result"]["status"]["AFC"] :
+                                   nlohmann::json();
+    if (!afc.is_object() || !afc.contains("lanes") || !afc["lanes"].is_array()) {
+        error = "AFC's status has no lanes";
+        return false;
+    }
+
+    std::set<std::string> lane_names;
+    for (const auto& lane : afc["lanes"])
+        if (lane.is_string())
+            lane_names.insert(lane.get<std::string>());
+    tools.clear();
+    if (afc.contains("maps") && afc["maps"].is_array())
+        for (const auto& tool : afc["maps"])
+            if (tool.is_string())
+                tools.push_back(tool.get<std::string>());
+    multiple_mapping = afc.contains("multiple_tool_mapping") && afc["multiple_tool_mapping"].is_boolean() &&
+                       afc["multiple_tool_mapping"].get<bool>();
+
+    // Each lane is a Klipper object named after its kind and the lane, such as "AFC_stepper lane1"
+    // or "AFC_canvas_lane CANVAS_1", and reports the tools that load it as its map.
+    std::string query;
+    for (const std::string& object : objects) {
+        const auto space = object.find(' ');
+        if (space == std::string::npos || !boost::starts_with(object, "AFC_") || lane_names.count(object.substr(space + 1)) == 0)
+            continue;
+        query += (query.empty() ? "?" : "&") + boost::replace_all_copy(object, " ", "%20") + "=map";
+    }
+    if (query.empty()) {
+        error = "Found no AFC lane objects";
+        return false;
+    }
+    if (!get_json(join_url(device_info.base_url, "/printer/objects/query" + query), device_info.api_key, never, json, error)) {
+        error = "Could not read AFC's lanes: " + error;
+        return false;
+    }
+    if (!json.contains("result") || !json["result"].contains("status") || !json["result"]["status"].is_object()) {
+        error = "Unexpected answer for AFC's lanes";
+        return false;
+    }
+
+    lanes.clear();
+    for (const auto& [object, status] : json["result"]["status"].items()) {
+        AfcLane lane;
+        lane.name = object.substr(object.find(' ') + 1);
+        // A single map is a string; with multiple tool mapping it is a list
+        const nlohmann::json map = status.is_object() && status.contains("map") ? status["map"] : nlohmann::json();
+        if (map.is_string())
+            lane.maps.push_back(map.get<std::string>());
+        else if (map.is_array())
+            for (const auto& tool : map)
+                if (tool.is_string())
+                    lane.maps.push_back(tool.get<std::string>());
+        lanes.push_back(std::move(lane));
+    }
+    return true;
 }
 
 bool MoonrakerPrinterAgent::accepts_3mf() const
@@ -1557,14 +1674,14 @@ bool MoonrakerPrinterAgent::send_gcode_sync(const std::string& dev_id, const std
     return true;
 }
 
-bool MoonrakerPrinterAgent::fetch_object_list(const std::string&     base_url,
-                                              const std::string&     api_key,
-                                              std::set<std::string>& objects,
-                                              std::string&           error) const
+bool MoonrakerPrinterAgent::fetch_object_list(const std::string&           base_url,
+                                              const std::string&           api_key,
+                                              std::set<std::string>&       objects,
+                                              std::string&                 error,
+                                              const std::function<bool()>& cancelled) const
 {
     nlohmann::json json;
-    // Gives up once the status stream, the only caller, stops
-    if (!get_json(join_url(base_url, "/printer/objects/list"), api_key, [this] { return ws_stop.load(); }, json, error)) {
+    if (!get_json(join_url(base_url, "/printer/objects/list"), api_key, cancelled, json, error)) {
         return false;
     }
 
@@ -1915,7 +2032,7 @@ void MoonrakerPrinterAgent::run_status_stream(std::string dev_id, std::string ba
             std::set<std::string> subscribe_objects = {"print_stats", "virtual_sdcard"};
             std::set<std::string> available_objects;
             std::string           list_error;
-            if (fetch_object_list(base_url, api_key, available_objects, list_error)) {
+            if (fetch_object_list(base_url, api_key, available_objects, list_error, [this] { return ws_stop.load(); })) {
                 {
                     std::lock_guard<std::recursive_mutex> lock(payload_mutex);
                     this->available_objects = std::move(available_objects);

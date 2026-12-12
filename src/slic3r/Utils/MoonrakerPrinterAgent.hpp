@@ -18,6 +18,7 @@
 #include <vector>
 
 namespace Slic3r {
+struct AfcLane;
 class AppConfig;
 class ICloudServiceAgent;
 class PresetBundle;
@@ -180,7 +181,21 @@ private:
                   const std::function<bool()>& cancelled,
                   nlohmann::json&              json,
                   std::string&                 error) const;
-    bool fetch_object_list(const std::string& base_url, const std::string& api_key, std::set<std::string>& objects, std::string& error) const;
+    bool fetch_object_list(const std::string&           base_url,
+                           const std::string&           api_key,
+                           std::set<std::string>&       objects,
+                           std::string&                 error,
+                           const std::function<bool()>& cancelled) const;
+    // Builds the G-code that makes each filament's tool load the tray picked for it in the send dialog, on AFC or
+    // Happy Hare. Leaves script empty when no tray was picked or the printer runs neither. Returns false, with error
+    // set, when the picked trays cannot be applied.
+    bool build_tool_map_script(const std::string& ams_mapping, std::string& script, std::string& error) const;
+    // Reads AFC's lanes, the tool commands each one answers to, and whether a lane may answer to several
+    bool fetch_afc_lanes(const std::set<std::string>& objects,
+                         std::vector<AfcLane>&        lanes,
+                         std::vector<std::string>&    tools,
+                         bool&                        multiple_mapping,
+                         std::string&                 error) const;
     bool fetch_has_free_storage(const std::string& base_url, const std::string& api_key, bool& has_free, std::string& error) const;
     bool query_printer_status(const std::string&           base_url,
                               const std::string&           api_key,
