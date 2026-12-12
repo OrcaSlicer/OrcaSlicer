@@ -54,6 +54,7 @@ add_executable(${_TEST_NAME}_tests
     test_emboss.cpp
     test_expolygon.cpp
     test_exclusion_volumes.cpp
+    test_extra_bridge_layer.cpp
     test_fill_corner_smoothing.cpp
     test_filament_mixer.cpp
     test_fill_plane_path.cpp

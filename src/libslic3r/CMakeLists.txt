@@ -140,6 +140,8 @@ set(lisbslic3r_sources
     ExPolygonSerialize.hpp
     ExPolygonsIndex.cpp
     ExPolygonsIndex.hpp
+    ExtraBridgeLayer.cpp
+    ExtraBridgeLayer.hpp
     Extruder.cpp
     Extruder.hpp
     ExtrusionEntityCollection.cpp
