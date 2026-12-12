@@ -1372,7 +1372,7 @@ void PrintConfigDef::init_fff_params()
     def->label = L("Avoid crossing walls - Max detour length");
     def->category = L("Quality");
     def->tooltip = L("Maximum detour distance for avoiding crossing wall: The printer won\'t detour if the detour distance is larger than this value. Detour length could be specified either as an absolute value or as percentage (for example 50%) of a direct travel path. A value of 0 will disable this.");
-    def->sidetext = L("mm or %");
+    def->sidetext = L("mm or %");	// millimeters, CIS languages need translation
     def->min = 0;
     def->max_literal = 1000;
     def->mode = comAdvanced;
@@ -1814,7 +1814,7 @@ void PrintConfigDef::init_fff_params()
                      "Recommended to use with a higher Bridge density or Bridge flow ratio.\n\n"
                      "The maximum value is 100% or the nozzle diameter.\n"
                      "If set to 0, the line width will match the Internal solid infill width, or the nozzle diameter for thick bridges.");
-    def->sidetext = L("mm or %");
+    def->sidetext = L("mm or %");	// millimeters, CIS languages need translation
     def->ratio_over = "nozzle_diameter";
     def->min = 0;
     def->max = 100;
@@ -1975,7 +1975,7 @@ void PrintConfigDef::init_fff_params()
         " This can be useful to not let the 'one perimeter on top' trigger on surface that should be covered only by perimeters."
         " This value can be a mm or a % of the perimeter extrusion width."
         "\n\nWarning: If enabled, artifacts can be created if you have some thin features on the next layer, like letters. Set this setting to 0 to remove these artifacts.");
-    def->sidetext = L("mm or %");
+    def->sidetext = L("mm or %");	// millimeters, CIS languages need translation
     def->ratio_over = "inner_wall_line_width";
     def->min = 0;
     def->max_literal = 15;
@@ -2051,7 +2051,7 @@ void PrintConfigDef::init_fff_params()
     def->tooltip = L("Number of mm the overhang need to be for the reversal to be considered useful. Can be a % of the perimeter width."
                      "\nValue 0 enables reversal on every even layers regardless."
                      "\nWhen Detect overhang wall is not enabled, this option is ignored and reversal happens on every even layers regardless.");
-    def->sidetext = L("mm or %");
+    def->sidetext = L("mm or %");	// millimeters, CIS languages need translation
     def->ratio_over = "line_width";
     def->min = 0;
     def->max_literal = 20;
@@ -2104,7 +2104,7 @@ void PrintConfigDef::init_fff_params()
     def->category = L("Speed");
     def->full_label = "10-25%";
     def->tooltip = overhang_speed_tooltip;
-    def->sidetext = L("mm/s or %");
+    def->sidetext = L("mm/s or %");	// millimeters per second, CIS languages need translation
     def->ratio_over = "outer_wall_speed";
     def->min = 0;
     def->mode = comAdvanced;
@@ -2116,7 +2116,7 @@ void PrintConfigDef::init_fff_params()
     def->category = L("Speed");
     def->full_label = "25-50%";
     def->tooltip = overhang_speed_tooltip;
-    def->sidetext = L("mm/s or %");
+    def->sidetext = L("mm/s or %");	// millimeters per second, CIS languages need translation
     def->ratio_over = "outer_wall_speed";
     def->min = 0;
     def->mode = comAdvanced;
@@ -2128,7 +2128,7 @@ void PrintConfigDef::init_fff_params()
     def->category = L("Speed");
     def->full_label = "50-75%";
     def->tooltip = overhang_speed_tooltip;
-    def->sidetext = L("mm/s or %");
+    def->sidetext = L("mm/s or %");	// millimeters per second, CIS languages need translation
     def->ratio_over = "outer_wall_speed";
     def->min = 0;
     def->mode = comAdvanced;
@@ -2140,7 +2140,7 @@ void PrintConfigDef::init_fff_params()
     def->category = L("Speed");
     def->full_label = "75-87%";
     def->tooltip = overhang_speed_tooltip;
-    def->sidetext = L("mm/s or %");
+    def->sidetext = L("mm/s or %");	// millimeters per second, CIS languages need translation
     def->ratio_over = "outer_wall_speed";
     def->min = 0;
     def->mode = comAdvanced;
@@ -2164,7 +2164,7 @@ void PrintConfigDef::init_fff_params()
     def->label = L("Internal");
     def->category = L("Speed");
     def->tooltip = L("Speed of internal bridges. If the value is expressed as a percentage, it will be calculated based on the bridge_speed. Default value is 150%.\n\nThe resulting speed is limited by the filament's \"Max volumetric speed\".");
-    def->sidetext = L("mm/s or %");
+    def->sidetext = L("mm/s or %");	// millimeters per second, CIS languages need translation
     def->ratio_over = "bridge_speed";
     def->min = 1;
     def->mode = comAdvanced;
@@ -2446,7 +2446,7 @@ void PrintConfigDef::init_fff_params()
     def = this->add("initial_layer_travel_acceleration", coFloatsOrPercents);
     def->label = L("First layer travel");
     def->tooltip = L("Travel acceleration of first layer.\nThe percentage value is relative to Travel Acceleration.");
-    def->sidetext = L(u8"mm/s² or %");
+    def->sidetext = L(u8"mm/s² or %");	// millimeters per second per second, CIS languages need translation
     def->min = 0;
     def->mode = comAdvanced;
     def->ratio_over = "travel_acceleration";
@@ -2457,7 +2457,7 @@ void PrintConfigDef::init_fff_params()
     def->label = L("Bridge");
     def->category = L("Speed");
     def->tooltip = L("Acceleration of bridges. If the value is expressed as a percentage (e.g. 50%), it will be calculated based on the outer wall acceleration.");
-    def->sidetext = L(u8"mm/s² or %");
+    def->sidetext = L(u8"mm/s² or %");	// millimeters per second per second, CIS languages need translation
     def->min = 0;
     def->mode = comAdvanced;
     def->ratio_over = "outer_wall_acceleration";
@@ -2697,7 +2697,7 @@ void PrintConfigDef::init_fff_params()
                      "Reducing this value results in a textured top surface, according to the chosen top surface pattern. "
                      "A value of 0% will result in only the walls on the top layer being created. "
                      "Intended for aesthetic or functional purposes, not to fix issues such as over-extrusion.");
-    def->sidetext = ("%");
+    def->sidetext = "%";
     def->min = 0;
     def->max = 100;
     def->set_default_value(new ConfigOptionPercent(100));
@@ -2709,7 +2709,7 @@ void PrintConfigDef::init_fff_params()
                      "Useful for cases where the top surface is interrupted by a raised feature, such as text on a plane. "
                      "Expanding it removes the holes beneath these features and creates a continuous path with a better finish for printing on top. "
                      "The expansion is applied to the original top surface, before any other processing such as bridging or overhang detection.");
-    def->sidetext = L("mm");
+    def->sidetext = L("mm");	// millimeters, CIS languages need translation
     def->min = 0;
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionFloat(0));
@@ -2720,7 +2720,7 @@ void PrintConfigDef::init_fff_params()
     def->tooltip = L("Using “Top surface expansion” may cause a surface that did not previously touch the model's outer walls to now do so.\n"
                      "This can cause contraction marks (such as the hull line) on the outer walls.\n"
                      "By adding a small margin, this contraction will not occur directly on the walls, thereby preventing a visible mark.");
-    def->sidetext = L("mm");
+    def->sidetext = L("mm");	// millimeters, CIS languages need translation
     def->min = 0;
     def->max = 10;
     def->mode = comAdvanced;
@@ -2799,7 +2799,7 @@ void PrintConfigDef::init_fff_params()
     def->tooltip = L("Density of the bottom surface layer. "
                      "Intended for aesthetic or functional purposes, not to fix issues such as over-extrusion.\n"
                      "WARNING: Lowering this value may negatively affect bed adhesion.");
-    def->sidetext = ("%");
+    def->sidetext = "%";
     def->min      = 10;
     def->max      = 100;
     def->set_default_value(new ConfigOptionPercent(100));
@@ -2873,7 +2873,7 @@ void PrintConfigDef::init_fff_params()
     def->label = L("Outer wall");
     def->category = L("Quality");
     def->tooltip = L("Line width of outer wall. If expressed as a %, it will be computed over the nozzle diameter.");
-    def->sidetext = L("mm or %");
+    def->sidetext = L("mm or %");	// millimeters, CIS languages need translation
     def->ratio_over = "nozzle_diameter";
     def->min = 0;
     def->max = 1000;
@@ -2897,7 +2897,7 @@ void PrintConfigDef::init_fff_params()
     def->tooltip = L("This separate setting will affect the speed of perimeters having radius <= small_perimeter_threshold "
                    "(usually holes). If expressed as percentage (for example: 80%) it will be calculated "
                    "on the outer wall speed setting above.\n\nThe resulting speed is limited by the filament's \"Max volumetric speed\" and, on outer walls, \"Max external volumetric speed\".");
-    def->sidetext = L("mm/s or %");
+    def->sidetext = L("mm/s or %");	// millimeters per second, CIS languages need translation
     def->ratio_over = "outer_wall_speed";
     def->min = 1;
     def->mode = comAdvanced;
@@ -2920,7 +2920,7 @@ void PrintConfigDef::init_fff_params()
     def->tooltip = L("Same as \"Small perimeters\", but for supports. "
                     "This separate setting will affect the speed of support for areas <= `small_support_perimeter_threshold`. "
                     "If expressed as a percentage (for example: 80%), it will be calculated on the support or support interface speed setting above.\n\nThe resulting speed is limited by the filament's \"Max volumetric speed\".");
-    def->sidetext = L("mm/s or %");
+    def->sidetext = L("mm/s or %");	// millimeters per second, CIS languages need translation
     def->ratio_over = "support_speed";
     def->min = 1;
     def->mode = comAdvanced;
@@ -3363,7 +3363,7 @@ void PrintConfigDef::init_fff_params()
     def->label = L("Default");
     def->category = L("Quality");
     def->tooltip = L("Default line width if other line widths are set to 0. If expressed as a %, it will be computed over the nozzle diameter.");
-    def->sidetext = L("mm or %");
+    def->sidetext = L("mm or %");	// millimeters, CIS languages need translation
     def->ratio_over = "nozzle_diameter";
     def->min = 0;
     def->max = 1000;
@@ -4291,7 +4291,7 @@ void PrintConfigDef::init_fff_params()
     def->label = L("Sparse infill");
     def->category = L("Speed");
     def->tooltip = L("Acceleration of sparse infill. If the value is expressed as a percentage (e.g. 100%), it will be calculated based on the default acceleration.");
-    def->sidetext = L(u8"mm/s² or %");
+    def->sidetext = L(u8"mm/s² or %");	// millimeters per second per second, CIS languages need translation
     def->min = 0;
     def->mode = comAdvanced;
     def->ratio_over = "default_acceleration";
@@ -4302,7 +4302,7 @@ void PrintConfigDef::init_fff_params()
     def->label = L("Internal solid infill");
     def->category = L("Speed");
     def->tooltip = L("Acceleration of internal solid infill. If the value is expressed as a percentage (e.g. 100%), it will be calculated based on the default acceleration.");
-    def->sidetext = L(u8"mm/s² or %");
+    def->sidetext = L(u8"mm/s² or %");	// millimeters per second per second, CIS languages need translation
     def->min = 0;
     def->mode = comAdvanced;
     def->ratio_over = "default_acceleration";
@@ -4421,7 +4421,7 @@ void PrintConfigDef::init_fff_params()
     def = this->add("initial_layer_travel_jerk", coFloatsOrPercents);
     def->label = L("First layer travel");
     def->tooltip = L("Travel jerk of first layer.\nThe percentage value is relative to Travel Jerk.");
-    def->sidetext = L("mm/s or %");
+    def->sidetext = L("mm/s or %");	// millimeters per second, CIS languages need translation
     def->min = 0;
     def->mode = comAdvanced;
     def->ratio_over = "travel_jerk";
@@ -4432,7 +4432,7 @@ void PrintConfigDef::init_fff_params()
     def->label = L("First layer");
     def->category = L("Quality");
     def->tooltip = L("Line width of the first layer. If expressed as a %, it will be computed over the nozzle diameter.");
-    def->sidetext = L("mm or %");
+    def->sidetext = L("mm or %");	// millimeters, CIS languages need translation
     def->ratio_over = "nozzle_diameter";
     def->min = 0;
     def->max = 1000;
@@ -4478,7 +4478,7 @@ void PrintConfigDef::init_fff_params()
     def->label = L("First layer travel speed");
     def->tooltip = L("Travel speed of the first layer.");
     def->category = L("Speed");
-    def->sidetext = L("mm/s or %");
+    def->sidetext = L("mm/s or %");	// millimeters per second, CIS languages need translation
     def->ratio_over = "travel_speed";
     def->min = 1;
     def->mode = comAdvanced;
@@ -5091,7 +5091,7 @@ void PrintConfigDef::init_fff_params()
     def->tooltip = L("Maximum deviation of the object outline written to EXCLUDE_OBJECT_DEFINE from the "
                      "original outline. Larger values give fewer points, which helps firmware that stalls "
                      "while parsing G-code with many objects. 0 keeps every point.");
-    def->sidetext = L("mm");
+    def->sidetext = L("mm");	// millimeters, CIS languages need translation
     def->min = 0;
     def->max = 5;
     def->mode = comExpert;
@@ -5252,7 +5252,7 @@ void PrintConfigDef::init_fff_params()
                      "The number of layers over which infill is combined is derived by dividing this value with the layer height and rounded down to the nearest decimal.\n\n"
                      "Use either absolute mm values (eg. 0.32mm for a 0.4mm nozzle) or % values (eg 80%). This value must not be larger "
                      "than the nozzle diameter.");
-    def->sidetext = L("mm or %");
+    def->sidetext = L("mm or %");	// millimeters, CIS languages need translation
     def->min = 0;
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionFloatOrPercent(100., true));
@@ -5348,7 +5348,7 @@ void PrintConfigDef::init_fff_params()
                      "shorter than infill_anchor_max is found, the infill line is connected to a perimeter segment at just one side "
                      "and the length of the perimeter segment taken is limited to this parameter, but no longer than anchor_length_max.\n"
                      "Set this parameter to zero to disable anchoring perimeters connected to a single infill line.");
-    def->sidetext = L("mm or %");
+    def->sidetext = L("mm or %");	// millimeters, CIS languages need translation
     def->ratio_over = "sparse_infill_line_width";
     def->max_literal = 1000;
     def->gui_type = ConfigOptionDef::GUIType::f_enum_open;
@@ -5403,7 +5403,7 @@ void PrintConfigDef::init_fff_params()
     def->label = L("Sparse infill");
     def->category = L("Quality");
     def->tooltip = L("Line width of internal sparse infill. If expressed as a %, it will be computed over the nozzle diameter.");
-    def->sidetext = L("mm or %");
+    def->sidetext = L("mm or %");	// millimeters, CIS languages need translation
     def->ratio_over = "nozzle_diameter";
     def->min = 0;
     def->max = 1000;
@@ -6330,7 +6330,7 @@ void PrintConfigDef::init_fff_params()
     def->label = L("Inner wall");
     def->category = L("Quality");
     def->tooltip = L("Line width of inner wall. If expressed as a %, it will be computed over the nozzle diameter.");
-    def->sidetext = L("mm or %");
+    def->sidetext = L("mm or %");	// millimeters, CIS languages need translation
     def->ratio_over = "nozzle_diameter";
     def->min = 0;
     def->max = 1000;
@@ -6921,7 +6921,7 @@ void PrintConfigDef::init_fff_params()
     def->category = L("Quality");
     def->tooltip = L("In order to reduce the visibility of the seam in a closed loop extrusion, the loop is interrupted and shortened by a specified amount.\n"
                      "This amount can be specified in millimeters or as a percentage of the nozzle diameter. The default value for this parameter is 10%.");
-    def->sidetext = L("mm or %");
+    def->sidetext = L("mm or %");	// millimeters, CIS languages need translation
     def->min = 0;
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionFloatOrPercent(10,true));
@@ -6980,7 +6980,7 @@ void PrintConfigDef::init_fff_params()
          "outer or inner walls.\n\nIf the speed specified here is higher than the speed of the outer or inner walls, the printer will default "
          "to the slower of the two speeds. When specified as a percentage (e.g., 80%), the speed is calculated based on the respective "
          "outer or inner wall speed. The default value is set to 100%.");
-    def->sidetext = L("mm/s or %");
+    def->sidetext = L("mm/s or %");	// millimeters per second, CIS languages need translation
     def->min = 1;
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionFloatOrPercent(100, true));
@@ -6999,7 +6999,7 @@ void PrintConfigDef::init_fff_params()
     def->category = L("Quality");
     def->tooltip = L("Start height of the scarf.\n"
                      "This amount can be specified in millimeters or as a percentage of the current layer height. The default value for this parameter is 0.");
-    def->sidetext = L("mm or %");
+    def->sidetext = L("mm or %");	// millimeters, CIS languages need translation
     def->ratio_over = "layer_height";
     def->min = 0;
     def->mode = comAdvanced;
@@ -7075,7 +7075,7 @@ void PrintConfigDef::init_fff_params()
                      "With Outer/Inner or Inner/Outer/Inner wall order, the offset is limited to 50% of the actual "
                      "outer-wall width because the adjacent inner wall is printed after the outer wall. "
                      "This also applies to equivalent distances specified in millimeters.");
-    def->sidetext = L("mm or %");
+    def->sidetext = L("mm or %");	// millimeters, CIS languages need translation
     def->ratio_over = "outer_wall_line_width";
     def->min = 0;
     def->max = 100;
@@ -7111,7 +7111,7 @@ void PrintConfigDef::init_fff_params()
     def->tooltip = L("The wipe speed is determined by the speed setting specified in this configuration. "
                      "If the value is expressed as a percentage (e.g. 80%), it will be calculated based on the travel speed setting above. "
                      "The default value for this parameter is 80%.");
-    def->sidetext = L("mm/s or %");
+    def->sidetext = L("mm/s or %");	// millimeters per second, CIS languages need translation
     def->ratio_over = "travel_speed";
     def->min = 0;
     def->mode = comAdvanced;
@@ -7254,7 +7254,7 @@ void PrintConfigDef::init_fff_params()
     def->label = L("Internal solid infill");
     def->category = L("Quality");
     def->tooltip = L("Line width of internal solid infill. If expressed as a %, it will be computed over the nozzle diameter.");
-    def->sidetext = L("mm or %");
+    def->sidetext = L("mm or %");	// millimeters, CIS languages need translation
     def->ratio_over = "nozzle_diameter";
     def->min = 0;
     def->max = 1000;
@@ -7290,7 +7290,7 @@ void PrintConfigDef::init_fff_params()
     // xgettext:no-c-format, no-boost-format
     def->tooltip = L("Maximum distance to move points in XY to try to achieve a smooth spiral. "
                      "If expressed as a %, it will be computed over nozzle diameter.");
-    def->sidetext = L("mm or %");
+    def->sidetext = L("mm or %");	// millimeters, CIS languages need translation
     def->ratio_over = "nozzle_diameter";
     def->min = 0;
     def->max = 1000;
@@ -7478,7 +7478,7 @@ void PrintConfigDef::init_fff_params()
     def = this->add("imex_nozzle_clearance_x", coFloat);
     def->label = L("Nozzle Clearance X");
     def->tooltip = L("Distance (mm) from the nozzle to the collision-side carriage edge in X. Used to calculate the width of the collision exclusion strip at each X boundary.");
-    def->sidetext = L("mm");
+    def->sidetext = L("mm");	// millimeters, CIS languages need translation
     def->min = 0;
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionFloat(30.0));
@@ -7486,7 +7486,7 @@ void PrintConfigDef::init_fff_params()
     def = this->add("imex_nozzle_clearance_y", coFloat);
     def->label = L("Nozzle Clearance Y");
     def->tooltip = L("Distance (mm) from the nozzle to the collision-side carriage edge in Y. Used to calculate the width of the collision exclusion strip at each Y boundary.");
-    def->sidetext = L("mm");
+    def->sidetext = L("mm");	// millimeters, CIS languages need translation
     def->min = 0;
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionFloat(30.0));
@@ -7494,7 +7494,7 @@ void PrintConfigDef::init_fff_params()
     def = this->add("imex_carriage_margin", coFloat);
     def->label = L("Safety Margin");
     def->tooltip = L("Non-blocking advisory clearance strip (mm) drawn inside the primary zone at each carriage boundary. Parts placed within this strip will still slice; it is a visual reminder to leave extra clearance near the zone edge.");
-    def->sidetext = L("mm");
+    def->sidetext = L("mm");	// millimeters, CIS languages need translation
     def->min = 0;
     def->max = 200;
     def->mode = comAdvanced;
@@ -7850,7 +7850,7 @@ void PrintConfigDef::init_fff_params()
     def->label = L("Support");
     def->category = L("Quality");
     def->tooltip = L("Line width of support. If expressed as a %, it will be computed over the nozzle diameter.");
-    def->sidetext = L("mm or %");
+    def->sidetext = L("mm or %");	// millimeters, CIS languages need translation
     def->ratio_over = "nozzle_diameter";
     def->min = 0;
     def->max = 1000;
@@ -8060,7 +8060,7 @@ void PrintConfigDef::init_fff_params()
     def->label = L("Threshold overlap");
     def->category = L("Support");
     def->tooltip = L("If threshold angle is zero, support will be generated for overhangs whose overlap is below the threshold. The smaller this value is, the steeper the overhang that can be printed without support.");
-    def->sidetext = L("mm or %");
+    def->sidetext = L("mm or %");	// millimeters, CIS languages need translation
     def->min = 0;
     def->max = 100;
     def->max_literal = 0.5;
@@ -8074,7 +8074,7 @@ void PrintConfigDef::init_fff_params()
                      "A positive value tilts the plate so the +X side is higher, shifting gravity toward -X and increasing overhangs on the +X side. "
                      "A negative value tilts the -X side higher. Set to 0 for no X-axis tilt. "
                      "In belt printer mode, this is automatically synced to the belt angle.");
-    def->sidetext = u8"\u00B0";
+    def->sidetext = u8"°";	// degrees, don't need translation
     def->min = -89;
     def->max = 89;
     def->mode = comExpert;
@@ -8086,7 +8086,7 @@ void PrintConfigDef::init_fff_params()
     def->tooltip = L("Tilt angle of the build plate along the Y axis. "
                      "A positive value tilts the plate so the +Y side is higher, shifting gravity toward -Y and increasing overhangs on the +Y side. "
                      "A negative value tilts the -Y side higher. Set to 0 for no Y-axis tilt.");
-    def->sidetext = u8"\u00B0";
+    def->sidetext = u8"°";	// degrees, don't need translation
     def->min = -89;
     def->max = 89;
     def->mode = comExpert;
@@ -8134,7 +8134,7 @@ void PrintConfigDef::init_fff_params()
                      "45°. Positive values rotate counter-clockwise looking down the "
                      "positive tilt axis; the magnitude is also the physical belt tilt "
                      "used for bed rendering and support gravity.");
-    def->sidetext = L("°");
+    def->sidetext = u8"°";	// degrees, don't need translation
     def->min = -180.;
     def->max = 180.;
     def->mode = comAdvanced;
@@ -8157,7 +8157,7 @@ void PrintConfigDef::init_fff_params()
     def->tooltip = L("Tilt angle (degrees) used to derive the machine-frame shear (cot) and "
                      "scale (1/|sin|) applied to G-code. Only used when 'Decouple machine-frame "
                      "tilt' is enabled; otherwise the belt tilt angle is used.");
-    def->sidetext = L("°");
+    def->sidetext = u8"°";	// degrees, don't need translation
     def->min = -89.9;
     def->max = 89.9;
     def->mode = comExpert;
@@ -8196,7 +8196,7 @@ void PrintConfigDef::init_fff_params()
     def->label = L("Support Floor Z offset");
     def->category = L("Printable space");
     def->tooltip = L("Shifts the computed belt floor up or down (mm). Negative values lower the floor, allowing more supports to survive. Use this to diagnose belt floor formula issues.");
-    def->sidetext = L("mm");
+    def->sidetext = L("mm");	// millimeters, CIS languages need translation
     def->min = -500;
     def->max = 500;
     def->mode = comAdvanced;
@@ -8222,7 +8222,7 @@ void PrintConfigDef::init_fff_params()
                      "extrusions instead of a classic wipe tower. Its height is computed "
                      "automatically from the worst-case purge volume per layer: a wider prism "
                      "results in a shorter one.");
-    def->sidetext = L("mm");
+    def->sidetext = L("mm");	// millimeters, CIS languages need translation
     def->min = 1.;
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionFloat(35.));
@@ -8524,7 +8524,7 @@ void PrintConfigDef::init_fff_params()
     def->label = L("Top surface");
     def->category = L("Quality");
     def->tooltip = L("Line width for top surfaces. If expressed as a %, it will be computed over the nozzle diameter.");
-    def->sidetext = L("mm or %");
+    def->sidetext = L("mm or %");	// millimeters, CIS languages need translation
     def->ratio_over = "nozzle_diameter";
     def->min = 0;
     def->max = 1000;
@@ -8969,7 +8969,7 @@ void PrintConfigDef::init_fff_params()
                      "\nAs cylinders are often exported as triangles of varying size, points may not be on the circle circumference."
                      " This setting allows you some leeway to broaden the detection."
                      "\nIn mm or in % of the radius.");
-    def->sidetext = L("mm or %");
+    def->sidetext = L("mm or %");	// millimeters, CIS languages need translation
     def->max_literal = 10;
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionFloatOrPercent(0.01, false));
@@ -9214,7 +9214,7 @@ void PrintConfigDef::init_fff_params()
     def           = this->add("machine_hotend_change_time", coFloat);
     def->label    = L("Hotend change time");
     def->tooltip  = L("Time to change hotend.");
-    def->sidetext = L_CONTEXT("s", "second");
+    def->sidetext = L_CONTEXT("s", "second");	// seconds, CIS languages need translation
     def->min      = 0;
     def->mode     = comAdvanced;
     def->set_default_value(new ConfigOptionFloat(0.0));
@@ -9259,7 +9259,7 @@ void PrintConfigDef::init_fff_params()
     def           = this->add("filament_change_length_nc", coFloats);
     def->label    = L("Hotend change");
     def->tooltip  = L("When changing the hotend, it is recommended to extrude a certain length of filament from the original nozzle. This helps minimize nozzle oozing.");
-    def->sidetext = L("mm");
+    def->sidetext = L("mm");	// millimeters, CIS languages need translation
     def->min      = 0;
     def->mode     = comAdvanced;
     def->set_default_value(new ConfigOptionFloats{10});
@@ -9269,7 +9269,7 @@ void PrintConfigDef::init_fff_params()
     def->tooltip = L("To prevent oozing, the nozzle will perform a reverse travel movement for a certain period after "
                      "the ramming is complete. The setting define the travel time.");
     def->mode    = comAdvanced;
-    def->sidetext = "s";
+    def->sidetext = L_CONTEXT("s", "second");	// seconds, CIS languages need translation
     def->min      = 0;
     def->nullable = true;
     def->set_default_value(new ConfigOptionFloatsNullable{0});
@@ -9286,7 +9286,7 @@ void PrintConfigDef::init_fff_params()
     def           = this->add("filament_ramming_volumetric_speed", coFloats);
     def->label    = L("Extruder change");
     def->tooltip  = L("The maximum volumetric speed for ramming before extruder change, where -1 means using the maximum volumetric speed.");
-    def->sidetext = L("mm³/s");
+    def->sidetext = L(u8"mm³/s");	// cubic millimeters per second, CIS languages need translation
     def->min      = -1;
     def->max      = 200;
     def->mode     = comAdvanced;
@@ -9298,7 +9298,7 @@ void PrintConfigDef::init_fff_params()
     def->tooltip  = L("To prevent oozing, the nozzle will perform a reverse travel movement for a certain period after "
                        "the ramming is complete. The setting define the travel time.");
     def->mode     = comAdvanced;
-    def->sidetext = "s";
+    def->sidetext = L_CONTEXT("s", "second");	// seconds, CIS languages need translation
     def->min      = 0;
     def->nullable = true;
     def->set_default_value(new ConfigOptionFloatsNullable{0});
@@ -9316,7 +9316,7 @@ void PrintConfigDef::init_fff_params()
     def           = this->add("filament_ramming_volumetric_speed_nc", coFloats);
     def->label    = L("Hotend change");
     def->tooltip  = L("The maximum volumetric speed for ramming before a hotend change, where -1 means using the maximum volumetric speed.");
-    def->sidetext = L("mm³/s");
+    def->sidetext = L(u8"mm³/s");	// cubic millimeters per second, CIS languages need translation
     def->min      = -1;
     def->max      = 200;
     def->mode     = comAdvanced;
@@ -9327,7 +9327,7 @@ void PrintConfigDef::init_fff_params()
     def->label = L("length when change hotend");
     def->tooltip = L("When this retraction value is modified, it will be used as the amount of filament retracted "
                    "inside the hotend before changing hotends.");
-    def->sidetext = L("mm");
+    def->sidetext = L("mm");	// millimeters, CIS languages need translation
     def->mode = comDevelop;
     def->nullable = true;
     def->min = 0;
@@ -9353,7 +9353,7 @@ void PrintConfigDef::init_fff_params()
     def           = this->add("filament_prime_volume", coFloats);
     def->label    = L("Filament change");
     def->tooltip  = L("The volume of material required to prime the extruder on the tower, excluding a hotend change.");
-    def->sidetext = L("mm³");
+    def->sidetext = L(u8"mm³");	// cubic millimeters, CIS languages need translation
     def->min      = 1.0;
     def->mode     = comSimple;
     def->set_default_value(new ConfigOptionFloats{45.});
@@ -9361,7 +9361,7 @@ void PrintConfigDef::init_fff_params()
     def           = this->add("filament_prime_volume_nc", coFloats);
     def->label    = L("Hotend change");
     def->tooltip  = L("The volume of material required to prime the extruder for a hotend change on the tower.");
-    def->sidetext = L("mm³");
+    def->sidetext = L(u8"mm³");	// cubic millimeters, CIS languages need translation
     def->min      = 1.0;
     def->mode     = comSimple;
     def->set_default_value(new ConfigOptionFloats{60.});
