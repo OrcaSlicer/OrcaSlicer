@@ -464,7 +464,11 @@ void c2_offset_closed_paths(C2::Paths64 &&paths, float delta, JoinType joinType,
             return;
         co.AddPaths(paths, to_c2(joinType), C2::EndType::Polygon);
         co.Execute(delta, out);
-        return;
+        // Clipper2 drops a CW path that has no vertex inside a CCW one. Contours cut by
+        // clip_clipper_polygons_with_subject_bbox() can cross their holes that way, and without its hole such
+        // a contour would cover the subject it surrounds, so these paths are offset one by one below.
+        if (! co.HasStrayPaths())
+            return;
     }
     C2::Paths64 offsetted, single;
     for (size_t i = 0; i < paths.size(); ++ i) {
