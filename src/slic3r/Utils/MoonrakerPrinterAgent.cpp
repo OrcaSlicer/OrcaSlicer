@@ -6,6 +6,7 @@
 #include "IPrinterAgent.hpp"
 #include "NetworkAgentFactory.hpp"
 #include "bambu_networking.hpp"
+#include "libslic3r/AppConfig.hpp"
 #include "libslic3r/Config.hpp"
 #include "libslic3r/Format/bbs_3mf.hpp"
 #include "libslic3r/Preset.hpp"
@@ -434,6 +435,21 @@ int MoonrakerPrinterAgent::set_user_selected_machine(std::string dev_id)
     return BAMBU_NETWORK_SUCCESS;
 }
 
+std::string MoonrakerPrinterAgent::get_printer_web_url(const std::string& dev_id) const
+{
+    std::lock_guard<std::recursive_mutex> lock(connect_mutex);
+    if (device_info.dev_id.empty() || dev_id != device_info.dev_id || device_info.dev_ip.empty())
+        return {};
+
+    // IPv6 literals need brackets; a host that already has them is left alone.
+    std::string host = device_info.dev_ip;
+    if (host.front() != '[' && host.find(':') != std::string::npos)
+        host = "[" + host + "]";
+
+    return (device_info.use_ssl ? "https://" : "http://") + host +
+           (device_info.port.empty() ? "" : ":" + device_info.port);
+}
+
 int MoonrakerPrinterAgent::start_print(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn)
 {
     (void) params;
@@ -535,8 +551,10 @@ int MoonrakerPrinterAgent::start_local_print(PrintParams params, OnUpdateStatusF
 
 bool MoonrakerPrinterAgent::print_uploaded_file(const PrintParams& /*params*/, const std::string& filename)
 {
-    // Start print via gcode script (simpler than JSON-RPC); quoted so spaces and apostrophes stay part of the name
-    return send_gcode_sync(device_info.dev_id, "SDCARD_PRINT_FILE FILENAME=\"" + filename + "\"");
+    // Let Moonraker handle print startup, including printer-specific preparation.
+    std::string response;
+    return send_jsonrpc_command(device_info.base_url, device_info.api_key,
+                                nlohmann::json{{"filename", filename}}, response);
 }
 
 bool MoonrakerPrinterAgent::accepts_3mf() const
@@ -738,7 +756,11 @@ void MoonrakerPrinterAgent::build_ams_payload(int ams_count, int max_lane_index,
     obj->last_push_time = std::chrono::system_clock::now();
 
     // SelectMachineDialog blocks printing with "No SD card" unless the storage state is normal.
-    obj->GetStorage()->set_sdcard_state(has_storage.load() ? DevStorage::HAS_SDCARD_NORMAL : DevStorage::NO_SDCARD);
+    // A printer that cannot answer the free-space query is assumed to have usable storage.
+    obj->GetStorage()->set_sdcard_state(has_storage.load() || !queries_free_space() ? DevStorage::HAS_SDCARD_NORMAL : DevStorage::NO_SDCARD);
+    // Every Moonraker-family agent uploads into the printer's own storage, so the send
+    // dialog's is_support_send_to_sdcard gate is always satisfied here.
+    obj->is_support_send_to_sdcard = true;
 
     // Populate module_vers so is_info_ready() passes the version check.
     // Moonraker printers don't have BBL-style version info, but we need a non-empty map.
@@ -778,6 +800,10 @@ bool MoonrakerPrinterAgent::fetch_filament_info(std::string dev_id, FilamentSync
         break;
     case MoonrakerFilamentSource::None:
         BOOST_LOG_TRIVIAL(info) << "MoonrakerPrinterAgent::fetch_filament_info: No MMU system detected";
+        // Still build an empty AMS payload so the push counters, is_support_send_to_sdcard
+        // and module_vers are set for a printer with no filament system; otherwise a printer
+        // without a status stream times out in the send dialogs.
+        build_ams_payload(0, 0, {});
         return false;
     }
 
@@ -1326,19 +1352,43 @@ bool MoonrakerPrinterAgent::init_device_info(const std::string& dev_id, const st
         return false;
     }
 
-    auto&       preset      = preset_bundle->printers.get_edited_preset();
-    const auto& printer_cfg = preset.config;
-
     device_info.dev_ip     = dev_ip;
+    device_info.port       = port;
     device_info.api_key    = password;
-    device_info.model_name = printer_cfg.opt_string("printer_model");
-    device_info.model_id   = preset.get_printer_type(preset_bundle);
     device_info.base_url   = normalize_base_url(use_ssl, dev_ip, port);
+    device_info.use_ssl    = use_ssl;
     device_info.dev_id     = dev_id;
     device_info.version    = "";
     device_info.dev_name   = device_info.dev_id;
 
+    init_device_model(dev_id, GUI::wxGetApp().app_config, *preset_bundle);
     return true;
+}
+
+void MoonrakerPrinterAgent::init_device_model(const std::string& dev_id, const AppConfig* app_config, PresetBundle& preset_bundle)
+{
+    auto& preset = preset_bundle.printers.get_edited_preset();
+    device_info.model_name = preset.config.opt_string("printer_model");
+    device_info.model_id = preset.get_printer_type(&preset_bundle);
+
+    // A saved connection must not inherit an unrelated edited preset's identity.
+    if (!app_config)
+        return;
+    const auto& machines = app_config->get_local_machines();
+    const auto saved = machines.find(dev_id);
+    if (saved == machines.end() || saved->second.printer_agent_id != get_agent_info().id)
+        return;
+
+    const auto& printer_type = saved->second.printer_type;
+    device_info.model_id = printer_type;
+    device_info.model_name = printer_type;
+    for (const auto& vendor : preset_bundle.vendors)
+        for (const auto& model : vendor.second.models)
+            if (!printer_type.empty() && (model.model_id == printer_type || model.name == printer_type)) {
+                device_info.model_name = model.name;
+                if (!model.model_id.empty()) device_info.model_id = model.model_id;
+                return;
+            }
 }
 
 bool MoonrakerPrinterAgent::get_json(const std::string&           url,
@@ -2119,6 +2169,10 @@ void MoonrakerPrinterAgent::dispatch_status(const std::string& dev_id)
 
 bool MoonrakerPrinterAgent::refresh_storage(const std::string& base_url, const std::string& api_key)
 {
+    // Printers that upload without answering the files API would log a 404 on every check
+    if (!queries_free_space())
+        return false;
+
     bool        has_free = false;
     std::string error;
     // Storage that could not be checked counts as unavailable
@@ -2195,7 +2249,8 @@ nlohmann::json MoonrakerPrinterAgent::build_print_payload_locked() const
     // This is acceptable for Moonraker (no AMS, different feature set)
     // Every push sets the storage state twice, from "sdcard" and then from home_flag bits 8-9,
     // so both must report it or the send dialog blocks.
-    const bool storage = has_storage.load();
+    // A printer that cannot answer the free-space query is assumed to have usable storage.
+    const bool storage = has_storage.load() || !queries_free_space();
     payload["print"]["sdcard"] = storage;
     int home_flag = (storage ? DevStorage::HAS_SDCARD_NORMAL : DevStorage::NO_SDCARD) << 8;
     if (status_cache.contains("toolhead") && status_cache["toolhead"].contains("homed_axes")) {

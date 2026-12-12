@@ -3561,7 +3561,7 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
     //m_volumetric_speed = DoExport::autospeed_volumetric_limit(print);
     print.throw_if_canceled();
 
-    if (print.config().spiral_mode.value)
+    if (print.has_spiral_mode())
         m_spiral_vase = make_unique<SpiralVase>(print.config());
 
     if (print.config().max_volumetric_extrusion_rate_slope.value > 0){
@@ -3951,6 +3951,8 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
         this->placeholder_parser().set("first_layer_print_min", new ConfigOptionFloats({bbox.min.x(), bbox.min.y()}));
         this->placeholder_parser().set("first_layer_print_max", new ConfigOptionFloats({bbox.max.x(), bbox.max.y()}));
         this->placeholder_parser().set("first_layer_print_size", new ConfigOptionFloats({ bbox.size().x(), bbox.size().y() }));
+        if (bbox.defined)
+            m_processor.result().first_layer_print_bbox = bbox;
 
         {  
             // use first layer convex_hull union with each object's bbox to check whether in head detect zone
@@ -4019,12 +4021,15 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
         auto center = bbox_wo_wt.center();
         this->placeholder_parser().set("first_layer_center_no_wipe_tower", new ConfigOptionFloats{ {center.x(),center.y()}});
     }
+    // Orca: the filament's "activate_chamber_temp_control" only takes effect when the printer supports chamber
+    // temperature control. The filament option is hidden when the printer option is off, but keeps its stored value.
     bool activate_chamber_temp_control = false;
     auto max_chamber_temp              = 0;
     for (const auto &extruder : m_writer.extruders()) {
         activate_chamber_temp_control |= m_config.activate_chamber_temp_control.get_at(extruder.id());
         max_chamber_temp = std::max(max_chamber_temp, m_config.chamber_temperature.get_at(extruder.id()));
     }
+    activate_chamber_temp_control &= m_config.support_chamber_temp_control.value;
     {
         BedType curr_bed_type = m_config.curr_bed_type;
 
@@ -4713,7 +4718,12 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
                     } else {
                         file.write(this->retract());
                     }
-                    file.write(m_writer.travel_to_z(m_max_layer_z + m_writer.config.z_hop.get_at(get_filament_config_index((int)initial_extruder_id))));
+                    double travel_z = m_max_layer_z + m_writer.config.z_hop.get_at(get_filament_config_index((int)initial_extruder_id));
+                    // Travel no lower than the change filament G-code left the nozzle, so purge on it doesn't hit the finished objects.
+                    if (prime_extruder)
+                        travel_z = std::max(travel_z, m_writer.get_position().z());
+                    // The change filament G-code can leave the nozzle at a different Z than the writer parsed from it, so write the Z after a filament change.
+                    file.write(m_writer.travel_to_z(travel_z, "", prime_extruder));
                     file.write(this->travel_to(Point(0, 0), erNone, "move to origin position for next object"));
                     m_enable_cooling_markers = true;
                     // Disable motion planner when traveling to first object point.
@@ -5217,19 +5227,19 @@ void GCode::process_layers(
             m_extrusion_quality_estimator.set_precomputed_layers(std::move(precomputed.overhang_layers));
             return this->process_layer(print, layer.second, layer_tools, &layer == &layers_to_print.back(), &print_object_instances_ordering, tool_ordering.get_most_used_extruder(), size_t(-1));
         });
-    if (m_spiral_vase) {
-        float nozzle_diameter  = EXTRUDER_CONFIG(nozzle_diameter);
-        float max_xy_smoothing = m_config.get_abs_value("spiral_mode_max_xy_smoothing", nozzle_diameter);
-        this->m_spiral_vase->set_max_xy_smoothing(max_xy_smoothing);
-    }
     const auto spiral_mode = tbb::make_filter<LayerResult, LayerResult>(slic3r_tbb_filtermode::serial_in_order,
         [&spiral_mode = *this->m_spiral_vase.get(), &layers_to_print](LayerResult in) -> LayerResult {
         	if (in.nop_layer_result)
                 return in;
-                
+
+            spiral_mode.set_layer_params(in.spiral_params.smooth_spiral, in.spiral_params.max_xy_smoothing,
+                in.spiral_params.starting_flow_ratio, in.spiral_params.finishing_flow_ratio,
+                in.spiral_params.filter_short_extrusions);
             spiral_mode.enable(in.spiral_vase_enable);
-            bool last_layer = in.layer_id == layers_to_print.size() - 1;
-            return { spiral_mode.process_layer(std::move(in.gcode), last_layer), in.layer_id, in.spiral_vase_enable, in.cooling_buffer_flush};
+            bool last_spiral_layer = in.spiral_vase_zone_last || in.layer_id == layers_to_print.size() - 1;
+            LayerResult out = in;
+            out.gcode = spiral_mode.process_layer(std::move(in.gcode), last_spiral_layer);
+            return out;
         });
     const auto pressure_equalizer = tbb::make_filter<LayerResult, LayerResult>(slic3r_tbb_filtermode::serial_in_order,
         [pressure_equalizer = this->m_pressure_equalizer.get()](LayerResult in) -> LayerResult {
@@ -5314,18 +5324,18 @@ void GCode::process_layers(
             m_extrusion_quality_estimator.set_precomputed_layers(std::move(precomputed.overhang_layers));
             return this->process_layer(print, { std::move(layer) }, tool_ordering.tools_for_layer(layer.print_z()), &layer == &layers_to_print.back(), nullptr, tool_ordering.get_most_used_extruder(), single_object_idx, prime_extruder);
         });
-    if (m_spiral_vase) {
-        float nozzle_diameter  = EXTRUDER_CONFIG(nozzle_diameter);
-        float max_xy_smoothing = m_config.get_abs_value("spiral_mode_max_xy_smoothing", nozzle_diameter);
-        this->m_spiral_vase->set_max_xy_smoothing(max_xy_smoothing);
-    }
     const auto spiral_mode = tbb::make_filter<LayerResult, LayerResult>(slic3r_tbb_filtermode::serial_in_order,
         [&spiral_mode = *this->m_spiral_vase.get(), &layers_to_print](LayerResult in)->LayerResult {
             if (in.nop_layer_result)
                 return in;
+            spiral_mode.set_layer_params(in.spiral_params.smooth_spiral, in.spiral_params.max_xy_smoothing,
+                in.spiral_params.starting_flow_ratio, in.spiral_params.finishing_flow_ratio,
+                in.spiral_params.filter_short_extrusions);
             spiral_mode.enable(in.spiral_vase_enable);
-            bool last_layer = in.layer_id == layers_to_print.size() - 1;
-            return { spiral_mode.process_layer(std::move(in.gcode), last_layer), in.layer_id, in.spiral_vase_enable, in.cooling_buffer_flush };
+            bool last_spiral_layer = in.spiral_vase_zone_last || in.layer_id == layers_to_print.size() - 1;
+            LayerResult out = in;
+            out.gcode = spiral_mode.process_layer(std::move(in.gcode), last_spiral_layer);
+            return out;
         });
     const auto pressure_equalizer = tbb::make_filter<LayerResult, LayerResult>(slic3r_tbb_filtermode::serial_in_order,
         [pressure_equalizer = this->m_pressure_equalizer.get()](LayerResult in) -> LayerResult {
@@ -5945,6 +5955,35 @@ const std::string& GCode::instance_name(const PrintInstance &instance)
     if (inserted)
         it->second = get_instance_name(instance.print_object, instance.id);
     return it->second;
+}
+
+static void fill_spiral_vase_layer_params(SpiralVaseLayerParams &params, const Print &print, const Layer &layer, bool enabled, float nozzle_diameter)
+{
+    if (!enabled)
+        return;
+
+    const PrintConfig &print_config = print.config();
+
+    if (print_config.spiral_mode) {
+        params.smooth_spiral           = print_config.spiral_mode && print_config.spiral_mode_smooth;
+        params.max_xy_smoothing        = float(print_config.get_abs_value("spiral_mode_max_xy_smoothing", nozzle_diameter));
+        params.starting_flow_ratio     = float(print_config.spiral_starting_flow_ratio);
+        params.finishing_flow_ratio    = float(print_config.spiral_finishing_flow_ratio);
+        params.filter_short_extrusions = print_config.spiral_mode;
+        return;
+    }
+
+    for (const LayerRegion *layerm : layer.regions()) {
+        if (!layerm->is_spiral_vase_active())
+            continue;
+        const PrintRegionConfig &region_config = layerm->region().config();
+        params.smooth_spiral           = region_config.range_spiral_mode && region_config.range_spiral_mode_smooth;
+        params.max_xy_smoothing        = float(region_config.get_abs_value("range_spiral_max_xy_smoothing", nozzle_diameter));
+        params.starting_flow_ratio     = float(region_config.range_spiral_starting_flow_ratio);
+        params.finishing_flow_ratio    = float(region_config.range_spiral_finishing_flow_ratio);
+        params.filter_short_extrusions = region_config.range_spiral_mode;
+        return;
+    }
 }
 
 std::string GCode::generate_skirt(const Print &print,
@@ -6690,21 +6729,52 @@ LayerResult GCode::process_layer(
     // Check whether it is possible to apply the spiral vase logic for this layer.
     // Just a reminder: A spiral vase mode is allowed for a single object, single material print only.
     m_enable_loop_clipping = true;
+    m_spiral_vase_layer      = false;
     if (m_spiral_vase && layers.size() == 1 && support_layer == nullptr) {
         bool enable = (layer.id() > 0 || !print.has_brim()) && (layer.id() >= (size_t)print.config().skirt_height.value && ! print.has_infinite_skirt());
         if (enable) {
-            for (const LayerRegion *layer_region : layer.regions())
-                if (size_t(layer_region->region().config().bottom_shell_layers.value) > layer.id() ||
-                    layer_region->perimeters.items_count() > 1u ||
+            const bool global_spiral = print.config().spiral_mode;
+            bool       has_spiral_region = false;
+            for (const LayerRegion *layer_region : layer.regions()) {
+                if (layer_region->perimeters.items_count() > 1u ||
                     layer_region->fills.items_count() > 0) {
                     enable = false;
                     break;
                 }
+                if (layer_region->is_spiral_vase_active())
+                    has_spiral_region = true;
+            }
+            if (!global_spiral && !has_spiral_region)
+                enable = false;
+            if (enable && global_spiral) {
+                for (const LayerRegion *layer_region : layer.regions())
+                    if (size_t(layer_region->region().config().bottom_shell_layers.value) > layer.id()) {
+                        enable = false;
+                        break;
+                    }
+            }
+            if (enable) {
+                const Layer *upper = layer.upper_layer;
+                bool         next_spiral = false;
+                if (upper != nullptr) {
+                    for (const LayerRegion *lr : upper->regions())
+                        if (lr->is_spiral_vase_active()) {
+                            next_spiral = true;
+                            break;
+                        }
+                }
+                result.spiral_vase_zone_last = upper == nullptr || !next_spiral;
+            }
         }
         result.spiral_vase_enable = enable;
+        m_spiral_vase_layer       = enable;
+        // The smoothing distance can be a percentage of the diameter of the nozzle that prints the vase.
+        fill_spiral_vase_layer_params(result.spiral_params, print, layer, enable, enable ? float(EXTRUDER_CONFIG(nozzle_diameter)) : 0.f);
         // If we're going to apply spiralvase to this layer, disable loop clipping.
         m_enable_loop_clipping = !enable;
     }
+    if (!m_spiral_vase_layer || print.config().spiral_mode)
+        m_range_spiral_vase_loop_end_valid = false;
 
     std::string gcode;
     assert(is_decimal_separator_point()); // for the sprintfs
@@ -6764,6 +6834,15 @@ LayerResult GCode::process_layer(
     gcode += this->change_layer(print_z);  // this will increase m_layer_index
     update_layer_related_config(m_layer_index);
     update_placeholder_parser_with_variant_params();
+    // Per-height-range vase: keep XY at the previous loop split point so the next
+    // perimeter does not travel from a timelapse/layer-change park position.
+    if (m_spiral_vase_layer && !print.config().spiral_mode && m_range_spiral_vase_loop_end_valid) {
+        m_need_change_layer_lift_z = false;
+        this->set_last_pos(m_range_spiral_vase_loop_end);
+        m_writer.set_position(Vec3d(unscale<double>(m_range_spiral_vase_loop_end.x()),
+                                      unscale<double>(m_range_spiral_vase_loop_end.y()),
+                                      m_nominal_z));
+    }
     m_layer = &layer;
     m_object_layer_over_raft = false;
 
@@ -7438,6 +7517,7 @@ LayerResult GCode::process_layer(
     // hook / layer-end fallback, so skip the layer-start placement here. The extra clause is inert (true)
     // whenever the subsystem is off → pre-existing behavior byte-for-byte.
     if (!need_insert_timelapse_gcode_for_traditional  && is_BBL_Printer()
+        && !m_spiral_vase_layer
         && !(m_farthest_point_timelapse.enabled && m_farthest_point_timelapse.farthest_is_photo_head)) { // Equivalent to the timelapse gcode placed in layer_change_gcode
         if (FILAMENT_CONFIG(retract_when_changing_layer)) {
             gcode += this->retract(false, false, auto_lift_type, true);
@@ -8353,6 +8433,7 @@ void GCode::append_full_config(const Print &print, std::string &str)
         // loaded presets, never consumed by slicing or firmware. Keep it out of the G-code config block so
         // the config key stays inert to g-code (byte-identical output).
         "filament_extruder_compatibility"sv,
+        "filament_dev_value_count"sv, // Slot boundaries belong to the project, not the G-code.
         // The fast-purge / prime-volume-mode keys are new static-member registrations. Excluding them from
         // the config block keeps registration byte-identical for the shipping fleet (default
         // prime_volume_mode==Default leaves the slicing body unchanged; only the config-dump would otherwise
@@ -8411,9 +8492,17 @@ void GCode::append_full_config(const Print &print, std::string &str)
     auto is_banned = [](const std::string &key) {
         return banned_keys.find(key) != banned_keys.end();
     };
+    // printer_asset_plugins and printer_plugins default to empty and are written only when set, so a
+    // printer without packs keeps its block unchanged. Both are read back by PresetBundle::config_from_gcode.
+    auto is_empty_plugin_list = [&cfg](const std::string &key) {
+        if (key != "printer_asset_plugins" && key != "printer_plugins")
+            return false;
+        const ConfigOption *opt = cfg.option(key);
+        return opt->type() == coStrings && static_cast<const ConfigOptionStrings *>(opt)->values.empty();
+    };
     std::ostringstream ss;
     for (const std::string& key : cfg.keys()) {
-        if (!is_banned(key) && !cfg.option(key)->is_nil()) {
+        if (!is_banned(key) && !cfg.option(key)->is_nil() && !is_empty_plugin_list(key)) {
             if (key == "wipe_tower_x" || key == "wipe_tower_y") {
                 ss << std::fixed << std::setprecision(3) << "; " << key << " = " << dynamic_cast<const ConfigOptionFloats*>(cfg.option(key))->get_at(print.get_plate_index()) << "\n";
             }
@@ -8508,7 +8597,7 @@ std::string GCode::change_layer(coordf_t print_z)
         gcode += m_writer.update_progress(++ m_layer_index, m_layer_count);
     //BBS
     coordf_t z = print_z + m_config.z_offset.value;  // in unscaled coordinates
-    if (FILAMENT_CONFIG(retract_when_changing_layer) && m_writer.will_move_z(z)) {
+    if (FILAMENT_CONFIG(retract_when_changing_layer) && m_writer.will_move_z(z) && !m_spiral_vase_layer) {
         LiftType lift_type = this->to_lift_type(ZHopType(FILAMENT_CONFIG(z_hop_types)));
         //BBS: force to use SpiralLift when change layer if lift type is auto
         gcode += this->retract(false, false, ZHopType(FILAMENT_CONFIG(z_hop_types)) == ZHopType::zhtAuto ? LiftType::SpiralLift : lift_type);
@@ -8572,7 +8661,7 @@ std::string GCode::extrude_loop(const ExtrusionLoop&                       loop_
 
     bool is_hole = (loop.loop_role() & elrHole) == elrHole;
 
-    if (m_config.spiral_mode && !is_hole) {
+    if ((m_config.spiral_mode || m_spiral_vase_layer) && !is_hole) {
         // if spiral vase, we have to ensure that all contour are in the same orientation.
         if (m_config.wall_direction == WallDirection::CounterClockwise)
             loop.make_counter_clockwise();
@@ -8585,9 +8674,12 @@ std::string GCode::extrude_loop(const ExtrusionLoop&                       loop_
     // find the point of the loop that is closest to the current extruder position
     // or randomize if requested;
     // or, if `start_point` is specified, start the loop at point closest to it
-    Point last_pos = start_point ? *start_point : this->last_pos();
+    Point last_pos = start_point ? *start_point :
+        (m_spiral_vase_layer && !m_config.spiral_mode && m_range_spiral_vase_loop_end_valid ?
+             m_range_spiral_vase_loop_end :
+             this->last_pos());
     float seam_overhang = std::numeric_limits<float>::lowest();
-    if (!m_config.spiral_mode && description == "perimeter") {
+    if (!m_config.spiral_mode && !m_spiral_vase_layer && description == "perimeter") {
         assert(m_layer != nullptr);
         m_seam_placer.place_seam(m_layer, loop, last_pos, seam_overhang);
     } else
@@ -8600,7 +8692,7 @@ std::string GCode::extrude_loop(const ExtrusionLoop&                       loop_
     // 0.2 mm layer); with an aligned seam that ram repeats at the same spot on
     // every layer and knocks the part loose.
     bool enable_seam_slope = ((seam_scarf_type == SeamScarfType::External && !is_hole) || seam_scarf_type == SeamScarfType::All) &&
-        !m_config.spiral_mode && !m_config.belt_printer.value &&
+        !m_config.spiral_mode && !m_spiral_vase_layer && !m_config.belt_printer.value &&
         (loop.role() == erExternalPerimeter || (loop.role() == erPerimeter && m_config.seam_slope_inner_walls)) &&
         layer_id() > 0;
     const auto nozzle_diameter = EXTRUDER_CONFIG(nozzle_diameter);
@@ -8751,6 +8843,10 @@ std::string GCode::extrude_loop(const ExtrusionLoop&                       loop_
             // in the first extrude move
             // TODO: testing is needed with slope seams and adaptive PA.
             m_multi_flow_segment_path_pa_set = true;
+        }
+        if (m_spiral_vase_layer && !m_config.spiral_mode && !paths.empty()) {
+            m_range_spiral_vase_loop_end       = paths.front().first_point();
+            m_range_spiral_vase_loop_end_valid = true;
         }
     } else {
         // Create seam slope
@@ -10184,7 +10280,7 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
             }
             // BBS: use G1 if not enable arc fitting or has no arc fitting result or in spiral_mode mode or we are doing sloped extrusion
             // Attention: G2 and G3 is not supported in spiral_mode mode
-            if (m_config.enable_arc_fitting.value == ArcFittingMode::Disabled || path.polyline.fitting_result.empty() || m_config.spiral_mode || sloped != nullptr || path.z_contoured || this->should_disable_arc_fitting()) {
+            if (m_config.enable_arc_fitting.value == ArcFittingMode::Disabled || path.polyline.fitting_result.empty() || m_config.spiral_mode || m_spiral_vase_layer || sloped != nullptr || path.z_contoured || this->should_disable_arc_fitting()) {
                 double path_length = 0.;
                 double total_length = sloped == nullptr ? 0. : path.polyline.length() * SCALING_FACTOR;
                 double saved_z      = m_writer.get_position().z();

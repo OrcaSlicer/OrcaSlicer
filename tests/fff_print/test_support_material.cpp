@@ -466,6 +466,36 @@ TEST_CASE("Support G-code emission survives a second slice in the same process",
     REQUIRE(! layers_with_role(second, "support").empty());
 }
 
+TEST_CASE("Build-plate-only support excludes a support enforcer on the model", "[SupportMaterial][Regression]")
+{
+    const bool build_plate_only = GENERATE(false, true);
+    CAPTURE(build_plate_only);
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({
+        { "enable_support",              1 },
+        { "support_type",                "normal(manual)" },
+        { "support_on_build_plate_only", build_plate_only },
+        { "layer_height",                0.2 },
+    });
+
+    Print print;
+    Model model;
+    init_print({ support_capital() }, print, model, config, nullptr, false);
+
+    // This enforcer is under the cap but above the broad printed base. Without
+    // the build-plate restriction it creates support that starts on the base.
+    TriangleMesh enforcer = make_cube(4, 4, 4);
+    enforcer.translate(4, 4, 10);
+    model.objects.front()->add_volume(std::move(enforcer), ModelVolumeType::SUPPORT_ENFORCER);
+    print.apply(model, config);
+    print.process();
+
+    bool has_support = false;
+    for (const SupportLayer *layer : print.objects().front()->support_layers())
+        has_support |= !layer->support_fills.entities.empty();
+    REQUIRE(has_support == !build_plate_only);
+}
+
 // The contact layer counts toward the configured interface layer count, so N configured top
 // interface layers produce exactly N interface layers, not N+1.
 TEST_CASE("Support top interface layer count matches the configured value", "[SupportMaterial]")

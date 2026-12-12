@@ -12,6 +12,8 @@
 #include <wx/colour.h>
 #include <wx/event.h>
 #include <wx/gdicmn.h>
+#include <wx/toplevel.h>
+#include <wx/frame.h>
 
 #include <cstddef>
 
@@ -23,9 +25,37 @@ namespace {
 class FloatFrame : public wxAuiFloatingFrame
 {
 public:
-    FloatFrame(wxWindow* parent, wxAuiManager* ownerMgr, const wxAuiPaneInfo& pane) : wxAuiFloatingFrame(parent, ownerMgr, pane)
+    // wxAUI gives the frame of a pane without a close button (a sidebar) no close box, which leaves a dead close
+    // button in its title bar. Every frame gets a working one here: it closes a pane that can be closed, and docks
+    // one that cannot.
+    FloatFrame(wxWindow* parent, wxAuiManager* ownerMgr, const wxAuiPaneInfo& pane)
+        : wxAuiFloatingFrame(parent, ownerMgr, pane, wxID_ANY,
+                             wxRESIZE_BORDER | wxSYSTEM_MENU | wxCAPTION | wxCLOSE_BOX | wxFRAME_NO_TASKBAR |
+                                 wxFRAME_FLOAT_ON_PARENT | wxCLIP_CHILDREN)
     {
         wxGetApp().UpdateFrameDarkUI(this);
+        // Bound handlers run before wxAuiFloatingFrame's own, which closes the pane.
+        Bind(wxEVT_CLOSE_WINDOW, [this, pane_window = pane.window](wxCloseEvent& evt) {
+            wxAuiManager*  mgr     = GetOwnerManager();
+            wxWindow*      managed = mgr != nullptr ? mgr->GetManagedWindow() : nullptr;
+            wxAuiPaneInfo* info    = managed != nullptr ? &mgr->GetPane(pane_window) : nullptr;
+            if (info == nullptr || !info->IsOk() || info->HasCloseButton() || !evt.CanVeto()) {
+                evt.Skip();
+                return;
+            }
+            evt.Veto();
+            // Docking destroys this frame, so it waits until the close event is done with it.
+            managed->CallAfter([managed, pane_window] {
+                wxAuiManager* owner = wxAuiManager::GetManager(managed);
+                if (owner == nullptr)
+                    return;
+                wxAuiPaneInfo& floating = owner->GetPane(pane_window);
+                if (floating.IsOk() && floating.IsFloating()) {
+                    floating.Dock();
+                    owner->Update();
+                }
+            });
+        });
     }
 };
 

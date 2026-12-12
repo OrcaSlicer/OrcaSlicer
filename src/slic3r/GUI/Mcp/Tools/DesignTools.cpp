@@ -1,6 +1,7 @@
 // The place Design, the Design tab's commands, and its Document heading: design_describe, design_select,
 // design_confirm_tool and design_cancel_tool, what the tab shows and has open; design_import_step and
-// design_import_mesh; design_set_variable; and design_commit_to_plate, design_new and design_export_step. The Design
+// design_import_mesh; design_set_variable and design_sheet_rule; and design_commit_to_plate, design_new and
+// design_export_step. The Design
 // table (kDesignTools, generated from scripts/CAD/tool_atlas.json) declares
 // every command, its menu item, handler, access, tool block and the items folded into it; silent_forms() binds each
 // block to the function that runs it, which is in the file of its heading (DesignSketchTools.cpp for Sketch,
@@ -154,6 +155,7 @@ const char* feature_type_name(CadFeatureType t)
 {
     switch (t) {
         case CadFeatureType::Sketch:  return "Sketch";
+        case CadFeatureType::Sketch3D: return "Sketch3D";
         case CadFeatureType::Extrude: return "Extrude";
         case CadFeatureType::Fillet:  return "Fillet";
         case CadFeatureType::Chamfer: return "Chamfer";
@@ -185,6 +187,13 @@ const char* feature_type_name(CadFeatureType t)
         case CadFeatureType::SurfaceLoft:     return "SurfaceLoft";
         case CadFeatureType::SurfaceFill:     return "SurfaceFill";
         case CadFeatureType::Mate:      return "Mate";
+        case CadFeatureType::SmRule:           return "SheetRule";
+        case CadFeatureType::SmBase:           return "SheetBase";
+        case CadFeatureType::SmEdgeFlange:     return "SheetFlange";
+        case CadFeatureType::SmContourFlange:  return "SheetContour";
+        case CadFeatureType::SmHem:            return "SheetHem";
+        case CadFeatureType::SmUnfold:         return "SheetUnfold";
+        case CadFeatureType::SmRefold:         return "SheetRefold";
     }
     return "Unknown";
 }
@@ -382,6 +391,13 @@ json describe_design(DesignPanel* panel)
             conflicts.push_back(json{{"feature", feature}, {"reason", reason}});
         out["align_conflicts"] = std::move(conflicts);
     }
+    // The features that rebuilt but not as they say (a lost face, edge or plane, a join that did not touch), and why.
+    if (!doc.feature_warnings.empty()) {
+        json warnings = json::array();
+        for (const auto& [feature, reason] : doc.feature_warnings)
+            warnings.push_back(json{{"feature", feature}, {"reason", reason}});
+        out["feature_warnings"] = std::move(warnings);
+    }
     return out;
 }
 
@@ -497,6 +513,15 @@ json action_set_variable(DesignPanel* panel, const json& params)
     panel->mcp_after_change(ok);
     json r{{"ok", ok}, {"name", name}, {"error", doc.error}};
     if (remove) r["removed"] = ok;
+    return r;
+}
+
+// design_sheet_rule: the rule the sheet-metal features after it are built with.
+json action_sheet_rule(DesignPanel* panel, const json& params)
+{
+    const auto add = cad_sheet(panel->mcp_doc(), "design_sheet_rule", params);
+    json r = add_feature(panel, "feature_index", [&] { return add(panel->mcp_feature_name(_L("Sheet rule"))); });
+    r["bodies"] = panel->mcp_doc().bodies.size();
     return r;
 }
 
@@ -739,6 +764,7 @@ const std::vector<SilentForm>& silent_forms()
             {"design_import_step",           import_step},
             {"design_import_mesh",           import_mesh},
             {"design_set_variable",          action_set_variable},
+            {"design_sheet_rule",            action_sheet_rule},
             {"design_commit_to_plate",       action_commit_to_plate},
             {"design_new",                   action_new_design},
             {"design_export_step",           action_export_step},

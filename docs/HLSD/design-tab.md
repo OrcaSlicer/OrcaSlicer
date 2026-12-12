@@ -68,15 +68,23 @@ missing DLL at first launch.
 
 ## The sketch constraint solver
 
-`src/libslic3r/slvs/` is a vendored subset of SolveSpace's `libslvs`: self-contained, no
-external dependencies, **GPL-3.0**, with its `LICENSE` preserved verbatim in the directory.
+`deps/SLVS` builds SolveSpace's `libslvs` from the JacobStoren/SolveSpaceLib extraction, pinned
+by commit. It is self-contained, has no external dependencies, and is **GPL-3.0**.
 `SketchSolver.cpp` is its only consumer and drives every sketch constraint in the tab.
+
+The sources are used as they are, except for our CMakeLists and `arenautil.cpp`. That file
+replaces the platform file's temporary heap with a bump allocator. The upstream file mallocs
+every expression node of a solve and frees them all at the end, which is slow on the Windows
+heap. On Windows the bump allocator solves the same sketches two to four times faster.
 
 OrcaSlicer is AGPL-3.0. GPLv3 §13 permits combining a GPLv3 work with an AGPLv3 work and
 AGPLv3 §13 grants the converse, so the combined work is distributable under AGPL-3.0 with the
-solver's GPLv3 terms preserved. The solver is vendored rather than fetched as a dependency
-because it is a pinned subset with no build system of its own; the cost of that choice is
-upstream-sync burden, paid deliberately to keep `deps/` unchanged.
+solver's GPLv3 terms preserved.
+
+Every edit re-solves the whole sketch, one connected component at a time, and each component's
+solve is cached by its exact input, so only the components the edit changed reach libslvs.
+Splitting also lets a sketch go past libslvs's compile-time limit of 1024 unknowns, as long as
+each connected component stays under it.
 
 ## The SLIC3R_CAD gate
 
@@ -218,6 +226,15 @@ never selects either row, since a selected Origin or Bed would have nothing to e
 delete; the eye and the right-click menu are the only targets, and a row's label dims while its
 thing is hidden, as a hidden body's does. Because the block never takes the focus, `Ctrl+Shift+O`
 and `Ctrl+Shift+B` flip the Origin and the Bed from the keyboard.
+
+## Sheet metal
+
+A sheet-metal body is built by features of their own (`libslic3r/CAD/SheetMetal.hpp`): a base flange from a closed
+sketch, edge flanges and hems on its end edges, a contour flange from an open chain of lines, and an unfold that
+flattens every bend, with a refold that folds it back and carries the cuts made while flat. A sheet rule feature
+sets the thickness, bend radius, K factor and hem gap; a feature takes the rule in force where it stands in the
+list, so editing a rule rebuilds what follows it and leaves what is before it. The
+`solid_sheet_` and `design_sheet_rule` commands add them through `CadDocument::add_sm_*()`.
 
 ## Rendering the bodies
 
@@ -371,10 +388,10 @@ one would be unreachable, and a table in which an entry's name is not marked for
 the mark compiles to the bare string, so nothing at run time could tell it is missing.
 
 The same table is the Design tab's Speed Dial actions and its automation commands, so the three cannot drift
-apart. The header's `kDesignTools` holds 127 entries: the 92 verbs with a menu item, and 35 commands with no
+apart. The header's `kDesignTools` holds 141 entries: the 92 verbs with a menu item, and 49 commands with no
 menu item (`row` -1), such as `design_describe`, `sketch_draw` or `design_commit_to_plate`. An entry with a handler
 (`action`, the code its menu item runs) or a `tool` block is a command of the catalog, whose key is the entry's
-id and whose title is its name, unless it is a folded item: 88 commands. An entry with a handler does what its
+id and whose title is its name, unless it is a folded item: 102 commands. An entry with a handler does what its
 menu item does when it is called with no arguments, and has an action of its own in the Speed Dial. An entry
 with a `tool` block also runs silently, with arguments: the block is that form's access, params, examples and
 whether it reports a rejected rebuild in its reply, which the header carries as JSON text (`doc`) beside the
@@ -418,6 +435,8 @@ stale id still names a real face or edge, so the replies carry the model's `gene
 passes ids with the `generation` they were read at is refused (`stale_ids`) once the model has moved
 on, rather than acting on another face or edge.
 
+`construct_curve_3d` takes its points from the modeling origin, as the other commands do.
+
 The commands add features through the kernel calls the cards use, named as the cards name them,
 one checkpoint per call. A rebuild that fails is taken back with `CadDocument::rollback()`, which
 leaves nothing to redo, and the status line says "Edit rejected" as it does for a refused GUI
@@ -454,6 +473,14 @@ and Bodies list's row actions are split the same way, into cores that take an in
 the automation calls without selecting anything. A tree edit the kernel refuses has its features put back by the
 kernel, and `CadDocument::abandon_checkpoint()` drops the checkpoint and restores the redo branch it cleared, so
 no undo step is left. `design_select` selects through `mcp_select()` what a click would select.
+
+Four commands set or act on what a person does with the sketch tool and the viewport, and add no feature:
+`sketch_split` is the Split click (`DesignSketchTool::split_scripted()`: the nearest line or arc is cut in two, the first
+piece keeps the index, the halves are joined and keep the line's own direction, a length between its ends is dropped);
+`sketch_set_grid_snap` turns the grid snap of the sketch's clicks on or off and sets its step, which scripted drawing
+never uses; `sketch_show_dimension_names` shows a dimension's name, or the expression bound to it, in place of its value,
+on the sketch being edited; `design_show_dimensions` draws the overall dimensions of the selected body over the
+viewport (`DesignQuotes`). The last three are view settings: no undo step, no change to the document.
 
 A body's placement, where Commit to Plate and Export STEP send it, is view state the panel keeps per body
 (`m_body_xform`), keyed by the transient `uid` of the feature that made the body (`CadFeature::uid`), so that it
@@ -528,8 +555,8 @@ the server holds them: the table they are made from and their gate.
 | `src/libslic3r/CAD/CadDocument.*` | the feature recipe, its replay, undo and serialization |
 | `src/libslic3r/CAD/GeometryEngine.*` | OCCT wrapper — faces, edges, booleans, healing |
 | `src/libslic3r/CAD/SketchEngine.*` | profile → wire → solid |
-| `src/libslic3r/CAD/SketchSolver.*` | constraint solving, over the vendored solver |
-| `src/libslic3r/slvs/` | vendored 2D constraint solver (GPLv3) |
+| `src/libslic3r/CAD/SketchSolver.*` | constraint solving, over libslvs |
+| `deps/SLVS/` | the 2D constraint solver's build (GPLv3) |
 | `src/slic3r/GUI/CAD/DesignPanel.*` | the tab: toolbar, feature cards, tree, key maps |
 | `src/slic3r/GUI/CAD/DesignRowList.*` | the Feature tree and Bodies lists, with per-row actions |
 | `src/slic3r/GUI/CAD/DesignCanvas.*` | viewport integration |
