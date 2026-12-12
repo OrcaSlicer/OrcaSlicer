@@ -4215,6 +4215,7 @@ void GCodeViewer::render_all_plates_stats(const std::vector<const GCodeProcessor
     std::vector<double> support_used_filaments_g_all_plates;
     float total_time_all_plates = 0.0f;
     float total_cost_all_plates = 0.0f;
+    std::vector<std::pair<std::string, float>> time_of_each_plate; // (plate label, seconds)
     bool show_detailed_statistics_page = false;
     struct ColumnData {
         enum {
@@ -4336,6 +4337,9 @@ void GCodeViewer::render_all_plates_stats(const std::vector<const GCodeProcessor
             const PrintEstimatedStatistics::Mode& plate_time_mode = plate_print_statistics.modes[static_cast<size_t>(m_viewer.get_time_mode())];
             total_time_all_plates += plate_time_mode.time;
 
+            // TRN: Row label in the "Statistics of All Plates" window. %1% is the plate number.
+            time_of_each_plate.emplace_back(format(_u8L("Plate %1%"), plate->get_index() + 1), plate_time_mode.time);
+
             Print     *print;
             plate->get_print((PrintBase **) &print, nullptr, nullptr);
             total_cost_all_plates += print->print_statistics().total_cost;
@@ -4406,6 +4410,12 @@ void GCodeViewer::render_all_plates_stats(const std::vector<const GCodeProcessor
 
     // item
     {
+        // Grand totals of every displayed column, summed over all filaments
+        double total_model_m = 0.0, total_model_g = 0.0;
+        double total_support_m = 0.0, total_support_g = 0.0;
+        double total_flushed_m = 0.0, total_flushed_g = 0.0;
+        double total_tower_m = 0.0, total_tower_g = 0.0;
+
         size_t i = 0;
         for (auto it = model_volume_of_extruders_all_plates.begin(); it != model_volume_of_extruders_all_plates.end(); it++) {
             if (i < model_used_filaments_m_all_plates.size() && i < model_used_filaments_g_all_plates.size()) {
@@ -4424,6 +4434,8 @@ void GCodeViewer::render_all_plates_stats(const std::vector<const GCodeProcessor
                     columns_offsets.push_back({ buf, offsets[_u8L("Model")] });
                     column_sum_m += model_used_filaments_m_all_plates[i];
                     column_sum_g += model_used_filaments_g_all_plates[i];
+                    total_model_m += model_used_filaments_m_all_plates[i];
+                    total_model_g += model_used_filaments_g_all_plates[i];
                 }
                 if (displayed_columns & ColumnData::Support) {
                     const std::string weight_text = format_compact_weight(support_used_filaments_g_all_plates[i], imperial_units);
@@ -4431,6 +4443,8 @@ void GCodeViewer::render_all_plates_stats(const std::vector<const GCodeProcessor
                     columns_offsets.push_back({ buf, offsets[_u8L("Support")] });
                     column_sum_m += support_used_filaments_m_all_plates[i];
                     column_sum_g += support_used_filaments_g_all_plates[i];
+                    total_support_m += support_used_filaments_m_all_plates[i];
+                    total_support_g += support_used_filaments_g_all_plates[i];
                 }
                 if (displayed_columns & ColumnData::Flushed) {
                     const std::string weight_text = format_compact_weight(flushed_filaments_g_all_plates[i], imperial_units);
@@ -4438,6 +4452,8 @@ void GCodeViewer::render_all_plates_stats(const std::vector<const GCodeProcessor
                     columns_offsets.push_back({ buf, offsets[_u8L("Flushed")] });
                     column_sum_m += flushed_filaments_m_all_plates[i];
                     column_sum_g += flushed_filaments_g_all_plates[i];
+                    total_flushed_m += flushed_filaments_m_all_plates[i];
+                    total_flushed_g += flushed_filaments_g_all_plates[i];
                 }
                 if (displayed_columns & ColumnData::WipeTower) {
                     const std::string weight_text = format_compact_weight(wipe_tower_used_filaments_g_all_plates[i], imperial_units);
@@ -4445,6 +4461,8 @@ void GCodeViewer::render_all_plates_stats(const std::vector<const GCodeProcessor
                     columns_offsets.push_back({ buf, offsets[_u8L("Tower")] });
                     column_sum_m += wipe_tower_used_filaments_m_all_plates[i];
                     column_sum_g += wipe_tower_used_filaments_g_all_plates[i];
+                    total_tower_m += wipe_tower_used_filaments_m_all_plates[i];
+                    total_tower_g += wipe_tower_used_filaments_g_all_plates[i];
                 }
                 if ((displayed_columns & ~ColumnData::Model) > 0) {
                     const std::string weight_text = format_compact_weight(column_sum_g, imperial_units);
@@ -4457,16 +4475,44 @@ void GCodeViewer::render_all_plates_stats(const std::vector<const GCodeProcessor
             i++;
         }
 
-        ImGui::Dummy(ImVec2(0.0f, ImGui::GetFontSize() * 0.1));
-        ImGui::Dummy({ window_padding, window_padding });
-        ImGui::SameLine();
-        imgui.title(_u8L("Total estimation"));
+        // Total row: the sum of every filament, per displayed column
+        const bool multiline = (displayed_columns & ~ColumnData::Model) > 0;
+        auto format_usage = [imperial_units](double length, double weight, bool two_lines) {
+            char buf[64];
+            const std::string weight_text = format_compact_weight(weight, imperial_units);
+            if (two_lines)
+                ::sprintf(buf, imperial_units ? "%.2f in\n%s" : "%.2f m\n%s", length, weight_text.c_str());
+            else
+                ::sprintf(buf, imperial_units ? "%.2f in    %s" : "%.2f m    %s", length, weight_text.c_str());
+            return std::string(buf);
+        };
+        std::vector<std::pair<std::string, float>> total_columns;
+        if (displayed_columns & ColumnData::Model)
+            total_columns.push_back({ format_usage(total_model_m, total_model_g, multiline), offsets[_u8L("Model")] });
+        if (displayed_columns & ColumnData::Support)
+            total_columns.push_back({ format_usage(total_support_m, total_support_g, true), offsets[_u8L("Support")] });
+        if (displayed_columns & ColumnData::Flushed)
+            total_columns.push_back({ format_usage(total_flushed_m, total_flushed_g, true), offsets[_u8L("Flushed")] });
+        if (displayed_columns & ColumnData::WipeTower)
+            total_columns.push_back({ format_usage(total_tower_m, total_tower_g, true), offsets[_u8L("Tower")] });
+        if (multiline)
+            total_columns.push_back({ format_usage(total_model_m + total_support_m + total_flushed_m + total_tower_m,
+                                                   total_model_g + total_support_g + total_flushed_g + total_tower_g, true),
+                                      offsets[_u8L("Total")] });
 
-        ImGui::Dummy({ window_padding, window_padding });
-        ImGui::SameLine();
-        imgui.text(_u8L("Total time") + ":");
-        ImGui::SameLine();
-        imgui.text(short_time(get_time_dhms(total_time_all_plates)));
+        // Draws a row with a label in the first column and the given texts at their column offsets
+        auto append_text_row = [&imgui, window_padding](const std::string& label, const std::vector<std::pair<std::string, float>>& columns) {
+            ImGui::Dummy({ window_padding, window_padding });
+            ImGui::SameLine();
+            imgui.text(label);
+            for (const auto& [text, offset] : columns) {
+                ImGui::SameLine(offset);
+                imgui.text(text);
+            }
+        };
+
+        ImGui::Separator();
+        append_text_row(_u8L("Total"), total_columns);
 
         ImGui::Dummy({ window_padding, window_padding });
         ImGui::SameLine();
@@ -4475,6 +4521,16 @@ void GCodeViewer::render_all_plates_stats(const std::vector<const GCodeProcessor
         char buf[64];
         ::sprintf(buf, "%.2f", total_cost_all_plates);
         imgui.text(buf);
+
+        // Estimated time of each plate, then of all plates
+        ImGui::Dummy(ImVec2(0.0f, ImGui::GetFontSize() * 0.1));
+        ImGui::Dummy({ window_padding, window_padding });
+        ImGui::SameLine();
+        imgui.title(_u8L("Estimated time"));
+        for (const auto& [plate_label, plate_time] : time_of_each_plate)
+            append_text_row(plate_label, { { short_time(get_time_dhms(plate_time)), offsets[_u8L("Model")] } });
+        ImGui::Separator();
+        append_text_row(_u8L("Total"), { { short_time(get_time_dhms(total_time_all_plates)), offsets[_u8L("Model")] } });
 
     }
     ImGui::End();
