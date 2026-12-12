@@ -1401,12 +1401,12 @@
 			"sub_path": "filament/Anycubic PETG @Anycubic Kobra 3 Max V2 0.8 nozzle.json"
 		},
 		{
-			"name": "Anycubic PETG High Speed @Anycubic Kobra 3 Max V2 0.6 nozzle",
-			"sub_path": "filament/Anycubic PETG High Speed @Anycubic Kobra 3 Max V2 0.6 nozzle.json"
-		},
-		{
 			"name": "Generic PETG @Anycubic Kobra 3 Max V2 0.4 nozzle",
 			"sub_path": "filament/Generic PETG @Anycubic Kobra 3 Max V2 0.4 nozzle.json"
+		},
+		{
+			"name": "Anycubic PETG High Speed @Anycubic Kobra 3 Max V2 0.6 nozzle",
+			"sub_path": "filament/Anycubic PETG High Speed @Anycubic Kobra 3 Max V2 0.6 nozzle.json"
 		},
 		{
 			"name": "Anycubic PETG @Anycubic Kobra 3 0.4 nozzle",

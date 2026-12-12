@@ -7,7 +7,7 @@
 	"filament_id": "OFGeTEUv",
 	"instantiation": "true",
 	"fan_max_speed": [
-		"80"
+		"90"
 	],
 	"filament_vendor": [
 		"Anycubic"
@@ -37,7 +37,7 @@
 		"45"
 	],
 	"fan_min_speed": [
-		"50"
+		"40"
 	],
 	"filament_cost": [
 		"20"
@@ -112,10 +112,10 @@
 		"75"
 	],
 	"nozzle_temperature": [
-		"225"
+		"240"
 	],
 	"nozzle_temperature_initial_layer": [
-		"235"
+		"241"
 	],
 	"nozzle_temperature_range_high": [
 		"270"
@@ -130,7 +130,7 @@
 		"0.035"
 	],
 	"slow_down_layer_time": [
-		"10"
+		"12"
 	],
 	"slow_down_min_speed": [
 		"20"
@@ -150,16 +150,13 @@
 	"filament_settings_id": [
 		"Anycubic PETG High Speed @Anycubic Kobra 3 Max V2 0.4 nozzle"
 	],
-	"fan_max_speed_HS": [
-		"90"
-	],
-	"nozzle_temperature_initial_layer_HS": [
-		"241"
-	],
 	"supertack_plate_temp": [
 		"35"
 	],
 	"supertack_plate_temp_initial_layer": [
 		"35"
+	],
+	"fan_cooling_layer_time": [
+		"30"
 	]
 }
