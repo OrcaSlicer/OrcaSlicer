@@ -2727,7 +2727,7 @@ void GLCanvas3D::toggle_model_objects_visibility(bool visible, const ModelObject
                     auto gizmo_type = gm.get_current_type();
                     if (  (gizmo_type == GLGizmosManager::FdmSupports
                         || gizmo_type == GLGizmosManager::Seam
-                        || gizmo_type == GLGizmosManager::Cut
+                        || (gizmo_type == GLGizmosManager::Cut && !gm.is_cut_curve()) // Curve: all objects as they are
                         || gizmo_type == GLGizmosManager::FuzzySkin
                         || gizmo_type == GLGizmosManager::PaintedModifier)
                         && !vol->is_modifier) {
@@ -6426,7 +6426,7 @@ void GLCanvas3D::click_plate(int picking_id, bool right_click, const Vec2d& logi
     if (!right_click) {
         wxGetApp().plater()->select_plate_by_hover_id(picking_id);
         //deselect all the objects
-        if (m_gizmos.get_current_type() != GLGizmosManager::MeshBoolean && m_hover_volume_idxs.empty())
+        if (m_gizmos.get_current_type() != GLGizmosManager::MeshBoolean && !m_gizmos.is_cut_curve() && m_hover_volume_idxs.empty())
             deselect_all();
         return;
     }

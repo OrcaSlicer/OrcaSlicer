@@ -339,6 +339,8 @@ public:
     EType get_current_type() const { return m_current; }
     GLGizmoBase* get_current() const;
     GLGizmoBase *get_gizmo(GLGizmosManager::EType type) const;
+    // The Cut tool is open in its Curve mode (cut along a path picked on the object).
+    bool is_cut_curve() const;
     EType get_gizmo_from_name(const std::string& gizmo_name) const;
 
     bool is_running() const;

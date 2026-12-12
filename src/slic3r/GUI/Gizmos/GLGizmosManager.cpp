@@ -1066,7 +1066,7 @@ bool GLGizmosManager::on_char(wxKeyEvent& evt)
                 break;
             }
             if (m_current != Undefined) {
-                if ((m_current == Measure || m_current == Assembly) && gizmo_event(SLAGizmoEventType::Escape)) {
+                if ((m_current == Measure || m_current == Assembly || m_current == Cut) && gizmo_event(SLAGizmoEventType::Escape)) {
                     // do nothing
                 } else
                 //if ((m_current != SlaSupports) || !gizmo_event(SLAGizmoEventType::DiscardChanges))
@@ -1074,6 +1074,13 @@ bool GLGizmosManager::on_char(wxKeyEvent& evt)
 
                 processed = true;
             }
+            break;
+        }
+        case WXK_RETURN:
+        case WXK_NUMPAD_ENTER:
+        {
+            if (m_current == Cut && gizmo_event(SLAGizmoEventType::ApplyChanges))
+                processed = true;
             break;
         }
         //case WXK_RETURN:
@@ -1210,7 +1217,7 @@ bool GLGizmosManager::on_key(wxKeyEvent& evt)
         {
             processed = true;
         }
-        else if (m_current == Cut)
+        else if (m_current == Cut && !is_cut_curve())
         {
             auto do_move = [this, &processed](double delta_z) {
                 GLGizmoCut3D* cut = dynamic_cast<GLGizmoCut3D*>(get_current());
@@ -1731,6 +1738,12 @@ bool GLGizmosManager::activate_gizmo(EType type)
     return true;
 }
 
+
+bool GLGizmosManager::is_cut_curve() const
+{
+    const auto *cut = m_current == Cut ? dynamic_cast<const GLGizmoCut3D *>(m_gizmos[Cut].get()) : nullptr;
+    return cut != nullptr && cut->is_curve();
+}
 
 bool GLGizmosManager::grabber_contains_mouse() const
 {

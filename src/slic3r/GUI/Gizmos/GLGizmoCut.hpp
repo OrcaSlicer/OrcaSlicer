@@ -22,6 +22,7 @@
 #include <string>
 #include <wx/event.h>
 #include <functional>
+#include <optional>
 #include "libslic3r/Color.hpp"
 
 namespace Slic3r {
@@ -239,8 +240,12 @@ class GLGizmoCut3D : public GLGizmoBase
         , Manual
     };
 
-    std::vector<std::string> m_modes;
     size_t m_mode{ size_t(CutMode::cutPlanar) };
+    // Curve mode: this tool hands rendering, the mouse and its window to m_curve_tool. Kept when the tool
+    // closes, like the other modes.
+    class Curve;
+    bool                   m_curve{ false };
+    std::unique_ptr<Curve> m_curve_tool;
 
     std::vector<std::string> m_connector_modes;
     CutConnectorMode m_connector_mode{ CutConnectorMode::Manual };
@@ -262,6 +267,7 @@ class GLGizmoCut3D : public GLGizmoBase
 
 public:
     GLGizmoCut3D(GLCanvas3D& parent, const std::string& icon_filename, unsigned int sprite_id);
+    ~GLGizmoCut3D() override;
 
     std::string get_tooltip() const override;
     bool unproject_on_cut_plane(const Vec2d& mouse_pos, Vec3d& pos, Vec3d& pos_world, bool respect_contours = true);
@@ -286,6 +292,9 @@ public:
 
     BoundingBoxf3   bounding_box() const;
     BoundingBoxf3   transformed_bounding_box(const Vec3d& plane_center, const Transform3d& rotation_m = Transform3d::Identity()) const;
+
+    // Curve mode: the object is cut along a path picked on it instead of a plane (see GLGizmoCut3D::Curve).
+    bool is_curve() const { return m_curve; }
 
 protected:
     bool               on_init() override;
@@ -360,7 +369,11 @@ protected:
 private:
     void set_center(const Vec3d&center, bool update_tbb = false);
     void switch_to_mode(size_t new_mode);
-    bool render_cut_mode_combo();
+    // The cut modes, as a row of icon buttons; Curve is m_curve_tool.
+    enum class ModeButton : int { Planar = 0, Dovetail = 1, Curve = 2 };
+    std::optional<ModeButton> render_mode_buttons(ModeButton active, bool enabled);
+    bool render_cut_mode_buttons(bool enabled);
+    void set_curve(bool curve);
     bool render_double_input(const std::string& label, double& value_in);
     bool render_slider_two_input(const std::string& label, float& value_in, float& tolerance_in, float min_val = -0.1f, float max_tolerance = -0.1f);
     bool render_slider_input(const std::string& label, float& value_in, float min_val = -0.1f, float max_val = 100.f);
