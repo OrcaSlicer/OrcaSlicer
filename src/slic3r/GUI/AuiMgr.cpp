@@ -59,10 +59,50 @@ public:
     }
 };
 
+class CustomDockArt : public wxAuiDefaultDockArt
+{
+private:
+    const int  gap    = 8;
+    const int  radius = 2;
+
+public:
+    void DrawSash(wxDC& dc, wxWindow* window, int orientation, const wxRect& rect) override
+    {
+        wxAuiDefaultDockArt::DrawSash(dc, window, orientation, rect);
+
+        const bool is_dark = wxGetApp().dark_mode();
+        dc.SetBrush(wxBrush(wxColour(is_dark ? "#848484" : "#999999")));
+        dc.SetPen(*wxTRANSPARENT_PEN);
+
+        const int  cx  = rect.x + rect.width  / 2;
+        const int  cy  = rect.y + rect.height / 2;
+        const bool dir = orientation == wxVERTICAL;
+
+        for (int i = -2; i <= 2; i++)
+            dc.DrawCircle(cx + !dir * i * gap, cy + dir * i * gap, radius);
+    }
+
+    void DrawCaption(wxDC& dc, wxWindow* window, const wxString& text, const wxRect& rect, wxAuiPaneInfo& pane) override
+    {
+        wxAuiDefaultDockArt::DrawCaption(dc, window, text, rect, pane);
+
+        const bool is_dark = wxGetApp().dark_mode();
+        dc.SetBrush(wxBrush(wxColour(is_dark ? "#B8B8B8" : "#848484")));
+        dc.SetPen(*wxTRANSPARENT_PEN);
+
+        const int cx  = rect.x + rect.width  / 2;
+        const int cy  = rect.y + rect.height / 2;
+
+        for (int i = -1; i <= 1; i++)
+             dc.DrawCircle(cx + i * gap, cy, radius);
+    }
+};
+
 } // namespace
 
 void AuiMgr::init(wxWindow* window)
 {
+    SetArtProvider(new CustomDockArt());
     SetManagedWindow(window);
     SetDockSizeConstraint(1, 1);
 #ifdef __WXGTK__
@@ -70,7 +110,9 @@ void AuiMgr::init(wxWindow* window)
     if (is_running_on_wayland())
         SetFlags(GetFlags() & ~wxAUI_MGR_ALLOW_FLOATING);
 #endif
-    GetArtProvider()->SetMetric(wxAUI_DOCKART_CAPTION_SIZE, 18);
+    GetArtProvider()->SetMetric(wxAUI_DOCKART_CAPTION_SIZE, 16);
+    GetArtProvider()->SetMetric(wxAUI_DOCKART_PANE_BORDER_SIZE, 0); // remove frame border from sidebar
+    GetArtProvider()->SetMetric(wxAUI_DOCKART_SASH_SIZE, 6);
     GetArtProvider()->SetMetric(wxAUI_DOCKART_GRADIENT_TYPE, wxAUI_GRADIENT_NONE);
     apply_color_mode();
 }
@@ -78,11 +120,10 @@ void AuiMgr::init(wxWindow* window)
 void AuiMgr::apply_color_mode()
 {
     const bool     is_dark    = wxGetApp().dark_mode();
-    const wxColour sash_color = is_dark ? wxColour(38, 46, 48) : wxColour(206, 206, 206);
-    GetArtProvider()->SetColour(wxAUI_DOCKART_INACTIVE_CAPTION_COLOUR, sash_color);
-    GetArtProvider()->SetColour(wxAUI_DOCKART_INACTIVE_CAPTION_TEXT_COLOUR, *wxWHITE);
-    GetArtProvider()->SetColour(wxAUI_DOCKART_SASH_COLOUR, sash_color);
-    GetArtProvider()->SetColour(wxAUI_DOCKART_BORDER_COLOUR, is_dark ? *wxBLACK : wxColour(165, 165, 165));
+    GetArtProvider()->SetColour(wxAUI_DOCKART_INACTIVE_CAPTION_COLOUR,      is_dark ? wxColour("#2D2D31") : wxColour("#FFFFFF")); // Titlebar
+    GetArtProvider()->SetColour(wxAUI_DOCKART_INACTIVE_CAPTION_TEXT_COLOUR, is_dark ? wxColour("#EFEFF0") : wxColour("#262E30"));
+    GetArtProvider()->SetColour(wxAUI_DOCKART_SASH_COLOUR,                  is_dark ? wxColour("#242428") : wxColour("#DBDBDB")); // Vertical resize line
+    //GetArtProvider()->SetColour(wxAUI_DOCKART_BORDER_COLOUR, is_dark ? *wxBLACK : wxColour(165, 165, 165));
 }
 
 void AuiMgr::track_docked_size(wxWindow* window)

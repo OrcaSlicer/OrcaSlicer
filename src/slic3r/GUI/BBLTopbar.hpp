@@ -82,6 +82,8 @@ public:
 
     void ShowCalibrationButton(bool show = true);
 
+    void sys_color_changed();
+
 protected:
 #ifdef __WXMSW__
     WXLRESULT MSWWindowProc(WXUINT nMsg, WXWPARAM wParam, WXLPARAM lParam) override;

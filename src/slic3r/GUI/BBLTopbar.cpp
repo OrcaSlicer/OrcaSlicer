@@ -64,7 +64,7 @@ CenteredTitle::CenteredTitle(wxWindow* parent)
     Create(parent, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxBORDER_NONE);
     Bind(wxEVT_PAINT, [this](wxPaintEvent&) {
         wxBufferedPaintDC dc(this);
-        dc.SetBackground(wxBrush(wxColour(38, 46, 48)));
+        dc.SetBackground(wxBrush(StateColor::darkModeColorFor(wxColour("#3B4446"))));
         dc.Clear();
 
         dc.SetTextForeground(*wxWHITE);
@@ -120,13 +120,9 @@ public:
 
 void BBLTopbarArt::DrawBackground(wxDC& dc, wxWindow* wnd, const wxRect& rect)
 {
-    dc.SetBrush(wxBrush(wxColour(38, 46, 48)));
-    wxRect clipRect = rect;
-    clipRect.y -= 8;
-    clipRect.height += 8;
-    dc.SetClippingRegion(clipRect);
+    dc.SetPen(*wxTRANSPARENT_PEN);
+    dc.SetBrush(wxBrush(StateColor::darkModeColorFor(wxColour("#3B4446"))));
     dc.DrawRectangle(rect);
-    dc.DestroyClippingRegion();
 }
 
 void BBLTopbarArt::DrawButton(wxDC& dc, wxWindow* wnd, const wxAuiToolBarItem& item, const wxRect& rect)
@@ -788,6 +784,22 @@ void BBLTopbar::OnMenuClose(wxMenuEvent& event)
     else if (item == m_dropdown_menu_item) {
         m_skip_popup_dropdown_menu = true;
     }
+}
+
+void BBLTopbar::sys_color_changed()
+{
+    const wxSize size = GetSize();
+
+    Rescale();
+
+    SetSize(size);
+    if (wxWindow* parent = GetParent())
+        parent->Layout();
+
+    if (m_title_ctrl)
+        m_title_ctrl->Refresh();
+    Refresh(true);
+    Update();
 }
 
 wxAuiToolBarItem* BBLTopbar::FindToolByCurrentPosition()
