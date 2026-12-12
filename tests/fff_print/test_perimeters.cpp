@@ -2094,3 +2094,166 @@ TEST_CASE("Changing the brim updates the wall order of the first layer", "[Perim
     REQUIRE(before != fresh);
     CHECK(after == fresh);
 }
+
+namespace {
+
+// A 20x20x4mm block with a 4x12mm pocket from z=1 up through the top, `wall` mm behind the +X face.
+Print &pocketed_block(Print &print, Model &model, const DynamicPrintConfig &config, double wall)
+{
+    ModelObject *object = model.add_object();
+    object->name = "pocketed_block.stl";
+    object->add_volume(make_cube(20., 20., 4.), ModelVolumeType::MODEL_PART, false);
+    TriangleMesh pocket = make_cube(4., 12., 4.);
+    pocket.translate(float(20. - wall - 4.), 4.f, 1.f);
+    object->add_volume(std::move(pocket), ModelVolumeType::NEGATIVE_VOLUME, false);
+    object->add_instance();
+    object->ensure_on_bed();
+
+    print.auto_assign_extruders(object);
+    print.apply(model, config);
+    print.validate();
+    print.set_status_silent();
+    print.process();
+    return print;
+}
+
+// Every setting the pocket walls below are measured against. With 0.4mm outer walls a wall under about 0.6mm holds
+// one outer wall line: Classic draws it as a thin wall, Arachne as an odd wall.
+DynamicPrintConfig pocket_config(const char *wall_generator)
+{
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({
+        { "wall_generator",             wall_generator },
+        { "wall_loops",                 2 },
+        { "wall_sequence",              "inner wall/outer wall" },
+        { "layer_height",               0.2 },
+        { "initial_layer_print_height", 0.2 },
+        { "nozzle_diameter",            "0.4" },
+        { "outer_wall_line_width",      0.4 },
+        { "inner_wall_line_width",      0.45 },
+        { "detect_thin_wall",           true },
+        { "min_feature_size",           "25%" },
+        { "min_bead_width",             "85%" },
+        { "only_one_wall_top",          false },
+        { "only_one_wall_first_layer",  false },
+        { "brim_type",                  "no_brim" },
+        { "overhang_reverse",           false },
+    });
+    return config;
+}
+
+} // namespace
+
+// A pocket closer behind a face than two outer walls leaves room for one outer wall line there. That line joins the
+// outside into one outer wall loop, and the pocket's other sides are printed within the inner wall loop beside them,
+// so no outer wall starts or stops anywhere but at a loop's seam.
+TEST_CASE("A face too thin for two outer walls keeps one outer wall loop round the outside", "[Perimeters]")
+{
+    const double       wall           = GENERATE(0.35, 0.45, 0.55);
+    const char        *wall_generator = GENERATE("classic", "arachne");
+    const std::string  wall_sequence  = GENERATE("inner wall/outer wall", "outer wall/inner wall", "inner-outer-inner wall");
+    CAPTURE(wall, wall_generator, wall_sequence);
+
+    DynamicPrintConfig config = pocket_config(wall_generator);
+    config.set_deserialize_strict("wall_sequence", wall_sequence);
+    Print print;
+    Model model;
+    pocketed_block(print, model, config, wall);
+
+    const auto outer_wall_paths = [](const ExtrusionPaths &paths) {
+        return std::count_if(paths.begin(), paths.end(), [](const ExtrusionPath &path) { return path.role() == erExternalPerimeter; });
+    };
+    const auto is_outer_wall_path = [&outer_wall_paths](const ExtrusionEntity &entity) {
+        if (const auto *multi_path = dynamic_cast<const ExtrusionMultiPath*>(&entity))
+            return outer_wall_paths(multi_path->paths) > 0;
+        return entity.role() == erExternalPerimeter;
+    };
+    size_t pocket_layers = 0;
+    for (const Layer *layer : print.objects().front()->layers()) {
+        // Clear of the pocket's floor and the top layer.
+        if (layer->print_z < 1.3 || layer->print_z > 3.9)
+            continue;
+        CAPTURE(layer->print_z);
+        ++ pocket_layers;
+        REQUIRE(layer->lslices.size() == 1);
+        REQUIRE(layer->lslices.front().holes.size() == 1);
+        const BoundingBox pocket = get_extents(layer->lslices.front().holes.front());
+
+        // Outer wall loops round the outside, and of those the ones with the pocket inside them.
+        size_t      outside             = 0;
+        size_t      outside_with_pocket = 0;
+        size_t      open_outer_walls    = 0;
+        BoundingBox pocket_face;
+        for (const LayerRegion *region : layer->regions())
+            for (const ExtrusionEntity *entity : region->perimeters.flatten().entities) {
+                if (! entity->is_loop()) {
+                    if (is_outer_wall_path(*entity))
+                        ++ open_outer_walls;
+                    continue;
+                }
+                const ExtrusionLoop *loop = static_cast<const ExtrusionLoop*>(entity);
+                if (loop->inset_idx == 0) {
+                    if ((loop->loop_role() & elrHole) == 0) {
+                        ++ outside;
+                        if (loop->polygon().contains(pocket.center()))
+                            ++ outside_with_pocket;
+                    }
+                } else if (outer_wall_paths(loop->paths) > 0) {
+                    for (const ExtrusionPath &path : loop->paths)
+                        if (path.role() == erExternalPerimeter)
+                            pocket_face.merge(to_points(path.polyline.points));
+                }
+            }
+        REQUIRE(outside == 1);
+        CHECK(outside_with_pocket == 1);
+        CHECK(open_outer_walls == 0);
+        // The outer wall of the pocket's other three sides runs within an inner wall loop.
+        REQUIRE(pocket_face.defined);
+        CHECK(pocket_face.min.x() < pocket.min.x());
+        CHECK(pocket_face.min.y() < pocket.min.y());
+        CHECK(pocket_face.max.y() > pocket.max.y());
+    }
+    // 1.4mm to 3.8mm at 0.2mm layers.
+    CHECK(pocket_layers == 13);
+}
+
+// Minimum feature size is a thickness of the model: Arachne prints a wall from that thickness up, widened to the
+// minimum wall width, and nothing thinner. With 0.4mm outer walls its input lies 0.02mm inside the model on each side,
+// which it has to allow for.
+TEST_CASE("Arachne prints a wall down to the minimum feature size", "[Perimeters]")
+{
+    // 80% of the 0.4mm nozzle is 0.32mm.
+    const auto [thickness, printed] = GENERATE(std::make_pair(0.30, false), std::make_pair(0.34, true));
+    CAPTURE(thickness);
+
+    DynamicPrintConfig config = pocket_config("arachne");
+    config.set_deserialize_strict({ { "min_feature_size", "80%" }, { "min_bead_width", "85%" } });
+    Print print;
+    Model model;
+    // A 2mm wall on a 1mm base, which keeps the first layers printed whatever the wall gets.
+    ModelObject *object = model.add_object();
+    object->name = "thin_wall.stl";
+    object->add_volume(make_cube(10., 4., 1.), ModelVolumeType::MODEL_PART, false);
+    TriangleMesh wall = make_cube(10., thickness, 2.);
+    wall.translate(0.f, float(2. - thickness / 2.), 1.f);
+    object->add_volume(std::move(wall), ModelVolumeType::MODEL_PART, false);
+    object->add_instance();
+    object->ensure_on_bed();
+    print.auto_assign_extruders(object);
+    print.apply(model, config);
+    print.validate();
+    print.set_status_silent();
+    print.process();
+
+    // 3mm at 0.2mm layers, the wall alone on the 10 from 1.2mm up.
+    REQUIRE(print.objects().front()->layers().size() == 15);
+    for (const Layer *layer : print.objects().front()->layers()) {
+        if (layer->print_z < 1.1)
+            continue;
+        CAPTURE(layer->print_z);
+        size_t walls = 0;
+        for (const LayerRegion *region : layer->regions())
+            walls += region->perimeters.flatten().entities.size();
+        CHECK((walls > 0) == printed);
+    }
+}
