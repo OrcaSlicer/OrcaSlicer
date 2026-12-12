@@ -1851,6 +1851,30 @@ namespace client
             out.it_range = opt.it_range;
         }
 
+        static void vector_join(const MyContext *ctx, OptWithPos &opt, const expr &separator, expr &out)
+        {
+            if (! ctx->skipping()) {
+                if (opt.has_index() || ! opt.opt->is_vector())
+                    ctx->throw_exception(L("The first argument of join() must be a vector variable"), opt.it_range);
+                if (separator.type() != expr::TYPE_STRING)
+                    separator.throw_exception(L("The second argument of join() must be a string"));
+                const auto *vec = static_cast<const ConfigOptionVectorBase*>(opt.opt);
+                std::string result;
+                OptWithPos element = opt;
+                for (size_t i = 0; i < vec->size(); ++i) {
+                    element.index = int(i);
+                    expr value;
+                    vector_element_to_expr(ctx, element, value);
+                    if (i != 0)
+                        result += separator.s();
+                    result += value.to_string();
+                }
+                out.set_s(std::move(result));
+                ctx->mark_deferred(out);
+            }
+            out.it_range = IteratorRange(opt.it_range.begin(), separator.it_range.end());
+        }
+
         // Verify that the expression returns an integer, which may be used
         // to address a vector.
         static void evaluate_index(expr &expr_index, int &output)
@@ -2377,6 +2401,7 @@ namespace client
 
             identifier =
                 ! kw[keywords] >>
+                ! (kw["join"] >> '(') >>
                 raw[lexeme[(alpha | '_') >> *(alnum | '_')]];
             identifier.name("identifier");
 
@@ -2475,7 +2500,11 @@ namespace client
                 );
 
             unary_expression = iter_pos[px::bind(&FactorActions::set_start_pos, _1, _val)] >> (
-                    variable_reference(_r1) [px::bind(&MyContext::variable_value, _r1, _1, _val)]
+                    // Match the opening parenthesis before resolving variables, so existing
+                    // templates may still use "join" as a variable name.
+                    ((kw["join"] >> '(') > variable_reference(_r1) > ',' > conditional_expression(_r1) > ')')
+                    [px::bind(&MyContext::vector_join, _r1, _1, _2, _val)]
+                |   variable_reference(_r1) [px::bind(&MyContext::variable_value, _r1, _1, _val)]
                 |   (lit('(')  > conditional_expression(_r1) > ')' > iter_pos) [ px::bind(&FactorActions::expr_, _1, _2, _val) ]
                 |   (lit('-')  > unary_expression(_r1)           )  [ px::bind(&FactorActions::minus_,  _1,     _val) ]
                 |   (lit('+')  > unary_expression(_r1) > iter_pos)  [ px::bind(&FactorActions::expr_,   _1, _2, _val) ]
