@@ -3,9 +3,11 @@
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
+#include <catch2/generators/catch_generators_range.hpp>
 #include <catch2/catch_message.hpp>
 #include <catch2/matchers/catch_matchers.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
+#include "libslic3r/Brim.hpp"
 #include "libslic3r/ClipperUtils.hpp"
 #include "libslic3r/GCodeReader.hpp"
 #include "libslic3r/Layer.hpp"
@@ -345,6 +347,109 @@ TEST_CASE("Brim ears appear only at corners within the max angle", "[SkirtBrim]"
         if (expect_ears) CHECK(brim_loop_count(print) > 0);
         else             CHECK(brim_loop_count(print) == 0);
     }
+}
+
+// The sketch the feature follows: a 6 mm radius ear 10 mm off each corner, held by a 3 mm strip.
+TEST_CASE("Brim ear sprue moves ears away from the corners", "[SkirtBrim]")
+{
+    constexpr double ear_radius   = 6.;
+    constexpr double sprue_length = 10.;
+    const double     gap          = GENERATE(0., 0.1);
+    CAPTURE(gap);
+
+    Print print;
+    init_and_process_print({ cube(20) }, print, {
+        { "skirt_loops",              0 },
+        { "brim_type",                "brim_ears" },
+        { "brim_width",               ear_radius },
+        { "brim_object_gap",          gap },
+        { "brim_ears_sprue_length",   sprue_length },
+        { "brim_ears_sprue_width",    3 },
+        { "initial_layer_line_width", 0.5 },
+    });
+
+    const PrintObject *object = print.get_object(0);
+    const Vec3d plate_origin  = print.get_plate_origin();
+    Point center = object->layers().front()->lslices.front().contour.bounding_box().center();
+    center += object->instances().front().shift_without_plate_offset();
+    center += Point(scaled(plate_origin.x()), scaled(plate_origin.y()));
+
+    double min_radius = std::numeric_limits<double>::max();
+    double max_radius = 0.;
+    for (const auto &kv : print.get_brimMap()) {
+        Polylines brim_paths;
+        kv.second.collect_polylines(brim_paths);
+        for (const Polyline &path : brim_paths)
+            for (const Point &point : path.points) {
+                const double r = unscale<double>((point - center).cast<double>().norm());
+                min_radius = std::min(min_radius, r);
+                max_radius = std::max(max_radius, r);
+            }
+    }
+
+    const double half_diagonal = 10. * std::sqrt(2.);
+    INFO("Brim path distance from the cube center: " << min_radius << " .. " << max_radius << " mm");
+    REQUIRE(max_radius > 0.);
+    // The far edge of each ear lies one sprue and one ear diameter beyond the corner.
+    CHECK(max_radius > half_diagonal + sprue_length + 2. * ear_radius - 2.5);
+    CHECK(max_radius < half_diagonal + sprue_length + 2. * ear_radius);
+    // The sprue reaches back to the corner, so the ears stay attached to the model.
+    CHECK(min_radius < half_diagonal + 1.);
+}
+
+// A wedge tip much thinner than the strip: the part of the strip reaching back into the material
+// to close a corner must not stick out beside the wedge.
+TEST_CASE("Brim ear sprue stays off the sides of a thin tip", "[SkirtBrim]")
+{
+    const coord_t sprue_length = scaled<coord_t>(10.);
+    const coord_t sprue_width  = scaled<coord_t>(3.);
+    const coord_t radius       = scaled<coord_t>(5.);
+    // Tip at the origin, 2 mm wide 30 mm further on; counter-clockwise like an ExPolygon contour.
+    const Polygon wedge({ Point(0, 0), Point(scaled<coord_t>(30.), scaled<coord_t>(-1.)), Point(scaled<coord_t>(30.), scaled<coord_t>(1.)) });
+
+    const BrimEar ear = place_brim_ear({ wedge }, Point(0, 0), radius, sprue_length, sprue_width);
+
+    // The sprue continues the tip, so the ear sits straight ahead of it.
+    CHECK_THAT(ear.dir.x(), Catch::Matchers::WithinAbs(-1., 1e-6));
+    CHECK_THAT(unscale<double>(ear.center.x()), Catch::Matchers::WithinAbs(-15., 0.01));
+    // Nothing of the footprint lies beside the wedge, behind its tip.
+    const Polygon behind_tip({ Point(scaled<coord_t>(0.1), scaled<coord_t>(-10.)), Point(scaled<coord_t>(30.), scaled<coord_t>(-10.)),
+                               Point(scaled<coord_t>(30.), scaled<coord_t>(10.)), Point(scaled<coord_t>(0.1), scaled<coord_t>(10.)) });
+    const ExPolygons beside = intersection_ex(diff_ex(ear.footprint, Polygons{ wedge }), Polygons{ behind_tip });
+    double beside_area = 0.;
+    for (const ExPolygon &expoly : beside)
+        beside_area += expoly.area();
+    CHECK_THAT(beside_area * SCALING_FACTOR * SCALING_FACTOR, Catch::Matchers::WithinAbs(0., 0.01));
+}
+
+// The brim ears gizmo slices the model slightly grown, with rounded corners, and a painted point is never
+// exactly on a corner. Near a corner the sprue must still run along the bisector, as the slicer runs it
+// from the exact outline, and not along the normal of the edge that happens to be nearest.
+TEST_CASE("Brim ear sprue near a corner runs along the bisector", "[SkirtBrim]")
+{
+    const coord_t sprue_length = scaled<coord_t>(8.);
+    const coord_t sprue_width  = scaled<coord_t>(3.);
+    const coord_t radius       = scaled<coord_t>(5.);
+    // 30 mm square, counter-clockwise like an ExPolygon contour, its corner at the origin.
+    const Polygon square({ Point(0, 0), Point(scaled<coord_t>(30.), 0), Point(scaled<coord_t>(30.), scaled<coord_t>(30.)),
+                           Point(0, scaled<coord_t>(30.)) });
+    const Polygons grown = offset(square, scaled<float>(0.05), jtRound, scaled<double>(0.01));
+    REQUIRE(grown.size() == 1);
+    const Vec2d bisector = Vec2d(-1., -1.).normalized();
+
+    struct Case { const char *name; Polygons outline; Point pt; Vec2d dir; };
+    const Case cases[] = {
+        { "on the corner", { square }, Point(0, 0), bisector },
+        { "a hair inside the corner", { square }, Point(scaled<coord_t>(0.05), scaled<coord_t>(0.05)), bisector },
+        { "a hair along an edge", { square }, Point(scaled<coord_t>(0.05), 0), bisector },
+        { "on the corner of the grown outline", grown, Point(0, 0), bisector },
+        { "in the middle of an edge", { square }, Point(scaled<coord_t>(15.), 0), Vec2d(0., -1.) },
+    };
+    static_assert(sizeof(cases) / sizeof(cases[0]) == 5);
+    const Case &c = cases[GENERATE(range(0, 5))];
+    INFO(c.name);
+    const BrimEar ear = place_brim_ear(c.outline, c.pt, radius, sprue_length, sprue_width);
+    CHECK(ear.dir.dot(c.dir) > std::cos(3. * PI / 180.));
 }
 
 TEST_CASE("Outer-only brim ears stay out of model holes", "[SkirtBrim]")
