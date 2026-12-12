@@ -8357,6 +8357,7 @@ Plater::priv::priv(Plater *q, MainFrame *main_frame)
         view3D_canvas->Bind(EVT_GLTOOLBAR_CUT, [q](SimpleEvent&) { q->cut_selection_to_clipboard(); });
         view3D_canvas->Bind(EVT_GLTOOLBAR_COPY, [q](SimpleEvent&) { q->copy_selection_to_clipboard(); });
         view3D_canvas->Bind(EVT_GLTOOLBAR_PASTE, [q](SimpleEvent&) { q->paste_from_clipboard(); });
+        view3D_canvas->Bind(EVT_GLTOOLBAR_PASTE_IN_PLACE, [q](SimpleEvent&) { q->paste_from_clipboard(true); });
         view3D_canvas->Bind(EVT_GLTOOLBAR_LAYERSEDITING, &priv::on_action_layersediting, this);
         //BBS: add clone
         view3D_canvas->Bind(EVT_GLTOOLBAR_CLONE, [q](SimpleEvent&) { q->clone_selection(); });
@@ -10917,19 +10918,36 @@ std::vector<size_t> Plater::priv::load_model_objects(const ModelObjectPtrs& mode
     // it remains to move the wipe tower:
     view3D->get_canvas3d()->arrange_wipe_tower(wti);
 #else
-    // BBS: find an empty cell to put the copied object
-    for (auto& instance : new_instances) {
-        auto offset = instance->get_offset();
-        auto start_point = this->bed.build_volume().bed_center();
-        bool plate_empty = partplate_list.get_curr_plate()->empty();
-        Vec3d displacement;
-        if (plate_empty)
-            displacement = {start_point(0), start_point(1), offset(2)};
-        else {
-            auto empty_cell = wxGetApp().plater()->canvas3D()->get_nearest_empty_cell({start_point(0), start_point(1)});
-            displacement    = {empty_cell.x(), empty_cell.y(), offset(2)};
+    // ORCA: Place newly loaded instances in the nearest non-overlapping cell on the current plate,
+    // or fall back to the current plate center if no free cell fits.
+    if (!new_instances.empty()) {
+        PartPlate *plate = partplate_list.get_curr_plate();
+        const Vec2d plate_center = plate != nullptr
+            ? to_2d(plate->get_build_volume().center())
+            : this->bed.build_volume().bed_center();
+        GLCanvas3D *canvas = view3D != nullptr ? view3D->get_canvas3d() : nullptr;
+        const float spacing = canvas != nullptr ? canvas->get_placement_spacing() : 1.0f;
+
+        for (size_t i = 0; i < new_instances.size(); ++i) {
+            ModelInstance *instance = new_instances[i];
+            const Vec3d offset = instance->get_offset();
+            const BoundingBoxf3 bbox = instance->get_object()->instance_convex_hull_bounding_box(instance);
+            const Vec2d point_offset = bbox.defined ? to_2d(offset - bbox.center()) : Vec2d::Zero();
+
+            Vec2d target_xy = plate_center;
+            if (canvas != nullptr && bbox.defined) {
+                const Vec2f object_size(static_cast<float>(bbox.size()(0)),
+                                        static_cast<float>(bbox.size()(1)));
+                const std::vector<const ModelInstance *> unplaced(new_instances.begin() + i, new_instances.end());
+                const Vec2f start_2d(static_cast<float>(plate_center.x()), static_cast<float>(plate_center.y()));
+                const Vec2f empty_cell = canvas->get_nearest_empty_cell(start_2d, object_size, spacing, unplaced).value_or(start_2d);
+                target_xy = Vec2d(empty_cell.x(), empty_cell.y());
+            }
+
+            instance->set_offset({target_xy.x() + point_offset.x(),
+                                  target_xy.y() + point_offset.y(),
+                                  offset(2)});
         }
-        instance->set_offset(displacement);
     }
 #endif
 
@@ -20210,16 +20228,48 @@ void Plater::increase_instances(size_t num)
 
     bool was_one_instance = model_object->instances.size()==1;
 
-    double offset_base = canvas3D()->get_size_proportional_to_max_bed_size(0.05);
-    double offset = offset_base;
-    for (size_t i = 0; i < num; i++, offset += offset_base) {
-        Vec3d offset_vec = model_instance->get_offset() + Vec3d(offset, offset, 0.0);
+    // ORCA: calculate nearest empty cell on the instance's own plate (or around it if off-plate)
+    BoundingBoxf3 bbox = model_object->instance_convex_hull_bounding_box(model_instance);
+    int plate_idx = p->partplate_list.find_instance(obj_idx, static_cast<int>(model_object->instances.size()) - 1);
+    if (plate_idx < 0 && bbox.defined)
+        plate_idx = p->partplate_list.find_instance(bbox);
+
+    PartPlate *plate = plate_idx >= 0 ? p->partplate_list.get_plate(plate_idx) : nullptr;
+
+    const Vec3d base_offset  = model_instance->get_offset();
+    const Vec3d point_offset = base_offset - bbox.center();
+    const Vec2f start_point(bbox.center().x(), bbox.center().y());
+
+    GLCanvas3D *canvas = canvas3D();
+    const float spacing = canvas->get_placement_spacing();
+    const Vec2f object_size(bbox.size()(0), bbox.size()(1));
+    const double fallback_step = canvas->get_size_proportional_to_max_bed_size(0.1);
+
+    std::vector<Vec2f> empty_cells;
+    if (plate == nullptr) {
+        empty_cells = canvas->get_empty_cells_around(start_point, object_size, spacing, num);
+    } else {
+        empty_cells = canvas->get_empty_cells(start_point, object_size, spacing, {0, 0}, {}, {}, plate);
+    }
+
+    for (size_t i = 0; i < num; i++) {
+        Vec3d offset_vec;
+
+        if (i < empty_cells.size()) {
+            offset_vec = Vec3d(empty_cells[i].x() + point_offset.x(),
+                               empty_cells[i].y() + point_offset.y(),
+                               base_offset(2));
+        } else { // fallback (no free cell left)
+            const double offset = fallback_step * ((i - empty_cells.size()) + 1);
+            offset_vec = base_offset + Vec3d(offset, offset, 0.0);
+        }
+
         // ORCA: Copy the whole transformation. Rebuilt from scale, rotation and mirror it loses a skew.
         Geometry::Transformation transformation = model_instance->get_transformation();
         transformation.set_offset(offset_vec);
         model_object->add_instance()->set_transformation(transformation);
-//        p->print.get_object(obj_idx)->add_copy(Slic3r::to_2d(offset_vec));
     }
+
     // ORCA: Place the copies of the last instance in the assembly view, otherwise they overlap.
     const size_t first_copy = model_object->instances.size() - num;
     p->model.set_assembly_pos_of_copies(model_object, first_copy - 1, first_copy);
@@ -23535,18 +23585,18 @@ void Plater::copy_selection_to_clipboard()
         p->view3D->get_canvas3d()->get_selection().copy_to_clipboard();
 }
 
-void Plater::paste_from_clipboard()
+void Plater::paste_from_clipboard(bool paste_in_place)
 {
     if (!can_paste_from_clipboard())
         return;
 
-    Plater::TakeSnapshot snapshot(this, "Paste From Clipboard");
+    Plater::TakeSnapshot snapshot(this, paste_in_place ? "Paste in Place" : "Paste From Clipboard");
 
     // At first try to paste values from the ObjectList's clipboard
     // to check if Settings or Layers were copied
     // and then paste from the 3DCanvas's clipboard if not
     if (!p->sidebar->obj_list()->paste_from_clipboard())
-        p->view3D->get_canvas3d()->get_selection().paste_from_clipboard();
+        p->view3D->get_canvas3d()->get_selection().paste_from_clipboard(paste_in_place);
 }
 
 //BBS: add clone

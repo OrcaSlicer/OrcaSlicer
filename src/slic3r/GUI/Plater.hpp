@@ -912,7 +912,7 @@ public:
     void cut_selection_to_clipboard();
 
     void copy_selection_to_clipboard();
-    void paste_from_clipboard();
+    void paste_from_clipboard(bool paste_in_place = false);
     //BBS: add clone logic
     void clone_selection();
     void center_selection();
