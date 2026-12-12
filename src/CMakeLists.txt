@@ -218,7 +218,13 @@ if (WIN32)
         set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -municode")
     endif()
 
+    cmake_policy(PUSH)
+    if (POLICY CMP0112)
+        # Let stage_mesa use TARGET_FILE_DIR without depending on the launcher.
+        cmake_policy(SET CMP0112 NEW)
+    endif ()
     add_executable(OrcaSlicer_app_gui WIN32 OrcaSlicer_app_msvc.cpp ${CMAKE_CURRENT_BINARY_DIR}/OrcaSlicer.rc)
+    cmake_policy(POP)
     # Generate debug symbols even in release mode.
     if(MSVC)
         target_link_options(OrcaSlicer_app_gui PUBLIC "$<$<CONFIG:RELEASE>:/DEBUG>")
@@ -230,6 +236,26 @@ if (WIN32)
         WIN32_EXECUTABLE "$<NOT:$<CONFIG:RelWithDebInfo>>"
     )
     target_link_libraries(OrcaSlicer_app_gui PRIVATE boost_headeronly)
+
+    if (SLIC3R_GUI AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(AMD64|X86|ARM64)$")
+        include("${CMAKE_CURRENT_SOURCE_DIR}/../deps/mesa/runtime.cmake")
+        set(_mesa_files)
+        foreach(_file IN LISTS ORCA_MESA_DLLS ORCA_MESA_LICENSES)
+            list(APPEND _mesa_files "${CMAKE_PREFIX_PATH}/mesa/${_file}")
+        endforeach()
+
+        set(_mesa_output "$<TARGET_FILE_DIR:OrcaSlicer_app_gui>/mesa")
+        set(_mesa_copy_commands
+            COMMAND ${CMAKE_COMMAND} -E make_directory "${_mesa_output}"
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different ${_mesa_files} "${_mesa_output}")
+        if (POLICY CMP0112)
+            add_custom_target(stage_mesa ${_mesa_copy_commands} DEPENDS ${_mesa_files} VERBATIM)
+            add_dependencies(OrcaSlicer_app_gui stage_mesa)
+        else ()
+            add_custom_command(TARGET OrcaSlicer_app_gui POST_BUILD ${_mesa_copy_commands} VERBATIM)
+        endif ()
+        install(FILES ${_mesa_files} DESTINATION mesa)
+    endif ()
 endif ()
 
 # Link the resources dir to where Slic3r GUI expects it
