@@ -456,6 +456,13 @@ private:
     bool m_use_color_clip_plane{ false };
     std::array<ColorRGBA, 2> m_color_clip_plane_colors{ ColorRGBA::RED(), ColorRGBA::BLUE() };
 
+    // cylinder for rendering volumes with the two clip colors by radius from an
+    // axis, used by the cut gizmo's concentric mode (inner/outer instead of upper/lower)
+    Vec3d m_color_clip_cylinder_center{ Vec3d::Zero() };
+    Vec3d m_color_clip_cylinder_axis{ Vec3d::UnitZ() };
+    double m_color_clip_cylinder_radius{ 0. };
+    bool m_use_color_clip_cylinder{ false };
+
     // per volume, by index; a volume past the end, or an unset colour, keeps its own
     std::vector<FlatFaces> m_flat_faces;
 
@@ -552,6 +559,12 @@ public:
         m_color_clip_plane[3] = offset;
     }
     void set_color_clip_plane_colors(const std::array<ColorRGBA, 2>& colors) { m_color_clip_plane_colors = colors; }
+    void set_use_color_clip_cylinder(bool use) { m_use_color_clip_cylinder = use; }
+    void set_color_clip_cylinder(const Vec3d& center, const Vec3d& axis, double radius) {
+        m_color_clip_cylinder_center = center;
+        m_color_clip_cylinder_axis = axis;
+        m_color_clip_cylinder_radius = radius;
+    }
     void set_flat_faces(std::vector<FlatFaces> flat_faces) { m_flat_faces = std::move(flat_faces); }
 
     bool is_slope_GlobalActive() const { return m_slope.isGlobalActive; }
