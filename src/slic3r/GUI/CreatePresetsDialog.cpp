@@ -3973,7 +3973,7 @@ void ExportConfigsDialog::select_curr_radiobox(std::vector<std::pair<RadioBox *,
                     std::string preset_name = preset.first;
                     //printer preset mast have user's filament or process preset or printer preset is user preset
                     if (m_filament_presets.find(preset_name) == m_filament_presets.end() && m_process_presets.find(preset_name) == m_process_presets.end() && preset.second->is_system) continue;
-                    wxString printer_name = wxString::FromUTF8(preset_name);
+                    wxString printer_name = from_u8(preset.second->is_from_bundle() ? get_preset_bare_name(preset_name) : preset_name);
                     m_preset_sizer->Add(create_checkbox(m_presets_window, preset.second, printer_name, m_preset), 0, wxEXPAND | wxTOP | wxLEFT | wxRIGHT, FromDIP(5));
                 }
                 m_serial_text->SetLabel(_L("Only display printers with changes to printer, filament, and process presets are displayed."));
@@ -3987,7 +3987,7 @@ void ExportConfigsDialog::select_curr_radiobox(std::vector<std::pair<RadioBox *,
             } else if (export_type == m_exprot_type.printer_preset) {
                 for (std::pair<std::string, Preset *> preset : m_printer_presets) {
                     if (preset.second->is_system) continue;
-                    wxString printer_name = wxString::FromUTF8(preset.first);
+                    wxString printer_name = from_u8(preset.second->is_from_bundle() ? get_preset_bare_name(preset.first) : preset.first);
                     m_preset_sizer->Add(create_checkbox(m_presets_window, preset.second, printer_name, m_preset), 0, wxEXPAND | wxTOP | wxLEFT | wxRIGHT,
                                         FromDIP(5));
                 }
