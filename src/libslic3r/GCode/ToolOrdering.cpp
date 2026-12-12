@@ -157,7 +157,8 @@ static unsigned int region_filament(const ExtrusionEntityCollection &extrusions,
             return config.bottom_surface_filament_id.value;
         return config.internal_solid_filament_id.value;
     }
-    // Orca: Classic gap fill lies inside the outer wall. With one wall, the inner wall filament is not in use.
+    // Orca: Classic gap fill lies inside the outer wall. With one wall loop it keeps the outer wall filament: the
+    // inner one prints only the extra wall added on every other layer, so the layers in between don't load it.
     if (extrusions.role() == erGapFill)
         return config.wall_loops.value > 1 ? config.inner_wall_filament_id.value : config.outer_wall_filament_id.value;
     const ExtrusionEntitiesPtr &walls = extrusions.entities;
@@ -870,7 +871,8 @@ void ToolOrdering::collect_extruders(const PrintObject &object, const std::vecto
                         const ExtrusionEntitiesPtr &walls = static_cast<const ExtrusionEntityCollection*>(island)->entities;
                         return std::any_of(walls.begin(), walls.end(), [](const ExtrusionEntity *ee) { return is_inner_wall(*ee); });
                     });
-                    if (extruder_override == 0 && region.config().wall_loops.value > 1 && has_inner_wall)
+                    // An inner wall may also be the one the alternate extra wall adds to a single wall loop.
+                    if (extruder_override == 0 && has_inner_wall)
                         layer_tools.extruders.emplace_back(region.config().inner_wall_filament_id.value);
                     if (layerCount == 0) {
                         firstLayerExtruders.emplace_back((extruder_override == 0) ? region.config().outer_wall_filament_id.value : extruder_override);
