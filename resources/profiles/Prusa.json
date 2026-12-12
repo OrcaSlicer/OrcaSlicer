@@ -875,6 +875,10 @@
 			"sub_path": "process/0.20mm STRUCTURAL @MK4S 0.6.json"
 		},
 		{
+			"name": "0.20mm Push Plastic PETG @MK4S HF0.4",
+			"sub_path": "process/0.20mm Push Plastic PETG @MK4S HF0.4.json"
+		},
+		{
 			"name": "0.20mm SPEED @CORE One HF 0.4",
 			"sub_path": "process/0.20mm SPEED @CORE One HF 0.4.json"
 		},
@@ -2947,6 +2951,10 @@
 		{
 			"name": "Generic PETG @Prusa MK4S HF0.8",
 			"sub_path": "filament/Generic PETG @Prusa MK4S HF0.8.json"
+		},
+		{
+			"name": "Push Plastic PETG @Prusa MK4S HF0.4",
+			"sub_path": "filament/Push Plastic PETG @Prusa MK4S HF0.4.json"
 		},
 		{
 			"name": "Generic PETG @Prusa CORE One 0.6",
