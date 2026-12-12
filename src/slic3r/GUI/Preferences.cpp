@@ -461,8 +461,20 @@ wxBoxSizer *PreferencesDialog::create_item_combobox(wxString title, wxString too
 
     //// save config
     combobox->GetDropDown().Bind(wxEVT_COMBOBOX, [this, param, config_name_index, onchange](wxCommandEvent& e) {
-        app_config->set(param, config_name_index[e.GetSelection()]);
-        if (onchange != nullptr) onchange(config_name_index[e.GetSelection()]);
+        const int selection = e.GetSelection();
+        if (selection < 0 || static_cast<size_t>(selection) >= config_name_index.size()) {
+            e.Skip();
+            return;
+        }
+        const std::string& chosen = config_name_index[selection];
+        // Picking the entry that is already in effect is not a change: it must not clear
+        // a skipped version. update_channel's empty value is the Stable entry.
+        if (Ops::same_preference_text(param, app_config->get(param), chosen)) {
+            e.Skip();
+            return;
+        }
+        app_config->set(param, chosen);
+        if (onchange != nullptr) onchange(chosen);
         e.Skip();
     });
 

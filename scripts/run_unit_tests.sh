@@ -1,9 +1,9 @@
 #!/bin/bash
 
 # This file is made to support the unit tests workflow.
-# It should only require the directories build/tests, scripts/, and tests/ to function,
-# and cmake (with ctest) installed -- plus network access to PyPI whenever numpy has to
-# be installed into a freshly built test tree (see below).
+# It should only require the directories build/tests, scripts/, tests/ and deps/ to
+# function, and cmake (with ctest) installed -- plus network access to PyPI whenever
+# numpy has to be installed into a freshly built test tree (see below).
 # (otherwise, update the workflow too, but try to avoid to keep things self-contained)
 #
 # Usage: run_unit_tests.sh [TEST_DIR] [BUILD_CONFIG]

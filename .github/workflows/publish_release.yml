@@ -2,23 +2,30 @@ name: Publish to draft release
 
 # Manually pulls the platform binaries produced by a "Build all" run and uploads
 # them to an existing DRAFT release. Decoupled from the build so you can test a
-# build first, then publish exactly that run's artifacts once you're happy.
+# build first, then publish exactly that run's artifacts once you're happy. Only a
+# successful "Build all" run from main or release/* is accepted.
 # It also writes an ordered download table into the draft's release notes.
 #
 # With "msstore_only" ticked it instead sends that run's MSIX packages to the
 # Microsoft Store and leaves the GitHub release alone (see the msstore job).
 #
-# Trigger: Actions tab -> "Publish to draft release" -> Run workflow.
-# Locked to named publishers: the first step aborts unless the actor is one of the
-# logins in the `RELEASE_PUBLISHER` repo variable, a comma-separated list. To
-# change who may publish, set that variable:
+# Publishing that draft triggers this same workflow's release_metadata job, which
+# signs the release's macOS DMG and uploads release-metadata.json to the release.
+# The updater worker reads that file and builds Sparkle's feed from it. It has to
+# run after publication: the DMG's URL 404s while the release is a draft.
+#
+# Trigger: Actions tab -> "Publish to draft release" -> Run workflow, or the
+# release event when a maintainer publishes the draft.
+# Locked to named publishers: the preflight job aborts unless the actor is one of
+# the logins in the `RELEASE_PUBLISHER` repo variable, a comma-separated list.
+# To change who may publish, set that variable:
 #   gh variable set RELEASE_PUBLISHER --body "<login>,<login>"
 
 on:
   workflow_dispatch:
     inputs:
       run_id:
-        description: 'Run ID of the "Build all" workflow to pull binaries from (the number in the Actions run URL)'
+        description: 'Run ID of the "Build all" workflow to pull binaries from (the number in the Actions run URL); must be a successful run from main or release/*'
         required: true
         type: string
       tag:
@@ -30,6 +37,8 @@ on:
         required: false
         type: boolean
         default: false
+  release:
+    types: [published]
 
 permissions:
   contents: write   # upload release assets
@@ -40,8 +49,11 @@ env:
   RUN_ID: ${{ inputs.run_id }}
 
 jobs:
+  # The release event has no run to pull assets from and no publisher to check,
+  # so the preflight below is for the manual dispatch only.
   preflight:
     name: Check publisher and source build
+    if: ${{ github.event_name == 'workflow_dispatch' }}
     runs-on: ubuntu-latest
     steps:
       - name: Restrict to the release publishers
@@ -61,13 +73,35 @@ jobs:
 
       - name: Verify source build run
         run: |
-          info=$(gh run view "$RUN_ID" --repo "$GITHUB_REPOSITORY" --json workflowName,conclusion,headBranch)
+          info=$(gh run view "$RUN_ID" --repo "$GITHUB_REPOSITORY" --json workflowName,conclusion,headBranch,event)
           name=$(echo "$info" | jq -r '.workflowName')
           conclusion=$(echo "$info" | jq -r '.conclusion')
           branch=$(echo "$info" | jq -r '.headBranch')
-          echo "Source run #$RUN_ID: '$name' on '$branch' (conclusion: $conclusion)"
+          event=$(echo "$info" | jq -r '.event')
+          echo "Source run #$RUN_ID: '$name' on '$branch' (event: $event, conclusion: $conclusion)"
+          # Mirror the release condition in build_orca.yml: only a non-pull_request
+          # run from main or release/* gets ORCA_RELEASE_BUILD and the updater's
+          # signature pins, so only such a "Build all" run may be published.
           if [ "$conclusion" != "success" ]; then
-            echo "::warning::Source run did not conclude 'success' ($conclusion). Some assets may be missing."
+            echo "::error::Expected source run #$RUN_ID to have concluded 'success', got '$conclusion'. Pick a completed successful 'Build all' run."
+            exit 1
+          fi
+          if [ "$name" != "Build all" ]; then
+            echo "::error::Expected source run #$RUN_ID to be the 'Build all' workflow, got '$name'. Pick a 'Build all' run."
+            exit 1
+          fi
+          if [ "$branch" != "main" ]; then
+            case "$branch" in
+              release/*) ;;
+              *)
+                echo "::error::Expected source run #$RUN_ID to be on branch 'main' or 'release/*', got '$branch'. Pull-request and feature-branch runs build without the release signature pins and must not be published; pick a 'main' or 'release/*' run."
+                exit 1
+                ;;
+            esac
+          fi
+          if [ "$event" = "pull_request" ] || [ -z "$event" ] || [ "$event" = "null" ]; then
+            echo "::error::Expected source run #$RUN_ID to not be a pull_request run, got event '$event'. Pull-request runs build without the release signature pins and must not be published; pick a 'main' or 'release/*' run."
+            exit 1
           fi
 
   publish:
@@ -116,8 +150,8 @@ jobs:
           # -type f is required (some artifact *folders* are named "*.flatpak").
 
           # Windows installers (x64 + arm64): the .exe inside each installer
-          # artifact, NOT the orca-slicer.exe in the portable app folder. CPack
-          # now bakes the arch into the filename (…_x64.exe / …_arm64.exe), so
+          # artifact, NOT the orca-slicer.exe in the portable app folder. The installer
+          # names each copy with its arch (…_x64.exe / …_arm64.exe), so
           # copy them straight through.
           find artifacts -type f -name '*.exe' -path '*OrcaSlicer_Windows_V*' ! -path '*_portable*' -exec cp -v {} upload/ \;
           # macOS universal DMG (profile-validator DMG isn't downloaded).
@@ -217,6 +251,99 @@ jobs:
           fi
           gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes-file notes.new
           cat table.md
+
+  # Publishing made the DMG's URL resolve. The macOS DMG is signed here, with
+  # the EdDSA key, and release-metadata.json goes onto the release; the updater
+  # worker builds the Sparkle feed from it. A GitHub pre-release is tagged for
+  # the Sparkle prerelease channel by the worker, from the release's own flag.
+  release_metadata:
+    name: Sign the macOS DMG for the appcast
+    if: ${{ github.event_name == 'release' && github.event.release.tag_name != 'nightly-builds' }}
+    runs-on: macos-15
+    # The signing key belongs to this environment, which should have required
+    # reviewers, not to a plain repository secret any workflow on a pushed branch
+    # could read. Environment secrets of the same name win over repository ones.
+    environment: release-signing
+    permissions:
+      contents: write   # upload release-metadata.json to the release
+      actions: read     # read the Build all runs of the release's commit
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ github.event.release.tag_name }}
+    steps:
+      # The release event has no preflight job: check who is publishing here, and
+      # only sign a DMG that came from a Build all run on main or release/*.
+      - name: Restrict to the release publishers
+        env:
+          PUBLISHERS: ${{ vars.RELEASE_PUBLISHER }}
+          PUBLISHER: ${{ github.actor }}
+        run: |
+          if [ -z "$PUBLISHERS" ]; then
+            echo "::error::RELEASE_PUBLISHER repo variable is not set."
+            exit 1
+          fi
+          # Pad the space-separated list so only whole logins match.
+          if [[ " ${PUBLISHERS//,/ } " != *" $PUBLISHER "* ]]; then
+            echo "::error::Only $PUBLISHERS may publish a release (this one was published by @$PUBLISHER)."
+            exit 1
+          fi
+          echo "Authorized: @$PUBLISHER"
+
+      - name: Verify the release came from a Build all run
+        run: |
+          set -euo pipefail
+          sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq .sha)
+          runs=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow build_all.yml --commit "$sha" --limit 50 \
+                   --json conclusion,headBranch,event)
+          ok=$(jq -r '[.[] | select(.conclusion == "success" and .event != "pull_request"
+                     and (.headBranch == "main" or (.headBranch | startswith("release/"))))] | length' <<<"$runs")
+          if [ "$ok" -eq 0 ]; then
+            echo "::error::No successful Build all run from main or release/* for $TAG ($sha). Refusing to sign its DMG."
+            exit 1
+          fi
+          echo "A successful Build all run exists for $TAG ($sha)."
+
+      # Always sign from the default branch: a release tag can predate this
+      # tooling, and the DMG comes from the release anyway.
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          lfs: 'false'
+
+      - name: Download the macOS DMG
+        run: |
+          set -euo pipefail
+          mkdir -p dmgs
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" \
+            --pattern 'OrcaSlicer_Mac_universal_*.dmg' --dir dmgs
+          find dmgs -maxdepth 1 -name '*.dmg' -print
+
+      - name: Write the signing key
+        env:
+          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -z "$SPARKLE_PRIVATE_KEY" ]; then
+            echo "::error::The SPARKLE_PRIVATE_KEY secret is not set."
+            exit 1
+          fi
+          key_file="$RUNNER_TEMP/sparkle-key"
+          ( umask 077; printf '%s' "$SPARKLE_PRIVATE_KEY" > "$key_file" )
+          echo "KEY_FILE=$key_file" >> "$GITHUB_ENV"
+
+      - name: Sign the DMG and write the metadata
+        run: scripts/release_metadata.sh dmgs release-metadata.json "$KEY_FILE"
+
+      - name: Upload the metadata to the release
+        run: |
+          set -euo pipefail
+          gh release upload "$TAG" release-metadata.json --repo "$GITHUB_REPOSITORY" --clobber
+
+      - name: Remove the signing key
+        if: always()
+        # The write step exports KEY_FILE only after creating the file, so the fallback
+        # has to name the same path it writes to.
+        run: rm -f "${KEY_FILE:-$RUNNER_TEMP/sparkle-key}"
 
   # The Store gets one bundle holding both architectures: msstore publish starts a
   # new submission from the last published one and swaps in only the package of the

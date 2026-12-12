@@ -27,6 +27,20 @@ TEST_CASE("A dev build ranks above its alpha and beta and below its release", "[
     CHECK_FALSE(hi < lo);
 }
 
+TEST_CASE("Prerelease identifiers sharing an alphabetic prefix compare by trailing number", "[Semver]") {
+    // Leading zeros are stripped, so rc02 is rc2.
+    CHECK(Semver("2.6.0-rc02") == Semver("2.6.0-rc2"));
+    // 2^64 does not fit an unsigned 64-bit int; the numbers compare by digit count, without parsing.
+    CHECK(Semver("2.6.0-rc18446744073709551616") > Semver("2.6.0-rc2"));
+}
+
+TEST_CASE("Other prerelease identifiers compare lexically", "[Semver]") {
+    // No trailing digits on one side, so there is no number to compare.
+    CHECK(Semver("2.6.0-rc") < Semver("2.6.0-rc2"));
+    // The shared prefix "a1b" is not all alphabetic, so the trailing numbers are not compared.
+    CHECK(Semver("2.6.0-a1b2") > Semver("2.6.0-a1b10"));
+}
+
 TEST_CASE("Two dev builds of the same version are equal", "[Semver]") {
     CHECK(Semver("2.5.0-dev") == Semver("2.5.0-dev"));
 }

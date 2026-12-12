@@ -21,6 +21,7 @@
 #include "libslic3r/Format/DRC.hpp"
 #include "libslic3r/Format/bbs_3mf.hpp"
 #include "libslic3r/Preset.hpp"
+#include "libslic3r/UpdateChannel.hpp"
 #include "libslic3r/Utils.hpp"
 
 #include <boost/lexical_cast.hpp>
@@ -123,11 +124,9 @@ private:
 bool cad_feature_on() { return wxGetApp().is_enable_cad_feature(); }
 #endif
 
-#ifdef _WIN32
-// The Microsoft Store package declares its file associations in its manifest, so the dialog shows a link to Windows'
-// settings in place of the checkboxes.
+// A Store package cannot be updated from here and declares its file associations in its manifest. The channel setting
+// is hidden too, because the Store ships only stable releases.
 bool not_in_store_package() { return !is_running_in_msix(); }
-#endif
 
 std::vector<Preference> build_table()
 {
@@ -534,7 +533,14 @@ std::vector<Preference> build_table()
 
     //// ONLINE > Update & sync
     t.section(kOnline, L("Update & sync"));
-    t.checkbox("check_stable_update_only", L("Check for stable updates only"));
+    // Ordered by risk: Stable, Pre-Release. The stored value is the key, never the index.
+    Preference& update_channel = t.choice("update_channel", L("Update channel"),
+                                          {{"stable", L("Stable")}, {"prerelease", L("Pre-Release")}},
+                                          {L("Choose which releases Orca Slicer offers as updates.")});
+    update_channel.shown       = not_in_store_package;
+    // TRN %1% is the key of a setting of the Preferences dialog; the sentence says why a script may not change it.
+    update_channel.refused = L(
+        "%1%: changing the update channel checks for updates; an update already downloaded is ignored and removed later.");
     t.checkbox("sync_user_preset", L("Auto sync user presets (Printer/Filament/Process)"));
     t.choice("sync_ams_filament_mode", L("Filament sync mode"), {{"0", L("Filament & Color")}, {"1", L("Color only")}},
              {L("Choose whether sync updates both filament preset and color, or only color.")});
@@ -749,6 +755,13 @@ json preference_value(const Preference& p, const std::string& stored)
     return stored;
 }
 
+bool same_preference_text(const std::string& key, const std::string& a, const std::string& b)
+{
+    if (key == "update_channel")
+        return update_channel_from_key(a) == update_channel_from_key(b);
+    return a == b;
+}
+
 std::optional<Refusal> check_preferences(const std::vector<Preference>& table, const std::map<std::string, json>& values)
 {
     for (const auto& [key, value] : values) {
@@ -828,6 +841,10 @@ void apply_preference(const std::string& key)
     } else if (key == "hide_login_side_panel") {
         if (WebViewPanel* home = WebViewPanel::if_built())
             home->SendCloudProvidersInfo();
+    } else if (key == "update_channel") {
+        // A skip names a version, not a channel: what was skipped on one channel must not
+        // silence another.
+        config.set("skip_version", "");
     } else if (key == "preview_translucent_filaments") {
         // ORCA: apply the filament translucency change immediately to the currently loaded preview
         if (GLCanvas3D* canvas = preview_canvas()) {

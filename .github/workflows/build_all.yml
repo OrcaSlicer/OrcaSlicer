@@ -23,12 +23,15 @@ on:
      - 'scripts/check_exception_throw_info.ps1'
      - 'scripts/test_check_exception_throw_info.ps1'
      - 'build_release_macos.sh'
+     - 'packaging/**'
      - 'scripts/build_preset_cache.*'
      - 'scripts/prune_cached_presets.ps1'
      - 'scripts/test_prune_cached_presets.ps1'
      - 'scripts/flatpak/**'
      - 'scripts/msix/**'
      - 'scripts/sign_windows.ps1'
+     - 'scripts/release_metadata.sh'
+     - 'scripts/check_macos_bundle.sh'
      - 'tests/**'
 
   pull_request:
@@ -52,11 +55,14 @@ on:
      - 'scripts/check_exception_throw_info.ps1'
      - 'scripts/test_check_exception_throw_info.ps1'
      - 'build_release_macos.sh'
+     - 'packaging/**'
      - 'scripts/build_preset_cache.*'
      - 'scripts/prune_cached_presets.ps1'
      - 'scripts/test_prune_cached_presets.ps1'
      - 'scripts/msix/**'
      - 'scripts/sign_windows.ps1'
+     - 'scripts/release_metadata.sh'
+     - 'scripts/check_macos_bundle.sh'
      - 'tests/**'
 
 
@@ -210,6 +216,9 @@ jobs:
       arch: universal
       macos-combine-only: true
     secrets: inherit
+  # Sparkle reads a signed appcast, not the release list, so a macOS build that
+  # ships must reach the feed. The feed is rebuilt from a published release by
+  # publish_release.yml; a nightly build has no appcast entry.
   # One test job per built arch, on the runner that built it.
   unit_tests_linux_x86_64:
     name: Linux x86_64
