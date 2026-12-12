@@ -705,6 +705,53 @@ TEST_CASE("A layer without inner walls does not switch to the inner wall filamen
     CHECK(idle_tool_changes(gcode) == 0);
 }
 
+// With sparse infill of at least 1%, the alternate extra wall adds a wall loop on every other layer: an inner wall to
+// a single one, the outer wall when there are none. Its own filament prints it, so that filament is one the print
+// uses: printing by object switches only to those.
+TEST_CASE("The wall the alternate extra wall adds prints with its wall filament", "[MultiFilament]")
+{
+    const char *wall_generator = GENERATE("classic", "arachne");
+    const char *print_sequence = GENERATE("by layer", "by object");
+    const auto [wall_loops, alternate_extra_wall, sparse_infill_density, used_filaments] =
+        GENERATE(table<int, bool, double, std::vector<unsigned int>>({
+            { 1, true,  15., { 0, 1 } },
+            { 0, true,  15., { 0, 1 } },
+            { 1, true,  0.,  { 0 } },
+            { 1, true,  0.5, { 0 } },
+            { 1, false, 15., { 0 } },
+        }));
+    CAPTURE(wall_generator, print_sequence, wall_loops, alternate_extra_wall, sparse_infill_density);
+
+    // Filament 2 prints the wall the extra wall may add, filament 1 the rest. With no wall loops that wall is the
+    // outer one, and filament 3 would show the inner wall filament taken for it.
+    const bool no_wall_loops  = wall_loops == 0;
+    DynamicPrintConfig config = multifilament_config(3, {
+        { "wall_generator",             wall_generator },
+        { "print_sequence",             print_sequence },
+        { "wall_loops",                 wall_loops },
+        { "alternate_extra_wall",       alternate_extra_wall },
+        { "sparse_infill_density",      sparse_infill_density },
+        { "outer_wall_filament_id",     no_wall_loops ? 2 : 1 },
+        { "inner_wall_filament_id",     no_wall_loops ? 3 : 2 },
+        { "sparse_infill_filament_id",  1 },
+        { "internal_solid_filament_id", 1 },
+        { "top_surface_filament_id",    1 },
+        { "bottom_surface_filament_id", 1 },
+        { "enable_prime_tower",         false },
+        { "skirt_loops",                0 },
+        { "brim_type",                  "no_brim" },
+    });
+    Print print;
+    Model model;
+    init_print({ cube(20) }, print, model, config);
+    REQUIRE(print.extruders() == used_filaments);
+
+    const std::string gcode = Test::gcode(print);
+    const std::set<int> extra_wall_tools = used_filaments.size() > 1 ? std::set<int>{ 1 } : std::set<int>{};
+    CHECK(tools_for_feature(gcode, no_wall_loops ? "Outer wall" : "Inner wall") == extra_wall_tools);
+    CHECK(idle_tool_changes(gcode) == 0);
+}
+
 // FanMover's guard against splitting a G1 inside custom gcode keys off the ";_FAN_MOVER_SKIP_START/END"
 // markers GCode::set_extruder() must emit around change_filament_gcode's output. Direct
 // toolchanges and Type2's wipe-tower toolchange (append_tcr2() calls set_extruder()) both go

@@ -85,9 +85,14 @@ void PrintRegion::collect_object_printing_extruders(const PrintConfig &print_con
     	int i = std::max(0, extruder_id - 1);
         object_extruders.emplace_back((i >= num_extruders) ? 0 : i);
     };
-    if (region_config.wall_loops.value > 0 || has_brim) {
+    // With sparse infill of at least 1% (the perimeter generator takes the whole percent), the alternate extra wall
+    // adds a wall loop on every other layer: the outer wall when there are no others, an inner wall otherwise.
+    const bool extra_wall = region_config.alternate_extra_wall.value
+        && int(region_config.sparse_infill_density.value) > 0;
+    const int most_wall_loops = region_config.wall_loops.value + (extra_wall ? 1 : 0);
+    if (most_wall_loops > 0 || has_brim) {
     	emplace_extruder(region_config.outer_wall_filament_id);
-                if (region_config.wall_loops.value > 1)
+        if (most_wall_loops > 1)
 			emplace_extruder(region_config.inner_wall_filament_id);
     }
     if (region_config.sparse_infill_density.value > 0)

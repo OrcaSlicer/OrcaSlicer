@@ -198,33 +198,79 @@ ExPolygons Layer::merged(float offset_scaled) const
     return out;
 }
 
+// Whether the perimeter generator adds an extra wall on alternate layers. It takes the whole percent of the density:
+// under 1%, it adds none.
+static bool has_alternate_extra_wall(const PrintRegionConfig &config)
+{
+    return config.alternate_extra_wall.value && int(config.sparse_infill_density.value) > 0;
+}
+
 bool Layer::is_perimeter_compatible(const Print& print, const PrintRegion& a, const PrintRegion& b)
 {
     const PrintRegionConfig& config       = a.config();
     const PrintRegionConfig& other_config = b.config();
+    // Per-nozzle settings are compared at the nozzles that print the walls: the one the outer wall's filament is
+    // mapped to and, with inner walls, the inner wall's. Most of the settings apply to the walls of both; comparing the
+    // others at both only keeps a few more regions apart. Inner walls come with more than one wall loop, or with the
+    // extra wall the perimeter generator adds to a single one on alternate layers when there is sparse infill, which
+    // either region may ask for: regions that share their walls make them with the settings of the one with the
+    // densest infill. make_perimeters() counts on no other setting being left out. Filament ids are one-based, while
+    // get_extruder_id() takes a zero-based one. A resolved region config holds no "Default" (0) id; one is taken as
+    // the first filament.
+    const auto nozzle_of = [&print](int filament_id) { return print.get_extruder_id(std::max(filament_id, 1) - 1); };
+    const bool inner_walls = config.wall_loops.value > 1
+        || (config.wall_loops.value == 1
+            && (has_alternate_extra_wall(config) || has_alternate_extra_wall(other_config)));
+    std::vector<size_t> wall_nozzles { nozzle_of(config.outer_wall_filament_id.value) };
+    if (inner_walls) {
+        const size_t inner_wall_nozzle = nozzle_of(config.inner_wall_filament_id.value);
+        if (inner_wall_nozzle != wall_nozzles.front())
+            wall_nozzles.push_back(inner_wall_nozzle);
+    }
+    // A nozzle's settings take a slot for each of its variants (Standard, High Flow), and which one a filament prints
+    // with, the nozzle grouping picks only after the walls are made, so every slot of a wall nozzle is compared.
+    // print_extruder_id holds the one-based nozzle of each slot. A nozzle without a slot of its own is read at slot 0
+    // once the nozzles are grouped. The slot at the nozzle's index is compared as well, even when it belongs to a
+    // variant of another nozzle: settings are read there before the nozzles are grouped, and the perimeter generator
+    // always reads the gap fill speed there.
+    const std::vector<int> &slot_nozzles = print.default_region_config().print_extruder_id.values;
+    std::vector<size_t>     wall_slots;
+    for (const size_t nozzle : wall_nozzles) {
+        const size_t slots_before = wall_slots.size();
+        for (size_t slot = 0; slot < slot_nozzles.size(); ++ slot)
+            if (slot_nozzles[slot] == int(nozzle) + 1)
+                wall_slots.push_back(slot);
+        if (wall_slots.size() == slots_before)
+            wall_slots.push_back(0);
+        wall_slots.push_back(nozzle);
+    }
+    const auto same_at_wall_nozzles = [&wall_slots](const auto &lhs, const auto &rhs) {
+        return std::all_of(wall_slots.begin(), wall_slots.end(),
+                           [&lhs, &rhs](size_t slot) { return lhs.get_at(slot) == rhs.get_at(slot); });
+    };
 
         return config.outer_wall_filament_id       == other_config.outer_wall_filament_id
 		&& config.inner_wall_filament_id       == other_config.inner_wall_filament_id
 		&& config.wall_loops                  == other_config.wall_loops
 		&& config.wall_sequence               == other_config.wall_sequence
 		&& config.is_infill_first             == other_config.is_infill_first
-		&& config.inner_wall_speed.get_at(print.get_extruder_id(config.outer_wall_filament_id)) == other_config.inner_wall_speed.get_at(print.get_extruder_id(config.outer_wall_filament_id))
-		&& config.outer_wall_speed.get_at(print.get_extruder_id(config.outer_wall_filament_id)) == other_config.outer_wall_speed.get_at(print.get_extruder_id(config.outer_wall_filament_id))
-		&& config.small_perimeter_speed.get_at(print.get_extruder_id(config.outer_wall_filament_id)) == other_config.small_perimeter_speed.get_at(print.get_extruder_id(config.outer_wall_filament_id))
-		&& config.small_support_perimeter_speed.get_at(print.get_extruder_id(config.outer_wall_filament_id)) == other_config.small_support_perimeter_speed.get_at(print.get_extruder_id(config.outer_wall_filament_id))
-        && config.gap_infill_speed.get_at(print.get_extruder_id(config.outer_wall_filament_id)) == other_config.gap_infill_speed.get_at(print.get_extruder_id(config.outer_wall_filament_id))
+		&& same_at_wall_nozzles(config.inner_wall_speed, other_config.inner_wall_speed)
+		&& same_at_wall_nozzles(config.outer_wall_speed, other_config.outer_wall_speed)
+		&& same_at_wall_nozzles(config.small_perimeter_speed, other_config.small_perimeter_speed)
+		&& same_at_wall_nozzles(config.small_support_perimeter_speed, other_config.small_support_perimeter_speed)
+        && same_at_wall_nozzles(config.gap_infill_speed, other_config.gap_infill_speed)
         // Overhang walls print at the bridge speed, and partly overhanging walls at the overhang speeds.
-        && config.bridge_speed.get_at(print.get_extruder_id(config.outer_wall_filament_id)) == other_config.bridge_speed.get_at(print.get_extruder_id(config.outer_wall_filament_id))
-        && config.enable_overhang_speed.get_at(print.get_extruder_id(config.outer_wall_filament_id)) == other_config.enable_overhang_speed.get_at(print.get_extruder_id(config.outer_wall_filament_id))
-        && config.overhang_1_4_speed.get_at(print.get_extruder_id(config.outer_wall_filament_id)) == other_config.overhang_1_4_speed.get_at(print.get_extruder_id(config.outer_wall_filament_id))
-        && config.overhang_2_4_speed.get_at(print.get_extruder_id(config.outer_wall_filament_id)) == other_config.overhang_2_4_speed.get_at(print.get_extruder_id(config.outer_wall_filament_id))
-        && config.overhang_3_4_speed.get_at(print.get_extruder_id(config.outer_wall_filament_id)) == other_config.overhang_3_4_speed.get_at(print.get_extruder_id(config.outer_wall_filament_id))
-        && config.overhang_4_4_speed.get_at(print.get_extruder_id(config.outer_wall_filament_id)) == other_config.overhang_4_4_speed.get_at(print.get_extruder_id(config.outer_wall_filament_id))
-        && config.slowdown_for_curled_perimeters.get_at(print.get_extruder_id(config.outer_wall_filament_id)) == other_config.slowdown_for_curled_perimeters.get_at(print.get_extruder_id(config.outer_wall_filament_id))
-		&& config.inner_wall_volumetric_flow.get_at(print.get_extruder_id(config.outer_wall_filament_id)) == other_config.inner_wall_volumetric_flow.get_at(print.get_extruder_id(config.outer_wall_filament_id))
-		&& config.outer_wall_volumetric_flow.get_at(print.get_extruder_id(config.outer_wall_filament_id)) == other_config.outer_wall_volumetric_flow.get_at(print.get_extruder_id(config.outer_wall_filament_id))
-		&& config.gap_infill_volumetric_flow.get_at(print.get_extruder_id(config.outer_wall_filament_id)) == other_config.gap_infill_volumetric_flow.get_at(print.get_extruder_id(config.outer_wall_filament_id))
-		&& config.bridge_volumetric_flow.get_at(print.get_extruder_id(config.outer_wall_filament_id)) == other_config.bridge_volumetric_flow.get_at(print.get_extruder_id(config.outer_wall_filament_id))
+        && same_at_wall_nozzles(config.bridge_speed, other_config.bridge_speed)
+        && same_at_wall_nozzles(config.enable_overhang_speed, other_config.enable_overhang_speed)
+        && same_at_wall_nozzles(config.overhang_1_4_speed, other_config.overhang_1_4_speed)
+        && same_at_wall_nozzles(config.overhang_2_4_speed, other_config.overhang_2_4_speed)
+        && same_at_wall_nozzles(config.overhang_3_4_speed, other_config.overhang_3_4_speed)
+        && same_at_wall_nozzles(config.overhang_4_4_speed, other_config.overhang_4_4_speed)
+        && same_at_wall_nozzles(config.slowdown_for_curled_perimeters, other_config.slowdown_for_curled_perimeters)
+		&& same_at_wall_nozzles(config.inner_wall_volumetric_flow, other_config.inner_wall_volumetric_flow)
+		&& same_at_wall_nozzles(config.outer_wall_volumetric_flow, other_config.outer_wall_volumetric_flow)
+		&& same_at_wall_nozzles(config.gap_infill_volumetric_flow, other_config.gap_infill_volumetric_flow)
+		&& same_at_wall_nozzles(config.bridge_volumetric_flow, other_config.bridge_volumetric_flow)
         && config.filter_out_gap_fill.value == other_config.filter_out_gap_fill.value
 		&& config.detect_overhang_wall                   == other_config.detect_overhang_wall
 		&& config.unsupported_wall_last                  == other_config.unsupported_wall_last
@@ -463,8 +509,13 @@ void Layer::make_perimeters()
 	        // find compatible regions
 	        LayerRegionPtrs layerms;
 	        layerms.push_back(*layerm);
+	        // Orca: A region joins a group only if it can share walls with each region in it, and a region already in
+	        // an earlier group stays there. is_perimeter_compatible() leaves out the inner wall's nozzle where no inner
+	        // wall prints, so a region may share walls with two regions that cannot share them with each other. In a
+	        // group with all three, the walls of one of the two could be generated with the settings of the other; in
+	        // both of their groups, the region would get its walls twice, or lose those it holds for the first group.
 	        for (LayerRegionPtrs::const_iterator it = layerm + 1; it != m_regions.end(); ++it)
-	            if (! (*it)->slices.empty()) {
+	            if (! (*it)->slices.empty() && ! done[it - m_regions.begin()]) {
 		            LayerRegion* other_layerm = *it;
 		            const PrintRegion &other_region = other_layerm->region();
                     // Per-part gradient tags a region with its owning ModelVolume; merging two
@@ -473,7 +524,18 @@ void Layer::make_perimeters()
                     // this is a no-op for every other configuration.
                     if (this_region.gradient_volume_id() != other_region.gradient_volume_id())
                         continue;
-                    if (is_perimeter_compatible(*m_object->print(), this_region, other_region))
+                    // Regions are compared for equality but for the inner wall's nozzle, which with one wall loop
+                    // counts only where either region has an extra wall. A member that agrees with the candidate on
+                    // the extra wall can share walls with it, as both can with the first region, so only the others
+                    // are checked in full.
+                    const bool single_wall_loop = other_region.config().wall_loops.value == 1;
+                    const bool extra_wall       = has_alternate_extra_wall(other_region.config());
+                    const auto can_share_walls  = [&](const LayerRegion *member) {
+                        return ! single_wall_loop || has_alternate_extra_wall(member->region().config()) == extra_wall
+                            || is_perimeter_compatible(*m_object->print(), member->region(), other_region);
+                    };
+                    if (is_perimeter_compatible(*m_object->print(), this_region, other_region)
+                        && std::all_of(layerms.begin() + 1, layerms.end(), can_share_walls))
                     {
                         clear_generated_extrusions(other_layerm);
                         layerms.push_back(other_layerm);

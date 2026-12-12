@@ -2,6 +2,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
+#include <catch2/generators/catch_generators_range.hpp>
 #include <catch2/catch_message.hpp>
 #include <catch2/matchers/catch_matchers.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
@@ -25,6 +26,7 @@
 #include "libslic3r/Point.hpp"
 #include "libslic3r/Polygon.hpp"
 #include "libslic3r/Polyline.hpp"
+#include "libslic3r/Surface.hpp"
 #include <limits>
 #include <string>
 #include <utility>
@@ -160,6 +162,265 @@ TEST_CASE("Regions with different overhang wall speeds get walls of their own", 
             value = ! value;
     CHECK(Layer::is_perimeter_compatible(print, PrintRegion(config), PrintRegion(config)));
     CHECK_FALSE(Layer::is_perimeter_compatible(print, PrintRegion(config), PrintRegion(changed)));
+}
+
+// On a printer with more than one nozzle, the wall settings are set per nozzle variant, and each wall prints at a
+// variant of the nozzle its filament is mapped to: the one the nozzle grouping picks after the walls are made. The
+// inner wall filament prints walls with more than one wall loop, and with an alternate extra wall added to a single
+// one, which either region may ask for. The perimeter generator reads the gap fill speed at the slot at the index of
+// a wall nozzle, which with variants may be a slot of another nozzle. A difference anywhere else does not keep two
+// regions from sharing their walls.
+TEST_CASE("Regions are compared by the settings of the nozzles that print their walls", "[Perimeters]")
+{
+    // The one-based nozzle of each filament: each on a nozzle of its own, in order and swapped.
+    const std::vector<int> filament_map   = GENERATE(values<std::vector<int>>({ { 1, 2 }, { 2, 1 } }));
+    const int              outer_filament = GENERATE(1, 2);
+    const int              inner_filament = GENERATE(1, 2);
+    // Whether the inner wall filament prints walls: with more than one wall loop, or with an alternate extra wall added
+    // to a single one on odd layers, which takes sparse infill, in either region: regions that share their walls make
+    // them with the settings of one of them. Added to no wall, the extra wall is the outer one. The perimeter generator
+    // takes the whole percent of the density: under 1%, it adds no extra wall.
+    const auto [wall_loops, alternate_extra_wall, other_alternate_extra_wall, sparse_infill_density, inner_walls] =
+        GENERATE(table<int, bool, bool, double, bool>({
+            { 1, false, false, 15., false },
+            { 3, false, false, 15., true },
+            { 1, true, true, 15., true },
+            { 1, true, false, 15., true },
+            { 1, false, true, 15., true },
+            { 1, true, true, 0., false },
+            { 1, true, true, 0.5, false },
+            { 0, true, true, 15., false },
+        }));
+    // The one-based nozzle that holds both a Standard and a High Flow variant, 0 for none.
+    const int hybrid_nozzle = GENERATE(0, 1, 2);
+    CAPTURE(filament_map, outer_filament, inner_filament, wall_loops, alternate_extra_wall, other_alternate_extra_wall,
+            sparse_infill_density, inner_walls, hybrid_nozzle);
+    // The one-based nozzle and the variant of each slot of the per-nozzle settings: a Standard slot per nozzle, and a
+    // High Flow one after it for the nozzle that holds both.
+    std::vector<int>         slot_nozzles { 1, 2 };
+    std::vector<std::string> slot_variants(2, "Direct Drive Standard");
+    std::vector<int>         volume_types(2, nvtStandard);
+    std::vector<std::string> nozzle_stats(2, "Standard#1");
+    std::vector<std::string> variant_lists(2, "Direct Drive Standard");
+    if (hybrid_nozzle > 0) {
+        slot_nozzles.insert(slot_nozzles.begin() + hybrid_nozzle, hybrid_nozzle);
+        slot_variants.insert(slot_variants.begin() + hybrid_nozzle, "Direct Drive High Flow");
+        volume_types[hybrid_nozzle - 1]  = nvtHybrid;
+        nozzle_stats[hybrid_nozzle - 1]  = "Standard#1|High Flow#1";
+        variant_lists[hybrid_nozzle - 1] = "Direct Drive Standard,Direct Drive High Flow";
+    }
+    DynamicPrintConfig two_nozzles = multifilament_config(2, {
+        { "nozzle_diameter",                "0.4,0.4" },
+        { "extruder_printable_height",      "0,0" },
+        { "single_extruder_multi_material", 0 },
+        { "filament_map_mode",              "Manual" },
+        { "enable_prime_tower",             0 },
+    });
+    two_nozzles.set_key_value("filament_map", new ConfigOptionInts(filament_map));
+    two_nozzles.option<ConfigOptionEnumsGeneric>("extruder_type", true)->values      = { etDirectDrive, etDirectDrive };
+    two_nozzles.option<ConfigOptionEnumsGeneric>("nozzle_volume_type", true)->values = volume_types;
+    two_nozzles.option<ConfigOptionStrings>("extruder_nozzle_stats", true)->values   = nozzle_stats;
+    two_nozzles.option<ConfigOptionStrings>("extruder_variant_list", true)->values   = variant_lists;
+    two_nozzles.option<ConfigOptionInts>("printer_extruder_id", true)->values         = slot_nozzles;
+    two_nozzles.option<ConfigOptionStrings>("printer_extruder_variant", true)->values = slot_variants;
+    two_nozzles.option<ConfigOptionInts>("print_extruder_id", true)->values           = slot_nozzles;
+    two_nozzles.option<ConfigOptionStrings>("print_extruder_variant", true)->values   = slot_variants;
+    size_flush_to_nozzles(two_nozzles);
+    Print print;
+    Model model;
+    init_print({ cube(20) }, print, model, two_nozzles);
+    REQUIRE(print.get_filament_maps() == filament_map);
+    REQUIRE(print.default_region_config().print_extruder_id.values == slot_nozzles);
+
+    const auto speeds = [](PrintRegionConfig &region_config, const std::string &speed) -> std::vector<double> & {
+        if (speed == "gap_infill_speed")
+            return region_config.gap_infill_speed.values;
+        return (speed == "outer_wall_speed" ? region_config.outer_wall_speed : region_config.inner_wall_speed).values;
+    };
+    PrintRegionConfig config = print.objects().front()->printing_region(0).config();
+    config.outer_wall_filament_id.value = outer_filament;
+    config.inner_wall_filament_id.value = inner_filament;
+    config.wall_loops.value             = wall_loops;
+    config.alternate_extra_wall.value   = alternate_extra_wall;
+    config.sparse_infill_density.value  = sparse_infill_density;
+    PrintRegionConfig other_config = config;
+    other_config.alternate_extra_wall.value = other_alternate_extra_wall;
+    const int outer_nozzle = filament_map[outer_filament - 1];
+    const int inner_nozzle = filament_map[inner_filament - 1];
+
+    for (const std::string speed : { "outer_wall_speed", "inner_wall_speed", "gap_infill_speed" }) {
+        CAPTURE(speed);
+        speeds(config, speed).assign(slot_nozzles.size(), 60.);
+        speeds(other_config, speed).assign(slot_nozzles.size(), 60.);
+        CHECK(Layer::is_perimeter_compatible(print, PrintRegion(config), PrintRegion(other_config)));
+        // Each slot of each nozzle.
+        for (size_t slot = 0; slot < slot_nozzles.size(); ++ slot) {
+            const int  nozzle       = slot_nozzles[slot];
+            const bool prints_walls = nozzle == outer_nozzle || (inner_walls && nozzle == inner_nozzle);
+            // The slot at the index of a wall nozzle, compared for the gap fill speed.
+            const bool at_wall_index = int(slot) + 1 == outer_nozzle || (inner_walls && int(slot) + 1 == inner_nozzle);
+            CAPTURE(slot, nozzle, prints_walls, at_wall_index);
+            PrintRegionConfig changed = other_config;
+            speeds(changed, speed)[slot] = 90.;
+            CHECK(Layer::is_perimeter_compatible(print, PrintRegion(config), PrintRegion(changed))
+                  == ! (prints_walls || at_wall_index));
+        }
+    }
+}
+
+// Slices a 30 x 30 x 4 mm box on two nozzles, a filament on each, with one wall loop, the outer wall on the first
+// nozzle and the inner wall on the second. Its part and the modifiers over x from 10 to 20 and from 20 past its side at
+// 30 get the settings in `regions` in turn.
+static void slice_three_regions(Print &print, Model &model, const std::vector<DynamicPrintConfig> &regions)
+{
+    DynamicPrintConfig config = multifilament_config(2, {
+        { "nozzle_diameter",                "0.4,0.4" },
+        { "printer_extruder_id",            "1,2" },
+        { "printer_extruder_variant",       "Direct Drive Standard;Direct Drive Standard" },
+        { "print_extruder_id",              "1,2" },
+        { "print_extruder_variant",         "Direct Drive Standard;Direct Drive Standard" },
+        { "extruder_printable_height",      "0,0" },
+        { "single_extruder_multi_material", 0 },
+        { "filament_map_mode",              "Manual" },
+        { "enable_prime_tower",             0 },
+        { "outer_wall_filament_id",         1 },
+        { "inner_wall_filament_id",         2 },
+        { "wall_loops",                     1 },
+        // 20 layers, with every wall loop on the top one too, so that the odd ones have the extra wall.
+        { "layer_height",                   0.2 },
+        { "initial_layer_print_height",     0.2 },
+        { "only_one_wall_top",              0 },
+    });
+    config.set_key_value("filament_map", new ConfigOptionInts({ 1, 2 }));
+    size_flush_to_nozzles(config);
+    config.apply(regions[0]);
+    init_print({ make_cube(30, 30, 4) }, print, model, config, nullptr, false);
+    for (size_t i = 1; i < regions.size(); ++ i) {
+        TriangleMesh modifier = make_cube(i == 1 ? 10 : 15, 40, 10);
+        modifier.translate(float(10 * i), -5, -2);
+        model.objects.front()->add_volume(std::move(modifier), ModelVolumeType::PARAMETER_MODIFIER, false)
+            ->config.apply(regions[i]);
+    }
+    print.apply(model, config);
+    print.process();
+}
+
+// Length of the walls one region holds inside the area of another, shrunk a little, so that the walls of a neighbour
+// along their shared side stay out.
+static double wall_length_inside(const LayerRegion &walls, const LayerRegion &area)
+{
+    const ExPolygons inside = offset_ex(to_expolygons(area.slices.surfaces), -scaled<float>(0.05));
+    REQUIRE(! inside.empty());
+    return total_length(intersection_pl(walls.perimeters.as_polylines(), inside));
+}
+
+// How many regions of the layer hold walls: one in each group of regions that share them.
+static int wall_groups(const Layer &layer)
+{
+    int groups = 0;
+    for (const LayerRegion *region : layer.regions())
+        groups += ! region->perimeters.empty();
+    return groups;
+}
+
+// Every order of the three regions over the part and its two modifiers.
+static const std::vector<std::vector<int>> region_orders = {
+    { 0, 1, 2 }, { 0, 2, 1 }, { 1, 0, 2 }, { 1, 2, 0 }, { 2, 0, 1 }, { 2, 1, 0 } };
+
+// Regression: walls are shared by groups of regions, each compared with the first region of its group. The inner wall's
+// nozzle counts only where an extra wall may print there, so a region could share walls with two that do not share them
+// with each other. It then joined the groups of both and got its walls twice, or lost the ones it held for the first
+// group, whose other region was left without walls.
+TEST_CASE("A region that can share walls with two regions that cannot share them with each other is walled once",
+          "[Perimeters][Regression]")
+{
+    // Region 0 has an extra wall on alternate layers, which prints at the inner wall's nozzle, and region 1 has another
+    // inner wall speed there. Region 2 shares walls with both: it has region 0's speed, and with region 1 there is no
+    // inner wall.
+    const std::vector<int> regions = GENERATE(from_range(region_orders));
+    // Region 2's infill. The walls of a group are generated in its region with the densest infill, the first on a tie,
+    // so with the densest one region 2 holds the walls of its group, which a second group cleared.
+    const int shared_infill = GENERATE(15, 20);
+    CAPTURE(regions, shared_infill);
+    const auto region_config = [shared_infill](int region) {
+        DynamicPrintConfig config;
+        config.set_deserialize_strict({ { "alternate_extra_wall",  region == 0 },
+                                        { "inner_wall_speed",      region == 1 ? "60,90" : "60,60" },
+                                        { "sparse_infill_density", region == 2 ? shared_infill : 15 } });
+        return config;
+    };
+    Print print;
+    Model model;
+    std::vector<DynamicPrintConfig> configs;
+    for (int region : regions)
+        configs.push_back(region_config(region));
+    slice_three_regions(print, model, configs);
+
+    // Each group keeps its walls in one of its regions, so the area of each region has the walls of exactly one.
+    // Region 2 shares them with one of the others.
+    for (const Layer *layer : print.objects().front()->layers()) {
+        REQUIRE(layer->regions().size() == 3);
+        CAPTURE(layer->print_z);
+        CHECK(wall_groups(*layer) == 2);
+        for (size_t i = 0; i < layer->regions().size(); ++ i) {
+            int walled_by = 0;
+            for (const LayerRegion *other : layer->regions())
+                walled_by += wall_length_inside(*other, *layer->regions()[i]) > scaled<double>(1.);
+            CAPTURE(i);
+            CHECK(walled_by == 1);
+        }
+    }
+}
+
+// Regression: a region joined a wall group if it could share walls with the first region of the group, though maybe not
+// with another one. Shared walls are generated with the settings of the region with the densest infill, so a region
+// lost its extra wall on alternate layers to a denser one with another speed at the inner wall's nozzle.
+TEST_CASE("A region joins a wall group only if it can share walls with each region of the group",
+          "[Perimeters][Regression]")
+{
+    // Region 0 has an extra wall on alternate layers, but not the whole percent of infill it takes, so it shares walls
+    // with both others. Region 1 has the densest infill, no extra wall and another inner wall speed. Region 2 has an
+    // extra wall and infill, so it cannot share walls with region 1.
+    const std::vector<int> regions       = GENERATE(from_range(region_orders));
+    const std::string      sparse_infill = GENERATE(as<std::string>{}, "0", "0.5");
+    CAPTURE(regions, sparse_infill);
+    const auto region_config = [&sparse_infill](int region) {
+        DynamicPrintConfig config;
+        config.set_deserialize_strict({
+            { "alternate_extra_wall",  region != 1 },
+            { "inner_wall_speed",      region == 1 ? "60,90" : "60,60" },
+            { "sparse_infill_density", region == 0 ? sparse_infill : std::string(region == 1 ? "20" : "15") } });
+        return config;
+    };
+    Print print;
+    Model model;
+    std::vector<DynamicPrintConfig> configs;
+    for (int region : regions)
+        configs.push_back(region_config(region));
+    slice_three_regions(print, model, configs);
+
+    // Region 2's area has the extra wall on each odd layer: about twice the walls of the even layer below.
+    const auto walls_of_region_2 = [&print](size_t layer_id) {
+        const Layer &layer  = *print.objects().front()->layers()[layer_id];
+        double       length = 0.;
+        for (const LayerRegion *area : layer.regions())
+            if (area->region().config().sparse_infill_density.value == 15.)
+                for (const LayerRegion *walls : layer.regions())
+                    length += wall_length_inside(*walls, *area);
+        return length;
+    };
+    const size_t layers = print.objects().front()->layers().size();
+    REQUIRE(layers > 2);
+    for (size_t layer_id = 1; layer_id < layers; layer_id += 2) {
+        CAPTURE(layer_id);
+        REQUIRE(walls_of_region_2(layer_id - 1) > 0.);
+        CHECK(walls_of_region_2(layer_id) > 1.5 * walls_of_region_2(layer_id - 1));
+    }
+    // Region 0 shares walls with one of the others.
+    for (const Layer *layer : print.objects().front()->layers()) {
+        CAPTURE(layer->print_z);
+        CHECK(wall_groups(*layer) == 2);
+    }
 }
 
 // The area every layer of the object keeps clear of the walls for gap fill and concentric infill.
