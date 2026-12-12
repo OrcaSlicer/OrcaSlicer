@@ -570,6 +570,9 @@ void Preset::normalize(DynamicPrintConfig &config)
             // Loaded the FFF Printer settings. Verify, that all extruder dependent values have enough values.
             config.set_num_extruders((unsigned int) n);
         }
+        // A project may hold more filaments than the printer has nozzles.
+        if (auto* filament_diameter = dynamic_cast<const ConfigOptionFloats*>(config.option("filament_diameter")))
+            n = std::max(n, filament_diameter->values.size());
     }
 
     if (config.option("filament_diameter") != nullptr) {

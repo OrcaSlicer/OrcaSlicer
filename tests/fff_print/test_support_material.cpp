@@ -18,6 +18,7 @@
 
 #include <cmath>
 #include <cstddef>
+#include <limits>
 #include "libslic3r/TriangleMesh.hpp"
 #include "libslic3r/PrintBase.hpp"
 #include "libslic3r/Model.hpp"
@@ -324,6 +325,58 @@ TEST_CASE("Top support interfaces keep clearance when clamped to the first layer
         if (entity->role() == erSupportMaterialInterface)
             entity->polygons_covered_by_width(footprint, 0.f);
     REQUIRE(intersection(footprint, to_polygons(object.layers()[1]->lslices)).empty());
+}
+
+TEST_CASE("A grid support column keeps its fill lines below a distant lower support", "[SupportMaterial][Regression]")
+{
+    // Two roofs on poles, 56 mm apart along Y: a low one and a high one. Below the low roof the support of a layer
+    // spans both, above it only the column under the high roof. The grid cells of the column must not move with
+    // the extents of the layer's support: its edge cells end 5 units past a fill line, and a cell that moved
+    // further than that loses the line.
+    TriangleMesh model     = make_cube(4, 4, 6);
+    TriangleMesh low_roof  = make_cube(16, 10, 1);  low_roof.translate(4, 0, 5);
+    TriangleMesh high_pole = make_cube(4, 4, 30);   high_pole.translate(0, 62, 0);
+    TriangleMesh high_roof = make_cube(16, 16, 1);  high_roof.translate(4, 56, 29);
+    for (const TriangleMesh *part : { &low_roof, &high_pole, &high_roof })
+        model.merge(*part);
+
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({
+        { "enable_support",                1 },
+        { "support_type",                  "normal(auto)" },
+        { "support_style",                 "grid" },
+        { "layer_height",                  0.16 },
+        { "support_line_width",            0.44 },
+        { "support_base_pattern_spacing",  2.5 },
+        { "independent_support_layer_height", false },
+    });
+    Print print;
+    Test::init_and_process_print({ model }, print, config);
+    const PrintObject &object = *print.objects().front();
+
+    const coord_t column_y_min = get_extents(object.layers().back()->lslices).min.y() - scaled<coord_t>(8.);
+    // Lowest fill line of the column under the high roof, per support layer.
+    auto lowest_column_line = [&object, column_y_min](double z_min, double z_max) {
+        std::set<coord_t> lowest;
+        for (const SupportLayer *layer : object.support_layers())
+            if (layer->print_z > z_min && layer->print_z < z_max) {
+                Points points;
+                layer->support_fills.collect_points(points);
+                coord_t y = std::numeric_limits<coord_t>::max();
+                for (const Point &pt : points)
+                    if (pt.y() > column_y_min)
+                        y = std::min(y, pt.y());
+                lowest.insert(y);
+            }
+        return lowest;
+    };
+    const std::set<coord_t> beside_low_support = lowest_column_line(1., 4.);
+    const std::set<coord_t> above_low_support  = lowest_column_line(8., 25.);
+    REQUIRE(beside_low_support.size() == 1);
+    REQUIRE(above_low_support.size() == 1);
+    REQUIRE(*above_low_support.begin() != std::numeric_limits<coord_t>::max());
+    // Up to 2 units for rounding. Before the fix the cells were 8 units apart.
+    CHECK(std::abs(*beside_low_support.begin() - *above_low_support.begin()) <= 2);
 }
 
 TEST_CASE("Three raft layers are created", "[SupportMaterial]")
