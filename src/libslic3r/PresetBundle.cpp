@@ -4844,6 +4844,7 @@ unsigned int PresetBundle::sync_ams_list(std::vector<std::pair<DynamicPrintConfi
     auto is_double_extruder = get_printer_extruder_count() == 2;
     std::vector<AmsInfo> ams_infos;
     int                  index = 0;
+    std::set<std::string> spoolman_exact_setting_presets;
     for (auto &entry : filament_ams_list) {
         auto & ams = entry.second;
         auto filament_id = ams.opt_string("filament_id", 0u);
@@ -4882,6 +4883,30 @@ unsigned int PresetBundle::sync_ams_list(std::vector<std::pair<DynamicPrintConfi
             }
             continue;
         }
+        // Spoolman may provide the cloud setting_id of an exact user preset.
+        // Resolve it before the unchanged-selection shortcut and normal filament_id lookup.
+        // This branch is intentionally skipped for color-only synchronization.
+        if (!color_only && !filament_id.empty()) {
+            auto setting_match = std::find_if(filaments.begin(), filaments.end(),
+                [&filament_id](const auto &f) {
+                    return f.is_visible && f.is_compatible &&
+                           !f.setting_id.empty() && f.setting_id == filament_id;
+                });
+
+            if (setting_match != filaments.end()) {
+                BOOST_LOG_TRIVIAL(info) << __FUNCTION__
+                    << ": matched exact user filament preset by setting_id: "
+                    << setting_match->name << " (" << filament_id << ")";
+
+                spoolman_exact_setting_presets.insert(setting_match->name);
+                ams_filament_presets.push_back(setting_match->name);
+                ams_filament_colors.push_back(filament_color);
+                ams_filament_color_types.push_back(filament_color_type);
+                ams_multi_color_filment.push_back(filament_multi_color);
+                continue;
+            }
+        }
+
         if (!filament_changed && this->filament_presets.size() > ams_filament_presets.size()) {
             ams_filament_presets.push_back(this->filament_presets[ams_filament_presets.size()]);
             ams_filament_colors.push_back(filament_color);
@@ -5034,7 +5059,9 @@ unsigned int PresetBundle::sync_ams_list(std::vector<std::pair<DynamicPrintConfi
     // A slot whose current preset is a compatible user preset for the filament the sync picked keeps
     // that preset and its overrides, so the sync updates the tray metadata only. User presets carry
     // their system parent's filament_id.
-    auto synced_preset_name = [this](const std::string &current_name, const std::string &ams_name) -> std::string {
+    auto synced_preset_name = [this, &spoolman_exact_setting_presets](const std::string &current_name, const std::string &ams_name) -> std::string {
+       if (spoolman_exact_setting_presets.find(ams_name) != spoolman_exact_setting_presets.end())
+           return ams_name;
         const Preset *current = filaments.find_preset(current_name, false);
         const Preset *synced  = filaments.find_preset(ams_name, false);
         return current && synced && !current->is_system && current->is_compatible &&
