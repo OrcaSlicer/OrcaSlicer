@@ -2107,6 +2107,8 @@ void UnsavedChangesDialog::on_sys_color_changed()
 {
     if (m_process_transfer && m_transfer_btn) {
         wxGetApp().UpdateDlgDarkUI(this);
+        for (auto *label : m_process_transfer->labels)
+            label->SetForegroundColour(wxGetApp().get_label_clr_default());
         update_transfer_checks();
     }
     //for (auto btn : { m_save_btn, m_transfer_btn, m_discard_btn } )
@@ -2927,7 +2929,7 @@ void UnsavedChangesDialog::refresh_transfer_rows()
         m_all_checks.front().second.push_back(std::get<0>(option));
     for (const auto &[box, cells] : m_all_checks)
         box->Show(cells.size() > 1);
-    wxGetApp().UpdateDlgDarkUI(this);
+    on_sys_color_changed();
     update_all_checks();
     m_scrolledWindow->FitInside();
     m_scrolledWindow->Scroll(0, 0);
@@ -2951,10 +2953,13 @@ void UnsavedChangesDialog::update_transfer_checks()
     }
     const auto incoming = transfer_colour();
     const auto neutral = wxGetApp().get_label_clr_default();
-    for (auto *label : t.labels)
-        label->SetForegroundColour(neutral);
-    for (const auto &[box, value] : t.values)
-        value->SetForegroundColour(box->GetValue() ? incoming : neutral);
+    for (const auto &[box, value] : t.values) {
+        const auto colour = box->GetValue() ? incoming : neutral;
+        if (value->GetForegroundColour() != colour) {
+            value->SetForegroundColour(colour);
+            value->Refresh();
+        }
+    }
     m_action_line->SetForegroundColour(incoming);
     t.show_differences->SetValue(t.show_saved);
     t.show_differences->Show(!t.differences.system_default_options.empty());
