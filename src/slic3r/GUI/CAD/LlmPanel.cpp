@@ -84,11 +84,11 @@ bool is_read_only(const std::string& n)
 }
 } // namespace
 
-LlmPanel::LlmPanel(wxWindow* parent, std::function<size_t()> undo_depth, std::function<void(size_t)> drop_undo_to, std::function<void()> undo_turn)
+LlmPanel::LlmPanel(wxWindow* parent, std::function<void()> begin_turn, std::function<size_t()> end_turn, std::function<void()> undo_turn)
     : wxPanel(parent, wxID_ANY)
     , m_fg(StateColor::darkModeColorFor(wxColour("#262E30")))
-    , m_undo_depth(std::move(undo_depth))
-    , m_drop_undo_to(std::move(drop_undo_to))
+    , m_begin_turn(std::move(begin_turn))
+    , m_end_turn(std::move(end_turn))
     , m_undo_turn(std::move(undo_turn))
 {
     m_log = new wxTextCtrl(this, wxID_ANY, wxString(), wxDefaultPosition, wxSize(FromDIP(320), FromDIP(200)),
@@ -457,7 +457,7 @@ void LlmPanel::send()
     if (text.IsEmpty()) return;
     m_input->Clear();
     append(text, LlmLineKind::User);
-    m_undo_at_start = m_undo_depth();
+    if (m_begin_turn) m_begin_turn();
     m_turn = LlmTurnStats();
     m_result->Hide();
     show_examples(false);
@@ -493,14 +493,14 @@ void LlmPanel::send()
         },
         [this, alive](bool ok, const std::string& err) {
             if (alive.expired() || !*alive.lock()) return;
-            // One turn = one undo step: keep the snapshot taken before the turn's first edit, drop the rest.
-            if (m_undo_depth() > m_undo_at_start + 1) m_drop_undo_to(m_undo_at_start + 1);
+            // One turn = one undo step: the document keeps the snapshot taken before the turn's first edit and drops the rest.
+            const size_t steps = m_end_turn ? m_end_turn() : 0;
             if (!ok) append(wxString::FromUTF8(err) + "\n", LlmLineKind::Error);
             append("\n", LlmLineKind::Reply);
             m_run.reset();
             set_busy(false);
             BOOST_LOG_TRIVIAL(info) << "Assistant turn: " << m_turn.summary();
-            if (m_undo_depth() > m_undo_at_start) {   // agy streams no tool events, so the undo stack is the source of truth
+            if (steps > 0) {   // agy streams no tool events, so what the document counted is the source of truth
                 const int changes = m_turn.edits + m_turn.creates + m_turn.wipes;
                 wxString  text    = changes > 0 ? wxString::Format(_L("%d changes in this turn"), changes) : _L("This turn changed the design");
                 // The telemetry: a delete followed by creates means the part was drawn again instead of edited.

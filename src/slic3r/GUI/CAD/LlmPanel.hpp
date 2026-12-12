@@ -31,9 +31,9 @@ namespace Slic3r { namespace GUI {
 class LlmPanel : public wxPanel
 {
 public:
-    // `undo_depth` / `drop_undo_to` let a turn's edits collapse into ONE undo step (the document's snapshot stack).
-    // `undo_turn` takes back the last undo step, which after a turn is the whole turn.
-    LlmPanel(wxWindow* parent, std::function<size_t()> undo_depth, std::function<void(size_t)> drop_undo_to, std::function<void()> undo_turn);
+    // `begin_turn` / `end_turn` bracket a turn's edits so that they are ONE undo step (the document's begin_group / end_group); `end_turn`
+    // returns how many edits the turn made. `undo_turn` takes back the last undo step, which after a turn is the whole turn.
+    LlmPanel(wxWindow* parent, std::function<void()> begin_turn, std::function<size_t()> end_turn, std::function<void()> undo_turn);
     ~LlmPanel() override;
 
     void focus_input();
@@ -77,12 +77,11 @@ private:
     std::vector<LlmLine> m_hist;           // what the log shows, so that it can be drawn again
     wxColour      m_fg;                  // body text colour of a reply
 
-    std::function<size_t()>     m_undo_depth;
-    std::function<void(size_t)> m_drop_undo_to;
+    std::function<void()>       m_begin_turn;
+    std::function<size_t()>     m_end_turn;
     std::function<void()>       m_undo_turn;
     std::shared_ptr<LlmAgentRun> m_run;
     std::string  m_session_id;
-    size_t       m_undo_at_start = 0;
     bool         m_busy          = false;
     // Callbacks outlive the panel only as long as this flag: a turn that finishes after the panel is gone does nothing.
     std::shared_ptr<bool> m_alive = std::make_shared<bool>(true);
