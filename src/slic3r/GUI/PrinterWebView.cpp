@@ -261,6 +261,16 @@ void PrinterWebView::load_url(wxString& url, wxString apikey)
     UpdateState();
 }
 
+void PrinterWebView::unload()
+{
+    m_url.clear();
+    m_url_deferred.clear();
+    m_apikey.clear();
+    m_apikey_sent = false;
+    m_url_loaded  = false;
+    m_browser->LoadURL("about:blank");
+}
+
 void PrinterWebView::load_agent_url(const wxString& url)
 {
     if (url == m_url)

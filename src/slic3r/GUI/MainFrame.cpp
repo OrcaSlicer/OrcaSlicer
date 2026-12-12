@@ -1835,7 +1835,9 @@ void MainFrame::show_device(bool should_use_native) {
 #endif // _MSW_DARK_MODE
 
     } else {
-        if (m_printer_view_page->in_book()) {
+        // Orca: a printer that disables its Device tab gets no Device tab at all.
+        const bool device_tab_disabled = wxGetApp().preset_bundle != nullptr && wxGetApp().preset_bundle->device_tab_disabled();
+        if (m_printer_view_page->in_book() && !device_tab_disabled) {
             fit_tab_labels(); // ORCA on printer change - same button layout
             return;
         }
@@ -1851,9 +1853,14 @@ void MainFrame::show_device(bool should_use_native) {
             m_monitor_page->Show(false);
             m_tabpanel->RemovePage(idx);
         }
-        m_printer_view_page->Show(false);
-        m_tabpanel->InsertPage(m_tabpanel->PositionAfter({TAB_ID_PREVIEW}), TAB_ID_MONITOR, m_printer_view_page,
-                               _L("Device"), "tab_monitor_active");
+        if (!device_tab_disabled) {
+            m_printer_view_page->Show(false);
+            m_tabpanel->InsertPage(m_tabpanel->PositionAfter({TAB_ID_PREVIEW}), TAB_ID_MONITOR, m_printer_view_page,
+                                   _L("Device"), "tab_monitor_active");
+        } else if ((idx = m_tabpanel->FindPage(m_printer_view_page)) != wxNOT_FOUND) {
+            m_printer_view_page->Show(false);
+            m_tabpanel->RemovePage(idx);
+        }
     }
     fit_tab_labels(); // ORCA on printer change
     m_plugin_pages->relayout(); // re-sync plugin tabs against the native tabs just mutated above
@@ -4912,8 +4919,13 @@ void MainFrame::set_printer_url(wxString url, wxString apikey)
 {
     m_printer_url = std::move(url);
     m_printer_api_key = std::move(apikey);
-    if (PrinterWebView* view = PrinterWebView::if_built())
-        view->load_url(m_printer_url, m_printer_api_key);
+    // Orca: an empty url, sent for a printer that disables its Device tab, unloads the page.
+    if (PrinterWebView* view = PrinterWebView::if_built()) {
+        if (m_printer_url.empty())
+            view->unload();
+        else
+            view->load_url(m_printer_url, m_printer_api_key);
+    }
 }
 
 void MainFrame::refresh_printer_url()
@@ -4926,6 +4938,9 @@ void MainFrame::refresh_printer_url()
 
     PresetBundle &preset_bundle = *wxGetApp().preset_bundle;
     if (preset_bundle.use_bbl_device_tab())
+        return;
+    // Orca: the Sidebar unloaded the page of a printer that disables its Device tab.
+    if (preset_bundle.device_tab_disabled())
         return;
 
     auto     cfg = preset_bundle.printers.get_edited_preset().config;
