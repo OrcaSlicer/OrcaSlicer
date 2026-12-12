@@ -3149,7 +3149,35 @@ PluginManager::ScriptLaunchResult PluginManager::launch_script_capability(const 
     return launch;
 }
 
-void PluginManager::dispatch_lifecycle_event(LifecycleEvent evt, const LifecycleEventContext& ctx) {
+std::string PluginManager::open_request_plugin_key(const std::string& package) const
+{
+    std::string key;
+    for (const PluginDescriptor& descriptor : get_plugin_descriptors()) {
+        if (!descriptor.enabled || descriptor.entry_package != package)
+            continue;
+        if (!key.empty())
+            return {}; // A package must resolve to exactly one enabled plugin.
+        key = descriptor.plugin_key;
+    }
+    return key;
+}
+
+bool PluginManager::dispatch_open_request(const std::string& plugin_key, const std::string& request)
+{
+    if (plugin_key.empty())
+        return false;
+    const auto capabilities = get_plugin_capabilities(plugin_key);
+    if (std::none_of(capabilities.begin(), capabilities.end(), [](const auto& cap) { return cap && cap->is_enabled(); }))
+        return false;
+
+    LifecycleEventContext context;
+    context.name = request;
+    dispatch_lifecycle_event(LifecycleEvent::PluginOpenRequested, context, plugin_key);
+    return true;
+}
+
+void PluginManager::dispatch_lifecycle_event(LifecycleEvent evt, const LifecycleEventContext& ctx,
+                                             const std::string& plugin_key) {
     const auto is_canceled = [&ctx]() {
         return ctx.cancellation_check && ctx.cancellation_check();
     };
@@ -3157,7 +3185,7 @@ void PluginManager::dispatch_lifecycle_event(LifecycleEvent evt, const Lifecycle
     if (is_canceled())
         return;
 
-    for (const auto& cap : get_plugin_capabilities()) {
+    for (const auto& cap : get_plugin_capabilities(plugin_key)) {
         if (!cap || !cap->is_enabled()) continue;
         if (is_canceled())
             break;

@@ -29,6 +29,7 @@
 #include "slic3r/Utils/CloudProvider.hpp"
 #include "libslic3r/Point.hpp"
 
+#include <map>
 #include <vector>
 #include <utility>
 #include <wx/app.h>
@@ -281,6 +282,8 @@ public:
 private:
     bool            m_initialized { false };
     bool            m_post_initialized { false };
+    std::map<std::string, std::string> m_pending_plugin_open_requests;
+    void finish_plugin_open_request(const std::string& plugin_key, const std::string& request);
     bool            m_app_conf_exists{ false };
     EAppMode        m_app_mode{ EAppMode::Editor };
     bool            m_is_recreating_gui{ false };
