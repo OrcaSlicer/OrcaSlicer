@@ -3,8 +3,13 @@
 #include <catch2/generators/catch_generators.hpp>
 
 #include <string>
+#include <vector>
 
 #include <nlohmann/json.hpp>
+
+#include "libslic3r/Config.hpp"
+#include "libslic3r/Preset.hpp"
+#include "libslic3r/PrintConfig.hpp"
 
 #include "slic3r/Utils/QidiPrinterAgent.hpp"
 #include "slic3r/Utils/bambu_networking.hpp"
@@ -136,4 +141,92 @@ TEST_CASE("A Box slot's filament name does not match a preset for a different ma
     // The slot's name and type disagree, so the preset with that name is for another material.
     CHECK_FALSE(QidiPrinterAgent::preset_matches_slot("QIDI PETG Tough @Qidi X-Max 4 0.4 nozzle", "PETG", "QIDI PETG Tough", "PLA"));
     CHECK_FALSE(QidiPrinterAgent::preset_matches_slot("QIDI PETG Tough", "PETG", "QIDI PETG Tough", ""));
+}
+
+TEST_CASE("The external spool's filament is read from the controller's extra object", "[QidiPrinterAgent]")
+{
+    // As a Q2 on firmware that stores the external spool as slot16 reports it
+    const auto status = nlohmann::json::parse(R"({"multi_color_controller": {"extra": {"identity": "external",
+        "filament_info": {"filament_id": "QFB54", "filament_str": "ABS Rapido", "filament_type": "ABS",
+                          "color_rgb_str": ["#060606"], "vendor_str": "QIDI", "min_temp": 240, "max_temp": 280}}}})");
+
+    QidiPrinterAgent::ExternalSpool spool;
+    REQUIRE(QidiPrinterAgent::parse_external_spool(status, spool));
+    CHECK(spool.name == "QIDI ABS Rapido");
+    CHECK(spool.type == "ABS");
+    CHECK(spool.colors == std::vector<std::string>{"#060606"});
+}
+
+TEST_CASE("An external spool without a vendor or product keeps its type but no name", "[QidiPrinterAgent]")
+{
+    const auto status = nlohmann::json::parse(R"({"multi_color_controller": {"extra": {
+        "filament_info": {"filament_type": "PETG", "vendor_str": "", "filament_str": "PETG Tough", "color_rgb_str": []}}}})");
+
+    QidiPrinterAgent::ExternalSpool spool;
+    REQUIRE(QidiPrinterAgent::parse_external_spool(status, spool));
+    CHECK(spool.name.empty());
+    CHECK(spool.type == "PETG");
+    CHECK(spool.colors.empty());
+}
+
+TEST_CASE("No external spool is read when the printer reports no material for it", "[QidiPrinterAgent]")
+{
+    const std::string status = GENERATE(as<std::string>{},
+                                        R"({})",                                                          // older firmware
+                                        R"({"multi_color_controller": {"extra": {}}})",                    // no filament info
+                                        R"({"multi_color_controller": {"extra": {"filament_info": []}}})", // not an object
+                                        R"({"multi_color_controller": {"extra": {"filament_info": {"filament_type": " "}}}})",
+                                        R"({"multi_color_controller": {"extra": {"filament_info": {"filament_type": 3}}}})");
+    CAPTURE(status);
+
+    QidiPrinterAgent::ExternalSpool spool;
+    CHECK_FALSE(QidiPrinterAgent::parse_external_spool(nlohmann::json::parse(status), spool));
+}
+
+namespace {
+
+struct FilamentSpec
+{
+    const char* name;
+    const char* filament_id;
+    const char* filament_type;
+};
+
+// A standalone collection of visible, compatible system base filament presets
+struct FilamentPresets : public PresetCollection
+{
+    explicit FilamentPresets(const std::vector<FilamentSpec>& specs)
+        : PresetCollection(Preset::TYPE_FILAMENT, Preset::filament_options(), static_cast<const PrintRegionConfig&>(FullPrintConfig::defaults()))
+    {
+        for (const FilamentSpec& spec : specs) {
+            DynamicPrintConfig config(default_preset().config);
+            config.option<ConfigOptionStrings>("filament_type", true)->values = {spec.filament_type};
+            load_preset(std::string(), spec.name, config, /*select=*/false);
+        }
+        // A second pass, as load_preset() keeps the presets sorted and moves earlier ones
+        for (const FilamentSpec& spec : specs) {
+            Preset* preset        = find_preset(spec.name);
+            preset->filament_id   = spec.filament_id;
+            preset->is_system     = true;
+            preset->is_default    = false;
+            preset->is_visible    = true;
+            preset->is_compatible = true;
+        }
+    }
+};
+
+} // namespace
+
+TEST_CASE("A spool's carbon-fiber type picks a carbon-fiber preset over one of its plain material", "[QidiPrinterAgent]")
+{
+    // normalize_filament_type turns "PETG-CF" into "PETG" and "PA-CF" into "PA"
+    const auto [plain, carbon_fiber] = GENERATE(table<const char*, const char*>({{"PETG", "PETG-CF"}, {"PA", "PA-CF"}}));
+    const FilamentPresets filaments({{"Plain", "PLAIN", plain}, {"Carbon fiber", "CARBON-FIBER", carbon_fiber}});
+    CHECK(QidiPrinterAgent::find_filament_id(filaments, "", carbon_fiber, plain, "") == "CARBON-FIBER");
+}
+
+TEST_CASE("A spool type with no preset of its own picks a preset of its normalized type", "[QidiPrinterAgent]")
+{
+    const FilamentPresets filaments({{"Plain", "PLAIN", "PETG"}});
+    CHECK(QidiPrinterAgent::find_filament_id(filaments, "", "PETG-HF", "PETG", "") == "PLAIN");
 }

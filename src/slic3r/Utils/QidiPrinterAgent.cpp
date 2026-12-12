@@ -17,6 +17,7 @@
 #include <cctype>
 #include "libslic3r/Preset.hpp"
 #include <map>
+#include <optional>
 #include <sstream>
 #include <string>
 #include <utility>
@@ -91,11 +92,12 @@ bool QidiPrinterAgent::fetch_filament_info(std::string dev_id, FilamentSyncMode 
     }
 
     // 3. Fetch slot info and build AmsTrayData directly
-    std::vector<AmsTrayData> trays;
-    int                      box_count = 0;
-    bool                     slots_ok  = false;
+    std::vector<AmsTrayData>   trays;
+    std::optional<AmsTrayData> external_spool;
+    int                        box_count = 0;
+    bool                       slots_ok  = false;
     try {
-        slots_ok = fetch_slot_info(device_info.base_url, device_info.api_key, dict, series_id, trays, box_count, error);
+        slots_ok = fetch_slot_info(device_info.base_url, device_info.api_key, dict, series_id, trays, external_spool, box_count, error);
     } catch (const nlohmann::json::exception& e) {
         // A slot value of an unexpected type fails the sync instead of escaping to the UI
         error = e.what();
@@ -106,7 +108,7 @@ bool QidiPrinterAgent::fetch_filament_info(std::string dev_id, FilamentSyncMode 
     }
 
     // 4. Build the AMS payload
-    build_ams_payload(box_count, box_count * 4 - 1, trays);
+    build_ams_payload(box_count, box_count * 4 - 1, trays, external_spool ? &*external_spool : nullptr);
     return true;
 }
 
@@ -185,15 +187,16 @@ nlohmann::json QidiPrinterAgent::print_start_request(const PrintParams& params, 
     return request;
 }
 
-bool QidiPrinterAgent::fetch_slot_info(const std::string&        base_url,
-                                       const std::string&        api_key,
-                                       const QidiFilamentDict&   dict,
-                                       const std::string&        series_id,
-                                       std::vector<AmsTrayData>& trays,
-                                       int&                      box_count,
-                                       std::string&              error)
+bool QidiPrinterAgent::fetch_slot_info(const std::string&          base_url,
+                                       const std::string&          api_key,
+                                       const QidiFilamentDict&     dict,
+                                       const std::string&          series_id,
+                                       std::vector<AmsTrayData>&   trays,
+                                       std::optional<AmsTrayData>& external_spool,
+                                       int&                        box_count,
+                                       std::string&                error)
 {
-    std::string url = join_url(base_url, "/printer/objects/query?save_variables=variables&multi_color_controller=box");
+    std::string url = join_url(base_url, "/printer/objects/query?save_variables=variables&multi_color_controller=box,extra");
     for (int i = 0; i < 16; ++i) {
         url += "&box_stepper%20slot" + std::to_string(i) + "=runout_button";
     }
@@ -312,22 +315,9 @@ bool QidiPrinterAgent::fetch_slot_info(const std::string&        base_url,
                 if (!vendor.empty() && !product.empty())
                     box_filament_name = vendor + " " + product; // e.g. "QIDI PETG Tough"
             }
-            tray.tray_type = normalize_filament_type(filament_name);
-
-            // Try the preset named after the slot's filament, then the Qidi-specific setting ID; fall back to visible preset by type
-            std::string setting_id = build_setting_id(filament_type, vendor_type, tray.tray_type);
-            auto* bundle = GUI::wxGetApp().preset_bundle;
-            if (!bundle) {
-                tray.tray_info_idx = setting_id;
-            } else if (auto id = find_filament_id_by_name(bundle->filaments, box_filament_name, box_filament_type); !id.empty()) {
-                tray.tray_info_idx = id;
-            } else if (!setting_id.empty() && has_visible_base_preset(bundle->filaments, setting_id)) {
-                tray.tray_info_idx = setting_id;
-            } else {
-                tray.tray_info_idx = bundle->filaments.filament_id_by_type(tray.tray_type);
-                if (tray.tray_info_idx.empty())
-                    tray.tray_info_idx = map_filament_type_to_generic_id(tray.tray_type);
-            }
+            tray.tray_type     = normalize_filament_type(filament_name);
+            tray.tray_info_idx = resolve_filament_id(box_filament_name, box_filament_type, tray.tray_type,
+                                                     build_setting_id(filament_type, vendor_type, tray.tray_type));
 
             // Look up color from dictionary
             auto color_it = dict.colors.find(color_index);
@@ -343,7 +333,79 @@ bool QidiPrinterAgent::fetch_slot_info(const std::string&        base_url,
         trays.push_back(tray);
     }
 
+    // Newer firmware reports the external spool in multi_color_controller's "extra" object; older firmware has
+    // none, and its external spool is left as it was
+    external_spool.reset();
+    if (status.contains(nlohmann::json::json_pointer("/multi_color_controller/extra"))) {
+        AmsTrayData   spool;
+        ExternalSpool info;
+        spool.has_filament = parse_external_spool(status, info);
+        if (spool.has_filament) {
+            spool.tray_type     = normalize_filament_type(info.type);
+            spool.tray_info_idx = resolve_filament_id(info.name, info.type, spool.tray_type, "");
+            spool.tray_color    = info.colors.empty() ? "FFFFFFFF" : info.colors.front();
+            if (info.colors.size() > 1)
+                spool.tray_colors = info.colors;
+        }
+        external_spool = spool;
+    }
+
     return true;
+}
+
+bool QidiPrinterAgent::parse_external_spool(const nlohmann::json& status, ExternalSpool& spool)
+{
+    const nlohmann::json::json_pointer info_ptr("/multi_color_controller/extra/filament_info");
+    if (!status.contains(info_ptr) || !status[info_ptr].is_object())
+        return false;
+    const auto& info  = status[info_ptr];
+    auto        field = [&](const char* key) {
+        return info.contains(key) && info[key].is_string() ? boost::trim_copy(info[key].get<std::string>()) : std::string();
+    };
+
+    spool      = ExternalSpool{};
+    spool.type = field("filament_type");
+    if (spool.type.empty())
+        return false;
+    const std::string vendor  = field("vendor_str");
+    const std::string product = field("filament_str");
+    if (!vendor.empty() && !product.empty())
+        spool.name = vendor + " " + product;
+    if (info.contains("color_rgb_str") && info["color_rgb_str"].is_array()) {
+        for (const auto& color : info["color_rgb_str"])
+            if (color.is_string() && !color.get<std::string>().empty())
+                spool.colors.push_back(color.get<std::string>());
+    }
+    return true;
+}
+
+std::string QidiPrinterAgent::resolve_filament_id(const std::string& filament_name,
+                                                  const std::string& raw_type,
+                                                  const std::string& type,
+                                                  const std::string& setting_id) const
+{
+    auto* bundle = GUI::wxGetApp().preset_bundle;
+    if (!bundle)
+        return setting_id;
+    const std::string id = find_filament_id(bundle->filaments, filament_name, raw_type, type, setting_id);
+    return id.empty() ? map_filament_type_to_generic_id(type) : id;
+}
+
+std::string QidiPrinterAgent::find_filament_id(const PresetCollection& filaments,
+                                               const std::string&      filament_name,
+                                               const std::string&      raw_type,
+                                               const std::string&      type,
+                                               const std::string&      setting_id)
+{
+    if (auto id = find_filament_id_by_name(filaments, filament_name, raw_type); !id.empty())
+        return id;
+    if (!setting_id.empty() && has_visible_base_preset(filaments, setting_id))
+        return setting_id;
+    // The raw type first, so a "PETG-CF" spool picks a carbon-fiber preset over a plain PETG one
+    if (!raw_type.empty())
+        if (auto id = filaments.filament_id_by_type(raw_type); !id.empty())
+            return id;
+    return filaments.filament_id_by_type(type);
 }
 
 bool QidiPrinterAgent::fetch_filament_dict(const std::string& base_url,
