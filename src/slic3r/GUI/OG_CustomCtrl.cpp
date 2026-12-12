@@ -361,7 +361,7 @@ void OG_CustomCtrl::OnPaint(wxPaintEvent&)
 
     wxPaintDC dc(this);
 
-    wxCoord h_pos = get_title_width() * m_em_unit + 4; // ORCA Align label with group title. StaticLine.cpp uses 18px for icon 5px for spacing. Spacing doesnt scales on messureSize()
+    wxCoord h_pos = row_start_x(); // ORCA Align label with group title. StaticLine.cpp uses 18px for icon 5px for spacing. Spacing doesnt scales on messureSize()
     wxCoord v_pos = 0;
     // BBS: new layout
     if (!GetLabel().IsEmpty()) {
@@ -391,13 +391,15 @@ void OG_CustomCtrl::OnMotion(wxMouseEvent& event)
 
     bool suppress_hyperlinks = false;
 
+    wxCoord top = 0;
     for (CtrlLine& line : ctrl_lines) {
         // A line that is not drawn or draws no toggle must drop its hover flag: its box is not
         // repainted, so a stale one would keep the toggle looking hovered.
         line.is_row_toggle_hover = line.is_visible && line.row_toggle() != nullptr &&
-                                   is_point_in_rect(pos, line.rect_row_toggle);
+                                   is_point_in_rect(pos, line.row_toggle_rect(top));
 
         if (!line.is_visible) continue;
+        top += line.height;
         line.is_focused = is_point_in_rect(pos, line.rect_label);
         // The first label or act-slot hit supplies the tooltip; keep walking only to settle every
         // line's hover and focus state in this same pass.
@@ -486,11 +488,14 @@ void OG_CustomCtrl::OnLeftDown(wxMouseEvent& event)
 {
     const wxPoint pos = event.GetLogicalPosition(wxClientDC(this));
 
+    wxCoord top = 0;
     for (const CtrlLine& line : ctrl_lines) {
         if (!line.is_visible) continue;
+        const wxCoord line_top = top;
+        top += line.height;
         if (line.launch_browser())
             return;
-        if (RowToggle* toggle = line.row_toggle(); toggle != nullptr && is_point_in_rect(pos, line.rect_row_toggle)) {
+        if (RowToggle* toggle = line.row_toggle(); toggle != nullptr && is_point_in_rect(pos, line.row_toggle_rect(line_top))) {
             if (toggle->enabled) {
                 toggle->checked = !toggle->checked;
                 if (toggle->on_change)
@@ -1166,6 +1171,15 @@ wxPoint OG_CustomCtrl::CtrlLine::draw_act_bmps(wxDC& dc, wxPoint pos, const wxBi
     return wxPoint(h_pos, v_pos);
 }
 
+// Paint, pointer input and inspection use the same logical bounds, including before the
+// scrolled group first receives a paint event.
+wxRect OG_CustomCtrl::CtrlLine::row_toggle_rect(wxCoord top) const
+{
+    ctrl->init_row_toggle_bitmaps();
+    const wxSize size = get_bitmap_size(ctrl->m_bmp_check_on.bmp());
+    return wxRect(ctrl->row_start_x(), top + lround((height - size.GetHeight()) / 2), size.GetWidth(), size.GetHeight());
+}
+
 // Paints the opt-in row toggle, using the same bitmaps ::CheckBox uses. Returns the x the
 // following columns continue from.
 wxPoint OG_CustomCtrl::CtrlLine::draw_row_toggle(wxDC& dc, wxPoint pos)
@@ -1174,7 +1188,7 @@ wxPoint OG_CustomCtrl::CtrlLine::draw_row_toggle(wxDC& dc, wxPoint pos)
     if (toggle == nullptr)
         return pos;
 
-    ctrl->init_row_toggle_bitmaps();
+    const wxRect rect = row_toggle_rect(pos.y);
     const ScalableBitmap* bmp = nullptr;
     if (!toggle->enabled)
         bmp = toggle->checked ? &ctrl->m_bmp_check_on_disabled : &ctrl->m_bmp_check_off_disabled;
@@ -1185,16 +1199,8 @@ wxPoint OG_CustomCtrl::CtrlLine::draw_row_toggle(wxDC& dc, wxPoint pos)
 
     // Same vertical centring draw_act_bmps uses for the undo icon. The toggle's own gap sits
     // between the box and whatever it shares the row with.
-    const int     gap    = ctrl->toggle_gap();
-    const wxSize  bmp_sz = get_bitmap_size(bmp->bmp());
-    const wxCoord v_pos  = pos.y + lround((height - bmp_sz.GetHeight()) / 2);
-    rect_row_toggle      = wxRect(pos.x, v_pos, bmp_sz.GetWidth(), bmp_sz.GetHeight());
-
-    dc.DrawBitmap(bmp->bmp(), pos.x, v_pos);
-
-    // Keep the following columns where get_pos() reserves them: the drawn box's width, then the
-    // control's gap and the toggle's gap.
-    return wxPoint(pos.x + bmp_sz.GetWidth() + ctrl->m_h_gap + gap, pos.y);
+    dc.DrawBitmap(bmp->bmp(), rect.x, rect.y);
+    return wxPoint(rect.x + rect.width + ctrl->m_h_gap + ctrl->toggle_gap(), pos.y);
 }
 
 void OG_CustomCtrl::init_row_toggle_bitmaps()
@@ -1226,12 +1232,17 @@ static std::string row_toggle_name(const Line &line)
 std::vector<CustomHitTargets::Target> OG_CustomCtrl::hit_targets() const
 {
     std::vector<Target> out;
+    wxCoord top = 0;
     for (const CtrlLine &line : ctrl_lines) {
         // A row the tab's rule hides is not shown, so a tool cannot reach what it cannot see.
-        const RowToggle *toggle = line.is_visible ? line.row_toggle() : nullptr;
-        if (toggle == nullptr || line.rect_row_toggle.IsEmpty())
+        if (!line.is_visible)
             continue;
-        out.push_back(Target{row_toggle_name(line.og_line), line.og_line.label, line.rect_row_toggle, toggle->checked,
+        const wxCoord line_top = top;
+        top += line.height;
+        const RowToggle *toggle = line.row_toggle();
+        if (toggle == nullptr || line.is_separator())
+            continue;
+        out.push_back(Target{row_toggle_name(line.og_line), line.og_line.label, line.row_toggle_rect(line_top), toggle->checked,
                              toggle->enabled});
     }
     return out;
