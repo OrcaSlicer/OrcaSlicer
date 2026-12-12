@@ -5024,12 +5024,13 @@ void TabFilament::add_filament_overrides_page()
         append_retraction_option(toolchange_optgroup, opt_key, extruder_idx);
 
     ConfigOptionsGroupShp ironing_optgroup = page->new_optgroup(L("Ironing"), L"param_ironing");
-    auto append_ironing_option = [this, ironing_optgroup](const std::string& opt_key, int opt_index)
+    // Overrides of process settings: an unticked row shows the value of the process preset.
+    auto append_process_override_option = [this](ConfigOptionsGroupShp optgroup, const std::string& opt_key, int opt_index)
     {
         Line line {"",""};
-        line = ironing_optgroup->create_single_option_line(ironing_optgroup->get_option(opt_key, opt_index));
+        line = optgroup->create_single_option_line(optgroup->get_option(opt_key, opt_index));
 
-        line.near_label_widget = [this, optgroup_wk = ConfigOptionsGroupWkp(ironing_optgroup), opt_key, opt_index](wxWindow* parent) {
+        line.near_label_widget = [this, optgroup_wk = ConfigOptionsGroupWkp(optgroup), opt_key, opt_index](wxWindow* parent) {
             auto check_box = new ::CheckBox(parent); // ORCA modernize checkboxes
             check_box->Bind(wxEVT_TOGGLEBUTTON, [this, optgroup_wk, opt_key, opt_index](wxCommandEvent& evt) {
                 const bool is_checked = evt.IsChecked();
@@ -5042,6 +5043,9 @@ void TabFilament::add_filament_overrides_page()
                         const ConfigOption *process_option = process_config.option(process_opt_key);
                         const auto *process_vector = dynamic_cast<const ConfigOptionVectorBase*>(process_option);
                         const size_t target_index = opt_index < 0 ? 0 : static_cast<size_t>(opt_index);
+                        // The field is built for the first variant and re-targeted when the variant changes,
+                        // so the filament value is read and written at the selected variant.
+                        const size_t variant_index = selected_variant_index();
                         bool has_process_value = process_option != nullptr;
                         if (has_process_value) {
                             if (process_vector != nullptr) {
@@ -5061,9 +5065,9 @@ void TabFilament::add_filament_overrides_page()
                                         if (process_vector != nullptr)
                                             source_index = target_index;
 
-                                        filament_vector->set_at(process_clone.get(), target_index, source_index);
+                                        filament_vector->set_at(process_clone.get(), variant_index, source_index);
 
-                                        const boost::any filament_config_value = optgroup_sh->get_config_value(*m_config, opt_key, opt_index);
+                                        const boost::any filament_config_value = optgroup_sh->get_config_value(*m_config, opt_key, static_cast<int>(variant_index));
                                         field->set_value(filament_config_value, false);
                                         field->update_na_value(_(L("N/A")));
                                         applied_value = true;
@@ -5087,8 +5091,8 @@ void TabFilament::add_filament_overrides_page()
                             field->set_na_value();
 
                             if (ConfigOption *filament_option = m_config->option(opt_key)) {
-                                if (auto filament_vector = dynamic_cast<ConfigOptionVectorBase*>(filament_option))
-                                    filament_vector->set_at_to_nil(target_index);
+                                if (auto filament_vector = dynamic_cast<ConfigOptionVectorBase*>(filament_option); filament_vector != nullptr && variant_index < filament_vector->size())
+                                    filament_vector->set_at_to_nil(variant_index);
                             }
                         }
                     }
@@ -5100,7 +5104,7 @@ void TabFilament::add_filament_overrides_page()
             return check_box;
         };
 
-        ironing_optgroup->append_line(line);
+        optgroup->append_line(line);
     };
 
     for (const std::string opt_key : {  "filament_ironing_flow",
@@ -5108,7 +5112,13 @@ void TabFilament::add_filament_overrides_page()
                                         "filament_ironing_inset",
                                         "filament_ironing_speed"
                                      })
-        append_ironing_option(opt_key, extruder_idx);
+        append_process_override_option(ironing_optgroup, opt_key, extruder_idx);
+
+    ConfigOptionsGroupShp travel_optgroup = page->new_optgroup(L("Travel"), L"param_travel_speed");
+    for (const std::string opt_key : {  "filament_reduce_crossing_wall",
+                                        "filament_reduce_infill_retraction"
+                                     })
+        append_process_override_option(travel_optgroup, opt_key, extruder_idx);
 }
 
 void TabFilament::update_filament_overrides_page(const DynamicPrintConfig* printers_config)
@@ -5206,20 +5216,22 @@ void TabFilament::update_filament_overrides_page(const DynamicPrintConfig* print
         update_option_tooltip(field, m_option_state_registry.description(opt_key));
     }
 
-    // Handle ironing overrides
-    const auto og_ironing_it = std::find_if(page->m_optgroups.begin(), page->m_optgroups.end(), [](const ConfigOptionsGroupShp og) { return og->title == "Ironing"; });
-    if (og_ironing_it != page->m_optgroups.end())
+    // Overrides of process settings fall back to the process preset
+    const std::vector<std::pair<std::string, std::vector<std::string>>> process_override_groups = {
+        { "Ironing", { "filament_ironing_flow", "filament_ironing_spacing", "filament_ironing_inset", "filament_ironing_speed" } },
+        { "Travel",  { "filament_reduce_crossing_wall", "filament_reduce_infill_retraction" } }
+    };
+    const DynamicPrintConfig& process_config = m_preset_bundle->prints.get_edited_preset().config;
+
+    for (const auto& [group_title, group_opt_keys] : process_override_groups)
     {
-        ConfigOptionsGroupShp ironing_optgroup = *og_ironing_it;
+        const auto og_group_it = std::find_if(page->m_optgroups.begin(), page->m_optgroups.end(),
+            [&title = group_title](const ConfigOptionsGroupShp og) { return og->title == title; });
+        if (og_group_it == page->m_optgroups.end())
+            continue;
+        ConfigOptionsGroupShp group = *og_group_it;
 
-        std::vector<std::string> ironing_opt_keys = {
-            "filament_ironing_flow",
-            "filament_ironing_spacing",
-            "filament_ironing_inset",
-            "filament_ironing_speed"
-        };
-
-        for (const std::string& opt_key : ironing_opt_keys)
+        for (const std::string& opt_key : group_opt_keys)
         {
             if (m_overrides_options.find(opt_key) == m_overrides_options.end())
                 continue;
@@ -5228,14 +5240,13 @@ void TabFilament::update_filament_overrides_page(const DynamicPrintConfig* print
             m_overrides_options[opt_key]->Enable(true);
             m_overrides_options[opt_key]->SetValue(is_checked);
 
-            Field* field = ironing_optgroup->get_fieldc(opt_key, 0);
+            Field* field = group->get_fieldc(opt_key, 0);
             if (field == nullptr) continue;
 
             if (!is_checked) {
-                // Get the default value from the process config (ironing_* without filament_ prefix)
+                // Show the value of the process option (the key without the filament_ prefix)
                 const std::string process_opt_key = opt_key.substr(strlen("filament_"));
-                const auto process_config = m_preset_bundle->prints.get_edited_preset().config;
-                const boost::any process_config_value = ironing_optgroup->get_config_value(process_config, process_opt_key, 0);
+                const boost::any process_config_value = group->get_config_value(process_config, process_opt_key, 0);
                 field->update_na_value(process_config_value);
                 field->set_value(process_config_value, false);
             }

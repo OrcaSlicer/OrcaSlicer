@@ -1107,6 +1107,78 @@ TEST_CASE("Resonance avoidance keeps outer walls within their volumetric speed l
     }
 }
 
+namespace {
+
+struct TravelCounts
+{
+    size_t retractions = 0;
+    size_t travels     = 0;
+};
+
+// Slices a cube with a hole, whose sparse infill travels both stay inside infill and cross the hole's walls.
+TravelCounts travel_counts(std::initializer_list<ConfigBase::SetDeserializeItem> travel_settings)
+{
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({
+        { "layer_height", "0.2" },
+        { "initial_layer_print_height", "0.2" },
+        { "wall_loops", "2" },
+        { "top_shell_layers", "0" },
+        { "bottom_shell_layers", "0" },
+        { "sparse_infill_density", "15%" },
+        // Grid lines are printed as separate paths, with travels between them inside the infill.
+        { "sparse_infill_pattern", "grid" },
+        { "retraction_length", "0.8" },
+        { "retraction_minimum_travel", "1" },
+        { "retract_when_changing_layer", "0" },
+        { "wipe", "0" },
+        { "z_hop", "0" },
+        { "machine_start_gcode", "" },
+        { "machine_end_gcode", "" },
+    });
+    config.set_deserialize_strict(travel_settings);
+    const std::string output = Test::slice({ Test::TestMesh::cube_with_hole }, config);
+
+    TravelCounts counts;
+    GCodeReader  parser;
+    parser.apply_config(config);
+    parser.parse_buffer(output, [&counts](GCodeReader &self, const GCodeReader::GCodeLine &line) {
+        if (line.retracting(self))
+            ++counts.retractions;
+        else if (line.travel() && line.dist_XY(self) > EPSILON)
+            ++counts.travels;
+    });
+    return counts;
+}
+
+} // namespace
+
+TEST_CASE("A filament override of reduce infill retraction replaces the process value", "[GCode]")
+{
+    const size_t process_off = travel_counts({ { "reduce_infill_retraction", "0" } }).retractions;
+    const size_t process_on  = travel_counts({ { "reduce_infill_retraction", "1" } }).retractions;
+    // Travels inside the infill retract only when the setting is off.
+    REQUIRE(process_on < process_off);
+
+    CHECK(travel_counts({ { "reduce_infill_retraction", "0" }, { "filament_reduce_infill_retraction", "1" } }).retractions == process_on);
+    CHECK(travel_counts({ { "reduce_infill_retraction", "1" }, { "filament_reduce_infill_retraction", "0" } }).retractions == process_off);
+    // A disabled override leaves the process value in charge.
+    CHECK(travel_counts({ { "reduce_infill_retraction", "1" }, { "filament_reduce_infill_retraction", "nil" } }).retractions == process_on);
+}
+
+TEST_CASE("A filament override of avoid crossing walls replaces the process value", "[GCode]")
+{
+    const size_t process_off = travel_counts({ { "reduce_crossing_wall", "0" } }).travels;
+    const size_t process_on  = travel_counts({ { "reduce_crossing_wall", "1" } }).travels;
+    // A detour around the hole splits a straight travel into several moves.
+    REQUIRE(process_on > process_off);
+
+    CHECK(travel_counts({ { "reduce_crossing_wall", "0" }, { "filament_reduce_crossing_wall", "1" } }).travels == process_on);
+    CHECK(travel_counts({ { "reduce_crossing_wall", "1" }, { "filament_reduce_crossing_wall", "0" } }).travels == process_off);
+    // A disabled override leaves the process value in charge.
+    CHECK(travel_counts({ { "reduce_crossing_wall", "1" }, { "filament_reduce_crossing_wall", "nil" } }).travels == process_on);
+}
+
 TEST_CASE("The layer count leaves out layers that print nothing", "[GCode][Regression]")
 {
     const std::string sequence = GENERATE(as<std::string>{}, "by layer", "by object");

@@ -2026,7 +2026,8 @@ SCENARIO("A two-variant child's disabled override column is matched to the paren
 TEST_CASE("Every listed filament override is nullable", "[Config]")
 {
     std::set<std::string> overrides(Slic3r::filament_extruder_override_keys.begin(), Slic3r::filament_extruder_override_keys.end());
-    overrides.insert({ "filament_retract_length_nc", "filament_ironing_flow", "filament_ironing_spacing", "filament_ironing_inset", "filament_ironing_speed" });
+    overrides.insert({ "filament_retract_length_nc", "filament_ironing_flow", "filament_ironing_spacing", "filament_ironing_inset", "filament_ironing_speed",
+                       "filament_reduce_crossing_wall", "filament_reduce_infill_retraction" });
     for (const auto &[key, def] : Slic3r::print_config_def.options) {
         INFO(key);
         CHECK(Slic3r::is_filament_extruder_override_key(key) == (overrides.count(key) == 1));

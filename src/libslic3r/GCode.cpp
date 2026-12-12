@@ -5113,6 +5113,20 @@ size_t GCode::get_filament_config_index(int filament_id) const
     return filament_id;
 }
 
+bool GCode::filament_override_or(const ConfigOptionBoolsNullable& filament_override, bool process_value) const
+{
+    if (m_writer.filament() == nullptr)
+        return process_value;
+    const size_t idx = get_filament_config_index(m_writer.filament()->id());
+    return filament_override.is_nil(idx) ? process_value : filament_override.get_at(idx);
+}
+
+bool GCode::may_avoid_crossing_walls() const
+{
+    const std::vector<unsigned char>& overrides = m_config.filament_reduce_crossing_wall.values;
+    return m_config.reduce_crossing_wall.value || std::find(overrides.begin(), overrides.end(), 1) != overrides.end();
+}
+
 size_t GCode::get_filament_config_index(int filament_id, size_t layer_id) const
 {
     // Orca: uncached, as the stages after the generator run concurrently with it.
@@ -7753,7 +7767,7 @@ LayerResult GCode::process_layer(
                 m_config.apply(instance_to_print.print_object.config(), true);
                 m_layer = layer_to_print.layer();
                 m_object_layer_over_raft = object_layer_over_raft;
-                if (m_config.reduce_crossing_wall)
+                if (may_avoid_crossing_walls())
                     m_avoid_crossing_perimeters.init_layer(*m_layer);
 
                 if (this->config().gcode_label_objects) {
@@ -7987,7 +8001,7 @@ LayerResult GCode::process_layer(
                 m_config.apply(instance_to_print.print_object.config(), true);
                 m_layer = layer_to_print.layer();
                 m_object_layer_over_raft = object_layer_over_raft;
-                if (m_config.reduce_crossing_wall)
+                if (may_avoid_crossing_walls())
                     m_avoid_crossing_perimeters.init_layer(*m_layer);
 
                 if (this->config().gcode_label_objects) {
@@ -10790,7 +10804,8 @@ std::string GCode::travel_to(const Point& point, ExtrusionRole role, std::string
 
     // if a retraction would be needed, try to use reduce_crossing_wall to plan a
     // multi-hop travel path inside the configuration space
-    if (m_config.reduce_crossing_wall
+    const bool avoid_crossing_walls = filament_override_or(m_config.filament_reduce_crossing_wall, m_config.reduce_crossing_wall.value);
+    if (avoid_crossing_walls
         && !m_avoid_crossing_perimeters.disabled_once()
         && m_layer != nullptr   // A brim apron layer has no Layer to avoid crossing
         && m_writer.is_current_position_clear())
@@ -10827,7 +10842,7 @@ std::string GCode::travel_to(const Point& point, ExtrusionRole role, std::string
         // FIXME Lukas H.: Try to predict if this second calling of avoid crossing perimeters will be needed or not. It could save computations.
         if (last_post_before_retract != this->last_pos()) {
             travel = Polyline { this->last_pos(), point };
-            if (m_config.reduce_crossing_wall && m_layer != nullptr) { // Belt brim apron layers have no Layer.
+            if (avoid_crossing_walls && m_layer != nullptr) { // Belt brim apron layers have no Layer.
                 // If in the previous call of m_avoid_crossing_perimeters.travel_to was use_external_mp_once set to true restore this value for next call.
                 if (used_external_mp_once)
                     m_avoid_crossing_perimeters.use_external_mp_once();
@@ -11047,7 +11062,7 @@ bool GCode::needs_retraction(const Polyline &travel, ExtrusionRole role, LiftTyp
                     return false;
     }
     //BBS: need retract when long moving to print perimeter to avoid dropping of material
-    if (!is_perimeter(role) && m_config.reduce_infill_retraction && m_layer != nullptr &&
+    if (!is_perimeter(role) && filament_override_or(m_config.filament_reduce_infill_retraction, m_config.reduce_infill_retraction.value) && m_layer != nullptr &&
         m_config.sparse_infill_density.value > 0 && m_retract_when_crossing_perimeters.travel_inside_internal_regions(*m_layer, travel))
         // Skip retraction if travel is contained in an internal slice *and*
         // internal infill is enabled (so that stringing is entirely not visible).

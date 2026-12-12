@@ -123,7 +123,8 @@ const std::vector<std::string> filament_extruder_override_keys = {
 };
 
 // Some filament override parameters are generated from filament_extruder_override_keys,
-// while filament_retract_length_nc and the ironing overrides are defined separately.
+// while filament_retract_length_nc and the overrides of process settings (ironing, travel)
+// are defined separately.
 // Keep the generator list unchanged and use this helper for behavior checks that need
 // the full override set. A nil in one of these keys means the override is disabled, so
 // child presets store and load it verbatim instead of treating nil as "inherit".
@@ -134,7 +135,9 @@ bool is_filament_extruder_override_key(const std::string &opt_key)
            opt_key == "filament_ironing_flow" ||
            opt_key == "filament_ironing_spacing" ||
            opt_key == "filament_ironing_inset" ||
-           opt_key == "filament_ironing_speed";
+           opt_key == "filament_ironing_speed" ||
+           opt_key == "filament_reduce_crossing_wall" ||
+           opt_key == "filament_reduce_infill_retraction";
 }
 
 size_t get_extruder_index(const GCodeConfig& config, unsigned int filament_id)
@@ -4616,6 +4619,23 @@ void PrintConfigDef::init_fff_params()
     def->mode = comAdvanced;
     def->nullable = true;
     def->set_default_value(new ConfigOptionFloatsNullable{ ConfigOptionFloatsNullable::nil_value() });
+
+    // Filament overrides of process travel settings: nil means "use the process value".
+    // Labels and tooltips are those of the process options.
+    def = this->add("filament_reduce_crossing_wall", coBools);
+    def->label = L("Avoid crossing walls");
+    def->category = L("Quality");
+    def->tooltip = L("This detours to avoid traveling across walls, which may cause blobs on the surface.");
+    def->mode = comAdvanced;
+    def->nullable = true;
+    def->set_default_value(new ConfigOptionBoolsNullable{ ConfigOptionBoolsNullable::nil_value() });
+
+    def = this->add("filament_reduce_infill_retraction", coBools);
+    def->label = L("Reduce infill retraction");
+    def->tooltip = L("Don\'t retract when the travel is entirely within an infill area. That means the oozing can\'t been seen. This can reduce times of retraction for complex model and save printing time, but make slicing and G-code generating slower.\n\nNote that Z-hop is also not performed in areas where retraction is skipped.");
+    def->mode = comAdvanced;
+    def->nullable = true;
+    def->set_default_value(new ConfigOptionBoolsNullable{ ConfigOptionBoolsNullable::nil_value() });
 
     def = this->add("fuzzy_skin", coEnum);
     def->label = L("Fuzzy skin");
@@ -10612,6 +10632,8 @@ std::set<std::string> filament_options_with_variant = {
     "filament_ironing_spacing",
     "filament_ironing_inset",
     "filament_ironing_speed",
+    "filament_reduce_crossing_wall",
+    "filament_reduce_infill_retraction",
     // Orca: pressure advance
     "enable_pressure_advance",
     "pressure_advance",

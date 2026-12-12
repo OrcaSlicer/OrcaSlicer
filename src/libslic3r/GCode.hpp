@@ -319,6 +319,10 @@ public:
 
     std::string     travel_to(const Point& point, ExtrusionRole role, std::string comment, double z = DBL_MAX);
     bool            needs_retraction(const Polyline& travel, ExtrusionRole role, LiftType& lift_type);
+    // Value of a process setting the current filament may override: the override unless it is nil.
+    bool            filament_override_or(const ConfigOptionBoolsNullable& filament_override, bool process_value) const;
+    // Avoid crossing walls is on in the process or for at least one filament, so layers must be prepared for it.
+    bool            may_avoid_crossing_walls() const;
     std::string     retract(bool toolchange = false, bool is_last_retraction = false, LiftType lift_type = LiftType::NormalLift, bool apply_instantly = false, ExtrusionRole role = erNone);
     // extra_retract forwards a PETG pre-extrusion over-extrusion; default 0 -> identical to the plain deretract.
     std::string     unretract(float extra_retract = 0.f) { return m_writer.unlift() + m_writer.unretract(extra_retract); }
