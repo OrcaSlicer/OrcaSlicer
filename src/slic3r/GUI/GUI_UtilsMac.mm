@@ -47,7 +47,7 @@ void textctrl_set_substitutions(wxTextCtrl* ctrl, bool is_code) {
     [textview setAutomaticQuoteSubstitutionEnabled:NO];
     [textview setAutomaticDashSubstitutionEnabled:NO];
     [textview setContinuousSpellCheckingEnabled:NO];
-    [textview setAutomaticSpellingCorrectionEnabled:is_code ? NO : [NSSpellChecker isAutomaticSpellingCorrectionEnabled]];
+    [textview setAutomaticSpellingCorrectionEnabled:NO];
     [textview setSmartInsertDeleteEnabled:!is_code];
 }
 
