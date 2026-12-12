@@ -62,7 +62,17 @@ SavePresetDialog::Item::Item(Preset::Type type, const std::string &suffix, wxBox
     m_presets = tab->get_presets();
 
     const Preset &sel_preset  = m_presets->get_selected_preset();
-    std::string   preset_name = sel_preset.is_default ? _u8L("Untitled") : sel_preset.is_system ? (boost::format(("%1% - %2%")) % sel_preset.name % suffix).str() : sel_preset.is_from_bundle() && !sel_preset.alias.empty() ? sel_preset.alias : sel_preset.name;
+    std::string   preset_name;
+    if (m_type == Preset::TYPE_PRINTER) {
+        // ORCA #12105: for printers the field holds the user MODEL name; the per-nozzle variant name
+        // ("<model> X.X nozzle") is derived on save. Prefill with the model (+ "Copy" off a system
+        // preset; reuse the existing user model name as-is when re-saving a user printer).
+        std::string model = sel_preset.config.opt_string("printer_model");
+        if (model.empty()) model = sel_preset.name;
+        preset_name = sel_preset.is_system ? (boost::format(("%1% - %2%")) % model % suffix).str() : model;
+    } else {
+        preset_name = sel_preset.is_default ? _u8L("Untitled") : sel_preset.is_system ? (boost::format(("%1% - %2%")) % sel_preset.name % suffix).str() : sel_preset.is_from_bundle() && !sel_preset.alias.empty() ? sel_preset.alias : sel_preset.name;
+    }
 
     // if name contains extension
     if (boost::iends_with(preset_name, ".ini")) {
@@ -179,8 +189,10 @@ SavePresetDialog::Item::Item(Preset::Type type, const std::string &suffix, wxBox
     update();
 }
 
-PresetNameStatus check_preset_name(const PresetCollection &presets, const std::string &name, wxString &info_line)
+PresetNameStatus check_preset_name(const PresetCollection &presets, const std::string &name, wxString &info_line, const std::string &saved_as)
 {
+    const std::string &target = saved_as.empty() ? name : saved_as;
+
     info_line.clear();
 
     static const char *unusable_symbols = "<>[]:/\\|?*\"";
@@ -199,17 +211,17 @@ PresetNameStatus check_preset_name(const PresetCollection &presets, const std::s
         return PresetNameStatus::Invalid;
     }
 
-    const Preset *existing = presets.find_preset(name, false);
+    const Preset *existing = presets.find_preset(target, false);
     if (existing && !existing->can_overwrite()) {
         info_line = _L("Overwriting a system profile is not allowed.");
         return PresetNameStatus::Invalid;
     }
 
-    if (existing && name != presets.get_selected_preset_name()) {
+    if (existing && target != presets.get_selected_preset_name()) {
         if (existing->is_compatible)
-            info_line = from_u8((boost::format(_u8L("Preset \"%1%\" already exists.")) % name).str());
+            info_line = from_u8((boost::format(_u8L("Preset \"%1%\" already exists.")) % target).str());
         else
-            info_line = from_u8((boost::format(_u8L("Preset \"%1%\" already exists and is incompatible with the current printer.")) % name).str());
+            info_line = from_u8((boost::format(_u8L("Preset \"%1%\" already exists and is incompatible with the current printer.")) % target).str());
         info_line += "\n" + _L("Please note that saving will overwrite the current preset.");
         return PresetNameStatus::Warning;
     }
@@ -282,12 +294,31 @@ void SavePresetDialog::Item::update()
 {
     m_preset_name = into_u8(m_input_ctrl->GetTextCtrl()->GetValue());
 
+    // ORCA #12105: a printer is typed as its model and saved as "<model> X.X nozzle" (Tab::save_preset),
+    // so that is the name to look for an existing preset under.
+    std::string saved_as = m_preset_name;
+    const Preset &edited = m_presets->get_edited_preset();
+    if (m_type == Preset::TYPE_PRINTER && m_preset_name != edited.name)
+        if (auto *nd = dynamic_cast<const ConfigOptionFloats *>(edited.config.option("nozzle_diameter")); nd && !nd->values.empty())
+            saved_as = printer_variant_preset_name(m_preset_name, format_printer_variant(nd->values.front()));
+
     wxString                 info_line;
-    const PresetNameStatus   status = check_preset_name(*m_presets, m_preset_name, info_line);
+    const PresetNameStatus   status = check_preset_name(*m_presets, m_preset_name, info_line, saved_as);
     m_valid_type = status == PresetNameStatus::Invalid ? NoValid : status == PresetNameStatus::Warning ? Warning : Valid;
 
+    // ORCA #12105: for printers, the field holds the user MODEL name. It must not collide with a
+    // built-in (system) model, or it would hijack per-model grouping / compatibility resolution.
+    if (m_valid_type == Valid && m_type == Preset::TYPE_PRINTER) {
+        const std::vector<std::string> sys_models = wxGetApp().preset_bundle->printers.system_printer_models();
+        if (std::find(sys_models.begin(), sys_models.end(), m_preset_name) != sys_models.end()) {
+            // Match the existing system-profile message used for process/filament presets (line above).
+            info_line    = _L("Overwriting a system profile is not allowed.");
+            m_valid_type = NoValid;
+        }
+    }
+
     // BBS: add project embedded presets logic
-    if (const std::optional<bool> locked = locked_save_location(*m_presets, m_preset_name)) { // ORCA RadioGroup
+    if (const std::optional<bool> locked = locked_save_location(*m_presets, saved_as)) { // ORCA RadioGroup
         m_radio_group->SetSelection(*locked ? 1 : 0);
         m_save_to_project = *locked;
         m_radio_group->Disable();
