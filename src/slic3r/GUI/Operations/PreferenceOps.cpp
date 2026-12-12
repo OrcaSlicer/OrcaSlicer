@@ -365,7 +365,7 @@ std::vector<Preference> build_table()
     t.number("preview_dim_previous_layers_brightness", L("Dimmed layer brightness"), 0, 99,
              {L("How brightly the dimmed layers are rendered when \"Dim lower layers\" is enabled.\n"
                 "99% is barely darkened, 0% renders them black. Capped at 99% because 100% would be the same as disabling the option.")})
-        .unit = L("%");
+        .unit = "%";
 
     //// BEHAVIOUR > Preset
     t.section(kBehaviour, L("Preset"));

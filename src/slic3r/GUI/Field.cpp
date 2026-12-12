@@ -631,7 +631,7 @@ void Field::get_value_by_opt_type(wxString& str, const bool check_value/* = true
                         const wxString msg_text    = from_u8((boost::format(_utf8(L("Is it %s%% or %s %s?"))) %
                                                               stVal % stVal % sidetext).str());
                         WarningDialog dialog(m_parent, msg_text, _L("Parameter validation") + ": " + m_opt_id, wxYES | wxNO);
-                        dialog.SetButtonLabel(wxID_YES, stVal + _L("%"));
+                        dialog.SetButtonLabel(wxID_YES, stVal + "%");
                         dialog.SetButtonLabel(wxID_NO, stVal + " " + _L(sidetext));
                         dialog.GetSizer()->SetSizeHints(&dialog);
                         dialog.Fit();
