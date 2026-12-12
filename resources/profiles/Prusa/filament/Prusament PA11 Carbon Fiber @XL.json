@@ -14,9 +14,15 @@
 		"285"
 	],
 	"hot_plate_temp_initial_layer": [
-		"100"
+		"90"
+	],
+	"textured_plate_temp_initial_layer": [
+		"90"
 	],
 	"hot_plate_temp": [
+		"105"
+	],
+	"textured_plate_temp": [
 		"105"
 	],
 	"filament_flow_ratio": [

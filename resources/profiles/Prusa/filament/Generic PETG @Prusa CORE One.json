@@ -67,7 +67,13 @@
 	"hot_plate_temp": [
 		"85"
 	],
+	"textured_plate_temp": [
+		"85"
+	],
 	"hot_plate_temp_initial_layer": [
+		"85"
+	],
+	"textured_plate_temp_initial_layer": [
 		"85"
 	],
 	"idle_temperature": [
