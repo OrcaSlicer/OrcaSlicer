@@ -67,12 +67,12 @@ ButtonsListCtrl::ButtonsListCtrl(wxWindow *parent, wxBoxSizer* side_tools) :
         h_sizer->Add(side_tools, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT | wxBOTTOM, m_btn_margin);
     }
 
-    auto bottom_border = new wxPanel(this, wxID_ANY, wxDefaultPosition, wxSize(-1,1));
-    bottom_border->SetBackgroundColour(StateColor::darkModeColorFor(wxColour("#3B4446")).ChangeLightness(70));
+    m_bottom_border = new wxPanel(this, wxID_ANY, wxDefaultPosition, wxSize(-1,1));
+    m_bottom_border->SetBackgroundColour(StateColor::darkModeColorFor(wxColour("#3B4446")).ChangeLightness(70));
 
     auto* outer = new wxBoxSizer(wxVERTICAL);
     outer->Add(m_sizer, 0, wxEXPAND);
-    outer->Add(bottom_border, 0, wxEXPAND);
+    outer->Add(m_bottom_border, 0, wxEXPAND);
     SetSizer(outer);  
 
     // BBS: disable custom paint
@@ -135,6 +135,8 @@ void ButtonsListCtrl::Rescale()
     //m_line_margin = std::lround(0.1 * em);
     //m_buttons_sizer->SetVGap(m_btn_margin);
     //m_buttons_sizer->SetHGap(m_btn_margin);
+
+    m_bottom_border->SetBackgroundColour(StateColor::darkModeColorFor(wxColour("#3B4446")).ChangeLightness(70));
 
     m_sizer->Layout();
 }

@@ -70,6 +70,7 @@ private:
     std::vector<wxString>           m_pageLabels; // ORCA
     std::vector<std::string>        m_pageIcons;  // ORCA: resource icon name per page, plugin pages empty
     wxWindow*                       m_overflow_button{nullptr}; // ORCA
+    wxPanel*                        m_bottom_border{nullptr}; // ORCA
 };
 
 class Notebook : public wxBookCtrlBase
