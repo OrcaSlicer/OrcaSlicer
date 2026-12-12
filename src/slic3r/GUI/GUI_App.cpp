@@ -5466,6 +5466,9 @@ void GUI_App::load_gcode(wxWindow* parent, wxString& input_file) const
 
 wxString GUI_App::transition_tridid(int trid_id) const
 {
+    if (trid_id >= AMS_3P_TRAY_INDEX_OFFSET && trid_id < AMS_3P_TRAY_INDEX_OFFSET + 7)
+        return wxString::Format("AMS-3P-%d", trid_id - AMS_3P_TRAY_INDEX_OFFSET + 1);
+
     if (trid_id == VIRTUAL_TRAY_MAIN_ID || trid_id == VIRTUAL_TRAY_DEPUTY_ID)
     {
         assert(0);
