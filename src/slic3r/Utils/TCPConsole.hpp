@@ -3,9 +3,12 @@
 
 #include <chrono>
 #include <cstddef>
-#include <boost/asio/io_context.hpp>
-#include <string>
 #include <deque>
+#include <functional>
+#include <string>
+#include <utility>
+
+#include <boost/asio/io_context.hpp>
 #include <boost/system/error_code.hpp>
 #include <boost/system/system_error.hpp>
 #include <boost/asio/ip/tcp.hpp>
@@ -50,6 +53,14 @@ public:
         m_tcp_queue_delay = delay;
     }
 
+    // Invoked after each successful Data write with the number of bytes just sent.
+    void set_data_progress_callback(std::function<void(std::size_t)> callback) {
+        m_data_progress_callback = std::move(callback);
+    }
+
+    // Discard unread bytes so the next command's done-string is not matched from stale input.
+    void drain_idle_input(std::chrono::milliseconds quiet_for = std::chrono::milliseconds(200));
+
     void set_line_delimiter(const std::string& newline) {
         m_newline = newline;
     }
@@ -69,8 +80,13 @@ public:
         return true;
     }
 
-    bool run_queue();
+    // When disconnect_when_done is false, leave the socket open for a later run_queue().
+    bool run_queue(bool disconnect_when_done = true);
+    void disconnect();
+    bool is_connected() const { return m_is_connected && m_socket.is_open(); }
     std::string error_message() const { return m_error_code.message(); }
+    // Text received while waiting for the done-string during the last run_queue().
+    std::string last_response() const { return m_last_response; }
 
 private:
     void handle_connect(const boost::system::error_code& ec);
@@ -104,6 +120,8 @@ private:
     bool                                    m_is_connected;
     boost::system::error_code               m_error_code;
     std::chrono::steady_clock::time_point   m_deadline;
+    std::string                             m_last_response;
+    std::function<void(std::size_t)>        m_data_progress_callback;
 };
 
 } // Utils
