@@ -68,6 +68,7 @@ private:
     wxStaticText* m_agent_lbl = nullptr;   // header: "opencode · model"
     wxStaticText* m_setup_lbl = nullptr;   // header: why the agent is not ready
     wxButton*     m_gear      = nullptr;
+    std::vector<std::pair<wxTextCtrl*, const char*>> m_per_agent;   // the settings fields that hold one value for each agent
     wxPanel*      m_settings  = nullptr;   // the settings section (hidden until the Settings button)
     wxCheckBox*   m_raw       = nullptr;   // show the raw tool call under each action
     wxPanel*      m_examples  = nullptr;   // empty state: click-to-fill prompts

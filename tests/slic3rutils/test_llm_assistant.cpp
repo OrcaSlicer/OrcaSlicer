@@ -4,7 +4,9 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "mcp_test_utils.hpp"
+#include "libslic3r/AppConfig.hpp"
 #include "slic3r/GUI/CAD/LlmAgent.hpp"
+#include "slic3r/GUI/CAD/LlmCli.hpp"
 #include "slic3r/GUI/CAD/LlmApi.hpp"
 #include "slic3r/GUI/CAD/LlmMcp.hpp"
 #include "slic3r/GUI/CAD/LlmPrompt.hpp"
@@ -15,7 +17,10 @@
 #include "slic3r/GUI/Mcp/McpHttpServer.hpp"
 #include "slic3r/GUI/Mcp/McpProtocol.hpp"
 
+#include <boost/filesystem.hpp>
+
 #include <cstddef>
+#include <fstream>
 #include <functional>
 #include <mutex>
 #include <regex>
@@ -162,7 +167,7 @@ TEST_CASE("a scripted turn reaches the endpoint with catalog command names only"
     rq.provider   = "openai";
     rq.key        = "stub";
     rq.model      = "stub";
-    rq.prompt     = "make the pad 15 mm";
+    rq.input.text = "make the pad 15 mm";
     rq.system     = kLlmSystemPrompt;
     rq.endpoint   = {"http://127.0.0.1:" + std::to_string(server.port()) + "/mcp", token};
     rq.catalog    = &catalog;
@@ -241,6 +246,120 @@ TEST_CASE("a reply is shown without raw HTML and under a policy that loads nothi
     CHECK(std::string(kLlmPagePolicy) == "default-src 'none'; style-src 'unsafe-inline'; img-src data:");
     CHECK(page.find("<style>") != std::string::npos);
     CHECK(page.find("&lt;i&gt;you&lt;/i&gt;") != std::string::npos);
+}
+
+// An API agent has no Read tool, so it is handed the files; where the path is from must not matter (a Windows one has no '/').
+TEST_CASE("an API agent is given the attachments as data, whatever system the paths are from", "[Assistant]")
+{
+    const boost::filesystem::path note = boost::filesystem::temp_directory_path() / boost::filesystem::unique_path("orca-llm-test-%%%%.txt");
+    { std::ofstream(note.string()) << "the hole is 6 mm"; }
+
+    LlmTurnInput input;
+    input.text  = "Make it like this";
+    input.files = {"C:\\Users\\sam\\parts\\bracket.STEP", "C:\\Users\\sam\\notes\\missing.txt", "/home/sam/other.step", note.string()};
+    LlmApiAttachments att;
+    const std::string text = llm_api_prompt(input, att);
+    boost::filesystem::remove(note);
+
+    // The CAD files keep their paths, to the letter: the app reads them itself.
+    CHECK(att.cad == std::vector<std::string>{"C:\\Users\\sam\\parts\\bracket.STEP", "/home/sam/other.step"});
+    CHECK(text.find("CAD files to import with design_import_step") != std::string::npos);
+    CHECK(text.find("- C:\\Users\\sam\\parts\\bracket.STEP") != std::string::npos);
+    // A text file that is there is read, a missing one is left out, and nothing of the prompt's own wording is looked for in the text.
+    CHECK(text.find("the hole is 6 mm") != std::string::npos);
+    CHECK(text.find("missing.txt") == std::string::npos);
+    CHECK(text.rfind("Make it like this", 0) == 0);
+    // The CLI agents are told the same paths as text.
+    const std::string cli = llm_cli_prompt(input);
+    CHECK(cli.find("- C:\\Users\\sam\\parts\\bracket.STEP") != std::string::npos);
+    CHECK(llm_cli_prompt({"x", {}, true}).find("window_screenshot") != std::string::npos);
+    CHECK(llm_cli_prompt({"x", {}, false}).find("window_screenshot") == std::string::npos);
+}
+
+// What each CLI says is read by its own agent object, without the CLI.
+TEST_CASE("each CLI agent reads its own output", "[Assistant]")
+{
+    const auto run = [](const std::string& id, const std::vector<std::string>& lines, bool cancelled = false) {
+        std::vector<LlmEvent> events;
+        const auto            emit  = [&events](const LlmEvent& e) { events.push_back(e); };
+        auto                  agent = llm_cli_agent(id);
+        REQUIRE(agent != nullptr);
+        for (const std::string& l : lines) agent->line(l, emit);
+        agent->finish(cancelled, emit);
+        return std::make_pair(events, agent->replied());
+    };
+
+    const auto claude = run("claude", {R"({"type":"assistant","message":{"content":[{"type":"text","text":"Looking."},{"type":"tool_use","name":"mcp__orcaslicer__tool_call","input":{"tool":"design_describe"}}]}})",
+                                       "not json", R"({"type":"result","result":"Done.","session_id":"s1","is_error":false})"});
+    REQUIRE(claude.first.size() == 3);
+    CHECK(claude.first[0].kind == LlmEvent::Text);
+    CHECK(claude.first[1].kind == LlmEvent::Tool);
+    CHECK(claude.first[1].text.rfind("design_describe", 0) == 0);
+    CHECK(claude.first[2].kind == LlmEvent::Result);
+    CHECK(claude.first[2].session_id == "s1");
+    CHECK(claude.second);
+
+    const auto opencode = run("opencode", {R"({"type":"text","sessionID":"ses_1","part":{"text":"First"}})", R"({"type":"text","sessionID":"ses_1","part":{"text":"Final answer"}})"});
+    REQUIRE_FALSE(opencode.first.empty());
+    CHECK(opencode.first.back().kind == LlmEvent::Result);
+    CHECK(opencode.first.back().text == "Final answer");
+    CHECK(opencode.first.back().session_id == "ses_1");
+    CHECK(opencode.second);
+    CHECK_FALSE(run("opencode", {R"({"type":"text","sessionID":"ses_1","part":{"text":"Final"}})"}, true).second);   // stopped: no reply
+
+    const auto codex = run("codex", {R"({"type":"item.started","item":{"type":"mcp_tool_call","tool":"tool_call","arguments":{"tool":"feature_edit"}}})",
+                                     R"({"type":"item.completed","item":{"type":"agent_message","text":"Edited."}})"});
+    REQUIRE(codex.first.size() == 3);
+    CHECK(codex.first[0].kind == LlmEvent::Tool);
+    CHECK(codex.first[2].text == "Edited.");
+
+    const auto agy = run("agy", {"The answer", "on two lines"});
+    REQUIRE(agy.first.size() == 2);
+    CHECK(agy.first[1].text == "The answer\non two lines\n");
+    CHECK(llm_cli_agent("anthropic") == nullptr);
+    CHECK(llm_cli_agent("agy")->failure("... required the \"run_command\" tool ...", 1).find("run_command") != std::string::npos);
+}
+
+// agy and Codex keep their conversation in a private folder of the temp folder; the app removes it, and only that.
+TEST_CASE("a CLI conversation's private folder is removed, and nothing else", "[Assistant]")
+{
+    namespace fs = boost::filesystem;
+    const fs::path mine  = fs::temp_directory_path() / fs::unique_path("orca-llm-%%%%-%%%%.agy");
+    const fs::path other = fs::temp_directory_path() / fs::unique_path("orca-other-%%%%-%%%%.agy");
+    fs::create_directories(mine / "ws");
+    fs::create_directories(other);
+    CHECK(llm_cli_forget(mine.string()));
+    CHECK_FALSE(fs::exists(mine));
+    CHECK_FALSE(llm_cli_forget(other.string()));   // not a folder this app made
+    CHECK(fs::exists(other));
+    CHECK_FALSE(llm_cli_forget("/"));
+    CHECK_FALSE(llm_cli_forget(""));
+    fs::remove_all(other);
+}
+
+// A model name for one agent is not one for another.
+TEST_CASE("the agent settings are kept for each agent, and the old ones move to the agent that had them", "[Assistant]")
+{
+    Slic3r::AppConfig cfg;
+    cfg.set("llm_agent", "opencode");
+    cfg.set("llm_model", "anthropic/claude-sonnet");   // written before the settings were kept for each agent
+    cfg.set("llm_cli_args", "--flag");
+    llm_settings_migrate(cfg);
+    CHECK(llm_setting(cfg, "llm_model") == "anthropic/claude-sonnet");
+    CHECK(llm_setting(cfg, "llm_cli_args") == "--flag");
+    CHECK(cfg.get("llm_model").empty());
+
+    cfg.set("llm_agent", "anthropic");
+    CHECK(llm_setting(cfg, "llm_model").empty());   // the API agent does not inherit opencode's model
+    llm_setting_set(cfg, "llm_model", "claude-sonnet-5-5");
+    cfg.set("llm_agent", "opencode");
+    CHECK(llm_setting(cfg, "llm_model") == "anthropic/claude-sonnet");
+    CHECK(llm_setting_key("llm_model", "opencode") == "llm_model.opencode");
+
+    // Once: a second call does not move anything again.
+    cfg.set("llm_model", "stale");
+    llm_settings_migrate(cfg);
+    CHECK(llm_setting(cfg, "llm_model") == "anthropic/claude-sonnet");
 }
 
 // The rule is the endpoint's: a connection with the Assistant's token is held to llm_call_refusal() although the client sends the call

@@ -1,39 +1,34 @@
-#include <boost/filesystem/path.hpp>
-#include <cctype>
-#include <exception>
-#include <functional>
-#include <ios>
-#include <iterator>
-#include <string>
-#include <utility>
-#include <vector>
-#include <wx/string.h>
-#include "slic3r/GUI/CAD/LlmAgent.hpp"
 #include "slic3r/GUI/CAD/LlmApi.hpp"
+#include "slic3r/GUI/CAD/LlmAgent.hpp"
 #include "slic3r/GUI/CAD/LlmMcp.hpp"
+#include "slic3r/GUI/CommandCatalog.hpp"
 #include "slic3r/GUI/NativeCommands.hpp"
 
 #include <wx/secretstore.h>
-#include <boost/filesystem.hpp>
+#include <wx/string.h>
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <cctype>
+#include <cstddef>
 #include <cstdlib>
-#include <cstring>
+#include <exception>
 #include <fstream>
-#include <future>
+#include <functional>
+#include <ios>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <mutex>
-#include <sstream>
-#include <stdexcept>
+#include <string>
+#include <utility>
+#include <vector>
 
 namespace Slic3r { namespace GUI {
 
 namespace {
 
-namespace fs = boost::filesystem;
-using json   = nlohmann::json;
+using json = nlohmann::json;
 
 const char* kService = "OrcaCAD LLM";
 
@@ -58,44 +53,25 @@ std::string base64(const std::string& in)
     return out;
 }
 
-// Conversations live in memory, keyed by the session id handed back to the panel.
-std::mutex                 g_mutex;
+// Conversations live in memory, keyed by the session id handed back to the panel, until llm_api_forget().
+std::mutex                  g_mutex;
 std::map<std::string, json> g_sessions;   // provider-format message arrays
-int                        g_next = 0;
+int                         g_next = 0;
 
-struct Attachments { std::vector<std::pair<std::string, std::string>> images; /* mime, base64 */ std::string text; std::string cad; };
-
-// The panel appends "Attached files...: \n- path" to the prompt for the CLI agents. Here there is no Read tool, so images become
-// image blocks, text files are inlined, and CAD files stay as paths for design_import_step (the app reads those itself).
-std::string split_attachments(const std::string& prompt, Attachments& att)
+// The last component of a path of either system: the paths are the user's, and a Windows one has no '/' for boost to split on here.
+std::string base_name(const std::string& path)
 {
-    const size_t m = prompt.find("\n\nAttached files.");
-    if (m == std::string::npos) return prompt;
-    std::string head = prompt.substr(0, m);
-    std::istringstream in(prompt.substr(m));
-    std::string        line, tail;
-    while (std::getline(in, line)) {
-        if (line.rfind("- /", 0) != 0) {
-            if (line.rfind("First look at", 0) == 0) tail += "\n\n" + line;
-            continue;
-        }
-        const fs::path p = line.substr(2);
-        std::string    ext = p.extension().string();
-        std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return char(std::tolower(c)); });
-        std::ifstream f(p.string(), std::ios::binary);
-        if (!f) continue;
-        std::string data((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
-        if (ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".gif" || ext == ".webp") {
-            if (data.size() < 8u * 1024 * 1024)
-                att.images.push_back({ext == ".png" ? "image/png" : ext == ".gif" ? "image/gif" : ext == ".webp" ? "image/webp" : "image/jpeg", base64(data)});
-        } else if (ext == ".txt" || ext == ".md" || ext == ".csv" || ext == ".json" || ext == ".yaml" || ext == ".yml" || ext == ".py" || ext == ".xml" || ext == ".log") {
-            att.text += "\n\n--- " + p.filename().string() + " ---\n" + clip(data, 100000);
-        } else {
-            att.cad += "\n- " + p.string();
-        }
-    }
-    if (!att.cad.empty()) head += "\n\nCAD files to import with design_import_step (give it the path):" + att.cad;
-    return head + att.text + tail;
+    const size_t cut = path.find_last_of("/\\");
+    return cut == std::string::npos ? path : path.substr(cut + 1);
+}
+
+std::string lower_extension(const std::string& path)
+{
+    const std::string name = base_name(path);
+    const size_t      dot  = name.find_last_of('.');
+    std::string       ext  = dot == std::string::npos ? std::string() : name.substr(dot);
+    std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return char(std::tolower(c)); });
+    return ext;
 }
 
 void emit_tool(const std::function<void(const LlmEvent&)>& emit, const std::string& name, const json& args)
@@ -116,6 +92,135 @@ void emit_text(const std::function<void(const LlmEvent&)>& emit, const std::stri
 }
 
 constexpr int kMaxSteps = 40;   // tool round-trips in one turn
+
+// ---- providers ---------------------------------------------------------------------------------------------------------------------
+
+struct ToolUse { std::string id, name; json args; };
+
+struct ToolOutcome { std::string id, text; bool error = false; };
+
+struct HttpCall { std::string url; std::vector<std::pair<std::string, std::string>> headers; std::string body; };
+
+// What differs between providers: how a request is written, how a reply is read, and how the messages of the conversation look.
+class LlmProvider
+{
+public:
+    virtual ~LlmProvider() = default;
+    virtual std::string default_url() const = 0;
+    virtual std::string key_name() const = 0;   // the environment variable that holds the key, for the message
+    virtual bool        needs_key() const { return true; }
+    virtual json        user_message(const std::string& text, const LlmApiAttachments& att) const = 0;
+    virtual HttpCall    request(const std::string& base, const LlmApiRequest& rq, const std::string& system, const json& msgs, const std::vector<LlmTool>& tools) const = 0;
+    // Reads the reply, adds the assistant's message to `msgs`, and returns "" or why the reply cannot be used.
+    virtual std::string reply(const std::string& raw, json& msgs, std::string& said, std::vector<ToolUse>& calls) const = 0;
+    virtual void        add_results(json& msgs, const std::vector<ToolOutcome>& results) const = 0;
+};
+
+class AnthropicProvider final : public LlmProvider
+{
+public:
+    std::string default_url() const override { return "https://api.anthropic.com"; }
+    std::string key_name() const override { return "ANTHROPIC_API_KEY"; }
+
+    json user_message(const std::string& text, const LlmApiAttachments& att) const override
+    {
+        json content = json::array();
+        for (const auto& im : att.images) content.push_back({{"type", "image"}, {"source", {{"type", "base64"}, {"media_type", im.first}, {"data", im.second}}}});
+        content.push_back({{"type", "text"}, {"text", text}});
+        return {{"role", "user"}, {"content", content}};
+    }
+
+    HttpCall request(const std::string& base, const LlmApiRequest& rq, const std::string& system, const json& msgs, const std::vector<LlmTool>& tools) const override
+    {
+        json defs = json::array();
+        for (const LlmTool& t : tools) defs.push_back({{"name", t.name}, {"description", t.description}, {"input_schema", t.schema}});
+        return {base + "/v1/messages", {{"x-api-key", rq.key}, {"anthropic-version", "2023-06-01"}},
+                json{{"model", rq.model}, {"max_tokens", 8192}, {"system", system}, {"tools", defs}, {"messages", msgs}}.dump()};
+    }
+
+    std::string reply(const std::string& raw, json& msgs, std::string& said, std::vector<ToolUse>& calls) const override
+    {
+        const json r = json::parse(raw, nullptr, false);
+        if (r.is_discarded()) return "the provider sent an unreadable reply";
+        const json content = r.value("content", json::array());
+        msgs.push_back({{"role", "assistant"}, {"content", content}});
+        for (const json& b : content) {
+            if (b.value("type", "") == "text") said += b.value("text", "");
+            else if (b.value("type", "") == "tool_use") calls.push_back({b.value("id", ""), b.value("name", ""), b.value("input", json::object())});
+        }
+        return {};
+    }
+
+    void add_results(json& msgs, const std::vector<ToolOutcome>& results) const override
+    {
+        json blocks = json::array();
+        for (const ToolOutcome& o : results) blocks.push_back({{"type", "tool_result"}, {"tool_use_id", o.id}, {"content", o.text}, {"is_error", o.error}});
+        msgs.push_back({{"role", "user"}, {"content", blocks}});
+    }
+};
+
+// OpenAI chat completions, and any server that speaks them (Ollama's /v1 among them).
+class OpenAiProvider final : public LlmProvider
+{
+public:
+    explicit OpenAiProvider(bool ollama) : m_ollama(ollama) {}
+    std::string default_url() const override { return m_ollama ? "http://localhost:11434/v1" : "https://api.openai.com/v1"; }
+    std::string key_name() const override { return "OPENAI_API_KEY"; }
+    bool        needs_key() const override { return !m_ollama; }
+
+    json user_message(const std::string& text, const LlmApiAttachments& att) const override
+    {
+        if (att.images.empty()) return {{"role", "user"}, {"content", text}};
+        json content = json::array({{{"type", "text"}, {"text", text}}});
+        for (const auto& im : att.images) content.push_back({{"type", "image_url"}, {"image_url", {{"url", "data:" + im.first + ";base64," + im.second}}}});
+        return {{"role", "user"}, {"content", content}};
+    }
+
+    HttpCall request(const std::string& base, const LlmApiRequest& rq, const std::string& system, const json& msgs, const std::vector<LlmTool>& tools) const override
+    {
+        json defs = json::array();
+        for (const LlmTool& t : tools) defs.push_back({{"type", "function"}, {"function", {{"name", t.name}, {"description", t.description}, {"parameters", t.schema}}}});
+        json all = json::array({{{"role", "system"}, {"content", system}}});
+        for (const json& m : msgs) all.push_back(m);
+        HttpCall call{base + "/chat/completions", {}, json{{"model", rq.model}, {"messages", all}, {"tools", defs}}.dump()};
+        if (!rq.key.empty()) call.headers = {{"Authorization", "Bearer " + rq.key}};
+        return call;
+    }
+
+    std::string reply(const std::string& raw, json& msgs, std::string& said, std::vector<ToolUse>& calls) const override
+    {
+        const json r = json::parse(raw, nullptr, false);
+        if (r.is_discarded()) return "the provider sent an unreadable reply";
+        if (!r.contains("choices") || r["choices"].empty()) return "the provider returned no answer: " + clip(raw, 300);
+        const json m = r["choices"][0].value("message", json::object());
+        json keep = {{"role", "assistant"}, {"content", m.contains("content") ? m["content"] : json("")}};
+        if (m.contains("tool_calls") && m["tool_calls"].is_array() && !m["tool_calls"].empty()) keep["tool_calls"] = m["tool_calls"];
+        msgs.push_back(keep);
+        if (m.contains("content") && m["content"].is_string()) said = m["content"].get<std::string>();
+        for (const json& tc : keep.value("tool_calls", json::array())) {
+            const json fn = tc.value("function", json::object());
+            json args = fn.contains("arguments") ? fn["arguments"] : json::object();
+            if (args.is_string()) { args = json::parse(args.get<std::string>(), nullptr, false); if (args.is_discarded()) args = json::object(); }
+            calls.push_back({tc.value("id", ""), fn.value("name", ""), args});
+        }
+        return {};
+    }
+
+    void add_results(json& msgs, const std::vector<ToolOutcome>& results) const override
+    {
+        for (const ToolOutcome& o : results) msgs.push_back({{"role", "tool"}, {"tool_call_id", o.id}, {"content", o.text}});
+    }
+
+private:
+    bool m_ollama;
+};
+
+std::unique_ptr<LlmProvider> make_provider(const std::string& name)
+{
+    if (name == "anthropic") return std::make_unique<AnthropicProvider>();
+    if (name == "openai" || name == "ollama") return std::make_unique<OpenAiProvider>(name == "ollama");
+    return nullptr;
+}
 
 } // namespace
 
@@ -143,21 +248,57 @@ bool llm_api_key_save(const std::string& provider, const std::string& key)
 
 bool llm_api_key_present(const std::string& provider) { return !llm_api_key(provider).empty(); }
 
+bool llm_api_forget(const std::string& session_id)
+{
+    std::lock_guard<std::mutex> lk(g_mutex);
+    return g_sessions.erase(session_id) > 0;
+}
+
+// An API model has no Read tool: images become image blocks, text files are inlined, and CAD files stay as paths for design_import_step
+// (the app reads those itself). Files are told apart by their name, and only the ones that are read are opened.
+std::string llm_api_prompt(const LlmTurnInput& input, LlmApiAttachments& att)
+{
+    static const char* const image_ext[] = {".png", ".jpg", ".jpeg", ".gif", ".webp"};
+    static const char* const text_ext[]  = {".txt", ".md", ".csv", ".json", ".yaml", ".yml", ".py", ".xml", ".log"};
+    const auto               in          = [](const char* const* first, size_t n, const std::string& ext) { return std::find(first, first + n, ext) != first + n; };
+    for (const std::string& path : input.files) {
+        const std::string ext = lower_extension(path);
+        const bool        img = in(image_ext, std::size(image_ext), ext);
+        if (!img && !in(text_ext, std::size(text_ext), ext)) { att.cad.push_back(path); continue; }
+        std::ifstream f(path, std::ios::binary);
+        if (!f) continue;
+        const std::string data((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+        if (img) {
+            if (data.size() < 8u * 1024 * 1024)
+                att.images.push_back({ext == ".png" ? "image/png" : ext == ".gif" ? "image/gif" : ext == ".webp" ? "image/webp" : "image/jpeg", base64(data)});
+        } else
+            att.text += "\n\n--- " + base_name(path) + " ---\n" + clip(data, 100000);
+    }
+    std::string head = input.text;
+    if (!att.cad.empty()) {
+        head += "\n\nCAD files to import with design_import_step (give it the path):";
+        for (const std::string& p : att.cad) head += "\n- " + p;
+    }
+    // input.look_at_viewport is not honoured: window_screenshot answers with an image, which these providers' tool results do not carry here
+    // (the pane does not offer the box for an API agent).
+    return head + att.text;
+}
+
 std::string llm_api_run(const LlmApiRequest& rq, const std::function<void(const LlmEvent&)>& emit, const std::function<bool()>& cancelled,
                         const std::function<void(std::function<void()>)>& set_canceller)
 {
     try {
+        const std::unique_ptr<LlmProvider> provider = make_provider(rq.provider);
+        if (!provider) return "unknown provider " + rq.provider;
         const CommandCatalog& catalog = rq.catalog != nullptr ? *rq.catalog : NativeCommands::instance();
         LlmMcpClient          mcp(rq.endpoint, catalog, set_canceller);
         const std::string     instructions = mcp.initialize();   // what the server tells every client; it follows our system text
         const std::vector<LlmTool> tools   = mcp.tools();
         const std::string          system  = rq.system + "\n\nThe app's MCP server says:\n" + instructions;
-        const bool anthropic = rq.provider == "anthropic";
-        std::string base = rq.url;
-        if (base.empty()) base = anthropic ? "https://api.anthropic.com" : rq.provider == "ollama" ? "http://localhost:11434/v1" : "https://api.openai.com/v1";
+        std::string base = rq.url.empty() ? provider->default_url() : rq.url;
         while (!base.empty() && base.back() == '/') base.pop_back();
-        if (rq.provider != "ollama" && rq.key.empty())
-            return std::string("no API key: set it in the Assistant pane (Settings), or in the ") + (anthropic ? "ANTHROPIC_API_KEY" : "OPENAI_API_KEY") + " environment variable";
+        if (provider->needs_key() && rq.key.empty())
+            return "no API key: set it in the Assistant pane (Settings), or in the " + provider->key_name() + " environment variable";
         if (rq.model.empty()) return "choose a model in the Assistant pane (Settings)";
 
         // Conversation so far
@@ -168,86 +309,32 @@ std::string llm_api_run(const LlmApiRequest& rq, const std::function<void(const 
             if (auto it = g_sessions.find(sid); !sid.empty() && it != g_sessions.end()) msgs = it->second;
             else sid = "api-" + std::to_string(++g_next);
         }
-        Attachments att;
-        const std::string text = split_attachments(rq.prompt, att);
-        if (anthropic) {
-            json content = json::array();
-            for (const auto& im : att.images) content.push_back({{"type", "image"}, {"source", {{"type", "base64"}, {"media_type", im.first}, {"data", im.second}}}});
-            content.push_back({{"type", "text"}, {"text", text}});
-            msgs.push_back({{"role", "user"}, {"content", content}});
-        } else if (att.images.empty()) {
-            msgs.push_back({{"role", "user"}, {"content", text}});
-        } else {
-            json content = json::array({{{"type", "text"}, {"text", text}}});
-            for (const auto& im : att.images) content.push_back({{"type", "image_url"}, {"image_url", {{"url", "data:" + im.first + ";base64," + im.second}}}});
-            msgs.push_back({{"role", "user"}, {"content", content}});
-        }
-
-        json tool_defs = json::array();
-        for (const LlmTool& t : tools)
-            tool_defs.push_back(anthropic ? json{{"name", t.name}, {"description", t.description}, {"input_schema", t.schema}}
-                                          : json{{"type", "function"}, {"function", {{"name", t.name}, {"description", t.description}, {"parameters", t.schema}}}});
+        LlmApiAttachments att;
+        const std::string text = llm_api_prompt(rq.input, att);
+        msgs.push_back(provider->user_message(text, att));
 
         std::string final_text;
         std::string err;
         for (int step = 0; step < kMaxSteps; ++step) {
             if (cancelled()) return "stopped";
-            json body;
-            std::vector<std::pair<std::string, std::string>> hdr;
-            std::string url;
-            if (anthropic) {
-                body = {{"model", rq.model}, {"max_tokens", 8192}, {"system", system}, {"tools", tool_defs}, {"messages", msgs}};
-                hdr  = {{"x-api-key", rq.key}, {"anthropic-version", "2023-06-01"}};
-                url  = base + "/v1/messages";
-            } else {
-                json all = json::array({{{"role", "system"}, {"content", system}}});
-                for (const json& m : msgs) all.push_back(m);
-                body = {{"model", rq.model}, {"messages", all}, {"tools", tool_defs}};
-                if (!rq.key.empty()) hdr = {{"Authorization", "Bearer " + rq.key}};
-                url = base + "/chat/completions";
-            }
-            const std::string reply = rq.post ? rq.post(url, hdr, body.dump(), err) : llm_http_post(url, hdr, body.dump(), set_canceller, err);
+            const HttpCall    call  = provider->request(base, rq, system, msgs, tools);
+            const std::string reply = rq.post ? rq.post(call.url, call.headers, call.body, err) : llm_http_post(call.url, call.headers, call.body, set_canceller, err);
             if (!err.empty()) return cancelled() ? "stopped" : err;
-            const json r = json::parse(reply, nullptr, false);
-            if (r.is_discarded()) return "the provider sent an unreadable reply";
-
-            std::vector<std::pair<std::string, json>> calls;   // id, {name,args}
-            std::string said;
-            if (anthropic) {
-                const json content = r.value("content", json::array());
-                msgs.push_back({{"role", "assistant"}, {"content", content}});
-                for (const json& b : content) {
-                    if (b.value("type", "") == "text") said += b.value("text", "");
-                    else if (b.value("type", "") == "tool_use") calls.push_back({b.value("id", ""), json{{"name", b.value("name", "")}, {"args", b.value("input", json::object())}}});
-                }
-            } else {
-                if (!r.contains("choices") || r["choices"].empty()) return "the provider returned no answer: " + clip(reply, 300);
-                const json m = r["choices"][0].value("message", json::object());
-                json keep = {{"role", "assistant"}, {"content", m.contains("content") ? m["content"] : json("")}};
-                if (m.contains("tool_calls") && m["tool_calls"].is_array() && !m["tool_calls"].empty()) keep["tool_calls"] = m["tool_calls"];
-                msgs.push_back(keep);
-                if (m.contains("content") && m["content"].is_string()) said = m["content"].get<std::string>();
-                for (const json& tc : keep.value("tool_calls", json::array())) {
-                    const json fn = tc.value("function", json::object());
-                    json args = fn.contains("arguments") ? fn["arguments"] : json::object();
-                    if (args.is_string()) { args = json::parse(args.get<std::string>(), nullptr, false); if (args.is_discarded()) args = json::object(); }
-                    calls.push_back({tc.value("id", ""), json{{"name", fn.value("name", "")}, {"args", args}}});
-                }
-            }
+            std::vector<ToolUse> calls;
+            std::string          said;
+            if (std::string why = provider->reply(reply, msgs, said, calls); !why.empty()) return why;
             emit_text(emit, said);
             final_text = said;
             if (calls.empty()) break;
 
-            json results = json::array();
-            for (const auto& c : calls) {
+            std::vector<ToolOutcome> results;
+            for (const ToolUse& c : calls) {
                 if (cancelled()) return "stopped";
-                const std::string name = c.second["name"];
-                emit_tool(emit, name, c.second["args"]);
-                const auto out = mcp.call(name, c.second["args"]);
-                if (anthropic) results.push_back({{"type", "tool_result"}, {"tool_use_id", c.first}, {"content", out.first}, {"is_error", out.second}});
-                else msgs.push_back({{"role", "tool"}, {"tool_call_id", c.first}, {"content", out.first}});
+                emit_tool(emit, c.name, c.args);
+                const auto out = mcp.call(c.name, c.args);
+                results.push_back({c.id, out.first, out.second});
             }
-            if (anthropic) msgs.push_back({{"role", "user"}, {"content", results}});
+            provider->add_results(msgs, results);
             if (step == kMaxSteps - 1) final_text += "\n(stopped after " + std::to_string(kMaxSteps) + " tool rounds)";
         }
 

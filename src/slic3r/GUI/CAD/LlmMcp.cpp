@@ -147,7 +147,7 @@ std::pair<std::string, bool> LlmMcpClient::call(const std::string& name, const j
         std::string text;
         for (const json& block : res.value("content", json::array())) {
             if (!text.empty()) text += "\n";
-            text += block.value("type", "") == "text" ? block.value("text", "") : "[" + block.value("type", "a block") + " not shown here]";
+            text += block.value("type", "") == "text" ? block.value("text", "") : "[" + block.value("type", "a block") + ": this agent is given text only]";
         }
         return {clip(text, 30000), res.value("isError", false)};
     } catch (const std::exception& e) {

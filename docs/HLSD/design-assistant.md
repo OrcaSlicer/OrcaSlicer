@@ -15,12 +15,18 @@ choose which commands the catalog has.
 The pane reaches the server in two ways, by the agent chosen in its Settings.
 
 - **API agents** (Anthropic, an OpenAI-compatible server, Ollama): the app runs the tool loop itself, on a worker thread.
-  `LlmMcpClient` (`CAD/LlmMcp.cpp`) POSTs JSON-RPC to `http://127.0.0.1:<port>/mcp` with the install's bearer token, which
+  `LlmMcpClient` (`CAD/LlmMcp.cpp`) POSTs JSON-RPC to `http://127.0.0.1:<port>/mcp` with the Assistant's bearer token, which
   it reads from the running `McpEndpoint`: `initialize` (the client is named "Orca-CAD Assistant" in the activity log),
-  `tools/list`, `tools/call`. The server's own instructions follow the Assistant's system text.
-- **Agent CLIs** (Claude Code, opencode, agy, Codex): the app starts the CLI with a private configuration whose MCP server is
-  this program run as `--mcp-stdio --datadir <the data folder>`. The bridge finds the endpoint and the token in the
-  discovery file; no token is written to the configuration.
+  `tools/list`, `tools/call`. The server's own instructions follow the Assistant's system text. Each provider is a class
+  behind one interface (`CAD/LlmApi.cpp`); the in-memory conversation is dropped by `llm_agent_forget` when the chat ends.
+- **Agent CLIs** (Claude Code, opencode, agy, Codex): each is a class behind one interface (`CAD/LlmCli.cpp`: where its
+  executable is, the private configuration of a run, how a line of its output reads, what is left of its session). The app
+  starts the CLI with a private configuration whose MCP server is this program run as `--mcp-stdio --datadir <the data
+  folder>`, given the Assistant's token as `ORCA_MCP_TOKEN` in that configuration (written owner-only, removed when the
+  turn ends). The folders of agy and Codex that carry a conversation are removed with it (`llm_agent_forget`).
+
+Settings that differ from one agent to the next (executable, model, API URL, extra arguments) are kept for each agent
+(`llm_model.opencode`, ...). Values written before that are moved once to the agent that was selected.
 
 The endpoint must be on (Preferences, MCP). When it is not, the pane says so and does not start it.
 
@@ -31,21 +37,31 @@ told to find a Design command with `tool_list {group: "Design"}`, read its manua
 `tool_call`. Nothing is named in the app that the catalog does not name: the system prompt (`CAD/LlmPrompt.hpp`) uses
 command names only, and a unit test reads them out of the text and looks each up in the catalog.
 
-One check stands between the model and the endpoint, in the API loop (`llm_call_refusal`): a `tool_call` may run a Design
-command, or a command the catalog marks read-only (`window_screenshot`, `app_state`); any other command is refused with a
-reason the model reads, and is never sent. The rule is read from the catalog entry (group, read-only), not from a list of
-names. The CLI agents are held to the three tools by their allowlist and to Design and reads by the prompt only; the
-endpoint serves them every command a stdio client may call.
+The check on a call belongs to the endpoint. The endpoint has two bearer tokens: the install's, which other MCP clients
+use and which may call every command, and the Assistant's, made at random each time the endpoint listens and kept in
+memory. A connection that presents the Assistant's token is bound to the Assistant scope: `McpProtocol` runs the scope's
+guard, `llm_call_refusal`, on every `tools/call` before anything else, whichever agent is on the other end, and a refusal
+is an error result the model reads (and the activity log shows). A `tool_call` may run a Design command, or a command the
+catalog marks read-only (`window_screenshot`, `app_state`); any other command is refused. A call that sets `overwrite`
+(or `on_conflict: "overwrite"`) is refused too: the Assistant never replaces a file. The rule is read from the catalog
+entry (group, read-only), not from a list of names. The API loop also checks before it sends, for an early, readable
+refusal. Claude Code is also denied `Bash`, `Edit`, `Write`, `NotebookEdit`, `WebFetch` and `WebSearch` on its command
+line, which wins over any allow rule in the user's own settings.
+
+What the model writes is untrusted: the pane renders it as markdown with raw HTML escaped and puts a content security
+policy on the page (`default-src 'none'; style-src 'unsafe-inline'; img-src data:`), so a reply can run no script and
+load nothing (`CAD/LlmRender.cpp`, which a unit test reads without a window).
 
 ## Edit, do not recreate
 
 An agent asked to change one feature used to delete the part and draw it again. The guidance, in three places, says: to
 change something, read it (`design_describe`, `feature_describe`) and edit that feature in place (`design_set_variable`
-for a field a variable drives, `feature_edit`, `feature_set_expression`), and do not use `design_new` or `feature_delete`
-and draw again unless the user asks for a different part.
+for a field a variable drives, `feature_edit`, `feature_set_expression`, `sketch_edit` for sketch geometry that has no
+dimension), and do not use `design_new` or `feature_delete` and draw again unless the user asks for a different part.
 
-- The Assistant's system prompt (`kLlmSystemPrompt`).
-- The MCP server's instructions (`McpServerInfo.cpp`, "Changing a Design part"), so every client gets it.
+- The Design commands' index in `tool_list`'s description (`design_command_index()`, "Changing a Design part"): every client
+  reads it with the tool list, and it has no 4096-character limit like the server's instructions.
+- The Assistant's system prompt (`kLlmSystemPrompt`) points to it in one sentence.
 - Each turn is counted (`LlmTurnStats`): reads, edits, deletes, creates, and creates after a delete in the same turn. The
   count is in the log ("Assistant turn: ...") and, when a turn drew a part again, in the pane's end-of-turn line.
 
@@ -53,9 +69,16 @@ The count is telemetry, not a refusal.
 
 ## Undo
 
-A turn's changes are one undo step: the pane notes the document's undo depth before the turn and, when the turn ends, drops
-the steps in between except the first (`CadDocument::drop_undo_to`). "Undo this turn" takes that step back. A call is still
-one undo step in the history while the turn runs.
+A turn's changes are one undo step: the pane brackets the turn with `CadDocument::begin_group` and `end_group`, which keep
+the snapshot taken before the turn's first edit and drop the rest. The group counts its own checkpoints, so it also holds
+when the undo history is full (`undo_depth()` stops growing there), and a replay or a script can group the same way.
+"Undo this turn" takes that step back, and shows when the turn made any.
+
+## What the pane offers
+
+"Look at the viewport" is offered for the CLI agents only: `window_screenshot` answers with an image, which an API agent's
+tool result does not carry, so the box is hidden for them. Attachments reach an agent as data (`LlmTurnInput`): a CLI is
+told the paths, an API agent is given the images and the text, and the CAD files by path for `design_import_step`.
 
 ## Keys and privacy
 

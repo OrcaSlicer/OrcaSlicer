@@ -219,6 +219,7 @@ LlmPanel::~LlmPanel()
 {
     *m_alive = false;
     if (m_run) m_run->cancel();
+    llm_agent_forget(m_session_id);
 }
 
 // The settings live here, in the pane, not in Preferences: a tab in the Preferences row pushed the Developer tab out of view, and the
@@ -226,6 +227,7 @@ LlmPanel::~LlmPanel()
 void LlmPanel::build_settings()
 {
     AppConfig* cfg = wxGetApp().app_config;
+    if (cfg) llm_settings_migrate(*cfg);
     m_settings = new wxPanel(this);
     auto* grid = new wxFlexGridSizer(2, FromDIP(4), FromDIP(6));
     grid->AddGrowableCol(1, 1);
@@ -250,13 +252,18 @@ void LlmPanel::build_settings()
     agent->Bind(wxEVT_CHOICE, [this, agent](wxCommandEvent&) {
         const int i = agent->GetSelection();
         if (i >= 0 && i < int(agents.size()) && wxGetApp().app_config) wxGetApp().app_config->set("llm_agent", agents[size_t(i)].first);
+        // The fields show the new agent's own values.
+        if (wxGetApp().app_config)
+            for (const auto& f : m_per_agent) f.first->ChangeValue(wxString::FromUTF8(llm_setting(*wxGetApp().app_config, f.second)));
         refresh_header();
     });
+    // Each of these is kept for the selected agent (llm_setting): a model written for one agent is not one for another.
     auto text = [&](const wxString& label, const char* key, const wxString& tip) {
-        auto* t = new wxTextCtrl(m_settings, wxID_ANY, cfg ? wxString::FromUTF8(cfg->get(key)) : wxString());
+        auto* t = new wxTextCtrl(m_settings, wxID_ANY, cfg ? wxString::FromUTF8(llm_setting(*cfg, key)) : wxString());
         row(label, t, tip);
+        m_per_agent.push_back({t, key});
         t->Bind(wxEVT_TEXT, [this, t, key](wxCommandEvent&) {
-            if (wxGetApp().app_config) wxGetApp().app_config->set(key, std::string(t->GetValue().ToUTF8()));
+            if (wxGetApp().app_config) llm_setting_set(*wxGetApp().app_config, key, std::string(t->GetValue().ToUTF8()));
             refresh_header();
         });
     };
@@ -401,7 +408,10 @@ void LlmPanel::refresh_header()
     const bool oc = agent == "opencode";
     const bool ag = agent == "agy";
     const bool cx = agent == "codex";
-    const std::string model = c ? c->get("llm_model") : std::string();
+    const std::string model = c ? llm_setting(*c, "llm_model") : std::string();
+    // window_screenshot answers with an image, which only the CLI agents pass on to the model.
+    m_view->Show(!llm_agent_is_api(agent));
+    if (llm_agent_is_api(agent)) m_view->SetValue(false);
     m_agent_lbl->SetLabel(wxString::FromUTF8(agent == "anthropic" ? "Anthropic API" : agent == "openai" ? "OpenAI-compatible API" : agent == "ollama" ? "Ollama" : oc ? "opencode" : ag ? "Antigravity" : cx ? "Codex" : "Claude Code") + (model.empty() ? wxString() : wxString::FromUTF8(" \xC2\xB7 ") + wxString::FromUTF8(model)));
     wxString why;
     if (llm_agent_is_api(agent)) {
@@ -436,6 +446,7 @@ void LlmPanel::on_tool(const std::string& raw)
 
 void LlmPanel::new_chat()
 {
+    llm_agent_forget(m_session_id);
     m_session_id.clear();
     m_hist.clear();
     m_result->Hide();
@@ -462,24 +473,17 @@ void LlmPanel::send()
     m_result->Hide();
     show_examples(false);
     set_busy(true);
-    // Attachments ride in the prompt as paths: the agent reads them (images, PDFs, text) or imports them (CAD files).
-    std::string prompt(text.ToUTF8());
-    std::vector<std::string> dirs;
-    if (!m_files.empty()) {
-        prompt += "\n\nAttached files. Read images, PDFs and text with the Read tool; a CAD file (STEP, SolidWorks, Fusion, Inventor, FreeCAD, Rhino, IGES...) is imported with design_import_step, giving it the path:";
-        for (const std::string& f : m_files) {
-            prompt += "\n- " + f;
-            const std::string d = boost::filesystem::path(f).parent_path().string();
-            if (std::find(dirs.begin(), dirs.end(), d) == dirs.end()) dirs.push_back(d);
-        }
-        append("  [" + wxString::Format(_L("%d attached"), int(m_files.size())) + "]\n", LlmLineKind::Tool);
-    }
-    if (m_view->GetValue()) prompt += "\n\nFirst look at the current viewport with window_screenshot {target: \"canvas\"}.";
+    // The message goes to the agent as data (the words, the attached paths, the viewport request); each agent words it for its own model.
+    LlmTurnInput input;
+    input.text             = std::string(text.ToUTF8());
+    input.files            = m_files;
+    input.look_at_viewport = m_view->IsShown() && m_view->GetValue();
+    if (!m_files.empty()) append("  [" + wxString::Format(_L("%d attached"), int(m_files.size())) + "]\n", LlmLineKind::Tool);
     m_files.clear();
     refresh_attachments();
 
     std::weak_ptr<bool> alive = m_alive;
-    m_run = llm_agent_start(prompt, m_session_id, dirs,
+    m_run = llm_agent_start(input, m_session_id,
         [this, alive](const LlmEvent& e) {
             if (alive.expired() || !*alive.lock()) return;
             switch (e.kind) {
