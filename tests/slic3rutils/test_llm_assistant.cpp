@@ -61,25 +61,25 @@ TEST_CASE("the Assistant's prompt names only commands the catalog has", "[Assist
     const CommandCatalog catalog = Mcp::Test::catalog_with_cad();
     const std::string    prompt  = kLlmSystemPrompt;
     const auto           names   = command_words(prompt);
-    REQUIRE(names.size() >= 8);
+    REQUIRE(names.size() >= 5);
     for (const std::string& name : names) {
         INFO(name << " is in the prompt but not in the catalog");
         CHECK(catalog.lookup(name) != nullptr);
     }
-    // The rule that a change is an edit.
-    CHECK(prompt.find("Edit, do not recreate") != std::string::npos);
-    for (const char* name : {"feature_describe", "feature_edit", "design_set_variable", "feature_set_expression", "design_new", "feature_delete"})
+    // The rule that a change is an edit lives in tool_list's description, which the prompt points to.
+    CHECK(prompt.find("do not recreate it") != std::string::npos);
+    for (const char* name : {"feature_describe", "design_describe", "tool_list"})
         CHECK(names.count(name) == 1);
 }
 
-TEST_CASE("the edit rule in the server's instructions names only commands the catalog has", "[Assistant][Mcp]")
+TEST_CASE("the edit rule in tool_list's description names only commands the catalog has", "[Assistant][Mcp]")
 {
-    const std::string text = Mcp::server_info().instructions;
-    const size_t      at   = text.find("Changing a Design part");
-    REQUIRE(at != std::string::npos);
     const CommandCatalog catalog = Mcp::Test::catalog_with_cad();
-    for (const std::string& name : command_words(text.substr(at, text.find('\n', at) - at))) {
-        INFO(name << " is in the instructions but not in the catalog");
+    const std::string    text    = catalog.lookup("tool_list")->description;
+    const size_t         at      = text.find("Changing a Design part");
+    REQUIRE(at != std::string::npos);
+    for (const std::string& name : command_words(text.substr(at, text.find("edge id.", at) + 8 - at))) {
+        INFO(name << " is in the rule but not in the catalog");
         CHECK(catalog.lookup(name) != nullptr);
     }
 }
@@ -182,8 +182,12 @@ TEST_CASE("a scripted turn reaches the endpoint with catalog command names only"
     for (const json& t : requests[0]["tools"]) offered.insert(t["function"]["name"].get<std::string>());
     CHECK(offered == std::set<std::string>{"tool_call", "tool_describe", "tool_list"});
     const std::string system = requests[0]["messages"][0]["content"];
-    CHECK(system.find("Edit, do not recreate") != std::string::npos);
-    CHECK(system.find("Changing a Design part") != std::string::npos);
+    CHECK(system.find("do not recreate it") != std::string::npos);
+    // The rule itself reaches the model with the tools: in tool_list's description.
+    std::string tool_list_text;
+    for (const json& t : requests[0]["tools"])
+        if (t["function"]["name"] == "tool_list") tool_list_text = t["function"]["description"];
+    CHECK(tool_list_text.find("Changing a Design part") != std::string::npos);
 
     // What reached the command layer: the read and the edit; plate_slice was refused before the endpoint.
     CHECK(caller.called == std::vector<std::string>{"design_describe", "feature_edit"});
