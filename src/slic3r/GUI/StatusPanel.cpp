@@ -1482,6 +1482,13 @@ StatusBasePanel::StatusBasePanel(wxWindow *parent, wxWindowID id, const wxPoint 
 
 StatusBasePanel::~StatusBasePanel()
 {
+    // First: destroying this window sends it a last wxEVT_SHOW, which must not reach the custom camera view deleted below.
+    Unbind(wxEVT_SHOW, &StatusBasePanel::on_custom_camera_show_hide, this);
+    if (m_device_page)
+        m_device_page->Unbind(wxEVT_SHOW, &StatusBasePanel::on_custom_camera_show_hide, this);
+    if (m_top_window)
+        m_top_window->Unbind(wxEVT_ICONIZE, &StatusBasePanel::on_custom_camera_iconize, this);
+
     delete m_media_play_ctrl;
 
     if (m_custom_camera_view) {
@@ -1646,6 +1653,14 @@ wxBoxSizer *StatusBasePanel::create_monitoring_page()
     if (const std::string url = CameraPopup::custom_source_url(); !url.empty())
         apply_custom_camera_source(url);
 
+    // As MediaPlayCtrl does for the printer's own stream: hiding this panel or the Device tab unloads the custom page.
+    Bind(wxEVT_SHOW, &StatusBasePanel::on_custom_camera_show_hide, this);
+    if (wxWindow* parent = GetParent(); parent != nullptr && (m_device_page = parent->GetParent()) != nullptr)
+        m_device_page->Bind(wxEVT_SHOW, &StatusBasePanel::on_custom_camera_show_hide, this);
+    // Minimizing the window hides no window, so IsShownOnScreen() stays true and only wxEVT_ICONIZE reports it.
+    if ((m_top_window = dynamic_cast<wxTopLevelWindow*>(wxGetTopLevelParent(this))) != nullptr)
+        m_top_window->Bind(wxEVT_ICONIZE, &StatusBasePanel::on_custom_camera_iconize, this);
+
     return sizer;
 }
 
@@ -1664,6 +1679,7 @@ void StatusBasePanel::sync_custom_camera_source(const std::string& url)
 {
     if (!url.empty() != m_custom_camera_applied)
         apply_custom_camera_source(url);
+    refresh_custom_camera_load();
 }
 
 // The custom page is only loaded while it is on screen, so a hidden view pulls no stream.
@@ -1672,11 +1688,44 @@ void StatusBasePanel::show_custom_camera(const std::string& url)
     const bool show = !url.empty();
     if (show)
         m_media_play_ctrl->StopPlayback();
-    m_custom_camera_view->LoadURL(url.empty() ? wxString("about:blank") : wxString::FromUTF8(url));
+    m_custom_camera_live = show && custom_camera_on_screen();
+    BOOST_LOG_TRIVIAL(info) << "custom camera: " << (m_custom_camera_live ? "page loaded" : show ? "page not loaded while hidden" : "turned off");
+    m_custom_camera_view->LoadURL(m_custom_camera_live ? wxString::FromUTF8(url) : wxString("about:blank"));
     m_custom_camera_view->Show(show);
     m_media_ctrl->Show(!show);
     m_media_play_ctrl->Show(!show);
     Layout();
+}
+
+// Loads the custom page when this panel comes on screen and unloads it when the panel leaves: another tab, another
+// page of the Device tab, or a minimized window.
+void StatusBasePanel::refresh_custom_camera_load()
+{
+    if (!m_custom_camera_applied || !m_custom_camera_view->IsShown())
+        return;
+    const bool live = custom_camera_on_screen();
+    if (live == m_custom_camera_live)
+        return;
+    m_custom_camera_live = live;
+    BOOST_LOG_TRIVIAL(info) << "custom camera: " << (live ? "page loaded, panel on screen" : "page unloaded, panel hidden or window minimized");
+    m_custom_camera_view->LoadURL(live ? wxString::FromUTF8(CameraPopup::custom_source_url()) : wxString("about:blank"));
+}
+
+void StatusBasePanel::on_custom_camera_show_hide(wxShowEvent& event)
+{
+    event.Skip();
+    refresh_custom_camera_load();
+}
+
+void StatusBasePanel::on_custom_camera_iconize(wxIconizeEvent& event)
+{
+    event.Skip();
+    refresh_custom_camera_load();
+}
+
+bool StatusBasePanel::custom_camera_on_screen() const
+{
+    return IsShownOnScreen() && !(m_top_window != nullptr && m_top_window->IsIconized());
 }
 
 void StatusBasePanel::on_camera_switch_toggled(wxMouseEvent& event)
@@ -3308,7 +3357,8 @@ void StatusPanel::update_temp_ctrl(MachineObject *obj)
     }
 
     // support current temp for chamber
-    if (obj->get_printer_series() == PrinterSeries::SERIES_X1)
+    DevConfig* config = obj->GetConfig();
+    if (obj->get_printer_series() == PrinterSeries::SERIES_X1 || config->SupportChamberTempDisplayExplicit())
     {
         m_tempCtrl_chamber->SetCurrTemp(obj->chamber_temp);
     }
@@ -3318,7 +3368,6 @@ void StatusPanel::update_temp_ctrl(MachineObject *obj)
     }
 
     // support edit chamber temp
-    DevConfig* config = obj->GetConfig();
     if (config->SupportChamberEdit())
     {
         m_tempCtrl_chamber->SetReadOnly(false);
@@ -3564,12 +3613,13 @@ void StatusPanel::update_ams(MachineObject *obj)
     }
 
     std::vector<AMSinfo> ext_info;
-    ext_info.clear();
-    for (auto slot : obj->vt_slot) {
-        AMSinfo info;
-        info.parse_ext_info(obj, slot);
-        if (ams_mode == AMSModel::AMS_LITE) info.ext_type = AMSModelOriginType::LITE_EXT;
-        ext_info.push_back(info);
+    if (obj->GetConfig()->SupportExternalSpool()) {
+        for (auto slot : obj->vt_slot) {
+            AMSinfo info;
+            info.parse_ext_info(obj, slot);
+            if (ams_mode == AMSModel::AMS_LITE) info.ext_type = AMSModelOriginType::LITE_EXT;
+            ext_info.push_back(info);
+        }
     }
 
     // must select a current can

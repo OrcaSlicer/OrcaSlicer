@@ -34,6 +34,7 @@
 #include <wx/image.h>
 #include <wx/scrolwin.h>
 #include <wx/simplebook.h>
+#include <wx/toplevel.h>
 #include <wx/sizer.h>
 #include <wx/gbsizer.h>
 #include <wx/string.h>
@@ -493,6 +494,9 @@ protected:
     wxWebView *     m_custom_camera_view{nullptr};
     std::unique_ptr<WebMediaController> m_web_media_controller;
     bool            m_custom_camera_applied{false};
+    bool            m_custom_camera_live{false};   // the custom source is loaded, not about:blank
+    wxWindow*       m_device_page{nullptr};        // its wxEVT_SHOW reports the Device tab shown or hidden
+    wxTopLevelWindow* m_top_window{nullptr};       // its wxEVT_ICONIZE reports the window minimized or restored
 
     wxSimplebook*   m_extruder_book;
     std::vector<ExtruderImage *> m_extruderImage;
@@ -651,6 +655,10 @@ public:
 private:
     void on_ams_rack_switch(wxCommandEvent& event);
     void show_custom_camera(const std::string& url);
+    void refresh_custom_camera_load();
+    void on_custom_camera_show_hide(wxShowEvent& event);
+    void on_custom_camera_iconize(wxIconizeEvent& event);
+    bool custom_camera_on_screen() const;
     void on_camera_switch_toggled(wxMouseEvent& event);
 };
 

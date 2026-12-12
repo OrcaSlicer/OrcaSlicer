@@ -3996,6 +3996,13 @@ void PrintConfigDef::init_fff_params()
     def->set_default_value(new ConfigOptionStrings());
     def->cli = ConfigOptionDef::nocli;
 
+    // Project only: per variable-length filament option, the number of values each filament owns.
+    def = this->add("filament_dev_value_count", coStrings);
+    def->label = "Filament device value count";
+    def->tooltip = "Filament device value count";
+    def->set_default_value(new ConfigOptionStrings {});
+    def->cli = ConfigOptionDef::nocli;
+
     def = this->add("filament_vendor", coStrings);
     def->label = L("Vendor");
     def->tooltip = L("Vendor of filament. For show only.");
@@ -11847,20 +11854,39 @@ void ensure_filament_variant_columns(DynamicPrintConfig &config, size_t filament
         variants->values.resize(filament_count, get_extruder_variant_string(etDirectDrive, nvtStandard));
 }
 
-void set_filament_dev_options(DynamicPrintConfig &config, const std::vector<const DynamicPrintConfig *> &filament_configs)
+void set_filament_dev_options(DynamicPrintConfig &config, const std::vector<const DynamicPrintConfig *> &filament_configs,
+                              const std::set<std::string> &preserve)
 {
+    auto &counts = config.option<ConfigOptionStrings>("filament_dev_value_count", true)->values;
     for (const std::string &key : filament_dev_options) {
+        if (preserve.count(key))
+            continue;
         if (std::none_of(filament_configs.begin(), filament_configs.end(), [&key](const DynamicPrintConfig *filament) { return filament->has(key); }))
             continue;
         const ConfigOption *default_value = print_config_def.get(key)->default_value.get();
         auto *dst = static_cast<ConfigOptionVectorBase *>(config.option(key, true));
         dst->clear();
+        const std::string prefix = key + ':';
+        counts.erase(std::remove_if(counts.begin(), counts.end(), [&](const std::string &entry) {
+            return entry.compare(0, prefix.size(), prefix) == 0;
+        }), counts.end());
+        std::string entry = prefix;
         for (const DynamicPrintConfig *filament : filament_configs) {
-            const auto *src = static_cast<const ConfigOptionVectorBase *>(filament->has(key) ? filament->option(key) : default_value);
-            if (!src->empty())
-                dst->append(src);
+            // Device options need at least one value per slot. Treat an empty vector like a
+            // missing key so the next filament's first value never shifts into this slot.
+            const auto *src = filament->opt<ConfigOptionVectorBase>(key);
+            if (!src || src->empty())
+                src = static_cast<const ConfigOptionVectorBase *>(default_value);
+            dst->append(src);
+            if (entry.size() > prefix.size())
+                entry += ',';
+            entry += std::to_string(src->size());
         }
+        if (filament_configs.size() > 1 && dst->size() > filament_configs.size())
+            counts.emplace_back(std::move(entry));
     }
+    if (counts.empty())
+        config.erase("filament_dev_value_count");
 }
 
 void resize_mixed_filament_metadata(DynamicPrintConfig &config, size_t old_slot_count, size_t new_slot_count)
