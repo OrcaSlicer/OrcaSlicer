@@ -116,7 +116,7 @@ the four vertices that define the two segments that are intersecting.
 #include "clipper2/clipper.engine.h"
 #include "clipper2/clipper.offset.h"
 #include "clipper2/clipper.rectclip.h"
-#include "clipper2/clipper.triangulation.h"
+#include "clipper2/clipper.minkowski.h"
 #include <cstdlib>
 
 namespace Clipper2Lib {
@@ -692,7 +692,7 @@ EXTERN_DLL_EXPORT CPaths64 InflatePaths64(const CPaths64 paths,
   Paths64 pp;
   pp = ConvertCPathsToPathsT(paths);
   ClipperOffset clip_offset( miter_limit,
-    arc_tolerance, reverse_solution);
+    arc_tolerance, false, reverse_solution);
   clip_offset.AddPaths(pp, JoinType(jointype), EndType(endtype));
   Paths64 result;
   clip_offset.Execute(delta, result);
@@ -707,7 +707,7 @@ EXTERN_DLL_EXPORT CPathsD InflatePathsD(const CPathsD paths,
   if (precision < -8 || precision > 8 || !paths) return nullptr;
 
   const double scale = std::pow(10, precision);
-  ClipperOffset clip_offset(miter_limit, arc_tolerance, reverse_solution);
+  ClipperOffset clip_offset(miter_limit, arc_tolerance, false, reverse_solution);
   Paths64 pp = ConvertCPathsDToPaths64(paths, scale);
   clip_offset.AddPaths(pp, JoinType(jointype), EndType(endtype));
   Paths64 result;
@@ -723,7 +723,7 @@ EXTERN_DLL_EXPORT CPaths64 InflatePath64(const CPath64 path,
     Path64 pp;
     pp = ConvertCPathToPathT(path);
     ClipperOffset clip_offset(miter_limit,
-        arc_tolerance, reverse_solution);
+        arc_tolerance, false, reverse_solution);
     clip_offset.AddPath(pp, JoinType(jointype), EndType(endtype));
     Paths64 result;
     clip_offset.Execute(delta, result);
@@ -738,7 +738,7 @@ EXTERN_DLL_EXPORT CPathsD InflatePathD(const CPathD path,
     if (precision < -8 || precision > 8 || !path) return nullptr;
 
     const double scale = std::pow(10, precision);
-    ClipperOffset clip_offset(miter_limit, arc_tolerance, reverse_solution);
+    ClipperOffset clip_offset(miter_limit, arc_tolerance, false, reverse_solution);
     Path64 pp = ConvertCPathDToPath64WithScale(path, scale);
     clip_offset.AddPath(pp, JoinType(jointype), EndType(endtype));
     Paths64 result;
@@ -811,24 +811,6 @@ EXTERN_DLL_EXPORT CPaths64 MinkowskiDiff64(const CPath64& cpattern, const CPath6
   Path64 pattern = ConvertCPathToPathT(cpattern);
   Paths64 solution = MinkowskiDiff(pattern, path, is_closed);
   return CreateCPathsFromPathsT(solution);
-}
-
-EXTERN_DLL_EXPORT CPaths64 Triangulate64(const CPaths64 paths, bool use_delaunay)
-{
-  Paths64 pp = ConvertCPathsToPathsT(paths);
-  Paths64 sol;
-  if (Triangulate(pp, sol, use_delaunay) != TriangulateResult::success) return nullptr;
-  return CreateCPathsFromPathsT(sol);
-}
-
-EXTERN_DLL_EXPORT CPathsD TriangulateD(const CPathsD paths, int decimal_precison, bool use_delaunay)
-{
-  if (decimal_precison < -8 || decimal_precison > 8) return nullptr;
-  const double scale = std::pow(10, decimal_precison);
-  Paths64 pp = ConvertCPathsDToPaths64(paths, scale);
-  Paths64 sol;
-  if (Triangulate(pp, sol, use_delaunay) != TriangulateResult::success) return nullptr;
-  return CreateCPathsDFromPaths64(sol, 1 / scale);
 }
 
 #ifdef USINGZ

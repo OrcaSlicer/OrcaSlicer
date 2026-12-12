@@ -853,6 +853,35 @@ TEST_CASE("Print::validate ignores a flow ratio of 0 on an unused filament", "[P
     CHECK(err.string.empty());
 }
 
+TEST_CASE("Print::validate refuses a plate temperature of 0 only on Bambu Lab printers", "[Print][validate][Regression]")
+{
+    // Filament presets use 0 to mark an unsupported plate type; other printers also use it to print on an unheated bed.
+    const bool bbl = GENERATE(false, true);
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_key_value("support_multi_bed_types", new ConfigOptionBool(true));
+    config.set_key_value("curr_bed_type", new ConfigOptionEnum<BedType>(btPTE));
+    config.set_key_value("textured_plate_temp", new ConfigOptionInts{ 0 });
+    config.set_key_value("textured_plate_temp_initial_layer", new ConfigOptionInts{ 0 });
+
+    Slic3r::Model model;
+    Slic3r::Print print;
+    print.is_BBL_printer() = bbl;
+    build_cubes(model, print, config, /*n=*/1, /*overlap=*/false);
+    std::vector<StringObjectException> warnings;
+    const StringObjectException err = print.validate(&warnings);
+
+    const auto is_bed_type = [](const StringObjectException& e) { return e.type == STRING_EXCEPT_FILAMENT_NOT_MATCH_BED_TYPE; };
+    const auto bed_type_warnings = std::count_if(warnings.begin(), warnings.end(), is_bed_type);
+    INFO("BBL " << bbl << ", error: " << err.string);
+    if (bbl) {
+        CHECK(is_bed_type(err));
+        CHECK(bed_type_warnings == 0);
+    } else {
+        CHECK(err.string.empty());
+        CHECK(bed_type_warnings == 1);
+    }
+}
+
 TEST_CASE("Print::validate checks skin and skeleton line widths only for Locked Zag infill", "[Print][validate][Regression]")
 {
     const auto [pattern, rejected] = GENERATE(table<std::string, bool>({ { "crosshatch", false }, { "lockedzag", true } }));
@@ -1143,6 +1172,31 @@ TEST_CASE("Plate name reaches the G-code once G-code export is invalidated", "[P
     const std::string regenerated = export_and_read();
     CHECK(regenerated.find("; Plate Second") != std::string::npos);
     CHECK(regenerated.find("; Plate First") == std::string::npos);
+}
+
+TEST_CASE("Moving an object regenerates its supports only where they depend on the position", "[Print][Support]")
+{
+    const std::string support_type = GENERATE(as<std::string>{}, "tree(auto)", "normal(auto)");
+    CAPTURE(support_type);
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    // init_print turns gcode_comments on in its own copy, so the re-apply below differs in the position only.
+    config.set_deserialize_strict({ { "enable_support", 1 }, { "support_type", support_type }, { "gcode_comments", 1 } });
+    Print print;
+    Model model;
+    init_print({ TestMesh::overhang }, print, model, config);
+    print.process();
+    REQUIRE(print.objects().front()->is_step_done(posSupportMaterial));
+
+    // Tree supports follow the first instance only, so a copy beside it keeps them.
+    ModelInstance &instance = *model.objects.front()->instances.front();
+    model.objects.front()->add_instance(instance)->set_offset(instance.get_offset() + Vec3d(60., 0., 0.));
+    print.apply(model, config);
+    CHECK(print.objects().front()->is_step_done(posSupportMaterial));
+
+    instance.set_offset(instance.get_offset() + Vec3d(10., 0., 0.));
+    print.apply(model, config);
+    // Tree supports are clipped to the bed shape at the instance position, normal supports are not.
+    CHECK(print.objects().front()->is_step_done(posSupportMaterial) == (support_type == "normal(auto)"));
 }
 
 // The background thread drops its own export when an in-place edit of the file fails. The print's cancel
@@ -1976,7 +2030,7 @@ TEST_CASE("Sequential printing counts a raft toward whether an object is short",
     REQUIRE((2. + print.objects().front()->slicing_parameters().object_print_z_min > 2.5) == raft);
 
     CHECK(print.is_all_objects_are_short() == ! raft);
-    CHECK((std::get<0>(print.object_skirt_offset()) > 0.f) == ! raft);
+    CHECK(print.object_skirt_offset() > 0.f);
     const std::string error = print.validate().string;
     INFO(error);
     if (raft)
@@ -3394,6 +3448,24 @@ TEST_CASE("An object takes the layer height limits of the extruder of its own fi
     CHECK_THAT(slicing_parameters_on_filament(2).max_layer_height, Catch::Matchers::WithinAbs(0.28, EPSILON));
 }
 
+// Supports printed with the object's filament list it twice before the filaments are deduplicated.
+TEST_CASE("A plate that prints a single filament leaves out the prime tower filament", "[Print][Regression]")
+{
+    DynamicPrintConfig config = multifilament_config(2, {
+        { "enable_prime_tower",         true },
+        { "wipe_tower_filament",        2 },
+        { "enable_support",             true },
+        { "support_filament",           0 },
+        { "support_interface_filament", 0 },
+    });
+    Model model;
+    Print print;
+    init_print({ cube(10) }, print, model, config);
+    CHECK(print.extruders() == std::vector<unsigned int>{ 0 });
+    // A single filament needs no prime tower, which is then turned off.
+    CHECK_FALSE(print.has_wipe_tower());
+}
+
 // The limits only bound a variable layer height, so with fixed 0.2 mm layers both objects share every layer.
 TEST_CASE("Objects on extruders with different layer height limits can share a prime tower", "[Print]")
 {
@@ -3978,6 +4050,25 @@ TEST_CASE("A changed AMS filament inventory invalidates the grouping steps", "[P
     print.set_extruder_filament_info({});
     CHECK(print.apply(model, config) != PrintBase::APPLY_STATUS_INVALIDATED);
     CHECK(print.get_extruder_filament_info().empty());
+}
+
+TEST_CASE("A changed filament switcher state invalidates the grouping steps", "[Print][MultiNozzle][Regression]")
+{
+    DynamicPrintConfig config = machine_inventory_config();
+    Print               print;
+    Model               model;
+    init_print({ cube(20) }, print, model, config);
+    REQUIRE(print.config().nozzle_diameter.size() == 2);
+
+    print.is_BBL_printer() = true;
+    print.process();
+    REQUIRE(print.is_step_done(psWipeTower));
+    REQUIRE(print.is_step_done(psSkirtBrim));
+
+    config.set_key_value("has_filament_switcher", new ConfigOptionBool(true));
+    CHECK(print.apply(model, config) == PrintBase::APPLY_STATUS_INVALIDATED);
+    CHECK_FALSE(print.is_step_done(psWipeTower));
+    CHECK_FALSE(print.is_step_done(psSkirtBrim));
 }
 
 TEST_CASE("Print validation warns about crossing sparse infill walls of more than 3 lines", "[Print]")

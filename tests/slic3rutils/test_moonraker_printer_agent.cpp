@@ -31,6 +31,7 @@
 #include <boost/beast/core/flat_buffer.hpp>
 #include <boost/beast/core/stream_traits.hpp>
 #include <boost/beast/core/string_type.hpp>
+#include <boost/beast/http/field.hpp>
 #include <boost/beast/http/message.hpp>
 #include <boost/beast/http/read.hpp>
 #include <boost/beast/http/status.hpp>
@@ -48,10 +49,17 @@
 #include <miniz.h>
 #include <nlohmann/json.hpp>
 
+#include "libslic3r/AppConfig.hpp"
+#include "libslic3r/Config.hpp"
+#include "libslic3r/Preset.hpp"
+#include "libslic3r/PresetBundle.hpp"
+#include "libslic3r/Utils.hpp"
 #include "libslic3r/miniz_extension.hpp"
 #include "slic3r/GUI/DeviceCore/DevStorage.h"
 #include "slic3r/Utils/IPrinterAgent.hpp"
 #include "slic3r/Utils/MoonrakerPrinterAgent.hpp"
+#include "slic3r/Utils/CrealityPrintAgent.hpp"
+#include "slic3r/Utils/NetworkAgentFactory.hpp"
 #include "slic3r/Utils/bambu_networking.hpp"
 #include "test_utils.hpp"
 
@@ -92,6 +100,7 @@ class DiscoveryAgent : public MoonrakerPrinterAgent
 public:
     using MoonrakerPrinterAgent::MoonrakerPrinterAgent;
     using MoonrakerPrinterAgent::device_info;
+    using MoonrakerPrinterAgent::init_device_model;
     mutable unsigned fetch_count = 0;
 
 protected:
@@ -256,11 +265,36 @@ public:
         return m_upload;
     }
 
+    // The target and Authorization header of the last HTTP request.
+    std::string last_path()
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        return m_last_path;
+    }
+    std::string last_auth()
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        return m_last_auth;
+    }
+
     // The last G-code script sent to the printer.
     std::string script()
     {
         std::lock_guard<std::mutex> lock(m_mutex);
         return m_script;
+    }
+
+    // The last print-start request, separate from ordinary G-code scripts.
+    nlohmann::json print_start()
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        return m_print_start;
+    }
+
+    void reject_print_start()
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_reject_print_start = true;
     }
 
     // Hangs up every connection that is waiting.
@@ -364,6 +398,9 @@ private:
         {
             std::lock_guard<std::mutex> lock(m_mutex);
             ++m_http_requests;
+            m_last_path = std::string(request.target());
+            auto auth    = request.find(http::field::authorization);
+            m_last_auth  = auth != request.end() ? std::string(auth->value()) : std::string();
             m_changed.notify_all();
         }
         if (m_behavior == Behavior::StallsObjectList) {
@@ -390,11 +427,26 @@ private:
             }
             response.result(http::status::ok);
             response.body() = nlohmann::json{{"result", result}}.dump();
+        } else if (request.target() == "/info") {
+            // CrealityPrint::upload probes /info before the transfer; a CFS-capable
+            // model keeps the file at the upload root.
+            response.result(http::status::ok);
+            response.body() = R"({"model": "F012", "version": "1.0.0"})";
+        } else if (request.target().rfind("/upload/", 0) == 0) {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            m_upload = request.body();
+            response.result(http::status::created);
+            response.body() = "{}";
         } else if (request.target() == "/server/files/upload") {
             std::lock_guard<std::mutex> lock(m_mutex);
             m_upload = request.body();
             response.result(http::status::created);
             response.body() = "{}";
+        } else if (request.target() == "/printer/print/start") {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            m_print_start = nlohmann::json::parse(request.body(), nullptr, false);
+            response.result(m_reject_print_start ? http::status::internal_server_error : http::status::ok);
+            response.body() = m_reject_print_start ? R"({"error":{"message":"Print rejected"}})" : R"({"result":"ok"})";
         } else if (request.target() == "/printer/gcode/script") {
             std::lock_guard<std::mutex> lock(m_mutex);
             const nlohmann::json body = nlohmann::json::parse(request.body(), nullptr, false);
@@ -491,6 +543,10 @@ private:
     nlohmann::json m_disk_usage = {{"total", 8e9}, {"used", 2e9}, {"free", 6e9}};
     std::string m_upload;
     std::string m_script;
+    std::string m_last_path;
+    std::string m_last_auth;
+    nlohmann::json m_print_start;
+    bool m_reject_print_start = false;
 };
 
 // Records when the agent dispatches a status report.
@@ -714,6 +770,33 @@ TEST_CASE("Binding the connected address does not reuse cached metadata", "[Moon
     CHECK(agent.device_info.dev_name == "Qidi Q2");
     CHECK(agent.device_info.model_id == "qidi_q2");
     CHECK(agent.device_info.version == "01.02.03");
+}
+
+TEST_CASE("A Moonraker printer's web address includes its configured port", "[MoonrakerPrinterAgent][WebUrl]")
+{
+    DiscoveryAgent agent("");
+    agent.device_info.dev_id   = "192.168.1.23:7125";
+    agent.device_info.dev_ip   = "192.168.1.23";
+    agent.device_info.use_ssl  = false;
+
+    CHECK(agent.get_printer_web_url("192.168.1.23:7125") == "http://192.168.1.23");
+    CHECK(agent.get_printer_web_url("192.168.1.24:7125").empty());
+
+    agent.device_info.port = "7125";
+    CHECK(agent.get_printer_web_url("192.168.1.23:7125") == "http://192.168.1.23:7125");
+
+    agent.device_info.dev_ip  = "printer.local";
+    agent.device_info.use_ssl = true;
+    CHECK(agent.get_printer_web_url("192.168.1.23:7125") == "https://printer.local:7125");
+
+    // An IPv6 literal keeps its brackets, whether the connection stored them or not.
+    agent.device_info.dev_ip = "fe80::1";
+    CHECK(agent.get_printer_web_url("192.168.1.23:7125") == "https://[fe80::1]:7125");
+    agent.device_info.dev_ip = "[fe80::1]";
+    CHECK(agent.get_printer_web_url("192.168.1.23:7125") == "https://[fe80::1]:7125");
+
+    REQUIRE(agent.disconnect_printer() == BAMBU_NETWORK_SUCCESS);
+    CHECK(agent.get_printer_web_url("192.168.1.23:7125").empty());
 }
 
 TEST_CASE("Stopping the status stream gives a silent printer no more than its timeouts", "[MoonrakerPrinterAgent][StatusStream]")
@@ -1022,12 +1105,16 @@ TEST_CASE("A .gcode.3mf goes to the printer as the printed plate's G-code unless
         params.project_name = "Cube";
         REQUIRE(agent.start_local_print(params, nullptr, nullptr) == BAMBU_NETWORK_SUCCESS);
         CHECK(agent.printed == name);
+        CHECK(printer.print_start() == nlohmann::json{{"filename", name}});
+        CHECK(printer.script().empty());
     }
     SECTION("Send to printer")
     {
         params.project_name = "Cube.gcode.3mf";
         REQUIRE(agent.start_send_gcode_to_sdcard(params, nullptr, nullptr, nullptr) == BAMBU_NETWORK_SUCCESS);
         CHECK(agent.printed.empty());
+        CHECK(printer.print_start().is_null());
+        CHECK(printer.script().empty());
     }
 
     const std::string upload = printer.upload();
@@ -1102,7 +1189,27 @@ TEST_CASE("The job name reaches the print start as a file name the printer can s
 
     REQUIRE(agent.start_local_print(params, nullptr, nullptr) == BAMBU_NETWORK_SUCCESS);
     CHECK(printer.upload().find("filename=\"" + file_name + "\"") != std::string::npos);
-    CHECK(printer.script() == "SDCARD_PRINT_FILE FILENAME=\"" + file_name + "\"");
+    CHECK(printer.print_start() == nlohmann::json{{"filename", file_name}});
+    CHECK(printer.script().empty());
+}
+
+TEST_CASE("A rejected Moonraker print start is reported as a failure", "[MoonrakerPrinterAgent][Upload]")
+{
+    ScopedTemporaryDir dir("moonraker-upload");
+    const std::string bundle = (dir.path() / "source.3mf").string();
+    write_bundle(bundle, {"1"});
+
+    FakePrinter printer(Behavior::AnswersPings);
+    printer.reject_print_start();
+    UploadAgent agent(printer);
+    PrintParams params{};
+    params.filename = bundle;
+    params.plate_index = 1;
+    params.project_name = "Cube";
+
+    CHECK(agent.start_local_print(params, nullptr, nullptr) == BAMBU_NETWORK_ERR_PRINT_LP_PUBLISH_MSG_FAILED);
+    CHECK(printer.print_start() == nlohmann::json{{"filename", "Cube.gcode"}});
+    CHECK(printer.script().empty());
 }
 
 TEST_CASE("A file that is not a 3MF is uploaded as it is, named after the job when there is one", "[MoonrakerPrinterAgent][Upload]")
@@ -1137,4 +1244,93 @@ TEST_CASE("A file that is not a 3MF is uploaded as it is, named after the job wh
     CHECK(upload.find("filename=\"" + file_name + "\"") != std::string::npos);
     CHECK(upload.find("; plain G-code") != std::string::npos);
     CHECK(std::distance(boost::filesystem::directory_iterator(dir.path()), boost::filesystem::directory_iterator()) == 1);
+}
+
+
+TEST_CASE("Moonraker reconnects a saved printer with its own model while another preset is edited",
+          "[MoonrakerPrinterAgent][SavedIdentity][Regression]")
+{
+    AppConfig app_config;
+    PresetBundle bundle;
+    VendorProfile::PrinterModel saved_model;
+    saved_model.name = "Saved printer";
+    saved_model.model_id = "saved-model";
+    VendorProfile::PrinterModel edited_model;
+    edited_model.name = "Edited printer";
+    edited_model.model_id = "edited-model";
+    bundle.vendors["test"].models = {saved_model, edited_model};
+    bundle.printers.get_edited_preset().config.set_key_value("printer_model", new ConfigOptionString(edited_model.name));
+
+    BBLocalMachine machine;
+    machine.dev_id = "192.0.2.10:7125";
+    machine.dev_ip = machine.dev_id;
+    machine.printer_type = saved_model.model_id;
+    machine.printer_agent_id = MOONRAKER_PRINTER_AGENT_ID;
+    const std::string scenario = GENERATE("Saved model id", "Saved model name", "Unknown saved model",
+                                          "Unsaved connection", "Missing app config", "Another agent");
+    CAPTURE(scenario);
+    bool saved_identity = true;
+    bool has_config = true;
+    if (scenario == "Saved model name")
+        machine.printer_type = saved_model.name;
+    if (scenario == "Unknown saved model") {
+        machine.printer_type = "custom-model";
+        saved_model.model_id = machine.printer_type;
+        saved_model.name = machine.printer_type;
+    }
+    if (scenario == "Unsaved connection")
+        saved_identity = false;
+    if (scenario == "Missing app config") {
+        has_config = false;
+        saved_identity = false;
+    }
+    if (scenario == "Another agent") {
+        machine.printer_agent_id = "another-agent";
+        saved_identity = false;
+    }
+    if (scenario != "Unsaved connection")
+        app_config.update_local_machine(machine);
+
+    DiscoveryAgent agent("");
+    agent.device_info.dev_id = machine.dev_id;
+    agent.device_info.dev_ip = machine.dev_ip;
+    agent.device_info.base_url = "http://" + machine.dev_ip;
+    agent.init_device_model(machine.dev_id, has_config ? &app_config : nullptr, bundle);
+    nlohmann::json announcement;
+    agent.set_on_ssdp_msg_fn([&](std::string payload) { announcement = nlohmann::json::parse(payload); });
+    agent.start_discovery(true, false);
+    REQUIRE_FALSE(announcement.is_null());
+    CHECK(announcement.at("dev_id") == machine.dev_id);
+    CHECK(announcement.at("dev_ip") == machine.dev_ip);
+    CHECK(announcement.at("dev_type") == (saved_identity ? saved_model.model_id : edited_model.model_id));
+    CHECK(announcement.at("dev_name") == (saved_identity ? saved_model.name : edited_model.name));
+    CHECK(agent.fetch_count == 0);
+}
+
+TEST_CASE("A Creality printer opts into the LAN send behaviours only it needs", "[MoonrakerPrinterAgent][CrealityPrintAgent]")
+{
+    CrealityPrintAgent   creality("");
+    MoonrakerPrinterAgent moonraker("");
+
+    // The K2 validates the access code on the real /upload transfer, so the dummy
+    // "verify_job" upload would only leave a file on the printer.
+    CHECK_FALSE(creality.requires_upload_check());
+    CHECK(moonraker.requires_upload_check());
+
+    // Its status only exists once the agent asks for it.
+    CHECK(creality.needs_status_pull_before_ready());
+    CHECK_FALSE(moonraker.needs_status_pull_before_ready());
+}
+
+TEST_CASE("CrealityPrint uploads G-code to /upload/<name> with the Bearer header", "[CrealityPrintAgent]")
+{
+    FakePrinter         printer(Behavior::AnswersPings);
+    CrealityPrintAgent  agent("");
+    ScopedTemporaryDir  dir("creality-upload");
+    const std::string   gcode = (dir.path() / "part.gcode").string();
+    boost::filesystem::ofstream(gcode, std::ios::binary) << "G28\n";
+
+    CHECK(agent.upload_gcode(gcode, "part.gcode", printer.base_url(), "secret-key", nullptr, nullptr));
+    CHECK(printer.last_path() == "/upload/part.gcode");
+    CHECK(printer.last_auth() == "Bearer secret-key");
 }

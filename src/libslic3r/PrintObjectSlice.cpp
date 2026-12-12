@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <atomic>
 #include <boost/log/trivial.hpp>
 #include <limits>
 
@@ -174,6 +175,15 @@ static inline bool model_volume_needs_slicing(const ModelVolume &mv)
            type == ModelVolumeType::PAINTED_MODIFIER;
 }
 
+// Global spiral_mode only: bottom_shell_layers are sliced in normal mode, then spiral above.
+static void apply_spiral_vase_slicing_params(MeshSlicingParamsEx &params, const PrintRegionConfig &region_config, const std::vector<float> &zs)
+{
+    params.mode = MeshSlicingParams::SlicingMode::PositiveLargestContour;
+    params.slicing_mode_normal_below_layer = size_t(region_config.bottom_shell_layers.value);
+    for (; params.slicing_mode_normal_below_layer < zs.size() && zs[params.slicing_mode_normal_below_layer] < region_config.bottom_shell_thickness - EPSILON;
+         ++params.slicing_mode_normal_below_layer) {}
+}
+
 // Slice printable volumes, negative volumes and modifier volumes, sorted by ModelVolume::id().
 // Apply closing radius.
 // Apply positive XY compensation to ModelVolumeType::MODEL_PART and ModelVolumeType::PARAMETER_MODIFIER, not to ModelVolumeType::NEGATIVE_VOLUME.
@@ -236,18 +246,16 @@ static std::vector<VolumeSlices> slice_volumes_inner(
                     if (const auto volume_region_it = std::find_if(layer_range_it->volume_regions.begin(), layer_range_it->volume_regions.end(),
                             [model_volume](const auto &slice) { return model_volume == slice.model_volume; });
                         volume_region_it != layer_range_it->volume_regions.end()) {
-                        params.mode = MeshSlicingParams::SlicingMode::PositiveLargestContour;
-                        // Slice the bottom layers with SlicingMode::Regular.
-                        // This needs to be in sync with LayerRegion::make_perimeters() spiral_mode!
-                        const PrintRegionConfig &region_config = volume_region_it->region->config();
-                        params.slicing_mode_normal_below_layer = size_t(region_config.bottom_shell_layers.value);
-                        for (; params.slicing_mode_normal_below_layer < zs.size() && zs[params.slicing_mode_normal_below_layer] < region_config.bottom_shell_thickness - EPSILON;
-                            ++ params.slicing_mode_normal_below_layer);
+                        apply_spiral_vase_slicing_params(params, volume_region_it->region->config(), zs);
                     }
                 }
             }
             if (layer_ranges.size() == 1) {
                 if (const PrintObjectRegions::LayerRangeRegions &layer_range = layer_ranges.front(); layer_range.has_volume(model_volume->id())) {
+                    if (model_volume->is_model_part() && !print_config.spiral_mode && dynamic_config_range_spiral_mode(layer_range.config)) {
+                        params.mode = MeshSlicingParams::SlicingMode::PositiveLargestContour;
+                        params.slicing_mode_normal_below_layer = 0;
+                    }
                     out.push_back({
                         model_volume->id(),
                         slice_volume(*model_volume, zs, params, throw_on_cancel_callback)
@@ -255,14 +263,47 @@ static std::vector<VolumeSlices> slice_volumes_inner(
                 }
             } else {
                 slicing_ranges.clear();
+                bool per_range_spiral = false;
                 for (const PrintObjectRegions::LayerRangeRegions &layer_range : layer_ranges)
-                    if (layer_range.has_volume(model_volume->id()))
+                    if (layer_range.has_volume(model_volume->id())) {
                         slicing_ranges.emplace_back(layer_range.layer_height_range);
-                if (! slicing_ranges.empty())
-                    out.push_back({
-                        model_volume->id(),
-                        slice_volume(*model_volume, zs, slicing_ranges, params, throw_on_cancel_callback)
-                    });
+                        if (model_volume->is_model_part() && (print_config.spiral_mode || dynamic_config_range_spiral_mode(layer_range.config)))
+                            per_range_spiral = true;
+                    }
+                if (! slicing_ranges.empty()) {
+                    if (per_range_spiral && !print_config.spiral_mode) {
+                        std::vector<ExPolygons> layers_out(zs.size());
+                        for (const PrintObjectRegions::LayerRangeRegions &layer_range : layer_ranges) {
+                            if (!layer_range.has_volume(model_volume->id()))
+                                continue;
+                            std::vector<float> z_range;
+                            for (size_t i = 0; i < zs.size(); ++i)
+                                if (layer_z_in_height_range(zs[i], layer_range.layer_height_range))
+                                    z_range.push_back(zs[i]);
+                            if (z_range.empty())
+                                continue;
+                            MeshSlicingParamsEx params_range = params;
+                            if (model_volume->is_model_part() && dynamic_config_range_spiral_mode(layer_range.config)) {
+                                params_range.mode = MeshSlicingParams::SlicingMode::PositiveLargestContour;
+                                // Entire height band is spiral; no normal bottom layers inside the modifier.
+                                params_range.slicing_mode_normal_below_layer = 0;
+                            }
+                            std::vector<ExPolygons> range_slices = slice_volume(*model_volume, z_range, params_range, throw_on_cancel_callback);
+                            size_t j = 0;
+                            for (size_t i = 0; i < zs.size(); ++i)
+                                if (layer_z_in_height_range(zs[i], layer_range.layer_height_range)) {
+                                    if (j < range_slices.size())
+                                        layers_out[i] = std::move(range_slices[j++]);
+                                }
+                        }
+                        out.push_back({ model_volume->id(), std::move(layers_out) });
+                    } else {
+                        out.push_back({
+                            model_volume->id(),
+                            slice_volume(*model_volume, zs, slicing_ranges, params, throw_on_cancel_callback)
+                        });
+                    }
+                }
             }
             if (! out.empty() && out.back().slices.empty())
                 out.pop_back();
@@ -1226,8 +1267,10 @@ static inline void apply_mm_segmentation(PrintObject &print_object, ThrowOnCance
         });
 }
 
+// Returns whether any geometry moved to a fuzzy skin region, which is what makes an object print
+// painted fuzzy skin.
 template<typename ThrowOnCancel>
-void apply_fuzzy_skin_segmentation(PrintObject &print_object, ThrowOnCancel throw_on_cancel)
+bool apply_fuzzy_skin_segmentation(PrintObject &print_object, ThrowOnCancel throw_on_cancel)
 {
     // Returns fuzzy skin segmentation based on painting in the fuzzy skin painting gizmo.
     std::vector<std::vector<ExPolygons>> segmentation = fuzzy_skin_segmentation_by_painting(print_object, throw_on_cancel);
@@ -1239,7 +1282,9 @@ void apply_fuzzy_skin_segmentation(PrintObject &print_object, ThrowOnCancel thro
         bool       needs_merge { false };
     };
 
-    tbb::parallel_for(tbb::blocked_range<size_t>(0, segmentation.size(), std::max(segmentation.size() / 128, size_t(1))), [&print_object, &segmentation, throw_on_cancel](const tbb::blocked_range<size_t> &range) {
+    std::atomic<bool> any_geometry_moved { false };
+
+    tbb::parallel_for(tbb::blocked_range<size_t>(0, segmentation.size(), std::max(segmentation.size() / 128, size_t(1))), [&print_object, &segmentation, &any_geometry_moved, throw_on_cancel](const tbb::blocked_range<size_t> &range) {
         const auto &layer_ranges   = print_object.shared_regions()->layer_ranges;
         auto        it_layer_range = layer_range_first(layer_ranges, print_object.get_layer(int(range.begin()))->slice_z);
 
@@ -1291,6 +1336,7 @@ void apply_fuzzy_skin_segmentation(PrintObject &print_object, ThrowOnCancel thro
                     const int  target_region_id = it_fuzzy_skin_region->region->print_object_region_id();
                     ExPolygons stolen           = intersection_ex(parent_layer_region.slices.surfaces, fuzzy_skin_segmentation);
                     if (!stolen.empty()) {
+                        any_geometry_moved.store(true, std::memory_order_relaxed);
                         ByRegion &dst = by_region[target_region_id];
                         if (dst.expolygons.empty()) {
                             dst.expolygons = std::move(stolen);
@@ -1332,6 +1378,8 @@ void apply_fuzzy_skin_segmentation(PrintObject &print_object, ThrowOnCancel thro
             }
         }
     }); // end of parallel_for
+
+    return any_geometry_moved.load(std::memory_order_relaxed);
 }
 
 
@@ -1410,14 +1458,14 @@ void PrintObject::slice_volumes()
 
     this->apply_conical_overhang();
 
-    // Is any ModelVolume multi-material painted?
-    if (const auto& volumes = this->model_object()->volumes;
-        m_print->config().filament_diameter.size() > 1 && // BBS
-        std::find_if(volumes.begin(), volumes.end(), [](const ModelVolume* v) { return !v->mmu_segmentation_facets.empty(); }) != volumes.end()) {
+    // Painting splits its regions from the uncompensated slices, so XY size compensation is
+    // dropped where painting applies.
+    const bool mm_painting_applies    = print->config().filament_diameter.size() > 1 && this->is_mm_painted();
+    const bool has_xy_compensation    = m_config.xy_hole_compensation.value != 0.f || m_config.xy_contour_compensation.value != 0.f;
+    bool       fuzzy_painting_applies = false;
 
-        // If XY Size compensation is also enabled, notify the user that XY Size compensation
-        // would not be used because the object is multi-material painted.
-        if (m_config.xy_hole_compensation.value != 0.f || m_config.xy_contour_compensation.value != 0.f) {
+    if (mm_painting_applies) {
+        if (has_xy_compensation) {
             this->active_step_add_warning(
                 PrintStateBase::WarningLevel::CRITICAL,
                 L("An object's XY size compensation will not be used because it is also color-painted.\nXY Size "
@@ -1429,20 +1477,17 @@ void PrintObject::slice_volumes()
         apply_mm_segmentation(*this, [print]() { print->throw_if_canceled(); });
     }
 
-    // Is any ModelVolume fuzzy skin painted?
-    if (this->model_object()->is_fuzzy_skin_painted()) {
-        // If XY Size compensation is also enabled, notify the user that XY Size compensation
-        // would not be used because the object has custom fuzzy skin painted.
-        if (m_config.xy_hole_compensation.value != 0.f || m_config.xy_contour_compensation.value != 0.f) {
+    if (this->is_fuzzy_skin_painted()) {
+        BOOST_LOG_TRIVIAL(debug) << "Slicing volumes - Fuzzy skin segmentation";
+        fuzzy_painting_applies = apply_fuzzy_skin_segmentation(*this, [print]() { print->throw_if_canceled(); });
+
+        if (fuzzy_painting_applies && has_xy_compensation) {
             this->active_step_add_warning(
                 PrintStateBase::WarningLevel::CRITICAL,
                 _u8L("An object has enabled XY Size compensation which will not be used because it is also fuzzy skin painted.\nXY Size "
                      "compensation cannot be combined with fuzzy skin painting.") +
                     "\n" + (_u8L("Object name")) + ": " + this->model_object()->name);
         }
-
-        BOOST_LOG_TRIVIAL(debug) << "Slicing volumes - Fuzzy skin segmentation";
-        apply_fuzzy_skin_segmentation(*this, [print]() { print->throw_if_canceled(); });
     }
 
     InterlockingGenerator::generate_interlocking_structure(this, [print]() { print->throw_if_canceled(); });
@@ -1450,10 +1495,9 @@ void PrintObject::slice_volumes()
 
     BOOST_LOG_TRIVIAL(debug) << "Slicing volumes - make_slices in parallel - begin";
     {
-        // Compensation value, scaled. Only applying the negative scaling here, as the positive scaling has already been applied during slicing.
-        const size_t num_extruders = print->config().filament_diameter.size();
-        const auto   xy_hole_scaled = (num_extruders > 1 && this->is_mm_painted()) ? scaled<float>(0.f) : scaled<float>(m_config.xy_hole_compensation.value);
-        const auto   xy_contour_scaled            = (num_extruders > 1 && this->is_mm_painted()) ? scaled<float>(0.f) : scaled<float>(m_config.xy_contour_compensation.value);
+        const bool drop_xy_compensation = mm_painting_applies || fuzzy_painting_applies;
+        const auto xy_hole_scaled       = drop_xy_compensation ? scaled<float>(0.f) : scaled<float>(m_config.xy_hole_compensation.value);
+        const auto xy_contour_scaled    = drop_xy_compensation ? scaled<float>(0.f) : scaled<float>(m_config.xy_contour_compensation.value);
         const float  elephant_foot_compensation_scaled = (m_config.raft_layers == 0) ?
         	// Only enable Elephant foot compensation if printing directly on the print bed.
             float(scale_(m_config.elefant_foot_compensation.value)) :

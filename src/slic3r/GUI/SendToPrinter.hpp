@@ -72,6 +72,9 @@ private:
     bool                                m_is_in_sending_mode{ false };
     bool                                m_is_rename_mode{ false };
     bool                                enable_prepare_mode{ true };
+    // Pull-mode printers (Moonraker/Creality) publish no status until asked, so the
+    // dialog requests their filament data once per opening instead of waiting for a push.
+    bool                                m_pull_filament_pending{ false };
     bool                                m_export_3mf_cancel{ false };
     bool                                m_is_canceled{ false };
     bool                                m_tcp_try_connect{true};
@@ -89,18 +92,19 @@ private:
     Plater*                             m_plater{ nullptr };
     ThumbnailPanel*                     m_thumbnailPanel{ nullptr };
     ComboBox*                           m_comboBox_printer{ nullptr };
+    wxStaticBitmap*                     m_img_time{ nullptr };      // ORCA for DPI change
+    wxStaticBitmap*                     m_img_weight{ nullptr };    // ORCA
+    wxStaticBitmap*                     m_img_completed{ nullptr }; // ORCA
     Button*                             m_rename_button{ nullptr };
     Button*                             m_button_refresh{ nullptr };
     Button*                             m_button_ensure{ nullptr };
     wxPanel*                            m_scrollable_region;
-    wxPanel*                            m_line_schedule{ nullptr };
     wxPanel*                            m_panel_sending{ nullptr };
     wxPanel*                            m_panel_prepare{ nullptr };
     wxPanel*                            m_panel_finish{ nullptr };
     wxPanel*                            m_line_top{ nullptr };
     wxPanel*                            m_panel_image{ nullptr };
     wxPanel*                            m_rename_normal_panel{ nullptr };
-    wxPanel*                            m_line_materia{ nullptr };
     wxBoxSizer*                         m_storage_sizer{ nullptr };
     wxPanel*                            m_storage_panel{ nullptr };
     wxPanel *                           m_connecting_panel{nullptr};
@@ -108,7 +112,6 @@ private:
     wxStaticText*                       m_statictext_finish{ nullptr };
     wxStaticText*                       m_statictext_printer_msg{ nullptr };
     wxStaticText *                      m_connecting_printer_msg{nullptr};
-    wxStaticText*                       m_stext_printer_title{ nullptr };
     wxStaticText*                       m_rename_text{ nullptr };
     wxStaticText*                       m_stext_time{ nullptr };
     wxStaticText*                       m_stext_weight{ nullptr };

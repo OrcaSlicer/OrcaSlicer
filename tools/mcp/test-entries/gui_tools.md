@@ -85,7 +85,7 @@ Modifier>Cylinder`, `Add Support Blocker>Cube`, `Add Support Enforcer>Cube`, `De
 Primitive>Sphere`, `Add Primitive>Cone`, `Add Primitive>Disc`, `Add Primitive>Torus`, `Add Primitive>Text`, `Add
 Primitive>SVG`, the ten handy models `Add Handy models>Orca Cube`, `>OrcaSliced Combo`, `>Orca Badge`, `>Orca
 Tolerance Test`, `>3DBenchy`, `>Cali Cat`, `>Autodesk FDM Test`, `>Voron Cube`, `>Stanford Bunny`, `>Orca String
-Hell`, then `Add Models` and `Show Labels`.
+Hell`, then `Add Models`, `Paste` and `Show Labels`.
 
 | # | Step | Objects after | Also checked |
 |---|---|---|---|
@@ -100,7 +100,7 @@ Hell`, then `Add Models` and `Show Labels`.
 | 9 | `C` with `popup_item: "Printable"` | as after 2, printable | |
 | 10 | `C` with `popup_item: "Add Modifier"` | as after 9 | refused, saying `Add Modifier` is a submenu; its details list `Add Modifier>Cylinder` |
 | 11 | `C` with `popup_item: "Add Modifier>Pyramid"` | as after 9 | refused, saying the menu has no item `Add Modifier>Pyramid` |
-| 12 | `object_select {none: true}`, then `E` | as after 9 | `selection()` empty after the select; the menu's items exactly `DEFAULT`, no `checked`, no `disabled` |
+| 12 | `object_select {none: true}`, then `E` | as after 9 | `selection()` empty after the select; the menu's items exactly `DEFAULT`, no `checked`, `disabled` exactly `[Paste]`: the clipboard is empty |
 | 13 | `canvas_png("labels_off")`, then `E` with `popup_item: "Show Labels"`, then `canvas_png("labels_on")` | as after 9 | `app_state.view.labels` true; `labels_on.png` differs from `labels_off.png`: the 3D view draws the cube's label |
 | 14 | `E` | as after 9 | `checked` exactly `[Show Labels]` |
 | 15 | `E` with `popup_item: "Show Labels"`, then `canvas_png("labels_off_again")` | as after 9 | `app_state.view.labels` false; `labels_off_again.png` differs from `labels_on.png`: the label is gone again |
