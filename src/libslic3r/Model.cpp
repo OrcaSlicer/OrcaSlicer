@@ -2489,6 +2489,8 @@ void ModelObject::split(ModelObjectPtrs* new_objects, const bool remap_paint)
         // splited volume should not be text object 
         if (volume->text_configuration.has_value())
             volume->text_configuration.reset();
+        // Nor are its pieces a lamp the gizmo can rebuild.
+        volume->shadow_lamp.clear();
 
         if (!is_multi_volume_object) {
             if (remap_paint) {
@@ -3258,6 +3260,7 @@ size_t ModelVolume::split(unsigned int max_extruders, bool remap_paint)
     // splited volume should not be text object
     if (text_configuration.has_value())
         text_configuration.reset();
+    shadow_lamp.clear();
 
     // Parts without a convex hull enclose no volume; drop them here, as deleting volumes later could delete this one.
     std::vector<std::unique_ptr<ModelVolume>> parts;

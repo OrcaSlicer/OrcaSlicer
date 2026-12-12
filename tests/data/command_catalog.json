@@ -21027,7 +21027,7 @@
   },
   {
    "completion": "immediate",
-   "description": "Do what a file picker inside the open gizmo does, with a path instead of its dialog: `svg_change` loads another SVG file into the SVG part being edited, `svg_save_as` writes that part's SVG to a new file (an existing one only with overwrite), `texture_import` imports a height-map image into the texture library and puts it on Texture Displacement's active layer. To add an SVG part, use `object_add_svg` with a path. Gizmos open with `widget_click {target: {gizmo: name}}`, and their panels take `widget_set_value` / `widget_click` on the ImGui items `widget_list` lists.",
+   "description": "Do what a file picker inside the open gizmo does, with a path instead of its dialog: `svg_change` loads another SVG file into the SVG part being edited, `svg_save_as` writes that part's SVG to a new file (an existing one only with overwrite), `texture_import` imports a height-map image into the texture library and puts it on Texture Displacement's active layer, `shadow_box_picture` gives the Shadow Box gizmo its picture (SVG, PNG, JPG or BMP), which puts the lamp on the plate or rebuilds the one being edited. To add an SVG part, use `object_add_svg` with a path. Gizmos open with `widget_click {target: {gizmo: name}}`, and their panels take `widget_set_value` / `widget_click` on the ImGui items `widget_list` lists.",
    "destructive": false,
    "group": "Driving the GUI",
    "guard": "mutate",
@@ -21041,7 +21041,8 @@
       "enum": [
        "svg_change",
        "svg_save_as",
-       "texture_import"
+       "texture_import",
+       "shadow_box_picture"
       ],
       "type": "string"
      },

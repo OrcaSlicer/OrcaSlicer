@@ -366,7 +366,7 @@ whose plugin has unloaded, or loaded again since, is refused.
 | `widget_set_value` | Set a widget's value, with the events a person's edit sends | `target`, `value`; `submit` |
 | `keyboard_press` | Send a key chord, or type text | `keys`, `text`; `target`; `popup_item` |
 | `mouse_gesture` | Move, click, drag or turn the wheel on a 3D view, at a point of the model or at a pixel | `action`: move, down, up, click, drag, wheel; `at`, or `x` and `y`; `to`, `waypoints`; `canvas`; `button`, `modifiers`, `delta` |
-| `gizmo_pick_file` | Do what a file picker inside the open gizmo does, with a path in place of its dialog | `action`: svg_change, svg_save_as, texture_import; `path`, `overwrite` |
+| `gizmo_pick_file` | Do what a file picker inside the open gizmo does, with a path in place of its dialog | `action`: svg_change, svg_save_as, texture_import, shadow_box_picture; `path`, `overwrite` |
 | `dialog_answer` | Press a button of the topmost modal dialog, or of the one whose title is given | `button`; `dialog` |
 | `dialog_auto_answer` | Answer modal dialogs whose title or message matches a rule, from now on | `rules` |
 | `webview_run_javascript` | Evaluate JavaScript in one of the app's web views | `code`; `target`; `timeout_s` |
@@ -505,7 +505,7 @@ How the server sees and drives the GUI is in mcp-server.md, GUI automation. What
 | `window_set` | `state` | normal, maximized, minimized |
 | `recording_start` | `target` | main, canvas |
 | `mouse_gesture` | `action` | move, down, up, click, drag, wheel |
-| `gizmo_pick_file` | `action` | svg_change, svg_save_as, texture_import |
+| `gizmo_pick_file` | `action` | svg_change, svg_save_as, texture_import, shadow_box_picture |
 
 ### Targets and the selection
 

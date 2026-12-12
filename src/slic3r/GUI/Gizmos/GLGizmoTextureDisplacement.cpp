@@ -101,28 +101,6 @@ namespace {
 // bigger jump than the whole useful region.
 constexpr float ImGuiLogSlider = float(ImGuiSliderFlags_Logarithmic);
 
-// The scrollbar of the panel's scrolling areas (the panel body and the texture library). ImGui's stock
-// scrollbar is a wide, square-cornered slab in a tinted track - against the flat panel it reads as a raw
-// widget bolted onto the edge - so it is slimmed to a rounded thumb over an invisible track. The child
-// background goes transparent with it, so the area reads as part of the panel.
-void push_slim_scrollbar_style(float width, bool dark)
-{
-    const ImVec4 grab = dark ? ImVec4(1.f, 1.f, 1.f, 0.26f) : ImVec4(0.f, 0.f, 0.f, 0.26f);
-    ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarSize, width);
-    ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarRounding, 0.5f * width);
-    ImGui::PushStyleColor(ImGuiCol_ScrollbarBg, ImVec4(0.f, 0.f, 0.f, 0.f));
-    ImGui::PushStyleColor(ImGuiCol_ScrollbarGrab, grab);
-    ImGui::PushStyleColor(ImGuiCol_ScrollbarGrabHovered, ImVec4(grab.x, grab.y, grab.z, 0.45f));
-    ImGui::PushStyleColor(ImGuiCol_ScrollbarGrabActive, ImVec4(grab.x, grab.y, grab.z, 0.65f));
-    ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.f, 0.f, 0.f, 0.f));
-}
-
-void pop_slim_scrollbar_style()
-{
-    ImGui::PopStyleColor(5);
-    ImGui::PopStyleVar(2);
-}
-
 // Cuts a UTF-8 string down to `max_w` pixels, ending it in "..." when it had to be cut.
 std::string ellipsize(std::string s, float max_w, float font_size = 0.f)
 {
@@ -4564,7 +4542,7 @@ void GLGizmoTextureDisplacement::render_texture_library_popup(const ImVec2 &pane
 
     // The grid scrolls as the panel body does: the same slim scrollbar, and the wheel eased by
     // ease_wheel_scroll() instead of ImGui's five-line jumps (hence NoScrollWithMouse).
-    push_slim_scrollbar_style(scrollbar_w, wxGetApp().dark_mode());
+    GLGizmoUtils::push_slim_scrollbar_style(scrollbar_w, wxGetApp().dark_mode());
     ImGui::BeginChild("##texture_grid", ImVec2(0.f, 0.f), false, ImGuiWindowFlags_NoScrollWithMouse);
     ease_wheel_scroll(m_picker_scroll_target, m_picker_scroll_applied);
 
@@ -4841,7 +4819,7 @@ void GLGizmoTextureDisplacement::render_texture_library_popup(const ImVec2 &pane
     // Done whether or not the current texture was drawn: one in a collapsed section stays where it is.
     m_picker_reveal_selected = false;
     ImGui::EndChild();
-    pop_slim_scrollbar_style();
+    GLGizmoUtils::pop_slim_scrollbar_style();
 
     if (chosen || import_clicked || close_clicked || download_clicked)
         ImGui::CloseCurrentPopup();
@@ -7439,7 +7417,7 @@ void GLGizmoTextureDisplacement::on_render_input_window(float x, float y, float 
                                                                  style.WindowPadding.y - style.ItemSpacing.y);
     const float body_h     = m_panel_body_h > 0.f ? std::min(m_panel_body_h + 1.f, max_body_h) : max_body_h;
 
-    push_slim_scrollbar_style(m_imgui->scaled(0.5f), dark);
+    GLGizmoUtils::push_slim_scrollbar_style(m_imgui->scaled(0.5f), dark);
     // NoScrollWithMouse: ease_wheel_scroll() eases the scroll instead of teleporting five text lines per
     // notch, which on blocks this tall lost the reader's place.
     ImGui::BeginChild("##td_body", ImVec2(panel_w, body_h), false, ImGuiWindowFlags_NoScrollWithMouse);
@@ -8672,7 +8650,7 @@ void GLGizmoTextureDisplacement::on_render_input_window(float x, float y, float 
     // height of everything above, whether or not it is scrolled.
     m_panel_body_h = ImGui::GetCursorPosY() - style.ItemSpacing.y;
     ImGui::EndChild();
-    pop_slim_scrollbar_style();
+    GLGizmoUtils::pop_slim_scrollbar_style();
 
     // The layer-list changes deferred from the loop above.
     if (slot_to_remove >= 0)
