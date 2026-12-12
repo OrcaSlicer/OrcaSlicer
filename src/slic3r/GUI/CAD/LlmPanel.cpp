@@ -4,6 +4,7 @@
 #include "slic3r/GUI/CAD/LlmApi.hpp"
 #include "slic3r/GUI/CAD/LlmAgent.hpp"
 #include "slic3r/GUI/CAD/LlmMcp.hpp"
+#include "slic3r/GUI/CAD/LlmRender.hpp"
 #include "slic3r/GUI/CommandCatalog.hpp"
 #include "slic3r/GUI/NativeCommands.hpp"
 #include <boost/log/trivial.hpp>
@@ -11,8 +12,6 @@
 #include <regex>
 #include "slic3r/GUI/Widgets/WebView.hpp"
 #include "slic3r/GUI/Widgets/StateColor.hpp"
-#include <md4c/src/md4c.h>
-#include "md4c/src/md4c-html.h"
 #include <wx/webview.h>
 #include <nlohmann/json.hpp>
 
@@ -157,6 +156,8 @@ LlmPanel::LlmPanel(wxWindow* parent, std::function<size_t()> undo_depth, std::fu
         m_log->Hide();
         m_web->SetMinSize(wxSize(FromDIP(100), FromDIP(80)));   // a webview ignores a short slot and paints over its neighbours
         col->Add(m_web, 1, wxEXPAND | wxALL, FromDIP(6));
+        // The page has no script (its policy forbids it): the pane scrolls it to the end itself once it is loaded.
+        m_web->Bind(wxEVT_WEBVIEW_LOADED, [this](wxWebViewEvent&) { m_web->RunScript("window.scrollTo(0,1e9)"); });
         // Links in a reply open in the browser, never inside the pane.
         m_web->Bind(wxEVT_WEBVIEW_NAVIGATING, [](wxWebViewEvent& e) {
             const wxString u = e.GetURL();
@@ -310,36 +311,8 @@ void LlmPanel::build_settings()
 }
 
 
-namespace {
-std::string html_escape(const std::string& s)
-{
-    std::string o;
-    o.reserve(s.size());
-    for (char c : s) switch (c) {
-        case '\x26': o += "\x26" "amp;"; break;
-        case '<': o += "\x26" "lt;"; break;
-        case '>': o += "\x26" "gt;"; break;
-        case '\n': o += "<br>"; break;
-        default: o += c;
-    }
-    return o;
-}
-std::string markdown_html(const std::string& md)
-{
-    std::string out;
-    md_html(md.data(), static_cast<MD_SIZE>(md.size()), [](const MD_CHAR* t, MD_SIZE n, void* u) { static_cast<std::string*>(u)->append(t, n); }, &out,
-            MD_DIALECT_GITHUB | MD_FLAG_STRIKETHROUGH, 0);
-    return out;
-}
-// The colours the panel itself uses for the timeline and errors; any other non-bold line is the assistant's reply (markdown).
-bool is_chrome_colour(unsigned long rgb)
-{
-    const wxColour c(rgb);
-    return (c.Red() == c.Green() && c.Green() == c.Blue() && c.Red() >= 110 && c.Red() <= 160) || (c.Red() == 190 && c.Green() == 40 && c.Blue() == 40);
-}
-} // namespace
 
-// The chat is rendered from m_hist as one page: replies go through md4c (tables, lists, code), the rest is escaped text.
+// The chat is rendered from m_hist as one page (LlmRender.cpp), or as the plain log when the platform has no web view.
 void LlmPanel::render()
 {
     if (m_render_pending) return;
@@ -348,54 +321,30 @@ void LlmPanel::render()
         m_render_pending = false;
         if (!m_web) {   // no web view on this platform: plain log
             m_log->Clear();
-            for (const Line& l : m_hist) {
+            for (const LlmLine& l : m_hist) {
                 wxTextAttr attr;
-                attr.SetTextColour(wxColour(l.rgb));
+                attr.SetTextColour(l.kind == LlmLineKind::User ? wxColour(0, 122, 116) : l.kind == LlmLineKind::Error ? wxColour(190, 40, 40)
+                                   : l.kind == LlmLineKind::Tool ? (l.dim ? wxColour(150, 150, 150) : wxColour(110, 110, 110)) : m_fg);
                 wxFont f = m_log->GetFont();
-                if (l.bold) f.SetWeight(wxFONTWEIGHT_BOLD);
+                if (l.kind == LlmLineKind::User) f.SetWeight(wxFONTWEIGHT_BOLD);
                 attr.SetFont(f);
                 m_log->SetDefaultStyle(attr);
-                m_log->AppendText(l.text);
+                m_log->AppendText(l.kind == LlmLineKind::User ? _L("You") + ": " + wxString::FromUTF8(l.text) + "\n" : wxString::FromUTF8(l.text));
             }
             m_log->ShowPosition(m_log->GetLastPosition());
             return;
         }
         const std::string bg = StateColor::darkModeColorFor(wxColour("#FFFFFF")).GetAsString(wxC2S_HTML_SYNTAX).ToStdString();
         const std::string fg = StateColor::darkModeColorFor(wxColour("#262E30")).GetAsString(wxC2S_HTML_SYNTAX).ToStdString();
-        std::string h = "<html><head><meta charset=\"utf-8\"><style>body{color:" + fg + ";background-color:" + bg + ";font-family:sans-serif;font-size:13px;margin:6px}"
-                        "a{color:#009688} p{margin:4px 0} ul,ol{padding-inline-start:20px;margin:4px 0}"
-                        "table{border-collapse:collapse;margin:4px 0} th,td{border:1px solid #888;padding:2px 6px} th{background:rgba(128,128,128,.2)}"
-                        "pre{background:rgba(128,128,128,.15);padding:4px;overflow-x:auto} code{font-family:monospace}"
-                        ".u{color:#007a74;font-weight:bold} .t{white-space:pre-wrap}</style></head><body onload=\"window.scrollTo(0,1e9)\">";
-        std::string reply;   // consecutive reply lines form one markdown block, so a table or a list is not cut at a line break
-        bool user_next = false;
-        auto flush = [&]() { if (!reply.empty()) { h += markdown_html(reply); reply.clear(); } };
-        for (const Line& l : m_hist) {
-            const std::string t(l.text.ToUTF8());
-            if (l.bold) { flush(); h += "<div><span class=\"u\">" + html_escape(t) + "</span>"; user_next = true; continue; }
-            if (is_chrome_colour(l.rgb)) {
-                flush();
-                if (user_next) { h += "</div>"; user_next = false; }
-                std::string st = wxColour(l.rgb).GetAsString(wxC2S_HTML_SYNTAX).ToStdString();
-                h += "<div class=\"t\" style=\"color:" + st + "\">" + html_escape(t.size() && t.back() == '\n' ? t.substr(0, t.size() - 1) : t) + "</div>";
-            } else if (user_next) {
-                h += html_escape(t) + "</div>";
-                user_next = false;
-            } else
-                reply += t;
-        }
-        flush();
-        if (user_next) h += "</div>";
-        h += "</body></html>";
-        m_web->SetPage(wxString::FromUTF8(h), "");
+        m_web->SetPage(wxString::FromUTF8(llm_chat_page(m_hist, fg, bg, std::string(_L("You").ToUTF8()))), "");
     });
 }
 
 void LlmPanel::focus_input() { m_input->SetFocus(); }
 
-void LlmPanel::append(const wxString& text, const wxColour& colour, bool bold)
+void LlmPanel::append(const wxString& text, LlmLineKind kind, bool dim)
 {
-    m_hist.push_back({text, colour.GetRGB(), bold});
+    m_hist.push_back({std::string(text.ToUTF8()), kind, dim});
     render();
 }
 
@@ -477,13 +426,12 @@ void LlmPanel::show_examples(bool on)
 
 void LlmPanel::on_tool(const std::string& raw)
 {
-    const wxColour grey(110, 110, 110);
     for (const std::string& n : action_names(raw)) {
         m_turn.note(NativeCommands::instance(), n);
-        append(wxString::FromUTF8("  \xE2\x80\xA2 ") + words(n) + "\n", is_read_only(n) ? wxColour(150, 150, 150) : grey);
+        append(wxString::FromUTF8("  \xE2\x80\xA2 ") + words(n) + "\n", LlmLineKind::Tool, is_read_only(n));
         m_status->SetLabel(words(n) + "...");
     }
-    if (m_raw->GetValue()) append(wxString("      ") + wxString::FromUTF8(raw) + "\n", wxColour(160, 160, 160));
+    if (m_raw->GetValue()) append(wxString("      ") + wxString::FromUTF8(raw) + "\n", LlmLineKind::Tool, true);
 }
 
 void LlmPanel::new_chat()
@@ -508,8 +456,7 @@ void LlmPanel::send()
     const wxString text = m_input->GetValue().Trim().Trim(false);
     if (text.IsEmpty()) return;
     m_input->Clear();
-    append(_L("You") + ": ", wxColour(0, 122, 116), true);
-    append(text + "\n", m_fg);
+    append(text, LlmLineKind::User);
     m_undo_at_start = m_undo_depth();
     m_turn = LlmTurnStats();
     m_result->Hide();
@@ -525,7 +472,7 @@ void LlmPanel::send()
             const std::string d = boost::filesystem::path(f).parent_path().string();
             if (std::find(dirs.begin(), dirs.end(), d) == dirs.end()) dirs.push_back(d);
         }
-        append("  [" + wxString::Format(_L("%d attached"), int(m_files.size())) + "]\n", wxColour(110, 110, 110));
+        append("  [" + wxString::Format(_L("%d attached"), int(m_files.size())) + "]\n", LlmLineKind::Tool);
     }
     if (m_view->GetValue()) prompt += "\n\nFirst look at the current viewport with window_screenshot {target: \"canvas\"}.";
     m_files.clear();
@@ -536,11 +483,11 @@ void LlmPanel::send()
         [this, alive](const LlmEvent& e) {
             if (alive.expired() || !*alive.lock()) return;
             switch (e.kind) {
-            case LlmEvent::Text:   append(wxString::FromUTF8(e.text) + "\n", m_fg); break;
+            case LlmEvent::Text:   append(wxString::FromUTF8(e.text) + "\n", LlmLineKind::Reply); break;
             case LlmEvent::Tool:   on_tool(e.text); break;
             case LlmEvent::Result:
                 if (!e.session_id.empty()) m_session_id = e.session_id;
-                if (e.error) append(wxString::FromUTF8(e.text) + "\n", wxColour(190, 40, 40));
+                if (e.error) append(wxString::FromUTF8(e.text) + "\n", LlmLineKind::Error);
                 break;
             }
         },
@@ -548,8 +495,8 @@ void LlmPanel::send()
             if (alive.expired() || !*alive.lock()) return;
             // One turn = one undo step: keep the snapshot taken before the turn's first edit, drop the rest.
             if (m_undo_depth() > m_undo_at_start + 1) m_drop_undo_to(m_undo_at_start + 1);
-            if (!ok) append(wxString::FromUTF8(err) + "\n", wxColour(190, 40, 40));
-            append("\n", m_fg);
+            if (!ok) append(wxString::FromUTF8(err) + "\n", LlmLineKind::Error);
+            append("\n", LlmLineKind::Reply);
             m_run.reset();
             set_busy(false);
             BOOST_LOG_TRIVIAL(info) << "Assistant turn: " << m_turn.summary();

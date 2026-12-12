@@ -5,6 +5,7 @@
 // CLI, or the app's own API loop, through llm_agent_start. docs/HLSD/design-assistant.md
 
 #include "slic3r/GUI/CAD/LlmAgent.hpp"
+#include "slic3r/GUI/CAD/LlmRender.hpp"
 #include "slic3r/GUI/CAD/LlmTurn.hpp"
 
 #include <wx/panel.h>
@@ -41,7 +42,7 @@ private:
     void send();
     void stop();
     void new_chat();
-    void append(const wxString& text, const wxColour& colour, bool bold = false);
+    void append(const wxString& text, LlmLineKind kind, bool dim = false);
     void set_busy(bool busy);
     void add_files(const std::vector<std::string>& paths);
     void paste_image();
@@ -73,8 +74,7 @@ private:
     wxPanel*      m_result    = nullptr;   // end of turn: "N edits" + Undo this turn
     wxStaticText* m_result_lbl = nullptr;
     LlmTurnStats  m_turn;                // the commands this turn ran, counted
-    struct Line { wxString text; unsigned long rgb; bool bold; };
-    std::vector<Line> m_hist;            // what the log shows, so that it can be drawn again
+    std::vector<LlmLine> m_hist;           // what the log shows, so that it can be drawn again
     wxColour      m_fg;                  // body text colour of a reply
 
     std::function<size_t()>     m_undo_depth;

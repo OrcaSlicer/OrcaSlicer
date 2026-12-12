@@ -1003,6 +1003,8 @@ if (SLIC3R_CAD)
         GUI/CAD/LlmApi.hpp
         GUI/CAD/LlmMcp.cpp
         GUI/CAD/LlmMcp.hpp
+        GUI/CAD/LlmRender.cpp
+        GUI/CAD/LlmRender.hpp
         GUI/CAD/LlmPanel.cpp
         GUI/CAD/LlmPanel.hpp
         GUI/CAD/LlmPrompt.hpp
