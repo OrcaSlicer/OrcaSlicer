@@ -15051,6 +15051,15 @@ PlateBBoxData Plater::priv::generate_first_layer_bbox()
         }
     }
 
+    if (q->using_exported_file()) {
+        // A loaded G-code 3MF has no new placeholder calculation.
+        bboxdata.first_layer_print_min = curr_plate->cali_bboxes_data.first_layer_print_min;
+        bboxdata.first_layer_print_max = curr_plate->cali_bboxes_data.first_layer_print_max;
+    } else if (const auto& bbox = curr_plate->get_slice_result()->first_layer_print_bbox; bbox) {
+        bboxdata.first_layer_print_min = {bbox->min.x(), bbox->min.y()};
+        bboxdata.first_layer_print_max = {bbox->max.x(), bbox->max.y()};
+    }
+
     bboxdata.bbox_all = { bbox_all.min.x(),bbox_all.min.y(),bbox_all.max.x(),bbox_all.max.y() };
     return bboxdata;
 }
