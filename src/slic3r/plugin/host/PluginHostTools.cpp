@@ -99,7 +99,6 @@ json call_tool(py::module_& tools, const std::string& name, const py::object& ar
         // Any thread of a run calls through the run, while the run lasts.
         if (binding.run && (binding.run->has_tools() || binding.run->tools_closed())) {
             std::shared_ptr<PythonRunScope> run = binding.run;
-            py::gil_scoped_release          release;
             return run->call_tool(name, arguments);
         }
         if (bridge != nullptr) {

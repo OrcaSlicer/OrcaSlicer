@@ -4,6 +4,7 @@
 #include "host/PluginHostTools.hpp"
 
 #include <boost/filesystem/path.hpp>
+#include <pybind11/gil.h>
 
 #include <cstdint>
 #include <functional>
@@ -57,6 +58,10 @@ nlohmann::json PythonRunScope::call_tool(const std::string& tool, const nlohmann
             scope.m_calls_cv.notify_all();
         }
     } leave{*this};
+    // The call counts until this thread has the GIL back, so close_tools() returns only after that. Otherwise the run
+    // could end, and the interpreter be finalized, while the thread still waits for the GIL: Python then ends the
+    // thread with pthread_exit, whose unwind through the GIL guard's destructor aborts the process.
+    pybind11::gil_scoped_release release;
     return bridge->call(tool, args);
 }
 
