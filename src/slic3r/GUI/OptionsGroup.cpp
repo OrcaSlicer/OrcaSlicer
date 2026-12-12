@@ -927,6 +927,7 @@ void ConfigOptionsGroup::back_to_config_value(const DynamicPrintConfig& config, 
     }
 
     // BBS: restore all pages in preset
+    // An option without a Field (a page not built yet, or a widget row) takes the config value as it is.
     if (set_value(opt_key, value))
         on_change_OG(opt_key, get_value(opt_key));
     else if (m_opt_map.find(opt_key) != m_opt_map.end()) {
@@ -954,7 +955,10 @@ void ConfigOptionsGroup::reload_config()
         const std::string& opt_key = kvp.second.first;
         // index in the vector option, zero for scalars
         int opt_index                 = kvp.second.second;
-        const ConfigOptionDef& option = m_options.at(opt_id).opt;
+        auto opt_it = m_options.find(opt_id);
+        if (opt_it == m_options.end())
+            continue;
+        const ConfigOptionDef& option = opt_it->second.opt;
         this->set_value(opt_id, config_value(opt_key, opt_index, option.gui_flags == "serialized"));
     }
 }
