@@ -1,0 +1,74 @@
+{
+	"type": "filament",
+	"name": "Professional Lab Standard PETG @base",
+	"inherits": "fdm_filament_pet",
+	"from": "system",
+	"filament_id": "OFky6K1F",
+	"instantiation": "false",
+	"filament_vendor": [
+		"Professional Lab"
+	],
+	"filament_type": [
+		"PETG"
+	],
+	"filament_density": [
+		"1.27"
+	],
+	"filament_cost": [
+		"22.99"
+	],
+	"filament_diameter": [
+		"1.75"
+	],
+	"default_filament_colour": [
+		"#D6C3A5"
+	],
+	"nozzle_temperature": [
+		"240"
+	],
+	"nozzle_temperature_initial_layer": [
+		"240"
+	],
+	"nozzle_temperature_range_low": [
+		"230"
+	],
+	"nozzle_temperature_range_high": [
+		"250"
+	],
+	"textured_plate_temp": [
+		"80"
+	],
+	"textured_plate_temp_initial_layer": [
+		"80"
+	],
+	"filament_max_volumetric_speed": [
+		"16"
+	],
+	"filament_flow_ratio": [
+		"1"
+	],
+	"temperature_vitrification": [
+		"70"
+	],
+	"fan_cooling_layer_time": [
+		"30"
+	],
+	"fan_max_speed": [
+		"100"
+	],
+	"fan_min_speed": [
+		"30"
+	],
+	"slow_down_layer_time": [
+		"12"
+	],
+	"slow_down_min_speed": [
+		"10"
+	],
+	"overhang_fan_speed": [
+		"40"
+	],
+	"overhang_fan_threshold": [
+		"25%"
+	]
+}
