@@ -5163,7 +5163,8 @@ void TabFilament::update_filament_overrides_page(const DynamicPrintConfig* print
 
     for (const std::string& opt_key : opt_keys)
     {
-        const bool dependency_enabled = opt_key == "filament_retraction_length" || have_retract_length;
+        const bool dependency_enabled = have_retract_length || opt_key == "filament_retraction_length" ||
+                                        opt_key == "filament_retract_length_toolchange" || opt_key == "filament_retract_restart_extra_toolchange";
         bool is_checked = dependency_enabled;
         m_overrides_options[opt_key]->Enable(is_checked);
 
