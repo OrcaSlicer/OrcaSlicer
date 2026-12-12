@@ -238,3 +238,57 @@ TEST_CASE("a reply is shown without raw HTML and under a policy that loads nothi
     CHECK(page.find("<style>") != std::string::npos);
     CHECK(page.find("&lt;i&gt;you&lt;/i&gt;") != std::string::npos);
 }
+
+// The rule is the endpoint's: a connection with the Assistant's token is held to llm_call_refusal() although the client sends the call
+// itself, as the bridge of a CLI agent does, with no check of its own.
+TEST_CASE("the endpoint holds the Assistant's connection to the call rule", "[Assistant][Mcp]")
+{
+    const CommandCatalog catalog = Mcp::Test::catalog_with_cad();
+    RecordingCaller      caller;
+    Mcp::McpProtocol     protocol(catalog, caller, Mcp::server_info());
+    protocol.set_scope_guard(Mcp::kAssistantScope, [&catalog](const std::string& name, const json& args) { return llm_call_refusal(catalog, name, args); });
+    const std::string  install_token   = "install-test-token";
+    const std::string  assistant_token = "assistant-test-token";
+    Mcp::McpHttpServer server(install_token, [&protocol](const Mcp::PostRequest& r) { return protocol.handle_post(r); }, {}, assistant_token);
+    std::string        error;
+    REQUIRE(server.start(0, error));
+    const std::string url = "http://127.0.0.1:" + std::to_string(server.port()) + "/mcp";
+
+    int        id   = 0;
+    const auto post = [&](const std::string& token, const json& params, std::string& err) {
+        const json body = {{"jsonrpc", "2.0"}, {"id", ++id}, {"method", "tools/call"}, {"params", params}};
+        return json::parse(llm_http_post(url, {{"Authorization", "Bearer " + token}}, body.dump(), [](std::function<void()>) {}, err), nullptr, false);
+    };
+    const auto tool_call = [](const std::string& tool, const json& args = json::object()) {
+        return json{{"name", "tool_call"}, {"arguments", {{"tool", tool}, {"args", args}}}};
+    };
+    const auto text_of = [](const json& reply) { return reply["result"]["content"][0].value("text", ""); };
+    std::string err;
+
+    // A well-formed call of a command outside the Design tab that changes things: refused for the Assistant, run for the install.
+    json refused = post(assistant_token, tool_call("plate_slice"), err);
+    REQUIRE(err.empty());
+    CHECK(refused["result"].value("isError", false));
+    CHECK(text_of(refused).find("outside the Design tab") != std::string::npos);
+    CHECK(caller.called.empty());
+    json plain = post(install_token, tool_call("plate_slice"), err);
+    CHECK_FALSE(plain["result"].value("isError", false));
+    CHECK(caller.called == std::vector<std::string>{"plate_slice"});
+
+    // A file that would be replaced, and a tool the Assistant is not given (a command called by its own name, not through tool_call).
+    caller.called.clear();
+    CHECK(post(assistant_token, tool_call("design_export_step", {{"path", "a.step"}, {"overwrite", true}}), err)["result"].value("isError", false));
+    CHECK(post(assistant_token, {{"name", "plate_slice"}, {"arguments", json::object()}}, err)["result"].value("isError", false));
+    CHECK(caller.called.empty());
+
+    // What it may do still reaches the command layer.
+    json allowed = post(assistant_token, tool_call("design_describe"), err);
+    CHECK_FALSE(allowed["result"].value("isError", false));
+    CHECK(caller.called == std::vector<std::string>{"design_describe"});
+
+    // A token that is neither is not let in.
+    err.clear();
+    post("not-a-token", tool_call("design_describe"), err);
+    CHECK(err.find("401") != std::string::npos);
+    server.stop();
+}

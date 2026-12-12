@@ -64,7 +64,7 @@ LlmMcpEndpoint llm_mcp_endpoint(std::string& why)
         why = "the app's MCP server is off: switch it on in Preferences (MCP)";
         return {};
     }
-    return {"http://127.0.0.1:" + std::to_string(e->port()) + "/mcp", e->token()};
+    return {"http://127.0.0.1:" + std::to_string(e->port()) + "/mcp", e->assistant_token()};
 }
 
 std::string llm_command_of(const std::string& name, const json& args)

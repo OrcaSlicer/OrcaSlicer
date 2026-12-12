@@ -23,7 +23,7 @@ std::string llm_http_post(const std::string& url, const std::vector<std::pair<st
 struct LlmMcpEndpoint
 {
     std::string url;     // http://127.0.0.1:<port>/mcp; empty when the app does not serve
-    std::string token;   // the bearer token the endpoint wants
+    std::string token;   // the bearer token the endpoint wants of the Assistant: its own, which the endpoint holds to llm_call_refusal()
 };
 
 // The running app's endpoint. When it is not serving the url is empty and `why` says what to do. UI thread.

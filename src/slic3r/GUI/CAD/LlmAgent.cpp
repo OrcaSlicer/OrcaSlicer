@@ -18,6 +18,7 @@
 #include <chrono>
 #include <cstdlib>
 #include <fstream>
+#include <ios>
 #include <mutex>
 #include <sstream>
 #include <stdexcept>
@@ -45,13 +46,30 @@ std::string pref(const char* key)
 constexpr const char* kServer = "orcaslicer";
 const std::string      kPrefix = std::string("mcp__") + kServer + "__";   // how Claude Code names its tools
 
-// What an agent CLI runs to reach the app: this program's own stdio bridge, which finds the running app's endpoint and token in the
-// discovery file of the data folder. No token is written to any file here.
+// What an agent CLI runs to reach the app: this program's own stdio bridge, which finds the running app's endpoint in the discovery file
+// of the data folder. The token it presents is the Assistant's own (ORCA_MCP_TOKEN, which the bridge prefers to the install's token in that
+// file): the endpoint holds every call on it to llm_call_refusal(), whatever the agent does. It lives in memory until the app quits and is
+// written only into the private config of one run.
 std::vector<std::string> bridge_command()
 {
     std::vector<std::string> v = {std::string(wxStandardPaths::Get().GetExecutablePath().ToUTF8()), "--mcp-stdio"};
     if (!data_dir().empty()) { v.push_back("--datadir"); v.push_back(data_dir()); }
     return v;
+}
+
+// The bridge as an MCP server entry of the agents that take `{command, args, env}`.
+nlohmann::json bridge_server(const std::vector<std::string>& bridge, const std::string& token)
+{
+    return {{"command", bridge[0]}, {"args", std::vector<std::string>(bridge.begin() + 1, bridge.end())}, {"env", {{"ORCA_MCP_TOKEN", token}}}};
+}
+
+// A file only the user can read, from its first byte.
+void write_private(const fs::path& path, const std::string& content)
+{
+    boost::system::error_code ec;
+    { std::ofstream touch(path.string()); }
+    fs::permissions(path, fs::owner_read | fs::owner_write, ec);
+    std::ofstream(path.string(), std::ios::trunc) << content;
 }
 
 std::vector<std::string> split_args(const std::string& s)
@@ -175,8 +193,8 @@ std::shared_ptr<LlmAgentRun> llm_agent_start(const std::string& prompt, const st
                 fs::create_symlink(token, agy_home / ".gemini/antigravity-cli/antigravity-oauth-token", lec);
                 const fs::path iid = fs::path(home) / ".gemini/antigravity-cli/installation_id";
                 if (fs::exists(iid)) fs::create_symlink(iid, agy_home / ".gemini/antigravity-cli/installation_id", lec);
-                nlohmann::json mj = {{"mcpServers", {{kServer, {{"command", bridge[0]}, {"args", nlohmann::json(std::vector<std::string>(bridge.begin() + 1, bridge.end()))}}}}}};
-                std::ofstream((agy_home / ".gemini/config/mcp_config.json").c_str()) << mj.dump();
+                nlohmann::json mj = {{"mcpServers", {{kServer, bridge_server(bridge, endpoint.token)}}}};
+                write_private(agy_home / ".gemini/config/mcp_config.json", mj.dump());
                 nlohmann::json allow = nlohmann::json::array({std::string("mcp(") + kServer + "/*)"});
                 for (const std::string& d : read_dirs) allow.push_back("read_file(" + d + ")");
                 nlohmann::json sj = {{"trustedWorkspaces", {ws.string()}}, {"permissions", {{"allow", allow}}}};
@@ -199,11 +217,12 @@ std::shared_ptr<LlmAgentRun> llm_agent_start(const std::string& prompt, const st
                 boost::system::error_code lec;
                 const fs::path auth = fs::path(home ? home : "") / ".codex/auth.json";
                 if (fs::exists(auth)) fs::create_symlink(auth, cx_home / "auth.json", lec);
-                std::ofstream cf((cx_home / "config.toml").c_str());
+                std::ostringstream cf;
                 cf << "web_search = \"disabled\"\n[features]\nshell_tool = false\nunified_exec = false\napply_patch_freeform = false\nview_image = false\n"
                    << "[mcp_servers." << kServer << "]\ncommand = " << nlohmann::json(bridge[0]).dump() << "\nargs = " << nlohmann::json(std::vector<std::string>(bridge.begin() + 1, bridge.end())).dump()
-                   << "\ndefault_tools_approval_mode = \"approve\"\n";
-                cf.close();
+                   << "\ndefault_tools_approval_mode = \"approve\"\n"
+                   << "[mcp_servers." << kServer << ".env]\nORCA_MCP_TOKEN = " << nlohmann::json(endpoint.token).dump() << "\n";
+                write_private(cx_home / "config.toml", cf.str());
                 start_dir = ws;
                 args = {"exec"};
                 if (!session_id.empty()) { args.push_back("resume"); args.push_back("--last"); }
@@ -232,16 +251,16 @@ std::shared_ptr<LlmAgentRun> llm_agent_start(const std::string& prompt, const st
                     {"permission", {{"bash", "deny"}, {"edit", "deny"}, {"write", "deny"}, {"patch", "deny"}, {"webfetch", "deny"},
                                     {"websearch", "deny"}, {"task", "deny"}, {"todowrite", "deny"}, {"skill", "deny"},
                                     {"read", "allow"}, {"glob", "allow"}, {"grep", "allow"}, {"external_directory", ext}}},
-                    {"mcp", {{kServer, {{"type", "local"}, {"command", bridge}, {"enabled", true}}}}},
+                    {"mcp", {{kServer, {{"type", "local"}, {"command", bridge}, {"enabled", true}, {"environment", {{"ORCA_MCP_TOKEN", endpoint.token}}}}}}},
                     {"autoupdate", false}};
-                std::ofstream((tmp.string() + ".oc/opencode/opencode.json").c_str()) << oj.dump();
+                write_private(tmp.string() + ".oc/opencode/opencode.json", oj.dump());
                 start_dir = tmp.string() + ".oc";
                 args = {"run", "--standalone", "--format", "json", "--model", model};
                 if (!session_id.empty()) { args.push_back("--session"); args.push_back(session_id); }
                 args.push_back(std::string(kLlmSystemPrompt) + "\n\n" + prompt);
             } else {
-            nlohmann::json j = {{"mcpServers", {{kServer, {{"command", bridge[0]}, {"args", nlohmann::json(std::vector<std::string>(bridge.begin() + 1, bridge.end()))}}}}}};
-            std::ofstream(cfg.string()) << j.dump();
+            nlohmann::json j = {{"mcpServers", {{kServer, bridge_server(bridge, endpoint.token)}}}};
+            write_private(cfg, j.dump());
             const std::string allowed_tools = kPrefix + "tool_list," + kPrefix + "tool_describe," + kPrefix + "tool_call,Read";
             args = {"-p", prompt, "--output-format", "stream-json", "--verbose",
                                              "--mcp-config", cfg.string(), "--strict-mcp-config", "--allowedTools", allowed_tools,
