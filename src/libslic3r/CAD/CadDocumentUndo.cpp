@@ -84,6 +84,8 @@ bool CadDocument::undo()
     features  = std::move(m_undo.back().features);
     variables = std::move(m_undo.back().variables);
     m_undo.pop_back();
+    if (m_group_depth > 0 && m_group_steps > 0)   // an edit of the group taken back is no longer one of its steps
+        --m_group_steps;
     recompute();   // benign-empty (only a sketch / empty doc) is a valid undo target
     return true;
 }
@@ -99,6 +101,8 @@ bool CadDocument::redo()
     features  = std::move(m_redo.back().features);
     variables = std::move(m_redo.back().variables);
     m_redo.pop_back();
+    if (m_group_depth > 0)   // and redone, it is one again
+        ++m_group_steps;
     recompute();
     return true;
 }

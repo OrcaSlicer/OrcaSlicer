@@ -1,4 +1,5 @@
 #include "slic3r/GUI/CAD/LlmCli.hpp"
+#include "slic3r/GUI/CAD/LlmAgent.hpp"
 #include "slic3r/GUI/CAD/LlmMcp.hpp"
 #include "slic3r/GUI/CAD/LlmPrompt.hpp"
 
@@ -11,6 +12,8 @@
 #include <algorithm>
 #include <cstdlib>
 #include <fstream>
+#include <functional>
+#include <memory>
 #include <ios>
 #include <sstream>
 #include <stdexcept>

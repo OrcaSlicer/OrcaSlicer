@@ -64,6 +64,26 @@ TEST_CASE("a group collapses with the history at the cap and just below it", "[C
     }
 }
 
+TEST_CASE("an undo or redo while the group is open does not take steps from before it", "[CadDocument][undo]")
+{
+    CadDocument  doc    = doc_with_history(3);
+    const size_t before = doc.undo_depth();
+    doc.begin_group();
+    set_w(doc, "a");
+    set_w(doc, "b");
+    REQUIRE(doc.undo());   // the user takes back the second edit while the turn runs
+    CHECK(doc.end_group() == 1);
+    CHECK(doc.undo_depth() == before + 1);
+
+    doc.begin_group();
+    set_w(doc, "c");
+    set_w(doc, "d");
+    REQUIRE(doc.undo());
+    REQUIRE(doc.redo());
+    CHECK(doc.end_group() == 2);
+    CHECK(doc.undo_depth() == before + 2);
+}
+
 TEST_CASE("an empty group leaves no step, an abandoned checkpoint is not counted, a nested group is one", "[CadDocument][undo]")
 {
     CadDocument  doc    = doc_with_history(2);
