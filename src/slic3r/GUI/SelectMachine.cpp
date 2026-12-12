@@ -1498,7 +1498,8 @@ ShowType SelectMachineDialog::get_filament_mapping_show_type(MachineObject* obj_
     try {
         const auto& full_config = wxGetApp().preset_bundle->full_config();
         size_t total_ext_count = full_config.option<ConfigOptionFloats>("nozzle_diameter")->values.size();
-        if (total_ext_count < 2) {
+        if (total_ext_count < 2 ||
+            (obj_ && obj_->GetExtderSystem()->GetTotalExtderCount() == 1)) {
             return ShowType::RIGHT;
         }
 
@@ -4791,6 +4792,20 @@ void SelectMachineDialog::update_show_status(MachineObject* obj_)
         show_status(PrintDialogStatus::PrintStatusConnectingServer);
         reset_timeout();
         return;
+    }
+
+    // Orca: Creality K-series agents publish their first status only when asked, and
+    // MachineObject::is_info_ready() counts those status pushes, so the request has to
+    // come before the readiness wait -- otherwise the dialog times out on a healthy printer.
+    if (m_pull_filament_pending && agent->needs_status_pull_before_ready()) {
+        m_pull_filament_pending = false;
+        if (agent->get_filament_sync_mode() == FilamentSyncMode::pull) {
+            wxBusyCursor busy;
+            if (agent->fetch_filament_info(obj_->get_dev_id())) {
+                m_ams_mapping_result.clear();
+                m_check_flag = false;
+            }
+        }
     }
 
     if (!obj_->is_info_ready()) {
