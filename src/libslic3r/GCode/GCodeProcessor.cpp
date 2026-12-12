@@ -2721,6 +2721,7 @@ void GCodeProcessorResult::reset() {
     // moves and lines_ends grow with the print: free them, as no reset result reuses the capacity.
     clear_and_shrink(moves);
     plate_mass = {};
+    first_layer_print_bbox.reset();
     object_masses.clear();
     body_masses.clear();
     support_masses.clear();
