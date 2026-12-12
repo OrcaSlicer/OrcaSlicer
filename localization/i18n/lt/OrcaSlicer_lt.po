@@ -16746,12 +16746,23 @@ msgstr ""
 "Tiltai, pakibusios dalies sienelės, visiškai neparemtos sienelės, įstrižosios jungties siūlės ir sienelės, kurių greitį keičia kiti nustatymai, pavyzdžiui, mažų perimetrų greitis ar rezonanso vengimas, niekada nepagreitinamos."
 
 # AI Translated
+#. TRN Overhang speed setting: the range of the wall line width that is unsupported.
+msgid "0–10%"
+msgstr "0–10%"
+
+# AI Translated
+# Needs human review: Check the Lithuanian wording of the slicing-inaccuracy, Arachne and 10% sentences.
 #, no-c-format, no-boost-format
-msgid "Target speed when 10% of the wall line width is unsupported. Between 0% and 10%, speed is linearly interpolated from the actual wall speed to this value. For example, a wall speed of 60 mm/s and a target of 30 mm/s give 45 mm/s at 5% overhang. A value of 0 disables this initial interpolation. Values in % are relative to the reference wall speed. Targets above it print faster only with Allow overhang speeds above wall speed enabled, subject to volumetric flow, cooling and curled-perimeter slowdown."
-msgstr "Tikslinis greitis, kai 10% sienelės linijos pločio neturi atramos. Nuo 0% iki 10% greitis tiesiškai kinta nuo faktinio sienelės greičio iki šios reikšmės. Pavyzdžiui, kai sienelės greitis 60 mm/s, o tikslinis greitis 30 mm/s, esant 5% iškyšai gaunama 45 mm/s. Reikšmė 0 išjungia šią pradinę interpoliaciją. Procentais nurodytos reikšmės apskaičiuojamos pagal sienelės atskaitos greitį. Tiksliniai greičiai, didesni už atskaitos greitį, pagreitina spausdinimą tik įjungus parinktį „Leisti iškyšų greitį viršyti sienelių greitį“, atsižvelgiant į tūrinį greitį, aušinimą ir sulėtinimą riečiantis perimetrams."
+msgid "Target speed when 10% of the wall line width is unsupported. Overhangs up to the Resolution plus 0.0025 mm count as slicing inaccuracy and keep the actual wall speed. With the Arachne wall generator, the Maximum wall deviation replaces the Resolution if it is larger. From there to 10%, speed is linearly interpolated from the actual wall speed to this value. If the inaccuracy reaches 10%, the speed changes to this value at 10%. A value of 0 disables this initial interpolation. Values in % are relative to the reference wall speed. Targets above it print faster only with Allow overhang speeds above wall speed enabled, subject to volumetric flow, cooling and curled-perimeter slowdown."
+msgstr "Tikslinis greitis, kai 10% sienelės linijos pločio neturi atramos. Iškyšos iki „Skiriamoji geba“ plius 0.0025 mm laikomos pjaustymo netikslumu ir spausdinamos faktiniu sienelės greičiu. Naudojant sienų generatorių „Arachnė“, vietoj „Skiriamoji geba“ imamas „Didžiausias sienelės nuokrypis“, jei jis didesnis. Nuo ten iki 10% greitis tiesiškai kinta nuo faktinio sienelės greičio iki šios reikšmės. Jei netikslumas siekia 10%, greitis pasikeičia į šią reikšmę ties 10%. Reikšmė 0 išjungia šią pradinę interpoliaciją. Procentais nurodytos reikšmės apskaičiuojamos pagal sienelės atskaitos greitį. Tiksliniai greičiai, didesni už atskaitos greitį, pagreitina spausdinimą tik įjungus parinktį „Leisti iškyšų greitį viršyti sienelių greitį“, atsižvelgiant į tūrinį greitį, aušinimą ir sulėtinimą riečiantis perimetrams."
 
 msgid "mm/s or %"
 msgstr "mm/s arba %"
+
+# AI Translated
+#. TRN Overhang speed setting: the range of the wall line width that is unsupported.
+msgid "10–25%"
+msgstr "10–25%"
 
 # AI Translated
 #, no-c-format, no-boost-format
@@ -16759,14 +16770,29 @@ msgid "Target speed when 25% of the wall line width is unsupported. Between 10% 
 msgstr "Tikslinis greitis, kai 25% sienelės linijos pločio neturi atramos. Nuo 10% iki 25% greitis tiesiškai kinta nuo ankstesnio valdymo taško iki šios reikšmės. Nustačius 0, šiame valdymo taške naudojamas sienelės greitis, taikant esamus greičio apribojimus. Gretimi tiksliniai greičiai vis tiek gali keisti greitį tarp valdymo taškų. Procentais nurodytos reikšmės apskaičiuojamos pagal sienelės atskaitos greitį. Tiksliniai greičiai, didesni už atskaitos greitį, pagreitina spausdinimą tik įjungus parinktį „Leisti iškyšų greitį viršyti sienelių greitį“, atsižvelgiant į tūrinį greitį, aušinimą ir sulėtinimą riečiantis perimetrams."
 
 # AI Translated
+#. TRN Overhang speed setting: the range of the wall line width that is unsupported.
+msgid "25–50%"
+msgstr "25–50%"
+
+# AI Translated
 #, no-c-format, no-boost-format
 msgid "Target speed when 50% of the wall line width is unsupported. Between 25% and 50%, speed is linearly interpolated from the preceding control point to this value. A value of 0 uses the wall speed at this control point, subject to existing speed limits. Adjacent targets can still change the speed between control points. Values in % are relative to the reference wall speed. Targets above it print faster only with Allow overhang speeds above wall speed enabled, subject to volumetric flow, cooling and curled-perimeter slowdown."
 msgstr "Tikslinis greitis, kai 50% sienelės linijos pločio neturi atramos. Nuo 25% iki 50% greitis tiesiškai kinta nuo ankstesnio valdymo taško iki šios reikšmės. Nustačius 0, šiame valdymo taške naudojamas sienelės greitis, taikant esamus greičio apribojimus. Gretimi tiksliniai greičiai vis tiek gali keisti greitį tarp valdymo taškų. Procentais nurodytos reikšmės apskaičiuojamos pagal sienelės atskaitos greitį. Tiksliniai greičiai, didesni už atskaitos greitį, pagreitina spausdinimą tik įjungus parinktį „Leisti iškyšų greitį viršyti sienelių greitį“, atsižvelgiant į tūrinį greitį, aušinimą ir sulėtinimą riečiantis perimetrams."
 
 # AI Translated
+#. TRN Overhang speed setting: the range of the wall line width that is unsupported.
+msgid "50–75%"
+msgstr "50–75%"
+
+# AI Translated
 #, no-c-format, no-boost-format
 msgid "Target speed when 75% of the wall line width is unsupported. Between 50% and 75%, speed is linearly interpolated from the preceding control point to this value. A value of 0 uses the wall speed at this control point, subject to existing speed limits. Adjacent targets can still change the speed between control points. Values in % are relative to the reference wall speed. Targets above it print faster only with Allow overhang speeds above wall speed enabled, subject to volumetric flow, cooling and curled-perimeter slowdown."
 msgstr "Tikslinis greitis, kai 75% sienelės linijos pločio neturi atramos. Nuo 50% iki 75% greitis tiesiškai kinta nuo ankstesnio valdymo taško iki šios reikšmės. Nustačius 0, šiame valdymo taške naudojamas sienelės greitis, taikant esamus greičio apribojimus. Gretimi tiksliniai greičiai vis tiek gali keisti greitį tarp valdymo taškų. Procentais nurodytos reikšmės apskaičiuojamos pagal sienelės atskaitos greitį. Tiksliniai greičiai, didesni už atskaitos greitį, pagreitina spausdinimą tik įjungus parinktį „Leisti iškyšų greitį viršyti sienelių greitį“, atsižvelgiant į tūrinį greitį, aušinimą ir sulėtinimą riečiantis perimetrams."
+
+# AI Translated
+#. TRN Overhang speed setting: the range of the wall line width that is unsupported.
+msgid "75–100%"
+msgstr "75–100%"
 
 # AI Translated
 #, no-c-format, no-boost-format

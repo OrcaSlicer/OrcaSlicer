@@ -17027,12 +17027,22 @@ msgstr ""
 "Мости, нависаючі стінки, стінки повністю без опори, шарфові шви та стінки, швидкість яких змінюють інші параметри, як-от «Маленькі периметри» чи «Уникнення резонансу», ніколи не пришвидшуються."
 
 # AI Translated
+#. TRN Overhang speed setting: the range of the wall line width that is unsupported.
+msgid "0–10%"
+msgstr "0–10%"
+
+# AI Translated
 #, no-c-format, no-boost-format
-msgid "Target speed when 10% of the wall line width is unsupported. Between 0% and 10%, speed is linearly interpolated from the actual wall speed to this value. For example, a wall speed of 60 mm/s and a target of 30 mm/s give 45 mm/s at 5% overhang. A value of 0 disables this initial interpolation. Values in % are relative to the reference wall speed. Targets above it print faster only with Allow overhang speeds above wall speed enabled, subject to volumetric flow, cooling and curled-perimeter slowdown."
-msgstr "Цільова швидкість, коли 10% ширини лінії стінки не має опори. Від 0% до 10% швидкість лінійно змінюється від фактичної швидкості стінки до цього значення. Наприклад, якщо швидкість стінки 60 мм/с, а цільова — 30 мм/с, то при нависанні 5% швидкість становитиме 45 мм/с. Значення 0 вимикає цю початкову інтерполяцію. Значення у % задаються відносно базової швидкості стінки. Цільові швидкості, вищі за базову, пришвидшують друк лише з увімкненим параметром «Дозволити швидкість нависань понад швидкість стінок», з урахуванням обʼємної швидкості, охолодження та уповільнення для нависаючих периметрів."
+msgid "Target speed when 10% of the wall line width is unsupported. Overhangs up to the Resolution plus 0.0025 mm count as slicing inaccuracy and keep the actual wall speed. With the Arachne wall generator, the Maximum wall deviation replaces the Resolution if it is larger. From there to 10%, speed is linearly interpolated from the actual wall speed to this value. If the inaccuracy reaches 10%, the speed changes to this value at 10%. A value of 0 disables this initial interpolation. Values in % are relative to the reference wall speed. Targets above it print faster only with Allow overhang speeds above wall speed enabled, subject to volumetric flow, cooling and curled-perimeter slowdown."
+msgstr "Цільова швидкість, коли 10% ширини лінії стінки не має опори. Нависання, не більші за значення «Роздільна здатність» плюс 0.0025 мм, вважаються похибкою нарізання й друкуються з фактичною швидкістю стінки. З генерацією стінок Arachne замість «Роздільна здатність» береться «Максимальне відхилення стінки», якщо воно більше. Далі до 10% швидкість лінійно змінюється від фактичної швидкості стінки до цього значення. Якщо похибка сягає 10%, швидкість перемикається на це значення в точці 10%. Значення 0 вимикає цю початкову інтерполяцію. Значення у % задаються відносно базової швидкості стінки. Цільові швидкості, вищі за базову, пришвидшують друк лише з увімкненим параметром «Дозволити швидкість нависань понад швидкість стінок», з урахуванням обʼємної швидкості, охолодження та уповільнення для нависаючих периметрів."
 
 msgid "mm/s or %"
 msgstr "мм/с або %"
+
+# AI Translated
+#. TRN Overhang speed setting: the range of the wall line width that is unsupported.
+msgid "10–25%"
+msgstr "10–25%"
 
 # AI Translated
 #, no-c-format, no-boost-format
@@ -17040,14 +17050,29 @@ msgid "Target speed when 25% of the wall line width is unsupported. Between 10% 
 msgstr "Цільова швидкість, коли 25% ширини лінії стінки не має опори. Від 10% до 25% швидкість лінійно змінюється від попередньої контрольної точки до цього значення. Значення 0 означає швидкість стінки в цій контрольній точці з урахуванням чинних обмежень швидкості. Сусідні цільові швидкості все одно можуть змінювати швидкість між контрольними точками. Значення у % задаються відносно базової швидкості стінки. Цільові швидкості, вищі за базову, пришвидшують друк лише з увімкненим параметром «Дозволити швидкість нависань понад швидкість стінок», з урахуванням обʼємної швидкості, охолодження та уповільнення для нависаючих периметрів."
 
 # AI Translated
+#. TRN Overhang speed setting: the range of the wall line width that is unsupported.
+msgid "25–50%"
+msgstr "25–50%"
+
+# AI Translated
 #, no-c-format, no-boost-format
 msgid "Target speed when 50% of the wall line width is unsupported. Between 25% and 50%, speed is linearly interpolated from the preceding control point to this value. A value of 0 uses the wall speed at this control point, subject to existing speed limits. Adjacent targets can still change the speed between control points. Values in % are relative to the reference wall speed. Targets above it print faster only with Allow overhang speeds above wall speed enabled, subject to volumetric flow, cooling and curled-perimeter slowdown."
 msgstr "Цільова швидкість, коли 50% ширини лінії стінки не має опори. Від 25% до 50% швидкість лінійно змінюється від попередньої контрольної точки до цього значення. Значення 0 означає швидкість стінки в цій контрольній точці з урахуванням чинних обмежень швидкості. Сусідні цільові швидкості все одно можуть змінювати швидкість між контрольними точками. Значення у % задаються відносно базової швидкості стінки. Цільові швидкості, вищі за базову, пришвидшують друк лише з увімкненим параметром «Дозволити швидкість нависань понад швидкість стінок», з урахуванням обʼємної швидкості, охолодження та уповільнення для нависаючих периметрів."
 
 # AI Translated
+#. TRN Overhang speed setting: the range of the wall line width that is unsupported.
+msgid "50–75%"
+msgstr "50–75%"
+
+# AI Translated
 #, no-c-format, no-boost-format
 msgid "Target speed when 75% of the wall line width is unsupported. Between 50% and 75%, speed is linearly interpolated from the preceding control point to this value. A value of 0 uses the wall speed at this control point, subject to existing speed limits. Adjacent targets can still change the speed between control points. Values in % are relative to the reference wall speed. Targets above it print faster only with Allow overhang speeds above wall speed enabled, subject to volumetric flow, cooling and curled-perimeter slowdown."
 msgstr "Цільова швидкість, коли 75% ширини лінії стінки не має опори. Від 50% до 75% швидкість лінійно змінюється від попередньої контрольної точки до цього значення. Значення 0 означає швидкість стінки в цій контрольній точці з урахуванням чинних обмежень швидкості. Сусідні цільові швидкості все одно можуть змінювати швидкість між контрольними точками. Значення у % задаються відносно базової швидкості стінки. Цільові швидкості, вищі за базову, пришвидшують друк лише з увімкненим параметром «Дозволити швидкість нависань понад швидкість стінок», з урахуванням обʼємної швидкості, охолодження та уповільнення для нависаючих периметрів."
+
+# AI Translated
+#. TRN Overhang speed setting: the range of the wall line width that is unsupported.
+msgid "75–100%"
+msgstr "75–100%"
 
 # AI Translated
 #, no-c-format, no-boost-format

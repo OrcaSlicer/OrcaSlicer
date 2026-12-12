@@ -575,7 +575,11 @@ public:
                                                            // Limit of overhang speed-ups in mm/s, the volumetric limit; zero disables speed-ups,
                                                            // so no point is printed faster than the path speed. Only outer and inner walls
                                                            // are sped up.
-                                                           float                               max_speed = 0.f)
+                                                           float                               max_speed = 0.f,
+                                                           // Overhang in mm that a supported wall may read because
+                                                           // contours are simplified. Speeds that start at 0% start
+                                                           // beyond it instead, except for curled edges.
+                                                           float                               contour_error = 0.f)
     {
         size_t                               speed_sections_count = std::min(overlaps.values.size(), speeds.values.size());
         std::vector<std::pair<float, float>> speed_sections;
@@ -615,9 +619,17 @@ public:
         for (size_t i = 0; i < speed_sections.size() && !has_speedup; ++i)
             has_speedup = is_speedup(i);
         
-        // Keep the legacy slowdown threshold; speed-up ramps start at the preceding control point.
+        // Keep the legacy slowdown threshold unless the contour error lies beyond it; speed-up ramps start at the
+        // preceding control point.
         const bool starts_at_supported_boundary = speed_sections.front().first <= EPSILON;
         const float supported_distance_tolerance = starts_at_supported_boundary ? path.width * 0.001f : 0.f;
+        // An overhang read against simplified contours starts its first ramp beyond their error, or a supported wall
+        // would change speed along its length. The ramp starts no later than its own end, so a coarse resolution leaves
+        // the speeds from there on alone. An error within the legacy threshold, and curled edges, which are predicted
+        // and not read, leave the ramp as before.
+        const float contour_ramp_start =
+            starts_at_supported_boundary && speed_sections.size() > 1 && contour_error > supported_distance_tolerance ?
+            std::min(contour_error, speed_sections[1].first) : speed_sections.front().first;
         float speed_change_distance = -1.f;
         for (size_t i = starts_at_supported_boundary ? 1 : 0; i < speed_sections.size(); ++i) {
             const auto &section = speed_sections[i];
@@ -626,14 +638,18 @@ public:
                 continue;
             const bool interpolate = i > 0 && (speedup || (starts_at_supported_boundary && section.second < original_speed - 1.f));
             speed_change_distance = interpolate ?
-                std::max(speed_sections[i - 1].first, supported_distance_tolerance) : section.first;
+                std::max(i == 1 ? contour_ramp_start : speed_sections[i - 1].first, supported_distance_tolerance) :
+                section.first;
             break;
         }
 
-        auto calculate_speed = [&](float distance) {
+        // A reading keeps the original speed short of the start of the first ramp, and up to the first point plus,
+        // with a speed set at 0%, the legacy threshold. A ramp that the contour error leaves out reaches its target at
+        // its end.
+        auto speed_at = [&](float distance, float ramp_start) {
             float final_speed;
             float speed_limit = original_speed;
-            if (distance <= speed_sections.front().first + supported_distance_tolerance) {
+            if (distance < ramp_start || distance <= speed_sections.front().first + supported_distance_tolerance) {
                 final_speed = original_speed;
             } else if (distance >= speed_sections.back().first) {
                 final_speed = speed_sections.back().second;
@@ -644,8 +660,9 @@ public:
                 while (distance > speed_sections[section_idx + 1].first) {
                     section_idx++;
                 }
-                float t = (distance - speed_sections[section_idx].first) /
-                          (speed_sections[section_idx + 1].first - speed_sections[section_idx].first);
+                const float from_distance = section_idx == 0 ? ramp_start : speed_sections[section_idx].first;
+                const float span          = speed_sections[section_idx + 1].first - from_distance;
+                float t = span > 0.f ? (distance - from_distance) / span : 1.f;
                 t           = std::clamp(t, 0.0f, 1.0f);
                 float from_speed = speed_sections[section_idx].second;
                 float to_speed = speed_sections[section_idx + 1].second;
@@ -666,6 +683,7 @@ public:
             // left to the settings that chose it.
             return std::min(std::round(final_speed), speed_limit);
         };
+        auto calculate_speed = [&](float distance) { return speed_at(distance, contour_ramp_start); };
 
         // Precomputed distances hold only if they were measured against the layer prev_layer_boundaries is built from.
         const std::unordered_map<Point3, double, Point3Hash> *known = nullptr;
@@ -750,7 +768,9 @@ public:
             if (slowdown_for_curled_edges && (artificial_distance_to_curled_lines > 0.0f || !has_speedup)) {
                 // Only a detected curl may cancel a speed-up; its own reading must never accelerate the path. Without
                 // speed-ups the reading always applies, which rounds the speed down to the whole path speed as before.
-                float curled_speed = std::min(calculate_speed(artificial_distance_to_curled_lines), original_speed);
+                const float curled_ramp_start = speed_sections.front().first;
+                float curled_speed =
+                    std::min(speed_at(artificial_distance_to_curled_lines, curled_ramp_start), original_speed);
             	extrusion_speed       = std::min(curled_speed, extrusion_speed); // adjust extrusion speed based on what is smallest - the calculated overhang speed or the artificial curled speed
             }
             

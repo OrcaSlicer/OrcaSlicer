@@ -17154,12 +17154,22 @@ msgstr ""
 "桥接、悬垂墙、完全无支撑的墙、斜拼接缝，以及速度会被其他设置（如“微小部位”或“共振规避”）改变的墙，都不会加速。"
 
 # AI Translated
+#. TRN Overhang speed setting: the range of the wall line width that is unsupported.
+msgid "0–10%"
+msgstr "0–10%"
+
+# AI Translated
 #, no-c-format, no-boost-format
-msgid "Target speed when 10% of the wall line width is unsupported. Between 0% and 10%, speed is linearly interpolated from the actual wall speed to this value. For example, a wall speed of 60 mm/s and a target of 30 mm/s give 45 mm/s at 5% overhang. A value of 0 disables this initial interpolation. Values in % are relative to the reference wall speed. Targets above it print faster only with Allow overhang speeds above wall speed enabled, subject to volumetric flow, cooling and curled-perimeter slowdown."
-msgstr "墙线宽有 10% 未被支撑时的目标速度。在 0% 到 10% 之间，速度从实际墙速度线性插值到此值。例如，墙速度为 60 mm/s、目标速度为 30 mm/s 时，5% 悬垂处的速度为 45 mm/s。设为 0 会禁用这段初始插值。如果以%表示，将根据墙的基准速度计算。仅在启用“允许悬垂速度高于墙速度”时，高于基准速度的目标速度才会加快打印，且仍受体积流量、冷却和“翘边降速”的限制。"
+msgid "Target speed when 10% of the wall line width is unsupported. Overhangs up to the Resolution plus 0.0025 mm count as slicing inaccuracy and keep the actual wall speed. With the Arachne wall generator, the Maximum wall deviation replaces the Resolution if it is larger. From there to 10%, speed is linearly interpolated from the actual wall speed to this value. If the inaccuracy reaches 10%, the speed changes to this value at 10%. A value of 0 disables this initial interpolation. Values in % are relative to the reference wall speed. Targets above it print faster only with Allow overhang speeds above wall speed enabled, subject to volumetric flow, cooling and curled-perimeter slowdown."
+msgstr "墙线宽有 10% 未被支撑时的目标速度。不超过“分辨率”加 0.0025 mm 的悬垂视为切片误差，保持实际墙速度。使用 Arachne 墙生成器时，如果“最大墙体偏差”更大，则用它代替“分辨率”。超出该范围后直到 10%，速度从实际墙速度线性插值到此值。如果误差达到 10%，则在 10% 处直接切换为此值。设为 0 会禁用这段初始插值。如果以%表示，将根据墙的基准速度计算。仅在启用“允许悬垂速度高于墙速度”时，高于基准速度的目标速度才会加快打印，且仍受体积流量、冷却和“翘边降速”的限制。"
 
 msgid "mm/s or %"
 msgstr "mm/s 或 %"
+
+# AI Translated
+#. TRN Overhang speed setting: the range of the wall line width that is unsupported.
+msgid "10–25%"
+msgstr "10–25%"
 
 # AI Translated
 #, no-c-format, no-boost-format
@@ -17167,14 +17177,29 @@ msgid "Target speed when 25% of the wall line width is unsupported. Between 10% 
 msgstr "墙线宽有 25% 未被支撑时的目标速度。在 10% 到 25% 之间，速度从上一个控制点线性插值到此值。设为 0 时，在此控制点使用墙速度，并受现有速度限制约束。相邻的目标速度仍可能改变控制点之间的速度。如果以%表示，将根据墙的基准速度计算。仅在启用“允许悬垂速度高于墙速度”时，高于基准速度的目标速度才会加快打印，且仍受体积流量、冷却和“翘边降速”的限制。"
 
 # AI Translated
+#. TRN Overhang speed setting: the range of the wall line width that is unsupported.
+msgid "25–50%"
+msgstr "25–50%"
+
+# AI Translated
 #, no-c-format, no-boost-format
 msgid "Target speed when 50% of the wall line width is unsupported. Between 25% and 50%, speed is linearly interpolated from the preceding control point to this value. A value of 0 uses the wall speed at this control point, subject to existing speed limits. Adjacent targets can still change the speed between control points. Values in % are relative to the reference wall speed. Targets above it print faster only with Allow overhang speeds above wall speed enabled, subject to volumetric flow, cooling and curled-perimeter slowdown."
 msgstr "墙线宽有 50% 未被支撑时的目标速度。在 25% 到 50% 之间，速度从上一个控制点线性插值到此值。设为 0 时，在此控制点使用墙速度，并受现有速度限制约束。相邻的目标速度仍可能改变控制点之间的速度。如果以%表示，将根据墙的基准速度计算。仅在启用“允许悬垂速度高于墙速度”时，高于基准速度的目标速度才会加快打印，且仍受体积流量、冷却和“翘边降速”的限制。"
 
 # AI Translated
+#. TRN Overhang speed setting: the range of the wall line width that is unsupported.
+msgid "50–75%"
+msgstr "50–75%"
+
+# AI Translated
 #, no-c-format, no-boost-format
 msgid "Target speed when 75% of the wall line width is unsupported. Between 50% and 75%, speed is linearly interpolated from the preceding control point to this value. A value of 0 uses the wall speed at this control point, subject to existing speed limits. Adjacent targets can still change the speed between control points. Values in % are relative to the reference wall speed. Targets above it print faster only with Allow overhang speeds above wall speed enabled, subject to volumetric flow, cooling and curled-perimeter slowdown."
 msgstr "墙线宽有 75% 未被支撑时的目标速度。在 50% 到 75% 之间，速度从上一个控制点线性插值到此值。设为 0 时，在此控制点使用墙速度，并受现有速度限制约束。相邻的目标速度仍可能改变控制点之间的速度。如果以%表示，将根据墙的基准速度计算。仅在启用“允许悬垂速度高于墙速度”时，高于基准速度的目标速度才会加快打印，且仍受体积流量、冷却和“翘边降速”的限制。"
+
+# AI Translated
+#. TRN Overhang speed setting: the range of the wall line width that is unsupported.
+msgid "75–100%"
+msgstr "75–100%"
 
 # AI Translated
 #, no-c-format, no-boost-format

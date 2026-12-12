@@ -16815,12 +16815,22 @@ msgstr ""
 "Az áthidalások, a túlnyúló falak, a teljesen alátámasztatlan falak, az átlapolt varratok és azok a falak, amelyek sebességét más beállítások módosítják (például „Kis peremek” vagy „Rezonancia elkerülése”), sosem gyorsulnak fel."
 
 # AI Translated
+#. TRN Overhang speed setting: the range of the wall line width that is unsupported.
+msgid "0–10%"
+msgstr "0–10%"
+
+# AI Translated
 #, no-c-format, no-boost-format
-msgid "Target speed when 10% of the wall line width is unsupported. Between 0% and 10%, speed is linearly interpolated from the actual wall speed to this value. For example, a wall speed of 60 mm/s and a target of 30 mm/s give 45 mm/s at 5% overhang. A value of 0 disables this initial interpolation. Values in % are relative to the reference wall speed. Targets above it print faster only with Allow overhang speeds above wall speed enabled, subject to volumetric flow, cooling and curled-perimeter slowdown."
-msgstr "Célsebesség, amikor a fal vonalszélességének 10%-a nincs alátámasztva. 0% és 10% között a sebesség lineárisan interpolálódik a tényleges falsebességtől erre az értékre. Például 60 mm/s falsebesség és 30 mm/s célsebesség esetén 5%-os túlnyúlásnál 45 mm/s adódik. A 0 érték kikapcsolja ezt a kezdeti interpolációt. A százalékos értékek a referencia-falsebességhez vannak viszonyítva. Az ennél nagyobb célsebességek csak akkor eredményeznek gyorsabb nyomtatást, ha a „Falsebességnél nagyobb túlnyúlási sebességek engedélyezése” be van kapcsolva, és ekkor is érvényesek rájuk a volumetrikus anyagáramlás, a hűtés és a „Lassítás felkunkorodó kerületeknél” korlátai."
+msgid "Target speed when 10% of the wall line width is unsupported. Overhangs up to the Resolution plus 0.0025 mm count as slicing inaccuracy and keep the actual wall speed. With the Arachne wall generator, the Maximum wall deviation replaces the Resolution if it is larger. From there to 10%, speed is linearly interpolated from the actual wall speed to this value. If the inaccuracy reaches 10%, the speed changes to this value at 10%. A value of 0 disables this initial interpolation. Values in % are relative to the reference wall speed. Targets above it print faster only with Allow overhang speeds above wall speed enabled, subject to volumetric flow, cooling and curled-perimeter slowdown."
+msgstr "Célsebesség, amikor a fal vonalszélességének 10%-a nincs alátámasztva. A „Felbontás” plusz 0.0025 mm-ig terjedő túlnyúlások szeletelési pontatlanságnak számítanak, és a tényleges falsebességgel készülnek. Az Arachne falgenerátorral a „Maximális fal eltérés” lép a „Felbontás” helyébe, ha nagyobb. Innen 10%-ig a sebesség lineárisan interpolálódik a tényleges falsebességtől erre az értékre. Ha a pontatlanság eléri a 10%-ot, a sebesség 10%-nál vált erre az értékre. A 0 érték kikapcsolja ezt a kezdeti interpolációt. A százalékos értékek a referencia-falsebességhez vannak viszonyítva. Az ennél nagyobb célsebességek csak akkor eredményeznek gyorsabb nyomtatást, ha a „Falsebességnél nagyobb túlnyúlási sebességek engedélyezése” be van kapcsolva, és ekkor is érvényesek rájuk a volumetrikus anyagáramlás, a hűtés és a „Lassítás felkunkorodó kerületeknél” korlátai."
 
 msgid "mm/s or %"
 msgstr "mm/s vagy %"
+
+# AI Translated
+#. TRN Overhang speed setting: the range of the wall line width that is unsupported.
+msgid "10–25%"
+msgstr "10–25%"
 
 # AI Translated
 #, no-c-format, no-boost-format
@@ -16828,14 +16838,29 @@ msgid "Target speed when 25% of the wall line width is unsupported. Between 10% 
 msgstr "Célsebesség, amikor a fal vonalszélességének 25%-a nincs alátámasztva. 10% és 25% között a sebesség lineárisan interpolálódik az előző vezérlőponttól erre az értékre. A 0 érték ebben a vezérlőpontban a falsebességet használja, a meglévő sebességkorlátok mellett. A szomszédos célsebességek a vezérlőpontok közötti sebességet ettől még módosíthatják. A százalékos értékek a referencia-falsebességhez vannak viszonyítva. Az ennél nagyobb célsebességek csak akkor eredményeznek gyorsabb nyomtatást, ha a „Falsebességnél nagyobb túlnyúlási sebességek engedélyezése” be van kapcsolva, és ekkor is érvényesek rájuk a volumetrikus anyagáramlás, a hűtés és a „Lassítás felkunkorodó kerületeknél” korlátai."
 
 # AI Translated
+#. TRN Overhang speed setting: the range of the wall line width that is unsupported.
+msgid "25–50%"
+msgstr "25–50%"
+
+# AI Translated
 #, no-c-format, no-boost-format
 msgid "Target speed when 50% of the wall line width is unsupported. Between 25% and 50%, speed is linearly interpolated from the preceding control point to this value. A value of 0 uses the wall speed at this control point, subject to existing speed limits. Adjacent targets can still change the speed between control points. Values in % are relative to the reference wall speed. Targets above it print faster only with Allow overhang speeds above wall speed enabled, subject to volumetric flow, cooling and curled-perimeter slowdown."
 msgstr "Célsebesség, amikor a fal vonalszélességének 50%-a nincs alátámasztva. 25% és 50% között a sebesség lineárisan interpolálódik az előző vezérlőponttól erre az értékre. A 0 érték ebben a vezérlőpontban a falsebességet használja, a meglévő sebességkorlátok mellett. A szomszédos célsebességek a vezérlőpontok közötti sebességet ettől még módosíthatják. A százalékos értékek a referencia-falsebességhez vannak viszonyítva. Az ennél nagyobb célsebességek csak akkor eredményeznek gyorsabb nyomtatást, ha a „Falsebességnél nagyobb túlnyúlási sebességek engedélyezése” be van kapcsolva, és ekkor is érvényesek rájuk a volumetrikus anyagáramlás, a hűtés és a „Lassítás felkunkorodó kerületeknél” korlátai."
 
 # AI Translated
+#. TRN Overhang speed setting: the range of the wall line width that is unsupported.
+msgid "50–75%"
+msgstr "50–75%"
+
+# AI Translated
 #, no-c-format, no-boost-format
 msgid "Target speed when 75% of the wall line width is unsupported. Between 50% and 75%, speed is linearly interpolated from the preceding control point to this value. A value of 0 uses the wall speed at this control point, subject to existing speed limits. Adjacent targets can still change the speed between control points. Values in % are relative to the reference wall speed. Targets above it print faster only with Allow overhang speeds above wall speed enabled, subject to volumetric flow, cooling and curled-perimeter slowdown."
 msgstr "Célsebesség, amikor a fal vonalszélességének 75%-a nincs alátámasztva. 50% és 75% között a sebesség lineárisan interpolálódik az előző vezérlőponttól erre az értékre. A 0 érték ebben a vezérlőpontban a falsebességet használja, a meglévő sebességkorlátok mellett. A szomszédos célsebességek a vezérlőpontok közötti sebességet ettől még módosíthatják. A százalékos értékek a referencia-falsebességhez vannak viszonyítva. Az ennél nagyobb célsebességek csak akkor eredményeznek gyorsabb nyomtatást, ha a „Falsebességnél nagyobb túlnyúlási sebességek engedélyezése” be van kapcsolva, és ekkor is érvényesek rájuk a volumetrikus anyagáramlás, a hűtés és a „Lassítás felkunkorodó kerületeknél” korlátai."
+
+# AI Translated
+#. TRN Overhang speed setting: the range of the wall line width that is unsupported.
+msgid "75–100%"
+msgstr "75–100%"
 
 # AI Translated
 #, no-c-format, no-boost-format

@@ -17007,12 +17007,22 @@ msgstr ""
 "브릿지, 오버행 벽, 완전히 지지되지 않는 벽, 스카프 조인트 재봉선, 그리고 \"작은 둘레\"나 \"공진 회피\"처럼 다른 설정이 속도를 바꾸는 벽은 빨라지지 않습니다."
 
 # AI Translated
+#. TRN Overhang speed setting: the range of the wall line width that is unsupported.
+msgid "0–10%"
+msgstr "0–10%"
+
+# AI Translated
 #, no-c-format, no-boost-format
-msgid "Target speed when 10% of the wall line width is unsupported. Between 0% and 10%, speed is linearly interpolated from the actual wall speed to this value. For example, a wall speed of 60 mm/s and a target of 30 mm/s give 45 mm/s at 5% overhang. A value of 0 disables this initial interpolation. Values in % are relative to the reference wall speed. Targets above it print faster only with Allow overhang speeds above wall speed enabled, subject to volumetric flow, cooling and curled-perimeter slowdown."
-msgstr "벽 선 너비의 10%가 지지되지 않을 때의 목표 속도입니다. 0%에서 10% 사이에서는 실제 벽 속도에서 이 값까지 속도가 선형 보간됩니다. 예를 들어 벽 속도가 60 mm/s이고 목표 속도가 30 mm/s이면, 오버행 5%에서는 45 mm/s가 됩니다. 0으로 설정하면 이 첫 구간의 보간을 사용하지 않습니다. %로 입력 시 벽 기준 속도에 대한 비율로 계산됩니다. 기준 속도보다 높은 목표 속도는 \"벽 속도보다 빠른 오버행 속도 허용\"이 활성화된 경우에만 더 빠르게 출력되며, 압출 속도, 냉각 및 \"구부러진 둘레에서 감속\"에 따른 제한을 받습니다."
+msgid "Target speed when 10% of the wall line width is unsupported. Overhangs up to the Resolution plus 0.0025 mm count as slicing inaccuracy and keep the actual wall speed. With the Arachne wall generator, the Maximum wall deviation replaces the Resolution if it is larger. From there to 10%, speed is linearly interpolated from the actual wall speed to this value. If the inaccuracy reaches 10%, the speed changes to this value at 10%. A value of 0 disables this initial interpolation. Values in % are relative to the reference wall speed. Targets above it print faster only with Allow overhang speeds above wall speed enabled, subject to volumetric flow, cooling and curled-perimeter slowdown."
+msgstr "벽 선 너비의 10%가 지지되지 않을 때의 목표 속도입니다. \"해상도\"에 0.0025 mm를 더한 값 이하의 오버행은 슬라이싱 오차로 간주되어 실제 벽 속도를 유지합니다. 아라크네 벽 생성기에서는 \"최대 벽 편차\"가 더 크면 \"해상도\" 대신 사용됩니다. 그 지점부터 10%까지는 실제 벽 속도에서 이 값까지 속도가 선형 보간됩니다. 오차가 10%에 도달하면 10% 지점에서 이 값으로 바뀝니다. 0으로 설정하면 이 첫 구간의 보간을 사용하지 않습니다. %로 입력 시 벽 기준 속도에 대한 비율로 계산됩니다. 기준 속도보다 높은 목표 속도는 \"벽 속도보다 빠른 오버행 속도 허용\"이 활성화된 경우에만 더 빠르게 출력되며, 압출 속도, 냉각 및 \"구부러진 둘레에서 감속\"에 따른 제한을 받습니다."
 
 msgid "mm/s or %"
 msgstr "mm/s 또는 %"
+
+# AI Translated
+#. TRN Overhang speed setting: the range of the wall line width that is unsupported.
+msgid "10–25%"
+msgstr "10–25%"
 
 # AI Translated
 #, no-c-format, no-boost-format
@@ -17020,14 +17030,29 @@ msgid "Target speed when 25% of the wall line width is unsupported. Between 10% 
 msgstr "벽 선 너비의 25%가 지지되지 않을 때의 목표 속도입니다. 10%에서 25% 사이에서는 이전 제어점에서 이 값까지 속도가 선형 보간됩니다. 0으로 설정하면 이 제어점에서 벽 속도를 사용하며, 기존 속도 제한이 적용됩니다. 제어점 사이의 속도는 인접한 목표 속도에 따라 여전히 달라질 수 있습니다. %로 입력 시 벽 기준 속도에 대한 비율로 계산됩니다. 기준 속도보다 높은 목표 속도는 \"벽 속도보다 빠른 오버행 속도 허용\"이 활성화된 경우에만 더 빠르게 출력되며, 압출 속도, 냉각 및 \"구부러진 둘레에서 감속\"에 따른 제한을 받습니다."
 
 # AI Translated
+#. TRN Overhang speed setting: the range of the wall line width that is unsupported.
+msgid "25–50%"
+msgstr "25–50%"
+
+# AI Translated
 #, no-c-format, no-boost-format
 msgid "Target speed when 50% of the wall line width is unsupported. Between 25% and 50%, speed is linearly interpolated from the preceding control point to this value. A value of 0 uses the wall speed at this control point, subject to existing speed limits. Adjacent targets can still change the speed between control points. Values in % are relative to the reference wall speed. Targets above it print faster only with Allow overhang speeds above wall speed enabled, subject to volumetric flow, cooling and curled-perimeter slowdown."
 msgstr "벽 선 너비의 50%가 지지되지 않을 때의 목표 속도입니다. 25%에서 50% 사이에서는 이전 제어점에서 이 값까지 속도가 선형 보간됩니다. 0으로 설정하면 이 제어점에서 벽 속도를 사용하며, 기존 속도 제한이 적용됩니다. 제어점 사이의 속도는 인접한 목표 속도에 따라 여전히 달라질 수 있습니다. %로 입력 시 벽 기준 속도에 대한 비율로 계산됩니다. 기준 속도보다 높은 목표 속도는 \"벽 속도보다 빠른 오버행 속도 허용\"이 활성화된 경우에만 더 빠르게 출력되며, 압출 속도, 냉각 및 \"구부러진 둘레에서 감속\"에 따른 제한을 받습니다."
 
 # AI Translated
+#. TRN Overhang speed setting: the range of the wall line width that is unsupported.
+msgid "50–75%"
+msgstr "50–75%"
+
+# AI Translated
 #, no-c-format, no-boost-format
 msgid "Target speed when 75% of the wall line width is unsupported. Between 50% and 75%, speed is linearly interpolated from the preceding control point to this value. A value of 0 uses the wall speed at this control point, subject to existing speed limits. Adjacent targets can still change the speed between control points. Values in % are relative to the reference wall speed. Targets above it print faster only with Allow overhang speeds above wall speed enabled, subject to volumetric flow, cooling and curled-perimeter slowdown."
 msgstr "벽 선 너비의 75%가 지지되지 않을 때의 목표 속도입니다. 50%에서 75% 사이에서는 이전 제어점에서 이 값까지 속도가 선형 보간됩니다. 0으로 설정하면 이 제어점에서 벽 속도를 사용하며, 기존 속도 제한이 적용됩니다. 제어점 사이의 속도는 인접한 목표 속도에 따라 여전히 달라질 수 있습니다. %로 입력 시 벽 기준 속도에 대한 비율로 계산됩니다. 기준 속도보다 높은 목표 속도는 \"벽 속도보다 빠른 오버행 속도 허용\"이 활성화된 경우에만 더 빠르게 출력되며, 압출 속도, 냉각 및 \"구부러진 둘레에서 감속\"에 따른 제한을 받습니다."
+
+# AI Translated
+#. TRN Overhang speed setting: the range of the wall line width that is unsupported.
+msgid "75–100%"
+msgstr "75–100%"
 
 # AI Translated
 #, no-c-format, no-boost-format

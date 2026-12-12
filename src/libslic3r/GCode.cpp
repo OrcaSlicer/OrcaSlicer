@@ -9972,10 +9972,18 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
                 sloped == nullptr && std::abs(speed - ref_speed) <= EPSILON;
             const double volumetric_speed = max_volumetric_speed > 0 ? max_volumetric_speed / _mm3_per_mm :
                                                                         std::numeric_limits<double>::infinity();
+            // ORCA: A wall and the contours of the layer below it are simplified separately: the wall by the
+            // resolution, or by Arachne within the maximum wall deviation if that is larger, and the contours when
+            // slicing by 0.0025mm (see params_base.resolution in PrintObjectSlice.cpp). Slicing skips that at the
+            // finest resolutions, where the 0.0025mm still counts as a small margin, as the tooltip says.
+            double wall_error = m_config.resolution.value;
+            if (m_config.wall_generator.value == PerimeterGeneratorType::Arachne)
+                wall_error = std::max(wall_error, m_config.wall_maximum_deviation.value);
+            const double contour_error = wall_error + 0.0025;
 
             new_points = m_extrusion_quality_estimator.estimate_extrusion_quality(
                 path, overhang_overlap_levels, dynamic_overhang_speeds, ref_speed, speed, slow_curled_perimeters, fan_overlap_threshold,
-                allow_speedup ? static_cast<float>(volumetric_speed) : 0.f);
+                allow_speedup ? static_cast<float>(volumetric_speed) : 0.f, static_cast<float>(contour_error));
             if (!NOZZLE_CONFIG(enable_overhang_speed))
                 for (ProcessedPoint &point : new_points)
                     point.speed = speed;

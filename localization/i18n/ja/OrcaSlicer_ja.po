@@ -17384,9 +17384,14 @@ msgstr ""
 "ブリッジ、オーバーハング壁、完全に支持されていない壁、スカーフ継ぎ目のほか、「小さな外周」や「共振回避」など他の設定で速度が変わる壁は、速くなることはありません。"
 
 # AI Translated
+#. TRN Overhang speed setting: the range of the wall line width that is unsupported.
+msgid "0–10%"
+msgstr "0–10%"
+
+# AI Translated
 #, no-c-format, no-boost-format
-msgid "Target speed when 10% of the wall line width is unsupported. Between 0% and 10%, speed is linearly interpolated from the actual wall speed to this value. For example, a wall speed of 60 mm/s and a target of 30 mm/s give 45 mm/s at 5% overhang. A value of 0 disables this initial interpolation. Values in % are relative to the reference wall speed. Targets above it print faster only with Allow overhang speeds above wall speed enabled, subject to volumetric flow, cooling and curled-perimeter slowdown."
-msgstr "壁の線幅の10%が支持されていないときの目標速度です。0%から10%の間では、実際の壁の速度からこの値まで速度が線形補間されます。たとえば、壁の速度が60 mm/s、目標速度が30 mm/sの場合、オーバーハング5%では45 mm/sになります。0にすると、この最初の区間での補間が無効になります。%で指定した場合、壁の基準速度に対して計算されます。基準速度を超える目標速度は、「壁の速度を超えるオーバーハング速度を許可」が有効な場合にのみ速く印刷され、体積速度、冷却、「カールした外周のスローダウン」による制限を受けます。"
+msgid "Target speed when 10% of the wall line width is unsupported. Overhangs up to the Resolution plus 0.0025 mm count as slicing inaccuracy and keep the actual wall speed. With the Arachne wall generator, the Maximum wall deviation replaces the Resolution if it is larger. From there to 10%, speed is linearly interpolated from the actual wall speed to this value. If the inaccuracy reaches 10%, the speed changes to this value at 10%. A value of 0 disables this initial interpolation. Values in % are relative to the reference wall speed. Targets above it print faster only with Allow overhang speeds above wall speed enabled, subject to volumetric flow, cooling and curled-perimeter slowdown."
+msgstr "壁の線幅の10%が支持されていないときの目標速度です。「分解能」+0.0025 mm以下のオーバーハングはスライスの誤差とみなされ、実際の壁の速度のままになります。Arachne壁面生成器では、「最大壁偏差」の方が大きい場合、「分解能」の代わりにそれが使われます。そこから10%までは、実際の壁の速度からこの値まで速度が線形補間されます。誤差が10%に達する場合は、10%の位置でこの値に切り替わります。0にすると、この最初の区間での補間が無効になります。%で指定した場合、壁の基準速度に対して計算されます。基準速度を超える目標速度は、「壁の速度を超えるオーバーハング速度を許可」が有効な場合にのみ速く印刷され、体積速度、冷却、「カールした外周のスローダウン」による制限を受けます。"
 
 # AI Translated
 # Needs human review: Rewrote a person's translation: 或は for または.
@@ -17394,9 +17399,19 @@ msgid "mm/s or %"
 msgstr "mm/s または %"
 
 # AI Translated
+#. TRN Overhang speed setting: the range of the wall line width that is unsupported.
+msgid "10–25%"
+msgstr "10–25%"
+
+# AI Translated
 #, no-c-format, no-boost-format
 msgid "Target speed when 25% of the wall line width is unsupported. Between 10% and 25%, speed is linearly interpolated from the preceding control point to this value. A value of 0 uses the wall speed at this control point, subject to existing speed limits. Adjacent targets can still change the speed between control points. Values in % are relative to the reference wall speed. Targets above it print faster only with Allow overhang speeds above wall speed enabled, subject to volumetric flow, cooling and curled-perimeter slowdown."
 msgstr "壁の線幅の25%が支持されていないときの目標速度です。10%から25%の間では、前の制御点からこの値まで速度が線形補間されます。0にすると、この制御点では壁の速度が使用され、既存の速度制限が適用されます。ただし、制御点の間の速度は隣接する目標速度によって変わることがあります。%で指定した場合、壁の基準速度に対して計算されます。基準速度を超える目標速度は、「壁の速度を超えるオーバーハング速度を許可」が有効な場合にのみ速く印刷され、体積速度、冷却、「カールした外周のスローダウン」による制限を受けます。"
+
+# AI Translated
+#. TRN Overhang speed setting: the range of the wall line width that is unsupported.
+msgid "25–50%"
+msgstr "25–50%"
 
 # AI Translated
 #, no-c-format, no-boost-format
@@ -17404,9 +17419,19 @@ msgid "Target speed when 50% of the wall line width is unsupported. Between 25% 
 msgstr "壁の線幅の50%が支持されていないときの目標速度です。25%から50%の間では、前の制御点からこの値まで速度が線形補間されます。0にすると、この制御点では壁の速度が使用され、既存の速度制限が適用されます。ただし、制御点の間の速度は隣接する目標速度によって変わることがあります。%で指定した場合、壁の基準速度に対して計算されます。基準速度を超える目標速度は、「壁の速度を超えるオーバーハング速度を許可」が有効な場合にのみ速く印刷され、体積速度、冷却、「カールした外周のスローダウン」による制限を受けます。"
 
 # AI Translated
+#. TRN Overhang speed setting: the range of the wall line width that is unsupported.
+msgid "50–75%"
+msgstr "50–75%"
+
+# AI Translated
 #, no-c-format, no-boost-format
 msgid "Target speed when 75% of the wall line width is unsupported. Between 50% and 75%, speed is linearly interpolated from the preceding control point to this value. A value of 0 uses the wall speed at this control point, subject to existing speed limits. Adjacent targets can still change the speed between control points. Values in % are relative to the reference wall speed. Targets above it print faster only with Allow overhang speeds above wall speed enabled, subject to volumetric flow, cooling and curled-perimeter slowdown."
 msgstr "壁の線幅の75%が支持されていないときの目標速度です。50%から75%の間では、前の制御点からこの値まで速度が線形補間されます。0にすると、この制御点では壁の速度が使用され、既存の速度制限が適用されます。ただし、制御点の間の速度は隣接する目標速度によって変わることがあります。%で指定した場合、壁の基準速度に対して計算されます。基準速度を超える目標速度は、「壁の速度を超えるオーバーハング速度を許可」が有効な場合にのみ速く印刷され、体積速度、冷却、「カールした外周のスローダウン」による制限を受けます。"
+
+# AI Translated
+#. TRN Overhang speed setting: the range of the wall line width that is unsupported.
+msgid "75–100%"
+msgstr "75–100%"
 
 # AI Translated
 #, no-c-format, no-boost-format

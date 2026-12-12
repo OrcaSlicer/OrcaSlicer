@@ -17921,12 +17921,22 @@ msgstr ""
 "Bruggen, overhangende wanden, volledig niet-ondersteunde wanden, schuine naden en wanden waarvan de snelheid door andere instellingen wordt gewijzigd, zoals 'Kleine omtrek' of 'Resonantievermijding', worden nooit versneld."
 
 # AI Translated
+#. TRN Overhang speed setting: the range of the wall line width that is unsupported.
+msgid "0–10%"
+msgstr "0–10%"
+
+# AI Translated
 #, no-c-format, no-boost-format
-msgid "Target speed when 10% of the wall line width is unsupported. Between 0% and 10%, speed is linearly interpolated from the actual wall speed to this value. For example, a wall speed of 60 mm/s and a target of 30 mm/s give 45 mm/s at 5% overhang. A value of 0 disables this initial interpolation. Values in % are relative to the reference wall speed. Targets above it print faster only with Allow overhang speeds above wall speed enabled, subject to volumetric flow, cooling and curled-perimeter slowdown."
-msgstr "Doelsnelheid wanneer 10% van de lijnbreedte van de wand niet ondersteund is. Tussen 0% en 10% wordt de snelheid lineair geïnterpoleerd van de werkelijke wandsnelheid naar deze waarde. Bijvoorbeeld: een wandsnelheid van 60 mm/s en een doelsnelheid van 30 mm/s geven 45 mm/s bij 5% overhang. Een waarde van 0 schakelt deze eerste interpolatie uit. Waarden in % zijn relatief ten opzichte van de referentiesnelheid van de wand. Doelsnelheden daarboven leiden alleen tot sneller printen als 'Overhangsnelheden boven de wandsnelheid toestaan' is ingeschakeld, en blijven daarbij begrensd door de volumestroom, de koeling en het afremmen voor omgekrulde perimeters."
+msgid "Target speed when 10% of the wall line width is unsupported. Overhangs up to the Resolution plus 0.0025 mm count as slicing inaccuracy and keep the actual wall speed. With the Arachne wall generator, the Maximum wall deviation replaces the Resolution if it is larger. From there to 10%, speed is linearly interpolated from the actual wall speed to this value. If the inaccuracy reaches 10%, the speed changes to this value at 10%. A value of 0 disables this initial interpolation. Values in % are relative to the reference wall speed. Targets above it print faster only with Allow overhang speeds above wall speed enabled, subject to volumetric flow, cooling and curled-perimeter slowdown."
+msgstr "Doelsnelheid wanneer 10% van de lijnbreedte van de wand niet ondersteund is. Overhangen tot 'Resolutie' plus 0.0025 mm gelden als onnauwkeurigheid van het slicen en behouden de werkelijke wandsnelheid. Met de wandgenerator Arachne vervangt 'Maximale wandafwijking' de 'Resolutie' als die groter is. Vanaf daar tot 10% wordt de snelheid lineair geïnterpoleerd van de werkelijke wandsnelheid naar deze waarde. Als de onnauwkeurigheid 10% bereikt, gaat de snelheid bij 10% over naar deze waarde. Een waarde van 0 schakelt deze eerste interpolatie uit. Waarden in % zijn relatief ten opzichte van de referentiesnelheid van de wand. Doelsnelheden daarboven leiden alleen tot sneller printen als 'Overhangsnelheden boven de wandsnelheid toestaan' is ingeschakeld, en blijven daarbij begrensd door de volumestroom, de koeling en het afremmen voor omgekrulde perimeters."
 
 msgid "mm/s or %"
 msgstr "mm/s of %"
+
+# AI Translated
+#. TRN Overhang speed setting: the range of the wall line width that is unsupported.
+msgid "10–25%"
+msgstr "10–25%"
 
 # AI Translated
 #, no-c-format, no-boost-format
@@ -17934,14 +17944,29 @@ msgid "Target speed when 25% of the wall line width is unsupported. Between 10% 
 msgstr "Doelsnelheid wanneer 25% van de lijnbreedte van de wand niet ondersteund is. Tussen 10% en 25% wordt de snelheid lineair geïnterpoleerd van het vorige controlepunt naar deze waarde. Bij een waarde van 0 wordt op dit controlepunt de wandsnelheid gebruikt, binnen de bestaande snelheidslimieten. Aangrenzende doelsnelheden kunnen de snelheid tussen controlepunten nog steeds veranderen. Waarden in % zijn relatief ten opzichte van de referentiesnelheid van de wand. Doelsnelheden daarboven leiden alleen tot sneller printen als 'Overhangsnelheden boven de wandsnelheid toestaan' is ingeschakeld, en blijven daarbij begrensd door de volumestroom, de koeling en het afremmen voor omgekrulde perimeters."
 
 # AI Translated
+#. TRN Overhang speed setting: the range of the wall line width that is unsupported.
+msgid "25–50%"
+msgstr "25–50%"
+
+# AI Translated
 #, no-c-format, no-boost-format
 msgid "Target speed when 50% of the wall line width is unsupported. Between 25% and 50%, speed is linearly interpolated from the preceding control point to this value. A value of 0 uses the wall speed at this control point, subject to existing speed limits. Adjacent targets can still change the speed between control points. Values in % are relative to the reference wall speed. Targets above it print faster only with Allow overhang speeds above wall speed enabled, subject to volumetric flow, cooling and curled-perimeter slowdown."
 msgstr "Doelsnelheid wanneer 50% van de lijnbreedte van de wand niet ondersteund is. Tussen 25% en 50% wordt de snelheid lineair geïnterpoleerd van het vorige controlepunt naar deze waarde. Bij een waarde van 0 wordt op dit controlepunt de wandsnelheid gebruikt, binnen de bestaande snelheidslimieten. Aangrenzende doelsnelheden kunnen de snelheid tussen controlepunten nog steeds veranderen. Waarden in % zijn relatief ten opzichte van de referentiesnelheid van de wand. Doelsnelheden daarboven leiden alleen tot sneller printen als 'Overhangsnelheden boven de wandsnelheid toestaan' is ingeschakeld, en blijven daarbij begrensd door de volumestroom, de koeling en het afremmen voor omgekrulde perimeters."
 
 # AI Translated
+#. TRN Overhang speed setting: the range of the wall line width that is unsupported.
+msgid "50–75%"
+msgstr "50–75%"
+
+# AI Translated
 #, no-c-format, no-boost-format
 msgid "Target speed when 75% of the wall line width is unsupported. Between 50% and 75%, speed is linearly interpolated from the preceding control point to this value. A value of 0 uses the wall speed at this control point, subject to existing speed limits. Adjacent targets can still change the speed between control points. Values in % are relative to the reference wall speed. Targets above it print faster only with Allow overhang speeds above wall speed enabled, subject to volumetric flow, cooling and curled-perimeter slowdown."
 msgstr "Doelsnelheid wanneer 75% van de lijnbreedte van de wand niet ondersteund is. Tussen 50% en 75% wordt de snelheid lineair geïnterpoleerd van het vorige controlepunt naar deze waarde. Bij een waarde van 0 wordt op dit controlepunt de wandsnelheid gebruikt, binnen de bestaande snelheidslimieten. Aangrenzende doelsnelheden kunnen de snelheid tussen controlepunten nog steeds veranderen. Waarden in % zijn relatief ten opzichte van de referentiesnelheid van de wand. Doelsnelheden daarboven leiden alleen tot sneller printen als 'Overhangsnelheden boven de wandsnelheid toestaan' is ingeschakeld, en blijven daarbij begrensd door de volumestroom, de koeling en het afremmen voor omgekrulde perimeters."
+
+# AI Translated
+#. TRN Overhang speed setting: the range of the wall line width that is unsupported.
+msgid "75–100%"
+msgstr "75–100%"
 
 # AI Translated
 #, no-c-format, no-boost-format

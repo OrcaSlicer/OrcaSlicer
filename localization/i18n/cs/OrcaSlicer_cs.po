@@ -16957,12 +16957,22 @@ msgstr ""
 "Můstky, stěny převisů, zcela nepodepřené stěny, šikmé spoje švu a stěny, jejichž rychlost mění jiná nastavení, například „Malé obvody“ nebo „Vyhýbání rezonancím“, se nikdy nezrychlují."
 
 # AI Translated
+#. TRN Overhang speed setting: the range of the wall line width that is unsupported.
+msgid "0–10%"
+msgstr "0–10%"
+
+# AI Translated
 #, no-c-format, no-boost-format
-msgid "Target speed when 10% of the wall line width is unsupported. Between 0% and 10%, speed is linearly interpolated from the actual wall speed to this value. For example, a wall speed of 60 mm/s and a target of 30 mm/s give 45 mm/s at 5% overhang. A value of 0 disables this initial interpolation. Values in % are relative to the reference wall speed. Targets above it print faster only with Allow overhang speeds above wall speed enabled, subject to volumetric flow, cooling and curled-perimeter slowdown."
-msgstr "Cílová rychlost, když 10% šířky čáry stěny nemá oporu. Mezi 0% a 10% se rychlost lineárně mění od skutečné rychlosti stěny k této hodnotě. Například při rychlosti stěny 60 mm/s a cílové rychlosti 30 mm/s vychází při převisu 5% rychlost 45 mm/s. Hodnota 0 tuto počáteční interpolaci vypne. Hodnoty v % jsou vztaženy k referenční rychlosti stěny. Cílové rychlosti vyšší než referenční zrychlí tisk jen při zapnuté možnosti „Povolit rychlost převisů vyšší než rychlost stěn“, s ohledem na objemovou rychlost, chlazení a zpomalení pro zkroucené obvody."
+msgid "Target speed when 10% of the wall line width is unsupported. Overhangs up to the Resolution plus 0.0025 mm count as slicing inaccuracy and keep the actual wall speed. With the Arachne wall generator, the Maximum wall deviation replaces the Resolution if it is larger. From there to 10%, speed is linearly interpolated from the actual wall speed to this value. If the inaccuracy reaches 10%, the speed changes to this value at 10%. A value of 0 disables this initial interpolation. Values in % are relative to the reference wall speed. Targets above it print faster only with Allow overhang speeds above wall speed enabled, subject to volumetric flow, cooling and curled-perimeter slowdown."
+msgstr "Cílová rychlost, když 10% šířky čáry stěny nemá oporu. Převisy do hodnoty „Rozlišení“ plus 0.0025 mm se považují za nepřesnost slicování a tisknou se skutečnou rychlostí stěny. S generátorem stěn Arachne nahrazuje „Rozlišení“ hodnota „Maximální odchylka stěny“, pokud je větší. Odtud až do 10% se rychlost lineárně mění od skutečné rychlosti stěny k této hodnotě. Pokud nepřesnost dosáhne 10%, rychlost se změní na tuto hodnotu při 10%. Hodnota 0 tuto počáteční interpolaci vypne. Hodnoty v % jsou vztaženy k referenční rychlosti stěny. Cílové rychlosti vyšší než referenční zrychlí tisk jen při zapnuté možnosti „Povolit rychlost převisů vyšší než rychlost stěn“, s ohledem na objemovou rychlost, chlazení a zpomalení pro zkroucené obvody."
 
 msgid "mm/s or %"
 msgstr "mm/s nebo %"
+
+# AI Translated
+#. TRN Overhang speed setting: the range of the wall line width that is unsupported.
+msgid "10–25%"
+msgstr "10–25%"
 
 # AI Translated
 #, no-c-format, no-boost-format
@@ -16970,14 +16980,29 @@ msgid "Target speed when 25% of the wall line width is unsupported. Between 10% 
 msgstr "Cílová rychlost, když 25% šířky čáry stěny nemá oporu. Mezi 10% a 25% se rychlost lineárně mění od předchozího řídicího bodu k této hodnotě. Hodnota 0 použije v tomto řídicím bodě rychlost stěny při zachování stávajících omezení rychlosti. Sousední cílové rychlosti mohou rychlost mezi řídicími body přesto měnit. Hodnoty v % jsou vztaženy k referenční rychlosti stěny. Cílové rychlosti vyšší než referenční zrychlí tisk jen při zapnuté možnosti „Povolit rychlost převisů vyšší než rychlost stěn“, s ohledem na objemovou rychlost, chlazení a zpomalení pro zkroucené obvody."
 
 # AI Translated
+#. TRN Overhang speed setting: the range of the wall line width that is unsupported.
+msgid "25–50%"
+msgstr "25–50%"
+
+# AI Translated
 #, no-c-format, no-boost-format
 msgid "Target speed when 50% of the wall line width is unsupported. Between 25% and 50%, speed is linearly interpolated from the preceding control point to this value. A value of 0 uses the wall speed at this control point, subject to existing speed limits. Adjacent targets can still change the speed between control points. Values in % are relative to the reference wall speed. Targets above it print faster only with Allow overhang speeds above wall speed enabled, subject to volumetric flow, cooling and curled-perimeter slowdown."
 msgstr "Cílová rychlost, když 50% šířky čáry stěny nemá oporu. Mezi 25% a 50% se rychlost lineárně mění od předchozího řídicího bodu k této hodnotě. Hodnota 0 použije v tomto řídicím bodě rychlost stěny při zachování stávajících omezení rychlosti. Sousední cílové rychlosti mohou rychlost mezi řídicími body přesto měnit. Hodnoty v % jsou vztaženy k referenční rychlosti stěny. Cílové rychlosti vyšší než referenční zrychlí tisk jen při zapnuté možnosti „Povolit rychlost převisů vyšší než rychlost stěn“, s ohledem na objemovou rychlost, chlazení a zpomalení pro zkroucené obvody."
 
 # AI Translated
+#. TRN Overhang speed setting: the range of the wall line width that is unsupported.
+msgid "50–75%"
+msgstr "50–75%"
+
+# AI Translated
 #, no-c-format, no-boost-format
 msgid "Target speed when 75% of the wall line width is unsupported. Between 50% and 75%, speed is linearly interpolated from the preceding control point to this value. A value of 0 uses the wall speed at this control point, subject to existing speed limits. Adjacent targets can still change the speed between control points. Values in % are relative to the reference wall speed. Targets above it print faster only with Allow overhang speeds above wall speed enabled, subject to volumetric flow, cooling and curled-perimeter slowdown."
 msgstr "Cílová rychlost, když 75% šířky čáry stěny nemá oporu. Mezi 50% a 75% se rychlost lineárně mění od předchozího řídicího bodu k této hodnotě. Hodnota 0 použije v tomto řídicím bodě rychlost stěny při zachování stávajících omezení rychlosti. Sousední cílové rychlosti mohou rychlost mezi řídicími body přesto měnit. Hodnoty v % jsou vztaženy k referenční rychlosti stěny. Cílové rychlosti vyšší než referenční zrychlí tisk jen při zapnuté možnosti „Povolit rychlost převisů vyšší než rychlost stěn“, s ohledem na objemovou rychlost, chlazení a zpomalení pro zkroucené obvody."
+
+# AI Translated
+#. TRN Overhang speed setting: the range of the wall line width that is unsupported.
+msgid "75–100%"
+msgstr "75–100%"
 
 # AI Translated
 #, no-c-format, no-boost-format

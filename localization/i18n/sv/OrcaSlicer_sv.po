@@ -18105,12 +18105,23 @@ msgstr ""
 "Bridges, överhängsväggar, väggar helt utan stöd, sömmar med snedskarv och väggar vars hastighet ändras av andra inställningar, till exempel ”Små perimetrar” eller ”Resonansundvikande”, snabbas aldrig upp."
 
 # AI Translated
+#. TRN Overhang speed setting: the range of the wall line width that is unsupported.
+msgid "0–10%"
+msgstr "0–10%"
+
+# AI Translated
+# Needs human review: Check the Swedish wording of the slicing-inaccuracy, Arachne and 10% sentences.
 #, no-c-format, no-boost-format
-msgid "Target speed when 10% of the wall line width is unsupported. Between 0% and 10%, speed is linearly interpolated from the actual wall speed to this value. For example, a wall speed of 60 mm/s and a target of 30 mm/s give 45 mm/s at 5% overhang. A value of 0 disables this initial interpolation. Values in % are relative to the reference wall speed. Targets above it print faster only with Allow overhang speeds above wall speed enabled, subject to volumetric flow, cooling and curled-perimeter slowdown."
-msgstr "Målhastighet när 10% av väggens linjebredd saknar stöd. Mellan 0% och 10% interpoleras hastigheten linjärt från den faktiska vägghastigheten till detta värde. Till exempel ger en vägghastighet på 60 mm/s och en målhastighet på 30 mm/s 45 mm/s vid 5% överhäng. Värdet 0 avaktiverar denna inledande interpolering. Värden i % är relativa väggens referenshastighet. Målhastigheter över den ger snabbare utskrift endast när ”Tillåt överhängshastigheter över vägghastigheten” är aktiverat och begränsas då av volymetriskt flöde, kylning och nedsaktning för uppböjda perimetrar."
+msgid "Target speed when 10% of the wall line width is unsupported. Overhangs up to the Resolution plus 0.0025 mm count as slicing inaccuracy and keep the actual wall speed. With the Arachne wall generator, the Maximum wall deviation replaces the Resolution if it is larger. From there to 10%, speed is linearly interpolated from the actual wall speed to this value. If the inaccuracy reaches 10%, the speed changes to this value at 10%. A value of 0 disables this initial interpolation. Values in % are relative to the reference wall speed. Targets above it print faster only with Allow overhang speeds above wall speed enabled, subject to volumetric flow, cooling and curled-perimeter slowdown."
+msgstr "Målhastighet när 10% av väggens linjebredd saknar stöd. Överhäng upp till ”Upplösning” plus 0.0025 mm räknas som onoggrannhet i slicingen och behåller den faktiska vägghastigheten. Med väggeneratorn Arachne ersätter ”Maximal väggavvikelse” ”Upplösning” om den är större. Därifrån upp till 10% interpoleras hastigheten linjärt från den faktiska vägghastigheten till detta värde. Om onoggrannheten når 10% byter hastigheten till detta värde vid 10%. Värdet 0 avaktiverar denna inledande interpolering. Värden i % är relativa väggens referenshastighet. Målhastigheter över den ger snabbare utskrift endast när ”Tillåt överhängshastigheter över vägghastigheten” är aktiverat och begränsas då av volymetriskt flöde, kylning och nedsaktning för uppböjda perimetrar."
 
 msgid "mm/s or %"
 msgstr "mm/s eller %."
+
+# AI Translated
+#. TRN Overhang speed setting: the range of the wall line width that is unsupported.
+msgid "10–25%"
+msgstr "10–25%"
 
 # AI Translated
 #, no-c-format, no-boost-format
@@ -18118,14 +18129,29 @@ msgid "Target speed when 25% of the wall line width is unsupported. Between 10% 
 msgstr "Målhastighet när 25% av väggens linjebredd saknar stöd. Mellan 10% och 25% interpoleras hastigheten linjärt från föregående styrpunkt till detta värde. Med värdet 0 används vägghastigheten i denna styrpunkt, inom befintliga hastighetsgränser. Intilliggande målhastigheter kan ändå ändra hastigheten mellan styrpunkterna. Värden i % är relativa väggens referenshastighet. Målhastigheter över den ger snabbare utskrift endast när ”Tillåt överhängshastigheter över vägghastigheten” är aktiverat och begränsas då av volymetriskt flöde, kylning och nedsaktning för uppböjda perimetrar."
 
 # AI Translated
+#. TRN Overhang speed setting: the range of the wall line width that is unsupported.
+msgid "25–50%"
+msgstr "25–50%"
+
+# AI Translated
 #, no-c-format, no-boost-format
 msgid "Target speed when 50% of the wall line width is unsupported. Between 25% and 50%, speed is linearly interpolated from the preceding control point to this value. A value of 0 uses the wall speed at this control point, subject to existing speed limits. Adjacent targets can still change the speed between control points. Values in % are relative to the reference wall speed. Targets above it print faster only with Allow overhang speeds above wall speed enabled, subject to volumetric flow, cooling and curled-perimeter slowdown."
 msgstr "Målhastighet när 50% av väggens linjebredd saknar stöd. Mellan 25% och 50% interpoleras hastigheten linjärt från föregående styrpunkt till detta värde. Med värdet 0 används vägghastigheten i denna styrpunkt, inom befintliga hastighetsgränser. Intilliggande målhastigheter kan ändå ändra hastigheten mellan styrpunkterna. Värden i % är relativa väggens referenshastighet. Målhastigheter över den ger snabbare utskrift endast när ”Tillåt överhängshastigheter över vägghastigheten” är aktiverat och begränsas då av volymetriskt flöde, kylning och nedsaktning för uppböjda perimetrar."
 
 # AI Translated
+#. TRN Overhang speed setting: the range of the wall line width that is unsupported.
+msgid "50–75%"
+msgstr "50–75%"
+
+# AI Translated
 #, no-c-format, no-boost-format
 msgid "Target speed when 75% of the wall line width is unsupported. Between 50% and 75%, speed is linearly interpolated from the preceding control point to this value. A value of 0 uses the wall speed at this control point, subject to existing speed limits. Adjacent targets can still change the speed between control points. Values in % are relative to the reference wall speed. Targets above it print faster only with Allow overhang speeds above wall speed enabled, subject to volumetric flow, cooling and curled-perimeter slowdown."
 msgstr "Målhastighet när 75% av väggens linjebredd saknar stöd. Mellan 50% och 75% interpoleras hastigheten linjärt från föregående styrpunkt till detta värde. Med värdet 0 används vägghastigheten i denna styrpunkt, inom befintliga hastighetsgränser. Intilliggande målhastigheter kan ändå ändra hastigheten mellan styrpunkterna. Värden i % är relativa väggens referenshastighet. Målhastigheter över den ger snabbare utskrift endast när ”Tillåt överhängshastigheter över vägghastigheten” är aktiverat och begränsas då av volymetriskt flöde, kylning och nedsaktning för uppböjda perimetrar."
+
+# AI Translated
+#. TRN Overhang speed setting: the range of the wall line width that is unsupported.
+msgid "75–100%"
+msgstr "75–100%"
 
 # AI Translated
 #, no-c-format, no-boost-format

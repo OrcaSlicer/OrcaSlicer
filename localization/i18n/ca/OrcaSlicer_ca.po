@@ -16919,12 +16919,22 @@ msgstr ""
 "Els ponts, els perímetres de voladís, els perímetres sense cap suport, les costures amb unió en bisell i els perímetres la velocitat dels quals modifiquen altres ajustaments, com ara \"Petits perímetres\" o \"Evitació de ressonància\", no s'acceleren mai."
 
 # AI Translated
+#. TRN Overhang speed setting: the range of the wall line width that is unsupported.
+msgid "0–10%"
+msgstr "0–10%"
+
+# AI Translated
 #, no-c-format, no-boost-format
-msgid "Target speed when 10% of the wall line width is unsupported. Between 0% and 10%, speed is linearly interpolated from the actual wall speed to this value. For example, a wall speed of 60 mm/s and a target of 30 mm/s give 45 mm/s at 5% overhang. A value of 0 disables this initial interpolation. Values in % are relative to the reference wall speed. Targets above it print faster only with Allow overhang speeds above wall speed enabled, subject to volumetric flow, cooling and curled-perimeter slowdown."
-msgstr "Velocitat objectiu quan el 10% de l'amplada de línia del perímetre no té suport. Entre el 0% i el 10%, la velocitat s'interpola linealment des de la velocitat real del perímetre fins a aquest valor. Per exemple, amb una velocitat del perímetre de 60 mm/s i una velocitat objectiu de 30 mm/s, s'obtenen 45 mm/s amb un 5% de voladís. Un valor de 0 desactiva aquesta interpolació inicial. Els valors en % són relatius a la velocitat de referència del perímetre. Les velocitats objectiu superiors a aquesta només acceleren la impressió si l'opció \"Permetre velocitats de voladís superiors a la velocitat del perímetre\" està activada, i continuen limitades pel flux volumètric, la refrigeració i l'alentiment per a perímetres corbats."
+msgid "Target speed when 10% of the wall line width is unsupported. Overhangs up to the Resolution plus 0.0025 mm count as slicing inaccuracy and keep the actual wall speed. With the Arachne wall generator, the Maximum wall deviation replaces the Resolution if it is larger. From there to 10%, speed is linearly interpolated from the actual wall speed to this value. If the inaccuracy reaches 10%, the speed changes to this value at 10%. A value of 0 disables this initial interpolation. Values in % are relative to the reference wall speed. Targets above it print faster only with Allow overhang speeds above wall speed enabled, subject to volumetric flow, cooling and curled-perimeter slowdown."
+msgstr "Velocitat objectiu quan el 10% de l'amplada de línia del perímetre no té suport. Els voladissos de fins a \"Resolució\" més 0.0025 mm es consideren imprecisions del laminat i mantenen la velocitat real del perímetre. Amb el generador de perímetre Aràcne, \"Desviació màxima del perímetre\" substitueix \"Resolució\" si és més gran. A partir d'aquí i fins al 10%, la velocitat s'interpola linealment des de la velocitat real del perímetre fins a aquest valor. Si la imprecisió arriba al 10%, la velocitat canvia a aquest valor al 10%. Un valor de 0 desactiva aquesta interpolació inicial. Els valors en % són relatius a la velocitat de referència del perímetre. Les velocitats objectiu superiors a aquesta només acceleren la impressió si l'opció \"Permetre velocitats de voladís superiors a la velocitat del perímetre\" està activada, i continuen limitades pel flux volumètric, la refrigeració i l'alentiment per a perímetres corbats."
 
 msgid "mm/s or %"
 msgstr "mm/s o %"
+
+# AI Translated
+#. TRN Overhang speed setting: the range of the wall line width that is unsupported.
+msgid "10–25%"
+msgstr "10–25%"
 
 # AI Translated
 #, no-c-format, no-boost-format
@@ -16932,14 +16942,29 @@ msgid "Target speed when 25% of the wall line width is unsupported. Between 10% 
 msgstr "Velocitat objectiu quan el 25% de l'amplada de línia del perímetre no té suport. Entre el 10% i el 25%, la velocitat s'interpola linealment des del punt de control anterior fins a aquest valor. Un valor de 0 fa servir la velocitat del perímetre en aquest punt de control, dins dels límits de velocitat existents. Les velocitats objectiu adjacents encara poden canviar la velocitat entre punts de control. Els valors en % són relatius a la velocitat de referència del perímetre. Les velocitats objectiu superiors a aquesta només acceleren la impressió si l'opció \"Permetre velocitats de voladís superiors a la velocitat del perímetre\" està activada, i continuen limitades pel flux volumètric, la refrigeració i l'alentiment per a perímetres corbats."
 
 # AI Translated
+#. TRN Overhang speed setting: the range of the wall line width that is unsupported.
+msgid "25–50%"
+msgstr "25–50%"
+
+# AI Translated
 #, no-c-format, no-boost-format
 msgid "Target speed when 50% of the wall line width is unsupported. Between 25% and 50%, speed is linearly interpolated from the preceding control point to this value. A value of 0 uses the wall speed at this control point, subject to existing speed limits. Adjacent targets can still change the speed between control points. Values in % are relative to the reference wall speed. Targets above it print faster only with Allow overhang speeds above wall speed enabled, subject to volumetric flow, cooling and curled-perimeter slowdown."
 msgstr "Velocitat objectiu quan el 50% de l'amplada de línia del perímetre no té suport. Entre el 25% i el 50%, la velocitat s'interpola linealment des del punt de control anterior fins a aquest valor. Un valor de 0 fa servir la velocitat del perímetre en aquest punt de control, dins dels límits de velocitat existents. Les velocitats objectiu adjacents encara poden canviar la velocitat entre punts de control. Els valors en % són relatius a la velocitat de referència del perímetre. Les velocitats objectiu superiors a aquesta només acceleren la impressió si l'opció \"Permetre velocitats de voladís superiors a la velocitat del perímetre\" està activada, i continuen limitades pel flux volumètric, la refrigeració i l'alentiment per a perímetres corbats."
 
 # AI Translated
+#. TRN Overhang speed setting: the range of the wall line width that is unsupported.
+msgid "50–75%"
+msgstr "50–75%"
+
+# AI Translated
 #, no-c-format, no-boost-format
 msgid "Target speed when 75% of the wall line width is unsupported. Between 50% and 75%, speed is linearly interpolated from the preceding control point to this value. A value of 0 uses the wall speed at this control point, subject to existing speed limits. Adjacent targets can still change the speed between control points. Values in % are relative to the reference wall speed. Targets above it print faster only with Allow overhang speeds above wall speed enabled, subject to volumetric flow, cooling and curled-perimeter slowdown."
 msgstr "Velocitat objectiu quan el 75% de l'amplada de línia del perímetre no té suport. Entre el 50% i el 75%, la velocitat s'interpola linealment des del punt de control anterior fins a aquest valor. Un valor de 0 fa servir la velocitat del perímetre en aquest punt de control, dins dels límits de velocitat existents. Les velocitats objectiu adjacents encara poden canviar la velocitat entre punts de control. Els valors en % són relatius a la velocitat de referència del perímetre. Les velocitats objectiu superiors a aquesta només acceleren la impressió si l'opció \"Permetre velocitats de voladís superiors a la velocitat del perímetre\" està activada, i continuen limitades pel flux volumètric, la refrigeració i l'alentiment per a perímetres corbats."
+
+# AI Translated
+#. TRN Overhang speed setting: the range of the wall line width that is unsupported.
+msgid "75–100%"
+msgstr "75–100%"
 
 # AI Translated
 #, no-c-format, no-boost-format

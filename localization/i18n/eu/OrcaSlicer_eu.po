@@ -16462,12 +16462,23 @@ msgstr ""
 "Zubiak, irtengune-hormak, erabat euskarririk gabeko hormak, alaka junturako josturak eta beste ezarpen batzuek abiadura aldatzen dieten hormak, hala nola \"Perimetro txikiak\" edo \"Erresonantzia saihestea\", ez dira inoiz azkartzen."
 
 # AI Translated
+#. TRN Overhang speed setting: the range of the wall line width that is unsupported.
+msgid "0–10%"
+msgstr "%0–10"
+
+# AI Translated
+# Needs human review: Check the Basque wording of the slicing-inaccuracy, Arachne and 10% sentences.
 #, no-c-format, no-boost-format
-msgid "Target speed when 10% of the wall line width is unsupported. Between 0% and 10%, speed is linearly interpolated from the actual wall speed to this value. For example, a wall speed of 60 mm/s and a target of 30 mm/s give 45 mm/s at 5% overhang. A value of 0 disables this initial interpolation. Values in % are relative to the reference wall speed. Targets above it print faster only with Allow overhang speeds above wall speed enabled, subject to volumetric flow, cooling and curled-perimeter slowdown."
-msgstr "Hormaren lerro-zabaleraren %10 euskarririk gabe dagoenean erabiltzen den helburu-abiadura. %0 eta %10 artean, abiadura linealki interpolatzen da hormaren benetako abiaduratik balio honetara. Adibidez, hormaren abiadura 60 mm/s bada eta helburu-abiadura 30 mm/s, %5eko irtengunean 45 mm/s lortzen dira. 0 balioak hasierako interpolazio hau desgaitzen du. Ehuneko-balioak hormaren erreferentzia-abiadurarekiko erlatiboak dira. Hortik gorako helburu-abiadurek \"Baimendu hormaren abiaduratik gorako irtengune-abiadurak\" gaituta badago soilik azkartzen dute inprimatzea, eta fluxu bolumetrikoak, hozteak eta kiribildutako perimetroetako moteltzeak mugatzen dituzte."
+msgid "Target speed when 10% of the wall line width is unsupported. Overhangs up to the Resolution plus 0.0025 mm count as slicing inaccuracy and keep the actual wall speed. With the Arachne wall generator, the Maximum wall deviation replaces the Resolution if it is larger. From there to 10%, speed is linearly interpolated from the actual wall speed to this value. If the inaccuracy reaches 10%, the speed changes to this value at 10%. A value of 0 disables this initial interpolation. Values in % are relative to the reference wall speed. Targets above it print faster only with Allow overhang speeds above wall speed enabled, subject to volumetric flow, cooling and curled-perimeter slowdown."
+msgstr "Hormaren lerro-zabaleraren %10 euskarririk gabe dagoenean erabiltzen den helburu-abiadura. \"Bereizmena\" gehi 0.0025 mm arteko irtenguneak xerratzearen zehaztasun-falta gisa hartzen dira, eta hormaren benetako abiadura mantentzen dute. Arachne horma-sorgailuarekin, \"Hormen gehieneko desbideratzea\" handiagoa bada, hura erabiltzen da \"Bereizmena\"-ren ordez. Hortik %10era arte, abiadura linealki interpolatzen da hormaren benetako abiaduratik balio honetara. Zehaztasun-falta %10era iristen bada, abiadura balio honetara aldatzen da %10ean. 0 balioak hasierako interpolazio hau desgaitzen du. Ehuneko-balioak hormaren erreferentzia-abiadurarekiko erlatiboak dira. Hortik gorako helburu-abiadurek \"Baimendu hormaren abiaduratik gorako irtengune-abiadurak\" gaituta badago soilik azkartzen dute inprimatzea, eta fluxu bolumetrikoak, hozteak eta kiribildutako perimetroetako moteltzeak mugatzen dituzte."
 
 msgid "mm/s or %"
 msgstr "mm/s edo %"
+
+# AI Translated
+#. TRN Overhang speed setting: the range of the wall line width that is unsupported.
+msgid "10–25%"
+msgstr "%10–25"
 
 # AI Translated
 #, no-c-format, no-boost-format
@@ -16475,14 +16486,29 @@ msgid "Target speed when 25% of the wall line width is unsupported. Between 10% 
 msgstr "Hormaren lerro-zabaleraren %25 euskarririk gabe dagoenean erabiltzen den helburu-abiadura. %10 eta %25 artean, abiadura linealki interpolatzen da aurreko kontrol-puntutik balio honetara. 0 balioak kontrol-puntu honetan hormaren abiadura erabiltzen du, lehendik dauden abiadura-mugen barruan. Ondoko helburu-abiadurek kontrol-puntuen arteko abiadura alda dezakete hala ere. Ehuneko-balioak hormaren erreferentzia-abiadurarekiko erlatiboak dira. Hortik gorako helburu-abiadurek \"Baimendu hormaren abiaduratik gorako irtengune-abiadurak\" gaituta badago soilik azkartzen dute inprimatzea, eta fluxu bolumetrikoak, hozteak eta kiribildutako perimetroetako moteltzeak mugatzen dituzte."
 
 # AI Translated
+#. TRN Overhang speed setting: the range of the wall line width that is unsupported.
+msgid "25–50%"
+msgstr "%25–50"
+
+# AI Translated
 #, no-c-format, no-boost-format
 msgid "Target speed when 50% of the wall line width is unsupported. Between 25% and 50%, speed is linearly interpolated from the preceding control point to this value. A value of 0 uses the wall speed at this control point, subject to existing speed limits. Adjacent targets can still change the speed between control points. Values in % are relative to the reference wall speed. Targets above it print faster only with Allow overhang speeds above wall speed enabled, subject to volumetric flow, cooling and curled-perimeter slowdown."
 msgstr "Hormaren lerro-zabaleraren %50 euskarririk gabe dagoenean erabiltzen den helburu-abiadura. %25 eta %50 artean, abiadura linealki interpolatzen da aurreko kontrol-puntutik balio honetara. 0 balioak kontrol-puntu honetan hormaren abiadura erabiltzen du, lehendik dauden abiadura-mugen barruan. Ondoko helburu-abiadurek kontrol-puntuen arteko abiadura alda dezakete hala ere. Ehuneko-balioak hormaren erreferentzia-abiadurarekiko erlatiboak dira. Hortik gorako helburu-abiadurek \"Baimendu hormaren abiaduratik gorako irtengune-abiadurak\" gaituta badago soilik azkartzen dute inprimatzea, eta fluxu bolumetrikoak, hozteak eta kiribildutako perimetroetako moteltzeak mugatzen dituzte."
 
 # AI Translated
+#. TRN Overhang speed setting: the range of the wall line width that is unsupported.
+msgid "50–75%"
+msgstr "%50–75"
+
+# AI Translated
 #, no-c-format, no-boost-format
 msgid "Target speed when 75% of the wall line width is unsupported. Between 50% and 75%, speed is linearly interpolated from the preceding control point to this value. A value of 0 uses the wall speed at this control point, subject to existing speed limits. Adjacent targets can still change the speed between control points. Values in % are relative to the reference wall speed. Targets above it print faster only with Allow overhang speeds above wall speed enabled, subject to volumetric flow, cooling and curled-perimeter slowdown."
 msgstr "Hormaren lerro-zabaleraren %75 euskarririk gabe dagoenean erabiltzen den helburu-abiadura. %50 eta %75 artean, abiadura linealki interpolatzen da aurreko kontrol-puntutik balio honetara. 0 balioak kontrol-puntu honetan hormaren abiadura erabiltzen du, lehendik dauden abiadura-mugen barruan. Ondoko helburu-abiadurek kontrol-puntuen arteko abiadura alda dezakete hala ere. Ehuneko-balioak hormaren erreferentzia-abiadurarekiko erlatiboak dira. Hortik gorako helburu-abiadurek \"Baimendu hormaren abiaduratik gorako irtengune-abiadurak\" gaituta badago soilik azkartzen dute inprimatzea, eta fluxu bolumetrikoak, hozteak eta kiribildutako perimetroetako moteltzeak mugatzen dituzte."
+
+# AI Translated
+#. TRN Overhang speed setting: the range of the wall line width that is unsupported.
+msgid "75–100%"
+msgstr "%75–100"
 
 # AI Translated
 #, no-c-format, no-boost-format

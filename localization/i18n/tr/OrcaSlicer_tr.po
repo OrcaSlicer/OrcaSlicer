@@ -16641,12 +16641,22 @@ msgstr ""
 "Köprüler, çıkıntı duvarları, tamamen desteksiz duvarlar, eğik birleşimli dikişler ve hızı “Küçük çevre (perimeter)” veya “Rezonans kaçınma” gibi başka ayarlarca değiştirilen duvarlar hiçbir zaman hızlandırılmaz."
 
 # AI Translated
+#. TRN Overhang speed setting: the range of the wall line width that is unsupported.
+msgid "0–10%"
+msgstr "%0–10"
+
+# AI Translated
 #, no-c-format, no-boost-format
-msgid "Target speed when 10% of the wall line width is unsupported. Between 0% and 10%, speed is linearly interpolated from the actual wall speed to this value. For example, a wall speed of 60 mm/s and a target of 30 mm/s give 45 mm/s at 5% overhang. A value of 0 disables this initial interpolation. Values in % are relative to the reference wall speed. Targets above it print faster only with Allow overhang speeds above wall speed enabled, subject to volumetric flow, cooling and curled-perimeter slowdown."
-msgstr "Duvar çizgi genişliğinin %10'u desteklenmediğinde hedef hız. %0 ile %10 arasında hız, gerçek duvar hızından bu değere doğrusal olarak interpole edilir. Örneğin 60 mm/s duvar hızı ve 30 mm/s hedefle %5 çıkıntıda hız 45 mm/s olur. 0 değeri bu başlangıç interpolasyonunu devre dışı bırakır. Yüzde değerleri referans duvar hızına göredir. Bu hızın üzerindeki hedefler yalnızca “Duvar hızını aşan çıkıntı hızlarına izin ver” etkinken daha hızlı yazdırma sağlar; bu da hacimsel akış, soğutma ve “Kıvrılmış dış duvarlarda hızı düşür” ayarıyla sınırlıdır."
+msgid "Target speed when 10% of the wall line width is unsupported. Overhangs up to the Resolution plus 0.0025 mm count as slicing inaccuracy and keep the actual wall speed. With the Arachne wall generator, the Maximum wall deviation replaces the Resolution if it is larger. From there to 10%, speed is linearly interpolated from the actual wall speed to this value. If the inaccuracy reaches 10%, the speed changes to this value at 10%. A value of 0 disables this initial interpolation. Values in % are relative to the reference wall speed. Targets above it print faster only with Allow overhang speeds above wall speed enabled, subject to volumetric flow, cooling and curled-perimeter slowdown."
+msgstr "Duvar çizgi genişliğinin %10'u desteklenmediğinde hedef hız. “Çözünürlük” artı 0.0025 mm'ye kadar olan çıkıntılar dilimleme hatası sayılır ve gerçek duvar hızıyla yazdırılır. Arachne duvar türünde “Maksimum duvar sapması” daha büyükse “Çözünürlük” yerine o kullanılır. Oradan %10'a kadar hız, gerçek duvar hızından bu değere doğrusal olarak interpole edilir. Hata %10'a ulaşırsa hız %10'da bu değere geçer. 0 değeri bu başlangıç interpolasyonunu devre dışı bırakır. Yüzde değerleri referans duvar hızına göredir. Bu hızın üzerindeki hedefler yalnızca “Duvar hızını aşan çıkıntı hızlarına izin ver” etkinken daha hızlı yazdırma sağlar; bu da hacimsel akış, soğutma ve “Kıvrılmış dış duvarlarda hızı düşür” ayarıyla sınırlıdır."
 
 msgid "mm/s or %"
 msgstr "mm/s veya %"
+
+# AI Translated
+#. TRN Overhang speed setting: the range of the wall line width that is unsupported.
+msgid "10–25%"
+msgstr "%10–25"
 
 # AI Translated
 #, no-c-format, no-boost-format
@@ -16654,14 +16664,29 @@ msgid "Target speed when 25% of the wall line width is unsupported. Between 10% 
 msgstr "Duvar çizgi genişliğinin %25'i desteklenmediğinde hedef hız. %10 ile %25 arasında hız, önceki kontrol noktasından bu değere doğrusal olarak interpole edilir. 0 değeri, bu kontrol noktasında mevcut hız sınırlarına tabi olarak duvar hızını kullanır. Komşu hedefler kontrol noktaları arasındaki hızı yine de değiştirebilir. Yüzde değerleri referans duvar hızına göredir. Bu hızın üzerindeki hedefler yalnızca “Duvar hızını aşan çıkıntı hızlarına izin ver” etkinken daha hızlı yazdırma sağlar; bu da hacimsel akış, soğutma ve “Kıvrılmış dış duvarlarda hızı düşür” ayarıyla sınırlıdır."
 
 # AI Translated
+#. TRN Overhang speed setting: the range of the wall line width that is unsupported.
+msgid "25–50%"
+msgstr "%25–50"
+
+# AI Translated
 #, no-c-format, no-boost-format
 msgid "Target speed when 50% of the wall line width is unsupported. Between 25% and 50%, speed is linearly interpolated from the preceding control point to this value. A value of 0 uses the wall speed at this control point, subject to existing speed limits. Adjacent targets can still change the speed between control points. Values in % are relative to the reference wall speed. Targets above it print faster only with Allow overhang speeds above wall speed enabled, subject to volumetric flow, cooling and curled-perimeter slowdown."
 msgstr "Duvar çizgi genişliğinin %50'si desteklenmediğinde hedef hız. %25 ile %50 arasında hız, önceki kontrol noktasından bu değere doğrusal olarak interpole edilir. 0 değeri, bu kontrol noktasında mevcut hız sınırlarına tabi olarak duvar hızını kullanır. Komşu hedefler kontrol noktaları arasındaki hızı yine de değiştirebilir. Yüzde değerleri referans duvar hızına göredir. Bu hızın üzerindeki hedefler yalnızca “Duvar hızını aşan çıkıntı hızlarına izin ver” etkinken daha hızlı yazdırma sağlar; bu da hacimsel akış, soğutma ve “Kıvrılmış dış duvarlarda hızı düşür” ayarıyla sınırlıdır."
 
 # AI Translated
+#. TRN Overhang speed setting: the range of the wall line width that is unsupported.
+msgid "50–75%"
+msgstr "%50–75"
+
+# AI Translated
 #, no-c-format, no-boost-format
 msgid "Target speed when 75% of the wall line width is unsupported. Between 50% and 75%, speed is linearly interpolated from the preceding control point to this value. A value of 0 uses the wall speed at this control point, subject to existing speed limits. Adjacent targets can still change the speed between control points. Values in % are relative to the reference wall speed. Targets above it print faster only with Allow overhang speeds above wall speed enabled, subject to volumetric flow, cooling and curled-perimeter slowdown."
 msgstr "Duvar çizgi genişliğinin %75'i desteklenmediğinde hedef hız. %50 ile %75 arasında hız, önceki kontrol noktasından bu değere doğrusal olarak interpole edilir. 0 değeri, bu kontrol noktasında mevcut hız sınırlarına tabi olarak duvar hızını kullanır. Komşu hedefler kontrol noktaları arasındaki hızı yine de değiştirebilir. Yüzde değerleri referans duvar hızına göredir. Bu hızın üzerindeki hedefler yalnızca “Duvar hızını aşan çıkıntı hızlarına izin ver” etkinken daha hızlı yazdırma sağlar; bu da hacimsel akış, soğutma ve “Kıvrılmış dış duvarlarda hızı düşür” ayarıyla sınırlıdır."
+
+# AI Translated
+#. TRN Overhang speed setting: the range of the wall line width that is unsupported.
+msgid "75–100%"
+msgstr "%75–100"
 
 # AI Translated
 #, no-c-format, no-boost-format

@@ -16452,12 +16452,22 @@ msgstr ""
 "Les ponts, les parois de type « Paroi en surplomb », les parois entièrement non soutenues, les coutures en biseau et les parois dont la vitesse est modifiée par d’autres réglages, comme les petits périmètres ou l’évitement de résonance, ne sont jamais accélérés."
 
 # AI Translated
+#. TRN Overhang speed setting: the range of the wall line width that is unsupported.
+msgid "0–10%"
+msgstr "0–10%"
+
+# AI Translated
 #, no-c-format, no-boost-format
-msgid "Target speed when 10% of the wall line width is unsupported. Between 0% and 10%, speed is linearly interpolated from the actual wall speed to this value. For example, a wall speed of 60 mm/s and a target of 30 mm/s give 45 mm/s at 5% overhang. A value of 0 disables this initial interpolation. Values in % are relative to the reference wall speed. Targets above it print faster only with Allow overhang speeds above wall speed enabled, subject to volumetric flow, cooling and curled-perimeter slowdown."
-msgstr "Vitesse cible lorsque la paroi est non soutenue sur 10% de sa largeur de ligne. Entre 0% et 10%, la vitesse est interpolée linéairement entre la vitesse réelle de la paroi et cette valeur. Par exemple, une vitesse de paroi de 60 mm/s et une cible de 30 mm/s donnent 45 mm/s à 5% de surplomb. Une valeur de 0 désactive cette interpolation initiale. Si la valeur est exprimée en %, elle sera calculée sur la vitesse de paroi de référence. Une cible supérieure à cette référence n’accélère l’impression que si l’option « Autoriser des vitesses de surplomb supérieures à la vitesse de paroi » est activée, sous réserve des limites de débit volumétrique, du refroidissement et du ralentissement pour périmètres courbés."
+msgid "Target speed when 10% of the wall line width is unsupported. Overhangs up to the Resolution plus 0.0025 mm count as slicing inaccuracy and keep the actual wall speed. With the Arachne wall generator, the Maximum wall deviation replaces the Resolution if it is larger. From there to 10%, speed is linearly interpolated from the actual wall speed to this value. If the inaccuracy reaches 10%, the speed changes to this value at 10%. A value of 0 disables this initial interpolation. Values in % are relative to the reference wall speed. Targets above it print faster only with Allow overhang speeds above wall speed enabled, subject to volumetric flow, cooling and curled-perimeter slowdown."
+msgstr "Vitesse cible lorsque la paroi est non soutenue sur 10% de sa largeur de ligne. Les surplombs jusqu’à « Résolution » plus 0.0025 mm sont considérés comme des imprécisions du découpage et conservent la vitesse réelle de la paroi. Avec le générateur de paroi Arachné, « Écart maximal des parois » remplace « Résolution » s’il est plus grand. De là jusqu’à 10%, la vitesse est interpolée linéairement entre la vitesse réelle de la paroi et cette valeur. Si l’imprécision atteint 10%, la vitesse passe à cette valeur à 10%. Une valeur de 0 désactive cette interpolation initiale. Si la valeur est exprimée en %, elle sera calculée sur la vitesse de paroi de référence. Une cible supérieure à cette référence n’accélère l’impression que si l’option « Autoriser des vitesses de surplomb supérieures à la vitesse de paroi » est activée, sous réserve des limites de débit volumétrique, du refroidissement et du ralentissement pour périmètres courbés."
 
 msgid "mm/s or %"
 msgstr "mm/s ou %"
+
+# AI Translated
+#. TRN Overhang speed setting: the range of the wall line width that is unsupported.
+msgid "10–25%"
+msgstr "10–25%"
 
 # AI Translated
 #, no-c-format, no-boost-format
@@ -16465,14 +16475,29 @@ msgid "Target speed when 25% of the wall line width is unsupported. Between 10% 
 msgstr "Vitesse cible lorsque la paroi est non soutenue sur 25% de sa largeur de ligne. Entre 10% et 25%, la vitesse est interpolée linéairement entre la vitesse du point de contrôle précédent et cette valeur. Une valeur de 0 applique la vitesse de paroi à ce point de contrôle, dans le respect des limites de vitesse existantes. Les cibles voisines peuvent toutefois modifier la vitesse entre les points de contrôle. Si la valeur est exprimée en %, elle sera calculée sur la vitesse de paroi de référence. Une cible supérieure à cette référence n’accélère l’impression que si l’option « Autoriser des vitesses de surplomb supérieures à la vitesse de paroi » est activée, sous réserve des limites de débit volumétrique, du refroidissement et du ralentissement pour périmètres courbés."
 
 # AI Translated
+#. TRN Overhang speed setting: the range of the wall line width that is unsupported.
+msgid "25–50%"
+msgstr "25–50%"
+
+# AI Translated
 #, no-c-format, no-boost-format
 msgid "Target speed when 50% of the wall line width is unsupported. Between 25% and 50%, speed is linearly interpolated from the preceding control point to this value. A value of 0 uses the wall speed at this control point, subject to existing speed limits. Adjacent targets can still change the speed between control points. Values in % are relative to the reference wall speed. Targets above it print faster only with Allow overhang speeds above wall speed enabled, subject to volumetric flow, cooling and curled-perimeter slowdown."
 msgstr "Vitesse cible lorsque la paroi est non soutenue sur 50% de sa largeur de ligne. Entre 25% et 50%, la vitesse est interpolée linéairement entre la vitesse du point de contrôle précédent et cette valeur. Une valeur de 0 applique la vitesse de paroi à ce point de contrôle, dans le respect des limites de vitesse existantes. Les cibles voisines peuvent toutefois modifier la vitesse entre les points de contrôle. Si la valeur est exprimée en %, elle sera calculée sur la vitesse de paroi de référence. Une cible supérieure à cette référence n’accélère l’impression que si l’option « Autoriser des vitesses de surplomb supérieures à la vitesse de paroi » est activée, sous réserve des limites de débit volumétrique, du refroidissement et du ralentissement pour périmètres courbés."
 
 # AI Translated
+#. TRN Overhang speed setting: the range of the wall line width that is unsupported.
+msgid "50–75%"
+msgstr "50–75%"
+
+# AI Translated
 #, no-c-format, no-boost-format
 msgid "Target speed when 75% of the wall line width is unsupported. Between 50% and 75%, speed is linearly interpolated from the preceding control point to this value. A value of 0 uses the wall speed at this control point, subject to existing speed limits. Adjacent targets can still change the speed between control points. Values in % are relative to the reference wall speed. Targets above it print faster only with Allow overhang speeds above wall speed enabled, subject to volumetric flow, cooling and curled-perimeter slowdown."
 msgstr "Vitesse cible lorsque la paroi est non soutenue sur 75% de sa largeur de ligne. Entre 50% et 75%, la vitesse est interpolée linéairement entre la vitesse du point de contrôle précédent et cette valeur. Une valeur de 0 applique la vitesse de paroi à ce point de contrôle, dans le respect des limites de vitesse existantes. Les cibles voisines peuvent toutefois modifier la vitesse entre les points de contrôle. Si la valeur est exprimée en %, elle sera calculée sur la vitesse de paroi de référence. Une cible supérieure à cette référence n’accélère l’impression que si l’option « Autoriser des vitesses de surplomb supérieures à la vitesse de paroi » est activée, sous réserve des limites de débit volumétrique, du refroidissement et du ralentissement pour périmètres courbés."
+
+# AI Translated
+#. TRN Overhang speed setting: the range of the wall line width that is unsupported.
+msgid "75–100%"
+msgstr "75–100%"
 
 # AI Translated
 #, no-c-format, no-boost-format

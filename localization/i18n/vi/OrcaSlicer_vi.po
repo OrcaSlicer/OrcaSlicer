@@ -17456,12 +17456,22 @@ msgstr ""
 "Cầu, thành nhô, thành hoàn toàn không được đỡ, đường nối khớp vát và các thành có tốc độ bị cài đặt khác thay đổi, chẳng hạn \"Chu vi nhỏ\" hoặc \"Tránh cộng hưởng\", sẽ không bao giờ được tăng tốc."
 
 # AI Translated
+#. TRN Overhang speed setting: the range of the wall line width that is unsupported.
+msgid "0–10%"
+msgstr "0–10%"
+
+# AI Translated
 #, no-c-format, no-boost-format
-msgid "Target speed when 10% of the wall line width is unsupported. Between 0% and 10%, speed is linearly interpolated from the actual wall speed to this value. For example, a wall speed of 60 mm/s and a target of 30 mm/s give 45 mm/s at 5% overhang. A value of 0 disables this initial interpolation. Values in % are relative to the reference wall speed. Targets above it print faster only with Allow overhang speeds above wall speed enabled, subject to volumetric flow, cooling and curled-perimeter slowdown."
-msgstr "Tốc độ mục tiêu khi 10% độ rộng đường của thành không được đỡ. Trong khoảng 0% đến 10%, tốc độ được nội suy tuyến tính từ tốc độ thành thực tế đến giá trị này. Ví dụ: tốc độ thành 60 mm/s và giá trị mục tiêu 30 mm/s cho ra 45 mm/s ở mức nhô 5%. Giá trị 0 sẽ tắt phép nội suy ban đầu này. Giá trị phần trăm là tương đối so với tốc độ thành tham chiếu. Các giá trị mục tiêu cao hơn tốc độ này chỉ làm in nhanh hơn khi bật \"Cho phép tốc độ phần nhô cao hơn tốc độ thành\", và vẫn bị giới hạn bởi lưu lượng thể tích, làm mát và \"Giảm tốc cho chu vi cong\"."
+msgid "Target speed when 10% of the wall line width is unsupported. Overhangs up to the Resolution plus 0.0025 mm count as slicing inaccuracy and keep the actual wall speed. With the Arachne wall generator, the Maximum wall deviation replaces the Resolution if it is larger. From there to 10%, speed is linearly interpolated from the actual wall speed to this value. If the inaccuracy reaches 10%, the speed changes to this value at 10%. A value of 0 disables this initial interpolation. Values in % are relative to the reference wall speed. Targets above it print faster only with Allow overhang speeds above wall speed enabled, subject to volumetric flow, cooling and curled-perimeter slowdown."
+msgstr "Tốc độ mục tiêu khi 10% độ rộng đường của thành không được đỡ. Phần nhô không vượt quá \"Độ phân giải\" cộng 0.0025 mm được xem là sai số khi cắt lớp và giữ tốc độ thành thực tế. Với trình tạo thành Arachne, \"Độ lệch thành tối đa\" sẽ thay thế \"Độ phân giải\" nếu lớn hơn. Từ đó đến 10%, tốc độ được nội suy tuyến tính từ tốc độ thành thực tế đến giá trị này. Nếu sai số đạt 10%, tốc độ chuyển sang giá trị này tại 10%. Giá trị 0 sẽ tắt phép nội suy ban đầu này. Giá trị phần trăm là tương đối so với tốc độ thành tham chiếu. Các giá trị mục tiêu cao hơn tốc độ này chỉ làm in nhanh hơn khi bật \"Cho phép tốc độ phần nhô cao hơn tốc độ thành\", và vẫn bị giới hạn bởi lưu lượng thể tích, làm mát và \"Giảm tốc cho chu vi cong\"."
 
 msgid "mm/s or %"
 msgstr "mm/s hoặc %"
+
+# AI Translated
+#. TRN Overhang speed setting: the range of the wall line width that is unsupported.
+msgid "10–25%"
+msgstr "10–25%"
 
 # AI Translated
 #, no-c-format, no-boost-format
@@ -17469,14 +17479,29 @@ msgid "Target speed when 25% of the wall line width is unsupported. Between 10% 
 msgstr "Tốc độ mục tiêu khi 25% độ rộng đường của thành không được đỡ. Trong khoảng 10% đến 25%, tốc độ được nội suy tuyến tính từ điểm điều khiển trước đó đến giá trị này. Giá trị 0 sẽ dùng tốc độ thành tại điểm điều khiển này, tuân theo các giới hạn tốc độ hiện có. Các giá trị mục tiêu liền kề vẫn có thể thay đổi tốc độ giữa các điểm điều khiển. Giá trị phần trăm là tương đối so với tốc độ thành tham chiếu. Các giá trị mục tiêu cao hơn tốc độ này chỉ làm in nhanh hơn khi bật \"Cho phép tốc độ phần nhô cao hơn tốc độ thành\", và vẫn bị giới hạn bởi lưu lượng thể tích, làm mát và \"Giảm tốc cho chu vi cong\"."
 
 # AI Translated
+#. TRN Overhang speed setting: the range of the wall line width that is unsupported.
+msgid "25–50%"
+msgstr "25–50%"
+
+# AI Translated
 #, no-c-format, no-boost-format
 msgid "Target speed when 50% of the wall line width is unsupported. Between 25% and 50%, speed is linearly interpolated from the preceding control point to this value. A value of 0 uses the wall speed at this control point, subject to existing speed limits. Adjacent targets can still change the speed between control points. Values in % are relative to the reference wall speed. Targets above it print faster only with Allow overhang speeds above wall speed enabled, subject to volumetric flow, cooling and curled-perimeter slowdown."
 msgstr "Tốc độ mục tiêu khi 50% độ rộng đường của thành không được đỡ. Trong khoảng 25% đến 50%, tốc độ được nội suy tuyến tính từ điểm điều khiển trước đó đến giá trị này. Giá trị 0 sẽ dùng tốc độ thành tại điểm điều khiển này, tuân theo các giới hạn tốc độ hiện có. Các giá trị mục tiêu liền kề vẫn có thể thay đổi tốc độ giữa các điểm điều khiển. Giá trị phần trăm là tương đối so với tốc độ thành tham chiếu. Các giá trị mục tiêu cao hơn tốc độ này chỉ làm in nhanh hơn khi bật \"Cho phép tốc độ phần nhô cao hơn tốc độ thành\", và vẫn bị giới hạn bởi lưu lượng thể tích, làm mát và \"Giảm tốc cho chu vi cong\"."
 
 # AI Translated
+#. TRN Overhang speed setting: the range of the wall line width that is unsupported.
+msgid "50–75%"
+msgstr "50–75%"
+
+# AI Translated
 #, no-c-format, no-boost-format
 msgid "Target speed when 75% of the wall line width is unsupported. Between 50% and 75%, speed is linearly interpolated from the preceding control point to this value. A value of 0 uses the wall speed at this control point, subject to existing speed limits. Adjacent targets can still change the speed between control points. Values in % are relative to the reference wall speed. Targets above it print faster only with Allow overhang speeds above wall speed enabled, subject to volumetric flow, cooling and curled-perimeter slowdown."
 msgstr "Tốc độ mục tiêu khi 75% độ rộng đường của thành không được đỡ. Trong khoảng 50% đến 75%, tốc độ được nội suy tuyến tính từ điểm điều khiển trước đó đến giá trị này. Giá trị 0 sẽ dùng tốc độ thành tại điểm điều khiển này, tuân theo các giới hạn tốc độ hiện có. Các giá trị mục tiêu liền kề vẫn có thể thay đổi tốc độ giữa các điểm điều khiển. Giá trị phần trăm là tương đối so với tốc độ thành tham chiếu. Các giá trị mục tiêu cao hơn tốc độ này chỉ làm in nhanh hơn khi bật \"Cho phép tốc độ phần nhô cao hơn tốc độ thành\", và vẫn bị giới hạn bởi lưu lượng thể tích, làm mát và \"Giảm tốc cho chu vi cong\"."
+
+# AI Translated
+#. TRN Overhang speed setting: the range of the wall line width that is unsupported.
+msgid "75–100%"
+msgstr "75–100%"
 
 # AI Translated
 #, no-c-format, no-boost-format

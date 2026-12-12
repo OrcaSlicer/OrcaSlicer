@@ -2103,13 +2103,16 @@ void PrintConfigDef::init_fff_params()
     def->set_default_value(new ConfigOptionBoolsNullable{ false });
 
     def = this->add("overhang_0_4_speed", coFloatsOrPercents);
-    def->label = u8"0–10%";
+    // TRN Overhang speed setting: the range of the wall line width that is unsupported.
+    def->label = L(u8"0–10%");
     def->category = L("Speed");
-    def->full_label = u8"0–10%";
+    def->full_label = L(u8"0–10%");
     // xgettext:no-c-format, no-boost-format
-    def->tooltip = L("Target speed when 10% of the wall line width is unsupported. Between 0% and 10%, "
-                     "speed is linearly interpolated from the actual wall speed to this value. "
-                     "For example, a wall speed of 60 mm/s and a target of 30 mm/s give 45 mm/s at 5% overhang. "
+    def->tooltip = L("Target speed when 10% of the wall line width is unsupported. Overhangs up to the Resolution "
+                     "plus 0.0025 mm count as slicing inaccuracy and keep the actual wall speed. With the Arachne "
+                     "wall generator, the Maximum wall deviation replaces the Resolution if it is larger. From there "
+                     "to 10%, speed is linearly interpolated from the actual wall speed to this value. If the "
+                     "inaccuracy reaches 10%, the speed changes to this value at 10%. "
                      "A value of 0 disables this initial interpolation. "
                      "Values in % are relative to the reference wall speed. Targets above it print faster only with "
                      "Allow overhang speeds above wall speed enabled, subject to volumetric flow, cooling and "
@@ -2122,9 +2125,10 @@ void PrintConfigDef::init_fff_params()
     def->set_default_value(new ConfigOptionFloatsOrPercentsNullable{FloatOrPercent(0, false)});
 
     def = this->add("overhang_1_4_speed", coFloatsOrPercents);
-    def->label = u8"10–25%";
+    // TRN Overhang speed setting: the range of the wall line width that is unsupported.
+    def->label = L(u8"10–25%");
     def->category = L("Speed");
-    def->full_label = u8"10–25%";
+    def->full_label = L(u8"10–25%");
     // xgettext:no-c-format, no-boost-format
     def->tooltip = L("Target speed when 25% of the wall line width is unsupported. Between 10% and 25%, "
                      "speed is linearly interpolated from the preceding control point to this value. "
@@ -2141,9 +2145,10 @@ void PrintConfigDef::init_fff_params()
     def->set_default_value(new ConfigOptionFloatsOrPercentsNullable{FloatOrPercent(0, false)});
 
     def = this->add("overhang_2_4_speed", coFloatsOrPercents);
-    def->label = u8"25–50%";
+    // TRN Overhang speed setting: the range of the wall line width that is unsupported.
+    def->label = L(u8"25–50%");
     def->category = L("Speed");
-    def->full_label = u8"25–50%";
+    def->full_label = L(u8"25–50%");
     // xgettext:no-c-format, no-boost-format
     def->tooltip = L("Target speed when 50% of the wall line width is unsupported. Between 25% and 50%, "
                      "speed is linearly interpolated from the preceding control point to this value. "
@@ -2160,9 +2165,10 @@ void PrintConfigDef::init_fff_params()
     def->set_default_value(new ConfigOptionFloatsOrPercentsNullable{FloatOrPercent(0, false)});
 
     def = this->add("overhang_3_4_speed", coFloatsOrPercents);
-    def->label = u8"50–75%";
+    // TRN Overhang speed setting: the range of the wall line width that is unsupported.
+    def->label = L(u8"50–75%");
     def->category = L("Speed");
-    def->full_label = u8"50–75%";
+    def->full_label = L(u8"50–75%");
     // xgettext:no-c-format, no-boost-format
     def->tooltip = L("Target speed when 75% of the wall line width is unsupported. Between 50% and 75%, "
                      "speed is linearly interpolated from the preceding control point to this value. "
@@ -2179,9 +2185,10 @@ void PrintConfigDef::init_fff_params()
     def->set_default_value(new ConfigOptionFloatsOrPercentsNullable{FloatOrPercent(0, false)});
 
     def = this->add("overhang_4_4_speed", coFloatsOrPercents);
-    def->label = u8"75–100%";
+    // TRN Overhang speed setting: the range of the wall line width that is unsupported.
+    def->label = L(u8"75–100%");
     def->category = L("Speed");
-    def->full_label = u8"75–100%";
+    def->full_label = L(u8"75–100%");
     // xgettext:no-c-format, no-boost-format
     def->tooltip = L("Target speed when 87% of the wall line width is unsupported. Between 75% and 87%, "
                      "speed is linearly interpolated from the preceding control point to this value. "

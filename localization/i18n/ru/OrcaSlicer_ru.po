@@ -16275,12 +16275,22 @@ msgstr ""
 "Мосты, нависающие периметры, периметры полностью без опоры, косые швы и периметры, скорость которых меняют другие параметры (например, «Короткие периметры» или «Избегание ряби»), никогда не ускоряются."
 
 # AI Translated
+#. TRN Overhang speed setting: the range of the wall line width that is unsupported.
+msgid "0–10%"
+msgstr "0–10%"
+
+# AI Translated
 #, no-c-format, no-boost-format
-msgid "Target speed when 10% of the wall line width is unsupported. Between 0% and 10%, speed is linearly interpolated from the actual wall speed to this value. For example, a wall speed of 60 mm/s and a target of 30 mm/s give 45 mm/s at 5% overhang. A value of 0 disables this initial interpolation. Values in % are relative to the reference wall speed. Targets above it print faster only with Allow overhang speeds above wall speed enabled, subject to volumetric flow, cooling and curled-perimeter slowdown."
-msgstr "Целевая скорость, когда 10% ширины линии периметра не имеет опоры. От 0% до 10% скорость линейно меняется от фактической скорости периметра до этого значения. Например, при скорости периметра 60 мм/с и целевой скорости 30 мм/с при нависании 5% получится 45 мм/с. 0 – отключить эту начальную интерполяцию. Можно указать процент от базовой скорости периметра. Целевые скорости выше базовой ускоряют печать только при включённом параметре «Разрешать скорость на нависаниях выше скорости периметров», с учётом объёмного расхода, охлаждения и замедления на изогнутых периметрах."
+msgid "Target speed when 10% of the wall line width is unsupported. Overhangs up to the Resolution plus 0.0025 mm count as slicing inaccuracy and keep the actual wall speed. With the Arachne wall generator, the Maximum wall deviation replaces the Resolution if it is larger. From there to 10%, speed is linearly interpolated from the actual wall speed to this value. If the inaccuracy reaches 10%, the speed changes to this value at 10%. A value of 0 disables this initial interpolation. Values in % are relative to the reference wall speed. Targets above it print faster only with Allow overhang speeds above wall speed enabled, subject to volumetric flow, cooling and curled-perimeter slowdown."
+msgstr "Целевая скорость, когда 10% ширины линии периметра не имеет опоры. Нависания не больше значения «Разрешение» плюс 0.0025 мм считаются погрешностью нарезки и печатаются с фактической скоростью периметра. С генератором периметров Arachne вместо «Разрешение» берётся «Предельное отклонение», если оно больше. Дальше до 10% скорость линейно меняется от фактической скорости периметра до этого значения. Если погрешность достигает 10%, скорость переключается на это значение в точке 10%. 0 – отключить эту начальную интерполяцию. Можно указать процент от базовой скорости периметра. Целевые скорости выше базовой ускоряют печать только при включённом параметре «Разрешать скорость на нависаниях выше скорости периметров», с учётом объёмного расхода, охлаждения и замедления на изогнутых периметрах."
 
 msgid "mm/s or %"
 msgstr "мм/с или %"
+
+# AI Translated
+#. TRN Overhang speed setting: the range of the wall line width that is unsupported.
+msgid "10–25%"
+msgstr "10–25%"
 
 # AI Translated
 #, no-c-format, no-boost-format
@@ -16288,14 +16298,29 @@ msgid "Target speed when 25% of the wall line width is unsupported. Between 10% 
 msgstr "Целевая скорость, когда 25% ширины линии периметра не имеет опоры. От 10% до 25% скорость линейно меняется от предыдущей контрольной точки до этого значения. 0 – использовать в этой контрольной точке скорость периметра с учётом действующих ограничений скорости. Соседние целевые скорости всё равно могут менять скорость между контрольными точками. Можно указать процент от базовой скорости периметра. Целевые скорости выше базовой ускоряют печать только при включённом параметре «Разрешать скорость на нависаниях выше скорости периметров», с учётом объёмного расхода, охлаждения и замедления на изогнутых периметрах."
 
 # AI Translated
+#. TRN Overhang speed setting: the range of the wall line width that is unsupported.
+msgid "25–50%"
+msgstr "25–50%"
+
+# AI Translated
 #, no-c-format, no-boost-format
 msgid "Target speed when 50% of the wall line width is unsupported. Between 25% and 50%, speed is linearly interpolated from the preceding control point to this value. A value of 0 uses the wall speed at this control point, subject to existing speed limits. Adjacent targets can still change the speed between control points. Values in % are relative to the reference wall speed. Targets above it print faster only with Allow overhang speeds above wall speed enabled, subject to volumetric flow, cooling and curled-perimeter slowdown."
 msgstr "Целевая скорость, когда 50% ширины линии периметра не имеет опоры. От 25% до 50% скорость линейно меняется от предыдущей контрольной точки до этого значения. 0 – использовать в этой контрольной точке скорость периметра с учётом действующих ограничений скорости. Соседние целевые скорости всё равно могут менять скорость между контрольными точками. Можно указать процент от базовой скорости периметра. Целевые скорости выше базовой ускоряют печать только при включённом параметре «Разрешать скорость на нависаниях выше скорости периметров», с учётом объёмного расхода, охлаждения и замедления на изогнутых периметрах."
 
 # AI Translated
+#. TRN Overhang speed setting: the range of the wall line width that is unsupported.
+msgid "50–75%"
+msgstr "50–75%"
+
+# AI Translated
 #, no-c-format, no-boost-format
 msgid "Target speed when 75% of the wall line width is unsupported. Between 50% and 75%, speed is linearly interpolated from the preceding control point to this value. A value of 0 uses the wall speed at this control point, subject to existing speed limits. Adjacent targets can still change the speed between control points. Values in % are relative to the reference wall speed. Targets above it print faster only with Allow overhang speeds above wall speed enabled, subject to volumetric flow, cooling and curled-perimeter slowdown."
 msgstr "Целевая скорость, когда 75% ширины линии периметра не имеет опоры. От 50% до 75% скорость линейно меняется от предыдущей контрольной точки до этого значения. 0 – использовать в этой контрольной точке скорость периметра с учётом действующих ограничений скорости. Соседние целевые скорости всё равно могут менять скорость между контрольными точками. Можно указать процент от базовой скорости периметра. Целевые скорости выше базовой ускоряют печать только при включённом параметре «Разрешать скорость на нависаниях выше скорости периметров», с учётом объёмного расхода, охлаждения и замедления на изогнутых периметрах."
+
+# AI Translated
+#. TRN Overhang speed setting: the range of the wall line width that is unsupported.
+msgid "75–100%"
+msgstr "75–100%"
 
 # AI Translated
 #, no-c-format, no-boost-format
