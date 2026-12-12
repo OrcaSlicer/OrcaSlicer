@@ -581,7 +581,6 @@ PrintingTaskPanel::PrintingTaskPanel(wxWindow* parent, PrintingTaskType type)
     if (m_type == PrintingTaskType::CALIBRATION) {
         m_staticText_progress_left->Hide();
         m_staticText_progress_end->Hide();
-        m_finish_day->Hide();
     }
     SetBackgroundColour(*wxWHITE);
     m_bitmap_background = ScalableBitmap(this, "thumbnail_grid", m_bitmap_thumbnail->GetSize().y);
