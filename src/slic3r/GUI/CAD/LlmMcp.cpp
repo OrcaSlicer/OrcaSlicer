@@ -5,10 +5,16 @@
 #include "slic3r/Utils/Http.hpp"
 
 #include <algorithm>
+#include <cstddef>
+#include <exception>
+#include <functional>
 #include <future>
 #include <iterator>
 #include <memory>
 #include <stdexcept>
+#include <string>
+#include <utility>
+#include <vector>
 
 namespace Slic3r { namespace GUI {
 
