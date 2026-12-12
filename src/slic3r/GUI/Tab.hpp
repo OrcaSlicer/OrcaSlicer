@@ -214,6 +214,7 @@ protected:
 	ScalableButton*			m_btn_search;
     StaticBox *				m_search_item;
     TextInput *				m_search_input;
+    bool					m_searching {false};
 
 	// Cached bitmaps.
 	// A "flag" icon to be displayned next to the preset name in the Tab's combo box.
@@ -364,7 +365,6 @@ public:
     void        reactive_preset_combo_box();
 	void        rebuild_page_tree();
     void		update_btns_enabling();
-    void		update_preset_choice();
     // Select a new preset, possibly delete the current one.
     bool select_preset(std::string preset_name = "", bool delete_current = false, const std::string &last_selected_ph_printer_name = "", bool force_select = false, bool force_no_transfer = false);
 	bool		may_discard_current_dirty_preset(PresetCollection* presets = nullptr, const std::string& new_printer_name = "", bool no_transfer = false, bool no_transfer_variant = false);
