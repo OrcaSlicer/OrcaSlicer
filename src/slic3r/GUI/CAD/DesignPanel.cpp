@@ -8146,9 +8146,6 @@ const char* DesignPanel::tree_icon_for(CadFeatureType t)
     case CadFeatureType::SurfaceFill:
     case CadFeatureType::ThickenSurface:
     case CadFeatureType::SurfaceOffset:  return "design_extrude";   // solids and surfaces
-    case CadFeatureType::Sketch3D: case CadFeatureType::SmRule: case CadFeatureType::SmBase: case CadFeatureType::SmEdgeFlange:
-    case CadFeatureType::SmContourFlange: case CadFeatureType::SmHem: case CadFeatureType::SmUnfold: case CadFeatureType::SmRefold:
-        break;
     }
     CAD_EVERY_FEATURE_TYPE_END
     return "design_sketch";
@@ -11062,9 +11059,7 @@ void DesignPanel::load_feature_into_dialog(const CadFeature& f)
         m_mate_angle->SetValue(f.mate_angle);
         m_mate_flip->SetValue(f.mate_flip);
         break;
-    case CadFeatureType::Import: case CadFeatureType::Sketch3D: case CadFeatureType::SmRule: case CadFeatureType::SmBase:
-    case CadFeatureType::SmEdgeFlange: case CadFeatureType::SmContourFlange: case CadFeatureType::SmHem: case CadFeatureType::SmUnfold:
-    case CadFeatureType::SmRefold:
+    case CadFeatureType::Import: case CadFeatureType::Sketch3D:
     default: break;
     }
     CAD_EVERY_FEATURE_TYPE_END
@@ -11291,8 +11286,7 @@ void DesignPanel::edit_feature_at(int sel)
         // re-editable; it arrives as a Sketch feature with imported_regions, handled above.)
         set_status(StatusKind::Info, _L("An imported solid has no parameters — use Transform to move or rotate it"));
         break;
-    case CadFeatureType::Sketch3D: case CadFeatureType::SmRule: case CadFeatureType::SmBase: case CadFeatureType::SmEdgeFlange:
-    case CadFeatureType::SmContourFlange: case CadFeatureType::SmHem: case CadFeatureType::SmUnfold: case CadFeatureType::SmRefold:
+    case CadFeatureType::Sketch3D:
     default:
         // The types with no card to reopen, and any value this build does not know.
         set_status(StatusKind::Info, _L("This feature type can't be edited yet"));
