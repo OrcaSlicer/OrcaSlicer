@@ -226,6 +226,10 @@ static std::optional<TrayData> sGetTrayData(DevAmsTray* tray,
         td.id = ams_id * 4 + tray_id;
     } else if (ams_type == DevAmsType::N3S) {
         td.id = ams_id + tray_id;
+    } else if (ams_type == DevAmsType::ZMULTI_A) {
+        td.id = 28 + tray_id; // as Bambu Studio DevAms::GetTrayId
+    } else if (ams_type == DevAmsType::ZMULTI_B) {
+        td.id = 37 + tray_id;
     } else if(ams_type == DevAmsType::EXT_SPOOL){
         td.id = tray_id;
     }
@@ -320,8 +324,35 @@ void AmsMapingPopup::update_mapping_items(MachineObject* obj, const std::vector<
         }
     }
 
-    for (int i = obj->vt_slot.size() - 1; i >= 0; i--) {
+    // More virtual slots than main/deputy (e.g. H3C 247..255): as Bambu Studio, list them all in one
+    // "External Spools" container when no AMS is in use; otherwise keep showing only main/deputy here.
+    const bool has_extra_vt_slots = obj->vt_slot.size() > 2;
+    bool       vt_slots_listed    = false;
+    if (has_extra_vt_slots && m_amsmapping_container_list.empty()) {
+        auto sizer_mapping_list = new wxBoxSizer(wxHORIZONTAL);
+        auto ams_mapping_item_container = new MappingContainer(m_right_marea_panel, _L("External Spools"), obj->vt_slot.size());
+        ams_mapping_item_container->SetName(m_right_marea_panel->GetName());
+        ams_mapping_item_container->SetSizer(sizer_mapping_list);
+        ams_mapping_item_container->Layout();
+
+        std::vector<TrayData> tray_datas;
+        for (auto& vt_tray : obj->vt_slot) {
+            const auto& td_opt = sGetTrayData(&vt_tray, vt_tray.id, DevAmsType::EXT_SPOOL);
+            if (td_opt.has_value()) { tray_datas.push_back(td_opt.value()); }
+        }
+
+        add_ams_mapping(tray_datas, false, ams_mapping_item_container, sizer_mapping_list);
+        m_amsmapping_container_sizer_list.push_back(sizer_mapping_list);
+        m_amsmapping_container_list.push_back(ams_mapping_item_container);
+        right_four_slot_containers.push_back(ams_mapping_item_container);
+        vt_slots_listed = true;
+    }
+
+    for (int i = obj->vt_slot.size() - 1; i >= 0 && !vt_slots_listed; i--) {
         DevAmsTray* tray_data = &obj->vt_slot[i];
+        if (!devPrinterUtil::IsVirtualSlot(tray_data->id)) {
+            continue; // extra virtual slots are not main/deputy; Ext-R/Ext-L labels do not apply
+        }
         const auto& td_opt = sGetTrayData(tray_data, tray_data->id, DevAmsType::EXT_SPOOL);
         if (!td_opt.has_value()) {
             continue;

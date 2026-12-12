@@ -8,6 +8,7 @@
 #include "libslic3r/Config.hpp"
 #include "libslic3r/Preset.hpp"
 #include <algorithm>
+#include <set>
 #include <map>
 #include <cassert>
 #include "libslic3r/PresetBundle.hpp"
@@ -66,6 +67,11 @@
 namespace Slic3r { namespace GUI {
 static int PA_LINE = 0;
 static int PA_PATTERN = 1;
+
+// rack AMS (ZMULTI_A/B) units have 9 slots: the slot lists hold that many and hide what a unit lacks
+#define CALI_MAX_SLOT_NUM 9
+// the auto PA templates have 4 objects per extruder; slots past them take a free one (get_index_by_tray_id)
+#define CALI_TEMPLATE_SLOT_NUM 4
 
 CaliPresetCaliStagePanel::CaliPresetCaliStagePanel(
     wxWindow* parent,
@@ -601,7 +607,7 @@ int CalibrationPresetPage::get_extruder_id_by_tray_id(int tray_id)
         }
     }
 
-    int ams_id = tray_id / 4, slot_id, unused_tray_id;
+    int ams_id = -1, slot_id = -1, unused_tray_id = -1; // decoded from the printer's tray map
     if (curr_obj)
         get_tray_ams_and_slot_id(curr_obj, tray_id, ams_id, slot_id, unused_tray_id);
     if (m_ams_id_to_extruder_id_map.find(ams_id) != m_ams_id_to_extruder_id_map.end()) {
@@ -978,13 +984,13 @@ void CalibrationPresetPage::create_filament_list_panel(wxWindow* parent)
     m_multi_ams_panel = new wxPanel(parent);
     panel_sizer->Add(m_multi_ams_panel);
 
-    auto filament_fgSizer = new wxFlexGridSizer(2, 2, FromDIP(10), CALIBRATION_FGSIZER_HGAP);
-    for (int i = 0; i < 4; i++) {
+    auto filament_fgSizer = new wxFlexGridSizer(0, 2, FromDIP(10), CALIBRATION_FGSIZER_HGAP);
+    for (int i = 0; i < CALI_MAX_SLOT_NUM; i++) {
         auto filament_comboBox_sizer = new wxBoxSizer(wxHORIZONTAL);
         wxRadioButton* radio_btn = new wxRadioButton(m_filament_list_panel, wxID_ANY, "");
         CheckBox* check_box = new CheckBox(m_filament_list_panel);
         check_box->SetBackgroundColour(*wxWHITE);
-        FilamentComboBox* fcb = new FilamentComboBox(m_filament_list_panel, i);
+        FilamentComboBox* fcb = new FilamentComboBox(m_filament_list_panel, i < CALI_TEMPLATE_SLOT_NUM ? i : -1);
         fcb->SetRadioBox(radio_btn);
         fcb->SetCheckBox(check_box);
         fcb->set_select_mode(CalibrationFilamentMode::CALI_MODEL_SINGLE);
@@ -1122,12 +1128,12 @@ void CalibrationPresetPage::create_multi_extruder_filament_list_panel(wxWindow *
 
         // 2. AMS item
         m_main_ams_items_sizer = new wxBoxSizer(wxVERTICAL);
-        for (int i = 0; i < 4; i++) { // 4 slots
+        for (int i = 0; i < CALI_MAX_SLOT_NUM; i++) { // 4 slots, 9 for a rack AMS
             auto           filament_comboBox_sizer = new wxBoxSizer(wxHORIZONTAL);
             wxRadioButton *radio_btn               = new wxRadioButton(m_multi_exutrder_filament_list_panel, wxID_ANY, "");
             CheckBox *     check_box               = new CheckBox(m_multi_exutrder_filament_list_panel);
             check_box->SetBackgroundColour(*wxWHITE);
-            FilamentComboBox *fcb = new FilamentComboBox(m_multi_exutrder_filament_list_panel, i + 4);
+            FilamentComboBox *fcb = new FilamentComboBox(m_multi_exutrder_filament_list_panel, i < CALI_TEMPLATE_SLOT_NUM ? i + 4 : -1);
             fcb->SetRadioBox(radio_btn);
             fcb->SetCheckBox(check_box);
             fcb->set_select_mode(CalibrationFilamentMode::CALI_MODEL_SINGLE);
@@ -1166,12 +1172,12 @@ void CalibrationPresetPage::create_multi_extruder_filament_list_panel(wxWindow *
 
         // 2. AMS item
         m_deputy_ams_items_sizer = new wxBoxSizer(wxVERTICAL);
-        for (int i = 0; i < 4; ++i) {  // 4 slots
+        for (int i = 0; i < CALI_MAX_SLOT_NUM; ++i) {  // 4 slots, 9 for a rack AMS
             auto           filament_comboBox_sizer = new wxBoxSizer(wxHORIZONTAL);
             wxRadioButton *radio_btn               = new wxRadioButton(m_multi_exutrder_filament_list_panel, wxID_ANY, "");
             CheckBox *     check_box               = new CheckBox(m_multi_exutrder_filament_list_panel);
             check_box->SetBackgroundColour(*wxWHITE);
-            FilamentComboBox *fcb = new FilamentComboBox(m_multi_exutrder_filament_list_panel, i);
+            FilamentComboBox *fcb = new FilamentComboBox(m_multi_exutrder_filament_list_panel, i < CALI_TEMPLATE_SLOT_NUM ? i : -1);
             fcb->SetRadioBox(radio_btn);
             fcb->SetCheckBox(check_box);
             fcb->set_select_mode(CalibrationFilamentMode::CALI_MODEL_SINGLE);
@@ -2265,14 +2271,13 @@ void CalibrationPresetPage::sync_ams_info(MachineObject* obj)
 {
     if (!obj) return;
 
-    std::map<int, DynamicPrintConfig> old_full_filament_ams_list = wxGetApp().sidebar().build_filament_ams_list(obj);
-    std::map<int, DynamicPrintConfig> full_filament_ams_list;
-    for (auto ams_item : old_full_filament_ams_list) {
-        int key = ams_item.first & 0x0FFFF;
-        if (key == VIRTUAL_TRAY_MAIN_ID || key == VIRTUAL_TRAY_DEPUTY_ID) {
-            ams_item.second.set_key_value("filament_exist", new ConfigOptionBools{true});
+    // keyed by tray id, as Bambu Studio sync_ams_info (rack AMS slots are 28+slot / 37+slot)
+    std::map<int, DynamicPrintConfig> full_filament_ams_list = CalibUtils::build_filament_ams_list(obj);
+    for (auto &[key, tray_config] : full_filament_ams_list) {
+        // main/deputy and extra virtual slots (e.g. H3C 247..253) are always selectable external spools
+        if (key == VIRTUAL_TRAY_MAIN_ID || key == VIRTUAL_TRAY_DEPUTY_ID || obj->is_vt_slot_id(std::to_string(key))) {
+            tray_config.set_key_value("filament_exist", new ConfigOptionBools{true});
         }
-        full_filament_ams_list[key] = std::move(ams_item.second);
     }
 
     // sync filament_ams_list from obj ams list
@@ -2282,7 +2287,7 @@ void CalibrationPresetPage::sync_ams_info(MachineObject* obj)
             int tray_id = -1;
             if (!tray_item.second->id.empty()) {
                 try {
-                    tray_id = stoi(tray_item.second->id) + stoi(ams_item.second->GetAmsId()) * 4;
+                    tray_id = obj->GetFilaSystem()->GetTrayIdByAmsSlotId(stoi(ams_item.second->GetAmsId()), stoi(tray_item.second->id));
                 }
                 catch (...) {
                     ;
@@ -2307,6 +2312,17 @@ void CalibrationPresetPage::sync_ams_info(MachineObject* obj)
 
         if (full_filament_ams_list.find(VIRTUAL_TRAY_DEPUTY_ID) != full_filament_ams_list.end()) {
             filament_ams_list[VIRTUAL_TRAY_DEPUTY_ID] = full_filament_ams_list[VIRTUAL_TRAY_DEPUTY_ID];
+        }
+
+        // extra virtual slots (e.g. H3C 247..253): their previews are listed below, so their trays must be loadable too
+        for (const DevAmsTray &vt_tray : obj->vt_slot) {
+            int vt_id = -1;
+            try { vt_id = std::stoi(vt_tray.id); } catch (...) { continue; }
+            if (vt_id == VIRTUAL_TRAY_MAIN_ID || vt_id == VIRTUAL_TRAY_DEPUTY_ID) continue;
+            auto vt_it = full_filament_ams_list.find(vt_id);
+            if (vt_it != full_filament_ams_list.end()) {
+                filament_ams_list[vt_id] = vt_it->second;
+            }
         }
     }
 
@@ -2390,8 +2406,15 @@ void CalibrationPresetPage::sync_ams_info(MachineObject* obj)
             main_ams_info.push_back(info);
         } else if (vt_tray.id == std::to_string(VIRTUAL_TRAY_DEPUTY_ID)) {
             deputy_ams_info.push_back(info);
+            // single-extruder printer with extra virtual slots (H3C): 254 is just another external slot
+            if (!obj->is_multi_extruders() && obj->vt_slot.size() > (size_t) obj->GetExtderSystem()->GetTotalExtderCount()) {
+                ams_info.push_back(info);
+            }
+        } else if (obj->vt_slot.size() > (size_t) obj->GetExtderSystem()->GetTotalExtderCount()) {
+            // extra virtual slots (e.g. H3C 247..253, one per rack hotend): selectable like Bambu Studio does
+            ams_info.push_back(info);
         } else {
-            assert(false);
+            BOOST_LOG_TRIVIAL(warning) << "unknown virtual tray id: " << vt_tray.id;
         }
     }
 
@@ -2424,9 +2447,9 @@ void CalibrationPresetPage::select_default_compatible_filament()
     if (ams_id.empty())
         return;
 
-    if (!devPrinterUtil::IsVirtualSlot(ams_id)) {
+    if (!curr_obj->is_vt_slot_id(ams_id)) {
         std::map<int, Preset *> selected_filament;
-        for (size_t i = 0; i < 4; ++i) {
+        for (size_t i = 0; i < m_filament_comboBox_list.size(); ++i) {
             auto &fcb = m_filament_comboBox_list[i];
             if (!fcb->GetRadioBox()->IsEnabled())
                 continue;
@@ -2485,9 +2508,30 @@ void CalibrationPresetPage::select_default_compatible_filament()
 int CalibrationPresetPage::get_index_by_tray_id(int tray_id)
 {
     std::vector<FilamentComboBox*> fcb_list = get_selected_filament_combobox();
+
+    // Rack AMS slots past the 4 template objects have no fixed object (index -1): give each the lowest
+    // object of its extruder group that no other selected filament uses, in list order, like Bambu
+    // Studio's running counter in assign_rack_model_indices(). -1 when the group is full.
+    std::set<int> used;
     for (auto fcb : fcb_list) {
+        if (fcb->get_index() >= 0)
+            used.insert(fcb->get_index());
+    }
+    for (auto fcb : fcb_list) {
+        int index = fcb->get_index();
+        if (index < 0) {
+            const bool is_main = curr_obj && curr_obj->is_multi_extruders() &&
+                                 std::find(m_main_filament_comboBox_list.begin(), m_main_filament_comboBox_list.end(), fcb) != m_main_filament_comboBox_list.end();
+            const int  base    = is_main ? CALI_TEMPLATE_SLOT_NUM : 0;
+            for (int i = base; i < base + CALI_TEMPLATE_SLOT_NUM; ++i) {
+                if (used.insert(i).second) {
+                    index = i;
+                    break;
+                }
+            }
+        }
         if (fcb->get_tray_id() == tray_id) {
-            return fcb->get_index();
+            return index;
         }
     }
     return -1;
@@ -2628,8 +2672,15 @@ void CalibrationPresetPage::update_multi_extruder_filament_combobox(const std::s
 
     } catch (...) {}
 
+    // main/deputy or an extra virtual slot (e.g. H3C 247..253)
+    const bool is_vt_id = curr_obj ? curr_obj->is_vt_slot_id(ams_id) : devPrinterUtil::IsVirtualSlot(ams_id);
+
+    // slot count from the unit, as Bambu Studio update_slots_panel (9 for a rack AMS)
     int item_size = 4;
-    if (ams_id == std::to_string(VIRTUAL_TRAY_MAIN_ID) || ams_id == std::to_string(VIRTUAL_TRAY_DEPUTY_ID)) {
+    if (auto ams_item = (curr_obj && !is_vt_id) ? curr_obj->GetFilaSystem()->GetAmsById(ams_id) : nullptr) {
+        item_size = ams_item->GetSlotCount();
+    }
+    if (is_vt_id) {
         item_size = 1;
     }
 
@@ -2637,7 +2688,8 @@ void CalibrationPresetPage::update_multi_extruder_filament_combobox(const std::s
         item_size = 1;
     }
 
-    for (int i = 0; i < 4; i++) {
+    const int slot_num = (int) (nozzle_id == 0 ? m_main_filament_comboBox_list.size() : m_deputy_filament_comboBox_list.size());
+    for (int i = 0; i < slot_num; i++) {
         if (i < item_size) {
             if (nozzle_id == 0)
                 m_main_filament_comboBox_list[i]->ShowPanel();
@@ -2651,8 +2703,8 @@ void CalibrationPresetPage::update_multi_extruder_filament_combobox(const std::s
                 m_deputy_filament_comboBox_list[i]->HidePanel();
         }
 
-        int tray_index = ams_id_int * 4 + i;
-        if (ams_id == std::to_string(VIRTUAL_TRAY_MAIN_ID) || ams_id == std::to_string(VIRTUAL_TRAY_DEPUTY_ID)) {
+        int tray_index = curr_obj ? curr_obj->GetFilaSystem()->GetTrayIdByAmsSlotId(ams_id_int, i) : -1;
+        if (is_vt_id) {
             tray_index = stoi(ams_id);
         }
 
@@ -2716,8 +2768,15 @@ void CalibrationPresetPage::update_filament_combobox(std::string ams_id)
 
     } catch (...) {}
 
+    // main/deputy or an extra virtual slot (e.g. H3C 247..253)
+    const bool is_vt_id = curr_obj ? curr_obj->is_vt_slot_id(ams_id) : devPrinterUtil::IsVirtualSlot(ams_id);
+
+    // slot count from the unit, as Bambu Studio update_slots_panel (9 for a rack AMS)
     int item_size = 4;
-    if (ams_id == std::to_string(VIRTUAL_TRAY_MAIN_ID) || ams_id == std::to_string(VIRTUAL_TRAY_DEPUTY_ID)) {
+    if (auto ams_item = (curr_obj && !is_vt_id) ? curr_obj->GetFilaSystem()->GetAmsById(ams_id) : nullptr) {
+        item_size = ams_item->GetSlotCount();
+    }
+    if (is_vt_id) {
         item_size = 1;
     }
 
@@ -2725,14 +2784,14 @@ void CalibrationPresetPage::update_filament_combobox(std::string ams_id)
         item_size = 1;
     }
 
-    for (int i = 0; i < 4; i++) {
+    for (int i = 0; i < (int) m_filament_comboBox_list.size(); i++) {
         if (i < item_size)
             m_filament_comboBox_list[i]->ShowPanel();
         else
             m_filament_comboBox_list[i]->HidePanel();
 
-        int tray_index = ams_id_int * 4 + i;
-        if (ams_id == std::to_string(VIRTUAL_TRAY_MAIN_ID) || ams_id == std::to_string(VIRTUAL_TRAY_DEPUTY_ID)) {
+        int tray_index = curr_obj ? curr_obj->GetFilaSystem()->GetTrayIdByAmsSlotId(ams_id_int, i) : -1;
+        if (is_vt_id) {
             tray_index = stoi(ams_id);
         }
 
