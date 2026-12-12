@@ -52,6 +52,7 @@
 #include "libslic3r/Geometry.hpp"
 #include "libslic3r/Arrange.hpp"
 #include "libslic3r/MultiNozzleUtils.hpp"
+#include "libslic3r/HardwareRegistry.hpp"
 #include "libslic3r/Color.hpp"
 #include <miniz.h>
 #include "libslic3r/Exception.hpp"
@@ -482,6 +483,17 @@ static std::map<BedType, std::string> bed_type_thumbnails = {
     {BedType::btSuperTack, "bed_cool_supertack" }
 };
 
+static BedType bed_type_from_name(const std::string &name)
+{
+    if (name == "Cool Plate") return BedType::btPC;
+    if (name == "Engineering Plate") return BedType::btEP;
+    if (name == "High Temp Plate") return BedType::btPEI;
+    if (name == "Textured PEI Plate") return BedType::btPTE;
+    if (name == "Textured Cool Plate") return BedType::btPCT;
+    if (name == "Supertack Plate") return BedType::btSuperTack;
+    return BedType::btPEI;
+}
+
 enum SlicedInfoIdx
 {
     siFilament_m,
@@ -796,6 +808,7 @@ struct ExtruderGroup : StaticBox
         Label *    prefix         = nullptr;
         Label *    diameter_label = nullptr; // read-only nozzle diameter of this extruder
         ComboBox * flow           = nullptr;
+        ComboBox * hotend         = nullptr; // optional third-party hotend selector (row 0)
     };
 
     ExtruderGroup(wxWindow * parent, int index, wxString const &title);
@@ -1714,6 +1727,58 @@ ExtruderGroup::NozzleRow ExtruderGroup::create_nozzle_row()
         row_sizer->Add(combo_diameter, 1, wxRIGHT, FromDIP(5));
     row_sizer->Add(row.diameter_label, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(5));
     row_sizer->Add(row.flow, 1);
+
+    if (row_index == 0) {
+        auto combo_hotend = new ComboBox(this, wxID_ANY, wxString(""), wxDefaultPosition, wxDefaultSize, 0, nullptr, wxCB_READONLY);
+        combo_hotend->GetDropDown().SetUseContentWidth(true);
+        combo_hotend->SetToolTip(_L("Third-party hotend / nozzle profile (HardwareRegistry)"));
+        use_nozzle_row_font(combo_hotend);
+
+        auto hotend_ids = std::make_shared<std::vector<std::string>>();
+        hotend_ids->emplace_back("");
+        combo_hotend->AppendString(_L("Stock Hotend"));
+        for (const auto &[hid, hprofile] : HardwareRegistry::global().hotends()) {
+            if (hprofile.vendor == "Bambu Lab")
+                continue;
+            hotend_ids->push_back(hid);
+            combo_hotend->AppendString(wxString::FromUTF8(hprofile.name));
+        }
+
+        std::string cur_hotend_id;
+        if (wxGetApp().preset_bundle && wxGetApp().preset_bundle->project_config.has("custom_hotend_id"))
+            cur_hotend_id = wxGetApp().preset_bundle->project_config.opt_string("custom_hotend_id");
+        if (cur_hotend_id.empty() && wxGetApp().app_config) {
+            cur_hotend_id = wxGetApp().app_config->get("custom_hotend_id");
+            if (!cur_hotend_id.empty() && wxGetApp().preset_bundle)
+                wxGetApp().preset_bundle->project_config.set_key_value("custom_hotend_id", new ConfigOptionString(cur_hotend_id));
+        }
+        int sel_idx = 0;
+        for (size_t hi = 0; hi < hotend_ids->size(); ++hi) {
+            if ((*hotend_ids)[hi] == cur_hotend_id) {
+                sel_idx = int(hi);
+                break;
+            }
+        }
+        combo_hotend->SetSelection(sel_idx);
+
+        combo_hotend->Bind(wxEVT_COMBOBOX, [combo_hotend, hotend_ids](wxCommandEvent &evt) {
+            const int sel = combo_hotend->GetSelection();
+            if (sel < 0 || size_t(sel) >= hotend_ids->size())
+                return;
+            if (!wxGetApp().preset_bundle)
+                return;
+            const std::string &new_id = (*hotend_ids)[size_t(sel)];
+            wxGetApp().preset_bundle->project_config.set_key_value("custom_hotend_id", new ConfigOptionString(new_id));
+            if (auto *app_cfg = wxGetApp().app_config)
+                app_cfg->set("custom_hotend_id", new_id);
+            if (auto *plater = GUI::wxGetApp().plater()) {
+                plater->update_project_dirty_from_presets();
+                plater->on_config_change(wxGetApp().preset_bundle->full_config());
+            }
+        });
+        row.hotend = combo_hotend;
+        row_sizer->Add(row.hotend, 1, wxLEFT, FromDIP(5));
+    }
     // Row-major: T1 T2 on the first line, T3 T4 on the second, and so on.
     row_columns[row_index % 2]->Add(row_sizer, 0, wxEXPAND | wxBOTTOM, FromDIP(5));
 
@@ -3212,6 +3277,16 @@ Sidebar::Sidebar(Plater *parent)
         }*/
         BedType bed_type = (BedType)bed_type_value;
         project_config.set_key_value("curr_bed_type", new ConfigOptionEnum<BedType>(bed_type));
+        std::string saved_custom_plate = app_config->get("custom_bed_plate_id");
+        if (!saved_custom_plate.empty()) {
+            for (size_t ci = 0; ci < m_cur_combox_custom_plate_ids.size(); ++ci) {
+                if (m_cur_combox_custom_plate_ids[ci] == saved_custom_plate) {
+                    p->combo_printer_bed->Select(int(ci));
+                    project_config.set_key_value("custom_bed_plate_id", new ConfigOptionString(saved_custom_plate));
+                    break;
+                }
+            }
+        }
 
         /* ORCA THIS PART MOVED TO TITLEBAR
         // Sync printer information
@@ -4231,12 +4306,21 @@ void Sidebar::update_presets_from_to(Slic3r::Preset::Type preset_type, std::stri
 
 BedType Sidebar::get_cur_select_bed_type() {
     int selection = p->combo_printer_bed->GetSelection();
-    if (selection < 0 && selection >= m_cur_combox_bed_types.size()) {
+    if (selection < 0 || size_t(selection) >= m_cur_combox_bed_types.size()) {
         p->combo_printer_bed->SetSelection(0);
         selection = 0;
     }
     auto select_bed_type = m_cur_combox_bed_types[selection];
     return select_bed_type;
+}
+
+std::string Sidebar::get_cur_select_custom_plate_id() const {
+    if (!p->combo_printer_bed)
+        return {};
+    int selection = p->combo_printer_bed->GetSelection();
+    if (selection < 0 || size_t(selection) >= m_cur_combox_custom_plate_ids.size())
+        return {};
+    return m_cur_combox_custom_plate_ids[size_t(selection)];
 }
 
 std::string Sidebar::get_cur_select_bed_image()
@@ -4269,8 +4353,14 @@ bool Sidebar::reset_bed_type_combox_choices(bool is_sidebar_init)
             m_cur_image_bed_type = pm->image_bed_type;
         }
     }
+    size_t custom_plate_count = 0;
+    const auto all_hw_plates = HardwareRegistry::global().plates();
+    for (const auto &[pid, plate] : all_hw_plates) {
+        if (plate.vendor != "Bambu Lab")
+            ++custom_plate_count;
+    }
     if (m_last_combo_bedtype_count != 0 && pm) {
-        auto cur_count = (int) BedType::btCount - 1 - pm->not_support_bed_types.size();
+        auto cur_count = (int) BedType::btCount - 1 - (int) pm->not_support_bed_types.size() + (int) custom_plate_count;
         if (cur_count == m_last_combo_bedtype_count) {//no change
             return false;
         }
@@ -4278,6 +4368,7 @@ bool Sidebar::reset_bed_type_combox_choices(bool is_sidebar_init)
     const ConfigOptionDef *bed_type_def = print_config_def.get("curr_bed_type");
     p->combo_printer_bed->Clear();
     m_cur_combox_bed_types.clear();
+    m_cur_combox_custom_plate_ids.clear();
     if (pm &&bed_type_def && bed_type_def->enum_keys_map) {
         int index = 0;
         for (auto item : bed_type_def->enum_labels) {
@@ -4287,6 +4378,7 @@ bool Sidebar::reset_bed_type_combox_choices(bool is_sidebar_init)
                 continue;
             }
             m_cur_combox_bed_types.emplace_back(BedType(index));//BedType //btPC =1
+            m_cur_combox_custom_plate_ids.emplace_back("");
             p->combo_printer_bed->AppendString(_L(item));
         }
     }
@@ -4296,8 +4388,16 @@ bool Sidebar::reset_bed_type_combox_choices(bool is_sidebar_init)
         for (auto item : bed_type_def->enum_labels) {
             index++;
             m_cur_combox_bed_types.emplace_back(BedType(index)); // BedType //btPC =1
+            m_cur_combox_custom_plate_ids.emplace_back("");
             p->combo_printer_bed->AppendString(_L(item));
         }
+    }
+    for (const auto &[pid, plate] : all_hw_plates) {
+        if (plate.vendor == "Bambu Lab")
+            continue;
+        m_cur_combox_bed_types.emplace_back(bed_type_from_name(plate.base_bed_type));
+        m_cur_combox_custom_plate_ids.emplace_back(pid);
+        p->combo_printer_bed->AppendString(wxString::FromUTF8(plate.name));
     }
     m_last_combo_bedtype_count = p->combo_printer_bed->GetCount();
     if (!is_sidebar_init) {
@@ -6129,6 +6229,14 @@ void Sidebar::on_bed_type_change(BedType bed_type)
 
     if (p->combo_printer_bed == nullptr)
         return;
+
+    int cur_sel = p->combo_printer_bed->GetSelection();
+    if (cur_sel >= 0 && size_t(cur_sel) < m_cur_combox_bed_types.size() &&
+        size_t(cur_sel) < m_cur_combox_custom_plate_ids.size() &&
+        !m_cur_combox_custom_plate_ids[size_t(cur_sel)].empty() &&
+        m_cur_combox_bed_types[size_t(cur_sel)] == bed_type) {
+        return;
+    }
 
     for (size_t i = 0; i < m_cur_combox_bed_types.size(); ++i) {
         if (m_cur_combox_bed_types[i] == bed_type) {
@@ -13476,8 +13584,13 @@ void Plater::priv::on_select_bed_type(wxCommandEvent &evt)
 
         if (new_bed_type != btCount) {
             BedType old_bed_type = proj_config.opt_enum<BedType>("curr_bed_type");
-            if (old_bed_type != new_bed_type) {
+            const std::string new_custom_plate_id = sidebar->get_cur_select_custom_plate_id();
+            const std::string old_custom_plate_id = proj_config.has("custom_bed_plate_id")
+                ? proj_config.opt_string("custom_bed_plate_id")
+                : std::string{};
+            if (old_bed_type != new_bed_type || old_custom_plate_id != new_custom_plate_id) {
                 proj_config.set_key_value("curr_bed_type", new ConfigOptionEnum<BedType>(new_bed_type));
+                proj_config.set_key_value("custom_bed_plate_id", new ConfigOptionString(new_custom_plate_id));
 
                 wxGetApp().plater()->update_project_dirty_from_presets();
 
@@ -13489,6 +13602,7 @@ void Plater::priv::on_select_bed_type(wxCommandEvent &evt)
                 // update app_config
                 AppConfig* app_config = wxGetApp().app_config;
                 app_config->set("curr_bed_type", std::to_string(int(new_bed_type)));
+                app_config->set("custom_bed_plate_id", new_custom_plate_id);
                 app_config->set_printer_setting(wxGetApp().preset_bundle->printers.get_selected_preset_name(),
                                                 "curr_bed_type", std::to_string(int(new_bed_type)));
 

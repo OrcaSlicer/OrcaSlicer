@@ -21,9 +21,11 @@
 #include <cstdint>
 #include <cmath>
 #include <ctime>
+#include <filesystem>
 #include <ios>
 #include <optional>
 #include <exception>
+#include "HardwareRegistry.hpp"
 #include <memory>
 #include <initializer_list>
 #include <map>
@@ -1133,6 +1135,14 @@ PresetsConfigSubstitutions PresetBundle::load_presets(AppConfig &config, Forward
         load_user_presets(DEFAULT_USER_FOLDER_NAME, substitution_rule, read_only);
     } else {
         load_user_presets(dir_user_presets, substitution_rule, read_only);
+    }
+    try {
+        const std::string user_dir_name = dir_user_presets.empty() ? DEFAULT_USER_FOLDER_NAME : dir_user_presets;
+        HardwareRegistry::global().load(
+            std::filesystem::path(Slic3r::resources_dir()) / "hardware",
+            std::filesystem::path(Slic3r::data_dir()) / "user" / user_dir_name / "hardware");
+    } catch (const std::exception &ex) {
+        BOOST_LOG_TRIVIAL(warning) << "HardwareRegistry load failed: " << ex.what();
     }
     if (errors != nullptr && errors->empty() && m_errors != 0)
         *errors = "Preset loading reported " + std::to_string(m_errors) + " error(s)";

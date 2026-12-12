@@ -18,6 +18,7 @@
 #include "GCode/WipePathHelpers.hpp"
 #include "GCodeReader.hpp"
 #include "GCodeWriter.hpp"
+#include "HardwareRegistry.hpp"
 #include "Point.hpp"
 #include "Line.hpp"
 #include "ObjectID.hpp"
@@ -3017,16 +3018,20 @@ void GCode::do_export(Print* print, const char* path, GCodeProcessorResult* resu
     m_processor.result().long_retraction_when_cut = activate_long_retraction_when_cut;
    
     {   //BBS:check bed and filament compatible
-        const ConfigOptionInts *bed_temp_opt = m_config.option<ConfigOptionInts>(get_bed_temp_1st_layer_key(m_config.curr_bed_type));
         std::vector<int> conflict_filament;
         for(auto extruder_id : m_initial_layer_extruders){
-            int cur_bed_temp = bed_temp_opt->get_at(extruder_id);
+            int cur_bed_temp = get_bed_temperature(extruder_id, true, m_config.curr_bed_type);
             if (cur_bed_temp == 0) {
                 conflict_filament.push_back(extruder_id);
             }
         }
 
-        m_processor.result().filament_printable_reuslt = FilamentPrintableResult(conflict_filament, bed_type_to_gcode_string(m_config.curr_bed_type));
+        std::string active_plate_label = bed_type_to_gcode_string(m_config.curr_bed_type);
+        if (!m_config.custom_bed_plate_id.value.empty()) {
+            if (auto custom_plate = HardwareRegistry::global().get_plate(m_config.custom_bed_plate_id.value))
+                active_plate_label = custom_plate->name;
+        }
+        m_processor.result().filament_printable_reuslt = FilamentPrintableResult(conflict_filament, active_plate_label);
     }
     // check gcode is valid in machine printabele area and multi_extruder printabele area
     int extruder_size = m_print->config().nozzle_diameter.values.size();
@@ -4041,6 +4046,19 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
         std::string first_layer_bed_temp_str;
         const ConfigOptionInts* first_bed_temp_opt = m_config.option<ConfigOptionInts>(get_bed_temp_1st_layer_key((BedType)curr_bed_type));
         const ConfigOptionInts* bed_temp_opt = m_config.option<ConfigOptionInts>(get_bed_temp_key((BedType)curr_bed_type));
+        ConfigOptionInts effective_first_bed_temps(*first_bed_temp_opt);
+        ConfigOptionInts effective_bed_temps(*bed_temp_opt);
+        if (!m_config.custom_bed_plate_id.value.empty()) {
+            const size_t n_fil = std::max({effective_first_bed_temps.values.size(),
+                                           effective_bed_temps.values.size(),
+                                           m_config.filament_type.values.size()});
+            effective_first_bed_temps.values.resize(n_fil);
+            effective_bed_temps.values.resize(n_fil);
+            for (size_t fi = 0; fi < n_fil; ++fi) {
+                effective_first_bed_temps.values[fi] = get_bed_temperature(int(fi), true, curr_bed_type);
+                effective_bed_temps.values[fi] = get_bed_temperature(int(fi), false, curr_bed_type);
+            }
+        }
         int target_bed_temp = 0;
         if (m_config.bed_temperature_formula == BedTempFormula::btfHighestTemp)
             target_bed_temp = get_highest_bed_temperature(true, print);
@@ -4048,9 +4066,11 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
             target_bed_temp = get_bed_temperature(initial_extruder_id, true, curr_bed_type);
 
         this->placeholder_parser().set("bbl_bed_temperature_gcode", new ConfigOptionBool(false));
-        this->placeholder_parser().set("bed_temperature_initial_layer", new ConfigOptionInts(*first_bed_temp_opt));
-        this->placeholder_parser().set("bed_temperature", new ConfigOptionInts(*bed_temp_opt));
+        this->placeholder_parser().set("bed_temperature_initial_layer", new ConfigOptionInts(effective_first_bed_temps));
+        this->placeholder_parser().set("bed_temperature", new ConfigOptionInts(effective_bed_temps));
         this->placeholder_parser().set("bed_temperature_initial_layer_single", new ConfigOptionInt(target_bed_temp));
+        this->placeholder_parser().set("curr_bed_plate", new ConfigOptionString(m_config.custom_bed_plate_id.value));
+        this->placeholder_parser().set("curr_hotend", new ConfigOptionString(m_config.custom_hotend_id.value));
         this->placeholder_parser().set("bed_temperature_initial_layer_vector", new ConfigOptionString());
         this->placeholder_parser().set("chamber_temperature", new ConfigOptionInts(m_config.chamber_temperature));
         this->placeholder_parser().set("overall_chamber_temperature", new ConfigOptionInt(max_chamber_temp));
@@ -4059,10 +4079,17 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
         this->placeholder_parser().set("min_vitrification_temperature", new ConfigOptionInt(min_temperature_vitrification));
 
         // SoftFever: support variables `first_layer_temperature` and `first_layer_bed_temperature`
-        this->placeholder_parser().set("first_layer_bed_temperature", new ConfigOptionInts(*first_bed_temp_opt));
+        this->placeholder_parser().set("first_layer_bed_temperature", new ConfigOptionInts(effective_first_bed_temps));
         this->placeholder_parser().set("first_layer_temperature", new ConfigOptionInts(m_config.nozzle_temperature_initial_layer));
         this->placeholder_parser().set("max_print_height",new ConfigOptionInt(m_config.printable_height));
-        this->placeholder_parser().set("z_offset", new ConfigOptionFloat(m_config.z_offset));
+        double effective_z_offset = m_config.z_offset.value;
+        if (!m_config.custom_bed_plate_id.value.empty() || !m_config.custom_hotend_id.value.empty()) {
+            if (auto hw_z = HardwareRegistry::global().resolve_combined_z_offset_mm(
+                    m_config.custom_bed_plate_id.value, m_config.custom_hotend_id.value)) {
+                effective_z_offset += *hw_z;
+            }
+        }
+        this->placeholder_parser().set("z_offset", new ConfigOptionFloat(effective_z_offset));
         this->placeholder_parser().set("model_name", new ConfigOptionString(print.get_model_name()));
         this->placeholder_parser().set("plate_number", new ConfigOptionString(print.get_plate_number_formatted()));
         this->placeholder_parser().set("plate_name", new ConfigOptionString(print.get_plate_name()));
@@ -5568,6 +5595,15 @@ void GCode::print_machine_envelope(GCodeOutputStream &file, Print &print)
 // BBS
 int GCode::get_bed_temperature(const int extruder_id, const bool is_first_layer, const BedType bed_type) const
 {
+    const std::string &custom_plate_id = m_config.custom_bed_plate_id.value;
+    if (!custom_plate_id.empty()) {
+        const std::string filament_type = m_config.filament_type.get_at(extruder_id);
+        const std::string override_json = m_config.custom_plate_bed_temps.get_at(extruder_id);
+        if (auto override_temp = HardwareRegistry::global().resolve_bed_temp_c(
+                custom_plate_id, filament_type, is_first_layer, override_json)) {
+            return *override_temp;
+        }
+    }
     std::string bed_temp_key = is_first_layer ? get_bed_temp_1st_layer_key(bed_type) : get_bed_temp_key(bed_type);
     const ConfigOptionInts* bed_temp_opt = m_config.option<ConfigOptionInts>(bed_temp_key);
     return bed_temp_opt->get_at(extruder_id);
