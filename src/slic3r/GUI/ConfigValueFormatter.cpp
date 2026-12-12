@@ -67,7 +67,7 @@ wxString get_full_label(const std::string& opt_key, const DynamicPrintConfig& co
         return _L("N/A");
 
     const ConfigOptionDef* opt = config.def()->get(pure_key);
-    return opt->full_label.empty() ? opt->label : opt->full_label;
+    return from_u8(opt->full_label.empty() ? opt->label : opt->full_label);
 }
 
 wxString get_string_value(const std::string& opt_key, const DynamicPrintConfig& config)
