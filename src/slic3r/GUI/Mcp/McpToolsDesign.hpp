@@ -269,7 +269,8 @@ nlohmann::json cad_feature_changes(const nlohmann::json& was, const nlohmann::js
 // std::runtime_error, leaving `f` as it was, for a field its card does not edit, a field bound to
 // an expression, a value of the wrong type, or one outside the card's range. A Text feature's
 // text_string, text_height and text_font are only written here; feature_edit outlines the text again.
-void cad_apply_feature_fields(CadFeature& f, const nlohmann::json& fields);
+// A 3D curve's points are written from `modeling_origin`.
+void cad_apply_feature_fields(CadFeature& f, const nlohmann::json& fields, const Vec3d& modeling_origin = Vec3d::Zero());
 
 // The model as it stood just before features[feature]: the history before it (CadDocument::history_before())
 // rebuilt, as a card that edits a feature lists the bodies there (DesignPanel::populate_body_choices()).
@@ -304,7 +305,7 @@ std::vector<int> cad_commit_to_plate_replace(const nlohmann::json& replace, cons
 nlohmann::json cad_sketch_describe(const CadDocument& doc, const DesignSketchTool& tool, int sketch);
 
 // The Design commands that work on the open sketch alone, run on `tool`'s session: sketch_draw,
-// sketch_fillet, sketch_chamfer, sketch_trim, sketch_extend, sketch_offset, sketch_mirror,
+// sketch_fillet, sketch_chamfer, sketch_trim, sketch_extend, sketch_split, sketch_offset, sketch_mirror,
 // sketch_transform, sketch_pattern, sketch_constrain, sketch_dimension, sketch_list_constraints (the
 // open sketch's), sketch_delete_constraint and sketch_insert_svg (an SVG file's outlines, scaled and moved, as Insert
 // SVG adds them to a sketch). Each runs the sketch tool's own step for the button or gesture it
@@ -312,6 +313,10 @@ nlohmann::json cad_sketch_describe(const CadDocument& doc, const DesignSketchToo
 // the reason, leaving the sketch as it was; sketch_draw, whose tools can still refuse an item while
 // drawing it, puts the sketch back as it was before the call when one does. Needs no Design panel.
 nlohmann::json cad_sketch_call(DesignSketchTool& tool, const std::string& name, const nlohmann::json& params);
+
+// sketch_set_grid_snap on `tool`: params.enabled (boolean) and, left out to keep the step the tool has, params.step (a
+// number > 0, mm). Reply {ok, grid_snap, step, changed}. Throws std::runtime_error for anything else, changing nothing.
+nlohmann::json cad_grid_snap(DesignSketchTool& tool, const nlohmann::json& params);
 
 // sketch_project with a sketch open: the edges of body params.source_body of `doc` (-1, the default, the last body)
 // that a Project feature takes, params.edges, else those of params.face, else all of them, projected onto the open
@@ -384,6 +389,17 @@ nlohmann::json cad_body_describe(const CadDocument& doc, const nlohmann::json& p
 // faces, the gap between them. Throws std::runtime_error naming the ref that does not resolve.
 nlohmann::json cad_measure(const CadDocument& doc, const nlohmann::json& params);
 
+// body_print_check's reply for body params.body of `doc`: a read-only report of the body's mesh as a printable
+// part, its height and footprint, the area flat on the bed, the area of the down-facing faces that overhang by
+// more than params.overhang_angle (default 45) degrees from vertical and the levels that area gathers on;
+// `placement` is where the body is shown (body_place); params.rotate ([rx, ry, rz], degrees) then turns the copy
+// about its bounding-box centre. The document is not changed. Throws std::runtime_error.
+nlohmann::json cad_print_check(const CadDocument& doc, const nlohmann::json& params, const Transform3d& placement = Transform3d::Identity());
+
+// A boolean argument of a command: params[name] when given (anything but true or false is refused with
+// std::runtime_error), else `fallback`. The view commands (design_show_dimensions, sketch_show_dimension_names) take one.
+bool cad_flag_arg(const nlohmann::json& params, const char* name, const char* command, bool fallback);
+
 // Where a hole command drills: `plane` from params.plane (a face gives the Hole card's inward plane),
 // `target_body` the body (a face plane's own body, else params.body, else -1 for the kernel's last
 // body), and the reply's {body, x, y}: params.x and params.y, or params.at (a world point, or a
@@ -405,7 +421,7 @@ std::function<int(const std::string& name)> cad_datum_plane(CadDocument& doc, co
 // custom params.diameter and params.pitch; diameter, pitch and depth override it, and length
 // defaults to the face's. `resolved` receives what the call will build: designation (null when
 // custom), internal, diameter, pitch, depth, length, x, y and the frame.
-// sweep: committed sketch params.sketch along params.path, a sketch or a helix.
+// sweep: committed sketch params.sketch along params.path, a sketch (a 3D curve is one) or a helix.
 // loft: through the sketches params.profiles, in order, params.ruled.
 // split: body params.body with params.plane, moved params.offset along its normal and turned over
 // by params.flip (a Cut feature), or along the plane of params.face (of params.face_body); it keeps
@@ -438,5 +454,34 @@ std::function<int(const std::string& name)> cad_thicken(CadDocument& doc, const 
 std::function<int(const std::string& name)> cad_pattern(CadDocument& doc, const nlohmann::json& params);
 std::function<int(const std::string& name)> cad_align(CadDocument& doc, const nlohmann::json& params);
 std::function<int(const std::string& name)> cad_dressup(CadDocument& doc, const nlohmann::json& params, bool chamfer);
+
+// The sheet-metal commands, one per `command`: design_sheet_rule (the sheet rule the sheet features bend by),
+// solid_sheet_base and solid_sheet_contour (a flange from a committed sketch), solid_sheet_flange (an edge flange on
+// picked edges), solid_sheet_hem (a hem on one edge), solid_sheet_unfold and solid_sheet_refold. Like cad_dressup()
+// it checks every argument and returns the call that adds the feature, without rebuilding. Throws std::runtime_error.
+std::function<int(const std::string& name)> cad_sheet(CadDocument& doc, const std::string& command, const nlohmann::json& params);
+
+// construct_curve_3d: a free 3D polyline or spline through params.points ([x, y, z] triples, used as given), a sweep
+// path. Like cad_sheet() it checks every argument and returns the call that adds the feature, without rebuilding.
+// Throws std::runtime_error.
+std::function<int(const std::string& name)> cad_curve_3d(CadDocument& doc, const nlohmann::json& params);
+// The [[x, y, z], ...] of construct_curve_3d and of a 3D curve's card, written from `origin`, as world points.
+// Throws std::runtime_error for anything but two or more distinct points.
+std::vector<Vec3d> curve_points(const nlohmann::json& given, const Vec3d& origin);
+
+// sketch_name_dimension {sketch, index, name}: names one of a committed sketch's dimensions, an entry of its
+// entity_constraints, so that feature_set_expression can drive it as "dim:<name>"; `name` "" takes the name off
+// again. Like cad_curve_3d() it checks every argument and returns the call that makes the change, without
+// rebuilding. Throws std::runtime_error.
+std::function<void()> cad_name_dimension(CadDocument& doc, const nlohmann::json& params);
+
+// The constraints of committed sketch `sketch` as sketch_list_constraints writes them, each item's "name" where the
+// sketch names that constraint and its "expr" where a binding drives it as "dim:<index>".
+nlohmann::json cad_committed_constraints(const CadFeature& sketch);
+
+// `field` as feature_set_expression takes it, a dimension's name written "dim:<name>" turned into the "dim:<index>"
+// form expr holds; any other field is returned unchanged. Throws std::runtime_error for a "dim:<name>" that names no
+// dimension of `f`.
+std::string cad_dimension_field(const CadFeature& f, const std::string& field);
 
 }}} // namespace Slic3r::GUI::Mcp

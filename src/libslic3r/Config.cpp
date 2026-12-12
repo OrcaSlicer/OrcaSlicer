@@ -612,6 +612,9 @@ bool ConfigBase::set_deserialize_nothrow(const t_config_option_key &opt_key_src,
             substitutions_ctxt.unrecogized_keys.push_back(opt_key_src);
         return true;
     }
+    // Orca: Bambu Studio's Global monotonic line is Monotonic line with global fill.
+    if (value_src == "globalmonotonicline" && (opt_key == "top_surface_pattern" || opt_key == "bottom_surface_pattern"))
+        this->set_deserialize_raw(opt_key == "top_surface_pattern" ? "top_surface_global_fill" : "bottom_surface_global_fill", "1", substitutions_ctxt, append);
     return this->set_deserialize_raw(opt_key, value, substitutions_ctxt, append);
 }
 
