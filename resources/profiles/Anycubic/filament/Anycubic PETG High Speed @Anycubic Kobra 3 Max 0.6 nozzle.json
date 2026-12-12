@@ -16,7 +16,7 @@
 		"18"
 	],
 	"nozzle_temperature": [
-		"225"
+		"230"
 	],
 	"compatible_printers": [
 		"Anycubic Kobra 3 Max 0.6 nozzle"
@@ -41,9 +41,6 @@
 	],
 	"additional_cooling_fan_speed": [
 		"0"
-	],
-	"bed_type": [
-		"High Temp Plate"
 	],
 	"chamber_temperature": [
 		"0"
@@ -235,7 +232,7 @@
 		"0"
 	],
 	"nozzle_temperature_initial_layer": [
-		"235"
+		"240"
 	],
 	"nozzle_temperature_range_high": [
 		"270"
@@ -287,23 +284,5 @@
 	],
 	"textured_plate_temp_initial_layer": [
 		"75"
-	],
-	"fan_max_speed_HS": [
-		"100"
-	],
-	"fan_min_speed_HS": [
-		"100"
-	],
-	"nozzle_temperature_BRASS": [
-		"230"
-	],
-	"nozzle_temperature_HS": [
-		"240"
-	],
-	"nozzle_temperature_initial_layer_BRASS": [
-		"240"
-	],
-	"nozzle_temperature_initial_layer_HS": [
-		"240"
 	]
 }

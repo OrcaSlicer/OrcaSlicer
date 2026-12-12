@@ -1,7 +1,7 @@
 {
 	"type": "filament",
 	"name": "Anycubic PETG High Speed @Anycubic Kobra 3 Max V2 0.6 nozzle",
-	"inherits": "Anycubic PETG @Anycubic Kobra 3 Max V2 0.4 nozzle",
+	"inherits": "Anycubic PETG High Speed @Anycubic Kobra 3 Max V2 0.4 nozzle",
 	"from": "system",
 	"setting_id": "2frUjDb8ip4coyqo",
 	"filament_id": "OFGeTEUv",
@@ -88,7 +88,7 @@
 		"250"
 	],
 	"nozzle_temperature_range_low": [
-		"230"
+		"220"
 	],
 	"overhang_fan_threshold": [
 		"50%"
@@ -105,19 +105,28 @@
 	"filament_max_volumetric_speed": [
 		"18"
 	],
-	"fan_max_speed_BRASS": [
-		"100"
-	],
-	"fan_max_speed_HS": [
-		"90"
-	],
-	"fan_min_speed_BRASS": [
-		"60"
-	],
 	"supertack_plate_temp": [
 		"35"
 	],
 	"supertack_plate_temp_initial_layer": [
 		"35"
+	],
+	"fan_max_speed": [
+		"90"
+	],
+	"fan_cooling_layer_time": [
+		"20"
+	],
+	"nozzle_temperature_initial_layer": [
+		"235"
+	],
+	"fan_min_speed": [
+		"50"
+	],
+	"slow_down_layer_time": [
+		"10"
+	],
+	"nozzle_temperature": [
+		"225"
 	]
 }
