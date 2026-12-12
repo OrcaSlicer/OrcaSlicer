@@ -73,19 +73,22 @@ public:
     {
         wxAuiDefaultDockArt::DrawCaption(dc, window, text, rect, pane);
 
+#ifndef __LINUX__ // dragging titlebar not allowed on linux. so dots not needed
+        const int g  = window->FromDIP(8); // gap
+        const int r  = window->FromDIP(2); // radius
+        const int cx = rect.x + rect.width  / 2;
+        const int cy = rect.y + rect.height / 2;
+
+        // the base call draws the text at x + 3 and leaves the caption font selected
+        const int text_end = rect.x + window->FromDIP(3) + dc.GetTextExtent(text).x;
+        if (text_end + g > cx - g - r)
+            return; // title would reach the dots
+
         const bool is_dark = wxGetApp().dark_mode();
         dc.SetBrush(wxBrush(wxColour(is_dark ? "#787878" : "#999999")));
         dc.SetPen(*wxTRANSPARENT_PEN);
-
-#ifndef __LINUX__ // dragging titlebar not allowed on linux. so dots not needed
-        const int cx  = rect.x + rect.width  / 2;
-        const int cy  = rect.y + rect.height / 2;
-
-        int g = window->FromDIP(8); // gap
-        int r = window->FromDIP(2); // radius
-
         for (int i = -1; i <= 1; i++)
-             dc.DrawCircle(cx + i * g, cy, r);
+            dc.DrawCircle(cx + i * g, cy, r);
 #endif
     }
 };
