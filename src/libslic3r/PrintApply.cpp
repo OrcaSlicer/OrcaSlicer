@@ -7,6 +7,7 @@
 #include "Point.hpp"
 #include "Polygon.hpp"
 #include "Print.hpp"
+#include "PrintConfigOverrides.hpp"
 #include "BeltTransform.hpp"
 #include "FilamentMixer.hpp"
 #include "Slicing.hpp"
@@ -1359,6 +1360,12 @@ Print::ApplyStatus Print::apply(const Model &model, DynamicPrintConfig new_full_
 #ifdef _DEBUG
     check_model_ids_validity(model);
 #endif /* _DEBUG */
+
+    // Install-level overrides (OrcaSlicer.conf, "print_config_overrides") are forced here: this is
+    // the last moment at which the configuration is still a copy of what the presets, the plate and
+    // the loaded project decided, and every slicing path - the editor, `--slice` and the calibration
+    // wizards - reaches the core through this function.
+    apply_global_config_overrides(new_full_config);
 
     //BBS: add more logs
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(", Line %1%: enter")%__LINE__;
