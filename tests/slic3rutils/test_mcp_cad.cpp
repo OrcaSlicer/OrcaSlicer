@@ -6761,3 +6761,98 @@ TEST_CASE("the commands that change what the app shows are not read-only", "[Mcp
         CHECK_FALSE(command_of(catalog, name).read_only);
     }
 }
+
+// --- A circle's or an arc's size has one dimension ---------------------------------------------
+
+namespace {
+
+// What sketch_set_value does with `entity` selected: the value field's apply_dimension.
+void type_value(GUI::DesignSketchTool& tool, int entity, double value)
+{
+    REQUIRE(tool.select_indices({entity}));
+    tool.apply_dimension(value);
+}
+
+// The radius and diameter constraints of the sketch, which all drive the one size of their entity.
+std::vector<SketchEntityConstraintDef> sizes(const GUI::DesignSketchTool& tool)
+{
+    std::vector<SketchEntityConstraintDef> out;
+    for (const SketchEntityConstraintDef& c : tool.constraints())
+        if (c.type == SketchConstraintType::Radius || c.type == SketchConstraintType::Diameter) out.push_back(c);
+    return out;
+}
+
+void check_size(const GUI::DesignSketchTool& tool, SketchConstraintType type, double value, double radius)
+{
+    const std::vector<SketchEntityConstraintDef> found = sizes(tool);
+    REQUIRE(found.size() == 1);
+    CHECK(found[0].type == type);
+    CHECK_THAT(found[0].value, WithinAbs(value, 1e-9));
+    CHECK_THAT(tool.entities()[0].radius, WithinAbs(radius, 1e-6));
+    CHECK(tool.solve_ok());
+}
+
+} // namespace
+
+TEST_CASE("a typed value replaces the diameter sketch_dimension gave a circle", "[Mcp][CAD]")
+{
+    GUI::DesignSketchTool tool;
+    begin_sketch(tool);
+    sketch(tool, "sketch_draw", {{"type", "circle_center"}, {"center", {20, 10}}, {"radius", 3}});
+    sketch(tool, "sketch_dimension", {{"type", "diameter"}, {"entities", {0}}, {"value", 6}});
+    type_value(tool, 0, 8);
+    check_size(tool, SketchConstraintType::Diameter, 8, 4);
+}
+
+TEST_CASE("a typed value replaces the radius sketch_dimension gave an arc", "[Mcp][CAD]")
+{
+    GUI::DesignSketchTool tool;
+    begin_sketch(tool);
+    sketch(tool, "sketch_draw", {{"type", "arc_center"}, {"center", {0, 0}}, {"radius", 5}, {"start_angle_deg", 0}, {"end_angle_deg", 90}});
+    sketch(tool, "sketch_dimension", {{"type", "radius"}, {"entities", {0}}, {"value", 5}});
+    type_value(tool, 0, 7);
+    check_size(tool, SketchConstraintType::Radius, 7, 7);
+}
+
+TEST_CASE("a diameter typed on a circle that has a radius changes the radius", "[Mcp][CAD]")
+{
+    // The dimension keeps its kind, so a name or an expression on it still means what it meant.
+    GUI::DesignSketchTool tool;
+    begin_sketch(tool);
+    sketch(tool, "sketch_draw", {{"type", "circle_center"}, {"center", {0, 0}}, {"radius", 3}});
+    sketch(tool, "sketch_dimension", {{"type", "radius"}, {"entities", {0}}, {"value", 3}});
+    type_value(tool, 0, 8);
+    check_size(tool, SketchConstraintType::Radius, 4, 4);
+}
+
+TEST_CASE("sketch_dimension after a typed value adds no second size", "[Mcp][CAD]")
+{
+    GUI::DesignSketchTool tool;
+    begin_sketch(tool);
+    sketch(tool, "sketch_draw", {{"type", "circle_center"}, {"center", {0, 0}}, {"radius", 3}});
+    type_value(tool, 0, 8);
+    CHECK_THROWS(sketch(tool, "sketch_dimension", {{"type", "diameter"}, {"entities", {0}}, {"value", 9}}));
+    check_size(tool, SketchConstraintType::Diameter, 8, 4);
+}
+
+TEST_CASE("a typed value leaves one size on a sketch saved with two", "[Mcp][CAD]")
+{
+    // What the fault left in a document: the 6 mm diameter and the typed 8 mm one beside it.
+    SketchEntity e;
+    e.type   = SketchEntity::Type::Circle;
+    e.center = e.p0 = Vec2d(0, 0);
+    e.radius = 4;
+    SketchEntityConstraintDef old_size;
+    old_size.type  = SketchConstraintType::Diameter;
+    old_size.ea    = 0;
+    old_size.ra    = SketchPointRole::Center;
+    old_size.value = 6;
+    SketchEntityConstraintDef typed = old_size;
+    typed.ra    = SketchPointRole::P0;
+    typed.value = 8;
+
+    GUI::DesignSketchTool tool;
+    tool.begin_edit({e}, {old_size, typed}, SketchPlane::XY());
+    type_value(tool, 0, 10);
+    check_size(tool, SketchConstraintType::Diameter, 10, 5);
+}
