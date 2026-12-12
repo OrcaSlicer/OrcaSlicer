@@ -1327,7 +1327,7 @@ static void randomize_placement(std::vector<Item> &shapes, const std::vector<Ite
         for (const Item &r : regions)
             obstacles.push_back(&r);
         for (const Item &f : fixed)
-            if (f.binId() == bed_id)
+            if (std::max(f.binId(), 0) == bed_id) // the packer puts fixed items given no bed on the first
                 obstacles.push_back(&f);
         auto fits = [&](const Item &cand, const std::vector<Item> &placed) {
             return item_in_bin(cand, bin) &&
@@ -1444,13 +1444,17 @@ void _arrange(
         }
     }
 
+    // The pile's final alignment moves the fixed items along with it (libnest2d holds them by
+    // reference), while the objects they stand for stay where they are, so the random placement has
+    // to keep clear of where they were before arranging.
+    const std::vector<Item> fixed_in_place = params.placement != ArrangePlacement::Packed ? excludes : std::vector<Item>{};
     arranger(inp.begin(), inp.end());
     // Random spots would break the print order of sequential and belt prints, and could take tall
     // objects back over a compacted prime tower.
     if (params.placement != ArrangePlacement::Packed && !params.is_seq_print && !params.is_belt && !tall_beside_compacted_tower) {
         std::vector<Item> regions = arranger.config().m_excluded_regions;
         regions.insert(regions.end(), arranger.config().m_nonprefered_regions.begin(), arranger.config().m_nonprefered_regions.end());
-        randomize_placement(shapes, excludes, regions, corrected_bin, params, stopfn);
+        randomize_placement(shapes, fixed_in_place, regions, corrected_bin, params, stopfn);
     }
     for (Item &itm : inp) itm.inflation(0);
 }
