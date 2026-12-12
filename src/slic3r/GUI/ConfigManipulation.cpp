@@ -641,7 +641,7 @@ void ConfigManipulation::update_print_fff_config(DynamicPrintConfig* config, con
     if (config->opt_bool("enable_support")) {
         auto   support_type = config->opt_enum<SupportType>("support_type");
         auto   support_style = config->opt_enum<SupportMaterialStyle>("support_style");
-        std::set<int> enum_set_normal = { smsDefault, smsGrid, smsSnug };
+        std::set<int> enum_set_normal = { smsDefault, smsGrid, smsSnug, smsPerforated };
         std::set<int> enum_set_tree   = { smsDefault, smsTreeSlim, smsTreeStrong, smsTreeHybrid, smsTreeOrganic };
         auto &           set             = is_tree(support_type) ? enum_set_tree : enum_set_normal;
         if (set.find(support_style) == set.end()) {
@@ -1146,6 +1146,11 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, in
     // as they rely on the support layers being the same as the object layers to determine where to place branches.
     toggle_line("independent_support_layer_height", have_support_material && !support_is_organic, -1,
                 !have_support_material ? support_reason : _L("Independent support layer height is unavailable for organic tree supports."));
+
+    // Perforated stub geometry only applies to the Perforated style.
+    const bool support_is_perforated = have_support_material && support_style == smsPerforated;
+    for (auto el : {"perforation_stub_length", "perforation_gap_length", "perforation_neck_width", "perforation_row_pitch"})
+        toggle_line(el, support_is_perforated, -1, _L("Select the Perforated support style to edit this setting."));
 
     toggle_field("tree_support_brim_width", support_is_tree && !config->opt_bool("tree_support_auto_brim"), -1,
                  _L("Enable tree supports and turn off automatic brim width to edit the tree support brim width."));

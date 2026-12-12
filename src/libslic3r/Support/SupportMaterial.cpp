@@ -12,6 +12,7 @@
 #include "libslic3r/Support/SupportLayer.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "SupportCommon.hpp"
+#include "SupportPerforation.hpp"
 #include "BeltFloorContext.hpp"
 #include "Geometry.hpp"
 #include "Point.hpp"
@@ -694,7 +695,8 @@ Polygons collect_slices_outer(const Layer &layer)
 
 struct SupportGridParams {
     SupportGridParams(const PrintObjectConfig &object_config, const Flow &support_material_flow) :
-        style(object_config.support_style.value),
+        // Perforated supports reuse the grid base until their own extraction path exists.
+        style(object_config.support_style.value == smsPerforated ? smsGrid : object_config.support_style.value),
         grid_resolution(object_config.support_base_pattern_spacing.value + support_material_flow.spacing()),
         support_angle(Geometry::deg2rad(object_config.support_angle.value)),
         extrusion_width(support_material_flow.spacing()),
@@ -2015,6 +2017,13 @@ static inline void fill_contact_layer(
 #endif // SLIC3R_DEBUG
             );
     }
+
+    // The top interface only touches the object at the breakaway stubs; the gaps between them stay empty.
+    if (object_config.support_style.value == smsPerforated)
+        new_layer.polygons = perforate_contact(new_layer.polygons, { object_config.perforation_stub_length.value,
+                                                                     object_config.perforation_gap_length.value,
+                                                                     object_config.perforation_neck_width.value,
+                                                                     object_config.perforation_row_pitch.value });
 
 #ifdef SLIC3R_DEBUG
     SVG::export_expolygons(debug_out_path("support-top-contacts-final0-run%d-layer%d-z%f.svg", iRun, layer_id, layer.print_z),
