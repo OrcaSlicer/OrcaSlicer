@@ -708,7 +708,8 @@ named after the rung, runs `recover()` and goes on to the next rung.
   outline and a click on the line, rounded to a whole pixel, can land just outside the block. They require the
   exact edge or face id (`plane_face`, `plane_face_body`), the Hole's plane normal and origin to 1e-6 and
   `hole_x`/`hole_y` 0; clicks on a hidden body leave `selection` `none`.
-  surface_revolve_flip: the Flip toggle reads `checked` and the one SurfaceRevolve has `flip` true.
+  surface_revolve_flip: the Flip toggle reads `checked` and the one SurfaceRevolve has `flip` true and the sketch's
+  only centerline as its `revolve_axis_entity`.
 - design_view: the `design` block of `view_set`'s reply (section `on`/`z`/`keep` exactly, `z` at the body's
   middle to 1e-6, each of four switches true then false); refusal texts; the section stays off after refused
   calls; `sketch_normal` looks along the XZ normal (cosine ≥ 0.999).

@@ -12282,9 +12282,10 @@ template<class C> void DesignPanel::fill_revolve_axes(C* combo, std::vector<int>
             ents.push_back(i);
         }
     }
-    if (entity == -2)   // fresh revolve
+    const bool fresh = entity == -2;
+    if (fresh)
         entity = has_sketch ? default_revolve_axis_entity(m_doc.features[sketch_ref].entities) : -1;
-    int sel = axis == 1 ? 1 : 0;
+    int sel = fresh ? wxNOT_FOUND : axis == 1 ? 1 : 0;   // a fresh list shows no axis until one is chosen
     for (int k = 0; k < int(ents.size()); ++k)
         if (ents[k] == entity) sel = 2 + k;
     combo->SetSelection(sel);
@@ -12441,8 +12442,9 @@ bool DesignPanel::sketch_take_pick(int feat, int entity)
     }
     ref = feat;
     fill_revolve_axes(ax, ents, ref, 0, -2);
-    (surf ? m_surf_revolve_axis_chosen : m_revolve_axis_chosen) = false;
-    m_armed_slot = as;   // the axis is the next reference to give
+    const bool chosen = ax->GetSelection() >= 2;   // the sketch's lone centerline
+    (surf ? m_surf_revolve_axis_chosen : m_revolve_axis_chosen) = chosen;
+    m_armed_slot = chosen ? nullptr : as;   // else the axis is the next reference to give
     return true;
 }
 
@@ -13833,10 +13835,11 @@ void DesignPanel::open_tool(Tool t)
 
     // a fresh Revolve starts on the one reference still open: the axis, when the sketch holds no lone centerline to take
     if (t == Tool::Revolve || t == Tool::SurfaceRevolve) {
-        const bool fresh = m_edit_index < 0;
-        (t == Tool::Revolve ? m_revolve_axis_chosen : m_surf_revolve_axis_chosen) = !fresh;
+        const bool sketch = (t == Tool::Revolve ? m_revolve_sketch_ref : m_surf_revolve_sketch_ref) >= 0;
+        const bool chosen = m_edit_index >= 0 || (sketch && (t == Tool::Revolve ? m_revolve_axis : m_surf_revolve_axis)->GetSelection() >= 2);
+        (t == Tool::Revolve ? m_revolve_axis_chosen : m_surf_revolve_axis_chosen) = chosen;
         m_armed_slot = nullptr;
-        if (fresh) arm_slot(t == Tool::Revolve ? m_revolve_axis_slot : m_surf_revolve_axis_slot);
+        if (!chosen) arm_slot(t == Tool::Revolve ? m_revolve_axis_slot : m_surf_revolve_axis_slot);
     }
     sync_slots();
 
