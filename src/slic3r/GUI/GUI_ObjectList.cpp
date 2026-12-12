@@ -440,6 +440,7 @@ void ObjectList::create_objects_ctrl()
     m_columns_width[colFilament] = 5;
     m_columns_width[colSupportPaint] = 3;
     m_columns_width[colSinking] = 3;
+    m_columns_width[colLock] = 3;
     m_columns_width[colColorPaint] = 3;
     m_columns_width[colEditing] = 3;
 
@@ -497,6 +498,9 @@ void ObjectList::create_objects_ctrl()
     AppendBitmapColumn(" ", colColorPaint, wxOSX ? wxDATAVIEW_CELL_EDITABLE : wxDATAVIEW_CELL_INERT, m_columns_width[colColorPaint] * em,
         wxALIGN_CENTER_HORIZONTAL, 0);
     AppendBitmapColumn(" ", colSinking, wxOSX ? wxDATAVIEW_CELL_EDITABLE : wxDATAVIEW_CELL_INERT, m_columns_width[colSinking] * em,
+        wxALIGN_CENTER_HORIZONTAL, 0);
+    // column PositionLock (Icon) of the view control:
+    AppendBitmapColumn(" ", colLock, wxOSX ? wxDATAVIEW_CELL_EDITABLE : wxDATAVIEW_CELL_INERT, m_columns_width[colLock] * em,
         wxALIGN_CENTER_HORIZONTAL, 0);
 
     // column ItemEditing of the view control:
@@ -748,6 +752,11 @@ wxString ObjectList::get_tooltip_for_item(const wxPoint& pt, const wxDataViewIte
     else if (col->GetModelColumn() == (unsigned int)colSinking) {
         if (node->HasSinking())
             tooltip = _(L("Click the icon to shift this object to the bed"));
+    }
+    else if (col->GetModelColumn() == (unsigned int)colLock) {
+        if (node->GetType() & itObject)
+            tooltip = node->IsPositionLocked() ? _L("Position locked: the object can't be moved, rotated or scaled. Click the icon to unlock it") :
+                                                 _L("Click the icon to lock the position of the object");
     }
     else if (col->GetModelColumn() == (unsigned int)colName && (pt.x >= 2 * wxGetApp().em_unit() && pt.x <= 4 * wxGetApp().em_unit()))
     {
@@ -1679,6 +1688,8 @@ void ObjectList::list_manipulation(const wxPoint& mouse_pos, bool evt_context_me
                 notify_instance_updated(obj_idx);
             }
         }
+        else if (col_num == colLock)
+            toggle_position_lock(item);
         else if (col_num == colEditing) {
             //show_context_menu(evt_context_menu);
             int obj_idx, vol_idx;
@@ -4412,6 +4423,8 @@ void ObjectList::update_info_items(size_t obj_idx, wxDataViewItemArray *selectio
         }
     }
 
+    m_objects_model->SetPositionLockState(model_object->position_locked, item_obj, color_mode_changed);
+
     {
         bool shows = this->GetColumn(colSupportPaint)->IsShown();
         bool should_show = false;
@@ -6586,6 +6599,8 @@ void ObjectList::instances_to_separated_object(const int obj_idx, const std::set
 
     // create new object from selected instance
     ModelObject* model_object = (*m_objects)[obj_idx]->get_model()->add_object(*(*m_objects)[obj_idx]);
+    // The separated object is one to place; the object it leaves keeps its lock.
+    model_object->position_locked = false;
     for (int inst_idx = int(model_object->instances.size()) - 1; inst_idx >= 0; inst_idx--)
     {
         if (find(inst_idxs.begin(), inst_idxs.end(), inst_idx) != inst_idxs.end())
@@ -6619,6 +6634,7 @@ void ObjectList::instances_to_separated_objects(const int obj_idx)
     {
         // create new object from initial
         ModelObject* object = (*m_objects)[obj_idx]->get_model()->add_object(*(*m_objects)[obj_idx]);
+        object->position_locked = false;
         for (int inst_idx = object->instances.size() - 1; inst_idx >= 0; inst_idx--)
         {
             if (inst_idx == i)
@@ -7128,6 +7144,10 @@ void ObjectList::OnEditingStarted(wxDataViewEvent &event)
         update_info_items(obj_idx);
         notify_instance_updated(obj_idx);
     }
+    else if (col == colLock) {
+        toggle_position_lock(item);
+        return;
+    }
     else if (col == colEditing) {
         //show_context_menu(evt_context_menu);
         int obj_idx, vol_idx;
@@ -7627,6 +7647,43 @@ void ObjectList::toggle_printable_state()
     // update scene
     wxGetApp().plater()->update();
     wxGetApp().plater()->reload_paint_after_background_process_apply();
+}
+
+void ObjectList::update_position_lock_state(int obj_idx)
+{
+    if (obj_idx >= 0 && obj_idx < int(m_objects->size()))
+        update_info_items(size_t(obj_idx));
+}
+
+void ObjectList::toggle_position_lock(const wxDataViewItem& clicked)
+{
+    const auto is_object_row = [this](const wxDataViewItem& item) { return (m_objects_model->GetItemType(item) & (itObject | itInstance)) != 0; };
+
+    wxDataViewItemArray sels;
+    GetSelections(sels);
+    // A click on the cell of a row outside the selection is for that row alone: not every platform selects it first.
+    if (clicked.IsOk() && sels.Index(clicked) == wxNOT_FOUND) {
+        sels.Clear();
+        sels.Add(clicked);
+    }
+
+    Ops::SetPositionLockedArgs args;
+    for (const wxDataViewItem& item : sels) {
+        if (!is_object_row(item))
+            return;
+        args.targets.objects.push_back(m_objects_model->GetObjectIdByItem(item));
+    }
+    if (args.targets.objects.empty())
+        return;
+
+    // The lock is shared by all instances of an object. The clicked row's lock flips, and the rows selected with it
+    // follow; without one, all unlock only when all are locked.
+    if (clicked.IsOk())
+        args.locked = !object(m_objects_model->GetObjectIdByItem(clicked))->position_locked;
+    else
+        args.locked = !std::all_of(args.targets.objects.begin(), args.targets.objects.end(),
+                                   [this](int obj_idx) { return object(obj_idx)->position_locked; });
+    Ops::set_objects_position_locked(args);
 }
 
 void ObjectList::toggle_auto_drop()

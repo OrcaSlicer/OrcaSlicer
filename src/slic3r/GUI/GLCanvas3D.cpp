@@ -3910,6 +3910,9 @@ std::vector<int> GLCanvas3D::load_object(const Model& model, int obj_idx)
 
 void GLCanvas3D::mirror_selection(Axis axis)
 {
+    // No undo step for a selection whose position is locked, which Selection::mirror() leaves as it is.
+    if (m_selection.is_position_locked())
+        return;
     TransformationType transformation_type;
     //transformation_type.set_world();
     transformation_type.set_relative();
@@ -4960,7 +4963,8 @@ bool GLCanvas3D::handle_shortcut(const KeyChord& chord)
     const bool painting = dynamic_cast<GLGizmoPainterBase*>(m_gizmos.get_current()) != nullptr;
     const bool can_edit = m_canvas_type == CanvasView3D || m_canvas_type == CanvasAssembleView;
     auto edit_selection = [this](SelectionEdit::Kind kind, const Vec3d& direction) {
-        if (!m_gizmos.is_enabled() || m_selection.is_empty() || m_canvas_type == CanvasAssembleView)
+        // A locked selection is not edited, so that finishing the edit adds no empty undo step.
+        if (!m_gizmos.is_enabled() || m_selection.is_empty() || m_canvas_type == CanvasAssembleView || m_selection.is_position_locked())
             return false;
         m_selection_edit.kind      = kind;
         m_selection_edit.key       = m_key_down.code;
@@ -6049,7 +6053,9 @@ void GLCanvas3D::on_mouse(wxMouseEvent& evt)
                         volume_bbox.offset(1.0);
                         const bool is_cut_connector_selected = m_selection.is_any_connector();
                         const Vec3d scene_position = _mouse_to_3d(pos);
-                        if ((!any_gizmo_active || !evt.CmdDown()) && volume_bbox.contains(scene_position) && !is_cut_connector_selected) {
+                        m_mouse.drag.on_locked_selection = m_selection.is_move_locked() && m_selection.contains_volume(volume_idx);
+                        if ((!any_gizmo_active || !evt.CmdDown()) && volume_bbox.contains(scene_position) && !is_cut_connector_selected &&
+                            !m_mouse.drag.on_locked_selection) {
                             m_volumes.volumes[volume_idx]->hover = GLVolume::HS_None;
                             // The dragging operation is initiated.
                             m_mouse.drag.move_volume_idx = volume_idx;
@@ -6164,7 +6170,7 @@ void GLCanvas3D::on_mouse(wxMouseEvent& evt)
             // if dragging over blank area with left button or other button mapped to rotate, then rotate
             bool middle_or_right_button_used_as_rotate = (evt.MiddleIsDown() && button_mappings[MouseButton::Middle] == MouseAction::Rotation) ||
                                                          (evt.RightIsDown() && button_mappings[MouseButton::Right] == MouseAction::Rotation);         
-            if ((any_gizmo_active || middle_or_right_button_used_as_rotate || m_hover_volume_idxs.empty()) &&
+            if ((any_gizmo_active || middle_or_right_button_used_as_rotate || m_hover_volume_idxs.empty() || m_mouse.drag.on_locked_selection) &&
                 m_mouse.is_start_position_3D_defined()) {
                 Camera& camera = wxGetApp().plater()->get_camera();
                 auto mult_pref = wxGetApp().app_config->get("camera_orbit_mult");
@@ -7212,6 +7218,7 @@ void GLCanvas3D::mouse_up_cleanup()
     m_moving = false;
     m_camera_movement = false;
     m_mouse.drag.move_volume_idx = -1;
+    m_mouse.drag.on_locked_selection = false;
     m_mouse.set_start_position_3D_as_invalid();
     m_mouse.set_start_position_2D_as_invalid();
     m_mouse.set_camera_start_position_2D_as_invalid();
