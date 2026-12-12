@@ -72,6 +72,9 @@ private:
     bool                                m_is_in_sending_mode{ false };
     bool                                m_is_rename_mode{ false };
     bool                                enable_prepare_mode{ true };
+    // Pull-mode printers (Moonraker/Creality) publish no status until asked, so the
+    // dialog requests their filament data once per opening instead of waiting for a push.
+    bool                                m_pull_filament_pending{ false };
     bool                                m_export_3mf_cancel{ false };
     bool                                m_is_canceled{ false };
     bool                                m_tcp_try_connect{true};
