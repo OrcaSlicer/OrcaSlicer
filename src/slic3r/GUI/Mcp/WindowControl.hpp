@@ -52,6 +52,10 @@ bool restore_window(wxTopLevelWindow& window);
 bool finish_restore(wxTopLevelWindow& window);
 // Brings the window in front of the app's other windows, keeping a dialog that belongs to it above it.
 void raise_window(wxTopLevelWindow& window);
+// Whether the window is the one in front of the user's other windows. On Windows the system keeps another app's
+// window in front when OrcaSlicer is not the app in use, and the window still reports itself active then, so this asks
+// for the foreground window: the window, or a window it owns (its own dialog or popup). Elsewhere it is IsActive().
+bool window_in_front(wxTopLevelWindow& window);
 // Whether bringing a minimized window back takes the window system's leave to activate it, which it may
 // refuse (a Wayland compositor, and GNOME Shell on X11).
 bool restore_needs_activation();

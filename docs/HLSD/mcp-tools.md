@@ -322,9 +322,10 @@ whose plugin has unloaded, or loaded again since, is refused.
   above the primary one, and a window without a resize border is resized all the same.
 - **Raising.** On macOS `maximized` is the window's zoomed state, not full screen. OrcaSlicer never activates itself
   for `raise`, which would take the keyboard from the person's app: while another app is active, the window comes in
-  front of OrcaSlicer's own windows only and `active` reads false. On Windows `raise` may only flash the taskbar
-  button while another app has the focus. No command needs the window active: a capture reads a covered window whole,
-  and input goes through the app.
+  front of OrcaSlicer's own windows only and `active` reads false. `active` is whether the window, or a window it
+  owns, is in front of the user's other windows. On Windows `raise` may only flash the taskbar button while another
+  app has the focus, and `active` reads false. No command needs the window active: a capture reads a covered window
+  whole, and input goes through the app.
 - **Wayland.** A window has no position: `window_set` refuses `position`, and `window_list`, `window_set` and
   `app_state.window` leave positions out; run OrcaSlicer with `GDK_BACKEND=x11` to have them. A window the person
   minimized from the desktop reads `normal`. `normal` and `raise` bring a minimized window back only while the

@@ -682,7 +682,7 @@ ToolResult set_window(AutomationRuntime& runtime, ToolContext& ctx, const json& 
                 index = int(i);
         reply["display"] = display_area(unsigned(std::max(index, 0)));
         if (arg_bool(args, "raise", false))
-            reply["active"] = w->IsActive();
+            reply["active"] = window_in_front(*w);
         return reply;
     });
     add_window_notes(args, settling, out);
@@ -1334,8 +1334,8 @@ void register_view_tools(CommandCatalog& catalog)
             "a maximized or minimized window first. A window takes only the states its title bar offers; a modal dialog "
             "never minimizes. A refused call changes nothing. Replies once the window holds still and the 3D view has drawn "
             "at its new size (3 s at most): title, kind, ref, size, position, state, resizable, scale (screenshot pixels per "
-            "window unit), display (its work area), active with raise, and adjusted with a note: what the OS or a size limit "
-            "changed.",
+            "window unit), display (its work area), active with raise (whether the window is now in front of the user's other "
+            "windows), and adjusted with a note: what the OS or a size limit changed.",
             object_schema({{"target", {{"type", json::array({"string", "object"})},
                                        {"description", "main (default), dialog (the topmost modal "
                                                        "dialog), or a window's ref or locator from `window_list`; a widget's ref or "
@@ -1346,7 +1346,9 @@ void register_view_tools(CommandCatalog& catalog)
                                                "normal restores a maximized or minimized window; maximized and minimized take no size "
                                                "or position.")},
                            {"raise", prop("boolean", "Bring the window in front of the app's other windows; active in the reply says "
-                                                     "whether it became the active one.")}}),
+                                                     "whether the window is now in front of the user's other windows. On Windows "
+                                                     "the system keeps another app's window in front while OrcaSlicer is not the "
+                                                     "app in use, and active is then false.")}}),
             [](const json& args, ToolContext& ctx) { return set_window(ctx.runtime(), ctx, args); });
         def.allowed_during_operation = true;
         catalog.add(def);

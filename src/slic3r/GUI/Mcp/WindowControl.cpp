@@ -5,6 +5,9 @@
 #include <wx/gdicmn.h>
 #include <wx/toplevel.h>
 #include <wx/window.h>
+#if defined(__WXMSW__)
+#include <wx/msw/wrapwin.h>
+#endif
 
 #include <algorithm>
 #include <chrono>
@@ -401,6 +404,19 @@ void raise_window(wxTopLevelWindow& window)
 #if defined(__WXGTK__) && defined(wxHAVE_GDK_X11)
     if (unmanaged_x11_window(window) != nullptr)
         raise_transients(window);
+#endif
+}
+
+bool window_in_front(wxTopLevelWindow& window)
+{
+#if defined(__WXMSW__)
+    const HWND hwnd = window.GetHWND();
+    for (HWND w = ::GetForegroundWindow(); w != nullptr; w = ::GetWindow(w, GW_OWNER))
+        if (w == hwnd)
+            return true;
+    return false;
+#else
+    return window.IsActive();
 #endif
 }
 
