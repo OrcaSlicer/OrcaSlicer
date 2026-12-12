@@ -551,8 +551,10 @@ int MoonrakerPrinterAgent::start_local_print(PrintParams params, OnUpdateStatusF
 
 bool MoonrakerPrinterAgent::print_uploaded_file(const PrintParams& /*params*/, const std::string& filename)
 {
-    // Start print via gcode script (simpler than JSON-RPC); quoted so spaces and apostrophes stay part of the name
-    return send_gcode_sync(device_info.dev_id, "SDCARD_PRINT_FILE FILENAME=\"" + filename + "\"");
+    // Let Moonraker handle print startup, including printer-specific preparation.
+    std::string response;
+    return send_jsonrpc_command(device_info.base_url, device_info.api_key,
+                                nlohmann::json{{"filename", filename}}, response);
 }
 
 bool MoonrakerPrinterAgent::accepts_3mf() const

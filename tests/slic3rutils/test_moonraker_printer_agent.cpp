@@ -284,6 +284,19 @@ public:
         return m_script;
     }
 
+    // The last print-start request, separate from ordinary G-code scripts.
+    nlohmann::json print_start()
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        return m_print_start;
+    }
+
+    void reject_print_start()
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_reject_print_start = true;
+    }
+
     // Hangs up every connection that is waiting.
     void release()
     {
@@ -429,6 +442,11 @@ private:
             m_upload = request.body();
             response.result(http::status::created);
             response.body() = "{}";
+        } else if (request.target() == "/printer/print/start") {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            m_print_start = nlohmann::json::parse(request.body(), nullptr, false);
+            response.result(m_reject_print_start ? http::status::internal_server_error : http::status::ok);
+            response.body() = m_reject_print_start ? R"({"error":{"message":"Print rejected"}})" : R"({"result":"ok"})";
         } else if (request.target() == "/printer/gcode/script") {
             std::lock_guard<std::mutex> lock(m_mutex);
             const nlohmann::json body = nlohmann::json::parse(request.body(), nullptr, false);
@@ -527,6 +545,8 @@ private:
     std::string m_script;
     std::string m_last_path;
     std::string m_last_auth;
+    nlohmann::json m_print_start;
+    bool m_reject_print_start = false;
 };
 
 // Records when the agent dispatches a status report.
@@ -1085,12 +1105,16 @@ TEST_CASE("A .gcode.3mf goes to the printer as the printed plate's G-code unless
         params.project_name = "Cube";
         REQUIRE(agent.start_local_print(params, nullptr, nullptr) == BAMBU_NETWORK_SUCCESS);
         CHECK(agent.printed == name);
+        CHECK(printer.print_start() == nlohmann::json{{"filename", name}});
+        CHECK(printer.script().empty());
     }
     SECTION("Send to printer")
     {
         params.project_name = "Cube.gcode.3mf";
         REQUIRE(agent.start_send_gcode_to_sdcard(params, nullptr, nullptr, nullptr) == BAMBU_NETWORK_SUCCESS);
         CHECK(agent.printed.empty());
+        CHECK(printer.print_start().is_null());
+        CHECK(printer.script().empty());
     }
 
     const std::string upload = printer.upload();
@@ -1165,7 +1189,27 @@ TEST_CASE("The job name reaches the print start as a file name the printer can s
 
     REQUIRE(agent.start_local_print(params, nullptr, nullptr) == BAMBU_NETWORK_SUCCESS);
     CHECK(printer.upload().find("filename=\"" + file_name + "\"") != std::string::npos);
-    CHECK(printer.script() == "SDCARD_PRINT_FILE FILENAME=\"" + file_name + "\"");
+    CHECK(printer.print_start() == nlohmann::json{{"filename", file_name}});
+    CHECK(printer.script().empty());
+}
+
+TEST_CASE("A rejected Moonraker print start is reported as a failure", "[MoonrakerPrinterAgent][Upload]")
+{
+    ScopedTemporaryDir dir("moonraker-upload");
+    const std::string bundle = (dir.path() / "source.3mf").string();
+    write_bundle(bundle, {"1"});
+
+    FakePrinter printer(Behavior::AnswersPings);
+    printer.reject_print_start();
+    UploadAgent agent(printer);
+    PrintParams params{};
+    params.filename = bundle;
+    params.plate_index = 1;
+    params.project_name = "Cube";
+
+    CHECK(agent.start_local_print(params, nullptr, nullptr) == BAMBU_NETWORK_ERR_PRINT_LP_PUBLISH_MSG_FAILED);
+    CHECK(printer.print_start() == nlohmann::json{{"filename", "Cube.gcode"}});
+    CHECK(printer.script().empty());
 }
 
 TEST_CASE("A file that is not a 3MF is uploaded as it is, named after the job when there is one", "[MoonrakerPrinterAgent][Upload]")
