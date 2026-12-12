@@ -304,7 +304,7 @@ the camera at `iso` and fitted to it.
 |---|---|---|---|
 | 0 | start | part 0 `mesh_volume` 8000 · part 1 1000, both type part | the object's `bbox` is x 90–115, y 90–115, z 0–25 |
 | 1 | Mesh Boolean opened, `{imgui: "Union", index: 0}` clicked | as after 0 | |
-| 2 | `select_source_volume`, a click at `{object: 0, part: 0, spot: "front"}`, `select_tool_volume`, a click at `{object: 0, part: 1, spot: "top"}`, then `{imgui_name: "btn"}`, then idle | one part, type part, its name ending ` - union`, `mesh_volume` 8875 to 1 | the object's `bbox` is x 87.5–112.5, y 87.5–112.5, z -2.5–22.5: the union lands 2.5 mm off along each axis, its bounding-box centre where part 0's centre was, and nothing drops it back onto the bed; `gizmo()` none: with one part left the gizmo can no longer be open (`GLGizmoMeshBoolean::on_is_activable` asks for two), and the manager closes it (`GLGizmosManager::refresh_on_off_state`) |
+| 2 | `select_source_volume`, a click at `{object: 0, part: 0, spot: "front"}`, `select_tool_volume`, a click at `{object: 0, part: 1, spot: "top"}`, then `{imgui_name: "btn"}`, then idle | one part, type part, its name ending ` - union`, `mesh_volume` 8875 to 1 | the object's `bbox` is as after 0, to 0.01: the union stays where the parts are, and mcut nudges the tool by up to 1e-4 of its size when the parts are not in general position, as these two are, here by about 0.001 mm in z; `gizmo()` none: with one part left the gizmo can no longer be open (`GLGizmoMeshBoolean::on_is_activable` asks for two), and the manager closes it (`GLGizmosManager::refresh_on_off_state`) |
 | 3 | `undo` | as after 0 | the `bbox` as after 0 |
 | 4 | `redo` | as after 2 | |
 
@@ -552,13 +552,6 @@ negative text and the SVG parts there stand for the text part, the negative text
 | 10 | `object_select {parts: [[0, 3]]}`, A's negative part alone, then `object_add_svg {type: "modifier", path: star.svg}` | as after 4 · modifier star.svg | two objects: the SVG is A's. As a person does it: a part's menu offers no text or SVG, and a right click on A's row, whose menu offers them by type, selects A whole first; Add Modifier>Text there makes a modifier of A. So `type` alone selects the selected object whole first, as a call that names it does. (The action without `type`, the Speed Dial's, makes a new object here, since a text or SVG lands on a selected solid part, `find_closest()` in `EmbossJob.cpp`.) `gizmo()` SVG |
 
 **To settle in review:**
-- Mesh Boolean moves its result (step 2 of its scenario): a bug in the app's own code, which is on `main`, left as
-  it is and a bug for a fix of its own. `GLGizmoMeshBoolean::generate_new_volume` builds the union in the object's
-  frame (both parts' meshes transformed by their part matrices) and adds it with `ModelObject::add_volume`, which
-  centres the mesh on its bounding box and sets the part's offset to that centre, so the union is still in place; it
-  then sets the new part's offset to the source part's (`GLGizmoMeshBoolean.cpp:504`), dropping that shift, and the
-  `ensure_on_bed` call after it is commented out. Step 2 expects where the union lands today: moved by (-2.5, -2.5,
-  -2.5) mm, from x, y and z 90–115, 90–115 and 0–25 to 87.5–112.5, 87.5–112.5 and -2.5–22.5.
 - Undo and redo lose a text part's font face name: a bug in the app's own code, on `main`, left as it is.
   `FontProp::save` and `load` (`TextConfiguration.hpp`), which undo and redo serialize the style through, leave out
   `face_name`, so after an undo `object_list`'s `text.font` gives the style's font descriptor (`style.path`, such as

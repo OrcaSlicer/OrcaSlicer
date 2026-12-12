@@ -864,7 +864,7 @@ class GizmosTest:
         self.run("object_select", objects=[0])
         self.camera("iso")
 
-        def state(label, parts, lo, hi):
+        def state(label, parts, lo, hi, tolerance=0.001):
             objs = self.scene()
             if not objs:
                 self.t.check(f"{label}: the object", False, "no object")
@@ -878,7 +878,7 @@ class GizmosTest:
                         self.t.check(f"{label}: part {i}'s name ends with {name!r}", p["name"].endswith(name),
                                      p["name"])
             box = objs[0]["bbox"]
-            self.t.near(f"{label}: the object's bbox", box["min"] + box["max"], lo + hi, 0.001)
+            self.t.near(f"{label}: the object's bbox", box["min"] + box["max"], lo + hi, tolerance)
 
         after0 = ([("part", 8000, None), ("part", 1000, None)], [90, 90, 0], [115, 115, 25])
         state(f"{s} 0", *after0)
@@ -891,8 +891,9 @@ class GizmosTest:
         self.click({"object": 0, "part": 1, "spot": "top"})
         self.press({"imgui_name": "btn"})
         self.idle()
-        after2 = ([("part", 8875, " - union")], [87.5, 87.5, -2.5], [112.5, 112.5, 22.5])
-        state(f"{s} 2: the union lands 2.5 mm off", *after2)
+        # mcut nudges the tool by up to 1e-4 of its size when the parts are not in general position, as these two are
+        after2 = ([("part", 8875, " - union")], [90, 90, 0], [115, 115, 25], 0.01)
+        state(f"{s} 2: the union stays where the parts are", *after2)
         self.t.equal(f"{s} 2: with one part left the gizmo closes", self.gizmo(), None)
         self.undo()
         state(f"{s} 3", *after0)
