@@ -621,12 +621,10 @@ if ((NOT MSVC OR IS_CLANG_CL) AND ("${CMAKE_CXX_COMPILER_ID}" STREQUAL "GNU" OR 
             objc-method-access
         )
     endif ()
-    if (WIN32 AND CMAKE_SYSTEM_PROCESSOR STREQUAL "ARM64")
+    if (WIN32 AND (CMAKE_CXX_COMPILER_ID MATCHES "Clang" OR CMAKE_SYSTEM_PROCESSOR STREQUAL "ARM64"))
         list(APPEND warnings_demoted
-            # About two dozen GetProcAddress casts, most in the vendored dark_mode.hpp,
-            # retype FARPROC to a real signature. The __stdcall typedefs are identical to
-            # FARPROC on x64, so only arm64 reports them. Clearing them is a separate
-            # sweep.
+            # GetProcAddress returns FARPROC for every export. Retyping it to the
+            # API signature for a dynamic call can trigger this warning on x64 and ARM64.
             cast-function-type-mismatch
         )
     endif ()
