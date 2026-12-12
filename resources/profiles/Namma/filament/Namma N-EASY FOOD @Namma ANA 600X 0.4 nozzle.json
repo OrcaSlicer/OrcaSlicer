@@ -1,0 +1,13 @@
+{
+  "type": "filament",
+  "name": "Namma N-EASY FOOD @Namma ANA 600X 0.4 nozzle",
+  "renamed_from": "Namma N-EASY FOOD @Namma ANA 600 0.4 nozzle",
+  "inherits": "Namma N-EASY FOOD @Namma ANA 600X",
+  "from": "system",
+  "setting_id": "88BKcOmjBhuV8GDR",
+  "filament_id": "OFo10ZJr",
+  "instantiation": "true",
+  "compatible_printers": ["Namma ANA 600X 0.4 nozzle", "Namma ANA 600X 0.4 nozzle - COPY MODE", "Namma ANA 600X 0.4 nozzle - MIRROR MODE"],
+  "pressure_advance": ["0.03"],
+  "filament_max_volumetric_speed": ["15"]
+}

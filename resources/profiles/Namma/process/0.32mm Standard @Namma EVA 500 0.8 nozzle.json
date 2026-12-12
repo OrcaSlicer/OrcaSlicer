@@ -1,0 +1,19 @@
+{
+  "type": "process",
+  "name": "0.32mm Standard @Namma EVA 500 0.8 nozzle",
+  "inherits": "fdm_process_single_0.32_nozzle_0.8",
+  "from": "system",
+  "setting_id": "tRe3T0VuEf744Kyx",
+  "instantiation": "true",
+  "compatible_printers": ["Namma EVA 500 - 3DF05 - 0.8 nozzle"],
+  "top_surface_speed": "90",
+  "support_interface_speed": "60",
+  "internal_bridge_speed": "100%",
+  "initial_layer_speed": "50",
+  "initial_layer_infill_speed": "65",
+  "gap_infill_speed": "50",
+  "inner_wall_speed": "80",
+  "internal_solid_infill_speed": "100",
+  "support_speed": "60",
+  "travel_speed": "150"
+}

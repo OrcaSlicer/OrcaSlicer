@@ -1,0 +1,11 @@
+{
+  "type": "process",
+  "name": "0.60mm Standard @Namma EVA 500 1.2 nozzle",
+  "inherits": "fdm_process_common_2",
+  "from": "system",
+  "setting_id": "MpibiQvwLSg2Q5Vs",
+  "instantiation": "true",
+  "layer_height": ["0.60"],
+  "initial_layer_print_height": "0.6",
+  "compatible_printers": ["Namma EVA 500 - 3DF09 - 1.2 nozzle"]
+}
