@@ -67,7 +67,7 @@ CameraPopup::CameraPopup(wxWindow *parent)
 #ifdef __WINDOWS__
     SetDoubleBuffered(true);
 #endif
-    m_panel = new wxScrolledWindow(this, wxID_ANY);
+    m_panel = new wxScrolledWindow(this, wxID_ANY, wxPoint(0, 0));
     m_panel->SetBackgroundColour(*wxWHITE);
     m_panel->SetMinSize(wxSize(FromDIP(180),-1));
     m_panel->Bind(wxEVT_MOTION, &CameraPopup::OnMouse, this);
