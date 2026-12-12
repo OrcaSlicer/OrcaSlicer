@@ -28,6 +28,33 @@ std::string trimmed(const std::string& s)
     return first < last ? std::string(first, last) : std::string();
 }
 
+// Spaces and tabs are formatting around a value; the line breaks a g-code value carries are its
+// content, so they are not trimmed once the escapes have been decoded.
+std::string trimmed_horizontal(const std::string& s)
+{
+    const auto horizontal = [](unsigned char c) { return c == ' ' || c == '\t'; };
+    const auto first = std::find_if_not(s.begin(), s.end(), horizontal);
+    const auto last  = std::find_if_not(s.rbegin(), s.rend(), horizontal).base();
+    return first < last ? std::string(first, last) : std::string();
+}
+
+// Resolve the escapes serialize_config_overrides() writes. The escapes are resolved only after the
+// serialized text has been trimmed, otherwise trimming eats the line breaks a value such as
+// "\nG28; home\n" begins and ends with.
+std::string unescaped(const std::string& raw)
+{
+    std::string out;
+    out.reserve(raw.size());
+    for (size_t i = 0; i < raw.size(); ++i) {
+        if (raw[i] == '\\' && i + 1 < raw.size()) {
+            const char escaped = raw[++i];
+            out += escaped == 'n' ? '\n' : escaped == 'r' ? '\r' : escaped;
+        } else
+            out += raw[i];
+    }
+    return out;
+}
+
 // Options a user may not force from the settings file. They describe which printer and which
 // profiles the slice was started with rather than how to print, and changing them under the
 // editor's preset bookkeeping (or under a 3MF's stored settings) leaves the two disagreeing.
@@ -70,25 +97,28 @@ std::string normalize_bool_value(const std::string& value)
 ConfigOverrides parse_config_overrides(const std::string& serialized)
 {
     ConfigOverrides overrides;
-    std::string     entry;
-    auto            flush = [&overrides, &entry]() {
+    // Still escaped, exactly as written in OrcaSlicer.conf: the escapes are resolved in flush(),
+    // after the text has been trimmed.
+    std::string entry;
+    auto        flush = [&overrides, &entry]() {
         const std::string item = trimmed(entry);
         entry.clear();
         if (item.empty())
             return;
         const size_t equal = item.find('=');
         if (equal == std::string::npos) {
-            overrides.push_back({item, std::string()});
+            overrides.push_back({trimmed_horizontal(unescaped(item)), std::string()});
             return;
         }
-        overrides.push_back({trimmed(item.substr(0, equal)), trimmed(item.substr(equal + 1))});
+        overrides.push_back({trimmed_horizontal(unescaped(item.substr(0, equal))),
+                             trimmed_horizontal(unescaped(item.substr(equal + 1)))});
     };
     // Values such as start_gcode contain ';' and newlines themselves, so both can be escaped.
     for (size_t i = 0; i < serialized.size(); ++i) {
         const char c = serialized[i];
         if (c == '\\' && i + 1 < serialized.size()) {
-            const char escaped = serialized[++i];
-            entry += escaped == 'n' ? '\n' : escaped == 'r' ? '\r' : escaped;
+            entry += c;
+            entry += serialized[++i];
         } else if (c == ';' || c == '\n' || c == '\r')
             flush();
         else

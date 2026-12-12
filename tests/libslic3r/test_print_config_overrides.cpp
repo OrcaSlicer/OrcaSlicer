@@ -72,6 +72,28 @@ TEST_CASE("Config overrides survive a round trip through OrcaSlicer.conf", "[Con
     CHECK(serialize_config_overrides({}).empty());
 }
 
+TEST_CASE("Escaped line breaks at the edges of a value survive a round trip", "[ConfigOverrides]")
+{
+    // The text is trimmed while it is still escaped, so a value whose first and last characters are
+    // line breaks keeps both of them instead of coming back stripped.
+    const std::string values[] = {
+        "\nG28; home\n",
+        "\r\nG28\r\n",
+        "\n",
+        "G28\n\nG1 X10\n",
+        "\\n",
+    };
+    for (const std::string& value : values) {
+        const ConfigOverrides overrides{ { "start_gcode", value } };
+        const ConfigOverrides reloaded = parse_config_overrides(serialize_config_overrides(overrides));
+        REQUIRE(reloaded.size() == 1);
+        CHECK(reloaded.front().key == "start_gcode");
+        CHECK(reloaded.front().value == value);
+    }
+    // Everything a profile value cannot spell still trims the way it did before.
+    CHECK(parse_config_overrides("  z_hop =  0.4  ").front().value == "0.4");
+}
+
 TEST_CASE("An override wins over the value the profile or the project carries", "[ConfigOverrides]")
 {
     DynamicPrintConfig config = full_config();
