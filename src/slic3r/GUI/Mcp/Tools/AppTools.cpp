@@ -193,7 +193,7 @@ json app_state(AutomationRuntime& runtime)
         state["window"]["position"] = {pos.x, pos.y};
     }
     if (Notebook* tabs = frame->m_tabpanel; tabs != nullptr && tabs->GetSelection() != wxNOT_FOUND)
-        state["tab"] = into_u8(tabs->GetPageName(size_t(tabs->GetSelection())));
+        state["tab"] = tab_id(into_u8(tabs->GetPageName(size_t(tabs->GetSelection()))));
     // The page exists only when the CAD preference was on at startup.
 #ifdef SLIC3R_CAD
     state["design_tab"] = frame->m_design_page != nullptr;
@@ -485,7 +485,7 @@ void register_app_tools(CommandCatalog& catalog, [[maybe_unused]] bool cad)
         "`config_folder` (presets, app configuration and logs). The view outside the Design tab (view: `sidebar_collapsed`, "
         "`sidebar_width`, `legend_collapsed`, `gcode_window`, projection, section and the display switches labels, overhangs, "
         "outline, wireframe, gridlines, axes and navigator, under the names `view_set` takes them). "
-        "The project: current tab and mode, printer technology, name, path and unsaved changes, "
+        "The project: current tab (as `view_set` takes it: the Device tab is device) and mode, printer technology, name, path and unsaved changes, "
         "selected printer/process/filament presets, plates (count, current), object count, the selection (objects, the "
         "instances `[[object, instance]]` they are selected in and, when parts rather than whole instances are selected, "
         "parts `[[object, part]]`, in the indices `object_select` takes; `wipe_tower` when a prime tower is selected; canvas is the 3D "
