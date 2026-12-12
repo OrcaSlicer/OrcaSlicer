@@ -165,8 +165,9 @@ TEST_CASE("Regions with different overhang wall speeds get walls of their own", 
 // On a printer with more than one nozzle, the wall settings are set per nozzle variant, and each wall prints at a
 // variant of the nozzle its filament is mapped to: the one the nozzle grouping picks after the walls are made. The
 // inner wall filament prints walls with more than one wall loop, and with an alternate extra wall added to a single
-// one, which either region may ask for. A difference at a nozzle that prints no wall does not keep two regions from
-// sharing their walls.
+// one, which either region may ask for. The perimeter generator reads the gap fill speed at the slot at the index of
+// a wall nozzle, which with variants may be a slot of another nozzle. A difference anywhere else does not keep two
+// regions from sharing their walls.
 TEST_CASE("Regions are compared by the settings of the nozzles that print their walls", "[Perimeters]")
 {
     // The one-based nozzle of each filament: each on a nozzle of its own, in order and swapped.
@@ -175,7 +176,8 @@ TEST_CASE("Regions are compared by the settings of the nozzles that print their 
     const int              inner_filament = GENERATE(1, 2);
     // Whether the inner wall filament prints walls: with more than one wall loop, or with an alternate extra wall added
     // to a single one on odd layers, which takes sparse infill, in either region: regions that share their walls make
-    // them with the settings of one of them. Added to no wall, the extra wall is the outer one.
+    // them with the settings of one of them. Added to no wall, the extra wall is the outer one. The perimeter generator
+    // takes the whole percent of the density: under 1%, it adds no extra wall.
     const auto [wall_loops, alternate_extra_wall, other_alternate_extra_wall, sparse_infill_density, inner_walls] =
         GENERATE(table<int, bool, bool, double, bool>({
             { 1, false, false, 15., false },
@@ -184,12 +186,13 @@ TEST_CASE("Regions are compared by the settings of the nozzles that print their 
             { 1, true, false, 15., true },
             { 1, false, true, 15., true },
             { 1, true, true, 0., false },
+            { 1, true, true, 0.5, false },
             { 0, true, true, 15., false },
         }));
     // The one-based nozzle that holds both a Standard and a High Flow variant, 0 for none.
     const int hybrid_nozzle = GENERATE(0, 1, 2);
     CAPTURE(filament_map, outer_filament, inner_filament, wall_loops, alternate_extra_wall, other_alternate_extra_wall,
-            sparse_infill_density, hybrid_nozzle);
+            sparse_infill_density, inner_walls, hybrid_nozzle);
     // The one-based nozzle and the variant of each slot of the per-nozzle settings: a Standard slot per nozzle, and a
     // High Flow one after it for the nozzle that holds both.
     std::vector<int>         slot_nozzles { 1, 2 };
@@ -228,6 +231,8 @@ TEST_CASE("Regions are compared by the settings of the nozzles that print their 
     REQUIRE(print.default_region_config().print_extruder_id.values == slot_nozzles);
 
     const auto speeds = [](PrintRegionConfig &region_config, const std::string &speed) -> std::vector<double> & {
+        if (speed == "gap_infill_speed")
+            return region_config.gap_infill_speed.values;
         return (speed == "outer_wall_speed" ? region_config.outer_wall_speed : region_config.inner_wall_speed).values;
     };
     PrintRegionConfig config = print.objects().front()->printing_region(0).config();
@@ -241,7 +246,7 @@ TEST_CASE("Regions are compared by the settings of the nozzles that print their 
     const int outer_nozzle = filament_map[outer_filament - 1];
     const int inner_nozzle = filament_map[inner_filament - 1];
 
-    for (const std::string speed : { "outer_wall_speed", "inner_wall_speed" }) {
+    for (const std::string speed : { "outer_wall_speed", "inner_wall_speed", "gap_infill_speed" }) {
         CAPTURE(speed);
         speeds(config, speed).assign(slot_nozzles.size(), 60.);
         speeds(other_config, speed).assign(slot_nozzles.size(), 60.);
@@ -250,10 +255,13 @@ TEST_CASE("Regions are compared by the settings of the nozzles that print their 
         for (size_t slot = 0; slot < slot_nozzles.size(); ++ slot) {
             const int  nozzle       = slot_nozzles[slot];
             const bool prints_walls = nozzle == outer_nozzle || (inner_walls && nozzle == inner_nozzle);
-            CAPTURE(slot, nozzle, prints_walls);
+            // The slot at the index of a wall nozzle, compared for the gap fill speed.
+            const bool at_wall_index = int(slot) + 1 == outer_nozzle || (inner_walls && int(slot) + 1 == inner_nozzle);
+            CAPTURE(slot, nozzle, prints_walls, at_wall_index);
             PrintRegionConfig changed = other_config;
             speeds(changed, speed)[slot] = 90.;
-            CHECK(Layer::is_perimeter_compatible(print, PrintRegion(config), PrintRegion(changed)) == ! prints_walls);
+            CHECK(Layer::is_perimeter_compatible(print, PrintRegion(config), PrintRegion(changed))
+                  == ! (prints_walls || at_wall_index));
         }
     }
 }

@@ -210,8 +210,9 @@ bool Layer::is_perimeter_compatible(const Print& print, const PrintRegion& a, co
     // densest infill. Filament ids are one-based, while get_extruder_id() takes a zero-based one. A resolved region
     // config holds no "Default" (0) id; one is taken as the first filament.
     const auto nozzle_of  = [&print](int filament_id) { return print.get_extruder_id(std::max(filament_id, 1) - 1); };
+    // The perimeter generator takes the whole percent of the density: under 1%, it adds no extra wall.
     const auto extra_wall = [](const PrintRegionConfig &region_config) {
-        return region_config.alternate_extra_wall.value && region_config.sparse_infill_density.value > 0;
+        return region_config.alternate_extra_wall.value && int(region_config.sparse_infill_density.value) > 0;
     };
     const bool inner_walls = config.wall_loops.value > 1
         || (config.wall_loops.value == 1 && (extra_wall(config) || extra_wall(other_config)));
@@ -224,7 +225,9 @@ bool Layer::is_perimeter_compatible(const Print& print, const PrintRegion& a, co
     // A nozzle's settings take a slot for each of its variants (Standard, High Flow), and which one a filament prints
     // with, the nozzle grouping picks only after the walls are made, so every slot of a wall nozzle is compared.
     // print_extruder_id holds the one-based nozzle of each slot. A nozzle without a slot of its own is read at slot 0
-    // once the nozzles are grouped, and at its index before.
+    // once the nozzles are grouped. The slot at the nozzle's index is compared as well, even when it belongs to a
+    // variant of another nozzle: settings are read there before the nozzles are grouped, and the perimeter generator
+    // always reads the gap fill speed there.
     const std::vector<int> &slot_nozzles = print.default_region_config().print_extruder_id.values;
     std::vector<size_t>     wall_slots;
     for (const size_t nozzle : wall_nozzles) {
@@ -232,10 +235,9 @@ bool Layer::is_perimeter_compatible(const Print& print, const PrintRegion& a, co
         for (size_t slot = 0; slot < slot_nozzles.size(); ++ slot)
             if (slot_nozzles[slot] == int(nozzle) + 1)
                 wall_slots.push_back(slot);
-        if (wall_slots.size() == slots_before) {
+        if (wall_slots.size() == slots_before)
             wall_slots.push_back(0);
-            wall_slots.push_back(nozzle);
-        }
+        wall_slots.push_back(nozzle);
     }
     const auto same_at_wall_nozzles = [&wall_slots](const auto &lhs, const auto &rhs) {
         return std::all_of(wall_slots.begin(), wall_slots.end(),
