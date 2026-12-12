@@ -57,6 +57,8 @@ class Button;
 class wxPanel;
 class ScalableButton;
 
+namespace Slic3r { namespace GUI { class LlmPanel; } }
+
 namespace Slic3r { namespace GUI {
 
 class DesignTextDialog;
@@ -551,6 +553,7 @@ private:
     // Ctrl+Z / Ctrl+Shift+Z (Ctrl+Y) from the viewport. With a tool/dialog open it
     // cancels that (Esc-like); otherwise it undoes/redoes the committed feature history.
     void       do_undo_redo(bool redo);
+    void       toggle_assistant();   // show/hide the assistant chat pane
 public:
     // Edit > Undo / Redo while this tab is shown: the same route and the same gate as the keys
     // and the toolbar buttons.
@@ -807,6 +810,7 @@ private:
     // move to the other side, float, be resized and be collapsed, and the layout is kept between
     // sessions.
     AuiMgr   m_aui;
+    LlmPanel* m_llm_panel = nullptr;   // the assistant chat, an AUI pane (docked or floating), hidden until its button is pressed
     wxString m_default_layout;
     bool     m_sidebar_collapsed{false};
     bool     m_laid_out{false};   // the tab has been shown, so the panel has its size

@@ -486,6 +486,8 @@ an agent's, a replay's, a script's and a plugin's, with the dialogs auto-answer 
 are left out. Each call into the core names its origin, and `ActivityLog` (no wx) lists only while the pane is open.
 It masks what captions mask, and fails closed where masking can't be complete. The pane only watches.
 
+The Design tab's Assistant is a client of this server: its calls are listed here as the client "Orca-CAD Assistant" (API agents) or as the CLI's own stdio client. See [design-assistant.md](design-assistant.md).
+
 ## stdio bridge
 
 `orca-slicer --mcp-stdio [--datadir DIR] [--mcp-port N]` serves clients that speak only stdio. It forwards each
