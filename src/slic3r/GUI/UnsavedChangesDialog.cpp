@@ -848,19 +848,22 @@ static std::string none{"none"};
 #define UNSAVE_CHANGE_DIALOG_FIRST_VALUE_WIDTH FromDIP(190)
 #define UNSAVE_CHANGE_DIALOG_VALUE_WIDTH FromDIP(150)
 #define UNSAVE_CHANGE_DIALOG_VALUE_TEXT_WIDTH (UNSAVE_CHANGE_DIALOG_VALUE_WIDTH - FromDIP(10))
-#define UNSAVE_CHANGE_DIALOG_CATEGORY_INDENT FromDIP(23)
-#define UNSAVE_CHANGE_DIALOG_GROUP_INDENT FromDIP(37)
-#define UNSAVE_CHANGE_DIALOG_OPTION_INDENT FromDIP(51)
+#define UNSAVE_CHANGE_DIALOG_CATEGORY_INDENT FromDIP(16)
+#define UNSAVE_CHANGE_DIALOG_GROUP_INDENT FromDIP(25)
+#define UNSAVE_CHANGE_DIALOG_OPTION_INDENT FromDIP(46)
 #define UNSAVE_CHANGE_DIALOG_ICON_WIDTH FromDIP(24)
 #define UNSAVE_CHANGE_DIALOG_ITEM_HEIGHT FromDIP(24)
-#define UNSAVE_CHANGE_DIALOG_SYNC_CELL_PADDING FromDIP(8)
-#define UNSAVE_CHANGE_DIALOG_TYPE_INDENT FromDIP(8)
+#define UNSAVE_CHANGE_DIALOG_SYNC_CELL_PADDING FromDIP(6)
+#define UNSAVE_CHANGE_DIALOG_TYPE_INDENT FromDIP(6)
 // A row's checkbox and the gap after it
 #define UNSAVE_CHANGE_DIALOG_CHECK_WIDTH FromDIP(22)
+#define UNSAVE_CHANGE_CHECKBOX_MARGIN FromDIP(2)
 #define UNSAVE_CHANGE_DIALOG_BUTTON_SIZE wxSize(FromDIP(70), FromDIP(24))
+#define UNSAVE_CHANGE_FRAME_MARGIN FromDIP(15)
 
 #define THUMB_COLOR wxColor(196, 196, 196)
 #define GREY900 wxColour(38, 46, 48)
+#define GREY800 wxColour(54, 54, 54) // #363636
 #define GREY700 wxColour(107,107,107)
 #define GREY400 wxColour(206,206,206)
 #define GREY300 wxColour(238,238,238)
@@ -1001,15 +1004,15 @@ void UnsavedChangesDialog::build(Preset::Type type, PresetCollection *dependent_
 
     m_sizer_main->Add(m_top_line, 0, wxEXPAND, 0);
 
-    m_sizer_main->Add(0, 0, 0, wxTOP, 20);
+    m_sizer_main->Add(0, 0, 0, wxTOP, UNSAVE_CHANGE_FRAME_MARGIN);
 
     m_action_line = new wxStaticText(this, wxID_ANY, wxEmptyString, wxDefaultPosition, wxSize(m_content_width, UNSAVE_CHANGE_DIALOG_ACTION_LINE_SIZE.y), 0);
     m_action_line->SetFont(::Label::Body_13);
     m_action_line->SetForegroundColour(wxColour("#363636"));
     m_action_line->Wrap(-1);
-    m_sizer_main->Add(m_action_line, 0, wxLEFT | wxRIGHT, 20);
+    m_sizer_main->Add(m_action_line, 0, wxLEFT | wxRIGHT, UNSAVE_CHANGE_FRAME_MARGIN);
 
-    m_sizer_main->Add(0, 0, 0, wxTOP, 12);
+    m_sizer_main->Add(0, 0, 0, wxTOP, UNSAVE_CHANGE_FRAME_MARGIN);
 
     m_panel_tab = new wxPanel(this, wxID_ANY, wxDefaultPosition, wxSize(m_content_width, -1), wxTAB_TRAVERSAL);
     m_panel_tab->SetBackgroundColour(wxColour("#D9D9D9"));
@@ -1030,19 +1033,18 @@ void UnsavedChangesDialog::build(Preset::Type type, PresetCollection *dependent_
     // Tick-all boxes of the header: every change or copy (column -1), or in the sync dialog every copy to one column.
     std::vector<std::pair<size_t, int>> header_checks;
     auto add_header_check = [this, &header_checks](wxPanel *panel, wxBoxSizer *sizer, int column) {
-        panel->SetBackgroundColour(wxColour("#D9D9D9"));
         const size_t k = add_all_check(panel);
         header_checks.emplace_back(k, column);
-        sizer->Add(m_all_checks[k].first, 0, wxALIGN_CENTER | wxRIGHT | wxRESERVE_SPACE_EVEN_IF_HIDDEN, FromDIP(4));
+        sizer->Add(m_all_checks[k].first, 0, wxALIGN_CENTER | wxRIGHT | wxRESERVE_SPACE_EVEN_IF_HIDDEN, UNSAVE_CHANGE_CHECKBOX_MARGIN);
     };
     add_header_check(m_panel_temp, top_title_temp_h, -1);
     static_temp_title            = new wxStaticText(m_panel_temp, wxID_ANY, _L("Settings"), wxDefaultPosition, wxDefaultSize, 0);
     static_temp_title->SetFont(::Label::Body_13);
     static_temp_title->Wrap(-1);
     static_temp_title->SetForegroundColour(wxColour("#363636"));
-    top_title_temp_h->Add(static_temp_title, 0, wxALIGN_CENTER | wxBOTTOM | wxTOP, 5);
+    top_title_temp_h->Add(static_temp_title, 0, wxALIGN_CENTER | wxBOTTOM | wxTOP, FromDIP(5));
     // The corner box sits above the boxes of the outermost rows: the categories in the sync dialog, else the preset types.
-    top_title_temp_v->Add(top_title_temp_h, 1, wxLEFT, params ? UNSAVE_CHANGE_DIALOG_CATEGORY_INDENT : UNSAVE_CHANGE_DIALOG_TYPE_INDENT);
+    top_title_temp_v->Add(top_title_temp_h, 1, wxLEFT, UNSAVE_CHANGE_DIALOG_TYPE_INDENT);
     m_panel_temp->SetSizer(top_title_temp_v);
     m_panel_temp->Layout();
     m_sizer_top->Add(m_panel_temp, 1, wxALIGN_CENTER, 0);
@@ -1053,9 +1055,10 @@ void UnsavedChangesDialog::build(Preset::Type type, PresetCollection *dependent_
         // The first separator keeps its default width, except in the sync dialog, which aligns its header with the rows.
         auto separator = new wxPanel(m_table_top, wxID_ANY, wxDefaultPosition, !params && m_sizer_top->GetItemCount() == 1 ? wxDefaultSize : wxSize(1, -1), wxTAB_TRAVERSAL);
         separator->SetBackgroundColour(wxColour(172, 172, 172));
-        m_sizer_top->Add(separator, 0, wxBOTTOM | wxEXPAND | wxTOP, 2);
+        m_sizer_top->Add(separator, 0, wxBOTTOM | wxEXPAND | wxTOP, FromDIP(2));
 
         auto panel   = new wxPanel(m_table_top, wxID_ANY, wxDefaultPosition, wxSize(m_value_width, -1), wxTAB_TRAVERSAL);
+        panel->SetBackgroundColour(wxColour("#D9D9D9"));
         auto sizer_v = new wxBoxSizer(wxVERTICAL);
         auto sizer_h = new wxBoxSizer(wxHORIZONTAL);
         if (column >= 0)
@@ -1064,7 +1067,7 @@ void UnsavedChangesDialog::build(Preset::Type type, PresetCollection *dependent_
         title->SetFont(::Label::Body_13);
         title->Wrap(-1);
         title->SetForegroundColour(highlight ? wxGetApp().get_label_clr_modified() : wxColour("#363636"));
-        sizer_h->Add(title, 0, wxALIGN_CENTER | wxBOTTOM | wxTOP, 5);
+        sizer_h->Add(title, 0, wxALIGN_CENTER | wxBOTTOM | wxTOP, FromDIP(5));
         sizer_v->Add(sizer_h, 1, params ? wxLEFT : wxALIGN_CENTER, params ? UNSAVE_CHANGE_DIALOG_SYNC_CELL_PADDING : 0);
         panel->SetSizer(sizer_v);
         panel->Layout();
@@ -1085,7 +1088,7 @@ void UnsavedChangesDialog::build(Preset::Type type, PresetCollection *dependent_
         // Extend the header over the scrollbar so New Value lines up with its rows.
         auto title_block_gutter = new wxPanel(m_table_top, wxID_ANY, wxDefaultPosition, wxSize(1, -1), wxTAB_TRAVERSAL);
         title_block_gutter->SetBackgroundColour(wxColour(172, 172, 172));
-        m_sizer_top->Add(title_block_gutter, 0, wxBOTTOM | wxEXPAND | wxTOP, 2);
+        m_sizer_top->Add(title_block_gutter, 0, wxBOTTOM | wxEXPAND | wxTOP, FromDIP(2));
         m_sizer_top->AddSpacer(scrollbar_w - 1);
     }
 
@@ -1096,7 +1099,7 @@ void UnsavedChangesDialog::build(Preset::Type type, PresetCollection *dependent_
 
     m_scrolledWindow = new wxScrolledWindow(m_panel_tab, wxID_ANY, wxDefaultPosition, wxSize(m_content_width, UNSAVE_CHANGE_DIALOG_SCROLL_WINDOW_SIZE.y),  wxNO_BORDER|wxVSCROLL);
     m_scrolledWindow->SetScrollRate(0, FromDIP(20));
-    m_scrolledWindow->SetBackgroundColour(GREY200);
+    m_scrolledWindow->SetBackgroundColour(*wxWHITE);
     m_sizer_bottom = new wxBoxSizer(wxVERTICAL);
     m_sizer_bottom->Add(m_scrolledWindow, 1, wxEXPAND, 0);
     m_sizer_tab->Add(m_sizer_bottom, 0, wxEXPAND, 0);
@@ -1104,7 +1107,11 @@ void UnsavedChangesDialog::build(Preset::Type type, PresetCollection *dependent_
     m_panel_tab->SetSizer(m_sizer_tab);
     m_panel_tab->Layout();
     m_sizer_tab->Fit(m_panel_tab);
-    m_sizer_main->Add(m_panel_tab, 0, wxEXPAND | wxLEFT | wxRIGHT, 20);
+    m_sizer_main->Add(m_panel_tab, 0, wxEXPAND | wxLEFT | wxRIGHT, UNSAVE_CHANGE_FRAME_MARGIN);
+
+    auto bottom_line = new wxPanel(this, wxID_ANY, wxDefaultPosition, wxSize(-1, 1), wxTAB_TRAVERSAL);
+    bottom_line->SetBackgroundColour(wxColour("#EEEEEE"));
+    m_sizer_main->Add(bottom_line, 0, wxEXPAND | wxLEFT | wxRIGHT, UNSAVE_CHANGE_FRAME_MARGIN);
 
     m_sizer_main->Add(0, 0, 0, wxTOP, 9);
 
@@ -1119,7 +1126,7 @@ void UnsavedChangesDialog::build(Preset::Type type, PresetCollection *dependent_
     auto checkbox       = new LabeledCheckBox(this, _L("Remember my choice."));
     checkbox->SetId(wxID_APPLY);
 
-    m_sizer_button->Add(checkbox, 0, wxLEFT | wxALIGN_CENTER_VERTICAL, FromDIP(22));
+    m_sizer_button->Add(checkbox, 0, wxLEFT | wxALIGN_CENTER_VERTICAL, UNSAVE_CHANGE_FRAME_MARGIN);
     checkbox->Show(bool(m_buttons & REMEMBER_CHOISE));
 
     if (dependent_presets != nullptr) {
@@ -1130,7 +1137,7 @@ void UnsavedChangesDialog::build(Preset::Type type, PresetCollection *dependent_
         wiki_btn->SetCanFocus(false);
         wiki_btn->Bind(wxEVT_LEFT_DOWN, ([wiki_url](auto& e) {wxLaunchDefaultBrowser(wiki_url);}));
 
-        m_sizer_button->Add(wiki_btn, 0, wxLEFT | wxALIGN_CENTER_VERTICAL, FromDIP(22));
+        m_sizer_button->Add(wiki_btn, 0, wxLEFT | wxALIGN_CENTER_VERTICAL, UNSAVE_CHANGE_FRAME_MARGIN);
     }
 
     m_sizer_button->Add(0, 0, 1, 0, 0);
@@ -1172,19 +1179,15 @@ void UnsavedChangesDialog::build(Preset::Type type, PresetCollection *dependent_
 
     bool is_copy = new_selected_preset == "SyncExtruderParams";
     // "Save" button; the sync dialog's Yes confirms its question, so it comes first.
-    auto add_save_btn = [&]() {
-        if (ActionButtons::SAVE & m_buttons)
-            add_btn(&m_save_btn, m_save_btn_id, "save", is_copy ? Action::Transfer : Action::Save, is_copy ? _L("Yes") : _L("Save"), is_copy);
-    };
-    if (is_copy)
-        add_save_btn();
+    if (ActionButtons::SAVE & m_buttons)
+        add_btn(&m_save_btn, m_save_btn_id, "save", is_copy ? Action::Transfer : Action::Save, is_copy ? _L("Yes") : _L("Save"), is_copy);
+
+    // ORCA use negative buttons (Cancel/No/Discard) on right
     { // "Don't save" / "Discard" button
         std::string btn_icon    = (ActionButtons::DONT_SAVE & m_buttons) ? "" : (dependent_presets || (ActionButtons::KEEP & m_buttons)) ? "blank_16" : "exit";
         wxString    btn_label   = (ActionButtons::DONT_SAVE & m_buttons) ? (is_copy ? _L("No") : _L("Don't save")) : _L("Discard");
         add_btn(&m_discard_btn, m_continue_btn_id, btn_icon, Action::Discard, btn_label, false);
     }
-    if (!is_copy)
-        add_save_btn();
 
     if (dependent_presets != nullptr) {
         const wxString previous_profile = from_u8(dependent_presets->get_edited_preset().name);
@@ -1225,9 +1228,9 @@ void UnsavedChangesDialog::build(Preset::Type type, PresetCollection *dependent_
 
     if (!m_app_config_key.empty()) {}
 
-    m_sizer_button->Add(0, 0, 0, wxRIGHT, 20);
-    m_sizer_main->Add(m_sizer_button, 0, wxEXPAND | wxTOP, 6);
-    m_sizer_main->Add(0, 0, 1, wxTOP, 18);
+    m_sizer_button->Add(0, 0, 0, wxRIGHT, UNSAVE_CHANGE_FRAME_MARGIN);
+    m_sizer_main->Add(m_sizer_button, 0, wxEXPAND | wxTOP, FromDIP(6));
+    m_sizer_main->Add(0, 0, 1, wxTOP, UNSAVE_CHANGE_FRAME_MARGIN);
 
     if (params) {
         m_action_line->SetLabel(header);
@@ -1574,10 +1577,12 @@ void UnsavedChangesDialog::update_list(SyncExtruderParams *params)
 
     // A width of wxDefaultCoord keeps the label's natural width, which the sync dialog's fitted columns use.
     auto make_label = [](wxWindow *parent, const wxString &text, const wxFont &font, int width, const wxColour &colour,
-                         const wxString &tooltip = wxString(), long style = wxST_ELLIPSIZE_END) {
+                         const wxString &tooltip = wxString(), long style = wxST_ELLIPSIZE_END, const bool underlined = false) {
         const bool natural = width == wxDefaultCoord;
         auto t = new wxStaticText(parent, wxID_ANY, text, wxDefaultPosition, natural ? wxDefaultSize : wxSize(std::max(0, width), -1), style);
         t->SetFont(font);
+        if(underlined)
+            t->SetLabelMarkup("<u>" + text + "</u>");
         t->SetForegroundColour(colour);
         t->SetToolTip(tooltip.IsEmpty() && !natural && t->GetTextExtent(text).GetWidth() > width ? text : tooltip);
         return t;
@@ -1586,7 +1591,7 @@ void UnsavedChangesDialog::update_list(SyncExtruderParams *params)
     // A box before a line's label: one change's own, or one ticking every change (or, in the sync dialog, copy) under it.
     auto add_check_and_label = [this](wxSizer *sizer, ::CheckBox *check, wxStaticText *text, int indent) {
         sizer->Add(check, 0, wxALIGN_CENTER_VERTICAL | wxLEFT | wxRESERVE_SPACE_EVEN_IF_HIDDEN, indent);
-        sizer->Add(text, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(4));
+        sizer->Add(text, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, UNSAVE_CHANGE_CHECKBOX_MARGIN);
     };
     auto add_label = [this, &add_check_and_label](wxWindow *parent, wxSizer *sizer, wxStaticText *text, int indent) -> size_t {
         const size_t k = add_all_check(parent);
@@ -1598,6 +1603,7 @@ void UnsavedChangesDialog::update_list(SyncExtruderParams *params)
 
     auto make_value_col = [&](wxWindow *parent, wxString value, bool modified, bool may_clip) {
         auto panel = new wxPanel(parent, wxID_ANY, wxDefaultPosition, wxSize(UNSAVE_CHANGE_DIALOG_VALUE_WIDTH, -1), wxTAB_TRAVERSAL);
+        panel->SetBackgroundColour(*wxWHITE);
         auto sizer = new wxBoxSizer(wxVERTICAL);
         // Before flattening, so g-code newlines survive in the tooltip.
         const wxString tooltip = (may_clip && value_clips(value)) ? value_tooltip(value) : wxString();
@@ -1605,9 +1611,9 @@ void UnsavedChangesDialog::update_list(SyncExtruderParams *params)
         value.Replace("\r", " ");
         value.Trim(false);
         auto text = make_label(panel, value, ::Label::Body_13, UNSAVE_CHANGE_DIALOG_VALUE_TEXT_WIDTH,
-                               modified ? wxGetApp().get_label_clr_modified() : GREY700, tooltip,
+                               modified ? wxGetApp().get_label_clr_modified() : GREY900, tooltip,
                                wxST_ELLIPSIZE_END | wxALIGN_CENTRE_HORIZONTAL);
-        sizer->Add(text, 0, wxALIGN_CENTER | wxLEFT | wxRIGHT, 5);
+        sizer->Add(text, 0, wxALIGN_CENTER | wxLEFT | wxRIGHT, FromDIP(5));
         panel->SetSizer(sizer);
         panel->Layout();
         return panel;
@@ -1632,10 +1638,10 @@ void UnsavedChangesDialog::update_list(SyncExtruderParams *params)
         default: return no_box;
         }
         auto panel = new wxPanel(m_scrolledWindow, wxID_ANY, wxDefaultPosition, wxSize(-1, UNSAVE_CHANGE_DIALOG_ITEM_HEIGHT), wxTAB_TRAVERSAL);
-        panel->SetBackgroundColour(GREY400);
+        panel->SetBackgroundColour(*wxWHITE);
         auto sizer = new wxBoxSizer(wxHORIZONTAL);
-        const size_t all = add_label(panel, sizer, make_label(panel, label, ::Label::Head_16,
-                                     m_content_width - UNSAVE_CHANGE_DIALOG_TYPE_INDENT - FromDIP(8) - UNSAVE_CHANGE_DIALOG_CHECK_WIDTH, GREY900),
+        const size_t all = add_label(panel, sizer, make_label(panel, label, ::Label::Head_13,
+                                     m_content_width - UNSAVE_CHANGE_DIALOG_TYPE_INDENT - FromDIP(8) - UNSAVE_CHANGE_DIALOG_CHECK_WIDTH, GREY800, wxEmptyString, wxST_ELLIPSIZE_END, true),
                                      UNSAVE_CHANGE_DIALOG_TYPE_INDENT);
         finish_row(panel, sizer);
         return all;
@@ -1643,7 +1649,7 @@ void UnsavedChangesDialog::update_list(SyncExtruderParams *params)
 
     auto emit_category = [&](const wxString &category_name) {
         auto panel = new wxPanel(m_scrolledWindow, wxID_ANY, wxDefaultPosition, wxSize(-1, UNSAVE_CHANGE_DIALOG_ITEM_HEIGHT), wxTAB_TRAVERSAL);
-        panel->SetBackgroundColour(GREY300);
+        panel->SetBackgroundColour(GREY200);
         auto sizer = new wxBoxSizer(wxHORIZONTAL);
         const size_t all = add_label(panel, sizer, make_label(panel, category_name, ::Label::Head_13,
                                      label_width(m_content_width - UNSAVE_CHANGE_DIALOG_CATEGORY_INDENT - FromDIP(8) - UNSAVE_CHANGE_DIALOG_CHECK_WIDTH), GREY900),
@@ -1654,13 +1660,13 @@ void UnsavedChangesDialog::update_list(SyncExtruderParams *params)
 
     auto emit_group = [&](const wxString &group_name) {
         auto panel = new wxWindow(m_scrolledWindow, -1, wxDefaultPosition, wxSize(-1, UNSAVE_CHANGE_DIALOG_ITEM_HEIGHT));
-        panel->SetBackgroundColour(GREY200);
+        panel->SetBackgroundColour(*wxWHITE);
         auto sizer = new wxBoxSizer(wxHORIZONTAL);
         auto panel_left = new wxPanel(panel, wxID_ANY, wxDefaultPosition, wxSize(m_first_value_width, -1), wxTAB_TRAVERSAL);
-        panel_left->SetBackgroundColour(GREY200);
+        panel_left->SetBackgroundColour(*wxWHITE);
         auto left_sizer = new wxBoxSizer(wxHORIZONTAL);
         const size_t all = add_label(panel_left, left_sizer, make_label(panel_left, group_name, ::Label::Head_13,
-                                     label_width(m_first_value_width - UNSAVE_CHANGE_DIALOG_GROUP_INDENT - FromDIP(8) - UNSAVE_CHANGE_DIALOG_CHECK_WIDTH), GREY700),
+                                     label_width(m_first_value_width - UNSAVE_CHANGE_DIALOG_GROUP_INDENT - FromDIP(8) - UNSAVE_CHANGE_DIALOG_CHECK_WIDTH), GREY800),
                                      UNSAVE_CHANGE_DIALOG_GROUP_INDENT);
         panel_left->SetSizer(left_sizer);
         panel_left->Layout();
@@ -1673,15 +1679,15 @@ void UnsavedChangesDialog::update_list(SyncExtruderParams *params)
 
     auto emit_option = [&](const PresetItem &data, size_t type_all, size_t category_all, size_t group_all) {
         auto panel = new wxWindow(m_scrolledWindow, -1, wxDefaultPosition, wxSize(-1, UNSAVE_CHANGE_DIALOG_ITEM_HEIGHT));
-        panel->SetBackgroundColour(GREY200);
+        panel->SetBackgroundColour(*wxWHITE);
         auto sizer = new wxBoxSizer(wxHORIZONTAL);
 
         auto panel_left = new wxPanel(panel, wxID_ANY, wxDefaultPosition, wxSize(m_first_value_width, -1), wxTAB_TRAVERSAL);
-        panel_left->SetBackgroundColour(GREY200);
+        panel_left->SetBackgroundColour(*wxWHITE);
         auto left_sizer = new wxBoxSizer(wxHORIZONTAL);
         const int text_w = m_first_value_width - UNSAVE_CHANGE_DIALOG_OPTION_INDENT - FromDIP(8) - UNSAVE_CHANGE_DIALOG_CHECK_WIDTH -
                            (data.has_icon ? UNSAVE_CHANGE_DIALOG_ICON_WIDTH : 0);
-        auto label = make_label(panel_left, data.option_name, ::Label::Body_13, label_width(text_w), GREY700);
+        auto label = make_label(panel_left, data.option_name, ::Label::Body_13, label_width(text_w), GREY900);
         size_t row_all = 0;
         if (params)
             row_all = add_label(panel_left, left_sizer, label, UNSAVE_CHANGE_DIALOG_OPTION_INDENT);
@@ -1734,14 +1740,14 @@ void UnsavedChangesDialog::update_list(SyncExtruderParams *params)
                     differs |= values[from + s] != values[index + s];
 
                 auto cell = new wxPanel(panel, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxTAB_TRAVERSAL);
-                cell->SetBackgroundColour(GREY200);
+                cell->SetBackgroundColour(*wxWHITE);
                 m_sync_columns[i + 1].push_back(cell);
                 auto cell_sizer = new wxBoxSizer(wxHORIZONTAL);
                 cell_sizer->AddSpacer(UNSAVE_CHANGE_DIALOG_SYNC_CELL_PADDING);
                 if (i != params->source) {
                     // A target that already has the value keeps the box's space, so its column stays aligned.
                     auto check = new ::CheckBox(cell);
-                    cell_sizer->Add(check, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT | wxRESERVE_SPACE_EVEN_IF_HIDDEN, FromDIP(4));
+                    cell_sizer->Add(check, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT | wxRESERVE_SPACE_EVEN_IF_HIDDEN, UNSAVE_CHANGE_CHECKBOX_MARGIN);
                     if (differs) {
                         check->SetValue(true);
                         check->Bind(wxEVT_TOGGLEBUTTON, [this](wxCommandEvent &e) { update_all_checks(); e.Skip(); });
@@ -1753,7 +1759,7 @@ void UnsavedChangesDialog::update_list(SyncExtruderParams *params)
                 }
                 if (index >= 0)
                     cell_sizer->Add(make_label(cell, get_string_value(data.opt_key + "#" + std::to_string(index), value_config), ::Label::Body_13,
-                                               wxDefaultCoord, i == params->source ? wxGetApp().get_label_clr_modified() : GREY700),
+                                               wxDefaultCoord, i == params->source ? wxGetApp().get_label_clr_modified() : GREY900),
                                     0, wxALIGN_CENTER_VERTICAL);
                 cell->SetSizer(cell_sizer);
                 cell->Layout();
