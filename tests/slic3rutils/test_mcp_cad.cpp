@@ -343,7 +343,7 @@ TEST_CASE("a renamed entry keeps its menu item", "[Mcp][CAD]")
 
 TEST_CASE("the Design table has a form for every row but its greyed align_to and pat_curve", "[Mcp][CAD]")
 {
-    REQUIRE(GUI::kDesignToolCount == 141);
+    REQUIRE(GUI::kDesignToolCount == 163);
     const std::set<std::string> greyed = {"align_to", "pat_curve"};
     for (int i = 0; i < GUI::kDesignToolCount; ++i) {
         const GUI::DesignTool& t = GUI::kDesignTools[i];
@@ -379,7 +379,7 @@ TEST_CASE("every block has a silent function and every silent function a block",
         CHECK(functions.insert(id).second);
         CHECK(run != nullptr);
     }
-    CHECK(blocks.size() == 97);
+    CHECK(blocks.size() == 98);
     CHECK(blocks == functions);
 }
 
@@ -397,7 +397,7 @@ TEST_CASE("a row with no slot has no menu item", "[Mcp][CAD]")
         CHECK(t.action == nullptr);
         CHECK(t.doc != nullptr);
     }
-    CHECK(commands_only == 49);
+    CHECK(commands_only == 38);
 }
 
 TEST_CASE("the Design table names the row and the family submenu each verb sits in", "[Mcp][CAD]")
@@ -482,9 +482,10 @@ TEST_CASE("a folded item is no command, and its command opens it", "[Mcp][CAD]")
     }
     // The Color item, into body_set; the three value items, into sketch_set_value; Subtract and Intersect, into
     // boolean; Thicken Surface, into thicken; Circular pattern, into pattern; the two arrays, into sketch_pattern;
-    // Move, Rotate and Scale, into sketch_transform; the twenty-four drawing items, into sketch_draw.
-    CHECK(folded == 37);
-    CHECK(commands.size() == 8);
+    // Move, Rotate and Scale, into sketch_transform; the twenty-four drawing items, into sketch_draw; the fifteen Constrain-bar items
+    // into sketch_constrain and its five dimension items into sketch_dimension.
+    CHECK(folded == 57);
+    CHECK(commands.size() == 10);
 }
 
 TEST_CASE("a call opens a tool only with the arguments that choose it", "[Mcp][CAD]")
@@ -785,8 +786,8 @@ TEST_CASE("a Design tool opens only in the mode its menu item belongs to", "[Mcp
         }
         ++(t.sketch_mode ? sketch_items : model_items);
     }
-    CHECK(sketch_items == 46);
-    CHECK(model_items == 43);
+    CHECK(sketch_items == 70);
+    CHECK(model_items == 52);
     // Shell opens on the model whatever is picked, and never over an open sketch.
     CHECK_FALSE(GUI::Mcp::open_refusal(design_row("solid_shell"), false, int(GUI::OfferSel::None)).has_value());
     CHECK(GUI::Mcp::open_refusal(design_row("solid_shell"), true, int(GUI::OfferSel::SkNone)).has_value());
@@ -946,7 +947,7 @@ TEST_CASE("a folded item's action runs its command with the item's arguments", "
             ++actions;
         }
     }
-    CHECK(actions == 37);   // one per folded item
+    CHECK(actions == 57);   // one per folded item
 }
 
 TEST_CASE("the Action Replay window titles a step that calls a folded item's action as that item", "[Mcp][CAD][SpeedDial]")
@@ -1580,7 +1581,7 @@ TEST_CASE("a Design command with a person's form says which mode it runs in", "[
             CHECK_THAT(text, !ContainsSubstring("It runs only"));
         ++told;
     }
-    CHECK(told == 52);   // the commands whose entry has a handler
+    CHECK(told == 65);   // the commands whose entry has a handler
     CHECK_THAT(command_of(catalog, "sketch_polygon_inscribed").description, ContainsSubstring("It " + in_sketch));
     CHECK_THAT(command_of(catalog, "design_zoom_to_selection").description, ContainsSubstring("It " + outside));
     CHECK_THAT(property_of(command_of(catalog, "solid_shell"), "silent").value("description", std::string()),
@@ -1675,11 +1676,11 @@ TEST_CASE("the Design commands are the design's, under its headings", "[Mcp][CAD
         {"Inspect", {"design_measure", "design_interference", "body_describe", "body_mass_properties", "body_print_check", "design_show_dimensions", "body_section", "body_compare"}},
         {"Bodies", {"body_transform", "body_set", "body_delete", "body_place"}},
         {"History",
-         {"feature_describe", "feature_edit", "feature_set_expression", "feature_suppress", "feature_move", "feature_rename",
+         {"feature_describe", "feature_edit", "feature_set_expression", "feature_suppress", "feature_rollback", "feature_move", "feature_rename",
           "feature_delete"}},
         {"Menu items",
          {"design_rename_selected", "design_zoom_to_selection", "sketch_polygon_inscribed", "sketch_polygon_circumscribed",
-          "sketch_constrain_selected"}},
+          "sketch_constrain_selected", "sketch_include"}},
     };
     std::map<std::string, std::set<std::string>> table;
     for (int i = 0; i < GUI::kDesignToolCount; ++i) {
@@ -1977,7 +1978,7 @@ TEST_CASE("every example passes its command's schema", "[Mcp][CAD]")
     // filament_install and filament_uninstall, Part 5c's preferences_set, Part 5d's plugin_list, plugin_enable,
     // plugin_reload and plugin_uninstall, the seven gizmo commands, and the six printing commands (print_start,
     // printer_test_host, printer_status, print_pause, print_resume and print_stop).
-    CHECK(described == 130);
+    CHECK(described == 131);
 }
 
 TEST_CASE("an example's argument goes by a name its command takes", "[Mcp][CAD]")
@@ -6532,6 +6533,63 @@ TEST_CASE("sketch_name_dimension names a dimension, and dim:<name> binds it", "[
 
     GUI::Mcp::cad_name_dimension(doc, {{"sketch", sk}, {"index", 0}, {"name", ""}})();
     CHECK(doc.features[sk].dim_names.empty());
+}
+
+TEST_CASE("feature_rollback moves the history bar as one undo step", "[Mcp][CAD]")
+{
+    CadDocument doc;
+    doc.add_extrude(doc.add_sketch(SketchShape::Rectangle, SketchPlane::XY(), 20, 20, 0, "Sketch"), 10.0, false, BooleanMode::New, "Extrude");
+    doc.add_hole(5.0, 10.0, true, 0.0, 0.0, SketchPlane::XY(), "Hole");
+    REQUIRE(doc.recompute());
+    const double full = 3803.6505;
+    REQUIRE_THAT(doc.body_mass_properties(0).volume, WithinAbs(full, 1e-3));
+    const size_t depth = doc.undo_depth();
+    auto move = [&](int index) {
+        doc.set_rollback(GUI::Mcp::cad_rollback_index(doc, {{"feature", index}}));
+        REQUIRE(doc.recompute());
+    };
+
+    move(1);
+    CHECK(doc.rollback_index == 1);
+    CHECK(doc.features.size() == 3);
+    CHECK(doc.undo_depth() == depth + 1);
+    CHECK_THAT(doc.body_mass_properties(0).volume, WithinAbs(4000.0, 1e-3));
+    move(0);
+    CHECK(doc.bodies.empty());
+    CHECK(doc.undo_depth() == depth + 2);
+    move(0);   // already there: no step
+    CHECK(doc.undo_depth() == depth + 2);
+
+    REQUIRE(doc.undo());   // back to the bar after the extrude, not to the whole history
+    CHECK(doc.rollback_index == 1);
+    CHECK_THAT(doc.body_mass_properties(0).volume, WithinAbs(4000.0, 1e-3));
+    REQUIRE(doc.undo());
+    CHECK(doc.rollback_index == -1);
+    CHECK_THAT(doc.body_mass_properties(0).volume, WithinAbs(full, 1e-3));
+    REQUIRE(doc.redo());
+    CHECK(doc.rollback_index == 1);
+    CHECK_THAT(doc.body_mass_properties(0).volume, WithinAbs(4000.0, 1e-3));
+    REQUIRE(doc.redo());
+    CHECK(doc.rollback_index == 0);
+    CHECK(doc.bodies.empty());
+
+    move(2);   // the last feature: the whole history
+    CHECK(doc.rollback_index == -1);
+    CHECK_THAT(doc.body_mass_properties(0).volume, WithinAbs(full, 1e-3));
+
+    // An ordinary step undoes as before: to the whole history.
+    move(1);
+    doc.checkpoint();
+    doc.features[1].distance = 20.0;
+    REQUIRE(doc.recompute());
+    REQUIRE(doc.undo());
+    CHECK(doc.rollback_index == -1);
+
+    for (const json& bad : {json{{"feature", 3}}, json{{"feature", -2}}, json{{"feature", "0"}}, json::object()}) {
+        INFO(bad.dump());
+        CHECK(failure_code([&] { GUI::Mcp::cad_rollback_index(doc, bad); }) == "invalid_argument");
+    }
+    CHECK_THAT(failure([&] { GUI::Mcp::cad_rollback_index(doc, {{"feature", 3}}); }), ContainsSubstring("feature out of range"));
 }
 
 TEST_CASE("sketch_split cuts a line or an arc in two where it is clicked", "[Mcp][CAD]")

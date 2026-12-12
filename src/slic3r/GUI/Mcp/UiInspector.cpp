@@ -57,7 +57,6 @@
 #ifdef SLIC3R_CAD
 #include "slic3r/GUI/CAD/DesignCanvas.hpp"
 #include "slic3r/GUI/CAD/DesignPanel.hpp"
-#include "slic3r/GUI/CAD/DesignRowList.hpp"
 #endif
 
 #include <imgui/imgui.h>
@@ -209,10 +208,6 @@ std::string kind_of(wxWindow* w)
     if (dynamic_cast<wxListBox*>(w) != nullptr || dynamic_cast<wxDataViewCtrl*>(w) != nullptr || dynamic_cast<wxGrid*>(w) != nullptr ||
         dynamic_cast<wxListCtrl*>(w) != nullptr)
         return "list";
-#ifdef SLIC3R_CAD
-    if (dynamic_cast<DesignRowList*>(w) != nullptr)
-        return "list";
-#endif
     if (dynamic_cast<wxBookCtrlBase*>(w) != nullptr)
         return "tabs";
     if (dynamic_cast<wxStaticText*>(w) != nullptr)
@@ -1633,27 +1628,6 @@ void list_ctrl_rows(wxListCtrl& list, std::vector<ListRow>& out, std::size_t lim
     }
 }
 
-#ifdef SLIC3R_CAD
-// The Design tab's feature tree and body lists: each row with the tips of its action icons, which
-// `column` names.
-void design_rows(DesignRowList& list, std::vector<ListRow>& out)
-{
-    const std::vector<DesignRowList::Row>& rows = list.rows();
-    for (std::size_t i = 0; i < rows.size(); ++i) {
-        ListRow                  row;
-        std::vector<std::string> tips;
-        for (const DesignRowList::Action& action : rows[i].actions)
-            if (!action.icon.empty())
-                tips.push_back(into_u8(action.tip));
-        row.path     = {into_u8(rows[i].label)};
-        row.note     = tips.empty() ? std::string() : "actions: " + joined(tips, " | ");
-        row.selected = list.selection() == int(i);
-        row.index    = int(i);
-        out.push_back(std::move(row));
-    }
-}
-#endif
-
 std::optional<ListRow> find_row(wxWindow& list, const std::vector<std::string>& path, int twin)
 {
     for (ListRow& row : list_rows(&list))
@@ -1836,35 +1810,6 @@ json click_grid_row(wxGrid& grid, const ListRow& row, const std::string& column,
     return {{"clicked", joined(row.path, ">")}, {"column", col >= 0 ? titles[std::size_t(col)] : std::string()}};
 }
 
-#ifdef SLIC3R_CAD
-// A click at the row's centre, or at its action icon whose tip `column` gives, through the list's own
-// mouse handlers.
-json click_design_row(DesignRowList& list, const ListRow& row, const std::string& column, const ClickOptions& o)
-{
-    const int n = row.index;
-    if (!list.IsRowVisible(std::size_t(n)))
-        list.ScrollToRow(std::size_t(n));
-    wxRect cell = list.GetItemRect(std::size_t(n));
-    if (!column.empty()) {
-        const std::vector<DesignRowList::Action>& actions = list.rows()[std::size_t(n)].actions;
-        std::size_t                               i       = 0;
-        while (i < actions.size() && (actions[i].icon.empty() || lower(into_u8(actions[i].tip)) != lower(column)))
-            ++i;
-        if (i == actions.size())
-            throw ToolFailure("\"" + row.path.back() + "\" has no action icon \"" + column + "\"", {{"actions", row.note}});
-        cell = list.action_rect(n, i);
-    }
-    if (cell.IsEmpty())
-        throw ToolFailure("\"" + row.path.back() + "\" can't be scrolled into the list's view");
-    ClickOptions at = o;
-    at.at_point     = true;
-    at.x            = cell.x + cell.width / 2;
-    at.y            = cell.y + cell.height / 2;
-    click_window(&list, at);
-    return {{"clicked", joined(row.path, ">")}};
-}
-#endif
-
 } // namespace
 
 std::vector<ListRow> list_rows(wxWindow* list, std::size_t limit)
@@ -1880,10 +1825,6 @@ std::vector<ListRow> list_rows(wxWindow* list, std::size_t limit)
         grid_rows(*grid, out, limit);
     else if (auto* items = dynamic_cast<wxListCtrl*>(list))
         list_ctrl_rows(*items, out, limit);
-#ifdef SLIC3R_CAD
-    else if (auto* design = dynamic_cast<DesignRowList*>(list))
-        design_rows(*design, out);
-#endif
     // Rows with the same labels are told apart by their order.
     std::map<std::vector<std::string>, int> seen;
     for (ListRow& row : out)
@@ -1893,10 +1834,6 @@ std::vector<ListRow> list_rows(wxWindow* list, std::size_t limit)
 
 bool is_row_list(wxWindow* w)
 {
-#ifdef SLIC3R_CAD
-    if (dynamic_cast<DesignRowList*>(w) != nullptr)
-        return true;
-#endif
     return dynamic_cast<wxDataViewCtrl*>(w) != nullptr || dynamic_cast<wxListBox*>(w) != nullptr || dynamic_cast<DropDown*>(w) != nullptr ||
            dynamic_cast<wxGrid*>(w) != nullptr || dynamic_cast<wxListCtrl*>(w) != nullptr;
 }
@@ -1956,10 +1893,6 @@ json click_row(wxWindow& list, const ListRow& row, const std::string& column, co
         return click_data_view_row(*view, row, column, o);
     if (auto* grid = dynamic_cast<wxGrid*>(&list))
         return click_grid_row(*grid, row, column, o);
-#ifdef SLIC3R_CAD
-    if (auto* design = dynamic_cast<DesignRowList*>(&list))
-        return click_design_row(*design, row, column, o);
-#endif
     if (!column.empty())
         throw ToolFailure("This list's rows are clicked whole; leave out column");
     if (auto* box = dynamic_cast<wxListBox*>(&list))

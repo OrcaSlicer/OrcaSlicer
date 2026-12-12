@@ -12,6 +12,7 @@
     #include <CommCtrl.h>
 #endif
 
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/generators/catch_generators_range.hpp>
@@ -41,12 +42,15 @@
 #include "libslic3r/Point.hpp"
 #include "libslic3r/TriangleMesh.hpp"
 #include "libslic3r/CAD/CadDocument.hpp"
+#include "slic3r/GUI/CAD/DesignRibbonTable.hpp"
 #include "slic3r/GUI/3DScene.hpp"
 #include "slic3r/GUI/ImGuiWrapper.hpp"
 #include "slic3r/GUI/CAD/DesignSketchTool.hpp"
 #include "slic3r/GUI/CAD/SketchInlineEditor.hpp"
 #include "libslic3r/LocalesUtils.hpp"
 #include "test_utils.hpp"
+#include "slic3r/GUI/CAD/DesignOffer.hpp"
+#include <catch2/catch_message.hpp>
 
 using namespace Slic3r;
 using namespace Slic3r::GUI;
@@ -620,6 +624,41 @@ TEST_CASE("Every value field takes typed digits from the first one after launch 
     CHECK_THAT(*f.committed, WithinAbs(80., 1e-12));
 }
 
+
+// Item 2 (ribbon): the table is derived from the atlas, so every verb is reachable, exactly once.
+TEST_CASE("The ribbon table reaches every offer verb exactly once", "[Ribbon]")
+{
+    using namespace Slic3r::GUI;
+    const std::vector<RibbonTab> tabs = build_ribbon_table();
+    REQUIRE(tabs.size() == 4);
+    std::vector<int> seen(kDesignToolCount, 0);
+    for (const RibbonTab& t : tabs)
+        for (const RibbonGroup& g : t.groups) {
+            CHECK_FALSE(g.verbs.empty());
+            for (const DesignTool* v : g.verbs) ++seen[v - kDesignTools];
+        }
+    for (int i = 0; i < kDesignToolCount; ++i)
+    {
+        INFO("verb " << kDesignTools[i].id << " appears " << seen[i] << " times");
+        CHECK(seen[i] == (kDesignTools[i].row < 0 ? 0 : 1));   // a command with no menu item is on no tab
+    }
+
+    auto find_group = [&](const char* name) -> const RibbonGroup* {
+        for (const RibbonTab& t : tabs) for (const RibbonGroup& g : t.groups) if (g.name == name) return &g;
+        return nullptr;
+    };
+    const RibbonGroup* add = find_group("Add material");
+    REQUIRE(add != nullptr);
+    CHECK(add->verbs.size() >= 4);                    // Extrude | Revolve | Sweep | Loft: one split button
+    const RibbonGroup* dress = find_group("Dress-up");
+    REQUIRE(dress != nullptr);
+    CHECK(dress->verbs.size() >= 3);                  // Fillet | Chamfer | Draft
+    // Sketch-mode verbs live on the Sketch tab only; model verbs never do.
+    for (const RibbonGroup& g : tabs[2].groups) for (const DesignTool* v : g.verbs) CHECK(v->sketch_mode);
+    for (int t : {0, 1, 3})
+        for (const RibbonGroup& g : tabs[t].groups) for (const DesignTool* v : g.verbs) CHECK_FALSE(v->sketch_mode);
+}
+
 namespace {
 
 // A 100 x 60 mm rectangle in a fresh Select-mode session on XY, its four sides added as one drawn
@@ -856,4 +895,62 @@ TEST_CASE("A sketch value refuses text that is not only a number", "[DesignSketc
     double value = 7.;
     CHECK_FALSE(SketchInlineEditor::parse_value(text, value));
     CHECK_THAT(value, WithinAbs(7., 1e-12));
+}
+
+namespace {
+SketchEntity line_of(const Vec2d& a, const Vec2d& b)
+{
+    SketchEntity e;
+    e.type = SketchEntity::Type::Line;
+    e.p0   = a;
+    e.p1   = b;
+    return e;
+}
+} // namespace
+
+// Behaviour decision: one undo takes one drawn line away, as the wx sketcher's did and the MCP tests pin.
+TEST_CASE("A polyline chain's lines are one undo step each", "[DesignSketchTool]")
+{
+    DesignSketchTool tool;
+    tool.begin(SketchPlane::XY(), DesignSketchTool::Mode::Polyline);
+    tool.undo_last_entity();             // nothing to undo yet: takes the baseline, as the first mouse event does
+    tool.set_profile_points({ { 0., 0. }, { 40., 0. }, { 40., 30. } });
+    REQUIRE(tool.end_chain());
+
+    REQUIRE(tool.undo_last_entity());
+    CHECK(tool.has_entities());          // the first line is still there
+    REQUIRE(tool.undo_last_entity());
+    CHECK_FALSE(tool.has_entities());
+}
+
+// Behaviour decision: a value typed into the field a drawn shape opened changes that shape, in the step that drew it.
+TEST_CASE("A value typed after a drawn line joins the line's undo step", "[DesignSketchTool]")
+{
+    DesignSketchTool tool;
+    tool.begin(SketchPlane::XY(), DesignSketchTool::Mode::Select);
+    tool.add_entities_scripted({ line_of({ 0., 0. }, { 10., 0. }) });   // an earlier line: its own step
+    tool.add_entities_scripted({ line_of({ 0., 5. }, { 10., 5. }) });   // the line just drawn, which opens its value field
+    tool.set_inline_busy(true);
+    tool.add_entities_scripted({ line_of({ 0., 8. }, { 10., 8. }) });   // the edit the typed value makes
+    tool.set_inline_busy(false);
+
+    REQUIRE(tool.undo_last_entity());    // drawn line and its typed value together
+    CHECK(tool.has_entities());
+    REQUIRE(tool.undo_last_entity());    // the earlier line
+    CHECK_FALSE(tool.has_entities());
+}
+
+// Behaviour decision: a line drawn near an axis is held on the axis, even when another line of the sketch lies within the
+// parallel guide's window of it (a slanted line drawn earlier, anywhere in the sketch, must not take the new line off horizontal).
+TEST_CASE("A line drawn near horizontal stays horizontal beside a slanted line", "[DesignSketchTool]")
+{
+    DesignSketchTool tool;
+    tool.begin(SketchPlane::XY(), DesignSketchTool::Mode::Select);
+    tool.add_entities_scripted({ line_of({ 100., 100. }, { 140., 106. }) });   // 8.5 degrees
+    // 4.8 degrees: inside the axis snap's 5 and the guide's 4 degrees around the slanted line
+    const Vec2d snapped = tool.snapped_direction({ 0., 0. }, { 43.3, 3.64 });
+    CHECK(snapped.y() == Catch::Approx(0.).margin(1e-9));
+    // away from the axes the guide still takes the direction: 20 degrees from the slanted line's 8.5 is out of its window, 10 is in
+    const Vec2d beside = tool.snapped_direction({ 0., 0. }, { 40., 11.6 });   // 16.2 degrees: not within 4 of 8.5, nothing to snap to
+    CHECK(beside.y() == Catch::Approx(11.6).margin(1e-9));
 }

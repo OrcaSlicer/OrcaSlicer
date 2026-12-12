@@ -33,6 +33,13 @@ ATLAS = os.path.join(os.path.dirname(os.path.abspath(__file__)), os.pardir, os.p
 
 # The 3D canvas by its window name, which every platform lists; only Windows gives it as its label too.
 CANVAS = {"name": "OrcaSceneCanvas"}
+# A wx button's label, where the same tool's ImGui item is named otherwise.
+IMGUI_NAMES = {"Fix point (anchor in place)": "Fix point", "Commit to Plate — send the solid to Prepare": "Commit to Plate"}
+# Commands of PR A that the interface gave a menu item (the Design table's entry): a call to one with no arguments opens its
+# card now, where it ran the command, and was refused for what it lacks, when it had none.
+HAD_NO_MENU_ITEM = {"sketch_split", "construct_curve_3d", "design_sheet_rule", "design_show_dimensions",
+                    "sketch_show_dimension_names", "sketch_set_grid_snap", "solid_sheet_base", "solid_sheet_flange",
+                    "solid_sheet_contour", "solid_sheet_hem", "solid_sheet_unfold", "solid_sheet_refold"}
 NEW_DESIGN = "New Design — clear the feature tree"
 
 # The Design view's switches as a new data folder and a newly started app have them, under view_set's names: the
@@ -292,6 +299,25 @@ def _rect_dist(q, rect):
     return math.hypot(max(x - q[0], 0.0, q[0] - (x + w)), max(y - q[1], 0.0, q[1] - (y + h)))
 
 
+def _bare_call_stays_a_command():
+    """What a test written for PR A means by calling one of HAD_NO_MENU_ITEM with no arguments is the command, which silent
+    asks for: it is then the command's own argument check that answers, as before the entry had a menu item. Every test
+    that drives the Design tab through this module (and calls through tool_call) gets it."""
+    ask = orca_mcp.OrcaMcp.call
+    if getattr(ask, "bare_call_stays_a_command", False):
+        return
+
+    def call(self, tool, /, _timeout=None, **args):
+        if tool == "tool_call" and args.get("tool") in HAD_NO_MENU_ITEM and not args.get("args"):
+            args = {**args, "args": {"silent": True}}
+        return ask(self, tool, _timeout=_timeout, **args)
+    call.bare_call_stays_a_command = True
+    orca_mcp.OrcaMcp.call = call
+
+
+_bare_call_stays_a_command()
+
+
 class CadGui:
     """The Design tab of the app `client` (an orca_mcp.OrcaMcp) talks to, driven through its UI.
 
@@ -303,12 +329,30 @@ class CadGui:
         # The checks compute with the design's numbers (a sketch's corners square to 1e-9), so they read them whole.
         client.exact_numbers = True
         self.client = client
+        self._ask_imgui_rows()
         self.failures = 0
         self.safe = None   # (x0, x1, y0, y1) mm: the plane region the calibration probes covered
         self._H = None     # plane -> canvas pixel
         self._size = None  # (w, h) of the canvas _H maps onto
         self.gl_per_px = 1.0  # the canvas's GL pixels per click pixel, from reset_view()'s camera_state
         self._maps = {}  # _view_key() -> (_H, safe) fitted on that view
+
+    def _ask_imgui_rows(self):
+        """The Feature tree is ImGui rows, where a test's widget_click names a wx list row ({"row": name}, with a right
+        click's popup_item or an icon's "column"): the call that finds no such list goes to the ImGui row of that name,
+        or to its icon of that tooltip, so the tests ask as they always did."""
+        ask = self.client.call
+
+        def call(tool, /, _timeout=None, **args):
+            try:
+                return ask(tool, _timeout=_timeout, **args)
+            except orca_mcp.McpError as e:
+                target = args.get("target")
+                if tool != "widget_click" or "No shown list" not in str(e) or not isinstance(target, dict) or "row" not in target:
+                    raise
+            name = f"{target['row']} / {target['column']}" if "column" in target else target["row"]
+            return self._imgui_click(name, **{k: v for k, v in args.items() if k != "target"})
+        self.client.call = call
 
     # ------------------------------------------------------------ results
 
@@ -426,12 +470,30 @@ class CadGui:
         """widget_list's tree as [Widget], asked for at the tool's largest size. A tree larger than
         that raises: the nodes past the cut include the canvas and its ImGui items, which would
         otherwise read as not shown."""
-        _, texts = self.client.call_with_text("widget_list", max_nodes=5000, max_web_nodes=5000)
-        text = texts[0] if texts else ""
-        cut = next((line for line in text.splitlines() if line.startswith("... ") and " more nodes" in line), None)
+        def listing(**kw):
+            _, texts = self.client.call_with_text("widget_list", max_nodes=5000, max_web_nodes=5000, include_web=False, **kw)
+            text = texts[0] if texts else ""
+            return text, next((line for line in text.splitlines() if line.startswith("... ") and " more nodes" in line), None)
+        text, cut = listing()
+        for drop in ({"include_menus": False}, {"include_menus": False, "include_imgui": False}):
+            if cut is None:   # a sketch of hundreds of entities has a sidebar row, with its icons, for each: drop what a test does not need
+                break
+            text, cut = listing(**drop)
         if cut is not None:
             raise RuntimeError(f"widget_list cut its tree short: {cut}")
-        return parse_widgets(text)
+        return [self._as_wx(w) for w in parse_widgets(text)]
+
+    @staticmethod
+    def _as_wx(w):
+        """An ImGui item the interface names for automation, as the wx widget it stands in for: the rename field is a
+        text field, a card's tick box ("<label> (toggle)") a toggle labelled <label>."""
+        if w.kind != "imgui":
+            return w
+        if w.name == "rename":
+            return w._replace(kind="text")
+        if w.name.endswith(" (toggle)"):
+            return w._replace(kind="toggle", label=w.name[:-len(" (toggle)")])
+        return w
 
     def modeless(self):
         """The titles of the shown dialogs that are not modal."""
@@ -471,7 +533,15 @@ class CadGui:
 
     def value_field(self):
         """The Design canvas's open value field, or None."""
-        ws = self.widgets()
+        field = self._value_field_in(self.widgets())
+        if field is not None:
+            return field
+        # A sketch of hundreds of entities has a sidebar row, with its icons, for each, so widgets() leaves the ImGui items
+        # out to fit. The canvas lists its own windows first: the field's is among the first nodes, so read those.
+        _, texts = self.client.call_with_text("widget_list", max_nodes=80, include_web=False, include_menus=False)
+        return self._value_field_in(parse_widgets(texts[0] if texts else ""))
+
+    def _value_field_in(self, ws):
         canvas = ws.index(self._canvas(ws))
 
         def inside(i):
@@ -557,16 +627,84 @@ class CadGui:
         target = {"label": label}
         if within is not None:
             target["within"] = within
-        return self.client.call("widget_click", target=target)
+        try:
+            return self.client.call("widget_click", target=target)
+        except orca_mcp.McpError as e:
+            # The Design ribbon, top bar and sidebar are ImGui items, named by their own label, not wx widgets.
+            if within is not None or "Nothing matches" not in str(e):
+                raise
+        if label == "Construction" and self.sketch().get("selection"):
+            # With geometry selected the Construction button converts that geometry (the line just drawn stays
+            # selected); the tests mean the draw mode, which is what it sets when nothing is selected.
+            self.cad("sketch_select", entities=[])
+        try:   # a card's tick box is named "<label> (toggle)"; the ribbon item of the same name acts on the selection
+            reply = self.client.call("widget_click", target={"imgui_name": f"{label} (toggle)"})
+            time.sleep(0.4)
+            _, texts = self.client.call_with_text("widget_list", query=f"{label} (toggle)", include_web=False, include_menus=False)
+            reply["checked"] = any("[checked]" in line for line in (texts[0] if texts else "").splitlines())   # as a wx tick box replies
+            return reply
+        except orca_mcp.McpError as e:
+            if "No ImGui item matches" not in str(e):
+                raise
+        reply = self._click_imgui(IMGUI_NAMES.get(label, label))
+        time.sleep(0.4)   # an ImGui click acts on the next frame, where a wx one acts before its reply
+        return reply
+
+    def _imgui_click(self, name, **kw):
+        """widget_click on the ImGui item labelled `name`, else the one named so (icon buttons and rows carry names)."""
+        try:
+            return self.client.call("widget_click", target={"imgui": name}, **kw)
+        except orca_mcp.McpError as e:
+            if "No ImGui item matches" not in str(e):
+                raise
+        return self.client.call("widget_click", target={"imgui_name": name}, **kw)
+
+    def _click_imgui(self, name):
+        """Click the ImGui item named `name`. A ribbon group's other tools are in the list its arrow opens, which
+        names them only while it is open, so the arrows are opened one at a time until the item is there."""
+        try:
+            return self._imgui_click(name)
+        except orca_mcp.McpError as e:
+            if "No ImGui item matches" not in str(e):
+                raise
+        for arrow in [w for w in self.widgets() if w.kind == "imgui" and w.name == "dd" and w.rect]:
+            self.client.call("widget_click", target=arrow.ref)
+            self.settle()
+            try:
+                return self._imgui_click(name)
+            except orca_mcp.McpError as e:
+                if "No ImGui item matches" not in str(e):
+                    raise
+                self.keys("Escape", target=CANVAS)
+        raise RuntimeError(f"no ImGui item or ribbon list names {name!r}")
 
     def fill(self, target, value, submit=True):
         """Give the widget `target` names (a widget_list locator) `value` with widget_set_value,
         the way into a native text field, which key presses never type into. `submit` also
         presses Enter in it, as the tool does by default."""
-        return self.client.call("widget_set_value", target=target, value=value, submit=submit)
+        try:
+            return self.client.call("widget_set_value", target=target, value=value, submit=submit)
+        except orca_mcp.McpError as e:
+            # an ImGui field that Enter closes (a row's rename) is gone when the tool reads it back: the value was taken
+            if not (submit and "is no longer shown" in str(e)):
+                raise
+            return {"submitted": True}
 
     def row(self, label, double=False):
-        return self.client.call("widget_click", target={"row": label}, double=double)
+        try:
+            return self.client.call("widget_click", target={"row": label}, double=double)
+        except orca_mcp.McpError as e:   # the feature tree is ImGui rows, which the wx list holds no rows for
+            if "No shown list" not in str(e):
+                raise
+        return self._imgui_click(label, double=double)
+
+    def row_menu(self, label, item):
+        """Run `item` of the right-click menu of the Feature tree row `label` (the row is an ImGui item, its menu a wx one)."""
+        return self._imgui_click(label, button="right", popup_item=item)
+
+    def row_action(self, label, tip):
+        """Click the icon of the Feature tree row `label` whose tooltip is `tip` (Show, Hide, ...)."""
+        return self._imgui_click(f"{label} / {tip}")
 
     def menu(self, path):
         return self.client.call("widget_click", target={"menu": path})
@@ -577,6 +715,14 @@ class CadGui:
     def _answer(self, reply, title, button="yes"):
         """When `reply` is a call held by the dialog titled `title`, answer it and finish the call."""
         if reply.get("status") != "blocked_by_dialog":
+            if "clicked" in reply and "at" in reply:
+                # An ImGui button's click answers before the app has run it, so its dialog is not held by the
+                # call: wait for the dialog the click opens, and answer it when it is the one asked about.
+                shown = until(lambda: next((w for w in self.client.call("window_list").get("items", [])
+                                            if w.get("modal") and w.get("title") == title), None), timeout=3)
+                if shown is not None:
+                    self.client.call("dialog_answer", button=button, dialog={"title": title})
+                    self.settle()
             return reply
         self.client.call("dialog_answer", button=button, dialog={"title": title})
         return self.client.await_job(reply, timeout=60)
@@ -621,7 +767,7 @@ class CadGui:
         self.new_design()
         self._open_sketch()
         ws = self.widgets()
-        cancel = next((w for w in ws if w.kind == "button" and w.label == "Cancel" and w.rect), None)
+        cancel = next((w for w in ws if w.kind in ("button", "imgui") and w.label == "Cancel" and w.rect), None)   # an ImGui ribbon button is an imgui item
         if cancel is None:
             raise RuntimeError("the sketch ribbon shows no Cancel button")
         cx, _, cw, _ = self._canvas(ws).rect
@@ -672,11 +818,21 @@ class CadGui:
             self.keys("n", target=CANVAS)
 
     def new_design(self):
-        """Clear the feature tree with the ribbon's New Design, confirming when it asks."""
-        self._answer(self.press(NEW_DESIGN), "New Design")
+        """Clear the feature tree with New Design, confirming when it asks. The ImGui ribbon has no widget of that label,
+        so the command runs it, as the ribbon's button does."""
+        self._answer(self.cad("design_new", discard_changes=True), "New Design")
         features = self.cad("design_describe")["features"]
         if features:
             raise RuntimeError(f"New Design left {len(features)} feature(s)")
+
+    def _drop_origin_reference(self):
+        """A person's sketch opens holding the origin as a construction point (entity 0), which the interface adds to
+        pick for Fix and Coincident. The tests index the entities they draw from 0, so it is deleted at once, as a
+        person could; what it adds to a sketch (the origin as a pick target) is not what they assert."""
+        sk = self.sketch()
+        ents = sk.get("entities", [])
+        if len(ents) == 1 and ents[0].get("type") == "point" and ents[0].get("construction"):
+            self.cad("sketch_delete", entities=[0])
 
     def _sketch_ok(self):
         return self._sketch_or_none() is not None
@@ -695,6 +851,7 @@ class CadGui:
             self.gesture(x=round(w / 2 + k * step), y=round(h / 2 + k * step))
             self.settle()
             if self._sketch_ok():
+                self._drop_origin_reference()
                 return
         raise RuntimeError("no sketch opened: no click along the XY plane's diagonal picked it")
 
@@ -720,13 +877,21 @@ class CadGui:
         return self.sketch()
 
     def confirm(self):
-        self.press("Confirm")
-        if not until(lambda: self._sketch_or_none() is None):
-            raise RuntimeError("the sketch is still open after Confirm")
+        # The ribbon's Confirm first ends an armed tool and, pressed again, commits the sketch.
+        for _ in range(3):
+            had_sketch = self._sketch_or_none() is not None
+            self.press("Confirm")
+            if not had_sketch or until(lambda: self._sketch_or_none() is None, timeout=3):
+                return
+        raise RuntimeError("the sketch is still open after Confirm")
 
     def cancel(self):
         """Leave the open sketch with the ribbon's Cancel, discarding what it holds."""
-        self._answer(self.press("Cancel"), "Discard sketch")
+        # The ribbon's Cancel first drops the armed tool and then, pressed again, leaves the sketch.
+        for _ in range(3):
+            self._answer(self.press("Cancel"), "Discard sketch")
+            if until(lambda: self._sketch_or_none() is None, timeout=2):
+                return
         if not until(lambda: self._sketch_or_none() is None):
             raise RuntimeError("the sketch is still open after Cancel")
 

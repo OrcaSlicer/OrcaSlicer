@@ -191,6 +191,16 @@ static const DesignTool kDesignTools[] = {
      "ation\":{\"from_call\":1,\"key\":\"generation\"},\"plane\":{\"body\":0,\"face\":5}}}]},{\"title\":\"A sketch on "
      "a datum plane 20 mm above XY\",\"calls\":[{\"tool\":\"construct_plane\",\"args\":{\"base\":\"XY\",\"offset\":20"
      ",\"type\":\"offset\"}},{\"tool\":\"sketch_create\",\"args\":{\"plane\":{\"datum\":0}}}]}],\"ids\":true}", nullptr, nullptr, "Sketch", false, nullptr},
+    {"construct_curve_3d", L_CONTEXT("3D Sketch", "Design"), 6, nullptr, "btn:sketch3d", nullptr, 0x00000001u, 0, 0, false, false, nullptr, "design_sketch", L("Click points in space; Tab cycles the working plane. Use it as a Sweep path"), false, CadAccess::Change, false,
+     "{\"summary\":\"A 3D curve through points in space: a polyline or a spline, for solid_sweep to follo"
+     "w.\",\"details\":\"Points are relative to the modeling origin (design_describe), as every coordinate"
+     " of a command is, so a replay builds the same part on another printer. It makes no body. One und"
+     "o step. Reply: feature_index, bodies.\",\"params\":[{\"name\":\"points\",\"type\":\"array\",\"description\":\""
+     "two or more [x, y, z], mm, in order\"},{\"name\":\"smooth\",\"type\":\"boolean\",\"default\":false,\"descrip"
+     "tion\":\"a spline through the points, not straight segments\"},{\"name\":\"closed\",\"type\":\"boolean\",\"d"
+     "efault\":false,\"description\":\"join the last point to the first\"}],\"examples\":[{\"title\":\"A straigh"
+     "t path 30 mm up\",\"calls\":[{\"tool\":\"construct_curve_3d\",\"args\":{\"points\":[[0,0,0],[0,0,30]]}}]}],"
+     "\"ids\":false}", nullptr, nullptr, "Construct", false, nullptr},
     {"solid_extrude", L_CONTEXT("Extrude", "Design"), 1, "Shift+E", "key:S+E", L("Create a sketch, or pick a solid face, first"), 0x00004002u, 0, 0, false, false, nullptr, "design_extrude", L("Extrude a sketch profile, or push/pull a picked face"), false, CadAccess::Change, false,
      "{\"summary\":\"Extrude a committed sketch, one of its loops, a face or a drawn profile into a body."
      "\",\"details\":\"A committed sketch, or one loop of it, extrudes as the Extrude card does; push/pull"
@@ -752,7 +762,7 @@ static const DesignTool kDesignTools[] = {
      "ght\":20,\"pitch\":5,\"radius\":10}}]},{\"title\":\"A left-handed conical helix tapering 10 degrees\",\"ca"
      "lls\":[{\"tool\":\"construct_helix\",\"args\":{\"height\":20,\"left_handed\":true,\"pitch\":4,\"radius\":10,\"ta"
      "per_deg\":10}}]}],\"ids\":true}", nullptr, nullptr, "Construct", false, nullptr},
-    {"sketch_project", L_CONTEXT("Project", "Design"), 6, nullptr, "fly:plane#4", L("Project needs a body — add or import one first"), 0x00000482u, 1, 0, false, false, nullptr, "design_sketch", L("Project body edges onto a plane as sketch entities"), false, CadAccess::Sketch, true,
+    {"sketch_project", L_CONTEXT("Project", "Design"), 6, nullptr, "fly:plane#4", L("Project needs a body or a sketch — add or import one first"), 0x00004482u, 0, 0, false, false, nullptr, "design_sketch", L("Project body edges, or a whole sketch (Use), onto a plane"), false, CadAccess::Sketch, true,
      "{\"summary\":\"Project a body's edges onto a plane as a new sketch, or into the open sketch as cons"
      "truction entities.\",\"details\":\"With no sketch open it adds a Project feature on plane, a sketch "
      "whose entities follow the body as it rebuilds; reply: scope \\\"feature\\\", project_index, bodies, "
@@ -803,6 +813,16 @@ static const DesignTool kDesignTools[] = {
      "rams\":[{\"name\":\"body\",\"type\":\"integer\",\"default\":0}],\"examples\":[{\"title\":\"The volume and centre"
      " of mass of a 20 x 20 x 5 mm plate\",\"calls\":[{\"tool\":\"solid_extrude\",\"args\":{\"distance\":5,\"heigh"
      "t\":20,\"width\":20}},{\"tool\":\"body_mass_properties\",\"args\":{\"body\":0}}]}],\"ids\":false}", nullptr, nullptr, "Inspect", false, nullptr},
+    {"design_show_dimensions", L_CONTEXT("Show dimensions", "Design"), 6, nullptr, "btn:quotes", nullptr, 0x00000081u, 1, 0, false, false, nullptr, "design_dimension", L("Show the dimensions of the body in drafting style: overall size, hole diameters and fillet radii; click one to edit it"), false, CadAccess::Ui, false,
+     "{\"summary\":\"Draw the dimensions of the selected body, or of every body, over the viewport, or hi"
+     "de them.\",\"details\":\"The overall size and the diameter of every hole and shaft and the radius of"
+     " every fillet and round, read off the shape as a drawing office puts them on a part, for an impo"
+     "rted body as well. It changes no document and no history. Showing them where the design has no b"
+     "ody is refused (precondition). `show` left out is true. Reply: shown, changed, quotes (how many "
+     "are drawn).\",\"params\":[{\"name\":\"show\",\"type\":\"boolean\",\"default\":true,\"description\":\"draw the di"
+     "mensions, or hide them\"}],\"examples\":[{\"title\":\"A plate dimensioned, then not\",\"calls\":[{\"tool\":"
+     "\"solid_extrude\",\"args\":{\"distance\":5,\"height\":20,\"width\":20}},{\"tool\":\"design_show_dimensions\",\""
+     "args\":{\"show\":true}},{\"tool\":\"design_show_dimensions\",\"args\":{\"show\":false}}]}],\"ids\":false}", nullptr, nullptr, "Inspect", false, nullptr},
     {"design_interference", L_CONTEXT("Interference", "Design"), 6, nullptr, "btn:interference", L("Interference needs at least two bodies"), 0x00000280u, 2, 0, false, false, nullptr, "design_boolean", L("Check whether two bodies overlap — reports, changes nothing"), false, CadAccess::Read, false,
      "{\"summary\":\"Solid bodies that overlap, as {body_a, body_b, volume}.\",\"details\":\"Read-only; bodie"
      "s that merely touch enclose no volume and are not reported.\",\"params\":[{\"name\":\"min_volume\",\"typ"
@@ -1007,9 +1027,9 @@ static const DesignTool kDesignTools[] = {
      "\":[{\"tool\":\"sketch_create\",\"args\":{\"plane\":\"XY\"}},{\"tool\":\"sketch_draw\",\"args\":{\"p0\":[-15,-10],\""
      "p1\":[15,10],\"type\":\"rectangle_2_point\"}},{\"tool\":\"sketch_chamfer\",\"args\":{\"distance\":2,\"entities"
      "\":[1,2]}}]}],\"ids\":false}", nullptr, nullptr, "Sketch", false, nullptr},
-    {"sk_array", L_CONTEXT("Linear array", "Design"), 4, nullptr, "fly:design_array#0", nullptr, 0x000b0000u, 0, 0, false, true, L_CONTEXT("Array", "Design"), "design_array", L("Pick entities, drag the spacing handle, click the count; click empty to apply"), false, CadAccess::None, false,
+    {"sk_array", L_CONTEXT("Linear array", "Design"), 4, nullptr, "fly:design_array#0", nullptr, 0x000b0000u, 0, 0, false, true, L_CONTEXT("Array", "Design"), "design_array", L("Pick entities, drag the spacing handle, click the count; Enter or the check mark applies, Esc discards"), false, CadAccess::None, false,
      nullptr, "sketch_pattern", "{\"type\":\"linear\"}", nullptr, false, nullptr},
-    {"sk_array_polar", L_CONTEXT("Polar array", "Design"), 4, nullptr, "fly:design_array#1", nullptr, 0x000b0000u, 0, 0, false, true, L_CONTEXT("Array", "Design"), "design_polararray", L("Pick entities, drag the sweep handle, click the count; click empty to apply"), false, CadAccess::None, false,
+    {"sk_array_polar", L_CONTEXT("Polar array", "Design"), 4, nullptr, "fly:design_array#1", nullptr, 0x000b0000u, 0, 0, false, true, L_CONTEXT("Array", "Design"), "design_polararray", L("Pick entities, drag the sweep handle, click the count; Enter or the check mark applies, Esc discards"), false, CadAccess::None, false,
      nullptr, "sketch_pattern", "{\"type\":\"circular\"}", nullptr, false, nullptr},
     {"sketch_mirror", L_CONTEXT("Mirror", "Design"), 4, "M", "key:M", nullptr, 0x000b0000u, 0, 0, false, true, nullptr, "design_mirror", L("Mirror — pick axis, then entities"), false, CadAccess::Sketch, false,
      "{\"summary\":\"Add a mirrored copy of sketch entities about a line of the sketch, one of its axes, "
@@ -1033,11 +1053,11 @@ static const DesignTool kDesignTools[] = {
      "\"tool\":\"sketch_create\",\"args\":{\"plane\":\"XY\"}},{\"tool\":\"sketch_draw\",\"args\":{\"entities\":[{\"center"
      "\":[10,0],\"radius\":3,\"type\":\"circle_center\"}]}},{\"tool\":\"sketch_mirror\",\"args\":{\"axis_a\":[0,0],\"a"
      "xis_b\":[1,1]}}]}],\"ids\":false}", nullptr, nullptr, "Sketch", false, nullptr},
-    {"sk_move", L_CONTEXT("Move", "Design"), 5, nullptr, "fly:design_move#0", nullptr, 0x000f0000u, 0, 0, false, true, L_CONTEXT("Move", "Design"), "design_move", L("Pick entities, then drag the handle or click the distance; click empty to apply"), false, CadAccess::None, false,
+    {"sk_move", L_CONTEXT("Move", "Design"), 5, nullptr, "fly:design_move#0", nullptr, 0x000f0000u, 0, 0, false, true, L_CONTEXT("Move", "Design"), "design_move", L("Pick entities, then drag the handle or click the distance; Enter or the check mark applies, Esc discards"), false, CadAccess::None, false,
      nullptr, "sketch_transform", "{\"type\":\"move\"}", nullptr, false, nullptr},
-    {"sk_rotate", L_CONTEXT("Rotate", "Design"), 5, nullptr, "fly:design_move#1", nullptr, 0x000f0000u, 0, 0, false, true, L_CONTEXT("Move", "Design"), "design_rotate", L("Pick entities, then drag around the pivot or click the angle; click empty to apply"), false, CadAccess::None, false,
+    {"sk_rotate", L_CONTEXT("Rotate", "Design"), 5, nullptr, "fly:design_move#1", nullptr, 0x000f0000u, 0, 0, false, true, L_CONTEXT("Move", "Design"), "design_rotate", L("Pick entities, then drag around the pivot or click the angle; Enter or the check mark applies, Esc discards"), false, CadAccess::None, false,
      nullptr, "sketch_transform", "{\"type\":\"rotate\"}", nullptr, false, nullptr},
-    {"sk_scale", L_CONTEXT("Scale", "Design"), 5, nullptr, "fly:design_move#2", nullptr, 0x000f0000u, 0, 0, false, true, L_CONTEXT("Move", "Design"), "design_scale", L("Pick entities, then drag the handle or click the factor; click empty to apply"), false, CadAccess::None, false,
+    {"sk_scale", L_CONTEXT("Scale", "Design"), 5, nullptr, "fly:design_move#2", nullptr, 0x000f0000u, 0, 0, false, true, L_CONTEXT("Move", "Design"), "design_scale", L("Pick entities, then drag the handle or click the factor; Enter or the check mark applies, Esc discards"), false, CadAccess::None, false,
      nullptr, "sketch_transform", "{\"type\":\"scale\"}", nullptr, false, nullptr},
     {"sketch_dimension", L_CONTEXT("Dimension", "Design"), 6, "D", "key:D", nullptr, 0x000f8000u, 0, 0, false, true, nullptr, "design_dimension", L("Dimension — click 2 points or an entity"), false, CadAccess::Sketch, false,
      "{\"summary\":\"Add a dimension to the open sketch: a distance, an angle, a radius or a diameter.\",\""
@@ -1089,6 +1109,8 @@ static const DesignTool kDesignTools[] = {
     // It sits in the Reference row, the address the sketch-mode Constrain has: one verb, one row.
     {"sketch_constrain_selected", L_CONTEXT("Constrain sketch", "Design"), 6, nullptr, "btn:constrain", L("Select a sketch to constrain it"), 0x00004000u, 0, 1, false, false, nullptr, "design_constrain", L("Add dimensions and relations (coincident, tangent, parallel...) to the selected sketch"), false, CadAccess::None, false,
      nullptr, nullptr, nullptr, "Menu items", true, nullptr},
+    {"sketch_include", L_CONTEXT("Include", "Design"), 6, "U", "key:U", nullptr, 0x000f8000u, 0, 0, false, true, nullptr, "design_plane", L("Include the model's edges that lie in this plane as fixed reference lines to dimension and constrain to"), false, CadAccess::None, false,
+     nullptr, nullptr, nullptr, "Menu items", false, nullptr},
     {"sketch_toggle_construction", L_CONTEXT("Construction", "Design"), 6, "Q", "key:Q", nullptr, 0x000b8000u, 0, 0, false, true, nullptr, "design_construction", L("Toggle construction: geometry that guides but is never built"), false, CadAccess::Sketch, false,
      "{\"summary\":\"Toggle construction on sketch entities.\",\"details\":\"Reply: changed, how many, and ok"
      ", false when none did.\",\"params\":[{\"name\":\"entities\",\"type\":\"array\",\"default\":[],\"description\":\""
@@ -1107,6 +1129,19 @@ static const DesignTool kDesignTools[] = {
      "xtended down to the line below it\",\"calls\":[{\"tool\":\"sketch_create\",\"args\":{\"plane\":\"XY\"}},{\"too"
      "l\":\"sketch_draw\",\"args\":{\"entities\":[{\"p0\":[-10,0],\"p1\":[10,0],\"type\":\"line\"},{\"p0\":[0,3],\"p1\":["
      "0,8],\"type\":\"line\"}]}},{\"tool\":\"sketch_extend\",\"args\":{\"at\":[0,3]}}]}],\"ids\":false}", nullptr, nullptr, "Sketch", false, nullptr},
+    {"sketch_split", L_CONTEXT("Sketch split", "Design"), 7, "/", "btn:sk_split", nullptr, 0x000b8000u, 0, 0, false, true, nullptr, "design_split", L("Split — click a line or an arc to cut it in two at that point"), false, CadAccess::Sketch, false,
+     "{\"summary\":\"Cut the open sketch's line or arc nearest `at` in two there, as a Split click does.\""
+     ",\"details\":\"The first piece keeps the entity's index and the second is appended (reply: second)."
+     " The pieces share the cut as one coincident point and stay one curve (parallel for a line, conce"
+     "ntric for an arc); constraints that hold of a piece follow it, and a length or an equal length o"
+     "f the whole is dropped. A pick at an end of the entity, or on a circle or another type, is refus"
+     "ed. Reply: entity, second, geometry (both pieces), entities, dof.\",\"params\":[{\"name\":\"at\",\"type\""
+     ":\"array\",\"description\":\"[x, y] in the sketch plane, mm: where to cut; the point of the entity ne"
+     "arest it is the cut\"},{\"name\":\"tolerance\",\"type\":\"number\",\"unit\":\"mm\",\"default\":0.05,\"exclusive_"
+     "min\":0,\"description\":\"how far from `at` the entity may be\"}],\"examples\":[{\"title\":\"A line cut in"
+     " two at x = 4\",\"calls\":[{\"tool\":\"sketch_create\",\"args\":{\"plane\":\"XY\"}},{\"tool\":\"sketch_draw\",\"ar"
+     "gs\":{\"entities\":[{\"p0\":[-10,0],\"p1\":[10,0],\"type\":\"line\"}]}},{\"tool\":\"sketch_split\",\"args\":{\"at\""
+     ":[4,0]}}]}],\"ids\":false}", nullptr, nullptr, "Sketch", false, nullptr},
     {"sketch_delete", L_CONTEXT("Delete", "Design"), 7, "Del", "btn:sk_delete", nullptr, 0x000f0000u, 0, 0, false, true, nullptr, "design_delete", L("Delete the selected sketch entities"), false, CadAccess::Sketch, false,
      "{\"summary\":\"Delete sketch entities.\",\"details\":\"Reply: removed, entities.\",\"params\":[{\"name\":\"en"
      "tities\",\"type\":\"array\",\"default\":[],\"description\":\"entity indices; omit for the selection\"}],\"ex"
@@ -1127,6 +1162,158 @@ static const DesignTool kDesignTools[] = {
      nullptr, "sketch_set_value", "{}", nullptr, false, nullptr},
     {"sk_angdist", L_CONTEXT("Angle / distance…", "Design"), 7, "V", "key:V", nullptr, 0x00080000u, 0, 0, false, true, nullptr, "design_dimension", L("Type the angle between two lines, or the distance between the two picks"), false, CadAccess::None, false,
      nullptr, "sketch_set_value", "{}", nullptr, false, nullptr},
+    {"solid_sheet_base", L_CONTEXT("Base flange", "Design"), 1, nullptr, "fly:sheet#0", L("Create a sketch first"), 0x0000c001u, 0, 1, false, false, nullptr, "design_sheet_base", L("A plate of the sheet thickness from a closed sketch"), false, CadAccess::Change, false,
+     "{\"summary\":\"Make a base flange: a flat plate of the sheet thickness from a closed sketch, as a n"
+     "ew body.\",\"details\":\"The plate grows from the sketch plane along its normal, or the other way wi"
+     "th flip. Thickness, bend radius and K factor come from the sheet rule in force (design_sheet_rul"
+     "e). Reply: feature_index, bodies.\",\"params\":[{\"name\":\"sketch\",\"type\":\"integer\",\"description\":\"a "
+     "committed sketch with a closed profile (sketch_finish's sketch_index)\"},{\"name\":\"flip\",\"type\":\"b"
+     "oolean\",\"default\":false,\"description\":\"grow against the sketch plane's normal\"}],\"examples\":[{\"t"
+     "itle\":\"A 40 x 20 mm sheet plate\",\"calls\":[{\"tool\":\"sketch_create\",\"args\":{\"plane\":\"XY\"}},{\"tool\""
+     ":\"sketch_draw\",\"args\":{\"type\":\"rectangle_2_point\",\"p0\":[0,0],\"p1\":[40,20]}},{\"tool\":\"sketch_fini"
+     "sh\",\"args\":{}},{\"tool\":\"solid_sheet_base\",\"args\":{\"sketch\":0}}]}],\"ids\":false}", nullptr, nullptr, "Solid", false, nullptr},
+    {"solid_sheet_flange", L_CONTEXT("Edge flange", "Design"), 1, nullptr, "fly:sheet#1", L("Sheet metal needs a sheet body — make a base flange first"), 0x00000010u, 1, 0, false, false, nullptr, "design_sheet_flange", L("Bend a flange up from the picked end edges of the sheet"), false, CadAccess::Change, false,
+     "{\"summary\":\"Bend a flange up from end edges of a sheet body (edge ids from body_describe).\",\"det"
+     "ails\":\"height is measured along the outer face and must exceed the bend setback, (radius + thick"
+     "ness) x tan(angle / 2). Several edges make one feature, with the corners of 90 degree flanges cl"
+     "osed. Thickness, bend radius and K factor come from the sheet rule in force (design_sheet_rule)."
+     " Reply: feature_index, bodies.\",\"params\":[{\"name\":\"edges\",\"type\":\"integer|array\",\"description\":\""
+     "one end edge id, or an array of ids flanged together in one feature\"},{\"name\":\"height\",\"type\":\"n"
+     "umber\",\"unit\":\"mm\",\"default\":20,\"min\":0.001,\"max\":100000,\"description\":\"flange height along its "
+     "outer face\"},{\"name\":\"angle\",\"type\":\"number\",\"unit\":\"deg\",\"default\":90,\"min\":0.001,\"max\":170,\"de"
+     "scription\":\"bend angle\"},{\"name\":\"flip\",\"type\":\"boolean\",\"default\":false,\"description\":\"bend to "
+     "the other side of the sheet\"},{\"name\":\"body\",\"type\":\"integer\",\"default\":-1,\"description\":\"the sh"
+     "eet body; omit for the last body\"}],\"examples\":[{\"title\":\"A 15 mm flange on one end of a plate\","
+     "\"calls\":[{\"tool\":\"sketch_create\",\"args\":{\"plane\":\"XY\"}},{\"tool\":\"sketch_draw\",\"args\":{\"type\":\"re"
+     "ctangle_2_point\",\"p0\":[0,0],\"p1\":[40,20]}},{\"tool\":\"sketch_finish\",\"args\":{}},{\"tool\":\"solid_she"
+     "et_base\",\"args\":{\"sketch\":0}},{\"tool\":\"body_describe\",\"args\":{\"body\":0}},{\"tool\":\"solid_sheet_fl"
+     "ange\",\"args\":{\"edges\":3,\"height\":15,\"generation\":{\"from_call\":4,\"key\":\"generation\"}}}]}],\"ids\":t"
+     "rue}", nullptr, nullptr, "Solid", false, nullptr},
+    {"solid_sheet_contour", L_CONTEXT("Contour flange", "Design"), 1, nullptr, "fly:sheet#2", L("Create a sketch first"), 0x00018001u, 0, 1, false, false, nullptr, "design_sheet_contour", L("A bent sheet from an open chain of lines"), false, CadAccess::Change, false,
+     "{\"summary\":\"Make a contour flange: a bent sheet from an open chain of sketch lines, as a new bod"
+     "y.\",\"details\":\"Every corner of the chain becomes a bend; each line must be longer than its bends"
+     " take. flip puts the thickness on the other side of the lines. Thickness, bend radius and K fact"
+     "or come from the sheet rule in force (design_sheet_rule). Reply: feature_index, bodies.\",\"params"
+     "\":[{\"name\":\"sketch\",\"type\":\"integer\",\"description\":\"a committed sketch holding one open chain of"
+     " lines\"},{\"name\":\"width\",\"type\":\"number\",\"unit\":\"mm\",\"default\":20,\"min\":0.001,\"max\":100000,\"desc"
+     "ription\":\"how far the profile is extruded from the sketch plane\"},{\"name\":\"flip\",\"type\":\"boolean"
+     "\",\"default\":false,\"description\":\"put the thickness on the other side of the lines\"}],\"examples\":"
+     "[{\"title\":\"An L-shaped bent sheet 25 mm wide\",\"calls\":[{\"tool\":\"sketch_create\",\"args\":{\"plane\":\""
+     "XZ\"}},{\"tool\":\"sketch_draw\",\"args\":{\"entities\":[{\"type\":\"line\",\"p0\":[0,0],\"p1\":[40,0]},{\"type\":\""
+     "line\",\"p0\":[40,0],\"p1\":[40,-30]}]}},{\"tool\":\"sketch_finish\",\"args\":{}},{\"tool\":\"solid_sheet_cont"
+     "our\",\"args\":{\"sketch\":0,\"width\":25}}]}],\"ids\":false}", nullptr, nullptr, "Solid", false, nullptr},
+    {"solid_sheet_hem", L_CONTEXT("Hem", "Design"), 1, nullptr, "fly:sheet#3", L("Sheet metal needs a sheet body — make a base flange first"), 0x00000010u, 1, 0, false, false, nullptr, "design_sheet_hem", L("Fold the end of a flange back over itself"), false, CadAccess::Change, false,
+     "{\"summary\":\"Fold a hem back along one end edge of a sheet body (edge id from body_describe).\",\"d"
+     "etails\":\"The sheet folds back on itself leaving the rule's hem gap; length must exceed the fold'"
+     "s outer radius. Thickness, bend radius and K factor come from the sheet rule in force (design_sh"
+     "eet_rule). Reply: feature_index, bodies.\",\"params\":[{\"name\":\"edges\",\"type\":\"integer|array\",\"desc"
+     "ription\":\"the one end edge to hem, an id or an array holding it\"},{\"name\":\"length\",\"type\":\"numbe"
+     "r\",\"unit\":\"mm\",\"default\":8,\"min\":0.001,\"max\":100000,\"description\":\"hem length\"},{\"name\":\"body\",\""
+     "type\":\"integer\",\"default\":-1,\"description\":\"the sheet body; omit for the last body\"}],\"examples\""
+     ":[{\"title\":\"A 5 mm hem on a flange's top edge\",\"calls\":[{\"tool\":\"sketch_create\",\"args\":{\"plane\":"
+     "\"XY\"}},{\"tool\":\"sketch_draw\",\"args\":{\"type\":\"rectangle_2_point\",\"p0\":[0,0],\"p1\":[40,20]}},{\"tool"
+     "\":\"sketch_finish\",\"args\":{}},{\"tool\":\"solid_sheet_base\",\"args\":{\"sketch\":0}},{\"tool\":\"body_descr"
+     "ibe\",\"args\":{\"body\":0}},{\"tool\":\"solid_sheet_flange\",\"args\":{\"edges\":3,\"height\":15,\"generation\":"
+     "{\"from_call\":4,\"key\":\"generation\"}}},{\"tool\":\"body_describe\",\"args\":{\"body\":0}},{\"tool\":\"solid_s"
+     "heet_hem\",\"args\":{\"edges\":1,\"length\":5,\"generation\":{\"from_call\":6,\"key\":\"generation\"}}}]}],\"ids"
+     "\":true}", nullptr, nullptr, "Solid", false, nullptr},
+    {"solid_sheet_unfold", L_CONTEXT("Unfold", "Design"), 7, nullptr, "fly:sheet#4", L("Sheet metal needs a sheet body — make a base flange first"), 0x00000081u, 1, 0, false, false, nullptr, "design_sheet_unfold", L("Flatten every bend"), false, CadAccess::Change, false,
+     "{\"summary\":\"Unfold a sheet body into its flat pattern.\",\"details\":\"Each bend becomes a strip of "
+     "angle x (radius + K factor x thickness); cuts made while flat are carried back by solid_sheet_re"
+     "fold. A body with no bends is refused. Called with silent true when no other argument is given. "
+     "Reply: feature_index, bodies.\",\"params\":[{\"name\":\"body\",\"type\":\"integer\",\"default\":-1,\"descripti"
+     "on\":\"the sheet body; omit for the last body\"}],\"examples\":[{\"title\":\"The flat pattern of a flang"
+     "ed plate\",\"calls\":[{\"tool\":\"sketch_create\",\"args\":{\"plane\":\"XY\"}},{\"tool\":\"sketch_draw\",\"args\":{"
+     "\"type\":\"rectangle_2_point\",\"p0\":[0,0],\"p1\":[40,20]}},{\"tool\":\"sketch_finish\",\"args\":{}},{\"tool\":"
+     "\"solid_sheet_base\",\"args\":{\"sketch\":0}},{\"tool\":\"body_describe\",\"args\":{\"body\":0}},{\"tool\":\"soli"
+     "d_sheet_flange\",\"args\":{\"edges\":3,\"height\":15,\"generation\":{\"from_call\":4,\"key\":\"generation\"}}},"
+     "{\"tool\":\"solid_sheet_unfold\",\"args\":{\"body\":0}}]}],\"ids\":false}", nullptr, nullptr, "Solid", false, nullptr},
+    {"solid_sheet_refold", L_CONTEXT("Refold", "Design"), 7, nullptr, "fly:sheet#5", L("Unfold the sheet first"), 0x00000081u, 1, 0, false, false, nullptr, "design_sheet_refold", L("Fold a flattened sheet back, carrying the cuts made while flat"), false, CadAccess::Change, false,
+     "{\"summary\":\"Fold an unfolded sheet body back, with the cuts made while it was flat.\",\"details\":\""
+     "unfold names the Unfold feature to reverse (design_describe's features[].index). Reply: feature_"
+     "index, bodies.\",\"params\":[{\"name\":\"unfold\",\"type\":\"integer\",\"description\":\"the feature index of "
+     "the Unfold to fold back\"},{\"name\":\"body\",\"type\":\"integer\",\"default\":-1,\"description\":\"the sheet "
+     "body; omit for the last body\"}],\"examples\":[{\"title\":\"A flat pattern folded back\",\"calls\":[{\"too"
+     "l\":\"sketch_create\",\"args\":{\"plane\":\"XY\"}},{\"tool\":\"sketch_draw\",\"args\":{\"type\":\"rectangle_2_poin"
+     "t\",\"p0\":[0,0],\"p1\":[40,20]}},{\"tool\":\"sketch_finish\",\"args\":{}},{\"tool\":\"solid_sheet_base\",\"args"
+     "\":{\"sketch\":0}},{\"tool\":\"body_describe\",\"args\":{\"body\":0}},{\"tool\":\"solid_sheet_flange\",\"args\":{"
+     "\"edges\":3,\"height\":15,\"generation\":{\"from_call\":4,\"key\":\"generation\"}}},{\"tool\":\"solid_sheet_unf"
+     "old\",\"args\":{\"body\":0}},{\"tool\":\"solid_sheet_refold\",\"args\":{\"unfold\":3}}]}],\"ids\":false}", nullptr, nullptr, "Solid", false, nullptr},
+    {"design_sheet_rule", L_CONTEXT("Sheet rule", "Design"), 1, nullptr, "fly:sheet#6", nullptr, 0x00000001u, 0, 0, false, false, nullptr, "design_sheet_rule", L("Thickness, bend radius, K-factor and hem gap for the sheet features after it"), false, CadAccess::Change, false,
+     "{\"summary\":\"Set the sheet rule: the thickness, bend radius and K factor of the sheet-metal featu"
+     "res made after it.\",\"details\":\"Adds one rule feature and no body. Features already in the design"
+     " keep the rule they were built with; feature_edit on the rule rebuilds what follows it. Reply: f"
+     "eature_index, bodies.\",\"params\":[{\"name\":\"thickness\",\"type\":\"number\",\"unit\":\"mm\",\"default\":2.5,\""
+     "min\":0.001,\"max\":1000,\"description\":\"sheet thickness\"},{\"name\":\"bend_radius\",\"type\":\"number\",\"un"
+     "it\":\"mm\",\"default\":null,\"exclusive_min\":0,\"max\":1000,\"description\":\"inside bend radius; left out"
+     ", equal to the thickness\"},{\"name\":\"k_factor\",\"type\":\"number\",\"default\":0.44,\"min\":0,\"max\":1,\"de"
+     "scription\":\"neutral-fibre position as a fraction of the thickness, for the flat pattern\"},{\"name"
+     "\":\"hem_gap\",\"type\":\"number\",\"unit\":\"mm\",\"default\":0.01,\"min\":0,\"max\":100,\"description\":\"gap a he"
+     "m leaves between its two layers\"}],\"examples\":[{\"title\":\"A 1.5 mm sheet with a 3 mm bend radius\""
+     ",\"calls\":[{\"tool\":\"design_sheet_rule\",\"args\":{\"thickness\":1.5,\"bend_radius\":3,\"k_factor\":0.33}}]"
+     "}],\"ids\":false}", nullptr, nullptr, "Document", false, nullptr},
+    {"sketch_constrain_horizontal", L_CONTEXT("Horizontal", "Design"), 6, nullptr, "con:Horizontal", nullptr, 0x000f0000u, 0, 0, false, true, L_CONTEXT("Constraints", "Design"), "design_c_horizontal", L("Make the selected line horizontal (pick one straight line)"), false, CadAccess::None, false,
+     nullptr, "sketch_constrain", "{\"type\":\"horizontal\"}", nullptr, false, nullptr},
+    {"sketch_constrain_vertical", L_CONTEXT("Vertical", "Design"), 6, nullptr, "con:Vertical", nullptr, 0x000f0000u, 0, 0, false, true, L_CONTEXT("Constraints", "Design"), "design_c_vertical", L("Make the selected line vertical (pick one straight line)"), false, CadAccess::None, false,
+     nullptr, "sketch_constrain", "{\"type\":\"vertical\"}", nullptr, false, nullptr},
+    {"sketch_constrain_parallel", L_CONTEXT("Parallel", "Design"), 6, nullptr, "con:Parallel", nullptr, 0x000f0000u, 0, 0, false, true, L_CONTEXT("Constraints", "Design"), "design_c_parallel", L("Make two selected lines parallel"), false, CadAccess::None, false,
+     nullptr, "sketch_constrain", "{\"type\":\"parallel\"}", nullptr, false, nullptr},
+    {"sketch_constrain_perpendicular", L_CONTEXT("Perpendicular", "Design"), 6, nullptr, "con:Perpendicular", nullptr, 0x000f0000u, 0, 0, false, true, L_CONTEXT("Constraints", "Design"), "design_c_perpendicular", L("Make two selected lines perpendicular"), false, CadAccess::None, false,
+     nullptr, "sketch_constrain", "{\"type\":\"perpendicular\"}", nullptr, false, nullptr},
+    {"sketch_constrain_coincident", L_CONTEXT("Coincident", "Design"), 6, nullptr, "con:Coincident", nullptr, 0x000f0000u, 0, 0, false, true, L_CONTEXT("Constraints", "Design"), "design_c_coincident", L("Join the nearest points of two picks (endpoint, centre or point)"), false, CadAccess::None, false,
+     nullptr, "sketch_constrain", "{\"type\":\"coincident\"}", nullptr, false, nullptr},
+    {"sketch_constrain_equal_length", L_CONTEXT("Equal length", "Design"), 6, nullptr, "con:EqualLength", nullptr, 0x000f0000u, 0, 0, false, true, L_CONTEXT("Constraints", "Design"), "design_c_equal", L("Make two selected lines the same length"), false, CadAccess::None, false,
+     nullptr, "sketch_constrain", "{\"type\":\"equal_length\"}", nullptr, false, nullptr},
+    {"sketch_constrain_equal_radius", L_CONTEXT("Equal radius", "Design"), 6, nullptr, "con:EqualRadius", nullptr, 0x000f0000u, 0, 0, false, true, L_CONTEXT("Constraints", "Design"), "design_c_equal_radius", L("Make two selected circles or arcs the same radius"), false, CadAccess::None, false,
+     nullptr, "sketch_constrain", "{\"type\":\"equal_radius\"}", nullptr, false, nullptr},
+    {"sketch_constrain_collinear", L_CONTEXT("Collinear", "Design"), 6, nullptr, "con:Collinear", nullptr, 0x000f0000u, 0, 0, false, true, L_CONTEXT("Constraints", "Design"), "design_c_collinear", L("Put two selected lines on one line"), false, CadAccess::None, false,
+     nullptr, "sketch_constrain", "{\"type\":\"collinear\"}", nullptr, false, nullptr},
+    {"sketch_constrain_concentric", L_CONTEXT("Concentric", "Design"), 6, nullptr, "con:Concentric", nullptr, 0x000f0000u, 0, 0, false, true, L_CONTEXT("Constraints", "Design"), "design_c_concentric", L("Give two selected circles or arcs one centre"), false, CadAccess::None, false,
+     nullptr, "sketch_constrain", "{\"type\":\"concentric\"}", nullptr, false, nullptr},
+    {"sketch_constrain_tangent", L_CONTEXT("Tangent", "Design"), 6, nullptr, "con:Tangent", nullptr, 0x000f0000u, 0, 0, false, true, L_CONTEXT("Constraints", "Design"), "design_c_tangent", L("Make two selected curves tangent"), false, CadAccess::None, false,
+     nullptr, "sketch_constrain", "{\"type\":\"tangent\"}", nullptr, false, nullptr},
+    {"sketch_constrain_midpoint", L_CONTEXT("Midpoint", "Design"), 6, nullptr, "con:Midpoint", nullptr, 0x000f0000u, 0, 0, false, true, L_CONTEXT("Constraints", "Design"), "design_c_midpoint", L("Put a selected point at the middle of a selected line"), false, CadAccess::None, false,
+     nullptr, "sketch_constrain", "{\"type\":\"midpoint\"}", nullptr, false, nullptr},
+    {"sketch_constrain_symmetric", L_CONTEXT("Symmetric", "Design"), 6, nullptr, "con:Symmetric", nullptr, 0x000f0000u, 0, 0, false, true, L_CONTEXT("Constraints", "Design"), "design_c_symmetric", L("Make two points (or two lines) mirror images about a line - pick the axis line LAST"), false, CadAccess::None, false,
+     nullptr, "sketch_constrain", "{\"type\":\"symmetric\"}", nullptr, false, nullptr},
+    {"sketch_constrain_symmetric_about_y", L_CONTEXT("Symmetric about the vertical axis", "Design"), 6, nullptr, "con:SymmetricAboutY", nullptr, 0x000f0000u, 0, 0, false, true, L_CONTEXT("Constraints", "Design"), "design_c_sym_v", L("Make two points mirror images about the vertical axis"), false, CadAccess::None, false,
+     nullptr, "sketch_constrain", "{\"type\":\"symmetric_about_y\"}", nullptr, false, nullptr},
+    {"sketch_constrain_symmetric_about_x", L_CONTEXT("Symmetric about the horizontal axis", "Design"), 6, nullptr, "con:SymmetricAboutX", nullptr, 0x000f0000u, 0, 0, false, true, L_CONTEXT("Constraints", "Design"), "design_c_sym_h", L("Make two points mirror images about the horizontal axis"), false, CadAccess::None, false,
+     nullptr, "sketch_constrain", "{\"type\":\"symmetric_about_x\"}", nullptr, false, nullptr},
+    {"sketch_constrain_angle", L_CONTEXT("Angle", "Design"), 6, nullptr, "con:Angle", nullptr, 0x000f0000u, 0, 0, false, true, L_CONTEXT("Constraints", "Design"), "design_c_angle", L("Fix the angle between two selected lines"), false, CadAccess::None, false,
+     nullptr, "sketch_dimension", "{\"type\":\"angle\"}", nullptr, false, nullptr},
+    {"sketch_constrain_radius", L_CONTEXT("Radius", "Design"), 6, nullptr, "con:Radius", nullptr, 0x000f0000u, 0, 0, false, true, L_CONTEXT("Constraints", "Design"), "design_c_radius", L("Fix the radius of the selected arc or circle"), false, CadAccess::None, false,
+     nullptr, "sketch_dimension", "{\"type\":\"radius\"}", nullptr, false, nullptr},
+    {"sketch_constrain_diameter", L_CONTEXT("Diameter", "Design"), 6, nullptr, "con:Diameter", nullptr, 0x000f0000u, 0, 0, false, true, L_CONTEXT("Constraints", "Design"), "design_c_diameter", L("Fix the diameter of the selected circle"), false, CadAccess::None, false,
+     nullptr, "sketch_dimension", "{\"type\":\"diameter\"}", nullptr, false, nullptr},
+    {"sketch_constrain_fix", L_CONTEXT("Fix point", "Design"), 6, nullptr, "con:Fix", nullptr, 0x000f0000u, 0, 0, false, true, L_CONTEXT("Constraints", "Design"), "design_c_fix", L("Anchor the selected point where it is"), false, CadAccess::None, false,
+     nullptr, "sketch_constrain", "{\"type\":\"fix\"}", nullptr, false, nullptr},
+    {"sketch_constrain_distance_x", L_CONTEXT("Horizontal distance", "Design"), 6, nullptr, "con:DistanceX", nullptr, 0x000f0000u, 0, 0, false, true, L_CONTEXT("Constraints", "Design"), "design_c_dist_x", L("Fix the horizontal distance between two points"), false, CadAccess::None, false,
+     nullptr, "sketch_dimension", "{\"type\":\"distance_x\"}", nullptr, false, nullptr},
+    {"sketch_constrain_distance_y", L_CONTEXT("Vertical distance", "Design"), 6, nullptr, "con:DistanceY", nullptr, 0x000f0000u, 0, 0, false, true, L_CONTEXT("Constraints", "Design"), "design_c_dist_y", L("Fix the vertical distance between two points"), false, CadAccess::None, false,
+     nullptr, "sketch_dimension", "{\"type\":\"distance_y\"}", nullptr, false, nullptr},
+    {"sketch_show_dimension_names", L_CONTEXT("Sketch dimension names", "Design"), 6, "J", "key:J", nullptr, 0x000f8000u, 0, 0, false, true, L_CONTEXT("Constraints", "Design"), "design_dimension", L("Show the variable behind each dimension instead of its value, and back"), false, CadAccess::Sketch, false,
+     "{\"summary\":\"Label the open sketch's dimensions by their name or expression, or by their value.\","
+     "\"details\":\"A dimension of a sketch opened for editing that was named with sketch_name_dimension,"
+     " or is bound to an expression (feature_set_expression), shows that name, else that expression, i"
+     "n place of its number while this is on; the others keep their value, as does one whose value was"
+     " retyped since. It changes no document and no history, and it stays as set across sketches. `sho"
+     "w` left out is true. Reply: shown, changed, labelled (the dimensions of the open sketch that hav"
+     "e a label).\",\"params\":[{\"name\":\"show\",\"type\":\"boolean\",\"default\":true,\"description\":\"show names "
+     "and expressions, or values\"}],\"examples\":[{\"title\":\"Names on, then off\",\"calls\":[{\"tool\":\"sketch"
+     "_show_dimension_names\",\"args\":{\"show\":true}},{\"tool\":\"sketch_show_dimension_names\",\"args\":{\"show"
+     "\":false}}]}],\"ids\":false}", nullptr, nullptr, "Sketch", false, nullptr},
+    {"sketch_set_grid_snap", L_CONTEXT("Sketch grid snap", "Design"), 6, "I", "key:I", nullptr, 0x000f8000u, 0, 0, false, true, nullptr, "design_point", L("Magnet: pull the points you draw onto the grid, or let them move freely"), false, CadAccess::Sketch, false,
+     "{\"summary\":\"Turn the sketch's snap to grid on or off, and set its step.\",\"details\":\"With it on, "
+     "a point a click picks in a sketch lands on the nearest multiple of `step` in the sketch plane, u"
+     "nless it snapped to an endpoint, a centre or an axis, or Shift is held. It changes no document a"
+     "nd no history, and it stays as set across sketches; sketch_draw and the other commands take exac"
+     "t numbers and are never snapped. `step` left out keeps the step the tool has (1 mm to start with"
+     "). Reply: grid_snap, step, changed.\",\"params\":[{\"name\":\"enabled\",\"type\":\"boolean\",\"description\":"
+     "\"snap to the grid or not\"},{\"name\":\"step\",\"type\":\"number\",\"default\":null,\"unit\":\"mm\",\"exclusive_"
+     "min\":0,\"description\":\"the grid's step; left out, the step it has\"}],\"examples\":[{\"title\":\"The gr"
+     "id on at 2 mm, then off\",\"calls\":[{\"tool\":\"sketch_set_grid_snap\",\"args\":{\"enabled\":true,\"step\":2"
+     "}},{\"tool\":\"sketch_set_grid_snap\",\"args\":{\"enabled\":false}}]}],\"ids\":false}", nullptr, nullptr, "Sketch", false, nullptr},
     {"design_describe", L_CONTEXT("Describe design", "Design"), -1, nullptr, nullptr, nullptr, 0x00000000u, 0, 0, false, false, nullptr, nullptr, nullptr, false, CadAccess::Read, false,
      "{\"summary\":\"The Design document: features, variables with their values, bodies, undo_depth / red"
      "o_depth and generation.\",\"details\":\"A feature's bound lists the fields an expression drives; a b"
@@ -1138,12 +1325,13 @@ static const DesignTool kDesignTools[] = {
      "uilt for: its kind, the selection_kind a tool's opening reply gives, and its id (none, face_plan"
      "ar, body_solid, sk_line and the like). picked_plane is the reference plane picked in the view (X"
      "Y, XZ, YZ), which the next Sketch opens on, and feature_row the selected row of the Feature list"
-     ", a feature index; each is null when there is none. feature_warnings, present when a feature reb"
-     "uilt but not as it says (it lost a face, edge or plane it was built on, or a join did not touch)"
-     ", lists {feature, reason}.\",\"params\":[],\"examples\":[{\"title\":\"An empty design\",\"calls\":[{\"tool\":"
-     "\"design_describe\",\"args\":{}}]},{\"title\":\"A plate's two features and its body\",\"calls\":[{\"tool\":\""
-     "solid_extrude\",\"args\":{\"distance\":5,\"height\":20,\"width\":20}},{\"tool\":\"design_describe\",\"args\":{}"
-     "}]}],\"ids\":false}", nullptr, nullptr, "Document", false, nullptr},
+     ", a feature index; each is null when there is none. rollback_index is where the history bar stan"
+     "ds (feature_rollback): the last feature built, or -1 for the whole history. feature_warnings, pr"
+     "esent when a feature rebuilt but not as it says (it lost a face, edge or plane it was built on, "
+     "or a join did not touch), lists {feature, reason}.\",\"params\":[],\"examples\":[{\"title\":\"An empty d"
+     "esign\",\"calls\":[{\"tool\":\"design_describe\",\"args\":{}}]},{\"title\":\"A plate's two features and its "
+     "body\",\"calls\":[{\"tool\":\"solid_extrude\",\"args\":{\"distance\":5,\"height\":20,\"width\":20}},{\"tool\":\"de"
+     "sign_describe\",\"args\":{}}]}],\"ids\":false}", nullptr, nullptr, "Document", false, nullptr},
     {"feature_describe", L_CONTEXT("Feature describe", "Design"), -1, nullptr, nullptr, nullptr, 0x00000000u, 0, 0, false, false, nullptr, nullptr, nullptr, false, CadAccess::Read, false,
      "{\"summary\":\"One feature as its card shows it: params, the editable ones with their ranges, expr,"
      " refs, used_by and bodies_made.\",\"details\":\"expr holds its bindings, and refs the feature and bo"
@@ -1688,16 +1876,6 @@ static const DesignTool kDesignTools[] = {
      "s\":[{\"tool\":\"solid_extrude\",\"args\":{\"distance\":10,\"height\":20,\"width\":30}},{\"tool\":\"body_describ"
      "e\",\"args\":{\"at_extreme\":\"-y\",\"body\":0}},{\"tool\":\"body_place\",\"args\":{\"body\":0,\"face\":0,\"generati"
      "on\":{\"from_call\":1,\"key\":\"generation\"}}}]}],\"ids\":true}", nullptr, nullptr, "Bodies", false, nullptr},
-    {"construct_curve_3d", L_CONTEXT("3D Curve", "Design"), -1, nullptr, nullptr, nullptr, 0x00000000u, 0, 0, false, false, nullptr, nullptr, nullptr, false, CadAccess::Change, false,
-     "{\"summary\":\"A 3D curve through points in space: a polyline or a spline, for solid_sweep to follo"
-     "w.\",\"details\":\"Points are relative to the modeling origin (design_describe), as every coordinate"
-     " of a command is, so a replay builds the same part on another printer. It makes no body. One und"
-     "o step. Reply: feature_index, bodies.\",\"params\":[{\"name\":\"points\",\"type\":\"array\",\"description\":\""
-     "two or more [x, y, z], mm, in order\"},{\"name\":\"smooth\",\"type\":\"boolean\",\"default\":false,\"descrip"
-     "tion\":\"a spline through the points, not straight segments\"},{\"name\":\"closed\",\"type\":\"boolean\",\"d"
-     "efault\":false,\"description\":\"join the last point to the first\"}],\"examples\":[{\"title\":\"A straigh"
-     "t path 30 mm up\",\"calls\":[{\"tool\":\"construct_curve_3d\",\"args\":{\"points\":[[0,0,0],[0,0,30]]}}]}],"
-     "\"ids\":false}", nullptr, nullptr, "Construct", false, nullptr},
     {"body_print_check", L_CONTEXT("Print check", "Design"), -1, nullptr, nullptr, nullptr, 0x00000000u, 0, 0, false, false, nullptr, nullptr, nullptr, false, CadAccess::Read, false,
      "{\"summary\":\"How a body would print: height, footprint, bed contact, overhang area and the larges"
      "t overhang levels.\",\"details\":\"Measured on the display mesh where the body is placed (body_place"
@@ -1712,96 +1890,6 @@ static const DesignTool kDesignTools[] = {
      "ody's centre, X then Y then Z\"}],\"examples\":[{\"title\":\"A plate's bed contact and overhangs\",\"cal"
      "ls\":[{\"tool\":\"solid_extrude\",\"args\":{\"distance\":5,\"height\":20,\"width\":20}},{\"tool\":\"body_print_c"
      "heck\",\"args\":{}}]}],\"ids\":false}", nullptr, nullptr, "Inspect", false, nullptr},
-    {"solid_sheet_base", L_CONTEXT("Base flange", "Design"), -1, nullptr, nullptr, nullptr, 0x00000000u, 0, 0, false, false, nullptr, nullptr, nullptr, false, CadAccess::Change, false,
-     "{\"summary\":\"Make a base flange: a flat plate of the sheet thickness from a closed sketch, as a n"
-     "ew body.\",\"details\":\"The plate grows from the sketch plane along its normal, or the other way wi"
-     "th flip. Thickness, bend radius and K factor come from the sheet rule in force (design_sheet_rul"
-     "e). Reply: feature_index, bodies.\",\"params\":[{\"name\":\"sketch\",\"type\":\"integer\",\"description\":\"a "
-     "committed sketch with a closed profile (sketch_finish's sketch_index)\"},{\"name\":\"flip\",\"type\":\"b"
-     "oolean\",\"default\":false,\"description\":\"grow against the sketch plane's normal\"}],\"examples\":[{\"t"
-     "itle\":\"A 40 x 20 mm sheet plate\",\"calls\":[{\"tool\":\"sketch_create\",\"args\":{\"plane\":\"XY\"}},{\"tool\""
-     ":\"sketch_draw\",\"args\":{\"type\":\"rectangle_2_point\",\"p0\":[0,0],\"p1\":[40,20]}},{\"tool\":\"sketch_fini"
-     "sh\",\"args\":{}},{\"tool\":\"solid_sheet_base\",\"args\":{\"sketch\":0}}]}],\"ids\":false}", nullptr, nullptr, "Solid", false, nullptr},
-    {"solid_sheet_flange", L_CONTEXT("Edge flange", "Design"), -1, nullptr, nullptr, nullptr, 0x00000000u, 0, 0, false, false, nullptr, nullptr, nullptr, false, CadAccess::Change, false,
-     "{\"summary\":\"Bend a flange up from end edges of a sheet body (edge ids from body_describe).\",\"det"
-     "ails\":\"height is measured along the outer face and must exceed the bend setback, (radius + thick"
-     "ness) x tan(angle / 2). Several edges make one feature, with the corners of 90 degree flanges cl"
-     "osed. Thickness, bend radius and K factor come from the sheet rule in force (design_sheet_rule)."
-     " Reply: feature_index, bodies.\",\"params\":[{\"name\":\"edges\",\"type\":\"integer|array\",\"description\":\""
-     "one end edge id, or an array of ids flanged together in one feature\"},{\"name\":\"height\",\"type\":\"n"
-     "umber\",\"unit\":\"mm\",\"default\":20,\"min\":0.001,\"max\":100000,\"description\":\"flange height along its "
-     "outer face\"},{\"name\":\"angle\",\"type\":\"number\",\"unit\":\"deg\",\"default\":90,\"min\":0.001,\"max\":170,\"de"
-     "scription\":\"bend angle\"},{\"name\":\"flip\",\"type\":\"boolean\",\"default\":false,\"description\":\"bend to "
-     "the other side of the sheet\"},{\"name\":\"body\",\"type\":\"integer\",\"default\":-1,\"description\":\"the sh"
-     "eet body; omit for the last body\"}],\"examples\":[{\"title\":\"A 15 mm flange on one end of a plate\","
-     "\"calls\":[{\"tool\":\"sketch_create\",\"args\":{\"plane\":\"XY\"}},{\"tool\":\"sketch_draw\",\"args\":{\"type\":\"re"
-     "ctangle_2_point\",\"p0\":[0,0],\"p1\":[40,20]}},{\"tool\":\"sketch_finish\",\"args\":{}},{\"tool\":\"solid_she"
-     "et_base\",\"args\":{\"sketch\":0}},{\"tool\":\"body_describe\",\"args\":{\"body\":0}},{\"tool\":\"solid_sheet_fl"
-     "ange\",\"args\":{\"edges\":3,\"height\":15,\"generation\":{\"from_call\":4,\"key\":\"generation\"}}}]}],\"ids\":t"
-     "rue}", nullptr, nullptr, "Solid", false, nullptr},
-    {"solid_sheet_contour", L_CONTEXT("Contour flange", "Design"), -1, nullptr, nullptr, nullptr, 0x00000000u, 0, 0, false, false, nullptr, nullptr, nullptr, false, CadAccess::Change, false,
-     "{\"summary\":\"Make a contour flange: a bent sheet from an open chain of sketch lines, as a new bod"
-     "y.\",\"details\":\"Every corner of the chain becomes a bend; each line must be longer than its bends"
-     " take. flip puts the thickness on the other side of the lines. Thickness, bend radius and K fact"
-     "or come from the sheet rule in force (design_sheet_rule). Reply: feature_index, bodies.\",\"params"
-     "\":[{\"name\":\"sketch\",\"type\":\"integer\",\"description\":\"a committed sketch holding one open chain of"
-     " lines\"},{\"name\":\"width\",\"type\":\"number\",\"unit\":\"mm\",\"default\":20,\"min\":0.001,\"max\":100000,\"desc"
-     "ription\":\"how far the profile is extruded from the sketch plane\"},{\"name\":\"flip\",\"type\":\"boolean"
-     "\",\"default\":false,\"description\":\"put the thickness on the other side of the lines\"}],\"examples\":"
-     "[{\"title\":\"An L-shaped bent sheet 25 mm wide\",\"calls\":[{\"tool\":\"sketch_create\",\"args\":{\"plane\":\""
-     "XZ\"}},{\"tool\":\"sketch_draw\",\"args\":{\"entities\":[{\"type\":\"line\",\"p0\":[0,0],\"p1\":[40,0]},{\"type\":\""
-     "line\",\"p0\":[40,0],\"p1\":[40,-30]}]}},{\"tool\":\"sketch_finish\",\"args\":{}},{\"tool\":\"solid_sheet_cont"
-     "our\",\"args\":{\"sketch\":0,\"width\":25}}]}],\"ids\":false}", nullptr, nullptr, "Solid", false, nullptr},
-    {"solid_sheet_hem", L_CONTEXT("Hem", "Design"), -1, nullptr, nullptr, nullptr, 0x00000000u, 0, 0, false, false, nullptr, nullptr, nullptr, false, CadAccess::Change, false,
-     "{\"summary\":\"Fold a hem back along one end edge of a sheet body (edge id from body_describe).\",\"d"
-     "etails\":\"The sheet folds back on itself leaving the rule's hem gap; length must exceed the fold'"
-     "s outer radius. Thickness, bend radius and K factor come from the sheet rule in force (design_sh"
-     "eet_rule). Reply: feature_index, bodies.\",\"params\":[{\"name\":\"edges\",\"type\":\"integer|array\",\"desc"
-     "ription\":\"the one end edge to hem, an id or an array holding it\"},{\"name\":\"length\",\"type\":\"numbe"
-     "r\",\"unit\":\"mm\",\"default\":8,\"min\":0.001,\"max\":100000,\"description\":\"hem length\"},{\"name\":\"body\",\""
-     "type\":\"integer\",\"default\":-1,\"description\":\"the sheet body; omit for the last body\"}],\"examples\""
-     ":[{\"title\":\"A 5 mm hem on a flange's top edge\",\"calls\":[{\"tool\":\"sketch_create\",\"args\":{\"plane\":"
-     "\"XY\"}},{\"tool\":\"sketch_draw\",\"args\":{\"type\":\"rectangle_2_point\",\"p0\":[0,0],\"p1\":[40,20]}},{\"tool"
-     "\":\"sketch_finish\",\"args\":{}},{\"tool\":\"solid_sheet_base\",\"args\":{\"sketch\":0}},{\"tool\":\"body_descr"
-     "ibe\",\"args\":{\"body\":0}},{\"tool\":\"solid_sheet_flange\",\"args\":{\"edges\":3,\"height\":15,\"generation\":"
-     "{\"from_call\":4,\"key\":\"generation\"}}},{\"tool\":\"body_describe\",\"args\":{\"body\":0}},{\"tool\":\"solid_s"
-     "heet_hem\",\"args\":{\"edges\":1,\"length\":5,\"generation\":{\"from_call\":6,\"key\":\"generation\"}}}]}],\"ids"
-     "\":true}", nullptr, nullptr, "Solid", false, nullptr},
-    {"solid_sheet_unfold", L_CONTEXT("Unfold", "Design"), -1, nullptr, nullptr, nullptr, 0x00000000u, 0, 0, false, false, nullptr, nullptr, nullptr, false, CadAccess::Change, false,
-     "{\"summary\":\"Unfold a sheet body into its flat pattern.\",\"details\":\"Each bend becomes a strip of "
-     "angle x (radius + K factor x thickness); cuts made while flat are carried back by solid_sheet_re"
-     "fold. A body with no bends is refused. Called with silent true when no other argument is given. "
-     "Reply: feature_index, bodies.\",\"params\":[{\"name\":\"body\",\"type\":\"integer\",\"default\":-1,\"descripti"
-     "on\":\"the sheet body; omit for the last body\"}],\"examples\":[{\"title\":\"The flat pattern of a flang"
-     "ed plate\",\"calls\":[{\"tool\":\"sketch_create\",\"args\":{\"plane\":\"XY\"}},{\"tool\":\"sketch_draw\",\"args\":{"
-     "\"type\":\"rectangle_2_point\",\"p0\":[0,0],\"p1\":[40,20]}},{\"tool\":\"sketch_finish\",\"args\":{}},{\"tool\":"
-     "\"solid_sheet_base\",\"args\":{\"sketch\":0}},{\"tool\":\"body_describe\",\"args\":{\"body\":0}},{\"tool\":\"soli"
-     "d_sheet_flange\",\"args\":{\"edges\":3,\"height\":15,\"generation\":{\"from_call\":4,\"key\":\"generation\"}}},"
-     "{\"tool\":\"solid_sheet_unfold\",\"args\":{\"body\":0}}]}],\"ids\":false}", nullptr, nullptr, "Solid", false, nullptr},
-    {"solid_sheet_refold", L_CONTEXT("Refold", "Design"), -1, nullptr, nullptr, nullptr, 0x00000000u, 0, 0, false, false, nullptr, nullptr, nullptr, false, CadAccess::Change, false,
-     "{\"summary\":\"Fold an unfolded sheet body back, with the cuts made while it was flat.\",\"details\":\""
-     "unfold names the Unfold feature to reverse (design_describe's features[].index). Reply: feature_"
-     "index, bodies.\",\"params\":[{\"name\":\"unfold\",\"type\":\"integer\",\"description\":\"the feature index of "
-     "the Unfold to fold back\"},{\"name\":\"body\",\"type\":\"integer\",\"default\":-1,\"description\":\"the sheet "
-     "body; omit for the last body\"}],\"examples\":[{\"title\":\"A flat pattern folded back\",\"calls\":[{\"too"
-     "l\":\"sketch_create\",\"args\":{\"plane\":\"XY\"}},{\"tool\":\"sketch_draw\",\"args\":{\"type\":\"rectangle_2_poin"
-     "t\",\"p0\":[0,0],\"p1\":[40,20]}},{\"tool\":\"sketch_finish\",\"args\":{}},{\"tool\":\"solid_sheet_base\",\"args"
-     "\":{\"sketch\":0}},{\"tool\":\"body_describe\",\"args\":{\"body\":0}},{\"tool\":\"solid_sheet_flange\",\"args\":{"
-     "\"edges\":3,\"height\":15,\"generation\":{\"from_call\":4,\"key\":\"generation\"}}},{\"tool\":\"solid_sheet_unf"
-     "old\",\"args\":{\"body\":0}},{\"tool\":\"solid_sheet_refold\",\"args\":{\"unfold\":3}}]}],\"ids\":false}", nullptr, nullptr, "Solid", false, nullptr},
-    {"design_sheet_rule", L_CONTEXT("Sheet rule", "Design"), -1, nullptr, nullptr, nullptr, 0x00000000u, 0, 0, false, false, nullptr, nullptr, nullptr, false, CadAccess::Change, false,
-     "{\"summary\":\"Set the sheet rule: the thickness, bend radius and K factor of the sheet-metal featu"
-     "res made after it.\",\"details\":\"Adds one rule feature and no body. Features already in the design"
-     " keep the rule they were built with; feature_edit on the rule rebuilds what follows it. Reply: f"
-     "eature_index, bodies.\",\"params\":[{\"name\":\"thickness\",\"type\":\"number\",\"unit\":\"mm\",\"default\":2.5,\""
-     "min\":0.001,\"max\":1000,\"description\":\"sheet thickness\"},{\"name\":\"bend_radius\",\"type\":\"number\",\"un"
-     "it\":\"mm\",\"default\":null,\"exclusive_min\":0,\"max\":1000,\"description\":\"inside bend radius; left out"
-     ", equal to the thickness\"},{\"name\":\"k_factor\",\"type\":\"number\",\"default\":0.44,\"min\":0,\"max\":1,\"de"
-     "scription\":\"neutral-fibre position as a fraction of the thickness, for the flat pattern\"},{\"name"
-     "\":\"hem_gap\",\"type\":\"number\",\"unit\":\"mm\",\"default\":0.01,\"min\":0,\"max\":100,\"description\":\"gap a he"
-     "m leaves between its two layers\"}],\"examples\":[{\"title\":\"A 1.5 mm sheet with a 3 mm bend radius\""
-     ",\"calls\":[{\"tool\":\"design_sheet_rule\",\"args\":{\"thickness\":1.5,\"bend_radius\":3,\"k_factor\":0.33}}]"
-     "}],\"ids\":false}", nullptr, nullptr, "Document", false, nullptr},
     {"sketch_name_dimension", L_CONTEXT("Sketch name dimension", "Design"), -1, nullptr, nullptr, nullptr, 0x00000000u, 0, 0, false, false, nullptr, nullptr, nullptr, false, CadAccess::Change, false,
      "{\"summary\":\"Name a committed sketch's dimension, so feature_set_expression can bind it as dim:<n"
      "ame>.\",\"details\":\"index is the constraint's, from sketch_list_constraints {sketch}, which then r"
@@ -1815,53 +1903,18 @@ static const DesignTool kDesignTools[] = {
      "ce\",\"refs\":[{\"entity\":0,\"role\":\"p0\"},{\"entity\":0,\"role\":\"p1\"}],\"value\":20}},{\"tool\":\"sketch_fini"
      "sh\",\"args\":{}},{\"tool\":\"sketch_name_dimension\",\"args\":{\"sketch\":0,\"index\":1,\"name\":\"width\"}}]}],"
      "\"ids\":false}", nullptr, nullptr, "Sketch", false, nullptr},
-    {"sketch_split", L_CONTEXT("Sketch split", "Design"), -1, nullptr, nullptr, nullptr, 0x00000000u, 0, 0, false, false, nullptr, nullptr, nullptr, false, CadAccess::Sketch, false,
-     "{\"summary\":\"Cut the open sketch's line or arc nearest `at` in two there, as a Split click does.\""
-     ",\"details\":\"The first piece keeps the entity's index and the second is appended (reply: second)."
-     " The pieces share the cut as one coincident point and stay one curve (parallel for a line, conce"
-     "ntric for an arc); constraints that hold of a piece follow it, and a length or an equal length o"
-     "f the whole is dropped. A pick at an end of the entity, or on a circle or another type, is refus"
-     "ed. Reply: entity, second, geometry (both pieces), entities, dof.\",\"params\":[{\"name\":\"at\",\"type\""
-     ":\"array\",\"description\":\"[x, y] in the sketch plane, mm: where to cut; the point of the entity ne"
-     "arest it is the cut\"},{\"name\":\"tolerance\",\"type\":\"number\",\"unit\":\"mm\",\"default\":0.05,\"exclusive_"
-     "min\":0,\"description\":\"how far from `at` the entity may be\"}],\"examples\":[{\"title\":\"A line cut in"
-     " two at x = 4\",\"calls\":[{\"tool\":\"sketch_create\",\"args\":{\"plane\":\"XY\"}},{\"tool\":\"sketch_draw\",\"ar"
-     "gs\":{\"entities\":[{\"p0\":[-10,0],\"p1\":[10,0],\"type\":\"line\"}]}},{\"tool\":\"sketch_split\",\"args\":{\"at\""
-     ":[4,0]}}]}],\"ids\":false}", nullptr, nullptr, "Sketch", false, nullptr},
-    {"sketch_set_grid_snap", L_CONTEXT("Sketch grid snap", "Design"), -1, nullptr, nullptr, nullptr, 0x00000000u, 0, 0, false, false, nullptr, nullptr, nullptr, false, CadAccess::Sketch, false,
-     "{\"summary\":\"Turn the sketch's snap to grid on or off, and set its step.\",\"details\":\"With it on, "
-     "a point a click picks in a sketch lands on the nearest multiple of `step` in the sketch plane, u"
-     "nless it snapped to an endpoint, a centre or an axis, or Shift is held. It changes no document a"
-     "nd no history, and it stays as set across sketches; sketch_draw and the other commands take exac"
-     "t numbers and are never snapped. `step` left out keeps the step the tool has (1 mm to start with"
-     "). Reply: grid_snap, step, changed.\",\"params\":[{\"name\":\"enabled\",\"type\":\"boolean\",\"description\":"
-     "\"snap to the grid or not\"},{\"name\":\"step\",\"type\":\"number\",\"default\":null,\"unit\":\"mm\",\"exclusive_"
-     "min\":0,\"description\":\"the grid's step; left out, the step it has\"}],\"examples\":[{\"title\":\"The gr"
-     "id on at 2 mm, then off\",\"calls\":[{\"tool\":\"sketch_set_grid_snap\",\"args\":{\"enabled\":true,\"step\":2"
-     "}},{\"tool\":\"sketch_set_grid_snap\",\"args\":{\"enabled\":false}}]}],\"ids\":false}", nullptr, nullptr, "Sketch", false, nullptr},
-    {"sketch_show_dimension_names", L_CONTEXT("Sketch dimension names", "Design"), -1, nullptr, nullptr, nullptr, 0x00000000u, 0, 0, false, false, nullptr, nullptr, nullptr, false, CadAccess::Sketch, false,
-     "{\"summary\":\"Label the open sketch's dimensions by their name or expression, or by their value.\","
-     "\"details\":\"A dimension of a sketch opened for editing that was named with sketch_name_dimension,"
-     " or is bound to an expression (feature_set_expression), shows that name, else that expression, i"
-     "n place of its number while this is on; the others keep their value, as does one whose value was"
-     " retyped since. It changes no document and no history, and it stays as set across sketches. `sho"
-     "w` left out is true. Reply: shown, changed, labelled (the dimensions of the open sketch that hav"
-     "e a label).\",\"params\":[{\"name\":\"show\",\"type\":\"boolean\",\"default\":true,\"description\":\"show names "
-     "and expressions, or values\"}],\"examples\":[{\"title\":\"Names on, then off\",\"calls\":[{\"tool\":\"sketch"
-     "_show_dimension_names\",\"args\":{\"show\":true}},{\"tool\":\"sketch_show_dimension_names\",\"args\":{\"show"
-     "\":false}}]}],\"ids\":false}", nullptr, nullptr, "Sketch", false, nullptr},
-    {"design_show_dimensions", L_CONTEXT("Show dimensions", "Design"), -1, nullptr, nullptr, nullptr, 0x00000000u, 0, 0, false, false, nullptr, nullptr, nullptr, false, CadAccess::Ui, false,
-     "{\"summary\":\"Draw the dimensions of the selected body, or of every body, over the viewport, or hi"
-     "de them.\",\"details\":\"The overall size and the diameter of every hole and shaft and the radius of"
-     " every fillet and round, read off the shape as a drawing office puts them on a part, for an impo"
-     "rted body as well. It changes no document and no history. Showing them where the design has no b"
-     "ody is refused (precondition). `show` left out is true. Reply: shown, changed, quotes (how many "
-     "are drawn).\",\"params\":[{\"name\":\"show\",\"type\":\"boolean\",\"default\":true,\"description\":\"draw the di"
-     "mensions, or hide them\"}],\"examples\":[{\"title\":\"A plate dimensioned, then not\",\"calls\":[{\"tool\":"
-     "\"solid_extrude\",\"args\":{\"distance\":5,\"height\":20,\"width\":20}},{\"tool\":\"design_show_dimensions\",\""
-     "args\":{\"show\":true}},{\"tool\":\"design_show_dimensions\",\"args\":{\"show\":false}}]}],\"ids\":false}", nullptr, nullptr, "Inspect", false, nullptr},
+    {"feature_rollback", L_CONTEXT("Feature rollback", "Design"), -1, nullptr, nullptr, nullptr, 0x00000000u, 0, 0, false, false, nullptr, nullptr, nullptr, false, CadAccess::Change, false,
+     "{\"summary\":\"Move the history bar: features after it stay listed but are not built, as dragging t"
+     "he bar in the Feature tree.\",\"details\":\"Features 0 to feature are built; -1, or the last feature"
+     ", is the whole history. design_describe reports it as rollback_index. One undo step, none when t"
+     "he bar is already there; undo puts the bar back. Reply: rollback_index, changed, bodies.\",\"param"
+     "s\":[{\"name\":\"feature\",\"type\":\"integer\",\"min\":-1,\"description\":\"the last feature built (design_de"
+     "scribe), or -1\"}],\"examples\":[{\"title\":\"A plate rolled back to its sketch-less start and forward"
+     " again\",\"calls\":[{\"tool\":\"solid_extrude\",\"args\":{\"distance\":5,\"height\":20,\"width\":20}},{\"tool\":\""
+     "feature_rollback\",\"args\":{\"feature\":0}},{\"tool\":\"feature_rollback\",\"args\":{\"feature\":-1}}]}],\"id"
+     "s\":false}", nullptr, nullptr, "History", false, nullptr},
 };
-static const int kDesignToolCount = 141;
+static const int kDesignToolCount = 163;
 
 }} // namespace Slic3r::GUI
 
