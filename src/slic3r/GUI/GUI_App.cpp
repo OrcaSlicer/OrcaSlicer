@@ -4649,11 +4649,8 @@ bool GUI_App::dark_mode()
 {
 #ifdef SUPPORT_DARK_MODE
 #if __APPLE__
-    // The check for dark mode returns false positive on 10.12 and 10.13,
-    // which allowed setting dark menu bar and dock area, which is
-    // is detected as dark mode. We must run on at least 10.14 where the
-    // proper dark mode was first introduced.
-    return wxPlatformInfo::Get().CheckOSVersion(10, 14) && mac_dark_mode();
+    // Match the effective AppKit appearance used by native controls.
+    return wxPlatformInfo::Get().CheckOSVersion(10, 14) && check_dark_mode();
 #else
     // When the user has explicitly chosen a mode, honour it directly.
     // Falling through to check_dark_mode() for an explicit "0" would query
