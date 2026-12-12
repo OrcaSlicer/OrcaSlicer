@@ -387,12 +387,25 @@ std::string QidiPrinterAgent::resolve_filament_id(const std::string& filament_na
     auto* bundle = GUI::wxGetApp().preset_bundle;
     if (!bundle)
         return setting_id;
-    if (auto id = find_filament_id_by_name(bundle->filaments, filament_name, raw_type); !id.empty())
-        return id;
-    if (!setting_id.empty() && has_visible_base_preset(bundle->filaments, setting_id))
-        return setting_id;
-    const std::string id = bundle->filaments.filament_id_by_type(type);
+    const std::string id = find_filament_id(bundle->filaments, filament_name, raw_type, type, setting_id);
     return id.empty() ? map_filament_type_to_generic_id(type) : id;
+}
+
+std::string QidiPrinterAgent::find_filament_id(const PresetCollection& filaments,
+                                               const std::string&      filament_name,
+                                               const std::string&      raw_type,
+                                               const std::string&      type,
+                                               const std::string&      setting_id)
+{
+    if (auto id = find_filament_id_by_name(filaments, filament_name, raw_type); !id.empty())
+        return id;
+    if (!setting_id.empty() && has_visible_base_preset(filaments, setting_id))
+        return setting_id;
+    // The raw type first, so a "PETG-CF" spool picks a carbon-fiber preset over a plain PETG one
+    if (!raw_type.empty())
+        if (auto id = filaments.filament_id_by_type(raw_type); !id.empty())
+            return id;
+    return filaments.filament_id_by_type(type);
 }
 
 bool QidiPrinterAgent::fetch_filament_dict(const std::string& base_url,

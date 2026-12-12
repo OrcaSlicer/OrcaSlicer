@@ -14,6 +14,8 @@
 
 namespace Slic3r {
 
+class PresetCollection;
+
 class QidiPrinterAgent final : public MoonrakerPrinterAgent
 {
 public:
@@ -38,6 +40,13 @@ public:
                                     const std::string& preset_type,
                                     const std::string& slot_name,
                                     const std::string& slot_type);
+    // The filament_id of the visible preset for a spool, or "" if none: the preset named after its filament, then the
+    // Qidi setting id, then a preset of its raw type (e.g. "PETG-CF"), then one of its normalized type (e.g. "PETG")
+    static std::string find_filament_id(const PresetCollection& filaments,
+                                        const std::string&      filament_name,
+                                        const std::string&      raw_type,
+                                        const std::string&      type,
+                                        const std::string&      setting_id);
 
     // The filament newer firmware reports for the external spool
     struct ExternalSpool
@@ -71,8 +80,7 @@ private:
                          std::optional<AmsTrayData>& external_spool,
                          int&                        box_count,
                          std::string&                error);
-    // The filament id of the preset for a spool: the preset named after its filament, then the Qidi setting id,
-    // then a visible preset of its type
+    // find_filament_id in the loaded presets, falling back to the generic preset of the spool's type
     std::string resolve_filament_id(const std::string& filament_name,
                                     const std::string& raw_type,
                                     const std::string& type,
