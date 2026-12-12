@@ -7382,7 +7382,9 @@ void PrintConfigDef::init_fff_params()
     def->tooltip = L("G-code written at the very top of the output file, before any other content. "
                      "Useful for adding metadata that printer firmware reads from the first lines of the file "
                      "(e.g. estimated print time, filament usage). "
-                     "Supports placeholders like {print_time_total_sec}, {print_time_day}, {print_time_hour}, {print_time_minute}, {print_time_sec} and {used_filament_length}.");
+                     "Supports placeholders like {print_time_total_sec}, {print_time_day}, {print_time_hour}, {print_time_minute}, {print_time_sec} and {used_filament_length}. "
+                     "To embed an MD5 checksum of the G-code excluding the checksum line, put {gcode_md5} in a comment on the first line, for example ; MD5:{gcode_md5}. "
+                     "The placeholder must occur once. The rest of the checksum comment is literal text, and post-processing scripts must preserve this line.");
     def->multiline = true;
     def->full_width = true;
     def->height = 8;

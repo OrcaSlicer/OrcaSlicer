@@ -1348,6 +1348,31 @@ TEST_CASE("Print statistics in custom G-code match the final print statistics", 
     }
 }
 
+TEST_CASE("Opt-in G-code MD5 covers the final exported bytes", "[Print]")
+{
+    const bool is_bbl = GENERATE(false, true);
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    const std::string prefix = GENERATE(as<std::string>{}, "; MD5:", "; checksum = ");
+    const std::string suffix = GENERATE(as<std::string>{}, "", " [end]");
+    config.set_deserialize_strict({{"file_start_gcode", prefix + "{gcode_md5}" + suffix + "\n; Time {print_time_total_sec}"}});
+    Print print;
+    Model model;
+    init_print({cube(20)}, print, model, config);
+    print.is_BBL_printer() = is_bbl;
+    const std::string gcode = Slic3r::Test::gcode(print);
+    REQUIRE(gcode.compare(0, prefix.size(), prefix) == 0);
+    REQUIRE(gcode.find('\n') == prefix.size() + 32 + suffix.size());
+    CHECK(gcode.compare(prefix.size() + 32, suffix.size(), suffix) == 0);
+    CHECK(gcode.substr(prefix.size(), 32) != std::string(32, '0'));
+    CHECK(gcode.find("; Time @") == std::string::npos);
+    ScopedTemporaryFile body(".gcode");
+    std::ofstream(body.string(), std::ios::binary) << gcode.substr(gcode.find('\n') + 1);
+    std::string body_path = body.string();
+    std::string digest;
+    REQUIRE(bbl_calc_md5(body_path, digest));
+    CHECK(boost::iequals(gcode.substr(prefix.size(), 32), digest));
+}
+
 TEST_CASE("Print statistics in custom G-code cannot be used in a calculation", "[Print]")
 {
     const std::string key = GENERATE(as<std::string>{}, "total_weight", "used_filament", "total_cost", "print_time", "normal_print_time",
