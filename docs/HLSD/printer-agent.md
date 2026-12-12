@@ -156,6 +156,27 @@ The methods remain on the common interface so an agent that supports them can ov
 `sequence_id` remains part of the command contract because `DeviceManager` creates and tracks it as
 the command ID.
 
+## Filament tray mapping on Moonraker
+
+The print dialog maps each project filament to a tray the printer reported during filament sync, and
+passes the result as `PrintParams::ams_mapping`: one entry per filament, the tray's index, or -1 when
+the filament has none. A Moonraker printer runs the G-code's `T<n>` commands through its own filament
+system, so the agent applies the mapping there before it starts the print. The commands are built in
+`MoonrakerToolMap`, apart from the network code, so they can be tested without a printer.
+
+- **AFC** publishes each lane in `lane_data` under the tool that loads it, so a tray index is a tool
+  number. The agent reads the lanes and the tools each one loads from Klipper's `AFC` and lane objects,
+  and sends `SET_MAP LANE=<lane> MAP=T<n>` for each filament whose tool does not already load the
+  picked lane. `SET_MAP` swaps tools between lanes, so the lines hold together as long as no two
+  filaments share a lane; that is refused unless AFC has multiple tool mapping turned on.
+- **Happy Hare** publishes gates, so a tray index is a gate. The agent sends
+  `MMU_TTG_MAP TOOL=<n> GATE=<g>` for each mapped filament.
+
+The firmware is told apart by Klipper's object list (`AFC` or `mmu`). A printer that runs neither, or
+a print with no tray picked, is started as before, with no extra requests. A mapping that cannot be
+applied stops the print instead of starting it with the wrong spools. Agents that start prints their
+own way, such as Qidi's, override `print_uploaded_file()` and apply their own mapping.
+
 ## Device ownership and stale responses
 
 Printer-agent ownership is represented by `printer_agent_id` on device records and `MachineObject`
