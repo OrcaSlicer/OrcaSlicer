@@ -57,6 +57,45 @@ LayerRegion* Layer::add_region(const PrintRegion *print_region)
     return m_regions.back();
 }
 
+bool LayerRegion::is_spiral_vase_active() const
+{
+    const PrintConfig       &print_config  = this->layer()->object()->print()->config();
+    const PrintRegionConfig &region_config = this->region().config();
+    if (print_config.spiral_mode)
+        return this->layer()->id() >= size_t(region_config.bottom_shell_layers.value) &&
+               this->layer()->print_z >= region_config.bottom_shell_thickness - EPSILON;
+    if (!region_config.range_spiral_mode)
+        return false;
+
+    const PrintObjectRegions *shared_regions = this->layer()->object()->shared_regions();
+    if (shared_regions == nullptr)
+        return false;
+
+    // Native height modifiers select regions at the slicing plane, not at the
+    // layer's upper extrusion height. These differ by half a layer height.
+    const double z = this->layer()->slice_z;
+    for (const PrintObjectRegions::LayerRangeRegions &layer_range : shared_regions->layer_ranges) {
+        if (!layer_z_in_height_range(z, layer_range.layer_height_range))
+            continue;
+        if (!dynamic_config_range_spiral_mode(layer_range.config))
+            continue;
+        // Other bands may have a different PrintRegion (for example a different
+        // entry flow). Empty regions from those bands must not supply parameters.
+        for (const auto &volume_region : layer_range.volume_regions)
+            if (volume_region.region == &this->region())
+                return true;
+    }
+    return false;
+}
+
+bool Layer::any_spiral_vase_active() const
+{
+    for (const LayerRegion *layerm : m_regions)
+        if (layerm->is_spiral_vase_active())
+            return true;
+    return false;
+}
+
 // merge all regions' slices to get islands
 void Layer::make_slices()
 {
@@ -201,6 +240,7 @@ bool Layer::is_perimeter_compatible(const Print& print, const PrintRegion& a, co
         // generator. If two regions disagree on any of them, merging their slices into one shared make_perimeters
         // call would silently use the first region's flag for both.
         && config.only_one_wall_first_layer == other_config.only_one_wall_first_layer
+        && config.only_one_wall_bottom      == other_config.only_one_wall_bottom
         && config.only_one_wall_top         == other_config.only_one_wall_top
         && config.min_width_top_surface     == other_config.min_width_top_surface
         && config.seam_slope_type         == other_config.seam_slope_type
