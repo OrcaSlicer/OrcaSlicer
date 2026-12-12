@@ -13,6 +13,7 @@
 #include <cstddef>
 #include <cstdlib>
 #include <wx/dc.h>
+#include <wx/renderer.h>
 #include <wx/setup.h>
 #include <wx/rtti.h>
 #include <wx/object.h>
@@ -155,6 +156,14 @@ bool BitmapTextRenderer::Render(wxRect rect, wxDC *dc, int state)
     }
     else
 #endif // SUPPORTS_MARKUP && wxHAS_GENERIC_DATAVIEWCTRL
+    if (GetAttr().HasColour() && GetEnabled() && !(state & wxDATAVIEW_CELL_SELECTED)) {
+        // The global object-list renderer overrides the DC foreground. Keep explicit cell colours here.
+        rect.x += xoffset;
+        rect.width -= xoffset;
+        wxDCTextColourChanger colour(*dc, GetAttr().GetColour());
+        wxRendererNative::GetGeneric().DrawItemText(GetView(), *dc, m_value.GetText(), rect,
+                                                    GetEffectiveAlignment(), 0, GetEllipsizeMode());
+    } else
 #ifdef _WIN32 
         // workaround for Windows DarkMode : Don't respect to the state & wxDATAVIEW_CELL_SELECTED to avoid update of the text color
         RenderText(m_value.GetText(), xoffset, rect, dc, state & wxDATAVIEW_CELL_SELECTED ? 0 :state);

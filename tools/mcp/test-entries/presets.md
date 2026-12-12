@@ -696,3 +696,11 @@ unsaved edit through the G-code. Every calibration test's parameters, project, o
 compared exactly, and three towers by the values their G-code steps through; the process and printer keys beyond each
 calibration row's list, and the G-code of the other calibration tests, are left out. The lists other tests add to are
 read for its own presets alone.
+
+## `test_process_transfer`
+
+`test_process_transfer.py` runs in its own temporary data folder and removes it on exit.
+
+Use an isolated X1 Carbon 0.4 mm setup with the H2D 0.4 mm installed. Set wall loops to 5 and layer height to 0.18 mm in the source process, then switch printers. The transfer dialog initially shows both edits selected. Target-profile differences are hidden. Uncheck layer height, show the optional differences, select prime tower width (35 mm) and brim width (3 mm), and hide them. The counter must read two. Reopening the group restores both ticks and leaves layer height unchecked. Confirm while the group is hidden. Read back the three selected values and the untouched target layer height (0.20 mm).
+
+Change the source to another compatible preset and back before a separate transfer. The original source must recover its edited values. Changing the target must reset selections for the new pair. Cancel must preserve the original printer and process edits. With outer wall speed as the only edit, switching from X1C to H2D must show the nozzle warning even with the differences hidden. Run the existing compare-presets and save/cancel scenarios alongside this check. Visual layout, startup timing and operating-system theme coverage are assessed separately.
