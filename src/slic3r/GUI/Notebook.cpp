@@ -49,7 +49,6 @@ ButtonsListCtrl::ButtonsListCtrl(wxWindow *parent, wxBoxSizer* side_tools) :
     m_line_margin = std::lround(0.1 * em);
 
     m_sizer = new wxBoxSizer(wxVERTICAL);
-    this->SetSizer(m_sizer);
 
     auto h_sizer = new wxBoxSizer(wxHORIZONTAL);
 
@@ -71,8 +70,10 @@ ButtonsListCtrl::ButtonsListCtrl(wxWindow *parent, wxBoxSizer* side_tools) :
     auto bottom_border = new wxPanel(this, wxID_ANY, wxDefaultPosition, wxSize(-1,1));
     bottom_border->SetBackgroundColour(StateColor::darkModeColorFor(wxColour("#3B4446")).ChangeLightness(70));
 
-    m_sizer->Add(h_sizer      , 0, wxEXPAND);
-    m_sizer->Add(bottom_border, 0, wxEXPAND);
+    auto* outer = new wxBoxSizer(wxVERTICAL);
+    outer->Add(m_sizer, 0, wxEXPAND);
+    outer->Add(bottom_border, 0, wxEXPAND);
+    SetSizer(outer);  
 
     // BBS: disable custom paint
     //this->Bind(wxEVT_PAINT, &ButtonsListCtrl::OnPaint, this);
