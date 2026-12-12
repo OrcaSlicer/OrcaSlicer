@@ -3541,6 +3541,7 @@ void TabPrint::build()
         optgroup->append_single_option_line("min_width_top_surface", "quality_settings_wall_and_surfaces#threshold");
         optgroup->append_single_option_line("reduce_crossing_wall", "quality_settings_wall_and_surfaces#avoid-crossing-walls");
         optgroup->append_single_option_line("max_travel_detour_distance", "quality_settings_wall_and_surfaces#max-detour-length");
+        optgroup->append_single_option_line("prefer_partial_wall_detours", "quality_settings_wall_and_surfaces#max-detour-length");
 
         optgroup->append_single_option_line("small_area_infill_flow_compensation", "quality_settings_wall_and_surfaces#small-area-flow-compensation");
         create_line_with_widget(optgroup.get(), "small_area_infill_flow_compensation_model", "quality_settings_wall_and_surfaces#small-area-flow-compensation", [this](wxWindow* parent) {

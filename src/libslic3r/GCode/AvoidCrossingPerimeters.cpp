@@ -1251,6 +1251,58 @@ static void init_boundary(AvoidCrossingPerimeters::Boundary *boundary, Polygons 
     init_boundary_distances(boundary);
 }
 
+// Try a bounded shortcut towards a waypoint on the full detour.
+static Polyline partial_wall_detour(const Line &travel, const Polyline &detour,
+                                    const ExPolygons &material, double max_length)
+{
+    Polyline best {travel.a, travel.b};
+    const Vec2d start = travel.a.cast<double>();
+    const Vec2d end = travel.b.cast<double>();
+    const Vec2d direction = end - start;
+    const double distance_squared = direction.squaredNorm();
+    if (detour.points.size() < 3 || distance_squared == 0)
+        return best;
+
+    double best_outside = total_length(diff_pl(Polylines{best}, material));
+    if (best_outside <= SCALED_EPSILON)
+        return best;
+
+    constexpr size_t max_candidates = 8;
+    const size_t stride = 1 + (detour.points.size() - 3) / max_candidates;
+    for (size_t i = 1; i + 1 < detour.points.size(); i += stride) {
+        const Vec2d waypoint = detour.points[i].cast<double>();
+        const double t = std::clamp((waypoint - start).dot(direction) / distance_squared, 0., 1.);
+        const Vec2d foot = start + t * direction;
+        const Vec2d offset = waypoint - foot;
+
+        double lower = 0., upper = 1.;
+        if ((waypoint - start).norm() + (waypoint - end).norm() <= max_length) {
+            lower = 1.;
+        } else {
+            for (int step = 0; step < 12; ++step) {
+                const double fraction = (lower + upper) * 0.5;
+                const Vec2d bend = foot + fraction * offset;
+                if ((bend - start).norm() + (bend - end).norm() <= max_length)
+                    lower = fraction;
+                else
+                    upper = fraction;
+            }
+        }
+
+        const Vec2d bend = foot + lower * offset;
+        Polyline candidate {travel.a, Point(bend), travel.b};
+        if (candidate.length() > max_length)
+            continue;
+
+        const double outside = total_length(diff_pl(Polylines{candidate}, material));
+        if (outside + SCALED_EPSILON < best_outside) {
+            best_outside = outside;
+            best = std::move(candidate);
+        }
+    }
+    return best;
+}
+
 // Plan travel, which avoids perimeter crossings by following the boundaries of the layer.
 Polyline AvoidCrossingPerimeters::travel_to(const GCode &gcodegen, const Point &point, bool *could_be_wipe_disabled)
 {
@@ -1319,7 +1371,10 @@ Polyline AvoidCrossingPerimeters::travel_to(const GCode &gcodegen, const Point &
             direct_length * 0.01 * opt_max_detour.value :
             scale_(opt_max_detour.value);
         if (detour > max_detour_length) {
-            result_pl = {start, end};
+            if (!use_external && !is_support_layer && gcodegen.config().prefer_partial_wall_detours)
+                result_pl = partial_wall_detour(travel, result_pl, lslices, direct_length + max_detour_length);
+            else
+                result_pl = {start, end};
             max_detour_length_exceeded = true;
         }
     }
