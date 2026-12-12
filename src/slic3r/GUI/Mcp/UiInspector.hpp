@@ -9,6 +9,7 @@
 
 #include <wx/dataview.h>
 #include <wx/gdicmn.h>
+#include <wx/string.h>
 #include <wx/weakref.h>
 #include <wx/window.h>
 
@@ -318,6 +319,7 @@ std::vector<wxWindow*> popups_of(wxWindow* top);
 // The role a window plays for an agent: button, checkbox, toggle, radio, combo, choice, spin, text,
 // slider, list, tabs, label, control (a custom-drawn widget that shows a label), canvas, webview,
 // dialog, window or popup. Empty for plain containers.
+wxString own_label(wxWindow* w);
 std::string kind_of(wxWindow* w);
 // What a control shows: a field's text, a choice's selection, a spin's or slider's number, the end a
 // labelled SwitchButton is on, a web view's URL (redacted). Empty for other windows.
