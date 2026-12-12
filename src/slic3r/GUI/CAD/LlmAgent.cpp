@@ -245,6 +245,9 @@ std::shared_ptr<LlmAgentRun> llm_agent_start(const std::string& prompt, const st
             const std::string allowed_tools = kPrefix + "tool_list," + kPrefix + "tool_describe," + kPrefix + "tool_call,Read";
             args = {"-p", prompt, "--output-format", "stream-json", "--verbose",
                                              "--mcp-config", cfg.string(), "--strict-mcp-config", "--allowedTools", allowed_tools,
+                                             // --allowedTools only pre-approves: an allow rule in the user's own settings still applies to a -p run.
+                                             // A deny on the command line wins over any allow.
+                                             "--disallowedTools", "Bash,Edit,Write,NotebookEdit,WebFetch,WebSearch",
                                              "--append-system-prompt", kLlmSystemPrompt};
             for (const std::string& d : read_dirs) { args.push_back("--add-dir"); args.push_back(d); }
             if (!session_id.empty()) { args.push_back("--resume"); args.push_back(session_id); }
