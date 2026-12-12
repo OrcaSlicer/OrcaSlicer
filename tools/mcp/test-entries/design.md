@@ -316,7 +316,7 @@ off when an `app_state` or screenshot probe raises, or when the build is seen ne
 
 That every example `tool_describe {tool}` documents for the Design commands, which `tool_list {group: "Design"}` lists,
 and for `undo` and `redo`, still runs as written. Two checks hold the part to its inputs: `tool_list {group: "Design"}`
-lists 103 commands, and at least one example of `solid_extrude` ran. Each example runs on a fresh empty design, with `from_call` arguments filled from earlier results.
+lists 104 commands, and at least one example of `solid_extrude` ran. Each example runs on a fresh empty design, with `from_call` arguments filled from earlier results.
 
 Its start: before each example, what `start()` closes is closed as between parts (`checks.close_open()`), and
 `design_new` discards the rest. Two examples send bodies to the plate with `design_commit_to_plate`, which places them on
