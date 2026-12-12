@@ -1,5 +1,7 @@
 #include "CloneDialog.hpp"
 
+#include <algorithm>
+
 #include "GUI_App.hpp"
 #include "MainFrame.hpp"
 #include "slic3r/GUI/GUI_Utils.hpp"
@@ -82,6 +84,14 @@ CloneDialog::CloneDialog(wxWindow *parent)
     });
 
     dlg_btns->GetOK()->Bind(wxEVT_BUTTON, [this, dlg_btns, v_sizer](wxCommandEvent &e) {
+        // Commit any typed text before disabling: on macOS, Disable() does not
+        // synchronously fire wxEVT_KILL_FOCUS, and Enter is intercepted via wxEVT_CHAR_HOOK
+        // before wxEVT_TEXT_ENTER can run.
+        long typed = 0;
+        if (m_count_spin->GetTextCtrl()->GetValue().ToLong(&typed)) {
+            m_count_spin->SetValue(static_cast<int>(
+                std::clamp<long>(typed, m_count_spin->GetMin(), m_count_spin->GetMax())));
+        }
 
         m_count_spin->Disable(); // also ensures input box value applied with wxEVT_KILL_FOCUS
         m_arrange_cb->Disable();
