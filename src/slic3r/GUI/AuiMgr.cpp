@@ -78,8 +78,11 @@ public:
         const int  cy  = rect.y + rect.height / 2;
         const bool dir = orientation == wxVERTICAL;
 
+        int g = window->FromDIP(gap);
+        int r = window->FromDIP(radius);
+
         for (int i = -2; i <= 2; i++)
-            dc.DrawCircle(cx + !dir * i * gap, cy + dir * i * gap, radius);
+            dc.DrawCircle(cx + !dir * i * g, cy + dir * i * g, r);
     }
 
     void DrawCaption(wxDC& dc, wxWindow* window, const wxString& text, const wxRect& rect, wxAuiPaneInfo& pane) override
@@ -93,8 +96,11 @@ public:
         const int cx  = rect.x + rect.width  / 2;
         const int cy  = rect.y + rect.height / 2;
 
+        int g = window->FromDIP(gap);
+        int r = window->FromDIP(radius);
+
         for (int i = -1; i <= 1; i++)
-             dc.DrawCircle(cx + i * gap, cy, radius);
+             dc.DrawCircle(cx + i * g, cy, r);
     }
 };
 
