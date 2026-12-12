@@ -900,6 +900,10 @@ set(SLIC3R_GUI_SOURCES
     Utils/Duet.hpp
     Utils/ElegooLink.cpp
     Utils/ElegooLink.hpp
+    Utils/ElegooDiscovery.cpp
+    Utils/ElegooDiscovery.hpp
+    Utils/ElegooCanvas.cpp
+    Utils/ElegooCanvas.hpp
     Utils/EmbossStyleManager.cpp
     Utils/EmbossStyleManager.hpp
     Utils/ESP3D.cpp
