@@ -6471,6 +6471,15 @@ void ObjectList::update_and_show_object_settings_item()
     part_selection_changed();
 }
 
+void ObjectList::update_object_settings_item(size_t obj_idx)
+{
+    if (obj_idx >= m_objects->size())
+        return;
+    const wxDataViewItem item = m_objects_model->GetItemById(obj_idx);
+    if (item)
+        add_settings_item(item, &(*m_objects)[obj_idx]->config.get());
+}
+
 // Update settings item for item had it
 void ObjectList::update_settings_item_and_selection(wxDataViewItem item, wxDataViewItemArray& selections)
 {

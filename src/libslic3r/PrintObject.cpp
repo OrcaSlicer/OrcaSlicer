@@ -4782,6 +4782,23 @@ std::vector<unsigned int> PrintObject::printing_extruders() const
     return extruders;
 }
 
+bool PrintObject::organic_tree_requires_hybrid() const
+{
+    if (!this->has_support_material() || !is_tree(m_config.support_type.value) ||
+        (m_config.support_style.value != smsTreeOrganic && m_config.support_style.value != smsDefault))
+        return false;
+    return uses_variable_layer_height(*this->model_object(), m_slicing_params);
+}
+
+bool PrintObject::uses_variable_layer_height(const ModelObject &model_object, const SlicingParameters &slicing_parameters)
+{
+    if (!model_object.has_custom_layering())
+        return false;
+    std::vector<coordf_t> profile;
+    update_layer_height_profile(model_object, slicing_parameters, profile);
+    return !profile.empty() && !check_object_layers_fixed(slicing_parameters, profile);
+}
+
 bool PrintObject::update_layer_height_profile(const ModelObject &model_object, const SlicingParameters &slicing_parameters, std::vector<coordf_t> &layer_height_profile)
 {
     bool updated = false;

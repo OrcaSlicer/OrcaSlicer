@@ -27,6 +27,7 @@
 #include "libslic3r/ExtrusionEntityCollection.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/Print.hpp"
+#include "libslic3r/Support/SupportParameters.hpp"
 
 using namespace Slic3r::Test;
 using namespace Slic3r;
@@ -142,6 +143,76 @@ TEST_CASE("Tree support is generated for an overhang and not for a plain cube", 
 {
     REQUIRE(support_point_count(scaled(TestMesh::overhang, 2.f), "tree_slim") > 1000);
     REQUIRE(support_point_count(Slic3r::Test::cube(20), "tree_slim") == 0);
+}
+
+TEST_CASE("Variable layer height switches organic tree supports to hybrid", "[TreeSupport][Regression]")
+{
+    const char *style = GENERATE("organic", "default");
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({
+        { "enable_support",              "1" },
+        { "support_type",                "tree(auto)" },
+        { "support_style",               style },
+        { "layer_height",                "0.2" },
+        { "initial_layer_print_height", "0.2" },
+        { "layer_change_gcode",          "G92 E0\n" },
+    });
+
+    Print print;
+    Model model;
+    init_print({ two_tier_mesh() }, print, model, config);
+    const double top = model.objects.front()->max_z();
+    model.objects.front()->layer_height_profile.set({ 0., 0.2, top / 2., 0.2, top, 0.1 });
+    print.apply(model, config);
+
+    std::vector<StringObjectException> warnings;
+    const auto validation = print.validate(&warnings);
+    INFO(validation.string);
+    CHECK(validation.string.empty());
+    const auto warning = std::find_if(warnings.begin(), warnings.end(), [](const StringObjectException &w) {
+        return w.opt_key == "support_style";
+    });
+    REQUIRE(warning != warnings.end());
+    CHECK(warning->string.find(model.objects.front()->name) != std::string::npos);
+    CHECK(warning->string.find("Hybrid") != std::string::npos);
+    REQUIRE(print.objects().size() == 1);
+    CHECK(print.objects().front()->organic_tree_requires_hybrid());
+    CHECK(SupportParameters(*print.objects().front()).support_style == smsTreeHybrid);
+
+    print.process();
+    CHECK_FALSE(support_points(print).empty());
+}
+
+TEST_CASE("A flat layer profile keeps organic tree supports", "[TreeSupport][Regression]")
+{
+    const char *style = GENERATE("organic", "default");
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({
+        { "enable_support",              "1" },
+        { "support_type",                "tree(auto)" },
+        { "support_style",               style },
+        { "layer_height",                "0.2" },
+        { "initial_layer_print_height", "0.2" },
+        { "layer_change_gcode",          "G92 E0\n" },
+    });
+
+    Print print;
+    Model model;
+    init_print({ two_tier_mesh() }, print, model, config);
+    const double top = model.objects.front()->max_z();
+    model.objects.front()->layer_height_profile.set({ 0., 0.2, top, 0.2 });
+    print.apply(model, config);
+
+    std::vector<StringObjectException> warnings;
+    const auto validation = print.validate(&warnings);
+    INFO(validation.string);
+    CHECK(validation.string.empty());
+    CHECK_FALSE(std::any_of(warnings.begin(), warnings.end(), [](const StringObjectException &warning) {
+        return warning.opt_key == "support_style" && warning.string.find("Hybrid") != std::string::npos;
+    }));
+    REQUIRE(print.objects().size() == 1);
+    CHECK_FALSE(print.objects().front()->organic_tree_requires_hybrid());
+    CHECK(SupportParameters(*print.objects().front()).support_style == smsTreeOrganic);
 }
 
 TEST_CASE("Restricting tree support to the build plate changes what is generated", "[TreeSupport]")
