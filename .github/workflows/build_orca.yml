@@ -135,7 +135,7 @@ jobs:
       - name: Get the version and date on Ubuntu and macOS
         if: runner.os != 'Windows'
         run: |
-          ver_pure=$(grep 'set(SoftFever_VERSION' version.inc | cut -d '"' -f2)
+          ver_pure=$(grep 'set(PORCA_VERSION' version.inc | cut -d '"' -f2)
           if [[ "${{ github.event_name }}" == "pull_request" ]]; then
             ver="PR-${{ github.event.number }}"
             git_commit_hash="${{ github.event.pull_request.head.sha }}"
@@ -167,7 +167,7 @@ jobs:
               $git_commit_hash = "${{ github.event.pull_request.head.sha }}"
           } else {
               $versionContent = Get-Content version.inc -Raw
-              if ($versionContent -match 'set\(SoftFever_VERSION "(.*?)"\)') {
+              if ($versionContent -match 'set\(PORCA_VERSION "(.*?)"\)') {
                   $ver = $matches[1]
               }
               $ver = "V$ver"
@@ -615,7 +615,7 @@ jobs:
           $paths = @("$env:BUILD_DIR/OrcaSlicer")
           $validator = 'build/src/Release/OrcaSlicer_profile_validator.exe'
           if (Test-Path $validator) { $paths += $validator }
-          $installer = Get-ChildItem "$env:BUILD_DIR/OrcaSlicer_Windows_Installer_*.exe" | Select-Object -First 1
+          $installer = Get-ChildItem "$env:BUILD_DIR/Porca_Windows_Installer_*.exe" | Select-Object -First 1
           if ($installer) {
             $payload = Join-Path $env:RUNNER_TEMP 'installer-payload'
             & 'C:/Program Files/7-Zip/7z.exe' x -y "-o$payload" $installer.FullName | Out-Null

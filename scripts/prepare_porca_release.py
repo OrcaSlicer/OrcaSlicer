@@ -57,7 +57,10 @@ def select_artifacts(source):
     return selected
 
 
-def assemble(source, destination, tag, commit, run_url):
+DEFAULT_DISTRIBUTION = "Developer preview; no Developer ID signing or notarization; Windows unsigned"
+
+
+def assemble(source, destination, tag, commit, run_url, distribution=DEFAULT_DISTRIBUTION):
     if not re.fullmatch(r"porca-[A-Za-z0-9][A-Za-z0-9._-]{0,63}", tag):
         raise ValueError("Use a Porca tag such as porca-preview-2026.10.26")
     if not re.fullmatch(r"[0-9a-f]{40}", commit):
@@ -83,7 +86,7 @@ def assemble(source, destination, tag, commit, run_url):
                 if suffix == ".AppImage":
                     target.chmod(0o755)
         manifest = {"product": "Porca", "tag": tag, "commit": commit, "build_run": run_url,
-                    "distribution": "Developer preview; no Developer ID signing or notarization; Windows unsigned",
+                    "distribution": distribution,
                     "platforms": sorted(selected)}
         (staging / "build-manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
         checksums = []
@@ -102,9 +105,10 @@ def main():
     parser.add_argument("--tag", required=True)
     parser.add_argument("--commit", required=True)
     parser.add_argument("--run-url", required=True)
+    parser.add_argument("--distribution", default=DEFAULT_DISTRIBUTION)
     args = parser.parse_args()
     try:
-        assemble(args.artifacts, args.output, args.tag, args.commit, args.run_url)
+        assemble(args.artifacts, args.output, args.tag, args.commit, args.run_url, args.distribution)
     except (ValueError, OSError) as error:
         parser.error(str(error))
 

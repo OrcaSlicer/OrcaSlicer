@@ -396,8 +396,9 @@ else ()
         endif()
         set(MACOSX_BUNDLE_ICON_FILE images/Porca.icns)
         set(MACOSX_BUNDLE_BUNDLE_NAME "${SLIC3R_APP_DISPLAY_NAME}")
-        set(MACOSX_BUNDLE_SHORT_VERSION_STRING ${SoftFever_VERSION})
-        set(MACOSX_BUNDLE_COPYRIGHT "Copyright(C) 2022-2024 Li Jiang All Rights Reserved")
+        set(MACOSX_BUNDLE_BUNDLE_VERSION ${PORCA_NUMERIC_VERSION})
+        set(MACOSX_BUNDLE_SHORT_VERSION_STRING ${PORCA_VERSION})
+        set(MACOSX_BUNDLE_COPYRIGHT "Copyright (C) Strata Print Works and OrcaSlicer contributors")
         if (XCODE)
             # Xcode's CodeSign phase fails on the bundled Python runtime's dotted
             # dirs (python3.12) under Contents/MacOS. Skip it for local dev builds

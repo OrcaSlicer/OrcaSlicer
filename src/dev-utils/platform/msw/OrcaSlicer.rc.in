@@ -1,16 +1,16 @@
 1 VERSIONINFO
-FILEVERSION @SLIC3R_VERSION@
-PRODUCTVERSION @SLIC3R_VERSION@
+FILEVERSION @PORCA_RC_VERSION@
+PRODUCTVERSION @PORCA_RC_VERSION@
 {
  BLOCK "StringFileInfo"
  {
   BLOCK "040904E4"
   {
-   VALUE "CompanyName", "SoftFever"
+   VALUE "CompanyName", "Strata Print Works"
    VALUE "FileDescription", "Porca"
-   VALUE "FileVersion", "@SLIC3R_BUILD_ID@"
+   VALUE "FileVersion", "@PORCA_VERSION@"
    VALUE "ProductName", "Porca"
-   VALUE "ProductVersion", "@SLIC3R_BUILD_ID@"
+   VALUE "ProductVersion", "@PORCA_VERSION@"
    VALUE "InternalName", "@SLIC3R_APP_NAME@"
    VALUE "LegalCopyright", ""
    VALUE "OriginalFilename", "orca-slicer.exe"

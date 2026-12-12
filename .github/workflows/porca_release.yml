@@ -108,7 +108,8 @@ jobs:
           mkdir -p preview
           python3 scripts/prepare_porca_release.py --artifacts release-artifacts --output preview/assets \
             --tag "$TAG" --commit "$BUILD_COMMIT" \
-            --run-url "https://github.com/$GITHUB_REPOSITORY/actions/runs/$RUN_ID"
+            --run-url "https://github.com/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" \
+            --distribution "$signing"
           cat resources/porca-release-notes.txt > preview/notes.txt
           cat >> preview/notes.txt <<EOF
 

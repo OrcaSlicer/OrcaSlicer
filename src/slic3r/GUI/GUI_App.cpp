@@ -6342,7 +6342,7 @@ std::string detect_updater_os_info()
 
 std::string detect_updater_version()
 {
-    return SoftFever_VERSION;
+    return PORCA_VERSION;
 }
 
 std::string detect_updater_iid(AppConfig* config)
@@ -6942,7 +6942,7 @@ std::string GUI_App::format_display_version()
 {
     if (!version_display.empty()) return version_display;
 
-    version_display = SoftFever_VERSION;
+    version_display = PORCA_VERSION;
     return version_display;
 }
 

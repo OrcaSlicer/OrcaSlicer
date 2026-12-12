@@ -16,16 +16,16 @@ class PorcaReleaseTests(unittest.TestCase):
         self.source = self.root / "artifacts"
         self.source.mkdir()
         self.output = self.root / "upload"
-        self.tag = "porca-preview-test"
+        self.tag = "porca-v1.0.0-beta.1"
         self.commit = "a" * 40
         self.run = "https://github.com/Strata-Print-Works/PorcaSlicer/actions/runs/123"
-        self.put("Porca_Mac_universal_V2.5.0-dev", "app.dmg", b"macOS payload")
+        self.put("Porca_Mac_universal_V1.0.0-beta.1", "app.dmg", b"macOS payload")
         for arch in ("x64", "arm64"):
-            self.put(f"Porca_Windows_V2.5.0-dev_{arch}", f"Porca_Windows_Installer_V2.5.0-dev_{arch}.exe", b"installer " + arch.encode())
-            self.put(f"Porca_Windows_V2.5.0-dev_{arch}_portable", "orca-slicer.exe", b"application " + arch.encode())
-            self.put(f"Porca_Windows_V2.5.0-dev_{arch}_portable", "resources/LICENSE.txt", b"license")
-        self.put("Porca_Linux_ubuntu_2404_V2.5.0-dev", "app.AppImage", b"x86_64 payload")
-        self.put("Porca_Linux_ubuntu_2404_aarch64_V2.5.0-dev", "app.AppImage", b"aarch64 payload")
+            self.put(f"Porca_Windows_V1.0.0-beta.1_{arch}", f"Porca_Windows_Installer_V1.0.0-beta.1_{arch}.exe", b"installer " + arch.encode())
+            self.put(f"Porca_Windows_V1.0.0-beta.1_{arch}_portable", "orca-slicer.exe", b"application " + arch.encode())
+            self.put(f"Porca_Windows_V1.0.0-beta.1_{arch}_portable", "resources/LICENSE.txt", b"license")
+        self.put("Porca_Linux_ubuntu_2404_V1.0.0-beta.1", "app.AppImage", b"x86_64 payload")
+        self.put("Porca_Linux_ubuntu_2404_aarch64_V1.0.0-beta.1", "app.AppImage", b"aarch64 payload")
 
     def put(self, artifact, name, data):
         path = self.source / artifact / name
@@ -49,7 +49,7 @@ class PorcaReleaseTests(unittest.TestCase):
         self.assertEqual(json.loads((self.output / "build-manifest.json").read_text())["commit"], self.commit)
 
     def test_missing_platform_does_not_leave_partial_release(self):
-        (self.source / "Porca_Mac_universal_V2.5.0-dev" / "app.dmg").unlink()
+        (self.source / "Porca_Mac_universal_V1.0.0-beta.1" / "app.dmg").unlink()
         with self.assertRaises(ValueError):
             self.build()
         self.assertFalse(self.output.exists())
@@ -74,6 +74,13 @@ class PorcaReleaseTests(unittest.TestCase):
         self.run = "https://github.com/OrcaSlicer/OrcaSlicer/actions/runs/123"
         with self.assertRaises(ValueError):
             self.build()
+
+
+    def test_custom_distribution_note_is_recorded(self):
+        note = "macOS downloads are Developer ID signed and notarized; Windows downloads are unsigned."
+        assemble(self.source, self.output, self.tag, self.commit, self.run, distribution=note)
+        manifest = json.loads((self.output / "build-manifest.json").read_text())
+        self.assertEqual(manifest["distribution"], note)
 
 
 if __name__ == "__main__":
