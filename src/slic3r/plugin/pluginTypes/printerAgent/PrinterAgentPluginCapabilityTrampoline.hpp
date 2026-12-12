@@ -13,6 +13,7 @@
 #include <pybind11/pytypes.h>
 #include <boost/log/trivial.hpp>
 #include <slic3r/plugin/PluginAuditManager.hpp>
+#include "slic3r/plugin/PluginExceptionBoundary.hpp"
 #include "slic3r/plugin/PluginManager.hpp"
 #include "slic3r/plugin/PythonInterpreter.hpp"
 #include <slic3r/plugin/PythonPluginInterface.hpp>
@@ -37,13 +38,17 @@
 
 #define ORCA_PY_AGENT_OVERRIDE(ret, name, ...) \
     try { \
-        ORCA_PY_OVERRIDE_AUDITED([] {}, PYBIND11_OVERRIDE_PURE, ret, PrinterAgentPluginCapability, name, ##__VA_ARGS__); \
+        return call_plugin_from_host(*this, [&]() -> ret { \
+            ORCA_PY_OVERRIDE_AUDITED([] {}, PYBIND11_OVERRIDE_PURE, ret, PrinterAgentPluginCapability, name, ##__VA_ARGS__); \
+        }); \
     } ORCA_PY_AGENT_CATCH(name) \
     return printer_agent_failure<ret>()
 
 #define ORCA_PY_AGENT_OVERRIDE_DEFAULT(ret, name, ...) \
     try { \
-        ORCA_PY_OVERRIDE_AUDITED([] {}, PYBIND11_OVERRIDE, ret, PrinterAgentPluginCapability, name, ##__VA_ARGS__); \
+        return call_plugin_from_host(*this, [&]() -> ret { \
+            ORCA_PY_OVERRIDE_AUDITED([] {}, PYBIND11_OVERRIDE, ret, PrinterAgentPluginCapability, name, ##__VA_ARGS__); \
+        }); \
     } ORCA_PY_AGENT_CATCH(name) \
     return printer_agent_failure<ret>()
 
@@ -300,24 +305,26 @@ public:
     int request_bind_ticket(std::string* ticket) override
     {
         try {
-            ::Slic3r::PluginCapabilityInterface::RefCounter _orca_ref_counter(*this);
-            ::Slic3r::PythonGILState gil;
-            if (!gil)
-                throw std::runtime_error("Python interpreter is shutting down");
-            ORCA_PY_AUDIT_SCOPE();
-            pybind11::function override =
-                pybind11::get_override(static_cast<const PrinterAgentPluginCapability*>(this), "request_bind_ticket");
-            if (!override)
-                return printer_agent_failure<int>();
-            try {
-                pybind11::tuple result = override().cast<pybind11::tuple>();
-                if (ticket)
-                    *ticket = result[1].cast<std::string>();
-                return result[0].cast<int>();
-            } catch (pybind11::error_already_set& err) {
-                ::Slic3r::log_python_exception_keep(err);
-                throw;
-            }
+            return call_plugin_from_host(*this, [&]() -> int {
+                ::Slic3r::PluginCapabilityInterface::RefCounter _orca_ref_counter(*this);
+                ::Slic3r::PythonGILState gil;
+                if (!gil)
+                    throw std::runtime_error("Python interpreter is shutting down");
+                ORCA_PY_AUDIT_SCOPE();
+                try {
+                    pybind11::function override =
+                        pybind11::get_override(static_cast<const PrinterAgentPluginCapability*>(this), "request_bind_ticket");
+                    if (!override)
+                        return printer_agent_failure<int>();
+                    pybind11::tuple result = override().cast<pybind11::tuple>();
+                    if (ticket)
+                        *ticket = result[1].cast<std::string>();
+                    return result[0].cast<int>();
+                } catch (pybind11::error_already_set& err) {
+                    ::Slic3r::log_python_exception_keep(err);
+                    throw;
+                }
+            });
         } ORCA_PY_AGENT_CATCH(request_bind_ticket)
         return printer_agent_failure<int>();
     }

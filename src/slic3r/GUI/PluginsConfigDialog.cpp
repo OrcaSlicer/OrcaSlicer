@@ -11,6 +11,7 @@
 #include <libslic3r/PresetBundle.hpp>
 #include "slic3r/GUI/Widgets/WebViewHostDialog.hpp"
 #include <slic3r/plugin/PluginConfig.hpp>
+#include <slic3r/plugin/PluginExceptionBoundary.hpp>
 #include <slic3r/plugin/PluginManager.hpp>
 #include <slic3r/plugin/PluginResolver.hpp>
 #include <slic3r/plugin/PythonInterpreter.hpp>
@@ -214,7 +215,7 @@ void PluginsConfigDialog::send_capability_config(const PluginCapabilityId& id)
         try {
             wxBusyCursor  busy;
             PythonGILState gil;
-            response["custom_html"] = cap->get_config_ui();
+            response["custom_html"] = call_plugin_from_host(*cap, [&] { return cap->get_config_ui(); });
         } catch (const std::exception& ex) {
             response["error"] = into_u8(GUI::format_wxstr(_L("The plugin's configuration UI failed to load (%1%). Showing the default editor."),
                                                           from_u8(ex.what())));
