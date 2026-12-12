@@ -103,7 +103,7 @@ void AuiMgr::init(wxWindow* window)
         SetFlags(GetFlags() & ~wxAUI_MGR_ALLOW_FLOATING);
 #endif
     GetArtProvider()->SetMetric(wxAUI_DOCKART_CAPTION_SIZE, 16);
-    GetArtProvider()->SetMetric(wxAUI_DOCKART_PANE_BORDER_SIZE, 0); // Dont use aditional border on foating windows. it stays while its docked
+    GetArtProvider()->SetMetric(wxAUI_DOCKART_PANE_BORDER_SIZE, 0); // Dont use additional border on docked windows
     GetArtProvider()->SetMetric(wxAUI_DOCKART_SASH_SIZE, 6);
     GetArtProvider()->SetMetric(wxAUI_DOCKART_GRADIENT_TYPE, wxAUI_GRADIENT_NONE);
     apply_color_mode();
