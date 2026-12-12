@@ -1,7 +1,22 @@
 #include "CheckList.hpp"
 
-#include "slic3r/GUI/GUI_App.hpp"
 #include "slic3r/GUI/I18N.hpp"
+#include "slic3r/GUI/SyntheticInput.hpp"
+#include <wx/anybutton.h>
+#include <wx/arrstr.h>
+#include <wx/checklst.h>
+#include <wx/sizer.h>
+#include <wx/panel.h>
+#include "slic3r/GUI/Widgets/TextInput.hpp"
+#include <wx/gdicmn.h>
+#include "slic3r/GUI/Widgets/Label.hpp"
+#include <wx/event.h>
+#include <wx/textctrl.h>
+#include <wx/scrolwin.h>
+#include "slic3r/GUI/Widgets/StateColor.hpp"
+#include <cstddef>
+#include <wx/dynarray.h>
+#include "slic3r/GUI/wxExtensions.hpp"
 
 CheckList::CheckList(
     wxWindow* parent,
@@ -222,5 +237,5 @@ void CheckList::ShowMenu(wxMouseEvent &evt)
     if (!src) return;
     wxPoint screen_pos = src->ClientToScreen(evt.GetPosition());
     wxPoint local_pos  = ScreenToClient(screen_pos);
-    PopupMenu(&m, local_pos);
+    Slic3r::GUI::popup_menu(*this, m, local_pos);
 }

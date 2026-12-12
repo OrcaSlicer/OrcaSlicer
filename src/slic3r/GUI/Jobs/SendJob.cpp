@@ -1,4 +1,6 @@
 #include "SendJob.hpp"
+#include <nlohmann/json.hpp>
+#include "bambu_networking.hpp"
 #include "libslic3r/LifecycleEvents.hpp"
 #include "slic3r/GUI/I18N.hpp"
 #include "slic3r/Utils/NetworkAgent.hpp"
@@ -9,6 +11,19 @@
 #include "slic3r/GUI/GUI.hpp"
 #include "slic3r/GUI/GUI_App.hpp"
 #include "slic3r/GUI/format.hpp"
+#include <string>
+#include "libslic3r/Utils.hpp"
+#include <boost/log/trivial.hpp>
+#include <cstdio>
+#include "slic3r/GUI/PartPlate.hpp"
+#include "slic3r/GUI/DeviceCore/DevStorage.h"
+#include <wx/event.h>
+#include <functional>
+#include <exception>
+#include <boost/filesystem.hpp>
+
+namespace fs = boost::filesystem;
+using json = nlohmann::json;
 
 namespace Slic3r {
 namespace GUI {
@@ -123,11 +138,16 @@ void SendJob::process(Ctl &ctl)
 
     // In check mode (InputIpAddressDialog / lan-mode send) verify the connection with a dummy
     // "verify_job" upload and fire the caller's success/fail callback; when not continuing, stop
-    // here. Cloud sends skip this.
-    if (m_is_check_mode) {
+    // here. Cloud sends skip this. Agents that upload over HTTP validate the credentials on the
+    // real transfer, so the probe would only leave a stray file on the printer.
+    if (m_is_check_mode && m_check_and_continue && !agent->requires_upload_check()) {
+        // A real upload follows and this agent validates the access code on that transfer,
+        // so skip the dummy probe and fall through to the real send. A check-only run
+        // (InputIpAddressDialog) must still verify, so it goes through the probe below.
+    } else if (m_is_check_mode) {
         PrintParams verify_params;
         verify_params.dev_ip           = m_dev_ip;
-        verify_params.username         = "bblp";
+        verify_params.username         = agent->default_lan_username();
         verify_params.password         = m_access_code;
         verify_params.use_ssl_for_ftp  = m_local_use_ssl_for_ftp;
         verify_params.use_ssl_for_mqtt = m_local_use_ssl;
@@ -202,6 +222,7 @@ void SendJob::process(Ctl &ctl)
 
     params.dev_id               = m_dev_id;
     params.project_name         = m_project_name + ".gcode.3mf";
+    params.ftp_folder           = m_ftp_folder;
     params.preset_name          = wxGetApp().preset_bundle->prints.get_selected_preset_name();
 
     if (wxGetApp().plater()->using_exported_file())
@@ -219,7 +240,7 @@ void SendJob::process(Ctl &ctl)
 
     // local print access
     params.dev_ip = m_dev_ip;
-    params.username = "bblp";
+    params.username = agent->default_lan_username();
     params.password = m_access_code;
     params.use_ssl_for_ftp = m_local_use_ssl_for_ftp;
     params.use_ssl_for_mqtt = m_local_use_ssl;
@@ -337,7 +358,7 @@ void SendJob::process(Ctl &ctl)
     } else {
           switch(this->sdcard_state) {
                 case DevStorage::SdcardState::NO_SDCARD:
-                    ctl.update_status(curr_percent, _u8L("Storage needs to be inserted before sending to printer."));
+                    ctl.update_status(curr_percent, _u8L("Insert storage or free up space before sending to the printer."));
                     return;
                 case DevStorage::SdcardState::HAS_SDCARD_ABNORMAL:
                     if(this->has_sdcard) {

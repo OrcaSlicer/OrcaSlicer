@@ -2,11 +2,17 @@
 #define slic3r_Monitor_hpp_
 
 #include "Tabbook.hpp"
+#include "slic3r/GUI/Widgets/Button.hpp"
+#include <wx/event.h>
+#include <wx/bookctrl.h>
+#include "slic3r/GUI/StagedBuild.hpp"
+#include <string>
 #include <wx/notebook.h>
 #include <wx/scrolwin.h>
 #include <wx/sizer.h>
 #include <wx/bmpcbox.h>
 #include <wx/bmpbuttn.h>
+#include <wx/timer.h>
 #include <wx/treectrl.h>
 #include <wx/imaglist.h>
 #include <wx/artprov.h>
@@ -17,7 +23,6 @@
 #include <wx/font.h>
 #include <wx/colour.h>
 #include <wx/settings.h>
-#include <wx/sizer.h>
 #include <wx/grid.h>
 #include <wx/dataview.h>
 #include <wx/panel.h>
@@ -25,14 +30,12 @@
 #include <wx/bitmap.h>
 #include <wx/image.h>
 #include <wx/icon.h>
-#include <wx/bmpbuttn.h>
 #include <wx/button.h>
 #include <wx/gbsizer.h>
 #include <wx/statbox.h>
 #include <wx/tglbtn.h>
 #include <wx/popupwin.h>
 #include <wx/spinctrl.h>
-#include <wx/artprov.h>
 #include <wx/webrequest.h>
 #include <map>
 #include <vector>
@@ -52,9 +55,13 @@
 #include "Lazy.hpp"
 
 namespace Slic3r {
+class IPrinterAgent;
 namespace GUI {
 
 class MediaFilePanel;
+class PrinterWebView;
+class SidebarPrinterWebView;
+template <class Panel> class LazyPage;
 
 class AddMachinePanel : public wxPanel
 {
@@ -83,6 +90,10 @@ private:
     MediaFilePanel*     m_media_file_panel{ nullptr };
     UpgradePanel*       m_upgrade_panel{ nullptr };
     HMSPanel*           m_hms_panel{ nullptr };
+    LazyPage<SidebarPrinterWebView>* m_web_page{ nullptr };
+    std::weak_ptr<IPrinterAgent> m_web_agent;
+    std::string m_web_device_id;
+    wxString m_web_url;
 
 	/* side tools */
     SideTools*      m_side_tools{nullptr};
@@ -155,6 +166,8 @@ public:
     void jump_to_LiveView();
     void jump_to_Rack();
     void update_network_version_footer();
+    void update_web_tab();
+    PrinterWebView* web_view() const;
 };
 
 

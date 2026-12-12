@@ -8,13 +8,41 @@
 #include "CameraPopup.hpp"
 #include "GUI.hpp"
 #include "ThermalPreconditioningDialog.hpp"
+#include <string>
+#include <vector>
+#include <set>
+#include <utility>
+#include <functional>
+#include "slic3r/GUI/wxExtensions.hpp"
+#include <wx/event.h>
+#include <wx/colour.h>
+#include <wx/gdicmn.h>
+#include <ctime>
+#include "slic3r/GUI/GUI_Utils.hpp"
+#include <unordered_map>
+#include <unordered_set>
+#include "slic3r/GUI/wxMediaCtrl3.h"
+#include "slic3r/GUI/Widgets/StaticBox.hpp"
+#include <nlohmann/json.hpp>
+#include <boost/date_time/posix_time/ptime.hpp>
+#include <map>
+#include "libslic3r/calib.hpp"
+#include "slic3r/GUI/Event.hpp"
+#include <optional>
 #include <wx/panel.h>
 #include <wx/bitmap.h>
 #include <wx/image.h>
+#include <wx/scrolwin.h>
+#include <wx/simplebook.h>
+#include <wx/toplevel.h>
 #include <wx/sizer.h>
 #include <wx/gbsizer.h>
+#include <wx/string.h>
 #include <wx/webrequest.h>
+#include <memory>
+#include <wx/webview.h>
 #include "MediaPlayCtrl.h"
+#include "WebMediaController.hpp"
 #include "AMSSetting.hpp"
 #include "Calibration.hpp"
 #include "CalibrationWizardPage.hpp"
@@ -144,7 +172,7 @@ public:
     std::string current_nozzle_loc = "";
     wxColour m_colour;
 
-    string m_file_name;
+    std::string m_file_name;
     bool   m_ams_loading{false};
     void   doRender(wxDC &dc);
     ExtruderImage(wxWindow *parent, wxWindowID id, int nozzle_num, const wxPoint &pos = wxDefaultPosition, const wxSize &size = wxDefaultSize);
@@ -217,7 +245,7 @@ protected:
     {
         wxString          local_image_url; //local image path
         std::string       img_url_paths; // oss url path
-        vector<wxPanel *> image_broad;
+        std::vector<wxPanel *> image_broad;
         bool              is_selected;
         bool              is_uploaded; // load
         wxBoxSizer *      image_tb_broad = nullptr;
@@ -343,7 +371,9 @@ public:
     void update_thermal_remaining_time(MachineObject* obj);
     void update_progress_percent(wxString percent, wxString icon);
     void update_left_time(wxString time);
-    void update_left_time(int mc_left_time);
+    void update_left_time(int mc_left_time, bool is_printing_finished = false);
+    // The estimated end time, or a status such as "Finished", under the progress bar.
+    void update_end_time(const wxString& text);
     void show_layers_num(bool show) { m_staticText_layers->Show(show); }
     void update_layers_num(bool show, wxString num = wxEmptyString);
     void show_priting_use_info(bool show, wxString time = wxEmptyString, wxString weight = wxEmptyString);
@@ -462,6 +492,12 @@ protected:
     ScalableButton *m_button_abort;
     Button *        m_button_clean;
     wxWebView *     m_custom_camera_view{nullptr};
+    std::unique_ptr<WebMediaController> m_web_media_controller;
+    bool            m_custom_camera_applied{false};
+    bool            m_custom_camera_live{false};   // the custom source is loaded, not about:blank
+    wxWindow*       m_device_page{nullptr};        // its wxEVT_SHOW reports the Device tab shown or hidden
+    wxTopLevelWindow* m_top_window{nullptr};       // its wxEVT_ICONIZE reports the window minimized or restored
+
     wxSimplebook*   m_extruder_book;
     std::vector<ExtruderImage *> m_extruderImage;
 
@@ -577,13 +613,6 @@ protected:
     virtual void on_axis_ctrl_e_up_10(wxCommandEvent &event) { event.Skip(); }
     virtual void on_axis_ctrl_e_down_10(wxCommandEvent &event) { event.Skip(); }
     virtual void on_nozzle_selected(wxCommandEvent &event) { event.Skip(); }
-    void on_camera_source_change(wxCommandEvent& event);
-    void handle_camera_source_change();
-    void remove_controls();
-    void on_webview_navigating(wxWebViewEvent& evt);
-    void on_camera_switch_toggled(wxMouseEvent& event);
-    void toggle_custom_camera();
-    void toggle_builtin_camera();
 
 public:
     StatusBasePanel(wxWindow *      parent,
@@ -618,11 +647,19 @@ public:
     void           show_ams_group(bool show = true);
     void show_filament_load_group(bool show = true);
     MediaPlayCtrl* get_media_play_ctrl() {return m_media_play_ctrl;};
+    void apply_custom_camera_source(const std::string& url);
+    void sync_custom_camera_source(const std::string& url);
 
     void jump_to_Rack();
 
 private:
     void on_ams_rack_switch(wxCommandEvent& event);
+    void show_custom_camera(const std::string& url);
+    void refresh_custom_camera_load();
+    void on_custom_camera_show_hide(wxShowEvent& event);
+    void on_custom_camera_iconize(wxIconizeEvent& event);
+    bool custom_camera_on_screen() const;
+    void on_camera_switch_toggled(wxMouseEvent& event);
 };
 
 
@@ -631,6 +668,7 @@ class StatusPanel : public StatusBasePanel
 private:
     friend class MonitorPanel;
     void wire_controls();
+    bool load_thumbnail_from_url(const wxString &url, MachineObject *obj);
 
 protected:
     std::shared_ptr<SliceInfoPopup> m_slice_info_popup;
@@ -666,7 +704,7 @@ protected:
     int          m_last_vcamera   = -1;
     int          m_model_mall_request_count = 0;
     bool         m_is_load_with_temp = false;
-    json         m_rating_result;
+    nlohmann::json m_rating_result;
 
     wxWebRequest web_request;
     bool bed_temp_input    = false;
@@ -753,6 +791,7 @@ protected:
     void on_switch_vcamera(wxMouseEvent &event);
     void on_camera_enter(wxMouseEvent &event);
     void on_camera_leave(wxMouseEvent& event);
+    void on_camera_source_change(wxCommandEvent& event);
     void on_auto_leveling(wxCommandEvent &event);
     void on_xyz_abs(wxCommandEvent &event);
 

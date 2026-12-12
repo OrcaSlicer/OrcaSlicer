@@ -1,7 +1,7 @@
 {
 	"type": "machine_model",
 	"name": "Artillery Hornet",
-	"model_id": "Artillery-Hornet",
+	"model_id": "artillery-artillery-hornet",
 	"nozzle_diameter": "0.4",
 	"machine_tech": "FFF",
 	"family": "Artillery",

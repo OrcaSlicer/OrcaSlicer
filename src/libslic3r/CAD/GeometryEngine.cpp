@@ -1,12 +1,34 @@
 #include "libslic3r/CAD/GeometryEngine.hpp"
+#include "libslic3r/Point.hpp"
+#include "libslic3r/TriangleMesh.hpp"
+#include "libslic3r/I18N.hpp"
 
 #include <BRepMesh_IncrementalMesh.hxx>
 #include <BRep_Tool.hxx>
 #include <BRepAdaptor_Surface.hxx>
 #include <BRepLProp_SLProps.hxx>
+#include <TopAbs_ShapeEnum.hxx>
+#include <cstddef>
+#include <algorithm>
+#include <GeomAbs_SurfaceType.hxx>
+#include <TopAbs_Orientation.hxx>
+#include <Standard_Handle.hxx>
+#include <cstdint>
+#include <Poly_Triangle.hxx>
+#include <GeomAbs_CurveType.hxx>
 #include <gp_Cylinder.hxx>
+#include <BRepAlgoAPI_Splitter.hxx>
+#include <BRepAlgoAPI_Fuse.hxx>
+#include <BRepBndLib.hxx>
+#include <Bnd_Box.hxx>
+#include <BRepBuilderAPI_MakeFace.hxx>
+#include <BRepCheck_Analyzer.hxx>
+#include <TopTools_ListOfShape.hxx>
+#include <gp_Pln.hxx>
 #include <BRepFilletAPI_MakeFillet.hxx>
 #include <BRepFilletAPI_MakeChamfer.hxx>
+#include <math.h>
+#include <gp_Mat.hxx>
 #include <stdexcept>
 #include <TopExp_Explorer.hxx>
 #include <TopoDS.hxx>
@@ -14,18 +36,34 @@
 #include <TopoDS_Edge.hxx>
 #include <TopExp.hxx>
 #include <TopTools.hxx>
-#include <TopTools_IndexedMapOfShape.hxx>
+#include <TopTools_ShapeMapHasher.hxx>
+#include <NCollection_IndexedDataMap.hxx>
+#include <NCollection_IndexedMap.hxx>
+#include <NCollection_List.hxx>
 #include <Poly_Triangulation.hxx>
-#include <gp_Ax2.hxx>
 #include <gp_Dir.hxx>
 #include <gp_Pnt.hxx>
 #include <BRepGProp.hxx>
 #include <GProp_GProps.hxx>
 #include <GeomLProp_SLProps.hxx>
 #include <BRepAdaptor_Curve.hxx>
+#include <BRepTopAdaptor_FClass2d.hxx>
+#include <Geom_Surface.hxx>
+#include <GeomAPI_ProjectPointOnSurf.hxx>
+#include <Law_BSpline.hxx>
+#include <gp_Pnt2d.hxx>
+#include <NCollection_Array1.hxx>
+#include <Law_BSpFunc.hxx>
+#include <TColStd_Array1OfReal.hxx>
+#include <TColStd_Array1OfInteger.hxx>
+#include <BRep_Tool.hxx>
+#include <TopTools_IndexedDataMapOfShapeListOfShape.hxx>
 #include <gp_Circ.hxx>
 #include <GCPnts_TangentialDeflection.hxx>
 #include <STEPControl_Reader.hxx>
+#include <chrono>
+#include <cstdlib>
+#include <fstream>
 #include <IFSelect_ReturnStatus.hxx>
 #include <Standard_Failure.hxx>
 #include <BRepExtrema_DistShapeShape.hxx>
@@ -36,13 +74,31 @@
 #include <BRepBuilderAPI_MakeSolid.hxx>
 #include <BRep_Builder.hxx>
 #include <TopoDS_Shell.hxx>
+#include <TopoDS_Solid.hxx>
 #include <TopoDS_Vertex.hxx>
 #include <ShapeUpgrade_UnifySameDomain.hxx>
+#include <ChFi3d.hxx>
+#include <ChFiDS_TypeOfConcavity.hxx>
+#include <NCollection_DataMap.hxx>
+#include <gp_Ax1.hxx>
+#include <gp_Cone.hxx>
+#include <gp_Sphere.hxx>
+#include <gp_Torus.hxx>
+#include <gp_XYZ.hxx>
+#include <BRepTools_History.hxx>
 #include <array>
 #include <map>
 #include <cmath>
+#include <vector>
+#include <string>
+#include <utility>
+#include <TopTools_ListOfShape.hxx>
+#include <TopAbs_State.hxx>
+#include <exception>
 
 namespace Slic3r {
+
+using ShapeIndexMap = NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher>;
 
 // ---- STEP import (B-rep, not mesh) ----
 std::vector<TopoDS_Shape> GeometryEngine::read_step_solids(const std::string& path, std::string& err)
@@ -52,19 +108,19 @@ std::vector<TopoDS_Shape> GeometryEngine::read_step_solids(const std::string& pa
     try {
         STEPControl_Reader reader;
         if (reader.ReadFile(path.c_str()) != IFSelect_RetDone) {
-            err = "cannot read STEP file";
+            err = _u8L("cannot read STEP file");
             return out;
         }
         reader.TransferRoots();
         const TopoDS_Shape shape = reader.OneShape();
-        if (shape.IsNull()) { err = "STEP file has no geometry"; return out; }
+        if (shape.IsNull()) { err = _u8L("STEP file has no geometry"); return out; }
         // One body per top-level solid; fall back to the whole shape (shells/faces) if none.
         for (TopExp_Explorer ex(shape, TopAbs_SOLID); ex.More(); ex.Next())
             out.push_back(ex.Current());
         if (out.empty())
             out.push_back(shape);
     } catch (const Standard_Failure& e) {
-        err = e.GetMessageString() ? e.GetMessageString() : "OCCT failed to read STEP";
+        err = *e.what() ? e.what() : _u8L("OCCT failed to read STEP");
         out.clear();
     }
     return out;
@@ -94,7 +150,7 @@ TopoDS_Shape GeometryEngine::mesh_to_brep(const indexed_triangle_set& its,
     if (tolerance <= 0.0)
         throw std::runtime_error("mesh_to_brep: tolerance must be > 0");
     if (its.indices.empty())
-        throw std::runtime_error("mesh_to_brep: mesh has no triangles");
+        throw std::runtime_error(_u8L("mesh_to_brep: mesh has no triangles"));
 
     // 1. Tolerance-quantized vertex dedup. A merged vertex keeps the exact coordinates of the
     //    first input occurrence — vertices are grouped by a cell, never snapped onto its grid.
@@ -129,8 +185,8 @@ TopoDS_Shape GeometryEngine::mesh_to_brep(const indexed_triangle_set& its,
     }
     stats.kept_tris = int(tris.size());
     if (tris.empty())
-        throw std::runtime_error("mesh_to_brep: every triangle was rejected as degenerate "
-                                 "(try a smaller tolerance)");
+        throw std::runtime_error(_u8L("mesh_to_brep: every triangle was rejected as degenerate "
+                                      "(try a smaller tolerance)"));
 
     // 3. One face per triangle, sharing vertices and edges through the caches.
     std::vector<TopoDS_Vertex> vertex_cache(verts.size());
@@ -222,30 +278,6 @@ TopoDS_Shape GeometryEngine::mesh_to_brep(const indexed_triangle_set& its,
     return shape;
 }
 
-// ---- Primitive creation ----
-
-TopoDS_Solid GeometryEngine::make_primitive(const PrimitiveParams& params)
-{
-    switch (params.type) {
-    case PrimitiveType::Box:
-        return BRepPrimAPI_MakeBox(gp_Pnt(-params.box_w/2, -params.box_d/2, 0),
-                                   params.box_w, params.box_d, params.box_h).Solid();
-    case PrimitiveType::Cylinder:
-        return BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(0,0,0), gp_Dir(0,0,1)),
-                                        params.cyl_radius, params.cyl_height).Solid();
-    case PrimitiveType::Sphere:
-        return BRepPrimAPI_MakeSphere(gp_Pnt(0,0,params.sph_radius), params.sph_radius).Solid();
-    case PrimitiveType::Cone:
-        return BRepPrimAPI_MakeCone(gp_Ax2(gp_Pnt(0,0,0), gp_Dir(0,0,1)),
-                                    params.cone_r1, params.cone_r2, params.cone_height).Solid();
-    case PrimitiveType::Torus:
-        return BRepPrimAPI_MakeTorus(gp_Ax2(gp_Pnt(0,0,params.torus_r2), gp_Dir(0,0,1)),
-                                     params.torus_r1, params.torus_r2).Solid();
-    default:
-        return BRepPrimAPI_MakeBox(gp_Pnt(-10,-10,0), 20,20,20).Solid();
-    }
-}
-
 // ---- Face classification ----
 
 FaceGroup GeometryEngine::classify_face(const TopoDS_Face& face, const TopoDS_Shape& /*solid*/)
@@ -273,21 +305,21 @@ FaceGroup GeometryEngine::classify_face(const TopoDS_Face& face, const TopoDS_Sh
 
 std::vector<TopoDS_Edge> GeometryEngine::collect_edges(const TopoDS_Shape& solid, FaceGroup target)
 {
+    // Each edge ONCE. An explorer visits a shared edge from both of its faces, so walking one
+    // handed every edge to the fillet twice; the de-duplicated map is also what edge_by_index
+    // numbers edges by.
     std::vector<TopoDS_Edge> result;
+    NCollection_IndexedDataMap<TopoDS_Shape, NCollection_List<TopoDS_Shape>, TopTools_ShapeMapHasher> edgeFaceMap;
+    TopExp::MapShapesAndAncestors(solid, TopAbs_EDGE, TopAbs_FACE, edgeFaceMap);
     if (target == FaceGroup::All) {
-        for (TopExp_Explorer exp(solid, TopAbs_EDGE); exp.More(); exp.Next())
-            result.push_back(TopoDS::Edge(exp.Current()));
+        for (int i = 1; i <= edgeFaceMap.Extent(); ++i)
+            result.push_back(TopoDS::Edge(edgeFaceMap.FindKey(i)));
         return result;
     }
 
-    // Build edge-to-face map once
-    TopTools_IndexedDataMapOfShapeListOfShape edgeFaceMap;
-    TopExp::MapShapesAndAncestors(solid, TopAbs_EDGE, TopAbs_FACE, edgeFaceMap);
-
-    for (TopExp_Explorer edgeExp(solid, TopAbs_EDGE); edgeExp.More(); edgeExp.Next()) {
-        const TopoDS_Edge& edge = TopoDS::Edge(edgeExp.Current());
-        if (!edgeFaceMap.Contains(edge)) continue;
-        const TopTools_ListOfShape& faces = edgeFaceMap.FindFromKey(edge);
+    for (int ei = 1; ei <= edgeFaceMap.Extent(); ++ei) {
+        const TopoDS_Edge& edge = TopoDS::Edge(edgeFaceMap.FindKey(ei));
+        const NCollection_List<TopoDS_Shape>& faces = edgeFaceMap.FindFromIndex(ei);
 
         bool include = false;
         for (auto it = faces.begin(); it != faces.end(); ++it) {
@@ -323,12 +355,14 @@ std::vector<TopoDS_Edge> GeometryEngine::collect_edges(const TopoDS_Shape& solid
 
 // ---- Fillet/Chamfer ----
 
+// All four dress-up entry points fail the same way — with a reason — instead of two of them
+// handing the solid back unchanged, which recompute then reported as a success.
 TopoDS_Shape GeometryEngine::apply_fillet(const TopoDS_Shape& solid, double radius, FaceGroup faces)
 {
-    if (radius <= 0.001) return solid;
+    if (radius <= 0.001) throw std::runtime_error(_u8L("the fillet radius must be greater than 0"));
 
     std::vector<TopoDS_Edge> edges = collect_edges(solid, faces);
-    if (edges.empty()) return solid;
+    if (edges.empty()) throw std::runtime_error(_u8L("no edges to fillet in that group"));
 
     BRepFilletAPI_MakeFillet fillet(solid);
     for (const auto& edge : edges)
@@ -338,54 +372,365 @@ TopoDS_Shape GeometryEngine::apply_fillet(const TopoDS_Shape& solid, double radi
     // A too-large radius (e.g. >= half the smallest spanned dimension) makes the
     // operation degenerate; OCCT leaves IsDone() false. Report it instead of
     // silently returning the unfilleted solid (which reads as a false success).
-    if (!fillet.IsDone()) throw std::runtime_error("fillet radius too large for this geometry");
+    if (!fillet.IsDone()) throw std::runtime_error(_u8L("fillet radius too large for this geometry"));
     return fillet.Shape();
 }
 
 TopoDS_Shape GeometryEngine::apply_chamfer(const TopoDS_Shape& solid, double distance, FaceGroup faces)
 {
-    if (distance <= 0.001) return solid;
+    if (distance <= 0.001) throw std::runtime_error(_u8L("the chamfer distance must be greater than 0"));
 
     std::vector<TopoDS_Edge> edges = collect_edges(solid, faces);
-    if (edges.empty()) return solid;
+    if (edges.empty()) throw std::runtime_error(_u8L("no edges to chamfer in that group"));
 
     BRepFilletAPI_MakeChamfer chamfer(solid);
     for (const auto& edge : edges)
         chamfer.Add(distance, edge); // symmetric chamfer
     chamfer.Build();
 
-    if (!chamfer.IsDone()) throw std::runtime_error("chamfer distance too large for this geometry");
+    if (!chamfer.IsDone()) throw std::runtime_error(_u8L("chamfer distance too large for this geometry"));
     return chamfer.Shape();
 }
 
 TopoDS_Shape GeometryEngine::apply_fillet(const TopoDS_Shape& solid, double radius, int edge_id)
 {
-    if (radius <= 0.001) return solid;
-
-    TopoDS_Edge edge = edge_by_index(solid, edge_id);
-    if (edge.IsNull()) throw std::runtime_error("apply_fillet: invalid edge id");
-
-    BRepFilletAPI_MakeFillet mk(solid);
-    mk.Add(radius, edge);
-    mk.Build();
-
-    if (!mk.IsDone()) throw std::runtime_error("apply_fillet: OCCT fillet failed");
-    return mk.Shape();
+    return apply_fillet(solid, radius, std::vector<int>{ edge_id });
 }
 
 TopoDS_Shape GeometryEngine::apply_chamfer(const TopoDS_Shape& solid, double distance, int edge_id)
 {
-    if (distance <= 0.001) return solid;
+    return apply_chamfer(solid, distance, std::vector<int>{ edge_id });
+}
 
-    TopoDS_Edge edge = edge_by_index(solid, edge_id);
-    if (edge.IsNull()) throw std::runtime_error("apply_chamfer: invalid edge id");
+// Angle between the outward normals of the two faces that meet at `edge`, at the edge's midpoint (0 = flat, pi/2 = a box corner).
+static double edge_normal_angle(const TopoDS_Shape& solid, const TopoDS_Edge& edge)
+{
+    TopTools_IndexedDataMapOfShapeListOfShape ef;
+    TopExp::MapShapesAndAncestors(solid, TopAbs_EDGE, TopAbs_FACE, ef);
+    if (!ef.Contains(edge)) throw std::runtime_error("fillet: the edge is not part of the body");
+    const TopTools_ListOfShape& faces = ef.FindFromKey(edge);
+    if (faces.Extent() != 2) throw std::runtime_error("fillet: a chord-length fillet needs an edge shared by exactly two faces");
+    BRepAdaptor_Curve cur(edge);
+    const gp_Pnt mid = cur.Value(0.5 * (cur.FirstParameter() + cur.LastParameter()));
+    gp_Vec n[2];
+    int k = 0;
+    for (const TopoDS_Shape& s : faces) {
+        const TopoDS_Face face = TopoDS::Face(s);
+        BRepAdaptor_Surface surf(face);
+        GeomAPI_ProjectPointOnSurf proj(mid, BRep_Tool::Surface(face));
+        if (proj.NbPoints() < 1) throw std::runtime_error("fillet: cannot find the edge on its face");
+        double u, v;
+        proj.LowerDistanceParameters(u, v);
+        BRepLProp_SLProps props(surf, u, v, 1, 1e-6);
+        if (!props.IsNormalDefined()) throw std::runtime_error("fillet: the face normal is undefined at the edge");
+        n[k] = gp_Vec(props.Normal());
+        if (face.Orientation() == TopAbs_REVERSED) n[k].Reverse();
+        ++k;
+    }
+    return n[0].Angle(n[1]);
+}
 
-    BRepFilletAPI_MakeChamfer mk(solid);
-    mk.Add(distance, edge);
+// How much radius fits at relative position `u` along `edge`: the narrower of the two faces measured square to the edge
+// (to the face's own boundary), times tan(half the angle between the faces).
+static double taper_room(const TopoDS_Shape& solid, const TopoDS_Edge& edge, double u)
+{
+    TopTools_IndexedDataMapOfShapeListOfShape ef;
+    TopExp::MapShapesAndAncestors(solid, TopAbs_EDGE, TopAbs_FACE, ef);
+    if (!ef.Contains(edge)) throw std::runtime_error("fillet: the edge is not part of the body");
+    BRepAdaptor_Curve cur(edge);
+    // the ends of the edge sit on the faces' own boundaries, so measure a hair inside them
+    const double t = cur.FirstParameter() + std::clamp(u, 0.002, 0.998) * (cur.LastParameter() - cur.FirstParameter());
+    const gp_Pnt p = cur.Value(t);
+    gp_Vec tan = cur.DN(t, 1);
+    if (tan.Magnitude() < 1e-12) throw std::runtime_error("fillet: the edge has no direction here");
+    tan.Normalize();
+    const double beta = edge_normal_angle(solid, edge);
+    double room = 1e300;
+    for (const TopoDS_Shape& fs : ef.FindFromKey(edge)) {
+        const TopoDS_Face face = TopoDS::Face(fs);
+        BRepAdaptor_Surface surf(face);
+        if (surf.GetType() != GeomAbs_Plane) throw std::runtime_error("fillet: fit taper needs flat faces beside the edge");
+        gp_Vec n(surf.Plane().Axis().Direction());
+        gp_Vec d = n.Crossed(tan);
+        d.Normalize();
+        BRepTopAdaptor_FClass2d cls(face, 1e-7);
+        Handle(Geom_Surface) gs = BRep_Tool::Surface(face);
+        auto inside = [&](double dist) {   // the point on the plane, found in the face's own (u, v) and classified there
+            GeomAPI_ProjectPointOnSurf pr(gp_Pnt(p.XYZ() + d.XYZ() * dist), gs);
+            if (pr.NbPoints() < 1) return false;
+            double pu, pv;
+            pr.LowerDistanceParameters(pu, pv);
+            return cls.Perform(gp_Pnt2d(pu, pv)) == TopAbs_IN;
+        };
+        if (!inside(1e-4)) d.Reverse();
+        if (!inside(1e-4)) throw std::runtime_error("fillet: cannot measure the room beside the edge");
+        double lo = 0.0, hi = 1e-4;
+        while (inside(hi) && hi < 1e5) { lo = hi; hi *= 2.0; }
+        for (int i = 0; i < 40; ++i) { const double m = 0.5 * (lo + hi); (inside(m) ? lo : hi) = m; }
+        room = std::min(room, lo);
+    }
+    return room * std::tan(0.5 * (M_PI - beta));
+}
+
+TopoDS_Shape GeometryEngine::apply_fillet(const TopoDS_Shape& solid, double radius, const std::vector<int>& edge_ids)
+{
+    return apply_fillet(solid, radius, edge_ids, FilletLaw{});
+}
+
+static TopoDS_Shape fillet_edges_raw(const TopoDS_Shape& solid, double radius, const std::vector<TopoDS_Edge>& edges, const GeometryEngine::FilletLaw& law)
+{
+    if (radius <= 0.001) throw std::runtime_error(_u8L("the fillet radius must be greater than 0"));
+    if (edges.empty()) throw std::runtime_error("apply_fillet: no edge picked");
+    if (law.r2 > 1e6 || radius > 1e6) throw std::runtime_error("the fillet radius is too large");
+
+    BRepFilletAPI_MakeFillet mk(solid);
+    auto add_spline = [&](std::vector<double> poles, std::vector<double> kn, const TopoDS_Edge& edge) {
+            const int deg = int(kn.size()) - int(poles.size()) - 1;
+            if (deg < 1 || deg > 8 || !std::is_sorted(kn.begin(), kn.end()) || kn.front() != 0.0 || kn.back() != 1.0)
+                throw std::runtime_error("fillet: the radius spline needs sorted knots from 0 to 1 and degree = knots - radii - 1 between 1 and 8");
+            for (double p : poles) if (!(p > 1e-3) || p > 1e6) throw std::runtime_error("fillet: every control radius must be greater than 0");
+            if (law.has_start) {
+                BRepAdaptor_Curve cur(edge);
+                const gp_Pnt a = cur.Value(cur.FirstParameter()), b = cur.Value(cur.LastParameter());
+                const gp_Pnt s(law.start.x(), law.start.y(), law.start.z());
+                if (s.Distance(b) < s.Distance(a)) {   // the law is written from `start`; the edge runs the other way
+                    std::reverse(poles.begin(), poles.end());
+                    std::reverse(kn.begin(), kn.end());
+                    for (double& k : kn) k = 1.0 - k;
+                }
+            }
+            std::vector<double> uk; std::vector<int> mult;   // distinct knots with their multiplicities
+            for (double k : kn) {
+                if (!uk.empty() && std::abs(uk.back() - k) < 1e-12) ++mult.back();
+                else { uk.push_back(k); mult.push_back(1); }
+            }
+            TColStd_Array1OfReal pa(1, int(poles.size())), ka(1, int(uk.size()));
+            TColStd_Array1OfInteger ma(1, int(mult.size()));
+            for (size_t i = 0; i < poles.size(); ++i) pa(int(i) + 1) = poles[i];
+            for (size_t i = 0; i < uk.size(); ++i) { ka(int(i) + 1) = uk[i]; ma(int(i) + 1) = mult[i]; }
+            Handle(Law_BSpline) bs = new Law_BSpline(pa, ka, ma, deg);
+            // OCCT's own law hook (a Law_Function) crashes ChFiDS_FilSpine::Reset on this build, so the spline is handed over as
+            // sampled (relative parameter, radius) pairs, which the builder interpolates smoothly itself.
+            constexpr int N = 32;
+            NCollection_Array1<gp_Pnt2d> samples(1, N + 1);
+            for (int i = 0; i <= N; ++i) {
+                const double u = double(i) / N;
+                double r = 0;
+                bs->D0(u, r);
+                samples(i + 1) = gp_Pnt2d(u, std::max(r, 1e-3));
+            }
+            mk.Add(samples, edge);
+    };
+    for (const TopoDS_Edge& edge : edges) {
+        if (law.chord) {
+            const double s = std::sin(0.5 * edge_normal_angle(solid, edge));
+            if (s < 1e-6) throw std::runtime_error("fillet: the two faces are tangent here, a chord length cannot be turned into a radius");
+            mk.Add(radius / (2.0 * s), edge);
+        } else if (!law.radii.empty()) {
+            std::vector<double> poles(1, radius);
+            poles.insert(poles.end(), law.radii.begin(), law.radii.end());
+            add_spline(poles, law.knots, edge);
+        } else if (law.fit_taper) {
+            std::vector<double> kn(4, 0.0), poles;
+            for (int i = 1; i < 8; ++i) kn.push_back(i / 8.0);
+            kn.insert(kn.end(), 4, 1.0);
+            for (int i = 0; i < 11; ++i) {
+                const double u = (kn[size_t(i) + 1] + kn[size_t(i) + 2] + kn[size_t(i) + 3]) / 3.0;
+                poles.push_back(std::min(radius, 0.9 * taper_room(solid, edge, u)));
+            }
+            add_spline(poles, kn, edge);
+        } else if (law.r2 >= 0.0) {
+            double r1 = radius, r2 = std::max(law.r2, 1e-3);   // a round that closes to a point is asked for as a very small one
+            if (law.has_start) {
+                BRepAdaptor_Curve cur(edge);
+                const gp_Pnt a = cur.Value(cur.FirstParameter()), b = cur.Value(cur.LastParameter());
+                const gp_Pnt s(law.start.x(), law.start.y(), law.start.z());
+                if (s.Distance(b) < s.Distance(a)) std::swap(r1, r2);   // `radius` belongs at the end nearest `start`
+            }
+            mk.Add(r1, r2, edge);
+        } else {
+            mk.Add(radius, edge);
+        }
+    }
     mk.Build();
 
-    if (!mk.IsDone()) throw std::runtime_error("apply_chamfer: OCCT chamfer failed");
+    if (!mk.IsDone()) throw std::runtime_error(_u8L("apply_fillet: OCCT fillet failed"));
     return mk.Shape();
+}
+
+
+// OCCT grows a fillet / chamfer along every edge tangent to a picked one (a whole contour), so three picked segments of a
+// rounded top edge round all of it. The pick must be the only thing that changes: where a contour runs on past the picked
+// edges, split the solid by a plane normal to the edge at each such junction, dress each piece (the plane face is no
+// longer tangent, so the contour stops there) and fuse the pieces back. The dress ends flat on that plane.
+static bool edge_in(const std::vector<TopoDS_Edge>& v, const TopoDS_Shape& e)
+{
+    for (const TopoDS_Edge& x : v) if (x.IsSame(e)) return true;
+    return false;
+}
+
+static std::vector<TopoDS_Edge> contour_extras(const TopoDS_Shape& solid, const std::vector<TopoDS_Edge>& edges, bool fillet)
+{
+    std::vector<TopoDS_Edge> extras;
+    auto scan = [&](auto& mk) {
+        for (const TopoDS_Edge& e : edges) mk.Add(1.0, e);
+        for (int i = 1; i <= mk.NbContours(); ++i)
+            for (int j = 1; j <= mk.NbEdges(i); ++j) {
+                const TopoDS_Edge x = mk.Edge(i, j);
+                if (!edge_in(edges, x) && !edge_in(extras, x)) extras.push_back(x);
+            }
+    };
+    try {
+        if (fillet) { BRepFilletAPI_MakeFillet mk(solid); scan(mk); }
+        else        { BRepFilletAPI_MakeChamfer mk(solid); scan(mk); }
+    } catch (...) { extras.clear(); }
+    return extras;
+}
+
+template<class Op>
+static TopoDS_Shape dress_punctual(const TopoDS_Shape& solid, const std::vector<TopoDS_Edge>& edges, bool fillet, Op op)
+{
+    const std::vector<TopoDS_Edge> extras = contour_extras(solid, edges, fillet);
+    if (extras.empty()) return op(solid, edges);
+
+    // a plane normal to the contour at every vertex where a picked edge meets an unpicked one
+    std::vector<std::pair<gp_Pnt, gp_Dir>> cuts;
+    for (const TopoDS_Edge& x : extras)
+        for (TopExp_Explorer ve(x, TopAbs_VERTEX); ve.More(); ve.Next()) {
+            const TopoDS_Vertex v = TopoDS::Vertex(ve.Current());
+            for (const TopoDS_Edge& s : edges)
+                for (TopExp_Explorer se(s, TopAbs_VERTEX); se.More(); se.Next()) {
+                    if (!se.Current().IsSame(v)) continue;
+                    BRepAdaptor_Curve c(s);
+                    gp_Pnt pt; gp_Vec t;
+                    c.D1(BRep_Tool::Parameter(v, s), pt, t);
+                    if (t.Magnitude() < 1e-9) continue;
+                    bool dup = false;
+                    for (const auto& k : cuts) if (k.first.Distance(pt) < 1e-6) { dup = true; break; }
+                    if (!dup) cuts.emplace_back(pt, gp_Dir(t));
+                }
+        }
+    if (cuts.empty()) return op(solid, edges);
+
+    Bnd_Box bb;
+    BRepBndLib::Add(solid, bb);
+    const double L = 2.0 * std::sqrt(bb.SquareExtent()) + 10.0;
+    TopTools_ListOfShape args, tools;
+    args.Append(solid);
+    for (const auto& k : cuts)
+        tools.Append(BRepBuilderAPI_MakeFace(gp_Pln(k.first, k.second), -L, L, -L, L).Face());
+    BRepAlgoAPI_Splitter sp;
+    sp.SetArguments(args);
+    sp.SetTools(tools);
+    sp.Build();
+    if (!sp.IsDone()) throw std::runtime_error(_u8L("cannot limit the dress-up to the picked edges"));
+
+    std::vector<TopoDS_Shape> done;
+    for (TopExp_Explorer ex(sp.Shape(), TopAbs_SOLID); ex.More(); ex.Next()) {
+        const TopoDS_Shape piece = ex.Current();
+        // the piece's edges that lie on a picked one (the splits cut them into several)
+        std::vector<TopoDS_Edge> mine;
+        NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher> all;
+        TopExp::MapShapes(piece, TopAbs_EDGE, all);
+        for (int i = 1; i <= all.Extent(); ++i) {
+            const TopoDS_Edge e = TopoDS::Edge(all(i));
+            if (BRep_Tool::Degenerated(e)) continue;
+            BRepAdaptor_Curve c(e);
+            const TopoDS_Vertex mid = BRepBuilderAPI_MakeVertex(c.Value(0.5 * (c.FirstParameter() + c.LastParameter())));
+            for (const TopoDS_Edge& s : edges) {
+                BRepExtrema_DistShapeShape d(mid, s);
+                if (d.IsDone() && d.Value() < 1e-4) { mine.push_back(e); break; }
+            }
+        }
+        done.push_back(mine.empty() ? piece : op(piece, mine));
+    }
+    if (done.empty()) throw std::runtime_error(_u8L("cannot limit the dress-up to the picked edges"));
+    TopoDS_Shape out = done.front();
+    if (done.size() > 1) {
+        TopTools_ListOfShape a, t;
+        a.Append(done.front());
+        for (size_t i = 1; i < done.size(); ++i) t.Append(done[i]);
+        BRepAlgoAPI_Fuse fu;
+        fu.SetArguments(a);
+        fu.SetTools(t);
+        fu.Build();
+        if (!fu.IsDone()) throw std::runtime_error(_u8L("cannot limit the dress-up to the picked edges"));
+        out = fu.Shape();
+    }
+    ShapeUpgrade_UnifySameDomain u(out, true, true, true);
+    u.Build();
+    out = u.Shape();
+    if (!BRepCheck_Analyzer(out).IsValid()) throw std::runtime_error(_u8L("cannot limit the dress-up to the picked edges"));
+    return out;
+}
+
+static TopoDS_Shape fillet_edges(const TopoDS_Shape& solid, double radius, const std::vector<TopoDS_Edge>& edges, const GeometryEngine::FilletLaw& law)
+{
+    if (radius <= 0.001) throw std::runtime_error("the fillet radius must be greater than 0");
+    if (edges.empty()) throw std::runtime_error("apply_fillet: no edge picked");
+    return dress_punctual(solid, edges, true, [&](const TopoDS_Shape& s, const std::vector<TopoDS_Edge>& es) {
+        return fillet_edges_raw(s, radius, es, law);
+    });
+}
+
+TopoDS_Shape GeometryEngine::apply_fillet(const TopoDS_Shape& solid, double radius, const std::vector<int>& edge_ids, const FilletLaw& law)
+{
+    std::vector<TopoDS_Edge> edges;
+    for (int id : edge_ids) {
+        TopoDS_Edge edge = edge_by_index(solid, id);
+        if (edge.IsNull()) throw std::runtime_error("apply_fillet: invalid edge id");
+        edges.push_back(edge);
+    }
+    try {
+        return fillet_edges(solid, radius, edges, law);
+    } catch (const std::exception&) {
+        // An intersection curve that the surfaces' seams cut into several edges (two cylinders that cross) makes the builder
+        // give up; merged back into one edge it often does not. Unify the body, follow the edges through the merge, retry.
+        TopoDS_Shape merged;
+        std::vector<TopoDS_Edge> now;
+        try {
+            ShapeUpgrade_UnifySameDomain u(solid, true, true, true);
+            u.Build();
+            merged = u.Shape();
+            const Handle(BRepTools_History) h = u.History();
+            for (const TopoDS_Edge& e : edges) {
+                bool any = false;
+                if (!h.IsNull())
+                    for (const TopoDS_Shape& m : h->Modified(e)) { now.push_back(TopoDS::Edge(m)); any = true; }
+                if (!any && !(!h.IsNull() && h->IsRemoved(e))) now.push_back(e);
+            }
+        } catch (...) { merged.Nullify(); }
+        if (!merged.IsNull() && !now.empty()) {
+            std::vector<TopoDS_Edge> uniq;   // several seam pieces collapse onto one edge
+            for (const TopoDS_Edge& e : now) {
+                bool dup = false;
+                for (const TopoDS_Edge& q : uniq) if (q.IsSame(e)) { dup = true; break; }
+                if (!dup) uniq.push_back(e);
+            }
+            try { return fillet_edges(merged, radius, uniq, law); } catch (const std::exception&) {}
+        }
+        throw;
+    }
+}
+
+TopoDS_Shape GeometryEngine::apply_chamfer(const TopoDS_Shape& solid, double distance, const std::vector<int>& edge_ids)
+{
+    if (distance <= 0.001) throw std::runtime_error(_u8L("the chamfer distance must be greater than 0"));
+    if (edge_ids.empty()) throw std::runtime_error("apply_chamfer: no edge picked");
+
+    std::vector<TopoDS_Edge> edges;
+    for (int id : edge_ids) {
+        TopoDS_Edge edge = edge_by_index(solid, id);
+        if (edge.IsNull()) throw std::runtime_error("apply_chamfer: invalid edge id");
+        edges.push_back(edge);
+    }
+    return dress_punctual(solid, edges, false, [&](const TopoDS_Shape& sh, const std::vector<TopoDS_Edge>& es) {
+        BRepFilletAPI_MakeChamfer mk(sh);
+        for (const TopoDS_Edge& e : es) mk.Add(distance, e);
+        mk.Build();
+        if (!mk.IsDone()) throw std::runtime_error(_u8L("apply_chamfer: OCCT chamfer failed"));
+        return mk.Shape();
+    });
 }
 
 // ---- Tessellation ----
@@ -507,18 +852,6 @@ GeometryEngine::MassProps GeometryEngine::mass_properties(const TopoDS_Shape& sh
     return p;
 }
 
-std::string GeometryEngine::primitive_name(PrimitiveType type)
-{
-    switch (type) {
-    case PrimitiveType::Box:      return "Box";
-    case PrimitiveType::Cylinder: return "Cylinder";
-    case PrimitiveType::Sphere:   return "Sphere";
-    case PrimitiveType::Cone:     return "Cone";
-    case PrimitiveType::Torus:    return "Torus";
-    default:                      return "Unknown";
-    }
-}
-
 // ---- Topology accessors ----
 
 int GeometryEngine::face_count(const TopoDS_Shape& shape)
@@ -551,7 +884,7 @@ std::vector<TopoDS_Face> GeometryEngine::faces_of(const TopoDS_Shape& shape)
 
 std::vector<TopoDS_Edge> GeometryEngine::edges_of(const TopoDS_Shape& shape)
 {
-    TopTools_IndexedMapOfShape map;
+    ShapeIndexMap map;
     TopExp::MapShapes(shape, TopAbs_EDGE, map);     // same order as edge_by_index
     std::vector<TopoDS_Edge> out;
     out.reserve(map.Extent());
@@ -563,7 +896,7 @@ std::vector<TopoDS_Edge> GeometryEngine::edges_of(const TopoDS_Shape& shape)
 std::vector<TopoDS_Edge> GeometryEngine::edges_of_face(const TopoDS_Face& face)
 {
     std::vector<TopoDS_Edge> result;
-    TopTools_IndexedMapOfShape map;
+    ShapeIndexMap map;
     TopExp::MapShapes(face, TopAbs_EDGE, map);
     for (int i = 1; i <= map.Extent(); ++i)
         result.push_back(TopoDS::Edge(map(i)));
@@ -593,12 +926,61 @@ std::vector<Vec3d> GeometryEngine::sample_edge_world(const TopoDS_Edge& edge, do
     return pts;
 }
 
+std::vector<std::vector<Vec3d>> GeometryEngine::display_edges(const TopoDS_Shape& shape, double chord_tol)
+{
+    NCollection_IndexedDataMap<TopoDS_Shape, NCollection_List<TopoDS_Shape>, TopTools_ShapeMapHasher> faces_of_edge;
+    TopExp::MapShapesAndAncestors(shape, TopAbs_EDGE, TopAbs_FACE, faces_of_edge);
+    std::vector<std::vector<Vec3d>> out;
+    for (int i = 1; i <= faces_of_edge.Extent(); ++i) {
+        const TopoDS_Edge& edge = TopoDS::Edge(faces_of_edge.FindKey(i));
+        if (BRep_Tool::Degenerated(edge))
+            continue;
+        bool seam = false;
+        for (NCollection_List<TopoDS_Shape>::Iterator it(faces_of_edge.FindFromIndex(i)); it.More() && !seam; it.Next())
+            seam = BRep_Tool::IsClosed(edge, TopoDS::Face(it.Value()));
+        if (seam)
+            continue;
+        std::vector<Vec3d> pts = sample_edge_world(edge, chord_tol);
+        if (pts.size() >= 2)
+            out.push_back(std::move(pts));
+    }
+    return out;
+}
+
 Vec3d GeometryEngine::face_centroid_world(const TopoDS_Face& face)
 {
     GProp_GProps props;
     BRepGProp::SurfaceProperties(face, props);
     gp_Pnt c = props.CentreOfMass();
     return Vec3d(c.X(), c.Y(), c.Z());
+}
+
+std::vector<GeometryEngine::FacePoint> GeometryEngine::face_snap_points(const TopoDS_Face& face)
+{
+    std::vector<FacePoint> out;
+    if (face.IsNull()) return out;
+    auto add = [&out](const gp_Pnt& q, int kind) {
+        const Vec3d p(q.X(), q.Y(), q.Z());
+        for (const FacePoint& o : out) if ((o.p - p).squaredNorm() < 1e-10) return;   // 1e-5 mm: the same point seen from two edges
+        out.push_back({p, kind});
+    };
+    const Vec3d cen = face_centroid_world(face);
+    add(gp_Pnt(cen.x(), cen.y(), cen.z()), 0);
+    for (const TopoDS_Edge& e : edges_of_face(face)) {
+        BRepAdaptor_Curve c(e);
+        const double f = c.FirstParameter(), l = c.LastParameter();
+        if (c.GetType() == GeomAbs_Circle) {
+            const gp_Circ ci = c.Circle();
+            add(ci.Location(), 3);
+            if (std::abs((l - f) - 2.0 * M_PI) < 1e-6)
+                for (int k = 0; k < 4; ++k) add(c.Value(f + k * M_PI_2), 4);
+            else { add(c.Value(f), 1); add(c.Value(l), 1); add(c.Value(0.5 * (f + l)), 2); }
+        } else {
+            add(c.Value(f), 1); add(c.Value(l), 1);
+            add(c.Value(0.5 * (f + l)), 2);
+        }
+    }
+    return out;
 }
 
 Vec3d GeometryEngine::face_normal_world(const TopoDS_Face& face)
@@ -666,6 +1048,110 @@ GeometryEngine::CylinderFace GeometryEngine::circle_of_edge(const TopoDS_Edge& e
     return cf;
 }
 
+GeometryEngine::SurfaceInfo GeometryEngine::surface_info(const TopoDS_Face& face)
+{
+    SurfaceInfo s;
+    if (face.IsNull()) return s;
+    GProp_GProps props;
+    BRepGProp::SurfaceProperties(face, props);
+    s.area     = props.Mass();
+    s.centroid = Vec3d(props.CentreOfMass().X(), props.CentreOfMass().Y(), props.CentreOfMass().Z());
+
+    BRepAdaptor_Surface surf(face);
+    s.type = surf.GetType();
+    auto vec = [](const gp_XYZ& v) { return Vec3d(v.X(), v.Y(), v.Z()); };
+    // A bore or a countersink faces its axis: the outward normal at the face's middle points from
+    // the surface toward the axis (or the centre).
+    const gp_Pnt mid    = surf.Value(0.5 * (surf.FirstUParameter() + surf.LastUParameter()),
+                                     0.5 * (surf.FirstVParameter() + surf.LastVParameter()));
+    auto         facing = [&](const Vec3d& toward) { return face_normal_world(face).dot(toward) > 0.0; };
+    switch (s.type) {
+    case GeomAbs_Cylinder: {
+        const CylinderFace c = cylinder_of_face(face);
+        s.location = c.base;
+        s.axis     = c.axis;
+        s.radius   = c.radius;
+        s.internal = c.internal;
+        break;
+    }
+    case GeomAbs_Cone: {
+        // The radius at parameter v is RefRadius + v sin(SemiAngle), and v runs along the axis, so
+        // the cone opens along the axis when the semi-angle is positive.
+        const gp_Cone cone = surf.Cone();
+        const double  sa   = cone.SemiAngle();
+        const Vec3d   dir  = vec(cone.Axis().Direction().XYZ());
+        s.location   = vec(cone.Apex().XYZ());
+        s.axis       = sa >= 0.0 ? dir : Vec3d(-dir);
+        s.half_angle = std::abs(sa);
+        const double r0 = std::abs(cone.RefRadius() + surf.FirstVParameter() * std::sin(sa));
+        const double r1 = std::abs(cone.RefRadius() + surf.LastVParameter() * std::sin(sa));
+        s.radius   = std::min(r0, r1);
+        s.radius2  = std::max(r0, r1);
+        const Vec3d m = vec(mid.XYZ());
+        s.internal = facing(s.location + s.axis * (m - s.location).dot(s.axis) - m);
+        break;
+    }
+    case GeomAbs_Sphere: {
+        const gp_Sphere sphere = surf.Sphere();
+        s.location = vec(sphere.Location().XYZ());
+        s.radius   = sphere.Radius();
+        s.internal = facing(s.location - vec(mid.XYZ()));
+        break;
+    }
+    case GeomAbs_Torus: {
+        const gp_Torus torus = surf.Torus();
+        s.location = vec(torus.Location().XYZ());
+        s.axis     = vec(torus.Axis().Direction().XYZ());
+        s.radius   = torus.MajorRadius();
+        s.radius2  = torus.MinorRadius();
+        break;
+    }
+    default: break;
+    }
+    return s;
+}
+
+std::vector<std::vector<int>> GeometryEngine::edge_faces(const TopoDS_Shape& shape)
+{
+    NCollection_DataMap<TopoDS_Shape, int, TopTools_ShapeMapHasher> face_id;
+    int n = 0;
+    for (TopExp_Explorer e(shape, TopAbs_FACE); e.More(); e.Next(), ++n)
+        if (!face_id.IsBound(e.Current())) face_id.Bind(e.Current(), n);   // faces_of's ordinal
+    NCollection_IndexedDataMap<TopoDS_Shape, NCollection_List<TopoDS_Shape>, TopTools_ShapeMapHasher> faces_of_edge;
+    TopExp::MapShapesAndAncestors(shape, TopAbs_EDGE, TopAbs_FACE, faces_of_edge);
+    const std::vector<TopoDS_Edge> edges = edges_of(shape);
+    std::vector<std::vector<int>> out(edges.size());
+    for (size_t i = 0; i < edges.size(); ++i) {
+        const int k = faces_of_edge.FindIndex(edges[i]);
+        if (k == 0 || BRep_Tool::Degenerated(edges[i])) continue;
+        for (NCollection_List<TopoDS_Shape>::Iterator it(faces_of_edge.FindFromIndex(k)); it.More(); it.Next()) {
+            const int* f = face_id.Seek(it.Value());
+            if (f != nullptr && std::find(out[i].begin(), out[i].end(), *f) == out[i].end()) out[i].push_back(*f);
+        }
+    }
+    return out;
+}
+
+int GeometryEngine::edge_convexity(const TopoDS_Edge& edge, const TopoDS_Face& f1, const TopoDS_Face& f2)
+{
+    // Faces closer than a degree to each other along the edge count as tangent.
+    switch (ChFi3d::DefineConnectType(edge, f1, f2, std::sin(M_PI / 180.0), true)) {
+    case ChFiDS_Convex:  return 1;
+    case ChFiDS_Concave: return -1;
+    default:             return 0;
+    }
+}
+
+double GeometryEngine::min_distance(const TopoDS_Shape& a, const TopoDS_Shape& b, Vec3d& pa, Vec3d& pb)
+{
+    BRepExtrema_DistShapeShape dss(a, b);
+    if (!dss.IsDone() || dss.NbSolution() < 1) return -1.0;
+    const gp_Pnt p = dss.PointOnShape1(1), q = dss.PointOnShape2(1);
+    pa = Vec3d(p.X(), p.Y(), p.Z());
+    pb = Vec3d(q.X(), q.Y(), q.Z());
+    return dss.Value();
+}
+
 bool GeometryEngine::face_plane_bounds(const TopoDS_Face& face, const Vec3d& origin,
                                        const Vec3d& x_axis, const Vec3d& y_axis,
                                        double& umin, double& umax, double& vmin, double& vmax)
@@ -686,14 +1172,14 @@ bool GeometryEngine::face_plane_bounds(const TopoDS_Face& face, const Vec3d& ori
 
 int GeometryEngine::edge_count(const TopoDS_Shape& shape)
 {
-    TopTools_IndexedMapOfShape map;
+    ShapeIndexMap map;
     TopExp::MapShapes(shape, TopAbs_EDGE, map);
     return map.Extent();
 }
 
 TopoDS_Edge GeometryEngine::edge_by_index(const TopoDS_Shape& shape, int index)
 {
-    TopTools_IndexedMapOfShape map;
+    ShapeIndexMap map;
     TopExp::MapShapes(shape, TopAbs_EDGE, map);
     if (index < 0 || index >= map.Extent())
         return TopoDS_Edge();
@@ -702,10 +1188,58 @@ TopoDS_Edge GeometryEngine::edge_by_index(const TopoDS_Shape& shape, int index)
 
 int GeometryEngine::edge_index_of(const TopoDS_Shape& shape, const TopoDS_Edge& edge)
 {
-    TopTools_IndexedMapOfShape map;
+    ShapeIndexMap map;
     TopExp::MapShapes(shape, TopAbs_EDGE, map);
     int idx = map.FindIndex(edge);
     return (idx > 0) ? (idx - 1) : -1;
+}
+
+// Unit tangent of `e` at its vertex `v` (the end of the curve that vertex sits on).
+static bool edge_tangent_at(const TopoDS_Edge& e, const TopoDS_Vertex& v, gp_Vec& t)
+{
+    BRepAdaptor_Curve c(e);
+    const gp_Pnt p = BRep_Tool::Pnt(v);
+    const double u = c.Value(c.FirstParameter()).SquareDistance(p) <= c.Value(c.LastParameter()).SquareDistance(p)
+                         ? c.FirstParameter() : c.LastParameter();
+    gp_Pnt q; gp_Vec d;
+    c.D1(u, q, d);
+    if (d.Magnitude() < 1e-12) return false;
+    t = d.Normalized();
+    return true;
+}
+
+std::vector<int> GeometryEngine::tangent_edge_chain(const TopoDS_Shape& shape, int index, double deg)
+{
+    std::vector<int> out;
+    ShapeIndexMap emap;
+    TopExp::MapShapes(shape, TopAbs_EDGE, emap);
+    if (index < 0 || index >= emap.Extent()) return out;
+    TopTools_IndexedDataMapOfShapeListOfShape v2e;
+    TopExp::MapShapesAndAncestors(shape, TopAbs_VERTEX, TopAbs_EDGE, v2e);
+    const double cs = std::cos(deg * M_PI / 180.0);
+    std::vector<char> seen(size_t(emap.Extent()), 0);
+    std::vector<int> stack{index};
+    seen[size_t(index)] = 1;
+    while (!stack.empty()) {
+        const int cur = stack.back(); stack.pop_back();
+        out.push_back(cur);
+        const TopoDS_Edge ce = TopoDS::Edge(emap(cur + 1));
+        for (TopExp_Explorer vx(ce, TopAbs_VERTEX); vx.More(); vx.Next()) {
+            const TopoDS_Vertex v = TopoDS::Vertex(vx.Current());
+            gp_Vec t0;
+            if (!edge_tangent_at(ce, v, t0)) continue;
+            const int vi = v2e.FindIndex(v);
+            if (vi <= 0) continue;
+            for (const TopoDS_Shape& s : v2e(vi)) {
+                const int ni = emap.FindIndex(s) - 1;
+                if (ni < 0 || seen[size_t(ni)]) continue;
+                gp_Vec t1;
+                if (!edge_tangent_at(TopoDS::Edge(s), v, t1)) continue;
+                if (std::abs(t0.Dot(t1)) >= cs) { seen[size_t(ni)] = 1; stack.push_back(ni); }
+            }
+        }
+    }
+    return out;
 }
 
 } // namespace Slic3r
