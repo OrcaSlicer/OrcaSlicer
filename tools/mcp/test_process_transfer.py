@@ -8,21 +8,17 @@ from orca_mcp import seed_datadir, vendor_printer, write_conf
 from test_gui_tools import GuiToolsTest
 
 
-TITLE = "Transfer settings"
-LAYER = "Unsaved changes>Quality>Layer height>Layer height"
-WALLS = "Unsaved changes>Strength>Walls>Wall loops"
-TOWER = "Differences from target profile>Multimaterial>Prime tower>"
+TITLE = "Transfer or discard changes"
 SHOW = {"label": "Show differences from target profile", "within": TITLE}
+PROJECT_VALUES = {"enable_support": "1", "support_type": "tree(manual)", "support_interface_spacing": "0.37", "wall_loops": "5"}
 
 
 def check_transfer(client, folder, source, target):
     gui = GuiToolsTest(client, folder)
-
-    def rows():
-        return {r["path"]: (r["value"], r["checked"]) for r in gui.rows("dialog")}
+    path = str(Path(folder) / "support-project.3mf")
 
     def values(keys):
-        return {r["key"]: float(r["value"]) for r in client.call("settings_get", type="process", keys=keys)["items"]}
+        return {r["key"]: r["value"] for r in client.call("settings_get", type="process", keys=list(keys))["items"]}
 
     def open_transfer():
         client.call("preset_select", type="printer", name=target)
@@ -32,71 +28,109 @@ def check_transfer(client, folder, source, target):
         client.call("dialog_answer", button=button)
         until(lambda: not client.call("app_state")["dialogs"] and client.call("app_state")["presets"]["printer"] == printer,
               f"{button} returns to {printer}")
-        client.call("app_wait", **{"for": "idle"})
+        gui.idle()
 
     def set_value(widget, value):
         client.call("widget_set_value", target=widget, value=value)
 
-    def set_row(path, checked):
-        set_value({"row": path, "within": TITLE}, checked)
+    def tick(key):
+        set_value({"name": key, "within": TITLE}, True)
 
-    def choose(index, name):
-        set_value({"class": "wxChoice", "index": index, "within": TITLE}, name)
+    def checked(key):
+        lines = gui.listing(query=key, max_nodes=5000).splitlines()
+        return next(("[checked]" in line for line in lines if f"name={key} " in line), None)
 
-    edits = {"layer_height": 0.18, "wall_loops": 5}
-    assert client.call("app_state")["presets"]["printer"] == source
-    client.await_job(client.call("settings_set", type="process", values=edits))
+    def reopen():
+        gui.run("project_new", discard_changes=True, preset_changes="discard")
+        gui.run("project_open", path=path)
+        gui.idle()
+        assert client.call("app_state")["presets"]["printer"] == source
+
+    # Measure the target through the ordinary stock-printer switch.
+    gui.run("preset_select", type="printer", name=target)
+    target_values = values([*PROJECT_VALUES, "layer_height", "outer_wall_speed"])
+    gui.run("preset_select", type="printer", name=source)
+    gui.run("project_import", paths=[str(Path(__file__).resolve().parents[2] / "tests/data/20mm_cube.obj")])
+    gui.run("settings_set", type="process", values=PROJECT_VALUES)
+    gui.run("project_save", path=path, overwrite=True)
+    reopen()
     open_transfer()
-    initial = rows()
-    assert initial[LAYER] == ("0.18 | 0.2", True) and initial[WALLS] == ("5 | 2", True), initial
-    assert {path.split(">")[0] for path in initial} == {"Unsaved changes"}
-    client.call("widget_click", target={"label": "Change source", "within": TITLE})
-    choose(0, "0.12mm Fine @BBL X1C (System)")
-    assert LAYER not in rows() and WALLS not in rows()
-    choose(0, "* 0.20mm Standard @BBL X1C (System)")
-    assert rows()[LAYER] == ("0.18 | 0.2", True)
-    set_row(LAYER, False)
-    choose(1, "0.12mm Fine @BBL H2D (System)")
-    assert rows()[LAYER] == ("0.18 | 0.12", True)
-    answer("Cancel", source)
-    assert values(list(edits)) == edits
-
-    open_transfer()
-    set_row(LAYER, False)
-    set_value(SHOW, True)
-    for name in ("Width", "Brim width"):
-        assert rows()[TOWER + name][1] is False
-        set_row(TOWER + name, True)
-    set_value(SHOW, False)
-    assert "2 hidden settings selected" in gui.listing() and TOWER + "Width" not in rows()
-    set_value(SHOW, True)
-    restored = rows()
-    assert restored[TOWER + "Width"][1] and restored[TOWER + "Brim width"][1] and not restored[LAYER][1]
-    set_value(SHOW, False)
+    assert "support-project.3mf" in gui.listing() and "Change source" not in gui.listing()
+    for key in PROJECT_VALUES:
+        assert checked(key) is False, key
+        tick(key)
     answer("Transfer", target)
-    expected = {"layer_height": 0.2, "wall_loops": 5, "prime_tower_width": 35, "prime_tower_brim_width": 3}
-    assert values(list(expected)) == expected
+    expected = dict(target_values, **PROJECT_VALUES)
+    assert values(expected) == expected
 
-    client.await_job(client.call("preset_select", type="printer", name=source, preset_changes="discard"))
-    client.await_job(client.call("settings_set", type="process", values={"outer_wall_speed": 173}))
+    reopen()
+    gui.run("settings_set", type="process", values={"layer_height": 0.18})
     open_transfer()
-    assert "Switching to a printer with different extruder types" in " ".join(gui.listing().split())
-    assert not rows(), rows()
+    assert checked("layer_height") and checked("wall_loops") is None
+    set_value(SHOW, True)
+    tick("wall_loops")
+    set_value(SHOW, False)
+    assert "1 hidden setting selected" in gui.listing()
+    set_value(SHOW, True)
+    assert checked("wall_loops")
+    set_value({"name": "target_process", "within": TITLE}, "0.12 Fine @Snapmaker U1 (0.4 nozzle)")
+    assert checked("layer_height") and checked("wall_loops") is None
+    set_value(SHOW, True)
+    assert checked("wall_loops") is False
     answer("Cancel", source)
-    speeds = client.call("settings_get", type="process", keys=["outer_wall_speed"])["items"]
-    assert speeds[0]["value"] == "173,350", speeds
+    assert values(["layer_height"]) == {"layer_height": "0.18"}
+    open_transfer()
+    answer("Use target profile", target)
+    assert values(target_values) == target_values
+
+    reopen()
+    gui.run("settings_set", type="printer", values={"printable_height": 242})
+    gui.run("settings_set", type="process", values={"layer_height": 0.18})
+    open_transfer()
+    assert "Printer settings" in gui.listing() and "target_process" not in gui.listing(), gui.listing()[:1500]
+    client.call("dialog_answer", button="Discard")
+    until(lambda: "target_process" in gui.listing(), "process dialog after the printer edit")
+    assert checked("layer_height")
+    client.call("dialog_answer", button="Save")
+    until(lambda: any(d["title"] == "Save preset" for d in client.call("app_state")["dialogs"]), "source preset save dialog")
+    client.call("dialog_answer", button="Cancel")
+    until(lambda: not client.call("app_state")["dialogs"], "return to source")
+    assert client.call("app_state")["presets"]["printer"] == source
+    assert values(["layer_height"]) == {"layer_height": "0.18"}
+
+    # The canceled switch kept the printer edit as well.
+    open_transfer()
+    assert "Printer settings" in gui.listing()
+    client.call("dialog_answer", button="Discard")
+    until(lambda: "target_process" in gui.listing(), "process dialog after the printer edit")
+    client.call("dialog_answer", button="Save")
+    until(lambda: any(d["title"] == "Save preset" for d in client.call("app_state")["dialogs"]), "source preset save dialog")
+    name = "H2D transfer test"
+    set_value({"class": "TextInput", "within": "Save preset"}, name)
+    answer("OK", target)
+    saved = client.call("settings_get", type="process", preset=name, keys=["layer_height"])["items"]
+    assert saved[0]["value"] == "0.18" and values(target_values) == target_values
+
+    reopen()
+    open_transfer()
+    fine = "0.12 Fine @Snapmaker U1 (0.4 nozzle)"
+    set_value({"name": "target_process", "within": TITLE}, fine)
+    tick("wall_loops")
+    answer("Transfer", target)
+    assert client.call("app_state")["presets"]["process"] == fine
+    assert values(["wall_loops", "layer_height"]) == {"wall_loops": "5", "layer_height": "0.12"}
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bin")
     args = parser.parse_args()
-    source = vendor_printer("BBL", "Bambu Lab X1 Carbon", "0.4")
-    target = vendor_printer("BBL", "Bambu Lab H2D", "0.4")
+    source = vendor_printer("BBL", "Bambu Lab H2D", "0.4")
+    target = vendor_printer("Snapmaker", "Snapmaker U1", "0.4")
     with tempfile.TemporaryDirectory(prefix="orca-process-transfer-") as folder:
         seed_datadir(folder, source)
         conf = read_conf(folder)
-        conf["models"].append({"vendor": "BBL", "model": target.model, "nozzle_diameter": "0.4"})
+        conf["models"].append({"vendor": "Snapmaker", "model": target.model, "nozzle_diameter": "0.4"})
         conf["app"]["language"] = "en_US"
         write_conf(str(Path(folder) / "OrcaSlicer.conf"), conf)
         with launched(folder, ["--bin", args.bin] if args.bin else [], "process-transfer-test") as client:

@@ -5,6 +5,7 @@
 #include "PrintConfig.hpp"
 
 #include <algorithm>
+#include <cstddef>
 #include <iterator>
 #include <set>
 #include <string>
@@ -51,6 +52,41 @@ OptionKeys transferable_differences(const DynamicPrintConfig &source, const Dyna
     return ProcessSettingsMerger::normalize_keys(std::move(keys));
 }
 
+// Validate only the selected entry of a vector. Other nozzles may have different values.
+void remove_invalid_values(OptionKeys &keys, const DynamicPrintConfig &source, OptionKeys *rejected = nullptr)
+{
+    keys.erase(std::remove_if(keys.begin(), keys.end(), [&](const std::string &key) {
+        const auto hash = key.find('#');
+        const std::string name = key.substr(0, hash);
+        const auto *def = print_config_def.get(name);
+        const auto *opt = source.option(name);
+        if (!def || !opt)
+            return false;
+        auto valid_vector = [&](const auto &values, const auto &numeric_value) {
+            if (hash == std::string::npos)
+                return std::all_of(values.begin(), values.end(), [&](auto v) { return def->is_value_valid(numeric_value(v)); });
+            const size_t index = std::stoul(key.substr(hash + 1));
+            return index < values.size() && def->is_value_valid(numeric_value(values[index]));
+        };
+        const auto number = [](double value) { return value; };
+        bool valid = true;
+        switch (opt->type()) {
+        case coInt: valid = def->is_value_valid(opt->getInt()); break;
+        case coFloat: case coPercent: case coFloatOrPercent: valid = def->is_value_valid(opt->getFloat()); break;
+        case coInts: valid = valid_vector(static_cast<const ConfigOptionVector<int> *>(opt)->values, number); break;
+        case coFloats: case coPercents: valid = valid_vector(static_cast<const ConfigOptionVector<double> *>(opt)->values, number); break;
+        case coFloatsOrPercents:
+            valid = valid_vector(static_cast<const ConfigOptionVector<FloatOrPercent> *>(opt)->values,
+                                 [](const FloatOrPercent &value) { return value.value; });
+            break;
+        default: break;
+        }
+        if (!valid && rejected)
+            rejected->push_back(key);
+        return !valid;
+    }), keys.end());
+}
+
 OptionKeys intersection(const OptionKeys &left, const OptionKeys &right)
 {
     OptionKeys result;
@@ -83,8 +119,11 @@ DynamicPrintConfig ProcessSettingsMerger::merge_settings(
 {
     DynamicPrintConfig merged = target_settings;
     auto apply = [&](const DynamicPrintConfig &source, const OptionKeys &selected) {
-        if (!selected.empty())
-            merged.apply_only(source, intersection(normalize_keys(selected), transferable_differences(source, merged, no_transfer_variant)));
+        if (selected.empty())
+            return;
+        auto keys = intersection(normalize_keys(selected), transferable_differences(source, merged, no_transfer_variant));
+        remove_invalid_values(keys, source);
+        merged.apply_only(source, keys);
     };
     apply(saved_settings, selection.system_default_options);
     apply(edited_settings, selection.unsaved_options);
@@ -110,6 +149,8 @@ ProcessSettingsMerger::TransferableSettings ProcessSettingsMerger::transferable_
     if (target_settings)
         settings.unsaved_options = intersection(settings.unsaved_options, transferable_differences(edited_settings, *target_settings, no_transfer_variant,
                                                                                                    &settings.omitted_nozzle_options));
+    remove_invalid_values(settings.unsaved_options, edited_settings, &settings.invalid_options);
+    remove_invalid_values(settings.system_default_options, saved_settings, &settings.invalid_options);
     return settings;
 }
 

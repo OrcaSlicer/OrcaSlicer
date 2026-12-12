@@ -303,4 +303,29 @@ TEST_CASE("Process settings transfer ignores empty source selections", "[Process
     REQUIRE(merged.option<ConfigOptionFloat>("layer_height")->value == Catch::Approx(0.16));
 }
 
+TEST_CASE("Out-of-range project values keep the target value", "[ProcessSettingsMerger]")
+{
+    const std::string key = "raft_first_layer_expansion";
+    DynamicPrintConfig target;
+    target.set_key_value(key, new ConfigOptionFloat(2.0));
+    DynamicPrintConfig saved = target;
+    DynamicPrintConfig edited = target;
+    ProcessSettingsMerger::TransferSelection selection;
+    SECTION("Saved in a 3MF") {
+        saved.set_key_value(key, new ConfigOptionFloat(-1.0));
+        edited = saved;
+        selection.system_default_options = {key};
+    }
+    SECTION("Edited after opening a valid project override") {
+        saved.set_key_value(key, new ConfigOptionFloat(3.0));
+        edited.set_key_value(key, new ConfigOptionFloat(-1.0));
+        selection.unsaved_options = {key};
+    }
+    const auto differences = ProcessSettingsMerger::transferable_settings(saved, edited, nullptr, &target);
+    REQUIRE(differences.empty());
+    REQUIRE(differences.invalid_options == ProcessSettingsMerger::OptionKeys{key});
+    const auto merged = ProcessSettingsMerger::merge_settings(saved, edited, target, selection);
+    REQUIRE(merged.option(key)->getFloat() == 2.0);
+}
+
 } // namespace Slic3r

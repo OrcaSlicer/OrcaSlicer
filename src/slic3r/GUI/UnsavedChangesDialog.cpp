@@ -32,11 +32,11 @@
 
 #include <wx/anybutton.h>
 #include <wx/button.h>
-#include <wx/checkbox.h>
-#include <wx/choice.h>
-#include <wx/display.h>
+#include "Widgets/ComboBox.hpp"
+#include "Widgets/LabeledCheckBox.hpp"
 #include <wx/colour.h>
 #include <wx/dataview.h>
+#include <wx/display.h>
 #include <wx/log.h>
 #include <wx/gdicmn.h>
 #include <wx/dvrenderers.h>
@@ -137,46 +137,34 @@ static void make_string_bold(wxString& str)
 }
 
 // preset(root) node
-ModelNode::ModelNode(Preset::Type preset_type, wxWindow* parent_win, const wxString& text, const std::string& icon_name,
-                     const std::string& group_id, bool toggle, const wxString& match_text) :
+ModelNode::ModelNode(Preset::Type preset_type, wxWindow* parent_win, const wxString& text, const std::string& icon_name) :
     m_parent_win(parent_win),
     m_parent(nullptr),
     m_preset_type(preset_type),
     m_icon_name(icon_name),
-    m_group_id(group_id),
-    m_text(text),
-    m_match_text(match_text.IsEmpty() ? text : match_text)
+    m_text(text)
 {
-    m_toggle = toggle;
-    UpdateEnabling();
+    UpdateIcons();
 }
 
 // category node
-ModelNode::ModelNode(ModelNode* parent, const wxString& text, const std::string& icon_name, const wxString& match_text) :
+ModelNode::ModelNode(ModelNode* parent, const wxString& text, const std::string& icon_name) :
     m_parent_win(parent->m_parent_win),
     m_parent(parent),
-    m_preset_type(parent->m_preset_type),
     m_icon_name(icon_name),
-    m_group_id(parent->m_group_id),
-    m_text(text),
-    m_match_text(match_text.IsEmpty() ? text : match_text)
+    m_text(text)
 {
-    m_toggle = parent->IsToggled();
-    UpdateEnabling();
+    UpdateIcons();
 }
 
 // group node
-ModelNode::ModelNode(ModelNode* parent, const wxString& text, const wxString& match_text) :
+ModelNode::ModelNode(ModelNode* parent, const wxString& text) :
     m_parent_win(parent->m_parent_win),
     m_parent(parent),
-    m_preset_type(parent->m_preset_type),
     m_icon_name("node_dot"),
-    m_group_id(parent->m_group_id),
-    m_text(text),
-    m_match_text(match_text.IsEmpty() ? text : match_text)
+    m_text(text)
 {
-    m_toggle = parent->IsToggled();
-    UpdateEnabling();
+    UpdateIcons();
 }
 
 #ifdef __linux__
@@ -207,23 +195,16 @@ wxBitmap ModelNode::get_bitmap(const wxString& color)
 }
 
 // option node
-ModelNode::ModelNode(ModelNode* parent, const wxString& text, const wxString& old_value, const wxString& new_value,
-                     const wxString& match_text) :
-    m_parent_win(parent->m_parent_win),
+ModelNode::ModelNode(ModelNode* parent, const wxString& text, const wxString& old_value, const wxString& new_value) :
     m_parent(parent),
-    m_preset_type(parent->m_preset_type),
     m_old_color(old_value.StartsWith("#") ? old_value : ""),
     m_new_color(new_value.StartsWith("#") ? new_value : ""),
     m_icon_name("empty"),
-    m_group_id(parent->m_group_id),
     m_text(text),
-    m_match_text(match_text.IsEmpty() ? text : match_text),
     m_old_value(old_value),
     m_new_value(new_value),
     m_container(false)
 {
-    m_toggle = parent->IsToggled();
-
     // check if old/new_value is color
     if (m_old_color.IsEmpty()) {
         if (!m_new_color.IsEmpty())
@@ -244,12 +225,10 @@ ModelNode::ModelNode(ModelNode* parent, const wxString& text, const wxString& ol
     }
 
     // "color" strings
-    if (m_group_id.empty()) {
-        color_string(m_old_value, def_text_color());
-        color_string(m_new_value, orange);
-    }
+    color_string(m_old_value, def_text_color());
+    color_string(m_new_value, orange);
 
-    UpdateEnabling();
+    UpdateIcons();
 }
 
 void ModelNode::UpdateEnabling()
@@ -263,12 +242,15 @@ void ModelNode::UpdateEnabling()
 #endif
     };
 
-    const std::string normal = def_text_color();
-    change_text_color(m_text, m_toggle ? grey : normal, m_toggle ? normal : grey);
-    // Transfer value columns use native cell attributes and keep the raw setting text.
-    if (m_group_id.empty()) {
-        change_text_color(m_old_value, m_toggle ? grey : normal, m_toggle ? normal : grey);
-        change_text_color(m_new_value, m_toggle ? grey : orange, m_toggle ? orange : grey);
+    if (!m_toggle) {
+        change_text_color(m_text,      def_text_color(), grey);
+        change_text_color(m_old_value, def_text_color(), grey);
+        change_text_color(m_new_value, orange,grey);
+    }
+    else {
+        change_text_color(m_text,      grey, def_text_color());
+        change_text_color(m_old_value, grey, def_text_color());
+        change_text_color(m_new_value, grey, orange);
     }
     // update icons for the colors
     UpdateIcons();
@@ -303,13 +285,13 @@ DiffModel::DiffModel(wxWindow* parent) :
 {
 }
 
-wxDataViewItem DiffModel::AddPreset(Preset::Type type, wxString preset_name, PrinterTechnology pt, const std::string& group_id, bool toggle)
+wxDataViewItem DiffModel::AddPreset(Preset::Type type, wxString preset_name, PrinterTechnology pt)
 {
     // "color" strings
     color_string(preset_name, def_text_color());
     make_string_bold(preset_name);
 
-    auto preset = new ModelNode(type, m_parent_win, preset_name, get_icon_name(type, pt), group_id, toggle);
+    auto preset = new ModelNode(type, m_parent_win, preset_name, get_icon_name(type, pt));
     m_preset_nodes.emplace_back(preset);
 
     wxDataViewItem child((void*)preset);
@@ -319,9 +301,9 @@ wxDataViewItem DiffModel::AddPreset(Preset::Type type, wxString preset_name, Pri
     return child;
 }
 
-ModelNode* DiffModel::AddOption(ModelNode* group_node, wxString option_name, wxString old_value, wxString new_value, const wxString& match_name)
+ModelNode* DiffModel::AddOption(ModelNode* group_node, wxString option_name, wxString old_value, wxString new_value)
 {
-    group_node->Append(std::make_unique<ModelNode>(group_node, option_name, old_value, new_value, match_name));
+    group_node->Append(std::make_unique<ModelNode>(group_node, option_name, old_value, new_value));
     ModelNode* option = group_node->GetChildren().back().get();
     wxDataViewItem group_item = wxDataViewItem((void*)group_node);
     ItemAdded(group_item, wxDataViewItem((void*)option));
@@ -330,34 +312,28 @@ ModelNode* DiffModel::AddOption(ModelNode* group_node, wxString option_name, wxS
     return option;
 }
 
-ModelNode* DiffModel::AddOptionWithGroup(ModelNode* category_node, wxString group_name, wxString option_name, wxString old_value, wxString new_value,
-                                         const wxString& raw_group_name, const wxString& raw_option_name)
+ModelNode* DiffModel::AddOptionWithGroup(ModelNode* category_node, wxString group_name, wxString option_name, wxString old_value, wxString new_value)
 {
-    category_node->Append(std::make_unique<ModelNode>(category_node, group_name, raw_group_name));
+    category_node->Append(std::make_unique<ModelNode>(category_node, group_name));
     ModelNode* group_node = category_node->GetChildren().back().get();
     ItemAdded(wxDataViewItem((void*)category_node), wxDataViewItem((void*)group_node));
 
-    return AddOption(group_node, option_name, old_value, new_value, raw_option_name);
+    return AddOption(group_node, option_name, old_value, new_value);
 }
 
 ModelNode* DiffModel::AddOptionWithGroupAndCategory(ModelNode* preset_node, wxString category_name, wxString group_name,
-                                            wxString option_name, wxString old_value, wxString new_value, const std::string category_icon_name,
-                                            const wxString& raw_category_name, const wxString& raw_group_name, const wxString& raw_option_name)
+                                            wxString option_name, wxString old_value, wxString new_value, const std::string category_icon_name)
 {
-    preset_node->Append(std::make_unique<ModelNode>(preset_node, category_name, category_icon_name, raw_category_name));
+    preset_node->Append(std::make_unique<ModelNode>(preset_node, category_name, category_icon_name));
     ModelNode* category_node = preset_node->GetChildren().back().get();
     ItemAdded(wxDataViewItem((void*)preset_node), wxDataViewItem((void*)category_node));
 
-    return AddOptionWithGroup(category_node, group_name, option_name, old_value, new_value, raw_group_name, raw_option_name);
+    return AddOptionWithGroup(category_node, group_name, option_name, old_value, new_value);
 }
 
 wxDataViewItem DiffModel::AddOption(Preset::Type type, wxString category_name, wxString group_name, wxString option_name,
-                                              wxString old_value, wxString new_value, const std::string category_icon_name, const std::string& group_id)
+                                              wxString old_value, wxString new_value, const std::string category_icon_name)
 {
-    const wxString raw_category_name = category_name;
-    const wxString raw_group_name    = group_name;
-    const wxString raw_option_name   = option_name;
-
     // "color" strings
     color_string(category_name, def_text_color());
     color_string(group_name,    def_text_color());
@@ -369,21 +345,19 @@ wxDataViewItem DiffModel::AddOption(Preset::Type type, wxString category_name, w
 
     // add items
     for (std::unique_ptr<ModelNode>& preset : m_preset_nodes)
-        if (preset->type() == type && preset->group_id() == group_id)
+        if (preset->type() == type)
         {
             for (std::unique_ptr<ModelNode> &category : preset->GetChildren())
-                if (category->match_text() == raw_category_name)
+                if (category->text() == category_name)
                 {
                     for (std::unique_ptr<ModelNode> &group : category->GetChildren())
-                        if (group->match_text() == raw_group_name)
-                            return wxDataViewItem((void*)AddOption(group.get(), option_name, old_value, new_value, raw_option_name));
+                        if (group->text() == group_name)
+                            return wxDataViewItem((void*)AddOption(group.get(), option_name, old_value, new_value));
 
-                    return wxDataViewItem((void*)AddOptionWithGroup(category.get(), group_name, option_name, old_value, new_value,
-                                                                    raw_group_name, raw_option_name));
+                    return wxDataViewItem((void*)AddOptionWithGroup(category.get(), group_name, option_name, old_value, new_value));
                 }
 
-            return wxDataViewItem((void*)AddOptionWithGroupAndCategory(preset.get(), category_name, group_name, option_name, old_value, new_value,
-                                                                       category_icon_name, raw_category_name, raw_group_name, raw_option_name));
+            return wxDataViewItem((void*)AddOptionWithGroupAndCategory(preset.get(), category_name, group_name, option_name, old_value, new_value, category_icon_name));
         }
 
     return wxDataViewItem(nullptr);
@@ -527,15 +501,6 @@ bool DiffModel::SetValue(const wxVariant& variant, const wxDataViewItem& item, u
     return false;
 }
 
-bool DiffModel::GetAttr(const wxDataViewItem& item, unsigned int col, wxDataViewItemAttr& attr) const
-{
-    const auto* node = static_cast<const ModelNode*>(item.GetID());
-    if (col != colOldValue || !node || node->group_id().empty() || node->IsContainer() || !node->IsToggled())
-        return false;
-    attr.SetColour(transfer_colour());
-    return true;
-}
-
 bool DiffModel::IsEnabled(const wxDataViewItem& item, unsigned int col) const
 {
     assert(item.IsOk());
@@ -655,28 +620,8 @@ wxDataViewItem DiffModel::Delete(const wxDataViewItem& item)
     return ret_item;
 }
 
-void DiffModel::ShowPreset(const wxDataViewItem& root, bool show)
-{
-    if (show) {
-        if (m_hidden_preset.get() == root.GetID()) {
-            m_preset_nodes.push_back(std::move(m_hidden_preset));
-            ItemAdded(wxDataViewItem(), root);
-            m_ctrl->ExpandChildren(root);
-        }
-    } else {
-        const auto it = std::find_if(m_preset_nodes.begin(), m_preset_nodes.end(),
-                                     [&](const auto& node) { return node.get() == root.GetID(); });
-        if (it != m_preset_nodes.end()) {
-            m_hidden_preset = std::move(*it);
-            m_preset_nodes.erase(it);
-            ItemDeleted(wxDataViewItem(), root);
-        }
-    }
-}
-
 void DiffModel::Clear()
 {
-    m_hidden_preset.reset();
     while (!m_preset_nodes.empty())
         Delete(wxDataViewItem(m_preset_nodes.back().get()));
 }
@@ -714,7 +659,7 @@ static int order_of(const std::map<std::string, int> &tab_order, const std::stri
 }
 
 // Same-named categories on different tabs must stay separate, so the keys carry the preset type.
-static wxString preset_item_cat_key(const PresetItem &pi) { return wxString::Format("%d:", int(pi.type)) + pi.category_name; }
+static wxString preset_item_cat_key(const PresetItem &pi) { return wxString::Format("%d:%d:", int(pi.type), int(pi.saved_difference)) + pi.category_name; }
 static wxString preset_item_grp_key(const PresetItem &pi) { return preset_item_cat_key(pi) + ":" + pi.group_name; }
 
 // ----------------------------------------------------------------------------
@@ -746,17 +691,17 @@ DiffViewCtrl::~DiffViewCtrl() {
     delete model;
 }
 
-void DiffViewCtrl::AppendBmpTextColumn(const wxString& label, unsigned model_column, int width, bool set_expander, bool use_markup)
+void DiffViewCtrl::AppendBmpTextColumn(const wxString& label, unsigned model_column, int width, bool set_expander/* = false*/)
 {
     m_columns_width.emplace(this->GetColumnCount(), width);
 #ifdef __linux__
     wxDataViewIconTextRenderer* rd = new wxDataViewIconTextRenderer();
 #ifdef SUPPORTS_MARKUP
-    rd->EnableMarkup(use_markup);
+    rd->EnableMarkup(true);
 #endif
     wxDataViewColumn* column = new wxDataViewColumn(label, rd, model_column, width * m_em_unit, wxALIGN_TOP, wxDATAVIEW_COL_RESIZABLE | wxDATAVIEW_CELL_INERT);
 #else
-    wxDataViewColumn* column = new wxDataViewColumn(label, new BitmapTextRenderer(use_markup, wxDATAVIEW_CELL_INERT), model_column, width * m_em_unit, wxALIGN_TOP, wxDATAVIEW_COL_RESIZABLE);
+    wxDataViewColumn* column = new wxDataViewColumn(label, new BitmapTextRenderer(true, wxDATAVIEW_CELL_INERT), model_column, width * m_em_unit, wxALIGN_TOP, wxDATAVIEW_COL_RESIZABLE);
 #endif //__linux__
     this->AppendColumn(column);
     if (set_expander)
@@ -785,16 +730,16 @@ void DiffViewCtrl::Rescale(int em /*= 0*/)
 
 void DiffViewCtrl::Append(  const std::string& opt_key, Preset::Type type,
                             wxString category_name, wxString group_name, wxString option_name,
-                            wxString old_value, wxString new_value, const std::string category_icon_name, const std::string& group_id)
+                            wxString old_value, wxString new_value, const std::string category_icon_name)
 {
-    ItemData item_data = { opt_key, option_name, old_value, new_value, type, group_id };
+    ItemData item_data = { opt_key, option_name, old_value, new_value, type };
 
     wxString old_val = get_short_string(item_data.old_val);
     wxString new_val = get_short_string(item_data.new_val);
     if (old_val != item_data.old_val || new_val != item_data.new_val)
         item_data.is_long = true;
 
-    m_items_map.emplace(model->AddOption(type, category_name, group_name, option_name, old_val, new_val, category_icon_name, group_id), item_data);
+    m_items_map.emplace(model->AddOption(type, category_name, group_name, option_name, old_val, new_val, category_icon_name), item_data);
 
 }
 
@@ -802,8 +747,6 @@ void DiffViewCtrl::Clear()
 {
     model->Clear();
     m_items_map.clear();
-    m_has_long_strings = false;
-    m_empty_selection = false;
 }
 
 wxString DiffViewCtrl::get_short_string(wxString full_string)
@@ -891,18 +834,6 @@ std::vector<std::string> DiffViewCtrl::options(Preset::Type type, bool selected)
     for (auto item : m_items_map) {
         if (item.second.type == type && model->IsEnabledItem(item.first) == selected)
             ret.emplace_back(get_pure_opt_key(item.second.opt_key));
-    }
-
-    return ret;
-}
-
-std::vector<std::string> DiffViewCtrl::options(Preset::Type type, const std::string& group_id, bool selected)
-{
-    std::vector<std::string> ret;
-
-    for (auto item : m_items_map) {
-        if (item.second.type == type && item.second.group_id == group_id && model->IsEnabledItem(item.first) == selected)
-            ret.emplace_back(item.second.opt_key);
     }
 
     return ret;
@@ -1028,7 +959,9 @@ void UnsavedChangesDialog::build(Preset::Type type, PresetCollection *dependent_
     }
 
     // The rows size the columns, so collect them before building the header.
-    if (params)
+    if (m_process_transfer)
+        collect_transfer_rows(true);
+    else if (params)
         update_tree(type, params->config);
     else
         update_tree(type, dependent_presets);
@@ -1090,6 +1023,8 @@ void UnsavedChangesDialog::build(Preset::Type type, PresetCollection *dependent_
     m_action_line->SetForegroundColour(wxColour("#363636"));
     m_action_line->Wrap(-1);
     m_sizer_main->Add(m_action_line, 0, wxLEFT | wxRIGHT, 20);
+    if (m_process_transfer)
+        build_transfer_controls(m_sizer_main);
 
     m_sizer_main->Add(0, 0, 0, wxTOP, 12);
 
@@ -1159,8 +1094,8 @@ void UnsavedChangesDialog::build(Preset::Type type, PresetCollection *dependent_
             m_sync_columns[i + 1].push_back(
                 add_title(params->titles[i], i == params->source, value_columns > 2 && i != params->source ? i : -1)->GetParent());
     } else {
-        static_oldv_title = add_title(_L("Old Value"), false, -1);
-        static_newv_title = add_title(_L("New Value"), false, -1);
+        static_oldv_title = add_title(m_process_transfer ? _L("Transfer Value") : _L("Old Value"), false, -1);
+        static_newv_title = add_title(m_process_transfer ? _L("Target Preset Value") : _L("New Value"), false, -1);
     }
 
     if (scrollbar_w > 0) {
@@ -1226,7 +1161,7 @@ void UnsavedChangesDialog::build(Preset::Type type, PresetCollection *dependent_
 
         (*btn)->Bind(wxEVT_BUTTON, [this, close_act, dependent_presets](wxEvent &) {
             bool save_names_and_types = close_act == Action::Save || (close_act == Action::Transfer && ActionButtons::KEEP & m_buttons);
-            if (save_names_and_types && !save(dependent_presets, close_act == Action::Save)) return;
+            if (save_names_and_types && !m_process_transfer && !save(dependent_presets, close_act == Action::Save)) return;
             close(close_act);
         });
 
@@ -1240,7 +1175,9 @@ void UnsavedChangesDialog::build(Preset::Type type, PresetCollection *dependent_
     };
 
     // "Transfer" / "Keep" button
-    if (ActionButtons::TRANSFER & m_buttons) {
+    if (m_process_transfer)
+        add_btn(&m_transfer_btn, m_move_btn_id, "menu_paste", Action::Transfer, _L("Transfer"), true);
+    else if (ActionButtons::TRANSFER & m_buttons) {
         const PresetCollection* switched_presets = type == Preset::TYPE_INVALID ? nullptr : wxGetApp().get_tab(type)->get_presets();
         const PresetCollection* technology_source = (dependent_presets && type == dependent_presets->type()) ? dependent_presets : switched_presets;
         // find_preset() can return nullptr (e.g. an unresolved alias); guard against a null deref.
@@ -1263,10 +1200,15 @@ void UnsavedChangesDialog::build(Preset::Type type, PresetCollection *dependent_
     { // "Don't save" / "Discard" button
         std::string btn_icon    = (ActionButtons::DONT_SAVE & m_buttons) ? "" : (dependent_presets || (ActionButtons::KEEP & m_buttons)) ? "blank_16" : "exit";
         wxString    btn_label   = (ActionButtons::DONT_SAVE & m_buttons) ? (is_copy ? _L("No") : _L("Don't save")) : _L("Discard");
-        add_btn(&m_discard_btn, m_continue_btn_id, btn_icon, Action::Discard, btn_label, false);
+        add_btn(&m_discard_btn, m_continue_btn_id, btn_icon, Action::Discard, m_process_transfer ? _L("Use target profile") : btn_label, false);
     }
     if (!is_copy)
         add_save_btn();
+    if (m_process_transfer) {
+        int cancel_id = wxID_CANCEL;
+        add_btn(&m_cancel_btn, cancel_id, "", Action::Undef, _L("Cancel"), false);
+        m_cancel_btn->SetId(wxID_CANCEL);
+    }
 
     if (dependent_presets != nullptr) {
         const wxString previous_profile = from_u8(dependent_presets->get_edited_preset().name);
@@ -1330,6 +1272,8 @@ void UnsavedChangesDialog::build(Preset::Type type, PresetCollection *dependent_
         m_scrolledWindow->SetMinSize(wxSize(fitted_width + scrollbar_w, UNSAVE_CHANGE_DIALOG_SCROLL_WINDOW_SIZE.y));
         m_action_line->SetMinSize(wxSize(fitted_width, -1));
         m_action_line->Wrap(fitted_width);
+    } else if (m_process_transfer) {
+        update_list();
     } else {
         update(type, dependent_presets, new_selected_preset, header);
     }
@@ -1640,6 +1584,7 @@ void UnsavedChangesDialog::update_list(SyncExtruderParams *params)
 
     std::stable_sort(m_presetitems.begin(), m_presetitems.end(),
                      [&ext_anchor](const PresetItem &a, const PresetItem &b) {
+                         if (a.saved_difference != b.saved_difference) return !a.saved_difference;
                          const int ra = preset_type_rank(a.type), rb = preset_type_rank(b.type);
                          if (ra != rb) return ra < rb;
                          const int sa = a.extruder_id > 0 ? ext_anchor.at(a.type) : a.order;
@@ -1655,12 +1600,14 @@ void UnsavedChangesDialog::update_list(SyncExtruderParams *params)
     };
 
     // A width of wxDefaultCoord keeps the label's natural width, which the sync dialog's fitted columns use.
-    auto make_label = [](wxWindow *parent, const wxString &text, const wxFont &font, int width, const wxColour &colour,
+    auto make_label = [this](wxWindow *parent, const wxString &text, const wxFont &font, int width, const wxColour &colour,
                          const wxString &tooltip = wxString(), long style = wxST_ELLIPSIZE_END) {
         const bool natural = width == wxDefaultCoord;
         auto t = new wxStaticText(parent, wxID_ANY, text, wxDefaultPosition, natural ? wxDefaultSize : wxSize(std::max(0, width), -1), style);
         t->SetFont(font);
         t->SetForegroundColour(colour);
+        if (m_process_transfer)
+            m_process_transfer->labels.push_back(t);
         t->SetToolTip(tooltip.IsEmpty() && !natural && t->GetTextExtent(text).GetWidth() > width ? text : tooltip);
         return t;
     };
@@ -1678,7 +1625,7 @@ void UnsavedChangesDialog::update_list(SyncExtruderParams *params)
     // The label width of a line, or the natural one in the sync dialog.
     auto label_width = [params](int width) { return params ? wxDefaultCoord : width; };
 
-    auto make_value_col = [&](wxWindow *parent, wxString value, bool modified, bool may_clip) {
+    auto make_value_col = [&](wxWindow *parent, wxString value, bool modified, bool may_clip, wxStaticText **value_label = nullptr) {
         auto panel = new wxPanel(parent, wxID_ANY, wxDefaultPosition, wxSize(UNSAVE_CHANGE_DIALOG_VALUE_WIDTH, -1), wxTAB_TRAVERSAL);
         auto sizer = new wxBoxSizer(wxVERTICAL);
         // Before flattening, so g-code newlines survive in the tooltip.
@@ -1689,6 +1636,7 @@ void UnsavedChangesDialog::update_list(SyncExtruderParams *params)
         auto text = make_label(panel, value, ::Label::Body_13, UNSAVE_CHANGE_DIALOG_VALUE_TEXT_WIDTH,
                                modified ? wxGetApp().get_label_clr_modified() : GREY700, tooltip,
                                wxST_ELLIPSIZE_END | wxALIGN_CENTRE_HORIZONTAL);
+        if (value_label) *value_label = text;
         sizer->Add(text, 0, wxALIGN_CENTER | wxLEFT | wxRIGHT, 5);
         panel->SetSizer(sizer);
         panel->Layout();
@@ -1705,10 +1653,12 @@ void UnsavedChangesDialog::update_list(SyncExtruderParams *params)
 
     // Other preset types get no header, and so no box.
     static constexpr size_t no_box = size_t(-1);
-    auto emit_type_header = [&](Preset::Type type) -> size_t {
+    auto emit_type_header = [&](Preset::Type type, bool saved_difference) -> size_t {
         wxString label;
         switch (type) {
-        case Preset::TYPE_PRINT:    label = _L("Process settings"); break;
+        case Preset::TYPE_PRINT:
+            label = m_process_transfer ? (saved_difference ? _L("Differences from target profile") : _L("Unsaved changes")) : _L("Process settings");
+            break;
         case Preset::TYPE_FILAMENT: label = _L("Material settings"); break;
         case Preset::TYPE_PRINTER:  label = _L("Printer settings"); break;
         default: return no_box;
@@ -1774,7 +1724,9 @@ void UnsavedChangesDialog::update_list(SyncExtruderParams *params)
             if (data.opt_key == "extruders_count")
                 check->Hide();
             else {
-                check->SetValue(true);
+                check->SetValue(!m_process_transfer || m_process_transfer->checked.count(data.opt_key) != 0);
+                if (m_process_transfer)
+                    check->SetName(from_u8(data.opt_key));
                 check->Bind(wxEVT_TOGGLEBUTTON, [this](wxCommandEvent &e) { update_all_checks(); e.Skip(); });
                 m_option_checks.emplace_back(check, data.type, data.opt_key);
                 for (size_t k : {type_all, category_all, group_all})
@@ -1842,7 +1794,10 @@ void UnsavedChangesDialog::update_list(SyncExtruderParams *params)
                 sizer->Add(cell, 0, wxALIGN_CENTER, 0);
             }
         } else {
-            sizer->Add(make_value_col(panel, data.old_value, false, data.has_icon), 0, wxALIGN_CENTER, 0);
+            wxStaticText *incoming = nullptr;
+            sizer->Add(make_value_col(panel, data.old_value, false, data.has_icon, &incoming), 0, wxALIGN_CENTER, 0);
+            if (m_process_transfer)
+                m_process_transfer->values.emplace_back(std::get<0>(m_option_checks.back()), incoming);
             sizer->Add(make_value_col(panel, data.new_value, false, data.has_icon), 0, wxALIGN_CENTER, 0);
         }
 
@@ -1851,7 +1806,7 @@ void UnsavedChangesDialog::update_list(SyncExtruderParams *params)
 
     // Group by key, not adjacency: per-variant tags make one category recur at non-adjacent tab slots, so a walk that
     // starts a section whenever the name changes would duplicate it.
-    struct Section { Preset::Type type; wxString name; std::vector<wxString> group_keys; };
+    struct Section { Preset::Type type; bool saved_difference; wxString name; std::vector<wxString> group_keys; };
     std::map<wxString, Section>                 sections;       // cat_key -> section
     std::vector<wxString>                       section_order;  // cat_keys in first-encounter order
     std::map<wxString, std::vector<PresetItem>> rows_by_group;  // grp_key -> its rows, in tab order
@@ -1860,7 +1815,7 @@ void UnsavedChangesDialog::update_list(SyncExtruderParams *params)
         const wxString gkey = preset_item_grp_key(pi);
         auto section = sections.try_emplace(ckey);
         if (section.second) {
-            section.first->second = {pi.type, pi.category_name, {}};
+            section.first->second = {pi.type, pi.saved_difference, pi.category_name, {}};
             section_order.push_back(ckey);
         }
         auto group = rows_by_group.try_emplace(gkey);
@@ -1869,14 +1824,16 @@ void UnsavedChangesDialog::update_list(SyncExtruderParams *params)
         group.first->second.push_back(pi);
     }
 
+    bool shown_saved = false;
     Preset::Type shown_type = Preset::TYPE_INVALID;
     size_t       type_all   = 0;
     for (const wxString &ckey : section_order) {
         const Section &section = sections.at(ckey);
         // The sync dialog copies within one tab, so it needs no type header.
-        if (section.type != shown_type && !params) {
+        if ((section.type != shown_type || section.saved_difference != shown_saved) && !params) {
             shown_type = section.type;
-            type_all   = emit_type_header(section.type);
+            shown_saved = section.saved_difference;
+            type_all   = emit_type_header(section.type, shown_saved);
         }
         const size_t category_all = emit_category(section.name);
         for (const wxString &gkey : section.group_keys) {
@@ -1888,6 +1845,10 @@ void UnsavedChangesDialog::update_list(SyncExtruderParams *params)
     }
 
     m_scrolledWindow->SetSizer(m_listsizer);
+    if (m_process_transfer) {
+        const int rows_height = m_listsizer->CalcMin().y;
+        m_scrolledWindow->SetMinSize(wxSize(m_content_width, std::min(rows_height, UNSAVE_CHANGE_DIALOG_SCROLL_WINDOW_SIZE.y)));
+    }
     m_scrolledWindow->Layout();
     Layout();
     Fit();
@@ -1961,6 +1922,8 @@ void UnsavedChangesDialog::update_all_checks()
         all->SetValue(!cells.empty() && checked == cells.size());
         all->SetHalfChecked(checked > 0 && checked < cells.size());
     }
+    if (m_process_transfer)
+        update_transfer_checks();
 }
 
 // The dirty-options and process-transfer trees use the same names for the same nozzle.
@@ -2142,6 +2105,10 @@ void UnsavedChangesDialog::on_dpi_changed(const wxRect& suggested_rect)
 
 void UnsavedChangesDialog::on_sys_color_changed()
 {
+    if (m_process_transfer && m_transfer_btn) {
+        wxGetApp().UpdateDlgDarkUI(this);
+        update_transfer_checks();
+    }
     //for (auto btn : { m_save_btn, m_transfer_btn, m_discard_btn } )
         //btn->msw_rescale();
     // msw_rescale updates just icons, so use it
@@ -2814,24 +2781,6 @@ std::string DiffPresetDialog::get_right_preset_name(Preset::Type type)
     return Preset::remove_suffix_modified(get_selection(cb));
 }
 
-static const std::string transfer_group_unsaved{"unsaved"};
-static const std::string transfer_group_system_defaults{"system_defaults"};
-static std::string preset_identity_from_config(Preset::Type type, const DynamicPrintConfig &config)
-{
-    if (type == Preset::TYPE_PRINTER) {
-        if (const auto *option = config.option<ConfigOptionString>("printer_settings_id"); option != nullptr)
-            return option->value;
-    } else if (type == Preset::TYPE_PRINT) {
-        if (const auto *option = config.option<ConfigOptionString>("print_settings_id"); option != nullptr)
-            return option->value;
-    } else if (type == Preset::TYPE_FILAMENT) {
-        if (const auto *option = config.option<ConfigOptionStrings>("filament_settings_id"); option != nullptr && !option->values.empty())
-            return option->values.front();
-    }
-
-    return {};
-}
-
 static wxString transfer_preset_origin_label(TransferPresetOrigin origin)
 {
     switch (origin) {
@@ -2865,372 +2814,184 @@ static wxString transfer_identity_label(const std::string& name, const Preset* p
     return dirty ? format_wxstr(_L("* %1% (%2%)"), label, source) : format_wxstr(_L("%1% (%2%)"), label, source);
 }
 
-struct TransferTreeCategory
+UnsavedChangesDialog::UnsavedChangesDialog(MainFrame *parent, const PresetCollection &targets, const std::string &source_name,
+                                           const std::string &target_name, const ProcessSettingsMerger::TransferSourceSettings &source,
+                                           const wxString &project_file, bool skip_nozzle_options)
+    : DPIDialog(parent, wxID_ANY, _L("Transfer or discard changes"), wxDefaultPosition, wxDefaultSize, wxDEFAULT_DIALOG_STYLE)
 {
-    int      order;
-    wxString label;
-    wxString icon_key;
-};
-
-static TransferTreeCategory transfer_tree_category_for(const Search::Option& option, bool found_option)
-{
-    if (!found_option)
-        return {5, _L("Others"), "Others"};
-
-    if (option.category == L"Quality")
-        return {0, _L("Quality"), "Quality"};
-    if (option.category == L"Strength")
-        return {1, _L("Strength"), "Strength"};
-    if (option.category == L"Speed")
-        return {2, _L("Speed"), "Speed"};
-    if (option.category == L"Support")
-        return {3, _L("Support"), "Support"};
-    if (option.category == L"Multimaterial")
-        return {4, _L("Multimaterial"), "Multimaterial"};
-
-    return {5, _L("Others"), "Others"};
-}
-
-ProcessTransferDialog::ProcessTransferDialog(MainFrame* parent, const PresetBundle& target, const std::string& source_name,
-                                           const std::string& target_name, const ProcessSettingsMerger::TransferSourceSettings& source,
-                                           const wxString& project_file, bool no_transfer_variant)
-    : DPIDialog(parent, wxID_ANY, _L("Transfer settings"), wxDefaultPosition, wxDefaultSize, wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER),
-      m_target(target), m_initial_source(source_name), m_source(source), m_no_transfer_variant(no_transfer_variant)
-{
-    const int gap = FromDIP(6);
-    auto* layout = new wxBoxSizer(wxVERTICAL);
-    auto* grid = new wxFlexGridSizer(4, gap, gap);
-    grid->AddGrowableCol(1);
-    grid->AddGrowableCol(3);
-    grid->AddSpacer(1);
-    auto add_heading = [&](const wxString& heading) {
-        auto* label = new wxStaticText(this, wxID_ANY, heading);
-        label->SetFont(GetFont().Bold());
-        grid->Add(label);
-        return label;
-    };
-    m_source_heading = add_heading(_L("Source"));
-    grid->AddSpacer(1);
-    add_heading(_L("Target"));
-    auto identity_label = [&](const wxString& text) {
-        auto* label = new wxStaticText(this, wxID_ANY, wxEmptyString, wxDefaultPosition, wxDefaultSize, wxST_ELLIPSIZE_END);
-        label->SetLabelText(text);
-        label->SetToolTip(text);
-        label->SetMinSize(wxSize(12 * em_unit(), -1));
-        return label;
-    };
-    const PresetBundle& current = *wxGetApp().preset_bundle;
-    const bool has_project = !project_file.empty();
-    auto add_identity = [&](Preset::Type type, const wxString& title, const PresetCollection& from, const PresetCollection& to) {
-        grid->Add(new wxStaticText(this, wxID_ANY, title), 0, wxALIGN_CENTER_VERTICAL);
-        auto name_for = [type](const Preset& preset) {
-            std::string name = preset_identity_from_config(type, preset.config);
-            return name.empty() ? preset.name : name;
-        };
-        const Preset& saved = from.get_saved_preset();
-        const Preset& edited = from.get_edited_preset();
-        const std::string name = name_for(edited);
-        const Preset* stored = from.find_preset(name, false, true);
-        const bool dirty = configs_differ(saved.config, edited.config);
-        m_other_unsaved |= dirty;
-        grid->Add(identity_label(transfer_identity_label(name, stored, has_project, &saved.config, dirty)), 1, wxEXPAND);
-        const Preset& selected = to.get_selected_preset();
-        const std::string target_id = name_for(selected);
-        const Preset* target_stored = to.find_preset(target_id, false, true);
-        const bool same = transfer_preset_identities_equal(stored ? stored->name : name, target_stored ? target_stored->name : target_id);
-        grid->Add(new wxStaticText(this, wxID_ANY, same ? L"=" : L"\u2260"), 0, wxALIGN_CENTER);
-        grid->Add(identity_label(transfer_identity_label(target_id, target_stored ? target_stored : &selected)), 1, wxEXPAND);
-    };
-    add_identity(Preset::TYPE_PRINTER, _L("Printer"), current.printers, target.printers);
-    add_identity(Preset::TYPE_FILAMENT, _L("Filament"), current.filaments, target.filaments);
-
-    grid->Add(new wxStaticText(this, wxID_ANY, _L("Process")), 0, wxALIGN_CENTER_VERTICAL);
-    auto* source_row = new wxBoxSizer(wxHORIZONTAL);
-    m_source_label = identity_label(transfer_identity_label(source_name, current.prints.find_preset(source_name, false, true),
-                                                           has_project, &source.saved_settings, configs_differ(source.saved_settings, source.edited_settings)));
-    source_row->Add(m_source_label, 1, wxALIGN_CENTER_VERTICAL);
-    auto* change = new wxButton(this, wxID_ANY, _L("Change source"), wxDefaultPosition, wxDefaultSize, wxBU_EXACTFIT);
-    source_row->Add(change, 0, wxLEFT, gap);
-    auto make_choice = [&](const PresetCollection& collection, const std::string& selected,
-                           std::vector<std::string>& names, bool initial_source) {
-        auto* choice = new wxChoice(this, wxID_ANY);
-        for (const Preset& preset : collection.get_presets()) {
-            if (preset.name != selected && (!preset.is_visible || !preset.is_compatible))
-                continue;
-            names.push_back(preset.name);
-            choice->Append(initial_source && preset.name == selected ? m_source_label->GetLabelText() :
-                           transfer_identity_label(preset.name, &preset));
-        }
-        auto it = std::find(names.begin(), names.end(), selected);
-        if (it == names.end()) {
-            choice->Append(initial_source ? m_source_label->GetLabelText() : from_u8(selected));
-            names.push_back(selected);
-            choice->SetSelection(static_cast<int>(names.size() - 1));
-        } else
-            choice->SetSelection(static_cast<int>(it - names.begin()));
-        choice->SetMinSize(wxSize(17 * em_unit(), -1));
-        return choice;
-    };
-    m_source_choice = make_choice(current.prints, source_name, m_sources, true);
-    m_source_choice->Hide();
-    source_row->Add(m_source_choice, 1, wxEXPAND);
-    grid->Add(source_row, 1, wxEXPAND);
-    m_process_relation = new wxStaticText(this, wxID_ANY, wxEmptyString);
-    grid->Add(m_process_relation, 0, wxALIGN_CENTER);
-    m_target_choice = make_choice(target.prints, target_name, m_targets, false);
-    grid->Add(m_target_choice, 1, wxEXPAND);
-    change->Bind(wxEVT_BUTTON, [this, change](wxCommandEvent&) {
-        change->Hide();
-        m_source_label->Hide();
-        m_source_choice->Show();
-        Layout();
-        m_source_choice->SetFocus();
-    });
-    m_source_choice->Bind(wxEVT_CHOICE, [this](wxCommandEvent&) { update_pair(); });
-    m_target_choice->Bind(wxEVT_CHOICE, [this](wxCommandEvent&) { update_pair(); });
-    if (has_project) {
-        grid->Add(new wxStaticText(this, wxID_ANY, _L("Project file")));
-        grid->Add(identity_label(project_file), 1, wxEXPAND);
-        grid->AddSpacer(1);
-        grid->AddSpacer(1);
-    }
-    layout->Add(grid, 0, wxEXPAND | wxALL, gap * 2);
-    m_legend = new wxStaticText(this, wxID_ANY, _L("* Unsaved changes in the current application"));
-    layout->Add(m_legend, 0, wxLEFT | wxRIGHT | wxBOTTOM, gap * 2);
-
-    m_tree = new DiffViewCtrl(this, wxDefaultSize);
-    m_tree->AppendToggleColumn_(L"\u2714", DiffModel::colToggle, wxLinux ? 6 : 4);
-    m_tree->AppendBmpTextColumn(_L("Settings"), DiffModel::colIconText, 24, true);
-    m_tree->AppendBmpTextColumn(_L("Transfer Value"), DiffModel::colOldValue, 11, false, false);
-    m_tree->AppendBmpTextColumn(_L("Target Preset Value"), DiffModel::colNewValue, 12, false, false);
-    layout->Add(m_tree, 1, wxEXPAND | wxLEFT | wxRIGHT, gap * 2);
-    m_info = new wxStaticText(this, wxID_ANY, wxEmptyString);
-    layout->Add(m_info, 0, wxLEFT | wxRIGHT, gap * 2);
-
-    auto* options = new wxBoxSizer(wxHORIZONTAL);
-    m_show_differences = new wxCheckBox(this, wxID_ANY, _L("Show differences from target profile"));
-    options->Add(m_show_differences, 0, wxALIGN_CENTER_VERTICAL);
-    m_hidden_count = new wxStaticText(this, wxID_ANY, wxEmptyString);
-    options->Add(m_hidden_count, 0, wxLEFT | wxALIGN_CENTER_VERTICAL, gap);
-    layout->Add(options, 0, wxALL, gap * 2);
-    m_show_differences->Bind(wxEVT_CHECKBOX, [this](wxCommandEvent&) { show_differences(); });
-    m_warning = new wxStaticText(this, wxID_ANY, wxEmptyString, wxDefaultPosition, wxDefaultSize, wxST_NO_AUTORESIZE);
-    layout->Add(m_warning, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, gap * 2);
-    auto* buttons = new DialogButtons(this, {L("Save"), "OK", "Cancel"});
-    m_save = buttons->GetButtonFromID(wxID_SAVE);
-    m_save->Show(current.prints.current_is_dirty());
-    m_save->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { EndModal(wxID_SAVE); });
-    buttons->GetOK()->SetLabel(_L("Transfer"));
-    buttons->GetOK()->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { EndModal(wxID_OK); });
-    buttons->GetCANCEL()->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { EndModal(wxID_CANCEL); });
-    layout->Add(buttons, 0, wxEXPAND);
-    m_tree->Hide();
-    m_warning->Hide();
-    SetSizerAndFit(layout);
-    update_pair();
+    const PresetCollection &prints = wxGetApp().preset_bundle->prints;
+    const bool dirty = configs_differ(source.saved_settings, source.edited_settings);
+    const auto label = transfer_identity_label(source_name, prints.find_preset(source_name, false, true),
+                                               !project_file.empty(), &source.saved_settings, dirty);
+    m_process_transfer.emplace(ProcessTransfer{source, targets, target_name, label, project_file, skip_nozzle_options});
+    m_buttons = ActionButtons::TRANSFER;
+    if (dirty)
+        m_buttons |= ActionButtons::SAVE;
+    build(Preset::TYPE_PRINT, nullptr, {});
     on_sys_color_changed();
     CentreOnParent();
 }
 
-const std::string& ProcessTransferDialog::selected_transfer_source_profile_name() const
+void UnsavedChangesDialog::build_transfer_controls(wxBoxSizer *layout)
 {
-    return m_sources[m_source_choice->GetSelection()];
+    auto &transfer = *m_process_transfer;
+    m_action_line->SetLabelText(format_wxstr(_L("Source process: %1%"), transfer.source_label));
+    m_action_line->Wrap(m_content_width);
+    auto add = [&](wxWindow *control) { layout->Add(control, 0, wxEXPAND | wxLEFT | wxRIGHT, FromDIP(20)); };
+    if (!transfer.project_file.empty())
+        add(new wxStaticText(this, wxID_ANY, format_wxstr(_L("Project file: %1%"), transfer.project_file)));
+    add(new wxStaticText(this, wxID_ANY, _L("Target process profile")));
+    auto *choice = new ::ComboBox(this, wxID_ANY, wxEmptyString, wxDefaultPosition, wxDefaultSize, 0, nullptr, wxCB_READONLY);
+    choice->SetName("target_process");
+    for (const Preset &preset : transfer.targets.get_presets())
+        if (preset.is_compatible && preset.is_visible)
+            choice->Append(from_u8(preset.name));
+    choice->SetStringSelection(from_u8(transfer.target_name));
+    choice->Bind(wxEVT_COMBOBOX, [this, choice](wxCommandEvent &) {
+        m_process_transfer->target_name = into_u8(choice->GetStringSelection());
+        collect_transfer_rows(true);
+        refresh_transfer_rows();
+    });
+    add(choice);
+    layout->AddSpacer(FromDIP(6));
+    transfer.show_differences = new LabeledCheckBox(this, _L("Show differences from target profile"));
+    transfer.show_differences->Bind(wxEVT_CHECKBOX, [this](wxCommandEvent &event) {
+        m_process_transfer->show_saved = event.IsChecked();
+        collect_transfer_rows(false);
+        refresh_transfer_rows();
+    });
+    add(transfer.show_differences);
+    transfer.status = new wxStaticText(this, wxID_ANY, wxEmptyString);
+    transfer.warning = new wxStaticText(this, wxID_ANY, wxEmptyString);
+    add(transfer.status);
+    add(transfer.warning);
 }
 
-const std::string& ProcessTransferDialog::selected_transfer_target_profile_name() const
+void UnsavedChangesDialog::collect_transfer_rows(bool reset)
 {
-    return m_targets[m_target_choice->GetSelection()];
-}
-
-ProcessSettingsMerger::TransferSelection ProcessTransferDialog::selected_transfer_options() const
-{
-    return {m_tree->options(Preset::TYPE_PRINT, transfer_group_unsaved, true),
-            m_tree->options(Preset::TYPE_PRINT, transfer_group_system_defaults, true)};
-}
-
-void ProcessTransferDialog::update_pair()
-{
-    const bool initial = selected_transfer_source_profile_name() == m_initial_source;
-    const PresetCollection& prints = wxGetApp().preset_bundle->prints;
-    const Preset* other = initial ? nullptr : prints.find_preset(selected_transfer_source_profile_name(), false, true);
-    m_saved = initial ? &m_source.saved_settings : (other ? &other->config : nullptr);
-    m_target_preset = m_target.prints.find_preset(selected_transfer_target_profile_name(), false);
-    m_tree->Clear();
-    m_optional_root = {};
-    m_settings = {};
-    m_source_choice->SetToolTip(m_source_choice->GetStringSelection());
-    m_target_choice->SetToolTip(m_target_choice->GetStringSelection());
-    m_process_relation->SetLabel(transfer_preset_identities_equal(selected_transfer_source_profile_name(), selected_transfer_target_profile_name()) ?
-                                     L"=" : L"\u2260");
-    m_save->Enable(initial);
-    m_legend->Show(m_other_unsaved || (initial && configs_differ(m_source.saved_settings, m_source.edited_settings)));
-    if (m_saved && m_target_preset) {
-        const auto& edited = initial ? m_source.edited_settings : *m_saved;
-        m_settings = ProcessSettingsMerger::transferable_settings(*m_saved, edited, nullptr, &m_target_preset->config, m_no_transfer_variant);
-        append_group(transfer_group_unsaved, _L("Unsaved changes"), true, m_settings.unsaved_options, edited);
+    auto &t = *m_process_transfer;
+    const Preset *target = t.targets.find_preset(t.target_name, false);
+    m_presetitems.clear();
+    if (!target)
+        return;
+    if (reset) {
+        t.differences = ProcessSettingsMerger::transferable_settings(t.source.saved_settings, t.source.edited_settings, nullptr,
+                                                                   &target->config, t.skip_nozzle_options);
+        t.checked = {t.differences.unsaved_options.begin(), t.differences.unsaved_options.end()};
+        t.show_saved = t.differences.unsaved_options.empty();
     }
-    m_warning->Show(m_settings.omitted_nozzle_options);
-    show_differences();
+    auto &index = wxGetApp().sidebar().settings_index();
+    index.sort_options_by_key();
+    auto append = [&](const ProcessSettingsMerger::OptionKeys &keys, const DynamicPrintConfig &config, bool saved) {
+        const ExtruderRowLabels nozzles(Preset::TYPE_PRINT, config, keys);
+        for (const auto &key : keys) {
+            const std::string base = get_pure_opt_key(key);
+            int variant = 0;
+            auto opt = index.get_option(key, Preset::TYPE_PRINT, variant);
+            if (get_pure_opt_key(opt.opt_key()) != base)
+                opt = index.get_option(key, get_full_label(key, config), Preset::TYPE_PRINT);
+            const bool found = get_pure_opt_key(opt.opt_key()) == base;
+            wxString label = found ? wxString(opt.label_local) : from_u8(key);
+            const auto hash = key.find('#');
+            if (hash != std::string::npos && print_options_with_variant.count(base)) {
+                const auto row = nozzles.row(key, std::atoi(key.c_str() + hash + 1));
+                if (!row.nozzle.empty())
+                    label = format_wxstr(_L("%1% (%2%)"), label, row.nozzle);
+            }
+            PresetItem item{Preset::TYPE_PRINT, key, found ? wxString(opt.category_local) : _L("Others"),
+                            found ? wxString(opt.group_local) : _L("Settings"), label,
+                            get_string_value(key, config), get_string_value(key, target->config)};
+            item.saved_difference = saved;
+            item.has_icon = value_clips(item.old_value) || value_clips(item.new_value);
+            m_presetitems.push_back(std::move(item));
+        }
+    };
+    append(t.differences.unsaved_options, t.source.edited_settings, false);
+    if (t.show_saved)
+        append(t.differences.system_default_options, t.source.saved_settings, true);
+    index.sort_options_by_label();
 }
 
-void ProcessTransferDialog::show_differences()
+void UnsavedChangesDialog::refresh_transfer_rows()
 {
-    const bool available = !m_settings.system_default_options.empty();
-    const bool show = available && m_show_differences->GetValue();
-    m_show_differences->Enable(available);
-    if (show && !m_optional_root.IsOk())
-        m_optional_root = append_group(transfer_group_system_defaults, _L("Differences from target profile"), false,
-                                       m_settings.system_default_options, *m_saved);
-    else if (m_optional_root.IsOk())
-        m_tree->model->ShowPreset(m_optional_root, show);
-    const auto count = !show ? m_tree->options(Preset::TYPE_PRINT, transfer_group_system_defaults, true).size() : 0;
-    if (count)
-        m_hidden_count->SetLabel(format_wxstr(_L_PLURAL("%1% hidden setting selected", "%1% hidden settings selected", count), count));
-    m_hidden_count->Show(count != 0);
-    const bool rows = show || !m_settings.unsaved_options.empty();
-    m_tree->Show(rows);
-    if (!rows) {
-        m_info->SetLabel(available ? _L("Show differences from the target profile to choose settings to transfer.") :
-                                     _L("No setting differences to transfer for the selected target profile."));
-    }
-    m_info->Show(!rows);
-    fit_content();
-}
-
-void ProcessTransferDialog::fit_content()
-{
-    const wxSize screen = wxDisplay(GetParent()).GetClientArea().GetSize();
-    const int em = em_unit();
-    const int width = std::min(55 * em, screen.x - FromDIP(48));
-    // Count expanded category and group rows too, so the first edited values are visible on opening.
-    wxDataViewItemArray visible;
-    m_tree->model->GetChildren(wxDataViewItem(), visible);
-    const int row_height = std::max(m_tree->GetCharHeight() + FromDIP(8), FromDIP(24));
-    const int max_height = screen.y / 2;
-    for (size_t i = 0; i < visible.size() && static_cast<int>(visible.size()) * row_height < max_height; ++i) {
-        const wxDataViewItem item = visible[i];
-        if (m_tree->IsExpanded(item))
-            m_tree->model->GetChildren(item, visible);
-    }
-    const int height = std::min((static_cast<int>(visible.size()) + 1) * row_height + FromDIP(4), max_height);
-    m_tree->SetMinSize(wxSize(width, height));
-    m_warning->SetLabel(_L("Switching to a printer with different extruder types or numbers will discard or reset changes to extruder or multi-nozzle-related parameters."));
-    m_warning->Wrap(width);
-    m_warning->SetMinSize(wxSize(width, -1));
-    SetMinClientSize(wxSize(width + FromDIP(24), -1));
-    Fit();
-    Layout();
-}
-
-void ProcessTransferDialog::on_dpi_changed(const wxRect&)
-{
-    m_tree->Rescale(em_unit());
-    fit_content();
-}
-
-void ProcessTransferDialog::on_sys_color_changed()
-{
+    Freeze();
+    m_scrolledWindow->SetSizer(nullptr);
+    m_scrolledWindow->DestroyChildren();
+    m_process_transfer->values.clear();
+    m_process_transfer->labels.clear();
+    m_all_checks.resize(1);
+    m_all_checks.front().second.clear();
+    m_option_checks.clear();
+    update_list();
+    for (const auto &option : m_option_checks)
+        m_all_checks.front().second.push_back(std::get<0>(option));
+    for (const auto &[box, cells] : m_all_checks)
+        box->Show(cells.size() > 1);
     wxGetApp().UpdateDlgDarkUI(this);
-    const wxColour incoming = transfer_colour();
-    m_source_heading->SetForegroundColour(incoming);
-    m_source_label->SetForegroundColour(incoming);
-    m_hidden_count->SetForegroundColour(incoming);
-    m_tree->Rescale();
+    update_all_checks();
+    m_scrolledWindow->FitInside();
+    m_scrolledWindow->Scroll(0, 0);
+    GetSizer()->SetSizeHints(this);
+    Layout();
+    Fit();
+    const wxRect area = wxDisplay(this).GetClientArea();
+    const wxPoint pos = GetPosition();
+    Move(std::max(area.x, std::min(pos.x, area.GetRight() - GetSize().x + 1)),
+         std::max(area.y, std::min(pos.y, area.GetBottom() - GetSize().y + 1)));
+    Thaw();
     Refresh();
 }
 
-wxDataViewItem ProcessTransferDialog::append_group(const std::string& group_id, const wxString& root_label, bool checked,
-                                                  const ProcessSettingsMerger::OptionKeys& option_keys, const DynamicPrintConfig& source_config)
+void UnsavedChangesDialog::update_transfer_checks()
 {
-    if (option_keys.empty())
-        return {};
-    Search::SettingsIndex& index = wxGetApp().sidebar().settings_index();
-    index.sort_options_by_key();
-    const std::map<wxString, std::string>& category_icon_map = wxGetApp().get_tab(Preset::TYPE_PRINT)->get_category_icon_map();
-    auto get_category_icon = [&category_icon_map](const wxString& key) {
-        auto it = category_icon_map.find(key);
-        return it != category_icon_map.end() ? it->second : std::string();
-    };
-
-    struct TransferTreeRow
-    {
-        std::string opt_key;
-        int         category_order;
-        wxString    category;
-        wxString    group;
-        wxString    label;
-        wxString    source_value;
-        wxString    target_value;
-        std::string icon;
-    };
-
-    std::vector<TransferTreeRow> rows;
-    rows.reserve(option_keys.size());
-    const ExtruderRowLabels nozzle_labels(Preset::TYPE_PRINT, source_config, option_keys);
-
-    for (const std::string& opt_key : option_keys) {
-        const std::string lookup_key = get_pure_opt_key(opt_key);
-        int            variant_index = 0;
-        Search::Option option        = index.get_option(opt_key, Preset::TYPE_PRINT, variant_index);
-        if (get_pure_opt_key(option.opt_key()) != lookup_key)
-            option = index.get_option(opt_key, get_full_label(opt_key, source_config), Preset::TYPE_PRINT);
-        const bool found_option = get_pure_opt_key(option.opt_key()) == lookup_key;
-        const TransferTreeCategory tree_category = transfer_tree_category_for(option, found_option);
-
-        const wxString group = found_option && !wxString(option.group_local).IsEmpty() ? wxString(option.group_local) : _L("Settings");
-        wxString label = found_option ? wxString(option.label_local) : from_u8(opt_key);
-        const auto hash = opt_key.find('#');
-        if (hash != std::string::npos && print_options_with_variant.count(lookup_key) != 0) {
-            const auto row = nozzle_labels.row(opt_key, std::atoi(opt_key.c_str() + hash + 1));
-            if (!row.nozzle.empty())
-                label = format_wxstr(_L("%1% (%2%)"), label, row.nozzle);
-        }
-        std::string icon = get_category_icon(tree_category.icon_key);
-        if (icon.empty() && found_option)
-            icon = get_category_icon(option.category);
-
-        rows.push_back({
-            opt_key,
-            tree_category.order,
-            tree_category.label,
-            group,
-            label,
-            get_string_value(opt_key, source_config),
-            get_string_value(opt_key, m_target_preset->config),
-            icon
-        });
+    auto &t = *m_process_transfer;
+    for (const auto &[box, type, key] : m_option_checks) {
+        if (box->GetValue()) t.checked.insert(key);
+        else t.checked.erase(key);
     }
-
-    std::sort(rows.begin(), rows.end(), [](const TransferTreeRow& left, const TransferTreeRow& right) {
-        if (left.category_order != right.category_order)
-            return left.category_order < right.category_order;
-        int cmp = left.group.CmpNoCase(right.group);
-        if (cmp != 0)
-            return cmp < 0;
-        cmp = left.label.CmpNoCase(right.label);
-        if (cmp != 0)
-            return cmp < 0;
-        return left.opt_key < right.opt_key;
-    });
-
-    wxDataViewItem root = m_tree->model->AddPreset(Preset::TYPE_PRINT, root_label, m_target_preset->printer_technology(), group_id, checked);
-    for (const TransferTreeRow& row : rows) {
-        m_tree->Append(
-            row.opt_key,
-            Preset::TYPE_PRINT,
-            row.category,
-            row.group,
-            row.label,
-            row.source_value,
-            row.target_value,
-            row.icon,
-            group_id);
+    const auto incoming = transfer_colour();
+    const auto neutral = wxGetApp().get_label_clr_default();
+    for (auto *label : t.labels)
+        label->SetForegroundColour(neutral);
+    for (const auto &[box, value] : t.values)
+        value->SetForegroundColour(box->GetValue() ? incoming : neutral);
+    m_action_line->SetForegroundColour(incoming);
+    t.show_differences->SetValue(t.show_saved);
+    t.show_differences->Show(!t.differences.system_default_options.empty());
+    const auto &saved = t.differences.system_default_options;
+    const size_t hidden = t.show_saved ? 0 : std::count_if(saved.begin(), saved.end(), [&](const auto &key) { return t.checked.count(key); });
+    wxString status;
+    if (hidden)
+        status = format_wxstr(_L_PLURAL("%1% hidden setting selected", "%1% hidden settings selected", hidden), hidden);
+    else if (t.differences.empty())
+        status = _L("No setting differences to transfer for the selected target profile.");
+    t.status->SetLabel(status);
+    t.status->Show(!status.empty());
+    wxString warning;
+    if (t.differences.omitted_nozzle_options)
+        warning = _L("Settings for incompatible nozzles will keep their target values.");
+    for (const auto &key : t.differences.invalid_options) {
+        if (!warning.empty()) warning += "\n";
+        warning += format_wxstr(_L("%1% is outside its allowed range. The target value will be kept."), from_u8(key));
     }
-    m_tree->Expand(root);
-    index.sort_options_by_label();
-    return root;
+    t.warning->SetLabel(warning);
+    t.warning->Wrap(m_content_width - FromDIP(20));
+    t.warning->SetMinSize(wxSize(-1, t.warning->GetBestSize().y));
+    t.warning->Show(!warning.empty());
+    m_transfer_btn->Enable(!t.checked.empty());
+}
+
+ProcessSettingsMerger::TransferSelection UnsavedChangesDialog::selected_transfer_options() const
+{
+    const auto &t = *m_process_transfer;
+    ProcessSettingsMerger::TransferSelection selected;
+    auto collect = [&](const auto &available, auto &result) {
+        std::copy_if(available.begin(), available.end(), std::back_inserter(result), [&](const auto &key) { return t.checked.count(key); });
+    };
+    collect(t.differences.unsaved_options, selected.unsaved_options);
+    collect(t.differences.system_default_options, selected.system_default_options);
+    return selected;
 }
 
 }
-
-}    // namespace Slic3r::GUI
+} // namespace Slic3r::GUI
