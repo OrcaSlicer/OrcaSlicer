@@ -7,9 +7,11 @@
 Exits 0 when every check passes.
 """
 
+import json
 import os
 import sys
 import tempfile
+import zipfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import orca_mcp  # noqa: E402
@@ -123,6 +125,47 @@ class SettingsTest:
         self.t.equal(f"{label}: the values", {k: values.get(k) for k in want}, want)
 
     # ---- Scenarios ----
+
+    def toolchange_retraction(self):
+        s = "filament toolchange retraction"
+        self.start(s)
+        self.run("settings_set_mode", mode="expert")
+        ordinary = "filament_retraction_length"
+        length = "filament_retract_length_toolchange"
+        extra = "filament_retract_restart_extra_toolchange"
+        self.run("settings_set", type="printer", values={"retract_length_toolchange": 10})
+        self.run("settings_set", type="filament", values={ordinary: 0, length: 7, extra: 0.5})
+
+        def values(kind, keys):
+            items = self.c.call("settings_get", type=kind, keys=keys, include_meta=False)["items"]
+            return {item["key"]: item["value"].split(",")[0] for item in items}
+
+        self.t.equal(f"{s}: stored overrides", values("filament", [ordinary, length, extra]),
+                     {ordinary: "0", length: "7", extra: "0.5"})
+        actions = self.c.call("action_list", include_settings=True,
+                              section="Filament : Setting Overrides : Retraction when switching material")["items"]
+        self.run("action_run", id=next(a["id"] for a in actions if length in a["id"]))
+        _, texts = self.c.call_with_text("widget_list", query="toolchange")
+        lines = "\n".join(texts).splitlines()
+        for key, value in [(length, "7"), (extra, "0.5")]:
+            row = next(line for line in lines if f"option={key}[0]" in line)
+            self.t.check(f"{s}: {key} is editable and shows its override",
+                         "[disabled]" not in row and f'= "{value}"' in row, row)
+
+        self.run("widget_set_value", target={"option": length + "[0]"}, value="0")
+        self.t.equal(f"{s}: editing the toolchange field stores an explicit zero",
+                     values("filament", [ordinary, length, extra]), {ordinary: "0", length: "0", extra: "0.5"})
+        self.t.equal(f"{s}: the printer length stays unchanged", values("printer", ["retract_length_toolchange"]),
+                     {"retract_length_toolchange": "10"})
+
+        self.run("object_add_primitive", shape="cube", silent=True)
+        path = os.path.join(self.folder, "toolchange.3mf")
+        self.run("project_save", path=path)
+        with zipfile.ZipFile(path) as archive:
+            saved = json.loads(archive.read("Metadata/project_settings.config"))
+        self.t.equal(f"{s}: the project file keeps the overrides and the printer length",
+                     [saved[k][0] for k in (ordinary, length, extra, "retract_length_toolchange")],
+                     ["0", "0", "0.5", "10"])
 
     def whole_types(self):
         s = "a type's settings"
@@ -335,7 +378,8 @@ class SettingsTest:
                      (["part", "modifier"], ["extruder", "wall_loops"]))
 
     def run_all(self):
-        for name, scenario in [("a type's settings", self.whole_types),
+        for name, scenario in [("filament toolchange retraction", self.toolchange_retraction),
+                               ("a type's settings", self.whole_types),
                                ("what an object and a region take", self.object_and_region),
                                ("targets and precedence", self.precedence)]:
             self.t.scenario(name, scenario)

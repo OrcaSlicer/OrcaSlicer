@@ -88,7 +88,7 @@ enum class FuzzySkinMode {
     Combined,
 };
 
-// ORCA: direction in which top_surface_expansion grows the top surfaces.
+// ORCA: direction in which top_surface_expansion and bottom_surface_expansion grow their surfaces.
 enum class TopSurfaceExpansionDirection {
     InwardAndOutward,
     Inward,
@@ -131,10 +131,17 @@ enum InfillPattern : int {
     ipCubic, ipAdaptiveCubic, ipQuarterCubic, ipSupportCubic, ipLightning,
     ipHoneycomb, ip3DHoneycomb, ipLateralHoneycomb, ipLateralLattice,
     ipCrossHatch, ipTpmsD, ipTpmsFK, ipGyroid,
-    ipConcentric, ipSpiralInset, ipHilbertCurve, ipArchimedeanChords, ipOctagramSpiral,
+    ipConcentric, ipContourConcentric, ipSpiralInset, ipHilbertCurve, ipArchimedeanChords, ipOctagramSpiral,
     ipSupportBase, ipConcentricInternal,
     ipCount,
 };
+
+// Orca: Surface patterns that the "global fill" options can fill in a single sweep across the holes.
+inline bool is_global_fill_pattern(InfillPattern pattern)
+{
+    return pattern == ipMonotonicLine || pattern == ipRectilinear || pattern == ipAlignedRectilinear ||
+           pattern == ipContourConcentric || pattern == ipArchimedeanChords || pattern == ipOctagramSpiral;
+}
 
 // Orca: Infill patterns that the "separated_infills" option can center on each connected body.
 inline bool is_separable_infill_pattern(InfillPattern pattern)
@@ -1062,7 +1069,9 @@ extern std::set<std::string> filament_dev_options;
 // Orca: a filament_dev_options option holds several values per filament, and how many is up to the
 // filament preset, so one filament's values cannot be replaced in place. This rebuilds each option from
 // filament_configs, one config per filament in slot order, as the filaments' values one after another.
-void set_filament_dev_options(DynamicPrintConfig &config, const std::vector<const DynamicPrintConfig *> &filament_configs);
+// Record the slot boundaries with the values. Keys retained from a project keep their original boundaries.
+void set_filament_dev_options(DynamicPrintConfig &config, const std::vector<const DynamicPrintConfig *> &filament_configs,
+                              const std::set<std::string> &preserve = {});
 
 // Orca: sizes the per-slot mixed-colour metadata options to new_slot_count, keeping the first
 // old_slot_count values; an option the config lacks is created.
@@ -1518,6 +1527,8 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionEnum<InfillPattern>,  bottom_surface_pattern))
     ((ConfigOptionEnum<SurfaceFillOrder>, top_surface_fill_order))
     ((ConfigOptionEnum<SurfaceFillOrder>, bottom_surface_fill_order))
+    ((ConfigOptionBool,                 top_surface_global_fill))
+    ((ConfigOptionBool,                 bottom_surface_global_fill))
     ((ConfigOptionEnum<InfillPattern>, internal_solid_infill_pattern))
     ((ConfigOptionFloatOrPercent,       outer_wall_line_width))
     ((ConfigOptionFloatsNullable,       outer_wall_speed))
@@ -1621,6 +1632,9 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionFloat, top_surface_expansion))
     ((ConfigOptionFloat, top_surface_expansion_margin))
     ((ConfigOptionEnum<TopSurfaceExpansionDirection>, top_surface_expansion_direction))
+    ((ConfigOptionFloat, bottom_surface_expansion))
+    ((ConfigOptionFloat, bottom_surface_expansion_margin))
+    ((ConfigOptionEnum<TopSurfaceExpansionDirection>, bottom_surface_expansion_direction))
     ((ConfigOptionFloatsNullable, top_surface_speed))
     ((ConfigOptionFloatsOrPercentsNullable, top_surface_volumetric_flow))
     //BBS
@@ -1634,6 +1648,7 @@ PRINT_CONFIG_CLASS_DEFINE(
     //SoftFever
     ((ConfigOptionFloatOrPercent,       min_width_top_surface))
     ((ConfigOptionBool,                 only_one_wall_first_layer))
+    ((ConfigOptionBool,                 only_one_wall_bottom))
     ((ConfigOptionFloat,                print_flow_ratio))
     ((ConfigOptionFloatOrPercent,       seam_gap))
     ((ConfigOptionBool,                 role_based_wipe_speed))

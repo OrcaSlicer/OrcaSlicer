@@ -1125,6 +1125,7 @@ void PrintingTaskPanel::reset_printing_value()
 {
     this->set_thumbnail_img(m_thumbnail_placeholder.bmp(), m_thumbnail_placeholder.name());
     this->set_plate_index(-1);
+    update_end_time(NA_STR);
 }
 
 void PrintingTaskPanel::enable_partskip_button(MachineObject* obj, bool enable)
@@ -1237,7 +1238,17 @@ void PrintingTaskPanel::update_left_time(wxString time)
     m_staticText_progress_left->SetLabelText(time);
 }
 
-void PrintingTaskPanel::update_left_time(int mc_left_time)
+void PrintingTaskPanel::update_end_time(const wxString& text)
+{
+    // The text changes length ("14:30", "14:30 +1", "Almost complete"), so only touch the label when it
+    // really changed and let its parent re-layout to make room for it.
+    if (m_staticText_progress_end->GetLabelText() != text) {
+        m_staticText_progress_end->SetLabelText(text);
+        m_staticText_progress_end->GetParent()->Layout();
+    }
+}
+
+void PrintingTaskPanel::update_left_time(int mc_left_time, bool is_printing_finished)
 {
     // update gcode progress
     std::string left_time;
@@ -1257,16 +1268,20 @@ void PrintingTaskPanel::update_left_time(int mc_left_time)
     std::string end_time;
     wxString    end_time_text = NA_STR;
     try {
-        end_time = get_bbl_monitor_end_time_dhm(mc_left_time);
+        end_time = get_bbl_monitor_end_time_dhm(mc_left_time, wxGetApp().app_config->get_bool("use_12h_time_format"));
     } catch (...) {
         ;
     }
-    if (!end_time.empty())
+    if (is_printing_finished)
+        end_time_text = _L("Finished");
+    else if (mc_left_time <= 0)
+        end_time_text = _L("Almost complete");
+    else if (!end_time.empty())
         end_time_text = wxString::Format("%s", end_time);
     else
         end_time_text = NA_STR;
 
-    m_staticText_progress_end->SetLabelText(end_time_text);
+    update_end_time(end_time_text);
 
 }
 
@@ -1467,6 +1482,13 @@ StatusBasePanel::StatusBasePanel(wxWindow *parent, wxWindowID id, const wxPoint 
 
 StatusBasePanel::~StatusBasePanel()
 {
+    // First: destroying this window sends it a last wxEVT_SHOW, which must not reach the custom camera view deleted below.
+    Unbind(wxEVT_SHOW, &StatusBasePanel::on_custom_camera_show_hide, this);
+    if (m_device_page)
+        m_device_page->Unbind(wxEVT_SHOW, &StatusBasePanel::on_custom_camera_show_hide, this);
+    if (m_top_window)
+        m_top_window->Unbind(wxEVT_ICONIZE, &StatusBasePanel::on_custom_camera_iconize, this);
+
     delete m_media_play_ctrl;
 
     if (m_custom_camera_view) {
@@ -1631,6 +1653,14 @@ wxBoxSizer *StatusBasePanel::create_monitoring_page()
     if (const std::string url = CameraPopup::custom_source_url(); !url.empty())
         apply_custom_camera_source(url);
 
+    // As MediaPlayCtrl does for the printer's own stream: hiding this panel or the Device tab unloads the custom page.
+    Bind(wxEVT_SHOW, &StatusBasePanel::on_custom_camera_show_hide, this);
+    if (wxWindow* parent = GetParent(); parent != nullptr && (m_device_page = parent->GetParent()) != nullptr)
+        m_device_page->Bind(wxEVT_SHOW, &StatusBasePanel::on_custom_camera_show_hide, this);
+    // Minimizing the window hides no window, so IsShownOnScreen() stays true and only wxEVT_ICONIZE reports it.
+    if ((m_top_window = dynamic_cast<wxTopLevelWindow*>(wxGetTopLevelParent(this))) != nullptr)
+        m_top_window->Bind(wxEVT_ICONIZE, &StatusBasePanel::on_custom_camera_iconize, this);
+
     return sizer;
 }
 
@@ -1649,6 +1679,7 @@ void StatusBasePanel::sync_custom_camera_source(const std::string& url)
 {
     if (!url.empty() != m_custom_camera_applied)
         apply_custom_camera_source(url);
+    refresh_custom_camera_load();
 }
 
 // The custom page is only loaded while it is on screen, so a hidden view pulls no stream.
@@ -1657,11 +1688,44 @@ void StatusBasePanel::show_custom_camera(const std::string& url)
     const bool show = !url.empty();
     if (show)
         m_media_play_ctrl->StopPlayback();
-    m_custom_camera_view->LoadURL(url.empty() ? wxString("about:blank") : wxString::FromUTF8(url));
+    m_custom_camera_live = show && custom_camera_on_screen();
+    BOOST_LOG_TRIVIAL(info) << "custom camera: " << (m_custom_camera_live ? "page loaded" : show ? "page not loaded while hidden" : "turned off");
+    m_custom_camera_view->LoadURL(m_custom_camera_live ? wxString::FromUTF8(url) : wxString("about:blank"));
     m_custom_camera_view->Show(show);
     m_media_ctrl->Show(!show);
     m_media_play_ctrl->Show(!show);
     Layout();
+}
+
+// Loads the custom page when this panel comes on screen and unloads it when the panel leaves: another tab, another
+// page of the Device tab, or a minimized window.
+void StatusBasePanel::refresh_custom_camera_load()
+{
+    if (!m_custom_camera_applied || !m_custom_camera_view->IsShown())
+        return;
+    const bool live = custom_camera_on_screen();
+    if (live == m_custom_camera_live)
+        return;
+    m_custom_camera_live = live;
+    BOOST_LOG_TRIVIAL(info) << "custom camera: " << (live ? "page loaded, panel on screen" : "page unloaded, panel hidden or window minimized");
+    m_custom_camera_view->LoadURL(live ? wxString::FromUTF8(CameraPopup::custom_source_url()) : wxString("about:blank"));
+}
+
+void StatusBasePanel::on_custom_camera_show_hide(wxShowEvent& event)
+{
+    event.Skip();
+    refresh_custom_camera_load();
+}
+
+void StatusBasePanel::on_custom_camera_iconize(wxIconizeEvent& event)
+{
+    event.Skip();
+    refresh_custom_camera_load();
+}
+
+bool StatusBasePanel::custom_camera_on_screen() const
+{
+    return IsShownOnScreen() && !(m_top_window != nullptr && m_top_window->IsIconized());
 }
 
 void StatusBasePanel::on_camera_switch_toggled(wxMouseEvent& event)
@@ -3293,7 +3357,8 @@ void StatusPanel::update_temp_ctrl(MachineObject *obj)
     }
 
     // support current temp for chamber
-    if (obj->get_printer_series() == PrinterSeries::SERIES_X1)
+    DevConfig* config = obj->GetConfig();
+    if (obj->get_printer_series() == PrinterSeries::SERIES_X1 || config->SupportChamberTempDisplayExplicit())
     {
         m_tempCtrl_chamber->SetCurrTemp(obj->chamber_temp);
     }
@@ -3303,7 +3368,6 @@ void StatusPanel::update_temp_ctrl(MachineObject *obj)
     }
 
     // support edit chamber temp
-    DevConfig* config = obj->GetConfig();
     if (config->SupportChamberEdit())
     {
         m_tempCtrl_chamber->SetReadOnly(false);
@@ -3549,12 +3613,13 @@ void StatusPanel::update_ams(MachineObject *obj)
     }
 
     std::vector<AMSinfo> ext_info;
-    ext_info.clear();
-    for (auto slot : obj->vt_slot) {
-        AMSinfo info;
-        info.parse_ext_info(obj, slot);
-        if (ams_mode == AMSModel::AMS_LITE) info.ext_type = AMSModelOriginType::LITE_EXT;
-        ext_info.push_back(info);
+    if (obj->GetConfig()->SupportExternalSpool()) {
+        for (auto slot : obj->vt_slot) {
+            AMSinfo info;
+            info.parse_ext_info(obj, slot);
+            if (ams_mode == AMSModel::AMS_LITE) info.ext_type = AMSModelOriginType::LITE_EXT;
+            ext_info.push_back(info);
+        }
     }
 
     // must select a current can
@@ -3928,6 +3993,7 @@ void StatusPanel::update_subtask(MachineObject *obj)
             m_project_task_panel->update_stage_value_with_machine(prepare_text, 0, obj);
             m_project_task_panel->update_progress_percent(NA_STR, wxEmptyString);
             m_project_task_panel->update_left_time(NA_STR);
+            m_project_task_panel->update_end_time(NA_STR);
             m_project_task_panel->update_layers_num(true, wxString::Format(_L("Layer: %s"), NA_STR));
             m_project_task_panel->update_subtask_name(wxString::Format("%s", GUI::from_u8(obj->subtask_name)));
 
@@ -3947,7 +4013,7 @@ void StatusPanel::update_subtask(MachineObject *obj)
             }
             m_project_task_panel->enable_partskip_button(obj, true);
             // update printing stage
-            m_project_task_panel->update_left_time(obj->mc_left_time);
+            m_project_task_panel->update_left_time(obj->mc_left_time, obj->is_printing_finished());
             if (obj->subtask_) {
                 m_project_task_panel->update_stage_value_with_machine(obj->get_curr_stage(), obj->subtask_->task_progress, obj);
                 m_project_task_panel->update_progress_percent(wxString::Format("%d", obj->subtask_->task_progress), "%");
