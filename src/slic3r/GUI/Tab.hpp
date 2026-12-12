@@ -56,6 +56,8 @@
 #include "Widgets/CheckBox.hpp" // ORCA
 #include "Widgets/LabeledCheckBox.hpp" // ORCA
 #include "Widgets/ComboBox.hpp"
+#include "SOFIT/SOFIT.hpp"
+#include <wx/textctrl.h>
 
 class TabCtrl;
 class ModeSwitchButton;
@@ -830,6 +832,21 @@ protected:
 class TabFilament : public Tab
 {
 private:
+    SOFIT::Inventory m_sofit_inventory;
+    bool m_sofit_loaded = false;
+    bool m_sofit_committing = false;
+    wxTextCtrl* m_sofit_starting = nullptr;
+    wxTextCtrl* m_sofit_used = nullptr;
+    wxTextCtrl* m_sofit_current = nullptr;
+    std::string m_sofit_printer_key;
+    std::string m_sofit_filament_key;
+    void refresh_sofit(bool force = false);
+    void commit_sofit(bool starting);
+
+public:
+    void refresh_sofit_inventory() { refresh_sofit(true); }
+private:
+
 	ogStaticText*	m_volumetric_speed_description_line {nullptr};
 	ogStaticText*	m_cooling_description_line {nullptr};
 

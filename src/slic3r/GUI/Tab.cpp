@@ -1,5 +1,9 @@
 //#include "slic3r/Utils/Serial.hpp"
 #include "Tab.hpp"
+#include <wx/stattext.h>
+#include <wx/textctrl.h>
+#include <wx/msgdlg.h>
+#include <wx/valnum.h>
 #include "PresetHints.hpp"
 #include "libslic3r/IMEXHelpers.hpp"
 #include "libslic3r/PresetBundle.hpp"
@@ -52,6 +56,7 @@
 #include "libslic3r/Point.hpp"
 #include "slic3r/GUI/SettingsIndex.hpp"
 #include "slic3r/GUI/Operations/Outcome.hpp"
+#include <slic3r/GUI/SOFIT/SOFIT.hpp>
 #include "slic3r/GUI/DeviceCore/DevDefs.h"
 #include <wx/app.h>
 #include <wx/bookctrl.h>
@@ -5278,6 +5283,112 @@ void TabFilament::build()
         line.append_option(optgroup->get_option("nozzle_temperature_range_high", 0));
         optgroup->append_line(line);
 
+        // Inventory is independent of the filament preset. Keep the fields and
+        // captions in a separate panel managed by the option group's layout.
+        Line sofit_line(L("Filament Inventory"),
+            _L("Local inventory for the selected printer and filament preset."));
+        ConfigOptionDef sofit_display_opt;
+        sofit_display_opt.opt_key = "sofit_display_inventory";
+        sofit_display_opt.type = coString;
+        sofit_display_opt.mode = comSimple;
+        sofit_line.append_option(Option(sofit_display_opt, "sofit_display_inventory"));
+        sofit_line.widget = [this](wxWindow* parent) -> wxSizer* {
+            auto* row = new wxBoxSizer(wxHORIZONTAL);
+            auto* panel = new wxPanel(parent, wxID_ANY);
+            panel->SetBackgroundColour(parent->GetBackgroundColour());
+            auto* content = new wxBoxSizer(wxHORIZONTAL);
+            const wxFont font = wxGetApp().normal_font();
+            auto add_field = [panel, content, &font](const wxString& label,
+                                                      const wxString& tooltip,
+                                                      bool editable) -> wxTextCtrl* {
+                auto* column = new wxBoxSizer(wxVERTICAL);
+                auto* caption = new wxStaticText(panel, wxID_ANY, label);
+                caption->SetFont(font);
+                caption->SetToolTip(tooltip);
+                column->Add(caption, 0, wxBOTTOM | wxALIGN_CENTER_HORIZONTAL, panel->FromDIP(3));
+                auto* input = new wxTextCtrl(panel, wxID_ANY, wxEmptyString,
+                    wxDefaultPosition, wxSize(panel->FromDIP(120), -1),
+                    editable ? wxTE_PROCESS_ENTER : wxTE_READONLY);
+                input->SetFont(font);
+                input->SetToolTip(tooltip);
+                column->Add(input, 0, wxALIGN_CENTER_HORIZONTAL);
+                content->Add(column, 0, wxRIGHT, panel->FromDIP(8));
+                return input;
+            };
+            m_sofit_starting = add_field(_L("Starting (g)"),
+                _L("New spool starting weight in grams. Changing it resets Total Used to zero."), true);
+            m_sofit_used = add_field(_L("Total Used (g)"),
+                _L("Total grams used from this spool. Edit to correct inventory manually."), true);
+            m_sofit_current = add_field(_L("Current (g)"),
+                _L("Remaining grams: Starting minus Used. Negative balances appear in red."), false);
+            auto* buttons = new wxBoxSizer(wxVERTICAL);
+            buttons->AddSpacer(panel->FromDIP(3));
+            auto* button_row = new wxBoxSizer(wxHORIZONTAL);
+            content->Add(buttons, 0, wxALIGN_BOTTOM);
+            buttons->Add(button_row, 0, wxALIGN_BOTTOM);
+            auto add_action = [panel, button_row](const wxString& text, const wxString& tip) {
+                auto* button = new wxButton(panel, wxID_ANY, text);
+                button->SetFont(wxGetApp().normal_font());
+                button->SetToolTip(tip);
+                button_row->Add(button, 0, wxRIGHT, panel->FromDIP(5));
+                return button;
+            };
+            auto* clear = add_action(_L("Clear"),
+                _L("Remove inventory for only the selected printer and filament. Requires confirmation."));
+            auto* reset = add_action(_L("Reset"),
+                _L("Delete ALL filament inventory records for EVERY printer and filament. Requires confirmation."));
+            clear->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) {
+                refresh_sofit();
+                if (m_sofit_printer_key.empty() || m_sofit_filament_key.empty()) return;
+                if (!m_sofit_inventory.load()) {
+                    wxMessageBox(_L("Could not reload filament inventory."), _L("Filament Inventory"), wxOK | wxICON_ERROR, this);
+                    return;
+                }
+                const auto record = m_sofit_inventory.get(m_sofit_printer_key, m_sofit_filament_key);
+                if (!record.active() && record.starting == 0.0 && record.used == 0.0) return;
+                if (wxMessageBox(_L("Clear filament inventory for the selected printer and filament?"),
+                         _L("Clear filament inventory"), wxYES_NO | wxICON_WARNING, this) != wxYES) return;
+                if (!m_sofit_inventory.clear(m_sofit_printer_key, m_sofit_filament_key))
+                    wxMessageBox(_L("Could not save the filament inventory change."), _L("Filament Inventory"), wxOK | wxICON_ERROR, this);
+                refresh_sofit(true);
+            });
+            reset->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) {
+                if (wxMessageBox(_L("Delete ALL filament inventory data for every printer and filament?"),
+                         _L("Reset filament inventory"), wxYES_NO | wxICON_WARNING, this) != wxYES) return;
+                if (!m_sofit_inventory.reset_all())
+                    wxMessageBox(_L("Could not save the filament inventory change."), _L("Filament Inventory"), wxOK | wxICON_ERROR, this);
+                refresh_sofit(true);
+            });
+            // Focus is never an inventory operation.  Select all only after wxWidgets
+            // has finished processing the mouse click that transferred focus.
+            auto select_on_focus = [](wxTextCtrl* field) {
+                field->Bind(wxEVT_SET_FOCUS, [field](wxFocusEvent& e) {
+                    e.Skip();
+                    field->CallAfter([field]() {
+                        if (wxWindow::FindFocus() == field) field->SelectAll();
+                    });
+                });
+            };
+            select_on_focus(m_sofit_starting);
+            select_on_focus(m_sofit_used);
+            m_sofit_starting->Bind(wxEVT_TEXT_ENTER, [this](wxCommandEvent&) { commit_sofit(true); });
+            m_sofit_used->Bind(wxEVT_TEXT_ENTER, [this](wxCommandEvent&) { commit_sofit(false); });
+            m_sofit_starting->Bind(wxEVT_KILL_FOCUS, [this](wxFocusEvent& e) {
+                if (m_sofit_starting && m_sofit_starting->IsModified()) commit_sofit(true);
+                e.Skip();
+            });
+            m_sofit_used->Bind(wxEVT_KILL_FOCUS, [this](wxFocusEvent& e) {
+                if (m_sofit_used && m_sofit_used->IsModified()) commit_sofit(false);
+                e.Skip();
+            });
+            panel->SetSizer(content);
+            content->Fit(panel);
+            row->Add(panel, 0);
+            refresh_sofit(true);
+            return row;
+        };
+        optgroup->append_line(sofit_line);
+
         optgroup->m_on_change = [this, optgroup](t_config_option_key opt_key, boost::any value) {
             DynamicPrintConfig &filament_config = *m_config;
 
@@ -5620,12 +5731,116 @@ void TabFilament::build()
         //build_preset_description_line(optgroup.get());
 }
 
+void TabFilament::refresh_sofit(bool force)
+{
+    if (!m_sofit_starting || !m_sofit_used || !m_sofit_current || !m_preset_bundle) return;
+    if (!m_sofit_loaded) {
+        if (!m_sofit_inventory.load()) {
+            wxMessageBox(_L("filament inventory could not be loaded. Existing data will not be overwritten."),
+                         _L("Filament Inventory"), wxOK | wxICON_ERROR, this);
+            m_sofit_starting->Enable(false);
+            m_sofit_used->Enable(false);
+            return;
+        }
+        m_sofit_loaded = true;
+    }
+    const std::string printer = m_preset_bundle->printers.get_selected_preset().name;
+    const auto filament = SOFIT::slot_key(wxGetApp().plater() ? wxGetApp().plater()->sidebar().sofit_editing_slot() : -1);
+    if (!force && printer == m_sofit_printer_key && filament == m_sofit_filament_key) return;
+    m_sofit_printer_key = printer;
+    m_sofit_filament_key = filament;
+    m_sofit_starting->Enable(false);
+    m_sofit_used->Enable(false);
+    if (filament.empty() || printer.empty()) {
+        m_sofit_starting->ChangeValue("-");
+        m_sofit_used->ChangeValue("-");
+        m_sofit_current->ChangeValue("-");
+        return;
+    }
+    // Read current inventory on refresh; automatic deductions may have occurred.
+    if (!m_sofit_inventory.load()) {
+        wxMessageBox(_L("filament inventory could not be reloaded."), _L("Filament Inventory"), wxOK | wxICON_ERROR, this);
+        return;
+    }
+    const auto record = m_sofit_inventory.get(printer, filament);
+    m_sofit_starting->Enable(true);
+    m_sofit_used->Enable(record.active());
+    auto grams = [](double value) { return wxString::Format("%.2f", value); };
+    m_sofit_starting->ChangeValue(record.active() ? grams(record.starting) : wxString("0"));
+    m_sofit_used->ChangeValue(record.active() ? grams(record.used) : wxString("-"));
+    m_sofit_current->ChangeValue(record.active() ? grams(record.current()) : wxString("-"));
+    m_sofit_current->SetForegroundColour(record.active() && record.current() < 0.0 ?
+        wxColour(200, 0, 0) : wxSystemSettings::GetColour(wxSYS_COLOUR_WINDOWTEXT));
+    m_sofit_current->Refresh();
+}
+
+void TabFilament::commit_sofit(bool starting)
+{
+    if (!m_sofit_loaded || !m_sofit_starting || !m_sofit_used || !m_preset_bundle || m_sofit_committing) return;
+    wxTextCtrl* field = starting ? m_sofit_starting : m_sofit_used;
+    // Enter after a prior focus-loss commit, and focus changes without editing,
+    // must not trigger a second save or a Starting->Used reset.
+    if (!field->IsModified()) return;
+
+    // Consume the edit BEFORE any modal dialog: a dialog itself changes focus.
+    // Otherwise the focus-loss event re-enters this function and warns twice.
+    field->SetModified(false);
+    m_sofit_committing = true;
+    const auto finish = [this]() { m_sofit_committing = false; };
+
+    if (m_sofit_printer_key != m_preset_bundle->printers.get_selected_preset().name ||
+        m_sofit_filament_key.empty() || !wxGetApp().plater() ||
+        m_sofit_filament_key != SOFIT::slot_key(wxGetApp().plater()->sidebar().sofit_editing_slot())) {
+        refresh_sofit(true);
+        finish();
+        return;
+    }
+    double value = 0.0;
+    if (!field->GetValue().ToDouble(&value) || !std::isfinite(value) || value < 0.0 ||
+        (starting && value > 10000.0)) {
+        refresh_sofit(true);
+        wxMessageBox(starting ? _L("Enter a number between 0 and 10000 grams.") :
+                               _L("Enter a nonnegative number of grams."),
+                     _L("Filament Inventory"), wxOK | wxICON_WARNING, this);
+        finish();
+        return;
+    }
+
+    if (!m_sofit_inventory.load()) {
+        wxMessageBox(_L("Could not reload filament inventory. No changes were made."),
+                     _L("Filament Inventory"), wxOK | wxICON_ERROR, this);
+        finish();
+        return;
+    }
+    // Round manual input only; automatic deductions retain full precision.
+    // At very large magnitudes a double already has less than centigram precision.
+    if (value < 1.0e14) value = std::round(value * 100.0) / 100.0;
+    const auto record = m_sofit_inventory.get(m_sofit_printer_key, m_sofit_filament_key);
+    // A numerically unchanged value is not a new spool or an inventory correction.
+    // This is particularly important for Starting, whose setter resets Used.
+    if ((starting && value == record.starting) ||
+        (!starting && record.active() && value == record.used)) {
+        refresh_sofit(true);
+        finish();
+        return;
+    }
+
+    const bool ok = starting ? m_sofit_inventory.set_starting(m_sofit_printer_key, m_sofit_filament_key, value) :
+                               m_sofit_inventory.set_used(m_sofit_printer_key, m_sofit_filament_key, value);
+    refresh_sofit(true);
+    if (!ok)
+        wxMessageBox(_L("Could not update filament inventory. Set Starting first, and check that inventory storage is writable."),
+                     _L("Filament Inventory"), wxOK | wxICON_ERROR, this);
+    finish();
+}
+
 // Reload current config (aka presets->edited_preset->config) into the UI fields.
 void TabFilament::reload_config()
 {
     this->compatible_widget_reload(m_compatible_printers);
     this->compatible_widget_reload(m_compatible_prints);
     Tab::reload_config();
+    refresh_sofit();
 
     // Recompute derived override UI from the newly loaded config
     update_filament_overrides_page(&m_preset_bundle->printers.get_edited_preset().config);
@@ -5817,6 +6032,7 @@ void TabFilament::toggle_options()
 
 void TabFilament::update()
 {
+    refresh_sofit();
     if (m_preset_bundle->printers.get_selected_preset().printer_technology() == ptSLA)
         return; // ys_FIXME
 
@@ -5841,6 +6057,9 @@ void TabFilament::update()
 void TabFilament::clear_pages()
 {
     Tab::clear_pages();
+    m_sofit_starting = nullptr;
+    m_sofit_used = nullptr;
+    m_sofit_current = nullptr;
 
     m_volumetric_speed_description_line = nullptr;
 	m_cooling_description_line = nullptr;
