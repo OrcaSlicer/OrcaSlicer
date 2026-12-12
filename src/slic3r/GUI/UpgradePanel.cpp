@@ -920,6 +920,8 @@ void MachineInfoPanel::update_ams_ext(MachineObject *obj)
         else {
             show_extra_ams(false);
             show_ams(true);
+            // show_ams() shows every item of the AMS sizer, the hub panel too; hide it again when there is no hub.
+            m_ahb_panel->Show(has_hub_model);
             std::map<int, DevFirmwareVersionInfo> ver_list = obj->get_ams_version();
 
             if (obj->GetFilaSystem()->GetAmsList().size() != m_amspanel_list.size()) {
@@ -1629,18 +1631,21 @@ void MachineInfoPanel::on_show_release_note(wxMouseEvent &event)
         }
     }
 
-    ReleaseNoteDialog dlg;
-    if (!m_obj->ota_new_version_number.empty()) {
-        dlg.update_release_note(next_version_release_note, version_number);
-        dlg.ShowModal();
+    wxString release_note;
+    if (!m_obj->ota_new_version_number.empty())
+        release_note = next_version_release_note;
+    else if (!m_obj->get_ota_version().empty())
+        release_note = now_version_release_note;
+    else
         return;
-    }
 
-    if (!m_obj->get_ota_version().empty()) {
-        dlg.update_release_note(now_version_release_note, version_number);
+    // Show the modal after this mouse handler returns: the Update page deletes this panel when the
+    // printer disconnects, which can happen while the dialog is open.
+    wxGetApp().CallAfter([release_note, version_number] {
+        ReleaseNoteDialog dlg;
+        dlg.update_release_note(release_note, version_number);
         dlg.ShowModal();
-        return;
-    }
+    });
 }
 
 UpgradePanel::UpgradePanel(wxWindow *parent, wxWindowID id, const wxPoint &pos, const wxSize &size, long style)
@@ -1772,20 +1777,24 @@ void UpgradePanel::update(MachineObject *obj)
     m_obj = obj;
 }
 
+bool upgrade_panel_should_show_machine_info(int status)
+{
+    const int not_connected = MONITOR_NO_PRINTER | MONITOR_DISCONNECTED | MONITOR_DISCONNECTED_SERVER | MONITOR_CONNECTING;
+    return (status & MONITOR_NORMAL) != 0 && (status & not_connected) == 0;
+}
+
 void UpgradePanel::show_status(int status)
 {
     if (last_status == status) return;
     last_status = status;
 
-    if (((status & (int)MonitorStatus::MONITOR_DISCONNECTED) != 0)
-        || ((status & (int)MonitorStatus::MONITOR_DISCONNECTED_SERVER) != 0)
-        || ((status & (int)MonitorStatus::MONITOR_CONNECTING) != 0)
-        || ((status & (int)MonitorStatus::MONITOR_NO_PRINTER) != 0)
-        ) {
-        ;
-    }
-    else if ((status & (int)MonitorStatus::MONITOR_NORMAL) != 0) {
-        ;
+    // MonitorPanel::update_all() stops calling update() while the printer is not connected,
+    // so drop the last printer's info here; update() rebuilds it once a printer connects.
+    if (!upgrade_panel_should_show_machine_info(status)) {
+        m_obj = nullptr;
+        clean_push_upgrade_panel();
+        m_scrolledWindow->FitInside();
+        Layout();
     }
 }
 
