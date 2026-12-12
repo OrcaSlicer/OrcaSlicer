@@ -11,6 +11,7 @@
 #include <wx/colour.h>
 #include <wx/font.h>
 #include <wx/gdicmn.h>
+#include <wx/string.h>
 
 class wxFont;
 
@@ -121,7 +122,13 @@ namespace GUI {
         //BBS: add generate logic for text strings
         int m_original_width;
         int m_original_height;
-
+        
+        struct TextDimensions {
+            wxSize text;
+            wxSize texture;
+        };
+        static TextDimensions measure_text(const wxString& text, const wxFont& font);
+        bool generate_from_text(const wxString& text, const wxFont& font, const TextDimensions& dimensions, wxColor background, wxColor foreground);
         bool generate_texture_from_text(const std::string& text_str, wxFont& font, int& ww, int& hh, int &hl, wxColor background = *wxBLACK, wxColor foreground = *wxWHITE);
         bool generate_from_text(const std::string& text_str, wxFont& font, wxColor background = *wxBLACK, wxColor foreground = *wxWHITE);
         bool generate_from_text_string(const std::string& text_str, wxFont& font, wxColor background = *wxBLACK, wxColor foreground = *wxWHITE);
