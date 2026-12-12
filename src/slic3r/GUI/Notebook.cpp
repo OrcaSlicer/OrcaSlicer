@@ -5,6 +5,7 @@
 #include "GUI_App.hpp"
 #include "wxExtensions.hpp"
 #include "Widgets/Button.hpp"
+#include "Widgets/StateColor.hpp"
 
 //BBS set font size
 
@@ -19,6 +20,7 @@
 #include <wx/dcclient.h>
 #include <wx/event.h>
 #include <wx/gdicmn.h>
+#include <wx/panel.h>
 #include <wx/sizer.h>
 #include <wx/window.h>
 
