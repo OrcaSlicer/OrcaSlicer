@@ -1,4 +1,5 @@
 #include <nlohmann/json.hpp>
+#include <optional>
 #include <string>
 #include "DevFilaSystem.h"
 
@@ -22,12 +23,14 @@ int DevFilaSystem::CtrlAmsStartDryingHour(int ams_id,
                                           int tag_duration_hour,
                                           bool rotate_tray,
                                           int cooling_temp,
-                                          bool close_power_conflict) const
+                                          bool close_power_conflict,
+                                          std::optional<int> zone_id) const // H3C_P5B
 {
     json jj_command;
     jj_command["print"]["command"] = "ams_filament_drying";
     jj_command["print"]["sequence_id"] = std::to_string(MachineObject::m_sequence_id++);
     jj_command["print"]["ams_id"] = ams_id;
+    if (zone_id) { jj_command["print"]["zone_id"] = *zone_id; } // H3C_P5B: AMS 3H dries one zone
     jj_command["print"]["mode"] = static_cast<int>(DevAms::DryCtrlMode::OnTime); // Orca: cast scoped enum for json
     jj_command["print"]["filament"] = filament_type; // Orca: fix comma-operator typo
     jj_command["print"]["temp"] = tag_temp;
