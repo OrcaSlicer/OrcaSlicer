@@ -25,8 +25,10 @@ public:
     // Override filament sync (Qidi-specific implementation)
     bool fetch_filament_info(std::string dev_id, FilamentSyncMode sync_mode = FilamentSyncMode::pull) override;
 
-    // Builds the SAVE_VARIABLE lines that make each T<n> macro load the Box slot picked for filament n
-    static std::string build_tool_slot_script(const std::string& ams_mapping);
+    // Builds the SAVE_VARIABLE lines that turn the printer's Use QIDI Box on or off for the print dialog's mapping
+    // and make each T<n> macro load the Box slot picked for filament n.
+    // ams_mapping holds each filament's Box slot, ams_mapping2 the ams_id and slot_id that mark the external spool
+    static std::string build_tool_slot_script(const std::string& ams_mapping, const std::string& ams_mapping2);
     // Builds the body of Moonraker's print start for an uploaded file, naming the plate to print when it is a 3MF
     static nlohmann::json print_start_request(const PrintParams& params, const std::string& filename);
     // True when a preset name without its "@<printer>" suffix is the filament name a Box slot reports (e.g. "QIDI PETG Tough")
