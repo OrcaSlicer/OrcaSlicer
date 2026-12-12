@@ -1002,13 +1002,13 @@ TEST_CASE("unresolved_plugin_capabilities skips a value whose manifest entry is 
     CHECK(manifest == std::vector<std::string>{"Pack;3f2a6c1e;offline"});
 }
 
-TEST_CASE("A printer preset keeps the printer_plugins entry of a capability not loaded here", "[Config][plugins]") {
+TEST_CASE("A printer preset keeps the printer_plugins entry of an asset capability not loaded here", "[Config][plugins]") {
     ConfigBase::set_resolve_capability_fn([](const std::string& name, const std::string& type) {
         return name == "gone" ? std::string() : name + ";;" + type;
     });
     std::unique_ptr<DynamicPrintConfig> config(DynamicPrintConfig::new_from_defaults_keys(
-        {"printer_agent", "printer_plugins"}));
-    config->option<ConfigOptionString>("printer_agent", true)->value = "gone";
+        {"printer_asset_plugins", "printer_plugins"}));
+    config->option<ConfigOptionStrings>("printer_asset_plugins", true)->values = {"gone"};
     config->option<ConfigOptionStrings>("printer_plugins", true)->values = {"Pack;3f2a6c1e;gone"};
 
     const std::vector<UnresolvedPluginCapability> unresolved = config->unresolved_plugin_capabilities();
