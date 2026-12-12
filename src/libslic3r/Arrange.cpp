@@ -38,6 +38,7 @@
 #include <tuple>
 #include <set>
 #include <map>
+#include <optional>
 #include <random>
 #include <type_traits>
 #include <string>
@@ -1289,21 +1290,27 @@ static bool items_overlap(const Item &a, const Item &b)
     return shared > sqr(scaled(0.01));
 }
 
-// Moves each packed item to a random spot on its bed, clear of the obstacles there (the bed's fixed
-// items and the excluded regions) and of the items moved before it. The packer's spacing holds since
-// every item is still inflated by it, and the packer's bed and rotation are kept. Each spot is drawn
-// on its own rather than shifting the packed pile, so that over many prints the items cover the whole
-// bed and not only its middle. The largest items go first, as they are the hardest to fit; a bed
-// where some item finds no spot is tried again from scratch a few times, then keeps its packing.
+// Moves the packed items of each bed to random spots on it, clear of the obstacles there (the bed's
+// fixed items and the excluded regions). The packer's spacing holds since every item is still
+// inflated by it, and the packer's bed and rotation are kept. A bed where no spots are found keeps
+// its packing.
+//
+// RandomGroup shifts a bed's packed items together by one random offset, so they stay as close as the
+// packer put them and the travel between them stays short. RandomEach draws a spot for every item on
+// its own, clear of the items placed before it, so that over many prints the items cover the whole
+// bed and the ones packed outermost do not always end up near the middle. The largest items go first,
+// as they are the hardest to fit; a bed where some item finds no spot is tried again from scratch a
+// few times.
 template<class BinT>
 static void randomize_placement(std::vector<Item> &shapes, const std::vector<Item> &fixed, const std::vector<Item> &regions,
-                                const BinT &bin, unsigned seed, const std::function<bool()> &stopfn)
+                                const BinT &bin, const ArrangeParams &params, const std::function<bool()> &stopfn)
 {
     auto stopped = [&stopfn] { return stopfn && stopfn(); };
     constexpr int bed_attempts  = 20;
     constexpr int spot_attempts = 500;
+    const bool    as_group      = params.placement == ArrangePlacement::RandomGroup;
 
-    std::mt19937 rng(seed != 0 ? seed : std::random_device{}());
+    std::mt19937 rng(params.random_seed != 0 ? params.random_seed : std::random_device{}());
     const Box    binbb = sl::boundingBox(bin);
 
     std::map<int, std::vector<Item *>> beds;
@@ -1322,29 +1329,58 @@ static void randomize_placement(std::vector<Item> &shapes, const std::vector<Ite
         for (const Item &f : fixed)
             if (f.binId() == bed_id)
                 obstacles.push_back(&f);
+        auto fits = [&](const Item &cand, const std::vector<Item> &placed) {
+            return item_in_bin(cand, bin) &&
+                   std::none_of(obstacles.begin(), obstacles.end(), [&cand](const Item *o) { return items_overlap(cand, *o); }) &&
+                   std::none_of(placed.begin(), placed.end(), [&cand](const Item &o) { return items_overlap(cand, o); });
+        };
+        // A random offset that takes the box bb to a spot inside the bed, or nothing when it is too big.
+        auto draw_offset = [&](const Box &bb) -> std::optional<Point> {
+            const coord_t slack_x = binbb.width() - bb.width(), slack_y = binbb.height() - bb.height();
+            if (slack_x < 0 || slack_y < 0)
+                return std::nullopt;
+            std::uniform_int_distribution<coord_t> dx(0, slack_x), dy(0, slack_y);
+            return Point{getX(binbb.minCorner()) + dx(rng) - getX(bb.minCorner()), getY(binbb.minCorner()) + dy(rng) - getY(bb.minCorner())};
+        };
 
         std::vector<Item> moved;
-        for (int attempt = 0; attempt < bed_attempts && moved.size() < items.size() && !stopped(); ++attempt) {
-            moved.clear();
-            moved.reserve(items.size());
-            for (const Item *orig : items) {
-                Item       cand  = *orig;
-                const Box  bb    = cand.boundingBox();
-                const auto slack_x = binbb.width() - bb.width(), slack_y = binbb.height() - bb.height();
-                if (slack_x < 0 || slack_y < 0)
+        if (as_group) {
+            Box pile = items.front()->boundingBox();
+            for (const Item *itm : items)
+                pile = sl::boundingBox(pile, itm->boundingBox());
+            for (int i = 0; i < bed_attempts * spot_attempts && moved.size() < items.size(); ++i) {
+                if (i % spot_attempts == 0 && stopped())
                     break;
-                std::uniform_int_distribution<coord_t> dx(0, slack_x), dy(0, slack_y);
-                bool found = false;
-                for (int i = 0; i < spot_attempts && !found; ++i) {
-                    const Point corner{getX(binbb.minCorner()) + dx(rng), getY(binbb.minCorner()) + dy(rng)};
-                    cand.translation(orig->translation() + corner - bb.minCorner());
-                    found = item_in_bin(cand, bin) &&
-                            std::none_of(obstacles.begin(), obstacles.end(), [&cand](const Item *o) { return items_overlap(cand, *o); }) &&
-                            std::none_of(moved.begin(), moved.end(), [&cand](const Item &o) { return items_overlap(cand, o); });
+                const std::optional<Point> offset = draw_offset(pile);
+                if (!offset)
+                    break;
+                moved.clear();
+                for (const Item *orig : items) {
+                    Item cand = *orig;
+                    cand.translation(orig->translation() + *offset);
+                    if (!fits(cand, {}))
+                        break;
+                    moved.emplace_back(std::move(cand));
                 }
-                if (!found)
-                    break;
-                moved.emplace_back(std::move(cand));
+            }
+        } else {
+            for (int attempt = 0; attempt < bed_attempts && moved.size() < items.size() && !stopped(); ++attempt) {
+                moved.clear();
+                moved.reserve(items.size());
+                for (const Item *orig : items) {
+                    Item cand  = *orig;
+                    bool found = false;
+                    for (int i = 0; i < spot_attempts && !found; ++i) {
+                        const std::optional<Point> offset = draw_offset(orig->boundingBox());
+                        if (!offset)
+                            break;
+                        cand.translation(orig->translation() + *offset);
+                        found = fits(cand, moved);
+                    }
+                    if (!found)
+                        break;
+                    moved.emplace_back(std::move(cand));
+                }
             }
         }
 
@@ -1353,7 +1389,7 @@ static void randomize_placement(std::vector<Item> &shapes, const std::vector<Ite
                 items[i]->translation(moved[i].translation());
         }
         else if (!stopped())
-            BOOST_LOG_TRIVIAL(info) << "arrange: no random spots for every item on bed " << bed_id << ", keeping the packed layout";
+            BOOST_LOG_TRIVIAL(info) << "arrange: no random spots for the items on bed " << bed_id << ", keeping the packed layout";
     }
 }
 
@@ -1411,10 +1447,10 @@ void _arrange(
     arranger(inp.begin(), inp.end());
     // Random spots would break the print order of sequential and belt prints, and could take tall
     // objects back over a compacted prime tower.
-    if (params.randomize_placement && !params.is_seq_print && !params.is_belt && !tall_beside_compacted_tower) {
+    if (params.placement != ArrangePlacement::Packed && !params.is_seq_print && !params.is_belt && !tall_beside_compacted_tower) {
         std::vector<Item> regions = arranger.config().m_excluded_regions;
         regions.insert(regions.end(), arranger.config().m_nonprefered_regions.begin(), arranger.config().m_nonprefered_regions.end());
-        randomize_placement(shapes, excludes, regions, corrected_bin, params.random_seed, stopfn);
+        randomize_placement(shapes, excludes, regions, corrected_bin, params, stopfn);
     }
     for (Item &itm : inp) itm.inflation(0);
 }
@@ -1552,7 +1588,7 @@ void arrange(ArrangePolygons &      arrangables,
     // An infinite bed has no room to draw random spots from.
     ArrangeParams bed_params = params;
     if constexpr (std::is_same_v<BedT, InfiniteBed>)
-        bed_params.randomize_placement = false;
+        bed_params.placement = ArrangePlacement::Packed;
     _arrange(items, fixeditems, to_nestbin(bed), bed_params, params.progressind, params.stopcondition);
 
     for(size_t i = 0; i < items.size(); ++i) {
