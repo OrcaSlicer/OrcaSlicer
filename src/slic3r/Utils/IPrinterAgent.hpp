@@ -447,6 +447,22 @@ public:
     virtual FilamentSyncMode get_filament_sync_mode() const { return FilamentSyncMode::none; }
 
     /**
+     * Whether a LAN send must prove the access code with a dummy upload before the real one.
+     * Bambu printers only answer over FTP and need the probe; agents that upload over HTTP
+     * validate the credentials on the real transfer, so the probe would just leave a stray
+     * "verify_job" file on the printer.
+     */
+    virtual bool requires_upload_check() const { return true; }
+
+    /**
+     * Whether a send dialog must ask the printer for status before waiting for it.
+     * Pull-mode printers publish nothing until asked, and MachineObject::is_info_ready()
+     * counts those pushes, so a dialog that waits first times out on a healthy printer.
+     * Only integrations known to behave that way opt in.
+     */
+    virtual bool needs_status_pull_before_ready() const { return false; }
+
+    /**
      * Get the camera stream mode for this agent. This value can be deterministic and derived at
      * runtime if the printer supports multiple camera stream modes. E.g. LAN => HTTP/HTTPS/RTSP, Cloud => WebRTC.
      *

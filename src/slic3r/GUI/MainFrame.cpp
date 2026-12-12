@@ -109,6 +109,7 @@
 #include "BindDialog.hpp"
 #include "../Utils/MacDarkMode.hpp"
 #include "../Utils/NetworkAgentFactory.hpp"
+#include "../Utils/PresetUpdater.hpp"
 #include "../Utils/PrintHost.hpp"
 
 #include "GUI_App.hpp"
@@ -739,7 +740,13 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
         // Prevent queued selection/UI refresh work from running as normal during reset.
         wxGetApp().set_closing(true);
         wxGetApp().start_exit_watchdog();
+        // The preset sync threads use the plater, which is deleted with this window.
+        if (PresetUpdater* updater = wxGetApp().get_preset_updater())
+            updater->stop();
 
+        // shutdown() ends an open name editor, which then reads its row; reset() deletes the rows.
+        if (ObjectList* obj_list = wxGetApp().obj_list())
+            obj_list->cancel_item_editing();
         m_plater->reset();
         this->shutdown();
         // propagate event
@@ -4043,7 +4050,7 @@ void MainFrame::load_config_file()
  //   if (!wxGetApp().check_and_save_current_preset_changes(_L("Loading profile file"), "", false))
  //       return;
     wxFileDialog dlg(this, _L("Select profile to load:"),
-        !m_last_config.IsEmpty() ? get_dir_name(m_last_config) : wxGetApp().app_config->get_last_dir(),
+        from_u8(!m_last_config.IsEmpty() ? get_dir_name(m_last_config) : wxGetApp().app_config->get_last_dir()),
         "config.json", _L("Config files (*.json;*.zip;*.orca_printer;*.orca_bundle;*.orca_filament)|*.json;*.zip;*.orca_printer;*.orca_bundle;*.orca_filament"), wxFD_OPEN | wxFD_MULTIPLE | wxFD_FILE_MUST_EXIST);
      wxArrayString files;
     if (dlg.ShowModal() != wxID_OK)

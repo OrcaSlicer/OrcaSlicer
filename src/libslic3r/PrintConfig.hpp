@@ -65,8 +65,7 @@ enum GCodeFlavor : unsigned char {
     gcfNoExtrusion
 };
 
-// How a filament is used across the model. Part of the multi-nozzle grouping data; not yet
-// read by the shipping slicer — the nozzle-centric FilamentGroup engine consumes it.
+// How a filament is used across the model.
 enum FilamentUsageType {
     SupportOnly,
     ModelOnly,
@@ -1021,12 +1020,19 @@ void set_variant_override(ConfigOptionVectorBase &target, const ConfigOptionVect
 // single value, gives every variant of a filament that filament's value; other lengths are left alone.
 void normalize_filament_values_to_variants(DynamicPrintConfig &config);
 
+// Orca: names the filament_extruder_variant column of each filament when filament_self_index numbers one
+// column per filament. A project saved before filament variants has no variant list of its own, so every
+// filament after the first has no column and resolves to filament 1's in get_config_index_base.
+void ensure_filament_variant_columns(DynamicPrintConfig &config, size_t filament_count);
+
 extern std::set<std::string> filament_dev_options;
 
 // Orca: a filament_dev_options option holds several values per filament, and how many is up to the
 // filament preset, so one filament's values cannot be replaced in place. This rebuilds each option from
 // filament_configs, one config per filament in slot order, as the filaments' values one after another.
-void set_filament_dev_options(DynamicPrintConfig &config, const std::vector<const DynamicPrintConfig *> &filament_configs);
+// Record the slot boundaries with the values. Keys retained from a project keep their original boundaries.
+void set_filament_dev_options(DynamicPrintConfig &config, const std::vector<const DynamicPrintConfig *> &filament_configs,
+                              const std::set<std::string> &preserve = {});
 
 // Orca: sizes the per-slot mixed-colour metadata options to new_slot_count, keeping the first
 // old_slot_count values; an option the config lacks is created.

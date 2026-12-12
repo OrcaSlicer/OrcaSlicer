@@ -149,6 +149,40 @@ namespace Slic3r
         }
     }
 
+    void DeviceManager::migrate_local_machine_model(MachineObject& machine, const std::string& agent_id,
+                                                    const std::string& model_name, const std::string& model_id)
+    {
+        // Older connections stored the model name. Upgrade only that model's alias.
+        if (!model_id.empty() && machine.printer_agent_id == agent_id && machine.printer_type == model_name &&
+            machine.printer_type != model_id) {
+            machine.printer_type = model_id;
+            update_local_machine(machine, get_app_config());
+        }
+    }
+
+    MachineObject* DeviceManager::find_local_machine_for_host(const std::string& agent_id, std::string& dev_id) const
+    {
+        if (MachineObject* machine = get_local_machine(dev_id))
+            return machine;
+        for (const auto& [id, machine] : localMachineList) {
+            if (machine && machine->printer_agent_id == agent_id && machine->get_dev_ip() == dev_id) {
+                dev_id = id;
+                return machine;
+            }
+        }
+        return nullptr;
+    }
+
+    bool DeviceManager::local_machine_needs_rebind(const MachineObject& machine, const std::string& agent_id)
+    {
+        if (machine.printer_agent_id == agent_id)
+            return false;
+        if (machine.printer_agent_id == ORCA_PRINTER_AGENT_ID)
+            return true;
+        return machine.printer_agent_id != BBL_PRINTER_AGENT_ID && machine.is_lan_mode_printer() &&
+               machine.get_dev_id() == machine.get_dev_ip();
+    }
+
     DeviceManager::~DeviceManager()
     {
         if (m_refresher)
