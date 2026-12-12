@@ -167,6 +167,16 @@ class MyAgent(orca.printer_agent.PrinterAgentBase):
 - The agent reports back through callables the host hands over with `set_on_*_fn(fn)` methods
   (connection status, printer messages, discovered devices, UI-thread queueing). Store the
   callable and return 0; `None` clears it.
+- A takeover handoff opts into `PrintJob*`/`SendJob*` lifecycle events by calling
+  `update_fn(orca.printer_agent.HANDOFF_SUBMIT_STATUS, 0,
+  orca.printer_agent.HANDOFF_SUBMIT_PREFIX + device_id)` immediately before it submits, with the
+  actual target device id. Started is synchronous on the calling thread; Finished is reported after
+  the call returns. Call it from the agent's worker thread, not a UI callback or the main thread,
+  and without holding a lock a lifecycle observer might acquire: every enabled observer, including
+  the agent's own `on_lifecycle_event`, runs synchronously before `update_fn` returns. No signal
+  means no lifecycle events; ordinary progress statuses, a missing prefix, and duplicate or
+  post-return signals are rejected. The device id is opaque and kept exactly. The call must return
+  only after it no longer needs `params.filename` and the submission outcome is known.
 - `AgentInfo`, `DetectResult`, `PrintParams`, `PrinterConnectionParams`, `FilamentSyncMode` and
   `CameraStreamMode` are in `orca.printer_agent`.
 - Read the docstrings in `src/slic3r/plugin/pluginTypes/printerAgent/PrinterAgentPluginCapability.cpp`

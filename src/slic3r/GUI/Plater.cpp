@@ -14523,14 +14523,38 @@ bool Plater::priv::hand_off_to_printer_agent(int plate_idx, PrinterAgentHandoffJ
         return true;
     }
 
-    PartPlate* plate = partplate_list.get_curr_plate();
+    PartPlate* plate             = partplate_list.get_curr_plate();
     const bool use_exported_file = q->using_exported_file();
-    if (!use_exported_file && (!plate->is_valid_gcode_file() || q->send_gcode(plate_idx) < 0)) {
-        show_error(q, _L("Abnormal print file data. Please slice again"));
-        return true;
+    const bool all_plates        = plate_idx == PLATE_ALL_IDX;
+
+    // A plate is usable for the handoff when its slice result is printable and the G-code file
+    // that result refers to still exists.
+    const auto plate_ready = [](PartPlate* candidate) {
+        return candidate && candidate->is_slice_result_ready_for_print() && candidate->is_valid_gcode_file();
+    };
+
+    if (!use_exported_file) {
+        bool ready = false;
+        if (all_plates) {
+            // Readiness follows PartPlateList. The exporter also writes G-code for every plate
+            // whose slice result is valid when exporting all plates, and silently omits a missing
+            // file, so require the actual file for each of those plates.
+            ready = partplate_list.is_all_slice_results_ready_for_print();
+            for (int i = 0; ready && i < partplate_list.get_plate_count(); ++i) {
+                PartPlate* candidate = partplate_list.get_plate(i);
+                if (candidate && candidate->get_slice_result() && candidate->is_slice_result_valid() &&
+                    !candidate->is_valid_gcode_file())
+                    ready = false;
+            }
+        } else {
+            ready = plate_ready(plate);
+        }
+        if (!ready || q->send_gcode(plate_idx) < 0) {
+            show_error(q, _L("Abnormal print file data. Please slice again"));
+            return true;
+        }
     }
 
-    const bool all_plates = plate_idx == PLATE_ALL_IDX;
     wxString project_name = q->get_export_gcode_filename("", true, all_plates);
     if (project_name.empty())
         project_name = _L("Untitled");
@@ -14539,22 +14563,39 @@ bool Plater::priv::hand_off_to_printer_agent(int plate_idx, PrinterAgentHandoffJ
     if (DeviceManager* dev = wxGetApp().getDeviceManager())
         if (MachineObject* obj = dev->get_selected_machine())
             params.dev_id = obj->get_dev_id();
-    params.project_name = filter_characters(into_u8(project_name), "<>[]:/\\|?*\"");
+    std::string job_name = filter_characters(into_u8(project_name), "<>[]:/\\|?*\"");
+    params.project_name = job_name;
     if (action == PrinterAgentHandoffJob::Action::send)
         params.project_name += ".gcode.3mf";
     params.filename = use_exported_file ? q->get_3mf_filename() : m_print_job_data._3mf_path.string();
+    // Copy before queueing: a later export reuses the same target, and the agent call may outlive
+    // this job.
+    std::shared_ptr<PrinterAgentHandoffFile> handoff_file;
+    try {
+        handoff_file = std::make_shared<PrinterAgentHandoffFile>(params.filename);
+    } catch (const std::exception &e) {
+        BOOST_LOG_TRIVIAL(error) << "printer agent handoff: failed to copy '" << params.filename << "': " << e.what();
+        show_error(q, _L("Failed to send the print job. Please try again."));
+        return true;
+    }
+    params.filename = handoff_file->path();
     // 0 stands for every plate in the file.
-    params.plate_index = all_plates ? 0 : plate_idx + 1;
-    params.connection_type = "lan";
-    params.print_type = "from_normal";
-    params.task_bed_type = bed_type_to_gcode_string(plate->get_bed_type(true));
-    params.task_bed_leveling = true;
+    params.plate_index        = all_plates ? 0 : plate_idx + 1;
+    params.connection_type    = "lan";
+    params.print_type         = "from_normal";
+    // Keep the current plate's bed type, as the handoff did before; other plates may differ and
+    // the agent owns the final printer choice.
+    params.task_bed_type      = plate ? bed_type_to_gcode_string(plate->get_bed_type(true)) :
+                                        bed_type_to_gcode_string(BedType::btDefault);
+    params.task_bed_leveling  = true;
     params.task_layer_inspect = true;
 
     const auto& call_running = PrinterAgentHandoffJob::app_call_running();
     *call_running            = true;
     queue_job(m_agent_handoff_worker,
-              std::make_unique<PrinterAgentHandoffJob>(action, std::move(params), agent->get_printer_agent(), call_running));
+              std::make_unique<PrinterAgentHandoffJob>(action, std::move(params), agent->get_printer_agent(), call_running,
+                                                       PrinterAgentHandoffJob::CANCEL_GRACE, std::move(job_name),
+                                                       std::move(handoff_file)));
     show_agent_handoff_notification();
     return true;
 }

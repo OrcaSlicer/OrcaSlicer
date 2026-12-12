@@ -74,6 +74,15 @@ enum class DialogMode {
     takeover  // The agent's own window; Orca skips its dialog and hands over the sliced plate
 };
 
+// Reserved update_fn status and payload prefix for a takeover handoff. Call update_fn with this
+// status, code 0 and PRINTER_AGENT_HANDOFF_SUBMIT_PREFIX followed by the actual target device id
+// immediately before submitting the job. It is the only update_fn payload the handoff interprets
+// as a submission signal; every other status is ordinary progress and does not start lifecycle
+// events. Sending it again, sending it after the call has returned, or with a malformed device id
+// is ignored.
+inline constexpr int PRINTER_AGENT_HANDOFF_SUBMIT_STATUS = 1000;
+inline constexpr const char *PRINTER_AGENT_HANDOFF_SUBMIT_PREFIX = "orca-handoff-submit-v1:";
+
 /**
  * IPrinterAgent - Interface for printer operations.
  *

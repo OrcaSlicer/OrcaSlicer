@@ -218,16 +218,75 @@ then skip `SelectMachineDialog` when `print_dialog_mode()` is takeover, and Send
 (0 for all plates), the selected machine's `dev_id` if there is one, and no AMS mapping. There is no
 LAN pre-flight, storage check, or switch to the Device tab, because the agent owns those decisions.
 While the call runs, the plater shows a notification with a Cancel link that reaches the agent
-through `cancel_fn`. The agent shows its own progress, so OrcaSlicer ignores `update_fn`.
+through `cancel_fn`. The agent shows its own progress, so the handoff ignores ordinary `update_fn`
+progress and interprets only the reserved submission signal below.
+
+The job hands the agent a self-deleting copy of the exported `.gcode.3mf`, not the plater's export
+target. The copy is taken before the job is queued and lives until the agent call returns, so a new
+project, another slice or export, or the end of the cancel grace period cannot replace or delete the
+file under the agent. The copy is placed in a uniquely named directory directly under the plugin
+data root (`data_dir()`), which the plugin audit treats as a global read-write root. That lets the
+agent read it from the calling thread or from a thread it starts, because plugin-created threads
+keep global roots but not a call's scoped roots. The root is shared: every plugin can read the file
+while it exists, though only the agent receives its path. On POSIX the directory is created with
+owner-only permissions; on Windows it inherits the per-user data directory ACL. Those OS permissions
+do not separate plugins inside the same process. A failed copy ends the handoff before the agent is
+called, and the directory is removed with the last owner.
+
+When the project was opened from an exported `.gcode.3mf` (`using_exported_file()`), that file is
+used as-is and the plate checks are skipped. Otherwise a single plate requires its own ready slice
+result and existing G-code file. Print all and Send all use
+`PartPlateList::is_all_slice_results_ready_for_print()` for print readiness and also require the
+G-code file that the exporter will include for each plate it marks sliced. The exporter writes
+G-code for every plate with a present, valid slice result when exporting all plates; the handoff
+does not assume that other plates are excluded by the export. The job keeps the current plate's bed
+type, as before, because other plates may use a different bed and the agent owns the final printer
+choice.
+
+A takeover agent can opt into the existing print/send lifecycle events by calling
+`update_fn(orca.printer_agent.HANDOFF_SUBMIT_STATUS, 0,
+orca.printer_agent.HANDOFF_SUBMIT_PREFIX + device_id)` immediately before it submits, with the actual
+target printer's device id. This status and prefix are the only `update_fn` payload the handoff
+treats as a submission signal. A plain message such as `Uploading`, or the reserved status without
+the prefix, is ordinary progress and is ignored. Without a valid signal the handoff reports no
+lifecycle events. A missing, empty, over-long or control-character device id, a non-zero `code`, a
+duplicate signal, and a signal after the call has actually returned are ignored and logged. A signal
+remains valid after the cancel grace expires: the grace only stops the job waiting, not the agent
+call or its submission. The device id is opaque and preserved exactly; it is not trimmed.
+
+The signal must be sent from the agent's worker thread, never from a UI callback or the main
+thread, and without holding a lock that a lifecycle observer might acquire. The host dispatches
+every enabled lifecycle observer synchronously, including the signaling capability's own
+`on_lifecycle_event`, before `update_fn` returns. A signal from the UI thread is ignored.
+
+A valid signal reports `PrintJobStarted` or `SendJobStarted` for the signaled device id
+synchronously on the calling agent thread, before `update_fn` returns, matching the existing job
+events. These events record a submission attempt to that printer, not a guaranteed transfer.
+`PrintJobFinished` or `SendJobFinished` is dispatched to the UI thread only after the agent
+call actually returns or throws. The started broadcast completes before the finish is dispatched,
+including when a lifecycle callback re-enters finish or a concurrent callback races the return. A
+cancel-grace expiry does not report success or cancellation: an already signaled call still reports
+its actual result when it returns, including after the grace period. A call that never returns, or
+an app shutdown that drops the queued callbacks, can leave a signaled start without a finish; the
+host does not invent one. The agent call must not return until it no longer needs `params.filename`
+and the submission outcome is known; the host keeps the handoff copy alive until then.
+
+```python
+def start_local_print(self, params, update_fn, cancel_fn):
+    device_id = self.choose_printer()          # the printer this call will actually use
+    update_fn(orca.printer_agent.HANDOFF_SUBMIT_STATUS, 0,
+              orca.printer_agent.HANDOFF_SUBMIT_PREFIX + device_id)
+    return self.submit(params, device_id, cancel_fn)
+```
 
 The takeover call blocks until the agent's window is done, and its return value is the outcome:
 
-| Outcome                               | Agent                                                     | OrcaSlicer            |
-|---------------------------------------|-----------------------------------------------------------|-----------------------|
-| The user submits the job              | Returns `0`                                               | Nothing more          |
-| The user cancels or closes the window | Returns `BAMBU_NETWORK_ERR_CANCELED` (-18)                | Nothing more          |
-| `cancel_fn()` returns true            | Closes its window, returns `BAMBU_NETWORK_ERR_CANCELED`   | Nothing more          |
-| The agent fails                       | Returns another negative code, or raises                  | Shows an error dialog |
+| Outcome                               | Agent                                                     | OrcaSlicer                                      |
+|---------------------------------------|-----------------------------------------------------------|-------------------------------------------------|
+| The user submits the job              | Returns `0`                                               | Finish `Ok` if the agent signaled               |
+| The user cancels or closes the window | Returns `BAMBU_NETWORK_ERR_CANCELED` (-18)                | Finish `Warn` if the agent signaled             |
+| `cancel_fn()` returns true            | Closes its window, returns `BAMBU_NETWORK_ERR_CANCELED`   | Finish `Warn` if the agent signaled             |
+| The agent fails                       | Returns another negative code, or raises                  | Finish `Error` if signaled; shows an error dialog |
 
 OrcaSlicer does not trust the agent to keep this contract:
 

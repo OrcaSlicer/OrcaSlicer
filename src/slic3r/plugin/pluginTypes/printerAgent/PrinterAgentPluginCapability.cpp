@@ -48,11 +48,25 @@ void PrinterAgentPluginCapability::RegisterBindings(pybind11::module_& module)
         .value("Orca", DialogMode::orca, "OrcaSlicer's printer selection dialog.")
         .value("Takeover", DialogMode::takeover,
                "The agent's own window. OrcaSlicer skips its dialog and hands over the sliced plate. The\n"
-               "handoff call must not return until the window is done. Return 0 when the user submits the job,\n"
+               "handoff call must not return until the window is done, it no longer needs params.filename, and\n"
+               "the submission outcome is known. Return 0 when the user submits the job,\n"
                "BAMBU_NETWORK_ERR_CANCELED (-18) when the user cancels or closes the window, and another\n"
-               "negative code or raise on failure. When cancel_fn() returns True, close the window and return\n"
-               "-18 within 5 seconds; after that OrcaSlicer stops waiting and ignores update_fn.")
+               "negative code or raise on failure. Immediately before submitting, call\n"
+               "update_fn(orca.printer_agent.HANDOFF_SUBMIT_STATUS, 0,\n"
+               "orca.printer_agent.HANDOFF_SUBMIT_PREFIX + device_id) with the actual target device id;\n"
+               "that reserved status and prefix are the only update_fn payload the handoff treats as a\n"
+               "submission signal. The id is opaque and preserved exactly; do not trim it. Call it from the\n"
+               "agent's worker thread, never from a UI callback or the main thread, and do not hold a lock a\n"
+               "lifecycle observer might acquire: every enabled lifecycle observer, including this\n"
+               "capability's own on_lifecycle_event, runs synchronously before update_fn returns. A signal from\n"
+               "the UI thread is ignored. Without a valid signal the handoff reports no PrintJob*/SendJob*\n"
+               "lifecycle events. When cancel_fn() returns True, close the window and return -18 within 5\n"
+               "seconds; the handoff stops waiting then, but a signal sent up to the actual return is still\n"
+               "accepted and its finish is reported after the return.")
         .export_values();
+
+    printer_agent_module.attr("HANDOFF_SUBMIT_STATUS") = PRINTER_AGENT_HANDOFF_SUBMIT_STATUS;
+    printer_agent_module.attr("HANDOFF_SUBMIT_PREFIX") = PRINTER_AGENT_HANDOFF_SUBMIT_PREFIX;
 
     py::class_<AgentInfo>(printer_agent_module, "AgentInfo",
                           "Identity of a printer agent, returned by PrinterAgentBase.get_agent_info().")
@@ -99,7 +113,8 @@ void PrinterAgentPluginCapability::RegisterBindings(pybind11::module_& module)
                        "Name of the print profile for the job record, or \"<project>_plate_<n>\" when none is known.")
         .def_readwrite("filename", &PrintParams::filename,
                        "Local path of the file to send: a .3mf holding the sliced plate's G-code, or a small\n"
-                       "temporary file for the connection check.")
+                       "temporary file for the connection check. For a takeover handoff the host keeps a private\n"
+                       "copy alive until the start_* call returns; do not use the path after that.")
         .def_readwrite("config_filename", &PrintParams::config_filename,
                        "Local path of a .3mf holding only the project's configuration.")
         .def_readwrite("plate_index", &PrintParams::plate_index,
@@ -292,11 +307,21 @@ void PrinterAgentPluginCapability::RegisterBindings(pybind11::module_& module)
              "Required. Upload params.filename to the printer's storage without starting it. Before a LAN\n"
              "print or send, the host also calls it as a connection check, with project_name \"verify_job\", a\n"
              "small temporary file and None for all three callables; return 0 when that upload works. See\n"
-             "start_print() for the callables and the return value.")
+             "start_print() for the callables and the return value. For a DialogMode.Takeover send, call\n"
+             "update_fn(orca.printer_agent.HANDOFF_SUBMIT_STATUS, 0,\n"
+             "orca.printer_agent.HANDOFF_SUBMIT_PREFIX + device_id) immediately before uploading; that is\n"
+             "what reports the actual target in the handoff lifecycle events. Call it from the worker, not a\n"
+             "UI callback, and without holding locks lifecycle observers may acquire. Return only after the\n"
+             "file is no longer needed and the submission outcome is known.")
         .def("start_local_print", &PrinterAgentPluginCapability::start_local_print, py::arg("params"),
              py::arg("update_fn"), py::arg("cancel_fn"),
              "Required. Upload the job to a printer in LAN-only mode and start it. params is a PrintParams; see\n"
-             "start_print() for the callables and the return value.")
+             "start_print() for the callables and the return value. For a DialogMode.Takeover print, call\n"
+             "update_fn(orca.printer_agent.HANDOFF_SUBMIT_STATUS, 0,\n"
+             "orca.printer_agent.HANDOFF_SUBMIT_PREFIX + device_id) immediately before submitting; that is\n"
+             "what reports the actual target in the handoff lifecycle events. Call it from the worker, not a\n"
+             "UI callback, and without holding locks lifecycle observers may acquire. Return only after the\n"
+             "file is no longer needed and the submission outcome is known.")
         .def("print_dialog_mode", &PrinterAgentPluginCapability::print_dialog_mode,
              "Return the DialogMode saying who shows the window Print opens. With DialogMode.Takeover, Print\n"
              "skips the printer selection dialog and hands the sliced plate to start_local_print(). The default\n"

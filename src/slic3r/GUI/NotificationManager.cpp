@@ -891,6 +891,10 @@ void NotificationManager::PopNotification::render_hyperlink_action(ImGuiWrapper&
 
 void NotificationManager::PopNotification::render_close_button(ImGuiWrapper& imgui, const float win_size_x, const float win_size_y, const float win_pos_x, const float win_pos_y)
 {
+	// The handoff notification is the only way to cancel the host-side job.
+	if (m_data.type == NotificationType::PrinterAgentHandoff)
+		return;
+
     ensure_ui_inited();
 	ImVec2 win_size(win_size_x, win_size_y);
 	ImVec2 win_pos(win_pos_x, win_pos_y);
