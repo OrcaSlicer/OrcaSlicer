@@ -956,6 +956,12 @@ NozzleVolumeType convert_to_nvt_type(const std::string &variant_str) {
     return nvtHybrid;
 }
 
+double printer_scaling_factor(const ConfigBase &printer_config, double current_scaling_factor)
+{
+    const auto *hotend_as_extruder = printer_config.option<ConfigOptionBool>("handle_hotend_as_extruder");
+    return hotend_as_extruder != nullptr && hotend_as_extruder->value ? SCALING_FACTOR_INTERNAL_LARGE_PRINTER : current_scaling_factor;
+}
+
 // Parses the extruder_nozzle_stats option: one "|"-separated token list per
 // extruder, each token
 // "<volume_type_name>#<count>". Empty string => no per-type stats for that extruder.
@@ -3979,6 +3985,12 @@ void PrintConfigDef::init_fff_params()
     def->mode = comSimple;
     def->set_default_value(new ConfigOptionInts{ 100 });
 
+    // Bambu tool-change G-code uses this separate firmware threshold for feeding filament through the hotend inlet.
+    def = this->add("fins_extrude_safe_temp", coInts);
+    def->mode = comDevelop;
+    def->min = 0;
+    def->set_default_value(new ConfigOptionInts{ 0 });
+
     def = this->add("filament_cost", coFloats);
     def->label = L("Price");
     def->tooltip = L("Filament price, for statistical purposes only.");
@@ -4439,6 +4451,32 @@ void PrintConfigDef::init_fff_params()
     def->max_literal = 10;
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionFloatOrPercent(0., false));
+
+    // Ported from Bambu Studio 2.9.2. Read for rack printers (handle_hotend_as_extruder) only.
+    def = this->add("initial_layer_infill_line_width", coFloatOrPercent);
+    def->label = L("First layer infill");
+    def->category = L("Quality");
+    def->tooltip = L("Line width of the infill of the first layer, including sparse infill, solid infill and top surface. "
+                     "Walls, support and everything else of the first layer keep using the line width of the first layer. "
+                     "Zero means to use the line width of the first layer.");
+    def->sidetext = L("mm or %");
+    def->ratio_over = "nozzle_diameter";
+    def->min = 0;
+    def->max = 1000;
+    def->max_literal = 10;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloatOrPercent(0., false));
+
+    // Ported from Bambu Studio 2.9.2. Read for rack printers (handle_hotend_as_extruder) only.
+    def = this->add("travel_short_distance_acceleration", coFloats);
+    def->label = L("Short travel");
+    def->category = L("Speed");
+    def->tooltip = L("Acceleration of the travel moves to an outer wall that are shorter than the travel distance threshold of the retraction. "
+                     "Lower values reduce ringing on sharp corners. Zero means to use the acceleration of the outer wall.");
+    def->sidetext = L(u8"mm/s²");
+    def->min = 0;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloats{0.});
 
     def = this->add("initial_layer_print_height", coFloat);
     def->label = L("First layer height");
@@ -4914,6 +4952,13 @@ void PrintConfigDef::init_fff_params()
     def->label = L("Auxiliary part cooling fan");
     def->tooltip = L("Enable this option if machine has auxiliary part cooling fan.\nG-code command: M106 P2 S(0-255).");
     def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionBool(false));
+
+    // Ported from Bambu Studio 2.9.2.
+    def = this->add("sync_auxiliary_fan_to_second_fan", coBool);
+    def->label = L("Sync auxiliary fan to second fan");
+    def->tooltip = L("Enable this if the printer has a second auxiliary part cooling fan that should use the same speed as the auxiliary fan.\nG-code command: M106 P10 S(0-255).");
+    def->mode = comDevelop;
     def->set_default_value(new ConfigOptionBool(false));
 
     def = this->add("fan_direction", coEnum);
@@ -8841,6 +8886,28 @@ void PrintConfigDef::init_fff_params()
                      "volumes below.");
     def->set_default_value(new ConfigOptionFloats { 70., 70., 70., 70., 70., 70., 70., 70., 70., 70.  });
 
+    def = this->add("prime_tower_feedrate_factor", coFloat);
+    def->label = L("Prime tower feedrate factor");
+    def->tooltip = L("Scale the flow-derived speed of prime tower wipes on rack hotend printers.");
+    def->mode = comDevelop;
+    def->min = 0.01;
+    def->set_default_value(new ConfigOptionFloat(1.));
+
+    def = this->add("prime_tower_line_width", coFloat);
+    def->label = L("Prime tower line width");
+    def->tooltip = L("Extrusion line width for the prime tower. Set to 0 to use the automatic width based on the nozzle diameter.");
+    def->sidetext = L("mm");
+    def->mode = comAdvanced;
+    def->min = 0;
+    def->max = 5;
+    def->set_default_value(new ConfigOptionFloat(0.));
+
+    def = this->add("prime_tower_line_ironing", coBool);
+    def->label = L("Prime tower line ironing");
+    def->tooltip = L("Iron the start of the wipe line on the prime tower.");
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionBool(true));
+
     def          = this->add("prime_tower_skip_points", coBool);
     def->label   = L("Skip points");
     def->tooltip = L("The wall of prime tower will skip the start points of wipe path.");
@@ -9235,8 +9302,7 @@ void PrintConfigDef::init_fff_params()
     def = this->add("enable_pre_heating", coBool);
     def->set_default_value(new ConfigOptionBool(false));
 
-    // Pre-heat injector context key. handle_hotend_as_extruder is read defensively by the injector;
-    // registered here (comDevelop, default off) as a known inert key.
+    // Rack-based printers can address preheat commands to the filament's hotend.
     def = this->add("handle_hotend_as_extruder", coBool);
     def->mode = comDevelop;
     def->set_default_value(new ConfigOptionBool(false));
@@ -9249,6 +9315,10 @@ void PrintConfigDef::init_fff_params()
     def->set_default_value(new ConfigOptionFloats{0});
 
     def = this->add("hotend_cooling_rate", coFloats);
+    def->nullable = true;
+    def->set_default_value(new ConfigOptionFloatsNullable{2});
+
+    def = this->add("hotend_cooling_rate_on_rack", coFloats);
     def->nullable = true;
     def->set_default_value(new ConfigOptionFloatsNullable{2});
 
@@ -9350,6 +9420,12 @@ void PrintConfigDef::init_fff_params()
 
     // Used by the Type1 wipe tower: filament_prime_volume on a filament change,
     // filament_prime_volume_nc on a hotend/nozzle change. Type2 uses prime_volume instead.
+    def = this->add("filament_prime_tower_speed_factor_curve", coStrings);
+    def->label = L("Prime tower wipe speed factors");
+    def->tooltip = L("Enter comma-separated fractions of the target wipe speed, one per wipe line. The last value applies to any remaining lines.");
+    def->mode = comDevelop;
+    def->set_default_value(new ConfigOptionStrings{""});
+
     def           = this->add("filament_prime_volume", coFloats);
     def->label    = L("Filament change");
     def->tooltip  = L("The volume of material required to prime the extruder on the tower, excluding a hotend change.");
@@ -9365,6 +9441,13 @@ void PrintConfigDef::init_fff_params()
     def->min      = 1.0;
     def->mode     = comSimple;
     def->set_default_value(new ConfigOptionFloats{60.});
+
+    def = this->add("min_temperature_when_ec", coFloats);
+    def->label = L("Idle hotend temperature floor");
+    def->tooltip = L("Lowest temperature a hotend parked on the rack is cooled to while it holds this filament. A negative value sets no floor.");
+    def->sidetext = L(u8"\u2103" /* °C */);	// degrees Celsius, CIS languages need translation
+    def->mode = comDevelop;
+    def->set_default_value(new ConfigOptionFloats{-1.});
 
     def = this->add("filament_preheat_temperature_delta", coFloats);
     def->label = L("Preheat temperature delta");
@@ -9454,6 +9537,7 @@ void PrintConfigDef::init_filament_option_keys()
         "deretraction_speed",
         "filament_colour",
         "filament_diameter",
+        "filament_prime_tower_speed_factor_curve",
         "filament_retract_length_nc",
         // "filament_seam_gap",
         "long_retractions_when_cut",
@@ -10678,6 +10762,7 @@ std::set<std::string> printer_options_with_variant_1 = {
     "printer_extruder_variant",
     // Per-variant hotend heat-up / cool-down rates (pre-heat time model)
     "hotend_cooling_rate",
+    "hotend_cooling_rate_on_rack",
     "hotend_heating_rate",
     "nozzle_flush_dataset"
 };

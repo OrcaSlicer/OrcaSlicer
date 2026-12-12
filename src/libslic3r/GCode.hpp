@@ -2,6 +2,7 @@
 #define slic3r_GCode_hpp_
 
 #include "ExtrusionEntity.hpp"
+#include "MultiNozzleUtils.hpp"
 #include "Polygon.hpp"
 #include "Config.hpp"
 #include "Print.hpp"
@@ -606,6 +607,10 @@ protected:
     // Adaptive PA last set flow to enable issuing of PA change commands when adaptive PA for overhangs
     // is enabled
     double          m_last_mm3_mm = 0;
+    // Rack printers: the speeds of the overhang walls before and after the wall path being extruded, 0 for none.
+    // Set by extrude_loop() for the speed transition of Bambu Studio (smooth_speed_discontinuity_area).
+    double          m_rack_smooth_prev_speed = 0;
+    double          m_rack_smooth_next_speed = 0;
     // Orca: Adaptive PA code segment end
 
     // Extruding multiple objects with soluble / non-soluble / combined supports
@@ -965,6 +970,10 @@ protected:
         VecOfPoints              objects_instances_shift;
     } m_overhang_layers_cache;
     unsigned int m_toolchange_count;
+    // Rack printers (handle_hotend_as_extruder): the filament each hotend holds, as Bambu Studio's
+    // GCodeProcessor::get_nozzle_status(). A swap to a hotend that already holds the filament flushes nothing.
+    MultiNozzleUtils::NozzleStatusRecorder m_rack_nozzle_status;
+    void record_rack_nozzle_filament(int filament_id);
     coordf_t m_nominal_z;
     // Mixed-color sublayer state. Non-zero only while emitting a mixed slot's sub-layer:
     // scales extrusion flow to the sub-layer's share of the nominal layer height, and

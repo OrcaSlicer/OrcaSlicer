@@ -21,11 +21,14 @@
 
 #include <catch2/catch_all.hpp>
 
+#include <wx/colour.h>
 #include <wx/timer.h>
 
 #include "slic3r/GUI/DeviceManager.hpp"
 #include "slic3r/GUI/DeviceCore/DevMapping.h"
 #include "slic3r/GUI/DeviceCore/DevFilaSystem.h"
+#include "slic3r/GUI/DeviceCore/DevNozzleSystem.h"
+#include "slic3r/GUI/DeviceCore/DevNozzleRack.h"
 
 #include <nlohmann/json.hpp>
 #include "slic3r/GUI/DeviceCore/DevFilaSwitch.h"
@@ -85,6 +88,38 @@ TEST_CASE("An AMS unit is shown under the name its status gives it", "[DevFilaSy
     DevFilaSystemParser::ParseV1_0(unnamed, &obj, obj.GetFilaSystem().get(), false);
 
     CHECK(ams->GetDisplayName().ToStdString() == "AMS-1");
+}
+
+TEST_CASE("AMS-3P status preserves tray bits above 32", "[DevFilaSystem]")
+{
+    MachineObject obj(nullptr, nullptr, "test", "test_dev", "127.0.0.1");
+    const auto status = json::parse(R"({
+        "ams": {
+            "ams_exist_bits": "4000",
+            "tray_exist_bits": "fe000000000",
+            "tray_read_done_bits": "fe000000000",
+            "tray_is_bbl_bits": "fe000000000",
+            "tray_reading_bits": "80000000000",
+            "ams": [ { "id": "33", "info": "140001007", "tray": [ { "id": "0" }, { "id": "6" } ] } ]
+        }
+    })");
+    const auto system = obj.GetFilaSystem();
+    DevFilaSystemParser::ParseV1_0(status, &obj, system.get(), false);
+
+    auto* ams = system->GetAmsById("33");
+    REQUIRE(ams != nullptr);
+    CHECK(ams->IsExist());
+    CHECK(ams->GetAmsType() == DevAmsType::ZMULTI_B);
+    CHECK(ams->GetSlotCount() == 7);
+    REQUIRE(ams->GetTray("6") != nullptr);
+    CHECK(ams->GetTray("6")->is_exists);
+    CHECK(ams->IsTrayBitSet(obj.tray_reading_bits, 6));
+    CHECK_FALSE(ams->IsTrayBitSet(obj.tray_reading_bits, 0));
+    CHECK(ams->IsTrayBitSet(obj.tray_read_done_bits, 0));
+    CHECK(ams->IsTrayBitSet(obj.tray_is_bbl_bits, 0));
+    const auto tray_indices = system->GetTrayIndexMap();
+    CHECK(tray_indices.count(37) == 1);
+    CHECK(tray_indices.count(43) == 1);
 }
 
 TEST_CASE("Switch-bound AMS trays map to the left extruder", "[DevMapping]")
@@ -253,4 +288,30 @@ TEST_CASE("Switch-bound AMS with an invalid track is excluded from mapping", "[D
     REQUIRE_FALSE(obj_no_switch.GetFilaSwitch()->IsInstalled());
     DevFilaSystemParser::ParseV1_0(print_push, &obj_no_switch, obj_no_switch.GetFilaSystem().get(), false);
     REQUIRE(obj_no_switch.GetFilaSystem()->GetAmsList().count("0") == 0);
+}
+
+TEST_CASE("Tray colours decode with or without a leading hash", "[DevFilaSystem]")
+{
+    // The printer reports "RRGGBBAA"; the send dialog stores a picked slot's colour as "#RRGGBBAA".
+    const wxColour red(0xE0, 0x30, 0x20, 0xFF);
+    CHECK(DevAmsTray::decode_color("E03020FF") == red);
+    CHECK(DevAmsTray::decode_color("#E03020FF") == red);
+    CHECK(DevAmsTray::decode_color("#E03020") == wxColour(255, 255, 255, 255));
+    CHECK(DevAmsTray::decode_color("") == wxColour(255, 255, 255, 255));
+}
+
+TEST_CASE("Only the P3C rack is direct-connected", "[DevNozzleRack]")
+{
+    // On a direct-connected rack each AMS slot feeds its own hotend, so the send dialog hides the
+    // hotend picker and re-requests the nozzle mapping when a slot changes.
+    MachineObject p3c(nullptr, nullptr, "test", "p3c", "127.0.0.1");
+    p3c.printer_type = "N11";
+    CHECK(p3c.GetNozzleSystem()->GetNozzleRack()->IsDirectConnectedRack());
+
+    MachineObject h2c(nullptr, nullptr, "test", "h2c", "127.0.0.1");
+    h2c.printer_type = "O1C2";
+    CHECK_FALSE(h2c.GetNozzleSystem()->GetNozzleRack()->IsDirectConnectedRack());
+
+    MachineObject unknown(nullptr, nullptr, "test", "unknown", "127.0.0.1");
+    CHECK_FALSE(unknown.GetNozzleSystem()->GetNozzleRack()->IsDirectConnectedRack());
 }
