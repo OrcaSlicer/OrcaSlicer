@@ -91,6 +91,7 @@ public:
     {
         wxAuiDefaultDockArt::DrawCaption(dc, window, text, rect, pane);
 
+#ifndef __LINUX__ // dragging titlebar not allowed on linux. so dots not needed
         const bool is_dark = wxGetApp().dark_mode();
         dc.SetBrush(wxBrush(wxColour(is_dark ? "#B8B8B8" : "#848484")));
         dc.SetPen(*wxTRANSPARENT_PEN);
@@ -103,6 +104,7 @@ public:
 
         for (int i = -1; i <= 1; i++)
              dc.DrawCircle(cx + i * g, cy, r);
+#endif
     }
 };
 
