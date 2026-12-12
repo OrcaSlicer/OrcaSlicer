@@ -22,7 +22,7 @@
 #include <wx/notebook.h>
 
 class wxObject;
-
+class wxPanel;
 class Button;
 
 // custom message the ButtonsListCtrl sends to its parent (Notebook) to notify a selection change:

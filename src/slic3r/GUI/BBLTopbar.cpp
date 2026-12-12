@@ -788,18 +788,9 @@ void BBLTopbar::OnMenuClose(wxMenuEvent& event)
 
 void BBLTopbar::sys_color_changed()
 {
-    const wxSize size = GetSize();
-
-    Rescale();
-
-    SetSize(size);
-    if (wxWindow* parent = GetParent())
-        parent->Layout();
-
-    if (m_title_ctrl)
-        m_title_ctrl->Refresh();
-    Refresh(true);
-    Update();
+    wxSysColourChangedEvent evt;
+    evt.SetEventObject(this);
+    ProcessWindowEvent(evt);
 }
 
 wxAuiToolBarItem* BBLTopbar::FindToolByCurrentPosition()
