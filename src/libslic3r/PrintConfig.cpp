@@ -13331,6 +13331,13 @@ CLIActionsConfigDef::CLIActionsConfigDef()
     def->cli_params = "settings.json";
     def->set_default_value(new ConfigOptionString("output.json"));
 
+    def = this->add("export_preset_schema", coString);
+    def->label = L("Export Preset Schema");
+    def->tooltip = L("This exports a JSON Schema of the process, filament and machine preset files, then exits. "
+                     "Use - to write it to stdout.");
+    def->cli_params = "schema.json";
+    def->set_default_value(new ConfigOptionString("-"));
+
     def = this->add("pipe", coString);
     def->label = L("Send progress to pipe");
     def->tooltip = L("Send progress to pipe.");
