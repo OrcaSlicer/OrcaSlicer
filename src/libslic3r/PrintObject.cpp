@@ -2056,11 +2056,8 @@ void PrintObject::detect_surfaces_type()
     // The regions of a layer do not see each other here, and a layer cut through a fine relief takes far longer than the
     // others, so the regions run next to each other instead of one after another, each still over all layers.
     tbb::parallel_for(size_t(0), this->num_printing_regions(), [&](size_t region_id) {
-        // ORCA: a seamless modifier boundary must not build top / bottom shells against its neighbours -
-        // that is the solid-cap half of the artefact the flag removes. This is a no-op at the default
-        // interface_shells = 0, which is why a density-only modifier already slices clean today.
-        const bool interface_shells = interface_shells_object &&
-            ! this->printing_region(region_id).config().seamless_modifier_boundary.value;
+        // ORCA: a seamless modifier region builds no interface shells against its neighbours.
+        const bool interface_shells = interface_shells_object && this->printing_region(region_id).wall_host_id() < 0;
         BOOST_LOG_TRIVIAL(debug) << "Detecting solid surfaces for region " << region_id << " in parallel - start";
 #ifdef SLIC3R_DEBUG_SLICE_PROCESSING
         for (Layer *layer : m_layers)
