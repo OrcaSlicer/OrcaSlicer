@@ -89,6 +89,7 @@ enum PrintDialogStatus : unsigned int {
     PrintStatusHotendLost,
     PrintStatusCutterLost,
     PrintStatusPenLost,
+    PrintStatusNoneHotendDockingCali,
     PrintStatusFilaSwitcherError,
     PrintStatusPrinterErrorEnd,
 

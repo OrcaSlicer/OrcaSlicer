@@ -2549,7 +2549,8 @@ void SelectMachineDialog::show_status(PrintDialogStatus status, std::vector<wxSt
                status == PrintDialogStatus::PrintStatusNoAvailableHotend ||
                status == PrintDialogStatus::PrintStatusHotendLost ||
                status == PrintDialogStatus::PrintStatusCutterLost ||
-               status == PrintDialogStatus::PrintStatusPenLost) {
+               status == PrintDialogStatus::PrintStatusPenLost ||
+               status == PrintDialogStatus::PrintStatusNoneHotendDockingCali) {
         // The rack is busy, or the tools it reports cannot print: block Send.
         Enable_Refresh_Button(true);
         Enable_Send_Button(false);
@@ -4606,6 +4607,14 @@ bool SelectMachineDialog::CheckErrorRackStatus(MachineObject* obj_)
         show_status(PrintDialogStatus::PrintStatusPenLost, { _L("DrawTool detached. Please install before printing.") });
     }
     if (hotend_lost || cutter_lost || pen_lost) {
+        return false;
+    }
+
+    // Block printing until at least one rack position has finished docking calibration
+    // (holder.info2 bits 5..; only when all positions are uncalibrated).
+    if (!rack->HasHotendSlotDockingCalibrated()) {
+        show_status(PrintDialogStatus::PrintStatusNoneHotendDockingCali,
+                    { _L("None of the current tools have completed Docking Calibration. Please calibrate and try again.") });
         return false;
     }
 

@@ -80,6 +80,7 @@ std::string PrePrintChecker::get_print_status_info(PrintDialogStatus status)
     case PrintStatusHotendLost: return "PrintStatusHotendLost";
     case PrintStatusCutterLost: return "PrintStatusCutterLost";
     case PrintStatusPenLost: return "PrintStatusPenLost";
+    case PrintStatusNoneHotendDockingCali: return "PrintStatusNoneHotendDockingCali";
     case PrintStatusRackNozzleNumUnmeetWarning: return "PrintStatusRackNozzleNumUnmeetWarning";
     case PrintStatusHasUnreliableNozzleWarning: return "PrintStatusHasUnreliableNozzleWarning";
     case PrintStatusOptionalPrinterModel: return "PrintStatusOptionalPrinterModel";
