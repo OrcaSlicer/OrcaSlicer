@@ -180,6 +180,14 @@ void remap_mixed_components_on_delete(
 // filament_types: type strings for physical filaments (0-based, size == num_physical).
 // Component IDs in comp_strs are 1-based; the function converts to 0-based to look up types.
 // Returns 0-based config indices of mixed slots with mismatched component types.
+// Mixed slots whose physical components are given different nozzle sizes (filament_diameter_map, 0-based).
+// An empty entry means the printer's nozzle; mixing it with a chosen size counts as a mismatch only when the
+// sizes differ as strings, as in BambuStudio. Returns 0-based config indices of the mismatched mixed slots.
+std::vector<size_t> check_mixed_filament_diameter_consistency(
+    const std::vector<unsigned char> &is_mixed,
+    const std::vector<std::string>   &comp_strs,
+    const std::vector<std::string>   &filament_diameters);
+
 std::vector<size_t> check_mixed_filament_type_consistency(
     const std::vector<unsigned char> &is_mixed,
     const std::vector<std::string>   &comp_strs,
