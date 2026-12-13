@@ -218,6 +218,8 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
         // g-code. Consumed by the print-dispatch nozzle mapping (DevNozzleMappingCtrl) via
         // DevUtilBackend::GetNozzleGroupResult.
         std::shared_ptr<MultiNozzleUtils::NozzleGroupResultBase> nozzle_group_result;
+        // The bounds supplied to first_layer_print_min/max, in print-space mm.
+        std::optional<BoundingBoxf> first_layer_print_bbox;
         float initial_layer_time;
 
         struct SettingsIds
@@ -489,6 +491,7 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
             filament_change_count_map = std::forward<Other>(other).filament_change_count_map;
             // Keep the SKIPPABLE per-type time on a copied result.
             skippable_part_time = std::forward<Other>(other).skippable_part_time;
+            first_layer_print_bbox = std::forward<Other>(other).first_layer_print_bbox;
             initial_layer_time = std::forward<Other>(other).initial_layer_time;
             belt_tilt_angle = std::forward<Other>(other).belt_tilt_angle;
             belt_z_origin = std::forward<Other>(other).belt_z_origin;
@@ -652,6 +655,7 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
             Total_Cost_Placeholder,
             Total_Wipe_Tower_Cost_Placeholder,
             Total_Wipe_Tower_Filament_Placeholder,
+            Outer_Overhang_Wall,
         };
 
         static const std::string& reserved_tag(ETags tag) { return s_IsBBLPrinter ? Reserved_Tags[static_cast<unsigned char>(tag)] : Reserved_Tags_compatible[static_cast<unsigned char>(tag)]; }
@@ -693,6 +697,19 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
             float feedrate; // mm/s
 
             void reset();
+        };
+
+        // Klipper SAVE_GCODE_STATE: what RESTORE_GCODE_STATE puts back.
+        struct KlipperGCodeState
+        {
+            AxisCoords origin;                     // G92 offsets, mm
+            std::array<bool, 3> axis_origin_known;
+            AxisCoords position;                   // mm, used by RESTORE_GCODE_STATE MOVE=1
+            std::array<bool, 3> axis_position_known;
+            float e_position;                      // E in G-code coordinates at save time, mm
+            EPositioningType global_positioning_type;
+            EPositioningType e_local_positioning_type;
+            float feedrate;                        // mm/s
         };
 
         struct CpColor
@@ -904,7 +921,16 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
             double role_cache;
             std::map<ExtrusionRole, std::pair<double, double>> filaments_per_role;
 
+            // Tracks how far each filament is retracted behind the nozzle tip (in mm^3),
+            // used on SEMM printers with filament ramming (e.g. Prusa MMU) so cooling,
+            // stamping, and loading moves inside the cooling tube are not counted as extrusion.
+            std::vector<double> filament_retracted_volume;
+            bool recent_toolchange{ false };
+
             void reset();
+
+            void on_toolchange() { recent_toolchange = true; }
+            double apply_retraction_tracking(double extruded_volume, size_t filament_id, double parking_volume, double extra_loading_volume);
 
             void increase_support_caches(double extruded_volume);
             void increase_model_caches(double extruded_volume);
@@ -1102,6 +1128,8 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
 
             bool is_active() const { return m_active; }
             bool has_first_vertex() const { return m_first_vertex.has_value(); }
+            // Orca: activate(false) keeps the first vertex; a new export must not inherit it.
+            void reset() { m_active = false; m_first_vertex.reset(); }
         };
 
         // Helper class used to fix the z for color change, pause print and
@@ -1255,10 +1283,15 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
         bool m_processing_homing_move { false };
         ExclusionVolumePathChecker m_exclusion_volume_path_checker;
         CachedPosition m_cached_position;
+        // Klipper SAVE_GCODE_STATE states by NAME.
+        std::unordered_map<std::string, KlipperGCodeState> m_klipper_gcode_states;
         bool m_wiping;
         bool m_flushing; // mark a section with real flush
         bool m_virtual_flushing; // mark a section with virtual flush, only for statistics
         bool m_wipe_tower;
+        bool m_track_retracted_filament{ false };
+        float m_parking_position{ 0.0f };
+        float m_extra_loading_move{ 0.0f };
         // Current-section SKIPPABLE state. Set by process_tags when inside a SKIPPABLE_* region;
         // stamped onto each TimeBlock. The shipping time_lapse_gcode template emits SKIPPABLE_*
         // widely, so these commonly go active (true / stTimelapse) and stamp blocks on most slices.
@@ -1333,6 +1366,18 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
         unsigned int m_line_id;
         unsigned int m_last_line_id;
         float m_feedrate; // mm/s
+        // Orca: Bambu Lab firmware runs a G2/G3 as one smooth arc. While process_G2_G3() times such an arc as
+        // chords, this describes it, so the chords take the arc's own speed limit and neither meet each other
+        // nor the moves around the arc at jerk limited corners.
+        struct SmoothArc
+        {
+            float radius; // mm
+            Vec3f start_tangent;
+            Vec3f end_tangent;
+            bool first_chord;
+            bool last_chord;
+        };
+        std::optional<SmoothArc> m_smooth_arc;
         float m_width; // mm
         float m_height; // mm
         float m_forced_width; // mm
@@ -1364,6 +1409,11 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
         unsigned int m_layer_id;
         CpColor m_cp_color;
         SeamsDetector m_seams_detector;
+        // Orca: an outer wall tagged in the G-code starts on the next printing move
+        // (docs/HLSD/overhang-seam-preview.md).
+        bool m_outer_overhang_pending{false};
+        // Orca: the seam detector candidate is such a wall, so "Overhang wall" counts as "Outer wall".
+        bool m_outer_overhang_candidate{false};
         OptionsZCorrector m_options_z_corrector;
         size_t m_last_default_color_id;
         bool m_detect_layer_based_on_tag {false};
@@ -1627,6 +1677,10 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
 
         // Klipper SET_VELOCITY_LIMIT
         void process_SET_VELOCITY_LIMIT(const GCodeReader::GCodeLine& line);
+
+        // Klipper SAVE_GCODE_STATE / RESTORE_GCODE_STATE
+        void process_SAVE_GCODE_STATE(const GCodeReader::GCodeLine& line);
+        void process_RESTORE_GCODE_STATE(const GCodeReader::GCodeLine& line);
 
         // Set extrude factor override percentage
         void process_M221(const GCodeReader::GCodeLine& line);

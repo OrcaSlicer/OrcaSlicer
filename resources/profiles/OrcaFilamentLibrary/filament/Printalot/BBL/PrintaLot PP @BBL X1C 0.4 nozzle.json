@@ -1,0 +1,22 @@
+{
+	"type": "filament",
+	"name": "PrintaLot PP @BBL X1C 0.4 nozzle",
+	"inherits": "PrintaLot PP @base",
+	"from": "system",
+	"setting_id": "IEd9BcUk4CH0GmyN",
+	"instantiation": "true",
+	"filament_cooling_before_tower": [
+		"0",
+		"0"
+	],
+	"filament_extruder_variant": [
+		"Direct Drive Standard",
+		"Direct Drive High Flow"
+	],
+	"compatible_printers": [
+		"Bambu Lab X1 Carbon 0.4 nozzle",
+		"Bambu Lab X1 0.4 nozzle",
+		"Bambu Lab X1E 0.4 nozzle",
+		"Bambu Lab P1S 0.4 nozzle"
+	]
+}

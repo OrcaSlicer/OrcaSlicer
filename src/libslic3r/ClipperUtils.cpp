@@ -428,8 +428,12 @@ void c2_offset_setup(C2::ClipperOffset &co, float delta, JoinType joinType, doub
 }
 
 // A single group offsets like Clipper1's path by path offset only if every CW path is a hole of a CCW path.
+// Clipper2 orients a group by its largest path, so that one has to be CCW.
 bool c2_offset_as_group(const C2::Paths64 &paths, const std::vector<double> &areas)
 {
+    const auto largest = std::max_element(areas.begin(), areas.end(), [](double a, double b) { return std::abs(a) < std::abs(b); });
+    if (largest != areas.end() && *largest < 0.)
+        return false;
     std::vector<C2::Rect64> contours;
     for (size_t i = 0; i < paths.size(); ++ i)
         if (areas[i] > 0.)
@@ -460,7 +464,11 @@ void c2_offset_closed_paths(C2::Paths64 &&paths, float delta, JoinType joinType,
             return;
         co.AddPaths(paths, to_c2(joinType), C2::EndType::Polygon);
         co.Execute(delta, out);
-        return;
+        // Clipper2 drops a CW path that has no vertex inside a CCW one. Contours cut by
+        // clip_clipper_polygons_with_subject_bbox() can cross their holes that way, and without its hole such
+        // a contour would cover the subject it surrounds, so these paths are offset one by one below.
+        if (! co.HasStrayPaths())
+            return;
     }
     C2::Paths64 offsetted, single;
     for (size_t i = 0; i < paths.size(); ++ i) {
@@ -468,8 +476,10 @@ void c2_offset_closed_paths(C2::Paths64 &&paths, float delta, JoinType joinType,
             continue;
         co.Clear();
         co.AddPath(paths[i], to_c2(joinType), C2::EndType::Polygon);
-        // Clipper2 reverses a lone CW path, so the flipped sign shrinks it as a hole.
-        co.Execute(areas[i] < 0. ? - delta : delta, single);
+        // Clipper2 offsets a lone CW path as a CCW one, so shrink it as a hole and turn the result back.
+        const bool hole = areas[i] < 0.;
+        co.ReverseSolution(hole);
+        co.Execute(hole ? - delta : delta, single);
         append(offsetted, std::move(single));
     }
     c2_clip(C2::ClipType::Union, offsetted, {}, delta > 0. ? C2::FillRule::NonZero : C2::FillRule::Positive, out);
@@ -592,6 +602,7 @@ Slic3r::Polygons offset(const Slic3r::Polygon &polygon, const float delta, JoinT
     co.AddPaths(paths, to_c2(joinType), C2::EndType::Polygon);
     C2::Paths64 out;
     // A CW polygon shrinks as a hole and stays CW.
+    co.ReverseSolution(area < 0.);
     co.Execute(area < 0. ? - delta : delta, out);
     return c2_to_polygons(out);
 }
@@ -1016,6 +1027,39 @@ Slic3r::ExPolygons union_ex(const Slic3r::ExPolygons &subject, const Slic3r::Pol
     { return _clipper_ex(ctUnion, ClipperUtils::ExPolygonsProvider(subject), ClipperUtils::PolygonsProvider(subject2), ApplySafetyOffset::No); }
 Slic3r::ExPolygons union_ex(const Slic3r::Surfaces &subject)
     { return _clipper_ex(ctUnion, ClipperUtils::SurfacesProvider(subject), ClipperUtils::EmptyPathsProvider(), ApplySafetyOffset::No); }
+
+// Clipper's cost grows with the number of edge crossings, and in a dense patch of overlapping polygons nearly all
+// of them lie inside the result. Uniting neighbouring polygons in small groups first drops those inner edges
+// before the groups are merged.
+Slic3r::ExPolygons union_overlapping_ex(Slic3r::ExPolygons polygons)
+{
+    constexpr size_t group_size = 16;
+    if (polygons.size() <= group_size)
+        return union_ex(polygons);
+    std::vector<std::pair<coord_t, size_t>> order;
+    order.reserve(polygons.size());
+    for (size_t i = 0; i < polygons.size(); ++i)
+        order.emplace_back(get_extents(polygons[i].contour).min.x(), i);
+    std::sort(order.begin(), order.end());
+    std::vector<ExPolygons> groups;
+    for (size_t begin = 0; begin < order.size(); begin += group_size) {
+        ExPolygons group;
+        for (size_t i = begin; i < std::min(order.size(), begin + group_size); ++i)
+            group.emplace_back(std::move(polygons[order[i].second]));
+        groups.emplace_back(union_ex(group));
+    }
+    while (groups.size() > 1) {
+        std::vector<ExPolygons> merged;
+        for (size_t i = 0; i + 1 < groups.size(); i += 2) {
+            append(groups[i], std::move(groups[i + 1]));
+            merged.emplace_back(union_ex(groups[i]));
+        }
+        if (groups.size() % 2 == 1)
+            merged.emplace_back(std::move(groups.back()));
+        groups = std::move(merged);
+    }
+    return std::move(groups.front());
+}
 
 // BBS
 Slic3r::ExPolygons union_ex(const Slic3r::ExPolygons& poly1, const Slic3r::ExPolygons& poly2, bool safety_offset_)

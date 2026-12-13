@@ -630,7 +630,7 @@ TEST_CASE("A misplaced hole goes to the innermost contour around it, an island i
 
 TEST_CASE("A misplaced hole touching the contour around it goes to that contour", "[ClipperUtils]") {
     // The first two vertices of the hole the subject's triangle cuts round a fraction of a unit outside the outline, the
-    // third is well inside it. Reduced from a sliced layer; Clipper2 puts the hole at the top level of its PolyTree.
+    // third is well inside it. Reduced from a sliced layer; Clipper2 2.0.1 put the hole at the top level of its PolyTree.
     const Polygons subject{
         Polygon({ { 1000000, 5000000 }, { 1000000, 4000000 }, { 6000000, 0 } }),
         Polygon({ { 1024999, 4500000 }, { 1100011, 4574998 }, { 1100011, 4450000 } }),
@@ -646,8 +646,8 @@ TEST_CASE("A misplaced hole touching the contour around it goes to that contour"
 }
 
 TEST_CASE("A misplaced island comes out as an expolygon of its own", "[ClipperUtils]") {
-    // Clipper2 puts the island of this result directly under the outer contour, at the level of its holes, instead of
-    // under the hole around it. Reduced from a sliced layer.
+    // Clipper2 2.0.1 put the island of this result directly under the outer contour, at the level of its holes, instead
+    // of under the hole around it. Reduced from a sliced layer.
     const Polygons subject{
         Polygon({ { 5200000, 700000 }, { 0, 5000000 }, { 0, 0 } }),
         Polygon({ { 3100000, 825000 }, { 3250000, 900001 }, { 3250000, 1000000 }, { 4000000, 1500000 }, { 3000000, 500000 } }),
@@ -685,7 +685,7 @@ TEST_CASE("Loops chained outside in keep their nesting where Clipper2 misplaces 
     Polygons loops = misnesting_subject;
     polygons_append(loops, misnesting_clip);
     const Polygons chained = union_pt_chained_outside_in(loops);
-    REQUIRE(chained.size() == 7);
+    REQUIRE(chained.size() == 6);
     for (const Polygon &loop : chained)
         CHECK(loop.is_counter_clockwise());
     // The hole's loop comes right after the outline's, which has no other loop inside it.
@@ -792,14 +792,121 @@ TEST_CASE("Loops of a correctly nested union chain in the order of its tree", "[
     CHECK(union_pt_chained_outside_in(loops) == expected);
 }
 
-TEST_CASE("A clockwise sliver with nothing around it comes back as Clipper2 returned it", "[ClipperUtils]") {
-    // Rounding leaves a clockwise sliver of half a square unit beside the result's one piece, outside it. Reduced from a
-    // sliced layer. It is no hole of anything, so it stays a contour of its own, neither dropped nor given to the piece.
+TEST_CASE("Rounding leaves no clockwise sliver beside a boolean result", "[ClipperUtils]") {
+    // Clipper2 2.0.1 left a clockwise sliver of half a square unit beside the result's one piece, outside it. Reduced from
+    // a sliced layer.
     const Polygons subject{ Polygon({ { 875000, 200000 }, { 900002, 175002 }, { 950001, 150004 } }) };
     const Polygons clip{ Polygon({ { 879409, 185299 }, { 950000, 150004 }, { 1000000, 200000 } }) };
     const ExPolygons result = diff_ex(subject, clip);
-    REQUIRE(result.size() == 2);
-    CHECK(std::count_if(result.begin(), result.end(), [](const ExPolygon &expoly) { return expoly.contour.is_clockwise() && expoly.holes.empty(); }) == 1);
-    CHECK(std::all_of(result.begin(), result.end(), [](const ExPolygon &expoly) { return expoly.holes.empty(); }));
+    REQUIRE(result.size() == 1);
+    CHECK(result.front().contour.is_counter_clockwise());
+    CHECK(result.front().holes.empty());
     CHECK_THAT(area(result), Catch::Matchers::WithinRel(area(diff(subject, clip)), 1e-9));
+}
+
+static ExPolygon circle(const Vec2d &centre, double radius)
+{
+    Polygon circle;
+    for (int k = 0; k < 32; ++ k)
+        circle.points.emplace_back(Point::new_scale(centre + radius * Vec2d(std::cos(2. * PI * k / 32), std::sin(2. * PI * k / 32))));
+    return ExPolygon(std::move(circle));
+}
+
+static ExPolygon square(double x0, double y0)
+{
+    return ExPolygon(Polygon::new_scale({ { x0, y0 }, { x0 + 1., y0 }, { x0 + 1., y0 + 1. }, { x0, y0 + 1. } }));
+}
+
+static size_t hole_count(const ExPolygons &expolygons)
+{
+    size_t holes = 0;
+    for (const ExPolygon &expolygon : expolygons)
+        holes += expolygon.holes.size();
+    return holes;
+}
+
+TEST_CASE("Uniting overlapping polygons in groups gives the same region as one union", "[ClipperUtils]") {
+    std::mt19937 rng(1);
+    const auto   uniform = [&rng](double from, double to) { return from + (to - from) * double(rng()) / double(std::mt19937::max()); };
+    ExPolygons   polygons;
+    const auto   check_grouped_union = [&polygons]() {
+        const ExPolygons single  = union_ex(polygons);
+        const ExPolygons grouped = union_overlapping_ex(polygons);
+        CHECK(grouped.size() == single.size());
+        CHECK(hole_count(grouped) == hole_count(single));
+        // Grouping only changes the rounding, so the two differ by far less than a square micron.
+        CHECK(area(diff_ex(single, grouped)) + area(diff_ex(grouped, single)) < sqr(scaled<double>(0.001)));
+    };
+
+    SECTION("Dense circles") {
+        // Branch circles of a support layer, overlapping into a few large pieces with holes between them.
+        for (int i = 0; i < 1500; ++ i)
+            polygons.emplace_back(circle(Vec2d(uniform(0., 30.), uniform(0., 30.)), uniform(0.5, 1.5)));
+        check_grouped_union();
+    }
+    SECTION("Rings with an island in each hole") {
+        for (int i = 0; i < 60; ++ i) {
+            const Vec2d centre(3. * (i % 10), 3. * (i / 10));
+            ExPolygon   ring = circle(centre, 2.);
+            Polygon     hole = circle(centre, 1.).contour;
+            hole.reverse();
+            ring.holes.emplace_back(std::move(hole));
+            polygons.emplace_back(std::move(ring));
+            polygons.emplace_back(circle(centre, 0.4));
+        }
+        check_grouped_union();
+    }
+    SECTION("Squares sharing their edges") {
+        for (int i = 0; i < 20; ++ i)
+            for (int j = 0; j < 20; ++ j)
+                polygons.emplace_back(square(i, j));
+        check_grouped_union();
+    }
+    SECTION("Separate squares") {
+        for (int i = 0; i < 20; ++ i)
+            for (int j = 0; j < 20; ++ j)
+                polygons.emplace_back(square(2 * i, 2 * j));
+        check_grouped_union();
+    }
+}
+
+TEST_CASE("Uniting a few polygons in groups is one union", "[ClipperUtils]") {
+    ExPolygons polygons;
+    for (int i = 0; i < 16; ++ i)
+        polygons.emplace_back(circle(Vec2d(0.7 * i, 0.), 0.5));
+    CHECK(union_overlapping_ex(polygons) == union_ex(polygons));
+    CHECK(union_overlapping_ex({}).empty());
+}
+
+TEST_CASE("An even-odd union of a path retracing its edges covers the same area as the flat union", "[ClipperUtils]") {
+    // Building the PolyTree of this path leaves emptied output loops that point at each other, and looking for a
+    // loop's owner through them recursed until the stack overflowed.
+    const Polygons subject{ Polygon({ { 3, 0 }, { 3, 5 }, { 0, 3 }, { 5, 3 }, { 0, 5 }, { 5, 3 }, { 0, 3 },
+                                      { 0, 0 }, { 0, 3 }, { 5, 3 }, { 0, 0 }, { 3, 3 }, { 2, 3 } }) };
+    CHECK_THAT(area(union_ex(subject, pftEvenOdd)), Catch::Matchers::WithinRel(area(union_(subject, pftEvenOdd)), 1e-9));
+}
+
+TEST_CASE("A safety offset keeps the hole of a ring cut to the bounding box of a subject inside it", "[ClipperUtils]") {
+    // Cutting the ring to the bounding box of the subject leaves a quadrilateral of each circle, and every vertex of the
+    // hole's lies outside the contour's. Clipper2 drops such a hole from an offset group, and the contour alone would
+    // cover the subject.
+    const Polygon contour = make_circle(scaled<double>(75.), scaled<double>(0.05));
+    Polygon       hole    = make_circle(scaled<double>(67.), scaled<double>(0.05));
+    hole.reverse();
+    const Polygons ring{ contour, hole };
+    const coord_t  half = scaled<coord_t>(10.);
+    const Polygons subject{ Polygon({ { -half, -half }, { half, -half }, { half, half }, { -half, half } }) };
+
+    const Polygons cut = ClipperUtils::clip_clipper_polygons_with_subject_bbox(ring, get_extents(subject).inflated(SCALED_EPSILON));
+    REQUIRE(cut.size() == 2);
+    REQUIRE(cut.front().is_counter_clockwise());
+    REQUIRE(cut.back().is_clockwise());
+    for (const Point &pt : cut.back().points)
+        REQUIRE(! cut.front().contains(pt));
+
+    const double subject_area = area(subject);
+    CHECK_THAT(area(diff(subject, ring, ApplySafetyOffset::Yes)), Catch::Matchers::WithinRel(subject_area, 1e-9));
+    CHECK_THAT(area(diff_clipped(subject, ring, ApplySafetyOffset::Yes)), Catch::Matchers::WithinRel(subject_area, 1e-9));
+    CHECK(intersection_clipped(subject, ring, ApplySafetyOffset::Yes).empty());
+    CHECK_THAT(area(diff(subject, offset(cut, float(scaled<double>(0.1))))), Catch::Matchers::WithinRel(subject_area, 1e-9));
 }

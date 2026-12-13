@@ -7,9 +7,7 @@
 #include <boost/algorithm/string/predicate.hpp>
 #include <cstdint>
 #include <cstdio>
-#include <boost/date_time/posix_time/posix_time_types.hpp>
-#include <boost/date_time/posix_time/posix_time_duration.hpp>
-#include <boost/date_time/posix_time/posix_time_io.hpp>
+#include <ctime>
 #include <algorithm>
 #include <iomanip>
 #include <limits>
@@ -26,10 +24,8 @@
 #include <string_view>
 
 #include <boost/system/error_code.hpp>
-#include <boost/algorithm/string.hpp>
+#include <boost/filesystem/directory.hpp>
 #include <boost/filesystem/path.hpp>
-#include <boost/date_time.hpp>
-#include "boost/date_time/posix_time/ptime.hpp"
 
 #include <openssl/md5.h>
 #include <vector>
@@ -209,6 +205,11 @@ const std::string& data_dir();
 // The per-user configuration directory an application gets when no --datadir is given:
 // $XDG_CONFIG_HOME/<app_name>, or ~/.config/<app_name> when XDG_CONFIG_HOME is unset or empty.
 std::string xdg_config_dir(const std::string &app_name);
+// True when this process runs inside a Flatpak sandbox.
+bool is_running_in_flatpak();
+// True when the socket wl_display_connect(NULL) would open exists, which is the connection GTK's
+// Wayland backend tries before X11.
+bool wayland_socket_available();
 #endif
 #ifdef __linux__
 // The data directory a start without --datadir uses: a data_dir folder next to the executable
@@ -736,20 +737,22 @@ inline std::string get_bbl_monitor_time_dhm(float time_in_secs)
     return buffer;
 }
 
-inline std::string get_bbl_monitor_end_time_dhm(float time_in_secs)
+// Clock time as "HH:MM" (24 h) or "hh:MM AM/PM" (12 h).
+inline std::string format_clock_time(int hour, int minute, bool use_12h_format)
 {
-    if (time_in_secs == 0.0f)
-        return {};
-
-    std::stringstream stream;
-    boost::posix_time::ptime now = boost::posix_time::second_clock::local_time();
-    auto endTime = now + boost::posix_time::seconds(static_cast<int>(time_in_secs));
-    auto facet = new boost::posix_time::time_facet("%H:%M");//%Y-%m-%d %H:%M:%S
-    stream.imbue(std::locale(std::locale::classic(), facet));
-    stream << endTime;
-
+    std::ostringstream stream;
+    stream << std::setfill('0') << std::setw(2) << (use_12h_format ? (hour % 12 == 0 ? 12 : hour % 12) : hour)
+           << ':' << std::setw(2) << minute;
+    if (use_12h_format)
+        stream << (hour >= 12 ? " PM" : " AM");
     return stream.str();
 }
+
+// The time of day a print ends (24 h, or 12 h when `use_12h_format`), followed by "+N" when that is N days
+// after `now`, e.g. "14:30 +1".
+std::string get_bbl_monitor_end_time_dhm(float time_in_secs, bool use_12h_format, std::time_t now);
+
+std::string get_bbl_monitor_end_time_dhm(float time_in_secs, bool use_12h_format = false);
 
 inline std::string get_bbl_remain_time_dhms(float time_in_secs)
 {
