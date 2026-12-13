@@ -148,6 +148,7 @@ enum PrintDialogStatus : unsigned int {
     PrintStatusRackAmsNeedManualUnloadWarning,
     PrintStatusRackAmsMixExtAmsWarning,
     PrintStatusTpuSlipOnToolChangeWarning,
+    PrintStatusFilamentWarningHotendLowTempResidue,
     PrintStatusFilamentWarningEnd,
 
     PrintStatusWarningEnd,//->end error<-
