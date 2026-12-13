@@ -1,6 +1,6 @@
 {
 	"name": "Prusa",
-	"version": "02.04.00.24",
+	"version": "02.04.00.25",
 	"force_update": "0",
 	"description": "Prusa configurations",
 	"machine_model_list": [
@@ -1139,12 +1139,28 @@
 			"sub_path": "process/0.55mm Draft @Prusa XL 5T 0.8.json"
 		},
 		{
+			"name": "0.10mm FAST DETAIL @MK4 MMU3 0.4",
+			"sub_path": "process/0.10mm FAST DETAIL @MK4 MMU3 0.4.json"
+		},
+		{
+			"name": "0.15mm SPEED @MK4 MMU3 0.4",
+			"sub_path": "process/0.15mm SPEED @MK4 MMU3 0.4.json"
+		},
+		{
+			"name": "0.15mm STRUCTURAL @MK4 MMU3 0.4",
+			"sub_path": "process/0.15mm STRUCTURAL @MK4 MMU3 0.4.json"
+		},
+		{
 			"name": "0.20mm SPEED @MK4 MMU3 0.4",
 			"sub_path": "process/0.20mm SPEED @MK4 MMU3 0.4.json"
 		},
 		{
 			"name": "0.20mm SPEED @MK4 MMU3 HF0.4",
 			"sub_path": "process/0.20mm SPEED @MK4 MMU3 HF0.4.json"
+		},
+		{
+			"name": "0.20mm STRUCTURAL @MK4 MMU3 0.4",
+			"sub_path": "process/0.20mm STRUCTURAL @MK4 MMU3 0.4.json"
 		},
 		{
 			"name": "0.25mm SPEED @MK4 MMU3 0.6",
@@ -2725,6 +2741,14 @@
 			"sub_path": "filament/Prusament PLA @CORE One HF 0.8.json"
 		},
 		{
+			"name": "Prusament PLA @MK4 0.6",
+			"sub_path": "filament/Prusament PLA @MK4 0.6.json"
+		},
+		{
+			"name": "Prusament PLA @MK4 0.8",
+			"sub_path": "filament/Prusament PLA @MK4 0.8.json"
+		},
+		{
 			"name": "Prusament PLA @MK4 MMU3",
 			"sub_path": "filament/Prusament PLA @MK4 MMU3.json"
 		},
@@ -3021,8 +3045,20 @@
 			"sub_path": "filament/Generic PLA @Prusa CORE One HF 0.8.json"
 		},
 		{
+			"name": "Generic PLA @Prusa MK4 0.6",
+			"sub_path": "filament/Generic PLA @Prusa MK4 0.6.json"
+		},
+		{
+			"name": "Generic PLA @Prusa MK4 0.8",
+			"sub_path": "filament/Generic PLA @Prusa MK4 0.8.json"
+		},
+		{
 			"name": "Generic PLA @Prusa MK4 MMU3",
 			"sub_path": "filament/Generic PLA @Prusa MK4 MMU3.json"
+		},
+		{
+			"name": "Prusament PLA @MK4 MMU3 0.6",
+			"sub_path": "filament/Prusament PLA @MK4 MMU3 0.6.json"
 		},
 		{
 			"name": "Generic TPU @Prusa CORE One 0.6",
@@ -3031,6 +3067,10 @@
 		{
 			"name": "Generic TPU @Prusa CORE One 0.8",
 			"sub_path": "filament/Generic TPU @Prusa CORE One 0.8.json"
+		},
+		{
+			"name": "Generic PLA @Prusa MK4 MMU3 0.6",
+			"sub_path": "filament/Generic PLA @Prusa MK4 MMU3 0.6.json"
 		}
 	],
 	"machine_list": [

@@ -1,0 +1,20 @@
+{
+	"type": "filament",
+	"name": "Generic PLA @Prusa MK4 0.8",
+	"inherits": "Generic PLA @Prusa MK4",
+	"from": "system",
+	"setting_id": "JW9swiOTFBkDUDyj",
+	"instantiation": "true",
+	"filament_max_volumetric_speed": [
+		"19"
+	],
+	"nozzle_temperature": [
+		"225"
+	],
+	"slow_down_layer_time": [
+		"18"
+	],
+	"compatible_printers": [
+		"Prusa MK4 0.8 nozzle"
+	]
+}

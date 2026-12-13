@@ -1,0 +1,87 @@
+{
+	"type": "process",
+	"name": "0.15mm SPEED @MK4 MMU3 0.4",
+	"inherits": "fdm_process_mk4_mmu3",
+	"from": "system",
+	"setting_id": "pcduRw6DQ3ccm2eb",
+	"instantiation": "true",
+	"layer_height": "0.15",
+	"top_shell_layers": "6",
+	"bottom_shell_layers": "4",
+	"top_shell_thickness": "0.7",
+	"bottom_shell_thickness": "0.5",
+	"bridge_speed": [
+		"45"
+	],
+	"default_acceleration": [
+		"3000"
+	],
+	"outer_wall_acceleration": [
+		"2500"
+	],
+	"outer_wall_line_width": "0.45",
+	"outer_wall_speed": [
+		"170"
+	],
+	"line_width": "0.45",
+	"initial_layer_line_width": "0.5",
+	"initial_layer_infill_speed": [
+		"100"
+	],
+	"gap_infill_speed": [
+		"120"
+	],
+	"infill_anchor": "2",
+	"infill_anchor_max": "12",
+	"sparse_infill_line_width": "0.45",
+	"sparse_infill_speed": [
+		"200"
+	],
+	"overhang_3_4_speed": [
+		"25"
+	],
+	"overhang_2_4_speed": [
+		"30"
+	],
+	"overhang_1_4_speed": [
+		"80%"
+	],
+	"inner_wall_acceleration": [
+		"3500"
+	],
+	"inner_wall_line_width": "0.45",
+	"inner_wall_speed": [
+		"170"
+	],
+	"small_perimeter_speed": [
+		"170"
+	],
+	"internal_solid_infill_acceleration": [
+		"3500"
+	],
+	"internal_solid_infill_line_width": "0.45",
+	"internal_solid_infill_speed": [
+		"200"
+	],
+	"support_line_width": "0.4",
+	"support_interface_spacing": "0.2",
+	"support_interface_speed": [
+		"50"
+	],
+	"support_speed": [
+		"120"
+	],
+	"top_surface_line_width": "0.42",
+	"top_surface_acceleration": [
+		"1500"
+	],
+	"top_surface_speed": [
+		"100"
+	],
+	"wipe_tower_extra_flow": "250%",
+	"resolution": "0.008",
+	"raft_contact_distance": "0.15",
+	"compatible_printers": [
+		"Prusa MK4 MMU3 0.4 nozzle"
+	]
+}

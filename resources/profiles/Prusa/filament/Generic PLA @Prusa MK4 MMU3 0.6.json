@@ -1,0 +1,17 @@
+{
+	"type": "filament",
+	"name": "Generic PLA @Prusa MK4 MMU3 0.6",
+	"inherits": "Generic PLA @Prusa MK4 0.6",
+	"from": "system",
+	"setting_id": "nh3BknWYH2tBpYBZ",
+	"instantiation": "true",
+	"include": [
+		"fdm_filament_template_nextruder_pla"
+	],
+	"filament_cooling_final_speed": [
+		"1.5"
+	],
+	"compatible_printers": [
+		"Prusa MK4 MMU3 0.6 nozzle"
+	]
+}
