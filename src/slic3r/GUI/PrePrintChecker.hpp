@@ -146,6 +146,7 @@ enum PrintDialogStatus : unsigned int {
     PrintStatusFilamentWarningRemainNotEnough,
     PrintStatusPrintTimeEstimateWarning,
     PrintStatusRackAmsNeedManualUnloadWarning,
+    PrintStatusRackAmsMixExtAmsWarning,
     PrintStatusFilamentWarningEnd,
 
     PrintStatusWarningEnd,//->end error<-
