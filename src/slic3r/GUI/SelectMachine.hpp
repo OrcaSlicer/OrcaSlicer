@@ -576,6 +576,10 @@ public:
     // Recommends switching nozzle clumping detection to Auto when the file has stringing-prone
     // filament and the printer isn't in Auto.
     bool CheckWarningSmartNozzleBlobAuto(MachineObject* obj_);
+    // H3C (hotend rack wired to an AMS 3H): warn when a mapped filament has to go into a hotend whose
+    // inlet holds AMS 3H filament, which the printer cannot unload on its own. Returns false and
+    // fills warning_msg when the warning applies.
+    bool CheckWarningRackAmsNeedManualUnload(MachineObject* obj_, wxString& warning_msg);
     // AMS best-switch-position popup: suggests the filament arrangement that minimizes
     // filament-change time on filament-switcher printers; no-op for printers without a switcher.
     void on_reselect_dialog_btn_clicked(wxMouseEvent&);
