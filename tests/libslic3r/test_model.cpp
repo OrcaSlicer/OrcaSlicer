@@ -5,6 +5,7 @@
 #include <thread>
 #include <utility>
 #include <vector>
+#include "libslic3r/Config.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/TriangleMesh.hpp"
 #include "libslic3r/Polygon.hpp"
