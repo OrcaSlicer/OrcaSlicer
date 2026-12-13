@@ -138,6 +138,33 @@ TEST_CASE("a turn's commands are counted as edits, creates and recreations", "[A
     CHECK(run({"solid_extrude", "feature_delete"}).recreated == 0);
 }
 
+// ToolSearch is how Claude Code loads the app's tools: the user did not ask for it and it changes nothing.
+TEST_CASE("Claude Code's own ToolSearch step is not an action", "[Assistant]")
+{
+    const std::unique_ptr<LlmCliAgent> cli = llm_cli_agent("claude");
+    std::vector<std::string>           tools;
+    cli->line(R"({"type":"assistant","message":{"content":[{"type":"tool_use","name":"ToolSearch","input":{"query":"select:tool_call"}},)"
+              R"({"type":"tool_use","name":"mcp__orcaslicer__tool_call","input":{"tool":"solid_extrude","args":{}}}]}})",
+              [&](const LlmEvent& e) { if (e.kind == LlmEvent::Tool) tools.push_back(e.text); });
+    REQUIRE(tools.size() == 1);
+    CHECK(tools.front().rfind("solid_extrude", 0) == 0);
+}
+
+// A fixed grey that is lighter than another on a white pane is louder than it on a dark one: the two kinds of tool line differ only
+// in how much of the theme's own text colour they keep.
+TEST_CASE("a change stands out over a read-only line in a light and a dark theme", "[Assistant]")
+{
+    const std::string page = llm_chat_page({}, "#efeff0", "#2d2d31", "You");
+    const auto        rule = [&](const std::string& selector) {
+        const size_t at = page.find(selector + "{");
+        REQUIRE(at != std::string::npos);
+        return page.substr(at, page.find('}', at) - at);
+    };
+    CHECK(rule(".t").find("color:") == std::string::npos);
+    CHECK(rule(".d").find("color:") == std::string::npos);
+    CHECK(rule(".d").find("opacity:") != std::string::npos);
+}
+
 // A scripted turn: a stub in place of the model, the real HTTP endpoint and protocol, the real catalog, a recording command layer.
 TEST_CASE("a scripted turn reaches the endpoint with catalog command names only", "[Assistant][Mcp]")
 {

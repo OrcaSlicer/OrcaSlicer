@@ -1,5 +1,6 @@
 #include "slic3r/GUI/CAD/LlmPanel.hpp"
 #include "slic3r/GUI/I18N.hpp"
+#include "slic3r/GUI/format.hpp"
 #include "slic3r/GUI/GUI_App.hpp"
 #include "slic3r/GUI/CAD/LlmApi.hpp"
 #include "slic3r/GUI/CAD/LlmAgent.hpp"
@@ -179,6 +180,10 @@ LlmPanel::LlmPanel(wxWindow* parent, std::function<void()> begin_turn, std::func
     m_gear->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) {
         m_settings->Show(!m_settings->IsShown());
         m_gear->SetLabel(m_settings->IsShown() ? _L("Close settings") : _L("Settings"));
+        // The settings and the conversation do not fit a floating pane together, and a web view given no height keeps painting
+        // where it was, over the settings.
+        (m_web ? static_cast<wxWindow*>(m_web) : m_log)->Show(!m_settings->IsShown());
+        m_input->Show(!m_settings->IsShown());
         if (!m_settings->IsShown() && wxGetApp().app_config) wxGetApp().app_config->save();
         refresh_header();
         show_examples(m_hist.empty());
@@ -331,7 +336,7 @@ void LlmPanel::render()
             for (const LlmLine& l : m_hist) {
                 wxTextAttr attr;
                 attr.SetTextColour(l.kind == LlmLineKind::User ? wxColour(0, 122, 116) : l.kind == LlmLineKind::Error ? wxColour(190, 40, 40)
-                                   : l.kind == LlmLineKind::Tool ? (l.dim ? wxColour(150, 150, 150) : wxColour(110, 110, 110)) : m_fg);
+                                   : l.kind == LlmLineKind::Tool && l.dim ? wxColour(128, 128, 128) : m_fg);
                 wxFont f = m_log->GetFont();
                 if (l.kind == LlmLineKind::User) f.SetWeight(wxFONTWEIGHT_BOLD);
                 attr.SetFont(f);
@@ -506,7 +511,8 @@ void LlmPanel::send()
             BOOST_LOG_TRIVIAL(info) << "Assistant turn: " << m_turn.summary();
             if (steps > 0) {   // agy streams no tool events, so what the document counted is the source of truth
                 const int changes = m_turn.edits + m_turn.creates + m_turn.wipes;
-                wxString  text    = changes > 0 ? wxString::Format(_L("%d changes in this turn"), changes) : _L("This turn changed the design");
+                wxString  text    = changes > 0 ? format_wxstr(_L_PLURAL("%1% change in this turn", "%1% changes in this turn", changes), changes)
+                                               : _L("This turn changed the design");
                 // The telemetry: a delete followed by creates means the part was drawn again instead of edited.
                 if (m_turn.recreated > 0) text += wxString::Format(_L(" (%d created after a delete)"), m_turn.recreated);
                 m_result_lbl->SetLabel(text);

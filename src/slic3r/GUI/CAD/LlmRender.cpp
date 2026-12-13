@@ -47,7 +47,7 @@ std::string llm_chat_page(const std::vector<LlmLine>& lines, const std::string& 
                     "a{color:#009688} p{margin:4px 0} ul,ol{padding-inline-start:20px;margin:4px 0}"
                     "table{border-collapse:collapse;margin:4px 0} th,td{border:1px solid #888;padding:2px 6px} th{background:rgba(128,128,128,.2)}"
                     "pre{background:rgba(128,128,128,.15);padding:4px;overflow-x:auto} code{font-family:monospace}"
-                    ".u{color:#007a74;font-weight:bold} .t{white-space:pre-wrap;color:#6e6e6e} .d{color:#969696} .e{color:#be2828}</style></head><body>";
+                    ".u{color:#007a74;font-weight:bold} .t{white-space:pre-wrap} .d{opacity:.55} .e{color:#be2828}</style></head><body>";
     std::string reply;   // consecutive reply lines form one markdown block, so a table or a list is not cut at a line break
     const auto flush = [&]() {
         if (!reply.empty()) { h += llm_markdown_html(reply); reply.clear(); }

@@ -114,6 +114,7 @@ public:
                     if (!e.text.empty()) emit(e);
                 } else if (bt == "tool_use") {
                     std::string name = blk.value("name", "");
+                    if (name == "ToolSearch") continue;   // Claude Code loading the app's tools: not an action
                     if (name.rfind(kPrefix, 0) == 0) name = name.substr(kPrefix.size());
                     emit_tool(emit, llm_tool_text(name, blk.contains("input") ? blk["input"] : json::object()));
                 }
