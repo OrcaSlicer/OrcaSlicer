@@ -41,7 +41,7 @@ TEST_CASE("Slow down by height limits nothing when the ending height is not abov
     CHECK_FALSE(height_slowdown_limits(50., 40., 30., 200., 50., 10000., 2000.).has_value());
 }
 
-// A 20 mm cube at 0.5 mm layers (40 layers) where every feature prints at 100 mm/s and 5000 mm/s²,
+// A 20 mm cube at 0.25 mm layers (80 layers; a layer must stay thinner than the 0.42 mm lines) where every feature prints at 100 mm/s and 5000 mm/s²,
 // and slow down by height, when enabled, ramps from 100 mm/s and 5000 mm/s² at 5 mm down to
 // 20 mm/s and 1000 mm/s² at 15 mm.
 static DynamicPrintConfig height_slowdown_config(bool enabled)
@@ -49,8 +49,8 @@ static DynamicPrintConfig height_slowdown_config(bool enabled)
     DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
     config.set_deserialize_strict({
         { "gcode_flavor",                       "marlin2" },
-        { "layer_height",                       0.5 },
-        { "initial_layer_print_height",         0.5 },
+        { "layer_height",                       0.25 },
+        { "initial_layer_print_height",         0.25 },
         { "skirt_loops",                        0 },
         { "brim_type",                          "no_brim" },
         { "slow_down_layers",                   0 },
@@ -91,32 +91,33 @@ struct HeightSlowdownMaxima
     double feedrate_below_start{ 0. }; // mm/min, extrusions between the first layer and 5 mm
     double feedrate_middle{ 0. };      // mm/min, extrusions at 10 mm
     double feedrate_above_end{ 0. };   // mm/min, extrusions at and above 15 mm
-    double print_acc_below_start{ 0. }; // mm/s², M204 P between the first layer and 5 mm
-    double print_acc_above_end{ 0. };   // mm/s², M204 P at and above 15 mm
+    double print_acc_below_start{ 0. }; // mm/s², M204 P in effect for extrusions between the first layer and 5 mm
+    double print_acc_above_end{ 0. };   // mm/s², M204 P in effect for extrusions at and above 15 mm
 };
 
 static HeightSlowdownMaxima height_slowdown_maxima(const std::string &gcode)
 {
     HeightSlowdownMaxima maxima;
     GCodeReader reader;
-    reader.parse_buffer(gcode, [&maxima](GCodeReader &self, const GCodeReader::GCodeLine &line) {
-        const double z = self.z();
-        if (line.raw().rfind("M204 P", 0) == 0) {
-            const double acc = std::stod(line.raw().substr(6));
-            if (z > 0.6 && z < 4.9)
-                maxima.print_acc_below_start = std::max(maxima.print_acc_below_start, acc);
-            else if (z > 15. - EPSILON)
-                maxima.print_acc_above_end = std::max(maxima.print_acc_above_end, acc);
-        }
+    // The print acceleration in effect: M204 is emitted only when it changes, so attribute it to the
+    // extrusions that follow rather than to the height where the command happens to sit.
+    double print_acc = 0.;
+    reader.parse_buffer(gcode, [&maxima, &print_acc](GCodeReader &self, const GCodeReader::GCodeLine &line) {
+        if (line.raw().rfind("M204 P", 0) == 0)
+            print_acc = std::stod(line.raw().substr(6));
         if (! line.extruding(self) || line.dist_XY(self) <= EPSILON)
             return;
+        const double z = self.z();
         const double f = line.new_F(self);
-        if (z > 0.6 && z < 4.9)
-            maxima.feedrate_below_start = std::max(maxima.feedrate_below_start, f);
-        else if (z > 9.9 && z < 10.1)
+        if (z > 0.6 && z < 4.9) {
+            maxima.feedrate_below_start  = std::max(maxima.feedrate_below_start, f);
+            maxima.print_acc_below_start = std::max(maxima.print_acc_below_start, print_acc);
+        } else if (z > 9.9 && z < 10.1)
             maxima.feedrate_middle = std::max(maxima.feedrate_middle, f);
-        else if (z > 15. - EPSILON)
-            maxima.feedrate_above_end = std::max(maxima.feedrate_above_end, f);
+        else if (z > 15. - EPSILON) {
+            maxima.feedrate_above_end  = std::max(maxima.feedrate_above_end, f);
+            maxima.print_acc_above_end = std::max(maxima.print_acc_above_end, print_acc);
+        }
     });
     return maxima;
 }
