@@ -5,6 +5,7 @@
 
 #include <boost/algorithm/string/predicate.hpp>
 
+#include <cstddef>
 #include <string>
 #include <vector>
 

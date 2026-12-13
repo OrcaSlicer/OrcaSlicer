@@ -1,9 +1,12 @@
 #include "slic3r/GUI/CAD/LlmChat.hpp"
+#include "slic3r/GUI/CAD/LlmRender.hpp"
 
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <cstddef>
 #include <utility>
+#include <vector>
 
 namespace Slic3r { namespace GUI {
 

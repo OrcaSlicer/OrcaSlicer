@@ -1,11 +1,14 @@
 // The Assistant's chat as a project keeps it, and as it is read back from a file someone else may have written.
 
+#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 
 #include "slic3r/GUI/CAD/LlmChat.hpp"
+#include "slic3r/GUI/CAD/LlmRender.hpp"
 
 #include <nlohmann/json.hpp>
 
+#include <cstddef>
 #include <string>
 
 using namespace Slic3r::GUI;
