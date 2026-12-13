@@ -129,6 +129,8 @@ void DesignSketchTool::begin(const SketchPlane& plane, Mode mode)
     m_selection.clear();
     m_point_sel.clear();
     m_constraints.clear();
+    m_dim_labels.clear();
+    m_label_quotes.clear();
     m_dimensions.clear();
     m_dim_has0 = false;
     m_pending_dim = -1;
@@ -148,6 +150,7 @@ void DesignSketchTool::begin_edit(const std::vector<SketchEntity>& entities,
     begin(plane, Mode::Select);
     m_entities    = entities;
     m_constraints = constraints;
+    for (int i = 0; i < int(m_constraints.size()); ++i) m_constraints[i].origin = i;
     rebuild_features_from_entities();
     resolve_live();
 }
@@ -688,6 +691,7 @@ void DesignSketchTool::delete_selected()
         kept.push_back(c);
     }
     m_constraints.swap(kept);
+    remap_dim_labels(con_remap);
     remap_selected_constraint(con_remap);
     m_selection.clear();
     m_point_sel.clear();
@@ -1434,6 +1438,13 @@ double DesignSketchTool::measure_dim(const DimAnnot& a) const
 // Operand order is ignored: a Distance from A to B is the same constraint as B to A, and so is
 // an Angle. Returns the index, so callers can keep the annotation's `con` link pointing at the
 // constraint that is actually live — which is what makes the next edit an update too.
+void DesignSketchTool::replace_constraint(int i, const SketchEntityConstraintDef& c)
+{
+    const int origin        = m_constraints[i].origin;   // the same constraint with other values
+    m_constraints[i]        = c;
+    m_constraints[i].origin = origin;
+}
+
 int DesignSketchTool::upsert_constraint(const SketchEntityConstraintDef& c)
 {
     auto same_operands = [&](const SketchEntityConstraintDef& o) {
@@ -1442,7 +1453,7 @@ int DesignSketchTool::upsert_constraint(const SketchEntityConstraintDef& c)
     };
     for (int i = 0; i < int(m_constraints.size()); ++i)
         if (m_constraints[i].type == c.type && same_operands(m_constraints[i])) {
-            m_constraints[i] = c;
+            replace_constraint(i, c);
             return i;
         }
     m_constraints.push_back(c);
@@ -1927,6 +1938,7 @@ int DesignSketchTool::erase_constraints(
     if (kept.size() == m_constraints.size()) return 0;           // nothing dropped
     const int dropped = int(m_constraints.size() - kept.size());
     m_constraints.swap(kept);
+    remap_dim_labels(remap);
     for (DimAnnot& a : m_dimensions)                              // repair the cached indices
         if (a.con >= 0) a.con = (a.con < int(remap.size())) ? remap[a.con] : -1;
     remap_selected_constraint(remap);
@@ -2542,7 +2554,7 @@ void DesignSketchTool::set_dimension_value(double v)
     }
     a.value = v;
     if (a.con >= 0 && a.con < int(m_constraints.size()))
-        m_constraints[a.con] = constraint_for(a);
+        replace_constraint(a.con, constraint_for(a));
     resolve_live();
     if (!m_solve_ok)
         notify(format(_u8L("%1% cannot be satisfied — the sketch is over-constrained"), dimtype_title(a.kind)));
@@ -2554,8 +2566,54 @@ void DesignSketchTool::cancel_dimension_value()
     m_pending_dim = -1;   // keep the placed dimension at its measured value
 }
 
+// A label is bound to its constraint by index, so it must follow the constraint when earlier ones are erased: left alone it would
+// label whichever constraint slid into the slot. A constraint that went away takes its label with it.
+void DesignSketchTool::remap_dim_labels(const std::vector<int>& remap)
+{
+    if (m_dim_labels.empty()) return;
+    std::map<int, std::pair<std::string, double>> moved;
+    for (auto& [k, label] : m_dim_labels)
+        if (k >= 0 && k < int(remap.size()) && remap[k] >= 0) moved[remap[k]] = std::move(label);
+    m_dim_labels.swap(moved);
+}
+
+void DesignSketchTool::set_show_dim_names(bool on)
+{
+    using CT = SketchConstraintType;
+    m_show_dim_names = on;
+    if (!on) {   // the quotes it added go again, found by the constraint they drive
+        m_dimensions.erase(std::remove_if(m_dimensions.begin(), m_dimensions.end(), [&](const DimAnnot& d) {
+                               return std::find(m_label_quotes.begin(), m_label_quotes.end(), d.con) != m_label_quotes.end();
+                           }), m_dimensions.end());
+        m_label_quotes.clear();
+        return;
+    }
+    for (const auto& entry : m_dim_labels) {
+        const int k = entry.first;
+        if (k < 0 || k >= int(m_constraints.size())) continue;
+        if (std::any_of(m_dimensions.begin(), m_dimensions.end(), [k](const DimAnnot& d) { return d.con == k; })) continue;
+        const SketchEntityConstraintDef& c = m_constraints[k];
+        DimAnnot a;
+        a.ea = c.ea; a.ra = c.ra; a.eb = c.eb; a.rb = c.rb; a.value = c.value; a.con = k;
+        if (c.type == CT::Radius) a.kind = DimType::Radius;
+        else if (c.type == CT::Diameter) a.kind = DimType::Diameter;
+        else if (c.type == CT::Distance) a.kind = (c.ea == c.eb && c.ra == SketchPointRole::P0 && c.rb == SketchPointRole::P1) ? DimType::Length : DimType::Distance;
+        else continue;
+        m_dimensions.push_back(a);
+        m_label_quotes.push_back(k);
+    }
+}
+
+std::string DesignSketchTool::dim_label_for(int con) const
+{
+    if (!m_show_dim_names || con < 0 || con >= int(m_constraints.size())) return {};
+    const auto it = m_dim_labels.find(con);
+    return it != m_dim_labels.end() && std::abs(it->second.second - m_constraints[con].value) < 1e-6 ? it->second.first : std::string();
+}
+
 std::string DesignSketchTool::dim_text(const DimAnnot& a) const
 {
+    if (const std::string label = dim_label_for(a.con); !label.empty()) return label;
     char buf[32];
     const char* prefix = (a.kind == DimType::Diameter) ? "\xC3\x98"   // 'Ø'
                        : (a.kind == DimType::Radius)   ? "R" : "";
@@ -2788,7 +2846,19 @@ Vec2d DesignSketchTool::snap_vertex(GLCanvas3D& canvas, const wxMouseEvent& evt,
     // count as a "vertex" snap for the callers that gate angle inference on it.
     const_cast<DesignSketchTool*>(this)->m_cursor_snap = s;
     snapped = s.snapped();   // any hard snap moves the cursor + suppresses angle lock
+    // The grid last: an endpoint / centre / axis inference wins, and Shift bypasses both. The grid is not reported as `snapped`,
+    // so a line's angle inference still gets to act on the result.
+    if (!snapped && m_grid_snap && !evt.ShiftDown())
+        return Vec2d(std::round(raw.x() / m_grid_step) * m_grid_step, std::round(raw.y() / m_grid_step) * m_grid_step);
     return s.point;
+}
+
+bool DesignSketchTool::set_grid_snap(bool on, double step)
+{
+    if (!(step > 0.0) || !std::isfinite(step)) return false;
+    m_grid_snap = on;
+    m_grid_step = step;
+    return true;
 }
 
 bool DesignSketchTool::has_coincident(int ea, SketchPointRole ra, int eb, SketchPointRole rb) const
@@ -10839,6 +10909,109 @@ bool DesignSketchTool::trim_scripted(const Vec2d& at, double tol, bool extend, i
     picked = -1;
     if (gesture_pending() || value_field_open() || !apply_live_trim(at, tol, extend, &picked)) return false;
     resolve_live();   // as the scissors' click does
+    return true;
+}
+
+// The operands of a constraint that are POINTS of an entity (the rest are whole entities and stay on the entity).
+static bool a_point(SketchConstraintType t)
+{
+    using CT = SketchConstraintType;
+    return t == CT::Fix || t == CT::Coincident || t == CT::Distance || t == CT::DistanceX || t == CT::DistanceY || t == CT::LockX ||
+           t == CT::LockY || t == CT::PointOnLine || t == CT::PointOnObject || t == CT::Midpoint || t == CT::Symmetric ||
+           t == CT::SymmetricAboutX || t == CT::SymmetricAboutY || t == CT::Concentric || t == CT::Horizontal || t == CT::Vertical;
+}
+static bool b_point(SketchConstraintType t)
+{
+    using CT = SketchConstraintType;
+    return t == CT::Coincident || t == CT::Distance || t == CT::DistanceX || t == CT::DistanceY || t == CT::Symmetric ||
+           t == CT::SymmetricAboutX || t == CT::SymmetricAboutY || t == CT::Concentric || t == CT::Horizontal || t == CT::Vertical;
+}
+
+bool DesignSketchTool::split_scripted(const Vec2d& at, double tol, int& picked, int& second)
+{
+    using CT = SketchConstraintType;
+    using Ty = SketchEntity::Type;
+    picked = second = -1;
+    if (gesture_pending() || value_field_open()) return false;
+    double best = 1e30;
+    int    bi   = -1;
+    for (size_t i = 0; i < m_entities.size(); ++i) {
+        const double d = entity_pick_dist(at, m_entities[i]);
+        if (d < best) { best = d; bi = int(i); }
+    }
+    if (bi < 0 || best > tol) return false;
+    picked = bi;
+    std::vector<SketchEngine::TrimPiece> pieces;
+    if (!SketchEngine::split_at(m_entities[bi], at, pieces) || pieces.size() != 2) return false;
+
+    const Ty orig_type = m_entities[bi].type;
+    // The first piece keeps the entity's index, so every reference to the whole stays valid; the second is appended.
+    m_entities[bi] = pieces[0].ent;
+    m_entities.push_back(pieces[1].ent);
+    const int pm[2] = {bi, int(m_entities.size()) - 1};
+    second          = pm[1];
+    auto piece_of = [&](SketchPointRole r) -> int {   // which piece has the original point `r`
+        if (r == SketchPointRole::Center) return 0;
+        for (int k = 0; k < 2; ++k)
+            if (r == SketchPointRole::P0 ? pieces[k].has_p0 : pieces[k].has_p1) return k;
+        return -1;
+    };
+    std::vector<SketchEntityConstraintDef> out;
+    std::vector<int>                       remap(m_constraints.size(), -1);
+    for (int i = 0; i < int(m_constraints.size()); ++i) {
+        SketchEntityConstraintDef c = m_constraints[i];
+        const bool ina = c.ea == bi, inb = c.eb == bi, inc = c.ec == bi;
+        if (!ina && !inb && !inc) { remap[i] = int(out.size()); out.push_back(c); continue; }
+        if (ina && inb && (c.type == CT::Horizontal || c.type == CT::Vertical)) {   // the line's own direction: both pieces keep it
+            remap[i] = int(out.size());
+            for (int k = 0; k < 2; ++k) { c.ea = c.eb = pm[k]; out.push_back(c); }
+            continue;
+        }
+        // A length (a quote between the two ends of the entity, or equal-length) means nothing once it is cut.
+        if ((ina && inb && (c.type == CT::Distance || c.type == CT::DistanceX || c.type == CT::DistanceY)) || c.type == CT::EqualLength) continue;
+        bool drop = false;
+        if (ina && a_point(c.type)) { const int k = piece_of(c.ra); if (k < 0) drop = true; else c.ea = pm[k]; }
+        if (!drop && inb && b_point(c.type)) { const int k = piece_of(c.rb); if (k < 0) drop = true; else c.eb = pm[k]; }
+        if (drop) continue;
+        remap[i] = int(out.size());
+        out.push_back(c);
+    }
+    // The halves share the cut and stay one curve. Tried ONE AT A TIME after the carried constraints are in: a piece may already be
+    // Horizontal, which makes one of these redundant, and the solver refuses a redundant set outright. A refused one is not needed.
+    std::vector<SketchEntityConstraintDef> extras;
+    auto add = [&](CT t, int ea, SketchPointRole ra, int eb, SketchPointRole rb = SketchPointRole::P0) {
+        SketchEntityConstraintDef c; c.type = t; c.ea = ea; c.ra = ra; c.eb = eb; c.rb = rb; extras.push_back(c);
+    };
+    const SketchPointRole P0 = SketchPointRole::P0, P1 = SketchPointRole::P1, C = SketchPointRole::Center;
+    add(CT::Coincident, pm[0], P1, pm[1], P0);
+    if (orig_type == Ty::Line) add(CT::Parallel, pm[0], P0, pm[1]);
+    else if (orig_type == Ty::Arc) add(CT::Coincident, pm[0], C, pm[1], C);
+    m_constraints.swap(out);
+    remap_dim_labels(remap);
+    // Quotes follow their constraint; one whose constraint went goes with it.
+    {
+        std::vector<DimAnnot> kept;
+        for (DimAnnot a : m_dimensions) {
+            if (a.con >= 0) {
+                if (a.con >= int(remap.size()) || remap[a.con] < 0) continue;
+                a.con = remap[a.con];
+                const SketchEntityConstraintDef& c = m_constraints[a.con];
+                a.ea = c.ea; a.ra = c.ra; a.eb = c.eb; a.rb = c.rb;
+            }
+            kept.push_back(a);
+        }
+        m_dimensions.swap(kept);
+    }
+    // A parametric group (rectangle, slot, polygon) the entity belonged to is no longer that shape.
+    for (int fi = int(m_features.size()) - 1; fi >= 0; --fi)
+        if (m_features[fi].begin <= bi && bi < m_features[fi].end) m_features.erase(m_features.begin() + fi);
+    m_selection.clear();
+    m_point_sel.clear();
+    m_dim_has0 = false; m_dim_e0 = -1; m_pending_dim = -1;
+    m_autoedit_seen = int(m_entities.size());
+    resolve_live();
+    for (const SketchEntityConstraintDef& c : extras) try_add_constraints({c});
+    if (on_constraints_changed) on_constraints_changed();
     return true;
 }
 
