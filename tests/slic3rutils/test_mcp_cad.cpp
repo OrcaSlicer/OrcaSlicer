@@ -44,6 +44,7 @@
 #include "mcp_test_utils.hpp"
 #include "test_utils.hpp"
 
+#include <BRepAdaptor_Curve.hxx>
 #include <BRepAdaptor_Surface.hxx>
 #include <BRep_Tool.hxx>
 #include <GeomAbs_SurfaceType.hxx>
@@ -342,7 +343,7 @@ TEST_CASE("a renamed entry keeps its menu item", "[Mcp][CAD]")
 
 TEST_CASE("the Design table has a form for every row but its greyed align_to and pat_curve", "[Mcp][CAD]")
 {
-    REQUIRE(GUI::kDesignToolCount == 127);
+    REQUIRE(GUI::kDesignToolCount == 141);
     const std::set<std::string> greyed = {"align_to", "pat_curve"};
     for (int i = 0; i < GUI::kDesignToolCount; ++i) {
         const GUI::DesignTool& t = GUI::kDesignTools[i];
@@ -378,7 +379,7 @@ TEST_CASE("every block has a silent function and every silent function a block",
         CHECK(functions.insert(id).second);
         CHECK(run != nullptr);
     }
-    CHECK(blocks.size() == 83);
+    CHECK(blocks.size() == 97);
     CHECK(blocks == functions);
 }
 
@@ -396,7 +397,7 @@ TEST_CASE("a row with no slot has no menu item", "[Mcp][CAD]")
         CHECK(t.action == nullptr);
         CHECK(t.doc != nullptr);
     }
-    CHECK(commands_only == 35);
+    CHECK(commands_only == 49);
 }
 
 TEST_CASE("the Design table names the row and the family submenu each verb sits in", "[Mcp][CAD]")
@@ -1184,8 +1185,8 @@ TEST_CASE("a CAD param whose default is null takes null, which its function read
         }
     // The params with a null default that admit null, sketch_draw's twenty-seven fields of its shapes, sketch_mirror's
     // axis, sketch_project's and sketch_insert_svg's plane, sketch_text's height, design_select's eight and body_place's
-    // move, rotate and face among them.
-    CHECK(admitting == 84);
+    // move, rotate and face, and sketch_set_grid_snap's step, among them.
+    CHECK(admitting == 87);
 }
 
 TEST_CASE("a CAD command takes the names its function also reads", "[Mcp][CAD]")
@@ -1658,19 +1659,20 @@ TEST_CASE("the Design commands are the design's, under its headings", "[Mcp][CAD
     const std::map<std::string, std::set<std::string>> design = {
         {"Document",
          {"design_new", "design_describe", "design_import_step", "design_import_mesh", "design_export_step", "design_commit_to_plate", "design_set_variable",
-          "design_select", "design_confirm_tool", "design_cancel_tool"}},
+          "design_select", "design_confirm_tool", "design_cancel_tool", "design_sheet_rule"}},
         {"Sketch",
          {"sketch_create", "sketch_finish", "sketch_cancel", "sketch_describe", "sketch_validate", "sketch_select", "sketch_edit", "sketch_draw",
           "sketch_text", "sketch_insert_svg", "sketch_mirror", "sketch_pattern", "sketch_project", "sketch_dimension",
           "sketch_set_value", "sketch_fillet", "sketch_chamfer", "sketch_trim", "sketch_extend", "sketch_offset",
           "sketch_transform", "sketch_blend_curve", "sketch_toggle_construction", "sketch_delete", "sketch_repair",
-          "sketch_constrain", "sketch_list_constraints", "sketch_delete_constraint"}},
+          "sketch_constrain", "sketch_list_constraints", "sketch_delete_constraint", "sketch_name_dimension", "sketch_split", "sketch_set_grid_snap", "sketch_show_dimension_names"}},
         {"Solid",
          {"solid_extrude", "solid_revolve", "solid_sweep", "solid_loft", "solid_rib", "solid_hole", "solid_thread", "solid_thicken", "solid_pattern", "solid_mirror", "solid_fillet", "solid_chamfer",
-          "solid_shell", "solid_draft", "solid_delete_face", "solid_boolean", "solid_split", "solid_align", "solid_list_align_types"}},
+          "solid_shell", "solid_draft", "solid_delete_face", "solid_boolean", "solid_split", "solid_align", "solid_list_align_types",
+          "solid_sheet_base", "solid_sheet_flange", "solid_sheet_contour", "solid_sheet_hem", "solid_sheet_unfold", "solid_sheet_refold"}},
         {"Surface", {"surface_extrude", "surface_revolve", "surface_loft", "surface_patch", "surface_offset"}},
-        {"Construct", {"construct_plane", "construct_axis", "construct_coordinate_system", "construct_helix"}},
-        {"Inspect", {"design_measure", "design_interference", "body_describe", "body_mass_properties", "body_section", "body_compare"}},
+        {"Construct", {"construct_plane", "construct_axis", "construct_coordinate_system", "construct_helix", "construct_curve_3d"}},
+        {"Inspect", {"design_measure", "design_interference", "body_describe", "body_mass_properties", "body_print_check", "design_show_dimensions", "body_section", "body_compare"}},
         {"Bodies", {"body_transform", "body_set", "body_delete", "body_place"}},
         {"History",
          {"feature_describe", "feature_edit", "feature_set_expression", "feature_suppress", "feature_move", "feature_rename",
@@ -1975,7 +1977,7 @@ TEST_CASE("every example passes its command's schema", "[Mcp][CAD]")
     // filament_install and filament_uninstall, Part 5c's preferences_set, Part 5d's plugin_list, plugin_enable,
     // plugin_reload and plugin_uninstall, the seven gizmo commands, and the six printing commands (print_start,
     // printer_test_host, printer_status, print_pause, print_resume and print_stop).
-    CHECK(described == 116);
+    CHECK(described == 130);
 }
 
 TEST_CASE("an example's argument goes by a name its command takes", "[Mcp][CAD]")
@@ -6249,5 +6251,513 @@ TEST_CASE("the rows for the sketch's shapes, edit ops and constraints", "[Mcp][C
     for (const json& d : dimensions) {
         INFO(d.dump());
         CHECK(std::find(geometric.begin(), geometric.end(), d) == geometric.end());
+    }
+}
+
+namespace {
+
+// A closed a x b rectangle from the origin on XY.
+int sheet_rect(CadDocument& doc, double a, double b)
+{
+    return doc.add_sketch_entities({line(0, 0, a, 0), line(a, 0, a, b), line(a, b, 0, b), line(0, b, 0, 0)}, SketchPlane::XY(), "Sketch");
+}
+
+// The edge of body 0 whose middle is `p`.
+int edge_mid_at(const CadDocument& doc, const Vec3d& p)
+{
+    for (int i = 0;; ++i) {
+        const TopoDS_Edge e = GeometryEngine::edge_by_index(doc.bodies.at(0).shape, i);
+        if (e.IsNull())
+            break;
+        BRepAdaptor_Curve c(e);
+        const gp_Pnt      m = c.Value(0.5 * (c.FirstParameter() + c.LastParameter()));
+        if ((Vec3d(m.X(), m.Y(), m.Z()) - p).norm() < 1e-6)
+            return i;
+    }
+    FAIL("no edge with its middle at " << p.transpose());
+    return -1;
+}
+
+// Adds sheet-metal command `command` to the design, rebuilds, and says what the rebuild said ("" when it built).
+std::string sheet(CadDocument& doc, const char* command, const json& params)
+{
+    GUI::Mcp::cad_sheet(doc, command, params)(command);
+    return doc.recompute() ? std::string() : doc.error;
+}
+
+double volume_of(const CadDocument& doc) { return doc.body_mass_properties(0).volume; }
+
+} // namespace
+
+TEST_CASE("the sheet-metal commands build the card's features, with the closed-form volumes", "[Mcp][CAD]")
+{
+    CadDocument doc;
+    const int   sk = sheet_rect(doc, 100, 60);
+    CHECK(sheet(doc, "solid_sheet_base", {{"sketch", sk}}) == "");
+    CHECK(doc.features.back().type == CadFeatureType::SmBase);
+    CHECK_THAT(volume_of(doc), WithinAbs(15000.0, 1e-3));
+    CHECK_THAT(doc.body_mass_properties(0).surface_area, WithinAbs(12800.0, 1e-3));
+
+    CadDocument flat = doc;
+    CHECK_THAT(sheet(flat, "solid_sheet_unfold", json::object()), ContainsSubstring("the body has no bends"));
+
+    CadDocument four = doc;
+    const json  tops = json::array({edge_mid_at(four, {50, 0, 2.5}), edge_mid_at(four, {50, 60, 2.5}), edge_mid_at(four, {0, 30, 2.5}),
+                                    edge_mid_at(four, {100, 30, 2.5})});
+    CHECK(sheet(four, "solid_sheet_flange", {{"edges", tops}, {"height", 25}}) == "");
+    CHECK_THAT(volume_of(four), WithinAbs(29666.2336, 1e-3));
+
+    CadDocument low = doc;
+    CHECK_THAT(sheet(low, "solid_sheet_flange", {{"edges", edge_mid_at(low, {50, 0, 2.5})}, {"height", 4}}),
+               ContainsSubstring("the flange height must be more than the bend setback"));
+
+    CHECK(sheet(doc, "solid_sheet_flange", {{"edges", edge_mid_at(doc, {50, 0, 2.5})}, {"height", 20}, {"angle", 90}}) == "");
+    CHECK(doc.features.back().type == CadFeatureType::SmEdgeFlange);
+    CHECK_THAT(volume_of(doc), WithinAbs(18972.6216, 1e-3));
+    CHECK_THAT(doc.body_mass_properties(0).surface_area, WithinAbs(16057.5497, 1e-3));
+
+    CadDocument hem = doc;
+    CHECK(sheet(hem, "solid_sheet_hem", {{"edges", edge_mid_at(hem, {50, 0, 20})}, {"length", 8}}) == "");
+    CHECK(hem.features.back().type == CadFeatureType::SmHem);
+    CHECK_THAT(volume_of(hem), WithinAbs(21334.7233, 1e-3));
+    CadDocument short_hem = doc;
+    CHECK_THAT(sheet(short_hem, "solid_sheet_hem", {{"edges", edge_mid_at(short_hem, {50, 0, 20})}, {"length", 2}}),
+               ContainsSubstring("the hem is too short for its fold"));
+
+    CHECK(sheet(doc, "solid_sheet_unfold", json::object()) == "");
+    const int unfold = int(doc.features.size()) - 1;
+    CHECK(doc.features.back().type == CadFeatureType::SmUnfold);
+    CHECK_THAT(volume_of(doc), WithinAbs(18913.7167, 1e-3));
+    CHECK_THAT(failure([&] { GUI::Mcp::cad_sheet(doc, "solid_sheet_refold", {{"unfold", 0}}); }),
+               ContainsSubstring("needs 'unfold': the index of an Unfold feature"));
+    CHECK(sheet(doc, "solid_sheet_refold", {{"unfold", unfold}}) == "");
+    CHECK(doc.features.back().type == CadFeatureType::SmRefold);
+    CHECK_THAT(volume_of(doc), WithinAbs(18972.6216, 1e-3));
+}
+
+TEST_CASE("the sheet rule drives the features after it, and a contour flange follows its lines", "[Mcp][CAD]")
+{
+    CadDocument doc;
+    CHECK(sheet(doc, "design_sheet_rule", {{"thickness", 1.5}, {"bend_radius", 3}, {"k_factor", 0.33}}) == "");
+    CHECK(doc.features.back().type == CadFeatureType::SmRule);
+    CHECK(doc.bodies.empty());
+    CHECK(sheet(doc, "solid_sheet_base", {{"sketch", sheet_rect(doc, 80, 50)}}) == "");
+    const json edges = json::array({edge_mid_at(doc, {40, 0, 1.5}), edge_mid_at(doc, {40, 50, 1.5})});
+    CHECK(sheet(doc, "solid_sheet_flange", {{"edges", edges}, {"height", 20}}) == "");
+    CHECK_THAT(volume_of(doc), WithinAbs(10053.7167, 1e-3));
+
+    // feature_edit's fields reach a rule's values, and what follows is rebuilt.
+    CadDocument plate;
+    CHECK(sheet(plate, "design_sheet_rule", json::object()) == "");
+    CHECK(sheet(plate, "solid_sheet_base", {{"sketch", sheet_rect(plate, 100, 60)}}) == "");
+    CHECK_THAT(volume_of(plate), WithinAbs(15000.0, 1e-3));
+    GUI::Mcp::cad_apply_feature_fields(plate.features.front(), {{"sm_thickness", 3}});
+    REQUIRE(plate.recompute());
+    CHECK_THAT(volume_of(plate), WithinAbs(18000.0, 1e-3));
+
+    // On XZ the sketch's +y is the world's +z.
+    CadDocument bent;
+    const int   sk = bent.add_sketch_entities({line(0, 0, 40, 0), line(40, 0, 40, 30), line(40, 30, 70, 30)}, SketchPlane::XZ(), "Sketch");
+    CHECK(sheet(bent, "solid_sheet_contour", {{"sketch", sk}, {"width", 50}}) == "");
+    CHECK(bent.features.back().type == CadFeatureType::SmContourFlange);
+    CHECK_THAT(volume_of(bent), WithinAbs(12097.6216, 1e-3));
+    CadDocument twisted;
+    const int   tiny = twisted.add_sketch_entities({line(0, 0, 2, 0), line(2, 0, 2, -30)}, SketchPlane::XZ(), "Sketch");
+    CHECK_THAT(sheet(twisted, "solid_sheet_contour", {{"sketch", tiny}, {"width", 50}}),
+               ContainsSubstring("a contour line is too short for its bends"));
+}
+
+TEST_CASE("a sheet-metal call wrong in itself is refused before the design changes", "[Mcp][CAD]")
+{
+    CadDocument empty;
+    CHECK(failure_code([&] { GUI::Mcp::cad_sheet(empty, "solid_sheet_flange", {{"edges", 0}}); }) == "precondition");
+    CHECK(failure_code([&] { GUI::Mcp::cad_sheet(empty, "solid_sheet_hem", {{"edges", 0}}); }) == "precondition");
+    CHECK(failure_code([&] { GUI::Mcp::cad_sheet(empty, "solid_sheet_unfold", json::object()); }) == "precondition");
+
+    CadDocument doc;
+    const int   sk = sheet_rect(doc, 100, 60);
+    CHECK(sheet(doc, "solid_sheet_base", {{"sketch", sk}}) == "");
+    const std::size_t features = doc.features.size();
+    for (const auto& call : std::vector<std::pair<std::string, json>>{
+             {"design_sheet_rule", {{"thickness", 0}}},
+             {"design_sheet_rule", {{"k_factor", 1.5}}},
+             {"solid_sheet_base", json::object()},
+             {"solid_sheet_contour", json::object()},
+             {"solid_sheet_flange", {{"edges", 0}, {"angle", 171}}},
+             {"solid_sheet_flange", {{"edges", 0}, {"height", 0}}},
+             {"solid_sheet_hem", {{"edges", json::array({0, 1})}}},
+             {"solid_sheet_unfold", {{"body", 7}}},
+             {"solid_sheet_refold", json::object()}}) {
+        INFO(call.first << " " << call.second.dump());
+        CHECK(failure_code([&] { GUI::Mcp::cad_sheet(doc, call.first, call.second); }) == "invalid_argument");
+    }
+    CHECK(doc.features.size() == features);
+}
+
+TEST_CASE("body_print_check reports bed contact and overhangs of a body, changing nothing", "[Mcp][CAD]")
+{
+    // A tee: a 10 x 10 x 10 stem under a 30 x 30 x 5 cap.
+    CadDocument doc;
+    doc.add_extrude(doc.add_sketch(SketchShape::Rectangle, SketchPlane::XY(), 10, 10, 0, "Sketch"), 10.0, false, BooleanMode::New, "Extrude");
+    SketchPlane top = SketchPlane::XY();
+    top.origin      = Vec3d(0, 0, 10);
+    doc.add_extrude(doc.add_sketch(SketchShape::Rectangle, top, 30, 30, 0, "Sketch"), 5.0, false, BooleanMode::Add, "Extrude");
+    REQUIRE(doc.recompute());
+    const size_t depth = doc.undo_depth();
+
+    const json r = GUI::Mcp::cad_print_check(doc, json::object());
+    INFO(r.dump());
+    CHECK_THAT(r.at("height_mm").get<double>(), WithinAbs(15.0, 1e-3));
+    CHECK_THAT(r.at("footprint_mm").at(0).get<double>(), WithinAbs(30.0, 1e-3));
+    CHECK_THAT(r.at("footprint_mm").at(1).get<double>(), WithinAbs(30.0, 1e-3));
+    CHECK_THAT(r.at("bed_contact_mm2").get<double>(), WithinAbs(100.0, 0.01));
+    CHECK_THAT(r.at("overhang_mm2").get<double>(), WithinAbs(800.0, 0.01));
+    CHECK_THAT(r.at("overhang_pct").get<double>(), WithinAbs(28.5714, 0.001));
+    CHECK(r.at("overhang_angle") == 45.0);
+    CHECK(r.at("solids") == 1);
+    CHECK(r.at("warnings").empty());
+    REQUIRE(r.at("overhang_levels").size() == 1);
+    CHECK_THAT(r["overhang_levels"][0].at("z").get<double>(), WithinAbs(10.0, 1e-3));
+    CHECK_THAT(r["overhang_levels"][0].at("area_mm2").get<double>(), WithinAbs(800.0, 0.01));
+    CHECK_THAT(r["overhang_levels"][0].at("min").at(0).get<double>(), WithinAbs(-15.0, 1e-3));
+    CHECK_THAT(r["overhang_levels"][0].at("max").at(1).get<double>(), WithinAbs(15.0, 1e-3));
+
+    const json flipped = GUI::Mcp::cad_print_check(doc, {{"rotate", {180, 0, 0}}});
+    CHECK_THAT(flipped.at("bed_contact_mm2").get<double>(), WithinAbs(900.0, 0.01));
+    CHECK_THAT(flipped.at("overhang_mm2").get<double>(), WithinAbs(0.0, 0.01));
+    CHECK(flipped.at("overhang_levels").empty());
+
+    // A trapezoid prism whose sides lean 50 degrees from vertical.
+    CadDocument slant;
+    slant.add_extrude(slant.add_sketch_entities({line(-5, 0, 5, 0), line(5, 0, 16.917536, 10), line(16.917536, 10, -16.917536, 10),
+                                                 line(-16.917536, 10, -5, 0)},
+                                                SketchPlane::XZ(), "Sketch"),
+                      20.0, false, BooleanMode::New, "Extrude");
+    REQUIRE(slant.recompute());
+    const json s = GUI::Mcp::cad_print_check(slant, json::object());
+    INFO(s.dump());
+    CHECK_THAT(s.at("bed_contact_mm2").get<double>(), WithinAbs(200.0, 0.01));
+    CHECK_THAT(s.at("overhang_mm2").get<double>(), WithinAbs(622.29, 0.01));
+    CHECK_THAT(s.at("overhang_pct").get<double>(), WithinAbs(32.12, 0.01));
+    CHECK_THAT(GUI::Mcp::cad_print_check(slant, {{"overhang_angle", 60}}).at("overhang_mm2").get<double>(), WithinAbs(0.0, 0.01));
+
+    CHECK(GUI::Mcp::cad_print_check(doc, {{"overhang_angle", 90}}).at("overhang_mm2") == 0.0);
+    for (const json& bad : {json{{"overhang_angle", 91}}, json{{"overhang_angle", 0}}, json{{"body", 7}}, json{{"body", -1}},
+                            json{{"rotate", {1, 2}}}}) {
+        INFO(bad.dump());
+        CHECK(failure_code([&] { GUI::Mcp::cad_print_check(doc, bad); }) == "invalid_argument");
+    }
+    CHECK_THAT(failure([&] { GUI::Mcp::cad_print_check(doc, {{"body", 7}}); }), ContainsSubstring("no body 7"));
+    CHECK(doc.undo_depth() == depth);
+    CHECK_THAT(doc.body_mass_properties(0).volume, WithinAbs(5500.0, 1e-3));
+}
+
+TEST_CASE("construct_curve_3d records a path from the modeling origin and refuses a degenerate one", "[Mcp][CAD]")
+{
+    CadDocument doc;
+    doc.modeling_origin = Vec3d(125, 125, 0);
+    GUI::Mcp::cad_curve_3d(doc, {{"points", {{1, 2, 3}, {4, 5, 6}, {7, 8, 9}}}, {"smooth", true}})("3D Sketch");
+    REQUIRE(doc.features.size() == 1);
+    CHECK(doc.features[0].type == CadFeatureType::Sketch3D);
+    CHECK(doc.features[0].sk3_points.front().isApprox(Vec3d(126, 127, 3)));   // from the modeling origin
+    CHECK(doc.features[0].sk3_points.back().isApprox(Vec3d(132, 133, 9)));
+    CHECK(doc.features[0].sk3_smooth);
+    CHECK_FALSE(doc.features[0].sk3_closed);
+
+    for (const json& bad : {json{{"points", {{0, 0, 0}}}}, json{{"points", {{1, 1, 1}, {1, 1, 1}}}}, json{{"points", {{0, 0}, {1, 1}}}},
+                            json{{"points", "line"}}, json::object()}) {
+        INFO(bad.dump());
+        CHECK(failure_code([&] { GUI::Mcp::cad_curve_3d(doc, bad); }) == "invalid_argument");
+    }
+    CHECK_THAT(failure([&] { GUI::Mcp::cad_curve_3d(doc, {{"points", {{1, 1, 1}, {1, 1, 1}}}}); }),
+               ContainsSubstring("at least two distinct points"));
+    CHECK(doc.features.size() == 1);
+
+    // What the curve is for: solid_sweep follows it.
+    CadDocument tube;
+    const int   path = GUI::Mcp::cad_curve_3d(tube, {{"points", {{0, 0, 0}, {0, 0, 30}}}})("3D Sketch");
+    const int   ring = tube.add_sketch_entities({circle(0, 0, 2)}, SketchPlane::XY(), "Sketch");
+    CHECK(failure([&] { GUI::Mcp::cad_sweep(tube, {{"sketch", ring}, {"path", path}})("Sweep"); }) == "");
+    REQUIRE(tube.recompute());
+    REQUIRE(tube.bodies.size() == 1);
+    CHECK_THAT(tube.body_mass_properties(0).volume, WithinAbs(376.9911, 1e-3));
+}
+
+TEST_CASE("sketch_name_dimension names a dimension, and dim:<name> binds it", "[Mcp][CAD]")
+{
+    CadDocument doc;
+    const int   sk = doc.add_sketch_entities(
+        {line(0, 0, 20, 0), line(20, 0, 20, 10), line(20, 10, 0, 10), line(0, 10, 0, 0)}, SketchPlane::XY(), "Sketch",
+        {constraint(SketchConstraintType::Distance, 0, SketchPointRole::P0, 0, SketchPointRole::P1, 20),
+         constraint(SketchConstraintType::Horizontal, 0, SketchPointRole::P0, 0, SketchPointRole::P1),
+         constraint(SketchConstraintType::Distance, 1, SketchPointRole::P0, 1, SketchPointRole::P1, 10)});
+    doc.add_extrude(sk, 5.0, false, BooleanMode::New, "Extrude");
+    REQUIRE(doc.recompute());
+
+    GUI::Mcp::cad_name_dimension(doc, {{"sketch", sk}, {"index", 0}, {"name", "width"}})();
+    CHECK(doc.features[sk].dim_names == std::map<int, std::string>{{0, "width"}});
+    CHECK(GUI::Mcp::cad_dimension_field(doc.features[sk], "dim:width") == "dim:0");
+    CHECK(GUI::Mcp::cad_dimension_field(doc.features[sk], "dim:2") == "dim:2");
+    CHECK(GUI::Mcp::cad_dimension_field(doc.features[sk], "distance") == "distance");
+    // Unnamed words are refused: the kernel would read them as dimension 0.
+    for (const char* field : {"dim:nope", "dim:2x"}) {
+        INFO(field);
+        CHECK_THAT(failure([&] { GUI::Mcp::cad_dimension_field(doc.features[sk], field); }), ContainsSubstring("no dimension named"));
+    }
+
+    doc.features[sk].expr["dim:0"] = "30";
+    const json items = GUI::Mcp::cad_committed_constraints(doc.features[sk]);
+    REQUIRE(items.size() == 3);
+    CHECK(items[0].at("name") == "width");
+    CHECK(items[0].at("expr") == "30");
+    CHECK_FALSE(items[2].contains("name"));
+    CHECK_FALSE(items[2].contains("expr"));
+
+    const std::vector<std::pair<json, std::string>> refusals = {
+        {{{"sketch", sk}, {"index", 0}, {"name", "12"}}, "cannot be only digits"},
+        {{{"sketch", sk}, {"index", 0}, {"name", "a b"}}, "letters, digits and _"},
+        {{{"sketch", sk}, {"index", 99}, {"name", "x"}}, "no dimension 99"},
+        {{{"sketch", sk}, {"index", 1}, {"name", "x"}}, "not a dimension"},
+        {{{"sketch", sk}, {"index", 2}, {"name", "width"}}, "already on dimension"},
+        {{{"sketch", 1}, {"index", 0}, {"name", "x"}}, "is not a sketch"},
+        {{{"sketch", sk}, {"index", 0}}, "needs 'name'"},
+    };
+    for (const auto& refusal : refusals) {
+        const json& params = refusal.first;
+        INFO(params.dump());
+        CHECK_THAT(failure([&] { GUI::Mcp::cad_name_dimension(doc, params); }), ContainsSubstring(refusal.second));
+        CHECK(failure_code([&] { GUI::Mcp::cad_name_dimension(doc, params); }) == "invalid_argument");
+    }
+    CHECK(doc.features[sk].dim_names == std::map<int, std::string>{{0, "width"}});
+
+    GUI::Mcp::cad_name_dimension(doc, {{"sketch", sk}, {"index", 0}, {"name", ""}})();
+    CHECK(doc.features[sk].dim_names.empty());
+}
+
+TEST_CASE("sketch_split cuts a line or an arc in two where it is clicked", "[Mcp][CAD]")
+{
+    using T = SketchConstraintType;
+    GUI::DesignSketchTool tool;
+    begin_sketch(tool);
+    sketch(tool, "sketch_draw", {{"entities",
+                                 {{{"type", "line"}, {"p0", {-10, 0}}, {"p1", {10, 0}}},
+                                  {{"type", "arc_center"}, {"center", {0, 30}}, {"radius", 5}, {"start_angle_deg", 0}, {"end_angle_deg", 180}},
+                                  {{"type", "circle_center"}, {"center", {40, 0}}, {"radius", 3}}}}});
+    const auto& ents = tool.entities();
+    sketch(tool, "sketch_constrain", {{"type", "horizontal"}, {"entities", {0}}});
+    const size_t entities = ents.size();
+    int horizontal_before = 0;   // the drawn line may already hold the relation inference gave it
+    for (const auto& c : tool.constraints())
+        if (c.type == T::Horizontal && c.ea == 0) ++horizontal_before;
+    REQUIRE(horizontal_before >= 1);
+
+    json r = sketch(tool, "sketch_split", {{"at", {4, 0}}});
+    CHECK(r.at("entity") == 0);
+    CHECK(r.at("second") == int(entities));
+    CHECK(ents.size() == entities + 1);
+    CHECK(r.at("geometry").size() == 2);
+    CHECK((ents[0].p0 - Vec2d(-10, 0)).norm() < 1e-6);
+    CHECK((ents[0].p1 - Vec2d(4, 0)).norm() < 1e-6);
+    CHECK((ents[entities].p0 - Vec2d(4, 0)).norm() < 1e-6);
+    CHECK((ents[entities].p1 - Vec2d(10, 0)).norm() < 1e-6);
+    // The halves share the cut, and each keeps the line's own direction.
+    int coincident = 0, horizontal = 0;
+    for (const auto& c : tool.constraints()) {
+        if (c.type == T::Coincident && c.ea == 0 && c.eb == int(entities)) ++coincident;
+        if (c.type == T::Horizontal && (c.ea == 0 || c.ea == int(entities))) ++horizontal;
+    }
+    CHECK(coincident == 1);
+    CHECK(horizontal == 2 * horizontal_before);
+
+    // An arc is cut at the point of it nearest the pick, and the halves stay one curve.
+    r = sketch(tool, "sketch_split", {{"at", {0, 35}}});
+    CHECK(r.at("entity") == 1);
+    CHECK((ents[1].p1 - Vec2d(0, 35)).norm() < 1e-6);
+    CHECK((ents[size_t(r.at("second").get<int>())].p0 - Vec2d(0, 35)).norm() < 1e-6);
+
+    const std::vector<SketchEntity> before = ents;
+    const size_t                    cons   = tool.constraints().size();
+    auto refused = [&](const json& params) { return failure([&] { sketch(tool, "sketch_split", params); }); };
+    CHECK_THAT(refused({{"at", {100, 100}}}), ContainsSubstring("no sketch entity within 0.05 mm"));
+    CHECK_THAT(refused({{"at", {43, 0}}}), ContainsSubstring("split works on lines and arcs; circle 2"));
+    CHECK_THAT(refused({{"at", {-10, 0}}}), ContainsSubstring("at an end of line 0"));
+    CHECK_THAT(refused({{"at", {1, 0}}, {"tolerance", 0}}), ContainsSubstring("tolerance must be > 0"));
+    CHECK_THAT(refused({{"at", 1}}), ContainsSubstring("at must be [x, y]"));
+    CHECK(ents.size() == before.size());
+    CHECK(tool.constraints().size() == cons);
+    for (size_t i = 0; i < before.size(); ++i) CHECK((ents[i].p0 == before[i].p0 && ents[i].p1 == before[i].p1));
+}
+
+TEST_CASE("sketch_set_grid_snap sets the snap and its step, and refuses what it cannot take", "[Mcp][CAD]")
+{
+    GUI::DesignSketchTool tool;
+    CHECK_FALSE(tool.grid_snap());
+    CHECK(tool.grid_step() == 1.0);
+
+    json r = GUI::Mcp::cad_grid_snap(tool, {{"enabled", true}, {"step", 2.5}});
+    CHECK(r.at("grid_snap") == true);
+    CHECK(r.at("step") == 2.5);
+    CHECK(r.at("changed") == true);
+    CHECK(tool.grid_snap());
+    CHECK(tool.grid_step() == 2.5);
+
+    r = GUI::Mcp::cad_grid_snap(tool, {{"enabled", true}});   // the step it has
+    CHECK(r.at("changed") == false);
+    CHECK(r.at("step") == 2.5);
+    r = GUI::Mcp::cad_grid_snap(tool, {{"enabled", false}});
+    CHECK(r.at("changed") == true);
+    CHECK_FALSE(tool.grid_snap());
+    CHECK(tool.grid_step() == 2.5);
+
+    for (const json& bad : {json{{"enabled", "yes"}}, json::object()}) {
+        INFO(bad.dump());
+        CHECK_THAT(failure([&] { GUI::Mcp::cad_grid_snap(tool, bad); }), ContainsSubstring("sketch_set_grid_snap needs 'enabled'"));
+    }
+    for (const json& bad : {json{{"enabled", true}, {"step", 0}}, json{{"enabled", true}, {"step", -1}}, json{{"enabled", true}, {"step", "2"}}}) {
+        INFO(bad.dump());
+        CHECK_THAT(failure([&] { GUI::Mcp::cad_grid_snap(tool, bad); }), ContainsSubstring("step must be a number > 0"));
+    }
+    CHECK_FALSE(tool.grid_snap());
+    CHECK(tool.grid_step() == 2.5);
+}
+
+TEST_CASE("a dimension shows its name or expression instead of its value while names are shown", "[Mcp][CAD]")
+{
+    GUI::DesignSketchTool tool;
+    begin_sketch(tool);
+    sketch(tool, "sketch_draw", {{"entities",
+                                 {{{"type", "line"}, {"p0", {0, 0}}, {"p1", {10, 0}}}, {{"type", "line"}, {"p0", {0, 5}}, {"p1", {8, 5}}}}}});
+    const size_t base = tool.constraints().size();
+    sketch(tool, "sketch_dimension", {{"type", "distance"}, {"refs", {{{"entity", 0}, {"role", "p0"}}, {{"entity", 0}, {"role", "p1"}}}}, {"value", 10}});
+    sketch(tool, "sketch_dimension", {{"type", "distance"}, {"refs", {{{"entity", 1}, {"role", "p0"}}, {{"entity", 1}, {"role", "p1"}}}}, {"value", 8}});
+    const int first = int(base), second = int(base) + 1;
+    tool.set_dim_labels({{first, {"width", 10.0}}, {second, {"2*gap", 8.0}}});
+
+    CHECK(tool.dim_label_count() == 2);
+    CHECK(tool.dim_label_for(first).empty());   // names are off: the value shows
+    tool.set_show_dim_names(true);
+    CHECK(tool.dim_label_for(first) == "width");
+    CHECK(tool.dim_label_for(second) == "2*gap");
+    CHECK(tool.dim_label_for(second + 5).empty());
+
+    // A label follows its constraint when an earlier one is erased, and goes with its own.
+    REQUIRE(tool.remove_constraint(first));
+    CHECK(tool.dim_label_for(first) == "2*gap");
+    CHECK(tool.dim_label_count() == 1);
+
+    CHECK(GUI::Mcp::cad_flag_arg(json::object(), "show", "x", true));
+    CHECK_FALSE(GUI::Mcp::cad_flag_arg({{"show", false}}, "show", "x", true));
+    CHECK_THAT(failure([&] { GUI::Mcp::cad_flag_arg({{"show", 1}}, "show", "sketch_show_dimension_names", true); }),
+               ContainsSubstring("sketch_show_dimension_names: show must be true or false"));
+}
+
+TEST_CASE("a dimension's name and binding stay on it when the sketch is edited", "[Mcp][CAD]")
+{
+    using R = SketchPointRole; using T = SketchConstraintType;
+    // 20 x 10 rectangle: the top line's Horizontal first, so cutting that line shifts every index after it.
+    const std::vector<SketchEntity> rect = {line(0, 0, 20, 0), line(20, 0, 20, 10), line(20, 10, 0, 10), line(0, 10, 0, 0)};
+    const std::vector<SketchEntityConstraintDef> cons = {
+        constraint(T::Horizontal, 2, R::P0, 2, R::P1), constraint(T::Horizontal, 0, R::P0, 0, R::P1),
+        constraint(T::Distance, 0, R::P0, 0, R::P1, 20), constraint(T::Distance, 1, R::P0, 1, R::P1, 10),
+        constraint(T::Vertical, 1, R::P0, 1, R::P1),   constraint(T::Vertical, 3, R::P0, 3, R::P1),
+        constraint(T::Coincident, 0, R::P1, 1, R::P0), constraint(T::Coincident, 1, R::P1, 2, R::P0),
+        constraint(T::Coincident, 2, R::P1, 3, R::P0), constraint(T::Coincident, 3, R::P1, 0, R::P0),
+        constraint(T::Fix, 0, R::P0, -1, R::P0)};
+    const auto build = [&](CadDocument& doc) {
+        const int sk = doc.add_sketch_entities(rect, SketchPlane::XY(), "Sketch", cons);
+        doc.features[sk].dim_names[3] = "height";
+        doc.features[sk].expr["dim:3"] = "h";
+        doc.variables["h"] = "12";
+        doc.add_extrude(sk, 5.0, false, BooleanMode::New, "Extrude");
+        REQUIRE(doc.recompute());
+        REQUIRE_THAT(doc.body_mass_properties(0).volume, WithinAbs(1200.0, 1e-3));
+        return sk;
+    };
+    // What finishing a re-opened sketch does with the tool's entities and constraints.
+    const auto finish = [](CadDocument& doc, int sk, const GUI::DesignSketchTool& tool) {
+        CadFeature edited         = doc.features[sk];
+        edited.entities           = tool.entities();
+        edited.entity_constraints = tool.constraints();
+        CadDocument::carry_dimensions(doc.features[sk], edited);
+        REQUIRE(doc.replace_feature(sk, edited));
+    };
+    const auto height_dim = [](const CadFeature& f) {
+        REQUIRE(f.dim_names.size() == 1);
+        const int at = f.dim_names.begin()->first;
+        CHECK(f.dim_names.begin()->second == "height");
+        REQUIRE(f.expr.size() == 1);
+        CHECK(f.expr.begin()->first == "dim:" + std::to_string(at));
+        return f.entity_constraints.at(size_t(at));
+    };
+
+    {   // split the top line
+        CadDocument doc;
+        const int   sk = build(doc);
+        GUI::DesignSketchTool tool;
+        tool.begin_edit(doc.features[sk].entities, doc.features[sk].entity_constraints, doc.features[sk].plane);
+        int picked = -1, second = -1;
+        REQUIRE(tool.split_scripted(Vec2d(7, doc.features[sk].entities[2].p0.y()), 1.0, picked, second));
+        finish(doc, sk, tool);
+        CHECK(height_dim(doc.features[sk]).ea == 1);
+        CHECK_THAT(doc.body_mass_properties(0).volume, WithinAbs(1200.0, 1e-3));
+    }
+    {   // delete a constraint before it
+        CadDocument doc;
+        const int   sk = build(doc);
+        GUI::DesignSketchTool tool;
+        tool.begin_edit(doc.features[sk].entities, doc.features[sk].entity_constraints, doc.features[sk].plane);
+        REQUIRE(tool.remove_constraint(0));
+        finish(doc, sk, tool);
+        CHECK(height_dim(doc.features[sk]).ea == 1);
+        CHECK_THAT(doc.body_mass_properties(0).volume, WithinAbs(1200.0, 1e-3));
+    }
+    {   // deleting the named dimension drops its name and binding
+        CadDocument doc;
+        const int   sk = build(doc);
+        GUI::DesignSketchTool tool;
+        tool.begin_edit(doc.features[sk].entities, doc.features[sk].entity_constraints, doc.features[sk].plane);
+        REQUIRE(tool.remove_constraint(3));
+        finish(doc, sk, tool);
+        CHECK(doc.features[sk].dim_names.empty());
+        CHECK(doc.features[sk].expr.empty());
+    }
+}
+
+TEST_CASE("the 3D curve's points are relative to the modeling origin, and its card edits them", "[Mcp][CAD]")
+{
+    CadDocument doc;
+    doc.modeling_origin = Vec3d(125, 105, 0);
+    const int at = GUI::Mcp::cad_curve_3d(doc, {{"points", {{0, 0, 0}, {0, 0, 30}}}})("Curve");
+    REQUIRE(doc.features[at].sk3_points.size() == 2);
+    CHECK((doc.features[at].sk3_points[0] - Vec3d(125, 105, 0)).norm() < 1e-9);
+    CHECK((doc.features[at].sk3_points[1] - Vec3d(125, 105, 30)).norm() < 1e-9);
+    const json card = GUI::Mcp::cad_feature_json(doc, at);
+    INFO(card.dump());
+    CHECK(card.at("params").value("sk3_points", json()) == json({{0.0, 0.0, 0.0}, {0.0, 0.0, 30.0}}));
+    CHECK(card.at("params").value("sk3_smooth", json()) == false);
+    CHECK(card.at("params").value("sk3_closed", json()) == false);
+    for (const char* field : {"sk3_points", "sk3_smooth", "sk3_closed"})
+        CHECK(std::count(card.at("editable").begin(), card.at("editable").end(), json(field)) == 1);
+}
+
+TEST_CASE("the print check reads the body where it is placed", "[Mcp][CAD]")
+{
+    CadDocument doc;
+    doc.add_extrude(doc.add_sketch(SketchShape::Rectangle, SketchPlane::XY(), 40, 20, 0, "Sketch"), 5.0, false, BooleanMode::New, "Extrude");
+    REQUIRE(doc.recompute());
+    Transform3d placed = Transform3d::Identity();
+    placed.rotate(Eigen::AngleAxisd(M_PI / 2, Vec3d::UnitX()));
+    const json r = GUI::Mcp::cad_print_check(doc, json::object(), placed);
+    INFO(r.dump());
+    CHECK_THAT(r.at("height_mm").get<double>(), WithinAbs(20.0, 1e-3));
+    CHECK_THAT(r.at("bed_contact_mm2").get<double>(), WithinAbs(200.0, 0.01));
+}
+
+TEST_CASE("the commands that change what the app shows are not read-only", "[Mcp][CAD]")
+{
+    const GUI::CommandCatalog catalog = cad_catalog();
+    for (const char* name : {"sketch_set_grid_snap", "sketch_show_dimension_names", "design_show_dimensions"}) {
+        INFO(name);
+        CHECK_FALSE(command_of(catalog, name).read_only);
     }
 }

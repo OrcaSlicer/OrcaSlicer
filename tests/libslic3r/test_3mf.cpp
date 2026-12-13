@@ -17,6 +17,7 @@
 #include "libslic3r/Zipper.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/Semver.hpp"
+#include "libslic3r/Slicing.hpp"
 #include "libslic3r/Preset.hpp"
 #include "libslic3r/MultiNozzleUtils.hpp"
 #include "libslic3r/ProjectTask.hpp"
@@ -2995,4 +2996,103 @@ TEST_CASE("A text part's arc radius that is not a number is dropped on load", "[
     const ModelVolume &loaded = *restored.objects.front()->volumes.front();
     REQUIRE(loaded.text_configuration.has_value());
     CHECK_FALSE(loaded.text_configuration->style.prop.arc_radius.has_value());
+}
+
+TEST_CASE("Plate JSON preserves first-layer print bounds and reads older metadata", "[3mf][PlateBBox]")
+{
+    PlateBBoxData plate;
+    plate.bbox_all = {-15.0, -13.0, 15.0, -8.0};
+    plate.first_layer_print_min = {-30.0, -37.0};
+    plate.first_layer_print_max = {30.0, -4.0};
+
+    BBoxData object{};
+    object.id = 1;
+    object.bbox = plate.bbox_all;
+    object.name = "part";
+    object.area = 10.0f;
+    object.layer_height = 0.2f;
+    plate.bbox_objs.push_back(object);
+
+    nlohmann::json json;
+    plate.to_json(json);
+    REQUIRE(json.contains("first_layer_print_min"));
+    REQUIRE(json.contains("first_layer_print_max"));
+
+    PlateBBoxData restored;
+    restored.from_json(json);
+    CHECK(restored.first_layer_print_min == plate.first_layer_print_min);
+    CHECK(restored.first_layer_print_max == plate.first_layer_print_max);
+    CHECK(restored.bbox_all == plate.bbox_all);
+
+    json.erase("first_layer_print_min");
+    json.erase("first_layer_print_max");
+    PlateBBoxData legacy;
+    REQUIRE_NOTHROW(legacy.from_json(json));
+    CHECK(legacy.first_layer_print_min.empty());
+    CHECK(legacy.first_layer_print_max.empty());
+
+    // Reading legacy data into a reused result must not retain an earlier plate's bounds.
+    restored.from_json(json);
+    CHECK(restored.first_layer_print_min.empty());
+    CHECK(restored.first_layer_print_max.empty());
+}
+
+TEST_CASE("Spiral height bands and their flow settings survive an Orca 3MF round trip", "[3mf][SpiralVase]")
+{
+    ScopedSlic3rTemporaryDir temporary_dir("orca_range_spiral");
+    Model model;
+    model.set_backup_path((temporary_dir.path() / "source_backup").string());
+    ModelObject *object = model.add_object();
+    object->add_volume(make_cube(20., 20., 20.));
+    object->add_instance();
+    DynamicPrintConfig source;
+    source.set_key_value("filament_settings_id", new ConfigOptionStrings{"PLA"});
+    DynamicPrintConfig band;
+    band.set_deserialize_strict({
+        { "range_spiral_mode", true }, { "range_spiral_mode_smooth", true },
+        { "range_spiral_max_xy_smoothing", "75%" },
+        { "range_spiral_starting_flow_ratio", 0.25 },
+        { "range_spiral_finishing_flow_ratio", 0.6 },
+        { "wall_loops", 1 }, { "sparse_infill_density", 0 },
+    });
+    for (const t_layer_height_range &range : {t_layer_height_range{5., 10.}, t_layer_height_range{12., 17.}}) {
+        ModelConfig config;
+        config.assign_config(band);
+        object->layer_config_ranges.emplace(range, config);
+    }
+    const std::string path = (temporary_dir.path() / "range_spiral.3mf").string();
+    StoreParams params;
+    params.path = path;
+    params.model = &model;
+    params.config = &source;
+    params.strategy = SaveStrategy::Zip64 | SaveStrategy::Silence;
+    REQUIRE(store_bbs_3mf(params));
+
+    Model reloaded_model;
+    DynamicPrintConfig reloaded_config;
+    ConfigSubstitutionContext substitutions{ForwardCompatibilitySubstitutionRule::Disable};
+    PlateDataPtrs plates;
+    std::vector<Preset *> presets;
+    bool bbl = false, orca = false;
+    Semver version;
+    const bool loaded = load_bbs_3mf(path.c_str(), &reloaded_config, &substitutions, &reloaded_model,
+        &plates, &presets, &bbl, &orca, &version, nullptr, LoadStrategy::LoadModel | LoadStrategy::LoadConfig);
+    release_PlateData_list(plates);
+    for (Preset *preset : presets)
+        delete preset;
+    REQUIRE(loaded);
+    REQUIRE(reloaded_model.objects.size() == 1);
+    const auto &ranges = reloaded_model.objects.front()->layer_config_ranges;
+    REQUIRE(ranges.size() == 2);
+    for (const auto &[range, config] : ranges) {
+        REQUIRE(object->layer_config_ranges.count(range) == 1);
+        CHECK(config.get().opt_bool("range_spiral_mode"));
+        CHECK(config.get().opt_bool("range_spiral_mode_smooth"));
+        const auto *smoothing = config.get().option<ConfigOptionFloatOrPercent>("range_spiral_max_xy_smoothing");
+        REQUIRE(smoothing != nullptr);
+        CHECK(smoothing->percent);
+        CHECK_THAT(smoothing->value, Catch::Matchers::WithinAbs(75., 1e-6));
+        CHECK_THAT(config.opt_float("range_spiral_starting_flow_ratio"), Catch::Matchers::WithinAbs(0.25, 1e-6));
+        CHECK_THAT(config.opt_float("range_spiral_finishing_flow_ratio"), Catch::Matchers::WithinAbs(0.6, 1e-6));
+    }
 }
