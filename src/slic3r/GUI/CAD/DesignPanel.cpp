@@ -561,7 +561,7 @@ DesignPanel::DesignPanel(wxWindow* parent)
         // With geometry selected, Q converts THAT geometry (6zic) — the reading
         // everyone arrives with from other sketchers. With nothing selected it keeps its
         // old meaning: arm construction for whatever you draw next.
-        if (m_viewport && m_viewport->is_sketching() &&
+        if (m_viewport && m_viewport->is_sketching() && m_viewport->sketch_is_selecting() &&
             m_viewport->toggle_sketch_construction_selection() > 0) {
             set_status(_L("Converted the selection between construction and real geometry"));
             return;
@@ -4215,6 +4215,9 @@ DesignPanel::DesignPanel(wxWindow* parent)
         // fall through to the next and a SECOND press could reach a layer that discards the live
         // sketch. escape() picks the single deepest live level and acts on that one only; see
         // DesignInteraction.hpp for the ladder and its invariant.
+        // An active ImGui text field (a row's rename, the command box, a card's field) is the transient level: Esc goes on to
+        // the canvas, where ImGui closes the field and nothing else moves. The two value fields are escape()'s own.
+        if (key == WXK_ESCAPE && imgui_wants_text() && m_value_cont == nullptr && !(m_viewport && m_viewport->inline_busy())) { e.Skip(); return; }
         if (key == WXK_ESCAPE) { escape(); return; }
 
         // Type-first length: a digit with a line's first point down completes the segment and types into its Length field.
