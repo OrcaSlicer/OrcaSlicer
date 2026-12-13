@@ -31,8 +31,19 @@ struct PluginCalibrationEntry
     nlohmann::json defaults;
 };
 
+// The enabled plugin calibrations, read from the shared CalibrationRegistry. This is the same set the
+// Calibration menu shows; defaults are resolved through each entry's adapter.
 std::vector<PluginCalibrationEntry> list_plugin_calibrations();
-bool is_plugin_calibration(const std::string& id);
+
+// Brings the CalibrationRegistry's plugin entries for one plugin in line with its currently enabled
+// calibration capabilities: one entry per enabled capability, none for a disabled or unloaded one.
+// Runs on the UI thread; a call from another thread is marshalled there. The registry holds an
+// identity-resolving adapter, not the capability, so an unloaded plugin is not kept alive.
+void reconcile_plugin_calibrations(const std::string& plugin_key);
+// Reconciles every plugin, including capabilities that were already loaded when the GUI subscribed to
+// plugin lifecycle events. Runtime registration and removal notify the registry's existing menu
+// refresh, so no separate menu refresh is needed.
+void reconcile_all_plugin_calibrations();
 
 // Called on the UI thread when a GUI-run preparation ends.
 using PluginCalibrationCompletion = std::function<void(bool prepared, bool cancelled, std::string error)>;
@@ -63,9 +74,8 @@ bool run_plugin_calibration(const std::string& id,
                             std::string& error,
                             bool* was_cancelled = nullptr);
 
-bool show_plugin_calibration_dialog(wxWindow* parent, Plater& plater, const std::string& id);
-
-// Host-owned dialog implementation used by CalibrationPluginCapability::open_ui.
+// Host-owned dialog implementation used by CalibrationPluginCapability::open_ui and by the registry
+// adapter's open_ui.
 bool show_plugin_calibration_dialog_host(wxWindow* parent, Plater& plater, const std::string& id);
 
 } // namespace GUI

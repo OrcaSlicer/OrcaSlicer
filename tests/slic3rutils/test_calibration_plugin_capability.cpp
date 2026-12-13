@@ -14,16 +14,22 @@
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <exception>
 #include <fstream>
 #include <limits>
+#include <optional>
+#include <slic3r/GUI/CalibrationRegistry.hpp>
 #include <slic3r/GUI/Operations/Outcome.hpp>
+#include <slic3r/GUI/PluginCalibrationBridge.hpp>
 #include <stdexcept>
 #include <memory>
 #include <string>
 #include <thread>
+#include <utility>
+#include <vector>
 
 #include "catch2/matchers/catch_matchers.hpp"
 #include "catch2/catch_message.hpp"
@@ -51,6 +57,22 @@ struct ScopedPluginManager
     bool initialized = PluginManager::instance().initialize();
 
     ~ScopedPluginManager() { PluginManager::instance().shutdown(); }
+};
+
+// Removes any registry entries a failed test left behind, so a later test never sees this plugin's
+// calibrations as pre-existing state.
+struct ScopedPluginCalibrationEntries
+{
+    explicit ScopedPluginCalibrationEntries(std::string plugin_key) : plugin_key(std::move(plugin_key)) {}
+
+    ~ScopedPluginCalibrationEntries()
+    {
+        for (const auto& entry : GUI::calibration_registry().entries())
+            if (entry->provider == plugin_key)
+                GUI::calibration_registry().remove(entry->id);
+    }
+
+    std::string plugin_key;
 };
 
 py::module_ import_orca_module()
@@ -422,4 +444,105 @@ TEST_CASE("A calibration plugin loads as a Calibration capability and keeps its 
 
     REQUIRE(manager.unload_plugin(plugin_key));
     CHECK_FALSE(manager.get_plugin_capability(id, /*only_enabled=*/false));
+}
+
+TEST_CASE("Plugin calibrations enter and leave the shared calibration registry with their capability", "[PluginCalibration][Plugin]")
+{
+    ScopedPluginManager plugin_system; // declared first: destroyed last
+    if (!plugin_system.initialized)
+        SKIP("Bundled Python interpreter unavailable: " + PythonInterpreter::instance().last_error());
+
+    ScopedDataDir data_dir_guard("calibration-plugin-registry");
+
+    const std::string plugin_key = "Calibration_Registry_Probe";
+    const auto        plugin_dir = data_dir_guard.plugins_dir() / plugin_key;
+    boost::filesystem::create_directories(plugin_dir);
+    {
+        std::ofstream out((plugin_dir / (plugin_key + ".py")).string(), std::ios::binary);
+        out << make_calibration_plugin_source();
+    }
+
+    PluginManager& manager = PluginManager::instance();
+    manager.discover_plugins(/*async=*/false, /*clear=*/true);
+
+    std::string error;
+    REQUIRE(load_and_wait(manager, plugin_key, error));
+    INFO("load error: " << error);
+    CHECK(error.empty());
+
+    const ScopedPluginCalibrationEntries registry_cleanup(plugin_key);
+    const std::string                     id = "plugin:" + plugin_key + "/probe_calibration";
+
+    // Startup reconciliation also covers a plugin that was already loaded when the GUI wired the
+    // plugin callbacks. Running it twice must not duplicate the entry.
+    GUI::reconcile_all_plugin_calibrations();
+    GUI::reconcile_all_plugin_calibrations();
+
+    GUI::CalibrationEntryHandle entry = GUI::calibration_registry().find(id);
+    REQUIRE(entry != nullptr);
+    CHECK(entry->provider == plugin_key);
+    CHECK(entry->menu_label == "Probe calibration");
+    CHECK(entry->tooltip == "Plugin calibration");
+    CHECK_FALSE(entry->translate_metadata);
+    CHECK(entry->menu_group == "plugin");
+    CHECK(entry->requires_plater);
+    REQUIRE(entry->calibration != nullptr);
+
+    // The registry holds the identity-resolving adapter, never the Python capability object.
+    CHECK(dynamic_cast<const CalibrationPluginCapability*>(entry->calibration.get()) == nullptr);
+    CHECK(entry->calibration->id() == id);
+    CHECK(entry->calibration->provider() == plugin_key);
+    CHECK_FALSE(entry->calibration->supports_mode(CalibMode::Calib_Temp_Tower));
+
+    const std::optional<GUI::CalibrationSession> session = GUI::find_calibration_session(id);
+    REQUIRE(session.has_value());
+    CHECK(session->target == GUI::CalibrationSessionTarget::Dialog);
+
+    const Calib_Params defaults = entry->calibration->default_params(CalibMode::Calib_None, DynamicPrintConfig{}, false);
+    CHECK_THAT(defaults.start, Catch::Matchers::WithinAbs(220.0, 1e-9));
+    CHECK_THAT(defaults.end, Catch::Matchers::WithinAbs(190.0, 1e-9));
+    CHECK_THAT(defaults.step, Catch::Matchers::WithinAbs(5.0, 1e-9));
+
+    std::vector<GUI::PluginCalibrationEntry> listed = GUI::list_plugin_calibrations();
+    const auto listed_entry = std::find_if(listed.begin(), listed.end(),
+                                           [&id](const GUI::PluginCalibrationEntry& item) { return item.id == id; });
+    REQUIRE(listed_entry != listed.end());
+    CHECK(listed_entry->provider == plugin_key);
+    CHECK(listed_entry->label == "Probe calibration");
+    CHECK_THAT(listed_entry->defaults.at("start").get<double>(), Catch::Matchers::WithinAbs(220.0, 1e-9));
+
+    // Disabling the capability removes its entry; enabling it registers the entry again.
+    REQUIRE(manager.set_capability_enabled(PluginCapabilityId{PluginCapabilityType::Calibration, "probe_calibration", plugin_key}, false));
+    GUI::reconcile_plugin_calibrations(plugin_key);
+    CHECK(GUI::calibration_registry().find(id) == nullptr);
+
+    REQUIRE(manager.set_capability_enabled(PluginCapabilityId{PluginCapabilityType::Calibration, "probe_calibration", plugin_key}, true));
+    GUI::reconcile_plugin_calibrations(plugin_key);
+    entry = GUI::calibration_registry().find(id);
+    REQUIRE(entry != nullptr);
+
+    // Unloading removes the entry. A handle retained across the unload still exists, but the adapter
+    // does not call into the gone plugin: it resolves no capability and supplies neutral defaults.
+    REQUIRE(manager.unload_plugin(plugin_key));
+    REQUIRE(entry->calibration != nullptr);
+    const Calib_Params stale = entry->calibration->default_params(CalibMode::Calib_None, DynamicPrintConfig{}, false);
+    CHECK_THAT(stale.start, Catch::Matchers::WithinAbs(0.0, 1e-9));
+
+    GUI::reconcile_plugin_calibrations(plugin_key);
+    CHECK(GUI::calibration_registry().find(id) == nullptr);
+    listed = GUI::list_plugin_calibrations();
+    CHECK(std::none_of(listed.begin(), listed.end(),
+                       [&id](const GUI::PluginCalibrationEntry& item) { return item.id == id; }));
+
+    // A reload registers the calibration again, under the same identity.
+    REQUIRE(load_and_wait(manager, plugin_key, error));
+    INFO("reload error: " << error);
+    CHECK(error.empty());
+    manager.set_capability_enabled(PluginCapabilityId{PluginCapabilityType::Calibration, "probe_calibration", plugin_key}, true);
+    GUI::reconcile_plugin_calibrations(plugin_key);
+    CHECK(GUI::calibration_registry().find(id) != nullptr);
+
+    REQUIRE(manager.unload_plugin(plugin_key));
+    GUI::reconcile_plugin_calibrations(plugin_key);
+    CHECK(GUI::calibration_registry().find(id) == nullptr);
 }

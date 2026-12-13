@@ -25,24 +25,41 @@ capabilities, including a slicing-pipeline capability.
 
 ## Discovery and identity
 
-The built-in `CalibrationRegistry` is a fixed table. Plugin calibrations are
-discovered separately through `PluginManager`, as capabilities of type
-`Calibration`. A plugin capability's ID is
-`plugin:<plugin-key>/<capability-name>`; its provider is the plugin key.
-Renaming either part changes the ID.
+The built-in calibrations are a fixed table; plugin calibrations enter the
+`CalibrationRegistry` at runtime. The Calibration menu, session lookup and
+activation therefore read one list, and the menu has no separate plugin path.
+A plugin capability's ID is `plugin:<plugin-key>/<capability-name>`; its
+provider is the plugin key. Renaming either part changes the ID.
 
-The Calibration menu combines built-in registry entries with enabled plugin
-capabilities. Plugin and capability load and unload notifications schedule a
-menu refresh on the UI thread. Selecting a plugin entry resolves its capability
-and opens the host dialog. Menu construction calls plugin code for labels and
-defaults, so slow callbacks can delay a refresh; a callback failure is logged
-and the entry is omitted.
+`PluginManager` still owns every capability. The registry entry holds only the
+descriptor and a small identity-resolving `Calibration` adapter, never the
+Python capability object. The adapter stores the plugin key and capability name
+and resolves the enabled capability through `PluginManager` on each call. The
+capability's Python hooks acquire the GIL and hold a capability reference for
+the call, so a registry entry cannot keep an unloaded plugin alive.
 
-The shared interface does not make plugins members of the built-in registry.
-`find_calibration()` and mode-based registry lookups see built-ins only;
-plugin capabilities do not claim a `CalibMode`. Plugin calibrations are not
-hosted printer pages or built-in Speed Dial calibration actions. Printer-connected
-calibration workflows remain separate.
+Loading, unloading, enabling and disabling a calibration capability reconcile
+that plugin's entries: each enabled capability has exactly one entry, and a
+disabled or unloaded one has none. The same reconciliation runs once when the
+GUI plugin wiring starts, for capabilities that were already loaded. All
+registry mutation happens on the UI thread; the registry's change notification
+coalesces into the existing idle menu rebuild.
+
+A plugin label is the plugin's own text. The registry copies it when it
+registers the entry, and an entry that stays registered keeps that snapshot:
+reconciliation adds and removes entries but does not refresh the label of an
+entry whose ID already exists. The menu shows the label as UTF-8 verbatim,
+without translation, and escapes `&` so a plugin label cannot become a
+mnemonic. The provider also stores the host-localized tooltip
+`Plugin calibration`, which the menu shows as literal text. Plugin entries form
+one menu group after the built-ins, which keeps the separator between the two
+sets. An entry with no ID is omitted; a callback failure is logged.
+
+`find_calibration(id)` resolves a registered built-in or plugin calibration.
+Mode-based lookups still see built-ins only, and plugin capabilities do not
+claim a `CalibMode`. Plugin calibrations are not hosted printer pages or
+built-in Speed Dial calibration actions. Printer-connected calibration
+workflows remain separate.
 
 ## Python capability
 
@@ -191,9 +208,10 @@ not normal user-initiated Orca import.
 
 ## Automation
 
-`calibration_plugin_list` returns enabled plugin calibrations with provider,
-ID, label and defaults. `calibration_plugin_prepare` accepts the full ID and
-a `parameters` object, or a capability name together with `provider`:
+`calibration_plugin_list` returns the registry's plugin calibrations, the same
+set the menu shows, with provider, ID, label and defaults resolved through each
+entry's adapter. `calibration_plugin_prepare` accepts the full ID and a
+`parameters` object, or a capability name together with `provider`:
 
 ```json
 {
@@ -215,9 +233,10 @@ cancelled, but does not undo mutations that already occurred.
 | Shared interface and built-in registry | `src/slic3r/GUI/CalibrationInterface.hpp`, `CalibrationRegistry.{hpp,cpp}` |
 | Capability and Python trampoline | `src/slic3r/plugin/pluginTypes/calibration/CalibrationPluginCapability.{hpp,cpp}`, `CalibrationPluginCapabilityTrampoline.hpp` |
 | Parameter conversion and validation | `src/slic3r/plugin/pluginTypes/calibration/CalibrationPluginParameters.{hpp,cpp}` |
+| Registry adapter and lifecycle reconciliation | `src/slic3r/GUI/PluginCalibrationBridge.{hpp,cpp}` |
 | Run coordinator | `src/slic3r/GUI/PluginCalibrationBridge.{hpp,cpp}` |
 | Host-owned dialog | `src/slic3r/GUI/CalibrationPluginDialog.{hpp,cpp}` |
-| Menu and lifecycle refresh | `src/slic3r/GUI/MainFrame.cpp`, `GUI_App.cpp` |
+| Menu and lifecycle wiring | `src/slic3r/GUI/MainFrame.cpp`, `GUI_App.cpp` |
 | Admission and plugin lifecycle | `src/slic3r/plugin/PluginManager.{hpp,cpp}` |
 | Automation commands | `src/slic3r/GUI/Mcp/Tools/PlateTools.cpp` |
 | Example | `sandboxes/calibration_plugin_example.py` |

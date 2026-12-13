@@ -1,6 +1,7 @@
 #include "PluginCalibrationBridge.hpp"
 
 #include "CalibrationPluginDialog.hpp"
+#include "CalibrationRegistry.hpp"
 #include "GUI_App.hpp"
 #include "I18N.hpp"
 #include "MainFrame.hpp"
@@ -35,6 +36,7 @@
 #include <memory>
 #include <optional>
 #include <mutex>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -56,12 +58,90 @@ std::shared_ptr<CalibrationPluginCapability> find_plugin_calibration(const std::
     return {};
 }
 
+// The Calibration a plugin registry entry holds. It stores only the plugin key and capability name:
+// every call resolves the enabled capability again through PluginManager, so the registry never keeps
+// a Python capability alive across an unload. The capability's own Python hooks acquire the GIL and
+// hold a capability reference for the call.
+class PluginCalibrationAdapter final : public Calibration
+{
+public:
+    PluginCalibrationAdapter(std::string plugin_key, std::string capability_name)
+        : m_plugin_key(std::move(plugin_key)), m_capability_name(std::move(capability_name)),
+          m_id("plugin:" + m_plugin_key + "/" + m_capability_name)
+    {}
+
+    std::string id() const override { return m_id; }
+    std::string provider() const override { return m_plugin_key; }
+    bool        supports_mode(CalibMode) const override { return false; }
+
+    Calib_Params default_params(CalibMode mode, const DynamicPrintConfig& printer, bool bowden) const override
+    {
+        if (const auto capability = resolve()) {
+            // Hold the capability for the whole call so an unload cannot tear the Python object down
+            // between the lookup and the hook.
+            PluginCapabilityInterface::RefCounter guard(*capability);
+            return capability->default_params(mode, printer, bowden);
+        }
+        return Calib_Params{};
+    }
+
+    CalibParamsError check(const Calib_Params& params, const DynamicPrintConfig& printer) const override
+    {
+        if (const auto capability = resolve()) {
+            PluginCapabilityInterface::RefCounter guard(*capability);
+            return capability->check(params, printer);
+        }
+        // An entry that outlives its capability must not validate anything as acceptable.
+        return CalibParamsError::Range;
+    }
+
+    CalibrationPrepareOutcome prepare(Plater& plater, const Calib_Params& params, Ops::Prompts prompts) const override
+    {
+        if (const auto capability = resolve()) {
+            PluginCapabilityInterface::RefCounter guard(*capability);
+            return capability->prepare(plater, params, prompts);
+        }
+        return CalibrationPrepareOutcome::Failed;
+    }
+
+    bool open_ui(wxWindow* parent, Plater* plater, CalibrationSessionLifetime lifetime,
+                 wxWeakRef<wxDialog>* cached_dialog) const override
+    {
+        (void) lifetime;
+        (void) cached_dialog;
+        if (plater == nullptr)
+            return false;
+        // The host dialog resolves the capability itself and reports an unavailable or disabled
+        // plugin, so this adapter does not hold one across the modal loop.
+        return show_plugin_calibration_dialog_host(parent, *plater, m_id);
+    }
+
+private:
+    std::shared_ptr<CalibrationPluginCapability> resolve() const
+    {
+        auto base = PluginManager::instance().get_plugin_capability(
+            PluginCapabilityId{PluginCapabilityType::Calibration, m_capability_name, m_plugin_key},
+            /*only_enabled=*/true);
+        return std::dynamic_pointer_cast<CalibrationPluginCapability>(base);
+    }
+
+    std::string m_plugin_key;
+    std::string m_capability_name;
+    std::string m_id;
+};
+
+bool is_plugin_calibration_entry(const CalibrationEntryHandle& entry)
+{
+    return entry != nullptr && dynamic_cast<const PluginCalibrationAdapter*>(entry->calibration.get()) != nullptr;
+}
+
 const DynamicPrintConfig& edited_printer_config()
 {
     static const DynamicPrintConfig empty;
-    if (wxGetApp().preset_bundle == nullptr)
+    GUI_App* app = dynamic_cast<GUI_App*>(wxTheApp);
+    if (app == nullptr || app->preset_bundle == nullptr)
         return empty;
-    return wxGetApp().preset_bundle->printers.get_edited_preset().config;
+    return app->preset_bundle->printers.get_edited_preset().config;
 }
 
 bool split_calibration_id(const std::string& id, std::string& plugin_key, std::string& capability_name)
@@ -321,30 +401,133 @@ void post_completion(PluginCalibrationCompletion completion, bool prepared, bool
 
 std::vector<PluginCalibrationEntry> list_plugin_calibrations()
 {
+    // The registry is the single source for both the menu and automation. Asking each entry's adapter
+    // for defaults resolves the live capability, so a plugin that has just gone away yields empty
+    // defaults instead of a dangling Python object.
     std::vector<PluginCalibrationEntry> entries;
-    for (const auto& base : PluginManager::instance().get_plugin_capabilities("", PluginCapabilityType::Calibration)) {
-        auto capability = std::dynamic_pointer_cast<CalibrationPluginCapability>(base);
-        if (!capability || !capability->is_enabled())
+    const DynamicPrintConfig&           printer = edited_printer_config();
+    for (const CalibrationEntryHandle& stored : calibration_registry().entries()) {
+        if (!is_plugin_calibration_entry(stored))
             continue;
         try {
-            PluginCapabilityInterface::RefCounter guard(*capability);
             PluginCalibrationEntry entry;
-            entry.provider = capability->provider();
-            entry.id       = capability->id();
-            entry.label    = capability->label();
-            entry.defaults = calibration_params_to_json(capability->default_params(CalibMode::Calib_None, edited_printer_config(), false));
-            if (!entry.id.empty())
-                entries.push_back(std::move(entry));
+            entry.provider = stored->provider;
+            entry.id       = stored->id;
+            entry.label    = stored->menu_label;
+            entry.defaults = calibration_params_to_json(stored->calibration->default_params(CalibMode::Calib_None, printer, false));
+            entries.push_back(std::move(entry));
         } catch (const std::exception& error) {
-            BOOST_LOG_TRIVIAL(error) << "Could not list calibration plugin '" << base->name() << "': " << error.what();
+            BOOST_LOG_TRIVIAL(error) << "Could not list calibration plugin '" << stored->id << "': " << error.what();
         } catch (...) {
-            BOOST_LOG_TRIVIAL(error) << "Could not list calibration plugin '" << base->name() << "'";
+            BOOST_LOG_TRIVIAL(error) << "Could not list calibration plugin '" << stored->id << "'";
         }
     }
     return entries;
 }
 
-bool is_plugin_calibration(const std::string& id) { return static_cast<bool>(find_plugin_calibration(id)); }
+void reconcile_plugin_calibrations(const std::string& plugin_key)
+{
+    if (plugin_key.empty())
+        return;
+    if (GUI_App* app = dynamic_cast<GUI_App*>(wxTheApp); app != nullptr && !wxIsMainThread()) {
+        app->CallAfter([plugin_key, app] {
+            if (!app->is_closing())
+                reconcile_plugin_calibrations(plugin_key);
+        });
+        return;
+    }
+
+    struct DesiredEntry
+    {
+        std::string id;
+        std::string name;
+        std::string label;
+    };
+
+    std::vector<DesiredEntry> desired;
+    for (const auto& base :
+         PluginManager::instance().get_plugin_capabilities(plugin_key, PluginCapabilityType::Calibration, /*only_enabled=*/true)) {
+        auto capability = std::dynamic_pointer_cast<CalibrationPluginCapability>(base);
+        if (!capability)
+            continue;
+        try {
+            // The label is Python text. Copy it once here; the registry owns the string and the menu
+            // shows it verbatim. The guard keeps an unload from tearing the call down underneath it.
+            PluginCapabilityInterface::RefCounter guard(*capability);
+            DesiredEntry                         entry;
+            entry.id    = capability->id();
+            entry.name  = capability->name();
+            entry.label = capability->label();
+            if (!entry.id.empty())
+                desired.push_back(std::move(entry));
+        } catch (const std::exception& error) {
+            BOOST_LOG_TRIVIAL(error) << "Could not register calibration plugin '" << plugin_key << "/" << base->name()
+                                     << "': " << error.what();
+        } catch (...) {
+            BOOST_LOG_TRIVIAL(error) << "Could not register calibration plugin '" << plugin_key << "/" << base->name() << "'";
+        }
+    }
+
+    CalibrationRegistry& registry = calibration_registry();
+
+    // Remove entries this plugin no longer offers, including all of them after an unload or disable.
+    for (const CalibrationEntryHandle& entry : registry.entries()) {
+        if (!is_plugin_calibration_entry(entry) || entry->provider != plugin_key)
+            continue;
+        const bool still_offered = std::any_of(desired.begin(), desired.end(),
+                                               [&entry](const DesiredEntry& item) { return item.id == entry->id; });
+        if (!still_offered)
+            registry.remove(entry->id);
+    }
+
+    for (const DesiredEntry& item : desired) {
+        if (const CalibrationEntryHandle existing = registry.find(item.id); existing != nullptr) {
+            if (existing->provider != plugin_key)
+                BOOST_LOG_TRIVIAL(error) << "Calibration plugin entry '" << item.id << "' is already registered by provider '"
+                                         << existing->provider << "'";
+            continue;
+        }
+
+        CalibrationEntry entry;
+        entry.id                 = item.id;
+        entry.provider           = plugin_key;
+        entry.menu_label         = item.label;
+        // The provider supplies both strings already localized: the plugin's own label and the
+        // host's generic tooltip. `translate_metadata` keeps the menu from translating either again.
+        entry.tooltip            = _u8L("Plugin calibration");
+        entry.menu_group         = "plugin";
+        entry.translate_metadata = false;
+        entry.requires_plater    = true;
+        entry.calibration        = std::make_shared<PluginCalibrationAdapter>(plugin_key, item.name);
+        if (!registry.add(std::move(entry)))
+            BOOST_LOG_TRIVIAL(error) << "Could not register calibration plugin entry '" << item.id << "'";
+    }
+}
+
+void reconcile_all_plugin_calibrations()
+{
+    if (GUI_App* app = dynamic_cast<GUI_App*>(wxTheApp); app != nullptr && !wxIsMainThread()) {
+        app->CallAfter([app] {
+            if (!app->is_closing())
+                reconcile_all_plugin_calibrations();
+        });
+        return;
+    }
+
+    std::set<std::string> plugin_keys;
+    for (const auto& base :
+         PluginManager::instance().get_plugin_capabilities("", PluginCapabilityType::Calibration, /*only_enabled=*/false)) {
+        if (base)
+            plugin_keys.insert(base->audit_plugin_key());
+    }
+    // A provider can also be named only by an entry left over from a capability that is gone.
+    for (const CalibrationEntryHandle& entry : calibration_registry().entries()) {
+        if (is_plugin_calibration_entry(entry))
+            plugin_keys.insert(entry->provider);
+    }
+    for (const std::string& plugin_key : plugin_keys)
+        reconcile_plugin_calibrations(plugin_key);
+}
 
 bool start_plugin_calibration(std::uintptr_t plater_identity,
                               const std::string& id,
@@ -490,18 +673,6 @@ bool show_plugin_calibration_dialog_host(wxWindow* parent, Plater& plater, const
             .ShowModal();
     }
     return false;
-}
-
-bool show_plugin_calibration_dialog(wxWindow* parent, Plater& plater, const std::string& id)
-{
-    if (!wxIsMainThread())
-        return false;
-    auto capability = find_plugin_calibration(id);
-    if (!capability) {
-        MessageDialog(parent, _L("The calibration plugin is unavailable or disabled."), _L("Calibration"), wxOK | wxICON_ERROR).ShowModal();
-        return false;
-    }
-    return capability->open_ui(parent, &plater, CalibrationSessionLifetime::Fresh, nullptr);
 }
 
 }} // namespace Slic3r::GUI

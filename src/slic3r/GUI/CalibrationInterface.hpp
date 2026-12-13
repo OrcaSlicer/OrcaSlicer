@@ -37,8 +37,8 @@ enum class CalibrationPrepareOutcome {
 // One calibration the host can discover, ask for defaults, validate, prepare and activate.
 // A Calibration supplies its stable identity, parameter rules, preparation method and UI.
 // The registry holds Orca's built-ins and accepts further registrations at runtime. Python calibration
-// plugins implement this interface and are reached through the plugin bridge; they are discovered
-// outside the registry, and no plugin registration path into it exists yet.
+// plugins implement this interface too; the plugin bridge registers an identity-resolving adapter for
+// each enabled capability, so the registry never owns the capability itself.
 class Calibration
 {
 public:

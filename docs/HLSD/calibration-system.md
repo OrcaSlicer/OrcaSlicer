@@ -4,15 +4,18 @@ The calibration registry identifies Orca's built-in calibrations by stable
 namespaced identifiers and providers, separately from their translated names.
 It holds desktop calibration descriptors and the printer-connected pressure
 advance and flow-rate pages. Entries can also be registered and removed at
-runtime, so a future provider can extend the Calibration menu without
-rebuilding the fixed table. Duplicate identifiers are rejected.
+runtime: Python plugin calibrations enter the registry as they load and leave
+it as they unload or are disabled, so one list feeds the Calibration menu and
+automation. Duplicate identifiers are rejected.
 
 ## Registration and change notification
 
 `CalibrationRegistry` owns its entries and all of their metadata. Registration
 copies the descriptor and its strings, so a caller can release the strings it
-built the entry from. Registration order is menu order for desktop entries and
-panel order for hosted pages. The registry holds each entry through a shared
+built the entry from. The metadata also says whether a label is a translation
+key or literal provider text, and which menu group the entry belongs to.
+Registration order is menu order for desktop entries and panel order for hosted
+pages. The registry holds each entry through a shared
 handle and returns handles from `find()`, `entries()` and `hosted_pages()`; a
 caller that retains a handle keeps the entry and its `Calibration` object alive
 after the entry is removed. Removal only drops the registry's handle, and later lookups
@@ -67,15 +70,17 @@ supported path yet.
 
 ## Extension boundary
 
-The registry accepts runtime registrations and removals, but plugin discovery
-remains separate: no plugin registration path into the registry exists.
-`CalibrationPluginCapability` implements the shared `Calibration` interface and
-the plugin capability interface. Enabled plugin calibrations appear in the
-Calibration menu; plugin and capability lifecycle notifications refresh it, and
-the registry's change subscription does the same for runtime entries. A plugin
-capability and its lifetime remain the PluginManager's responsibility; the
-registry stores only a descriptor and the `Calibration` interface it activates.
-The calibration guide remains an external link outside the registry.
+Plugins reach the registry through `PluginCalibrationBridge`. For each enabled
+`CalibrationPluginCapability` it registers a descriptor and an
+identity-resolving `Calibration` adapter. The adapter stores only the plugin key
+and capability name and resolves the live capability through `PluginManager` on
+every call, so the registry never owns the Python object. Plugin and capability
+load, unload, enable and disable notifications reconcile the plugin's entries,
+and the same reconciliation runs once at startup for capabilities that were
+already loaded. The registry's change subscription rebuilds the Calibration
+menu, so the menu and automation have no separate discovery path. A plugin
+capability and its lifetime remain the PluginManager's responsibility. The
+calibration guide remains an external link outside the registry.
 
 Python plugins supply defaults, parameter validation, preparation and HTML
 content. The host owns the wxWidgets dialog and passes submitted parameters to

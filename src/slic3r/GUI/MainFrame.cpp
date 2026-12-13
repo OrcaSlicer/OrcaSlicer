@@ -1,5 +1,4 @@
 #include "MainFrame.hpp"
-#include "PluginCalibrationBridge.hpp"
 #include "ToolbarCustomizeDialog.hpp"
 #include "slic3r/plugin/host/PluginPages.hpp"
 
@@ -3220,15 +3219,30 @@ void MainFrame::add_common_view_menu_items(wxMenu* view_menu, std::function<bool
 
 namespace {
 
-// Adds the built-in calibration wizards, in registry order, then the enabled plugin calibrations, to
-// either the top bar's Calibration menu or the native menu bar's Calibration menu. Both menus share
-// labels, order and 3D-view gating; only the native menu bar may override a built-in entry's tooltip.
-// The calibration guide is an external link, not a calibration session, so it stays last.
+// A registry entry's text is either a translation key the menu looks up or already-localized provider
+// text shown as-is. Plugin labels are UTF-8 and may contain ampersands; doubling them keeps a label
+// from turning into a mnemonic or losing a character.
+wxString calibration_menu_text(const CalibrationEntry& entry, const std::string& text)
+{
+    if (entry.translate_metadata)
+        return _L(text);
+    wxString literal = from_u8(text);
+    literal.Replace("&", "&&");
+    return literal;
+}
+
+// Adds the desktop calibrations in registry order to either the top bar's Calibration menu or the
+// native menu bar's Calibration menu. Built-in and plugin calibrations share this one path, so both
+// menus see the same labels and order and use the same activation. A change of `menu_group` starts a
+// new block, which keeps plugin entries separated from the built-ins. The calibration guide is an
+// external link, not a calibration session, so it stays last.
 void append_calibration_menu_items(wxMenu* menu, MainFrame* frame, bool native_menubar)
 {
     const auto  can_run = [frame]() { return frame->plater()->is_view3D_shown(); };
     wxMenu*     target  = menu;
     std::string submenu_label;
+    std::string menu_group;
+    bool        has_menu_item = false;
     for (const CalibrationEntryHandle& entry : calibration_registry().entries()) {
         // Hosted printer wizards are CalibrationPanel pages, never menu items.
         if (entry->hosted_page.has_value())
@@ -3236,7 +3250,7 @@ void append_calibration_menu_items(wxMenu* menu, MainFrame* frame, bool native_m
         if (!entry->submenu.empty()) {
             if (submenu_label != entry->submenu) {
                 wxMenu* submenu = new wxMenu();
-                menu->AppendSubMenu(submenu, _L(entry->submenu));
+                menu->AppendSubMenu(submenu, calibration_menu_text(*entry, entry->submenu));
                 target        = submenu;
                 submenu_label = entry->submenu;
             }
@@ -3245,24 +3259,18 @@ void append_calibration_menu_items(wxMenu* menu, MainFrame* frame, bool native_m
             submenu_label.clear();
         }
 
+        if (has_menu_item && target == menu && entry->menu_group != menu_group)
+            menu->AppendSeparator();
+
         const std::string& tooltip =
             (native_menubar && !entry->menubar_tooltip.empty()) ? entry->menubar_tooltip : entry->tooltip;
         const std::string& shown_tooltip = tooltip.empty() ? entry->menu_label : tooltip;
         append_menu_item(
-            target, wxID_ANY, _L(entry->menu_label), _L(shown_tooltip),
+            target, wxID_ANY, calibration_menu_text(*entry, entry->menu_label),
+            calibration_menu_text(*entry, shown_tooltip),
             [frame, id = entry->id](wxCommandEvent&) { frame->run_calibration(id); }, "", nullptr, can_run, frame);
-    }
-
-    const std::vector<PluginCalibrationEntry> plugin_entries = list_plugin_calibrations();
-    if (!plugin_entries.empty()) {
-        menu->AppendSeparator();
-        for (const PluginCalibrationEntry& entry : plugin_entries) {
-            wxString label = from_u8(entry.label);
-            label.Replace("&", "&&");
-            append_menu_item(
-                menu, wxID_ANY, label, _L("Plugin calibration"),
-                [frame, id = entry.id](wxCommandEvent&) { frame->run_calibration(id); }, "", nullptr, can_run, frame);
-        }
+        menu_group    = entry->menu_group;
+        has_menu_item = true;
     }
 
     append_menu_item(
@@ -3271,9 +3279,8 @@ void append_calibration_menu_items(wxMenu* menu, MainFrame* frame, bool native_m
         nullptr, can_run, frame);
 }
 
-// Rebuilds the platform's Calibration menu from the registry and the currently enabled plugin
-// calibrations, so a runtime registration or removal and a plugin load, unload, enable or disable are
-// all reflected without restarting the application.
+// Rebuilds the platform's Calibration menu from the registry, so a runtime registration or removal and
+// a plugin load, unload, enable or disable are all reflected without restarting the application.
 void rebuild_calibration_menu(wxMenu* menu, MainFrame* frame, bool native_menubar)
 {
     while (menu->GetMenuItemCount() > 0)
@@ -4984,18 +4991,11 @@ void MainFrame::technology_changed()
 
 // Opens the calibration wizard for `calibration_id`. Single source of truth for the wizard lifecycle:
 // the Calibration menu handlers and the Speed Dial native commands both call it. The registry owns the
-// descriptor and factory; the six cached wizards reuse their dialog from m_calibration_dialogs, while
-// cornering and input shaping create and destroy a fresh dialog every time.
+// descriptor and its activation for built-ins and plugins alike; the cached built-in wizards reuse
+// their dialog from m_calibration_dialogs, while fresh wizards and plugin host dialogs are created and
+// destroyed per activation.
 void MainFrame::run_calibration(const std::string& calibration_id)
 {
-    // Plugin calibrations are resolved through their capability, not the fixed built-in registry. They
-    // use the same host-owned dialog and preparation path as the menu entry that called them.
-    if (calibration_id.rfind("plugin:", 0) == 0) {
-        if (m_plater != nullptr)
-            show_plugin_calibration_dialog(this, *m_plater, calibration_id);
-        return;
-    }
-
     CalibrationSessionHost host;
     host.activate_dialog = [this](const CalibrationSession& session) {
         if (session.entry == nullptr)
