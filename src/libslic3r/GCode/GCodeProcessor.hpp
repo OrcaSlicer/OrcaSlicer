@@ -112,6 +112,9 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
         std::map<size_t, double>                            total_volumes_per_extruder;
         //BBS: the flush amount of every filament
         std::map<size_t, double>                            flush_per_filament;
+        // Per-filament load / unload time in seconds (Bambu Studio writes them into slice_info).
+        std::map<size_t, double>                            load_time_per_filament;
+        std::map<size_t, double>                            unload_time_per_filament;
         std::map<ExtrusionRole, std::pair<double, double>>  used_filaments_per_role;
 
         std::array<Mode, static_cast<size_t>(ETimeMode::Count)> modes;
@@ -142,6 +145,8 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
             support_volumes_per_extruder.clear();
             total_volumes_per_extruder.clear();
             flush_per_filament.clear();
+            load_time_per_filament.clear();
+            unload_time_per_filament.clear();
             used_filaments_per_role.clear();
             total_filament_changes = 0;
             total_flush_filament_changes = 0;

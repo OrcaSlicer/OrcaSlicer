@@ -53,6 +53,18 @@ namespace Slic3r
     }
 
     // clear the array and heap,save the groups in heap to the array
+    // A 2.85mm filament prints only on the dedicated TPU285 hotend, and that hotend takes nothing
+    // else. Unknown diameters (0) are not restricted. Ported from BambuStudio.
+    static bool filament_diameter_matches_nozzle_volume(const FilamentGroupUtils::FilamentInfo &filament,
+                                                        NozzleVolumeType volume_type)
+    {
+        if (filament.diameter <= 0.f)
+            return true;
+        const bool uses_285_filament = filament.diameter > 2.5f;
+        const bool uses_285_path     = volume_type == NozzleVolumeType::nvtTPU285;
+        return uses_285_filament == uses_285_path;
+    }
+
     static void change_memoryed_heaps_to_arrays(MemoryedGroupHeap& heap,const int total_filament_num,const std::vector<unsigned int>& used_filaments, std::vector<std::vector<int>>& arrs)
     {
         // switch the label idx
@@ -79,21 +91,36 @@ namespace Slic3r
         return filament_merge_map;
     }
 
-    static uint64_t fnv_hash_nozzle(int volume_type, int is_right_extruder, int loaded_filament = -1)
+    // Nozzles with the same hash are interchangeable to the enumeration, which keeps one of each
+    // set of equivalent groupings. Diameter and installed state are part of it (as in Bambu Studio)
+    // so that a rack holding several sizes, or empty slots, does not lose the only feasible grouping.
+    static uint64_t fnv_hash_nozzle(const std::string &diameter, bool installed, int volume_type, int is_right_extruder, int loaded_filament = -1, int nozzle_capacity = -1)
     {
         constexpr uint64_t FNV_OFFSET_BASIS = 14695981039346656037ULL;
         constexpr uint64_t FNV_PRIME        = 1099511628211ULL;
         constexpr uint64_t SALT_A           = 0xA5A5A5A5A5A5A5A5ULL;
         constexpr uint64_t SALT_B           = 0x5A5A5A5A5A5A5A5AULL;
         constexpr uint64_t SALT_C           = 0x3C3C3C3C3C3C3C3CULL;
+        constexpr uint64_t SALT_D           = 0x9696969696969696ULL;
 
         uint64_t h = FNV_OFFSET_BASIS;
+        for (unsigned char c : diameter) {
+            h ^= static_cast<uint64_t>(c);
+            h *= FNV_PRIME;
+        }
+        h ^= static_cast<uint64_t>(installed ? 1 : 0) + SALT_D;
+        h *= FNV_PRIME;
         h ^= static_cast<uint64_t>(volume_type) + SALT_A;
         h *= FNV_PRIME;
         h ^= static_cast<uint64_t>(is_right_extruder) + SALT_B;
         h *= FNV_PRIME;
         if (loaded_filament >= 0) {
             h ^= static_cast<uint64_t>(loaded_filament) + SALT_C;
+            h *= FNV_PRIME;
+        }
+        // Nozzles of different capacity (the AMS-fed hotend) are not interchangeable.
+        if (nozzle_capacity >= 0) {
+            h ^= static_cast<uint64_t>(nozzle_capacity) + SALT_A + SALT_B;
             h *= FNV_PRIME;
         }
 
@@ -229,7 +256,9 @@ namespace Slic3r
         for (const auto& nozzle : ctx.nozzle_info.nozzle_list) {
             auto it = ctx.nozzle_info.nozzle_status.find(nozzle.group_id);
             int loaded_filament = (it != ctx.nozzle_info.nozzle_status.end()) ? it->second : -1;
-            uint64_t hash = fnv_hash_nozzle(nozzle.volume_type, nozzle.group_id > 0, loaded_filament);
+            const int nozzle_capacity = nozzle.group_id >= 0 && nozzle.group_id < static_cast<int>(ctx.nozzle_info.per_nozzle_capacity.size()) ?
+                ctx.nozzle_info.per_nozzle_capacity[nozzle.group_id] : -1;
+            uint64_t hash = fnv_hash_nozzle(nozzle.diameter, nozzle.installed, nozzle.volume_type, nozzle.group_id > 0, loaded_filament, nozzle_capacity);
             nozzle_type_count[hash]++;
         }
 
@@ -315,7 +344,9 @@ namespace Slic3r
             if (nozzle.group_id < k) {
                 auto it = ctx.nozzle_info.nozzle_status.find(nozzle.group_id);
                 int loaded_filament = (it != ctx.nozzle_info.nozzle_status.end()) ? it->second : -1;
-                nozzles_hash[nozzle.group_id] = fnv_hash_nozzle(nozzle.volume_type, nozzle.group_id > 0, loaded_filament);
+                const int nozzle_capacity = nozzle.group_id >= 0 && nozzle.group_id < static_cast<int>(ctx.nozzle_info.per_nozzle_capacity.size()) ?
+                    ctx.nozzle_info.per_nozzle_capacity[nozzle.group_id] : -1;
+                nozzles_hash[nozzle.group_id] = fnv_hash_nozzle(nozzle.diameter, nozzle.installed, nozzle.volume_type, nozzle.group_id > 0, loaded_filament, nozzle_capacity);
             }
         }
 
@@ -361,9 +392,12 @@ namespace Slic3r
             }
             prefer_level += placeable_count * UNPLACEABLE_LIMIT_REWARD;
 
+            // Per-nozzle capacity on hotend rack printers, the per-extruder group size otherwise.
+            const std::vector<int> &group_caps = ctx.nozzle_info.per_nozzle_capacity.empty() ? ctx.machine_info.max_group_size :
+                                                                                               ctx.nozzle_info.per_nozzle_capacity;
             bool size_ok = true;
             for (int g = 0; g < k; g++) {
-                if (g < (int)ctx.machine_info.max_group_size.size() && groups_count[g] > ctx.machine_info.max_group_size[g])
+                if (g < (int)group_caps.size() && groups_count[g] > group_caps[g])
                     size_ok = false;
             }
             if (size_ok)
@@ -372,7 +406,7 @@ namespace Slic3r
             if (ctx.group_info.strategy == FGStrategy::BestFit) {
                 bool all_full = true;
                 for (int g = 0; g < k; g++) {
-                    if (g < (int)ctx.machine_info.max_group_size.size() && groups_count[g] < ctx.machine_info.max_group_size[g])
+                    if (g < (int)group_caps.size() && groups_count[g] < group_caps[g])
                         all_full = false;
                 }
                 if (all_full)
@@ -435,6 +469,12 @@ namespace Slic3r
             cluster_size_limit.emplace_back(clusters);
         }
         PAM.set_cluster_group_size(cluster_size_limit);
+        if (! ctx.nozzle_info.per_nozzle_capacity.empty()) {
+            std::vector<int> per_nozzle_max(k, DEFAULT_CLUSTER_SIZE);
+            for (int nozzle = 0; nozzle < k && nozzle < (int)ctx.nozzle_info.per_nozzle_capacity.size(); ++nozzle)
+                per_nozzle_max[nozzle] = ctx.nozzle_info.per_nozzle_capacity[nozzle];
+            PAM.set_max_cluster_size(per_nozzle_max);
+        }
 
         PAM.do_clustering(ctx, m_clustering_budget);
 
@@ -1394,6 +1434,12 @@ namespace Slic3r
                 auto nozzle_info = ctx.nozzle_info.nozzle_list[nozzle_idx];
 
                 if(std::find(unexpected_extruders.begin(), unexpected_extruders.end(), nozzle_info.extruder_id)!= unexpected_extruders.end() || (expected_volume!=nvtHybrid && expected_volume != nozzle_info.volume_type) ||
+                  (used_filaments[fidx] < ctx.model_info.filament_info.size() &&
+                   !filament_diameter_matches_nozzle_volume(ctx.model_info.filament_info[used_filaments[fidx]], nozzle_info.volume_type)) ||
+                  !nozzle_info.installed ||
+                  (used_filaments[fidx] < ctx.model_info.selected_nozzle_diameters.size() &&
+                   !ctx.model_info.selected_nozzle_diameters[used_filaments[fidx]].empty() &&
+                   ctx.model_info.selected_nozzle_diameters[used_filaments[fidx]] != nozzle_info.diameter) ||
                   (unprintable_volumes.count(nozzle_info.volume_type) != 0))
                     unprintable_nozzles.push_back(nozzle_idx);
             }

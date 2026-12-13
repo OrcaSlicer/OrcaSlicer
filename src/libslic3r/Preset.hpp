@@ -896,6 +896,10 @@ public:
     }
     void            update_compatible(const PresetWithVendorProfile &active_printer, const PresetWithVendorProfile *active_print, PresetSelectCompatibleType select_other_if_incompatible)
         { this->update_compatible(active_printer, active_print, select_other_if_incompatible, [](const Preset&) -> int { return 0; }); }
+    // Multi nozzle diameter: printer presets (sibling nozzle sizes of the active printer) whose presets also count
+    // as compatible during the next update_compatible(). The caller clears the list right after.
+    void            set_extra_compatible_printers(const std::vector<std::string> &printer_names) { m_extra_compatible_printers = printer_names; }
+    void            clear_extra_compatible_printers() { m_extra_compatible_printers.clear(); }
 
     size_t          num_visible() const { return std::count_if(m_presets.begin(), m_presets.end(), [](const Preset &preset){return preset.is_visible;}); }
 
@@ -1089,6 +1093,7 @@ private:
         { return const_cast<PresetCollection*>(this)->find_preset_renamed(name); }
 
     size_t update_compatible_internal(const PresetWithVendorProfile &active_printer, const PresetWithVendorProfile *active_print, PresetSelectCompatibleType unselect_if_incompatible);
+    std::vector<std::string> m_extra_compatible_printers;
 public:
     static bool                     is_dirty(const Preset *edited, const Preset *reference);
     static std::vector<std::string> dirty_options(const Preset *edited, const Preset *reference, const bool deep_compare = false);
