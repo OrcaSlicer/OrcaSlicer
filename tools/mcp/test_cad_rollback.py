@@ -189,6 +189,29 @@ def scenario_refused(client, test):
     unchanged(test, "the refused index -2", before, state(client))
 
 
+def scenario_rebuild_fails(client, test):
+    """A bar position whose history cannot be built: the plate's hole after a cut that took the material it drills. The
+    call is refused and leaves the bar, the undo history and the redo branch as they were."""
+    design_start(client)
+    plate(client)
+    rollback(client, 1)
+    cad(client, "sketch_create", plane="XY")
+    cad(client, "sketch_draw", type="rectangle_2_point", p0=[-8, -8], p1=[8, 8])
+    sketch = cad(client, "sketch_finish")["sketch_index"]
+    cad(client, "solid_extrude", sketch=sketch, distance=10, operation="cut")
+    rollback(client, 1)
+    undo(client)   # leaves one step to redo: a refused rollback must not drop it
+    before = state(client)
+    test.equal("the bar stands before the hole", before["rollback_index"], 3)
+    test.equal("there is a step to redo", before["redo_depth"], 1)
+    test.refused("a bar position that cannot be rebuilt is refused", lambda: rollback(client, -1),
+                 code="invalid_argument", words="hole removed no material")
+    after = state(client)
+    unchanged(test, "the refused rollback", before, after)
+    test.equal("the refused rollback leaves the bar", after["rollback_index"], 3)
+    test.equal("the refused rollback keeps the redo branch", after["redo_depth"], 1)
+
+
 def main():
     client, _ = orca_mcp.session_client()
     client.exact_numbers = True
@@ -199,6 +222,7 @@ def main():
     test.scenario("the plate and the bar drawn back over it", lambda: scenario_bar(client, test))
     test.scenario("the bar read back out of rollback.3mf", lambda: scenario_file(client, test))
     test.scenario("the bar's two refusals", lambda: scenario_refused(client, test))
+    test.scenario("a bar position that cannot be rebuilt", lambda: scenario_rebuild_fails(client, test))
     return test.exit_code()
 
 

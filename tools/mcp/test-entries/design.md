@@ -564,7 +564,9 @@ screenshots unchecked, slow_build has no time bound, and the examples only run.
 - file: `feature: 1`, save, `project_new`, open: volume 4000, 3 features, `rollback_index` 1; `feature: -1`: 3803.6505.
 - Refused with error code `invalid_argument`: `feature: 3` ("feature out of range"), `feature: -2` (refused by the schema's minimum, any words); volume, features and `undo_depth` as before.
 
-**Not checked:** a feature added while rolled back.
+- rebuild fails: bar at 1, a 16 x 16 sketch cut 10 through the plate (the features are added at the bar), bar at 1 and `undo`: `feature: -1` is refused (`invalid_argument`, "hole removed no material"); bar, volume, `undo_depth` and `redo_depth` as before.
+
+**Not checked:** a rebuild that fails part way for another reason than a feature with nothing left to work on.
 
 **Strength:** Strong.
 

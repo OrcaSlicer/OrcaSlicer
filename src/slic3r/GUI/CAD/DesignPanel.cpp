@@ -13267,14 +13267,19 @@ void DesignPanel::apply_tree_events(const std::vector<TreeEvent>& evs)
         case TreeEvent::Rename:
             if (ok(e.row) && m_tree->on_rename) m_tree->on_rename(e.row, wxString::FromUTF8(e.text));
             break;
-        case TreeEvent::SetRollback:
-            m_doc.rollback_index = (e.row >= 0 && e.row < n - 1) ? e.row : -1;
-            if (!recompute_guarded(_L("Rebuilding model…")))
-                set_status(StatusKind::Error, wxString::Format(_L("The model could not be rebuilt: %s"), kernel_error_text(m_doc.error)));
-            // No refresh_tree(): a rollback is a VIEW of the history, not an edit (nothing to sync into
-            // the recipe), and rebuilding the rows mid-drag took the canvas's mouse state with it.
-            if (m_viewport) m_viewport->request_repaint();
+        case TreeEvent::SetRollback: {
+            if (!m_doc.set_rollback(e.row >= 0 && e.row < n - 1 ? e.row : -1)) break;   // already there: no step
+            const bool        built = recompute_guarded(_L("Rebuilding model…"));
+            const std::string why   = m_doc.error;
+            if (!built) {
+                m_doc.rollback();
+                sync_recipe_to_model();
+            }
+            after_tree_edit(true);
+            if (!built)
+                set_status(StatusKind::Error, wxString::Format(_L("The model could not be rebuilt: %s"), kernel_error_text(why)));
             break;
+        }
         case TreeEvent::ToggleOrigin:  toggle_origin(); break;
         case TreeEvent::ToggleBed:     toggle_bed(); break;
         case TreeEvent::DockBack:      set_imgui_tree(false); break;
