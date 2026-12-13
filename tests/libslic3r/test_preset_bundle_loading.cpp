@@ -2987,7 +2987,7 @@ TEST_CASE("Enabled filament presets back an unresolved machine", "[Preset][Bundl
     }
 }
 
-// An agent-reported model id (SSDP modelNumber, manual binding) must resolve to the display
+// An agent-reported model id (a discovery answer, manual binding) must resolve to the display
 // name printer profiles use as printer_model; the AMS dialogs look filaments up by it.
 TEST_CASE("Printer model ids resolve to vendor display names", "[Preset][Bundle]")
 {

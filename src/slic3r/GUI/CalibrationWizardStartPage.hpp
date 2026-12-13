@@ -8,6 +8,7 @@
 #include <wx/sizer.h>
 #include "slic3r/GUI/Widgets/Label.hpp"
 #include <wx/string.h>
+#include <optional>
 #include <string>
 #include "slic3r/GUI/DeviceManager.hpp"
 
@@ -23,6 +24,10 @@ public:
         const wxPoint& pos = wxDefaultPosition,
         const wxSize& size = wxDefaultSize,
         long style = wxTAB_TRAVERSAL);
+
+    // Keeps Auto-Calibration in step with an OPCP printer's manifest, which the printer sends again
+    // whenever it changes (show_opcp_auto_cali()).
+    void update(MachineObject* obj) override;
 
 protected:
     CalibMode m_cali_mode;
@@ -43,6 +48,17 @@ protected:
     void create_bitmap(wxWindow* parent, const wxBitmap& before_img, const wxBitmap& after_img);
     void create_bitmap(wxWindow* parent, std::string before_img, std::string after_img);
     void create_bitmap(wxWindow* parent, std::string img);
+
+    // Whether an OPCP printer's manifest offers this page's Auto-Calibration (OPCP 04, Capability
+    // flags). A page without one offers it to no OPCP printer.
+    virtual bool opcp_offers_auto_cali(const MachineObject& obj) const { return false; }
+    // Shows Auto-Calibration on an OPCP printer while opcp_offers_auto_cali() holds. Leaves the button
+    // alone on any other printer.
+    void show_opcp_auto_cali(MachineObject* obj);
+
+private:
+    // Whether Auto-Calibration is shown for the OPCP printer of the page; empty for any other printer.
+    std::optional<bool> m_opcp_auto_cali_shown;
 };
 
 class CalibrationPAStartPage : public CalibrationStartPage
@@ -59,6 +75,10 @@ public:
     void on_reset_page() override;
     void on_device_connected(MachineObject* obj) override;
     void msw_rescale() override;
+
+protected:
+    // Pressure-advance calibration: print.extrusion_cali (OPCP 05, Commands outside the levels).
+    bool opcp_offers_auto_cali(const MachineObject& obj) const override { return obj.is_support_pa_calibration; }
 };
 
 class CalibrationFlowRateStartPage : public CalibrationStartPage
@@ -74,6 +94,10 @@ public:
     void on_reset_page() override;
     void on_device_connected(MachineObject* obj) override;
     void msw_rescale() override;
+
+protected:
+    // Flow-ratio calibration: print.flowrate_cali (OPCP 05, Commands outside the levels).
+    bool opcp_offers_auto_cali(const MachineObject& obj) const override { return obj.is_support_flow_calibration; }
 };
 
 class CalibrationMaxVolumetricSpeedStartPage : public CalibrationStartPage

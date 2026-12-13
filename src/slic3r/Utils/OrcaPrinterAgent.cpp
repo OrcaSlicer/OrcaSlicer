@@ -1,16 +1,18 @@
 #include "OrcaPrinterAgent.hpp"
 
+#include "ICloudServiceAgent.hpp"
 #include "IPrinterAgent.hpp"
 #include "Http.hpp"
 #include "NetworkAgentFactory.hpp"
 #include "OrcaCloudPrintError.hpp"
 #include "OrcaCloudServiceAgent.hpp"
+#include "OPCPCommands.hpp"
 #include "OrcaMqttConnection.hpp"
-#include "PrinterCommLogger.hpp"
 #include "PrinterSequenceIds.hpp"
 #include "bambu_networking.hpp"
 
 #include <boost/algorithm/string.hpp>
+#include <boost/algorithm/string/case_conv.hpp>
 #include <boost/algorithm/string/predicate.hpp>
 #include <boost/algorithm/string/trim.hpp>
 #include <boost/asio.hpp>
@@ -24,10 +26,7 @@
 #include <boost/filesystem/operations.hpp>
 #include <boost/format.hpp>
 #include <boost/log/trivial.hpp>
-#include <boost/property_tree/ptree.hpp>
-#include <boost/property_tree/xml_parser.hpp>
 #include <boost/system/error_code.hpp>
-#include <boost/beast/core/detail/base64.hpp>
 
 #include <exception>
 #include <functional>
@@ -37,18 +36,21 @@
 #include <algorithm>
 #include <atomic>
 #include <array>
+#include <charconv>
 #include <chrono>
 #include <cctype>
+#include <condition_variable>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <cmath>
 #include <limits>
 #include <map>
 #include <mutex>
+#include <optional>
 #include <random>
 #include <set>
-#include <sstream>
 #include <string>
 #include <thread>
 #include <unordered_map>
@@ -68,77 +70,76 @@ namespace fs = boost::filesystem;
 
 struct OrcaDeviceCapabilities
 {
-    bool fms = false;
-    bool filament_slots = false;
-    bool filament_mapping = false;
+    // The manifest flags that gate commands (OPCP 04, Command gating), false until a manifest says true.
+    bool fms              = false; // support_fms
+    bool filament_slots   = false; // support_filament_slots
+    bool filament_mapping = false; // support_filament_mapping
+    bool remote_dry       = false; // support_remote_dry
+    bool air_purification = false; // support_air_purification, 1 or more
+    bool tool_select      = false; // support_tool_select
+    // The flags that offer a print's own options, each calibration at its level 0 to 2 (OPCP 07, Job options).
+    bool timelapse                 = false; // support_timelapse
+    int  bed_leveling              = 0;     // support_bed_leveling
+    int  pa_calibration            = 0;     // support_pa_calibration
+    int  nozzle_offset_calibration = 0;     // support_nozzle_offset_calibration
     // Cloud print jobs carry the per-print map on print.project_file. A connector
     // advertises that separately from the LAN print.gcode_file key.
     bool project_file_mapping = false;
-    // Whether a get_capabilities reply was received. An empty supported_commands from a
-    // printer that did answer means "advertises nothing", which is not the same as "we
-    // have not asked yet", and the two take different fallbacks.
+    // Whether a usable get_capabilities reply was received.
     bool manifest_seen = false;
-    std::set<std::string> supported_commands;
+    // The units and tools the manifest's topology describes, by ams_id and tool index (OPCP 06,
+    // Topology). Tools are checked only when the topology lists them, since tools[] is optional.
+    std::set<int>                units;
+    std::optional<std::set<int>> tools;
+};
+
+// A printer's manifest requests.
+struct ManifestWatch
+{
+    std::optional<std::chrono::steady_clock::time_point> requested_at; // set while a request is in flight
+    // The units and tools status named that the manifest did not describe, for which a request
+    // already went out: a printer that never describes one is asked once, not on every report. A
+    // manifest that describes one takes it off.
+    std::set<int> asked_units;
+    std::set<int> asked_tools;
 };
 
 std::mutex g_capabilities_mutex;
 std::unordered_map<std::string, OrcaDeviceCapabilities> g_capabilities;
+std::unordered_map<std::string, ManifestWatch>          g_manifest_watch; // guarded by g_capabilities_mutex
 
-// Per-device TLS hint: discovery rewrites a typed https:// address to a bare host:port, so
-// the address alone no longer says which scheme the printer was reached with.
-std::mutex g_use_ssl_hint_mutex;
-std::map<std::string, bool> g_use_ssl_hint;
-
-bool use_ssl_hint_for(const std::string& dev_id)
+// Reads one printer's capabilities in place under the lock: the GUI asks several times a second.
+template<typename Read> auto read_capabilities(const std::string& dev_id, Read&& read)
 {
-    if (dev_id.empty())
-        return false;
-    std::lock_guard<std::mutex> lock(g_use_ssl_hint_mutex);
-    const auto it = g_use_ssl_hint.find(dev_id);
-    return it != g_use_ssl_hint.end() && it->second;
+    static const OrcaDeviceCapabilities none;
+    std::lock_guard<std::mutex>         lock(g_capabilities_mutex);
+    const auto                          it = g_capabilities.find(dev_id);
+    return read(it == g_capabilities.end() ? none : it->second);
 }
 
-void set_use_ssl_hint(const std::string& dev_id, bool use_ssl)
-{
-    if (dev_id.empty())
-        return;
-    std::lock_guard<std::mutex> lock(g_use_ssl_hint_mutex);
-    g_use_ssl_hint[dev_id] = use_ssl;
-}
-
-void forget_use_ssl_hint(const std::string& dev_id)
-{
-    if (dev_id.empty())
-        return;
-    std::lock_guard<std::mutex> lock(g_use_ssl_hint_mutex);
-    g_use_ssl_hint.erase(dev_id);
-}
-
-OrcaDeviceCapabilities capabilities_for(const std::string& dev_id)
-{
-    std::lock_guard<std::mutex> lock(g_capabilities_mutex);
-    const auto it = g_capabilities.find(dev_id);
-    return it == g_capabilities.end() ? OrcaDeviceCapabilities{} : it->second;
-}
-
+// The commands a manifest gates (OPCP 04, Command gating), and print.select_extruder, which goes only to
+// a printer whose manifest says support_tool_select (OPCP 05, print.select_extruder). Every other
+// command goes without a gate, and a printer refuses one it does not implement. The timelapse storage check is gated in the device
+// layer, which also sees support_timelapse in status.
 bool command_supported(const OrcaDeviceCapabilities& capabilities, const std::string& command)
 {
-    if (command == "print.ams_filament_setting")
-        return capabilities.filament_slots;
-
-    static const std::set<std::string> macro_backed_commands = {
+    static const std::set<std::string> fms_commands = {
         "print.ams_change_filament",
         "print.ams_control",
         "print.ams_user_setting",
         "print.ams_get_rfid",
         "print.auto_stop_ams_dry",
     };
-    if (macro_backed_commands.count(command) != 0)
-        return capabilities.fms && capabilities.supported_commands.count(command) != 0;
-
-    if (command.rfind("print.ams_", 0) == 0)
-        return capabilities.supported_commands.count(command) != 0;
-
+    if (fms_commands.count(command) != 0)
+        return capabilities.fms;
+    if (command == "print.ams_filament_setting")
+        return capabilities.filament_slots;
+    if (command == "print.ams_filament_drying")
+        return capabilities.remote_dry;
+    if (command == "print.close_air_filt")
+        return capabilities.air_purification;
+    if (command == "print.select_extruder")
+        return capabilities.tool_select;
     return true;
 }
 
@@ -157,18 +158,18 @@ std::string resolve_local_gcode_path(const PrintParams& params)
     return path;
 }
 
-// The name the file is stored as under the printer's `gcodes` root, and the value
-// passed to OrcaSonar's print.gcode_file `param`. Must be a pure function of params
-// so start_local_print's upload and start_sdcard_print's start agree on it.
-// OrcaSonar rejects newlines, ';', '#', '*' and NUL in the path, and Klipper's
-// SDCARD_PRINT_FILE splits its argument on whitespace, so collapse anything unsafe.
-std::string remote_gcode_name(const PrintParams& params)
+// A stored name from the project's name, or else the local file's, ending in `ending`. A printer may
+// refuse a name with whitespace, ';', '#', '*' or '\', and '/' would make a folder, so each becomes '_'
+// (OPCP 07, Upload name). Must be a pure function of params, so that an upload and its start agree.
+std::string stored_name(const PrintParams& params, const std::string& local_path, const char* ending)
 {
-    std::string name = params.project_name.empty() ? fs::path(resolve_local_gcode_path(params)).filename().string() :
+    std::string name = params.project_name.empty() ? fs::path(local_path).filename().string() :
                                                      fs::path(params.project_name).filename().string();
-
-    if (boost::iends_with(name, ".3mf")) // "model.gcode.3mf" -> "model.gcode"
-        name.erase(name.size() - 4);
+    for (const char* known : {".gcode.3mf", ".3mf", ".gcode"})
+        if (boost::iends_with(name, known)) {
+            name.erase(name.size() - std::strlen(known));
+            break;
+        }
 
     std::replace_if(
         name.begin(), name.end(),
@@ -176,22 +177,35 @@ std::string remote_gcode_name(const PrintParams& params)
 
     if (name.empty())
         name = "orca_print";
-    if (!boost::iends_with(name, ".gcode"))
-        name += ".gcode";
-    return name;
+    return name + ending;
 }
 
-// http(s) origin of OrcaSonar's native file API, derived from the live LAN MQTT
-// session URL ("ws://host:port/mqtt" -> "http://host:port"). Used only when the
-// upload job has no dev_ip of its own and the session is the requested printer.
+// The G-code name the Cloud's print route stores a job under: the plate's G-code, as `.gcode`.
+std::string remote_gcode_name(const PrintParams& params) { return stored_name(params, resolve_local_gcode_path(params), ".gcode"); }
+
+// The local file a LAN job uploads: the sliced project the print dialog exported for the plate, which
+// the printer stores as a `.gcode.3mf`, or a plain G-code such as the connectivity check's
+// (OPCP 07, File types). params.dst_file names a file already on the printer instead.
+std::string resolve_local_job_path(const PrintParams& params) { return params.dst_file.empty() ? params.filename : params.dst_file; }
+
+bool is_project_file(const std::string& path) { return boost::iends_with(path, ".3mf"); }
+
+// The name a LAN job is stored as in the `gcodes` root, which its start names: `<name>.gcode.3mf` for a
+// sliced project, `<name>.gcode` for plain G-code.
+std::string remote_job_name(const PrintParams& params)
+{
+    const std::string local_path = resolve_local_job_path(params);
+    return stored_name(params, local_path, is_project_file(local_path) ? ".gcode.3mf" : ".gcode");
+}
+
+// The http origin of the printer's file transfers, derived from the live LAN MQTT session
+// URL ("ws://host:port/mqtt" -> "http://host:port").
 std::string http_origin_from_lan_ws(const std::string& ws_url)
 {
     if (ws_url.empty())
         return {};
     std::string s = ws_url;
-    if (boost::istarts_with(s, "wss://"))
-        s = "https://" + s.substr(6);
-    else if (boost::istarts_with(s, "ws://"))
+    if (boost::istarts_with(s, "ws://"))
         s = "http://" + s.substr(5);
     const auto scheme = s.find("://");
     if (scheme != std::string::npos) {
@@ -201,11 +215,9 @@ std::string http_origin_from_lan_ws(const std::string& ws_url)
     return s;
 }
 
-// Number for one print.gcode_file or files.* request. These draw from the same
-// process-wide counter as every other command, so the number stays in the
-// 20000-29999 band the protocol reserves for this app. A counter seeded from the
-// clock produced 19-digit ids, and the Cloud relay drops a sequence_id that is
-// not 1-16 digits, which lost the request without an error.
+// Number for a request this agent numbers itself, such as print.gcode_file. These draw from the same
+// process-wide counter as every other command, so the number stays in the 20000-29999 band the
+// protocol reserves for this app; the Cloud relay drops a sequence_id that is not 1-16 digits.
 std::string next_command_sequence_id()
 {
     return std::to_string(PrinterSequenceIds::shared().next());
@@ -268,55 +280,36 @@ bool probe_orcasonar_landing_page(
     return false;
 }
 
-// SSDP discovery uses the LOCATION URL's UPnP device description as its sole
-// identity source. OrcaSonar maps device_id/device_name/model_id to UDN,
-// friendlyName, and modelNumber respectively.
-bool parse_orcasonar_device_xml(const std::string& body, std::string& device_id, std::string& device_name, std::string& model_id)
+// The OPCP device type: what the SSDP search asks for, and the type a Printer's USN names
+// (OPCP 01, SSDP search).
+constexpr const char* OPCP_DEVICE_TYPE = "urn:orcaslicer-org:device:orcasonar";
+
+std::string trim_ascii(const std::string& value)
 {
-    device_name = ORCASONAR_FALLBACK;
-    model_id    = ORCASONAR_FALLBACK;
-
-    try {
-        boost::property_tree::ptree tree;
-        std::istringstream stream(body);
-        boost::property_tree::read_xml(stream, tree, boost::property_tree::xml_parser::trim_whitespace);
-        const auto device = tree.get_child_optional("root.device");
-        if (!device)
-            return false;
-
-        std::string udn = device->get<std::string>("UDN", "");
-        boost::trim(udn);
-        if (boost::istarts_with(udn, "uuid:"))
-            device_id = udn.substr(5);
-        else
-            device_id = device->get<std::string>("device_id", "");
-        boost::trim(device_id);
-        if (device_id.empty())
-            return false;
-
-        device_name = device->get<std::string>("friendlyName", "");
-        if (device_name.empty())
-            device_name = device->get<std::string>("device_name", ORCASONAR_FALLBACK);
-        model_id = device->get<std::string>("modelNumber", "");
-        if (model_id.empty())
-            model_id = device->get<std::string>("model_id", ORCASONAR_FALLBACK);
-        boost::trim(device_name);
-        boost::trim(model_id);
-        if (device_name.empty())
-            device_name = ORCASONAR_FALLBACK;
-        if (model_id.empty())
-            model_id = ORCASONAR_FALLBACK;
-        return true;
-    } catch (const std::exception& error) {
-        BOOST_LOG_TRIVIAL(info) << "OrcaPrinterAgent: failed to parse OrcaSonar device.xml: " << error.what();
-        return false;
-    }
+    const auto first = value.find_first_not_of(" \t\r\n");
+    if (first == std::string::npos)
+        return {};
+    const auto last = value.find_last_not_of(" \t\r\n");
+    return value.substr(first, last - first + 1);
 }
 
-bool probe_orcasonar_device_xml(const std::string& location, std::string& device_id, std::string& device_name, std::string& model_id)
+// The trimmed value of an SSDP datagram's header `name`, matched without case on LF or CRLF
+// lines. The first occurrence wins, and an empty value counts as absent.
+bool ssdp_header(const std::string& datagram, const std::string& name, std::string& value)
 {
-    std::string body;
-    return fetch_orcasonar_body(location, body) && parse_orcasonar_device_xml(body, device_id, device_name, model_id);
+    std::size_t line_start = 0;
+    while (line_start < datagram.size()) {
+        const std::size_t line_end = datagram.find('\n', line_start);
+        const std::string line = datagram.substr(line_start, line_end == std::string::npos ? std::string::npos : line_end - line_start);
+        line_start             = line_end == std::string::npos ? datagram.size() : line_end + 1;
+
+        const std::size_t colon = line.find(':');
+        if (colon == std::string::npos || !boost::iequals(trim_ascii(line.substr(0, colon)), name))
+            continue;
+        value = trim_ascii(line.substr(colon + 1));
+        return !value.empty();
+    }
+    return false;
 }
 } // namespace
 
@@ -349,128 +342,17 @@ public:
     }
 
 private:
-    static std::string lower_ascii(std::string value)
-    {
-        std::transform(value.begin(), value.end(), value.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-        return value;
-    }
-
-    static std::string trim_ascii(const std::string& value)
-    {
-        const auto first = value.find_first_not_of(" \t\r\n");
-        if (first == std::string::npos)
-            return {};
-        const auto last = value.find_last_not_of(" \t\r\n");
-        return value.substr(first, last - first + 1);
-    }
-
-    static bool get_header(const std::string& datagram, const std::string& header_name, std::string& value)
-    {
-        std::size_t line_start = 0;
-        while (line_start < datagram.size()) {
-            const std::size_t line_end = datagram.find('\n', line_start);
-            const std::string line = datagram.substr(line_start, line_end == std::string::npos ? std::string::npos : line_end - line_start);
-            line_start             = line_end == std::string::npos ? datagram.size() : line_end + 1;
-
-            const std::size_t colon = line.find(':');
-            if (colon == std::string::npos)
-                continue;
-            if (lower_ascii(trim_ascii(line.substr(0, colon))) != lower_ascii(header_name))
-                continue;
-            value = trim_ascii(line.substr(colon + 1));
-            return !value.empty();
-        }
-        return false;
-    }
-
-    static bool make_machine_alive_json(const std::string& usn, const std::string& host, const std::string& location, std::string& json)
-    {
-        const std::string lower_usn          = lower_ascii(usn);
-        static const std::string uuid_prefix = "uuid:";
-        static const std::string device_type = "::urn:schemas-upnp-org:device:basic:1";
-        if (lower_usn.rfind(uuid_prefix, 0) != 0)
-            return false;
-
-        const std::size_t type_start = lower_usn.find(device_type, uuid_prefix.size());
-        if (type_start == std::string::npos)
-            return false;
-        if (host.empty())
-            return false;
-
-        const std::string lower_location = lower_ascii(location);
-        const std::size_t scheme_end     = lower_location.find("://");
-        if (scheme_end == std::string::npos)
-            return false;
-        const std::size_t authority_start = scheme_end + 3;
-        const std::size_t authority_end   = location.find_first_of("/ ?#", authority_start);
-        const std::string authority       = location.substr(authority_start, authority_end == std::string::npos ?
-                                                                                 std::string::npos :
-                                                                                 authority_end - authority_start);
-        std::string port                  = "8280";
-        if (!authority.empty()) {
-            if (authority.front() == '[') {
-                const std::size_t bracket = authority.find(']');
-                if (bracket != std::string::npos && bracket + 1 < authority.size() && authority[bracket + 1] == ':')
-                    port = authority.substr(bracket + 2);
-            } else {
-                const std::size_t colon = authority.rfind(':');
-                if (colon != std::string::npos && colon + 1 < authority.size())
-                    port = authority.substr(colon + 1);
-            }
-        }
-        if (port.empty() || port.find_first_not_of("0123456789") != std::string::npos)
-            return false;
-
-        // SSDP LOCATION commonly advertises the device's mDNS name (for
-        // example, http://orcasonar-123.local:8280/upnp/device.xml). The
-        // discovery response already gives us the sender's reachable address,
-        // so use that address for the HTTP probe instead of requiring the
-        // platform HTTP client to resolve .local. Keep the advertised path so
-        // this remains compatible with non-default device-description URLs.
-        const std::string location_path = authority_end == std::string::npos ? "/" : location.substr(authority_end);
-        const std::string probe_host    = host.find(':') == std::string::npos ? host : "[" + host + "]";
-        const std::string probe_url     = location.substr(0, scheme_end + 3) + probe_host + ":" + port + location_path;
-
-        std::string device_id;
-        std::string device_name;
-        std::string model_id;
-        if (!probe_orcasonar_device_xml(probe_url, device_id, device_name, model_id))
-            return false;
-
-        nlohmann::json machine;
-        machine["dev_name"]        = device_name;
-        machine["dev_id"]          = device_id;
-        machine["dev_type"]        = model_id;
-        machine["connection_name"] = device_id;
-        machine["dev_ip"]          = host + ":" + port;
-
-        machine["dev_signal"]   = "0";
-        machine["connect_type"] = "lan";
-        machine["bind_state"]   = "free";
-        machine["sec_link"]     = "secure";
-        machine["ssdp_version"] = "v1";
-        json                    = machine.dump();
-        return true;
-    }
-
-    // One SSDP datagram (M-SEARCH reply or ssdp:alive NOTIFY): if it names
-    // a verified OrcaSonar printer, emit its machine JSON once per seen_ids.
-    // SERVER is not read: it is optional, and a printer's own product token says nothing
-    // about whether it is an OrcaSonar.
+    // One SSDP datagram (M-SEARCH reply or ssdp:alive NOTIFY): if it names an OPCP printer,
+    // emit its machine JSON once per seen_ids.
     bool handle_datagram(const std::string& datagram, const std::string& sender_ip,
                          std::set<std::string>& seen_ids)
     {
-        std::string usn;
-        std::string location;
-        if (!get_header(datagram, "USN", usn) || !get_header(datagram, "LOCATION", location))
+        nlohmann::json machine;
+        if (!parse_ssdp_answer(datagram, sender_ip, machine))
             return false;
-        std::string machine_alive;
-        if (!make_machine_alive_json(usn, sender_ip, location, machine_alive))
+        if (!seen_ids.insert(machine["dev_id"].get<std::string>()).second || !m_emit)
             return false;
-        const std::string device_id = nlohmann::json::parse(machine_alive)["dev_id"].get<std::string>();
-        if (!seen_ids.insert(device_id).second || !m_emit)
-            return false;
-        m_emit(machine_alive);
+        m_emit(machine.dump());
         return true;
     }
 
@@ -487,14 +369,9 @@ private:
             socket.bind(udp::endpoint(udp::v4(), 0));
             socket.non_blocking(true);
 
-            static constexpr char search_request[] = "M-SEARCH * HTTP/1.1\r\n"
-                                                     "HOST: 239.255.255.250:1900\r\n"
-                                                     "MAN: \"ssdp:discover\"\r\n"
-                                                     "MX: 2\r\n"
-                                                     "ST: urn:schemas-upnp-org:device:Basic:1\r\n"
-                                                     "\r\n";
-            const auto multicast                   = asio::ip::make_address_v4("239.255.255.250");
-            socket.send_to(asio::buffer(search_request, sizeof(search_request) - 1), udp::endpoint(multicast, 1900));
+            const std::string search_request = build_ssdp_search();
+            const auto        multicast      = asio::ip::make_address_v4("239.255.255.250");
+            socket.send_to(asio::buffer(search_request), udp::endpoint(multicast, 1900));
 
             std::array<char, 4096> buffer{};
             udp::endpoint sender;
@@ -536,7 +413,7 @@ private:
             BOOST_LOG_TRIVIAL(warning) << "OrcaSonarDiscovery: passive listen unavailable: " << error.what();
         }
 
-        // Announcements repeat; suppress re-probing the same printer for a minute.
+        // Announcements repeat; report the same printer from them at most once a minute.
         std::map<std::string, std::chrono::steady_clock::time_point> passive_seen;
         auto announce_wait = [&](std::chrono::seconds wait) {
             const auto deadline = std::chrono::steady_clock::now() + wait;
@@ -551,8 +428,8 @@ private:
                         const std::string datagram(buffer.data(), received);
                         std::string nts;
                         std::string location;
-                        if (get_header(datagram, "NTS", nts) && lower_ascii(nts) == "ssdp:alive" &&
-                            get_header(datagram, "LOCATION", location)) {
+                        if (ssdp_header(datagram, "NTS", nts) && boost::iequals(nts, "ssdp:alive") &&
+                            ssdp_header(datagram, "LOCATION", location)) {
                             const std::string sender_ip = sender.address().to_string();
                             const std::string key       = sender_ip + "|" + location;
                             const auto now              = std::chrono::steady_clock::now();
@@ -593,7 +470,146 @@ private:
     std::mutex m_lifecycle_mutex;
 };
 
-OrcaPrinterAgent::OrcaPrinterAgent(std::string log_dir) : log_dir(std::move(log_dir)) {}
+std::string OrcaPrinterAgent::build_ssdp_search()
+{
+    return std::string("M-SEARCH * HTTP/1.1\r\n"
+                       "HOST: 239.255.255.250:1900\r\n"
+                       "MAN: \"ssdp:discover\"\r\n"
+                       "MX: 2\r\n"
+                       "ST: ") +
+           OPCP_DEVICE_TYPE + "\r\n\r\n";
+}
+
+bool OrcaPrinterAgent::parse_ssdp_answer(const std::string& datagram, const std::string& sender_ip, nlohmann::json& machine)
+{
+    std::string usn;
+    std::string location;
+    if (sender_ip.empty() || !ssdp_header(datagram, "USN", usn) || !ssdp_header(datagram, "LOCATION", location))
+        return false;
+
+    // USN is uuid:<device_id>::<device type>. Only the OPCP type names a printer: the search
+    // asks for it, but an announcement, or a UPnP device that answers every search, carries
+    // its own type.
+    if (!boost::istarts_with(usn, "uuid:"))
+        return false;
+    const std::size_t id_end = usn.find("::", 5);
+    if (id_end == std::string::npos || !boost::iequals(trim_ascii(usn.substr(id_end + 2)), OPCP_DEVICE_TYPE))
+        return false;
+    const std::string device_id = trim_ascii(usn.substr(5, id_end - 5));
+    if (device_id.empty())
+        return false;
+
+    // Only LOCATION's port is used: its host is often an mDNS name, and the datagram's source
+    // is where the printer answered from.
+    const std::size_t scheme_end = location.find("://");
+    if (scheme_end == std::string::npos)
+        return false;
+    const std::size_t authority_start = scheme_end + 3;
+    const std::size_t authority_end   = location.find_first_of("/ ?#", authority_start);
+    const std::string authority =
+        location.substr(authority_start, authority_end == std::string::npos ? std::string::npos : authority_end - authority_start);
+    std::string port = "8280";
+    if (!authority.empty()) {
+        if (authority.front() == '[') {
+            const std::size_t bracket = authority.find(']');
+            if (bracket != std::string::npos && bracket + 1 < authority.size() && authority[bracket + 1] == ':')
+                port = authority.substr(bracket + 2);
+        } else {
+            const std::size_t colon = authority.rfind(':');
+            if (colon != std::string::npos && colon + 1 < authority.size())
+                port = authority.substr(colon + 1);
+        }
+    }
+    if (port.empty() || port.find_first_not_of("0123456789") != std::string::npos)
+        return false;
+
+    // The answer carries the name and model itself; a printer that gives none keeps the placeholder.
+    std::string device_name;
+    std::string model_id;
+    if (!ssdp_header(datagram, "DEVICE-NAME.ORCASLICER.ORG", device_name))
+        device_name = ORCASONAR_FALLBACK;
+    if (!ssdp_header(datagram, "MODEL-ID.ORCASLICER.ORG", model_id))
+        model_id = ORCASONAR_FALLBACK;
+
+    machine                    = nlohmann::json::object();
+    machine["dev_name"]        = device_name;
+    machine["dev_id"]          = device_id;
+    machine["dev_type"]        = model_id;
+    machine["connection_name"] = device_id;
+    machine["dev_ip"]          = sender_ip + ":" + port;
+    machine["dev_signal"]      = "0";
+    machine["connect_type"]    = "lan";
+    machine["bind_state"]      = "free";
+    machine["sec_link"]        = "secure";
+    machine["ssdp_version"]    = "v1";
+    return true;
+}
+
+// The replies to the files.* commands an agent sends (OPCP 07, File commands and transfers),
+// matched by sequence_id. The threads that wait for them share it with the agent, so a wait
+// never holds the agent, and the agent ends every wait at once when its session goes away.
+class OrcaFileCommandReplies
+{
+public:
+    // Registers a request before it is sent, so that even an immediate reply finds it.
+    void expect(const std::string& sequence_id)
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_replies[sequence_id].reset();
+    }
+
+    void forget(const std::string& sequence_id)
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_replies.erase(sequence_id);
+    }
+
+    // Hands a reply to the request that waits for it; false when none does.
+    bool deliver(const std::string& sequence_id, const nlohmann::json& reply)
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        const auto it = m_replies.find(sequence_id);
+        if (it == m_replies.end() || it->second)
+            return false;
+        it->second = reply;
+        m_changed.notify_all();
+        return true;
+    }
+
+    // The reply to `sequence_id`, or nullopt when none came within `limit` or the wait was
+    // abandoned. Either way the request is forgotten.
+    std::optional<nlohmann::json> wait(const std::string& sequence_id, std::chrono::milliseconds limit)
+    {
+        std::unique_lock<std::mutex> lock(m_mutex);
+        m_changed.wait_for(lock, limit, [&] {
+            const auto it = m_replies.find(sequence_id);
+            return it == m_replies.end() || it->second.has_value();
+        });
+        const auto it = m_replies.find(sequence_id);
+        if (it == m_replies.end())
+            return std::nullopt;
+        std::optional<nlohmann::json> reply = std::move(it->second);
+        m_replies.erase(it);
+        return reply;
+    }
+
+    // Ends every wait without a reply: the session the requests went out on is gone.
+    void abandon_all()
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_replies.clear();
+        m_changed.notify_all();
+    }
+
+private:
+    std::mutex                                                     m_mutex;
+    std::condition_variable                                        m_changed;
+    std::unordered_map<std::string, std::optional<nlohmann::json>> m_replies;
+};
+
+OrcaPrinterAgent::OrcaPrinterAgent(std::string log_dir)
+    : log_dir(std::move(log_dir)), m_file_replies(std::make_shared<OrcaFileCommandReplies>())
+{}
 
 const char* OrcaPrinterAgent::connection_type_name(CurrentConn connection)
 {
@@ -656,7 +672,7 @@ OrcaPrinterAgent::~OrcaPrinterAgent()
     }
     forget_device_capabilities(lan_dev_id);
     forget_device_capabilities(cloud_dev_id);
-    forget_use_ssl_hint(lan_dev_id); // the LAN session is gone with this agent
+    m_file_replies->abandon_all();
 }
 
 OrcaCloudServiceAgent* OrcaPrinterAgent::get_orca_cloud_agent()
@@ -677,164 +693,162 @@ OrcaMqttConnection* OrcaPrinterAgent::get_appropriate_mqtt_connection(bool is_la
     return cloud ? cloud->get_mqtt_connection() : nullptr;
 }
 
-// ============================================================================
-// Orca-dialect -> Bambu-dialect compatibility shim for inbound printer reports.
-//
-// OrcaSonar and the bridge adapter speak the "Orca Protocol" JSON dialect.
-// MachineObject::parse_json (DeviceManager.cpp) only understands the Bambu
-// dialect. Until the Orca Protocol is formally specified, this function is the
-// ONE place where an inbound Orca-dialect report is rewritten into the Bambu
-// shape parse_json already handles.
-//
-// Rules of this seam:
-//   1. parse_json and the rest of DeviceManager are NOT modified to accommodate
-//      the Orca dialect - every such accommodation is a rule inside this
-//      function.
-//   2. Each rule documents its Orca-dialect source, the Bambu-dialect target
-//      parse_json expects, and the rewrite between them. Rules are independent
-//      and can be removed one at a time as parse_json gains native support.
-//   3. When parse_json reads the Orca dialect directly, this function and the
-//      single call in deliver_to_sink can be deleted, state included. Nothing
-//      else should need to change.
-//
-// It runs on every inbound report, so it stays cheap for payloads it does not
-// touch (substring pre-check, no re-serialize unless something changed) and
-// never throws (non-throwing parse, every field access guarded).
-// ============================================================================
-std::string OrcaPrinterAgent::merge_capabilities(const std::string& dev_id, const std::string& payload)
+namespace {
+
+// Reads a get_capabilities reply into `capabilities`. A reply with result 0 is usable; a failed one
+// advertises nothing (OPCP 04, Manifest lifetime). Only JSON booleans count as flags, so an absent or
+// null flag leaves its gate shut.
+bool read_usable_manifest(const nlohmann::json& info, OrcaDeviceCapabilities& capabilities)
 {
-    if (payload.find("get_capabilities") == std::string::npos && payload.find("push_status") == std::string::npos)
-        return payload;
+    if (!OPCP::reply_succeeded(info))
+        return false;
 
-    nlohmann::json envelope = nlohmann::json::parse(payload, nullptr, false);
-    if (!envelope.is_object())
-        return payload;
+    capabilities               = OrcaDeviceCapabilities{};
+    capabilities.manifest_seen = true;
+    auto read_bool = [](const nlohmann::json& object, const char* key, bool& output) {
+        const auto it = object.find(key);
+        if (it != object.end() && it->is_boolean())
+            output = it->get<bool>();
+    };
+    // The Cloud's connector advertises per-print mapping of project files outside OPCP.
+    if (const auto features_it = info.find("supported_features"); features_it != info.end() && features_it->is_object())
+        read_bool(*features_it, "project_file_mapping", capabilities.project_file_mapping);
 
-    // Shim-local state, kept here (not on the class) so deleting this function
-    // removes its storage too. Process-wide and keyed by the globally-unique
-    // dev_id, with its own mutex; C++11 makes the one-time init thread-safe.
-    static std::unordered_map<std::string, double> nozzle_diameter_cache;
-    static std::mutex                              nozzle_diameter_cache_mutex;
-
-    bool modified = false;
-
-    // ---- Rule: nozzle geometry ---------------------------------------------
-    // Orca dialect : info.capabilities.topology.tools[i].nozzle.diameter_mm,
-    //                delivered once in the get_capabilities reply; push_status
-    //                frames carry no nozzle geometry at all.
-    // Bambu dialect: parse_json runs DevNozzleSystemParser::ParseV1_0 only for a
-    //                push_status frame that holds BOTH print.nozzle_diameter and
-    //                print.nozzle_type.
-    // Rewrite      : cache the diameter from the capabilities reply per device,
-    //                then stamp print.nozzle_diameter + a neutral print.nozzle_type
-    //                ("N/A" -> NozzleType::ntUndefine, as MoonrakerPrinterAgent
-    //                does; Klipper has no Bambu nozzle type) onto later push_status
-    //                frames that carry no real nozzle data.
-    const auto info_it = envelope.find("info");
-    const bool is_capabilities_reply = info_it != envelope.end() && info_it->is_object() &&
-                                       info_it->value("command", "") == "get_capabilities";
-
-    if (is_capabilities_reply) {
-        double nozzle_dia  = 0.0;
-        const auto caps_it = info_it->find("capabilities");
-        if (caps_it != info_it->end() && caps_it->is_object()) {
-            const auto topology_it = caps_it->find("topology");
-            if (topology_it != caps_it->end() && topology_it->is_object()) {
-                const auto tools_it = topology_it->find("tools");
-                if (tools_it != topology_it->end() && tools_it->is_array()) {
-                    // First tool with a usable diameter wins: ParseV1_0 keeps a
-                    // single nozzle (id 0).
-                    for (const auto& tool : *tools_it) {
-                        if (!tool.is_object())
-                            continue;
-                        const auto nozzle_it = tool.find("nozzle");
-                        if (nozzle_it == tool.end() || !nozzle_it->is_object())
-                            continue;
-                        const auto dia_it = nozzle_it->find("diameter_mm");
-                        if (dia_it != nozzle_it->end() && dia_it->is_number() && dia_it->get<double>() > 0.0) {
-                            nozzle_dia = dia_it->get<double>();
-                            break;
-                        }
-                    }
-                }
-            }
-        }
-        if (nozzle_dia > 0.0) {
-            std::lock_guard<std::mutex> l(nozzle_diameter_cache_mutex);
-            nozzle_diameter_cache[dev_id] = nozzle_dia;
-        }
-
-        // Connector capabilities are retained per device for command dispatch
-        // and GUI capability queries. A fresh reply replaces stale support.
-        OrcaDeviceCapabilities device_capabilities;
-        device_capabilities.manifest_seen = true;
-        auto parse_features = [&device_capabilities](const nlohmann::json& features) {
-            if (!features.is_object())
-                return;
-            auto read_bool = [&features](const char* key, bool& output) {
-                const auto it = features.find(key);
-                if (it != features.end() && it->is_boolean())
-                    output = it->get<bool>();
+    const auto caps_it  = info.find("capabilities");
+    const bool has_caps = caps_it != info.end() && caps_it->is_object();
+    if (has_caps) {
+        if (const auto flags_it = caps_it->find("flags"); flags_it != caps_it->end() && flags_it->is_object()) {
+            read_bool(*flags_it, "support_fms", capabilities.fms);
+            read_bool(*flags_it, "support_filament_slots", capabilities.filament_slots);
+            read_bool(*flags_it, "support_filament_mapping", capabilities.filament_mapping);
+            read_bool(*flags_it, "support_remote_dry", capabilities.remote_dry);
+            // A level flag is 0 to 2, and an older manifest's true is level 1.
+            auto read_level = [&flags_it](const char* key) {
+                const auto it = flags_it->find(key);
+                if (it == flags_it->end())
+                    return 0;
+                return it->is_number_integer() ? std::clamp(it->get<int>(), 0, 2) : it->is_boolean() && it->get<bool>() ? 1 : 0;
             };
-            read_bool("fms", device_capabilities.fms);
-            read_bool("filament_slots", device_capabilities.filament_slots);
-            read_bool("filament_mapping", device_capabilities.filament_mapping);
-            read_bool("project_file_mapping", device_capabilities.project_file_mapping);
-        };
-        auto parse_commands = [&device_capabilities](const nlohmann::json& commands) {
-            if (!commands.is_array())
-                return;
-            for (const auto& item : commands) {
-                if (item.is_string())
-                    device_capabilities.supported_commands.insert(item.get<std::string>());
-            }
-        };
-
-        const auto top_features = info_it->find("supported_features");
-        if (top_features != info_it->end())
-            parse_features(*top_features);
-        const auto top_commands = info_it->find("supported_commands");
-        if (top_commands != info_it->end())
-            parse_commands(*top_commands);
-        if (caps_it != info_it->end() && caps_it->is_object()) {
-            const auto protocol_it = caps_it->find("protocol");
-            if (protocol_it != caps_it->end() && protocol_it->is_object()) {
-                const auto protocol_features = protocol_it->find("features");
-                if (protocol_features != protocol_it->end())
-                    parse_features(*protocol_features);
-                const auto protocol_commands = protocol_it->find("supported_commands");
-                if (protocol_commands != protocol_it->end())
-                    parse_commands(*protocol_commands);
-            }
+            // Purification at 1 filters inside, at 2 also outside.
+            capabilities.air_purification          = read_level("support_air_purification") >= 1;
+            read_bool(*flags_it, "support_timelapse", capabilities.timelapse);
+            capabilities.bed_leveling              = read_level("support_bed_leveling");
+            capabilities.pa_calibration            = read_level("support_pa_calibration");
+            capabilities.nozzle_offset_calibration = read_level("support_nozzle_offset_calibration");
+            read_bool(*flags_it, "support_tool_select", capabilities.tool_select);
         }
-        {
-            std::lock_guard<std::mutex> lock(g_capabilities_mutex);
-            g_capabilities[dev_id] = std::move(device_capabilities);
-        }
-        // The capabilities reply itself is forwarded unchanged.
-    }
-    else {
-        const auto print_it = envelope.find("print");
-        if (print_it != envelope.end() && print_it->is_object() &&
-            print_it->value("command", "") == "push_status" && !print_it->contains("nozzle_diameter")) {
-
-            double nozzle_dia = 0.0;
-            {
-                std::lock_guard<std::mutex> l(nozzle_diameter_cache_mutex);
-                const auto it = nozzle_diameter_cache.find(dev_id);
-                if (it != nozzle_diameter_cache.end())
-                    nozzle_dia = it->second;
-            }
-            if (nozzle_dia > 0.0) {
-                (*print_it)["nozzle_diameter"] = nozzle_dia;
-                (*print_it)["nozzle_type"]     = "N/A";
-                modified = true;
+        if (const auto topology_it = caps_it->find("topology"); topology_it != caps_it->end() && topology_it->is_object()) {
+            if (const auto units_it = topology_it->find("material_units"); units_it != topology_it->end() && units_it->is_array())
+                for (const nlohmann::json& unit : *units_it)
+                    if (const auto id_it = unit.find("ams_id"); id_it != unit.end() && id_it->is_number_integer())
+                        capabilities.units.insert(id_it->get<int>());
+            if (const auto tools_it = topology_it->find("tools"); tools_it != topology_it->end() && tools_it->is_array()) {
+                capabilities.tools.emplace();
+                for (const nlohmann::json& tool : *tools_it)
+                    if (const auto id_it = tool.find("id"); id_it != tool.end())
+                        if (const int index = OPCP::tool_index(*id_it); index >= 0)
+                            capabilities.tools->insert(index);
             }
         }
     }
-    // ----------------------------------------------------------------------
+    return true;
+}
 
-    return modified ? envelope.dump() : payload;
+// The units in ams.ams[] and the tools in device.extruder.info[] a status report names that the
+// manifest's topology does not describe (OPCP 06, Topology changes); tools only when the topology
+// lists them. A report names only the parts it carries.
+void find_undescribed_parts(const nlohmann::json& print, const OrcaDeviceCapabilities& capabilities, std::set<int>& units,
+                            std::set<int>& tools)
+{
+    if (const auto ams_it = print.find("ams"); ams_it != print.end())
+        if (const auto list_it = ams_it->find("ams"); list_it != ams_it->end() && list_it->is_array())
+            for (const nlohmann::json& unit : *list_it)
+                if (const auto id_it = unit.find("id"); id_it != unit.end() && id_it->is_string()) {
+                    const std::string id     = id_it->get<std::string>();
+                    int               ams_id = -1;
+                    std::from_chars(id.data(), id.data() + id.size(), ams_id);
+                    if (ams_id >= 0 && capabilities.units.count(ams_id) == 0)
+                        units.insert(ams_id);
+                }
+    if (!capabilities.tools)
+        return;
+    if (const auto device_it = print.find("device"); device_it != print.end())
+        if (const auto extruder_it = device_it->find("extruder"); extruder_it != device_it->end())
+            if (const auto info_it = extruder_it->find("info"); info_it != extruder_it->end() && info_it->is_array())
+                for (const nlohmann::json& tool : *info_it)
+                    if (const auto id_it = tool.find("id"); id_it != tool.end() && id_it->is_number_integer() &&
+                                                            capabilities.tools->count(id_it->get<int>()) == 0)
+                        tools.insert(id_it->get<int>());
+}
+
+} // namespace
+
+// The agent keeps each printer's manifest current (OPCP 04, Manifest lifetime). It reads every inbound
+// report: every usable get_capabilities replaces the printer's capabilities, a reply or a manifest the
+// printer pushed because something in it changed. A push_status calls for a request while no usable
+// manifest is held, and once for each unit or tool it names that the held topology does not describe.
+// One request is in flight at a time: another goes only after a usable reply, or once the 10 s a
+// printer has to reply have passed (OPCP 03, Ordering and timeouts), since a request goes at most once
+// and its reply can be lost. A failed reply waits out the same 10 s, so a printer that cannot build its
+// manifest yet is asked again at that pace rather than on every report.
+bool OrcaPrinterAgent::observe_manifest(const std::string& dev_id, const nlohmann::json& envelope,
+                                        std::chrono::steady_clock::time_point now)
+{
+    if (!envelope.is_object())
+        return false;
+
+    std::lock_guard<std::mutex> lock(g_capabilities_mutex);
+    ManifestWatch& watch = g_manifest_watch[dev_id];
+
+    const auto info_it = envelope.find("info");
+    if (info_it != envelope.end() && info_it->is_object() && info_it->value("command", "") == "get_capabilities") {
+        OrcaDeviceCapabilities capabilities;
+        if (!read_usable_manifest(*info_it, capabilities)) {
+            BOOST_LOG_TRIVIAL(warning) << "OrcaPrinterAgent: get_capabilities reply is not a usable manifest dev_id=" << dev_id;
+            return false;
+        }
+        // A usable reply echoes its request's sequence_id and ends it; a manifest the printer pushes
+        // carries none and leaves a request in flight waiting for its reply.
+        if (info_it->contains("sequence_id"))
+            watch.requested_at.reset();
+        for (const int unit : capabilities.units)
+            watch.asked_units.erase(unit);
+        if (capabilities.tools)
+            for (const int tool : *capabilities.tools)
+                watch.asked_tools.erase(tool);
+        g_capabilities[dev_id] = std::move(capabilities);
+        return false;
+    }
+
+    const auto print_it = envelope.find("print");
+    if (print_it == envelope.end() || !print_it->is_object() || print_it->value("command", "") != "push_status")
+        return false;
+
+    std::set<int> units, tools;
+    const auto    caps_it = g_capabilities.find(dev_id);
+    const bool    usable  = caps_it != g_capabilities.end() && caps_it->second.manifest_seen;
+    if (usable) {
+        find_undescribed_parts(*print_it, caps_it->second, units, tools);
+        const auto asked = [](const std::set<int>& named, const std::set<int>& asked_for) {
+            return std::includes(asked_for.begin(), asked_for.end(), named.begin(), named.end());
+        };
+        if (asked(units, watch.asked_units) && asked(tools, watch.asked_tools))
+            return false;
+    }
+
+    if (watch.requested_at && now - *watch.requested_at < std::chrono::seconds(10))
+        return false;
+    watch.requested_at = now;
+    watch.asked_units.insert(units.begin(), units.end());
+    watch.asked_tools.insert(tools.begin(), tools.end());
+    return true;
+}
+
+void OrcaPrinterAgent::note_manifest_requested(const std::string& dev_id, std::chrono::steady_clock::time_point now)
+{
+    std::lock_guard<std::mutex> lock(g_capabilities_mutex);
+    ManifestWatch& watch = g_manifest_watch[dev_id];
+    watch.requested_at   = now;
 }
 
 void OrcaPrinterAgent::forget_device_capabilities(const std::string& dev_id)
@@ -843,9 +857,17 @@ void OrcaPrinterAgent::forget_device_capabilities(const std::string& dev_id)
         return;
     std::lock_guard<std::mutex> lock(g_capabilities_mutex);
     g_capabilities.erase(dev_id);
+    g_manifest_watch.erase(dev_id);
 }
 
 namespace {
+
+// `object[key]` when it is a string, else empty: a reply's fields are read without trusting their types.
+std::string json_string(const nlohmann::json& object, const char* key)
+{
+    const auto it = object.find(key);
+    return it != object.end() && it->is_string() ? it->get<std::string>() : std::string();
+}
 
 // The Cloud's own refusal of a command it did not pass to the printer, which it sends on
 // the report topic when the session asked for relay replies. It echoes the command's
@@ -856,6 +878,28 @@ struct RelayErrorReply
     std::string command;     // "<namespace>.<command>", the form prepare_outgoing_request uses
     std::string sequence_id;
 };
+
+// Whether a printer's message can be placed as OPCP defines it: one known namespace (OPCP 03, Envelope),
+// and in a status report a msg of 0 or 1, which says whether it is a full snapshot or a diff (OPCP 04,
+// Full snapshots and diffs). Any other report is dropped whole, since a client cannot tell which
+// command it carries or what to merge it into. A message that is not a JSON object is left to the
+// device layer, which repairs bad UTF-8 before it reads one.
+bool readable_report(const nlohmann::json& envelope)
+{
+    if (!envelope.is_object())
+        return true;
+    static const std::array<const char*, 9> namespaces = {"pushing", "info", "print", "system", "camera",
+                                                          "xcam",    "upgrade", "files", "event"};
+    const auto count = std::count_if(namespaces.begin(), namespaces.end(),
+                                     [&envelope](const char* name) { return envelope.contains(name); });
+    if (count > 1)
+        return false;
+    const auto print_it = envelope.find("print");
+    if (print_it == envelope.end() || !print_it->is_object() || json_string(*print_it, "command") != "push_status")
+        return true;
+    const auto msg_it = print_it->find("msg");
+    return msg_it != print_it->end() && msg_it->is_number_integer() && (msg_it->get<int>() == 0 || msg_it->get<int>() == 1);
+}
 
 bool parse_relay_error_reply(const std::string& payload, RelayErrorReply& reply)
 {
@@ -897,9 +941,7 @@ void OrcaPrinterAgent::deliver_to_sink(const std::string& dev_id, const std::str
 {
     // A relay reply comes from the Cloud, not from the printer: the printer never received the
     // command. Handing it to the device layer would mark an offline printer online on the next
-    // parse_json, so it stops here. A cloud files.* refusal is reported to the user at once,
-    // through the same relay_code mapping as every other namespace, while the pending request
-    // itself still ends as failed through its existing 10 s watchdog.
+    // parse_json, so it stops here, and the refusal is reported to the user instead.
     if (!local) {
         RelayErrorReply reply;
         if (parse_relay_error_reply(payload, reply)) {
@@ -931,14 +973,29 @@ void OrcaPrinterAgent::deliver_to_sink(const std::string& dev_id, const std::str
         }
     }
 
-    // A files.* reply answers a pending request and is not printer state. It never reaches the
-    // message callbacks, which record every other inbound message, so the capture records it here.
-    if (PRINTER_COMM_RESULT(try_consume_files_reply(dev_id, payload),
-                            if (rc) PrinterCommLogger::instance().log_mqtt_raw(local ? "lan-mqtt" : "cloud-mqtt", dev_id, payload, true)))
+    // Read once for the agent's own state: the camera and the manifest.
+    const nlohmann::json envelope = nlohmann::json::parse(payload, nullptr, false);
+    if (!readable_report(envelope)) {
+        BOOST_LOG_TRIVIAL(warning) << "OrcaPrinterAgent: dropping a report OPCP cannot place dev_id=" << dev_id << " payload=" << payload;
         return;
+    }
 
-    parse_ipcam_info(dev_id, payload);
-    std::string merged_payload = merge_capabilities(dev_id, payload);
+    // A files.* reply answers this agent's own storage command, and the device layer reads
+    // nothing in that namespace, so it goes to the request that waits for it and stops here.
+    if (const auto files_it = envelope.find("files"); files_it != envelope.end() && files_it->is_object()) {
+        const std::string sequence_id = json_string(*files_it, "sequence_id");
+        const bool        awaited     = !sequence_id.empty() && m_file_replies->deliver(sequence_id, *files_it);
+        BOOST_LOG_TRIVIAL(info) << "OrcaPrinterAgent: files." << json_string(*files_it, "command") << " reply dev_id=" << dev_id
+                                << " sequence_id=" << sequence_id << " result=" << files_it->value("result", nlohmann::json()).dump()
+                                << " awaited=" << awaited;
+        return;
+    }
+
+    parse_ipcam_info(dev_id, envelope);
+    if (observe_manifest(dev_id, envelope)) {
+        BOOST_LOG_TRIVIAL(info) << "OrcaPrinterAgent: requesting the manifest dev_id=" << dev_id;
+        route_send(local, dev_id, build_get_capabilities(next_command_sequence_id()));
+    }
 
     OnMessageFn fn;
     QueueOnMainFn q;
@@ -948,7 +1005,7 @@ void OrcaPrinterAgent::deliver_to_sink(const std::string& dev_id, const std::str
         q  = queue_on_main_fn;
     }
     BOOST_LOG_TRIVIAL(info) << "Orca diagnostic: delivering " << (local ? "local" : "cloud") << " report payload dev_id=" << dev_id
-                            << " payload=" << merged_payload
+                            << " payload=" << payload
                             << " callback=" << (fn ? "set" : "null") << " queue_on_main=" << (q ? "set" : "null");
     if (!fn) {
         BOOST_LOG_TRIVIAL(warning) << "Orca diagnostic: dropping " << (local ? "local" : "cloud") << " message because on_message_fn is not set"
@@ -956,9 +1013,9 @@ void OrcaPrinterAgent::deliver_to_sink(const std::string& dev_id, const std::str
         return;
     }
     if (q)
-        q([fn, dev_id, merged_payload] { fn(dev_id, merged_payload); });
+        q([fn, dev_id, payload] { fn(dev_id, payload); });
     else
-        fn(dev_id, merged_payload);
+        fn(dev_id, payload);
 }
 
 void OrcaPrinterAgent::dispatch_local_connect(int state, const std::string& dev_id, const std::string& message)
@@ -1024,23 +1081,26 @@ int OrcaPrinterAgent::send_message(std::string dev_id, std::string json_str, int
 
 bool OrcaPrinterAgent::supports_command(const std::string& dev_id, const std::string& command) const
 {
-    return command_supported(capabilities_for(dev_id), command);
+    return read_capabilities(dev_id, [&command](const OrcaDeviceCapabilities& capabilities) {
+        return command_supported(capabilities, command);
+    });
 }
 
 bool OrcaPrinterAgent::supports_feature(const std::string& dev_id, const std::string& feature) const
 {
-    const OrcaDeviceCapabilities capabilities = capabilities_for(dev_id);
-    if (feature == "fms")
-        return capabilities.fms;
-    if (feature == "filament_slots")
-        return capabilities.filament_slots;
-    if (feature == "filament_mapping")
-        return capabilities.filament_mapping;
-    if (feature == "project_file_mapping")
-        return capabilities.project_file_mapping;
     if (feature == "printer_files")
         return true;
-    return false;
+    return read_capabilities(dev_id, [&feature](const OrcaDeviceCapabilities& capabilities) {
+        if (feature == "fms")
+            return capabilities.fms;
+        if (feature == "filament_slots")
+            return capabilities.filament_slots;
+        if (feature == "filament_mapping")
+            return capabilities.filament_mapping;
+        if (feature == "project_file_mapping")
+            return capabilities.project_file_mapping;
+        return false;
+    });
 }
 
 int OrcaPrinterAgent::prepare_outgoing_request(const std::string& dev_id, const std::string& payload,
@@ -1076,31 +1136,20 @@ int OrcaPrinterAgent::prepare_outgoing_request(const std::string& dev_id, const 
     return BAMBU_NETWORK_SUCCESS;
 }
 
+// OPCP's print.ams_get_rfid names the slot by its pair (OPCP 06, Box control). A caller that
+// passes a negative ams_id holds a flat tray index, which OPCP has no meaning for.
 int OrcaPrinterAgent::command_ams_refresh_rfid(std::string dev_id, int ams_id, int tray_id, int sequence_id, bool lan_mode)
 {
-    // The wire field is one flat index, 4 * ams_id + slot_id, not the pair. The caller
-    // passes a negative ams_id when it has already computed the flat index itself.
-    // A negative slot must be refused even then: 4 * ams_id + (small negative) can land
-    // on a real tray, and the daemon only checks the result for being non-negative.
-    int64_t flat_index = tray_id;
-    if (ams_id >= 0) {
-        if (tray_id < 0) {
-            BOOST_LOG_TRIVIAL(warning) << "OrcaPrinterAgent: refusing ams_get_rfid, negative slot id ams_id=" << ams_id
-                                       << " slot_id=" << tray_id;
-            return BAMBU_NETWORK_ERR_INVALID_HANDLE;
-        }
-        flat_index = static_cast<int64_t>(ams_id) * 4 + tray_id;
-    }
-    if (flat_index < 0) {
-        BOOST_LOG_TRIVIAL(warning) << "OrcaPrinterAgent: refusing ams_get_rfid, negative tray index ams_id=" << ams_id
-                                   << " slot_id=" << tray_id;
+    if (ams_id < 0 || ams_id > 255 || tray_id < 0 || tray_id > 63) {
+        BOOST_LOG_TRIVIAL(warning) << "OrcaPrinterAgent: refusing ams_get_rfid for ams_id=" << ams_id << " slot_id=" << tray_id;
         return BAMBU_NETWORK_ERR_INVALID_HANDLE;
     }
 
     nlohmann::json j;
     j["print"]["command"]     = "ams_get_rfid";
     j["print"]["sequence_id"] = std::to_string(sequence_id);
-    j["print"]["tray_id"]     = flat_index;
+    j["print"]["ams_id"]      = ams_id;
+    j["print"]["slot_id"]     = tray_id;
     return route_send(lan_mode, dev_id, j.dump());
 }
 
@@ -1153,40 +1202,31 @@ int OrcaPrinterAgent::command_auto_leveling(std::string dev_id, int sequence_id,
     return route_send(lan_mode, dev_id, j.dump());
 }
 
-int OrcaPrinterAgent::command_go_home(std::string dev_id, bool is_printing, bool supports_mqtt_homing, int sequence_id, bool lan_mode)
+// OPCP's print.home. A job allows homing X and Y only while it is paused, which is when the Device tab
+// offers it; the printer refuses Z then (OPCP 05, print.home).
+int OrcaPrinterAgent::command_go_home(std::string dev_id, bool is_printing, bool /*supports_mqtt_homing*/, int sequence_id, bool lan_mode)
 {
     nlohmann::json j;
+    j["print"]["command"]     = "home";
     j["print"]["sequence_id"] = std::to_string(sequence_id);
-    if (supports_mqtt_homing) {
-        j["print"]["command"] = "back_to_center";
-    } else {
-        // Preserve the existing safety behavior: never home Z/Y during a print.
-        j["print"]["command"] = "gcode_line";
-        j["print"]["param"]   = is_printing ? "G28 X\n" : "G28\n";
-    }
+    j["print"]["axes"]        = is_printing ? "xy" : "xyz";
     return route_send(lan_mode, dev_id, j.dump());
 }
 
+// supports_mqtt_bed_ctrl is a Bambu fun-flags bit; every OPCP printer takes print.set_bed_temp.
 int OrcaPrinterAgent::command_set_bed(std::string dev_id, int temp, bool /*supports_mqtt_bed_ctrl*/, int sequence_id, bool lan_mode)
 {
-    // supports_mqtt_bed_ctrl is a Bambu fun-flags bit, and an Orca printer never sets it,
-    // so it cannot decide this. Use what the connector advertises instead: send
-    // set_bed_temp when the manifest lists it, and the M140 fallback when a manifest was
-    // received and does not. Before any manifest, keep set_bed_temp, which every
-    // OrcaSonar build accepts.
-    const OrcaDeviceCapabilities caps = capabilities_for(dev_id);
-    const bool use_bed_command = !caps.manifest_seen || caps.supported_commands.count("print.set_bed_temp") != 0;
-
     nlohmann::json j;
+    j["print"]["command"]     = "set_bed_temp";
     j["print"]["sequence_id"] = std::to_string(sequence_id);
-    if (use_bed_command) {
-        j["print"]["command"] = "set_bed_temp";
-        j["print"]["temp"]    = temp;
-    } else {
-        j["print"]["command"] = "gcode_line";
-        j["print"]["param"]   = (boost::format("M140 S%1%\n") % temp).str();
-    }
+    j["print"]["temp"]        = temp;
     return route_send(lan_mode, dev_id, j.dump());
+}
+
+// The single-tool nozzle target, sent for tool 0.
+int OrcaPrinterAgent::command_set_nozzle(std::string dev_id, int temp, int sequence_id, bool lan_mode)
+{
+    return route_send(lan_mode, dev_id, OPCP::print::set_nozzle_temp(sequence_id, 0, temp).dump());
 }
 
 int OrcaPrinterAgent::command_axis_control(std::string dev_id,
@@ -1194,13 +1234,14 @@ int OrcaPrinterAgent::command_axis_control(std::string dev_id,
                                            double unit,
                                            double input_val,
                                            int /*speed*/,
-                                           bool is_core_xy,
+                                           bool /*is_core_xy*/,
                                            bool /*supports_mqtt_axis_control*/,
                                            int sequence_id,
                                            bool lan_mode)
 {
     std::transform(axis.begin(), axis.end(), axis.begin(), [](unsigned char c) { return static_cast<char>(std::toupper(c)); });
-    if (axis != "X" && axis != "Y" && axis != "Z" && axis != "E") {
+    // OPCP's xyz_ctrl moves X, Y and Z; extruding is print.set_extrusion_length.
+    if (axis != "X" && axis != "Y" && axis != "Z") {
         BOOST_LOG_TRIVIAL(warning) << "OrcaPrinterAgent: invalid axis control axis=" << axis;
         return BAMBU_NETWORK_ERR_INVALID_HANDLE;
     }
@@ -1211,9 +1252,9 @@ int OrcaPrinterAgent::command_axis_control(std::string dev_id,
         return BAMBU_NETWORK_ERR_INVALID_HANDLE;
     }
 
-    int direction = requested_distance > 0.0 ? 1 : -1;
-    if (!is_core_xy && (axis == "Y" || axis == "Z"))
-        direction = -direction;
+    // dir is the sign of the move along the axis in G-code coordinates, which the printer applies as
+    // given whatever its kinematics (OPCP 05, print.xyz_ctrl).
+    const int direction = requested_distance > 0.0 ? 1 : -1;
 
     nlohmann::json j;
     j["print"]["command"]     = "xyz_ctrl";
@@ -1269,12 +1310,13 @@ bool OrcaPrinterAgent::parse_lan_endpoint(const std::string& dev_ip, std::string
 
 // Resolve the origin the native upload calls target. A dev_ip supplied with the
 // job names the printer the user asked for, even when the live session still
-// belongs to another one; the session supplies the actual port (for a bare host)
-// and the scheme for a matching printer, and is never used as the host when it
-// belongs to a different dev_id.
-bool OrcaPrinterAgent::resolve_upload_origin(const std::string& dev_ip, bool pre_connect_use_ssl,
-                                             const std::string& session_dev_id, const std::string& session_url,
-                                             const std::string& requested_dev_id, std::string& origin)
+// belongs to another one; for a bare host the session supplies the actual port of
+// a matching printer, and it is never used as the host when it belongs to a
+// different dev_id. OPCP has no LAN TLS, so the origin is plain http whatever
+// scheme the address was typed with (OPCP 02, TLS).
+bool OrcaPrinterAgent::resolve_upload_origin(const std::string& dev_ip, const std::string& session_dev_id,
+                                             const std::string& session_url, const std::string& requested_dev_id,
+                                             std::string& origin)
 {
     const bool session_matches =
         !requested_dev_id.empty() && !session_url.empty() && session_dev_id == requested_dev_id;
@@ -1292,29 +1334,7 @@ bool OrcaPrinterAgent::resolve_upload_origin(const std::string& dev_ip, bool pre
                 port = session_port;
         }
 
-        // Scheme policy: an explicit target may upgrade a plain session, but it
-        // must never downgrade a TLS session and send the access code in clear.
-        // A pre-connect target has no session to learn from, so it uses the MQTT
-        // TLS flag rather than the FTP/file-transfer one. The connect-time hint covers a
-        // target whose scheme discovery rewrote away, never an explicit http://.
-        const bool explicit_plain = boost::istarts_with(dev_ip, "http://");
-        const bool explicit_tls   = boost::istarts_with(dev_ip, "https://") || (!explicit_plain && use_ssl_hint_for(requested_dev_id));
-        const bool session_is_tls = session_matches && boost::istarts_with(session_url, "wss://");
-
-        if (session_is_tls && explicit_plain)
-            return false;
-
-        bool tls = false;
-        if (explicit_tls)
-            tls = true;
-        else if (explicit_plain)
-            tls = false;
-        else if (session_matches)
-            tls = session_is_tls;
-        else
-            tls = pre_connect_use_ssl;
-
-        origin = (tls ? "https://" : "http://") + host + ":" + port;
+        origin = "http://" + host + ":" + port;
         return true;
     }
 
@@ -1353,9 +1373,8 @@ bool OrcaPrinterAgent::parse_nonnegative_command_id(const std::string& value, in
     }
 }
 
-void OrcaPrinterAgent::parse_ipcam_info(const std::string& dev_id, const std::string& payload)
+void OrcaPrinterAgent::parse_ipcam_info(const std::string& dev_id, const nlohmann::json& envelope)
 {
-    const nlohmann::json envelope = nlohmann::json::parse(payload, nullptr, false);
     if (!envelope.is_object())
         return;
 
@@ -1369,7 +1388,7 @@ void OrcaPrinterAgent::parse_ipcam_info(const std::string& dev_id, const std::st
     bool is_full_snapshot       = false;
     if (is_push_status) {
         const auto msg_it = print.find("msg");
-        is_full_snapshot  = msg_it == print.end() || (msg_it->is_number_integer() && msg_it->get<int>() == 0);
+        is_full_snapshot  = msg_it != print.end() && msg_it->is_number_integer() && msg_it->get<int>() == 0;
     }
 
     CameraStreamMode stream_mode = CameraStreamMode::none;
@@ -1389,12 +1408,12 @@ void OrcaPrinterAgent::parse_ipcam_info(const std::string& dev_id, const std::st
     // a full snapshot with no ipcam at all leaves it unknown.
     bool orientation_reported = is_full_snapshot && has_ipcam;
     if (has_ipcam) {
-        if (const auto it = ipcam_it->find("flip_horizontal"); it != ipcam_it->end() && it->is_boolean()) {
+        if (const auto it = ipcam_it->find("flip_h"); it != ipcam_it->end() && it->is_boolean()) {
             flip_horizontal      = it->get<bool>();
             set_flip_horizontal  = true;
             orientation_reported = true;
         }
-        if (const auto it = ipcam_it->find("flip_vertical"); it != ipcam_it->end() && it->is_boolean()) {
+        if (const auto it = ipcam_it->find("flip_v"); it != ipcam_it->end() && it->is_boolean()) {
             flip_vertical        = it->get<bool>();
             set_flip_vertical    = true;
             orientation_reported = true;
@@ -1405,10 +1424,10 @@ void OrcaPrinterAgent::parse_ipcam_info(const std::string& dev_id, const std::st
             orientation_reported = true;
         }
 
-        const auto stream_modes_it = ipcam_it->find("stream_mode");
-        if (stream_modes_it != ipcam_it->end() && stream_modes_it->is_array()) {
+        const auto streams_it = ipcam_it->find("streams");
+        if (streams_it != ipcam_it->end() && streams_it->is_array()) {
             has_camera_update = true;
-            for (const auto& stream : *stream_modes_it) {
+            for (const auto& stream : *streams_it) {
                 if (!stream.is_object())
                     continue;
                 const auto mode_it = stream.find("mode");
@@ -1528,6 +1547,7 @@ void OrcaPrinterAgent::on_connected(const std::string& dev_id, OrcaMqttConnectio
     // counters are independent, so matching either one means the caller is still live.
     if (!conn || (generation != m_lan_generation.load() && generation != m_cloud_generation.load()))
         return;
+    note_manifest_requested(dev_id);
     emit_connect_sequence(
         dev_id, [conn](const std::string& id) { conn->subscribe(id); },
         [conn, dev_id](const std::string& body) { conn->send_request(dev_id, body); }); // dev_id captured BY VALUE
@@ -1555,10 +1575,10 @@ int OrcaPrinterAgent::connect_printer(const PrinterConnectionParams& params)
     disconnect_printer();
     const uint64_t gen = ++m_lan_generation;
 
+    // OPCP has no LAN TLS: the session is plain ws:// whatever scheme the address was typed
+    // with (OPCP 02, TLS).
     OrcaMqttConnection::Config cfg;
-    cfg.url               = (params.use_ssl ? "wss://" : "ws://") + host + ":" + port + "/mqtt";
-    cfg.use_tls           = params.use_ssl;
-    cfg.ca_file           = params.ca_file;
+    cfg.url               = "ws://" + host + ":" + port + "/mqtt";
     cfg.username          = params.username.empty() ? std::string("orcasonar") : params.username;
     cfg.password          = params.password;
     cfg.client_id         = make_lan_client_id(params.dev_id);
@@ -1575,8 +1595,7 @@ int OrcaPrinterAgent::connect_printer(const PrinterConnectionParams& params)
         previous_connection  = m_current_connection;
         m_lan_dev_id         = params.dev_id;
         m_lan_url            = cfg.url;
-        m_lan_use_ssl       = params.use_ssl;
-        m_lan_ca_file       = params.ca_file;
+        m_lan_access_code   = normalize_access_code(params.password);
         m_camera_stream_mode = CameraStreamMode::none;
         m_camera_url.clear();
         m_camera_orientation_known = false;
@@ -1584,9 +1603,6 @@ int OrcaPrinterAgent::connect_printer(const PrinterConnectionParams& params)
         lan_mqtt_connection  = std::make_shared<OrcaMqttConnection>();
         conn                 = lan_mqtt_connection.get();
     }
-    // After disconnect_printer() cleared the old hint, so a reconnect keeps it; an upload
-    // whose dev_ip was rewritten to a bare host:port still learns the scheme.
-    set_use_ssl_hint(params.dev_id, params.use_ssl);
     BOOST_LOG_TRIVIAL(info) << "OrcaPrinterAgent: selected LAN printer dev_id=" << params.dev_id
                             << " transport=" << connection_type_name(previous_connection) << "->LAN";
 
@@ -1665,8 +1681,7 @@ int OrcaPrinterAgent::disconnect_printer()
         doomed              = std::move(lan_mqtt_connection);
         prev_dev            = m_lan_dev_id;
         m_lan_dev_id.clear();
-        m_lan_use_ssl       = false;
-        m_lan_ca_file.clear();
+        m_lan_access_code.clear();
         if (m_current_connection == LAN) {
             m_current_connection = NONE;
             m_camera_stream_mode = CameraStreamMode::none;
@@ -1676,8 +1691,8 @@ int OrcaPrinterAgent::disconnect_printer()
         current_connection = m_current_connection;
     }
     forget_device_capabilities(prev_dev);
-    // The hint describes the LAN session that just ended, so it goes with it.
-    forget_use_ssl_hint(prev_dev);
+    // No reply to a files.* command can arrive on a session that is gone.
+    m_file_replies->abandon_all();
     BOOST_LOG_TRIVIAL(info) << "Orca diagnostic: LAN disconnect generation=" << m_lan_generation.load() << " previous_dev_id=" << prev_dev
                             << " had_connection=" << (doomed ? "yes" : "no")
                             << " connected=" << (doomed && doomed->is_connected() ? "yes" : "no")
@@ -1711,20 +1726,11 @@ int OrcaPrinterAgent::route_send(bool is_lan, const std::string& dev_id, const s
         BOOST_LOG_TRIVIAL(warning) << "OrcaPrinterAgent: refusing unsupported command " << command << " for dev_id=" << dev_id;
         return prepare_rc;
     }
-    // The device layer's silence probe asks the printer to start reporting. The Cloud reserves
-    // the pushing commands for itself and counts such a publish as a policy strike, so the cloud
-    // leg drops it here, as a success: it is not a command the printer failed to take. The LAN
-    // leg still sends it.
-    if (!is_lan && command == "pushing.start") {
-        BOOST_LOG_TRIVIAL(trace) << "OrcaPrinterAgent::route_send dropping the pushing.start probe on the cloud leg dev_id=" << dev_id;
-        return BAMBU_NETWORK_SUCCESS;
-    }
     // Held for the whole send: a racing disconnect must not free the connection mid-publish,
     // and a LAN session belongs to exactly one printer. Publishing through it for another
     // dev_id would otherwise reach a different printer, so refuse that instead.
     // Only m_lan_dev_id is checked, not m_current_connection: switching printers disconnects
-    // the previous LAN one, so a set id means the session is the live one. send_files_request
-    // also checks the flag; this path does not need to.
+    // the previous LAN one, so a set id means the session is the live one.
     std::shared_ptr<OrcaMqttConnection> lan_conn;
     OrcaMqttConnection*                 conn = nullptr;
     {
@@ -1961,8 +1967,6 @@ int OrcaPrinterAgent::set_user_selected_machine(std::string dev_id)
 int OrcaPrinterAgent::unbind(std::string dev_id)
 {
     forget_device_capabilities(dev_id);
-    // Nothing may keep using the scheme of a printer that is no longer bound.
-    forget_use_ssl_hint(dev_id);
     return BAMBU_NETWORK_SUCCESS;
 }
 
@@ -2074,9 +2078,214 @@ int OrcaPrinterAgent::start_local_print_with_record(PrintParams /*params*/,
     return BAMBU_NETWORK_ERR_FTP_UPLOAD_FAILED;
 }
 
-// Upload one G-code file to the printer's `gcodes` root over OrcaSonar's native
-// file API (GET /files/space, then POST /files/upload). No print is started here;
-// the caller issues print.gcode_file over MQTT separately (start_sdcard_print).
+// Where one HTTP file request goes and how it is authorised.
+struct OrcaFileApiTarget
+{
+    std::string base;        // "http://host:port", or "<api>/api/v1/printers/<printer id>"
+    std::string access_code; // LAN: sent as X-Api-Key when set
+    bool        tls_verify = false; // the Cloud's https
+    long        timeout_s  = 15;
+    // Cloud only. Weak, so a request in flight never keeps the account's agent alive.
+    bool                              via_cloud = false;
+    std::weak_ptr<ICloudServiceAgent> cloud;
+};
+
+// The answer to one file API request. `status` is 0 when no HTTP answer arrived;
+// `transport_error` then tells a request that failed on its way (true) from one the
+// client stopped itself, such as a canceled upload or a redirect it does not follow.
+struct OrcaFileApiAnswer
+{
+    unsigned    status          = 0;
+    bool        transport_error = false;
+    std::string body;
+    std::string error;
+};
+
+namespace {
+
+// Where HTTP file requests go and how they are authorized: the printer's LAN session origin
+// with its access code as X-Api-Key, for the byte transfers (OPCP 07, File commands and
+// transfers), or the Cloud's base URL for the printer with the account's bearer token.
+// The Cloud answers 504 once 60 s pass without an answer from the printer, so a request
+// through it waits a little longer than that to read the Cloud's own answer.
+constexpr long CLOUD_FILE_REQUEST_TIMEOUT_S = 65;
+// A commit stores the whole file before it answers, which can take longer than a read.
+constexpr long UPLOAD_COMMIT_TIMEOUT_S = 60;
+// How long a files.* command waits for its reply: the 10 s a Printer has to answer (OPCP 03,
+// Ordering and timeouts), with room for the network.
+constexpr std::chrono::seconds FILE_COMMAND_REPLY_TIMEOUT{15};
+// Attempts at a commit whose answer is lost on the way.
+constexpr int UPLOAD_COMMIT_ATTEMPTS = 3;
+
+// Sets what every file API request carries: the target's TLS settings and credential, and
+// no redirects, which would carry that credential to wherever they point.
+void prepare_file_request(Http& http, const OrcaFileApiTarget& target, const std::string& token)
+{
+    http.follow_redirects(false).tls_verify(target.tls_verify).timeout_connect(5);
+    if (!target.access_code.empty())
+        http.header("X-Api-Key", target.access_code);
+    if (!token.empty())
+        http.header("Authorization", "Bearer " + token);
+}
+
+OrcaFileApiAnswer perform_file_request(Http& http)
+{
+    OrcaFileApiAnswer answer;
+    http.on_complete([&answer](std::string body, unsigned status) {
+            answer.status = status;
+            answer.body   = std::move(body);
+        })
+        .on_error([&answer](std::string body, std::string error, unsigned status) {
+            answer.status          = status;
+            answer.transport_error = status == 0;
+            answer.body            = std::move(body);
+            answer.error           = std::move(error);
+        })
+        .perform_sync();
+    return answer;
+}
+
+// Sends one GET, or with `post` a POST of the JSON `json_body`, to target.base + path_and_query
+// and waits for the answer. `adjust` may change the request before it goes, as a ranged download
+// does. Through the Cloud the request carries the account's token, which is refreshed and the
+// request sent once more after a 401.
+OrcaFileApiAnswer request_file_api(const OrcaFileApiTarget& target, bool post, const std::string& path_and_query,
+                                   const std::string& json_body, const std::function<void(Http&)>& adjust = {})
+{
+    const auto send = [&](const std::string& token) {
+        Http http = post ? Http::post(target.base + path_and_query) : Http::get(target.base + path_and_query);
+        prepare_file_request(http, target, token);
+        http.timeout_max(target.timeout_s);
+        if (post) {
+            http.header("Content-Type", "application/json");
+            http.set_post_body(json_body);
+        }
+        if (adjust)
+            adjust(http);
+        return perform_file_request(http);
+    };
+    if (!target.via_cloud)
+        return send({});
+
+    std::string token;
+    if (const auto cloud = target.cloud.lock()) {
+        cloud->ensure_token_fresh("printer_files");
+        token = cloud->get_access_token();
+    }
+    if (token.empty())
+        return {}; // signed out: there is no one to send the request as
+    const OrcaFileApiAnswer answer = send(token);
+    if (answer.status != 401)
+        return answer;
+
+    std::string refreshed;
+    {
+        const auto cloud = std::dynamic_pointer_cast<OrcaCloudServiceAgent>(target.cloud.lock());
+        if (!cloud || cloud->refresh_after_unauthorized(token, "printer_files") != RefreshResult::Success)
+            return answer;
+        refreshed = cloud->get_access_token();
+    }
+    return send(refreshed);
+}
+
+void log_file_request_failure(const char* request, const OrcaFileApiAnswer& answer)
+{
+    BOOST_LOG_TRIVIAL(warning) << "OrcaPrinterAgent: " << request << " failed http_status=" << answer.status
+                               << " error=" << answer.error << " body=" << answer.body.substr(0, 256);
+}
+
+// What a failed upload request returns: a refusal the user can act on has a code of its own (OPCP 07,
+// Errors of the file API), anything else is a failed upload. A 409 refuses the upload only with the
+// code PRINTER_BUSY; its other use, a commit before the printer holds every byte, is no refusal.
+int upload_failure_code(const OrcaFileApiAnswer& answer)
+{
+    switch (answer.status) {
+    case 401: return ORCA_NETWORK_ERR_UPLOAD_ACCESS_CODE;
+    case 413: return ORCA_NETWORK_ERR_UPLOAD_TOO_LARGE;
+    case 507: return ORCA_NETWORK_ERR_UPLOAD_NO_ROOM;
+    case 409: {
+        const nlohmann::json body     = nlohmann::json::parse(answer.body, nullptr, false);
+        const auto           error_it = body.is_object() ? body.find("error") : body.end();
+        if (body.is_object() && error_it != body.end() && error_it->is_object() && json_string(*error_it, "code") == "PRINTER_BUSY")
+            return ORCA_NETWORK_ERR_UPLOAD_PRINTER_BUSY;
+        break;
+    }
+    default: break;
+    }
+    return BAMBU_NETWORK_ERR_PRINT_SG_UPLOAD_FTP_FAILED;
+}
+
+// The wire name of a storage root (OPCP 07, File commands and transfers).
+const char* root_name(PrinterFileRoot root) { return root == PrinterFileRoot::Timelapse ? "timelapse" : "gcodes"; }
+
+// The query naming one path of a root.
+std::string root_query(PrinterFileRoot root, const std::string& path)
+{
+    return std::string("root=") + root_name(root) + "&path=" + Http::url_encode(path);
+}
+
+std::string gcodes_query(const std::string& path) { return root_query(PrinterFileRoot::GCodes, path); }
+
+// A file is read in ranges of this size, each of which may take this long; the whole file has no
+// limit.
+constexpr std::uint64_t READ_RANGE_BYTES     = 2ull << 20;
+constexpr long          READ_RANGE_TIMEOUT_S = 120;
+
+// Reads `path_and_query` from the file API a range of `range_bytes` at a time and hands each range to
+// `chunk`, so a video of any size never sits whole in memory: a printer answers a range with 206 (OPCP
+// 07, Downloading a file), and a 200 carries the whole file at once. `size` is the file's size from its
+// listing; 0 asks for the whole file.
+int read_file_in_ranges(const OrcaFileApiTarget& target, const std::string& path_and_query, std::uint64_t size,
+                        const PrinterFileChunkFn& chunk, std::uint64_t range_bytes)
+{
+    std::uint64_t offset = 0;
+    while (true) {
+        const std::uint64_t     last   = size > 0 ? std::min(offset + range_bytes, size) - 1 : 0;
+        const OrcaFileApiAnswer answer = request_file_api(target, false, path_and_query, {}, [&](Http& http) {
+            if (size > 0)
+                http.set_range(std::to_string(offset) + "-" + std::to_string(last));
+            http.timeout_max(READ_RANGE_TIMEOUT_S);
+        });
+        if (answer.status == 200)
+            return chunk && !chunk(0, answer.body) ? BAMBU_NETWORK_ERR_CANCELED : BAMBU_NETWORK_SUCCESS;
+        if (answer.status != 206 || answer.body.empty()) {
+            log_file_request_failure("file read", answer);
+            return BAMBU_NETWORK_ERR_CONNECTION_TO_SERVER_FAILED;
+        }
+        const std::uint64_t length = answer.body.size();
+        if (chunk && !chunk(offset, answer.body))
+            return BAMBU_NETWORK_ERR_CANCELED;
+        offset += length;
+        if (offset >= size)
+            return BAMBU_NETWORK_SUCCESS;
+    }
+}
+
+// A files.* reply when it reports success; nullopt, logged under `what`, when the command
+// failed or got no reply.
+std::optional<nlohmann::json> file_command_answer(const char* what, std::optional<nlohmann::json> reply)
+{
+    if (!reply) {
+        BOOST_LOG_TRIVIAL(warning) << "OrcaPrinterAgent: " << what << " got no reply";
+        return std::nullopt;
+    }
+    if (OPCP::reply_succeeded(*reply))
+        return reply;
+    BOOST_LOG_TRIVIAL(warning) << "OrcaPrinterAgent: " << what << " failed result=" << reply->value("result", nlohmann::json()).dump()
+                               << " reason=" << json_string(*reply, "reason");
+    return std::nullopt;
+}
+
+// True for the connectivity check's upload: every caller names it "verify_job" (the print and
+// send jobs, the multi-machine send, and adding a printer by address).
+bool is_connectivity_check(const PrintParams& params) { return params.project_name == "verify_job"; }
+
+} // namespace
+
+// Upload one G-code file to the printer's `gcodes` root: the free-space check with files.space
+// on the printer's LAN session, then the upload's create, PUT and commit over HTTP (OPCP 07,
+// Uploading a file). No print is started here; the caller issues print.gcode_file over MQTT
+// separately (start_sdcard_print).
 int OrcaPrinterAgent::start_send_gcode_to_sdcard(PrintParams params,
                                                  OnUpdateStatusFn update_fn,
                                                  WasCancelledFn cancel_fn,
@@ -2085,11 +2294,11 @@ int OrcaPrinterAgent::start_send_gcode_to_sdcard(PrintParams params,
     if (update_fn)
         update_fn(PrintingStageCreate, 0, "Preparing...");
 
-    const std::string local_path = resolve_local_gcode_path(params);
+    const std::string local_path = resolve_local_job_path(params);
     const fs::path source(local_path);
     boost::system::error_code ec;
     if (!fs::exists(source, ec) || !fs::is_regular_file(source, ec)) {
-        BOOST_LOG_TRIVIAL(error) << "OrcaPrinterAgent: G-code file does not exist: " << local_path;
+        BOOST_LOG_TRIVIAL(error) << "OrcaPrinterAgent: job file does not exist: " << local_path;
         return BAMBU_NETWORK_ERR_FILE_NOT_EXIST;
     }
 
@@ -2098,49 +2307,35 @@ int OrcaPrinterAgent::start_send_gcode_to_sdcard(PrintParams params,
         BOOST_LOG_TRIVIAL(error) << "OrcaPrinterAgent: cannot stat G-code file " << local_path << ": " << ec.message();
         return BAMBU_NETWORK_ERR_PRINT_SG_UPLOAD_FTP_FAILED;
     }
-    if (file_size > 1024ull * 1024 * 1024) { // OrcaSonar caps a single upload at 1 GiB
+    if (file_size > 1024ull * 1024 * 1024) { // a printer need not accept more than 1 GiB
         BOOST_LOG_TRIVIAL(error) << "OrcaPrinterAgent: G-code file too large: " << file_size << " bytes";
-        return BAMBU_NETWORK_ERR_PRINT_SG_UPLOAD_FTP_FAILED;
+        return ORCA_NETWORK_ERR_UPLOAD_TOO_LARGE;
     }
 
     std::string session_dev_id;
     std::string session_url;
-    std::string session_ca_file;
     {
         std::lock_guard<std::mutex> lock(state_mutex);
         if (m_current_connection == LAN) {
             session_dev_id = m_lan_dev_id;
             session_url    = m_lan_url;
-            session_ca_file = m_lan_ca_file;
         }
     }
 
     std::string origin;
-    const bool  session_matches_requested =
-        !params.dev_id.empty() && !session_url.empty() && session_dev_id == params.dev_id;
-    const bool target_has_scheme = boost::istarts_with(params.dev_ip, "http://") ||
-                                   boost::istarts_with(params.dev_ip, "https://");
-    // Pre-connect verification has no matching session and no explicit target scheme
-    // to learn the scheme from; the MQTT TLS flag describes the same printer
-    // transport. Never use the FTP flag here: it can differ and would change the
-    // HTTP(S) scheme.
-    const bool pre_connect_use_ssl =
-        !params.dev_ip.empty() && !session_matches_requested && !target_has_scheme && params.use_ssl_for_mqtt;
-    if (!resolve_upload_origin(params.dev_ip, pre_connect_use_ssl, session_dev_id, session_url, params.dev_id, origin)) {
+    if (!resolve_upload_origin(params.dev_ip, session_dev_id, session_url, params.dev_id, origin)) {
         BOOST_LOG_TRIVIAL(warning) << "OrcaPrinterAgent: no upload endpoint for the requested printer dev_id=" << params.dev_id
                                    << " dev_ip=" << params.dev_ip << " session_dev_id=" << session_dev_id;
         return BAMBU_NETWORK_ERR_INVALID_HANDLE;
     }
-    const bool origin_is_tls = boost::istarts_with(origin, "https://");
 
-    // The CA belongs to the live session only when that session is the requested
-    // printer; a verify against another printer must not borrow it.
-    const std::string ca_file = session_matches_requested ? session_ca_file : std::string();
-    const std::string access_code = normalize_access_code(params.password);
+    OrcaFileApiTarget target;
+    target.base        = origin;
+    target.access_code = normalize_access_code(params.password);
 
-    const std::string upload_name = remote_gcode_name(params);
-    BOOST_LOG_TRIVIAL(info) << "OrcaPrinterAgent: uploading G-code " << local_path << " -> " << origin << "/files/upload as "
-                            << upload_name << " (" << file_size << " bytes)";
+    const std::string upload_name = remote_job_name(params);
+    BOOST_LOG_TRIVIAL(info) << "OrcaPrinterAgent: uploading " << local_path << " -> " << origin << " as " << upload_name
+                            << " (" << file_size << " bytes)";
 
     if (cancel_fn && cancel_fn())
         return BAMBU_NETWORK_ERR_CANCELED;
@@ -2148,69 +2343,47 @@ int OrcaPrinterAgent::start_send_gcode_to_sdcard(PrintParams params,
     if (update_fn)
         update_fn(PrintingStageUpload, 0, "Uploading...");
 
-    bool        canceled    = false;
-    long        http_status = 0;
-    std::string http_error;
-
-    // Native space check: GET /files/space -> {"free_bytes": <uint64>}. Fail closed
-    // on an unreachable printer or a body that does not carry a usable 64-bit value.
-    long        space_status = 0;
-    std::string space_error;
-    std::string space_body;
-    auto space_http = Http::get(origin + "/files/space");
-    space_http.follow_redirects(false)
-        .tls_verify(origin_is_tls)
-        .size_limit(8 * 1024)
-        .timeout_connect(5)
-        .timeout_max(15);
-    if (!ca_file.empty())
-        space_http.ca_file(ca_file);
-    if (!access_code.empty())
-        space_http.header("X-Api-Key", access_code);
-    space_http
-        .on_complete([&](std::string body, unsigned status) {
-            space_status = status;
-            space_body   = std::move(body);
-        })
-        .on_error([&](std::string body, std::string err, unsigned status) {
-            space_status = status;
-            space_error  = std::move(err);
-            space_body   = std::move(body);
-        })
-        .perform_sync();
-
-    std::uint64_t free_bytes = 0;
-    if (space_status != 200 || !parse_files_space_reply(space_body, free_bytes)) {
-        BOOST_LOG_TRIVIAL(warning) << "OrcaPrinterAgent: /files/space failed http_status=" << space_status
-                                   << " error=" << space_error;
-        return BAMBU_NETWORK_ERR_PRINT_SG_UPLOAD_FTP_FAILED;
+    // A job needs room on the printer, and an unknown free space fails closed, as for a printer
+    // without room. The connectivity check's 16 bytes go without it (OPCP 07, Connectivity check
+    // upload): that check also runs for a printer added by address, before any session exists.
+    if (!is_connectivity_check(params)) {
+        std::uint64_t free_bytes = 0;
+        if (!read_free_space(params.dev_id, free_bytes, update_fn, cancel_fn)) {
+            if (cancel_fn && cancel_fn())
+                return BAMBU_NETWORK_ERR_CANCELED;
+            BOOST_LOG_TRIVIAL(warning) << "OrcaPrinterAgent: the printer's free space is unknown, not uploading dev_id=" << params.dev_id;
+            return BAMBU_NETWORK_ERR_PRINT_SG_UPLOAD_FTP_FAILED;
+        }
+        if (file_size > free_bytes) {
+            BOOST_LOG_TRIVIAL(warning) << "OrcaPrinterAgent: not enough storage on the printer: need " << file_size
+                                       << " bytes, free " << free_bytes;
+            return ORCA_NETWORK_ERR_UPLOAD_NO_ROOM;
+        }
     }
-    if (file_size > free_bytes) {
-        BOOST_LOG_TRIVIAL(warning) << "OrcaPrinterAgent: not enough storage on the printer: need " << file_size
-                                   << " bytes, free " << free_bytes;
+
+    const std::string create_body =
+        nlohmann::json{{"root", "gcodes"}, {"path", upload_name}, {"size", static_cast<std::uint64_t>(file_size)}}.dump();
+    const OrcaFileApiAnswer created = request_file_api(target, true, "/files/uploads", create_body);
+    std::string upload_id;
+    std::string upload_url;
+    if (created.status < 200 || created.status >= 300) {
+        log_file_request_failure("upload create", created);
+        return upload_failure_code(created);
+    }
+    if (!parse_upload_create_answer(created.body, origin, upload_id, upload_url)) {
+        log_file_request_failure("upload create", created);
         return BAMBU_NETWORK_ERR_PRINT_SG_UPLOAD_FTP_FAILED;
     }
 
-    // Native upload: exactly one multipart "file" part, no Moonraker root/print
-    // fields. Redirects are disabled because the request carries the access code.
-    auto http = Http::post(origin + "/files/upload");
+    if (cancel_fn && cancel_fn())
+        return BAMBU_NETWORK_ERR_CANCELED;
+
     // No total timeout: a large G-code over a slow link can take many minutes.
-    http.follow_redirects(false)
-        .tls_verify(origin_is_tls)
-        .size_limit(8 * 1024)
-        .timeout_connect(5);
-    if (!ca_file.empty())
-        http.ca_file(ca_file);
-    if (!access_code.empty())
-        http.header("X-Api-Key", access_code);
-    http.form_add_file("file", source, upload_name)
-        .on_complete([&](std::string /*body*/, unsigned status) {
-            http_status   = status;
-        })
-        .on_error([&](std::string /*body*/, std::string err, unsigned status) {
-            http_status   = status;
-            http_error    = std::move(err);
-        })
+    bool canceled = false;
+    Http put      = Http::put(upload_url);
+    prepare_file_request(put, target, {});
+    put.header("Content-Type", "application/octet-stream")
+        .set_put_body(source)
         .on_progress([&](Http::Progress progress, bool& cancel) {
             if (cancel_fn && cancel_fn()) {
                 cancel   = true;
@@ -2221,18 +2394,34 @@ int OrcaPrinterAgent::start_send_gcode_to_sdcard(PrintParams params,
                 const int percent = static_cast<int>((progress.ulnow * 100) / progress.ultotal);
                 update_fn(PrintingStageUpload, percent, "Uploading...");
             }
-        })
-        .perform_sync();
-
+        });
+    const OrcaFileApiAnswer sent = perform_file_request(put);
     if (canceled) {
         BOOST_LOG_TRIVIAL(info) << "OrcaPrinterAgent: G-code upload canceled by user";
         return BAMBU_NETWORK_ERR_CANCELED;
     }
+    if (sent.status < 200 || sent.status >= 300) {
+        log_file_request_failure("upload PUT", sent);
+        return upload_failure_code(sent);
+    }
 
-    // The native upload contract reports success with 201 Created only.
-    if (http_status != 201) {
-        BOOST_LOG_TRIVIAL(warning) << "OrcaPrinterAgent: G-code upload failed http_status=" << http_status << " error=" << http_error;
-        return BAMBU_NETWORK_ERR_PRINT_SG_UPLOAD_FTP_FAILED;
+    // The commit is idempotent: when its answer is lost, sending it again learns the
+    // upload's outcome. The bytes are never sent again for it.
+    OrcaFileApiTarget commit_target = target;
+    commit_target.timeout_s     = UPLOAD_COMMIT_TIMEOUT_S;
+    const std::string commit_path = "/files/uploads/" + Http::url_encode(upload_id) + "/commit";
+    OrcaFileApiAnswer committed;
+    for (int attempt = 1; attempt <= UPLOAD_COMMIT_ATTEMPTS; ++attempt) {
+        committed = request_file_api(commit_target, true, commit_path, {});
+        if (!committed.transport_error || attempt == UPLOAD_COMMIT_ATTEMPTS)
+            break;
+        BOOST_LOG_TRIVIAL(warning) << "OrcaPrinterAgent: upload commit got no answer (" << committed.error << "); repeating it";
+        std::this_thread::sleep_for(std::chrono::seconds(1));
+    }
+    // Only 201 says the file is in place under its name.
+    if (committed.status != 201) {
+        log_file_request_failure("upload commit", committed);
+        return upload_failure_code(committed);
     }
 
     if (update_fn)
@@ -2240,51 +2429,48 @@ int OrcaPrinterAgent::start_send_gcode_to_sdcard(PrintParams params,
     return BAMBU_NETWORK_SUCCESS;
 }
 
-// Pure normalization of the files.list MQTT reply:
-// {"files":{...,"entries":[{name,path,is_dir,size,modified}]}}. Directory entries
-// and entries without a usable name are skipped; a missing path falls back to the
-// name and size/modified default to 0.
-std::vector<PrinterFileEntry> OrcaPrinterAgent::parse_files_list_reply(const std::string& payload)
+std::string OrcaPrinterAgent::build_files_request(const std::string& sequence_id, const std::string& command,
+                                                  const nlohmann::json& fields)
 {
-    std::vector<PrinterFileEntry> files;
+    nlohmann::json request = fields.is_object() ? fields : nlohmann::json::object();
+    request["command"]     = command;
+    request["sequence_id"] = sequence_id;
+    return nlohmann::json{{"files", std::move(request)}}.dump();
+}
 
-    const nlohmann::json envelope = nlohmann::json::parse(payload, nullptr, false);
-    if (envelope.is_discarded() || !envelope.is_object())
-        return files;
-
-    const auto files_it = envelope.find("files");
-    if (files_it == envelope.end() || !files_it->is_object())
-        return files;
-
-    const auto entries_it = files_it->find("entries");
-    if (entries_it == files_it->end() || !entries_it->is_array())
-        return files;
+// Normalize the files.list answer {root, path, entries[], truncated}. Entries without a usable
+// name are skipped; a missing path falls back to the name and size/modified default to 0.
+bool OrcaPrinterAgent::parse_files_list_answer(const nlohmann::json& answer, std::vector<PrinterFileEntry>& files, bool* truncated)
+{
+    files.clear();
+    if (truncated)
+        *truncated = false;
+    if (!answer.is_object())
+        return false;
+    const auto entries_it = answer.find("entries");
+    if (entries_it == answer.end() || !entries_it->is_array())
+        return false;
 
     for (const auto& item : *entries_it) {
         if (!item.is_object())
             continue;
-        // Type-check is_dir rather than value(): a non-boolean would throw.
-        const auto is_dir_it = item.find("is_dir");
-        if (is_dir_it != item.end() && is_dir_it->is_boolean() && is_dir_it->get<bool>())
-            continue;
-
         const auto name_it = item.find("name");
-        if (name_it == item.end() || !name_it->is_string())
-            continue;
-        const std::string name = name_it->get<std::string>();
-        if (name.empty())
+        if (name_it == item.end() || !name_it->is_string() || name_it->get<std::string>().empty())
             continue;
 
         PrinterFileEntry entry;
-        entry.name = name;
+        entry.name = name_it->get<std::string>();
+        // Type-check is_dir rather than value(): a non-boolean would throw.
+        const auto is_dir_it = item.find("is_dir");
+        entry.is_dir         = is_dir_it != item.end() && is_dir_it->is_boolean() && is_dir_it->get<bool>();
 
         const auto path_it = item.find("path");
         entry.path = (path_it != item.end() && path_it->is_string() && !path_it->get<std::string>().empty())
                          ? path_it->get<std::string>()
-                         : name;
+                         : entry.name;
 
         const auto size_it = item.find("size");
-        if (size_it != item.end() && size_it->is_number())
+        if (size_it != item.end() && size_it->is_number_unsigned())
             entry.size = size_it->get<std::uint64_t>();
 
         const auto modified_it = item.find("modified");
@@ -2293,202 +2479,52 @@ std::vector<PrinterFileEntry> OrcaPrinterAgent::parse_files_list_reply(const std
 
         files.push_back(std::move(entry));
     }
-    return files;
-}
-
-// Dispatch one files.* command over the LAN MQTT connection and route its reply to
-// `complete`, matched by sequence_id. The UI-thread marshalling and the timing-out
-// watchdog capture only values and the heap-owned registry, never `this`.
-int OrcaPrinterAgent::send_files_request(const std::string& dev_id, const std::string& command, nlohmann::json fields,
-                                         std::function<void(int result, const std::string& payload)> complete)
-{
-    if (!complete)
-        return BAMBU_NETWORK_ERR_INVALID_HANDLE;
-
-    std::shared_ptr<OrcaMqttConnection> conn;      // LAN: held so a racing disconnect cannot free it mid-send
-    OrcaMqttConnection*                 conn_ptr = nullptr;
-    QueueOnMainFn                       queue;
-    CurrentConn                         transport = NONE;
-    std::string                         lan_dev;
-    {
-        std::lock_guard<std::mutex> lock(state_mutex);
-        transport = m_current_connection;
-        lan_dev   = m_lan_dev_id;
-        if (m_current_connection == LAN && m_lan_dev_id == dev_id) {
-            conn     = lan_mqtt_connection;
-            conn_ptr = conn.get();
-        }
-        queue = queue_on_main_fn;
+    const auto truncated_it = answer.find("truncated");
+    if (truncated_it != answer.end() && truncated_it->is_boolean() && truncated_it->get<bool>()) {
+        BOOST_LOG_TRIVIAL(info) << "OrcaPrinterAgent: the printer left entries out of its file list";
+        if (truncated)
+            *truncated = true;
     }
-    if (!conn_ptr && transport == CLOUD) {
-        if (auto* cloud = get_orca_cloud_agent())
-            conn_ptr = cloud->get_mqtt_connection(); // owned by the cloud agent; no shared hold needed
-    }
-    if (!conn_ptr) {
-        BOOST_LOG_TRIVIAL(warning) << "Orca diagnostic: files." << command << " not sent: no live session for dev_id=" << dev_id
-                                   << " transport=" << connection_type_name(transport) << " m_lan_dev_id=" << lan_dev;
-        complete(ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED, {});
-        return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
-    }
-
-    fields["command"]             = command;
-    fields["sequence_id"]         = next_command_sequence_id();
-    const std::string sequence_id = fields["sequence_id"].get<std::string>();
-    const std::string payload     = nlohmann::json{{"files", std::move(fields)}}.dump();
-
-    auto registry = m_files_replies;
-    auto fired    = std::make_shared<std::atomic<bool>>(false);
-    auto finish   = [queue, complete = std::move(complete), fired](int result, const std::string& reply) {
-        if (fired->exchange(true))
-            return;
-        if (queue)
-            queue([complete, result, reply]() { complete(result, reply); });
-        else
-            complete(result, reply);
-    };
-
-    {
-        std::lock_guard<std::mutex> lock(registry->mutex);
-        registry->entries[sequence_id] = FilesReply{dev_id, finish, fired};
-    }
-
-    if (!conn_ptr->send_request(dev_id, payload)) {
-        {
-            std::lock_guard<std::mutex> lock(registry->mutex);
-            registry->entries.erase(sequence_id);
-        }
-        BOOST_LOG_TRIVIAL(warning) << "Orca diagnostic: files." << command << " send_request failed dev_id=" << dev_id
-                                   << " sequence_id=" << sequence_id << " mqtt_connected=" << conn_ptr->is_connected();
-        finish(BAMBU_NETWORK_ERR_CONNECTION_TO_SERVER_FAILED, {});
-        return BAMBU_NETWORK_ERR_CONNECTION_TO_SERVER_FAILED;
-    }
-
-    // Watchdog: the connector answers promptly on a healthy link; fail the request
-    // if nothing arrives so the UI does not wait on a dropped report.
-    std::thread([registry, sequence_id, command, fired, finish]() {
-        for (int waited = 0; waited < 100 && !fired->load(); ++waited)
-            std::this_thread::sleep_for(std::chrono::milliseconds(100));
-        if (fired->load())
-            return;
-        {
-            std::lock_guard<std::mutex> lock(registry->mutex);
-            if (registry->entries.erase(sequence_id) == 0)
-                return; // consumed concurrently
-        }
-        BOOST_LOG_TRIVIAL(warning) << "Orca diagnostic: files." << command << " timed out waiting for reply sequence_id=" << sequence_id;
-        finish(BAMBU_NETWORK_ERR_CONNECTION_TO_SERVER_FAILED, {});
-    }).detach();
-
-    return BAMBU_NETWORK_SUCCESS;
-}
-
-bool OrcaPrinterAgent::try_consume_files_reply(const std::string& dev_id, const std::string& payload)
-{
-    if (payload.find("\"files\"") == std::string::npos)
-        return false;
-
-    const nlohmann::json envelope = nlohmann::json::parse(payload, nullptr, false);
-    if (envelope.is_discarded() || !envelope.is_object())
-        return false;
-
-    const auto files_it = envelope.find("files");
-    if (files_it == envelope.end() || !files_it->is_object())
-        return false;
-
-    const auto sequence_it = files_it->find("sequence_id");
-    if (sequence_it == files_it->end() || !sequence_it->is_string()) {
-        BOOST_LOG_TRIVIAL(warning) << "Orca diagnostic: files frame without string sequence_id dev_id=" << dev_id;
-        return false;
-    }
-    const std::string sequence_id = sequence_it->get<std::string>();
-
-    std::function<void(int, const std::string&)> complete;
-    {
-        std::lock_guard<std::mutex> lock(m_files_replies->mutex);
-        const auto it = m_files_replies->entries.find(sequence_id);
-        if (it == m_files_replies->entries.end()) {
-            BOOST_LOG_TRIVIAL(warning) << "Orca diagnostic: files reply sequence_id=" << sequence_id
-                                       << " has no pending request dev_id=" << dev_id;
-            return false;
-        }
-        if (it->second.device_id != dev_id) {
-            BOOST_LOG_TRIVIAL(warning) << "Orca diagnostic: files reply sequence_id=" << sequence_id << " device mismatch: pending="
-                                       << it->second.device_id << " reply=" << dev_id;
-            return false;
-        }
-        complete = it->second.complete;
-        m_files_replies->entries.erase(it);
-    }
-
-    // A non-string result (e.g. null) is a failure, never a throw.
-    const auto result_it = files_it->find("result");
-    const bool ok        = result_it != files_it->end() && result_it->is_string() && result_it->get<std::string>() == "success";
-    if (!ok) {
-        const auto reason_it = files_it->find("reason");
-        BOOST_LOG_TRIVIAL(warning) << "Orca diagnostic: files reply result=fail sequence_id=" << sequence_id
-                                   << " reason=" << (reason_it != files_it->end() && reason_it->is_string() ? reason_it->get<std::string>() : std::string());
-    }
-    complete(ok ? BAMBU_NETWORK_SUCCESS : BAMBU_NETWORK_ERR_CONNECTION_TO_SERVER_FAILED, ok ? payload : std::string());
     return true;
 }
 
-// List the printer's G-code files over the LAN MQTT files.list command — the same
-// transport OrcaCloud uses, so the list works whether or not OrcaSonar's Moonraker
-// façade is enabled.
-int OrcaPrinterAgent::list_printer_files(const std::string& dev_id, PrinterFileListFn callback)
+// Read the print time and filament usage of a files.metadata answer. Missing or non-numeric
+// values count as 0.
+bool OrcaPrinterAgent::parse_files_metadata_answer(const nlohmann::json& answer, PrinterFileMetadata& meta)
 {
-    return send_files_request(
-        dev_id, "list", nlohmann::json{{"root", "gcodes"}, {"path", ""}},
-        [callback = std::move(callback)](int result, const std::string& payload) mutable {
-            if (!callback)
-                return;
-            callback(result, result == BAMBU_NETWORK_SUCCESS ? parse_files_list_reply(payload)
-                                                            : std::vector<PrinterFileEntry>{});
-        });
-}
-
-// Pure normalization of the files.metadata MQTT reply: the `files` object's
-// estimated_time (seconds), filament_total (mm) and filament_weight_total (grams;
-// OrcaSonar currently reports only filament_total). A malformed reply or any
-// non-numeric field defaults to 0.
-PrinterFileMetadata OrcaPrinterAgent::parse_files_metadata_reply(const std::string& payload)
-{
-    PrinterFileMetadata meta;
-
-    const nlohmann::json envelope = nlohmann::json::parse(payload, nullptr, false);
-    if (envelope.is_discarded() || !envelope.is_object())
-        return meta;
-
-    const auto files_it = envelope.find("files");
-    if (files_it == envelope.end() || !files_it->is_object())
-        return meta;
-
-    const auto time_it = files_it->find("estimated_time");
-    if (time_it != files_it->end() && time_it->is_number())
-        meta.estimated_time = static_cast<int>(time_it->get<double>());
-
-    const auto total_it = files_it->find("filament_total");
-    if (total_it != files_it->end() && total_it->is_number())
-        meta.filament_total = total_it->get<double>();
-
-    const auto weight_it = files_it->find("filament_weight_total");
-    if (weight_it != files_it->end() && weight_it->is_number())
-        meta.filament_weight = weight_it->get<double>();
-
-    return meta;
-}
-
-// Pure parser for GET /files/space: {"free_bytes": <uint64>}. A malformed body,
-// missing field or negative/non-integer value is rejected so the upload fails
-// closed rather than assuming the printer has room.
-bool OrcaPrinterAgent::parse_files_space_reply(const std::string& payload, std::uint64_t& free_bytes)
-{
-    const nlohmann::json root = nlohmann::json::parse(payload, nullptr, false);
-    if (root.is_discarded() || !root.is_object())
+    meta = PrinterFileMetadata{};
+    if (!answer.is_object())
         return false;
 
-    const auto it = root.find("free_bytes");
-    if (it == root.end() || !it->is_number_integer())
+    const auto time_it = answer.find("estimated_time");
+    if (time_it != answer.end() && time_it->is_number())
+        meta.estimated_time = static_cast<int>(time_it->get<double>());
+
+    const auto total_it = answer.find("filament_total");
+    if (total_it != answer.end() && total_it->is_number())
+        meta.filament_total = total_it->get<double>();
+
+    const auto weight_it = answer.find("filament_weight_total");
+    if (weight_it != answer.end() && weight_it->is_number())
+        meta.filament_weight = weight_it->get<double>();
+
+    if (const auto plates_it = answer.find("plates"); plates_it != answer.end() && plates_it->is_array())
+        for (const auto& plate : *plates_it)
+            if (plate.is_number_integer() && plate.get<int>() >= 1)
+                meta.plates.push_back(plate.get<int>());
+    return true;
+}
+
+// Read the files.space answer: {"free_bytes": <uint64>}. A malformed answer, missing field or
+// negative/non-integer value is rejected so the upload fails closed rather than assuming the
+// printer has room.
+bool OrcaPrinterAgent::parse_files_space_answer(const nlohmann::json& answer, std::uint64_t& free_bytes)
+{
+    if (!answer.is_object())
+        return false;
+
+    const auto it = answer.find("free_bytes");
+    if (it == answer.end() || !it->is_number_integer())
         return false;
 
     if (it->is_number_unsigned()) {
@@ -2503,147 +2539,370 @@ bool OrcaPrinterAgent::parse_files_space_reply(const std::string& payload, std::
     return true;
 }
 
-// Standard (RFC 4648) base64 -> bytes. OrcaSonar sends StdEncoding (+ / alphabet, padded).
-static std::string decode_base64_standard(const std::string& input)
+// Read the POST /files/uploads answer {upload_id, upload_url, expires_at}. The PUT to
+// upload_url carries the access code, so the URL must name the printer's own origin: the
+// same scheme, host and port, with no user info that could make one host read as another.
+bool OrcaPrinterAgent::parse_upload_create_answer(const std::string& body, const std::string& origin,
+                                                  std::string& upload_id, std::string& upload_url)
 {
-    const std::size_t out_size = boost::beast::detail::base64::decoded_size(input.size());
-    std::string       out(out_size, '\0');
-    const auto        written = boost::beast::detail::base64::decode(out.data(), input.data(), input.size());
-    out.resize(written.first);
-    return out;
-}
+    const nlohmann::json answer = nlohmann::json::parse(body, nullptr, false);
+    if (answer.is_discarded() || !answer.is_object())
+        return false;
+    const auto id_it  = answer.find("upload_id");
+    const auto url_it = answer.find("upload_url");
+    if (id_it == answer.end() || !id_it->is_string() || id_it->get<std::string>().empty() ||
+        url_it == answer.end() || !url_it->is_string())
+        return false;
 
-std::string OrcaPrinterAgent::parse_files_thumbnail_reply(const std::string& payload, const std::string& path)
-{
-    const nlohmann::json envelope = nlohmann::json::parse(payload, nullptr, false);
-    if (envelope.is_discarded() || !envelope.is_object())
-        return {};
-    const auto files_it = envelope.find("files");
-    if (files_it == envelope.end() || !files_it->is_object())
-        return {};
-    const auto items_it = files_it->find("items");
-    if (items_it == files_it->end() || !items_it->is_array())
-        return {};
-    for (const auto& item : *items_it) {
-        if (!item.is_object())
-            continue;
-        const auto path_it = item.find("path");
-        if (path_it == item.end() || !path_it->is_string() || path_it->get<std::string>() != path)
-            continue;
-        // A state (none/too_large/not_found/invalid_path/error) or a missing "data"
-        // field means no image for this path; an empty image is a normal outcome.
-        const auto data_it = item.find("data");
-        if (data_it == item.end() || !data_it->is_string())
-            return {};
-        return decode_base64_standard(data_it->get<std::string>());
+    // An http(s) URL's lower-case scheme and host, and its port, the scheme's default when absent.
+    const auto split_origin = [](const std::string& url, std::string& scheme, std::string& host, std::string& port) {
+        if (std::any_of(url.begin(), url.end(), [](unsigned char c) { return c <= 0x20 || c >= 0x7f || c == '\\'; }))
+            return false;
+        const auto separator = url.find("://");
+        if (separator == std::string::npos)
+            return false;
+        scheme = boost::algorithm::to_lower_copy(url.substr(0, separator));
+        if (scheme != "http" && scheme != "https")
+            return false;
+        const auto authority_end = url.find_first_of("/?#", separator + 3);
+        const std::string authority = url.substr(separator + 3, authority_end == std::string::npos ? std::string::npos
+                                                                                               : authority_end - separator - 3);
+        if (authority.find('@') != std::string::npos)
+            return false;
+        bool explicit_port = false;
+        if (!parse_lan_endpoint(authority, host, port, &explicit_port))
+            return false;
+        if (!explicit_port)
+            port = scheme == "https" ? "443" : "80";
+        boost::algorithm::to_lower(host);
+        return true;
+    };
+
+    const std::string url = url_it->get<std::string>();
+    std::string url_scheme, url_host, url_port, origin_scheme, origin_host, origin_port;
+    if (!split_origin(url, url_scheme, url_host, url_port) || !split_origin(origin, origin_scheme, origin_host, origin_port) ||
+        url_scheme != origin_scheme || url_host != origin_host || url_port != origin_port) {
+        BOOST_LOG_TRIVIAL(warning) << "OrcaPrinterAgent: refusing an upload URL outside the printer's origin " << origin;
+        return false;
     }
-    return {};
+    upload_id  = id_it->get<std::string>();
+    upload_url = url;
+    return true;
 }
 
-// Fetch one file's thumbnail over HTTP; the worker captures no `this`.
-int OrcaPrinterAgent::get_printer_file_thumbnail(const std::string& dev_id, const std::string& path, PrinterFileThumbnailFn callback)
+int OrcaPrinterAgent::dispatch_file_request(const std::string& dev_id, bool post, const std::string& path_and_query,
+                                            const std::string& json_body, std::function<void(const OrcaFileApiAnswer&)> done)
 {
-    std::string   origin;
-    bool          use_ssl = false;
-    std::string   ca_file;
+    OrcaFileApiTarget target;
     QueueOnMainFn queue;
-    bool          live  = false;
-    bool          cloud = false;
-    {
-        std::lock_guard<std::mutex> lock(state_mutex);
-        live  = m_current_connection == LAN && m_lan_dev_id == dev_id;
-        cloud = m_current_connection == CLOUD;
-        queue = queue_on_main_fn;
-        if (live) {
-            origin  = http_origin_from_lan_ws(m_lan_url);
-            use_ssl = m_lan_use_ssl;
-            ca_file = m_lan_ca_file;
-        }
-    }
-    if (cloud) {
-        // No inbound HTTP path to a cloud printer: fetch the thumbnail as an OPCP
-        // files.thumbnails command and decode the inline base64 image from its reply.
-        return send_files_request(
-            dev_id, "thumbnails",
-            nlohmann::json{{"root", "gcodes"}, {"paths", nlohmann::json::array({path})}, {"max_width", 64}, {"max_bytes", 40960}},
-            [path, callback = std::move(callback)](int result, const std::string& payload) mutable {
-                if (!callback)
-                    return;
-                if (result == BAMBU_NETWORK_SUCCESS)
-                    callback(result, parse_files_thumbnail_reply(payload, path));
-                else
-                    callback(result, {});
-            });
-    }
-    if (!live) {
-        if (callback)
-            callback(ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED, {});
-        return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
-    }
-    if (origin.empty()) {
-        if (callback)
-            callback(BAMBU_NETWORK_ERR_INVALID_HANDLE, {});
-        return BAMBU_NETWORK_ERR_INVALID_HANDLE;
-    }
+    if (const int result = resolve_file_target(dev_id, target, queue); result != BAMBU_NETWORK_SUCCESS)
+        return result;
 
-    std::thread([path, origin, use_ssl, ca_file, queue, callback = std::move(callback)]() mutable {
-        std::string image;
-        int         result = BAMBU_NETWORK_ERR_CONNECTION_TO_SERVER_FAILED;
-
-        std::string url = origin + "/files/thumbnail?root=gcodes&path=" + Http::url_encode(path);
-        auto              http = Http::get(url);
-        http.tls_verify(use_ssl);
-        if (!ca_file.empty())
-            http.ca_file(ca_file);
-        http.timeout_connect(5)
-            .timeout_max(15)
-            .on_complete([&](std::string b, unsigned status) {
-                if (status == 200) {
-                    image = std::move(b);
-                }
-                result = BAMBU_NETWORK_SUCCESS;
-            })
-            .on_error([&](std::string, std::string err, unsigned status) {
-                if (status == 404) {
-                    result = BAMBU_NETWORK_SUCCESS;
-                    return;
-                }
-                BOOST_LOG_TRIVIAL(warning) << "OrcaPrinterAgent: thumbnail fetch failed status=" << status << " err=" << err;
-            })
-            .perform_sync();
-
-        if (!callback)
-            return;
+    std::thread([target = std::move(target), post, path_and_query, json_body, queue, done = std::move(done)]() {
+        OrcaFileApiAnswer answer = request_file_api(target, post, path_and_query, json_body);
         if (queue)
-            queue([callback, result, image = std::move(image)]() mutable { callback(result, std::move(image)); });
+            queue([done, answer = std::move(answer)]() { done(answer); });
         else
-            callback(result, std::move(image));
+            done(answer);
     }).detach();
-
     return BAMBU_NETWORK_SUCCESS;
 }
 
-// Delete one G-code file over the LAN MQTT files.delete command.
-int OrcaPrinterAgent::delete_printer_file(const std::string& dev_id, const std::string& path, PrinterFileDeleteFn callback)
+// Where a file request for `dev_id` goes: the printer's live LAN session, or the Cloud's printer
+// routes while the printer is selected through the Cloud.
+int OrcaPrinterAgent::resolve_file_target(const std::string& dev_id, OrcaFileApiTarget& target, QueueOnMainFn& queue)
 {
-    return send_files_request(dev_id, "delete", nlohmann::json{{"root", "gcodes"}, {"path", path}},
-                              [callback = std::move(callback)](int result, const std::string&) mutable {
-                                  if (callback)
-                                      callback(result);
-                              });
+    CurrentConn                         transport = NONE;
+    bool                                lan_live  = false;
+    std::shared_ptr<ICloudServiceAgent> cloud;
+    {
+        std::lock_guard<std::mutex> lock(state_mutex);
+        transport = m_current_connection;
+        queue     = queue_on_main_fn;
+        lan_live  = transport == LAN && m_lan_dev_id == dev_id;
+        if (lan_live) {
+            target.access_code = m_lan_access_code;
+            target.base        = http_origin_from_lan_ws(m_lan_url);
+        } else if (transport == CLOUD) {
+            cloud = m_cloud_agent;
+        }
+    }
+
+    if (transport == CLOUD) {
+        const auto* orca_cloud = dynamic_cast<const OrcaCloudServiceAgent*>(cloud.get());
+        if (!orca_cloud || dev_id.empty()) {
+            BOOST_LOG_TRIVIAL(warning) << "OrcaPrinterAgent: no Cloud file API for dev_id=" << dev_id;
+            return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
+        }
+        target.base       = orca_cloud->get_api_base_url() + "/api/v1/printers/" + Http::url_encode(dev_id);
+        target.tls_verify = true;
+        target.timeout_s  = CLOUD_FILE_REQUEST_TIMEOUT_S;
+        target.via_cloud  = true;
+        target.cloud      = cloud;
+    } else if (!lan_live) {
+        BOOST_LOG_TRIVIAL(warning) << "OrcaPrinterAgent: no live session for a file request dev_id=" << dev_id
+                                   << " transport=" << connection_type_name(transport);
+        return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
+    } else if (target.base.empty()) {
+        return BAMBU_NETWORK_ERR_INVALID_HANDLE;
+    }
+    return BAMBU_NETWORK_SUCCESS;
 }
 
-// Fetch one file's metadata (print time and filament usage) over the LAN MQTT
-// files.metadata command.
+int OrcaPrinterAgent::send_file_command(const std::string& dev_id, const std::string& command, const nlohmann::json& fields,
+                                        std::string& sequence_id)
+{
+    sequence_id = next_command_sequence_id();
+    m_file_replies->expect(sequence_id);
+    const int result = route_send(/*is_lan=*/true, dev_id, build_files_request(sequence_id, command, fields));
+    if (result != BAMBU_NETWORK_SUCCESS)
+        m_file_replies->forget(sequence_id);
+    return result;
+}
+
+int OrcaPrinterAgent::dispatch_file_command(const std::string& dev_id, const char* what, const std::string& command,
+                                            const nlohmann::json& fields, const CloudFileRoute& cloud_route,
+                                            std::function<void(std::optional<nlohmann::json>)> done)
+{
+    QueueOnMainFn queue;
+    bool          lan_live = false;
+    {
+        std::lock_guard<std::mutex> lock(state_mutex);
+        lan_live = m_current_connection == LAN && m_lan_dev_id == dev_id;
+        queue    = queue_on_main_fn;
+    }
+
+    // Without the printer's LAN session, its storage is reached through the Cloud's routes, or not at all.
+    if (!lan_live)
+        return dispatch_file_request(dev_id, cloud_route.post, cloud_route.path_and_query, cloud_route.json_body,
+                                     [what, done = std::move(done)](const OrcaFileApiAnswer& answer) {
+                                         if (answer.status < 200 || answer.status >= 300) {
+                                             log_file_request_failure(what, answer);
+                                             done(std::nullopt);
+                                             return;
+                                         }
+                                         done(nlohmann::json::parse(answer.body, nullptr, false));
+                                     });
+
+    std::string sequence_id;
+    const int   result = send_file_command(dev_id, command, fields, sequence_id);
+    if (result != BAMBU_NETWORK_SUCCESS)
+        return result;
+    std::thread([replies = m_file_replies, sequence_id, what, queue, done = std::move(done)]() {
+        std::optional<nlohmann::json> answer = file_command_answer(what, replies->wait(sequence_id, FILE_COMMAND_REPLY_TIMEOUT));
+        if (queue)
+            queue([done, answer = std::move(answer)]() { done(answer); });
+        else
+            done(std::move(answer));
+    }).detach();
+    return BAMBU_NETWORK_SUCCESS;
+}
+
+bool OrcaPrinterAgent::read_free_space(const std::string& dev_id, std::uint64_t& free_bytes, OnUpdateStatusFn update_fn,
+                                       WasCancelledFn cancel_fn)
+{
+    // 30 s, as for the print start: a reconnect in progress, the gap retry_now keeps and one more attempt.
+    if (!wait_for_lan_session(dev_id, std::chrono::seconds(30), update_fn, cancel_fn)) {
+        BOOST_LOG_TRIVIAL(warning) << "OrcaPrinterAgent: no LAN session to read the free space on dev_id=" << dev_id;
+        return false;
+    }
+    std::string sequence_id;
+    if (send_file_command(dev_id, "space", nlohmann::json::object(), sequence_id) != BAMBU_NETWORK_SUCCESS)
+        return false;
+    const std::optional<nlohmann::json> answer =
+        file_command_answer("free-space check", m_file_replies->wait(sequence_id, FILE_COMMAND_REPLY_TIMEOUT));
+    if (!answer)
+        return false;
+    if (!parse_files_space_answer(*answer, free_bytes)) {
+        BOOST_LOG_TRIVIAL(warning) << "OrcaPrinterAgent: malformed free-space reply " << answer->dump().substr(0, 256);
+        return false;
+    }
+    return true;
+}
+
+int OrcaPrinterAgent::list_printer_files(const std::string& dev_id, PrinterFileRoot root, const std::string& path, std::size_t offset,
+                                         PrinterFileListFn callback)
+{
+    // Newest first, so a page the printer cuts short leaves out the oldest entries (OPCP 07, Listing a
+    // directory). The Cloud's route takes neither, and answers the first page.
+    nlohmann::json fields{{"root", root_name(root)}, {"path", path}, {"sort", "modified"}, {"order", "desc"}};
+    if (offset > 0)
+        fields["offset"] = offset;
+    const int result = dispatch_file_command(dev_id, "file list", "list", fields, {false, "/files/list?" + root_query(root, path), {}},
+                                             [callback](std::optional<nlohmann::json> answer) {
+                                                 std::vector<PrinterFileEntry> files;
+                                                 bool                          truncated = false;
+                                                 const bool ok = answer && parse_files_list_answer(*answer, files, &truncated);
+                                                 if (answer && !ok)
+                                                     BOOST_LOG_TRIVIAL(warning) << "OrcaPrinterAgent: malformed file list answer";
+                                                 if (callback)
+                                                     callback(ok ? BAMBU_NETWORK_SUCCESS : BAMBU_NETWORK_ERR_CONNECTION_TO_SERVER_FAILED,
+                                                              std::move(files), truncated);
+                                             });
+    if (result != BAMBU_NETWORK_SUCCESS && callback)
+        callback(result, {}, false);
+    return result;
+}
+
+// The file's picture, downloaded over HTTP: 200 carries it, and 204 says the file has none,
+// which is an empty image.
+int OrcaPrinterAgent::get_printer_file_thumbnail(const std::string& dev_id, PrinterFileRoot root, const std::string& path,
+                                                 PrinterFileThumbnailFn callback)
+{
+    const int result = dispatch_file_request(dev_id, false, "/files/download?" + root_query(root, path) + "&part=thumbnail", {},
+                                             [callback](const OrcaFileApiAnswer& answer) {
+                                                 const bool ok = answer.status == 200 || answer.status == 204;
+                                                 if (!ok)
+                                                     log_file_request_failure("thumbnail fetch", answer);
+                                                 if (callback)
+                                                     callback(ok ? BAMBU_NETWORK_SUCCESS : BAMBU_NETWORK_ERR_CONNECTION_TO_SERVER_FAILED,
+                                                              answer.status == 200 ? answer.body : std::string());
+                                             });
+    if (result != BAMBU_NETWORK_SUCCESS && callback)
+        callback(result, {});
+    return result;
+}
+
+// A file of the running job's project, which the printer serves from the archive the job runs from, so it
+// needs neither the project's path nor the whole archive (OPCP 07, Files of the running project).
+int OrcaPrinterAgent::read_project_file(const std::string& dev_id, const std::string& rel_path, PrinterProjectFileFn callback)
+{
+    const int result = dispatch_file_request(dev_id, false, "/files/project_file?file_rel_path=" + Http::url_encode(rel_path), {},
+                                             [callback](const OrcaFileApiAnswer& answer) {
+                                                 const bool ok = answer.status == 200;
+                                                 if (!ok)
+                                                     log_file_request_failure("project file read", answer);
+                                                 if (callback)
+                                                     callback(ok ? BAMBU_NETWORK_SUCCESS : BAMBU_NETWORK_ERR_CONNECTION_TO_SERVER_FAILED,
+                                                              ok ? answer.body : std::string());
+                                             });
+    if (result != BAMBU_NETWORK_SUCCESS && callback)
+        callback(result, {});
+    return result;
+}
+
+// A file of the printer, read over the same session as the file list (OPCP 07, Downloading a file).
+int OrcaPrinterAgent::read_printer_file(const std::string& dev_id, PrinterFileRoot root, const std::string& path, std::uint64_t size,
+                                        PrinterFileChunkFn chunk, PrinterFileReadFn done)
+{
+    OrcaFileApiTarget target;
+    QueueOnMainFn     queue;
+    if (const int result = resolve_file_target(dev_id, target, queue); result != BAMBU_NETWORK_SUCCESS)
+        return result;
+    std::thread([target = std::move(target), query = "/files/download?" + root_query(root, path), size, chunk = std::move(chunk),
+                 done = std::move(done)]() {
+        const int result = read_file_in_ranges(target, query, size, chunk, READ_RANGE_BYTES);
+        if (done)
+            done(result);
+    }).detach();
+    return BAMBU_NETWORK_SUCCESS;
+}
+
+int OrcaPrinterAgent::read_lan_file_in_ranges(const std::string& origin, const std::string& access_code, const std::string& path_and_query,
+                                              std::uint64_t size, const PrinterFileChunkFn& chunk, std::uint64_t range_bytes)
+{
+    OrcaFileApiTarget target;
+    target.base        = origin;
+    target.access_code = access_code;
+    return read_file_in_ranges(target, path_and_query, size, chunk, range_bytes);
+}
+
+int OrcaPrinterAgent::delete_printer_file(const std::string& dev_id, PrinterFileRoot root, const std::string& path,
+                                          PrinterFileDeleteFn callback)
+{
+    const nlohmann::json fields{{"root", root_name(root)}, {"path", path}};
+    const int result = dispatch_file_command(dev_id, "file delete", "delete", fields, {true, "/files/delete", fields.dump()},
+                                             [callback](std::optional<nlohmann::json> answer) {
+                                                 if (callback)
+                                                     callback(answer ? BAMBU_NETWORK_SUCCESS : BAMBU_NETWORK_ERR_CONNECTION_TO_SERVER_FAILED);
+                                             });
+    if (result != BAMBU_NETWORK_SUCCESS && callback)
+        callback(result);
+    return result;
+}
+
 int OrcaPrinterAgent::get_printer_file_metadata(const std::string& dev_id, const std::string& path, PrinterFileMetadataFn callback)
 {
-    return send_files_request(
-        dev_id, "metadata", nlohmann::json{{"root", "gcodes"}, {"path", path}},
-        [callback = std::move(callback)](int result, const std::string& payload) mutable {
-            if (!callback)
-                return;
-            callback(result, result == BAMBU_NETWORK_SUCCESS ? parse_files_metadata_reply(payload) : PrinterFileMetadata{});
-        });
+    const nlohmann::json fields{{"root", "gcodes"}, {"path", path}};
+    const int result = dispatch_file_command(dev_id, "file metadata", "metadata", fields,
+                                             {false, "/files/metadata?" + gcodes_query(path), {}},
+                                             [callback](std::optional<nlohmann::json> answer) {
+                                                 PrinterFileMetadata meta;
+                                                 const bool          ok = answer && parse_files_metadata_answer(*answer, meta);
+                                                 if (answer && !ok)
+                                                     BOOST_LOG_TRIVIAL(warning) << "OrcaPrinterAgent: malformed file metadata answer";
+                                                 if (callback)
+                                                     callback(ok ? BAMBU_NETWORK_SUCCESS : BAMBU_NETWORK_ERR_CONNECTION_TO_SERVER_FAILED, meta);
+                                             });
+    if (result != BAMBU_NETWORK_SUCCESS && callback)
+        callback(result, {});
+    return result;
+}
+
+PrinterFileChange OrcaPrinterAgent::read_file_change_reply(const std::optional<nlohmann::json>& reply)
+{
+    PrinterFileChange change;
+    change.result = BAMBU_NETWORK_ERR_CONNECTION_TO_SERVER_FAILED;
+    if (!reply || !reply->is_object())
+        return change;
+    const auto result_it = reply->find("result");
+    if (result_it == reply->end() || !result_it->is_number_integer())
+        return change;
+    change.answered = true;
+    change.result   = result_it->get<int>();
+    if (change.result != 0)
+        change.reason = json_string(*reply, "reason");
+    return change;
+}
+
+int OrcaPrinterAgent::dispatch_file_change(const std::string& dev_id, const char* what, const std::string& command,
+                                           const nlohmann::json& fields, PrinterFileChangeFn callback)
+{
+    QueueOnMainFn queue;
+    bool          lan_live = false;
+    {
+        std::lock_guard<std::mutex> lock(state_mutex);
+        lan_live = m_current_connection == LAN && m_lan_dev_id == dev_id;
+        queue    = queue_on_main_fn;
+    }
+    std::string sequence_id;
+    const int   result = lan_live ? send_file_command(dev_id, command, fields, sequence_id) : ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
+    if (result != BAMBU_NETWORK_SUCCESS) {
+        BOOST_LOG_TRIVIAL(warning) << "OrcaPrinterAgent: " << what << " not sent dev_id=" << dev_id << " result=" << result;
+        if (callback) {
+            PrinterFileChange change;
+            change.result = result;
+            callback(change);
+        }
+        return result;
+    }
+    std::thread([replies = m_file_replies, sequence_id, what, queue, callback = std::move(callback)]() {
+        const PrinterFileChange change = read_file_change_reply(replies->wait(sequence_id, FILE_COMMAND_REPLY_TIMEOUT));
+        BOOST_LOG_TRIVIAL(info) << "OrcaPrinterAgent: " << what << " answered=" << change.answered << " result=" << change.result
+                                << " reason=" << change.reason;
+        if (!callback)
+            return;
+        if (queue)
+            queue([callback, change]() { callback(change); });
+        else
+            callback(change);
+    }).detach();
+    return BAMBU_NETWORK_SUCCESS;
+}
+
+int OrcaPrinterAgent::move_printer_file(const std::string& dev_id, const std::string& path, const std::string& to, PrinterFileChangeFn callback)
+{
+    return dispatch_file_change(dev_id, "file move", "move", {{"root", "gcodes"}, {"path", path}, {"to", to}}, std::move(callback));
+}
+
+int OrcaPrinterAgent::make_printer_directory(const std::string& dev_id, const std::string& path, PrinterFileChangeFn callback)
+{
+    return dispatch_file_change(dev_id, "directory make", "mkdir", {{"root", "gcodes"}, {"path", path}}, std::move(callback));
+}
+
+int OrcaPrinterAgent::remove_printer_directory(const std::string& dev_id, const std::string& path, PrinterFileChangeFn callback)
+{
+    return dispatch_file_change(dev_id, "directory remove", "rmdir", {{"root", "gcodes"}, {"path", path}}, std::move(callback));
 }
 
 // Upload the sliced G-code, then start it: the LAN "print now" path.
@@ -2694,17 +2953,21 @@ nlohmann::json OrcaPrinterAgent::build_filament_mapping(const std::string& ams_m
         if (ams_id == 255 && slot_id == 255)
             continue;
 
-        mapping.push_back({{"filament_index", static_cast<int>(i)}, {"ams_id", ams_id}, {"slot_id", slot_id}});
+        nlohmann::json item = {{"filament_index", static_cast<int>(i)}, {"ams_id", ams_id}, {"slot_id", slot_id}};
+        // The tool that prints the filament, which the send dialog writes for an OPCP printer; the
+        // printer refuses an entry whose slot cannot reach it.
+        if (const auto tool_it = entry.find("extruder_id"); tool_it != entry.end() && tool_it->is_number_integer() &&
+            tool_it->get<int>() >= 0 && tool_it->get<int>() <= 14)
+            item["extruder_id"] = tool_it->get<int>();
+        mapping.push_back(std::move(item));
     }
     return mapping;
 }
 
-// Pure builder for the print.gcode_file payload: the base command plus, only
-// when non-empty, the filament_mapping array. An empty mapping leaves the
-// payload byte-identical to today's unmapped command.
 nlohmann::json OrcaPrinterAgent::build_gcode_file_payload(const std::string& sequence_id,
                                                           const std::string& target,
-                                                          const nlohmann::json& filament_mapping)
+                                                          const nlohmann::json& filament_mapping,
+                                                          const nlohmann::json& job_options)
 {
     nlohmann::json j;
     j["print"]["command"]     = "gcode_file";
@@ -2712,7 +2975,47 @@ nlohmann::json OrcaPrinterAgent::build_gcode_file_payload(const std::string& seq
     j["print"]["param"]       = target;
     if (filament_mapping.is_array() && !filament_mapping.empty())
         j["print"]["filament_mapping"] = filament_mapping;
+    if (job_options.is_object())
+        j["print"].update(job_options);
     return j;
+}
+
+nlohmann::json OrcaPrinterAgent::build_project_file_payload(const std::string& sequence_id, const std::string& file, int plate,
+                                                            const nlohmann::json& filament_mapping, const nlohmann::json& job_options)
+{
+    nlohmann::json j;
+    j["print"]["command"]     = "project_file";
+    j["print"]["sequence_id"] = sequence_id;
+    j["print"]["param"]       = "Metadata/plate_" + std::to_string(plate) + ".gcode";
+    j["print"]["file"]        = file;
+    if (filament_mapping.is_array() && !filament_mapping.empty())
+        j["print"]["filament_mapping"] = filament_mapping;
+    if (job_options.is_object())
+        j["print"].update(job_options);
+    return j;
+}
+
+// A print from the send dialog carries the options the dialog showed, each while the manifest offers it at
+// that value; the dialog marks a calibration it did not show -1. A print started elsewhere, such as from the
+// Storage tab, has no print_type and carries none, so the printer prints by its own settings (OPCP 07, Job
+// options).
+nlohmann::json OrcaPrinterAgent::job_options(const std::string& dev_id, const PrintParams& params) const
+{
+    nlohmann::json options = nlohmann::json::object();
+    if (params.print_type.empty())
+        return options;
+    read_capabilities(dev_id, [&params, &options](const OrcaDeviceCapabilities& capabilities) {
+        if (capabilities.timelapse)
+            options["timelapse"] = params.task_record_timelapse;
+        auto level = [&options](const char* field, int value, int offered) {
+            if (value >= 0 && value <= offered)
+                options[field] = value;
+        };
+        level("auto_bed_leveling", params.auto_bed_leveling, capabilities.bed_leveling);
+        level("extrude_cali_flag", params.auto_flow_cali, capabilities.pa_calibration);
+        level("nozzle_offset_cali", params.auto_offset_cali, capabilities.nozzle_offset_calibration);
+    });
+    return options;
 }
 
 bool OrcaPrinterAgent::wait_for_lan_session(const std::string& dev_id, std::chrono::seconds limit, OnUpdateStatusFn update_fn,
@@ -2744,10 +3047,15 @@ bool OrcaPrinterAgent::wait_for_lan_session(const std::string& dev_id, std::chro
     }
 }
 
-// Start a file that already lives on the printer by publishing the canonical
-// OPCP print.gcode_file command to device/<dev_id>/request. The acknowledgement
-// and lifecycle progress arrive asynchronously as print.push_status on the
-// report topic, which the GUI already consumes.
+std::string OrcaPrinterAgent::stored_file_name(const PrintParams& params) const
+{
+    return remote_job_name(params);
+}
+
+// Starts a file that lives on the printer: one plate of a sliced project with print.project_file, or a
+// plain G-code with print.gcode_file, the legacy form (OPCP 07, Starting a print). The acknowledgement
+// and the job's progress arrive as print.push_status, which the GUI already reads.
+
 int OrcaPrinterAgent::start_sdcard_print(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn)
 {
     if (params.dev_id.empty()) {
@@ -2760,7 +3068,7 @@ int OrcaPrinterAgent::start_sdcard_print(PrintParams params, OnUpdateStatusFn up
     // dst_file, when set, names a file already on the printer (print-from-SD flow);
     // otherwise start what start_send_gcode_to_sdcard just uploaded to `gcodes`.
     // Keep the gcodes-relative path with subfolders preserved, minus a leading '/'.
-    std::string target = params.dst_file.empty() ? remote_gcode_name(params) : params.dst_file;
+    std::string target = params.dst_file.empty() ? remote_job_name(params) : params.dst_file;
     if (!target.empty() && target.front() == '/')
         target.erase(target.begin());
 
@@ -2777,7 +3085,13 @@ int OrcaPrinterAgent::start_sdcard_print(PrintParams params, OnUpdateStatusFn up
         BOOST_LOG_TRIVIAL(info) << "OrcaPrinterAgent: start_sdcard_print emitting filament_mapping entries=" << filament_mapping.size();
     }
 
-    nlohmann::json j = build_gcode_file_payload(next_command_sequence_id(), target, filament_mapping);
+    // A project names its plate by the plate's own number, which the exported archive keeps; a stored
+    // project without one prints its first plate.
+    const int            plate   = params.plate_index > 0 ? params.plate_index : 1;
+    const nlohmann::json options = job_options(params.dev_id, params);
+    nlohmann::json       j       = boost::iends_with(target, ".gcode.3mf") ?
+                                       build_project_file_payload(next_command_sequence_id(), target, plate, filament_mapping, options) :
+                                       build_gcode_file_payload(next_command_sequence_id(), target, filament_mapping, options);
 
     if (update_fn)
         update_fn(PrintingStageSending, 0, "Starting print...");

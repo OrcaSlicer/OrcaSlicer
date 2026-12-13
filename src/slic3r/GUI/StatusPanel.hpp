@@ -42,6 +42,8 @@
 #include <wx/webrequest.h>
 #include <memory>
 #include <wx/webview.h>
+#include <wx/dialog.h>
+#include <wx/weakref.h>
 #include "MediaPlayCtrl.h"
 #include "WebMediaController.hpp"
 #include "AMSSetting.hpp"
@@ -514,6 +516,8 @@ protected:
 
     Label *  m_staticText_control;
     ImageSwitchButton *m_switch_lamp;
+    // The separator before the lamp switch, hidden with it.
+    StaticLine        *m_lamp_separator = nullptr;
     int               m_switch_lamp_timeout{0};
     ImageSwitchButton *m_switch_speed;
 
@@ -602,10 +606,16 @@ protected:
     Button*         m_options_btn;
     Button*         m_safety_btn;
     Button*         m_calibration_btn;
+    // An OPCP printer's emergency stop and G-code console in the Control header, and its motors-off
+    // button under the axis controls; hidden for every other printer.
+    Button*         m_emergency_stop_btn{nullptr};
+    Button*         m_console_btn{nullptr};
+    Button*         m_motors_off_btn{nullptr};
     StepIndicator*  m_calibration_flow;
 
     wxPanel *       m_machine_ctrl_panel;
     wxPanel *       m_scale_panel;
+    Label*          m_title_filament_loading{nullptr};
     wxStaticBitmap* m_img_filament_loading;
     PrintingTaskPanel *       m_project_task_panel;
 
@@ -614,6 +624,9 @@ protected:
 
     Button *m_button_retry {nullptr};
     Button *m_fila_change_abort {nullptr}; // Orca: filament-change Stop button
+    // Confirms that the filament comes out of the nozzle, while an OPCP printer waits for it at
+    // ams_status sub 0x06 (OPCP 06, print.ams_control).
+    Button *m_fila_change_done {nullptr};
     StaticBox* m_filament_load_box;
 
     // Virtual event handlers, override them in your derived class
@@ -711,6 +724,8 @@ protected:
     SecondaryCheckDialog* sdcard_hint_dlg = nullptr;
 
     FanControlPopupNew* m_fan_control_popup{nullptr};
+    // The open G-code console (GcodeConsoleDialog), which closes itself when another printer is selected.
+    wxWeakRef<wxDialog> m_console;
 
     ExtrusionCalibration *m_extrusion_cali_dlg{nullptr};
     PartSkipDialog       *m_partskip_dlg{nullptr};
@@ -760,9 +775,13 @@ protected:
     void on_print_error_clean(wxCommandEvent &event);
     void error_info_reset();
     void show_recenter_dialog();
+    static bool is_homing(const MachineObject* obj);
+    void update_home_state(MachineObject* obj);
+    std::string m_last_home_state;
 
     /* axis control */
     bool check_axis_z_at_home(MachineObject* obj);
+    void axis_ctrl_z(float distance);
     void on_axis_ctrl_xy(wxCommandEvent &event);
     void on_axis_ctrl_z_up_10(wxCommandEvent &event);
     void on_axis_ctrl_z_up_1(wxCommandEvent &event);
@@ -818,6 +837,13 @@ protected:
 
 
     void on_show_parts_options(wxCommandEvent& event);
+    /* OPCP printer controls */
+    void on_emergency_stop(wxCommandEvent& event);
+    void on_motors_off(wxCommandEvent& event);
+    void on_show_console(wxCommandEvent& event);
+    // Shows an OPCP printer's own controls while it offers their commands (MachineObject::offers_command())
+    // and takes motors off while no job holds them.
+    void update_opcp_controls(MachineObject* obj);
     /* print options */
     void on_show_print_options(wxCommandEvent &event);
     /* safety options */
@@ -842,6 +868,8 @@ protected:
     void update_misc_ctrl(MachineObject *obj);
     void update_ams(MachineObject* obj);
     void update_rack(MachineObject* obj);
+    // Draws each tool's filament road from the slot that feeds it, or clears it when the tool is empty.
+    void update_tool_roads(MachineObject* obj);
     void update_filament_loading_panel(MachineObject* obj);
 
     void update_extruder_status(MachineObject* obj);

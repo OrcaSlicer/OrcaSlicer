@@ -4,6 +4,7 @@
 #include "GUI_App.hpp"
 #include "slic3r/Utils/NetworkAgent.hpp"
 #include "MsgDialog.hpp"
+#include "format.hpp"
 #include "CalibrationWizardPage.hpp"
 #include "../../libslic3r/calib.hpp"
 #include "Tabbook.hpp"
@@ -30,6 +31,7 @@
 #include "slic3r/GUI/CalibrationWizardStartPage.hpp"
 #include "slic3r/GUI/CalibrationWizardCaliPage.hpp"
 #include "slic3r/GUI/CalibrationWizardSavePage.hpp"
+#include "slic3r/GUI/AmsMappingPopup.hpp"
 #include "slic3r/GUI/DeviceCore/DevCalib.h"
 #include "slic3r/GUI/DeviceCore/DevDefs.h"
 #include <wx/arrstr.h>
@@ -739,7 +741,9 @@ void PressureAdvanceWizard::on_cali_start()
 
     //std::string error_message;
     wxString wx_err_string;
-    if (m_cali_method == CalibrationMethod::CALI_METHOD_AUTO && curr_obj->get_printer_series() == PrinterSeries::SERIES_X1) {
+    // An X1-series printer and an OPCP printer run the automatic calibration themselves on
+    // print.extrusion_cali (OPCP 05, print.extrusion_cali).
+    if (m_cali_method == CalibrationMethod::CALI_METHOD_AUTO && (curr_obj->get_printer_series() == PrinterSeries::SERIES_X1 || curr_obj->is_opcp())) {
         X1CCalibInfos calib_infos;
         for (auto &item : selected_filaments) {
             int   nozzle_temp          = -1;
@@ -991,6 +995,39 @@ void PressureAdvanceWizard::on_cali_save()
             return;
         }
 
+        if (curr_obj->is_opcp() && m_cali_method == CalibrationMethod::CALI_METHOD_AUTO) {
+            // An OPCP printer's own calibration reports a result per slot. A printer that keeps a table
+            // (cali_version) stores them; one that does not stores none, so the user is given the values
+            // to set at the printer (OPCP 05, Calibration).
+            std::vector<PACalibResult> new_pa_cali_results;
+            auto save_page = static_cast<CalibrationPASavePage*>(save_step->page);
+            if (!save_page->get_auto_result(new_pa_cali_results))
+                return;
+            if (save_page->is_all_failed()) {
+                MessageDialog msg_dlg(nullptr, _L("The failed test result has been dropped."), wxEmptyString, wxOK);
+                msg_dlg.ShowModal();
+            } else if (curr_obj->cali_version >= 0) {
+                if (!can_save_cali_result(new_pa_cali_results))
+                    return;
+                CalibUtils::set_PA_calib_result(new_pa_cali_results, true);
+                MessageDialog msg_dlg(nullptr, _L("Flow Dynamics Calibration result has been saved to the printer."), wxEmptyString, wxOK);
+                msg_dlg.ShowModal();
+            } else {
+                wxString values;
+                for (const PACalibResult& result : new_pa_cali_results)
+                    values += (values.empty() ? "" : "\n") + mapping_tray_label(curr_obj, result.tray_id) + ": " + wxString::Format("%.3f", result.k_value);
+                // TRN %1% lists each calibrated slot with the pressure advance factor K found for it, one per line, such as "A1: 0.025".
+                MessageDialog msg_dlg(nullptr,
+                                      format_wxstr(_L("This printer does not store Flow Dynamics Calibration results. Set these pressure advance values in the printer's own settings:\n%1%"),
+                                                   values),
+                                      wxEmptyString, wxOK);
+                msg_dlg.ShowModal();
+            }
+            back_preset_info(curr_obj, true);
+            show_step(start_step);
+            return;
+        }
+
         if (curr_obj->get_printer_series() == PrinterSeries::SERIES_X1) {
             if (m_cali_method == CalibrationMethod::CALI_METHOD_AUTO || m_cali_method == CalibrationMethod::CALI_METHOD_NEW_AUTO) {
                 std::vector<PACalibResult> new_pa_cali_results;
@@ -1035,6 +1072,24 @@ void PressureAdvanceWizard::on_cali_save()
                     return;
 
                 CalibUtils::set_PA_calib_result({new_pa_cali_result}, false);
+            } else if (curr_obj->is_opcp()) {
+                // An OPCP printer that reports no cali_version keeps no table and takes no single-slot
+                // result (OPCP 05, Calibration), so the user is given the value to set on the printer.
+                auto  save_page   = static_cast<CalibrationPASavePage *>(save_step->page);
+                float new_k_value = 0.0f;
+                float new_n_value = 0.0f;
+                if (!save_page->get_p1p_result(&new_k_value, &new_n_value)) {
+                    return;
+                }
+                // TRN %1% is the pressure advance factor K the calibration found, such as 0.025.
+                MessageDialog msg_dlg(nullptr,
+                                      format_wxstr(_L("This printer does not store Flow Dynamics Calibration results. Set its pressure advance to %1% in the printer's own settings."),
+                                                   wxString::Format("%.3f", new_k_value)),
+                                      wxEmptyString, wxOK);
+                msg_dlg.ShowModal();
+                back_preset_info(curr_obj, true);
+                show_step(start_step);
+                return;
             } else {
                 auto  save_page   = static_cast<CalibrationPASavePage *>(save_step->page);
                 float new_k_value = 0.0f;

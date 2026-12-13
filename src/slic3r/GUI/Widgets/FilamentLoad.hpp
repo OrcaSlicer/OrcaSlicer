@@ -57,6 +57,10 @@ public:
     void ShowFilamentTip(bool hasams = true);
 
     void SetupSteps(MachineObject* obj_, bool is_extrusion_exist);
+    // Shows the step an OPCP printer's ams_status sub names, on the page of the change that runs:
+    // 0x09 keeps the step shown last, and anything but 0x02 to 0x09 is no step, which hides the panel
+    // and returns false (OPCP 04, Filament change progress).
+    bool SetOpcpStep(int sub, FilamentStepType f_type);
 
     void show_nofilament_mode(bool show);
     void updateID(int ams_id, int slot_id) { m_ams_id = ams_id; m_slot_id = slot_id; };
@@ -65,6 +69,13 @@ public:
     void set_min_size(const wxSize& minSize);
     void set_max_size(const wxSize& maxSize);
     void set_background_color(const wxColour& colour);
+
+private:
+    // An OPCP printer's steps, from its ams.cfs or, while it sends none, the steps each kind of
+    // change runs, labelled with their OPCP meanings.
+    void SetupOpcpSteps(MachineObject* obj_, bool has_fila_to_switch);
+    // The label of the step an OPCP sub code names; empty for a code that names none.
+    wxString OpcpStepLabel(int sub);
 };
 
 }}

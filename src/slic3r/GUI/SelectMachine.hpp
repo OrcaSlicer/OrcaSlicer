@@ -375,6 +375,8 @@ private:
     int                                 m_timelapse_check_elapsed_ms { 0 };
     int                                 m_timelapse_check_interval_ms { 100 };
     int                                 m_timelapse_total_layer { 0 };
+    // Set while the print waits for an OPCP printer to delete its oldest timelapse videos.
+    bool                                m_timelapse_waiting_delete { false };
 
     std::vector<POItem> ops_auto;
     std::vector<POItem> ops_no_auto;
@@ -558,6 +560,8 @@ public:
     void configure_nozzle_selector(size_t nozzle_count);
     void update_nozzle_filter();
     const std::vector<int>& nozzle_display_map() const;
+    // The device tool of each logical tool of the print being sent (device_tool_map).
+    std::vector<int> print_device_tool_map() const;
     std::optional<int> manual_mapping_tool(MachineObject* obj, int filament_id) const;
     bool validate_manual_mapping(MachineObject* obj, int filament_id, int tray_id, int ams_id, int slot_id) const;
     void advance_manual_mapping_generation();
@@ -650,6 +654,7 @@ private:
     void on_timelapse_storage_check_timer(wxTimerEvent& event);
     void on_timelapse_storage_check_result();
     void show_timelapse_storage_dialog(MachineObject* obj);
+    void ask_to_free_opcp_timelapse_storage(MachineObject* obj);
     void navigate_to_timelapse_page();
 
     // save and restore from config

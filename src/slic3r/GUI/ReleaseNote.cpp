@@ -1732,9 +1732,8 @@ InputIpAddressDialog::InputIpAddressDialog(wxWindow *parent)
 
     switch_input_panel(0);
 
-    SetSizer(m_sizer_body);
+    SetSizerAndFit(m_sizer_body);
     Layout();
-    Fit();
 
     CentreOnParent(wxBOTH);
     Move(wxPoint(GetScreenPosition().x, GetScreenPosition().y - FromDIP(50)));
@@ -1761,9 +1760,16 @@ InputIpAddressDialog::InputIpAddressDialog(wxWindow *parent)
         int mode = e.GetInt();
         update_test_msg(wxEmptyString, true);
         switch_input_panel(mode);
-        Layout();
-        Fit();
+        fit_to_content();
     });
+}
+
+// Its minimum and size follow the messages and inputs shown, which wrap: Fit() alone keeps a size measured
+// before GTK knows its fonts, which cut the Connect button off.
+void InputIpAddressDialog::fit_to_content()
+{
+    GetSizer()->SetSizeHints(this);
+    Layout();
 }
 
 void InputIpAddressDialog::clamp_to_work_area()
@@ -1839,8 +1845,7 @@ void InputIpAddressDialog::set_machine_obj(MachineObject* obj)
     wxCommandEvent dummy;
     on_text(dummy); // same button state as after user input
 
-    Layout();
-    Fit();
+    fit_to_content();
 }
 
 void InputIpAddressDialog::update_test_msg(wxString msg,bool connected)
@@ -1870,8 +1875,7 @@ void InputIpAddressDialog::update_test_msg(wxString msg,bool connected)
          }
     }
 
-    Layout();
-    Fit();
+    fit_to_content();
 }
 
 bool InputIpAddressDialog::isValidEndpoint(std::string endpoint)
@@ -1930,8 +1934,7 @@ void InputIpAddressDialog::on_ok(wxMouseEvent& evt)
     m_button_ok->Enable(false);
 
     Refresh();
-    Layout();
-    Fit();
+    fit_to_content();
 
     if (wxGetApp().preset_bundle) {
         auto& config = wxGetApp().preset_bundle->printers.get_edited_preset().config;
@@ -1944,8 +1947,11 @@ void InputIpAddressDialog::on_ok(wxMouseEvent& evt)
     }
     std::string str_ca_file = is_bbl_agent() ? into_u8(m_input_cafile->GetValue().Strip(wxString::both)) : std::string();
 
+    // The click arrives in this dialog's own modal loop, which its self-close must be the one to end.
+    m_modal_loop = wxEventLoopBase::GetActive();
+    m_added_dev_id.clear();
     token_.reset(this, nop_deleter);
-    m_thread = new boost::thread(boost::bind(&InputIpAddressDialog::workerThreadFunc, this, str_ip, str_access_code, str_sn, str_model_id, str_name, str_ca_file, current_input_index == 0));
+    m_thread = new boost::thread(boost::bind(&InputIpAddressDialog::workerThreadFunc, this, str_ip, str_access_code, str_sn, str_model_id, str_name, str_ca_file, current_input_index == 0, is_bbl_agent()));
 }
 
 // Bambu printers check certificates in the network plug-in and keep their CA per device; other
@@ -1989,8 +1995,7 @@ void InputIpAddressDialog::on_send_retry()
     m_img_step3->Hide();
     m_tip4->Hide();
     m_trouble_shoot->Hide();
-    Layout();
-    Fit();
+    fit_to_content();
     wxString ip              = m_input_ip->GetTextCtrl()->GetValue();
     wxString str_access_code = m_input_access_code->GetTextCtrl()->GetValue();
     if (str_access_code.IsEmpty())
@@ -2082,8 +2087,7 @@ void InputIpAddressDialog::update_test_msg_event(wxCommandEvent& evt)
     wxString text = evt.GetString();
     bool beconnect = evt.GetInt();
     update_test_msg(text, beconnect);
-    Layout();
-    Fit();
+    fit_to_content();
 }
 
 void InputIpAddressDialog::post_update_test_msg(std::weak_ptr<InputIpAddressDialog> w,wxString text, bool beconnect)
@@ -2097,7 +2101,7 @@ void InputIpAddressDialog::post_update_test_msg(std::weak_ptr<InputIpAddressDial
     wxPostEvent(this, event);
 }
 
-void InputIpAddressDialog::workerThreadFunc(std::string str_ip, std::string str_access_code, std::string sn, std::string model_id, std::string name, std::string ca_file, bool auto_detect)
+void InputIpAddressDialog::workerThreadFunc(std::string str_ip, std::string str_access_code, std::string sn, std::string model_id, std::string name, std::string ca_file, bool auto_detect, [[maybe_unused]] bool bbl_agent)
 {
     std::weak_ptr<InputIpAddressDialog> w = std::weak_ptr<InputIpAddressDialog>(token_);
 
@@ -2106,13 +2110,14 @@ void InputIpAddressDialog::workerThreadFunc(std::string str_ip, std::string str_
     detectResult detectData;
     auto result = -1;
     if (auto_detect) {
-
 #ifdef __APPLE__
-        result = -3;
+        // Bambu's network plugin cannot find a printer by its address on macOS, so the dialog asks
+        // for the serial number and model instead. Other agents identify the printer at the address.
+        const bool detect = !bbl_agent;
 #else
-        result = wxGetApp().getAgent()->bind_detect(str_ip, "secure", detectData);
+        const bool detect = true;
 #endif
-
+        result = detect ? wxGetApp().getAgent()->bind_detect(str_ip, "secure", detectData) : -3;
     } else {
         result = 0;
         detectData.model_id = model_id;
@@ -2172,6 +2177,7 @@ void InputIpAddressDialog::workerThreadFunc(std::string str_ip, std::string str_
         if (m_obj) {
             m_obj->set_ca_file(ca_file, false); // saved together with the access code below
             m_obj->set_access_code(str_access_code);
+            m_added_dev_id = m_obj->get_dev_id();
             wxGetApp().getDeviceManager()->set_selected_machine(m_obj->get_dev_id());
         } else {
             BOOST_LOG_TRIVIAL(warning) << "IP bind dialog: device insertion returned no object";
@@ -2197,11 +2203,24 @@ void InputIpAddressDialog::workerThreadFunc(std::string str_ip, std::string str_
 void InputIpAddressDialog::OnTimer(wxTimerEvent& event) {
     if (closeCount > 0) {
         closeCount--;
+        return;
     }
-    else {
-        closeTimer->Stop();
-        EndModal(wxID_CLOSE);
+    // A message over this dialog, such as the printer's refusal of the access code, runs a modal loop of
+    // its own, and ending this dialog under it would leave this dialog's loop running hidden: the close
+    // waits until that message is answered.
+    if (m_modal_loop && wxEventLoopBase::GetActive() != m_modal_loop)
+        return;
+    closeTimer->Stop();
+    // A failed connection deselects the printer the dialog added: the dialog goes back to its form, so the
+    // address or access code can be corrected.
+    DeviceManager* dev      = wxGetApp().getDeviceManager();
+    MachineObject* selected = dev ? dev->get_selected_machine() : nullptr;
+    if (!m_added_dev_id.empty() && (!selected || selected->get_dev_id() != m_added_dev_id)) {
+        update_test_msg(wxEmptyString, true);
+        update_test_msg(_L("Connection failed, please double check IP and Access Code"), false);
+        return;
     }
+    EndModal(wxID_CLOSE);
 }
 
 void InputIpAddressDialog::check_ip_address_failed(int result)
@@ -2214,7 +2233,7 @@ void InputIpAddressDialog::check_ip_address_failed(int result)
 void InputIpAddressDialog::on_check_ip_address_failed(wxCommandEvent& evt)
 {
     m_result = evt.GetInt();
-    if (m_result == -2) {
+    if (m_result == -2 || m_result == ORCA_NETWORK_ERR_UPLOAD_ACCESS_CODE) {
         update_test_msg(_L("Connection failed, please double check IP and Access Code"), false);
     }
     else {
@@ -2225,8 +2244,7 @@ void InputIpAddressDialog::on_check_ip_address_failed(wxCommandEvent& evt)
             update_test_msg(_L("Connection failed! Please refer to the wiki page."), false);
         }
 
-        Layout();
-        Fit();
+        fit_to_content();
     }
 
     m_button_ok->Enable(true);
@@ -2271,6 +2289,7 @@ InputIpAddressDialog::~InputIpAddressDialog()
 void InputIpAddressDialog::on_dpi_changed(const wxRect& suggested_rect)
 {
     m_button_cafile->Rescale();
+    fit_to_content();
 }
 
 

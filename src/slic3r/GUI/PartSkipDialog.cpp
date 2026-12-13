@@ -26,6 +26,9 @@
 #include <boost/smart_ptr/weak_ptr.hpp>
 #include <boost/algorithm/string/predicate.hpp>
 #include "slic3r/GUI/PartSkipCommon.hpp"
+#include "slic3r/Utils/IPrinterAgent.hpp"
+#include <boost/nowide/fstream.hpp>
+#include <boost/system/error_code.hpp>
 #include <iterator>
 #include <wx/panel.h>
 #include <wx/bitmap.h>
@@ -433,6 +436,10 @@ void PartSkipDialog::DownloadPartsFile()
     m_target_paths.push_back("Metadata/model_settings.config");
     m_target_paths.push_back("Metadata/slice_info.config");
 
+    if (m_obj && m_obj->is_opcp()) {
+        DownloadOpcpPartsFile();
+        return;
+    }
     if (!is_local_file_existed(m_local_paths)) {
         if (!m_file_sys) {
             m_file_sys = boost::make_shared<PrinterFileSystem>();
@@ -450,6 +457,64 @@ void PartSkipDialog::DownloadPartsFile()
         BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << "part skip: local parts info file is existed.";
     }
 }
+void PartSkipDialog::DownloadOpcpPartsFile()
+{
+    // A new job may run from another project, so nothing is kept from an earlier read.
+    for (const std::string &path : m_local_paths) {
+        boost::system::error_code ec;
+        boost::filesystem::remove(path, ec);
+    }
+    NetworkAgent *agent = wxGetApp().getAgent();
+    if (!agent) {
+        OnPartsFilesRead(false);
+        return;
+    }
+    auto read  = std::make_shared<int>(0);
+    m_opcp_read = read;
+    std::weak_ptr<int> current = read;
+    const std::string  dev_id  = m_obj->get_dev_id();
+
+    // Writes a file the printer sent to `path`, whether it could.
+    const auto write = [](const std::string &path, const std::string &bytes) {
+        boost::nowide::ofstream out(path, std::ios::binary | std::ios::trunc);
+        out.write(bytes.data(), std::streamsize(bytes.size()));
+        out.close();
+        return !out.fail();
+    };
+    // The plate's slice info, which names the objects, then its pick picture, which a project may lack: the
+    // objects are then picked from the list alone. The agent answers each on the main thread, by when the
+    // dialog may have started another read or gone; a request it cannot send it answers at once.
+    const auto read_pick = [this, current, agent, dev_id, write]() {
+        agent->read_project_file(dev_id, m_target_paths[0], [this, current, write](int result, std::string bytes) {
+            if (current.expired())
+                return;
+            if (result == BAMBU_NETWORK_SUCCESS)
+                write(m_local_paths[0], bytes);
+            OnPartsFilesRead(true);
+        });
+    };
+    if (agent->read_project_file(dev_id, m_target_paths[2], [this, current, write, read_pick](int result, std::string bytes) {
+            if (current.expired())
+                return;
+            if (result == BAMBU_NETWORK_SUCCESS && write(m_local_paths[2], bytes))
+                read_pick();
+            else
+                OnPartsFilesRead(false);
+        }) != BAMBU_NETWORK_SUCCESS)
+        OnPartsFilesRead(false);
+}
+
+void PartSkipDialog::OnPartsFilesRead(bool ok)
+{
+    m_loading_icon->Stop();
+    if (ok) {
+        InitDialogUI();
+        SetSimplebookPage(2);
+    } else {
+        SetSimplebookPage(1);
+    }
+}
+
 // actor
 void PartSkipDialog::fetchUrl(boost::weak_ptr<PrinterFileSystem> wfs)
 {

@@ -9,10 +9,16 @@
 // -70xx is free: the vendor occupies -1..-25 and -10xx through -60xx.
 #define ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED -7010 // no translation exists for this command
 #define ORCA_NETWORK_ERR_CAP_NOT_AVAILABLE -7020 // a translation exists; this printer lacks the capability
+// An upload the printer refused (OPCP 07, Uploading a file), each a cause the user can act on.
+#define ORCA_NETWORK_ERR_UPLOAD_ACCESS_CODE -7030 // the access code is missing or wrong
+#define ORCA_NETWORK_ERR_UPLOAD_PRINTER_BUSY -7040 // a job is loaded
+#define ORCA_NETWORK_ERR_UPLOAD_TOO_LARGE -7050 // larger than the printer accepts
+#define ORCA_NETWORK_ERR_UPLOAD_NO_ROOM -7060 // not enough free storage
 #include <string>
 #include <memory>
 #include <vector>
 #include <functional>
+#include <cstddef>
 #include <cstdint>
 #include <cmath>
 #include <nlohmann/json.hpp>
@@ -80,11 +86,16 @@ enum class CameraStreamMode {
     http_snapshot // HTTP endpoint returning one image per request
 };
 
+// The printer storage a file call reads: the G-code files the printer prints from, or the timelapse
+// videos it records, which a client only reads and saves (OPCP 07, Timelapse).
+enum class PrinterFileRoot { GCodes, Timelapse };
+
 struct PrinterFileEntry {
-    std::string   path;      // gcodes-root-relative, e.g. "sub/foo.gcode"
+    std::string   path;      // relative to its root, e.g. "sub/foo.gcode"
     std::string   name;      // basename for display
     std::uint64_t size = 0;  // bytes
     std::int64_t  modified = 0; // unix seconds
+    bool          is_dir = false; // a directory of the listed one, which a listing of its path shows
 };
 
 // Moonraker per-file metadata: print time and filament usage. Missing fields are 0.
@@ -92,21 +103,48 @@ struct PrinterFileMetadata {
     int    estimated_time = 0;   // seconds
     double filament_total = 0;   // millimetres
     double filament_weight = 0;  // grams
+    // The plates a sliced project holds G-code for, the N of each Metadata/plate_<N>.gcode, ascending;
+    // empty for a plain G-code (OPCP 07, File metadata).
+    std::vector<int> plates;
 };
 
-// Async listing of the printer's G-code files. The return value reports whether
-// the request was dispatched; `callback` is invoked once with the result.
-using PrinterFileListFn = std::function<void(int result, std::vector<PrinterFileEntry> files)>;
+// Async listing of one page of a directory of the printer's roots: its files and the directories in
+// it, newest first. The return value reports whether the request was dispatched; `callback` is invoked
+// once with the result, and with `truncated` set when entries after the page's last were left out,
+// which a request from an offset raised by the page's entries reads (OPCP 07, Listing a directory).
+using PrinterFileListFn = std::function<void(int result, std::vector<PrinterFileEntry> files, bool truncated)>;
 
-// Async fetch of one G-code file's embedded thumbnail. `image` is the raw image
-// bytes (empty when the file has no thumbnail); result reports dispatch/transfer.
+// Async fetch of one file's picture: a G-code file's embedded thumbnail, or the picture stored
+// beside a timelapse video. `image` is the raw image bytes (empty when the file has none);
+// result reports dispatch/transfer.
 using PrinterFileThumbnailFn = std::function<void(int result, std::string image)>;
+
+// One range of a printer file being read: its bytes from `offset`, in order. Called on the
+// transfer's own thread; returning false stops the read.
+using PrinterFileChunkFn = std::function<bool(std::uint64_t offset, std::string bytes)>;
+// The outcome of a read that started, invoked once on the transfer's own thread after its last
+// range. A read that cannot start reports its error as read_printer_file's result instead.
+using PrinterFileReadFn = std::function<void(int result)>;
 
 // Async deletion of one printer G-code file. `result` reports dispatch and outcome.
 using PrinterFileDeleteFn = std::function<void(int result)>;
 
 // Async fetch of one G-code file's Moonraker metadata. `meta` fields default to 0.
 using PrinterFileMetadataFn = std::function<void(int result, PrinterFileMetadata meta)>;
+
+// Async read of one file of the running job's project: its bytes, empty unless result is success.
+using PrinterProjectFileFn = std::function<void(int result, std::string bytes)>;
+
+// The answer to a command that changes the printer's storage: a move, or a directory made or removed
+// (OPCP 07, Deleting and moving files). `answered` says whether the printer replied; its `result` is
+// then 0 when it did the change, or its negative code with its `reason` when it refused. Without a
+// reply, `result` is the network error that stopped the command.
+struct PrinterFileChange {
+    bool        answered = false;
+    int         result   = 0;
+    std::string reason;
+};
+using PrinterFileChangeFn = std::function<void(PrinterFileChange change)>;
 
 // A Cloud relay error: the Cloud refused a command itself and the printer never received
 // it (`relay_code` is the Cloud's code, `command` the "<namespace>.<command>" it names).
@@ -157,11 +195,6 @@ public:
     // Legacy agents keep their existing behavior unless they override these.
     virtual bool supports_command(const std::string& /*dev_id*/, const std::string& /*command*/) const { return true; }
     virtual bool supports_feature(const std::string& /*dev_id*/, const std::string& /*feature*/) const { return false; }
-
-    // Whether this agent serializes AMS lane selection into print.gcode_file's
-    // per-print filament_mapping field. A dialect question, not a capability one:
-    // the no-AMS external-spool normalization runs before capabilities are known.
-    virtual bool uses_filament_mapping() const { return false; }
 
     // why: gcode is firmware dialect, not a waist concept - commands whose body is Bambu-dialect
     // gcode live on the agent that speaks it; the default is an honest refusal that MachineObject's
@@ -379,33 +412,46 @@ public:
     }
 
     /**
-     * List the printer's G-code files, delivered asynchronously via callback.
-     * Agents without a file listing report ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED.
+     * List the directory `path` of one of the printer's roots ("" for the root itself), newest first
+     * and from the `offset`-th entry, delivered asynchronously via callback. Agents without a file
+     * listing report ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED.
      */
-    virtual int list_printer_files(const std::string& dev_id, PrinterFileListFn callback)
+    virtual int list_printer_files(const std::string& dev_id, PrinterFileRoot root, const std::string& path, std::size_t offset,
+                                   PrinterFileListFn callback)
     {
-        (void) dev_id;
-        (void) callback;
+        (void) dev_id; (void) root; (void) path; (void) offset; (void) callback;
         return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
     }
 
     /**
-     * Fetch one G-code file's embedded thumbnail, delivered asynchronously via
-     * callback. Agents without thumbnail support report ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED.
+     * Fetch one file's picture, delivered asynchronously via callback. Agents without
+     * thumbnail support report ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED.
      */
-    virtual int get_printer_file_thumbnail(const std::string& dev_id, const std::string& path, PrinterFileThumbnailFn callback)
+    virtual int get_printer_file_thumbnail(const std::string& dev_id, PrinterFileRoot root, const std::string& path,
+                                           PrinterFileThumbnailFn callback)
     {
-        (void) dev_id; (void) path; (void) callback;
+        (void) dev_id; (void) root; (void) path; (void) callback;
         return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
     }
 
     /**
-     * Delete one G-code file from the printer, delivered asynchronously via
-     * callback. Agents without file deletion report ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED.
+     * Read one file of the printer, `size` bytes as its listing gives, a range at a time.
+     * Agents without file transfers report ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED.
      */
-    virtual int delete_printer_file(const std::string& dev_id, const std::string& path, PrinterFileDeleteFn callback)
+    virtual int read_printer_file(const std::string& dev_id, PrinterFileRoot root, const std::string& path, std::uint64_t size,
+                                  PrinterFileChunkFn chunk, PrinterFileReadFn done)
     {
-        (void) dev_id; (void) path; (void) callback;
+        (void) dev_id; (void) root; (void) path; (void) size; (void) chunk; (void) done;
+        return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
+    }
+
+    /**
+     * Delete one file of the printer, delivered asynchronously via callback.
+     * Agents without file deletion report ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED.
+     */
+    virtual int delete_printer_file(const std::string& dev_id, PrinterFileRoot root, const std::string& path, PrinterFileDeleteFn callback)
+    {
+        (void) dev_id; (void) root; (void) path; (void) callback;
         return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
     }
 
@@ -415,6 +461,38 @@ public:
      * report ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED.
      */
     virtual int get_printer_file_metadata(const std::string& dev_id, const std::string& path, PrinterFileMetadataFn callback)
+    {
+        (void) dev_id; (void) path; (void) callback;
+        return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
+    }
+
+    /**
+     * Read the file `rel_path` inside the project the printer's running job was started from, such as
+     * "Metadata/slice_info.config", delivered asynchronously via callback. Agents without it report
+     * ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED.
+     */
+    virtual int read_project_file(const std::string& dev_id, const std::string& rel_path, PrinterProjectFileFn callback)
+    {
+        (void) dev_id; (void) rel_path; (void) callback;
+        return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
+    }
+
+    /**
+     * Change the printer's G-code storage, its answer delivered asynchronously via callback: move or
+     * rename the file `path` to `to`, make the directory `path`, or remove the empty directory `path`.
+     * Agents without the command report ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED, and so does the callback.
+     */
+    virtual int move_printer_file(const std::string& dev_id, const std::string& path, const std::string& to, PrinterFileChangeFn callback)
+    {
+        (void) dev_id; (void) path; (void) to; (void) callback;
+        return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
+    }
+    virtual int make_printer_directory(const std::string& dev_id, const std::string& path, PrinterFileChangeFn callback)
+    {
+        (void) dev_id; (void) path; (void) callback;
+        return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
+    }
+    virtual int remove_printer_directory(const std::string& dev_id, const std::string& path, PrinterFileChangeFn callback)
     {
         (void) dev_id; (void) path; (void) callback;
         return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
@@ -478,6 +556,13 @@ public:
      * Upload gcode to printer's SD card without starting.
      */
     virtual int start_send_gcode_to_sdcard(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn) = 0;
+
+    /**
+     * The name start_send_gcode_to_sdcard() stores `params`' file under on the printer, which the app
+     * tells the user once the file is sent. An agent that stores it under params.project_name keeps
+     * this default.
+     */
+    virtual std::string stored_file_name(const PrintParams& params) const { return params.project_name; }
 
     /**
      * Start a LAN-only print.

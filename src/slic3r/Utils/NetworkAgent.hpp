@@ -181,7 +181,6 @@ public:
     bool owns_agent(const std::string& expected_agent_id) const;
     bool supports_command(const std::string& expected_agent_id, const std::string& dev_id, const std::string& command) const;
     bool supports_feature(const std::string& expected_agent_id, const std::string& dev_id, const std::string& feature) const;
-    bool uses_filament_mapping(const std::string& expected_agent_id) const;
     int command_ams_refresh_rfid(std::string dev_id, int ams_id, int slot_id, int sequence_id, bool lan_mode);
     int command_ams_calibrate(std::string dev_id, int ams_id, int sequence_id, bool lan_mode);
     int command_ams_select_tray(std::string dev_id, std::string tray_id, int sequence_id, bool lan_mode);
@@ -213,6 +212,8 @@ public:
     int start_print(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn);
     int start_local_print_with_record(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn);
     int start_send_gcode_to_sdcard(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn);
+    // The printer agent's IPrinterAgent::stored_file_name(); params.project_name without one.
+    std::string stored_file_name(const PrintParams& params) const;
     int start_local_print(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn);
     int start_sdcard_print(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn);
     FilamentSyncMode get_filament_sync_mode() const;
@@ -224,10 +225,13 @@ public:
     std::string from_orca_filament_id(const std::string& orca_filament_id) const;
     int request_bind_ticket(std::string* ticket);
     int get_hms_snapshot(std::string dev_id, std::string file_name, std::function<void(std::string, int)> callback);
-    int list_printer_files(const std::string& dev_id, PrinterFileListFn callback);
-    int get_printer_file_thumbnail(const std::string& dev_id, const std::string& path, PrinterFileThumbnailFn callback);
-    int delete_printer_file(const std::string& dev_id, const std::string& path, PrinterFileDeleteFn callback);
+    int list_printer_files(const std::string& dev_id, PrinterFileRoot root, const std::string& path, std::size_t offset, PrinterFileListFn callback);
+    int get_printer_file_thumbnail(const std::string& dev_id, PrinterFileRoot root, const std::string& path, PrinterFileThumbnailFn callback);
+    int read_printer_file(const std::string& dev_id, PrinterFileRoot root, const std::string& path, std::uint64_t size,
+                          PrinterFileChunkFn chunk, PrinterFileReadFn done);
+    int delete_printer_file(const std::string& dev_id, PrinterFileRoot root, const std::string& path, PrinterFileDeleteFn callback);
     int get_printer_file_metadata(const std::string& dev_id, const std::string& path, PrinterFileMetadataFn callback);
+    int read_project_file(const std::string& dev_id, const std::string& rel_path, PrinterProjectFileFn callback);
 
 private:
     struct PrinterCallbacks {

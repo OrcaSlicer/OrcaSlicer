@@ -15,6 +15,7 @@
 #include "slic3r/Utils/BBLNetworkPlugin.hpp"
 #include "slic3r/Utils/NetworkAgentFactory.hpp"
 #include "NetworkAgent.hpp"
+#include "slic3r/Utils/IPrinterAgent.hpp"
 #include <string>
 #include "libslic3r/Utils.hpp"
 #include <boost/log/trivial.hpp>
@@ -752,6 +753,8 @@ void PrintJob::process(Ctl &ctl)
         } else if (result == BAMBU_NETWORK_ERR_CANCELED) {
             msg_text = print_canceled_str;
             ctl.update_status(0, msg_text);
+        } else if (const std::string refusal = upload_refusal_message(result); !refusal.empty()) {
+            msg_text = refusal;
         } else {
             msg_text = send_print_failed_str;
         }
@@ -851,6 +854,17 @@ void PrintJob::on_check_ip_address_success(std::function<void()> func)
 void PrintJob::set_calibration_task(bool is_calibration)
 {
     m_is_calibration_task = is_calibration;
+}
+
+std::string upload_refusal_message(int result)
+{
+    switch (result) {
+    case ORCA_NETWORK_ERR_UPLOAD_ACCESS_CODE: return _u8L("Invalid access code");
+    case ORCA_NETWORK_ERR_UPLOAD_PRINTER_BUSY: return _u8L("The printer is busy with another print job.");
+    case ORCA_NETWORK_ERR_UPLOAD_TOO_LARGE: return _u8L("The size of the print file is too large. Please adjust the file size and try again.");
+    case ORCA_NETWORK_ERR_UPLOAD_NO_ROOM: return _u8L("Insufficient storage space, please clear the space and try again.");
+    default: return {};
+    }
 }
 
 }} // namespace Slic3r::GUI

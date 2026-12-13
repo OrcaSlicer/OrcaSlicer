@@ -406,6 +406,9 @@ void SendJob::process(Ctl &ctl)
         else if (result == BAMBU_NETWORK_ERR_CANCELED) {
             msg_text = print_canceled_str;
         }
+        else if (const std::string refusal = upload_refusal_message(result); !refusal.empty()) {
+            msg_text = refusal;
+        }
         else {
             msg_text = send_print_failed_str;
         }
@@ -422,8 +425,9 @@ void SendJob::process(Ctl &ctl)
     }
     else {
         BOOST_LOG_TRIVIAL(error) << "send_job: send ok.";
+        // The notice names the file as the printer stores it.
         wxCommandEvent* evt = new wxCommandEvent(m_print_job_completed_id);
-        evt->SetString(from_u8(params.project_name));
+        evt->SetString(from_u8(agent->stored_file_name(params)));
         wxQueueEvent(m_plater, evt);
         m_job_finished = true;
     }

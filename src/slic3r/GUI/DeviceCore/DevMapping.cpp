@@ -209,6 +209,8 @@ namespace Slic3r
         // express for Bambu, so the matching external spool can be suppressed.
         std::set<int> generic_extruders_with_ams;
 
+        // An OPCP slot is keyed by its pair, and each lane is offered only for the tools it reaches.
+        const bool opcp = obj->is_opcp();
         const auto& ams_list = obj->GetFilaSystem()->GetAmsList();
         for (auto ams = ams_list.begin(); ams != ams_list.end(); ams++)
         {
@@ -232,7 +234,11 @@ namespace Slic3r
                 int ams_id = ams_id_int;
                 int tray_id = atoi(tray->first.c_str());
                 int tray_index = 0;
-                if (!is_bbl_vendor)
+                if (opcp)
+                {
+                    tray_index = opcp_slot_key(ams_id, tray_id);
+                }
+                else if (!is_bbl_vendor)
                 {
                     // Generic units can have different lane counts; index all lanes cumulatively,
                     // matching the shared tray-index map and sidebar list builder.
@@ -294,7 +300,7 @@ namespace Slic3r
                     // request covers that extruder. A caller that maps one extruder at a time names
                     // it explicitly; otherwise the legacy side flags select the participating sides.
                     const bool ams_enabled = map_opt[MappingOption::USE_RIGHT_AMS] || map_opt[MappingOption::USE_LEFT_AMS];
-                    for (int extruder_id : ams->second->GetBindedExtruderSet())
+                    for (int extruder_id : ams->second->GetLaneTools(tray_id))
                     {
                         const bool extruder_selected = only_extruder_id.has_value()
                             ? extruder_id == *only_extruder_id

@@ -27,6 +27,7 @@ public:
     void on_dpi_changed(const wxRect& suggested_rect) {}
     void on_select_nozzle(wxCommandEvent& evt);
     void on_switch_extruder(wxCommandEvent &evt);
+    void on_pick_tool(wxCommandEvent &evt);
     void reqeust_history_result(MachineObject* obj);
     void sync_history_result(MachineObject* obj);
     void on_device_connected(MachineObject* obj);
@@ -37,6 +38,8 @@ protected:
     void enbale_action_buttons(bool enable);
     float get_nozzle_value();
     int get_extruder_id();
+    // Whether the window picks one of more than two tools, instead of a left or right nozzle.
+    bool picks_tool() const { return m_tool_picker && m_tool_picker->GetCount() > 0; }
     bool support_nozzle_id_column();
 
     void on_click_new_button(wxCommandEvent &event);
@@ -44,6 +47,8 @@ protected:
     wxPanel*                   m_history_data_panel;
     ComboBox*                  m_comboBox_nozzle_dia;
     SwitchButton*              m_extruder_switch_btn;
+    // One button per tool on a printer with more than two tools, named as the Device tab names them.
+    MultiSwitchButton*         m_tool_picker{ nullptr };
     Label*              m_tips;
 
     wxTimer*                   m_refresh_timer { nullptr };
@@ -88,24 +93,26 @@ protected:
     virtual void on_ok(wxCommandEvent &event);
     virtual void on_cancel(wxCommandEvent &event);
     void on_select_nozzle_pos(wxCommandEvent &event);
+    void on_select_tool(wxCommandEvent &event);
 
 
     wxArrayString get_all_filaments(const MachineObject *obj);
-    int get_extruder_id(int extruder_index);  // extruder_index 0 : left, 1 : right
+    // extruder_index 0 : left, 1 : right; with more than two tools the index of the tool picker's entry
+    int get_extruder_id(int extruder_index);
     int get_nozzle_combo_id_code() const;      // rack hotend position code, -1 if none
 
 protected:
     PACalibResult m_new_result;
     std::vector<PACalibResult> m_history_results;
-    MachineObject *  curr_obj;
+    MachineObject *  curr_obj{nullptr};
 
     TextInput *m_name_value{nullptr};
     TextInput *m_k_value{nullptr};
 
-    ComboBox *m_comboBox_nozzle_diameter;
-    ComboBox *m_comboBox_filament;
-    ComboBox *m_comboBox_extruder;
-    ComboBox *m_comboBox_nozzle_type;
+    ComboBox *m_comboBox_nozzle_diameter{nullptr};
+    ComboBox *m_comboBox_filament{nullptr};
+    ComboBox *m_comboBox_extruder{nullptr};
+    ComboBox *m_comboBox_nozzle_type{nullptr};
     ComboBox *m_comboBox_nozzle_id{nullptr};
 
     struct FilamentInfos

@@ -91,7 +91,8 @@ printer communication to obtain cloud tokens without depending on a concrete clo
 - printer subscriptions and callbacks;
 - per-device capability queries (`supports_command`, `supports_feature`);
 - print operations;
-- printer file listing, thumbnails, metadata and deletion;
+- printer file listing and thumbnails, in the G-code or the timelapse root, metadata, deletion, and
+  reading a file a range at a time;
 - filament synchronization;
 - camera capability and local camera URL reporting;
 - optional device-scoped web interface and administration page URL reporting;
@@ -177,10 +178,11 @@ Device-layer requests leave through one funnel, `MachineObject::publish_json`. I
 a device whose connection type is `lan` and the cloud relay otherwise; a request never falls back from
 one path to the other. It refuses with `ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED` a request for a device whose
 owning agent is not the active one. In the other direction the agent hands messages to the device layer
-through its message callbacks, one for the LAN and one for the cloud relay, in the dialect
-`MachineObject::parse_json` reads. The agent may adapt a message on the way and may keep one to itself:
-the Orca agent adds fields from the printer's capability manifest and consumes the replies to its own
-file requests.
+through its message callbacks, one for the LAN and one for the cloud relay, in the dialect the device
+layer reads: `MachineObject::parse_report` hands an OPCP printer's messages to `parse_opcp_json` and
+every other printer's to `parse_json`. The agent may adapt a message on the way and may keep one to
+itself: the Orca agent forwards the printer's messages unchanged and keeps the Cloud relay's refusals
+to itself.
 
 When an agent reports a connection, the device layer sends requests of its own through the same funnel:
 a full status push and the firmware versions when the local-connect callback reports a LAN connection
@@ -339,8 +341,8 @@ The add-by-address dialog reaches a printer that discovery cannot. It asks the a
 address (`bind_detect`), refuses a printer that reports `bind_state` `occupied` or `connect_type`
 `cloud`, then inserts the device through `insert_local_device()` for the active agent with the address
 as typed and the entered access code, and selects it. A model the probe reported counts as advertised.
-On macOS the dialog skips the probe and opens its manual form, whose serial number and model the user
-types and which never count as advertised.
+On macOS a Bambu printer is not probed: the dialog opens its manual form, whose serial number and model
+the user types and which never count as advertised.
 
 ## Device ownership and stale responses
 

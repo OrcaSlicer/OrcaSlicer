@@ -8,6 +8,7 @@
 #include <wx/event.h>
 #include <wx/colour.h>
 #include <wx/popupwin.h>
+#include <wx/tglbtn.h>
 #include "slic3r/GUI/Widgets/SwitchButton.hpp"
 #include <wx/panel.h>
 #include <wx/gdicmn.h>
@@ -183,7 +184,8 @@ CameraPopup::CameraPopup(wxWindow *parent)
     main_sizer->Fit(m_panel);
 
     SetClientSize(m_panel->GetSize());
-    m_switch_recording->Connect(wxEVT_LEFT_DOWN, wxCommandEventHandler(CameraPopup::on_switch_recording), NULL, this);
+    // A click, a key or automation toggles the switch; the toggle is what sends the setting.
+    m_switch_recording->Bind(wxEVT_TOGGLEBUTTON, &CameraPopup::on_switch_recording, this);
     m_switch_vcamera->Bind(wxEVT_LEFT_DOWN, [this](wxMouseEvent &e) {
         wxMouseEvent evt(EVT_VCAMERA_SWITCH);
         evt.SetEventObject(this);
@@ -209,14 +211,16 @@ void CameraPopup::sdcard_absent_hint()
 
 void CameraPopup::on_switch_recording(wxCommandEvent& event)
 {
+    // The switch's own handler redraws it after this one.
+    event.Skip();
     if (!m_obj) return;
+    const bool on = m_switch_recording->GetValue();
     if (m_obj->GetStorage()->get_sdcard_state()  != DevStorage::SdcardState::HAS_SDCARD_NORMAL) {
+        m_switch_recording->SetValue(!on);
         sdcard_absent_hint();
         return;
     }
-    bool value = m_switch_recording->GetValue();
-    m_switch_recording->SetValue(!value);
-    m_obj->command_ipcam_record(!value);
+    m_obj->command_ipcam_record(on);
 }
 
 void CameraPopup::on_camera_source_changed(wxCommandEvent& event)
@@ -383,13 +387,8 @@ void CameraPopup::check_func_supported(MachineObject *obj2)
     if (m_obj == nullptr)
         return;
     // function supported
-    if (m_obj->has_ipcam) {
-        m_text_recording->Show();
-        m_switch_recording->Show();
-    } else {
-        m_text_recording->Hide();
-        m_switch_recording->Hide();
-    }
+    m_text_recording->Show(m_obj->offers_camera_recording());
+    m_switch_recording->Show(m_obj->offers_camera_recording());
 
     if (m_obj->virtual_camera && m_obj->has_ipcam) {
         m_text_vcamera->Show();
@@ -445,6 +444,9 @@ void CameraPopup::check_func_supported(MachineObject *obj2)
 void CameraPopup::update(bool vcamera_streaming)
 {
     if (!m_obj) return;
+    // An OPCP printer's storage can come and go while the popup is open.
+    m_text_recording->Show(m_obj->offers_camera_recording());
+    m_switch_recording->Show(m_obj->offers_camera_recording());
     m_switch_recording->SetValue(m_obj->camera_recording_when_printing);
     sync_resolution_setting(m_obj->camera_resolution);
     sync_vcamera_state(vcamera_streaming);
@@ -493,7 +495,11 @@ void CameraPopup::OnLeftUp(wxMouseEvent &event)
         //recording
         auto recording_rect = m_switch_recording->ClientToScreen(wxPoint(0, 0));
         if (mouse_pos.x > recording_rect.x && mouse_pos.y > recording_rect.y && mouse_pos.x < (recording_rect.x + m_switch_recording->GetSize().x) && mouse_pos.y < (recording_rect.y + m_switch_recording->GetSize().y)) {
-            wxMouseEvent recording_evt(wxEVT_LEFT_DOWN);
+            // The switch did not take the click itself, so it is toggled here as a click toggles it.
+            m_switch_recording->SetValue(!m_switch_recording->GetValue());
+            wxCommandEvent recording_evt(wxEVT_TOGGLEBUTTON, m_switch_recording->GetId());
+            recording_evt.SetEventObject(m_switch_recording);
+            recording_evt.SetInt(m_switch_recording->GetValue());
             m_switch_recording->GetEventHandler()->ProcessEvent(recording_evt);
             return;
         }

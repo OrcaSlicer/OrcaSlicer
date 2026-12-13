@@ -2,6 +2,8 @@
 
 #include <nlohmann/json.hpp>
 
+#include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -16,6 +18,8 @@ using json = nlohmann::json;
 
 namespace info {
 json get_version(int sequence_id);
+// Asks for the newest `limit` jobs of the printer's print history, 1 to 50.
+json get_print_history(int sequence_id, int limit);
 } // namespace info
 
 namespace pushing {
@@ -47,6 +51,12 @@ json stop(int sequence_id);
 json stop_job(int sequence_id, const std::string& job_id);
 json pause(int sequence_id);
 json resume(int sequence_id);
+// Stops the printer at once, ahead of anything queued; a job cannot be resumed afterwards.
+json emergency_stop(int sequence_id);
+// Turns the stepper motors off, so that no axis stays homed.
+json motors_off(int sequence_id);
+// Runs `script` on the firmware as a console does; `script` is gcode_script()'s.
+json gcode_line(int sequence_id, const std::string& script);
 json idle_ignore(int sequence_id, const std::string& error, int type);
 // An answer to an HMS error during a job: `command` is "resume", "ignore" or "stop".
 json hms_action(int sequence_id, const std::string& command, const std::string& error, const std::string& job_id);
@@ -83,6 +93,8 @@ json ipcam_record_set(int sequence_id, bool enable);
 json ipcam_timelapse(int sequence_id, bool enable);
 json ipcam_resolution_set(int sequence_id, const std::string& resolution);
 json ipcam_cap_pic_set(int sequence_id, bool enable);
+// `storage` names the internal or the external storage of a Bambu printer, and is left out when empty:
+// an OPCP printer has one timelapse storage (OPCP 08, Timelapse storage).
 json timelapse_storage_check(int sequence_id, const std::string& storage, int total_layer);
 json delete_oldest_timelapse(int sequence_id, const std::string& storage, int total_layer);
 } // namespace camera
@@ -91,5 +103,38 @@ namespace xcam {
 // `sensitivity` is left out when empty.
 json xcam_control_set(int sequence_id, const std::string& module_name, bool on, const std::string& sensitivity = "");
 } // namespace xcam
+
+// The G-code lines of `text`, as a person types or pastes them into a console, in the form
+// print.gcode_line takes them: each line ends with "\n", whatever line breaks the text had, and blank
+// lines are left out. Empty when no line holds a command (OPCP 05, print.gcode_line).
+std::string gcode_script(const std::string& text);
+
+// The outcome an OPCP printer's reply reports in its integer `result`: 0 on success, a negative code
+// on failure (OPCP 03, Reply fields and Error model). A message without an integer `result`, such as
+// a status report, neither succeeded nor failed.
+bool reply_succeeded(const json& reply);
+// The negative code of a failed reply, or 0 when the reply did not fail.
+int reply_failure(const json& reply);
+
+// An OPCP tool id, "T3", as its tool index 3; -1 for anything else (OPCP 06, Topology).
+int tool_index(const json& id);
+
+// One job of a printer's print history (OPCP 05, info.get_print_history). A value the printer sends as
+// null, because it does not know it or the job has not ended, is left empty.
+struct PrintJob
+{
+    std::string                 id;
+    std::optional<std::string>  file_name; // relative to the gcodes root
+    // "printing", "paused", "completed", "cancelled", "failed" or "interrupted".
+    std::string                 status;
+    std::int64_t                started_time = 0;
+    std::optional<std::int64_t> ended_time;
+    std::optional<std::int64_t> duration_seconds;
+};
+
+// The jobs of a successful info.get_print_history reply, newest first as the printer lists them, and
+// whether the printer left older ones out. A job without an id, with a status the protocol does not
+// define or without a start time is left out. False for a reply without a jobs array.
+bool read_print_history(const json& reply, std::vector<PrintJob>& jobs, bool& truncated);
 
 } // namespace Slic3r::OPCP

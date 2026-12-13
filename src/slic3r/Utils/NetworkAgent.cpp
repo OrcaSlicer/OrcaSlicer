@@ -946,13 +946,6 @@ bool NetworkAgent::supports_feature(const std::string& expected_agent_id, const 
     return m_printer_agent->supports_feature(dev_id, feature);
 }
 
-bool NetworkAgent::uses_filament_mapping(const std::string& expected_agent_id) const
-{
-    if (!owns_agent(expected_agent_id))
-        return false;
-    return m_printer_agent->uses_filament_mapping();
-}
-
 int NetworkAgent::command_ams_refresh_rfid(std::string dev_id, int ams_id, int slot_id, int sequence_id, bool lan_mode)
 {
     if (m_printer_agent)
@@ -1182,6 +1175,11 @@ int NetworkAgent::start_send_gcode_to_sdcard(PrintParams params, OnUpdateStatusF
     return -1;
 }
 
+std::string NetworkAgent::stored_file_name(const PrintParams& params) const
+{
+    return m_printer_agent ? m_printer_agent->stored_file_name(params) : params.project_name;
+}
+
 int NetworkAgent::start_local_print(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn)
 {
     if (m_printer_agent)
@@ -1260,24 +1258,34 @@ int NetworkAgent::get_hms_snapshot(std::string dev_id, std::string file_name, st
     return -1;
 }
 
-int NetworkAgent::list_printer_files(const std::string& dev_id, PrinterFileListFn callback)
+int NetworkAgent::list_printer_files(const std::string& dev_id, PrinterFileRoot root, const std::string& path, std::size_t offset,
+                                     PrinterFileListFn callback)
 {
     if (m_printer_agent)
-        return m_printer_agent->list_printer_files(dev_id, callback);
+        return m_printer_agent->list_printer_files(dev_id, root, path, offset, callback);
     return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
 }
 
-int NetworkAgent::get_printer_file_thumbnail(const std::string& dev_id, const std::string& path, PrinterFileThumbnailFn callback)
+int NetworkAgent::get_printer_file_thumbnail(const std::string& dev_id, PrinterFileRoot root, const std::string& path,
+                                             PrinterFileThumbnailFn callback)
 {
     if (m_printer_agent)
-        return m_printer_agent->get_printer_file_thumbnail(dev_id, path, callback);
+        return m_printer_agent->get_printer_file_thumbnail(dev_id, root, path, callback);
     return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
 }
 
-int NetworkAgent::delete_printer_file(const std::string& dev_id, const std::string& path, PrinterFileDeleteFn callback)
+int NetworkAgent::read_printer_file(const std::string& dev_id, PrinterFileRoot root, const std::string& path, std::uint64_t size,
+                                    PrinterFileChunkFn chunk, PrinterFileReadFn done)
 {
     if (m_printer_agent)
-        return m_printer_agent->delete_printer_file(dev_id, path, callback);
+        return m_printer_agent->read_printer_file(dev_id, root, path, size, std::move(chunk), std::move(done));
+    return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
+}
+
+int NetworkAgent::delete_printer_file(const std::string& dev_id, PrinterFileRoot root, const std::string& path, PrinterFileDeleteFn callback)
+{
+    if (m_printer_agent)
+        return m_printer_agent->delete_printer_file(dev_id, root, path, callback);
     return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
 }
 
@@ -1285,6 +1293,13 @@ int NetworkAgent::get_printer_file_metadata(const std::string& dev_id, const std
 {
     if (m_printer_agent)
         return m_printer_agent->get_printer_file_metadata(dev_id, path, callback);
+    return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
+}
+
+int NetworkAgent::read_project_file(const std::string& dev_id, const std::string& rel_path, PrinterProjectFileFn callback)
+{
+    if (m_printer_agent)
+        return m_printer_agent->read_project_file(dev_id, rel_path, callback);
     return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
 }
 

@@ -1,4 +1,6 @@
 #include "json_diff.hpp"
+
+#include <algorithm>
 #include <string>
 #include <atomic>
 #include <vector>
@@ -229,8 +231,18 @@ void json_diff::merge_objects(json const &in, json &out)
     }
 }
 
-int json_diff::diff2all(json const &in, json &out)
+int json_diff::diff2all(json const &in, json &out, std::vector<std::string> const &print_keys_replaced_whole)
 {
+    const auto in_print   = in.find("print");
+    const auto base_print = diff2all_base.find("print");
+    if (in_print != in.end() && in_print->is_object() && base_print != diff2all_base.end() && base_print->is_object()) {
+        const bool carries_group = std::any_of(print_keys_replaced_whole.begin(), print_keys_replaced_whole.end(),
+                                               [&in_print](const std::string &key) { return in_print->contains(key); });
+        if (carries_group)
+            for (const std::string &key : print_keys_replaced_whole)
+                base_print->erase(key);
+    }
+
     if (!diff2all_base.empty()) {
         int ret = restore_objects(in, out, diff2all_base);
         if (ret < 0) {

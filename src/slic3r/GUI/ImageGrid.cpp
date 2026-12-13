@@ -1,16 +1,13 @@
 #include "ImageGrid.h"
 #include "Printer/PrinterFileSystem.h"
-#include "Printer/BambuFileGridModel.h"
 #include "wxExtensions.hpp"
 #include "Widgets/Label.hpp"
 #include "I18N.hpp"
 #include "GUI_App.hpp"
 #include "GUI.hpp"
 
-#include <slic3r/GUI/Printer/IFileGridModel.h>
 #include <utility>
 #include <boost/smart_ptr/shared_ptr.hpp>
-#include <boost/smart_ptr/make_shared_object.hpp>
 #include <wx/colour.h>
 #include <cstddef>
 #include <wx/dcclient.h>
@@ -30,6 +27,7 @@
 #include <wx/string.h>
 #include <wx/image.h>
 #include <wx/dcmemory.h>
+#include <wx/datetime.h>
 
 wxDEFINE_EVENT(EVT_ITEM_ACTION, wxCommandEvent);
 
@@ -52,6 +50,11 @@ namespace Slic3r {
 namespace GUI {
 
 static constexpr int SHADOW_WIDTH = 3;
+
+// A card's date, by group mode: the day for a file, the month or the year for a group.
+static constexpr wchar_t const *TIME_FORMATS[] = {_T("%Y-%m-%d"), _T("%Y-%m"), _T("%Y")};
+
+static wxString card_date(time_t time, int group_mode) { return wxDateTime(time).Format(_L(TIME_FORMATS[group_mode])); }
 
 ImageGrid::ImageGrid(wxWindow * parent)
     : wxWindow(parent, wxID_ANY, wxDefaultPosition, wxDefaultSize)
@@ -79,25 +82,19 @@ ImageGrid::ImageGrid(wxWindow * parent)
 
 void ImageGrid::SetFileSystem(boost::shared_ptr<PrinterFileSystem> file_sys)
 {
-    m_file_sys = file_sys;
-    m_model.reset();
-    if (file_sys) {
-        m_model = boost::make_shared<BambuFileGridModel>(file_sys);
-        m_model->SetChangeHandler([this](FileGridChange c) { onModelChange(c); });
+    if (m_file_sys) {
+        m_file_sys->Unbind(EVT_MODE_CHANGED, &ImageGrid::changedEvent, this);
+        m_file_sys->Unbind(EVT_FILE_CHANGED, &ImageGrid::changedEvent, this);
+        m_file_sys->Unbind(EVT_THUMBNAIL, &ImageGrid::changedEvent, this);
+        m_file_sys->Unbind(EVT_DOWNLOAD, &ImageGrid::changedEvent, this);
     }
-    m_row_count = 0;
-    m_col_count = 1;
-    m_row_offset = 0;
-    m_scroll_offset = 0;
-    UpdateFileSystem();
-}
-
-void ImageGrid::SetModel(boost::shared_ptr<IFileGridModel> model)
-{
-    m_file_sys.reset();
-    m_model = std::move(model);
-    if (m_model)
-        m_model->SetChangeHandler([this](FileGridChange c) { onModelChange(c); });
+    m_file_sys = file_sys;
+    if (m_file_sys) {
+        m_file_sys->Bind(EVT_MODE_CHANGED, &ImageGrid::changedEvent, this);
+        m_file_sys->Bind(EVT_FILE_CHANGED, &ImageGrid::changedEvent, this);
+        m_file_sys->Bind(EVT_THUMBNAIL, &ImageGrid::changedEvent, this);
+        m_file_sys->Bind(EVT_DOWNLOAD, &ImageGrid::changedEvent, this);
+    }
     m_row_count = 0;
     m_col_count = 1;
     m_row_offset = 0;
@@ -107,7 +104,7 @@ void ImageGrid::SetModel(boost::shared_ptr<IFileGridModel> model)
 
 void ImageGrid::SetStatus(ScalableBitmap const & icon, wxString const &msg)
 {
-    int code     = m_model ? m_model->GetLastError() : 1;
+    int code     = m_file_sys ? m_file_sys->GetLastError() : 1;
     m_status_icon = icon;
     m_status_msg = wxString::Format(msg, code);
     BOOST_LOG_TRIVIAL(info) << "ImageGrid::SetStatus: " << m_status_msg.ToUTF8().data();
@@ -116,26 +113,26 @@ void ImageGrid::SetStatus(ScalableBitmap const & icon, wxString const &msg)
 
 void Slic3r::GUI::ImageGrid::SetFileType(int type, std::string const &storage)
 {
-    if (!m_model)
+    if (!m_file_sys)
         return;
-    m_model->SetFileType((FileGridType) type, storage);
+    m_file_sys->SetFileType((PrinterFileSystem::FileType) type, storage);
 }
 
 void Slic3r::GUI::ImageGrid::SetGroupMode(int mode)
 {
-    if (!m_model)
+    if (!m_file_sys)
         return;
-    if (m_model->GetCount() == 0) {
-        m_model->SetGroupMode((FileGridGroup) mode);
+    if (m_file_sys->GetCount() == 0) {
+        m_file_sys->SetGroupMode((PrinterFileSystem::GroupMode) mode);
         return;
     }
     wxSize size = GetClientSize();
     int index = (m_row_offset + 1 < m_row_count || m_row_count == 0) 
         ? m_row_offset / 4 * m_col_count 
-        : ((m_model->GetCount() + m_col_count - 1) / m_col_count - (size.y + m_border_size.GetHeight() - 1) / m_cell_size.GetHeight()) * m_col_count;
-    time_t time = m_model->GetFile(index).time;
-    m_model->SetGroupMode((FileGridGroup) mode);
-    index = m_model->GetIndexAtTime(time);
+        : ((m_file_sys->GetCount() + m_col_count - 1) / m_col_count - (size.y + m_border_size.GetHeight() - 1) / m_cell_size.GetHeight()) * m_col_count;
+    auto & file = m_file_sys->GetFile(index);
+    m_file_sys->SetGroupMode((PrinterFileSystem::GroupMode) mode);
+    index = m_file_sys->GetIndexAtTime(file.time);
     // UpdateFileSystem(); call by changed event
     m_row_offset = index / m_col_count * 4;
     if (m_row_offset >= m_row_count)
@@ -146,8 +143,8 @@ void Slic3r::GUI::ImageGrid::SetGroupMode(int mode)
 void Slic3r::GUI::ImageGrid::SetSelecting(bool selecting)
 {
     m_selecting = selecting;
-    if (m_model)
-        m_model->SelectAll(false);
+    if (m_file_sys)
+        m_file_sys->SelectAll(false);
     Refresh();
 }
 
@@ -156,6 +153,15 @@ void Slic3r::GUI::ImageGrid::DoActionOnSelection(int action) { DoAction(-1, acti
 void Slic3r::GUI::ImageGrid::ShowDownload(bool show)
 {
     m_show_download = show;
+    Refresh();
+}
+
+void Slic3r::GUI::ImageGrid::ShowStorageActions(bool move, bool delete_folder)
+{
+    if (m_show_move == move && m_show_delete_folder == delete_folder)
+        return;
+    m_show_move          = move;
+    m_show_delete_folder = delete_folder;
     Refresh();
 }
 
@@ -175,20 +181,150 @@ void Slic3r::GUI::ImageGrid::Rescale()
 void Slic3r::GUI::ImageGrid::Select(size_t index)
 {
     if (m_selecting) {
-        m_model->ToggleSelect(index);
+        m_file_sys->ToggleSelect(index);
         Refresh();
         return;
     }
-    if (m_model->GetGroupMode() == FileGridGroup::All) {
+    // Opening a group or a folder puts other cards under the pointer, so the card it hovered is forgotten
+    // and the next motion finds the one now under it.
+    auto forget_hover = [this] {
+        m_hit_type = HIT_NONE;
+        m_hit_item = -1;
+        UnsetToolTip();
+        Refresh();
+    };
+    if (m_file_sys->GetGroupMode() == PrinterFileSystem::G_NONE) {
+        if (m_file_sys->GetFile(index).is_dir) {
+            forget_hover();
+            DoAction(index, ITEM_ACTION_OPEN_FOLDER);
+        }
         return;
     }
-    index = m_model->EnterSubGroup(index);
+    forget_hover();
+    index = m_file_sys->EnterSubGroup(index);
     // UpdateFileSystem(); call by changed event
     m_row_offset = index / m_col_count * 4;
     if (m_row_offset >= m_row_count)
         m_row_offset = m_row_count == 0 ? 0 : m_row_count - 1;
     m_scroll_offset = 0;
     Refresh();
+}
+
+int Slic3r::GUI::ImageGrid::ButtonAction(size_t index, int button) const
+{
+    const std::vector<CardButton> buttons = CardButtons(index);
+    return button >= 0 && size_t(button) < buttons.size() ? buttons[button].action : -1;
+}
+
+std::vector<Slic3r::GUI::ImageGrid::CardButton> Slic3r::GUI::ImageGrid::CardButtons(size_t index, wxString *idle_text, int *states) const
+{
+    std::vector<CardButton> buttons;
+    if (!m_file_sys)
+        return buttons;
+    auto &   file         = m_file_sys->GetFile(index);
+    if (idle_text)
+        idle_text->clear();
+    if (states)
+        *states = 0;
+    // A folder opens; an empty one can be removed.
+    if (file.is_dir) {
+        buttons.push_back({_L("Open"), ITEM_ACTION_OPEN_FOLDER});
+        if (m_show_delete_folder)
+            buttons.push_back({_L("Delete folder"), ITEM_ACTION_DELETE_FOLDER});
+        return buttons;
+    }
+    wxString nonHoverText;
+    wxString secondAction = m_show_download ? _L("Download") : "";
+    wxString thirdAction;
+    int      state        = 0;
+    // The download's progress
+    if (file.IsDownload()) {
+        int progress = file.DownloadProgress();
+        if (progress == -1) {
+            secondAction = _L("Cancel");
+            nonHoverText = _L("Download waiting...");
+        } else if (progress < 0) {
+            secondAction = _L("Retry");
+            nonHoverText = _L("Download failed");
+            state        = StateColor::Checked;
+        } else if (progress >= 100) {
+            secondAction = _L("Play");
+            thirdAction  = _L("Open Folder");
+            nonHoverText = _L("Download finished");
+        } else {
+            secondAction = _L("Cancel");
+            nonHoverText = wxString::Format(_L("Downloading %d%%..."), progress);
+            thirdAction  = wxString::Format(L"%d%%...", progress);
+        }
+    }
+    const bool model = m_file_sys->GetFileType() == PrinterFileSystem::F_MODEL;
+    if (model) {
+        if (secondAction != _L("Play"))
+            thirdAction = secondAction;
+        secondAction = m_file_sys->IsPrintable(file) ? _L_CONTEXT("Print", "Verb") : wxString();
+    }
+    buttons.push_back({_L("Delete"), ITEM_ACTION_DELETE});
+    if (!secondAction.IsEmpty())
+        buttons.push_back({secondAction, ITEM_ACTION_SECOND});
+    if (!thirdAction.IsEmpty())
+        buttons.push_back({thirdAction, ITEM_ACTION_THIRD});
+    if (model && m_show_move)
+        // TRN A button on a file stored on the printer: moves or renames the file.
+        buttons.push_back({_L_CONTEXT("Move", "PrinterFile"), ITEM_ACTION_MOVE});
+    if (idle_text)
+        *idle_text = nonHoverText;
+    if (states)
+        *states = state;
+    return buttons;
+}
+
+size_t Slic3r::GUI::ImageGrid::ItemCount() const { return m_file_sys ? m_file_sys->GetCount() : 0; }
+
+std::string Slic3r::GUI::ImageGrid::ItemName(size_t index) const
+{
+    if (index >= ItemCount())
+        return {};
+    auto &file = m_file_sys->GetFile(index);
+    // A year's or a month's card stands for the group, and shows its date rather than any file's name.
+    if (const int mode = m_file_sys->GetGroupMode(); mode != PrinterFileSystem::G_NONE)
+        return into_u8(card_date(file.time, mode));
+    return file.name;
+}
+
+bool Slic3r::GUI::ImageGrid::ItemIsFolder(size_t index) const { return index < ItemCount() && m_file_sys->GetFile(index).is_dir; }
+
+bool Slic3r::GUI::ImageGrid::ItemSelected(size_t index) const
+{
+    bool selected = false;
+    if (index < ItemCount())
+        m_file_sys->GetFile(index, selected);
+    return selected;
+}
+
+wxArrayString Slic3r::GUI::ImageGrid::ItemActions(size_t index) const
+{
+    // A click reaches no button while selecting, and a group's card has none.
+    wxArrayString labels;
+    if (index >= ItemCount() || m_selecting || m_file_sys->GetGroupMode() != PrinterFileSystem::G_NONE)
+        return labels;
+    for (const CardButton &button : CardButtons(index))
+        labels.Add(button.label);
+    return labels;
+}
+
+bool Slic3r::GUI::ImageGrid::PressItemAction(size_t index, const wxString &label)
+{
+    const int button = ItemActions(index).Index(label, false);
+    if (button == wxNOT_FOUND)
+        return false;
+    DoAction(index, ButtonAction(index, button));
+    return true;
+}
+
+void Slic3r::GUI::ImageGrid::ClickItem(size_t index)
+{
+    if (index < ItemCount())
+        Select(index);
 }
 
 void Slic3r::GUI::ImageGrid::DoAction(size_t index, int action)
@@ -202,9 +338,9 @@ void Slic3r::GUI::ImageGrid::DoAction(size_t index, int action)
 
 void Slic3r::GUI::ImageGrid::UpdateFileSystem()
 {
-    if (!m_model) return;
-    if (m_model->GetFileType() < FileGridType::Model) {
-        if (m_model->GetGroupMode() == FileGridGroup::All) {
+    if (!m_file_sys) return;
+    if (m_file_sys->GetFileType() < PrinterFileSystem::F_MODEL) {
+        if (m_file_sys->GetGroupMode() == PrinterFileSystem::G_NONE) {
             m_cell_size.Set(396, 228);
             m_border_size.Set(384, 216);
         }
@@ -225,10 +361,10 @@ void Slic3r::GUI::ImageGrid::UpdateFileSystem()
 
 void ImageGrid::UpdateLayout()
 {
-    if (!m_model) return;
+    if (!m_file_sys) return;
     wxSize size = GetClientSize();
     wxSize title_mask_size{0, 60 * em_unit(this) / 10};
-    if (m_model->GetGroupMode() == FileGridGroup::All) {
+    if (m_file_sys->GetGroupMode() == PrinterFileSystem::G_NONE) {
         title_mask_size.y = 20 * em_unit(this) / 10;
         size.y -= title_mask_size.y;
     }
@@ -236,7 +372,7 @@ void ImageGrid::UpdateLayout()
     int cell_height = m_cell_size.GetHeight();
     int ncol = (size.GetWidth() - cell_width + m_border_size.GetWidth()) / cell_width;
     if (ncol <= 0) ncol = 1;
-    int total_height = (m_model->GetCount() + ncol - 1) / ncol * cell_height + cell_height - m_border_size.GetHeight();
+    int total_height = (m_file_sys->GetCount() + ncol - 1) / ncol * cell_height + cell_height - m_border_size.GetHeight();
     int nrow = (total_height - size.GetHeight() + cell_height / 4 - 1) / (cell_height / 4);
     m_row_offset = m_row_offset * m_col_count / ncol;
     m_col_count = ncol;
@@ -245,7 +381,7 @@ void ImageGrid::UpdateLayout()
         m_row_offset = m_row_count == 0 ? 0 : m_row_count - 1;
     m_scroll_offset = 0;
     // create mask
-    if (m_model->GetGroupMode() == FileGridGroup::All) {
+    if (m_file_sys->GetGroupMode() == PrinterFileSystem::G_NONE) {
         title_mask_size.x = (m_col_count - 1) * m_cell_size.GetWidth() + m_border_size.GetWidth();
     }
     else {
@@ -261,7 +397,7 @@ void ImageGrid::UpdateLayout()
 
 void Slic3r::GUI::ImageGrid::UpdateFocusRange()
 {
-    if (!m_model) return;
+    if (!m_file_sys) return;
     wxSize  size = GetClientSize();
     wxPoint off;
     int     index = firstItem(size, off);
@@ -270,21 +406,15 @@ void Slic3r::GUI::ImageGrid::UpdateFocusRange()
         count += m_col_count;
         off.y += m_cell_size.y;
     }
-    m_model->SetFocusRange(index, count);
-}
-
-bool Slic3r::GUI::ImageGrid::hasSecondAction(const FileGridCard &card) const
-{
-    return m_show_download || card.downloading ||
-           (m_model->GetFileType() == FileGridType::Model && card.printable);
+    m_file_sys->SetFocusRange(index, count);
 }
 
 std::pair<int, size_t> Slic3r::GUI::ImageGrid::HitTest(wxPoint const &pt)
 {
-    if (!m_model)
+    if (!m_file_sys)
         return {HIT_NONE, -1};
     wxSize size  = GetClientSize();
-    if (m_model->GetCount() == 0) {
+    if (m_file_sys->GetCount() == 0) {
         if (wxRect({0, 0}, m_border_size).CenterIn(wxRect({0, 0}, size)).Contains(pt))
             return {HIT_STATUS, 0};
         return {HIT_NONE, -1};
@@ -302,22 +432,16 @@ std::pair<int, size_t> Slic3r::GUI::ImageGrid::HitTest(wxPoint const &pt)
         index += m_col_count;
         off.y -= m_cell_size.GetHeight();
     }
-    if (index >= m_model->GetCount()) { return {HIT_NONE, -1}; }
+    if (index >= m_file_sys->GetCount()) { return {HIT_NONE, -1}; }
     if (!m_content_rect.Contains(off)) { return {HIT_NONE, -1}; }
-    if (!m_selecting) {
+    if (!m_selecting && m_file_sys->GetGroupMode() == PrinterFileSystem::G_NONE) {
         wxRect hover_rect{0, m_content_rect.GetHeight() - m_buttons_background.GetHeight(), m_content_rect.GetWidth(), m_buttons_background.GetHeight()};
-        const FileGridCard &card = m_model->GetFile(index);
-        int    btn  = card.downloading && card.download_progress >= 0 ? 3 : 2;
-        if (m_model->GetFileType() == FileGridType::Model) {
-            if (m_show_download && card.printable)
-                btn = 3;
+        // The buttons share the bar evenly; a card has at most four, which the hit's low two bits number.
+        const size_t btn = std::min<size_t>(CardButtons(index).size(), 4);
+        if (m_file_sys->GetFileType() == PrinterFileSystem::F_MODEL)
             hover_rect.y -= m_content_rect.GetHeight() * 64 / 264;
-        }
-        if (!hasSecondAction(card))
-            btn = 1;
-        if (hover_rect.Contains(off.x, off.y)) {
-            return {HIT_ACTION, index * 4 + off.x * btn / hover_rect.GetWidth()};
-        } // Two buttons
+        if (btn > 0 && hover_rect.Contains(off.x, off.y))
+            return {HIT_ACTION, index * 4 + std::min<size_t>(off.x * btn / hover_rect.GetWidth(), btn - 1)};
     }
     return {HIT_ITEM, index};
 }
@@ -332,12 +456,12 @@ void ImageGrid::mouseMoved(wxMouseEvent& event)
         m_hit_item = hit.second;
         if (hit.first == HIT_ITEM) {
             SetToolTip({});
-            const FileGridCard &card = m_model->GetFile(hit.second);
-            if (auto title = card.title; !title.empty()) {
-                auto tip = wxString::Format(_L("File: %s\nTitle: %s\n"), from_u8(card.name), from_u8(title));
+            auto & file = m_file_sys->GetFile(hit.second);
+            if (auto title = file.Title(); !title.empty()) {
+                auto tip = wxString::Format(_L("File: %s\nTitle: %s\n"), from_u8(file.name), from_u8(title));
                 SetToolTip(tip);
             } else {
-                SetToolTip(from_u8(card.name));
+                SetToolTip(from_u8(file.name));
             }
         } else
             SetToolTip({});
@@ -386,12 +510,14 @@ void ImageGrid::mouseReleased(wxMouseEvent& event)
     if (hit == std::make_pair(m_hit_type, m_hit_item)) {
         if (m_hit_type == HIT_ITEM)
             Select(m_hit_item);
-        else if (m_hit_type == HIT_ACTION)
-            DoAction(m_hit_item / 4, m_hit_item & 3);
+        else if (m_hit_type == HIT_ACTION) {
+            if (const int action = ButtonAction(m_hit_item / 4, m_hit_item & 3); action >= 0)
+                DoAction(m_hit_item / 4, action);
+        }
         else if (m_hit_type == HIT_MODE)
-            SetGroupMode(static_cast<int>(2 - m_hit_item));
+            SetGroupMode(static_cast<PrinterFileSystem::GroupMode>(2 - m_hit_item));
         else if (m_hit_type == HIT_STATUS)
-            m_model->Retry();
+            m_file_sys->Retry();
         else
             Refresh();
     } else {
@@ -420,11 +546,20 @@ void ImageGrid::mouseWheelMoved(wxMouseEvent &event)
     Refresh();
 }
 
-void Slic3r::GUI::ImageGrid::onModelChange(FileGridChange change)
+void Slic3r::GUI::ImageGrid::changedEvent(wxCommandEvent& evt)
 {
-    BOOST_LOG_TRIVIAL(debug) << "ImageGrid::onModelChange: " << (int) change;
-    if (change == FileGridChange::Files || change == FileGridChange::Mode)
+    evt.Skip();
+    BOOST_LOG_TRIVIAL(debug) << "ImageGrid::changedEvent: " << evt.GetEventType() << " index: " << evt.GetInt() 
+            << " name: " << evt.GetString().ToUTF8().data() << " extra: " << evt.GetExtraLong();
+    if (evt.GetEventType() == EVT_FILE_CHANGED) {
+        if (evt.GetInt() == -1)
+            m_file_sys->DownloadCheckFiles(wxGetApp().app_config->get("download_path"));
         UpdateFileSystem();
+    }
+    else if (evt.GetEventType() == EVT_MODE_CHANGED)
+        UpdateFileSystem();
+    //else if (evt.GetEventType() == EVT_THUMBNAIL)
+    //    RefreshRect(itemRect(evt.GetInt()), false);
     else
         Refresh();
 }
@@ -439,7 +574,7 @@ void ImageGrid::paintEvent(wxPaintEvent& evt)
 size_t Slic3r::GUI::ImageGrid::firstItem(wxSize const &size, wxPoint &off)
 {
     int size_y = size.y;
-    if (m_model->GetGroupMode() == FileGridGroup::All)
+    if (m_file_sys->GetGroupMode() == PrinterFileSystem::G_NONE)
         size_y -= m_title_mask.GetHeight();
     int offx  = (size.x - (m_col_count - 1) * m_cell_size.GetWidth() - m_border_size.GetWidth()) / 2;
     int offy  = (m_row_offset + 1 < m_row_count || m_row_count == 0) ?
@@ -447,8 +582,8 @@ size_t Slic3r::GUI::ImageGrid::firstItem(wxSize const &size, wxPoint &off)
                     size_y - (size_y + m_border_size.GetHeight() - 1) / m_cell_size.GetHeight() * m_cell_size.GetHeight();
     int index = (m_row_offset + 1 < m_row_count || m_row_count == 0) ?
                     m_row_offset / 4 * m_col_count :
-                    ((m_model->GetCount() + m_col_count - 1) / m_col_count - (size_y + m_border_size.GetHeight() - 1) / m_cell_size.GetHeight()) * m_col_count;
-    if (m_model->GetGroupMode() == FileGridGroup::All)
+                    ((m_file_sys->GetCount() + m_col_count - 1) / m_col_count - (size_y + m_border_size.GetHeight() - 1) / m_cell_size.GetHeight()) * m_col_count;
+    if (m_file_sys->GetGroupMode() == PrinterFileSystem::G_NONE)
         offy += m_title_mask.GetHeight();
     off = wxPoint{offx, offy};
     return index;
@@ -530,8 +665,6 @@ wxBitmap Slic3r::GUI::ImageGrid::createCircleBitmap(wxSize size, int borderWidth
     return bmp;
 }
 
-static constexpr wchar_t const *TIME_FORMATS[] = {_T("%Y-%m-%d"), _T("%Y-%m"), _T("%Y")};
-
 /*
 * Here we do the actual rendering. I put it in a separate
 * method so that it can work no matter what type of DC
@@ -542,7 +675,7 @@ void ImageGrid::render(wxDC& dc)
     wxSize size = GetClientSize();
     dc.SetPen(wxPen(GetBackgroundColour()));
     dc.SetBrush(wxBrush(GetBackgroundColour()));
-    if (!m_model || m_model->GetCount() == 0) {
+    if (!m_file_sys || m_file_sys->GetCount() == 0) {
         dc.DrawRectangle({ 0, 0, size.x, size.y });
         if (!m_status_msg.IsEmpty()) {
             auto   si = m_status_icon.GetBmpSize();
@@ -570,7 +703,7 @@ void ImageGrid::render(wxDC& dc)
     {
         // Draw one line
         wxPoint pt{off.x, off.y};
-        end = (index + m_col_count) < m_model->GetCount() ? index + m_col_count : m_model->GetCount();
+        end = (index + m_col_count) < m_file_sys->GetCount() ? index + m_col_count : m_file_sys->GetCount();
         while (index < end) {
             pt += m_content_rect.GetTopLeft();
             // Draw content
@@ -579,7 +712,7 @@ void ImageGrid::render(wxDC& dc)
                 &ImageGrid::renderContent1,
                 &ImageGrid::renderContent2
             };
-            (this->*contentRender[static_cast<int>(m_model->GetFileType())])(dc, pt, index, hit_image == index);
+            (this->*contentRender[m_file_sys->GetFileType()])(dc, pt, index, hit_image == index);
             pt -= m_content_rect.GetTopLeft();
             // Draw colume spacing at right
             dc.DrawRectangle({pt.x + m_border_size.GetWidth(), pt.y, m_cell_size.GetWidth() - m_border_size.GetWidth(), m_border_size.GetHeight()});
@@ -596,13 +729,13 @@ void ImageGrid::render(wxDC& dc)
         off.y += m_cell_size.GetHeight();
     }
     // Draw floating date range for non-group list
-    if (m_model->GetGroupMode() == FileGridGroup::All && m_model->GetCount() > 0) {
+    if (m_file_sys->GetGroupMode() == PrinterFileSystem::G_NONE && m_file_sys->GetCount() > 0) {
         //dc.DrawBitmap(m_title_mask, {off.x, 0});
         dc.DrawRectangle({off.x, 0}, m_title_mask.GetSize());
-        const FileGridCard & file1 = m_model->GetFile(start);
-        const FileGridCard & file2 = m_model->GetFile(end - 1);
-        auto date1 = wxDateTime((time_t) file1.time).Format(_L(TIME_FORMATS[static_cast<int>(m_model->GetGroupMode())]));
-        auto date2 = wxDateTime((time_t) file2.time).Format(_L(TIME_FORMATS[static_cast<int>(m_model->GetGroupMode())]));
+        auto & file1 = m_file_sys->GetFile(start);
+        auto & file2 = m_file_sys->GetFile(end - 1);
+        auto date1 = card_date(file1.time, m_file_sys->GetGroupMode());
+        auto date2 = card_date(file2.time, m_file_sys->GetGroupMode());
         dc.SetFont(Label::Head_16);
         dc.SetTextForeground(StateColor::darkModeColorFor("#262E30"));
         dc.DrawText(date1 + " - " + date2, wxPoint{off.x, 2});
@@ -612,7 +745,7 @@ void ImageGrid::render(wxDC& dc)
         dc.DrawRectangle({off.x, off.y, size.x - off.x * 2, size.y - off.y});
     // Draw position bar
     if (m_timer.IsRunning()) {
-        int total_height = (m_model->GetCount() + m_col_count - 1) / m_col_count * m_cell_size.GetHeight() + m_cell_size.GetHeight() - m_border_size.GetHeight();
+        int total_height = (m_file_sys->GetCount() + m_col_count - 1) / m_col_count * m_cell_size.GetHeight() + m_cell_size.GetHeight() - m_border_size.GetHeight();
         if (total_height > size.y) {
             int offset = (m_row_offset + 1 < m_row_count || m_row_count == 0) ? m_row_offset * (m_cell_size.GetHeight() / 4) : total_height - size.y;
             wxRect rect = {size.x - 16, offset * size.y / total_height, 8,
@@ -626,35 +759,15 @@ void ImageGrid::render(wxDC& dc)
 void Slic3r::GUI::ImageGrid::renderContent1(wxDC &dc, wxPoint const &pt, int index, bool hit)
 {
     bool selected = false;
-    const FileGridCard &card = m_model->GetFile(index, selected);
+    auto &file = m_file_sys->GetFile(index, selected);
     // Draw thumbnail
-    if (card.thumbnail.IsOk()) {
-        if (m_model->preserve_thumbnail_aspect()) {
-            // Contain: fit the whole thumbnail and letterbox against the tile background.
-            float scale = std::min((float) m_content_rect.GetWidth() / card.thumbnail.GetWidth(),
-                                   (float) m_content_rect.GetHeight() / card.thumbnail.GetHeight());
-            int   thumb_w = (int) (card.thumbnail.GetWidth() * scale);
-            int   thumb_h = (int) (card.thumbnail.GetHeight() * scale);
-            int   offx    = (m_content_rect.GetWidth() - thumb_w) / 2;
-            int   offy    = (m_content_rect.GetHeight() - thumb_h) / 2;
-            auto  brush   = dc.GetBrush();
-            auto  pen     = dc.GetPen();
-            dc.SetBrush(StateColor::darkModeColorFor(0xEEEEEE));
-            dc.SetPen(StateColor::darkModeColorFor(0xEEEEEE));
-            dc.DrawRectangle(pt, m_content_rect.GetSize());
-            dc.SetUserScale(scale, scale);
-            dc.DrawBitmap(card.thumbnail, {(int) ((pt.x + offx) / scale), (int) ((pt.y + offy) / scale)});
-            dc.SetUserScale(1, 1);
-            dc.SetBrush(brush);
-            dc.SetPen(pen);
-        } else {
-            float hs = (float) m_content_rect.GetWidth() / card.thumbnail.GetWidth();
-            float vs = (float) m_content_rect.GetHeight() / card.thumbnail.GetHeight();
-            dc.SetUserScale(hs, vs);
-            dc.DrawBitmap(card.thumbnail, {(int) (pt.x / hs), (int) (pt.y / vs)});
-            dc.SetUserScale(1, 1);
-        }
-        if (m_model->GetGroupMode() != FileGridGroup::All) { dc.DrawBitmap(m_title_mask, pt); }
+    if (file.thumbnail.IsOk()) {
+        float hs = (float) m_content_rect.GetWidth() / file.thumbnail.GetWidth();
+        float vs = (float) m_content_rect.GetHeight() / file.thumbnail.GetHeight();
+        dc.SetUserScale(hs, vs);
+        dc.DrawBitmap(file.thumbnail, {(int) (pt.x / hs), (int) (pt.y / vs)});
+        dc.SetUserScale(1, 1);
+        if (m_file_sys->GetGroupMode() != PrinterFileSystem::G_NONE) { dc.DrawBitmap(m_title_mask, pt); }
     }
     bool show_download_state_always = true;
     // Draw checked icon
@@ -662,54 +775,24 @@ void Slic3r::GUI::ImageGrid::renderContent1(wxDC &dc, wxPoint const &pt, int ind
         dc.DrawBitmap(selected ? m_checked_icon.bmp() : m_unchecked_icon.bmp(), pt + wxPoint{10, 10});
     // can't handle alpha
     // dc.GradientFillLinear({pt.x, pt.y, m_border_size.GetWidth(), 60}, wxColour(0x6F, 0x6F, 0x6F, 0x99), wxColour(0x6F, 0x6F, 0x6F, 0), wxBOTTOM);
-    else if (m_model->GetGroupMode() == FileGridGroup::All) {
-        wxString nonHoverText;
-        wxString secondAction = m_show_download ? _L("Download") : "";
-        wxString thirdAction;
-        int      states = 0;
-        // Draw download progress
-        if (card.downloading) {
-            int progress = card.download_progress;
-            if (progress == -1) {
-                secondAction = _L("Cancel");
-                nonHoverText = _L("Download waiting...");
-            } else if (progress < 0) {
-                secondAction = _L("Retry");
-                nonHoverText = _L("Download failed");
-                states       = StateColor::Checked;
-            } else if (progress >= 100) {
-                secondAction = _L("Play");
-                thirdAction  = _L("Open Folder");
-                nonHoverText = _L("Download finished");
-            } else {
-                secondAction = _L("Cancel");
-                nonHoverText = wxString::Format(_L("Downloading %d%%..."), progress);
-                thirdAction  = wxString::Format(L"%d%%...", progress);
-            }
-        }
-        if (m_model->GetFileType() == FileGridType::Model && card.printable) {
-            if (secondAction != _L("Play"))
-                thirdAction = secondAction;
-            secondAction = _L_CONTEXT("Print", "Verb");
-        }
+    else if (m_file_sys->GetGroupMode() == PrinterFileSystem::G_NONE) {
+        wxString      nonHoverText;
+        int           states = 0;
+        wxArrayString buttons;
+        for (const CardButton &button : CardButtons(index, &nonHoverText, &states))
+            buttons.Add(button.label);
         // Draw buttons on hovered item
         wxRect rect{pt.x, pt.y + m_content_rect.GetBottom() - m_buttons_background.GetHeight(), m_content_rect.GetWidth(), m_buttons_background.GetHeight()};
-        wxArrayString texts;
-        if (hit) {
-            texts.Add(_L("Delete"));
-            if (hasSecondAction(card))
-                texts.Add(secondAction);
-            if (!thirdAction.IsEmpty())
-                texts.Add(thirdAction);
-            renderButtons(dc, texts, rect, m_hit_type == HIT_ACTION ? m_hit_item & 3 : -1, states);
+        if (hit && !buttons.empty()) {
+            renderButtons(dc, buttons, rect, m_hit_type == HIT_ACTION ? m_hit_item & 3 : -1, states);
         } else if (!nonHoverText.IsEmpty()) {
+            wxArrayString texts;
             texts.Add(nonHoverText);
             renderButtons(dc, texts, rect, -1, states);
         }
     } else {
         dc.SetTextForeground(*wxWHITE); // time text color
-        auto date = wxDateTime((time_t) card.time).Format(_L(TIME_FORMATS[static_cast<int>(m_model->GetGroupMode())]));
-        dc.DrawText(date, pt + wxPoint{24, 16});
+        dc.DrawText(card_date(file.time, m_file_sys->GetGroupMode()), pt + wxPoint{24, 16});
     }
     if (m_selecting && show_download_state_always)
         dc.DrawBitmap(selected ? m_checked_icon.bmp() : m_unchecked_icon.bmp(), pt + wxPoint{10, 10});
@@ -717,7 +800,7 @@ void Slic3r::GUI::ImageGrid::renderContent1(wxDC &dc, wxPoint const &pt, int ind
 
 void Slic3r::GUI::ImageGrid::renderContent2(wxDC &dc, wxPoint const &pt, int index, bool hit)
 {
-    const FileGridCard &card = m_model->GetFile(index);
+    auto &file = m_file_sys->GetFile(index);
     // Draw thumbnail & buttons
     int h = m_content_rect.GetHeight() * 64 / 264;
     m_content_rect.SetHeight(m_content_rect.GetHeight() - h);
@@ -740,14 +823,20 @@ void Slic3r::GUI::ImageGrid::renderContent2(wxDC &dc, wxPoint const &pt, int ind
     auto em = em_unit(this);
     wxRect rect{pt.x, pt.y + m_content_rect.GetHeight() - h, m_content_rect.GetWidth(), h / 2};
     rect.Deflate(em, 0);
-    renderText2(dc, from_u8(card.name), rect);
+    // A folder's bar shows its name alone, across the whole bar.
+    if (file.is_dir) {
+        rect.SetHeight(h);
+        renderText2(dc, from_u8(file.name), rect);
+        return;
+    }
+    renderText2(dc, from_u8(file.name), rect);
     rect.Offset(0, h / 2);
     rect.SetWidth(rect.GetWidth() / 2 - em);
     dc.SetFont(Label::Body_13);
     dc.SetTextForeground(StateColor::darkModeColorFor("#6B6B6B"));
-    renderIconText(dc, m_model_time_icon, card.time_text.empty() ? wxString("0m") : from_u8(card.time_text), rect);
+    renderIconText(dc, m_model_time_icon, file.Metadata("Time", "0m"), rect);
     rect.Offset(m_content_rect.GetWidth() / 2, 0);
-    renderIconText(dc, m_model_weight_icon, card.weight_text.empty() ? wxString("0g") : from_u8(card.weight_text), rect);
+    renderIconText(dc, m_model_weight_icon, file.Metadata("Weight", "0g"), rect);
 }
 
 void Slic3r::GUI::ImageGrid::renderButtons(wxDC &dc, wxArrayString const &texts, wxRect const &rect2, size_t hit, int states)

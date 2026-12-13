@@ -1039,7 +1039,7 @@ void SelectMachineDialog::update_select_layout(MachineObject *obj)
     update_option_opts(obj);
 
     load_option_vals(obj);
-    if (obj && obj->get_printer_arch() == PrinterArch::ARCH_I3) { m_checkbox_list["timelapse"]->setValue("off"); } /*off timelapse on selected for n series by zhimin.zeng*/
+    if (obj && !obj->is_opcp() && obj->get_printer_arch() == PrinterArch::ARCH_I3) { m_checkbox_list["timelapse"]->setValue("off"); } /*off timelapse on selected for n series by zhimin.zeng*/
     save_option_vals(obj);
 
     // Orca: pa_value visibility depends on the freshly-loaded flow_cali value, so recompute it
@@ -1316,7 +1316,8 @@ bool SelectMachineDialog::do_ams_mapping(MachineObject *obj_,bool use_ams)
                 }
 
                 // Mirror the per-side rule of the Bambu split: an extruder that already provides
-                // AMS filament in this mapping does not also offer its external spool.
+                // AMS filament in this mapping does not also offer its external spool, unless the
+                // printer feeds from any slot of the tool (auto_mapping_offers_external_spool()).
                 std::set<int> extruders_with_ams;
                 for (const auto& ams_item : obj_->GetFilaSystem()->GetAmsList()) {
                     for (int extruder_id : ams_item.second->GetBindedExtruderSet())
@@ -1328,8 +1329,8 @@ bool SelectMachineDialog::do_ams_mapping(MachineObject *obj_,bool use_ams)
                 bool                      all_groups_ok   = true;
                 for (const auto& group : filament_groups) {
                     any_group_run = true;
-                    const bool has_ams = extruders_with_ams.count(group.first) != 0;
-                    map_opt = { true, true, !has_ams, !has_ams };
+                    const bool offers_ext = auto_mapping_offers_external_spool(obj_, extruders_with_ams.count(group.first) != 0);
+                    map_opt = { true, true, offers_ext, offers_ext };
                     if (!use_ams) {
                         map_opt[0] = false;
                         map_opt[1] = false;
@@ -1416,13 +1417,13 @@ bool SelectMachineDialog::do_ams_mapping(MachineObject *obj_,bool use_ams)
                         break;
                 }
 
-                map_opt = {true, false, !has_left_ams, false};   //four values: use_left_ams, use_right_ams, use_left_ext, use_right_ext
+                map_opt = {true, false, auto_mapping_offers_external_spool(obj_, has_left_ams), false};   //four values: use_left_ams, use_right_ams, use_left_ext, use_right_ext
                 if (!use_ams) {
                     map_opt[0] = false;
                     map_opt[2] = true;
                 }
                 int result_first = DevMappingUtil::ams_filament_mapping(obj_, m_filament_left, m_ams_mapping_result_left, map_opt);
-                map_opt = { false, true, false, !has_right_ams };
+                map_opt = { false, true, false, auto_mapping_offers_external_spool(obj_, has_right_ams) };
                 if (!use_ams) {
                     map_opt[1] = false;
                     map_opt[3] = true;
@@ -1454,7 +1455,7 @@ bool SelectMachineDialog::do_ams_mapping(MachineObject *obj_,bool use_ams)
 
     //single nozzle
     else {
-        map_opt = { false, true, false, false }; //four values: use_left_ams, use_right_ams, use_left_ext, use_right_ext
+        map_opt = { false, true, false, auto_mapping_offers_external_spool(obj_, true) }; //four values: use_left_ams, use_right_ams, use_left_ext, use_right_ext
         if (!use_ams) {
             map_opt[1] = false;
             map_opt[3] = true;
@@ -1499,10 +1500,31 @@ bool SelectMachineDialog::do_ams_mapping(MachineObject *obj_,bool use_ams)
     return true;
 }
 
+std::vector<int> SelectMachineDialog::print_device_tool_map() const
+{
+    return m_print_type == FROM_NORMAL ? device_tool_map(wxGetApp().preset_bundle->full_config()) : device_tool_map(m_required_data_config);
+}
+
 bool SelectMachineDialog::get_ams_mapping_result(std::string &mapping_array_str, std::string& mapping_array_str2, std::string &ams_mapping_info) const
 {
     if (m_ams_mapping_result.empty())
         return false;
+
+    // An OPCP printer is told the tool that prints each mapped filament (OPCP 06, Per-print
+    // filament mapping); every other printer gets the pair alone. Only slot 0xFF marks an unmapped
+    // filament: (255, 0) is tool 0's spool holder.
+    DeviceManager* dev        = wxGetApp().getDeviceManager();
+    MachineObject* opcp_obj   = dev ? dev->get_selected_machine() : nullptr;
+    if (opcp_obj && !opcp_obj->is_opcp())
+        opcp_obj = nullptr;
+    const int              tool_count = opcp_obj && opcp_obj->GetExtderSystem() ? opcp_obj->GetExtderSystem()->GetTotalExtderCount() : 0;
+    const std::vector<int> tool_map   = tool_count > 1 ? print_device_tool_map() : std::vector<int>();
+    auto add_opcp_tool = [&](json& item, int filament_id) {
+        if (!opcp_obj || item.value("slot_id", 0xff) == 0xff)
+            return;
+        if (const int tool = filament_device_tool(nozzle_display_map(), tool_map, filament_id, tool_count); tool >= 0)
+            item["extruder_id"] = tool;
+    };
 
     const bool is_bbl_vendor = wxTheApp != nullptr && wxGetApp().preset_bundle != nullptr && wxGetApp().preset_bundle->is_bbl_vendor();
 
@@ -1580,6 +1602,7 @@ bool SelectMachineDialog::get_ams_mapping_result(std::string &mapping_array_str,
                                 mapping_item_v1["slot_id"] = std::stoi(m_ams_mapping_result[k].slot_id);
                             }
                         } catch (...) {}
+                        add_opcp_tool(mapping_item_v1, i);
                     }
                 }
                 mapping_v0_json.push_back(tray_id);
@@ -1607,6 +1630,7 @@ bool SelectMachineDialog::get_ams_mapping_result(std::string &mapping_array_str,
                             mapping_result = m_ams_mapping_result[k].tray_id;
                             mapping_item_v1["ams_id"]  = std::stoi(m_ams_mapping_result[k].ams_id);
                             mapping_item_v1["slot_id"] = std::stoi(m_ams_mapping_result[k].slot_id);
+                            add_opcp_tool(mapping_item_v1, i);
                         }
                     }
                 } catch (...) {}
@@ -3194,11 +3218,17 @@ void SelectMachineDialog::on_ok_btn(wxCommandEvent &event)
     }
     else
     {
-        // if machine supports internal timelapse and timelapse is on, check storage first
-        if (obj_->is_support_internal_timelapse &&
-            m_checkbox_list["timelapse"]->IsShown() &&
-            m_checkbox_list["timelapse"]->getValue() == "on" &&
-            !m_timelapse_storage.empty())
+        // if machine supports internal timelapse and timelapse is on, check storage first. An OPCP
+        // printer's one storage is checked when the print records a timelapse (OPCP 08, Timelapse
+        // storage): by its Timelapse option, which the dialog shows while the printer offers it.
+        const bool timelapse_shown = m_checkbox_list["timelapse"]->IsShown();
+        const std::optional<bool> timelapse = timelapse_shown ? std::optional<bool>(m_checkbox_list["timelapse"]->getValue() == "on") :
+                                                                std::nullopt;
+        if (obj_->checks_timelapse_storage(timelapse) ||
+            (obj_->is_support_internal_timelapse &&
+             m_checkbox_list["timelapse"]->IsShown() &&
+             m_checkbox_list["timelapse"]->getValue() == "on" &&
+             !m_timelapse_storage.empty()))
         {
             start_timelapse_storage_check(obj_);
         } else {
@@ -3319,8 +3349,12 @@ void SelectMachineDialog::update_option_opts(MachineObject *obj)
         return;
     }
 
+    // An OPCP printer offers each of a print's options by its flag, the calibrations at its level: 1 on or off,
+    // 2 also left to the printer (OPCP 07, Job options).
+    const bool opcp = obj->is_opcp();
+
     /*timelapse*/
-    m_checkbox_list["timelapse"]->Show();
+    m_checkbox_list["timelapse"]->Show(!opcp || obj->is_support_timelapse);
     if (obj->is_support_internal_timelapse) {
         m_timelapse_folder_btn->Show();
         if (m_timelapse_storage.empty()) {
@@ -3346,14 +3380,16 @@ void SelectMachineDialog::update_option_opts(MachineObject *obj)
 
     /*nozzle_offset_cali*/
     bool support_cali_nozzle_offset = obj->GetConfig()->SupportCalibrationNozzleOffset();
-    if (support_cali_nozzle_offset) {
+    if (support_cali_nozzle_offset && opcp && obj->opcp_nozzle_offset_calibration < 2) {
+        m_checkbox_list["nozzle_offset_cali"]->update_options(ops_no_auto, _L("Calibrate nozzle offsets to enhance print quality."));
+    } else if (support_cali_nozzle_offset) {
         m_checkbox_list["nozzle_offset_cali"]->update_options(ops_auto, _L("Calibrate nozzle offsets to enhance print quality.\n*Automatic mode: Check for calibration before printing. Skip if unnecessary."));
     }
     m_checkbox_list["nozzle_offset_cali"]->Show(support_cali_nozzle_offset);
 
     /*flow_cali*/
     if (obj->is_support_pa_calibration) {
-        if (obj->GetConfig()->SupportCalibrationPA_FlowAuto() && can_support_pa_auto_cali())
+        if (opcp ? obj->opcp_pa_calibration >= 2 : obj->GetConfig()->SupportCalibrationPA_FlowAuto() && can_support_pa_auto_cali())
         {
             m_checkbox_list["flow_cali"]->update_options(ops_auto, _L("This process determines the dynamic flow values to improve overall print quality.\n*Automatic mode: Skip if the filament was calibrated recently."));
         } else {
@@ -3607,11 +3643,16 @@ void SelectMachineDialog::start_timelapse_storage_check(MachineObject* obj)
 
     // get total layer count from the sliced result
     // Orca: PrintStatistics::Mode has no per-layer time vector (unlike the reference), so
-    // derive the timelapse layer count from the sliced print objects instead.
+    // derive the timelapse layer count from the sliced print objects instead. An OPCP printer is
+    // asked for the plate G-code's own layer count, its "total layer number" (OPCP 08, Timelapse
+    // storage), which the processed moves end on.
     m_timelapse_total_layer = 0;
     if (m_print_type == PrintFromType::FROM_NORMAL) {
         PartPlate* plate = m_plater->get_partplate_list().get_curr_plate();
-        if (plate && plate->fff_print()) {
+        if (obj->is_opcp()) {
+            if (const GCodeProcessorResult* result = plate ? plate->get_slice_result() : nullptr; result && !result->moves.empty())
+                m_timelapse_total_layer = static_cast<int>(result->moves.back().layer_id) + 1;
+        } else if (plate && plate->fff_print()) {
             for (const PrintObject* po : plate->fff_print()->objects())
                 m_timelapse_total_layer = std::max(m_timelapse_total_layer, (int)po->layer_count());
         }
@@ -3619,6 +3660,7 @@ void SelectMachineDialog::start_timelapse_storage_check(MachineObject* obj)
 
     obj->timelapse_storage_check_done = false;
     obj->timelapse_storage_check_result = -1;
+    m_timelapse_waiting_delete          = false;
     obj->command_ipcam_check_timelapse_storage(m_timelapse_storage, m_timelapse_total_layer);
 
     // start polling timer
@@ -3638,10 +3680,16 @@ void SelectMachineDialog::on_timelapse_storage_check_timer(wxTimerEvent& /*event
     MachineObject* obj = dev ? dev->get_selected_machine() : nullptr;
 
     bool timed_out = m_timelapse_check_elapsed_ms >= m_timelapse_check_timeout_ms;
-    bool done = obj && obj->timelapse_storage_check_done.load();
+    bool done = obj && (m_timelapse_waiting_delete ? obj->timelapse_delete_done.load() : obj->timelapse_storage_check_done.load());
 
     if (done || timed_out) {
         m_timelapse_check_timer->Stop();
+        // The print follows the deletion's reply, or the wait's end without one.
+        if (m_timelapse_waiting_delete) {
+            m_timelapse_waiting_delete = false;
+            on_send_print();
+            return;
+        }
         if (timed_out && !done) {
             BOOST_LOG_TRIVIAL(warning) << "timelapse storage check timed out, proceeding with print";
             on_send_print();
@@ -3667,6 +3715,11 @@ void SelectMachineDialog::on_timelapse_storage_check_result()
     // space is enough -> proceed
     if (obj->timelapse_storage_is_enough) {
         on_send_print();
+        return;
+    }
+
+    if (obj->is_opcp()) {
+        ask_to_free_opcp_timelapse_storage(obj);
         return;
     }
 
@@ -3765,6 +3818,26 @@ void SelectMachineDialog::show_timelapse_storage_dialog(MachineObject* obj)
         navigate_to_timelapse_page();
     }
     // wxID_CANCEL (X button): do nothing, user dismissed the dialog
+}
+
+// An OPCP printer has one timelapse storage, and deleting its oldest videos helps only while it
+// holds some. The print waits for the deletion's reply, so the room is free before it records.
+void SelectMachineDialog::ask_to_free_opcp_timelapse_storage(MachineObject* obj)
+{
+    if (obj->timelapse_storage_file_count <= 0) {
+        on_send_print();
+        return;
+    }
+
+    const int answer = ask_to_delete_oldest_timelapse_videos(this);
+    if (answer == wxID_YES) {
+        obj->command_ipcam_delete_oldest_timelapse(m_timelapse_storage, m_timelapse_total_layer);
+        m_timelapse_waiting_delete   = true;
+        m_timelapse_check_elapsed_ms = 0;
+        m_timelapse_check_timer->Start(m_timelapse_check_interval_ms);
+    } else if (answer == wxID_NO) {
+        on_send_print();
+    }
 }
 
 void SelectMachineDialog::navigate_to_timelapse_page()
@@ -3995,6 +4068,10 @@ void SelectMachineDialog::on_send_print()
         m_print_job->task_timelapse_use_internal = (m_timelapse_storage == "internal");
     }
 
+    // An OPCP print carries only the options its dialog showed; -1 marks one it left out (OPCP 07, Job options).
+    auto job_option = [this, obj_](const char* key) {
+        return obj_->is_opcp() && !m_checkbox_list[key]->IsShown() ? -1 : m_checkbox_list[key]->getValueInt();
+    };
     m_print_job->set_print_config(
         MachineBedTypeString[0],
         (m_checkbox_list["bed_leveling"]->getValue() == "on"),
@@ -4003,9 +4080,9 @@ void SelectMachineDialog::on_send_print()
         timelapse_option,
         true,
         is_ext_change_assist(), // ORCA
-        m_checkbox_list["bed_leveling"]->getValueInt(),
-        m_checkbox_list["flow_cali"]->getValueInt(),
-        m_checkbox_list["nozzle_offset_cali"]->getValueInt(),
+        job_option("bed_leveling"),
+        job_option("flow_cali"),
+        job_option("nozzle_offset_cali"),
         pa_manual_mode
     );
 
@@ -5291,10 +5368,12 @@ void SelectMachineDialog::update_show_status(MachineObject* obj_)
         }
     }
 
-    // OPCP printer-default mode: no user slot change, so no per-print mapping is
-    // sent. Checks that only validate that mapping must not gate this send.
+    // An OPCP start that carries no mapping, because the user picked no slot and the printer has
+    // no box or takes no mapping on this transport: the tool numbers decide, so checks that only
+    // validate the mapping must not gate this send.
     const bool printer_default_mapping = obj_->printer_uses_filament_mapping() &&
-                                         !m_filament_mapping_manually_changed;
+                                         !m_filament_mapping_manually_changed &&
+                                         !sends_automatic_filament_mapping(obj_);
 
     /*disable print when there is no mapping*/
     if (!printer_default_mapping && obj_->GetExtderSystem()->GetTotalExtderCount() > 1) {
@@ -5343,7 +5422,9 @@ void SelectMachineDialog::update_show_status(MachineObject* obj_)
     // Send while it computes. No-op for non-rack printers.
     if (!CheckErrorSyncNozzleMappingResultV1(obj_)) return;
 
-    if (!printer_default_mapping && !DevPrinterConfigUtil::support_ams_ext_mix_print(obj_->printer_type)) {
+    // Which Bambu models print from a box and an external spool in one job is model data; an OPCP
+    // mapping may name any slot (OPCP 06, Per-print filament mapping).
+    if (!obj_->printer_uses_filament_mapping() && !DevPrinterConfigUtil::support_ams_ext_mix_print(obj_->printer_type)) {
         bool useAms = _HasAms(m_ams_mapping_result);
         bool useExt = _HasExt(m_ams_mapping_result);
         if (useAms && useExt) {
@@ -5511,8 +5592,10 @@ void SelectMachineDialog::update_show_status(MachineObject* obj_)
         else
             extruder_status[extruder_id].has_ams = true;
     }
+    // An OPCP printer feeds each filament from the slot it is mapped to, its tool's spool holder
+    // included, so it needs no hand swap (OPCP 06, Per-print filament mapping).
     for (auto extruder : extruder_status) {
-        if (extruder.has_ams && extruder.has_vt_slot) {
+        if (extruder.has_ams && extruder.has_vt_slot && !obj_->printer_uses_filament_mapping()) {
             show_status(PrintDialogStatus::PrintStatusMixAmsAndVtSlotWarning);
           //  return;
         }
@@ -6295,20 +6378,9 @@ void SelectMachineDialog::advance_manual_mapping_generation()
 std::optional<int> SelectMachineDialog::manual_mapping_tool(MachineObject* obj, int filament_id) const
 {
     const int count = obj && obj->GetExtderSystem() ? obj->GetExtderSystem()->GetTotalExtderCount() : 0;
-    if (m_display_nozzle_count <= 2 && count <= 2)
+    if (!manual_mapping_filters_by_tool(obj, count, m_display_nozzle_count))
         return std::nullopt;
-    if (count == 1)
-        return 0;
-    const auto& filament_map = nozzle_display_map();
-    if (count <= 0 || filament_id < 0 || static_cast<size_t>(filament_id) >= filament_map.size())
-        return -1;
-    const auto& config = m_print_type == FROM_NORMAL ? wxGetApp().preset_bundle->full_config() : m_required_data_config;
-    const auto* nozzle_option = config.option<ConfigOptionFloats>("nozzle_diameter");
-    const int nozzle_count = nozzle_option ? static_cast<int>(nozzle_option->values.size()) : 0;
-    const auto* physical_map = config.option<ConfigOptionInts>("physical_extruder_map");
-    const auto map = effective_physical_extruder_map(physical_map, nozzle_count);
-    const int tool = resolve_filament_device_id(filament_id, filament_map, map.values);
-    return tool >= 0 && tool < count ? tool : -1;
+    return filament_device_tool(nozzle_display_map(), count > 1 ? print_device_tool_map() : std::vector<int>(), filament_id, count);
 }
 
 bool SelectMachineDialog::validate_manual_mapping(MachineObject* obj, int filament_id, int tray_id, int ams_id, int slot_id) const
@@ -6334,7 +6406,8 @@ bool SelectMachineDialog::validate_manual_mapping(MachineObject* obj, int filame
     }
     const auto& ams_list = obj->GetFilaSystem()->GetAmsList();
     const auto it = ams_list.find(std::to_string(ams_id));
-    if (it == ams_list.end() || it->second->GetBindedExtruderSet().count(*tool) == 0)
+    // A lane reaches the tools its unit is bound to, or, on an OPCP unit that names a tool per lane, its own.
+    if (it == ams_list.end() || it->second->GetLaneTools(slot_id).count(*tool) == 0)
         return false;
     const auto& trays = it->second->GetTrays();
     const auto tray = trays.find(std::to_string(slot_id));
@@ -7163,6 +7236,9 @@ void SelectMachineDialog::UpdateStatusCheckWarning_ExtensionTool(MachineObject* 
 
      m_printoption_item = new PrintOptionItem(this, m_ops, param);
      m_printoption_item->SetFont(Label::Body_13);
+     // The switch draws its segments, so a tool finds it by its option's key.
+     if (!param.empty())
+         m_printoption_item->SetName(param);
 
      sizer->Add(m_printoption_tips, 0, wxALIGN_LEFT | wxRIGHT | wxALIGN_CENTER_VERTICAL | wxRESERVE_SPACE_EVEN_IF_HIDDEN, FromDIP(10)); // ORCA keep label position same even tooltip icon hidden
      sizer->Add(m_printoption_title, 0, wxALIGN_LEFT | wxALIGN_CENTER_VERTICAL, 0);

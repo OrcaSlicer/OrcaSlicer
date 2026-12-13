@@ -22,6 +22,23 @@ CalibrationStartPage::CalibrationStartPage(wxWindow* parent, wxWindowID id, cons
     m_top_sizer = new wxBoxSizer(wxVERTICAL);
 }
 
+void CalibrationStartPage::update(MachineObject* obj)
+{
+    CalibrationWizardPage::update(obj);
+    // Relaid out only when the flag changes, since update() runs on every tick.
+    if (m_opcp_auto_cali_shown && obj && obj->is_opcp() && *m_opcp_auto_cali_shown != opcp_offers_auto_cali(*obj))
+        show_opcp_auto_cali(obj);
+}
+
+void CalibrationStartPage::show_opcp_auto_cali(MachineObject* obj)
+{
+    m_opcp_auto_cali_shown.reset();
+    if (!obj || !obj->is_opcp())
+        return;
+    m_opcp_auto_cali_shown = opcp_offers_auto_cali(*obj);
+    m_action_panel->show_button(CaliPageActionType::CALI_ACTION_AUTO_CALI, *m_opcp_auto_cali_shown);
+}
+
 void CalibrationStartPage::create_when(wxWindow* parent, wxString title, wxString content)
 {
     m_when_title = new Label(this, title);
@@ -160,7 +177,18 @@ void CalibrationPAStartPage::on_device_connected(MachineObject* obj)
     m_action_panel->enable_button(CaliPageActionType::CALI_ACTION_AUTO_CALI, true);
     m_action_panel->enable_button(CaliPageActionType::CALI_ACTION_MANUAL_CALI, true);
 
-    if (obj->get_printer_series() == PrinterSeries::SERIES_X1) {
+    // An OPCP printer's results are managed while it keeps a table (cali_version), and its own
+    // pressure-advance calibration is offered while its manifest says support_pa_calibration (OPCP 05,
+    // Calibration).
+    show_opcp_auto_cali(obj);
+    if (obj->is_opcp()) {
+        m_action_panel->bind_button(CaliPageActionType::CALI_ACTION_AUTO_CALI, false);
+        m_action_panel->show_button(CaliPageActionType::CALI_ACTION_MANAGE_RESULT, obj->cali_version >= 0);
+        m_action_panel->bind_button(CaliPageActionType::CALI_ACTION_MANAGE_RESULT, false);
+        m_action_panel->show_button(CaliPageActionType::CALI_ACTION_MANUAL_CALI, true);
+        m_action_panel->bind_button(CaliPageActionType::CALI_ACTION_MANUAL_CALI, false);
+    }
+    else if (obj->get_printer_series() == PrinterSeries::SERIES_X1) {
         m_action_panel->show_button(CaliPageActionType::CALI_ACTION_MANAGE_RESULT, true);
         m_action_panel->show_button(CaliPageActionType::CALI_ACTION_AUTO_CALI, true);
         m_action_panel->show_button(CaliPageActionType::CALI_ACTION_MANUAL_CALI, true);
@@ -302,6 +330,16 @@ void CalibrationFlowRateStartPage::on_device_connected(MachineObject* obj)
     m_action_panel->enable_button(CaliPageActionType::CALI_ACTION_AUTO_CALI, true);
     m_action_panel->enable_button(CaliPageActionType::CALI_ACTION_MANUAL_CALI, true);
 
+    // An OPCP printer's own flow-ratio calibration is offered while its manifest says
+    // support_flow_ratio_calibration (OPCP 05, Calibration).
+    show_opcp_auto_cali(obj);
+    if (obj->is_opcp()) {
+        m_action_panel->bind_button(CaliPageActionType::CALI_ACTION_AUTO_CALI, false);
+        m_action_panel->show_button(CaliPageActionType::CALI_ACTION_MANAGE_RESULT, false);
+        m_action_panel->show_button(CaliPageActionType::CALI_ACTION_MANUAL_CALI, true);
+        m_action_panel->bind_button(CaliPageActionType::CALI_ACTION_MANUAL_CALI, false);
+        return;
+    }
     if (obj->get_printer_series() == PrinterSeries::SERIES_P1P) {
         m_action_panel->show_button(CaliPageActionType::CALI_ACTION_MANAGE_RESULT, false);
         m_action_panel->show_button(CaliPageActionType::CALI_ACTION_AUTO_CALI, false);

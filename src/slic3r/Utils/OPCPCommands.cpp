@@ -1,7 +1,10 @@
 #include "OPCPCommands.hpp"
 
+#include <algorithm>
+#include <charconv>
 #include <cstdio>
 #include <string>
+#include <system_error>
 #include <vector>
 
 namespace Slic3r::OPCP {
@@ -21,6 +24,13 @@ json command(const char* ns, const std::string& name, int sequence_id)
 
 namespace info {
 json get_version(int sequence_id) { return command("info", "get_version", sequence_id); }
+
+json get_print_history(int sequence_id, int limit)
+{
+    json j             = command("info", "get_print_history", sequence_id);
+    j["info"]["limit"] = std::clamp(limit, 1, 50);
+    return j;
+}
 } // namespace info
 
 namespace pushing {
@@ -137,6 +147,9 @@ json stop_job(int sequence_id, const std::string& job_id)
 
 json pause(int sequence_id) { return with_param("pause", sequence_id, ""); }
 json resume(int sequence_id) { return with_param("resume", sequence_id, ""); }
+json emergency_stop(int sequence_id) { return command("print", "emergency_stop", sequence_id); }
+json motors_off(int sequence_id) { return command("print", "motors_off", sequence_id); }
+json gcode_line(int sequence_id, const std::string& script) { return with_param("gcode_line", sequence_id, script); }
 
 json idle_ignore(int sequence_id, const std::string& error, int type)
 {
@@ -281,15 +294,17 @@ json timelapse_storage_check(int sequence_id, const std::string& storage, int to
 {
     json j                     = command("camera", "ipcam_get_media_info", sequence_id);
     j["camera"]["sub_command"] = "is_timelapse_storage_enough";
-    j["camera"]["storage"]     = storage;
+    if (!storage.empty())
+        j["camera"]["storage"] = storage;
     j["camera"]["total_layer"] = total_layer;
     return j;
 }
 
 json delete_oldest_timelapse(int sequence_id, const std::string& storage, int total_layer)
 {
-    json j                     = command("camera", "ipcam_delete_oldest_timelapse", sequence_id);
-    j["camera"]["storage"]     = storage;
+    json j = command("camera", "ipcam_delete_oldest_timelapse", sequence_id);
+    if (!storage.empty())
+        j["camera"]["storage"] = storage;
     j["camera"]["total_layer"] = total_layer;
     return j;
 }
@@ -308,5 +323,86 @@ json xcam_control_set(int sequence_id, const std::string& module_name, bool on, 
     return j;
 }
 } // namespace xcam
+
+std::string gcode_script(const std::string& text)
+{
+    std::string script;
+    std::size_t start = 0;
+    while (start <= text.size()) {
+        std::size_t end = text.find_first_of("\r\n", start);
+        if (end == std::string::npos)
+            end = text.size();
+        const std::string line = text.substr(start, end - start);
+        if (line.find_first_not_of(" \t") != std::string::npos)
+            script += line + "\n";
+        // "\r\n" is one break.
+        start = end + (text.compare(end, 2, "\r\n") == 0 ? 2 : 1);
+    }
+    return script;
+}
+
+namespace {
+// The reply's `result`, or 1, which is neither success nor failure, when it has no integer one.
+int reply_result(const json& reply)
+{
+    const auto it = reply.find("result");
+    return it != reply.end() && it->is_number_integer() ? it->get<int>() : 1;
+}
+} // namespace
+
+bool reply_succeeded(const json& reply) { return reply_result(reply) == 0; }
+
+int reply_failure(const json& reply) { return std::min(reply_result(reply), 0); }
+
+int tool_index(const json& id)
+{
+    if (!id.is_string())
+        return -1;
+    const std::string text = id.get<std::string>();
+    if (text.size() < 2 || text[0] != 'T')
+        return -1;
+    int tool = -1;
+    const auto result = std::from_chars(text.data() + 1, text.data() + text.size(), tool);
+    return result.ec == std::errc{} && result.ptr == text.data() + text.size() && tool >= 0 ? tool : -1;
+}
+
+bool read_print_history(const json& reply, std::vector<PrintJob>& jobs, bool& truncated)
+{
+    jobs.clear();
+    truncated = false;
+    if (!reply.is_object())
+        return false;
+    const auto jobs_it = reply.find("jobs");
+    if (jobs_it == reply.end() || !jobs_it->is_array())
+        return false;
+    static const std::vector<std::string> statuses = {"printing", "paused", "completed", "cancelled", "failed", "interrupted"};
+    const auto seconds = [](const json& job, const char* key) -> std::optional<std::int64_t> {
+        const auto it = job.find(key);
+        if (it == job.end() || !it->is_number_integer())
+            return std::nullopt;
+        return it->get<std::int64_t>();
+    };
+    for (const json& item : *jobs_it) {
+        if (!item.is_object())
+            continue;
+        const auto id_it     = item.find("id");
+        const auto status_it = item.find("status");
+        PrintJob   job;
+        job.id     = id_it != item.end() && id_it->is_string() ? id_it->get<std::string>() : std::string();
+        job.status = status_it != item.end() && status_it->is_string() ? status_it->get<std::string>() : std::string();
+        const std::optional<std::int64_t> started = seconds(item, "started_time");
+        if (job.id.empty() || !started || std::find(statuses.begin(), statuses.end(), job.status) == statuses.end())
+            continue;
+        job.started_time = *started;
+        if (const auto name_it = item.find("file_name"); name_it != item.end() && name_it->is_string())
+            job.file_name = name_it->get<std::string>();
+        job.ended_time       = seconds(item, "ended_time");
+        job.duration_seconds = seconds(item, "duration_seconds");
+        jobs.push_back(std::move(job));
+    }
+    const auto truncated_it = reply.find("truncated");
+    truncated               = truncated_it != reply.end() && truncated_it->is_boolean() && truncated_it->get<bool>();
+    return true;
+}
 
 } // namespace Slic3r::OPCP

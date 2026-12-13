@@ -7115,9 +7115,28 @@ std::map<int, DynamicPrintConfig> Sidebar::build_filament_ams_list(MachineObject
         return std::string();
     };
 
+    // An OPCP printer's slots are named by their unit's position, as the mapping popup and the
+    // Device tab name them, and each lane goes with a tool it reaches that the printer reports (OPCP
+    // 06, Units; OPCP 04, More than 15 tools). A lane whose tool is not known yet, or that reaches no
+    // reported tool, is left out rather than filed under the first tool.
+    const bool opcp = obj->is_opcp();
+
     auto list = obj->GetFilaSystem()->GetAmsList();
     for (auto ams : list) {
         int ams_id   = std::stoi(ams.first);
+        if (opcp) {
+            for (auto tray : ams.second->GetTrays()) {
+                const int  slot_id = std::stoi(tray.first);
+                const auto tool    = obj->opcp_sync_tool(ams_id, slot_id);
+                if (!tool)
+                    continue;
+                filament_ams_list.emplace(opcp_slot_key(ams_id, slot_id),
+                                          build_tray_config(*tray.second,
+                                                            obj->GetFilaSystem()->GetSlotLabelByPosition(ams_id, slot_id).ToStdString(),
+                                                            std::to_string(ams_id), std::to_string(slot_id), *tool));
+            }
+            continue;
+        }
         // Only Bambu's left/right grouping uses the main-extruder key offset.
         int extruder = is_bbl_vendor && !ams.second->GetExtruderId() ? 0x10000 : 0;
         // Prefer the binding the device reports; a unit bound to several tools has no single

@@ -340,6 +340,15 @@ void MachineObjectPanel::doRender(wxDC &dc)
 void MachineObjectPanel::update_machine_info(MachineObject *info, bool is_my_devices)
 {
     m_info = info;
+    // Automation finds the row by the printer it shows, its name and address. Windows shows a
+    // window's text as its label, so both are set.
+    if (info) {
+        const wxString name    = from_u8(info->get_dev_name());
+        const wxString address = from_u8(info->get_dev_ip());
+        const wxString label   = address.empty() ? name : name + " (" + address + ")";
+        SetName(label);
+        SetLabel(label);
+    }
     // Panels are reused for other printers; the caller re-sets this via set_selected().
     m_selected = false;
     if (info == nullptr)

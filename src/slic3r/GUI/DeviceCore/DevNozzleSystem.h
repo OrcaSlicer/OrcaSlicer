@@ -135,6 +135,12 @@ namespace Slic3r
        const std::map<int, DevNozzle>& GetExtNozzles() const { return m_ext_nozzles; }
        int                             GetExtNozzleCount() const { return (int) m_ext_nozzles.size(); }
 
+       // An OPCP printer's nozzles that no tool holds, such as the spares in a rack, by their OPCP id
+       // (OPCP 04, Nozzle status). OPCP gives no place for a spare, so they stay out of the rack.
+       const std::map<int, DevNozzle>& GetOpcpSpareNozzles() const { return m_opcp_spares; }
+       // The distinct diameters of the nozzles an OPCP printer lists, mounted or spare, smallest first.
+       std::vector<float>              GetOpcpNozzleDiameters() const;
+
        // nozzles on rack
        void  SetSupportNozzleRack(bool supported);
        std::shared_ptr<DevNozzleRack>  GetNozzleRack() const { return m_nozzle_rack; }
@@ -185,6 +191,11 @@ namespace Slic3r
 
        // nozzles on extruder
        std::map<int, DevNozzle> m_ext_nozzles;
+
+       // An OPCP printer's nozzles, mounted and spare, by their OPCP id, from the last device.nozzle
+       // that passed its checks. m_ext_nozzles holds the mounted ones by tool (DevNozzleSystemParser::MountOpcp).
+       std::map<int, nlohmann::json> m_opcp_nozzles;
+       std::map<int, DevNozzle>      m_opcp_spares; // the listed nozzles no tool's hnow names
        DevFirmwareVersionInfo m_ext_nozzle_firmware_info;
 
        // nozzles on rack
@@ -196,5 +207,28 @@ namespace Slic3r
    public:
        static void  ParseV1_0(const nlohmann::json& nozzletype_json, const nlohmann::json& diameter_json, DevNozzleSystem* system, std::optional<int> flag_e3d);
        static void  ParseV2_0(const nlohmann::json& device_json, DevNozzleSystem* system);
+
+       // Reads an OPCP printer's device.nozzle (OPCP 04, Nozzle status): every nozzle it knows,
+       // mounted or spare, by an id that says nothing about where the nozzle is. ParseV2_0 indexes
+       // the entries without checks, so the block is checked first: one that fails changes nothing
+       // and returns false, and the previous list stays. MountOpcp then shows the list.
+       static bool  ParseOpcp(const nlohmann::json& nozzle_json, DevNozzleSystem* system);
+
+       // Forgets an OPCP printer's nozzles, listed and shown, as when its full report carries no
+       // device.nozzle or it reconnects.
+       static void  ClearOpcp(DevNozzleSystem* system)
+       {
+           system->m_opcp_nozzles.clear();
+           system->m_opcp_spares.clear();
+           system->ClearNozzles();
+       }
+
+       // Shows each tool's mounted nozzle, given as the OPCP id each tool's hnow names (-1 for none),
+       // as Bambu's nozzle on that tool, id n on tool n, so the per-tool nozzle display, sync and
+       // checks read it. A tool whose id names no listed nozzle has none, which shows as unknown.
+       // Every other listed nozzle is a spare, kept apart under its OPCP id. ParseV2_0 gets only the
+       // mounted entries, so the Bambu fields beside them (exist, state, src_id, tar_id, holder) are
+       // never read from an OPCP printer.
+       static void  MountOpcp(DevNozzleSystem* system, const std::vector<int>& mounted);
    };
 };

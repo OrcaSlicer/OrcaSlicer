@@ -12,6 +12,7 @@
 #include <memory>
 #include "slic3r/GUI/Widgets/TextInput.hpp"
 #include <wx/timer.h>
+#include <wx/evtloop.h>
 #include "slic3r/GUI/BBLStatusBarSend.hpp"
 #include <wx/wx.h>
 #include <wx/intl.h>
@@ -344,6 +345,9 @@ public:
     HyperLink* m_trouble_shoot{ nullptr }; // ORCA
     wxTimer* closeTimer{ nullptr };
     int     closeCount{3};
+    // The modal loop the dialog runs in, which its self-close ends, and the printer it added and selected.
+    wxEventLoopBase* m_modal_loop{ nullptr };
+    std::string      m_added_dev_id;
     bool   m_show_access_code{ false };
     bool   m_need_input_sn{true};
     int    m_result;
@@ -353,6 +357,7 @@ public:
     std::map<std::string, std::string> m_models_map;// display_name -> model_id
 
     void switch_input_panel(int index);
+    void fit_to_content();
     void clamp_to_work_area();
     void on_cancel();
     void update_title(wxString title);
@@ -365,7 +370,7 @@ public:
     void on_send_retry();
     void update_test_msg_event(wxCommandEvent &evt);
     void post_update_test_msg(std::weak_ptr<InputIpAddressDialog> w, wxString text, bool beconnect);
-    void workerThreadFunc(std::string str_ip, std::string str_access_code, std::string sn, std::string model_id, std::string name, std::string ca_file, bool auto_detect);
+    void workerThreadFunc(std::string str_ip, std::string str_access_code, std::string sn, std::string model_id, std::string name, std::string ca_file, bool auto_detect, bool bbl_agent);
     bool is_bbl_agent() const;
     void init_cafile_input();
     void OnTimer(wxTimerEvent& event);

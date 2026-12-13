@@ -13,6 +13,7 @@
 #include <wx/colour.h>
 #include <string>
 #include <wx/string.h>
+#include <wx/unichar.h>
 #include <optional>
 #include <unordered_map>
 #include <vector>
@@ -21,6 +22,7 @@
 #include <utility>
 #include "DevFilaSystem.h"
 #include "slic3r/Utils/NetworkAgent.hpp"
+#include "slic3r/Utils/OPCPCommands.hpp"
 #include "slic3r/Utils/NetworkAgentFactory.hpp" // ORCA_PRINTER_AGENT_ID
 #include "DevNozzleSystem.h" // DevNozzle / DevNozzleSystem for GetNozzleFlowStringByAmsId
 
@@ -277,13 +279,57 @@ DevAmsTray* DevAms::GetTray(const std::string& tray_id) const
     return nullptr;
 }
 
+std::set<int> DevAms::GetLaneTools(int slot_id) const
+{
+    if (slot_id >= 0 && static_cast<std::size_t>(slot_id) < m_lane_tools.size())
+        return {m_lane_tools[static_cast<std::size_t>(slot_id)]};
+    return m_binded_extruder_set;
+}
+
+std::optional<int> DevAms::GetSlotTool(int slot_id) const
+{
+    if (slot_id >= 0 && static_cast<std::size_t>(slot_id) < m_lane_tools.size())
+        return m_lane_tools[static_cast<std::size_t>(slot_id)];
+    if (m_binded_extruder_set.empty())
+        return std::nullopt;
+    if (m_routed_tool && m_binded_extruder_set.count(*m_routed_tool) != 0)
+        return *m_routed_tool;
+    return *m_binded_extruder_set.begin();
+}
+
 bool DevAms::IsSupportRemoteDry(const MachineObject* obj) const
 {
+    // An OPCP unit dries when its manifest's topology entry gives it a dryer and the manifest reports
+    // support_remote_dry (OPCP 06, print.ams_filament_drying).
+    if (obj && obj->is_opcp())
+        return m_opcp_dry_range.has_value() && obj->printer_supports_command("print.ams_filament_drying");
     if (obj && obj->is_support_remote_dry) {
         return SupportDrying();
     }
 
     return false;
+}
+
+std::optional<std::pair<int, int>> DevAms::GetDryTempRange() const
+{
+    if (m_opcp_dry_range)
+        return m_opcp_dry_range;
+    if (m_ams_type == N3F)
+        return std::make_pair(45, 65);
+    if (m_ams_type == N3S)
+        return std::make_pair(45, 85);
+    return std::nullopt;
+}
+
+DevAmsType DevAms::GetDryPresetType() const { return m_opcp_dry_range ? N3F : GetAmsType(); }
+
+bool DevAms::CanStopDrying(const MachineObject* obj) const
+{
+    if (!m_dry_status)
+        return false;
+    if (obj && obj->is_opcp())
+        return *m_dry_status == DryStatus::Checking || *m_dry_status == DryStatus::Drying || *m_dry_status == DryStatus::Error;
+    return *m_dry_status != DryStatus::Off && *m_dry_status != DryStatus::Cooling;
 }
 
 bool DevAms::AmsIsDrying()
@@ -400,7 +446,8 @@ std::map<int, DevAmsSlotId> DevFilaSystem::GetTrayIndexMap()
         }
     }
 
-    int generic_tray_index = 0;
+    const bool opcp               = GetOwner() && GetOwner()->is_opcp();
+    int        generic_tray_index = 0;
     for (auto& [ams_id, ams_item] : GetAmsList()) {
         for (auto &[slot_id, slot_item] : ams_item->GetTrays()) {
             if (ams_item && slot_item) {
@@ -408,7 +455,10 @@ std::map<int, DevAmsSlotId> DevFilaSystem::GetTrayIndexMap()
                     int ams_id_int  = stoi(ams_id);
                     int slot_id_int = stoi(slot_id);
                     int tray_index  = -1;
-                    if (!is_bbl_vendor) {
+                    if (opcp) {
+                        // An OPCP slot is named by its pair, never a flat index (OPCP 06, Slot identity).
+                        tray_index = opcp_slot_key(ams_id_int, slot_id_int);
+                    } else if (!is_bbl_vendor) {
                         tray_index = generic_tray_index + slot_id_int;
                     } else if (ams_item->GetAmsType() == DevAms::N3S) {
                         tray_index = ams_id_int;
@@ -428,6 +478,86 @@ std::map<int, DevAmsSlotId> DevFilaSystem::GetTrayIndexMap()
     }
 
     return  tray_id_map;
+}
+
+const DevTopologyUnit* DevFilaSystem::GetTopologyUnit(int ams_id) const
+{
+    const auto it = m_topology_units.find(ams_id);
+    return it == m_topology_units.end() ? nullptr : &it->second;
+}
+
+wxString DevFilaSystem::GetSlotLabelByPosition(int ams_id, int slot_id) const
+{
+    const wxString unit = GetUnitLabelByPosition(ams_id);
+    if (unit.empty())
+        return wxString();
+    // A unit's number is kept apart from the lane's.
+    return wxString::Format(unit.IsNumber() ? "%s-%d" : "%s%d", unit, slot_id + 1);
+}
+
+wxString DevFilaSystem::GetUnitLabelByPosition(int ams_id) const
+{
+    int unit_index = 0;
+    for (const auto& [id, unit] : amsList) {
+        if (id == std::to_string(ams_id))
+            return unit_index < 26 ? wxString(wxUniChar('A' + unit_index)) : wxString::Format("%d", unit_index + 1);
+        ++unit_index;
+    }
+    return wxString();
+}
+
+void DevFilaSystemParser::ParseTopology(const json& topology, DevFilaSystem* system)
+{
+    std::map<int, DevTopologyUnit> units;
+    // find() gives end() on a value that is not an object.
+    if (const auto units_it = topology.find("material_units"); units_it != topology.end() && units_it->is_array()) {
+        for (const json& entry : *units_it) {
+            if (!entry.is_object())
+                continue;
+            const auto id_it    = entry.find("ams_id");
+            const auto lanes_it = entry.find("lane_count");
+            if (id_it == entry.end() || !id_it->is_number_integer() || lanes_it == entry.end() || !lanes_it->is_number_integer())
+                continue;
+            DevTopologyUnit unit;
+            unit.ams_id     = id_it->get<int>();
+            unit.lane_count = lanes_it->get<int>();
+            if (unit.ams_id < 0 || unit.ams_id > 239 || unit.lane_count < 1 || unit.lane_count > 64)
+                continue;
+            DevJsonValParser::ParseVal(entry, "model", unit.model, std::string());
+            if (const auto sn_it = entry.find("sn"); sn_it != entry.end() && sn_it->is_string())
+                unit.sn = sn_it->get<std::string>();
+            if (const auto rfid_it = entry.find("rfid"); rfid_it != entry.end() && rfid_it->is_boolean())
+                unit.rfid = rfid_it->get<bool>();
+            if (const auto name_it = entry.find("unit_name"); name_it != entry.end() && name_it->is_string())
+                unit.unit_name = name_it->get<std::string>();
+            // A dryer comes with the temperatures it takes; one without a usable range is not offered.
+            const auto dryer_it = entry.find("dryer");
+            const auto min_it   = entry.find("dry_temp_min");
+            const auto max_it   = entry.find("dry_temp_max");
+            if (dryer_it != entry.end() && dryer_it->is_boolean() && dryer_it->get<bool>() && min_it != entry.end() &&
+                min_it->is_number_integer() && max_it != entry.end() && max_it->is_number_integer() &&
+                min_it->get<int>() <= max_it->get<int>()) {
+                unit.dryer        = true;
+                unit.dry_temp_min = min_it->get<int>();
+                unit.dry_temp_max = max_it->get<int>();
+            }
+            if (const auto feeds_it = entry.find("feeds"); feeds_it != entry.end() && feeds_it->is_array())
+                for (const json& tool : *feeds_it)
+                    if (const int t = OPCP::tool_index(tool); t >= 0)
+                        unit.feeds.push_back(t);
+            if (const auto lanes_feeds_it = entry.find("lane_feeds"); lanes_feeds_it != entry.end() && lanes_feeds_it->is_array()) {
+                for (const json& tool : *lanes_feeds_it)
+                    unit.lane_feeds.push_back(OPCP::tool_index(tool));
+                // A lane list that does not name a tool for every lane cannot be trusted per lane.
+                const bool usable = static_cast<int>(unit.lane_feeds.size()) == unit.lane_count &&
+                                    std::none_of(unit.lane_feeds.begin(), unit.lane_feeds.end(), [](int t) { return t < 0; });
+                if (!usable)
+                    unit.lane_feeds.clear();
+            }
+            units[unit.ams_id] = std::move(unit);
+        }
+    }
+    system->SetTopologyUnits(std::move(units));
 }
 
 bool DevFilaSystem::IsAmsSettingUp() const
@@ -982,6 +1112,270 @@ void DevFilaSystemParser::ParseV1_0(const json& jj, MachineObject* obj, DevFilaS
             parsed_trays += kv.second->GetTrays().size();
         BOOST_LOG_TRIVIAL(info) << "DevFilaSystemParser::ParseV1_0: parsed units " << system->amsList.size()
                                 << " trays " << parsed_trays;
+    }
+}
+
+// An OPCP printer lists the units and trays present now in ams and describes each unit in its
+// manifest's topology, linked by ams_id; it sends no masks and no packed unit info (OPCP 06, Units).
+// A unit the topology lists and ams does not is absent now.
+void DevFilaSystemParser::ParseOpcp(const json& jj, MachineObject* obj, DevFilaSystem* system, bool key_field_only)
+{
+    if (jj.contains("ams") && jj["ams"].contains("ams")) {
+        const json& ams_json = jj["ams"];
+        if (ams_json.contains("cali_stat"))
+            system->m_ams_cali_stat = ams_json["cali_stat"].get<int>();
+
+        if (!key_field_only) {
+            // The steps the printer runs for a filament change, in run order, each as its ams_status
+            // sub code from 0x02 to 0x08, which the Device tab lists (OPCP 06, The ams object). An
+            // entry that is not such a code is left out; the rest of the slot group still reads.
+            system->m_filament_change_steps.clear();
+            if (const auto cfs_it = ams_json.find("cfs"); cfs_it != ams_json.end() && cfs_it->is_array())
+                for (const json& step : *cfs_it)
+                    if (step.is_number_integer() && step.get<int>() >= 0x02 && step.get<int>() <= 0x08)
+                        system->m_filament_change_steps.push_back(static_cast<DevFilamentStep>(step.get<int>()));
+
+            if (ams_json.contains("version") && ams_json["version"].is_number())
+                obj->ams_version = ams_json["version"].get<int>();
+
+            if (time(nullptr) - obj->ams_user_setting_start > HOLD_TIME_3SEC) {
+                if (ams_json.contains("insert_flag"))
+                    system->m_ams_system_setting.SetDetectOnInsertEnabled(ams_json["insert_flag"].get<bool>());
+                if (ams_json.contains("power_on_flag"))
+                    system->m_ams_system_setting.SetDetectOnPowerupEnabled(ams_json["power_on_flag"].get<bool>());
+                if (ams_json.contains("calibrate_remain_flag"))
+                    system->m_ams_system_setting.SetDetectRemainEnabled(ams_json["calibrate_remain_flag"].get<bool>());
+            }
+
+            std::set<std::string> ams_id_set;
+            for (const auto& [id, unit] : system->amsList)
+                ams_id_set.insert(id);
+
+            for (const json& unit_json : ams_json["ams"]) {
+                if (!unit_json.contains("id"))
+                    continue;
+                const std::string ams_id = unit_json["id"].get<std::string>();
+
+                int ams_id_int = -1;
+                try { ams_id_int = std::stoi(ams_id); } catch (...) {}
+                // A unit the held topology does not describe, as between connecting and the manifest
+                // reply, shows without its details and bound to no tool until a manifest describes it;
+                // the agent asks for one (OPCP 06, Topology changes).
+                const DevTopologyUnit* unit = system->GetTopologyUnit(ams_id_int);
+
+                // A unit reaches the tools its topology entry names. A switched unit names the tool it
+                // is routed to now.
+                std::set<int> binded_extruder_set;
+                if (unit) {
+                    binded_extruder_set.insert(unit->feeds.begin(), unit->feeds.end());
+                    binded_extruder_set.insert(unit->lane_feeds.begin(), unit->lane_feeds.end());
+                }
+                std::optional<int> routed_tool;
+                if (const auto tool_now_it = unit_json.find("tool_now"); tool_now_it != unit_json.end() && tool_now_it->is_number_integer())
+                    routed_tool = tool_now_it->get<int>();
+                int extruder_id = MAIN_EXTRUDER_ID;
+                if (routed_tool && binded_extruder_set.count(*routed_tool) != 0)
+                    extruder_id = *routed_tool;
+                else if (!binded_extruder_set.empty())
+                    extruder_id = *binded_extruder_set.begin();
+
+                ams_id_set.erase(ams_id);
+                DevAms* curr_ams = nullptr;
+                auto    ams_it   = system->amsList.find(ams_id);
+                if (ams_it == system->amsList.end()) {
+                    curr_ams = new DevAms(ams_id, extruder_id, DevAms::AMS);
+                    system->amsList.insert(std::make_pair(ams_id, curr_ams));
+                } else {
+                    curr_ams          = ams_it->second;
+                    curr_ams->m_ext_id = extruder_id;
+                }
+
+                // A topology entry with another serial under this id describes another unit (OPCP 06,
+                // Units), so nothing kept for the one before carries over: a slot the user just set
+                // stops holding its setting against the new unit's reports.
+                const std::string serial = unit ? unit->sn : std::string();
+                if (serial != curr_ams->m_serial)
+                    for (auto& [tray_id, tray] : curr_ams->m_trays)
+                        tray->hold_count = 0;
+                curr_ams->m_serial = serial;
+
+                curr_ams->SetAmsType(DevAms::AMS);
+                curr_ams->m_display_name        = unit ? (!unit->unit_name.empty() ? unit->unit_name : unit->model) : std::string();
+                curr_ams->m_lane_tools          = unit ? unit->lane_feeds : std::vector<int>{};
+                curr_ams->m_routed_tool         = routed_tool;
+                curr_ams->m_exist               = true;
+                curr_ams->m_binded_extruder_set = binded_extruder_set;
+                curr_ams->m_binded_switcher_pos.reset();
+
+                if (unit_json.contains("temp")) {
+                    try {
+                        curr_ams->m_current_temperature = DevUtil::string_to_float(unit_json["temp"].get<std::string>());
+                    } catch (...) {
+                        curr_ams->m_current_temperature = INVALID_AMS_TEMPERATURE;
+                    }
+                }
+                if (unit_json.contains("humidity")) {
+                    try {
+                        curr_ams->m_humidity_level = atoi(unit_json["humidity"].get<std::string>().c_str());
+                    } catch (...) {}
+                }
+                if (unit_json.contains("humidity_raw")) {
+                    try {
+                        curr_ams->m_humidity_percent = atoi(unit_json["humidity_raw"].get<std::string>().c_str());
+                    } catch (...) {}
+                }
+                ParseOpcpDrying(unit_json, curr_ams);
+                curr_ams->m_opcp_dry_range = unit && unit->dryer ?
+                                                 std::make_optional(std::make_pair(unit->dry_temp_min, unit->dry_temp_max)) :
+                                                 std::nullopt;
+
+                if (unit_json.contains("tray"))
+                    ParseOpcpTrays(unit_json["tray"], obj, curr_ams, ams_id, unit ? unit->lane_count : 64);
+            }
+
+            for (const std::string& ams_id : ams_id_set) {
+                BOOST_LOG_TRIVIAL(trace) << "parse_opcp_json: remove ams_id=" << ams_id;
+                system->amsList.erase(ams_id);
+            }
+        }
+    }
+
+    // Give every tool's spool holder a slot even before the printer reports one.
+    if (obj)
+        obj->ensure_external_virtual_tray_slots();
+}
+
+// A unit's drying (OPCP 06, print.ams_filament_drying). The slot group comes whole, so a field it
+// leaves out has nothing to report: no minutes left, no step, no drying set, no reason it cannot dry.
+void DevFilaSystemParser::ParseOpcpDrying(const json& unit_json, DevAms* curr_ams)
+{
+    auto integer = [&unit_json](const char* key) -> std::optional<int> {
+        const auto it = unit_json.find(key);
+        return it != unit_json.end() && it->is_number_integer() ? std::make_optional(it->get<int>()) : std::nullopt;
+    };
+    curr_ams->m_left_dry_time = integer("dry_time").value_or(0);
+
+    const std::optional<int> status = integer("dry_status");
+    curr_ams->m_dry_status          = status ? std::make_optional(static_cast<DevAms::DryStatus>(*status)) : std::nullopt;
+    curr_ams->m_dry_sub_status      = status ? std::make_optional(static_cast<DevAms::DrySubStatus>(integer("dry_sub_status").value_or(0))) :
+                                               std::nullopt;
+
+    curr_ams->m_dry_settings.reset();
+    if (const auto setting_it = unit_json.find("dry_setting"); setting_it != unit_json.end() && setting_it->is_object()) {
+        DevAms::DrySettings settings;
+        DevJsonValParser::ParseVal(*setting_it, "dry_filament", settings.dry_filament);
+        DevJsonValParser::ParseVal(*setting_it, "dry_temperature", settings.dry_temp);
+        DevJsonValParser::ParseVal(*setting_it, "dry_duration", settings.dry_hour);
+        curr_ams->m_dry_settings = settings;
+    }
+
+    std::vector<DevAms::CannotDryReason> reasons;
+    if (const auto reasons_it = unit_json.find("dry_sf_reason"); reasons_it != unit_json.end() && reasons_it->is_array())
+        for (const json& reason : *reasons_it)
+            if (reason.is_number_integer())
+                reasons.push_back(static_cast<DevAms::CannotDryReason>(reason.get<int>()));
+    curr_ams->m_dry_cannot_reasons = std::move(reasons);
+}
+
+// A unit's trays: each slot status lists is present, and its id names one of the unit's
+// `lane_count` lanes (OPCP 06, The ams object).
+void DevFilaSystemParser::ParseOpcpTrays(const json& trays_json, MachineObject* obj, DevAms* curr_ams, const std::string& ams_id, int lane_count)
+{
+    std::set<std::string> tray_id_set;
+    for (const auto& [id, tray] : curr_ams->GetTrays())
+        tray_id_set.insert(id);
+
+    for (const json& tray_json : trays_json) {
+        if (!tray_json.contains("id"))
+            continue;
+        const std::string tray_id = tray_json["id"].get<std::string>();
+        int               slot    = -1;
+        try { slot = std::stoi(tray_id); } catch (...) {}
+        if (slot < 0 || slot >= lane_count)
+            continue;
+        tray_id_set.erase(tray_id);
+
+        DevAmsTray* curr_tray = nullptr;
+        auto        tray_iter = curr_ams->GetTrays().find(tray_id);
+        if (tray_iter == curr_ams->GetTrays().end()) {
+            curr_tray = new DevAmsTray(tray_id);
+            curr_ams->m_trays.insert(std::make_pair(tray_id, curr_tray));
+        } else {
+            curr_tray = tray_iter->second;
+        }
+        // A slot the user just set keeps its new setting for a few reports.
+        if (curr_tray->hold_count > 0) {
+            curr_tray->hold_count--;
+            continue;
+        }
+
+        const auto string_or = [&tray_json](const char* key, const char* fallback) {
+            return tray_json.contains(key) ? tray_json[key].get<std::string>() : std::string(fallback);
+        };
+        curr_tray->id      = tray_id;
+        curr_tray->tag_uid = string_or("tag_uid", "0");
+        const bool configured = tray_json.contains("tray_info_idx") && tray_json.contains("tray_type");
+        if (configured) {
+            curr_tray->setting_id = tray_json["tray_info_idx"].get<std::string>();
+            const std::string type = MachineObject::setting_id_to_type(curr_tray->setting_id, tray_json["tray_type"].get<std::string>());
+            // setting_id is the Orca filament id; GFS00 and GFS01 are the printer's own support filaments.
+            auto* agent = wxTheApp != nullptr ? GUI::wxGetApp().getAgent() : nullptr;
+            const std::string printer_filament_id = agent ? agent->from_orca_filament_id(curr_tray->setting_id) : curr_tray->setting_id;
+            if (printer_filament_id == "GFS00")
+                curr_tray->m_fila_type = "PLA-S";
+            else if (printer_filament_id == "GFS01")
+                curr_tray->m_fila_type = "PA-S";
+            else
+                curr_tray->m_fila_type = type;
+        } else {
+            curr_tray->setting_id  = "";
+            curr_tray->m_fila_type = "";
+        }
+        curr_tray->sub_brands    = string_or("tray_sub_brands", "");
+        curr_tray->weight        = string_or("tray_weight", "");
+        curr_tray->diameter      = string_or("tray_diameter", "");
+        curr_tray->temp          = string_or("tray_temp", "");
+        curr_tray->time          = string_or("tray_time", "");
+        curr_tray->bed_temp_type = string_or("bed_temp_type", "");
+        curr_tray->bed_temp      = string_or("bed_temp", "");
+        if (tray_json.contains("tray_color"))
+            curr_tray->UpdateColorFromStr(tray_json["tray_color"].get<std::string>());
+        else
+            curr_tray->color = "";
+        curr_tray->nozzle_temp_max = string_or("nozzle_temp_max", "");
+        curr_tray->nozzle_temp_min = string_or("nozzle_temp_min", "");
+        curr_tray->xcam_info       = string_or("xcam_info", "");
+        curr_tray->uuid            = string_or("tray_uuid", "0");
+        curr_tray->ctype           = tray_json.contains("ctype") ? tray_json["ctype"].get<int>() : 0;
+        curr_tray->cols.clear();
+        if (tray_json.contains("cols") && tray_json["cols"].is_array())
+            for (const json& col : tray_json["cols"])
+                curr_tray->cols.push_back(col.get<std::string>());
+        curr_tray->remain = tray_json.contains("remain") ? tray_json["remain"].get<int>() : -1;
+        curr_tray->UpdateEmptyState(configured, obj->printer_agent_id == ORCA_PRINTER_AGENT_ID);
+        // The tray objects are reused across reports, so a slot that held a placeholder and now has
+        // filament again drops the mark.
+        curr_tray->is_slot_placeholder = tray_json.contains("tray_slot_placeholder");
+        // A tray status lists is present.
+        curr_tray->is_exists = true;
+        if (tray_json.contains("setting_id"))
+            curr_tray->filament_setting_id = tray_json["setting_id"].get<std::string>();
+        const auto rfid_it    = tray_json.find("rfid_state");
+        curr_tray->rfid_state = rfid_it != tray_json.end() && rfid_it->is_string() ? rfid_it->get<std::string>() : std::string();
+
+        // The slot's pressure-advance values as the printer reports them: an OPCP client changes them
+        // only through the printer's table, so nothing it set waits to be applied here.
+        if (tray_json.contains("k"))
+            curr_tray->k = tray_json["k"].get<float>();
+        if (tray_json.contains("n"))
+            curr_tray->n = tray_json["n"].get<float>();
+        if (tray_json.contains("cali_idx"))
+            curr_tray->cali_idx = tray_json["cali_idx"].get<int>();
+    }
+
+    for (const std::string& tray_id : tray_id_set) {
+        curr_ams->m_trays.erase(tray_id);
+        BOOST_LOG_TRIVIAL(trace) << "parse_opcp_json: remove ams_id=" << ams_id << ", tray_id=" << tray_id;
     }
 }
 

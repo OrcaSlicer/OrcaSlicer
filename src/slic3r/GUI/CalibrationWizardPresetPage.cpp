@@ -23,6 +23,8 @@
 #include "slic3r/GUI/Widgets/ComboBox.hpp"
 #include <string>
 #include <wx/sizer.h>
+#include <wx/radiobut.h>
+#include <wx/scrolwin.h>
 #include "slic3r/GUI/CalibrationWizardPage.hpp"
 #include "slic3r/GUI/Widgets/AMSItem.hpp"
 #include "slic3r/GUI/Widgets/Button.hpp"
@@ -963,6 +965,96 @@ void CalibrationPresetPage::init_selection_values()
     }
 }
 
+FilamentComboBox* CalibrationPresetPage::add_filament_picker(wxWindow* parent, wxSizer* sizer, FilamentComboBoxList& list, int index)
+{
+    auto           filament_comboBox_sizer = new wxBoxSizer(wxHORIZONTAL);
+    wxRadioButton* radio_btn               = new wxRadioButton(parent, wxID_ANY, "");
+    CheckBox*      check_box               = new CheckBox(parent);
+    check_box->SetBackgroundColour(*wxWHITE);
+    FilamentComboBox* fcb = new FilamentComboBox(parent, index);
+    fcb->SetRadioBox(radio_btn);
+    fcb->SetCheckBox(check_box);
+    fcb->set_select_mode(CalibrationFilamentMode::CALI_MODEL_SINGLE);
+    filament_comboBox_sizer->Add(radio_btn, 0, wxALIGN_CENTER);
+    filament_comboBox_sizer->Add(check_box, 0, wxALIGN_CENTER | wxRIGHT, FromDIP(8));
+    filament_comboBox_sizer->Add(fcb, 0, wxALIGN_CENTER);
+    sizer->Add(filament_comboBox_sizer, 0);
+
+    fcb->Bind(EVT_CALI_TRAY_CHANGED, &CalibrationPresetPage::on_select_tray, this);
+    radio_btn->Bind(wxEVT_RADIOBUTTON, [this](wxCommandEvent&) {
+        wxCommandEvent event(EVT_CALI_TRAY_CHANGED);
+        event.SetEventObject(this);
+        wxPostEvent(this, event);
+    });
+    check_box->Bind(wxEVT_TOGGLEBUTTON, [this](wxCommandEvent& evt) {
+        wxCommandEvent event(EVT_CALI_TRAY_CHANGED);
+        event.SetEventObject(this);
+        wxPostEvent(this, event);
+        evt.Skip();
+    });
+    list.push_back(fcb);
+    return fcb;
+}
+
+void CalibrationPresetPage::ensure_filament_pickers(wxWindow* parent, wxSizer* sizer, FilamentComboBoxList& list, int index_base, int count)
+{
+    if (int(list.size()) >= count)
+        return;
+    while (int(list.size()) < count) {
+        // A picker's index names the object of the automatic pressure-advance model it prints on, one
+        // for each of a list's first four pickers. A later picker prints on the object of the one four
+        // places before it. That assumes one filament per calibration on such a unit: several are
+        // calibrated together only on X1-series printers (get_cali_filament_mode()), whose units have
+        // four lanes.
+        FilamentComboBox* fcb = add_filament_picker(parent, sizer, list, index_base + int(list.size()) % 4);
+        fcb->update_from_preset();
+        fcb->set_select_mode(m_cali_filament_mode);
+        // The page took its colours when it was built; these controls come later.
+        wxGetApp().UpdateDarkUIWin(fcb->GetRadioBox());
+        wxGetApp().UpdateDarkUIWin(fcb->GetCheckBox());
+        wxGetApp().UpdateDarkUIWin(fcb);
+    }
+    // The wizard scrolls its pages, and the page grew.
+    for (wxWindow* w = parent; w != nullptr && !w->IsTopLevel(); w = w->GetParent())
+        if (auto* scrolled = dynamic_cast<wxScrolledWindow*>(w)) {
+            scrolled->Layout();
+            scrolled->FitInside();
+            break;
+        }
+}
+
+void CalibrationPresetPage::hide_filament_picker(FilamentComboBox& picker, int place)
+{
+    picker.HidePanel();
+    // A picker past the fourth shows a lane only some units have, so it keeps no choice for another unit.
+    if (place >= 4) {
+        picker.GetRadioBox()->SetValue(false);
+        picker.GetCheckBox()->SetValue(false);
+    }
+}
+
+int CalibrationPresetPage::unit_slot_count(const std::string& ams_id) const
+{
+    int ams_id_int = 0;
+    try {
+        if (!ams_id.empty())
+            ams_id_int = std::stoi(ams_id);
+    } catch (...) {}
+    // Every tool's spool holder is an external slot on an OPCP printer, 255 down (OPCP 06, Slot identity).
+    const bool spool_holder = ams_id == std::to_string(VIRTUAL_TRAY_MAIN_ID) || ams_id == std::to_string(VIRTUAL_TRAY_DEPUTY_ID) ||
+                              (curr_obj && curr_obj->is_opcp() && curr_obj->is_opcp_spool_holder(ams_id_int));
+    if (spool_holder)
+        return 1;
+    if (curr_obj && curr_obj->is_opcp()) {
+        // An OPCP unit has as many lanes as its topology gives it, from 1 to 64 (OPCP 06, Units).
+        const DevTopologyUnit* unit = curr_obj->GetFilaSystem()->GetTopologyUnit(ams_id_int);
+        return unit ? unit->lane_count : 4;
+    }
+    if (ams_id_int >= 128 && ams_id_int < 153) // N3S
+        return 1;
+    return 4;
+}
+
 void CalibrationPresetPage::create_filament_list_panel(wxWindow* parent)
 {
     auto panel_sizer = new wxBoxSizer(wxVERTICAL);
@@ -978,40 +1070,12 @@ void CalibrationPresetPage::create_filament_list_panel(wxWindow* parent)
     m_multi_ams_panel = new wxPanel(parent);
     panel_sizer->Add(m_multi_ams_panel);
 
-    auto filament_fgSizer = new wxFlexGridSizer(2, 2, FromDIP(10), CALIBRATION_FGSIZER_HGAP);
-    for (int i = 0; i < 4; i++) {
-        auto filament_comboBox_sizer = new wxBoxSizer(wxHORIZONTAL);
-        wxRadioButton* radio_btn = new wxRadioButton(m_filament_list_panel, wxID_ANY, "");
-        CheckBox* check_box = new CheckBox(m_filament_list_panel);
-        check_box->SetBackgroundColour(*wxWHITE);
-        FilamentComboBox* fcb = new FilamentComboBox(m_filament_list_panel, i);
-        fcb->SetRadioBox(radio_btn);
-        fcb->SetCheckBox(check_box);
-        fcb->set_select_mode(CalibrationFilamentMode::CALI_MODEL_SINGLE);
-        filament_comboBox_sizer->Add(radio_btn, 0, wxALIGN_CENTER);
-        filament_comboBox_sizer->Add(check_box, 0, wxALIGN_CENTER | wxRIGHT, FromDIP(8));
-        filament_comboBox_sizer->Add(fcb, 0, wxALIGN_CENTER);
-        filament_fgSizer->Add(filament_comboBox_sizer, 0);
-
-        fcb->Bind(EVT_CALI_TRAY_CHANGED, &CalibrationPresetPage::on_select_tray, this);
-
-        radio_btn->Bind(wxEVT_RADIOBUTTON, [this](wxCommandEvent& evt) {
-            wxCommandEvent event(EVT_CALI_TRAY_CHANGED);
-            event.SetEventObject(this);
-            wxPostEvent(this, event);
-            });
-        check_box->Bind(wxEVT_TOGGLEBUTTON, [this](wxCommandEvent& evt) {
-            wxCommandEvent event(EVT_CALI_TRAY_CHANGED);
-            event.SetEventObject(this);
-            wxPostEvent(this, event);
-            evt.Skip();
-            });
-        m_filament_comboBox_list.push_back(fcb);
-
-        if (i == 0)
-            radio_btn->SetValue(true);
-    }
-    panel_sizer->Add(filament_fgSizer, 0);
+    // Rows of two, as many as the pickers.
+    m_filament_picker_sizer = new wxFlexGridSizer(0, 2, FromDIP(10), CALIBRATION_FGSIZER_HGAP);
+    for (int i = 0; i < 4; i++)
+        add_filament_picker(m_filament_list_panel, m_filament_picker_sizer, m_filament_comboBox_list, i);
+    m_filament_comboBox_list.front()->GetRadioBox()->SetValue(true);
+    panel_sizer->Add(m_filament_picker_sizer, 0);
 
     parent->SetSizer(panel_sizer);
     panel_sizer->Fit(parent);
@@ -1122,38 +1186,9 @@ void CalibrationPresetPage::create_multi_extruder_filament_list_panel(wxWindow *
 
         // 2. AMS item
         m_main_ams_items_sizer = new wxBoxSizer(wxVERTICAL);
-        for (int i = 0; i < 4; i++) { // 4 slots
-            auto           filament_comboBox_sizer = new wxBoxSizer(wxHORIZONTAL);
-            wxRadioButton *radio_btn               = new wxRadioButton(m_multi_exutrder_filament_list_panel, wxID_ANY, "");
-            CheckBox *     check_box               = new CheckBox(m_multi_exutrder_filament_list_panel);
-            check_box->SetBackgroundColour(*wxWHITE);
-            FilamentComboBox *fcb = new FilamentComboBox(m_multi_exutrder_filament_list_panel, i + 4);
-            fcb->SetRadioBox(radio_btn);
-            fcb->SetCheckBox(check_box);
-            fcb->set_select_mode(CalibrationFilamentMode::CALI_MODEL_SINGLE);
-            filament_comboBox_sizer->Add(radio_btn, 0, wxALIGN_CENTER);
-            filament_comboBox_sizer->Add(check_box, 0, wxALIGN_CENTER | wxRIGHT, FromDIP(8));
-            filament_comboBox_sizer->Add(fcb, 0, wxALIGN_CENTER);
-            m_main_ams_items_sizer->Add(filament_comboBox_sizer, 0);
-
-            fcb->Bind(EVT_CALI_TRAY_CHANGED, &CalibrationPresetPage::on_select_tray, this);
-            m_main_filament_comboBox_list.emplace_back(fcb);
-
-            radio_btn->Bind(wxEVT_RADIOBUTTON, [this](wxCommandEvent &evt) {
-                wxCommandEvent event(EVT_CALI_TRAY_CHANGED);
-                event.SetEventObject(this);
-                wxPostEvent(this, event);
-            });
-            check_box->Bind(wxEVT_TOGGLEBUTTON, [this](wxCommandEvent &evt) {
-                wxCommandEvent event(EVT_CALI_TRAY_CHANGED);
-                event.SetEventObject(this);
-                wxPostEvent(this, event);
-                evt.Skip();
-            });
-
-            if (i == 0)
-                radio_btn->SetValue(true);
-        }
+        for (int i = 0; i < 4; i++) // 4 slots
+            add_filament_picker(m_multi_exutrder_filament_list_panel, m_main_ams_items_sizer, m_main_filament_comboBox_list, i + 4);
+        m_main_filament_comboBox_list.front()->GetRadioBox()->SetValue(true);
 
         m_main_sizer->Add(m_main_ams_items_sizer, 1, wxEXPAND | wxALL, 10);
     }
@@ -1166,35 +1201,8 @@ void CalibrationPresetPage::create_multi_extruder_filament_list_panel(wxWindow *
 
         // 2. AMS item
         m_deputy_ams_items_sizer = new wxBoxSizer(wxVERTICAL);
-        for (int i = 0; i < 4; ++i) {  // 4 slots
-            auto           filament_comboBox_sizer = new wxBoxSizer(wxHORIZONTAL);
-            wxRadioButton *radio_btn               = new wxRadioButton(m_multi_exutrder_filament_list_panel, wxID_ANY, "");
-            CheckBox *     check_box               = new CheckBox(m_multi_exutrder_filament_list_panel);
-            check_box->SetBackgroundColour(*wxWHITE);
-            FilamentComboBox *fcb = new FilamentComboBox(m_multi_exutrder_filament_list_panel, i);
-            fcb->SetRadioBox(radio_btn);
-            fcb->SetCheckBox(check_box);
-            fcb->set_select_mode(CalibrationFilamentMode::CALI_MODEL_SINGLE);
-            filament_comboBox_sizer->Add(radio_btn, 0, wxALIGN_CENTER);
-            filament_comboBox_sizer->Add(check_box, 0, wxALIGN_CENTER | wxRIGHT, FromDIP(8));
-            filament_comboBox_sizer->Add(fcb, 0, wxALIGN_CENTER);
-            m_deputy_ams_items_sizer->Add(filament_comboBox_sizer, 0);
-
-            fcb->Bind(EVT_CALI_TRAY_CHANGED, &CalibrationPresetPage::on_select_tray, this);
-            m_deputy_filament_comboBox_list.emplace_back(fcb);
-
-            radio_btn->Bind(wxEVT_RADIOBUTTON, [this](wxCommandEvent &evt) {
-                wxCommandEvent event(EVT_CALI_TRAY_CHANGED);
-                event.SetEventObject(this);
-                wxPostEvent(this, event);
-            });
-            check_box->Bind(wxEVT_TOGGLEBUTTON, [this](wxCommandEvent &evt) {
-                wxCommandEvent event(EVT_CALI_TRAY_CHANGED);
-                event.SetEventObject(this);
-                wxPostEvent(this, event);
-                evt.Skip();
-            });
-        }
+        for (int i = 0; i < 4; ++i) // 4 slots
+            add_filament_picker(m_multi_exutrder_filament_list_panel, m_deputy_ams_items_sizer, m_deputy_filament_comboBox_list, i);
 
         m_deputy_sizer->Add(m_deputy_ams_items_sizer, 1, wxEXPAND | wxALL, 10);
     }
@@ -2286,7 +2294,9 @@ void CalibrationPresetPage::sync_ams_info(MachineObject* obj)
             int tray_id = -1;
             if (!tray_item.second->id.empty()) {
                 try {
-                    tray_id = stoi(tray_item.second->id) + stoi(ams_item.second->GetAmsId()) * 4;
+                    // An OPCP slot is keyed by its pair, as the sidebar's list keys it.
+                    tray_id = obj->is_opcp() ? opcp_slot_key(stoi(ams_item.second->GetAmsId()), stoi(tray_item.second->id)) :
+                                               stoi(tray_item.second->id) + stoi(ams_item.second->GetAmsId()) * 4;
                 }
                 catch (...) {
                     ;
@@ -2430,9 +2440,10 @@ void CalibrationPresetPage::select_default_compatible_filament()
 
     if (!devPrinterUtil::IsVirtualSlot(ams_id)) {
         std::map<int, Preset *> selected_filament;
-        for (size_t i = 0; i < 4; ++i) {
+        for (size_t i = 0; i < m_filament_comboBox_list.size(); ++i) {
             auto &fcb = m_filament_comboBox_list[i];
-            if (!fcb->GetRadioBox()->IsEnabled())
+            // A picker past the fourth is shown only for a unit that has its lane.
+            if (!fcb->GetRadioBox()->IsEnabled() || (i >= 4 && !fcb->IsShown()))
                 continue;
             int tray_id = fcb->get_tray_id();
             Preset* preset = const_cast<Preset *>(fcb->GetComboBox()->get_selected_preset());
@@ -2632,56 +2643,33 @@ void CalibrationPresetPage::update_multi_extruder_filament_combobox(const std::s
 
     } catch (...) {}
 
-    int item_size = 4;
-    if (ams_id == std::to_string(VIRTUAL_TRAY_MAIN_ID) || ams_id == std::to_string(VIRTUAL_TRAY_DEPUTY_ID)) {
-        item_size = 1;
-    }
+    // Every tool's spool holder is an external slot on an OPCP printer, 255 down (OPCP 06, Slot identity).
+    const bool spool_holder = ams_id == std::to_string(VIRTUAL_TRAY_MAIN_ID) || ams_id == std::to_string(VIRTUAL_TRAY_DEPUTY_ID) ||
+                              (curr_obj && curr_obj->is_opcp() && curr_obj->is_opcp_spool_holder(ams_id_int));
+    const int item_size = unit_slot_count(ams_id);
+    FilamentComboBoxList& pickers = nozzle_id == 0 ? m_main_filament_comboBox_list : m_deputy_filament_comboBox_list;
+    ensure_filament_pickers(m_multi_exutrder_filament_list_panel, nozzle_id == 0 ? m_main_ams_items_sizer : m_deputy_ams_items_sizer,
+                            pickers, nozzle_id == 0 ? 4 : 0, item_size);
 
-    if (ams_id_int >= 128 && ams_id_int < 153) {  // N3S
-        item_size = 1;
-    }
+    for (int i = 0; i < int(pickers.size()); i++) {
+        if (i < item_size)
+            pickers[i]->ShowPanel();
+        else
+            hide_filament_picker(*pickers[i], i);
 
-    for (int i = 0; i < 4; i++) {
-        if (i < item_size) {
-            if (nozzle_id == 0)
-                m_main_filament_comboBox_list[i]->ShowPanel();
-            else
-                m_deputy_filament_comboBox_list[i]->ShowPanel();
-        }
-        else {
-            if (nozzle_id == 0)
-                m_main_filament_comboBox_list[i]->HidePanel();
-            else
-                m_deputy_filament_comboBox_list[i]->HidePanel();
-        }
-
-        int tray_index = ams_id_int * 4 + i;
-        if (ams_id == std::to_string(VIRTUAL_TRAY_MAIN_ID) || ams_id == std::to_string(VIRTUAL_TRAY_DEPUTY_ID)) {
-            tray_index = stoi(ams_id);
+        int tray_index = curr_obj && curr_obj->is_opcp() ? opcp_slot_key(ams_id_int, i) : ams_id_int * 4 + i;
+        if (spool_holder) {
+            tray_index = ams_id_int;
         }
 
         auto it = std::find_if(filament_ams_list.begin(), filament_ams_list.end(), [tray_index](auto &entry) {
             return entry.first == tray_index;
         });
 
-        if (nozzle_id == 0) {
-            if (m_main_filament_comboBox_list.empty())
-                continue;
-            if (it != filament_ams_list.end()) {
-                m_main_filament_comboBox_list[i]->load_tray_from_ams(tray_index, it->second);
-            } else {
-                m_main_filament_comboBox_list[i]->load_tray_from_ams(tray_index, empty_config);
-            }
-        }
-        else{
-            if (m_deputy_filament_comboBox_list.empty())
-                continue;
-            if (it != filament_ams_list.end()) {
-                m_deputy_filament_comboBox_list[i]->load_tray_from_ams(tray_index, it->second);
-            } else {
-                m_deputy_filament_comboBox_list[i]->load_tray_from_ams(tray_index, empty_config);
-            }
-        }
+        if (it != filament_ams_list.end())
+            pickers[i]->load_tray_from_ams(tray_index, it->second);
+        else
+            pickers[i]->load_tray_from_ams(tray_index, empty_config);
     }
     Layout();
 }
@@ -2720,24 +2708,21 @@ void CalibrationPresetPage::update_filament_combobox(std::string ams_id)
 
     } catch (...) {}
 
-    int item_size = 4;
-    if (ams_id == std::to_string(VIRTUAL_TRAY_MAIN_ID) || ams_id == std::to_string(VIRTUAL_TRAY_DEPUTY_ID)) {
-        item_size = 1;
-    }
+    // Every tool's spool holder is an external slot on an OPCP printer, 255 down (OPCP 06, Slot identity).
+    const bool spool_holder = ams_id == std::to_string(VIRTUAL_TRAY_MAIN_ID) || ams_id == std::to_string(VIRTUAL_TRAY_DEPUTY_ID) ||
+                              (curr_obj && curr_obj->is_opcp() && curr_obj->is_opcp_spool_holder(ams_id_int));
+    const int item_size = unit_slot_count(ams_id);
+    ensure_filament_pickers(m_filament_list_panel, m_filament_picker_sizer, m_filament_comboBox_list, 0, item_size);
 
-    if (ams_id_int >= 128 && ams_id_int < 153) { // N3S
-        item_size = 1;
-    }
-
-    for (int i = 0; i < 4; i++) {
+    for (int i = 0; i < int(m_filament_comboBox_list.size()); i++) {
         if (i < item_size)
             m_filament_comboBox_list[i]->ShowPanel();
         else
-            m_filament_comboBox_list[i]->HidePanel();
+            hide_filament_picker(*m_filament_comboBox_list[i], i);
 
-        int tray_index = ams_id_int * 4 + i;
-        if (ams_id == std::to_string(VIRTUAL_TRAY_MAIN_ID) || ams_id == std::to_string(VIRTUAL_TRAY_DEPUTY_ID)) {
-            tray_index = stoi(ams_id);
+        int tray_index = curr_obj && curr_obj->is_opcp() ? opcp_slot_key(ams_id_int, i) : ams_id_int * 4 + i;
+        if (spool_holder) {
+            tray_index = ams_id_int;
         }
 
         auto it = std::find_if(filament_ams_list.begin(), filament_ams_list.end(), [tray_index](auto& entry) {

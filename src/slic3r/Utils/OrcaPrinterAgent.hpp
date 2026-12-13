@@ -9,12 +9,13 @@
 #include <chrono>
 #include <cstdint>
 #include <functional>
+#include <nlohmann/json.hpp>
 #include "bambu_networking.hpp"
 #include <string>
 #include <mutex>
 #include <memory>
+#include <optional>
 #include <thread>
-#include <unordered_map>
 #include <vector>
 
 namespace Slic3r { class ICloudServiceAgent; }
@@ -22,6 +23,9 @@ namespace Slic3r { class ICloudServiceAgent; }
 namespace Slic3r {
 
 class OrcaCloudServiceAgent;
+struct OrcaFileApiAnswer;     // the answer to one HTTP file request, defined in OrcaPrinterAgent.cpp
+struct OrcaFileApiTarget;     // where one HTTP file request goes, defined in OrcaPrinterAgent.cpp
+class OrcaFileCommandReplies; // the replies awaited for files.* commands, defined in OrcaPrinterAgent.cpp
 
 /**
  * OrcaPrinterAgent - OrcaSonar MQTT printer agent.
@@ -44,16 +48,23 @@ public:
     std::string get_camera_url() const override;
     bool get_camera_orientation(bool& flip_horizontal, bool& flip_vertical, int& rotation) const override;
     std::string get_printer_web_url(const std::string& dev_id) const override;
-    int list_printer_files(const std::string& dev_id, PrinterFileListFn callback) override;
-    int get_printer_file_thumbnail(const std::string& dev_id, const std::string& path, PrinterFileThumbnailFn callback) override;
-    int delete_printer_file(const std::string& dev_id, const std::string& path, PrinterFileDeleteFn callback) override;
+    int list_printer_files(const std::string& dev_id, PrinterFileRoot root, const std::string& path, std::size_t offset,
+                           PrinterFileListFn callback) override;
+    int get_printer_file_thumbnail(const std::string& dev_id, PrinterFileRoot root, const std::string& path,
+                                   PrinterFileThumbnailFn callback) override;
+    int read_printer_file(const std::string& dev_id, PrinterFileRoot root, const std::string& path, std::uint64_t size,
+                          PrinterFileChunkFn chunk, PrinterFileReadFn done) override;
+    int delete_printer_file(const std::string& dev_id, PrinterFileRoot root, const std::string& path, PrinterFileDeleteFn callback) override;
     int get_printer_file_metadata(const std::string& dev_id, const std::string& path, PrinterFileMetadataFn callback) override;
+    int read_project_file(const std::string& dev_id, const std::string& rel_path, PrinterProjectFileFn callback) override;
+    int move_printer_file(const std::string& dev_id, const std::string& path, const std::string& to, PrinterFileChangeFn callback) override;
+    int make_printer_directory(const std::string& dev_id, const std::string& path, PrinterFileChangeFn callback) override;
+    int remove_printer_directory(const std::string& dev_id, const std::string& path, PrinterFileChangeFn callback) override;
 
     // Communication
     int send_message(std::string dev_id, std::string json_str, int qos, int flag) override;
     bool supports_command(const std::string& dev_id, const std::string& command) const override;
     bool supports_feature(const std::string& dev_id, const std::string& feature) const override;
-    bool uses_filament_mapping() const override { return true; }
     int connect_printer(const PrinterConnectionParams& params) override;
     int disconnect_printer() override;
     int send_message_to_printer(std::string dev_id, std::string json_str, int qos, int flag) override;
@@ -91,6 +102,8 @@ public:
     // start_print() instead of treating the missing send as success.
     int start_local_print_with_record(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn) override;
     int start_send_gcode_to_sdcard(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn) override;
+    // The G-code's name under the printer's gcodes root, which start_sdcard_print() starts too.
+    std::string stored_file_name(const PrintParams& params) const override;
     int start_local_print(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn) override;
     int start_sdcard_print(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn) override;
 
@@ -113,6 +126,7 @@ public:
     int command_auto_leveling(std::string dev_id, int sequence_id, bool lan_mode) override;
     int command_go_home(std::string dev_id, bool is_printing, bool supports_mqtt_homing, int sequence_id, bool lan_mode) override;
     int command_set_bed(std::string dev_id, int temp, bool supports_mqtt_bed_ctrl, int sequence_id, bool lan_mode) override;
+    int command_set_nozzle(std::string dev_id, int temp, int sequence_id, bool lan_mode) override;
     int command_axis_control(std::string dev_id,
                              std::string axis,
                              double unit,
@@ -141,17 +155,16 @@ protected:
     // thread via queue_on_main_fn when set). Body of every connection's MessageHandler.
     void deliver_to_sink(const std::string& dev_id, const std::string& payload, bool local);
 
-    // Extract OrcaSonar's print.ipcam.stream_mode from LAN reports before they
+    // Extract OrcaSonar's print.ipcam.streams from LAN reports before they
     // are forwarded to the GUI. The getters below then read this agent-owned state.
-    void parse_ipcam_info(const std::string& dev_id, const std::string& payload);
+    void parse_ipcam_info(const std::string& dev_id, const nlohmann::json& envelope);
 
-    // Orca-dialect -> Bambu-dialect compatibility shim for inbound reports: the single
-    // place Orca Protocol JSON is rewritten into the shapes MachineObject::parse_json
-    // already handles, so parse_json needs no Orca-specific changes. Self-contained
-    // (its cache is a function-local static) and deletable together with its call site
-    // once parse_json reads the Orca dialect natively. See the definition for the
-    // per-rule detail. Returns the payload unchanged when no rule applies.
-    std::string merge_capabilities(const std::string& dev_id, const std::string& payload);
+    // Reads an inbound report for the printer's manifest; true when the agent should request
+    // info.get_capabilities now. `now` is the time the report is read.
+    bool observe_manifest(const std::string& dev_id, const nlohmann::json& envelope,
+                          std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now());
+    void note_manifest_requested(const std::string& dev_id,
+                                 std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now());
     void forget_device_capabilities(const std::string& dev_id);
     int prepare_outgoing_request(const std::string& dev_id, const std::string& payload,
                                  std::string& command, std::string& prepared) const;
@@ -172,64 +185,83 @@ protected:
                                    bool* explicit_port = nullptr);
     static std::string make_lan_client_id(const std::string& dev_id);
 
+    // The SSDP M-SEARCH for OPCP printers (OPCP 01, M-SEARCH request). protected static for the Probe.
+    static std::string build_ssdp_search();
+
+    // Pure reader of one SSDP datagram from `sender_ip`, a search answer or an announcement
+    // (OPCP 01, Search response). Fills `machine` with the discovery record when the USN names
+    // a device id of the OPCP device type and LOCATION has a numeric port or none. The name and
+    // model come from the datagram's identity headers, "orcasonar" when one is missing.
+    // protected static for the Probe.
+    static bool parse_ssdp_answer(const std::string& datagram, const std::string& sender_ip, nlohmann::json& machine);
+
     // Pure serializer for PrintParams::ams_mapping2 -> print.gcode_file.filament_mapping.
     // Entries are re-keyed by their array position; {255,255} is dropped. Empty when the
     // input is empty, malformed, or has no usable entries. protected static for the test Probe.
     static nlohmann::json build_filament_mapping(const std::string& ams_mapping2);
 
-    // Pure builder for the print.gcode_file command payload. A non-empty mapping is
-    // included as filament_mapping; an empty one is omitted so the payload is
-    // byte-identical to an unmapped print. protected static for the test Probe.
+    // Pure builders for the two print starts (OPCP 07, Starting a print): print.gcode_file for a plain
+    // G-code, and print.project_file for the 1-based `plate` of a sliced project, named by its G-code in
+    // the archive. A non-empty mapping is included as filament_mapping and an empty one left out, and the
+    // job options' fields are added as they are. protected static for the test Probe.
     static nlohmann::json build_gcode_file_payload(const std::string& sequence_id,
                                                    const std::string& target,
-                                                   const nlohmann::json& filament_mapping);
+                                                   const nlohmann::json& filament_mapping,
+                                                   const nlohmann::json& job_options = nlohmann::json::object());
+    static nlohmann::json build_project_file_payload(const std::string& sequence_id, const std::string& file, int plate,
+                                                     const nlohmann::json& filament_mapping,
+                                                     const nlohmann::json& job_options = nlohmann::json::object());
+    // The job options a print carries to the printer `dev_id` (OPCP 07, Job options). protected for the Probe.
+    nlohmann::json job_options(const std::string& dev_id, const PrintParams& params) const;
 
-    // Pure JSON -> entries normalization for the files.list MQTT reply
-    // ({"files":{...,"entries":[{name,path,is_dir,size,modified}]}}). Directory
-    // entries and entries without a usable name are skipped; a missing path falls
-    // back to the name and size/modified default to 0. protected static for the Probe.
-    static std::vector<PrinterFileEntry> parse_files_list_reply(const std::string& payload);
+    // The files.* command `command` with its request fields, numbered `sequence_id` (OPCP 07,
+    // File commands and transfers). protected static for the Probe.
+    static std::string build_files_request(const std::string& sequence_id, const std::string& command,
+                                           const nlohmann::json& fields);
 
-    // Pure GET /files/space reply parser: {"free_bytes": <uint64>}. Returns false for
-    // a malformed body, a missing field, or a negative/non-integer value so the
-    // upload fails closed instead of treating an unknown space as free. protected
-    // static for the Probe.
-    static bool parse_files_space_reply(const std::string& payload, std::uint64_t& free_bytes);
+    // The parsers below read the answer of a storage operation: the success reply of its files.*
+    // command, or the JSON body of the Cloud's route, read the same way.
 
-    // Pure resolution of the native upload endpoint. `dev_ip`, when set, names the
-    // requested printer and wins; the live session is used only when it belongs to
-    // `requested_dev_id`. Scheme policy: a matching wss session rejects an explicit
-    // http target; otherwise an explicit http(s) scheme wins, a matching session
-    // contributes its own MQTT scheme, the connect-time TLS hint covers an address
-    // whose scheme discovery rewrote away, and a pre-connect target uses
-    // `pre_connect_use_ssl` (the MQTT flag). A bare dev_ip takes the session's
-    // actual port when the session is the same printer, otherwise the default 8280.
+    // Pure files.list answer parser ({root, path, entries[], truncated}): fills `files` with the
+    // files and directories of the listed directory, a directory marked is_dir. Entries without a
+    // usable name are skipped; a missing path falls back to the name and size/modified default to 0.
+    // `truncated`, when given, says whether the printer left out entries after the last it sent. Returns false for an answer
+    // without an entries array. protected static for the Probe.
+    static bool parse_files_list_answer(const nlohmann::json& answer, std::vector<PrinterFileEntry>& files, bool* truncated = nullptr);
+    // Reads `path_and_query` from the file API at `origin`, `range_bytes` at a time: what
+    // read_printer_file runs over a LAN session.
+    static int read_lan_file_in_ranges(const std::string& origin, const std::string& access_code, const std::string& path_and_query,
+                                       std::uint64_t size, const PrinterFileChunkFn& chunk, std::uint64_t range_bytes);
+
+    // Pure files.space answer parser: {"free_bytes": <uint64>}. Returns false for a malformed
+    // answer, a missing field, or a negative/non-integer value so the upload fails closed
+    // instead of treating an unknown space as free. protected static for the Probe.
+    static bool parse_files_space_answer(const nlohmann::json& answer, std::uint64_t& free_bytes);
+
+    // Pure POST /files/uploads answer parser: {upload_id, upload_url, expires_at}. Returns
+    // false unless upload_id is nonempty and upload_url is on `origin` itself (same scheme,
+    // host and port, no user info), because the PUT to it carries the access code.
     // protected static for the Probe.
-    static bool resolve_upload_origin(const std::string& dev_ip, bool pre_connect_use_ssl,
-                                      const std::string& session_dev_id, const std::string& session_url,
-                                      const std::string& requested_dev_id, std::string& origin);
+    static bool parse_upload_create_answer(const std::string& body, const std::string& origin,
+                                           std::string& upload_id, std::string& upload_url);
 
-    // Pure JSON -> metadata normalization for the files.metadata MQTT reply. Missing
-    // or malformed fields default to 0. protected static for the Probe.
-    static PrinterFileMetadata parse_files_metadata_reply(const std::string& payload);
+    // Pure resolution of the native upload endpoint, always plain http. `dev_ip`, when set,
+    // names the requested printer and wins; the live session is used only when it belongs
+    // to `requested_dev_id`. A bare dev_ip takes the session's actual port when the session
+    // is the same printer, otherwise the default 8280; an explicit port always stands.
+    // protected static for the Probe.
+    static bool resolve_upload_origin(const std::string& dev_ip, const std::string& session_dev_id,
+                                      const std::string& session_url, const std::string& requested_dev_id,
+                                      std::string& origin);
 
-    // Pure JSON -> image-bytes extraction for the files.thumbnails MQTT reply
-    // ({"files":{...,"items":[{path,data|state,...}]}}). Returns decoded image bytes
-    // for `path`, or empty when the path has no thumbnail, an error state, or is
-    // absent. protected static for the test Probe.
-    static std::string parse_files_thumbnail_reply(const std::string& payload, const std::string& path);
+    // Pure files.metadata answer parser. Missing or non-numeric values count as 0; returns
+    // false for an answer that is not a JSON object. protected static for the Probe.
+    static bool parse_files_metadata_answer(const nlohmann::json& answer, PrinterFileMetadata& meta);
 
-    // Dispatch one files.* command (list/metadata/delete) over the LAN MQTT
-    // connection and route its reply, matched by sequence_id, into `complete`.
-    // `complete` runs once on the UI thread (or the calling thread when no queue is
-    // set) with the raw reply payload on success, or an empty string on
-    // failure/timeout. Returns whether the request was dispatched.
-    int send_files_request(const std::string& dev_id, const std::string& command, nlohmann::json fields,
-                           std::function<void(int result, const std::string& payload)> complete);
-
-    // Consume an inbound report that answers a pending files.* request. Returns true
-    // when it matched, so the caller does not forward it to the machine-state sink.
-    bool try_consume_files_reply(const std::string& dev_id, const std::string& payload);
+    // Pure reader of the reply to files.move, files.mkdir or files.rmdir, or nullopt when none came:
+    // the printer's result and reason, or, without a reply, a failure that no printer answered. A
+    // reply without an integer result is no answer either. protected static for the Probe.
+    static PrinterFileChange read_file_change_reply(const std::optional<nlohmann::json>& reply);
 
     // Test hook: the ws:// URL connect_printer built for the current LAN session ("" if none).
     std::string lan_connection_target() const;
@@ -285,8 +317,7 @@ private:
 
     std::string m_lan_dev_id; // guarded by state_mutex
     std::string m_lan_url;    // guarded by state_mutex — the Config.url of the live LAN session
-    bool m_lan_use_ssl = false; // guarded by state_mutex
-    std::string m_lan_ca_file; // guarded by state_mutex
+    std::string m_lan_access_code; // guarded by state_mutex — the live LAN session's file API X-Api-Key
     CameraStreamMode m_camera_stream_mode = CameraStreamMode::none; // guarded by state_mutex
     std::string m_camera_url; // guarded by state_mutex
     bool m_camera_flip_horizontal = false; // guarded by state_mutex
@@ -294,19 +325,54 @@ private:
     int  m_camera_rotation        = 0;     // guarded by state_mutex
     bool m_camera_orientation_known = false; // guarded by state_mutex
 
-    // Pending files.* MQTT replies, keyed by sequence_id. The registry is
-    // heap-owned so a timeout watchdog can outlive the agent without touching
-    // `this`; each entry carries its own one-shot guard.
-    struct FilesReply {
-        std::string                                     device_id;
-        std::function<void(int, const std::string&)>    complete;
-        std::shared_ptr<std::atomic<bool>>              fired = std::make_shared<std::atomic<bool>>(false);
+    // Sends one HTTP file request for dev_id on a detached worker that holds no `this`: to the
+    // printer's live LAN session, or to the Cloud while a Cloud printer is selected. A GET, or
+    // with `post` a POST of the JSON `json_body`. `done` runs once with the answer on the UI
+    // thread (the worker when no queue is set). Returns BAMBU_NETWORK_SUCCESS when the request
+    // was sent; otherwise `done` never runs.
+    int dispatch_file_request(const std::string& dev_id, bool post, const std::string& path_and_query,
+                              const std::string& json_body, std::function<void(const OrcaFileApiAnswer&)> done);
+    // Fills `target` and `queue` for a file request to dev_id; BAMBU_NETWORK_SUCCESS when the
+    // printer can be reached for one.
+    int resolve_file_target(const std::string& dev_id, OrcaFileApiTarget& target, QueueOnMainFn& queue);
+
+    // The Cloud's HTTP route for a storage operation, used while a Cloud printer is selected.
+    struct CloudFileRoute
+    {
+        bool        post = false;
+        std::string path_and_query;
+        std::string json_body;
     };
-    struct FilesReplyRegistry {
-        std::mutex                                  mutex;
-        std::unordered_map<std::string, FilesReply> entries;
-    };
-    std::shared_ptr<FilesReplyRegistry> m_files_replies = std::make_shared<FilesReplyRegistry>();
+
+    // Runs one storage operation for dev_id: on its live LAN session the files.* command
+    // `command` with `fields`, and with a Cloud printer selected the Cloud's `cloud_route`.
+    // `done` runs once, on the UI thread (the waiting worker when no queue is set), with the
+    // operation's answer, or nullopt when it failed or got no answer in time; `what` names the
+    // operation in the log. Returns BAMBU_NETWORK_SUCCESS when it was sent; otherwise `done`
+    // never runs.
+    int dispatch_file_command(const std::string& dev_id, const char* what, const std::string& command, const nlohmann::json& fields,
+                              const CloudFileRoute& cloud_route, std::function<void(std::optional<nlohmann::json>)> done);
+
+    // Runs one files.* command that changes dev_id's `gcodes` root on its live LAN session, which
+    // the Cloud has no route for. `callback` runs once, on the UI thread (the waiting worker when no
+    // queue is set), with read_file_change_reply's reading of the reply; also when it cannot be sent,
+    // with the error this returns.
+    int dispatch_file_change(const std::string& dev_id, const char* what, const std::string& command, const nlohmann::json& fields,
+                             PrinterFileChangeFn callback);
+
+    // Publishes the files.* command `command` on dev_id's LAN session, its reply awaited under
+    // the `sequence_id` it is sent with. Returns route_send's result.
+    int send_file_command(const std::string& dev_id, const std::string& command, const nlohmann::json& fields,
+                          std::string& sequence_id);
+
+    // Reads the free space of dev_id's `gcodes` root with files.space, waiting for its LAN session
+    // when it is reconnecting. False when there is no session, the command fails or its reply is
+    // malformed.
+    bool read_free_space(const std::string& dev_id, std::uint64_t& free_bytes, OnUpdateStatusFn update_fn,
+                         WasCancelledFn cancel_fn);
+
+    // Shared with the threads that wait for a files.* reply, so a wait never holds `this`.
+    std::shared_ptr<OrcaFileCommandReplies> m_file_replies;
 
     OrcaCloudServiceAgent* get_orca_cloud_agent();
 

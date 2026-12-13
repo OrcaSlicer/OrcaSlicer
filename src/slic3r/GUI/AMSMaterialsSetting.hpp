@@ -196,6 +196,9 @@ protected:
     void on_select_close(wxCommandEvent &event);
     void on_clr_picker(wxMouseEvent &event);
     bool is_virtual_tray();
+    // The diameter of the nozzle the slot's tool holds, by which an OPCP printer keeps its
+    // pressure-advance entries; tool 0's on any other printer, as Bambu firmware takes it.
+    float slot_nozzle_diameter() const;
     void update_widgets();
     void rebuild_filament_dropdown_items(const std::string& selected_filament_id);
     void update_favorite_stars();

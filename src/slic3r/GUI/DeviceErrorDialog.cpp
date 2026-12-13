@@ -109,8 +109,10 @@ DeviceErrorDialog::DeviceErrorDialog(MachineObject* obj, wxWindow* parent, wxWin
     wxGetApp().UpdateDlgDarkUI(this);
 
     Bind(wxEVT_WEBREQUEST_STATE, &DeviceErrorDialog::on_webrequest_state, this);
+    // Closing the dialog closes the printer's own. An OPCP printer is told which fault the user
+    // dismissed: the dialog's code, not whatever print_error says by now (OPCP 05, system.uiop).
     Bind(wxEVT_CLOSE_WINDOW, [this](wxCloseEvent &e){
-        if (m_obj) { m_obj->command_clean_print_error_uiop(m_obj->print_error); }
+        if (m_obj && sends_commands()) { m_obj->command_clean_print_error_uiop(m_obj->is_opcp() ? m_error_code : m_obj->print_error); }
         e.Skip();
     });
 
@@ -540,8 +542,18 @@ void DeviceErrorDialog::update_contents(const wxString& title, const wxString& t
     }
 };
 
+bool DeviceErrorDialog::sends_commands() const
+{
+    return !(m_from_command_reply && m_obj && m_obj->is_opcp());
+}
+
 void DeviceErrorDialog::on_button_click(ActionButton btn_id)
 {
+    // A dialog that sends nothing keeps only the buttons that open another page.
+    if (!sends_commands() && btn_id != CHECK_ASSISTANT && btn_id != JUMP_TO_LIVEVIEW && btn_id != OK_JUMP_RACK) {
+        Hide();
+        return;
+    }
     switch (btn_id) {
     case DeviceErrorDialog::RESUME_PRINTING: {
         m_obj->command_hms_resume(std::to_string(m_error_code), m_obj->job_id_);
@@ -612,7 +624,7 @@ void DeviceErrorDialog::on_button_click(ActionButton btn_id)
         break;
     }
     case DeviceErrorDialog::TURN_OFF_FIRE_ALARM: {
-        m_obj->command_stop_buzzer();
+        m_obj->command_stop_buzzer(m_error_code);
         break;
     }
     case DeviceErrorDialog::RETRY_PROBLEM_SOLVED: {

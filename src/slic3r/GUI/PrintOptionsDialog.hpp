@@ -59,6 +59,13 @@ protected:
     wxPanel *single_panel;
     wxPanel *multiple_panel;
 
+    // An OPCP printer's parts: a row for each tool's nozzle and one for each spare nozzle it lists,
+    // whatever its tool count (OPCP 04, Nozzle status).
+    wxPanel*                           opcp_panel;
+    wxFlexGridSizer*                   opcp_grid;
+    Button*                            m_opcp_update_nozzle_button;
+    std::vector<std::vector<wxString>> m_opcp_rows; // the rows shown, so an unchanged report rebuilds nothing
+
 public:
     PrinterPartsDialog(wxWindow* parent);
     ~PrinterPartsDialog();
@@ -70,6 +77,7 @@ public:
 
 private:
     void  EnableEditing(bool enable);
+    void  UpdateOpcpParts();
     void  OnWikiClicked(wxMouseEvent& e);
     void  OnNozzleRefresh(wxCommandEvent& e);
 

@@ -16,6 +16,7 @@
 #include <wx/stattext.h>
 #include "StaticBox.hpp"
 
+#include <optional>
 #include <unordered_set>
 
 class wxDC;
@@ -37,6 +38,8 @@ class TempInput : public wxNavigationEnabled<StaticBox>
 
     bool           m_read_only{false};
     bool           m_on_changing {false};
+    // The text Enter sent since the field took the focus: leaving the field sends it only if it changed after.
+    std::optional<wxString> m_sent_on_enter;
     wxSize         labelSize;
     ScalableBitmap normal_icon;
     ScalableBitmap actice_icon;

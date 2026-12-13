@@ -219,6 +219,18 @@ void DevPrintOptionsParser::ParseDetectionV2_1(DevPrintOptions *opts, std::strin
     }
 }
 
+void DevPrintOptionsParser::ParseOpcpSnapshot(DevPrintOptions *opts, const nlohmann::json &print_json)
+{
+    if (time(nullptr) - opts->m_snapshot_detection.detect_hold_start <= HOLD_TIME_3SEC)
+        return;
+    const auto ipcam_it = print_json.find("ipcam");
+    const bool has_ipcam = ipcam_it != print_json.end() && ipcam_it->is_object();
+    const auto cap_it    = has_ipcam ? ipcam_it->find("cap_pic") : nlohmann::json::const_iterator{};
+    const bool reported  = has_ipcam && cap_it != ipcam_it->end() && cap_it->is_string();
+    opts->m_snapshot_detection.is_support_detect    = reported;
+    opts->m_snapshot_detection.current_detect_value = !reported ? 0 : cap_it->get<std::string>() == "enable" ? 2 : 1;
+}
+
 void DevPrintOptions::SetPrintingSpeedLevel(DevPrintingSpeedLevel speed_level)
 {
     if (speed_level >= SPEED_LEVEL_INVALID && speed_level < SPEED_LEVEL_COUNT)
@@ -382,13 +394,19 @@ int DevPrintOptions::command_set_purify_air_at_print_end(PurifyAirAtPrintEndStat
         case PurifyAirAtPrintEndState::PurifyAirByOutside: air_purification = 2; break;
         default: assert(0); return -1;
     }
+    // An OPCP printer is sent only a level its manifest offers (OPCP 05, print.print_option).
+    if (obj->is_opcp() && (obj->opcp_air_purification < 1 || air_purification > obj->opcp_air_purification))
+        return -1;
     json j = OPCP::print::print_option(MachineObject::m_sequence_id++, "air_purification", air_purification);
     return obj->publish_json(j);
 }
 
 int DevPrintOptions::command_snapshot_control(int on_off)
 {
-    m_snapshot_detection.current_detect_value = on_off;
+    // The option's value is 2 for on and 1 for off, as status reports it. The hold drops reports for a
+    // while, and a printer that reports only what changed (OPCP) does not repeat the one it drops, so the
+    // value kept here is the one the switch shows afterwards.
+    m_snapshot_detection.current_detect_value = on_off ? 2 : 1;
     m_snapshot_detection.detect_hold_start    = time(nullptr);
     return command_set_snapshot_control(on_off, m_obj);
 }

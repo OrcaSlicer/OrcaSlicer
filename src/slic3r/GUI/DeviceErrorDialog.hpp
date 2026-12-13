@@ -95,6 +95,9 @@ public:
 public:
     wxString show_error_code(int error_code);
     void     set_action_json(const nlohmann::json &action_json) { m_action_json = action_json; }
+    // Marks a dialog raised by an error code in a command's reply rather than by the printer's
+    // print_error.
+    void     set_from_command_reply() { m_from_command_reply = true; }
 
 protected:
     void init_button_list();
@@ -118,6 +121,11 @@ private:
     MachineObject* m_obj;
 
     int m_error_code = 0;
+    bool m_from_command_reply = false;
+    // Whether the dialog's buttons and its closing send the printer anything. An OPCP printer's
+    // error-dialog commands answer the fault its status reports alone (OPCP 05, Error dialog), so a
+    // dialog its reply raised sends nothing.
+    bool sends_commands() const;
     std::unordered_set<Button*> m_used_button;
 
     wxWebRequest web_request;

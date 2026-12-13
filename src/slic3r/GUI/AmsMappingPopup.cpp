@@ -90,15 +90,8 @@ wxString mapping_tray_label(const MachineObject* obj, int tray_id)
     if (tray == tray_map.end())
         return "-";
 
-    int unit_index = 0;
-    for (const auto& [id, unit] : obj->GetFilaSystem()->GetAmsList()) {
-        if (id == std::to_string(tray->second.first)) {
-            if (unit_index < 26)
-                return wxString::Format("%c%d", 'A' + unit_index, tray->second.second + 1);
-            return wxString::Format("%d-%d", unit_index + 1, tray->second.second + 1);
-        }
-        ++unit_index;
-    }
+    if (const wxString label = obj->GetFilaSystem()->GetSlotLabelByPosition(tray->second.first, tray->second.second); !label.empty())
+        return label;
     for (const auto& external : obj->vt_slot) {
         try {
             if (std::stoi(external.id) == tray_id)

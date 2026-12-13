@@ -27,6 +27,7 @@
 #include "slic3r/GUI/Widgets/TextInput.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include <algorithm>
+#include <cmath>
 #include <wx/arrstr.h>
 #include <set>
 #include <sstream>
@@ -171,6 +172,13 @@ HistoryWindow::HistoryWindow(wxWindow* parent, const std::vector<PACalibResult>&
     m_extruder_switch_btn->Bind(wxEVT_TOGGLEBUTTON, &HistoryWindow::on_switch_extruder, this);
     m_extruder_switch_btn->SetValue(false);
     scroll_sizer->Add(m_extruder_switch_btn, 0, wxCENTER | wxALL, FromDIP(10));
+
+    // Takes the left and right switch's place on a printer with more than two tools (on_device_connected).
+    m_tool_picker = new MultiSwitchButton(scroll_window);
+    m_tool_picker->SetFitToOptions();
+    m_tool_picker->Hide();
+    m_tool_picker->Bind(wxCUSTOMEVT_MULTISWITCH_SELECTION, &HistoryWindow::on_pick_tool, this);
+    scroll_sizer->Add(m_tool_picker, 0, wxCENTER | wxALL, FromDIP(10));
     scroll_sizer->AddSpacer(10);
 
     wxPanel* comboBox_panel = new wxPanel(scroll_window);
@@ -240,7 +248,12 @@ void HistoryWindow::sync_history_result(MachineObject* obj)
 
     m_calib_results_history.clear();
     if (obj) {
-        if (obj->is_multi_extruders()) {
+        if (picks_tool()) {
+            const int tool = m_tool_picker->GetSelection();
+            for (const PACalibResult &pa_result : obj->pa_calib_tab)
+                if (pa_result.extruder_id == tool)
+                    m_calib_results_history.emplace_back(pa_result);
+        } else if (obj->is_multi_extruders()) {
             for (const PACalibResult &pa_result : obj->pa_calib_tab) {
                 if (pa_result.extruder_id == 0 && m_extruder_switch_btn->GetValue()) {
                     // left extruder
@@ -253,6 +266,15 @@ void HistoryWindow::sync_history_result(MachineObject* obj)
         }
         else {
             m_calib_results_history = obj->pa_calib_tab;
+        }
+        // An OPCP printer's table holds every nozzle diameter's entries; the window shows the one picked.
+        if (obj->is_opcp()) {
+            const long shown = std::lround(get_nozzle_value() * 100.0f);
+            m_calib_results_history.erase(std::remove_if(m_calib_results_history.begin(), m_calib_results_history.end(),
+                                                         [shown](const PACalibResult& entry) {
+                                                             return std::lround(entry.nozzle_diameter * 100.0f) != shown;
+                                                         }),
+                                          m_calib_results_history.end());
         }
     }
 
@@ -274,6 +296,16 @@ void HistoryWindow::on_device_connected(MachineObject* obj)
         return;
     }
 
+    // The picker starts on the tool the printer uses, else on the first. It is filled before curr_obj
+    // is set, so that selection reads nothing: the nozzle event posted below reads the table.
+    const std::vector<wxString> tools = obj->tool_picker_names();
+    if (!tools.empty()) {
+        m_tool_picker->SetOptions(tools);
+        const int current = obj->GetExtderSystem()->GetCurrentExtderId();
+        m_tool_picker->SetSelection(current >= 0 && current < int(tools.size()) ? current : 0);
+    }
+    m_tool_picker->Show(!tools.empty());
+
     curr_obj = obj;
     // init nozzle value
     static std::array<float, 4> nozzle_diameter_list = { 0.2f, 0.4f, 0.6f, 0.8f };
@@ -290,7 +322,7 @@ void HistoryWindow::on_device_connected(MachineObject* obj)
         _L(DevPrinterConfigUtil::get_toolhead_display_name(obj->printer_type, DEPUTY_EXTRUDER_ID, ToolHeadComponent::Nozzle, ToolHeadNameCase::TitleCase)),
         _L(DevPrinterConfigUtil::get_toolhead_display_name(obj->printer_type, MAIN_EXTRUDER_ID, ToolHeadComponent::Nozzle, ToolHeadNameCase::TitleCase)));
 
-    if (obj->is_multi_extruders())
+    if (obj->is_multi_extruders() && tools.empty())
         m_extruder_switch_btn->Show();
     else
         m_extruder_switch_btn->Hide();
@@ -328,6 +360,12 @@ void HistoryWindow::on_select_nozzle(wxCommandEvent& evt)
 }
 
 void HistoryWindow::on_switch_extruder(wxCommandEvent &evt)
+{
+    evt.Skip();
+    reqeust_history_result(curr_obj);
+}
+
+void HistoryWindow::on_pick_tool(wxCommandEvent &evt)
 {
     evt.Skip();
     reqeust_history_result(curr_obj);
@@ -463,13 +501,17 @@ void HistoryWindow::sync_history_data() {
             gbSizer->SetEmptyCellSize({ 0,0 });
             m_history_data_panel->Layout();
             m_history_data_panel->Fit();
+            // The delete names the entry's own tool and nozzle, as the printer filed it.
             PACalibIndexInfo cali_info;
-            cali_info.tray_id         = result.tray_id;
-            cali_info.cali_idx        = result.cali_idx;
-            cali_info.nozzle_diameter = result.nozzle_diameter;
-            cali_info.filament_id     = result.filament_id;
-            cali_info.nozzle_pos_id   = result.nozzle_pos_id;
-            cali_info.nozzle_sn       = result.nozzle_sn;
+            cali_info.tray_id            = result.tray_id;
+            cali_info.cali_idx           = result.cali_idx;
+            cali_info.extruder_id        = result.extruder_id;
+            cali_info.nozzle_volume_type = result.nozzle_volume_type;
+            cali_info.nozzle_id          = result.nozzle_id;
+            cali_info.nozzle_diameter    = result.nozzle_diameter;
+            cali_info.filament_id        = result.filament_id;
+            cali_info.nozzle_pos_id      = result.nozzle_pos_id;
+            cali_info.nozzle_sn          = result.nozzle_sn;
             CalibUtils::delete_PA_calib_result(cali_info);
             });
 
@@ -546,6 +588,8 @@ int HistoryWindow::get_extruder_id()
     }
     if (!curr_obj->is_multi_extruders() || !m_extruder_switch_btn)
         return -1;
+    if (picks_tool())
+        return m_tool_picker->GetSelection();
 
     bool is_left = !m_extruder_switch_btn->GetValue();
     bool main_on_left = curr_obj->is_main_extruder_on_left();
@@ -819,10 +863,18 @@ NewCalibrationHistoryDialog::NewCalibrationHistoryDialog(wxWindow *parent, const
         Label *extruder_name_title = new Label(top_panel, _L("Extruder"));
         m_comboBox_extruder      = new ::ComboBox(top_panel, wxID_ANY, wxEmptyString, wxDefaultPosition, NEW_HISTORY_DIALOG_INPUT_SIZE, 0, nullptr, wxCB_READONLY);
         wxArrayString extruder_items;
-        extruder_items.push_back(_L(DevPrinterConfigUtil::get_toolhead_display_name(
-            curr_obj->printer_type, DEPUTY_EXTRUDER_ID, ToolHeadComponent::Extruder, ToolHeadNameCase::TitleCase, true)));
-        extruder_items.push_back(_L(DevPrinterConfigUtil::get_toolhead_display_name(
-            curr_obj->printer_type, MAIN_EXTRUDER_ID, ToolHeadComponent::Extruder, ToolHeadNameCase::TitleCase, true)));
+        // With more than two tools, one entry per tool, as the Device tab names them.
+        const std::vector<wxString> tools = curr_obj->tool_picker_names();
+        if (!tools.empty()) {
+            for (const wxString &tool : tools)
+                extruder_items.push_back(tool);
+            m_comboBox_extruder->Bind(wxEVT_COMBOBOX, &NewCalibrationHistoryDialog::on_select_tool, this);
+        } else {
+            extruder_items.push_back(_L(DevPrinterConfigUtil::get_toolhead_display_name(
+                curr_obj->printer_type, DEPUTY_EXTRUDER_ID, ToolHeadComponent::Extruder, ToolHeadNameCase::TitleCase, true)));
+            extruder_items.push_back(_L(DevPrinterConfigUtil::get_toolhead_display_name(
+                curr_obj->printer_type, MAIN_EXTRUDER_ID, ToolHeadComponent::Extruder, ToolHeadNameCase::TitleCase, true)));
+        }
         m_comboBox_extruder->Set(extruder_items);
         m_comboBox_extruder->SetSelection(-1);
         flex_sizer->Add(extruder_name_title);
@@ -926,7 +978,8 @@ int NewCalibrationHistoryDialog::get_extruder_id(int extruder_index)
         }
         return device_tool;
     }
-    return curr_obj->is_main_extruder_on_left() ? extruder_index : (1 - extruder_index);
+    // With more than two tools the picker lists them in tool order (MachineObject::tool_picker_names).
+    return extruder_index < curr_obj->GetExtderSystem()->GetTotalExtderCount() ? extruder_index : INVALID_EXTRUDER_ID;
 }
 
 int NewCalibrationHistoryDialog::get_nozzle_combo_id_code() const
@@ -958,6 +1011,29 @@ void NewCalibrationHistoryDialog::on_select_nozzle_pos(wxCommandEvent &event)
             if (NozzleVolumeType(intptr_t(m_comboBox_nozzle_type->GetClientData(i))) == volume_type)
                 m_comboBox_nozzle_type->SetSelection(i);
     }
+}
+
+void NewCalibrationHistoryDialog::on_select_tool(wxCommandEvent &event)
+{
+    // The entry is filed under the nozzle the picked tool holds, as its hnow names it in device.nozzle,
+    // so that nozzle's flow and diameter are filled in; the user may still change them.
+    event.Skip();
+    const int tool = get_extruder_id(m_comboBox_extruder->GetSelection());
+    if (!curr_obj || tool < 0 || !curr_obj->GetNozzleSystem())
+        return;
+    const DevNozzle nozzle = curr_obj->GetNozzleSystem()->GetExtNozzle(tool);
+    if (nozzle.IsEmpty())
+        return;
+    if (m_comboBox_nozzle_type) {
+        const NozzleVolumeType volume_type = DevNozzle::ToNozzleVolumeType(nozzle.GetNozzleFlowType());
+        for (unsigned int i = 0; i < m_comboBox_nozzle_type->GetCount(); ++i)
+            if (NozzleVolumeType(intptr_t(m_comboBox_nozzle_type->GetClientData(i))) == volume_type)
+                m_comboBox_nozzle_type->SetSelection(i);
+    }
+    // The diameters are listed as the constructor formats them.
+    const int diameter = m_comboBox_nozzle_diameter->FindString(wxString::Format("%1.1f mm", nozzle.GetNozzleDiameter()));
+    if (diameter != wxNOT_FOUND)
+        m_comboBox_nozzle_diameter->SetSelection(diameter);
 }
 
 void NewCalibrationHistoryDialog::on_ok(wxCommandEvent &event)
@@ -1010,6 +1086,11 @@ void NewCalibrationHistoryDialog::on_ok(wxCommandEvent &event)
             return;
         }
         m_new_result.nozzle_volume_type = NozzleVolumeType(intptr_t(m_comboBox_nozzle_type->GetClientData(m_comboBox_nozzle_type->GetSelection())));
+    } else if (!curr_obj->tool_picker_names().empty() && curr_obj->GetNozzleSystem()) {
+        // Without a flow to pick, the entry is filed under the flow of the nozzle the picked tool holds.
+        const DevNozzle nozzle = curr_obj->GetNozzleSystem()->GetExtNozzle(m_new_result.extruder_id);
+        if (!nozzle.IsEmpty())
+            m_new_result.nozzle_volume_type = DevNozzle::ToNozzleVolumeType(nozzle.GetNozzleFlowType());
     }
 
     m_new_result.name = name.ToUTF8().data();

@@ -138,6 +138,11 @@ public:
 
     static void ParseDetectionV2_0(DevPrintOptions *opts, std::string cfg);
     static void ParseDetectionV2_1(DevPrintOptions *opts, std::string cfg);
+
+    // An OPCP printer's print snapshots, from status ipcam.cap_pic (OPCP 08, Camera control
+    // commands), in the values Bambu's cfg bits give: 2 on, 1 off. Without the field the printer
+    // takes no snapshots and the switch is not offered.
+    static void ParseOpcpSnapshot(DevPrintOptions *opts, const nlohmann::json &print_json);
 };
 
 } // namespace Slic3r

@@ -1,6 +1,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <slic3r/Utils/OrcaMqttConnection.hpp>
+#include "libslic3r_version.h"
 
 #include "orca_mqtt_mock_broker.hpp"
 #include "test_utils.hpp"
@@ -262,7 +263,7 @@ TEST_CASE("start connects with username and password, a clean session and no Ori
     CHECK_FALSE(upgrade.has("authorization"));
     CHECK_FALSE(upgrade.has("origin"));
     CHECK(upgrade.header("sec-websocket-protocol") == "mqtt");
-    CHECK(upgrade.header("user-agent") == "OrcaSlicer");
+    CHECK(upgrade.header("user-agent") == SLIC3R_APP_NAME "/" SoftFever_VERSION);
     CHECK(inbox.states().empty()); // the first outcome is start()'s return value
 }
 

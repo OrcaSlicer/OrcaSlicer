@@ -29,6 +29,7 @@ and stops it. Exits 0 when every check passes. The checks are asserts, so a Pyth
 """
 
 import contextlib
+import glob
 import io
 import json
 import os
@@ -46,8 +47,8 @@ from checks import asserts_live, ok  # noqa: E402
 from run_sweep import JobApp, RunContext, entry  # noqa: E402
 
 MCP_DIR = os.path.dirname(os.path.abspath(__file__))
-DEFAULTS = {"launch": "app", "setup": [], "args": [], "env": {}, "exclusive": False, "locks": [], "timeout_s": 900,
-            "why": ""}
+DEFAULTS = {"launch": "app", "setup": [], "args": [], "env": {}, "needs": [], "optional": False, "exclusive": False,
+            "locks": [], "timeout_s": 900, "why": ""}
 
 
 def refused(raw):
@@ -63,10 +64,20 @@ def check_entry():
     for kind in ("app", "fresh", "own", "none"):
         assert entry({"path": "x", "launch": kind})["launch"] == kind, kind
     for raw in ({"path": "x", "lanch": "app"}, {"path": "x", "launch": "maybe"}, {"path": "x", "exclusive": True},
-                {"path": "x", "locks": ["p"]}, {"path": "x", "cad": True}, {"path": "x", "cad": False}):
+                {"path": "x", "locks": ["p"]}, {"path": "x", "cad": True}, {"path": "x", "cad": False},
+                {"path": "x", "needs": "ORCA_OPCP_SIM"}, {"path": "x", "needs": [""]}, {"path": "x", "optional": True},
+                {"path": "x", "optional": "yes", "why": "w"}):
         assert refused(raw), raw
-    ok("entry() fills the defaults, takes the launch kinds app, fresh, own and none, and refuses an unknown key (cad "
-       "among them) or launch kind, and exclusive or locks without why")
+    assert entry({"path": "x", "optional": True, "why": "w"})["optional"] is True
+    needy = entry({"path": "x", "needs": ["ORCA_OPCP_SIM"]})
+    assert needy["needs"] == ["ORCA_OPCP_SIM"], needy
+    assert run_sweep.unmet_needs(needy, {}) == ["ORCA_OPCP_SIM"]
+    assert run_sweep.unmet_needs(needy, {"ORCA_OPCP_SIM": ""}) == ["ORCA_OPCP_SIM"]
+    assert run_sweep.unmet_needs(needy, {"ORCA_OPCP_SIM": "x"}) == []
+    ok("entry() fills the defaults, takes the launch kinds app, fresh, own and none, a list of needed variables and "
+       "optional with why, and refuses an unknown key (cad among them) or launch kind, optional, exclusive or locks "
+       "without why, optional that is not true or false, and needs that is not a list of variable names; a needed "
+       "variable unset or empty is unmet")
 
 
 def check_manifest_problems():
@@ -629,6 +640,152 @@ def visits(out, job):
         return f.read().split()
 
 
+NEED = "ORCA_STAND_IN_NEED"
+NEEDS_STAND_IN = """import os, sys
+os.makedirs(sys.argv[1], exist_ok=True)
+if os.path.basename(__file__) == "test_needy.py":
+    open(os.path.join(sys.argv[1], "needy.txt"), "w").close()
+"""
+
+
+def check_needs_sweep():
+    with tempfile.TemporaryDirectory(prefix="orca-sweep-needs-") as root:
+        mcp_dir = os.path.join(root, "mcp")
+        os.makedirs(mcp_dir)
+        tests = {}
+        for name in ("test_plain", "test_needy"):
+            with open(os.path.join(mcp_dir, name + ".py"), "w") as f:
+                f.write(NEEDS_STAND_IN)
+            tests[name] = {"path": name + ".py", "launch": "none", "args": ["{datadir}"]}
+        tests["test_needy"]["needs"] = [NEED]
+        with open(os.path.join(mcp_dir, "sweep.json"), "w") as f:
+            json.dump({"tests": tests}, f)
+        common = ["--history", os.path.join(root, "history.json")]
+        unset = {k: v for k, v in os.environ.items() if k != NEED}
+
+        def run(env, *argv):
+            with mock.patch.dict(os.environ, env, clear=True):
+                return sweep(mcp_dir, *argv)
+
+        def needy_files(out):
+            return glob.glob(os.path.join(out, "**", "needy.txt"), recursive=True)
+
+        out = os.path.join(root, "unset")
+        code, printed = run(unset, "-j", "1", "--keep", "--out", out, *common)
+        lines = printed.strip().splitlines()
+        assert code == 0, (code, printed)
+        assert [(r["name"], r["exit"]) for r in records(out)] == [("test_plain", 0)], records(out)
+        assert not needy_files(out), needy_files(out)
+        assert f"not run test_needy: needs {NEED}" in lines, printed
+        assert lines[-1].startswith("1 passed (0 alone), 0 failed, 1 not run;"), lines[-1]
+        ok("a test whose needed variable is unset is not run: the summary names it and counts it, and the run exits 0")
+
+        code, printed = run(unset, "--list", *common)
+        lines = printed.strip().splitlines()
+        assert code == 0, (code, printed)
+        assert len(lines) == 2 and lines[0].split()[0] == "test_plain", lines
+        assert lines[1].startswith("test_needy") and lines[1].endswith(f"not run, needs {NEED}"), lines
+        ok("--list lists the test it would not run, with the variable it needs")
+
+        for label, env, argv in (("unset", unset, ()), ("empty", {**unset, NEED: ""}, ()),
+                                 ("listed", unset, ("--list",))):
+            out = os.path.join(root, "only-" + label)
+            code, printed = run(env, *argv, "--only", "test_needy", "--out", out, *common)
+            assert code == 2, (label, code, printed)
+            assert f"test_needy: needs {NEED}" in printed.splitlines(), (label, printed)
+            assert not os.path.exists(os.path.join(out, "results.jsonl")), label
+        ok("--only naming a test whose variable is unset or empty stops the run with exit 2, and so does --list")
+
+        out = os.path.join(root, "set")
+        code, printed = run({**unset, NEED: "1"}, "-j", "1", "--keep", "--out", out, *common)
+        lines = printed.strip().splitlines()
+        assert code == 0, (code, printed)
+        assert sorted((r["name"], r["exit"]) for r in records(out)) == [("test_needy", 0), ("test_plain", 0)]
+        assert len(needy_files(out)) == 1, needy_files(out)
+        assert not any(line.startswith("not run ") for line in lines), printed
+        assert lines[-1].startswith("2 passed (0 alone), 0 failed, 0 not run;"), lines[-1]
+        ok("with the variable set the test runs like any other")
+
+
+OPTIONAL_STAND_IN = """import os, sys
+os.makedirs(sys.argv[1], exist_ok=True)
+if os.path.basename(__file__) == "test_optional.py":
+    open(os.path.join(sys.argv[1], "optional.txt"), "w").close()
+"""
+
+
+def check_optional_sweep():
+    with tempfile.TemporaryDirectory(prefix="orca-sweep-optional-") as root:
+        mcp_dir = os.path.join(root, "mcp")
+        os.makedirs(mcp_dir)
+        tests = {}
+        for name in ("test_plain", "test_optional"):
+            with open(os.path.join(mcp_dir, name + ".py"), "w") as f:
+                f.write(OPTIONAL_STAND_IN)
+            tests[name] = {"path": name + ".py", "launch": "none", "args": ["{datadir}"]}
+        tests["test_optional"].update(optional=True, why="drives a stand-in printer", needs=[NEED])
+        with open(os.path.join(mcp_dir, "sweep.json"), "w") as f:
+            json.dump({"tests": tests}, f)
+        common = ["--history", os.path.join(root, "history.json")]
+        unset = {k: v for k, v in os.environ.items() if k != NEED}
+        is_set = {**unset, NEED: "1"}
+
+        def run(env, *argv):
+            with mock.patch.dict(os.environ, env, clear=True):
+                return sweep(mcp_dir, *argv)
+
+        def optional_files(out):
+            return glob.glob(os.path.join(out, "**", "optional.txt"), recursive=True)
+
+        out = os.path.join(root, "default")
+        code, printed = run(is_set, "-j", "1", "--keep", "--out", out, *common)
+        lines = printed.strip().splitlines()
+        assert code == 0, (code, printed)
+        assert [(r["name"], r["exit"]) for r in records(out)] == [("test_plain", 0)], records(out)
+        assert not optional_files(out), optional_files(out)
+        assert not any("test_optional" in line for line in lines), printed
+        assert lines[-1].startswith("1 passed (0 alone), 0 failed, 0 not run;"), lines[-1]
+        ok("an optional test is left out of a sweep that does not ask for it, its variable set, and is not counted")
+
+        for env in (is_set, unset):
+            code, printed = run(env, "--list", *common)
+            lines = printed.strip().splitlines()
+            assert code == 0, (code, printed)
+            assert len(lines) == 2 and lines[0].split()[0] == "test_plain", lines
+            assert lines[1].startswith("test_optional") and lines[1].endswith("off by default, run with --optional"), lines
+        ok("--list lists the optional test as off by default, whether its variable is set or not")
+
+        for label, argv in (("run", ()), ("list", ("--list",))):
+            out = os.path.join(root, "unset-" + label)
+            code, printed = run(unset, *argv, "--optional", "--out", out, *common)
+            assert code == 2, (label, code, printed)
+            assert f"test_optional: needs {NEED}" in printed.splitlines(), (label, printed)
+            assert not os.path.exists(os.path.join(out, "results.jsonl")), label
+        ok("--optional with the optional test's variable unset stops the run with exit 2, and so does --list")
+
+        code, printed = run(is_set, "--list", "--optional", *common)
+        lines = printed.strip().splitlines()
+        assert code == 0, (code, printed)
+        assert sorted(line.split()[0] for line in lines) == ["test_optional", "test_plain"], lines
+        assert not any(line.endswith("off by default, run with --optional") for line in lines), lines
+        ok("--list --optional lists the optional test with the rest")
+
+        out = os.path.join(root, "optional")
+        code, printed = run(is_set, "--optional", "-j", "1", "--keep", "--out", out, *common)
+        lines = printed.strip().splitlines()
+        assert code == 0, (code, printed)
+        assert sorted((r["name"], r["exit"]) for r in records(out)) == [("test_optional", 0), ("test_plain", 0)]
+        assert len(optional_files(out)) == 1, optional_files(out)
+        assert lines[-1].startswith("2 passed (0 alone), 0 failed, 0 not run;"), lines[-1]
+        ok("--optional runs the optional test with the rest")
+
+        out = os.path.join(root, "only")
+        code, printed = run(is_set, "--only", "test_optional", "-j", "1", "--keep", "--out", out, *common)
+        assert code == 0, (code, printed)
+        assert [(r["name"], r["exit"]) for r in records(out)] == [("test_optional", 0)], records(out)
+        ok("--only naming the optional test runs it alone")
+
+
 def check_stand_in_sweep():
     with tempfile.TemporaryDirectory(prefix="orca-sweep-check-") as root:
         mcp_dir, history = stand_in_folder(root), os.path.join(root, "history.json")
@@ -918,6 +1075,8 @@ def main():
     check_options()
     check_display_options()
     check_stand_in_sweep()
+    check_needs_sweep()
+    check_optional_sweep()
     check_stand_in_app_sweep()
     # Last: it reads the folder as it is, so a sweep.json behind a file just added stops no check of the runner.
     check_shipped_manifest()

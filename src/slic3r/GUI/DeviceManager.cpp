@@ -1,10 +1,12 @@
 #include "PrinterNetworkTypes.hpp"
 #include <nlohmann/json.hpp>
 #include "DeviceManager.hpp"
+#include "format.hpp"
 #include "slic3r/Utils/OPCPCommands.hpp"
 #include "slic3r/Utils/PrinterSequenceIds.hpp"
 #include "HMS.hpp"
 #include "I18N.hpp"
+#include "GUI.hpp"
 #include "libslic3r/Thread.hpp"
 #include "libslic3r/PresetBundle.hpp"
 #include "slic3r/Utils/Http.hpp"
@@ -20,6 +22,7 @@
 #include <boost/log/trivial.hpp>
 #include <cstdlib>
 #include <cstddef>
+#include <cmath>
 #include "libslic3r/PrintConfig.hpp"
 #include <cassert>
 #include "slic3r/GUI/DeviceCore/DevConfigUtil.h"
@@ -301,6 +304,8 @@ wxString Slic3r::get_stage_string(int stage)
         return _L("Thermal Preconditioning for first layer optimization");
     case 65:
         return _L("Calibrating the detection position of nozzle clumping"); // N7
+    case 66:
+        return _L("Purifying the chamber air");
     default:
         BOOST_LOG_TRIVIAL(info) << "stage = " << stage;
     }
@@ -410,6 +415,24 @@ int MachineObject::device_tool_for_display_index(int display_index) const
     return device_tool_display_order(*this).tool_at(display_index);
 }
 
+wxString MachineObject::tool_display_name(int tool)
+{
+    // TRN %d is a tool's number, counted from 1.
+    return wxString::Format(_L("T%d"), tool + 1);
+}
+
+std::vector<wxString> MachineObject::tool_picker_names() const
+{
+    std::vector<wxString> names;
+    const int tools = m_extder_system->GetTotalExtderCount();
+    if (tools <= 2)
+        return names;
+    names.reserve(tools);
+    for (int tool = 0; tool < tools; ++tool)
+        names.push_back(tool_display_name(tool));
+    return names;
+}
+
 int MachineObject::get_preset_extruder_index(int extder_id) const
 {
     if (!is_multi_extruders())
@@ -499,7 +522,7 @@ std::string resolve_filament_printer_model(const std::string& printer_type, Pres
     if (const std::string display_name = DevPrinterConfigUtil::get_printer_display_name(printer_type); !display_name.empty())
         return display_name;
 
-    // A vendor model id the device reported (SSDP modelNumber, manual binding).
+    // A vendor model id the device reported (a discovery answer, manual binding).
     if (!printer_type.empty()) {
         if (const std::string model_name = preset_bundle->get_printer_model_display_name(printer_type); !model_name.empty())
             return model_name;
@@ -514,6 +537,16 @@ std::string resolve_filament_printer_model(const std::string& printer_type, Pres
     }
 
     return {};
+}
+
+const Preset* resolve_filament_printer_preset(const std::string& printer_type, const std::string& nozzle_diameter_str,
+                                              PresetBundle* preset_bundle)
+{
+    const std::string model = resolve_filament_printer_model(printer_type, preset_bundle);
+    if (model.empty())
+        return nullptr;
+    const std::set<std::string> names = preset_bundle->get_printer_names_by_printer_type_and_nozzle(model, nozzle_diameter_str);
+    return names.empty() ? nullptr : preset_bundle->printers.find_preset(*names.begin());
 }
 
 wxString MachineObject::get_printer_type_display_str() const
@@ -899,7 +932,15 @@ bool MachineObject::is_extrusion_cali_finished()
 DevAmsTray *MachineObject::get_curr_tray()
 {
     const std::string& cur_ams_id = m_extder_system->GetCurrentAmsId();
-    if (devPrinterUtil::IsVirtualSlot(cur_ams_id)) {
+    if (is_opcp()) {
+        // An OPCP tool with nothing loaded reports 65535, and any value whose slot is 0xFF reads as
+        // none whatever its high byte (OPCP 06, Active slot); each tool's spool holder is its own
+        // external slot.
+        if (m_extder_system->GetCurrentSlotId() == "255")
+            return nullptr;
+        if (is_opcp_spool_holder(std::atoi(cur_ams_id.c_str())))
+            return get_external_virtual_tray(cur_ams_id);
+    } else if (devPrinterUtil::IsVirtualSlot(cur_ams_id)) {
         for (auto& tray : vt_slot) {
             if (tray.id == cur_ams_id)
                 return &tray;
@@ -1196,6 +1237,9 @@ bool MachineObject::check_pa_result_validation(PACalibResult& result)
 
 bool MachineObject::is_axis_at_home(std::string axis)
 {
+    if (m_homed_axes && (axis == "X" || axis == "Y" || axis == "Z"))
+        return m_homed_axes->find(static_cast<char>(std::tolower(static_cast<unsigned char>(axis[0])))) != std::string::npos;
+
     if (m_home_flag == 0) { return true; }
 
     if (axis == "X") {
@@ -1269,7 +1313,14 @@ bool MachineObject::is_calibration_running()
 
 void MachineObject::parse_state_changed_event()
 {
-    // parse calibration done
+    // The built-in calibration is done once its run ends. An OPCP printer, whose gcode_state is its only
+    // stage, ends it in FINISH (OPCP 05, print.calibration); a Bambu printer returns its stage to idle.
+    if (is_opcp()) {
+        if (last_opcp_print_status != print_status)
+            calibration_done = print_status == "FINISH" && boost::contains(m_gcode_file, "auto_cali_for_user");
+        last_opcp_print_status = print_status;
+        return;
+    }
     if (last_mc_print_stage != mc_print_stage) {
         if (mc_print_stage == 1 && boost::contains(m_gcode_file, "auto_cali_for_user")) {
             calibration_done = true;
@@ -1362,6 +1413,93 @@ void MachineObject::parse_home_flag(int flag)
     is_support_agora = ((flag >> 30) & 0x1) != 0;
     if (is_support_agora)
         is_support_tunnel_mqtt = false;
+}
+
+// An OPCP printer reports its tools in device.extruder and the nozzles it knows in device.nozzle,
+// each tool's hnow naming the nozzle mounted on it (OPCP 04, Tool status and Nozzle status). `print`
+// is the merged report, which keeps a block through the diffs that leave it out, so a block is
+// missing only when a full snapshot withdrew it: the tools then return to the one tool the flat
+// fields describe, and the nozzles are forgotten. A block that fails its checks is ignored, and the
+// previous tools or nozzle list stay. A swap that only moves nozzles changes hnow alone, so each
+// tool's nozzle is looked up in the list again on every report.
+void MachineObject::parse_opcp_tools(const json& print)
+{
+    const auto device_it = print.find("device");
+    const json* device   = device_it != print.end() && device_it->is_object() ? &*device_it : nullptr;
+
+    const auto extruder_it = device ? device->find("extruder") : json::const_iterator{};
+    if (device && extruder_it != device->end()) {
+        if (!ExtderSystemParser::ParseOpcp(*extruder_it, m_extder_system))
+            BOOST_LOG_TRIVIAL(warning) << "parse_opcp_tools: device.extruder failed its checks, keeping the previous tools dev_id="
+                                       << dev_id;
+    } else if (m_extder_system->GetTotalExtderSize() != 1 || m_extder_system->m_tools_from_opcp_block) {
+        ExtderSystemParser::ResetToSingleTool(m_extder_system);
+    }
+
+    const auto nozzle_it = device ? device->find("nozzle") : json::const_iterator{};
+    if (device && nozzle_it != device->end()) {
+        if (!DevNozzleSystemParser::ParseOpcp(*nozzle_it, m_nozzle_system))
+            BOOST_LOG_TRIVIAL(warning) << "parse_opcp_tools: device.nozzle failed its checks, keeping the previous nozzles dev_id="
+                                       << dev_id;
+    } else {
+        DevNozzleSystemParser::ClearOpcp(m_nozzle_system);
+    }
+    DevNozzleSystemParser::MountOpcp(m_nozzle_system, m_extder_system->GetOpcpMountedNozzles());
+}
+
+// OPCP reports the homing and print-option state that home_flag carries for other printers
+// as named fields. Each option sets the member its home_flag bit sets, with the same hold
+// after the user changes it, so the Device tab behaves the same for both. Capability is
+// not read here: an OPCP printer declares it in its manifest (parse_new_info2) and sends
+// no home_flag whose capability bits would override it.
+void MachineObject::parse_opcp_printer_state(const json& print)
+{
+    if (const auto homed_it = print.find("homed_axes"); homed_it != print.end() && homed_it->is_string()) {
+        std::string homed = homed_it->get<std::string>();
+        std::transform(homed.begin(), homed.end(), homed.begin(),
+                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        m_homed_axes = std::move(homed);
+    }
+    if (const auto home_state_it = print.find("home_state"); home_state_it != print.end() && home_state_it->is_string())
+        m_home_state = home_state_it->get<std::string>();
+
+    parse_opcp_tools(print);
+
+    const auto options_it = print.find("print_options");
+    if (options_it == print.end() || !options_it->is_object())
+        return;
+    const json& options = *options_it;
+    const time_t now     = time(nullptr);
+    // Reports the option's setting through `on`, unless the report has no boolean for it or
+    // the user changed the option less than 3 s ago (hold_start).
+    auto setting = [&options, now](const char* key, time_t hold_start, bool& on) {
+        const auto it = options.find(key);
+        if (it == options.end() || !it->is_boolean() || now - hold_start <= HOLD_TIME_3SEC)
+            return false;
+        on = it->get<bool>();
+        return true;
+    };
+
+    bool on = false;
+    if (setting("auto_recovery", xcam_auto_recovery_hold_start, on))
+        xcam_auto_recovery_step_loss = on;
+    if (setting("sound_enable", xcam_prompt_sound_hold_start, on))
+        xcam_allow_prompt_sound = on;
+    if (setting("filament_tangle_detect", xcam_filament_tangle_detect_hold_start, on))
+        xcam_filament_tangle_detect = on;
+    if (setting("nozzle_blob_detect", nozzle_blob_detection_hold_start, on))
+        nozzle_blob_detection_enabled = on;
+    if (setting("auto_switch_filament", ams_switch_filament_start, on))
+        m_fila_system->GetAmsSystemSetting().SetAutoRefillEnabled(on);
+    if (setting("air_print_detect", ams_air_print_hold_start, on))
+        ams_air_print_status = on;
+    // The purification after a print, 0 to 2, unless the user changed it less than 3 s ago.
+    auto* purify = m_print_options->GetDetectionOption(PrintOptionEnum::Purify_Air_At_Print_End);
+    if (const auto it = options.find("air_purification"); purify && it != options.end() && it->is_number_integer()) {
+        const int level = it->get<int>();
+        if (level >= 0 && level <= 2 && now - purify->detect_hold_start > HOLD_TIME_3SEC)
+            purify->current_detect_value = level;
+    }
 }
 
 int MachineObject::get_bed_temperature_limit()
@@ -1521,6 +1659,15 @@ int MachineObject::command_get_access_code() {
     return this->publish_json(j);
 }
 
+void MachineObject::start_status_session()
+{
+    m_opcp_unsupported_commands.clear();
+    if (!is_opcp())
+        return;
+    json none = json::object();
+    print_json.diff2all_base_reset(none);
+}
+
 int MachineObject::command_request_push_all(bool request_now)
 {
     auto curr_time = std::chrono::system_clock::now();
@@ -1564,15 +1711,24 @@ int MachineObject::command_pushing(std::string cmd)
     return -1;
 }
 
+bool MachineObject::error_dialog_command_allowed(int error_code) const
+{
+    return !is_opcp() || (print_error_is_fault() && error_code > 0);
+}
+
 int MachineObject::command_clean_print_error(std::string subtask_id, int print_error)
 {
     BOOST_LOG_TRIVIAL(info) << "command_clean_print_error, id = " << subtask_id;
+    if (!error_dialog_command_allowed(print_error))
+        return 0;
     json j = OPCP::print::clean_print_error(MachineObject::m_sequence_id++, subtask_id, print_error);
     return this->publish_json(j);
 }
 
 int MachineObject::command_clean_print_error_uiop(int print_error)
 {
+    if (!error_dialog_command_allowed(print_error))
+        return 0;
     json j = OPCP::system::close_print_error_dialog(MachineObject::m_sequence_id++, print_error);
 
     return this->publish_json(j);
@@ -1624,6 +1780,13 @@ int MachineObject::command_go_home()
     return command_with_dialog(m_agent->command_go_home(get_dev_id(), this->is_in_printing(), m_support_mqtt_homing, MachineObject::m_sequence_id++, is_lan_mode_printer()));
 }
 
+bool MachineObject::offers_part_skip() const
+{
+    if (!is_opcp())
+        return is_support_partskip;
+    return is_support_skip_objects && boost::iends_with(m_gcode_file, ".gcode.3mf");
+}
+
 int MachineObject::command_task_partskip(std::vector<int> part_ids)
 {
     BOOST_LOG_TRIVIAL(trace) << "command_task_partskip: ";
@@ -1664,9 +1827,93 @@ int MachineObject::command_task_resume()
     return this->publish_json(j, 1);
 }
 
+int MachineObject::command_emergency_stop()
+{
+    BOOST_LOG_TRIVIAL(warning) << "command_emergency_stop: dev_id=" << dev_id;
+    return publish_json(OPCP::print::emergency_stop(MachineObject::m_sequence_id++), 1);
+}
+
+int MachineObject::command_motors_off()
+{
+    return publish_json(OPCP::print::motors_off(MachineObject::m_sequence_id++));
+}
+
+bool MachineObject::can_turn_motors_off() const
+{
+    return print_status != "PREPARE" && print_status != "SLICING" && print_status != "RUNNING" && print_status != "PAUSE";
+}
+
+int MachineObject::command_console_gcode(const std::string& typed)
+{
+    const std::string script = OPCP::gcode_script(typed);
+    if (script.empty())
+        return -1;
+    const int sequence_id = MachineObject::m_sequence_id++;
+    // The script echoes as the console shows a command: each line after a prompt.
+    std::size_t start = 0;
+    while (start < script.size()) {
+        const std::size_t end = script.find('\n', start);
+        log_console(ConsoleLine::Kind::Sent, script.substr(start, end - start));
+        start = end + 1;
+    }
+    const int result = publish_json(OPCP::print::gcode_line(sequence_id, script));
+    if (result == 0)
+        m_console_requests.insert(sequence_id);
+    else
+        log_console(ConsoleLine::Kind::Error, _u8L("The command could not be sent to the printer."));
+    return result;
+}
+
+bool MachineObject::offers_command(const std::string& command) const
+{
+    return is_opcp() && m_opcp_unsupported_commands.count(command) == 0;
+}
+
+int MachineObject::command_get_print_history()
+{
+    m_print_history_sequence_id  = MachineObject::m_sequence_id++;
+    m_print_history_requested_at = std::chrono::steady_clock::now();
+    m_print_history_state        = PrintHistoryState::Waiting;
+    print_history_failure.clear();
+    ++print_history_updates;
+    const int result = publish_json(OPCP::info::get_print_history(m_print_history_sequence_id, kPrintHistoryLimit));
+    if (result != 0)
+        m_print_history_state = PrintHistoryState::Failed;
+    return result;
+}
+
+MachineObject::PrintHistoryState MachineObject::print_history_state(std::chrono::steady_clock::time_point now) const
+{
+    if (m_print_history_state == PrintHistoryState::Waiting && now - m_print_history_requested_at >= kPrintHistoryTimeout)
+        return PrintHistoryState::Failed;
+    return m_print_history_state;
+}
+
+bool MachineObject::checks_timelapse_storage(std::optional<bool> timelapse) const
+{
+    return is_opcp() && is_support_timelapse && timelapse.value_or(camera_timelapse);
+}
+
+bool MachineObject::timelapse_storage_lacks_room() const
+{
+    return timelapse_storage_check_done && timelapse_storage_check_result == 0 && !timelapse_storage_is_enough &&
+           timelapse_storage_file_count > 0;
+}
+
+void MachineObject::log_console(ConsoleLine::Kind kind, const std::string& text)
+{
+    console_log.push_back({kind, text});
+    ++console_lines_logged;
+    while (console_log.size() > kConsoleLogLines)
+        console_log.pop_front();
+}
+
+
 int MachineObject::command_hms_idle_ignore(const std::string &error_str, int type)
 {
     if(check_resume_condition()) return 0;
+    if (!error_dialog_command_allowed(std::atoi(error_str.c_str())))
+        return 0;
 
     json j = OPCP::print::idle_ignore(MachineObject::m_sequence_id++, error_str, type);
     return this->publish_json(j, 1);
@@ -1683,6 +1930,8 @@ int MachineObject::command_hms_resume(const std::string& error_str, const std::s
 int MachineObject::command_hms_ignore(const std::string& error_str, const std::string& job_id)
 {
     if(check_resume_condition()) return 0;
+    if (!error_dialog_command_allowed(std::atoi(error_str.c_str())))
+        return 0;
 
     json j = OPCP::print::hms_action(MachineObject::m_sequence_id++, "ignore", error_str, job_id);
     return this->publish_json(j, 1);
@@ -1693,8 +1942,10 @@ int MachineObject::command_hms_stop(const std::string &error_str, const std::str
     return this->publish_json(j, 1);
 }
 
-int MachineObject::command_stop_buzzer()
+int MachineObject::command_stop_buzzer(int error_code)
 {
+    if (!error_dialog_command_allowed(error_code))
+        return 0;
     json j = OPCP::print::stop_buzzer(MachineObject::m_sequence_id++);
 
     return this->publish_json(j, 1);
@@ -1747,12 +1998,134 @@ int MachineObject::check_resume_condition()
     }
     return 0;
 }
+bool MachineObject::is_opcp_spool_holder(int ams_id) const
+{
+    const int tools = std::max(1, m_extder_system->GetTotalExtderCount());
+    return ams_id <= VIRTUAL_TRAY_MAIN_ID && ams_id >= VIRTUAL_TRAY_MAIN_ID + 1 - tools;
+}
+
+std::set<int> MachineObject::opcp_slot_tools(int ams_id, int slot_id) const
+{
+    if (is_opcp_spool_holder(ams_id))
+        return {VIRTUAL_TRAY_MAIN_ID - ams_id};
+    const DevAms* unit = m_fila_system->GetAmsById(std::to_string(ams_id));
+    return unit ? unit->GetLaneTools(slot_id) : std::set<int>{};
+}
+
+int MachineObject::opcp_load_tool(int ams_id, int slot_id) const
+{
+    // Only a tool the printer reports takes a load: a printer with more than 15 tools reports tool 0
+    // alone and refuses a load into any other, so a lane that cannot reach tool 0 loads nowhere
+    // (OPCP 06, Slot identity).
+    std::set<int> tools = opcp_slot_tools(ams_id, slot_id);
+    tools.erase(tools.lower_bound(std::max(1, m_extder_system->GetTotalExtderCount())), tools.end());
+    if (tools.empty())
+        return -1;
+    // A switched unit keeps its route when the lane reaches it; then the current tool, so a lane
+    // that reaches several tools loads where the user is working; else the lane's first tool.
+    if (const DevAms* unit = m_fila_system->GetAmsById(std::to_string(ams_id)); unit && unit->GetRoutedTool() &&
+        tools.count(*unit->GetRoutedTool()) != 0)
+        return *unit->GetRoutedTool();
+    if (tools.count(m_extder_system->GetCurrentExtderId()) != 0)
+        return m_extder_system->GetCurrentExtderId();
+    return *tools.begin();
+}
+
+int MachineObject::opcp_unload_tool(int ams_id, int slot_id) const
+{
+    // The tool that holds the slot now, or with no lane named (slot_id < 0) any lane of the unit. An
+    // empty tool holds nothing: its slot is 0xFF, whatever unit the high byte names (OPCP 06, Active
+    // slot).
+    for (const DevExtder& ext : m_extder_system->GetExtruders()) {
+        const DevAmsSlotInfo& now = ext.GetSlotNow();
+        if (now.slot_id != "255" && now.ams_id == std::to_string(ams_id) &&
+            (is_opcp_spool_holder(ams_id) || slot_id < 0 || now.slot_id == std::to_string(slot_id)))
+            return ext.GetExtId();
+    }
+    return -1;
+}
+
+std::optional<int> MachineObject::opcp_sync_tool(int ams_id, int slot_id) const
+{
+    const DevAms* unit = m_fila_system->GetAmsById(std::to_string(ams_id));
+    if (!unit)
+        return std::nullopt;
+    const int reported = std::max(1, m_extder_system->GetTotalExtderCount());
+    if (const std::optional<int> tool = unit->GetSlotTool(slot_id); tool && *tool < reported)
+        return tool;
+    for (const int tool : unit->GetLaneTools(slot_id))
+        if (tool < reported)
+            return tool;
+    return std::nullopt;
+}
+
+bool MachineObject::opcp_unit_reads_tags(int ams_id) const
+{
+    // Only a unit has a topology entry, so a spool holder never reads a tag.
+    const DevTopologyUnit* unit = m_fila_system->GetTopologyUnit(ams_id);
+    return unit && unit->rfid && printer_supports_command("print.ams_get_rfid");
+}
+
+namespace {
+// The midpoint of a slot's nozzle range; -1 when either bound is empty or "0", as a slot without a
+// range reports it.
+int slot_temp_hint(const DevAmsTray* tray)
+{
+    if (!tray)
+        return -1;
+    const int low  = std::atoi(tray->nozzle_temp_min.c_str());
+    const int high = std::atoi(tray->nozzle_temp_max.c_str());
+    return low > 0 && high > 0 ? (low + high) / 2 : -1;
+}
+} // namespace
+
+std::pair<int, int> MachineObject::opcp_load_temp_hints(int ams_id, int slot_id)
+{
+    if (is_opcp_spool_holder(ams_id)) {
+        const int hint = slot_temp_hint(get_external_virtual_tray(std::to_string(ams_id)));
+        return {hint, hint};
+    }
+    const int current = slot_temp_hint(get_curr_tray());
+    const int target  = slot_temp_hint(get_ams_tray(std::to_string(ams_id), std::to_string(slot_id)));
+    if (current < 0 || target < 0)
+        return {-1, -1};
+    return {current, target};
+}
+
 int MachineObject::command_ams_change_filament(bool load, std::string ams_id, std::string slot_id, int old_temp, int new_temp, std::optional<int> extruder_id)
 {
     if (!printer_supports_command("print.ams_change_filament")) {
         BOOST_LOG_TRIVIAL(warning) << "command_ams_change_filament: printer agent does not support the command";
         return command_with_dialog(ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
     }
+
+    if (is_opcp()) {
+        // OPCP names the slot by its pair and the tool in extruder_id; an unload is slot_id 255 on
+        // the tool to unload, and target means nothing (OPCP 06, print.ams_change_filament). An
+        // unload given a lane unloads the tool that holds it; given 255, any lane of the unit.
+        int ams = -1, slot = -1;
+        try {
+            ams  = std::stoi(ams_id);
+            slot = std::stoi(slot_id);
+        } catch (...) {}
+        if (!load && slot == 255)
+            slot = -1;
+        const int tool = extruder_id ? *extruder_id : load ? opcp_load_tool(ams, slot) : opcp_unload_tool(ams, slot);
+        if (ams < 0 || (load && slot < 0) || tool < 0) {
+            BOOST_LOG_TRIVIAL(warning) << "command_ams_change_filament: no tool reaches ams_id=" << ams_id << " slot_id=" << slot_id;
+            return -1;
+        }
+        json j;
+        j["print"]["command"]     = "ams_change_filament";
+        j["print"]["sequence_id"] = std::to_string(MachineObject::m_sequence_id++);
+        j["print"]["ams_id"]      = ams;
+        j["print"]["slot_id"]     = load ? slot : 255;
+        j["print"]["extruder_id"] = tool;
+        j["print"]["curr_temp"]   = old_temp;
+        j["print"]["tar_temp"]    = new_temp;
+        return this->publish_json(j);
+    }
+
     json j;
     try {
         auto tray_id = 0;
@@ -1760,10 +2133,7 @@ int MachineObject::command_ams_change_filament(bool load, std::string ams_id, st
             tray_id = atoi(ams_id.c_str()) * 4 + atoi(slot_id.c_str());
         }
 
-        const std::string agent_id = !printer_agent_id.empty() ? printer_agent_id :
-                                     m_manager                 ? m_manager->get_current_printer_agent_id() :
-                                                                 std::string();
-        const bool is_bbl          = agent_id == BBL_PRINTER_AGENT_ID;
+        const bool is_bbl          = effective_printer_agent_id() == BBL_PRINTER_AGENT_ID;
         // TODO: Orca hack
         if (is_bbl && ams_id == "254")
             ams_id = "255";
@@ -1833,12 +2203,10 @@ bool MachineObject::printer_supports_command(const char* command) const
 
 bool MachineObject::printer_uses_filament_mapping() const
 {
-    if (!m_agent)
-        return false;
-    // An unrecorded owner goes through owns_agent() like any other, because
-    // whichever agent is active is also the one formatting the payload. Only a
-    // recorded owner that differs from the active agent is a mismatch.
-    return m_agent->uses_filament_mapping(printer_agent_id);
+    // Only OPCP's start carries a per-print filament_mapping, and the live agent formats the payload:
+    // a printer recorded as another agent's gets none, and an unrecorded one takes the live agent's
+    // dialect.
+    return m_agent && m_agent->owns_agent(printer_agent_id) && m_agent->owns_agent(ORCA_PRINTER_AGENT_ID);
 }
 
 bool MachineObject::printer_supports_feature(const char* feature) const
@@ -1850,6 +2218,16 @@ bool MachineObject::supports_extrusion_cali() const
 {
     // Devices with no agent id predate the agent split and keep the Bambu path.
     return printer_agent_id.empty() || printer_agent_id == BBL_PRINTER_AGENT_ID;
+}
+
+bool MachineObject::pa_entry_fits_tool(const PACalibResult& entry, int extruder_id) const
+{
+    if (entry.extruder_id != extruder_id)
+        return false;
+    if (std::lround(entry.nozzle_diameter * 100.0f) != std::lround(m_extder_system->GetNozzleDiameter(extruder_id) * 100.0f))
+        return false;
+    const NozzleFlowType flow = m_extder_system->GetNozzleFlowType(extruder_id);
+    return entry.nozzle_id.empty() || flow == NozzleFlowType::NONE_FLOWTYPE || entry.nozzle_volume_type == DevNozzle::ToNozzleVolumeType(flow);
 }
 
 int MachineObject::command_ams_filament_settings(int ams_id, int slot_id, std::string filament_id, std::string setting_id, std::string tray_color, std::string tray_type,
@@ -1982,6 +2360,13 @@ int MachineObject::command_extrusion_cali_set(int tray_index, std::string settin
 {
     BOOST_LOG_TRIVIAL(trace) << "extrusion_cali: tray_id = " << tray_index << ", setting_id = " << setting_id << ", k = " << k
                             << ", n = " << n;
+    // An OPCP printer stores pressure-advance values only in its table, which it keeps while it
+    // reports a cali_version of 0 or more; the single-slot form is not sent to it (OPCP 05,
+    // Calibration).
+    if (is_opcp()) {
+        BOOST_LOG_TRIVIAL(warning) << "extrusion_cali_set: an OPCP printer takes only the table form";
+        return -1;
+    }
     json j;
     j["print"]["command"] = "extrusion_cali_set";
     j["print"]["sequence_id"]   = std::to_string(MachineObject::m_sequence_id++);
@@ -2015,8 +2400,12 @@ int MachineObject::command_set_printing_option(bool auto_recovery)
     return this->publish_json(j);
 }
 
+// An OPCP printer is sent the blob and air-printing detections only while its manifest offers them (OPCP 05,
+// print.print_option).
 int MachineObject::command_nozzle_blob_detect(bool nozzle_blob_detect)
 {
+    if (is_opcp() && !is_support_nozzle_blob_detection)
+        return -1;
     json j = OPCP::print::print_option(MachineObject::m_sequence_id++, "nozzle_blob_detect", nozzle_blob_detect);
     nozzle_blob_detection_enabled = nozzle_blob_detect;
     nozzle_blob_detection_hold_start = time(nullptr);
@@ -2045,8 +2434,11 @@ int MachineObject::command_ams_switch_filament(bool switch_filament)
 
 int MachineObject::command_ams_air_print_detect(bool air_print_detect)
 {
+    if (is_opcp() && !is_support_air_print_detection)
+        return -1;
     json j = OPCP::print::print_option(MachineObject::m_sequence_id++, "air_print_detect", air_print_detect);
-    ams_air_print_status = air_print_detect;
+    ams_air_print_status     = air_print_detect;
+    ams_air_print_hold_start = time(nullptr);
     BOOST_LOG_TRIVIAL(trace) << "command_ams_air_print_detect:" << air_print_detect;
 
     return this->publish_json(j);
@@ -2116,7 +2508,9 @@ int MachineObject::command_start_pa_calibration(const X1CCalibInfos &pa_data, in
 
     std::string filament_ids;
     for (int i = 0; i < pa_data.calib_datas.size(); ++i) {
-        j["print"]["filaments"][i]["tray_id"]              = pa_data.calib_datas[i].tray_id;
+        // An OPCP entry names its slot by ams_id and slot_id alone (OPCP 06, Calibration commands).
+        if (!is_opcp())
+            j["print"]["filaments"][i]["tray_id"]          = pa_data.calib_datas[i].tray_id;
         j["print"]["filaments"][i]["extruder_id"]          = pa_data.calib_datas[i].extruder_id;
         j["print"]["filaments"][i]["bed_temp"]             = pa_data.calib_datas[i].bed_temp;
         j["print"]["filaments"][i]["filament_id"]          = pa_data.calib_datas[i].filament_id;
@@ -2148,13 +2542,20 @@ int MachineObject::command_set_pa_calibration(const std::vector<PACalibResult> &
         j["print"]["nozzle_diameter"] = to_string_nozzle_diameter(pa_calib_values[0].nozzle_diameter);
 
         for (int i = 0; i < pa_calib_values.size(); ++i) {
-            if (pa_calib_values[i].tray_id >= 0)
+            // An OPCP entry names its slot by ams_id and slot_id alone, and a new entry carries
+            // cali_idx -1 (OPCP 05, print.extrusion_cali_set; OPCP 06, Calibration commands).
+            if (is_opcp()) {
+                j["print"]["filaments"][i]["cali_idx"] = std::max(pa_calib_values[i].cali_idx, -1);
+            } else {
+                if (pa_calib_values[i].cali_idx >= 0)
+                    j["print"]["filaments"][i]["cali_idx"] = pa_calib_values[i].cali_idx;
                 j["print"]["filaments"][i]["tray_id"] = pa_calib_values[i].tray_id;
-            if (pa_calib_values[i].cali_idx >= 0)
-                j["print"]["filaments"][i]["cali_idx"] = pa_calib_values[i].cali_idx;
-            j["print"]["filaments"][i]["tray_id"]     = pa_calib_values[i].tray_id;
+            }
             j["print"]["filaments"][i]["extruder_id"] = pa_calib_values[i].extruder_id;
-            j["print"]["filaments"][i]["nozzle_id"]   = _generate_nozzle_id(pa_calib_values[i].nozzle_volume_type, to_string_nozzle_diameter(pa_calib_values[i].nozzle_diameter)).ToStdString();
+            // An entry read from an OPCP printer's table keeps the nozzle label the printer gave it.
+            j["print"]["filaments"][i]["nozzle_id"]   = is_opcp() && !pa_calib_values[i].nozzle_id.empty() ?
+                                                            pa_calib_values[i].nozzle_id :
+                                                            _generate_nozzle_id(pa_calib_values[i].nozzle_volume_type, to_string_nozzle_diameter(pa_calib_values[i].nozzle_diameter)).ToStdString();
             j["print"]["filaments"][i]["nozzle_diameter"] = to_string_nozzle_diameter(pa_calib_values[i].nozzle_diameter);
             j["print"]["filaments"][i]["ams_id"]      = pa_calib_values[i].ams_id;
             j["print"]["filaments"][i]["slot_id"]     = pa_calib_values[i].slot_id;
@@ -2185,7 +2586,12 @@ int MachineObject::command_delete_pa_calibration(const PACalibIndexInfo& pa_cali
     j["print"]["command"]         = "extrusion_cali_del";
     j["print"]["sequence_id"]     = std::to_string(MachineObject::m_sequence_id++);
     j["print"]["extruder_id"]     = pa_calib.extruder_id;
-    j["print"]["nozzle_id"]       = _generate_nozzle_id(pa_calib.nozzle_volume_type, to_string_nozzle_diameter(pa_calib.nozzle_diameter)).ToStdString();
+    // An OPCP entry's nozzle label goes back as the printer gave it, and an entry it filed under none
+    // names none (OPCP 05, Calibration).
+    if (!is_opcp())
+        j["print"]["nozzle_id"] = _generate_nozzle_id(pa_calib.nozzle_volume_type, to_string_nozzle_diameter(pa_calib.nozzle_diameter)).ToStdString();
+    else if (!pa_calib.nozzle_id.empty())
+        j["print"]["nozzle_id"] = pa_calib.nozzle_id;
     j["print"]["filament_id"]     = pa_calib.filament_id;
     j["print"]["cali_idx"]        = pa_calib.cali_idx;
     if (pa_calib.nozzle_pos_id >= 0) {
@@ -2200,11 +2606,66 @@ int MachineObject::command_delete_pa_calibration(const PACalibIndexInfo& pa_cali
 
 int MachineObject::command_get_pa_calibration_tab(const PACalibExtruderInfo &calib_info)
 {
+    // An OPCP printer's table is read whole, whichever diameter or tool the caller shows: each view picks its
+    // entries from it, and the version it claims is then the whole table's (OPCP 05, print.extrusion_cali_get).
+    if (is_opcp())
+        return command_get_opcp_pa_table();
     reset_pa_cali_history_result();
+    pa_tab_reads.clear();
+    pa_tab_read_succeeded = false;
+    return publish_pa_tab_read(calib_info);
+}
 
+// The whole table, every filament's entries for every nozzle diameter, each entry naming its own: the slot
+// dialog picks a tool's entries from it, so a nozzle swap, which leaves cali_version as it is, needs no new
+// read (OPCP 05, print.extrusion_cali_get).
+int MachineObject::command_get_opcp_pa_table()
+{
+    reset_pa_cali_history_result();
+    pa_tab_reads.clear();
+    pa_tab_read_succeeded = false;
+    pa_tab_by_diameter    = false;
+    pa_tab_diameters.clear();
+
+    const int sequence_id = MachineObject::m_sequence_id++;
+    json      j;
+    j["print"]["command"]     = "extrusion_cali_get";
+    j["print"]["sequence_id"] = std::to_string(sequence_id);
+    j["print"]["filament_id"] = "";
+    BOOST_LOG_TRIVIAL(info) << "extrusion_cali_get: " << j.dump();
+    request_tab_from_bbs = true;
+    pa_tab_whole_read    = sequence_id;
+    pa_tab_reads.insert(sequence_id);
+    return this->publish_json(j);
+}
+
+int MachineObject::command_get_new_opcp_pa_diameters()
+{
+    if (!pa_tab_by_diameter)
+        return 0;
+    std::vector<float> diameters = m_nozzle_system->GetOpcpNozzleDiameters();
+    if (diameters.empty())
+        diameters.push_back(m_extder_system->GetNozzleDiameter(0));
+    int result = 0;
+    for (const float diameter : diameters) {
+        if (!pa_tab_diameters.insert(std::lround(diameter * 100.0f)).second)
+            continue;
+        PACalibExtruderInfo calib_info;
+        calib_info.nozzle_diameter        = diameter;
+        calib_info.use_extruder_id        = false;
+        calib_info.use_nozzle_volume_type = false;
+        if (publish_pa_tab_read(calib_info) != 0)
+            result = -1;
+    }
+    return result;
+}
+
+int MachineObject::publish_pa_tab_read(const PACalibExtruderInfo &calib_info)
+{
+    const int sequence_id = MachineObject::m_sequence_id++;
     json j;
     j["print"]["command"]         = "extrusion_cali_get";
-    j["print"]["sequence_id"]     = std::to_string(MachineObject::m_sequence_id++);
+    j["print"]["sequence_id"]     = std::to_string(sequence_id);
     j["print"]["filament_id"]     = calib_info.filament_id;
     if (calib_info.use_extruder_id)
         j["print"]["extruder_id"] = calib_info.extruder_id;
@@ -2219,6 +2680,8 @@ int MachineObject::command_get_pa_calibration_tab(const PACalibExtruderInfo &cal
 
     BOOST_LOG_TRIVIAL(info) << "extrusion_cali_get: " << j.dump();
     request_tab_from_bbs = true;
+    if (is_opcp())
+        pa_tab_reads.insert(sequence_id);
     return this->publish_json(j);
 }
 
@@ -2238,7 +2701,8 @@ int MachineObject::commnad_select_pa_calibration(const PACalibIndexInfo& pa_cali
     json j;
     j["print"]["command"]         = "extrusion_cali_sel";
     j["print"]["sequence_id"]     = std::to_string(MachineObject::m_sequence_id++);
-    j["print"]["tray_id"]         = pa_calib_info.tray_id;
+    if (!is_opcp())
+        j["print"]["tray_id"]     = pa_calib_info.tray_id;
     j["print"]["ams_id"]          = pa_calib_info.ams_id;
     j["print"]["slot_id"]         = pa_calib_info.slot_id;
     j["print"]["cali_idx"]        = pa_calib_info.cali_idx;
@@ -2261,12 +2725,20 @@ int MachineObject::command_start_flow_ratio_calibration(const X1CCalibInfos& cal
         json j;
         j["print"]["command"]     = "flowrate_cali";
         j["print"]["sequence_id"] = std::to_string(MachineObject::m_sequence_id++);
-        j["print"]["tray_id"] = calib_data.calib_datas[0].tray_id;
+        // An OPCP printer names the first slot, and each entry's, by ams_id and slot_id alone (OPCP
+        // 06, Calibration commands).
+        if (is_opcp()) {
+            j["print"]["ams_id"]  = calib_data.calib_datas[0].ams_id;
+            j["print"]["slot_id"] = calib_data.calib_datas[0].slot_id;
+        } else {
+            j["print"]["tray_id"] = calib_data.calib_datas[0].tray_id;
+        }
         j["print"]["nozzle_diameter"] = to_string_nozzle_diameter(calib_data.calib_datas[0].nozzle_diameter);
 
         std::string filament_ids;
         for (int i = 0; i < calib_data.calib_datas.size(); ++i) {
-            j["print"]["filaments"][i]["tray_id"]              = calib_data.calib_datas[i].tray_id;
+            if (!is_opcp())
+                j["print"]["filaments"][i]["tray_id"]          = calib_data.calib_datas[i].tray_id;
             j["print"]["filaments"][i]["bed_temp"]             = calib_data.calib_datas[i].bed_temp;
             j["print"]["filaments"][i]["filament_id"]          = calib_data.calib_datas[i].filament_id;
             j["print"]["filaments"][i]["setting_id"]           = calib_data.calib_datas[i].setting_id;
@@ -2299,6 +2771,11 @@ int MachineObject::command_get_flow_ratio_calibration_result(float nozzle_diamet
     return this->publish_json(j);
 }
 
+bool MachineObject::offers_camera_recording() const
+{
+    return has_ipcam && (!is_opcp() || m_storage->get_sdcard_state() == DevStorage::SdcardState::HAS_SDCARD_NORMAL);
+}
+
 int MachineObject::command_ipcam_record(bool on_off)
 {
     BOOST_LOG_TRIVIAL(info) << "command_ipcam_record = " << on_off;
@@ -2311,7 +2788,10 @@ int MachineObject::command_ipcam_record(bool on_off)
 int MachineObject::command_ipcam_timelapse(bool on_off)
 {
     BOOST_LOG_TRIVIAL(info) << "command_ipcam_timelapse " << on_off;
-    json j = OPCP::camera::ipcam_timelapse(MachineObject::m_sequence_id++, on_off);
+    const int sequence_id = MachineObject::m_sequence_id++;
+    json      j           = OPCP::camera::ipcam_timelapse(sequence_id, on_off);
+    camera_timelapse_sequence_id    = sequence_id;
+    camera_timelapse_before_request = camera_timelapse;
     camera_timelapse_hold_count = HOLD_COUNT_CAMERA;
     this->camera_timelapse = on_off;
     return this->publish_json(j);
@@ -2369,14 +2849,22 @@ bool MachineObject::is_timelapse_storage_low(const std::string& storage) const
 
 int MachineObject::command_ipcam_check_timelapse_storage(const std::string& storage, int total_layer)
 {
-    json j = OPCP::camera::timelapse_storage_check(MachineObject::m_sequence_id++, storage, total_layer);
+    timelapse_check_sequence_id = MachineObject::m_sequence_id++;
+    json j = OPCP::camera::timelapse_storage_check(timelapse_check_sequence_id, storage, total_layer);
     return this->publish_json(j);
 }
 
 int MachineObject::command_ipcam_delete_oldest_timelapse(const std::string& storage, int total_layer)
 {
-    json j = OPCP::camera::delete_oldest_timelapse(MachineObject::m_sequence_id++, storage, total_layer);
+    timelapse_delete_sequence_id = MachineObject::m_sequence_id++;
+    timelapse_delete_done        = false;
+    json j = OPCP::camera::delete_oldest_timelapse(timelapse_delete_sequence_id, storage, total_layer);
     return this->publish_json(j);
+}
+
+bool MachineObject::can_skip_air_purification() const
+{
+    return is_opcp() && stage_curr == 66 && !stage_list_info.empty() && printer_supports_command("print.close_air_filt");
 }
 
 int MachineObject::command_purification_disable()
@@ -2656,6 +3144,18 @@ void MachineObject::reset()
     has_extra_flow_type = false;
     has_nozzle_flow_type_info = false;
     m_partskip_ids.clear();
+
+    // An OPCP printer's reconnect starts from one tool with no nozzle, so no tool or nozzle of the
+    // previous session shows until the printer reports again. The constructor resets before it
+    // creates them.
+    if (is_opcp()) {
+        if (m_extder_system)
+            ExtderSystemParser::ResetToSingleTool(m_extder_system);
+        if (m_nozzle_system)
+            DevNozzleSystemParser::ClearOpcp(m_nozzle_system);
+    }
+    m_homed_axes.reset();
+    m_home_state.reset();
 }
 
 void MachineObject::set_print_state(std::string status)
@@ -2718,9 +3218,7 @@ int MachineObject::connect()
     // A Bambu printer's CA is chosen per device in the connect dialog. Never take it from the
     // selected preset: it may belong to another printer, or come from an imported profile.
     // A local machine saved before agent ids existed belongs to the agent that connects it now.
-    const std::string agent_id = !printer_agent_id.empty() ? printer_agent_id :
-                                 m_manager                 ? m_manager->get_current_printer_agent_id() : std::string();
-    const bool  is_bbl  = agent_id == BBL_PRINTER_AGENT_ID;
+    const bool  is_bbl  = effective_printer_agent_id() == BBL_PRINTER_AGENT_ID;
     std::string ca_file = is_bbl ? get_ca_file() : std::string();
 
     if (wxTheApp && GUI::wxGetApp().preset_bundle) {
@@ -2776,6 +3274,12 @@ int MachineObject::disconnect()
 
 bool MachineObject::is_connected()
 {
+    // An OPCP printer's session and service report their own end (OPCP 02, Keep-alive and liveness), so
+    // once one that has reported goes offline it reads disconnected at once, whatever reset the timer
+    // since; the next report brings it back.
+    if (is_opcp() && !m_is_online && m_push_count > 0)
+        return false;
+
     std::chrono::system_clock::time_point curr_time = std::chrono::system_clock::now();
     auto diff = std::chrono::duration_cast<std::chrono::milliseconds>(curr_time - last_update_time);
     if (diff.count() > DISCONNECT_TIMEOUT) {
@@ -4861,6 +5365,1195 @@ int MachineObject::parse_json(std::string tunnel, std::string payload, bool key_
     return 0;
 }
 
+int MachineObject::parse_report(std::string tunnel, std::string payload, bool key_field_only)
+{
+    if (is_opcp())
+        return parse_opcp_json(tunnel, std::move(payload), key_field_only);
+    return parse_json(std::move(tunnel), std::move(payload), key_field_only);
+}
+
+namespace {
+// The string `key` of `object`, or empty when it is absent or not a string.
+std::string opcp_string(const json& object, const char* key)
+{
+    const auto it = object.find(key);
+    return it != object.end() && it->is_string() ? it->get<std::string>() : std::string();
+}
+
+// The number `key` of `object`, sent as a JSON number or as a decimal string; 0 when it is neither.
+float opcp_number(const json& object, const char* key)
+{
+    const auto it = object.find(key);
+    if (it == object.end())
+        return 0.0f;
+    if (it->is_number())
+        return it->get<float>();
+    return it->is_string() ? string_to_float(it->get<std::string>()) : 0.0f;
+}
+
+// A level flag of `object` (OPCP 04, Capability flags): an integer from 0 to 2, where an older printer's
+// boolean true is level 1; none when it is absent or neither.
+std::optional<int> opcp_level(const json& object, const char* key)
+{
+    const auto it = object.find(key);
+    if (it == object.end())
+        return std::nullopt;
+    if (it->is_number_integer())
+        return std::clamp(it->get<int>(), 0, 2);
+    if (it->is_boolean())
+        return it->get<bool>() ? 1 : 0;
+    return std::nullopt;
+}
+} // namespace
+
+// An OPCP printer's report or reply, read as OPCP defines it (OPCP 03, OPCP 04). It fills the state
+// parse_json fills for other printers, so the Device tab shows both alike; Bambu's own fields,
+// compatibility files and reply shapes stay with parse_json.
+int MachineObject::parse_opcp_json(const std::string& tunnel, std::string payload, bool key_field_only)
+{
+    if (tunnel == "lan") last_lan_msg_time_ = std::chrono::system_clock::now();
+    if (tunnel == "cloud") last_cloud_msg_time_ = std::chrono::system_clock::now();
+    parse_msg_count++;
+
+    json j_pre = json::parse(payload, nullptr, false);
+    if (j_pre.is_discarded()) {
+        sanitizeToUtf8(payload);
+        j_pre = json::parse(payload, nullptr, false);
+    }
+
+    bool client_disconnected = false;
+    if (j_pre.is_object()) {
+        const auto event_it = j_pre.find("event");
+        client_disconnected = event_it != j_pre.end() && event_it->is_object() &&
+                              opcp_string(*event_it, "event") == "client.disconnected";
+    }
+    // A disconnect notification is a transport message too, but it must not first mark an
+    // already-offline printer online. It also ends the printer's liveness at once, so the Device tab
+    // reads it offline (is_connected) without waiting out DISCONNECT_TIMEOUT (OPCP 02, Keep-alive and
+    // liveness); the next message from the printer brings it back.
+    set_online_state(!client_disconnected);
+    last_update_time = client_disconnected ? std::chrono::system_clock::time_point{} : std::chrono::system_clock::now();
+
+    try {
+        if (j_pre.is_object()) {
+            if (j_pre.empty())
+                return 0;
+            CNumericLocalesSetter locales_setter;
+            if (!parse_opcp_message(j_pre, key_field_only))
+                return -1;
+        }
+    } catch (...) {
+        BOOST_LOG_TRIVIAL(trace) << "parse_opcp_json failed! dev_id=" << get_dev_id() << ", payload = " << payload;
+    }
+
+    DeviceManager::update_local_machine(*this, m_manager ? m_manager->get_app_config() : GUI::wxGetApp().app_config);
+    return 0;
+}
+
+// One parsed OPCP message. False when a status diff had no full snapshot to merge into, so the
+// message is dropped.
+bool MachineObject::parse_opcp_message(json& j_pre, bool key_field_only)
+{
+    json j = j_pre;
+    if (j_pre.contains("print") && j_pre["print"].is_object()) {
+        json& print_pre = j_pre["print"];
+        if (m_active_state == NotActive) m_active_state = Active;
+        if (opcp_string(print_pre, "command") == "push_status") {
+            // A report without an integer msg of 0 or 1 cannot be placed and is dropped (OPCP 04,
+            // print.push_status).
+            const auto msg_it = print_pre.find("msg");
+            const int  msg    = msg_it != print_pre.end() && msg_it->is_number_integer() ? msg_it->get<int>() : -1;
+            if (msg == 1) {
+                // A diff merges key by key into the stored copy, except the slot group, whose keys it
+                // replaces whole (OPCP 04, Full snapshots and diffs; OPCP 06, The slot group).
+                static const std::vector<std::string> slot_group = {"ams", "vir_slot"};
+                if (print_json.diff2all(j_pre, j, slot_group) != 0) {
+                    // The first diff without a base asks for a full snapshot. The request's own rate
+                    // limit keeps the diffs that follow from asking again before the snapshot can come.
+                    BOOST_LOG_TRIVIAL(trace) << "parse_opcp_json: diff without a base, count = " << parse_msg_count;
+                    command_request_push_all();
+                    return false;
+                }
+            } else if (msg == 0) {
+                m_push_count++;
+                m_full_msg_count++;
+                print_json.diff2all_base_reset(j_pre);
+                j = j_pre;
+            } else {
+                BOOST_LOG_TRIVIAL(warning) << "parse_opcp_json: unsupported msg, dev_id=" << dev_id;
+                return true;
+            }
+
+            if (print_pre.contains("s_obj") && print_pre["s_obj"].is_array()) {
+                m_partskip_ids.clear();
+                for (auto& id : print_pre["s_obj"])
+                    m_partskip_ids.push_back(id.get<int>());
+            }
+        }
+        if (print_pre.contains("plate_idx")) {
+            if (print_pre["plate_idx"].is_number()) {
+                m_plate_index = print_pre["plate_idx"].get<int>();
+            } else if (print_pre["plate_idx"].is_string()) {
+                try {
+                    m_plate_index = std::stoi(print_pre["plate_idx"].get<std::string>());
+                } catch (...) {
+                    BOOST_LOG_TRIVIAL(error) << "parse_opcp_json: failed to convert plate_idx to int";
+                }
+            }
+        }
+    }
+
+    BOOST_LOG_TRIVIAL(trace) << "parse_opcp_json: dev_id=" << dev_id << ", merged payload=" << j.dump();
+
+    if (j.contains("info") && j["info"].is_object())
+        parse_opcp_info(j["info"]);
+
+    if (j.contains("print") && j["print"].is_object()) {
+        json& jj        = j["print"];
+        int sequence_id = 0;
+        if (jj.contains("sequence_id") && jj["sequence_id"].is_string()) {
+            try {
+                sequence_id = std::stoi(jj["sequence_id"].get<std::string>());
+            } catch (...) {}
+        }
+
+        if (!key_field_only)
+            parse_opcp_capability_flags(jj);
+
+        if (jj.contains("command")) {
+            const std::string command = jj["command"].get<std::string>();
+            parse_opcp_command_notices(jj, command, sequence_id, key_field_only);
+            if (command == "push_status")
+                parse_opcp_status(jj, key_field_only);
+            else
+                parse_opcp_print_reply(jj, command, key_field_only);
+        }
+    }
+
+    if (!key_field_only) {
+        if (j.contains("camera") && j["camera"].is_object())
+            parse_opcp_camera_reply(j["camera"]);
+        if (j.contains("upgrade") && j["upgrade"].is_object())
+            parse_opcp_upgrade_reply(j["upgrade"]);
+        if (j.contains("system") && j["system"].is_object())
+            parse_opcp_system_reply(j["system"]);
+        parse_state_changed_event();
+    }
+    return true;
+}
+
+// info.get_version and info.get_capabilities (OPCP 04, Version reporting and Capability reporting), and
+// the reply to this client's latest info.get_print_history (OPCP 05).
+void MachineObject::parse_opcp_info(json& info)
+{
+    if (opcp_string(info, "command") == "get_print_history") {
+        int sequence_id = -1;
+        try {
+            sequence_id = std::stoi(opcp_string(info, "sequence_id"));
+        } catch (...) {}
+        if (sequence_id < 0 || sequence_id != m_print_history_sequence_id)
+            return;
+        m_print_history_sequence_id = -1;
+        ++print_history_updates;
+        const int failure = OPCP::reply_failure(info);
+        if (failure < 0 || !OPCP::read_print_history(info, print_history, print_history_truncated)) {
+            print_history.clear();
+            print_history_truncated = false;
+            print_history_failure   = opcp_string(info, "reason");
+            m_print_history_state   = PrintHistoryState::Failed;
+            opcp_note_unsupported("info.get_print_history", failure, print_history_failure);
+            BOOST_LOG_TRIVIAL(warning) << "parse_opcp_json: get_print_history failed dev_id=" << dev_id << " result=" << failure
+                                       << " reason=" << print_history_failure;
+            return;
+        }
+        m_print_history_state = PrintHistoryState::Ready;
+        return;
+    }
+    try {
+        // A failed reply reports no modules: the list the printer gave before stands.
+        if (opcp_string(info, "command") == "get_version" && OPCP::reply_failure(info) < 0) {
+            BOOST_LOG_TRIVIAL(warning) << "parse_opcp_json: get_version failed, keeping the modules dev_id=" << dev_id
+                                       << " reason=" << opcp_string(info, "reason");
+        } else if (opcp_string(info, "command") == "get_version") {
+            json j_module = info.contains("module") ? info["module"] : json::array();
+            clear_version_info();
+            for (auto& module : j_module) {
+                DevFirmwareVersionInfo ver_info;
+                ver_info.name = module["name"].get<std::string>();
+                if (module.contains("product_name"))
+                    ver_info.product_name = wxString::FromUTF8(module["product_name"].get<std::string>());
+                if (module.contains("sw_ver"))
+                    ver_info.sw_ver = module["sw_ver"].get<std::string>();
+                if (module.contains("sw_new_ver"))
+                    ver_info.sw_new_ver = module["sw_new_ver"].get<std::string>();
+                if (module.contains("visible") && module.contains("new_ver"))
+                    ver_info.sw_new_ver = module["new_ver"].get<std::string>();
+                if (module.contains("sn"))
+                    ver_info.sn = module["sn"].get<std::string>();
+                if (module.contains("hw_ver"))
+                    ver_info.hw_ver = module["hw_ver"].get<std::string>();
+                if (module.contains("flag"))
+                    ver_info.firmware_flag = module["flag"].get<int>();
+                if (const auto visible_it = module.find("visible"); visible_it != module.end() && visible_it->is_boolean())
+                    ver_info.visible = visible_it->get<bool>();
+
+                store_version_info(ver_info);
+                if (ver_info.name == "ota") {
+                    if (NetworkAgent* agent = GUI::wxGetApp().getAgent())
+                        agent->track_update_property("dev_ota_ver:" + get_dev_id(), ver_info.sw_ver);
+                }
+            }
+
+            parse_version_func();
+
+            if (!check_version_valid() && get_version_retry-- >= 0) {
+                BOOST_LOG_TRIVIAL(info) << "get_version_retry = " << get_version_retry;
+                boost::thread retry = boost::thread([this] {
+                    boost::this_thread::sleep_for(boost::chrono::milliseconds(RETRY_INTERNAL));
+                    GUI::wxGetApp().CallAfter([this] { this->command_get_version(false); });
+                });
+            }
+        }
+    } catch (...) {}
+
+    try {
+        // Each usable manifest replaces what the last one said, so one without capabilities describes
+        // nothing: the fans and topology, which are OPCP's own, and through parse_new_info2 the identity
+        // and the flags every agent's manifest carries. A failed reply advertises nothing and changes
+        // nothing (OPCP 04, Manifest lifetime). The flags status reports are read again after it, since
+        // a gate may take a flag from either (OPCP 05, Summary).
+        if (opcp_string(info, "command") == "get_capabilities" && OPCP::reply_succeeded(info)) {
+            static const json none     = json::object();
+            const auto capabilities_it = info.find("capabilities");
+            parse_opcp_manifest(capabilities_it != info.end() && capabilities_it->is_object() ? *capabilities_it : none);
+            parse_new_info2(info);
+            const json& merged = print_json.merged();
+            if (const auto print_it = merged.find("print"); print_it != merged.end() && print_it->is_object())
+                parse_opcp_capability_flags(*print_it);
+        }
+    } catch (...) {
+        BOOST_LOG_TRIVIAL(error) << "parse_opcp_json: failed to parse the capability info";
+    }
+}
+
+// The status-level capability flags OPCP defines (OPCP 04, Storage and status-level capability
+// flags), read from any print message.
+void MachineObject::parse_opcp_capability_flags(const json& jj)
+{
+    if (jj.contains("nozzle_temp_range") && jj["nozzle_temp_range"].is_array()) {
+        nozzle_temp_range.clear();
+        for (const auto& value : jj["nozzle_temp_range"])
+            nozzle_temp_range.push_back(value.get<int>());
+    }
+    if (jj.contains("bed_temp_range") && jj["bed_temp_range"].is_array()) {
+        bed_temp_range.clear();
+        for (const auto& value : jj["bed_temp_range"])
+            bed_temp_range.push_back(value.get<int>());
+    }
+
+    // The fan flags are the manifest's alone (OPCP 04, Capability flags), so status does not set them. The
+    // nozzle offset calibration is a level, which the device config reads as whether it is offered at all.
+    if (const auto level = opcp_level(jj, "support_nozzle_offset_calibration")) {
+        opcp_nozzle_offset_calibration = *level;
+        json config                                 = jj;
+        config["support_nozzle_offset_calibration"] = *level >= 1;
+        m_config->ParseConfig(config);
+    } else {
+        m_config->ParseConfig(jj);
+    }
+
+    const auto read_bool = [&jj](const char* key, bool& member) {
+        if (jj.contains(key) && jj[key].is_boolean())
+            member = jj[key].get<bool>();
+    };
+    read_bool("support_build_plate_marker_detect", is_support_build_plate_marker_detect);
+    read_bool("support_send_to_sd", is_support_send_to_sdcard);
+    read_bool("support_filament_backup", is_support_filament_backup);
+    read_bool("support_update_remain", is_support_update_remain);
+    read_bool("support_auto_recovery_step_loss", is_support_auto_recovery_step_loss);
+    read_bool("support_prompt_sound", is_support_prompt_sound);
+    read_bool("support_filament_tangle_detect", is_support_filament_tangle_detect);
+    read_bool("support_1080dpi", is_support_1080dpi);
+    read_bool("support_cloud_print_only", is_support_cloud_print_only);
+    read_bool("support_motor_noise_cali", is_support_motor_noise_cali);
+    read_bool("support_timelapse", is_support_timelapse);
+    read_bool("support_user_preset", is_support_user_preset);
+    read_bool("support_refresh_nozzle", is_support_refresh_nozzle);
+    read_bool("support_ams_humidity", is_support_ams_humidity);
+    read_bool("support_command_ams_switch", is_support_command_ams_switch);
+    if (jj.contains("support_build_plate_marker_detect_type") && jj["support_build_plate_marker_detect_type"].is_number())
+        m_plate_maker_detect_type = (PlateMakerDectect) jj["support_build_plate_marker_detect_type"].get<int>();
+
+    if (const auto level = opcp_level(jj, "support_bed_leveling"))
+        is_support_bed_leveling = *level;
+    if (jj.contains("bed_temperature_limit") && jj["bed_temperature_limit"].is_number_integer())
+        bed_temperature_limit = jj["bed_temperature_limit"].get<int>();
+}
+
+// What a reply to the Slicer's own command tells the user: a refused load, home, chamber target or
+// tool switch, the printer's reason for any other command the user asked for, or an error code
+// (OPCP 03, Reply fields; OPCP 05).
+void MachineObject::parse_opcp_command_notices(json& jj, const std::string& command, int sequence_id, bool key_field_only)
+{
+    // The reply's failure code, 0 when it did not fail. On ams_change_filament and set_ctt, -2 and -4
+    // carry a fixed meaning (OPCP 03, Error model).
+    const int  failure = OPCP::reply_failure(jj);
+    const bool own     = m_agent && is_studio_cmd(sequence_id);
+    // Whether a notice of the command's own already told the user.
+    bool told = opcp_note_unsupported("print." + command, failure, opcp_string(jj, "reason"));
+    // The console logs what the printer answers its scripts.
+    if (command == "gcode_line" && m_console_requests.count(sequence_id) != 0)
+        told = true;
+    // A refused load or unload of this client's tells why; another client's is not this user's.
+    if (command == "ams_change_filament" && own && failure < 0) {
+        const auto soft_temp_it = jj.find("soft_temp");
+        if (soft_temp_it != jj.end() && soft_temp_it->is_number_integer()) {
+            const int soft_temp = soft_temp_it->get<int>();
+            if (failure == -2) {
+                notify_command_refused(wxString::Format(_L("The chamber temperature is too high, which may cause the filament to soften. Please wait until the chamber temperature drops below %d℃. You may open the front door or enable fans to cool down."), soft_temp));
+                told = true;
+            } else if (failure == -4) {
+                notify_command_refused(wxString::Format(_L("AMS temperature is too high, which may cause the filament to soften. Please wait until the AMS temperature drops below %d℃."), soft_temp));
+                told = true;
+            }
+        } else if (failure == -2) {
+            notify_command_refused(_L("The current chamber temperature or the target chamber temperature exceeds 45℃. In order to avoid extruder clogging, low temperature filament(PLA/PETG/TPU) is not allowed to be loaded."));
+            told = true;
+        }
+    }
+
+    // print.home refuses while a job runs, for Z while one is paused, and during another homing;
+    // the refusal's reason says which.
+    if (command == "home" && own && failure < 0) {
+        const std::string reason = opcp_string(jj, "reason");
+        // TRN %1% is the printer's own reason, such as "a job is printing".
+        notify_command_refused(reason.empty() ? _L("The printer refused to home.")
+                                              : GUI::format_wxstr(_L("The printer refused to home: %1%"), reason));
+        told = true;
+    }
+
+    // A refused tool switch leaves none pending, so the Device tab offers the tools again.
+    if (command == "select_extruder" && own && failure < 0)
+        targ_nozzle_id_from_pc = INVALID_EXTRUDER_ID;
+
+    if (command == "set_ctt" && own && failure < 0) {
+        wxString text;
+        if (failure == -2) {
+            text = _L("Low temperature filament(PLA/PETG/TPU) is loaded in the extruder. In order to avoid extruder clogging, it is not allowed to set the chamber temperature.");
+        } else if (failure == -4) {
+            text = _L("When you set the chamber temperature below 40℃, the chamber temperature control will not be activated, "
+                      "and the target chamber temperature will automatically be set to 0℃." /* 0°C */);
+        }
+        if (!text.empty()) {
+#if __WXOSX__
+            set_ctt_dlg(text);
+#else
+            GUI::wxGetApp().push_notification(this, text);
+#endif
+            told = true;
+        }
+    }
+
+    if (!key_field_only && is_studio_cmd(sequence_id) && jj.contains("err_code") && jj["err_code"].is_number()) {
+        json action_json = jj.contains("err_index") ? jj : json();
+        add_command_error_code_dlg(jj["err_code"].get<int>(), action_json);
+    } else if (own && failure < 0 && !told) {
+        const wxString notice = opcp_refusal_notice("print." + command, opcp_string(jj, "reason"));
+        if (!notice.empty())
+            notify_command_refused(notice);
+    }
+}
+
+// Replies to system.* commands (OPCP 05, System and settings). The printer reports the print-file
+// storage and the door settings in no status field, so a refused print_cache_set or set_door_stat puts
+// back the setting it had.
+void MachineObject::parse_opcp_system_reply(const json& system)
+{
+    const std::string command     = opcp_string(system, "command");
+    int               sequence_id = -1;
+    try {
+        sequence_id = std::stoi(opcp_string(system, "sequence_id"));
+    } catch (...) {}
+    const int failure = OPCP::reply_failure(system);
+    const bool hidden = opcp_note_unsupported("system." + command, failure, opcp_string(system, "reason"));
+    if (failure >= 0 || !m_agent || !is_studio_cmd(sequence_id))
+        return;
+    if (command == "print_cache_set" && sequence_id == print_cache_set_sequence_id) {
+        xcam__save_remote_print_file_to_storage            = print_cache_before_request;
+        xcam__save_remote_print_file_to_storage_start_time = 0;
+        print_cache_set_sequence_id                        = -1;
+    }
+    if (command == "set_door_stat" && sequence_id == door_stat_sequence_id) {
+        xcam_door_open_check            = door_stat_before_request;
+        xcam_door_open_check_start_time = 0;
+        door_stat_sequence_id           = -1;
+    }
+    const wxString notice = opcp_refusal_notice("system." + command, opcp_string(system, "reason"));
+    if (!hidden && !notice.empty())
+        notify_command_refused(notice);
+}
+
+bool MachineObject::opcp_note_unsupported(const std::string& command, int failure, const std::string& reason)
+{
+    // A printer that implements a command may still answer it -19 for another reason, such as
+    // skip_objects while no job runs, so only this reason tells that it has none (OPCP 05, Summary).
+    if (failure != -19 || reason != "unsupported command")
+        return false;
+    m_opcp_unsupported_commands.insert(command);
+    // The commands of the OPCP-only controls of the Device and Storage tabs, which hide instead of
+    // telling the refusal.
+    static const std::set<std::string> hidden_controls = {"print.emergency_stop", "print.motors_off", "print.gcode_line",
+                                                          "files.move",           "files.mkdir",      "files.rmdir",
+                                                          "info.get_print_history"};
+    return hidden_controls.count(command) != 0;
+}
+
+wxString opcp_refusal_notice(const std::string& command, const std::string& reason)
+{
+    if (command == "print.project_file" || command == "print.gcode_file") {
+        if (reason.empty())
+            return _L("The printer did not start the print.");
+        // TRN %1% is the printer's own reason, such as "a job is printing".
+        return GUI::format_wxstr(_L("The printer did not start the print: %1%"), reason);
+    }
+    if (command == "print.select_extruder") {
+        if (reason.empty())
+            return _L("The printer did not switch to the tool.");
+        // TRN %1% is the printer's own reason, such as "a job is in progress".
+        return GUI::format_wxstr(_L("The printer did not switch to the tool: %1%"), reason);
+    }
+    // The Storage tab's changes to the printer's files, whose reply comes back to the tab itself.
+    if (command == "files.mkdir") {
+        if (reason.empty())
+            return _L("The printer did not create the folder.");
+        // TRN %1% is the printer's own reason, such as "path leaves the root".
+        return GUI::format_wxstr(_L("The printer did not create the folder: %1%"), reason);
+    }
+    if (command == "files.rmdir") {
+        if (reason.empty())
+            return _L("The printer did not delete the folder.");
+        // TRN %1% is the printer's own reason, such as "directory not empty".
+        return GUI::format_wxstr(_L("The printer did not delete the folder: %1%"), reason);
+    }
+    if (command == "files.move") {
+        if (reason.empty())
+            return _L("The printer did not move the file.");
+        // TRN %1% is the printer's own reason, such as "a job is loaded".
+        return GUI::format_wxstr(_L("The printer did not move the file: %1%"), reason);
+    }
+    // The other commands the Device tab sends when the user asks, whose refusal only the reply tells.
+    static const std::set<std::string> user_commands = {
+        "print.pause",           "print.resume",          "print.stop",           "print.emergency_stop",
+        "print.clean_print_error", "print.idle_ignore",   "print.ignore",         "print.buzzer_ctrl",
+        "print.set_bed_temp",    "print.set_nozzle_temp", "print.set_ctt",        "print.xyz_ctrl",
+        "print.set_extrusion_length", "print.motors_off", "print.gcode_line",     "print.print_speed",
+        "print.print_option",    "print.set_fan",         "print.close_air_filt", "print.calibration",
+        "print.extrusion_cali_set", "print.extrusion_cali_del", "print.extrusion_cali_sel", "print.refresh_nozzle",
+        "print.ams_change_filament",
+        "print.ams_control",     "print.ams_user_setting", "print.ams_filament_setting", "print.ams_get_rfid",
+        "print.auto_stop_ams_dry", "print.ams_filament_drying", "print.skip_objects",
+        "system.ledctrl",        "system.print_cache_set", "system.set_door_stat", "camera.ipcam_timelapse",
+    };
+    if (user_commands.count(command) == 0)
+        return {};
+    if (reason.empty())
+        return _L("The printer refused the command.");
+    // TRN %1% is the printer's own reason, such as "xyz_ctrl is not allowed while printing".
+    return GUI::format_wxstr(_L("The printer refused the command: %1%"), reason);
+}
+
+void MachineObject::notify_command_refused(const wxString& text, const wxString& title)
+{
+    last_command_refusal = text;
+    BOOST_LOG_TRIVIAL(warning) << "command refused: dev_id=" << dev_id << " notice=" << text.ToUTF8().data();
+    // Only the running app shows notifications.
+    if (wxTheApp != nullptr)
+        GUI::wxGetApp().push_notification(this, text, title,
+                                          title.empty() ? UserNotificationStyle::UNS_NORMAL : UserNotificationStyle::UNS_WARNING_CONFIRM);
+}
+
+// print.push_status, field by field as OPCP 04's field registry lists them.
+void MachineObject::parse_opcp_status(json& jj, bool key_field_only)
+{
+    m_push_count++;
+    last_push_time = last_update_time;
+
+    // Job and progress. OPCP's print_percent and print_remain_time fill the members Bambu's
+    // mc_percent and mc_remaining_time fill. gcode_state is OPCP's only stage, so mc_print_stage,
+    // mc_print_sub_stage and mc_print_error_code stay 0.
+    if (jj.contains("print_type"))
+        print_type = jj["print_type"].get<std::string>();
+    if (jj.contains("print_percent"))
+        update_print_progress(jj["print_percent"]);
+    if (jj.contains("print_remain_time")) {
+        if (jj["print_remain_time"].is_string())
+            mc_left_time = stoi(jj["print_remain_time"].get<std::string>()) * 60;
+        else if (jj["print_remain_time"].is_number_integer())
+            mc_left_time = jj["print_remain_time"].get<int>() * 60;
+    }
+    if (jj.contains("print_error") && jj["print_error"].is_number())
+        print_error = jj["print_error"].get<int>();
+    if (print_error <= 0)
+        m_print_error_img_id.clear();
+
+    DevStorage::ParseV1_0(jj, m_storage);
+
+    if (!key_field_only) {
+        parse_opcp_printer_state(jj);
+
+        if (jj.contains("net")) {
+            if (jj["net"].contains("conf"))
+                network_wired = (jj["net"]["conf"].get<int>() & (0x1)) != 0;
+            if (jj["net"].contains("info")) {
+                for (auto& info_item : jj["net"]["info"]) {
+                    if (!info_item.contains("ip"))
+                        break;
+                    const auto ip = info_item["ip"].get<int64_t>();
+                    if (ip != 0)
+                        set_dev_ip(DevUtil::convertToIp(ip));
+                }
+            }
+        }
+
+        try {
+            if (jj.contains("online")) {
+                if (jj["online"].contains("ahb"))
+                    online_ahb = jj["online"]["ahb"].get<bool>();
+                if (jj["online"].contains("rfid"))
+                    online_rfid = jj["online"]["rfid"].get<bool>();
+                if (jj["online"].contains("version"))
+                    online_version = jj["online"]["version"].get<int>();
+                // A new firmware version makes the Slicer ask for the versions again.
+                if (last_online_version != online_version) {
+                    last_online_version = online_version;
+                    GUI::wxGetApp().CallAfter([this] { this->command_get_version(); });
+                }
+            }
+        } catch (...) {}
+    }
+
+    if (jj.contains("gcode_state"))
+        set_print_state(jj["gcode_state"].get<std::string>());
+    is_support_wait_sending_finish = jj.contains("job_id");
+    if (jj.contains("job_id"))
+        job_id_ = DevJsonValParser::get_longlong_val(jj["job_id"]);
+    if (jj.contains("subtask_name"))
+        subtask_name = jj["subtask_name"].get<std::string>();
+
+    if (!key_field_only) {
+        if (jj.contains("layer_num"))
+            curr_layer = jj["layer_num"].get<int>();
+        if (jj.contains("total_layer_num")) {
+            total_layers         = jj["total_layer_num"].get<int>();
+            is_support_layer_num = total_layers != 0;
+        } else {
+            is_support_layer_num = false;
+        }
+        queue_number = jj.contains("queue_number") ? jj["queue_number"].get<int>() : 0;
+        if (jj.contains("task_id"))
+            task_id_ = jj["task_id"].get<std::string>();
+        if (jj.contains("thumbnail_url") && jj["thumbnail_url"].is_string())
+            m_agent_thumbnail_url = jj["thumbnail_url"].get<std::string>();
+        if (jj.contains("job_attr"))
+            jobState_ = get_flag_bits(jj["job_attr"].get<int>(), 4, 4);
+        if (jj.contains("gcode_file"))
+            m_gcode_file = jj["gcode_file"].get<std::string>();
+        if (jj.contains("gcode_file_prepare_percent")) {
+            const std::string percent_str = jj["gcode_file_prepare_percent"].get<std::string>();
+            if (!percent_str.empty())
+                gcode_file_prepare_percent = atoi(percent_str.c_str());
+        }
+    }
+
+    // A job of another vendor's cloud service carries its task ids; OPCP sends them as "0" or not at all.
+    if (jj.contains("project_id") && jj.contains("profile_id") && jj.contains("subtask_id")) {
+        obj_subtask_id = jj["subtask_id"].get<std::string>();
+        int plate_index = -1;
+        if (obj_subtask_id == "0" && jj["profile_id"].get<std::string>() != "0" && jj.contains("gcode_file")) {
+            m_gcode_file        = jj["gcode_file"].get<std::string>();
+            const int idx_start = m_gcode_file.find_last_of("_") + 1;
+            const int idx_end   = m_gcode_file.find_last_of(".");
+            if (idx_start > 0 && idx_end > idx_start) {
+                plate_index   = atoi(m_gcode_file.substr(idx_start, idx_end - idx_start).c_str());
+                m_plate_index = plate_index;
+            }
+        }
+        update_slice_info(jj["project_id"].get<std::string>(), jj["profile_id"].get<std::string>(), jj["subtask_id"].get<std::string>(), plate_index);
+        if (BBLSubTask* curr_task = get_subtask()) {
+            curr_task->printing_status = print_status;
+            curr_task->task_id         = jj["subtask_id"].get<std::string>();
+        }
+    }
+
+    // Temperatures, fans and speed
+    if (!key_field_only) {
+        try {
+            m_chamber->ParseChamber(jj);
+        } catch (...) {
+            BOOST_LOG_TRIVIAL(warning) << "parse_opcp_json: chamber parse failed";
+        }
+        DevBed::ParseV1_0(jj, m_bed);
+        if (jj.contains("frame_temper") && jj["frame_temper"].is_number())
+            frame_temp = jj["frame_temper"].get<float>();
+        // device.extruder reports whole degrees, and the flat fields add tool 0's decimals; without
+        // the block, tool 0 comes from the flat fields as on any one-tool printer.
+        if (m_extder_system->m_tools_from_opcp_block)
+            ExtderSystemParser::ParseOpcpFlatTemps(jj, m_extder_system);
+        else
+            ExtderSystemParser::ParseV1_0(jj, m_extder_system);
+        if (jj.contains("chamber_temper") && jj["chamber_temper"].is_number()) {
+            chamber_temp          = jj["chamber_temper"].get<float>();
+            chamber_temp_reported = true;
+        }
+        if (jj.contains("ctt") && jj["ctt"].is_number())
+            chamber_temp_target = jj["ctt"].get<float>();
+        if (jj.contains("wifi_signal"))
+            wifi_signal = jj["wifi_signal"].get<std::string>();
+
+        m_fan->ParseV1_0(jj);
+        const auto  device_it = jj.find("device");
+        const json* device    = device_it != jj.end() && device_it->is_object() ? &*device_it : nullptr;
+        // The room of the timelapse storage (OPCP 08, Timelapse storage). The merged status keeps it
+        // through the diffs that leave it out, so a report without it means none.
+        const auto cam_it   = device ? device->find("cam") : json::const_iterator{};
+        const json* cam     = device && cam_it != device->end() && cam_it->is_object() ? &*cam_it : nullptr;
+        auto        room_kb = [cam](const char* key) -> std::optional<std::uint64_t> {
+            const auto it = cam ? cam->find(key) : json::const_iterator{};
+            return cam && it != cam->end() && it->is_number_unsigned() ? std::make_optional(it->get<std::uint64_t>()) : std::nullopt;
+        };
+        timelapse_free_kb  = room_kb("tl_free_kb");
+        timelapse_total_kb = room_kb("tl_total_kb");
+        DevPrintOptionsParser::Parse(m_print_options, jj);
+        try {
+            if (jj.contains("spd_mag"))
+                printing_speed_mag = jj["spd_mag"].get<int>();
+        } catch (...) {}
+    }
+
+    // Stages
+    try {
+        if (jj.contains("stg")) {
+            stage_list_info.clear();
+            if (jj["stg"].is_array()) {
+                for (const auto& stage : jj["stg"])
+                    for (const auto& value : stage)
+                        stage_list_info.push_back(value.get<int>());
+            }
+        }
+        if (jj.contains("stg_cur"))
+            stage_curr = jj["stg_cur"].get<int>();
+    } catch (...) {}
+
+    // Lights: the chamber light is the one the Device tab switches, with chamber_light2 when the
+    // printer has one. lights_report lists every light the printer shows, and the status it merges
+    // into keeps it through the diffs, so a status without it, or with a list that leaves
+    // chamber_light out, has no chamber light to switch, and it is off (OPCP 04, Fans, speed and lights).
+    if (!key_field_only) {
+        bool listed = false, second_listed = false;
+        if (const auto lights_it = jj.find("lights_report"); lights_it != jj.end() && lights_it->is_array())
+            for (const auto& light : *lights_it) {
+                const std::string node = light.is_object() ? opcp_string(light, "node") : std::string();
+                if (node == "chamber_light") {
+                    listed = true;
+                    m_lamp->SetChamberLight(opcp_string(light, "mode"));
+                }
+                second_listed = second_listed || node == "chamber_light2";
+            }
+        if (!listed)
+            m_lamp->SetChamberLight(DevLamp::LIGHT_EFFECT_OFF);
+        m_lamp->SetChamberLightListed(listed);
+        m_lamp->SetChamberLight2Listed(second_listed);
+    }
+
+    parse_opcp_upgrade_state(jj);
+
+    if (!key_field_only) {
+        parse_opcp_camera_state(jj);
+        DevPrintOptionsParser::ParseOpcpSnapshot(m_print_options, jj);
+        if (jj.contains("hms"))
+            m_hms_system->ParseHMSItems(jj["hms"]);
+    }
+
+    // Filament change progress: main 0 is no change and main 1 a load or an unload, whose sub names
+    // the step. An absent ams_status, or a reserved main, names no step (OPCP 04, Filament change
+    // progress).
+    const auto ams_status_it = jj.find("ams_status");
+    const int  ams_status    = ams_status_it != jj.end() && ams_status_it->is_number_integer() ? ams_status_it->get<int>() : -1;
+    const int  change_state  = ams_status >= 0 ? (ams_status & 0xFF00) >> 8 : -1;
+    if (change_state == AMS_STATUS_MAIN_IDLE || change_state == AMS_STATUS_MAIN_FILAMENT_CHANGE) {
+        _parse_ams_status(ams_status);
+    } else {
+        ams_status_main = AMS_STATUS_MAIN_UNKNOWN;
+        ams_status_sub  = 0;
+    }
+
+    // The pressure-advance table version
+    try {
+        cali_version = jj.contains("cali_version") ? jj["cali_version"].get<int>() : -1;
+    } catch (...) {}
+
+    // The selected presets follow the printer only in the running app.
+    if (wxTheApp != nullptr) {
+        update_printer_preset_name();
+        update_filament_list();
+    }
+    if (jj.contains("ams"))
+        DevFilaSystemParser::ParseOpcp(jj, this, m_fila_system.get(), key_field_only);
+    if (!key_field_only)
+        parse_opcp_virtual_slots(jj);
+    // Every tool has a spool holder even before the printer reports one.
+    ensure_external_virtual_tray_slots();
+}
+
+// upgrade_state (OPCP 04, Firmware update state).
+void MachineObject::parse_opcp_upgrade_state(json& jj)
+{
+    try {
+        if (!jj.contains("upgrade_state"))
+            return;
+        json& state = jj["upgrade_state"];
+        if (state.contains("status"))
+            upgrade_status = state["status"].get<std::string>();
+        if (state.contains("progress"))
+            upgrade_progress = state["progress"].get<std::string>();
+        if (state.contains("new_version_state"))
+            upgrade_new_version = state["new_version_state"].get<int>() == 1;
+        if (state.contains("ota_new_version_number"))
+            ota_new_version_number = state["ota_new_version_number"].get<std::string>();
+        if (state.contains("module"))
+            upgrade_module = state["module"].get<std::string>();
+        if (state.contains("message"))
+            upgrade_message = state["message"].get<std::string>();
+        if (state.contains("force_upgrade"))
+            upgrade_force_upgrade = state["force_upgrade"].get<bool>();
+        if (state.contains("err_code"))
+            upgrade_err_code = state["err_code"].get<int>();
+
+        if (state.contains("dis_state")) {
+            const int dis_state = state["dis_state"].get<int>();
+            // A finished update makes the Slicer ask for the versions again.
+            if ((int) upgrade_display_state != dis_state && dis_state == 3)
+                GUI::wxGetApp().CallAfter([this] { this->command_get_version(); });
+            if (upgrade_display_hold_count > 0) {
+                upgrade_display_hold_count--;
+            } else {
+                upgrade_display_state = (DevFirmwareUpgradingState) dis_state;
+                if (upgrade_display_state == DevFirmwareUpgradingState::UpgradingAvaliable && is_lan_mode_printer())
+                    upgrade_display_state = DevFirmwareUpgradingState::UpgradingUnavaliable;
+            }
+        } else if (upgrade_display_hold_count > 0) {
+            upgrade_display_hold_count--;
+        } else if (upgrade_status == "DOWNLOADING" || upgrade_status == "FLASHING" || upgrade_status == "UPGRADE_REQUEST" ||
+                   upgrade_status == "PRE_FLASH_START" || upgrade_status == "PRE_FLASH_SUCCESS") {
+            upgrade_display_state = DevFirmwareUpgradingState::UpgradingInProgress;
+        } else if (upgrade_status == "UPGRADE_SUCCESS" || upgrade_status == "DOWNLOAD_FAIL" || upgrade_status == "FLASH_FAIL" ||
+                   upgrade_status == "PRE_FLASH_FAIL" || upgrade_status == "UPGRADE_FAIL") {
+            upgrade_display_state = DevFirmwareUpgradingState::UpgradingFinished;
+        } else {
+            upgrade_display_state = upgrade_new_version ? DevFirmwareUpgradingState::UpgradingAvaliable :
+                                                          DevFirmwareUpgradingState::UpgradingUnavaliable;
+        }
+
+        if (state.contains("new_ver_list")) {
+            m_new_ver_list_exist = true;
+            new_ver_list.clear();
+            for (auto& ver_item : state["new_ver_list"]) {
+                if (!ver_item.contains("name"))
+                    continue;
+                DevFirmwareVersionInfo ver_info;
+                ver_info.name = ver_item["name"].get<std::string>();
+                if (ver_item.contains("cur_ver"))
+                    ver_info.sw_ver = ver_item["cur_ver"].get<std::string>();
+                if (ver_item.contains("new_ver"))
+                    ver_info.sw_new_ver = ver_item["new_ver"].get<std::string>();
+                if (ver_info.name == "ota")
+                    ota_new_version_number = ver_info.sw_new_ver;
+                new_ver_list.insert(std::make_pair(ver_info.name, ver_info));
+            }
+        } else {
+            new_ver_list.clear();
+        }
+    } catch (...) {}
+}
+
+// ipcam's recording, timelapse and resolution settings and xcam's detectors (OPCP 08). The agent
+// reads the stream and the picture's orientation itself.
+void MachineObject::parse_opcp_camera_state(json& jj)
+{
+    try {
+        if (jj.contains("ipcam")) {
+            json& ipcam = jj["ipcam"];
+            if (ipcam.contains("ipcam_record") && time(nullptr) - camera_recording_ctl_start > HOLD_TIME_3SEC)
+                camera_recording_when_printing = ipcam["ipcam_record"].get<std::string>() == "enable";
+            if (ipcam.contains("timelapse")) {
+                if (camera_timelapse_hold_count > 0)
+                    camera_timelapse_hold_count--;
+                else
+                    camera_timelapse = ipcam["timelapse"].get<std::string>() == "enable";
+            }
+            if (ipcam.contains("ipcam_dev")) {
+                has_ipcam = ipcam["ipcam_dev"].get<std::string>() == "1";
+                if (!has_ipcam)
+                    webcam_stream_url.clear();
+            }
+            if (ipcam.contains("resolution")) {
+                if (camera_resolution_hold_count > 0)
+                    camera_resolution_hold_count--;
+                else
+                    camera_resolution = ipcam["resolution"].get<std::string>();
+            }
+            if (ipcam.contains("resolution_supported")) {
+                std::vector<std::string> resolution_supported;
+                for (const auto& res : ipcam["resolution_supported"])
+                    resolution_supported.emplace_back(res.get<std::string>());
+                camera_resolution_supported.swap(resolution_supported);
+            }
+            if (ipcam.contains("rtsp_url")) {
+                local_rtsp_url = ipcam["rtsp_url"].get<std::string>();
+                liveview_local = local_rtsp_url.empty()          ? LVL_None :
+                                 local_rtsp_url == "disable"     ? LVL_Disable :
+                                 boost::algorithm::starts_with(local_rtsp_url, "rtsps") ? LVL_Rtsps : LVL_Rtsp;
+            }
+        }
+    } catch (...) {}
+
+    try {
+        if (jj.contains("xcam")) {
+            json& xcam = jj["xcam"];
+            if (time(nullptr) - xcam_ai_monitoring_hold_start > HOLD_TIME_3SEC) {
+                if (xcam.contains("printing_monitor")) {
+                    xcam_ai_monitoring = xcam["printing_monitor"].get<bool>();
+                } else if (xcam.contains("spaghetti_detector")) {
+                    xcam_ai_monitoring = xcam["spaghetti_detector"].get<bool>();
+                    if (xcam.contains("print_halt") && xcam["print_halt"].get<bool>())
+                        xcam_ai_monitoring_sensitivity = "medium";
+                }
+                if (xcam.contains("halt_print_sensitivity"))
+                    xcam_ai_monitoring_sensitivity = xcam["halt_print_sensitivity"].get<std::string>();
+            }
+            if (time(nullptr) - xcam_first_layer_hold_start > HOLD_TIME_3SEC && xcam.contains("first_layer_inspector"))
+                xcam_first_layer_inspector = xcam["first_layer_inspector"].get<bool>();
+            if (time(nullptr) - xcam_buildplate_marker_hold_start > HOLD_TIME_3SEC) {
+                is_support_build_plate_marker_detect = xcam.contains("buildplate_marker_detector");
+                if (is_support_build_plate_marker_detect)
+                    xcam_buildplate_marker_detector = xcam["buildplate_marker_detector"].get<bool>();
+            }
+        }
+    } catch (...) {}
+}
+
+// Replies to the Slicer's print commands that carry state (OPCP 05).
+// The output a script printed, oldest first, a note when the printer is still running it or left
+// lines out, or the printer's reason for refusing it (OPCP 05, print.gcode_line; OPCP 03, Ordering
+// and timeouts). A running ack is the last reply: how the script ends shows only in the status.
+void MachineObject::parse_opcp_console_reply(const json& print, int sequence_id)
+{
+    if (m_console_requests.erase(sequence_id) == 0)
+        return;
+    if (OPCP::reply_failure(print) < 0) {
+        log_console(ConsoleLine::Kind::Error, GUI::into_u8(opcp_refusal_notice("print.gcode_line", opcp_string(print, "reason"))));
+        return;
+    }
+    if (const auto output_it = print.find("output"); output_it != print.end() && output_it->is_array())
+        for (const json& line : *output_it)
+            if (line.is_string())
+                log_console(ConsoleLine::Kind::Output, line.get<std::string>());
+    const auto flag = [&print](const char* key) {
+        const auto it = print.find(key);
+        return it != print.end() && it->is_boolean() && it->get<bool>();
+    };
+    if (flag("output_truncated"))
+        log_console(ConsoleLine::Kind::Note, _u8L("The printer left out some of the output."));
+    if (flag("running"))
+        log_console(ConsoleLine::Kind::Note, _u8L("The printer is still running the command."));
+}
+
+void MachineObject::parse_opcp_print_reply(json& jj, const std::string& command, bool key_field_only)
+{
+    if (command == "gcode_line") {
+        int sequence_id = -1;
+        try {
+            sequence_id = std::stoi(opcp_string(jj, "sequence_id"));
+        } catch (...) {}
+        parse_opcp_console_reply(jj, sequence_id);
+        return;
+    }
+    // The id the calibration pages key a slot by: a spool holder's own id, else the slot's pair.
+    const auto calibration_tray_id = [this](int ams_id, int slot_id) {
+        return is_opcp_spool_holder(ams_id) ? ams_id : opcp_slot_key(ams_id, slot_id);
+    };
+    if (command == "ams_filament_setting" && !key_field_only) {
+        // The slot's next reports carry the new setting.
+        ams_version = -1;
+    } else if (command == "extrusion_cali" || command == "flowrate_cali") {
+        if (OPCP::reply_failure(jj) < 0) {
+            const std::string reason = opcp_string(jj, "reason");
+            wxString          info;
+            if (reason == "invalid nozzle_diameter" || reason == "nozzle_diameter is not supported")
+                info = _L("This calibration does not support the currently selected nozzle diameter");
+            else if (reason == "invalid handle_flowrate_cali param")
+                info = _L("Current flowrate cali param is invalid");
+            else if (reason == "nozzle_diameter is not matched")
+                info = _L("Selected diameter and machine diameter do not match");
+            else if (reason == "generate auto filament cali gcode failure")
+                info = _L("Failed to generate calibration G-code");
+            else
+                info = reason;
+            notify_command_refused(info, _L("Calibration error"));
+            BOOST_LOG_TRIVIAL(info) << command << " result fail, reason = " << reason;
+        }
+    } else if (command == "extrusion_cali_get") {
+        // The whole table's reply replaces the table. A printer whose table does not fit one reply answers
+        // the whole read -1, and is read once per nozzle diameter instead: each of those replies holds one
+        // diameter's entries, which replace the ones the table had for it, so they merge. A reply that answers
+        // no awaited request is another read's (OPCP 05, print.extrusion_cali_get).
+        int sequence_id = -1;
+        try {
+            sequence_id = std::stoi(opcp_string(jj, "sequence_id"));
+        } catch (...) {}
+        if (pa_tab_reads.erase(sequence_id) == 0)
+            return;
+        BOOST_LOG_TRIVIAL(info) << "extrusion_cali_get: " << jj.dump();
+        const bool whole = sequence_id == pa_tab_whole_read;
+        if (whole)
+            pa_tab_whole_read = -1;
+        if (whole && OPCP::reply_failure(jj) == -1) {
+            pa_tab_by_diameter = true;
+            command_get_new_opcp_pa_diameters();
+        } else if (OPCP::reply_succeeded(jj)) {
+            pa_tab_read_succeeded = true;
+            last_cali_version     = cali_version;
+            // Each entry names its diameter; the reply names one only when the request did.
+            const float diameter  = opcp_number(jj, "nozzle_diameter");
+            if (whole)
+                pa_calib_tab.clear();
+            else
+                pa_calib_tab.erase(std::remove_if(pa_calib_tab.begin(), pa_calib_tab.end(),
+                                                  [diameter](const PACalibResult& entry) {
+                                                      return std::lround(entry.nozzle_diameter * 100.0f) == std::lround(diameter * 100.0f);
+                                                  }),
+                                   pa_calib_tab.end());
+            if (const auto filaments_it = jj.find("filaments"); filaments_it != jj.end() && filaments_it->is_array()) {
+                for (const json& filament : *filaments_it) {
+                    // An entry whose fields have the wrong types is left out.
+                    try {
+                        PACalibResult result;
+                        result.filament_id     = opcp_string(filament, "filament_id");
+                        result.name            = opcp_string(filament, "name");
+                        result.cali_idx        = filament.value("cali_idx", -1);
+                        result.setting_id      = opcp_string(filament, "setting_id");
+                        result.extruder_id     = filament.value("extruder_id", 0);
+                        result.nozzle_diameter = filament.contains("nozzle_diameter") ? opcp_number(filament, "nozzle_diameter") : diameter;
+                        result.k_value         = opcp_number(filament, "k_value");
+                        result.n_coef          = opcp_number(filament, "n_coef");
+                        result.nozzle_id       = opcp_string(filament, "nozzle_id");
+                        result.nozzle_volume_type = result.nozzle_id.empty() ? NozzleVolumeType::nvtStandard : convert_to_nozzle_type(result.nozzle_id);
+                        if (check_pa_result_validation(result))
+                            pa_calib_tab.push_back(result);
+                        else
+                            BOOST_LOG_TRIVIAL(info) << "pa result is invalid";
+                    } catch (...) {}
+                }
+            }
+        }
+        if (pa_tab_reads.empty()) {
+            request_tab_from_bbs = false;
+            has_get_pa_calib_tab = pa_tab_read_succeeded;
+        }
+    } else if (command == "extrusion_cali_get_result") {
+        // The results of the last pressure-advance run, each naming its slot by its pair (OPCP 06,
+        // Calibration commands). A failed reply answers the request with no result.
+        BOOST_LOG_TRIVIAL(info) << "extrusion_cali_get_result: " << jj.dump();
+        reset_pa_cali_result();
+        get_pa_calib_result = true;
+        if (!OPCP::reply_succeeded(jj))
+            return;
+        const float diameter = opcp_number(jj, "nozzle_diameter");
+        if (const auto filaments_it = jj.find("filaments"); filaments_it != jj.end() && filaments_it->is_array()) {
+            for (const json& filament : *filaments_it) {
+                try {
+                    PACalibResult result;
+                    result.filament_id     = opcp_string(filament, "filament_id");
+                    result.setting_id      = opcp_string(filament, "setting_id");
+                    result.nozzle_diameter = filament.contains("nozzle_diameter") ? opcp_number(filament, "nozzle_diameter") : diameter;
+                    result.ams_id          = filament.value("ams_id", 0);
+                    result.slot_id         = filament.value("slot_id", 0);
+                    result.tray_id         = calibration_tray_id(result.ams_id, result.slot_id);
+                    // A result that names no tool is the one the calibration ran the slot on.
+                    result.extruder_id = 0;
+                    if (filament.contains("extruder_id"))
+                        result.extruder_id = filament.value("extruder_id", 0);
+                    else if (const auto preset = std::find_if(selected_cali_preset.begin(), selected_cali_preset.end(),
+                                                              [&result](const CaliPresetInfo& info) { return info.tray_id == result.tray_id; });
+                             preset != selected_cali_preset.end())
+                        result.extruder_id = preset->extruder_id;
+                    result.k_value         = opcp_number(filament, "k_value");
+                    result.n_coef          = opcp_number(filament, "n_coef");
+                    result.confidence      = filament.value("confidence", 0);
+                    result.nozzle_id       = opcp_string(filament, "nozzle_id");
+                    result.nozzle_volume_type = result.nozzle_id.empty() ? NozzleVolumeType::nvtStandard : convert_to_nozzle_type(result.nozzle_id);
+                    if (check_pa_result_validation(result))
+                        pa_calib_results.push_back(result);
+                    else
+                        BOOST_LOG_TRIVIAL(info) << "pa result is invalid";
+                } catch (...) {}
+            }
+        }
+    } else if (command == "flowrate_get_result" && !key_field_only) {
+        // As above, each result names its slot by its pair.
+        reset_flow_rate_cali_result();
+        get_flow_calib_result = true;
+        if (!OPCP::reply_succeeded(jj))
+            return;
+        const float diameter = opcp_number(jj, "nozzle_diameter");
+        if (const auto filaments_it = jj.find("filaments"); filaments_it != jj.end() && filaments_it->is_array()) {
+            for (const json& filament : *filaments_it) {
+                try {
+                    FlowRatioCalibResult result;
+                    result.tray_id         = calibration_tray_id(filament.value("ams_id", 0), filament.value("slot_id", 0));
+                    result.filament_id     = opcp_string(filament, "filament_id");
+                    result.setting_id      = opcp_string(filament, "setting_id");
+                    result.nozzle_diameter = diameter;
+                    result.flow_ratio      = opcp_number(filament, "flow_ratio");
+                    result.confidence      = filament.value("confidence", 0);
+                    flow_ratio_results.push_back(result);
+                } catch (...) {}
+            }
+        }
+    }
+}
+
+// Replies to camera.ipcam_* commands: a setting's successful reply echoes the setting it applied, and
+// a failed one echoes nothing; the timelapse storage check's two replies answer the requests they
+// match (OPCP 08).
+void MachineObject::parse_opcp_camera_reply(json& camera)
+{
+    try {
+        const std::string command     = opcp_string(camera, "command");
+        int               sequence_id = -1;
+        try {
+            sequence_id = std::stoi(opcp_string(camera, "sequence_id"));
+        } catch (...) {}
+        if (command == "ipcam_get_media_info" && sequence_id >= 0 && sequence_id == timelapse_check_sequence_id) {
+            // A failed check counts as no answer: the print goes ahead.
+            const int  failure             = OPCP::reply_failure(camera);
+            timelapse_storage_check_result = OPCP::reply_succeeded(camera) ? 0 : failure < 0 ? failure : -1;
+            const auto enough_it           = camera.find("is_enough");
+            timelapse_storage_is_enough    = enough_it == camera.end() || !enough_it->is_boolean() || enough_it->get<bool>();
+            const auto count_it            = camera.find("file_count");
+            timelapse_storage_file_count   = count_it != camera.end() && count_it->is_number_integer() ? count_it->get<int>() : 0;
+            timelapse_storage_check_done   = true;
+            BOOST_LOG_TRIVIAL(info) << "timelapse storage check: result=" << timelapse_storage_check_result
+                                    << " is_enough=" << timelapse_storage_is_enough << " file_count=" << timelapse_storage_file_count;
+        } else if (command == "ipcam_delete_oldest_timelapse" && sequence_id >= 0 && sequence_id == timelapse_delete_sequence_id) {
+            // Any reply ends the wait, an early one that says the deletion still runs included.
+            timelapse_delete_done = true;
+            BOOST_LOG_TRIVIAL(info) << "timelapse deletion answered: result=" << camera.value("result", json()).dump();
+        } else if (!OPCP::reply_succeeded(camera)) {
+            BOOST_LOG_TRIVIAL(info) << "camera." << command << " failed: " << opcp_string(camera, "reason");
+            if (command == "ipcam_timelapse" && sequence_id >= 0 && sequence_id == camera_timelapse_sequence_id) {
+                camera_timelapse             = camera_timelapse_before_request;
+                camera_timelapse_hold_count  = 0;
+                camera_timelapse_sequence_id = -1;
+                notify_command_refused(opcp_refusal_notice("camera.ipcam_timelapse", opcp_string(camera, "reason")));
+            }
+        } else if (command == "ipcam_timelapse") {
+            if (camera_timelapse_hold_count > 0) {
+                camera_timelapse_hold_count--;
+            } else {
+                if (camera["control"].get<std::string>() == "enable") camera_timelapse = true;
+                if (camera["control"].get<std::string>() == "disable") camera_timelapse = false;
+                BOOST_LOG_TRIVIAL(info) << "ack of timelapse = " << camera_timelapse;
+            }
+        } else if (command == "ipcam_record_set") {
+            if (time(nullptr) - camera_recording_ctl_start > HOLD_TIME_3SEC) {
+                if (camera["control"].get<std::string>() == "enable") camera_recording_when_printing = true;
+                if (camera["control"].get<std::string>() == "disable") camera_recording_when_printing = false;
+                BOOST_LOG_TRIVIAL(info) << "ack of ipcam_record_set " << camera_recording_when_printing;
+            }
+        } else if (command == "ipcam_resolution_set") {
+            if (camera_resolution_hold_count > 0) {
+                camera_resolution_hold_count--;
+            } else {
+                camera_resolution = camera["resolution"].get<std::string>();
+                BOOST_LOG_TRIVIAL(info) << "ack of resolution = " << camera_resolution;
+            }
+        }
+    } catch (...) {}
+}
+
+// Replies to upgrade.* commands (OPCP 05, Firmware and upgrade).
+void MachineObject::parse_opcp_upgrade_reply(json& upgrade)
+{
+    try {
+        if (!upgrade.contains("command"))
+            return;
+        if (upgrade["command"].get<std::string>() == "upgrade_confirm") {
+            upgrade_display_state      = DevFirmwareUpgradingState::UpgradingInProgress;
+            upgrade_display_hold_count = HOLD_COUNT_MAX;
+            BOOST_LOG_TRIVIAL(info) << "ack of upgrade_confirm";
+        }
+        bool check_studio_cmd = true;
+        if (upgrade.contains("sequence_id")) {
+            try {
+                check_studio_cmd = is_studio_cmd(stoi(upgrade["sequence_id"].get<std::string>()));
+            } catch (...) {}
+        }
+        if (check_studio_cmd && upgrade.contains("err_code") && upgrade["err_code"].is_number())
+            add_command_error_code_dlg(upgrade["err_code"].get<int>());
+    } catch (...) {}
+}
+
+// vir_slot: one spool holder per tool, replaced whole (OPCP 06, Slot identity and Delivery rules).
+void MachineObject::parse_opcp_virtual_slots(const json& jj)
+{
+    try {
+        const auto vir_slot_it = jj.find("vir_slot");
+        if (vir_slot_it == jj.end() || !vir_slot_it->is_array()) {
+            ams_support_virtual_tray = false;
+            return;
+        }
+        std::set<std::size_t> reported;
+        for (const auto& tray_json : *vir_slot_it) {
+            try {
+                if (!tray_json.is_object() || !tray_json.contains("id") || !tray_json["id"].is_string())
+                    continue;
+                const auto tray_id_str = tray_json["id"].get<std::string>();
+                int        tray_id     = 0;
+                const auto result      = std::from_chars(tray_id_str.data(), tray_id_str.data() + tray_id_str.size(), tray_id);
+                if (result.ec != std::errc{} || result.ptr != tray_id_str.data() + tray_id_str.size() || tray_id < 0 ||
+                    tray_id > VIRTUAL_TRAY_MAIN_ID)
+                    continue;
+
+                auto vslot = parse_vt_tray(tray_json);
+                // The holder's selected pressure-advance entry (OPCP 06, Trays).
+                if (const auto cali_it = tray_json.find("cali_idx"); cali_it != tray_json.end() && cali_it->is_number_integer())
+                    vslot.cali_idx = cali_it->get<int>();
+                grow_virtual_tray_slots(vt_slot, static_cast<std::size_t>(tray_id));
+                const auto index = static_cast<std::vector<DevAmsTray>::size_type>(VIRTUAL_TRAY_MAIN_ID - tray_id);
+                vt_slot[index]   = vslot;
+                reported.insert(index);
+            } catch (...) {
+                continue;
+            }
+        }
+
+        // A spool holder the report leaves out is gone, as when the tool count drops or the printer
+        // moves to the one-tool report of more than 15 tools. The vector keeps its first slot and
+        // its storage, so a slot still reported stays where it was; a gap left inside becomes a
+        // placeholder.
+        const std::size_t keep = reported.empty() ? 1 : *reported.rbegin() + 1;
+        if (vt_slot.size() > keep)
+            vt_slot.erase(vt_slot.begin() + keep, vt_slot.end());
+        for (std::size_t index = 0; index < vt_slot.size(); ++index) {
+            if (reported.count(index) != 0)
+                continue;
+            vt_slot[index]                     = DevAmsTray(std::to_string(VIRTUAL_TRAY_MAIN_ID - static_cast<int>(index)));
+            vt_slot[index].is_slot_placeholder = true;
+        }
+    } catch (...) {}
+}
+
 void MachineObject::set_ctt_dlg( wxString text){
     if (!m_set_ctt_dlg) {
         m_set_ctt_dlg = true;
@@ -5475,11 +7168,63 @@ bool MachineObject::is_nozzle_flow_type_supported() const
     if (!is_enable_np)
         return false;
 
-    const std::string agent_id = !printer_agent_id.empty() ? printer_agent_id :
-                                 m_manager ? m_manager->get_current_printer_agent_id() : std::string();
-    // Empty after both lookups means no agent identity is known (legacy object or no manager);
-    // keep the previous Bambu behavior for it.
+    const std::string agent_id = effective_printer_agent_id();
+    // Empty means no agent identity is known (legacy object or no manager); keep the previous Bambu
+    // behavior for it.
     return agent_id.empty() || agent_id == BBL_PRINTER_AGENT_ID;
+}
+
+std::string MachineObject::effective_printer_agent_id() const
+{
+    return !printer_agent_id.empty() ? printer_agent_id : m_manager ? m_manager->get_current_printer_agent_id() : std::string();
+}
+
+bool MachineObject::is_opcp() const
+{
+    return effective_printer_agent_id() == ORCA_PRINTER_AGENT_ID;
+}
+
+bool MachineObject::print_error_is_fault() const
+{
+    constexpr int opcp_cancel_code = 0x0300400C;
+    return print_error > 0 && !(print_error == opcp_cancel_code && is_opcp());
+}
+
+bool MachineObject::shows_chamber_temp() const
+{
+    return get_printer_series() == PrinterSeries::SERIES_X1 || (is_opcp() && chamber_temp_reported);
+}
+
+bool MachineObject::take_cali_version_change()
+{
+    if (last_cali_version == cali_version)
+        return false;
+    last_cali_version = cali_version;
+    return !is_opcp() || cali_version >= 0;
+}
+
+bool MachineObject::job_blocks_tool_switch()
+{
+    return is_opcp() ? is_in_printing() : is_in_printing() && !is_in_printing_pause();
+}
+
+bool MachineObject::offers_tool_switch() const
+{
+    return !is_opcp() || printer_supports_command("print.select_extruder");
+}
+
+bool MachineObject::allows_slot_edit_while_printing() const
+{
+    return is_opcp() ? printer_supports_command("print.ams_filament_setting") : is_support_filament_setting_inprinting;
+}
+
+std::vector<DevFirmwareVersionInfo> MachineObject::visible_extra_modules() const
+{
+    std::vector<DevFirmwareVersionInfo> modules;
+    for (const auto& [name, info] : module_vers)
+        if (info.visible && name != "ota" && !info.isAccessory())
+            modules.push_back(info);
+    return modules;
 }
 
 bool MachineObject::check_enable_np(const json& print) const
@@ -5735,16 +7480,23 @@ void MachineObject::parse_new_info2(const json& info)
     if (!info.is_object() || info.value("command", "") != "get_capabilities")
         return;
 
-    const auto capabilities_it = info.find("capabilities");
-    if (capabilities_it == info.end() || !capabilities_it->is_object())
+    // An OPCP manifest is sent whole, so each one replaces every flag read here: one it leaves out or
+    // sends as null is not supported (OPCP 04, Capability reporting). Another agent's report changes
+    // only the flags it carries.
+    const bool        replace = is_opcp();
+    static const json none    = json::object();
+    const auto        capabilities_it  = info.find("capabilities");
+    const bool        has_capabilities = capabilities_it != info.end() && capabilities_it->is_object();
+    if (!has_capabilities && !replace)
         return;
+    const json& capabilities = has_capabilities ? *capabilities_it : none;
 
     // A get_capabilities report carries the printer's own model identity, which is a fresh
     // advertisement like a status printer_type field. An absent, empty or malformed field makes
     // no claim; a nonempty report is resolved against the installed models and an unrecognized
     // one leaves the identity unknown, so a saved value is never trusted.
-    if (const auto machine_model_it = capabilities_it->find("machine_model");
-        machine_model_it != capabilities_it->end() && machine_model_it->is_object()) {
+    if (const auto machine_model_it = capabilities.find("machine_model");
+        machine_model_it != capabilities.end() && machine_model_it->is_object()) {
         if (const auto model_id_it = machine_model_it->find("model_id");
             model_id_it != machine_model_it->end() && model_id_it->is_string()) {
             const std::string reported_model = model_id_it->get<std::string>();
@@ -5759,17 +7511,19 @@ void MachineObject::parse_new_info2(const json& info)
         }
     }
 
-    const auto flags_it = capabilities_it->find("flags");
-    const bool has_flags = flags_it != capabilities_it->end() && flags_it->is_object();
-    if (!has_flags)
+    const auto  flags_it  = capabilities.find("flags");
+    const bool  has_flags = flags_it != capabilities.end() && flags_it->is_object();
+    if (!has_flags && !replace)
         return;
-    const json& flags = *flags_it;
+    const json& flags = has_flags ? *flags_it : none;
     BOOST_LOG_TRIVIAL(info) << "parse_new_info2: capability flags=" << flags.dump();
 
-    auto parse_bool = [&flags](const char* name, bool& target) {
+    auto parse_bool = [&flags, replace](const char* name, bool& target) {
         const auto it = flags.find(name);
         if (it != flags.end() && it->is_boolean())
             target = it->get<bool>();
+        else if (replace)
+            target = false;
     };
 
     parse_bool("support_send_to_sd", is_support_send_to_sdcard);
@@ -5787,21 +7541,43 @@ void MachineObject::parse_new_info2(const json& info)
     parse_bool("support_timelapse", is_support_timelapse);
     parse_bool("support_user_preset", is_support_user_preset);
     parse_bool("support_refresh_nozzle", is_support_refresh_nozzle);
-    parse_bool("support_flow_calibration", is_support_flow_calibration);
     parse_bool("support_build_plate_marker_detect", is_support_build_plate_marker_detect);
-    parse_bool("support_nozzle_blob_detect", is_support_nozzle_blob_detection);
+    if (replace) {
+        // OPCP's own flags for the commands outside its levels, which only the manifest carries
+        // (OPCP 04, Capability flags): the wizard's Auto-Calibration of each kind, the door option and
+        // skipping objects. Pressure-advance calibration is a level, which also offers a print's own.
+        opcp_pa_calibration       = opcp_level(flags, "support_pa_calibration").value_or(0);
+        is_support_pa_calibration = opcp_pa_calibration >= 1;
+        parse_bool("support_flow_ratio_calibration", is_support_flow_calibration);
+        parse_bool("support_door_check", is_support_door_open_check);
+        parse_bool("support_skip_objects", is_support_skip_objects);
+        parse_bool("support_nozzle_blob_detect", is_support_nozzle_blob_detection);
+        parse_bool("support_air_print_detect", is_support_air_print_detection);
+        // A level, 1 purifying inside and 2 outside too.
+        opcp_air_purification = opcp_level(flags, "support_air_purification").value_or(0);
+        if (auto* purify = m_print_options->GetDetectionOption(PrintOptionEnum::Purify_Air_At_Print_End))
+            purify->is_support_detect = opcp_air_purification >= 1;
+    } else {
+        // Another agent's own flags; OPCP reserves support_flow_calibration.
+        parse_bool("support_flow_calibration", is_support_flow_calibration);
+        parse_bool("support_nozzle_blob_detect", is_support_nozzle_blob_detection);
+    }
 
     if (!m_manager->IsMultiMachineEnabled() && !is_support_agora)
         parse_bool("support_tunnel_mqtt", is_support_tunnel_mqtt);
 
     const auto bed_leveling_it = flags.find("support_bed_leveling");
-    if (bed_leveling_it != flags.end() && bed_leveling_it->is_number_integer())
+    if (replace)
+        is_support_bed_leveling = opcp_level(flags, "support_bed_leveling").value_or(0);
+    else if (bed_leveling_it != flags.end() && bed_leveling_it->is_number_integer())
         is_support_bed_leveling = bed_leveling_it->get<int>();
 
-    auto copy_bool = [&flags](json& target, const char* name) {
+    auto copy_bool = [&flags, replace](json& target, const char* name) {
         const auto it = flags.find(name);
         if (it != flags.end() && it->is_boolean())
             target[name] = *it;
+        else if (replace)
+            target[name] = false;
     };
 
     // The capability manifest uses an object for this range, while the legacy
@@ -5811,6 +7587,15 @@ void MachineObject::parse_new_info2(const json& info)
     copy_bool(device_config, "support_first_layer_inspect");
     copy_bool(device_config, "support_ai_monitoring");
     copy_bool(device_config, "support_lidar_calibration");
+    // Flags an OPCP printer reports in both places, which a gate may take from either (OPCP 05, Summary).
+    if (replace) {
+        // A level, which the device config reads as whether the calibration is offered at all.
+        opcp_nozzle_offset_calibration                     = opcp_level(flags, "support_nozzle_offset_calibration").value_or(0);
+        device_config["support_nozzle_offset_calibration"] = opcp_nozzle_offset_calibration >= 1;
+        copy_bool(device_config, "support_high_tempbed_calibration");
+        copy_bool(device_config, "support_clump_position_calibration");
+        copy_bool(device_config, "support_save_remote_print_file_to_storage");
+    }
     const auto chamber_edit_it = flags.find("support_chamber_temp_edit");
     if (chamber_edit_it != flags.end() && chamber_edit_it->is_boolean()) {
         device_config["support_chamber_temp_edit"] = *chamber_edit_it;
@@ -5822,6 +7607,8 @@ void MachineObject::parse_new_info2(const json& info)
             device_config["support_chamber_temp_edit_range"] = {*min_it, *max_it};
         }
     }
+    if (replace && !device_config.contains("support_chamber_temp_edit"))
+        device_config["support_chamber_temp_edit"] = false;
 
     json fan_config;
     copy_bool(fan_config, "support_aux_fan");
@@ -5829,6 +7616,57 @@ void MachineObject::parse_new_info2(const json& info)
 
     m_config->ParseConfig(device_config);
     m_fan->ParseV2_0(fan_config);
+}
+
+// An OPCP printer's hardware, from its manifest's topology (OPCP 06, Topology): the units and each
+// tool's part-cooling fan. A manifest without one describes neither. The units status lists now are
+// bound again at once, so a unit the printer moved shows on its new tool before the next report.
+void MachineObject::parse_opcp_topology(const json& topology)
+{
+    DevFilaSystemParser::ParseTopology(topology, m_fila_system.get());
+
+    // Each tool's part_fan, placed by the tool's id: tools[] comes in no particular order. The tools
+    // are T0 to Tn-1, and only the first 15 are ever reported as tools, so an id past either is not one.
+    std::vector<std::optional<bool>> tool_part_fans;
+    if (const auto tools_it = topology.find("tools"); tools_it != topology.end() && tools_it->is_array()) {
+        const int tool_limit = std::min(static_cast<int>(tools_it->size()), 15);
+        for (const json& tool : *tools_it) {
+            if (!tool.is_object())
+                continue;
+            const int  index       = OPCP::tool_index(tool.value("id", json()));
+            const auto part_fan_it = tool.find("part_fan");
+            if (index < 0 || index >= tool_limit || part_fan_it == tool.end() || !part_fan_it->is_boolean())
+                continue;
+            if (tool_part_fans.size() <= static_cast<size_t>(index))
+                tool_part_fans.resize(static_cast<size_t>(index) + 1);
+            tool_part_fans[static_cast<size_t>(index)] = part_fan_it->get<bool>();
+        }
+    }
+    m_fan->SetToolPartFans(std::move(tool_part_fans));
+
+    const json& merged = print_json.merged();
+    if (const auto print_it = merged.find("print"); print_it != merged.end() && print_it->is_object() && print_it->contains("ams"))
+        DevFilaSystemParser::ParseOpcp(*print_it, this, m_fila_system.get(), false);
+}
+
+// The parts of an OPCP manifest the device model keeps (OPCP 04, Capability reporting): the
+// printer-wide fans and the topology. Every usable manifest replaces them, a reply or one the printer
+// pushed because something in it changed (OPCP 04, Manifest lifetime).
+void MachineObject::parse_opcp_manifest(const json& capabilities)
+{
+    // The auxiliary and the chamber fan, print.set_fan's fan_index 2 and 3, each when the manifest's
+    // support_aux_fan or support_chamber_fan is true. An absent or null flag offers none, and the
+    // flags' values in status are not read for this.
+    bool aux = false, chamber = false;
+    if (const auto flags_it = capabilities.find("flags"); flags_it != capabilities.end() && flags_it->is_object()) {
+        aux     = flags_it->value("support_aux_fan", json()).is_boolean() && (*flags_it)["support_aux_fan"].get<bool>();
+        chamber = flags_it->value("support_chamber_fan", json()).is_boolean() && (*flags_it)["support_chamber_fan"].get<bool>();
+    }
+    m_fan->SetManifestFans(aux, chamber);
+
+    static const json none;
+    const auto        topology_it = capabilities.find("topology");
+    parse_opcp_topology(topology_it != capabilities.end() ? *topology_it : none);
 }
 
 static bool is_hex_digit(char c) {
@@ -6235,10 +8073,13 @@ void MachineObject::command_set_door_open_check(DoorOpenCheckState state)
          case Slic3r::MachineObject::DOOR_OPEN_CHECK_ENABLE_PAUSE_PRINT: config = 2; break;
          default: assert(0); return;
     }
-    json j = OPCP::system::set_door_stat(MachineObject::m_sequence_id++, config);
+    const int sequence_id = MachineObject::m_sequence_id++;
+    json      j           = OPCP::system::set_door_stat(sequence_id, config);
 
     if (publish_json(j) == 0)
     {
+        door_stat_sequence_id    = sequence_id;
+        door_stat_before_request = xcam_door_open_check;
         xcam_door_open_check = state;
         xcam_door_open_check_start_time = time(nullptr);
     }
@@ -6249,10 +8090,13 @@ void MachineObject::command_set_save_remote_print_file_to_storage(bool save)
 {
     if (get_save_remote_print_file_to_storage() != save)
     {
-        json j = OPCP::system::print_cache_set(MachineObject::m_sequence_id++, save);
+        const int sequence_id = MachineObject::m_sequence_id++;
+        json      j           = OPCP::system::print_cache_set(sequence_id, save);
 
         if (publish_json(j) == 0)
         {
+            print_cache_set_sequence_id = sequence_id;
+            print_cache_before_request  = xcam__save_remote_print_file_to_storage;
             xcam__save_remote_print_file_to_storage = save;
             xcam__save_remote_print_file_to_storage_start_time = time(nullptr);
         }
@@ -6304,6 +8148,7 @@ void MachineObject::add_command_error_code_dlg(int command_err, json action_json
                 });
 
             if(!action_json.is_null()) device_error_dialog->set_action_json(action_json);
+            device_error_dialog->set_from_command_reply();
             device_error_dialog->show_error_code(command_err);
             m_command_error_code_dlgs.insert(device_error_dialog);
         });

@@ -16,6 +16,7 @@
 #include <memory>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <wx/string.h>
 #include <wx/colour.h>
 
@@ -85,6 +86,8 @@ public:
     bool            is_exists = false;
     bool            is_empty = false;  // Explicitly reported as having no filament.
     bool            is_slot_placeholder = false;  // Orca: True for synthetic topology slots or empty reported trays
+    // An OPCP printer's read of the slot's spool tag (rfid_state): "reading", "done", or "" before any.
+    std::string     rfid_state;
     int             hold_count = 0;
     int             remain = 0;         // filament remain: 0 ~ 100
 
@@ -256,6 +259,18 @@ public:
         return m_binded_extruder_set.size() == 1 ? std::optional<int>(*m_binded_extruder_set.begin()) : std::nullopt;
     }
 
+    // The tools lane `slot_id` reaches. A unit described by an OPCP manifest names a tool per lane
+    // when its lanes go to different tools; every other lane reaches the unit's bound extruders.
+    std::set<int> GetLaneTools(int slot_id) const;
+
+    // The one tool a slot's filament is filed under for slicing: its lane's tool, the route of a
+    // switched unit when the lane reaches several, else the first it reaches. None while the unit's
+    // tools are unknown, as for a unit an OPCP printer has not described yet.
+    std::optional<int> GetSlotTool(int slot_id) const;
+
+    // For a unit behind a switch on an OPCP printer, the tool the switch routes it to now (tool_now).
+    std::optional<int> GetRoutedTool() const { return m_routed_tool; }
+
     // Which switch input track (A/B) feeds this AMS, set only when a Filament Track Switch is installed.
     std::optional<DevFilaSwitch::SwitchPos> GetSwitcherPos() const { return m_binded_switcher_pos; }
 
@@ -271,12 +286,27 @@ public:
 
     // remote drying control
     bool IsSupportRemoteDry(const MachineObject* obj) const;
+    // The drying temperatures the unit takes, lowest and highest in °C: an OPCP unit's from its
+    // manifest entry, a Bambu dryer's from its model; none for a unit that does not dry.
+    std::optional<std::pair<int, int>> GetDryTempRange() const;
+    // The Bambu model whose drying presets suggest a temperature and time for this unit. An OPCP
+    // dryer has no model of its own and takes the AMS 2 Pro's, a dryer of 45 to 65 °C, held within
+    // its own range.
+    DevAmsType GetDryPresetType() const;
     std::optional<DryStatus> GetDryStatus() const { return m_dry_status; };
     std::optional<DrySubStatus> GetDrySubStatus() const { return m_dry_sub_status; }
     std::optional<DryFanStatus> GetFan1Status() const { return m_dry_fan1_status; }
     std::optional<DryFanStatus> GetFan2Status() const { return m_dry_fan2_status; }
     std::optional<std::vector<CannotDryReason>> GetCannotDryReason() const { return m_dry_cannot_reasons; }
     std::optional<DrySettings> GetDrySettings() const { return m_dry_settings; };
+    // Whether Stop is offered for the unit's drying. An OPCP unit's drying stops while it checks,
+    // dries or has failed (OPCP 06, print.ams_filament_drying); every other unit's whenever it is not
+    // off or cooling down.
+    bool CanStopDrying(const MachineObject* obj) const;
+
+    // The hardware serial an OPCP printer's topology gives the unit, empty when it has none. The
+    // same ams_id with another serial is another unit (OPCP 06, Units).
+    const std::string& GetSerial() const { return m_serial; }
 
     bool AmsIsDrying();
 
@@ -291,6 +321,9 @@ private:
     // input track (A/B) feeds this AMS.
     std::set<int> m_binded_extruder_set;
     std::optional<DevFilaSwitch::SwitchPos> m_binded_switcher_pos;
+    std::vector<int>   m_lane_tools;  // one tool per lane, from an OPCP manifest's lane_feeds; empty otherwise
+    std::optional<int> m_routed_tool; // an OPCP switched unit's tool_now
+    std::string        m_serial;      // an OPCP unit's topology sn
     bool          m_exist = false;
 
     // slots and trays
@@ -309,6 +342,26 @@ private:
     std::optional<DryFanStatus> m_dry_fan2_status;
     std::optional<std::vector<CannotDryReason>> m_dry_cannot_reasons;
     std::optional<DrySettings> m_dry_settings;
+    // An OPCP unit whose topology entry has dryer true: its dry_temp_min and dry_temp_max.
+    std::optional<std::pair<int, int>> m_opcp_dry_range;
+};
+
+// A unit as an OPCP printer's manifest topology describes it (OPCP 06, Units): what the unit is and
+// which tools it reaches. The unit's entry in status ams says what is in it now.
+struct DevTopologyUnit
+{
+    int              ams_id     = -1;
+    std::string      sn;         // the hardware serial, empty when the unit has none
+    std::string      model;
+    std::string      unit_name;
+    int              lane_count = 0;
+    std::vector<int> feeds;      // the tools the unit reaches
+    std::vector<int> lane_feeds; // a tool per lane when the lanes go to different tools, else empty
+    // A unit that dries its filament, with the drying temperatures it takes in °C.
+    bool             dryer        = false;
+    int              dry_temp_min = 0;
+    int              dry_temp_max = 0;
+    bool             rfid         = false; // the unit reads spool tags
 };
 
 /**
@@ -387,6 +440,18 @@ public:
     // which leaves the legacy hardcoded/ams_status_sub step handling in effect.
     const std::vector<DevFilamentStep>& GetFilamentChangeSteps() const { return m_filament_change_steps; }
 
+    // OPCP: the units the latest manifest's topology describes, by ams_id. The printer sends a new
+    // manifest before any status that depends on it (OPCP 06, Topology changes).
+    void SetTopologyUnits(std::map<int, DevTopologyUnit> units) { m_topology_units = std::move(units); }
+    const DevTopologyUnit* GetTopologyUnit(int ams_id) const;
+
+    // A slot's name by its unit's position among the printer's units: a letter and the lane number
+    // for each of the first 26 units (A5), then the unit's number and the lane (27-3). Empty when no
+    // unit has `ams_id`. Non-Bambu printers name their slots this way, whatever a unit's width.
+    wxString GetSlotLabelByPosition(int ams_id, int slot_id) const;
+    // The unit's own part of those names: its letter (A), or its number past the 26th unit (27).
+    wxString GetUnitLabelByPosition(int ams_id) const;
+
 public:
     // ctrls
     int  CtrlAmsReset() const;
@@ -406,6 +471,8 @@ private:
 
     // Change-step sequence reported by the AMS (ams.cfs); empty when firmware doesn't send it.
     std::vector<DevFilamentStep> m_filament_change_steps;
+
+    std::map<int, DevTopologyUnit> m_topology_units;
 
     std::map<std::string, DevAms*, NumericStrCompare> amsList;// key: ams[id], start with 0
 
@@ -432,6 +499,17 @@ public:
     static void ParseV1_0(const nlohmann::json& print_json, MachineObject* obj, DevFilaSystem* system, bool key_field_only);
 
     static void ParseAgentFilament(const nlohmann::json& data, MachineObject* obj, DevFilaSystem* system);
+
+    // Reads the units of an OPCP manifest's capabilities.topology (OPCP 06, Topology). Anything but an
+    // object describes no unit.
+    static void ParseTopology(const nlohmann::json& topology, DevFilaSystem* system);
+    static void ParseOpcpDrying(const nlohmann::json& unit_json, DevAms* curr_ams);
+
+    // An OPCP printer's units and slots (OPCP 06); ParseV1_0 reads every other printer's.
+    static void ParseOpcp(const nlohmann::json& print_json, MachineObject* obj, DevFilaSystem* system, bool key_field_only);
+
+private:
+    static void ParseOpcpTrays(const nlohmann::json& trays_json, MachineObject* obj, DevAms* curr_ams, const std::string& ams_id, int lane_count);
 };
 
 struct DevFilamentDryingPreset

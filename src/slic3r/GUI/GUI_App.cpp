@@ -2417,6 +2417,7 @@ void GUI_App::init_networking_callbacks()
                 MachineObject* obj = m_device_manager->get_my_machine(tunnel ? dev_id.substr(7) : dev_id);
                 if (obj) {
                     obj->is_tunnel_mqtt = tunnel;
+                    obj->start_status_session();
                     obj->command_request_push_all(true);
                     obj->command_get_version();
                     obj->command_get_access_code();
@@ -2471,6 +2472,7 @@ void GUI_App::init_networking_callbacks()
 
                         if (obj->is_lan_mode_printer()) {
                             if (state == ConnectStatus::ConnectStatusOk) {
+                                obj->start_status_session();
                                 obj->command_request_push_all(true);
                                 obj->command_get_version();
                                 event.SetInt(0);
@@ -2564,10 +2566,10 @@ void GUI_App::init_networking_callbacks()
                 if (MachineObject* obj = this->m_device_manager->get_user_machine(dev_id, provider)) {
                     auto sel = this->m_device_manager->get_selected_machine();
                     if (sel && sel->get_dev_id() == dev_id) {
-                        obj->parse_json("cloud", msg);
+                        obj->parse_report("cloud", msg);
                         GUI::wxGetApp().sidebar().load_ams_list(obj);
                     } else {
-                        obj->parse_json("cloud", msg, true);
+                        obj->parse_report("cloud", msg, true);
                     }
                 }
 
@@ -2612,7 +2614,7 @@ void GUI_App::init_networking_callbacks()
                 }
 
                 if (MachineObject* obj = m_device_manager->get_my_machine(dev_id)) {
-                    obj->parse_json("lan", msg);
+                    obj->parse_report("lan", msg);
                     // Orca: skip it if it doesn't support subscription based filament sync
                     if (this->m_device_manager->get_selected_machine() == obj &&
                         m_agent->get_filament_sync_mode() == FilamentSyncMode::subscription) {

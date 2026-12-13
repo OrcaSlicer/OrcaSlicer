@@ -260,6 +260,8 @@ void MediaPlayCtrl::apply_camera_orientation()
     if (agent)
         agent->get_camera_orientation(flip_horizontal, flip_vertical, rotation);
     m_media_ctrl->SetFrameOrientation(flip_horizontal, flip_vertical, rotation);
+    if (auto* web_ctrl = dynamic_cast<WebMediaController*>(m_web_ctrl))
+        web_ctrl->set_orientation(flip_horizontal, flip_vertical, rotation);
 }
 
 void MediaPlayCtrl::update_idle_image()

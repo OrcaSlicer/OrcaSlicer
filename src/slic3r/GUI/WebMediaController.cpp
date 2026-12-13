@@ -3,6 +3,7 @@
 #include "Widgets/WebView.hpp"
 
 #include <wx/gdicmn.h>
+#include <wx/string.h>
 #include <wx/uri.h>
 #include <wx/webview.h>
 
@@ -37,15 +38,36 @@ void WebMediaController::set_mode(CameraStreamMode mode)
     m_stream_mode = mode;
 }
 
+void WebMediaController::set_orientation(bool flip_horizontal, bool flip_vertical, int rotation)
+{
+    m_flip_horizontal = flip_horizontal;
+    m_flip_vertical   = flip_vertical;
+    m_rotation        = rotation == 90 || rotation == 180 || rotation == 270 ? rotation : 0;
+}
+
 void WebMediaController::Play()
 {
     if (!m_webview)
         return;
 
+    // A transform applies its functions right to left: the frame turns first, then mirrors on screen. A
+    // quarter-turned frame is laid out with the view's width and height swapped, so it fills the view
+    // once turned.
+    wxString frame_style = "img{width:100%;height:100%;object-fit:contain;display:block;";
+    if (m_rotation != 0 || m_flip_horizontal || m_flip_vertical) {
+        const wxString turn = wxString::Format("scale(%d,%d) rotate(%ddeg)", m_flip_horizontal ? -1 : 1, m_flip_vertical ? -1 : 1, m_rotation);
+        if (m_rotation == 90 || m_rotation == 270)
+            frame_style = "img{position:absolute;top:50%;left:50%;width:100vh;height:100vw;object-fit:contain;display:block;"
+                          "transform:translate(-50%,-50%) " + turn + ";";
+        else
+            frame_style += "transform:" + turn + ";";
+    }
+    frame_style += "}";
+
     wxString url  = wxString::FromUTF8(m_url);
     wxString html = "<html><head><style>"
-                    "html,body{margin:0;height:100%;background:#000;overflow:hidden;}"
-                    "img{width:100%;height:100%;object-fit:contain;display:block;}"
+                    "html,body{margin:0;height:100%;background:#000;overflow:hidden;}" +
+                    frame_style +
                     "</style></head><body><img id=\"camera-frame\"";
     if (m_stream_mode == CameraStreamMode::http_snapshot) {
         html += " data-camera-url=\"" + url +

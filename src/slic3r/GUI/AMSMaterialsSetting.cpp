@@ -119,6 +119,27 @@ private:
     const int& m_ctype;
 };
 
+// Names a control of the colour picker as automation lists and finds it. The name is also set as its label,
+// which Windows would otherwise show as the name the window was created with.
+void set_automation_name(wxWindow* window, const wxString& name)
+{
+    window->SetName(name);
+    window->SetLabel(name);
+}
+
+// A swatch is named by its colours, each "#RRGGBB" ("#RRGGBBAA" when not opaque), a multi-colour one's
+// joined by " + ".
+void set_swatch_automation_name(wxWindow* swatch, const std::vector<wxColour>& colors)
+{
+    wxString name;
+    for (const wxColour& color : colors) {
+        if (!name.empty())
+            name += " + ";
+        name += color.GetAsString(wxC2S_HTML_SYNTAX);
+    }
+    set_automation_name(swatch, name);
+}
+
 } // namespace
 
 static std::string float_to_string_with_precision(float value, int precision = 3)
@@ -611,10 +632,10 @@ void AMSMaterialsSetting::update()
 void AMSMaterialsSetting::update_filament_editing(bool is_printing)
 {
     if (is_printing) {
-        m_comboBox_filament->Enable(obj->is_support_filament_setting_inprinting);
-        m_comboBox_cali_result->Enable(obj->is_support_filament_setting_inprinting);
-        m_button_confirm->Show(obj->is_support_filament_setting_inprinting);
-        m_button_reset->Show(obj->is_support_filament_setting_inprinting);
+        m_comboBox_filament->Enable(obj->allows_slot_edit_while_printing());
+        m_comboBox_cali_result->Enable(obj->allows_slot_edit_while_printing());
+        m_button_confirm->Show(obj->allows_slot_edit_while_printing());
+        m_button_reset->Show(obj->allows_slot_edit_while_printing());
     }
     else {
         m_comboBox_filament->Enable(true);
@@ -626,7 +647,7 @@ void AMSMaterialsSetting::update_filament_editing(bool is_printing)
     // A third-party tray owns its temp range; BBL RFID trays keep the read-only preset values.
     // Only the OrcaSonar agent accepts the temp fields, so other agents stay read-only.
     const bool is_orca_agent = obj && obj->printer_agent_id == ORCA_PRINTER_AGENT_ID;
-    const bool can_edit = !is_printing || obj->is_support_filament_setting_inprinting;
+    const bool can_edit = !is_printing || obj->allows_slot_edit_while_printing();
     m_input_nozzle_min->Enable(m_is_third && can_edit && is_orca_agent);
     m_input_nozzle_max->Enable(m_is_third && can_edit && is_orca_agent);
 
@@ -635,7 +656,7 @@ void AMSMaterialsSetting::update_filament_editing(bool is_printing)
         m_tip_readonly->Hide();
     }
     else {
-        if (!obj->is_support_filament_setting_inprinting) {
+        if (!obj->allows_slot_edit_while_printing()) {
             if (!is_virtual_tray()) {
                 m_tip_readonly->SetLabelText(_L("Setting AMS slot information while printing is not supported"));
             } else {
@@ -995,12 +1016,12 @@ void AMSMaterialsSetting::on_select_ok(wxCommandEvent &event)
             vt_tray = VIRTUAL_TRAY_DEPUTY_ID;
         }
 
-        if (obj->supports_extrusion_cali() && obj->cali_version >= 0) {
+        if (obj->selects_pa_entry()) {
             PACalibIndexInfo select_index_info;
             select_index_info.tray_id = vt_tray;
             select_index_info.ams_id = ams_id;
             select_index_info.slot_id = 0;
-            select_index_info.nozzle_diameter = obj->GetExtderSystem()->GetNozzleDiameter(0);
+            select_index_info.nozzle_diameter = slot_nozzle_diameter();
 
             auto cali_select_id = m_comboBox_cali_result->GetSelection();
             if (m_pa_profile_items.size() > 0 && cali_select_id >= 0) {
@@ -1036,12 +1057,12 @@ void AMSMaterialsSetting::on_select_ok(wxCommandEvent &event)
             ;
         }
 
-        if (obj->supports_extrusion_cali() && obj->cali_version >= 0) {
+        if (obj->selects_pa_entry()) {
             PACalibIndexInfo select_index_info;
             select_index_info.tray_id = cali_tray_id;
             select_index_info.ams_id = ams_id;
             select_index_info.slot_id = slot_id;
-            select_index_info.nozzle_diameter = obj->GetExtderSystem()->GetNozzleDiameter(0);
+            select_index_info.nozzle_diameter = slot_nozzle_diameter();
 
             auto cali_select_id = m_comboBox_cali_result->GetSelection();
             if (m_pa_profile_items.size() > 0 && cali_select_id > 0) {
@@ -1138,7 +1159,7 @@ void AMSMaterialsSetting::on_clr_picker(wxMouseEvent &event)
         return;
 
     if (obj->is_in_printing() || obj->can_resume()) {
-        if (!obj->is_support_filament_setting_inprinting) {
+        if (!obj->allows_slot_edit_while_printing()) {
             return;
         }
     }
@@ -1160,9 +1181,21 @@ bool AMSMaterialsSetting::is_virtual_tray()
     return devPrinterUtil::IsVirtualSlot(ams_id);
 }
 
+float AMSMaterialsSetting::slot_nozzle_diameter() const
+{
+    const int tool = obj->is_opcp() ? obj->get_extruder_id_by_ams_id(std::to_string(ams_id)) : 0;
+    return obj->GetExtderSystem()->GetNozzleDiameter(tool);
+}
+
 void AMSMaterialsSetting::update_widgets()
 {
-    if (obj && !obj->supports_extrusion_cali()) {
+    if (obj && obj->is_opcp()) {
+        // An OPCP printer's slot takes an entry of its pressure-advance table, picked while it keeps one;
+        // its K and N are set only through that table (OPCP 05, print.extrusion_cali_sel).
+        m_panel_normal->Show();
+        m_panel_kn->Show(obj->selects_pa_entry());
+    }
+    else if (obj && !obj->supports_extrusion_cali()) {
         // No printer-side K/N records: do not offer them.
         m_panel_normal->Show();
         m_panel_kn->Hide();
@@ -1190,6 +1223,9 @@ void AMSMaterialsSetting::update_widgets()
 
 bool AMSMaterialsSetting::Show(bool show)
 {
+    // The colour picker opens over this dialog and goes with it, however the dialog closes.
+    if (!show && m_color_picker_popup.IsShown())
+        m_color_picker_popup.Dismiss();
     if (show) {
         m_button_confirm->Rescale(); // ORCA re applies size
         m_input_nozzle_max->GetTextCtrl()->SetSize(wxSize(-1, FromDIP(20)));
@@ -1704,9 +1740,9 @@ int AMSMaterialsSetting::get_filament_variant_index(const Preset &filament, cons
     PresetBundle *preset_bundle = wxGetApp().preset_bundle;
     if (!obj || !preset_bundle)
         return -1;
-    const std::set<std::string> printer_names =
-        preset_bundle->get_printer_names_by_printer_type_and_nozzle(DevPrinterConfigUtil::get_printer_display_name(obj->printer_type), nozzle_diameter_str);
-    const Preset *printer = printer_names.empty() ? nullptr : preset_bundle->printers.find_preset(*printer_names.begin());
+    // The model resolves as for the filament list, so a device whose model id names no installed printer
+    // (an OPCP printer's is optional) takes the selected profile's model, as its dropdown did.
+    const Preset *printer = resolve_filament_printer_preset(obj->printer_type, nozzle_diameter_str, preset_bundle);
     if (!printer)
         return -1;
     const int extruder_id = obj->get_extruder_id_by_ams_id(std::to_string(ams_id));
@@ -1909,7 +1945,9 @@ void AMSMaterialsSetting::on_select_filament(wxCommandEvent &evt)
         std::vector<PACalibResult> cali_history = this->obj->pa_calib_tab;
         for (auto cali_item : cali_history) {
             if (cali_item.filament_id == ams_filament_id) {
-                if (obj->is_multi_extruders() && (cali_item.extruder_id != extruder_id || cali_item.nozzle_volume_type != nozzle_volume_type)) {
+                // An OPCP printer's table holds every tool's and diameter's entries.
+                if (obj->is_opcp() ? !obj->pa_entry_fits_tool(cali_item, extruder_id)
+                                   : obj->is_multi_extruders() && (cali_item.extruder_id != extruder_id || cali_item.nozzle_volume_type != nozzle_volume_type)) {
                     continue;
                 }
                 items.push_back(from_u8(cali_item.name));
@@ -2225,6 +2263,7 @@ ColorPickerPopup::ColorPickerPopup(wxWindow* parent)
         cp->ctype = 2;
         cp->set_selected(false);
         cp->SetBackgroundColour(StateColor::darkModeColorFor(wxColour(238,238,238)));
+        set_swatch_automation_name(cp, cp->m_cols);
         m_color_pickers.push_back(cp);
         m_default_color_pickers.push_back(cp);
         m_other_fg_sizer->Add(cp, 0, wxALL, FromDIP(3));
@@ -2266,6 +2305,7 @@ ColorPickerPopup::ColorPickerPopup(wxWindow* parent)
     m_custom_cp->SetMinSize(wxSize(FromDIP(60), FromDIP(25)));
     m_custom_cp->SetMaxSize(wxSize(FromDIP(60), FromDIP(25)));
     m_custom_cp->SetBorderColor(StateColor(std::pair<wxColour, int>(wxColour(238, 238, 238), StateColor::Normal)));
+    set_automation_name(m_custom_cp, "Custom color picker");
     m_custom_cp->Bind(wxEVT_LEFT_DOWN, &ColorPickerPopup::on_custom_clr_picker, this);
     m_custom_cp->Bind(wxEVT_ENTER_WINDOW, [this](auto& e) {
         SetCursor(wxCURSOR_HAND);
@@ -2416,6 +2456,7 @@ void ColorPickerPopup::set_ams_colours(const std::vector<ColorItem>& ams)
         cp->set_show_full(true);
         cp->set_selected(false);
         cp->SetBackgroundColour(StateColor::darkModeColorFor(wxColour(238,238,238)));
+        set_swatch_automation_name(cp, cp->m_cols);
         m_color_pickers.push_back(cp);
         m_ams_color_pickers.push_back(cp);
         m_ams_fg_sizer->Add(cp, 0, wxALL, FromDIP(3));
@@ -2459,6 +2500,7 @@ void ColorPickerPopup::set_preset_colours(const std::vector<ColorItem>& preset_c
         cp->set_show_full(true);
         cp->set_selected(false);
         cp->SetBackgroundColour(StateColor::darkModeColorFor(wxColour(238,238,238)));
+        set_swatch_automation_name(cp, cp->m_cols);
         if (!item.name.empty()) {
             cp->SetToolTip(item.name);
         }

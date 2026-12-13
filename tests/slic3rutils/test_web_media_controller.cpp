@@ -125,3 +125,31 @@ TEST_CASE("Web media controller tears down a snapshot lifecycle", "[WebMediaCont
     controller.Play();
     CHECK(view.page.find("http://camera.example/frame.jpg") == std::string::npos);
 }
+
+TEST_CASE("The snapshot view turns its frames as the printer's camera orientation says", "[WebMediaController]")
+{
+    StubWebView        view;
+    WebMediaController controller(&view);
+    controller.set_mode(CameraStreamMode::http_snapshot);
+    controller.Load(wxURI("http://camera.example/frame.jpg"));
+
+    // An upright camera's frame is left as it is.
+    controller.Play();
+    CHECK(view.page.find("transform") == std::string::npos);
+
+    // Turned first, then mirrored on screen; a half turn keeps the view's shape.
+    controller.set_orientation(true, false, 180);
+    controller.Play();
+    CHECK(view.page.find("transform:scale(-1,1) rotate(180deg);") != std::string::npos);
+
+    // A quarter turn swaps the frame's width and height, so the turned frame fills the view.
+    controller.set_orientation(false, true, 90);
+    controller.Play();
+    CHECK(view.page.find("width:100vh;height:100vw;") != std::string::npos);
+    CHECK(view.page.find("transform:translate(-50%,-50%) scale(1,-1) rotate(90deg);") != std::string::npos);
+
+    // Only a quarter turn is a rotation.
+    controller.set_orientation(false, false, 45);
+    controller.Play();
+    CHECK(view.page.find("transform") == std::string::npos);
+}

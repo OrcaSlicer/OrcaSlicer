@@ -146,6 +146,10 @@ public:
 
 };
 
+// What the print and send jobs tell the user when a printer refused the upload for a cause they can
+// act on (ORCA_NETWORK_ERR_UPLOAD_*); empty for any other result.
+std::string upload_refusal_message(int result);
+
 }} // namespace Slic3r::GUI
 
 #endif

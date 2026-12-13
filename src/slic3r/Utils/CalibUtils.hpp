@@ -89,6 +89,12 @@ public:
     static bool check_printable_status_before_cali(const MachineObject *obj, const CalibInfo &cali_info, wxString &error_message);
     static bool check_printable_status_before_cali(const MachineObject *obj, const std::vector<CalibInfo> &cali_infos, wxString &error_message);
 
+    // The slot mapping a calibration print sends, one entry per calibrated filament in order. A
+    // Bambu printer takes each slot's {ams_id, slot_id}. An OPCP start also names the tool that
+    // prints each filament, and carries no mapping to a printer that reports no box, where the tool
+    // numbers decide (OPCP 06, What the Slicer sends).
+    static std::string calibration_filament_mapping(const MachineObject* obj, const std::vector<CalibInfo>& calib_infos);
+
 private:
     static bool process_and_store_3mf(Model* model, const DynamicPrintConfig& full_config, const Calib_Params& params, wxString& error_message);
     static void send_to_print(const CalibInfo &calib_info, wxString& error_message, int flow_ratio_mode = 0); // 0: none  1: coarse  2: fine

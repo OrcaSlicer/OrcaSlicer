@@ -303,7 +303,11 @@ AMSControl::AMSControl(wxWindow *parent, wxWindowID id, const wxPoint &pos, cons
                 obj = dev->get_selected_machine();
             }
 
-            if (info->ams_type == AMSModel::GENERIC_AMS)
+            // An OPCP unit opens the drying window when its manifest gives it a dryer, whatever it looks like.
+            const DevAms* dev_ams    = obj && obj->is_opcp() ? obj->GetFilaSystem()->GetAmsById(info->ams_id) : nullptr;
+            const bool    opcp_dryer = dev_ams && dev_ams->IsSupportRemoteDry(obj);
+
+            if (info->ams_type == AMSModel::GENERIC_AMS && !opcp_dryer)
             {
                 wxPoint img_pos = ClientToScreen(wxPoint(0, 0));
                 wxPoint popup_pos(img_pos.x - m_Humidity_tip_popup.GetSize().GetWidth() + FromDIP(150), img_pos.y - FromDIP(80));
@@ -312,7 +316,7 @@ AMSControl::AMSControl(wxWindow *parent, wxWindowID id, const wxPoint &pos, cons
                 int humidity_value = info->humidity_display_idx;
                 if (humidity_value > 0 && humidity_value <= 5) { m_Humidity_tip_popup.set_humidity_level(humidity_value); }
                 m_Humidity_tip_popup.Popup();
-            } else if (obj && obj->is_support_remote_dry && (info->ams_type == AMSModel::N3F_AMS || info->ams_type == AMSModel::N3S_AMS)){
+            } else if (opcp_dryer || (obj && obj->is_support_remote_dry && (info->ams_type == AMSModel::N3F_AMS || info->ams_type == AMSModel::N3S_AMS))){
                 m_ams_dry_ctr_win->set_ams_id(info->ams_id);
 
                 wxPoint img_pos = ClientToScreen(wxPoint(0, 0));
@@ -847,6 +851,19 @@ int AMSControl::visual_extruder_side(int device_tool_id) const
     return device_tool_id;
 }
 
+// Whether a non-Bambu unit takes the variable-lane card. A unit with no configured slot takes it only
+// on an OPCP printer, where it stays shown so its drying and humidity remain reachable (OPCP 06, Units).
+static bool takes_generic_card(const AMSinfo& info)
+{
+    if (info.ams_type != AMSModel::GENERIC_AMS || (wxGetApp().preset_bundle && wxGetApp().preset_bundle->is_bbl_vendor()))
+        return false;
+    if (!info.cans.empty())
+        return true;
+    DeviceManager* dev = wxGetApp().getDeviceManager();
+    MachineObject* obj = dev ? dev->get_selected_machine() : nullptr;
+    return obj && obj->is_opcp();
+}
+
 void AMSControl::CreateAmsDoubleNozzle(const std::string &series_name, const std::string &printer_type)
 {
     restore_legacy_ams_layout();
@@ -859,9 +876,7 @@ void AMSControl::CreateAmsDoubleNozzle(const std::string &series_name, const std
     // the device tool's display side. Two-tool generic printers mirror the Bambu layout, so the
     // cached display order decides the panel; device tool ids stay unchanged.
     for (auto ams_info = m_ams_info.begin(); ams_info != m_ams_info.end(); ams_info++){
-        if (ams_info->cans.size() == GENERIC_AMS_SLOT_NUM ||
-            (ams_info->ams_type == AMSModel::GENERIC_AMS && !ams_info->cans.empty() &&
-             (!wxGetApp().preset_bundle || !wxGetApp().preset_bundle->is_bbl_vendor()))){
+        if (ams_info->cans.size() == GENERIC_AMS_SLOT_NUM || takes_generic_card(*ams_info)) {
             const bool right = ams_belongs_to_right_panel(*ams_info);
             m_item_ids[right ? MAIN_EXTRUDER_ID : DEPUTY_EXTRUDER_ID].push_back(ams_info->ams_id);
             AddAmsPreview(*ams_info, ams_info->ams_type);
@@ -954,9 +969,7 @@ void AMSControl::CreateAmsSingleNozzle(const std::string &series_name, const std
 
     //add ams data
     for (auto ams_info = m_ams_info.begin(); ams_info != m_ams_info.end(); ams_info++) {
-        if (ams_info->cans.size() == GENERIC_AMS_SLOT_NUM ||
-            (ams_info->ams_type == AMSModel::GENERIC_AMS && !ams_info->cans.empty() &&
-             (!wxGetApp().preset_bundle || !wxGetApp().preset_bundle->is_bbl_vendor()))) {
+        if (ams_info->cans.size() == GENERIC_AMS_SLOT_NUM || takes_generic_card(*ams_info)) {
             m_item_ids[DEPUTY_EXTRUDER_ID].push_back(ams_info->ams_id);
             AddAmsPreview(*ams_info, ams_info->ams_type);
             AddAms(*ams_info, AMSPanelPos::LEFT_PANEL);
@@ -1182,7 +1195,7 @@ void AMSControl::UpdateAms(const std::string   &series_name,
                 if (m_ams_info[i].nozzle_id != ams_info[i].nozzle_id) {
                     fresh = true;
                 }
-                if (m_ams_info[i].cans.size() != ams_info[i].cans.size() ||
+                if (!m_ams_info[i].same_slots(ams_info[i]) ||
                     m_ams_info[i].ams_type != ams_info[i].ams_type) {
                     fresh = true;
                 }
@@ -1981,8 +1994,6 @@ void AMSControl::SetAmsStep(std::string ams_id, std::string canid, AMSPassRoadTy
 
     m_last_ams_id = ams_id;
     m_last_tray_id = canid;
-    int can_index = atoi(canid.c_str());
-
     std::vector<std::string> cur_left_ams;
     std::vector<std::string> cur_right_ams;
 
@@ -2086,6 +2097,8 @@ void AMSControl::SetAmsStep(std::string ams_id, std::string canid, AMSPassRoadTy
     else{
         return;
     }
+    // The loading slot, found by its id.
+    const int can_index = info.can_position(canid);
 
     if (use_multi_nozzle_layout()) {
         const int nozzle_id = std::clamp(ams->get_nozzle_id(), 0, m_total_ext_count - 1);

@@ -121,8 +121,8 @@ constexpr const char* ORCA_PLUGINS_BASE        = "/api/v1/plugins";
 constexpr const char* ORCA_PLUGIN_DOWNLOAD_URL = "/api/v1/plugins/download";
 constexpr const char* ORCA_CLOUD_PRINTER       = "/api/v1/printers";
 
-// OPCP code 87004018: the Cloud has no pre-signed upload host configured, so the
-// client must use the single-request upload route (OPCP 10-cloud-client.md).
+// The Cloud's code 87004018: it has no pre-signed upload host configured, so the
+// client must use the single-request upload route.
 constexpr uint32_t OPCP_PRINT_JOB_UPLOAD_NOT_CONFIGURED = 2264940568u;
 
 // /start accepts a 1-160 character filename.

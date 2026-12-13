@@ -7,6 +7,7 @@
 #include "../../Utils/NetworkAgent.hpp"
 #include "../../Utils/PrinterCommLogger.hpp"
 #include "../BitmapCache.hpp"
+#include "OpcpFileTunnel.hpp"
 
 #include <algorithm>
 #include <boost/algorithm/hex.hpp>
@@ -35,6 +36,7 @@
 #include <utility>
 #include <ctime>
 #include <openssl/md5.h>
+#include <atomic>
 #include <memory>
 #include <wx/log.h>
 #include <ios>
@@ -85,6 +87,19 @@ wxDEFINE_EVENT(EVT_UPLOAD_CHANGED, wxCommandEvent);
 wxDEFINE_EVENT(EVT_FILE_CALLBACK, wxCommandEvent);
 
 static wxBitmap default_thumbnail;
+// The picture of a file without one of its own on an OPCP printer: printer_file carries the Bambu Lab logo.
+static wxBitmap neutral_thumbnail;
+// The picture of a directory of an OPCP printer's model listing.
+static wxBitmap folder_thumbnail;
+
+static wxBitmap load_placeholder(std::string const &name)
+{
+    wxBitmap bitmap = *Slic3r::GUI::BitmapCache().load_svg(name, 0, 0);
+#ifdef __APPLE__
+    bitmap = wxBitmap(bitmap.ConvertToImage(), -1, 1);
+#endif
+    return bitmap;
+}
 
 static std::map<int, std::string> error_messages = {
      {PrinterFileSystem::ERROR_PIPE, L("Reconnecting the printer, the operation cannot be completed immediately, please try again later.")},
@@ -117,10 +132,9 @@ PrinterFileSystem::PrinterFileSystem()
     : BambuLib(StaticBambuLib::get(this))
 {
     if (!default_thumbnail.IsOk()) {
-        default_thumbnail = *Slic3r::GUI::BitmapCache().load_svg("printer_file", 0, 0);
-#ifdef __APPLE__
-        default_thumbnail = wxBitmap(default_thumbnail.ConvertToImage(), -1, 1);
-#endif
+        default_thumbnail = load_placeholder("printer_file");
+        neutral_thumbnail = load_placeholder("printer_file_neutral");
+        folder_thumbnail  = load_placeholder("printer_folder");
     }
     m_session.owner = this;
 #ifdef PRINTER_FILE_SYSTEM_TEST
@@ -202,7 +216,15 @@ void PrinterFileSystem::ListAllFiles()
         req["storage"] = m_file_storage;
     req["api_version"] = 2;
     req["notify"] = "DETAIL";
-    SendRequest<FileList>(LIST_INFO, req, [type = m_file_type](json const& resp, FileList & list, auto) -> int {
+    // An OPCP printer lists one directory of its models at a time.
+    const std::string directory = m_opcp && m_file_type == F_MODEL ? m_directory : std::string();
+    if (!directory.empty())
+        req["path"] = directory;
+    // Whether the printer left files out of the list, which only an OPCP printer's answer says.
+    auto truncated = std::make_shared<std::atomic<bool>>(false);
+    SendRequest<FileList>(LIST_INFO, req, [type = m_file_type, truncated](json const& resp, FileList & list, auto) -> int {
+        const auto truncated_it = resp.find("truncated");
+        truncated->store(truncated_it != resp.end() && truncated_it->is_boolean() && truncated_it->get<bool>());
         json files = resp["file_lists"];
         for (auto& f : files) {
             std::string     name = f["name"];
@@ -212,13 +234,15 @@ void PrinterFileSystem::ListAllFiles()
             if (type > F_TIMELAPSE && path.empty()) // Fix old printer that always return timelapses
                 return FILE_TYPE_ERR;
             File            ff   = {name, path, time, size, 0};
+            ff.is_dir            = f.value("is_dir", false);
             list.push_back(ff);
         }
         return 0;
-    }, [this, type = m_file_type](int result, FileList list) {
+    }, [this, type = m_file_type, truncated, directory](int result, FileList list) {
         if (result != 0) {
             m_last_error = result;
             m_status = Status::Failed;
+            m_list_truncated = false;
             m_file_list.clear();
             BuildGroups();
             UpdateGroupSelect();
@@ -226,11 +250,17 @@ void PrinterFileSystem::ListAllFiles()
             SendChangedEvent(EVT_FILE_CHANGED);
             return 0;
         }
-        if (type != m_file_type)
+        // A list of another type, or of a directory left since, is stale.
+        if (type != m_file_type || directory != (m_opcp && m_file_type == F_MODEL ? m_directory : std::string()))
             return 0;
+        m_list_truncated = truncated->load();
         m_file_list.swap(list);
-        for (auto & file : m_file_list)
-            file.thumbnail = default_thumbnail;
+        for (auto & file : m_file_list) {
+            file.thumbnail = file.is_dir ? folder_thumbnail : m_opcp ? neutral_thumbnail : default_thumbnail;
+            // A directory has no picture or metadata to ask for.
+            if (file.is_dir)
+                file.flags |= FF_THUMNAIL;
+        }
         std::sort(m_file_list.begin(), m_file_list.end());
         auto iter1 = m_file_list.begin();
         auto end1  = m_file_list.end();
@@ -265,6 +295,35 @@ void PrinterFileSystem::ListAllFiles()
             DownloadNextFile();
         return 0;
     });
+}
+
+void PrinterFileSystem::EnterDirectory(std::string const &path)
+{
+    if (m_directory == path)
+        return;
+    m_directory = path;
+    SelectAll(false);
+    m_file_list.clear();
+    m_list_truncated = false;
+    m_lock_start = m_lock_end = 0;
+    BuildGroups();
+    UpdateGroupSelect();
+    SendChangedEvent(EVT_FILE_CHANGED);
+    if (m_session.tunnel == nullptr || m_file_type != F_MODEL)
+        return;
+    m_status = Status::ListSyncing;
+    SendChangedEvent(EVT_STATUS_CHANGED, m_status);
+}
+
+std::string PrinterFileSystem::ParentDirectory(std::string const &path)
+{
+    const auto slash = path.find_last_of('/');
+    return slash == std::string::npos ? std::string() : path.substr(0, slash);
+}
+
+std::string PrinterFileSystem::JoinPath(std::string const &directory, std::string const &name)
+{
+    return directory.empty() ? name : directory + "/" + name;
 }
 
 void PrinterFileSystem::DeleteFiles(size_t index)
@@ -494,7 +553,7 @@ void PrinterFileSystem::DownloadCheckFiles(std::string const &path)
 {
     for (size_t i = 0; i < m_file_list.size(); ++i) {
         auto &file = m_file_list[i];
-        if ((file.flags & FF_DOWNLOAD) != 0 && file.download) continue;
+        if (((file.flags & FF_DOWNLOAD) != 0 && file.download) || file.is_dir) continue;
         auto path2 = boost::filesystem::path(path) / file.name;
         boost::system::error_code ec;
         if (boost::filesystem::file_size(path2, ec) == file.size) {
@@ -595,6 +654,11 @@ int PrinterFileSystem::File::DownloadProgress() const { return download ? downlo
 
 std::string PrinterFileSystem::File::Title() const { return Metadata("Title", ""); }
 
+bool PrinterFileSystem::IsOpcpPrintableName(std::string const &name)
+{
+    return boost::algorithm::iends_with(name, ".gcode") || boost::algorithm::iends_with(name, ".gcode.3mf");
+}
+
 std::string PrinterFileSystem::File::Metadata(std::string const &key, std::string const &dflt) const
 {
     auto iter = metadata.find(key);
@@ -644,6 +708,9 @@ void PrinterFileSystem::ToggleSelect(size_t index)
             m_group_flags[index] &= ~FF_SELECT;
         }
     } else if (index < m_file_list.size()) {
+        // A directory is opened, never selected for a batch delete or download.
+        if (m_file_list[index].is_dir)
+            return;
         m_file_list[index].flags ^= FF_SELECT;
         if (m_file_list[index].flags & FF_SELECT)
             ++m_select_count;
@@ -656,8 +723,12 @@ void PrinterFileSystem::ToggleSelect(size_t index)
 void PrinterFileSystem::SelectAll(bool select)
 {
     if (select) {
-        for (auto &f : m_file_list) f.flags |= FF_SELECT;
-        m_select_count = m_file_list.size();
+        m_select_count = 0;
+        for (auto &f : m_file_list)
+            if (!f.is_dir) {
+                f.flags |= FF_SELECT;
+                ++m_select_count;
+            }
         for (auto &s : m_group_flags) s |= FF_SELECT;
     } else {
         for (auto &f : m_file_list) f.flags &= ~FF_SELECT;
@@ -723,6 +794,8 @@ void PrinterFileSystem::Retry()
 
 void PrinterFileSystem::SetUrl(std::string const &url)
 {
+    if (url.size() >= 2)
+        m_opcp = Slic3r::GUI::OpcpFileTunnel::is_url(url);
     boost::unique_lock l(m_mutex);
     m_messages.push_back(url);
     m_cond.notify_all();
@@ -1025,6 +1098,21 @@ bool PrinterFileSystem::ParseThumbnail(File &file, std::istream &is)
     return true;
 }
 
+// The metadata an OPCP printer gives for a G-code file, in the fields of `files.metadata`
+// (OpcpFileTunnel), with the file's own picture.
+bool PrinterFileSystem::ParseMetadata(File &file)
+{
+    const json meta = json::parse(file.local_path, nullptr, false);
+    if (!meta.is_object())
+        return false;
+    if (const long time = meta.value("estimated_time", 0L); time > 0)
+        file.metadata.emplace("Time", durationString(time));
+    if (const double weight = meta.value("filament_weight_total", 0.0); weight > 0)
+        file.metadata.emplace("Weight", std::to_string(int(round(weight))) + 'g');
+    file.metadata.emplace("Thumbnail", "thumbnail");
+    return true;
+}
+
 void PrinterFileSystem::UpdateFocusThumbnail2(std::shared_ptr<std::vector<File>> files, int type)
 {
     json req;
@@ -1104,7 +1192,10 @@ void PrinterFileSystem::UpdateFocusThumbnail2(std::shared_ptr<std::vector<File>>
                     file.local_path = iter->local_path + std::string((char *) data, size);
                 else
                     file.local_path = std::string((char *) data, size);
-                ParseThumbnail(file);
+                if (mimetype == "application/json")
+                    ParseMetadata(file);
+                else
+                    ParseThumbnail(file);
             } else {
                 if (mimetype.empty()) {
                     if (subpath.empty()) subpath = thumbnail;
@@ -1612,7 +1703,7 @@ void PrinterFileSystem::RecvMessageThread()
             PRINTER_COMM_LOG(Slic3r::PrinterCommLogger::instance().log_event("tunnel", "request",
                                                    Slic3r::PrinterCommLogger::body_for_log(msg, 65536)));
             l.unlock();
-            int n = Bambu_SendMessage(m_session.tunnel, CTRL_TYPE, msg.c_str(), msg.length());
+            int n = m_session.lib->Bambu_SendMessage(m_session.tunnel, CTRL_TYPE, msg.c_str(), msg.length());
             l.lock();
             if (n == 0)
                 m_messages.pop_front();
@@ -1622,7 +1713,7 @@ void PrinterFileSystem::RecvMessageThread()
             }
         }
         l.unlock();
-        int n = Bambu_ReadSample(m_session.tunnel, &sample);
+        int n = m_session.lib->Bambu_ReadSample(m_session.tunnel, &sample);
         l.lock();
         if (n == 0) {
             HandleResponse(l, sample);
@@ -1721,8 +1812,8 @@ void PrinterFileSystem::Reconnect(boost::unique_lock<boost::mutex> &l, int resul
         m_session.tunnel = nullptr;
         wxLogMessage("PrinterFileSystem::Reconnect close %d", result);
         l.unlock();
-        Bambu_Close(tunnel);
-        Bambu_Destroy(tunnel);
+        m_session.lib->Bambu_Close(tunnel);
+        m_session.lib->Bambu_Destroy(tunnel);
         l.lock();
     }
     if (m_session.owner == nullptr)
@@ -1768,14 +1859,15 @@ void PrinterFileSystem::Reconnect(boost::unique_lock<boost::mutex> &l, int resul
             m_status = Status::Connecting;
             wxLogMessage("PrinterFileSystem::Reconnect Connecting");
             SendChangedEvent(EVT_STATUS_CHANGED, m_status);
+            BambuLib const &lib = Slic3r::GUI::OpcpFileTunnel::is_url(url) ? Slic3r::GUI::OpcpFileTunnel::library() : *this;
             Bambu_Tunnel tunnel = nullptr;
-            int ret = Bambu_Create(&tunnel, url.c_str());
+            int ret = lib.Bambu_Create(&tunnel, url.c_str());
             PRINTER_COMM_LOG(Slic3r::PrinterCommLogger::instance().log_event(
                 "tunnel", "create", {{"url", Slic3r::PrinterCommLogger::redact_url(url)}, {"rc", ret}}));
             if (ret == 0) {
 
-                Bambu_SetLogger(tunnel, DumpLog, this);
-                ret = Bambu_Open(tunnel);
+                lib.Bambu_SetLogger(tunnel, DumpLog, this);
+                ret = lib.Bambu_Open(tunnel);
                 PRINTER_COMM_LOG(Slic3r::PrinterCommLogger::instance().log_event("tunnel", "open", {{"rc", ret}}));
             }
 
@@ -1784,7 +1876,7 @@ void PrinterFileSystem::Reconnect(boost::unique_lock<boost::mutex> &l, int resul
                 auto                             start_time = boost::posix_time::microsec_clock::universal_time();
                 boost::posix_time::time_duration timeout    = boost::posix_time::seconds(3);
                 do{
-                    ret = Bambu_StartStreamEx ? Bambu_StartStreamEx(tunnel, CTRL_TYPE) : Bambu_StartStream(tunnel, false);
+                    ret = lib.Bambu_StartStreamEx ? lib.Bambu_StartStreamEx(tunnel, CTRL_TYPE) : lib.Bambu_StartStream(tunnel, false);
                     if (ret == Bambu_would_block)
                         boost::this_thread::sleep(boost::posix_time::milliseconds(100));
 
@@ -1799,6 +1891,7 @@ void PrinterFileSystem::Reconnect(boost::unique_lock<boost::mutex> &l, int resul
             l.lock();
             if (ret == 0) {
                 m_session.tunnel = tunnel;
+                m_session.lib = &lib;
                 wxLogMessage("PrinterFileSystem::Reconnect Connected");
                 break;
             } else if (ret == 1) {
@@ -1806,8 +1899,8 @@ void PrinterFileSystem::Reconnect(boost::unique_lock<boost::mutex> &l, int resul
                 ret = ERROR_RES_BUSY;
             }
             if (tunnel) {
-                Bambu_Close(tunnel);
-                Bambu_Destroy(tunnel);
+                lib.Bambu_Close(tunnel);
+                lib.Bambu_Destroy(tunnel);
             }
             m_last_error = ret;
         }

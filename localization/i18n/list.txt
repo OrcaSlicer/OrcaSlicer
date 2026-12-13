@@ -148,6 +148,7 @@ src/slic3r/GUI/EditGCodeDialog.cpp
 src/slic3r/GUI/Field.cpp
 src/slic3r/GUI/Field.hpp
 src/slic3r/GUI/GCodeViewer.cpp
+src/slic3r/GUI/GcodeConsoleDialog.cpp
 src/slic3r/GUI/GLCanvas3D.cpp
 src/slic3r/GUI/Calibration.cpp
 src/slic3r/GUI/CameraPopup.cpp
@@ -182,7 +183,6 @@ src/slic3r/GUI/RecordingIndicator.cpp
 src/slic3r/GUI/RunScriptPanel.cpp
 src/slic3r/GUI/MediaPlayCtrl.cpp
 src/slic3r/GUI/MediaFilePanel.cpp
-src/slic3r/GUI/OrcaFilesPanel.cpp
 src/slic3r/GUI/ImageGrid.cpp
 src/slic3r/GUI/Widgets/ImageSwitchButton.cpp
 src/slic3r/GUI/Printer/PrinterFileSystem.cpp

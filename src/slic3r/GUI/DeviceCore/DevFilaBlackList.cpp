@@ -15,6 +15,7 @@
 
 #include "DevFilaBlackList.h"
 #include "slic3r/Utils/NetworkAgent.hpp"
+#include "slic3r/Utils/NetworkAgentFactory.hpp"
 #include "slic3r/GUI/DeviceManager.hpp"
 #include "DevFilaSystem.h"
 #include "DevManager.h"
@@ -339,15 +340,11 @@ void check_filaments_printable(const DevFilaBlacklist::CheckFilamentInfo& check_
     ConfigOptionInts* physical_extruder_map_op = dynamic_cast<ConfigOptionInts*>(printer_preset->config.option("physical_extruder_map"));
     if (!physical_extruder_map_op) { return; }
 
-    std::vector<int> physical_extruder_maps = physical_extruder_map_op->values;
-    int obj_extruder_id = obj->get_extruder_id_by_ams_id(std::to_string(check_info.ams_id));
-    int extruder_idx = obj_extruder_id;
-    for (int index = 0; index < physical_extruder_maps.size(); ++index) {
-        if (physical_extruder_maps[index] == obj_extruder_id) {
-            extruder_idx = index;
-            break;
-        }
-    }
+    const std::optional<int> preset_extruder = DevFilaBlacklist::preset_extruder_index(
+        obj->effective_printer_agent_id(), physical_extruder_map_op->values,
+        obj->get_extruder_id_by_ams_id(std::to_string(check_info.ams_id)));
+    if (!preset_extruder) { return; }
+    const int extruder_idx = *preset_extruder;
 
     PresetBundle* preset_bundle = GUI::wxGetApp().preset_bundle;
     std::optional<FilamentBaseInfo> filament_info = preset_bundle->get_filament_by_filament_id(check_info.fila_id, printer_preset->name);
@@ -401,6 +398,17 @@ void check_filaments_printable(const DevFilaBlacklist::CheckFilamentInfo& check_
             : wxString::Format(_L("There may be print quality issues when printing '%s' with %s extruder. Use with caution."), fila_name, extruder_name);
         result.action_items[item.action].push_back(item);
     }
+}
+
+std::optional<int> DevFilaBlacklist::preset_extruder_index(const std::string& agent_id, const std::vector<int>& physical_extruder_map, int tool)
+{
+    if (!agent_id.empty() && agent_id != BBL_PRINTER_AGENT_ID)
+        return std::nullopt;
+    const auto it    = std::find(physical_extruder_map.begin(), physical_extruder_map.end(), tool);
+    const int  index = it != physical_extruder_map.end() ? int(it - physical_extruder_map.begin()) : tool;
+    if (index < 0 || index >= int(physical_extruder_map.size()))
+        return std::nullopt;
+    return index;
 }
 
 DevFilaBlacklist::CheckResult DevFilaBlacklist::check_filaments_in_blacklist(const CheckFilamentInfo& info)

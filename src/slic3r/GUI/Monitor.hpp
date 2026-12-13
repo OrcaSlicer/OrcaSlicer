@@ -58,7 +58,7 @@ namespace Slic3r {
 class IPrinterAgent;
 namespace GUI {
 
-class StoragePanel;
+class MediaFilePanel;
 class PrinterWebView;
 class SidebarPrinterWebView;
 class SidebarAdminWebView;
@@ -88,7 +88,7 @@ private:
     wxSizer*        m_main_sizer{ nullptr };
 
     StatusPanel*        m_status_info_panel{ nullptr };
-    StoragePanel*       m_storage_panel{ nullptr };
+    MediaFilePanel*     m_media_file_panel{ nullptr };
     UpgradePanel*       m_upgrade_panel{ nullptr };
     HMSPanel*           m_hms_panel{ nullptr };
     LazyPage<SidebarPrinterWebView>* m_web_page{ nullptr };
