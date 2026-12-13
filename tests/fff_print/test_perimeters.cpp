@@ -26,6 +26,7 @@
 #include "libslic3r/Polygon.hpp"
 #include "libslic3r/Polyline.hpp"
 #include <limits>
+#include <map>
 #include <string>
 #include <utility>
 #include <vector>
@@ -2093,4 +2094,104 @@ TEST_CASE("Changing the brim updates the wall order of the first layer", "[Perim
     // The change does turn the first layer around.
     REQUIRE(before != fresh);
     CHECK(after == fresh);
+}
+
+namespace {
+// Wall length in mm on the layer at z = 10, keyed by the outer wall filament of the region holding the loops.
+std::map<int, double> wall_lengths_by_filament(const Print &print)
+{
+    std::map<int, double> lengths;
+    const PrintObject &object = *print.objects().front();
+    const auto it = std::find_if(object.layers().begin(), object.layers().end(), [](const Layer *l) { return l->slice_z > 10.; });
+    REQUIRE(it != object.layers().end());
+    for (const LayerRegion *region : (*it)->regions())
+        for (const ExtrusionEntity *entity : region->perimeters.flatten().entities)
+            lengths[region->region().config().outer_wall_filament_id.value] += unscaled<double>(entity->length());
+    return lengths;
+}
+
+// A modifier box of the given size with its minimum corner at `position`, overriding the wall loops and the infill density.
+ModelVolume &add_wall_modifier(ModelObject &object, double size, const Vec3f &position)
+{
+    TriangleMesh box = cube(size);
+    box.translate(position.x(), position.y(), position.z());
+    ModelVolume &modifier = *object.add_volume(std::move(box), ModelVolumeType::PARAMETER_MODIFIER);
+    modifier.config.set_key_value("wall_loops", new ConfigOptionInt(4));
+    modifier.config.set_key_value("sparse_infill_density", new ConfigOptionPercent(50));
+    return modifier;
+}
+
+void apply_and_process(Print &print, const Model &model, const DynamicPrintConfig &config)
+{
+    print.apply(model, config);
+    print.set_status_silent();
+    print.process();
+}
+} // namespace
+
+TEST_CASE("A seamless interior modifier gets no walls at its boundary", "[Perimeters][SeamlessModifier]")
+{
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({{"layer_height", "0.2"}, {"initial_layer_print_height", "0.2"}, {"wall_loops", "2"}});
+    Model        model;
+    ModelObject &object = *model.add_object();
+    object.add_volume(cube(20));
+    object.add_instance();
+
+    Print plain;
+    object.ensure_on_bed();
+    apply_and_process(plain, model, config);
+    const double plain_length = wall_lengths_by_filament(plain).at(1);
+
+    ModelVolume &modifier = add_wall_modifier(object, 10., Vec3f(5.f, 5.f, 5.f));
+    Print        print;
+    apply_and_process(print, model, config);
+    REQUIRE(wall_lengths_by_filament(print).at(1) > plain_length + 40.);
+
+    // Set on the already sliced print, so the regions have to be rebuilt.
+    modifier.config.set_key_value("seamless_modifier_boundary", new ConfigOptionBool(true));
+    apply_and_process(print, model, config);
+    CHECK_THAT(wall_lengths_by_filament(print).at(1), Catch::Matchers::WithinAbs(plain_length, 0.5));
+}
+
+TEST_CASE("A seamless modifier across two parts leaves the walls of both unchanged", "[Perimeters][SeamlessModifier]")
+{
+    DynamicPrintConfig config = multifilament_config(2, {{"layer_height", "0.2"}, {"initial_layer_print_height", "0.2"}, {"wall_loops", "2"}});
+    Model        model;
+    ModelObject &object = *model.add_object();
+    object.add_volume(cube(20))->config.set_key_value("extruder", new ConfigOptionInt(1));
+    TriangleMesh right = cube(20);
+    right.translate(20.f, 0.f, 0.f);
+    object.add_volume(std::move(right))->config.set_key_value("extruder", new ConfigOptionInt(2));
+    object.add_instance();
+    object.ensure_on_bed();
+
+    Print plain;
+    apply_and_process(plain, model, config);
+    const std::map<int, double> plain_lengths = wall_lengths_by_filament(plain);
+    REQUIRE(plain_lengths.size() == 2);
+
+    SECTION("flag on the modifier")
+    {
+        // With its own filament the two halves of the modifier have equal settings.
+        const int    modifier_filament = GENERATE(0, 1);
+        CAPTURE(modifier_filament);
+        ModelVolume &modifier = add_wall_modifier(object, 10., Vec3f(15.f, 5.f, 5.f));
+        modifier.config.set_key_value("seamless_modifier_boundary", new ConfigOptionBool(true));
+        if (modifier_filament > 0)
+            modifier.config.set_key_value("extruder", new ConfigOptionInt(modifier_filament));
+    }
+    SECTION("flag in the print profile")
+    {
+        config.set_key_value("seamless_modifier_boundary", new ConfigOptionBool(true));
+    }
+
+    Print print;
+    apply_and_process(print, model, config);
+    const std::map<int, double> lengths = wall_lengths_by_filament(print);
+    REQUIRE(lengths.size() == 2);
+    for (const auto &[filament, length] : plain_lengths) {
+        CAPTURE(filament);
+        CHECK_THAT(lengths.at(filament), Catch::Matchers::WithinAbs(length, 0.5));
+    }
 }
