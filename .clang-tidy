@@ -27,8 +27,7 @@ CheckOptions:
   # clipper_z.hpp, which configure it first, and Boost.Polygon's headers only
   # work through boost/polygon/polygon.hpp or voronoi.hpp. Clipper2's headers
   # are included through clipper2/clipper.h, or clipper2_z.hpp, which defines
-  # USINGZ first. minilzo's config
-  # headers are internal to minilzo.h.
+  # USINGZ first.
   # The boost/process headers are only included through Utils/BoostProcessCompat.hpp.
   # FFmpeg's C headers are left alone because they are only included inside
   # extern "C", which an inserted include would miss. OS-specific headers (GLib,
@@ -80,5 +79,4 @@ CheckOptions:
     mcut[/\\]platform\.h;
     boost[/\\]polygon[/\\].*;
     clipper2[/\\]clipper\.(core|engine|offset|minkowski|rectclip|export|triangulation|version)\.h;
-    lzo(conf|defs)\.h;
     boost[/\\]process[/\\].*

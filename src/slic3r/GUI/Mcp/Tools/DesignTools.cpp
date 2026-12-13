@@ -153,6 +153,7 @@ json with_code(json details)
 
 const char* feature_type_name(CadFeatureType t)
 {
+    CAD_EVERY_FEATURE_TYPE_BEGIN
     switch (t) {
         case CadFeatureType::Sketch:  return "Sketch";
         case CadFeatureType::Sketch3D: return "Sketch3D";
@@ -195,6 +196,7 @@ const char* feature_type_name(CadFeatureType t)
         case CadFeatureType::SmUnfold:         return "SheetUnfold";
         case CadFeatureType::SmRefold:         return "SheetRefold";
     }
+    CAD_EVERY_FEATURE_TYPE_END
     return "Unknown";
 }
 

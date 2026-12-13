@@ -75,6 +75,7 @@ json feature_card(const CadFeature& f, const Vec3d& origin)
     auto num  = [&](const char* k, double v, double lo, double hi) { edit(k, v); ranges[k] = json::array({lo, hi}); };
     auto ref  = [&](const char* k, json v) { refs[k] = std::move(v); };
     using T = CadFeatureType;
+    CAD_EVERY_FEATURE_TYPE_BEGIN
     switch (f.type) {
     case T::Sketch:
         if (!f.imported_regions.empty()) {
@@ -386,6 +387,7 @@ json feature_card(const CadFeature& f, const Vec3d& origin)
     case T::Import:
         break;
     }
+    CAD_EVERY_FEATURE_TYPE_END
     json expr = json::object();
     for (const auto& [field, e] : f.expr) expr[field] = e;
     return json{{"params", std::move(params)}, {"editable", std::move(editable)}, {"ranges", std::move(ranges)},
@@ -864,6 +866,7 @@ std::string feature_label(const CadDocument& doc, int index)
 std::vector<std::string> ref_names(CadFeatureType t)
 {
     using T = CadFeatureType;
+    CAD_EVERY_FEATURE_TYPE_BEGIN
     switch (t) {
     case T::Revolve:        return {"revolve_axis_entity", "target_body"};
     case T::SurfaceRevolve: return {"revolve_axis_entity"};
@@ -895,8 +898,13 @@ std::vector<std::string> ref_names(CadFeatureType t)
     case T::Transform:
     case T::ThickenSurface:
     case T::SurfaceOffset:  return {"target_body"};
+    case T::Sketch: case T::Extrude: case T::Import: case T::Project:
+    case T::SurfaceExtrude: case T::SurfaceFill: case T::Sketch3D: case T::SmRule:
+    case T::SmBase: case T::SmEdgeFlange: case T::SmContourFlange: case T::SmHem:
+    case T::SmUnfold: case T::SmRefold:
     default:                return {};
     }
+    CAD_EVERY_FEATURE_TYPE_END
 }
 
 // Reads the values of feature_edit's refs for features[index] of `doc`, whose body indices and face and edge ids
