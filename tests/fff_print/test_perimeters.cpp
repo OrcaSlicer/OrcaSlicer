@@ -2018,7 +2018,7 @@ TEST_CASE("Thin bridge cuts interpolate the widened inner wall at the cut positi
     Print print;
     Model model;
     init_print({block}, print, model, config);
-    PrintObject &object = *print.objects().front();
+    PrintObject &object = *print.get_object(0);
     object.slice();
     REQUIRE(object.layers().size() > 2);
     Layer &layer = *object.get_layer(2);
@@ -2045,4 +2045,62 @@ TEST_CASE("Thin bridge cuts interpolate the widened inner wall at the cut positi
         ++cuts;
     }
     CHECK(cuts == 2);
+}
+
+TEST_CASE("Thin bridge overhang classification uses the unadjusted centerline", "[Perimeters][OverhangOverlap][Regression]")
+{
+    DynamicPrintConfig config = overhang_overlap_config(/*thick_bridges=*/false);
+    const double layer_height = config.opt_float("layer_height");
+    // Shift 0.765 mm per layer in +Y: the native first inner wall sits ~0.18 mm
+    // past the lower slice (inside the 0.20 mm half-nozzle bridge cutoff), while
+    // 20% overlap pushes the widened centerline past 0.20 mm.
+    const TriangleMesh block = sheared_block(make_cube(20., 6., 1.2), 0., 0.765 / layer_height);
+    Print original, adjusted;
+    init_and_process_print({block}, original, config);
+    config.set_deserialize_strict("overhang_wall_overlap", "20%");
+    init_and_process_print({block}, adjusted, config);
+
+    const Layer &before_layer = *original.objects().front()->get_layer(2);
+    const Layer &after_layer  = *adjusted.objects().front()->get_layer(2);
+    const ExtrusionLoop &before = first_inner_loop(before_layer);
+    const ExtrusionLoop &after  = first_inner_loop(after_layer);
+    const auto has_overhang_role = [](const ExtrusionLoop &loop) {
+        return std::any_of(loop.paths.begin(), loop.paths.end(),
+                           [](const ExtrusionPath &p) { return p.role() == erOverhangPerimeter; });
+    };
+    REQUIRE_FALSE(has_overhang_role(before));
+    CHECK_FALSE(has_overhang_role(after));
+
+    const coord_t center_x = get_extents(before_layer.lslices).center().x();
+    const WallSample s0 = sample_top(before, center_x);
+    const WallSample s1 = sample_top(after, center_x);
+    const LayerRegion &region = *before_layer.regions().front();
+    const double extra = 0.2 * std::min(region.flow(frExternalPerimeter).spacing(), region.flow(frPerimeter).spacing());
+    CHECK_THAT(s1.width - s0.width, Catch::Matchers::WithinAbs(extra, 0.001));
+}
+
+TEST_CASE("Low activation threshold applies overlap on shallow overhangs with precise outer wall", "[Perimeters][OverhangOverlap][Regression]")
+{
+    DynamicPrintConfig config = overhang_overlap_config();
+    const double layer_height = config.opt_float("layer_height");
+    // The 0.035 mm shift is less than the precise-wall inset (~0.043 mm).
+    // The unsupported fraction is 0.5 - (0.21 - 0.035) / 0.377, about 3.6%.
+    const TriangleMesh block = sheared_block(make_cube(20., 6., 1.2), 0., 0.035 / layer_height);
+    config.set_deserialize_strict({
+        {"precise_outer_wall", true},
+        {"resolution", 0.005}, // Below 2% of the 0.34 mm minimum bead, so the island check runs.
+        {"overhang_wall_overlap_start", "2%"},
+        {"overhang_wall_overlap_full", "15%"},
+    });
+    Print original, adjusted;
+    init_and_process_print({block}, original, config);
+    config.set_deserialize_strict("overhang_wall_overlap", "20%");
+    init_and_process_print({block}, adjusted, config);
+
+    const Layer &before_layer = *original.objects().front()->get_layer(2);
+    const Layer &after_layer  = *adjusted.objects().front()->get_layer(2);
+    const coord_t center_x = get_extents(before_layer.lslices).center().x();
+    const WallSample before = sample_top(first_inner_loop(before_layer), center_x);
+    const WallSample after  = sample_top(first_inner_loop(after_layer), center_x);
+    CHECK(after.width > before.width + 0.005);
 }

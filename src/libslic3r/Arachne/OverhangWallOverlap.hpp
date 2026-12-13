@@ -26,16 +26,21 @@ public:
 
     struct ClippedWall {
         VariableWidthLines ordinary;
+        VariableWidthLines bridges;
+        // Bridge endpoints mark cuts where they meet ordinary spans. They may
+        // also include the loop seam when it lies inside a bridge.
         std::unordered_set<Point, PointHash> bridge_ends;
+        bool taper_bridges = true;
     };
 
     // All islands in one perimeter pass share the same read-only support index.
     OverhangWallOverlap(const std::vector<VariableWidthLines> &walls, const AABBTreeLines::LinesDistancer<Line> &support,
                         const Params &params);
 
-    // When thick bridges split a wall, adjust only its ordinary pieces using
-    // the profile of the entire wall. Keep their shared bridge ends fixed.
-    // Return true only when the output contains an actual width increase.
+    // When bridge cuts split a wall, adjust its clipped pieces (>= 2 junctions
+    // each) using the profile of the entire wall. With taper_bridges enabled,
+    // keep bridge_ends fixed and leave clipped->bridges untouched. Return true
+    // only when the output contains an actual width increase.
     bool apply(ExtrusionLine &wall, ClippedWall *clipped = nullptr) const;
 
 private:

@@ -325,18 +325,9 @@ static ExtrusionEntityCollection traverse_loops(const PerimeterGenerator &perime
     return out;
 }
 
-static ClipperZUtils::ZPaths clip_extrusion(const ClipperZUtils::ZPath& subject, const ClipperZUtils::ZPaths& clip, ClipType clipType,
-                                          bool widened = false)
+static ClipperZUtils::ZPaths clip_extrusion(const ClipperZUtils::ZPath& subject, const ClipperZUtils::ZPaths& clip, ClipType clipType)
 {
-    // Z stores the width. Only the XY projection gives the position along a
-    // short widening ramp, including at a coincident vertex of the clip.
-    auto width_at_cut = [](const ClipperZUtils::ZPoint &start, const ClipperZUtils::ZPoint &end, const ClipperZUtils::ZPoint &pt) {
-        const Vec2d edge = to_2d(end - start).cast<double>();
-        const double length_sqr = edge.squaredNorm();
-        const double t = length_sqr > 0. ? std::clamp(to_2d(pt - start).cast<double>().dot(edge) / length_sqr, 0., 1.) : 0.;
-        return start.z() + coord_t(std::lround((end.z() - start.z()) * t));
-    };
-    auto zfill = [widened, width_at_cut](const ClipperZUtils::ZPoint& e1bot, const ClipperZUtils::ZPoint& e1top, const ClipperZUtils::ZPoint& e2bot,
+    auto zfill = [](const ClipperZUtils::ZPoint& e1bot, const ClipperZUtils::ZPoint& e1top, const ClipperZUtils::ZPoint& e2bot,
         const ClipperZUtils::ZPoint& e2top, ClipperZUtils::ZPoint& pt) {
             ClipperZUtils::ZPoint start = e1bot;
             ClipperZUtils::ZPoint end = e1top;
@@ -348,12 +339,7 @@ static ClipperZUtils::ZPaths clip_extrusion(const ClipperZUtils::ZPath& subject,
 
             assert(start.z() >= 0 && end.z() >= 0);
 
-            if (widened) {
-                pt.z() = width_at_cut(start, end, pt);
-                return;
-            }
-
-            // Keep the existing conversion for unadjusted paths, including thick bridges.
+            // Interpolate extrusion line width.
             double length_sqr = (end - start).cast<double>().squaredNorm();
             double dist_sqr = (pt - start).cast<double>().squaredNorm();
             double t = std::sqrt(dist_sqr / length_sqr);
@@ -370,8 +356,7 @@ static ClipperZUtils::ZPaths clip_extrusion(const ClipperZUtils::ZPath& subject,
         for (ClipperZUtils::ZPoint& c_pt : path)
             if (c_pt.z() == 0) {
                 // Now we must find the corresponding line on with this point is located and compute line width (Z coordinate).
-                // A short widened ramp may consist of just one segment.
-                if (subject.size() < 2 || (!widened && subject.size() == 2))
+                if (subject.size() <= 2)
                     continue;
 
                 const Point pt(c_pt.x(), c_pt.y());
@@ -393,10 +378,6 @@ static ClipperZUtils::ZPaths clip_extrusion(const ClipperZUtils::ZPath& subject,
                 assert(dist_sqr_min <= SCALED_EPSILON);
                 assert(std::next(it_min) != subject.end());
 
-                if (widened) {
-                    c_pt.z() = width_at_cut(*it_min, *std::next(it_min), c_pt);
-                    continue;
-                }
                 const Point  pt_a(it_min->x(), it_min->y());
                 const Point  pt_b(std::next(it_min)->x(), std::next(it_min)->y());
                 const double line_len = (pt_b - pt_a).cast<double>().norm();
@@ -423,38 +404,29 @@ static double clipper_z_path_length(const ClipperZUtils::ZPath &path)
     return len;
 }
 
-static void append_supported_wall(ExtrusionPaths &paths, const ClipperZUtils::ZPaths &supported, const ClipperZUtils::ZPaths &bridges,
-                                  Arachne::ExtrusionLine &wall, const Arachne::OverhangWallOverlap &overlap, const Flow &flow)
+static Arachne::OverhangWallOverlap::ClippedWall build_overlap_clipped_wall(
+    const ClipperZUtils::ZPaths &supported, const ClipperZUtils::ZPaths &bridges, size_t inset_idx, bool thick)
 {
-    if (supported.empty())
-        return;
     auto read_piece = [](Arachne::ExtrusionLine &line, const ClipperZUtils::ZPath &piece) {
         line.junctions.reserve(piece.size());
         for (const auto &pt : piece)
             line.emplace_back(Point(pt.x(), pt.y()), coord_t(pt.z()), coord_t(line.inset_idx));
     };
-    if (bridges.empty()) {
-        for (const auto &piece : supported) {
-            Arachne::ExtrusionLine line(wall.inset_idx, false);
-            read_piece(line, piece);
-            line.is_closed = wall.is_closed && line.front().p == line.back().p;
-            overlap.apply(line);
-            extrusion_paths_append(paths, line, erPerimeter, flow);
-        }
-        return;
-    }
-
     Arachne::OverhangWallOverlap::ClippedWall clipped;
+    clipped.taper_bridges = thick;
+    // Relies on clip_extrusion() running ctIntersection and ctDifference on the
+    // exact same subject and clip polygons so cut endpoints match identically.
     for (const auto &bridge : bridges) {
+        assert(bridge.size() >= 2);
         clipped.bridge_ends.emplace(bridge.front().x(), bridge.front().y());
         clipped.bridge_ends.emplace(bridge.back().x(), bridge.back().y());
+        if (!thick)
+            read_piece(clipped.bridges.emplace_back(inset_idx, false), bridge);
     }
     clipped.ordinary.reserve(supported.size());
     for (const auto &piece : supported)
-        read_piece(clipped.ordinary.emplace_back(wall.inset_idx, false), piece);
-    overlap.apply(wall, &clipped);
-    for (const auto &piece : clipped.ordinary)
-        extrusion_paths_append(paths, piece, erPerimeter, flow);
+        read_piece(clipped.ordinary.emplace_back(inset_idx, false), piece);
+    return clipped;
 }
 
 struct PerimeterGeneratorArachneExtrusion
@@ -496,11 +468,10 @@ static ExtrusionEntityCollection traverse_extrusions(const PerimeterGenerator& p
         ExtrusionPaths paths;
         // detect overhanging/bridging perimeters
         if (perimeter_generator.config->detect_overhang_wall && perimeter_generator.layer_id > perimeter_generator.object_config->raft_layers) {
-            // With a circular bridge flow, classify the original centerline first.
-            // Thin bridges use the same variable-width conversion as ordinary walls.
+            // Classify ordinary vs overhang/bridge spans on the unadjusted centerline first,
+            // then apply overhang wall overlap afterwards.
             const bool adjust = overlap && !is_external && !extrusion->is_odd;
             const bool thick = perimeter_generator.overhang_flow.bridge();
-            const bool widened = adjust && !thick && overlap->apply(*extrusion);
 
             ClipperZUtils::ZPath extrusion_path;
             extrusion_path.reserve(extrusion->size());
@@ -528,13 +499,32 @@ static ExtrusionEntityCollection traverse_extrusions(const PerimeterGenerator& p
                 }
             }
 
-            auto supported = clip_extrusion(extrusion_path, lower_slices_paths, ctIntersection, widened);
-            auto bridges   = clip_extrusion(extrusion_path, lower_slices_paths, ctDifference, widened);
+            auto supported = clip_extrusion(extrusion_path, lower_slices_paths, ctIntersection);
+            auto bridges   = clip_extrusion(extrusion_path, lower_slices_paths, ctDifference);
+            if (adjust) {
+                // A point cannot form an extrusion or mark a transition between two spans.
+                const auto degenerate = [](const ClipperZUtils::ZPath &piece) { return piece.size() < 2; };
+                for (auto *pieces : {&supported, &bridges})
+                    pieces->erase(std::remove_if(pieces->begin(), pieces->end(), degenerate), pieces->end());
+            }
             const Flow &wall_flow = is_external ? perimeter_generator.ext_perimeter_flow : perimeter_generator.perimeter_flow;
-            if (adjust && thick)
-                append_supported_wall(paths, supported, bridges, *extrusion, *overlap, wall_flow);
-            else
+            std::optional<Arachne::OverhangWallOverlap::ClippedWall> adjusted_pieces;
+            if (!adjust) {
                 extrusion_paths_append(paths, supported, role, wall_flow);
+            } else if (bridges.empty()) {
+                if (!supported.empty()) {
+                    overlap->apply(*extrusion);
+                    extrusion_paths_append(paths, *extrusion, role, wall_flow);
+                }
+            } else if (supported.empty()) {
+                if (!thick)
+                    overlap->apply(*extrusion);
+            } else {
+                adjusted_pieces = build_overlap_clipped_wall(supported, bridges, extrusion->inset_idx, thick);
+                overlap->apply(*extrusion, &*adjusted_pieces);
+                for (const auto &piece : adjusted_pieces->ordinary)
+                    extrusion_paths_append(paths, piece, role, wall_flow);
+            }
 
             // Always reverse extrusion if use fuzzy skin: https://github.com/OrcaSlicer/OrcaSlicer/pull/2413#issuecomment-1769735357
             if (overhangs_reverse && perimeter_generator.has_fuzzy_skin) {
@@ -571,7 +561,16 @@ static ExtrusionEntityCollection traverse_extrusions(const PerimeterGenerator& p
                 }
             }
 
-            extrusion_paths_append(paths, bridges, erOverhangPerimeter, perimeter_generator.overhang_flow);
+            if (adjust && !thick && !bridges.empty()) {
+                if (supported.empty()) {
+                    extrusion_paths_append(paths, *extrusion, erOverhangPerimeter, perimeter_generator.overhang_flow);
+                } else {
+                    for (const auto &piece : adjusted_pieces->bridges)
+                        extrusion_paths_append(paths, piece, erOverhangPerimeter, perimeter_generator.overhang_flow);
+                }
+            } else {
+                extrusion_paths_append(paths, bridges, erOverhangPerimeter, perimeter_generator.overhang_flow);
+            }
 
             // Reapply the nearest point search for starting point.
             // We allow polyline reversal because Clipper may have randomly reversed polylines during clipping.
@@ -3199,8 +3198,25 @@ void PerimeterGenerator::process_arachne()
                 steep_overhang_contour = true;
                 steep_overhang_hole    = true;
             }
+            auto island_needs_overlap = [&]() -> bool {
+                if (!overlap_support || perimeters.size() <= 1)
+                    return false;
+                // Skip fully supported islands before building m_walls and sampling at 0.2 mm.
+                // Checking the unshrunk island guarantees outer wall centerlines lie ~0.5 * width
+                // inside lower_slices (up to simplification), regardless of spacing or precise_outer_wall.
+                const double min_bead = input_params.min_bead_width > 0.f ?
+                    std::min<double>(ext_perimeter_width, scale_(input_params.min_bead_width)) :
+                    double(ext_perimeter_width);
+                if (overlap_params.start * min_bead <= surface_simplify_resolution + SCALED_EPSILON)
+                    return true;
+                const Polygons island = to_polygons(surface.expolygon);
+                BoundingBox bbox = get_extents(island);
+                bbox.offset(SCALED_EPSILON);
+                const Polygons lower_clipped = ClipperUtils::clip_clipper_polygons_with_subject_bbox(*lower_slices, bbox);
+                return lower_clipped.empty() || !diff(island, lower_clipped).empty();
+            };
             std::optional<Arachne::OverhangWallOverlap> overlap;
-            if (overlap_support && perimeters.size() > 1)
+            if (island_needs_overlap())
                 overlap.emplace(perimeters, *overlap_support, overlap_params);
             if (ExtrusionEntityCollection extrusion_coll = traverse_extrusions(*this, ordered_extrusions, overlap ? &*overlap : nullptr,
                                                                               steep_overhang_contour, steep_overhang_hole);

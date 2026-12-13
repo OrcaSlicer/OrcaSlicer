@@ -242,6 +242,8 @@ ExtrusionJunction interpolate_junction(const ExtrusionJunction &a, const Extrusi
 
 ExtrusionJunctions sample_overlap_wall(const ExtrusionJunctions &junctions)
 {
+    if (junctions.size() < 2)
+        return junctions;
     ExtrusionJunctions sampled;
     sampled.reserve(junctions.size());
     for (size_t i = 1; i < junctions.size(); ++i) {
@@ -278,9 +280,13 @@ WallSupport sample_wall_support(const ExtrusionJunctions &junctions, const WallD
                 std::clamp((nearest - source.a.cast<double>()).dot(direction) / direction.squaredNorm(), 0., 1.) : 0.;
             const double width = source.a_width + t * (source.b_width - source.a_width);
             if (width > 0) {
-                const double support_distance = support.distance_from_lines<true>(nearest.cast<coord_t>());
-                // Retain negative values until the zero crossings have been interpolated.
-                unsupported = std::min(1., 0.5 + support_distance / width);
+                if (support.get_lines().empty()) {
+                    unsupported = 1.;
+                } else {
+                    const double support_distance = support.distance_from_lines<true>(nearest.cast<coord_t>());
+                    // Retain negative values until the zero crossings have been interpolated.
+                    unsupported = std::min(1., 0.5 + support_distance / width);
+                }
             }
         }
         samples.push_back({position, unsupported});
@@ -317,6 +323,7 @@ Vec2d outward_direction(const ExtrusionJunctions &points, size_t i, bool closed,
 WallOverlapProfile piece_profile(const ExtrusionJunctions &piece, const AABBTreeLines::LinesDistancer<Line> &source,
                                  const WallSupport &support, const WallOverlapProfile &profile, bool closed)
 {
+    assert(piece.size() >= 2);
     double length = 0., longest = 0., piece_midpoint = 0.;
     size_t longest_end = 1;
     for (size_t i = 1; i < piece.size(); ++i) {
@@ -460,11 +467,13 @@ bool widen_wall(ExtrusionLine &wall, const ExtrusionJunctions &samples, WallOver
     return true;
 }
 
-// Clipper may split an ordinary span at the arbitrary start of a loop.
+// Clipper may split a span at the arbitrary start of a loop.
 void join_at_seam(VariableWidthLines &pieces, const Point &seam)
 {
     ExtrusionLine *first = nullptr;
     for (auto it = pieces.begin(); it != pieces.end(); ++it) {
+        if (it->size() < 2)
+            continue;
         if (it->front().p != seam && it->back().p != seam)
             continue;
         if (!first) {
@@ -512,7 +521,7 @@ OverhangWallOverlap::OverhangWallOverlap(const std::vector<VariableWidthLines> &
 bool OverhangWallOverlap::apply(ExtrusionLine &wall, ClippedWall *clipped) const
 {
     if (m_params.limit <= 0. || wall.inset_idx == 0 || wall.is_odd || wall.size() < 2 ||
-        wall.inset_idx > m_walls.size() || m_support.get_lines().empty())
+        wall.inset_idx > m_walls.size())
         return false;
     const WallDistancer &outer = m_walls[wall.inset_idx - 1];
     if (outer.get_lines().empty())
@@ -536,21 +545,34 @@ bool OverhangWallOverlap::apply(ExtrusionLine &wall, ClippedWall *clipped) const
     if (!clipped)
         return widen_wall(wall, samples, profile, outer, reach, limit);
 
-    if (closed && !clipped->bridge_ends.count(wall.front().p))
-        join_at_seam(clipped->ordinary, wall.front().p);
+    if (closed) {
+        const Point &seam = wall.front().p;
+        if (!clipped->bridge_ends.count(seam))
+            join_at_seam(clipped->ordinary, seam);
+        // A seam inside a thin bridge is itself listed among the bridge ends.
+        if (!clipped->taper_bridges)
+            join_at_seam(clipped->bridges, seam);
+    }
     Lines lines;
     lines.reserve(samples.size() - 1);
     for (size_t i = 1; i < samples.size(); ++i)
         lines.emplace_back(samples[i - 1].p, samples[i].p);
     const AABBTreeLines::LinesDistancer<Line> source(std::move(lines));
     bool widened = false;
-    for (ExtrusionLine &piece : clipped->ordinary) {
-        const auto points = sample_overlap_wall(piece.junctions);
-        WallOverlapProfile local = piece_profile(points, source, support, profile, closed);
-        const BridgeTaper taper{clipped->bridge_ends.count(piece.front().p) != 0,
-                                clipped->bridge_ends.count(piece.back().p) != 0, transition};
-        widened |= widen_wall(piece, points, local, outer, reach, limit, taper);
-    }
+    auto adjust_pieces = [&](VariableWidthLines &pieces, bool apply_taper) {
+        for (ExtrusionLine &piece : pieces) {
+            if (piece.size() < 2)
+                continue;
+            const auto points = sample_overlap_wall(piece.junctions);
+            WallOverlapProfile local = piece_profile(points, source, support, profile, closed);
+            const BridgeTaper taper{apply_taper && clipped->bridge_ends.count(piece.front().p) != 0,
+                                    apply_taper && clipped->bridge_ends.count(piece.back().p) != 0, transition};
+            widened |= widen_wall(piece, points, local, outer, reach, limit, taper);
+        }
+    };
+    adjust_pieces(clipped->ordinary, clipped->taper_bridges);
+    if (!clipped->taper_bridges)
+        adjust_pieces(clipped->bridges, false);
     return widened;
 }
 

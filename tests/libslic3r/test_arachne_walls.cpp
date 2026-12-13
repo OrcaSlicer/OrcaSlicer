@@ -883,6 +883,98 @@ TEST_CASE("Overhang overlap leaves the odd center line of a narrow rib unchanged
     fixture.check_unchanged(adjusted, /*odd_only=*/true);
 }
 
+TEST_CASE("Overhang overlap ignores degenerate ordinary pieces in ClippedWall", "[Arachne][OverhangOverlap][Regression]")
+{
+    OpenWallPair pair(0., 10.);
+    OverhangWallOverlap::ClippedWall clipped;
+    clipped.ordinary.emplace_back(1, false);
+    auto &single = clipped.ordinary.emplace_back(1, false);
+    single.junctions.push_back(pair.inner().front());
+    auto &valid = clipped.ordinary.emplace_back(pair.inner());
+    valid.back().p.x() = scaled<coord_t>(4.);
+    clipped.bridge_ends.insert(valid.back().p);
+
+    REQUIRE(pair.apply_inner(distant_support(), &clipped));
+    REQUIRE(clipped.ordinary.size() == 3);
+    CHECK(clipped.ordinary[0].empty());
+    CHECK(clipped.ordinary[1].size() == 1);
+    REQUIRE(clipped.ordinary[2].size() >= 2);
+    CHECK(clipped.ordinary[2].front().w > pair.params.inner_spacing);
+    CHECK(clipped.ordinary[2].back().w == pair.params.inner_spacing);
+}
+
+TEST_CASE("Overhang overlap treats an empty lower layer as fully unsupported", "[Arachne][OverhangOverlap][Regression]")
+{
+    OpenWallPair pair(0., 10.);
+    const AABBTreeLines::LinesDistancer<Line> empty_support(Lines{});
+    REQUIRE(OverhangWallOverlap(pair.walls, empty_support, pair.params).apply(pair.inner()));
+    const auto [y, width] = bottom_wall_at(pair.walls[1], 5.);
+    const double extra = pair.params.limit * OpenWallPair::spacing;
+    CHECK_THAT(width - OpenWallPair::spacing, Catch::Matchers::WithinAbs(extra, 0.000002));
+    CHECK_THAT(OpenWallPair::spacing - y, Catch::Matchers::WithinAbs(extra / 2., 0.000002));
+}
+
+TEST_CASE("Untapered ClippedWall widens both ordinary and bridge pieces across the cut", "[Arachne][OverhangOverlap][Regression]")
+{
+    OpenWallPair pair(0., 10.);
+    OverhangWallOverlap::ClippedWall clipped;
+    clipped.taper_bridges = false;
+    auto &ordinary = clipped.ordinary.emplace_back(pair.inner());
+    ordinary.back().p.x() = scaled<coord_t>(4.);
+    auto &bridge = clipped.bridges.emplace_back(pair.inner());
+    bridge.front().p.x() = scaled<coord_t>(4.);
+    clipped.bridge_ends.insert(ordinary.back().p);
+
+    REQUIRE(pair.apply_inner(distant_support(), &clipped));
+
+    const double extra = pair.params.limit * OpenWallPair::spacing;
+    const auto [oy, owidth] = bottom_wall_at(clipped.ordinary, 4.);
+    const auto [by, bwidth] = bottom_wall_at(clipped.bridges, 4.);
+    CHECK_THAT(owidth - OpenWallPair::spacing, Catch::Matchers::WithinAbs(extra, 0.000002));
+    CHECK_THAT(bwidth - OpenWallPair::spacing, Catch::Matchers::WithinAbs(extra, 0.000002));
+    CHECK_THAT(oy, Catch::Matchers::WithinAbs(by, 0.000002));
+    CHECK(clipped.ordinary.front().back().p == clipped.bridges.front().front().p);
+}
+
+TEST_CASE("Only thin bridges join and widen at a loop seam inside a corner", "[Arachne][OverhangOverlap][Regression]")
+{
+    OpenWallPair pair(-4., 0.);
+    const coord_t spacing = pair.params.inner_spacing;
+    const coord_t side = scaled<coord_t>(4.);
+    const coord_t cut = side / 2;
+    pair.walls[0].front().emplace_back(Point(0, side), pair.params.outer_spacing, 0);
+    auto &inner = pair.inner();
+    inner.is_closed = true;
+    inner.junctions = {{Point(-spacing, spacing), spacing, 1}, {Point(-spacing, side), spacing, 1},
+                       {Point(-side, side), spacing, 1}, {Point(-side, spacing), spacing, 1}, {Point(-spacing, spacing), spacing, 1}};
+
+    OverhangWallOverlap::ClippedWall clipped;
+    clipped.taper_bridges = GENERATE(false, true);
+    const ExtrusionJunction a(Point(-spacing, cut), spacing, 1), b(Point(-cut, spacing), spacing, 1);
+    clipped.ordinary.emplace_back(1, false).junctions = {a, inner[1], inner[2], inner[3], b};
+    clipped.bridges.emplace_back(1, false).junctions = {inner.front(), a};
+    clipped.bridges.emplace_back(1, false).junctions = {b, inner.back()};
+    clipped.bridge_ends = {a.p, b.p};
+    // Thin bridges include the seam reported by open clipping. For thick
+    // bridges, even marking only the real cuts must leave both pieces intact.
+    if (!clipped.taper_bridges)
+        clipped.bridge_ends.insert(inner.front().p);
+    const auto original = clipped.bridges;
+    REQUIRE(pair.apply_inner(distant_support(), &clipped));
+    if (clipped.taper_bridges) {
+        REQUIRE(clipped.bridges.size() == original.size());
+        for (size_t i = 0; i < original.size(); ++i)
+            CHECK(clipped.bridges[i].junctions == original[i].junctions);
+    } else {
+        REQUIRE(clipped.bridges.size() == 1);
+        const auto &bridge = clipped.bridges.front();
+        const coord_t extra = coord_t(std::lround(pair.params.limit * spacing));
+        const coord_t inset = spacing - extra / 2;
+        const ExtrusionJunction corner(Point(-inset, inset), spacing + extra, 1);
+        CHECK(std::find(bridge.begin(), bridge.end(), corner) != bridge.end());
+    }
+}
+
 // A long strip whose edge is almost straight, with shallow notches: the narrow internal solid infill
 // outline of an OpenSCAD part, as FillConcentricInternal hands it to Arachne. Simplifying the edge meets
 // nearly parallel lines whose intersection lies metres away; such a point must never replace a vertex.
