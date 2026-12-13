@@ -35,11 +35,6 @@ ATLAS = os.path.join(os.path.dirname(os.path.abspath(__file__)), os.pardir, os.p
 CANVAS = {"name": "OrcaSceneCanvas"}
 # A wx button's label, where the same tool's ImGui item is named otherwise.
 IMGUI_NAMES = {"Fix point (anchor in place)": "Fix point", "Commit to Plate — send the solid to Prepare": "Commit to Plate"}
-# Commands of PR A that the interface gave a menu item (the Design table's entry): a call to one with no arguments opens its
-# card now, where it ran the command, and was refused for what it lacks, when it had none.
-HAD_NO_MENU_ITEM = {"sketch_split", "construct_curve_3d", "design_sheet_rule", "design_show_dimensions",
-                    "sketch_show_dimension_names", "sketch_set_grid_snap", "solid_sheet_base", "solid_sheet_flange",
-                    "solid_sheet_contour", "solid_sheet_hem", "solid_sheet_unfold", "solid_sheet_refold"}
 NEW_DESIGN = "New Design — clear the feature tree"
 
 # The Design view's switches as a new data folder and a newly started app have them, under view_set's names: the
@@ -297,25 +292,6 @@ def _rect_dist(q, rect):
     """The distance from q to the rectangle (x, y, w, h), 0 inside it."""
     x, y, w, h = rect
     return math.hypot(max(x - q[0], 0.0, q[0] - (x + w)), max(y - q[1], 0.0, q[1] - (y + h)))
-
-
-def _bare_call_stays_a_command():
-    """What a test written for PR A means by calling one of HAD_NO_MENU_ITEM with no arguments is the command, which silent
-    asks for: it is then the command's own argument check that answers, as before the entry had a menu item. Every test
-    that drives the Design tab through this module (and calls through tool_call) gets it."""
-    ask = orca_mcp.OrcaMcp.call
-    if getattr(ask, "bare_call_stays_a_command", False):
-        return
-
-    def call(self, tool, /, _timeout=None, **args):
-        if tool == "tool_call" and args.get("tool") in HAD_NO_MENU_ITEM and not args.get("args"):
-            args = {**args, "args": {"silent": True}}
-        return ask(self, tool, _timeout=_timeout, **args)
-    call.bare_call_stays_a_command = True
-    orca_mcp.OrcaMcp.call = call
-
-
-_bare_call_stays_a_command()
 
 
 class CadGui:
@@ -633,10 +609,6 @@ class CadGui:
             # The Design ribbon, top bar and sidebar are ImGui items, named by their own label, not wx widgets.
             if within is not None or "Nothing matches" not in str(e):
                 raise
-        if label == "Construction" and self.sketch().get("selection"):
-            # With geometry selected the Construction button converts that geometry (the line just drawn stays
-            # selected); the tests mean the draw mode, which is what it sets when nothing is selected.
-            self.cad("sketch_select", entities=[])
         try:   # a card's tick box is named "<label> (toggle)"; the ribbon item of the same name acts on the selection
             reply = self.client.call("widget_click", target={"imgui_name": f"{label} (toggle)"})
             time.sleep(0.4)
