@@ -2716,13 +2716,26 @@ static int arachne_wall_count(const PrintRegionConfig &config, size_t layer_id)
     return config.wall_loops.value + int(alternate);
 }
 
-bool PerimeterGenerator::can_apply_overhang_wall_overlap(const PrintRegionConfig &config, const Surfaces &surfaces, size_t layer_id, bool topmost)
+static bool has_active_fuzzy_skin(const PrintRegionConfig &config)
 {
-    if (!config.detect_overhang_wall || config.overhang_wall_overlap.value <= 0. || config.overhang_wall_overlap_start.value >= 100. ||
-        (topmost && config.only_one_wall_top && has_top_shell_layers(config)))
-        return false;
+    return config.fuzzy_skin.value != FuzzySkinType::Disabled_fuzzy && config.fuzzy_skin.value != FuzzySkinType::None;
+}
+
+bool PerimeterGenerator::can_apply_overhang_wall_overlap(const PrintRegionConfig &config, bool topmost)
+{
+    return config.detect_overhang_wall && config.overhang_wall_overlap.value > 0. && config.overhang_wall_overlap_start.value < 100. &&
+           !has_active_fuzzy_skin(config) && !(topmost && config.only_one_wall_top && has_top_shell_layers(config));
+}
+
+bool PerimeterGenerator::has_multiple_arachne_walls(const PrintRegionConfig &config, const Surfaces &surfaces, size_t layer_id)
+{
     const int walls = arachne_wall_count(config, layer_id);
     return walls > 1 || std::any_of(surfaces.begin(), surfaces.end(), [walls](const Surface &s) { return walls + s.extra_perimeters > 1; });
+}
+
+bool PerimeterGenerator::can_apply_overhang_wall_overlap(const PrintRegionConfig &config, const Surfaces &surfaces, size_t layer_id, bool topmost)
+{
+    return can_apply_overhang_wall_overlap(config, topmost) && has_multiple_arachne_walls(config, surfaces, layer_id);
 }
 
 // Thanks, Cura developers, for implementing an algorithm for generating perimeters with variable width (Arachne) that is based on the paper

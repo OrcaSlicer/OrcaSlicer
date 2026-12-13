@@ -107,6 +107,16 @@ void LayerRegion::slices_to_fill_surfaces_clipped()
     }
 }
 
+bool LayerRegion::uses_spiral_mode() const
+{
+    const PrintRegionConfig &config = region().config();
+    // Keep in sync with PrintObject::_slice() slicing_mode_normal_below_layer.
+    // FIXME account for raft layers.
+    return layer()->object()->print()->config().spiral_mode &&
+           layer()->id() >= size_t(config.bottom_shell_layers.value) &&
+           layer()->print_z >= config.bottom_shell_thickness - EPSILON;
+}
+
 void LayerRegion::make_perimeters(const SurfaceCollection &slices, const LayerRegionPtrs &compatible_regions, SurfaceCollection* fill_surfaces, ExPolygons* fill_no_overlap)
 {
     this->perimeters.clear();
@@ -115,11 +125,7 @@ void LayerRegion::make_perimeters(const SurfaceCollection &slices, const LayerRe
     const PrintConfig       &print_config  = this->layer()->object()->print()->config();
     const PrintRegionConfig &region_config = this->region().config();
     const PrintObjectConfig& object_config = this->layer()->object()->config();
-    // This needs to be in sync with PrintObject::_slice() slicing_mode_normal_below_layer!
-    bool spiral_mode = print_config.spiral_mode &&
-        //FIXME account for raft layers.
-        (this->layer()->id() >= size_t(region_config.bottom_shell_layers.value) &&
-         this->layer()->print_z >= region_config.bottom_shell_thickness - EPSILON);
+    const bool spiral_mode = uses_spiral_mode();
 
     double model_rotation_rad = 0.0;
     if (region_config.align_infill_direction_to_model) {

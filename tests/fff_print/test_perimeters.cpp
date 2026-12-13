@@ -27,9 +27,12 @@
 #include "libslic3r/Point.hpp"
 #include "libslic3r/Polygon.hpp"
 #include "libslic3r/Polyline.hpp"
+#include "libslic3r/Surface.hpp"
+#include "libslic3r/SurfaceCollection.hpp"
 #include <limits>
 #include <map>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -1868,7 +1871,84 @@ WallSample sample_top(const ExtrusionLoop &loop, coord_t x)
     return sample;
 }
 
+void check_overlap_wall_owners(const DynamicPrintConfig &config, const char *key, const char *value, int layer_id, size_t owners)
+{
+    Print print;
+    Model model;
+    init_print({make_cube(20., 10., 1.2)}, print, model, config, nullptr, false);
+    TriangleMesh right_half = make_cube(11., 12., 3.);
+    right_half.translate(10.f, -1.f, -1.f);
+    DynamicPrintConfig modifier;
+    modifier.set_deserialize_strict(key, value);
+    model.objects.front()->add_volume(std::move(right_half), ModelVolumeType::PARAMETER_MODIFIER, false)->config.apply(modifier);
+    print.apply(model, config);
+    REQUIRE(print.objects().size() == 1);
+    PrintObject &object = *print.get_object(0);
+    object.slice();
+    REQUIRE(object.layers().size() == 6); // 1.2 mm at 0.2 mm per layer.
+    Layer &layer = *object.get_layer(layer_id);
+    REQUIRE(layer.regions().size() == 2);
+    layer.make_perimeters();
+
+    // A shared wall set belongs to just one of the two nonempty regions.
+    size_t actual = 0;
+    for (const LayerRegion *region : layer.regions()) {
+        REQUIRE_FALSE(region->slices.empty());
+        if (!region->perimeters.empty())
+            ++actual;
+    }
+    CHECK(actual == owners);
+}
+
 } // namespace
+
+TEST_CASE("Only active overhang overlap differences separate the walls of adjacent regions", "[Perimeters][OverhangOverlap][Regression]")
+{
+    const auto [generator, detect, limit, key, value, owners] =
+        GENERATE(table<const char *, bool, const char *, const char *, const char *, size_t>({
+            {"arachne", true,  "0%",  "overhang_wall_overlap",       "20%", 2},
+            {"arachne", true,  "12%", "overhang_wall_overlap_start", "40%", 2},
+            {"arachne", true,  "12%", "overhang_wall_overlap_full",  "60%", 2},
+            {"arachne", true,  "0%",  "overhang_wall_overlap_start", "40%", 1},
+            {"arachne", false, "12%", "overhang_wall_overlap",       "20%", 1},
+            {"classic", true,  "12%", "overhang_wall_overlap",       "20%", 1},
+            {"arachne", true,  "12%", "sparse_infill_density",      "15%", 1},
+        }));
+    CAPTURE(generator, detect, limit, key, value);
+    DynamicPrintConfig config = overhang_overlap_config();
+    config.set_deserialize_strict({{"wall_generator", generator}, {"detect_overhang_wall", detect}, {"overhang_wall_overlap", limit}});
+    check_overlap_wall_owners(config, key, value, 2, owners);
+}
+
+TEST_CASE("Regions share walls when both full overlap thresholds are at or below activation", "[Perimeters][OverhangOverlap][Regression]")
+{
+    DynamicPrintConfig config = overhang_overlap_config();
+    config.set_deserialize_strict({{"overhang_wall_overlap", "12%"}, {"overhang_wall_overlap_full", "10%"}});
+    check_overlap_wall_owners(config, "overhang_wall_overlap_full", "25%", 2, 1);
+}
+
+TEST_CASE("Overlap overrides share walls when the threshold or wall count precludes widening", "[Perimeters][OverhangOverlap][Regression]")
+{
+    const auto [start, loops, alternate, density, top_layers, layer_id, owners] =
+        GENERATE(table<const char *, int, bool, const char *, int, int, size_t>({
+            {"100%", 3, false, "15%", 0, 2, 1},
+            // Only odd layer IDs with infill get the alternating extra wall.
+            {"25%",  1, false, "15%", 0, 3, 1},
+            {"25%",  1, true,  "15%", 0, 2, 1},
+            {"25%",  1, true,   "0%", 0, 3, 1},
+            {"25%",  1, true,  "15%", 0, 3, 2},
+            // The topmost layer is reduced to one wall only with a top shell.
+            {"25%",  3, false, "15%", 1, 5, 1},
+            {"25%",  3, false, "15%", 0, 5, 2},
+            {"25%",  3, false, "15%", 1, 2, 2},
+        }));
+    CAPTURE(start, loops, alternate, density, top_layers, layer_id);
+    DynamicPrintConfig config = overhang_overlap_config();
+    config.set_deserialize_strict({{"overhang_wall_overlap_start", start}, {"wall_loops", loops},
+                                   {"alternate_extra_wall", alternate}, {"sparse_infill_density", density},
+                                   {"top_shell_layers", top_layers}, {"only_one_wall_top", true}});
+    check_overlap_wall_owners(config, "overhang_wall_overlap", "20%", layer_id, owners);
+}
 
 TEST_CASE("Overhang overlap preserves the joined interior of a narrow rib", "[Perimeters][OverhangOverlap][Regression]")
 {
@@ -2045,6 +2125,172 @@ TEST_CASE("Thin bridge cuts interpolate the widened inner wall at the cut positi
         ++cuts;
     }
     CHECK(cuts == 2);
+}
+
+TEST_CASE("Extra perimeters on an adjacent region keep a single-wall overlap setting from widening it", "[Perimeters][OverhangOverlap][Regression]")
+{
+    const TriangleMesh block = sheared_block(make_cube(20., 6., 1.2), 0., std::sqrt(3.));
+    DynamicPrintConfig config = overhang_overlap_config();
+    config.set_deserialize_strict({{"wall_loops", 1}, {"overhang_wall_overlap", "20%"}});
+
+    auto build_and_slice = [&](bool extra_perimeter, Print &print, Model &model) {
+        init_print({block}, print, model, config, nullptr, false);
+        TriangleMesh right_half = make_cube(11., 20., 3.);
+        right_half.translate(10.f, -2.f, -1.f);
+        DynamicPrintConfig modifier;
+        // Two explicit walls keep the reference region separate even without the overlap check.
+        modifier.set_deserialize_strict({{"overhang_wall_overlap", "0%"}, {"wall_loops", extra_perimeter ? 1 : 2}});
+        model.objects.front()->add_volume(std::move(right_half), ModelVolumeType::PARAMETER_MODIFIER, false)->config.apply(modifier);
+        print.apply(model, config);
+        PrintObject &object = *print.get_object(0);
+        object.slice();
+        REQUIRE(object.layers().size() > 2);
+        Layer &layer = *object.get_layer(2);
+        REQUIRE(layer.regions().size() == 2);
+        for (LayerRegion *region : layer.regions()) {
+            REQUIRE_FALSE(region->slices.empty());
+            if (extra_perimeter && region->region().config().overhang_wall_overlap.value == 0.)
+                for (Surface &surface : region->slices.surfaces)
+                    surface.extra_perimeters = 1;
+        }
+        layer.make_perimeters();
+        return &layer;
+    };
+
+    Print baseline_print, test_print;
+    Model baseline_model, test_model;
+    const Layer &baseline = *build_and_slice(false, baseline_print, baseline_model);
+    const Layer &adjusted = *build_and_slice(true, test_print, test_model);
+
+    size_t owners = 0;
+    for (const LayerRegion *region : adjusted.regions())
+        if (!region->perimeters.empty())
+            ++owners;
+    CHECK(owners == 2);
+
+    const BoundingBox bounds = get_extents(baseline.lslices);
+    const coord_t right_x = (bounds.center().x() + bounds.max.x()) / 2;
+    const WallSample before = sample_top(first_inner_loop(baseline), right_x);
+    const WallSample after = sample_top(first_inner_loop(adjusted), right_x);
+    CHECK_THAT(after.width, Catch::Matchers::WithinAbs(before.width, 1e-6));
+    CHECK_THAT(after.y, Catch::Matchers::WithinAbs(before.y, 1e-6));
+}
+
+TEST_CASE("Each island gets one outer wall when a region matches two overlap groups", "[Perimeters][OverhangOverlap][Regression]")
+{
+    DynamicPrintConfig config = overhang_overlap_config();
+    config.set_deserialize_strict({{"wall_loops", 1}, {"alternate_extra_wall", true}, {"sparse_infill_density", "15%"}});
+    Print print;
+    Model model;
+    init_print({make_cube(10., 10., 1.2)}, print, model, config, nullptr, false);
+    // On odd layers only A has an extra wall. A skips B (20%) and accepts C (0%).
+    // B and C are both single-wall regions, but B must not take C a second time.
+    for (const auto &[x, overlap] : {std::pair{15.f, "20%"}, std::pair{30.f, "0%"}}) {
+        TriangleMesh part = make_cube(10., 10., 1.2);
+        part.translate(x, 0.f, 0.f);
+        DynamicPrintConfig overrides;
+        overrides.set_deserialize_strict({{"sparse_infill_density", "0%"}, {"overhang_wall_overlap", overlap}});
+        model.objects.front()->add_volume(std::move(part))->config.apply(overrides);
+    }
+    print.apply(model, config);
+    PrintObject &object = *print.get_object(0);
+    object.slice();
+    REQUIRE(object.layers().size() > 3);
+    Layer &layer = *object.get_layer(3);
+    REQUIRE(layer.regions().size() == 3);
+    REQUIRE(layer.lslices.size() == 3);
+    REQUIRE(layer.regions()[0]->region().config().sparse_infill_density.value > 0.);
+    REQUIRE(layer.regions()[1]->region().config().overhang_wall_overlap.value > 0.);
+    layer.make_perimeters();
+
+    size_t owners = 0;
+    Points outer_starts;
+    for (const LayerRegion *region : layer.regions()) {
+        if (region->perimeters.empty())
+            continue;
+        ++owners;
+        const ExtrusionEntityCollection walls = region->perimeters.flatten();
+        for (const ExtrusionEntity *entity : walls.entities)
+            if (const auto *loop = dynamic_cast<const ExtrusionLoop *>(entity); loop && is_outer_wall(*loop))
+                outer_starts.push_back(loop->first_point());
+    }
+    CHECK(owners == 2);
+    for (const ExPolygon &island : layer.lslices)
+        CHECK(std::count_if(outer_starts.begin(), outer_starts.end(), [&](const Point &p) { return island.contains(p); }) == 1);
+}
+
+TEST_CASE("Fuzzy skin disables overhang wall overlap in the affected region", "[Perimeters][OverhangOverlap][Regression]")
+{
+    const TriangleMesh block = sheared_block(make_cube(20., 6., 1.2), 0., std::sqrt(3.));
+    DynamicPrintConfig base = overhang_overlap_config();
+
+    SECTION("Active fuzzy skin modes prevent inner wall widening")
+    {
+        const char *mode = GENERATE("external", "hole", "all", "allwalls");
+        CAPTURE(mode);
+        DynamicPrintConfig cfg0 = base;
+        cfg0.set_deserialize_strict({{"fuzzy_skin", mode}, {"overhang_wall_overlap", "0%"}});
+        DynamicPrintConfig cfg20 = base;
+        cfg20.set_deserialize_strict({{"fuzzy_skin", mode}, {"overhang_wall_overlap", "20%"}});
+
+        Print p0, p20;
+        init_and_process_print({block}, p0, cfg0);
+        init_and_process_print({block}, p20, cfg20);
+        const Layer &l0 = *p0.objects().front()->get_layer(2);
+        const Layer &l20 = *p20.objects().front()->get_layer(2);
+        const ExtrusionLoop &loop0 = first_inner_loop(l0);
+        const ExtrusionLoop &loop20 = first_inner_loop(l20);
+
+        if (std::string(mode) == "allwalls") {
+            float max_width_0 = 0.f, max_width_20 = 0.f;
+            for (const ExtrusionPath &path : loop0.paths)
+                max_width_0 = std::max(max_width_0, path.width);
+            for (const ExtrusionPath &path : loop20.paths)
+                max_width_20 = std::max(max_width_20, path.width);
+            CHECK_THAT(max_width_20, Catch::Matchers::WithinAbs(max_width_0, 0.001));
+        } else {
+            const coord_t center_x = get_extents(l0.lslices).center().x();
+            const WallSample before = sample_top(loop0, center_x);
+            const WallSample after = sample_top(loop20, center_x);
+            CHECK_THAT(after.width, Catch::Matchers::WithinAbs(before.width, 1e-6));
+            CHECK_THAT(after.y, Catch::Matchers::WithinAbs(before.y, 1e-6));
+        }
+    }
+
+    SECTION("Painted-only fuzzy skin keeps overlap active when unpainted")
+    {
+        DynamicPrintConfig cfg0 = base;
+        cfg0.set_deserialize_strict({{"fuzzy_skin", "none"}, {"overhang_wall_overlap", "0%"}});
+        DynamicPrintConfig cfg20 = base;
+        cfg20.set_deserialize_strict({{"fuzzy_skin", "none"}, {"overhang_wall_overlap", "20%"}});
+
+        Print p0, p20;
+        init_and_process_print({block}, p0, cfg0);
+        init_and_process_print({block}, p20, cfg20);
+        const Layer &l0 = *p0.objects().front()->get_layer(2);
+        const Layer &l20 = *p20.objects().front()->get_layer(2);
+        const coord_t center_x = get_extents(l0.lslices).center().x();
+        const WallSample before = sample_top(first_inner_loop(l0), center_x);
+        const WallSample after = sample_top(first_inner_loop(l20), center_x);
+        const LayerRegion &region = *l0.regions().front();
+        const double extra = 0.2 * std::min(region.flow(frExternalPerimeter).spacing(), region.flow(frPerimeter).spacing());
+        CHECK_THAT(after.width - before.width, Catch::Matchers::WithinAbs(extra, 0.001));
+    }
+
+    SECTION("Fuzzy skin regions share walls when overlap is inactive and split from non-fuzzy active regions")
+    {
+        const auto [base_fuzzy, base_overlap, mod_key, mod_val, owners] =
+            GENERATE(table<const char *, const char *, const char *, const char *, size_t>({
+                {"all",            "0%",  "overhang_wall_overlap", "20%", 1},
+                {"allwalls",       "0%",  "overhang_wall_overlap", "20%", 1},
+                {"disabled_fuzzy", "20%", "fuzzy_skin",            "all", 2},
+                {"none",           "20%", "overhang_wall_overlap", "0%",  2},
+            }));
+        CAPTURE(base_fuzzy, base_overlap, mod_key, mod_val);
+        DynamicPrintConfig cfg = base;
+        cfg.set_deserialize_strict({{"fuzzy_skin", base_fuzzy}, {"overhang_wall_overlap", base_overlap}});
+        check_overlap_wall_owners(cfg, mod_key, mod_val, 2, owners);
+    }
 }
 
 TEST_CASE("Thin bridge overhang classification uses the unadjusted centerline", "[Perimeters][OverhangOverlap][Regression]")

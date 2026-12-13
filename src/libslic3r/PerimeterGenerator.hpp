@@ -155,6 +155,8 @@ public:
     void        process_arachne();
 
     // Arachne regions can share walls when no island can use the overlap settings.
+    static bool can_apply_overhang_wall_overlap(const PrintRegionConfig &config, bool topmost);
+    static bool has_multiple_arachne_walls(const PrintRegionConfig &config, const Surfaces &surfaces, size_t layer_id);
     static bool can_apply_overhang_wall_overlap(const PrintRegionConfig &config, const Surfaces &surfaces, size_t layer_id, bool topmost);
 
     void        add_infill_contour_for_arachne( ExPolygons infill_contour, int loops, coord_t ext_perimeter_spacing, coord_t perimeter_spacing, coord_t min_perimeter_infill_spacing, coord_t spacing, bool is_inner_part );

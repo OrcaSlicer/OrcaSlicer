@@ -117,6 +117,7 @@ public:
     void    simplify_infill_extrusion_entity() { simplify_entity_collection(&fills); }
     void    simplify_wall_extrusion_entity() { simplify_entity_collection(&perimeters); }
 private:
+    bool    uses_spiral_mode() const;
     void    simplify_entity_collection(ExtrusionEntityCollection* entity_collection);
     void    simplify_path(ExtrusionPath* path);
     void    simplify_multi_path(ExtrusionMultiPath* multipath);
