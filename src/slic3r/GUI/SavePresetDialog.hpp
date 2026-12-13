@@ -36,6 +36,10 @@ enum class PresetNameStatus { Valid, Warning, Invalid };
 // ORCA Shared profile name validation for SavePresetDialog and PhysicalPrinterDialog.
 PresetNameStatus check_preset_name(const PresetCollection &presets, const std::string &name, wxString &info_line);
 
+// Validation of a new name for the selected preset: the rules of check_preset_name(), except that the name of
+// another existing preset is refused instead of offered for overwriting, and the current name is not a change.
+PresetNameStatus check_preset_rename(const PresetCollection &presets, const std::string &name, wxString &info_line);
+
 // Where a preset saved under `name` goes when that is not the person's to choose: a preset that exists is
 // saved where it is (true: inside the project), and the dialog locks its choice to that. nullopt for a new
 // name, which can go either way.
@@ -53,6 +57,10 @@ public:
         Switch, 
         UndefAction
     };
+
+    // Save asks for the name to save the edited preset under; Rename for a new name of the selected user preset,
+    // without the save location, detach and physical printer choices.
+    enum class Purpose { Save, Rename };
 
     // Applies `action` to the selected physical printer for the printer preset saved as `preset_name`.
     // The dialog's OK passes the action chosen; a save made without the dialog passes ChangePreset.
@@ -97,7 +105,7 @@ private:
 
         //BBS: add project embedded preset relate logic
         bool                m_save_to_project {false};
-        RadioGroup*         m_radio_group; // ORCA
+        RadioGroup*         m_radio_group   {nullptr}; // ORCA
         bool                m_detach{false};
 
         Button*             m_ok_btn        {nullptr};
@@ -112,6 +120,7 @@ private:
     wxBoxSizer*         m_radio_sizer       {nullptr};  
     ActionType          m_action            {UndefAction};
     int                 m_mode;
+    Purpose             m_purpose           {Purpose::Save};
 
     std::string         m_ph_printer_name;
     std::string         m_old_preset_name;
@@ -119,6 +128,7 @@ private:
 public:
     SavePresetDialog(wxWindow* parent, Preset::Type type, int mode = 0, std::string suffix = "");
     SavePresetDialog(wxWindow* parent, std::vector<Preset::Type> types, int mode = 0, std::string suffix = "");
+    SavePresetDialog(wxWindow* parent, Preset::Type type, Purpose purpose);
     ~SavePresetDialog();
 
     void AddItem(Preset::Type type, const std::string& suffix);

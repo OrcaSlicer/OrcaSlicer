@@ -193,6 +193,7 @@ protected:
 	ScalableButton*		m_btn_compare_preset;
 	ScalableButton*		m_btn_save_preset {nullptr};
 	ScalableButton*		m_btn_delete_preset {nullptr};
+	ScalableButton*		m_btn_rename_preset {nullptr};
 	//ScalableButton*		m_btn_edit_ph_printer {nullptr};
 	//ScalableButton*		m_btn_hide_incompatible_presets;
 	//wxBoxSizer*			m_hsizer;
@@ -496,6 +497,10 @@ public:
     // a dialog. `inherited_by` gets the presets that inherit from it when it is a base preset, whatever
     // blocks it first.
     static DeleteBlock can_delete_preset(const PresetCollection& presets, const Preset& preset, std::vector<std::string>* inherited_by = nullptr);
+    // Asks for a new name of the selected user preset and renames it, keeping it selected; the presets,
+    // physical printers and remembered selections naming it follow. `new_name` skips the dialog.
+    // Returns true if the preset was renamed.
+    bool        rename_preset(const std::string &new_name = std::string());
 	void		toggle_show_hide_incompatible();
 	void		update_show_hide_incompatible_button();
 	void		update_ui_from_settings();

@@ -524,6 +524,7 @@ void Tab::create_preset_tab()
 
     //add_scaled_button(panel, &m_btn_compare_preset, "compare");
     add_scaled_button(m_top_panel, &m_btn_save_preset, "save");
+    add_scaled_button(m_top_panel, &m_btn_rename_preset, "edit");
     add_scaled_button(m_top_panel, &m_btn_delete_preset, "cross");
     //if (m_type == Preset::Type::TYPE_PRINTER)
     //    add_scaled_button(panel, &m_btn_edit_ph_printer, "cog");
@@ -539,6 +540,8 @@ void Tab::create_preset_tab()
     m_btn_save_preset->SetToolTip(wxString::Format(_L("Save current %s"), m_title));
     m_btn_delete_preset->SetToolTip(_(L("Delete this preset")));
     m_btn_delete_preset->Hide();
+    m_btn_rename_preset->SetToolTip(_L("Rename this preset"));
+    m_btn_rename_preset->Hide();
 
     /*add_scaled_button(panel, &m_question_btn, "question");
     m_question_btn->SetToolTip(_(L("Hover the cursor over buttons to find more information\n"
@@ -629,6 +632,7 @@ void Tab::create_preset_tab()
 
          m_btn_save_preset->Hide();
          m_btn_delete_preset->Hide(); // ORCA: fixes delete preset button visible while search box focused
+         m_btn_rename_preset->Hide();
          m_undo_btn->Hide();          // ORCA: fixes revert preset button visible while search box focused
          m_btn_search->Hide();
          m_search_item->Show();
@@ -670,6 +674,7 @@ void Tab::create_preset_tab()
     m_top_sizer->AddSpacer(FromDIP(SidebarProps::IconSpacing()));
 #endif
     m_top_sizer->Add(m_btn_save_preset  , 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(SidebarProps::IconSpacing()));
+    m_top_sizer->Add(m_btn_rename_preset, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(SidebarProps::IconSpacing()));
     m_top_sizer->Add(m_btn_delete_preset, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(SidebarProps::IconSpacing()));
     m_top_sizer->Add(m_btn_search       , 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(SidebarProps::WideSpacing()));
     m_top_sizer->Add(m_search_item      , 1, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(SidebarProps::ContentMargin()));
@@ -728,6 +733,7 @@ void Tab::create_preset_tab()
     //m_btn_compare_preset->Bind(wxEVT_BUTTON, ([this](wxCommandEvent e) { compare_preset(); }));
     m_btn_save_preset->Bind(wxEVT_BUTTON, ([this](wxCommandEvent& e) { save_preset(); }));
     m_btn_delete_preset->Bind(wxEVT_BUTTON, ([this](wxCommandEvent& e) { delete_preset(); }));
+    m_btn_rename_preset->Bind(wxEVT_BUTTON, ([this](wxCommandEvent& e) { rename_preset(); }));
     /*m_btn_hide_incompatible_presets->Bind(wxEVT_BUTTON, ([this](wxCommandEvent e) {
         toggle_show_hide_incompatible();
     }));
@@ -8065,6 +8071,13 @@ void Tab::update_btns_enabling()
         if (m_btn_delete_preset->Show(can_delete && !m_searching))
             m_top_panel->Layout();
     }
+    if (m_btn_rename_preset) {
+        // Only a user preset is renamed; a physical printer's entry is not a preset of its own.
+        const bool can_rename = preset.is_user() &&
+                                !(m_type == Preset::TYPE_PRINTER && m_preset_bundle->physical_printers.has_selection());
+        if (m_btn_rename_preset->Show(can_rename && !m_searching))
+            m_top_panel->Layout();
+    }
 
     //if (m_btn_edit_ph_printer)
     //    m_btn_edit_ph_printer->SetToolTip( m_preset_bundle->physical_printers.has_selection() ?
@@ -9151,6 +9164,78 @@ void Tab::delete_preset(Ops::Prompts prompts)
     BOOST_LOG_TRIVIAL(info) << boost::format("delete preset finished");
 }
 
+bool Tab::rename_preset(const std::string &new_name_in)
+{
+    const Preset &selected = m_presets->get_selected_preset();
+    if (!selected.is_user() || (m_presets_choice && m_presets_choice->is_selected_physical_printer()))
+        return false;
+
+    std::string new_name = new_name_in;
+    if (new_name.empty()) {
+        SavePresetDialog dlg(m_parent, m_type, SavePresetDialog::Purpose::Rename);
+        if (dlg.ShowModal() != wxID_OK)
+            return false;
+        new_name = dlg.get_name();
+    } else {
+        wxString info_line;
+        if (check_preset_rename(*m_presets, new_name, info_line) == PresetNameStatus::Invalid) {
+            BOOST_LOG_TRIVIAL(warning) << "rename preset " << selected.name << " to " << new_name << " refused: " << into_u8(info_line);
+            return false;
+        }
+    }
+
+    // A copy: the preset moves in the list when it is renamed.
+    const Preset      old_preset = selected;
+    const std::string old_name   = old_preset.name;
+    BOOST_LOG_TRIVIAL(info) << boost::format("rename preset %1% to %2%, setting_id %3%, type %4%") % old_name % new_name %
+                                   old_preset.setting_id % Preset::get_type_string(m_type);
+    if (!m_preset_bundle->rename_preset(m_type, old_name, new_name)) {
+        MessageDialog(parent(), format_wxstr(_L("The preset \"%1%\" could not be renamed to \"%2%\"."), old_name, new_name),
+                      _L("Rename Preset"), wxOK | wxICON_ERROR)
+            .ShowModal();
+        return false;
+    }
+
+    if (Preset *renamed = m_presets->find_preset(new_name, false, true)) {
+        // Unless only the case of the name changed, the renamed preset is synced as a new cloud profile, as a
+        // copy saved under the new name would be, and the old profile is deleted.
+        if (renamed->setting_id.empty() && !old_preset.setting_id.empty())
+            wxGetApp().delete_preset_from_cloud(old_preset);
+        if (renamed->user_id.empty() && wxGetApp().is_user_login() && wxGetApp().getAgent() != nullptr) {
+            renamed->user_id = wxGetApp().getAgent()->get_user_id();
+            renamed->save_info();
+        }
+    }
+
+    PresetBundle::rename_preset_in_app_config(*wxGetApp().app_config, m_type, old_name, new_name);
+    m_preset_bundle->update_compatible(PresetSelectCompatibleType::Never);
+    update_tab_ui();
+    on_presets_changed();
+    // Updates the filament combos of the plater and stores the selections under the new name.
+    wxGetApp().plater()->sidebar().update_presets_from_to(m_type, old_name, new_name);
+
+    // The other tabs may show a compatible_printers / compatible_prints list or default profile that named the
+    // preset, in their edited preset too.
+    for (Preset::Type type : {Preset::TYPE_PRINTER, Preset::TYPE_PRINT, Preset::TYPE_FILAMENT}) {
+        if (type == m_type)
+            continue;
+        Tab *tab = wxGetApp().get_tab(type);
+        if (tab == nullptr || !tab->completed())
+            continue;
+        tab->reload_config();
+        tab->update_tab_ui();
+    }
+    update_changed_ui();
+
+    DiffPresetDialog* diff_dialog = DiffPresetDialog::if_built();
+    if (diff_dialog != nullptr && diff_dialog->IsShown())
+        diff_dialog->update_presets(m_type);
+
+    // A saved project names its presets; it is saved again under the new name.
+    wxGetApp().plater()->update_project_dirty_from_presets();
+    return true;
+}
+
 void Tab::toggle_show_hide_incompatible()
 {
     m_show_incompatible_presets = !m_show_incompatible_presets;
@@ -9577,9 +9662,11 @@ void Tab::set_just_edit(bool just_edit)
     if (just_edit) {
         if (m_presets_choice) m_presets_choice->Disable();
         if (m_btn_delete_preset) m_btn_delete_preset->Disable();
+        if (m_btn_rename_preset) m_btn_rename_preset->Disable();
     } else {
         if (m_presets_choice) m_presets_choice->Enable();
         if (m_btn_delete_preset) m_btn_delete_preset->Enable();
+        if (m_btn_rename_preset) m_btn_rename_preset->Enable();
     }
 }
 

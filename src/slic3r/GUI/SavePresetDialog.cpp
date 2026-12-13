@@ -62,7 +62,8 @@ SavePresetDialog::Item::Item(Preset::Type type, const std::string &suffix, wxBox
     m_presets = tab->get_presets();
 
     const Preset &sel_preset  = m_presets->get_selected_preset();
-    std::string   preset_name = sel_preset.is_default ? _u8L("Untitled") : sel_preset.is_system ? (boost::format(("%1% - %2%")) % sel_preset.name % suffix).str() : sel_preset.is_from_bundle() && !sel_preset.alias.empty() ? sel_preset.alias : sel_preset.name;
+    const bool    renaming    = parent->m_purpose == Purpose::Rename;
+    std::string   preset_name = renaming ? sel_preset.name : sel_preset.is_default ? _u8L("Untitled") : sel_preset.is_system ? (boost::format(("%1% - %2%")) % sel_preset.name % suffix).str() : sel_preset.is_from_bundle() && !sel_preset.alias.empty() ? sel_preset.alias : sel_preset.name;
 
     // if name contains extension
     if (boost::iends_with(preset_name, ".ini")) {
@@ -79,7 +80,9 @@ SavePresetDialog::Item::Item(Preset::Type type, const std::string &suffix, wxBox
         values.push_back(preset.name);
     }
 
-    wxStaticText *label_top = new wxStaticText(m_parent, wxID_ANY, from_u8((boost::format(_utf8(L("Save %s as"))) % into_u8(tab->title())).str()));
+    // TRN %s is the settings tab title, such as "Process" or "Filament".
+    const wxString label_format = renaming ? _L("Rename %s to") : _L("Save %s as");
+    wxStaticText *label_top = new wxStaticText(m_parent, wxID_ANY, wxString::Format(label_format, tab->title()));
     label_top->SetFont(::Label::Body_14);
     label_top->SetForegroundColour(wxColour(38,46,48));
 
@@ -128,6 +131,12 @@ SavePresetDialog::Item::Item(Preset::Type type, const std::string &suffix, wxBox
     sizer->Add(input_sizer_h, 0, wxALIGN_CENTER|wxLEFT|wxRIGHT, BORDER_W);
     sizer->AddSpacer(FromDIP(5));
     sizer->Add(m_valid_label, 0, wxEXPAND | wxLEFT | wxRIGHT, BORDER_W);
+
+    if (renaming) {
+        // A rename keeps where the preset is stored and its parent, and leaves the physical printers to the Tab.
+        update();
+        return;
+    }
 
     if (m_type == Preset::TYPE_PRINTER) m_parent->add_info_for_edit_ph_printer(sizer);
 
@@ -272,6 +281,22 @@ PresetNameStatus check_preset_name(const PresetCollection &presets, const std::s
     return PresetNameStatus::Valid;
 }
 
+PresetNameStatus check_preset_rename(const PresetCollection &presets, const std::string &name, wxString &info_line)
+{
+    if (name == presets.get_selected_preset_name()) {
+        // Nothing to rename; OK stays disabled without a message.
+        info_line.clear();
+        return PresetNameStatus::Invalid;
+    }
+    const PresetNameStatus status = check_preset_name(presets, name, info_line);
+    if (status == PresetNameStatus::Warning) {
+        // The only warning is a name taken by another preset, which a rename must not overwrite.
+        info_line = from_u8((boost::format(_u8L("Preset \"%1%\" already exists.")) % name).str());
+        return PresetNameStatus::Invalid;
+    }
+    return status;
+}
+
 std::optional<bool> locked_save_location(const PresetCollection &presets, const std::string &name)
 {
     const Preset *existing = presets.find_preset(name, false);
@@ -282,12 +307,16 @@ void SavePresetDialog::Item::update()
 {
     m_preset_name = into_u8(m_input_ctrl->GetTextCtrl()->GetValue());
 
+    const bool               renaming = m_parent->m_purpose == Purpose::Rename;
     wxString                 info_line;
-    const PresetNameStatus   status = check_preset_name(*m_presets, m_preset_name, info_line);
+    const PresetNameStatus   status = renaming ? check_preset_rename(*m_presets, m_preset_name, info_line) :
+                                                 check_preset_name(*m_presets, m_preset_name, info_line);
     m_valid_type = status == PresetNameStatus::Invalid ? NoValid : status == PresetNameStatus::Warning ? Warning : Valid;
 
     // BBS: add project embedded presets logic
-    if (const std::optional<bool> locked = locked_save_location(*m_presets, m_preset_name)) { // ORCA RadioGroup
+    if (m_radio_group == nullptr) {
+        // A rename has no save location to choose.
+    } else if (const std::optional<bool> locked = locked_save_location(*m_presets, m_preset_name)) { // ORCA RadioGroup
         m_radio_group->SetSelection(*locked ? 1 : 0);
         m_save_to_project = *locked;
         m_radio_group->Disable();
@@ -310,7 +339,7 @@ void SavePresetDialog::Item::update()
 
     // update_valid_bmp();
 
-    if (m_type == Preset::TYPE_PRINTER) m_parent->update_info_for_edit_ph_printer(m_preset_name);
+    if (m_type == Preset::TYPE_PRINTER && !renaming) m_parent->update_info_for_edit_ph_printer(m_preset_name);
 
     m_parent->layout();
 }
@@ -341,6 +370,16 @@ SavePresetDialog::SavePresetDialog(wxWindow* parent, std::vector<Preset::Type> t
     : DPIDialog(parent, wxID_ANY, _L("Save preset"), wxDefaultPosition, wxDefaultSize, wxCAPTION | wxCLOSE_BOX), m_mode(mode)
 {
     build(types, suffix);
+    wxGetApp().UpdateDlgDarkUI(this);
+}
+
+SavePresetDialog::SavePresetDialog(wxWindow* parent, Preset::Type type, Purpose purpose)
+    : DPIDialog(parent, wxID_ANY, purpose == Purpose::Rename ? _L("Rename preset") : _L("Save preset"), wxDefaultPosition, wxDefaultSize,
+                wxCAPTION | wxCLOSE_BOX)
+    , m_mode(0)
+    , m_purpose(purpose)
+{
+    build(std::vector<Preset::Type>{type});
     wxGetApp().UpdateDlgDarkUI(this);
 }
 
