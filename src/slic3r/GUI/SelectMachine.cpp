@@ -2181,6 +2181,44 @@ bool SelectMachineDialog::CheckWarningRackAmsMixExtAms(MachineObject* obj_, wxSt
     return true;
 }
 
+bool SelectMachineDialog::CheckWarningTpuSlipOnToolChange(MachineObject* obj_, wxString& warning_msg)
+{
+    warning_msg.clear();
+    if (!obj_) return true;
+
+    // 1-based hotend position from the printer config. Missing or 0 skips the check.
+    const int warn_nozzle = DevPrinterConfigUtil::get_tpu_slip_on_toolchange_nozzle(obj_->printer_type);
+    if (warn_nozzle <= 0) return true;
+
+    // A single color never changes tools, so the filament stays seated.
+    if (m_filaments.size() < 2) return true;
+
+    for (const auto& fila : m_ams_mapping_result) {
+        const auto addr_opt = s_resolve_mapped_nozzle_addr_id(obj_, fila);
+        if (!addr_opt.has_value() || addr_opt.value() + kNozzleDisplayOffset != warn_nozzle) continue;
+
+        // The loaded filament's type, else the sliced one.
+        std::string fila_type;
+        if (obj_->contains_tray(fila.ams_id, fila.slot_id))
+            fila_type = obj_->get_tray(fila.ams_id, fila.slot_id).get_filament_type();
+        if (fila_type.empty()) {
+            for (const auto& sliced : m_filaments) {
+                if (sliced.id == fila.id) {
+                    fila_type = sliced.type;
+                    break;
+                }
+            }
+        }
+        if (fila_type.find("TPU") == std::string::npos) continue;
+
+        warning_msg = wxString::Format(_L("TPU in slot %d may slip out during PrintTool change. Move it to another slot and retry."),
+                                       warn_nozzle);
+        return false;
+    }
+
+    return true;
+}
+
 std::optional<FilamentInfo> SelectMachineDialog::get_mapped_filament_info(int fila_logic_id) const
 {
     for (const auto& fila : m_ams_mapping_result)
@@ -2630,7 +2668,8 @@ void SelectMachineDialog::show_status(PrintDialogStatus status, std::vector<wxSt
         Enable_Refresh_Button(true);
         Enable_Send_Button(true);
     } else if (status == PrintStatusRackAmsNeedManualUnloadWarning ||
-               status == PrintStatusRackAmsMixExtAmsWarning) {
+               status == PrintStatusRackAmsMixExtAmsWarning ||
+               status == PrintStatusTpuSlipOnToolChangeWarning) {
         // Advisory only: the print still runs, it just needs a manual swap.
         Enable_Refresh_Button(true);
         Enable_Send_Button(true);
@@ -5481,6 +5520,11 @@ void SelectMachineDialog::update_show_status(MachineObject* obj_)
     wxString rack_ams_mix_warning_msg;
     if (!CheckWarningRackAmsMixExtAms(obj_, rack_ams_mix_warning_msg)) {
         show_status(PrintDialogStatus::PrintStatusRackAmsMixExtAmsWarning, { rack_ams_mix_warning_msg });
+    }
+
+    wxString tpu_slip_warning_msg;
+    if (!CheckWarningTpuSlipOnToolChange(obj_, tpu_slip_warning_msg)) {
+        show_status(PrintDialogStatus::PrintStatusTpuSlipOnToolChangeWarning, { tpu_slip_warning_msg });
     }
 
     if (m_ams_mapping_res) {
