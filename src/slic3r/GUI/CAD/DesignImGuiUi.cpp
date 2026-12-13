@@ -172,7 +172,6 @@ void DesignTreeOverlay::render(ImGuiWrapper& imgui, float scale, float inset_lef
     for (int i = 0; i < n; ++i) {
         const TreeRowView& r = view.rows[i];
         const bool rolled = eff_rollback >= 0 && i > eff_rollback;   // not replayed right now
-        if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) m_drag_src = -1;
         ImGui::PushID(i);
         const bool selected = (i == view.selected) || std::find(view.selected_set.begin(), view.selected_set.end(), i) != view.selected_set.end();
         const ImVec4* tint = r.failed ? &col_red : r.conflict ? &col_warn : (r.suppressed || rolled) ? &col_dim : nullptr;
@@ -267,6 +266,8 @@ void DesignTreeOverlay::render(ImGuiWrapper& imgui, float scale, float inset_lef
         ImGui::PopID();
         if (i == bar_after) draw_bar();
     }
+    // After the loop: the drop arrives on a frame where the button is already up, and the target row reads m_drag_src then.
+    if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) m_drag_src = -1;
     if (n == 0) { ImGui::PushStyleColor(ImGuiCol_Text, col_dim); ImGui::TextUnformatted(_u8L("No features yet").c_str()); ImGui::PopStyleColor(); }
 
     // Empty-area click drops the selection, as in the wx list.
