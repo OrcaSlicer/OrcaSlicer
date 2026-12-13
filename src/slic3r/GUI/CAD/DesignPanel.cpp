@@ -36,6 +36,9 @@
 #include "libslic3r/CAD/SketchEngine.hpp"
 #include "libslic3r/CAD/CadDocument.hpp"
 #include "libslic3r/CAD/Quotes.hpp"
+#include "libslic3r/CAD/PrintCheck.hpp"
+#include "libslic3r/Config.hpp"
+#include <Standard_Failure.hxx>
 #include "libslic3r/Point.hpp"
 #include <cstdlib>
 #include <exception>

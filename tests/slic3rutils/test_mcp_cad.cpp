@@ -25,6 +25,7 @@
 #include "libslic3r/BoundingBox.hpp"
 #include "libslic3r/CAD/CadDocument.hpp"
 #include "libslic3r/CAD/GeometryEngine.hpp"
+#include "libslic3r/CAD/PrintCheck.hpp"
 #include "libslic3r/CAD/SketchEngine.hpp"
 #include "libslic3r/CAD/ThreadStandards.hpp"
 #include "libslic3r/Model.hpp"

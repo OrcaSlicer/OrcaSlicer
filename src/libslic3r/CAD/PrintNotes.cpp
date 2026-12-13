@@ -3,12 +3,18 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstddef>
 #include <functional>
 #include <iomanip>
+#include <locale>
 #include <map>
 #include <math.h>
 #include <numeric>
+#include <optional>
 #include <sstream>
+#include <string>
+#include <utility>
+#include <vector>
 
 #include <BRepBndLib.hxx>
 #include <BRepExtrema_DistShapeShape.hxx>
@@ -23,9 +29,13 @@
 #include "libslic3r/ClipperUtils.hpp"
 #include "libslic3r/ExPolygon.hpp"
 #include "libslic3r/I18N.hpp"
+#include "libslic3r/Point.hpp"
+#include "libslic3r/Polygon.hpp"
+#include "libslic3r/libslic3r.h"
 #include "libslic3r/format.hpp"
 #include "libslic3r/TriangleMesh.hpp"
 
+#include <Eigen/Core>
 #include <Eigen/Eigenvalues>
 
 namespace Slic3r { namespace PrintCheck {

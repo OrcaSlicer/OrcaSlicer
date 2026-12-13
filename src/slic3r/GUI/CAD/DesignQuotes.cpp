@@ -2,6 +2,7 @@
 #include "slic3r/GUI/I18N.hpp"
 #include "libslic3r/AABBMesh.hpp"
 #include "libslic3r/format.hpp"
+#include <libslic3r/CAD/PrintCheck.hpp>
 #include <libslic3r/CAD/Quotes.hpp>
 #include <Eigen/Core>
 #include <libslic3r/Point.hpp>
@@ -17,6 +18,7 @@
 #include <cstddef>
 #include <cstdio>
 #include <cstdlib>
+#include <memory>
 #include <string>
 #include <vector>
 
