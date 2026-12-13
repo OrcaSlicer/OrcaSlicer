@@ -3,6 +3,7 @@
 #include "slic3r/GUI/CAD/LlmMcp.hpp"
 #include "slic3r/GUI/CAD/LlmPrompt.hpp"
 
+#include <boost/filesystem/file_status.hpp>
 #include <boost/filesystem/operations.hpp>
 #include <boost/filesystem/path.hpp>
 #include <boost/process.hpp>
@@ -412,7 +413,7 @@ bool llm_cli_forget(const std::string& session_id)
     const fs::path            p(session_id);
     const std::string         ext = p.extension().string();
     // Only a folder this app made: right where it makes them, named as it names them.
-    if ((ext != ".agy" && ext != ".cx") || p.filename().string().rfind("orca-llm-", 0) != 0 || p.parent_path() != fs::temp_directory_path(ec)) return false;
+    if ((ext != ".agy" && ext != ".cx") || p.filename().string().rfind("orca-llm-", 0) != 0 || !fs::equivalent(p.parent_path(), fs::temp_directory_path(ec), ec)) return false;
     return fs::remove_all(p, ec) > 0;
 }
 
