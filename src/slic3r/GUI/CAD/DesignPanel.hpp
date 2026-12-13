@@ -144,6 +144,12 @@ public:
     // B-rep, to a UTF-8 path; the status line reports the result. False with `err` on failure.
     bool export_step_to(const std::string& path_utf8, std::string& err);
 
+    // The Feature tree's edits of several rows, each batch one undo step.
+    void delete_features(std::vector<int> rows);              // several Feature tree rows, one undo step
+    void toggle_features(const std::vector<int>& rows);       // show/hide them, one undo step
+    void reorder_feature(int f, int dst);                     // move row f to dst, one undo step
+    void finish_batch_edit(bool any, const std::string& why);
+
     // The Feature tree's and Bodies list's edits, by index rather than the selected row: their
     // handlers resolve the row and call these, and so does MCP. Each refreshes the tree, viewport
     // and status line. A tree edit is one Design undo step, and one the kernel refuses (a consumer

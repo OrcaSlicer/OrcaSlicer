@@ -9335,6 +9335,59 @@ bool DesignPanel::move_feature(int f, int delta)
     return ok;
 }
 
+// The Feature tree's edits of several rows, each batch one undo step. The kernel puts a refused row back by itself; the
+// others go through, and a batch in which none did leaves no step.
+void DesignPanel::delete_features(std::vector<int> rows)
+{
+    if (rows.empty() || !begin_renumber()) return;
+    std::sort(rows.rbegin(), rows.rend());   // last first: a deletion never moves a row still to come
+    bool        any = false;
+    std::string why;
+    for (int r : rows) {
+        if (r < 0 || r >= int(m_doc.features.size())) continue;
+        if (m_doc.remove_feature(r)) any = true;
+        else why = m_doc.error;
+    }
+    finish_batch_edit(any, why);
+}
+
+void DesignPanel::toggle_features(const std::vector<int>& rows)
+{
+    if (rows.size() < 2) {   // one row, or a body row: the Show/Hide button's route
+        if (!rows.empty()) m_tree->select(rows.front());
+        on_toggle_visibility();
+        return;
+    }
+    if (!begin_renumber()) return;
+    bool        any = false;
+    std::string why;
+    for (auto it = rows.rbegin(); it != rows.rend(); ++it) {
+        if (*it < 0 || *it >= int(m_doc.features.size())) continue;
+        if (m_doc.set_feature_enabled(*it, !m_doc.features[size_t(*it)].enabled)) any = true;
+        else why = m_doc.error;
+    }
+    finish_batch_edit(any, why);
+}
+
+void DesignPanel::reorder_feature(int f, int dst)
+{
+    if (f == dst || !begin_renumber()) return;
+    int cur = f;
+    // one step at a time: each is checked against the references, so it stops where the next is illegal
+    while (cur != dst && m_doc.move_feature(cur, dst > cur ? +1 : -1))
+        cur += dst > cur ? 1 : -1;
+    finish_batch_edit(cur != f, cur == dst ? std::string() : m_doc.error);
+    if (cur >= 0 && cur < int(m_doc.features.size())) set_tree_selection(cur);
+}
+
+void DesignPanel::finish_batch_edit(bool any, const std::string& why)
+{
+    if (!any) m_doc.abandon_checkpoint();
+    m_doc.error = any ? std::string() : why;
+    after_tree_edit(any);
+    if (any && !why.empty()) set_status(StatusKind::Error, wxString::Format(_L("Edit rejected: %s"), kernel_error_text(why)));
+}
+
 // A feature's name is part of the recipe, so a rename is its own undo step: Undo takes back the
 // rename and nothing before it.
 void DesignPanel::rename_feature(int f, const std::string& name)
@@ -13195,33 +13248,21 @@ void DesignPanel::apply_tree_events(const std::vector<TreeEvent>& evs)
         case TreeEvent::Edit:          if (ok(e.row)) { m_tree->select(e.row); on_edit_feature(); } break;
         case TreeEvent::ToggleEnabled:
             if (ok(e.row)) {
-                std::vector<int> rows = m_tree_multi.count(e.row) ? tree_selected_rows() : std::vector<int>{ e.row };
-                for (auto it = rows.rbegin(); it != rows.rend(); ++it) { m_tree->select(*it); on_toggle_visibility(); }
+                toggle_features(m_tree_multi.count(e.row) ? tree_selected_rows() : std::vector<int>{ e.row });
             }
             break;
         case TreeEvent::Delete:
             if (ok(e.row)) {
-                std::vector<int> rows = m_tree_multi.count(e.row) ? tree_selected_rows() : std::vector<int>{ e.row };
+                const std::vector<int> rows = m_tree_multi.count(e.row) ? tree_selected_rows() : std::vector<int>{ e.row };
                 m_tree_multi.clear();
-                for (auto it = rows.rbegin(); it != rows.rend(); ++it)   // last first: a deletion never moves a row still to come
-                    if (*it < int(m_doc.features.size())) { m_tree->select(*it); on_delete_feature(); }
+                delete_features(rows);
             }
             break;
         case TreeEvent::Zoom:          if (ok(e.row)) zoom_to_feature(e.row); break;
         case TreeEvent::MoveUp:        if (ok(e.row)) { m_tree->select(e.row); on_move_feature(-1); } break;
         case TreeEvent::MoveDown:      if (ok(e.row)) { m_tree->select(e.row); on_move_feature(+1); } break;
         case TreeEvent::Reorder:
-            if (ok(e.row)) {
-                const int dst = std::clamp(std::atoi(e.text.c_str()), 0, n - 1);
-                int cur = e.row;
-                m_tree->select(cur);
-                while (cur != dst) {   // one step at a time: each is checked against the references, so it stops where the next is illegal
-                    const int before = tree_selection();
-                    on_move_feature(dst > cur ? +1 : -1);
-                    if (tree_selection() == before) break;
-                    cur = tree_selection();
-                }
-            }
+            if (ok(e.row)) reorder_feature(e.row, std::clamp(std::atoi(e.text.c_str()), 0, n - 1));
             break;
         case TreeEvent::Rename:
             if (ok(e.row) && m_tree->on_rename) m_tree->on_rename(e.row, wxString::FromUTF8(e.text));
