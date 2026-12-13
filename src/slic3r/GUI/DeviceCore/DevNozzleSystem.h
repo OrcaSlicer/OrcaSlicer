@@ -52,10 +52,26 @@ using DevAmsSlotId = std::pair<int, int>; // same as DevDefs.h
        static std::string          ToNozzleFlowString(const NozzleFlowType& type);// untranslated "Standard"/"High Flow"/"TPU High Flow"/"E3D High Flow" ("" for none) — the raw literal serialized into the get_auto_nozzle_mapping payload
        static wxString             GetNozzleTypeStr(NozzleType type);
 
+       // Orca: what kind of tool sits in this position, from the first letter of the reported type
+       // ("H..." hotend, "C..." cutter, "CE.." pen), as Bambu Studio classifies it.
+       enum class ToolKind : int
+       {
+           Unknown = -1,
+           Hotend  = 0,
+           Cutter  = 1,
+           Pen     = 2,
+       };
+
    public:
        // Present when the printer reports the hotend and its "exist" bit is set, as in Bambu Studio.
        bool     IsExist() const { return m_is_exist && m_nozzle_id > -1; }
        bool     IsEmpty() const { return !IsExist(); }
+
+       // Orca: a tool the holder still reports as connected (nozzle.hc bit) but whose exist bit is
+       // clear has been detached by hand.
+       bool     IsToolLostInHolder() const { return m_hc_state && !m_is_exist && m_nozzle_id > -1; }
+       ToolKind GetToolKind() const { return m_tool_kind; }
+       bool     IsHotend() const { return m_tool_kind == ToolKind::Hotend; }
 
        void     SetRack(const std::weak_ptr<DevNozzleRack>& rack) { m_nozzle_rack = rack; }
 
@@ -116,6 +132,7 @@ using DevAmsSlotId = std::pair<int, int>; // same as DevDefs.h
    private:
        bool m_on_rack = false;
        bool m_is_exist = true; // the hotend's bit in the "exist" mask; true when the printer sends no mask
+       ToolKind m_tool_kind = ToolKind::Hotend;
 
        int   m_stat = 0;
        float m_wear = 0.0f;
