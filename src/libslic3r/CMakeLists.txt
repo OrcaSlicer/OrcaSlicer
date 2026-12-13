@@ -52,6 +52,8 @@ set(lisbslic3r_sources
     Arachne/BeadingStrategy/RedistributeBeadingStrategy.hpp
     Arachne/BeadingStrategy/WideningBeadingStrategy.cpp
     Arachne/BeadingStrategy/WideningBeadingStrategy.hpp
+    Arachne/OverhangWallOverlap.cpp
+    Arachne/OverhangWallOverlap.hpp
     Arachne/SkeletalTrapezoidation.cpp
     Arachne/SkeletalTrapezoidationEdge.hpp
     Arachne/SkeletalTrapezoidationGraph.cpp

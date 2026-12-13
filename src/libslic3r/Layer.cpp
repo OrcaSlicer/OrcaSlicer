@@ -7,6 +7,7 @@
 #include "ExtrusionEntityCollection.hpp"
 #include "Exception.hpp"
 #include "Flow.hpp"
+#include "PerimeterGenerator.hpp"
 #include "Polyline.hpp"
 #include "Print.hpp"
 #include "PrintConfig.hpp"
@@ -19,6 +20,7 @@
 #include "Utils.hpp"
 
 #include <algorithm>
+#include <array>
 #include <boost/log/trivial.hpp>
 #include <vector>
 #include <cstddef>
@@ -444,6 +446,22 @@ void Layer::make_perimeters()
         layer_region->thin_fills.clear();
     };
 
+    // The generator and spiral mode depend on the object and layer. Dormant
+    // settings must not split walls that would otherwise be shared, unless a
+    // merged region brings extra perimeters that would activate them.
+    const auto overlap_settings = [this](const LayerRegion &region) -> std::array<double, 3> {
+        const PrintRegionConfig &cfg = region.region().config();
+        if (!lower_layer || id() <= size_t(m_object->config().raft_layers.value) ||
+            m_object->config().wall_generator.value != PerimeterGeneratorType::Arachne || region.is_spiral_vase_active() ||
+            !PerimeterGenerator::can_apply_overhang_wall_overlap(cfg, upper_layer == nullptr))
+            return {};
+        const double start = cfg.overhang_wall_overlap_start.value;
+        return {cfg.overhang_wall_overlap.value, start, std::max(start, cfg.overhang_wall_overlap_full.value)};
+    };
+    const auto has_multiple_walls = [this](const LayerRegion &region) -> bool {
+        return PerimeterGenerator::has_multiple_arachne_walls(region.region().config(), region.slices.surfaces, id());
+    };
+
     // keep track of regions whose perimeters we have already generated
     std::vector<unsigned char> done(m_regions.size(), false);
 
@@ -459,12 +477,16 @@ void Layer::make_perimeters()
 	        BOOST_LOG_TRIVIAL(trace) << "Generating perimeters for layer " << this->id() << ", region " << region_id;
 	        done[region_id] = true;
 	        const PrintRegion &this_region = (*layerm)->region();
+	        const std::array<double, 3> group_overlap = overlap_settings(**layerm);
+	        bool group_has_multiple_walls = has_multiple_walls(**layerm);
+	        bool uniform_overlap = true;
 
-	        // find compatible regions
+	        // Single-wall regions may ignore different overlap settings, so
+	        // compatibility with the current group does not imply a region is free.
 	        LayerRegionPtrs layerms;
 	        layerms.push_back(*layerm);
 	        for (LayerRegionPtrs::const_iterator it = layerm + 1; it != m_regions.end(); ++it)
-	            if (! (*it)->slices.empty()) {
+	            if (!done[it - m_regions.begin()] && !(*it)->slices.empty()) {
 		            LayerRegion* other_layerm = *it;
 		            const PrintRegion &other_region = other_layerm->region();
                     // Per-part gradient tags a region with its owning ModelVolume; merging two
@@ -473,11 +495,17 @@ void Layer::make_perimeters()
                     // this is a no-op for every other configuration.
                     if (this_region.gradient_volume_id() != other_region.gradient_volume_id())
                         continue;
-                    if (is_perimeter_compatible(*m_object->print(), this_region, other_region))
-                    {
-                        clear_generated_extrusions(other_layerm);
-                        layerms.push_back(other_layerm);
-                        done[it - m_regions.begin()] = true;
+                    if (is_perimeter_compatible(*m_object->print(), this_region, other_region)) {
+                        const std::array<double, 3> other_overlap = overlap_settings(*other_layerm);
+                        const bool other_has_multiple_walls = has_multiple_walls(*other_layerm);
+                        const bool any_multiple_walls = group_has_multiple_walls || other_has_multiple_walls;
+                        if (!any_multiple_walls || (uniform_overlap && group_overlap == other_overlap)) {
+                            uniform_overlap &= (group_overlap == other_overlap);
+                            group_has_multiple_walls = any_multiple_walls;
+                            clear_generated_extrusions(other_layerm);
+                            layerms.push_back(other_layerm);
+                            done[it - m_regions.begin()] = true;
+                        }
                     }
 		        }
 

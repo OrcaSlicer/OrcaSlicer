@@ -7,6 +7,7 @@
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include "libslic3r/ExtrusionEntity.hpp"
 #include "libslic3r/ExtrusionEntityCollection.hpp"
+#include "libslic3r/Flow.hpp"
 #include "libslic3r/Layer.hpp"
 #include "libslic3r/Print.hpp"
 #include "libslic3r/GCodeReader.hpp"
@@ -22,11 +23,16 @@
 #include "libslic3r/ClipperUtils.hpp"
 #include "libslic3r/Config.hpp"
 #include "libslic3r/ExPolygon.hpp"
+#include "libslic3r/Line.hpp"
 #include "libslic3r/Point.hpp"
 #include "libslic3r/Polygon.hpp"
 #include "libslic3r/Polyline.hpp"
+#include "libslic3r/Surface.hpp"
+#include "libslic3r/SurfaceCollection.hpp"
 #include <limits>
+#include <map>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -2093,4 +2099,634 @@ TEST_CASE("Changing the brim updates the wall order of the first layer", "[Perim
     // The change does turn the first layer around.
     REQUIRE(before != fresh);
     CHECK(after == fresh);
+}
+
+namespace {
+
+DynamicPrintConfig overhang_overlap_config(bool thick_bridges = false)
+{
+    DynamicPrintConfig config = base_config("arachne");
+    config.set_deserialize_strict({
+        {"gcode_comments", true}, // Match init_print when reapplying the config.
+        {"nozzle_diameter", "0.4"}, {"outer_wall_line_width", 0.42}, {"inner_wall_line_width", 0.42},
+        {"wall_sequence", "inner wall/outer wall"}, {"wall_distribution_count", 1},
+        {"min_bead_width", "85%"}, {"min_feature_size", "25%"},
+        {"detect_overhang_wall", true}, {"overhang_wall_overlap", "0%"},
+        {"overhang_wall_overlap_start", "25%"}, {"overhang_wall_overlap_full", "75%"},
+        {"thick_bridges", thick_bridges}, {"bridge_flow", 1.0},
+        {"precise_outer_wall", false}, {"extra_perimeters_on_overhangs", false}, {"alternate_extra_wall", false},
+        {"overhang_reverse", false}, {"unsupported_wall_last", false}, {"fuzzy_skin", "disabled_fuzzy"},
+        {"enable_support", false}, {"raft_layers", 0},
+        {"top_shell_layers", 0}, {"bottom_shell_layers", 0}, {"sparse_infill_density", "0%"},
+    });
+    return config;
+}
+
+TriangleMesh sheared_block(TriangleMesh block, double x_slope, double y_slope)
+{
+    Transform3d shear = Transform3d::Identity();
+    shear.matrix()(0, 2) = x_slope;
+    shear.matrix()(1, 2) = y_slope;
+    block.transform(shear);
+    return block;
+}
+
+// In these single-contour parts the first inner wall is a loop. An odd
+// center line on the rib is a separate open path and must not be sampled.
+const ExtrusionLoop &first_inner_loop(const Layer &layer)
+{
+    const ExtrusionLoop *match = nullptr;
+    const auto visit = [&match](const ExtrusionEntity &entity, auto &&self) -> void {
+        if (const auto *collection = dynamic_cast<const ExtrusionEntityCollection *>(&entity)) {
+            for (const ExtrusionEntity *child : collection->entities)
+                self(*child, self);
+        } else if (const auto *loop = dynamic_cast<const ExtrusionLoop *>(&entity); loop && loop->inset_idx == 1) {
+            REQUIRE(match == nullptr);
+            match = loop;
+        }
+    };
+    for (const LayerRegion *region : layer.regions())
+        visit(region->perimeters, visit);
+    REQUIRE(match != nullptr);
+    return *match;
+}
+
+struct WallSample {
+    double y, width, height, mm3_per_mm;
+};
+
+WallSample sample_top(const ExtrusionLoop &loop, coord_t x)
+{
+    WallSample sample{-std::numeric_limits<double>::infinity(), 0., 0., 0.};
+    for (const ExtrusionPath &path : loop.paths) {
+        if (path.role() != erPerimeter)
+            continue;
+        for (size_t i = 1; i < path.polyline.points.size(); ++i) {
+            const Point3 &a = path.polyline.points[i - 1], &b = path.polyline.points[i];
+            if (a.x() == b.x() || x < std::min(a.x(), b.x()) || x > std::max(a.x(), b.x()))
+                continue;
+            const double t = double(x - a.x()) / double(b.x() - a.x());
+            const double y = unscale<double>(a.y() + t * double(b.y() - a.y()));
+            if (y > sample.y)
+                sample = {y, path.width, path.height, path.mm3_per_mm};
+        }
+    }
+    REQUIRE(std::isfinite(sample.y));
+    return sample;
+}
+
+void check_overlap_wall_owners(const DynamicPrintConfig &config, const char *key, const char *value, int layer_id, size_t owners)
+{
+    Print print;
+    Model model;
+    init_print({make_cube(20., 10., 1.2)}, print, model, config, nullptr, false);
+    TriangleMesh right_half = make_cube(11., 12., 3.);
+    right_half.translate(10.f, -1.f, -1.f);
+    DynamicPrintConfig modifier;
+    modifier.set_deserialize_strict(key, value);
+    model.objects.front()->add_volume(std::move(right_half), ModelVolumeType::PARAMETER_MODIFIER, false)->config.apply(modifier);
+    print.apply(model, config);
+    REQUIRE(print.objects().size() == 1);
+    PrintObject &object = *print.get_object(0);
+    object.slice();
+    REQUIRE(object.layers().size() == 6); // 1.2 mm at 0.2 mm per layer.
+    Layer &layer = *object.get_layer(layer_id);
+    REQUIRE(layer.regions().size() == 2);
+    layer.make_perimeters();
+
+    // A shared wall set belongs to just one of the two nonempty regions.
+    size_t actual = 0;
+    for (const LayerRegion *region : layer.regions()) {
+        REQUIRE_FALSE(region->slices.empty());
+        if (!region->perimeters.empty())
+            ++actual;
+    }
+    CHECK(actual == owners);
+}
+
+} // namespace
+
+TEST_CASE("Only active overhang overlap differences separate the walls of adjacent regions", "[Perimeters][OverhangOverlap][Regression]")
+{
+    const auto [generator, detect, limit, key, value, owners] =
+        GENERATE(table<const char *, bool, const char *, const char *, const char *, size_t>({
+            {"arachne", true,  "0%",  "overhang_wall_overlap",       "20%", 2},
+            {"arachne", true,  "12%", "overhang_wall_overlap_start", "40%", 2},
+            {"arachne", true,  "12%", "overhang_wall_overlap_full",  "60%", 2},
+            {"arachne", true,  "0%",  "overhang_wall_overlap_start", "40%", 1},
+            {"arachne", false, "12%", "overhang_wall_overlap",       "20%", 1},
+            {"classic", true,  "12%", "overhang_wall_overlap",       "20%", 1},
+            {"arachne", true,  "12%", "sparse_infill_density",      "15%", 1},
+        }));
+    CAPTURE(generator, detect, limit, key, value);
+    DynamicPrintConfig config = overhang_overlap_config();
+    config.set_deserialize_strict({{"wall_generator", generator}, {"detect_overhang_wall", detect}, {"overhang_wall_overlap", limit}});
+    check_overlap_wall_owners(config, key, value, 2, owners);
+}
+
+TEST_CASE("Regions share walls when both full overlap thresholds are at or below activation", "[Perimeters][OverhangOverlap][Regression]")
+{
+    DynamicPrintConfig config = overhang_overlap_config();
+    config.set_deserialize_strict({{"overhang_wall_overlap", "12%"}, {"overhang_wall_overlap_full", "10%"}});
+    check_overlap_wall_owners(config, "overhang_wall_overlap_full", "25%", 2, 1);
+}
+
+TEST_CASE("Overlap overrides share walls when the threshold or wall count precludes widening", "[Perimeters][OverhangOverlap][Regression]")
+{
+    const auto [start, loops, alternate, density, top_layers, layer_id, owners] =
+        GENERATE(table<const char *, int, bool, const char *, int, int, size_t>({
+            {"100%", 3, false, "15%", 0, 2, 1},
+            // Only odd layer IDs with infill get the alternating extra wall.
+            {"25%",  1, false, "15%", 0, 3, 1},
+            {"25%",  1, true,  "15%", 0, 2, 1},
+            {"25%",  1, true,   "0%", 0, 3, 1},
+            {"25%",  1, true,  "15%", 0, 3, 2},
+            // The topmost layer is reduced to one wall only with a top shell.
+            {"25%",  3, false, "15%", 1, 5, 1},
+            {"25%",  3, false, "15%", 0, 5, 2},
+            {"25%",  3, false, "15%", 1, 2, 2},
+        }));
+    CAPTURE(start, loops, alternate, density, top_layers, layer_id);
+    DynamicPrintConfig config = overhang_overlap_config();
+    config.set_deserialize_strict({{"overhang_wall_overlap_start", start}, {"wall_loops", loops},
+                                   {"alternate_extra_wall", alternate}, {"sparse_infill_density", density},
+                                   {"top_shell_layers", top_layers}, {"only_one_wall_top", true}});
+    check_overlap_wall_owners(config, "overhang_wall_overlap", "20%", layer_id, owners);
+}
+
+TEST_CASE("Changing wall overlap or overhang detection invalidates walls and supports without reslicing", "[Perimeters][OverhangOverlap][Regression]")
+{
+    const auto [limit, thick, key, value] = GENERATE(table<const char *, bool, const char *, const char *>({
+        {"12%", false, "overhang_wall_overlap",       "20%"},
+        {"12%", false, "overhang_wall_overlap_start", "40%"},
+        {"12%", false, "overhang_wall_overlap_full",  "60%"},
+        {"12%", false, "detect_overhang_wall",        "0"},
+        // Thick bridge clearance uses overhang detection even with overlap off.
+        {"0%",  true,  "detect_overhang_wall",        "0"},
+    }));
+    CAPTURE(limit, thick, key, value);
+    DynamicPrintConfig config = overhang_overlap_config(thick);
+    config.set_deserialize_strict({{"overhang_wall_overlap", limit}, {"enable_support", true},
+                                   {"support_type", "normal(auto)"}, {"bridge_no_support", !thick}, {"support_top_z_distance", 0.2}});
+    Print print;
+    Model model;
+    init_print({make_cube(10., 10., 1.2)}, print, model, config);
+    print.process();
+    REQUIRE(print.objects().front()->is_step_done(posPerimeters));
+    REQUIRE(print.objects().front()->is_step_done(posSupportMaterial));
+
+    config.set_deserialize_strict(key, value);
+    print.apply(model, config);
+    CHECK(print.objects().front()->is_step_done(posSlice));
+    CHECK_FALSE(print.objects().front()->is_step_done(posPerimeters));
+    CHECK_FALSE(print.objects().front()->is_step_done(posSupportMaterial));
+}
+
+TEST_CASE("Enabling wall overlap regenerates the same bridge supports as a fresh slice", "[Perimeters][OverhangOverlap][Regression]")
+{
+    // Four 0.8 mm walls on each side fill the 6.1 mm deck. At the half-nozzle
+    // cut the inner walls are still widening, so their unsupported spans no
+    // longer qualify for the straight-bridge exemption.
+    TriangleMesh bridge = Slic3r::Test::mesh(TestMesh::bridge);
+    bridge.scale(Vec3f(1.f, 0.61f, 0.4f));
+    DynamicPrintConfig config = overhang_overlap_config();
+    config.set_deserialize_strict({
+        {"wall_loops", 4}, {"outer_wall_line_width", 0.8}, {"inner_wall_line_width", 0.8},
+        {"bridge_line_width", 0.}, {"overhang_wall_overlap_full", "100%"},
+        {"enable_support", true}, {"support_type", "normal(auto)"}, {"support_style", "snug"},
+        {"bridge_no_support", true}, {"support_remove_small_overhang", false},
+        {"support_threshold_angle", 45}, {"support_expansion", 0.}, {"support_top_z_distance", 0.2},
+        {"support_interface_top_layers", 2}, {"support_interface_spacing", 0.},
+    });
+    Print print;
+    Model model;
+    init_print({bridge}, print, model, config);
+    print.process();
+
+    config.set_deserialize_strict("overhang_wall_overlap", "20%");
+    Print fresh;
+    init_and_process_print({bridge}, fresh, config);
+    const PrintObject &expected = *fresh.objects().front();
+    REQUIRE(expected.support_layer_count() > 0);
+    const auto footprint = [](const SupportLayer *layer) {
+        return layer ? union_ex(layer->support_fills.polygons_covered_by_width()) : ExPolygons{};
+    };
+    // Require a real change at the contact layer before comparing the two 20% slices.
+    const SupportLayer *contact = expected.support_layers().back();
+    const SupportLayer *before = print.objects().front()->get_support_layer_at_printz(contact->print_z, EPSILON);
+    const double mm2 = SCALING_FACTOR * SCALING_FACTOR;
+    REQUIRE(area(diff_ex(footprint(contact), footprint(before))) * mm2 > 1.);
+
+    print.apply(model, config);
+    REQUIRE(print.objects().front()->is_step_done(posSlice));
+    print.process();
+    const PrintObject &actual = *print.objects().front();
+    REQUIRE(actual.support_layer_count() == expected.support_layer_count());
+    for (const SupportLayer *layer : expected.support_layers()) {
+        CAPTURE(layer->print_z);
+        const SupportLayer *resliced = actual.get_support_layer_at_printz(layer->print_z, EPSILON);
+        REQUIRE(resliced != nullptr);
+        CHECK_THAT(area(xor_ex(footprint(layer), footprint(resliced))) * mm2, Catch::Matchers::WithinAbs(0., 0.001));
+    }
+}
+
+TEST_CASE("Overhang overlap preserves the joined interior of a narrow rib", "[Perimeters][OverhangOverlap][Regression]")
+{
+    const int overlap_percent = GENERATE(12, 20);
+    CAPTURE(overlap_percent);
+    constexpr double rib_length = 20., rib_width = 2., rib_height = 6.;
+    // Lean 60 degrees from vertical without changing the 2mm horizontal section.
+    const TriangleMesh rib = sheared_block(make_cube(rib_length, rib_width, rib_height), 0., std::sqrt(3.));
+    DynamicPrintConfig config = overhang_overlap_config();
+    Print original, adjusted;
+    init_and_process_print({rib}, original, config);
+    config.set_deserialize_strict("overhang_wall_overlap", std::to_string(overlap_percent) + "%");
+    init_and_process_print({rib}, adjusted, config);
+    const auto &original_layers = original.objects().front()->layers();
+    const auto &adjusted_layers = adjusted.objects().front()->layers();
+    REQUIRE(original_layers.size() == size_t(std::lround(rib_height / config.opt_float("layer_height"))));
+    REQUIRE(adjusted_layers.size() == original_layers.size());
+
+    // Keep the middle 10mm of the rib, away from corners and exterior edges.
+    const Point half_size(scaled<coord_t>(rib_length / 4.), scaled<coord_t>(rib_width / 4.));
+    const double area_scale = SCALING_FACTOR * SCALING_FACTOR;
+    const auto wall_coverage = [](const Layer &layer) {
+        Polygons coverage;
+        for (const LayerRegion *region : layer.regions())
+            region->perimeters.polygons_covered_by_width(coverage, 0.f);
+        return union_ex(coverage);
+    };
+    for (size_t layer_idx = 1; layer_idx + 1 < original_layers.size(); ++layer_idx) {
+        CAPTURE(layer_idx);
+        const Layer &before_layer = *original_layers[layer_idx], &after_layer = *adjusted_layers[layer_idx];
+        const Point center = get_extents(before_layer.lslices).center();
+        // The +Y side leans far enough to reach the full overlap threshold.
+        // Check the increase as well as coverage so a no-op cannot pass.
+        const WallSample before = sample_top(first_inner_loop(before_layer), center.x());
+        const WallSample after  = sample_top(first_inner_loop(after_layer), center.x());
+        const LayerRegion &region = *before_layer.regions().front();
+        const double spacing = std::min(region.flow(frExternalPerimeter).spacing(), region.flow(frPerimeter).spacing());
+        const double extra = spacing * overlap_percent / 100.;
+        CHECK_THAT(after.width - before.width, Catch::Matchers::WithinAbs(extra, 0.001));
+        CHECK_THAT(after.y - before.y, Catch::Matchers::WithinAbs(extra / 2., 0.001));
+
+        const Polygons interior{BoundingBox(center - half_size, center + half_size).polygon()};
+        const ExPolygons covered_before = intersection_ex(wall_coverage(before_layer), interior);
+        // The unadjusted walls fill this central band; no infill can mask a new gap.
+        REQUIRE(area(covered_before) * area_scale > 0.99 * (rib_length / 2.) * (rib_width / 2.));
+        const double lost_area = area(diff_ex(covered_before, wall_coverage(after_layer))) * area_scale;
+        CHECK_THAT(lost_area, Catch::Matchers::WithinAbs(0., 0.005));
+    }
+}
+
+TEST_CASE("Overhang overlap widens ordinary wall segments without moving adjoining thick bridges", "[Perimeters][OverhangOverlap][Regression]")
+{
+    constexpr double height = 1.2, bridge_diameter = 0.4;
+    // The first inner loop bridges on its right side (0.9mm offset per layer),
+    // while its top side remains ordinary but has an unsupported outer neighbor.
+    const TriangleMesh block = sheared_block(make_cube(20., 6., height), 4.5, std::sqrt(3.));
+    DynamicPrintConfig config = overhang_overlap_config(/*thick_bridges=*/true);
+    config.set_deserialize_strict({{"bridge_line_width", bridge_diameter}, {"sparse_infill_density", "15%"}});
+    Print original, adjusted;
+    init_and_process_print({block}, original, config);
+    config.set_deserialize_strict("overhang_wall_overlap", "20%");
+    init_and_process_print({block}, adjusted, config);
+    const auto &original_layers = original.objects().front()->layers();
+    const auto &adjusted_layers = adjusted.objects().front()->layers();
+    REQUIRE(original_layers.size() == size_t(std::lround(height / config.opt_float("layer_height"))));
+    REQUIRE(adjusted_layers.size() == original_layers.size());
+    const size_t middle = original_layers.size() / 2;
+
+    ExPolygons original_fill, adjusted_fill;
+    for (const LayerRegion *region : original_layers[middle]->regions())
+        append(original_fill, region->fill_no_overlap_expolygons);
+    for (const LayerRegion *region : adjusted_layers[middle]->regions())
+        append(adjusted_fill, region->fill_no_overlap_expolygons);
+    REQUIRE_FALSE(original_fill.empty());
+    REQUIRE_FALSE(adjusted_fill.empty());
+    CHECK(xor_ex(original_fill, adjusted_fill).empty());
+
+    const ExtrusionLoop &before = first_inner_loop(*original_layers[middle]);
+    const ExtrusionLoop &after = first_inner_loop(*adjusted_layers[middle]);
+    const auto bridges = [](const ExtrusionLoop &loop) {
+        // Ignore traversal direction, but retain duplicate segments and their extrusion settings.
+        std::multimap<std::pair<Point, Point>, const ExtrusionPath *> segments;
+        Points joins;
+        for (size_t i = 0; i < loop.paths.size(); ++i) {
+            const ExtrusionPath &path = loop.paths[i], &next = loop.paths[(i + 1) % loop.paths.size()];
+            REQUIRE(path.last_point() == next.first_point());
+            if ((path.role() == erOverhangPerimeter) != (next.role() == erOverhangPerimeter))
+                joins.push_back(path.last_point());
+            if (path.role() == erOverhangPerimeter)
+                for (const Line &line : path.as_polyline().lines())
+                    segments.emplace(std::minmax(line.a, line.b), &path);
+        }
+        std::sort(joins.begin(), joins.end());
+        return std::make_pair(std::move(segments), std::move(joins));
+    };
+    const auto [original_bridges, original_joins] = bridges(before);
+    const auto [adjusted_bridges, adjusted_joins] = bridges(after);
+    REQUIRE_FALSE(original_bridges.empty());
+    REQUIRE(adjusted_bridges.size() == original_bridges.size());
+    auto actual = adjusted_bridges.begin();
+    for (const auto &[segment, path] : original_bridges) {
+        CAPTURE(segment);
+        // Thin bridges have the same role but keep the ordinary layer height.
+        REQUIRE_THAT(path->height, Catch::Matchers::WithinAbs(bridge_diameter, 1e-6));
+        CHECK(actual->first == segment);
+        CHECK_THAT(actual->second->width, Catch::Matchers::WithinAbs(path->width, 1e-12));
+        CHECK_THAT(actual->second->height, Catch::Matchers::WithinAbs(path->height, 1e-12));
+        CHECK_THAT(actual->second->mm3_per_mm, Catch::Matchers::WithinAbs(path->mm3_per_mm, 1e-12));
+        ++actual;
+    }
+
+    // This is one mixed inner wall, with one bridge portion and two fixed joins.
+    REQUIRE(original_joins.size() == 2);
+    CHECK(adjusted_joins == original_joins);
+    const Point top_join = original_joins[0].y() >= original_joins[1].y() ? original_joins[0] : original_joins[1];
+
+    // The transition spans at most five nozzle diameters (2mm here).
+    // Sample on the straight ordinary side, near its fixed bridge join and beyond the transition.
+    const coord_t near_x = top_join.x() - scaled<coord_t>(0.3);
+    const coord_t far_x = top_join.x() - scaled<coord_t>(2.5);
+    const WallSample near_before = sample_top(before, near_x), near_after = sample_top(after, near_x);
+    const WallSample far_before = sample_top(before, far_x), far_after = sample_top(after, far_x);
+    REQUIRE_THAT(near_before.y, Catch::Matchers::WithinAbs(unscale<double>(top_join.y()), 1e-6));
+    REQUIRE_THAT(far_before.y, Catch::Matchers::WithinAbs(near_before.y, 1e-6));
+    const double near_shift = near_after.y - near_before.y;
+    const double far_shift = far_after.y - far_before.y;
+    CHECK(far_shift > 0.01);
+    CHECK(near_shift >= -EPSILON);
+    CHECK(near_shift < far_shift - 0.005);
+    CHECK(far_after.width > far_before.width + 0.01);
+    CHECK(near_after.width < far_after.width - 0.005);
+    CHECK_THAT(far_after.height, Catch::Matchers::WithinAbs(far_before.height, 1e-12));
+    CHECK(far_after.mm3_per_mm > far_before.mm3_per_mm);
+}
+
+TEST_CASE("Thin bridge cuts interpolate the widened inner wall at the cut position", "[Perimeters][OverhangOverlap][Regression]")
+{
+    DynamicPrintConfig config = overhang_overlap_config();
+    const double layer_height = config.opt_float("layer_height");
+    // A 4mm step puts both cuts on straight walls. Their spacing exceeds the
+    // nozzle diameter, so overlap is still rising at the half-nozzle cut.
+    const TriangleMesh block = sheared_block(make_cube(20., 8., 1.2), 4. / layer_height, 0.);
+    config.set_deserialize_strict({
+        {"outer_wall_line_width", 0.6}, {"inner_wall_line_width", 0.6},
+        {"overhang_wall_overlap", "20%"}, {"overhang_wall_overlap_start", "0%"}, {"overhang_wall_overlap_full", "100%"},
+    });
+    Print print;
+    Model model;
+    init_print({block}, print, model, config);
+    PrintObject &object = *print.get_object(0);
+    object.slice();
+    REQUIRE(object.layers().size() > 2);
+    Layer &layer = *object.get_layer(2);
+    layer.make_perimeters();
+
+    const ExtrusionLoop &loop = first_inner_loop(layer);
+    const Point center = get_extents(layer.lslices).center();
+    const WallSample reference = sample_top(loop, center.x());
+    const double half_span = reference.y - unscale<double>(center.y());
+    size_t cuts = 0;
+    for (size_t i = 0; i < loop.paths.size(); ++i) {
+        const ExtrusionPath &a = loop.paths[i], &b = loop.paths[(i + 1) % loop.paths.size()];
+        if (a.role() == b.role())
+            continue;
+        REQUIRE(a.last_point() == b.first_point());
+        const ExtrusionPath &ordinary = a.role() == erPerimeter ? a : b;
+        const ExtrusionPath &bridge = a.role() == erOverhangPerimeter ? a : b;
+        REQUIRE_THAT(bridge.height, Catch::Matchers::WithinAbs(layer_height, 1e-6));
+        // Width increases toward the bridge, so the ordinary segment's wider
+        // endpoint is the cut itself. Its inner edge must stay in place.
+        const double shift = unscale<double>(std::abs(a.last_point().y() - center.y())) - half_span;
+        REQUIRE(shift > 0.01);
+        CHECK_THAT(ordinary.width - reference.width, Catch::Matchers::WithinAbs(2. * shift, 0.001));
+        ++cuts;
+    }
+    CHECK(cuts == 2);
+}
+
+TEST_CASE("Extra perimeters on an adjacent region keep a single-wall overlap setting from widening it", "[Perimeters][OverhangOverlap][Regression]")
+{
+    const TriangleMesh block = sheared_block(make_cube(20., 6., 1.2), 0., std::sqrt(3.));
+    DynamicPrintConfig config = overhang_overlap_config();
+    config.set_deserialize_strict({{"wall_loops", 1}, {"overhang_wall_overlap", "20%"}});
+
+    auto build_and_slice = [&](bool extra_perimeter, Print &print, Model &model) {
+        init_print({block}, print, model, config, nullptr, false);
+        TriangleMesh right_half = make_cube(11., 20., 3.);
+        right_half.translate(10.f, -2.f, -1.f);
+        DynamicPrintConfig modifier;
+        // Two explicit walls keep the reference region separate even without the overlap check.
+        modifier.set_deserialize_strict({{"overhang_wall_overlap", "0%"}, {"wall_loops", extra_perimeter ? 1 : 2}});
+        model.objects.front()->add_volume(std::move(right_half), ModelVolumeType::PARAMETER_MODIFIER, false)->config.apply(modifier);
+        print.apply(model, config);
+        PrintObject &object = *print.get_object(0);
+        object.slice();
+        REQUIRE(object.layers().size() > 2);
+        Layer &layer = *object.get_layer(2);
+        REQUIRE(layer.regions().size() == 2);
+        for (LayerRegion *region : layer.regions()) {
+            REQUIRE_FALSE(region->slices.empty());
+            if (extra_perimeter && region->region().config().overhang_wall_overlap.value == 0.)
+                for (Surface &surface : region->slices.surfaces)
+                    surface.extra_perimeters = 1;
+        }
+        layer.make_perimeters();
+        return &layer;
+    };
+
+    Print baseline_print, test_print;
+    Model baseline_model, test_model;
+    const Layer &baseline = *build_and_slice(false, baseline_print, baseline_model);
+    const Layer &adjusted = *build_and_slice(true, test_print, test_model);
+
+    size_t owners = 0;
+    for (const LayerRegion *region : adjusted.regions())
+        if (!region->perimeters.empty())
+            ++owners;
+    CHECK(owners == 2);
+
+    const BoundingBox bounds = get_extents(baseline.lslices);
+    const coord_t right_x = (bounds.center().x() + bounds.max.x()) / 2;
+    const WallSample before = sample_top(first_inner_loop(baseline), right_x);
+    const WallSample after = sample_top(first_inner_loop(adjusted), right_x);
+    CHECK_THAT(after.width, Catch::Matchers::WithinAbs(before.width, 1e-6));
+    CHECK_THAT(after.y, Catch::Matchers::WithinAbs(before.y, 1e-6));
+}
+
+TEST_CASE("Each island gets one outer wall when a region matches two overlap groups", "[Perimeters][OverhangOverlap][Regression]")
+{
+    DynamicPrintConfig config = overhang_overlap_config();
+    config.set_deserialize_strict({{"wall_loops", 1}, {"alternate_extra_wall", true}, {"sparse_infill_density", "15%"}});
+    Print print;
+    Model model;
+    init_print({make_cube(10., 10., 1.2)}, print, model, config, nullptr, false);
+    // On odd layers only A has an extra wall. A skips B (20%) and accepts C (0%).
+    // B and C are both single-wall regions, but B must not take C a second time.
+    for (const auto &[x, overlap] : {std::pair{15.f, "20%"}, std::pair{30.f, "0%"}}) {
+        TriangleMesh part = make_cube(10., 10., 1.2);
+        part.translate(x, 0.f, 0.f);
+        DynamicPrintConfig overrides;
+        overrides.set_deserialize_strict({{"sparse_infill_density", "0%"}, {"overhang_wall_overlap", overlap}});
+        model.objects.front()->add_volume(std::move(part))->config.apply(overrides);
+    }
+    print.apply(model, config);
+    PrintObject &object = *print.get_object(0);
+    object.slice();
+    REQUIRE(object.layers().size() > 3);
+    Layer &layer = *object.get_layer(3);
+    REQUIRE(layer.regions().size() == 3);
+    REQUIRE(layer.lslices.size() == 3);
+    REQUIRE(layer.regions()[0]->region().config().sparse_infill_density.value > 0.);
+    REQUIRE(layer.regions()[1]->region().config().overhang_wall_overlap.value > 0.);
+    layer.make_perimeters();
+
+    size_t owners = 0;
+    Points outer_starts;
+    for (const LayerRegion *region : layer.regions()) {
+        if (region->perimeters.empty())
+            continue;
+        ++owners;
+        const ExtrusionEntityCollection walls = region->perimeters.flatten();
+        for (const ExtrusionEntity *entity : walls.entities)
+            if (const auto *loop = dynamic_cast<const ExtrusionLoop *>(entity); loop && is_outer_wall(*loop))
+                outer_starts.push_back(loop->first_point());
+    }
+    CHECK(owners == 2);
+    for (const ExPolygon &island : layer.lslices)
+        CHECK(std::count_if(outer_starts.begin(), outer_starts.end(), [&](const Point &p) { return island.contains(p); }) == 1);
+}
+
+TEST_CASE("Fuzzy skin disables overhang wall overlap in the affected region", "[Perimeters][OverhangOverlap][Regression]")
+{
+    const TriangleMesh block = sheared_block(make_cube(20., 6., 1.2), 0., std::sqrt(3.));
+    DynamicPrintConfig base = overhang_overlap_config();
+
+    SECTION("Active fuzzy skin modes prevent inner wall widening")
+    {
+        const char *mode = GENERATE("external", "hole", "all", "allwalls");
+        CAPTURE(mode);
+        DynamicPrintConfig cfg0 = base;
+        cfg0.set_deserialize_strict({{"fuzzy_skin", mode}, {"overhang_wall_overlap", "0%"}});
+        DynamicPrintConfig cfg20 = base;
+        cfg20.set_deserialize_strict({{"fuzzy_skin", mode}, {"overhang_wall_overlap", "20%"}});
+
+        Print p0, p20;
+        init_and_process_print({block}, p0, cfg0);
+        init_and_process_print({block}, p20, cfg20);
+        const Layer &l0 = *p0.objects().front()->get_layer(2);
+        const Layer &l20 = *p20.objects().front()->get_layer(2);
+        const ExtrusionLoop &loop0 = first_inner_loop(l0);
+        const ExtrusionLoop &loop20 = first_inner_loop(l20);
+
+        if (std::string(mode) == "allwalls") {
+            float max_width_0 = 0.f, max_width_20 = 0.f;
+            for (const ExtrusionPath &path : loop0.paths)
+                max_width_0 = std::max(max_width_0, path.width);
+            for (const ExtrusionPath &path : loop20.paths)
+                max_width_20 = std::max(max_width_20, path.width);
+            CHECK_THAT(max_width_20, Catch::Matchers::WithinAbs(max_width_0, 0.001));
+        } else {
+            const coord_t center_x = get_extents(l0.lslices).center().x();
+            const WallSample before = sample_top(loop0, center_x);
+            const WallSample after = sample_top(loop20, center_x);
+            CHECK_THAT(after.width, Catch::Matchers::WithinAbs(before.width, 1e-6));
+            CHECK_THAT(after.y, Catch::Matchers::WithinAbs(before.y, 1e-6));
+        }
+    }
+
+    SECTION("Painted-only fuzzy skin keeps overlap active when unpainted")
+    {
+        DynamicPrintConfig cfg0 = base;
+        cfg0.set_deserialize_strict({{"fuzzy_skin", "none"}, {"overhang_wall_overlap", "0%"}});
+        DynamicPrintConfig cfg20 = base;
+        cfg20.set_deserialize_strict({{"fuzzy_skin", "none"}, {"overhang_wall_overlap", "20%"}});
+
+        Print p0, p20;
+        init_and_process_print({block}, p0, cfg0);
+        init_and_process_print({block}, p20, cfg20);
+        const Layer &l0 = *p0.objects().front()->get_layer(2);
+        const Layer &l20 = *p20.objects().front()->get_layer(2);
+        const coord_t center_x = get_extents(l0.lslices).center().x();
+        const WallSample before = sample_top(first_inner_loop(l0), center_x);
+        const WallSample after = sample_top(first_inner_loop(l20), center_x);
+        const LayerRegion &region = *l0.regions().front();
+        const double extra = 0.2 * std::min(region.flow(frExternalPerimeter).spacing(), region.flow(frPerimeter).spacing());
+        CHECK_THAT(after.width - before.width, Catch::Matchers::WithinAbs(extra, 0.001));
+    }
+
+    SECTION("Fuzzy skin regions share walls when overlap is inactive and split from non-fuzzy active regions")
+    {
+        const auto [base_fuzzy, base_overlap, mod_key, mod_val, owners] =
+            GENERATE(table<const char *, const char *, const char *, const char *, size_t>({
+                {"all",            "0%",  "overhang_wall_overlap", "20%", 1},
+                {"allwalls",       "0%",  "overhang_wall_overlap", "20%", 1},
+                {"disabled_fuzzy", "20%", "fuzzy_skin",            "all", 2},
+                {"none",           "20%", "overhang_wall_overlap", "0%",  2},
+            }));
+        CAPTURE(base_fuzzy, base_overlap, mod_key, mod_val);
+        DynamicPrintConfig cfg = base;
+        cfg.set_deserialize_strict({{"fuzzy_skin", base_fuzzy}, {"overhang_wall_overlap", base_overlap}});
+        check_overlap_wall_owners(cfg, mod_key, mod_val, 2, owners);
+    }
+}
+
+TEST_CASE("Thin bridge overhang classification uses the unadjusted centerline", "[Perimeters][OverhangOverlap][Regression]")
+{
+    DynamicPrintConfig config = overhang_overlap_config(/*thick_bridges=*/false);
+    const double layer_height = config.opt_float("layer_height");
+    // Shift 0.765 mm per layer in +Y: the native first inner wall sits ~0.18 mm
+    // past the lower slice (inside the 0.20 mm half-nozzle bridge cutoff), while
+    // 20% overlap pushes the widened centerline past 0.20 mm.
+    const TriangleMesh block = sheared_block(make_cube(20., 6., 1.2), 0., 0.765 / layer_height);
+    Print original, adjusted;
+    init_and_process_print({block}, original, config);
+    config.set_deserialize_strict("overhang_wall_overlap", "20%");
+    init_and_process_print({block}, adjusted, config);
+
+    const Layer &before_layer = *original.objects().front()->get_layer(2);
+    const Layer &after_layer  = *adjusted.objects().front()->get_layer(2);
+    const ExtrusionLoop &before = first_inner_loop(before_layer);
+    const ExtrusionLoop &after  = first_inner_loop(after_layer);
+    const auto has_overhang_role = [](const ExtrusionLoop &loop) {
+        return std::any_of(loop.paths.begin(), loop.paths.end(),
+                           [](const ExtrusionPath &p) { return p.role() == erOverhangPerimeter; });
+    };
+    REQUIRE_FALSE(has_overhang_role(before));
+    CHECK_FALSE(has_overhang_role(after));
+
+    const coord_t center_x = get_extents(before_layer.lslices).center().x();
+    const WallSample s0 = sample_top(before, center_x);
+    const WallSample s1 = sample_top(after, center_x);
+    const LayerRegion &region = *before_layer.regions().front();
+    const double extra = 0.2 * std::min(region.flow(frExternalPerimeter).spacing(), region.flow(frPerimeter).spacing());
+    CHECK_THAT(s1.width - s0.width, Catch::Matchers::WithinAbs(extra, 0.001));
+}
+
+TEST_CASE("Low activation threshold applies overlap on shallow overhangs with precise outer wall", "[Perimeters][OverhangOverlap][Regression]")
+{
+    DynamicPrintConfig config = overhang_overlap_config();
+    const double layer_height = config.opt_float("layer_height");
+    // The 0.035 mm shift is less than the precise-wall inset (~0.043 mm).
+    // The unsupported fraction is 0.5 - (0.21 - 0.035) / 0.377, about 3.6%.
+    const TriangleMesh block = sheared_block(make_cube(20., 6., 1.2), 0., 0.035 / layer_height);
+    config.set_deserialize_strict({
+        {"precise_outer_wall", true},
+        {"resolution", 0.005}, // Below 2% of the 0.34 mm minimum bead, so the island check runs.
+        {"overhang_wall_overlap_start", "2%"},
+        {"overhang_wall_overlap_full", "15%"},
+    });
+    Print original, adjusted;
+    init_and_process_print({block}, original, config);
+    config.set_deserialize_strict("overhang_wall_overlap", "20%");
+    init_and_process_print({block}, adjusted, config);
+
+    const Layer &before_layer = *original.objects().front()->get_layer(2);
+    const Layer &after_layer  = *adjusted.objects().front()->get_layer(2);
+    const coord_t center_x = get_extents(before_layer.lslices).center().x();
+    const WallSample before = sample_top(first_inner_loop(before_layer), center_x);
+    const WallSample after  = sample_top(first_inner_loop(after_layer), center_x);
+    CHECK(after.width > before.width + 0.005);
 }

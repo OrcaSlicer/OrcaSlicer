@@ -1,4 +1,5 @@
 #include "PerimeterGenerator.hpp"
+#include "Arachne/OverhangWallOverlap.hpp"
 #include "Arachne/utils/ExtrusionLine.hpp"
 #include "Arachne/utils/ExtrusionJunction.hpp"
 #include "BridgeDetector.hpp"
@@ -29,6 +30,7 @@
 #include <iterator>
 #include <map>
 #include <memory>
+#include <optional>
 #include <unordered_map>
 #include <tuple>
 #include <unordered_set>
@@ -402,6 +404,31 @@ static double clipper_z_path_length(const ClipperZUtils::ZPath &path)
     return len;
 }
 
+static Arachne::OverhangWallOverlap::ClippedWall build_overlap_clipped_wall(
+    const ClipperZUtils::ZPaths &supported, const ClipperZUtils::ZPaths &bridges, size_t inset_idx, bool thick)
+{
+    auto read_piece = [](Arachne::ExtrusionLine &line, const ClipperZUtils::ZPath &piece) {
+        line.junctions.reserve(piece.size());
+        for (const auto &pt : piece)
+            line.emplace_back(Point(pt.x(), pt.y()), coord_t(pt.z()), coord_t(line.inset_idx));
+    };
+    Arachne::OverhangWallOverlap::ClippedWall clipped;
+    clipped.taper_bridges = thick;
+    // Relies on clip_extrusion() running ctIntersection and ctDifference on the
+    // exact same subject and clip polygons so cut endpoints match identically.
+    for (const auto &bridge : bridges) {
+        assert(bridge.size() >= 2);
+        clipped.bridge_ends.emplace(bridge.front().x(), bridge.front().y());
+        clipped.bridge_ends.emplace(bridge.back().x(), bridge.back().y());
+        if (!thick)
+            read_piece(clipped.bridges.emplace_back(inset_idx, false), bridge);
+    }
+    clipped.ordinary.reserve(supported.size());
+    for (const auto &piece : supported)
+        read_piece(clipped.ordinary.emplace_back(inset_idx, false), piece);
+    return clipped;
+}
+
 struct PerimeterGeneratorArachneExtrusion
 {
     Arachne::ExtrusionLine* extrusion = nullptr;
@@ -410,7 +437,7 @@ struct PerimeterGeneratorArachneExtrusion
 };
 
 static ExtrusionEntityCollection traverse_extrusions(const PerimeterGenerator& perimeter_generator, std::vector<PerimeterGeneratorArachneExtrusion>& pg_extrusions,
-    bool &steep_overhang_contour, bool &steep_overhang_hole)
+    const Arachne::OverhangWallOverlap *overlap, bool &steep_overhang_contour, bool &steep_overhang_hole)
 {
     // Detect steep overhangs
     bool overhangs_reverse = perimeter_generator.config->overhang_reverse &&
@@ -441,6 +468,11 @@ static ExtrusionEntityCollection traverse_extrusions(const PerimeterGenerator& p
         ExtrusionPaths paths;
         // detect overhanging/bridging perimeters
         if (perimeter_generator.config->detect_overhang_wall && perimeter_generator.layer_id > perimeter_generator.object_config->raft_layers) {
+            // Classify ordinary vs overhang/bridge spans on the unadjusted centerline first,
+            // then apply overhang wall overlap afterwards.
+            const bool adjust = overlap && !is_external && !extrusion->is_odd;
+            const bool thick = perimeter_generator.overhang_flow.bridge();
+
             ClipperZUtils::ZPath extrusion_path;
             extrusion_path.reserve(extrusion->size());
             BoundingBox extrusion_path_bbox;
@@ -467,9 +499,32 @@ static ExtrusionEntityCollection traverse_extrusions(const PerimeterGenerator& p
                 }
             }
 
-            // get non-overhang paths by intersecting this loop with the grown lower slices
-            extrusion_paths_append(paths, clip_extrusion(extrusion_path, lower_slices_paths, ctIntersection), role,
-                                   is_external ? perimeter_generator.ext_perimeter_flow : perimeter_generator.perimeter_flow);
+            auto supported = clip_extrusion(extrusion_path, lower_slices_paths, ctIntersection);
+            auto bridges   = clip_extrusion(extrusion_path, lower_slices_paths, ctDifference);
+            if (adjust) {
+                // A point cannot form an extrusion or mark a transition between two spans.
+                const auto degenerate = [](const ClipperZUtils::ZPath &piece) { return piece.size() < 2; };
+                for (auto *pieces : {&supported, &bridges})
+                    pieces->erase(std::remove_if(pieces->begin(), pieces->end(), degenerate), pieces->end());
+            }
+            const Flow &wall_flow = is_external ? perimeter_generator.ext_perimeter_flow : perimeter_generator.perimeter_flow;
+            std::optional<Arachne::OverhangWallOverlap::ClippedWall> adjusted_pieces;
+            if (!adjust) {
+                extrusion_paths_append(paths, supported, role, wall_flow);
+            } else if (bridges.empty()) {
+                if (!supported.empty()) {
+                    overlap->apply(*extrusion);
+                    extrusion_paths_append(paths, *extrusion, role, wall_flow);
+                }
+            } else if (supported.empty()) {
+                if (!thick)
+                    overlap->apply(*extrusion);
+            } else {
+                adjusted_pieces = build_overlap_clipped_wall(supported, bridges, extrusion->inset_idx, thick);
+                overlap->apply(*extrusion, &*adjusted_pieces);
+                for (const auto &piece : adjusted_pieces->ordinary)
+                    extrusion_paths_append(paths, piece, role, wall_flow);
+            }
 
             // Always reverse extrusion if use fuzzy skin: https://github.com/OrcaSlicer/OrcaSlicer/pull/2413#issuecomment-1769735357
             if (overhangs_reverse && perimeter_generator.has_fuzzy_skin) {
@@ -506,11 +561,16 @@ static ExtrusionEntityCollection traverse_extrusions(const PerimeterGenerator& p
                 }
             }
 
-            // get overhang paths by checking what parts of this loop fall
-            // outside the grown lower slices (thus where the distance between
-            // the loop centerline and original lower slices is >= half nozzle diameter
-            extrusion_paths_append(paths, clip_extrusion(extrusion_path, lower_slices_paths, ctDifference), erOverhangPerimeter,
-                perimeter_generator.overhang_flow);
+            if (adjust && !thick && !bridges.empty()) {
+                if (supported.empty()) {
+                    extrusion_paths_append(paths, *extrusion, erOverhangPerimeter, perimeter_generator.overhang_flow);
+                } else {
+                    for (const auto &piece : adjusted_pieces->bridges)
+                        extrusion_paths_append(paths, piece, erOverhangPerimeter, perimeter_generator.overhang_flow);
+                }
+            } else {
+                extrusion_paths_append(paths, bridges, erOverhangPerimeter, perimeter_generator.overhang_flow);
+            }
 
             // Reapply the nearest point search for starting point.
             // We allow polyline reversal because Clipper may have randomly reversed polylines during clipping.
@@ -2696,6 +2756,35 @@ void bringContoursToFront(std::vector<PerimeterGeneratorArachneExtrusion>& order
 // ORCA:
 // Inner Outer Inner wall ordering mode perimeter order optimisation functions ended
 
+// Arachne runs outside spiral mode. Count the layer-wide walls before adding
+// any extra perimeters requested by an individual surface.
+static int arachne_wall_count(const PrintRegionConfig &config, size_t layer_id)
+{
+    const bool alternate = config.alternate_extra_wall && layer_id % 2 == 1 && int(config.sparse_infill_density.value) > 0;
+    return config.wall_loops.value + int(alternate);
+}
+
+static bool has_active_fuzzy_skin(const PrintRegionConfig &config)
+{
+    return config.fuzzy_skin.value != FuzzySkinType::Disabled_fuzzy && config.fuzzy_skin.value != FuzzySkinType::None;
+}
+
+bool PerimeterGenerator::can_apply_overhang_wall_overlap(const PrintRegionConfig &config, bool topmost)
+{
+    return config.detect_overhang_wall && config.overhang_wall_overlap.value > 0. && config.overhang_wall_overlap_start.value < 100. &&
+           !has_active_fuzzy_skin(config) && !(topmost && config.only_one_wall_top && has_top_shell_layers(config));
+}
+
+bool PerimeterGenerator::has_multiple_arachne_walls(const PrintRegionConfig &config, const Surfaces &surfaces, size_t layer_id)
+{
+    const int walls = arachne_wall_count(config, layer_id);
+    return walls > 1 || std::any_of(surfaces.begin(), surfaces.end(), [walls](const Surface &s) { return walls + s.extra_perimeters > 1; });
+}
+
+bool PerimeterGenerator::can_apply_overhang_wall_overlap(const PrintRegionConfig &config, const Surfaces &surfaces, size_t layer_id, bool topmost)
+{
+    return can_apply_overhang_wall_overlap(config, topmost) && has_multiple_arachne_walls(config, surfaces, layer_id);
+}
 
 // Thanks, Cura developers, for implementing an algorithm for generating perimeters with variable width (Arachne) that is based on the paper
 // "A framework for adaptive width control of dense contour-parallel toolpaths in fused deposition modeling"
@@ -2752,17 +2841,30 @@ void PerimeterGenerator::process_arachne()
         ExPolygons                infill;
         ExPolygons                no_overlap;
     };
+    // The lower layer is identical for every island. Build its search tree once
+    // before the parallel loop and keep each island's wall references local.
+    std::optional<AABBTreeLines::LinesDistancer<Line>> overlap_support;
+    Arachne::OverhangWallOverlap::Params overlap_params;
+    if (lower_slices && layer_id > object_config->raft_layers &&
+        can_apply_overhang_wall_overlap(*config, all_surfaces, layer_id, upper_slices == nullptr)) {
+        overlap_support.emplace(to_lines(*lower_slices));
+        overlap_params.limit             = 0.01 * config->overhang_wall_overlap.value;
+        overlap_params.start             = 0.01 * config->overhang_wall_overlap_start.value;
+        overlap_params.full              = 0.01 * config->overhang_wall_overlap_full.value;
+        overlap_params.transition_length = 5. * perimeter_flow.nozzle_diameter();
+        overlap_params.outer_spacing     = ext_perimeter_spacing;
+        overlap_params.inner_spacing     = perimeter_spacing;
+    }
+
     std::vector<ArachneSurfaceResult> results(all_surfaces.size());
+    const int wall_count = arachne_wall_count(*config, layer_id);
     tbb::parallel_for(tbb::blocked_range<size_t>(0, all_surfaces.size()), [&](const tbb::blocked_range<size_t> &range) {
       for (size_t surface_idx = range.begin(); surface_idx < range.end(); ++surface_idx) {
         const Surface        &surface = all_surfaces[surface_idx];
         ArachneSurfaceResult &result  = results[surface_idx];
             coord_t bead_width_0 = ext_perimeter_spacing;
             // detect how many perimeters must be generated for this island
-            int loop_number = this->config->wall_loops + surface.extra_perimeters - 1; // 0-indexed loops
-            int sparse_infill_density = this->config->sparse_infill_density.value;
-            if (this->config->alternate_extra_wall && this->layer_id % 2 == 1 && !m_spiral_vase && sparse_infill_density > 0) // add alternating extra wall
-                loop_number++;
+            int loop_number = wall_count + surface.extra_perimeters - 1; // 0-indexed loops
 
             // Set the bottommost layer to be one wall
             const bool is_bottom_layer = (this->layer_id == object_config->raft_layers) ? true : false;
@@ -3206,7 +3308,29 @@ void PerimeterGenerator::process_arachne()
                 steep_overhang_contour = true;
                 steep_overhang_hole    = true;
             }
-            if (ExtrusionEntityCollection extrusion_coll = traverse_extrusions(*this, ordered_extrusions, steep_overhang_contour, steep_overhang_hole); !extrusion_coll.empty()) {
+            auto island_needs_overlap = [&]() -> bool {
+                if (!overlap_support || perimeters.size() <= 1)
+                    return false;
+                // Skip fully supported islands before building m_walls and sampling at 0.2 mm.
+                // Checking the unshrunk island guarantees outer wall centerlines lie ~0.5 * width
+                // inside lower_slices (up to simplification), regardless of spacing or precise_outer_wall.
+                const double min_bead = input_params.min_bead_width > 0.f ?
+                    std::min<double>(ext_perimeter_width, scale_(input_params.min_bead_width)) :
+                    double(ext_perimeter_width);
+                if (overlap_params.start * min_bead <= surface_simplify_resolution + SCALED_EPSILON)
+                    return true;
+                const Polygons island = to_polygons(surface.expolygon);
+                BoundingBox bbox = get_extents(island);
+                bbox.offset(SCALED_EPSILON);
+                const Polygons lower_clipped = ClipperUtils::clip_clipper_polygons_with_subject_bbox(*lower_slices, bbox);
+                return lower_clipped.empty() || !diff(island, lower_clipped).empty();
+            };
+            std::optional<Arachne::OverhangWallOverlap> overlap;
+            if (island_needs_overlap())
+                overlap.emplace(perimeters, *overlap_support, overlap_params);
+            if (ExtrusionEntityCollection extrusion_coll = traverse_extrusions(*this, ordered_extrusions, overlap ? &*overlap : nullptr,
+                                                                              steep_overhang_contour, steep_overhang_hole);
+                !extrusion_coll.empty()) {
                 if (config->overhang_reverse) {
                     reorient_perimeters(extrusion_coll, steep_overhang_contour, steep_overhang_hole,
                                         this->config->overhang_reverse_internal_only);

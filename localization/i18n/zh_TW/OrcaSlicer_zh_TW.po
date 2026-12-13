@@ -6106,6 +6106,14 @@ msgid "Enable converting holes to polyholes to use this setting."
 msgstr "啟用「將圓孔轉換為多邊形孔」後，才能使用此設定。"
 
 # AI Translated
+msgid "Select the Arachne wall generator and enable overhang wall detection to use this setting."
+msgstr "將「牆產生器」設為 Arachne 並啟用「偵測懸空牆」後，才能使用此設定。"
+
+# AI Translated
+msgid "Set overhang wall overlap to a value greater than 0 to use this setting."
+msgstr "將「懸空牆重疊」設為大於 0，才能使用此設定。"
+
+# AI Translated
 msgid "Enable overhang wall detection to use this setting."
 msgstr "啟用「偵測懸空牆」後，才能使用此設定。"
 
@@ -20764,6 +20772,50 @@ msgstr "偵測懸空牆"
 #, no-c-format, no-boost-format
 msgid "This detects the overhang percentage relative to line width and uses a different speed to print. For 100% overhang, bridging speed is used."
 msgstr "偵測懸空相對於線寬的百分比，並套用不同的速度列印。100% 的懸空將使用橋接速度。"
+
+# AI Translated
+msgid "Overhang wall overlap"
+msgstr "懸空牆重疊"
+
+# AI Translated
+msgid ""
+"Sets the maximum extra overlap between adjacent walls in overhang areas. The percentage is based on the smaller of the two walls' nominal line spacings. Inner walls widen toward their outer neighbors, increasing local extrusion. The outermost wall and infill boundary stay in place. Thick bridge segments keep their original paths and flow.\n"
+"Set to 0 to disable. Requires the Arachne wall generator and 'Detect overhang walls'."
+msgstr ""
+"設定懸空處相鄰牆之間的額外重疊上限。百分比以兩道牆各自的名義線間距中較小者為基準。內牆會朝外側的相鄰牆增寬，增加局部擠出量。最外牆與填充邊界的位置不變。增厚的橋接區段保留原有走線與擠出量。\n"
+"設為 0 可停用。需使用 Arachne 牆產生器，並啟用「偵測懸空牆」。"
+
+# AI Translated
+msgid "Overlap activation threshold"
+msgstr "重疊啟用臨界值"
+
+# AI Translated
+msgid "Overhang wall overlap activation threshold"
+msgstr "懸空牆重疊啟用臨界值"
+
+# AI Translated
+msgid ""
+"Extra overlap adjustment is enabled in regions where the overhang percentage exceeds this value.\n"
+"For a smooth transition, the adjustment extends into nearby regions below this threshold. This threshold therefore does not mark the position where extra overlap starts increasing from zero."
+msgstr ""
+"懸空比例超過此值的區域會啟用額外重疊調整。\n"
+"為使過渡平順，調整範圍會延伸至鄰近低於此臨界值的區域。因此，此值並非額外重疊量從零開始增加的位置。"
+
+# AI Translated
+msgid "Overlap full threshold"
+msgstr "重疊上限臨界值"
+
+# AI Translated
+msgid "Overhang wall overlap full threshold"
+msgstr "懸空牆重疊上限臨界值"
+
+# AI Translated
+msgid ""
+"Sets the overhang percentage at which extra overlap reaches its limit. Lower values reach the limit at milder overhangs.\n"
+"If this value is at or below the activation threshold, extra overlap gradually increases to the limit once the adjustment is triggered."
+msgstr ""
+"設定懸空比例達到多少時，額外重疊量會達到上限。數值越小，較輕微的懸空就能達到重疊上限。\n"
+"若此值小於或等於啟用臨界值，觸發調整後就會逐漸增加到上限。"
 
 # AI Translated
 msgid "Print unsupported walls last"
