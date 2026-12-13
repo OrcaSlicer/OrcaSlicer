@@ -3112,7 +3112,7 @@ static constexpr float CANVAS_TOOLBAR_SPACING = 6.f;
 
 // The navigator and the round buttons beside it sit in the corner chosen in Preferences. The bottom-left one is the
 // only one the plate switcher and the status line must keep clear of.
-static bool navigator_at_bottom_left() { return !wxGetApp().navigator_right() && wxGetApp().navigator_bottom(); }
+static bool navigator_at_bottom_left() { return !wxGetApp().navigator_right(); }
 
 // What the corner takes at the left edge of the canvas: the 3D navigator, or else the canvas toolbar.
 static float canvas_corner_height()
@@ -3135,11 +3135,10 @@ float GLCanvas3D::get_canvas_toolbar_right() const
     if (!navigator_at_bottom_left())   // the bottom-left corner is free
         return CANVAS_TOOLBAR_MARGIN * sc;
     const float left = wxGetApp().show_3d_navigator() ? NAVIGATOR_SIZE : CANVAS_TOOLBAR_MARGIN;
-    return (left + 2.f * CANVAS_TOOLBAR_PADDING + CANVAS_TOOLBAR_BUTTON) * sc;
+    return (left + 2.f * CANVAS_TOOLBAR_PADDING + CANVAS_TOOLBAR_BUTTON) * sc + m_navigator_left_inset;
 }
 
 bool GLCanvas3D::navigator_right() const  { return wxGetApp().navigator_right(); }
-bool GLCanvas3D::navigator_bottom() const { return wxGetApp().navigator_bottom(); }
 
 float GLCanvas3D::navigator_width() const
 {
@@ -3149,15 +3148,6 @@ float GLCanvas3D::navigator_width() const
 #endif // WIN32
     const float nav = wxGetApp().show_3d_navigator() ? NAVIGATOR_SIZE : CANVAS_TOOLBAR_MARGIN;
     return (nav + 2.f * CANVAS_TOOLBAR_PADDING + CANVAS_TOOLBAR_BUTTON) * sc;
-}
-
-float GLCanvas3D::navigator_height() const
-{
-    float sc = get_scale();
-#ifdef WIN32
-    sc *= (float) get_dpi_for_window(wxGetApp().GetTopWindow()) / (float) DPI_DEFAULT;
-#endif // WIN32
-    return wxGetApp().show_3d_navigator() ? NAVIGATOR_SIZE * sc : 0.f;
 }
 
 GLToolbar& GLCanvas3D::collapse_toolbar() const
@@ -7828,7 +7818,7 @@ void GLCanvas3D::_render_3d_navigator()
     // The corner is a preference, the same in Prepare and Design; on the left, Design starts past its panel.
     const float nav_size           = NAVIGATOR_SIZE * sc;
     const float viewManipulateLeft = wxGetApp().navigator_right() ? io.DisplaySize.x - nav_size : m_navigator_left_inset;
-    const float viewManipulateTop  = wxGetApp().navigator_bottom() ? io.DisplaySize.y - nav_size : m_navigator_top_inset;
+    const float viewManipulateTop  = io.DisplaySize.y - nav_size;
     const float camDistance        = 8.f;
 
     Camera&     camera           = wxGetApp().plater()->get_camera();
@@ -12293,16 +12283,15 @@ void GLCanvas3D::_render_canvas_toolbar()
     ImVec2        padding  = ImVec2(CANVAS_TOOLBAR_PADDING, CANVAS_TOOLBAR_PADDING) * sc;
     // The column stands beside the navigator, on its inner side, in the same corner.
     const bool    at_right  = wxGetApp().navigator_right();
-    const bool    at_bottom = wxGetApp().navigator_bottom();
     const float   tb_w      = btn_size.x + 2.f * padding.x;
     const float   nav_w     = wxGetApp().show_3d_navigator() ? NAVIGATOR_SIZE * sc : CANVAS_TOOLBAR_MARGIN * sc;
     Vec2i32       pos       = {
         int(at_right ? float(get_canvas_size().get_width()) - tb_w - nav_w : m_navigator_left_inset + nav_w),
-        int(at_bottom ? float(get_canvas_size().get_height()) - margin.y : m_navigator_top_inset + margin.y)
+        int(float(get_canvas_size().get_height()) - margin.y)
     };
     bool          zoom_btn = wxGetApp().show_canvas_zoom_button();
 
-    imgui.set_next_window_pos(pos[0], pos[1], ImGuiCond_Always, 0, at_bottom ? 1 : 0); // pivot: the corner's own
+    imgui.set_next_window_pos(pos[0], pos[1], ImGuiCond_Always, 0, 1); // pivot: the bottom
 
     ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0    );
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding   , {0,0});

@@ -413,7 +413,7 @@ void AppConfig::set_defaults()
     if (get("show_3d_navigator").empty())
         set_bool("show_3d_navigator", true);
 
-    if (get("navigator_corner").empty())
+    if (get("navigator_corner") != "bottom_right")   // the two bottom corners only: unset or anything else is bottom left
         set("navigator_corner", "bottom_left");
 
     if (get("design_attached_follow_move").empty())

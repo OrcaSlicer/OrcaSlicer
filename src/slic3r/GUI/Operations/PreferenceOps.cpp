@@ -427,7 +427,7 @@ std::vector<Preference> build_table()
              {L("Select camera navigation style.\nDefault: LMB+move for rotation, RMB/MMB+move for panning.\nTouchpad: Alt+move for "
                 "rotation, Shift+move for panning.")});
     t.choice("navigator_corner", L("3D navigator corner"),
-             {{"top_right", L("Top right")}, {"top_left", L("Top left")}, {"bottom_right", L("Bottom right")}, {"bottom_left", L("Bottom left")}},
+             {{"bottom_right", L("Bottom right")}, {"bottom_left", L("Bottom left")}},
              {L("The corner of the 3D view that holds the navigator cube and the round view buttons, in Prepare and Design alike.")});
     Preference& orbit = t.number("camera_orbit_mult", L("Orbit speed multiplier"), 0.05, 2.0,
                                  {L("Multiplies the orbit speed for finer or coarser camera movement.")});
