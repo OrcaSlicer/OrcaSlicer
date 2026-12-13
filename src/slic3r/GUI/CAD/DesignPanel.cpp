@@ -2007,7 +2007,7 @@ DesignPanel::DesignPanel(wxWindow* parent)
     m_hole_through->SetValue(true);
     c_m_box_hole->row(_L("Through"), m_hole_through);
     m_hole_target_label = c_m_box_hole->make_text(_L("(none — uses Hole plane)"));
-    m_hole_target_label->SetReference(false);
+    m_hole_target_label->SetReference();
     c_m_box_hole->row(_L("On face"), m_hole_target_label);
 
     // --- Thread (helical) ---
@@ -2067,7 +2067,7 @@ DesignPanel::DesignPanel(wxWindow* parent)
     });
     c_m_box_thread->row(_L("Internal"), m_thread_internal);
     m_thread_target_label = c_m_box_thread->make_text(_L("(none — uses Thread plane)"));
-    m_thread_target_label->SetReference(false);
+    m_thread_target_label->SetReference();
     c_m_box_thread->row(_L("On face"), m_thread_target_label);
 
     // --- Revolve (sweep a sketch profile about an in-plane axis) ---
@@ -2451,7 +2451,7 @@ DesignPanel::DesignPanel(wxWindow* parent)
     m_shell_thickness = c_m_box_shell->make_spin(2.0, 0.01, 100000.0);
     c_m_box_shell->row(_L("Thickness"), m_shell_thickness);
     m_shell_face_label = c_m_box_shell->make_text(_L("(all faces — closed hollow)"));
-    m_shell_face_label->SetReference(false);   // optional: no face is a closed hollow
+    m_shell_face_label->SetReference();   // optional: no face is a closed hollow
     c_m_box_shell->row(_L("Open face"), m_shell_face_label);
     m_shell_add_btn = c_m_box_shell->make_button(_L("Add picked face"));
     
@@ -2695,7 +2695,7 @@ DesignPanel::DesignPanel(wxWindow* parent)
         m_proj_source_body->Bind(wxEVT_COMBOBOX, [this](wxCommandEvent&) { refresh_preview(); });
     c_m_box_project->row(_L("Source"), m_proj_source_body);
     m_proj_face_label = c_m_box_project->make_text(_L("(all edges)"));
-    m_proj_face_label->SetReference(false);
+    m_proj_face_label->SetReference();
     c_m_box_project->row(_L("Face"), m_proj_face_label);
     m_proj_plane = c_m_box_project->make_combo();
     
@@ -3302,6 +3302,7 @@ DesignPanel::DesignPanel(wxWindow* parent)
     m_form->Bind(wxEVT_CHECKBOX,       [this](wxCommandEvent& e)    { refresh_preview(); e.Skip(); });
     m_form->Bind(wxEVT_TOGGLEBUTTON,   [this](wxCommandEvent& e)    { refresh_preview(); e.Skip(); });
 
+    require_references();
     m_form->SetSizer(root);
 
     // Start with every tool dialog hidden (only the toolbar + tree + Commit show).
@@ -14259,11 +14260,13 @@ void DesignPanel::tool_cancel()
 }
 
 
-wxString DesignPanel::missing_reference_text(Tool t) const
+// What each tool needs before Confirm, said on its card: the control that shows a reference is drawn as missing while it is
+// empty, and confirm_enabled() asks the open card. A tool that needs something new says so here, beside nothing else.
+void DesignPanel::require_references()
 {
-    const bool editing = m_edit_index >= 0;   // an edited feature brings its references with it
+    const auto editing   = [this] { return m_edit_index >= 0; };   // an edited feature brings its references with it
     const auto sketch_ok = [this](int ref) { return ref >= 0 && ref < int(m_doc.features.size()); };
-    const auto chosen = [](const ChoiceField* c) {
+    const auto chosen    = [](const ChoiceField* c) {
         return c != nullptr && c->GetSelection() != wxNOT_FOUND && reinterpret_cast<intptr_t>(c->GetClientData(unsigned(c->GetSelection()))) >= 0;
     };
     const auto checked = [](const CheckListField* l) {
@@ -14271,115 +14274,147 @@ wxString DesignPanel::missing_reference_text(Tool t) const
         if (l != nullptr) for (unsigned i = 0; i < l->GetCount(); ++i) if (l->IsChecked(i)) ++n;
         return n;
     };
-    const bool no_body = m_doc.bodies.empty();
-    const wxString need_body = _L("Add a solid body first — there is nothing to act on");
+    const auto     has_body    = [this] { return !m_doc.bodies.empty(); };
+    const auto     body_or_edit = [this, editing] { return editing() || !m_doc.bodies.empty(); };
+    const wxString need_body   = _L("Add a solid body first — there is nothing to act on");
     const wxString need_sketch = _L("Select a sketch profile: click it in the viewport");
-    const wxString need_axis = _L("Select the axis: click a line of the sketch, or choose Plane X / Plane Y in the list");
+    const wxString need_axis   = _L("Select the axis: click a line of the sketch, or choose Plane X / Plane Y in the list");
+
+    m_box_extrude->require(m_extrude_sketch_label,
+                           [this, editing, sketch_ok] { return editing() || m_extrude_face_src >= 0 || sketch_ok(m_extrude_sketch_ref); },
+                           _L("Select what to extrude: click a sketch profile, or a solid face"));
+    m_box_revolve->require(m_revolve_profile_slot, [this, sketch_ok] { return sketch_ok(m_revolve_sketch_ref); }, need_sketch);
+    m_box_revolve->require(m_revolve_axis_slot, [this] { return m_revolve_axis_chosen; }, need_axis);
+    m_box_revolve->require(nullptr,
+                           [this] { return m_revolve_mode == nullptr || m_revolve_mode->GetSelection() <= 0 || !m_doc.body.IsNull(); },
+                           _L("Join, Cut and Intersect need a solid body — add one, or choose New body"));
+    m_box_surf_revolve->require(m_surf_revolve_profile_slot, [this, sketch_ok] { return sketch_ok(m_surf_revolve_sketch_ref); }, need_sketch);
+    m_box_surf_revolve->require(m_surf_revolve_axis_slot, [this] { return m_surf_revolve_axis_chosen; }, need_axis);
+    m_box_surf_extrude->require(m_surf_extrude_sketch_label, [this, sketch_ok] { return sketch_ok(m_surf_extrude_sketch_ref); }, need_sketch);
+    m_box_surf_fill->require(m_surf_fill_sketch_label, [this, sketch_ok] { return sketch_ok(m_surf_fill_sketch_ref); }, need_sketch);
+    m_box_sweep->require(m_sweep_profile_slot,
+                         [this, sketch_ok] { return m_sweep_profile_face >= 0 || sketch_ok(m_sweep_profile_ref); },
+                         _L("Select the profile to sweep: a sketch, or a face of a body"));
+    m_box_sweep->require(m_sweep_path, [this, chosen] { return chosen(m_sweep_path); },
+                         _L("Select the path: click a second sketch in the viewport, or choose it in the list"));
+    const wxString need_profiles = _L("Select at least two closed profiles: click each closed shape in the viewport, in order");
+    m_box_loft->require(m_loft_list, [this, checked] { return checked(m_loft_list) >= 2; }, need_profiles);
+    m_box_surf_loft->require(m_surf_loft_list, [this, checked] { return checked(m_surf_loft_list) >= 2; }, need_profiles);
+    m_box_surf_offset->require(m_surf_offset_body, [this, chosen] { return chosen(m_surf_offset_body); }, _L("Select the sheet body to offset"));
+    m_box_surf_thicken->require(m_surf_thicken_body, [this, chosen] { return chosen(m_surf_thicken_body); },
+                                _L("Select the sheet body to thicken"));
+    m_box_boolean->require(nullptr, [this] { return m_doc.bodies.size() >= 2; }, _L("A boolean needs two bodies — create a second one first"));
+    m_box_boolean->require(m_bool_tool,
+                           [this] { return m_bool_target == nullptr || m_bool_tool == nullptr || m_bool_target->GetSelection() != m_bool_tool->GetSelection(); },
+                           _L("Select two different bodies: the target and the tool"));
+    for (CardModel* card : {m_box_transform, m_box_mirror, m_box_cut, m_box_hole, m_box_shell, m_box_dressup, m_box_pattern})
+        card->require(nullptr, body_or_edit, need_body);
+    m_box_pattern->require(m_pattern_feat_list,
+                           [this, checked] { return m_pattern_what == nullptr || m_pattern_what->GetSelection() != 1 || checked(m_pattern_feat_list) > 0; },
+                           _L("Check the features to repeat in the list"));
+    m_box_thicken->require(nullptr, has_body, need_body);
+    m_box_thicken->require(m_thicken_face_label, [this, editing] { return editing() || m_sel_solid_face >= 0; },
+                           _L("Pick a solid face to thicken first: click it in the viewport"));
+    m_box_draft->require(nullptr, has_body, need_body);
+    m_box_draft->require(m_draft_face_label, [this, editing] { return editing() || m_sel_solid_face >= 0 || !m_draft_extra.empty(); },
+                         _L("Select the side face to draft: click it in the viewport"));
+    m_box_delete_face->require(nullptr, has_body, need_body);
+    m_box_delete_face->require(nullptr, [this] { return !m_del_faces.empty(); },
+                               _L("Select the faces to delete: click one, then press Add picked face"));
+    m_box_rib->require(nullptr, has_body, need_body);
+    m_box_rib->require(m_rib_sketch, [this, chosen] { return chosen(m_rib_sketch); },
+                       _L("Select the sketch line to make the rib from: click it in the viewport"));
+    m_box_project->require(m_proj_source_body,
+                           [this] {
+                               const int sel = m_proj_source_body != nullptr ? m_proj_source_body->GetSelection() : -1;
+                               return sel >= 0 && sel < int(m_proj_src_map.size()) && m_proj_src_map[size_t(sel)] != -1;
+                           },
+                           _L("Select what to project: a body or a sketch"));
+
+    // A datum's card needs what its type is built from.
+    const auto plane = [this](PlaneType t) { return m_plane_type != nullptr && (PlaneType) m_plane_type->GetSelection() == t; };
+    m_box_plane->require(nullptr, [this, plane] { return !plane(PlaneType::Angle) || m_pl_edgeA >= 0; },
+                         _L("Pick Edge A: the edge the plane tilts about"));
+    m_box_plane->require(nullptr, [this, plane] { return !plane(PlaneType::Midplane) || (m_pl_faceA >= 0 && m_pl_faceB >= 0); },
+                         _L("Pick Face A and Face B: the plane goes midway between them"));
+    m_box_plane->require(nullptr,
+                         [this, plane] { return !plane(PlaneType::Midplane) || m_pl_faceA != m_pl_faceB || m_pl_faceA_body != m_pl_faceB_body; },
+                         _L("Face A and Face B are the same face — pick two different ones"));
+    m_box_plane->require(nullptr, [this, plane] { return !plane(PlaneType::Tangent) || m_pl_faceA >= 0; },
+                         _L("Pick Face A: the cylindrical face the plane touches"));
+    m_box_plane->require(nullptr, [this, plane] { return !plane(PlaneType::TwoEdges) || (m_pl_edgeA >= 0 && m_pl_edgeB >= 0); },
+                         _L("Pick Edge A and Edge B"));
+    const auto axis = [this](AxisType t) { return m_axis_type != nullptr && (AxisType) m_axis_type->GetSelection() == t; };
+    m_box_axis->require(nullptr,
+                        [this, axis] { return !(axis(AxisType::FaceNormal) || axis(AxisType::CylinderCenterline)) || m_ax_face >= 0; },
+                        _L("Pick the face the axis comes from"));
+    m_box_axis->require(nullptr, [this, axis] { return !axis(AxisType::AlongEdge) || m_ax_edge >= 0; }, _L("Pick the edge the axis runs along"));
+    m_box_coordsys->require(nullptr,
+                            [this] {
+                                return m_coordsys_type == nullptr || (CoordSysType) m_coordsys_type->GetSelection() != CoordSysType::FaceAndDirection ||
+                                       m_cs_face >= 0;
+                            },
+                            _L("Pick the face the coordinate system sits on"));
+    m_box_mate->require(nullptr, [this] { return m_mate_cs_a != nullptr && m_mate_cs_a->GetCount() >= 2; },
+                        _L("A mate needs two coordinate systems — create them first"));
+    m_box_mate->require(m_mate_cs_b, [this] { return m_mate_cs_a->GetSelection() != m_mate_cs_b->GetSelection(); },
+                        _L("Select two different coordinate systems for A and B"));
+
+    const auto mode = [this] { return m_sheet_mode != nullptr ? m_sheet_mode->GetSelection() : 0; };
+    m_box_sheet->require(m_sheet_sketch, [this, mode, chosen] { return (mode() != 1 && mode() != 3) || chosen(m_sheet_sketch); },
+                         _L("Select the sketch the sheet is made from"));
+    m_box_sheet->require(nullptr, [this, mode] { return (mode() != 2 && mode() < 4) || !m_doc.bodies.empty(); },
+                         _L("Sheet metal needs a sheet body — make a base flange first"));
+    m_box_sheet->require(m_sheet_edges_label, [this, mode] { return (mode() != 2 && mode() != 4) || !dressup_edges().empty(); },
+                         _L("Select the sheet's end edge: click it in the viewport"));
+    m_box_sheet->require(m_sheet_unfold, [this, mode, chosen] { return mode() != 6 || chosen(m_sheet_unfold); },
+                         _L("Select the unfold to fold back"));
+}
+
+const CardModel* DesignPanel::card_of(Tool t) const
+{
     switch (t) {
-    case Tool::Extrude:
-        if (!editing && m_extrude_face_src < 0 && !sketch_ok(m_extrude_sketch_ref))
-            return _L("Select what to extrude: click a sketch profile, or a solid face");
-        break;
-    case Tool::Revolve:
-        if (!sketch_ok(m_revolve_sketch_ref)) return need_sketch;
-        if (!m_revolve_axis_chosen) return need_axis;
-        if (m_revolve_mode != nullptr && m_revolve_mode->GetSelection() > 0 && m_doc.body.IsNull())
-            return _L("Join, Cut and Intersect need a solid body — add one, or choose New body");
-        break;
-    case Tool::SurfaceRevolve:
-        if (!sketch_ok(m_surf_revolve_sketch_ref)) return need_sketch;
-        if (!m_surf_revolve_axis_chosen) return need_axis;
-        break;
-    case Tool::SurfaceExtrude:  if (!sketch_ok(m_surf_extrude_sketch_ref)) return need_sketch; break;
-    case Tool::SurfaceFill:     if (!sketch_ok(m_surf_fill_sketch_ref)) return need_sketch; break;
-    case Tool::Sweep:
-        if (m_sweep_profile_face < 0 && !sketch_ok(m_sweep_profile_ref)) return _L("Select the profile to sweep: a sketch, or a face of a body");
-        if (!chosen(m_sweep_path)) return _L("Select the path: click a second sketch in the viewport, or choose it in the list");
-        break;
-    case Tool::Loft:
-        if (checked(m_loft_list) < 2) return _L("Select at least two closed profiles: click each closed shape in the viewport, in order");
-        break;
-    case Tool::SurfaceLoft:
-        if (checked(m_surf_loft_list) < 2) return _L("Select at least two closed profiles: click each closed shape in the viewport, in order");
-        break;
-    case Tool::SurfaceOffset:
-        if (!chosen(m_surf_offset_body)) return _L("Select the sheet body to offset");
-        break;
-    case Tool::ThickenSurface:
-        if (!chosen(m_surf_thicken_body)) return _L("Select the sheet body to thicken");
-        break;
-    case Tool::Boolean:
-        if (m_doc.bodies.size() < 2) return _L("A boolean needs two bodies — create a second one first");
-        if (m_bool_target != nullptr && m_bool_tool != nullptr && m_bool_target->GetSelection() == m_bool_tool->GetSelection())
-            return _L("Select two different bodies: the target and the tool");
-        break;
-    case Tool::Transform: case Tool::Mirror: case Tool::Cut: case Tool::Hole: case Tool::Shell: case Tool::Dressup:
-    case Tool::Pattern:
-        if (no_body && !editing) return need_body;
-        if (t == Tool::Pattern && m_pattern_what != nullptr && m_pattern_what->GetSelection() == 1 && checked(m_pattern_feat_list) == 0)
-            return _L("Check the features to repeat in the list");
-        break;
-    case Tool::Thicken:
-        if (no_body) return need_body;
-        if (!editing && m_sel_solid_face < 0) return _L("Pick a solid face to thicken first: click it in the viewport");
-        break;
-    case Tool::Draft:
-        if (no_body) return need_body;
-        if (!editing && m_sel_solid_face < 0 && m_draft_extra.empty()) return _L("Select the side face to draft: click it in the viewport");
-        break;
-    case Tool::DeleteFace:
-        if (no_body) return need_body;
-        if (m_del_faces.empty()) return _L("Select the faces to delete: click one, then press Add picked face");
-        break;
-    case Tool::Rib:
-        if (no_body) return need_body;
-        if (!chosen(m_rib_sketch)) return _L("Select the sketch line to make the rib from: click it in the viewport");
-        break;
-    case Tool::Project: {
-        const int sel = m_proj_source_body != nullptr ? m_proj_source_body->GetSelection() : -1;
-        if (sel < 0 || sel >= int(m_proj_src_map.size()) || m_proj_src_map[size_t(sel)] == -1)
-            return _L("Select what to project: a body or a sketch");
-        break;
+    case Tool::Sketch:         return m_box_sketch;
+    case Tool::Extrude:        return m_box_extrude;
+    case Tool::Dressup:        return m_box_dressup;
+    case Tool::Hole:           return m_box_hole;
+    case Tool::Thread:         return m_box_thread;
+    case Tool::Shell:          return m_box_shell;
+    case Tool::Revolve:        return m_box_revolve;
+    case Tool::Sweep:          return m_box_sweep;
+    case Tool::Pattern:        return m_box_pattern;
+    case Tool::Plane:          return m_box_plane;
+    case Tool::Loft:           return m_box_loft;
+    case Tool::Draft:          return m_box_draft;
+    case Tool::Boolean:        return m_box_boolean;
+    case Tool::Cut:            return m_box_cut;
+    case Tool::Insert:         return m_box_insert;
+    case Tool::Axis:           return m_box_axis;
+    case Tool::CoordSys:       return m_box_coordsys;
+    case Tool::SurfaceExtrude: return m_box_surf_extrude;
+    case Tool::SurfaceRevolve: return m_box_surf_revolve;
+    case Tool::SurfaceLoft:    return m_box_surf_loft;
+    case Tool::SurfaceFill:    return m_box_surf_fill;
+    case Tool::SurfaceOffset:  return m_box_surf_offset;
+    case Tool::ThickenSurface: return m_box_surf_thicken;
+    case Tool::Transform:      return m_box_transform;
+    case Tool::Mirror:         return m_box_mirror;
+    case Tool::Thicken:        return m_box_thicken;
+    case Tool::Rib:            return m_box_rib;
+    case Tool::Project:        return m_box_project;
+    case Tool::DeleteFace:     return m_box_delete_face;
+    case Tool::Helix:          return m_box_helix;
+    case Tool::Mate:           return m_box_mate;
+    case Tool::Sheet:          return m_box_sheet;
+    case Tool::None:           break;
     }
-    case Tool::Plane:
-        switch (m_plane_type != nullptr ? (PlaneType) m_plane_type->GetSelection() : PlaneType::Offset) {
-        case PlaneType::Angle:    if (m_pl_edgeA < 0) return _L("Pick Edge A: the edge the plane tilts about"); break;
-        case PlaneType::Midplane:
-            if (m_pl_faceA < 0 || m_pl_faceB < 0) return _L("Pick Face A and Face B: the plane goes midway between them");
-            if (m_pl_faceA == m_pl_faceB && m_pl_faceA_body == m_pl_faceB_body) return _L("Face A and Face B are the same face — pick two different ones");
-            break;
-        case PlaneType::Tangent:  if (m_pl_faceA < 0) return _L("Pick Face A: the cylindrical face the plane touches"); break;
-        case PlaneType::TwoEdges: if (m_pl_edgeA < 0 || m_pl_edgeB < 0) return _L("Pick Edge A and Edge B"); break;
-        default: break;
-        }
-        break;
-    case Tool::Axis:
-        if (m_axis_type != nullptr) {
-            const AxisType at = (AxisType) m_axis_type->GetSelection();
-            if ((at == AxisType::FaceNormal || at == AxisType::CylinderCenterline) && m_ax_face < 0)
-                return _L("Pick the face the axis comes from");
-            if (at == AxisType::AlongEdge && m_ax_edge < 0) return _L("Pick the edge the axis runs along");
-        }
-        break;
-    case Tool::CoordSys:
-        if (m_coordsys_type != nullptr && (CoordSysType) m_coordsys_type->GetSelection() == CoordSysType::FaceAndDirection && m_cs_face < 0)
-            return _L("Pick the face the coordinate system sits on");
-        break;
-    case Tool::Mate:
-        if (m_mate_cs_a == nullptr || m_mate_cs_a->GetCount() < 2) return _L("A mate needs two coordinate systems — create them first");
-        if (m_mate_cs_a->GetSelection() == m_mate_cs_b->GetSelection()) return _L("Select two different coordinate systems for A and B");
-        break;
-    case Tool::Sheet: {
-        const int mode = m_sheet_mode != nullptr ? m_sheet_mode->GetSelection() : 0;
-        if ((mode == 1 || mode == 3) && !chosen(m_sheet_sketch)) return _L("Select the sketch the sheet is made from");
-        if ((mode == 2 || mode >= 4) && no_body) return _L("Sheet metal needs a sheet body — make a base flange first");
-        if ((mode == 2 || mode == 4) && dressup_edges().empty()) return _L("Select the sheet's end edge: click it in the viewport");
-        if (mode == 6 && !chosen(m_sheet_unfold)) return _L("Select the unfold to fold back");
-        break;
-    }
-    default: break;
-    }
-    return wxString();
+    return nullptr;
+}
+
+wxString DesignPanel::missing_reference_text(Tool t) const
+{
+    const CardModel* card = card_of(t);
+    return card != nullptr ? card->missing() : wxString();
 }
 
 bool DesignPanel::confirm_enabled() const

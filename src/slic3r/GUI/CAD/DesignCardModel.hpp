@@ -48,6 +48,9 @@ public:
     void Show(bool on = true) { m_shown = on; }
     const wxString& tip() const { return m_tip; }
     void SetToolTip(const wxString& t) { m_tip = t; }
+    // The tool cannot be confirmed without this one (CardModel::require()): an empty one is drawn as the thing still missing.
+    bool required() const { return m_required; }
+    void set_required() { m_required = true; }
 
 protected:
     // What the wx control would have sent, queued: the handlers run on the next turn of the loop, outside the ImGui frame.
@@ -56,6 +59,7 @@ protected:
 private:
     bool     m_enabled{true};
     bool     m_shown{true};
+    bool     m_required{false};
     wxString m_tip;
 };
 
@@ -167,16 +171,15 @@ public:
     void     SetForegroundColour(const wxColour& c) { m_fg = c; }
     const wxColour& colour() const { return m_fg; }
     // A reference the tool needs (a sketch, a face): drawn as a box, lit while it still holds a placeholder such as "(pick a face)" or
-    // "Sketch: —". `required` = an empty one is drawn red as what is still missing; an optional one stays neutral.
-    CardText* SetReference(bool required = true) { m_ref = true; m_ref_required = required; return this; }
+    // "Sketch: —". A required one (CardModel::require()) is drawn red while empty; an optional one stays neutral.
+    CardText* SetReference() { m_ref = true; return this; }
     bool      is_reference() const { return m_ref; }
-    bool      ref_required() const { return m_ref_required; }
     bool      placeholder() const { return m_text.IsEmpty() || m_text.StartsWith("(") || m_text.EndsWith(wxString::FromUTF8("—")); }
 
 private:
     wxString m_text;
     wxColour m_fg;
-    bool     m_ref{false}, m_ref_required{true};
+    bool     m_ref{false};
 };
 
 // A line the user types in; Enter sends wxEVT_TEXT_ENTER, as the wx text control did.
@@ -240,9 +243,6 @@ public:
     // armed: the next click in the viewport lands here
     void     SetActive(bool on) { m_active = on; }
     bool     active() const { return m_active; }
-    // a slot the tool cannot do without (an empty one is drawn as the thing still missing)
-    void     SetRequired(bool on) { m_required = on; }
-    bool     required() const { return m_required; }
 
     void user_click()
     {
@@ -252,7 +252,7 @@ public:
 
 private:
     wxString m_text, m_hint;
-    bool     m_active{false}, m_required{true};
+    bool     m_active{false};
 };
 
 // A list of items each with a check box (the features to repeat, the profiles of a loft).
@@ -392,6 +392,20 @@ public:
     struct HeaderButton { std::string icon; wxString tip; std::function<void()> fn; };
     void header_button(const std::string& icon, const wxString& tip, std::function<void()> fn) { m_header_buttons.push_back({icon, tip, std::move(fn)}); }
     const std::vector<HeaderButton>& header_buttons() const { return m_header_buttons; }
+    // What the tool needs before Confirm: whether it is there, and what to say when it is not. `at` is the control that shows
+    // it, drawn as missing while empty (null: the card has none). In the order they are asked for.
+    void require(CardField* at, std::function<bool()> filled, const wxString& pick)
+    {
+        if (at != nullptr) at->set_required();
+        m_needs.push_back({std::move(filled), pick});
+    }
+    // The first need that is not met, as what to do about it; empty when the card can be confirmed.
+    wxString missing() const
+    {
+        for (const Need& n : m_needs)
+            if (!n.filled()) return n.pick;
+        return wxString();
+    }
     CardText*    title() { return m_title.get(); }
     const std::string& icon() const { return m_icon; }
     const std::vector<CardRow>& rows() const { return m_rows; }
@@ -479,6 +493,8 @@ private:
         return f;
     }
 
+    struct Need { std::function<bool()> filled; wxString pick; };
+    std::vector<Need>                       m_needs;
     std::string                             m_icon;
     bool                                    m_shown{true};
     std::vector<HeaderButton>               m_header_buttons;

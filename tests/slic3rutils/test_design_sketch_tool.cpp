@@ -966,3 +966,22 @@ TEST_CASE("Picking the selected row of an editable list replaces the typed text"
     c.user_select(0);
     CHECK(c.GetValue() == "width");
 }
+
+TEST_CASE("A card names its first required reference that is still missing", "[DesignSketchTool]")
+{
+    CardModel  card("design_revolve", "Revolve");
+    SlotField* profile = card.slot("Profile", "Click a sketch");
+    SlotField* axis    = card.slot("Axis", "Click a line");
+    bool       has_profile = false, has_axis = false;
+    CHECK(card.missing().empty());
+    CHECK_FALSE(profile->required());
+
+    card.require(profile, [&] { return has_profile; }, "Select the profile");
+    card.require(axis, [&] { return has_axis; }, "Select the axis");
+    CHECK(profile->required());
+    CHECK(card.missing() == "Select the profile");
+    has_profile = true;
+    CHECK(card.missing() == "Select the axis");
+    has_axis = true;
+    CHECK(card.missing().empty());
+}

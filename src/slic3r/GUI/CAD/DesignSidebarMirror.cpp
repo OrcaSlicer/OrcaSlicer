@@ -390,15 +390,15 @@ void draw_card_text(CardText* t)
 {
     if (t->is_reference()) {   // a reference the tool needs: a box, red while it is still missing
         const bool miss = t->placeholder();
-        const ImVec4 lit = miss && t->ref_required() ? ImVec4(0.90f, 0.35f, 0.30f, 1.f) : ImVec4(0.55f, 0.56f, 0.60f, 1.f);
+        const ImVec4 lit = miss && t->required() ? ImVec4(0.90f, 0.35f, 0.30f, 1.f) : ImVec4(0.55f, 0.56f, 0.60f, 1.f);
         ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.f);
         ImGui::PushStyleVar(ImGuiStyleVar_ButtonTextAlign, ImVec2(0.f, 0.5f));
         ImGui::PushStyleColor(ImGuiCol_Border, lit);
         ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImGui::GetStyle().Colors[ImGuiCol_Button]);
         ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImGui::GetStyle().Colors[ImGuiCol_Button]);
-        if (miss && t->ref_required()) ImGui::PushStyleColor(ImGuiCol_Text, lit);
+        if (miss && t->required()) ImGui::PushStyleColor(ImGuiCol_Text, lit);
         ImGui::Button((u8(t->GetLabel()) + "##ref").c_str(), ImVec2(std::max(ImGui::GetContentRegionAvail().x, 40.f), 0.f));
-        if (miss && t->ref_required()) ImGui::PopStyleColor();
+        if (miss && t->required()) ImGui::PopStyleColor();
         ImGui::PopStyleColor(3);
         ImGui::PopStyleVar(2);
         return;
