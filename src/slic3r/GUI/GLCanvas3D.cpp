@@ -10104,7 +10104,6 @@ void GLCanvas3D::_render_below_plate_volumes()
     glsafe(::glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA));
 
     shader->start_using();
-    shader->set_uniform("use_gooch", false);   // shared program: the Design canvas sets it on, this ghost must not inherit it
     // Keep z <= SINKING_Z_THRESHOLD, the complement of the clip the painting gizmo applies.
     shader->set_uniform("z_range", std::array<float, 2>{ -FLT_MAX, float(SINKING_Z_THRESHOLD) });
     shader->set_uniform("clipping_plane", m_volumes.get_clipping_plane());
@@ -10783,7 +10782,7 @@ void GLCanvas3D::_render_objects(GLVolumeCollection::ERenderType type, bool with
 
     const bool realistic_mode = _is_realistic_view_enabled();
     const bool realistic_phong = wxGetApp().app_config != nullptr && wxGetApp().app_config->get_bool(SETTING_OPENGL_REALISTIC_PHONG);
-    const std::string shader_name = (!m_design_canvas && (m_studio_lighting || (realistic_mode && realistic_phong))) ? "phong" : "gouraud";
+    const std::string shader_name = m_design_canvas ? "gouraud_gooch" : (m_studio_lighting || (realistic_mode && realistic_phong)) ? "phong" : "gouraud";
     GLShaderProgram* shader = wxGetApp().get_shader(shader_name);
     if (shader == nullptr && shader_name != "gouraud")
         shader = wxGetApp().get_shader("gouraud");
@@ -10805,7 +10804,6 @@ void GLCanvas3D::_render_objects(GLVolumeCollection::ERenderType type, bool with
         shader->set_uniform("lighting_model", studio ? 1 : 0);
         shader->set_uniform("translucent_gloss", realistic_mode);
         // Design canvas: SolidWorks xDesign look (Gooch cool/warm). Set on every use, the program is shared.
-        shader->set_uniform("use_gooch", m_design_canvas);
         if (studio) {
             const Transform3d& view = wxGetApp().plater()->get_camera().get_view_matrix();
             shader->set_uniform("world_up_eye", Vec3f((view.matrix().block<3, 3>(0, 0) * Vec3d::UnitZ()).cast<float>()));
