@@ -11084,7 +11084,7 @@ void DesignPanel::edit_feature_at(int sel)
 {
     if (sel < 0 || sel >= int(m_doc.features.size())) return;
     const CadFeature& f = m_doc.features[sel];
-    reset_edit_state();
+    if (m_active != Tool::None) cancel_tool(); else reset_edit_state();   // open_tool() keeps an edit only when no card is open
 
     CAD_EVERY_FEATURE_TYPE_BEGIN
     switch (f.type) {
@@ -13764,6 +13764,12 @@ void DesignPanel::push_polygon_params()
 void DesignPanel::open_tool(Tool t)
 {
     end_body_move(true);   // first: arm_transform_gizmo below takes over the same gizmo
+    // A card verb (ribbon, key, menu) while another card edits a feature: that edit is cancelled, so Confirm adds with the
+    // new card instead of writing its parameters into the edited feature.
+    if (m_edit_index >= 0 && m_active != Tool::None) {
+        reset_edit_state();
+        close_tool();
+    }
     pick_shown();          // a card opened in place of one that edited a feature picks in the model shown
     m_active = t;
     m_armed_slot = nullptr;      // a slot waits only inside the card that was open when it was armed
