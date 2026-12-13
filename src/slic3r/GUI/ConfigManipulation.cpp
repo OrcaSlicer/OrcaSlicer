@@ -935,6 +935,7 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, in
     toggle_field("top_surface_density", has_top_shell_layers, -1, top_shell_layers_reason);
     toggle_field("bottom_surface_density", has_bottom_shell, -1, bottom_shell_reason);
     toggle_field("top_layer_direction", has_top_shell, -1, top_shell_reason);
+    toggle_field("sub_top_surface_pattern", has_top_shell, -1, top_shell_reason);
     toggle_field("bottom_layer_direction", has_bottom_shell, -1, bottom_shell_reason);
 
     toggle_line("top_surface_expansion", has_top_shell, -1, top_shell_reason);

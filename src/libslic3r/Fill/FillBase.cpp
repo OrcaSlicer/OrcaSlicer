@@ -121,6 +121,9 @@ bool Fill::use_bridge_flow(const InfillPattern type)
 	if (cached.empty()) {
 		cached.assign(size_t(ipCount), 0);
 		for (size_t i = 0; i < cached.size(); ++ i) {
+			// Orca: ipDefault is a placeholder resolved before filling, it has no Fill.
+			if (InfillPattern(i) == ipDefault)
+				continue;
 			auto *fill = Fill::new_from_type((InfillPattern)i);
 			cached[i] = fill->use_bridge_flow();
 			delete fill;

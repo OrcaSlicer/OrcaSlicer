@@ -931,6 +931,70 @@ void split_solid_surface(size_t layer_id, const SurfaceFill &fill, ExPolygons &n
 #endif
 }
 
+// Orca: a top island that an erosion of this radius wipes out is too narrow to justify a sub-top pattern underneath it.
+// Eroding rather than measuring the area also rejects long thin slivers, whose area can be large while no part of them
+// is wide enough to matter. Follows Bambu Studio's sub-top surface detection.
+static constexpr double SUB_TOP_MIN_TOP_EROSION_MM = 1.5;
+
+// Orca: the pattern of the internal solid infill that supports a visible top surface. The Default placeholder
+// follows the internal solid infill pattern, which keeps that layer unchanged.
+static InfillPattern resolve_sub_top_surface_pattern(const PrintRegionConfig &region_config)
+{
+    return region_config.sub_top_surface_pattern.value == ipDefault ? region_config.internal_solid_infill_pattern.value :
+                                                                      region_config.sub_top_surface_pattern.value;
+}
+
+static bool has_own_sub_top_surface_pattern(const PrintRegionConfig &region_config)
+{
+    return resolve_sub_top_surface_pattern(region_config) != region_config.internal_solid_infill_pattern.value;
+}
+
+// Orca: the top fill surfaces of the layer above, of all regions, keeping only the islands wide enough for a sub-top
+// pattern to make a difference.
+static ExPolygons collect_sub_top_mask(const Layer &layer)
+{
+    ExPolygons large_tops;
+    if (layer.upper_layer == nullptr)
+        return large_tops;
+
+    ExPolygons tops;
+    for (const LayerRegion *upper_region : layer.upper_layer->regions())
+        for (const Surface &surface : upper_region->fill_surfaces.surfaces)
+            if (surface.surface_type == stTop)
+                tops.emplace_back(surface.expolygon);
+    if (tops.empty())
+        return large_tops;
+
+    const float   erosion    = float(scale_(SUB_TOP_MIN_TOP_EROSION_MM));
+    const coord_t min_extent = coord_t(scale_(2. * SUB_TOP_MIN_TOP_EROSION_MM));
+    for (ExPolygon &top : union_ex(tops)) {
+        // An island narrower than the erosion diameter cannot survive it, so check its extents before paying for the offset.
+        const Point extents = get_extents(top).size();
+        if (extents.x() < min_extent || extents.y() < min_extent)
+            continue;
+        if (!offset_ex(top, -erosion).empty())
+            large_tops.emplace_back(std::move(top));
+    }
+    return large_tops;
+}
+
+// Orca: whether an internal solid island supports a top surface of the layer above. The whole island is claimed when
+// it really overlaps the top mask; opening drops what only grazes the mask along a shared edge.
+static bool is_sub_top_surface(const Surface                  &surface,
+                               const ExPolygons               &top_mask,
+                               const std::vector<BoundingBox> &top_mask_extents,
+                               const float                     min_width)
+{
+    // Trim the mask to the island first, so one island does not have to face the whole layer's top geometry.
+    const BoundingBox island_bbox = get_extents(surface.expolygon).inflated(SCALED_EPSILON);
+    Polygons          local_mask;
+    for (size_t i = 0; i < top_mask.size(); ++i)
+        if (top_mask_extents[i].overlap(island_bbox))
+            append(local_mask, ClipperUtils::clip_clipper_polygons_with_subject_bbox(top_mask[i], island_bbox));
+    return !local_mask.empty() &&
+           !opening_ex(intersection_ex(surface.expolygon, local_mask, ApplySafetyOffset::Yes), 0.5f * min_width).empty();
+}
+
 std::vector<SurfaceFill> group_fills(const Layer &layer, LockRegionParam &lock_param)
 {
 	std::vector<SurfaceFill> surface_fills;
@@ -956,6 +1020,18 @@ std::vector<SurfaceFill> group_fills(const Layer &layer, LockRegionParam &lock_p
         else
             it->second.push_back(exp);
     };
+
+	// Orca: the large top surfaces of the layer above, for the regions that give the solid infill under them its own
+	// pattern. Collected once per layer and only when a region asks for it, so the default costs nothing.
+	ExPolygons               sub_top_mask;
+	std::vector<BoundingBox> sub_top_mask_extents;
+	if (std::any_of(layer.regions().begin(), layer.regions().end(),
+	                [](const LayerRegion *layerm) { return has_own_sub_top_surface_pattern(layerm->region().config()); })) {
+		sub_top_mask = collect_sub_top_mask(layer);
+		sub_top_mask_extents.reserve(sub_top_mask.size());
+		for (const ExPolygon &top : sub_top_mask)
+			sub_top_mask_extents.emplace_back(get_extents(top));
+	}
 
 	for (size_t region_id = 0; region_id < layer.regions().size(); ++ region_id) {
 		const LayerRegion  &layerm = *layer.regions()[region_id];
@@ -998,6 +1074,10 @@ std::vector<SurfaceFill> group_fills(const Layer &layer, LockRegionParam &lock_p
                         }
                     } else if (surface.is_solid_infill()) {
                         params.pattern = region_config.internal_solid_infill_pattern.value;
+                        // Orca: the solid infill supporting a visible top surface may use its own pattern.
+                        if (!sub_top_mask.empty() && has_own_sub_top_surface_pattern(region_config) &&
+                            is_sub_top_surface(surface, sub_top_mask, sub_top_mask_extents, float(layerm.flow(frSolidInfill).scaled_spacing())))
+                            params.pattern = resolve_sub_top_surface_pattern(region_config);
                         params.density = 100.f;
                     } else {
                         if (region_config.top_surface_pattern == ipMonotonic || region_config.top_surface_pattern == ipMonotonicLine)
@@ -1625,6 +1705,7 @@ Polylines Layer::generate_sparse_infill_polylines_for_anchoring(const FillAdapti
 
         switch (surface_fill.params.pattern) {
         case ipCount: continue; break;
+        case ipDefault: continue; break;
         case ipSupportBase: continue; break;
         case ipConcentricInternal: continue; break;
         case ipLightning:

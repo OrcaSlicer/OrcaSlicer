@@ -583,6 +583,34 @@ static Polylines layer_paths(const Layer &layer, ExtrusionRole role)
     return polylines;
 }
 
+TEST_CASE("Sub-top surface pattern fills only the solid layer under the top surface", "[Fill]")
+{
+    // Rectilinear solid infill runs at 45 or 135 degrees, concentric rings around the cube's square section at 0 or 90.
+    auto slice_angles = [](const std::string &sub_top_pattern) {
+        Print print;
+        Slic3r::Test::init_and_process_print({Slic3r::Test::cube(20)}, print,
+                                            {{"internal_solid_infill_pattern", "rectilinear"},
+                                             {"sub_top_surface_pattern", sub_top_pattern},
+                                             {"top_shell_layers", 4},
+                                             {"layer_height", 0.2}});
+        return angles_per_layer(print, [](ExtrusionRole role) { return role == erSolidInfill; });
+    };
+    auto is_diagonal = [](int deg) { return deg == 45 || deg == 135; };
+
+    const std::vector<int> same = slice_angles("default");
+    const std::vector<int> own  = slice_angles("concentric");
+    REQUIRE(same.size() == 100);
+    REQUIRE(own.size() == same.size());
+
+    // The top layer is the last one, the solid layer supporting it the one below.
+    const size_t sub_top = same.size() - 2;
+    CHECK(is_diagonal(same[sub_top]));
+    CHECK((own[sub_top] == 0 || own[sub_top] == 90));
+    // The solid layers further down keep the internal solid infill pattern.
+    CHECK(own[sub_top - 1] == same[sub_top - 1]);
+    CHECK(is_diagonal(own[sub_top - 1]));
+}
+
 TEST_CASE("Infill rotation template is unaffected by a raft", "[Fill][Regression]")
 {
     // More angles than raft layers, so a raft cannot alias back to the same angle.
