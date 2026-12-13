@@ -97,6 +97,9 @@ double circle_hole_offset(const CircleCompensationParams &params, double diamete
 
 bool compensate_circles(ExPolygon &expolygon, const CircleCompensationParams &params, const CircleCompensationFilter &filter)
 {
+    // The detected diameter of a polygon inscribed in a circle of exactly the limit comes out a hair under it,
+    // so compare with a tolerance to leave a circle at the limit alone.
+    auto below_limit = [&params](double diameter_mm) { return diameter_mm < params.diameter_limit - EPSILON; };
     ExPolygon out     = expolygon;
     bool      changed = false;
     Point     center;
@@ -115,13 +118,13 @@ bool compensate_circles(ExPolygon &expolygon, const CircleCompensationParams &pa
         }
     };
 
-    if (detect_circle(out.contour, center, diameter) && unscale<double>(diameter) < params.diameter_limit) {
+    if (detect_circle(out.contour, center, diameter) && below_limit(unscale<double>(diameter))) {
         const double radial_offset = circle_contour_offset(params, unscale<double>(diameter));
         offset_circle(out.contour, radial_offset, float(scale_(radial_offset)));
     }
     if (params.compensate_holes)
         for (Polygon &hole : out.holes)
-            if (detect_circle(hole, center, diameter) && unscale<double>(diameter) < params.diameter_limit) {
+            if (detect_circle(hole, center, diameter) && below_limit(unscale<double>(diameter))) {
                 const double radial_offset = circle_hole_offset(params, unscale<double>(diameter));
                 offset_circle(hole, radial_offset, -float(scale_(radial_offset)));
             }
