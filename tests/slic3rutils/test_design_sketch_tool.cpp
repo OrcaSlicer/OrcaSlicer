@@ -931,6 +931,7 @@ TEST_CASE("A value typed after a drawn line joins the line's undo step", "[Desig
     tool.begin(SketchPlane::XY(), DesignSketchTool::Mode::Select);
     tool.add_entities_scripted({ line_of({ 0., 0. }, { 10., 0. }) });   // an earlier line: its own step
     tool.add_entities_scripted({ line_of({ 0., 5. }, { 10., 5. }) });   // the line just drawn, which opens its value field
+    tool.note_drawn_field();
     tool.set_inline_busy(true);
     tool.add_entities_scripted({ line_of({ 0., 8. }, { 10., 8. }) });   // the edit the typed value makes
     tool.set_inline_busy(false);
@@ -954,6 +955,20 @@ TEST_CASE("A line drawn near horizontal stays horizontal beside a slanted line",
     // away from the axes the guide still takes the direction: 20 degrees from the slanted line's 8.5 is out of its window, 10 is in
     const Vec2d beside = tool.snapped_direction({ 0., 0. }, { 40., 11.6 });   // 16.2 degrees: not within 4 of 8.5, nothing to snap to
     CHECK(beside.y() == Catch::Approx(11.6).margin(1e-9));
+}
+
+TEST_CASE("A value typed into a field no drawn shape opened is its own undo step", "[DesignSketchTool]")
+{
+    DesignSketchTool tool;
+    tool.begin(SketchPlane::XY(), DesignSketchTool::Mode::Select);
+    tool.add_entities_scripted({ line_of({ 0., 0. }, { 10., 0. }) });
+    tool.add_entities_scripted({ line_of({ 0., 5. }, { 10., 5. }) });   // the shape drawn last
+    tool.set_inline_busy(true);                                        // a quote of the first line, clicked
+    tool.add_entities_scripted({ line_of({ 0., 8. }, { 10., 8. }) });   // the edit the typed value makes
+    tool.set_inline_busy(false);
+
+    REQUIRE(tool.undo_last_entity());
+    CHECK(tool.entities().size() == 2);   // the drawn line stays
 }
 
 TEST_CASE("Picking the selected row of an editable list replaces the typed text", "[DesignSketchTool]")

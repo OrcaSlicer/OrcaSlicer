@@ -151,7 +151,9 @@ public:
     // The host (DesignCanvas) flags the canvas frozen while an inline value editor is open,
     // so a stray click/move can't draw under the floating field. Reuses m_awaiting_length
     // (Line's existing freeze flag) as the single "inline editor open" gate.
-    void set_inline_busy(bool b) { m_awaiting_length = b; }
+    void set_inline_busy(bool b) { m_awaiting_length = b; if (!b) m_drawn_field = false; }
+    // The value field about to open belongs to the shape just drawn: what is typed there is part of drawing it.
+    void note_drawn_field() { m_drawn_field = true; }
     // The direction a line drawn from `anchor` toward `raw` takes (the snaps' answer, as the next click would give it).
     Vec2d snapped_direction(const Vec2d& anchor, const Vec2d& raw) const { bool locked = false; return snap_dir(anchor, raw, locked); }
     bool inline_busy() const { return m_awaiting_length; }   // true while a value field is open
@@ -856,6 +858,7 @@ public:
     // freeze the flow (its live quote label also lingers). Mirrors set_tool's resync.
     void reset_autoedit() {
         m_awaiting_length  = false;
+        m_drawn_field      = false;
         m_autoedit_pending = false;
         m_autoedit_dims.clear();
         m_autoedit_dim_idx = -1;
@@ -1399,6 +1402,7 @@ private:
     GLCanvas3D*         m_last_canvas{nullptr};   // the canvas of the last mouse event: a typed digit completes a shape through the same path as a click
     int                 m_dr_n{-1}, m_dr_x{0}, m_dr_y{0};   // points held when the press landed (-1: no press), and where
     bool                m_awaiting_length{false}; // inline value editor open -> freeze canvas
+    bool                m_drawn_field{false};     // ...and it is one of the fields a drawn shape opened
     bool                m_typed_line{false};      // a length was typed on a free line: its field opens
     int                 m_autoedit_seen{-1};      // entity count baseline for draw-then-edit
     bool                m_autoedit_pending{false};// a new entity just committed -> open editor

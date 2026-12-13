@@ -758,9 +758,10 @@ void DesignSketchTool::commit_undo_point()
 {
     if (!m_active || m_mouse_down) return;
     std::string fp = snap_fingerprint();
-    // A value typed into the field a drawn shape opened changes that shape: when the field was open at the last point, the
-    // change joins that step instead of being a step of its own, so one Ctrl+Z takes the whole line.
-    const bool field_was_open = std::exchange(m_undo_field_open, m_awaiting_length);
+    // A value typed into the field a drawn shape opened changes that shape: when that field was open at the last point, the
+    // change joins that step instead of being a step of its own, so one Ctrl+Z takes the whole line. A field a quote opened
+    // later is an edit of its own.
+    const bool field_was_open = std::exchange(m_undo_field_open, m_awaiting_length && m_drawn_field);
     if (!m_undo_cur_valid) { m_undo_cur = capture_snap(); m_undo_fp = std::move(fp); m_undo_cur_valid = true; return; }
     if (fp == m_undo_fp) return;
     if (!field_was_open) {
@@ -1992,6 +1993,7 @@ void DesignSketchTool::open_next_autoedit_dim()
     wxPoint px(m_last_mouse_x, m_last_mouse_y + m_autoedit_dim_idx * 34);
     if (lp.x >= vp[0] && lp.y >= vp[1] && lp.x <= vp[0] + vp[2] && lp.y <= vp[1] + vp[3])
         px = lp;
+    note_drawn_field();
     on_inline_edit(px, step.value, step.title,
         [this, step](double v) {                 // commit: apply this dimension, then next
             if (step.apply) step.apply(v);
