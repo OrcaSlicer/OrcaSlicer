@@ -113,9 +113,10 @@ public:
 
     void user_select(int i)
     {
-        if (i == m_sel || i < 0 || i >= int(m_items.size())) return;
+        if (i < 0 || i >= int(m_items.size())) return;
+        m_text = m_items[size_t(i)];   // picking the selected row again replaces what was typed over it, as a wx combo does
+        if (i == m_sel) return;
         m_sel = i;
-        m_text = m_items[size_t(i)];
         wxCommandEvent e(wxEVT_COMBOBOX, 0);
         e.SetInt(i);
         e.SetString(m_items[size_t(i)]);

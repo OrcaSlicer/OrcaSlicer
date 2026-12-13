@@ -45,6 +45,7 @@
 #include "slic3r/GUI/CAD/DesignRibbonTable.hpp"
 #include "slic3r/GUI/3DScene.hpp"
 #include "slic3r/GUI/ImGuiWrapper.hpp"
+#include "slic3r/GUI/CAD/DesignCardModel.hpp"
 #include "slic3r/GUI/CAD/DesignSketchTool.hpp"
 #include "slic3r/GUI/CAD/SketchInlineEditor.hpp"
 #include "libslic3r/LocalesUtils.hpp"
@@ -953,4 +954,15 @@ TEST_CASE("A line drawn near horizontal stays horizontal beside a slanted line",
     // away from the axes the guide still takes the direction: 20 degrees from the slanted line's 8.5 is out of its window, 10 is in
     const Vec2d beside = tool.snapped_direction({ 0., 0. }, { 40., 11.6 });   // 16.2 degrees: not within 4 of 8.5, nothing to snap to
     CHECK(beside.y() == Catch::Approx(11.6).margin(1e-9));
+}
+
+TEST_CASE("Picking the selected row of an editable list replaces the typed text", "[DesignSketchTool]")
+{
+    ChoiceField c;
+    c.Append("width");
+    c.SetEditable(true);
+    c.SetSelection(0);
+    c.SetValue("typed");
+    c.user_select(0);
+    CHECK(c.GetValue() == "width");
 }
