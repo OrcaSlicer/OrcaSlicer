@@ -59,6 +59,17 @@ public:
         Rack_CALI_OK = 1,
     };
 
+    // Orca: the kind of rack (holder.info2 bits 1-4). AB is the H2C's two-row lifting rack; A and B are racks
+    // wired straight to an AMS 3H (H3C), one hotend per AMS slot.
+    enum RackType : int
+    {
+        RACK_TYPE_NONE = -1,
+        RACK_TYPE_AB = 0,
+        RACK_TYPE_A = 1,
+        RACK_TYPE_B = 2,
+        RACK_TYPE_C = 3,
+    };
+
 public:
     DevNozzleRack(DevNozzleSystem* nozzle_system);
     ~DevNozzleRack() = default;
@@ -74,6 +85,8 @@ public:
     RackPos     GetPosition() const { return m_position; }
     RackStatus  GetStatus() const { return m_status; }
     RackCaliStatus GetCaliStatus() const { return m_cali_status;}
+    RackType    GetRackType() const { return m_rack_type; }
+    bool        IsDirectConnectedRack() const { return m_rack_type > RACK_TYPE_AB; }
 
     DevNozzle GetNozzle(int idx) const;
     const std::map<int, DevNozzle>& GetRackNozzles() const { return m_rack_nozzles; }
@@ -132,6 +145,7 @@ private:
     RackPos m_position = RACK_POS_UNKNOWN;
     RackStatus m_status = RACK_STATUS_UNKNOWN;
     RackCaliStatus m_cali_status = Rack_CALI_UNKNOWN;
+    RackType m_rack_type = RACK_TYPE_NONE;
 
     std::map<int, DevNozzle> m_rack_nozzles; // Map of nozzle ID to DevNozzle objects
     std::map<int, DevFirmwareVersionInfo> m_rack_nozzles_firmware;

@@ -2545,8 +2545,12 @@ void SelectMachineDialog::show_status(PrintDialogStatus status, std::vector<wxSt
         // Rack hotend info is being read: block Send until it finishes.
         Enable_Refresh_Button(true);
         Enable_Send_Button(false);
-    } else if (status == PrintDialogStatus::PrintStatusRackMoving) {
-        // The rack is changing tools or moving: block Send until it is idle.
+    } else if (status == PrintDialogStatus::PrintStatusRackMoving ||
+               status == PrintDialogStatus::PrintStatusNoAvailableHotend ||
+               status == PrintDialogStatus::PrintStatusHotendLost ||
+               status == PrintDialogStatus::PrintStatusCutterLost ||
+               status == PrintDialogStatus::PrintStatusPenLost) {
+        // The rack is busy, or the tools it reports cannot print: block Send.
         Enable_Refresh_Button(true);
         Enable_Send_Button(false);
     } else if (status == PrintDialogStatus::PrintStatusRackNozzleNumUnmeetWarning ||
@@ -4535,7 +4539,8 @@ bool SelectMachineDialog::CheckErrorRackStatus(MachineObject* obj_)
         return true;
     }
 
-    auto rack = obj_->GetNozzleSystem()->GetNozzleRack();
+    const DevNozzleSystem* nozzle_sys = obj_->GetNozzleSystem();
+    auto rack = nozzle_sys->GetNozzleRack();
     if (!rack->IsSupported()) {
         return true;
     }
@@ -4550,6 +4555,57 @@ bool SelectMachineDialog::CheckErrorRackStatus(MachineObject* obj_)
     // skipped so a printer that has not reported its rack status yet is not blocked forever.
     if (rack->GetStatus() > DevNozzleRack::RACK_STATUS_IDLE) {
         show_status(PrintDialogStatus::PrintStatusRackMoving, { _L("PrintToolRack moving, please wait.") });
+        return false;
+    }
+
+    // The tool checks below only apply to a rack wired straight to an AMS 3H (H3C); the H2C's
+    // AB rack is covered by CheckErrorExtruderNozzleWithSlicing.
+    if (!rack->IsDirectConnectedRack()) {
+        return true;
+    }
+
+    // Block printing when neither the toolhead nor any rack position holds a hotend (a rack of
+    // only cutter / pen tools would otherwise fail later with a confusing message).
+    auto has_hotend = [](const std::map<int, DevNozzle>& nozzles) {
+        for (const auto& item : nozzles) {
+            if (item.second.IsExist() && item.second.IsHotend()) {
+                return true;
+            }
+        }
+        return false;
+    };
+
+    if (!has_hotend(nozzle_sys->GetExtNozzles()) && !has_hotend(nozzle_sys->GetRackNozzles())) {
+        show_status(PrintDialogStatus::PrintStatusNoAvailableHotend, { _L("No PrintTool available. Please install a compatible tool and try again.") });
+        return false;
+    }
+
+    // Block printing when a rack position reports a detached tool (holder connected, tool not
+    // there). Hotend, cutter and pen are reported separately when several kinds are lost at once.
+    bool hotend_lost = false;
+    bool cutter_lost = false;
+    bool pen_lost    = false;
+    for (const auto& item : nozzle_sys->GetRackNozzles()) {
+        if (!item.second.IsToolLostInHolder()) {
+            continue;
+        }
+        switch (item.second.GetToolKind()) {
+        case DevNozzle::ToolKind::Cutter: cutter_lost = true; break;
+        case DevNozzle::ToolKind::Pen: pen_lost = true; break;
+        default: hotend_lost = true; break; // an unknown lost tool still blocks; treat it as a hotend
+        }
+    }
+
+    if (hotend_lost) {
+        show_status(PrintDialogStatus::PrintStatusHotendLost, { _L("PrintTool detached. Please install before printing.") });
+    }
+    if (cutter_lost) {
+        show_status(PrintDialogStatus::PrintStatusCutterLost, { _L("CutTool detached. Please install before printing.") });
+    }
+    if (pen_lost) {
+        show_status(PrintDialogStatus::PrintStatusPenLost, { _L("DrawTool detached. Please install before printing.") });
+    }
+    if (hotend_lost || cutter_lost || pen_lost) {
         return false;
     }
 
