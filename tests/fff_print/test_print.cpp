@@ -58,8 +58,6 @@
 
 #include <algorithm>
 #include <boost/algorithm/string/predicate.hpp>
-#include <boost/filesystem/path.hpp>
-#include <ostream>
 #include <cstdlib>
 #include <fstream>
 #include <sstream>
