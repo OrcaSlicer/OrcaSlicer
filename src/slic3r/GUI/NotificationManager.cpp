@@ -207,10 +207,9 @@ NotificationManager::PopNotification::PopNotification(const NotificationData &n,
 // We cannot call plater()->get_current_canvas3D() from constructor, so we do it here
 void NotificationManager::PopNotification::ensure_ui_inited()
 {
-    if (!m_is_dark_inited) {
-        m_is_dark        = wxGetApp().plater()->get_current_canvas3D()->get_dark_mode_status();
-        m_is_dark_inited = true;
-    }
+    // Virtual, so a notification's own panels (the slicing progress daily tips) take the mode too.
+    if (!m_is_dark_inited)
+        on_change_color_mode(wxGetApp().plater()->get_current_canvas3D()->get_dark_mode_status());
 
 	if (!m_WindowRadius_inited) {
         m_WindowRadius = 4.0f * wxGetApp().plater()->get_current_canvas3D()->get_scale();

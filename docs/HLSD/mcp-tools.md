@@ -1130,6 +1130,7 @@ every argument, its default and its range are in the command's schema.
 | `design_export_step` | Write every body to a STEP file, at its placement | `path`, `overwrite` |
 | `design_commit_to_plate` | Send the visible bodies (a lone body even when hidden) to Prepare at their placement, in one Prepare undo step, and show Prepare | `mode`: assembly, bodies (left out, the Commit button's mode); `replace` |
 | `design_set_variable` | Set a design variable to an expression, or remove it | `name`, `expr` |
+| `design_sheet_rule` | Set the sheet rule for the sheet-metal features made after it | `thickness`, `bend_radius`, `k_factor`, `hem_gap` |
 | `design_select` | Select a body, a face, edges, a vertex, a reference plane, a sketch's loop or a feature by id, as a click selects it, for the menu-item forms to act on | one of: `body`; `body` with `face`, `edges` or `vertex`; `plane`; `sketch` with `loop`; `feature`; nothing, which clears |
 | `design_confirm_tool` | Confirm what is open, as its Confirm button and Enter do |  |
 | `design_cancel_tool` | Cancel what is open, as its Cancel button does |  |
@@ -1169,9 +1170,11 @@ every argument, its default and its range are in the command's schema.
 | `sketch_chamfer` | Bevel the corner of two lines | `entities`, `distance` |
 | `sketch_trim` | Trim the entity nearest a point, as a Trim click there does | `at`, `tolerance` |
 | `sketch_extend` | Extend the line or arc nearest a point to the next entity | `at`, `tolerance` |
+| `sketch_split` | Cut the line or arc nearest a point in two there | `at`, `tolerance` |
 | `sketch_offset` | An offset copy of lines, arcs and circles; one entity's copy is bound Parallel or Concentric to it | `distance`, `entities` |
 | `sketch_transform` | Move, rotate or scale entities | `type`: move, rotate, scale; `dx`, `dy`; `angle`; `scale`; `pivot`; `entities` |
 | `sketch_blend_curve` | A smooth curve joining the ends of two entities of a committed sketch | `sketch`, `ent_a`, `end_a`, `ent_b`, `end_b` |
+| `construct_curve_3d` | A 3D polyline or spline through points measured from the modeling origin, a path for `solid_sweep` | `points`, `smooth`, `closed` |
 | `sketch_toggle_construction` | Switch entities between construction and normal | `entities` |
 | `sketch_delete` | Delete entities | `entities` |
 | `sketch_repair` | Weld endpoints that nearly meet and constrain them coincident, so loops close | `tolerance`, `ignore_construction` |
@@ -1182,6 +1185,9 @@ every argument, its default and its range are in the command's schema.
 |---|---|---|
 | `sketch_constrain` | Add a geometric constraint | `type`: fix, coincident, horizontal, vertical, lock_x, lock_y, equal_length, parallel, perpendicular, concentric, tangent, midpoint, symmetric, point_on_line, point_on_object, equal_radius, collinear, symmetric_about_y, symmetric_about_x, equal; `entities` or `refs`; `value` for lock_x, lock_y and point_on_line |
 | `sketch_list_constraints` | A sketch's constraints and dimensions, by index, with their references and values | `sketch`, left out for the open one |
+| `sketch_name_dimension` | Name a committed sketch's dimension, so `feature_set_expression` binds it as `dim:<name>` | `sketch`, `index`, `name` |
+| `sketch_set_grid_snap` | Turn the snap to grid of a sketch's clicks on or off, and set its step | `enabled`, `step` |
+| `sketch_show_dimension_names` | Label a sketch's dimensions by their name or expression, or by their value | `show` |
 | `sketch_delete_constraint` | Delete one constraint or dimension; those after it move down one index | `index` |
 
 #### Solid
@@ -1192,7 +1198,7 @@ every argument, its default and its range are in the command's schema.
 |---|---|---|
 | `solid_extrude` | Extrude a committed sketch, one of its loops, a face (push/pull) or a profile drawn in the call | `operation`: auto, new_body, join, cut, intersect; `end`: blind, symmetric, two_sided, through_all, up_to_face; `sketch`, `loop`, `face` or `profile`; `distance`, `taper` |
 | `solid_revolve` | Revolve a committed sketch or a profile drawn in the call about an axis | `operation`; `sketch`, `axis_entity` or `axis`; `angle`, `flip` |
-| `solid_sweep` | Sweep a committed sketch's closed profile along a sketch or a helix; along a helix the profile keeps a fixed angle to the helix axis, as a spring's or a thread's wire does | `operation`; `sketch`, `path` |
+| `solid_sweep` | Sweep a committed sketch's closed profile along a sketch, a 3D curve or a helix; along a helix the profile keeps a fixed angle to the helix axis, as a spring's or a thread's wire does | `operation`; `sketch`, `path` |
 | `solid_loft` | Loft through two or more committed sketches, in order | `operation`; `profiles`, `ruled` |
 | `solid_rib` | A thin wall grown from a sketch line and fused to a body | `sketch`, `entity`, `thickness`, `depth` |
 | `solid_hole` | Drill a hole on a plane or a face | `type`: simple, counterbore, countersink; `diameter` or `designation` (a standard clearance size, M6); `depth`, `through`; `x`, `y` or `at` |
@@ -1212,6 +1218,12 @@ every argument, its default and its range are in the command's schema.
 | `solid_delete_face` | Remove faces and heal the gap | `body`, `faces` |
 | `solid_boolean` | Join two bodies, cut one from the other, or keep their overlap | `operation`: join, cut, intersect, required in a call that runs; `target`, `tool`, `keep_tool` |
 | `solid_split` | Split a body with a plane, or along the plane of a face | `plane`, `offset`, `flip`; or `face`; `keep_upper`, `keep_lower` |
+| `solid_sheet_base` | A flat plate of the sheet thickness from a closed sketch, as a new body | `sketch`, `flip` |
+| `solid_sheet_flange` | Bend a flange up from end edges of a sheet body | `edges`, `height`, `angle`, `flip`, `body` |
+| `solid_sheet_contour` | A bent sheet from an open chain of lines, as a new body | `sketch`, `width`, `flip` |
+| `solid_sheet_hem` | Fold a hem back along one end edge | `edges`, `length`, `body` |
+| `solid_sheet_unfold` | Unfold a sheet body into its flat pattern | `body` |
+| `solid_sheet_refold` | Fold an unfolded body back, with the cuts made while flat | `unfold`, `body` |
 | `solid_align` | Move one body so its coordinate system lines up with another's; the two stay separate bodies | `type`: fastened, planar, revolute, slider, cylindrical; `cs_a`, `cs_b`, `offset`, `angle`, `flip` |
 | `solid_list_align_types` | Which `solid_align` types fit a pair of coordinate systems, and why each other one does not | `cs_a`, `cs_b` |
 
@@ -1242,6 +1254,8 @@ every argument, its default and its range are in the command's schema.
 | `design_interference` | The solid bodies that overlap, with the overlapping volume | `min_volume` |
 | `body_describe` | A body's faces and edges, with ids, kinds and geometry, filtered and paged; its vertices on request | `body`; filters by kind, direction, extreme and convexity; `adjacency`; `vertices`; `before`: a feature, for the body as it stood just before it |
 | `body_mass_properties` | Volume, surface area, centre of mass, inertia | `body` |
+| `design_show_dimensions` | Draw the dimensions of the selected body over the viewport, or hide them | `show` |
+| `body_print_check` | Whether a body prints as it stands: bed contact, overhang area and levels, with an optional trial turn | `body`, `overhang_angle`, `rotate` |
 | `body_section` | The cross-section of a body at a base plane through the world origin, as contours | `body`, `plane`, `offset` |
 | `body_compare` | Compare a body with another body or a STEP file: volume, bounding box, centroid, surface deviation | `body`, `reference` |
 
@@ -1437,8 +1451,8 @@ and replays the same rejection: `body_transform`, `solid_boolean`, `construct_ax
 carry no `"ok": true` and no empty `"error"`, which would say nothing more. Each says so in its description, and
 for some `ok: false` means more (`sketch_finish` of a re-opened sketch that was not replaced). `solid_extrude`,
 `solid_revolve`, `solid_sweep`, `solid_loft`, `solid_hole`, `solid_thread`, `solid_split`, `solid_fillet`,
-`solid_chamfer`, `solid_thicken`, `solid_pattern`, `solid_align` and `sketch_draw` fail as errors, so none of them
-fails two ways depending on its arguments.
+`solid_chamfer`, `solid_thicken`, `solid_pattern`, `solid_align`, `sketch_draw`, `design_sheet_rule` and the
+`solid_sheet_` commands fail as errors, so none of them fails two ways depending on its arguments.
 
 ### When a call opens a tool
 
@@ -1546,11 +1560,11 @@ model and is refused while a sketch is open.
 
 ### The Design table's entries
 
-`tool_atlas.json` has 127 entries. Each is one of these:
+`tool_atlas.json` has 141 entries. Each is one of these:
 
 - **A command with a menu item**: the item's slot, key, handler (`action`), accepts, mode, name, icon and
   hint, and the command's tool block, under the command's name. 47 commands.
-- **An argument-only command**: a tool block and no handler. 36 commands: 35 have no menu item, and
+- **An argument-only command**: a tool block and no handler. 50 commands: 49 have no menu item, and
   `design_measure`'s item, which has no handler, is shown disabled.
 - **A menu-only command**: a handler and no tool block. Five, under Menu items. It takes no argument at all,
   `silent` included.

@@ -248,6 +248,10 @@ private:
 
     wxDataViewItem m_last_selected_item {nullptr};
 
+    // The cell the tooltip was last set for: moving to another cell with the same text sets it again, so it follows the pointer.
+    wxDataViewItem          m_tooltip_item {nullptr};
+    const wxDataViewColumn* m_tooltip_col {nullptr};
+
 #ifdef __WXMSW__
     // Workaround for entering the column editing mode on Windows. Simulate keyboard enter when another column of the active line is selected.
     int 	    m_last_selected_column = -1;
@@ -325,6 +329,7 @@ public:
     MeshErrorsInfo      get_mesh_errors_info(const int obj_idx, const int vol_idx = -1, wxString* sidebar_info = nullptr, int* non_manifold_edges = nullptr) const;
     MeshErrorsInfo      get_mesh_errors_info(wxString* sidebar_info = nullptr, int* non_manifold_edges = nullptr);
     void                set_tooltip_for_item(const wxPoint& pt);
+    wxString            get_tooltip_for_item(const wxPoint& pt, const wxDataViewItem& item, const wxDataViewColumn* col) const;
 
     void                selection_changed();
     void                show_context_menu(const bool evt_context_menu);
@@ -439,6 +444,8 @@ public:
     // Add object's volumes to the list
     // Return selected items, if add_to_selection is defined
     wxDataViewItemArray add_volumes_to_object_in_list(size_t obj_idx, std::function<bool(const ModelVolume *)> add_to_selection = nullptr);
+    // Close an open cell editor; call it before deleting the rows it may refer to.
+    void cancel_item_editing();
     // Delete object from the list
     void delete_object_from_list();
     void delete_object_from_list(const size_t obj_idx);
