@@ -1025,6 +1025,7 @@ void UnsavedChangesDialog::build(Preset::Type type, PresetCollection *dependent_
 
     // m_sizer_top->Add(0, 0, 0, wxLEFT, UNSAVE_CHANGE_DIALOG_FIRST_VALUE_WIDTH);
     auto        m_panel_temp   = new wxPanel(m_table_top, wxID_ANY, wxDefaultPosition, wxSize(m_first_value_width, -1), wxTAB_TRAVERSAL);
+    m_panel_temp->SetBackgroundColour(wxColour("#D9D9D9"));
     wxBoxSizer *top_title_temp_v = new wxBoxSizer(wxVERTICAL);
     if (!params)
         top_title_temp_v->SetMinSize(wxSize(UNSAVE_CHANGE_DIALOG_VALUE_WIDTH, -1));
@@ -1113,7 +1114,7 @@ void UnsavedChangesDialog::build(Preset::Type type, PresetCollection *dependent_
     bottom_line->SetBackgroundColour(wxColour("#EEEEEE"));
     m_sizer_main->Add(bottom_line, 0, wxEXPAND | wxLEFT | wxRIGHT, UNSAVE_CHANGE_FRAME_MARGIN);
 
-    m_sizer_main->Add(0, 0, 0, wxTOP, 9);
+    m_sizer_main->Add(0, 0, 0, wxTOP, FromDIP(9));
 
    /* m_info_line = new wxStaticText(this, wxID_ANY, wxEmptyString, wxDefaultPosition, wxSize(-1, 44), 0);
      m_info_line->SetFont(::Label::Body_13);
@@ -1178,7 +1179,6 @@ void UnsavedChangesDialog::build(Preset::Type type, PresetCollection *dependent_
         add_btn(&m_transfer_btn, m_move_btn_id, "menu_paste", Action::Transfer, _L("Transfer"), true);
 
     bool is_copy = new_selected_preset == "SyncExtruderParams";
-    // "Save" button; the sync dialog's Yes confirms its question, so it comes first.
     if (ActionButtons::SAVE & m_buttons)
         add_btn(&m_save_btn, m_save_btn_id, "save", is_copy ? Action::Transfer : Action::Save, is_copy ? _L("Yes") : _L("Save"), is_copy);
 
