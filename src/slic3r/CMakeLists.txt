@@ -1008,6 +1008,8 @@ if (SLIC3R_CAD)
         GUI/CAD/DesignRowList.hpp
         GUI/CAD/DesignTextDialog.cpp
         GUI/CAD/DesignTextDialog.hpp
+        GUI/CAD/CadmpegImport.cpp
+        GUI/CAD/CadmpegImport.hpp
         GUI/CAD/DesignCanvas.cpp
         GUI/CAD/DesignCanvas.hpp
         GUI/CAD/DesignSketchTool.cpp

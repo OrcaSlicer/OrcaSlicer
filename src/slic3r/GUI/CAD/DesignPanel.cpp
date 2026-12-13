@@ -1,3 +1,4 @@
+#include "slic3r/GUI/CAD/CadmpegImport.hpp"
 #include "slic3r/GUI/CAD/DesignPanel.hpp"
 #include <iterator>
 #include <libslic3r/CAD/Quotes.hpp>
@@ -1664,7 +1665,7 @@ DesignPanel::DesignPanel(wxWindow* parent)
         add_doc(b_new);
         // Import CAD — a STEP, or any native CAD file cadmpeg can convert to one, comes in as a whole editable
         // B-rep body, not a profile. The tooltip says up front whether the converter is installed.
-        auto* b_step = doc_btn("design_step", GeometryEngine::cadmpeg_executable().empty()
+        auto* b_step = doc_btn("design_step", cadmpeg_executable().empty()
             ? _L("Import CAD: STEP as an editable B-rep solid (SolidWorks, Fusion, Inventor, CATIA, FreeCAD, Rhino, IGES need the cadmpeg tool: not found)")
             : _L("Import CAD: STEP, SolidWorks, Fusion, Inventor, CATIA, FreeCAD, Rhino or IGES file as an editable B-rep solid"));
         b_step->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { on_import_step(); });
@@ -5219,7 +5220,7 @@ void DesignPanel::on_import_step()
     std::string cad_warnings;   // cadmpeg findings for a native CAD file
     run_off_ui_thread(this, _L("Reading STEP…"), [&]() {
         try {
-            solids = GeometryEngine::read_cad_solids(path, err, &cad_warnings);
+            solids = read_cad_solids(path, err, &cad_warnings);
         } catch (const std::exception& e) {
             err = *e.what() ? e.what() : "OCCT failure";
         }
