@@ -2171,19 +2171,17 @@ TEST_CASE("A seamless modifier across two parts leaves the walls of both unchang
     const std::map<int, double> plain_lengths = wall_lengths_by_filament(plain);
     REQUIRE(plain_lengths.size() == 2);
 
-    SECTION("flag on the modifier")
-    {
-        // With its own filament the two halves of the modifier have equal settings.
-        const int    modifier_filament = GENERATE(0, 1);
-        CAPTURE(modifier_filament);
+    // -1 sets the flag in the print profile. 0 and 1 set it on a modifier with that filament:
+    // with its own filament the two halves of the modifier have equal settings.
+    const int modifier_filament = GENERATE(-1, 0, 1);
+    CAPTURE(modifier_filament);
+    if (modifier_filament < 0) {
+        config.set_key_value("seamless_modifier_boundary", new ConfigOptionBool(true));
+    } else {
         ModelVolume &modifier = add_wall_modifier(object, 10., Vec3f(15.f, 5.f, 5.f));
         modifier.config.set_key_value("seamless_modifier_boundary", new ConfigOptionBool(true));
         if (modifier_filament > 0)
             modifier.config.set_key_value("extruder", new ConfigOptionInt(modifier_filament));
-    }
-    SECTION("flag in the print profile")
-    {
-        config.set_key_value("seamless_modifier_boundary", new ConfigOptionBool(true));
     }
 
     Print print;
