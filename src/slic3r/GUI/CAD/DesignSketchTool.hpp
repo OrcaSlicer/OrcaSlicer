@@ -940,6 +940,7 @@ public:
     // tool records a SketchEntityConstraintDef per applied dimension); committed
     // alongside the entities on finish() so the kernel keeps enforcing them.
     const std::vector<SketchEntityConstraintDef>& constraints() const { return m_constraints; }
+    std::vector<int> quoted_constraints() const;   // the constraint of each placed quote that drives one, in quote order
 
     // Emitted by finish() with the accumulated entities + driving constraints.
     std::function<void(const std::vector<SketchEntity>&,

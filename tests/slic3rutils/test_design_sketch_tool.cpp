@@ -1001,6 +1001,27 @@ TEST_CASE("A value typed into a field no drawn shape opened is its own undo step
     CHECK(tool.entities().size() == 2);   // the drawn line stays
 }
 
+TEST_CASE("Deleting a constraint keeps each quote on its own constraint", "[DesignSketchTool]")
+{
+    DesignSketchTool tool;
+    tool.begin(SketchPlane::XY(), DesignSketchTool::Mode::Select);
+    tool.add_entities_scripted({ line_of({ 0., 0. }, { 10., 0. }), line_of({ 0., 20. }, { 10., 27. }) }, false);
+    const auto con = [](SketchConstraintType t, int e, double v) {
+        SketchEntityConstraintDef c;
+        c.type = t; c.ea = c.eb = e; c.ra = SketchPointRole::P0; c.rb = SketchPointRole::P1; c.value = v;
+        return c;
+    };
+    REQUIRE(tool.try_add_constraints({ con(SketchConstraintType::Horizontal, 0, 0.) }));
+    REQUIRE(tool.try_add_constraints({ con(SketchConstraintType::Distance, 0, 10.) }));
+    REQUIRE(tool.try_add_constraints({ con(SketchConstraintType::Distance, 1, std::hypot(10., 7.)) }));
+    tool.set_dim_labels({ { 1, { "first", 10. } }, { 2, { "second", std::hypot(10., 7.) } } });
+    tool.set_show_dim_names(true);
+    REQUIRE(tool.quoted_constraints() == std::vector<int>{ 1, 2 });
+
+    REQUIRE(tool.remove_constraint(0));
+    CHECK(tool.quoted_constraints() == std::vector<int>{ 0, 1 });
+}
+
 TEST_CASE("Picking the selected row of an editable list replaces the typed text", "[DesignSketchTool]")
 {
     ChoiceField c;

@@ -847,6 +847,14 @@ bool DesignSketchTool::undo_last_entity()
     return true;
 }
 
+std::vector<int> DesignSketchTool::quoted_constraints() const
+{
+    std::vector<int> out;
+    for (const DimAnnot& a : m_dimensions)
+        if (a.con >= 0) out.push_back(a.con);
+    return out;
+}
+
 void DesignSketchTool::delete_selected()
 {
     if (m_selection.empty()) return;
@@ -2275,8 +2283,6 @@ int DesignSketchTool::erase_constraints(
     const int dropped = int(m_constraints.size() - kept.size());
     m_constraints.swap(kept);
     remap_dim_labels(remap);
-    for (DimAnnot& a : m_dimensions)                              // repair the cached indices
-        if (a.con >= 0) a.con = (a.con < int(remap.size())) ? remap[a.con] : -1;
     remap_selected_constraint(remap);
     // A quote follows its constraint; one whose constraint went has nothing left to show.
     std::vector<DimAnnot> keep;
@@ -2287,10 +2293,8 @@ int DesignSketchTool::erase_constraints(
         }
         keep.push_back(a);
     }
-    if (keep.size() != m_dimensions.size()) {
-        m_dimensions.swap(keep);
-        m_hover_dim = -1; m_pending_dim = -1; m_bad_dims.clear();
-    }
+    if (keep.size() != m_dimensions.size()) { m_hover_dim = -1; m_pending_dim = -1; m_bad_dims.clear(); }   // quote indices moved
+    m_dimensions.swap(keep);
     return dropped;
 }
 
