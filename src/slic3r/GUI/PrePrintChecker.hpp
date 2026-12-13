@@ -84,6 +84,7 @@ enum PrintDialogStatus : unsigned int {
     PrintStatusRackNozzleMappingWaiting,
     PrintStatusRackNozzleMappingError,
     PrintStatusRackReading,
+    PrintStatusRackMoving,
     PrintStatusFilaSwitcherError,
     PrintStatusPrinterErrorEnd,
 

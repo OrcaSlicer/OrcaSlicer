@@ -2545,6 +2545,10 @@ void SelectMachineDialog::show_status(PrintDialogStatus status, std::vector<wxSt
         // Rack hotend info is being read: block Send until it finishes.
         Enable_Refresh_Button(true);
         Enable_Send_Button(false);
+    } else if (status == PrintDialogStatus::PrintStatusRackMoving) {
+        // The rack is changing tools or moving: block Send until it is idle.
+        Enable_Refresh_Button(true);
+        Enable_Send_Button(false);
     } else if (status == PrintDialogStatus::PrintStatusRackNozzleNumUnmeetWarning ||
                status == PrintDialogStatus::PrintStatusHasUnreliableNozzleWarning) {
         // Advisory rack inventory shortfalls: allow Send.
@@ -4539,6 +4543,13 @@ bool SelectMachineDialog::CheckErrorRackStatus(MachineObject* obj_)
     if (rack->GetReadingCount() > 0) {
         const wxString& msg = wxString::Format(_L("Refreshing information of hotends(%d/%d)."), rack->GetReadingIdx(), rack->GetReadingCount());
         show_status(PrintDialogStatus::PrintStatusRackReading, { msg + " " + _L("Please wait a moment...") });
+        return false;
+    }
+
+    // Block printing while the tool rack is in an auto tool-change / moving state. UNKNOWN (-1) is
+    // skipped so a printer that has not reported its rack status yet is not blocked forever.
+    if (rack->GetStatus() > DevNozzleRack::RACK_STATUS_IDLE) {
+        show_status(PrintDialogStatus::PrintStatusRackMoving, { _L("PrintToolRack moving, please wait.") });
         return false;
     }
 
