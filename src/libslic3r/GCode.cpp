@@ -16,6 +16,7 @@
 #include "GCode/TimelapsePosPicker.hpp"
 #include "ExPolygon.hpp"
 #include "GCode/WipePathHelpers.hpp"
+#include "GCode/HeightSlowdown.hpp"
 #include "GCodeReader.hpp"
 #include "GCodeWriter.hpp"
 #include "Point.hpp"
