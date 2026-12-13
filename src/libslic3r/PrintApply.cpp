@@ -1383,8 +1383,16 @@ Print::ApplyStatus Print::apply(const Model &model, DynamicPrintConfig new_full_
             if (eq == std::string::npos) continue;
             std::string key = entry.substr(0, eq), value = entry.substr(eq + 1);
             boost::trim(key); boost::trim(value);
-            if (key.empty() || key == "disable_interference_travel" || print_config_def.get(key) == nullptr) {
-                BOOST_LOG_TRIVIAL(warning) << "Install-level override ignored (unknown/reserved key): " << key;
+            static const std::unordered_set<std::string> refused_keys = {
+                "disable_interference_travel", "printer_settings_id", "print_settings_id",
+                "filament_settings_id", "printer_model", "printer_variant",
+                "compatible_printers", "compatible_prints", "inherits"};
+            const ConfigOptionDef *optdef = print_config_def.get(key);
+            // v1 scope: scalar non-string options only; string/g-code/vector values need escaping
+            // and per-extruder semantics, so they are refused loudly instead of corrupted silently.
+            if (key.empty() || refused_keys.count(key) || optdef == nullptr || optdef->readonly ||
+                (optdef->type & coVectorType) || optdef->type == coString || optdef->type == coPoint) {
+                BOOST_LOG_TRIVIAL(warning) << "Install-level override ignored (unknown/reserved/unsupported key): " << key;
                 continue;
             }
             ConfigSubstitutionContext ctxt{ForwardCompatibilitySubstitutionRule::Disable};

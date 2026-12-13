@@ -501,6 +501,9 @@ void AppConfig::set_defaults()
     if (get("global_disable_interference_travel").empty()) {
         set_bool("global_disable_interference_travel", false);
     }
+    if (get("print_config_overrides").empty()) {
+        set("print_config_overrides", "");
+    }
     if (get("hide_login_side_panel").empty()) {
         set_bool("hide_login_side_panel", false);
     }
