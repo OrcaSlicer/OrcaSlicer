@@ -4404,7 +4404,16 @@ DesignPanel::DesignPanel(wxWindow* parent)
     m_aui.AddPane(view_col, wxAuiPaneInfo().Name("main").CenterPane().PaneBorder(false));
     // The assistant chat: docks on the right or drags out as its own window; every turn is one undo step.
     m_llm_panel = new LlmPanel(body_panel, [this] { m_doc.begin_group(); }, [this] { return m_doc.end_group(); },
-                               [this] { do_undo_redo(false); });
+                               [this] { do_undo_redo(false); },
+                               [](const std::string& json) {   // the chat is saved with the project, like the recipe
+                                   Plater* plater = wxGetApp().plater();
+                                   if (plater == nullptr || plater->model().cad_chat == json) return;
+                                   plater->model().cad_chat = json;
+                                   Slic3r::put_other_changes();
+                                   plater->set_plater_dirty(true);
+                                   plater->update_title_dirty_status();
+                               });
+    if (Plater* plater = wxGetApp().plater()) m_llm_panel->open_chat(plater->model().cad_chat);   // the panel is built on first use
     m_aui.AddPane(m_llm_panel, wxAuiPaneInfo().Name("assistant").Caption(_L("Assistant")).Right().Layer(1)
                                               .BestSize(FromDIP(380), FromDIP(520)).MinSize(FromDIP(260), FromDIP(240))
                                               .FloatingSize(FromDIP(420), FromDIP(560)).CloseButton(true).Floatable(true).Hide());
@@ -7790,6 +7799,11 @@ void DesignPanel::shutdown()
         m_aui.DetachPane(m_form);
     if (m_llm_panel != nullptr && m_aui.GetPane(m_llm_panel).IsOk() && m_aui.GetPane(m_llm_panel).IsFloating())
         m_aui.DetachPane(m_llm_panel);   // same reason: a floating frame must not outlive m_aui
+}
+
+void DesignPanel::open_project_chat(const std::string& json)
+{
+    if (m_llm_panel != nullptr) m_llm_panel->open_chat(json);
 }
 
 void DesignPanel::toggle_assistant()

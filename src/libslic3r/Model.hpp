@@ -1779,6 +1779,8 @@ public:
     // Opaque parametric CAD recipe (CadDocument::serialize_recipe()), round-tripped through
     // the 3MF as Metadata/orca_cad.bin. Empty for non-CAD projects.
     std::string cad_recipe;
+    // The Design tab Assistant's chat (JSON, see GUI/CAD/LlmChat.hpp), kept in the project 3MF. Empty = none.
+    std::string cad_chat;
 
     void SetDesigner(std::string designer, std::string designer_user_id) {
         if (design_info == nullptr) {

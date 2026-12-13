@@ -1001,6 +1001,8 @@ if (SLIC3R_CAD)
         GUI/CAD/LlmAgent.hpp
         GUI/CAD/LlmApi.cpp
         GUI/CAD/LlmApi.hpp
+        GUI/CAD/LlmChat.cpp
+        GUI/CAD/LlmChat.hpp
         GUI/CAD/LlmCli.cpp
         GUI/CAD/LlmCli.hpp
         GUI/CAD/LlmMcp.cpp

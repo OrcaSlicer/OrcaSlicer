@@ -1,4 +1,5 @@
 #include "slic3r/GUI/CAD/LlmPanel.hpp"
+#include "slic3r/GUI/CAD/LlmChat.hpp"
 #include "slic3r/GUI/I18N.hpp"
 #include "slic3r/GUI/format.hpp"
 #include "slic3r/GUI/GUI_App.hpp"
@@ -85,12 +86,14 @@ bool is_read_only(const std::string& n)
 }
 } // namespace
 
-LlmPanel::LlmPanel(wxWindow* parent, std::function<void()> begin_turn, std::function<size_t()> end_turn, std::function<void()> undo_turn)
+LlmPanel::LlmPanel(wxWindow* parent, std::function<void()> begin_turn, std::function<size_t()> end_turn, std::function<void()> undo_turn,
+                   std::function<void(const std::string&)> keep_chat)
     : wxPanel(parent, wxID_ANY)
     , m_fg(StateColor::darkModeColorFor(wxColour("#262E30")))
     , m_begin_turn(std::move(begin_turn))
     , m_end_turn(std::move(end_turn))
     , m_undo_turn(std::move(undo_turn))
+    , m_keep_chat(std::move(keep_chat))
 {
     m_log = new wxTextCtrl(this, wxID_ANY, wxString(), wxDefaultPosition, wxSize(FromDIP(320), FromDIP(200)),
                            wxTE_MULTILINE | wxTE_READONLY | wxTE_RICH2 | wxTE_WORDWRAP | wxBORDER_SIMPLE);
@@ -283,6 +286,10 @@ void LlmPanel::build_settings()
         if (wxGetApp().app_config) wxGetApp().app_config->set("llm_hide_suggestions", sugg->GetValue() ? "0" : "1");
         show_examples(m_hist.empty());
     });
+    m_save_box = new wxCheckBox(m_settings, wxID_ANY, _L("Save the chat in this project"));
+    m_save_box->SetValue(m_save_chat);
+    m_save_box->SetToolTip(_L("The chat is saved inside the project file (.3mf) and comes back when the project is opened. Whoever gets the file can read it. This choice belongs to the project."));
+    m_save_box->Bind(wxEVT_CHECKBOX, [this](wxCommandEvent&) { m_save_chat = m_save_box->GetValue(); store_chat(); });
     auto* key = new wxButton(m_settings, wxID_ANY, _L("API key..."));
     key->SetToolTip(_L("API agents only. Stored in the system keyring, never in the settings file. The ANTHROPIC_API_KEY / OPENAI_API_KEY / ORCA_LLM_API_KEY environment variables also work."));
     key->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) {
@@ -316,6 +323,7 @@ void LlmPanel::build_settings()
     auto* col = new wxBoxSizer(wxVERTICAL);
     col->Add(grid, 0, wxEXPAND | wxALL, FromDIP(6));
     col->Add(sugg, 0, wxLEFT | wxRIGHT, FromDIP(6));
+    col->Add(m_save_box, 0, wxLEFT | wxRIGHT | wxTOP, FromDIP(6));
     col->Add(btns, 0, wxALL, FromDIP(6));
     col->Add(note, 0, wxLEFT | wxRIGHT | wxBOTTOM, FromDIP(6));
     m_settings->SetSizer(col);
@@ -354,9 +362,42 @@ void LlmPanel::render()
 
 void LlmPanel::focus_input() { m_input->SetFocus(); }
 
-void LlmPanel::append(const wxString& text, LlmLineKind kind, bool dim)
+void LlmPanel::append(const wxString& text, LlmLineKind kind, bool dim, bool transient)
 {
-    m_hist.push_back({std::string(text.ToUTF8()), kind, dim});
+    m_hist.push_back({std::string(text.ToUTF8()), kind, dim, transient});
+    render();
+}
+
+void LlmPanel::store_chat()
+{
+    if (m_keep_chat) m_keep_chat(llm_chat_to_json({m_save_chat, m_hist}));
+}
+
+void LlmPanel::open_chat(const std::string& json)
+{
+    if (m_busy) {
+        // The turn belongs to the project that is going away: its late events must not land in this one.
+        *m_alive = false;
+        m_alive  = std::make_shared<bool>(true);
+        if (m_run) m_run->cancel();
+        m_run.reset();
+        if (m_end_turn) m_end_turn();
+        set_busy(false);
+    }
+    // No session comes with a project: the next message starts a conversation of its own.
+    llm_agent_forget(m_session_id);
+    m_session_id.clear();
+    LlmChat chat = llm_chat_from_json(json);
+    m_save_chat  = chat.save;
+    m_save_box->SetValue(m_save_chat);
+    m_hist = std::move(chat.lines);
+    if (!m_hist.empty())
+        m_hist.push_back({std::string(_L("From the saved project. The assistant does not remember it: your next message starts a new conversation.").ToUTF8()) + "\n",
+                          LlmLineKind::Tool, true, true});
+    m_result->Hide();
+    m_files.clear();
+    refresh_attachments();
+    show_examples(m_hist.empty());
     render();
 }
 
@@ -446,7 +487,7 @@ void LlmPanel::on_tool(const std::string& raw)
         append(wxString::FromUTF8("  \xE2\x80\xA2 ") + words(n) + "\n", LlmLineKind::Tool, is_read_only(n));
         m_status->SetLabel(words(n) + "...");
     }
-    if (m_raw->GetValue()) append(wxString("      ") + wxString::FromUTF8(raw) + "\n", LlmLineKind::Tool, true);
+    if (m_raw->GetValue()) append(wxString("      ") + wxString::FromUTF8(raw) + "\n", LlmLineKind::Tool, true, true);   // not saved: arguments can hold paths
 }
 
 void LlmPanel::new_chat()
@@ -459,6 +500,7 @@ void LlmPanel::new_chat()
     m_files.clear();
     refresh_attachments();
     render();
+    store_chat();
 }
 
 void LlmPanel::stop()
@@ -473,6 +515,7 @@ void LlmPanel::send()
     if (text.IsEmpty()) return;
     m_input->Clear();
     append(text, LlmLineKind::User);
+    store_chat();
     if (m_begin_turn) m_begin_turn();
     m_turn = LlmTurnStats();
     m_result->Hide();
@@ -508,6 +551,7 @@ void LlmPanel::send()
             append("\n", LlmLineKind::Reply);
             m_run.reset();
             set_busy(false);
+            store_chat();
             BOOST_LOG_TRIVIAL(info) << "Assistant turn: " << m_turn.summary();
             if (steps > 0) {   // agy streams no tool events, so what the document counted is the source of truth
                 const int changes = m_turn.edits + m_turn.creates + m_turn.wipes;

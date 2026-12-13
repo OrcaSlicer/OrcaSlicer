@@ -18,9 +18,10 @@ struct LlmLine
     std::string text;
     LlmLineKind kind = LlmLineKind::Reply;
     bool        dim  = false;   // Tool: a command that only reads, or a raw call, drawn lighter
+    bool        transient = false;   // shown, never saved with the project: a raw call, a note of the pane's own
 };
 
-// Markdown of a reply as HTML, with raw HTML in it escaped (MD_FLAG_NOHTML).
+// Markdown of a reply as HTML, with raw HTML in it escaped (MD_FLAG_NOHTML). A link that is not http(s) or mailto goes nowhere.
 std::string llm_markdown_html(const std::string& md);
 
 // The policy of the page: no script, no network, only inline style and data: images.

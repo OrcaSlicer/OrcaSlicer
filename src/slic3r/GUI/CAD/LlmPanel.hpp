@@ -33,16 +33,22 @@ class LlmPanel : public wxPanel
 public:
     // `begin_turn` / `end_turn` bracket a turn's edits so that they are ONE undo step (the document's begin_group / end_group); `end_turn`
     // returns how many edits the turn made. `undo_turn` takes back the last undo step, which after a turn is the whole turn.
-    LlmPanel(wxWindow* parent, std::function<void()> begin_turn, std::function<size_t()> end_turn, std::function<void()> undo_turn);
+    // `keep_chat` is handed the chat as the project keeps it (LlmChat.hpp) whenever it changes.
+    LlmPanel(wxWindow* parent, std::function<void()> begin_turn, std::function<size_t()> end_turn, std::function<void()> undo_turn,
+             std::function<void(const std::string&)> keep_chat);
     ~LlmPanel() override;
 
     void focus_input();
+    // The project is another one (new, opened, closed): show its chat ("" for none). The agent's conversation ends here; a turn in
+    // flight is stopped and its document group closed, so call this before the document is dropped.
+    void open_chat(const std::string& json);
 
 private:
     void send();
     void stop();
     void new_chat();
-    void append(const wxString& text, LlmLineKind kind, bool dim = false);
+    void store_chat();       // hand the chat to the project
+    void append(const wxString& text, LlmLineKind kind, bool dim = false, bool transient = false);
     void set_busy(bool busy);
     void add_files(const std::vector<std::string>& paths);
     void paste_image();
@@ -71,6 +77,8 @@ private:
     std::vector<std::pair<wxTextCtrl*, const char*>> m_per_agent;   // the settings fields that hold one value for each agent
     wxPanel*      m_settings  = nullptr;   // the settings section (hidden until the Settings button)
     wxCheckBox*   m_raw       = nullptr;   // show the raw tool call under each action
+    wxCheckBox*   m_save_box  = nullptr;   // Settings: save the chat in this project
+    bool          m_save_chat = true;      // this project's choice, saved with it
     wxPanel*      m_examples  = nullptr;   // empty state: click-to-fill prompts
     wxPanel*      m_result    = nullptr;   // end of turn: "N edits" + Undo this turn
     wxStaticText* m_result_lbl = nullptr;
@@ -81,6 +89,7 @@ private:
     std::function<void()>       m_begin_turn;
     std::function<size_t()>     m_end_turn;
     std::function<void()>       m_undo_turn;
+    std::function<void(const std::string&)> m_keep_chat;
     std::shared_ptr<LlmAgentRun> m_run;
     std::string  m_session_id;
     bool         m_busy          = false;

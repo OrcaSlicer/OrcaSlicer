@@ -103,6 +103,7 @@ public:
     void shutdown();            // app close / language switch, from MainFrame: save the window layout
     void reset_window_layout(); // View > Reset Window Layout, with Prepare's
     void clear_document();      // New Project / Open Project: drop the document with the project
+    void open_project_chat(const std::string& json);   // New / Open Project: the Assistant shows the project's chat
     // Rebuild off the UI thread (progress dialog only if it turns out to be slow), so a feature
     // op on a heavy imported solid does not freeze the window. Returns m_doc.recompute()'s result.
     // Push the document's recipe into the Model so ANY save path persists it (vjk5).

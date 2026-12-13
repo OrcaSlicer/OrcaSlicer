@@ -7,7 +7,7 @@ top face") and an AI agent changes the open design. It is a client of the app's 
 up from outside (see [mcp-server.md](mcp-server.md)): it has no commands of its own, no socket of its own, and nothing it
 does is out of the journal, the replay export or the Agent Activity pane.
 
-Out of scope: the project does not store the chat; no agent is installed or signed in by the app; the pane does not
+Out of scope: no agent is installed or signed in by the app; the pane does not
 choose which commands the catalog has.
 
 ## Connection
@@ -79,6 +79,27 @@ when the undo history is full (`undo_depth()` stops growing there), and a replay
 "Look at the viewport" is offered for the CLI agents only: `window_screenshot` answers with an image, which an API agent's
 tool result does not carry, so the box is hidden for them. Attachments reach an agent as data (`LlmTurnInput`): a CLI is
 told the paths, an API agent is given the images and the text, and the CAD files by path for `design_import_step`.
+
+## The chat in the project
+
+The chat is saved in the project (`Metadata/orca_cad_chat.json`, `Model::cad_chat`) and comes back when the project is
+opened; a new project starts with an empty one. Anyone who gets the file can read it. "Save the chat in this project" in
+the pane's Settings turns it off for that project, and the choice is saved with it.
+
+```json
+{"version":1,"lines":[{"kind":"user","text":"..."},{"kind":"reply","text":"..."},{"kind":"tool","text":"...","dim":true}]}
+{"version":1,"save":false}
+```
+
+- Stored: the user's messages, the replies, and the one-line names of the actions (and "[2 attached]", without names).
+  Not stored: error lines and raw tool calls (they can hold local paths), attachments, settings, keys, session ids.
+- A project without a chat has no such entry. A sliced file (`.gcode.3mf`) never carries one. An older build ignores it.
+- The entry may come from anyone. Reading it (`CAD/LlmChat.cpp`) never fails and is bounded: 2 MiB of JSON, then the
+  newest 2000 lines, 200 KiB and 4000 newlines of text; unknown entries are skipped. It is drawn like any reply (no raw
+  HTML, the page policy), and only `http`, `https` and `mailto` links keep their address.
+- It is only shown. No part of it is sent to an agent, and no agent session is stored or resumed: after a project is
+  opened the next message starts a new conversation, and the pane says so under the restored lines.
+- Opening or closing a project stops a turn in flight. The chat is not part of the design history: undo leaves it.
 
 ## Keys and privacy
 
