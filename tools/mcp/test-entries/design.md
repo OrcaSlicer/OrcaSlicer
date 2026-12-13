@@ -548,6 +548,26 @@ screenshots unchecked, slow_build has no time bound, and the examples only run.
 
 **Strength:** Strong: the binding is shown to drive geometry, by volume.
 
+## `test_cad_design_ui`
+`test_cad_design_ui.py` · Python
+
+**Tests:** the Design tab's Feature tree and cards as a person drives them: a row dragged onto another, a rename left with Esc, rows deleted together, the history bar dragged, and a card verb while another card edits a feature.
+
+**Starts from:** `start(client)` on the Generic Klipper Printer, `reset_switches()`; each scenario `project_new`, `design_new` and its own 10 x 10 sketches 30 apart. Drag, multi-selection and the history bar are the canvas tree's: the scenario switches it on from a row's menu ("Draw the tree on the canvas") and docks it back with "Dock".
+
+**Leaves:** nothing.
+
+**Decides by:** Exits 1 when any check fails.
+- drag: the second of two rows dragged onto the first: the names are swapped, `undo_depth` up 1.
+- rename: F2, a key, Esc: the field is closed, the name and `undo_depth` as before.
+- delete: two of three rows selected (Ctrl) and deleted from the right-click menu of one of them: the third remains, `undo_depth` up 1; one `undo` brings all three back.
+- history bar: dragged above the second row: `rollback_index` 0, `undo_depth` up 1; `undo`: -1.
+- verb: a sketch extruded 10, the Extrude row's Edit, Shift+K, Confirm: the features are Sketch, Extrude, Shell and the volume is smaller.
+
+**Not checked:** drag refused by a dependency; Esc in the command box.
+
+**Strength:** Strong: history and volume are read back from the design.
+
 ## `test_cad_rollback`
 `test_cad_rollback.py` · Python
 
