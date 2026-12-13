@@ -3116,6 +3116,13 @@ float GLCanvas3D::get_canvas_corner_height() const
     return CANVAS_TOOLBAR_MARGIN + 2.f * CANVAS_TOOLBAR_PADDING + buttons * CANVAS_TOOLBAR_BUTTON + (buttons - 1) * CANVAS_TOOLBAR_SPACING;
 }
 
+// What the one layer mode and preview menu buttons take at the bottom-right corner of the sliced preview.
+float GLCanvas3D::get_preview_toolbar_height() const
+{
+    const int buttons = 2;
+    return CANVAS_TOOLBAR_MARGIN + 2.f * CANVAS_TOOLBAR_PADDING + buttons * CANVAS_TOOLBAR_BUTTON + (buttons - 1) * CANVAS_TOOLBAR_SPACING;
+}
+
 float GLCanvas3D::get_canvas_toolbar_right() const
 {
     // The toolbar scale, which on Windows follows the monitor's DPI where the ImGui style does not.
@@ -11086,13 +11093,12 @@ bool GLCanvas3D::_bind_gcode_shadow_map(bool bind) const
 void GLCanvas3D::_render_gcode_overlay(int canvas_width, int canvas_height)
 {
     // ORCA: keep the layers slider above the buttons in the bottom-right corner
-    float preview_toolbar_h = CANVAS_TOOLBAR_MARGIN + 2.f * CANVAS_TOOLBAR_PADDING + 2.f * CANVAS_TOOLBAR_BUTTON + CANVAS_TOOLBAR_SPACING;
     float sc = get_scale();
 #ifdef WIN32
     sc *= (float) get_dpi_for_window(wxGetApp().GetTopWindow()) / (float) DPI_DEFAULT;
 #endif // WIN32
 
-    m_gcode_viewer.get_layers_slider()->set_bottom_margin(preview_toolbar_h * sc);
+    m_gcode_viewer.get_layers_slider()->set_bottom_margin(get_preview_toolbar_height() * sc);
     m_gcode_viewer.render_overlay(canvas_width, canvas_height, SLIDER_RIGHT_MARGIN * GCODE_VIEWER_SLIDER_SCALE);
     // Before apply_gcode_sliders(), which redraws after a click on the one layer mode button
     if (m_gcode_viewer.has_data())
