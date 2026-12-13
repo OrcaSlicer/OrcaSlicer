@@ -23,6 +23,7 @@
 #include <slic3r/GUI/Operations/Outcome.hpp>
 #include <slic3r/GUI/Operations/PrinterOps.hpp>
 #include <libslic3r/AppConfig.hpp>
+#include <libslic3r/Utils.hpp>
 #include "catch2/catch_message.hpp"
 #include "slic3r/Utils/IPrinterAgent.hpp"
 #include "slic3r/Utils/CloudProvider.hpp"
@@ -31,11 +32,16 @@
 #include <slic3r/Utils/OrcaCloudServiceAgent.hpp>
 #include <slic3r/Utils/OrcaPrinterAgent.hpp>
 
+#include <boost/log/core.hpp>
+#include <boost/log/sinks/sync_frontend.hpp>
+#include <boost/log/sinks/text_ostream_backend.hpp>
+#include <boost/make_shared.hpp>
 #include <nlohmann/json.hpp>
 
 #include <memory>
 #include <cstdint>
 #include <optional>
+#include <sstream>
 #include <string>
 #include <utility>
 #include <vector>
@@ -212,6 +218,63 @@ TEST_CASE("Device manager filters and rehomes devices by printer-agent ownership
     CHECK(object->printer_agent_id == "integration-agent-b");
     CHECK(manager.get_my_machine_list("integration-agent-a").empty());
     CHECK(manager.get_my_machine_list("integration-agent-b").count(machine.dev_id) == 1);
+}
+
+TEST_CASE("Device updates resolve printer model IDs for the reporting agent", "[DeviceManager][integration]")
+{
+    const auto [agent_id, reported_type, expected_type] = GENERATE(table<std::string, std::string, std::string>({
+        {"u1control", "snapmaker-snapmaker-u1", "snapmaker-snapmaker-u1"},
+        {BBL_PRINTER_AGENT_ID, "3DPrinter-X1", "BL-P002"},
+        {"", "3DPrinter-X1", "BL-P002"},
+    }));
+    CAPTURE(agent_id, reported_type);
+
+    const auto log = boost::make_shared<std::ostringstream>();
+    using LogSink = boost::log::sinks::synchronous_sink<boost::log::sinks::text_ostream_backend>;
+    const auto sink = boost::make_shared<LogSink>();
+    sink->locked_backend()->add_stream(log);
+    const auto log_core = boost::log::core::get();
+    log_core->add_sink(sink);
+    const ScopeGuard remove_sink([&] { log_core->remove_sink(sink); });
+
+    ScopedAppConfig app_config;
+    NetworkAgent network(nullptr, std::make_shared<TestPrinterAgent>(agent_id));
+    DeviceManager manager(&network, false, &app_config.config);
+
+    BBLocalMachine machine;
+    machine.dev_id       = "model-id-device";
+    machine.dev_name     = "Model ID test printer";
+    machine.dev_ip       = "192.0.2.23";
+    machine.printer_type = reported_type;
+
+    const json discovery = {
+        {"dev_name", machine.dev_name},
+        {"dev_id", machine.dev_id},
+        {"dev_ip", machine.dev_ip},
+        {"dev_type", reported_type},
+        {"dev_signal", "strong"},
+        {"connect_type", "lan"},
+        {"bind_state", "free"},
+    };
+    manager.on_machine_alive(discovery.dump());
+    MachineObject* object = manager.get_local_machine(machine.dev_id);
+    REQUIRE(object != nullptr);
+    CHECK(object->printer_type == expected_type);
+
+    object->printer_type.clear();
+    REQUIRE(manager.insert_local_device(machine, "lan", "free", "", "access-code") == object);
+    CHECK(object->printer_type == expected_type);
+
+    object->printer_type.clear();
+    json status = {{"print", {{"command", "push_status"}, {"msg", 0}, {"printer_type", reported_type}}}};
+    for (int layer : {10, 11}) {
+        status["print"]["layer_num"] = layer;
+        CHECK(object->parse_json("lan", status.dump()) == 0);
+        CHECK(object->printer_type == expected_type);
+        CHECK(object->curr_layer == layer);
+    }
+
+    CHECK(log->str().find("Unsupported printer type: " + reported_type) == std::string::npos);
 }
 
 TEST_CASE("A non-Bambu device without a model is not given Bambu's C11 model", "[DeviceManager][integration]")
