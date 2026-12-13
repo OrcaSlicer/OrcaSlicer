@@ -28,6 +28,18 @@ namespace Slic3r {
 
 enum class CadFeatureType { Sketch, Extrude, Fillet, Chamfer, Hole, Thread, Shell, Revolve, Sweep, Pattern, Plane, Loft, Draft, Import, Boolean, Cut, Mirror, Axis, CoordSys, Helix, Transform, Thicken, Project, DeleteFace, Rib, SurfaceExtrude, SurfaceRevolve, ThickenSurface, SurfaceOffset, SurfaceLoft, SurfaceFill, Mate, Sketch3D,
                              SmRule, SmBase, SmEdgeFlange, SmContourFlange, SmHem, SmUnfold, SmRefold };
+// A switch over CadFeatureType between these two must have a case for every type, with or without a default,
+// so that adding a type fails the build at each place that still has to decide about it. -Wswitch is off for the
+// tree as a whole; clang reports a switch without a default under it, and one with a default under -Wswitch-enum.
+#if defined(__GNUC__) || defined(__clang__)
+#define CAD_EVERY_FEATURE_TYPE_BEGIN _Pragma("GCC diagnostic push") \
+    _Pragma("GCC diagnostic error \"-Wswitch\"") _Pragma("GCC diagnostic error \"-Wswitch-enum\"")
+#define CAD_EVERY_FEATURE_TYPE_END _Pragma("GCC diagnostic pop")
+#else
+#define CAD_EVERY_FEATURE_TYPE_BEGIN __pragma(warning(push)) __pragma(warning(error : 4061 4062))
+#define CAD_EVERY_FEATURE_TYPE_END __pragma(warning(pop))
+#endif
+
 enum class SketchShape    { Rectangle, Circle };
 enum class PlaneType      { Offset, Angle, Midplane, Tangent, TwoEdges, Coincident };
 enum class AxisType       { TwoPoints, FaceNormal, CylinderCenterline, PlaneIntersection, AlongEdge };
@@ -1181,6 +1193,28 @@ private:
     // feature builds a NEW body from an existing one (face-extrude New). Shared by route.
     void apply_feature(TopoDS_Shape& result, bool& have_body,
                        const TopoDS_Shape& context, const CadFeature& f) const;
+    // One feature type each, called by apply_feature(); defined with its family in CadDocument*.cpp.
+    void apply_extrude(TopoDS_Shape& result, bool& have_body, const TopoDS_Shape& context, const CadFeature& f) const;
+    void apply_revolve(TopoDS_Shape& result, bool& have_body, const CadFeature& f) const;
+    void apply_sweep(TopoDS_Shape& result, bool& have_body, const TopoDS_Shape& context, const CadFeature& f) const;
+    void apply_loft(TopoDS_Shape& result, bool& have_body, const TopoDS_Shape& context, const CadFeature& f) const;
+    void apply_surface_extrude(TopoDS_Shape& result, bool& have_body, const CadFeature& f) const;
+    void apply_surface_revolve(TopoDS_Shape& result, bool& have_body, const CadFeature& f) const;
+    void apply_surface_loft(TopoDS_Shape& result, bool& have_body, const TopoDS_Shape& context, const CadFeature& f) const;
+    void apply_surface_fill(TopoDS_Shape& result, bool& have_body, const CadFeature& f) const;
+    void apply_pattern(TopoDS_Shape& result, bool& have_body, const CadFeature& f) const;
+    void apply_rib(TopoDS_Shape& result, bool& have_body, const CadFeature& f) const;
+    void apply_fillet(TopoDS_Shape& result, bool& have_body, const CadFeature& f) const;
+    void apply_chamfer(TopoDS_Shape& result, bool& have_body, const CadFeature& f) const;
+    void apply_shell(TopoDS_Shape& result, bool& have_body, const CadFeature& f) const;
+    void apply_draft(TopoDS_Shape& result, bool& have_body, const CadFeature& f) const;
+    void apply_delete_face(TopoDS_Shape& result, bool& have_body, const CadFeature& f) const;
+    void apply_hole(TopoDS_Shape& result, bool& have_body, const CadFeature& f) const;
+    void apply_thread(TopoDS_Shape& result, bool& have_body, const CadFeature& f) const;
+    void apply_sm_edge_flange(TopoDS_Shape& result, bool& have_body, const CadFeature& f) const;
+    void apply_sm_contour_flange(TopoDS_Shape& result, bool& have_body, const CadFeature& f) const;
+    void apply_sm_hem(TopoDS_Shape& result, bool& have_body, const CadFeature& f) const;
+    void apply_sm_fold(std::vector<CadBody>& bodies, const CadFeature& f, int t) const;
     // Route one feature into the bodies list: resolve its target body, decide whether it
     // starts a new body (empty list, or an Extrude with mode New) vs mutates an existing
     // one, then apply_feature. Shared by recompute() (replay all) and preview() (candidate).
