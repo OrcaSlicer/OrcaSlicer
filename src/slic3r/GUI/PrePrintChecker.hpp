@@ -145,6 +145,7 @@ enum PrintDialogStatus : unsigned int {
     PrintStatusSmartNozzleBlobNeedAuto,
     PrintStatusFilamentWarningRemainNotEnough,
     PrintStatusPrintTimeEstimateWarning,
+    PrintStatusRackAmsNeedManualUnloadWarning,
     PrintStatusFilamentWarningEnd,
 
     PrintStatusWarningEnd,//->end error<-

@@ -72,6 +72,13 @@ namespace Slic3r
        ToolKind GetToolKind() const { return m_tool_kind; }
        bool     IsHotend() const { return m_tool_kind == ToolKind::Hotend; }
 
+       // Orca: feed state on a rack wired to an AMS 3H (H3C). The slot whose filament sits in the
+       // hotend inlet (nozzle.info[].snow), whether filament is there at all (stat bits 5-8), and
+       // the external AMS units bound to this hotend (bind_ams).
+       std::optional<DevAmsSlotId> GetSlotNowId() const { return m_slot_now; }
+       bool     HasFilamentAtNozzleInlet() const { return m_has_filament_in_nozzle; }
+       const std::vector<int>& GetBindAms() const { return m_bind_ams; }
+
        void     SetRack(const std::weak_ptr<DevNozzleRack>& rack) { m_nozzle_rack = rack; }
 
        int            GetNozzleId() const { return m_nozzle_id; }
@@ -121,6 +128,10 @@ namespace Slic3r
        bool m_hc_state = true;  // nozzle.hc bit: the holder reports a tool connected at m_addr_id
        ToolKind m_tool_kind = ToolKind::Hotend;
 
+       std::optional<DevAmsSlotId> m_slot_now;   // (ams id, slot id); empty when nothing is loaded
+       bool m_has_filament_in_nozzle = false;
+       std::vector<int> m_bind_ams;
+
        int   m_stat = 0;
        float m_wear = 0.0f;
 
@@ -150,6 +161,9 @@ namespace Slic3r
 
        // nozzle by position id: pos_id < 0x10 -> extruder nozzle, else rack nozzle at (pos_id - 0x10)
        DevNozzle                       GetNozzleByPosId(int pos_id) const { return pos_id < 0x10 ? GetExtNozzle(pos_id) : GetRackNozzle(pos_id - 0x10); }
+
+       // Orca: the toolhead or rack nozzle reporting this rack position (addr_id), H3C
+       std::optional<DevNozzle>        GetNozzleOptByAddrId(int addr_id) const;
 
        // nozzles on extruder
        bool                            ContainsExtNozzle(int id) const { return m_ext_nozzles.find(id) != m_ext_nozzles.end(); }
