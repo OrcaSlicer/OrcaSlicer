@@ -952,7 +952,10 @@ TEST_CASE("A line drawn near horizontal stays horizontal beside a slanted line",
     // 4.8 degrees: inside the axis snap's 5 and the guide's 4 degrees around the slanted line
     const Vec2d snapped = tool.snapped_direction({ 0., 0. }, { 43.3, 3.64 });
     CHECK(snapped.y() == Catch::Approx(0.).margin(1e-9));
-    // away from the axes the guide still takes the direction: 20 degrees from the slanted line's 8.5 is out of its window, 10 is in
+    // away from the axes the guide still takes the direction: 10 degrees is within 4 of the slanted line's 8.53, outside the axis snap
+    const Vec2d along = tool.snapped_direction({ 0., 0. }, { 40., 7.05 });
+    CHECK(std::atan2(along.y(), along.x()) == Catch::Approx(std::atan2(6., 40.)).margin(1e-9));
+    // and 16.2 degrees is in neither window
     const Vec2d beside = tool.snapped_direction({ 0., 0. }, { 40., 11.6 });   // 16.2 degrees: not within 4 of 8.5, nothing to snap to
     CHECK(beside.y() == Catch::Approx(11.6).margin(1e-9));
 }
