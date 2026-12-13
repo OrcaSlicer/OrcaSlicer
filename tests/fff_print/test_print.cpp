@@ -58,6 +58,8 @@
 
 #include <algorithm>
 #include <boost/algorithm/string/predicate.hpp>
+#include <boost/filesystem/path.hpp>
+#include <ostream>
 #include <cstdlib>
 #include <fstream>
 #include <sstream>
@@ -1104,7 +1106,7 @@ TEST_CASE("Install override forces interference travel off on apply and stays ou
     init_print({cube(20)}, print, model, config);
     CHECK(print.config().disable_interference_travel.value == pref_on);
     CHECK(print.config().reduce_infill_retraction.value == !pref_on);
-    CHECK(print.config().layer_height.value == Approx(0.31)); // general override table wins over preset
+    CHECK(print.objects().front()->config().layer_height.value == Catch::Approx(0.31)); // general override table wins over preset
     CHECK(print.config().disable_interference_travel.value == pref_on); // reserved key cannot be spoofed
     const std::string gcode = slice({cube(20)}, config);
     CHECK(gcode.find("disable_interference_travel") == std::string::npos);
