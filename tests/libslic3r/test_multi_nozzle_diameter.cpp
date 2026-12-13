@@ -5,6 +5,7 @@
 
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/MultiNozzleUtils.hpp"
+#include "libslic3r/AdaptiveLayerMerge.hpp"
 
 using namespace Slic3r;
 using namespace Slic3r::MultiNozzleUtils;
@@ -85,6 +86,43 @@ TEST_CASE("multi_nozzle_diameter_mode and the rack check read the config", "[Mul
     REQUIRE(is_single_ext_multi_nozzle(config));
     config.set_deserialize_strict("nozzle_diameter", "0.4,0.4");
     REQUIRE_FALSE(is_single_ext_multi_nozzle(config));
+}
+
+TEST_CASE("Adaptive layer band size follows the nozzle ratio inside the printable window", "[MultiNozzle]")
+{
+    CHECK(adaptive_layer_band_size(0.8, 0.2, 0.1) == 4);
+    CHECK(adaptive_layer_band_size(0.4, 0.2, 0.1) == 2);
+    CHECK(adaptive_layer_band_size(0.6, 0.2, 0.1) == 3);
+    CHECK(adaptive_layer_band_size(0.4, 0.4, 0.2) == 1);
+    // 4 x 0.2 = 0.8 is above what a 0.8 nozzle extrudes (0.56), so the band shrinks to 2.
+    CHECK(adaptive_layer_band_size(0.8, 0.2, 0.2) == 2);
+    CHECK(adaptive_layer_height_range(0.4).contains(0.28));
+    CHECK_FALSE(adaptive_layer_height_range(0.4).contains(0.3));
+}
+
+TEST_CASE("Adaptive layer bands cover the whole stack", "[MultiNozzle]")
+{
+    const std::vector<double> heights(8, 0.1);
+    const auto range = adaptive_layer_height_range(0.8);
+
+    auto bands = build_adaptive_layer_bands(heights, 4, range);
+    REQUIRE(bands.size() == 2);
+    CHECK(bands[0].bottom_idx == 0);
+    CHECK(bands[0].top_idx == 3);
+    CHECK(bands[1].bottom_idx == 4);
+    CHECK(bands[1].top_idx == 7);
+    CHECK(bands[1].merged_height == Catch::Approx(0.4));
+
+    // A short tail is folded back rather than left as an orphan.
+    bands = build_adaptive_layer_bands(heights, 5, range);
+    size_t covered = 0;
+    for (const AdaptiveLayerBand &band : bands)
+        covered += band.top_idx - band.bottom_idx + 1;
+    CHECK(covered == heights.size());
+    CHECK(bands.back().top_idx == 7);
+
+    // Nothing merges for a band size of one.
+    CHECK(build_adaptive_layer_bands(heights, 1, range).empty());
 }
 
 TEST_CASE("Layer grid anchors to 0.2 only in multi nozzle diameter mode", "[MultiNozzle]")

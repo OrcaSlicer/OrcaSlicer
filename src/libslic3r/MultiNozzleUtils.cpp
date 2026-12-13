@@ -335,6 +335,9 @@ bool LayeredNozzleGroupResult::are_filaments_same_extruder(int filament_id1, int
 
     if (!nozzle_info1 || !nozzle_info2) return false;
 
+    if (_handle_nozzle_as_extruder)
+        return nozzle_info1->group_id == nozzle_info2->group_id;
+
     return nozzle_info1->extruder_id == nozzle_info2->extruder_id;
 }
 
