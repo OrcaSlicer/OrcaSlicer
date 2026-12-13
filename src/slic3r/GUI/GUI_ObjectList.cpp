@@ -375,6 +375,11 @@ ObjectList::ObjectList(wxWindow* parent) :
 
 ObjectList::~ObjectList()
 {
+    // wxGTK's ~wxDataViewCtrl() calls CancelEditing() on the renderer of the column under the cursor, which
+    // sends EDITING_DONE whether or not an editor is open. By then this ObjectList is already destroyed and,
+    // during shutdown or GUI recreation, so is the Plater that owns it, so the handler must not run.
+    Unbind(wxEVT_DATAVIEW_ITEM_EDITING_DONE, &ObjectList::OnEditingDone, this);
+
     if (m_objects_model)
             m_objects_model->DecRef();
 }
