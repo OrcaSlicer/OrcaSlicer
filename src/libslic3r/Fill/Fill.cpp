@@ -383,25 +383,16 @@ InfillParams calculate_infill_position_rad(const PrintObject* object,
                                                     else
                                                         multiline_start = multiline_value;
                                                 } else { // zone_mark == 'd'
-                                                    if (multiline_value != multiline_start) {
-                                                        density_start *= (multiline_value ? multiline_value : std::numeric_limits<double>::min()) / multiline_start;
-                                                        multiline_start = multiline_value;
-                                                    }
+                                                   if (density_empty)
+                                                        density_start *= multiline_start / (multiline_value ? multiline_value : std::numeric_limits<double>::min());
+                                                    multiline_start = multiline_value;
                                                 }
                                             } else { // if relative
                                                 multiline_add += multiline_value;
-                                                //if (density_empty) { // if density is set
                                                 if (multiline_form == ':') // has discrete form
                                                        density_form = (zone_mark == 'D') ? 0 : 2;
                                                 else if (multiline_form == '=') // has linear form
                                                        density_form = (zone_mark == 'D') ? 1 : 3;
-                                                //} else {
-                                                //    if (zone_mark == 'D') {
-                                                //        if (multiline_value != multiline_start) {
-                                                //            density_add += density_start * (multiline_start + multiline_value) / multiline_start;
-                                                //        }
-                                                //    }
-                                                //}
                                             }
                                         } 
                                     }
