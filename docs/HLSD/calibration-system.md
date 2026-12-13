@@ -35,24 +35,24 @@ boundary.
 
 ## Extension boundary
 
-The registry contains the built-in calibrations. Python plugins register
-`orca.calibration.CalibrationCapabilityBase` capabilities, which are not
-registry entries and do not implement the built-in `Calibration` interface.
-Each capability names a lowercase provider UUID and local calibration id,
-provides defaults, validates JSON parameters against the selected presets and
-returns a declarative geometry plan. The host validates the plan before
-replacing a project and applies its meshes and permitted object flow-ratio
-overrides. The host owns the picker, JSON parameter editor and project
-replacement prompts. Plugin calls currently run synchronously; the HTML UI hook
-is reserved and is not displayed. Plugin plans use filament slot 1 and cannot
-supply print-time G-code or slicing hooks through this interface.
+The built-in registry remains separate from plugin discovery.
+`CalibrationPluginCapability` implements the shared `Calibration` interface
+and the plugin capability interface. Enabled plugin calibrations appear in the
+Calibration menu; plugin and capability lifecycle notifications refresh it.
 
-Plugin identity is separate from the display label and the installed filename.
-A project does not record which plugin calibration prepared it, so a plugin
-calibration cannot be resumed from a project file.
+Python plugins supply defaults, parameter validation, preparation and HTML
+content. The host owns the wxWidgets dialog and passes submitted parameters to
+the same preparation path used by automation. `Calib_Params` is exposed to
+Python; a scoped calibration host exposes existing `Plater` operations and
+project and model preparation. Those operations run on the UI thread and retain
+the host's project replacement and import checks. Plugin preparation runs on a
+worker; the scoped host is usable only from that preparation thread and becomes
+invalid afterward. An active preparation prevents its capability from being
+disabled or its plugin from being unloaded.
 
-The Python capability is adapted separately from the built-in C++ `Calibration`
-interface, whose typed `Calib_Params` and modes remain specific to built-ins.
-The plugin runtime is in-process and is not an operating-system sandbox; the
-plan restrictions do not prevent other plugin APIs from changing state when
-their permissions allow it.
+Preparation does not require a calibration-specific slicing or print-time hook.
+A plugin may independently provide other capabilities, such as a slicing
+pipeline capability, when those are needed.
+
+See [Calibration plugins](calibration-plugins.md) for the plugin capability,
+host dialog, preparation and lifecycle boundaries.

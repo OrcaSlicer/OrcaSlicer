@@ -72,6 +72,7 @@
 #include <boost/filesystem/path.hpp>
 
 #include <nlohmann/json.hpp>
+#include <pybind11/gil.h>
 
 #include <algorithm>
 #include <array>
@@ -1698,34 +1699,72 @@ void register_plate_tools(CommandCatalog& catalog)
                 json entries = json::array();
                 for (const auto& entry : list_plugin_calibrations())
                     entries.push_back({{"provider", entry.provider}, {"id", entry.id}, {"label", entry.label},
-                                       {"defaults", json::parse(entry.defaults_json)}});
+                                       {"defaults", entry.defaults}});
                 return json{{"calibrations", std::move(entries)}};
             }));
         }));
 
-    catalog.add(mutate_tool(
+    NativeCommand prepare_tool = mutate_tool(
         "calibration_plugin_prepare", L("Prepare a plugin calibration"),
-        "Prepare an enabled plugin calibration without opening its UI, using filament slot 1. Replaces the project. "
-        "Pass discard_changes to permit discarding unsaved project changes; modified presets must be resolved first.",
+        "Prepare an enabled plugin calibration without opening its UI. Replaces the project. Pass discard_changes to permit "
+        "discarding unsaved project changes; modified presets must be resolved first. `id` is the id from "
+        "calibration_plugin_list, or a capability name together with `provider`.",
         object_schema({{"provider", prop("string", "Provider returned by calibration_plugin_list.")},
-                       {"id", prop("string", "Calibration id returned by calibration_plugin_list.")},
+                       {"id", prop("string", "Calibration id, or its capability name with provider.")},
                        {"parameters", {{"type", "object"}, {"description", "Plugin calibration parameters."}}},
                        {"discard_changes", prop("boolean", "Allow discarding unsaved project changes.")}},
-                      {"provider", "id", "parameters"}),
+                      {"id", "parameters"}),
         [](const json& args, ToolContext& ctx) {
+            std::string id = args.at("id").get<std::string>();
+            if (id.rfind("plugin:", 0) != 0) {
+                std::string provider = args.value("provider", std::string());
+                if (provider.empty())
+                    throw ToolFailure("provider is required when id is not a full plugin calibration id");
+                if (provider.rfind("plugin:", 0) != 0)
+                    provider = "plugin:" + provider;
+                id = provider + "/" + id;
+            }
             const bool discard = arg_bool(args, "discard_changes", false) || ctx.runtime().jobs().discard_allowed_in(ctx.lineage());
-            return ToolResult::ok(ctx.run_ui([&] {
-                Plater& plater = ui_plater();
+            ctx.run_ui([&]() -> json {
+                ui_plater();
                 require_project_discardable(discard);
-                if (wxGetApp().has_current_preset_changes())
-                    throw ToolFailure("Save or discard modified presets before preparing a plugin calibration.");
-                std::string error;
-                if (!prepare_plugin_calibration(plater, args.at("provider").get<std::string>(), args.at("id").get<std::string>(),
-                                                args.at("parameters"), Ops::Prompts::Skip, error))
-                    throw ToolFailure(error);
-                return json{{"provider", args.at("provider")}, {"id", args.at("id")}, {"prepared", true}};
-            }));
-        }));
+                return json{};
+            });
+
+            // The preparation runs on this job thread. Every Plater operation is marshalled to the UI
+            // thread, with the GIL released while that thread works; ctx.cancelled() is polled before
+            // each mutation by the run body.
+            const CalibrationRunUi run_ui = [&ctx](const std::function<void()>& fn) {
+                const bool had_gil = Py_IsInitialized() && PyGILState_Check() != 0;
+                if (had_gil) {
+                    pybind11::gil_scoped_release release;
+                    ctx.run_ui([&fn]() -> json {
+                        fn();
+                        return json{};
+                    });
+                } else {
+                    ctx.run_ui([&fn]() -> json {
+                        fn();
+                        return json{};
+                    });
+                }
+            };
+            std::string error;
+            bool        cancelled = false;
+            if (!run_plugin_calibration(id, args.at("parameters"), Ops::Prompts::Skip, discard, run_ui,
+                                        [&ctx] { return ctx.cancelled(); }, error, &cancelled)) {
+                if (cancelled || ctx.cancelled())
+                    throw ToolFailure("Calibration cancelled.", {{"cancelled", true}});
+                throw ToolFailure(error.empty() ? "The calibration could not be prepared." : error);
+            }
+            json result{{"id", id}, {"prepared", true}};
+            if (args.contains("provider"))
+                result["provider"] = args["provider"];
+            return ToolResult::ok(std::move(result));
+        });
+    // The handler polls ctx.cancelled() at every UI boundary and stops there.
+    prepare_tool.cancellable = true;
+    catalog.add(std::move(prepare_tool));
 
     const json plate_prop = {{"type", "integer"}, {"minimum", 0}, {"description", "Plate index; default: the current plate."}};
 

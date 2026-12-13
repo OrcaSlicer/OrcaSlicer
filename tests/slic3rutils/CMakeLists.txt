@@ -54,9 +54,6 @@ add_executable(${_TEST_NAME}_tests
     test_command_catalog.cpp
     test_option_state_registry.cpp
     test_calibration_registry.cpp
-    # Declarative calibration plan parsing, bounds and mesh validation.
-    test_plugin_calibration_plan.cpp
-    # Calibration capability identity and the Python JSON hooks.
     test_calibration_plugin_capability.cpp
     test_plugin_host_api.cpp
     # Exercise seam enums and predicates through the embedded Python host API.

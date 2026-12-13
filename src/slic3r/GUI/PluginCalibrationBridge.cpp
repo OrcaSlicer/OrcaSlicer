@@ -1,163 +1,507 @@
 #include "PluginCalibrationBridge.hpp"
 
+#include "CalibrationPluginDialog.hpp"
 #include "GUI_App.hpp"
 #include "I18N.hpp"
+#include "MainFrame.hpp"
+#include "MsgDialog.hpp"
 #include "Plater.hpp"
-#include "PluginCalibrationPlan.hpp"
+#include "libslic3r/Preset.hpp"
 #include "libslic3r/PresetBundle.hpp"
+#include "libslic3r/PrintConfig.hpp"
 #include "slic3r/plugin/PluginManager.hpp"
+#include "slic3r/plugin/PluginAuditManager.hpp"
+#include "slic3r/plugin/PythonInterpreter.hpp"
+#include "slic3r/plugin/host/PluginHostUi.hpp"
 #include "slic3r/plugin/pluginTypes/calibration/CalibrationPluginCapability.hpp"
+#include "slic3r/plugin/pluginTypes/calibration/CalibrationPluginParameters.hpp"
 
-#include <nlohmann/json.hpp>
+#include <atomic>
 #include <boost/log/trivial.hpp>
+#include <slic3r/plugin/PythonPluginInterface.hpp>
+#include <slic3r/GUI/Operations/Outcome.hpp>
+#include <slic3r/GUI/CalibrationInterface.hpp>
+#include <libslic3r/Config.hpp>
+#include <functional>
+#include <libslic3r/calib.hpp>
+#include <wx/app.h>
+#include <wx/defs.h>
+#include <wx/thread.h>
 
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
 #include <exception>
 #include <memory>
-#include <string_view>
+#include <optional>
+#include <mutex>
+#include <stdexcept>
+#include <string>
+#include <thread>
 #include <utility>
+#include <vector>
 
 namespace Slic3r { namespace GUI {
 namespace {
 
-using Capability = CalibrationPluginCapability;
-constexpr size_t max_parameters_bytes = 1024 * 1024;
-
-std::shared_ptr<Capability> find_plugin_calibration(const std::string& provider, const std::string& id)
+std::shared_ptr<CalibrationPluginCapability> find_plugin_calibration(const std::string& id)
 {
-    constexpr std::string_view prefix = "plugin:";
-    if (provider.compare(0, prefix.size(), prefix) != 0)
+    if (id.empty())
         return {};
-    const std::string name = provider.substr(prefix.size()) + "/" + id;
-    auto cap = PluginManager::instance().get_plugin_capability(name, PluginCapabilityType::Calibration);
-    return std::dynamic_pointer_cast<Capability>(cap);
+    for (const auto& base : PluginManager::instance().get_plugin_capabilities("", PluginCapabilityType::Calibration)) {
+        auto capability = std::dynamic_pointer_cast<CalibrationPluginCapability>(base);
+        if (capability && capability->is_enabled() && capability->id() == id)
+            return capability;
+    }
+    return {};
 }
 
-// The read-only context a capability validates and prepares against: the presets the calibration
-// would print with. It is also the token that detects a preset change while the plugin runs.
-nlohmann::json plugin_calibration_context(const PresetBundle& bundle)
+const DynamicPrintConfig& edited_printer_config()
 {
-    return {{"printer_preset", bundle.printers.get_edited_preset().name},
-            {"process_preset", bundle.prints.get_edited_preset().name},
-            {"filament_preset", bundle.filament_presets.empty() ? std::string() : bundle.filament_presets.front()}};
+    static const DynamicPrintConfig empty;
+    if (wxGetApp().preset_bundle == nullptr)
+        return empty;
+    return wxGetApp().preset_bundle->printers.get_edited_preset().config;
+}
+
+bool split_calibration_id(const std::string& id, std::string& plugin_key, std::string& capability_name)
+{
+    static constexpr const char* prefix = "plugin:";
+    if (id.compare(0, 7, prefix) != 0)
+        return false;
+    const std::string rest = id.substr(7);
+    // A plugin key never contains a slash; the first one separates it from the capability name,
+    // which may itself contain a slash.
+    const auto slash = rest.find('/');
+    if (slash == std::string::npos || slash == 0 || slash + 1 >= rest.size())
+        return false;
+    plugin_key      = rest.substr(0, slash);
+    capability_name = rest.substr(slash + 1);
+    return true;
+}
+
+struct CalibrationRun
+{
+    std::string                                  id;
+    std::string                                  plugin_key;
+    std::string                                  capability_name;
+    std::shared_ptr<CalibrationPluginCapability> capability;
+    // The formal unload lease: the admission prevents ordinary unload/disable, and this counter
+    // makes the bounded shutdown path wait for this run before tearing the Python module down.
+    std::optional<PluginCapabilityInterface::RefCounter> lease;
+    // Keeps interpreter shutdown from finalizing Python underneath a live calibration, even in the
+    // gap between the worker's GIL guards. Created and released on the preparation thread.
+    std::optional<PythonRuntimeLease>            runtime_lease;
+    PluginManager::CalibrationAdmission          admission;
+    std::shared_ptr<std::atomic<bool>>           cancelled;
+    // The window this run was admitted for, as an opaque identity: every mutation compares it with
+    // the current Plater on the UI thread and the value is never dereferenced.
+    std::uintptr_t                               plater_identity{0};
+    uint64_t                                     revision{0};
+    bool                                         presets_dirty{false};
+    std::string                                  printer_preset;
+    std::string                                  print_preset;
+    std::vector<std::string>                     filament_presets;
+    Ops::Prompts                                 prompts{Ops::Prompts::Ask};
+    nlohmann::json                               parameters;
+    GUI::CalibrationPrepareOutcome               outcome{GUI::CalibrationPrepareOutcome::Failed};
+    std::string                                  error;
+};
+
+std::mutex                          g_run_mutex;
+std::shared_ptr<CalibrationRun>     g_active_run;
+
+std::shared_ptr<CalibrationRun> begin_run(std::uintptr_t expected_plater_identity, const std::string& id,
+                                          const nlohmann::json& parameters, Ops::Prompts prompts,
+                                          bool allow_project_discard,
+                                          std::shared_ptr<std::atomic<bool>> cancel_token, std::string& error)
+{
+    GUI::Plater* plater = wxGetApp().plater();
+    if (plater == nullptr ||
+        (expected_plater_identity != 0 && reinterpret_cast<std::uintptr_t>(plater) != expected_plater_identity)) {
+        error = _u8L("The project window changed. Open the calibration again.");
+        return {};
+    }
+    std::string plugin_key, capability_name;
+    if (!split_calibration_id(id, plugin_key, capability_name)) {
+        error = _u8L("The calibration identity is invalid.");
+        return {};
+    }
+    if (!cancel_token)
+        cancel_token = std::make_shared<std::atomic<bool>>(false);
+
+    auto admission = PluginManager::instance().begin_calibration_admission(plugin_key, capability_name, cancel_token);
+    if (!admission) {
+        error = _u8L("The calibration plugin is unavailable, disabled, or already preparing a test.");
+        return {};
+    }
+    auto capability = std::dynamic_pointer_cast<CalibrationPluginCapability>(admission->capability);
+    if (!capability) {
+        PluginManager::instance().end_calibration_admission(*admission);
+        error = _u8L("The calibration capability could not be resolved.");
+        return {};
+    }
+    if (plater->printer_technology() != ptFFF) {
+        PluginManager::instance().end_calibration_admission(*admission);
+        error = _u8L("Plugin calibrations require a filament printer.");
+        return {};
+    }
+    if (prompts == Ops::Prompts::Skip && plater->is_project_dirty() && !allow_project_discard) {
+        PluginManager::instance().end_calibration_admission(*admission);
+        error = _u8L("The project has unsaved changes.");
+        return {};
+    }
+    CalibrationRunContext preset_state;
+    capture_calibration_preset_state(preset_state);
+    if (prompts == Ops::Prompts::Skip && preset_state.presets_dirty) {
+        PluginManager::instance().end_calibration_admission(*admission);
+        error = _u8L("Save or discard modified presets before preparing a plugin calibration.");
+        return {};
+    }
+    if (PresetBundle* bundle = wxGetApp().preset_bundle; bundle != nullptr) {
+        const Preset* slot = bundle->filament_presets.empty() ? nullptr :
+                             bundle->filaments.find_preset(bundle->filament_presets.front());
+        if (bundle->printers.get_selected_preset().is_project_embedded ||
+            bundle->prints.get_selected_preset().is_project_embedded || (slot != nullptr && slot->is_project_embedded)) {
+            PluginManager::instance().end_calibration_admission(*admission);
+            error = _u8L("Select saved presets before preparing a plugin calibration.");
+            return {};
+        }
+    }
+
+    auto run             = std::make_shared<CalibrationRun>();
+    run->id              = id;
+    run->plugin_key      = plugin_key;
+    run->capability_name = capability_name;
+    run->capability      = std::move(capability);
+    run->admission       = std::move(*admission);
+    run->cancelled       = std::move(cancel_token);
+    run->plater_identity = reinterpret_cast<std::uintptr_t>(plater);
+    run->revision         = plater->project_revision();
+    run->presets_dirty    = preset_state.presets_dirty;
+    run->printer_preset   = std::move(preset_state.printer_preset);
+    run->print_preset     = std::move(preset_state.print_preset);
+    run->filament_presets = std::move(preset_state.filament_presets);
+    run->prompts          = prompts;
+    run->parameters       = parameters;
+
+    bool already_running = false;
+    {
+        std::lock_guard<std::mutex> lock(g_run_mutex);
+        already_running = static_cast<bool>(g_active_run);
+        if (!already_running)
+            g_active_run = run;
+    }
+    if (already_running) {
+        PluginManager::instance().end_calibration_admission(run->admission);
+        error = _u8L("Another plugin calibration is preparing the project.");
+        return {};
+    }
+    run->lease.emplace(*run->capability);
+    return run;
+}
+
+void end_run(const std::shared_ptr<CalibrationRun>& run)
+{
+    {
+        std::lock_guard<std::mutex> lock(g_run_mutex);
+        if (g_active_run == run)
+            g_active_run.reset();
+    }
+    run->lease.reset();
+    run->runtime_lease.reset();
+    PluginManager::instance().end_calibration_admission(run->admission);
+}
+
+constexpr std::size_t max_calibration_parameters_bytes = 1024 * 1024;
+
+bool prepare_calibration_parameters(std::uintptr_t plater_identity, const std::shared_ptr<CalibrationRun>& run,
+                                    const std::function<bool()>& cancelled, Calib_Params& params, std::string& error)
+{
+    if (plater_identity == 0) {
+        error = _u8L("The project window changed. Open the calibration again.");
+        return false;
+    }
+    if (cancelled && cancelled()) {
+        error = _u8L("Calibration cancelled.");
+        return false;
+    }
+    if (!run->parameters.is_object() || run->parameters.dump().size() > max_calibration_parameters_bytes) {
+        error = _u8L("Calibration parameters must be a JSON object no larger than 1 MiB.");
+        return false;
+    }
+    params = run->capability->default_params(CalibMode::Calib_None, DynamicPrintConfig{}, false);
+    if (!calibration_params_from_json(run->parameters, params, error))
+        return false;
+    const std::string plugin_error = run->capability->check_message(params);
+    if (!plugin_error.empty()) {
+        error = plugin_error;
+        return false;
+    }
+    return true;
+}
+
+void execute_run(const std::shared_ptr<CalibrationRun>& run, const CalibrationRunUi& run_ui,
+                 const std::function<bool()>& externally_cancelled)
+{
+    if (PythonInterpreter::instance().is_initialized())
+        run->runtime_lease.emplace(PythonInterpreter::instance().acquire_runtime_lease());
+    const auto cancelled = [run, externally_cancelled]() {
+        return run->cancelled->load(std::memory_order_acquire) || (externally_cancelled && externally_cancelled());
+    };
+
+    CalibrationRunContext context;
+    context.run_ui        = run_ui;
+    context.cancelled     = cancelled;
+    context.revision        = run->revision;
+    context.presets_dirty   = run->presets_dirty;
+    context.printer_preset   = run->printer_preset;
+    context.print_preset     = run->print_preset;
+    context.filament_presets = run->filament_presets;
+
+    try {
+        PythonGILState gil;
+        if (!gil) {
+            run->error = _u8L("Python interpreter is shutting down.");
+        } else {
+            PluginCapabilityInterface::RefCounter ref_counter(*run->capability);
+            std::optional<ScopedPluginAuditContext> audit;
+            if (!run->capability->audit_plugin_key().empty())
+                audit.emplace(run->capability->audit_plugin_key(), run->capability->name());
+
+            Calib_Params params;
+            std::string  error;
+            if (!prepare_calibration_parameters(run->plater_identity, run, cancelled, params, error)) {
+                run->error = error;
+            } else {
+                run->outcome = run->capability->prepare_with_context(run->plater_identity, params, run->prompts, context);
+                run->error   = run->capability->last_error();
+            }
+        }
+    } catch (const std::exception& exception) {
+        run->outcome = CalibrationPrepareOutcome::Failed;
+        run->error   = exception.what();
+        BOOST_LOG_TRIVIAL(error) << "Calibration plugin '" << run->id << "' failed: " << exception.what();
+    } catch (...) {
+        run->outcome = CalibrationPrepareOutcome::Failed;
+        run->error   = _u8L("The calibration plugin failed.");
+        BOOST_LOG_TRIVIAL(error) << "Calibration plugin '" << run->id << "' failed";
+    }
+
+    // A cancellation observed at the last boundary is the outcome, whether it came from the dialog
+    // or from the automation job's ctx.cancelled().
+    if (run->outcome != CalibrationPrepareOutcome::Prepared && cancelled()) {
+        run->cancelled->store(true, std::memory_order_release);
+        run->outcome = CalibrationPrepareOutcome::Cancelled;
+        if (run->error.empty())
+            run->error = _u8L("Calibration cancelled.");
+    }
+
+    // The admission is released only after Python and every claimed UI call have returned.
+    end_run(run);
+}
+
+void post_completion(PluginCalibrationCompletion completion, bool prepared, bool cancelled, std::string error)
+{
+    if (!completion)
+        return;
+    // Without an application there is no window left to notify; never touch a dialog from the worker.
+    if (wxTheApp == nullptr)
+        return;
+    auto deliver = [completion = std::move(completion), prepared, cancelled, error = std::move(error)]() mutable {
+        completion(prepared, cancelled, std::move(error));
+    };
+    if (wxIsMainThread())
+        deliver();
+    else
+        wxGetApp().CallAfter(deliver);
 }
 
 } // namespace
-
-bool plugin_calibration_available(const std::string& provider, const std::string& id)
-{
-    return static_cast<bool>(find_plugin_calibration(provider, id));
-}
 
 std::vector<PluginCalibrationEntry> list_plugin_calibrations()
 {
     std::vector<PluginCalibrationEntry> entries;
     for (const auto& base : PluginManager::instance().get_plugin_capabilities("", PluginCapabilityType::Calibration)) {
-        auto capability = std::dynamic_pointer_cast<Capability>(base);
+        auto capability = std::dynamic_pointer_cast<CalibrationPluginCapability>(base);
         if (!capability || !capability->is_enabled())
-            continue;
-        const auto separator = capability->name().find('/');
-        if (separator == std::string::npos)
             continue;
         try {
             PluginCapabilityInterface::RefCounter guard(*capability);
-            const nlohmann::json defaults = capability->get_defaults();
-            if (!defaults.is_object())
-                continue;
-            std::string text = defaults.dump(2);
-            if (text.size() > max_parameters_bytes)
-                continue;
-            entries.push_back({"plugin:" + capability->name().substr(0, separator),
-                               capability->name().substr(separator + 1), capability->get_label(), std::move(text)});
-        } catch (const std::exception&) {
-            // A failing provider must not prevent other calibrations from being listed.
+            PluginCalibrationEntry entry;
+            entry.provider = capability->provider();
+            entry.id       = capability->id();
+            entry.label    = capability->label();
+            entry.defaults = calibration_params_to_json(capability->default_params(CalibMode::Calib_None, edited_printer_config(), false));
+            if (!entry.id.empty())
+                entries.push_back(std::move(entry));
+        } catch (const std::exception& error) {
+            BOOST_LOG_TRIVIAL(error) << "Could not list calibration plugin '" << base->name() << "': " << error.what();
+        } catch (...) {
+            BOOST_LOG_TRIVIAL(error) << "Could not list calibration plugin '" << base->name() << "'";
         }
     }
     return entries;
 }
 
-bool prepare_plugin_calibration(Plater& plater, const std::string& provider, const std::string& id,
-                                const nlohmann::json& parameters, Ops::Prompts prompts, std::string& error, bool* cancelled)
+bool is_plugin_calibration(const std::string& id) { return static_cast<bool>(find_plugin_calibration(id)); }
+
+bool start_plugin_calibration(std::uintptr_t plater_identity,
+                              const std::string& id,
+                              const nlohmann::json& parameters,
+                              Ops::Prompts prompts,
+                              PluginCalibrationCompletion completion,
+                              bool allow_project_discard,
+                              std::shared_ptr<std::atomic<bool>> cancel_token)
+{
+    if (!wxIsMainThread()) {
+        post_completion(std::move(completion), false, false, _u8L("Plugin calibrations must be started on the UI thread."));
+        return false;
+    }
+
+    std::string error;
+    auto run = begin_run(plater_identity, id, parameters, prompts, allow_project_discard, std::move(cancel_token), error);
+    if (!run) {
+        post_completion(std::move(completion), false, false, error);
+        return false;
+    }
+
+    const CalibrationRunUi run_ui = [](const std::function<void()>& fn) { PluginHostUi::run_on_ui_thread(fn); };
+    auto completion_ptr = std::make_shared<PluginCalibrationCompletion>(std::move(completion));
+    try {
+        std::thread([run, run_ui, completion_ptr] {
+            execute_run(run, run_ui, {});
+            const bool prepared  = run->outcome == CalibrationPrepareOutcome::Prepared;
+            const bool cancelled = run->cancelled->load(std::memory_order_acquire);
+            post_completion(*completion_ptr, prepared, cancelled, run->error);
+        }).detach();
+    } catch (const std::exception& exception) {
+        end_run(run);
+        post_completion(*completion_ptr, false, false, exception.what());
+        return false;
+    }
+    return true;
+}
+
+bool run_plugin_calibration(const std::string& id,
+                            const nlohmann::json& parameters,
+                            Ops::Prompts prompts,
+                            bool allow_project_discard,
+                            const CalibrationRunUi& run_ui,
+                            const std::function<bool()>& cancelled,
+                            std::string& error,
+                            bool* was_cancelled)
 {
     error.clear();
-    if (cancelled != nullptr)
-        *cancelled = false;
-    auto capability = find_plugin_calibration(provider, id);
-    PresetBundle* bundle = wxGetApp().preset_bundle;
-    if (!capability || !bundle) {
-        error = _u8L("The calibration plugin or printer presets are unavailable.");
+    if (was_cancelled != nullptr)
+        *was_cancelled = false;
+    if (!run_ui) {
+        error = _u8L("The calibration has no UI marshaller.");
         return false;
     }
-    if (plater.printer_technology() != ptFFF) {
-        error = _u8L("Plugin calibrations require a filament printer.");
+
+    std::shared_ptr<CalibrationRun> run;
+    run_ui([&] {
+        run = begin_run(0, id, parameters, prompts, allow_project_discard, {}, error);
+    });
+    if (!run)
+        return false;
+
+    execute_run(run, run_ui, cancelled);
+    error = run->error;
+    if (was_cancelled != nullptr)
+        *was_cancelled = run->cancelled->load(std::memory_order_acquire);
+    return run->outcome == CalibrationPrepareOutcome::Prepared;
+}
+
+bool show_plugin_calibration_dialog_host(wxWindow* parent, Plater& plater, const std::string& id)
+{
+    if (!wxIsMainThread())
+        return false;
+    auto capability = find_plugin_calibration(id);
+    if (!capability) {
+        MessageDialog(parent, _L("The calibration plugin is unavailable or disabled."), _L("Calibration"), wxOK | wxICON_ERROR).ShowModal();
         return false;
     }
-    if (wxGetApp().has_current_preset_changes()) {
-        error = _u8L("Save or discard modified presets before preparing a plugin calibration.");
+    if (wxGetApp().plater() != &plater) {
+        MessageDialog(parent, _L("The project window changed. Open the calibration again."), _L("Calibration"), wxOK | wxICON_ERROR)
+            .ShowModal();
         return false;
     }
+    // Keep only the identity across the modal loop; the reference is not used after this point.
+    const std::uintptr_t plater_identity = reinterpret_cast<std::uintptr_t>(&plater);
+
     try {
-        if (!parameters.is_object() || parameters.dump().size() > max_parameters_bytes) {
-            error = _u8L("Calibration parameters must be a JSON object no larger than 1 MiB.");
+        std::string html;
+        std::string label;
+        nlohmann::json defaults;
+        {
+            PluginCapabilityInterface::RefCounter guard(*capability);
+            html     = capability->ui_html();
+            label    = capability->label();
+            defaults = calibration_params_to_json(capability->default_params(CalibMode::Calib_None, edited_printer_config(), false));
+        }
+        if (html.empty()) {
+            MessageDialog(parent, _L("The calibration plugin supplies no UI."), _L("Calibration"), wxOK | wxICON_ERROR).ShowModal();
             return false;
         }
-        const Preset* slot = bundle->filament_presets.empty() ? nullptr :
-            bundle->filaments.find_preset(bundle->filament_presets.front());
-        if (bundle->printers.get_selected_preset().is_project_embedded ||
-            bundle->prints.get_selected_preset().is_project_embedded || (slot && slot->is_project_embedded)) {
-            error = _u8L("Select saved presets before preparing a plugin calibration.");
-            return false;
-        }
-        PluginCapabilityInterface::RefCounter guard(*capability);
-        const uint64_t revision = plater.project_revision();
-        const nlohmann::json context = plugin_calibration_context(*bundle);
-        const nlohmann::json validation = capability->validate(parameters, context);
-        if (!validation.is_object() || !validation.value("ok", false)) {
-            error = _u8L("The plugin rejected the calibration parameters.");
-            if (validation.is_object() && validation.contains("errors") && validation["errors"].is_array() &&
-                !validation["errors"].empty() && validation["errors"][0].is_string())
-                error = validation["errors"][0].get<std::string>();
-            return false;
-        }
-        const auto parsed = validate_plugin_calibration_plan(capability->prepare(parameters, context));
-        if (!parsed.ok()) {
-            BOOST_LOG_TRIVIAL(warning) << "Invalid plugin calibration plan: " << parsed.error;
-            error = _u8L("The plugin returned an invalid calibration plan. See the log for details.");
-            return false;
-        }
-        if (!capability->is_enabled() || find_plugin_calibration(provider, id) != capability ||
-            plater.project_revision() != revision || plugin_calibration_context(*bundle) != context) {
-            error = _u8L("The plugin or project changed while preparing the calibration.");
-            return false;
-        }
-        const Plater::CalibrationOutcome outcome = plater.calib_plugin_plan(parsed.plan, prompts);
-        if (outcome == Plater::CalibrationOutcome::Prepared)
+
+        auto started       = std::make_shared<bool>(false);
+        auto prepared      = std::make_shared<bool>(false);
+        auto startup_error = std::make_shared<std::string>();
+        auto dialog_ptr    = std::make_shared<CalibrationPluginDialog*>(nullptr);
+        auto lifetime      = std::make_shared<std::weak_ptr<std::atomic<bool>>>();
+        auto cancel_token  = std::make_shared<std::atomic<bool>>(false);
+        CalibrationPluginDialog dialog(parent, label, html, defaults, [&](const nlohmann::json& parameters, std::string& error) {
+            *started = start_plugin_calibration(
+                plater_identity, id, parameters, Ops::Prompts::Ask,
+                [started, prepared, startup_error, dialog_ptr, lifetime](bool run_prepared, bool cancelled, std::string error) {
+                    // A synchronous failure before the worker starts runs while `started` is still false;
+                    // keep its message for the Prepare callback that is about to return false.
+                    if (!*started) {
+                        *startup_error = std::move(error);
+                        return;
+                    }
+                    auto alive = lifetime->lock();
+                    if (!alive || !alive->load(std::memory_order_acquire) || *dialog_ptr == nullptr)
+                        return;
+                    *prepared = run_prepared;
+                    (*dialog_ptr)->complete(run_prepared, cancelled, std::move(error));
+                },
+                /*allow_project_discard=*/false, cancel_token);
+            if (!*started) {
+                error = startup_error->empty() ? _u8L("The calibration worker could not be started.") : *startup_error;
+                return false;
+            }
             return true;
-        if (cancelled != nullptr)
-            *cancelled = outcome == Plater::CalibrationOutcome::Cancelled;
-        error = outcome == Plater::CalibrationOutcome::Cancelled ? _u8L("Calibration cancelled.") :
-            _u8L("The calibration could not be prepared. The project may have changed.");
-    } catch (const std::exception& ex) {
-        BOOST_LOG_TRIVIAL(error) << "Calibration plugin failed: " << ex.what();
-        error = _u8L("The calibration plugin failed. See the log for details.");
+        });
+        *dialog_ptr = &dialog;
+        *lifetime   = dialog.lifetime_token();
+        dialog.set_cancel_token(cancel_token);
+        dialog.ShowModal();
+        return *prepared;
+    } catch (const std::exception& exception) {
+        BOOST_LOG_TRIVIAL(error) << "Calibration plugin '" << id << "' UI failed: " << exception.what();
+        MessageDialog(parent, _L("The calibration plugin failed. See the log for details."), _L("Calibration"), wxOK | wxICON_ERROR)
+            .ShowModal();
+    } catch (...) {
+        BOOST_LOG_TRIVIAL(error) << "Calibration plugin '" << id << "' UI failed";
+        MessageDialog(parent, _L("The calibration plugin failed. See the log for details."), _L("Calibration"), wxOK | wxICON_ERROR)
+            .ShowModal();
     }
     return false;
 }
 
-void show_plugin_calibrations(wxWindow* parent, Plater& plater)
+bool show_plugin_calibration_dialog(wxWindow* parent, Plater& plater, const std::string& id)
 {
-    const auto entries = list_plugin_calibrations();
-    show_plugin_calibration_dialog(parent, entries, [&plater](const PluginCalibrationEntry& entry,
-                                                             const std::string& text, std::string& error) {
-        const nlohmann::json parameters = nlohmann::json::parse(text, nullptr, false);
-        if (parameters.is_discarded()) {
-            error = _u8L("Invalid JSON parameters.");
-            return false;
-        }
-        bool cancelled = false;
-        const bool prepared =
-            prepare_plugin_calibration(plater, entry.provider, entry.id, parameters, Ops::Prompts::Ask, error, &cancelled);
-        return prepared || cancelled;
-    });
+    if (!wxIsMainThread())
+        return false;
+    auto capability = find_plugin_calibration(id);
+    if (!capability) {
+        MessageDialog(parent, _L("The calibration plugin is unavailable or disabled."), _L("Calibration"), wxOK | wxICON_ERROR).ShowModal();
+        return false;
+    }
+    return capability->open_ui(parent, &plater, CalibrationSessionLifetime::Fresh, nullptr);
 }
 
 }} // namespace Slic3r::GUI

@@ -3212,10 +3212,10 @@ void MainFrame::add_common_view_menu_items(wxMenu* view_menu, std::function<bool
 
 namespace {
 
-// Adds the built-in calibration wizards, in registry order, to either the top bar's Calibration menu or
-// the native menu bar's Calibration menu. Both menus share labels, order and 3D-view gating; only the
-// native menu bar may override an entry's tooltip. The calibration guide is an external link, not a
-// calibration session, so it is appended after the registry entries.
+// Adds the built-in calibration wizards, in registry order, then the enabled plugin calibrations, to
+// either the top bar's Calibration menu or the native menu bar's Calibration menu. Both menus share
+// labels, order and 3D-view gating; only the native menu bar may override a built-in entry's tooltip.
+// The calibration guide is an external link, not a calibration session, so it stays last.
 void append_calibration_menu_items(wxMenu* menu, MainFrame* frame, bool native_menubar)
 {
     const auto can_run        = [frame]() { return frame->plater()->is_view3D_shown(); };
@@ -3245,9 +3245,17 @@ void append_calibration_menu_items(wxMenu* menu, MainFrame* frame, bool native_m
             [frame, id = entry.id](wxCommandEvent&) { frame->run_calibration(id); }, "", nullptr, can_run, frame);
     }
 
-    append_menu_item(
-        menu, wxID_ANY, _L("Plugin calibrations…"), _L("Open plugin calibrations."),
-        [frame](wxCommandEvent&) { show_plugin_calibrations(frame, *frame->plater()); }, "", nullptr, can_run, frame);
+    const std::vector<PluginCalibrationEntry> plugin_entries = list_plugin_calibrations();
+    if (!plugin_entries.empty()) {
+        menu->AppendSeparator();
+        for (const PluginCalibrationEntry& entry : plugin_entries) {
+            wxString label = from_u8(entry.label);
+            label.Replace("&", "&&");
+            append_menu_item(
+                menu, wxID_ANY, label, _L("Plugin calibration"),
+                [frame, id = entry.id](wxCommandEvent&) { frame->run_calibration(id); }, "", nullptr, can_run, frame);
+        }
+    }
 
     append_menu_item(
         menu, wxID_ANY, _L("Calibration Guide"), _L("Calibration Guide"),
@@ -3255,7 +3263,33 @@ void append_calibration_menu_items(wxMenu* menu, MainFrame* frame, bool native_m
         nullptr, can_run, frame);
 }
 
+// Rebuilds the platform's Calibration menu from the built-in registry and the currently enabled plugin
+// calibrations. Plugin load, unload, enable and disable all call this, so the menu never keeps an entry
+// for a capability that is gone.
+void rebuild_calibration_menu(wxMenu* menu, MainFrame* frame, bool native_menubar)
+{
+    while (menu->GetMenuItemCount() > 0)
+        menu->Destroy(menu->FindItemByPosition(0));
+    append_calibration_menu_items(menu, frame, native_menubar);
+}
+
 } // namespace
+
+void MainFrame::refresh_calibration_menu()
+{
+    if (m_topbar != nullptr) {
+        if (wxMenu* menu = m_topbar->GetCalibMenu()) {
+            rebuild_calibration_menu(menu, this, false);
+            m_topbar->Refresh();
+        }
+        return;
+    }
+    if (m_calib_menu != nullptr) {
+        rebuild_calibration_menu(m_calib_menu, this, true);
+        if (m_menubar != nullptr)
+            m_menubar->Refresh();
+    }
+}
 
 void MainFrame::init_menubar_as_editor()
 {
@@ -4012,10 +4046,10 @@ void MainFrame::init_menubar_as_editor()
         m_menubar->Append(publishMenu, wxString::Format("&%s", _L("3D Models")));*/
 
     // SoftFever calibrations
-    auto calib_menu = new wxMenu();
-    append_calibration_menu_items(calib_menu, this, true);
+    m_calib_menu = new wxMenu();
+    append_calibration_menu_items(m_calib_menu, this, true);
 
-    m_menubar->Append(calib_menu,wxString::Format("&%s", _L("Calibration")));
+    m_menubar->Append(m_calib_menu,wxString::Format("&%s", _L("Calibration")));
     if (helpMenu)
         m_menubar->Append(helpMenu, wxString::Format("&%s", _L("Help")));
     SetMenuBar(m_menubar);
@@ -4925,6 +4959,14 @@ void MainFrame::technology_changed()
 // cornering and input shaping create and destroy a fresh dialog every time.
 void MainFrame::run_calibration(const std::string& calibration_id)
 {
+    // Plugin calibrations are resolved through their capability, not the fixed built-in registry. They
+    // use the same host-owned dialog and preparation path as the menu entry that called them.
+    if (calibration_id.rfind("plugin:", 0) == 0) {
+        if (m_plater != nullptr)
+            show_plugin_calibration_dialog(this, *m_plater, calibration_id);
+        return;
+    }
+
     CalibrationSessionHost host;
     host.activate_dialog = [this](const CalibrationSession& session) {
         if (session.entry == nullptr)

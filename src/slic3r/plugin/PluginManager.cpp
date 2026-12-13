@@ -255,12 +255,6 @@ std::string PluginManager::check_registry_locked(const std::string& plugin_key, 
             if (!other.is_loaded() || other.descriptor.plugin_key == plugin_key)
                 continue;
             for (const auto& existing : other.capabilities) {
-                if (existing && existing->type() == PluginCapabilityType::Calibration &&
-                    capability->type() == PluginCapabilityType::Calibration &&
-                    existing->name().substr(0, existing->name().find('/')) ==
-                        capability->name().substr(0, capability->name().find('/')))
-                    return GUI::format(_u8L("Calibration provider is already registered by another plugin: %1%"),
-                                       capability->name().substr(0, capability->name().find('/')));
                 if (existing && existing->type() == capability->type() && existing->name() == capability->name())
                     // TRN %1% is the capability type (e.g. Script), %2% the capability name.
                     return GUI::format(_u8L("Capability collision for type %1% and name '%2%'"),
@@ -427,25 +421,27 @@ void PluginManager::remove_missing_plugins(const std::vector<std::string>& plugi
     // The predicate is evaluated only while m_mutex is held by unload_and_erase_if(). Checking the
     // current missing set here prevents a package that reappeared between the dialog and removal
     // from being erased.
-    unload_and_erase_if([this, &requested](const Plugin& plugin) {
+    const std::unordered_set<std::string> left_loaded = unload_and_erase_if([this, &requested](const Plugin& plugin) {
         return requested.count(plugin.descriptor.plugin_key) != 0 &&
                m_missing_plugin_keys.count(plugin.descriptor.plugin_key) != 0;
     });
 
     std::lock_guard<std::mutex> lock(m_mutex);
     for (const std::string& plugin_key : requested)
-        m_missing_plugin_keys.erase(plugin_key);
+        if (left_loaded.count(plugin_key) == 0)
+            m_missing_plugin_keys.erase(plugin_key);
 }
 
-void PluginManager::unload_and_erase_if(const std::function<bool(const Plugin&)>& should_remove,
-                                        const std::function<void()>& after_erase_locked)
+std::unordered_set<std::string> PluginManager::unload_and_erase_if(const std::function<bool(const Plugin&)>& should_remove,
+                                                                   const std::function<void()>& after_erase_locked)
 {
+    std::unordered_set<std::string> left_loaded;
     for (;;) {
         std::vector<std::string> unload_keys;
         {
             std::lock_guard<std::mutex> lock(m_mutex);
             for (const Plugin& plugin : m_plugins) {
-                if (should_remove(plugin) && plugin.is_loaded())
+                if (should_remove(plugin) && plugin.is_loaded() && left_loaded.count(plugin.descriptor.plugin_key) == 0)
                     unload_keys.push_back(plugin.descriptor.plugin_key);
             }
         }
@@ -456,7 +452,7 @@ void PluginManager::unload_and_erase_if(const std::function<bool(const Plugin&)>
             // live entry reach vector compaction and move-assignment.
             bool loaded_entry_found = false;
             for (const Plugin& plugin : m_plugins) {
-                if (should_remove(plugin) && plugin.is_loaded()) {
+                if (should_remove(plugin) && plugin.is_loaded() && left_loaded.count(plugin.descriptor.plugin_key) == 0) {
                     loaded_entry_found = true;
                     break;
                 }
@@ -465,19 +461,29 @@ void PluginManager::unload_and_erase_if(const std::function<bool(const Plugin&)>
                 continue;
 
             // A removed package can no longer retry the load a queued prompt was waiting for.
-            // Loaded entries were unloaded above; not-loaded ones are erased here.
+            // Loaded entries were unloaded above; not-loaded ones are erased here. An entry whose
+            // unload was refused stays where it is and stays discoverable.
             for (const Plugin& plugin : m_plugins)
-                if (should_remove(plugin))
+                if (should_remove(plugin) && left_loaded.count(plugin.descriptor.plugin_key) == 0)
                     m_failed_loads.erase(plugin.descriptor.plugin_key);
 
-            m_plugins.erase(std::remove_if(m_plugins.begin(), m_plugins.end(), should_remove), m_plugins.end());
+            m_plugins.erase(std::remove_if(m_plugins.begin(), m_plugins.end(),
+                                           [&should_remove, &left_loaded](const Plugin& plugin) {
+                                               return should_remove(plugin) && left_loaded.count(plugin.descriptor.plugin_key) == 0;
+                                           }),
+                            m_plugins.end());
             if (after_erase_locked)
                 after_erase_locked();
             break;
         }
-        for (const std::string& key : unload_keys)
-            unload_plugin(key);
+        for (const std::string& key : unload_keys) {
+            if (!unload_plugin(key)) {
+                left_loaded.insert(key);
+                BOOST_LOG_TRIVIAL(warning) << "Leaving a plugin loaded because it is preparing a calibration: " << key;
+            }
+        }
     }
+    return left_loaded;
 }
 
 bool PluginManager::is_discovery_complete() const
@@ -1205,6 +1211,34 @@ void PluginManager::load_plugin_impl(const std::string& plugin_key, bool skip_de
     BOOST_LOG_TRIVIAL(info) << "[load_plugin_impl] SUCCESS plugin=" << plugin_key;
 }
 
+std::optional<PluginManager::CalibrationAdmission> PluginManager::begin_calibration_admission(
+    const std::string& plugin_key, const std::string& capability_name, std::shared_ptr<std::atomic<bool>> cancel_token)
+{
+    std::lock_guard<std::mutex> lock(m_mutex);
+    if (m_calibration_admission || !cancel_token)
+        return std::nullopt;
+
+    Plugin* plugin = find_plugin_locked(plugin_key);
+    if (plugin == nullptr || !plugin->is_loaded())
+        return std::nullopt;
+    for (const auto& capability : plugin->capabilities) {
+        if (capability && capability->type() == PluginCapabilityType::Calibration && capability->is_enabled() &&
+            capability->name() == capability_name) {
+            m_calibration_admission = CalibrationAdmission{capability, plugin_key, capability_name, std::move(cancel_token)};
+            return m_calibration_admission;
+        }
+    }
+    return std::nullopt;
+}
+
+void PluginManager::end_calibration_admission(const CalibrationAdmission& admission)
+{
+    std::lock_guard<std::mutex> lock(m_mutex);
+    if (m_calibration_admission && m_calibration_admission->plugin_key == admission.plugin_key &&
+        m_calibration_admission->capability_name == admission.capability_name)
+        m_calibration_admission.reset();
+}
+
 bool PluginManager::unload_plugin(const std::string& plugin_key)
 {
     auto notify_unload_complete = [this, &plugin_key]() {
@@ -1213,30 +1247,44 @@ bool PluginManager::unload_plugin(const std::string& plugin_key)
     };
 
     Plugin removed;
-    bool cancelled = false;
-    bool found     = false;
+    bool cancelled     = false;
+    bool found         = false;
+    bool refused_active = false;
 
     {
         std::lock_guard<std::mutex> lock(m_mutex);
 
-        // Cancel any in-progress load for this plugin so its worker discards the result.
-        cancelled = cancel_plugin_load_locked(plugin_key);
-        // An explicit unload also revokes the "ordinary failure" state, so a prompt admitted
-        // after the queue discard below can never be shown for the unloaded plugin.
-        m_failed_loads.erase(plugin_key);
+        const bool active_here = m_calibration_admission && m_calibration_admission->plugin_key == plugin_key;
+        if (active_here && !m_shutting_down.load(std::memory_order_acquire)) {
+            refused_active = true;
+        } else {
+            if (active_here && m_calibration_admission->cancel_token)
+                m_calibration_admission->cancel_token->store(true, std::memory_order_release);
 
-        Plugin* plugin = find_plugin_locked(plugin_key);
-        if (plugin != nullptr && plugin->is_loaded()) {
-            found = true;
+            // Cancel any in-progress load for this plugin so its worker discards the result.
+            cancelled = cancel_plugin_load_locked(plugin_key);
+            // An explicit unload also revokes the "ordinary failure" state, so a prompt admitted
+            // after the queue discard below can never be shown for the unloaded plugin.
+            m_failed_loads.erase(plugin_key);
 
-            // Take the live parts out of the entry via Plugin's own move assignment; the
-            // descriptor stays behind, so the package remains discovered. Everything
-            // capability-shaped is discarded with the capabilities — the user's enable choices
-            // live on in the .install_state.json sidecar.
-            PluginDescriptor kept_descriptor = std::move(plugin->descriptor);
-            removed                          = std::move(*plugin);
-            plugin->descriptor               = std::move(kept_descriptor);
+            Plugin* plugin = find_plugin_locked(plugin_key);
+            if (plugin != nullptr && plugin->is_loaded()) {
+                found = true;
+
+                // Take the live parts out of the entry via Plugin's own move assignment; the
+                // descriptor stays behind, so the package remains discovered. Everything
+                // capability-shaped is discarded with the capabilities — the user's enable choices
+                // live on in the .install_state.json sidecar.
+                PluginDescriptor kept_descriptor = std::move(plugin->descriptor);
+                removed                          = std::move(*plugin);
+                plugin->descriptor               = std::move(kept_descriptor);
+            }
         }
+    }
+
+    if (refused_active) {
+        BOOST_LOG_TRIVIAL(warning) << "Refusing to unload a plugin with an active calibration preparation: " << plugin_key;
+        return false;
     }
 
     // Queued audit prompts belong to a plugin that is going away: cancel any blocked load worker
@@ -1278,9 +1326,22 @@ void PluginManager::unload_all_plugins()
     std::vector<std::shared_ptr<PluginCapabilityInterface>> capabilities;
     {
         std::lock_guard<std::mutex> lock(m_mutex);
+        if (m_calibration_admission && m_calibration_admission->cancel_token)
+            m_calibration_admission->cancel_token->store(true, std::memory_order_release);
+        const std::string active_calibration_plugin =
+            m_calibration_admission ? m_calibration_admission->plugin_key : std::string();
         for (Plugin& plugin : m_plugins) {
             if (!plugin.is_loaded())
                 continue;
+            if (!active_calibration_plugin.empty() && plugin.descriptor.plugin_key == active_calibration_plugin) {
+                // Its Python prepare() is still live and may not poll cancellation. Do not tear its
+                // module or capability down underneath it: leave the package loaded for process
+                // exit, where the interpreter's own shutdown abandons finalization while a runtime
+                // lease is held.
+                BOOST_LOG_TRIVIAL(warning) << "Leaving plugin loaded for process exit during an active calibration: "
+                                           << plugin.descriptor.plugin_key;
+                continue;
+            }
 
             // Take the live parts out via Plugin's own move; the descriptor stays behind, as in
             // unload_plugin() above.
@@ -1322,37 +1383,49 @@ void PluginManager::unload_cloud_plugins()
     // Release m_mutex before unloading: unload_plugin() re-acquires it and runs plugin teardown
     // plus unload callbacks, which can re-enter the manager.
     for (const std::string& key : keys)
-        unload_plugin(key);
+        if (!unload_plugin(key))
+            BOOST_LOG_TRIVIAL(warning) << "Leaving cloud plugin loaded during sign-out because it is preparing a calibration: " << key;
 }
 
 // ── Enable state ────────────────────────────────────────────────────────────────────────────
-void PluginManager::set_capability_enabled(const PluginCapabilityId& id, bool enabled)
+bool PluginManager::set_capability_enabled(const PluginCapabilityId& id, bool enabled)
 {
     PluginCapabilityId changed;
     bool did_change = false;
+    bool refused    = false;
 
     {
         std::lock_guard<std::mutex> lock(m_mutex);
+        if (!enabled && m_calibration_admission && m_calibration_admission->plugin_key == id.plugin_key &&
+            m_calibration_admission->capability_name == id.name)
+            refused = true;
 
         Plugin* plugin = find_plugin_locked(id.plugin_key);
-        if (plugin == nullptr || !plugin->is_loaded())
-            return;
+        if (!refused && (plugin == nullptr || !plugin->is_loaded()))
+            return true;
 
-        for (const auto& capability : plugin->capabilities) {
-            if (!capability || capability->name() != id.name ||
-                (id.type != PluginCapabilityType::Unknown && capability->type() != id.type) ||
-                capability->is_enabled() == enabled)
-                continue;
+        if (!refused) {
+            for (const auto& capability : plugin->capabilities) {
+                if (!capability || capability->name() != id.name ||
+                    (id.type != PluginCapabilityType::Unknown && capability->type() != id.type) ||
+                    capability->is_enabled() == enabled)
+                    continue;
 
-            capability->set_enabled(enabled);
-            changed    = capability->identity();
-            did_change = true;
-            break;
+                capability->set_enabled(enabled);
+                changed    = capability->identity();
+                did_change = true;
+                break;
+            }
         }
     }
 
+    if (refused) {
+        BOOST_LOG_TRIVIAL(warning) << "Refusing to disable a capability with an active calibration preparation: "
+                                   << id.plugin_key << "/" << id.name;
+        return false;
+    }
     if (!did_change)
-        return;
+        return true;
 
     write_loaded_plugin_install_state(id.plugin_key);
 
@@ -1360,6 +1433,7 @@ void PluginManager::set_capability_enabled(const PluginCapabilityId& id, bool en
         run_on_capability_load_callbacks(changed);
     else
         run_on_capability_unload_callbacks(changed);
+    return true;
 }
 
 void PluginManager::write_loaded_plugin_install_state(const std::string& plugin_key)
@@ -1738,8 +1812,13 @@ bool PluginManager::install_plugin_impl(const boost::filesystem::path& filepath,
     // namespace while the installer replaces the package on disk.
     if (!plugin_descriptor.is_cloud_plugin()) {
         const std::string local_plugin_key = make_local_plugin_key(filepath.stem().string());
-        if (is_plugin_loaded(local_plugin_key))
-            unload_plugin(local_plugin_key);
+        if (is_plugin_loaded(local_plugin_key) && !unload_plugin(local_plugin_key)) {
+            error = _u8L("This plugin is preparing a calibration; wait for it to finish before installing over it.");
+            if (mark_error_on_failure)
+                set_plugin_error(local_plugin_key, error);
+            BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << ": " << error << " (" << local_plugin_key << ")";
+            return false;
+        }
     }
 
     if (!plugin_loader::install_plugin(filepath, cloud_user_id, plugin_descriptor, error, install_target_intact,
@@ -2390,7 +2469,14 @@ bool PluginManager::update_cloud_plugin(const std::string& plugin_key, std::stri
             return false;
         }
 
-        unload_plugin(plugin_key);
+        if (!unload_plugin(plugin_key)) {
+            error = _u8L("This plugin is preparing a calibration; wait for it to finish before updating it.");
+            boost::system::error_code ec;
+            boost::filesystem::remove(download.package_path, ec);
+            set_plugin_error(plugin_key, error);
+            BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << ": " << error << " (" << plugin_key << ")";
+            return false;
+        }
     }
 
     std::string install_error;
@@ -2530,7 +2616,10 @@ bool PluginManager::delete_installed_plugin_package(const PluginDescriptor& plug
     if (!resolved_allowed_plugin_root)
         return false;
 
-    unload_plugin(plugin.plugin_key);
+    if (!unload_plugin(plugin.plugin_key)) {
+        error = _u8L("This plugin is preparing a calibration; wait for it to finish before deleting it.");
+        return false;
+    }
 
     if (!delete_plugin_root(resolved_root, plugin.plugin_key, error))
         return false;
@@ -2762,7 +2851,11 @@ bool PluginManager::delete_and_unsubscribe_cloud_plugin(const std::string& plugi
         return false;
     }
 
-    unload_plugin(plugin_key);
+    if (!unload_plugin(plugin_key)) {
+        error = _u8L("This plugin is preparing a calibration; wait for it to finish before unsubscribing.");
+        set_plugin_error(plugin_key, error);
+        return false;
+    }
 
     if (!m_cloud_service.request_cloud_unsubscribe(descriptor, error)) {
         set_plugin_error(plugin_key, error);

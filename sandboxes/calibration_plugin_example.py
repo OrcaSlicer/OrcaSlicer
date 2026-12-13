@@ -2,122 +2,190 @@
 # requires-python = ">=3.12"
 #
 # [tool.orcaslicer.plugin]
-# name = "Flow Ratio Cube Example"
-# description = "Contributes a small, closed flow-ratio calibration cube to the host (demo)."
+# name = "Temperature Sweep Example"
+# description = "Contributes a small temperature-tower calibration with its own HTML UI (example)."
 # author = "OrcaSlicer"
 # version = "0.1.0"
 # ///
-"""Flow Ratio Cube -- a minimal calibration capability.
+"""Temperature sweep: a minimal calibration capability.
 
-The host discovers this capability, reads its stable identity once, shows the
-JSON defaults in its parameter editor, validates the user's parameters and then
-applies the declarative plan returned by ``prepare()``. The plugin never mutates
-the project, presets or UI, and it has no slicing or print-time hook. ``get_ui()``
-is deliberately left at its default empty value, so the host presents the JSON
-parameter editor instead of plugin HTML.
+The host adds this calibration to the Calibration menu. Its HTML page collects a start and end
+temperature and asks the host to prepare the existing temperature-tower test through
+``CalibrationHost.temperature``. The host owns the window, the project-replacement prompts, the
+Calib_Params validation and the test itself, so the plugin only supplies the UI and the two values.
 
-The plan contains one closed, triangulated 10 mm cube whose base is at Z=0 and
-whose instance is placed at X=Y=100 mm. The host refuses objects that dip below
-Z=0 or would be rescaled by the model-import path, so the geometry is kept small
-and non-negative.
+No plan, recipe, resume or print-time hook is involved. The plugin asks for no permissions: the
+temperature test is one of the preparation operations the calibration API already offers.
 """
 import math
 
 import orca
 
-# Mirrors the host's bounds in src/slic3r/GUI/PluginCalibrationPlan.hpp.
-_MIN_FLOW_RATIO = 0.01
-_MAX_FLOW_RATIO = 10.0
-_DEFAULT_FLOW_RATIO = 1.0
+# The temperature-tower range the desktop dialog supports. The host keeps its own bounds; this
+# check gives the person an earlier, clearer message.
+_MIN_TEMPERATURE = 155.0
+_MAX_TEMPERATURE = 500.0
+_DEFAULT_START = 230.0
+_DEFAULT_END = 190.0
+_DEFAULT_STEP = 5.0
 
-_CUBE_HALF_MM = 5.0
-_CUBE_HEIGHT_MM = 10.0
-_BED_X_MM = 100.0
-_BED_Y_MM = 100.0
-
-
-def _flow_ratio_from(parameters):
-    if not isinstance(parameters, dict):
-        raise ValueError("parameters must be a JSON object")
-    value = parameters.get("flow_ratio", _DEFAULT_FLOW_RATIO)
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        raise ValueError("flow_ratio must be a number")
-    try:
-        ratio = float(value)
-    except (OverflowError, ValueError):
-        raise ValueError("flow_ratio must be a finite number") from None
-    if not math.isfinite(ratio):
-        raise ValueError("flow_ratio must be a finite number")
-    if not _MIN_FLOW_RATIO <= ratio <= _MAX_FLOW_RATIO:
-        raise ValueError(
-            "flow_ratio must be between %s and %s" % (_MIN_FLOW_RATIO, _MAX_FLOW_RATIO)
-        )
-    return ratio
-
-
-def _cube_object(flow_ratio):
-    half = _CUBE_HALF_MM
-    top = _CUBE_HEIGHT_MM
-    vertices = [
-        [-half, -half, 0.0],
-        [half, -half, 0.0],
-        [half, half, 0.0],
-        [-half, half, 0.0],
-        [-half, -half, top],
-        [half, -half, top],
-        [half, half, top],
-        [-half, half, top],
-    ]
-    # Outward-facing winding; every edge is shared by exactly two triangles.
-    triangles = [
-        [0, 2, 1], [0, 3, 2],  # bottom, -Z
-        [4, 5, 6], [4, 6, 7],  # top, +Z
-        [0, 1, 5], [0, 5, 4],  # front, -Y
-        [1, 2, 6], [1, 6, 5],  # right, +X
-        [2, 3, 7], [2, 7, 6],  # back, +Y
-        [3, 0, 4], [3, 4, 7],  # left, -X
-    ]
-    return {
-        "role": "flow_specimen",
-        "name": "Flow ratio cube",
-        "vertices": vertices,
-        "triangles": triangles,
-        "translation": [_BED_X_MM, _BED_Y_MM, 0.0],
-        "print_flow_ratio": flow_ratio,
+_UI = """
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <style>
+    :root { color-scheme: light dark; }
+    body {
+      margin: 0;
+      padding: 24px;
+      font: 14px/1.45 system-ui, sans-serif;
+      background: var(--orca-bg, #ffffff);
+      color: var(--orca-fg, #1f2328);
     }
+    h1 { margin: 0 0 8px; font-size: 20px; }
+    p { margin: 0 0 18px; color: var(--orca-muted, #656d76); }
+    .row { display: flex; gap: 16px; flex-wrap: wrap; margin-bottom: 18px; }
+    label { display: grid; gap: 6px; font-weight: 600; }
+    input {
+      width: 160px;
+      padding: 8px 10px;
+      font: inherit;
+      color: inherit;
+      background: var(--orca-input-bg, #ffffff);
+      border: 1px solid var(--orca-border, #d0d7de);
+      border-radius: 6px;
+    }
+    button {
+      padding: 9px 16px;
+      font: inherit;
+      font-weight: 600;
+      color: var(--orca-button-fg, #ffffff);
+      background: var(--orca-accent, #0969da);
+      border: 0;
+      border-radius: 6px;
+      cursor: pointer;
+    }
+    button:disabled { opacity: 0.55; cursor: default; }
+    #status { min-height: 1.4em; margin-top: 16px; }
+    #status.error { color: var(--orca-error, #cf222e); }
+  </style>
+</head>
+<body>
+  <h1>Temperature sweep</h1>
+  <p>The host prepares OrcaSlicer's temperature tower with these values. The start temperature
+     must be above the end temperature.</p>
+
+  <div class="row">
+    <label>Start (°C)
+      <input id="start" type="number" min="155" max="500" step="5">
+    </label>
+    <label>End (°C)
+      <input id="end" type="number" min="155" max="500" step="5">
+    </label>
+  </div>
+
+  <button id="prepare" type="button">Prepare temperature test</button>
+  <p id="status" role="status"></p>
+
+  <script>
+    (function () {
+      const defaults = (window.orcaCalibration && window.orcaCalibration.defaults) || {};
+      const start = document.getElementById("start");
+      const end = document.getElementById("end");
+      const prepare = document.getElementById("prepare");
+      const status = document.getElementById("status");
+
+      start.value = Number.isFinite(defaults.start) ? defaults.start : 230;
+      end.value = Number.isFinite(defaults.end) ? defaults.end : 190;
+
+      function value(input) {
+        const number = Number(input.value);
+        return Number.isFinite(number) ? number : NaN;
+      }
+
+      function showStatus(text, error) {
+        status.textContent = text;
+        status.className = error ? "error" : "";
+      }
+
+      prepare.addEventListener("click", function () {
+        const startValue = value(start);
+        const endValue = value(end);
+        if (!Number.isFinite(startValue) || !Number.isFinite(endValue)) {
+          showStatus("Enter both temperatures.", true);
+          return;
+        }
+        if (startValue <= endValue) {
+          showStatus("The start temperature must be above the end temperature.", true);
+          return;
+        }
+
+        prepare.disabled = true;
+        showStatus("Preparing…", false);
+        // The host validates these values again, overlays them on CalibParams and runs the
+        // temperature test. It closes this dialog on success.
+        window.orca.postMessage({
+          type: "calibration.prepare",
+          params: {start: startValue, end: endValue, step: 5}
+        });
+      });
+
+      if (window.orca && typeof window.orca.onMessage === "function") {
+        window.orca.onMessage(function (data) {
+          if (data && data.type === "calibration.error") {
+            prepare.disabled = false;
+            showStatus(data.message || "The host refused the test.", true);
+          }
+        });
+      }
+    })();
+  </script>
+</body>
+</html>
+"""
 
 
-# The host's calibration dialog edits get_defaults() as JSON because this class
-# does not override get_ui(). There is deliberately no execute() or other
-# slicing/print-time hook: the object-level flow ratio is applied by the host
-# when it stages the declarative plan.
-class FlowRatioCube(orca.calibration.CalibrationCapabilityBase):
-    # The provider UUID is the plugin's own stable identifier; the local id names
-    # this test within it. Renaming either changes the test's identity.
+class TemperatureSweep(orca.calibration.CalibrationCapabilityBase):
+    """A calibration whose UI drives the existing temperature-tower preparation operation."""
+
     def get_name(self):
-        return "2f1c9a80-7b4e-4c2d-9f6a-3e5d1b8c7a40/flow_ratio_cube"
+        # Stable local identity. Together with the plugin key it becomes the calibration's host id.
+        return "temperature_sweep_example"
 
     def get_label(self):
-        return "Flow Ratio Cube (example)"
+        return "Temperature sweep (example)"
 
-    def get_defaults(self):
-        return {"flow_ratio": _DEFAULT_FLOW_RATIO}
+    def get_default_params(self):
+        params = orca.calibration.CalibParams()
+        params.start = _DEFAULT_START
+        params.end = _DEFAULT_END
+        params.step = _DEFAULT_STEP
+        params.nozzle_based_resize = True
+        return params
 
-    def validate(self, parameters, context):
-        try:
-            _flow_ratio_from(parameters)
-        except ValueError as error:
-            return {"ok": False, "errors": [str(error)], "warnings": []}
-        return {"ok": True, "errors": [], "warnings": []}
+    def check_params(self, params):
+        for name, value in (("Start", params.start), ("End", params.end)):
+            if not math.isfinite(value):
+                return f"{name} temperature must be a finite number."
+            if not _MIN_TEMPERATURE <= value <= _MAX_TEMPERATURE:
+                return (f"{name} temperature must be between {_MIN_TEMPERATURE:g} and "
+                        f"{_MAX_TEMPERATURE:g} °C.")
+        if params.start <= params.end:
+            return "The start temperature must be above the end temperature."
+        return ""
 
-    def prepare(self, parameters, context):
-        # The host calls validate() first; re-read here so a direct caller cannot
-        # make prepare() emit a plan outside the same flow-ratio bounds.
-        flow_ratio = _flow_ratio_from(parameters)
-        return {"objects": [_cube_object(flow_ratio)]}
+    def get_ui(self):
+        return _UI
+
+    def prepare(self, params, host):
+        # The host owns the project replacement, its prompts and the test. A False return means the
+        # host cancelled or failed; it reports that outcome through the normal calibration path.
+        host.temperature(params)
 
 
 @orca.plugin
-class FlowRatioCubePackage(orca.base):
+class TemperatureSweepPackage(orca.base):
     def register_capabilities(self):
-        orca.register_capability(FlowRatioCube)
+        orca.register_capability(TemperatureSweep)

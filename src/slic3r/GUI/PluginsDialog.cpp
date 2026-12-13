@@ -1229,7 +1229,8 @@ void PluginsDialog::toggle_plugin(const std::string& plugin_key, bool enabled)
             // The row shows why it stays off.
             PluginManager::instance().set_plugin_error(plugin_key, into_u8(refusal.translated()));
             show_status(refusal.translated(), "warn");
-        } else if (code == "not_unloaded" || code == "manifest_not_found") {
+        } else if (code == "not_unloaded" || code == "manifest_not_found" || code == "active_calibration") {
+            // A calibration is using this plugin's code; keep the switch where the refreshed row shows it.
             show_status(refusal.translated(), "warn");
         } else if (code == "download_failed") {
             show_status(refusal.translated(), "error");
@@ -1272,9 +1273,13 @@ void PluginsDialog::toggle_plugin_capability(const std::string& plugin_key,
     args.enabled         = enabled;
     const Ops::Outcome<Ops::PluginEnabled> done = Ops::set_plugin_enabled(args);
     send_plugins();
-    // A plugin or capability that is gone leaves the rows to show it.
-    if (done)
-        show_status(wxString::Format(enabled ? _L("Enabled \"%s\".") : _L("Disabled \"%s\"."), from_u8(capability_name)), "success");
+    // A plugin or capability that is gone leaves the rows to show it. A refusal, such as an active
+    // calibration, still needs to be visible: otherwise the switch looks inert.
+    if (!done) {
+        show_status(done.refusal().translated(), "warn");
+        return;
+    }
+    show_status(wxString::Format(enabled ? _L("Enabled \"%s\".") : _L("Disabled \"%s\"."), from_u8(capability_name)), "success");
 }
 
 void PluginsDialog::handle_plugin_menu_action(const std::string& plugin_key, const std::string& action)

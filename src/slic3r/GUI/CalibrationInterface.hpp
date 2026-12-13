@@ -4,6 +4,7 @@
 
 #include "slic3r/GUI/Operations/Outcome.hpp"
 
+#include <string>
 #include <string_view>
 
 class wxDialog;
@@ -35,16 +36,17 @@ enum class CalibrationPrepareOutcome {
 
 // One calibration the host can discover, ask for defaults, validate, prepare and activate.
 // A Calibration supplies its stable identity, parameter rules, preparation method and UI.
-// Registry construction currently uses a fixed table of Orca's built-ins.
+// Registry construction uses a fixed table of Orca's built-ins; Python calibration plugins implement
+// this interface and are reached through the plugin bridge without entering that table.
 class Calibration
 {
 public:
     virtual ~Calibration() = default;
 
     // Stable namespaced identity, independent of the display label and the UI language.
-    virtual std::string_view id() const = 0;
+    virtual std::string id() const = 0;
     // Stable owner identity; kBuiltinCalibrationProvider for Orca's built-ins.
-    virtual std::string_view provider() const = 0;
+    virtual std::string provider() const = 0;
 
     // Whether this calibration prepares `mode`. Pressure advance owns its three modes; every other
     // built-in owns one.

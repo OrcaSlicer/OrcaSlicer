@@ -90,7 +90,6 @@
 #include "slic3r/GUI/PrintOptionsDialog.hpp"
 #include "slic3r/GUI/CalibrationPanel.hpp"
 #include "slic3r/GUI/CalibrationWizard.hpp"
-#include "slic3r/GUI/PluginCalibrationPlan.hpp"
 #include "slic3r/GUI/Monitor.hpp"
 #include <slic3r/plugin/PluginDescriptor.hpp>
 #include <slic3r/plugin/PluginManager.hpp>
@@ -10234,8 +10233,10 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
                                 cont          = dlg.Update(progress_percent, msg);
                                 cancel        = !cont;
                         },
-                        [](int isUtf8StepFile) {
-                            if (!isUtf8StepFile) {
+                        [silence](int isUtf8StepFile) {
+                            if (!isUtf8StepFile && silence) {
+                                BOOST_LOG_TRIVIAL(warning) << "STEP component names are not UTF-8; continuing without the warning";
+                            } else if (!isUtf8StepFile) {
                                 const auto no_warn = wxGetApp().app_config->get_bool("step_not_utf8_no_warn");
                                 if (!no_warn) {
                                     MessageDialog dlg(nullptr, _L("Component name(s) inside STEP file not in UTF-8 format!") + "\n\n" + _L("Because of unsupported text encoding, garbage characters may appear!"),
@@ -10248,7 +10249,14 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
                                 }
                             }
                         },
-                        [&is_user_cancel, &linear, &angle, &split_compound](Slic3r::Step& file, double& linear_value, double& angle_value, bool& is_split)-> int {
+                        [&is_user_cancel, &linear, &angle, &split_compound, silence](Slic3r::Step& file, double& linear_value, double& angle_value, bool& is_split)-> int {
+                            if (silence) {
+                                // The stored settings are the deterministic choice for automation.
+                                linear_value = linear;
+                                angle_value  = angle;
+                                is_split     = split_compound;
+                                return 1;
+                            }
                             if (wxGetApp().app_config->get_bool("enable_step_mesh_setting")) {
                                 StepMeshDialog mesh_dlg(nullptr, file, linear, angle);
                                 if (mesh_dlg.ShowModal() == wxID_OK) {
@@ -10311,7 +10319,8 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
                     PresetsConfigSubstitutions preset_substitutions;
                     PresetBundle &             preset_bundle = *wxGetApp().preset_bundle;
                     preset_substitutions                     = preset_bundle.load_project_embedded_presets(project_presets, ForwardCompatibilitySubstitutionRule::Enable);
-                    if (!preset_substitutions.empty()) show_substitutions_info(preset_substitutions);
+                    if (!preset_substitutions.empty() && !silence)
+                        show_substitutions_info(preset_substitutions);
 
                     for (unsigned int i = 0; i < project_presets.size(); i++) { delete project_presets[i]; }
                     project_presets.clear();
@@ -10319,11 +10328,16 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
             }
         } catch (const ConfigurationError &e) {
             std::string message = GUI::format(_L("Failed loading file \"%1%\". An invalid configuration was found."), filename.string()) + "\n\n" + e.what();
-            GUI::show_error(q, message);
+            if (!silence)
+                GUI::show_error(q, message);
+            else
+                BOOST_LOG_TRIVIAL(warning) << message;
             continue;
         } catch (const std::exception &e) {
-            if (!is_user_cancel)
+            if (!is_user_cancel && !silence)
                 GUI::show_error(q, e.what());
+            else if (!is_user_cancel)
+                BOOST_LOG_TRIVIAL(warning) << "Failed loading file " << filename.string() << ": " << e.what();
             continue;
         }
 
@@ -10341,7 +10355,7 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
             // BBS: add load_old_project logic
             if ((!is_project_file) && (!load_old_project)) {
                 // if (!is_project_file) {
-                if (int deleted_objects = model.removed_objects_with_zero_volume(); deleted_objects > 0) {
+                if (int deleted_objects = model.removed_objects_with_zero_volume(); deleted_objects > 0 && !silence) {
                     MessageDialog(q, _L("Objects with zero volume removed"), _L("The volume of the object is zero"), wxICON_INFORMATION | wxOK).ShowModal();
                 }
                 // Turn the file's content as one piece by the printer's preferred orientation, once the objects
@@ -10352,6 +10366,11 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
                     // Convert even if the object is big.
                     convert_from_imperial_units(model, false);
                 else if (model.looks_like_saved_in_meters()) {
+                    if (silence) {
+                        BOOST_LOG_TRIVIAL(warning) << "Refusing model " << filename.string()
+                                                   << ": it looks like it is in meters or inches and needs a unit choice";
+                        continue;
+                    }
                     // BBS do not handle look like in meters
                     MessageDialog dlg(q,
                                       format_wxstr(_L("The object from file %s is too small, and may be in meters or inches.\nDo you want to scale to millimeters\?"),
@@ -10360,6 +10379,11 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
                     int           answer = dlg.ShowModal();
                     if (answer == wxID_YES) model.convert_from_meters(true);
                 } else if (model.looks_like_imperial_units()) {
+                    if (silence) {
+                        BOOST_LOG_TRIVIAL(warning) << "Refusing model " << filename.string()
+                                                   << ": it looks like it is in meters or inches and needs a unit choice";
+                        continue;
+                    }
                     // BBS do not handle look like in meters
                     MessageDialog dlg(q,
                                       format_wxstr(_L("The object from file %s is too small, and may be in meters or inches.\nDo you want to scale to millimeters\?"),
@@ -10400,7 +10424,7 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
              const bool has_excluded_bodies = amf_assembly && std::any_of(model.objects.begin(), model.objects.end(), [](const ModelObject* object) {
                  return std::any_of(object->instances.begin(), object->instances.end(), [](const ModelInstance* instance) { return !instance->printable; });
              });
-             if (!is_project_file && !has_excluded_bodies && model.looks_like_multipart_object()) {
+             if (!is_project_file && !has_excluded_bodies && model.looks_like_multipart_object() && !silence) {
                MessageDialog msg_dlg(q, _L("This file contains several objects positioned at multiple heights.\nInstead of considering them as multiple objects, should the file be loaded as a single object with multiple parts\?") + "\n",
                     _L("Multi-part object detected"), wxICON_WARNING | wxYES | wxNO);
                 if (msg_dlg.ShowModal() == wxID_YES) {
@@ -10768,7 +10792,7 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
 #endif
     if (tolal_model_count <= 0 && !q->m_exported_file && (!loaded_cad_recipe || !cad_can_show)) {
         dlg.Hide();
-        if (!is_user_cancel) {
+        if (!is_user_cancel && !silence) {
             const wxString text = loaded_cad_recipe
                 ? _L("This project contains a model made in the Design tab and no other geometry. "
                      "Enable \"CAD feature (experimental)\" in Preferences and restart to see and edit it; "
@@ -17345,12 +17369,14 @@ bool Plater::up_to_date(bool saved, bool backup)
            (p->up_to_date(saved, backup) && !Slic3r::has_other_changes(backup));
 }
 
-bool Plater::add_model(bool imperial_units, std::string fname)
+bool Plater::add_model(bool imperial_units, std::string fname, Ops::Prompts prompts)
 {
     wxArrayString input_files;
 
     std::vector<fs::path> paths;
     if (fname.empty()) {
+        if (prompts == Ops::Prompts::Skip)
+            return false;
         wxGetApp().import_model(this, input_files);
         if (input_files.empty())
             return false;
@@ -17399,6 +17425,10 @@ bool Plater::add_model(bool imperial_units, std::string fname)
     if (imperial_units) strategy = strategy | LoadStrategy::ImperialUnits;
     if (!fname.empty())
         strategy = strategy | LoadStrategy::BundledModel;
+    // Automation gets the same import path without questions: informational prompts are skipped and
+    // a choice the person would have made is either deterministic (STEP settings) or refused below.
+    if (prompts == Ops::Prompts::Skip)
+        strategy = strategy | LoadStrategy::Silence;
     const bool loaded = !load_files(paths, strategy, ask_multi).empty();
     if (loaded) {
 
@@ -17586,9 +17616,13 @@ Plater::CalibrationOutcome Plater::calib_pa(const Calib_Params& params, Ops::Pro
         double angle_rad = 0.;
         Vec3d  axis      = Vec3d::UnitX();
         if (belt_calib_rotation_params(angle_rad, axis) && params.mode != CalibMode::Calib_PA_Tower) {
-            MessageDialog msg_dlg(nullptr, _L("PA Line and PA Pattern tests are not enabled yet on belt printers.\nPlease use the PA Tower method instead."),
-                                  wxEmptyString, wxICON_WARNING | wxOK);
-            msg_dlg.ShowModal();
+            if (prompts == Ops::Prompts::Ask) {
+                MessageDialog msg_dlg(nullptr, _L("PA Line and PA Pattern tests are not enabled yet on belt printers.\nPlease use the PA Tower method instead."),
+                                      wxEmptyString, wxICON_WARNING | wxOK);
+                msg_dlg.ShowModal();
+            } else {
+                BOOST_LOG_TRIVIAL(warning) << "PA Line and PA Pattern are not enabled on belt printers; refusing the test";
+            }
             return CalibrationOutcome::Failed;
         }
     }
@@ -18131,174 +18165,12 @@ Plater::CalibrationOutcome Plater::calib_flowrate(const Calib_Params& params, Op
 
 bool Plater::is_flowrate_calib() const { return p->m_flowrate_calib; }
 
-namespace {
-
-// Build the plan's meshes in a scratch Model before new_project() can replace the current project.
-// The scratch model is never marked for backup, so add_object()/add_instance() do no file I/O.
-Model make_plugin_calibration_model(const PluginCalibrationPlan& plan)
+void Plater::clear_calibration_state()
 {
-    Model model;
-    for (const PluginCalibrationObject& plan_object : plan.objects) {
-        std::vector<Vec3f> vertices;
-        vertices.reserve(plan_object.vertices.size());
-        for (const PluginCalibrationPoint& point : plan_object.vertices)
-            vertices.emplace_back(float(point[0]), float(point[1]), float(point[2]));
-
-        std::vector<Vec3i32> triangles;
-        triangles.reserve(plan_object.triangles.size());
-        for (const PluginCalibrationTriangle& triangle : plan_object.triangles)
-            triangles.emplace_back(int32_t(triangle[0]), int32_t(triangle[1]), int32_t(triangle[2]));
-
-        ModelObject* object = model.add_object(plan_object.name.c_str(), "", TriangleMesh(std::move(vertices), std::move(triangles)));
-        if (plan_object.print_flow_ratio)
-            object->config.set_key_value("print_flow_ratio", new ConfigOptionFloat(*plan_object.print_flow_ratio));
-
-        // The plan's translation is the object's pose, not a change to the mesh coordinates.
-        object->add_instance()->set_offset(Vec3d(plan_object.translation[0], plan_object.translation[1], plan_object.translation[2]));
-    }
-    return model;
-}
-
-bool plugin_calibration_plan_is_applicable(const PluginCalibrationPlan& plan)
-{
-    if (plan.objects.empty() || plan.objects.size() > plugin_calibration_plan_max_objects)
-        return false;
-
-    size_t total_vertices  = 0;
-    size_t total_triangles = 0;
-    std::unordered_set<std::string> names;
-    for (const PluginCalibrationObject& object : plan.objects) {
-        if (object.name.empty() || object.name.size() > plugin_calibration_plan_max_name_length)
-            return false;
-        if (!names.insert(object.name).second)
-            return false;
-        if (object.vertices.size() < 3 || object.vertices.size() > plugin_calibration_plan_max_vertices_per_object)
-            return false;
-        if (object.triangles.empty() || object.triangles.size() > plugin_calibration_plan_max_triangles_per_object)
-            return false;
-        if (object.vertices.size() > plugin_calibration_plan_max_total_vertices - total_vertices ||
-            object.triangles.size() > plugin_calibration_plan_max_total_triangles - total_triangles)
-            return false;
-        total_vertices += object.vertices.size();
-        total_triangles += object.triangles.size();
-
-        for (const PluginCalibrationPoint& point : object.vertices) {
-            for (const double coordinate : point) {
-                if (!std::isfinite(coordinate) || std::abs(coordinate) > plugin_calibration_plan_max_coordinate_abs)
-                    return false;
-            }
-        }
-        for (const double coordinate : object.translation) {
-            if (!std::isfinite(coordinate) || std::abs(coordinate) > plugin_calibration_plan_max_translation_abs)
-                return false;
-        }
-        if (object.print_flow_ratio &&
-            (!std::isfinite(*object.print_flow_ratio) || *object.print_flow_ratio < plugin_calibration_plan_min_flow_ratio ||
-             *object.print_flow_ratio > plugin_calibration_plan_max_flow_ratio))
-            return false;
-
-        for (const PluginCalibrationTriangle& triangle : object.triangles) {
-            if (triangle[0] >= object.vertices.size() || triangle[1] >= object.vertices.size() || triangle[2] >= object.vertices.size())
-                return false;
-            if (triangle[0] == triangle[1] || triangle[1] == triangle[2] || triangle[0] == triangle[2])
-                return false;
-        }
-    }
-    return true;
-}
-
-// Matches the checks load_model_objects() runs after cloning the objects into the project: it would
-// prompt to scale objects larger than 10x the bed (in X/Y) and would silently lift objects below Z=0
-// even with auto_drop disabled. Rejecting those here keeps the plan from changing after replacement.
-bool plugin_calibration_objects_fit_import_path(const ModelObjectPtrs& objects, const Vec3d& bed_size)
-{
-    if (bed_size.x() <= 0.0 || bed_size.y() <= 0.0)
-        return false;
-    for (const ModelObject* object : objects) {
-        if (object->instances.empty() || object->min_z() < 0.0)
-            return false;
-        for (size_t i = 0; i < object->instances.size(); ++i) {
-            const Vec3d size  = object->instance_bounding_box(i).size();
-            const Vec3d ratio = size.cwiseQuotient(bed_size);
-            if (std::max(ratio.x(), ratio.y()) > 10.0)
-                return false;
-        }
-    }
-    return true;
-}
-
-} // namespace
-
-Plater::CalibrationOutcome Plater::calib_plugin_plan(const PluginCalibrationPlan& plan, Ops::Prompts prompts, std::optional<int> filament_id)
-{
-    // The caller passes a validated plan. Still refuse what would make the host reference an
-    // out-of-range vertex, so a caller mistake cannot replace the project with unusable geometry.
-    if (!plugin_calibration_plan_is_applicable(plan)) {
-        BOOST_LOG_TRIVIAL(warning) << "Plugin calibration plan is malformed or outside its finite bounds; refusing to replace the project";
-        return CalibrationOutcome::Failed;
-    }
-
-    Model plan_model;
-    try {
-        plan_model = make_plugin_calibration_model(plan);
-    } catch (const std::exception& error) {
-        BOOST_LOG_TRIVIAL(error) << "Plugin calibration plan geometry could not be built: " << error.what();
-        return CalibrationOutcome::Failed;
-    }
-
-    // load_model_objects() prompts to scale an object larger than 10x the bed and silently lifts an
-    // object whose bottom is below Z=0. Check the scratch objects against the current bed first so
-    // such a plan is refused before the replacement rather than prompting or shifting after it.
-    const Vec3d bed_size = Slic3r::to_3d(p->bed.build_volume().bounding_volume2d().size(), 1.0) - 2.0 * Vec3d::Ones();
-    if (!plugin_calibration_objects_fit_import_path(plan_model.objects, bed_size)) {
-        BOOST_LOG_TRIVIAL(warning)
-            << "Plugin calibration plan would be rescaled or lifted by the import path; refusing to replace the project";
-        return CalibrationOutcome::Failed;
-    }
-
-    if (new_project(prompts, /*silent=*/false, _L("Plugin Calibration")) == wxID_CANCEL)
-        return CalibrationOutcome::Cancelled;
-
-    // The previous project has been replaced; clear the flow calibration state that lives outside
-    // the project so the new objects are not treated as a built-in flow-rate test.
     p->background_process.fff_print()->calib_mode() = CalibMode::Calib_None;
-    p->m_flowrate_calib                             = false;
-
-    wxGetApp().mainframe->select_tab(TAB_ID_PREPARE);
-
-    if (filament_id && !_calib_select_filament(*filament_id))
-        return CalibrationOutcome::Failed;
-
-    // new_project() may discard modified presets, or the tab switch above may let a queued preset
-    // update arrive, and either can change the bed. Check again immediately before insertion so the
-    // import prompts are never reached even in that case.
-    const Vec3d new_bed_size = Slic3r::to_3d(p->bed.build_volume().bounding_volume2d().size(), 1.0) - 2.0 * Vec3d::Ones();
-    if (!plugin_calibration_objects_fit_import_path(plan_model.objects, new_bed_size)) {
-        BOOST_LOG_TRIVIAL(warning) << "Plugin calibration plan no longer fits the new project's bed; leaving the new project empty";
-        return CalibrationOutcome::Failed;
-    }
-
-    // load_model_objects() does not take a snapshot; keep the inserted objects on the new project's
-    // undo stack as the other model-insertion paths do.
-    Plater::TakeSnapshot snapshot(this, _u8L("Add Plugin Calibration Objects"));
-
-    std::vector<size_t> object_idxs;
-    try {
-        object_idxs = p->load_model_objects(plan_model.objects, /*allow_negative_z=*/false,
-                                            /*split_object=*/false, /*auto_drop=*/false);
-    } catch (const std::exception& error) {
-        BOOST_LOG_TRIVIAL(error) << "Plugin calibration plan objects could not be inserted: " << error.what();
-        return CalibrationOutcome::Failed;
-    }
-    if (object_idxs.size() != plan.objects.size())
-        return CalibrationOutcome::Failed;
-
-    if (filament_id)
-        _calib_assign_filament(*filament_id);
-
-    changed_objects(object_idxs);
-    return CalibrationOutcome::Prepared;
+    p->m_flowrate_calib                              = false;
 }
+
 
 Plater::CalibrationOutcome Plater::calib_temp(const Calib_Params& params, Ops::Prompts prompts) {
     constexpr double base_temp_tower_nozzle_diameter = 0.4;
@@ -18312,12 +18184,16 @@ Plater::CalibrationOutcome Plater::calib_temp(const Calib_Params& params, Ops::P
         const auto &printer_config = wxGetApp().preset_bundle->printers.get_edited_preset().config;
         if (printer_config.has("belt_printer") && printer_config.opt_bool("belt_printer") &&
             ! boost::filesystem::exists(belt_temp_tower_asset(params))) {
-            MessageDialog dlg(static_cast<wxWindow *>(wxGetApp().mainframe),
-                              format_wxstr(_L("No belt temperature tower is available for the range %1% to %2%℃. "
-                                              "Use a range the tower models cover, for example 230 to 190."),
-                                           (int) lround(params.start), (int) lround(params.end)),
-                              _L("Temperature tower"), wxICON_ERROR | wxOK);
-            dlg.ShowModal();
+            if (prompts == Ops::Prompts::Ask) {
+                MessageDialog dlg(static_cast<wxWindow *>(wxGetApp().mainframe),
+                                  format_wxstr(_L("No belt temperature tower is available for the range %1% to %2%℃. "
+                                                  "Use a range the tower models cover, for example 230 to 190."),
+                                               (int) lround(params.start), (int) lround(params.end)),
+                                  _L("Temperature tower"), wxICON_ERROR | wxOK);
+                dlg.ShowModal();
+            } else {
+                BOOST_LOG_TRIVIAL(warning) << "No belt temperature tower is available for the requested range; refusing the test";
+            }
             return CalibrationOutcome::Failed;
         }
     }

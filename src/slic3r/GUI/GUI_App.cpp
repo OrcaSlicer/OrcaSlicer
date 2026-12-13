@@ -3071,6 +3071,20 @@ void GUI_App::init_plugin_gui_wiring()
         app->CallAfter([app] { app->update_plugins_dialog(); });
     };
 
+    // The Calibration menu is built from the plugin capabilities that are enabled now. Plugin load,
+    // unload, enable and disable all fire one of the capability callbacks below, so rebuild it there.
+    auto refresh_calibration_menu = [] {
+        if (wxTheApp == nullptr)
+            return;
+        GUI_App* app = &GUI::wxGetApp();
+        if (app->is_closing())
+            return;
+        app->CallAfter([app] {
+            if (!app->is_closing() && app->mainframe != nullptr)
+                app->mainframe->refresh_calibration_menu();
+        });
+    };
+
     // why: a newly loaded plugin only adds a selectable agent
     // refresh the dropdown and leave the live agent alone, unless it brought a printer connection
     // the selected preset may be waiting for: plugins load asynchronously and can register their
@@ -3149,6 +3163,8 @@ void GUI_App::init_plugin_gui_wiring()
             return;
         wxGetApp().mainframe->plugin_pages().on_plugin_deregister(plugin_key);
     });
+    plugin_mgr.subscribe_on_load_callback([refresh_calibration_menu](const std::string&) { refresh_calibration_menu(); });
+    plugin_mgr.subscribe_on_unload_callback([refresh_calibration_menu](const std::string&) { refresh_calibration_menu(); });
     plugin_mgr.subscribe_on_load_callback([refresh_printer_agent_after_load](const std::string& plugin_key) {
         refresh_printer_agent_after_load(!PluginManager::instance()
                                               .get_plugin_capabilities(plugin_key, PluginCapabilityType::PrinterConnection,
@@ -3181,6 +3197,14 @@ void GUI_App::init_plugin_gui_wiring()
             refresh_plugins_dialog();
             switch_printer_agent_after_unload(capability.plugin_key);
         });
+    plugin_mgr.subscribe_on_capability_load_callback([refresh_calibration_menu](const PluginCapabilityId& capability) {
+        if (capability.type == PluginCapabilityType::Calibration)
+            refresh_calibration_menu();
+    });
+    plugin_mgr.subscribe_on_capability_unload_callback([refresh_calibration_menu](const PluginCapabilityId& capability) {
+        if (capability.type == PluginCapabilityType::Calibration)
+            refresh_calibration_menu();
+    });
     // A plugin that finished loading, or went away, can resolve or raise a missing-plugin notice. A fresh
     // load fires no capability-load callback, and nothing above re-checks on unload or disable.
     const auto refresh_missing_plugin_notifications = []() {

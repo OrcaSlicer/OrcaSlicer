@@ -308,20 +308,6 @@ std::vector<CapturedCapability> PythonPluginBridge::finalize_plugin_capture(cons
                 return {};
             }
 
-            // A calibration capability's name is a durable provider-qualified identity
-            // ("<provider-uuid>/<local-id>"), not a display name, so reject a malformed one here while
-            // the whole plugin capture can still fail as a unit. The duplicate check remains in
-            // PluginLoader, after materialization.
-            if (dynamic_cast<CalibrationPluginCapability*>(capability_iface.get()) != nullptr) {
-                std::string identity_error;
-                if (!is_valid_calibration_capability_name(name, identity_error)) {
-                    error = std::move(identity_error);
-                    BOOST_LOG_TRIVIAL(error) << "Python plugin capture rejected calibration capability for key "
-                                             << capture_key << " error=" << error;
-                    return {};
-                }
-            }
-
             auto handle        = std::make_shared<PluginInstanceHandle>();
             handle->keep_alive = instance;
             handle->plugin     = std::move(capability_iface);

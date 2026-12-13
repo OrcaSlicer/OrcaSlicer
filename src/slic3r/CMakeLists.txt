@@ -128,12 +128,10 @@ set(SLIC3R_GUI_SOURCES
     GUI/PluginStatus.hpp
     GUI/PluginPickerDialog.cpp
     GUI/PluginPickerDialog.hpp
+    GUI/CalibrationPluginDialog.cpp
+    GUI/CalibrationPluginDialog.hpp
     GUI/PluginCalibrationBridge.cpp
     GUI/PluginCalibrationBridge.hpp
-    GUI/PluginCalibrationDialog.cpp
-    GUI/PluginCalibrationDialog.hpp
-    GUI/PluginCalibrationPlan.cpp
-    GUI/PluginCalibrationPlan.hpp
     GUI/PluginPermissionValidation.cpp
     GUI/PluginPermissionValidation.hpp
     GUI/PluginsDialog.cpp
@@ -851,12 +849,14 @@ set(SLIC3R_GUI_SOURCES
     plugin/PluginAuditManager.hpp
     plugin/PluginResolver.cpp
     plugin/PluginResolver.hpp
-    plugin/pluginTypes/calibration/CalibrationPluginCapability.hpp
-    plugin/pluginTypes/calibration/CalibrationPluginCapability.cpp
-    plugin/pluginTypes/calibration/CalibrationPluginCapabilityTrampoline.hpp
     plugin/pluginTypes/printerAgent/PrinterAgentPluginCapability.hpp
     plugin/pluginTypes/printerAgent/PrinterAgentPluginCapability.cpp
     plugin/pluginTypes/printerAgent/PrinterAgentPluginCapabilityTrampoline.hpp
+    plugin/pluginTypes/calibration/CalibrationPluginCapability.hpp
+    plugin/pluginTypes/calibration/CalibrationPluginCapability.cpp
+    plugin/pluginTypes/calibration/CalibrationPluginCapabilityTrampoline.hpp
+    plugin/pluginTypes/calibration/CalibrationPluginParameters.hpp
+    plugin/pluginTypes/calibration/CalibrationPluginParameters.cpp
     plugin/pluginTypes/pages/PagesPluginCapability.hpp
     plugin/pluginTypes/pages/PagesPluginCapability.cpp
     plugin/pluginTypes/pages/PagesPluginCapabilityTrampoline.hpp

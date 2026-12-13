@@ -19,7 +19,8 @@ namespace Slic3r { namespace GUI {
 class Plater;
 
 // The provider identity of Orca's built-in desktop calibration descriptors. Orca's built-ins all use
-// this value; a future provider would use its own identity, but no plugin registration exists yet.
+// this value; Python calibration plugins use their local plugin key and are discovered through the
+// plugin bridge rather than registered in this fixed table.
 inline constexpr const char* kBuiltinCalibrationProvider = "orca";
 
 // Printer-connected wizards live as persistent pages of CalibrationPanel, not as dialogs. The target

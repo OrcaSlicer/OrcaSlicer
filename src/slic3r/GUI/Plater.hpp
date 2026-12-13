@@ -122,7 +122,6 @@ class PartPlateList;
 class ObjectDataViewModelNode;
 class SyncNozzleAndAmsDialog;
 class FinishSyncAmsDialog;
-struct PluginCalibrationPlan;
 
 class Plater;
 enum class ActionButtonType : int;
@@ -465,7 +464,8 @@ public:
     void add_file();
     // Returns false when no object was added (e.g. the user cancelled the load dialog). Without fname the
     // person picks the files; fname names one of Orca's own models, which loads as LoadStrategy::BundledModel.
-    bool add_model(bool imperial_units = false, std::string fname = "");
+    // Skip loads without asking: informational dialogs are skipped and a choice that needs a person is refused.
+    bool add_model(bool imperial_units = false, std::string fname = "", Ops::Prompts prompts = Ops::Prompts::Ask);
     // Without `archive`, the archive a file dialog asks for, then the files of it the archive's file list picks; with it,
     // the files `entries` names (as the archive's own paths give them) in place of the file list, which shows where
     // `entries` is null.
@@ -493,6 +493,8 @@ public:
     CalibrationOutcome calib_flowrate(const Calib_Params& params, Ops::Prompts prompts = Ops::Prompts::Ask);
     // True from calib_flowrate() until other files are loaded, like the print's calibration mode
     bool is_flowrate_calib() const;
+    // Clears the flow-rate test state that lives outside the project.
+    void clear_calibration_state();
     CalibrationOutcome calib_temp(const Calib_Params& params, Ops::Prompts prompts = Ops::Prompts::Ask);
     CalibrationOutcome calib_max_vol_speed(const Calib_Params& params, Ops::Prompts prompts = Ops::Prompts::Ask);
     CalibrationOutcome calib_retraction(const Calib_Params& params, Ops::Prompts prompts = Ops::Prompts::Ask);
@@ -500,20 +502,6 @@ public:
     CalibrationOutcome calib_input_shaping_freq(const Calib_Params& params, Ops::Prompts prompts = Ops::Prompts::Ask);
     CalibrationOutcome calib_input_shaping_damp(const Calib_Params& params, Ops::Prompts prompts = Ops::Prompts::Ask);
     CalibrationOutcome Calib_Cornering(const Calib_Params& params, Ops::Prompts prompts = Ops::Prompts::Ask);
-
-    // Apply a plan produced by parse_plugin_calibration_plan() / validate_plugin_calibration_plan()
-    // as a new project. Each plan object becomes a model object with the plan's name, translation
-    // and object-level print_flow_ratio; `filament_id` optionally assigns every object to that
-    // filament slot. The method rechecks the plan's finite bounds and the geometry, and refuses a
-    // plan that would make load_model_objects() prompt to rescale an object larger than 10x the bed
-    // or silently lift an object below Z=0. Rejection before the replacement keeps the current
-    // project. Once new_project() has succeeded, a failure (for example while cloning the objects
-    // into the project, or if the new preset reload changes the bed so the plan no longer fits)
-    // returns Failed with the new project already in place and possibly holding only some of the
-    // plan's objects. The plan itself is not read from or written to a file.
-    CalibrationOutcome calib_plugin_plan(const PluginCalibrationPlan& plan,
-                                         Ops::Prompts prompts           = Ops::Prompts::Ask,
-                                         std::optional<int> filament_id = std::nullopt);
 
     BuildVolume_Type get_build_volume_type() const;
 
