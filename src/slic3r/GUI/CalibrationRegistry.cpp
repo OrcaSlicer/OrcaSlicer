@@ -5,23 +5,25 @@
 #include "Plater.hpp"
 
 #include <algorithm>
+#include <cstdint>
 #include <functional>
 #include <initializer_list>
 #include <libslic3r/calib.hpp>
 #include <libslic3r/PrintConfig.hpp>
+#include <map>
 #include <memory>
 #include <optional>
 #include <slic3r/GUI/Operations/Outcome.hpp>
 #include <slic3r/GUI/CalibrationInterface.hpp>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 #include <wx/dialog.h>
 #include <wx/defs.h>
 #include <wx/weakref.h>
 
 #include <cassert>
-#include <utility>
 
 namespace Slic3r { namespace GUI {
 namespace {
@@ -130,13 +132,17 @@ CalibrationRegistry make_builtin_calibration_registry()
                                    const char* menu_label, const char* tooltip, const char* menubar_tooltip, const char* submenu,
                                    bool requires_plater, CalibrationSessionLifetime lifetime,
                                    CalibrationEntry::DialogFactory create_dialog) {
+        // The entry owns its metadata; the built-in labels are static, but the registry does not rely
+        // on that.
+        const auto own = [](const char* text) { return text != nullptr ? std::string(text) : std::string(); };
+
         CalibrationEntry entry;
         entry.id              = id;
         entry.provider        = kBuiltinCalibrationProvider;
-        entry.menu_label      = menu_label;
-        entry.tooltip         = tooltip;
-        entry.menubar_tooltip = menubar_tooltip;
-        entry.submenu         = submenu;
+        entry.menu_label      = own(menu_label);
+        entry.tooltip         = own(tooltip);
+        entry.menubar_tooltip = own(menubar_tooltip);
+        entry.submenu         = own(submenu);
         entry.requires_plater = requires_plater;
         entry.lifetime        = lifetime;
         entry.create_dialog   = create_dialog;
@@ -190,6 +196,46 @@ CalibrationRegistry make_builtin_calibration_registry()
 
 } // namespace
 
+struct CalibrationSubscription::State
+{
+    std::map<std::uint64_t, std::function<void()>> callbacks;
+    std::uint64_t                                  next_id{1};
+};
+
+CalibrationSubscription::CalibrationSubscription(std::weak_ptr<State> state, std::uint64_t id) noexcept
+    : m_state(std::move(state)), m_id(id)
+{}
+
+CalibrationSubscription::~CalibrationSubscription() { release(); }
+
+CalibrationSubscription::CalibrationSubscription(CalibrationSubscription&& other) noexcept
+    : m_state(std::move(other.m_state)), m_id(other.m_id)
+{
+    other.m_id = 0;
+}
+
+CalibrationSubscription& CalibrationSubscription::operator=(CalibrationSubscription&& other) noexcept
+{
+    if (this != &other) {
+        release();
+        m_state    = std::move(other.m_state);
+        m_id       = other.m_id;
+        other.m_id = 0;
+    }
+    return *this;
+}
+
+void CalibrationSubscription::release() noexcept
+{
+    if (m_id == 0)
+        return;
+    if (const std::shared_ptr<State> state = m_state.lock())
+        state->callbacks.erase(m_id);
+    m_id = 0;
+}
+
+CalibrationRegistry::CalibrationRegistry() : m_subscribers(std::make_shared<CalibrationSubscription::State>()) {}
+
 bool CalibrationRegistry::add(CalibrationEntry entry)
 {
     if (entry.id.empty() || entry.provider.empty())
@@ -197,9 +243,9 @@ bool CalibrationRegistry::add(CalibrationEntry entry)
 
     const bool hosted = entry.hosted_page.has_value();
     if (hosted) {
-        if (entry.create_dialog != nullptr || entry.menu_label != nullptr)
+        if (entry.create_dialog != nullptr || !entry.menu_label.empty())
             return false;
-    } else if (entry.menu_label == nullptr || entry.calibration == nullptr) {
+    } else if (entry.menu_label.empty() || entry.calibration == nullptr) {
         return false;
     }
 
@@ -211,77 +257,118 @@ bool CalibrationRegistry::add(CalibrationEntry entry)
          entry.calibration->provider() != entry.provider))
         return false;
 
-    for (const CalibrationEntry& existing : m_entries)
-        if (existing.id == entry.id)
+    for (const CalibrationEntryHandle& existing : m_entries)
+        if (existing->id == entry.id)
             return false;
 
-    m_entries.push_back(std::move(entry));
+    m_entries.push_back(std::make_shared<const CalibrationEntry>(std::move(entry)));
+    notify_changed();
     return true;
 }
 
-const CalibrationEntry* CalibrationRegistry::find(const std::string& id) const
+bool CalibrationRegistry::remove(std::string_view id)
 {
-    for (const CalibrationEntry& entry : m_entries)
-        if (entry.id == id)
-            return &entry;
+    const auto it = std::find_if(m_entries.begin(), m_entries.end(),
+                                 [id](const CalibrationEntryHandle& entry) { return std::string_view(entry->id) == id; });
+    if (it == m_entries.end())
+        return false;
+
+    CalibrationEntryHandle removed = std::move(*it);
+    m_entries.erase(it);
+    notify_changed();
+    return true;
+}
+
+CalibrationSubscription CalibrationRegistry::subscribe(std::function<void()> on_change)
+{
+    if (!on_change)
+        return {};
+
+    const std::uint64_t id = m_subscribers->next_id++;
+    m_subscribers->callbacks.emplace(id, std::move(on_change));
+    return CalibrationSubscription(m_subscribers, id);
+}
+
+void CalibrationRegistry::notify_changed()
+{
+    // Copy the callbacks before running them: a listener may add or remove entries, or unsubscribe
+    // itself, while it is being notified.
+    std::vector<std::function<void()>> callbacks;
+    callbacks.reserve(m_subscribers->callbacks.size());
+    for (const auto& listener : m_subscribers->callbacks)
+        callbacks.push_back(listener.second);
+    for (const auto& callback : callbacks)
+        callback();
+}
+
+CalibrationEntryHandle CalibrationRegistry::find(std::string_view id) const
+{
+    for (const CalibrationEntryHandle& entry : m_entries)
+        if (std::string_view(entry->id) == id)
+            return entry;
     return nullptr;
 }
 
-const CalibrationEntry* CalibrationRegistry::find(CalibMode mode) const
+CalibrationEntryHandle CalibrationRegistry::find(CalibMode mode) const
 {
-    for (const CalibrationEntry& entry : m_entries)
-        if (entry.calibration != nullptr && entry.calibration->supports_mode(mode))
-            return &entry;
+    // supports_mode() is virtual and may reenter the registry. Iterate a snapshot, and only return an
+    // entry that is still registered after its predicate ran.
+    for (const CalibrationEntryHandle& entry : entries())
+        if (entry->calibration != nullptr && entry->calibration->supports_mode(mode) && find(entry->id) == entry)
+            return entry;
     return nullptr;
 }
 
-std::vector<const CalibrationEntry*> CalibrationRegistry::hosted_pages() const
+std::vector<CalibrationEntryHandle> CalibrationRegistry::entries() const
 {
-    std::vector<const CalibrationEntry*> pages;
+    return std::vector<CalibrationEntryHandle>(m_entries.begin(), m_entries.end());
+}
+
+std::vector<CalibrationEntryHandle> CalibrationRegistry::hosted_pages() const
+{
+    std::vector<CalibrationEntryHandle> pages;
     pages.reserve(m_entries.size());
-    for (const CalibrationEntry& entry : m_entries)
-        if (entry.hosted_page.has_value())
-            pages.push_back(&entry);
+    for (const CalibrationEntryHandle& entry : m_entries)
+        if (entry->hosted_page.has_value())
+            pages.push_back(entry);
     return pages;
 }
 
-const CalibrationRegistry& calibration_registry()
+CalibrationRegistry& calibration_registry()
 {
-    static const CalibrationRegistry registry = make_builtin_calibration_registry();
+    static CalibrationRegistry registry = make_builtin_calibration_registry();
     return registry;
 }
 
-const Calibration* find_calibration(std::string_view id)
+std::shared_ptr<const Calibration> find_calibration(std::string_view id)
 {
-    for (const CalibrationEntry& entry : calibration_registry().entries())
-        if (std::string_view(entry.id) == id)
-            return entry.calibration.get();
-    return nullptr;
+    const CalibrationEntryHandle entry = calibration_registry().find(id);
+    return entry != nullptr ? entry->calibration : nullptr;
 }
 
-const Calibration* find_calibration(CalibMode mode)
+std::shared_ptr<const Calibration> find_calibration(CalibMode mode)
 {
-    const CalibrationEntry* entry = calibration_registry().find(mode);
-    return entry != nullptr ? entry->calibration.get() : nullptr;
+    const CalibrationEntryHandle entry = calibration_registry().find(mode);
+    return entry != nullptr ? entry->calibration : nullptr;
 }
 
 Calib_Params calibration_default_params(CalibMode mode, const DynamicPrintConfig& printer, bool bowden)
 {
-    if (const Calibration* calibration = find_calibration(mode))
+    if (const std::shared_ptr<const Calibration> calibration = find_calibration(mode))
         return calibration->default_params(mode, printer, bowden);
     return calib_default_params(mode, printer, bowden);
 }
 
 CalibParamsError check_calibration_params(const Calib_Params& params, const DynamicPrintConfig& printer)
 {
-    if (const Calibration* calibration = find_calibration(params.mode))
+    if (const std::shared_ptr<const Calibration> calibration = find_calibration(params.mode))
         return calibration->check(params, printer);
     return check_calib_params(params, printer);
 }
 
 std::optional<CalibrationSession> find_calibration_session(const std::string& id)
 {
-    const CalibrationEntry* entry = calibration_registry().find(id);
+    const CalibrationEntryHandle entry = calibration_registry().find(id);
     if (entry == nullptr)
         return std::nullopt;
 
@@ -307,10 +394,17 @@ bool activate_calibration_session(const std::string& id, const CalibrationSessio
 
 bool run_calibration_wizard(const std::string& id, wxWindow* parent, Plater* plater, wxWeakRef<wxDialog>* cached_dialog)
 {
-    const CalibrationEntry* entry = calibration_registry().find(id);
-    if (entry == nullptr || entry->calibration == nullptr)
+    const CalibrationEntryHandle entry = calibration_registry().find(id);
+    if (entry == nullptr)
         return false;
-    return entry->calibration->open_ui(parent, plater, entry->lifetime, cached_dialog);
+
+    // Hold the Calibration itself for the whole dispatch. A wizard can run a nested event loop, and a
+    // plugin unload during that loop may remove the entry; the local owner keeps the object whose
+    // open_ui is running alive.
+    const std::shared_ptr<const Calibration> calibration = entry->calibration;
+    if (calibration == nullptr)
+        return false;
+    return calibration->open_ui(parent, plater, entry->lifetime, cached_dialog);
 }
 
 }} // namespace Slic3r::GUI

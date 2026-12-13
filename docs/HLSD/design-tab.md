@@ -552,7 +552,20 @@ the server holds them: the table they are made from and their gate.
 
 | Path | Role |
 | --- | --- |
-| `src/libslic3r/CAD/CadDocument.*` | the feature recipe, its replay, undo and serialization |
+| `src/libslic3r/CAD/CadDocument.*` | the `CadDocument` class (`.hpp`); what is read from a built document, and STEP export |
+| `src/libslic3r/CAD/CadDocumentInternal.hpp` | helpers the files below share |
+| `src/libslic3r/CAD/CadDocumentRecipe.cpp` | the recipe: saving and loading |
+| `src/libslic3r/CAD/CadDocumentUndo.cpp` | undo, redo and the rollback bar |
+| `src/libslic3r/CAD/CadDocumentEdit.cpp` | changing the feature list, keeping its body and datum-plane references |
+| `src/libslic3r/CAD/CadDocumentRecompute.cpp` | the rebuild loop, the replay cache and the preview |
+| `src/libslic3r/CAD/CadDocumentApply.cpp` | which code builds which feature |
+| `src/libslic3r/CAD/CadDocumentVariables.cpp` | variables and expressions |
+| `src/libslic3r/CAD/CadDocumentSketch.cpp`, `CadDocumentProject.cpp` | sketches, 3D curves, helices; projected edges |
+| `src/libslic3r/CAD/CadDocumentSwept.cpp`, `CadDocumentSurface.cpp` | extrude, revolve, sweep, loft; surfaces and thicken |
+| `src/libslic3r/CAD/CadDocumentDressUp.cpp`, `CadDocumentHole.cpp` | fillet, chamfer, shell, draft, rib, delete face; holes and threads |
+| `src/libslic3r/CAD/CadDocumentPattern.cpp`, `CadDocumentBodyOps.cpp` | patterns; boolean, cut, mirror, transform |
+| `src/libslic3r/CAD/CadDocumentDatum.cpp`, `CadDocumentMate.cpp` | planes, axes, coordinate systems; mates |
+| `src/libslic3r/CAD/CadDocumentSheetMetal.cpp` | sheet-metal features and their rules |
 | `src/libslic3r/CAD/GeometryEngine.*` | OCCT wrapper — faces, edges, booleans, healing |
 | `src/libslic3r/CAD/SketchEngine.*` | profile → wire → solid |
 | `src/libslic3r/CAD/SketchSolver.*` | constraint solving, over libslvs |

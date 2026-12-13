@@ -3,7 +3,35 @@
 The calibration registry identifies Orca's built-in calibrations by stable
 namespaced identifiers and providers, separately from their translated names.
 It holds desktop calibration descriptors and the printer-connected pressure
-advance and flow-rate pages. Duplicate identifiers are rejected.
+advance and flow-rate pages. Entries can also be registered and removed at
+runtime, so a future provider can extend the Calibration menu without
+rebuilding the fixed table. Duplicate identifiers are rejected.
+
+## Registration and change notification
+
+`CalibrationRegistry` owns its entries and all of their metadata. Registration
+copies the descriptor and its strings, so a caller can release the strings it
+built the entry from. Registration order is menu order for desktop entries and
+panel order for hosted pages. The registry holds each entry through a shared
+handle and returns handles from `find()`, `entries()` and `hosted_pages()`; a
+caller that retains a handle keeps the entry and its `Calibration` object alive
+after the entry is removed. Removal only drops the registry's handle, and later lookups
+fail. A calibration dispatch holds its own shared `Calibration` for the whole
+call, so a nested event loop may remove the entry without destroying the object
+whose method is running. `entries()` returns a snapshot, so a caller iterating
+it is safe from reentrant changes.
+
+`subscribe()` returns a move-only `CalibrationSubscription` that unsubscribes
+when destroyed. The registry calls the callback after each successful add or
+remove, on the mutating thread; a refused registration changes nothing and
+notifies no one. The application registers, removes and notifies on the UI
+thread, so the registry has no lock. `MainFrame` subscribes when it builds the
+Calibration menu. A change schedules one idle refresh, which rebuilds that menu
+from a fresh snapshot and is coalesced across several changes. The refresh is
+deferred because a change can arrive from a Calibration menu event handler, and
+destroying the menu inside its own dispatch is unsafe. The pending refresh is
+dropped with the frame, and a closing guard covers destruction already under
+way.
 
 ## Desktop calibrations
 
@@ -33,12 +61,21 @@ hosted wizard pages, which retain their printer selection, polling, job,
 result and preset workflows. Communication stays behind the printer-agent
 boundary.
 
+CalibrationPanel reads the hosted entries when it is built and maps each one to
+the wizard page it hosts. Changing the set of hosted pages at runtime is not a
+supported path yet.
+
 ## Extension boundary
 
-The built-in registry remains separate from plugin discovery.
-`CalibrationPluginCapability` implements the shared `Calibration` interface
-and the plugin capability interface. Enabled plugin calibrations appear in the
-Calibration menu; plugin and capability lifecycle notifications refresh it.
+The registry accepts runtime registrations and removals, but plugin discovery
+remains separate: no plugin registration path into the registry exists.
+`CalibrationPluginCapability` implements the shared `Calibration` interface and
+the plugin capability interface. Enabled plugin calibrations appear in the
+Calibration menu; plugin and capability lifecycle notifications refresh it, and
+the registry's change subscription does the same for runtime entries. A plugin
+capability and its lifetime remain the PluginManager's responsibility; the
+registry stores only a descriptor and the `Calibration` interface it activates.
+The calibration guide remains an external link outside the registry.
 
 Python plugins supply defaults, parameter validation, preparation and HTML
 content. The host owns the wxWidgets dialog and passes submitted parameters to

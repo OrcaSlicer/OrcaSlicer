@@ -116,6 +116,8 @@ set(lisbslic3r_sources
     ConnectedBodies.cpp
     ConnectedBodies.hpp
     ContourZ.cpp
+    CurveModel.cpp
+    CurveModel.hpp
     CustomGCode.cpp
     CustomGCode.hpp
     CutUtils.cpp
@@ -298,6 +300,8 @@ set(lisbslic3r_sources
     GCode/PreciseSeamInternal.hpp
     GCode/SmallAreaInfillFlowCompensator.cpp
     GCode/SmallAreaInfillFlowCompensator.hpp
+    GCode/SmallAreaInfillFlowCompensationModel.cpp
+    GCode/SmallAreaInfillFlowCompensationModel.hpp
     GCode/SpiralVase.cpp
     GCode/SpiralVase.hpp
     GCode/WipePathHelpers.cpp
@@ -615,6 +619,24 @@ if (SLIC3R_CAD)
             CAD/SheetMetal.hpp
             CAD/CadDocument.cpp
             CAD/CadDocument.hpp
+            CAD/CadDocumentInternal.hpp
+            CAD/CadDocumentVariables.cpp
+            CAD/CadDocumentRecipe.cpp
+            CAD/CadDocumentUndo.cpp
+            CAD/CadDocumentEdit.cpp
+            CAD/CadDocumentRecompute.cpp
+            CAD/CadDocumentApply.cpp
+            CAD/CadDocumentSketch.cpp
+            CAD/CadDocumentSwept.cpp
+            CAD/CadDocumentDressUp.cpp
+            CAD/CadDocumentHole.cpp
+            CAD/CadDocumentPattern.cpp
+            CAD/CadDocumentBodyOps.cpp
+            CAD/CadDocumentSurface.cpp
+            CAD/CadDocumentProject.cpp
+            CAD/CadDocumentDatum.cpp
+            CAD/CadDocumentMate.cpp
+            CAD/CadDocumentSheetMetal.cpp
             CAD/CadFeatureFields.hpp
             CAD/ThreadStandards.cpp
             CAD/ThreadStandards.hpp

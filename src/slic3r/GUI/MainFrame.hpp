@@ -199,6 +199,10 @@ class MainFrame : public DPIFrame
     wxMenuBar*  m_menubar{ nullptr };
     //wxMenu* publishMenu{ nullptr };
     wxMenu *    m_calib_menu{nullptr};
+    // A pending idle refresh of the Calibration menu, coalesced across registry changes.
+    void        schedule_calibration_menu_refresh();
+    bool        m_calibration_menu_refresh_pending{false};
+    bool        m_calibration_closing{false};
     bool        enable_multi_machine{ false };
 
 #if 0
@@ -512,7 +516,8 @@ public:
     // fresh dialog each time. Call while the Prepare (3D) panel is shown (menu items are gated on
     // is_view3D_shown; the speed dial ensures it first).
     void        run_calibration(const std::string& calibration_id);
-    // Rebuilds the Calibration menu after plugin calibrations load, unload, enable or disable.
+    // Rebuilds the Calibration menu after the registry gains or loses an entry, or after plugin
+    // calibrations load, unload, enable or disable.
     void        refresh_calibration_menu();
 
     //BBS
@@ -536,6 +541,9 @@ public:
     // Calibration dialogs reused across launches. The weak refs clear if wx destroys a dialog, and the
     // cache is owned by this frame, not by the registry, so it cannot outlive the frame.
     std::map<std::string, wxWeakRef<wxDialog>> m_calibration_dialogs;
+    // Keeps the Calibration menus in step with runtime registry changes; the subscription unsubscribes
+    // when this frame is destroyed.
+    CalibrationSubscription m_calibration_subscription;
 
     // BBS. Replace title bar and menu bar with top bar.
     BBLTopbar*            m_topbar{ nullptr };

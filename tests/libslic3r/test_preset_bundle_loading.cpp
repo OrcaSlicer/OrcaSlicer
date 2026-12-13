@@ -8318,6 +8318,163 @@ TEST_CASE("A saved printer preset reloads the tool layout it was saved with", "[
     CHECK(int(imex_cfg_enum<ImexToolLayout>(loaded->config, "imex_tool_layout")) == int(ImexToolLayout::RearLeft));
 }
 
+TEST_CASE("Reopening a project keeps each filament's drying settings and user preset", "[Preset][Bundle][Regression]")
+{
+    PresetBundle bundle;
+    Preset &first = add_inmemory_preset(bundle.filaments, "Plain PLA");
+    first.config.opt<ConfigOptionStrings>("filament_dev_ams_drying_ams_limitations")->values = {"0"};
+    first.config.opt<ConfigOptionFloats>("filament_dev_ams_drying_temperature")->values = {40.};
+    first.config.opt<ConfigOptionFloats>("filament_dev_ams_drying_time")->values = {6.};
+
+    Preset &second = add_inmemory_preset(bundle.filaments, "Custom PLA");
+    second.filament_id = "GFA00";
+    second.config.opt<ConfigOptionStrings>("filament_dev_ams_drying_ams_limitations")->values = {"1", "0"};
+    second.config.opt<ConfigOptionFloats>("filament_dev_ams_drying_temperature")->values = {45., 50., 55., 60.};
+    second.config.opt<ConfigOptionFloats>("filament_dev_ams_drying_time")->values = {8., 10., 12., 14.};
+    second.config.opt<ConfigOptionFloatsNullable>("filament_flow_ratio")->values = {0.97};
+    second.config.opt<ConfigOptionFloats>("pressure_advance")->values = {0.023};
+    bundle.set_num_filaments(2, "#FF0000");
+    bundle.filament_presets = {"Plain PLA", "Custom PLA"};
+
+    SECTION("The same two user presets survive repeated saves")
+    {
+        const ScopedTemporaryFile file(".config");
+        for (int cycle = 0; cycle < 3; ++cycle) {
+            CAPTURE(cycle);
+            bundle.full_config_secure().save_to_json(file.string(), "project_settings", "project", "2.5.3");
+            DynamicPrintConfig saved;
+            ConfigSubstitutionContext substitutions(ForwardCompatibilitySubstitutionRule::Disable);
+            std::map<std::string, std::string> metadata;
+            std::string reason;
+            REQUIRE(saved.load_from_json(file.string(), substitutions, true, metadata, reason) == 0);
+            Preset::normalize(saved);
+            bundle.load_config_model("sample.3mf", std::move(saved));
+            REQUIRE(bundle.filament_presets == std::vector<std::string>{"Plain PLA", "Custom PLA"});
+            CHECK(std::none_of(bundle.filaments.begin(), bundle.filaments.end(), [](const Preset &p) { return p.is_project_embedded; }));
+            CHECK_FALSE(bundle.filaments.current_is_dirty());
+            const auto project = bundle.full_config_secure();
+            CHECK(project.opt<ConfigOptionStrings>("filament_ids")->values.at(1) == "GFA00");
+            CHECK(project.opt<ConfigOptionStrings>("filament_dev_ams_drying_ams_limitations")->values ==
+                  std::vector<std::string>{"0", "1", "0"});
+            check_double_vector(project.opt<ConfigOptionFloats>("filament_dev_ams_drying_temperature")->values, {40., 45., 50., 55., 60.});
+            check_double_vector(project.opt<ConfigOptionFloats>("filament_dev_ams_drying_time")->values, {6., 8., 10., 12., 14.});
+        }
+    }
+
+    SECTION("An intentional project edit stays distinct even when the user preset exists")
+    {
+        auto project = bundle.full_config_secure();
+        project.opt<ConfigOptionFloats>("pressure_advance")->values.at(1) = 0.031;
+        bundle.load_config_model("edited.3mf", std::move(project));
+        const auto *loaded = bundle.filaments.find_preset(bundle.filament_presets.at(1), false, true);
+        REQUIRE(loaded != nullptr);
+        CHECK(loaded->is_project_embedded);
+        check_double_vector(loaded->config.opt<ConfigOptionFloats>("pressure_advance")->values, {0.031});
+        check_double_vector(loaded->config.opt<ConfigOptionFloats>("filament_dev_ams_drying_time")->values, {8., 10., 12., 14.});
+    }
+
+    SECTION("Missing or invalid counts use the installed lengths and keep a project's drying override")
+    {
+        auto project = bundle.full_config_secure();
+        const std::string counts = GENERATE("", "1,3", "1,4,1", "0,5", "1,4x", "1,18446744073709551615");
+        project.erase("filament_dev_value_count");
+        if (!counts.empty())
+            project.option<ConfigOptionStrings>("filament_dev_value_count", true)->values = {"filament_dev_ams_drying_temperature:" + counts};
+        project.opt<ConfigOptionFloats>("filament_dev_ams_drying_temperature")->values.back() = 65.;
+        bundle.load_config_model("legacy.3mf", std::move(project));
+        const auto *loaded = bundle.filaments.find_preset(bundle.filament_presets.at(1), false, true);
+        REQUIRE(loaded != nullptr);
+        CHECK(loaded->is_project_embedded);
+        check_double_vector(loaded->config.opt<ConfigOptionFloats>("filament_dev_ams_drying_temperature")->values, {45., 50., 55., 65.});
+    }
+
+    SECTION("A missing preset receives the values left after the installed preset")
+    {
+        auto project = bundle.full_config_secure();
+        project.erase("filament_dev_value_count");
+        PresetBundle receiver;
+        add_inmemory_preset(receiver.filaments, "Plain PLA").config = bundle.filaments.find_preset("Plain PLA")->config;
+        receiver.load_config_model("legacy.3mf", std::move(project));
+        const auto *loaded = receiver.filaments.find_preset(receiver.filament_presets.at(1), false, true);
+        REQUIRE(loaded != nullptr);
+        check_double_vector(loaded->config.opt<ConfigOptionFloats>("filament_dev_ams_drying_temperature")->values, {45., 50., 55., 60.});
+    }
+
+    SECTION("A legacy slot without a stored name can use its installed parent's length")
+    {
+        auto project = bundle.full_config_secure();
+        project.erase("filament_dev_value_count");
+        project.erase("filament_settings_id");
+        if (GENERATE(false, true))
+            project.option<ConfigOptionStrings>("filament_settings_id", true)->values = {"Unavailable PLA"};
+        project.option<ConfigOptionStrings>("inherits_group", true)->values = {"", "", "Custom PLA", ""};
+        project.option<ConfigOptionStrings>("different_settings_to_system", true)->values = {"", "", "filament_dev_ams_drying_temperature", ""};
+        project.opt<ConfigOptionFloats>("filament_dev_ams_drying_temperature")->values.back() = 65.;
+        bundle.load_config_model("legacy.3mf", std::move(project));
+        const auto *loaded = bundle.filaments.find_preset(bundle.filament_presets.at(1), false, true);
+        REQUIRE(loaded != nullptr);
+        check_double_vector(loaded->config.opt<ConfigOptionFloats>("filament_dev_ams_drying_temperature")->values, {45., 50., 55., 65.});
+    }
+
+    SECTION("Without local presets only an evenly divisible array can be recovered")
+    {
+        auto project = bundle.full_config_secure();
+        project.erase("filament_dev_value_count");
+        const bool even = GENERATE(false, true);
+        if (even)
+            project.opt<ConfigOptionFloats>("filament_dev_ams_drying_temperature")->values.push_back(65.);
+        PresetBundle receiver;
+        receiver.load_config_model("legacy.3mf", std::move(project));
+        const auto *loaded = receiver.filaments.find_preset(receiver.filament_presets.at(1), false, true);
+        REQUIRE(loaded != nullptr);
+        if (even)
+            check_double_vector(loaded->config.opt<ConfigOptionFloats>("filament_dev_ams_drying_temperature")->values, {55., 60., 65.});
+        else
+            check_double_vector(loaded->config.opt<ConfigOptionFloats>("filament_dev_ams_drying_temperature")->values, {45.});
+    }
+
+    SECTION("An empty drying option uses its default without moving the next filament's values")
+    {
+        Preset &plain = *bundle.filaments.find_preset("Plain PLA", false, true);
+        plain.config.opt<ConfigOptionFloats>("filament_dev_ams_drying_time")->values.clear();
+        std::vector<Preset> filaments{plain, second};
+        const bool calibration_project = GENERATE(false, true);
+        auto project = calibration_project
+            ? PresetBundle::construct_full_config(bundle.printers.get_selected_preset(), bundle.prints.get_selected_preset(),
+                                                  bundle.project_config, filaments, false, std::nullopt)
+            : bundle.full_config_secure();
+        check_double_vector(project.opt<ConfigOptionFloats>("filament_dev_ams_drying_time")->values, {0., 8., 10., 12., 14.});
+        const auto *counts = project.opt<ConfigOptionStrings>("filament_dev_value_count");
+        REQUIRE(counts != nullptr);
+        CHECK(contains_key(counts->values, "filament_dev_ams_drying_time:1,4"));
+        bundle.load_config_model("empty.3mf", std::move(project));
+        const auto *loaded = bundle.filaments.find_preset(bundle.filament_presets.at(1), false, true);
+        REQUIRE(loaded != nullptr);
+        check_double_vector(loaded->config.opt<ConfigOptionFloats>("filament_dev_ams_drying_time")->values, {8., 10., 12., 14.});
+    }
+
+    SECTION("A changed or missing user preset keeps the project's values")
+    {
+        auto project = bundle.full_config_secure();
+        PresetBundle receiver;
+        if (GENERATE(false, true)) {
+            // The installed lengths add up to the same total but imply a different boundary.
+            add_inmemory_preset(receiver.filaments, "Plain PLA").config.opt<ConfigOptionFloats>("filament_dev_ams_drying_time")->values = {6., 8.};
+            Preset &local = add_inmemory_preset(receiver.filaments, "Custom PLA");
+            local.config = second.config;
+            local.config.opt<ConfigOptionFloats>("filament_dev_ams_drying_time")->values = {10., 12., 16.};
+        }
+        receiver.load_config_model("sample.3mf", std::move(project));
+        const auto *loaded = receiver.filaments.find_preset(receiver.filament_presets.at(1), false, true);
+        REQUIRE(loaded != nullptr);
+        CHECK(loaded->is_project_embedded);
+        CHECK(loaded->filament_id == "GFA00");
+        check_double_vector(loaded->config.opt<ConfigOptionFloats>("filament_dev_ams_drying_time")->values, {8., 10., 12., 14.});
+        check_double_vector(loaded->config.opt<ConfigOptionFloatsNullable>("filament_flow_ratio")->values, {0.97});
+        check_double_vector(loaded->config.opt<ConfigOptionFloats>("pressure_advance")->values, {0.023});
+    }
+}
+
 // A project saved before a key joined filament_options_with_variant stores it once per filament,
 // while the keys that were already per variant store it once per filament variant. Loading such a
 // project gives every variant of a filament that filament's value.
@@ -9754,4 +9911,115 @@ TEST_CASE("The cloud diff force-emits a disabled override only where the cloud w
     CHECK(key_values["filament_retract_before_wipe"] == "nil");
     // An ironing override defaults to nil: an absent key stays nil, so it is not sent.
     CHECK(key_values.count("filament_ironing_flow") == 0);
+}
+
+TEST_CASE("Preset::normalize keeps a filament past the printer's nozzle count", "[Preset]")
+{
+    // Five filaments on a four-nozzle printer: a fifth filament_settings_id cut here comes back as a
+    // "(project)" preset when the project loads.
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_key_value("single_extruder_multi_material", new ConfigOptionBool(false));
+    config.set_key_value("nozzle_diameter", new ConfigOptionFloats({0.4, 0.4, 0.4, 0.4}));
+    config.set_key_value("filament_diameter", new ConfigOptionFloats({1.75, 1.75, 1.75, 1.75, 1.75}));
+    config.set_key_value("filament_settings_id", new ConfigOptionStrings({"F1", "F2", "F3", "F4", "F5"}));
+    config.set_key_value("filament_type", new ConfigOptionStrings({"PLA", "PLA", "PLA", "PLA", "PETG"}));
+
+    Preset::normalize(config);
+
+    const auto &ids = config.option<ConfigOptionStrings>("filament_settings_id")->values;
+    REQUIRE(ids.size() == 5);
+    CHECK(ids[4] == "F5");
+    REQUIRE(config.option<ConfigOptionStrings>("filament_type")->values.size() == 5);
+    CHECK(config.option<ConfigOptionStrings>("filament_type")->values[4] == "PETG");
+    CHECK(config.option<ConfigOptionFloats>("nozzle_diameter")->values.size() == 4);
+}
+
+namespace {
+// A system printer with `nozzles` tools.
+Preset &add_printer(PresetCollection &printers, const std::string &name, size_t nozzles, bool semm)
+{
+    Preset &printer   = add_inmemory_preset(printers, name);
+    printer.is_system = true;
+    printer.config.option<ConfigOptionFloats>("nozzle_diameter", true)->values.assign(nozzles, 0.4);
+    printer.config.option<ConfigOptionBool>("single_extruder_multi_material", true)->value = semm;
+    return printer;
+}
+
+// System filament presets "Test Filament 0" .. "Test Filament <count - 1>"; returns their names.
+std::vector<std::string> add_filaments(PresetBundle &bundle, size_t count)
+{
+    std::vector<std::string> names;
+    for (size_t i = 0; i < count; ++i) {
+        names.push_back("Test Filament " + std::to_string(i));
+        add_inmemory_preset(bundle.filaments, names.back()).is_system = true;
+    }
+    return names;
+}
+} // namespace
+
+TEST_CASE("A printer switch keeps a project's filaments and gives an empty one the printer's", "[Preset][Bundle]")
+{
+    struct Case { const char* name; size_t nozzles; bool semm; size_t remembered; };
+    const Case c = GENERATE(
+        Case{ "a toolchanger remembering four",         4, false, 4 },
+        Case{ "a single-nozzle multi-material printer", 1, true,  1 },
+        Case{ "a single-nozzle printer",                1, false, 1 },
+        Case{ "a toolchanger remembering eight",        4, false, 8 });
+    const bool keep_project_filaments = GENERATE(true, false);
+
+    DYNAMIC_SECTION(c.name << (keep_project_filaments ? ", project kept" : ", empty project")) {
+        AppConfig    config;
+        PresetBundle bundle;
+        const std::vector<std::string> filament_names = add_filaments(bundle, 8);
+        add_printer(bundle.printers, "Target Printer", c.nozzles, c.semm);
+        config.set_printer_setting("Target Printer", PRESET_FILAMENT_NAME, filament_names[0]);
+        for (size_t i = 1; i < c.remembered; ++i)
+            config.set_printer_setting("Target Printer", "filament_0" + std::to_string(i), filament_names[i]);
+        // Purge volumes remembered for the printer's own filaments.
+        const auto join = [](size_t n, const char *value) {
+            std::string joined;
+            for (size_t i = 0; i < n; ++i)
+                joined += (i ? "|" : "") + std::string(value);
+            return joined;
+        };
+        config.set_printer_setting("Target Printer", "flush_volumes_matrix", join(c.remembered * c.remembered * c.nozzles, "999"));
+        config.set_printer_setting("Target Printer", "flush_volumes_vector", join(2 * c.remembered, "999"));
+        config.set_printer_setting("Target Printer", "flush_multiplier", join(c.nozzles, "1"));
+
+        // The project: six filaments, the last a mix of the first two.
+        const std::vector<std::string> project_filaments(filament_names.begin(), filament_names.begin() + 6);
+        const std::vector<std::string> project_colours{ "#000000", "#000001", "#000002", "#000003", "#000004", "#000005" };
+        bundle.filament_presets = project_filaments;
+        bundle.project_config.option<ConfigOptionStrings>("filament_colour", true)->values       = project_colours;
+        bundle.project_config.option<ConfigOptionStrings>("filament_multi_colour", true)->values = project_colours;
+        bundle.project_config.option<ConfigOptionBools>("filament_is_mixed", true)->values       = { 0, 0, 0, 0, 0, 1 };
+        bundle.project_config.option<ConfigOptionStrings>("filament_mixed_components", true)->values = { "", "", "", "", "", "1,2" };
+        std::vector<double> project_matrix(6 * 6);
+        for (size_t i = 0; i < project_matrix.size(); ++i)
+            project_matrix[i] = i / 6 == i % 6 ? 0. : double(100 + i);
+        bundle.project_config.option<ConfigOptionFloats>("flush_volumes_matrix", true)->values = project_matrix;
+        bundle.project_config.option<ConfigOptionFloats>("flush_volumes_vector", true)->values = std::vector<double>(12, 70.);
+        bundle.project_config.option<ConfigOptionFloats>("flush_multiplier", true)->values     = { 1. };
+
+        bundle.printers.select_preset_by_name("Target Printer", true);
+        bundle.update_selections(config, keep_project_filaments);
+
+        const auto &colours = bundle.project_config.option<ConfigOptionStrings>("filament_colour")->values;
+        if (keep_project_filaments) {
+            CHECK(bundle.filament_presets == project_filaments);
+            CHECK(colours == project_colours);
+            CHECK(bundle.project_config.option<ConfigOptionStrings>("filament_multi_colour")->values == project_colours);
+            REQUIRE(bundle.project_config.option<ConfigOptionBools>("filament_is_mixed")->values.size() == 6);
+            CHECK(bundle.project_config.option<ConfigOptionBools>("filament_is_mixed")->values[5]);
+            CHECK(bundle.project_config.option<ConfigOptionStrings>("filament_mixed_components")->values[5] == "1,2");
+            CHECK(bundle.project_config.option<ConfigOptionInts>("filament_map")->values.size() == 6);
+            const auto &matrix = bundle.project_config.option<ConfigOptionFloats>("flush_volumes_matrix")->values;
+            REQUIRE(matrix.size() == 36 * c.nozzles);
+            CHECK(std::vector<double>(matrix.begin(), matrix.begin() + 36) == project_matrix);
+            CHECK(bundle.project_config.option<ConfigOptionFloats>("flush_volumes_vector")->values == std::vector<double>(12, 70.));
+        } else {
+            CHECK(bundle.filament_presets == std::vector<std::string>(filament_names.begin(), filament_names.begin() + c.remembered));
+            CHECK(colours.size() == c.remembered);
+        }
+    }
 }

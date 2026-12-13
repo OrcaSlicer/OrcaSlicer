@@ -7,7 +7,9 @@
 
 #include "libslic3r/PrintConfig.hpp"
 
+#include <algorithm>
 #include <cstddef>
+#include <functional>
 #include <initializer_list>
 #include <libslic3r/calib.hpp>
 #include <memory>
@@ -25,12 +27,14 @@ using Slic3r::CalibParamsError;
 using Slic3r::DynamicPrintConfig;
 using Slic3r::GUI::Calibration;
 using Slic3r::GUI::CalibrationEntry;
+using Slic3r::GUI::CalibrationEntryHandle;
 using Slic3r::GUI::CalibrationHostedPage;
 using Slic3r::GUI::CalibrationRegistry;
 using Slic3r::GUI::CalibrationSession;
 using Slic3r::GUI::CalibrationSessionHost;
 using Slic3r::GUI::CalibrationSessionLifetime;
 using Slic3r::GUI::CalibrationSessionTarget;
+using Slic3r::GUI::CalibrationSubscription;
 using Slic3r::GUI::activate_calibration_session;
 using Slic3r::GUI::calibration_default_params;
 using Slic3r::GUI::check_calibration_params;
@@ -48,7 +52,12 @@ public:
 
     std::string id() const override { return m_id; }
     std::string provider() const override { return m_provider; }
-    bool supports_mode(CalibMode) const override { return false; }
+    bool supports_mode(CalibMode) const override
+    {
+        if (m_on_supports_mode)
+            m_on_supports_mode();
+        return m_supports_mode;
+    }
     Calib_Params default_params(CalibMode, const DynamicPrintConfig&, bool) const override { return Calib_Params{}; }
     CalibParamsError check(const Calib_Params&, const DynamicPrintConfig&) const override { return CalibParamsError::None; }
     Slic3r::GUI::CalibrationPrepareOutcome prepare(Slic3r::GUI::Plater&, const Calib_Params&,
@@ -58,9 +67,14 @@ public:
                  wxWeakRef<wxDialog>*) const override
     { return false; }
 
+    void set_supports_mode(bool value) { m_supports_mode = value; }
+    void set_on_supports_mode(std::function<void()> callback) { m_on_supports_mode = std::move(callback); }
+
 private:
-    std::string m_id;
-    std::string m_provider;
+    std::string           m_id;
+    std::string           m_provider;
+    bool                  m_supports_mode{false};
+    std::function<void()> m_on_supports_mode;
 };
 
 // A valid wizard descriptor with the given identity, borrowed from the built-in table so the registry
@@ -68,11 +82,35 @@ private:
 // the registry now requires.
 CalibrationEntry test_entry(std::string id)
 {
-    CalibrationEntry entry = Slic3r::GUI::calibration_registry().entries().front();
+    CalibrationEntry entry = *Slic3r::GUI::calibration_registry().entries().front();
     entry.id               = std::move(id);
     entry.calibration      = std::make_shared<TestCalibration>(entry.id, entry.provider);
     return entry;
 }
+
+std::vector<std::string> entry_ids(const CalibrationRegistry& registry)
+{
+    const std::vector<CalibrationEntryHandle> entries = registry.entries();
+    std::vector<std::string>                  ids;
+    ids.reserve(entries.size());
+    for (const CalibrationEntryHandle& entry : entries)
+        ids.push_back(entry->id);
+    return ids;
+}
+
+// Removes a registration from the shared registry even when a check fails.
+class ScopedRegistryEntry
+{
+public:
+    ScopedRegistryEntry(CalibrationRegistry& registry, std::string id) : m_registry(registry), m_id(std::move(id)) {}
+    ~ScopedRegistryEntry() { m_registry.remove(m_id); }
+    ScopedRegistryEntry(const ScopedRegistryEntry&)            = delete;
+    ScopedRegistryEntry& operator=(const ScopedRegistryEntry&) = delete;
+
+private:
+    CalibrationRegistry& m_registry;
+    std::string          m_id;
+};
 
 } // namespace
 
@@ -83,7 +121,7 @@ TEST_CASE("The calibration registry refuses a duplicate id without replacing the
     CHECK_FALSE(registry.add(test_entry("orca.calibration.test")));
 
     REQUIRE(registry.entries().size() == 1);
-    CHECK(registry.entries().front().id == "orca.calibration.test");
+    CHECK(registry.entries().front()->id == "orca.calibration.test");
 }
 
 TEST_CASE("The calibration registry accepts a new calibration with a unique id", "[CalibrationRegistry]")
@@ -93,11 +131,264 @@ TEST_CASE("The calibration registry accepts a new calibration with a unique id",
     REQUIRE(registry.add(test_entry("orca.calibration.other")));
 
     REQUIRE(registry.entries().size() == 2);
-    const CalibrationEntry* custom = registry.find("orca.calibration.custom");
+    const CalibrationEntryHandle custom = registry.find("orca.calibration.custom");
     REQUIRE(custom != nullptr);
     CHECK(custom->id == "orca.calibration.custom");
     CHECK(registry.find("orca.calibration.other") != nullptr);
     CHECK(registry.find("orca.calibration.unknown") == nullptr);
+}
+
+TEST_CASE("The calibration registry removes an entry by stable id", "[CalibrationRegistry]")
+{
+    CalibrationRegistry registry;
+    REQUIRE(registry.add(test_entry("orca.calibration.first")));
+    REQUIRE(registry.add(test_entry("orca.calibration.second")));
+
+    CHECK(registry.remove("orca.calibration.first"));
+    CHECK(registry.find("orca.calibration.first") == nullptr);
+    CHECK(registry.find("orca.calibration.second") != nullptr);
+    REQUIRE(registry.entries().size() == 1);
+    CHECK(registry.entries().front()->id == "orca.calibration.second");
+
+    CHECK_FALSE(registry.remove("orca.calibration.first"));
+    CHECK_FALSE(registry.remove("orca.calibration.unknown"));
+    CHECK(registry.entries().size() == 1);
+}
+
+TEST_CASE("The calibration registry keeps an entry handle stable while other entries change", "[CalibrationRegistry]")
+{
+    CalibrationRegistry registry;
+    REQUIRE(registry.add(test_entry("orca.calibration.first")));
+    const CalibrationEntryHandle first = registry.find("orca.calibration.first");
+    REQUIRE(first != nullptr);
+
+    for (int i = 0; i < 16; ++i)
+        REQUIRE(registry.add(test_entry("orca.calibration.filler." + std::to_string(i))));
+    CHECK(registry.find("orca.calibration.first") == first);
+    CHECK(first->id == "orca.calibration.first");
+
+    REQUIRE(registry.add(test_entry("orca.calibration.last")));
+    const CalibrationEntryHandle last = registry.find("orca.calibration.last");
+    REQUIRE(last != nullptr);
+    CHECK(registry.remove("orca.calibration.filler.8"));
+    CHECK(registry.find("orca.calibration.first") == first);
+    CHECK(registry.find("orca.calibration.last") == last);
+    CHECK(first->id == "orca.calibration.first");
+    CHECK(last->id == "orca.calibration.last");
+}
+
+TEST_CASE("A removed calibration entry stays alive through a retained session", "[CalibrationRegistry]")
+{
+    CalibrationRegistry&     registry = Slic3r::GUI::calibration_registry();
+    const std::string        id       = "orca.calibration.test.session";
+    const ScopedRegistryEntry cleanup(registry, id);
+
+    REQUIRE(registry.add(test_entry(id)));
+    const std::optional<CalibrationSession> session = find_calibration_session(id);
+    REQUIRE(session.has_value());
+    REQUIRE(session->entry != nullptr);
+
+    REQUIRE(registry.remove(id));
+    CHECK(registry.find(id) == nullptr);
+    CHECK_FALSE(find_calibration_session(id).has_value());
+
+    // The retained session still owns the entry and its calibration object.
+    REQUIRE(session->entry != nullptr);
+    CHECK(session->entry->id == id);
+    REQUIRE(session->entry->calibration != nullptr);
+    CHECK(session->entry->calibration->id() == std::string_view(id));
+
+    int                  activations = 0;
+    CalibrationSessionHost host;
+    host.activate_dialog = [&activations](const CalibrationSession& retained) {
+        ++activations;
+        return retained.entry != nullptr;
+    };
+    CHECK(host.activate_dialog(*session));
+    CHECK(activations == 1);
+}
+
+TEST_CASE("A calibration held for dispatch survives its entry's removal", "[CalibrationRegistry]")
+{
+    CalibrationRegistry registry;
+    const std::string   id = "orca.calibration.test.dispatch";
+
+    auto calibration = std::make_shared<TestCalibration>(id, "orca");
+    calibration->set_supports_mode(true);
+    calibration->set_on_supports_mode([&registry, &id] { registry.remove(id); });
+
+    CalibrationEntry entry = test_entry(id);
+    entry.calibration      = calibration;
+    REQUIRE(registry.add(std::move(entry)));
+
+    // This is the owner a dispatch holds while it calls into the calibration.
+    const std::shared_ptr<const Calibration> held = calibration;
+    calibration.reset();
+
+    CHECK(held->supports_mode(CalibMode::Calib_Temp_Tower));
+    CHECK(registry.find(id) == nullptr);
+    CHECK(held->id() == std::string_view(id));
+}
+
+TEST_CASE("A mode lookup survives an entry removing itself from its predicate", "[CalibrationRegistry]")
+{
+    CalibrationRegistry registry;
+    const std::string   id = "orca.calibration.test.reentrant";
+
+    auto calibration = std::make_shared<TestCalibration>(id, "orca");
+    calibration->set_supports_mode(true);
+    calibration->set_on_supports_mode([&registry, &id] { registry.remove(id); });
+
+    CalibrationEntry entry = test_entry(id);
+    entry.calibration      = calibration;
+    REQUIRE(registry.add(std::move(entry)));
+
+    CHECK(registry.find(CalibMode::Calib_Temp_Tower) == nullptr);
+    CHECK(registry.find(id) == nullptr);
+}
+
+TEST_CASE("A calibration entry snapshot survives reentrant removal", "[CalibrationRegistry]")
+{
+    CalibrationRegistry registry;
+    REQUIRE(registry.add(test_entry("orca.calibration.first")));
+    REQUIRE(registry.add(test_entry("orca.calibration.second")));
+
+    const std::vector<CalibrationEntryHandle> snapshot = registry.entries();
+    REQUIRE(snapshot.size() == 2);
+
+    REQUIRE(registry.remove("orca.calibration.first"));
+    REQUIRE(snapshot[0] != nullptr);
+    CHECK(snapshot[0]->id == "orca.calibration.first");
+    CHECK(snapshot[1]->id == "orca.calibration.second");
+    CHECK(registry.entries().size() == 1);
+}
+
+TEST_CASE("The calibration registry owns a runtime entry's metadata", "[CalibrationRegistry]")
+{
+    CalibrationRegistry registry;
+
+    std::string label   = "Custom calibration";
+    std::string tooltip = "Custom tooltip";
+    std::string submenu = "Custom group";
+
+    CalibrationEntry entry = test_entry("orca.calibration.custom");
+    entry.menu_label       = label;
+    entry.tooltip          = tooltip;
+    entry.submenu          = submenu;
+    REQUIRE(registry.add(std::move(entry)));
+
+    label.assign("changed");
+    tooltip.assign("changed");
+    submenu.assign("changed");
+
+    const CalibrationEntryHandle stored = registry.find("orca.calibration.custom");
+    REQUIRE(stored != nullptr);
+    CHECK(stored->menu_label == "Custom calibration");
+    CHECK(stored->tooltip == "Custom tooltip");
+    CHECK(stored->submenu == "Custom group");
+}
+
+TEST_CASE("The calibration registry notifies subscribers only when an entry changes", "[CalibrationRegistry]")
+{
+    CalibrationRegistry registry;
+    int                changes = 0;
+    const CalibrationSubscription subscription = registry.subscribe([&changes] { ++changes; });
+
+    REQUIRE(registry.add(test_entry("orca.calibration.watched")));
+    CHECK(changes == 1);
+
+    CHECK_FALSE(registry.add(test_entry("orca.calibration.watched")));
+    CHECK(changes == 1);
+
+    CHECK_FALSE(registry.remove("orca.calibration.unknown"));
+    CHECK(changes == 1);
+
+    CHECK(registry.remove("orca.calibration.watched"));
+    CHECK(changes == 2);
+}
+
+TEST_CASE("A calibration subscriber may remove an entry while being notified", "[CalibrationRegistry]")
+{
+    CalibrationRegistry registry;
+    int                changes = 0;
+    const CalibrationSubscription subscription = registry.subscribe([&] {
+        ++changes;
+        registry.remove("orca.calibration.first");
+    });
+
+    REQUIRE(registry.add(test_entry("orca.calibration.first")));
+    REQUIRE(registry.add(test_entry("orca.calibration.second")));
+    CHECK(changes == 3);
+    CHECK(registry.find("orca.calibration.first") == nullptr);
+    CHECK(registry.find("orca.calibration.second") != nullptr);
+}
+
+TEST_CASE("A destroyed calibration subscription stops receiving changes", "[CalibrationRegistry]")
+{
+    CalibrationRegistry registry;
+    int                changes = 0;
+    {
+        const CalibrationSubscription subscription = registry.subscribe([&changes] { ++changes; });
+        REQUIRE(registry.add(test_entry("orca.calibration.watched")));
+        CHECK(changes == 1);
+    }
+
+    REQUIRE(registry.add(test_entry("orca.calibration.other")));
+    CHECK(changes == 1);
+}
+
+TEST_CASE("A calibration subscription is safe to destroy after its registry", "[CalibrationRegistry]")
+{
+    CalibrationSubscription subscription;
+    {
+        CalibrationRegistry registry;
+        subscription = registry.subscribe([] {});
+    }
+    SUCCEED("the registry is gone and the subscription is destroyed afterwards");
+}
+
+TEST_CASE("A calibration subscriber may unsubscribe while it is being notified", "[CalibrationRegistry]")
+{
+    CalibrationRegistry     registry;
+    int                     changes = 0;
+    CalibrationSubscription subscription;
+    subscription = registry.subscribe([&] {
+        ++changes;
+        subscription = CalibrationSubscription{};
+    });
+
+    REQUIRE(registry.add(test_entry("orca.calibration.watched")));
+    CHECK(changes == 1);
+
+    REQUIRE(registry.add(test_entry("orca.calibration.other")));
+    CHECK(changes == 1);
+}
+
+TEST_CASE("Adding and removing a dynamic calibration leaves the built-ins unchanged", "[CalibrationRegistry]")
+{
+    CalibrationRegistry&     registry = Slic3r::GUI::calibration_registry();
+    const std::vector<std::string> before = entry_ids(registry);
+
+    const ScopedRegistryEntry cleanup(registry, "orca.calibration.test.dynamic");
+    CalibrationEntry          dynamic_entry = test_entry("orca.calibration.test.dynamic");
+    REQUIRE(registry.add(std::move(dynamic_entry)));
+
+    const std::vector<std::string> after = entry_ids(registry);
+    REQUIRE(after.size() == before.size() + 1);
+    CHECK(std::equal(before.begin(), before.end(), after.begin()));
+    CHECK(after.back() == "orca.calibration.test.dynamic");
+    CHECK(registry.find("orca.calibration.temperature") != nullptr);
+}
+
+TEST_CASE("The calibration registry refuses a duplicate built-in id without changing the original", "[CalibrationRegistry]")
+{
+    CalibrationRegistry&    registry    = Slic3r::GUI::calibration_registry();
+    const CalibrationEntryHandle temperature = registry.find("orca.calibration.temperature");
+    REQUIRE(temperature != nullptr);
+
+    CalibrationEntry duplicate = *temperature;
+    CHECK_FALSE(registry.add(std::move(duplicate)));
+    CHECK(registry.find("orca.calibration.temperature") == temperature);
 }
 
 TEST_CASE("Pressure advance calibration accepts fine ranges through the shared interface", "[CalibrationRegistry]")
@@ -109,7 +400,7 @@ TEST_CASE("Pressure advance calibration accepts fine ranges through the shared i
         params.start = 0.0;
         params.end   = 1.0;
         params.step  = 0.001;
-        const Calibration* calibration = find_calibration(mode);
+        const std::shared_ptr<const Calibration> calibration = find_calibration(mode);
         REQUIRE(calibration != nullptr);
         CHECK(calibration->check(params, printer) == CalibParamsError::None);
         CHECK(check_calibration_params(params, printer) == CalibParamsError::None);
@@ -142,7 +433,7 @@ TEST_CASE("A desktop calibration entry needs its object, not a mandatory dialog 
 
     REQUIRE(registry.add(entry));
     REQUIRE(registry.entries().size() == 1);
-    CHECK(registry.entries().front().calibration != nullptr);
+    CHECK(registry.entries().front()->calibration != nullptr);
 }
 
 TEST_CASE("The built-in calibration registry identifies the nine menu wizards by stable ids", "[CalibrationRegistry]")
@@ -164,22 +455,24 @@ TEST_CASE("The built-in calibration registry identifies the nine menu wizards by
         {CalibrationSessionLifetime::Cached, "orca.calibration.vfa"},
     };
 
-    const CalibrationRegistry& registry = Slic3r::GUI::calibration_registry();
-    REQUIRE(registry.entries().size() == 11);
+    const CalibrationRegistry&                registry = Slic3r::GUI::calibration_registry();
+    const std::vector<CalibrationEntryHandle> entries  = registry.entries();
+    REQUIRE(entries.size() == 11);
 
     // The desktop wizards come first, in menu order, as the top bar and native menu populate them.
-    size_t index = 0;
+    auto entry_it = entries.begin();
     for (const Expected& item : expected) {
         INFO(item.id);
-        REQUIRE(index < registry.entries().size());
-        const CalibrationEntry& entry = registry.entries()[index++];
+        REQUIRE(entry_it != entries.end());
+        const CalibrationEntryHandle& handle = *entry_it++;
+        const CalibrationEntry&       entry  = *handle;
         CHECK(entry.id == item.id);
         CHECK(entry.provider == "orca");
         CHECK(entry.id.rfind("orca.calibration.", 0) == 0);
         CHECK_FALSE(entry.hosted_page.has_value());
         CHECK(entry.lifetime == item.lifetime);
         CHECK(entry.create_dialog != nullptr);
-        CHECK(registry.find(item.id) == &entry);
+        CHECK(registry.find(item.id) == handle);
 
         const std::optional<CalibrationSession> session = find_calibration_session(item.id);
         REQUIRE(session.has_value());
@@ -187,11 +480,10 @@ TEST_CASE("The built-in calibration registry identifies the nine menu wizards by
         REQUIRE(session->entry != nullptr);
         CHECK(session->entry->id == item.id);
     }
-    CHECK(index == 9);
 
     // The hosted printer pages follow the desktop wizards.
-    for (; index < registry.entries().size(); ++index)
-        CHECK(registry.entries()[index].hosted_page.has_value());
+    for (; entry_it != entries.end(); ++entry_it)
+        CHECK((*entry_it)->hosted_page.has_value());
 
     // The calibration guide is an external link, not a calibration session.
     CHECK(registry.find("orca.calibration.guide") == nullptr);
@@ -199,8 +491,8 @@ TEST_CASE("The built-in calibration registry identifies the nine menu wizards by
 
 TEST_CASE("The built-in calibration registry exposes the hosted printer wizard pages in panel order", "[CalibrationRegistry]")
 {
-    const CalibrationRegistry& registry               = Slic3r::GUI::calibration_registry();
-    const std::vector<const CalibrationEntry*> hosted = registry.hosted_pages();
+    const CalibrationRegistry&                registry = Slic3r::GUI::calibration_registry();
+    const std::vector<CalibrationEntryHandle> hosted   = registry.hosted_pages();
     REQUIRE(hosted.size() == 2);
 
     REQUIRE(hosted[0]->id == "orca.calibration.printer.pressure_advance");
@@ -208,14 +500,14 @@ TEST_CASE("The built-in calibration registry exposes the hosted printer wizard p
     REQUIRE(hosted[0]->hosted_page.has_value());
     CHECK(*hosted[0]->hosted_page == CalibrationHostedPage::PressureAdvance);
     CHECK(hosted[0]->create_dialog == nullptr);
-    CHECK(hosted[0]->menu_label == nullptr);
+    CHECK(hosted[0]->menu_label.empty());
 
     CHECK(hosted[1]->id == "orca.calibration.printer.flow_rate");
     CHECK(hosted[1]->provider == "orca");
     REQUIRE(hosted[1]->hosted_page.has_value());
     CHECK(*hosted[1]->hosted_page == CalibrationHostedPage::FlowRate);
     CHECK(hosted[1]->create_dialog == nullptr);
-    CHECK(hosted[1]->menu_label == nullptr);
+    CHECK(hosted[1]->menu_label.empty());
 
     CHECK(registry.find("orca.calibration.printer.pressure_advance") == hosted[0]);
     CHECK(registry.find("orca.calibration.printer.flow_rate") == hosted[1]);
@@ -243,15 +535,15 @@ TEST_CASE("Each built-in desktop calibration exposes one object with the entry's
     const CalibrationRegistry& registry = Slic3r::GUI::calibration_registry();
     for (const Expected& item : expected) {
         INFO(item.id);
-        const CalibrationEntry* entry = registry.find(item.id);
+        const CalibrationEntryHandle entry = registry.find(item.id);
         REQUIRE(entry != nullptr);
         REQUIRE(entry->calibration != nullptr);
         CHECK(entry->calibration->id() == item.id);
         CHECK(entry->calibration->provider() == entry->provider);
         CHECK(entry->calibration->provider() == "orca");
         CHECK(entry->calibration->supports_mode(item.mode));
-        CHECK(find_calibration(item.id) == entry->calibration.get());
-        CHECK(find_calibration(item.mode) == entry->calibration.get());
+        CHECK(find_calibration(item.id) == entry->calibration);
+        CHECK(find_calibration(item.mode) == entry->calibration);
     }
 
     CHECK(find_calibration("orca.calibration.unknown") == nullptr);
@@ -260,7 +552,7 @@ TEST_CASE("Each built-in desktop calibration exposes one object with the entry's
 
 TEST_CASE("The pressure advance calibration owns its three modes only", "[CalibrationRegistry]")
 {
-    const Calibration* calibration = find_calibration("orca.calibration.pressure_advance");
+    const std::shared_ptr<const Calibration> calibration = find_calibration("orca.calibration.pressure_advance");
     REQUIRE(calibration != nullptr);
     CHECK(calibration->supports_mode(CalibMode::Calib_PA_Tower));
     CHECK(calibration->supports_mode(CalibMode::Calib_PA_Line));

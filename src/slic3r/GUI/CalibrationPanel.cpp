@@ -533,12 +533,12 @@ void CalibrationPanel::init_tabpanel() {
 
     // The printer-connected wizards are persistent panel pages. The registry names and orders them;
     // this panel maps each hosted target to the wizard page it has always hosted.
-    const std::vector<const CalibrationEntry*> hosted_pages = calibration_registry().hosted_pages();
+    const std::vector<CalibrationEntryHandle> hosted_pages = calibration_registry().hosted_pages();
     wxASSERT(hosted_pages.size() == CALI_MODE_COUNT);
     for (int i = 0; i < (int)CALI_MODE_COUNT; i++) {
         wxASSERT(i < (int)hosted_pages.size());
-        const CalibrationEntry* entry = i < (int)hosted_pages.size() ? hosted_pages[i] : nullptr;
-        CalibrationWizard* page       = nullptr;
+        const CalibrationEntryHandle entry = i < (int)hosted_pages.size() ? hosted_pages[i] : nullptr;
+        CalibrationWizard*         page    = nullptr;
         if (entry != nullptr && entry->hosted_page.has_value())
             page = make_hosted_calibration_page(*entry->hosted_page, m_tabpanel);
         m_cali_panels[i] = page;
@@ -575,15 +575,15 @@ bool CalibrationPanel::select_hosted_page_index(int index)
 
 void CalibrationPanel::on_calibration_page_requested(wxCommandEvent& event)
 {
-    const int index                                   = event.GetId();
-    const std::vector<const CalibrationEntry*> hosted = calibration_registry().hosted_pages();
+    const int                                 index  = event.GetId();
+    const std::vector<CalibrationEntryHandle> hosted = calibration_registry().hosted_pages();
     if (index < 0 || index >= int(CALI_MODE_COUNT) || size_t(index) >= hosted.size() || !hosted[index]->hosted_page.has_value()) {
         select_hosted_page_index(index);
         return;
     }
 
-    const CalibrationEntry* requested = hosted[index];
-    CalibrationSessionHost host;
+    const CalibrationEntryHandle requested = hosted[index];
+    CalibrationSessionHost       host;
     host.activate_page = [this, index, requested](const CalibrationSession& session) {
         if (session.entry != requested)
             return false;
@@ -598,7 +598,7 @@ bool CalibrationPanel::activate_hosted_page(const CalibrationSession& session)
     if (session.target != CalibrationSessionTarget::HostedPage || session.entry == nullptr || m_tabpanel == nullptr)
         return false;
 
-    const std::vector<const CalibrationEntry*> hosted = calibration_registry().hosted_pages();
+    const std::vector<CalibrationEntryHandle> hosted = calibration_registry().hosted_pages();
     for (size_t i = 0; i < hosted.size() && i < size_t(CALI_MODE_COUNT); ++i) {
         if (hosted[i] == session.entry)
             return select_hosted_page_index(int(i));

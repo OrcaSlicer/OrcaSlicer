@@ -418,7 +418,11 @@ static wxIcon main_frame_icon(GUI_App::EAppMode app_mode)
 
 wxDEFINE_EVENT(EVT_SYNC_CLOUD_PRESET,     SimpleEvent);
 
-MainFrame::~MainFrame() = default;
+MainFrame::~MainFrame()
+{
+    m_calibration_closing = true;
+    m_calibration_subscription = CalibrationSubscription{};
+}
 
 MainFrame::MainFrame() :
 DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_STYLE, "mainframe")
@@ -2967,6 +2971,10 @@ void MainFrame::on_sys_color_changed()
         tab->sys_color_changed();
     wxGetApp().plate_tab->sys_color_changed();
 
+#ifndef __APPLE__
+    m_topbar->sys_color_changed();
+#endif
+
     MenuFactory::sys_color_changed(m_menubar);
 
     WebView::RecreateAll();
@@ -3218,31 +3226,31 @@ namespace {
 // The calibration guide is an external link, not a calibration session, so it stays last.
 void append_calibration_menu_items(wxMenu* menu, MainFrame* frame, bool native_menubar)
 {
-    const auto can_run        = [frame]() { return frame->plater()->is_view3D_shown(); };
-    wxMenu* target            = menu;
-    const char* submenu_label = nullptr;
-    for (const CalibrationEntry& entry : calibration_registry().entries()) {
+    const auto  can_run = [frame]() { return frame->plater()->is_view3D_shown(); };
+    wxMenu*     target  = menu;
+    std::string submenu_label;
+    for (const CalibrationEntryHandle& entry : calibration_registry().entries()) {
         // Hosted printer wizards are CalibrationPanel pages, never menu items.
-        if (entry.hosted_page.has_value())
+        if (entry->hosted_page.has_value())
             continue;
-        if (entry.submenu != nullptr) {
-            if (submenu_label == nullptr || std::strcmp(submenu_label, entry.submenu) != 0) {
+        if (!entry->submenu.empty()) {
+            if (submenu_label != entry->submenu) {
                 wxMenu* submenu = new wxMenu();
-                menu->AppendSubMenu(submenu, _L(entry.submenu));
+                menu->AppendSubMenu(submenu, _L(entry->submenu));
                 target        = submenu;
-                submenu_label = entry.submenu;
+                submenu_label = entry->submenu;
             }
         } else {
-            target        = menu;
-            submenu_label = nullptr;
+            target = menu;
+            submenu_label.clear();
         }
 
-        const char* tooltip = (native_menubar && entry.menubar_tooltip != nullptr) ? entry.menubar_tooltip : entry.tooltip;
-        if (tooltip == nullptr)
-            tooltip = entry.menu_label;
+        const std::string& tooltip =
+            (native_menubar && !entry->menubar_tooltip.empty()) ? entry->menubar_tooltip : entry->tooltip;
+        const std::string& shown_tooltip = tooltip.empty() ? entry->menu_label : tooltip;
         append_menu_item(
-            target, wxID_ANY, _L(entry.menu_label), _L(tooltip),
-            [frame, id = entry.id](wxCommandEvent&) { frame->run_calibration(id); }, "", nullptr, can_run, frame);
+            target, wxID_ANY, _L(entry->menu_label), _L(shown_tooltip),
+            [frame, id = entry->id](wxCommandEvent&) { frame->run_calibration(id); }, "", nullptr, can_run, frame);
     }
 
     const std::vector<PluginCalibrationEntry> plugin_entries = list_plugin_calibrations();
@@ -3263,9 +3271,9 @@ void append_calibration_menu_items(wxMenu* menu, MainFrame* frame, bool native_m
         nullptr, can_run, frame);
 }
 
-// Rebuilds the platform's Calibration menu from the built-in registry and the currently enabled plugin
-// calibrations. Plugin load, unload, enable and disable all call this, so the menu never keeps an entry
-// for a capability that is gone.
+// Rebuilds the platform's Calibration menu from the registry and the currently enabled plugin
+// calibrations, so a runtime registration or removal and a plugin load, unload, enable or disable are
+// all reflected without restarting the application.
 void rebuild_calibration_menu(wxMenu* menu, MainFrame* frame, bool native_menubar)
 {
     while (menu->GetMenuItemCount() > 0)
@@ -3275,8 +3283,26 @@ void rebuild_calibration_menu(wxMenu* menu, MainFrame* frame, bool native_menuba
 
 } // namespace
 
+void MainFrame::schedule_calibration_menu_refresh()
+{
+    if (m_calibration_menu_refresh_pending || m_calibration_closing)
+        return;
+    m_calibration_menu_refresh_pending = true;
+    // A registration or removal can arrive from a Calibration menu handler. Destroying and rebuilding
+    // the menu inside its own event dispatch is unsafe, so coalesce changes into one idle refresh. The
+    // pending event is dropped with this handler if the frame is destroyed first; the closing flag
+    // covers destruction that is already under way.
+    CallAfter([this] {
+        m_calibration_menu_refresh_pending = false;
+        if (!m_calibration_closing)
+            refresh_calibration_menu();
+    });
+}
+
 void MainFrame::refresh_calibration_menu()
 {
+    if (m_calibration_closing)
+        return;
     if (m_topbar != nullptr) {
         if (wxMenu* menu = m_topbar->GetCalibMenu()) {
             rebuild_calibration_menu(menu, this, false);
@@ -4071,6 +4097,9 @@ void MainFrame::init_menubar_as_editor()
         }, wxID_EXIT);
     }
 #endif // __APPLE__
+    // Keep the Calibration menu in step with runtime registrations and removals.
+    m_calibration_subscription = calibration_registry().subscribe([this] { schedule_calibration_menu_refresh(); });
+
     bind_code_editor_menu_rule();
 }
 

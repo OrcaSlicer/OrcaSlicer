@@ -1604,7 +1604,7 @@ void register_plate_tools(CommandCatalog& catalog)
                     params.pass      = method == "pass2" || method == "yolo_perfectionist" ? 2 : 1;
                     params.pattern   = arg_string(args, "top_surface_pattern") == "monotonic" ? ipMonotonic : ipArchimedeanChords;
                 }
-                if (const Calibration* calibration = find_calibration(params.mode))
+                if (const std::shared_ptr<const Calibration> calibration = find_calibration(params.mode))
                     calibration->prepare(plater, params, Ops::Prompts::Skip);
 
                 json presets_changed = json::object();
