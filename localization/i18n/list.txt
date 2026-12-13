@@ -357,6 +357,7 @@ src/slic3r/GUI/CAD/DesignQuotes.cpp
 src/slic3r/GUI/KeyChord.cpp
 src/slic3r/GUI/Shortcuts.cpp
 src/libslic3r/CAD/CadDocument.cpp
+src/libslic3r/CAD/PrintNotes.cpp
 src/libslic3r/CAD/CadDocumentApply.cpp
 src/libslic3r/CAD/CadDocumentBodyOps.cpp
 src/libslic3r/CAD/CadDocumentDatum.cpp

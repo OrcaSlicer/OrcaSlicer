@@ -19220,7 +19220,7 @@
   },
   {
    "completion": "immediate",
-   "description": "How a body would print: height, footprint, bed contact, overhang area and the largest overhang levels. Measured on the display mesh where the body is placed (body_place), with Z up; the model is not changed. A face leaning more than overhang_angle from vertical overhangs; a flat face at the lowest z is bed contact instead. rotate tries an orientation first. overhang_levels lists up to six, largest first, z above the lowest point and min/max in world x, y. Reply: body, height_mm, footprint_mm, bed_contact_mm2, overhang_mm2, overhang_pct, overhang_angle, overhang_levels, solids, warnings.",
+   "description": "How a body would print: height, footprint, bed contact, overhang area and the largest overhang levels. Measured on the display mesh where the body is placed (body_place), with Z up; the model is not changed. A face leaning more than overhang_angle from vertical overhangs; a flat face at the lowest z is bed contact instead. rotate tries an orientation first. overhang_levels lists up to six, largest first, z above the lowest point and min/max in world x, y. Reply: body, height_mm, footprint_mm, bed_contact_mm2, overhang_mm2, overhang_pct, overhang_angle, overhang_levels, solids, warnings, notes. notes lists what would print badly, each {kind, severity (warning or suggestion), text} and at (a point on the body) where it has a place: long or unsupported roofs, horizontal holes, thin walls, knife edges, sharp corners, warping, bed adhesion, floating parts, thin text, tight fits with other bodies and a part larger than the build volume, judged with the line width, elephant foot compensation and build volume of the presets in force. show true also pins the notes on the body in the Design tab (the body as it lies: rotate and overhang_angle apply to the reply only), show false closes them.",
    "destructive": false,
    "examples": [
     {
@@ -19274,6 +19274,11 @@
        "array",
        "null"
       ]
+     },
+     "show": {
+      "default": false,
+      "description": "true pins the notes on the body in the Design tab, false closes them",
+      "type": "boolean"
      }
     },
     "type": "object"

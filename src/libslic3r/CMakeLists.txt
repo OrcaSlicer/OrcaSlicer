@@ -604,6 +604,7 @@ if (SLIC3R_CAD)
             CAD/Quotes.cpp
             CAD/Quotes.hpp
             CAD/PrintCheck.cpp
+            CAD/PrintNotes.cpp
             CAD/PrintCheck.hpp
             CAD/SketchEngine.cpp
             CAD/SketchEngine.hpp

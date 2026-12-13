@@ -3279,6 +3279,8 @@ DesignPanel::DesignPanel(wxWindow* parent)
         up->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { on_move_feature(-1); });
         auto* down = sidebar_icon_btn(m_tree_box, "design_movedown", _L("Move down"));
         down->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { on_move_feature(+1); });
+        auto* check = sidebar_icon_btn(m_tree_box, "info", _L("Print check: pin on the selected body what would print badly"));
+        check->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { on_print_check(); });
         m_btn_interfere = sidebar_icon_btn(m_tree_box, "color_palette", _L("Check interference — find overlapping bodies"));
         m_btn_interfere->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { on_check_interference(); });
         const int gap = FromDIP(SidebarProps::ElementSpacing());
@@ -3290,6 +3292,7 @@ DesignPanel::DesignPanel(wxWindow* parent)
                   0, wxALIGN_CENTER_VERTICAL);
         trow->AddSpacer(8);
         trow->Add(m_btn_interfere, 0, wxALIGN_CENTER_VERTICAL);
+        trow->Add(check, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, gap);
         // trow IS the header sizer — already added to root above the tree.
     }
 
@@ -6269,6 +6272,113 @@ void DesignPanel::on_mass_properties()
                                                       name, mp.volume, mp.surface_area));
 }
 
+// The print check reads the printer and print presets in force: line width, elephant foot compensation, build volume.
+PrintCheck::Options DesignPanel::mcp_print_check_options() const
+{
+    PrintCheck::Options      o;
+    const DynamicPrintConfig config = wxGetApp().preset_bundle->full_config();
+    double                   nozzle = 0.4;
+    if (const auto* d = config.opt<ConfigOptionFloats>("nozzle_diameter"); d && !d->values.empty())
+        nozzle = d->values.front();
+    if (const auto* w = config.opt<ConfigOptionFloatOrPercent>("line_width"))
+        o.line_width = w->percent ? w->value * nozzle / 100. : w->value;
+    if (o.line_width <= 0)   // automatic
+        o.line_width = 1.05 * nozzle;
+    if (const auto* foot = config.opt<ConfigOptionFloat>("elefant_foot_compensation"))
+        o.elephant_foot = foot->value <= 0;
+    const auto* area   = config.opt<ConfigOptionPoints>("printable_area");
+    const auto* height = config.opt<ConfigOptionFloat>("printable_height");
+    if (area && !area->values.empty() && height) {
+        const BoundingBoxf box(area->values);
+        o.bed = Vec3d(box.size().x(), box.size().y(), height->value);
+    }
+    return o;
+}
+
+void DesignPanel::on_print_check()
+{
+    const int body = m_sel_solid_body >= 0 && m_sel_solid_body < int(m_doc.bodies.size()) ? m_sel_solid_body : int(m_doc.bodies.size()) - 1;
+    std::string why;
+    if (!mcp_show_print_check(true, body, why))
+        set_status(StatusKind::Info, _L("Select a body to check it for printing"));
+}
+
+bool DesignPanel::mcp_show_print_check(bool show, int body, std::string& why)
+{
+    why.clear();
+    if (!m_viewport) { why = "the Design tab has no view"; return false; }
+    if (!show) { close_print_check(); return true; }
+    if (body < 0 || body >= int(m_doc.bodies.size()) || body >= int(m_disp_body_meshes.size())) {
+        why = "there is no body to check";
+        return false;
+    }
+    m_print_body = body;
+    m_viewport->print_notes().closed = [this] { close_print_check(); };
+    run_print_check();
+    return m_print_body >= 0;
+}
+
+void DesignPanel::close_print_check()
+{
+    m_print_body = -1;
+    if (!m_viewport) return;
+    m_viewport->print_notes().hide();
+    m_viewport->repaint_print_notes();
+}
+
+static size_t print_check_hash(const std::vector<TriangleMesh>& meshes)
+{
+    size_t h = meshes.size();
+    for (const TriangleMesh& m : meshes)
+        for (const stl_vertex& v : m.its.vertices)
+            for (int i = 0; i < 3; ++i)
+                h = h * 1000003u ^ std::hash<float>{}(v[i]);
+    return h;
+}
+
+void DesignPanel::run_print_check()
+{
+    const int b = m_print_body;
+    if (b < 0 || b >= int(m_doc.bodies.size()) || b >= int(m_disp_body_meshes.size()) ||
+        (b < int(m_body_visible.size()) && !m_body_visible[b])) {   // the body went, or was hidden
+        close_print_check();
+        return;
+    }
+    m_print_hash = print_check_hash(m_disp_body_meshes);
+    std::vector<PrintCheck::Note> notes;
+    try {
+        notes = PrintCheck::notes(m_doc, b, m_disp_body_meshes[b],
+                                  b < int(m_body_xform.size()) ? m_body_xform[b] : Transform3d::Identity(), mcp_print_check_options());
+    } catch (const Standard_Failure&) {
+        close_print_check();
+        set_status(StatusKind::Error, _L("This body could not be checked"));
+        return;
+    }
+    const int warnings = int(std::count_if(notes.begin(), notes.end(), [](const PrintCheck::Note& n) { return n.warning; }));
+    m_viewport->print_notes().show(notes, m_disp_body_meshes[b]);
+    m_viewport->repaint_print_notes();
+    if (notes.empty())
+        set_status(StatusKind::Ok, _L("Print check: nothing to fix as the part lies on the bed"));
+    else
+        set_status(warnings > 0 ? StatusKind::Warning : StatusKind::Info,
+                   wxString::Format(_L("Print check: warnings %d, suggestions %d"), warnings, int(notes.size()) - warnings));
+}
+
+// The notes belong to the bodies as they are: an edit, undo, redo or move runs the check again. CallAfter, so that a
+// burst of refreshes (a drag) checks once, after the edit has written its own status line.
+void DesignPanel::follow_print_check()
+{
+    if (m_print_body < 0 || m_print_pending) return;
+    const bool hidden = m_print_body < int(m_body_visible.size()) && !m_body_visible[m_print_body];
+    if (!hidden && print_check_hash(m_disp_body_meshes) == m_print_hash) return;
+    m_print_pending = true;
+    CallAfter([this] {
+        m_print_pending = false;
+        if (m_print_body >= 0)
+            run_print_check();
+    });
+}
+
 // The rows are only the SHEET bodies, so a row index is NOT a body index — with a solid at 0
 // and a sheet at 1 the single row is row 0 but body 1. Every caller must therefore read the
 // real body index out of the client data (3-arg Append; the 2-arg form takes a bitmap), never
@@ -8124,6 +8234,7 @@ void DesignPanel::feed_bodies()
     if (m_viewport == nullptr) return;
     rebuild_disp_meshes();
     m_viewport->set_bodies(&m_disp_body_meshes, m_body_visible);
+    follow_print_check();
     // A new topology may renumber faces, so the feature's faces are found again; until then the
     // viewport drops those on a body whose shape has changed.
     if (m_hl_generation != m_doc.topo_generation)

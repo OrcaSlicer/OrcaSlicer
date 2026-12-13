@@ -403,6 +403,9 @@ public:
 
     // The body's dimensions drawn over the viewport (design_show_dimensions); the panel supplies the quotes.
     DesignQuoteOverlay& quote_overlay() { return m_quotes; }
+    // The print check drawn over the viewport; the panel feeds it and then asks for a repaint.
+    DesignPrintNotesOverlay& print_notes() { return m_print_notes; }
+    void repaint_print_notes() { request_repaint(); }
     bool quotes_on() const { return m_quotes_on; }
     void set_quotes_on(bool on) { m_quotes_on = on; request_repaint(); }
 
@@ -476,6 +479,7 @@ private:
     std::string   m_hud_last;
     wxString      m_status_hud_last;
     DesignQuoteOverlay m_quotes;
+    DesignPrintNotesOverlay m_print_notes;
     bool          m_quotes_on{false};
     wxColour      m_status_hud_colour;   // wxNullColour: the overlay's own text colour
     void set_readout(const std::string& text);

@@ -6761,3 +6761,97 @@ TEST_CASE("the commands that change what the app shows are not read-only", "[Mcp
         CHECK_FALSE(command_of(catalog, name).read_only);
     }
 }
+
+namespace {
+
+// The print check's notes of one kind, as the body lies.
+std::vector<json> print_notes(const CadDocument& doc, const std::string& kind, const PrintCheck::Options& options = {}, const json& params = json::object())
+{
+    std::vector<json> found;
+    const json        reply = GUI::Mcp::cad_print_check(doc, params, Transform3d::Identity(), options);
+    for (const json& note : reply.at("notes"))
+        if (note.at("kind") == kind)
+            found.push_back(note);
+    return found;
+}
+
+CadDocument print_block(double width, double depth, double height)
+{
+    CadDocument doc;
+    doc.add_extrude(doc.add_sketch(SketchShape::Rectangle, SketchPlane::XY(), width, depth, 0, "Sketch"), height, false, BooleanMode::New, "Extrude");
+    return doc;
+}
+
+} // namespace
+
+TEST_CASE("the print check says what would print badly, and where", "[Mcp][CAD]")
+{
+    SECTION("a plain block has nothing that will fail") {
+        CadDocument doc = print_block(30, 30, 10);
+        REQUIRE(doc.recompute());
+        const json r = GUI::Mcp::cad_print_check(doc, json::object());
+        INFO(r.dump());
+        for (const json& note : r.at("notes"))
+            CHECK(note.at("severity") == "suggestion");
+        CHECK(print_notes(doc, "vertical_edge").size() == 1);
+        CHECK(print_notes(doc, "elephant_foot").size() == 1);
+        PrintCheck::Options compensated;
+        compensated.elephant_foot = false;
+        CHECK(print_notes(doc, "elephant_foot", compensated).empty());
+    }
+    SECTION("a roof longer than the bridge limit, pinned under the roof") {
+        CadDocument doc = print_block(10, 10, 10);
+        SketchPlane top = SketchPlane::XY();
+        top.origin      = Vec3d(0, 0, 10);
+        doc.add_extrude(doc.add_sketch(SketchShape::Rectangle, top, 30, 30, 0, "Sketch"), 5.0, false, BooleanMode::Add, "Extrude");
+        REQUIRE(doc.recompute());
+        CHECK(print_notes(doc, "long_bridge").empty());
+        CHECK(print_notes(doc, "sacrificial_layer").size() == 1);
+        PrintCheck::Options short_bridges;
+        short_bridges.bridge_max = 5;
+        const std::vector<json> roof = print_notes(doc, "long_bridge", short_bridges);
+        REQUIRE(roof.size() == 1);
+        CHECK(roof[0].at("severity") == "warning");
+        CHECK_THAT(roof[0].at("at").at(2).get<double>(), WithinAbs(10.0, 1e-3));
+    }
+    SECTION("a wall under two lines is thin, one of exactly two lines is not") {
+        CadDocument thin = print_block(30, 0.6, 10);
+        REQUIRE(thin.recompute());
+        CHECK(print_notes(thin, "thin_wall").size() == 1);
+        CadDocument two = print_block(30, 0.84, 10);
+        REQUIRE(two.recompute());
+        CHECK(print_notes(two, "thin_wall").empty());
+    }
+    SECTION("a part larger than the build volume, either way round on the bed") {
+        CadDocument doc = print_block(30, 20, 10);
+        REQUIRE(doc.recompute());
+        PrintCheck::Options bed;
+        bed.bed = Vec3d(20, 30, 10);
+        CHECK(print_notes(doc, "exceeds_bed", bed).empty());
+        bed.bed = Vec3d(25, 25, 25);
+        CHECK(print_notes(doc, "exceeds_bed", bed).size() == 1);
+    }
+    SECTION("a lying bore wants a teardrop, a standing one does not") {
+        CadDocument doc = print_block(20, 20, 20);
+        doc.add_extrude(doc.add_sketch(SketchShape::Circle, SketchPlane::XY(), 0, 0, 4.0, "Sketch"), 20.0, false, BooleanMode::Cut, "Extrude");
+        REQUIRE(doc.recompute());
+        CHECK(print_notes(doc, "horizontal_hole").empty());
+        const std::vector<json> lying = print_notes(doc, "horizontal_hole", {}, {{"rotate", {90, 0, 0}}});
+        REQUIRE(lying.size() == 1);
+        // the pin is on the bore of the part as it stands, not where the trial turn put it: on the bore's surface
+        const json& at = lying[0].at("at");
+        CHECK_THAT(std::hypot(at.at(0).get<double>(), at.at(1).get<double>()), WithinAbs(4.0, 1e-3));
+    }
+    SECTION("two bodies closer than the clearance") {
+        CadDocument doc = print_block(10, 10, 10);
+        SketchPlane beside = SketchPlane::XY();
+        beside.origin      = Vec3d(10.1, 0, 0);
+        doc.add_extrude(doc.add_sketch(SketchShape::Rectangle, beside, 10, 10, 0, "Sketch"), 10.0, false, BooleanMode::New, "Extrude");
+        REQUIRE(doc.recompute());
+        REQUIRE(doc.bodies.size() == 2);
+        CHECK(print_notes(doc, "tight_pair").size() == 1);
+        PrintCheck::Options loose;
+        loose.clearance = 0.05;
+        CHECK(print_notes(doc, "tight_pair", loose).empty());
+    }
+}

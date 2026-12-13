@@ -1122,7 +1122,7 @@ void DesignCanvas::set_on_context_menu(std::function<void(const wxPoint&)> cb)
         const bool terminated = is_click && m_canvas && m_sketch_tool.take_right_click(*m_canvas);
         if (terminated)
             m_canvas->set_as_dirty();   // drawn by the canvas's own RightUp (e.Skip below) or at idle
-        else if (m_on_context_menu && !inline_busy() && is_click) {
+        else if (m_on_context_menu && !inline_busy() && is_click && !m_print_notes.hovered()) {
             // The menu belongs to what you POINTED AT — and pointing happened at the PRESS, not
             // at the release, so the raycast uses the press position. Within a 3 px budget the
             // two are the same pixel in practice; using the press is what makes that a
@@ -1243,6 +1243,7 @@ void DesignCanvas::set_status_text(const wxString& text, const wxColour& colour)
 void DesignCanvas::render_hud()
 {
     if (m_quotes_on) m_quotes.render(*wxGetApp().imgui(), wxGetApp().plater()->get_camera(), m_canvas->get_scale());
+    m_print_notes.render(*wxGetApp().imgui(), wxGetApp().plater()->get_camera());
     if (m_hud_last.empty() && m_status_hud_last.IsEmpty()) return;
     ImGuiWrapper& imgui  = *wxGetApp().imgui();
     const ImVec2  ds     = ImGui::GetIO().DisplaySize;

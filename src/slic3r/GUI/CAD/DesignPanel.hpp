@@ -7,6 +7,7 @@
 #include <utility>
 #include "libslic3r/Color.hpp"
 #include "libslic3r/Point.hpp"
+#include "libslic3r/CAD/PrintCheck.hpp"
 #include "libslic3r/CAD/SketchEngine.hpp"
 #include "libslic3r/TriangleMesh.hpp"
 #include <wx/accel.h>
@@ -152,6 +153,10 @@ public:
     // draws them (design_show_dimensions). Returns whether they are shown now; the quotes counted are what is drawn.
     // Refuses, drawing nothing, to show them where the design has no body.
     bool mcp_show_dimensions(bool show, std::string& why, int* count = nullptr);
+    // The print check's notes pinned on body `body` in the view until closed; they follow the design's edits. False, with
+    // `why`, where there is no view or no such body. `show` false closes it.
+    bool mcp_show_print_check(bool show, int body, std::string& why);
+    PrintCheck::Options mcp_print_check_options() const;   // from the printer and print presets in force
     // View state of body b that the recipe does not hold: whether its eye in the Bodies list is
     // on, and whether the Move gizmo, Place on Face or body_place placed it away from where the
     // recipe builds it (Commit and STEP export send it where it is shown).
@@ -397,6 +402,13 @@ private:
     void on_add_mate();
     void on_check_interference();
     void on_mass_properties();          // read-only report on the selected solid; edits nothing
+    void on_print_check();              // the print check of the selected body, drawn on the part; edits nothing
+    void run_print_check();             // (re)run it on m_print_body
+    void close_print_check();
+    void follow_print_check();          // the bodies were fed to the view again: rerun if they changed
+    int    m_print_body{-1};            // the body being checked; -1: the check is closed
+    size_t m_print_hash{0};             // of the meshes it last read
+    bool   m_print_pending{false};
     // Fill m_bool_target / m_bool_tool / m_cut_target. as_of_feature < 0 = current bodies (add);
     // >= 0 = the bodies as they existed just before that feature index (Boolean re-edit, so a
     // consumed tool body still appears and its saved selection round-trips).
