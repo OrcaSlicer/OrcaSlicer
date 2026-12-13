@@ -271,7 +271,7 @@ DesignCanvas::DesignCanvas(wxWindow* parent)
                         if (ImGui::IsMouseHoveringRect(a, b)) ImGui::SetTooltip("%s", tip);
                         return clicked && enabled;
                     };
-                    if (glyph("##lbl_ok", true, can, "Confirm (Enter)") && m_topbar.confirm) m_topbar.confirm();
+                    if (glyph("##lbl_ok", true, can, _u8L("Confirm (Enter)").c_str()) && m_topbar.confirm) m_topbar.confirm();
                     imgui.end();
                     ImGui::PopStyleColor();
                     ImGui::PopStyleVar(3);

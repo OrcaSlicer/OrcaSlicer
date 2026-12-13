@@ -844,7 +844,7 @@ void DesignPalette::render(ImGuiWrapper& imgui, float scale)
         // Focus is requested ONCE, on the frame the box opens. Asking every frame makes the field re-grab
         // the keyboard after each key repeat and the caret never settles.
         if (first) ImGui::SetKeyboardFocusHere();
-        const bool edited = ImGui::InputTextWithHint("##q", "Search commands", m_buf, sizeof(m_buf));
+        const bool edited = ImGui::InputTextWithHint("##q", _u8L("Search commands").c_str(), m_buf, sizeof(m_buf));
         if (edited || first) { m_query = m_buf; m_cursor = 0; }
 
         // Rank: recents (query empty) or score (query set).
@@ -883,7 +883,7 @@ void DesignPalette::render(ImGuiWrapper& imgui, float scale)
             if (!usable) ImGui::PopStyleVar();
             if (!usable && !it.why.empty() && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", it.why.c_str());
         }
-        if (n == 0) ImGui::TextDisabled("No command matches");
+        if (n == 0) ImGui::TextDisabled("%s", _u8L("No command matches").c_str());
         if (!chosen && n && activate) chosen = &m_items[ranked[m_cursor].second];
 
         if (chosen && chosen->enabled && chosen->verb) {   // a disabled command stays listed and does nothing: the tooltip said why
@@ -923,7 +923,7 @@ void DesignCandidateMenu::render(ImGuiWrapper& imgui, float scale)
     if (m_opened_now) { ImGui::OpenPopup("##design_other"); m_opened_now = false; }
     int hovered = -1, chosen = std::exchange(m_force_choose, -1);
     if (ImGui::BeginPopup("##design_other", ImGuiWindowFlags_NoSavedSettings)) {
-        ImGui::TextDisabled("Select other");
+        ImGui::TextDisabled("%s", _u8L("Select other").c_str());
         ImGui::Separator();
         for (int i = 0; i < int(m_labels.size()); ++i) {
             ImGui::PushID(i);
