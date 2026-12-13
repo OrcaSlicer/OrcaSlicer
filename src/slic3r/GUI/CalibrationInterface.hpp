@@ -35,7 +35,8 @@ enum class CalibrationPrepareOutcome {
 
 // One calibration the host can discover, ask for defaults, validate, prepare and activate.
 // A Calibration supplies its stable identity, parameter rules, preparation method and UI.
-// Registry construction currently uses a fixed table of Orca's built-ins.
+// The registry holds Orca's built-ins and accepts further registrations at runtime; no plugin
+// registration path exists yet.
 class Calibration
 {
 public:

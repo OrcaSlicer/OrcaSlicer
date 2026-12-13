@@ -125,7 +125,7 @@ bool is_belt_printer_selected()
 // Plater preparation method. The dialog closes afterwards, as it always has.
 void prepare_calibration_from_dialog(wxDialog& dialog, Plater& plater, const Calib_Params& params)
 {
-    if (const Calibration* calibration = find_calibration(params.mode))
+    if (const std::shared_ptr<const Calibration> calibration = find_calibration(params.mode))
         calibration->prepare(plater, params, Ops::Prompts::Ask);
     dialog.EndModal(wxID_OK);
 }
