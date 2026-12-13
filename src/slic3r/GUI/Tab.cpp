@@ -3165,9 +3165,9 @@ void TabPrint::build()
         optgroup = page->new_optgroup(L("Overhangs"), L"param_overhang");
         optgroup->append_single_option_line("detect_overhang_wall", "quality_settings_overhangs#detect-overhang-wall");
         optgroup->append_single_option_line("overhang_flow_ratio", "quality_settings_wall_and_surfaces#surface-flow-ratio");
-        optgroup->append_single_option_line("overhang_wall_overlap");
-        optgroup->append_single_option_line("overhang_wall_overlap_start");
-        optgroup->append_single_option_line("overhang_wall_overlap_full");
+        optgroup->append_single_option_line("overhang_wall_overlap", "quality_settings_overhangs#overhang-wall-overlap");
+        optgroup->append_single_option_line("overhang_wall_overlap_start", "quality_settings_overhangs#overlap-activation-threshold");
+        optgroup->append_single_option_line("overhang_wall_overlap_full", "quality_settings_overhangs#overlap-full-threshold");
         optgroup->append_single_option_line("unsupported_wall_last", "quality_settings_overhangs#unsupported-wall-last");
         optgroup->append_single_option_line("make_overhang_printable", "quality_settings_overhangs#make-overhang-printable");
         optgroup->append_single_option_line("make_overhang_printable_angle", "quality_settings_overhangs#maximum-angle");

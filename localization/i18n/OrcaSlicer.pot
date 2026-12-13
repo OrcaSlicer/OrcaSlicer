@@ -5247,6 +5247,9 @@ msgstr ""
 msgid "Enable converting holes to polyholes to use this setting."
 msgstr ""
 
+msgid "Select the Arachne wall generator and enable overhang wall detection to use this setting."
+msgstr ""
+
 msgid "Set overhang wall overlap to a value greater than 0 to use this setting."
 msgstr ""
 
@@ -17386,7 +17389,7 @@ msgid "Overhang wall overlap"
 msgstr ""
 
 msgid ""
-"Sets the maximum extra overlap between adjacent walls in overhang areas. Higher values allow inner walls to move closer to their outer neighbors, increasing overlap. The outermost wall stays in place.\n"
+"Sets the maximum extra overlap between adjacent walls in overhang areas. The percentage is based on the smaller of the two walls' nominal line spacings. Inner walls widen toward their outer neighbors, increasing local extrusion. The outermost wall and infill boundary stay in place. Thick bridge segments keep their original paths and flow.\n"
 "Set to 0 to disable. Requires the Arachne wall generator and 'Detect overhang walls'."
 msgstr ""
 

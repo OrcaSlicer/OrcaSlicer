@@ -6165,8 +6165,9 @@ void PrintConfigDef::init_fff_params()
     def->label = L("Overhang wall overlap");
     def->category = L("Quality");
     def->tooltip = L("Sets the maximum extra overlap between adjacent walls in overhang areas. "
-                     "Higher values allow inner walls to move closer to their outer neighbors, increasing overlap. "
-                     "The outermost wall stays in place.\n"
+                     "The percentage is based on the smaller of the two walls' nominal line spacings. "
+                     "Inner walls widen toward their outer neighbors, increasing local extrusion. "
+                     "The outermost wall and infill boundary stay in place. Thick bridge segments keep their original paths and flow.\n"
                      "Set to 0 to disable. "
                      "Requires the Arachne wall generator and 'Detect overhang walls'.");
     def->sidetext = "%";

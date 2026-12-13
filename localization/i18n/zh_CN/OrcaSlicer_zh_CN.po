@@ -5902,6 +5902,10 @@ msgid "Enable converting holes to polyholes to use this setting."
 msgstr "启用“将圆孔转换为多边形孔”后，才能使用此设置。"
 
 # AI Translated
+msgid "Select the Arachne wall generator and enable overhang wall detection to use this setting."
+msgstr "将“墙生成器”设为 Arachne 并启用“识别悬垂墙”后，才能使用此设置。"
+
+# AI Translated
 msgid "Set overhang wall overlap to a value greater than 0 to use this setting."
 msgstr "将“悬垂墙重叠”设为大于 0，才能使用此设置。"
 
@@ -20366,10 +20370,10 @@ msgstr "悬垂墙重叠"
 
 # AI Translated
 msgid ""
-"Sets the maximum extra overlap between adjacent walls in overhang areas. Higher values allow inner walls to move closer to their outer neighbors, increasing overlap. The outermost wall stays in place.\n"
+"Sets the maximum extra overlap between adjacent walls in overhang areas. The percentage is based on the smaller of the two walls' nominal line spacings. Inner walls widen toward their outer neighbors, increasing local extrusion. The outermost wall and infill boundary stay in place. Thick bridge segments keep their original paths and flow.\n"
 "Set to 0 to disable. Requires the Arachne wall generator and 'Detect overhang walls'."
 msgstr ""
-"设置悬垂区域相邻墙之间最多可增加多少重叠。数值越大，允许内墙向外侧相邻墙靠得越近，增加更多重叠。最外墙的位置不变。\n"
+"设置悬垂区域相邻墙之间的额外重叠上限。百分比以两道墙各自的标称线间距中较小者为基准。内墙会朝外侧的相邻墙增宽，增加局部挤出量。最外墙和填充边界的位置不变。加厚的桥接区段保留原有走线和挤出量。\n"
 "设为 0 可禁用。需使用 Arachne 墙生成器，并启用“识别悬垂墙”。"
 
 # AI Translated

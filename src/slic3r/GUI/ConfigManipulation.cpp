@@ -1319,12 +1319,12 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, in
     bool has_overhang_reverse     = config->opt_bool("overhang_reverse");
     bool allow_overhang_reverse   = !has_spiral_vase;
     const bool show_overhang_wall_overlap = has_detect_overhang_wall && have_arachne;
-    toggle_line("overhang_wall_overlap", show_overhang_wall_overlap);
-    toggle_line("overhang_wall_overlap_start", show_overhang_wall_overlap);
-    toggle_line("overhang_wall_overlap_full", show_overhang_wall_overlap);
+    const wxString overlap_visibility_reason = _L("Select the Arachne wall generator and enable overhang wall detection to use this setting.");
+    for (auto key : {"overhang_wall_overlap", "overhang_wall_overlap_start", "overhang_wall_overlap_full"})
+        toggle_line(key, show_overhang_wall_overlap, -1, overlap_visibility_reason);
+
     const auto *overhang_wall_overlap = config->option<ConfigOptionPercent>("overhang_wall_overlap");
-    const bool has_overhang_wall_overlap = show_overhang_wall_overlap &&
-                                          overhang_wall_overlap != nullptr && overhang_wall_overlap->value > 0;
+    const bool has_overhang_wall_overlap = overhang_wall_overlap != nullptr && overhang_wall_overlap->value > 0;
     const wxString overhang_wall_overlap_reason = _L("Set overhang wall overlap to a value greater than 0 to use this setting.");
     toggle_field("overhang_wall_overlap_start", has_overhang_wall_overlap, -1, overhang_wall_overlap_reason);
     toggle_field("overhang_wall_overlap_full", has_overhang_wall_overlap, -1, overhang_wall_overlap_reason);

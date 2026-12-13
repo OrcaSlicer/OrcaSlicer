@@ -6063,6 +6063,10 @@ msgid "Enable converting holes to polyholes to use this setting."
 msgstr "この設定を使用するには、「穴をポリホールに変換」を有効にしてください。"
 
 # AI Translated
+msgid "Select the Arachne wall generator and enable overhang wall detection to use this setting."
+msgstr "この設定を使用するには、壁面生成器で「Arachne」を選択し、「オーバーハングを検出」を有効にしてください。"
+
+# AI Translated
 msgid "Set overhang wall overlap to a value greater than 0 to use this setting."
 msgstr "この設定を使用するには、「オーバーハング壁面のオーバーラップ」を 0 より大きい値に設定してください。"
 
@@ -20703,10 +20707,10 @@ msgstr "オーバーハング壁面のオーバーラップ"
 
 # AI Translated
 msgid ""
-"Sets the maximum extra overlap between adjacent walls in overhang areas. Higher values allow inner walls to move closer to their outer neighbors, increasing overlap. The outermost wall stays in place.\n"
+"Sets the maximum extra overlap between adjacent walls in overhang areas. The percentage is based on the smaller of the two walls' nominal line spacings. Inner walls widen toward their outer neighbors, increasing local extrusion. The outermost wall and infill boundary stay in place. Thick bridge segments keep their original paths and flow.\n"
 "Set to 0 to disable. Requires the Arachne wall generator and 'Detect overhang walls'."
 msgstr ""
-"オーバーハング領域で、隣接する壁面間に追加できるオーバーラップの最大量を設定します。値を大きくすると、内壁がその外側の隣接する壁面に近づき、オーバーラップが増えます。最も外側の壁面の位置は変わりません。\n"
+"オーバーハング領域で隣接する壁面間の追加オーバーラップ量の上限を設定します。割合は、2 つの壁面の公称ライン間隔のうち小さい方を基準とします。内壁の幅を外側に隣接する壁面に向かって広げるため、局所的に押出量が増えます。最も外側の壁面とインフィルの境界は移動しません。厚いブリッジの区間では元の経路と押出量を維持します。\n"
 "0 に設定すると無効になります。Arachne 壁面生成器を使用し、「オーバーハングを検出」を有効にする必要があります。"
 
 # AI Translated
