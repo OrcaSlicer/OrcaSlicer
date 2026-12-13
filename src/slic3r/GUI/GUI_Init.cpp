@@ -94,10 +94,13 @@ int GUI_Run(GUI_InitParams &params)
             return run_code;
         return result;
     } catch (const Slic3r::Exception &ex) {
-        BOOST_LOG_TRIVIAL(error) << ex.what() << std::endl;
+        // A log sink that cannot write throws out of the record pump, whose destructor is
+        // noexcept, so reporting the failure must not depend on logging: without the guard a
+        // broken log file turns this error path into std::terminate and no message is shown.
+        try { BOOST_LOG_TRIVIAL(error) << ex.what() << std::endl; } catch (...) {}
         wxMessageBox(boost::nowide::widen(ex.what()), _L("Orca Slicer GUI initialization failed"), wxICON_STOP);
     } catch (const std::exception &ex) {
-        BOOST_LOG_TRIVIAL(error) << ex.what() << std::endl;
+        try { BOOST_LOG_TRIVIAL(error) << ex.what() << std::endl; } catch (...) {}
         wxMessageBox(format_wxstr(_L("Fatal error, exception: %1%"), ex.what()), _L("Orca Slicer GUI initialization failed"), wxICON_STOP);
     }
     // error
