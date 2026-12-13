@@ -1,3 +1,4 @@
+#include "AdaptiveLayerMerge.hpp"
 #include "libslic3r/Exception.hpp"
 #include "libslic3r/CustomGCode.hpp"
 #include "libslic3r/Config.hpp"
@@ -528,7 +529,10 @@ ToolOrdering::ToolOrdering(const PrintObject &object, unsigned int first_extrude
         std::vector<coordf_t> zs;
         zs.reserve(zs.size() + object.layers().size() + object.support_layers().size());
         for (auto layer : object.layers())
-            zs.emplace_back(layer->print_z);
+            // Multi nozzle diameter: a step swallowed by the bands above it prints nothing and gets no G-code
+            // layer (see GCode::collect_layers_to_print()), so the prime tower is not laid on it either.
+            if (!layer->is_adaptive_merged_out())
+                zs.emplace_back(layer->print_z);
         for (auto layer : object.support_layers())
             zs.emplace_back(layer->print_z);
         // Belt brim apron bands sit below the object's first layer and have no
@@ -577,7 +581,8 @@ ToolOrdering::ToolOrdering(const Print &print, unsigned int first_extruder, bool
         for (auto object : print.objects()) {
             zs.reserve(zs.size() + object->layers().size() + object->support_layers().size());
             for (auto layer : object->layers())
-                zs.emplace_back(layer->print_z);
+                if (!layer->is_adaptive_merged_out())
+                    zs.emplace_back(layer->print_z);
             for (auto layer : object->support_layers())
                 zs.emplace_back(layer->print_z);
             // See the single-object ctor: belt brim apron bands need their own
@@ -831,6 +836,9 @@ void ToolOrdering::collect_extruders(const PrintObject &object, const std::vecto
     int layerCount = 0;
     std::vector<int> firstLayerExtruders;
     firstLayerExtruders.clear();
+    // Multi nozzle diameter: the lowest of them, the one whose print_z the brim is printed at.
+    int    brim_filament = 0;
+    double brim_print_z  = 0.;
 
     // Collect the object extruders.
     for (auto layer : object.layers()) {
@@ -852,6 +860,11 @@ void ToolOrdering::collect_extruders(const PrintObject &object, const std::vecto
         // What extruders are required to print this object layer?
         for (const LayerRegion *layerm : layer->regions()) {
             const PrintRegion &region = layerm->region();
+            // Multi nozzle diameter: a band starting at the object base is printed at its top, its walls are the
+            // object's first layer walls.
+            const bool starts_at_object_base = std::any_of(
+                layerm->adaptive_merge_patches.begin(), layerm->adaptive_merge_patches.end(),
+                [](const AdaptiveMergePatch &patch) { return patch.group_top && patch.bottom_idx == 0; });
 
             if (! layerm->perimeters.entities.empty()) {
                 bool something_nonoverriddable = true;
@@ -872,8 +885,16 @@ void ToolOrdering::collect_extruders(const PrintObject &object, const std::vecto
                     });
                     if (extruder_override == 0 && region.config().wall_loops.value > 1 && has_inner_wall)
                         layer_tools.extruders.emplace_back(region.config().inner_wall_filament_id.value);
-                    if (layerCount == 0) {
-                        firstLayerExtruders.emplace_back((extruder_override == 0) ? region.config().outer_wall_filament_id.value : extruder_override);
+                    if (layerCount == 0 || starts_at_object_base) {
+                        const int wall_filament = (extruder_override == 0) ? region.config().outer_wall_filament_id.value : extruder_override;
+                        firstLayerExtruders.emplace_back(wall_filament);
+                        // Only a band starting on the bed is as tall as its print_z, e.g. not the first layer above a raft.
+                        if (starts_at_object_base && std::abs(object.layers().front()->bottom_z()) <= EPSILON &&
+                            (brim_filament == 0 || layer->print_z < brim_print_z - EPSILON ||
+                             (layer->print_z < brim_print_z + EPSILON && wall_filament < brim_filament))) {
+                            brim_filament = wall_filament;
+                            brim_print_z  = layer->print_z;
+                        }
                     }
                 }
 
@@ -956,6 +977,8 @@ void ToolOrdering::collect_extruders(const PrintObject &object, const std::vecto
 
     sort_remove_duplicates(firstLayerExtruders);
     const_cast<PrintObject&>(object).object_first_layer_wall_extruders = firstLayerExtruders;
+    const_cast<PrintObject&>(object).object_brim_filament = brim_filament;
+    const_cast<PrintObject&>(object).object_brim_print_z  = brim_print_z;
 
     // A chosen brim filament prints the plate brim on the object's first layer.
     if (object.config().brim_filament_id.value > 0 && object.has_brim() && !object.print()->config().belt_printer.value &&
@@ -976,6 +999,11 @@ void ToolOrdering::collect_extruders(const PrintObject &object, const std::vecto
         }
         unsigned int extruder_support   = object.config().support_filament.value;
         unsigned int extruder_interface = object.config().support_interface_filament.value;
+        // Multi nozzle diameter: a merged support slab can only be extruded by the filament it was planned for.
+        if (extruder_support == 0 && support_layer->planned_filament_id > 0)
+            extruder_support = (unsigned int) support_layer->planned_filament_id;
+        if (extruder_interface == 0 && support_layer->planned_interface_filament_id > 0)
+            extruder_interface = (unsigned int) support_layer->planned_interface_filament_id;
         if (has_support) {
             if (extruder_support > 0 || !has_interface || extruder_interface == 0 || layer_tools.has_object)
                 layer_tools.extruders.push_back(extruder_support);
@@ -3423,13 +3451,20 @@ void ToolOrdering::mark_skirt_layers(const PrintConfig &config, coordf_t max_lay
     if (m_layer_tools.empty())
         return;
 
+    size_t i = 0;
     if (m_layer_tools.front().extruders.empty()) {
-        // Empty first layer, no skirt will be printed.
-        //FIXME throw an exception?
-        return;
+        // Multi nozzle diameter: when every bed band is merged, the first grid layers print nothing and the skirt
+        // starts with the first band top instead.
+        if (m_print != nullptr && m_print->uses_multiple_nozzle_diameters())
+            while (i < m_layer_tools.size() && m_layer_tools[i].extruders.empty())
+                ++ i;
+        if (i == 0 || i == m_layer_tools.size()) {
+            // Empty first layer, no skirt will be printed.
+            //FIXME throw an exception?
+            return;
+        }
     }
 
-    size_t i = 0;
     for (;;) {
         m_layer_tools[i].has_skirt = true;
         size_t j = i + 1;
