@@ -94,6 +94,7 @@ std::string PrePrintChecker::get_print_status_info(PrintDialogStatus status)
     case PrintStatusRackAmsNeedManualUnloadWarning: return "PrintStatusRackAmsNeedManualUnloadWarning";
     case PrintStatusRackAmsMixExtAmsWarning: return "PrintStatusRackAmsMixExtAmsWarning";
     case PrintStatusTpuSlipOnToolChangeWarning: return "PrintStatusTpuSlipOnToolChangeWarning";
+    case PrintStatusFilamentWarningHotendLowTempResidue: return "PrintStatusFilamentWarningHotendLowTempResidue";
     case PrintStatusReadingFinished: return "PrintStatusReadingFinished";
     case PrintStatusSendingCanceled: return "PrintStatusSendingCanceled";
     case PrintStatusAmsMappingSuccess: return "PrintStatusAmsMappingSuccess";

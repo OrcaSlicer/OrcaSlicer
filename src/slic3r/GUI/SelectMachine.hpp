@@ -586,6 +586,9 @@ public:
     // H3C: warn when TPU is mapped to the hotend position the printer config marks as one where TPU
     // may slip out during a tool change (tpu_slip_on_toolchange_nozzle).
     bool CheckWarningTpuSlipOnToolChange(MachineObject* obj_, wxString& warning_msg);
+    // H3C: warn when a high-temperature (chamber >= 40 C) print will use a hotend that still holds
+    // low-temperature filament, which can clog it.
+    bool CheckWarningHotendLowTempResidue(MachineObject* obj_, wxString& warning_msg);
     // AMS best-switch-position popup: suggests the filament arrangement that minimizes
     // filament-change time on filament-switcher printers; no-op for printers without a switcher.
     void on_reselect_dialog_btn_clicked(wxMouseEvent&);

@@ -2218,6 +2218,76 @@ bool SelectMachineDialog::CheckWarningTpuSlipOnToolChange(MachineObject* obj_, w
     return true;
 }
 
+bool SelectMachineDialog::CheckWarningHotendLowTempResidue(MachineObject* obj_, wxString& warning_msg)
+{
+    warning_msg.clear();
+    if (!obj_ || m_print_type != PrintFromType::FROM_NORMAL) return true;
+    if (!obj_->GetNozzleSystem()->GetNozzleRack()->IsDirectConnectedRack()) return true;
+
+    const auto  full_config = wxGetApp().preset_bundle->full_config();
+    const auto* type_opt    = full_config.option<ConfigOptionStrings>("filament_type");
+    const auto* chamber_opt = full_config.option<ConfigOptionInts>("chamber_temperature");
+    if (!type_opt || !chamber_opt) return true;
+
+    // Only a print with high-temperature filament and a hot chamber is at risk.
+    std::vector<int> used_fila_ids;
+    bool has_high_temp    = false;
+    int  max_chamber_temp = 0;
+    for (const auto& fila : m_filaments) {
+        const int fid = fila.id;
+        if (fid < 0) continue;
+        used_fila_ids.push_back(fid);
+        if (fid < (int) type_opt->size() && Print::get_filament_temp_type(type_opt->get_at(fid)) == FilamentTempType::HighTemp)
+            has_high_temp = true;
+        if (fid < (int) chamber_opt->size())
+            max_chamber_temp = std::max(max_chamber_temp, chamber_opt->get_at(fid));
+    }
+    if (!has_high_temp || max_chamber_temp < 40) return true;
+
+    // The hotends of the first filament are loaded at the start of the print, so their residue is
+    // purged anyway; only the hotends used later are checked.
+    GCodeProcessorResult* gcode_result = m_plater->background_process().get_current_gcode_result();
+    if (!gcode_result || gcode_result->filament_change_sequence.empty()) return true;
+    const int first_fila_id = static_cast<int>(gcode_result->filament_change_sequence.front());
+
+    const auto first_mapped = get_mapped_nozzles(first_fila_id);
+    if (first_mapped.empty()) return true;
+
+    std::unordered_set<int> skip_pos_ids;
+    for (const auto& [pos_id, nozzle] : first_mapped)
+        skip_pos_ids.insert(pos_id);
+
+    std::set<int> residue_display_ids;
+    for (int fid : used_fila_ids) {
+        for (const auto& [pos_id, nozzle] : get_mapped_nozzles(fid)) {
+            if (skip_pos_ids.count(pos_id)) continue;
+
+            const bool filament_in_nozzle = !nozzle.GetFilamentId().empty() || !nozzle.GetFilamentColor().empty();
+            if (!filament_in_nozzle) continue;
+
+            std::string fila_type;
+            if (!nozzle.GetFilamentId().empty()) {
+                if (auto info = wxGetApp().preset_bundle->get_filament_by_filament_id(nozzle.GetFilamentId()))
+                    fila_type = info->filament_type;
+            }
+            if (Print::get_filament_temp_type(fila_type) != FilamentTempType::LowTemp) continue;
+
+            residue_display_ids.insert(pos_id >= 0x10 ? pos_id - 0x10 + kNozzleDisplayOffset : pos_id + kNozzleDisplayOffset);
+        }
+    }
+    if (residue_display_ids.empty()) return true;
+
+    wxString nums;
+    for (int id : residue_display_ids) {
+        if (!nums.empty()) nums += ",";
+        nums += wxString::Format("%d", id);
+    }
+    warning_msg = wxString::Format(_L("Low-temperature filament residue detected in Hotend %s. High chamber temperature printing may cause nozzle "
+                                      "clogging. Please load filament first."),
+                                   nums);
+    return false;
+}
+
 std::optional<FilamentInfo> SelectMachineDialog::get_mapped_filament_info(int fila_logic_id) const
 {
     for (const auto& fila : m_ams_mapping_result)
@@ -2668,7 +2738,8 @@ void SelectMachineDialog::show_status(PrintDialogStatus status, std::vector<wxSt
         Enable_Send_Button(true);
     } else if (status == PrintStatusRackAmsNeedManualUnloadWarning ||
                status == PrintStatusRackAmsMixExtAmsWarning ||
-               status == PrintStatusTpuSlipOnToolChangeWarning) {
+               status == PrintStatusTpuSlipOnToolChangeWarning ||
+               status == PrintStatusFilamentWarningHotendLowTempResidue) {
         // Advisory only: the print still runs, it just needs a manual swap.
         Enable_Refresh_Button(true);
         Enable_Send_Button(true);
@@ -5631,6 +5702,11 @@ void SelectMachineDialog::update_show_status(MachineObject* obj_)
                 _get_ext_loc_str(unknown_fila_soften_extruders, obj_->GetExtderSystem()->GetTotalExtderCount()));
             show_status(PrintDialogStatus::PrintStatusFilamentWarningUnknownHighChamberTempSoft, std::vector<wxString> {msg});
             if (PrePrintChecker::is_error(PrintDialogStatus::PrintStatusFilamentWarningUnknownHighChamberTempSoft)) { return; }
+        }
+
+        wxString hotend_residue_msg;
+        if (!CheckWarningHotendLowTempResidue(obj_, hotend_residue_msg)) {
+            show_status(PrintDialogStatus::PrintStatusFilamentWarningHotendLowTempResidue, { hotend_residue_msg });
         }
     }
 
