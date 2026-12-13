@@ -1022,6 +1022,24 @@ TEST_CASE("Deleting a constraint keeps each quote on its own constraint", "[Desi
     CHECK(tool.quoted_constraints() == std::vector<int>{ 0, 1 });
 }
 
+TEST_CASE("A commit that is not a Tab forgets the Tab before it", "[DesignSketchTool]")
+{
+    ValueFieldFrames f;
+    f.open(10.);
+    f.frames(3);
+    ImGuiIO& io = ImGui::GetIO();
+    io.KeysDown[io.KeyMap[ImGuiKey_Tab]] = true;
+    f.frames(1);
+    io.KeysDown[io.KeyMap[ImGuiKey_Tab]] = false;
+    REQUIRE(f.committed.has_value());
+    REQUIRE(f.field.last_commit_dir() == 1);
+
+    f.open(20.);
+    f.frames(3);
+    f.field.commit();   // a click elsewhere
+    CHECK(f.field.last_commit_dir() == 0);
+}
+
 TEST_CASE("Picking the selected row of an editable list replaces the typed text", "[DesignSketchTool]")
 {
     ChoiceField c;

@@ -119,7 +119,9 @@ void SketchInlineEditor::cancel()
 
 void SketchInlineEditor::commit()
 {
-    if (m_open) do_commit();
+    if (!m_open) return;
+    m_last_dir = 0;   // not a Tab: a click elsewhere, or the panel's Enter, ends the chain's stepping
+    do_commit();
 }
 
 void SketchInlineEditor::do_cancel()
