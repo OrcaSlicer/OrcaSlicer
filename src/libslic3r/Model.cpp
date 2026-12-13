@@ -2642,6 +2642,59 @@ void ModelObject::split(ModelObjectPtrs* new_objects, const bool remap_paint)
 }
 
 
+ModelObject* ModelObject::split_volumes_to_new_object(const std::vector<size_t> &volume_idxs)
+{
+    assert(m_model != nullptr && !volume_idxs.empty());
+    assert(std::is_sorted(volume_idxs.begin(), volume_idxs.end()) && volume_idxs.back() < this->volumes.size());
+
+    ModelObject *new_object = m_model->add_object();
+    new_object->config.assign_config(this->config);
+    new_object->printable = this->printable;
+    new_object->auto_drop = this->auto_drop;
+    {
+        SaveObjectGaurd gaurd(*new_object);
+
+        for (const size_t vol_idx : volume_idxs)
+            new_object->add_volume(*this->volumes[vol_idx]);
+
+        // Center the new object on its volumes. Its instances take the shift over.
+        new_object->invalidate_bounding_box();
+        const Vec3d shift = -new_object->raw_mesh_bounding_box().center();
+        new_object->translate(shift);
+        Transform3d to_instance = Geometry::translation_transform(-shift);
+        if (new_object->volumes.size() == 1) {
+            // A single volume is seen as the full instance, so its transformation goes into the instances and its
+            // settings into the object, as when the other volumes of an object are deleted.
+            ModelVolume *volume = new_object->volumes.front();
+            to_instance         = to_instance * volume->get_matrix();
+            volume->set_transformation(Geometry::Transformation());
+            new_object->config.apply(volume->config);
+            volume->config.reset();
+        }
+        new_object->invalidate_bounding_box();
+
+        bool has_assembly_pose = true;
+        for (ModelInstance *source : this->instances) {
+            ModelInstance *instance = new_object->add_instance();
+            instance->set_transformation(Geometry::Transformation(source->get_matrix() * to_instance));
+            instance->printable = source->printable;
+            if (source->is_assemble_initialized())
+                instance->set_assemble_from_transform(source->get_assemble_transformation().get_matrix() * to_instance);
+            else
+                has_assembly_pose = false;
+        }
+        new_object->ensure_on_bed();
+        // Without a pose in the assembly view, the new object is placed there beside the others.
+        if (!has_assembly_pose)
+            m_model->set_assembly_pos(new_object);
+    }
+
+    // Last first, so that the indices stay valid.
+    for (auto it = volume_idxs.rbegin(); it != volume_idxs.rend(); ++it)
+        this->delete_volume(*it);
+    return new_object;
+}
+
 void ModelObject::merge()
 {
     if (this->volumes.size() == 1) {
