@@ -1,6 +1,7 @@
 // CadDocument::begin_group / end_group: the edits of a group (an Assistant turn, a replayed script) are one undo step, also when the
 // undo history is full and undo_depth() no longer grows.
 
+#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
