@@ -25,6 +25,12 @@
 #define OPTION_PROJECT_LOAD_BEHAVIOUR_ALWAYS_ASK "always_ask"
 #define OPTION_PROJECT_LOAD_BEHAVIOUR_LOAD_GEOMETRY "load_geometry_only"
 
+// Linux: light or dark mode as chosen in Preferences, or following the system's appearance.
+#define SETTING_COLOR_SCHEME "color_scheme"
+#define OPTION_COLOR_SCHEME_SYSTEM "system"
+#define OPTION_COLOR_SCHEME_LIGHT "light"
+#define OPTION_COLOR_SCHEME_DARK "dark"
+
 #define SETTING_NETWORK_PLUGIN_VERSION "network_plugin_version"
 #define SETTING_NETWORK_PLUGIN_SKIPPED_VERSIONS "network_plugin_skipped_versions"
 #define SETTING_NETWORK_PLUGIN_UPDATE_DISABLED "network_plugin_update_prompts_disabled"

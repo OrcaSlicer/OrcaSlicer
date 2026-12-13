@@ -462,6 +462,11 @@ void AppConfig::set_defaults()
 //#endif
 #endif // _WIN32
 
+#ifdef __linux__
+    if (get(SETTING_COLOR_SCHEME).empty())
+        set(SETTING_COLOR_SCHEME, OPTION_COLOR_SCHEME_SYSTEM);
+#endif
+
     // BBS
     /*if (get("3mf_include_gcode").empty())
         set_bool("3mf_include_gcode", true);*/

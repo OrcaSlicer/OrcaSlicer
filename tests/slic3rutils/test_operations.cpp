@@ -1556,7 +1556,7 @@ TEST_CASE("the rows the Preferences dialog marks as needing a restart are flagge
     expected.insert("enable_cad_feature");
 #endif
 #ifdef __linux__
-    expected.insert({"window_buttons_on_left", "prefer_discrete_gpu"});
+    expected.insert({"window_buttons_on_left", "prefer_discrete_gpu", SETTING_COLOR_SCHEME});
 #endif
     CHECK(flagged == expected);
     // Each is a value a call may write.
@@ -1565,6 +1565,28 @@ TEST_CASE("the rows the Preferences dialog marks as needing a restart are flagge
         CHECK(find_preference(preferences(), key)->refused == nullptr);
     }
 }
+
+
+#ifdef __linux__
+TEST_CASE("the Linux appearance choice follows the system unless Light or Dark is chosen", "[Operations]")
+{
+    const Preference* scheme = find_preference(preferences(), SETTING_COLOR_SCHEME);
+    REQUIRE(scheme != nullptr);
+    CHECK(scheme->tab == "general");
+    CHECK(scheme->kind == PreferenceKind::Choice);
+    // Where nothing is stored the dialog shows System, the behavior before the choice existed.
+    CHECK(scheme->fallback == OPTION_COLOR_SCHEME_SYSTEM);
+    std::vector<std::string> values;
+    for (const auto& choice : scheme->choices)
+        values.push_back(choice.first);
+    CHECK(values == std::vector<std::string>{OPTION_COLOR_SCHEME_SYSTEM, OPTION_COLOR_SCHEME_LIGHT, OPTION_COLOR_SCHEME_DARK});
+    CHECK(code_of(check_preferences(preferences(), {{SETTING_COLOR_SCHEME, "sepia"}})) == "no_such_choice");
+    CHECK_FALSE(check_preferences(preferences(), {{SETTING_COLOR_SCHEME, OPTION_COLOR_SCHEME_DARK}}));
+    // A new configuration follows the system.
+    Slic3r::AppConfig config;
+    CHECK(config.get(SETTING_COLOR_SCHEME) == OPTION_COLOR_SCHEME_SYSTEM);
+}
+#endif
 
 namespace {
 
