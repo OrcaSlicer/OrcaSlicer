@@ -544,6 +544,9 @@ void draw_table_field(TableField* t, float em, std::function<void()> refocus)
     const int n = t->GetItemCount();
     const int sel = t->GetSelection();
     const int cols = int(t->columns().size());
+    ImVec4 header = ImGui::GetStyleColorVec4(ImGuiCol_Text);   // a tint of the text: readable on the light panel and the dark one
+    header.w      = 0.08f;
+    ImGui::PushStyleColor(ImGuiCol_TableHeaderBg, header);
     if (cols > 0 && ImGui::BeginTable("##vars", cols, ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) {
         for (int c = 0; c < cols; ++c)
             ImGui::TableSetupColumn(u8(t->columns()[size_t(c)]).c_str(), ImGuiTableColumnFlags_WidthStretch, c == 0 ? 0.4f : 0.6f);
@@ -566,6 +569,7 @@ void draw_table_field(TableField* t, float em, std::function<void()> refocus)
         }
         ImGui::EndTable();
     }
+    ImGui::PopStyleColor();
     ImGui::PopID();
 }
 
