@@ -818,3 +818,104 @@ TEST_CASE("Imported vertex colors paint every face that touches another filament
         CHECK(volume.mmu_segmentation_facets.get_triangle_as_string(int(i)).empty() == ! touches_corner);
     }
 }
+
+namespace {
+// An object of three cubes in a row, the last one floating, with two rotated instances posed in the assembly view.
+struct SplitToNewObjectScene {
+    Model        model;
+    ModelObject *object;
+
+    SplitToNewObjectScene()
+    {
+        object = model.add_object();
+        object->config.set_key_value("wall_loops", new ConfigOptionInt(4));
+        for (const Vec3d &offset : {Vec3d(0., 0., 5.), Vec3d(20., 0., 5.), Vec3d(40., 0., 20.)}) {
+            ModelVolume *volume = object->add_volume(make_cube(10., 10., 10.));
+            volume->set_offset(offset);
+            volume->set_rotation(Vec3d(0., 0., 0.2));
+        }
+        object->volumes[2]->config.set_key_value("extruder", new ConfigOptionInt(2));
+        for (const Vec3d &offset : {Vec3d(100., 100., 0.), Vec3d(150., 80., 0.)}) {
+            ModelInstance *instance = object->add_instance();
+            instance->set_offset(offset);
+            instance->set_rotation(Vec3d(0., 0., 0.7));
+            Geometry::Transformation assembly = instance->get_transformation();
+            assembly.set_offset(offset + Vec3d(5., -5., 3.));
+            instance->set_assemble_transformation(assembly);
+        }
+    }
+
+    // Matrices of a volume on each instance, on the plate and in the assembly view.
+    static std::vector<Transform3d> world_matrices(ModelObject &object, const ModelVolume &volume)
+    {
+        std::vector<Transform3d> matrices;
+        for (ModelInstance *instance : object.instances) {
+            matrices.push_back(instance->get_matrix() * volume.get_matrix());
+            matrices.push_back(instance->get_assemble_transformation().get_matrix() * volume.get_matrix());
+        }
+        return matrices;
+    }
+};
+
+void check_matrices(const std::vector<Transform3d> &actual, const std::vector<Transform3d> &expected)
+{
+    REQUIRE(actual.size() == expected.size());
+    for (size_t i = 0; i < actual.size(); ++i) {
+        CAPTURE(i);
+        CHECK(actual[i].isApprox(expected[i], 1e-9));
+    }
+}
+} // namespace
+
+TEST_CASE("Splitting parts to a new object keeps them and the parts left where they were", "[Model]")
+{
+    SplitToNewObjectScene scene;
+    scene.object->auto_drop = false;
+    const std::vector<Transform3d> kept    = SplitToNewObjectScene::world_matrices(*scene.object, *scene.object->volumes[0]);
+    const std::vector<Transform3d> moved_1 = SplitToNewObjectScene::world_matrices(*scene.object, *scene.object->volumes[1]);
+    const std::vector<Transform3d> moved_2 = SplitToNewObjectScene::world_matrices(*scene.object, *scene.object->volumes[2]);
+    const ObjectID moved_id = scene.object->volumes[2]->id();
+
+    ModelObject *new_object = scene.object->split_volumes_to_new_object({1, 2});
+
+    REQUIRE(scene.model.objects.size() == 2);
+    REQUIRE(scene.object->volumes.size() == 1);
+    REQUIRE(new_object->volumes.size() == 2);
+    REQUIRE(new_object->instances.size() == 2);
+    check_matrices(SplitToNewObjectScene::world_matrices(*scene.object, *scene.object->volumes[0]), kept);
+    check_matrices(SplitToNewObjectScene::world_matrices(*new_object, *new_object->volumes[0]), moved_1);
+    check_matrices(SplitToNewObjectScene::world_matrices(*new_object, *new_object->volumes[1]), moved_2);
+    // The new object is centered on its parts, and the parts keep their IDs and settings.
+    CHECK(new_object->raw_mesh_bounding_box().center().isApprox(Vec3d::Zero(), 1e-9));
+    CHECK(new_object->volumes[1]->id() == moved_id);
+    CHECK(new_object->volumes[1]->config.opt_int("extruder") == 2);
+    CHECK(new_object->config.opt_int("wall_loops") == 4);
+}
+
+TEST_CASE("Splitting a single part to a new object makes it the full instance", "[Model]")
+{
+    SplitToNewObjectScene scene;
+    scene.object->auto_drop = false;
+    const std::vector<Transform3d> moved = SplitToNewObjectScene::world_matrices(*scene.object, *scene.object->volumes[2]);
+
+    ModelObject *new_object = scene.object->split_volumes_to_new_object({2});
+
+    REQUIRE(scene.object->volumes.size() == 2);
+    REQUIRE(new_object->volumes.size() == 1);
+    CHECK(new_object->volumes[0]->get_matrix().isApprox(Transform3d::Identity()));
+    check_matrices(SplitToNewObjectScene::world_matrices(*new_object, *new_object->volumes[0]), moved);
+    // The settings of the part go to the object.
+    CHECK(new_object->volumes[0]->config.empty());
+    CHECK(new_object->config.opt_int("extruder") == 2);
+    CHECK(new_object->config.opt_int("wall_loops") == 4);
+}
+
+TEST_CASE("Splitting a floating part to a new object drops it on the bed with auto drop", "[Model]")
+{
+    SplitToNewObjectScene scene;
+    REQUIRE(scene.object->auto_drop);
+
+    ModelObject *new_object = scene.object->split_volumes_to_new_object({2});
+
+    CHECK_THAT(new_object->min_z(), Catch::Matchers::WithinAbs(0., 1e-6));
+}
