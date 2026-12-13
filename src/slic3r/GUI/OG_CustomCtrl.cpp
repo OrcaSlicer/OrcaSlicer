@@ -23,6 +23,7 @@
 #include <wx/dc.h>
 #include <wx/colour.h>
 #include <cstddef>
+#include <exception>
 #include <string>
 #include <wx/settings.h>
 #include "slic3r/GUI/Widgets/StateColor.hpp"
