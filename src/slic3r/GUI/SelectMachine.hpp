@@ -580,6 +580,9 @@ public:
     // inlet holds AMS 3H filament, which the printer cannot unload on its own. Returns false and
     // fills warning_msg when the warning applies.
     bool CheckWarningRackAmsNeedManualUnload(MachineObject* obj_, wxString& warning_msg);
+    // H3C: warn when one hotend is mapped both AMS 3H and external AMS filament, which needs a manual
+    // filament change because the AMS 3H cannot unload on its own.
+    bool CheckWarningRackAmsMixExtAms(MachineObject* obj_, wxString& warning_msg);
     // AMS best-switch-position popup: suggests the filament arrangement that minimizes
     // filament-change time on filament-switcher printers; no-op for printers without a switcher.
     void on_reselect_dialog_btn_clicked(wxMouseEvent&);

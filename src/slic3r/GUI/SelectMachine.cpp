@@ -36,6 +36,7 @@
 #include "libslic3r/MultiNozzleUtils.hpp" // filament-change-gap model for the best-position popup
 #include "BackgroundSlicingProcess.hpp"   // complete type for background_process().get_current_gcode_result()
 #include "DeviceCore/DevStorage.h"
+#include "format.hpp"
 
 #include <wx/event.h>
 #include <string>
@@ -2129,6 +2130,57 @@ bool SelectMachineDialog::CheckWarningRackAmsNeedManualUnload(MachineObject* obj
     return true;
 }
 
+bool SelectMachineDialog::CheckWarningRackAmsMixExtAms(MachineObject* obj_, wxString& warning_msg)
+{
+    warning_msg.clear();
+    if (!obj_ || !obj_->GetNozzleSystem()->GetNozzleRack()->IsDirectConnectedRack()) return true;
+
+    auto fila_sys = obj_->GetFilaSystem();
+    if (!fila_sys) return true;
+
+    // Judged on the mapping alone, not on what currently feeds the hotend: printing from both
+    // sources on one hotend always needs a swap, and the AMS 3H cannot retract its own filament.
+    struct HotendSources
+    {
+        const DevAms* rack_ams    = nullptr;
+        bool          has_ext_ams = false;
+    };
+    std::map<int, HotendSources> sources_by_hotend; // key: rack position (addr id)
+
+    for (const auto& fila : m_ams_mapping_result) {
+        if (fila.tray_id < 0 || fila.ams_id.empty()) continue;    // never mapped
+        if (devPrinterUtil::IsVirtualSlot(fila.ams_id)) continue; // the external spool has its own warning
+
+        const DevAms* ams = fila_sys->GetAmsById(fila.ams_id);
+        if (!ams) continue;
+
+        const auto addr_opt = s_resolve_mapped_nozzle_addr_id(obj_, fila);
+        if (!addr_opt.has_value()) continue; // cannot resolve the hotend
+
+        switch (ams->GetAmsType()) {
+        case DevAmsType::ZMULTI_A:
+        case DevAmsType::ZMULTI_B: sources_by_hotend[addr_opt.value()].rack_ams = ams; break;
+        case DevAmsType::AMS:
+        case DevAmsType::N3F:
+        case DevAmsType::N3S: sources_by_hotend[addr_opt.value()].has_ext_ams = true; break;
+        default: break;
+        }
+    }
+
+    for (const auto& [addr_id, sources] : sources_by_hotend) {
+        if (!sources.rack_ams || !sources.has_ext_ams) continue;
+
+        const wxString ams_name = s_rack_ams_name(sources.rack_ams);
+        // boost::format so translations can reorder the arguments (%2$d, %1$s, %3$s)
+        warning_msg = format_wxstr(_L("External AMS and %1$s filaments are both selected for PrintTool %2$d. Because %3$s cannot "
+                                      "unload automatically, you will need to change the filament manually."),
+                                   ams_name, addr_id + kNozzleDisplayOffset, ams_name);
+        return false;
+    }
+
+    return true;
+}
+
 std::optional<FilamentInfo> SelectMachineDialog::get_mapped_filament_info(int fila_logic_id) const
 {
     for (const auto& fila : m_ams_mapping_result)
@@ -2577,7 +2629,8 @@ void SelectMachineDialog::show_status(PrintDialogStatus status, std::vector<wxSt
     } else if (status == PrintStatusTPUUnsuggestCali) { // advisory — Send stays enabled
         Enable_Refresh_Button(true);
         Enable_Send_Button(true);
-    } else if (status == PrintStatusRackAmsNeedManualUnloadWarning) {
+    } else if (status == PrintStatusRackAmsNeedManualUnloadWarning ||
+               status == PrintStatusRackAmsMixExtAmsWarning) {
         // Advisory only: the print still runs, it just needs a manual swap.
         Enable_Refresh_Button(true);
         Enable_Send_Button(true);
@@ -5423,6 +5476,11 @@ void SelectMachineDialog::update_show_status(MachineObject* obj_)
     wxString rack_ams_unload_warning_msg;
     if (!CheckWarningRackAmsNeedManualUnload(obj_, rack_ams_unload_warning_msg)) {
         show_status(PrintDialogStatus::PrintStatusRackAmsNeedManualUnloadWarning, { rack_ams_unload_warning_msg });
+    }
+
+    wxString rack_ams_mix_warning_msg;
+    if (!CheckWarningRackAmsMixExtAms(obj_, rack_ams_mix_warning_msg)) {
+        show_status(PrintDialogStatus::PrintStatusRackAmsMixExtAmsWarning, { rack_ams_mix_warning_msg });
     }
 
     if (m_ams_mapping_res) {
