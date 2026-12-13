@@ -3,6 +3,7 @@
 #include "libslic3r/CAD/GeometryEngine.hpp"
 #include "slic3r/GUI/I18N.hpp"
 
+#include <TopoDS_Shape.hxx>
 #include <boost/algorithm/string/case_conv.hpp>
 #include <boost/filesystem/operations.hpp>
 #include <boost/filesystem/path.hpp>
@@ -11,6 +12,8 @@
 #include <cstdlib>
 #include <exception>
 #include <fstream>
+#include <string>
+#include <vector>
 
 namespace Slic3r { namespace GUI {
 
