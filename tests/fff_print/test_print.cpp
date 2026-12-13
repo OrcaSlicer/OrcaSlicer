@@ -14,6 +14,7 @@
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/generators/catch_generators_range.hpp>
 #include <catch2/catch_message.hpp>
+#include "libslic3r/AppConfig.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/libslic3r.h"
 #include <cstddef>
@@ -57,6 +58,7 @@
 #include <algorithm>
 #include <boost/algorithm/string/predicate.hpp>
 #include <cstdlib>
+#include <fstream>
 #include <sstream>
 #include <atomic>
 #include <chrono>
@@ -1080,6 +1082,29 @@ TEST_CASE("gcode_skip_config_block omits the resolved-settings comment block", "
     CHECK(gcode.find("; fill_density =")         == std::string::npos);
     CHECK(gcode.find("; HEADER_BLOCK_START")     != std::string::npos);
     CHECK(gcode.find("; EXECUTABLE_BLOCK_START") != std::string::npos);
+}
+
+TEST_CASE("Install override forces interference travel off on apply and stays out of G-code", "[Print][InterferenceTravel]")
+{
+    const bool pref_on = GENERATE(false, true);
+    ScopedTemporaryDir dir("interference-travel");
+    const std::string previous_data_dir = data_dir();
+    set_data_dir(dir.path().string());
+    struct RestoreDataDir { std::string previous; ~RestoreDataDir() { set_data_dir(previous); } } restore{previous_data_dir};
+    {
+        std::ofstream conf(AppConfig::config_path(dir.path().string(), AppConfig::EAppMode::Editor));
+        conf << "{\"app\":{\"global_disable_interference_travel\":\"" << (pref_on ? "1" : "0") << "\"}}";
+    }
+    Print print;
+    Model model;
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set("reduce_infill_retraction", true);
+    config.set("disable_interference_travel", !pref_on); // imported value must never win
+    init_print({cube(20)}, print, model, config);
+    CHECK(print.config().disable_interference_travel.value == pref_on);
+    CHECK(print.config().reduce_infill_retraction.value == !pref_on);
+    const std::string gcode = slice({cube(20)}, config);
+    CHECK(gcode.find("disable_interference_travel") == std::string::npos);
 }
 
 // Some firmwares only scan the last N lines of the file for "estimated printing time", so it

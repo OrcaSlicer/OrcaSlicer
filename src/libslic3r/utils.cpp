@@ -431,17 +431,30 @@ bool wayland_socket_available()
 }
 #endif
 
-#ifdef __linux__
 std::string default_data_dir()
 {
     // Runs before any error handling is in place, so a lookup that fails only means no portable dir.
     boost::system::error_code ec;
-    const boost::filesystem::path portable = boost::dll::program_location(ec).parent_path() / "data_dir";
+    boost::filesystem::path exe_dir = boost::dll::program_location(ec).parent_path();
+#ifdef __APPLE__
+    // The executable lives in Contents/MacOS inside the .app bundle; portable data_dir sits beside it.
+    exe_dir = exe_dir.parent_path().parent_path().parent_path();
+#endif
+    const boost::filesystem::path portable = exe_dir / "data_dir";
     if (!ec && boost::filesystem::exists(portable, ec))
         return portable.string();
+#ifdef __linux__
     return xdg_config_dir(SLIC3R_APP_KEY);
-}
+#elif defined(_WIN32)
+    if (const char *appdata = ::getenv("APPDATA"); appdata != nullptr && *appdata != '\0')
+        return (boost::filesystem::path(appdata) / SLIC3R_APP_KEY).string();
+    return std::string();
+#else
+    if (const char *home = ::getenv("HOME"); home != nullptr && *home != '\0')
+        return (boost::filesystem::path(home) / "Library" / "Application Support" / SLIC3R_APP_KEY).string();
+    return std::string();
 #endif
+}
 
 std::string custom_shapes_dir()
 {

@@ -12,6 +12,7 @@
 #include "slic3r/GUI/MainFrame.hpp"
 #include "slic3r/GUI/Mcp/McpEndpoint.hpp"
 #include "slic3r/GUI/Mcp/McpOptions.hpp"
+#include "slic3r/GUI/PartPlate.hpp"
 #include "slic3r/GUI/Plater.hpp"
 #include "slic3r/GUI/Preferences.hpp"
 #include "slic3r/GUI/WebViewDialog.hpp"
@@ -312,7 +313,8 @@ std::vector<Preference> build_table()
              {L("Auto calculate flushing volumes when selected values changed")});
     t.checkbox("auto_arrange", L("Auto arrange plate after cloning"));
     t.checkbox("global_disable_interference_travel", L("Disable interference travel everywhere"),
-               {L("Always retract before travel moves, on every slice. This install-level setting overrides "
+               {L("Retract instead of travelling without retraction through support and infill, on every slice. "
+                  "This install-level setting overrides "
                   "presets and imported projects, so switching profiles or opening a 3MF cannot turn "
                   "interference travel back on.")});
     // The checkbox and the delay's field share a row.
@@ -866,9 +868,13 @@ void apply_preference(const std::string& key)
             app.CallAfter([] { wxGetApp().ShowDownNetPluginDlg(); });
 #endif // __WXMSW__
     } else if (key == "global_disable_interference_travel") {
-        // Force re-apply so existing slice results are invalidated with the new override.
-        if (Plater* plater = app.plater())
+        // Invalidate every plate (not just the current one) so no plate keeps G-code sliced
+        // with the old override, then re-apply the current plate.
+        if (Plater* plater = app.plater()) {
+            for (auto plate : plater->get_partplate_list().get_plate_list())
+                plate->update_slice_result_valid_state(false);
             plater->update(false, true);
+        }
     } else if (key == "developer_mode") {
         app.update_mode();
     } else if (key == "internal_developer_mode") {

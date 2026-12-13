@@ -5750,7 +5750,10 @@ void PrintConfigDef::init_fff_params()
 
     // Runtime-only: set by Print::apply() from the install-level preference, never by a preset or 3MF.
     def = this->add("disable_interference_travel", coBool);
-    def->mode = comAdvanced;
+    def->label = L("Disable interference travel (install override)");
+    def->tooltip = L("Runtime value set from the install-level preference; not a preset setting.");
+    def->mode = comDevelop;
+    def->readonly = true;
     def->set_default_value(new ConfigOptionBool(false));
 
     def = this->add("has_scarf_joint_seam", coBool);

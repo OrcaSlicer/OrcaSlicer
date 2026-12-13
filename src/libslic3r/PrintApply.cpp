@@ -1371,8 +1371,10 @@ Print::ApplyStatus Print::apply(const Model &model, DynamicPrintConfig new_full_
         const std::string dir = data_dir().empty() ? default_data_dir() : data_dir();
         const bool disable = AppConfig::peek_bool(dir, "global_disable_interference_travel");
         new_full_config.set("disable_interference_travel", disable);
-        if (disable)
+        if (disable) {
             new_full_config.set("reduce_infill_retraction", false);
+            BOOST_LOG_TRIVIAL(info) << "Install-level override: interference travel disabled, reduce_infill_retraction forced off";
+        }
     }
 
     // Normalize the config.
