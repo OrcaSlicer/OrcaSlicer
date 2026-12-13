@@ -13105,24 +13105,34 @@ std::vector<int> DesignPanel::tree_selected_rows() const
 
 void DesignPanel::copy_selected_features()
 {
-    m_feature_clip.clear();
-    for (int r : tree_selected_rows())
-        if (r >= 0 && r < int(m_doc.features.size())) m_feature_clip.emplace_back(r, m_doc.features[size_t(r)]);
-    set_status(StatusKind::Info, wxString::Format(_L_PLURAL("%zu feature copied", "%zu features copied", unsigned(m_feature_clip.size())), m_feature_clip.size()));
+    m_feature_clip = m_doc.copy_features(tree_selected_rows());
+    const size_t copied = m_feature_clip.items.size();
+    set_status(StatusKind::Info, wxString::Format(_L_PLURAL("%zu feature copied", "%zu features copied", unsigned(copied)), copied));
 }
 
 void DesignPanel::paste_features()
 {
-    if (m_feature_clip.empty()) { set_status(StatusKind::Info, _L("Nothing copied yet")); return; }
+    if (m_feature_clip.items.empty()) { set_status(StatusKind::Info, _L("Nothing copied yet")); return; }
     m_doc.checkpoint();
     const int first = m_doc.paste_features(m_feature_clip);
+    if (first < 0) {   // what a copy reads is gone: nothing was added
+        const std::string why = m_doc.error;
+        m_doc.abandon_checkpoint();
+        set_status(StatusKind::Error, kernel_error_text(why));
+        return;
+    }
     const bool ok = recompute_guarded(_L("Rebuilding model…"));
-    if (!ok) { const std::string why = m_doc.error; m_doc.undo(); m_doc.error = why; }
+    if (!ok) {   // rollback(), not undo(): the refused paste is not something to redo, and the redo branch stays
+        const std::string why = m_doc.error;
+        m_doc.rollback();
+        m_doc.error = why;
+        sync_recipe_to_model();
+    }
     refresh_tree();
     if (ok && first >= 0) {
         set_tree_selection(first);
         m_tree_multi.clear();
-        for (size_t k = 0; k < m_feature_clip.size(); ++k) m_tree_multi.insert(first + int(k));
+        for (size_t k = 0; k < m_feature_clip.items.size(); ++k) m_tree_multi.insert(first + int(k));
         set_status_ok();
     } else if (!ok) {
         set_status(StatusKind::Error, wxString::Format(_L("The model could not be rebuilt: %s"), kernel_error_text(m_doc.error)));
@@ -13136,7 +13146,7 @@ TreeView DesignPanel::build_tree_view() const
     if (v.selected == wxNOT_FOUND) v.selected = -1;
     v.selected_set.assign(m_tree_multi.begin(), m_tree_multi.end());
     if (m_tree && m_tree->owner < int(m_doc.features.size())) v.owner = m_tree->owner;
-    v.can_paste   = !m_feature_clip.empty();
+    v.can_paste   = !m_feature_clip.items.empty();
     v.rollback    = m_doc.rollback_index;
     v.show_origin = m_show_origin;
     v.show_bed    = m_show_bed;

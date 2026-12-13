@@ -511,7 +511,7 @@ private:
     // Feature-tree editing (Onshape-style): act on the selected tree row.
     void on_delete_feature();
     std::set<int> m_tree_multi;                                  // the ImGui tree's multi-selection (the primary row is the wx tree's)
-    std::vector<std::pair<int, CadFeature>> m_feature_clip;      // Copy: {index, feature} in history order
+    CadDocument::FeatureClip m_feature_clip;                     // what Copy took, for Paste
     void copy_selected_features();
     void paste_features();
     std::vector<int> tree_selected_rows() const;                 // the multi-selection, or the single selected row

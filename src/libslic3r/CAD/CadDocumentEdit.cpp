@@ -196,16 +196,80 @@ static bool commit_or_rollback(CadDocument& doc, std::vector<CadFeature>& snapsh
     return false;
 }
 
-int CadDocument::paste_features(const std::vector<std::pair<int, CadFeature>>& items)
+CadDocument::FeatureClip CadDocument::copy_features(const std::vector<int>& rows) const
 {
-    std::map<int, int> was_now;
+    FeatureClip clip;
+    for (int i = 0; i < int(features.size()); ++i) {
+        clip.uids.push_back(features[size_t(i)].uid);
+        if (features[size_t(i)].type == CadFeatureType::Plane && features[size_t(i)].enabled) clip.planes.push_back(i);
+    }
+    for (int r : rows)
+        if (r >= 0 && r < int(features.size())) clip.items.emplace_back(r, features[size_t(r)]);
+    return clip;
+}
+
+int CadDocument::paste_features(const FeatureClip& clip)
+{
+    std::map<int, int> was_now;   // copied row -> its copy's row
+    // Where the feature that stood on row `was` at the copy stands now: its copy when it was copied too, -1 when gone.
+    const auto now_at = [&](int was) {
+        if (const auto copied = was_now.find(was); copied != was_now.end()) return copied->second;
+        if (was < 0 || was >= int(clip.uids.size()) || clip.uids[size_t(was)] == 0) return -1;
+        for (int i = 0; i < int(features.size()); ++i)
+            if (features[size_t(i)].uid == clip.uids[size_t(was)]) return i;
+        return -1;
+    };
+    // Refuse before adding anything, so a refused paste leaves the document as it was.
+    for (const auto& item : clip.items) {
+        CadFeature f       = item.second;
+        bool       missing = false;
+        const auto need    = [&](int was) {
+            const bool copied = std::any_of(clip.items.begin(), clip.items.end(), [was](const auto& other) { return other.first == was; });
+            if (!copied && now_at(was) < 0) missing = true;
+        };
+        for_each_feature_ref(f, [&](int& ref) { if (ref >= 0) need(ref); });
+        for_each_datum_ref(f, [&](int& ref) {
+            if (ref < 3) return;
+            if (ref - 3 < int(clip.planes.size())) need(clip.planes[size_t(ref - 3)]);
+            else missing = true;
+        });
+        if (f.body_ref_ids.size() == size_t(kBodyRefCount)) {
+            int k = 0;
+            for_each_body_ref(f, [&](int& ref, bool) {
+                const CadFeature::BodyId& id = f.body_ref_ids[size_t(k++)];
+                if (ref >= 0 && id.src >= 0) need(id.src);
+            });
+        }
+        if (missing) {
+            error = format(_u8L("\"%1%\" reads a feature that was deleted since it was copied"), f.name);
+            return -1;
+        }
+    }
     int first = -1;
-    for (const auto& it : items) {
-        CadFeature f = it.second;
-        for_each_feature_ref(f, [&](int& ref) { auto m = was_now.find(ref); if (m != was_now.end()) ref = m->second; });
+    for (const auto& item : clip.items) {
+        CadFeature f = item.second;
+        f.uid        = 0;   // a feature of its own: recompute() numbers it, so its bodies are not the original's
+        for_each_feature_ref(f, [&](int& ref) { if (ref >= 0) ref = now_at(ref); });
+        for_each_datum_ref(f, [&](int& ref) {
+            if (ref < 3) return;
+            const int row = now_at(clip.planes[size_t(ref - 3)]);
+            ref           = 3;
+            for (int i = 0; i < row; ++i)
+                if (features[size_t(i)].type == CadFeatureType::Plane && features[size_t(i)].enabled) ++ref;
+        });
+        if (f.body_ref_ids.size() == size_t(kBodyRefCount)) {
+            // recompute() re-points a body field from the identity of its body: name the maker where it stands now
+            int k = 0;
+            for_each_body_ref(f, [&](int& ref, bool) {
+                CadFeature::BodyId& id = f.body_ref_ids[size_t(k++)];
+                if (ref < 0 || id.src < 0) return;
+                id.src              = now_at(id.src);
+                f.body_refs_pending = true;
+            });
+        }
         f.name += " copy";
-        const int now = append_feature(f);
-        was_now[it.first] = now;
+        const int now       = append_feature(f);
+        was_now[item.first] = now;
         if (first < 0) first = now;
     }
     return first;
