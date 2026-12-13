@@ -1586,6 +1586,8 @@ bool SyncAmsInfoDialog::is_nozzle_type_match(DevExtderSystem data, wxString &err
                 used_extruders_flow[used_extruders[i]] = L("Standard");
             } else if (nozzle_volume_type == NozzleVolumeType::nvtTPUHighFlow) {
                 used_extruders_flow[used_extruders[i]] = L("TPU High Flow");
+            } else if (nozzle_volume_type == NozzleVolumeType::nvtTPU285) {
+                used_extruders_flow[used_extruders[i]] = L("TPU285");
             } else if (nozzle_volume_type == NozzleVolumeType::nvtE3DHighFlow) {
                 used_extruders_flow[used_extruders[i]] = L("E3D High Flow");
             } else {

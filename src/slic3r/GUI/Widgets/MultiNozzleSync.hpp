@@ -71,8 +71,8 @@ class ManualNozzleCountDialog : public DPIDialog
 {
 public:
     // supported_types lists the volume types the extruder physically provides; an empty set means "unknown", in which case no filtering is applied.
-    ManualNozzleCountDialog(wxWindow *parent, NozzleVolumeType volume_type, int standard_count, int highflow_count, int e3d_count, int max_nozzle_count, bool force_no_zero,
-                            const std::set<NozzleVolumeType> &supported_types);
+    ManualNozzleCountDialog(wxWindow *parent, NozzleVolumeType volume_type, int standard_count, int highflow_count, int e3d_count, int tpu285_count,
+                            int max_nozzle_count, bool force_no_zero, const std::set<NozzleVolumeType> &supported_types);
     ~ManualNozzleCountDialog() override = default;
     void on_dpi_changed(const wxRect &suggested_rect) override {}
     int  GetNozzleCount(NozzleVolumeType volume_type) const;
@@ -81,6 +81,7 @@ private:
     ComboBox        *m_standard_choice{nullptr};
     ComboBox        *m_highflow_choice{nullptr};
     ComboBox        *m_e3d_choice{nullptr};
+    ComboBox        *m_tpu285_choice{nullptr}; // dedicated 2.85mm TPU hotends (H3C)
     Button          *m_confirm_btn{nullptr};
     wxStaticText    *m_error_label{nullptr};
 };
@@ -259,6 +260,8 @@ void setNozzleStatsFromMachine(bool from_machine);
 bool nozzle_diameter_supports_tpu_high_flow(double nozzle_diameter);
 // Same predicate resolved from the edited printer preset's nozzle_diameter for one extruder. False when unknown.
 bool extruder_supports_tpu_high_flow(PresetBundle *preset_bundle, int extruder_id);
+// True when the printer profile lists a dedicated 2.85mm TPU hotend (TPU285) for this extruder (H3C).
+bool extruder_supports_tpu285(PresetBundle *preset_bundle, int extruder_id);
 
 // Entry point: pop the ManualNozzleCountDialog for one extruder of a multi-nozzle printer and persist the result.
 // No-op unless the selected printer has an extruder with extruder_max_nozzle_count > 1.
