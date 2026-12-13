@@ -65,6 +65,8 @@ struct FillParams
     // Fill density, fraction in <0, 1>
     float       density 		{ 0.f };
     int   multiline{1};
+    InfillStrategy infill_strategy { InfillStrategy::Default };
+    bool        non_crossing() const { return is_non_crossing_strategy(infill_strategy, multiline); }
 
     // Length of an infill anchor along the perimeter.
     // 1000mm is roughly the maximum length line that fits into a 32bit coord_t.
@@ -101,7 +103,7 @@ struct FillParams
     // Orca: corner smoothing factor in the range [0, 1].
     double      smooth_factor { 0. };
     // The corner smoothing in scaled coordinates.
-    CornerSmoothing corner_smoothing() const { return CornerSmoothing{smooth_factor, scaled<double>(resolution)}; }
+    CornerSmoothing corner_smoothing() const { return CornerSmoothing{smooth_factor, scaled<double>(corner_smoothing_tolerance(resolution))}; }
 
     // For Lateral lattice
     coordf_t    lateral_lattice_angle_1    { 0.f };
@@ -124,6 +126,8 @@ struct FillParams
     // Orca: forced print order of surface fill loops/fragments for center-based patterns
     // (Concentric, Archimedean Chords, Octagram Spiral). Default keeps shortest-path ordering.
     SurfaceFillOrder fill_order { SurfaceFillOrder::Default };
+    // Orca: fill with lines in a single sweep across the holes.
+    bool            global_fill{ false };
 
     float           horiz_move{0.0}; //move infill to get cross zag pattern
     bool            symmetric_infill_y_axis{false};
@@ -266,6 +270,8 @@ public:
    // Joins polylines whose ends are at most max_gap apart, shortest gaps first and without closing a loop, so each such
    // group prints as one path. Without can_reverse only the end of one polyline joins the start of another.
    void join_close_ends(Polylines &polylines, double max_gap, bool can_reverse);
+   // Clipping also cuts a closed outline of multiline_fill() at its first point, anywhere along a line. Joins those pieces back.
+   void join_cut_outlines(Polylines &polylines, const FillParams &params);
 } // namespace Slic3r
 
 #endif // slic3r_FillBase_hpp_

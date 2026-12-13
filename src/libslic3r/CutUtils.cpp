@@ -1,5 +1,6 @@
 
 #include "CutUtils.hpp"
+#include "Config.hpp"
 #include "Geometry.hpp"
 #include "Point.hpp"
 #include "TriangleMesh.hpp"
@@ -70,7 +71,10 @@ static void add_cut_volume(TriangleMesh& mesh, ModelObject* object, const ModelV
     vol->config.assign_config(src_volume->config);
     assert(vol->config.id().valid());
     assert(vol->config.id() != src_volume->config.id());
-    vol->set_material(src_volume->material_id(), *src_volume->material());
+    // The id is all that needs carrying: the cut model carries no material settings, and the id resolves
+    // against the material of the model the result is added to. Copying the material here would replace
+    // the source object's own entry, which Model::add_material deletes before copying from it.
+    vol->set_material_id(src_volume->material_id());
     vol->cut_info = src_volume->cut_info;
 }
 
@@ -214,43 +218,29 @@ static void process_solid_part_cut(const ModelVolume* volume, const Transform3d&
         add_cut_volume(lower_mesh, lower, volume, cut_matrix);
 }
 
-static void reset_instance_transformation(ModelObject* object, size_t src_instance_idx, 
+static void reset_instance_transformation(ModelObject* object, size_t src_instance_idx,
                                           const Transform3d& cut_matrix = Transform3d::Identity(),
                                           bool place_on_cut = false, bool flip = false)
 {
-    // Reset instance transformation except offset and Z-rotation
+    Transform3d placement = Transform3d::Identity();
+    if (flip)
+        placement = rotation_transform(PI * Vec3d::UnitX());
+    if (place_on_cut)
+        placement = placement * Transformation(cut_matrix).get_rotation_matrix().inverse();
 
-    for (size_t i = 0; i < object->instances.size(); ++i) {
-        auto& obj_instance = object->instances[i];
-        const double rot_z = obj_instance->get_rotation().z();
-        
-        Transformation inst_trafo = Transformation(obj_instance->get_transformation().get_matrix_no_scaling_factor());
-        // add respect to mirroring
-        if (obj_instance->is_left_handed())
-            inst_trafo = inst_trafo * Transformation(scale_transform(Vec3d(-1, 1, 1)));
-
-        obj_instance->set_transformation(inst_trafo);
-
-        Vec3d rotation = Vec3d::Zero();
-        if (!flip && !place_on_cut) {
-            if ( i != src_instance_idx)
-            rotation[Z] = rot_z;
+    // The mesh already contains the selected instance's orientation. Compare the unscaled
+    // bases so a tilt or mirror shared by the copies cancels out of their relative Z rotation.
+    const ModelInstance* selected = object->instances[src_instance_idx];
+    const Matrix3d selected_basis = selected->get_transformation().get_matrix_no_scaling_factor().linear();
+    for (ModelInstance* instance : object->instances) {
+        Transform3d pose = placement;
+        if (instance != selected) {
+            const Matrix3d relative = instance->get_transformation().get_matrix_no_scaling_factor().linear() * selected_basis.transpose();
+            const double angle = std::atan2(relative(1, 0), relative(0, 0));
+            pose = rotation_transform(angle * Vec3d::UnitZ()) * placement;
         }
-        else {
-            Transform3d rotation_matrix = Transform3d::Identity();
-            if (flip)
-                rotation_matrix = rotation_transform(PI * Vec3d::UnitX());
-
-            if (place_on_cut)
-                rotation_matrix = rotation_matrix * Transformation(cut_matrix).get_rotation_matrix().inverse();
-
-            if (i != src_instance_idx)
-                rotation_matrix = rotation_transform(rot_z * Vec3d::UnitZ()) * rotation_matrix;
-
-            rotation = Transformation(rotation_matrix).get_rotation();
-        }
-
-        obj_instance->set_rotation(rotation);
+        pose.translation() = instance->get_offset();
+        instance->set_transformation(Transformation(pose));
     }
 }
 
@@ -335,11 +325,7 @@ const ModelObjectPtrs& Cut::perform_with_plane()
 
     std::vector<ModelObject*> dowels;
 
-    // Because transformations are going to be applied to meshes directly,
-    // we reset transformation of all instances and volumes,
-    // except for translation and Z-rotation on instances, which are preserved
-    // in the transformation matrix and not applied to the mesh transform.
-
+    // Cut in the selected instance's orientation and scale, keeping its translation on the instance.
     const auto              instance_matrix = mo->instances[m_instance]->get_transformation().get_matrix_no_offset();
     const Transformation    cut_transformation = Transformation(m_cut_matrix);
     const Transform3d       inverse_cut_matrix = cut_transformation.get_rotation_matrix().inverse() * translation_transform(-1. * cut_transformation.get_offset());
@@ -351,7 +337,7 @@ const ModelObjectPtrs& Cut::perform_with_plane()
             saved_paintings.emplace_back(volume->save_painting());
             if (saved_paintings.back()) {
                 // Transform mesh to cut space (same transform as process_volume_cut applies)
-                saved_paintings.back()->mesh.transform(instance_matrix * volume->get_matrix(), true);
+                saved_paintings.back()->transform(instance_matrix * volume->get_matrix());
             }
         }
 
@@ -437,30 +423,96 @@ static void distribute_modifiers_from_object(ModelObject* from_obj, const int in
         }
 }
 
+// The identity that decides how a solid part is sliced and colored: filament, material and the
+// per-part process overrides. A part inherits the object's config, so a value is read from the volume
+// when it sets it and from the object otherwise: restating the object's value does not split the part.
+static std::string part_group_key(const ModelVolume& mv)
+{
+    // The material id and the serialized values are length-prefixed, so a value containing ';' or '='
+    // cannot make two different parts share a key.
+    std::string key = std::to_string(std::max(1, mv.extruder_id())) + "|";
+    key += std::to_string(mv.material_id().size()) + ":" + mv.material_id() + "|";
+    const ModelObject&   object   = *mv.get_object();
+    t_config_option_keys opt_keys = object.config.keys();
+    for (const std::string& opt_key : mv.config.keys())
+        if (!object.config.has(opt_key))
+            opt_keys.push_back(opt_key);
+    std::sort(opt_keys.begin(), opt_keys.end());
+    for (const std::string& opt_key : opt_keys) {
+        if (opt_key == "extruder")
+            continue;
+        const std::string value = mv.config.has(opt_key) ? mv.config.opt_serialize(opt_key) : object.config.opt_serialize(opt_key);
+        key += opt_key + "=" + std::to_string(value.size()) + ":" + value + ";";
+    }
+    return key;
+}
+
 static void merge_solid_parts_inside_object(ModelObjectPtrs& objects)
 {
+    struct Group
+    {
+        std::string        key;
+        TriangleMesh       mesh;
+        const ModelVolume* representative = nullptr;
+    };
+
     for (ModelObject* mo : objects) {
-        TriangleMesh mesh;
-        // Merge all SolidPart but not Connectors
-        for (const ModelVolume* mv : mo->volumes) {
-            if (mv->is_model_part() && !mv->is_cut_connector()) {
-                TriangleMesh m = mv->mesh();
-                m.transform(mv->get_matrix());
-                mesh.merge(m);
+        // Merge all SolidPart but not Connectors, keeping parts with a different slicing identity apart.
+        std::vector<ModelVolume*> originals;
+        std::vector<Group>        groups;
+        for (ModelVolume* mv : mo->volumes) {
+            if (!mv->is_model_part() || mv->is_cut_connector())
+                continue;
+            originals.push_back(mv);
+            const std::string key = part_group_key(*mv);
+            auto group = std::find_if(groups.begin(), groups.end(), [&key](const Group& g) { return g.key == key; });
+            if (group == groups.end()) {
+                groups.push_back({key, TriangleMesh(), mv});
+                group = groups.end() - 1;
             }
+            TriangleMesh m = mv->mesh();
+            m.transform(mv->get_matrix());
+            group->mesh.merge(m);
         }
-        if (!mesh.empty()) {
-            ModelVolume* new_volume = mo->add_volume(mesh);
-            new_volume->name = mo->name;
-            // Delete all merged SolidPart but not Connectors
-            for (int i = int(mo->volumes.size()) - 2; i >= 0; --i) {
-                const ModelVolume* mv = mo->volumes[i];
-                if (mv->is_model_part() && !mv->is_cut_connector())
-                    mo->delete_volume(i);
+
+        bool created = false;
+        for (Group& group : groups) {
+            if (group.mesh.empty())
+                continue;
+
+            ModelVolume* new_volume = mo->add_volume(std::move(group.mesh));
+            if (!created) {
+                new_volume->name = mo->name;
+            } else {
+                // Number the extra parts as splitting a mesh into parts does; the first part keeps the object's name.
+                const auto name_taken = [mo](const std::string& n) {
+                    return std::any_of(mo->volumes.begin(), mo->volumes.end(), [&n](const ModelVolume* v) { return v->name == n; });
+                };
+                std::string name;
+                int         suffix = 2;
+                do
+                    name = mo->name + "_" + std::to_string(suffix++);
+                while (name_taken(name));
+                new_volume->name = name;
             }
-            // Ensuring that volumes start with solid parts for proper slicing
-            mo->sort_volumes(true);
+            // Don't copy the config's ID.
+            new_volume->config.assign_config(group.representative->config);
+            // Only the material id is carried; the cut model has no material table for its settings.
+            new_volume->set_material_id(group.representative->material_id());
+            created = true;
         }
+
+        if (!created)
+            continue;
+
+        // Delete the merged SolidPart but not Connectors, matched by pointer.
+        for (size_t i = mo->volumes.size(); i > 0; --i) {
+            const ModelVolume* mv = mo->volumes[i - 1];
+            if (std::find(originals.begin(), originals.end(), mv) != originals.end())
+                mo->delete_volume(i - 1);
+        }
+        // Ensuring that volumes start with solid parts for proper slicing
+        mo->sort_volumes(true);
     }
 }
 
@@ -488,7 +540,7 @@ const ModelObjectPtrs& Cut::perform_by_contour(const ModelObject* src_object, st
             saved_paintings.emplace_back(volume->save_painting());
             if (saved_paintings.back()) {
                 // Transform mesh to cut space (same transform as process_volume_cut applies)
-                saved_paintings.back()->mesh.transform(instance_matrix * volume->get_matrix(), true);
+                saved_paintings.back()->transform(instance_matrix * volume->get_matrix());
             }
         }
     }
@@ -593,7 +645,7 @@ const ModelObjectPtrs& Cut::perform_with_groove(const Groove&       groove,
             saved_paintings.emplace_back(volume->save_painting());
             if (saved_paintings.back()) {
                 // Transform mesh to cut space (same transform as process_volume_cut applies)
-                saved_paintings.back()->mesh.transform(instance_matrix * volume->get_matrix(), true);
+                saved_paintings.back()->transform(instance_matrix * volume->get_matrix());
             }
         }
     }
@@ -650,8 +702,6 @@ const ModelObjectPtrs& Cut::perform_with_groove(const Groove&       groove,
     // Compute same slot outer width used in preview plane
     const float  groove_width     = calculate_groove_width(groove, m_radius);
 
-    ModelObject* groove_object{nullptr};
-
     // multiple cuts
     for (int i = 0; i < groove_count; i++) {
         bool is_first_groove = i == 0; 
@@ -664,11 +714,11 @@ const ModelObjectPtrs& Cut::perform_with_groove(const Groove&       groove,
         float offset_x = groove_offset_factor * (groove_gap + groove_width);
 
 
-        tmp_object->clone_for_cut(&groove_object);
-        for (ModelVolume* volume : tmp_object->volumes) {
-            ModelVolume* new_vol = groove_object->add_volume(*volume);
-            new_vol->reset_from_upper();
-        }
+        // Owned by a model of its own, so it is freed after this groove.
+        Model        groove_model;
+        ModelObject* groove_object = groove_model.add_object(*tmp_object);
+        for (ModelVolume* volume : groove_object->volumes)
+            volume->reset_from_upper();
 
         // isolate area of current groove
         if (!is_first_groove) {
@@ -729,8 +779,6 @@ const ModelObjectPtrs& Cut::perform_with_groove(const Groove&       groove,
         }
 
         add_volumes_from_cut(upper, ModelObjectCutAttribute::KeepLower, tmp_model_for_cut);
-
-        groove_object->clear_volumes();
     }
 
     ModelObjectPtrs cut_object_ptrs;
