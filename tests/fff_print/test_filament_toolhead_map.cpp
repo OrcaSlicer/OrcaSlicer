@@ -1,4 +1,9 @@
 #include <catch2/catch_all.hpp>
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/catch_message.hpp>
+#include <catch2/matchers/catch_matchers.hpp>
+#include <catch2/matchers/catch_matchers_floating_point.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include "libslic3r/Config.hpp"
 #include "libslic3r/CustomGCode.hpp"
@@ -13,6 +18,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
+#include <math.h>
 #include <regex>
 #include <sstream>
 #include <string>
