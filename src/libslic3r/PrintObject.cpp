@@ -1535,7 +1535,6 @@ bool PrintObject::invalidate_state_by_config_options(
             || opt_key == "min_width_top_surface"
             || opt_key == "only_one_wall_first_layer"
             || opt_key == "extra_perimeters_on_overhangs"
-            || opt_key == "detect_overhang_wall"
             || opt_key == "initial_layer_line_width"
             || opt_key == "inner_wall_line_width"
             || opt_key == "infill_wall_overlap"
@@ -1798,9 +1797,6 @@ bool PrintObject::invalidate_state_by_config_options(
             // This value is used for calculating perimeter - infill overlap, thus perimeters need to be recalculated.
             steps.emplace_back(posPerimeters);
             steps.emplace_back(posPrepareInfill);
-        } else if (opt_key == "overhang_wall_overlap" || opt_key == "overhang_wall_overlap_start" ||
-                   opt_key == "overhang_wall_overlap_full") {
-            steps.emplace_back(posPerimeters);
         } else if (
                opt_key == "outer_wall_line_width"
             || opt_key == "outer_wall_filament_id"
@@ -1815,6 +1811,9 @@ bool PrintObject::invalidate_state_by_config_options(
             || opt_key == "fuzzy_skin_octaves"
             || opt_key == "fuzzy_skin_persistence"
             || opt_key == "detect_overhang_wall"
+            || opt_key == "overhang_wall_overlap"
+            || opt_key == "overhang_wall_overlap_start"
+            || opt_key == "overhang_wall_overlap_full"
             || opt_key == "unsupported_wall_last"
             || opt_key == "overhang_reverse"
             || opt_key == "overhang_reverse_internal_only"

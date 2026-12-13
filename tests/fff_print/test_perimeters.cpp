@@ -1950,6 +1950,82 @@ TEST_CASE("Overlap overrides share walls when the threshold or wall count preclu
     check_overlap_wall_owners(config, "overhang_wall_overlap", "20%", layer_id, owners);
 }
 
+TEST_CASE("Changing wall overlap or overhang detection invalidates walls and supports without reslicing", "[Perimeters][OverhangOverlap][Regression]")
+{
+    const auto [limit, thick, key, value] = GENERATE(table<const char *, bool, const char *, const char *>({
+        {"12%", false, "overhang_wall_overlap",       "20%"},
+        {"12%", false, "overhang_wall_overlap_start", "40%"},
+        {"12%", false, "overhang_wall_overlap_full",  "60%"},
+        {"12%", false, "detect_overhang_wall",        "0"},
+        // Thick bridge clearance uses overhang detection even with overlap off.
+        {"0%",  true,  "detect_overhang_wall",        "0"},
+    }));
+    CAPTURE(limit, thick, key, value);
+    DynamicPrintConfig config = overhang_overlap_config(thick);
+    config.set_deserialize_strict({{"overhang_wall_overlap", limit}, {"enable_support", true},
+                                   {"support_type", "normal(auto)"}, {"bridge_no_support", !thick}, {"support_top_z_distance", 0.2}});
+    Print print;
+    Model model;
+    init_print({make_cube(10., 10., 1.2)}, print, model, config);
+    print.process();
+    REQUIRE(print.objects().front()->is_step_done(posPerimeters));
+    REQUIRE(print.objects().front()->is_step_done(posSupportMaterial));
+
+    config.set_deserialize_strict(key, value);
+    print.apply(model, config);
+    CHECK(print.objects().front()->is_step_done(posSlice));
+    CHECK_FALSE(print.objects().front()->is_step_done(posPerimeters));
+    CHECK_FALSE(print.objects().front()->is_step_done(posSupportMaterial));
+}
+
+TEST_CASE("Enabling wall overlap regenerates the same bridge supports as a fresh slice", "[Perimeters][OverhangOverlap][Regression]")
+{
+    // Four 0.8 mm walls on each side fill the 6.1 mm deck. At the half-nozzle
+    // cut the inner walls are still widening, so their unsupported spans no
+    // longer qualify for the straight-bridge exemption.
+    TriangleMesh bridge = Slic3r::Test::mesh(TestMesh::bridge);
+    bridge.scale(Vec3f(1.f, 0.61f, 0.4f));
+    DynamicPrintConfig config = overhang_overlap_config();
+    config.set_deserialize_strict({
+        {"wall_loops", 4}, {"outer_wall_line_width", 0.8}, {"inner_wall_line_width", 0.8},
+        {"bridge_line_width", 0.}, {"overhang_wall_overlap_full", "100%"},
+        {"enable_support", true}, {"support_type", "normal(auto)"}, {"support_style", "snug"},
+        {"bridge_no_support", true}, {"support_remove_small_overhang", false},
+        {"support_threshold_angle", 45}, {"support_expansion", 0.}, {"support_top_z_distance", 0.2},
+        {"support_interface_top_layers", 2}, {"support_interface_spacing", 0.},
+    });
+    Print print;
+    Model model;
+    init_print({bridge}, print, model, config);
+    print.process();
+
+    config.set_deserialize_strict("overhang_wall_overlap", "20%");
+    Print fresh;
+    init_and_process_print({bridge}, fresh, config);
+    const PrintObject &expected = *fresh.objects().front();
+    REQUIRE(expected.support_layer_count() > 0);
+    const auto footprint = [](const SupportLayer *layer) {
+        return layer ? union_ex(layer->support_fills.polygons_covered_by_width()) : ExPolygons{};
+    };
+    // Require a real change at the contact layer before comparing the two 20% slices.
+    const SupportLayer *contact = expected.support_layers().back();
+    const SupportLayer *before = print.objects().front()->get_support_layer_at_printz(contact->print_z, EPSILON);
+    const double mm2 = SCALING_FACTOR * SCALING_FACTOR;
+    REQUIRE(area(diff_ex(footprint(contact), footprint(before))) * mm2 > 1.);
+
+    print.apply(model, config);
+    REQUIRE(print.objects().front()->is_step_done(posSlice));
+    print.process();
+    const PrintObject &actual = *print.objects().front();
+    REQUIRE(actual.support_layer_count() == expected.support_layer_count());
+    for (const SupportLayer *layer : expected.support_layers()) {
+        CAPTURE(layer->print_z);
+        const SupportLayer *resliced = actual.get_support_layer_at_printz(layer->print_z, EPSILON);
+        REQUIRE(resliced != nullptr);
+        CHECK_THAT(area(xor_ex(footprint(layer), footprint(resliced))) * mm2, Catch::Matchers::WithinAbs(0., 0.001));
+    }
+}
+
 TEST_CASE("Overhang overlap preserves the joined interior of a narrow rib", "[Perimeters][OverhangOverlap][Regression]")
 {
     const int overlap_percent = GENERATE(12, 20);
