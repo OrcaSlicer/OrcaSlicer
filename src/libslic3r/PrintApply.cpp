@@ -21,6 +21,7 @@
 #include <algorithm>
 #include <array>
 #include <boost/log/trivial.hpp>
+#include <boost/algorithm/string/trim.hpp>
 #include <boost/format.hpp>
 #include <cassert>
 #include <cfloat>
@@ -1369,6 +1370,29 @@ Print::ApplyStatus Print::apply(const Model &model, DynamicPrintConfig new_full_
     // interference travel. The preference itself is never stored in a preset or project file.
     {
         const std::string dir = data_dir().empty() ? default_data_dir() : data_dir();
+        // General install-level override table (#17866): "key=value;key=value" in OrcaSlicer.conf,
+        // validated against print_config_def. Unknown/invalid entries are ignored and logged, never
+        // silently applied. This is the extensible layer; the checkbox below is a shortcut into it.
+        const std::string overrides = AppConfig::peek_string(dir, "print_config_overrides");
+        std::size_t pos = 0;
+        while (pos < overrides.size()) {
+            const std::size_t semi = overrides.find(';', pos);
+            const std::string entry = overrides.substr(pos, semi == std::string::npos ? std::string::npos : semi - pos);
+            pos = semi == std::string::npos ? overrides.size() : semi + 1;
+            const std::size_t eq = entry.find('=');
+            if (eq == std::string::npos) continue;
+            std::string key = entry.substr(0, eq), value = entry.substr(eq + 1);
+            boost::trim(key); boost::trim(value);
+            if (key.empty() || key == "disable_interference_travel" || print_config_def.get(key) == nullptr) {
+                BOOST_LOG_TRIVIAL(warning) << "Install-level override ignored (unknown/reserved key): " << key;
+                continue;
+            }
+            ConfigSubstitutionContext ctxt{ForwardCompatibilitySubstitutionRule::Disable};
+            if (new_full_config.set_deserialize_nothrow(key, value, ctxt))
+                BOOST_LOG_TRIVIAL(info) << "Install-level override: " << key << "=" << value;
+            else
+                BOOST_LOG_TRIVIAL(warning) << "Install-level override ignored (invalid value): " << key << "=" << value;
+        }
         const bool disable = AppConfig::peek_bool(dir, "global_disable_interference_travel");
         new_full_config.set("disable_interference_travel", disable);
         if (disable) {

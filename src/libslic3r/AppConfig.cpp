@@ -2021,4 +2021,17 @@ std::string AppConfig::load_if_exists()
     return boost::filesystem::exists(loading_path()) ? load(/*read_only=*/true) : std::string();
 }
 
+std::string AppConfig::peek_string(const std::string &data_dir, const std::string &key)
+{
+    try {
+        boost::nowide::ifstream ifs(config_path(data_dir, EAppMode::Editor));
+        if (!ifs.is_open()) return std::string();
+        json j; ifs >> j;
+        const auto app = j.find("app");
+        if (app == j.end() || !app->is_object()) return std::string();
+        const auto it = app->find(key);
+        return (it != app->end() && it->is_string()) ? it->get<std::string>() : std::string();
+    } catch (const std::exception &) { return std::string(); }
+}
+
 }; // namespace Slic3r

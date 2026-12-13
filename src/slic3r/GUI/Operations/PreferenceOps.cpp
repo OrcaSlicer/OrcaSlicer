@@ -563,6 +563,9 @@ std::vector<Preference> build_table()
     //// DEVELOPER > Settings
     t.section(kDeveloper, L("Settings"));
     t.checkbox("developer_mode", L("Developer mode")).wiki = "option_mode#developer+mode";
+    Preference& overrides = t.text("print_config_overrides", L("Install-level print overrides"),
+        {L("Semicolon-separated key=value print settings forced on every slice, overriding presets and imported projects. Example: reduce_infill_retraction=false")});
+    overrides.own_row = true;
     t.checkbox("skip_ams_blacklist_check", L("Skip AMS blacklist check"));
     t.checkbox("show_unsupported_presets", L("Show unsupported presets"),
                {L("Show incompatible/unsupported presets in the printer and filament dropdown lists. These presets cannot be selected.")});
@@ -867,7 +870,7 @@ void apply_preference(const std::string& key)
         if (config.get_bool("installed_networking"))
             app.CallAfter([] { wxGetApp().ShowDownNetPluginDlg(); });
 #endif // __WXMSW__
-    } else if (key == "global_disable_interference_travel") {
+    } else if (key == "global_disable_interference_travel" || key == "print_config_overrides") {
         // Invalidate every plate (not just the current one) so no plate keeps G-code sliced
         // with the old override, then re-apply the current plate.
         if (Plater* plater = app.plater()) {

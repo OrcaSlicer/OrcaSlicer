@@ -9,6 +9,7 @@
 #endif
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/catch_approx.hpp>
 #include <initializer_list>
 #include <string>
 #include <catch2/generators/catch_generators.hpp>
@@ -1093,7 +1094,7 @@ TEST_CASE("Install override forces interference travel off on apply and stays ou
     struct RestoreDataDir { std::string previous; ~RestoreDataDir() { set_data_dir(previous); } } restore{previous_data_dir};
     {
         std::ofstream conf(AppConfig::config_path(dir.path().string(), AppConfig::EAppMode::Editor));
-        conf << "{\"app\":{\"global_disable_interference_travel\":\"" << (pref_on ? "1" : "0") << "\"}}";
+        conf << "{\"app\":{\"global_disable_interference_travel\":\"" << (pref_on ? "1" : "0") << "\",\"print_config_overrides\":\"layer_height=0.31;unknown_key_xyz=1;disable_interference_travel=true\"}}";
     }
     Print print;
     Model model;
@@ -1103,6 +1104,8 @@ TEST_CASE("Install override forces interference travel off on apply and stays ou
     init_print({cube(20)}, print, model, config);
     CHECK(print.config().disable_interference_travel.value == pref_on);
     CHECK(print.config().reduce_infill_retraction.value == !pref_on);
+    CHECK(print.config().layer_height.value == Approx(0.31)); // general override table wins over preset
+    CHECK(print.config().disable_interference_travel.value == pref_on); // reserved key cannot be spoofed
     const std::string gcode = slice({cube(20)}, config);
     CHECK(gcode.find("disable_interference_travel") == std::string::npos);
 }
