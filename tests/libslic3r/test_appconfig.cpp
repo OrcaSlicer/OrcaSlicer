@@ -28,6 +28,26 @@ TEST_CASE("Full collision-volume previews are opt-in and retain the user's prefe
     CHECK(config.get_bool("show_collision_volumes"));
 }
 
+TEST_CASE("Global interference-travel override is opt-in and survives reload", "[AppConfig][InterferenceTravel]")
+{
+    ScopedDataDir scoped_dir("interference-travel");
+    save_main_thread_id();
+    AppConfig config;
+    config.set_defaults();
+    CHECK_FALSE(config.get_bool("global_disable_interference_travel"));
+
+    config.set_bool("global_disable_interference_travel", true);
+    config.set_defaults();
+    CHECK(config.get_bool("global_disable_interference_travel"));
+    config.save();
+
+    AppConfig reloaded;
+    REQUIRE(reloaded.load().empty());
+    CHECK(reloaded.get_bool("global_disable_interference_travel"));
+    // The CLI/headless path reads the same file without a GUI AppConfig instance.
+    CHECK(AppConfig::peek_bool(data_dir(), "global_disable_interference_travel"));
+}
+
 TEST_CASE("Persistent outlines are opt-in and use white by default", "[AppConfig][Outline]")
 {
     AppConfig config;

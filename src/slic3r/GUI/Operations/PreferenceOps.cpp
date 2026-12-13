@@ -311,6 +311,10 @@ std::vector<Preference> build_table()
              {{"all", L("All")}, {"color change", L("Color")}, {"disabled", L("None")}},
              {L("Auto calculate flushing volumes when selected values changed")});
     t.checkbox("auto_arrange", L("Auto arrange plate after cloning"));
+    t.checkbox("global_disable_interference_travel", L("Disable interference travel everywhere"),
+               {L("Always retract before travel moves, on every slice. This install-level setting overrides "
+                  "presets and imported projects, so switching profiles or opening a 3MF cannot turn "
+                  "interference travel back on.")});
     // The checkbox and the delay's field share a row.
     t.checkbox("auto_slice_after_change", L("Auto slice after changes"),
                {L("If enabled, OrcaSlicer will re-slice automatically whenever slicing-related settings change.")})
@@ -861,6 +865,10 @@ void apply_preference(const std::string& key)
         if (config.get_bool("installed_networking"))
             app.CallAfter([] { wxGetApp().ShowDownNetPluginDlg(); });
 #endif // __WXMSW__
+    } else if (key == "global_disable_interference_travel") {
+        // Force re-apply so existing slice results are invalidated with the new override.
+        if (Plater* plater = app.plater())
+            plater->update(false, true);
     } else if (key == "developer_mode") {
         app.update_mode();
     } else if (key == "internal_developer_mode") {

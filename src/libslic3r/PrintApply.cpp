@@ -7,6 +7,8 @@
 #include "Point.hpp"
 #include "Polygon.hpp"
 #include "Print.hpp"
+#include "AppConfig.hpp"
+#include "Utils.hpp"
 #include "BeltTransform.hpp"
 #include "FilamentMixer.hpp"
 #include "Slicing.hpp"
@@ -1362,6 +1364,17 @@ Print::ApplyStatus Print::apply(const Model &model, DynamicPrintConfig new_full_
 
     //BBS: add more logs
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(", Line %1%: enter")%__LINE__;
+    // Install-level override (#17866): read from OrcaSlicer.conf on every apply, so GUI, CLI and
+    // calibration slicing all honour it and no preset, imported 3MF or profile switch can re-enable
+    // interference travel. The preference itself is never stored in a preset or project file.
+    {
+        const std::string dir = data_dir().empty() ? default_data_dir() : data_dir();
+        const bool disable = AppConfig::peek_bool(dir, "global_disable_interference_travel");
+        new_full_config.set("disable_interference_travel", disable);
+        if (disable)
+            new_full_config.set("reduce_infill_retraction", false);
+    }
+
     // Normalize the config.
 	new_full_config.option("print_settings_id",            true);
 	new_full_config.option("filament_settings_id",         true);

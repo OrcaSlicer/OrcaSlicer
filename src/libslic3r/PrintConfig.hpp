@@ -1989,6 +1989,7 @@ PRINT_CONFIG_CLASS_DEFINE(
     // Small Area Infill Flow Compensation
     ((ConfigOptionStrings,              small_area_infill_flow_compensation_model))
 
+    ((ConfigOptionBool,                disable_interference_travel)) \
     ((ConfigOptionBool,                has_scarf_joint_seam))
 
     // Multi-nozzle + pre-heating + nozzle-change (nc) keys. Defaults are no-ops for existing

@@ -498,6 +498,9 @@ void AppConfig::set_defaults()
     if (get("stealth_mode").empty()) {
         set_bool("stealth_mode", false);
     }
+    if (get("global_disable_interference_travel").empty()) {
+        set_bool("global_disable_interference_travel", false);
+    }
     if (get("hide_login_side_panel").empty()) {
         set_bool("hide_login_side_panel", false);
     }
