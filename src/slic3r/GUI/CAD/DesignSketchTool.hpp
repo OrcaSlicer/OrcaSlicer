@@ -1481,6 +1481,7 @@ private:
         std::vector<Feature> features;      std::vector<DimAnnot> dimensions;
         std::map<int, std::pair<std::string, double>> dim_exprs;
         std::map<int, std::string> dim_names;
+        bool rewrote{false};   // the step from here to the next state rewrote a kept entity
     };
     bool only_appended_since(const SketchSnap& s) const;
     std::vector<SketchSnap> m_undo_hist;      // states to go back to, oldest first
@@ -1489,12 +1490,13 @@ private:
     std::string             m_undo_fp;        // its fingerprint
     bool                    m_undo_cur_valid{false};
     bool                    m_mouse_down{false};
+    bool                    m_rewrote{false};     // ...the change since the last point rewrote an entity
     SketchSnap capture_snap() const;
     void       restore_snap(const SketchSnap& s);
     std::string snap_fingerprint() const;
     void commit_undo_point();
     bool m_undo_field_open{false};   // a value field was open at the last undo point (see commit_undo_point)
-    void reset_undo() { m_undo_hist.clear(); m_sketch_redo.clear(); m_undo_cur_valid = false; m_mouse_down = false; m_undo_field_open = false; }
+    void reset_undo() { m_undo_hist.clear(); m_sketch_redo.clear(); m_undo_cur_valid = false; m_mouse_down = false; m_undo_field_open = false; m_rewrote = false; }
     int    m_skipped_last{0};       // constraints the last solve could not apply (reported on change)
     double m_chain_dup_tol{1e-9};   // plane units ~3 px at the last chain click (double-click repeat)
     int                   m_open_feature{-1};      // index of the Feature being built, or -1

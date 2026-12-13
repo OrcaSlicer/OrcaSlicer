@@ -765,12 +765,14 @@ void DesignSketchTool::commit_undo_point()
     if (!m_undo_cur_valid) { m_undo_cur = capture_snap(); m_undo_fp = std::move(fp); m_undo_cur_valid = true; return; }
     if (fp == m_undo_fp) return;
     if (!field_was_open) {
+        m_undo_cur.rewrote = m_rewrote;
         m_undo_hist.push_back(std::move(m_undo_cur));
         if (m_undo_hist.size() > 200) m_undo_hist.erase(m_undo_hist.begin());
         m_sketch_redo.clear();                  // a new edit ends the redo branch
     }
     m_undo_cur = capture_snap();
     m_undo_fp  = std::move(fp);
+    m_rewrote  = false;
 }
 
 bool DesignSketchTool::redo_last_entity()
@@ -791,6 +793,9 @@ bool DesignSketchTool::redo_last_entity()
 // entity types, the same constraints, feature groups and quotes up to what the added ones brought.
 bool DesignSketchTool::only_appended_since(const SketchSnap& s) const
 {
+    // Split, Trim, Fillet and Chamfer rewrite a kept entity besides adding one: deleting what they added would leave it cut.
+    // The geometry cannot tell that apart from a drawn step, whose solve may pull the survivors too.
+    if (s.rewrote) return false;
     const size_t n = s.entities.size();
     if (n >= m_entities.size() || s.constraints.size() > m_constraints.size() || s.features.size() > m_features.size() ||
         s.dimensions.size() > m_dimensions.size() || s.dim_exprs != m_dim_exprs)
@@ -2384,6 +2389,7 @@ bool DesignSketchTool::replace_with_trim_pieces(int bi, const std::vector<Sketch
     // piece k lives at entity pm[k]: the first reuses `bi` (so every reference to the whole stays valid), a second is appended
     int pm[2] = { bi, -1 };
     m_entities[bi] = pieces[0].ent;
+    m_rewrote      = true;
     if (pieces.size() > 1) { m_entities.push_back(pieces[1].ent); pm[1] = int(m_entities.size()) - 1; }
     const int np = int(pieces.size());
     auto piece_of = [&](SketchPointRole r) -> int {   // which piece has the original point `r`; -1 = it was cut away
@@ -2433,7 +2439,7 @@ bool DesignSketchTool::replace_with_trim_pieces(int bi, const std::vector<Sketch
         else if (orig_type == Ty::Arc) { add(CT::Coincident, pm[0], C, pm[1], C); add(CT::EqualRadius, pm[0], P0, pm[1]); }
     }
     m_constraints.swap(out);
-    // Quotes and formulas follow their constraint; one whose constraint went goes with it.
+    // Names, formulas and quotes follow their constraint; one whose constraint went goes with it.
     {
         std::vector<DimAnnot> kept;
         for (DimAnnot a : m_dimensions) {
@@ -2447,7 +2453,7 @@ bool DesignSketchTool::replace_with_trim_pieces(int bi, const std::vector<Sketch
         }
         m_dimensions.swap(kept);
     }
-    remap_dim_exprs(remap);
+    remap_dim_labels(remap);
     // A parametric group (rectangle, slot, polygon) the entity belonged to is no longer that shape.
     for (int fi = int(m_features.size()) - 1; fi >= 0; --fi)
         if (m_features[fi].begin <= bi && bi < m_features[fi].end) m_features.erase(m_features.begin() + fi);
@@ -10641,6 +10647,7 @@ bool DesignSketchTool::confirm_op()
         }
         const int a = m_op_a, b = m_op_b;
         m_entities[a] = a_out; m_entities[b] = b_out;
+        m_rewrote     = true;
         const int xi = int(m_entities.size());
         m_entities.push_back(extra);                 // fillet arc / chamfer segment
         auto role_near = [](const SketchEntity& ln, const Vec2d& q) -> R {
@@ -12361,8 +12368,7 @@ bool DesignSketchTool::trim_scripted(const Vec2d& at, double tol, bool extend, i
 
 bool DesignSketchTool::split_scripted(const Vec2d& at, double tol, int& picked, int& second)
 {
-    using CT = SketchConstraintType;
-    using Ty = SketchEntity::Type;
+    commit_undo_point();   // a scripted edit has no mouse event to start its undo step
     picked = second = -1;
     if (gesture_pending() || value_field_open()) return false;
     double best = 1e30;
@@ -12376,75 +12382,8 @@ bool DesignSketchTool::split_scripted(const Vec2d& at, double tol, int& picked, 
     std::vector<SketchEngine::TrimPiece> pieces;
     if (!SketchEngine::split_at(m_entities[bi], at, pieces) || pieces.size() != 2) return false;
 
-    const Ty orig_type = m_entities[bi].type;
-    // The first piece keeps the entity's index, so every reference to the whole stays valid; the second is appended.
-    m_entities[bi] = pieces[0].ent;
-    m_entities.push_back(pieces[1].ent);
-    const int pm[2] = {bi, int(m_entities.size()) - 1};
-    second          = pm[1];
-    auto piece_of = [&](SketchPointRole r) -> int {   // which piece has the original point `r`
-        if (r == SketchPointRole::Center) return 0;
-        for (int k = 0; k < 2; ++k)
-            if (r == SketchPointRole::P0 ? pieces[k].has_p0 : pieces[k].has_p1) return k;
-        return -1;
-    };
-    std::vector<SketchEntityConstraintDef> out;
-    std::vector<int>                       remap(m_constraints.size(), -1);
-    for (int i = 0; i < int(m_constraints.size()); ++i) {
-        SketchEntityConstraintDef c = m_constraints[i];
-        const bool ina = c.ea == bi, inb = c.eb == bi, inc = c.ec == bi;
-        if (!ina && !inb && !inc) { remap[i] = int(out.size()); out.push_back(c); continue; }
-        if (ina && inb && (c.type == CT::Horizontal || c.type == CT::Vertical)) {   // the line's own direction: both pieces keep it
-            remap[i] = int(out.size());
-            for (int k = 0; k < 2; ++k) { c.ea = c.eb = pm[k]; out.push_back(c); }
-            continue;
-        }
-        // A length (a quote between the two ends of the entity, or equal-length) means nothing once it is cut.
-        if ((ina && inb && (c.type == CT::Distance || c.type == CT::DistanceX || c.type == CT::DistanceY)) || c.type == CT::EqualLength) continue;
-        bool drop = false;
-        if (ina && a_point(c.type)) { const int k = piece_of(c.ra); if (k < 0) drop = true; else c.ea = pm[k]; }
-        if (!drop && inb && b_point(c.type)) { const int k = piece_of(c.rb); if (k < 0) drop = true; else c.eb = pm[k]; }
-        if (drop) continue;
-        remap[i] = int(out.size());
-        out.push_back(c);
-    }
-    // The halves share the cut and stay one curve. Tried ONE AT A TIME after the carried constraints are in: a piece may already be
-    // Horizontal, which makes one of these redundant, and the solver refuses a redundant set outright. A refused one is not needed.
-    std::vector<SketchEntityConstraintDef> extras;
-    auto add = [&](CT t, int ea, SketchPointRole ra, int eb, SketchPointRole rb = SketchPointRole::P0) {
-        SketchEntityConstraintDef c; c.type = t; c.ea = ea; c.ra = ra; c.eb = eb; c.rb = rb; extras.push_back(c);
-    };
-    const SketchPointRole P0 = SketchPointRole::P0, P1 = SketchPointRole::P1, C = SketchPointRole::Center;
-    add(CT::Coincident, pm[0], P1, pm[1], P0);
-    if (orig_type == Ty::Line) add(CT::Parallel, pm[0], P0, pm[1]);
-    else if (orig_type == Ty::Arc) add(CT::Coincident, pm[0], C, pm[1], C);
-    m_constraints.swap(out);
-    remap_dim_labels(remap);
-    // Quotes follow their constraint; one whose constraint went goes with it.
-    {
-        std::vector<DimAnnot> kept;
-        for (DimAnnot a : m_dimensions) {
-            if (a.con >= 0) {
-                if (a.con >= int(remap.size()) || remap[a.con] < 0) continue;
-                a.con = remap[a.con];
-                const SketchEntityConstraintDef& c = m_constraints[a.con];
-                a.ea = c.ea; a.ra = c.ra; a.eb = c.eb; a.rb = c.rb;
-            }
-            kept.push_back(a);
-        }
-        m_dimensions.swap(kept);
-    }
-    // A parametric group (rectangle, slot, polygon) the entity belonged to is no longer that shape.
-    for (int fi = int(m_features.size()) - 1; fi >= 0; --fi)
-        if (m_features[fi].begin <= bi && bi < m_features[fi].end) m_features.erase(m_features.begin() + fi);
-    m_selection.clear();
-    m_point_sel.clear();
-    m_dim_has0 = false; m_dim_e0 = -1; m_pending_dim = -1;
-    m_autoedit_seen = int(m_entities.size());
-    resolve_live();
-    for (const SketchEntityConstraintDef& c : extras) try_add_constraints({c});
-    if (on_constraints_changed) on_constraints_changed();
-    return true;
+    second = int(m_entities.size());   // the first piece keeps the entity's index, the second is appended
+    return replace_with_trim_pieces(bi, pieces, {}, /*joined=*/true);
 }
 
 std::optional<Vec2d> DesignSketchTool::transform_scripted(Mode mode, const std::vector<int>& targets, const Vec2d& delta,

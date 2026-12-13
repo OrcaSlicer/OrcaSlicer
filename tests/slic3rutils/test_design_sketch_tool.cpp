@@ -957,6 +957,36 @@ TEST_CASE("A line drawn near horizontal stays horizontal beside a slanted line",
     CHECK(beside.y() == Catch::Approx(11.6).margin(1e-9));
 }
 
+TEST_CASE("Undoing a split restores the whole line", "[DesignSketchTool]")
+{
+    DesignSketchTool tool;
+    tool.begin(SketchPlane::XY(), DesignSketchTool::Mode::Select);
+    tool.add_entities_scripted({ line_of({ 0., 0. }, { 10., 0. }) });
+    int picked = -1, second = -1;
+    REQUIRE(tool.split_scripted({ 5., 0. }, 1.0, picked, second));
+    REQUIRE(tool.entities().size() == 2);
+
+    REQUIRE(tool.undo_last_entity());
+    REQUIRE(tool.entities().size() == 1);
+    CHECK(tool.entities()[0].p0.x() == Catch::Approx(0.).margin(1e-9));
+    CHECK(tool.entities()[0].p1.x() == Catch::Approx(10.).margin(1e-9));
+}
+
+TEST_CASE("Undoing a fillet restores both legs", "[DesignSketchTool]")
+{
+    DesignSketchTool tool;
+    tool.begin(SketchPlane::XY(), DesignSketchTool::Mode::Select);
+    // crossing, no shared endpoint: no corner constraint, so only the step itself says the legs were cut
+    tool.add_entities_scripted({ line_of({ -2., 0. }, { 10., 0. }), line_of({ 0., -2. }, { 0., 10. }) });
+    REQUIRE(tool.fillet_scripted(0, 1, 2., false));
+    REQUIRE(tool.entities().size() == 3);
+
+    REQUIRE(tool.undo_last_entity());
+    REQUIRE(tool.entities().size() == 2);
+    CHECK(tool.entities()[0].p0.x() == Catch::Approx(-2.).margin(1e-9));
+    CHECK(tool.entities()[1].p0.y() == Catch::Approx(-2.).margin(1e-9));
+}
+
 TEST_CASE("A value typed into a field no drawn shape opened is its own undo step", "[DesignSketchTool]")
 {
     DesignSketchTool tool;
