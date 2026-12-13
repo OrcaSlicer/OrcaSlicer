@@ -79,6 +79,10 @@ public:
 
     int      GetTotalRackNozzleCount() const; // one per external spool for a direct-connected rack, 0 until they are reported
 
+    // Orca: docking calibration per rack position (holder.info2 bit 5 + addr_id), H3C
+    bool        IsHotendDockingCalibrated(int addr_id) const;
+    bool        HasHotendSlotDockingCalibrated() const;// any position calibrated
+
     DevNozzle GetNozzle(int idx) const;
     const std::map<int, DevNozzle>& GetRackNozzles() const { return m_rack_nozzles; }
 
@@ -137,6 +141,7 @@ private:
     RackPos m_position = RACK_POS_UNKNOWN;
     RackStatus m_status = RACK_STATUS_UNKNOWN;
     RackCaliStatus m_cali_status = Rack_CALI_UNKNOWN;
+    int m_rack_cali_detail_bits = 0; // holder.info2 as reported
 
     std::map<int, DevNozzle> m_rack_nozzles; // Map of nozzle ID to DevNozzle objects
     std::map<int, DevFirmwareVersionInfo> m_rack_nozzles_firmware;
