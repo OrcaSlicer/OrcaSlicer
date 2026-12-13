@@ -1,8 +1,11 @@
 #include "CircleCompensation.hpp"
 
 #include "ClipperUtils.hpp"
+#include "ExPolygon.hpp"
 #include "Point.hpp"
+#include "Polygon.hpp"
 #include "PrintConfig.hpp"
+#include "libslic3r.h"
 
 #include <algorithm>
 #include <cmath>

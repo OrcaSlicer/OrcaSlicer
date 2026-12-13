@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ExPolygon.hpp"
+#include "Point.hpp"
 #include "Polygon.hpp"
 #include "libslic3r.h"
 
