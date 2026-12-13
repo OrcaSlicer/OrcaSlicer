@@ -6724,7 +6724,9 @@ bool Sidebar::should_show_SEMM_buttons()
     bool is_bbl_vendor = preset_bundle.is_bbl_vendor();
     auto cfg = preset_bundle.printers.get_edited_preset().config;
 
-    return cfg.opt_bool("single_extruder_multi_material") || is_bbl_vendor;
+    // A toolhead fed by several filament slots flushes on a slot change like a single extruder
+    // multi-material printer does.
+    return cfg.opt_bool("single_extruder_multi_material") || is_bbl_vendor || !active_filament_toolhead_map(cfg).empty();
 }
 
 void Sidebar::show_SEMM_buttons()

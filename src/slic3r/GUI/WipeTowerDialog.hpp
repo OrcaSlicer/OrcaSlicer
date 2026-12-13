@@ -85,6 +85,10 @@ private:
 	std::vector<double> m_flush_multipliers;
 	// Config indices of the physical (non-mixed) filaments, in table order.
 	std::vector<size_t> m_physical_indices;
+	// With a filament toolhead map the table edits one matrix and one multiplier, which
+	// GetFlattenMatrix and GetMultipliers copy to every nozzle block of the config.
+	bool m_shared_matrix_for_all_nozzles{ false };
+	int  m_nozzle_block_count{ 1 };
 	bool m_submit_flag{ false };
 };
 

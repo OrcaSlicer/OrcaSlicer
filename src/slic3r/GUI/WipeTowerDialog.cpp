@@ -355,15 +355,21 @@ wxString WipingDialog::BuildTableObjStr()
         filament_colors = std::move(physical_colors);
     }
 
+    // The per-nozzle view is laid out for two nozzles. A printer with a filament toolhead map
+    // shows the first nozzle's matrix and multiplier, which are saved to every nozzle.
+    m_nozzle_block_count            = std::max(1, nozzle_num);
+    m_shared_matrix_for_all_nozzles = nozzle_num > 1 && !active_filament_toolhead_map(full_config).empty();
+    const int shown_nozzle_count    = m_shared_matrix_for_all_nozzles ? 1 : nozzle_num;
+
     std::vector<std::vector<double>> flush_matrixs;
-    for (int idx = 0; idx < nozzle_num; ++idx) {
+    for (int idx = 0; idx < shown_nozzle_count; ++idx) {
         auto fm = get_flush_volumes_matrix(raw_matrix_data, idx, nozzle_num);
         flush_matrixs.emplace_back(extract_physical_sub_matrix(fm, full_n, m_physical_indices));
     }
-    flush_multiplier.resize(nozzle_num, 1);
+    flush_multiplier.resize(shown_nozzle_count, 1);
 
     std::vector<std::vector<float>> default_matrixs;
-    for (int idx = 0; idx < nozzle_num; ++idx) {
+    for (int idx = 0; idx < shown_nozzle_count; ++idx) {
         default_matrixs.emplace_back(MatrixFlatten(CalcFlushingVolumes(idx)));
     }
 
@@ -372,7 +378,7 @@ wxString WipingDialog::BuildTableObjStr()
 
     json obj;
     obj["flush_multiplier"] = flush_multiplier;
-    obj["extruder_num"] = nozzle_num;
+    obj["extruder_num"] = shown_nozzle_count;
     obj["filament_colors"] = filament_colors;
     obj["flush_volume_matrixs"] = json::array();
     obj["min_flush_volumes"] = json::array();
@@ -388,7 +394,7 @@ wxString WipingDialog::BuildTableObjStr()
         obj["default_matrixs"].push_back(vec);
     }
 
-    for (int idx = 0; idx < nozzle_num; ++idx) {
+    for (int idx = 0; idx < shown_nozzle_count; ++idx) {
         const std::vector<int> &min_flush_volumes = get_min_flush_volumes(full_config, idx);
         int min_flush_from_nozzle_volume = *min_element(min_flush_volumes.begin(), min_flush_volumes.end());
         GenericFlushPredictor pd(nozzle_flush_dataset[idx]);
@@ -718,6 +724,14 @@ std::vector<double> WipingDialog::ExpandToFullMatrix(const std::vector<double>& 
 std::vector<double> WipingDialog::GetFlattenMatrix()const
 {
     std::vector<double> ret;
+    if (m_shared_matrix_for_all_nozzles && !m_raw_matrixs.empty()) {
+        // Each nozzle block keeps its own mixed-slot entries.
+        for (int nozzle_idx = 0; nozzle_idx < m_nozzle_block_count; ++nozzle_idx) {
+            auto full = ExpandToFullMatrix(m_raw_matrixs.front(), nozzle_idx);
+            ret.insert(ret.end(), full.begin(), full.end());
+        }
+        return ret;
+    }
     for (size_t idx = 0; idx < m_raw_matrixs.size(); ++idx) {
         auto full = ExpandToFullMatrix(m_raw_matrixs[idx], (int)idx);
         ret.insert(ret.end(), full.begin(), full.end());
@@ -728,5 +742,7 @@ std::vector<double> WipingDialog::GetFlattenMatrix()const
 
 std::vector<double> WipingDialog::GetMultipliers()const
 {
+    if (m_shared_matrix_for_all_nozzles && !m_flush_multipliers.empty())
+        return std::vector<double>(m_nozzle_block_count, m_flush_multipliers.front());
     return m_flush_multipliers;
 }

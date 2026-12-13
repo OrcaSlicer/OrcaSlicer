@@ -1890,6 +1890,7 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionString,              machine_start_gcode))
     ((ConfigOptionStrings,             filament_start_gcode))
     ((ConfigOptionBool,                single_extruder_multi_material))
+    ((ConfigOptionString,              filament_toolhead_map))
     ((ConfigOptionBool,                manual_filament_change))
     // IDEX/IQEX (independent X extruder) — parallel printing support for IDEX/IQEX printers
     ((ConfigOptionBool,                is_imex))
@@ -2873,6 +2874,16 @@ inline bool dynamic_config_range_spiral_mode(const DynamicPrintConfig *cfg)
 // A profile has authored a map only when its length matches nozzle_count; otherwise the identity
 // is returned, the default upstream's printer sync starts from before it applies an authored map.
 ConfigOptionInts effective_physical_extruder_map(const ConfigOptionInts* explicit_pem, int nozzle_count);
+
+// filament_toolhead_map lists the toolhead (1-based) of every filament slot of a multi-toolhead printer
+// whose toolheads can be fed more than one filament, e.g. "1,1,2,3,4".
+// Empty when the text is blank or an entry is not an integer in 1..toolhead_count.
+std::vector<int> parse_filament_toolhead_map(const std::string &text, int toolhead_count);
+// The parsed list when it applies: more than one nozzle and not single extruder multi material.
+std::vector<int> active_filament_toolhead_map(const ConfigBase &config);
+// Writes an active list into filament_map (slots past the list keep their value) and selects the
+// manual filament map mode, so the engine uses it as given. Returns whether a list was applied.
+bool apply_filament_toolhead_map(DynamicPrintConfig &config);
 
 } // namespace Slic3r
 

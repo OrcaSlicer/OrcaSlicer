@@ -490,10 +490,16 @@ static std::vector<Vec2d> get_path_of_change_filament(const Print& print)
             coordf_t current_z        = gcodegen.layer() ? gcodegen.layer()->print_z : gcodegen.writer().get_position().z();
             const auto& tool_ordering = gcodegen.m_print->tool_ordering();
             const auto& cfg           = gcodegen.config();
-            const int heater          = imex_physical_heater_for(cfg.is_imex.value, cfg.physical_extruder_map, int(extruder_id));
+            // Filaments that a filament toolhead map puts on one toolhead share its heater.
+            const std::vector<int> filament_toolheads = active_filament_toolhead_map(cfg);
+            auto heater_of = [&](unsigned int filament_id) {
+                return filament_id < filament_toolheads.size() ? filament_toolheads[filament_id] - 1 :
+                       imex_physical_heater_for(cfg.is_imex.value, cfg.physical_extruder_map, int(filament_id));
+            };
+            const int heater          = heater_of(extruder_id);
             is_last_use               = tool_ordering.is_last_extrusion_layer(current_z, extruder_id);
             for (unsigned int f : tool_ordering.all_extruders())
-                if (is_last_use && imex_physical_heater_for(cfg.is_imex.value, cfg.physical_extruder_map, int(f)) == heater)
+                if (is_last_use && heater_of(f) == heater)
                     is_last_use = tool_ordering.is_last_extrusion_layer(current_z, f);
         }
 
@@ -11360,8 +11366,11 @@ std::string GCode::set_extruder(unsigned int new_filament_id, double print_z, bo
             && a < (int)pem.size() && b < (int)pem.size()
             && pem[a] == pem[b];
     };
+    // The same holds for a printer with a filament toolhead map when the toolhead only changes filament.
+    const bool toolhead_changes_filament_only = m_writer.filament() != nullptr && !active_filament_toolhead_map(m_config).empty()
+        && int(m_writer.filament()->extruder_id()) == new_extruder_id;
     if (m_ooze_prevention.enable && m_writer.filament() != nullptr
-        && !same_physical_extruder(m_writer.filament()->id(), (int)new_filament_id))
+        && !same_physical_extruder(m_writer.filament()->id(), (int)new_filament_id) && !toolhead_changes_filament_only)
         gcode += m_ooze_prevention.pre_toolchange(*this);
 
     // BBS
@@ -11400,6 +11409,26 @@ std::string GCode::set_extruder(unsigned int new_filament_id, double print_z, bo
     int old_filament_temp, old_filament_e_feedrate;
 
     float filament_area = float((M_PI / 4.f) * pow(m_config.filament_diameter.get_at(new_filament_id), 2));
+    // Flush volume for a toolhead whose filament from before the print is unknown: the largest one
+    // from the other filaments a filament toolhead map puts on it, 0 when there are none. Firmware
+    // that tracks the loaded filament ignores the value when nothing is loaded.
+    auto flush_volume_from_unknown_filament = [&]() -> float {
+        const std::vector<int> filament_toolheads = active_filament_toolhead_map(m_config);
+        if (new_filament_id >= filament_toolheads.size())
+            return 0.f;
+        const std::vector<float> toolhead_flush_matrix(cast<float>(get_flush_volumes_matrix(m_config.flush_volumes_matrix.values, new_extruder_id, m_config.nozzle_diameter.values.size())));
+        const size_t filament_count = m_config.filament_colour.values.size();
+        float        volume         = 0.f;
+        for (size_t filament_id = 0; filament_id < std::min(filament_toolheads.size(), filament_count); ++filament_id) {
+            if (filament_id == new_filament_id || filament_toolheads[filament_id] != filament_toolheads[new_filament_id])
+                continue;
+            const size_t flush_idx = filament_id * filament_count + new_filament_id;
+            if (flush_idx < toolhead_flush_matrix.size())
+                volume = std::max(volume, toolhead_flush_matrix[flush_idx]);
+        }
+        return volume * float(m_config.flush_multiplier.get_at(new_extruder_id));
+    };
+
     //BBS: add handling for filament change in start gcode
     int old_filament_id = -1;
     int old_extruder_id = -1;
@@ -11427,7 +11456,7 @@ std::string GCode::set_extruder(unsigned int new_filament_id, double print_z, bo
             //calc flush volume between the same extruder id
             int old_filament_id_in_new_extruder = m_writer.filament(new_extruder_id) != nullptr ? m_writer.filament(new_extruder_id)->id() : -1;
             if (old_filament_id_in_new_extruder == -1)
-                wipe_volume = 0;
+                wipe_volume = flush_volume_from_unknown_filament();
             else {
                 size_t flush_idx = size_t(old_filament_id_in_new_extruder) * number_of_extruders + new_filament_id;
                 wipe_volume = flush_idx < flush_matrix.size() ? flush_matrix[flush_idx] : 0.f;
@@ -11449,7 +11478,8 @@ std::string GCode::set_extruder(unsigned int new_filament_id, double print_z, bo
         old_retract_length = 0.f;
         old_retract_length_toolchange = 0.f;
         old_filament_temp = 0;
-        wipe_volume = 0.f;
+        // The first tool of the print.
+        wipe_volume = std::max(0.f, flush_volume_from_unknown_filament() - float(m_config.grab_length.get_at(new_extruder_id) * 2.4));
         old_filament_e_feedrate = 200;
     }
     float wipe_length = wipe_volume / filament_area;

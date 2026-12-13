@@ -168,6 +168,58 @@ ConfigOptionInts effective_physical_extruder_map(const ConfigOptionInts* explici
     return derived;
 }
 
+std::vector<int> parse_filament_toolhead_map(const std::string &text, int toolhead_count)
+{
+    std::vector<int> toolheads;
+    size_t           entry_begin = 0;
+    while (entry_begin <= text.size()) {
+        size_t entry_end = text.find(',', entry_begin);
+        if (entry_end == std::string::npos)
+            entry_end = text.size();
+        std::string entry = text.substr(entry_begin, entry_end - entry_begin);
+        entry.erase(0, entry.find_first_not_of(" \t\r\n"));
+        entry.erase(entry.find_last_not_of(" \t\r\n") + 1);
+        // A blank text has no entries; a blank entry between commas is malformed.
+        if (entry.empty())
+            return {};
+        if (entry.size() > 9 || !std::all_of(entry.begin(), entry.end(), [](unsigned char c) { return std::isdigit(c) != 0; }))
+            return {};
+        const int toolhead = std::atoi(entry.c_str());
+        if (toolhead < 1 || toolhead > toolhead_count)
+            return {};
+        toolheads.push_back(toolhead);
+        entry_begin = entry_end + 1;
+    }
+    return toolheads;
+}
+
+std::vector<int> active_filament_toolhead_map(const ConfigBase &config)
+{
+    const auto *map_text        = dynamic_cast<const ConfigOptionString*>(config.option("filament_toolhead_map"));
+    const auto *nozzle_diameter = dynamic_cast<const ConfigOptionFloats*>(config.option("nozzle_diameter"));
+    const auto *single_extruder = dynamic_cast<const ConfigOptionBool*>(config.option("single_extruder_multi_material"));
+    if (map_text == nullptr || nozzle_diameter == nullptr || nozzle_diameter->values.size() < 2 ||
+        (single_extruder != nullptr && single_extruder->value))
+        return {};
+    return parse_filament_toolhead_map(map_text->value, int(nozzle_diameter->values.size()));
+}
+
+bool apply_filament_toolhead_map(DynamicPrintConfig &config)
+{
+    const std::vector<int> toolheads = active_filament_toolhead_map(config);
+    if (toolheads.empty())
+        return false;
+
+    const auto  *filament_diameter = config.option<ConfigOptionFloats>("filament_diameter");
+    const size_t filament_count    = filament_diameter ? filament_diameter->values.size() : 0;
+    auto        &filament_map      = config.option<ConfigOptionInts>("filament_map", true)->values;
+    filament_map.resize(filament_count, 1);
+    for (size_t slot = 0; slot < std::min(toolheads.size(), filament_count); ++slot)
+        filament_map[slot] = toolheads[slot];
+    config.set_key_value("filament_map_mode", new ConfigOptionEnum<FilamentMapMode>(fmmManual));
+    return true;
+}
+
 
 // Orca: input shaping values types by flavor
 std::vector<std::string> get_shaper_type_values_for_flavor(GCodeFlavor flavor)
@@ -7412,6 +7464,16 @@ void PrintConfigDef::init_fff_params()
     def->tooltip = L("Use single nozzle to print multi filament.");
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionBool(true));
+
+    def = this->add("filament_toolhead_map", coString);
+    def->label = L("Toolhead of each filament slot");
+    def->tooltip = L("For a multi-toolhead printer where a filament switcher (MMU, AFC) feeds a toolhead with more than one filament. "
+                     "List the toolhead of every filament slot in order, numbered from 1 and separated by commas. "
+                     "Example: 1,1,2,3,4 means filaments 1 and 2 feed toolhead 1 and filaments 3 to 5 feed toolheads 2 to 4. "
+                     "Flushing volumes are then used when a toolhead changes filament. "
+                     "Leave empty when every toolhead has one filament.");
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionString(""));
 
     // IDEX/IQEX (independent X extruder) — parallel printing support for IDEX/IQEX printers.
     // Every key in this group is read at slice time from m_config, and the two per-plate process
