@@ -19,14 +19,13 @@
 #include "DeviceManager.hpp"
 #include "Widgets/Button.hpp"
 #include "Widgets/Label.hpp"
-#include "Widgets/CheckBox.hpp"
-#include "Widgets/StaticLine.hpp"
 #include "Widgets/ComboBox.hpp"
 
 // Previous definitions
 class Button;
 class SwitchBoard;
 class MultiSwitchButton;
+class LabeledCheckBox;
 
 namespace Slic3r { namespace GUI {
 
@@ -83,57 +82,39 @@ class PrintOptionsDialog : public DPIDialog
 protected:
     // settings
     wxScrolledWindow* m_scrollwindow;
-    CheckBox* m_cb_first_layer;
-    CheckBox *        m_cb_ai_monitoring;
-    CheckBox* m_cb_spaghetti_detection;
-    CheckBox* m_cb_purgechutepileup_detection;
-    CheckBox* m_cb_nozzleclumping_detection;
-    CheckBox* m_cb_airprinting_detection;
-    CheckBox* m_cb_plate_mark;
-    CheckBox* m_cb_auto_recovery;
-    CheckBox* m_cb_save_remote_print_file_to_storage;
-    CheckBox* m_cb_sup_sound;
-    CheckBox* m_cb_filament_tangle;
-    CheckBox* m_cb_nozzle_blob;
-    CheckBox* m_cb_open_door;
+    LabeledCheckBox* m_cb_first_layer;
+    LabeledCheckBox* m_cb_ai_monitoring;
+    LabeledCheckBox* m_cb_spaghetti_detection;
+    LabeledCheckBox* m_cb_purgechutepileup_detection;
+    LabeledCheckBox* m_cb_nozzleclumping_detection;
+    LabeledCheckBox* m_cb_airprinting_detection;
+    LabeledCheckBox* m_cb_plate_mark;
+    LabeledCheckBox* m_cb_auto_recovery;
+    LabeledCheckBox* m_cb_save_remote_print_file_to_storage;
+    LabeledCheckBox* m_cb_sup_sound;
+    LabeledCheckBox* m_cb_filament_tangle;
+    LabeledCheckBox* m_cb_nozzle_blob;
+    LabeledCheckBox* m_cb_open_door;
     // Firmware print-option toggles (each gated on a fun2 capability bit).
-    CheckBox* m_cb_plate_align{nullptr};
-    CheckBox* m_cb_fod_check{nullptr};
-    CheckBox* m_cb_displacement_detection{nullptr};
-    CheckBox* m_cb_purify_air_at_print_end{nullptr};
-    CheckBox* m_cb_snapshot_enable{nullptr};
+    LabeledCheckBox* m_cb_plate_align{nullptr};
+    LabeledCheckBox* m_cb_fod_check{nullptr};
+    LabeledCheckBox* m_cb_displacement_detection{nullptr};
+    LabeledCheckBox* m_cb_purify_air_at_print_end{nullptr};
+    LabeledCheckBox* m_cb_snapshot_enable{nullptr};
     Label* text_first_layer;
     Label* text_ai_detections;
     Label* text_ai_detections_caption;
     wxPanel          *ai_refine_panel;
-    wxSizerItem *ai_detections_bottom_space;
-    wxSizerItem *ai_monitoring_bottom_space;
-    wxSizerItem *spaghetti_bottom_space;
-    wxSizerItem *purgechutepileup_bottom_space;
-    wxSizerItem *nozzleclumping_bottom_space;
-    wxSizerItem *airprinting_bottom_space;
-    // Trailing spacers for the firmware print-option rows, toggled with their rows so a hidden
-    // row reserves no space (dialog renders as before when the option is unsupported).
-    wxSizerItem *purify_air_bottom_space{nullptr};
-    wxSizerItem *plate_align_bottom_space{nullptr};
-    wxSizerItem *fod_check_bottom_space{nullptr};
-    wxSizerItem *displacement_bottom_space{nullptr};
-    wxSizerItem *smart_nozzle_blob_bottom_space{nullptr};
 
-    Label *           text_ai_monitoring;
     Label *           text_ai_monitoring_caption;
-    Label* text_spaghetti_detection;
     Label* text_spaghetti_detection_caption0;
     Label* text_spaghetti_detection_caption1;
-    Label*  text_purgechutepileup_detection;
     Label*  text_purgechutepileup_detection_caption0;
     Label* text_purgechutepileup_detection_caption1;
 
-    Label* text_nozzleclumping_detection;
     Label* text_nozzleclumping_detection_caption0;
     Label* text_nozzleclumping_detection_caption1;
 
-    Label *text_airprinting_detection;
     Label *text_airprinting_detection_caption0;
     Label *text_airprinting_detection_caption1;
 
@@ -142,40 +123,41 @@ protected:
     ComboBox* purgechutepileup_detection_level_list;
     ComboBox* nozzleclumping_detection_level_list;
     ComboBox* airprinting_detection_level_list;
-    Label* text_plate_mark;
     Label* text_plate_mark_caption;
-    Label* text_auto_recovery;
-    Label* text_save_remote_print_file_to_storage;
     Label* text_save_remote_print_file_to_storage_explain;
-    Label* text_sup_sound;
-    Label* text_filament_tangle;
-    Label* text_nozzle_blob;
     Label* text_nozzle_blob_caption;
-    Label* text_open_door;
-    Label* text_plate_align{nullptr};
     Label* text_plate_align_caption{nullptr};
-    Label* text_fod_check{nullptr};
     Label* text_fod_check_caption{nullptr};
-    Label* text_displacement_detection{nullptr};
     Label* text_displacement_detection_caption{nullptr};
-    Label* text_purify_air{nullptr};
     Label* text_purify_air_context{nullptr};
     Label* text_smart_nozzle_blob{nullptr};
     Label* text_smart_nozzle_blob_mode_desc{nullptr};
-    StaticLine* line1;
-    StaticLine* line2;
-    StaticLine* line3;
-    StaticLine* line4;
-    StaticLine* line5;
-    StaticLine* line6;
-    StaticLine* line7;
     SwitchBoard* open_door_switch_board;
     SwitchBoard* purify_air_switch_board{nullptr};
     MultiSwitchButton* m_smart_nozzle_blob_mode_switch{nullptr};
+    
+    wxBoxSizer* m_ai_detections_sizer{nullptr};
+    wxBoxSizer* m_ai_monitoring_sizer{nullptr};
+    wxBoxSizer* m_spaghetti_detection_sizer{nullptr};
+    wxBoxSizer* m_purgechutepileup_detection_sizer{nullptr};
+    wxBoxSizer* m_nozzleclumping_detection_sizer{nullptr};
+    wxBoxSizer* m_airprinting_detection_sizer{nullptr};
+
+    wxBoxSizer* m_plate_mark_sizer{nullptr};
+    wxBoxSizer* m_first_layer_sizer{nullptr};
+    wxBoxSizer* m_auto_recovery_sizer{nullptr};
+    wxBoxSizer* m_save_remote_print_file_sizer{nullptr};
+    wxBoxSizer* m_sup_sound_sizer{nullptr};
+    wxBoxSizer* m_filament_tangle_sizer{nullptr};
+    wxBoxSizer* m_nozzle_blob_sizer{nullptr};
+    wxBoxSizer* m_purify_air_at_print_end_sizer{nullptr};
+    wxBoxSizer* m_plate_align_sizer{nullptr};
+    wxBoxSizer* m_fod_check_sizer{nullptr};
+    wxBoxSizer* m_displacement_detection_sizer{nullptr};
+    wxBoxSizer* m_smartnozzle_sizer{nullptr};
+    wxBoxSizer* m_opendoor_sizer{nullptr};
     wxBoxSizer* m_snapshot_sizer{nullptr};
     wxBoxSizer* create_settings_group(wxWindow* parent);
-    wxPanel     *m_line;
-
 
     bool print_halt = false;
 

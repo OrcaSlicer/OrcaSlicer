@@ -1,7 +1,7 @@
 {
 	"type": "machine_model",
 	"name": "Geeetech A30 T",
-	"model_id": "Geeetech_A30 T",
+	"model_id": "geeetech-geeetech-a30-t",
 	"nozzle_diameter": "0.4",
 	"machine_tech": "FFF",
 	"family": "Geeetech",
