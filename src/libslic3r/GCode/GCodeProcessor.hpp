@@ -1418,7 +1418,7 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
         size_t m_last_default_color_id;
         bool m_detect_layer_based_on_tag {false};
         int m_seams_count;
-        // Not cleared by reset(): the cooling buffer resets its layer timer every layer.
+        // Not cleared by reset(): G-code export and the cooling buffer both call it after setting this.
         Machine m_machine{Machine::from_bambu_flag(true)};
         bool m_measure_g29_time {false};
         bool m_g29_time_added {false};
