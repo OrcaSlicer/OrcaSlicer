@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Orca Slicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-11-28 14:21+0800\n"
+"POT-Creation-Date: 2026-12-13 21:43-0600\n"
 "PO-Revision-Date: 2025-06-02 17:12+0900\n"
 "Last-Translator: crwusiz <crwusiz@gmail.com>\n"
 "Language-Team: \n"
@@ -5539,10 +5539,6 @@ msgid "Disable spiral vase mode and set top shell layers above zero to edit top 
 msgstr "'상단 쉘 두께'를 편집하려면 '나선형 꽃병 모드'를 비활성화하고 '상단 쉘 레이어' 값을 0보다 크게 설정하세요."
 
 # AI Translated
-msgid "Disable spiral vase mode and set bottom shell layers above zero to edit bottom shell thickness."
-msgstr "'하단 쉘 두께'를 편집하려면 '나선형 꽃병 모드'를 비활성화하고 '하단 쉘 레이어' 값을 0보다 크게 설정하세요."
-
-# AI Translated
 msgid "Set default acceleration above zero to edit acceleration for individual extrusion roles."
 msgstr "압출 역할별 가속도를 편집하려면 기본 가속도를 0보다 크게 설정하세요."
 
@@ -10781,6 +10777,11 @@ msgstr "삼각형: %1%\n"
 # AI Translated
 msgid "Use \"Fix Model\" to repair the mesh."
 msgstr "\"모델 수정\"을 사용하여 메시를 복구하십시오."
+
+#. TRN %1%: plate number, %2%: filament number, %3%: filament preset name, %4%: build plate type, such as "Textured PEI Plate"
+#, boost-format
+msgid "Plate %1%: filament %2% (%3%) has a bed temperature of 0 on the %4%. Filament presets use 0 for plates that do not suit the filament; if you did not set it on purpose, choose another plate."
+msgstr ""
 
 #, c-format, boost-format
 msgid "Plate %d: %s is not suggested for use printing filament %s (%s). If you still want to do this print job, please set this filament's bed temperature to a number that is not zero."
@@ -25840,14 +25841,8 @@ msgstr ""
 "사용자의 필라멘트 사전 설정입니다.\n"
 "다른 사람과 공유할 수 있습니다."
 
-msgid "Only display printers with changes to printer, filament, and process presets are displayed."
-msgstr "프린터, 필라멘트 및 프로세스 사전 설정이 변경된 경우에만 프린터 이름을 표시합니다."
-
 msgid "Only display the filament names with changes to filament presets."
 msgstr "필라멘트 사전 설정이 변경된 경우에만 필라멘트 이름을 표시합니다."
-
-msgid "Only printer names with user printer presets will be displayed, and each preset you choose will be exported as a ZIP archive."
-msgstr "사용자 프린터 사전 설정이 있는 프린터 이름만 표시되며, 선택한 각 사전 설정은 zip으로 내보내집니다."
 
 msgid ""
 "Only the filament names with user filament presets will be displayed,\n"
@@ -39335,3 +39330,13 @@ msgid ""
 msgstr ""
 "뒤틀림 방지\n"
 "ABS와 같이 뒤틀림이 발생하기 쉬운 소재를 출력할 때, 히트베드 온도를 적절하게 높이면 뒤틀림 가능성을 줄일 수 있다는 사실을 알고 계셨나요?"
+
+# AI Translated
+#~ msgid "Disable spiral vase mode and set bottom shell layers above zero to edit bottom shell thickness."
+#~ msgstr "'하단 쉘 두께'를 편집하려면 '나선형 꽃병 모드'를 비활성화하고 '하단 쉘 레이어' 값을 0보다 크게 설정하세요."
+
+#~ msgid "Only display printers with changes to printer, filament, and process presets are displayed."
+#~ msgstr "프린터, 필라멘트 및 프로세스 사전 설정이 변경된 경우에만 프린터 이름을 표시합니다."
+
+#~ msgid "Only printer names with user printer presets will be displayed, and each preset you choose will be exported as a ZIP archive."
+#~ msgstr "사용자 프린터 사전 설정이 있는 프린터 이름만 표시되며, 선택한 각 사전 설정은 zip으로 내보내집니다."

@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Orca Slicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-11-28 14:21+0800\n"
+"POT-Creation-Date: 2026-12-13 21:43-0600\n"
 "PO-Revision-Date: \n"
 "Last-Translator: \n"
 "Language-Team: \n"
@@ -5975,10 +5975,6 @@ msgid "Disable spiral vase mode and set top shell layers above zero to edit top 
 msgstr "Inaktivera spiralvasläget och ställ in övre skallager på ett värde över noll för att ändra övre skalets tjocklek."
 
 # AI Translated
-msgid "Disable spiral vase mode and set bottom shell layers above zero to edit bottom shell thickness."
-msgstr "Inaktivera spiralvasläget och ställ in bottenskallager på ett värde över noll för att ändra bottenskalets tjocklek."
-
-# AI Translated
 msgid "Set default acceleration above zero to edit acceleration for individual extrusion roles."
 msgstr "Ställ in standardaccelerationen på ett värde över noll för att ändra accelerationen för enskilda extruderingstyper."
 
@@ -11563,6 +11559,11 @@ msgstr "Trianglar: %1%\n"
 # AI Translated
 msgid "Use \"Fix Model\" to repair the mesh."
 msgstr "Använd \"Reparera modell\" för att reparera meshen."
+
+#. TRN %1%: plate number, %2%: filament number, %3%: filament preset name, %4%: build plate type, such as "Textured PEI Plate"
+#, boost-format
+msgid "Plate %1%: filament %2% (%3%) has a bed temperature of 0 on the %4%. Filament presets use 0 for plates that do not suit the filament; if you did not set it on purpose, choose another plate."
+msgstr ""
 
 #, c-format, boost-format
 msgid "Plate %d: %s is not suggested for use printing filament %s (%s). If you still want to do this print job, please set this filament's bed temperature to a number that is not zero."
@@ -27537,14 +27538,8 @@ msgstr ""
 "Användarens inställning för filament.\n"
 "Kan delas med andra."
 
-msgid "Only display printers with changes to printer, filament, and process presets are displayed."
-msgstr "Endast printer med ändringar av inställningar för printer, filament och process visas."
-
 msgid "Only display the filament names with changes to filament presets."
 msgstr "Visa endast filament namnen vid ändringar av filament inställningar."
-
-msgid "Only printer names with user printer presets will be displayed, and each preset you choose will be exported as a ZIP archive."
-msgstr "Endast printer namn med inställningar för printer visas, och varje inställning du väljer exporteras som zip-fil."
 
 msgid ""
 "Only the filament names with user filament presets will be displayed,\n"
@@ -41254,3 +41249,13 @@ msgid ""
 msgstr ""
 "Undvik vridning\n"
 "Visste du att när du skriver ut material som är benägna att vrida, såsom ABS, kan en lämplig ökning av värmebäddens temperatur minska sannolikheten för vridning?"
+
+# AI Translated
+#~ msgid "Disable spiral vase mode and set bottom shell layers above zero to edit bottom shell thickness."
+#~ msgstr "Inaktivera spiralvasläget och ställ in bottenskallager på ett värde över noll för att ändra bottenskalets tjocklek."
+
+#~ msgid "Only display printers with changes to printer, filament, and process presets are displayed."
+#~ msgstr "Endast printer med ändringar av inställningar för printer, filament och process visas."
+
+#~ msgid "Only printer names with user printer presets will be displayed, and each preset you choose will be exported as a ZIP archive."
+#~ msgstr "Endast printer namn med inställningar för printer visas, och varje inställning du väljer exporteras som zip-fil."

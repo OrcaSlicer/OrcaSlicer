@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Orca Slicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-11-28 14:21+0800\n"
+"POT-Creation-Date: 2026-12-13 21:43-0600\n"
 "PO-Revision-Date: \n"
 "Last-Translator: \n"
 "Language-Team: \n"
@@ -5901,10 +5901,6 @@ msgid "Disable spiral vase mode and set top shell layers above zero to edit top 
 msgstr "Schakel 'Spiraalvaas' uit en stel 'Aantal lagen bovenkant' in op meer dan nul om 'Dikte bovenkant' te wijzigen."
 
 # AI Translated
-msgid "Disable spiral vase mode and set bottom shell layers above zero to edit bottom shell thickness."
-msgstr "Schakel 'Spiraalvaas' uit en stel 'Aantal bodemlagen' in op meer dan nul om 'Bodemdikte' te wijzigen."
-
-# AI Translated
 msgid "Set default acceleration above zero to edit acceleration for individual extrusion roles."
 msgstr "Stel de standaardversnelling in op meer dan nul om de versnelling per extrusietype te wijzigen."
 
@@ -11458,6 +11454,11 @@ msgstr "Driehoeken: %1%\n"
 # AI Translated
 msgid "Use \"Fix Model\" to repair the mesh."
 msgstr "Gebruik \"Repareer model\" om de mesh te repareren."
+
+#. TRN %1%: plate number, %2%: filament number, %3%: filament preset name, %4%: build plate type, such as "Textured PEI Plate"
+#, boost-format
+msgid "Plate %1%: filament %2% (%3%) has a bed temperature of 0 on the %4%. Filament presets use 0 for plates that do not suit the filament; if you did not set it on purpose, choose another plate."
+msgstr ""
 
 # AI Translated
 #, c-format, boost-format
@@ -27348,14 +27349,8 @@ msgstr ""
 "Ingestelde preset vullingsset van de gebruiker.\n"
 "Kan worden gedeeld met anderen."
 
-msgid "Only display printers with changes to printer, filament, and process presets are displayed."
-msgstr "Alleen printers met wijzigingen in printer-, filament- en proces presets worden weergegeven."
-
 msgid "Only display the filament names with changes to filament presets."
 msgstr "Geef alleen de filamentnamen weer met wijzigingen in filament presets."
-
-msgid "Only printer names with user printer presets will be displayed, and each preset you choose will be exported as a ZIP archive."
-msgstr "Alleen printernamen met gebruikersprinter presets worden weergegeven en elke preset die je kiest, wordt als zip geëxporteerd."
 
 msgid ""
 "Only the filament names with user filament presets will be displayed,\n"
@@ -41031,3 +41026,13 @@ msgid ""
 msgstr ""
 "Kromtrekken voorkomen\n"
 "Wist je dat bij het printen van materialen die gevoelig zijn voor kromtrekken, zoals ABS, een juiste verhoging van de temperatuur van het warmtebed de kans op kromtrekken kan verkleinen?"
+
+# AI Translated
+#~ msgid "Disable spiral vase mode and set bottom shell layers above zero to edit bottom shell thickness."
+#~ msgstr "Schakel 'Spiraalvaas' uit en stel 'Aantal bodemlagen' in op meer dan nul om 'Bodemdikte' te wijzigen."
+
+#~ msgid "Only display printers with changes to printer, filament, and process presets are displayed."
+#~ msgstr "Alleen printers met wijzigingen in printer-, filament- en proces presets worden weergegeven."
+
+#~ msgid "Only printer names with user printer presets will be displayed, and each preset you choose will be exported as a ZIP archive."
+#~ msgstr "Alleen printernamen met gebruikersprinter presets worden weergegeven en elke preset die je kiest, wordt als zip geëxporteerd."

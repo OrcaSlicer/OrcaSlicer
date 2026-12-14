@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Orca Slicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-11-28 14:21+0800\n"
+"POT-Creation-Date: 2026-12-13 21:43-0600\n"
 "PO-Revision-Date: 2026-06-19 13:40+0700\n"
 "Last-Translator: Icezaza\n"
 "Language-Team: Thai\n"
@@ -5485,10 +5485,6 @@ msgid "Disable spiral vase mode and set top shell layers above zero to edit top 
 msgstr "ปิดใช้งานโหมดแจกันเกลียว และตั้งค่าเลเยอร์ผนังด้านบนให้มากกว่าศูนย์เพื่อแก้ไขความหนาผนังด้านบน"
 
 # AI Translated
-msgid "Disable spiral vase mode and set bottom shell layers above zero to edit bottom shell thickness."
-msgstr "ปิดใช้งานโหมดแจกันเกลียว และตั้งค่าเลเยอร์ผนังด้านล่างให้มากกว่าศูนย์เพื่อแก้ไขความหนาผนังด้านล่าง"
-
-# AI Translated
 msgid "Set default acceleration above zero to edit acceleration for individual extrusion roles."
 msgstr "ตั้งค่าความเร่งเริ่มต้นให้มากกว่าศูนย์เพื่อแก้ไขความเร่งของแต่ละประเภทการพิมพ์"
 
@@ -10661,6 +10657,11 @@ msgstr "สามเหลี่ยม: %1%\n"
 
 msgid "Use \"Fix Model\" to repair the mesh."
 msgstr "ใช้ \"Fix Model\" เพื่อซ่อมแซมตาข่าย"
+
+#. TRN %1%: plate number, %2%: filament number, %3%: filament preset name, %4%: build plate type, such as "Textured PEI Plate"
+#, boost-format
+msgid "Plate %1%: filament %2% (%3%) has a bed temperature of 0 on the %4%. Filament presets use 0 for plates that do not suit the filament; if you did not set it on purpose, choose another plate."
+msgstr ""
 
 # AI Translated
 #, c-format, boost-format
@@ -25426,14 +25427,8 @@ msgstr ""
 "ชุดพรีเซ็ตเส้นพลาสติกของผู้ใช้\n"
 "สามารถแบ่งปันกับผู้อื่นได้"
 
-msgid "Only display printers with changes to printer, filament, and process presets are displayed."
-msgstr "แสดงเฉพาะชื่อเครื่องพิมพ์ที่มีการเปลี่ยนแปลงเครื่องพิมพ์ เส้นพลาสติก และการตั้งค่าล่วงหน้าของกระบวนการ"
-
 msgid "Only display the filament names with changes to filament presets."
 msgstr "แสดงเฉพาะชื่อเส้นพลาสติกที่มีการเปลี่ยนแปลงการตั้งค่าล่วงหน้าของเส้นพลาสติก"
-
-msgid "Only printer names with user printer presets will be displayed, and each preset you choose will be exported as a ZIP archive."
-msgstr "เฉพาะชื่อเครื่องพิมพ์ที่มีการตั้งค่าเครื่องพิมพ์ล่วงหน้าของผู้ใช้เท่านั้นที่จะแสดง และการตั้งค่าล่วงหน้าแต่ละรายการที่คุณเลือกจะถูกส่งออกเป็นไฟล์ ZIP"
 
 msgid ""
 "Only the filament names with user filament presets will be displayed,\n"
@@ -38807,3 +38802,13 @@ msgid ""
 msgstr ""
 "หลีกเลี่ยงการบิดเบี้ยว\n"
 "คุณรู้หรือไม่ว่าเมื่อพิมพ์วัสดุที่มีแนวโน้มที่จะเกิดการบิดเบี้ยว เช่น ABS การเพิ่มอุณหภูมิฐานพิมพ์อย่างเหมาะสมสามารถลดความน่าจะเป็นของการบิดเบี้ยวได้"
+
+# AI Translated
+#~ msgid "Disable spiral vase mode and set bottom shell layers above zero to edit bottom shell thickness."
+#~ msgstr "ปิดใช้งานโหมดแจกันเกลียว และตั้งค่าเลเยอร์ผนังด้านล่างให้มากกว่าศูนย์เพื่อแก้ไขความหนาผนังด้านล่าง"
+
+#~ msgid "Only display printers with changes to printer, filament, and process presets are displayed."
+#~ msgstr "แสดงเฉพาะชื่อเครื่องพิมพ์ที่มีการเปลี่ยนแปลงเครื่องพิมพ์ เส้นพลาสติก และการตั้งค่าล่วงหน้าของกระบวนการ"
+
+#~ msgid "Only printer names with user printer presets will be displayed, and each preset you choose will be exported as a ZIP archive."
+#~ msgstr "เฉพาะชื่อเครื่องพิมพ์ที่มีการตั้งค่าเครื่องพิมพ์ล่วงหน้าของผู้ใช้เท่านั้นที่จะแสดง และการตั้งค่าล่วงหน้าแต่ละรายการที่คุณเลือกจะถูกส่งออกเป็นไฟล์ ZIP"
