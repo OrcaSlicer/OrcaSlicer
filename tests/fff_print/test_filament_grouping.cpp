@@ -1,3 +1,4 @@
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
@@ -5,6 +6,7 @@
 
 #include "libslic3r/Config.hpp"
 #include "libslic3r/FilamentGroup.hpp"
+#include "libslic3r/MachineTopology.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/Point.hpp"
 #include "libslic3r/Preset.hpp"
@@ -29,6 +31,7 @@
 #include <iterator>
 #include <map>
 #include <memory>
+#include <optional>
 #include <sstream>
 #include <string>
 #include <utility>
@@ -140,7 +143,8 @@ const Preset *find_tpu(PresetBundle &bundle)
     return nullptr;
 }
 
-std::string slice_fixture(const GroupingFixture &fixture)
+// Slices the fixture into print, with what its agent reports when reported is set, and returns the G-code.
+std::string slice_fixture(const GroupingFixture &fixture, Print &print, const ReportedCapabilities *reported = nullptr)
 {
     PresetBundle &bundle = vendor_bundle(fixture.vendor);
     // Each fixture starts from a new project.
@@ -216,8 +220,8 @@ std::string slice_fixture(const GroupingFixture &fixture)
         object->ensure_on_bed();
     }
 
-    Print print;
     print.is_BBL_printer() = bundle.is_bbl_vendor();
+    print.set_reported_capabilities(reported != nullptr ? std::optional<ReportedCapabilities>(*reported) : std::nullopt);
     print.set_extruder_filament_info(loaded);
     print.apply(model, config);
     const StringObjectException error = print.validate();
@@ -229,6 +233,12 @@ std::string slice_fixture(const GroupingFixture &fixture)
     if (header != std::string::npos)
         gcode.erase(header, gcode.find('\n', header) - header);
     return gcode;
+}
+
+std::string slice_fixture(const GroupingFixture &fixture)
+{
+    Print print;
+    return slice_fixture(fixture, print);
 }
 
 // The line number and text of the first line where the two G-code files differ.
@@ -299,4 +309,25 @@ TEST_CASE("Multi-material G-code matches the baseline from another build", "[.][
     INFO("first difference: " << first_difference(baseline, gcode));
     const bool same = baseline == gcode;
     CHECK(same);
+}
+
+TEST_CASE("An IDEX printer that takes a filament map prints each filament with its mapped head's nozzle", "[FilamentGrouping]")
+{
+    if (!boost::filesystem::exists(std::string(PROFILES_DIR)))
+        SKIP("shipped profiles not present: " << PROFILES_DIR);
+    const GroupingFixture fixture{"idex_map", "Vivedino", "Xplorer IDEX 0.4 nozzle", 2, 4,
+                                  {{"filament_map_mode", "Manual"}, {"filament_map", "2,1"}, {"nozzle_diameter", "0.4,0.6"}}, {}, false};
+    ReportedCapabilities reported;
+    reported.takes_filament_mapping = true;
+
+    Print mapped;
+    slice_fixture(fixture, mapped, &reported);
+    CHECK(mapped.get_filament_maps() == std::vector<int>{2, 1});
+    CHECK(mapped.filament_nozzle(1).diameter == Catch::Approx(0.6));
+    CHECK(mapped.filament_nozzle(2).diameter == Catch::Approx(0.4));
+
+    // Without the report filament n prints on head n.
+    Print wired;
+    slice_fixture(fixture, wired);
+    CHECK(wired.filament_nozzle(1).diameter == Catch::Approx(0.4));
 }

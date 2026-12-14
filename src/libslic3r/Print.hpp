@@ -1398,6 +1398,11 @@ public:
     bool takes_filament_mapping() const { return m_takes_filament_mapping.load(); }
     // Whether filament_map says which extruder prints each filament; if not, filament n prints on extruder n.
     bool filament_map_assigns_tools() const { return Slic3r::filament_map_assigns_tools(*topology(), is_BBL_printer(), takes_filament_mapping()); }
+    // The diameter and flow type of the nozzle that prints a filament (1-based).
+    NozzleKind filament_nozzle(int filament_id) const
+    {
+        return Slic3r::filament_nozzle(*topology(), m_config.filament_map.values, filament_map_assigns_tools(), filament_id);
+    }
     CalibMode& calib_mode() { return m_calib_params.mode; }
     const CalibMode calib_mode() const { return m_calib_params.mode; }
     void set_calib_params(const Calib_Params& params);

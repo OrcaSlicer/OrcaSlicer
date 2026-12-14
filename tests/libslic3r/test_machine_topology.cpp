@@ -269,3 +269,32 @@ TEST_CASE("filament_map assigns the tools where the vendor, a rack or the printe
     // A toolchanger that takes a filament_mapping.
     CHECK(filament_map_assigns_tools(u1, false, true));
 }
+
+TEST_CASE("A filament's nozzle is its mapped tool's where the map assigns tools", "[MachineTopology]")
+{
+    PrintConfig config = h2d_config();
+    config.set_deserialize_strict("nozzle_diameter", "0.4,0.6");
+    config.set_deserialize_strict("nozzle_volume_type", "Standard,High Flow");
+    const MachineTopology  t   = describe_topology(config, false);
+    const std::vector<int> map = {2, 1};
+
+    // Filament 1 is on tool 2 by the map, and on tool 1 by its number when the map does not assign tools.
+    CHECK_THAT(filament_nozzle(t, map, true, 1).diameter, Catch::Matchers::WithinAbs(0.6, 1e-9));
+    CHECK(filament_nozzle(t, map, true, 1).flow_type == nvtHighFlow);
+    CHECK_THAT(filament_nozzle(t, map, false, 1).diameter, Catch::Matchers::WithinAbs(0.4, 1e-9));
+    // No filament, or one past the tools, reads the first tool.
+    CHECK_THAT(filament_nozzle(t, map, false, 0).diameter, Catch::Matchers::WithinAbs(0.4, 1e-9));
+    CHECK_THAT(filament_nozzle(t, map, false, 5).diameter, Catch::Matchers::WithinAbs(0.4, 1e-9));
+}
+
+TEST_CASE("A picked diameter replaces the tool's and takes the flow type of a nozzle of that size", "[MachineTopology]")
+{
+    MachineTopology t = h3c_topology(4);
+    t.nozzles[3].diameter  = 0.6;
+    t.nozzles[3].flow_type = nvtHighFlow;
+
+    const NozzleKind picked = filament_nozzle(t, {1}, true, 1, 0.6);
+    CHECK_THAT(picked.diameter, Catch::Matchers::WithinAbs(0.6, 1e-9));
+    CHECK(picked.flow_type == nvtHighFlow);
+    CHECK_THAT(filament_nozzle(t, {1}, true, 1).diameter, Catch::Matchers::WithinAbs(0.4, 1e-9));
+}

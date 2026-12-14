@@ -2,8 +2,10 @@
 
 #include "libslic3r/Config.hpp"
 #include "libslic3r/PrintConfig.hpp"
+#include "libslic3r/libslic3r.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <map>
 #include <vector>
@@ -93,6 +95,33 @@ MachineTopology describe_topology(const PrintConfig &config, bool has_filament_s
 bool filament_map_assigns_tools(const MachineTopology &topology, bool vendor_groups_filaments, bool takes_filament_mapping)
 {
     return vendor_groups_filaments || (topology.tools.size() == 1 && topology.has_nozzle_rack()) || takes_filament_mapping;
+}
+
+NozzleKind filament_nozzle(const MachineTopology &topology, const std::vector<int> &filament_map, bool map_assigns_tools, int filament_id,
+                           double picked_diameter)
+{
+    int tool = filament_id - 1;
+    if (map_assigns_tools && topology.tools.size() > 1 && filament_id >= 1 && size_t(filament_id - 1) < filament_map.size())
+        tool = filament_map[size_t(filament_id - 1)] - 1;
+    if (tool < 0 || tool >= int(topology.tools.size()))
+        tool = 0;
+
+    NozzleKind kind;
+    const auto on_tool = [tool](const MachineTopology::Nozzle &nozzle) { return nozzle.tool == tool; };
+    const auto first   = std::find_if(topology.nozzles.begin(), topology.nozzles.end(), on_tool);
+    if (first == topology.nozzles.end())
+        return kind;
+    kind.diameter  = first->diameter;
+    kind.flow_type = first->flow_type;
+    if (picked_diameter > 0.) {
+        kind.diameter = picked_diameter;
+        const auto picked = std::find_if(topology.nozzles.begin(), topology.nozzles.end(), [&](const MachineTopology::Nozzle &nozzle) {
+            return on_tool(nozzle) && std::abs(nozzle.diameter - picked_diameter) < EPSILON;
+        });
+        if (picked != topology.nozzles.end())
+            kind.flow_type = picked->flow_type;
+    }
+    return kind;
 }
 
 } // namespace Slic3r

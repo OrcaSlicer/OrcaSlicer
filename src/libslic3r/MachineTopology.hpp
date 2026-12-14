@@ -100,4 +100,18 @@ MachineTopology describe_topology(const PrintConfig &config, bool has_filament_s
 // print starts.
 bool filament_map_assigns_tools(const MachineTopology &topology, bool vendor_groups_filaments, bool takes_filament_mapping);
 
+// The diameter and flow type of a nozzle.
+struct NozzleKind
+{
+    double           diameter  = 0.4;
+    NozzleVolumeType flow_type = nvtStandard;
+};
+
+// The kind of nozzle that prints a filament (1-based), which is the first nozzle of the tool that filament_map gives
+// it where the map assigns tools, and of the tool with the filament's number otherwise, the first tool for 0 or a
+// number past the tools. A picked_diameter above zero, the diameter a user picked for the filament, replaces the
+// tool's and takes the flow type of the tool's first nozzle of that diameter.
+NozzleKind filament_nozzle(const MachineTopology &topology, const std::vector<int> &filament_map, bool map_assigns_tools, int filament_id,
+                           double picked_diameter = 0.);
+
 } // namespace Slic3r

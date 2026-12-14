@@ -2847,9 +2847,6 @@ size_t get_extruder_index(const GCodeConfig& config, unsigned int filament_id);
 // the second printable.
 bool filament_printable_on_extruder(int printable, int extruder_id);
 
-// The nozzle diameter of the extruder that prints a filament (1-based), which is its filament_map entry
-// where filament_map assigns the tools, and the extruder with the filament's number otherwise.
-double nozzle_diameter_for_filament(const PrintConfig& config, int filament_id, bool filament_map_assigns_tools);
 // Height-range modifier: layer Z inside [min, max), matching slice_volume band selection.
 inline bool layer_z_in_height_range(double z, const std::pair<coordf_t, coordf_t> &layer_height_range)
 {
