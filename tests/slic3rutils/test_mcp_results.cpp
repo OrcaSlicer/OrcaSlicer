@@ -2263,12 +2263,9 @@ TEST_CASE("widget_set_value false is refused on a selected radio button, which s
     }
 }
 
-TEST_CASE("a click holds its pointer on the point clicked until the app is idle, then gives back what was held", "[Mcp]")
+#ifdef __WXMSW__
+TEST_CASE("a click on Windows holds its pointer on the point clicked until the app is idle, then gives back what was held", "[Mcp]")
 {
-#if defined(__linux__)
-    if (!std::getenv("DISPLAY") && !std::getenv("WAYLAND_DISPLAY"))
-        SKIP("This test needs a display (for example, xvfb-run).");
-#endif
     GuiApp app;
     REQUIRE(app.init.IsOk());
     SyntheticInput::clear();
@@ -2302,6 +2299,12 @@ TEST_CASE("a click holds its pointer on the point clicked until the app is idle,
         CHECK(pressed_at == centre);
         REQUIRE(SyntheticInput::is_mouse_held());
         CHECK(get_mouse_state().GetPosition() == centre);
+        // Idle with something queued keeps the pointer and asks for idle again.
+        wxTheApp->CallAfter([] {});
+        wxIdleEvent queued;
+        wxTheApp->ProcessEvent(queued);
+        CHECK(SyntheticInput::is_mouse_held());
+        CHECK(queued.MoreRequested());
         idle();
         CHECK_FALSE(SyntheticInput::is_mouse_held());
 
@@ -2334,6 +2337,12 @@ TEST_CASE("a click holds its pointer on the point clicked until the app is idle,
         CHECK(get_mouse_state().GetPosition() == wxPoint(7, 7));
         SyntheticInput::clear();
 
+        // A click while no idle handler would release its pointer holds none.
+        inspector.capture_menus(false);
+        inspector.click(target, ClickOptions{});
+        CHECK_FALSE(SyntheticInput::is_mouse_held());
+        inspector.capture_menus(true);
+
         // Destroying the inspector before the app is idle releases its click's pointer.
         inspector.click(target, ClickOptions{});
         CHECK(SyntheticInput::is_mouse_held());
@@ -2341,6 +2350,7 @@ TEST_CASE("a click holds its pointer on the point clicked until the app is idle,
     CHECK_FALSE(SyntheticInput::is_mouse_held());
     SyntheticInput::clear();
 }
+#endif
 
 TEST_CASE("a text field is named by its hint without its closing dots, after a TextInput's own label and before its text", "[Mcp]")
 {
@@ -2363,6 +2373,8 @@ TEST_CASE("a text field is named by its hint without its closing dots, after a T
         CHECK(label_of(plain) == "Search plate, object and part.");
         dots->ChangeValue("brim");
         CHECK(label_of(dots) == "Search in preset");
+#ifndef __WXGTK__
+        // On GTK a TextInput sizes itself from GUI_App, which this test's app is not.
         // A TextInput's own label, a unit here, comes before a hint that holds a value; its inner field takes no name.
         auto* unit = new ::TextInput(&frame, "", wxString::FromUTF8("\xE2\x84\x83"), "", wxPoint(0, 90), wxSize(80, -1));
         unit->GetTextCtrl()->SetHint("45-65");
@@ -2371,6 +2383,7 @@ TEST_CASE("a text field is named by its hint without its closing dots, after a T
         search->GetTextCtrl()->SetHint("Search in preset...");
         CHECK(label_of(search) == "Search in preset");
         CHECK(label_of(search->GetTextCtrl()).empty());
+#endif
     }
 }
 

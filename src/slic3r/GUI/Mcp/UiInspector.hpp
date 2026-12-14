@@ -253,9 +253,10 @@ private:
         std::string owner;
     };
 
-    // The pointer a click on a widget holds on the point clicked, for code that reads where the mouse is, such as the
-    // search popups' Dismiss(). It lasts until the first idle with nothing queued, or kMenuWindowGrace, since wx
-    // dismisses a popup that loses activation from an event it queues after the click; `before` is held again then.
+    // The pointer a click on a widget holds on Windows on the point clicked, for code that reads where the mouse is,
+    // such as the search popups' Dismiss(). It lasts until the first idle with nothing queued, or kMenuWindowGrace,
+    // since wx there dismisses a popup that loses activation from an event it queues after the click; `before` is held
+    // again then.
     struct ClickPointer
     {
         wxPoint                               pos;

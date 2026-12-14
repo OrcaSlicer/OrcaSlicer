@@ -3402,12 +3402,14 @@ json UiInspector::click(const UiTarget& t, const ClickOptions& o)
                 ui->keep_click_pointer();
         }
     } keep_pointer;
-    // A 3D view's click moves its own pointer.
-    if (dynamic_cast<wxGLCanvas*>(w) == nullptr) {
+#ifdef __WXMSW__
+    // on_idle(), bound only while menus are captured, releases the pointer; a 3D view's click moves its own.
+    if (m_capturing_menus && dynamic_cast<wxGLCanvas*>(w) == nullptr) {
         const wxSize size = w->GetClientSize();
         hold_click_pointer(w->ClientToScreen(o.at_point ? wxPoint(o.x, o.y) : wxPoint(size.x / 2, size.y / 2)));
         keep_pointer.ui = this;
     }
+#endif
     // A person's press focuses a text field, and a synthesized one does not.
     if (auto* field = dynamic_cast<wxWindow*>(text_entry(w)))
         field->SetFocus();
@@ -4026,6 +4028,9 @@ void UiInspector::on_idle(wxIdleEvent& event)
                          m_menu_windows.end());
     if (m_click_pointer && (!queued || now - m_click_pointer->at > kMenuWindowGrace))
         release_click_pointer();
+    // Without more idle, a held pointer would wait for the next event, which may be a person's.
+    if (m_click_pointer)
+        event.RequestMore();
 }
 
 int UiInspector::arm_menu(const std::string& path)

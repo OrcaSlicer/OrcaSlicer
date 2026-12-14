@@ -691,8 +691,8 @@ of the one `TextInput` `widget_list {target: "popup"}` lists. Waits are `until()
 |---|---|---|
 | 1 | the start | `node("Search in preset", "button")` is listed; `node("Search in preset", "text")` is not; `combo()` reads `0.20mm Standard @MyKlipper`, its box `ROW`; `popups()` `[]`; `shot("closed")` |
 | 2 | `widget_click {target: {label: "Search in preset"}}` | reply `{clicked: "Search in preset"}`; within 30 s `popups()` lists a popup; then `app_wait {for: idle}`, and `popups()` is one node of class `SearchDialog`: it stays open past what the click queued; no `combo()` and no `Search in preset` button listed; on Windows and macOS `node("Search in preset", "text")` is listed with no value and its top within `ROW`'s height of `ROW`'s top: the field takes the preset row; on Linux the popup lists one `TextInput`, with no value |
-| 3 | `shot("open")` | `box(closed, open)` is at least the popup's width and height (each times `SCALE`, less 2 px), and its top no higher than `ROW`'s top less 2 px: the popup is drawn, and nothing above the row changed |
-| 4 | `widget_set_value {target: FIELD_S, value: "brim", submit: false}` | reply `value` `brim`; `FIELD_S` reads `brim`; `popups()` still the one `SearchDialog`; `box(open, shot("typed"))` is not none and lies inside step 3's box: the list in the popup changed |
+| 3 | `shot("open")` | `box(closed, open)` is at least the popup's width and height (each times `SCALE`, less 2 px, and cut at the picture's edges, the popup's screen box less the window's `x` and `y`), and its top no higher than `ROW`'s top less 2 px: the popup is drawn, and nothing above the row changed |
+| 4 | `widget_set_value {target: FIELD_S, value: "brim", submit: false}` | reply `value` `brim`; `FIELD_S` reads `brim`; `popups()` still the one `SearchDialog`; `box(open, shot("typed"))` is not none and lies inside step 3's box, or starts at most 2 px above it where the field's focus border is painted after step 3's picture: the list in the popup changed |
 | 5 | `keyboard_press {target: {class: "SearchDialog"}, keys: "Escape"}` | reply `to` `SearchDialog`; within 30 s `popups()` `[]`; the `Search in preset` button and `combo()`, reading `0.20mm Standard @MyKlipper`, are listed again, and no `Search in preset` field; `box(closed, shot("after"))` is none or lies within `ROW`'s band, its top to its bottom: where the popup was is as before, and the row may differ by the focus the popup gives the search icon and by the delete button (see **Not checked**); `app_state.presets.process` `0.20mm Standard @MyKlipper`, `preset_list` marks no process preset modified, and `app_state.dialogs` `[]` |
 
 **Scenario: the object list's search**
@@ -707,14 +707,16 @@ The start is checked: `objects()` is `([(0, "OrcaCube_v2.drc"), (0, "OrcaPlug_v2
 |---|---|---|
 | 6 | the start | `node("Search plate, object and part.", "text")` is listed, enabled and with no value, its box `BAR`; `popups()` `[]`; `shot("closed_o")` |
 | 7 | `widget_click {target: {label: "Search plate, object and part."}}` | reply `{clicked: "Search plate, object and part."}`; within 30 s `popups()` lists a popup; then `app_wait {for: idle}`, and `popups()` is one node of class `SearchObjectDialog`; on Linux the sidebar's field reads `[disabled]`, as the search disables it while its own field is open, and the popup lists one `TextInput`, with no value |
-| 8 | `shot("open_o")` | `box(closed_o, open_o)` is at least the popup's width and height, each times `SCALE` less 2 px, and its top no higher than `BAR`'s top less 2 px |
-| 9 | `widget_set_value {target: FIELD_O, value: "plug", submit: false}` | reply `value` `plug`; `FIELD_O` reads `plug`; `popups()` still the one `SearchObjectDialog`; `box(open_o, shot("typed_o"))` is not none and lies inside step 8's box: the list lost the cube's row |
+| 8 | `shot("open_o")` | `box(closed_o, open_o)` is at least the popup's width and height, each times `SCALE` less 2 px and cut at the picture's edges as in step 3, and its top no higher than `BAR`'s top less 2 px |
+| 9 | `widget_set_value {target: FIELD_O, value: "plug", submit: false}` | reply `value` `plug`; `FIELD_O` reads `plug`; `popups()` still the one `SearchObjectDialog`; `box(open_o, shot("typed_o"))` is not none and lies inside step 8's box, or starts at most 2 px above it as in step 4: the list lost the cube's row |
 | 10 | `keyboard_press {target: {class: "SearchObjectDialog"}, keys: "Escape"}` | reply `to` `SearchObjectDialog`; within 30 s `popups()` `[]`; `node("Search plate, object and part.", "text")` is listed, enabled and with no value, as the search empties it on closing; `objects()` as at the start; `app_state.dialogs` `[]` |
 
 **To settle in review:**
 - The Linux and macOS runs. The test was run on Windows only. On Linux the field is looked up inside the popup, as the
   GTK branches of `Search.cpp` build it, and the sweep's CI run on Linux is the first run of that branch; there step
-  10's empty sidebar field holds whether or not the search empties it, as `plug` went into the popup's field.
+  10's empty sidebar field holds whether or not the search empties it, as `plug` went into the popup's field. In the
+  first Linux run, on a 1600 × 900 screen, the object search's popup ran 22 px past the screen's bottom edge, which is
+  why steps 3 and 8 cut the popup's box at the picture's edges.
 - Moving the pointer during a sweep on a desktop, as `test_speed_dial_open` does: exclusive in the sweep, but a person
   using the machine sees the pointer jump.
 - A Windows run's other windows: once the click's pointer goes, the system's, at (0, 0), is the one a popup judges by,
