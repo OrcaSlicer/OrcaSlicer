@@ -490,10 +490,17 @@ static std::vector<Vec2d> get_path_of_change_filament(const Print& print)
             coordf_t current_z        = gcodegen.layer() ? gcodegen.layer()->print_z : gcodegen.writer().get_position().z();
             const auto& tool_ordering = gcodegen.m_print->tool_ordering();
             const auto& cfg           = gcodegen.config();
-            const int heater          = imex_physical_heater_for(cfg.is_imex.value, cfg.physical_extruder_map, int(extruder_id));
+            // Filaments that one toolhead changes between share its heater.
+            const bool              per_toolhead = gcodegen.m_print->flushes_per_toolhead();
+            const std::vector<int> &filament_map = cfg.filament_map.values;
+            auto heater_of = [&](unsigned int filament_id) {
+                return per_toolhead && filament_id < filament_map.size() ? filament_map[filament_id] - 1 :
+                                                                           imex_physical_heater_for(cfg.is_imex.value, cfg.physical_extruder_map, int(filament_id));
+            };
+            const int heater          = heater_of(extruder_id);
             is_last_use               = tool_ordering.is_last_extrusion_layer(current_z, extruder_id);
             for (unsigned int f : tool_ordering.all_extruders())
-                if (is_last_use && imex_physical_heater_for(cfg.is_imex.value, cfg.physical_extruder_map, int(f)) == heater)
+                if (is_last_use && heater_of(f) == heater)
                     is_last_use = tool_ordering.is_last_extrusion_layer(current_z, f);
         }
 
@@ -11360,8 +11367,11 @@ std::string GCode::set_extruder(unsigned int new_filament_id, double print_z, bo
             && a < (int)pem.size() && b < (int)pem.size()
             && pem[a] == pem[b];
     };
+    // Ooze prevention does not cool a toolhead that only changes between filaments of its own.
+    const bool toolhead_changes_filament_only = m_writer.filament() != nullptr && m_print != nullptr && m_print->flushes_per_toolhead()
+        && int(m_writer.filament()->extruder_id()) == new_extruder_id;
     if (m_ooze_prevention.enable && m_writer.filament() != nullptr
-        && !same_physical_extruder(m_writer.filament()->id(), (int)new_filament_id))
+        && !same_physical_extruder(m_writer.filament()->id(), (int)new_filament_id) && !toolhead_changes_filament_only)
         gcode += m_ooze_prevention.pre_toolchange(*this);
 
     // BBS

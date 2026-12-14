@@ -350,6 +350,51 @@ TEST_CASE("A toolchanger that takes a filament map groups its filaments within e
     }
 }
 
+TEST_CASE("A filament change on one toolhead flushes and keeps the toolhead hot", "[FilamentGrouping]")
+{
+    if (!boost::filesystem::exists(std::string(PROFILES_DIR)))
+        SKIP("shipped profiles not present: " << PROFILES_DIR);
+    // Two filaments on alternating objects, so most layers change between them. The change G-code prints the flush
+    // length it is given, and ooze prevention cools the toolhead a change leaves.
+    auto slice = [](const char *map, bool takes_filament_mapping) {
+        const GroupingFixture fixture{"u1_flush", "Snapmaker", "Snapmaker U1 (0.4 nozzle)", 2, 4,
+                                      {{"filament_map_mode", "Manual"}, {"filament_map", map}, {"change_filament_gcode", "; flush_length=[flush_length]"},
+                                       {"ooze_prevention", "1"}, {"standby_temperature_delta", "-20"}},
+                                      {}, false};
+        const ReportedCapabilities reported = u1_lanes_report(takes_filament_mapping);
+        Print print;
+        return slice_fixture(fixture, print, &reported);
+    };
+    auto flushes = [](const std::string &gcode) {
+        std::istringstream lines(gcode);
+        int                count = 0;
+        for (std::string line; std::getline(lines, line);)
+            if (line.rfind("; flush_length=", 0) == 0 && std::stod(line.substr(15)) > 0.)
+                ++count;
+        return count;
+    };
+    auto cooldowns = [](const std::string &gcode) {
+        std::istringstream lines(gcode);
+        int                count = 0;
+        for (std::string line; std::getline(lines, line);)
+            if (line.find(";cooldown") != std::string::npos)
+                ++count;
+        return count;
+    };
+
+    // The second filament replaces the first in the first toolhead, so changes between them flush, and the toolhead
+    // that goes on printing is not cooled.
+    const std::string shared_toolhead = slice("1,1", true);
+    CHECK(flushes(shared_toolhead) > 0);
+    CHECK(cooldowns(shared_toolhead) == 0);
+    // Toolheads that keep their own filament never flush, and the one a change leaves is cooled.
+    const std::string own_toolheads = slice("1,2", true);
+    CHECK(flushes(own_toolheads) == 0);
+    CHECK(cooldowns(own_toolheads) > 0);
+    // A printer that takes no map treats every change as a change of tool.
+    CHECK(cooldowns(slice("1,1", false)) > 0);
+}
+
 TEST_CASE("An IDEX printer that takes a filament map prints each filament with its mapped head's nozzle", "[FilamentGrouping]")
 {
     if (!boost::filesystem::exists(std::string(PROFILES_DIR)))
