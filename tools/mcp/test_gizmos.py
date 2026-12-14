@@ -980,7 +980,8 @@ class GizmosTest:
         state(f"{s} 1", after0)
         self.press({"imgui": "Union", "index": 0})
         self.click({"object": 0, "spot": "front"})
-        self.click({"object": 1, "spot": "top"})
+        # The middle of B's top is A's top corner, in the same plane, so a click there can land on A.
+        self.click({"object": 1, "point": [5, 5, 10]})
         state(f"{s} 2", after0)
         self.listed_in_order(f"{s} 2", ["A", "B"])
         self.press({"imgui_name": "btn"})
@@ -988,7 +989,8 @@ class GizmosTest:
         after3 = [("A - union", 14000, [90, 90, 0], [120, 120, 20])]
         state(f"{s} 3", after3)
         objs = self.objects()
-        self.t.equal(f"{s} 3: the new object takes A's instance", objs[0]["offset"] if objs else None, [100, 100, 10])
+        # To 0.01 mm: the object is put on the bed after MCUT's shift.
+        self.t.near(f"{s} 3: the new object takes A's instance", objs[0]["offset"] if objs else None, [100, 100, 10], 0.01)
         self.t.equal(f"{s} 3: the gizmo closes", self.gizmo(), None)
         self.undo()
         state(f"{s} 4", after0)

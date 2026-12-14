@@ -326,8 +326,8 @@ the camera at `iso` and fitted to them.
 |---|---|---|---|
 | 0 | start | A, B: one part each, `mesh_volume` 8000 | |
 | 1 | `part_boolean {objects: [0, 1]}` | as after 0 | reply `gizmo` "MeshBoolean", `objects` A and B; `gizmo()` MeshBoolean; `selected()` objects [0, 1] |
-| 2 | `{imgui: "Union", index: 0}`, a click at `{object: 0, spot: "front"}`, then at `{object: 1, spot: "top"}` | as after 0 | the panel's texts hold "A" and "B", A first |
-| 3 | `{imgui_name: "btn"}`, then idle | one object, named "A - union", one part, `mesh_volume` 14000 to 1 | its `bbox` is x 90–120, y 90–120, z 0–20, to 0.01 mm as in the scenario above: the new object takes A's instance, its offset (100, 100, 10), and holds the mesh in its frame; `gizmo()` none: one object of one part is selected, neither of the gizmo's modes |
+| 2 | `{imgui: "Union", index: 0}`, a click at `{object: 0, spot: "front"}`, then at `{object: 1, point: [5, 5, 10]}`, on B's top outside A (the middle of B's top is A's top corner) | as after 0 | the panel's texts hold "A" and "B", A first |
+| 3 | `{imgui_name: "btn"}`, then idle | one object, named "A - union", one part, `mesh_volume` 14000 to 1 | its `bbox` is x 90–120, y 90–120, z 0–20, to 0.01 mm as in the scenario above: the new object takes A's instance, its offset (100, 100, 10) to 0.01 mm, since the object is put on the bed after MCUT's shift, and holds the mesh in its frame; `gizmo()` none: one object of one part is selected, neither of the gizmo's modes |
 | 4 | `undo` | as after 0 | the operation is one undo step |
 | 5 | `redo` | as after 3 | |
 
@@ -588,7 +588,7 @@ negative text and the SVG parts there stand for the text part, the negative text
   `GLGizmoEmboss::draw_model_type` takes a snapshot and sets the part's type, then starts the job that moves the
   text inward, whose `update_volume` (`EmbossJob.cpp`) takes a snapshot of its own. The first undo takes back the
   move and leaves the part negative; the second takes back the type.
-- The union closes Mesh Boolean (step 3 of both its scenarios): the app's own code. The gizmo can be open only on
+- The union closes Mesh Boolean (step 3 of both its scenarios, and step 11 of the first): the app's own code. The gizmo can be open only on
   an object with more than one part or on two objects or more (`GLGizmoMeshBoolean::target_for`), and
   `GLGizmosManager::refresh_on_off_state` closes it once the union leaves one object of one part, so no step closes
   it.
@@ -639,10 +639,11 @@ negative text and the SVG parts there stand for the text part, the negative text
   at an angle.
 - Cut: dowel and snap connectors, cutting by groove or contour, flipping or placing the halves, keeping one half,
   and the connector's size and depth, and so the lower half's height, which its connector part raises above the cut.
-- Simplify by error, Mesh Boolean's difference, the Select buttons of Difference's two lists and the Delete input
-  option turned on, the Keep painting preference, removing a list entry with its ✕ button, a Mesh Boolean refused on
-  objects (on two plates, or a cut object), `part_boolean` with one entry in `objects`, and deleting or resizing brim
-  ears in the gizmo.
+- Simplify by error, Mesh Boolean's difference, its intersection on objects, putting an object made on objects on the
+  bed (a sunk source object, or a result left off the bed) and the auto-drop setting it takes, the Select buttons of
+  Difference's two lists and the Delete input option turned on, the Keep painting preference, removing a list entry with
+  its ✕ button, a Mesh Boolean refused on objects (on two plates, or a cut object), `part_boolean` with one entry in
+  `objects`, and deleting or resizing brim ears in the gizmo.
 - That Simplify is still working out its result when row 2 of its scenario closes it: the app decides when the
   calculation ends, and no tool reports it but `app_wait {for: "idle"}`, which waits for it to end. The row's checks
   hold whether it has ended or not.
