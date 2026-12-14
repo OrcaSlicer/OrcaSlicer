@@ -260,10 +260,11 @@ jobs:
     name: Sign the macOS DMG for the appcast
     if: ${{ github.event_name == 'release' && github.event.release.tag_name != 'nightly-builds' }}
     runs-on: macos-15
-    # The signing key belongs to this environment, which should have required
-    # reviewers, not to a plain repository secret any workflow on a pushed branch
-    # could read. Environment secrets of the same name win over repository ones.
-    environment: release-signing
+    # SPARKLE_PRIVATE_KEY is a repository secret, so any workflow in this repository can
+    # use it; this job is gated only by the publisher check below and by the Build all run
+    # it looks up. Gating the key itself needs a `release-signing` environment with
+    # required reviewers, with the key stored there and the repository copy deleted.
+    # See Limits in docs/HLSD/updater.md.
     permissions:
       contents: write   # upload release-metadata.json to the release
       actions: read     # read the Build all runs of the release's commit

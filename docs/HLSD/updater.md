@@ -520,6 +520,11 @@ rebuild cheap.
   accepts it because the archive signature is genuine. The external updater
   worker (`orcaslicer_updater`) that builds the feed is therefore a trust root,
   and its code is not in this repository.
+- The EdDSA key that signs a release's DMG is a repository secret, so any workflow in
+  this repository can use it. The job that signs a release is gated only by the
+  publisher allowlist and by a successful `Build all` run for the tag. Gating the key
+  itself needs a `release-signing` environment with required reviewers, and the key
+  stored there instead.
 - The macOS floor is the deployment target the build was configured with, not a number in
   this file: the bundle's `LSMinimumSystemVersion` follows `CMAKE_OSX_DEPLOYMENT_TARGET`,
   and CI builds with 10.15. Sparkle is pinned to 2.9.6 for that reason alone — 2.10 raised
