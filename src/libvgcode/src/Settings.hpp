@@ -56,8 +56,10 @@ struct Settings
 				false, // CustomGCodes
 #if VGCODE_ENABLE_COG_AND_TOOL_MARKERS
 				false, // CenterOfGravity
-				true   // ToolMarker
+				true,  // ToolMarker
 #endif // VGCODE_ENABLE_COG_AND_TOOL_MARKERS
+				true,  // ScarfSeamStarts
+				true   // ScarfSeamEnds
 		};
 
 		std::array<bool, std::size_t(EGCodeExtrusionRole::COUNT)> extrusion_roles_visibility{

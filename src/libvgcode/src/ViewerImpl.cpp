@@ -345,7 +345,13 @@ static const std::array<Color, size_t(EOptionType::COUNT)> DEFAULT_OPTIONS_COLOR
     { 193, 190,  99 }, // ToolChanges
     { 218, 148, 139 }, // ColorChanges
     {  82, 240, 131 }, // PausePrints
-    { 226, 210,  67 }  // CustomGCodes
+    { 226, 210,  67 }, // CustomGCodes
+#if VGCODE_ENABLE_COG_AND_TOOL_MARKERS
+    {}, // CenterOfGravity
+    {}, // ToolMarker
+#endif
+    {  75, 220, 230 }, // ScarfSeamStarts
+    { 255, 174,  65 }  // ScarfSeamEnds
 } };
 
 #ifdef ENABLE_OPENGL_ES
@@ -983,6 +989,8 @@ void ViewerImpl::reset()
     // swap rather than clear: these are sized by the print, and a reset means the memory
     // should go back, not sit reserved until the next load
     std::vector<PathVertex>().swap(m_vertices);
+    std::vector<ScarfSeamMarker>().swap(m_scarf_seam_markers);
+    std::vector<uint32_t>().swap(m_replaced_seam_vertices);
     std::vector<ColorWithAlpha>().swap(m_vertices_colors);
     m_has_translucent_colors = false;
     m_enabled_translucent_segments_count = 0;
@@ -1127,6 +1135,14 @@ static void extract_pos_and_or_hwa(const std::vector<PathVertex>& vertices, floa
     }
 }
 
+// Scarf dots use a sentinel outside the ordinary [-pi, pi] angle range.
+static constexpr Vec4 SCARF_SEAM_DOT_HWA{ 0.0f, 0.8f, -4.0f, 0.15f };
+
+static EOptionType scarf_seam_option(const ScarfSeamMarker& marker)
+{
+    return marker.start ? EOptionType::ScarfSeamStarts : EOptionType::ScarfSeamEnds;
+}
+
 void ViewerImpl::load(GCodeInputData&& gcode_data)
 {
     if (!m_initialized)
@@ -1138,9 +1154,11 @@ void ViewerImpl::load(GCodeInputData&& gcode_data)
     reset();
 
     m_vertices = std::move(gcode_data.vertices);
+    m_scarf_seam_markers = std::move(gcode_data.scarf_seam_markers);
+    m_replaced_seam_vertices = std::move(gcode_data.replaced_seam_vertices);
     m_tool_colors = std::move(gcode_data.tools_colors);
     m_color_print_colors = std::move(gcode_data.color_print_colors);
-    m_vertices_colors.resize(m_vertices.size());
+    m_vertices_colors.resize(m_vertices.size() + m_scarf_seam_markers.size());
 
     m_settings.spiral_vase_mode = gcode_data.spiral_vase_mode;
 
@@ -1157,7 +1175,9 @@ void ViewerImpl::load(GCodeInputData&& gcode_data)
         }
 
         const EOptionType option_type = move_type_to_option(v.type);
-        if (option_type != EOptionType::COUNT)
+        if (option_type != EOptionType::COUNT &&
+            (option_type != EOptionType::Seams ||
+             !std::binary_search(m_replaced_seam_vertices.begin(), m_replaced_seam_vertices.end(), static_cast<uint32_t>(i))))
             m_options.emplace_back(option_type);
 
         if (v.type == EMoveType::Extrude) {
@@ -1231,6 +1251,11 @@ void ViewerImpl::load(GCodeInputData&& gcode_data)
         m_layers.set_view_range(0, static_cast<uint32_t>(m_layers.count()) - 1);
     m_layers.set_closed_layers(gcode_data.layers_closed);
 
+    for (EOptionType type : { EOptionType::ScarfSeamStarts, EOptionType::ScarfSeamEnds }) {
+        if (std::any_of(m_scarf_seam_markers.begin(), m_scarf_seam_markers.end(),
+                [type](const ScarfSeamMarker& marker) { return scarf_seam_option(marker) == type; }))
+            m_options.emplace_back(type);
+    }
     std::sort(m_options.begin(), m_options.end());
     m_options.erase(std::unique(m_options.begin(), m_options.end()), m_options.end());
     m_options.shrink_to_fit();
@@ -1246,9 +1271,15 @@ void ViewerImpl::load(GCodeInputData&& gcode_data)
     // the last component is a dummy float to comply with GL_RGBA32F format
     std::vector<Vec4> positions;
     std::vector<Vec4> heights_widths_angles;
-    positions.reserve(m_vertices.size());
-    heights_widths_angles.reserve(m_vertices.size());
+    const size_t texture_size = m_vertices.size() + m_scarf_seam_markers.size();
+    positions.reserve(texture_size);
+    heights_widths_angles.reserve(texture_size);
     extract_pos_and_or_hwa(m_vertices, m_travels_radius, m_wipes_radius, m_valid_lines_bitset, &positions, &heights_widths_angles, true);
+    for (const ScarfSeamMarker& marker : m_scarf_seam_markers) {
+        const Vec3& position = marker.position;
+        positions.push_back({ position[0], position[1], position[2], static_cast<float>(m_vertices[marker.anchor].layer_id) });
+        heights_widths_angles.push_back(SCARF_SEAM_DOT_HWA);
+    }
 
     if (!positions.empty()) {
 #ifdef ENABLE_OPENGL_ES
@@ -1370,7 +1401,8 @@ void ViewerImpl::update_enabled_entities()
                 continue;
         }
         else if (v.is_option()) {
-            if (!m_settings.options_visibility[size_t(move_type_to_option(v.type))])
+            if (!m_settings.options_visibility[size_t(move_type_to_option(v.type))] ||
+                (v.type == EMoveType::Seam && std::binary_search(m_replaced_seam_vertices.begin(), m_replaced_seam_vertices.end(), static_cast<uint32_t>(i))))
                 continue;
         }
         else if (v.is_extrusion()) {
@@ -1393,6 +1425,27 @@ void ViewerImpl::update_enabled_entities()
                 (v.is_option() ? enabled_options_reduced : enabled_segments_reduced).push_back(static_cast<uint32_t>(i));
         }
 #endif // ENABLE_OPENGL_ES
+    }
+
+    if (is_option_visible(EOptionType::ScarfSeamStarts) || is_option_visible(EOptionType::ScarfSeamEnds)) {
+        const auto first = std::lower_bound(m_scarf_seam_markers.begin(), m_scarf_seam_markers.end(), range[0],
+            [](const ScarfSeamMarker& marker, uint32_t vertex) { return marker.anchor < vertex; });
+        const uint32_t last_anchor = m_view_range.get_visible()[1];
+        for (auto it = first; it != m_scarf_seam_markers.end() && it->anchor <= last_anchor; ++it) {
+            if (!is_option_visible(scarf_seam_option(*it)))
+                continue;
+            const auto index = static_cast<uint32_t>(m_vertices.size() + (it - m_scarf_seam_markers.begin()));
+            enabled_options.push_back(index);
+#ifndef ENABLE_OPENGL_ES
+            if (build_reduced) {
+                const uint32_t layer = m_vertices[it->anchor].layer_id;
+                const bool end_layer = (layer >= layers_range[0] && layer <= whole_layers[0]) ||
+                                       (layer >= whole_layers[1] && layer <= layers_range[1]);
+                if (end_layer || reduced_mode == EReducedDetailMode::ShellOnly)
+                    enabled_options_reduced.push_back(index);
+            }
+#endif
+        }
     }
 
     // ORCA: so that each pass of render() draws only its own segments, in print order
@@ -1547,6 +1600,10 @@ void ViewerImpl::update_colors()
         const uint8_t alpha = get_vertex_alpha(m_vertices[i]);
         m_vertices_colors[i] = { color[0], color[1], color[2], alpha };
         m_has_translucent_colors |= alpha < 255;
+    }
+    for (size_t i = 0; i < m_scarf_seam_markers.size(); ++i) {
+        const Color& color = get_option_color(scarf_seam_option(m_scarf_seam_markers[i]));
+        m_vertices_colors[m_vertices.size() + i] = { color[0], color[1], color[2], 255 };
     }
 
     update_colors_texture();
@@ -2088,6 +2145,8 @@ size_t ViewerImpl::get_used_cpu_memory() const
     ret += sizeof(m_options_colors);
     ret += STDVEC_MEMSIZE(m_vertices, PathVertex);
     ret += STDVEC_MEMSIZE(m_vertices_colors, ColorWithAlpha);
+    ret += STDVEC_MEMSIZE(m_scarf_seam_markers, ScarfSeamMarker);
+    ret += STDVEC_MEMSIZE(m_replaced_seam_vertices, uint32_t);
     for (const std::vector<float>& times : m_layer_start_times)
         ret += STDVEC_MEMSIZE(times, float);
     ret += STDVEC_MEMSIZE(m_layer_first_vertex, uint32_t);
@@ -2320,8 +2379,9 @@ void ViewerImpl::update_heights_widths()
 {
 #ifdef ENABLE_OPENGL_ES
     std::vector<Vec4> heights_widths_angles;
-    heights_widths_angles.reserve(m_vertices.size());
+    heights_widths_angles.reserve(m_vertices.size() + m_scarf_seam_markers.size());
     extract_pos_and_or_hwa(m_vertices, m_travels_radius, m_wipes_radius, m_valid_lines_bitset, nullptr, &heights_widths_angles);
+    heights_widths_angles.insert(heights_widths_angles.end(), m_scarf_seam_markers.size(), SCARF_SEAM_DOT_HWA);
     m_texture_data.set_heights_widths_angles(heights_widths_angles);
 #else
     if (m_heights_widths_angles_buf_id == 0)

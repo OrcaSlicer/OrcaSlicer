@@ -213,6 +213,8 @@ enum class EOptionType : uint8_t
     CenterOfGravity,
     ToolMarker,
 #endif // VGCODE_ENABLE_COG_AND_TOOL_MARKERS
+    ScarfSeamStarts,
+    ScarfSeamEnds,
     COUNT
 };
 

@@ -295,6 +295,15 @@ std::vector<uint8_t> LayersClosedByInfill::finish(size_t layers_count) const
     return ret;
 }
 
+bool is_replaced_seam(const Slic3r::GCodeProcessorResult& result, const Slic3r::GCodeProcessorResult::MoveVertex& move)
+{
+    if (move.type != Slic3r::EMoveType::Seam)
+        return false;
+    const auto seam = std::lower_bound(result.scarf_seams.begin(), result.scarf_seams.end(), move.gcode_id,
+        [](const Slic3r::GCodeProcessorResult::ScarfSeam& scarf, unsigned int id) { return scarf.last_move_gcode_id < id; });
+    return seam != result.scarf_seams.end() && seam->layer_id == move.layer_id && seam->start.gcode_id <= move.gcode_id;
+}
+
 GCodeInputData convert(const Slic3r::GCodeProcessorResult& result, const std::vector<std::string>& str_tool_colors,
     const std::vector<std::string>& str_color_print_colors, const Viewer& viewer,
     const Slic3r::Transform3d* belt_xform)
@@ -332,6 +341,8 @@ GCodeInputData convert(const Slic3r::GCodeProcessorResult& result, const std::ve
     uint32_t src_layer_id = std::numeric_limits<uint32_t>::max();
     uint32_t layer_id     = 0;
     LayersClosedByInfill closed_layers;
+    ret.scarf_seam_markers.reserve(2 * result.scarf_seams.size());
+    auto scarf = result.scarf_seams.begin();
     for (size_t i = 1; i < moves.size(); ++i) {
         const Slic3r::GCodeProcessorResult::MoveVertex& curr = moves[i];
         const Slic3r::GCodeProcessorResult::MoveVertex& prev = moves[i - 1];
@@ -386,6 +397,28 @@ GCodeInputData convert(const Slic3r::GCodeProcessorResult& result, const std::ve
             /* ORCA: Add Jerk visualization support */ curr.jerk };
 #endif // VGCODE_ENABLE_COG_AND_TOOL_MARKERS
         ret.vertices.emplace_back(vertex);
+        const auto vertex_id = static_cast<uint32_t>(ret.vertices.size() - 1);
+        if (is_replaced_seam(result, curr))
+            ret.replaced_seam_vertices.push_back(vertex_id);
+        if (scarf == result.scarf_seams.end() || curr_type != EMoveType::Extrude || curr.internal_only)
+            continue;
+        while (scarf != result.scarf_seams.end() && scarf->end.gcode_id < curr.gcode_id)
+            ++scarf;
+        if (scarf == result.scarf_seams.end() || scarf->layer_id != curr.layer_id)
+            continue;
+
+        const auto add_marker = [&](const Slic3r::GCodeProcessorResult::ScarfSeam::Endpoint& endpoint, bool start) {
+            Slic3r::Vec3f position = endpoint.position;
+            // Both symbols sit on the upper surface of the scarf, so the overlap cannot hide the start.
+            position.z() = std::max(scarf->start.position.z(), scarf->end.position.z());
+            ret.scarf_seam_markers.push_back({ xform_pos(position), vertex_id, start });
+        };
+        if (curr.gcode_id == scarf->start.gcode_id)
+            add_marker(scarf->start, true);
+        if (curr.gcode_id == scarf->end.gcode_id) {
+            add_marker(scarf->end, false);
+            ++scarf;
+        }
     }
     assert(ret.vertices.size() == vertices_count);
     // A no-op when the count above is exact; restores the exact fit if the count ever drifts.

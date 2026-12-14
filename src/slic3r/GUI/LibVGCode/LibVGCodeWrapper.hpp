@@ -62,6 +62,10 @@ extern Slic3r::ExtrusionRole convert(EGCodeExtrusionRole role);
 // mapping from Slic3r::ExtrusionRole to libvgcode::EGCodeExtrusionRole
 extern EGCodeExtrusionRole convert(Slic3r::ExtrusionRole role);
 
+
+// A legacy seam dot covered by an explicit scarf joint.
+bool is_replaced_seam(const Slic3r::GCodeProcessorResult& result, const Slic3r::GCodeProcessorResult::MoveVertex& move);
+
 // mapping from Slic3r::EMoveType to libvgcode::EMoveType
 extern EMoveType convert(Slic3r::EMoveType type);
 
