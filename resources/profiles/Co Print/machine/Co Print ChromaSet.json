@@ -1,7 +1,7 @@
 {
 	"type": "machine_model",
 	"name": "Co Print ChromaSet",
-	"model_id": "Co_Print_ChromaSet",
+	"model_id": "co-print-co-print-chromaset",
 	"nozzle_diameter": "0.4",
 	"machine_tech": "FFF",
 	"family": "Co Print",
