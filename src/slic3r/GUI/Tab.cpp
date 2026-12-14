@@ -3472,16 +3472,13 @@ const std::vector<SparseInfillPatternGroup>& sparse_infill_pattern_groups()
             out.insert(out.end(), part.begin(), part.end());
         return out;
     };
-    static const Patterns basic_rectilinear{ipRectilinear, ipAlignedRectilinear, ipZigZag, ipLine, ipGrid};
-    static const Patterns advanced_rectilinear{ipCrossZag, ipLockedZag, ipTriangles, ipStars, ipCubic, ipQuarterCubic, ipCrossHatch};
     static const Patterns support{ipSupportCubic, ipLightning};
     static const Patterns tpms{ipGyroid, ipTpmsD, ipTpmsFK};
     static const std::vector<SparseInfillPatternGroup> groups{
         {"group_all", "group_all", L("All"), {}},
         {"group_favorites", "group_favorites", L("Favorites"), {}},
-        {"group_basic_rectilinear", "rectilinear", L("Basic Rectilinear"), basic_rectilinear},
-        {"group_advanced_rectilinear", "crosszag", L("Advanced Rectilinear"), advanced_rectilinear},
-        {"group_rectilinear", "grid", L("Rectilinear"), join({basic_rectilinear, advanced_rectilinear})},
+        {"group_rectilinear", "grid", L("Rectilinear"), {ipRectilinear, ipAlignedRectilinear, ipZigZag, ipLine, ipGrid, ipCrossZag,
+                                                          ipLockedZag, ipTriangles, ipStars, ipCubic, ipQuarterCubic, ipCrossHatch}},
         {"group_cubic", "cubic", L("Cubic"), {ipCubic, ipAdaptiveCubic, ipQuarterCubic, ipSupportCubic}},
         {"group_support", "lightning", L("Support"), support},
         {"group_honeycomb", "honeycomb", L("Honeycomb"), {ipHoneycomb, ip3DHoneycomb, ipLateralHoneycomb}},
