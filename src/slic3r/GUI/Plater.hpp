@@ -182,6 +182,8 @@ class Sidebar : public wxPanel
     SyncAmsInfoDialog*                      m_sync_dlg{nullptr};
 
     void update_sync_ams_btn_enable(wxUpdateUIEvent &e);
+    // Fills the printer setting "Toolhead of each filament slot" from what the printer reported with its filament slots.
+    void update_filament_toolhead_map_from_printer();
 
 public:
     enum DockingState

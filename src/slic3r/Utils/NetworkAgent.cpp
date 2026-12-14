@@ -1101,6 +1101,13 @@ bool NetworkAgent::fetch_filament_info(std::string dev_id, FilamentSyncMode sync
     return false;
 }
 
+std::vector<int> NetworkAgent::filament_slot_extruder_indices() const
+{
+    if (m_printer_agent)
+        return m_printer_agent->filament_slot_extruder_indices();
+    return {};
+}
+
 std::string NetworkAgent::to_orca_filament_id(const std::string& printer_filament_id) const
 {
     if (m_printer_agent)

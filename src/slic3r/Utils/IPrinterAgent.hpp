@@ -523,6 +523,14 @@ public:
     virtual bool fetch_filament_info(std::string dev_id, FilamentSyncMode sync_mode = FilamentSyncMode::pull) { return false; }
 
     /**
+     * Get the 0-based printer extruder each filament slot (tool number) feeds, as last reported by the printer.
+     *
+     * @return One entry per filament slot, -1 for a slot the printer did not report;
+     *         empty when the printer does not report it.
+     */
+    virtual std::vector<int> filament_slot_extruder_indices() const { return {}; }
+
+    /**
      * Translate one filament id across the printer boundary.
      *
      * Orca content-addresses every system filament; a printer, its AMS and its vendor cloud

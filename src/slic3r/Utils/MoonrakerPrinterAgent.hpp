@@ -77,6 +77,7 @@ public:
     // Pull-mode agent (on-demand filament sync)
     FilamentSyncMode get_filament_sync_mode() const override { return FilamentSyncMode::pull; }
     bool fetch_filament_info(std::string dev_id, FilamentSyncMode sync_mode = FilamentSyncMode::pull) override;
+    std::vector<int> filament_slot_extruder_indices() const override;
 
     // JSON helper methods
     static std::string safe_json_string(const nlohmann::json& obj, const char* key);
@@ -85,6 +86,9 @@ public:
     static int safe_array_int(const nlohmann::json& arr, int idx);
 
 protected:
+    // Reads the filament slots from lane_data alone. False when the printer has no lanes there.
+    bool fetch_lane_filament_info();
+
     struct MoonrakerDeviceInfo
     {
         std::string dev_id;
@@ -124,6 +128,7 @@ protected:
         std::string tray_info_idx;       // Filament ID (optional)
         int         bed_temp = 0;        // Optional
         int         nozzle_temp = 0;     // Optional
+        int         extruder_index = -1; // 0-based printer extruder the slot feeds, -1 when not reported
     };
 
     // Build ams JSON and call parser. An external spool, when given, becomes the printer's external
@@ -248,6 +253,9 @@ private:
 
     mutable std::recursive_mutex payload_mutex;
     nlohmann::json     status_cache;
+
+    mutable std::mutex lane_extruder_indices_mutex;
+    std::vector<int>   lane_extruder_indices; // From the last lane_data read; empty when another source supplied the filaments
 
     std::atomic<int>       next_jsonrpc_id{1};
     std::set<std::string>  available_objects;  // Track for feature detection

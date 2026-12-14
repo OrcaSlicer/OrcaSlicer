@@ -6454,8 +6454,11 @@ std::optional<Ops::Refusal> Sidebar::sync_ams_list(bool is_from_big_sync_btn)
     // Force load ams list
     DeviceManager* devices = wxGetApp().getDeviceManager();
     auto           obj     = devices != nullptr ? devices->get_selected_machine() : nullptr;
-    if (obj)
+    if (obj) {
         GUI::wxGetApp().sidebar().load_ams_list(obj);
+        // Before the sync dialog: the slots' toolheads are known even when the dialog is cancelled.
+        update_filament_toolhead_map_from_printer();
+    }
     if (std::optional<Ops::Refusal> refusal = Ops::ams_sync_refusal(Ops::ams_sync_state(), std::nullopt)) {
         // The warning that says why, with its way to the Device page. With no printer there is none.
         const std::string code = refusal->code;
@@ -6525,6 +6528,56 @@ std::optional<Ops::Refusal> Sidebar::sync_ams_list(bool is_from_big_sync_btn)
     pop_finsish_sync_ams_dialog();
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << "finish pop_finsish_sync_ams_dialog";
     return std::nullopt;
+}
+
+void Sidebar::update_filament_toolhead_map_from_printer()
+{
+    PresetBundle &preset_bundle = *wxGetApp().preset_bundle;
+    Tab          *printer_tab   = wxGetApp().get_tab(Preset::TYPE_PRINTER);
+    DeviceManager *devices      = wxGetApp().getDeviceManager();
+    NetworkAgent  *agent        = devices != nullptr ? devices->get_agent() : nullptr;
+    if (printer_tab == nullptr || agent == nullptr || preset_bundle.is_bbl_vendor())
+        return;
+
+    DynamicPrintConfig printer_config  = preset_bundle.printers.get_edited_preset().config;
+    const auto        *nozzle_diameter = printer_config.option<ConfigOptionFloats>("nozzle_diameter");
+    if (nozzle_diameter == nullptr || nozzle_diameter->size() < 2 || printer_config.opt_bool("single_extruder_multi_material") ||
+        !printer_config.has("filament_toolhead_map"))
+        return;
+    const int toolhead_count = int(nozzle_diameter->size());
+
+    const std::vector<int> extruder_of_slot = agent->filament_slot_extruder_indices();
+    const std::string      reported = filament_toolhead_map_from_extruder_indices(extruder_of_slot, toolhead_count);
+    if (reported.empty())
+        return;
+
+    const std::string current = boost::algorithm::trim_copy(printer_config.opt_string("filament_toolhead_map"));
+    if (parse_filament_toolhead_map(current, toolhead_count) == parse_filament_toolhead_map(reported, toolhead_count))
+        return;
+
+    // A printer with one slot per toolhead needs no list.
+    const bool toolhead_shared = std::set<int>(extruder_of_slot.begin(), extruder_of_slot.end()).size() < extruder_of_slot.size();
+    const std::string wanted = toolhead_shared ? reported : std::string();
+    if (current.empty() && wanted.empty())
+        return;
+
+    if (!current.empty()) {
+        const wxString printer_list = wanted.empty() ? _L("no shared toolhead") : from_u8(wanted);
+        MessageDialog  dlg(this,
+            format_wxstr(_L("The printer reports a different toolhead for some filament slots.\nPrinter: %1%\nPrinter settings: %2%\n"
+                            "Use the list from the printer?"), printer_list, from_u8(current)),
+            _L("Toolhead of each filament slot"), wxYES_NO | wxNO_DEFAULT | wxICON_QUESTION);
+        if (dlg.ShowModal() != wxID_YES)
+            return;
+    }
+
+    printer_config.set_key_value("filament_toolhead_map", new ConfigOptionString(wanted));
+    printer_tab->load_config(printer_config);
+    show_SEMM_buttons();
+
+    if (current.empty())
+        p->plater->get_notification_manager()->push_notification(
+            into_u8(format_wxstr(_L("Toolhead of each filament slot was read from the printer: %1%"), from_u8(wanted))));
 }
 
 Sidebar::AmsSyncApplied Sidebar::apply_ams_sync(bool direct_sync, std::map<int, AMSMapInfo> sync_maps, bool every_slot_changed,

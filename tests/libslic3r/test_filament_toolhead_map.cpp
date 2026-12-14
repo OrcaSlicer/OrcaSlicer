@@ -88,3 +88,18 @@ TEST_CASE("apply_filament_toolhead_map writes the filament map and selects the m
         CHECK(filament_map_mode(config) == int(fmmAutoForFlush));
     }
 }
+
+TEST_CASE("filament_toolhead_map_from_extruder_indices writes the list a printer reports", "[filament_toolhead_map]")
+{
+    SECTION("a reported list round-trips through the parser") {
+        const std::string text = filament_toolhead_map_from_extruder_indices({ 0, 0, 1, 2, 3 }, 4);
+        CHECK(text == "1,1,2,3,4");
+        CHECK(parse_filament_toolhead_map(text, 4) == std::vector<int>({ 1, 1, 2, 3, 4 }));
+    }
+
+    SECTION("no text without a complete list of this printer's extruders") {
+        CHECK(filament_toolhead_map_from_extruder_indices({}, 4).empty());
+        CHECK(filament_toolhead_map_from_extruder_indices({ 0, -1, 1, 2, 3 }, 4).empty());
+        CHECK(filament_toolhead_map_from_extruder_indices({ 0, 0, 1, 2, 4 }, 4).empty());
+    }
+}

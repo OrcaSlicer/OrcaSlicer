@@ -193,6 +193,19 @@ std::vector<int> parse_filament_toolhead_map(const std::string &text, int toolhe
     return toolheads;
 }
 
+std::string filament_toolhead_map_from_extruder_indices(const std::vector<int> &extruder_index_of_slot, int toolhead_count)
+{
+    std::string text;
+    for (const int extruder_index : extruder_index_of_slot) {
+        if (extruder_index < 0 || extruder_index >= toolhead_count)
+            return {};
+        if (!text.empty())
+            text += ',';
+        text += std::to_string(extruder_index + 1);
+    }
+    return text;
+}
+
 std::vector<int> active_filament_toolhead_map(const ConfigBase &config)
 {
     const auto *map_text        = dynamic_cast<const ConfigOptionString*>(config.option("filament_toolhead_map"));
@@ -7468,7 +7481,8 @@ void PrintConfigDef::init_fff_params()
     def = this->add("filament_toolhead_map", coString);
     def->label = L("Toolhead of each filament slot");
     def->tooltip = L("For a multi-toolhead printer where a filament switcher (MMU, AFC) feeds a toolhead with more than one filament. "
-                     "List the toolhead of every filament slot in order, numbered from 1 and separated by commas. "
+                     "List the toolhead of every filament slot in order, separated by commas. "
+                     "Toolheads are numbered from 1: 1 is the first toolhead (T0 or extruder in the firmware). "
                      "Example: 1,1,2,3,4 means filaments 1 and 2 feed toolhead 1 and filaments 3 to 5 feed toolheads 2 to 4. "
                      "Flushing volumes are then used when a toolhead changes filament. "
                      "Leave empty when every toolhead has one filament.");

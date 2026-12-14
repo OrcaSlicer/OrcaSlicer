@@ -2879,6 +2879,9 @@ ConfigOptionInts effective_physical_extruder_map(const ConfigOptionInts* explici
 // whose toolheads can be fed more than one filament, e.g. "1,1,2,3,4".
 // Empty when the text is blank or an entry is not an integer in 1..toolhead_count.
 std::vector<int> parse_filament_toolhead_map(const std::string &text, int toolhead_count);
+// The filament_toolhead_map text for the 0-based extruder each filament slot feeds, as a printer reports it.
+// Empty when the list is empty or an entry is outside 0..toolhead_count-1.
+std::string filament_toolhead_map_from_extruder_indices(const std::vector<int> &extruder_index_of_slot, int toolhead_count);
 // The parsed list when it applies: more than one nozzle and not single extruder multi material.
 std::vector<int> active_filament_toolhead_map(const ConfigBase &config);
 // Writes an active list into filament_map (slots past the list keep their value) and selects the
