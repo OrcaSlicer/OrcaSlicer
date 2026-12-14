@@ -1484,6 +1484,7 @@ namespace Slic3r
                 continue;
             if (set_selected_machine(dev_id)) {
                 m_restoring_printer = dev_id;
+                m_restore_started   = std::chrono::steady_clock::now();
                 return true;
             }
         }
@@ -1601,8 +1602,24 @@ namespace Slic3r
         // check valid machine
         if (obj && m_manager->get_my_machine(obj->get_dev_id()) == nullptr)
         {
+            // The deselect ends the restore, so ask first.
+            const bool restore_failed = m_manager->is_restoring_printer(obj->get_dev_id());
             m_manager->set_selected_machine("");
             agent->set_user_selected_machine("");
+            if (restore_failed)
+                Slic3r::GUI::wxGetApp().fall_back_to_preset_printer();
+            return;
+        }
+
+        // The printer startup reconnected never connected: give it up for the preset's own selection. One
+        // whose status has arrived is connected even when its agent reports no connect, as a plugin may not.
+        if (obj->m_push_count > 0 && m_manager->is_restoring_printer(obj->get_dev_id()))
+            m_manager->clear_restoring_printer();
+        if (m_manager->restore_timed_out(std::chrono::steady_clock::now())) {
+            BOOST_LOG_TRIVIAL(info) << "DeviceManagerRefresher::on_timer the reconnected printer " << obj->get_dev_id()
+                                    << " did not connect, select the preset's printer";
+            m_manager->set_selected_machine("");
+            Slic3r::GUI::wxGetApp().fall_back_to_preset_printer();
             return;
         }
 

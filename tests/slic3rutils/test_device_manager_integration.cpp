@@ -5203,6 +5203,29 @@ TEST_CASE("The startup reconnect stops waiting once the selection is touched", "
     }
 }
 
+TEST_CASE("The startup reconnect gives up on a printer that does not connect in time", "[DeviceManager][integration]")
+{
+    CrossAgentRig rig(true);
+    rig.insert("dev-b", "agent-b");
+    rig.app_config.config.set("app", "last_connected_printers", "dev-b");
+    CHECK_FALSE(rig.manager.restore_timed_out(std::chrono::steady_clock::now() + DeviceManager::RESTORE_WAIT));
+
+    const auto started = std::chrono::steady_clock::now();
+    REQUIRE(rig.manager.restore_last_connected_printer("agent-a"));
+    const auto restored = std::chrono::steady_clock::now();
+    CHECK_FALSE(rig.manager.restore_timed_out(started + DeviceManager::RESTORE_WAIT - std::chrono::seconds(1)));
+    CHECK(rig.manager.restore_timed_out(restored + DeviceManager::RESTORE_WAIT));
+
+    // A connect ends the wait, and so does any later selection, a reselect of the same printer included.
+    const std::string ending = GENERATE(as<std::string>{}, "It connects", "It is picked again by hand");
+    CAPTURE(ending);
+    if (ending == "It connects")
+        rig.manager.clear_restoring_printer();
+    else
+        REQUIRE(rig.manager.set_selected_machine("dev-b"));
+    CHECK_FALSE(rig.manager.restore_timed_out(restored + DeviceManager::RESTORE_WAIT));
+}
+
 TEST_CASE("The first last connected printer that can come back is restored", "[DeviceManager][integration]")
 {
     CrossAgentRig rig(true);

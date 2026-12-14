@@ -40,6 +40,7 @@ private:
     std::mutex listMutex;
     bool m_restore_last_machine{ false };                       /* see restore_last_machine() */
     std::string m_restoring_printer;                            /* see is_restoring_printer() */
+    std::chrono::steady_clock::time_point m_restore_started;     /* when m_restoring_printer was reconnected */
     std::chrono::steady_clock::time_point m_lan_connect_started; /* the selected LAN machine's last connect */
     std::string selected_machine;                               /* dev_id */
     std::string local_selected_machine;                         /* dev_id */
@@ -113,6 +114,14 @@ public:
     // back over a printer picked by hand.
     bool is_restoring_printer(const std::string& dev_id) const { return !dev_id.empty() && dev_id == m_restoring_printer; }
     void clear_restoring_printer() { m_restoring_printer.clear(); }
+    // How long the printer startup reconnected may take to connect before the preset's selection runs
+    // instead. An agent that retries an unreachable printer, as the Orca agent does, reports no failure.
+    static constexpr std::chrono::seconds RESTORE_WAIT{30};
+    // True when the printer startup reconnected has not connected within RESTORE_WAIT of `now`.
+    bool restore_timed_out(std::chrono::steady_clock::time_point now) const
+    {
+        return !m_restoring_printer.empty() && now - m_restore_started >= RESTORE_WAIT;
+    }
     std::string get_user_last_machine() const;
 
     // local machine

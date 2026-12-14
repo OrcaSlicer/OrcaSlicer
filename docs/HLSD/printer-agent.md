@@ -113,14 +113,18 @@ change tears the connection down and installs the preset's agent.
 ### Startup reconnect
 
 `last_connected_printers` holds the `dev_id` of the printer last selected. A selection writes it and a
-deselect erases it, whether by hand, on sign-out, or after a failed or lost connection; only the
-deselect before an agent swap leaves it. Turning the setting off erases it, since nothing records it
-while the setting is off. Once per session, at startup, that printer, when it is in the local list and
-belongs to another agent than the preset's, reconnects with the owner taken from its local record,
-before the preset's own selection. The preset's selection follows when it cannot be reconnected, or
-when its LAN connect later reports a failure or a lost connection. The wait for that report ends at the
-next selection of any kind, so a printer picked by hand is never replaced. Agents that report no failed
-connect (the Moonraker family) and cloud printers get no such fallback.
+deselect erases it, whether by hand, on sign-out, or after a failed or lost connection (an Orca-agent
+printer stays selected on a lost connection while its agent retries); only the deselect before an agent
+swap leaves it. Turning the setting off erases it, since nothing records it while the setting is off.
+Once per session, at startup, that printer, when it is in the local list and belongs to another agent
+than the preset's, reconnects with the owner taken from its local record, before the preset's own
+selection. The preset's selection follows when it cannot be reconnected, when it leaves the device list,
+when its LAN connect later reports a failure or a lost connection (for an agent that deselects on a lost
+connection), or when it has neither connected nor sent its status within `DeviceManager::RESTORE_WAIT`
+(30 s), checked on the device refresher's 5 s tick. The time limit covers agents that keep retrying an
+unreachable printer without reporting it, as the Orca agent does, and those that report no failed
+connect (the Moonraker family). The wait ends at the next selection of any kind, so a printer picked by
+hand is never replaced.
 
 ### Networking restart
 
