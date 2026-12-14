@@ -822,14 +822,6 @@ void print_region_ref_inc(PrintRegion &r) { ++ r.m_ref_cnt; }
 void print_region_ref_reset(PrintRegion &r) { r.m_ref_cnt = 0; }
 int  print_region_ref_cnt(const PrintRegion &r) { return r.m_ref_cnt; }
 
-// A flagged modifier has no walls of its own: it shares those of the region it is clipped from.
-static int modifier_wall_host_id(const PrintRegionConfig &config, const PrintRegion &parent)
-{
-    if (! config.seamless_modifier_boundary.value)
-        return -1;
-    return parent.wall_host_id() >= 0 ? parent.wall_host_id() : parent.print_object_region_id();
-}
-
 // Verify whether the PrintRegions of a PrintObject are still valid, possibly after updating the region configs.
 // Before region configs are updated, callback_invalidate() is called to possibly stop background processing.
 // Returns false if this object needs to be resliced because regions were merged or split.
@@ -894,12 +886,6 @@ bool verify_update_print_object_regions(
                 PrintRegionConfig cfg = region.parent == -1 ?
                     region_config_from_model_volume(default_region_config, layer_range.config, **it_model_volume, num_extruders, variant_index) :
                     region_config_from_model_volume(layer_range.volume_regions[region.parent].region->config(), nullptr, **it_model_volume, num_extruders, variant_index);
-                if (region.parent != -1) {
-                    const PrintRegion &parent = *layer_range.volume_regions[region.parent].region;
-                    // The region to share walls with changed, which changes how regions are split. We need to reslice.
-                    if (region.region != &parent && region.region->wall_host_id() != modifier_wall_host_id(cfg, parent))
-                        return false;
-                }
                 if (cfg != region.region->config()) {
                     // Region configuration changed.
                     if (print_region_ref_cnt(*region.region) == 0) {
@@ -985,11 +971,7 @@ bool verify_update_print_object_regions(
                 // carry an invalid (default) gradient_volume_id, so the AND condition is always
                 // true and behavior matches the legacy check.
                 if (regions[i]->config() == regions[j]->config()
-                    && regions[i]->gradient_volume_id() == regions[j]->gradient_volume_id()
-                    // Equal regions clipped from different parts are kept apart on purpose.
-                    && (regions[i]->wall_host_id() == regions[j]->wall_host_id()
-                        || regions[i]->wall_host_id() == regions[j]->print_object_region_id()
-                        || regions[j]->wall_host_id() == regions[i]->print_object_region_id())) {
+                    && regions[i]->gradient_volume_id() == regions[j]->gradient_volume_id()) {
                     // Regions were merged. We need to reslice.
                     return false;
                 }
@@ -1129,18 +1111,16 @@ static PrintObjectRegions* generate_print_object_regions(
     // keys the region to one ModelVolume so two volumes with identical settings still get
     // separate regions — needed so each part can run its own gradient. A default (invalid)
     // tag reproduces the previous lookup exactly.
-    // wall_host_id keys a seamless modifier region to the part it is clipped from, see PrintRegion::wall_host_id().
-    auto get_create_region = [&region_set, &all_regions](PrintRegionConfig &&config, ObjectID volume_tag = ObjectID(), int wall_host_id = -1) -> PrintRegion* {
+    auto get_create_region = [&region_set, &all_regions](PrintRegionConfig &&config, ObjectID volume_tag = ObjectID()) -> PrintRegion* {
         size_t hash = config.hash();
-        auto it = Slic3r::lower_bound_by_predicate(region_set.begin(), region_set.end(), [&config, hash, volume_tag, wall_host_id](const PrintRegion* l) {
+        auto it = Slic3r::lower_bound_by_predicate(region_set.begin(), region_set.end(), [&config, hash, volume_tag](const PrintRegion* l) {
             return l->config_hash() < hash || (l->config_hash() == hash && l->config() < config)
-                || (l->config_hash() == hash && l->config() == config && (l->gradient_volume_id() < volume_tag
-                    || (l->gradient_volume_id() == volume_tag && l->wall_host_id() < wall_host_id))); });
+                || (l->config_hash() == hash && l->config() == config && l->gradient_volume_id() < volume_tag); });
         if (it != region_set.end() && (*it)->config_hash() == hash && (*it)->config() == config
-            && (*it)->gradient_volume_id() == volume_tag && (*it)->wall_host_id() == wall_host_id)
+            && (*it)->gradient_volume_id() == volume_tag)
             return *it;
         // Insert into a sorted array, it has O(n) complexity, but the calling algorithm has an O(n^2*log(n)) complexity anyways.
-        all_regions.emplace_back(std::make_unique<PrintRegion>(std::move(config), hash, int(all_regions.size()), volume_tag, wall_host_id));
+        all_regions.emplace_back(std::make_unique<PrintRegion>(std::move(config), hash, int(all_regions.size()), volume_tag));
         PrintRegion *region = all_regions.back().get();
         region_set.emplace(it, region);
         return region;
@@ -1224,9 +1204,7 @@ static PrintObjectRegions* generate_print_object_regions(
                                     if (PrintRegionConfig config = region_config_from_model_volume(parent_region.region->config(), nullptr, volume, num_extruders, variant_index);
                                         config != parent_region.region->config()) {
                                         added = true;
-                                        const int wall_host_id = modifier_wall_host_id(config, *parent_region.region);
-                                        layer_range.volume_regions.push_back({ &volume, parent_region_id,
-                                            get_create_region(std::move(config), ObjectID(), wall_host_id), bbox });
+                                        layer_range.volume_regions.push_back({ &volume, parent_region_id, get_create_region(std::move(config)), bbox });
                                     } else if (parent_model_part_id == -1 && parent_volume.is_model_part())
                                         parent_model_part_id = parent_region_id;
                                 }
@@ -1253,10 +1231,7 @@ static PrintObjectRegions* generate_print_object_regions(
                     cfg.top_surface_filament_id.value = painted_extruder_id;
                     cfg.bottom_surface_filament_id.value = painted_extruder_id;
                     cfg.sparse_infill_filament_id.value       = painted_extruder_id;
-                    // Painting with the parent's own filament resolves to the parent region.
-                    const int wall_host_id = cfg == parent_region.region->config() ? parent_region.region->wall_host_id() : -1;
-                    layer_range.painted_regions.push_back({ painted_extruder_id, parent_region_id,
-                        get_create_region(std::move(cfg), ObjectID(), wall_host_id)});
+                    layer_range.painted_regions.push_back({ painted_extruder_id, parent_region_id, get_create_region(std::move(cfg))});
                 }
         // Sort the regions by parent region::print_object_region_id() and extruder_id to help the slicing algorithm when applying MM segmentation.
         std::sort(layer_range.painted_regions.begin(), layer_range.painted_regions.end(), [&layer_range](auto &l, auto &r) {
@@ -1275,9 +1250,7 @@ static PrintObjectRegions* generate_print_object_regions(
                 if (const PrintObjectRegions::VolumeRegion &parent_volume_region = layer_range.volume_regions[parent_volume_region_id]; parent_volume_region.model_volume->is_model_part() || parent_volume_region.model_volume->is_region_modifier()) {
                     PrintRegionConfig cfg = parent_volume_region.region->config();
                     if (cfg.fuzzy_skin.value != FuzzySkinType::Disabled_fuzzy) cfg.fuzzy_skin.value = FuzzySkinType::All;
-                    const int wall_host_id = cfg == parent_volume_region.region->config() ? parent_volume_region.region->wall_host_id() : -1;
-                    layer_range.fuzzy_skin_painted_regions.push_back({FuzzySkinParentType::VolumeRegion, parent_volume_region_id,
-                        get_create_region(std::move(cfg), ObjectID(), wall_host_id)});
+                    layer_range.fuzzy_skin_painted_regions.push_back({FuzzySkinParentType::VolumeRegion, parent_volume_region_id, get_create_region(std::move(cfg))});
                 }
             }
 
@@ -1286,9 +1259,7 @@ static PrintObjectRegions* generate_print_object_regions(
 
                 PrintRegionConfig cfg = parent_painted_region.region->config();
                 if (cfg.fuzzy_skin.value != FuzzySkinType::Disabled_fuzzy) cfg.fuzzy_skin.value = FuzzySkinType::All;
-                const int wall_host_id = cfg == parent_painted_region.region->config() ? parent_painted_region.region->wall_host_id() : -1;
-                layer_range.fuzzy_skin_painted_regions.push_back({FuzzySkinParentType::PaintedRegion, parent_painted_regions_id,
-                    get_create_region(std::move(cfg), ObjectID(), wall_host_id)});
+                layer_range.fuzzy_skin_painted_regions.push_back({FuzzySkinParentType::PaintedRegion, parent_painted_regions_id, get_create_region(std::move(cfg))});
             }
 
             // Sort the regions by parent region::print_object_region_id() to help the slicing algorithm when applying fuzzy skin segmentation.

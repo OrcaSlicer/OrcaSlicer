@@ -2097,24 +2097,38 @@ TEST_CASE("Changing the brim updates the wall order of the first layer", "[Perim
 }
 
 namespace {
-// Wall length in mm on the layer at z = 10, keyed by the outer wall filament of the region holding the loops.
-std::map<int, double> wall_lengths_by_filament(const Print &print)
+// Wall length in mm on the layer at z = 10, keyed by the wall loops and the outer wall filament of the region holding it.
+std::map<std::pair<int, int>, double> walls_at_mid_height(const Print &print)
 {
-    std::map<int, double> lengths;
+    std::map<std::pair<int, int>, double> lengths;
     const PrintObject &object = *print.objects().front();
     const auto it = std::find_if(object.layers().begin(), object.layers().end(), [](const Layer *l) { return l->slice_z > 10.; });
     REQUIRE(it != object.layers().end());
     for (const LayerRegion *region : (*it)->regions())
         for (const ExtrusionEntity *entity : region->perimeters.flatten().entities)
-            lengths[region->region().config().outer_wall_filament_id.value] += unscaled<double>(entity->length());
+            lengths[{ region->region().config().wall_loops.value, region->region().config().outer_wall_filament_id.value }] +=
+                unscaled<double>(entity->length());
     return lengths;
 }
 
-// A modifier box of the given size with its minimum corner at `position`, overriding the wall loops and the infill density.
+// Area in mm2 to be infilled on the same layer by the regions of the given infill density.
+double infill_area_at_mid_height(const Print &print, double density)
+{
+    double area = 0.;
+    const PrintObject &object = *print.objects().front();
+    const auto it = std::find_if(object.layers().begin(), object.layers().end(), [](const Layer *l) { return l->slice_z > 10.; });
+    for (const LayerRegion *region : (*it)->regions())
+        if (region->region().config().sparse_infill_density.value == density)
+            for (const Surface &surface : region->fill_surfaces.surfaces)
+                area += surface.expolygon.area() * SCALING_FACTOR * SCALING_FACTOR;
+    return area;
+}
+
+// A modifier box with its minimum corner at `position`, overriding the wall loops and the infill density.
 ModelVolume &add_wall_modifier(ModelObject &object, double size, const Vec3f &position)
 {
-    TriangleMesh box = cube(size);
-    box.translate(position.x(), position.y(), position.z());
+    TriangleMesh box = make_cube(size, size, size);
+    box.translate(position);
     ModelVolume &modifier = *object.add_volume(std::move(box), ModelVolumeType::PARAMETER_MODIFIER);
     modifier.config.set_key_value("wall_loops", new ConfigOptionInt(4));
     modifier.config.set_key_value("sparse_infill_density", new ConfigOptionPercent(50));
@@ -2129,38 +2143,101 @@ void apply_and_process(Print &print, const Model &model, const DynamicPrintConfi
 }
 } // namespace
 
-TEST_CASE("A seamless interior modifier gets no walls at its boundary", "[Perimeters][SeamlessModifier]")
+TEST_CASE("A modifier inside a part gets no walls of its own", "[Perimeters][ModifierWalls]")
 {
     DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
     config.set_deserialize_strict({{"layer_height", "0.2"}, {"initial_layer_print_height", "0.2"}, {"wall_loops", "2"}});
     Model        model;
     ModelObject &object = *model.add_object();
-    object.add_volume(cube(20));
+    object.add_volume(make_cube(20., 20., 20.));
     object.add_instance();
+    object.ensure_on_bed();
 
     Print plain;
-    object.ensure_on_bed();
     apply_and_process(plain, model, config);
-    const double plain_length = wall_lengths_by_filament(plain).at(1);
+    const std::map<std::pair<int, int>, double> plain_walls = walls_at_mid_height(plain);
 
-    ModelVolume &modifier = add_wall_modifier(object, 10., Vec3f(5.f, 5.f, 5.f));
-    Print        print;
-    apply_and_process(print, model, config);
-    REQUIRE(wall_lengths_by_filament(print).at(1) > plain_length + 40.);
+    // One box inside; a second one of equal settings across the outline; a second one inside the first.
+    const int second = GENERATE(0, 1, 2);
+    CAPTURE(second);
+    add_wall_modifier(object, 8., Vec3f(8.f, 8.f, 6.f));
+    if (second == 1)
+        add_wall_modifier(object, 4., Vec3f(-2.f, 2.f, 8.f));
+    else if (second == 2)
+        add_wall_modifier(object, 4., Vec3f(10.f, 10.f, 8.f)).config.set_key_value("wall_loops", new ConfigOptionInt(3));
 
-    // Set on the already sliced print, so the regions have to be rebuilt.
-    modifier.config.set_key_value("seamless_modifier_boundary", new ConfigOptionBool(true));
+    Print print;
     apply_and_process(print, model, config);
-    CHECK_THAT(wall_lengths_by_filament(print).at(1), Catch::Matchers::WithinAbs(plain_length, 0.5));
+    const std::map<std::pair<int, int>, double> walls = walls_at_mid_height(print);
+    if (second != 1) {
+        REQUIRE(walls.size() == 1);
+        CHECK_THAT(walls.at({ 2, 1 }), Catch::Matchers::WithinAbs(plain_walls.at({ 2, 1 }), 0.5));
+        // The modifier keeps its own infill.
+        CHECK_THAT(infill_area_at_mid_height(print, 50.), Catch::Matchers::WithinAbs(64., 0.5));
+    } else {
+        // The box on the outline keeps its four walls; the inner one, 32 mm around, gets none.
+        CHECK(walls.at({ 4, 1 }) > 10.);
+        CHECK(walls.at({ 4, 1 }) < 60.);
+        CHECK_THAT(infill_area_at_mid_height(print, 50.), Catch::Matchers::WithinAbs(64., 4.));
+    }
 }
 
-TEST_CASE("A seamless modifier across two parts leaves the walls of both unchanged", "[Perimeters][SeamlessModifier]")
+TEST_CASE("A modifier reaching the outline or a hole keeps its walls", "[Perimeters][ModifierWalls]")
+{
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({{"layer_height", "0.2"}, {"initial_layer_print_height", "0.2"}, {"wall_loops", "2"}});
+    Model        model;
+    ModelObject &object = *model.add_object();
+    object.add_volume(make_cube(20., 20., 20.));
+    TriangleMesh hole = make_cube(4., 4., 20.);
+    hole.translate(8.f, 8.f, 0.f);
+    object.add_volume(std::move(hole), ModelVolumeType::NEGATIVE_VOLUME);
+    object.add_instance();
+    object.ensure_on_bed();
+
+    // Across the outer outline, or around the hole.
+    const bool around_hole = GENERATE(false, true);
+    CAPTURE(around_hole);
+    add_wall_modifier(object, 10., around_hole ? Vec3f(5.f, 5.f, 5.f) : Vec3f(-5.f, 5.f, 5.f));
+
+    Print print;
+    apply_and_process(print, model, config);
+    // Four loops in the modifier: more than 60 mm of walls in its own settings.
+    CHECK(walls_at_mid_height(print).at({ 4, 1 }) > 60.);
+}
+
+TEST_CASE("A modifier with another filament keeps it on the outline", "[Perimeters][ModifierWalls]")
 {
     DynamicPrintConfig config = multifilament_config(2, {{"layer_height", "0.2"}, {"initial_layer_print_height", "0.2"}, {"wall_loops", "2"}});
     Model        model;
     ModelObject &object = *model.add_object();
-    object.add_volume(cube(20))->config.set_key_value("extruder", new ConfigOptionInt(1));
-    TriangleMesh right = cube(20);
+    object.add_volume(make_cube(20., 20., 20.))->config.set_key_value("extruder", new ConfigOptionInt(1));
+    object.add_instance();
+    object.ensure_on_bed();
+
+    const bool on_outline = GENERATE(true, false);
+    CAPTURE(on_outline);
+    add_wall_modifier(object, 10., on_outline ? Vec3f(-5.f, 5.f, 5.f) : Vec3f(5.f, 5.f, 5.f))
+        .config.set_key_value("extruder", new ConfigOptionInt(2));
+
+    Print print;
+    apply_and_process(print, model, config);
+    const std::map<std::pair<int, int>, double> walls = walls_at_mid_height(print);
+    if (on_outline)
+        CHECK(walls.at({ 4, 2 }) > 40.);
+    else
+        CHECK(walls.count({ 4, 2 }) == 0);
+    if (! on_outline)
+        CHECK_THAT(infill_area_at_mid_height(print, 50.), Catch::Matchers::WithinAbs(100., 0.5));
+}
+
+TEST_CASE("A modifier inside two parts leaves the walls of both unchanged", "[Perimeters][ModifierWalls]")
+{
+    DynamicPrintConfig config = multifilament_config(2, {{"layer_height", "0.2"}, {"initial_layer_print_height", "0.2"}, {"wall_loops", "2"}});
+    Model        model;
+    ModelObject &object = *model.add_object();
+    object.add_volume(make_cube(20., 20., 20.))->config.set_key_value("extruder", new ConfigOptionInt(1));
+    TriangleMesh right = make_cube(20., 20., 20.);
     right.translate(20.f, 0.f, 0.f);
     object.add_volume(std::move(right))->config.set_key_value("extruder", new ConfigOptionInt(2));
     object.add_instance();
@@ -2168,28 +2245,17 @@ TEST_CASE("A seamless modifier across two parts leaves the walls of both unchang
 
     Print plain;
     apply_and_process(plain, model, config);
-    const std::map<int, double> plain_lengths = wall_lengths_by_filament(plain);
-    REQUIRE(plain_lengths.size() == 2);
+    const std::map<std::pair<int, int>, double> plain_walls = walls_at_mid_height(plain);
+    REQUIRE(plain_walls.size() == 2);
 
-    // -1 sets the flag in the print profile. 0 and 1 set it on a modifier with that filament:
-    // with its own filament the two halves of the modifier have equal settings.
-    const int modifier_filament = GENERATE(-1, 0, 1);
-    CAPTURE(modifier_filament);
-    if (modifier_filament < 0) {
-        config.set_key_value("seamless_modifier_boundary", new ConfigOptionBool(true));
-    } else {
-        ModelVolume &modifier = add_wall_modifier(object, 10., Vec3f(15.f, 5.f, 5.f));
-        modifier.config.set_key_value("seamless_modifier_boundary", new ConfigOptionBool(true));
-        if (modifier_filament > 0)
-            modifier.config.set_key_value("extruder", new ConfigOptionInt(modifier_filament));
-    }
+    add_wall_modifier(object, 10., Vec3f(15.f, 5.f, 5.f));
 
     Print print;
     apply_and_process(print, model, config);
-    const std::map<int, double> lengths = wall_lengths_by_filament(print);
-    REQUIRE(lengths.size() == 2);
-    for (const auto &[filament, length] : plain_lengths) {
-        CAPTURE(filament);
-        CHECK_THAT(lengths.at(filament), Catch::Matchers::WithinAbs(length, 0.5));
+    const std::map<std::pair<int, int>, double> walls = walls_at_mid_height(print);
+    REQUIRE(walls.size() == 2);
+    for (const auto &[key, length] : plain_walls) {
+        CAPTURE(key.second);
+        CHECK_THAT(walls.at(key), Catch::Matchers::WithinAbs(length, 0.5));
     }
 }
