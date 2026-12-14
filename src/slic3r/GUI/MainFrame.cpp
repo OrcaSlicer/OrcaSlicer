@@ -2964,6 +2964,10 @@ void MainFrame::on_sys_color_changed()
         tab->sys_color_changed();
     wxGetApp().plate_tab->sys_color_changed();
 
+#ifndef __APPLE__
+    m_topbar->sys_color_changed();
+#endif
+
     MenuFactory::sys_color_changed(m_menubar);
 
     WebView::RecreateAll();

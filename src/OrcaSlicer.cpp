@@ -3898,7 +3898,7 @@ int CLI::run(int argc, char **argv)
             }
         }
 
-        // The stored values cannot be told apart per filament, so they are kept as they are unless every slot has a config.
+        // Older projects have no slot boundaries for device options. Rebuild them only with a config for every slot.
         std::vector<const DynamicPrintConfig *> filament_configs(filament_count, nullptr);
         for (size_t index = 0; index < load_filaments_config.size(); index++)
             if (load_filaments_index[index] >= 1 && load_filaments_index[index] <= filament_count)
@@ -3912,11 +3912,7 @@ int CLI::run(int argc, char **argv)
         } else {
             const DynamicPrintConfig no_preset;
             std::replace(filament_configs.begin(), filament_configs.end(), static_cast<const DynamicPrintConfig *>(nullptr), &no_preset);
-            DynamicPrintConfig dev_config;
-            set_filament_dev_options(dev_config, filament_configs);
-            for (const std::string &key : dev_config.keys())
-                if (project_keys.count(key) == 0)
-                    m_print_config.set_key_value(key, dev_config.option(key)->clone());
+            set_filament_dev_options(m_print_config, filament_configs, project_keys);
         }
 
         if (m_print_config.option<ConfigOptionStrings>("filament_extruder_variant")) {
@@ -8075,6 +8071,10 @@ int CLI::run(int argc, char **argv)
             calibration_thumbnails.push_back(calibration_data);*/
 
             PlateBBoxData* plate_bbox = new PlateBBoxData();
+            if (const auto& bbox = gcode_result->first_layer_print_bbox; bbox) {
+                plate_bbox->first_layer_print_min = {bbox->min.x(), bbox->min.y()};
+                plate_bbox->first_layer_print_max = {bbox->max.x(), bbox->max.y()};
+            }
             std::vector<BBoxData>& id_bboxes = plate_bbox->bbox_objs;
             BoundingBoxf bbox_all;
             PrintSequence curr_plate_seq = part_plate->get_print_seq();
