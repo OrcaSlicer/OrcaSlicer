@@ -113,6 +113,17 @@ void CadDocument::replay_feature(size_t fi, std::vector<CadBody>& built)
     if (f.type == CadFeatureType::CoordSys) return; // datum coordinate system
     settle_body_refs(f, built, true);
     m_pending_warnings.clear();
+    // What this feature hands on to a body it makes or changes: itself and, where it names a body without sketching on
+    // it (union, mirror, copy, split), what built that body.
+    std::vector<int>          built_by{int(fi)};
+    std::vector<TopoDS_Shape> before;
+    for (const CadBody& b : built)
+        before.push_back(b.shape);
+    if (f.sketch_ref < 0 && !built.empty())
+        for (const int ref : {f.target_body, f.bool_tool_body}) {
+            const CadBody& from = built[ref >= 0 && ref < int(built.size()) ? size_t(ref) : built.size() - 1];   // pick_body's rule
+            built_by.insert(built_by.end(), from.built_by.begin(), from.built_by.end());
+        }
     if (f.type == CadFeatureType::Project) { apply_project(built, f, fi); }
     else                                   { route_feature(built, f); }
     for (const std::string& w : m_pending_warnings) feature_warnings.emplace_back(int(fi), w);
@@ -125,9 +136,15 @@ void CadDocument::replay_feature(size_t fi, std::vector<CadBody>& built)
     // the only bodies still at -1 here are the ones THIS feature just pushed. That also
     // means a feature type added later needs no change here, as long as it keeps to the
     // same invariant.
-    for (CadBody& b : built)
+    for (CadBody& b : built) {
         if (b.source_feature < 0)
             b.source_feature = int(fi);
+        if (std::any_of(before.begin(), before.end(), [&b](const TopoDS_Shape& was) { return was.IsSame(b.shape); }))
+            continue;
+        b.built_by.insert(b.built_by.end(), built_by.begin(), built_by.end());
+        std::sort(b.built_by.begin(), b.built_by.end());
+        b.built_by.erase(std::unique(b.built_by.begin(), b.built_by.end()), b.built_by.end());
+    }
 }
 
 // ---- replay cache ------------------------------------------------------------------------------------------------

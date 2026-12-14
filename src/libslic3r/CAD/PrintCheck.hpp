@@ -12,6 +12,7 @@ namespace Slic3r {
 
 class TriangleMesh;
 class CadDocument;
+class DynamicPrintConfig;
 
 // How a body would print with Z up, read off its mesh as the caller placed it.
 namespace PrintCheck {
@@ -44,7 +45,17 @@ struct Note {
     std::optional<Vec3d> at;         // none: about the whole part
     Vec3d                normal{Vec3d::Zero()};
     std::vector<int>     tris;       // the faces concerned, for tinting; at most 2000
+    // The measured figure and the limit it was judged against, where the kind has them: mm, except where the
+    // body_print_check entry says degrees, mm2 or %.
+    std::optional<double> value, limit;
 };
+
+// A kind of note and its severity.
+struct Kind {
+    const char* name;
+    bool        warning;
+};
+std::vector<Kind> kinds();   // every kind notes() can give
 
 struct Options {
     double overhang_angle{45};   // degrees from vertical, in (0, 90)
@@ -54,6 +65,9 @@ struct Options {
     bool   elephant_foot{true};  // false where the slicer already compensates it
     Vec3d  bed{Vec3d::Zero()};   // build volume; zero: the fit is not judged
 };
+
+// From the printer and print presets in force (PresetBundle::full_config()).
+Options options(const DynamicPrintConfig& config);
 
 // What would print badly in body `body` of `doc`, read off `mesh` as the caller placed it with Z up. `placement` takes
 // the body's shape to the mesh's frame. Read-only. Warnings are what will fail; suggestions what would print better.
