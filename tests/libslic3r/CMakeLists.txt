@@ -35,6 +35,8 @@ add_executable(${_TEST_NAME}_tests
     test_config_variant_expansion.cpp
     test_fuzzy_skin.cpp
     test_locales_utils.cpp
+    # A log path that cannot be created must not throw out of the logging call.
+    test_logging.cpp
     test_drc.cpp
     test_drop_oldest_queue.cpp
     test_frame_pacer.cpp
