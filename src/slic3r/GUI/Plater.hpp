@@ -464,7 +464,8 @@ public:
     void add_file();
     // Returns false when no object was added (e.g. the user cancelled the load dialog). Without fname the
     // person picks the files; fname names one of Orca's own models, which loads as LoadStrategy::BundledModel.
-    bool add_model(bool imperial_units = false, std::string fname = "");
+    // Skip loads without asking: informational dialogs are skipped and a choice that needs a person is refused.
+    bool add_model(bool imperial_units = false, std::string fname = "", Ops::Prompts prompts = Ops::Prompts::Ask);
     // Without `archive`, the archive a file dialog asks for, then the files of it the archive's file list picks; with it,
     // the files `entries` names (as the archive's own paths give them) in place of the file list, which shows where
     // `entries` is null.
@@ -492,6 +493,8 @@ public:
     CalibrationOutcome calib_flowrate(const Calib_Params& params, Ops::Prompts prompts = Ops::Prompts::Ask);
     // True from calib_flowrate() until other files are loaded, like the print's calibration mode
     bool is_flowrate_calib() const;
+    // Clears the flow-rate test state that lives outside the project.
+    void clear_calibration_state();
     CalibrationOutcome calib_temp(const Calib_Params& params, Ops::Prompts prompts = Ops::Prompts::Ask);
     CalibrationOutcome calib_max_vol_speed(const Calib_Params& params, Ops::Prompts prompts = Ops::Prompts::Ask);
     CalibrationOutcome calib_retraction(const Calib_Params& params, Ops::Prompts prompts = Ops::Prompts::Ask);

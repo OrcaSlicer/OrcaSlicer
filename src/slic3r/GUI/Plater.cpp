@@ -10236,8 +10236,10 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
                                 cont          = dlg.Update(progress_percent, msg);
                                 cancel        = !cont;
                         },
-                        [](int isUtf8StepFile) {
-                            if (!isUtf8StepFile) {
+                        [silence](int isUtf8StepFile) {
+                            if (!isUtf8StepFile && silence) {
+                                BOOST_LOG_TRIVIAL(warning) << "STEP component names are not UTF-8; continuing without the warning";
+                            } else if (!isUtf8StepFile) {
                                 const auto no_warn = wxGetApp().app_config->get_bool("step_not_utf8_no_warn");
                                 if (!no_warn) {
                                     MessageDialog dlg(nullptr, _L("Component name(s) inside STEP file not in UTF-8 format!") + "\n\n" + _L("Because of unsupported text encoding, garbage characters may appear!"),
@@ -10250,7 +10252,14 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
                                 }
                             }
                         },
-                        [&is_user_cancel, &linear, &angle, &split_compound](Slic3r::Step& file, double& linear_value, double& angle_value, bool& is_split)-> int {
+                        [&is_user_cancel, &linear, &angle, &split_compound, silence](Slic3r::Step& file, double& linear_value, double& angle_value, bool& is_split)-> int {
+                            if (silence) {
+                                // The stored settings are the deterministic choice for automation.
+                                linear_value = linear;
+                                angle_value  = angle;
+                                is_split     = split_compound;
+                                return 1;
+                            }
                             if (wxGetApp().app_config->get_bool("enable_step_mesh_setting")) {
                                 StepMeshDialog mesh_dlg(nullptr, file, linear, angle);
                                 if (mesh_dlg.ShowModal() == wxID_OK) {
@@ -10313,7 +10322,8 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
                     PresetsConfigSubstitutions preset_substitutions;
                     PresetBundle &             preset_bundle = *wxGetApp().preset_bundle;
                     preset_substitutions                     = preset_bundle.load_project_embedded_presets(project_presets, ForwardCompatibilitySubstitutionRule::Enable);
-                    if (!preset_substitutions.empty()) show_substitutions_info(preset_substitutions);
+                    if (!preset_substitutions.empty() && !silence)
+                        show_substitutions_info(preset_substitutions);
 
                     for (unsigned int i = 0; i < project_presets.size(); i++) { delete project_presets[i]; }
                     project_presets.clear();
@@ -10321,11 +10331,16 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
             }
         } catch (const ConfigurationError &e) {
             std::string message = GUI::format(_L("Failed loading file \"%1%\". An invalid configuration was found."), filename.string()) + "\n\n" + e.what();
-            GUI::show_error(q, message);
+            if (!silence)
+                GUI::show_error(q, message);
+            else
+                BOOST_LOG_TRIVIAL(warning) << message;
             continue;
         } catch (const std::exception &e) {
-            if (!is_user_cancel)
+            if (!is_user_cancel && !silence)
                 GUI::show_error(q, e.what());
+            else if (!is_user_cancel)
+                BOOST_LOG_TRIVIAL(warning) << "Failed loading file " << filename.string() << ": " << e.what();
             continue;
         }
 
@@ -10343,7 +10358,7 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
             // BBS: add load_old_project logic
             if ((!is_project_file) && (!load_old_project)) {
                 // if (!is_project_file) {
-                if (int deleted_objects = model.removed_objects_with_zero_volume(); deleted_objects > 0) {
+                if (int deleted_objects = model.removed_objects_with_zero_volume(); deleted_objects > 0 && !silence) {
                     MessageDialog(q, _L("Objects with zero volume removed"), _L("The volume of the object is zero"), wxICON_INFORMATION | wxOK).ShowModal();
                 }
                 // Turn the file's content as one piece by the printer's preferred orientation, once the objects
@@ -10354,6 +10369,11 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
                     // Convert even if the object is big.
                     convert_from_imperial_units(model, false);
                 else if (model.looks_like_saved_in_meters()) {
+                    if (silence) {
+                        BOOST_LOG_TRIVIAL(warning) << "Refusing model " << filename.string()
+                                                   << ": it looks like it is in meters or inches and needs a unit choice";
+                        continue;
+                    }
                     // BBS do not handle look like in meters
                     MessageDialog dlg(q,
                                       format_wxstr(_L("The object from file %s is too small, and may be in meters or inches.\nDo you want to scale to millimeters\?"),
@@ -10362,6 +10382,11 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
                     int           answer = dlg.ShowModal();
                     if (answer == wxID_YES) model.convert_from_meters(true);
                 } else if (model.looks_like_imperial_units()) {
+                    if (silence) {
+                        BOOST_LOG_TRIVIAL(warning) << "Refusing model " << filename.string()
+                                                   << ": it looks like it is in meters or inches and needs a unit choice";
+                        continue;
+                    }
                     // BBS do not handle look like in meters
                     MessageDialog dlg(q,
                                       format_wxstr(_L("The object from file %s is too small, and may be in meters or inches.\nDo you want to scale to millimeters\?"),
@@ -10402,7 +10427,7 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
              const bool has_excluded_bodies = amf_assembly && std::any_of(model.objects.begin(), model.objects.end(), [](const ModelObject* object) {
                  return std::any_of(object->instances.begin(), object->instances.end(), [](const ModelInstance* instance) { return !instance->printable; });
              });
-             if (!is_project_file && !has_excluded_bodies && model.looks_like_multipart_object()) {
+             if (!is_project_file && !has_excluded_bodies && model.looks_like_multipart_object() && !silence) {
                MessageDialog msg_dlg(q, _L("This file contains several objects positioned at multiple heights.\nInstead of considering them as multiple objects, should the file be loaded as a single object with multiple parts\?") + "\n",
                     _L("Multi-part object detected"), wxICON_WARNING | wxYES | wxNO);
                 if (msg_dlg.ShowModal() == wxID_YES) {
@@ -10770,7 +10795,7 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
 #endif
     if (tolal_model_count <= 0 && !q->m_exported_file && (!loaded_cad_recipe || !cad_can_show)) {
         dlg.Hide();
-        if (!is_user_cancel) {
+        if (!is_user_cancel && !silence) {
             const wxString text = loaded_cad_recipe
                 ? _L("This project contains a model made in the Design tab and no other geometry. "
                      "Enable \"CAD feature (experimental)\" in Preferences and restart to see and edit it; "
@@ -17367,12 +17392,14 @@ bool Plater::up_to_date(bool saved, bool backup)
            (p->up_to_date(saved, backup) && !Slic3r::has_other_changes(backup));
 }
 
-bool Plater::add_model(bool imperial_units, std::string fname)
+bool Plater::add_model(bool imperial_units, std::string fname, Ops::Prompts prompts)
 {
     wxArrayString input_files;
 
     std::vector<fs::path> paths;
     if (fname.empty()) {
+        if (prompts == Ops::Prompts::Skip)
+            return false;
         wxGetApp().import_model(this, input_files);
         if (input_files.empty())
             return false;
@@ -17421,6 +17448,10 @@ bool Plater::add_model(bool imperial_units, std::string fname)
     if (imperial_units) strategy = strategy | LoadStrategy::ImperialUnits;
     if (!fname.empty())
         strategy = strategy | LoadStrategy::BundledModel;
+    // Automation gets the same import path without questions: informational prompts are skipped and
+    // a choice the person would have made is either deterministic (STEP settings) or refused below.
+    if (prompts == Ops::Prompts::Skip)
+        strategy = strategy | LoadStrategy::Silence;
     const bool loaded = !load_files(paths, strategy, ask_multi).empty();
     if (loaded) {
 
@@ -17608,9 +17639,13 @@ Plater::CalibrationOutcome Plater::calib_pa(const Calib_Params& params, Ops::Pro
         double angle_rad = 0.;
         Vec3d  axis      = Vec3d::UnitX();
         if (belt_calib_rotation_params(angle_rad, axis) && params.mode != CalibMode::Calib_PA_Tower) {
-            MessageDialog msg_dlg(nullptr, _L("PA Line and PA Pattern tests are not enabled yet on belt printers.\nPlease use the PA Tower method instead."),
-                                  wxEmptyString, wxICON_WARNING | wxOK);
-            msg_dlg.ShowModal();
+            if (prompts == Ops::Prompts::Ask) {
+                MessageDialog msg_dlg(nullptr, _L("PA Line and PA Pattern tests are not enabled yet on belt printers.\nPlease use the PA Tower method instead."),
+                                      wxEmptyString, wxICON_WARNING | wxOK);
+                msg_dlg.ShowModal();
+            } else {
+                BOOST_LOG_TRIVIAL(warning) << "PA Line and PA Pattern are not enabled on belt printers; refusing the test";
+            }
             return CalibrationOutcome::Failed;
         }
     }
@@ -18153,6 +18188,12 @@ Plater::CalibrationOutcome Plater::calib_flowrate(const Calib_Params& params, Op
 
 bool Plater::is_flowrate_calib() const { return p->m_flowrate_calib; }
 
+void Plater::clear_calibration_state()
+{
+    p->background_process.fff_print()->calib_mode() = CalibMode::Calib_None;
+    p->m_flowrate_calib                              = false;
+}
+
 
 Plater::CalibrationOutcome Plater::calib_temp(const Calib_Params& params, Ops::Prompts prompts) {
     constexpr double base_temp_tower_nozzle_diameter = 0.4;
@@ -18166,12 +18207,16 @@ Plater::CalibrationOutcome Plater::calib_temp(const Calib_Params& params, Ops::P
         const auto &printer_config = wxGetApp().preset_bundle->printers.get_edited_preset().config;
         if (printer_config.has("belt_printer") && printer_config.opt_bool("belt_printer") &&
             ! boost::filesystem::exists(belt_temp_tower_asset(params))) {
-            MessageDialog dlg(static_cast<wxWindow *>(wxGetApp().mainframe),
-                              format_wxstr(_L("No belt temperature tower is available for the range %1% to %2%℃. "
-                                              "Use a range the tower models cover, for example 230 to 190."),
-                                           (int) lround(params.start), (int) lround(params.end)),
-                              _L("Temperature tower"), wxICON_ERROR | wxOK);
-            dlg.ShowModal();
+            if (prompts == Ops::Prompts::Ask) {
+                MessageDialog dlg(static_cast<wxWindow *>(wxGetApp().mainframe),
+                                  format_wxstr(_L("No belt temperature tower is available for the range %1% to %2%℃. "
+                                                  "Use a range the tower models cover, for example 230 to 190."),
+                                               (int) lround(params.start), (int) lround(params.end)),
+                                  _L("Temperature tower"), wxICON_ERROR | wxOK);
+                dlg.ShowModal();
+            } else {
+                BOOST_LOG_TRIVIAL(warning) << "No belt temperature tower is available for the requested range; refusing the test";
+            }
             return CalibrationOutcome::Failed;
         }
     }
