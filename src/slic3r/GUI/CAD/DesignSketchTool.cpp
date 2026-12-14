@@ -1175,10 +1175,10 @@ void DesignSketchTool::record_dimension_constraint(double v)
         c.eb = m_selection[0]; c.rb = SketchPointRole::P1;
         c.value = v; upsert_dimension_constraint(c); break;
     case DimType::Diameter:
-        c.type = SketchConstraintType::Diameter; c.ea = m_selection[0]; c.value = v;
+        c.type = SketchConstraintType::Diameter; c.ea = m_selection[0]; c.ra = SketchPointRole::Center; c.value = v;
         upsert_dimension_constraint(c); break;
     case DimType::Radius:
-        c.type = SketchConstraintType::Radius; c.ea = m_selection[0]; c.value = v;
+        c.type = SketchConstraintType::Radius; c.ea = m_selection[0]; c.ra = SketchPointRole::Center; c.value = v;
         upsert_dimension_constraint(c); break;
     case DimType::Angle:
         c.type = SketchConstraintType::Angle;
@@ -1705,6 +1705,18 @@ int DesignSketchTool::upsert_constraint(const SketchEntityConstraintDef& c)
 int DesignSketchTool::upsert_dimension_constraint(const SketchEntityConstraintDef& c)
 {
     using CT = SketchConstraintType;
+    // A radius and a diameter drive the one size of their circle or arc: one slot, whatever point role the writer left
+    // in them (the value field leaves P0, sketch_dimension and the Constrain buttons Center). The dimension already
+    // there keeps its kind, so a name or an expression on it still means what it meant, and takes the value in it.
+    auto is_size = [](CT t) { return t == CT::Radius || t == CT::Diameter; };
+    for (int i = 0; is_size(c.type) && i < int(m_constraints.size()); ++i)
+        if (is_size(m_constraints[i].type) && m_constraints[i].ea == c.ea) {
+            const double scale = m_constraints[i].type == c.type ? 1.0 : c.type == CT::Diameter ? 0.5 : 2.0;
+            m_constraints[i].value = scale * c.value;
+            // A sketch saved with two sizes of one entity keeps this one.
+            erase_constraints([&](int j, const SketchEntityConstraintDef& d) { return j > i && is_size(d.type) && d.ea == c.ea; });
+            return i;
+        }
     const bool zero_case = (c.type == CT::Coincident);
     const bool dist_case = (c.type == CT::Distance || c.type == CT::DistanceX || c.type == CT::DistanceY);
     if (zero_case || dist_case) {
@@ -1746,8 +1758,8 @@ SketchEntityConstraintDef DesignSketchTool::constraint_for(const DimAnnot& a) co
         c.eb = a.ea; c.rb = SketchPointRole::P1; c.value = a.value;
         if (a.orient) oriented_constraint(a, c);
         break;
-    case DimType::Diameter: c.type = SketchConstraintType::Diameter; c.ea = a.ea; c.value = a.value; break;
-    case DimType::Radius:   c.type = SketchConstraintType::Radius;   c.ea = a.ea; c.value = a.value; break;
+    case DimType::Diameter: c.type = SketchConstraintType::Diameter; c.ea = a.ea; c.ra = SketchPointRole::Center; c.value = a.value; break;
+    case DimType::Radius:   c.type = SketchConstraintType::Radius;   c.ea = a.ea; c.ra = SketchPointRole::Center; c.value = a.value; break;
     case DimType::Distance:
         if (a.value < 1e-9) c.type = SketchConstraintType::Coincident;
         else              { c.type = SketchConstraintType::Distance; c.value = a.value; }
@@ -3033,7 +3045,11 @@ void DesignSketchTool::set_dimension_value(double v)
     const double old_value = a.value;
     const bool was_ok = m_solve_ok;
     a.value = v;
-    if (a.con >= 0 && a.con < int(m_constraints.size()))
+    // A radius or diameter goes through upsert_dimension_constraint, the one place a typed size is recorded: the constraint
+    // already on the circle keeps its kind (an expression bound to it still means what it meant) and takes the value in it.
+    if (a.kind == DimType::Radius || a.kind == DimType::Diameter)
+        a.con = upsert_dimension_constraint(constraint_for(a));
+    else if (a.con >= 0 && a.con < int(m_constraints.size()))
         replace_constraint(a.con, constraint_for(a));
     resolve_live();
     if (!m_solve_ok) {
