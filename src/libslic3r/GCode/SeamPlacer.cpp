@@ -505,7 +505,10 @@ Polygons extract_perimeter_polygons(const Layer *layer, std::vector<const LayerR
         const size_t collection_begin = polygons.size(); // The fallback below applies per collection, not per layer.
         for (const ExtrusionEntity *perimeter : static_cast<const ExtrusionEntityCollection*>(ex_entity)->entities) {
           ExtrusionRole role = perimeter->role();
-          if (perimeter->is_loop() && is_outer_wall(*static_cast<const ExtrusionLoop*>(perimeter)))
+          // ORCA: an inner wall loop holding the outer wall of a hole's side takes its seam from the outer wall's.
+          if (perimeter->is_loop() && perimeter->inset_idx > 0)
+            role = ExtrusionRole::erPerimeter;
+          else if (perimeter->is_loop() && is_outer_wall(*static_cast<const ExtrusionLoop*>(perimeter)))
             role = ExtrusionRole::erExternalPerimeter;
 
           if (role == ExtrusionRole::erExternalPerimeter) {
