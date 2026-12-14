@@ -1,7 +1,6 @@
 //#include "slic3r/Utils/Serial.hpp"
 #include "Tab.hpp"
 #include "PresetHints.hpp"
-#include "PresetSwitchLogic.hpp"
 #include "libslic3r/IMEXHelpers.hpp"
 #include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/PrintConfig.hpp"
@@ -8169,8 +8168,7 @@ bool Tab::select_preset(
                 old_printer_technology == ptFFF &&
                 new_printer_technology == ptFFF &&
                 preset_name != m_presets->get_selected_preset_name() &&
-                (!project_path.empty() || (!print_update->new_preset_compatible &&
-                 has_process_transfer_changes(prints.get_selected_preset_base(), prints.get_saved_preset(), prints.get_edited_preset())));
+                (!project_path.empty() || (print_update->old_preset_dirty && !print_update->new_preset_compatible));
 
             for (PresetUpdate &pu : updates) {
                 const bool handled_by_process_transfer_dialog = use_process_transfer_dialog && pu.tab_type == Preset::Type::TYPE_PRINT;
@@ -8186,15 +8184,19 @@ bool Tab::select_preset(
                     auto compatible_type = [](const Tab *tab) {
                         return tab->m_show_incompatible_presets ? PresetSelectCompatibleType::OnlyIfWasCompatible : PresetSelectCompatibleType::Always;
                     };
-                    simulated_bundle.update_compatible(compatible_type(print_tab), compatible_type(wxGetApp().get_tab(Preset::TYPE_FILAMENT)));
+                    // Preview the same per-printer profiles that the switch restores below.
+                    if (wxGetApp().app_config->get_bool("remember_printer_config"))
+                        simulated_bundle.update_selections(*wxGetApp().app_config);
+                    else
+                        simulated_bundle.update_compatible(compatible_type(print_tab), compatible_type(wxGetApp().get_tab(Preset::TYPE_FILAMENT)));
                     if (const Preset *target = compatible_print_transfer_target(simulated_bundle.prints)) {
                         ProcessTransferSource transfer_source = resolve_process_transfer_source(prints);
                         const auto &source = transfer_source.settings;
                         auto differences = ProcessSettingsMerger::transferable_settings(source.saved_settings, source.edited_settings, nullptr,
-                                                                                        &target->config, no_transfer_variant);
+                                                                                        &target->config, no_transfer_variant, !project_path.empty());
                         if (print_update->old_preset_dirty || !differences.empty() || differences.omitted_nozzle_options || !differences.invalid_options.empty()) {
                             const wxString filename = from_path(into_path(project_path).filename());
-                            UnsavedChangesDialog dialog(wxGetApp().mainframe, simulated_bundle.prints, transfer_source.profile_name,
+                            UnsavedChangesDialog dialog(wxGetApp().mainframe, simulated_bundle, transfer_source.profile_name,
                                                         target->name, source, filename, no_transfer_variant);
                             dialog.ShowModal();
                             process_transfer_handled = true;

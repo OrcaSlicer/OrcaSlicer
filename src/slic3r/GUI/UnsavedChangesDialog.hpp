@@ -349,24 +349,36 @@ private:
     struct ProcessTransfer
     {
         const ProcessSettingsMerger::TransferSourceSettings &source;
-        const PresetCollection &targets;
+        const PresetBundle &targets;
         std::string target_name;
         wxString source_label;
         wxString project_file;
         bool skip_nozzle_options;
         ProcessSettingsMerger::TransferableSettings differences;
         std::set<std::string> checked;
+        bool show_edits = true;
         bool show_saved = false;
-        LabeledCheckBox *show_differences = nullptr;
+        Button *edits_header = nullptr;
+        Button *project_header = nullptr;
+        Button *details = nullptr;
+        wxStaticText *warning_summary = nullptr;
         wxStaticText *status = nullptr;
         wxStaticText *warning = nullptr;
-        std::vector<wxStaticText *> labels;
-        std::vector<std::pair<::CheckBox *, wxStaticText *>> values;
     };
     std::optional<ProcessTransfer> m_process_transfer;
     void collect_transfer_rows(bool reset);
-    void build_transfer_controls(wxBoxSizer *layout);
+    wxStaticText *m_transfer_arrow = nullptr;
+    std::vector<wxStaticText *> m_switch_labels;
+    struct SwitchValue {
+        ::CheckBox *check;
+        wxStaticText *value;
+        wxStaticText *arrow;
+    };
+    std::vector<SwitchValue> m_switch_values;
+    void build_profile_header(wxBoxSizer *layout, const wxString &source, const wxString &target);
+    void update_switch_colours();
     void refresh_transfer_rows();
+    void fit_transfer_dialog();
     void update_transfer_checks();
 
     std::vector<PresetItem> m_presetitems;
@@ -417,7 +429,7 @@ public:
     // show unsaved changes for all another cases
     UnsavedChangesDialog(const wxString& caption, const wxString& header, const std::string& app_config_key, int act_buttons);
     UnsavedChangesDialog(const wxString &caption, const wxString &header, Preset::Type type, SyncExtruderParams params);
-    UnsavedChangesDialog(MainFrame *parent, const PresetCollection &targets, const std::string &source_name,
+    UnsavedChangesDialog(MainFrame *parent, const PresetBundle &targets, const std::string &source_name,
                          const std::string &target_name, const ProcessSettingsMerger::TransferSourceSettings &source,
                          const wxString &project_file, bool skip_nozzle_options);
     ProcessSettingsMerger::TransferSelection selected_transfer_options() const;

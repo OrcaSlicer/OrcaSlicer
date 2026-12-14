@@ -135,20 +135,21 @@ ProcessSettingsMerger::TransferableSettings ProcessSettingsMerger::transferable_
     const DynamicPrintConfig &edited_settings,
     const DynamicPrintConfig *parent_settings,
     const DynamicPrintConfig *target_settings,
-    bool no_transfer_variant)
+    bool no_transfer_variant,
+    bool include_saved)
 {
     TransferableSettings settings;
     settings.unsaved_options = transferable_differences(edited_settings, saved_settings, no_transfer_variant, &settings.omitted_nozzle_options);
 
     const DynamicPrintConfig *reference = target_settings ? target_settings : parent_settings;
-    if (reference) {
+    if (include_saved && reference) {
         const OptionKeys saved = transferable_differences(saved_settings, *reference, no_transfer_variant, &settings.omitted_nozzle_options);
         std::set_difference(saved.begin(), saved.end(), settings.unsaved_options.begin(), settings.unsaved_options.end(),
                             std::back_inserter(settings.system_default_options));
     }
     if (target_settings)
         settings.unsaved_options = intersection(settings.unsaved_options, transferable_differences(edited_settings, *target_settings, no_transfer_variant,
-                                                                                                   &settings.omitted_nozzle_options));
+                                                                                                   include_saved ? &settings.omitted_nozzle_options : nullptr));
     remove_invalid_values(settings.unsaved_options, edited_settings, &settings.invalid_options);
     remove_invalid_values(settings.system_default_options, saved_settings, &settings.invalid_options);
     return settings;

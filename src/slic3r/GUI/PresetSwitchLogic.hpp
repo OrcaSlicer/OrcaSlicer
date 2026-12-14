@@ -3,8 +3,6 @@
 
 #include "libslic3r/Preset.hpp"
 
-#include <string>
-
 namespace Slic3r {
 namespace GUI {
 
@@ -16,14 +14,6 @@ enum class TransferPresetOrigin {
     Bundle,
     ProjectFile
 };
-
-inline bool has_process_transfer_changes(const Preset &base, const Preset &saved, const Preset &edited)
-{
-    // A standalone custom profile has no system baseline to compare against.
-    return (!base.is_system && !base.is_default) ||
-           PresetCollection::is_dirty(&saved, &base) ||
-           PresetCollection::is_dirty(&edited, &saved);
-}
 
 inline TransferPresetOrigin transfer_preset_origin(const Preset *preset, bool project_snapshot, bool snapshot_differs_from_preset)
 {
@@ -44,11 +34,6 @@ inline TransferPresetOrigin transfer_preset_origin(const Preset *preset, bool pr
         return TransferPresetOrigin::User;
 
     return TransferPresetOrigin::Unknown;
-}
-
-inline bool transfer_preset_identities_equal(const std::string &left, const std::string &right)
-{
-    return !left.empty() && Preset::remove_suffix_modified(left) == Preset::remove_suffix_modified(right);
 }
 
 } // namespace GUI

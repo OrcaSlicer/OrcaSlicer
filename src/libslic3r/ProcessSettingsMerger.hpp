@@ -44,7 +44,7 @@ public:
 
     static OptionKeys normalize_keys(OptionKeys keys);
     static DynamicPrintConfig merge_settings(const DynamicPrintConfig &saved_settings, const DynamicPrintConfig &edited_settings, const DynamicPrintConfig &target_settings, const TransferSelection &selection, bool no_transfer_variant = false);
-    static TransferableSettings transferable_settings(const DynamicPrintConfig &saved_settings, const DynamicPrintConfig &edited_settings, const DynamicPrintConfig *parent_settings, const DynamicPrintConfig *target_settings = nullptr, bool no_transfer_variant = false);
+    static TransferableSettings transferable_settings(const DynamicPrintConfig &saved_settings, const DynamicPrintConfig &edited_settings, const DynamicPrintConfig *parent_settings, const DynamicPrintConfig *target_settings = nullptr, bool no_transfer_variant = false, bool include_saved = true);
     static TransferSourceSettings transfer_source_settings(const DynamicPrintConfig &saved_settings, const DynamicPrintConfig &edited_settings, const DynamicPrintConfig *parent_settings);
     static TransferSelection default_selection(const TransferableSettings &settings);
 };

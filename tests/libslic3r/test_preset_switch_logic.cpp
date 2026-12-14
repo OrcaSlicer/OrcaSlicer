@@ -1,40 +1,10 @@
 #include "slic3r/GUI/PresetSwitchLogic.hpp"
 
-#include "libslic3r/Config.hpp"
 #include "libslic3r/Preset.hpp"
-
-#include <string>
 
 #include <catch2/catch_test_macros.hpp>
 
 namespace Slic3r::GUI {
-
-TEST_CASE("A printer switch offers process transfer for customized source settings", "[PresetSwitchLogic]")
-{
-    Preset base(Preset::TYPE_PRINT, "Standard");
-    base.is_system = true;
-    base.config.set_key_value("layer_height", new ConfigOptionFloat(0.20));
-    Preset saved = base;
-    Preset edited = saved;
-
-    REQUIRE_FALSE(has_process_transfer_changes(base, saved, edited));
-
-    SECTION("unsaved process edit") {
-        edited.config.option<ConfigOptionFloat>("layer_height")->value = 0.30;
-        REQUIRE(has_process_transfer_changes(base, saved, edited));
-    }
-
-    SECTION("project override already saved") {
-        saved.config.option<ConfigOptionFloat>("layer_height")->value = 0.26;
-        edited = saved;
-        REQUIRE(has_process_transfer_changes(base, saved, edited));
-    }
-
-    SECTION("standalone process profile with no system baseline") {
-        base.is_system = false;
-        REQUIRE(has_process_transfer_changes(base, saved, edited));
-    }
-}
 
 TEST_CASE("Transfer preset origin describes project snapshots and stored preset kinds", "[PresetSwitchLogic]")
 {
@@ -61,15 +31,6 @@ TEST_CASE("Transfer preset origin describes project snapshots and stored preset 
     REQUIRE(transfer_preset_origin(&system_preset, true, true) == TransferPresetOrigin::ProjectFile);
     REQUIRE(transfer_preset_origin(nullptr, true, false) == TransferPresetOrigin::ProjectFile);
     REQUIRE(transfer_preset_origin(nullptr, false, false) == TransferPresetOrigin::Unknown);
-}
-
-TEST_CASE("Transfer preset identity comparison ignores the standard modified prefix", "[PresetSwitchLogic]")
-{
-    const std::string modified_name = Preset::suffix_modified() + std::string("Process profile");
-
-    REQUIRE(transfer_preset_identities_equal(modified_name, "Process profile"));
-    REQUIRE_FALSE(transfer_preset_identities_equal("Process profile", "Other profile"));
-    REQUIRE_FALSE(transfer_preset_identities_equal("", "Process profile"));
 }
 
 } // namespace Slic3r::GUI

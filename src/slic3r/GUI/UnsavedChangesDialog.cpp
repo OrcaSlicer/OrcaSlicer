@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <cwchar>
+#include <boost/algorithm/string/predicate.hpp>
 #include <boost/algorithm/string/replace.hpp>
 #include <cassert>
 #include <algorithm>
@@ -33,6 +34,7 @@
 #include <wx/anybutton.h>
 #include <wx/button.h>
 #include "Widgets/ComboBox.hpp"
+#include "Widgets/StaticBox.hpp"
 #include "Widgets/LabeledCheckBox.hpp"
 #include <wx/colour.h>
 #include <wx/dataview.h>
@@ -112,11 +114,6 @@ static std::string def_text_color()
 {
     wxColour def_colour = wxGetApp().get_label_clr_default();//wxSystemSettings::GetColour(wxSYS_COLOUR_WINDOWTEXT);
     return encode_color(ColorRGB(def_colour.Red(), def_colour.Green(), def_colour.Blue()));
-}
-// Amber identifies the incoming values in the process transfer dialog.
-static wxColour transfer_colour()
-{
-    return wxGetApp().dark_mode() ? wxColour(255, 170, 102) : wxColour(148, 66, 0);
 }
 
 static std::string grey     = "#808080";
@@ -924,6 +921,7 @@ UnsavedChangesDialog::UnsavedChangesDialog(Preset::Type type, PresetCollection *
     build(type, dependent_presets, new_selected_preset);
     this->CenterOnScreen();
     wxGetApp().UpdateDlgDarkUI(this);
+    update_switch_colours();
 }
 
 
@@ -992,6 +990,13 @@ void UnsavedChangesDialog::build(Preset::Type type, PresetCollection *dependent_
         m_content_width     = std::min(std::max(m_first_value_width + 2 * UNSAVE_CHANGE_DIALOG_VALUE_WIDTH, category_width), FromDIP(760));
     }
 
+    // A project may expand to many more rows after opening. Keep room for labels and the scrollbar.
+    const bool profile_switch = dependent_presets && type == dependent_presets->type() && !new_selected_preset.empty();
+    if (m_process_transfer || profile_switch) {
+        m_first_value_width = std::max(m_first_value_width, FromDIP(340));
+        m_content_width = std::max(m_content_width, m_first_value_width + 2 * m_value_width);
+    }
+
     // update_list() gives every category, group and option one ITEM_HEIGHT row, and every type one outside the sync
     // dialog, so this is the exact list height.
     std::set<int>      row_types;
@@ -1002,7 +1007,7 @@ void UnsavedChangesDialog::build(Preset::Type type, PresetCollection *dependent_
         row_grps.insert(preset_item_grp_key(pi));
     }
     const int  row_count       = int((params ? 0 : row_types.size()) + row_cats.size() + row_grps.size() + m_presetitems.size());
-    const bool needs_scrollbar = row_count * UNSAVE_CHANGE_DIALOG_ITEM_HEIGHT > UNSAVE_CHANGE_DIALOG_SCROLL_WINDOW_SIZE.GetHeight();
+    const bool needs_scrollbar = m_process_transfer || row_count * UNSAVE_CHANGE_DIALOG_ITEM_HEIGHT > UNSAVE_CHANGE_DIALOG_SCROLL_WINDOW_SIZE.GetHeight();
 
     // Overlay scrollbars report a width of 0 and take no space.
     const int scrollbar_w = needs_scrollbar ? std::max(0, wxSystemSettings::GetMetric(wxSYS_VSCROLL_X, this)) : 0;
@@ -1016,15 +1021,24 @@ void UnsavedChangesDialog::build(Preset::Type type, PresetCollection *dependent_
 
     m_sizer_main->Add(m_top_line, 0, wxEXPAND, 0);
 
-    m_sizer_main->Add(0, 0, 0, wxTOP, 20);
+    m_sizer_main->Add(0, 0, 0, wxTOP, m_process_transfer || profile_switch ? FromDIP(8) : 20);
 
-    m_action_line = new wxStaticText(this, wxID_ANY, wxEmptyString, wxDefaultPosition, wxSize(m_content_width, UNSAVE_CHANGE_DIALOG_ACTION_LINE_SIZE.y), 0);
-    m_action_line->SetFont(::Label::Body_13);
-    m_action_line->SetForegroundColour(wxColour("#363636"));
-    m_action_line->Wrap(-1);
-    m_sizer_main->Add(m_action_line, 0, wxLEFT | wxRIGHT, 20);
-    if (m_process_transfer)
-        build_transfer_controls(m_sizer_main);
+    if (m_process_transfer || profile_switch) {
+        const wxString source = m_process_transfer ? m_process_transfer->source_label : from_u8(dependent_presets->get_edited_preset().name);
+        const wxString target = m_process_transfer ? from_u8(m_process_transfer->target_name) : from_u8(new_selected_preset);
+        build_profile_header(m_sizer_main, source, target);
+        if (!m_process_transfer && m_presetitems.empty()) {
+            auto *notice = new wxStaticText(this, wxID_ANY, _L("The source preset has unsaved changes that cannot be listed individually."));
+            notice->Wrap(m_content_width);
+            m_sizer_main->Add(notice, 0, wxLEFT | wxRIGHT | wxTOP, 20);
+        }
+    } else {
+        m_action_line = new wxStaticText(this, wxID_ANY, wxEmptyString, wxDefaultPosition, wxSize(m_content_width, UNSAVE_CHANGE_DIALOG_ACTION_LINE_SIZE.y), 0);
+        m_action_line->SetFont(::Label::Body_13);
+        m_action_line->SetForegroundColour(wxColour("#363636"));
+        m_action_line->Wrap(-1);
+        m_sizer_main->Add(m_action_line, 0, wxLEFT | wxRIGHT, 20);
+    }
 
     m_sizer_main->Add(0, 0, 0, wxTOP, 12);
 
@@ -1078,7 +1092,7 @@ void UnsavedChangesDialog::build(Preset::Type type, PresetCollection *dependent_
         if (column >= 0)
             add_header_check(panel, sizer_h, column);
         auto title   = new wxStaticText(panel, wxID_ANY, label, wxDefaultPosition, wxDefaultSize, 0);
-        title->SetFont(::Label::Body_13);
+        title->SetFont(m_process_transfer && highlight ? ::Label::Head_13 : ::Label::Body_13);
         title->Wrap(-1);
         title->SetForegroundColour(highlight ? wxGetApp().get_label_clr_modified() : wxColour("#363636"));
         sizer_h->Add(title, 0, wxALIGN_CENTER | wxBOTTOM | wxTOP, 5);
@@ -1094,8 +1108,8 @@ void UnsavedChangesDialog::build(Preset::Type type, PresetCollection *dependent_
             m_sync_columns[i + 1].push_back(
                 add_title(params->titles[i], i == params->source, value_columns > 2 && i != params->source ? i : -1)->GetParent());
     } else {
-        static_oldv_title = add_title(m_process_transfer ? _L("Transfer Value") : _L("Old Value"), false, -1);
-        static_newv_title = add_title(m_process_transfer ? _L("Target Preset Value") : _L("New Value"), false, -1);
+        static_oldv_title = add_title(m_process_transfer ? _L_CONTEXT("Transfer", "Preset values to transfer") : _L("Old Value"), m_process_transfer.has_value(), -1);
+        static_newv_title = add_title(m_process_transfer ? _L("Target") : _L("New Value"), false, -1);
     }
 
     if (scrollbar_w > 0) {
@@ -1208,9 +1222,12 @@ void UnsavedChangesDialog::build(Preset::Type type, PresetCollection *dependent_
         int cancel_id = wxID_CANCEL;
         add_btn(&m_cancel_btn, cancel_id, "", Action::Undef, _L("Cancel"), false);
         m_cancel_btn->SetId(wxID_CANCEL);
-    }
-
-    if (dependent_presets != nullptr) {
+        m_cancel_btn->SetToolTip(_L("Stay on the current printer and keep your unsaved changes."));
+        m_transfer_btn->EnableTooltipEvenDisabled();
+        m_discard_btn->SetToolTip(_L("Switch printers and use the target process profile without saving or transferring any changes."));
+        if (m_save_btn)
+            m_save_btn->SetToolTip(_L("Save all changes to the source process profile, then switch printers without transferring any settings."));
+    } else if (dependent_presets != nullptr) {
         const wxString previous_profile = from_u8(dependent_presets->get_edited_preset().name);
         const wxString new_profile      = new_selected_preset.empty() ? _L("the new profile") : from_u8(new_selected_preset);
 
@@ -1223,14 +1240,14 @@ void UnsavedChangesDialog::build(Preset::Type type, PresetCollection *dependent_
 
         if (m_transfer_btn) {
             m_transfer_btn->SetToolTip(format_wxstr(
-                _L("All \"New Value\" settings modified in\n\"%1%\"\nwill be transferred to\n\"%2%\"."),
+                _L("Transfer the selected changes from \"%1%\" to \"%2%\"."),
                 previous_profile,
                 new_profile));
         }
 
         if (m_save_btn) {
             m_save_btn->SetToolTip(format_wxstr(
-                _L("All \"New Value\" settings are saved in\n\"%1%\"\nand \"%2%\" will open without any changes."),
+                _L("Save the selected changes to \"%1%\", then open \"%2%\" without transferring them."),
                 previous_profile,
                 new_profile));
         }
@@ -1272,7 +1289,7 @@ void UnsavedChangesDialog::build(Preset::Type type, PresetCollection *dependent_
         m_scrolledWindow->SetMinSize(wxSize(fitted_width + scrollbar_w, UNSAVE_CHANGE_DIALOG_SCROLL_WINDOW_SIZE.y));
         m_action_line->SetMinSize(wxSize(fitted_width, -1));
         m_action_line->Wrap(fitted_width);
-    } else if (m_process_transfer) {
+    } else if (m_transfer_arrow) {
         update_list();
     } else {
         update(type, dependent_presets, new_selected_preset, header);
@@ -1555,7 +1572,7 @@ bool UnsavedChangesDialog::value_clips(const wxString &value) const
         return true;
     int w = 0, h = 0;
     GetTextExtent(value, &w, &h, nullptr, nullptr, &::Label::Body_13);
-    return w > UNSAVE_CHANGE_DIALOG_VALUE_TEXT_WIDTH;
+    return w > UNSAVE_CHANGE_DIALOG_VALUE_TEXT_WIDTH - (m_process_transfer ? FromDIP(10) : 0);
 }
 
 void UnsavedChangesDialog::update_list(SyncExtruderParams *params)
@@ -1606,8 +1623,8 @@ void UnsavedChangesDialog::update_list(SyncExtruderParams *params)
         auto t = new wxStaticText(parent, wxID_ANY, text, wxDefaultPosition, natural ? wxDefaultSize : wxSize(std::max(0, width), -1), style);
         t->SetFont(font);
         t->SetForegroundColour(colour);
-        if (m_process_transfer)
-            m_process_transfer->labels.push_back(t);
+        if (m_transfer_arrow)
+            m_switch_labels.push_back(t);
         t->SetToolTip(tooltip.IsEmpty() && !natural && t->GetTextExtent(text).GetWidth() > width ? text : tooltip);
         return t;
     };
@@ -1625,15 +1642,16 @@ void UnsavedChangesDialog::update_list(SyncExtruderParams *params)
     // The label width of a line, or the natural one in the sync dialog.
     auto label_width = [params](int width) { return params ? wxDefaultCoord : width; };
 
+    const int arrow_half = m_process_transfer ? FromDIP(10) : 0;
     auto make_value_col = [&](wxWindow *parent, wxString value, bool modified, bool may_clip, wxStaticText **value_label = nullptr) {
-        auto panel = new wxPanel(parent, wxID_ANY, wxDefaultPosition, wxSize(UNSAVE_CHANGE_DIALOG_VALUE_WIDTH, -1), wxTAB_TRAVERSAL);
+        auto panel = new wxPanel(parent, wxID_ANY, wxDefaultPosition, wxSize(UNSAVE_CHANGE_DIALOG_VALUE_WIDTH - arrow_half, -1), wxTAB_TRAVERSAL);
         auto sizer = new wxBoxSizer(wxVERTICAL);
         // Before flattening, so g-code newlines survive in the tooltip.
         const wxString tooltip = (may_clip && value_clips(value)) ? value_tooltip(value) : wxString();
         value.Replace("\n", " ");
         value.Replace("\r", " ");
         value.Trim(false);
-        auto text = make_label(panel, value, ::Label::Body_13, UNSAVE_CHANGE_DIALOG_VALUE_TEXT_WIDTH,
+        auto text = make_label(panel, value, ::Label::Body_13, UNSAVE_CHANGE_DIALOG_VALUE_TEXT_WIDTH - arrow_half,
                                modified ? wxGetApp().get_label_clr_modified() : GREY700, tooltip,
                                wxST_ELLIPSIZE_END | wxALIGN_CENTRE_HORIZONTAL);
         if (value_label) *value_label = text;
@@ -1642,6 +1660,32 @@ void UnsavedChangesDialog::update_list(SyncExtruderParams *params)
         panel->Layout();
         return panel;
     };
+
+    if (m_process_transfer) {
+        auto &t = *m_process_transfer;
+        t.status->SetLabel(_L("No setting differences to transfer for the selected target profile."));
+        t.status->Show(t.differences.empty());
+        wxString warning;
+        if (t.differences.omitted_nozzle_options)
+            warning = _L("Settings for incompatible nozzles will keep their target values.");
+        const Preset *target = t.targets.prints.find_preset(t.target_name, false);
+        for (const auto &key : t.differences.invalid_options) {
+            if (!warning.empty())
+                warning += "\n";
+            if (target) {
+                // TRN: %1% is the setting, %2% its invalid source value, and %3% the value kept on the target.
+                warning += format_wxstr(_L("%1% is outside its allowed range (%2%). The target value (%3%) will be kept."),
+                                        _L(get_full_label(key, t.source.edited_settings)), get_string_value(key, t.source.edited_settings),
+                                        get_string_value(key, target->config));
+            }
+        }
+        t.warning_summary->Show(!warning.empty());
+        t.details->Show(!warning.empty());
+        t.details->SetLabel(t.warning->IsShown() ? _L("Hide details") : _L("Show details"));
+        t.warning->SetLabel(warning);
+        t.warning->Wrap(m_content_width - FromDIP(20));
+        t.warning->SetMinSize(wxSize(-1, t.warning->GetBestSize().y));
+    }
 
     auto m_listsizer = new wxBoxSizer(wxVERTICAL);
 
@@ -1653,12 +1697,10 @@ void UnsavedChangesDialog::update_list(SyncExtruderParams *params)
 
     // Other preset types get no header, and so no box.
     static constexpr size_t no_box = size_t(-1);
-    auto emit_type_header = [&](Preset::Type type, bool saved_difference) -> size_t {
+    auto emit_type_header = [&](Preset::Type type) -> size_t {
         wxString label;
         switch (type) {
-        case Preset::TYPE_PRINT:
-            label = m_process_transfer ? (saved_difference ? _L("Differences from target profile") : _L("Unsaved changes")) : _L("Process settings");
-            break;
+        case Preset::TYPE_PRINT:    label = _L("Process settings"); break;
         case Preset::TYPE_FILAMENT: label = _L("Material settings"); break;
         case Preset::TYPE_PRINTER:  label = _L("Printer settings"); break;
         default: return no_box;
@@ -1715,6 +1757,7 @@ void UnsavedChangesDialog::update_list(SyncExtruderParams *params)
                            (data.has_icon ? UNSAVE_CHANGE_DIALOG_ICON_WIDTH : 0);
         auto label = make_label(panel_left, data.option_name, ::Label::Body_13, label_width(text_w), GREY700);
         size_t row_all = 0;
+        ::CheckBox *option_check = nullptr;
         if (params)
             row_all = add_label(panel_left, left_sizer, label, UNSAVE_CHANGE_DIALOG_OPTION_INDENT);
         else {
@@ -1724,6 +1767,7 @@ void UnsavedChangesDialog::update_list(SyncExtruderParams *params)
             if (data.opt_key == "extruders_count")
                 check->Hide();
             else {
+                option_check = check;
                 check->SetValue(!m_process_transfer || m_process_transfer->checked.count(data.opt_key) != 0);
                 if (m_process_transfer)
                     check->SetName(from_u8(data.opt_key));
@@ -1795,10 +1839,17 @@ void UnsavedChangesDialog::update_list(SyncExtruderParams *params)
             }
         } else {
             wxStaticText *incoming = nullptr;
-            sizer->Add(make_value_col(panel, data.old_value, false, data.has_icon, &incoming), 0, wxALIGN_CENTER, 0);
-            if (m_process_transfer)
-                m_process_transfer->values.emplace_back(std::get<0>(m_option_checks.back()), incoming);
-            sizer->Add(make_value_col(panel, data.new_value, false, data.has_icon), 0, wxALIGN_CENTER, 0);
+            // Direct switches show old/new values. When choosing a process, the incoming value is on the left.
+            sizer->Add(make_value_col(panel, data.old_value, false, data.has_icon, m_process_transfer ? &incoming : nullptr), 0, wxALIGN_CENTER);
+            wxStaticText *arrow = nullptr;
+            if (m_process_transfer) {
+                arrow = new wxStaticText(panel, wxID_ANY, wxString(L"\u2192"), wxDefaultPosition, wxSize(2 * arrow_half, -1), wxALIGN_CENTER_HORIZONTAL);
+                arrow->SetFont(::Label::Body_16);
+                sizer->Add(arrow, 0, wxALIGN_CENTER_VERTICAL | wxRESERVE_SPACE_EVEN_IF_HIDDEN);
+            }
+            sizer->Add(make_value_col(panel, data.new_value, false, data.has_icon, m_process_transfer ? nullptr : &incoming), 0, wxALIGN_CENTER);
+            if (m_transfer_arrow && option_check)
+                m_switch_values.push_back({option_check, incoming, arrow});
         }
 
         finish_row(panel, sizer);
@@ -1824,6 +1875,39 @@ void UnsavedChangesDialog::update_list(SyncExtruderParams *params)
         group.first->second.push_back(pi);
     }
 
+    auto transfer_header = [&](bool saved) {
+        auto &t = *m_process_transfer;
+        auto *panel = new wxPanel(m_scrolledWindow);
+        panel->SetBackgroundColour(GREY400);
+        auto *row = new wxBoxSizer(wxHORIZONTAL);
+        const size_t all = add_all_check(panel);
+        row->Add(m_all_checks[all].first, 0, wxALIGN_CENTER_VERTICAL | wxLEFT | wxRESERVE_SPACE_EVEN_IF_HIDDEN, UNSAVE_CHANGE_DIALOG_TYPE_INDENT);
+        const bool expanded = saved ? t.show_saved : t.show_edits;
+        auto *header = new Button(panel, wxEmptyString, expanded ? "drop_down" : "monitor_arrow", 0, 16);
+        header->SetStyle(ButtonStyle::Regular, ButtonType::Parameter);
+        header->SetFont(::Label::Head_13);
+        header->SetCenter(false);
+        header->SetName(saved ? "show_project_settings" : "show_unsaved_changes");
+        header->Bind(wxEVT_BUTTON, [this, saved](wxCommandEvent &) {
+            // Rebuilding the list also replaces the button that received this event.
+            CallAfter([this, saved] {
+                auto &t = *m_process_transfer;
+                bool &open = saved ? t.show_saved : t.show_edits;
+                open = !open;
+                collect_transfer_rows(false);
+                refresh_transfer_rows();
+                if (auto *header = saved ? t.project_header : t.edits_header)
+                    header->SetFocus();
+            });
+        });
+        (saved ? t.project_header : t.edits_header) = header;
+        row->Add(header, 1, wxEXPAND | wxLEFT, FromDIP(4));
+        finish_row(panel, row);
+        return all;
+    };
+
+    if (m_process_transfer && !m_process_transfer->show_edits && !m_process_transfer->differences.unsaved_options.empty())
+        transfer_header(false);
     bool shown_saved = false;
     Preset::Type shown_type = Preset::TYPE_INVALID;
     size_t       type_all   = 0;
@@ -1833,7 +1917,7 @@ void UnsavedChangesDialog::update_list(SyncExtruderParams *params)
         if ((section.type != shown_type || section.saved_difference != shown_saved) && !params) {
             shown_type = section.type;
             shown_saved = section.saved_difference;
-            type_all   = emit_type_header(section.type, shown_saved);
+            type_all   = m_process_transfer ? transfer_header(shown_saved) : emit_type_header(section.type);
         }
         const size_t category_all = emit_category(section.name);
         for (const wxString &gkey : section.group_keys) {
@@ -1844,8 +1928,12 @@ void UnsavedChangesDialog::update_list(SyncExtruderParams *params)
         }
     }
 
+    if (m_process_transfer && !m_process_transfer->show_saved && !m_process_transfer->differences.system_default_options.empty())
+        transfer_header(true);
+
     m_scrolledWindow->SetSizer(m_listsizer);
-    if (m_process_transfer) {
+    if (m_transfer_arrow) {
+        m_panel_tab->Show(!m_listsizer->IsEmpty());
         const int rows_height = m_listsizer->CalcMin().y;
         m_scrolledWindow->SetMinSize(wxSize(m_content_width, std::min(rows_height, UNSAVE_CHANGE_DIALOG_SCROLL_WINDOW_SIZE.y)));
     }
@@ -1922,6 +2010,7 @@ void UnsavedChangesDialog::update_all_checks()
         all->SetValue(!cells.empty() && checked == cells.size());
         all->SetHalfChecked(checked > 0 && checked < cells.size());
     }
+    update_switch_colours();
     if (m_process_transfer)
         update_transfer_checks();
 }
@@ -2094,6 +2183,19 @@ void UnsavedChangesDialog::on_dpi_changed(const wxRect& suggested_rect)
     for (auto btn : {m_transfer_btn, m_discard_btn, m_save_btn})
         if (btn) btn->Rescale();
 
+    if (m_transfer_arrow) {
+        if (m_cancel_btn)
+            m_cancel_btn->Rescale();
+        if (m_process_transfer) {
+            auto &t = *m_process_transfer;
+            for (Button *button : {t.edits_header, t.project_header, t.details})
+                if (button)
+                    button->Rescale();
+        }
+        GetSizer()->SetSizeHints(this);
+        Layout();
+        return;
+    }
     //m_cancel_btn->SetMinSize(UNSAVE_CHANGE_DIALOG_BUTTON_SIZE);
     const wxSize& size = wxSize(70 * em, 30 * em);
     SetMinSize(size);
@@ -2105,11 +2207,11 @@ void UnsavedChangesDialog::on_dpi_changed(const wxRect& suggested_rect)
 
 void UnsavedChangesDialog::on_sys_color_changed()
 {
-    if (m_process_transfer && m_transfer_btn) {
+    if (m_transfer_arrow) {
         wxGetApp().UpdateDlgDarkUI(this);
-        for (auto *label : m_process_transfer->labels)
+        for (auto *label : m_switch_labels)
             label->SetForegroundColour(wxGetApp().get_label_clr_default());
-        update_transfer_checks();
+        update_switch_colours();
     }
     //for (auto btn : { m_save_btn, m_transfer_btn, m_discard_btn } )
         //btn->msw_rescale();
@@ -2816,14 +2918,21 @@ static wxString transfer_identity_label(const std::string& name, const Preset* p
     return dirty ? format_wxstr(_L("* %1% (%2%)"), label, source) : format_wxstr(_L("%1% (%2%)"), label, source);
 }
 
-UnsavedChangesDialog::UnsavedChangesDialog(MainFrame *parent, const PresetCollection &targets, const std::string &source_name,
+// The project filename is already shown once below the profiles.
+static std::string profile_display_name(const std::string &name, const wxString &project_file)
+{
+    const std::string suffix = "(" + into_u8(project_file) + ")";
+    return !project_file.empty() && boost::algorithm::ends_with(name, suffix) ? name.substr(0, name.size() - suffix.size()) : name;
+}
+
+UnsavedChangesDialog::UnsavedChangesDialog(MainFrame *parent, const PresetBundle &targets, const std::string &source_name,
                                            const std::string &target_name, const ProcessSettingsMerger::TransferSourceSettings &source,
                                            const wxString &project_file, bool skip_nozzle_options)
     : DPIDialog(parent, wxID_ANY, _L("Transfer or discard changes"), wxDefaultPosition, wxDefaultSize, wxDEFAULT_DIALOG_STYLE)
 {
     const PresetCollection &prints = wxGetApp().preset_bundle->prints;
     const bool dirty = configs_differ(source.saved_settings, source.edited_settings);
-    const auto label = transfer_identity_label(source_name, prints.find_preset(source_name, false, true),
+    const auto label = transfer_identity_label(profile_display_name(source_name, project_file), prints.find_preset(source_name, false, true),
                                                !project_file.empty(), &source.saved_settings, dirty);
     m_process_transfer.emplace(ProcessTransfer{source, targets, target_name, label, project_file, skip_nozzle_options});
     m_buttons = ActionButtons::TRANSFER;
@@ -2834,53 +2943,128 @@ UnsavedChangesDialog::UnsavedChangesDialog(MainFrame *parent, const PresetCollec
     CentreOnParent();
 }
 
-void UnsavedChangesDialog::build_transfer_controls(wxBoxSizer *layout)
+void UnsavedChangesDialog::build_profile_header(wxBoxSizer *layout, const wxString &source, const wxString &target)
 {
+    auto *profiles = new wxFlexGridSizer(3, FromDIP(4), 0);
+    profiles->AddGrowableCol(0);
+    profiles->AddGrowableCol(2);
+    const int gap = FromDIP(24);
+    const wxSize size((m_content_width - gap) / 2, FromDIP(25));
+    profiles->Add(new wxStaticText(this, wxID_ANY, _L_CONTEXT("Transfer", "Preset values to transfer")));
+    profiles->Add(gap, 0);
+    profiles->Add(new wxStaticText(this, wxID_ANY, _L("Target")));
+    auto fixed_profile = [&](const wxString &name, bool active = false) {
+        auto *box = new ::StaticBox(this, wxID_ANY, wxDefaultPosition, size);
+        box->SetCornerRadius(FromDIP(::StaticBox::InputCornerRadius));
+        box->SetBorderColorNormal(active ? wxGetApp().get_label_clr_modified() : wxColour("#DBDBDB"));
+        auto *label = new wxStaticText(box, wxID_ANY, wxEmptyString, wxDefaultPosition, wxDefaultSize, wxST_ELLIPSIZE_END);
+        label->SetFont(::Label::Body_13);
+        label->SetLabelText(name);
+        label->SetMinSize(wxSize(FromDIP(1), -1));
+        label->SetToolTip(name);
+        auto *row = new wxBoxSizer(wxHORIZONTAL);
+        row->Add(label, 1, wxALIGN_CENTER_VERTICAL | wxLEFT | wxRIGHT, FromDIP(7));
+        box->SetSizer(row);
+        profiles->Add(box, 0, wxEXPAND);
+    };
+    auto target_box = [&]() {
+        auto *box = new ::ComboBox(this, wxID_ANY, wxEmptyString, wxDefaultPosition, size, 0, nullptr, wxCB_READONLY);
+        box->SetFont(::Label::Body_13);
+        profiles->Add(box, 0, wxEXPAND);
+        return box;
+    };
+    if (m_process_transfer) {
+        // Show the active printer and filament alongside the selection previewed for the new printer.
+        const auto &current = *wxGetApp().preset_bundle;
+        const auto &preview = m_process_transfer->targets;
+        auto context_row = [&](const PresetCollection &from, const PresetCollection &to) {
+            const auto &file = m_process_transfer->project_file;
+            fixed_profile(from_u8(profile_display_name(from.get_edited_preset().name, file)));
+            profiles->Add(gap, 0);
+            auto *box = target_box();
+            const auto &name = to.get_edited_preset().name;
+            box->Append(from_u8(profile_display_name(name, file)));
+            box->SetSelection(0);
+            box->SetToolTip(from_u8(name));
+            box->Disable();
+        };
+        context_row(current.printers, preview.printers);
+        context_row(current.filaments, preview.filaments);
+    }
+    fixed_profile(source, true);
+    m_transfer_arrow = new wxStaticText(this, wxID_ANY, wxString(L"\u2192"));
+    m_transfer_arrow->SetFont(::Label::Body_16);
+    profiles->Add(m_transfer_arrow, 0, wxALIGN_CENTER);
+    layout->Add(profiles, 0, wxEXPAND | wxLEFT | wxRIGHT, 20);
+    if (!m_process_transfer) {
+        fixed_profile(target);
+        return;
+    }
+
     auto &transfer = *m_process_transfer;
-    m_action_line->SetLabelText(format_wxstr(_L("Source process: %1%"), transfer.source_label));
-    m_action_line->Wrap(m_content_width);
-    auto add = [&](wxWindow *control) { layout->Add(control, 0, wxEXPAND | wxLEFT | wxRIGHT, FromDIP(20)); };
-    if (!transfer.project_file.empty())
-        add(new wxStaticText(this, wxID_ANY, format_wxstr(_L("Project file: %1%"), transfer.project_file)));
-    add(new wxStaticText(this, wxID_ANY, _L("Target process profile")));
-    auto *choice = new ::ComboBox(this, wxID_ANY, wxEmptyString, wxDefaultPosition, wxDefaultSize, 0, nullptr, wxCB_READONLY);
+    auto *choice = target_box();
     choice->SetName("target_process");
-    for (const Preset &preset : transfer.targets.get_presets())
+    for (const Preset &preset : transfer.targets.prints.get_presets())
         if (preset.is_compatible && preset.is_visible)
             choice->Append(from_u8(preset.name));
-    choice->SetStringSelection(from_u8(transfer.target_name));
+    choice->SetStringSelection(target);
+    choice->SetToolTip(target);
     choice->Bind(wxEVT_COMBOBOX, [this, choice](wxCommandEvent &) {
-        m_process_transfer->target_name = into_u8(choice->GetStringSelection());
+        const auto name = into_u8(choice->GetStringSelection());
+        if (name == m_process_transfer->target_name)
+            return;
+        choice->SetToolTip(choice->GetStringSelection());
+        m_process_transfer->target_name = name;
         collect_transfer_rows(true);
         refresh_transfer_rows();
     });
-    add(choice);
-    layout->AddSpacer(FromDIP(6));
-    transfer.show_differences = new LabeledCheckBox(this, _L("Show differences from target profile"));
-    transfer.show_differences->Bind(wxEVT_CHECKBOX, [this](wxCommandEvent &event) {
-        m_process_transfer->show_saved = event.IsChecked();
-        collect_transfer_rows(false);
-        refresh_transfer_rows();
+    auto add = [&](wxWindow *control) {
+        layout->Add(control, 0, wxEXPAND | wxLEFT | wxRIGHT, 20);
+    };
+    layout->AddSpacer(FromDIP(5));
+    if (!transfer.project_file.empty()) {
+        auto *file = new wxStaticText(this, wxID_ANY, wxEmptyString, wxDefaultPosition, wxSize(m_content_width, -1), wxST_ELLIPSIZE_MIDDLE);
+        file->SetLabelText(format_wxstr(_L("Project file: %1%"), transfer.project_file));
+        file->SetToolTip(transfer.project_file);
+        add(file);
+    }
+    auto *summary = new wxBoxSizer(wxHORIZONTAL);
+    transfer.warning_summary = new wxStaticText(this, wxID_ANY, _L("Some settings cannot be transferred."));
+    transfer.details = new Button(this, _L("Show details"), "warning", 0, 14);
+    transfer.details->SetStyle(ButtonStyle::Regular, ButtonType::Parameter);
+    transfer.details->SetName("transfer_warning_details");
+    transfer.details->Bind(wxEVT_BUTTON, [this](wxCommandEvent &) {
+        auto &t = *m_process_transfer;
+        const bool show = !t.warning->IsShown();
+        t.warning->Show(show);
+        t.details->SetLabel(show ? _L("Hide details") : _L("Show details"));
+        fit_transfer_dialog();
     });
-    add(transfer.show_differences);
+    summary->Add(transfer.warning_summary, 1, wxALIGN_CENTER_VERTICAL);
+    summary->Add(transfer.details, 0, wxALIGN_CENTER_VERTICAL);
+    layout->Add(summary, 0, wxEXPAND | wxLEFT | wxRIGHT, 20);
     transfer.status = new wxStaticText(this, wxID_ANY, wxEmptyString);
     transfer.warning = new wxStaticText(this, wxID_ANY, wxEmptyString);
     add(transfer.status);
+    transfer.warning->Hide();
     add(transfer.warning);
 }
 
 void UnsavedChangesDialog::collect_transfer_rows(bool reset)
 {
     auto &t = *m_process_transfer;
-    const Preset *target = t.targets.find_preset(t.target_name, false);
+    const Preset *target = t.targets.prints.find_preset(t.target_name, false);
     m_presetitems.clear();
     if (!target)
         return;
     if (reset) {
         t.differences = ProcessSettingsMerger::transferable_settings(t.source.saved_settings, t.source.edited_settings, nullptr,
-                                                                   &target->config, t.skip_nozzle_options);
+                                                                   &target->config, t.skip_nozzle_options, !t.project_file.empty());
         t.checked = {t.differences.unsaved_options.begin(), t.differences.unsaved_options.end()};
-        t.show_saved = t.differences.unsaved_options.empty();
+        t.show_saved = false;
+        t.show_edits = true;
+        if (t.warning)
+            t.warning->Hide();
     }
     auto &index = wxGetApp().sidebar().settings_index();
     index.sort_options_by_key();
@@ -2908,7 +3092,8 @@ void UnsavedChangesDialog::collect_transfer_rows(bool reset)
             m_presetitems.push_back(std::move(item));
         }
     };
-    append(t.differences.unsaved_options, t.source.edited_settings, false);
+    if (t.show_edits)
+        append(t.differences.unsaved_options, t.source.edited_settings, false);
     if (t.show_saved)
         append(t.differences.system_default_options, t.source.saved_settings, true);
     index.sort_options_by_label();
@@ -2919,8 +3104,10 @@ void UnsavedChangesDialog::refresh_transfer_rows()
     Freeze();
     m_scrolledWindow->SetSizer(nullptr);
     m_scrolledWindow->DestroyChildren();
-    m_process_transfer->values.clear();
-    m_process_transfer->labels.clear();
+    m_process_transfer->edits_header = nullptr;
+    m_process_transfer->project_header = nullptr;
+    m_switch_values.clear();
+    m_switch_labels.clear();
     m_all_checks.resize(1);
     m_all_checks.front().second.clear();
     m_option_checks.clear();
@@ -2933,6 +3120,13 @@ void UnsavedChangesDialog::refresh_transfer_rows()
     update_all_checks();
     m_scrolledWindow->FitInside();
     m_scrolledWindow->Scroll(0, 0);
+    fit_transfer_dialog();
+    Thaw();
+    Refresh();
+}
+
+void UnsavedChangesDialog::fit_transfer_dialog()
+{
     GetSizer()->SetSizeHints(this);
     Layout();
     Fit();
@@ -2940,8 +3134,28 @@ void UnsavedChangesDialog::refresh_transfer_rows()
     const wxPoint pos = GetPosition();
     Move(std::max(area.x, std::min(pos.x, area.GetRight() - GetSize().x + 1)),
          std::max(area.y, std::min(pos.y, area.GetBottom() - GetSize().y + 1)));
-    Thaw();
-    Refresh();
+}
+
+void UnsavedChangesDialog::update_switch_colours()
+{
+    if (!m_transfer_arrow)
+        return;
+    const auto incoming = wxGetApp().get_label_clr_modified();
+    const auto neutral = wxGetApp().get_label_clr_default();
+    for (const auto &[box, value, arrow] : m_switch_values) {
+        if (arrow) {
+            arrow->SetForegroundColour(incoming);
+            arrow->Show(box->GetValue());
+        }
+        const auto colour = box->GetValue() ? incoming : neutral;
+        if (value->GetForegroundColour() != colour) {
+            value->SetForegroundColour(colour);
+            value->Refresh();
+        }
+    }
+    m_transfer_arrow->SetForegroundColour(incoming);
+    if (m_process_transfer)
+        static_oldv_title->SetForegroundColour(incoming);
 }
 
 void UnsavedChangesDialog::update_transfer_checks()
@@ -2951,39 +3165,32 @@ void UnsavedChangesDialog::update_transfer_checks()
         if (box->GetValue()) t.checked.insert(key);
         else t.checked.erase(key);
     }
-    const auto incoming = transfer_colour();
-    const auto neutral = wxGetApp().get_label_clr_default();
-    for (const auto &[box, value] : t.values) {
-        const auto colour = box->GetValue() ? incoming : neutral;
-        if (value->GetForegroundColour() != colour) {
-            value->SetForegroundColour(colour);
-            value->Refresh();
-        }
-    }
-    m_action_line->SetForegroundColour(incoming);
-    t.show_differences->SetValue(t.show_saved);
-    t.show_differences->Show(!t.differences.system_default_options.empty());
     const auto &saved = t.differences.system_default_options;
-    const size_t hidden = t.show_saved ? 0 : std::count_if(saved.begin(), saved.end(), [&](const auto &key) { return t.checked.count(key); });
-    wxString status;
-    if (hidden)
-        status = format_wxstr(_L_PLURAL("%1% hidden setting selected", "%1% hidden settings selected", hidden), hidden);
-    else if (t.differences.empty())
-        status = _L("No setting differences to transfer for the selected target profile.");
-    t.status->SetLabel(status);
-    t.status->Show(!status.empty());
-    wxString warning;
-    if (t.differences.omitted_nozzle_options)
-        warning = _L("Settings for incompatible nozzles will keep their target values.");
-    for (const auto &key : t.differences.invalid_options) {
-        if (!warning.empty()) warning += "\n";
-        warning += format_wxstr(_L("%1% is outside its allowed range. The target value will be kept."), from_u8(key));
+    const size_t selected = std::count_if(saved.begin(), saved.end(), [&](const auto &key) { return t.checked.count(key); });
+    if (t.project_header) {
+        // TRN: %1%/%2% shows selected settings divided by all settings in this section.
+        t.project_header->SetLabel(format_wxstr(_L("Project settings (%1%/%2%)"), selected, saved.size()));
     }
-    t.warning->SetLabel(warning);
-    t.warning->Wrap(m_content_width - FromDIP(20));
-    t.warning->SetMinSize(wxSize(-1, t.warning->GetBestSize().y));
-    t.warning->Show(!warning.empty());
-    m_transfer_btn->Enable(!t.checked.empty());
+    if (t.edits_header) {
+        // TRN: %1%/%2% shows selected changes divided by all unsaved changes.
+        t.edits_header->SetLabel(format_wxstr(_L("Unsaved changes (%1%/%2%)"), t.checked.size() - selected, t.differences.unsaved_options.size()));
+    }
+    // TRN: %1% is the number of selected settings, including any in a collapsed section.
+    m_transfer_btn->SetLabel(t.checked.empty() ? _L("Transfer") : format_wxstr(_L("Transfer (%1%)"), t.checked.size()));
+    m_transfer_btn->GetContainingSizer()->Layout();
+    const bool can_transfer = !t.checked.empty();
+    m_transfer_btn->Enable(can_transfer);
+    wxString transfer_tip;
+    if (can_transfer)
+        transfer_tip = _L("Apply the selected settings to the target process profile and switch printers.");
+    else if (t.differences.empty())
+        transfer_tip = _L("There are no settings to transfer to this profile.");
+    else if (!t.show_saved && t.differences.unsaved_options.empty())
+        transfer_tip = _L("Expand Project settings and select at least one setting to transfer.");
+    else
+        transfer_tip = _L("Select at least one setting to transfer.");
+    if (m_transfer_btn->GetToolTipText() != transfer_tip)
+        m_transfer_btn->SetToolTip(transfer_tip);
 }
 
 ProcessSettingsMerger::TransferSelection UnsavedChangesDialog::selected_transfer_options() const

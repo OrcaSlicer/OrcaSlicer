@@ -9,7 +9,6 @@ from test_gui_tools import GuiToolsTest
 
 
 TITLE = "Transfer or discard changes"
-SHOW = {"label": "Show differences from target profile", "within": TITLE}
 PROJECT_VALUES = {"enable_support": "1", "support_type": "tree(manual)", "support_interface_spacing": "0.37", "wall_loops": "5"}
 
 
@@ -32,6 +31,9 @@ def check_transfer(client, folder, source, target):
 
     def set_value(widget, value):
         client.call("widget_set_value", target=widget, value=value)
+
+    def toggle_project_settings():
+        client.call("widget_click", target={"name": "show_project_settings", "within": TITLE})
 
     def tick(key):
         set_value({"name": key, "within": TITLE}, True)
@@ -56,10 +58,12 @@ def check_transfer(client, folder, source, target):
     reopen()
     open_transfer()
     assert "support-project.3mf" in gui.listing() and "Change source" not in gui.listing()
+    assert checked("wall_loops") is None
+    toggle_project_settings()
     for key in PROJECT_VALUES:
         assert checked(key) is False, key
         tick(key)
-    answer("Transfer", target)
+    answer("Transfer (4)", target)
     expected = dict(target_values, **PROJECT_VALUES)
     assert values(expected) == expected
 
@@ -67,15 +71,16 @@ def check_transfer(client, folder, source, target):
     gui.run("settings_set", type="process", values={"layer_height": 0.18})
     open_transfer()
     assert checked("layer_height") and checked("wall_loops") is None
-    set_value(SHOW, True)
+    toggle_project_settings()
     tick("wall_loops")
-    set_value(SHOW, False)
-    assert "1 hidden setting selected" in gui.listing()
-    set_value(SHOW, True)
+    toggle_project_settings()
+    assert checked("wall_loops") is None
+    assert "Project settings (1/" in gui.listing() and "Transfer (2)" in gui.listing()
+    toggle_project_settings()
     assert checked("wall_loops")
     set_value({"name": "target_process", "within": TITLE}, "0.12 Fine @Snapmaker U1 (0.4 nozzle)")
     assert checked("layer_height") and checked("wall_loops") is None
-    set_value(SHOW, True)
+    toggle_project_settings()
     assert checked("wall_loops") is False
     answer("Cancel", source)
     assert values(["layer_height"]) == {"layer_height": "0.18"}
@@ -115,8 +120,10 @@ def check_transfer(client, folder, source, target):
     open_transfer()
     fine = "0.12 Fine @Snapmaker U1 (0.4 nozzle)"
     set_value({"name": "target_process", "within": TITLE}, fine)
+    assert checked("wall_loops") is None
+    toggle_project_settings()
     tick("wall_loops")
-    answer("Transfer", target)
+    answer("Transfer (1)", target)
     assert client.call("app_state")["presets"]["process"] == fine
     assert values(["wall_loops", "layer_height"]) == {"wall_loops": "5", "layer_height": "0.12"}
 

@@ -252,6 +252,12 @@ TEST_CASE("Process transfer keeps per-nozzle speeds on the corresponding extrude
     const std::vector<double> expected = {100., 140.};
     REQUIRE(merged.opt<ConfigOptionFloats>("outer_wall_speed")->values == expected);
 
+    SECTION("a quick transfer without a project offers only unsaved changes") {
+        const auto quick = ProcessSettingsMerger::transferable_settings(saved, edited, nullptr, &target, false, false);
+        REQUIRE(quick.system_default_options.empty());
+        REQUIRE(quick.unsaved_options == second);
+        REQUIRE(ProcessSettingsMerger::transferable_settings(saved, saved, nullptr, &target, false, false).empty());
+    }
     SECTION("the printer switch disallows nozzle-specific changes") {
         const auto filtered = ProcessSettingsMerger::transferable_settings(saved, edited, nullptr, &target, true);
         REQUIRE(filtered.empty());
