@@ -1387,10 +1387,13 @@ static void unretract_moving(WipeTowerWriter2 &writer, const Vec2f &dest, float 
     for (int pass = 0; pass < passes; ++pass) {
         const Vec2f &pass_start = pass % 2 == 0 ? from : dest;
         const Vec2f &pass_end   = pass % 2 == 0 ? dest : from;
-        // The unretract is not an extrusion: keep it out of the preview.
+        // The unretract is not an extrusion: keep it out of the preview, and wipe tags keep the
+        // G-code processor from counting it as filament used, like a standing unretract.
         writer.travel(pass_end - (pass_end - pass_start) * (e_dist / dist), travel_f)
               .suppress_preview()
+              .append(";" + GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_Start) + "\n")
               .extrude_explicit(pass_end.x(), pass_end.y(), pass_e, e_f, false, false)
+              .append(";" + GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_End) + "\n")
               .resume_preview();
     }
 }

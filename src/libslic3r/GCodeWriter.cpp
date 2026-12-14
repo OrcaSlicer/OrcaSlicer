@@ -1552,8 +1552,11 @@ std::string GCodeWriter::unretract_to_xy(const Vec2d &point, double max_e_per_mm
     if (moving <= 0.)
         return gcode + this->travel_to_xy(point);
     const double moving_extra = this->config.use_relative_e_distances.value ? -standing : 0.;
-    return gcode + this->_travel_to_xy_with_e(point, moving, filament()->E_to_emit(high_precision, moving_extra),
-                                              filament()->deretract_speed(), " ; unretract");
+    // Wipe tags keep the G-code processor from counting this push as filament used, like a standing unretract.
+    return gcode + ";" + GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_Start) + "\n" +
+           this->_travel_to_xy_with_e(point, moving, filament()->E_to_emit(high_precision, moving_extra),
+                                      filament()->deretract_speed(), " ; unretract") +
+           ";" + GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_End) + "\n";
 }
 
 double GCodeWriter::max_unretract_per_travel_mm(GCodeFlavor flavor, double nozzle_diameter, double filament_area)

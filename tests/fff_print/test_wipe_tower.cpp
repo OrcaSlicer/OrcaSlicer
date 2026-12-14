@@ -1802,6 +1802,52 @@ TEST_CASE("Unretracts that ride on a move stay under Klipper's extrusion cross-s
     CHECK(riding_unretracts > 0);
 }
 
+TEST_CASE("Unretracts that ride on a move sit between wipe tags", "[WipeTower][Regression]")
+{
+    // The G-code processor counts a move that pushes filament as filament used, unless it sits between
+    // wipe tags; an unretract only gives back what the retract pulled.
+    const std::string gcode = slice_with_prime_tower(type2_gap_wall_config(true));
+    // Read the tags after slicing: the printer model picks which spelling they take.
+    const std::string &start_tag = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_Start);
+    const std::string &end_tag   = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_End);
+
+    // Each tool holds its own retracted filament.
+    std::map<std::string, double> retracted;
+    std::string tool = "T0";
+    bool        in_wipe = false;
+    size_t      riding_unretracts = 0;
+    GCodeReader reader;
+    reader.parse_buffer(gcode, [&](GCodeReader &self, const GCodeReader::GCodeLine &line) {
+        const std::string_view comment = line.comment();
+        if (comment.find(start_tag) != std::string_view::npos)
+            in_wipe = true;
+        if (comment.find(end_tag) != std::string_view::npos)
+            in_wipe = false;
+        const std::string_view cmd = line.cmd();
+        if (is_tool_change_command(cmd)) {
+            tool = std::string(cmd);
+            return;
+        }
+        if (! line.cmd_is("G1") || ! line.has(E))
+            return;
+        const double e = line.dist_E(self);
+        double &tool_retracted = retracted[tool];
+        if (e < 0.) {
+            tool_retracted -= e;
+            return;
+        }
+        if (tool_retracted <= 1e-4)
+            return;
+        tool_retracted = std::max(0., tool_retracted - e);
+        if (line.dist_XY(self) <= 0.)
+            return;
+        ++riding_unretracts;
+        INFO(line.raw());
+        CHECK(in_wipe);
+    });
+    CHECK(riding_unretracts > 0);
+}
+
 TEST_CASE("The ironing at the wipe start retracts and unretracts while moving", "[WipeTower][Regression]")
 {
     const std::string gcode = slice_with_prime_tower(type2_gap_wall_config(true));
