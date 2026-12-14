@@ -571,7 +571,7 @@ bool Print::invalidate_state_by_config_options(const ConfigOptionResolver & /* n
             || opt_key == "extruder_nozzle_stats"
             || opt_key == "filament_map_mode"
             || opt_key == "filament_map"
-            || opt_key == "filament_toolhead_map"
+            || opt_key == "lane_toolhead_map"
             || opt_key == "filament_nozzle_map"
             || opt_key == "filament_volume_map"
             || opt_key == "filament_adhesiveness_category"
@@ -2237,14 +2237,14 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
     if (extruders.empty())
         return { L("No extrusions under current settings.") };
 
-    // Toolhead (1-based) of each filament slot, when the printer lists them.
-    const std::vector<int> filament_toolheads = active_filament_toolhead_map(m_config);
+    // Toolhead (1-based) of each filament, when the printer lists the toolhead of each lane.
+    const std::vector<int> filament_toolheads = active_lane_toolhead_map(m_config);
     if (filament_toolheads.empty() && nozzles > 1 && !m_config.single_extruder_multi_material.value &&
-        m_config.filament_toolhead_map.value.find_first_not_of(" \t\r\n") != std::string::npos) {
+        m_config.lane_toolhead_map.value.find_first_not_of(" \t\r\n") != std::string::npos) {
         StringObjectException err;
         // TRN %1% is the number of toolheads.
-        err.string  = Slic3r::format(L("\"Toolhead for each filament slot\" must be a list of toolhead numbers from 1 to %1%, separated by commas."), nozzles);
-        err.opt_key = "filament_toolhead_map";
+        err.string  = Slic3r::format(L("\"Toolhead for each lane\" must be a list of toolhead numbers from 1 to %1%, separated by commas."), nozzles);
+        err.opt_key = "lane_toolhead_map";
         return err;
     }
 
@@ -2280,8 +2280,8 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
                 if (slot >= filament_toolheads.size()) {
                     StringObjectException err;
                     // TRN %1% is the filament number as shown in the filament list, starting from 1.
-                    err.string  = Slic3r::format(L("Filament %1% has no toolhead in \"Toolhead for each filament slot\"."), slot + 1);
-                    err.opt_key = "filament_toolhead_map";
+                    err.string  = Slic3r::format(L("Filament %1% has no toolhead in \"Toolhead for each lane\"."), slot + 1);
+                    err.opt_key = "lane_toolhead_map";
                     return err;
                 }
                 ++used_filaments_per_toolhead[filament_toolheads[slot] - 1];
@@ -2290,7 +2290,7 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
                 std::any_of(used_filaments_per_toolhead.begin(), used_filaments_per_toolhead.end(), [](int count) { return count > 1; }))
                 warn(L("The prime tower does not use the flushing volumes when a toolhead changes filament. "
                        "It only primes, so the filament change itself has to purge the previous filament."),
-                     "filament_toolhead_map");
+                     "lane_toolhead_map");
         }
 
         // An active toolhead list covers every used slot, or the error above was returned.

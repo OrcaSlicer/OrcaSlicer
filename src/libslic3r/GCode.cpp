@@ -490,8 +490,8 @@ static std::vector<Vec2d> get_path_of_change_filament(const Print& print)
             coordf_t current_z        = gcodegen.layer() ? gcodegen.layer()->print_z : gcodegen.writer().get_position().z();
             const auto& tool_ordering = gcodegen.m_print->tool_ordering();
             const auto& cfg           = gcodegen.config();
-            // Filaments that a filament toolhead map puts on one toolhead share its heater.
-            const std::vector<int> filament_toolheads = active_filament_toolhead_map(cfg);
+            // Filaments that a lane toolhead map puts on one toolhead share its heater.
+            const std::vector<int> filament_toolheads = active_lane_toolhead_map(cfg);
             auto heater_of = [&](unsigned int filament_id) {
                 return filament_id < filament_toolheads.size() ? filament_toolheads[filament_id] - 1 :
                        imex_physical_heater_for(cfg.is_imex.value, cfg.physical_extruder_map, int(filament_id));
@@ -11366,8 +11366,8 @@ std::string GCode::set_extruder(unsigned int new_filament_id, double print_z, bo
             && a < (int)pem.size() && b < (int)pem.size()
             && pem[a] == pem[b];
     };
-    // The same holds for a printer with a filament toolhead map when the toolhead only changes filament.
-    const bool toolhead_changes_filament_only = m_writer.filament() != nullptr && !active_filament_toolhead_map(m_config).empty()
+    // The same holds for a printer with a lane toolhead map when the toolhead only changes filament.
+    const bool toolhead_changes_filament_only = m_writer.filament() != nullptr && !active_lane_toolhead_map(m_config).empty()
         && int(m_writer.filament()->extruder_id()) == new_extruder_id;
     if (m_ooze_prevention.enable && m_writer.filament() != nullptr
         && !same_physical_extruder(m_writer.filament()->id(), (int)new_filament_id) && !toolhead_changes_filament_only)
@@ -11410,10 +11410,10 @@ std::string GCode::set_extruder(unsigned int new_filament_id, double print_z, bo
 
     float filament_area = float((M_PI / 4.f) * pow(m_config.filament_diameter.get_at(new_filament_id), 2));
     // Flush volume for a toolhead whose filament from before the print is unknown: the largest one
-    // from the other filaments a filament toolhead map puts on it, 0 when there are none. Firmware
+    // from the other filaments a lane toolhead map puts on it, 0 when there are none. Firmware
     // that tracks the loaded filament ignores the value when nothing is loaded.
     auto flush_volume_from_unknown_filament = [&]() -> float {
-        const std::vector<int> filament_toolheads = active_filament_toolhead_map(m_config);
+        const std::vector<int> filament_toolheads = active_lane_toolhead_map(m_config);
         if (new_filament_id >= filament_toolheads.size())
             return 0.f;
         const std::vector<float> toolhead_flush_matrix(cast<float>(get_flush_volumes_matrix(m_config.flush_volumes_matrix.values, new_extruder_id, m_config.nozzle_diameter.values.size())));

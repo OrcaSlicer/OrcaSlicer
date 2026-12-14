@@ -245,6 +245,12 @@ bool is_flush_config_modified()
     // over the physical slots (mixed slots never flush): map each default cell to its config index.
     const auto   physical_indices = wxGetApp().preset_bundle->physical_filament_config_indices();
     const size_t full_n           = project_config.option<ConfigOptionStrings>("filament_colour")->values.size();
+    // With a lane toolhead map only filaments of one toolhead are flushed into each other, and
+    // the dialog shows no other pair.
+    const std::vector<int> toolheads = active_lane_toolhead_map(wxGetApp().preset_bundle->full_config());
+    const auto never_flushed = [&toolheads](size_t from, size_t to) {
+        return !toolheads.empty() && (from >= toolheads.size() || to >= toolheads.size() || toolheads[from] != toolheads[to]);
+    };
 
     bool has_modify = false;
     for (int i = 0; i < config_multiplier.size(); i++) {
@@ -257,6 +263,8 @@ bool is_flush_config_modified()
         size_t nozzle_offset = i * full_n * full_n;
         for (size_t m = 0; m < p_len; m++) {
             for (size_t n = 0; n < p_len; n++) {
+                if (never_flushed(physical_indices[m], physical_indices[n]))
+                    continue;
                 size_t cfg_idx = nozzle_offset + physical_indices[m] * full_n + physical_indices[n];
                 if (cfg_idx < config_matrix.size() && config_matrix[cfg_idx] != default_matrix[m][n] * config_multiplier[i]) {
                     has_modify = true;
@@ -355,22 +363,40 @@ wxString WipingDialog::BuildTableObjStr()
         filament_colors = std::move(physical_colors);
     }
 
-    // The per-nozzle view is laid out for two nozzles. A printer with a filament toolhead map
-    // shows the first nozzle's matrix and multiplier, which are saved to every nozzle.
+    // The dialog has one table per nozzle. A printer with a lane toolhead map has one table per
+    // toolhead that feeds several filaments instead, as only those are flushed into each other. Its
+    // tables show the first nozzle's matrix and multiplier, which are saved to every nozzle.
+    const std::vector<int> toolheads = active_lane_toolhead_map(full_config);
     m_nozzle_block_count            = std::max(1, nozzle_num);
-    m_shared_matrix_for_all_nozzles = nozzle_num > 1 && !active_filament_toolhead_map(full_config).empty();
-    const int shown_nozzle_count    = m_shared_matrix_for_all_nozzles ? 1 : nozzle_num;
+    m_shared_matrix_for_all_nozzles = nozzle_num > 1 && !toolheads.empty();
+    std::vector<int> table_toolheads;
+    m_table_indices.clear();
+    if (m_shared_matrix_for_all_nozzles) {
+        for (const auto &[toolhead, filaments] : filaments_sharing_a_toolhead(toolheads, m_physical_indices)) {
+            table_toolheads.push_back(toolhead);
+            m_table_indices.push_back(filaments);
+        }
+        if (m_table_indices.empty())
+            m_table_indices.push_back(m_physical_indices);
+    } else {
+        m_table_indices.assign(nozzle_num, m_physical_indices);
+    }
+    const int  shown_nozzle_count = int(m_table_indices.size());
+    const auto nozzle_of_table    = [this](int table) { return m_shared_matrix_for_all_nozzles ? 0 : table; };
 
     std::vector<std::vector<double>> flush_matrixs;
     for (int idx = 0; idx < shown_nozzle_count; ++idx) {
-        auto fm = get_flush_volumes_matrix(raw_matrix_data, idx, nozzle_num);
-        flush_matrixs.emplace_back(extract_physical_sub_matrix(fm, full_n, m_physical_indices));
+        auto fm = get_flush_volumes_matrix(raw_matrix_data, nozzle_of_table(idx), nozzle_num);
+        flush_matrixs.emplace_back(extract_physical_sub_matrix(fm, full_n, m_table_indices[idx]));
     }
-    flush_multiplier.resize(shown_nozzle_count, 1);
+    if (m_shared_matrix_for_all_nozzles)
+        flush_multiplier.assign(shown_nozzle_count, flush_multiplier.empty() ? 1. : flush_multiplier.front());
+    else
+        flush_multiplier.resize(shown_nozzle_count, 1);
 
     std::vector<std::vector<float>> default_matrixs;
     for (int idx = 0; idx < shown_nozzle_count; ++idx) {
-        default_matrixs.emplace_back(MatrixFlatten(CalcFlushingVolumes(idx)));
+        default_matrixs.emplace_back(MatrixFlatten(CalcTableFlushingVolumes(idx)));
     }
 
     m_raw_matrixs = flush_matrixs;
@@ -394,10 +420,35 @@ wxString WipingDialog::BuildTableObjStr()
         obj["default_matrixs"].push_back(vec);
     }
 
+    if (m_shared_matrix_for_all_nozzles) {
+        // Each table's filaments, numbered by their position among the physical filaments as the
+        // single table numbers them.
+        const auto &all_colors = full_config.option<ConfigOptionStrings>("filament_colour")->values;
+        obj["shared_multiplier"]      = true;
+        obj["table_filament_colors"]  = json::array();
+        obj["table_filament_numbers"] = json::array();
+        for (const std::vector<size_t> &filaments : m_table_indices) {
+            json colors  = json::array();
+            json numbers = json::array();
+            for (const size_t filament : filaments) {
+                colors.push_back(filament < all_colors.size() ? all_colors[filament] : std::string());
+                numbers.push_back(std::find(m_physical_indices.begin(), m_physical_indices.end(), filament) - m_physical_indices.begin() + 1);
+            }
+            obj["table_filament_colors"].push_back(colors);
+            obj["table_filament_numbers"].push_back(numbers);
+        }
+        if (!table_toolheads.empty()) {
+            obj["table_labels"] = json::array();
+            for (const int toolhead : table_toolheads)
+                obj["table_labels"].push_back(into_u8(wxString::Format(_L("Toolhead %d"), toolhead)));
+        }
+    }
+
     for (int idx = 0; idx < shown_nozzle_count; ++idx) {
-        const std::vector<int> &min_flush_volumes = get_min_flush_volumes(full_config, idx);
+        const int               nozzle            = nozzle_of_table(idx);
+        const std::vector<int> &min_flush_volumes = get_min_flush_volumes(full_config, nozzle);
         int min_flush_from_nozzle_volume = *min_element(min_flush_volumes.begin(), min_flush_volumes.end());
-        GenericFlushPredictor pd(nozzle_flush_dataset[idx]);
+        GenericFlushPredictor pd(nozzle_flush_dataset[nozzle]);
         int min_flush_from_flush_data = pd.get_min_flush_volume();
         obj["min_flush_volumes"].push_back(std::min(min_flush_from_flush_data,min_flush_from_nozzle_volume));
         obj["max_flush_volumes"].push_back(m_max_flush_volume);
@@ -424,9 +475,14 @@ wxString WipingDialog::BuildTextObjStr(bool multi_language)
     const std::string extruder_name_0 = DevPrinterConfigUtil::get_toolhead_display_name(pt, DEPUTY_EXTRUDER_ID, ToolHeadComponent::Extruder, ToolHeadNameCase::SentenceCase);
     const std::string extruder_name_1 = DevPrinterConfigUtil::get_toolhead_display_name(pt, MAIN_EXTRUDER_ID, ToolHeadComponent::Extruder, ToolHeadNameCase::SentenceCase);
 
+    const bool lists_toolhead_filaments = m_shared_matrix_for_all_nozzles && !m_table_indices.empty() &&
+                                          m_table_indices.front().size() < m_physical_indices.size();
+
     if (multi_language) {
         auto_flush_tip = _L("Orca would re-calculate your flushing volumes everytime the filaments color changed or filaments changed. You could disable the auto-calculate in Orca Slicer > Preferences");
         volume_desp_panel = _L("Flushing volume (mm³) for each filament pair.");
+        if (lists_toolhead_filaments)
+            volume_desp_panel += " " + _L("Only filaments that share a toolhead are listed.");
         volume_range_panel = wxString::Format(_L("Suggestion: Flushing Volume in range [%d, %d]"), 0, 700);
         multiplier_range_panel = wxString::Format(_L("The multiplier should be in range [%.2f, %.2f]."), 0., 3.);
         calc_btn_panel = _L("Re-calculate");
@@ -438,6 +494,8 @@ wxString WipingDialog::BuildTextObjStr(bool multi_language)
     } else {
         auto_flush_tip = "Orca would re-calculate your flushing volumes everytime the filaments color changed or filaments changed. You could disable the auto-calculate in Orca Slicer > Preferences";
         volume_desp_panel = wxString::FromUTF8("Flushing volume (mm³) for each filament pair.");
+        if (lists_toolhead_filaments)
+            volume_desp_panel += " Only filaments that share a toolhead are listed.";
         volume_range_panel = wxString::Format("Suggestion: Flushing Volume in range [%d, %d]", 0, 700);
         multiplier_range_panel = wxString::Format("The multiplier should be in range [%.2f, %.2f].", 0., 3.);
         calc_btn_panel = "Re-calculate";
@@ -571,7 +629,7 @@ WipingDialog::WipingDialog(wxWindow* parent, const int max_flush_volume) :
             }
             else if (j["msg"].get<std::string>() == "updateMatrix") {
                 int extruder_id = j["extruder_id"].get<int>();
-                auto new_matrix = CalcFlushingVolumes(extruder_id);
+                auto new_matrix = CalcTableFlushingVolumes(extruder_id);
                 json obj;
                 obj["flush_volume_matrix"] = MatrixFlatten(new_matrix);
                 obj["extruder_id"] = extruder_id;
@@ -698,6 +756,28 @@ WipingDialog::VolumeMatrix WipingDialog::CalcFlushingVolumes(int extruder_id)
     return matrix;
 }
 
+WipingDialog::VolumeMatrix WipingDialog::CalcTableFlushingVolumes(int table) const
+{
+    const std::vector<size_t> &shown   = m_table_indices.at(table);
+    const VolumeMatrix         volumes = CalcFlushingVolumes(m_shared_matrix_for_all_nozzles ? 0 : table);
+    if (shown.size() == m_physical_indices.size())
+        return volumes;
+
+    const auto is_shown = [this, &shown](size_t physical) {
+        return std::find(shown.begin(), shown.end(), m_physical_indices[physical]) != shown.end();
+    };
+    VolumeMatrix table_volumes;
+    for (size_t from = 0; from < volumes.size(); ++from) {
+        if (!is_shown(from))
+            continue;
+        table_volumes.emplace_back();
+        for (size_t to = 0; to < volumes[from].size(); ++to)
+            if (is_shown(to))
+                table_volumes.back().emplace_back(volumes[from][to]);
+    }
+    return table_volumes;
+}
+
 void WipingDialog::StoreFlushData(int extruder_num, const std::vector<std::vector<double>>& flush_volume_vecs, const std::vector<double>&flush_multipliers)
 {
     m_flush_multipliers = flush_multipliers;
@@ -724,10 +804,17 @@ std::vector<double> WipingDialog::ExpandToFullMatrix(const std::vector<double>& 
 std::vector<double> WipingDialog::GetFlattenMatrix()const
 {
     std::vector<double> ret;
-    if (m_shared_matrix_for_all_nozzles && !m_raw_matrixs.empty()) {
-        // Each nozzle block keeps its own mixed-slot entries.
+    if (m_shared_matrix_for_all_nozzles && m_raw_matrixs.size() == m_table_indices.size()) {
+        const auto  &project_config = wxGetApp().preset_bundle->project_config;
+        const size_t full_n         = project_config.option<ConfigOptionStrings>("filament_colour")->values.size();
+        const auto  &raw            = project_config.option<ConfigOptionFloats>("flush_volumes_matrix")->values;
+        // Each nozzle block keeps its own entries for the pairs no table shows.
         for (int nozzle_idx = 0; nozzle_idx < m_nozzle_block_count; ++nozzle_idx) {
-            auto full = ExpandToFullMatrix(m_raw_matrixs.front(), nozzle_idx);
+            std::vector<double> full = get_flush_volumes_matrix(raw, nozzle_idx, m_nozzle_block_count);
+            if (full.size() < full_n * full_n)
+                full.assign(full_n * full_n, 0.);
+            for (size_t table = 0; table < m_raw_matrixs.size(); ++table)
+                full = expand_physical_to_full_matrix(m_raw_matrixs[table], m_table_indices[table], full_n, full);
             ret.insert(ret.end(), full.begin(), full.end());
         }
         return ret;

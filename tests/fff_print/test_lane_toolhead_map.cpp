@@ -52,7 +52,7 @@ double filament_cross_section()
 
 // A non-BBL printer with four toolheads and five filaments, no prime tower, whose change
 // G-code hands the flush length to the firmware the way an AFC setup does.
-DynamicPrintConfig lane_printer_config(const std::string &filament_toolhead_map)
+DynamicPrintConfig lane_printer_config(const std::string &lane_toolhead_map)
 {
     DynamicPrintConfig config = multifilament_config(filament_count, {
         { "single_extruder_multi_material", "0" },
@@ -82,7 +82,7 @@ DynamicPrintConfig lane_printer_config(const std::string &filament_toolhead_map)
 
     config.set_key_value("filament_map", new ConfigOptionInts(filament_count, 1));
     config.set_key_value("change_filament_gcode", new ConfigOptionString("T[next_extruder] PURGE_LENGTH=[flush_length]\n"));
-    config.set_key_value("filament_toolhead_map", new ConfigOptionString(filament_toolhead_map));
+    config.set_key_value("lane_toolhead_map", new ConfigOptionString(lane_toolhead_map));
     return config;
 }
 
@@ -152,7 +152,7 @@ bool has_tool_count_warning(const std::vector<StringObjectException> &warnings)
 } // namespace
 
 TEST_CASE("The flush length of a filament change is taken from the filament last in the incoming toolhead",
-          "[filament_toolhead_map]")
+          "[lane_toolhead_map]")
 {
     const std::vector<int> &toolhead_of = two_lanes_on_toolhead_1_values; // 1-based toolhead per 0-based filament
     const int               first_filament = 3;
@@ -208,7 +208,7 @@ TEST_CASE("The flush length of a filament change is taken from the filament last
     CHECK(changes_to_a_loaded_toolhead == 1);
 }
 
-TEST_CASE("The first tool of a print flushes for the other filament of its toolhead", "[filament_toolhead_map]")
+TEST_CASE("The first tool of a print flushes for the other filament of its toolhead", "[lane_toolhead_map]")
 {
     Print print;
     Model model;
@@ -255,7 +255,7 @@ DynamicPrintConfig lane_printer_config_with_ooze_prevention()
 
 } // namespace
 
-TEST_CASE("Ooze prevention leaves a toolhead hot while it changes filament", "[filament_toolhead_map]")
+TEST_CASE("Ooze prevention leaves a toolhead hot while it changes filament", "[lane_toolhead_map]")
 {
     SECTION("no standby on a filament change within a toolhead") {
         Print print;
@@ -283,7 +283,7 @@ TEST_CASE("Ooze prevention leaves a toolhead hot while it changes filament", "[f
     }
 }
 
-TEST_CASE("Without a filament toolhead map the filaments are not placed by one", "[filament_toolhead_map]")
+TEST_CASE("Without a lane toolhead map the filaments are not placed by one", "[lane_toolhead_map]")
 {
     Print print;
     Model model;
@@ -293,7 +293,7 @@ TEST_CASE("Without a filament toolhead map the filaments are not placed by one",
     CHECK(filament_changes(gcode).size() >= 3);
 }
 
-TEST_CASE("Print::validate checks the filament toolhead map", "[filament_toolhead_map]")
+TEST_CASE("Print::validate checks the lane toolhead map", "[lane_toolhead_map]")
 {
     SECTION("an entry that is not a toolhead of the printer is an error") {
         const std::string map = GENERATE(as<std::string>(), "1,1,2,9,4", "1,x", "0,1,2,3,4");
@@ -305,7 +305,7 @@ TEST_CASE("Print::validate checks the filament toolhead map", "[filament_toolhea
 
         const StringObjectException err = print.validate();
         REQUIRE_FALSE(err.string.empty());
-        CHECK(err.opt_key == "filament_toolhead_map");
+        CHECK(err.opt_key == "lane_toolhead_map");
     }
 
     SECTION("a used filament past the end of the map is an error") {

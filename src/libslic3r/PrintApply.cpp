@@ -1436,8 +1436,8 @@ Print::ApplyStatus Print::apply(const Model &model, DynamicPrintConfig new_full_
             if (auto* map_opt = new_full_config.option<ConfigOptionInts>(key); map_opt && map_opt->values.size() > diameter_opt->values.size())
                 map_opt->values.resize(diameter_opt->values.size());
 
-    // A printer that lists the toolhead of each filament slot prints with that map.
-    apply_filament_toolhead_map(new_full_config);
+    // A printer that lists the toolhead of each lane prints with that map.
+    apply_lane_toolhead_map(new_full_config);
 
     // A value outside [1, nozzle count] means nozzle 1. Normalize it here so the slicing engine
     // (Extruder::extruder_id(), the machine envelope, the variant expansion and the snapshot below)

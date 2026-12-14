@@ -2643,11 +2643,11 @@ void Tab::on_value_change(const std::string& opt_key, const boost::any& value)
         }
     }
 
-    if (opt_key == "single_extruder_multi_material" || opt_key == "extruders_count" || opt_key == "filament_toolhead_map")
+    if (opt_key == "single_extruder_multi_material" || opt_key == "extruders_count" || opt_key == "lane_toolhead_map")
         update_wiping_button_visibility();
 
     // The Flushing volumes button follows whether a toolhead is shared by several filament slots.
-    if (opt_key == "filament_toolhead_map")
+    if (opt_key == "lane_toolhead_map")
         wxGetApp().sidebar().show_SEMM_buttons();
 
 
@@ -6663,7 +6663,7 @@ if (is_marlin_flavor)
                 }
             });
         };
-        optgroup->append_single_option_line("filament_toolhead_map", "printer_multimaterial_setup#toolhead-for-each-filament-slot");
+        optgroup->append_single_option_line("lane_toolhead_map", "printer_multimaterial_setup#toolhead-for-each-lane");
         optgroup->append_single_option_line("manual_filament_change", "printer_multimaterial_setup#manual-filament-change");
         optgroup->append_single_option_line("bed_temperature_formula", "printer_basic_information_advanced#bed-temperature-type");
 
@@ -7465,7 +7465,7 @@ void TabPrinter::toggle_options()
         const wxString tool_change_tower_reason = _L("Use multiple extruders with wipe tower Type 2 on a non-Bambu printer and disable single extruder multimaterial mode.");
         toggle_option("tool_change_on_wipe_tower", !bSEMM && supports_wipe_tower_2 && extruders_count > 1, -1, tool_change_tower_reason);
         toggle_option("wait_for_temp_on_wipe_tower", !bSEMM && supports_wipe_tower_2 && extruders_count > 1, -1, tool_change_tower_reason);
-        toggle_line("filament_toolhead_map", !bSEMM && extruders_count > 1, -1,
+        toggle_line("lane_toolhead_map", !bSEMM && extruders_count > 1, -1,
                     _L("Use multiple extruders and disable single extruder multimaterial mode."));
     }
     if (m_active_page->title() == L("Extruder") && m_extruders_count > 0)
