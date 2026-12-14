@@ -1,0 +1,202 @@
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers.hpp>
+#include <catch2/matchers/catch_matchers_floating_point.hpp>
+
+#include "libslic3r/MachineTopology.hpp"
+#include "libslic3r/PrintConfig.hpp"
+
+#include <cstddef>
+#include <initializer_list>
+#include <utility>
+#include <vector>
+
+using namespace Slic3r;
+
+namespace {
+
+PrintConfig printer_config(std::initializer_list<std::pair<const char *, const char *>> settings)
+{
+    PrintConfig config;
+    for (const auto &[key, value] : settings)
+        config.set_deserialize_strict(key, value);
+    return config;
+}
+
+// Two tools with an AMS on each, as an H2D synced to the GUI.
+PrintConfig h2d_config()
+{
+    return printer_config({{"nozzle_diameter", "0.4,0.4"},
+                           {"extruder_type", "Direct Drive,Direct Drive"},
+                           {"master_extruder_id", "2"},
+                           {"extruder_ams_count", "1#0|4#1;1#0|4#2"}});
+}
+
+// Four toolheads with no AMS, as the Snapmaker U1.
+PrintConfig u1_config() { return printer_config({{"nozzle_diameter", "0.4,0.4,0.4,0.4"}}); }
+
+} // namespace
+
+TEST_CASE("A two-tool printer lists its tools and nozzles", "[MachineTopology]")
+{
+    const MachineTopology t = describe_topology(h2d_config(), false);
+
+    REQUIRE(t.tools.size() == 2);
+    REQUIRE(t.nozzles.size() == 2);
+    CHECK(t.nozzles[1].tool == 1);
+    CHECK_THAT(t.nozzles[1].diameter, Catch::Matchers::WithinAbs(0.4, 1e-9));
+    CHECK_FALSE(t.nozzles[1].own_path);
+    CHECK(t.tools[1].fed_nozzle == -1);
+    // master_extruder_id is 1-based.
+    CHECK(t.master_tool == 1);
+    CHECK_FALSE(t.has_nozzle_rack());
+}
+
+TEST_CASE("Each tool holds the lanes of the AMS units on it", "[MachineTopology]")
+{
+    // Tool 0 has one four-lane AMS, tool 1 has two.
+    const MachineTopology t = describe_topology(h2d_config(), false);
+
+    CHECK(t.material_units.size() == 3);
+    CHECK(t.own_lanes(0) == 4);
+    CHECK(t.own_lanes(1) == 8);
+    CHECK(t.lanes_reaching(0) == 4);
+    CHECK(t.lanes_reaching(1) == 8);
+}
+
+TEST_CASE("A tool with no AMS has no material unit", "[MachineTopology]")
+{
+    PrintConfig config = h2d_config();
+    // No units on tool 0, and zero four-lane units on tool 1.
+    config.set_deserialize_strict("extruder_ams_count", ";4#0");
+    const MachineTopology t = describe_topology(config, false);
+
+    CHECK(t.material_units.empty());
+    CHECK(t.own_lanes(0) == 0);
+    CHECK(t.own_lanes(1) == 0);
+}
+
+TEST_CASE("A malformed AMS count entry adds no unit", "[MachineTopology]")
+{
+    PrintConfig config = h2d_config();
+    config.set_deserialize_strict("extruder_ams_count", "4;abc#1|4#1");
+    const MachineTopology t = describe_topology(config, false);
+
+    CHECK(t.own_lanes(0) == 0);
+    CHECK(t.own_lanes(1) == 4);
+}
+
+TEST_CASE("A single tool has no switch, whatever the project says", "[MachineTopology]")
+{
+    // One tool with an AMS, in a project that has has_filament_switcher set.
+    const PrintConfig config = printer_config({{"nozzle_diameter", "0.4"}, {"extruder_ams_count", "4#1"}});
+    const MachineTopology t = describe_topology(config, true);
+
+    REQUIRE(t.material_units.size() == 1);
+    CHECK(t.material_units[0].feeds == std::vector<int>{0});
+    CHECK(t.own_lanes(0) == 4);
+}
+
+TEST_CASE("The filament switcher puts every unit behind it", "[MachineTopology]")
+{
+    const MachineTopology t = describe_topology(h2d_config(), true);
+
+    // No unit feeds one tool alone, and every lane reaches both.
+    CHECK(t.own_lanes(0) == 0);
+    CHECK(t.own_lanes(1) == 0);
+    CHECK(t.lanes_reaching(0) == 12);
+    CHECK(t.lanes_reaching(1) == 12);
+    for (const MachineTopology::MaterialUnit &unit : t.material_units)
+        CHECK(unit.feeds == std::vector<int>{0, 1});
+}
+
+TEST_CASE("A nozzle rack lists each of its nozzles", "[MachineTopology]")
+{
+    // The H2C, with one nozzle on the left tool and a rack of six on the right.
+    PrintConfig config = h2d_config();
+    config.set_deserialize_strict("extruder_max_nozzle_count", "1,6");
+    const MachineTopology t = describe_topology(config, false);
+
+    CHECK(t.tools[0].nozzle_positions == 1);
+    CHECK(t.tools[1].nozzle_positions == 6);
+    REQUIRE(t.nozzles.size() == 7);
+    CHECK(t.nozzles[0].tool == 0);
+    for (size_t n = 1; n < 7; ++n)
+        CHECK(t.nozzles[n].tool == 1);
+    CHECK(t.has_nozzle_rack());
+}
+
+TEST_CASE("Each tool of a toolchanger has no unit until its agent reports one", "[MachineTopology]")
+{
+    const MachineTopology t = describe_topology(u1_config(), false);
+
+    REQUIRE(t.tools.size() == 4);
+    CHECK(t.material_units.empty());
+    CHECK(t.lanes_reaching(3) == 0);
+}
+
+TEST_CASE("Every tool gets its own AMS units, however many tools there are", "[MachineTopology]")
+{
+    // Three tools with an AMS each, and an entry for a tool the printer does not have.
+    const PrintConfig config = printer_config({{"nozzle_diameter", "0.4,0.4,0.4"}, {"extruder_ams_count", "4#1;4#1;4#2;4#1"}});
+    const MachineTopology t = describe_topology(config, false);
+
+    CHECK(t.own_lanes(0) == 4);
+    CHECK(t.own_lanes(1) == 4);
+    CHECK(t.own_lanes(2) == 8);
+    CHECK(t.material_units.size() == 4);
+}
+
+TEST_CASE("A tool the rack setting leaves nil holds one nozzle", "[MachineTopology]")
+{
+    const PrintConfig config = printer_config({{"nozzle_diameter", "0.4"}, {"extruder_max_nozzle_count", "nil"}});
+    const MachineTopology t = describe_topology(config, false);
+
+    CHECK(t.tools[0].nozzle_positions == 1);
+    CHECK(t.nozzles.size() == 1);
+    CHECK_FALSE(t.has_nozzle_rack());
+}
+
+TEST_CASE("A rack setting for a tool the printer does not have is no nozzle rack", "[MachineTopology]")
+{
+    const PrintConfig config = printer_config({{"nozzle_diameter", "0.4"}, {"extruder_max_nozzle_count", "1,6"}});
+
+    CHECK_FALSE(describe_topology(config, false).has_nozzle_rack());
+}
+
+TEST_CASE("A tool's flow type and drive come from its settings", "[MachineTopology]")
+{
+    PrintConfig config = h2d_config();
+    config.set_deserialize_strict("extruder_type", "Direct Drive,Bowden");
+    config.set_deserialize_strict("nozzle_volume_type", "Standard,High Flow");
+    const MachineTopology t = describe_topology(config, false);
+
+    CHECK_FALSE(t.tools[0].bowden);
+    CHECK(t.tools[1].bowden);
+    CHECK(t.nozzles[0].flow_type == nvtStandard);
+    CHECK(t.nozzles[1].flow_type == nvtHighFlow);
+}
+
+TEST_CASE("A reported unit's lanes go to the tools its lane feeds name", "[MachineTopology]")
+{
+    // One six-lane Box Turtle on a U1: two lanes to each of the first two toolheads, one to each of the others.
+    ReportedCapabilities reported;
+    reported.material_units.push_back({6, {0, 1, 2, 3}, {0, 0, 1, 1, 2, 3}});
+    const MachineTopology t = describe_topology(u1_config(), false, &reported);
+
+    CHECK(t.own_lanes(0) == 2);
+    CHECK(t.own_lanes(1) == 2);
+    CHECK(t.own_lanes(2) == 1);
+    CHECK(t.lanes_reaching(3) == 1);
+}
+
+TEST_CASE("Reported units replace the AMS count and the switcher's reach", "[MachineTopology]")
+{
+    ReportedCapabilities reported;
+    reported.material_units.push_back({4, {1}, {}});
+    const MachineTopology t = describe_topology(h2d_config(), true, &reported);
+
+    REQUIRE(t.material_units.size() == 1);
+    CHECK(t.material_units[0].feeds == std::vector<int>{1});
+    CHECK(t.own_lanes(0) == 0);
+    CHECK(t.own_lanes(1) == 4);
+}
