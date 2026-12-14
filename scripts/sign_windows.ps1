@@ -18,8 +18,9 @@
     damaged signature, if a file named directly is not signed with the release certificate, or if
     a signature made with the release certificate has no timestamp.
 
-    build_orca.yml and build_win.bat pass the command to makensis as ORCA_SIGN_CMD, which
-    signs the staged payload, the uninstaller the installer writes, and the installer itself.
+    build_orca.yml passes the command to makensis as ORCA_SIGN_CMD, and build_win.ps1
+    passes it as ORCA_SIGN_SHELL and ORCA_SIGN_SCRIPT; either form signs the staged
+    payload, the uninstaller the installer writes, and the installer itself.
 
     Environment:
       ORCA_SIGN_KMS_KEY   Cloud KMS key version:

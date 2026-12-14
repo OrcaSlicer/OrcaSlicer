@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Holds a pull request's macOS build until a hosted macOS runner is free for it.
 
-Runs from a Linux job in build_check_cache.yml, once per macOS arch, in a single
+Runs from a Linux job in build_check_cache_macos.yml, once per macOS arch, in a single
 repo-wide line (a concurrency group with queue: max), so only the job at the
 front of the line polls. It lets its arch in when the runners every active run
 of the workflows with macOS builds (build_all.yml, and build_optional.yml for a
@@ -49,11 +49,11 @@ import urllib.request
 # the universal build and the macOS tests at the same time.
 RESERVE = 2
 
-# Must match the job names in build_all.yml and build_check_cache.yml.
+# Must match the job names in build_all.yml and build_check_cache_macos.yml.
 ARCH_PREFIX = "build_macos_arch ("
 GATE = "Wait for a macOS runner"
 PRIORITY_GATE = GATE + " (priority)"
-FINAL_JOBS = {"Build macOS Universal", "macOS arm64"}
+FINAL_JOBS = {"Build macOS Universal", "Unit tests (macOS arm64)"}
 # Must match the cron in build_all.yml.
 NIGHTLY_UTC = datetime.time(2, 15)
 NIGHTLY_REPO = "OrcaSlicer/OrcaSlicer"
@@ -95,7 +95,7 @@ def arch_built(jobs, arch):
     """True once the arch's app build finished, or one of its jobs failed or was cancelled."""
     own = [job for job in jobs if arch_of(job) == arch]
     return any(job["conclusion"] in ("failure", "cancelled") for job in own) or \
-        any(" / Build OrcaSlicer" in job["name"] and job["status"] == "completed" for job in own)
+        any(job["name"].endswith(" / Build") and job["status"] == "completed" for job in own)
 
 
 def priority_waiting(jobs):

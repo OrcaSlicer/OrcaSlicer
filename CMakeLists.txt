@@ -1019,6 +1019,9 @@ set(_bundled_python_version "3.12.13")
 set(_bundled_python_abi "312")
 string(REGEX REPLACE "^([0-9]+\\.[0-9]+)\\..*$" "\\1" _bundled_python_version_short "${_bundled_python_version}")
 set(_bundled_python_root "${CMAKE_PREFIX_PATH}/libpython")
+# CMAKE_PREFIX_PATH carries backslashes on Windows, and this value reaches a
+# generated C++ header and install(DIRECTORY), where they read as escapes.
+string(REPLACE "\\" "/" _bundled_python_root "${_bundled_python_root}")
 set(Python3_ROOT_DIR "${_bundled_python_root}" CACHE PATH "Root directory for bundled Python" FORCE)
 set(Python3_USE_STATIC_LIBS OFF)
 set(Python3_FIND_STRATEGY LOCATION)
@@ -1430,6 +1433,6 @@ set (CPACK_WIX_UPGRADE_GUID "058245e8-20e0-4a95-9ab7-1acfe17ad511")
 # The Windows installer is not a CPack generator: makensis runs
 # packaging/windows/orca-slicer.nsi over a tree staged with "cmake --install",
 # which is what lets it choose a per-user or a machine-wide install. See
-# build_win.bat and build_orca.yml. CPack is kept for the metadata above and for
+# build_win.ps1 and build_orca.yml. CPack is kept for the metadata above and for
 # other platforms' generators.
 include(CPack)
