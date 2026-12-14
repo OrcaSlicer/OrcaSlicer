@@ -25,8 +25,7 @@ enum class CalibrationSessionLifetime {
     Cached
 };
 
-// The result of a calibration's step in the host preparation pipeline. It mirrors
-// Plater::CalibrationOutcome, which each built-in maps from its existing preparation method.
+// The result of a calibration's step in the host preparation pipeline.
 enum class CalibrationPrepareOutcome {
     Cancelled,
     Failed,
@@ -57,9 +56,9 @@ public:
     // The first rule its dialog would reject for `params` on `printer`.
     virtual CalibParamsError check(const Calib_Params& params, const DynamicPrintConfig& printer) const = 0;
 
-    // Hands validated parameters to the existing Plater preparation method with the caller's
-    // prompts unchanged. That method is the mutation step: it replaces the project with the test
-    // and may change presets and print state. Callers validate their parameters before this call.
+    // Hands validated parameters to the calibration's preparation with the caller's prompts
+    // unchanged. Preparation is the mutation step: it replaces the project with the test and may
+    // change presets and print state. Callers validate their parameters before this call.
     virtual CalibrationPrepareOutcome prepare(Plater& plater, const Calib_Params& params, Ops::Prompts prompts) const = 0;
 
     // Opens the calibration's UI. `cached_dialog` is the host-owned slot for a Cached lifetime and

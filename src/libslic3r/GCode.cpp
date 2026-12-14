@@ -6905,7 +6905,7 @@ LayerResult GCode::process_layer(
             break;
         }
         case CalibMode::Calib_VFA_Tower: {
-            // Step the outer wall speed from start to end across the tower's layers. Plater::calib_VFA sizes the
+            // Step the outer wall speed from start to end across the tower's layers. The VFA calibration sizes the
             // geometry so each speed step spans one visual block (a fixed number of layers), so the layer-based
             // stepping stays aligned with the blocks regardless of nozzle size / layer height.
             float _speed = this->interpolate_value_across_layers(static_cast<float>(print.calib_params().start),

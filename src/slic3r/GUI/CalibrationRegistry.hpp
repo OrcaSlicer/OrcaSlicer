@@ -36,8 +36,6 @@ enum class CalibrationHostedPage { PressureAdvance, FlowRate };
 // built at runtime can release the strings it was constructed from.
 struct CalibrationEntry
 {
-    using DialogFactory = wxDialog* (*)(wxWindow* parent, Plater* plater);
-
     std::string id;
     std::string provider;           // stable owner identity; kBuiltinCalibrationProvider for built-ins
     std::string menu_label;         // translation key, or literal text when translate_metadata is false
@@ -52,11 +50,7 @@ struct CalibrationEntry
     // that supplies already-localized text, such as a Python plugin label, sets this false; the menu
     // then shows the text verbatim as UTF-8 and escapes menu ampersands itself.
     bool        translate_metadata{true};
-    bool        requires_plater{false};
     CalibrationSessionLifetime lifetime{CalibrationSessionLifetime::Fresh};
-    // Descriptor metadata retained for existing consumers. The Calibration object's open_ui is the
-    // activation route, so this factory is not required when calibration is set.
-    DialogFactory create_dialog{nullptr};
     std::optional<CalibrationHostedPage> hosted_page;
     // The object that carries this entry's defaults, check, preparation and UI. Null for a hosted
     // printer page, which is not a desktop calibration request. The registry shares ownership of this

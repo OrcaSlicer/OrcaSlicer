@@ -124,6 +124,7 @@ class SyncNozzleAndAmsDialog;
 class FinishSyncAmsDialog;
 
 class Plater;
+struct CalibrationPlaterAccess;
 enum class ActionButtonType : int;
 
 // Sentinel filament id meaning "use the slot the sidebar context menu was opened on"
@@ -482,26 +483,10 @@ public:
     // toolpath geometry at load time. Keeps the current layer range and only-gcode mode.
 
     // SoftFever
-    // Each test starts a new project; Prompts::Skip skips its prompts (save the project, keep or
-    // discard modified presets), keeping the modified presets, for a caller that has decided both.
-    // The outcome separates a prompt the person declined (Cancelled) from preparation that could
-    // not be completed (Failed); Prepared means the project holds the ready-to-slice test. Callers
-    // that only start the test may ignore it.
-    enum class CalibrationOutcome { Cancelled, Failed, Prepared };
-    CalibrationOutcome calib_pa(const Calib_Params& params, Ops::Prompts prompts = Ops::Prompts::Ask);
-    //ORCA: Add pattern parameter to calib_flowrate
-    CalibrationOutcome calib_flowrate(const Calib_Params& params, Ops::Prompts prompts = Ops::Prompts::Ask);
-    // True from calib_flowrate() until other files are loaded, like the print's calibration mode
+    // True from the flow-rate calibration until other files are loaded, like the print's calibration mode
     bool is_flowrate_calib() const;
     // Clears the flow-rate test state that lives outside the project.
     void clear_calibration_state();
-    CalibrationOutcome calib_temp(const Calib_Params& params, Ops::Prompts prompts = Ops::Prompts::Ask);
-    CalibrationOutcome calib_max_vol_speed(const Calib_Params& params, Ops::Prompts prompts = Ops::Prompts::Ask);
-    CalibrationOutcome calib_retraction(const Calib_Params& params, Ops::Prompts prompts = Ops::Prompts::Ask);
-    CalibrationOutcome calib_VFA(const Calib_Params& params, Ops::Prompts prompts = Ops::Prompts::Ask);
-    CalibrationOutcome calib_input_shaping_freq(const Calib_Params& params, Ops::Prompts prompts = Ops::Prompts::Ask);
-    CalibrationOutcome calib_input_shaping_damp(const Calib_Params& params, Ops::Prompts prompts = Ops::Prompts::Ask);
-    CalibrationOutcome Calib_Cornering(const Calib_Params& params, Ops::Prompts prompts = Ops::Prompts::Ask);
 
     BuildVolume_Type get_build_volume_type() const;
 
@@ -1350,20 +1335,20 @@ private:
     // BBS: add project slice related functions
     int start_next_slice();
 
-    void _calib_pa_pattern(const Calib_Params& params);
     void _calib_pa_pattern_gen_gcode();
-    void _calib_pa_tower(const Calib_Params& params);
-    void _calib_pa_select_added_objects();
-    void _calib_apply_belt_mode();
     // Loads the filament a calibration prints with into the filament tab, so the test edits its settings.
     bool _calib_select_filament(int filament_id);
     // Makes every test object print with that filament.
     void _calib_assign_filament(int filament_id);
-    void _calib_temp_belt_sectioned(const Calib_Params& params, double belt_angle_rad);
+    // Sets the calibration parameters on the active plate's print, the one the background process slices.
+    void _calib_set_active_print_params(const Calib_Params& params);
+    // Marks or clears the project as the flow-rate calibration test.
+    void _calib_set_flowrate_state(bool enabled);
 
     void cut_horizontal(size_t obj_idx, size_t instance_idx, double z, ModelObjectCutAttributes attributes);
 
     void on_filament_map_mode_change();
+    friend struct CalibrationPlaterAccess;
     friend class SuppressBackgroundProcessingUpdate;
     friend class Sidebar; // select_filament_preset() runs the plater's part of a selector pick
     friend class PlaterDropTarget;

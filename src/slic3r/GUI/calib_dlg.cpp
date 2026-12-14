@@ -121,8 +121,8 @@ bool is_belt_printer_selected()
     return false;
 }
 
-// Routes a validated dialog's parameters to the shared calibration registry, which calls the existing
-// Plater preparation method. The dialog closes afterwards, as it always has.
+// Routes a validated dialog's parameters to the registered calibration's preparation. The dialog
+// closes afterwards, as it always has.
 void prepare_calibration_from_dialog(wxDialog& dialog, Plater& plater, const Calib_Params& params)
 {
     if (const std::shared_ptr<const Calibration> calibration = find_calibration(params.mode))

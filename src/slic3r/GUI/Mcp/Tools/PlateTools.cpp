@@ -1597,7 +1597,7 @@ void register_plate_tools(CommandCatalog& catalog)
                 const DynamicPrintConfig filament_before = bundle.filaments.get_edited_preset().config;
                 const DynamicPrintConfig printer_before = bundle.printers.get_edited_preset().config;
 
-                // Flow ratio's dialog selections live in Calib_Params; Plater::calib_flowrate reads them from there.
+                // Flow ratio's dialog selections live in Calib_Params; the flow-rate calibration reads them from there.
                 if (params.mode == CalibMode::Calib_Flow_Rate) {
                     const std::string method = arg_string(args, "method", "yolo");
                     params.is_linear = method == "yolo" || method == "yolo_perfectionist";
