@@ -21,8 +21,7 @@ namespace Slic3r { namespace GUI {
 class Plater;
 
 // The provider identity of Orca's built-in desktop calibration descriptors. Orca's built-ins all use
-// this value; a provider registering at runtime would use its own identity. No plugin registration
-// path exists yet.
+// this value; a provider registering at runtime uses its own identity.
 inline constexpr const char* kBuiltinCalibrationProvider = "orca";
 
 // Printer-connected wizards live as persistent pages of CalibrationPanel, not as dialogs. The target
@@ -39,10 +38,18 @@ struct CalibrationEntry
 
     std::string id;
     std::string provider;           // stable owner identity; kBuiltinCalibrationProvider for built-ins
-    std::string menu_label;         // L("..."), translated when the menu is built; dialog entries only
-    std::string tooltip;            // L("...")
-    std::string menubar_tooltip;    // optional L("...") override for the native menu bar
+    std::string menu_label;         // translation key, or literal text when translate_metadata is false
+    std::string tooltip;            // translation key, or literal text when translate_metadata is false
+    std::string menubar_tooltip;    // optional translation-key override for the native menu bar
     std::string submenu;            // optional L("...") group label
+    // Optional menu group. Adjacent desktop entries with different groups are separated in the menu,
+    // so a runtime provider keeps its entries in their own block. Entries with an empty group share
+    // one group, which the built-ins use.
+    std::string menu_group;
+    // True when the strings above are translation keys the menu looks up when it is built. A provider
+    // that supplies already-localized text sets this false; the menu then shows the text verbatim as
+    // UTF-8 and escapes menu ampersands itself.
+    bool        translate_metadata{true};
     bool        requires_plater{false};
     CalibrationSessionLifetime lifetime{CalibrationSessionLifetime::Fresh};
     // Descriptor metadata retained for existing consumers. The Calibration object's open_ui is the
@@ -51,7 +58,7 @@ struct CalibrationEntry
     std::optional<CalibrationHostedPage> hosted_page;
     // The object that carries this entry's defaults, check, preparation and UI. Null for a hosted
     // printer page, which is not a desktop calibration request. The registry shares ownership of this
-    // interface object only; a plugin capability and its lifetime stay with the plugin host.
+    // interface object only; the object and its lifetime stay with its owner.
     std::shared_ptr<const Calibration> calibration;
 };
 

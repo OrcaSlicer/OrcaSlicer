@@ -11,8 +11,10 @@ rebuilding the fixed table. Duplicate identifiers are rejected.
 
 `CalibrationRegistry` owns its entries and all of their metadata. Registration
 copies the descriptor and its strings, so a caller can release the strings it
-built the entry from. Registration order is menu order for desktop entries and
-panel order for hosted pages. The registry holds each entry through a shared
+built the entry from. The metadata also says whether a label is a translation
+key or literal provider text, and which menu group the entry belongs to.
+Registration order is menu order for desktop entries and panel order for hosted
+pages. The registry holds each entry through a shared
 handle and returns handles from `find()`, `entries()` and `hosted_pages()`; a
 caller that retains a handle keeps the entry and its `Calibration` object alive
 after the entry is removed. Removal only drops the registry's handle, and later lookups
@@ -67,9 +69,7 @@ supported path yet.
 
 ## Extension boundary
 
-The registry accepts runtime registrations and removals, but Orca does not yet
-provide a plugin registration path, provider lifecycle or Python bridge. A
-plugin capability and its lifetime remain the PluginManager's responsibility;
-the registry stores only a descriptor and the `Calibration` interface it
-activates. The calibration guide remains an external link outside the
-registry.
+The registry accepts runtime registrations and removals and stores only a
+descriptor and the `Calibration` interface it activates; the object and its
+lifetime remain its owner's responsibility. The calibration guide remains an
+external link outside the registry.

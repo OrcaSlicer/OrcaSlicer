@@ -3219,15 +3219,29 @@ void MainFrame::add_common_view_menu_items(wxMenu* view_menu, std::function<bool
 
 namespace {
 
-// Adds the built-in calibration wizards, in registry order, to either the top bar's Calibration menu or
-// the native menu bar's Calibration menu. Both menus share labels, order and 3D-view gating; only the
-// native menu bar may override an entry's tooltip. The calibration guide is an external link, not a
-// calibration session, so it is appended after the registry entries.
+// A registry entry's text is either a translation key the menu looks up or already-localized provider
+// text shown as-is. Literal labels are UTF-8 and may contain ampersands; doubling them keeps a label
+// from turning into a mnemonic or losing a character.
+wxString calibration_menu_text(const CalibrationEntry& entry, const std::string& text)
+{
+    if (entry.translate_metadata)
+        return _L(text);
+    wxString literal = from_u8(text);
+    literal.Replace("&", "&&");
+    return literal;
+}
+
+// Adds the desktop calibrations in registry order to either the top bar's Calibration menu or the
+// native menu bar's Calibration menu. Both menus share labels, order and 3D-view gating; only the
+// native menu bar may override an entry's tooltip. A change of `menu_group` starts a new block. The
+// calibration guide is an external link, not a calibration session, so it stays last.
 void append_calibration_menu_items(wxMenu* menu, MainFrame* frame, bool native_menubar)
 {
     const auto  can_run = [frame]() { return frame->plater()->is_view3D_shown(); };
     wxMenu*     target  = menu;
     std::string submenu_label;
+    std::string menu_group;
+    bool        has_menu_item = false;
     for (const CalibrationEntryHandle& entry : calibration_registry().entries()) {
         // Hosted printer wizards are CalibrationPanel pages, never menu items.
         if (entry->hosted_page.has_value())
@@ -3235,7 +3249,7 @@ void append_calibration_menu_items(wxMenu* menu, MainFrame* frame, bool native_m
         if (!entry->submenu.empty()) {
             if (submenu_label != entry->submenu) {
                 wxMenu* submenu = new wxMenu();
-                menu->AppendSubMenu(submenu, _L(entry->submenu));
+                menu->AppendSubMenu(submenu, calibration_menu_text(*entry, entry->submenu));
                 target        = submenu;
                 submenu_label = entry->submenu;
             }
@@ -3244,12 +3258,18 @@ void append_calibration_menu_items(wxMenu* menu, MainFrame* frame, bool native_m
             submenu_label.clear();
         }
 
+        if (has_menu_item && target == menu && entry->menu_group != menu_group)
+            menu->AppendSeparator();
+
         const std::string& tooltip =
             (native_menubar && !entry->menubar_tooltip.empty()) ? entry->menubar_tooltip : entry->tooltip;
         const std::string& shown_tooltip = tooltip.empty() ? entry->menu_label : tooltip;
         append_menu_item(
-            target, wxID_ANY, _L(entry->menu_label), _L(shown_tooltip),
+            target, wxID_ANY, calibration_menu_text(*entry, entry->menu_label),
+            calibration_menu_text(*entry, shown_tooltip),
             [frame, id = entry->id](wxCommandEvent&) { frame->run_calibration(id); }, "", nullptr, can_run, frame);
+        menu_group    = entry->menu_group;
+        has_menu_item = true;
     }
 
     append_menu_item(
