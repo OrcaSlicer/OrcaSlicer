@@ -25368,10 +25368,14 @@ bool Plater::confirm_incompatible_sync(const wxString& title, bool printer_sync)
         return *switched;
     // No switch was planned. A printer of another agent whose model cannot be found is not synced best effort.
     if (sync_model_unfound(compat, /*switch_planned=*/false)) {
-        // TRN Shown before syncing from a printer found through another printer connection than the printer preset's, which reports no model or one no printer profile knows. %1% is the printer's name.
-        MessageDialog dlg(this, format_wxstr(_L("%1% does not report its model, so the printer preset cannot be matched to it. Select the printer preset for %1% yourself, then sync again."),
-                                             from_u8(obj->get_dev_name())),
-                          title, wxOK | wxFORWARD | wxICON_WARNING, _L("Device Page"));
+        const wxString name    = from_u8(obj->get_dev_name());
+        const wxString message = compat.unidentified_model ?
+            // TRN Shown before syncing from a printer found through another printer connection than the printer preset's, which reports no model. %1% is the printer's name.
+            format_wxstr(_L("%1% does not report its model, so the printer preset cannot be matched to it. Select the printer preset for %1% yourself, then sync again."), name) :
+            // TRN Shown before syncing from a printer found through another printer connection than the printer preset's, which reports a model no printer profile knows. %1% is the printer's name, %2% the model id it reports, such as N7.
+            format_wxstr(_L("%1% reports itself as %2%, which no installed printer preset is for, so the printer preset cannot be matched to it. Select the printer preset for %1% yourself, then sync again."),
+                         name, from_u8(inputs.printer_model_id));
+        MessageDialog dlg(this, message, title, wxOK | wxFORWARD | wxICON_WARNING, _L("Device Page"));
         // wxOK with wxFORWARD shows Later, as wxID_CANCEL.
         dlg.SetButtonLabel(wxID_CANCEL, _L("OK"));
         if (dlg.ShowModal() == wxFORWARD)

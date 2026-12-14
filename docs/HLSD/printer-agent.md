@@ -205,9 +205,9 @@ question is open; the consent then covers it.
 
 A printer of another agent than the preset's whose model cannot be found (`sync_model_unfound()` in
 `DevSyncSwitch.h`): it reports no model, or one no installed profile knows and no switch could be
-planned for, is not synced best effort. A message says the printer does not report its model, so the
-preset cannot be matched to it, and asks the user to select its preset and sync again, with Go to
-Device Page and OK; nothing syncs. This is the agent rule of `print_blocked()`, so a printer the sync
+planned for, is not synced best effort. A message says the printer does not report its model, or names
+the model it reports that no installed preset is for, so the preset cannot be matched to it, and asks the
+user to select its preset and sync again, with Go to Device Page and OK; nothing syncs. This is the agent rule of `print_blocked()`, so a printer the sync
 cannot match is the one Print and Send block.
 
 Any other difference gets the best-effort question, which lists each difference and has Yes, No and
