@@ -17898,7 +17898,7 @@ msgstr "Flödesförhållande för små perimetrar"
 
 # AI Translated
 msgid "This factor affects the amount of material for small perimeters identified by the small perimeters threshold. It multiplies the inner or outer wall flow ratio and does not affect supports, overhangs or bridges. A threshold of zero disables this adjustment. This factor does not change the speed or threshold for small support perimeters."
-msgstr "Den här faktorn justerar materialmängden för perimetrar som klassas som små enligt tröskeln för små perimetrar. Den multiplicerar flödesförhållandet för den inre eller yttre väggen och påverkar inte stöd, överhäng eller broar. Ett tröskelvärde på noll stänger av justeringen. Den här faktorn ändrar varken hastigheten eller tröskeln för små supportperimetrar."
+msgstr "Den här faktorn justerar materialmängden för perimetrar som klassas som små enligt tröskeln för små perimetrar. Den multiplicerar flödesförhållandet för den inre eller yttre väggen och påverkar inte support, överhäng eller bridge. Ett tröskelvärde på noll stänger av justeringen. Den här faktorn ändrar varken hastigheten eller tröskeln för små supportperimetrar."
 
 # AI Translated
 msgid "Support flow ratio"

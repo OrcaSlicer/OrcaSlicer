@@ -15602,7 +15602,7 @@ msgstr "Taxa de fluxo de pequenos perímetros"
 
 # AI Translated
 msgid "This factor affects the amount of material for small perimeters identified by the small perimeters threshold. It multiplies the inner or outer wall flow ratio and does not affect supports, overhangs or bridges. A threshold of zero disables this adjustment. This factor does not change the speed or threshold for small support perimeters."
-msgstr "Este fator ajusta a quantidade de material dos perímetros classificados como pequenos de acordo com o limiar de pequenos perímetros. Ele multiplica a taxa de fluxo da parede interna ou externa e não afeta suportes, balanços ou pontes. Um limiar igual a zero desativa esse ajuste. Este fator não altera a velocidade nem o limiar dos pequenos perímetros de suporte."
+msgstr "Este fator ajusta a quantidade de material dos perímetros classificados como pequenos de acordo com o limiar de pequenos perímetros. Ele multiplica a taxa de fluxo da parede interna ou externa e não afeta suportes, saliências ou pontes. Um limiar igual a zero desativa esse ajuste. Este fator não altera a velocidade nem o limiar dos pequenos perímetros de suporte."
 
 msgid "Support flow ratio"
 msgstr "Taxa de fluxo em suporte"

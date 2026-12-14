@@ -16731,7 +16731,7 @@ msgstr "Relació de flux dels perímetres petits"
 
 # AI Translated
 msgid "This factor affects the amount of material for small perimeters identified by the small perimeters threshold. It multiplies the inner or outer wall flow ratio and does not affect supports, overhangs or bridges. A threshold of zero disables this adjustment. This factor does not change the speed or threshold for small support perimeters."
-msgstr "Aquest factor ajusta la quantitat de material dels perímetres que el llindar de perímetres petits identifica com a petits. Multiplica la relació de flux de la paret interior o exterior i no afecta els suports, els voladissos ni els ponts. Un llindar de zero desactiva aquest ajust. Aquest factor no modifica la velocitat ni el llindar dels petits perímetres de suport."
+msgstr "Aquest factor ajusta la quantitat de material dels perímetres que el llindar de perímetres petits identifica com a petits. Multiplica la relació de flux del perímetre interior o exterior i no afecta els suports, els voladissos ni els ponts. Un llindar de zero desactiva aquest ajust. Aquest factor no modifica la velocitat ni el llindar dels petits perímetres de suport."
 
 # AI Translated
 msgid "Support flow ratio"

@@ -16773,7 +16773,7 @@ msgstr "Poměr průtoku pro malé obvody"
 
 # AI Translated
 msgid "This factor affects the amount of material for small perimeters identified by the small perimeters threshold. It multiplies the inner or outer wall flow ratio and does not affect supports, overhangs or bridges. A threshold of zero disables this adjustment. This factor does not change the speed or threshold for small support perimeters."
-msgstr "Tento koeficient upravuje množství materiálu pro obvody určené prahem malých obvodů. Násobí poměr průtoku vnitřní nebo vnější stěny a neovlivňuje podpěry, převisy ani mosty. Nulový práh tuto úpravu vypne. Tento koeficient nemění rychlost ani práh malých obvodů podpor."
+msgstr "Tento koeficient upravuje množství materiálu pro obvody určené prahem malých obvodů. Násobí poměr průtoku vnitřní nebo vnější stěny a neovlivňuje podpory, převisy ani můstky. Nulový práh tuto úpravu vypne. Tento koeficient nemění rychlost ani práh malých obvodů podpor."
 
 msgid "Support flow ratio"
 msgstr "Poměr průtoku podpěr"

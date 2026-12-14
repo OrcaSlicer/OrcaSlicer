@@ -16458,11 +16458,11 @@ msgstr ""
 
 # AI Translated
 msgid "Small perimeters flow ratio"
-msgstr "Flussverhältnis für kleine Strukturen"
+msgstr "Flussverhältnis für kleine Umfänge"
 
 # AI Translated
 msgid "This factor affects the amount of material for small perimeters identified by the small perimeters threshold. It multiplies the inner or outer wall flow ratio and does not affect supports, overhangs or bridges. A threshold of zero disables this adjustment. This factor does not change the speed or threshold for small support perimeters."
-msgstr "Dieser Faktor regelt die Materialmenge für Konturen, die anhand der Schwelle für kleine Strukturen als klein gelten. Er multipliziert das Flussverhältnis der Innen- oder Außenwand und hat keinen Einfluss auf Stützen, Überhänge oder Brücken. Ein Schwellenwert von null deaktiviert diese Anpassung. Dieser Faktor ändert weder die Geschwindigkeit noch den Schwellenwert für feine Strukturen der Stützen."
+msgstr "Dieser Faktor regelt die Materialmenge für kleine Umfänge. Welche Umfänge als klein gelten, legt die Einstellung „Schwelle für kleine Strukturen“ fest. Er multipliziert das Flussverhältnis der inneren Wand oder der Außenwand und hat keinen Einfluss auf Stützen, Überhänge oder Brücken. Ein Schwellenwert von null deaktiviert diese Anpassung. Dieser Faktor ändert weder die Geschwindigkeit noch den Schwellenwert für feine Strukturen der Stützen."
 
 msgid "Support flow ratio"
 msgstr "Support Durchflußrate"
