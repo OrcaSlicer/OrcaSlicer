@@ -1313,19 +1313,21 @@ un_silent_elevate:
   ; kept in it.
   StrCpy $2 "$EXEPATH"
   StrCpy $3 "/S _?=$INSTDIR"
-  un.System::Call '*(i 60, i 0x440, p $HWNDPARENT, t "runas", t r2, t r3, p 0, i 1, p 0, p 0, p 0, p 0, p 0, p 0, p 0) p .r1'
-  un.System::Call 'shell32::ShellExecuteExW(p r1) i .r0'
+  ; No un. prefix on the plug-in: the un. name of this function picks the
+  ; uninstaller's copy, and the compiler inserts un.Initialize_____Plugins.
+  System::Call '*(i 60, i 0x440, p $HWNDPARENT, t "runas", t r2, t r3, p 0, i 1, p 0, p 0, p 0, p 0, p 0, p 0, p 0) p .r1'
+  System::Call 'shell32::ShellExecuteExW(p r1) i .r0'
   StrCmp $0 "0" un_silent_declined_free
   ; hProcess is the 15th field.
-  un.System::Call '*$1(i, i, i, i, i, i, i, i, i, i, i, i, i, i, p .r4)'
-  un.System::Free $1
+  System::Call '*$1(i, i, i, i, i, i, i, i, i, i, i, i, i, i, p .r4)'
+  System::Free $1
   StrCmp $4 "0" un_silent_lost
   HideWindow
-  un.System::Call 'kernel32::WaitForSingleObject(p r4, i -1) i .r5'
+  System::Call 'kernel32::WaitForSingleObject(p r4, i -1) i .r5'
   StrCmp $5 "0" 0 un_silent_lost_close
   StrCpy $6 1
-  un.System::Call 'kernel32::GetExitCodeProcess(p r4, *i .r6)'
-  un.System::Call 'kernel32::CloseHandle(p r4)'
+  System::Call 'kernel32::GetExitCodeProcess(p r4, *i .r6)'
+  System::Call 'kernel32::CloseHandle(p r4)'
   ; -1 means "no level set" to SetErrorLevel, so a killed copy would read as 0.
   StrCmp $6 "-1" un_silent_killed
   Goto un_silent_exit
@@ -1336,13 +1338,13 @@ un_silent_exit:
   Quit
 
 un_silent_lost_close:
-  un.System::Call 'kernel32::CloseHandle(p r4)'
+  System::Call 'kernel32::CloseHandle(p r4)'
 un_silent_lost:
   SetErrorLevel 1
   Quit
 
 un_silent_declined_free:
-  un.System::Free $1
+  System::Free $1
 un_silent_declined:
   ; A declined prompt changed nothing.
   SetErrorLevel 1
