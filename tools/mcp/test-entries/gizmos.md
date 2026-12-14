@@ -307,6 +307,10 @@ the camera at `iso` and fitted to it.
 | 2 | `select_source_volume`, a click at `{object: 0, part: 0, spot: "front"}`, `select_tool_volume`, a click at `{object: 0, part: 1, spot: "top"}`, then `{imgui_name: "btn"}`, then idle | one part, type part, its name ending ` - union`, `mesh_volume` 8875 to 1 | the object's `bbox` is as after 0, to 0.01: the union stays where the parts are, and mcut nudges the tool by up to 1e-4 of its size when the parts are not in general position, as these two are, here by about 0.001 mm in z; `gizmo()` none: with one part left the gizmo can no longer be open (`GLGizmoMeshBoolean::on_is_activable` asks for two), and the manager closes it (`GLGizmosManager::refresh_on_off_state`) |
 | 3 | `undo` | as after 0 | the `bbox` as after 0 |
 | 4 | `redo` | as after 2 | |
+| 5 | a new project, then the same cube and part again, selected, the camera at `iso` | as after 0 | the `bbox` as after 0 |
+| 6 | Mesh Boolean opened, `{imgui: "Intersection", index: 0}` clicked, "Delete input" left off, the source and the tool picked as in 2, then `{imgui_name: "btn"}`, then idle | part 0 type part, its name ending ` - intersection`, `mesh_volume` 125 to 1 · part 1 the tool as it was, 1000 | the object's `bbox` is x 105–115, y 105–115, z 0–10, to 0.01: the intersection and its tool are left 15 mm above the bed, and the object is put back on it, since it was not sinking before (`ensure_on_bed` in `GLGizmoMeshBoolean::generate_new_volume`); `gizmo()` MeshBoolean: two parts are left, so it stays open |
+| 7 | `undo` | as after 0 | the `bbox` as after 0 |
+| 8 | `redo` | as after 6 | |
 
 **Scenario: brim ears**
 

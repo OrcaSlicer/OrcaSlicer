@@ -900,6 +900,30 @@ class GizmosTest:
         self.redo()
         state(f"{s} 4", *after2)
 
+        # A result left off the bed: the intersection keeps its tool, and both are 15 mm up
+        self.start(f"{s} 5")
+        self.cube([100, 100])
+        self.run("part_add", object=0, type="part", shape="cube", size=[10, 10, 10], position=[110, 110, 20])
+        self.run("object_select", objects=[0])
+        self.camera("iso")
+        state(f"{s} 5", *after0)
+        self.open(f"{s} 6", "MeshBoolean")
+        self.press({"imgui": "Intersection", "index": 0})
+        self.press({"imgui_name": "select_source_volume"})
+        self.click({"object": 0, "part": 0, "spot": "front"})
+        self.press({"imgui_name": "select_tool_volume"})
+        self.click({"object": 0, "part": 1, "spot": "top"})
+        self.press({"imgui_name": "btn"})
+        self.idle()
+        after6 = ([("part", 125, " - intersection"), ("part", 1000, None)], [105, 105, 0], [115, 115, 10], 0.01)
+        state(f"{s} 6: the object is put back on the bed", *after6)
+        self.t.equal(f"{s} 6: with two parts left the gizmo stays open", self.gizmo(),
+                     {"name": "MeshBoolean", "canvas": "3d"})
+        self.undo()
+        state(f"{s} 7", *after0)
+        self.redo()
+        state(f"{s} 8", *after6)
+
     def brim_ears(self):
         s = "brim ears"
         self.start(s)
