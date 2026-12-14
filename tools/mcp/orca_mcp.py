@@ -277,7 +277,7 @@ def find_binary(explicit):
         for tree in [os.path.join("build", a) for a in arches] + ["build"]:
             for bundle in (os.path.join("src", "Release", "OrcaSlicer.app"), os.path.join("OrcaSlicer", "OrcaSlicer.app")):
                 candidates.append(os.path.join(repo, tree, bundle, "Contents", "MacOS", "OrcaSlicer"))
-    # build_win.bat names a clang-cl tree build-clang.
+    # build_win.ps1 names a clang-cl tree build-clang.
     candidates += [os.path.join(repo, tree, "src", "Release", "orca-slicer" + exe) for tree in ("build", "build-clang")]
     candidates += [os.path.join(repo, "build", "package", "bin", "orca-slicer"),
                    shutil.which("orca-slicer") or ""]
