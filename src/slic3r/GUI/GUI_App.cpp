@@ -6991,34 +6991,36 @@ void collect_imported_dlls(const fs::path& binary, const fs::path& exe_dir, std:
     HMODULE module = ::LoadLibraryExW(binary.c_str(), nullptr, LOAD_LIBRARY_AS_IMAGE_RESOURCE);
     if (module == nullptr)
         return;
-    struct FreeModule
+    // Not `FreeModule`: winbase.h defines that as a macro for FreeLibrary.
+    struct FreeModuleHandle
     {
         HMODULE module;
-        ~FreeModule() { ::FreeLibrary(module); }
+        ~FreeModuleHandle() { ::FreeLibrary(module); }
     } free_module{ module };
 
-    const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(module);
+    // A handle from LOAD_LIBRARY_AS_IMAGE_RESOURCE is the image base with the low bits set
+    // (LDR_IS_IMAGEMAPPING) unless the module is loaded already, so the headers are read at
+    // the address those bits are cleared from. FreeLibrary takes the handle as it came.
+    const auto* base = reinterpret_cast<const char*>(reinterpret_cast<std::uintptr_t>(module) & ~std::uintptr_t(3));
+
+    const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
     if (dos->e_magic != IMAGE_DOS_SIGNATURE)
         return;
-    const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS*>(reinterpret_cast<const char*>(module) + dos->e_lfanew);
+    const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS*>(base + dos->e_lfanew);
     if (nt->Signature != IMAGE_NT_SIGNATURE)
         return;
 
-    auto name_at = [module](DWORD rva) -> std::string {
-        return rva == 0 ? std::string() : std::string(reinterpret_cast<const char*>(module) + rva);
-    };
+    auto name_at = [base](DWORD rva) -> std::string { return rva == 0 ? std::string() : std::string(base + rva); };
     std::vector<std::string> imported;
     const auto&              import_dir = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];
     if (import_dir.VirtualAddress != 0 && import_dir.Size >= sizeof(IMAGE_IMPORT_DESCRIPTOR)) {
-        const auto* descriptor = reinterpret_cast<const IMAGE_IMPORT_DESCRIPTOR*>(
-            reinterpret_cast<const char*>(module) + import_dir.VirtualAddress);
+        const auto* descriptor = reinterpret_cast<const IMAGE_IMPORT_DESCRIPTOR*>(base + import_dir.VirtualAddress);
         for (; descriptor->Name != 0; ++descriptor)
             imported.push_back(name_at(descriptor->Name));
     }
     const auto& delay_dir = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_DELAY_IMPORT];
     if (delay_dir.VirtualAddress != 0 && delay_dir.Size >= sizeof(IMAGE_DELAYLOAD_DESCRIPTOR)) {
-        const auto* descriptor = reinterpret_cast<const IMAGE_DELAYLOAD_DESCRIPTOR*>(
-            reinterpret_cast<const char*>(module) + delay_dir.VirtualAddress);
+        const auto* descriptor = reinterpret_cast<const IMAGE_DELAYLOAD_DESCRIPTOR*>(base + delay_dir.VirtualAddress);
         for (; descriptor->DllNameRVA != 0; ++descriptor)
             // The descriptor is RVA-based in every image built here, as IatHook assumes.
             imported.push_back(name_at(descriptor->DllNameRVA));
@@ -7111,11 +7113,15 @@ std::string extract_updater_helper_from(const fs::path& exe_dir, const fs::path&
 
             std::vector<fs::path> libraries;
             if (!imported.empty()) {
+                BOOST_LOG_TRIVIAL(info) << "The updater helper needs " << imported.size() << " of the libraries beside "
+                                        << exe_dir.string();
                 for (const std::string& name : imported)
                     libraries.push_back(exe_dir / name);
             } else {
-                // The import tables could not be read: copy all of them, as before, rather
-                // than leave the helper without a library.
+                // The import tables could not be read, or name nothing here: copy all of the
+                // DLLs, as before, rather than leave the helper without a library.
+                BOOST_LOG_TRIVIAL(warning) << "Found no library the updater helper imports beside " << exe_dir.string()
+                                           << "; copying every DLL there";
                 boost::system::error_code iter_ec;
                 for (fs::directory_iterator it(exe_dir, iter_ec), end; !iter_ec && it != end; it.increment(iter_ec)) {
                     const fs::path file = it->path();
