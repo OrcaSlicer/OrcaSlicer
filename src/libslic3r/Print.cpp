@@ -2523,6 +2523,15 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
         }
     }
 
+    // Only the Type 1 tower prints the wall the nozzle wipes on after each smooth timelapse frame. Bambu Lab
+    // printers always use it; other printers choose it with wipe_tower_type.
+    if (m_config.timelapse_type == TimelapseType::tlSmooth && this->wipe_tower_type() == WipeTowerType::Type2) {
+        StringObjectException err;
+        err.string  = L("Smooth timelapse needs the Type 1 wipe tower: set the printer's \"Wipe tower type\" to Type 1, or set \"Timelapse\" to Traditional.");
+        err.opt_key = "wipe_tower_type";
+        return err;
+    }
+
     if (m_config.print_sequence == PrintSequence::ByObject && (m_objects.size() > 1 || m_objects[0]->instances().size() > 1)) {
         if (m_config.timelapse_type == TimelapseType::tlSmooth)
             return {L("Smooth mode of timelapse is not supported when \"by object\" sequence is enabled.")};
