@@ -1322,6 +1322,8 @@ public:
     // Where the 3D navigator and the round canvas buttons are, so an overlay can keep clear of them: the corner, the
     // width of the pair (0 when the corner is the other one), and the height of the navigator itself.
     bool  navigator_right() const;
+    // The corner preference is the Design tab's: Prepare and Preview stay bottom left, clear of the layer slider.
+    static bool navigator_corner_right(bool design_canvas, const std::string& corner);
     float navigator_width() const;
     // A canvas whose left edge is covered by a panel (Design) tells the navigator how far in its left corners start.
     void  set_navigator_left_inset(float px) { m_navigator_left_inset = px; }

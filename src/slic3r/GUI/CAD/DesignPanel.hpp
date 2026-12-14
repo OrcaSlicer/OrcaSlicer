@@ -762,6 +762,7 @@ private:
     void build_toolbox();
     void update_toolbox();
     wxSizer*  m_tb_doc{nullptr};      // toolbar document/view actions (new, commit, export, section, place)
+    std::vector<DesignTopBar::Doc> m_doc_actions;   // new, the imports, export: the wx row's and the top bar's
     // The tool cards that are tables, by the (empty) sizer that places each in the card stack.
     std::vector<std::unique_ptr<CardModel>> m_card_models;   // the tool cards, in the order the sidebar draws them
     std::vector<std::unique_ptr<CardModel>> m_list_cards;    // the feature tree, the bodies and the variables

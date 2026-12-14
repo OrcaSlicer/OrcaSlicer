@@ -1660,26 +1660,26 @@ DesignPanel::DesignPanel(wxWindow* parent)
         auto add_doc = [this](ScalableButton* b) {
             m_tb_doc->Add(b, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 4); };
 
-        auto* b_new = doc_btn("design_new", _L("New Design — clear the feature tree"));
-        b_new->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { on_new_design(); });
-        add_doc(b_new);
-        // Import CAD — a STEP, or any native CAD file cadmpeg can convert to one, comes in as a whole editable
-        // B-rep body, not a profile. The tooltip says up front whether the converter is installed.
-        auto* b_step = doc_btn("design_step", cadmpeg_executable().empty()
-            ? _L("Import CAD: STEP as an editable B-rep solid (SolidWorks, Fusion, Inventor, CATIA, FreeCAD, Rhino, IGES need the cadmpeg tool: not found)")
-            : _L("Import CAD: STEP, SolidWorks, Fusion, Inventor, CATIA, FreeCAD, Rhino or IGES file as an editable B-rep solid"));
-        b_step->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { on_import_step(); });
+        // The document actions, one list for this row and for the canvas top bar that stands in for it.
+        // Import CAD: a STEP, or any native CAD file cadmpeg can convert to one, comes in as a whole editable
+        // B-rep body, not a profile. Its tooltip says up front whether the converter is installed. Import mesh
+        // ends in the same kind of body, rebuilt from triangles first (GeometryEngine::mesh_to_brep).
+        m_doc_actions = {
+            {"design_new", _u8L("New Design — clear the feature tree"), [this] { on_new_design(); }},
+            {"design_step", std::string((cadmpeg_executable().empty()
+                ? _L("Import CAD: STEP as an editable B-rep solid (SolidWorks, Fusion, Inventor, CATIA, FreeCAD, Rhino, IGES need the cadmpeg tool: not found)")
+                : _L("Import CAD: STEP, SolidWorks, Fusion, Inventor, CATIA, FreeCAD, Rhino or IGES file as an editable B-rep solid")).ToUTF8().data()),
+             [this] { on_import_step(); }},
+            {"design_import_mesh", _u8L("Import mesh (STL/OBJ) as an editable B-rep solid"), [this] { on_import_mesh(); }},
+            {"design_export", _u8L("Export STEP…"), [this] { on_export_step(); }},
+        };
+        for (const DesignTopBar::Doc& d : m_doc_actions) {
+            auto* b = doc_btn(d.icon.c_str(), wxString::FromUTF8(d.tip));
+            b->Bind(wxEVT_BUTTON, [run = d.run](wxCommandEvent&) { run(); });
+            add_doc(b);
+        }
         m_keys_feature[SHIFT('I')] = [this] { on_import_step(); };
-        add_doc(b_step);
-        // Import mesh — same destination as STEP (an editable B-rep body), but the geometry has
-        // to be reconstructed from triangles first (GeometryEngine::mesh_to_brep).
-        auto* b_mesh = doc_btn("design_import_mesh", _L("Import mesh (STL/OBJ) as an editable B-rep solid"));
-        b_mesh->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { on_import_mesh(); });
         m_keys_feature[SHIFT('M')] = [this] { on_import_mesh(); };
-        add_doc(b_mesh);
-        auto* b_export = doc_btn("design_export", _L("Export STEP…"));
-        b_export->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { on_export_step(); });
-        add_doc(b_export);
         // Sketch leads the feature group. Momentary like the imports: start_sketch() may only ask
         // for a plane, or refuse, and a teal active-tool state would outlive either.
         auto* b_sketch = doc_btn("design_new_sketch", _L("Create a new sketch"));
@@ -13394,11 +13394,9 @@ void DesignPanel::set_imgui_topbar(bool on)
     // ImGui only EMITS: every action runs on the next turn of the event loop, outside the frame, through the handlers the wx
     // buttons call.
     auto later = [this](std::function<void()> f) { return [this, f = std::move(f)] { CallAfter(f); }; };
-    b.docs.clear();
-    b.docs.push_back({"design_new",         _u8L("New Design — clear the feature tree"),                          later([this] { on_new_design(); })});
-    b.docs.push_back({"design_step",        _u8L("Import CAD (STEP, SolidWorks, Fusion, ... as an editable B-rep solid)"),                            later([this] { on_import_step(); })});
-    b.docs.push_back({"design_import_mesh", _u8L("Import mesh (STL/OBJ) as an editable B-rep solid"),              later([this] { on_import_mesh(); })});
-    b.docs.push_back({"design_export",      _u8L("Export STEP…"),                                                  later([this] { on_export_step(); })});
+    b.docs = m_doc_actions;
+    for (DesignTopBar::Doc& d : b.docs)
+        d.run = later(d.run);
     // Undo / Redo (the same route as Ctrl+Z) and the grid snap toggle: the wx row that held the checkbox is hidden while this bar is
     // drawn, and the tab has no undo of its own.
     b.docs.push_back({"design_undo", _u8L("Undo (Ctrl+Z)"), later([this] { do_undo_redo(false); }), [this] { return menu_can_undo_redo(false); }});

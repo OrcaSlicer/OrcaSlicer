@@ -44,6 +44,7 @@
 #include "libslic3r/CAD/CadDocument.hpp"
 #include "slic3r/GUI/CAD/DesignRibbonTable.hpp"
 #include "slic3r/GUI/3DScene.hpp"
+#include "slic3r/GUI/GLCanvas3D.hpp"
 #include "slic3r/GUI/ImGuiWrapper.hpp"
 #include "slic3r/GUI/CAD/DesignCardModel.hpp"
 #include "slic3r/GUI/CAD/DesignSketchTool.hpp"
@@ -1071,4 +1072,12 @@ TEST_CASE("A card names its first required reference that is still missing", "[D
     CHECK(card.missing() == "Select the axis");
     has_axis = true;
     CHECK(card.missing().empty());
+}
+
+TEST_CASE("The navigator corner preference moves only the Design tab's cube", "[DesignSketchTool]")
+{
+    CHECK(GLCanvas3D::navigator_corner_right(true, "bottom_right"));
+    CHECK_FALSE(GLCanvas3D::navigator_corner_right(true, "bottom_left"));
+    // Prepare and Preview: the layer slider's buttons are in the bottom-right corner.
+    CHECK_FALSE(GLCanvas3D::navigator_corner_right(false, "bottom_right"));
 }
