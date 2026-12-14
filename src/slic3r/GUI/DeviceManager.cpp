@@ -7534,6 +7534,7 @@ void MachineObject::parse_new_info2(const json& info)
                     BOOST_LOG_TRIVIAL(warning) << "Printer identity: capabilities reported an unrecognized model: " << reported_model;
                 printer_type             = resolved_type;
                 printer_model_advertised = !resolved_type.empty();
+                reported_printer_model   = reported_model;
             }
         }
     }

@@ -755,6 +755,7 @@ TEST_CASE("A capability report advertises its printer model without capability f
     })"));
     CHECK(object.printer_type == "C11");
     CHECK(object.has_advertised_printer_model());
+    CHECK(object.reported_printer_model == "Bambu Lab P1P");
 
     // A later report of a different model replaces the earlier one.
     object.parse_new_info2(json::parse(R"({
@@ -782,6 +783,8 @@ TEST_CASE("An unrecognized capability model leaves the printer identity unknown"
     })"));
     CHECK(object.printer_type.empty());
     CHECK_FALSE(object.has_advertised_printer_model());
+    // The id is kept as the printer reported it, so the printer counts as an unknown model, not an unidentified one.
+    CHECK(object.reported_printer_model == "NewModel");
 }
 
 TEST_CASE("A missing or malformed capability model does not clear an advertised printer", "[DeviceManager][integration]")
