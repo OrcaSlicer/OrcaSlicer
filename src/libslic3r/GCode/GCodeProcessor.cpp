@@ -3213,6 +3213,7 @@ void GCodeProcessor::apply_config(const PrintConfig& config)
         m_nozzle_volume[idx] = config.nozzle_volume.values[idx];
 
     m_physical_extruder_map = config.physical_extruder_map.values;
+    m_is_imex = config.is_imex.value;
     // Multi-nozzle context state, consumed by the multi-nozzle time model and pre-heat injector.
     m_extruder_max_nozzle_count = config.extruder_max_nozzle_count.values;
 
@@ -3405,6 +3406,8 @@ void GCodeProcessor::apply_config(const DynamicPrintConfig& config)
     if (physical_extruder_map != nullptr) {
         m_physical_extruder_map = physical_extruder_map->values;
     }
+    if (const ConfigOptionBool* is_imex = config.option<ConfigOptionBool>("is_imex"); is_imex != nullptr)
+        m_is_imex = is_imex->value;
 
     // Multi-nozzle context state, consumed by the multi-nozzle time model and pre-heat injector.
     const ConfigOptionIntsNullable* extruder_max_nozzle_count = config.option<ConfigOptionIntsNullable>("extruder_max_nozzle_count");
@@ -3854,6 +3857,7 @@ void GCodeProcessor::reset()
     m_filament_id = std::vector<unsigned char>(MAXIMUM_EXTRUDER_NUMBER, static_cast<unsigned char>(-1));
     m_last_filament_id = std::vector<unsigned char>(MAXIMUM_EXTRUDER_NUMBER, static_cast<unsigned char>(-1));
     m_extruder_id = static_cast<unsigned char>(-1);
+    m_selected_tool = -1;
     // clear the multi-nozzle occupancy tracker between slices (the richer hotend-change model's only
     // mutable state). Inert for the single-nozzle fleet (never populated).
     m_nozzle_status_recorder = MultiNozzleUtils::NozzleStatusRecorder{};
@@ -3870,6 +3874,7 @@ void GCodeProcessor::reset()
     }
 
     m_physical_extruder_map.clear();
+    m_is_imex = false;
     m_extruder_max_nozzle_count = { 1 };
 
     // reset pre-heat / pre-cool injector estimator inputs to defaults. Repopulated by apply_config
@@ -6767,10 +6772,24 @@ void GCodeProcessor::process_M83(const GCodeReader::GCodeLine& line)
 
 void GCodeProcessor::process_M104(const GCodeReader::GCodeLine& line)
 {
-    int filament_id = get_filament_id();
     float new_temp;
     if (line.has_value('S', new_temp))
-        m_extruder_temps[filament_id] = new_temp;
+        set_nozzle_temperature(line, new_temp);
+}
+
+void GCodeProcessor::set_nozzle_temperature(const GCodeReader::GCodeLine& line, float temperature)
+{
+    const int filament_id = get_filament_id();
+    float     tool;
+    // Bambu firmware numbers its physical extruders and IDEX printers their heads, so T is not read there.
+    if (s_IsBBLPrinter || m_is_imex || !line.has_value('T', tool) ||
+        static_cast<int>(tool) == (m_selected_tool >= 0 ? m_selected_tool : filament_id)) {
+        m_extruder_temps[filament_id] = temperature;
+        return;
+    }
+    // Another tool: it heats the filament of the same number, if there is one.
+    if (tool >= 0.f && static_cast<size_t>(tool) < m_extruder_temps.size())
+        m_extruder_temps[static_cast<size_t>(tool)] = temperature;
 }
 
 void GCodeProcessor::process_VM104(const GCodeReader::GCodeLine& line)
@@ -6908,20 +6927,9 @@ void GCodeProcessor::process_M109(const GCodeReader::GCodeLine& line)
 {
     if (m_flavor == gcfKlipper)
         simulate_st_synchronize();
-    int filament_id = get_filament_id();
     float new_temp;
-    if (line.has_value('R', new_temp)) {
-        float val;
-        if (line.has_value('T', val)) {
-            size_t eid = static_cast<size_t>(val);
-            if (eid < m_extruder_temps.size())
-                m_extruder_temps[eid] = new_temp;
-        }
-        else
-            m_extruder_temps[filament_id] = new_temp;
-    }
-    else if (line.has_value('S', new_temp))
-        m_extruder_temps[filament_id] = new_temp;
+    if (line.has_value('R', new_temp) || line.has_value('S', new_temp))
+        set_nozzle_temperature(line, new_temp);
 }
 
 void GCodeProcessor::process_VM109(const GCodeReader::GCodeLine& line)
@@ -7374,6 +7382,7 @@ void GCodeProcessor::process_T(const std::string_view command, int nozzle_id)
                 BOOST_LOG_TRIVIAL(error) << "Invalid T command (" << command << ").";
         }
         else {
+            m_selected_tool = static_cast<int>(eid);
             if (eid >= m_result.filaments_count) {
                 BOOST_LOG_TRIVIAL(error) << "Invalid T command (" << command << ").";
                 return;
