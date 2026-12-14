@@ -85,6 +85,24 @@ TEST_CASE("an undo or redo while the group is open does not take steps from befo
     CHECK(doc.undo_depth() == before + 2);
 }
 
+TEST_CASE("an edit rolled back inside a group is not one of its steps", "[CadDocument][undo]")
+{
+    CadDocument doc = doc_with_history(2);
+    set_w(doc, "user");   // an edit of the user's own, before the turn
+    const size_t before = doc.undo_depth();
+
+    doc.begin_group();
+    set_w(doc, "refused");
+    REQUIRE(doc.rollback());   // a tool whose rebuild failed
+    set_w(doc, "turn");
+    CHECK(doc.end_group() == 1);
+    CHECK(doc.undo_depth() == before + 1);
+    REQUIRE(doc.undo());
+    CHECK(doc.variables.at("w") == "user");   // "Undo this turn" leaves the user's edit
+    REQUIRE(doc.undo());
+    CHECK(doc.variables.at("w") == "base");
+}
+
 TEST_CASE("an empty group leaves no step, an abandoned checkpoint is not counted, a nested group is one", "[CadDocument][undo]")
 {
     CadDocument  doc    = doc_with_history(2);
