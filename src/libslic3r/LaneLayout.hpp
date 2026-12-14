@@ -1,0 +1,78 @@
+#ifndef slic3r_LaneLayout_hpp_
+#define slic3r_LaneLayout_hpp_
+
+#include <cstddef>
+#include <functional>
+#include <optional>
+#include <vector>
+
+namespace Slic3r {
+
+class Print;
+class PrintConfig;
+
+// What a print flushes on a printer whose toolheads are fed from several lanes (lane_toolhead_map).
+struct LaneLayoutCost
+{
+    // Times a toolhead changes from one of its filaments to another.
+    int    lane_swaps{ 0 };
+    // mm of filament: the flush lengths the filament change G-code is given, added up.
+    double flushed_length{ 0. };
+};
+
+// The flush settings of a print, laid out as in its config.
+struct LaneFlushSettings
+{
+    size_t              filament_count{ 0 };
+    size_t              toolhead_count{ 0 };
+    std::vector<double> flush_volumes_matrix; // mm3, one filament x filament block per toolhead
+    std::vector<double> flush_multiplier;     // per toolhead
+    std::vector<double> grab_length;          // mm, per toolhead
+    std::vector<double> filament_diameter;    // mm, per filament
+};
+
+LaneFlushSettings lane_flush_settings(const PrintConfig &config);
+
+// Flush volume (mm3, multiplier applied) of a 0-based toolhead changing between two 0-based filaments.
+double lane_flush_volume(const LaneFlushSettings &settings, size_t toolhead, size_t from, size_t to);
+// The same when what the toolhead holds from before the print is unknown: the largest one from the
+// other filaments that feed it (toolhead_of_filament as below), 0 when there are none. Firmware
+// that tracks the loaded filament ignores the value when nothing is loaded.
+double lane_flush_volume_from_unknown_filament(const LaneFlushSettings &settings, const std::vector<int> &toolhead_of_filament, size_t toolhead, size_t to);
+
+// The cost of printing the 0-based filaments of filament_sequence in that order when filament f
+// feeds the 1-based toolhead toolhead_of_filament[f]. Follows the flush volume GCode::set_extruder
+// passes to the filament change G-code. A filament loaded by the start G-code is not known to it, so
+// the first tool of each toolhead is costed as unknown.
+LaneLayoutCost lane_layout_cost(const std::vector<unsigned int> &filament_sequence, const std::vector<int> &toolhead_of_filament,
+                                const LaneFlushSettings &settings);
+
+struct LaneLayoutAdvice
+{
+    LaneLayoutCost current;
+    LaneLayoutCost best;
+    // The 0-based lane to load each filament in for the best cost. Every filament keeps its own
+    // lane when no other layout flushes less.
+    std::vector<int> lane_of_filament;
+
+    bool moves_filaments() const;
+};
+
+// The 0-based filaments in print order when filament f feeds the 1-based toolhead toolhead_of_filament[f].
+// best_lane_layout() calls it concurrently from TBB threads.
+using FilamentSequenceOnToolheads = std::function<std::vector<unsigned int>(const std::vector<int> &toolhead_of_filament)>;
+
+// The layout of the filaments over the lanes that flushes least, among the layouts the lane counts
+// of the toolheads allow (lane_toolheads: the parsed lane_toolhead_map). A filament's flush volumes
+// stay with the filament. The layout that moves the fewest filaments wins a tie. With too many layouts
+// to try them all, the current layout is improved step by step instead, which may miss the best one.
+// Nothing without lanes or when a printed filament has no lane.
+std::optional<LaneLayoutAdvice> best_lane_layout(const FilamentSequenceOnToolheads &filament_sequence_on, const std::vector<int> &lane_toolheads,
+                                                 const LaneFlushSettings &settings);
+
+// best_lane_layout() for a sliced print. Nothing without a lane_toolhead_map or when printing by object.
+std::optional<LaneLayoutAdvice> lane_layout_advice(const Print &print);
+
+} // namespace Slic3r
+
+#endif // slic3r_LaneLayout_hpp_

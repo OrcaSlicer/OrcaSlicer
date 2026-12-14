@@ -203,6 +203,8 @@ enum class NotificationType
     // One aggregate notice that installed OrcaCloud plugins have updates. "More" opens the
     // Plugins dialog, where the updates can be installed.
     OrcaCloudPluginUpdateAvailable,
+    // The lanes of a multi-toolhead printer could be loaded so that the sliced plate flushes less.
+    LaneLayoutAdvice,
     NotificationTypeCount
 
 };

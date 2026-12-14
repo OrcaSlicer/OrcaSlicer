@@ -3975,6 +3975,7 @@ void Print::process(long long *time_cost_with_cache, bool use_cache)
 
         m_wipe_tower_data.clear();
         m_tool_ordering.clear();
+        m_lane_layout_advice.reset();
         // Orca: _make_wipe_tower() sets it up only for a tower it generates, so none is left from an earlier
         // slicing of the plate, nor uninitialized when the plate turns out to change no filament.
         m_fake_wipe_tower = FakeWipeTower();
@@ -3992,6 +3993,7 @@ void Print::process(long long *time_cost_with_cache, bool use_cache)
                 throw Slic3r::SlicingError(L("The print is empty. The model is not printable with current print settings."));
 
         }
+        m_lane_layout_advice = Slic3r::lane_layout_advice(*this);
         this->set_done(psWipeTower);
         if (m_pipeline_plugin_active) run_pipeline_hook(SlicingPipelineStepPlugin::psWipeTower, nullptr);
     }

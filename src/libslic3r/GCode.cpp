@@ -27,6 +27,7 @@
 #include "PrintBase.hpp"
 #include "ConnectedBodies.hpp"
 #include "PrintConfig.hpp"
+#include "LaneLayout.hpp"
 #include "enum_bitmask.hpp"
 #include "libslic3r.h"
 #include "I18N.hpp"
@@ -11409,24 +11410,12 @@ std::string GCode::set_extruder(unsigned int new_filament_id, double print_z, bo
     int old_filament_temp, old_filament_e_feedrate;
 
     float filament_area = float((M_PI / 4.f) * pow(m_config.filament_diameter.get_at(new_filament_id), 2));
-    // Flush volume for a toolhead whose filament from before the print is unknown: the largest one
-    // from the other filaments a lane toolhead map puts on it, 0 when there are none. Firmware
-    // that tracks the loaded filament ignores the value when nothing is loaded.
+    // Flush volume for a toolhead whose filament from before the print is unknown.
     auto flush_volume_from_unknown_filament = [&]() -> float {
-        const std::vector<int> filament_toolheads = active_lane_toolhead_map(m_config);
-        if (new_filament_id >= filament_toolheads.size())
+        const std::vector<int> lane_toolheads = active_lane_toolhead_map(m_config);
+        if (lane_toolheads.empty())
             return 0.f;
-        const std::vector<float> toolhead_flush_matrix(cast<float>(get_flush_volumes_matrix(m_config.flush_volumes_matrix.values, new_extruder_id, m_config.nozzle_diameter.values.size())));
-        const size_t filament_count = m_config.filament_colour.values.size();
-        float        volume         = 0.f;
-        for (size_t filament_id = 0; filament_id < std::min(filament_toolheads.size(), filament_count); ++filament_id) {
-            if (filament_id == new_filament_id || filament_toolheads[filament_id] != filament_toolheads[new_filament_id])
-                continue;
-            const size_t flush_idx = filament_id * filament_count + new_filament_id;
-            if (flush_idx < toolhead_flush_matrix.size())
-                volume = std::max(volume, toolhead_flush_matrix[flush_idx]);
-        }
-        return volume * float(m_config.flush_multiplier.get_at(new_extruder_id));
+        return float(lane_flush_volume_from_unknown_filament(lane_flush_settings(m_config), lane_toolheads, new_extruder_id, new_filament_id));
     };
 
     //BBS: add handling for filament change in start gcode

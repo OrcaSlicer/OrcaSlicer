@@ -7,7 +7,11 @@
 
 #include "libslic3r/Config.hpp"
 #include "libslic3r/CustomGCode.hpp"
+#include "libslic3r/GCode/ToolOrdering.hpp"
+#include "libslic3r/LaneLayout.hpp"
 #include "libslic3r/Model.hpp"
+#include "libslic3r/ObjectID.hpp"
+#include "libslic3r/Point.hpp"
 #include "libslic3r/Print.hpp"
 #include "libslic3r/PrintBase.hpp"
 #include "libslic3r/PrintConfig.hpp"
@@ -17,9 +21,10 @@
 #include "test_helpers.hpp"
 
 #include <algorithm>
-#include <cmath>
 #include <cstddef>
 #include <math.h>
+#include <numeric>
+#include <optional>
 #include <regex>
 #include <sstream>
 #include <string>
@@ -38,8 +43,9 @@ constexpr double filament_diameter_mm = 1.75;
 const char *const        two_lanes_on_toolhead_1 = "1,1,2,3,4";
 const std::vector<int>   two_lanes_on_toolhead_1_values{ 1, 1, 2, 3, 4 };
 
-// Flush volume (mm3) between two 0-based filaments in the block of a 0-based toolhead.
-// Every (toolhead, from, to) gives a different value, so a wrong pair or block shows up.
+// Flush volume (mm3) between two 0-based filaments in the block of a 0-based toolhead. With four
+// toolheads and five filaments every (toolhead, from, to) gives a different value, so a wrong pair or
+// block shows up.
 double flush_volume(int toolhead, int from, int to)
 {
     return from == to ? 0. : 100. + 40. * from + 3. * to + 7. * toolhead;
@@ -50,11 +56,11 @@ double filament_cross_section()
     return M_PI / 4. * filament_diameter_mm * filament_diameter_mm;
 }
 
-// A non-BBL printer with four toolheads and five filaments, no prime tower, whose change
+// A non-BBL printer with `toolheads` toolheads and `filaments` filaments, no prime tower, whose change
 // G-code hands the flush length to the firmware the way an AFC setup does.
-DynamicPrintConfig lane_printer_config(const std::string &lane_toolhead_map)
+DynamicPrintConfig lane_printer_config(const std::string &lane_toolhead_map, int toolheads = toolhead_count, int filaments = filament_count)
 {
-    DynamicPrintConfig config = multifilament_config(filament_count, {
+    DynamicPrintConfig config = multifilament_config(unsigned(filaments), {
         { "single_extruder_multi_material", "0" },
         { "enable_prime_tower",             "0" },
         { "ooze_prevention",                "0" },
@@ -63,24 +69,31 @@ DynamicPrintConfig lane_printer_config(const std::string &lane_toolhead_map)
         { "brim_type",                      "no_brim" },
         { "layer_change_gcode",             "G92 E0\n" }, // validate() wants the relative E reset
     });
-    config.set_deserialize_strict("nozzle_diameter", "0.4,0.4,0.4,0.4");
-    config.set_deserialize_strict("printer_extruder_id", "1,2,3,4");
-    config.set_deserialize_strict("printer_extruder_variant",
-        "Direct Drive Standard,Direct Drive Standard,Direct Drive Standard,Direct Drive Standard");
-    config.set_deserialize_strict("extruder_printable_height", "0,0,0,0");
+    std::string nozzle_diameters, extruder_ids, extruder_variants, printable_heights;
+    for (int toolhead = 0; toolhead < toolheads; ++toolhead) {
+        const std::string separator = toolhead == 0 ? "" : ",";
+        nozzle_diameters  += separator + "0.4";
+        extruder_ids      += separator + std::to_string(toolhead + 1);
+        extruder_variants += separator + "Direct Drive Standard";
+        printable_heights += separator + "0";
+    }
+    config.set_deserialize_strict("nozzle_diameter", nozzle_diameters);
+    config.set_deserialize_strict("printer_extruder_id", extruder_ids);
+    config.set_deserialize_strict("printer_extruder_variant", extruder_variants);
+    config.set_deserialize_strict("extruder_printable_height", printable_heights);
 
     // One filament x filament block per toolhead.
     std::vector<double> flush;
-    for (int toolhead = 0; toolhead < toolhead_count; ++toolhead)
-        for (int from = 0; from < filament_count; ++from)
-            for (int to = 0; to < filament_count; ++to)
+    for (int toolhead = 0; toolhead < toolheads; ++toolhead)
+        for (int from = 0; from < filaments; ++from)
+            for (int to = 0; to < filaments; ++to)
                 flush.push_back(flush_volume(toolhead, from, to));
     config.set_key_value("flush_volumes_matrix", new ConfigOptionFloats(flush));
-    config.set_key_value("flush_multiplier", new ConfigOptionFloats(toolhead_count, 1.));
-    config.set_key_value("flush_multiplier_fast", new ConfigOptionFloats(toolhead_count, 1.));
-    config.set_key_value("grab_length", new ConfigOptionFloats(toolhead_count, 0.));
+    config.set_key_value("flush_multiplier", new ConfigOptionFloats(size_t(toolheads), 1.));
+    config.set_key_value("flush_multiplier_fast", new ConfigOptionFloats(size_t(toolheads), 1.));
+    config.set_key_value("grab_length", new ConfigOptionFloats(size_t(toolheads), 0.));
 
-    config.set_key_value("filament_map", new ConfigOptionInts(filament_count, 1));
+    config.set_key_value("filament_map", new ConfigOptionInts(size_t(filaments), 1));
     config.set_key_value("change_filament_gcode", new ConfigOptionString("T[next_extruder] PURGE_LENGTH=[flush_length]\n"));
     config.set_key_value("lane_toolhead_map", new ConfigOptionString(lane_toolhead_map));
     return config;
@@ -142,6 +155,44 @@ std::vector<FilamentChange> filament_changes(const std::string &gcode)
     return changes;
 }
 
+// The rules a replay of filament changes went through.
+struct ReplayedChanges
+{
+    int first_uses_with_another_lane{ 0 };
+    int lane_swaps{ 0 };
+    int changes_to_a_loaded_toolhead{ 0 };
+};
+
+// Checks that each emitted change carries the flush length of its toolhead's block, from the filament the
+// toolhead printed last. Filament f feeds the 1-based toolhead toolhead_of[f].
+ReplayedChanges check_flush_lengths(const std::vector<FilamentChange> &emitted, const std::vector<int> &toolhead_of)
+{
+    // The filament each toolhead printed last (-1: not used yet).
+    std::vector<int> last_filament_in_toolhead(size_t(*std::max_element(toolhead_of.begin(), toolhead_of.end())), -1);
+    ReplayedChanges  replayed;
+    for (const FilamentChange &change : emitted) {
+        const int toolhead = toolhead_of[change.filament] - 1;
+        const int previous = last_filament_in_toolhead[toolhead];
+        double    volume   = 0.;
+        if (previous == -1) {
+            // Unknown what the toolhead holds: the largest flush from its other lanes.
+            for (int other = 0; other < int(toolhead_of.size()); ++other)
+                if (other != change.filament && toolhead_of[other] - 1 == toolhead)
+                    volume = std::max(volume, flush_volume(toolhead, other, change.filament));
+            if (volume > 0.)
+                ++replayed.first_uses_with_another_lane;
+        } else {
+            volume = flush_volume(toolhead, previous, change.filament);
+            ++(previous == change.filament ? replayed.changes_to_a_loaded_toolhead : replayed.lane_swaps);
+        }
+        INFO("change to filament " << change.filament + 1 << " on toolhead " << toolhead + 1 << ", toolhead last printed filament "
+                                   << previous + 1);
+        CHECK_THAT(change.flush_length, Catch::Matchers::WithinAbs(volume / filament_cross_section(), 0.05));
+        last_filament_in_toolhead[toolhead] = change.filament;
+    }
+    return replayed;
+}
+
 bool has_tool_count_warning(const std::vector<StringObjectException> &warnings)
 {
     return std::any_of(warnings.begin(), warnings.end(), [](const StringObjectException &warning) {
@@ -179,33 +230,11 @@ TEST_CASE("The flush length of a filament change is taken from the filament last
     selected_filaments.insert(selected_filaments.end(), changes.begin(), changes.end());
     REQUIRE(emitted_filaments == selected_filaments);
 
-    // Replay the changes with the filament each toolhead printed last (-1: not used yet).
-    std::vector<int> last_filament_in_toolhead(toolhead_count, -1);
-    int lane_swaps = 0, first_uses_with_another_lane = 0, changes_to_a_loaded_toolhead = 0;
-    for (const FilamentChange &change : emitted) {
-        const int toolhead = toolhead_of[change.filament] - 1;
-        const int previous = last_filament_in_toolhead[toolhead];
-        double    volume   = 0.;
-        if (previous == -1) {
-            // Unknown what the toolhead holds: the largest flush from its other lanes.
-            for (int other = 0; other < filament_count; ++other)
-                if (other != change.filament && toolhead_of[other] - 1 == toolhead)
-                    volume = std::max(volume, flush_volume(toolhead, other, change.filament));
-            if (volume > 0.)
-                ++first_uses_with_another_lane;
-        } else {
-            volume = flush_volume(toolhead, previous, change.filament);
-            ++(previous == change.filament ? changes_to_a_loaded_toolhead : lane_swaps);
-        }
-        INFO("change to filament " << change.filament + 1 << " on toolhead " << toolhead + 1 << ", toolhead last printed filament "
-                                   << previous + 1);
-        CHECK_THAT(change.flush_length, Catch::Matchers::WithinAbs(volume / filament_cross_section(), 0.05));
-        last_filament_in_toolhead[toolhead] = change.filament;
-    }
+    const ReplayedChanges replayed = check_flush_lengths(emitted, toolhead_of);
     // The sequence above must have exercised each rule.
-    CHECK(first_uses_with_another_lane == 1);
-    CHECK(lane_swaps == 3);
-    CHECK(changes_to_a_loaded_toolhead == 1);
+    CHECK(replayed.first_uses_with_another_lane == 1);
+    CHECK(replayed.lane_swaps == 3);
+    CHECK(replayed.changes_to_a_loaded_toolhead == 1);
 }
 
 TEST_CASE("The first tool of a print flushes for the other filament of its toolhead", "[lane_toolhead_map]")
@@ -353,4 +382,425 @@ TEST_CASE("Print::validate checks the lane toolhead map", "[lane_toolhead_map]")
         CHECK(err.string.empty());
         CHECK(has_tool_count_warning(warnings));
     }
+}
+
+namespace {
+
+struct FilamentBox
+{
+    int    filament; // 1-based
+    double height;   // mm
+};
+
+// 10 mm square boxes, each printed with its own filament, set up but not sliced.
+void init_boxes(Print &print, Model &model, const DynamicPrintConfig &config, const std::vector<FilamentBox> &boxes, bool arrange = true)
+{
+    std::vector<TriangleMesh> meshes;
+    std::vector<std::vector<ConfigBase::SetDeserializeItem>> overrides;
+    for (const FilamentBox &box : boxes) {
+        meshes.push_back(make_cube(10., 10., box.height));
+        overrides.push_back(object_on_filament(box.filament).front());
+        for (const char *key : { "outer_wall_filament_id", "inner_wall_filament_id", "sparse_infill_filament_id",
+                                 "internal_solid_filament_id", "top_surface_filament_id", "bottom_surface_filament_id" })
+            overrides.back().emplace_back(std::string(key), std::to_string(box.filament));
+    }
+    init_print(std::move(meshes), print, model, config, &overrides, arrange);
+}
+
+std::string slice_boxes(Print &print, Model &model, const DynamicPrintConfig &config, const std::vector<FilamentBox> &boxes)
+{
+    init_boxes(print, model, config, boxes);
+    return Slic3r::Test::gcode(print);
+}
+
+// Three boxes of different heights, each printed with one filament (1-based), so that the
+// filaments printed change from layer to layer.
+std::string slice_boxes_on_filaments(Print &print, Model &model, const DynamicPrintConfig &config, const std::vector<int> &filaments)
+{
+    const std::vector<double> heights{ 6., 4., 2. };
+    std::vector<FilamentBox>  boxes;
+    for (size_t i = 0; i < filaments.size(); ++i)
+        boxes.push_back({ filaments[i], heights[i] });
+    return slice_boxes(print, model, config, boxes);
+}
+
+double flushed_length(const std::vector<FilamentChange> &changes)
+{
+    return std::accumulate(changes.begin(), changes.end(), 0., [](double sum, const FilamentChange &change) { return sum + change.flush_length; });
+}
+
+std::vector<int> filaments_of(const std::vector<FilamentChange> &changes)
+{
+    std::vector<int> filaments;
+    for (const FilamentChange &change : changes)
+        filaments.push_back(change.filament);
+    return filaments;
+}
+
+} // namespace
+
+TEST_CASE("No lane layout advice without a lane toolhead map", "[lane_toolhead_map][lane_layout]")
+{
+    Print print;
+    Model model;
+    slice_boxes_on_filaments(print, model, lane_printer_config(""), { 1, 2, 3 });
+    CHECK_FALSE(print.lane_layout_advice());
+}
+
+namespace {
+
+// The 0-based filaments each layer prints, in the order the G-code generator was given them.
+std::vector<std::vector<unsigned int>> layer_filament_orders(const Print &print)
+{
+    std::vector<std::vector<unsigned int>> orders;
+    for (const LayerTools &layer : print.tool_ordering())
+        orders.push_back(layer.extruders);
+    return orders;
+}
+
+// The 0-based filaments the change G-code selects on each layer. The first selection of the print
+// counts to the first layer even when it comes before the layer change.
+std::vector<std::vector<int>> filament_selections_per_layer(const std::string &gcode)
+{
+    std::vector<std::vector<int>> layers;
+    std::vector<int>              before_first_layer;
+    std::istringstream            stream(gcode);
+    for (std::string line; std::getline(stream, line);) {
+        if (line.rfind(";LAYER_CHANGE", 0) == 0) {
+            layers.emplace_back(layers.empty() ? before_first_layer : std::vector<int>());
+            continue;
+        }
+        if (line.rfind('T', 0) != 0)
+            continue;
+        for (const FilamentChange &change : filament_changes(line))
+            (layers.empty() ? before_first_layer : layers.back()).push_back(change.filament);
+    }
+    return layers;
+}
+
+// The selections filament_selections_per_layer() reads when each layer prints its filaments in
+// the given order: a layer that starts with the filament already printing does not select it again.
+std::vector<std::vector<int>> selections_of(const std::vector<std::vector<unsigned int>> &orders)
+{
+    std::vector<std::vector<int>> selections;
+    int                           printing = -1;
+    for (const std::vector<unsigned int> &order : orders) {
+        std::vector<int> &layer = selections.emplace_back();
+        for (const unsigned int filament : order) {
+            if (int(filament) != printing)
+                layer.push_back(int(filament));
+            printing = int(filament);
+        }
+    }
+    return selections;
+}
+
+// The 0-based filaments, in ascending order, of the boxes that have a layer at print_z.
+std::vector<unsigned int> filaments_of_boxes_at(const Print &print, const Model &model, const std::vector<FilamentBox> &boxes, coordf_t print_z)
+{
+    std::vector<unsigned int> filaments;
+    for (const PrintObject *object : print.objects()) {
+        // The print holds its own copy of the model, whose objects keep their ids.
+        const auto box = size_t(std::find_if(model.objects.begin(), model.objects.end(),
+                                             [object](const ModelObject *model_object) { return model_object->id() == object->model_object()->id(); }) -
+                                model.objects.begin());
+        if (box < boxes.size() && object->get_layer_at_printz(print_z, EPSILON) != nullptr)
+            filaments.push_back(unsigned(boxes[box].filament - 1));
+    }
+    std::sort(filaments.begin(), filaments.end());
+    return filaments;
+}
+
+// Times a toolhead changes from one of its filaments to another when the 0-based filaments are
+// selected in this order and filament f feeds the 1-based toolhead toolhead_of[f].
+int lane_swaps_of(const std::vector<int> &filaments, const std::vector<int> &toolhead_of)
+{
+    std::vector<int> last_filament_of_toolhead(size_t(*std::max_element(toolhead_of.begin(), toolhead_of.end())), -1);
+    int              swaps = 0;
+    for (const int filament : filaments) {
+        int &last = last_filament_of_toolhead[size_t(toolhead_of[size_t(filament)] - 1)];
+        if (last != -1 && last != filament)
+            ++swaps;
+        last = filament;
+    }
+    return swaps;
+}
+
+// For each layer, the times the 1-based toolhead changes between its filaments while printing the
+// layer, starting from the filament it printed last on an earlier layer.
+std::vector<int> lane_swaps_per_layer(const std::vector<std::vector<unsigned int>> &orders, const std::vector<int> &toolhead_of, int toolhead)
+{
+    std::vector<int> swaps;
+    int              last = -1;
+    for (const std::vector<unsigned int> &order : orders) {
+        int &layer_swaps = swaps.emplace_back(0);
+        for (const unsigned int filament : order) {
+            if (toolhead_of[filament] != toolhead)
+                continue;
+            if (last != -1 && last != int(filament))
+                ++layer_swaps;
+            last = int(filament);
+        }
+    }
+    return swaps;
+}
+
+bool prints_filaments(const std::vector<unsigned int> &order, unsigned int first, unsigned int second)
+{
+    return std::find(order.begin(), order.end(), first) != order.end() && std::find(order.begin(), order.end(), second) != order.end();
+}
+
+// Checks that the 1-based toolhead changes filament exactly once on each layer that prints both of
+// the 0-based filaments, its only ones, and returns the number of those layers. The first layer is
+// ordered for bed adhesion, so the turns start on the second.
+int check_one_lane_swap_per_layer(const std::vector<std::vector<unsigned int>> &orders, const std::vector<int> &toolhead_of, int toolhead,
+                                  unsigned int first, unsigned int second)
+{
+    const std::vector<int> swaps            = lane_swaps_per_layer(orders, toolhead_of, toolhead);
+    int                    layers_with_both = 0;
+    for (size_t layer = 1; layer < orders.size(); ++layer) {
+        if (!prints_filaments(orders[layer], first, second))
+            continue;
+        ++layers_with_both;
+        INFO("toolhead " << toolhead << ", layer " << layer + 1);
+        CHECK(swaps[layer] == 1);
+    }
+    return layers_with_both;
+}
+
+const std::vector<FilamentBox> boxes_on_all_filaments{ { 1, 10. }, { 2, 8. }, { 3, 6. }, { 4, 4. }, { 5, 2. } };
+
+// Slices the boxes again with each filament on the toolhead of the lane the advice gives it, and checks
+// that the print flushes and swaps lanes as the advice promised. lane_toolheads: the 1-based toolhead of
+// each lane.
+void check_advised_layout_cost(const LaneLayoutAdvice &advice, const DynamicPrintConfig &config, const std::vector<int> &lane_toolheads,
+                               const std::vector<FilamentBox> &boxes)
+{
+    std::vector<int> advised_toolheads;
+    std::string      advised_lane_toolheads;
+    for (size_t filament = 0; filament < advice.lane_of_filament.size(); ++filament) {
+        advised_toolheads.push_back(lane_toolheads[size_t(advice.lane_of_filament[filament])]);
+        advised_lane_toolheads += (filament == 0 ? "" : ",") + std::to_string(advised_toolheads.back());
+    }
+    DynamicPrintConfig advised_config = config;
+    advised_config.set_key_value("lane_toolhead_map", new ConfigOptionString(advised_lane_toolheads));
+
+    Print advised_print;
+    Model advised_model;
+    const std::vector<FilamentChange> advised = filament_changes(slice_boxes(advised_print, advised_model, advised_config, boxes));
+    CHECK_THAT(advice.best.flushed_length, Catch::Matchers::WithinAbs(flushed_length(advised), 0.01 * double(advised.size())));
+    CHECK(advice.best.lane_swaps == lane_swaps_of(filaments_of(advised), advised_toolheads));
+}
+
+} // namespace
+
+TEST_CASE("Every filament prints on every layer of its box when toolheads are fed by several lanes", "[lane_toolhead_map]")
+{
+    Print print;
+    Model model;
+    const std::string gcode = slice_boxes(print, model, lane_printer_config(two_lanes_on_toolhead_1), boxes_on_all_filaments);
+
+    const std::vector<std::vector<unsigned int>> orders = layer_filament_orders(print);
+    REQUIRE_FALSE(orders.empty());
+    size_t printed_layers = 0, object_layers = 0;
+    for (const LayerTools &layer : print.tool_ordering()) {
+        std::vector<unsigned int> printed = layer.extruders;
+        std::sort(printed.begin(), printed.end());
+        INFO("layer at z " << layer.print_z);
+        CHECK(printed == filaments_of_boxes_at(print, model, boxes_on_all_filaments, layer.print_z));
+        printed_layers += printed.size();
+    }
+    for (const PrintObject *object : print.objects())
+        object_layers += object->layer_count();
+    CHECK(printed_layers == object_layers);
+
+    CHECK(filament_selections_per_layer(gcode) == selections_of(orders));
+}
+
+TEST_CASE("Two toolheads fed by two lanes each print their filaments in turns from layer to layer", "[lane_toolhead_map]")
+{
+    // Filaments 1 and 2 share toolhead 1, filaments 3 and 4 toolhead 2. Toolhead 4 is not fed.
+    const std::vector<int> toolhead_of{ 1, 1, 2, 2, 3 };
+
+    Print print;
+    Model model;
+    const std::string gcode = slice_boxes(print, model, lane_printer_config("1,1,2,2,3"), { { 1, 8. }, { 2, 6. }, { 3, 5. }, { 4, 3. } });
+
+    CHECK(print.config().filament_map.values == toolhead_of);
+    const std::vector<std::vector<unsigned int>> orders = layer_filament_orders(print);
+    REQUIRE(filament_selections_per_layer(gcode) == selections_of(orders));
+
+    for (const int toolhead : { 1, 2 }) {
+        const auto first = unsigned(2 * (toolhead - 1));
+        INFO("toolhead " << toolhead);
+        CHECK(check_one_lane_swap_per_layer(orders, toolhead_of, toolhead, first, first + 1) > 5);
+    }
+}
+
+TEST_CASE("A toolhead fed by two lanes changes filament once a layer when all five filaments print on every layer",
+          "[lane_toolhead_map]")
+{
+    Print print;
+    Model model;
+    const std::string gcode = slice_boxes(print, model, lane_printer_config(two_lanes_on_toolhead_1),
+                                          { { 1, 4. }, { 2, 4. }, { 3, 4. }, { 4, 4. }, { 5, 4. } });
+
+    const std::vector<std::vector<unsigned int>> orders = layer_filament_orders(print);
+    REQUIRE(filament_selections_per_layer(gcode) == selections_of(orders));
+    CHECK(check_one_lane_swap_per_layer(orders, two_lanes_on_toolhead_1_values, 1, 0, 1) > 5);
+}
+
+TEST_CASE("Each layer starts with the filament the previous layer ended on when a toolhead has no lane", "[lane_toolhead_map]")
+{
+    // Toolhead 2 has no lane, so the toolheads with filaments are 1, 3 and 4. Filaments 1 and 3 print
+    // on toolheads 1 and 3.
+    DynamicPrintConfig config = lane_printer_config("1,1,3,3,4");
+    Print print;
+    Model model;
+    init_boxes(print, model, config, { { 1, 4. }, { 3, 4. } });
+    const StringObjectException err = print.validate();
+    INFO(err.string);
+    REQUIRE(err.string.empty());
+    CHECK(print.config().filament_map.values == std::vector<int>{ 1, 1, 3, 3, 4 });
+
+    const std::vector<std::vector<int>> selections = filament_selections_per_layer(Slic3r::Test::gcode(print));
+    REQUIRE(selections.size() > 6);
+    for (size_t layer = 1; layer < selections.size(); ++layer) {
+        INFO("layer " << layer + 1);
+        CHECK(selections[layer].size() == 1);
+    }
+}
+
+TEST_CASE("The lane layout advice of a print flushes and swaps lanes as its G-code does", "[lane_toolhead_map][lane_layout]")
+{
+    // The default flush settings, then a flush multiplier and a grab length on every toolhead.
+    const auto [multiplier, grab_length] = GENERATE(table<double, double>({ { 1., 0. }, { 1.5, 5. } }));
+    CAPTURE(multiplier, grab_length);
+    DynamicPrintConfig config = lane_printer_config(two_lanes_on_toolhead_1);
+    config.set_key_value("flush_multiplier", new ConfigOptionFloats(toolhead_count, multiplier));
+    config.set_key_value("grab_length", new ConfigOptionFloats(toolhead_count, grab_length));
+
+    Print print;
+    Model model;
+    const std::vector<FilamentChange> emitted = filament_changes(slice_boxes(print, model, config, boxes_on_all_filaments));
+
+    const std::optional<LaneLayoutAdvice> &advice = print.lane_layout_advice();
+    REQUIRE(advice);
+    // Each emitted length is rounded for the G-code.
+    CHECK_THAT(advice->current.flushed_length, Catch::Matchers::WithinAbs(flushed_length(emitted), 0.01 * double(emitted.size())));
+    CHECK(advice->current.lane_swaps == lane_swaps_of(filaments_of(emitted), two_lanes_on_toolhead_1_values));
+
+    // Filaments 1 and 2 share toolhead 1 on the layers of the two tallest boxes, so the advice moves
+    // one of them off it, and printing with the toolheads it gives the filaments flushes what it promised.
+    CHECK(advice->moves_filaments());
+    CHECK(advice->best.flushed_length < advice->current.flushed_length);
+    check_advised_layout_cost(*advice, config, two_lanes_on_toolhead_1_values, boxes_on_all_filaments);
+}
+
+TEST_CASE("Eight toolheads fed by twenty lanes in mixed order flush as the change rule says and as the lane layout advice promises",
+          "[lane_toolhead_map][lane_layout]")
+{
+    // Toolheads 4, 6, 7 and 8 are fed by two lanes, the others by three.
+    const int              toolheads = 8, filaments = 20;
+    const std::vector<int> toolhead_of{ 3, 1, 3, 2, 8, 5, 1, 6, 4, 7, 2, 5, 8, 6, 4, 7, 1, 3, 2, 5 };
+    // Filaments 1 and 3 share toolhead 3, and filaments 2 and 7 toolhead 1, on every layer of the tall
+    // boxes; filaments 4, 5 and 6 have toolheads 2, 8 and 5 to themselves. The 8!/1! = 40320 ways alone
+    // to give the seven printed filaments different toolheads exceed the 2000 layouts the advice tries
+    // all of, so the stepwise search runs.
+    const std::vector<FilamentBox> boxes{ { 1, 4. }, { 3, 4. }, { 2, 4. }, { 7, 4. }, { 4, 2. }, { 5, 2. }, { 6, 2. } };
+    const DynamicPrintConfig config = lane_printer_config("3,1,3,2,8,5,1,6,4,7,2,5,8,6,4,7,1,3,2,5", toolheads, filaments);
+
+    Print print;
+    Model model;
+    init_boxes(print, model, config, boxes);
+    const StringObjectException err = print.validate();
+    INFO(err.string);
+    REQUIRE(err.string.empty());
+    const std::string gcode = Slic3r::Test::gcode(print);
+    CHECK(print.config().filament_map.values == toolhead_of);
+
+    const std::vector<std::vector<unsigned int>> orders = layer_filament_orders(print);
+    REQUIRE(filament_selections_per_layer(gcode) == selections_of(orders));
+    const std::vector<FilamentChange> emitted  = filament_changes(gcode);
+    const ReplayedChanges             replayed = check_flush_lengths(emitted, toolhead_of);
+    // Every toolhead has another lane, so the first use of each of the five printed toolheads flushes.
+    CHECK(replayed.first_uses_with_another_lane == 5);
+    CHECK(check_one_lane_swap_per_layer(orders, toolhead_of, 3, 0, 2) > 5);
+    CHECK(check_one_lane_swap_per_layer(orders, toolhead_of, 1, 1, 6) > 5);
+
+    const std::optional<LaneLayoutAdvice> &advice = print.lane_layout_advice();
+    REQUIRE(advice);
+    // Each emitted length is rounded for the G-code.
+    CHECK_THAT(advice->current.flushed_length, Catch::Matchers::WithinAbs(flushed_length(emitted), 0.01 * double(emitted.size())));
+    CHECK(advice->current.lane_swaps == replayed.lane_swaps);
+
+    REQUIRE(advice->lane_of_filament.size() == size_t(filaments));
+    std::vector<bool> lane_taken(toolhead_of.size(), false);
+    for (const int lane : advice->lane_of_filament) {
+        REQUIRE(lane >= 0);
+        REQUIRE(lane < int(toolhead_of.size()));
+        CHECK_FALSE(lane_taken[size_t(lane)]);
+        lane_taken[size_t(lane)] = true;
+    }
+
+    // One step of the search moves filament 3 to a free lane of toolhead 4, 6 or 7: toolhead 3 then no
+    // longer swaps lanes on every layer, for a single flush on the first use of the new toolhead.
+    CHECK(advice->moves_filaments());
+    CHECK(advice->best.flushed_length < advice->current.flushed_length);
+    check_advised_layout_cost(*advice, config, toolhead_of, boxes);
+}
+
+TEST_CASE("A custom layer filament sequence is kept on a toolhead fed by two lanes", "[lane_toolhead_map]")
+{
+    DynamicPrintConfig config = lane_printer_config(two_lanes_on_toolhead_1);
+    // Layers 3 to 5 print filament 2, then 3, then 1: toolhead 1 is left and taken up again.
+    config.set_deserialize_strict({ { "other_layers_print_sequence_nums", "1" }, { "other_layers_print_sequence", "3,5,2,3,1" } });
+    const size_t                    first_custom_layer = 2, last_custom_layer = 4; // 0-based
+    const std::vector<unsigned int> custom_order{ 1, 2, 0 };
+
+    Print print;
+    Model model;
+    const std::string gcode = slice_boxes_on_filaments(print, model, config, { 1, 2, 3 });
+
+    const std::vector<std::vector<unsigned int>> orders = layer_filament_orders(print);
+    REQUIRE(orders.size() > last_custom_layer + 6);
+    REQUIRE(filament_selections_per_layer(gcode) == selections_of(orders));
+
+    for (size_t layer = first_custom_layer; layer <= last_custom_layer; ++layer) {
+        INFO("layer " << layer + 1);
+        CHECK(orders[layer] == custom_order);
+    }
+
+    const std::vector<int> swaps = lane_swaps_per_layer(orders, two_lanes_on_toolhead_1_values, 1);
+    int other_layers_with_both = 0;
+    for (size_t layer = 1; layer < orders.size(); ++layer) {
+        if ((layer >= first_custom_layer && layer <= last_custom_layer) || !prints_filaments(orders[layer], 0, 1))
+            continue;
+        ++other_layers_with_both;
+        INFO("layer " << layer + 1);
+        CHECK(swaps[layer] <= 1);
+    }
+    CHECK(other_layers_with_both > 5);
+}
+
+TEST_CASE("Printing by object with a lane toolhead map slices and gives no lane layout advice", "[lane_toolhead_map][lane_layout]")
+{
+    DynamicPrintConfig config = lane_printer_config(two_lanes_on_toolhead_1);
+    config.set_deserialize_strict({ { "print_sequence", "by object" }, { "extruder_clearance_radius", "20" } });
+
+    Print print;
+    Model model;
+    init_boxes(print, model, config, { { 1, 4. }, { 2, 2. } }, false);
+    model.objects[0]->instances.front()->set_offset(Vec3d(60., 100., 0.));
+    model.objects[1]->instances.front()->set_offset(Vec3d(140., 100., 0.));
+    print.apply(model, config);
+
+    const StringObjectException err = print.validate();
+    INFO(err.string);
+    REQUIRE(err.string.empty());
+
+    const std::vector<int> filaments = filaments_of(filament_changes(Slic3r::Test::gcode(print)));
+    CHECK(std::count(filaments.begin(), filaments.end(), 0) > 0);
+    CHECK(std::count(filaments.begin(), filaments.end(), 1) > 0);
+    CHECK_FALSE(print.lane_layout_advice());
 }

@@ -1431,8 +1431,13 @@ namespace Slic3r
             return std::find(nozzles_per_extruder.at(nozzle->extruder_id).begin(), nozzles_per_extruder.at(nozzle->extruder_id).end(), nozzle->group_id) - nozzles_per_extruder.at(nozzle->extruder_id).begin();
             };
 
-        int initial_extruder = initial_status.get_current_extruder_id();
-        int last_extruder_idx = (initial_extruder >= 0 && initial_extruder < extruders.size())? initial_extruder : 0;
+        // The position of an extruder id in extruders, 0 when it has none.
+        auto get_idx_in_extruders = [&extruders](int extruder_id) -> int {
+            auto it = std::find(extruders.begin(), extruders.end(), extruder_id);
+            return it == extruders.end() ? 0 : static_cast<int>(std::distance(extruders.begin(), it));
+            };
+
+        int last_extruder_idx = get_idx_in_extruders(initial_status.get_current_extruder_id());
         // set size to max extruder_id in case extruder_id is not continuous
         std::vector<int> last_nozzle_idx(*std::max_element(extruders.begin(),extruders.end()) + 1,0);
         for (int ext_id = 0; ext_id < static_cast<int>(last_nozzle_idx.size()); ext_id++) {
@@ -1449,7 +1454,7 @@ namespace Slic3r
             if (custom_layer_sequence_map.find(layer) != custom_layer_sequence_map.end()) {
                 out_seq = custom_layer_sequence_map[layer];
                 if (!out_seq.empty()) {
-                    last_extruder_idx = get_extruder_for_filament(out_seq.back());
+                    last_extruder_idx = get_idx_in_extruders(get_extruder_for_filament(out_seq.back()));
                     for (auto filament : out_seq) {
                         int cur_ext_id = get_extruder_for_filament(filament);
                         last_nozzle_idx[cur_ext_id] = get_nozzle_idx_for_filament(filament);
@@ -1458,13 +1463,11 @@ namespace Slic3r
                 continue;
             }
 
-            if (last_extruder_idx == -1)
-                last_extruder_idx = 0;
-
             int curr_last_extruder_idx = last_extruder_idx;
             auto curr_last_nozzle_idx = last_nozzle_idx;
             for (int i = 0; i < extruders.size(); ++i) {
-                int extruder_id = extruders[(last_extruder_idx + i) % extruders.size()];
+                int extruder_idx = (last_extruder_idx + i) % extruders.size();
+                int extruder_id = extruders[extruder_idx];
                 auto& base_nozzles = nozzles_per_extruder[extruder_id];
 
                 bool has_seq = false;
@@ -1483,7 +1486,7 @@ namespace Slic3r
                 }
 
                 if (has_seq)
-                    curr_last_extruder_idx = extruder_id;
+                    curr_last_extruder_idx = extruder_idx;
             }
             last_extruder_idx = curr_last_extruder_idx;
             last_nozzle_idx = curr_last_nozzle_idx;

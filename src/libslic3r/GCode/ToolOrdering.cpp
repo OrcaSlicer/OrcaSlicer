@@ -2940,6 +2940,8 @@ std::vector<unsigned int> parse_cyclic_order(const std::string& str, unsigned in
 
 void ToolOrdering::reorder_extruders_for_minimum_flush_volume(bool reorder_first_layer)
 {
+    m_filament_sequence_on_toolheads = nullptr;
+
     const PrintConfig* print_config = m_print_config_ptr;
     if (!print_config && m_print_object_ptr) {
         print_config = &(m_print_object_ptr->print()->config());
@@ -2953,12 +2955,15 @@ void ToolOrdering::reorder_extruders_for_minimum_flush_volume(bool reorder_first
     using FlushMatrix = std::vector<std::vector<float>>;
     size_t             nozzle_nums = print_config->nozzle_diameter.values.size();
     const auto wipe_tower_type = m_print->wipe_tower_type();
+    // A printer with a lane_toolhead_map flushes the real volumes whatever its wipe tower type.
+    const bool lane_map_active = !active_lane_toolhead_map(*print_config).empty();
 
     std::vector<FlushMatrix> nozzle_flush_mtx;
     for (size_t nozzle_id = 0; nozzle_id < nozzle_nums; ++nozzle_id) {
         std::vector<float> flush_matrix(cast<float>(get_flush_volumes_matrix(print_config->flush_volumes_matrix.values, nozzle_id, nozzle_nums)));
         std::vector<std::vector<float>> wipe_volumes;
-        if ((print_config->purge_in_prime_tower && print_config->single_extruder_multi_material) || wipe_tower_type == WipeTowerType::Type1) {
+        if ((print_config->purge_in_prime_tower && print_config->single_extruder_multi_material) || wipe_tower_type == WipeTowerType::Type1 ||
+            lane_map_active) {
             for (unsigned int i = 0; i < number_of_extruders; ++i)
                 wipe_volumes.push_back(std::vector<float>(flush_matrix.begin() + i * number_of_extruders, flush_matrix.begin() + (i + 1) * number_of_extruders));
         } else {
@@ -3197,9 +3202,45 @@ void ToolOrdering::reorder_extruders_for_minimum_flush_volume(bool reorder_first
     for (auto& item : maps_without_group)
         item = 0;
 
+    // A printer with a lane_toolhead_map flushes when a toolhead changes between its own filaments,
+    // so each toolhead orders the filaments it is fed; only when every used filament has a nozzle,
+    // as the reorder drops a filament without one from its layer.
+    const bool orders_by_toolhead = !dynamic_reorder && lane_map_active &&
+                                    std::all_of(used_filaments.begin(), used_filaments.end(), [&grouping_result](unsigned int filament) {
+                                        return grouping_result.get_nozzle_for_filament(int(filament), -1).has_value();
+                                    });
+
     // The dynamic branch produced filament_sequences itself (per-layer selector plan); only the static
     // path needs the extruder-map flush reorder here.
-    if (!dynamic_reorder) {
+    if (orders_by_toolhead) {
+        reorder_filaments_for_multi_nozzle_extruder(filament_lists, grouping_result, layer_filaments, nozzle_flush_mtx, get_custom_seq, &filament_sequences);
+
+        // The same ordering for other toolheads of the filaments, which the lane layout advice compares.
+        std::map<int, std::vector<int>> custom_sequences;
+        for (size_t layer = 0; layer < layer_filaments.size(); ++layer)
+            if (std::vector<int> sequence; get_custom_seq(int(layer), sequence))
+                custom_sequences.emplace(int(layer), std::move(sequence));
+        m_filament_sequence_on_toolheads = [print_config, filament_lists, layer_filaments, nozzle_flush_mtx, used_filaments, filament_maps,
+                                            custom_sequences](const std::vector<int> &toolhead_of_filament) {
+            std::vector<int> filament_extruders = filament_maps; // 0-based
+            for (size_t filament = 0; filament < std::min(filament_extruders.size(), toolhead_of_filament.size()); ++filament)
+                filament_extruders[filament] = toolhead_of_filament[filament] - 1;
+            const auto custom_sequence = [&custom_sequences](int layer, std::vector<int> &sequence) {
+                const auto it = custom_sequences.find(layer);
+                if (it == custom_sequences.end())
+                    return false;
+                sequence = it->second;
+                return true;
+            };
+            std::vector<std::vector<unsigned int>> sequences;
+            reorder_filaments_for_multi_nozzle_extruder(filament_lists, build_group_result_from_map(*print_config, filament_extruders, used_filaments),
+                                                        layer_filaments, nozzle_flush_mtx, custom_sequence, &sequences);
+            std::vector<unsigned int> filament_sequence;
+            for (const std::vector<unsigned int> &layer_sequence : sequences)
+                filament_sequence.insert(filament_sequence.end(), layer_sequence.begin(), layer_sequence.end());
+            return filament_sequence;
+        };
+    } else if (!dynamic_reorder) {
         reorder_filaments_for_minimum_flush_volume(
             filament_lists,
             m_print->is_BBL_printer() ? filament_maps : maps_without_group, // non-bbl printers do not support filament group yet
