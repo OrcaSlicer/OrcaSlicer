@@ -869,6 +869,12 @@ namespace Slic3r
       2.1 In each cluster, make the point that minimizes the sum of distances within the cluster the medoid
       2.2 Reassign each point to the cluster defined by the closest medoid determined in the previous step
     */
+    ClusteringBudget& default_clustering_budget()
+    {
+        static ClusteringBudget budget;
+        return budget;
+    }
+
     void KMediods::do_clustering(const FilamentGroupContext& context, const ClusteringBudget& budget)
     {
         FlushTimeMachine T;

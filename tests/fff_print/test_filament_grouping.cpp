@@ -1,0 +1,302 @@
+#include <catch2/catch_message.hpp>
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
+#include <catch2/generators/catch_generators_range.hpp>
+
+#include "libslic3r/Config.hpp"
+#include "libslic3r/FilamentGroup.hpp"
+#include "libslic3r/Model.hpp"
+#include "libslic3r/Point.hpp"
+#include "libslic3r/Preset.hpp"
+#include "libslic3r/PresetBundle.hpp"
+#include "libslic3r/Print.hpp"
+#include "libslic3r/PrintBase.hpp"
+#include "libslic3r/PrintConfig.hpp"
+#include "libslic3r/BoundingBox.hpp"
+#include "libslic3r/TriangleMesh.hpp"
+
+#include "test_helpers.hpp"
+#include "test_utils.hpp"
+
+#include <boost/filesystem.hpp>
+#include <boost/filesystem/operations.hpp>
+#include <boost/filesystem/path.hpp>
+#include <boost/nowide/cstdlib.hpp>
+
+#include <cstddef>
+#include <fstream>
+#include <ios>
+#include <iterator>
+#include <map>
+#include <memory>
+#include <sstream>
+#include <string>
+#include <utility>
+#include <vector>
+
+using namespace Slic3r;
+
+namespace {
+
+// One multi-material print on one shipped printer profile.
+struct GroupingFixture
+{
+    const char *name;
+    const char *vendor;
+    const char *printer;
+    int         filaments;
+    int         objects;
+    // Project and plate settings set on top of the resolved presets, as the GUI or a 3MF would.
+    std::vector<std::pair<std::string, std::string>> settings;
+    // Slots, 0-based, that get the vendor's first TPU preset compatible with the printer.
+    std::vector<int> tpu_slots;
+    // Whether the printer reports the filaments it has loaded, as a Bambu printer synced to the GUI does.
+    bool loaded_filaments = true;
+    // The object placed at the bed's left edge, which only an H2D's left extruder can print; -1 for none.
+    int left_edge_object = -1;
+    // Whether each extruder has one AMS, as the CLI assumes for an auto-mode multi-extruder print.
+    bool ams_units = true;
+};
+
+const std::vector<GroupingFixture> &grouping_fixtures()
+{
+    static const std::vector<GroupingFixture> fixtures = {
+        {"h2d_flush", "BBL", "Bambu Lab H2D 0.4 nozzle", 6, 8, {{"filament_map_mode", "Auto For Flush"}}},
+        {"h2d_switcher", "BBL", "Bambu Lab H2D 0.4 nozzle", 6, 8, {{"filament_map_mode", "Auto For Flush"}, {"has_filament_switcher", "1"}}},
+        // A project saved with the switcher, opened where no AMS was synced.
+        {"h2d_switcher_no_ams", "BBL", "Bambu Lab H2D 0.4 nozzle", 6, 8, {{"filament_map_mode", "Auto For Flush"}, {"has_filament_switcher", "1"}}, {}, false, -1, false},
+        {"h2d_match", "BBL", "Bambu Lab H2D 0.4 nozzle", 6, 8, {{"filament_map_mode", "Auto For Match"}}},
+        {"h2d_manual", "BBL", "Bambu Lab H2D 0.4 nozzle", 6, 8, {{"filament_map_mode", "Manual"}, {"filament_map", "1,2,2,1,2,1"}}},
+        {"h2d_tpu", "BBL", "Bambu Lab H2D 0.4 nozzle", 5, 6, {{"filament_map_mode", "Auto For Flush"}}, {3}},
+        // A set order on layers 6 and 7, printed by object so the first layer starts from it, with a bottom
+        // surface filament so that layer prints two filaments.
+        {"h2d_sequence", "BBL", "Bambu Lab H2D 0.4 nozzle", 6, 8,
+         {{"filament_map_mode", "Auto For Flush"}, {"other_layers_print_sequence_nums", "1"}, {"other_layers_print_sequence", "6,7,6,5,4,3,2,1"},
+          {"bottom_surface_filament_id", "2"},
+          {"print_sequence", "by object"}, {"extruder_clearance_radius", "1"}, {"extruder_clearance_height_to_rod", "100"},
+          {"extruder_clearance_height_to_lid", "100"}}},
+        // The first filament may only print on the right extruder and its object only fits the left one, so the
+        // grouping keeps the filament's limit and drops the object's.
+        {"h2d_conflict", "BBL", "Bambu Lab H2D 0.4 nozzle", 6, 8, {{"filament_map_mode", "Auto For Flush"}, {"filament_printable", "2,3,3,3,3,3"}}, {}, true, 0},
+        // Sixteen used filaments on two extruders are too many for the exhaustive search, so k-medoids runs.
+        {"h2d_kmedoids", "BBL", "Bambu Lab H2D 0.4 nozzle", 16, 16, {{"filament_map_mode", "Auto For Flush"}}, {}, false},
+        {"h2c_flush", "BBL", "Bambu Lab H2C 0.4 nozzle", 6, 8, {{"filament_map_mode", "Auto For Flush"}}},
+        {"h2c_match", "BBL", "Bambu Lab H2C 0.4 nozzle", 6, 8, {{"filament_map_mode", "Auto For Match"}}},
+        {"h2c_manual", "BBL", "Bambu Lab H2C 0.4 nozzle", 6, 8, {{"filament_map_mode", "Manual"}, {"filament_map", "1,2,2,1,2,2"}}},
+        // Eight filaments need every nozzle, the left one and the six in the rack.
+        {"h2c_full_rack", "BBL", "Bambu Lab H2C 0.4 nozzle", 8, 8, {{"filament_map_mode", "Auto For Flush"}}, {}, false},
+        // The rack holds two standard and two high-flow hotends, as the printer reports them.
+        {"h2c_rack_inventory", "BBL", "Bambu Lab H2C 0.4 nozzle", 6, 8,
+         {{"filament_map_mode", "Auto For Flush"}, {"nozzle_volume_type", "Standard,Hybrid"}, {"extruder_nozzle_stats", ";Standard#2|High Flow#2"}}},
+        {"a2l", "BBL", "Bambu Lab A2L 0.4 nozzle", 4, 6, {}},
+        {"x1c_ams", "BBL", "Bambu Lab X1 Carbon 0.4 nozzle", 4, 6, {}},
+        // The fifth filament has no head of its own and prints on the master head.
+        {"u1", "Snapmaker", "Snapmaker U1 (0.4 nozzle)", 5, 6, {}, {}, false},
+        // Moved right, because the XL's process preset turns the tower 90 degrees about its corner.
+        {"xl_5t", "Prusa", "Prusa XL 5T 0.4 nozzle", 5, 6, {{"wipe_tower_x", "100"}}, {}, false},
+        {"xplorer_idex", "Vivedino", "Xplorer IDEX 0.4 nozzle", 2, 4, {}, {}, false},
+        {"mk4s_mmu3", "Prusa", "Prusa MK4S MMU3 0.4 nozzle", 5, 6, {}, {}, false},
+    };
+    return fixtures;
+}
+
+const char *const PALETTE[] = {"#FF0000", "#00AE42", "#0A2CA0", "#FFFFFF", "#000000", "#F4EE2A", "#FF6A13", "#8E9089",
+                               "#A03CF7", "#00B1B7", "#E4BD68", "#7D6556", "#F95D73", "#39541A", "#5F6367", "#C0DF16"};
+
+// A deterministic, uneven purge matrix with one block per extruder, laid out as flush_volumes_matrix stores it.
+std::vector<double> flush_matrix(int filaments, int extruders)
+{
+    std::vector<double> matrix;
+    for (int e = 0; e < extruders; ++e)
+        for (int from = 0; from < filaments; ++from)
+            for (int to = 0; to < filaments; ++to)
+                matrix.push_back(from == to ? 0. : 100. + 37. * ((from * 7 + to * 3 + e) % 11));
+    return matrix;
+}
+
+// The vendor's system presets on top of the filament library's, loaded once per vendor from the shipped profiles.
+PresetBundle &vendor_bundle(const std::string &vendor)
+{
+    static std::map<std::string, std::unique_ptr<PresetBundle>> bundles;
+    auto                                                        &bundle = bundles[vendor];
+    if (!bundle) {
+        auto                          loaded = std::make_unique<PresetBundle>();
+        const boost::filesystem::path dir(PROFILES_DIR);
+        const auto                    errors = loaded->load_vendors({{PresetBundle::ORCA_FILAMENT_LIBRARY, dir}, {vendor, dir}},
+                                                                    ForwardCompatibilitySubstitutionRule::EnableSilent, false)
+                                .second;
+        INFO("load errors: " << errors);
+        REQUIRE(errors.empty());
+        bundle = std::move(loaded);
+    }
+    return *bundle;
+}
+
+const Preset *find_tpu(PresetBundle &bundle)
+{
+    for (const Preset &preset : bundle.filaments)
+        if (preset.is_system && preset.is_compatible && preset.config.opt_string("filament_type", 0u) == "TPU")
+            return &preset;
+    return nullptr;
+}
+
+std::string slice_fixture(const GroupingFixture &fixture)
+{
+    PresetBundle &bundle = vendor_bundle(fixture.vendor);
+    // Each fixture starts from a new project.
+    bundle.project_config.apply_only(FullPrintConfig::defaults(), bundle.project_config.keys());
+    REQUIRE(bundle.printers.select_preset_by_name(fixture.printer, true));
+    const DynamicPrintConfig &printer = bundle.printers.get_selected_preset().config;
+    REQUIRE(bundle.prints.select_preset_by_name(printer.opt_string("default_print_profile"), true));
+    bundle.update_compatible(PresetSelectCompatibleType::Never);
+
+    const std::string default_filament = printer.option<ConfigOptionStrings>("default_filament_profile")->get_at(0);
+    REQUIRE(bundle.filaments.find_preset(default_filament) != nullptr);
+    bundle.filament_presets.assign(1, default_filament);
+    REQUIRE(bundle.filaments.select_preset_by_name(default_filament, true));
+    bundle.set_num_filaments(fixture.filaments);
+    for (int slot : fixture.tpu_slots) {
+        const Preset *tpu = find_tpu(bundle);
+        REQUIRE(tpu != nullptr);
+        bundle.filament_presets[slot] = tpu->name;
+    }
+
+    const int extruders = int(printer.option<ConfigOptionFloats>("nozzle_diameter")->values.size());
+    std::vector<std::string> colours;
+    for (int i = 0; i < fixture.filaments; ++i)
+        colours.emplace_back(PALETTE[i % std::size(PALETTE)]);
+    bundle.project_config.option<ConfigOptionStrings>("filament_colour")->values       = colours;
+    bundle.project_config.option<ConfigOptionStrings>("filament_multi_colour")->values = colours;
+    bundle.project_config.option<ConfigOptionFloats>("flush_volumes_matrix")->values = flush_matrix(fixture.filaments, extruders);
+    bundle.extruder_ams_counts.assign(size_t(extruders), fixture.ams_units ? std::map<int, int>{{1, 0}, {4, 1}} : std::map<int, int>{});
+
+    DynamicPrintConfig config = bundle.full_config();
+    // The prime tower goes in the front left corner, clear of the objects.
+    const BoundingBoxf bed = BoundingBoxf(config.option<ConfigOptionPoints>("printable_area")->values);
+    config.option<ConfigOptionFloats>("wipe_tower_x", true)->values = {bed.min.x() + 40.};
+    config.option<ConfigOptionFloats>("wipe_tower_y", true)->values = {bed.min.y() + 40.};
+    for (const auto &[key, value] : fixture.settings)
+        config.set_deserialize_strict(key, value);
+
+    // The filaments loaded in the printer, four to an AMS from the first extruder's, as a printer synced
+    // to the GUI reports them.
+    std::vector<std::vector<DynamicPrintConfig>> loaded(static_cast<size_t>(extruders));
+    if (fixture.loaded_filaments) {
+        const std::vector<std::string> &types = config.option<ConfigOptionStrings>("filament_type")->values;
+        for (int f = 0; f < fixture.filaments; ++f) {
+            DynamicPrintConfig tray;
+            tray.set_key_value("filament_colour", new ConfigOptionStrings{colours[f]});
+            tray.set_key_value("filament_type", new ConfigOptionStrings{types[f]});
+            tray.set_key_value("tray_name", new ConfigOptionStrings{"A" + std::to_string(f % 4 + 1)});
+            tray.set_key_value("filament_is_support", new ConfigOptionBools{false});
+            loaded[size_t(f / 4 % extruders)].push_back(std::move(tray));
+        }
+    }
+
+    // Small cubes of three heights in a grid near the bed center. Every other object prints its sparse
+    // infill with the next filament, so some layers need two filaments from one object.
+    const Vec2d center = bed.center();
+    Model       model;
+    for (int i = 0; i < fixture.objects; ++i) {
+        ModelObject *object = model.add_object();
+        object->name        = "cube_" + std::to_string(i) + ".stl";
+        object->add_volume(make_cube(10., 10., 4. + 2. * (i % 3)));
+        ModelInstance *instance = object->add_instance();
+        // Label the object by its plate position, as a loaded 3MF does, because in-memory ids grow from one slice
+        // to the next.
+        instance->loaded_id               = i + 1;
+        instance->use_loaded_id_for_label = true;
+        const double x = i == fixture.left_edge_object ? bed.min.x() + 8. : center.x() - 20. + 18. * (i % 4);
+        instance->set_offset(Vec3d(x, center.y() - 30. + 18. * (i / 4), 0.));
+        DynamicPrintConfig overrides;
+        overrides.set_deserialize_strict("extruder", std::to_string(i % fixture.filaments + 1));
+        if (i % 2 == 1)
+            overrides.set_deserialize_strict("sparse_infill_filament_id", std::to_string((i + 1) % fixture.filaments + 1));
+        object->config.apply(overrides);
+        object->ensure_on_bed();
+    }
+
+    Print print;
+    print.is_BBL_printer() = bundle.is_bbl_vendor();
+    print.set_extruder_filament_info(loaded);
+    print.apply(model, config);
+    const StringObjectException error = print.validate();
+    INFO("validate: " << error.string);
+    REQUIRE(error.string.empty());
+    std::string gcode = Test::gcode(print);
+    // The header's wall-clock time is the one line that differs between two exports of the same print.
+    const size_t header = gcode.find("; generated by ");
+    if (header != std::string::npos)
+        gcode.erase(header, gcode.find('\n', header) - header);
+    return gcode;
+}
+
+// The line number and text of the first line where the two G-code files differ.
+std::string first_difference(const std::string &expected, const std::string &actual)
+{
+    std::istringstream a(expected), b(actual);
+    std::string        la, lb;
+    for (size_t line = 1;; ++line) {
+        const bool more_a = bool(std::getline(a, la));
+        const bool more_b = bool(std::getline(b, lb));
+        if (!more_a && !more_b)
+            return "none";
+        if (!more_a || !more_b || la != lb)
+            return "line " + std::to_string(line) + "\n  baseline: " + (more_a ? la : "<end>") + "\n  this run: " + (more_b ? lb : "<end>");
+    }
+}
+
+} // namespace
+
+// A before/after harness for refactors that must not change any printer's G-code, hidden because it needs a
+// baseline from another build. With ORCA_GROUPING_BASELINE_DIR set to an empty or missing directory it writes one
+// G-code file per fixture, and otherwise it compares each fixture with its file byte for byte.
+TEST_CASE("Multi-material G-code matches the baseline from another build", "[.][FilamentGrouping][GroupingBaseline]")
+{
+    // Copied at once, because setting another variable may move the environment block the pointer points into.
+    const char *baseline_env = boost::nowide::getenv("ORCA_GROUPING_BASELINE_DIR");
+    if (baseline_env == nullptr)
+        SKIP("ORCA_GROUPING_BASELINE_DIR is not set");
+    const std::string baseline_dir = baseline_env;
+    // Decided once per run, because writing the first fixture's file makes the directory non-empty.
+    static const bool writing = !boost::filesystem::exists(baseline_dir) || boost::filesystem::is_empty(baseline_dir);
+    if (!boost::filesystem::exists(std::string(PROFILES_DIR)))
+        SKIP("shipped profiles not present: " << PROFILES_DIR);
+
+    // A fixed clock for the custom G-code, and the filament_group goldens' restart budget with no time limit.
+    const ScopedEnvVar epoch("ORCA_SOURCE_DATE_EPOCH", "1000000000");
+    const ClusteringBudget production_budget = default_clustering_budget();
+    default_clustering_budget()              = ClusteringBudget{/*timeout_ms*/ 0, /*max_restarts*/ 4};
+    struct RestoreBudget
+    {
+        ClusteringBudget budget;
+        ~RestoreBudget() { default_clustering_budget() = budget; }
+    } restore{production_budget};
+
+    const GroupingFixture &fixture = grouping_fixtures()[size_t(GENERATE(range(0, int(grouping_fixtures().size()))))];
+    CAPTURE(fixture.name, fixture.printer);
+
+    const std::string gcode = slice_fixture(fixture);
+    // A fixture that slices differently on the same build would make every comparison meaningless.
+    const std::string again = slice_fixture(fixture);
+    INFO("first difference between two slices: " << first_difference(gcode, again));
+    const bool deterministic = gcode == again;
+    REQUIRE(deterministic);
+
+    const boost::filesystem::path file = boost::filesystem::path(baseline_dir) / (std::string(fixture.name) + ".gcode");
+    if (writing) {
+        boost::filesystem::create_directories(file.parent_path());
+        std::ofstream out(file.string(), std::ios::binary);
+        out << gcode;
+        INFO("writing " << file.string());
+        REQUIRE(out.good());
+        return;
+    }
+    INFO("baseline: " << file.string());
+    REQUIRE(boost::filesystem::exists(file));
+    std::ifstream     in(file.string(), std::ios::binary);
+    const std::string baseline((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    INFO("first difference: " << first_difference(baseline, gcode));
+    const bool same = baseline == gcode;
+    CHECK(same);
+}
