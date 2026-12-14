@@ -600,9 +600,8 @@ counting as advertised (a model taken from a preset, the Bambu C11 fallback, or 
 so a stale report never offers a switch.
 
 With `use_printer_agents` off, model sync does not choose a printer or nozzle preset for an unknown
-model, nor an arbitrary nozzle variant for a recognized model. With it on, a sync started by hand can
-switch to, or install, the printer's own preset and switch the nozzle variant (see
-[Syncing from an incompatible printer](#syncing-from-an-incompatible-printer)).
+model. With it on, a sync started by hand can switch to, or install, the printer's own preset and
+switch the nozzle variant (see [Syncing from an incompatible printer](#syncing-from-an-incompatible-printer)).
 
 When the connected printer reports a usable model that is not a mismatch with the selected preset,
 the sidebar syncs the installed nozzles. It maps each reported toolhead diameter onto the logical
@@ -611,7 +610,10 @@ keeps the existing diameter controls: a shared diameter may select the matching 
 mixed diameters update the edited preset. A printer with more than two tools writes each reported
 diameter directly to the edited preset. A diameter the printer does not report, or one that is not
 a finite positive number, leaves every diameter in the preset unchanged; for one or two tools, a
-reported diameter that is not one of the printer's variants is skipped as well. Unless the user
+reported diameter that is not one of the printer's variants is skipped as well. Every diameter
+switch, from a printer of the preset's model or one the user consented to sync from, takes the same
+path: a switch cancelled at the unsaved-changes dialog puts the diameter controls back, and a change
+of print target during it stops the sync (a sync started by hand says so). Unless the user
 consented to a sync from another model, a model mismatch or a missing model leaves the diameters and
 the selected preset untouched; AMS and filament synchronization still run.
 
