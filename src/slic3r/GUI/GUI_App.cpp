@@ -4611,29 +4611,16 @@ void GUI_App::select_machine(const std::string& agent_id)
     // Generate dev_id from host and port
     std::string dev_id = MachineObject::dev_id_from_address(print_host, port);
 
-    // Check if already exists by dev_id
-    MachineObject* existing = m_device_manager->get_local_machine(dev_id);
-
-    // If not found by dev_id, search by full_addr
-    if (!existing) {
-        auto local_machines = m_device_manager->get_local_machinelist();
-        for (auto& [id, machine] : local_machines) {
-            if (machine && machine->get_dev_ip() == dev_id) {
-                existing = machine;
-                break;
-            }
-        }
-    }
+    // The entry saved for this print host, which may update dev_id to the entry's own
+    MachineObject* existing = m_device_manager->find_local_machine_for_host(agent_id, dev_id);
 
     // Orca: the print dialog blocks a printer whose type differs from the preset's model id, so the
     // type must be that id, not the model name. A model no vendor profile lists has no id; the
     // dialog accepts any printer then, and the name stays.
     const std::string model_id = preset_bundle->printers.get_edited_preset().get_printer_type(preset_bundle);
 
-    // If machine doesn't exist, create it first. The Orca agent never connects, so an entry saved
-    // under it holds no binding; re-insert it for the active agent, whose machine list can't see
-    // it otherwise. Entries bound by any other agent stay with that agent.
-    if (!existing || (existing->printer_agent_id == ORCA_PRINTER_AGENT_ID && agent_id != ORCA_PRINTER_AGENT_ID)) {
+    // If machine doesn't exist, create it first, or move it to the active agent
+    if (!existing || DeviceManager::local_machine_needs_rebind(*existing, agent_id)) {
         BBLocalMachine machine;
         machine.dev_id = dev_id;
         // We use dev_id as dev_ip to store the address (host:port)

@@ -1,5 +1,6 @@
 # Replaces the upstream SolveSpaceLib CMakeLists, which builds a demo executable and
-# has no install rules. The sources themselves are used verbatim.
+# has no install rules. The sources themselves are used verbatim, except that
+# arenautil.cpp from deps/SLVS replaces platform/unixutil.cpp.
 cmake_minimum_required(VERSION 3.13)
 
 project(SLVS VERSION 3.0)
@@ -10,7 +11,7 @@ add_library(slvs
     libslvs/expr.cpp
     libslvs/system.cpp
     libslvs/util.cpp
-    libslvs/platform/unixutil.cpp
+    libslvs/platform/arenautil.cpp
     libslvs/lib.cpp
     libslvs/SolveSpaceSystem.cpp)
 
