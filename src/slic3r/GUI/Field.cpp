@@ -11,6 +11,7 @@
 #include "GUI_Utils.hpp"
 
 #include "libslic3r/PrintConfig.hpp"
+#include "libslic3r/AppConfig.hpp"
 
 #include <algorithm>
 #include <boost/algorithm/string/erase.hpp>
@@ -2089,6 +2090,48 @@ void Choice::msw_rescale()
     window->SetMinSize(size);
     dynamic_cast<choice_ctrl*>(window)->Rescale();
 #endif
+}
+
+void StarredChoice::BUILD()
+{
+    Choice::BUILD();
+    m_star_filled = ScalableBitmap(window, "score_star_light", 16);
+    m_star_empty  = ScalableBitmap(window, "score_star_outline", 16);
+    // A click on a star leaves the list open, so the row keeps its place until the list is filtered again.
+    window->Bind(EVT_DROPDOWN_ITEM_ACTION, [this](wxCommandEvent& e) {
+        if (e.GetInt() < 0 || size_t(e.GetInt()) >= m_opt.enum_values.size())
+            return;
+        const std::string&             key = m_opt.enum_values[e.GetInt()];
+        AppConfig*                     app_config = wxGetApp().app_config;
+        const std::vector<std::string> old = app_config->get_favorite_sparse_infill_patterns();
+        // Kept in the order of the pattern list.
+        std::vector<std::string> favorites;
+        for (const std::string& value : print_config_def.get("sparse_infill_pattern")->enum_values)
+            if ((value == key) != (std::find(old.begin(), old.end(), value) != old.end()))
+                favorites.push_back(value);
+        app_config->set_favorite_sparse_infill_patterns(favorites);
+        app_config->save();
+        update_stars();
+    }, window->GetId());
+    update_stars();
+}
+
+void StarredChoice::msw_rescale()
+{
+    Choice::msw_rescale();
+    m_star_filled.msw_rescale();
+    m_star_empty.msw_rescale();
+    update_stars();
+}
+
+void StarredChoice::update_stars()
+{
+    auto*                          cb        = dynamic_cast<choice_ctrl*>(window);
+    const std::vector<std::string> favorites = wxGetApp().app_config->get_favorite_sparse_infill_patterns();
+    for (size_t i = 0; i < m_opt.enum_values.size() && i < cb->GetCount(); ++i) {
+        const bool favorite = std::find(favorites.begin(), favorites.end(), m_opt.enum_values[i]) != favorites.end();
+        cb->SetItemActionBitmap(i, (favorite ? m_star_filled : m_star_empty).bmp());
+    }
 }
 
 

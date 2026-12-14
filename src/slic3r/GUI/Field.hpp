@@ -486,6 +486,22 @@ public:
     void            suppress_scroll();
 };
 
+// Orca: the sparse infill pattern list, with a star on each pattern that adds it to the favorites or removes it.
+class StarredChoice : public Choice
+{
+public:
+	using Choice::Choice;
+
+	void BUILD() override;
+	void msw_rescale() override;
+	// Fills the stars of the favorite patterns. The rows of the list have to be built first.
+	void update_stars();
+
+private:
+	ScalableBitmap m_star_filled;
+	ScalableBitmap m_star_empty;
+};
+
 // printer_agent is a coString whose choices come from the live agent registry.
 // PrinterAgentChoice uses a ComboBox directly because Choice expects static config enums.
 // Real rows carry the stored agent id in the row alias (SetItemAlias/GetItemAlias).

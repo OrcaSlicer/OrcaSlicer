@@ -4340,17 +4340,20 @@ void TabPrint::filter_sparse_infill_patterns()
             labels.push_back(def->enum_labels[i]);
         }
     auto& opt = const_cast<ConfigOptionDef&>(choice->m_opt);
-    if (opt.enum_values == values)
-        return;
-    opt.enum_values = std::move(values);
-    opt.enum_labels = std::move(labels);
-    cb->Clear();
-    const boost::filesystem::path images = boost::filesystem::path(resources_dir()) / "images";
-    for (size_t i = 0; i < opt.enum_values.size(); ++i) {
-        const std::string icon = "param_" + opt.enum_values[i];
-        cb->Append(_(opt.enum_labels[i]), boost::filesystem::exists(images / (icon + ".svg")) ? ScalableBitmap(cb, icon, 24).bmp() : wxNullBitmap);
+    if (opt.enum_values != values) {
+        opt.enum_values = std::move(values);
+        opt.enum_labels = std::move(labels);
+        cb->Clear();
+        const boost::filesystem::path images = boost::filesystem::path(resources_dir()) / "images";
+        for (size_t i = 0; i < opt.enum_values.size(); ++i) {
+            const std::string icon = "param_" + opt.enum_values[i];
+            cb->Append(_(opt.enum_labels[i]), boost::filesystem::exists(images / (icon + ".svg")) ? ScalableBitmap(cb, icon, 24).bmp() : wxNullBitmap);
+        }
+        choice->set_value(boost::any(current), false);
     }
-    choice->set_value(boost::any(current), false);
+    // The favorites may have changed in the preferences.
+    if (auto* starred = dynamic_cast<StarredChoice*>(choice))
+        starred->update_stars();
 }
 
 //BBS: GUI refactor
