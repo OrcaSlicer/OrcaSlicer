@@ -50,7 +50,8 @@ line, which wins over any allow rule in the user's own settings.
 
 What the model writes is untrusted: the pane renders it as markdown with raw HTML escaped and puts a content security
 policy on the page (`default-src 'none'; style-src 'unsafe-inline'; img-src data:`), so a reply can run no script and
-load nothing (`CAD/LlmRender.cpp`, which a unit test reads without a window).
+load nothing (`CAD/LlmRender.cpp`, which a unit test reads without a window). Only `http`, `https` and `mailto` links
+keep their address.
 
 ## Edit, do not recreate
 

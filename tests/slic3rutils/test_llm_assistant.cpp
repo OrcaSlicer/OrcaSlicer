@@ -278,6 +278,19 @@ TEST_CASE("a reply is shown without raw HTML and under a policy that loads nothi
     CHECK(page.find("&lt;i&gt;you&lt;/i&gt;") != std::string::npos);
 }
 
+TEST_CASE("only the web and mail links of a reply lead anywhere", "[Assistant]")
+{
+    const std::string html = llm_markdown_html("[a](https://x.org/p) [b](http://x.org) [c](mailto:a@x.org) [d](file:///etc/passwd) "
+                                               "[e](javascript:alert(1)) [f](data:text/html,x) <vbscript:x> [g](HTTPS://X.ORG) [h](//host/x)");
+    CHECK(html.find("href=\"https://x.org/p\"") != std::string::npos);
+    CHECK(html.find("href=\"http://x.org\"") != std::string::npos);
+    CHECK(html.find("href=\"mailto:a@x.org\"") != std::string::npos);
+    CHECK(html.find("href=\"HTTPS://X.ORG\"") != std::string::npos);
+    CHECK(html.find("href=\"#\">d</a>") != std::string::npos);
+    for (const char* bad : {"href=\"file:", "href=\"javascript:", "href=\"data:", "href=\"vbscript:", "href=\"//"})
+        CHECK(html.find(bad) == std::string::npos);
+}
+
 // An API agent has no Read tool, so it is handed the files; where the path is from must not matter (a Windows one has no '/').
 TEST_CASE("an API agent is given the attachments as data, whatever system the paths are from", "[Assistant]")
 {

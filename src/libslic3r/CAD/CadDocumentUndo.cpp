@@ -115,6 +115,8 @@ bool CadDocument::rollback()
     variables = std::move(m_undo.back().variables);
     rollback_index = m_undo.back().stood;
     m_undo.pop_back();
+    if (m_group_depth > 0 && m_group_steps > 0)   // the edit taken back is not one of the group's steps
+        --m_group_steps;
     m_redo = std::move(m_redo_at_checkpoint);
     m_redo_at_checkpoint.clear();
     recompute();
