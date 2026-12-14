@@ -146,10 +146,10 @@ size_t get_extruder_index(const GCodeConfig& config, unsigned int filament_id)
     return 0;
 }
 
-double nozzle_diameter_for_filament(const PrintConfig& config, int filament_id, bool is_bbl_printer)
+double nozzle_diameter_for_filament(const PrintConfig& config, int filament_id, bool filament_map_assigns_tools)
 {
     int extruder = filament_id;
-    if (is_bbl_printer && config.nozzle_diameter.size() > 1 &&
+    if (filament_map_assigns_tools && config.nozzle_diameter.size() > 1 &&
         filament_id >= 1 && static_cast<size_t>(filament_id - 1) < config.filament_map.size())
         extruder = config.filament_map.get_at(filament_id - 1);
     return config.nozzle_diameter.get_at(extruder - 1);
@@ -14679,19 +14679,18 @@ static std::vector<BedExcludeRegion> flatten_bed_excluded_regions(
 
 int bed_exclusion_extruder_for_filament(
     const size_t filament_id, const std::vector<int> &configured_map, const FilamentMapMode map_mode,
-    const bool is_bambu, const bool automatic_map_resolved, const size_t extruder_count)
+    const bool filament_map_assigns_tools, const bool automatic_map_resolved, const size_t extruder_count)
 {
     if (extruder_count == 0)
         return -1;
 
     const bool automatic = is_auto_filament_map_mode(map_mode);
-    if (automatic && is_bambu && !automatic_map_resolved)
+    if (automatic && filament_map_assigns_tools && !automatic_map_resolved)
         return -1;
 
-    // Generic multi-tool printers use filament ids as tool ids. Their global
-    // filament_map still carries the Bambu grouping seed [1, 1, ...], which is
-    // not a meaningful assignment for these machines.
-    if (automatic && !is_bambu && filament_id < extruder_count)
+    // Where filament_map does not assign the tools, filament ids are tool ids,
+    // and filament_map holds only the [1, 1, ...] grouping seed.
+    if (automatic && !filament_map_assigns_tools && filament_id < extruder_count)
         return int(filament_id);
 
     if (filament_id < configured_map.size() && configured_map[filament_id] > 0 &&

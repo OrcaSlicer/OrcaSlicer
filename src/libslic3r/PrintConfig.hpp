@@ -2646,10 +2646,10 @@ std::vector<BedExcludeRegion> get_bed_excluded_regions(const PrintConfig &cfg, s
 std::vector<std::vector<BedExcludeRegion>> get_bed_excluded_regions_by_extruder(const DynamicPrintConfig &cfg);
 std::vector<std::vector<BedExcludeRegion>> get_bed_excluded_regions_by_extruder(const PrintConfig &cfg);
 // Resolve the nozzle whose exclusion regions apply to a filament. Filament
-// and return ids are 0-based. Returns -1 while Bambu automatic grouping has
-// no concrete assignment.
+// and return ids are 0-based. Returns -1 while the slicer's automatic grouping
+// has no concrete assignment.
 int bed_exclusion_extruder_for_filament(size_t filament_id, const std::vector<int> &configured_map,
-                                        FilamentMapMode map_mode, bool is_bambu, bool automatic_map_resolved,
+                                        FilamentMapMode map_mode, bool filament_map_assigns_tools, bool automatic_map_resolved,
                                         size_t extruder_count);
 bool is_bed_exclusion_volume_syntax(const std::string &value);
 // Allow legacy compound bed exclusion paths with repeated vertices and
@@ -2843,7 +2843,9 @@ static bool has_zero_flush_volume_for_used_filaments(const std::vector<T> &fv_ma
 
 size_t get_extruder_index(const GCodeConfig& config, unsigned int filament_id);
 
-double nozzle_diameter_for_filament(const PrintConfig& config, int filament_id, bool is_bbl_printer);
+// The nozzle diameter of the extruder that prints a filament (1-based), which is its filament_map entry
+// where filament_map assigns the tools, and the extruder with the filament's number otherwise.
+double nozzle_diameter_for_filament(const PrintConfig& config, int filament_id, bool filament_map_assigns_tools);
 // Height-range modifier: layer Z inside [min, max), matching slice_volume band selection.
 inline bool layer_z_in_height_range(double z, const std::pair<coordf_t, coordf_t> &layer_height_range)
 {

@@ -94,4 +94,10 @@ struct ReportedCapabilities
 // The units come from reported when there is a report, and from extruder_ams_count otherwise.
 MachineTopology describe_topology(const PrintConfig &config, bool has_filament_switcher, const ReportedCapabilities *reported = nullptr);
 
+// Whether filament_map says which tool prints each filament, whoever filled it in: the slicer's grouping, the user
+// or the printer through its agent. It does on a printer family whose slicer groups the filaments onto its nozzles
+// (vendor_groups_filaments), on one tool with a nozzle rack, and on a printer that takes a filament_mapping when a
+// print starts.
+bool filament_map_assigns_tools(const MachineTopology &topology, bool vendor_groups_filaments, bool takes_filament_mapping);
+
 } // namespace Slic3r

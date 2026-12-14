@@ -1252,7 +1252,7 @@ public:
     std::shared_ptr<MultiNozzleUtils::LayeredNozzleGroupResult> get_layered_nozzle_group_result() const { return m_layered_nozzle_group_result; }
 
     // True only when the project opts into the per-layer filament selector
-    // (enable_filament_dynamic_map) in auto-for-flush mode on a multi-extruder machine. Gates the
+    // (enable_filament_dynamic_map) in auto-for-flush mode on a Bambu two-extruder machine. Gates the
     // dynamic (per-layer) regroup branch in ToolOrdering::reorder_extruders_for_minimum_flush_volume,
     // the sequential (by-object) plan stitching in Print::process, and GCode's use of the cached
     // sequential plans. No profile sets the flag, so the static grouping path (byte-identical
@@ -1396,6 +1396,8 @@ public:
     }
     // Whether the printer reports that it takes a filament_mapping when a print starts.
     bool takes_filament_mapping() const { return m_takes_filament_mapping.load(); }
+    // Whether filament_map says which extruder prints each filament; if not, filament n prints on extruder n.
+    bool filament_map_assigns_tools() const { return Slic3r::filament_map_assigns_tools(*topology(), is_BBL_printer(), takes_filament_mapping()); }
     CalibMode& calib_mode() { return m_calib_params.mode; }
     const CalibMode calib_mode() const { return m_calib_params.mode; }
     void set_calib_params(const Calib_Params& params);

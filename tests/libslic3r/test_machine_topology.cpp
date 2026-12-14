@@ -252,3 +252,20 @@ TEST_CASE("On nozzles that keep their own filament, the fed nozzle holds the lan
     // Without an AMS the fed nozzle holds the external spool alone.
     CHECK(nozzle_capacities(h3c_topology(0), {16, 1})[0] == 1);
 }
+
+TEST_CASE("filament_map assigns the tools where the vendor, a rack or the printer says so", "[MachineTopology]")
+{
+    const MachineTopology u1     = describe_topology(u1_config(), false);
+    const MachineTopology single = describe_topology(printer_config({{"nozzle_diameter", "0.4"}}), false);
+    const MachineTopology rack   = describe_topology(printer_config({{"nozzle_diameter", "0.4"}, {"extruder_max_nozzle_count", "9"}}), false);
+
+    // A Bambu printer, the X1C with one tool included.
+    CHECK(filament_map_assigns_tools(single, true, false));
+    // Another vendor's toolchanger, and an MMU3 on one tool.
+    CHECK_FALSE(filament_map_assigns_tools(u1, false, false));
+    CHECK_FALSE(filament_map_assigns_tools(single, false, false));
+    // One tool with a rack, whatever the vendor.
+    CHECK(filament_map_assigns_tools(rack, false, false));
+    // A toolchanger that takes a filament_mapping.
+    CHECK(filament_map_assigns_tools(u1, false, true));
+}

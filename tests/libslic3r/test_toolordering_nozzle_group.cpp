@@ -1023,6 +1023,7 @@ TEST_CASE("Sequential selector prints publish a stitched result and cache the pl
     instance_b->arrange_order = 2;
 
     Print print;
+    print.is_BBL_printer() = true;
     print.apply(model, config);
     REQUIRE(print.objects().size() == 2);
     print.process();
@@ -1322,6 +1323,7 @@ TEST_CASE("Selector slicing keeps the result valid across re-apply", "[Print][H2
     object->add_instance()->set_offset(Vec3d(100., 100., 0.));
 
     Print print;
+    print.is_BBL_printer() = true;
     print.apply(model, config);
     print.process();
     REQUIRE(print.is_step_done(psSlicingFinished));

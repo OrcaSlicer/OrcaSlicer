@@ -90,4 +90,9 @@ MachineTopology describe_topology(const PrintConfig &config, bool has_filament_s
     return t;
 }
 
+bool filament_map_assigns_tools(const MachineTopology &topology, bool vendor_groups_filaments, bool takes_filament_mapping)
+{
+    return vendor_groups_filaments || (topology.tools.size() == 1 && topology.has_nozzle_rack()) || takes_filament_mapping;
+}
+
 } // namespace Slic3r
