@@ -3047,16 +3047,19 @@ void DesignSketchTool::set_dimension_value(double v)
     a.value = v;
     // A radius or diameter goes through upsert_dimension_constraint, the one place a typed size is recorded: the constraint
     // already on the circle keeps its kind (an expression bound to it still means what it meant) and takes the value in it.
-    if (a.kind == DimType::Radius || a.kind == DimType::Diameter)
-        a.con = upsert_dimension_constraint(constraint_for(a));
-    else if (a.con >= 0 && a.con < int(m_constraints.size()))
-        replace_constraint(a.con, constraint_for(a));
+    auto write = [&] {
+        if (a.kind == DimType::Radius || a.kind == DimType::Diameter)
+            a.con = upsert_dimension_constraint(constraint_for(a));
+        else if (a.con >= 0 && a.con < int(m_constraints.size()))
+            replace_constraint(a.con, constraint_for(a));
+    };
+    write();
     resolve_live();
     if (!m_solve_ok) {
         // It conflicts with the other constraints. Put the old value back so the sketch stays solvable (a failed solve moves nothing).
         if (was_ok) {
             a.value = old_value;
-            if (a.con >= 0 && a.con < int(m_constraints.size())) replace_constraint(a.con, constraint_for(a));
+            write();
             resolve_live();
         }
         notify(format(_u8L("%1% cannot be satisfied: it conflicts with other constraints, so the old value is kept"), dimtype_title(a.kind)));

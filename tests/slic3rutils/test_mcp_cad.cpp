@@ -6971,4 +6971,25 @@ TEST_CASE("a Diameter quote typed on a circle sized by a radius keeps the radius
     REQUIRE(doc.recompute());
     REQUIRE(doc.features[sk].entities.size() == 1);
     CHECK_THAT(doc.features[sk].entities[0].radius, WithinAbs(4.0, 1e-6));
+
+    // A size the solver refuses is put back into the radius too, not turned into a Diameter of 10.
+    // A chord of 9 with both ends on the circle: a Ø8 circle cannot hold it.
+    sketch(tool, "sketch_draw", {{"type", "polyline"}, {"points", {{-4, -1.5}, {3.5, 3}}}});
+    st = tool.drawn_state();
+    for (const SketchPointRole end : {SketchPointRole::P0, SketchPointRole::P1})
+        st.constraints.push_back({SketchConstraintType::PointOnObject, 1, 0, end});
+    st.constraints.push_back({SketchConstraintType::Distance, 1, 1, SketchPointRole::P0, SketchPointRole::P1, 9});
+    // As the Dimension tool leaves it: circle 0 sized by its radius, quoted as a diameter.
+    st.dimensions.clear();
+    st.dimensions.emplace_back();
+    st.dimensions.back().kind  = GUI::DesignSketchTool::DimType::Diameter;
+    st.dimensions.back().ea    = 0;
+    st.dimensions.back().con   = radius_con;
+    st.dimensions.back().value = 10;
+    tool.restore_drawn_state(st);
+    tool.edit_dimension(0);
+    tool.set_dimension_value(8);   // conflicts with the chord
+    CHECK(tool.solve_ok());
+    CHECK(tool.constraints()[radius_con].type == SketchConstraintType::Radius);
+    CHECK_THAT(tool.constraints()[radius_con].value, WithinAbs(5.0, 1e-9));
 }
