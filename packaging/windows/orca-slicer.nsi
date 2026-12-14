@@ -1305,7 +1305,13 @@ un_silent_elevate:
   ; A quiet uninstall has no window to explain a refusal in, and winget runs
   ; QuietUninstallString from a normal shell. Take the token the way the
   ; installer does, wait for the elevated copy, and relay its exit code.
-  StrCpy $2 "$INSTDIR\${UNINST_EXE}"
+  ; $EXEPATH, not the uninstaller in the tree: this process is the copy NSIS made
+  ; in $TEMP, because a caller that runs the uninstaller without _?= gets one, and
+  ; an elevated copy started from the tree would run in place there and could not
+  ; delete its own executable. Started from $TEMP with the same _?=, the elevated
+  ; copy removes the payload and the uninstaller, and the folder when nothing is
+  ; kept in it.
+  StrCpy $2 "$EXEPATH"
   StrCpy $3 "/S _?=$INSTDIR"
   un.System::Call '*(i 60, i 0x440, p $HWNDPARENT, t "runas", t r2, t r3, p 0, i 1, p 0, p 0, p 0, p 0, p 0, p 0, p 0) p .r1'
   un.System::Call 'shell32::ShellExecuteExW(p r1) i .r0'
@@ -1321,13 +1327,10 @@ un_silent_elevate:
   un.System::Call 'kernel32::GetExitCodeProcess(p r4, *i .r6)'
   un.System::Call 'kernel32::CloseHandle(p r4)'
   ; -1 means "no level set" to SetErrorLevel, so a killed copy would read as 0.
-  StrCmp $6 "-1" 0 +2
+  StrCmp $6 "-1" un_silent_killed
+  Goto un_silent_exit
+un_silent_killed:
   StrCpy $6 1
-  ; The elevated copy ran in place and could not delete its own executable.
-  ; A successful uninstall leaves only that, so remove it from here.
-  StrCmp $6 "0" 0 un_silent_exit
-  Delete "$INSTDIR\${UNINST_EXE}"
-  RMDir "$INSTDIR"
 un_silent_exit:
   SetErrorLevel $6
   Quit
@@ -1378,8 +1381,9 @@ Section "Uninstall"
     StrCmp $PayloadSafe "0" un_payload_loop
     RMDir /r "$INSTDIR\$R1"
     Delete "$INSTDIR\$R1"
-    ; The uninstaller itself is still running with _?=, so it cannot be
-    ; removed here and does not count as left behind.
+    ; An uninstaller running in place with _?= cannot be removed here, and does
+    ; not count as left behind; the copy the silent path elevates from $TEMP is
+    ; deleted by the two lines above.
     StrCmp $R1 "${UNINST_EXE}" un_payload_loop
     IfFileExists "$INSTDIR\$R1" un_payload_left
     IfFileExists "$INSTDIR\$R1\*.*" un_payload_left

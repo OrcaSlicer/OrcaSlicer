@@ -402,8 +402,12 @@ install's payload.
 
 Only an all-users tree, which a machine record names, needs a token to uninstall, and
 `un.onInit` re-launches the uninstaller through `runas` for one, because removing the
-HKLM entry needs it. A per-user uninstall never elevates, so nothing here reads a file
-from a folder the user can write.
+HKLM entry needs it; a silent run waits on that copy and relays its exit code. It
+starts the elevated copy from `$EXEPATH`: a caller that runs the uninstaller without
+`_?=`, as winget does, is already NSIS's copy in `$TEMP`, so with `_?=` naming the tree
+the elevated run sits outside the tree and removes the uninstaller with the rest of the
+payload. A per-user uninstall never elevates, so nothing here reads a file from a folder
+the user can write.
 
 **macOS.** Sparkle owns the update. `MacUpdater.mm` holds one
 `SPUStandardUpdaterController`, and the only thing OrcaSlicer decides is which channel it
