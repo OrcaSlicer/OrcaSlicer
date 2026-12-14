@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: \n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-11-28 14:21+0800\n"
+"POT-Creation-Date: 2026-12-13 21:43-0600\n"
 "PO-Revision-Date: 2025-03-15 10:55+0100\n"
 "Last-Translator: \n"
 "Language-Team: \n"
@@ -5575,10 +5575,6 @@ msgid "Disable spiral vase mode and set top shell layers above zero to edit top 
 msgstr "Desactiveu el mode \"Gerro en Espiral\" i establiu \"Capes sòlides de la carcassa superior\" en un valor superior a zero per editar \"Gruix mínim de la carcassa superior\"."
 
 # AI Translated
-msgid "Disable spiral vase mode and set bottom shell layers above zero to edit bottom shell thickness."
-msgstr "Desactiveu el mode \"Gerro en Espiral\" i establiu \"Capes de la carcassa inferior\" en un valor superior a zero per editar \"Gruix mínim de la carcassa inferior\"."
-
-# AI Translated
 msgid "Set default acceleration above zero to edit acceleration for individual extrusion roles."
 msgstr "Establiu l'acceleració per defecte (\"Impressió normal\") en un valor superior a zero per editar l'acceleració de cada rol d'extrusió."
 
@@ -10801,6 +10797,11 @@ msgstr "Triangles: %1%\n"
 # AI Translated
 msgid "Use \"Fix Model\" to repair the mesh."
 msgstr "Utilitzeu \"Repara el model\" per reparar la malla."
+
+#. TRN %1%: plate number, %2%: filament number, %3%: filament preset name, %4%: build plate type, such as "Textured PEI Plate"
+#, boost-format
+msgid "Plate %1%: filament %2% (%3%) has a bed temperature of 0 on the %4%. Filament presets use 0 for plates that do not suit the filament; if you did not set it on purpose, choose another plate."
+msgstr ""
 
 #, c-format, boost-format
 msgid "Plate %d: %s is not suggested for use printing filament %s (%s). If you still want to do this print job, please set this filament's bed temperature to a number that is not zero."
@@ -25610,14 +25611,8 @@ msgstr ""
 "Conjunt predefinit de filaments de l'usuari.\n"
 "Es pot compartir amb els altres."
 
-msgid "Only display printers with changes to printer, filament, and process presets are displayed."
-msgstr "Mostrar només els noms de les impressores amb canvis als perfils d'impressora, filament i processament."
-
 msgid "Only display the filament names with changes to filament presets."
 msgstr "Mostrar només els noms dels filaments amb canvis en els perfils de filament."
-
-msgid "Only printer names with user printer presets will be displayed, and each preset you choose will be exported as a ZIP archive."
-msgstr "Només es mostraran els noms de les impressores amb perfils d'impressora d'usuari i cada perfil que trieu s'exportarà com a fitxer zip."
 
 msgid ""
 "Only the filament names with user filament presets will be displayed,\n"
@@ -39141,3 +39136,13 @@ msgid ""
 msgstr ""
 "Evitar la deformació( warping )\n"
 "Sabíeu que quan imprimiu materials propensos a deformar-se, com ara l'ABS, augmentar adequadament la temperatura del llit pot reduir la probabilitat de deformació?"
+
+# AI Translated
+#~ msgid "Disable spiral vase mode and set bottom shell layers above zero to edit bottom shell thickness."
+#~ msgstr "Desactiveu el mode \"Gerro en Espiral\" i establiu \"Capes de la carcassa inferior\" en un valor superior a zero per editar \"Gruix mínim de la carcassa inferior\"."
+
+#~ msgid "Only display printers with changes to printer, filament, and process presets are displayed."
+#~ msgstr "Mostrar només els noms de les impressores amb canvis als perfils d'impressora, filament i processament."
+
+#~ msgid "Only printer names with user printer presets will be displayed, and each preset you choose will be exported as a ZIP archive."
+#~ msgstr "Només es mostraran els noms de les impressores amb perfils d'impressora d'usuari i cada perfil que trieu s'exportarà com a fitxer zip."

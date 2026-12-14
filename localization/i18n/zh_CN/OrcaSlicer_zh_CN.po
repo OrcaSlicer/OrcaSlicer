@@ -6,7 +6,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Slic3rPE\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-11-28 14:21+0800\n"
+"POT-Creation-Date: 2026-12-13 21:43-0600\n"
 "PO-Revision-Date: 2026-06-11 12:37-0300\n"
 "Last-Translator: Handle <mail@bysb.net>\n"
 "Language-Team: \n"
@@ -5550,10 +5550,6 @@ msgid "Disable spiral vase mode and set top shell layers above zero to edit top 
 msgstr "关闭旋转花瓶模式并将“顶部外壳层数”设为大于 0 后，才能编辑“顶部外壳厚度”。"
 
 # AI Translated
-msgid "Disable spiral vase mode and set bottom shell layers above zero to edit bottom shell thickness."
-msgstr "关闭旋转花瓶模式并将“底部外壳层数”设为大于 0 后，才能编辑“底部外壳厚度”。"
-
-# AI Translated
 msgid "Set default acceleration above zero to edit acceleration for individual extrusion roles."
 msgstr "将默认加速度设为大于 0 后，才能分别编辑各挤出类型的加速度。"
 
@@ -10907,6 +10903,11 @@ msgstr "三角形：%1%\n"
 
 msgid "Use \"Fix Model\" to repair the mesh."
 msgstr "使用“修复模型”来修复网格。"
+
+#. TRN %1%: plate number, %2%: filament number, %3%: filament preset name, %4%: build plate type, such as "Textured PEI Plate"
+#, boost-format
+msgid "Plate %1%: filament %2% (%3%) has a bed temperature of 0 on the %4%. Filament presets use 0 for plates that do not suit the filament; if you did not set it on purpose, choose another plate."
+msgstr ""
 
 # AI Translated
 #, c-format, boost-format
@@ -26193,15 +26194,8 @@ msgstr ""
 "可与他人分享。"
 
 # AI Translated
-msgid "Only display printers with changes to printer, filament, and process presets are displayed."
-msgstr "仅显示对打印机、耗材丝和工艺预设有改动的打印机名称。"
-
-# AI Translated
 msgid "Only display the filament names with changes to filament presets."
 msgstr "仅显示对耗材丝预设有改动的耗材丝名称。"
-
-msgid "Only printer names with user printer presets will be displayed, and each preset you choose will be exported as a ZIP archive."
-msgstr "只显示带有用户打印机预设的打印机名称，并且您选择的每个预设都将导出为一个 ZIP 文件。"
 
 # AI Translated
 msgid ""
@@ -39659,3 +39653,14 @@ msgid ""
 msgstr ""
 "避免翘曲\n"
 "您知道吗？打印ABS这类易翘曲材料时，适当提高热床温度可以降低翘曲的概率。"
+
+# AI Translated
+#~ msgid "Disable spiral vase mode and set bottom shell layers above zero to edit bottom shell thickness."
+#~ msgstr "关闭旋转花瓶模式并将“底部外壳层数”设为大于 0 后，才能编辑“底部外壳厚度”。"
+
+# AI Translated
+#~ msgid "Only display printers with changes to printer, filament, and process presets are displayed."
+#~ msgstr "仅显示对打印机、耗材丝和工艺预设有改动的打印机名称。"
+
+#~ msgid "Only printer names with user printer presets will be displayed, and each preset you choose will be exported as a ZIP archive."
+#~ msgstr "只显示带有用户打印机预设的打印机名称，并且您选择的每个预设都将导出为一个 ZIP 文件。"

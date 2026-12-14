@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Orca Slicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-11-28 14:21+0800\n"
+"POT-Creation-Date: 2026-12-13 21:43-0600\n"
 "PO-Revision-Date: 2026-06-17 15:44-0300\n"
 "Last-Translator: Alexandre Folle de Menezes\n"
 "Language-Team: \n"
@@ -4979,9 +4979,6 @@ msgstr ""
 msgid "Disable spiral vase mode and set top shell layers above zero to edit top shell thickness."
 msgstr ""
 
-msgid "Disable spiral vase mode and set bottom shell layers above zero to edit bottom shell thickness."
-msgstr ""
-
 msgid "Set default acceleration above zero to edit acceleration for individual extrusion roles."
 msgstr ""
 
@@ -9642,6 +9639,11 @@ msgid "Triangles: %1%\n"
 msgstr ""
 
 msgid "Use \"Fix Model\" to repair the mesh."
+msgstr ""
+
+#. TRN %1%: plate number, %2%: filament number, %3%: filament preset name, %4%: build plate type, such as "Textured PEI Plate"
+#, boost-format
+msgid "Plate %1%: filament %2% (%3%) has a bed temperature of 0 on the %4%. Filament presets use 0 for plates that do not suit the filament; if you did not set it on purpose, choose another plate."
 msgstr ""
 
 #, c-format, boost-format
@@ -22119,13 +22121,7 @@ msgid ""
 "Can be shared with others."
 msgstr ""
 
-msgid "Only display printers with changes to printer, filament, and process presets are displayed."
-msgstr ""
-
 msgid "Only display the filament names with changes to filament presets."
-msgstr ""
-
-msgid "Only printer names with user printer presets will be displayed, and each preset you choose will be exported as a ZIP archive."
 msgstr ""
 
 msgid ""

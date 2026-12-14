@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: \n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-11-28 14:21+0800\n"
+"POT-Creation-Date: 2026-12-13 21:43-0600\n"
 "PO-Revision-Date: 2026-10-19 18:56+0200\n"
 "Last-Translator: Manu Goiogana <mgoiogana@gmail.com>\n"
 "Language-Team: \n"
@@ -5364,10 +5364,6 @@ msgid "Disable spiral vase mode and set top shell layers above zero to edit top 
 msgstr "Desgaitu espiral formako loreontzi modua eta ezarri \"Goiko oskolaren geruzak\" zerotik gorako balio batean \"Goiko oskolaren lodiera\" editatzeko."
 
 # AI Translated
-msgid "Disable spiral vase mode and set bottom shell layers above zero to edit bottom shell thickness."
-msgstr "Desgaitu espiral formako loreontzi modua eta ezarri \"Beheko oskol-geruzak\" zerotik gorako balio batean \"Beheko oskolaren lodiera\" editatzeko."
-
-# AI Translated
 msgid "Set default acceleration above zero to edit acceleration for individual extrusion roles."
 msgstr "Ezarri azelerazio lehenetsia (\"Inprimatze arrunta\") zerotik gorako balio batean estrusio-rol bakoitzaren azelerazioa editatzeko."
 
@@ -10509,6 +10505,11 @@ msgstr "Triangeluak: %1%\n"
 
 msgid "Use \"Fix Model\" to repair the mesh."
 msgstr "Erabili \"Konpondu modeloa\" sarea konpontzeko."
+
+#. TRN %1%: plate number, %2%: filament number, %3%: filament preset name, %4%: build plate type, such as "Textured PEI Plate"
+#, boost-format
+msgid "Plate %1%: filament %2% (%3%) has a bed temperature of 0 on the %4%. Filament presets use 0 for plates that do not suit the filament; if you did not set it on purpose, choose another plate."
+msgstr ""
 
 #, c-format, boost-format
 msgid "Plate %d: %s is not suggested for use printing filament %s (%s). If you still want to do this print job, please set this filament's bed temperature to a number that is not zero."
@@ -24967,14 +24968,8 @@ msgstr ""
 "Erabiltzailearen filamentu-aurrezarpenen multzoa.\n"
 "Besteekin parteka daiteke."
 
-msgid "Only display printers with changes to printer, filament, and process presets are displayed."
-msgstr "Inprimagailuaren, filamentuen edo prozesuen aurrezarpenetan aldaketak dituzten inprimagailuak bakarrik bistaratzen dira."
-
 msgid "Only display the filament names with changes to filament presets."
 msgstr "Bistaratu soilik filamentu-aurrezarpenetan aldaketak dituzten filamentu-izenak."
-
-msgid "Only printer names with user printer presets will be displayed, and each preset you choose will be exported as a ZIP archive."
-msgstr "Erabiltzailearen inprimagailu-aurrezarpenak dituzten inprimagailu-izenak soilik bistaratuko dira, eta hautatzen duzun aurrezarpen bakoitza zip gisa esportatuko da."
 
 msgid ""
 "Only the filament names with user filament presets will be displayed,\n"
@@ -38350,3 +38345,13 @@ msgid ""
 msgstr ""
 "Saihestu okertzea\n"
 "Ba al zenekien ABS bezalako okertzeko joera duten materialak inprimatzean ohe beroaren tenperatura egoki igotzeak okertzeko probabilitatea murriztu dezakeela?"
+
+# AI Translated
+#~ msgid "Disable spiral vase mode and set bottom shell layers above zero to edit bottom shell thickness."
+#~ msgstr "Desgaitu espiral formako loreontzi modua eta ezarri \"Beheko oskol-geruzak\" zerotik gorako balio batean \"Beheko oskolaren lodiera\" editatzeko."
+
+#~ msgid "Only display printers with changes to printer, filament, and process presets are displayed."
+#~ msgstr "Inprimagailuaren, filamentuen edo prozesuen aurrezarpenetan aldaketak dituzten inprimagailuak bakarrik bistaratzen dira."
+
+#~ msgid "Only printer names with user printer presets will be displayed, and each preset you choose will be exported as a ZIP archive."
+#~ msgstr "Erabiltzailearen inprimagailu-aurrezarpenak dituzten inprimagailu-izenak soilik bistaratuko dira, eta hautatzen duzun aurrezarpen bakoitza zip gisa esportatuko da."

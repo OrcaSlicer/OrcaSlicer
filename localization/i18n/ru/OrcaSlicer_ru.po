@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: OrcaSlicer V2.5.0\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-11-28 14:21+0800\n"
+"POT-Creation-Date: 2026-12-13 21:43-0600\n"
 "PO-Revision-Date: 2026-02-25 13:38+0300\n"
 "Last-Translator: Felix14_v2\n"
 "Language-Team: Felix14_v2 (ДС/ТГ: @felix14_v2, почта: aleks111001@list.ru), Andylg <andylg@yandex.ru>\n"
@@ -5351,10 +5351,6 @@ msgstr "Задайте ненулевую плотность заполнени�
 msgid "Disable spiral vase mode and set top shell layers above zero to edit top shell thickness."
 msgstr "Отключите режим вазы и задайте для «Сплошных слоёв сверху» значение больше нуля, чтобы изменить толщину оболочки сверху."
 
-# AI Translated
-msgid "Disable spiral vase mode and set bottom shell layers above zero to edit bottom shell thickness."
-msgstr "Отключите режим вазы и задайте для «Сплошных слоёв снизу» значение больше нуля, чтобы изменить толщину оболочки снизу."
-
 msgid "Set default acceleration above zero to edit acceleration for individual extrusion roles."
 msgstr "Задайте для ускорения «По умолчанию» значение больше нуля, чтобы изменить ускорения для отдельных типов линий."
 
@@ -10392,6 +10388,11 @@ msgstr "Треугольников: %1%\n"
 
 msgid "Use \"Fix Model\" to repair the mesh."
 msgstr "Используйте «Восстановить» для исправления сетки."
+
+#. TRN %1%: plate number, %2%: filament number, %3%: filament preset name, %4%: build plate type, such as "Textured PEI Plate"
+#, boost-format
+msgid "Plate %1%: filament %2% (%3%) has a bed temperature of 0 on the %4%. Filament presets use 0 for plates that do not suit the filament; if you did not set it on purpose, choose another plate."
+msgstr ""
 
 # AI Translated
 # Needs human review: Reordered so the placeholders follow the English order (plate, bed type, filament number, filament name); check the wording.
@@ -24973,14 +24974,8 @@ msgstr ""
 "Экспортируется набор пользовательских профилей материалов.\n"
 "Этими файлами можно поделиться с другими пользователями."
 
-msgid "Only display printers with changes to printer, filament, and process presets are displayed."
-msgstr "Будут отображаться только изменённые профили принтеров, материалов и настроек печати."
-
 msgid "Only display the filament names with changes to filament presets."
 msgstr "Будут отображаться только изменённые профили материалов."
-
-msgid "Only printer names with user printer presets will be displayed, and each preset you choose will be exported as a ZIP archive."
-msgstr "Будут отображаться только изменённые профили принтеров. Все они будут экспортированы в единый zip-файл."
 
 msgid ""
 "Only the filament names with user filament presets will be displayed,\n"
@@ -38387,3 +38382,13 @@ msgid ""
 msgstr ""
 "Предотвращение коробления материала\n"
 "Знаете ли вы, что при печати материалами, склонными к короблению, таких как ABS, повышение температуры подогреваемого стола может снизить эту вероятность?"
+
+# AI Translated
+#~ msgid "Disable spiral vase mode and set bottom shell layers above zero to edit bottom shell thickness."
+#~ msgstr "Отключите режим вазы и задайте для «Сплошных слоёв снизу» значение больше нуля, чтобы изменить толщину оболочки снизу."
+
+#~ msgid "Only display printers with changes to printer, filament, and process presets are displayed."
+#~ msgstr "Будут отображаться только изменённые профили принтеров, материалов и настроек печати."
+
+#~ msgid "Only printer names with user printer presets will be displayed, and each preset you choose will be exported as a ZIP archive."
+#~ msgstr "Будут отображаться только изменённые профили принтеров. Все они будут экспортированы в единый zip-файл."

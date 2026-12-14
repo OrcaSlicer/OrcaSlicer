@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Orca Slicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-11-28 14:21+0800\n"
+"POT-Creation-Date: 2026-12-13 21:43-0600\n"
 "PO-Revision-Date: \n"
 "Last-Translator: Heiko Liebscher <hliebschergmail.com>\n"
 "Language-Team: \n"
@@ -5446,10 +5446,6 @@ msgid "Disable spiral vase mode and set top shell layers above zero to edit top 
 msgstr "Deaktivieren Sie den Vasenmodus und setzen Sie „Obere Schalenschichten“ auf einen Wert größer als null, um „Dicke der oberen Schale“ zu bearbeiten."
 
 # AI Translated
-msgid "Disable spiral vase mode and set bottom shell layers above zero to edit bottom shell thickness."
-msgstr "Deaktivieren Sie den Vasenmodus und setzen Sie „Untere Schalenschichten“ auf einen Wert größer als null, um „Dicke der unteren Schale“ zu bearbeiten."
-
-# AI Translated
 msgid "Set default acceleration above zero to edit acceleration for individual extrusion roles."
 msgstr "Setzen Sie die Standardbeschleunigung („Normales Drucken“) auf einen Wert größer als null, um die Beschleunigung für einzelne Extrusionsarten zu bearbeiten."
 
@@ -10649,6 +10645,11 @@ msgstr "Dreiecke: %1%\n"
 # AI Translated
 msgid "Use \"Fix Model\" to repair the mesh."
 msgstr "Verwenden Sie „Modell reparieren“, um das Netz zu reparieren."
+
+#. TRN %1%: plate number, %2%: filament number, %3%: filament preset name, %4%: build plate type, such as "Textured PEI Plate"
+#, boost-format
+msgid "Plate %1%: filament %2% (%3%) has a bed temperature of 0 on the %4%. Filament presets use 0 for plates that do not suit the filament; if you did not set it on purpose, choose another plate."
+msgstr ""
 
 #, c-format, boost-format
 msgid "Plate %d: %s is not suggested for use printing filament %s (%s). If you still want to do this print job, please set this filament's bed temperature to a number that is not zero."
@@ -25188,14 +25189,8 @@ msgstr ""
 "Benutzerfilamentprofil eingestellt.\n"
 "Kann mit anderen geteilt werden."
 
-msgid "Only display printers with changes to printer, filament, and process presets are displayed."
-msgstr "Nur Druckernamen mit Änderungen an Drucker-, Filament- und Prozessprofilen werden angezeigt."
-
 msgid "Only display the filament names with changes to filament presets."
 msgstr "Nur die Filamentnamen mit Änderungen an den Filamentprofilen werden angezeigt."
-
-msgid "Only printer names with user printer presets will be displayed, and each preset you choose will be exported as a ZIP archive."
-msgstr "Nur Druckernamen mit Benutzerdruckerprofilen  werden angezeigt, und jedes Profil, das Sie auswählen, wird als ZIP exportiert."
 
 # AI Translated
 msgid ""
@@ -38593,3 +38588,13 @@ msgid ""
 msgstr ""
 "Verwerfungen vermeiden\n"
 "Wussten Sie, dass beim Drucken von Materialien, die zu Verwerfungen neigen, wie z.B. ABS, durch eine entsprechende Erhöhung der Heizbetttemperatur die Wahrscheinlichkeit von Verwerfungen verringert werden kann?"
+
+# AI Translated
+#~ msgid "Disable spiral vase mode and set bottom shell layers above zero to edit bottom shell thickness."
+#~ msgstr "Deaktivieren Sie den Vasenmodus und setzen Sie „Untere Schalenschichten“ auf einen Wert größer als null, um „Dicke der unteren Schale“ zu bearbeiten."
+
+#~ msgid "Only display printers with changes to printer, filament, and process presets are displayed."
+#~ msgstr "Nur Druckernamen mit Änderungen an Drucker-, Filament- und Prozessprofilen werden angezeigt."
+
+#~ msgid "Only printer names with user printer presets will be displayed, and each preset you choose will be exported as a ZIP archive."
+#~ msgstr "Nur Druckernamen mit Benutzerdruckerprofilen  werden angezeigt, und jedes Profil, das Sie auswählen, wird als ZIP exportiert."
