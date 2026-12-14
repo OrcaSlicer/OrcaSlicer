@@ -499,7 +499,7 @@ nlohmann::json cad_feature_editable(const CadFeature& f);
 // {body, removed: true, volume: [old, 0]} for one it took away (`body` its index before). `warnings` are objects, as a
 // create's are: {code: "feature_warning", feature, message}, the message as doc.feature_warnings holds it, among them that a
 // face or edge reference may now point elsewhere.
-struct CadBodyStat { int source{-1}, ordinal{0}; double volume{0}; Vec3d bmin{Vec3d::Zero()}, bmax{Vec3d::Zero()}; };
+struct CadBodyStat { uint64_t maker{0}; int ordinal{0}; double volume{0}; Vec3d bmin{Vec3d::Zero()}, bmax{Vec3d::Zero()}; };
 std::vector<CadBodyStat> cad_body_stats(const CadDocument& doc);
 nlohmann::json cad_edit_effect(const CadDocument& doc, const std::vector<CadBodyStat>& before);
 

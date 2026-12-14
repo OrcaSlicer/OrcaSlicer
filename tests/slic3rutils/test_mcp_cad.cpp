@@ -7255,3 +7255,41 @@ TEST_CASE("a Diameter quote typed on a circle sized by a radius keeps the radius
     REQUIRE(doc.features[sk].entities.size() == 1);
     CHECK_THAT(doc.features[sk].entities[0].radius, WithinAbs(4.0, 1e-6));
 }
+
+TEST_CASE("a body is paired by its maker when a deletion moves the feature indices", "[Mcp][CAD]")
+{
+    CadDocument doc;
+    const auto  box = [&doc](double x, double height) {
+        SketchPlane plane = SketchPlane::XY();
+        plane.origin      = Vec3d(x, 0, 0);
+        const int sk      = doc.add_sketch(SketchShape::Rectangle, plane, 10, 10, 0, "Sketch");
+        doc.add_extrude(sk, height, false, BooleanMode::New, "Extrude");
+    };
+    box(0, 10);     // features 0 and 1: body A, 1000 mm3
+    box(100, 20);   // features 2 and 3: body B, 2000 mm3
+    REQUIRE(doc.recompute());
+    REQUIRE(doc.bodies.size() == 2);
+
+    // Deleting A's sketch takes its extrude too, so B's extrude is now feature 1, the index A's had.
+    const std::vector<GUI::Mcp::CadBodyStat> before = GUI::Mcp::cad_body_stats(doc);
+    doc.checkpoint();
+    REQUIRE(doc.remove_feature(0));
+    REQUIRE(doc.bodies.size() == 1);
+    const json deleted = GUI::Mcp::cad_edit_effect(doc, before);
+    INFO(deleted.dump());
+    REQUIRE(deleted.at("body_changes").size() == 1);
+    CHECK(deleted.at("body_changes")[0].at("removed") == true);
+    CHECK(deleted.at("body_changes")[0].at("body") == 0);
+    CHECK_THAT(deleted.at("body_changes")[0].at("volume")[0].get<double>(), WithinAbs(1000, 1e-6));
+
+    // And the undo, which moves them back: A comes back and B is untouched.
+    const std::vector<GUI::Mcp::CadBodyStat> one = GUI::Mcp::cad_body_stats(doc);
+    REQUIRE(doc.undo());
+    REQUIRE(doc.bodies.size() == 2);
+    const json undone = GUI::Mcp::cad_edit_effect(doc, one);
+    INFO(undone.dump());
+    REQUIRE(undone.at("body_changes").size() == 1);
+    CHECK(undone.at("body_changes")[0].at("added") == true);
+    CHECK(undone.at("body_changes")[0].at("body") == 0);
+    CHECK_THAT(undone.at("body_changes")[0].at("volume")[1].get<double>(), WithinAbs(1000, 1e-6));
+}

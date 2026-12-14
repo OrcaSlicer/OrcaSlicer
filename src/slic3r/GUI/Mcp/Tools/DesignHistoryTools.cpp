@@ -837,7 +837,8 @@ std::vector<CadBodyStat> cad_body_stats(const CadDocument& doc)
     for (const CadBody& b : doc.bodies) {
         CadBodyStat s;
         const CadFeature::BodyId id = doc.body_id(int(out.size()));
-        s.source  = id.src;
+        // The maker's uid, as DesignPanel::body_key() pairs bodies: a deletion moves the feature indices.
+        if (id.src >= 0 && id.src < int(doc.features.size())) s.maker = doc.features[size_t(id.src)].uid;
         s.ordinal = id.ord;
         if (!b.shape.IsNull()) {
             s.volume = GeometryEngine::mass_properties(b.shape).volume;
@@ -864,7 +865,7 @@ json cad_edit_effect(const CadDocument& doc, const std::vector<CadBodyStat>& bef
     for (size_t i = 0; i < now.size(); ++i) {
         const CadBodyStat& b = now[i];
         const auto         it = std::find_if(before.begin(), before.end(), [&b](const CadBodyStat& a) {
-            return a.source == b.source && a.ordinal == b.ordinal;
+            return a.maker == b.maker && a.ordinal == b.ordinal;
         });
         json c{{"body", int(i)}};
         if (it == before.end()) {
