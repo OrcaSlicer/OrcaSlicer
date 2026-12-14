@@ -360,12 +360,12 @@ modules:
         sha256: 1b4c2cb6cba1ca5e53b9e85eeeab02154cab4b70894c96e97a9c747a26d19d63
         dest: external-packages/JPEG
 
-      # Expat 2.10.0
+      # Expat 2.11.0
       # The entity-amplification guard is a security boundary: the release
       # archive is pinned by hash and CMake verifies the same hash.
       - type: file
-        url: https://github.com/libexpat/libexpat/releases/download/R_2_10_0/expat-2.10.0.tar.gz
-        sha256: 5466a341f9c692ef7a958a6881311be597f8e1ce345984cf78414f54793dea4c
+        url: https://github.com/libexpat/libexpat/releases/download/R_2_11_0/expat-2.11.0.tar.gz
+        sha256: b3e3fcbb629e4d357a9cc0af5b146b85959bcf1cefe87e529d2c0a9234be737f
         dest: external-packages/EXPAT
 
       # ---------------------------------------------------------------
