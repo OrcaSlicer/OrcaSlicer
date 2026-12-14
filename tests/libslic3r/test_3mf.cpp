@@ -3149,13 +3149,15 @@ TEST_CASE("The Assistant chat round-trips through the 3MF beside the CAD recipe"
     CHECK(reloaded.cad_chat == chat);
 }
 
-TEST_CASE("A project without a chat has the same entries as before, and a sliced file never carries one", "[3mf][CadChat]")
+TEST_CASE("A project without a chat has the same entries as before, and a sliced or published file never carries one", "[3mf][CadChat]")
 {
-    ScopedTemporaryFile without(".3mf"), with(".3mf"), sliced(".gcode.3mf");
-    store_cube_project(without.string(), "", "");
-    store_cube_project(with.string(), "{\"version\":1,\"save\":false}", "");
-    store_cube_project(sliced.string(), "{\"version\":1,\"save\":false}", "",
-                       SaveStrategy::Zip64 | SaveStrategy::Silence | SaveStrategy::SkipModel);
+    const std::string   chat     = "{\"version\":1,\"lines\":[]}";
+    const SaveStrategy  strategy = SaveStrategy::Zip64 | SaveStrategy::Silence;
+    ScopedTemporaryFile without(".3mf"), with(".3mf"), sliced(".gcode.3mf"), published(".3mf");
+    store_cube_project(without.string(), "", make_cad_recipe());
+    store_cube_project(with.string(), chat, make_cad_recipe());
+    store_cube_project(sliced.string(), chat, make_cad_recipe(), strategy | SaveStrategy::SkipModel);
+    store_cube_project(published.string(), chat, make_cad_recipe(), strategy | SaveStrategy::MinimalPublished);
 
     std::vector<std::string> expected = entry_names(without.string());
     CHECK(std::count(expected.begin(), expected.end(), CAD_CHAT_ENTRY) == 0);
@@ -3163,8 +3165,12 @@ TEST_CASE("A project without a chat has the same entries as before, and a sliced
     std::sort(expected.begin(), expected.end());
     CHECK(entry_names(with.string()) == expected);
 
-    const std::vector<std::string> in_sliced = entry_names(sliced.string());
-    CHECK(std::count(in_sliced.begin(), in_sliced.end(), CAD_CHAT_ENTRY) == 0);
+    for (const std::string& path : {sliced.string(), published.string()}) {
+        INFO(path);
+        const std::vector<std::string> names = entry_names(path);
+        CHECK(std::count(names.begin(), names.end(), CAD_CHAT_ENTRY) == 0);
+        CHECK(std::count(names.begin(), names.end(), CAD_RECIPE_ENTRY) == 1);   // the recipe goes into both
+    }
 
     ScopedTemporaryDir backup("orca_chat_none");
     Model              loaded;
