@@ -59,6 +59,9 @@
 #include <string>
 #include "libslic3r/AppConfig.hpp"
 #include "libslic3r/Format/STEP.hpp"
+#include "libslic3r/ProfileLibrary.hpp"
+#include <nlohmann/json.hpp>
+#include <ios>
 
 namespace fs = boost::filesystem;
 
@@ -648,6 +651,67 @@ int slice_all_printers(const std::string &vendor, const std::string &outdir)
     return 0;
 }
 
+// Writes the profile library's raw export (collect_profile_library, docs/HLSD/profile-library.md) for
+// the profiles tree. It loads the presets as the desktop app does, because the library records what
+// the app would load and judges nothing: values are substituted in system presets as the app does
+// (EnableSystemSilent), references to renamed printers are repaired before the printers are installed,
+// and problems inside a bundle that loads are reported as warnings. Unlike the app, which skips a
+// bundle that fails to load, validation mode stops the export there: a file without that bundle would
+// lose all of its printers (all of the universal filaments, for OrcaFilamentLibrary), so the channel
+// keeps its last complete file instead. Otherwise it fails only when it cannot produce the file.
+int export_library(const std::string &vendor, const std::string &out_path)
+{
+    PresetBundle bundle;
+    bundle.set_is_validation_mode(true);
+    bundle.set_vendor_to_validate(vendor); // empty == all vendors
+    AppConfig app_config;
+    app_config.set("preset_folder", "default");
+    std::string errors;
+    try {
+        // Substitutions in system presets are silent under this rule, as in the app, so none are returned.
+        bundle.load_presets(app_config, ForwardCompatibilitySubstitutionRule::EnableSystemSilent, PresetBundle::PresetPreferences(), &errors);
+    } catch (const std::exception &ex) {
+        std::cerr << "Error: loading the profiles failed: " << ex.what() << "\n";
+        return 1;
+    }
+    if (!errors.empty())
+        std::cerr << "Warning: " << errors << "\n";
+
+    // Validation mode keeps references to renamed printers as written, for the validator's own checks.
+    // The app repairs them while loading, so the export does too, before load_installed_printers()
+    // rebuilds the system maps from them.
+    bundle.normalize_compatible_presets();
+
+    size_t printers = 0;
+    for (const Preset &p : bundle.printers.get_presets()) {
+        if (p.vendor == nullptr)
+            continue;
+        const std::string model   = p.config.opt_string("printer_model");
+        const std::string variant = p.config.opt_string("printer_variant");
+        if (model.empty() || variant.empty())
+            continue;
+        app_config.set_variant(p.vendor->id, model, variant, true);
+        ++printers;
+    }
+    if (printers == 0) {
+        std::cerr << "Error: no printer presets with a printer_model and printer_variant were loaded\n";
+        return 1;
+    }
+    bundle.load_installed_printers(app_config);
+
+    const nlohmann::json raw = collect_profile_library(bundle);
+    std::ofstream        file(out_path, std::ios::binary);
+    file << raw.dump() << '\n';
+    file.close();
+    if (!file) {
+        std::cerr << "Error: could not write " << out_path << "\n";
+        return 1;
+    }
+    std::cout << "Exported " << raw.at("printers").size() << " printer presets, " << raw.at("models").size() << " printer models and "
+              << raw.at("filaments").size() << " filaments to " << out_path << std::endl;
+    return 0;
+}
+
 } // namespace
 
 int main(int argc, char* argv[])
@@ -665,6 +729,7 @@ int main(int argc, char* argv[])
     ("slice,s", po::bool_switch()->default_value(false), "Slice a two-colour cube through every printer, and through every other system process and filament preset whose templates no printer's own slice expands, so every custom g-code and filename_format shipped is expanded, names in {if} branches not taken included (catches placeholder/flow errors that static checks miss). Off unless this flag is present.")
     ("outdir,o", po::value<std::string>()->default_value(""), "With -s, also save each slice's g-code to this folder (as <vendor>__<printer>[__<preset>].gcode) for manual inspection. Optional.")
     ("check_filament_subtypes,f", po::bool_switch()->default_value(true), "Also flag printers with duplicate (ambiguous) filament subtypes. Off unless this flag is present.")
+    ("export-library", po::value<std::string>()->default_value(""), "Write the profile library's raw export to this file instead of validating: for every system printer preset, the filaments it accepts (docs/HLSD/profile-library.md).")
     ("log_level,l", po::value<int>()->default_value(2), "Log level. Optional, default is 2 (warning). Higher values produce more detailed logs.");
     // clang-format on
 
@@ -691,6 +756,7 @@ int main(int argc, char* argv[])
     bool        slice_mode           = vm["slice"].as<bool>();
     std::string slice_outdir         = vm["outdir"].as<std::string>();
     bool        check_filament_subtypes = vm["check_filament_subtypes"].as<bool>();
+    std::string export_library_path  = vm["export-library"].as<std::string>();
 
     //  check if path is valid, and return error if not
     if (!fs::exists(path) || !fs::is_directory(path)) {
@@ -721,6 +787,8 @@ int main(int argc, char* argv[])
     // A distinct opt-in mode so the default static checks stay fast for every profile PR.
     if (slice_mode)
         return slice_all_printers(vendor, slice_outdir);
+    if (!export_library_path.empty())
+        return export_library(vendor, export_library_path);
 
     auto preset_bundle = new PresetBundle();
     // preset_bundle->setup_directories();

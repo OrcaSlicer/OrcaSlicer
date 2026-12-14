@@ -210,7 +210,7 @@ AMSControl::AMSControl(wxWindow *parent, wxWindowID id, const wxPoint &pos, cons
     if (wxGetApp().app_config->get("language") == "pt_BR") m_button_extruder_feed->SetLabel("Load");
 
     m_button_extruder_back = new Button(m_panel_option_right, _L("Unload"));
-    m_button_auto_refill->SetStyle(ButtonStyle::Regular, ButtonType::Choice);
+    m_button_extruder_back->SetStyle(ButtonStyle::Regular, ButtonType::Choice);
     m_button_extruder_back->EnableTooltipEvenDisabled();
 
     if (wxGetApp().app_config->get("language") == "de_DE") m_button_extruder_back->SetFont(Label::Body_9);
@@ -227,7 +227,7 @@ AMSControl::AMSControl(wxWindow *parent, wxWindowID id, const wxPoint &pos, cons
 
     //m_sizer_option_right->Add(0, 0, 1, wxEXPAND, 0);
     m_sizer_option_right->Add(m_button_extruder_back, 0, wxLEFT, FromDIP(0));
-    m_sizer_option_right->Add(m_button_extruder_feed, 0, wxLEFT, FromDIP(20));
+    m_sizer_option_right->Add(m_button_extruder_feed, 0, wxLEFT, FromDIP(10));
 
     m_panel_option_left->Layout();
     m_panel_option_right->Layout();
@@ -668,11 +668,6 @@ void AMSControl::CreateAmsDoubleNozzle(const std::string &series_name, const std
             }
         }
     }
-    if (m_ext_info.size() <= 1) {
-        BOOST_LOG_TRIVIAL(trace) << "vt_slot empty!";
-        assert(0);
-        return;
-    }
     AMSinfo ext_info;
     for (auto info : m_ext_info){
         if (info.ams_id == std::to_string(VIRTUAL_TRAY_MAIN_ID)){
@@ -684,14 +679,19 @@ void AMSControl::CreateAmsDoubleNozzle(const std::string &series_name, const std
     //wait add
 
 
-    single_info_right[0].routes_to_main_extruder() ? m_item_ids[MAIN_EXTRUDER_ID].push_back(single_info_right[0].ams_id) : m_item_ids[DEPUTY_EXTRUDER_ID].push_back(single_info_right[0].ams_id);
-    if (single_info_right.size() == 2){
-        single_info_right[1].routes_to_main_extruder() ? m_item_ids[MAIN_EXTRUDER_ID].push_back(single_info_right[1].ams_id) : m_item_ids[DEPUTY_EXTRUDER_ID].push_back(single_info_right[1].ams_id);
-        pair_id.push_back(std::make_pair(single_info_right[0].ams_id, single_info_right[1].ams_id));
+    if (!single_info_right.empty()) {
+        single_info_right[0].routes_to_main_extruder() ? m_item_ids[MAIN_EXTRUDER_ID].push_back(single_info_right[0].ams_id) : m_item_ids[DEPUTY_EXTRUDER_ID].push_back(single_info_right[0].ams_id);
+        if (single_info_right.size() == 2){
+            single_info_right[1].routes_to_main_extruder() ? m_item_ids[MAIN_EXTRUDER_ID].push_back(single_info_right[1].ams_id) : m_item_ids[DEPUTY_EXTRUDER_ID].push_back(single_info_right[1].ams_id);
+            pair_id.push_back(std::make_pair(single_info_right[0].ams_id, single_info_right[1].ams_id));
+        }
+        if (single_info_right.size() == 1 && single_info_right[0].ams_type != AMSModel::EXT_AMS)
+            AddAms(single_info_right[0]);
+        else
+            AddAms(single_info_right, series_name, printer_type);
+        AddAmsPreview(single_info_right, AMSPanelPos::RIGHT_PANEL);
+        single_info_right.clear();
     }
-    AddAms(single_info_right, series_name, printer_type);
-    AddAmsPreview(single_info_right, AMSPanelPos::RIGHT_PANEL);
-    single_info_right.clear();
 
     for (auto info : m_ext_info) {
         if (info.ams_id == std::to_string(VIRTUAL_TRAY_DEPUTY_ID)) {
@@ -701,14 +701,19 @@ void AMSControl::CreateAmsDoubleNozzle(const std::string &series_name, const std
         }
     }
     //wait add
-    single_info_left[0].routes_to_main_extruder() ? m_item_ids[MAIN_EXTRUDER_ID].push_back(single_info_left[0].ams_id) : m_item_ids[DEPUTY_EXTRUDER_ID].push_back(single_info_left[0].ams_id);
-    if (single_info_left.size() == 2){
-        single_info_left[1].routes_to_main_extruder() ? m_item_ids[MAIN_EXTRUDER_ID].push_back(single_info_left[1].ams_id) : m_item_ids[DEPUTY_EXTRUDER_ID].push_back(single_info_left[1].ams_id);
-        pair_id.push_back(std::make_pair(single_info_left[0].ams_id, single_info_left[1].ams_id));
+    if (!single_info_left.empty()) {
+        single_info_left[0].routes_to_main_extruder() ? m_item_ids[MAIN_EXTRUDER_ID].push_back(single_info_left[0].ams_id) : m_item_ids[DEPUTY_EXTRUDER_ID].push_back(single_info_left[0].ams_id);
+        if (single_info_left.size() == 2){
+            single_info_left[1].routes_to_main_extruder() ? m_item_ids[MAIN_EXTRUDER_ID].push_back(single_info_left[1].ams_id) : m_item_ids[DEPUTY_EXTRUDER_ID].push_back(single_info_left[1].ams_id);
+            pair_id.push_back(std::make_pair(single_info_left[0].ams_id, single_info_left[1].ams_id));
+        }
+        AddAmsPreview(single_info_left, AMSPanelPos::LEFT_PANEL);
+        if (single_info_left.size() == 1 && single_info_left[0].ams_type != AMSModel::EXT_AMS)
+            AddAms(single_info_left[0]);
+        else
+            AddAms(single_info_left, series_name, printer_type);
+        single_info_left.clear();
     }
-    AddAmsPreview(single_info_left, AMSPanelPos::LEFT_PANEL);
-    AddAms(single_info_left, series_name, printer_type);
-    single_info_left.clear();
 
     m_sizer_prv_left->Layout();
     m_sizer_prv_right->Layout();
@@ -722,8 +727,10 @@ void AMSControl::CreateAmsDoubleNozzle(const std::string &series_name, const std
         m_panel_prv_left->Hide();
         m_panel_prv_right->Hide();
     }
-    m_simplebook_ams_left->SetSelection(0);
-    m_simplebook_ams_right->SetSelection(0);
+    if (m_simplebook_ams_left->GetPageCount() > 0)
+        m_simplebook_ams_left->SetSelection(0);
+    if (m_simplebook_ams_right->GetPageCount() > 0)
+        m_simplebook_ams_right->SetSelection(0);
 
     auto left_init_mode = findFirstMode(AMSPanelPos::LEFT_PANEL);
     auto right_init_mode = findFirstMode(AMSPanelPos::RIGHT_PANEL);
@@ -789,15 +796,12 @@ void AMSControl::CreateAmsSingleNozzle(const std::string &series_name, const std
         single_info.clear();
     }
 
-    // data ext data
-    if (m_ext_info.size() <= 0){
-        BOOST_LOG_TRIVIAL(trace) << "vt_slot empty!";
-        return;
+    // Add an external spool only if the printer provides one.
+    if (!m_ext_info.empty()) {
+        single_info.push_back(m_ext_info[0]);
+        m_item_ids[MAIN_EXTRUDER_ID].push_back(single_info[0].ams_id);
+        AddAms(single_info, series_name, printer_type, AMSPanelPos::RIGHT_PANEL);
     }
-
-    single_info.push_back(m_ext_info[0]);
-    m_item_ids[MAIN_EXTRUDER_ID].push_back(single_info[0].ams_id);
-    AddAms(single_info, series_name, printer_type, AMSPanelPos::RIGHT_PANEL);
     auto left_init_mode = findFirstMode(AMSPanelPos::LEFT_PANEL);
     auto right_init_mode = findFirstMode(AMSPanelPos::RIGHT_PANEL);
 
@@ -806,8 +810,10 @@ void AMSControl::CreateAmsSingleNozzle(const std::string &series_name, const std
     if (m_ams_info.size() > 0){
         m_simplebook_ams_left->Show();
         m_simplebook_ams_right->Show();
-        m_simplebook_ams_left->SetSelection(0);
-        m_simplebook_ams_right->SetSelection(0);
+        if (m_simplebook_ams_left->GetPageCount() > 0)
+            m_simplebook_ams_left->SetSelection(0);
+        if (m_simplebook_ams_right->GetPageCount() > 0)
+            m_simplebook_ams_right->SetSelection(0);
 
         if (m_ams_info.size() > 1){
             m_sizer_prv_right->Layout();
@@ -822,7 +828,8 @@ void AMSControl::CreateAmsSingleNozzle(const std::string &series_name, const std
         m_simplebook_ams_left->Hide();
         m_simplebook_ams_right->Show();
 
-        m_simplebook_ams_right->SetSelection(0);
+        if (m_simplebook_ams_right->GetPageCount() > 0)
+            m_simplebook_ams_right->SetSelection(0);
         m_down_road->UpdateLeft(1, left_init_mode);
         m_down_road->UpdateRight(1, right_init_mode);
     }
@@ -1203,7 +1210,7 @@ void AMSControl::createAmsPanel(wxSimplebook *parent, int &idx, std::vector<AMSi
             else{
                 auto ext_image = new AMSExtImage(book_panel, pos, m_total_ext_count, false);
                 book_sizer->Add(ams1, 0, wxLEFT, FromDIP(30));
-                book_sizer->Add(ext_image, 0, wxEXPAND | wxLEFT, FromDIP(30));
+                book_sizer->Add(ext_image, 1, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(30));
                 ext_image->setTotalExtNum(series_name, printer_type, total_ext_num);
                 m_ext_image_list[infos[0].ams_id] = ext_image;
             }
