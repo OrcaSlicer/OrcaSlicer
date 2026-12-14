@@ -88,7 +88,7 @@
 		"250"
 	],
 	"nozzle_temperature_range_low": [
-		"220"
+		"230"
 	],
 	"overhang_fan_threshold": [
 		"50%"
@@ -112,21 +112,21 @@
 		"35"
 	],
 	"fan_max_speed": [
-		"90"
+		"100"
 	],
 	"fan_cooling_layer_time": [
-		"20"
+		"30"
 	],
 	"nozzle_temperature_initial_layer": [
-		"235"
+		"240"
 	],
 	"fan_min_speed": [
-		"50"
+		"60"
 	],
 	"slow_down_layer_time": [
-		"10"
+		"12"
 	],
 	"nozzle_temperature": [
-		"225"
+		"240"
 	]
 }
