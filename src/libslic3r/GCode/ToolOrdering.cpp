@@ -1860,8 +1860,7 @@ MultiNozzleUtils::LayeredNozzleGroupResult ToolOrdering::get_recommended_filamen
     size_t       filament_nums = print_config.filament_colour.values.size();
     size_t       extruder_nums = print_config.nozzle_diameter.values.size();
     auto         used_filaments = collect_sorted_used_filaments(layer_filaments);
-    bool         has_multiple_nozzle = std::any_of(print_config.extruder_max_nozzle_count.values.begin(), print_config.extruder_max_nozzle_count.values.end(),
-                                                   [](int v) { return v > 1; });
+    bool         has_multiple_nozzle = print->topology()->has_nozzle_rack();
     bool         has_multiple_extruder = extruder_nums > 1;
 
     auto nozzle_list = build_default_nozzle_list(print_config, extruder_nums);
