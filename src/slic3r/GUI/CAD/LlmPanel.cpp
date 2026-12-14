@@ -288,7 +288,7 @@ void LlmPanel::build_settings()
     });
     m_save_box = new wxCheckBox(m_settings, wxID_ANY, _L("Save the chat in this project"));
     m_save_box->SetValue(m_save_chat);
-    m_save_box->SetToolTip(_L("The chat is saved inside the project file (.3mf) and comes back when the project is opened. Whoever gets the file can read it. This choice belongs to the project."));
+    m_save_box->SetToolTip(_L("Off unless you turn it on. When on, the chat is saved inside the project file (.3mf), comes back when the project is opened, and whoever gets the file can read it. Published and sliced files never carry it. This choice belongs to the project."));
     m_save_box->Bind(wxEVT_CHECKBOX, [this](wxCommandEvent&) { m_save_chat = m_save_box->GetValue(); store_chat(); });
     auto* key = new wxButton(m_settings, wxID_ANY, _L("API key..."));
     key->SetToolTip(_L("API agents only. Stored in the system keyring, never in the settings file. The ANTHROPIC_API_KEY / OPENAI_API_KEY / ORCA_LLM_API_KEY environment variables also work."));

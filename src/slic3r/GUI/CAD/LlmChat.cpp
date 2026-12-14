@@ -49,19 +49,14 @@ std::vector<LlmLine> newest_that_fit(const std::vector<LlmLine>& lines)
 
 std::string llm_chat_to_json(const LlmChat& chat)
 {
-    json doc = {{"version", 1}};
-    if (!chat.save) {
-        doc["save"] = false;
-    } else {
-        json lines = json::array();
-        for (const LlmLine& line : newest_that_fit(chat.lines)) {
-            json entry = {{"kind", kind_name(line.kind)}, {"text", line.text}};
-            if (line.dim) entry["dim"] = true;
-            lines.push_back(std::move(entry));
-        }
-        if (lines.empty()) return {};
-        doc["lines"] = std::move(lines);
+    if (!chat.save) return {};
+    json lines = json::array();
+    for (const LlmLine& line : newest_that_fit(chat.lines)) {
+        json entry = {{"kind", kind_name(line.kind)}, {"text", line.text}};
+        if (line.dim) entry["dim"] = true;
+        lines.push_back(std::move(entry));
     }
+    const json doc = {{"version", 1}, {"lines", std::move(lines)}};
     return doc.dump(-1, ' ', false, json::error_handler_t::replace);
 }
 
@@ -73,14 +68,10 @@ LlmChat llm_chat_from_json(const std::string& text)
     const auto version = doc.find("version");
     if (version == doc.end() || !version->is_number_integer() || *version != 1) return {};
 
-    LlmChat    chat;
-    const auto save = doc.find("save");
-    if (save != doc.end() && save->is_boolean() && !save->get<bool>()) {
-        chat.save = false;
-        return chat;
-    }
     const auto lines = doc.find("lines");
-    if (lines == doc.end() || !lines->is_array()) return chat;
+    if (lines == doc.end() || !lines->is_array()) return {};
+    LlmChat chat;
+    chat.save = true;   // only a project that had it on has the entry
     for (const json& entry : *lines) {
         if (!entry.is_object()) continue;
         const auto kind = entry.find("kind"), body = entry.find("text"), dim = entry.find("dim");

@@ -15,7 +15,7 @@ namespace Slic3r { namespace GUI {
 
 struct LlmChat
 {
-    bool                 save = true;   // false: the user keeps this project's chat out of its file
+    bool                 save = false;   // the user turns it on for a project; off, nothing of the chat is in its file
     std::vector<LlmLine> lines;
 };
 
@@ -24,7 +24,7 @@ constexpr std::size_t kLlmChatMaxLines    = 2000;
 constexpr std::size_t kLlmChatMaxText     = 200 * 1024;   // bytes of text, all lines together
 constexpr std::size_t kLlmChatMaxNewlines = 4000;         // bounds what a table can make the page grow to
 
-// "" when there is nothing to keep.
+// "" when saving is off. With it on the entry is written even without lines: it is what says so.
 std::string llm_chat_to_json(const LlmChat& chat);
 LlmChat     llm_chat_from_json(const std::string& json);
 

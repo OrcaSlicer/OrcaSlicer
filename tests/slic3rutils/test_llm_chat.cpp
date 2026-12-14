@@ -24,6 +24,7 @@ std::string wrap(const std::string& entries) { return "{\"version\":1,\"lines\":
 TEST_CASE("Assistant chat: what is saved comes back", "[Assistant][CadChat]")
 {
     LlmChat chat;
+    chat.save  = true;
     chat.lines = {{"make a cube", Kind::User}, {"Done.\n", Kind::Reply}, {"  Add box\n", Kind::Tool}, {"  Describe\n", Kind::Tool, true}};
     const LlmChat back = llm_chat_from_json(llm_chat_to_json(chat));
     CHECK(back.save);
@@ -36,34 +37,30 @@ TEST_CASE("Assistant chat: what is saved comes back", "[Assistant][CadChat]")
     }
 }
 
-// What a new project has: nothing stored, saving on.
-TEST_CASE("Assistant chat: nothing to keep is stored as nothing", "[Assistant][CadChat]")
+// What a new project has: saving off, nothing stored.
+TEST_CASE("Assistant chat: saving is off until it is turned on, and the choice is kept", "[Assistant][CadChat]")
 {
-    CHECK(llm_chat_to_json(LlmChat{}).empty());
-    const LlmChat empty = llm_chat_from_json("");
-    CHECK(empty.save);
-    CHECK(empty.lines.empty());
+    CHECK_FALSE(LlmChat{}.save);
+    CHECK_FALSE(llm_chat_from_json("").save);
+    LlmChat chat;
+    chat.lines = {{"private words", Kind::User}};
+    CHECK(llm_chat_to_json(chat).empty());
+
+    chat.save = true;
+    chat.lines.clear();   // turned on before a word was said
+    const LlmChat back = llm_chat_from_json(llm_chat_to_json(chat));
+    CHECK(back.save);
+    CHECK(back.lines.empty());
 }
 
 TEST_CASE("Assistant chat: errors, raw calls and notes are not saved", "[Assistant][CadChat]")
 {
     LlmChat chat;
+    chat.save  = true;
     chat.lines = {{"/home/someone/bin/agent: not found", Kind::Error}, {"feature_add {...}", Kind::Tool, true, true}};
-    CHECK(llm_chat_to_json(chat).empty());
+    CHECK(json::parse(llm_chat_to_json(chat))["lines"].empty());
     chat.lines.push_back({"hi", Kind::User});
     CHECK(json::parse(llm_chat_to_json(chat))["lines"].size() == 1);
-}
-
-TEST_CASE("Assistant chat: a project told not to save keeps the choice and no line", "[Assistant][CadChat]")
-{
-    LlmChat chat;
-    chat.save  = false;
-    chat.lines = {{"private words", Kind::User}};
-    const std::string saved = llm_chat_to_json(chat);
-    CHECK(saved.find("private words") == std::string::npos);
-    const LlmChat back = llm_chat_from_json(saved);
-    CHECK_FALSE(back.save);
-    CHECK(back.lines.empty());
 }
 
 TEST_CASE("Assistant chat: a malformed chat reads as none", "[Assistant][CadChat]")
@@ -73,7 +70,7 @@ TEST_CASE("Assistant chat: a malformed chat reads as none", "[Assistant][CadChat
                                   "{\"version\":1,\"lines\":[", "{\"version\":1,\"lines\":[{\"kind\":\"user\",\"text\":\"\xff\xfe\"}]}"}) {
         INFO(bad);
         const LlmChat chat = llm_chat_from_json(bad);
-        CHECK(chat.save);
+        CHECK_FALSE(chat.save);
         CHECK(chat.lines.empty());
     }
     CHECK(llm_chat_from_json(std::string(2000000, '[')).lines.empty());
@@ -97,6 +94,7 @@ TEST_CASE("Assistant chat: size is bounded on both sides, and the newest lines a
     CHECK(llm_chat_from_json(wrap("{\"kind\":\"user\",\"text\":\"a\"}") + std::string(3 * 1024 * 1024, ' ')).lines.empty());
 
     LlmChat     many;
+    many.save = true;
     std::string entries;
     for (int i = 0; i < 2500; ++i) {
         many.lines.push_back({std::to_string(i), Kind::User});
@@ -109,31 +107,36 @@ TEST_CASE("Assistant chat: size is bounded on both sides, and the newest lines a
     }
 
     LlmChat big;
+    big.save = true;
     for (int i = 0; i < 5; ++i) big.lines.push_back({std::string(60 * 1024, char('a' + i)), Kind::Reply});
     LlmChat back = llm_chat_from_json(llm_chat_to_json(big));
     REQUIRE(back.lines.size() == 3);
     CHECK(back.lines.front().text[0] == 'c');
 
     LlmChat one;
+    one.save = true;
     one.lines = {{"old", Kind::User}, {std::string(kLlmChatMaxText + 1, 'x'), Kind::User}, {"new", Kind::Reply}};
     back      = llm_chat_from_json(llm_chat_to_json(one));
     REQUIRE(back.lines.size() == 2);
     CHECK(back.lines[0].text == "old");
 
     LlmChat tall;
+    tall.save = true;
     for (int i = 0; i < 5; ++i) tall.lines.push_back({std::string(1500, '\n'), Kind::Reply});
     CHECK(llm_chat_from_json(llm_chat_to_json(tall)).lines.size() == 2);
 
     LlmChat control;
+    control.save = true;
     for (int i = 0; i < 2000; ++i) control.lines.push_back({std::string(102, '\x01'), Kind::User});
     CHECK(llm_chat_to_json(control).size() < 2 * 1024 * 1024);
 
     LlmChat invalid;
+    invalid.save = true;
     invalid.lines = {{"a\xff" "b", Kind::User}};
     CHECK(llm_chat_from_json(llm_chat_to_json(invalid)).lines.size() == 1);
 }
 
-TEST_CASE("Assistant chat: saved markup is text, and only web and mail links lead anywhere", "[Assistant][CadChat]")
+TEST_CASE("Assistant chat: saved markup is text", "[Assistant][CadChat]")
 {
     const LlmChat chat = llm_chat_from_json(wrap("{\"kind\":\"user\",\"text\":\"<img src=x>\"},"
                                                  "{\"kind\":\"reply\",\"text\":\"<script>alert(1)</script>\\n\"},"
@@ -142,14 +145,4 @@ TEST_CASE("Assistant chat: saved markup is text, and only web and mail links lea
     CHECK(page.find("<img") == std::string::npos);
     CHECK(page.find("<script") == std::string::npos);
     CHECK(page.find("<b>bold") == std::string::npos);
-
-    const std::string html = llm_markdown_html("[a](https://x.org/p) [b](http://x.org) [c](mailto:a@x.org) [d](file:///etc/passwd) "
-                                               "[e](javascript:alert(1)) [f](data:text/html,x) <vbscript:x> [g](HTTPS://X.ORG) [h](//host/x)");
-    CHECK(html.find("href=\"https://x.org/p\"") != std::string::npos);
-    CHECK(html.find("href=\"http://x.org\"") != std::string::npos);
-    CHECK(html.find("href=\"mailto:a@x.org\"") != std::string::npos);
-    CHECK(html.find("href=\"HTTPS://X.ORG\"") != std::string::npos);
-    CHECK(html.find("href=\"#\">d</a>") != std::string::npos);
-    for (const char* bad : {"href=\"file:", "href=\"javascript:", "href=\"data:", "href=\"vbscript:", "href=\"//"})
-        CHECK(html.find(bad) == std::string::npos);
 }

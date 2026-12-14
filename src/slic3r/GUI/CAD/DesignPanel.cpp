@@ -388,6 +388,20 @@ static bool is_base_plane(const SketchPlane& p, const Vec3d& modeling_origin)
         && (p.x_axis - b.x_axis).norm() < e && (p.y_axis - b.y_axis).norm() < e;
 }
 
+// Design data lives in the Model, outside the plater's undo/redo stack: the plater's dirty flag does not see it change, and a
+// design that has not been committed to the plate has no ModelObjects either, so without this the project reads as clean: no
+// autosave, and no "unsaved changes" prompt on quit. Same hooks as other project data outside that stack (the auxiliary files, a
+// plate's bed type): the backup's change mark, and the dirty flag that New/Open and the title read.
+static void store_in_project(Plater& plater, std::string& field, std::string value)
+{
+    if (value == field)
+        return;   // no change, as when a project that was just opened is rehydrated
+    field = std::move(value);
+    Slic3r::put_other_changes();
+    plater.set_plater_dirty(true);
+    plater.update_title_dirty_status();
+}
+
 DesignPanel::DesignPanel(wxWindow* parent)
     : wxPanel(parent, wxID_ANY)
 {
@@ -4406,12 +4420,7 @@ DesignPanel::DesignPanel(wxWindow* parent)
     m_llm_panel = new LlmPanel(body_panel, [this] { m_doc.begin_group(); }, [this] { return m_doc.end_group(); },
                                [this] { do_undo_redo(false); },
                                [](const std::string& json) {   // the chat is saved with the project, like the recipe
-                                   Plater* plater = wxGetApp().plater();
-                                   if (plater == nullptr || plater->model().cad_chat == json) return;
-                                   plater->model().cad_chat = json;
-                                   Slic3r::put_other_changes();
-                                   plater->set_plater_dirty(true);
-                                   plater->update_title_dirty_status();
+                                   if (Plater* plater = wxGetApp().plater()) store_in_project(*plater, plater->model().cad_chat, json);
                                });
     if (Plater* plater = wxGetApp().plater()) m_llm_panel->open_chat(plater->model().cad_chat);   // the panel is built on first use
     m_aui.AddPane(m_llm_panel, wxAuiPaneInfo().Name("assistant").Caption(_L("Assistant")).Right().Layer(1)
@@ -5188,18 +5197,7 @@ void DesignPanel::sync_recipe_to_model()
     if (plater == nullptr) return;
     // An empty document CLEARS it, so a non-CAD project never carries a stale recipe.
     std::string recipe = m_doc.features.empty() ? std::string() : m_doc.serialize_recipe();
-    if (recipe == plater->model().cad_recipe)
-        return;   // no change — this is the rehydrate of a project that was just opened
-    plater->model().cad_recipe = std::move(recipe);
-
-    // The plater's dirty flag rides its own undo/redo stack, which Design edits never touch, and
-    // a design that has not been committed to the plate has no ModelObjects either — so without
-    // this the project reads as clean: no autosave, and no "unsaved changes" prompt on quit.
-    // Same hooks as other project data outside that stack (the auxiliary files, a plate's bed
-    // type): the backup's change mark, and the dirty flag that New/Open and the title read.
-    Slic3r::put_other_changes();
-    plater->set_plater_dirty(true);
-    plater->update_title_dirty_status();
+    store_in_project(*plater, plater->model().cad_recipe, std::move(recipe));
 }
 
 // Runs recompute() off the UI thread, because on a heavy imported solid it takes seconds.

@@ -78,7 +78,7 @@ private:
     wxPanel*      m_settings  = nullptr;   // the settings section (hidden until the Settings button)
     wxCheckBox*   m_raw       = nullptr;   // show the raw tool call under each action
     wxCheckBox*   m_save_box  = nullptr;   // Settings: save the chat in this project
-    bool          m_save_chat = true;      // this project's choice, saved with it
+    bool          m_save_chat = false;     // this project's choice, saved with it
     wxPanel*      m_examples  = nullptr;   // empty state: click-to-fill prompts
     wxPanel*      m_result    = nullptr;   // end of turn: "N edits" + Undo this turn
     wxStaticText* m_result_lbl = nullptr;

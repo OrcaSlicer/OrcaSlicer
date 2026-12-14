@@ -83,18 +83,19 @@ told the paths, an API agent is given the images and the text, and the CAD files
 
 ## The chat in the project
 
-The chat is saved in the project (`Metadata/orca_cad_chat.json`, `Model::cad_chat`) and comes back when the project is
-opened; a new project starts with an empty one. Anyone who gets the file can read it. "Save the chat in this project" in
-the pane's Settings turns it off for that project, and the choice is saved with it.
+The chat is not saved unless the user turns on "Save the chat in this project" in the pane's Settings; a new project starts
+with it off. With it on, the chat is saved in the project (`Metadata/orca_cad_chat.json`, `Model::cad_chat`), comes back when
+the project is opened, and anyone who gets the file can read it. The choice belongs to the project: the entry is there only
+when saving is on.
 
 ```json
 {"version":1,"lines":[{"kind":"user","text":"..."},{"kind":"reply","text":"..."},{"kind":"tool","text":"...","dim":true}]}
-{"version":1,"save":false}
 ```
 
 - Stored: the user's messages, the replies, and the one-line names of the actions (and "[2 attached]", without names).
   Not stored: error lines and raw tool calls (they can hold local paths), attachments, settings, keys, session ids.
-- A project without a chat has no such entry. A sliced file (`.gcode.3mf`) never carries one. An older build ignores it.
+- A project with saving off has no such entry. A sliced file (`.gcode.3mf`) and a published one (File > Publish 3MF) never
+  carry it. An older build ignores it.
 - The entry may come from anyone. Reading it (`CAD/LlmChat.cpp`) never fails and is bounded: 2 MiB of JSON, then the
   newest 2000 lines, 200 KiB and 4000 newlines of text; unknown entries are skipped. It is drawn like any reply (no raw
   HTML, the page policy), and only `http`, `https` and `mailto` links keep their address.
