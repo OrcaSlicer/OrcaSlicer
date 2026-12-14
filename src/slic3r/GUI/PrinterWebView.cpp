@@ -127,9 +127,9 @@ static void inject_vue_resize_workaround(wxWebView *webView)
 
 static const char* const ZOOM_KEY = "printer_webview_zoom";
 
-#ifndef __WXMSW__
-// WebView2 zooms the page on Ctrl+wheel and Ctrl+-/+/0 itself; WKWebView and WebKitGTK leave that
-// to the application, so the page asks for the zoom steps through the "wx" message handler.
+// WKWebView and WebKitGTK leave zooming to the application, so the page asks for the zoom steps
+// through the "wx" message handler. WebView2 zooms on Ctrl+wheel itself and would handle the keys
+// too, but its Ctrl+0 returns to the zoom last set by SetZoomFactor(), the saved one, not to 100%.
 static void add_zoom_shortcuts(wxWebView *webView)
 {
     webView->AddUserScript(
@@ -144,6 +144,7 @@ static void add_zoom_shortcuts(wxWebView *webView)
         "    e.preventDefault();"
         "    zoom(step);"
         "  }, true);"
+#ifndef __WXMSW__
         // A touchpad sends a stream of small wheel events, so take at most one step per 100 ms.
         "  var last = 0;"
         "  window.addEventListener('wheel', function(e) {"
@@ -153,11 +154,11 @@ static void add_zoom_shortcuts(wxWebView *webView)
         "    last = e.timeStamp;"
         "    zoom(e.deltaY < 0 ? 1 : -1);"
         "  }, { capture: true, passive: false });"
+#endif
         "})();",
         wxWEBVIEW_INJECT_AT_DOCUMENT_START
     );
 }
-#endif
 
 static double zoom_factor(wxWebView *webView)
 {
@@ -243,9 +244,7 @@ void PrinterWebView::create_browser()
 {
     m_browser = WebView::CreateWebView(this, "");
     add_page_strings(m_browser);
-#ifndef __WXMSW__
     add_zoom_shortcuts(m_browser);
-#endif
 
 #ifdef __linux__
     inject_vue_resize_workaround(m_browser);
@@ -419,9 +418,7 @@ void PrinterWebView::SendAPIKey()
     inject_vue_resize_workaround(m_browser);
 #endif
     add_page_strings(m_browser);
-#ifndef __WXMSW__
     add_zoom_shortcuts(m_browser);
-#endif
 
     m_browser->AddUserScript(script);
     m_browser->Reload();
