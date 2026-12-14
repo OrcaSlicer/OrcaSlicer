@@ -123,13 +123,12 @@ struct PluginEnabled
 // Does what the row's switch, or a capability's switch, does (PluginsDialog::toggle_plugin(),
 // toggle_plugin_capability()). Switching on a plugin starts its load, after downloading and installing a cloud plugin
 // that is not installed. A plugin switched off loses its error, as one a person switched off has none. UI thread.
-// Refuses: no_such_plugin; for the plugin: active_calibration (it is preparing a calibration and cannot be
-//          unloaded), plugin_loading (Busy), unauthorized_plugin (a cloud plugin not authorized for install and not
-//          installed), not_installable (a cloud plugin no longer available, not installed), download_failed (its error
-//          recorded on the plugin, as the window records it), plugin_error (the package downloaded has an error),
-//          manifest_not_found; for a capability: active_calibration (it is preparing a calibration and cannot be
-//          disabled), plugin_not_enabled (a plugin not loaded shows no capabilities), no_such_capability (with the
-//          plugin's), ambiguous_capability (a name two of its capabilities have, with their types).
+// Refuses: no_such_plugin; for the plugin: not_unloaded, plugin_loading (Busy), unauthorized_plugin (a cloud plugin
+//          not authorized for install and not installed), not_installable (a cloud plugin no longer available, not
+//          installed), download_failed (its error recorded on the plugin, as the window records it), plugin_error (the
+//          package downloaded has an error), manifest_not_found; for a capability: capability_not_changed,
+//          plugin_not_enabled (a plugin not loaded shows no capabilities), no_such_capability (with the plugin's),
+//          ambiguous_capability (a name two of its capabilities have, with their types).
 Outcome<PluginEnabled> set_plugin_enabled(const SetPluginEnabledArgs& args);
 
 // Downloads and installs the cloud plugin's package of `version`; on failure records the error on the plugin, as the
@@ -181,9 +180,8 @@ Outcome<PluginReload> plugin_reload_plan(const std::string& plugin, bool clear_c
 // Loads a local plugin again: unloaded, its extracted wheel cache removed with `clear_cache`, loaded, and unloaded
 // again where it was not loaded. A cloud plugin is reinstalled: remove_plugin_package_for_reinstall(),
 // download_cloud_plugin(), and load_plugin_and_wait() where it was loaded. Blocking: off the UI thread.
-// Refuses: no_such_plugin, outside_plugins_folder, active_calibration (it is preparing a calibration and cannot be
-//          unloaded; or, for a plugin that was inactive, it was reloaded and left enabled), cache_not_cleared,
-//          not_loaded (with the load's error), and what the reinstall's steps refuse.
+// Refuses: no_such_plugin, outside_plugins_folder, not_unloaded, cache_not_cleared, not_loaded (with the load's error),
+//          not_restored (reloaded, and left loaded), and what the reinstall's steps refuse.
 Outcome<Done> reload_plugin(const PluginReload& plan);
 // Removes the installed package of a cloud plugin and keeps it listed, as Reinstall does first. Any thread.
 // Refuses: not_uninstalled.

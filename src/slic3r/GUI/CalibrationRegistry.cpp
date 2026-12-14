@@ -62,8 +62,8 @@ public:
         : m_id(std::move(id)), m_modes(modes), m_prepare(prepare), m_create_dialog(create_dialog), m_requires_plater(requires_plater)
     {}
 
-    std::string id() const override { return m_id; }
-    std::string provider() const override { return kBuiltinCalibrationProvider; }
+    std::string_view id() const override { return m_id; }
+    std::string_view provider() const override { return kBuiltinCalibrationProvider; }
 
     bool supports_mode(CalibMode mode) const override
     { return std::find(m_modes.begin(), m_modes.end(), mode) != m_modes.end(); }
@@ -253,8 +253,8 @@ bool CalibrationRegistry::add(CalibrationEntry entry)
     // entry's id, while preparation and UI activation use the object, so a disagreement would route
     // one calibration's request to another one. A hosted printer page has no desktop request object.
     if (entry.calibration != nullptr &&
-        (entry.calibration->id() != entry.id ||
-         entry.calibration->provider() != entry.provider))
+        (entry.calibration->id() != std::string_view(entry.id) ||
+         entry.calibration->provider() != std::string_view(entry.provider)))
         return false;
 
     for (const CalibrationEntryHandle& existing : m_entries)

@@ -11,6 +11,7 @@
 #include <mutex>
 #include <slic3r/GUI/Operations/Outcome.hpp>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <vector>
 
@@ -99,9 +100,9 @@ class CalibrationPluginCapability : public PluginCapabilityInterface, public GUI
 public:
     PluginCapabilityType get_type() const override { return PluginCapabilityType::Calibration; }
 
-    std::string id() const override;
-    std::string provider() const override;
-    bool        supports_mode(CalibMode) const override { return false; }
+    std::string_view id() const override;
+    std::string_view provider() const override;
+    bool             supports_mode(CalibMode) const override { return false; }
 
     Calib_Params                   default_params(CalibMode mode, const DynamicPrintConfig& printer, bool bowden) const override;
     CalibParamsError               check(const Calib_Params& params, const DynamicPrintConfig& printer) const override;
@@ -129,6 +130,11 @@ public:
     static void RegisterBindings(pybind11::module_& module);
 
 private:
+    mutable std::mutex  m_id_mutex;
+    mutable std::string m_id;
+    mutable std::string m_id_plugin_key;
+    mutable std::string m_id_capability_name;
+
     mutable std::mutex  m_last_error_mutex;
     mutable std::string m_last_error;
 };

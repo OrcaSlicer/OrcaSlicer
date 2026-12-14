@@ -44,6 +44,7 @@
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <wx/weakref.h>
 
@@ -435,9 +436,23 @@ GUI::CalibrationPrepareOutcome CalibrationHost::close()
     return GUI::CalibrationPrepareOutcome::Prepared;
 }
 
-std::string CalibrationPluginCapability::id() const { return "plugin:" + audit_plugin_key() + "/" + name(); }
+std::string_view CalibrationPluginCapability::id() const
+{
+    const std::string& plugin_key      = audit_plugin_key();
+    const std::string& capability_name = name();
+    std::lock_guard<std::mutex> lock(m_id_mutex);
+    if (m_id_plugin_key != plugin_key || m_id_capability_name != capability_name) {
+        m_id_plugin_key      = plugin_key;
+        m_id_capability_name = capability_name;
+        if (!plugin_key.empty() && !capability_name.empty())
+            m_id = "plugin:" + plugin_key + "/" + capability_name;
+        else
+            m_id.clear();
+    }
+    return m_id;
+}
 
-std::string CalibrationPluginCapability::provider() const { return audit_plugin_key(); }
+std::string_view CalibrationPluginCapability::provider() const { return audit_plugin_key(); }
 
 std::string CalibrationPluginCapability::label() const
 {
@@ -570,7 +585,7 @@ bool CalibrationPluginCapability::open_ui(wxWindow* parent,
     (void) cached_dialog;
     if (plater == nullptr || !wxIsMainThread())
         return false;
-    return GUI::show_plugin_calibration_dialog_host(parent, *plater, id());
+    return GUI::show_plugin_calibration_dialog_host(parent, *plater, std::string(id()));
 }
 
 // ── Python bindings ────────────────────────────────────────────────────────────────────────

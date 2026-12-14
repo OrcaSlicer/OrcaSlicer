@@ -1229,8 +1229,7 @@ void PluginsDialog::toggle_plugin(const std::string& plugin_key, bool enabled)
             // The row shows why it stays off.
             PluginManager::instance().set_plugin_error(plugin_key, into_u8(refusal.translated()));
             show_status(refusal.translated(), "warn");
-        } else if (code == "not_unloaded" || code == "manifest_not_found" || code == "active_calibration") {
-            // A calibration is using this plugin's code; keep the switch where the refreshed row shows it.
+        } else if (code == "not_unloaded" || code == "manifest_not_found") {
             show_status(refusal.translated(), "warn");
         } else if (code == "download_failed") {
             show_status(refusal.translated(), "error");

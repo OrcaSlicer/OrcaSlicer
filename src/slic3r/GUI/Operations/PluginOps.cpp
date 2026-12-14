@@ -237,8 +237,7 @@ Outcome<PluginEnabled> set_plugin_enabled(const SetPluginEnabledArgs& args)
         BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ": " << (args.enabled ? "Enabling" : "Disabling") << " plugin capability: " << key
                                 << " | " << args.capability;
         if (!manager.set_capability_enabled(matching.front()->identity(), args.enabled))
-            return Refusal{RefusalKind::Precondition, "active_calibration",
-                           L("This capability is preparing a calibration; wait for it to finish.")};
+            return Refusal{RefusalKind::Failed, "capability_not_changed", L("Failed to change plugin capability state.")};
         if (was_enabled != args.enabled)
             done.change = args.enabled ? PluginChange::CapabilityEnabled : PluginChange::CapabilityDisabled;
         return done;
@@ -247,9 +246,10 @@ Outcome<PluginEnabled> set_plugin_enabled(const SetPluginEnabledArgs& args)
     BOOST_LOG_TRIVIAL(info) << "Toggle plugin request. plugin_key=" << key << " enabled=" << args.enabled;
     if (!args.enabled) {
         const bool was_loaded = manager.is_plugin_loaded(key);
-        if (!manager.unload_plugin(key))
-            return Refusal{RefusalKind::Precondition, "active_calibration",
-                           L("This plugin is preparing a calibration; wait for it to finish.")};
+        if (!manager.unload_plugin(key)) {
+            BOOST_LOG_TRIVIAL(error) << "Failed to unload plugin: " << key;
+            return Refusal{RefusalKind::Failed, "not_unloaded", L("Failed to unload plugin.")};
+        }
         BOOST_LOG_TRIVIAL(info) << "Plugin unloaded: " << key;
         // A plugin switched off has no meaningful error state.
         if (!manager.clear_plugin_error(key))
@@ -474,8 +474,7 @@ Outcome<Done> reload_plugin(const PluginReload& plan)
             return Refusal{RefusalKind::Precondition, "outside_plugins_folder", resolve_error};
     }
     if (!manager.unload_plugin(key))
-        return Refusal{RefusalKind::Precondition, "active_calibration",
-                       L("This plugin is preparing a calibration; wait for it to finish.")};
+        return Refusal{RefusalKind::Failed, "not_unloaded", L("Failed to unload plugin.")};
     if (plan.clear_cache) {
         // __whl_extracted__ holds both dependency extractions and the uv-installed entry wheel. The stored wheel and
         // plugin data are left untouched.
@@ -486,8 +485,7 @@ Outcome<Done> reload_plugin(const PluginReload& plan)
     if (const Outcome<Done> loaded = load_plugin_and_wait(key); !loaded)
         return loaded;
     if (!plan.was_loaded && !manager.unload_plugin(key))
-        return Refusal{RefusalKind::Precondition, "active_calibration",
-                       L("Plugin reloaded, but it is preparing a calibration and was left enabled.")};
+        return Refusal{RefusalKind::Failed, "not_restored", L("Plugin reloaded, but failed to restore the inactive state.")};
     return Done{};
 }
 

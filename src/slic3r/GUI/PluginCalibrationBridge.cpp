@@ -39,6 +39,7 @@
 #include <set>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -70,9 +71,9 @@ public:
           m_id("plugin:" + m_plugin_key + "/" + m_capability_name)
     {}
 
-    std::string id() const override { return m_id; }
-    std::string provider() const override { return m_plugin_key; }
-    bool        supports_mode(CalibMode) const override { return false; }
+    std::string_view id() const override { return m_id; }
+    std::string_view provider() const override { return m_plugin_key; }
+    bool             supports_mode(CalibMode) const override { return false; }
 
     Calib_Params default_params(CalibMode mode, const DynamicPrintConfig& printer, bool bowden) const override
     {
@@ -455,7 +456,7 @@ void reconcile_plugin_calibrations(const std::string& plugin_key)
             // shows it verbatim. The guard keeps an unload from tearing the call down underneath it.
             PluginCapabilityInterface::RefCounter guard(*capability);
             DesiredEntry                         entry;
-            entry.id    = capability->id();
+            entry.id    = std::string(capability->id());
             entry.name  = capability->name();
             entry.label = capability->label();
             if (!entry.id.empty())

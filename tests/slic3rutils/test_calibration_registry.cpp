@@ -50,8 +50,8 @@ class TestCalibration final : public Calibration
 public:
     TestCalibration(std::string id, std::string provider) : m_id(std::move(id)), m_provider(std::move(provider)) {}
 
-    std::string id() const override { return m_id; }
-    std::string provider() const override { return m_provider; }
+    std::string_view id() const override { return m_id; }
+    std::string_view provider() const override { return m_provider; }
     bool supports_mode(CalibMode) const override
     {
         if (m_on_supports_mode)
@@ -546,9 +546,9 @@ TEST_CASE("Each built-in desktop calibration exposes one object with the entry's
         const CalibrationEntryHandle entry = registry.find(item.id);
         REQUIRE(entry != nullptr);
         REQUIRE(entry->calibration != nullptr);
-        CHECK(entry->calibration->id() == item.id);
-        CHECK(entry->calibration->provider() == entry->provider);
-        CHECK(entry->calibration->provider() == "orca");
+        CHECK(entry->calibration->id() == std::string_view(item.id));
+        CHECK(entry->calibration->provider() == std::string_view(entry->provider));
+        CHECK(entry->calibration->provider() == std::string_view("orca"));
         CHECK(entry->calibration->supports_mode(item.mode));
         CHECK(find_calibration(item.id) == entry->calibration);
         CHECK(find_calibration(item.mode) == entry->calibration);

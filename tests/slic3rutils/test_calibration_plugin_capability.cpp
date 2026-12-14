@@ -23,6 +23,7 @@
 #include <optional>
 #include <slic3r/GUI/CalibrationRegistry.hpp>
 #include <slic3r/GUI/Operations/Outcome.hpp>
+#include <slic3r/GUI/Operations/PluginOps.hpp>
 #include <slic3r/GUI/PluginCalibrationBridge.hpp>
 #include <stdexcept>
 #include <memory>
@@ -383,6 +384,50 @@ _probe = Probe()
     CHECK(capability->check(reversed, DynamicPrintConfig{}) == CalibParamsError::Range);
 }
 
+TEST_CASE("A calibration capability's identity follows its plugin key", "[PluginCalibration][Python]")
+{
+    ScopedPluginManager plugin_system; // declared first: destroyed last
+    if (!plugin_system.initialized)
+        SKIP("Bundled Python interpreter unavailable: " + PythonInterpreter::instance().last_error());
+    py::gil_scoped_acquire gil;
+
+    py::module_ orca = import_orca_module();
+    py::dict    globals;
+    globals["orca"] = orca;
+    py::exec(R"(
+class IdentityProbe(orca.calibration.CalibrationCapabilityBase):
+    def get_name(self):
+        return "identity_probe"
+
+    def get_label(self):
+        return "Identity probe"
+
+    def get_default_params(self):
+        return orca.calibration.CalibParams()
+
+    def get_ui(self):
+        return "<html>probe</html>"
+
+    def prepare(self, params, host):
+        return host.temperature(params)
+
+_identity_probe = IdentityProbe()
+)",
+             globals);
+
+    auto capability = globals["_identity_probe"].cast<std::shared_ptr<CalibrationPluginCapability>>();
+    REQUIRE(capability);
+
+    capability->set_audit_plugin_key("probe_plugin");
+    capability->set_resolved_identity("identity_probe", PluginCapabilityType::Calibration);
+    CHECK(capability->id() == "plugin:probe_plugin/identity_probe");
+    CHECK(capability->provider() == "probe_plugin");
+
+    capability->set_audit_plugin_key("renamed_plugin");
+    CHECK(capability->id() == "plugin:renamed_plugin/identity_probe");
+    CHECK(capability->provider() == "renamed_plugin");
+}
+
 TEST_CASE("A calibration plugin loads as a Calibration capability and keeps its identity", "[PluginCalibration][Plugin]")
 {
     ScopedPluginManager plugin_system; // declared first: destroyed last
@@ -439,6 +484,21 @@ TEST_CASE("A calibration plugin loads as a Calibration capability and keeps its 
         CHECK_FALSE(manager.set_capability_enabled(id, false));
         CHECK_FALSE(manager.unload_plugin(plugin_key));
         CHECK(manager.get_plugin_capability(id, /*only_enabled=*/true));
+
+        const GUI::Ops::Outcome<GUI::Ops::PluginEnabled> capability_toggle =
+            GUI::Ops::set_plugin_enabled({plugin_key, "probe_calibration", PluginCapabilityType::Calibration, false});
+        REQUIRE_FALSE(capability_toggle);
+        CHECK(capability_toggle.refusal().kind == GUI::Ops::RefusalKind::Failed);
+        CHECK(std::string(capability_toggle.refusal().code) == "capability_not_changed");
+        CHECK(manager.get_plugin_capability(id, /*only_enabled=*/true));
+
+        const GUI::Ops::Outcome<GUI::Ops::PluginEnabled> plugin_toggle =
+            GUI::Ops::set_plugin_enabled({plugin_key, "", PluginCapabilityType::Unknown, false});
+        REQUIRE_FALSE(plugin_toggle);
+        CHECK(plugin_toggle.refusal().kind == GUI::Ops::RefusalKind::Failed);
+        CHECK(std::string(plugin_toggle.refusal().code) == "not_unloaded");
+        CHECK(manager.get_plugin_capability(id, /*only_enabled=*/true));
+
         manager.end_calibration_admission(*admission);
     }
 
