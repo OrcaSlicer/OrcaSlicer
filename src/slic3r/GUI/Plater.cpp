@@ -13999,8 +13999,7 @@ void Plater::priv::show_lane_layout_advice()
                                           "With %3%: %4% lane swaps, %5% m flushed."),
                                        advice->current.lane_swaps, metres(advice->current.flushed_length), moves,
                                        advice->best.lane_swaps, metres(advice->best.flushed_length));
-    notification_manager->push_notification(NotificationType::LaneLayoutAdvice, NotificationManager::NotificationLevel::ImportantNotificationLevel,
-                                            into_u8(text));
+    notification_manager->push_lane_layout_advice_notification(into_u8(text));
 }
 
 void Plater::priv::on_export_began(wxCommandEvent& evt)
