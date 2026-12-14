@@ -25,6 +25,7 @@
 #include "libslic3r/Point.hpp"
 #include "libslic3r/Polygon.hpp"
 #include "libslic3r/Polyline.hpp"
+#include "libslic3r/Surface.hpp"
 #include <limits>
 #include <string>
 #include <utility>
@@ -802,6 +803,108 @@ TEST_CASE("Only one wall on top surfaces keeps the top fill off the inner wall b
     REQUIRE(ledge != nullptr);
     REQUIRE(top_fill_length(*ledge) > 0.);
     CHECK(inner_wall_over_top_fill(*ledge) < 1.0);
+}
+
+namespace {
+
+// A 40x20x5 base carrying 1mm tall blocks of the given outlines.
+Print &base_with_blocks(Print &print, Model &model, const DynamicPrintConfig &config, const std::vector<BoundingBoxf> &blocks)
+{
+    std::vector<TriangleMesh> parts{ make_cube(40., 20., 5.) };
+    for (const BoundingBoxf &block : blocks) {
+        // Sunk 1mm into the base.
+        parts.emplace_back(make_cube(block.size().x(), block.size().y(), 2.));
+        parts.back().translate(float(block.min.x()), float(block.min.y()), 4.f);
+    }
+    return object_of_parts(print, model, config, std::move(parts));
+}
+
+// Inner walls rerouted round the features on the top surface, the fill on both sides of one 0.25mm apart.
+DynamicPrintConfig rerouted_walls_config(const char *wall_generator)
+{
+    DynamicPrintConfig config = base_config(wall_generator);
+    config.set_deserialize_strict({
+        { "only_one_wall_top",                true },
+        { "min_width_top_surface",            "300%" },
+        { "wall_loops",                       2 },
+        { "outer_wall_line_width",            0.42 },
+        { "inner_wall_line_width",            0.45 },
+        { "top_surface_line_width",           0.42 },
+        { "internal_solid_infill_line_width", 0.42 },
+        { "infill_wall_overlap",              "25%" },
+        { "top_bottom_infill_wall_overlap",   "25%" },
+    });
+    return config;
+}
+
+} // namespace
+
+// The threshold takes the gap between two strokes of a letter, narrower than twice 1.35mm, for a part of the letter.
+// The strokes are too narrow for inner walls, so the top fill runs on under the letter.
+TEST_CASE("Only one wall on top surfaces leaves no inner walls round lettering", "[Perimeters]")
+{
+    const char *wall_generator = GENERATE("classic", "arachne");
+    CAPTURE(wall_generator);
+
+    Print print;
+    Model model;
+    base_with_blocks(print, model, rerouted_walls_config(wall_generator),
+                     { { { 15., 5. }, { 15.8, 15. } }, { { 17.3, 5. }, { 18.1, 15. } }, { { 15., 5. }, { 18.1, 5.8 } } });
+
+    const Layer *top = layer_at(print, ledge_z);
+    REQUIRE(top != nullptr);
+    REQUIRE(top_fill_length(*top) > 0.);
+    REQUIRE(inner_wall_length(*top->lower_layer) > 0.);
+    CHECK(inner_wall_length(*top) < 1.0);
+}
+
+// Blocks wide enough for inner walls share the ones rerouted round them, which cross the gap between the blocks with
+// the top fill on both sides.
+TEST_CASE("Only one wall on top surfaces keeps the top fill off an inner wall with fill on both sides", "[Perimeters]")
+{
+    Print print;
+    Model model;
+    base_with_blocks(print, model, rerouted_walls_config("classic"),
+                     { { { 10., 5. }, { 18., 15. } }, { { 20., 5. }, { 28., 15. } } });
+
+    const Layer *top = layer_at(print, ledge_z);
+    REQUIRE(top != nullptr);
+    REQUIRE(top_fill_length(*top) > 0.);
+    REQUIRE(inner_wall_length(*top) > 0.);
+    CHECK(inner_wall_over_top_fill(*top) < 1.0);
+}
+
+// The numbers of the Orca Tolerance Test leave slivers of sparse infill under them that the top surface's gap closing
+// covers but its expansion never reaches. They were printed as solid infill inside the top surface, and the concentric
+// top fill circled them.
+TEST_CASE("Only one wall on top surfaces leaves no other fill inside the top surface", "[Perimeters]")
+{
+    const double top_surface_expansion = GENERATE(0., 0.2);
+    CAPTURE(top_surface_expansion);
+
+    DynamicPrintConfig config = rerouted_walls_config("classic");
+    config.set_deserialize_strict({
+        { "top_surface_expansion",           top_surface_expansion },
+        { "top_shell_layers",                5 },
+        { "ensure_vertical_shell_thickness", "ensure_all" },
+        { "minimum_sparse_infill_area",      15 },
+        { "sparse_infill_line_width",        0.45 },
+        { "infill_wall_overlap",             "15%" },
+    });
+    Model handy_model = Model::read_from_file(std::string(PROFILES_DIR) + "/../handy_models/OrcaToleranceTest.drc");
+    REQUIRE(! handy_model.objects.empty());
+    Print print;
+    Model model;
+    object_of_parts(print, model, config, { handy_model.objects.front()->volumes.front()->mesh() });
+
+    for (const Layer *layer : print.objects().front()->layers())
+        for (const LayerRegion *region : layer->regions()) {
+            ExPolygons top, other;
+            for (const Surface &surface : region->fill_surfaces.surfaces)
+                (surface.surface_type == stTop ? top : other).emplace_back(surface.expolygon);
+            CAPTURE(layer->print_z);
+            CHECK(area(intersection_ex(top, other)) * sqr(SCALING_FACTOR) < 0.0001);
+        }
 }
 
 namespace {
