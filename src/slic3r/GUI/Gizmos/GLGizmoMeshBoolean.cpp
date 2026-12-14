@@ -512,8 +512,10 @@ void GLGizmoMeshBoolean::generate_new_volume(const bool delete_input, TriangleMe
         wxGetApp().obj_list()->delete_from_model_and_list(items);
     }
 
-    // mcut nudges the tool by a few microns when the parts share a plane, which can put the result just below the bed
-    if (!was_sinking && curr_model_object->min_z() < SINKING_Z_THRESHOLD)
+    // Put the object back on the bed, unless it was sinking and still is. The result may end above the bed, or just
+    // below it, since mcut nudges the tool by a few microns when the parts share a plane. ensure_on_bed() leaves an
+    // object with auto-drop off where it is
+    if (!was_sinking || curr_model_object->min_z() >= SINKING_Z_THRESHOLD)
         curr_model_object->ensure_on_bed();
     //curr_model_object->sort_volumes(true);
 
