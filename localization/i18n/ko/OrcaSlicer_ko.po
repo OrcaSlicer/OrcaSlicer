@@ -16814,6 +16814,14 @@ msgstr ""
 "실제 사용되는 간격 채우기 압출량은 이 값에 필라멘트 압출량 비율과, 설정된 경우 객체의 압출량 비율을 곱하여 계산됩니다."
 
 # AI Translated
+msgid "Small perimeters flow ratio"
+msgstr "작은 둘레 압출량 비율"
+
+# AI Translated
+msgid "This factor affects the amount of material for small perimeters identified by the small perimeters threshold. It multiplies the inner or outer wall flow ratio and does not affect supports, overhangs or bridges. A threshold of zero disables this adjustment. This factor does not change the speed or threshold for small support perimeters."
+msgstr "작은 둘레 임계값에 따라 작은 둘레로 분류된 경로의 재료량을 조절하는 계수입니다. 내벽 또는 외벽의 압출량 비율에 이 계수를 곱합니다. 서포트, 오버행, 브리지에는 영향을 주지 않습니다. 임계값을 0으로 설정하면 이 조정이 비활성화됩니다. 이 계수는 작은 서포트 둘레의 속도나 임계값에 영향을 주지 않습니다."
+
+# AI Translated
 msgid "Support flow ratio"
 msgstr "서포트 압출량 비율"
 

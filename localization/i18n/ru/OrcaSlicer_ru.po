@@ -16081,6 +16081,14 @@ msgstr ""
 "\n"
 "Фактический поток рассчитывается путём умножения этого значения на поток материала и общий поток модели (если он задан)."
 
+# AI Translated
+msgid "Small perimeters flow ratio"
+msgstr "Коэффициент потока для коротких периметров"
+
+# AI Translated
+msgid "This factor affects the amount of material for small perimeters identified by the small perimeters threshold. It multiplies the inner or outer wall flow ratio and does not affect supports, overhangs or bridges. A threshold of zero disables this adjustment. This factor does not change the speed or threshold for small support perimeters."
+msgstr "Этот коэффициент регулирует количество материала для периметров, которые считаются короткими согласно настройке «Порог коротких периметров». На него умножается коэффициент потока внутреннего или внешнего периметра. Это не влияет на поддержки, нависания и мосты. Чтобы отключить корректировку, задайте нулевой порог. Коэффициент не меняет скорость печати коротких периметров поддержек и порог их определения."
+
 msgid "Support flow ratio"
 msgstr "Поддержки"
 

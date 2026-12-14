@@ -8652,6 +8652,12 @@ static std::unique_ptr<EdgeGrid::Grid> calculate_layer_edge_grid(const Layer& la
     return out;
 }
 
+static double small_perimeter_flow_multiplier(const FullPrintConfig &config, bool small_perimeter, ExtrusionRole role)
+{
+    return small_perimeter && config.set_other_flow_ratios && is_perimeter(role) && !is_bridge(role) ?
+           config.small_perimeter_flow_ratio.value : 1.;
+}
+
 std::string GCode::extrude_loop(const ExtrusionLoop&                       loop_ref,
                                 const std::string&                         description,
                                 double                                     speed,
@@ -8724,8 +8730,8 @@ std::string GCode::extrude_loop(const ExtrusionLoop&                       loop_
     loop.clip_end(clip_length, &paths);
     if (paths.empty()) return "";
 
-    // SoftFever: check loop lenght for small perimeter. 
-    const bool is_small_perimeter = speed == -1 && loop.length() <= SMALL_PERIMETER_LENGTH(NOZZLE_CONFIG(small_perimeter_threshold));
+    // Use the complete loop length for both speed and flow, including scarf segments.
+    const bool small_perimeter = loop.length() <= SMALL_PERIMETER_LENGTH(NOZZLE_CONFIG(small_perimeter_threshold));
 
     // extrude along the path
     std::string gcode;
@@ -8804,12 +8810,12 @@ std::string GCode::extrude_loop(const ExtrusionLoop&                       loop_
     }
 
 
-    const auto speed_for_path = [this, speed, is_small_perimeter](const ExtrusionPath& path) {
+    const auto speed_for_path = [this, speed, small_perimeter](const ExtrusionPath& path) {
         // don't apply small perimeter setting for overhangs/bridges/non-perimeters
-        if (!is_small_perimeter || is_bridge(path.role()) || !is_perimeter(path.role()))
+        if (speed != -1 || !small_perimeter || is_bridge(path.role()) || !is_perimeter(path.role()))
             return speed;
         // The outer wall speed depends on the path's flow with volumetric speeds.
-        const double outer_wall_speed = FEATURE_SPEED(outer_wall, extrusion_mm3_per_mm(path, this->on_first_layer(path_slicing_point(path))));
+        const double outer_wall_speed = FEATURE_SPEED(outer_wall, extrusion_mm3_per_mm(path, this->on_first_layer(path_slicing_point(path)), small_perimeter));
         const FloatOrPercent &small_perimeter_speed = NOZZLE_CONFIG(small_perimeter_speed);
         const double small_peri_speed = small_perimeter_speed.value == 0 ? outer_wall_speed * 0.5 :
                                                                            small_perimeter_speed.get_abs_value(outer_wall_speed);
@@ -8841,7 +8847,7 @@ std::string GCode::extrude_loop(const ExtrusionLoop&                       loop_
 
     if (!enable_seam_slope) {
         for (const ExtrusionPath& path : paths) {
-            gcode += this->_extrude(path, description, speed_for_path(path));
+            gcode += this->_extrude(path, description, speed_for_path(path), small_perimeter);
             // Orca: Adaptive PA - dont adapt PA after the first multipath extrusion is completed
             // as we have already set the PA value to the average flow over the totality of the path
             // in the first extrude move
@@ -8882,7 +8888,7 @@ std::string GCode::extrude_loop(const ExtrusionLoop&                       loop_
 
         // Then extrude it
         for (const ExtrusionPath* path : new_loop.get_all_paths()) {
-            gcode += this->_extrude(*path, description, speed_for_path(*path));
+            gcode += this->_extrude(*path, description, speed_for_path(*path), small_perimeter);
             // Orca: Adaptive PA - dont adapt PA after the first pultipath extrusion is completed
             // as we have already set the PA value to the average flow over the totality of the path
             // in the first extrude move
@@ -9416,7 +9422,7 @@ Vec3d GCode::path_slicing_point(const ExtrusionPath &path) const
             m_layer ? m_layer->print_z : (m_belt_brim_z ? *m_belt_brim_z : 0.0)};
 }
 
-double GCode::extrusion_mm3_per_mm(const ExtrusionPath &path, bool on_first_layer) const
+double GCode::extrusion_mm3_per_mm(const ExtrusionPath &path, bool on_first_layer, bool small_perimeter) const
 {
     const bool sloped = dynamic_cast<const ExtrusionPathSloped*>(&path) != nullptr;
     // Effective flow = Geometric volume * print flow ratio * filament flow ratio * role-based-flow-ratios
@@ -9460,6 +9466,8 @@ double GCode::extrusion_mm3_per_mm(const ExtrusionPath &path, bool on_first_laye
         }
     }
 
+    _mm3_per_mm *= small_perimeter_flow_multiplier(m_config, small_perimeter, path.role());
+
     // Mixed-color sublayer: scale the flow down to the sub-layer's share of the layer height.
     if (m_sub_layer_flow_ratio > 0.0)
         _mm3_per_mm *= m_sub_layer_flow_ratio;
@@ -9488,16 +9496,16 @@ double GCode::volumetric_speed_limit(ExtrusionRole role) const
     return max_volumetric_speed > 0. ? std::min(max_volumetric_speed, max_external_volumetric_speed) : max_external_volumetric_speed;
 }
 
-std::string GCode::_extrude(const ExtrusionPath &path, const std::string &path_description, double speed)
+std::string GCode::_extrude(const ExtrusionPath &path, const std::string &path_description, double speed, bool small_perimeter)
 {
     std::vector<std::vector<double>> uncut_line_lengths;
     const ExtrusionPaths pieces = this->belt_cut_at_band_edges(path, uncut_line_lengths);
     if (pieces.size() < 2)
-        return this->_extrude_piece(path, path_description, speed);
+        return this->_extrude_piece(path, path_description, speed, small_perimeter);
     std::string gcode;
     for (size_t i = 0; i < pieces.size(); ++ i) {
         m_belt_uncut_line_lengths = &uncut_line_lengths[i];
-        gcode += this->_extrude_piece(pieces[i], path_description, speed);
+        gcode += this->_extrude_piece(pieces[i], path_description, speed, small_perimeter);
     }
     m_belt_uncut_line_lengths = nullptr;
     return gcode;
@@ -9571,7 +9579,7 @@ ExtrusionPaths GCode::belt_cut_at_band_edges(const ExtrusionPath &path, std::vec
     return pieces;
 }
 
-std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &path_description, double speed)
+std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &path_description, double speed, bool small_perimeter)
 {
     std::string gcode;
 
@@ -9735,7 +9743,7 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
     }
 
     // calculate effective extrusion length per distance unit (e_per_mm)
-    const double _mm3_per_mm = extrusion_mm3_per_mm(path, path_on_first_layer);
+    const double _mm3_per_mm = extrusion_mm3_per_mm(path, path_on_first_layer, small_perimeter);
 
     // Mixed-color sublayer: report the sub-layer height as the effective extrusion height.
     const float effective_height = m_sub_layer_flow_ratio > 0.0 ? static_cast<float>(m_sub_layer_height) : path.height;
@@ -10112,24 +10120,16 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
     // This tag simplifies the creation of the gcode post processor while also keeping the feature decoupled from other tags.
     if (evaluate_adaptive_pa) {
         bool isOverhangPerimeter = (path.role() == erOverhangPerimeter);
-        if (m_multi_flow_segment_path_average_mm3_per_mm > 0) {
+        // Apply the adjustment per role so overhangs in a mixed loop keep their original PA flow.
+        const double pa_flow = m_multi_flow_segment_path_average_mm3_per_mm > 0 ?
+            m_multi_flow_segment_path_average_mm3_per_mm * small_perimeter_flow_multiplier(m_config, small_perimeter, path.role()) :
+            _mm3_per_mm;
+        // A zero-flow move (such as a wipe before an external perimeter) needs no PA change.
+        if (pa_flow > 0) {
             sprintf(buf, ";%sT%u MM3MM:%g ACCEL:%u BR:%d RC:%d OV:%d\n",
                     GCodeProcessor::reserved_tag(GCodeProcessor::ETags::PA_Change, m_writer.is_bbl_printers()).c_str(),
                     pa_config_index,
-                    m_multi_flow_segment_path_average_mm3_per_mm,
-                    acceleration_i,
-                    ((path.role() == erBridgeInfill) ||(path.role() == erOverhangPerimeter)),
-                    role_change,
-                    isOverhangPerimeter);
-            gcode += buf;
-        } else if(_mm3_per_mm >0 ){ // Triggered when extruding a single segment path (like a line).
-                                    // Check if mm3_mm value is greater than zero as the wipe before external perimeter
-                                    // is a zero mm3_mm path to force de-retraction to happen and we dont want
-                                    // to issue a zero flow PA change command for this
-            sprintf(buf, ";%sT%u MM3MM:%g ACCEL:%u BR:%d RC:%d OV:%d\n",
-                    GCodeProcessor::reserved_tag(GCodeProcessor::ETags::PA_Change, m_writer.is_bbl_printers()).c_str(),
-                    pa_config_index,
-                    _mm3_per_mm,
+                    pa_flow,
                     acceleration_i,
                     ((path.role() == erBridgeInfill) ||(path.role() == erOverhangPerimeter)),
                     role_change,

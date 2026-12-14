@@ -16450,6 +16450,14 @@ msgstr ""
 "\n"
 "Kullanılan gerçek boşluk doldurma akışı, bu değerin filament akış oranıyla ve ayarlandıysa nesnenin akış oranıyla çarpılmasıyla hesaplanır."
 
+# AI Translated
+msgid "Small perimeters flow ratio"
+msgstr "Küçük çevreler için akış oranı"
+
+# AI Translated
+msgid "This factor affects the amount of material for small perimeters identified by the small perimeters threshold. It multiplies the inner or outer wall flow ratio and does not affect supports, overhangs or bridges. A threshold of zero disables this adjustment. This factor does not change the speed or threshold for small support perimeters."
+msgstr "Bu katsayı, küçük çevre eşiğine göre küçük sayılan çevrelerde kullanılan malzeme miktarını ayarlar. İç veya dış duvarın akış oranı bu katsayıyla çarpılır. Destekler, çıkıntılar ve köprüler etkilenmez. Eşik sıfır olarak ayarlandığında bu düzeltme devre dışı kalır. Bu katsayı küçük destek çevrelerinin hızını veya eşik değerini değiştirmez."
+
 msgid "Support flow ratio"
 msgstr "Destek akış oranı"
 

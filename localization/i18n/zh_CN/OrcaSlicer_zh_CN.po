@@ -16951,6 +16951,14 @@ msgstr ""
 "实际使用的缝隙填充流量为此值乘以耗材丝流量比例，以及（如已设置）对象的流量比例。"
 
 # AI Translated
+msgid "Small perimeters flow ratio"
+msgstr "微小部位流量比例"
+
+# AI Translated
+msgid "This factor affects the amount of material for small perimeters identified by the small perimeters threshold. It multiplies the inner or outer wall flow ratio and does not affect supports, overhangs or bridges. A threshold of zero disables this adjustment. This factor does not change the speed or threshold for small support perimeters."
+msgstr "系统根据微小部位周长阈值识别微小部位，并用此系数调整其用料量。内墙或外墙的流量比例会乘以此系数，支撑、悬垂和桥接不受影响。将阈值设为 0 可禁用此调整。此系数不会改变支撑微小部位的打印速度或阈值。"
+
+# AI Translated
 msgid "Support flow ratio"
 msgstr "支撑流量比例"
 

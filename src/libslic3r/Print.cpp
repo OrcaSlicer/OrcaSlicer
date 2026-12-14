@@ -2083,7 +2083,7 @@ static StringObjectException validate_range_spiral_vase_regions(const Print &pri
                     continue;
                 if (reference == nullptr)
                     reference = region;
-                else if (!Layer::is_perimeter_compatible(print, *reference, *region))
+                else if (!Layer::is_perimeter_compatible(*object, *reference, *region))
                     return { L("Spiral (vase) mode does not work when an object contains more than one material."), nullptr, "range_spiral_mode" };
             }
         }

@@ -16833,6 +16833,14 @@ msgstr ""
 "Фактичний потік заповнення прогалин обчислюється множенням цього значення на коефіцієнт потоку філаменту і, якщо задано, на коефіцієнт потоку обʼєкта."
 
 # AI Translated
+msgid "Small perimeters flow ratio"
+msgstr "Коефіцієнт потоку для малих периметрів"
+
+# AI Translated
+msgid "This factor affects the amount of material for small perimeters identified by the small perimeters threshold. It multiplies the inner or outer wall flow ratio and does not affect supports, overhangs or bridges. A threshold of zero disables this adjustment. This factor does not change the speed or threshold for small support perimeters."
+msgstr "Цей коефіцієнт регулює кількість матеріалу для периметрів, які вважаються малими за порогом малих периметрів. На нього множиться коефіцієнт потоку внутрішньої або зовнішньої стінки. Це не впливає на підтримки, нависання та мости. Нульове значення порога вимикає це коригування. Цей коефіцієнт не змінює швидкість друку малих периметрів підтримок і поріг їх визначення."
+
+# AI Translated
 msgid "Support flow ratio"
 msgstr "Коефіцієнт потоку підтримок"
 

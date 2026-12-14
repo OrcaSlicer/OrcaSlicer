@@ -16533,6 +16533,14 @@ msgstr ""
 "\n"
 "อัตราการเติมช่องว่างจริงที่ใช้คำนวณโดยการคูณค่านี้ด้วยอัตราส่วนการไหลของเส้นพลาสติก และหากตั้งค่าไว้ อัตราส่วนการไหลของวัตถุ"
 
+# AI Translated
+msgid "Small perimeters flow ratio"
+msgstr "อัตราส่วนการไหลสำหรับเส้นรอบวงเล็ก"
+
+# AI Translated
+msgid "This factor affects the amount of material for small perimeters identified by the small perimeters threshold. It multiplies the inner or outer wall flow ratio and does not affect supports, overhangs or bridges. A threshold of zero disables this adjustment. This factor does not change the speed or threshold for small support perimeters."
+msgstr "ตัวคูณนี้ใช้ปรับปริมาณวัสดุสำหรับเส้นรอบวงที่จัดว่ามีขนาดเล็กตามเกณฑ์ที่กำหนด โดยนำไปคูณกับอัตราส่วนการไหลของผนังด้านในหรือด้านนอก และไม่มีผลต่อส่วนรองรับ ส่วนยื่น หรือสะพาน การตั้งค่าเกณฑ์เป็นศูนย์จะปิดการปรับนี้ ตัวคูณนี้ไม่มีผลต่อความเร็วหรือเกณฑ์ของเส้นรอบรูปส่วนรองรับขนาดเล็ก"
+
 msgid "Support flow ratio"
 msgstr "อัตราส่วนการไหลส่วนรองรับ"
 

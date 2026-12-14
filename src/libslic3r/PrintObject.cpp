@@ -1491,6 +1491,11 @@ bool PrintObject::invalidate_state_by_config_options(
     std::vector<PrintObjectStep> steps;
     bool invalidated = false;
     for (const t_config_option_key &opt_key : opt_keys) {
+        // A region override can change which regions share walls.
+        if ((opt_key == "small_perimeter_flow_ratio" || opt_key == "small_perimeter_threshold") &&
+            m_config.set_other_flow_ratios && shared_regions() && num_printing_regions() > 1)
+            steps.emplace_back(posPerimeters);
+
         if (   opt_key == "brim_width"
             || opt_key == "leading_brim_length"
             || opt_key == "extra_brim_width"
@@ -1891,6 +1896,7 @@ bool PrintObject::invalidate_state_by_config_options(
             || opt_key == "bottom_solid_infill_flow_ratio"
             || opt_key == "outer_wall_flow_ratio"
             || opt_key == "inner_wall_flow_ratio"
+            || opt_key == "small_perimeter_flow_ratio"
             || opt_key == "overhang_flow_ratio"
             || opt_key == "internal_solid_infill_flow_ratio"
             || opt_key == "gap_fill_flow_ratio"

@@ -168,8 +168,32 @@ TEST_CASE("Regions with different overhang wall speeds get walls of their own", 
     else
         for (unsigned char &value : changed.slowdown_for_curled_perimeters.values)
             value = ! value;
-    CHECK(Layer::is_perimeter_compatible(print, PrintRegion(config), PrintRegion(config)));
-    CHECK_FALSE(Layer::is_perimeter_compatible(print, PrintRegion(config), PrintRegion(changed)));
+    CHECK(Layer::is_perimeter_compatible(*print.objects().front(), PrintRegion(config), PrintRegion(config)));
+    CHECK_FALSE(Layer::is_perimeter_compatible(*print.objects().front(), PrintRegion(config), PrintRegion(changed)));
+}
+
+TEST_CASE("Only active small perimeter flow overrides separate shared walls", "[Perimeters][Regression]")
+{
+    const bool enabled = GENERATE(false, true);
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict("set_other_flow_ratios", enabled ? "1" : "0");
+    Print print;
+    Model model;
+    init_print({ cube(20) }, print, model, config);
+    const PrintObject &object = *print.objects().front();
+    PrintRegionConfig a = object.printing_region(0).config();
+    a.small_perimeter_threshold.values = {0.};
+    PrintRegionConfig b = a;
+    b.small_perimeter_flow_ratio.value = 0.8;
+    CHECK(Layer::is_perimeter_compatible(object, PrintRegion(a), PrintRegion(b)));
+    a.small_perimeter_threshold.values = b.small_perimeter_threshold.values = {10.};
+    CHECK(Layer::is_perimeter_compatible(object, PrintRegion(a), PrintRegion(b)) == !enabled);
+    a.small_perimeter_flow_ratio.value = 0.8;
+    CHECK(Layer::is_perimeter_compatible(object, PrintRegion(a), PrintRegion(b)));
+    a.print_extruder_id.values = b.print_extruder_id.values = {1, 1};
+    a.small_perimeter_threshold.values = {0., 10.};
+    b.small_perimeter_threshold.values = {0., 5.};
+    CHECK(Layer::is_perimeter_compatible(object, PrintRegion(a), PrintRegion(b)) == !enabled);
 }
 
 // Regression: with overhang speed off, the overhang speed-up settings change nothing, yet regions that differed only in
@@ -191,7 +215,7 @@ TEST_CASE("Regions with overhang speed off share walls whatever their overhang s
     else
         for (FloatOrPercent &value : changed.overhang_0_4_speed.values)
             value.value += 10.;
-    CHECK(Layer::is_perimeter_compatible(print, PrintRegion(config), PrintRegion(changed)));
+    CHECK(Layer::is_perimeter_compatible(*print.objects().front(), PrintRegion(config), PrintRegion(changed)));
 }
 
 // Regression: on a printer with more than one nozzle, whether overhang speed is on was read at the nozzle of the next
@@ -241,7 +265,7 @@ TEST_CASE("Regions with other overhang speed-up settings share walls only where 
     else
         for (FloatOrPercent &value : changed.overhang_0_4_speed.values)
             value.value += 10.;
-    const bool shared = Layer::is_perimeter_compatible(print, PrintRegion(config), PrintRegion(changed));
+    const bool shared = Layer::is_perimeter_compatible(*print.objects().front(), PrintRegion(config), PrintRegion(changed));
     CHECK(shared == (!first_on && !second_on));
 }
 
@@ -302,7 +326,7 @@ TEST_CASE("Regions with other overhang speed-up settings keep walls of their own
     else
         for (FloatOrPercent &value : changed.overhang_0_4_speed.values)
             value.value += 10.;
-    const bool shared = Layer::is_perimeter_compatible(print, PrintRegion(config), PrintRegion(changed));
+    const bool shared = Layer::is_perimeter_compatible(*print.objects().front(), PrintRegion(config), PrintRegion(changed));
     const bool first_extra_wall = first_alternate && first_infill > 0;
     const bool inner_walls      = wall_loops > 1 || (wall_loops == 1 && (first_extra_wall || second_alternate));
     CHECK(shared == ! inner_walls);

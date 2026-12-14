@@ -16557,6 +16557,14 @@ msgstr ""
 "\n"
 "Faktinis tarpų užpildymo srautas apskaičiuojamas padauginus šią reikšmę iš gijos srauto koeficiento ir objekto srauto koeficiento (jei jis nustatytas)."
 
+# AI Translated
+msgid "Small perimeters flow ratio"
+msgstr "Mažų perimetrų srauto santykis"
+
+# AI Translated
+msgid "This factor affects the amount of material for small perimeters identified by the small perimeters threshold. It multiplies the inner or outer wall flow ratio and does not affect supports, overhangs or bridges. A threshold of zero disables this adjustment. This factor does not change the speed or threshold for small support perimeters."
+msgstr "Šis koeficientas reguliuoja medžiagos kiekį perimetrams, kurie pagal mažų perimetrų ribą laikomi mažais. Iš jo dauginamas vidinės arba išorinės sienelės srauto santykis. Atramoms, iškyšoms ir tiltams jis įtakos neturi. Nustačius nulinę ribą, šis koregavimas išjungiamas. Šis koeficientas nekeičia mažų atramų perimetrų spausdinimo greičio ar ribos."
+
 msgid "Support flow ratio"
 msgstr "Atramų srauto koeficientas"
 

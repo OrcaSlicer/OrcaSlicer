@@ -16270,6 +16270,14 @@ msgstr ""
 "\n"
 "Erabilitako benetako hutsune-betetzearen fluxua balio hau filamentuen fluxu-erlazioarekin eta, ezarrita badago, objektuaren fluxu-erlazioarekin biderkatuta kalkulatzen da."
 
+# AI Translated
+msgid "Small perimeters flow ratio"
+msgstr "Perimetro txikien fluxu-ratioa"
+
+# AI Translated
+msgid "This factor affects the amount of material for small perimeters identified by the small perimeters threshold. It multiplies the inner or outer wall flow ratio and does not affect supports, overhangs or bridges. A threshold of zero disables this adjustment. This factor does not change the speed or threshold for small support perimeters."
+msgstr "Faktore honek perimetro txikien atalasearen arabera txikitzat hartzen diren perimetroen material kantitatea doitzen du. Barruko edo kanpoko hormaren fluxu-ratioa biderkatzen du, eta ez die euskarriei, hegalkinei edo zubiei eragiten. Atalasea zero bada, doikuntza hau desgaitzen da. Faktore honek ez ditu euskarri-perimetro txikien abiadura eta atalasea aldatzen."
+
 msgid "Support flow ratio"
 msgstr "Euskarriaren fluxu-erlazioa"
 

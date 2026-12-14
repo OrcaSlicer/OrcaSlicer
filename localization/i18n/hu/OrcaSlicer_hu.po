@@ -16625,6 +16625,14 @@ msgstr ""
 "\n"
 "A tényleges hézagkitöltési anyagáramlást úgy számítja ki, hogy ezt az értéket megszorozza a filament anyagáramlásával, valamint ha be van állítva, az objektum anyagáramlásával."
 
+# AI Translated
+msgid "Small perimeters flow ratio"
+msgstr "Kis peremek anyagáramlása"
+
+# AI Translated
+msgid "This factor affects the amount of material for small perimeters identified by the small perimeters threshold. It multiplies the inner or outer wall flow ratio and does not affect supports, overhangs or bridges. A threshold of zero disables this adjustment. This factor does not change the speed or threshold for small support perimeters."
+msgstr "Ez a szorzó a kis kerületek küszöbértéke alapján kicsinek minősülő peremek anyagmennyiségét módosítja. A belső vagy külső fal anyagáramlását szorozza meg, és nincs hatással a támaszokra, a túlnyúlásokra vagy a hidakra. A nulla küszöbérték kikapcsolja ezt a módosítást. Ez a szorzó nem módosítja a kis támaszfalak sebességét vagy küszöbértékét."
+
 msgid "Support flow ratio"
 msgstr "Támasz anyagáramlása"
 

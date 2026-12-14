@@ -16262,6 +16262,14 @@ msgstr ""
 "\n"
 "Le débit réel du remplissage des espaces est calculé en multipliant cette valeur par le rapport de débit du filament, et si défini, le rapport de débit de l'objet."
 
+# AI Translated
+msgid "Small perimeters flow ratio"
+msgstr "Rapport de débit des petits périmètres"
+
+# AI Translated
+msgid "This factor affects the amount of material for small perimeters identified by the small perimeters threshold. It multiplies the inner or outer wall flow ratio and does not affect supports, overhangs or bridges. A threshold of zero disables this adjustment. This factor does not change the speed or threshold for small support perimeters."
+msgstr "Ce facteur ajuste la quantité de matière pour les périmètres considérés comme petits selon le seuil des petits périmètres. Il multiplie le rapport de débit de la paroi intérieure ou extérieure et ne modifie ni les supports, ni les surplombs, ni les ponts. Un seuil de zéro désactive cet ajustement. Ce facteur ne modifie ni la vitesse ni le seuil des petits périmètres de support."
+
 msgid "Support flow ratio"
 msgstr "Rapport de débit des supports"
 

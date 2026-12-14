@@ -17263,6 +17263,14 @@ msgstr ""
 "Lưu lượng lấp khe thực tế được tính bằng cách nhân giá trị này với tỷ lệ lưu lượng filament, và với tỷ lệ lưu lượng của vật thể nếu có đặt."
 
 # AI Translated
+msgid "Small perimeters flow ratio"
+msgstr "Tỷ lệ lưu lượng cho chu vi nhỏ"
+
+# AI Translated
+msgid "This factor affects the amount of material for small perimeters identified by the small perimeters threshold. It multiplies the inner or outer wall flow ratio and does not affect supports, overhangs or bridges. A threshold of zero disables this adjustment. This factor does not change the speed or threshold for small support perimeters."
+msgstr "Hệ số này điều chỉnh lượng vật liệu cho các chu vi được xác định là nhỏ dựa trên ngưỡng chu vi nhỏ. Tỷ lệ lưu lượng của thành trong hoặc thành ngoài được nhân với hệ số này. Hệ số không ảnh hưởng đến kết cấu hỗ trợ, phần nhô ra hay cầu. Đặt ngưỡng bằng 0 để tắt điều chỉnh này. Hệ số này không làm thay đổi tốc độ in hay ngưỡng chu vi support nhỏ."
+
+# AI Translated
 msgid "Support flow ratio"
 msgstr "Tỷ lệ lưu lượng support"
 

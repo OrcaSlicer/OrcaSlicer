@@ -16544,6 +16544,14 @@ msgstr ""
 "\n"
 "Il flusso di stampa effettivo per il riempimento degli spazi vuoti viene calcolato moltiplicando questo valore per il flusso di stampa del filamento e, se impostato, per il flusso di stampa dell'oggetto."
 
+# AI Translated
+msgid "Small perimeters flow ratio"
+msgstr "Flusso di stampa dei perimetri piccoli"
+
+# AI Translated
+msgid "This factor affects the amount of material for small perimeters identified by the small perimeters threshold. It multiplies the inner or outer wall flow ratio and does not affect supports, overhangs or bridges. A threshold of zero disables this adjustment. This factor does not change the speed or threshold for small support perimeters."
+msgstr "Questo fattore regola la quantità di materiale per i perimetri classificati come piccoli in base alla soglia dei perimetri piccoli. Moltiplica il flusso di stampa della parete interna o esterna e non influisce su supporti, sporgenze o ponti. Una soglia pari a zero disattiva la regolazione. Questo fattore non modifica né la velocità né la soglia dei perimetri di supporto piccoli."
+
 msgid "Support flow ratio"
 msgstr "Flusso di stampa supporti"
 

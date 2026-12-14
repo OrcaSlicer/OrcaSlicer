@@ -17178,6 +17178,14 @@ msgstr ""
 "実際に使用される隙間充填の流量は、この値にフィラメントの流量比を掛け、設定されている場合はオブジェクトの流量比も掛けて計算されます。"
 
 # AI Translated
+msgid "Small perimeters flow ratio"
+msgstr "小さな外周の流量比"
+
+# AI Translated
+msgid "This factor affects the amount of material for small perimeters identified by the small perimeters threshold. It multiplies the inner or outer wall flow ratio and does not affect supports, overhangs or bridges. A threshold of zero disables this adjustment. This factor does not change the speed or threshold for small support perimeters."
+msgstr "小さな外周のしきい値に基づいて小さいと判定された外周の材料量を調整する係数です。内壁または外壁の流量比にこの係数を掛けます。サポート、オーバーハング、ブリッジには影響しません。しきい値を 0 にすると、この調整は無効になります。この係数は、小さなサポート外周の速度やしきい値には影響しません。"
+
+# AI Translated
 msgid "Support flow ratio"
 msgstr "サポート流量比"
 

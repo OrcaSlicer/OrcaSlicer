@@ -14653,6 +14653,12 @@ msgid ""
 "The actual gap filling flow used is calculated by multiplying this value by the filament flow ratio, and if set, the object's flow ratio."
 msgstr ""
 
+msgid "Small perimeters flow ratio"
+msgstr ""
+
+msgid "This factor affects the amount of material for small perimeters identified by the small perimeters threshold. It multiplies the inner or outer wall flow ratio and does not affect supports, overhangs or bridges. A threshold of zero disables this adjustment. This factor does not change the speed or threshold for small support perimeters."
+msgstr ""
+
 msgid "Support flow ratio"
 msgstr ""
 

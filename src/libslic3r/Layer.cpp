@@ -198,10 +198,11 @@ ExPolygons Layer::merged(float offset_scaled) const
     return out;
 }
 
-bool Layer::is_perimeter_compatible(const Print& print, const PrintRegion& a, const PrintRegion& b)
+bool Layer::is_perimeter_compatible(const PrintObject& object, const PrintRegion& a, const PrintRegion& b)
 {
     const PrintRegionConfig& config       = a.config();
     const PrintRegionConfig& other_config = b.config();
+    const Print& print = *object.print();
     // The overhang speed-up switch and the 0-10% overhang speed change how a wall prints only with overhang speed
     // on, so regions that both have it off share their walls whatever these are. That is checked at each nozzle that
     // prints walls: the outer wall's and, where there may be inner walls, the inner wall's. Besides more than one wall
@@ -224,7 +225,28 @@ bool Layer::is_perimeter_compatible(const Print& print, const PrintRegion& a, co
     const bool same_overhang_speedup = same_overhang_speedup_at(config.outer_wall_filament_id.value) &&
         (!inner_walls || same_overhang_speedup_at(config.inner_wall_filament_id.value));
 
-        return config.outer_wall_filament_id       == other_config.outer_wall_filament_id
+    // Shared walls use one region's settings. Ignore inactive adjustments, including a zero threshold.
+    if (object.config().set_other_flow_ratios &&
+        (config.small_perimeter_flow_ratio.value != 1. || other_config.small_perimeter_flow_ratio.value != 1.)) {
+        // Nozzle assignment may vary by layer. Compare every variant of the wall extruders.
+        const int outer = static_cast<int>(print.get_extruder_id(std::max(config.outer_wall_filament_id.value, 1) - 1)) + 1;
+        const int inner = static_cast<int>(print.get_extruder_id(std::max(config.inner_wall_filament_id.value, 1) - 1)) + 1;
+        const auto &ids = config.print_extruder_id.values;
+        const auto active_threshold = [](const PrintRegionConfig &region, size_t i) {
+            const double threshold = region.small_perimeter_threshold.get_at(i);
+            return region.small_perimeter_flow_ratio.value != 1. && threshold > 0. ? threshold : 0.;
+        };
+        for (size_t i = 0; i < std::max<size_t>(ids.size(), 1); ++i) {
+            if (!ids.empty() && ids[i] != outer && ids[i] != inner)
+                continue;
+            const double threshold = active_threshold(config, i);
+            const double other_threshold = active_threshold(other_config, i);
+            if (threshold != other_threshold || (threshold > 0. && config.small_perimeter_flow_ratio != other_config.small_perimeter_flow_ratio))
+                return false;
+        }
+    }
+
+    return config.outer_wall_filament_id       == other_config.outer_wall_filament_id
 		&& config.inner_wall_filament_id       == other_config.inner_wall_filament_id
 		&& config.wall_loops                  == other_config.wall_loops
 		&& config.wall_sequence               == other_config.wall_sequence
@@ -500,18 +522,19 @@ void Layer::make_perimeters()
                     // this is a no-op for every other configuration.
                     if (this_region.gradient_volume_id() != other_region.gradient_volume_id())
                         continue;
-                    // Other than for the overhang speed-up settings, is_perimeter_compatible() compares regions for
-                    // equality, so a member with the same speed-up settings as the candidate can share walls with it,
-                    // as both can with the first region. Only members whose speed-up settings differ are checked in
-                    // full.
+                    // With small-perimeter flow inactive, a member that matches the candidate's overhang speed-up
+                    // settings can share walls with it if both can share with the first region. Compare active
+                    // adjustments pairwise so each member can share walls with the candidate.
                     const PrintRegionConfig &other_config = other_region.config();
                     const auto can_share_walls = [&](const LayerRegion *member) {
                         const PrintRegionConfig &config = member->region().config();
-                        return (config.allow_overhang_speedup == other_config.allow_overhang_speedup &&
+                        const bool small_flow_inactive = !m_object->config().set_other_flow_ratios ||
+                            (config.small_perimeter_flow_ratio.value == 1. && other_config.small_perimeter_flow_ratio.value == 1.);
+                        return (small_flow_inactive && config.allow_overhang_speedup == other_config.allow_overhang_speedup &&
                                 config.overhang_0_4_speed == other_config.overhang_0_4_speed) ||
-                            is_perimeter_compatible(*m_object->print(), member->region(), other_region);
+                            is_perimeter_compatible(*m_object, member->region(), other_region);
                     };
-                    if (is_perimeter_compatible(*m_object->print(), this_region, other_region) &&
+                    if (is_perimeter_compatible(*m_object, this_region, other_region) &&
                         std::all_of(layerms.begin() + 1, layerms.end(), can_share_walls))
                     {
                         clear_generated_extrusions(other_layerm);

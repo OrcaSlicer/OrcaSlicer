@@ -16104,6 +16104,14 @@ msgstr ""
 "\n"
 "El flujo real utilizado para el relleno de huecos se calcula multiplicando este valor por el factor de flujo del filamento y, si está definido, por el factor de flujo del objeto."
 
+# AI Translated
+msgid "Small perimeters flow ratio"
+msgstr "Factor de flujo de perímetros pequeños"
+
+# AI Translated
+msgid "This factor affects the amount of material for small perimeters identified by the small perimeters threshold. It multiplies the inner or outer wall flow ratio and does not affect supports, overhangs or bridges. A threshold of zero disables this adjustment. This factor does not change the speed or threshold for small support perimeters."
+msgstr "Este factor ajusta la cantidad de material de los perímetros que se consideran pequeños según el umbral de perímetros pequeños. Multiplica el factor de flujo del perímetro interior o exterior y no afecta a los soportes, los voladizos ni los puentes. Un umbral de cero desactiva este ajuste. Este factor no modifica la velocidad ni el umbral de los perímetros pequeños de soporte."
+
 msgid "Support flow ratio"
 msgstr "Factor de flujo para soportes"
 

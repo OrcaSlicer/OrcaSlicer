@@ -3,6 +3,7 @@
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
+#include <cstddef>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -13,6 +14,7 @@
 #include "libslic3r/Print.hpp"
 #include "libslic3r/PrintBase.hpp"
 #include "libslic3r/PrintConfig.hpp"
+#include "libslic3r/TriangleMesh.hpp"
 #include "test_helpers.hpp"
 
 using namespace Slic3r;
@@ -74,6 +76,45 @@ TEST_CASE("Adaptive pressure advance reads the speed of an extrusion that inheri
         // every wall above the first layer prints at the wall speed, whatever the travel speed
         for (const double speed : speeds)
             CHECK_THAT(speed, Catch::Matchers::WithinAbs(150.0, 0.01));
+    }
+}
+
+TEST_CASE("Adaptive pressure advance uses the adjusted flow of small perimeters", "[AdaptivePressureAdvance][Regression]")
+{
+    const bool enabled = GENERATE(false, true);
+    auto config = multifilament_config(1, {
+        {"gcode_flavor", "marlin2"}, {"gcode_comments", 1},
+        {"enable_pressure_advance", "1"}, {"adaptive_pressure_advance", "1"},
+        {"adaptive_pressure_advance_model", "0.08,1,4000\n0.04,20,4000\n0.08,1,100000\n0.04,20,100000"},
+        {"pressure_advance", "0.08"}, {"wall_loops", 1}, {"sparse_infill_density", 0},
+        {"top_shell_layers", 0}, {"bottom_shell_layers", 0}, {"skirt_loops", 0}, {"brim_type", "no_brim"},
+        {"enable_overhang_speed", "0"}, {"slow_down_for_layer_cooling", "0"}, {"filament_max_volumetric_speed", "200"},
+        {"layer_height", .2}, {"initial_layer_print_height", .2}, {"first_layer_flow_ratio", 1.},
+        {"outer_wall_speed", 60}, {"small_perimeter_speed", "100%"}, {"small_perimeter_threshold", 10},
+        {"set_other_flow_ratios", enabled}, {"small_perimeter_flow_ratio", 1.}
+    });
+
+    const auto wall_flows = [](const std::string &output) {
+        const std::string token = "; APA Flow rate: ";
+        std::vector<double> flows;
+        int layer = 0;
+        std::istringstream stream(output);
+        for (std::string line; std::getline(stream, line);) {
+            if (line.rfind(";LAYER_CHANGE", 0) == 0)
+                ++layer;
+            else if (layer > 1 && line.rfind(token, 0) == 0)
+                flows.push_back(std::stod(line.substr(token.size())));
+        }
+        return flows;
+    };
+    const auto baseline = wall_flows(slice({make_cube(4., 4., .6)}, config));
+    config.set_deserialize_strict("small_perimeter_flow_ratio", "0.8");
+    const auto adjusted = wall_flows(slice({make_cube(4., 4., .6)}, config));
+    REQUIRE(!baseline.empty());
+    REQUIRE(adjusted.size() == baseline.size());
+    for (size_t i = 0; i < baseline.size(); ++i) {
+        REQUIRE(baseline[i] > 0.);
+        CHECK_THAT(adjusted[i] / baseline[i], Catch::Matchers::WithinRel(enabled ? .8 : 1., .001));
     }
 }
 
