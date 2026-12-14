@@ -7,6 +7,7 @@
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/generators/catch_generators_range.hpp>
 #include <catch2/matchers/catch_matchers.hpp>
+#include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 #include "libslic3r/Config.hpp"
@@ -99,8 +100,26 @@ DynamicPrintConfig two_filament_config(const std::string &tower, bool interface_
     });
 }
 
-// The M118 lines of each tool change, one block per change.
-std::vector<std::string> tool_change_blocks(bool bambu, const std::string &tower, bool interface_features)
+struct ToolChangeBlocks {
+    // The M118 lines of each tool change, one block per change.
+    std::vector<std::string> blocks;
+    // Where the nozzle was in X and Y when each change began, from the moves written before it.
+    std::vector<std::pair<double, double>> nozzle_xy;
+};
+
+// The value of an axis word such as "X12.5" in a move, if the move has one.
+void read_axis(const std::string &line, char axis, double &value)
+{
+    std::istringstream words(line);
+    for (std::string word; words >> word;) {
+        if (word[0] == ';')
+            return;
+        if (word.size() > 1 && word[0] == axis)
+            value = std::stod(word.substr(1));
+    }
+}
+
+ToolChangeBlocks tool_change_blocks(bool bambu, const std::string &tower, bool interface_features)
 {
     Print print;
     print.set_machine(Machine::from_bambu_flag(bambu));
@@ -110,14 +129,19 @@ std::vector<std::string> tool_change_blocks(bool bambu, const std::string &tower
     init_print(std::vector<TriangleMesh>{ cube(10), cube(4) }, print, model, config, &per_object_overrides);
     print.apply(model, config);
     std::istringstream lines(gcode(print));
-    std::vector<std::string> blocks;
+    ToolChangeBlocks result;
+    double x = 0., y = 0.;
     for (std::string line; std::getline(lines, line);) {
-        if (line.rfind("M118 begin", 0) == 0)
-            blocks.emplace_back();
-        else if (line.rfind("M118 ", 0) == 0 && !blocks.empty())
-            blocks.back() += line + "\n";
+        if (line.rfind("G0 ", 0) == 0 || line.rfind("G1 ", 0) == 0 || line.rfind("G2 ", 0) == 0 || line.rfind("G3 ", 0) == 0) {
+            read_axis(line, 'X', x);
+            read_axis(line, 'Y', y);
+        } else if (line.rfind("M118 begin", 0) == 0) {
+            result.blocks.emplace_back();
+            result.nozzle_xy.emplace_back(x, y);
+        } else if (line.rfind("M118 ", 0) == 0 && !result.blocks.empty())
+            result.blocks.back() += line + "\n";
     }
-    return blocks;
+    return result;
 }
 
 // What each path wrote before the placeholders were built in one function: the number of tool changes in the
@@ -767,8 +791,6 @@ M118 new_retract_length_toolchange=10
 M118 new_extruder_retracted_length=10
 M118 old_filament_temp=205
 M118 new_filament_temp=205
-M118 x_after_toolchange=-4.22434
-M118 y_after_toolchange=5.3869
 M118 z_after_toolchange=0.2
 M118 first_flush_volume=17.4616
 M118 second_flush_volume=17.4616
@@ -831,8 +853,6 @@ M118 new_retract_length_toolchange=10
 M118 new_extruder_retracted_length=10
 M118 old_filament_temp=200
 M118 new_filament_temp=200
-M118 x_after_toolchange=4.775
-M118 y_after_toolchange=6.735
 M118 z_after_toolchange=10.1
 M118 first_flush_volume=17.4616
 M118 second_flush_volume=17.4616
@@ -1181,8 +1201,6 @@ M118 new_retract_length_toolchange=10
 M118 new_extruder_retracted_length=10
 M118 old_filament_temp=200
 M118 new_filament_temp=200
-M118 x_after_toolchange=-0.970742
-M118 y_after_toolchange=-4.06843
 M118 z_after_toolchange=0.5
 M118 first_flush_volume=17.4616
 M118 second_flush_volume=17.4616
@@ -1245,8 +1263,6 @@ M118 new_retract_length_toolchange=10
 M118 new_extruder_retracted_length=10
 M118 old_filament_temp=200
 M118 new_filament_temp=200
-M118 x_after_toolchange=4.775
-M118 y_after_toolchange=6.735
 M118 z_after_toolchange=10.1
 M118 first_flush_volume=17.4616
 M118 second_flush_volume=17.4616
@@ -1293,7 +1309,8 @@ TEST_CASE("A tool change sets the same placeholders through the tower and withou
     const ExpectedToolChanges &expected = expected_tool_changes[GENERATE(range(size_t(0), expected_tool_changes.size()))];
     CAPTURE(expected.bambu, expected.tower, expected.interface_features);
 
-    const std::vector<std::string> blocks = tool_change_blocks(expected.bambu, expected.tower, expected.interface_features);
+    const ToolChangeBlocks          changes = tool_change_blocks(expected.bambu, expected.tower, expected.interface_features);
+    const std::vector<std::string> &blocks  = changes.blocks;
 
     REQUIRE(blocks.size() == expected.count);
     for (const auto &[index, text] : expected.blocks) {
@@ -1301,6 +1318,13 @@ TEST_CASE("A tool change sets the same placeholders through the tower and withou
         std::istringstream lines(text);
         for (std::string line; std::getline(lines, line);)
             CHECK_THAT(blocks[index], Catch::Matchers::ContainsSubstring(line + "\n"));
+
+        // Without a tower the nozzle stays where the outgoing filament's last move ended. That point is not the
+        // same on every platform, so it is checked against the moves, not pinned.
+        if (std::string(expected.tower) == "none") {
+            CHECK_THAT(std::stod(block_value(blocks[index], "x_after_toolchange")), Catch::Matchers::WithinAbs(changes.nozzle_xy[index].first, 0.002));
+            CHECK_THAT(std::stod(block_value(blocks[index], "y_after_toolchange")), Catch::Matchers::WithinAbs(changes.nozzle_xy[index].second, 0.002));
+        }
 
         // A temperature override on the tower interface replaces the block's temperature and first layer
         // temperature, and the nozzle temperature options follow them.
