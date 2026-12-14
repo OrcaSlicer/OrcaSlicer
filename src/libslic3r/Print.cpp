@@ -5258,16 +5258,17 @@ std::vector<std::set<int>> Print::get_physical_unprintable_filaments(const std::
     if (extruder_num < 2)
         return physical_unprintables;
 
-    auto get_unprintable_extruder_id = [&](unsigned int filament_idx) -> int {
-        // filament_printable may be shorter than the filament count; get_at() clamps.
-        int status = m_config.filament_printable.get_at(filament_idx);
-        // An int has bits for the first 32 extruders only.
-        for (int i = 0; i < std::min(extruder_num, 32); ++i) {
-            if (!(status >> i & 1)) {
-                return i;
-            }
-        }
-        return -1;
+    // The extruders a filament may not print on; filament_printable may be shorter than the filament count, and
+    // get_at() clamps. A filament barred from every extruder keeps its first limit only.
+    auto get_unprintable_extruder_ids = [&](unsigned int filament_idx) {
+        const int        status = m_config.filament_printable.get_at(filament_idx);
+        std::vector<int> barred;
+        for (int i = 0; i < extruder_num; ++i)
+            if (!filament_printable_on_extruder(status, i))
+                barred.emplace_back(i);
+        if (barred.size() == size_t(extruder_num))
+            barred.resize(1);
+        return barred;
     };
 
 
@@ -5277,12 +5278,9 @@ std::vector<std::set<int>> Print::get_physical_unprintable_filaments(const std::
             tpu_filaments.insert(f);
     }
 
-    for (auto f : used_filaments) {
-        int extruder_id = get_unprintable_extruder_id(f);
-        if (extruder_id == -1)
-            continue;
-        physical_unprintables[extruder_id].insert(f);
-    }
+    for (auto f : used_filaments)
+        for (int extruder_id : get_unprintable_extruder_ids(f))
+            physical_unprintables[extruder_id].insert(f);
 
     return physical_unprintables;
 }

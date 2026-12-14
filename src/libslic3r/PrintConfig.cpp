@@ -169,6 +169,14 @@ ConfigOptionInts effective_physical_extruder_map(const ConfigOptionInts* explici
     return derived;
 }
 
+bool filament_printable_on_extruder(int printable, int extruder_id)
+{
+    if (extruder_id < 0 || extruder_id >= 32)
+        return true;
+    if (extruder_id >= 2 && (unsigned(printable) >> 2) == 0)
+        return true;
+    return (printable >> extruder_id & 1) != 0;
+}
 
 // Orca: input shaping values types by flavor
 std::vector<std::string> get_shaper_type_values_for_flavor(GCodeFlavor flavor)

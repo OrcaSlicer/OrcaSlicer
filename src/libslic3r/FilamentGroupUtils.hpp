@@ -105,9 +105,12 @@ namespace Slic3r
         bool machine_filaments_changed(const std::vector<std::vector<DynamicPrintConfig>>& old_configs,
                                        const std::vector<std::vector<DynamicPrintConfig>>& new_configs);
 
-        bool collect_unprintable_limits(const std::vector<std::set<int>>& physical_unprintables, const std::vector<std::set<int>>& geometric_unprintables, std::vector<std::set<int>>& unprintable_limits);
+        // Merges the unprintable filaments into one set per extruder, at least two, and returns false when it
+        // drops a limit that would leave a filament no extruder.
+        bool collect_unprintable_limits(const std::vector<std::set<int>>& physical_unprintables, const std::vector<std::set<int>>& geometric_unprintables, size_t extruder_count, std::vector<std::set<int>>& unprintable_limits);
 
-        bool remove_intersection(std::set<int>& a, std::set<int>& b);
+        // Removes the items that are in every set and returns whether there were any.
+        bool remove_shared(std::vector<std::set<int>>& sets);
 
         void extract_indices(const std::vector<unsigned int>& used_filaments, const std::vector<std::set<int>>& unprintable_elems, std::vector<std::set<int>>& unprintable_idxs);
 

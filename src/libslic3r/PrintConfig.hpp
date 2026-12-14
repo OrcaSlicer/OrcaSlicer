@@ -2842,6 +2842,10 @@ static bool has_zero_flush_volume_for_used_filaments(const std::vector<T> &fv_ma
 }
 
 size_t get_extruder_index(const GCodeConfig& config, unsigned int filament_id);
+// Whether a filament whose filament_printable value is printable may print on an extruder (0-based). The value
+// has one bit per extruder, and one with no bit past the second, such as the default 3, leaves every extruder past
+// the second printable.
+bool filament_printable_on_extruder(int printable, int extruder_id);
 
 // The nozzle diameter of the extruder that prints a filament (1-based), which is its filament_map entry
 // where filament_map assigns the tools, and the extruder with the filament's number otherwise.
