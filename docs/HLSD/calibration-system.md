@@ -39,16 +39,22 @@ way.
 
 `Slic3r::GUI::Calibration` provides a shared interface for a desktop
 calibration's identity, modes, defaults, parameter checks, preparation and UI
-activation. `BuiltinCalibration` implements it using the existing dialog
-factory and `Plater` preparation method. The registry associates each
-calibration with its menu metadata and dialog lifetime.
+activation. Each built-in is a concrete `Calibration` class that owns its
+preparation logic and selects its dialog. A small built-in base supplies the
+shared identity, mode lookup, library defaults and cached or fresh dialog
+lifetime. The registry associates each calibration with its menu metadata.
 
 The Calibration menu and automation resolve registered calibrations through
 the same interface. Dialogs retain their own input validation and use
 `Calib_Params` to pass settings to the selected calibration. Preparation
-delegates to the existing `Plater` method, including its project replacement
-prompts and preset changes. The library's defaults and `check_calib_params()`
-remain the fallback when no registered calibration claims a mode.
+replaces the project with the test, including its prompts and preset changes,
+and sets calibration parameters on the active plate's print for the
+background slicing process. `Plater` keeps only the narrow shared operations
+the built-ins need, such as filament selection, horizontal cutting and
+pressure-advance pattern G-code regeneration; the flow-rate calibration state
+lives on the plater and is cleared with the rest of the calibration state.
+The library's defaults and `check_calib_params()` remain the fallback when no
+registered calibration claims a mode.
 
 Calibration geometry, settings and print-time behavior remain in their
 existing implementations. `Calib_Params` and `CalibMode` carry runtime

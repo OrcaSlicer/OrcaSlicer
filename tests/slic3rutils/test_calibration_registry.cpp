@@ -3,6 +3,7 @@
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include "catch2/matchers/catch_matchers.hpp"
+#include "slic3r/GUI/CalibrationBuiltins.hpp"
 #include "slic3r/GUI/CalibrationRegistry.hpp"
 
 #include "libslic3r/PrintConfig.hpp"
@@ -431,13 +432,15 @@ TEST_CASE("The calibration registry refuses an entry whose calibration identity 
     CHECK(registry.entries().size() == 1);
 }
 
-TEST_CASE("A desktop calibration entry needs its object, not a mandatory dialog factory", "[CalibrationRegistry]")
+TEST_CASE("A desktop calibration entry needs its object", "[CalibrationRegistry]")
 {
     CalibrationRegistry registry;
     CalibrationEntry entry = test_entry("orca.calibration.test");
-    entry.create_dialog    = nullptr;
+    entry.calibration      = nullptr;
+    CHECK_FALSE(registry.add(entry));
+    CHECK(registry.entries().empty());
 
-    REQUIRE(registry.add(entry));
+    REQUIRE(registry.add(test_entry("orca.calibration.test")));
     REQUIRE(registry.entries().size() == 1);
     CHECK(registry.entries().front()->calibration != nullptr);
 }
@@ -479,7 +482,6 @@ TEST_CASE("The built-in calibration registry identifies the nine menu wizards by
         CHECK(entry.lifetime == item.lifetime);
         CHECK(entry.menu_group.empty());
         CHECK(entry.translate_metadata);
-        CHECK(entry.create_dialog != nullptr);
         CHECK(registry.find(item.id) == handle);
 
         const std::optional<CalibrationSession> session = find_calibration_session(item.id);
@@ -507,14 +509,12 @@ TEST_CASE("The built-in calibration registry exposes the hosted printer wizard p
     CHECK(hosted[0]->provider == "orca");
     REQUIRE(hosted[0]->hosted_page.has_value());
     CHECK(*hosted[0]->hosted_page == CalibrationHostedPage::PressureAdvance);
-    CHECK(hosted[0]->create_dialog == nullptr);
     CHECK(hosted[0]->menu_label.empty());
 
     CHECK(hosted[1]->id == "orca.calibration.printer.flow_rate");
     CHECK(hosted[1]->provider == "orca");
     REQUIRE(hosted[1]->hosted_page.has_value());
     CHECK(*hosted[1]->hosted_page == CalibrationHostedPage::FlowRate);
-    CHECK(hosted[1]->create_dialog == nullptr);
     CHECK(hosted[1]->menu_label.empty());
 
     CHECK(registry.find("orca.calibration.printer.pressure_advance") == hosted[0]);
@@ -556,6 +556,63 @@ TEST_CASE("Each built-in desktop calibration exposes one object with the entry's
 
     CHECK(find_calibration("orca.calibration.unknown") == nullptr);
     CHECK(find_calibration(CalibMode::Calib_None) == nullptr);
+}
+
+TEST_CASE("Each built-in desktop calibration is its concrete class with its exact modes", "[CalibrationRegistry]")
+{
+    struct Expected
+    {
+        const char* id;
+        bool        temp_tower;
+        bool        max_vol_speed;
+        bool        pressure_advance;
+        bool        flow_rate;
+        bool        retraction;
+        bool        cornering;
+        bool        input_shaping_freq;
+        bool        input_shaping_damp;
+        bool        vfa;
+    };
+    const Expected expected[] = {
+        {"orca.calibration.temperature", true, false, false, false, false, false, false, false, false},
+        {"orca.calibration.max_volumetric", false, true, false, false, false, false, false, false, false},
+        {"orca.calibration.pressure_advance", false, false, true, false, false, false, false, false, false},
+        {"orca.calibration.flow_ratio", false, false, false, true, false, false, false, false, false},
+        {"orca.calibration.retraction", false, false, false, false, true, false, false, false, false},
+        {"orca.calibration.cornering", false, false, false, false, false, true, false, false, false},
+        {"orca.calibration.input_shaping.frequency", false, false, false, false, false, false, true, false, false},
+        {"orca.calibration.input_shaping.damping", false, false, false, false, false, false, false, true, false},
+        {"orca.calibration.vfa", false, false, false, false, false, false, false, false, true},
+    };
+
+    const CalibrationRegistry& registry = Slic3r::GUI::calibration_registry();
+    for (const Expected& item : expected) {
+        INFO(item.id);
+        const CalibrationEntryHandle entry = registry.find(item.id);
+        REQUIRE(entry != nullptr);
+        REQUIRE(entry->calibration != nullptr);
+        const Calibration& calibration = *entry->calibration;
+        CHECK((dynamic_cast<const Slic3r::GUI::CalibTempTower*>(&calibration) != nullptr) == item.temp_tower);
+        CHECK((dynamic_cast<const Slic3r::GUI::CalibMaxVolSpeed*>(&calibration) != nullptr) == item.max_vol_speed);
+        CHECK((dynamic_cast<const Slic3r::GUI::CalibPressureAdvance*>(&calibration) != nullptr) == item.pressure_advance);
+        CHECK((dynamic_cast<const Slic3r::GUI::CalibFlowRate*>(&calibration) != nullptr) == item.flow_rate);
+        CHECK((dynamic_cast<const Slic3r::GUI::CalibRetraction*>(&calibration) != nullptr) == item.retraction);
+        CHECK((dynamic_cast<const Slic3r::GUI::CalibCornering*>(&calibration) != nullptr) == item.cornering);
+        CHECK((dynamic_cast<const Slic3r::GUI::CalibInputShapingFreq*>(&calibration) != nullptr) == item.input_shaping_freq);
+        CHECK((dynamic_cast<const Slic3r::GUI::CalibInputShapingDamp*>(&calibration) != nullptr) == item.input_shaping_damp);
+        CHECK((dynamic_cast<const Slic3r::GUI::CalibVFA*>(&calibration) != nullptr) == item.vfa);
+        CHECK(calibration.supports_mode(CalibMode::Calib_None) == false);
+    }
+
+    const std::shared_ptr<const Calibration> pressure_advance = find_calibration("orca.calibration.pressure_advance");
+    REQUIRE(pressure_advance != nullptr);
+    CHECK(pressure_advance->supports_mode(CalibMode::Calib_PA_Tower));
+    CHECK(pressure_advance->supports_mode(CalibMode::Calib_PA_Line));
+    CHECK(pressure_advance->supports_mode(CalibMode::Calib_PA_Pattern));
+    const std::shared_ptr<const Calibration> temperature = find_calibration("orca.calibration.temperature");
+    REQUIRE(temperature != nullptr);
+    CHECK(temperature->supports_mode(CalibMode::Calib_Temp_Tower));
+    CHECK_FALSE(temperature->supports_mode(CalibMode::Calib_Flow_Rate));
 }
 
 TEST_CASE("The pressure advance calibration owns its three modes only", "[CalibrationRegistry]")
