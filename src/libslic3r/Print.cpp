@@ -417,6 +417,7 @@ bool Print::invalidate_state_by_config_options(const ConfigOptionResolver & /* n
         "during_print_exhaust_fan_speed",
         "complete_print_exhaust_fan_speed",
         "activate_chamber_temp_control",
+        "support_chamber_temp_control",
         "manual_filament_change",
         "disable_m73",
         "use_firmware_retraction",
@@ -430,10 +431,19 @@ bool Print::invalidate_state_by_config_options(const ConfigOptionResolver & /* n
         "filament_notes",
         "process_notes",
         "printer_notes",
-        "use_3mf"
+        "use_3mf",
+        // Spiral vase post-processing (global print settings).
+        "spiral_mode_smooth",
+        "spiral_mode_max_xy_smoothing",
+        "spiral_starting_flow_ratio",
+        "spiral_finishing_flow_ratio",
     };
 
-    static std::unordered_set<std::string> steps_ignore;
+    static std::unordered_set<std::string> steps_ignore = {
+        // Which printer asset packs and printer plugins the printer preset uses: no influence on slicing.
+        "printer_asset_plugins",
+        "printer_plugins",
+    };
     static const std::unordered_set<std::string> steps_exclusion_geometry = {
         "bed_exclude_area",
         "bed_exclude_volumes",
@@ -502,7 +512,8 @@ bool Print::invalidate_state_by_config_options(const ConfigOptionResolver & /* n
             // Belt printer transform options change the mesh geometry before slicing.
             || opt_key == "belt_printer"
             || opt_key == "belt_slice_rotation"
-            || opt_key == "belt_slice_rotation_angle") {
+            || opt_key == "belt_slice_rotation_angle"
+            || opt_key == "range_spiral_mode") {
             osteps.emplace_back(posSlice);
         } else if (
                opt_key == "belt_support_floor_offset") {
@@ -786,6 +797,8 @@ std::vector<unsigned int> Print::extruders(bool conside_custom_gcode) const
 
     if (conside_custom_gcode)
         this->append_tool_change_extruders(extruders);
+    // The supports and the brim list the object filaments again. Count each one once for the wipe tower filament.
+    sort_remove_duplicates(extruders);
     this->append_wipe_tower_extruder(extruders);
     sort_remove_duplicates(extruders);
     return extruders;
@@ -917,6 +930,7 @@ StringObjectException Print::sequential_print_clearance_valid(const Print &print
         // one PrintObject per distinct transformation, so print.objects() does not list them in order.
         std::pair<int, int>  model_position;
         double               height; // top above the bed, raft included (PrintObject::print_z_max)
+        float          object_skirt_offset;
         // Whether the instance reaches above extruder_clearance_height_to_rod, and the Y extent of it
         // the rod can hit while a later instance prints (see above_rod_y_range).
         bool                 has_above_rod = false;
@@ -994,7 +1008,7 @@ StringObjectException Print::sequential_print_clearance_valid(const Print &print
         return std::make_pair(object_index, instance_index);
     };
 
-    auto [object_skirt_offset, _] = print.object_skirt_offset();
+    float object_skirt_offset = print.object_skirt_offset();
     std::vector<struct print_instance_info> print_instance_with_bounding_box;
     {
         // sequential_print_horizontal_clearance_valid
@@ -1002,10 +1016,6 @@ StringObjectException Print::sequential_print_clearance_valid(const Print &print
         if (polygons != nullptr)
             polygons->clear();
         std::vector<size_t> intersecting_idxs;
-
-        // Shrink the extruder_clearance_radius a tiny bit, so that if the object arrangement algorithm placed the objects
-        // exactly by satisfying the extruder_clearance_radius, this test will not trigger collision.
-        float obj_distance = print.is_all_objects_are_short() ? scale_(std::max(0.5f * MAX_OUTER_NOZZLE_DIAMETER, object_skirt_offset) - 0.1) : scale_(0.5 * print.config().extruder_clearance_radius.value + object_skirt_offset - 0.1);
 
         for (const PrintObject *print_object : print.objects()) {
             assert(! print_object->model_object()->instances.empty());
@@ -1016,6 +1026,11 @@ StringObjectException Print::sequential_print_clearance_valid(const Print &print
             for (const PrintInstance &instance : print_object->instances()) {
                 Polygon convex_hull0 = print_object->model_object()->convex_hull_2d(Geometry::assemble_transform(
                             { 0.0, 0.0, instance.model_instance->get_offset().z() }, instance.model_instance->get_rotation(), instance.model_instance->get_scaling_factor(), instance.model_instance->get_mirror()));
+
+                // Shrink the extruder_clearance_radius a tiny bit, so that if the object arrangement algorithm placed the objects
+                // exactly by satisfying the extruder_clearance_radius, this test will not trigger collision.
+                object_skirt_offset = print.object_skirt_offset(&convex_hull0, &print_object->config());
+                float obj_distance  = print.is_all_objects_are_short() ? scale_(std::max(float(MAX_OUTER_NOZZLE_DIAMETER), object_skirt_offset)/2 - 0.1) : scale_(0.5 * print.config().extruder_clearance_radius.value + object_skirt_offset - 0.1);
 
                 Polygon convex_hull_no_offset = convex_hull0, convex_hull;
                 auto tmp = offset(convex_hull_no_offset, obj_distance, jtRound, scale_(0.1));
@@ -1077,6 +1092,7 @@ StringObjectException Print::sequential_print_clearance_valid(const Print &print
                 struct print_instance_info print_info {&instance, convex_hull.bounding_box(), convex_hull};
                 print_info.height = instance.print_object->print_z_max();
                 print_info.model_position = model_position_of(print.model(), instance.model_instance);
+                print_info.object_skirt_offset = object_skirt_offset;
                 print_info.has_above_rod = above_rod_y_range(instance, print_info.rod_min_y, print_info.rod_max_y);
                 const BoundingBox footprint = print_info.bounding_box.inflated(-scale_(0.5 * print.config().extruder_clearance_radius.value + object_skirt_offset));
                 if (print_info.has_above_rod && !skirt_reaches_rod) {
@@ -1940,7 +1956,7 @@ StringObjectException Print::check_multi_filament_valid(const Print& print)
     auto print_config = print.config();
     const std::string incompatible_temp_msg = L("Selected nozzle temperatures are incompatible. Each filament's nozzle temperature must fall within the recommended nozzle temperature range of the other filaments. Otherwise, nozzle clogging or printer damage may occur.");
     const std::string invalid_temp_range_msg = L("Invalid recommended nozzle temperature range. The lower bound must be lower than the upper bound.");
-    const std::string incompatible_temp_msg_preferences_enable = L("If you still want to print, you can enable the option in Preferences / Control / Slicing / Remove mixed temperature restriction.");
+    const std::string incompatible_temp_msg_preferences_enable = L("If you still want to print, you can enable the option in Preferences / Behaviour / Prepare / Remove mixed temperature restriction.");
     if(print_config.print_sequence == PrintSequence::ByObject) {// use ByObject valid under ByObject print sequence
         bool has_incompatible_object = false;
         bool enable_mix_printing = !print.need_check_multi_filaments_compatibility();
@@ -2049,6 +2065,32 @@ StringObjectException Print::check_multi_filament_valid(const Print& print)
     return ret;
 }
 
+// Height-range spiral vase: the regions of one spiral band are printed as a single continuous wall,
+// so they must be perimeter compatible. Global spiral vase mode is validated in Print::validate().
+static StringObjectException validate_range_spiral_vase_regions(const Print &print)
+{
+    for (const PrintObject *object : print.objects()) {
+        const PrintObjectRegions *shared_regions = object->shared_regions();
+        if (shared_regions == nullptr)
+            continue;
+        for (const PrintObjectRegions::LayerRangeRegions &layer_range : shared_regions->layer_ranges) {
+            if (!dynamic_config_range_spiral_mode(layer_range.config))
+                continue;
+            const PrintRegion *reference = nullptr;
+            for (const PrintObjectRegions::VolumeRegion &volume_region : layer_range.volume_regions) {
+                const PrintRegion *region = volume_region.region;
+                if (region == nullptr)
+                    continue;
+                if (reference == nullptr)
+                    reference = region;
+                else if (!Layer::is_perimeter_compatible(print, *reference, *region))
+                    return { L("Spiral (vase) mode does not work when an object contains more than one material."), nullptr, "range_spiral_mode" };
+            }
+        }
+    }
+    return {};
+}
+
 // Precondition: Print::validate() requires the Print::apply() to be called its invocation.
 //BBS: refine seq-print validation logic
 // The exception's own message is just "Errors"; the detail is in the per-object errors,
@@ -2152,6 +2194,24 @@ bool Print::wipe_tower_certain_before_slicing() const
     return extruders.size() > 1;
 }
 
+// Painted all over, the object prints only its painted filaments, unless the segmented region
+// max width or interlocking depth limits the paint to a band and fills the rest with its own filament.
+// Beam interlocking turns that band off.
+bool Print::append_painted_everywhere_extruders(const PrintObjectConfig &config, const ModelObject &mo, std::vector<unsigned int> &extruders)
+{
+    if (! ((config.interlocking_beam.value ||
+            (config.mmu_segmented_region_max_width.value == 0. && config.mmu_segmented_region_interlocking_depth.value == 0.)) &&
+           std::all_of(mo.volumes.begin(), mo.volumes.end(), [](const ModelVolume *volume) {
+               return !volume->is_model_part() || volume->is_mm_painted_everywhere();
+           })))
+        return false;
+    for (const ModelVolume *volume : mo.volumes)
+        if (volume->is_model_part())
+            for (size_t filament_id : volume->get_extruders_from_multi_material_painting())
+                extruders.push_back(static_cast<unsigned int>(filament_id));
+    return true;
+}
+
 StringObjectException Print::validate(std::vector<StringObjectException> *warnings, Polygons* collison_polygons, std::vector<std::pair<Polygon, float>>* height_polygons) const
 {
     auto add_warning = [warnings](StringObjectException w) {
@@ -2175,6 +2235,51 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
 
     if (extruders.empty())
         return { L("No extrusions under current settings.") };
+
+    // Orca: on a printer that addresses a filament slot as a physical tool, a used slot past the
+    // configured tool count can emit a tool the machine does not have. Warn without blocking.
+    // Bambu Lab and single-extruder multi-material printers map several filaments onto a nozzle.
+    const size_t tool_count = nozzles;
+    if (!this->is_BBL_printer() && !m_config.single_extruder_multi_material.value) {
+        // extruders includes the wipe tower. Add plate tool changes that match ToolOrdering's mode,
+        // sequence and index conditions, then expand mixed slots. Layers do not exist yet here, so
+        // a change stored above the final printed layer can still be included.
+        std::vector<unsigned int> used = extruders;
+        const unsigned int         num_filaments = unsigned(m_config.filament_diameter.size());
+        const CustomGCode::Info    custom_gcodes = m_model.get_curr_plate_custom_gcodes();
+        if (num_filaments > 1 && this->object_extruders().size() == 1 &&
+            m_config.print_sequence != PrintSequence::ByObject &&
+            custom_gcodes.mode == CustomGCode::MultiAsSingle) {
+            for (const CustomGCode::Item &item : custom_gcodes.gcodes) {
+                if (item.type != CustomGCode::ToolChange)
+                    continue;
+                // ToolOrdering uses 1-based item.extruder and clamps values above the filament
+                // count to T0; skip invalid or clamped values rather than underflowing.
+                if (item.extruder < 1 || size_t(item.extruder) > num_filaments)
+                    continue;
+                used.push_back(unsigned(item.extruder - 1));
+            }
+        }
+        used = expand_mixed_filaments(used, m_config.filament_is_mixed.values, m_config.filament_mixed_components.values);
+
+        std::vector<unsigned int> missing;
+        for (unsigned int slot : used)
+            if (slot >= tool_count)
+                missing.push_back(slot + 1);
+        std::sort(missing.begin(), missing.end());
+        missing.erase(std::unique(missing.begin(), missing.end()), missing.end());
+        if (!missing.empty()) {
+            std::string slot_list;
+            for (size_t i = 0; i < missing.size(); ++i) {
+                if (i > 0)
+                    slot_list += ", ";
+                slot_list += std::to_string(missing[i]);
+            }
+            // TRN %1% is a comma-separated list of 1-based filament slots, %2% the configured tool count.
+            warn(Slic3r::format(L("The print uses filament slots past the configured tool count (used: %1%; configured: %2%). The generated G-code may use a tool the printer does not have."),
+                               slot_list, tool_count));
+        }
+    }
 
     // A flow ratio of 0 would extrude nothing, and a nil one would write NaN extrusion lengths.
     {
@@ -2510,36 +2615,22 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
             warn(L("A prime tower is required for clumping detection; otherwise, there may be flaws on the model."), "enable_prime_tower");
     }
 
-    if (m_config.spiral_mode) {
+    if (this->has_spiral_mode()) {
         size_t total_copies_count = 0;
         for (const PrintObject* object : m_objects)
             total_copies_count += object->instances().size();
+        const char *spiral_opt_key = m_config.spiral_mode ? "spiral_mode" : "range_spiral_mode";
         // #4043
         if (total_copies_count > 1 && m_config.print_sequence != PrintSequence::ByObject)
-            return {L("Please select \"By object\" print sequence to print multiple objects in spiral vase mode."), nullptr, "spiral_mode"};
+            return {L("Please select \"By object\" print sequence to print multiple objects in spiral vase mode."), nullptr, spiral_opt_key};
         // A mixed (virtual) filament always resolves to multiple physical components, which
         // spiral vase cannot print.
         const auto &is_mixed = m_config.filament_is_mixed.values;
-        for (const PrintObject *object : m_objects) {
-            auto used_filament_ids = object->object_extruders();
-            // Painted all over, the object prints only its painted filaments, unless the segmented region
-            // max width or interlocking depth limits the paint to a band and fills the rest with its own filament.
-            // Beam interlocking turns that band off.
-            const PrintObjectConfig &object_config = object->config();
-            const ModelVolumePtrs   &volumes       = object->model_object()->volumes;
-            if ((object_config.interlocking_beam.value ||
-                 (object_config.mmu_segmented_region_max_width.value == 0. &&
-                  object_config.mmu_segmented_region_interlocking_depth.value == 0.)) &&
-                std::all_of(volumes.begin(), volumes.end(), [](const ModelVolume *volume) {
-                    return !volume->is_model_part() || volume->is_mm_painted_everywhere();
-                })) {
-                used_filament_ids.clear();
-                for (const ModelVolume *volume : volumes)
-                    if (volume->is_model_part())
-                        for (size_t filament_id : volume->get_extruders_from_multi_material_painting())
-                            used_filament_ids.push_back(static_cast<unsigned int>(filament_id));
-                sort_remove_duplicates(used_filament_ids);
-            }
+        if (m_config.spiral_mode) for (const PrintObject *object : m_objects) {
+            std::vector<unsigned int> used_filament_ids;
+            if (! append_painted_everywhere_extruders(object->config(), *object->model_object(), used_filament_ids))
+                used_filament_ids = object->object_extruders();
+            sort_remove_duplicates(used_filament_ids);
             if (used_filament_ids.size() > 1 ||
                 std::any_of(used_filament_ids.begin(), used_filament_ids.end(), [&is_mixed](unsigned int filament_id) {
                     return filament_id < is_mixed.size() && is_mixed[filament_id];
@@ -2563,6 +2654,9 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
                 }
             }
         }
+        if (!m_config.spiral_mode)
+            if (StringObjectException err = validate_range_spiral_vase_regions(*this); !err.string.empty())
+                return err;
     }
 
     for (const PrintObject *object : m_objects)
@@ -2970,34 +3064,34 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
     const ConfigOptionDef* bed_type_def = print_config_def.get("curr_bed_type");
     assert(bed_type_def != nullptr);
 
-    // ORCA: check if bed type is compatible with all selected filaments
+    // ORCA: a bed temperature of 0 marks the plate type as unsupported, but other printers also use it for an unheated bed
     if (is_BBL_printer() || m_config.support_multi_bed_types.value) {
 	    const t_config_enum_values* bed_type_keys_map = bed_type_def->enum_keys_map;
+	    const ConfigOptionInts* bed_temp_opt = m_config.option<ConfigOptionInts>(get_bed_temp_key(m_config.curr_bed_type));
 	    for (unsigned int extruder_id : extruders) {
-	        const ConfigOptionInts* bed_temp_opt = m_config.option<ConfigOptionInts>(get_bed_temp_key(m_config.curr_bed_type));
-	        for (unsigned int extruder_id : extruders) {
-	            int curr_bed_temp = bed_temp_opt->get_at(extruder_id);
-	            if (curr_bed_temp == 0 && bed_type_keys_map != nullptr) {
-	                std::string bed_type_name;
-	                for (auto item : *bed_type_keys_map) {
-	                    if (item.second == m_config.curr_bed_type) {
-	                        bed_type_name = item.first;
-	                        break;
-	                    }
+	        int curr_bed_temp = bed_temp_opt->get_at(extruder_id);
+	        if (curr_bed_temp == 0 && bed_type_keys_map != nullptr) {
+	            std::string bed_type_name;
+	            for (auto item : *bed_type_keys_map) {
+	                if (item.second == m_config.curr_bed_type) {
+	                    bed_type_name = item.first;
+	                    break;
 	                }
+	            }
 
-	                StringObjectException except;
-	                except.string = Slic3r::format(L("Plate %d: %s does not support filament %s"), this->get_plate_index() + 1, L(bed_type_name), extruder_id + 1);
-	                except.string += "\n";
-	                except.type   = STRING_EXCEPT_FILAMENT_NOT_MATCH_BED_TYPE;
-	                except.params.push_back(std::to_string(this->get_plate_index() + 1));
-	                except.params.push_back(L(bed_type_name));
-	                except.params.push_back(std::to_string(extruder_id+1));
-	                except.object = nullptr;
+	            StringObjectException except;
+	            except.string = Slic3r::format(L("Plate %d: %s does not support filament %s"), this->get_plate_index() + 1, L(bed_type_name), extruder_id + 1);
+	            except.string += "\n";
+	            except.type   = STRING_EXCEPT_FILAMENT_NOT_MATCH_BED_TYPE;
+	            except.params.push_back(std::to_string(this->get_plate_index() + 1));
+	            except.params.push_back(L(bed_type_name));
+	            except.params.push_back(std::to_string(extruder_id+1));
+	            except.object = nullptr;
+	            if (is_BBL_printer())
 	                return except;
-	           }
-            }
-        }
+	            add_warning(std::move(except));
+	        }
+	    }
     }
 
     // check if print speed/accel/jerk is higher than the maximum speed of the printer
@@ -3310,6 +3404,21 @@ bool Print::has_support_material() const
     return false;
 }
 
+bool Print::has_spiral_mode() const
+{
+    if (m_config.spiral_mode)
+        return true;
+    for (const PrintObject *object : m_objects) {
+        const PrintObjectRegions *shared_regions = object->shared_regions();
+        if (shared_regions == nullptr)
+            continue;
+        for (const PrintObjectRegions::LayerRangeRegions &layer_range : shared_regions->layer_ranges)
+            if (dynamic_config_range_spiral_mode(layer_range.config))
+                return true;
+    }
+    return false;
+}
+
 /*  This method assigns extruders to the volumes having a material
     but not having extruders set in the volume config. */
 void Print::auto_assign_extruders(ModelObject* model_object) const
@@ -3396,12 +3505,16 @@ BoundingBox PrintObject::get_first_layer_bbox(float& a, float& layer_height, std
     if (layer_count() > 0) {
         auto layer = get_layer(0);
         layer_height = layer->height;
-        // only work for object with single instance
-        auto shift = instances()[0].shift_without_plate_offset();
-        for (auto bb : layer->lslices_bboxes)
-        {
-            bb.translate(shift.x(), shift.y());
-            bbox.merge(bb);
+        // Instances share the same slices, but have different positions on the plate.
+        BoundingBox layer_bbox;
+        for (const auto &bb : layer->lslices_bboxes)
+            layer_bbox.merge(bb);
+        if (layer_bbox.defined) {
+            for (const auto &instance : instances()) {
+                BoundingBox bb = layer_bbox;
+                bb.translate(instance.shift_without_plate_offset());
+                bbox.merge(bb);
+            }
         }
         for (auto slice : layer->lslices) {
             a += area(slice);
@@ -4333,6 +4446,7 @@ void Print::_make_skirt()
     // The skirt will touch the occupied outline if skirt_distance is zero.
     // Generate loops inward to outward; callers reverse them before G-code export.
     // Loop while we have less skirts than required or any extruder hasn't reached the min length if any.
+    // !!! Correct object_skirt_loops function as necessery if append_skirt_loops_for_hull is changed
     auto append_skirt_loops_for_hull = [&](const Polygon& hull, ExtrusionEntityCollection& dst, bool collect_skirt_hull) {
         float distance = float(scale_(m_config.skirt_distance.value - spacing/2.));
         std::vector<coordf_t> extruded_length(extruders.size(), 0.);
@@ -5849,7 +5963,7 @@ void Print::_make_wipe_tower()
                                          config().wipe_tower_wall_type.value == WipeTowerWallType::wtwRib,
                                          wipe_tower.get_rib_width(), wipe_tower.get_rib_length(),
                                          config().wipe_tower_fillet_wall.value, cone_angle);
-        const Vec3d origin                      = Vec3d::Zero();
+        const Vec3d origin                      = this->get_plate_origin();
         // FakeWipeTower::pos is a bed-frame translation applied after rotation
         // (getFakeExtrusionPathsFromWipeTower2 rotates about the local origin), so the
         // tower-local rib offset must be rotated into the bed frame first.
@@ -5882,6 +5996,30 @@ void Print::_make_wipe_tower()
         // The cutter/purge corner is a physical obstacle — the brim must stay out like the body.
         if (!intersection(get_bed_excluded_area(m_config), Polygons{footprint}).empty())
             throw Slic3r::SlicingError(L("Prime tower is too close to an exclusion area, and collisions will be caused.\n"));
+    }
+
+    // A layer that also prints the prime tower is not spiralized, so a spiral vase height range
+    // loses its spiral on these layers. Without sparse layers the tower is printed on the layers
+    // with a filament change only.
+    if (! m_config.spiral_mode.value && ! m_config.wipe_tower_no_sparse_layers.value && this->has_spiral_mode()) {
+        std::vector<float> tower_zs;
+        for (const std::vector<WipeTower::ToolChangeResult> &layer_changes : m_wipe_tower_data.tool_changes)
+            for (const WipeTower::ToolChangeResult &change : layer_changes)
+                if (! change.gcode.empty())
+                    tower_zs.emplace_back(change.print_z);
+        for (const PrintObject *object : m_objects) {
+            const bool affected = std::any_of(object->layers().begin(), object->layers().end(), [&tower_zs](const Layer *layer) {
+                return layer->any_spiral_vase_active() &&
+                       std::any_of(tower_zs.begin(), tower_zs.end(), [layer](float z) { return std::abs(z - layer->print_z) < EPSILON; });
+            });
+            if (affected)
+                this->active_step_add_warning(
+                    PrintStateBase::WarningLevel::NON_CRITICAL,
+                    // TRN %1% is the object name.
+                    Slic3r::format(_u8L("The prime tower is printed at the height of a spiral vase height range of the object %1%. "
+                                        "These layers will not print as a continuous spiral."),
+                                   object->model_object()->name));
+        }
     }
 }
 
@@ -5982,9 +6120,12 @@ void Print::export_gcode_from_previous_file(const std::string& file, GCodeProces
         // filament seq is loaded from file, processor result will override the value
         auto filament_seq_loaded = result->filament_change_sequence;
         auto nozzle_seq_loaded   = result->nozzle_change_sequence;
+        // Replaying the file does not run the original placeholder calculation.
+        auto first_layer_bbox = result->first_layer_print_bbox;
         *result = std::move(processor.extract_result());
         result->filament_change_sequence = filament_seq_loaded;
         result->nozzle_change_sequence   = nozzle_seq_loaded;
+        result->first_layer_print_bbox = first_layer_bbox;
     } catch (std::exception &ex) {
         BOOST_LOG_TRIVIAL(error) << __FUNCTION__ <<  boost::format(": found errors when process gcode file %1%") %file.c_str();
         {
@@ -6039,27 +6180,108 @@ void Print::reload_gcode_moves(GCodeProcessorResult* result) const
     result->lines_ends = std::move(reloaded.lines_ends);
 }
 
-std::tuple<float, float> Print::object_skirt_offset(double margin_height) const
+int Print::object_skirt_loops(const Polygon *hull) const
 {
-    if (config().skirt_loops == 0 || config().skirt_type != stPerObject || m_objects.empty())
-        return std::make_tuple(0, 0);
-    
+    double initial_layer_print_height = this->skirt_first_layer_height();
+    Flow flow                         = this->skirt_flow();
+    float spacing                     = flow.spacing();
+    double mm3_per_mm                 = flow.mm3_per_mm();
+
+    std::vector<size_t> extruders;
+    std::vector<double> extruders_e_per_mm;
+    {
+        auto set_extruders = this->extruders();
+        extruders.reserve(set_extruders.size());
+        extruders_e_per_mm.reserve(set_extruders.size());
+        for (auto& extruder_id : set_extruders) {
+            extruders.push_back(extruder_id);
+            extruders_e_per_mm.push_back(
+                Extruder((unsigned int) extruder_id, const_cast<PrintConfig*>(&m_config), m_config.single_extruder_multi_material)
+                    .e_per_mm(mm3_per_mm));
+        }
+    }
+
+    int skirt_loops = 0;
+
+    float distance = float(scale_(m_config.skirt_distance.value - spacing / 2.));
+    std::vector<coordf_t> extruded_length(extruders.size(), 0.);
+    for (size_t i = m_config.skirt_loops, extruder_idx = 0; i > 0; --i) {
+        // Offset the skirt outside.
+        distance += float(scale_(spacing));
+        // Generate the skirt centerline.
+        Polygon loop;
+        {
+            // Orca: the hull already represents the occupied outline used for this skirt.
+            Polygons loops = offset(*hull, distance, jtRound, float(scale_(0.1)));
+            Geometry::simplify_polygons(loops, scale_(0.05), &loops);
+            if (loops.empty())
+                break;
+            loop = loops.front();
+        }
+        // Extrude the skirt loop.
+        ++skirt_loops;
+        if (m_config.min_skirt_length.value > 0) {
+            // The skirt length is limited. Sum the total amount of filament length extruded, in mm.
+            extruded_length[extruder_idx] += unscale<double>(loop.length()) * extruders_e_per_mm[extruder_idx];
+            if (extruded_length[extruder_idx] < m_config.min_skirt_length.value) {
+                // Not extruded enough yet with the current extruder. Add another loop.
+                if (i == 1)
+                    ++i;
+            } else {
+                assert(extruded_length[extruder_idx] >= m_config.min_skirt_length.value);
+                // Enough extruded with the current extruder. Extrude with the next one,
+                // until the prescribed number of skirt loops is extruded.
+                if (extruder_idx + 1 < extruders.size())
+                    ++extruder_idx;
+            }
+        } else {
+            // The skirt length is not limited, extrude the skirt with the 1st extruder only.
+        }
+    }
+    return skirt_loops;
+}
+
+
+// Returns the offset of the skirt from the object, in mm.
+float Print::object_skirt_offset(const Polygon* hull, const PrintObjectConfig* objconfig) const
+{
+    int skirt_loops;
+
+    if (config().skirt_type == stCombined || // no object skirt
+        m_objects.empty() ||                 // no objects at all
+        (skirt_loops = (hull ? object_skirt_loops(hull) /*if there is a hull take into account minimal extrusion length*/ : config().skirt_loops)) == 0) // no skirt loops
+        return 0;
+
     float max_nozzle_diameter = *std::max_element(m_config.nozzle_diameter.values.begin(), m_config.nozzle_diameter.values.end());
     float max_layer_height    = *std::max_element(config().max_layer_height.values.begin(), config().max_layer_height.values.end());
     float line_width = m_config.initial_layer_line_width.get_abs_value(max_nozzle_diameter);
-    float object_skirt_witdh  = skirt_flow().width() + (config().skirt_loops - 1) * skirt_flow().spacing();
+    float object_skirt_witdh  = skirt_flow().width() + (skirt_loops - 1) * skirt_flow().spacing();
+    float skirt_border        = config().skirt_distance + object_skirt_witdh;
     float object_skirt_offset = 0;
 
-    if (is_all_objects_are_short())
-        object_skirt_offset = config().skirt_distance + object_skirt_witdh;
-    else if (config().draft_shield == dsEnabled || config().skirt_height * max_layer_height > config().nozzle_height - margin_height)
-        object_skirt_offset = config().skirt_distance + line_width;
-    else if (config().skirt_distance + object_skirt_witdh > config().extruder_clearance_radius/2)
-        object_skirt_offset = (config().skirt_distance + object_skirt_witdh - config().extruder_clearance_radius/2);
-    else
-        return std::make_tuple(0, 0);
+    if (objconfig) {
+        if (objconfig->raft_layers > 0)
+            // add raft expansion to skirt border if raft is enabled
+            skirt_border += objconfig->raft_expansion;
+        if (objconfig->raft_layers > 1)
+            // for two or more raft layers, add support expansion
+            skirt_border += objconfig->raft_first_layer_expansion;
+    }
 
-    return std::make_tuple(object_skirt_offset, object_skirt_witdh);
+    if (is_all_objects_are_short())
+        // just avoid skirts overlapping with each other, no object collision is possible because all objects are short
+        object_skirt_offset = skirt_border * 2;
+    else if (config().draft_shield == dsEnabled || config().skirt_height * max_layer_height > config().nozzle_height)
+        // avoid collision with draft shield or skirt which is taller than nozzle height
+        object_skirt_offset = config().skirt_distance + line_width*0.75;
+    else if (skirt_border > config().extruder_clearance_radius / 2)
+        // first argument prevents skirt overlap, second collision with other object
+        object_skirt_offset = std::max(skirt_border / 2. ,skirt_border - config().extruder_clearance_radius / 2);
+    else
+        // avoid with other objects
+        object_skirt_offset = skirt_border / 2;
+
+    return object_skirt_offset;
 }
 
 DynamicConfig PrintStatistics::config() const

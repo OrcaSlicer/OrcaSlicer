@@ -469,8 +469,9 @@ public:
     void reset_default_nozzle_volume_type();
 
     std::vector<int> get_used_tpu_filaments(const std::vector<int> &used_filaments);
-    // Orca: update selected filament and print
-    void           update_selections(AppConfig &config);
+    // Orca: update selected filament and print. keep_project_filaments keeps the project's filaments
+    // and their colors instead of the printer's remembered ones.
+    void           update_selections(AppConfig &config, bool keep_project_filaments = false);
     void set_calibrate_printer(std::string name);
 
     void set_is_validation_mode(bool mode) { validation_mode = mode; }
@@ -486,6 +487,9 @@ public:
     std::vector<Preset *> get_filament_presets_for_machine(const std::string &printer_type,
                                                            const std::string &nozzle_diameter_str,
                                                            bool               include_user_presets);
+    // Orca: the same filaments for one printer preset, which the profile library export
+    // (ProfileLibrary.hpp) applies to every system printer preset.
+    std::vector<Preset *> get_filament_presets_for_printer(const Preset &printer, bool include_user_presets);
     // Orca: the variant index of a filament preset's per-variant options on extruder extruder_id of a printer
     // preset, with the nozzle volume type the machine reports; 0 when the filament has no such variant.
     static int            get_filament_variant_index(const DynamicPrintConfig &filament_config,
@@ -574,10 +578,10 @@ public:
     int get_printer_extruder_count() const;
     bool support_different_extruders() const;
 
-    // Orca: Ensure filament_presets has at least min_filament_count() slots on FFF printers.
-    // Called from (load|update)_selections before the parallel project_config arrays
-    // (filament_colour/colour_type/map) are sized off filament_presets.size(), so a
-    // short saved filament list doesn't truncate the loaded colors.
+    // Orca: Ensure filament_presets is not empty on FFF printers. The slot count is independent
+    // of the extruder count, so this only seeds a safe default when nothing is selected; a saved
+    // or imported list of any positive length is left as it is. Called from (load|update)_selections
+    // before the parallel project_config arrays are sized off filament_presets.size().
     void update_filament_count();
 
     // Load user configuration and store it into the user profiles.
@@ -744,12 +748,6 @@ public:
         const std::atomic<bool>* cancel = nullptr, std::vector<std::string>* failed = nullptr);
 
 private:
-    // Orca: The fewest filaments the selected FFF printer runs with. A tool changer carries one
-    // filament per tool, so it needs one per nozzle. A printer feeding filaments through shared
-    // nozzles (single_extruder_multi_material, e.g. a Bambu Lab H2D) maps any number of them onto
-    // its nozzles, so one is enough, and the user may delete down to it.
-    size_t min_filament_count() const;
-
     // Move the presets and vendor profiles of `others` into this bundle, in one pass
     // over each collection. A preset whose name this bundle or an earlier one of
     // `others` already has is left out and listed under the bundle that repeats it.
