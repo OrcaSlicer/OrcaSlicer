@@ -141,9 +141,11 @@ of focusing an invisible input.
 
 A tab can also hide a whole page, which keeps it out of the page tree and records its
 options as hidden. The Process, object, part, layer and Filament tabs hide their
-Multimaterial page on a printer with one nozzle, without single extruder multi-material
-and not from Bambu Lab, since nothing on it applies with one filament. The Printer tab
-keeps its page, which holds the options that turn those modes on. Option rules keep
+Multimaterial page while the project has one filament, since nothing on it applies then.
+Bambu Lab printers keep it, because their smooth timelapse and clumping detection build a
+prime tower for one filament too. The pages follow the filament list as filaments are
+added or deleted, and the printer as it changes. The Printer tab keeps its page, which
+holds the printer's multi-material setup. Option rules keep
 running on a hidden page's keys and loading a preset clears the rules' records, so the
 registry stores the page's restriction apart from them: it wins over a rule's reason,
 survives both, and is lifted only by showing the page. Search, the Speed Dial and

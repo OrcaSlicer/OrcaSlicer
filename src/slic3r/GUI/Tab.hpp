@@ -709,6 +709,8 @@ protected:
 
 // Resolves the same object/global settings owner for navigation and availability descriptions.
 Tab* get_tab_for_option(const std::string& opt_key, Preset::Type type);
+// Hides the Process and Filament Multimaterial pages while the project has one filament.
+void update_multimaterial_pages();
 
 // The unsaved changes of `presets`' edited preset that UnsavedChangesDialog lists, all of which its Transfer moves:
 // the changed options (key#index for one entry of a vector) that a settings page shows in the current mode.

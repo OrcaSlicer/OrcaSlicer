@@ -7701,11 +7701,13 @@ void TabPrinter::on_value_change(const std::string& opt_key, const boost::any& v
         Tab::on_value_change(opt_key, value);
 }
 
-// The Printer tab keeps its Multimaterial page: it holds the options that turn these modes on.
-static void update_multimaterial_pages()
+// The Printer tab keeps its Multimaterial page: it holds the printer's multi-material setup.
+void update_multimaterial_pages()
 {
-    const bool hide = wxGetApp().preset_bundle->get_printer_extruder_count() < 2 && !Sidebar::should_show_SEMM_buttons();
-    const wxString reason = _L("This setting requires a printer with multiple extruders or with Single Extruder Multi Material enabled.");
+    PresetBundle& bundle = *wxGetApp().preset_bundle;
+    // Bambu Lab smooth timelapse and clumping detection build a prime tower for one filament too.
+    const bool hide = bundle.filament_presets.size() < 2 && !bundle.is_bbl_vendor();
+    const wxString reason = _L("This setting requires more than one filament.");
 
     std::vector<Tab*> tabs = wxGetApp().model_tabs_list;
     tabs.push_back(wxGetApp().get_tab(Preset::TYPE_PRINT));
