@@ -2243,7 +2243,7 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
         m_config.filament_toolhead_map.value.find_first_not_of(" \t\r\n") != std::string::npos) {
         StringObjectException err;
         // TRN %1% is the number of toolheads.
-        err.string  = Slic3r::format(L("\"Toolhead of each filament slot\" must be a list of toolhead numbers from 1 to %1%, separated by commas."), nozzles);
+        err.string  = Slic3r::format(L("\"Toolhead for each filament slot\" must be a list of toolhead numbers from 1 to %1%, separated by commas."), nozzles);
         err.opt_key = "filament_toolhead_map";
         return err;
     }
@@ -2280,7 +2280,7 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
                 if (slot >= filament_toolheads.size()) {
                     StringObjectException err;
                     // TRN %1% is the filament number as shown in the filament list, starting from 1.
-                    err.string  = Slic3r::format(L("Filament %1% has no toolhead in \"Toolhead of each filament slot\"."), slot + 1);
+                    err.string  = Slic3r::format(L("Filament %1% has no toolhead in \"Toolhead for each filament slot\"."), slot + 1);
                     err.opt_key = "filament_toolhead_map";
                     return err;
                 }

@@ -6566,7 +6566,7 @@ void Sidebar::update_filament_toolhead_map_from_printer()
         MessageDialog  dlg(this,
             format_wxstr(_L("The printer reports a different toolhead for some filament slots.\nPrinter: %1%\nPrinter settings: %2%\n"
                             "Use the list from the printer?"), printer_list, from_u8(current)),
-            _L("Toolhead of each filament slot"), wxYES_NO | wxNO_DEFAULT | wxICON_QUESTION);
+            _L("Toolhead for each filament slot"), wxYES_NO | wxNO_DEFAULT | wxICON_QUESTION);
         if (dlg.ShowModal() != wxID_YES)
             return;
     }
@@ -6577,7 +6577,7 @@ void Sidebar::update_filament_toolhead_map_from_printer()
 
     if (current.empty())
         p->plater->get_notification_manager()->push_notification(
-            into_u8(format_wxstr(_L("Toolhead of each filament slot was read from the printer: %1%"), from_u8(wanted))));
+            into_u8(format_wxstr(_L("Toolhead for each filament slot was read from the printer: %1%"), from_u8(wanted))));
 }
 
 Sidebar::AmsSyncApplied Sidebar::apply_ams_sync(bool direct_sync, std::map<int, AMSMapInfo> sync_maps, bool every_slot_changed,

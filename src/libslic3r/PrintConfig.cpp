@@ -7479,7 +7479,7 @@ void PrintConfigDef::init_fff_params()
     def->set_default_value(new ConfigOptionBool(true));
 
     def = this->add("filament_toolhead_map", coString);
-    def->label = L("Toolhead of each filament slot");
+    def->label = L("Toolhead for each filament slot");
     def->tooltip = L("For a multi-toolhead printer where a filament switcher (MMU, AFC) feeds a toolhead with more than one filament. "
                      "List the toolhead of every filament slot in order, separated by commas. "
                      "Toolheads are numbered from 1: 1 is the first toolhead (T0 or extruder in the firmware). "

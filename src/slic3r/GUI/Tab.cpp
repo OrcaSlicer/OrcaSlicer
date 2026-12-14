@@ -6639,7 +6639,7 @@ if (is_marlin_flavor)
                 }
             });
         };
-        optgroup->append_single_option_line("filament_toolhead_map", "printer_multimaterial_setup#toolhead-of-each-filament-slot");
+        optgroup->append_single_option_line("filament_toolhead_map", "printer_multimaterial_setup#toolhead-for-each-filament-slot");
         optgroup->append_single_option_line("manual_filament_change", "printer_multimaterial_setup#manual-filament-change");
         optgroup->append_single_option_line("bed_temperature_formula", "printer_basic_information_advanced#bed-temperature-type");
 
