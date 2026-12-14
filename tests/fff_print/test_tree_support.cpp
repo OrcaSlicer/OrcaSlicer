@@ -216,6 +216,22 @@ TEST_CASE("Tree support on the build plate only leaves out branches that land on
     CHECK(support_points(print).empty());
 }
 
+TEST_CASE("Organic tree support fills its first layer under a low overhang", "[TreeSupport][Regression]")
+{
+    // The overhang begins just above the first object layer, so its branch has no upper segment.
+    TriangleMesh mesh = make_cube(5, 5, 0.4);
+    TriangleMesh overhang = make_cube(10, 10, 0.2);
+    overhang.translate(2.5f, 2.5f, 0.35f);
+    mesh.merge(overhang);
+
+    Slic3r::Print print;
+    slice_with_tree_support(mesh, print, "organic");
+
+    const auto &layers = print.objects().front()->support_layers();
+    REQUIRE_FALSE(layers.empty());
+    CHECK_FALSE(layers.front()->support_fills.entities.empty());
+}
+
 TEST_CASE("A one layer raft under tree support is one first layer below the object", "[TreeSupport][Regression]")
 {
     Slic3r::Print print;
