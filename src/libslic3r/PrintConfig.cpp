@@ -1378,6 +1378,15 @@ void PrintConfigDef::init_fff_params()
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionFloatOrPercent(0., false));
 
+    def = this->add("prefer_partial_wall_detours", coBool);
+    def->label = L("Prefer partial detours inside walls");
+    def->category = L("Quality");
+    def->tooltip = L("If a full detour within the object would exceed the travel detour limit, "
+                     "try a shorter route that keeps more of the nozzle's travel over the part. "
+                     "This may reduce stringing across gaps. Extra travel can increase print time, depending on the model.");
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionBool(false));
+
     // BBS
     def = this->add("supertack_plate_temp", coInts);
     def->label = L("Other layers");
