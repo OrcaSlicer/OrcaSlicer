@@ -25,6 +25,7 @@
 #include "libslic3r/Point.hpp"
 #include "libslic3r/Polygon.hpp"
 #include "libslic3r/Polyline.hpp"
+#include "libslic3r/Surface.hpp"
 #include <limits>
 #include <string>
 #include <utility>
@@ -871,6 +872,39 @@ TEST_CASE("Only one wall on top surfaces keeps the top fill off an inner wall wi
     REQUIRE(top_fill_length(*top) > 0.);
     REQUIRE(inner_wall_length(*top) > 0.);
     CHECK(inner_wall_over_top_fill(*top) < 1.0);
+}
+
+// The numbers of the Orca Tolerance Test leave slivers of sparse infill under them that the top surface's gap closing
+// covers but its expansion never reaches. They were printed as solid infill inside the top surface, and the concentric
+// top fill circled them.
+TEST_CASE("Only one wall on top surfaces leaves no other fill inside the top surface", "[Perimeters]")
+{
+    const double top_surface_expansion = GENERATE(0., 0.2);
+    CAPTURE(top_surface_expansion);
+
+    DynamicPrintConfig config = rerouted_walls_config("classic");
+    config.set_deserialize_strict({
+        { "top_surface_expansion",           top_surface_expansion },
+        { "top_shell_layers",                5 },
+        { "ensure_vertical_shell_thickness", "ensure_all" },
+        { "minimum_sparse_infill_area",      15 },
+        { "sparse_infill_line_width",        0.45 },
+        { "infill_wall_overlap",             "15%" },
+    });
+    Model handy_model = Model::read_from_file(std::string(PROFILES_DIR) + "/../handy_models/OrcaToleranceTest.drc");
+    REQUIRE(! handy_model.objects.empty());
+    Print print;
+    Model model;
+    object_of_parts(print, model, config, { handy_model.objects.front()->volumes.front()->mesh() });
+
+    for (const Layer *layer : print.objects().front()->layers())
+        for (const LayerRegion *region : layer->regions()) {
+            ExPolygons top, other;
+            for (const Surface &surface : region->fill_surfaces.surfaces)
+                (surface.surface_type == stTop ? top : other).emplace_back(surface.expolygon);
+            CAPTURE(layer->print_z);
+            CHECK(area(intersection_ex(top, other)) * sqr(SCALING_FACTOR) < 0.0001);
+        }
 }
 
 namespace {

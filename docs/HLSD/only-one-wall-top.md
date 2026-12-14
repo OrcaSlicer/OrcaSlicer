@@ -27,7 +27,9 @@ What happens to the inner walls depends on whether the top fill can take their p
   every feature rising from a top surface is ringed by inner walls. Projects that do not use the expansion get
   this result. The classic generator leaves out the islands of the next layer too narrow for two walls on each
   side, such as thin lettering: the threshold merges their strokes and the gaps between them into blocks, so their
-  walls would run across the top surface instead of under the letters.
+  walls would run across the top surface instead of under the letters. It does so only on an island with a top
+  surface wider than the threshold: one without keeps the walls it has with the option off, as the steps of a ridge
+  do.
 - **Removal.** With both set, the walls are generated on the real geometry, as with the option off, and the inner
   walls that run over the top surface are then removed. `detect_surfaces_type()` grows the top surface by
   `top_surface_expansion` under the features rising from it, inside the island less one wall, so the top fill runs
