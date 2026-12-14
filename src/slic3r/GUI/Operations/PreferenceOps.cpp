@@ -157,6 +157,9 @@ std::vector<Preference> build_table()
                   "instance will be reactivated instead.")});
 #endif
     t.checkbox("show_splash_screen", L("Show splash screen"), {L("Show the splash screen during startup.")});
+    t.checkbox("use_12h_time_format", L("Use 12-hour time format"),
+               {L("Show clock times (estimated finish time, recent project dates) in 12-hour format with AM/PM instead of "
+                  "24-hour format.")});
 #ifdef __linux__
     t.checkbox("window_buttons_on_left", L("Use window buttons on left side")).note = L("(Requires restart)");
     table.back().restart_needed = true;
@@ -367,7 +370,8 @@ std::vector<Preference> build_table()
     //// BEHAVIOUR > Preset
     t.section(kBehaviour, L("Preset"));
     t.checkbox("remember_printer_config", L("Remember printer configuration"),
-               {L("If enabled, Orca will remember and switch filament/process configuration for each printer automatically.")});
+               {L("If enabled, Orca will remember and switch filament/process configuration for each printer automatically. "
+                  "A saved project, or one that uses a filament other than the first, keeps its filaments.")});
     t.choice("group_filament_presets", L("Group user filament presets"),
              {{"0", L("All")}, {"1", L("None")}, {"2", L("By type")}, {"3", L("By vendor")}},
              {L("Group user filament presets based on selection")});
@@ -818,6 +822,9 @@ void apply_preference(const std::string& key)
     } else if (key == "stealth_mode") {
         if (config.get_stealth_mode())
             app.on_stealth_mode_enter();
+    } else if (key == "use_12h_time_format") {
+        if (WebViewPanel* home = WebViewPanel::if_built())
+            home->SendRecentList(-1);
     } else if (key == "hide_login_side_panel") {
         if (WebViewPanel* home = WebViewPanel::if_built())
             home->SendCloudProvidersInfo();
