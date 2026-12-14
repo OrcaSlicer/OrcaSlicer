@@ -296,6 +296,10 @@ std::vector<NozzleInfo> build_nozzle_list_from_extruder_nozzles(const PrintConfi
 // The nozzle sizes the given filaments (0-based) were set to that no installed hotend of the per-slot
 // rack has, smallest first. Empty when the config holds no per-slot rack.
 std::vector<double> missing_rack_nozzle_diameters(const PrintConfig &print_config, const std::vector<unsigned int> &filament_ids);
+// The filament_diameter_map entries in the format of NozzleInfo::diameter (format_diameter_to_str), so the
+// grouping can compare them with the nozzle list: the filament list and the printer sync store "0.60",
+// the nozzle list holds "0.6". Empty entries (no size chosen) and multi-size entries ("0.4;0.6") stay as is.
+std::vector<std::string> nozzle_diameter_keys_for_filaments(const std::vector<std::string> &filament_diameter_map);
 std::vector<NozzleInfo> build_nozzle_list(double diameter, const std::vector<int>& filament_nozzle_map,
                                           const std::vector<int>& filament_volume_map, const std::vector<int>& filament_map);
 // Load nozzle infos from a gcode.3mf, handling backward compatibility with older 3mf that did not

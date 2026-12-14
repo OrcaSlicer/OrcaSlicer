@@ -89,6 +89,19 @@ std::vector<NozzleInfo> build_nozzle_list_from_extruder_nozzles(const PrintConfi
     return ret;
 }
 
+std::vector<std::string> nozzle_diameter_keys_for_filaments(const std::vector<std::string> &filament_diameter_map)
+{
+    std::vector<std::string> keys = filament_diameter_map;
+    for (std::string &key : keys) {
+        if (key.empty() || key.find(';') != std::string::npos)
+            continue;
+        const double diameter = string_to_double_decimal_point(key);
+        if (diameter > 0.)
+            key = format_diameter_to_str(diameter);
+    }
+    return keys;
+}
+
 std::vector<double> missing_rack_nozzle_diameters(const PrintConfig &print_config, const std::vector<unsigned int> &filament_ids)
 {
     std::vector<double> missing;
