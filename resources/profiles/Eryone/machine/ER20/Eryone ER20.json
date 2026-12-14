@@ -6,7 +6,7 @@
 	"family": "Eryone",
 	"hotend_model": "",
 	"machine_tech": "FFF",
-	"model_id": "Eryone ER20",
+	"model_id": "eryone-eryone-er20",
 	"default_materials": "Generic PLA @System",
 	"nozzle_diameter": "0.4;0.2;0.5;0.6;0.8"
 }
