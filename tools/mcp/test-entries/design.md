@@ -509,7 +509,7 @@ screenshots unchecked, slow_build has no time bound, and the examples only run.
 ## `test_cad_print_notes`
 `test_cad_print_notes.py` · Python
 
-**Tests:** the `notes` of `body_print_check` and its `show`: the teardrop note of a bore that lies, none for one that stands; show pins and closes, changing nothing.
+**Tests:** the `notes` of `body_print_check`, and `design_show_print_check`: the teardrop note of a bore that lies, none for one that stands; the view command pins and closes, changing nothing.
 
 **Starts from:** `start(client)`, `reset_switches()`, its own `project_new` and `design_new`. A 20 mm cube with a bore of radius 4 along Z, then laid on its side with `body_place {body: 0, rotate: {axis: "x", angle: 90}}`.
 
@@ -517,7 +517,7 @@ screenshots unchecked, slow_build has no time bound, and the examples only run.
 
 **Decides by:** Exits 1 when any check fails.
 - Standing: no note of kind `horizontal_hole`. Lying: exactly one, severity `warning`.
-- `show: true`: `shown` true, the same note kinds. `show: false`: `shown` false. `show: "yes"`: error code `invalid_argument`.
+- `design_show_print_check {body: 0}`: `shown` true. `{show: false}`: `shown` false. `{show: "yes"}`: error code `invalid_argument`. `{body: 7}`: error code `precondition`.
 - After them `design_describe` has the same features and `undo_depth` as before.
 
 **Not checked:** what the pins and the list look like, and their menus; the other note kinds, which `slic3rutils_tests` holds.

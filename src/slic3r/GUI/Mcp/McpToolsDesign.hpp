@@ -395,8 +395,8 @@ nlohmann::json cad_measure(const CadDocument& doc, const nlohmann::json& params)
 // more than params.overhang_angle (default 45) degrees from vertical and the levels that area gathers on;
 // `placement` is where the body is shown (body_place); params.rotate ([rx, ry, rz], degrees) then turns the copy
 // about its bounding-box centre. "notes" lists what would print badly (PrintCheck::notes with `options`, whose
-// overhang angle the params' own replaces), each {kind, severity, text} and, where it has a place, at: a point on the
-// body as placed. The document is not changed. Throws std::runtime_error.
+// overhang angle a given params.overhang_angle replaces), each {kind, severity, text}, value and limit where something
+// was measured and, where it has a place, at: a point on the body as placed. The document is not changed. Throws std::runtime_error.
 nlohmann::json cad_print_check(const CadDocument& doc, const nlohmann::json& params, const Transform3d& placement = Transform3d::Identity(),
                                const PrintCheck::Options& options = {});
 

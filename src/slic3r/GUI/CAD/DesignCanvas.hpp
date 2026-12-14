@@ -23,6 +23,7 @@
 #include "slic3r/GUI/GLToolbar.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/CAD/SketchEngine.hpp"
+#include "slic3r/GUI/CAD/DesignPrintCheck.hpp"
 #include "slic3r/GUI/CAD/DesignQuotes.hpp"
 #include "slic3r/GUI/CAD/DesignSketchTool.hpp"
 

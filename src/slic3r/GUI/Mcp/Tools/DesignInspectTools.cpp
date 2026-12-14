@@ -1,5 +1,5 @@
 // The place Design, its Inspect heading: body_describe, a body's faces and edges with their ids; measure;
-// body_print_check, whether a body prints and where it overhangs; body_mass_properties; body_section;
+// body_print_check and design_show_print_check, whether a body prints and where it overhangs; body_mass_properties; body_section;
 // body_compare, a body against a reference; and interference.
 // inspect_silent_forms() binds them to their tool blocks, and run_design_tool() (DesignTools.cpp) runs them behind the
 // Design commands' gate.
@@ -119,16 +119,18 @@ json measure(DesignPanel* panel, const json& params) { return cad_measure(panel-
 json print_check(DesignPanel* panel, const json& params)
 {
     // Where the Move gizmo or body_place put the body, which is what Commit to Plate sends to print.
-    const bool show  = cad_flag_arg(params, "show", "body_print_check", false);
-    const int  body  = params.value("body", 0);
-    json       reply = cad_print_check(panel->mcp_doc(), params, panel->mcp_body_placement(body), panel->mcp_print_check_options());
-    if (params.contains("show")) {
-        std::string why;
-        if (!panel->mcp_show_print_check(show, body, why))
-            throw std::runtime_error(why);
-        reply["shown"] = show;
-    }
-    return reply;
+    return cad_print_check(panel->mcp_doc(), params, panel->mcp_body_placement(params.value("body", 0)), panel->mcp_print_check_options());
+}
+
+// design_show_print_check: the print check's notes pinned on a body, or closed. A view setting, like the dimensions.
+json show_print_check(DesignPanel* panel, const json& params)
+{
+    const bool  show = cad_flag_arg(params, "show", "design_show_print_check", true);
+    const int   body = params.value("body", 0);
+    std::string why;
+    if (!panel->mcp_show_print_check(show, body, why))
+        throw CadPrecondition(why);
+    return json{{"ok", true}, {"shown", show}, {"body", body}};
 }
 
 // design_show_dimensions: the viewport's dimension overlay shown or hidden. A view setting, not a step of the history.
@@ -643,10 +645,13 @@ json cad_print_check(const CadDocument& doc, const json& params, const Transform
     for (const PrintCheck::Level& l : report.levels)
         lv.push_back(json{{"z", l.z}, {"area_mm2", l.area}, {"min", {l.min.x(), l.min.y()}}, {"max", {l.max.x(), l.max.y()}}});
     PrintCheck::Options opt = options;
-    opt.overhang_angle      = std::min(ang, 89.9);
-    json notes              = json::array();
+    if (params.contains("overhang_angle"))   // else the notes keep the preset's
+        opt.overhang_angle = std::min(ang, 89.9);
+    json notes = json::array();
     for (const PrintCheck::Note& n : PrintCheck::notes(doc, b, m, turn * placement, opt)) {
         json j{{"kind", n.kind}, {"severity", n.warning ? "warning" : "suggestion"}, {"text", n.text}};
+        if (n.value) j["value"] = *n.value;
+        if (n.limit) j["limit"] = *n.limit;
         if (n.at) {
             const Vec3d at = turn.inverse() * *n.at;   // on the body where it is, not where the trial put it
             j["at"]        = {at.x(), at.y(), at.z()};
@@ -674,6 +679,7 @@ void inspect_silent_forms(std::vector<SilentForm>& forms)
         {"design_measure",               measure},
         {"body_print_check",           print_check},
         {"design_show_dimensions",       show_dimensions},
+        {"design_show_print_check",      show_print_check},
         {"body_mass_properties",         body_mass_properties},
         {"body_section",                 body_section},
         {"body_compare",                 body_compare},

@@ -64,6 +64,7 @@ class DesignTextDialog;
 class DesignRowList;
 
 class DesignCanvas;
+class DesignPrintCheck;
 
 // What design_select selects in the model at rest (DesignPanel::mcp_select()), by the kind of click that would
 // select it: a body (its row of the Bodies list), a face, an edge set or a vertex of `body` (a click in the view;
@@ -403,12 +404,7 @@ private:
     void on_check_interference();
     void on_mass_properties();          // read-only report on the selected solid; edits nothing
     void on_print_check();              // the print check of the selected body, drawn on the part; edits nothing
-    void run_print_check();             // (re)run it on m_print_body
-    void close_print_check();
-    void follow_print_check();          // the bodies were fed to the view again: rerun if they changed
-    int    m_print_body{-1};            // the body being checked; -1: the check is closed
-    size_t m_print_hash{0};             // of the meshes it last read
-    bool   m_print_pending{false};
+    std::unique_ptr<DesignPrintCheck> m_print_check;   // made at the first check
     // Fill m_bool_target / m_bool_tool / m_cut_target. as_of_feature < 0 = current bodies (add);
     // >= 0 = the bodies as they existed just before that feature index (Boolean re-edit, so a
     // consumed tool body still appears and its saved selection round-trips).

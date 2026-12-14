@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-"""Checks the notes of body_print_check, and its show argument, in the running app.
+"""Checks the notes of body_print_check, and design_show_print_check, in the running app.
 
     tools/mcp/orca_mcp.py launch --cad
     tools/mcp/test_cad_print_notes.py
 
 One part, a 20 mm cube with a bore of radius 4 through it, built standing and then laid on its side with body_place:
 the standing bore raises no note, the lying one asks for a teardrop, on the bore of the part where it now is. Then the
-command pins the notes on the body (show) and closes them, and none of it moves the design. What the pins look like is not checked here. The last design is left unsaved. Exits 0 when every
+view command pins the notes on the body and closes them, and none of it moves the design. What the pins look like is not
+checked here. The last design is left unsaved. Exits 0 when every
 check passes.
 """
 
@@ -49,14 +50,12 @@ def scenario(client, test):
     test.equal("the lying bore raises one teardrop note", len(holes), 1)
     test.equal("and it is a warning", holes[0]["severity"], "warning")
 
-    shown = cad(client, "body_print_check", body=0, show=True)
-    test.equal("show pins the notes and says so", shown["shown"], True)
-    test.equal("show reports the same notes", kinds(shown), kinds(lying))
-
-    closed = cad(client, "body_print_check", body=0, show=False)
-    test.equal("show false closes it", closed["shown"], False)
-    test.refused("a show that is no boolean is refused", lambda: cad(client, "body_print_check", show="yes"),
+    test.equal("show pins the notes and says so", cad(client, "design_show_print_check", body=0)["shown"], True)
+    test.equal("show false closes it", cad(client, "design_show_print_check", show=False)["shown"], False)
+    test.refused("a show that is no boolean is refused", lambda: cad(client, "design_show_print_check", show="yes"),
                  code="invalid_argument")
+    test.refused("a body that is not there is refused", lambda: cad(client, "design_show_print_check", body=7),
+                 code="precondition")
 
     after = cad(client, "design_describe")
     test.equal("the features are as they were", [f["type"] for f in after["features"]],

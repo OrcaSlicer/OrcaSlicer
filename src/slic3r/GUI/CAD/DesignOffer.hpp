@@ -1706,20 +1706,25 @@ static const DesignTool kDesignTools[] = {
      "overhang_levels lists up to six, largest first, z above the lowest point and min/max in world x,"
      " y. Reply: body, height_mm, footprint_mm, bed_contact_mm2, overhang_mm2, overhang_pct, overhang_"
      "angle, overhang_levels, solids, warnings, notes. notes lists what would print badly, each {kind,"
-     " severity (warning or suggestion), text} and at (a point on the body) where it has a place: long"
-     " or unsupported roofs, horizontal holes, thin walls, knife edges, sharp corners, warping, bed ad"
-     "hesion, floating parts, thin text, tight fits with other bodies and a part larger than the build"
-     " volume, judged with the line width, elephant foot compensation and build volume of the presets "
-     "in force. show true also pins the notes on the body in the Design tab (the body as it lies: rota"
-     "te and overhang_angle apply to the reply only), show false closes them.\",\"params\":[{\"name\":\"body"
-     "\",\"type\":\"integer\",\"default\":0,\"min\":0,\"description\":\"body index (design_describe)\"},{\"name\":\"ov"
-     "erhang_angle\",\"type\":\"number\",\"unit\":\"deg\",\"default\":45,\"exclusive_min\":0,\"max\":90,\"description\""
-     ":\"from vertical\"},{\"name\":\"rotate\",\"type\":\"array\",\"default\":null,\"description\":\"[rx, ry, rz] deg"
-     "rees, a trial turn about the body's centre, X then Y then Z\"},{\"name\":\"show\",\"type\":\"boolean\",\"d"
-     "efault\":false,\"description\":\"true pins the notes on the body in the Design tab, false closes the"
-     "m\"}],\"examples\":[{\"title\":\"A plate's bed contact and overhangs\",\"calls\":[{\"tool\":\"solid_extrude\""
-     ",\"args\":{\"distance\":5,\"height\":20,\"width\":20}},{\"tool\":\"body_print_check\",\"args\":{}}]}],\"ids\":fa"
-     "lse}", nullptr, nullptr, "Inspect", false, nullptr},
+     " severity (warning or suggestion), text}, at (a point on the body) where it has a place and, whe"
+     "re something was measured, value and limit: in mm, unless the kind says otherwise. Kinds, warnin"
+     "gs: long_bridge (span, bridge limit), horizontal_hole (diameter), warp_risk (footprint, limit), "
+     "mesh_integrity, knife_edge (wedge and limit in degrees), floating_part (gap), bed_adhesion (narr"
+     "owest side or, in mm2, contact area), steep_chamfer (lean from vertical and limit, degrees), thi"
+     "n_wall (thickness, two line widths), thin_text (glyph area lost and limit, %), tight_pair (gap, "
+     "clearance), exceeds_bed (the side that does not fit, the bed's). Suggestions: sacrificial_layer "
+     "(span, bridge limit), small_overhang (span, limit), orientation, elephant_foot, shelf_underside,"
+     " vertical_edge, inside_vertical_edge, base_corner, slender_peg (diameter), curve_axis (degrees f"
+     "rom Z), fillet_from_below. They are judged with the line width, bridge length, support threshold"
+     " angle, elephant foot compensation and build volume of the presets in force. design_show_print_c"
+     "heck pins them on the body.\",\"params\":[{\"name\":\"body\",\"type\":\"integer\",\"default\":0,\"min\":0,\"desc"
+     "ription\":\"body index (design_describe)\"},{\"name\":\"overhang_angle\",\"type\":\"number\",\"unit\":\"deg\",\""
+     "default\":45,\"exclusive_min\":0,\"max\":90,\"description\":\"from vertical, for the overhang figures; g"
+     "iven, the notes are judged at it too, else at the print preset's support threshold angle\"},{\"nam"
+     "e\":\"rotate\",\"type\":\"array\",\"default\":null,\"description\":\"[rx, ry, rz] degrees, a trial turn abou"
+     "t the body's centre, X then Y then Z\"}],\"examples\":[{\"title\":\"A plate's bed contact and overhang"
+     "s\",\"calls\":[{\"tool\":\"solid_extrude\",\"args\":{\"distance\":5,\"height\":20,\"width\":20}},{\"tool\":\"body_"
+     "print_check\",\"args\":{}}]}],\"ids\":false}", nullptr, nullptr, "Inspect", false, nullptr},
     {"solid_sheet_base", L_CONTEXT("Base flange", "Design"), -1, nullptr, nullptr, nullptr, 0x00000000u, 0, 0, false, false, nullptr, nullptr, nullptr, false, CadAccess::Change, false,
      "{\"summary\":\"Make a base flange: a flat plate of the sheet thickness from a closed sketch, as a n"
      "ew body.\",\"details\":\"The plate grows from the sketch plane along its normal, or the other way wi"
@@ -1868,8 +1873,20 @@ static const DesignTool kDesignTools[] = {
      "mensions, or hide them\"}],\"examples\":[{\"title\":\"A plate dimensioned, then not\",\"calls\":[{\"tool\":"
      "\"solid_extrude\",\"args\":{\"distance\":5,\"height\":20,\"width\":20}},{\"tool\":\"design_show_dimensions\",\""
      "args\":{\"show\":true}},{\"tool\":\"design_show_dimensions\",\"args\":{\"show\":false}}]}],\"ids\":false}", nullptr, nullptr, "Inspect", false, nullptr},
+    {"design_show_print_check", L_CONTEXT("Show print check", "Design"), -1, nullptr, nullptr, nullptr, 0x00000000u, 0, 0, false, false, nullptr, nullptr, nullptr, false, CadAccess::Ui, false,
+     "{\"summary\":\"Pin the print check's notes on a body in the Design tab, or close them.\",\"details\":\""
+     "The notes body_print_check gives for the body as it lies, judged with the presets in force, draw"
+     "n on it with the faces concerned tinted, and listed in a corner of the view. They follow the des"
+     "ign's edits and close when the body is deleted or hidden. It changes no document and no history."
+     " Showing them where there is no such body on show is refused (precondition). `show` left out is "
+     "true. Reply: shown, body.\",\"params\":[{\"name\":\"body\",\"type\":\"integer\",\"default\":0,\"min\":0,\"descri"
+     "ption\":\"body index (design_describe)\"},{\"name\":\"show\",\"type\":\"boolean\",\"default\":true,\"descripti"
+     "on\":\"pin the notes, or close them\"}],\"examples\":[{\"title\":\"A plate's notes shown, then closed\",\""
+     "calls\":[{\"tool\":\"solid_extrude\",\"args\":{\"distance\":5,\"height\":20,\"width\":20}},{\"tool\":\"design_sh"
+     "ow_print_check\",\"args\":{\"show\":true}},{\"tool\":\"design_show_print_check\",\"args\":{\"show\":false}}]}"
+     "],\"ids\":false}", nullptr, nullptr, "Inspect", false, nullptr},
 };
-static const int kDesignToolCount = 141;
+static const int kDesignToolCount = 142;
 
 }} // namespace Slic3r::GUI
 
