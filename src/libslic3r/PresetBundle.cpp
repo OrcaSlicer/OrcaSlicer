@@ -5655,7 +5655,8 @@ Preset *PresetBundle::get_printer_preset_of_variant(const std::string &printer_v
             if (!candidates.empty())
                 break;
         }
-    // No preset of the variant, as the combo's entry of an edited nozzle diameter: nothing changes.
+    // No preset of the variant, as the combo's entry of an edited nozzle diameter no preset has: left to
+    // get_similar_printer_preset() as before this lookup, which can end at the model's first preset by name.
     if (candidates.empty())
         return get_similar_printer_preset({}, printer_variant);
     // Of those, the preset named like the selected one with the variant swapped, then the first by name that is
