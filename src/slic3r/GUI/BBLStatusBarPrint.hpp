@@ -39,6 +39,12 @@ class BBLStatusBarPrint : public ProgressIndicator
     Button *      m_cancelbutton;
     wxStaticText *m_status_text;
     wxPanel*      top_panel;
+    static constexpr int STATUS_PANEL_WIDTH  = 520; // DIP
+    static constexpr int STATUS_TEXT_WIDTH   = 400; // DIP
+    static constexpr int STATUS_HEIGHT       = 26;  // DIP, one line with the progress bar
+    static constexpr int ERROR_STATUS_HEIGHT = 32;  // DIP, the error row with its "Check the reason" link
+    static constexpr int STATUS_TEXT_PADDING = 4;   // DIP
+    int           m_status_min_height{STATUS_HEIGHT};
     wxStaticText *m_stext_percent;
     wxBoxSizer *  m_sizer;
     wxBoxSizer *  m_sizer_eline;
@@ -74,6 +80,8 @@ public:
     void        set_status_text(const std::string &txt);
     void        set_status_text(const char *txt) override;
     wxString    get_status_text() const;
+    // Grows the status text box (and its dialog) to the lines its text wraps to, at least m_status_min_height.
+    void        fit_status_text_height();
     void        set_font(const wxFont &font);
     void        set_object_info(const wxString &txt);
     void        set_slice_info(const wxString &txt);
