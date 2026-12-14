@@ -7,7 +7,7 @@
 	"family": "Eryone",
 	"hotend_model": "",
 	"machine_tech": "FFF",
-	"model_id": "Eryone ER20 Klipper",
+	"model_id": "eryone-eryone-er20-klipper",
 	"default_materials": "Generic PLA @System",
 	"nozzle_diameter": "0.4;0.2;0.5;0.6;0.8",
 	"desciption": "optimized Eryone ER20 Klipper configuration with E3D Hotend, BMG directdrive, printable height limited to 200 because of the directdrive and Z-Sync mod"

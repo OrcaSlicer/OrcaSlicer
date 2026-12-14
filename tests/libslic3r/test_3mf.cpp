@@ -17,6 +17,7 @@
 #include "libslic3r/Zipper.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/Semver.hpp"
+#include "libslic3r/Slicing.hpp"
 #include "libslic3r/Preset.hpp"
 #include "libslic3r/MultiNozzleUtils.hpp"
 #include "libslic3r/ProjectTask.hpp"
@@ -33,7 +34,10 @@
 #include "libslic3r/TriangleMesh.hpp"
 #include "libslic3r/TriangleSelector.hpp"
 #include "libslic3r/TextureDisplacement.hpp"
+#include "libslic3r/EmbossShape.hpp"
+#include "libslic3r/TextConfiguration.hpp"
 #include <memory>
+#include <optional>
 #include <cstdint>
 #include <ios>
 #include <nlohmann/json.hpp>
@@ -741,6 +745,38 @@ TEST_CASE("A project whose components reference themselves fails to load", "[3mf
     bool               loaded = true;
     REQUIRE_NOTHROW(loaded = load_project(temp.string(), model, backup_dir));
     REQUIRE_FALSE(loaded);
+}
+
+TEST_CASE("Components that share an off-center mesh keep their placement", "[3mf][Regression]")
+{
+    // The importer centers a mesh on its first use and shares it with every later component that uses it, so each
+    // of those volumes has to apply the same centering shift before its component transform.
+    // One box mesh (x 10..12, y 0..4, z 0..1) used by four components: rotated 90 degrees about X (its first use),
+    // rotated the same way and moved 20 mm along X, scaled 2x along X and moved 40 mm, moved 80 mm.
+    ScopedTemporaryDir backup_dir("orca_shared_mesh");
+    Model              model;
+    REQUIRE(load_project(std::string(TEST_DATA_DIR) + "/test_3mf/shared_mesh_components.3mf", model, backup_dir));
+    REQUIRE(model.objects.size() == 1);
+    const ModelVolumePtrs& volumes = model.objects.front()->volumes;
+    REQUIRE(volumes.size() == 4);
+
+    // Where each component puts the box, in object coordinates.
+    const std::vector<std::pair<Vec3d, Vec3d>> expected = {
+        { { 10., -1., 0. }, { 12., 0., 4. } },
+        { { 30., -1., 0. }, { 32., 0., 4. } },
+        { { 60., 0., 0. }, { 64., 4., 1. } },
+        { { 90., 0., 0. }, { 92., 4., 1. } },
+    };
+    for (size_t i = 0; i < volumes.size(); ++i) {
+        INFO("volume " << i);
+        REQUIRE(volumes[i]->mesh_ptr() == volumes.front()->mesh_ptr());
+        const BoundingBoxf3 box = volumes[i]->mesh().transformed_bounding_box(volumes[i]->get_matrix());
+        for (int axis = 0; axis < 3; ++axis) {
+            INFO("axis " << axis);
+            CHECK_THAT(box.min(axis), Catch::Matchers::WithinAbs(expected[i].first(axis), 1e-6));
+            CHECK_THAT(box.max(axis), Catch::Matchers::WithinAbs(expected[i].second(axis), 1e-6));
+        }
+    }
 }
 
 TEST_CASE("A project in the 2.4.x layout keeps auto drop off from its build item", "[3mf][Regression]")
@@ -2898,5 +2934,165 @@ SCENARIO("a rendered no-light thumbnail does not suppress the plate thumbnail", 
                 REQUIRE_FALSE(got.empty());
             }
         }
+    }
+}
+
+TEST_CASE("A text part's arc radius survives a project round trip", "[3mf][Emboss]")
+{
+    ScopedTemporaryDir  backup_dir("orca_arc_text_reload");
+    ScopedTemporaryFile file(".3mf");
+    Model               source;
+    ModelObject        *object = source.add_object();
+    object->add_instance();
+    // A text bent along a circle, then a straight one as every project had before the radius existed.
+    const std::optional<float> radii[] = {-12.5f, std::nullopt};
+    double                     size    = 1.;
+    for (const std::optional<float> &radius : radii) {
+        ModelVolume      *volume = object->add_volume(make_cube(size, size, size));
+        TextConfiguration text;
+        text.text                  = "Radial";
+        text.style.prop.arc_radius = radius;
+        volume->text_configuration = text;
+        volume->emboss_shape       = EmbossShape{};
+        size += 1.;
+    }
+    store_project(source, file.string(), SaveStrategy::Zip64 | SaveStrategy::Silence);
+
+    Model restored;
+    REQUIRE(load_project(file.string(), restored, backup_dir));
+    REQUIRE(restored.objects.size() == 1);
+    const ModelVolumePtrs &volumes = restored.objects.front()->volumes;
+    REQUIRE(volumes.size() == 2);
+
+    REQUIRE(volumes[0]->text_configuration.has_value());
+    const std::optional<float> &bent = volumes[0]->text_configuration->style.prop.arc_radius;
+    REQUIRE(bent.has_value());
+    CHECK_THAT(static_cast<double>(*bent), Catch::Matchers::WithinAbs(-12.5, 1e-4));
+
+    REQUIRE(volumes[1]->text_configuration.has_value());
+    CHECK_FALSE(volumes[1]->text_configuration->style.prop.arc_radius.has_value());
+}
+
+TEST_CASE("A text part's arc radius that is not a number is dropped on load", "[3mf][Emboss]")
+{
+    const std::string   bad = GENERATE("nan", "inf", "-inf");
+    ScopedTemporaryDir  backup_dir("orca_arc_text_bad");
+    ScopedTemporaryFile file(".3mf");
+    Model               source;
+    ModelObject        *object = source.add_object();
+    object->add_instance();
+    ModelVolume      *volume = object->add_volume(make_cube(1., 1., 1.));
+    TextConfiguration text;
+    text.style.prop.arc_radius = 12.5f;
+    volume->text_configuration = text;
+    volume->emboss_shape       = EmbossShape{};
+    store_project(source, file.string(), SaveStrategy::Zip64 | SaveStrategy::Silence);
+    REQUIRE(replace_in_3mf_entry(file.string(), "model_settings.config", "arc_radius=\"12.5\"", "arc_radius=\"" + bad + "\""));
+
+    Model restored;
+    REQUIRE(load_project(file.string(), restored, backup_dir));
+    REQUIRE(restored.objects.size() == 1);
+    REQUIRE(restored.objects.front()->volumes.size() == 1);
+    const ModelVolume &loaded = *restored.objects.front()->volumes.front();
+    REQUIRE(loaded.text_configuration.has_value());
+    CHECK_FALSE(loaded.text_configuration->style.prop.arc_radius.has_value());
+}
+
+TEST_CASE("Plate JSON preserves first-layer print bounds and reads older metadata", "[3mf][PlateBBox]")
+{
+    PlateBBoxData plate;
+    plate.bbox_all = {-15.0, -13.0, 15.0, -8.0};
+    plate.first_layer_print_min = {-30.0, -37.0};
+    plate.first_layer_print_max = {30.0, -4.0};
+
+    BBoxData object{};
+    object.id = 1;
+    object.bbox = plate.bbox_all;
+    object.name = "part";
+    object.area = 10.0f;
+    object.layer_height = 0.2f;
+    plate.bbox_objs.push_back(object);
+
+    nlohmann::json json;
+    plate.to_json(json);
+    REQUIRE(json.contains("first_layer_print_min"));
+    REQUIRE(json.contains("first_layer_print_max"));
+
+    PlateBBoxData restored;
+    restored.from_json(json);
+    CHECK(restored.first_layer_print_min == plate.first_layer_print_min);
+    CHECK(restored.first_layer_print_max == plate.first_layer_print_max);
+    CHECK(restored.bbox_all == plate.bbox_all);
+
+    json.erase("first_layer_print_min");
+    json.erase("first_layer_print_max");
+    PlateBBoxData legacy;
+    REQUIRE_NOTHROW(legacy.from_json(json));
+    CHECK(legacy.first_layer_print_min.empty());
+    CHECK(legacy.first_layer_print_max.empty());
+
+    // Reading legacy data into a reused result must not retain an earlier plate's bounds.
+    restored.from_json(json);
+    CHECK(restored.first_layer_print_min.empty());
+    CHECK(restored.first_layer_print_max.empty());
+}
+
+TEST_CASE("Spiral height bands and their flow settings survive an Orca 3MF round trip", "[3mf][SpiralVase]")
+{
+    ScopedSlic3rTemporaryDir temporary_dir("orca_range_spiral");
+    Model model;
+    model.set_backup_path((temporary_dir.path() / "source_backup").string());
+    ModelObject *object = model.add_object();
+    object->add_volume(make_cube(20., 20., 20.));
+    object->add_instance();
+    DynamicPrintConfig source;
+    source.set_key_value("filament_settings_id", new ConfigOptionStrings{"PLA"});
+    DynamicPrintConfig band;
+    band.set_deserialize_strict({
+        { "range_spiral_mode", true }, { "range_spiral_mode_smooth", true },
+        { "range_spiral_max_xy_smoothing", "75%" },
+        { "range_spiral_starting_flow_ratio", 0.25 },
+        { "range_spiral_finishing_flow_ratio", 0.6 },
+        { "wall_loops", 1 }, { "sparse_infill_density", 0 },
+    });
+    for (const t_layer_height_range &range : {t_layer_height_range{5., 10.}, t_layer_height_range{12., 17.}}) {
+        ModelConfig config;
+        config.assign_config(band);
+        object->layer_config_ranges.emplace(range, config);
+    }
+    const std::string path = (temporary_dir.path() / "range_spiral.3mf").string();
+    StoreParams params;
+    params.path = path;
+    params.model = &model;
+    params.config = &source;
+    params.strategy = SaveStrategy::Zip64 | SaveStrategy::Silence;
+    REQUIRE(store_bbs_3mf(params));
+
+    Model reloaded_model;
+    DynamicPrintConfig reloaded_config;
+    ConfigSubstitutionContext substitutions{ForwardCompatibilitySubstitutionRule::Disable};
+    PlateDataPtrs plates;
+    std::vector<Preset *> presets;
+    bool bbl = false, orca = false;
+    Semver version;
+    const bool loaded = load_bbs_3mf(path.c_str(), &reloaded_config, &substitutions, &reloaded_model,
+        &plates, &presets, &bbl, &orca, &version, nullptr, LoadStrategy::LoadModel | LoadStrategy::LoadConfig);
+    release_PlateData_list(plates);
+    for (Preset *preset : presets)
+        delete preset;
+    REQUIRE(loaded);
+    REQUIRE(reloaded_model.objects.size() == 1);
+    const auto &ranges = reloaded_model.objects.front()->layer_config_ranges;
+    REQUIRE(ranges.size() == 2);
+    for (const auto &[range, config] : ranges) {
+        REQUIRE(object->layer_config_ranges.count(range) == 1);
+        CHECK(config.get().opt_bool("range_spiral_mode"));
+        CHECK(config.get().opt_bool("range_spiral_mode_smooth"));
+        const auto *smoothing = config.get().option<ConfigOptionFloatOrPercent>("range_spiral_max_xy_smoothing");
+        REQUIRE(smoothing != nullptr);
+        CHECK(smoothing->percent);
+        CHECK_THAT(smoothing->value, Catch::Matchers::WithinAbs(75., 1e-6));
+        CHECK_THAT(config.opt_float("range_spiral_starting_flow_ratio"), Catch::Matchers::WithinAbs(0.25, 1e-6));
+        CHECK_THAT(config.opt_float("range_spiral_finishing_flow_ratio"), Catch::Matchers::WithinAbs(0.6, 1e-6));
     }
 }

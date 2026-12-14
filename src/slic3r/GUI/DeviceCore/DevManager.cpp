@@ -18,7 +18,9 @@
 #include <vector>
 #include <set>
 #include <wx/object.h>
+#include <wx/app.h>
 #include <wx/timer.h>
+#include <wx/thread.h>
 #include "CloudProvider.hpp"
 #include "DevUtil.h"
 
@@ -26,6 +28,7 @@
 #include "slic3r/GUI/DeviceManager.hpp"
 #include "slic3r/GUI/I18N.hpp"
 #include "slic3r/GUI/GUI_App.hpp"
+#include "slic3r/GUI/Monitor.hpp"
 #include "slic3r/GUI/Plater.hpp"
 #include "slic3r/plugin/PluginManager.hpp"
 #include "slic3r/Utils/NetworkAgentFactory.hpp"
@@ -37,6 +40,22 @@
 using namespace nlohmann;
 
 namespace {
+    void refresh_printer_web_view()
+    {
+        if (!wxTheApp)
+            return;
+        auto refresh = [] {
+            auto& app = Slic3r::GUI::wxGetApp();
+            if (!app.is_closing() && app.app_config && app.app_config->get_bool("use_printer_agents"))
+                if (auto* monitor = Slic3r::GUI::MonitorPanel::if_built())
+                    monitor->update_web_tab();
+        };
+        if (wxIsMainThread())
+            refresh();
+        else
+            Slic3r::GUI::wxGetApp().CallAfter(refresh);
+    }
+
     // The printer last selected under each printer agent, keyed by agent id.
     const std::string LAST_SELECTED_MACHINE_SECTION = "last_selected_machine";
     // Builds before that kept one printer for every agent in this app key.
@@ -147,6 +166,40 @@ namespace Slic3r
                 config->erase_local_machine(m.get_dev_id());
             }
         }
+    }
+
+    void DeviceManager::migrate_local_machine_model(MachineObject& machine, const std::string& agent_id,
+                                                    const std::string& model_name, const std::string& model_id)
+    {
+        // Older connections stored the model name. Upgrade only that model's alias.
+        if (!model_id.empty() && machine.printer_agent_id == agent_id && machine.printer_type == model_name &&
+            machine.printer_type != model_id) {
+            machine.printer_type = model_id;
+            update_local_machine(machine, get_app_config());
+        }
+    }
+
+    MachineObject* DeviceManager::find_local_machine_for_host(const std::string& agent_id, std::string& dev_id) const
+    {
+        if (MachineObject* machine = get_local_machine(dev_id))
+            return machine;
+        for (const auto& [id, machine] : localMachineList) {
+            if (machine && machine->printer_agent_id == agent_id && machine->get_dev_ip() == dev_id) {
+                dev_id = id;
+                return machine;
+            }
+        }
+        return nullptr;
+    }
+
+    bool DeviceManager::local_machine_needs_rebind(const MachineObject& machine, const std::string& agent_id)
+    {
+        if (machine.printer_agent_id == agent_id)
+            return false;
+        if (machine.printer_agent_id == ORCA_PRINTER_AGENT_ID)
+            return true;
+        return machine.printer_agent_id != BBL_PRINTER_AGENT_ID && machine.is_lan_mode_printer() &&
+               machine.get_dev_id() == machine.get_dev_ip();
     }
 
     DeviceManager::~DeviceManager()
@@ -282,6 +335,7 @@ namespace Slic3r
     void DeviceManager::on_machine_alive(std::string json_str)
     {
         try {
+            bool refresh_web_view = false;
             json j = json::parse(json_str);
             std::string dev_name        = j["dev_name"].get<std::string>();
             std::string dev_id          = j["dev_id"].get<std::string>();
@@ -371,6 +425,7 @@ namespace Slic3r
                         BOOST_LOG_TRIVIAL(info) << "MachineObject IP changed from " << obj->get_dev_ip()
                                                 << " to " << dev_ip;
                         obj->set_dev_ip(dev_ip);
+                        refresh_web_view = true;
                     }
                     else {
                         if ( obj->dev_connection_name.empty() || obj->dev_connection_name.compare(connection_name) == 0) {
@@ -378,6 +433,7 @@ namespace Slic3r
                                                     << " to " << dev_ip << " connection_name is " << connection_name;
                             if(obj->dev_connection_name.empty()){obj->dev_connection_name = connection_name;}
                             obj->set_dev_ip(dev_ip);
+                            refresh_web_view = true;
                         }
                     }
                     /* ip changed reconnect mqtt */
@@ -459,6 +515,7 @@ namespace Slic3r
                     obj->set_ca_file(get_stored_ca_file(config, dev_id, obj->printer_agent_id), false);
                 }
                 localMachineList.insert(std::make_pair(dev_id, obj));
+                refresh_web_view = true;
 
                 /* if (!obj->dev_ip.empty()) {
                 Slic3r::GUI::wxGetApp().app_config->set_str("ip_address", obj->dev_id, obj->dev_ip);
@@ -478,6 +535,8 @@ namespace Slic3r
                 }
             }
             update_local_machine(*obj, config);
+            if (refresh_web_view)
+                refresh_printer_web_view();
         }
         catch (...) {
             ;
@@ -779,12 +838,18 @@ namespace Slic3r
             }
         }
 
-        if (selected_machine != dev_id) {
+        const bool selection_changed = selected_machine != dev_id;
+        if (selection_changed) {
             OnSelectedMachineChanged(selected_machine, dev_id);
         }
 
         selected_machine = dev_id;
         record_user_last_machine(selected_machine);
+        if (selection_changed) {
+            // Selection may complete after an agent switch and after the web page was shown.
+            // Resolve the current selection on the GUI thread, not the outgoing machine here.
+            refresh_printer_web_view();
+        }
         BOOST_LOG_TRIVIAL(trace) << "Orca diagnostic: DeviceManager selection complete selected_machine="
                                 << selected_machine;
         return true;
