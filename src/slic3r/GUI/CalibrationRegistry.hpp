@@ -60,7 +60,7 @@ struct CalibrationEntry
     std::optional<CalibrationHostedPage> hosted_page;
     // The object that carries this entry's defaults, check, preparation and UI. Null for a hosted
     // printer page, which is not a desktop calibration request. The registry shares ownership of this
-    // interface object only; a plugin capability and its lifetime stay with the plugin host.
+    // interface object only; the object and its lifetime stay with its owner.
     std::shared_ptr<const Calibration> calibration;
 };
 

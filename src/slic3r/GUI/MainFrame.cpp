@@ -3220,8 +3220,8 @@ void MainFrame::add_common_view_menu_items(wxMenu* view_menu, std::function<bool
 namespace {
 
 // A registry entry's text is either a translation key the menu looks up or already-localized provider
-// text shown as-is. Plugin labels are UTF-8 and may contain ampersands; doubling them keeps a label
-// from turning into a mnemonic or losing a character.
+// text shown as-is. Literal labels such as plugin labels are UTF-8 and may contain ampersands;
+// doubling them keeps a label from turning into a mnemonic or losing a character.
 wxString calibration_menu_text(const CalibrationEntry& entry, const std::string& text)
 {
     if (entry.translate_metadata)
@@ -3233,9 +3233,10 @@ wxString calibration_menu_text(const CalibrationEntry& entry, const std::string&
 
 // Adds the desktop calibrations in registry order to either the top bar's Calibration menu or the
 // native menu bar's Calibration menu. Built-in and plugin calibrations share this one path, so both
-// menus see the same labels and order and use the same activation. A change of `menu_group` starts a
-// new block, which keeps plugin entries separated from the built-ins. The calibration guide is an
-// external link, not a calibration session, so it stays last.
+// menus see the same labels, order, 3D-view gating and activation; only the native menu bar may
+// override an entry's tooltip. A change of `menu_group` starts a new block, which keeps plugin entries
+// separated from the built-ins. The calibration guide is an external link, not a calibration session,
+// so it stays last.
 void append_calibration_menu_items(wxMenu* menu, MainFrame* frame, bool native_menubar)
 {
     const auto  can_run = [frame]() { return frame->plater()->is_view3D_shown(); };

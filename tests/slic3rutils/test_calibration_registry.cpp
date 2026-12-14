@@ -267,25 +267,31 @@ TEST_CASE("The calibration registry owns a runtime entry's metadata", "[Calibrat
 {
     CalibrationRegistry registry;
 
-    std::string label   = "Custom calibration";
-    std::string tooltip = "Custom tooltip";
-    std::string submenu = "Custom group";
+    std::string label      = "Custom calibration";
+    std::string tooltip    = "Custom tooltip";
+    std::string submenu    = "Custom group";
+    std::string menu_group = "Custom menu group";
 
-    CalibrationEntry entry = test_entry("orca.calibration.custom");
-    entry.menu_label       = label;
-    entry.tooltip          = tooltip;
-    entry.submenu          = submenu;
+    CalibrationEntry entry    = test_entry("orca.calibration.custom");
+    entry.menu_label          = label;
+    entry.tooltip             = tooltip;
+    entry.submenu             = submenu;
+    entry.menu_group          = menu_group;
+    entry.translate_metadata  = false;
     REQUIRE(registry.add(std::move(entry)));
 
     label.assign("changed");
     tooltip.assign("changed");
     submenu.assign("changed");
+    menu_group.assign("changed");
 
     const CalibrationEntryHandle stored = registry.find("orca.calibration.custom");
     REQUIRE(stored != nullptr);
     CHECK(stored->menu_label == "Custom calibration");
     CHECK(stored->tooltip == "Custom tooltip");
     CHECK(stored->submenu == "Custom group");
+    CHECK(stored->menu_group == "Custom menu group");
+    CHECK_FALSE(stored->translate_metadata);
 }
 
 TEST_CASE("The calibration registry notifies subscribers only when an entry changes", "[CalibrationRegistry]")
@@ -471,6 +477,8 @@ TEST_CASE("The built-in calibration registry identifies the nine menu wizards by
         CHECK(entry.id.rfind("orca.calibration.", 0) == 0);
         CHECK_FALSE(entry.hosted_page.has_value());
         CHECK(entry.lifetime == item.lifetime);
+        CHECK(entry.menu_group.empty());
+        CHECK(entry.translate_metadata);
         CHECK(entry.create_dialog != nullptr);
         CHECK(registry.find(item.id) == handle);
 

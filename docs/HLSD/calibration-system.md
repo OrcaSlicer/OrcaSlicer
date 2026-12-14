@@ -70,17 +70,20 @@ supported path yet.
 
 ## Extension boundary
 
-Plugins reach the registry through `PluginCalibrationBridge`. For each enabled
-`CalibrationPluginCapability` it registers a descriptor and an
-identity-resolving `Calibration` adapter. The adapter stores only the plugin key
-and capability name and resolves the live capability through `PluginManager` on
-every call, so the registry never owns the Python object. Plugin and capability
-load, unload, enable and disable notifications reconcile the plugin's entries,
-and the same reconciliation runs once at startup for capabilities that were
-already loaded. The registry's change subscription rebuilds the Calibration
-menu, so the menu and automation have no separate discovery path. A plugin
-capability and its lifetime remain the PluginManager's responsibility. The
-calibration guide remains an external link outside the registry.
+The registry accepts runtime registrations and removals and stores only a
+descriptor and the `Calibration` interface it activates; the object and its
+lifetime remain its owner's responsibility. Plugins reach the registry through
+`PluginCalibrationBridge`. For each enabled `CalibrationPluginCapability` it
+registers a descriptor and an identity-resolving `Calibration` adapter. The
+adapter stores only the plugin key and capability name and resolves the live
+capability through `PluginManager` on every call, so the registry never owns the
+Python object. Plugin and capability load, unload, enable and disable
+notifications reconcile the plugin's entries, and the same reconciliation runs
+once at startup for capabilities that were already loaded. The registry's
+change subscription rebuilds the Calibration menu, so the menu and automation
+have no separate discovery path. A plugin capability and its lifetime remain
+the PluginManager's responsibility. The calibration guide remains an external
+link outside the registry.
 
 Python plugins supply defaults, parameter validation, preparation and HTML
 content. The host owns the wxWidgets dialog and passes submitted parameters to
