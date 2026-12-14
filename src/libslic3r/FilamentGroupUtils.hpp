@@ -1,6 +1,7 @@
 #ifndef FILAMENT_GROUP_UTILS_HPP
 #define FILAMENT_GROUP_UTILS_HPP
 
+#include <cstddef>
 #include <set>
 #include <unordered_map>
 #include <utility>
@@ -11,6 +12,7 @@
 
 #include "PrintConfig.hpp"
 #include "MultiNozzleUtils.hpp"
+#include "MachineTopology.hpp"
 
 namespace Slic3r
 {
@@ -78,9 +80,19 @@ namespace Slic3r
             }
         };
 
-        std::vector<int> calc_max_group_size(const std::vector<std::map<int, int>>& ams_counts,bool ignore_ext_filament);
 
-        std::vector<std::vector<MachineFilamentInfo>> build_machine_filaments(const std::vector<std::vector<DynamicPrintConfig>>& filament_configs, const std::vector<std::map<int, int>>& ams_counts, bool ignore_ext_filament);
+        // How many filaments each tool holds by the rule of Bambu's two-extruder printers, one entry per tool and at
+        // least two. A tool holds the lanes that feed it alone, or one for its external spool when there are none, and
+        // every filament while the filament switcher is on.
+        std::vector<int> bambu_tool_capacities(const MachineTopology& topology, bool has_filament_switcher, int filament_count);
+
+        // How many filaments each of the topology's nozzles holds, or nothing when no nozzle keeps its own filament.
+        // The nozzle a tool feeds holds the lanes that reach the tool and the external spool, any other nozzle that
+        // keeps its own filament one, and a nozzle that shares its tool's filament the tool's capacity.
+        std::vector<int> nozzle_capacities(const MachineTopology& topology, const std::vector<int>& tool_capacities);
+
+        // One list per extruder, at least two.
+        std::vector<std::vector<MachineFilamentInfo>> build_machine_filaments(const std::vector<std::vector<DynamicPrintConfig>>& filament_configs, size_t extruder_count, bool ignore_ext_filament);
 
         // Per-extruder projection of an AMS inventory payload: only the keys the grouping consumes
         // (colour, type, tray_name, filament_is_support, filament_id); slots lacking colour, type or

@@ -467,6 +467,28 @@ TEST_CASE("Filament-saving grouping keeps a lone filament on the master extruder
     CHECK(grouped_extruders(ctx) == std::vector<int>{0});
 }
 
+TEST_CASE("Nozzles that keep their own filament take no more filaments than their capacity", "[filament_group]") {
+    // One extruder with three nozzles that hold three, one and no filaments; every change flushes.
+    const std::vector<FilamentGroupUtils::FilamentInfo> filaments = {filament("#FF0000", "PLA"), filament("#00FF00", "PLA"),
+                                                                     filament("#0000FF", "PLA"), filament("#FFFFFF", "PLA")};
+    FilamentGroupContext ctx = two_extruder_context(filaments, {{0, 1, 2, 3}, {3, 2, 1, 0}}, 100.f);
+    ctx.nozzle_info.nozzle_list = {{"0.4", NozzleVolumeType::nvtStandard, 0, 0},
+                                   {"0.4", NozzleVolumeType::nvtStandard, 0, 1},
+                                   {"0.4", NozzleVolumeType::nvtStandard, 0, 2}};
+    ctx.nozzle_info.extruder_nozzle_list = {{0, {0, 1, 2}}};
+    ctx.nozzle_info.per_nozzle_capacity = {3, 1, 0};
+    ctx.machine_info.max_group_size = {4};
+
+    FilamentGroup fg(ctx);
+    std::vector<int> per_nozzle(3, 0);
+    for (int nozzle : fg.calc_filament_group()) {
+        REQUIRE(nozzle >= 0);
+        REQUIRE(nozzle < 3);
+        ++per_nozzle[size_t(nozzle)];
+    }
+    CHECK(per_nozzle == std::vector<int>{3, 1, 0});
+}
+
 TEST_CASE("Near-optimal groupings are kept within five filament changes, 60 points or 1 % of the best", "[filament_group]") {
     using namespace FilamentGroupUtils;
     auto kept = [](double best, double candidate, double one_change_budget) {
