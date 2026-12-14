@@ -16,6 +16,7 @@
 #include "slic3r/GUI/GUI_App.hpp"
 #include "slic3r/GUI/I18N.hpp"
 #include "slic3r/GUI/DeviceManager.hpp"
+#include "slic3r/GUI/DeviceCore/DevDefs.h"
 #include "slic3r/GUI/DeviceCore/DevFilaSystem.h"
 #include "slic3r/GUI/DeviceCore/DevManager.h"
 #include "../GUI/DeviceCore/DevStorage.h"
@@ -634,7 +635,8 @@ int MoonrakerPrinterAgent::set_queue_on_main_fn(QueueOnMainFn fn)
     return BAMBU_NETWORK_SUCCESS;
 }
 
-void MoonrakerPrinterAgent::build_ams_payload(int ams_count, int max_lane_index, const std::vector<AmsTrayData>& trays)
+void MoonrakerPrinterAgent::build_ams_payload(int ams_count, int max_lane_index, const std::vector<AmsTrayData>& trays,
+                                              const AmsTrayData* external_spool)
 {
 
     // Look up MachineObject via DeviceManager
@@ -654,6 +656,32 @@ void MoonrakerPrinterAgent::build_ams_payload(int ams_count, int max_lane_index,
     // Calculate ams_exist_bits and tray_exist_bits
     unsigned long ams_exist_bits = 0;
     unsigned long tray_exist_bits = 0;
+
+    // The filament fields of a tray, or of the external spool, that holds a spool
+    const auto add_loaded_tray = [](nlohmann::json& tray_json, const AmsTrayData& tray) {
+        tray_json["tray_info_idx"] = tray.tray_info_idx;
+        tray_json["tray_type"] = tray.tray_type;
+        tray_json["tray_color"] = normalize_color_value(tray.tray_color);
+        // "ctype" uses the filament_colour_type values (0 = gradient, 1 = solid or segments).
+        const bool     multi = tray.tray_colors.size() > 1;
+        nlohmann::json cols  = nlohmann::json::array();
+        if (multi) {
+            for (const std::string& color : tray.tray_colors)
+                cols.push_back(normalize_color_value(color));
+        } else {
+            cols.push_back(tray_json["tray_color"]);
+        }
+        tray_json["cols"]  = cols;
+        tray_json["ctype"] = multi && tray.colors_gradient ? 0 : 1;
+
+        // Add temperature data if provided
+        if (tray.bed_temp > 0) {
+            tray_json["bed_temp"] = std::to_string(tray.bed_temp);
+        }
+        if (tray.nozzle_temp > 0) {
+            tray_json["nozzle_temp_max"] = std::to_string(tray.nozzle_temp);
+        }
+    };
 
     for (int ams_id = 0; ams_id < ams_count; ++ams_id) {
         ams_exist_bits |= (1 << ams_id);
@@ -686,28 +714,7 @@ void MoonrakerPrinterAgent::build_ams_payload(int ams_count, int max_lane_index,
             if (tray && tray->has_filament) {
                 tray_exist_bits |= (1 << slot_index);
 
-                tray_json["tray_info_idx"] = tray->tray_info_idx;
-                tray_json["tray_type"] = tray->tray_type;
-                tray_json["tray_color"] = normalize_color_value(tray->tray_color);
-                // "ctype" uses the filament_colour_type values (0 = gradient, 1 = solid or segments).
-                const bool     multi = tray->tray_colors.size() > 1;
-                nlohmann::json cols  = nlohmann::json::array();
-                if (multi) {
-                    for (const std::string& color : tray->tray_colors)
-                        cols.push_back(normalize_color_value(color));
-                } else {
-                    cols.push_back(tray_json["tray_color"]);
-                }
-                tray_json["cols"]  = cols;
-                tray_json["ctype"] = multi && tray->colors_gradient ? 0 : 1;
-
-                // Add temperature data if provided
-                if (tray->bed_temp > 0) {
-                    tray_json["bed_temp"] = std::to_string(tray->bed_temp);
-                }
-                if (tray->nozzle_temp > 0) {
-                    tray_json["nozzle_temp_max"] = std::to_string(tray->nozzle_temp);
-                }
+                add_loaded_tray(tray_json, *tray);
                 // A spool that resolved to no preset (the printer cannot name it, or no preset
                 // of its type is installed) gives the project no filament, so the sync keeps
                 // the project filament in that position as it does for an empty slot. The
@@ -745,6 +752,16 @@ void MoonrakerPrinterAgent::build_ams_payload(int ams_count, int max_lane_index,
     // Call the parser to populate DevFilaSystem
     DevFilaSystemParser::ParseV1_0(print_json, obj, obj->GetFilaSystem().get(), false);
     BOOST_LOG_TRIVIAL(info) << "MoonrakerPrinterAgent::build_ams_payload: Parsed " << trays.size() << " trays";
+
+    // MachineObject always holds the main external spool, so it is replaced rather than added.
+    // An empty one keeps no filament, which the mapping dialog shows as an unknown spool.
+    if (external_spool && !obj->vt_slot.empty()) {
+        nlohmann::json vt_json = nlohmann::json::object();
+        vt_json["id"] = std::to_string(VIRTUAL_TRAY_MAIN_ID);
+        if (external_spool->has_filament)
+            add_loaded_tray(vt_json, *external_spool);
+        obj->vt_slot[0] = obj->parse_vt_tray(vt_json);
+    }
 
     // Set printer_type so update_sync_status() can match it against the preset's printer type.
     // Without this, the comparison fails and all sync badges are cleared.
