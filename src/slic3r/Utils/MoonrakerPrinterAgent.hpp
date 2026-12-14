@@ -133,7 +133,7 @@ protected:
     // `ams_type` picks how the device page draws each unit; an AMS-Lite unit shows no filament level.
     void build_ams_payload(int ams_count, int max_lane_index, const std::vector<AmsTrayData>& trays,
                            const AmsTrayData* external_spool = nullptr, DevAmsType ams_type = DevAmsType::AMS_LITE);
-    // Name shown for a filament unit, or empty for the AMS Lite name
+    // Name shown for a filament unit, or empty for the default name of its `ams_type`
     virtual std::string ams_unit_name(int /*ams_id*/) const { return {}; }
     // A slot reported its filament level, so status reports keep the level display on
     std::atomic<bool> reports_filament_level{false};

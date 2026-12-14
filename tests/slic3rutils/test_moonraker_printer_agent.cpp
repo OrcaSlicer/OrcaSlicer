@@ -1412,6 +1412,18 @@ TEST_CASE("A Creality printer opts into the LAN send behaviours only it needs", 
     CHECK_FALSE(moonraker.needs_status_pull_before_ready());
 }
 
+TEST_CASE("A Creality CFS is shown under its own name with no slot refresh button", "[MoonrakerPrinterAgent][CrealityPrintAgent]")
+{
+    CrealityPrintAgent creality("");
+    CHECK(creality.ams_unit_name(0) == "CFS 1");
+    CHECK(creality.ams_unit_name(1) == "CFS 2");
+
+    // The button would only answer "not supported".
+    CHECK(creality.command_ams_refresh_rfid("dev", 0, 0, 1, true) == ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
+    CHECK_FALSE(creality.supports_ams_slot_refresh());
+    CHECK(MoonrakerPrinterAgent("").supports_ams_slot_refresh());
+}
+
 TEST_CASE("CrealityPrint uploads G-code to /upload/<name> with the Bearer header", "[CrealityPrintAgent]")
 {
     FakePrinter         printer(Behavior::AnswersPings);

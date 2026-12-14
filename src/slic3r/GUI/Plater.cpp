@@ -5836,6 +5836,10 @@ void Sidebar::on_filaments_delete(size_t filament_id)
             auto      sizer_filaments = this->p->sizer_filaments->GetItem(last % 2)->GetSizer();
             sizer_filaments->Remove(last / 2);
 
+            // The last selector goes and the presets move up, so the slots they were synced from move with them.
+            for (size_t idx = filament_id; idx + 1 < p->combos_filament.size(); ++idx)
+                p->combos_filament[idx]->set_synced_slot(p->combos_filament[idx + 1]->synced_slot());
+
             PlaterPresetComboBox* to_delete_combox = p->combos_filament[filament_id];
             (*p->combos_filament[last]).Destroy();
             p->combos_filament.pop_back();
@@ -5860,6 +5864,7 @@ void Sidebar::on_filaments_delete(size_t filament_id)
         for (size_t idx = filament_id ; idx < p->combos_filament.size(); ++idx) {
             p->combos_filament[idx]->update();
         }
+        update_filament_levels();
     }
 
     update_filaments_area_height(); // ORCA
@@ -6195,7 +6200,7 @@ std::map<int, DynamicPrintConfig> Sidebar::build_filament_ams_list(MachineObject
         }
     }
 
-    auto build_tray_config = [obj](DevAmsTray const &tray, std::string const &name, std::string ams_id, std::string slot_id) {
+    auto build_tray_config = [](DevAmsTray const &tray, std::string const &name, std::string ams_id, std::string slot_id) {
         BOOST_LOG_TRIVIAL(info) << boost::format("build_filament_ams_list: name %1% setting_id %2% type %3% color %4%")
                     % name % tray.setting_id % tray.m_fila_type % tray.color;
         DynamicPrintConfig tray_config;
@@ -6210,10 +6215,6 @@ std::map<int, DynamicPrintConfig> Sidebar::build_filament_ams_list(MachineObject
         tray_config.set_key_value("filament_colour_type", new ConfigOptionStrings{std::to_string(tray.ctype)});
         tray_config.set_key_value("filament_exist", new ConfigOptionBools{tray.is_exists});
         tray_config.set_key_value("filament_slot_placeholder", new ConfigOptionBools{tray.is_slot_placeholder});
-        // Shown next to the synced filament (Sidebar::sync_ams_list) when the printer measures the spool.
-        const bool remain_known = obj->GetFilaSystem()->IsDetectRemainEnabled() &&
-                                  DevFilaSystem::IsRemainReliable(obj, tray.tag_uid);
-        tray_config.set_key_value("filament_remain", new ConfigOptionInts{remain_known ? tray.remain : -1});
         std::optional<FilamentBaseInfo> info;
         if (wxGetApp().preset_bundle) {
             info = wxGetApp().preset_bundle->get_filament_by_filament_id(tray.setting_id);
@@ -6390,6 +6391,26 @@ void Sidebar::get_small_btn_sync_pos_size(wxPoint &pt, wxSize &size) {
     pt   = ams_btn->GetScreenPosition();
 }
 
+void Sidebar::update_filament_levels()
+{
+    // The levels stay out of filament_ams_list: they drop all through a print, and a change in that
+    // list resets the sync state of every filament.
+    DeviceManager       *devices = wxGetApp().getDeviceManager();
+    const MachineObject *obj     = devices != nullptr ? devices->get_selected_machine() : nullptr;
+    const auto          &slots   = wxGetApp().preset_bundle->filament_ams_list;
+    for (PlaterPresetComboBox *combo : p->combos_filament) {
+        int        level = -1;
+        const auto slot  = slots.find(combo->synced_slot());
+        if (obj != nullptr && slot != slots.end() && obj->GetFilaSystem()->IsDetectRemainEnabled()) {
+            const DevAmsTray *tray = obj->GetFilaSystem()->GetAmsTray(slot->second.opt_string("ams_id", 0u),
+                                                                      slot->second.opt_string("slot_id", 0u));
+            if (tray != nullptr && tray->is_remain_known())
+                level = tray->remain;
+        }
+        combo->set_remain(level);
+    }
+}
+
 void Sidebar::load_ams_list(MachineObject* obj)
 {
     std::map<int, DynamicPrintConfig> filament_ams_list;
@@ -6429,11 +6450,14 @@ void Sidebar::load_ams_list(MachineObject* obj)
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(": %1% items") % filament_ams_list.size();
     if (wxGetApp().preset_bundle->filament_ams_list == filament_ams_list && !device_change)
     {
+        update_filament_levels();
         return;
     }
     wxGetApp().preset_bundle->filament_ams_list = filament_ams_list;
 
+    std::vector<int> synced_slots;
     for (auto c : p->combos_filament){
+        synced_slots.push_back(c->synced_slot());
         c->set_sync_badge(false);
         c->update();
     }
@@ -6452,11 +6476,16 @@ void Sidebar::load_ams_list(MachineObject* obj)
                 break;
             }
             const auto *filament_changed = dynamic_cast<const ConfigOptionBool *>(tray.option("filament_changed"));
-            p->combos_filament[combo_index]->set_sync_badge(
-                has_filament && !is_placeholder && filament_changed != nullptr && filament_changed->value);
+            const bool show_badge = has_filament && !is_placeholder && filament_changed != nullptr && filament_changed->value;
+            p->combos_filament[combo_index]->set_sync_badge(show_badge);
+            // "filament_changed" survives above only in a slot that still holds the filament it was synced with.
+            const auto synced = filament_ams_list.find(synced_slots[combo_index]);
+            if (show_badge && synced != filament_ams_list.end() && synced->second.has("filament_changed"))
+                p->combos_filament[combo_index]->set_synced_slot(synced->first);
             ++combo_index;
         }
     }
+    update_filament_levels();
 
     p->combo_printer->update();
 }
@@ -6666,11 +6695,11 @@ Sidebar::AmsSyncApplied Sidebar::apply_ams_sync(bool direct_sync, std::map<int, 
                     p->combos_filament[combo_index]->set_sync_badge(false);
                 } else {
                     badge_combox_filament(p->combos_filament[combo_index]);
-                    if (tray.has("filament_remain"))
-                        p->combos_filament[combo_index]->set_remain(tray.opt_int("filament_remain", 0u));
+                    p->combos_filament[combo_index]->set_synced_slot(entry.first);
                 }
                 ++combo_index;
             }
+            update_filament_levels();
         }
     }
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << "prepare enable_merge_color_by_sync_ams";
@@ -13580,8 +13609,12 @@ void Plater::priv::filament_preset_picked(int idx, const std::string& preset_nam
     if (was_support != is_support_filament(idx) && wxGetApp().app_config->get("auto_calculate_flush") == "all") {
         sidebar->auto_calc_flushing_volumes(idx);
     }
-    if (combo != nullptr && item >= 0)
-        combo->set_sync_badge(combo->GetFlag(item) == (int)PresetComboBox::FilamentAMSType::FROM_AMS);
+    if (combo != nullptr && item >= 0) {
+        const bool from_ams = combo->GetFlag(item) == (int)PresetComboBox::FilamentAMSType::FROM_AMS;
+        combo->set_sync_badge(from_ams);
+        combo->set_synced_slot(from_ams ? combo->selected_ams_filament() : -1);
+        sidebar->update_filament_levels();
+    }
     q->on_filament_change(idx);
 
     if (sidebar->is_multifilament()) {

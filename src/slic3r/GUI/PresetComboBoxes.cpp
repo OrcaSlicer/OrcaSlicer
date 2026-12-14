@@ -1129,21 +1129,24 @@ void PlaterPresetComboBox::set_sync_badge(bool show)
     m_sync_badge = show;
     ShowBadge(show);
     // The level belongs to the synced slot, so it goes when the filament stops being synced.
-    if (!show)
+    if (!show) {
+        m_synced_slot = -1;
         set_remain(-1);
+    }
 }
 
 void PlaterPresetComboBox::set_remain(int percent)
 {
     if (!remain_label)
         return;
-    const bool show = percent >= 0 && percent <= 100;
+    const bool     show = percent >= 0 && percent <= 100;
+    const wxString text = show ? wxString::Format("%d%%", percent) : wxString();
+    if (remain_label->IsShown() == show && (!show || remain_label->GetLabel() == text))
+        return;
     if (show)
-        remain_label->SetLabel(wxString::Format("%d%%", percent));
-    if (remain_label->IsShown() != show) {
-        remain_label->Show(show);
-        remain_label->GetParent()->Layout();
-    }
+        remain_label->SetLabel(text);
+    remain_label->Show(show);
+    remain_label->GetParent()->Layout();
 }
 
 bool PlaterPresetComboBox::switch_to_tab(bool show_tab)

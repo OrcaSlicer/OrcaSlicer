@@ -235,7 +235,7 @@ public:
     wxButton* clr_picker { nullptr };
 
     // Filament left in the printer slot this filament was synced from; hidden unless the printer
-    // measures it. Set with set_remain().
+    // measures it. Set by Sidebar::update_filament_levels().
     Label* remain_label { nullptr };
 
     wxColor get_color() { return m_color; }
@@ -257,6 +257,10 @@ public:
     void set_sync_badge(bool show);
     // Show the percentage left in the synced slot, or hide it for a value outside 0..100.
     void set_remain(int percent);
+    // The PresetBundle::filament_ams_list key of the slot this filament was synced from, or -1.
+    // Dropping the sync badge drops it too.
+    void set_synced_slot(int slot) { m_synced_slot = slot; }
+    int  synced_slot() const { return m_synced_slot; }
 
     FilamentColor get_cur_color_info();
     void show_default_color_picker();
@@ -267,6 +271,7 @@ private:
     // BBS
     wxColor m_color;
     bool    m_sync_badge{false};
+    int     m_synced_slot{-1};
 };
 
 

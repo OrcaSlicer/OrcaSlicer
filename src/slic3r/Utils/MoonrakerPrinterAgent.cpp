@@ -732,6 +732,7 @@ void MoonrakerPrinterAgent::build_ams_payload(int ams_count, int max_lane_index,
                 // read as "level unknown". Writing 0 would claim an empty spool.
                 if (tray->remain >= 0) {
                     tray_json["remain"] = tray->remain;
+                    tray_json["remain_measured"] = true;
                 }
             } else {
                 tray_json["tray_info_idx"] = "";

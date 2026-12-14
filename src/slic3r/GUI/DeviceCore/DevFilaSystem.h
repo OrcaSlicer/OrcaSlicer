@@ -85,6 +85,7 @@ public:
     bool            is_slot_placeholder = false;  // Orca: True for empty tray slots from pull-mode agents
     int             hold_count = 0;
     int             remain = 0;         // filament remain: 0 ~ 100
+    bool            is_remain_measured = false; // Orca: the agent vouches for `remain` whatever the spool's tag
 
 public:
     // operators
@@ -102,6 +103,9 @@ public:
     // getter
     bool is_tray_info_ready() const;
     bool is_unset_third_filament() const;
+    // Whether `remain` is a real reading. A Bambu printer only estimates it for a spool whose RFID
+    // tag gives the spool's weight; any other spool needs an agent that declares its level measured.
+    bool is_remain_known() const;
 
     wxColour    get_color()  const { return decode_color(color); };
 
@@ -383,12 +387,6 @@ public:
 
 public:
     static bool IsBBL_Filament(std::string tag_uid);
-
-    // Whether a tray's reported filament level is a real reading. A Bambu printer only estimates
-    // it for a spool whose RFID tag gives the spool's weight; a printer driven by another agent
-    // measures the spool itself, so its level holds for any filament (the Creality CFS reports a
-    // percentage per slot).
-    static bool IsRemainReliable(const MachineObject* obj, const std::string& tag_uid);
 
 private:
     MachineObject* m_owner;

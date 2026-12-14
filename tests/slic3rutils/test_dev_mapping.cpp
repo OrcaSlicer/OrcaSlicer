@@ -88,24 +88,46 @@ TEST_CASE("An AMS unit is shown under the name its status gives it", "[DevFilaSy
     CHECK(ams->GetDisplayName().ToStdString() == "AMS-1");
 }
 
-TEST_CASE("A filament level counts for any spool only on a printer that measures it", "[DevFilaSystem]")
+TEST_CASE("A filament level counts without an RFID tag only when the agent measured it", "[DevFilaSystem]")
 {
-    // A Bambu printer only knows the level of a spool whose RFID tag carries its weight; a printer
-    // on another agent reports what it measured, whatever the spool.
-    const std::string no_tag  = "0000000000000000";
-    const std::string bbl_tag = "5A2C1E8F00000000";
-    MachineObject     obj(nullptr, nullptr, "test", "test_dev", "127.0.0.1");
+    // A Bambu printer, or a plugin agent relaying its status, only knows the level of a spool whose
+    // RFID tag carries its weight. Another agent has to declare that it measured the spool.
+    const bool has_tag  = GENERATE(false, true);
+    const bool measured = GENERATE(false, true);
+    CAPTURE(has_tag, measured);
+    MachineObject obj(nullptr, nullptr, "test", "test_dev", "127.0.0.1");
+    obj.printer_agent_id = "some_plugin_agent";
 
-    obj.printer_agent_id = "bbl";
-    CHECK_FALSE(DevFilaSystem::IsRemainReliable(&obj, no_tag));
-    CHECK(DevFilaSystem::IsRemainReliable(&obj, bbl_tag));
+    json status = json::parse(R"({
+        "ams": {
+            "ams_exist_bits": "1",
+            "tray_exist_bits": "1",
+            "ams": [ { "id": "0", "info": "0001", "tray": [
+                { "id": "0", "tray_color": "FA7C0CFF", "remain": 74 }
+            ] } ]
+        }
+    })");
+    json& slot = status["ams"]["ams"][0]["tray"][0];
+    slot["tag_uid"] = has_tag ? "5A2C1E8F00000000" : "0000000000000000";
+    if (measured)
+        slot["remain_measured"] = true;
+    DevFilaSystemParser::ParseV1_0(status, &obj, obj.GetFilaSystem().get(), false);
 
-    obj.printer_agent_id = "crealityprint";
-    CHECK(DevFilaSystem::IsRemainReliable(&obj, no_tag));
+    DevAmsTray* tray = obj.GetFilaSystem()->GetAmsTray("0", "0");
+    REQUIRE(tray != nullptr);
+    CHECK(tray->is_remain_known() == (has_tag || measured));
 
-    // A machine no agent has claimed yet keeps the Bambu rule.
-    obj.printer_agent_id.clear();
-    CHECK_FALSE(DevFilaSystem::IsRemainReliable(&obj, no_tag));
+    tray->m_fila_type = "PLA"; // parsing a type needs the running app
+
+    GUI::AMSinfo info;
+    REQUIRE(info.parse_ams_info(&obj, obj.GetFilaSystem()->GetAmsById("0"), true));
+    REQUIRE(info.cans.size() == 1);
+    CHECK(info.cans[0].material_remain == (has_tag || measured ? 74 : 100));
+
+    // The tray is reused across reports, so a later one without the flag withdraws it.
+    slot.erase("remain_measured");
+    DevFilaSystemParser::ParseV1_0(status, &obj, obj.GetFilaSystem().get(), false);
+    CHECK(tray->is_remain_known() == has_tag);
 }
 
 TEST_CASE("A unit sent as an AMS keeps each slot's reported level", "[DevFilaSystem]")
@@ -120,7 +142,7 @@ TEST_CASE("A unit sent as an AMS keeps each slot's reported level", "[DevFilaSys
             "tray_exist_bits": "3",
             "calibrate_remain_flag": true,
             "ams": [ { "id": "0", "info": "0001", "humidity": "-1", "tray": [
-                { "id": "0", "tag_uid": "0000000000000000", "tray_type": "PLA", "tray_color": "FA7C0CFF", "remain": 74 },
+                { "id": "0", "tag_uid": "0000000000000000", "tray_type": "PLA", "tray_color": "FA7C0CFF", "remain": 74, "remain_measured": true },
                 { "id": "1", "tag_uid": "0000000000000000", "tray_type": "PLA", "tray_color": "000000FF" }
             ] } ]
         }
@@ -137,7 +159,9 @@ TEST_CASE("A unit sent as an AMS keeps each slot's reported level", "[DevFilaSys
     REQUIRE(reported != nullptr);
     REQUIRE(missing != nullptr);
     CHECK(reported->remain == 74);
+    CHECK(reported->is_remain_known());
     CHECK(missing->remain == -1);
+    CHECK_FALSE(missing->is_remain_known());
 
     // With no humidity reading the unit must not draw a badge; the widget skips anything outside 1..5
     GUI::AMSinfo info;

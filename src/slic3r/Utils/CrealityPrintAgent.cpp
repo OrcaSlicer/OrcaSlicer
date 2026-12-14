@@ -296,10 +296,15 @@ bool CrealityPrintAgent::parse_cfs_response(const std::string&    response,
             s.filament_type = s_type;
             s.color_hex     = s_color.empty() ? "#FFFFFF" : s_color;
 
-            // Percentage left on the spool, as the CFS measures it. Boxes that do not
-            // report it leave the slot at -1 so the UI keeps showing an unknown level
-            // instead of an empty spool.
-            if (const auto percent = mat.find("percent"); percent != mat.end() && percent->is_number())
+            // Percentage left on the spool. The CFS works it out from the spool length in the
+            // RFID tag: a holder with no tag (rfid all zeros) reports a default 100, and a tag
+            // the firmware cannot name gives an impossible length. Those, like a box that does
+            // not report a level, stay at -1 so the UI shows an unknown level.
+            const std::string s_rfid  = safe_json_string(mat, "rfid");
+            const bool        no_tag  = mat.contains("rfid") && s_rfid.find_first_not_of('0') == std::string::npos;
+            const bool        unnamed = s_vendor.empty() && s_type.empty();
+            if (const auto percent = mat.find("percent");
+                !no_tag && !unnamed && percent != mat.end() && percent->is_number())
                 s.remain = percent->get<int>();
 
             // Creality reports colour as "#" + a digit + "RRGGBB". Drop the digit,
