@@ -10,6 +10,7 @@
 #include <cmath>
 #include <cstddef>
 #include <functional>
+#include <math.h>
 #include <optional>
 #include <utility>
 #include <vector>
