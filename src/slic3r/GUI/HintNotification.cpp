@@ -77,6 +77,16 @@ const std::string BOLD_MARKER_END = "</b>";
 const std::string HYPERTEXT_MARKER_START = "<a>";
 const std::string HYPERTEXT_MARKER_END = "</a>";
 
+HintTagCheckResult check_filament_material_tag(const std::string& tag, const std::string& edited_filament_type)
+{
+	const ConfigOptionDef* def = print_config_def.get("filament_type");
+	if (def == nullptr || !def->has_enum_value(tag))
+		return HintTagCheckResult::NotCompatible;
+	return edited_filament_type == tag
+		? HintTagCheckResult::Affirmative
+		: HintTagCheckResult::Negative;
+}
+
 namespace {
 	inline void push_style_color(ImGuiCol idx, const ImVec4& col, bool fading_out, float current_fade_opacity)
 	{
@@ -192,15 +202,16 @@ namespace {
 	TagCheckResult tag_check_material(const std::string& tag)
 	{
 		if (const GUI::Tab* tab = wxGetApp().get_tab(Preset::Type::TYPE_FILAMENT)) {
-			// search PrintConfig filament_type to find if allowed tag
-			if (wxGetApp().app_config->get("filament_type").find(tag)) {
-				const Preset& preset = tab->m_presets->get_edited_preset();
-				const auto* opt = preset.config.opt<ConfigOptionStrings>("filament_type");
-				if (opt->values[0] == tag)
-					return TagCheckAffirmative;
-				return TagCheckNegative;
+			if (tab->m_presets == nullptr)
+				return TagCheckNotCompatible;
+			const Preset& preset = tab->m_presets->get_edited_preset();
+			const auto* opt = preset.config.opt<ConfigOptionStrings>("filament_type");
+			const std::string edited_filament_type = (opt != nullptr && !opt->values.empty()) ? opt->values[0] : std::string();
+			switch (check_filament_material_tag(tag, edited_filament_type)) {
+			case HintTagCheckResult::Affirmative:   return TagCheckAffirmative;
+			case HintTagCheckResult::Negative:      return TagCheckNegative;
+			case HintTagCheckResult::NotCompatible: return TagCheckNotCompatible;
 			}
-			return TagCheckNotCompatible;
 		}
 		/* TODO: SLA materials
 		else if (const GUI::Tab* tab = wxGetApp().get_tab(Preset::Type::TYPE_SLA_MATERIAL)) {
