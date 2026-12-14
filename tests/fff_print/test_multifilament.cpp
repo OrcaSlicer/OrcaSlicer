@@ -30,6 +30,7 @@
 #include "libslic3r/PrintBase.hpp"
 #include "libslic3r/CustomGCode.hpp"
 #include "libslic3r/Layer.hpp"
+#include "libslic3r/MachineTopology.hpp"
 #include "libslic3r/libslic3r.h"
 #include <initializer_list>
 #include <limits>
@@ -2737,6 +2738,33 @@ bool has_slot_tool_warning(const std::vector<StringObjectException> &warnings, c
 
 } // namespace
 
+
+TEST_CASE("A printer agent's report reaches the topology on the next apply", "[MultiFilament]")
+{
+    DynamicPrintConfig config = slot_tool_warning_config(/*tools=*/2, /*filaments=*/2);
+    config.set_deserialize_strict("extruder_ams_count", "4#1;");
+    Print print;
+    Model model;
+    init_print(std::vector<TriangleMesh>{ cube(20) }, print, model, config);
+    CHECK(print.topology()->own_lanes(0) == 4);
+    CHECK_FALSE(print.takes_filament_mapping());
+
+    // One four-lane unit on the second tool, from a printer that takes a filament_mapping.
+    ReportedCapabilities reported;
+    reported.material_units.push_back({4, {1}, {}});
+    reported.takes_filament_mapping = true;
+    print.set_reported_capabilities(reported);
+    CHECK_FALSE(print.takes_filament_mapping());
+    print.apply(model, print.full_print_config());
+    CHECK(print.topology()->own_lanes(0) == 0);
+    CHECK(print.topology()->own_lanes(1) == 4);
+    CHECK(print.takes_filament_mapping());
+
+    // Without a report the printer is described from its settings again.
+    print.set_reported_capabilities(std::nullopt);
+    print.apply(model, print.full_print_config());
+    CHECK(print.topology()->own_lanes(0) == 4);
+}
 TEST_CASE("Print::validate warns when used filament slots exceed the configured tool count", "[MultiFilament]")
 {
     SECTION("an assigned slot past the tool count warns") {

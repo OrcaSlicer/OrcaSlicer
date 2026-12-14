@@ -19,6 +19,7 @@
 #include "Flow.hpp"
 #include "Point.hpp"
 #include "PrintConfig.hpp"
+#include "MachineTopology.hpp"
 #include "Slicing.hpp"
 #include "TriangleMesh.hpp"
 #include "TriangleMeshSlicer.hpp"
@@ -40,6 +41,7 @@
 #include <cmath>
 #include <algorithm>
 #include <functional>
+#include <atomic>
 #include <memory>
 #include <map>
 #include <math.h>
@@ -1382,6 +1384,18 @@ public:
     bool &is_BBL_printer() { return m_isBBLPrinter; }
     const bool is_BBL_printer() const { return m_isBBLPrinter; }
     WipeTowerType wipe_tower_type() const { return is_BBL_printer() ? WipeTowerType::Type1 : m_config.wipe_tower_type.value; }
+    // The printer's multi-material hardware, built by apply() from the config and the reported capabilities. A reader
+    // keeps the pointer while it reads, because apply() swaps in a new topology when the hardware changes.
+    std::shared_ptr<const MachineTopology> topology() const { return std::atomic_load(&m_topology); }
+    // What a printer agent reports before slicing, or std::nullopt when nothing reports, as offline. Like
+    // set_extruder_filament_info(), the next apply() installs it.
+    void set_reported_capabilities(std::optional<ReportedCapabilities> reported)
+    {
+        m_pending_reported_capabilities = std::move(reported);
+        m_reported_capabilities_pending = true;
+    }
+    // Whether the printer reports that it takes a filament_mapping when a print starts.
+    bool takes_filament_mapping() const { return m_takes_filament_mapping.load(); }
     CalibMode& calib_mode() { return m_calib_params.mode; }
     const CalibMode calib_mode() const { return m_calib_params.mode; }
     void set_calib_params(const Calib_Params& params);
@@ -1574,6 +1588,14 @@ private:
     // Payload handed to set_extruder_filament_info(), installed by Print::apply(). See the setter.
     std::vector<std::vector<DynamicPrintConfig>> m_pending_extruder_filament_info;
     bool                                       m_extruder_filament_info_pending { false };
+    std::shared_ptr<const MachineTopology>     m_topology { std::make_shared<const MachineTopology>() };
+    // Read and written by apply() only; the slicing reads the two flags after it.
+    std::optional<ReportedCapabilities>        m_reported_capabilities;
+    std::atomic<bool>                          m_reports_capabilities { false };
+    std::atomic<bool>                          m_takes_filament_mapping { false };
+    // Payload handed to set_reported_capabilities(), installed by Print::apply().
+    std::optional<ReportedCapabilities>        m_pending_reported_capabilities;
+    bool                                       m_reported_capabilities_pending { false };
 
     // Logical (extruder, nozzle) grouping result, set by ToolOrdering during reorder.
     std::shared_ptr<MultiNozzleUtils::NozzleGroupResultBase> m_nozzle_group_result;

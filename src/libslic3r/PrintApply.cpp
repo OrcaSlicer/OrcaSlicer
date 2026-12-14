@@ -9,6 +9,7 @@
 #include "Print.hpp"
 #include "BeltTransform.hpp"
 #include "FilamentMixer.hpp"
+#include "MachineTopology.hpp"
 #include "Slicing.hpp"
 #include "libslic3r.h"
 #include "PrintConfig.hpp"
@@ -18,6 +19,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <boost/log/trivial.hpp>
 #include <boost/format.hpp>
 #include <cassert>
@@ -1686,13 +1688,23 @@ Print::ApplyStatus Print::apply(const Model &model, DynamicPrintConfig new_full_
     // Grab the lock for the Print / PrintObject milestones.
 	std::scoped_lock<std::mutex> lock(this->state_mutex());
 
-    // The device-owned AMS inventory and filament switcher state feed filament grouping, so a change
-    // to either invalidates the grouping steps.
+    // The device-owned AMS inventory, filament switcher state and reported capabilities feed filament
+    // grouping, so a change to any of them invalidates the grouping steps.
     bool device_state_changed = std::find(full_config_diff.begin(), full_config_diff.end(), "has_filament_switcher") != full_config_diff.end();
     if (m_extruder_filament_info_pending) {
         device_state_changed |= FilamentGroupUtils::machine_filaments_changed(m_extruder_filament_info, m_pending_extruder_filament_info);
         m_extruder_filament_info = std::move(m_pending_extruder_filament_info);
         m_extruder_filament_info_pending = false;
+    }
+    if (m_reported_capabilities_pending) {
+        if (!(m_reported_capabilities == m_pending_reported_capabilities)) {
+            device_state_changed = true;
+            const bool takes = m_pending_reported_capabilities && m_pending_reported_capabilities->takes_filament_mapping;
+            m_reported_capabilities = std::move(m_pending_reported_capabilities);
+            m_reports_capabilities  = m_reported_capabilities.has_value();
+            m_takes_filament_mapping = takes;
+        }
+        m_reported_capabilities_pending = false;
     }
     if (device_state_changed) {
         // Both steps are attempted on purpose, and the status escalates only when one was actually
@@ -1753,6 +1765,15 @@ Print::ApplyStatus Print::apply(const Model &model, DynamicPrintConfig new_full_
         m_config.apply_only(new_full_config, print_diff, true);
         m_config.apply(filament_overrides);
     }
+
+    // Slicing reads the hardware from the topology, so it is built from the config apply has just installed. A slice
+    // that nothing here invalidated may still be reading the old one, so a changed topology is swapped in whole.
+    // The GUI sets has_filament_switcher in the project config, which the static PrintConfig lacks.
+    const auto *switcher = m_full_print_config.option<ConfigOptionBool>("has_filament_switcher");
+    auto topology = std::make_shared<const MachineTopology>(
+        describe_topology(m_config, switcher != nullptr && switcher->value, m_reported_capabilities ? &*m_reported_capabilities : nullptr));
+    if (!(*topology == *this->topology()))
+        std::atomic_store(&m_topology, std::shared_ptr<const MachineTopology>(std::move(topology)));
 
     ModelObjectStatusDB model_object_status_db;
 

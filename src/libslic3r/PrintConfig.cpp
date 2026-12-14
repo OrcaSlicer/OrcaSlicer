@@ -46,6 +46,7 @@
 #include <boost/log/trivial.hpp>
 #include <boost/thread.hpp>
 #include <float.h>
+#include <exception>
 #include <string>
 #include <vector>
 #include <utility>
@@ -902,8 +903,13 @@ std::vector<std::map<int, int>> get_extruder_ams_count(const std::vector<std::st
         for (const std::string& ams_info : ams_infos) {
             std::vector<std::string> numbers;
             boost::algorithm::split(numbers, ams_info, boost::algorithm::is_any_of("#"));
-            assert(numbers.size() == 2);
-            ams_count_info.insert(std::make_pair(stoi(numbers[0]), stoi(numbers[1])));
+            // Every Print::apply() reads this, so a malformed entry is skipped.
+            if (numbers.size() != 2)
+                continue;
+            try {
+                ams_count_info.insert(std::make_pair(std::stoi(numbers[0]), std::stoi(numbers[1])));
+            } catch (const std::exception &) {
+            }
         }
         extruder_ams_counts.emplace_back(ams_count_info);
     }
