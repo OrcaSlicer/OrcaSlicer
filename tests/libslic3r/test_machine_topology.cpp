@@ -298,3 +298,27 @@ TEST_CASE("A picked diameter replaces the tool's and takes the flow type of a no
     CHECK(picked.flow_type == nvtHighFlow);
     CHECK_THAT(filament_nozzle(t, {1}, true, 1).diameter, Catch::Matchers::WithinAbs(0.4, 1e-9));
 }
+
+TEST_CASE("A reporting printer's tool holds the lanes that reach it and its external spool", "[MachineTopology]")
+{
+    ReportedCapabilities reported;
+    reported.material_units.push_back({6, {0, 1, 2, 3}, {0, 0, 1, 1, 2, 3}});
+    const MachineTopology t = describe_topology(u1_config(), false, &reported);
+
+    CHECK(reported_tool_capacities(t) == std::vector<int>{3, 3, 2, 2});
+}
+
+TEST_CASE("A lane-to-toolhead list such as 1,1,2,3,4 is one unit with a feed per lane", "[MachineTopology]")
+{
+    // Lanes 1 and 2 feed toolhead 1, and lanes 3 to 5 feed toolheads 2 to 4.
+    ReportedCapabilities reported;
+    reported.material_units.push_back({5, {0, 1, 2, 3}, {0, 0, 1, 2, 3}});
+    reported.takes_filament_mapping = true;
+    const MachineTopology t = describe_topology(u1_config(), false, &reported);
+
+    CHECK(t.own_lanes(0) == 2);
+    for (int toolhead = 1; toolhead < 4; ++toolhead)
+        CHECK(t.own_lanes(toolhead) == 1);
+    CHECK(filament_map_assigns_tools(t, false, reported.takes_filament_mapping));
+    CHECK(reported_tool_capacities(t) == std::vector<int>{3, 2, 2, 2});
+}

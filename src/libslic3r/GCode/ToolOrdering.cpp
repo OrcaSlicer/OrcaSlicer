@@ -1645,7 +1645,8 @@ static FilamentGroupContext build_filament_group_context(
     bool ignore_ext_filament = false;
     // The GUI sets has_filament_switcher in the project config, which the static PrintConfig lacks.
     const bool has_filament_switcher = cfg_bool(print->full_print_config(), "has_filament_switcher", false);
-    std::vector<int> group_size = bambu_tool_capacities(topology, has_filament_switcher, int(filament_nums));
+    std::vector<int> group_size = print->reports_capabilities() ? reported_tool_capacities(topology) :
+                                                                  bambu_tool_capacities(topology, has_filament_switcher, int(filament_nums));
 
     std::vector<bool> prefer_non_model_filament(extruder_nums, false);
     for (size_t idx = 0; idx < extruder_nums; ++idx)

@@ -311,6 +311,45 @@ TEST_CASE("Multi-material G-code matches the baseline from another build", "[.][
     CHECK(same);
 }
 
+namespace {
+
+// A Snapmaker U1 whose agent reports a six-lane Box Turtle, two lanes on each of the first two toolheads and one on each
+// of the others, and that it takes a filament_mapping.
+ReportedCapabilities u1_lanes_report(bool takes_filament_mapping)
+{
+    ReportedCapabilities reported;
+    reported.material_units.push_back({6, {0, 1, 2, 3}, {0, 0, 1, 1, 2, 3}});
+    reported.takes_filament_mapping = takes_filament_mapping;
+    return reported;
+}
+
+} // namespace
+
+TEST_CASE("A toolchanger that takes a filament map groups its filaments within each toolhead's lanes", "[FilamentGrouping]")
+{
+    if (!boost::filesystem::exists(std::string(PROFILES_DIR)))
+        SKIP("shipped profiles not present: " << PROFILES_DIR);
+    const GroupingFixture       fixture{"u1_lanes", "Snapmaker", "Snapmaker U1 (0.4 nozzle)", 6, 6, {{"filament_map_mode", "Auto For Flush"}}, {}, false};
+    const ReportedCapabilities reported = u1_lanes_report(true);
+    Print print;
+    slice_fixture(fixture, print, &reported);
+
+    // Each toolhead holds its lanes and its external spool.
+    const std::vector<int> capacity = {3, 3, 2, 2};
+    const std::vector<int> map      = print.get_filament_maps();
+    REQUIRE(map.size() == 6);
+    std::vector<int> per_toolhead(4, 0);
+    for (int toolhead : map) {
+        REQUIRE(toolhead >= 1);
+        REQUIRE(toolhead <= 4);
+        ++per_toolhead[size_t(toolhead - 1)];
+    }
+    for (size_t toolhead = 0; toolhead < 4; ++toolhead) {
+        CAPTURE(toolhead);
+        CHECK(per_toolhead[toolhead] <= capacity[toolhead]);
+    }
+}
+
 TEST_CASE("An IDEX printer that takes a filament map prints each filament with its mapped head's nozzle", "[FilamentGrouping]")
 {
     if (!boost::filesystem::exists(std::string(PROFILES_DIR)))

@@ -95,6 +95,14 @@ namespace FilamentGroupUtils
         return capacities;
     }
 
+    std::vector<int> reported_tool_capacities(const MachineTopology& topology)
+    {
+        std::vector<int> capacities(std::max<size_t>(topology.tools.size(), 2), 1);
+        for (size_t idx = 0; idx < topology.tools.size(); ++idx)
+            capacities[idx] = topology.lanes_reaching(int(idx)) + 1;
+        return capacities;
+    }
+
     std::vector<int> nozzle_capacities(const MachineTopology& topology, const std::vector<int>& tool_capacities)
     {
         const auto& nozzles = topology.nozzles;

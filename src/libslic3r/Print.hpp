@@ -1394,6 +1394,8 @@ public:
         m_pending_reported_capabilities = std::move(reported);
         m_reported_capabilities_pending = true;
     }
+    // Whether a printer agent reported the printer's capabilities.
+    bool reports_capabilities() const { return m_reports_capabilities.load(); }
     // Whether the printer reports that it takes a filament_mapping when a print starts.
     bool takes_filament_mapping() const { return m_takes_filament_mapping.load(); }
     // Whether filament_map says which extruder prints each filament; if not, filament n prints on extruder n.

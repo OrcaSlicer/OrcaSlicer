@@ -86,6 +86,10 @@ namespace Slic3r
         // every filament while the filament switcher is on.
         std::vector<int> bambu_tool_capacities(const MachineTopology& topology, bool has_filament_switcher, int filament_count);
 
+        // How many filaments each tool holds on a printer that reports its capabilities, one entry per tool and at
+        // least two. A tool holds the lanes that reach it and its external spool, which OPCP lists on every tool.
+        std::vector<int> reported_tool_capacities(const MachineTopology& topology);
+
         // How many filaments each of the topology's nozzles holds, or nothing when no nozzle keeps its own filament.
         // The nozzle a tool feeds holds the lanes that reach the tool and the external spool, any other nozzle that
         // keeps its own filament one, and a nozzle that shares its tool's filament the tool's capacity.
