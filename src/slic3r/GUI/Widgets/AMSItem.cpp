@@ -1872,10 +1872,17 @@ wxString slot_automation_name(MachineObject* printer, const std::string& ams_id,
             return tools > 1 ? wxString::Format("Ext T%d", VIRTUAL_TRAY_MAIN_ID - aid) : wxString("Ext");
         return printer->GetFilaSystem()->GetSlotLabelByPosition(aid, tid);
     }
-    if (aid == VIRTUAL_TRAY_MAIN_ID || aid == VIRTUAL_TRAY_DEPUTY_ID) {
+    // A spool holder is one the app knows by Bambu's fixed 255/254 pair, or one the printer lists as
+    // an external spool: a generic printer reports the holders it has, so a preset/device
+    // extruder-count mismatch cannot misclassify one. Everything else is an AMS lane.
+    if (devPrinterUtil::IsVirtualSlot(aid) || (printer && printer->get_external_virtual_tray(ams_id) != nullptr)) {
         if (tools < 2)
             return "Ext";
-        return aid == VIRTUAL_TRAY_MAIN_ID ? "Ext-R" : "Ext-L";
+        if (aid == VIRTUAL_TRAY_MAIN_ID)
+            return "Ext-R";
+        if (aid == VIRTUAL_TRAY_DEPUTY_ID)
+            return "Ext-L";
+        return wxString::Format("Ext T%d", VIRTUAL_TRAY_MAIN_ID - aid);
     }
     return wxGetApp().transition_tridid(aid * 4 + tid);
 }

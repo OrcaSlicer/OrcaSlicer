@@ -894,8 +894,8 @@ private:
 // The names automation finds the Device tab's slots and units by, given to their windows as name and
 // label: the labels the tab draws, never translated.
 // A slot as the tab labels it under the slot (A1, past four lanes A5), and a spool holder "Ext": with
-// several tools an OPCP holder's tool ("Ext T1"), Bambu's two holders as the mapping popup names them
-// ("Ext-L", "Ext-R").
+// several tools an OPCP holder's tool ("Ext T1"), a generic printer's holders past Bambu's pair by that
+// same numbering ("Ext T2"), and Bambu's two holders as the mapping popup names them ("Ext-L", "Ext-R").
 wxString slot_automation_name(MachineObject* printer, const std::string& ams_id, const std::string& slot_id);
 // Gives `window`, which shows that slot, the slot's automation name: the Device tab's slots and the
 // print dialog's slot picker, so a slot is picked by the same name in both.

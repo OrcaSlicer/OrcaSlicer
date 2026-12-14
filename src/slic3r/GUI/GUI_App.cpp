@@ -5647,23 +5647,25 @@ wxString GUI_App::transition_tridid(int trid_id) const
         return _L("Ext");
     }
 
-    wxString maping_dict[] = { "A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M", "N", "O", "P", "Q", "R", "S", "T", "U", "V", "W", "X", "Y", "Z" };
-
+    // A tray id is ams_id * 4 + slot, and is named after the unit's place in the alphabet, A..Z,
+    // with the slot's digit 1..4 after it: unit 0 slot 0 is A1, unit 4 slot 2 is E3.
     if (trid_id >= 128 * 4) {
-        trid_id -= 128 * 4;
-        int id_index = trid_id / 4;
-        return wxString::Format("%s", maping_dict[id_index]);
+        // Units from 128 up arrive shifted by 128 * 4 and are named by the unit letter alone.
+        // Beyond the 26th unit there is no letter; a generic printer's spool holders (252, 253, ...)
+        // land here and are named by their id instead.
+        const int unit = trid_id / 4 - 128;
+        if (unit >= 26)
+            return wxString::Format("%d", trid_id);
+        return wxString::Format("%c", char('A' + unit));
     }
-    else if (trid_id >= 0x80 && trid_id <= 0x87) { // n3s
-        const char base = 'A' + (trid_id - 128);
-        wxString prefix("HT-");
-        prefix.append(base);
-        return prefix;
+    else if (trid_id >= 0x80 && trid_id <= 0x87) { // n3s, passed as the unit id itself
+        wxString label("HT-");
+        label.append(char('A' + trid_id - 0x80));
+        return label;
     }
     else {
-        int id_index = std::clamp((int)ceil(trid_id / 4), 0, 25);
-        int id_suffix = trid_id % 4 + 1;
-        return wxString::Format("%s%d", maping_dict[id_index], id_suffix);
+        const int unit = std::clamp(trid_id / 4, 0, 25);
+        return wxString::Format("%c%d", char('A' + unit), trid_id % 4 + 1);
     }
 }
 
