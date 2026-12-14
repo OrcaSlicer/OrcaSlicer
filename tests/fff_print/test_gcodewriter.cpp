@@ -375,6 +375,52 @@ SCENARIO("z_hop lifts the nozzle when a lift is requested", "[GCodeWriter]") {
     }
 }
 
+TEST_CASE("Extra length on restart is primed only after a retraction", "[GCodeWriter][Regression]")
+{
+    const bool shared_extruder = GENERATE(false, true);
+    INFO("single_extruder_multi_material: " << shared_extruder);
+    GCodeWriter writer;
+    writer.config.single_extruder_multi_material.value = shared_extruder;
+    writer.config.use_relative_e_distances.value       = true;
+    writer.config.retract_restart_extra.values         = {2.};
+    writer.config.retract_before_wipe.values           = {0.};
+    writer.set_extruders(std::vector<unsigned int>{0});
+    writer.set_extruder(0);
+
+    SECTION("a zero retraction length retracts nothing, so nothing is primed") {
+        writer.config.retraction_length.values = {0.};
+        CHECK(writer.retract().empty());
+        CHECK(writer.unretract().empty());
+    }
+    SECTION("a retraction a wipe already finished still primes the extra length") {
+        writer.config.retraction_length.values = {0.8};
+        // The wipe retracts the whole length, so the retraction after it has nothing left to retract.
+        CHECK_FALSE(writer.retract(true, 0.8).empty());
+        CHECK(writer.retract().empty());
+        const std::string gcode = writer.unretract();
+        const size_t      e     = gcode.find(" E");
+        REQUIRE(e != std::string::npos);
+        CHECK_THAT(std::stod(gcode.substr(e + 2)), Catch::Matchers::WithinAbs(0.8 + 2., 1e-6));
+    }
+    SECTION("a zero toolchange retraction length primes no toolchange extra length") {
+        writer.config.retract_length_toolchange.values        = {0.};
+        writer.config.retract_restart_extra_toolchange.values = {0.5};
+        CHECK(writer.retract_for_toolchange().empty());
+        CHECK(writer.unretract().empty());
+    }
+    SECTION("a zero-length retraction after a toolchange keeps the toolchange extra length") {
+        writer.config.retraction_length.values                = {0.};
+        writer.config.retract_length_toolchange.values        = {1.};
+        writer.config.retract_restart_extra_toolchange.values = {0.5};
+        CHECK_FALSE(writer.retract_for_toolchange().empty());
+        CHECK(writer.retract().empty());
+        const std::string gcode = writer.unretract();
+        const size_t      e     = gcode.find(" E");
+        REQUIRE(e != std::string::npos);
+        CHECK_THAT(std::stod(gcode.substr(e + 2)), Catch::Matchers::WithinAbs(1. + 0.5, 1e-6));
+    }
+}
+
 SCENARIO("Origin manipulation", "[GCodeWriter]") {
 	Slic3r::GCode gcodegen;
 	WHEN("set_origin to (10,0)") {
