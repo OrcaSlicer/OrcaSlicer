@@ -1,7 +1,7 @@
 {
 	"type": "filament",
 	"name": "Generic PVA @Prusa MINIIS",
-	"renamed_from": "Prusa Generic PVA @MINIIS;Prusa Generic PVA MINIIS",
+	"renamed_from": "Prusa Generic PVA @MINIIS;Prusa Generic PVA MINIIS;Generic PVA @Prusa MINIIS 0.25;Prusa Generic PVA @MINIIS 0.25;Prusa Generic PVA MINIIS 0.25;Generic PVA @Prusa MINIIS 0.6;Prusa Generic PVA @MINIIS 0.6;Prusa Generic PVA MINIIS 0.6;Generic PVA @Prusa MINIIS 0.8;Prusa Generic PVA @MINIIS 0.8;Prusa Generic PVA MINIIS 0.8",
 	"inherits": "Generic PVA @Prusa base",
 	"from": "system",
 	"setting_id": "XfJmxNhCJiWTWB9i",
@@ -22,9 +22,21 @@
 		"1"
 	],
 	"pressure_advance": [
-		"0.19"
+		"0.55",
+		"0.19",
+		"0.1",
+		"0.07"
 	],
 	"compatible_printers": [
-		"Prusa MINIIS 0.4 nozzle"
+		"Prusa MINIIS 0.25 nozzle",
+		"Prusa MINIIS 0.4 nozzle",
+		"Prusa MINIIS 0.6 nozzle",
+		"Prusa MINIIS 0.8 nozzle"
+	],
+	"filament_nozzle_variant": [
+		"0.25",
+		"0.4",
+		"0.6",
+		"0.8"
 	]
 }

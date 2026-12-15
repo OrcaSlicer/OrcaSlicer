@@ -1,7 +1,7 @@
 {
 	"type": "filament",
 	"name": "Generic PLA @Prusa MK3.5",
-	"renamed_from": "Prusa Generic PLA @MK3.5;Prusa Generic PLA MK3.5",
+	"renamed_from": "Prusa Generic PLA @MK3.5;Prusa Generic PLA MK3.5;Generic PLA @Prusa MK3.5 0.25;Prusa Generic PLA @MK3.5 0.25;Prusa Generic PLA MK3.5 0.25",
 	"inherits": "fdm_filament_pla",
 	"from": "system",
 	"setting_id": "5tDjTVPzE0lIEReK",
@@ -20,9 +20,15 @@
 		"1"
 	],
 	"pressure_advance": [
+		"0.12",
 		"0.035"
 	],
 	"compatible_printers": [
+		"Prusa MK3.5 0.25 nozzle",
 		"Prusa MK3.5 0.4 nozzle"
+	],
+	"filament_nozzle_variant": [
+		"0.25",
+		"0.4"
 	]
 }
