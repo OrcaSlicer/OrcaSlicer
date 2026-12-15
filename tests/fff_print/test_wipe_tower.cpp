@@ -1545,19 +1545,23 @@ static void init_printer_timelapse(const DynamicPrintConfig &config, unsigned in
 }
 
 // What a G-code does around its Timelapse G-code: the frame macro's line, whether the layer extruded
-// before it, and the run of extrusions after it, up to the first travel or retraction.
+// before it, where each travel after it ends until the first extrusion, and the run of extrusions from
+// there, up to the first travel or retraction.
 struct TimelapseFrame
 {
-    std::string  line;
-    bool         extruded_before = false;
-    bool         in_tower        = false; // the run is the tower's
-    BoundingBoxf box;
-    Vec2d        start, end;
-    size_t       run_moves = 0, layer_tower_moves = 0;
+    std::string        line;
+    bool               extruded_before = false;
+    std::vector<Vec2d> approach;
+    bool               in_tower = false; // the run is the tower's
+    BoundingBoxf       box;
+    Vec2d              start, end;
+    double             start_z   = 0.;
+    size_t             run_moves = 0, layer_tower_moves = 0;
 };
 struct TimelapseLayers
 {
-    size_t                      layers = 0, layers_with_one_frame = 0, tower_moves = 0;
+    size_t                      layers = 0, layers_with_one_frame = 0;
+    BoundingBoxf                tower; // where the tower extrudes
     std::vector<TimelapseFrame> frames;
 };
 
@@ -1595,6 +1599,7 @@ static TimelapseLayers timelapse_layers(const std::string &gcode, const Print &p
                 TimelapseFrame &frame = result.frames.back();
                 frame.in_tower        = in_tower;
                 frame.start           = Vec2d(self.x(), self.y());
+                frame.start_z         = self.z();
                 frame.box.merge(frame.start);
                 awaiting_run = false;
                 in_run       = true;
@@ -1605,12 +1610,14 @@ static TimelapseLayers timelapse_layers(const std::string &gcode, const Print &p
                 ++result.frames.back().run_moves;
             }
             if (in_tower) {
-                ++result.tower_moves;
+                result.tower.merge(to);
                 if (! result.frames.empty())
                     ++result.frames.back().layer_tower_moves;
             }
         } else if (in_run && (line.has_x() || line.has_y() || line.retracting(self))) {
             in_run = false;
+        } else if (awaiting_run && (line.has_x() || line.has_y())) {
+            result.frames.back().approach.emplace_back(line.new_X(self), line.new_Y(self));
         }
     });
     if (frames_in_layer == 1)
@@ -1700,10 +1707,51 @@ TEST_CASE("Traditional timelapse takes a frame each layer on the Type 2 tower", 
     CHECK(tl.layers_with_one_frame == tl.layers);
     for (const TimelapseFrame &frame : tl.frames)
         CHECK(frame.line == "TAKE_TIMELAPSE_FRAME MODE=0");
-    if (filaments == 1)
-        CHECK(tl.tower_moves == 0);
-    else
-        CHECK(tl.tower_moves > 0);
+    CHECK(tl.tower.defined == (filaments == 2));
+}
+
+TEST_CASE("Smooth timelapse travels to the tower from where a parking Timelapse G-code leaves the head", "[WipeTower]")
+{
+    // A printer's Timelapse G-code may park the head for the frame, 5 mm up in a corner, and leave it there.
+    // The travel to the tower must start from that corner: no spiral lift drawn around the spot the head left
+    // for the frame, and no route around the tower worked out from that spot. The travel lifts not at all,
+    // with a spiral the retraction before the tower asks for, or with one the retraction at the layer change
+    // asked for before the frame.
+    const char *tower_type = GENERATE("type1", "type2");
+    const int   lift       = GENERATE(0, 1, 2);
+    CAPTURE(tower_type, lift);
+    DynamicPrintConfig config = printer_timelapse_config(1, "1", tower_type);
+    config.set_deserialize_strict({ { "time_lapse_gcode", "G1 Z{layer_z + 5} F600\nG1 X5 Y195 F12000\nTAKE_TIMELAPSE_FRAME MODE={timelapse_type}" },
+                                    { "z_hop", lift == 0 ? "0" : "0.4" },
+                                    { "z_hop_types", "Spiral Lift" },
+                                    { "retract_when_changing_layer", lift == 2 ? "1" : "0" },
+                                    { "prime_tower_skip_points", "1" } });
+    Print print;
+    Model model;
+    init_printer_timelapse(config, 1, print, model);
+    // In the middle of the bed, away from the tower, where a spiral lift around the cube fits on the bed.
+    for (ModelInstance *instance : model.objects.front()->instances)
+        instance->set_offset(Vec3d(100., 100., instance->get_offset().z()));
+    print.apply(model, config);
+    const TimelapseLayers tl = timelapse_layers(gcode(print), print);
+
+    // The tower's footprint, first-layer brim included.
+    REQUIRE(tl.tower.defined);
+    BoundingBoxf tower = tl.tower;
+    tower.offset(0.5);
+
+    // 50 layers of 0.2 mm, each frame followed by the tower's wall at the layer's height.
+    REQUIRE(tl.frames.size() == 50);
+    for (size_t i = 0; i < tl.frames.size(); ++i) {
+        const TimelapseFrame &frame = tl.frames[i];
+        CAPTURE(i);
+        CHECK(frame.in_tower);
+        CHECK_THAT(frame.start_z, Catch::Matchers::WithinAbs(0.2 * double(i + 1), 1e-3));
+        for (const Vec2d &to : frame.approach) {
+            CAPTURE(to.x(), to.y());
+            CHECK(tower.contains(to));
+        }
+    }
 }
 
 TEST_CASE("The travel to the Type 1 tower keeps the axis the filament change G-code does not move", "[WipeTower][Regression]")

@@ -6858,6 +6858,12 @@ LayerResult GCode::process_layer(
         gcode += this->placeholder_parser_process("time_lapse_gcode",
              print.config().time_lapse_gcode.value, m_writer.filament()->id(), &config)
              + "\n";
+        // A smooth timelapse frame takes the head out of the camera's view, and the Timelapse G-code may leave it
+        // there: the next travel starts from wherever the head is, as after a tool change.
+        if (m_config.timelapse_type == TimelapseType::tlSmooth) {
+            m_writer.set_current_position_clear(false);
+            m_last_pos_defined = false;
+        }
     }
 
     if (!m_config.layer_change_gcode.value.empty())
