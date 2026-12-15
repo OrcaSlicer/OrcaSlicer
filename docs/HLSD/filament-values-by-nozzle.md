@@ -65,9 +65,14 @@ value per variant.
 Before the variant code picks each filament's variant, `collapse_nozzle_values()` replaces each variant's values with
 its value at the diameter of the nozzle it prints with, and the lists with 0. This happens wherever the variants are
 resolved: `Print::apply()`, the filament map write-back after pre-slicing (`Print::update_filament_maps_to_config()`),
-the dynamic nozzle map (`Print::update_to_config_by_nozzle_group_result()`), `PresetBundle::full_config()` with its
-extruders applied, and the CLI before it replaces filament slots. The nozzle is the extruder of the filament's use of
-that variant, or else of the filament in `filament_map`.
+the dynamic nozzle map (`Print::update_to_config_by_nozzle_group_result()`), and `PresetBundle::full_config()` with
+its extruders applied. The nozzle is the extruder of the filament's use of that variant, or else of the filament in
+`filament_map`.
+
+The CLI fills a project's filament slots before any plate is sliced, one value per variant. It sets each filament's
+values per diameter aside first (`split_nozzle_values()`) and joins them again after that (`join_nozzle_values()`), so
+`Print::apply()` resolves them at the nozzles the filaments are assigned to, as it does for the app, and an exported
+project keeps them.
 
 From there on the config holds one value per variant, so everything downstream reads the two settings as before: the
 speed limits, cooling, the wipe tower, the pressure advance commands, the adaptive pressure advance fallback and
@@ -116,3 +121,4 @@ and the two settings are per variant too.
 - `tests/libslic3r/test_preset_bundle_loading.cpp`: the values through preset inheritance and a project split.
 - `tests/fff_print/test_multifilament.cpp`: the pressure advance commands and placeholders of a filament at several
   nozzle diameters, and of filaments on a two-extruder printer with a 0.4 mm Standard and a 0.6 mm High Flow nozzle.
+- `tests/cli/test_cli_nozzle_diameter_values.sh`: a filament loaded by the CLI on two nozzle diameters.

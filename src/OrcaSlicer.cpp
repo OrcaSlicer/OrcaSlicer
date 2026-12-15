@@ -3620,18 +3620,23 @@ int CLI::run(int argc, char **argv)
     //set the filament settings into print config
     if ((load_filament_count > 0) || (up_config_to_date) || !load_filaments_config.empty())
     {
-        // Orca: the slots below are replaced one value per filament variant, so the values per nozzle diameter of the
-        // project and of each loaded filament become those at the nozzle the filament prints with first.
+        // Orca: the slots below are replaced one value per filament variant. The values per nozzle diameter of the
+        // project and of each loaded filament are set aside and joined again after that: which nozzle a filament
+        // prints with is only known when its plate is sliced.
+        const std::vector<DynamicPrintConfig> project_nozzle_values = split_nozzle_values(m_print_config, filament_count);
+        std::vector<DynamicPrintConfig>       loaded_nozzle_values(load_filaments_config.size()), nozzle_values(filament_count);
+        for (int index = 0; index < filament_count; ++index)
+            if (nozzle_variant_count(project_nozzle_values[index]) > 1)
+                nozzle_values[index] = project_nozzle_values[index];
+        std::vector<std::string> nozzle_value_keys = filament_nozzle_value_keys();
+        nozzle_value_keys.emplace_back("filament_nozzle_variant");
         collapse_print_nozzle_values(m_print_config);
-        if (const auto *nozzle_diameter = m_print_config.option<ConfigOptionFloats>("nozzle_diameter")) {
-            const auto *filament_map = m_print_config.option<ConfigOptionInts>("filament_map");
+        if (const auto *nozzle_diameter = m_print_config.option<ConfigOptionFloats>("nozzle_diameter"))
             for (size_t index = 0; index < load_filaments_config.size(); ++index) {
-                const int slot = load_filaments_index[index] - 1;
-                const int map  = filament_map != nullptr && slot >= 0 && size_t(slot) < filament_map->size() ? filament_map->values[size_t(slot)] : 1;
-                collapse_nozzle_values(load_filaments_config[index],
-                                       variant_nozzle_diameters(load_filaments_config[index], nozzle_diameter->values, {map}));
+                DynamicPrintConfig &config = load_filaments_config[index];
+                loaded_nozzle_values[index].apply_only(config, nozzle_value_keys, true);
+                collapse_nozzle_values(config, variant_nozzle_diameters(config, nozzle_diameter->values, {1}));
             }
-        }
         //std::vector<int> filament_variant_count(filament_count, 1);
         std::vector<int> old_start_indice(filament_count, 0);
         std::vector<int> old_variant_counts(filament_count, 1), new_variant_counts;
@@ -3740,6 +3745,18 @@ int CLI::run(int argc, char **argv)
                     Slic3r::unescape_strings_cstyle(diff_settings, different_keys);
                 }
             }
+
+            // As in the app, a project that keeps one of these settings keeps them all when either side lists diameters.
+            const bool keep_nozzle_values = !loaded && std::any_of(different_keys.begin(), different_keys.end(), [&nozzle_value_keys](const std::string &key) {
+                return std::find(nozzle_value_keys.begin(), nozzle_value_keys.end(), key) != nozzle_value_keys.end();
+            });
+            const DynamicPrintConfig &project_values = project_nozzle_values[filament_index - 1];
+            const bool loaded_lists  = nozzle_variant_count(loaded_nozzle_values[index]) > 1;
+            const bool project_lists = nozzle_variant_count(project_values) > 1;
+            if (keep_nozzle_values)
+                nozzle_values[filament_index - 1] = loaded_lists || project_lists ? project_values : DynamicPrintConfig();
+            else
+                nozzle_values[filament_index - 1] = loaded_lists ? loaded_nozzle_values[index] : DynamicPrintConfig();
 
             //add filament_id
             std::string& filament_id = load_filaments_id[index];
@@ -3968,6 +3985,7 @@ int CLI::run(int argc, char **argv)
                 }
             }
         }
+        join_nozzle_values(m_print_config, nozzle_values);
     }
 
     //compute the flush volume
