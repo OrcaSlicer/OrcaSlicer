@@ -2750,7 +2750,7 @@ TEST_CASE("Only Bambu's two-extruder printers regroup filaments per layer", "[Mu
     Print print;
     Model model;
     init_print(std::vector<TriangleMesh>{ cube(20) }, print, model, config);
-    print.is_BBL_printer() = bambu;
+    print.set_machine(Machine::from_bambu_flag(bambu));
 
     CHECK(print.is_dynamic_group_reorder() == bambu);
 }
@@ -2813,7 +2813,7 @@ TEST_CASE("A printer change that changes who assigns the tools slices the object
     DynamicPrintConfig config = slot_tool_warning_config(/*tools=*/2, /*filaments=*/2);
     Print print;
     Model model;
-    print.is_BBL_printer() = true;
+    print.set_machine(Machine::from_bambu_flag(true));
     init_print(std::vector<TriangleMesh>{ cube(20) }, print, model, config);
     print.process();
     REQUIRE(print.filament_map_assigns_tools());
@@ -2821,13 +2821,13 @@ TEST_CASE("A printer change that changes who assigns the tools slices the object
     print.apply(model, print.full_print_config());
     CHECK(print.objects().front()->is_step_done(posPerimeters));
 
-    print.is_BBL_printer() = false;
+    print.set_machine(Machine::from_bambu_flag(false));
     print.apply(model, print.full_print_config());
     CHECK_FALSE(print.filament_map_assigns_tools());
     CHECK_FALSE(print.objects().front()->is_step_done(posPerimeters));
 
     print.process();
-    print.is_BBL_printer() = true;
+    print.set_machine(Machine::from_bambu_flag(true));
     print.apply(model, print.full_print_config());
     CHECK_FALSE(print.objects().front()->is_step_done(posPerimeters));
 }

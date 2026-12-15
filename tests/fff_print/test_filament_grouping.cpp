@@ -6,6 +6,7 @@
 
 #include "libslic3r/Config.hpp"
 #include "libslic3r/FilamentGroup.hpp"
+#include "libslic3r/Machine.hpp"
 #include "libslic3r/MachineTopology.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/Point.hpp"
@@ -220,7 +221,7 @@ std::string slice_fixture(const GroupingFixture &fixture, Print &print, const Re
         object->ensure_on_bed();
     }
 
-    print.is_BBL_printer() = bundle.is_bbl_vendor();
+    print.set_machine(Machine::from_bambu_flag(bundle.is_bbl_vendor()));
     print.set_reported_capabilities(reported != nullptr ? std::optional<ReportedCapabilities>(*reported) : std::nullopt);
     print.set_extruder_filament_info(loaded);
     print.apply(model, config);
