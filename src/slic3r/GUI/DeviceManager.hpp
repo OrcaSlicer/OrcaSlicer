@@ -128,6 +128,8 @@ private:
     NetworkAgent *    m_agent{nullptr};
     DeviceManager*    m_manager{ nullptr };
     std::shared_ptr<int> m_token = std::make_shared<int>(1);
+    std::unique_ptr<wxTimer> m_version_retry_timer;
+    bool schedule_version_retry();
 
     /* properties */
     std::string dev_id;

@@ -757,6 +757,20 @@ void MachineObject::reload_printer_settings()
     parse_json("cloud", "{}");
 }
 
+bool MachineObject::schedule_version_retry()
+{
+    // Reports and this timer run on the GUI thread. Owning the timer keeps
+    // retries from outliving the machine or posting after wx has shut down.
+    if (!m_version_retry_timer) {
+        m_version_retry_timer = std::make_unique<wxTimer>();
+        m_version_retry_timer->Bind(wxEVT_TIMER, [this](wxTimerEvent&) {
+            if (wxTheApp && !GUI::wxGetApp().is_closing())
+                command_get_version(false);
+        });
+    }
+    return !m_version_retry_timer->IsRunning() && m_version_retry_timer->StartOnce(RETRY_INTERNAL);
+}
+
 MachineObject::MachineObject(DeviceManager* manager, NetworkAgent* agent, std::string name, std::string id, std::string ip)
     :dev_name(name),
     dev_id(id),
@@ -837,6 +851,8 @@ MachineObject::MachineObject(DeviceManager* manager, NetworkAgent* agent, std::s
 
 MachineObject::~MachineObject()
 {
+    m_version_retry_timer.reset();
+
     if (subtask_) {
         delete subtask_;
         subtask_ = nullptr;
@@ -3761,15 +3777,9 @@ int MachineObject::parse_json(std::string tunnel, std::string payload, bool key_
                     if (j["info"].contains("result"))
                         if (j["info"]["result"].get<std::string>() == "fail")
                             get_version_result = false;
-                    if ((!check_version_valid() && get_version_retry-- >= 0)
-                        && get_version_result) {
-                            BOOST_LOG_TRIVIAL(info) << "get_version_retry = " << get_version_retry;
-                            boost::thread retry = boost::thread([this] {
-                                boost::this_thread::sleep_for(boost::chrono::milliseconds(RETRY_INTERNAL));
-                                GUI::wxGetApp().CallAfter([this] {
-                                    this->command_get_version(false);
-                            });
-                        });
+                    if (!check_version_valid() && get_version_retry >= 0 && get_version_result && schedule_version_retry()) {
+                        --get_version_retry;
+                        BOOST_LOG_TRIVIAL(info) << "get_version_retry = " << get_version_retry;
                     }
                 }
                 std::string version = parse_version();
@@ -5633,12 +5643,9 @@ void MachineObject::parse_opcp_info(json& info)
 
             parse_version_func();
 
-            if (!check_version_valid() && get_version_retry-- >= 0) {
+            if (!check_version_valid() && get_version_retry >= 0 && schedule_version_retry()) {
+                --get_version_retry;
                 BOOST_LOG_TRIVIAL(info) << "get_version_retry = " << get_version_retry;
-                boost::thread retry = boost::thread([this] {
-                    boost::this_thread::sleep_for(boost::chrono::milliseconds(RETRY_INTERNAL));
-                    GUI::wxGetApp().CallAfter([this] { this->command_get_version(false); });
-                });
             }
         }
     } catch (...) {}
