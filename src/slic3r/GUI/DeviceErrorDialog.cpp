@@ -455,6 +455,19 @@ void DeviceErrorDialog::update_contents(const wxString& title, const wxString& t
             }
         }
 
+        // An error with no actions of its own (such as 0300-400C, the task was canceled) still gets an OK that
+        // clears it, so the dialog does not need the title bar's close button.
+        if (m_used_button.empty())
+        {
+            auto ok = m_button_list.find(OK_BUTTON);
+            if (ok != m_button_list.end())
+            {
+                m_sizer_button->Add(ok->second, 0, wxALL, FromDIP(5));
+                ok->second->Show();
+                m_used_button.insert(ok->second);
+            }
+        }
+
         // Special case, do not show close button
         if (need_remove_close_btn)
         {
