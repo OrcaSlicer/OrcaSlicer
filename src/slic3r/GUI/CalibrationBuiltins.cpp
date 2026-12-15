@@ -46,9 +46,14 @@
 #include <cstddef>
 #include <initializer_list>
 #include <iterator>
+#include <libslic3r/Config.hpp>
 #include <limits>
+#include <math.h>
 #include <memory>
+#include <slic3r/GUI/Operations/Outcome.hpp>
+#include <slic3r/GUI/CalibrationInterface.hpp>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 

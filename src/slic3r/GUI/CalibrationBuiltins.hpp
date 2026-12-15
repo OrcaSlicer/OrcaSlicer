@@ -3,6 +3,8 @@
 #include "slic3r/GUI/CalibrationInterface.hpp"
 
 #include <initializer_list>
+#include <libslic3r/calib.hpp>
+#include <slic3r/GUI/Operations/Outcome.hpp>
 #include <string>
 #include <string_view>
 #include <vector>
