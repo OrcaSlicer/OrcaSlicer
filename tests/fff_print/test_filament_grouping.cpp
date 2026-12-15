@@ -415,3 +415,28 @@ TEST_CASE("An IDEX printer that takes a filament map prints each filament with i
     slice_fixture(fixture, wired);
     CHECK(wired.filament_nozzle(1).diameter == Catch::Approx(0.4));
 }
+
+TEST_CASE("Grouping keeps each filament on a nozzle of the diameter it was sliced with", "[FilamentGrouping]")
+{
+    if (!boost::filesystem::exists(std::string(PROFILES_DIR)))
+        SKIP("shipped profiles not present: " << PROFILES_DIR);
+    // Both filaments start on head 1, and any flush between them makes splitting them over the heads cheaper.
+    auto group = [](const char *nozzle_diameter) {
+        const GroupingFixture fixture{"idex_auto", "Vivedino", "Xplorer IDEX 0.4 nozzle", 2, 4,
+                                      {{"filament_map_mode", "Auto For Flush"}, {"filament_map", "1,1"}, {"nozzle_diameter", nozzle_diameter}},
+                                      {}, false};
+        // Four lanes, two to each head.
+        ReportedCapabilities reported;
+        reported.material_units.push_back({4, {0, 1}, {0, 0, 1, 1}});
+        reported.takes_filament_mapping = true;
+        Print print;
+        slice_fixture(fixture, print, &reported);
+        return print.get_filament_maps();
+    };
+
+    // The same diameter written two ways.
+    const std::vector<int> same = group("0.40,0.4");
+    REQUIRE(same.size() == 2);
+    CHECK(same[0] != same[1]);
+    CHECK(group("0.4,0.6") == std::vector<int>{1, 1});
+}
