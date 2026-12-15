@@ -2,7 +2,8 @@
 
 #include <boost/filesystem.hpp>
 #include <boost/log/trivial.hpp>
-
+#include <boost/filesystem/path.hpp>
+#include <boost/filesystem/operations.hpp>
 #include <fstream>
 #include <string>
 
