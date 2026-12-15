@@ -1,9 +1,10 @@
 {
 	"type": "filament",
-	"name": "Artillery ABS @Artillery M1 Pro 0.2 nozzle",
+	"name": "Artillery PET @Artillery M1 Pro",
+	"renamed_from": "Artillery PET Artillery M1 Pro 0.6 nozzle;Artillery PET @Artillery M1 Pro 0.2 nozzle;Artillery PET Artillery M1 Pro 0.2 nozzle;Artillery PET @Artillery M1 Pro 0.6 nozzle;Artillery PET @Artillery M1 Pro 0.8 nozzle;Artillery PET Artillery M1 Pro 0.8 nozzle",
 	"from": "system",
-	"setting_id": "m023Z8IkkHMHxuag",
-	"filament_id": "OFgXgt98",
+	"setting_id": "UUvhG4QErmYYiIm2",
+	"filament_id": "OFb5EEM3",
 	"instantiation": "true",
 	"activate_air_filtration": [
 		"0"
@@ -24,22 +25,24 @@
 		"0"
 	],
 	"additional_cooling_fan_speed": [
-		"0"
+		"50"
 	],
 	"chamber_temperature": [
-		"50"
+		"0"
 	],
 	"close_fan_the_first_x_layers": [
 		"3"
 	],
 	"compatible_printers": [
-		"Artillery M1 Pro 0.2 nozzle"
+		"Artillery M1 Pro 0.2 nozzle",
+		"Artillery M1 Pro 0.6 nozzle",
+		"Artillery M1 Pro 0.8 nozzle"
 	],
 	"compatible_printers_condition": "",
 	"compatible_prints": [],
 	"compatible_prints_condition": "",
 	"complete_print_exhaust_fan_speed": [
-		"0"
+		"100"
 	],
 	"default_filament_colour": [
 		""
@@ -48,7 +51,7 @@
 		"0"
 	],
 	"during_print_exhaust_fan_speed": [
-		"0"
+		"100"
 	],
 	"enable_overhang_bridge_fan": [
 		"1"
@@ -63,10 +66,10 @@
 		"0"
 	],
 	"fan_cooling_layer_time": [
-		"30"
+		"5"
 	],
 	"fan_max_speed": [
-		"60"
+		"30"
 	],
 	"fan_min_speed": [
 		"10"
@@ -111,7 +114,9 @@
 		"nil"
 	],
 	"filament_max_volumetric_speed": [
-		"2"
+		"0.5",
+		"8",
+		"8"
 	],
 	"filament_minimal_purge_on_wipe_tower": [
 		"15"
@@ -162,7 +167,7 @@
 		"40"
 	],
 	"filament_settings_id": [
-		"Artillery ABS @Artillery M1 Pro 0.2 nozzle"
+		"Artillery PET @Artillery M1 Pro"
 	],
 	"filament_shrink": [
 		"100%"
@@ -180,13 +185,13 @@
 		"0"
 	],
 	"filament_start_gcode": [
-		""
+		"; filament start gcode "
 	],
 	"filament_toolchange_delay": [
 		"0"
 	],
 	"filament_type": [
-		"ABS"
+		"PET"
 	],
 	"filament_unloading_speed": [
 		"90"
@@ -222,22 +227,22 @@
 		"0"
 	],
 	"nozzle_temperature": [
-		"260"
+		"250"
 	],
 	"nozzle_temperature_initial_layer": [
-		"260"
+		"250"
 	],
 	"nozzle_temperature_range_high": [
 		"270"
 	],
 	"nozzle_temperature_range_low": [
-		"240"
+		"230"
 	],
 	"overhang_fan_speed": [
-		"80"
+		"90"
 	],
 	"overhang_fan_threshold": [
-		"25%"
+		"10%"
 	],
 	"pellet_flow_coefficient": [
 		"0.4157"
@@ -255,7 +260,7 @@
 		"1"
 	],
 	"slow_down_layer_time": [
-		"12"
+		"2"
 	],
 	"slow_down_min_speed": [
 		"10"
@@ -283,5 +288,10 @@
 	],
 	"cool_plate_temp_initial_layer": [
 		"100"
+	],
+	"filament_nozzle_variant": [
+		"0.2",
+		"0.6",
+		"0.8"
 	]
 }

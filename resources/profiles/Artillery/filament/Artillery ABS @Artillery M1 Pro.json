@@ -1,9 +1,10 @@
 {
 	"type": "filament",
-	"name": "Artillery ASA @Artillery M1 Pro 0.2 nozzle",
+	"name": "Artillery ABS @Artillery M1 Pro",
+	"renamed_from": "Artillery ABS Artillery M1 Pro 0.6 nozzle;Artillery ABS @Artillery M1 Pro 0.2 nozzle;Artillery ABS Artillery M1 Pro 0.2 nozzle;Artillery ABS @Artillery M1 Pro 0.6 nozzle;Artillery ABS @Artillery M1 Pro 0.8 nozzle;Artillery ABS Artillery M1 Pro 0.8 nozzle",
 	"from": "system",
-	"setting_id": "AE7wKVIZXHXSXzL5",
-	"filament_id": "OF5YVJXH",
+	"setting_id": "QVi4e2dtclsnR1Za",
+	"filament_id": "OFgXgt98",
 	"instantiation": "true",
 	"activate_air_filtration": [
 		"0"
@@ -33,7 +34,9 @@
 		"3"
 	],
 	"compatible_printers": [
-		"Artillery M1 Pro 0.2 nozzle"
+		"Artillery M1 Pro 0.2 nozzle",
+		"Artillery M1 Pro 0.6 nozzle",
+		"Artillery M1 Pro 0.8 nozzle"
 	],
 	"compatible_printers_condition": "",
 	"compatible_prints": [],
@@ -63,13 +66,13 @@
 		"0"
 	],
 	"fan_cooling_layer_time": [
-		"35"
+		"30"
 	],
 	"fan_max_speed": [
-		"100"
+		"60"
 	],
 	"fan_min_speed": [
-		"100"
+		"10"
 	],
 	"filament_cooling_final_speed": [
 		"3.4"
@@ -111,7 +114,9 @@
 		"nil"
 	],
 	"filament_max_volumetric_speed": [
-		"2"
+		"2",
+		"16",
+		"18"
 	],
 	"filament_minimal_purge_on_wipe_tower": [
 		"15"
@@ -162,7 +167,7 @@
 		"40"
 	],
 	"filament_settings_id": [
-		"Artillery ASA @Artillery M1 Pro 0.2 nozzle"
+		"Artillery ABS @Artillery M1 Pro"
 	],
 	"filament_shrink": [
 		"100%"
@@ -186,7 +191,7 @@
 		"0"
 	],
 	"filament_type": [
-		"ASA"
+		"ABS"
 	],
 	"filament_unloading_speed": [
 		"90"
@@ -222,10 +227,10 @@
 		"0"
 	],
 	"nozzle_temperature": [
-		"270"
+		"260"
 	],
 	"nozzle_temperature_initial_layer": [
-		"270"
+		"260"
 	],
 	"nozzle_temperature_range_high": [
 		"270"
@@ -283,5 +288,10 @@
 	],
 	"cool_plate_temp_initial_layer": [
 		"100"
+	],
+	"filament_nozzle_variant": [
+		"0.2",
+		"0.6",
+		"0.8"
 	]
 }
