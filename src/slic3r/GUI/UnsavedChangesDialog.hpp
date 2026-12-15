@@ -14,6 +14,8 @@
 #include <climits>
 #include <map>
 #include <tuple>
+#include <set>
+#include <optional>
 #include <vector>
 #include <wx/event.h>
 #include <wx/string.h>
@@ -26,6 +28,7 @@
 #include "GUI_Utils.hpp"
 #include "wxExtensions.hpp"
 #include "libslic3r/PresetBundle.hpp"
+#include "libslic3r/ProcessSettingsMerger.hpp"
 #include "Widgets/Button.hpp"
 #include "Widgets/LabeledCheckBox.hpp"
 #include "Widgets/ScrolledWindow.hpp"
@@ -284,6 +287,7 @@ struct PresetItem
     int          order{ INT_MAX };  // position on the settings pages; rows on no page sort last
     int          extruder_id{ 0 };  // extruder of a per-extruder page row, else 0
     bool         has_icon{ false }; // a value is too long to show, so the row has a compare button
+    bool         saved_difference{ false };
 };
 
 
@@ -342,6 +346,41 @@ public:
     int getUpdateItemCount() { return m_presetitems.size(); }  
 
 private:
+    struct ProcessTransfer
+    {
+        const ProcessSettingsMerger::TransferSourceSettings &source;
+        const PresetBundle &targets;
+        std::string target_name;
+        wxString source_label;
+        wxString project_file;
+        bool skip_nozzle_options;
+        ProcessSettingsMerger::TransferableSettings differences;
+        std::set<std::string> checked;
+        bool show_edits = true;
+        bool show_saved = false;
+        Button *edits_header = nullptr;
+        Button *project_header = nullptr;
+        Button *details = nullptr;
+        wxStaticText *warning_summary = nullptr;
+        wxStaticText *status = nullptr;
+        wxStaticText *warning = nullptr;
+    };
+    std::optional<ProcessTransfer> m_process_transfer;
+    void collect_transfer_rows(bool reset);
+    wxStaticText *m_transfer_arrow = nullptr;
+    std::vector<wxStaticText *> m_switch_labels;
+    struct SwitchValue {
+        ::CheckBox *check;
+        wxStaticText *value;
+        wxStaticText *arrow;
+    };
+    std::vector<SwitchValue> m_switch_values;
+    void build_profile_header(wxBoxSizer *layout, const wxString &source, const wxString &target);
+    void update_switch_colours();
+    void refresh_transfer_rows();
+    void fit_transfer_dialog();
+    void update_transfer_checks();
+
     std::vector<PresetItem> m_presetitems;
     std::vector<std::tuple<::CheckBox *, std::string, int, int>> m_sync_checks; // checkbox, option, value position and column of each copy
     std::vector<std::tuple<::CheckBox *, Preset::Type, std::string>> m_option_checks; // checkbox, preset type and option of each change
@@ -390,6 +429,11 @@ public:
     // show unsaved changes for all another cases
     UnsavedChangesDialog(const wxString& caption, const wxString& header, const std::string& app_config_key, int act_buttons);
     UnsavedChangesDialog(const wxString &caption, const wxString &header, Preset::Type type, SyncExtruderParams params);
+    UnsavedChangesDialog(MainFrame *parent, const PresetBundle &targets, const std::string &source_name,
+                         const std::string &target_name, const ProcessSettingsMerger::TransferSourceSettings &source,
+                         const wxString &project_file, bool skip_nozzle_options);
+    ProcessSettingsMerger::TransferSelection selected_transfer_options() const;
+    const std::string &selected_transfer_target_profile_name() const { return m_process_transfer->target_name; }
     ~UnsavedChangesDialog() override = default;
 
     int ShowModal() override;
@@ -509,6 +553,7 @@ public:
     void on_dpi_changed(const wxRect& suggested_rect) override;
     void on_sys_color_changed() override;
 };
+
 
 }
 }
