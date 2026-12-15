@@ -742,8 +742,8 @@ void register_app_tools(CommandCatalog& catalog, [[maybe_unused]] bool cad)
         "Show a notification on the 3D view with the text given, as the app shows its own, for checking what draws over or "
         "under one: info fades about 10 s after it shows, as a regular notification does; warning and error stay until "
         "closed, by the `Close` button `widget_list` lists in the notification's window. The same text again moves the open "
-        "notification to the end of the list instead of adding one. `app_state.notifications` lists it. Reply: shown, the "
-        "text, and level.",
+        "notification to the end of the list instead of adding one, and it keeps its level. `app_state.notifications` lists "
+        "it. Reply: shown, the text, and level, the one it shows.",
         object_schema({{"text", prop("string", "What the notification says.")},
                        {"level", enum_prop({"info", "warning", "error"}, "How it looks and whether it fades (default info).")}},
                       {"text"}),
@@ -752,17 +752,23 @@ void register_app_tools(CommandCatalog& catalog, [[maybe_unused]] bool cad)
             const std::string level = args.value("level", "info");
             if (text.find_first_not_of(" \t\r\n") == std::string::npos)
                 throw ToolFailure("text is empty: give what the notification says");
-            ctx.run_ui([&]() -> json {
+            const json shown_level = ctx.run_ui([&]() -> json {
                 Plater& plater = ui_plater();
                 using Level    = NotificationManager::NotificationLevel;
                 const Level shown = level == "error" ? Level::ErrorNotificationLevel :
                                     level == "warning" ? Level::WarningNotificationLevel : Level::RegularNotificationLevel;
-                plater.get_notification_manager()->push_notification(NotificationType::CustomNotification, shown, text);
+                NotificationManager& notifications = *plater.get_notification_manager();
+                notifications.push_notification(NotificationType::CustomNotification, shown, text);
                 if (GLCanvas3D* canvas = plater.get_current_canvas3D())
                     canvas->set_as_dirty();
-                return nullptr;
+                // The same text already open keeps its level.
+                const std::vector<NotificationSummary> open = notifications.summaries();
+                const auto it = std::find_if(open.rbegin(), open.rend(), [&](const NotificationSummary& n) {
+                    return n.type == int(NotificationType::CustomNotification) && n.text == text;
+                });
+                return it != open.rend() ? it->level : level;
             });
-            return ToolResult::ok(json{{"shown", text}, {"level", level}});
+            return ToolResult::ok(json{{"shown", text}, {"level", shown_level}});
         }));
 
     NativeCommand cancel = mutate_tool(

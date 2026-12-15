@@ -1044,38 +1044,17 @@ void register_view_tools(CommandCatalog& catalog)
                                                   ": it counts the moves the Preview shows, so set that first");
                     if (args.contains("belt_raw_gcode") && !viewer.is_belt_view())
                         throw ToolFailure("belt_raw_gcode is for a belt printer's G-code, and the Preview shows none");
-                    // Before the layers, as a person turns it on and then picks a layer.
-                    if (args.contains("one_layer")) {
-                        IMSlider* layers = viewer.get_layers_slider();
-                        if (layers->is_one_layer() != args["one_layer"].get<bool>() && !layers->switch_one_layer_mode())
-                            throw ToolFailure("One layer mode does not switch while the layers slider's custom G-code window is open");
-                        done["one_layer"] = layers->is_one_layer();
-                    }
                     const std::function<json()> show_legend = args.contains("legend") ? legend_change(viewer, args["legend"]) : nullptr;
                     const bool silent = arg_string(args, "time_mode") == "silent";
                     if (silent && !viewer.can_switch_time_mode())
                         throw ToolFailure("This print has no separate silent-mode estimate");
-                    // In this order, as a person would: picking Line Type shows every feature type again.
-                    if (args.contains("view_type")) {
-                        libvgcode::EViewType type;
-                        if (!GCodeViewer::view_type_from_config_name(arg_string(args, "view_type"), type))
-                            throw ToolFailure("Unknown view_type");
-                        // Without toolpaths there is no legend to pick from; the type then applies to the next ones.
-                        if (viewer.has_data())
-                            viewer.pick_view_type(type);
-                        else
-                            viewer.select_view_type(type);
-                        done["view_type"] = arg_string(args, "view_type");
-                    }
-                    if (show_legend)
-                        done["legend"] = show_legend();
-                    if (args.contains("time_mode")) {
-                        const libvgcode::ETimeMode mode = silent ? libvgcode::ETimeMode::Stealth : libvgcode::ETimeMode::Normal;
-                        if (viewer.get_viewer().get_time_mode() != mode)
-                            viewer.set_time_mode(mode);
-                        done["time_mode"] = arg_string(args, "time_mode");
-                    }
-                    if (args.contains("layer") || args.contains("layer_range") || args.contains("layer_z") || args.contains("layer_percent")) {
+                    libvgcode::EViewType type{};
+                    if (args.contains("view_type") && !GCodeViewer::view_type_from_config_name(arg_string(args, "view_type"), type))
+                        throw ToolFailure("Unknown view_type");
+                    const bool show_layers = args.contains("layer") || args.contains("layer_range") || args.contains("layer_z") ||
+                                             args.contains("layer_percent");
+                    Ops::ShowLayerRangeArgs range;
+                    if (show_layers) {
                         const Ops::Outcome<int> count = Ops::layer_count();
                         if (!count)
                             throw refused(count.refusal());
@@ -1083,7 +1062,6 @@ void register_view_tools(CommandCatalog& catalog)
                         const int max    = count.value() - 1;
                         // Every layer up to the one asked for, unless a range says where to start. The
                         // operation brings the numbers into the plate's layers.
-                        Ops::ShowLayerRangeArgs range;
                         range.first = 1;
                         range.last  = max + 1;
                         if (args.contains("layer"))
@@ -1104,6 +1082,33 @@ void register_view_tools(CommandCatalog& catalog)
                                                   json(rounded(layers->GetMaxValueD(), 1000.)).dump() + " mm)");
                             range.last = tick + 1;
                         }
+                    }
+                    // From here the call changes the Preview, so every check but moves' range goes above.
+                    // Before the layers, as a person turns it on and then picks a layer.
+                    if (args.contains("one_layer")) {
+                        IMSlider* layers = viewer.get_layers_slider();
+                        if (layers->is_one_layer() != args["one_layer"].get<bool>() && !layers->switch_one_layer_mode())
+                            throw ToolFailure("One layer mode does not switch while the layers slider's custom G-code window is open");
+                        done["one_layer"] = layers->is_one_layer();
+                    }
+                    // In this order, as a person would: picking Line Type shows every feature type again.
+                    if (args.contains("view_type")) {
+                        // Without toolpaths there is no legend to pick from; the type then applies to the next ones.
+                        if (viewer.has_data())
+                            viewer.pick_view_type(type);
+                        else
+                            viewer.select_view_type(type);
+                        done["view_type"] = arg_string(args, "view_type");
+                    }
+                    if (show_legend)
+                        done["legend"] = show_legend();
+                    if (args.contains("time_mode")) {
+                        const libvgcode::ETimeMode mode = silent ? libvgcode::ETimeMode::Stealth : libvgcode::ETimeMode::Normal;
+                        if (viewer.get_viewer().get_time_mode() != mode)
+                            viewer.set_time_mode(mode);
+                        done["time_mode"] = arg_string(args, "time_mode");
+                    }
+                    if (show_layers) {
                         const Ops::Outcome<Ops::ShownLayers> shown = args.contains("layer_percent") ?
                                                                          show_layer_percent(args["layer_percent"].get<double>()) :
                                                                          Ops::show_layer_range(range);
@@ -1133,8 +1138,7 @@ void register_view_tools(CommandCatalog& catalog)
                         }
                         done["belt_raw_gcode"] = !viewer.is_belt_show_designed();
                     }
-                    // After the layers, which can still refuse the call, and after view_type, whose pick unfolds the
-                    // legend.
+                    // After moves, which can still refuse the call, and after view_type, whose pick unfolds the legend.
                     if (args.contains("legend_collapsed")) {
                         viewer.fold_legend(args["legend_collapsed"].get<bool>());
                         done["legend_collapsed"] = viewer.is_legend_folded();

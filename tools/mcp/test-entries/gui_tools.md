@@ -377,8 +377,9 @@ moves sliders with the values they show. Each menu item reads as a checkbox whos
 one reads `[disabled]`, and the two popups list under their names. Each control is clicked by its ref, or by a locator
 with the popup's name as its `window`, and the click is read back through `app_state.view` or `app_state.preview`,
 and the item's state through a second listing. It also checks `view_set`'s `one_layer`, `moves`, `idex_toolhead` and
-`belt_raw_gcode` and what `app_state` reads of them; and `app_notify`, with the Preview menu drawn over the
-notification it shows and the notification closed by its `Close` button.
+`belt_raw_gcode` and what `app_state` reads of them, and that a `view_set` refused for one field changes none; and
+`app_notify`, with the Preview menu drawn over the notification it shows, the notification closed by its `Close`
+button, and the level a repeated text keeps.
 
 **Starts from:** `start(c)`, the Generic Klipper Printer, compared with `{printer: KLIPPER, process: KLIPPER_STD,
 filaments: [GENERIC_PLA]}`: neither IDEX nor a belt printer. It reads back the baseline's values its checks depend on:
@@ -456,10 +457,12 @@ keep the range an earlier one showed. The start is checked:
 | 15 | `widget_click` of `Preview menu` by its ref | `items(c, "Preview menu")` as after 7; the centre of `Dim lower layers` lies inside the notification's window: the menu opens over the notification, which is the lowest of the stack once the others have gone |
 | 16 | `widget_click` of `Dim lower layers` by its ref | not refused, so no window covers the item where the click lands; `preferences_get` gives `preview_dim_previous_layers` true; `Dim lower layers` checked |
 | 17 | `widget_set_value {target: <Dim lower layers' ref>, value: false}` | reply `checked` false; `preview_dim_previous_layers` false |
-| 18 | `widget_set_value {target: <Solid model while dragging's ref>, value: true}` | reply `checked` true; `preferences_get` gives `preview_reduced_detail_mode` `solid`; the item checked: the call waits for the change the item makes at the app's next idle moment |
+| 18 | `widget_set_value {target: <Solid model while dragging's ref>, value: true}` | reply `checked` true: the call returns the state the item takes once its queued change has run; `preferences_get` gives `preview_reduced_detail_mode` `solid`; the item checked |
 | 19 | `widget_set_value {target: <Solid model while dragging's ref>, value: false}`, then `CLOSE` | reply `checked` false; `preview_reduced_detail_mode` `off`; the item unchecked; `items(c, "Preview menu")` None |
 | 20 | `widget_click {target: {imgui_name: "Close", window: "!!Ntfctn<n>"}}` | `notices(c)` `[]`, waited for with `until()` for up to 30 s |
 | 21 | `app_notify {text: " "}`, then `app_notify {text: "\t\r\n"}` | both refused with "text is empty"; `notices(c)` `[]` |
+| 22 | `view_set {one_layer: true}` with, in turn, `legend: {"No such feature": false}`, `layer_range: [1]` and `layer_z: 1000` | refused with "Unknown legend item", "layer_range must be [first, last]" and "is above the top layer"; after each, `view(c).one_layer` false and `preview(c).layers` [1, 60]: a call refused for one field changes none, though `one_layer` comes first among the changes |
+| 23 | `app_notify {text: NOTICE, level: "warning"}`, then `app_notify {text: NOTICE, level: "error"}`, then `widget_click {target: {imgui_name: "Close", window: <its window>}}` | the second reply `shown` NOTICE, `level` `warning`; `notices(c)` exactly `[{text: NOTICE, level: "warning"}]` before the click: the open notification keeps its level, and the reply gives it; then `notices(c)` `[]`, waited for with `until()` for up to 30 s |
 
 **Decides by:** Exits 1 when a check prints FAIL or on an uncaught exception. A listing is read after each step's call
 returns: `widget_list` draws the canvas first, so it lists what the step left. Each refusal is asserted by its words.
@@ -474,8 +477,13 @@ returns: `widget_list` draws the canvas first, so it lists what the step left. E
   cut lies, and the wheel, right click and middle click on the `Section view` icon (`test_slice_preview` and
   `test_set_view_camera` set the section and camera through `view_set`).
 - `Shell only while dragging`, which changes the same preference as `Solid model while dragging` by the same code.
-- A `widget_set_value` whose item never takes the state asked for, refused after 2 s, and one cancelled while it
-  waits, nor that such a call, refused, is left out of a recording: every item here takes the state asked for.
+- A `widget_set_value` whose item never takes the state asked for, refused with "after a click", nor that such a
+  call, refused, is left out of a recording: every item here takes the state asked for.
+- The other refusals that come before `one_layer`: `time_mode: "silent"` on a print without a silent-mode estimate,
+  which depends on the printer's estimates, and "Unknown view_type", which the schema's enum refuses first.
+- That step 18's reply comes from a second read and not a wait: both pass it.
+- The toolbars' and menus' window names in a translated app: the test runs in English, where the shown titles and
+  the names are the same.
 - `Show raw G-code` and `Toolhead`, the items a belt and an IDEX printer add, and `belt_raw_gcode` set: they need those
   printers installed and sliced. `idex_toolhead` is read here through `app_state` only: the View menu's Show IDEX/IQEX
   Toolhead takes its check mark when the menu opens, so a listing of the closed menu can show an old one.

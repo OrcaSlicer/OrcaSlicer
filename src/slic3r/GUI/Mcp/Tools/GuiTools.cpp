@@ -1296,15 +1296,14 @@ void register_gui_tools(CommandCatalog& catalog)
                 return runtime.inspector().input(t, args["value"], arg_bool(args, "submit", true));
             });
             if (out.contains("awaiting")) {
+                // An item that acts in a CallAfter() changes once that has run, and this second call to the UI thread
+                // runs after it.
                 const bool want = out["awaiting"].get<bool>();
-                poll_ui(
-                    ctx,
-                    [&]() -> json {
-                        return runtime.inspector().imgui_checked(runtime.inspector().resolve(args["target"])) == want ? json(want) :
-                                                                                                                         json();
-                    },
-                    std::chrono::seconds(2), "\"" + label + "\" to turn " + (want ? "on" : "off"));
-                out = {{"checked", want}};
+                const bool now  = ctx.run_ui([&] { return json(runtime.inspector().imgui_checked(runtime.inspector().resolve(args["target"]))); })
+                                     .get<bool>();
+                if (now != want)
+                    throw ToolFailure("\"" + label + "\" is still " + (now ? "on" : "off") + " after a click");
+                out = {{"checked", now}};
             }
             journal_with_locator(ctx, args, locator);
             settle(ctx);

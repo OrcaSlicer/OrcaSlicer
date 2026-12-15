@@ -12268,6 +12268,7 @@ void GLCanvas3D::_render_canvas_toolbar()
     // ORCA: auto resize, otherwise the window keeps its first size after toggling the zoom button
     imgui.begin(_L("Canvas Toolbar"), ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoMove |
                                            ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_AlwaysAutoResize);
+    imgui.name_window("Canvas Toolbar");
 
     // Section view, on top so its panel opens above the toolbar.
     const bool  section_view = is_section_view_active();

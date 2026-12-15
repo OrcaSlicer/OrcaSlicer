@@ -728,7 +728,7 @@
   },
   {
    "completion": "immediate",
-   "description": "Show a notification on the 3D view with the text given, as the app shows its own, for checking what draws over or under one: info fades about 10 s after it shows, as a regular notification does; warning and error stay until closed, by the `Close` button `widget_list` lists in the notification's window. The same text again moves the open notification to the end of the list instead of adding one. `app_state.notifications` lists it. Reply: shown, the text, and level.",
+   "description": "Show a notification on the 3D view with the text given, as the app shows its own, for checking what draws over or under one: info fades about 10 s after it shows, as a regular notification does; warning and error stay until closed, by the `Close` button `widget_list` lists in the notification's window. The same text again moves the open notification to the end of the list instead of adding one, and it keeps its level. `app_state.notifications` lists it. Reply: shown, the text, and level, the one it shows.",
    "destructive": false,
    "group": "The app",
    "guard": "mutate",

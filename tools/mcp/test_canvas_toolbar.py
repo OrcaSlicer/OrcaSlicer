@@ -345,6 +345,25 @@ def main():
         for text in (" ", "\t\r\n"):
             t.refused(f"{s} 21: text {text!r}", lambda: client.call("app_notify", text=text), words="text is empty")
         t.equal(f"{s} 21: no notice", notices(), [])
+        # 22
+        for field, words in (({"legend": {"No such feature": False}}, "Unknown legend item"),
+                             ({"layer_range": [1]}, "layer_range must be [first, last]"),
+                             ({"layer_z": 1000}, "is above the top layer")):
+            t.refused(f"{s} 22: one_layer with {field}", lambda: client.call("view_set", one_layer=True, **field), words=words)
+            t.equal(f"{s} 22: one layer mode after {field}", view()["one_layer"], False)
+            t.equal(f"{s} 22: the layers after {field}", preview()["layers"], [1, 60])
+        # 23
+        run(client, "app_notify", text=NOTICE, level="warning")
+        reply = run(client, "app_notify", text=NOTICE, level="error")
+        t.equal(f"{s} 23: the reply", reply, {"shown": NOTICE, "level": "warning"})
+        t.equal(f"{s} 23: app_state", notices(), [{"text": NOTICE, "level": "warning"}])
+        label = next((w for w, n in windows().items() if w.startswith("!!Ntfctn") and NOTICE in n["texts"]), None)
+        click({"imgui_name": "Close", "window": label})
+        try:
+            until(lambda: notices() == [], "the notice is closed")
+            t.check(f"{s} 23: the notice is closed", True)
+        except TimeoutError as e:
+            t.check(f"{s} 23: the notice is closed", False, str(e))
 
     wait(client, "ready", 50)
     t.scenario("Prepare's toolbar and menu", prepare)
