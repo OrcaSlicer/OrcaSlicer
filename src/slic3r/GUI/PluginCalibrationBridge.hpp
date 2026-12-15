@@ -1,0 +1,82 @@
+#pragma once
+
+#include "slic3r/GUI/Operations/Outcome.hpp"
+
+#include <nlohmann/json.hpp>
+
+#include <atomic>
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <string>
+#include <vector>
+
+class wxWindow;
+
+namespace Slic3r {
+
+struct Calib_Params;
+
+namespace GUI {
+
+class Plater;
+
+struct PluginCalibrationEntry
+{
+    // The plugin key that owns the calibration, without a prefix.
+    std::string provider;
+    // The durable identity: "plugin:<provider>/<capability name>".
+    std::string id;
+    std::string label;
+    nlohmann::json defaults;
+};
+
+// The enabled plugin calibrations, read from the shared CalibrationRegistry. This is the same set the
+// Calibration menu shows; defaults are resolved through each entry's adapter.
+std::vector<PluginCalibrationEntry> list_plugin_calibrations();
+
+// Brings the CalibrationRegistry's plugin entries for one plugin in line with its currently enabled
+// calibration capabilities: one entry per enabled capability, none for a disabled or unloaded one.
+// Runs on the UI thread; a call from another thread is marshalled there. The registry holds an
+// identity-resolving adapter, not the capability, so an unloaded plugin is not kept alive.
+void reconcile_plugin_calibrations(const std::string& plugin_key);
+// Reconciles every plugin, including capabilities that were already loaded when the GUI subscribed to
+// plugin lifecycle events. Runtime registration and removal notify the registry's existing menu
+// refresh, so no separate menu refresh is needed.
+void reconcile_all_plugin_calibrations();
+
+// Called on the UI thread when a GUI-run preparation ends.
+using PluginCalibrationCompletion = std::function<void(bool prepared, bool cancelled, std::string error)>;
+// A run body's UI marshaller. GUI uses PluginHostUi; MCP supplies ctx.run_ui with the GIL released.
+using CalibrationRunUi = std::function<void(const std::function<void()>&)>;
+
+// GUI entry: starts one worker for this calibration and keeps the dialog open until completion.
+// `plater_identity` is the address of the window the dialog was opened for, captured while it is
+// valid; the run compares it with the current window. `cancel_token` belongs to the dialog; closing
+// it cancels at the worker's next UI-thread boundary.
+bool start_plugin_calibration(std::uintptr_t plater_identity,
+                              const std::string& id,
+                              const nlohmann::json& parameters,
+                              Ops::Prompts prompts,
+                              PluginCalibrationCompletion completion,
+                              bool allow_project_discard = false,
+                              std::shared_ptr<std::atomic<bool>> cancel_token = nullptr);
+
+// MCP entry: runs the same body directly on the MCP job thread. The caller does not pass a Plater;
+// the run resolves and verifies the current window on the UI thread. Every Plater operation goes
+// through `run_ui`, and `cancelled` is the job's ctx.cancelled predicate.
+bool run_plugin_calibration(const std::string& id,
+                            const nlohmann::json& parameters,
+                            Ops::Prompts prompts,
+                            bool allow_project_discard,
+                            const CalibrationRunUi& run_ui,
+                            const std::function<bool()>& cancelled,
+                            std::string& error,
+                            bool* was_cancelled = nullptr);
+
+// Host-owned dialog implementation used by CalibrationPluginCapability::open_ui and by the registry
+// adapter's open_ui.
+bool show_plugin_calibration_dialog_host(wxWindow* parent, Plater& plater, const std::string& id);
+
+} // namespace GUI
+} // namespace Slic3r

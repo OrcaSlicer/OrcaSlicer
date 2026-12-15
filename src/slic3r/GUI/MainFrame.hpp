@@ -517,7 +517,8 @@ public:
     // fresh dialog each time. Call while the Prepare (3D) panel is shown (menu items are gated on
     // is_view3D_shown; the speed dial ensures it first).
     void        run_calibration(const std::string& calibration_id);
-    // Rebuilds the Calibration menu after the registry gains or loses an entry.
+    // Rebuilds the Calibration menu after the registry gains or loses an entry, or after plugin
+    // calibrations load, unload, enable or disable.
     void        refresh_calibration_menu();
 
     //BBS

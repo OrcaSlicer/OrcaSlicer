@@ -328,6 +328,15 @@ TEST_CASE("every command outside the Design tab is under the heading its name gi
     CHECK(heading_of("") == "(none)");
 }
 
+TEST_CASE("calibration_plugin_prepare can be stopped with job_cancel", "[CommandCatalog][PluginCalibration]")
+{
+    CommandCatalog catalog;
+    Mcp::register_plate_tools(catalog);
+    const NativeCommand* prepare = catalog.find("calibration_plugin_prepare");
+    REQUIRE(prepare != nullptr);
+    CHECK(prepare->cancellable);
+}
+
 TEST_CASE("each place's file adds only its place's commands", "[CommandCatalog]")
 {
     // Each file under Mcp/Tools/ holds one place's commands (ObjectTools.cpp two); the catalog groups a command by its

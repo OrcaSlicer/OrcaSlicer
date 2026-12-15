@@ -236,7 +236,8 @@ Outcome<PluginEnabled> set_plugin_enabled(const SetPluginEnabledArgs& args)
         const bool was_enabled = matching.front()->is_enabled();
         BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ": " << (args.enabled ? "Enabling" : "Disabling") << " plugin capability: " << key
                                 << " | " << args.capability;
-        manager.set_capability_enabled(matching.front()->identity(), args.enabled);
+        if (!manager.set_capability_enabled(matching.front()->identity(), args.enabled))
+            return Refusal{RefusalKind::Failed, "capability_not_changed", L("Failed to change plugin capability state.")};
         if (was_enabled != args.enabled)
             done.change = args.enabled ? PluginChange::CapabilityEnabled : PluginChange::CapabilityDisabled;
         return done;

@@ -275,6 +275,7 @@
 #include "slic3r/GUI/ImGuiWrapper.hpp"
 #include "slic3r/GUI/ParamsDialog.hpp"
 #include "slic3r/GUI/ParamsPanel.hpp"
+#include "slic3r/GUI/PluginCalibrationBridge.hpp"
 #include "slic3r/GUI/PartPlate.hpp"
 #include "slic3r/GUI/TextureLibrary.hpp"
 #include "slic3r/GUI/Widgets/Button.hpp"
@@ -3181,6 +3182,23 @@ void GUI_App::init_plugin_gui_wiring()
             refresh_plugins_dialog();
             switch_printer_agent_after_unload(capability.plugin_key);
         });
+    // The Calibration menu and automation read the shared CalibrationRegistry. Keep its plugin entries
+    // in step with the enabled capabilities: a fresh load and an unload only fire the plugin callbacks,
+    // while enable and disable fire the capability ones. The registry's change notification rebuilds
+    // the menu, so no separate menu refresh is wired here.
+    plugin_mgr.subscribe_on_load_callback([](const std::string& plugin_key) { reconcile_plugin_calibrations(plugin_key); });
+    plugin_mgr.subscribe_on_unload_callback([](const std::string& plugin_key) { reconcile_plugin_calibrations(plugin_key); });
+    plugin_mgr.subscribe_on_capability_load_callback([](const PluginCapabilityId& capability) {
+        if (capability.type == PluginCapabilityType::Calibration)
+            reconcile_plugin_calibrations(capability.plugin_key);
+    });
+    plugin_mgr.subscribe_on_capability_unload_callback([](const PluginCapabilityId& capability) {
+        if (capability.type == PluginCapabilityType::Calibration)
+            reconcile_plugin_calibrations(capability.plugin_key);
+    });
+    // Plugins may already be loaded by the time the GUI subscribes, for example when a startup load
+    // won the race with this wiring.
+    reconcile_all_plugin_calibrations();
     // A plugin that finished loading, or went away, can resolve or raise a missing-plugin notice. A fresh
     // load fires no capability-load callback, and nothing above re-checks on unload or disable.
     const auto refresh_missing_plugin_notifications = []() {

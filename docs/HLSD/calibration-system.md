@@ -4,8 +4,9 @@ The calibration registry identifies Orca's built-in calibrations by stable
 namespaced identifiers and providers, separately from their translated names.
 It holds desktop calibration descriptors and the printer-connected pressure
 advance and flow-rate pages. Entries can also be registered and removed at
-runtime, so a future provider can extend the Calibration menu without
-rebuilding the fixed table. Duplicate identifiers are rejected.
+runtime: Python plugin calibrations enter the registry as they load and leave
+it as they unload or are disabled, so one list feeds the Calibration menu and
+automation. Duplicate identifiers are rejected.
 
 ## Registration and change notification
 
@@ -84,6 +85,39 @@ supported path yet.
 The registry accepts runtime registrations and removals and stores only a
 descriptor and the `Calibration` interface it activates; the object and its
 lifetime remain its owner's responsibility. Registry removal does not wait for
-active dispatches or deferred window destruction. A future plugin unload must
-keep its code loaded until those operations and any provider-owned dialogs have
-finished. The calibration guide remains an external link outside the registry.
+active dispatches or deferred window destruction, so providers must keep any
+required code and resources available until those operations and any
+provider-owned dialogs have finished destruction, including wxWidgets deferred
+deletion. A shared entry or `Calibration` object does not by itself keep a
+provider's code loaded. A modal dialog must not be destroyed while its event
+handlers or modal dispatch are active.
+
+Plugins reach the registry through
+`PluginCalibrationBridge`. For each enabled `CalibrationPluginCapability` it
+registers a descriptor and an identity-resolving `Calibration` adapter. The
+adapter stores only the plugin key and capability name and resolves the live
+capability through `PluginManager` on every call, so the registry never owns the
+Python object. Plugin and capability load, unload, enable and disable
+notifications reconcile the plugin's entries, and the same reconciliation runs
+once at startup for capabilities that were already loaded. The registry's
+change subscription rebuilds the Calibration menu, so the menu and automation
+have no separate discovery path. A plugin capability and its lifetime remain
+the PluginManager's responsibility. The calibration guide remains an external
+link outside the registry.
+
+Python plugins supply defaults, parameter validation, preparation and HTML
+content. The host owns the wxWidgets dialog and passes submitted parameters to
+the same preparation path used by automation. `Calib_Params` is exposed to
+Python; a scoped calibration host exposes existing `Plater` operations and
+project and model preparation. Those operations run on the UI thread and retain
+the host's project replacement and import checks. Plugin preparation runs on a
+worker; the scoped host is usable only from that preparation thread and becomes
+invalid afterward. An active preparation prevents its capability from being
+disabled or its plugin from being unloaded.
+
+Preparation does not require a calibration-specific slicing or print-time hook.
+A plugin may independently provide other capabilities, such as a slicing
+pipeline capability, when those are needed.
+
+See [Calibration plugins](calibration-plugins.md) for the plugin capability,
+host dialog, preparation and lifecycle boundaries.

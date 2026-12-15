@@ -532,6 +532,7 @@ std::string PluginConfig::capability_type_label(PluginCapabilityType type)
     case PluginCapabilityType::SlicingPipeline: return _u8L("Slicing Pipeline");
     case PluginCapabilityType::ResourceTexture: return _u8L("Resource Texture");
     case PluginCapabilityType::ResourcePrinterAsset: return _u8L("Resource Printer Asset");
+    case PluginCapabilityType::Calibration: return _u8L("Calibration");
     default: return _u8L("Unknown");
     }
 }

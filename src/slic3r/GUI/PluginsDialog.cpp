@@ -1272,9 +1272,13 @@ void PluginsDialog::toggle_plugin_capability(const std::string& plugin_key,
     args.enabled         = enabled;
     const Ops::Outcome<Ops::PluginEnabled> done = Ops::set_plugin_enabled(args);
     send_plugins();
-    // A plugin or capability that is gone leaves the rows to show it.
-    if (done)
-        show_status(wxString::Format(enabled ? _L("Enabled \"%s\".") : _L("Disabled \"%s\"."), from_u8(capability_name)), "success");
+    // A plugin or capability that is gone leaves the rows to show it. A refusal, such as an active
+    // calibration, still needs to be visible: otherwise the switch looks inert.
+    if (!done) {
+        show_status(done.refusal().translated(), "warn");
+        return;
+    }
+    show_status(wxString::Format(enabled ? _L("Enabled \"%s\".") : _L("Disabled \"%s\"."), from_u8(capability_name)), "success");
 }
 
 void PluginsDialog::handle_plugin_menu_action(const std::string& plugin_key, const std::string& action)

@@ -21,7 +21,9 @@ namespace Slic3r { namespace GUI {
 class Plater;
 
 // The provider identity of Orca's built-in desktop calibration descriptors. Orca's built-ins all use
-// this value; a provider registering at runtime uses its own identity.
+// this value; a provider registering at runtime uses its own identity. A Python calibration plugin's
+// provider is its plugin key; the plugin bridge registers it here through an adapter that resolves
+// the live capability instead of retaining it.
 inline constexpr const char* kBuiltinCalibrationProvider = "orca";
 
 // Printer-connected wizards live as persistent pages of CalibrationPanel, not as dialogs. The target
@@ -45,8 +47,8 @@ struct CalibrationEntry
     // one group, which the built-ins use.
     std::string menu_group;
     // True when the strings above are translation keys the menu looks up when it is built. A provider
-    // that supplies already-localized text sets this false; the menu then shows the text verbatim as
-    // UTF-8 and escapes menu ampersands itself.
+    // that supplies already-localized text, such as a Python plugin label, sets this false; the menu
+    // then shows the text verbatim as UTF-8 and escapes menu ampersands itself.
     bool        translate_metadata{true};
     CalibrationSessionLifetime lifetime{CalibrationSessionLifetime::Fresh};
     std::optional<CalibrationHostedPage> hosted_page;

@@ -55,6 +55,7 @@ add_executable(${_TEST_NAME}_tests
     test_command_catalog.cpp
     test_option_state_registry.cpp
     test_calibration_registry.cpp
+    test_calibration_plugin_capability.cpp
     test_plugin_host_api.cpp
     # Exercise seam enums and predicates through the embedded Python host API.
     test_precise_seam_plugin.cpp
