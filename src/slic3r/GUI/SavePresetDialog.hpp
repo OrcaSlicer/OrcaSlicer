@@ -16,6 +16,7 @@
 #include <wx/string.h>
 
 class RadioGroup;
+class LabeledCheckBox;
 class TextInput;
 class wxBoxSizer;
 class wxCommandEvent;
@@ -58,10 +59,6 @@ public:
         UndefAction
     };
 
-    // Save asks for the name to save the edited preset under; Rename for a new name of the selected user preset,
-    // without the save location, detach and physical printer choices.
-    enum class Purpose { Save, Rename };
-
     // Applies `action` to the selected physical printer for the printer preset saved as `preset_name`.
     // The dialog's OK passes the action chosen; a save made without the dialog passes ChangePreset.
     static void update_physical_printers(ActionType action, const std::string &preset_name);
@@ -90,6 +87,8 @@ private:
 
         // Method to get detach state
         bool is_detached() const { return m_detach; }
+        // The new name is for the selected user preset itself, not for a copy of it.
+        bool is_renaming() const { return m_rename; }
 
         Preset::Type    m_type;
         ValidationType  m_valid_type;
@@ -107,6 +106,8 @@ private:
         bool                m_save_to_project {false};
         RadioGroup*         m_radio_group   {nullptr}; // ORCA
         bool                m_detach{false};
+        LabeledCheckBox*    m_detach_check  {nullptr};
+        bool                m_rename{false};
 
         Button*             m_ok_btn        {nullptr};
 
@@ -120,15 +121,15 @@ private:
     wxBoxSizer*         m_radio_sizer       {nullptr};  
     ActionType          m_action            {UndefAction};
     int                 m_mode;
-    Purpose             m_purpose           {Purpose::Save};
+    bool                m_offer_rename      {false};
 
     std::string         m_ph_printer_name;
     std::string         m_old_preset_name;
 
 public:
-    SavePresetDialog(wxWindow* parent, Preset::Type type, int mode = 0, std::string suffix = "");
+    // `offer_rename` adds a "Rename existing preset" choice when the selected preset is a user preset.
+    SavePresetDialog(wxWindow* parent, Preset::Type type, int mode = 0, std::string suffix = "", bool offer_rename = false);
     SavePresetDialog(wxWindow* parent, std::vector<Preset::Type> types, int mode = 0, std::string suffix = "");
-    SavePresetDialog(wxWindow* parent, Preset::Type type, Purpose purpose);
     ~SavePresetDialog();
 
     void AddItem(Preset::Type type, const std::string& suffix);
@@ -146,6 +147,8 @@ public:
     bool get_save_to_project_selection(Preset::Type type);
     // Method to get the detach state
     bool get_detach_value(Preset::Type type);
+    // Whether "Rename existing preset" was chosen for the preset of `type`.
+    bool get_rename_value(Preset::Type type);
 
 protected:
     void on_dpi_changed(const wxRect& suggested_rect) override;
