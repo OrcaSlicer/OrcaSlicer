@@ -5580,9 +5580,6 @@ bool Print::enable_timelapse_print() const
 
 void Print::_make_wipe_tower()
 {
-    // Use the printer's G-code tag format so the processor can classify wipe tower filament usage.
-    GCodeProcessor::s_IsBBLPrinter = is_BBL_printer();
-
     m_wipe_tower_data.clear();
 
     // BBS
@@ -5641,7 +5638,8 @@ void Print::_make_wipe_tower()
     if (!is_wipe_tower_type2) {
         // in BBL machine, wipe tower is only use to prime extruder. So just use a global wipe volume.
         WipeTower wipe_tower(m_config, m_plate_index, m_origin, m_wipe_tower_data.tool_ordering.first_extruder(),
-                             m_wipe_tower_data.tool_ordering.empty() ? 0.f : m_wipe_tower_data.tool_ordering.back().print_z, m_wipe_tower_data.tool_ordering.all_extruders());
+                             m_wipe_tower_data.tool_ordering.empty() ? 0.f : m_wipe_tower_data.tool_ordering.back().print_z, m_wipe_tower_data.tool_ordering.all_extruders(),
+                             is_BBL_printer());
         // Orca: the tower's first-layer flow follows the user's first-layer flow ratio (BBS reads
         // its initial_layer_flow_ratio here — STUDIO-14254; first_layer_flow_ratio is Orca's analog,
         // default 1.0 in both). Honor the set_other_flow_ratios gate that governs the option
@@ -5862,7 +5860,7 @@ void Print::_make_wipe_tower()
         }
         // Initialize the wipe tower.
         WipeTower2 wipe_tower(m_config, m_default_region_config, m_plate_index, m_origin, wipe_volumes,
-                              m_wipe_tower_data.tool_ordering.first_extruder());
+                              m_wipe_tower_data.tool_ordering.first_extruder(), is_BBL_printer());
 
         // wipe_tower.set_retract();
         // wipe_tower.set_zhop();
@@ -6105,7 +6103,7 @@ void Print::export_gcode_from_previous_file(const std::string& file, GCodeProces
 
     try {
         GCodeProcessor processor;
-        GCodeProcessor::s_IsBBLPrinter = is_BBL_printer();
+        processor.set_machine(machine());
         const Vec3d origin = this->get_plate_origin();
         processor.set_xy_offset(origin(0), origin(1));
         // Reloaded sliced projects re-estimate with the same nozzle-grouping slot context as the
@@ -6158,7 +6156,7 @@ void Print::export_gcode_from_previous_file(const std::string& file, GCodeProces
 void Print::reload_gcode_moves(GCodeProcessorResult* result) const
 {
     GCodeProcessor processor;
-    GCodeProcessor::s_IsBBLPrinter = is_BBL_printer();
+    processor.set_machine(machine());
     const Vec3d origin = this->get_plate_origin();
     processor.set_xy_offset(origin(0), origin(1));
     // Estimate the per-move times with the same nozzle-grouping slot context as the export.
