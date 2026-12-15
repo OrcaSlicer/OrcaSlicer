@@ -340,7 +340,7 @@ void prepare_pa_pattern(Plater& plater, const Calib_Params& params)
     // Orca: Set the outer wall speed to the optimal speed for the test, cap it with max volumetric speed
     if (speeds.empty()) {
         // TODO: per-variant cap
-        double speed = CalibPressureAdvance::find_optimal_PA_speed(
+        double speed = Slic3r::CalibPressureAdvance::find_optimal_PA_speed(
             wxGetApp().preset_bundle->full_config(),
             print_config.get_abs_value("line_width", nozzle_diameter),
             print_config.get_abs_value("layer_height"), params.extruder_id, params.filament_id);
@@ -455,6 +455,8 @@ void prepare_pa_pattern(Plater& plater, const Calib_Params& params)
     plater.model().calib_pa_pattern = std::make_unique<CalibPressureAdvancePattern>(pa_pattern);
     plater.changed_objects(object_idxs);
 }
+
+void select_pa_added_objects(Plater& plater);
 
 void prepare_pa_tower(Plater& plater, const Calib_Params& params)
 {
