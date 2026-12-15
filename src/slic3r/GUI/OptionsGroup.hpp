@@ -80,6 +80,8 @@ public:
     // Draws the per-extruder icon left of the label, for a caller that keys every row by a column
     // and so cannot be detected from the option ids the way the Tab does it.
     bool        multi_extruder{false};
+    // Orca: draws the per-nozzle-diameter icon in the per-extruder icon's place.
+    bool        per_nozzle_diameter{false};
 
     size_t		full_width {0};
     widget_t	widget {nullptr};

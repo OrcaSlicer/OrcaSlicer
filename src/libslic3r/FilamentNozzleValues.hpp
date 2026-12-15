@@ -1,0 +1,65 @@
+#pragma once
+
+#include <cstddef>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+namespace Slic3r {
+
+class DynamicPrintConfig;
+struct FilamentVariantUse;
+
+// Orca: pressure advance and max volumetric speed by nozzle diameter. filament_nozzle_variant lists a filament's
+// nozzle diameters, shared by its extruder variants, and the two settings hold one value per extruder variant and
+// nozzle diameter, variant first. The default list, a single 0, keeps one value per variant for every nozzle.
+// See docs/HLSD/filament-values-by-nozzle.md.
+
+// The settings with a value per nozzle diameter.
+const std::vector<std::string>& filament_nozzle_value_keys();
+bool is_filament_nozzle_value_key(const std::string& key);
+
+// The diameters of one filament's config, sorted; empty while its values apply to every nozzle.
+std::vector<double> nozzle_variant_diameters(const DynamicPrintConfig& filament_config);
+// The values each extruder variant holds per setting: the diameters' count, or 1 without diameters.
+size_t nozzle_variant_count(const DynamicPrintConfig& filament_config);
+
+// The value at a nozzle diameter of one variant's values at the diameters: PCHIP through them, the nearest value
+// outside them. Without diameters, or with one value, the first value applies to every nozzle.
+double nozzle_value_at(const std::vector<double>& diameters, const std::vector<double>& values, double nozzle_diameter);
+// The value of a setting of one filament's config for an extruder variant at a nozzle diameter.
+double nozzle_value(const DynamicPrintConfig& filament_config, const std::string& setting, size_t variant, double nozzle_diameter);
+// Sets a setting of one filament's config for every variant and diameter, as a calibration print forces it.
+void set_nozzle_values(DynamicPrintConfig& filament_config, const std::string& setting, double value);
+
+// A child preset that writes the two settings without its own diameters writes them for its parent's, so it
+// takes the parent's list before its values are sized.
+void inherit_nozzle_variant(DynamicPrintConfig& child_config, const DynamicPrintConfig& parent_config);
+// After a child preset is merged onto its parent, a setting the child does not write still holds the parent's
+// values per diameter; with diameters of the child's own, they are read again at those (at 0.4 mm without any).
+void fit_inherited_nozzle_values(DynamicPrintConfig& config, const DynamicPrintConfig& parent_config);
+
+// Editing one filament's config. Adding or removing a diameter keeps the values at the other diameters. The first
+// diameter also adds first_diameters, which keep the value each variant had; removing the last one leaves that
+// diameter's values for every nozzle.
+void add_nozzle_variant(DynamicPrintConfig& filament_config, double nozzle_diameter, const std::vector<double>& first_diameters);
+void remove_nozzle_variant(DynamicPrintConfig& filament_config, double nozzle_diameter);
+// Reads one filament's values again at other diameters (at 0.4 mm without any), so another config's values can be
+// compared with them index by index.
+void relayout_nozzle_values(DynamicPrintConfig& filament_config, const std::vector<double>& diameters);
+
+// In a config of one or more filaments (each filament's variants after the other's, as filament_self_index numbers
+// them), replaces each variant's values of the two settings with its value at entry_diameters[variant], and the
+// diameter lists with 0. The config then holds one value per variant, as the variant code reads it. Returns false
+// when the diameter lists do not match the filaments, leaving the config unchanged, or when a setting's values do
+// not add up to them, leaving that setting's values.
+bool collapse_nozzle_values(DynamicPrintConfig& config, const std::vector<double>& entry_diameters);
+// The nozzle diameter each variant of a config of filaments prints with: the extruder of the filament's use of that
+// variant in uses, or else of the filament in filament_map (1-based). nozzle_diameter holds one per extruder.
+std::vector<double> variant_nozzle_diameters(const DynamicPrintConfig& config, const std::vector<double>& nozzle_diameter,
+                                             const std::vector<int>& filament_map,
+                                             const std::unordered_map<int, std::vector<FilamentVariantUse>>* uses = nullptr);
+// collapse_nozzle_values() for a full print config, at the diameters of its own nozzle_diameter and filament_map.
+bool collapse_print_nozzle_values(DynamicPrintConfig& full_config, const std::unordered_map<int, std::vector<FilamentVariantUse>>* uses = nullptr);
+
+} // namespace Slic3r
