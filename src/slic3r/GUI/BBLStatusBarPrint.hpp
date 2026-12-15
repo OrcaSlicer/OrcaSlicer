@@ -5,6 +5,7 @@
 #include <wx/panel.h>
 #include <wx/sizer.h>
 #include <wx/stattext.h>
+#include <wx/types.h>
 
 #include <memory>
 #include <string>
