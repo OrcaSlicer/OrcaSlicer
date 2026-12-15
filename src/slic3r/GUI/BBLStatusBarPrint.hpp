@@ -45,6 +45,10 @@ class BBLStatusBarPrint : public ProgressIndicator
     static constexpr int ERROR_STATUS_HEIGHT = 32;  // DIP, the error row with its "Check the reason" link
     static constexpr int STATUS_TEXT_PADDING = 4;   // DIP
     int           m_status_min_height{STATUS_HEIGHT};
+    // The parent's min and max height when this bar was made. A parent with a fixed height (the send dialog's
+    // page book) is raised while a wrapped message needs more room and put back for a one-line message.
+    int           m_parent_min_height{wxDefaultCoord};
+    int           m_parent_max_height{wxDefaultCoord};
     wxStaticText *m_stext_percent;
     wxBoxSizer *  m_sizer;
     wxBoxSizer *  m_sizer_eline;
@@ -82,6 +86,8 @@ public:
     wxString    get_status_text() const;
     // Grows the status text box (and its dialog) to the lines its text wraps to, at least m_status_min_height.
     void        fit_status_text_height();
+    // Raises a fixed-height parent by extra_height (DIP already applied) so a wrapped message is not clipped; 0 restores it.
+    void        fit_parent_height(int extra_height);
     void        set_font(const wxFont &font);
     void        set_object_info(const wxString &txt);
     void        set_slice_info(const wxString &txt);

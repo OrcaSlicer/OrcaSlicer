@@ -131,6 +131,9 @@ BBLStatusBarPrint::BBLStatusBarPrint(wxWindow *parent, int id)
     m_self->SetSizer(m_sizer);
     m_self->Layout();
     m_sizer->Fit(m_self);
+
+    m_parent_min_height = parent->GetMinSize().y;
+    m_parent_max_height = parent->GetMaxSize().y;
 }
 
 void BBLStatusBarPrint::set_prog_block()
@@ -330,6 +333,19 @@ void BBLStatusBarPrint::set_status_text(const wxString& txt)
     //if (is_english_text(str)) m_status_text->Wrap(m_self->FromDIP(280));
 }
 
+void BBLStatusBarPrint::fit_parent_height(int extra_height)
+{
+    // A parent with a fixed height (the send dialog's page book is 32 DIP) would clip the extra lines, so its
+    // min and max height grow by them while they are shown and go back to the original size after.
+    wxWindow *parent = m_self->GetParent();
+    if (parent == nullptr || m_parent_max_height == wxDefaultCoord)
+        return;
+    const int grow = std::max(0, extra_height);
+    const int min_height = m_parent_min_height == wxDefaultCoord ? wxDefaultCoord : m_parent_min_height + grow;
+    parent->SetMinSize(wxSize(parent->GetMinSize().x, min_height));
+    parent->SetMaxSize(wxSize(parent->GetMaxSize().x, m_parent_max_height + grow));
+}
+
 void BBLStatusBarPrint::fit_status_text_height()
 {
     // The status text box has a fixed width. A message wider than it (longer translations, or larger fonts as on
@@ -346,6 +362,7 @@ void BBLStatusBarPrint::fit_status_text_height()
     top_panel->SetMaxSize(wxSize(m_self->FromDIP(STATUS_PANEL_WIDTH), height));
     m_status_text->SetMinSize(wxSize(m_self->FromDIP(STATUS_TEXT_WIDTH), height));
     m_status_text->SetMaxSize(wxSize(m_self->FromDIP(STATUS_TEXT_WIDTH), height));
+    fit_parent_height(height - m_self->FromDIP(m_status_min_height));
     if (wxWindow *dialog = wxGetTopLevelParent(m_self)) {
         dialog->Layout();
         dialog->Fit();
