@@ -14,6 +14,7 @@
 #include "libslic3r/Geometry.hpp"
 #include "libslic3r/ExtrusionEntity.hpp"
 #include "libslic3r/GCode/GCodeProcessor.hpp"
+#include "libslic3r/Machine.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/Polygon.hpp"
 #include "libslic3r/Print.hpp"
@@ -122,13 +123,11 @@ void process_gcode(const std::string &gcode, GCodeProcessorResult &result, const
     FullPrintConfig config;
     config.gcode_flavor.value = gcfMarlinFirmware;
     config.apply(overrides, true);
-    // s_IsBBLPrinter selects the "; FEATURE: " role tags the G-code uses.
-    const bool       was_bbl_printer = GCodeProcessor::s_IsBBLPrinter;
-    const ScopeGuard restore_bbl_printer([was_bbl_printer] { GCodeProcessor::s_IsBBLPrinter = was_bbl_printer; });
-    GCodeProcessor::s_IsBBLPrinter = true;
     ScopedTemporaryFile temp(".gcode");
     std::ofstream(temp.string()) << gcode;
+    // A Bambu machine reads the "; FEATURE: " role tags the G-code uses.
     GCodeProcessor processor;
+    processor.set_machine(Machine::from_bambu_flag(true));
     processor.apply_config(config);
     processor.process_file(temp.string());
     result = std::move(processor.extract_result());
@@ -203,10 +202,6 @@ TEST_CASE("Loaded manual tool change comments switch subsequent moves when enabl
         { "filament_type",          "PLA;PETG" },
         { "manual_filament_change", manual_filament_change },
     });
-    const bool was_bbl_printer = GCodeProcessor::s_IsBBLPrinter;
-    const ScopeGuard restore_bbl_printer([was_bbl_printer] { GCodeProcessor::s_IsBBLPrinter = was_bbl_printer; });
-    GCodeProcessor::s_IsBBLPrinter = false;
-
     ScopedTemporaryFile temp(".gcode");
     {
         std::ofstream out(temp.string());
@@ -226,6 +221,7 @@ TEST_CASE("Loaded manual tool change comments switch subsequent moves when enabl
     }
 
     GCodeProcessor processor;
+    processor.set_machine(Machine::from_bambu_flag(false));
     processor.process_file(temp.string());
     const auto &result = processor.get_result();
     REQUIRE(result.filaments_count == 2);
@@ -680,16 +676,14 @@ TEST_CASE("Prime tower volume is credited to the filament that extruded it", "[G
         config.nozzle_volume.values   = { 0., 0. };
     }
     const std::string tower       = "; FEATURE: " + ExtrusionEntity::role_to_string(erWipeTower) + "\n";
-    const std::string tower_start = ";" + GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_Tower_Start) + "\n";
-    const std::string tower_end   = ";" + GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_Tower_End) + "\n";
+    const std::string tower_start = ";" + GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_Tower_Start, true) + "\n";
+    const std::string tower_end   = ";" + GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_Tower_End, true) + "\n";
     const std::string gcode = "M83\nG90\nT0\n; CHANGE_LAYER\nG1 X10 Y10 Z0.2 F12000\n" + tower +
                               "G1 X20 Y10 E1\nG1 X20 Y20 E1\n" + tower_start + "T1\n" + tower + "G1 X30 Y20 E1\n" + tower_end;
 
-    // s_IsBBLPrinter selects the "; FEATURE: " tags this G-code uses.
-    const bool       was_bbl_printer = GCodeProcessor::s_IsBBLPrinter;
-    const ScopeGuard restore_bbl_printer([was_bbl_printer] { GCodeProcessor::s_IsBBLPrinter = was_bbl_printer; });
-    GCodeProcessor::s_IsBBLPrinter = true;
     GCodeProcessor processor;
+    // A Bambu machine reads the "; FEATURE: " tags this G-code uses.
+    processor.set_machine(Machine::from_bambu_flag(true));
     processor.reset();
     processor.initialize("tower.gcode");
     processor.initialize_result_moves();
@@ -724,11 +718,9 @@ std::vector<GCodeProcessorResult::MoveVertex> process_stream(const std::string &
 {
     FullPrintConfig config;
     config.gcode_flavor.value = gcfMarlinFirmware;
-    // s_IsBBLPrinter selects the "; FEATURE: " tags these fixtures use.
-    const bool       was_bbl_printer = GCodeProcessor::s_IsBBLPrinter;
-    const ScopeGuard restore_bbl_printer([was_bbl_printer] { GCodeProcessor::s_IsBBLPrinter = was_bbl_printer; });
-    GCodeProcessor::s_IsBBLPrinter = true;
+    // A Bambu machine reads the "; FEATURE: " tags these fixtures use.
     GCodeProcessor processor;
+    processor.set_machine(Machine::from_bambu_flag(true));
     processor.reset();
     processor.initialize("stream.gcode");
     processor.initialize_result_moves();
@@ -848,6 +840,7 @@ TEST_CASE("Exported overhang outer walls get the seams of outer walls", "[GCodeP
     // boundary and introduce an extra parsed line, invalidating the gcode_id comparison.
     std::ofstream(temp.string(), std::ios::binary) << gcode;
     GCodeProcessor processor;
+    processor.set_machine(print.machine());
     processor.process_file(temp.string());
 
     check_same_seams(seams_of(exported.moves), seams_of(processor.get_result().moves), 1e-4f);
@@ -1156,6 +1149,30 @@ std::vector<GCodeProcessorResult::MoveVertex> extrusions_of(const std::vector<GC
     return extrusions;
 }
 
+// Nozzle temperatures of the extrusions of Marlin G-code, streamed with `filaments` filaments.
+std::vector<float> extrusion_temperatures(const std::string &gcode, size_t filaments, bool bbl_printer = false, bool imex = false)
+{
+    FullPrintConfig config;
+    config.gcode_flavor.value = gcfMarlinFirmware;
+    config.filament_diameter.values.assign(filaments, 1.75);
+    config.filament_map.values.assign(filaments, 1);
+    config.is_imex.value = imex;
+    GCodeProcessor processor;
+    processor.set_machine(Machine::from_bambu_flag(bbl_printer));
+    processor.reset();
+    processor.initialize("temperature.gcode");
+    processor.initialize_result_moves();
+    processor.apply_config(config);
+    processor.process_buffer(gcode);
+    processor.finalize(false);
+    std::vector<float> temperatures;
+    for (const GCodeProcessorResult::MoveVertex &move : extrusions_of(processor.result().moves))
+        temperatures.push_back(move.temperature);
+    return temperatures;
+}
+
+const std::string extrude_once = "G90\nM83\nG1 X10 Y10 Z0.2 F3000\nG1 X20 Y10 E1 F1200\n";
+
 struct VirtualFlushEstimate
 {
     double time;
@@ -1268,6 +1285,43 @@ TEST_CASE("Klipper RESTORE_GCODE_STATE MOVE=1 travels back to the saved position
     CHECK_THAT(extrusion.feedrate, Catch::Matchers::WithinAbs(50., 1e-3));
 }
 
+TEST_CASE("Turning off another tool's heater keeps the selected tool's temperature", "[GCodeProcessor][Regression]")
+{
+    // Start G-code of a single-nozzle printer that heats T0 and switches off a T1 it does not have.
+    const std::string off = GENERATE(std::string("M104 S0 T1\n"), std::string("M109 S0 T1\n"), std::string("M109 R0 T1\n"));
+    CAPTURE(off);
+    const auto temperatures = extrusion_temperatures("M104 S210 T0\n" + off + extrude_once, 1);
+    REQUIRE_FALSE(temperatures.empty());
+    CHECK_THAT(temperatures.back(), Catch::Matchers::WithinAbs(210., 1e-3));
+}
+
+TEST_CASE("A temperature for the selected tool reaches its filament even when the tool number has no filament", "[GCodeProcessor]")
+{
+    // A profile that prints its one filament through the right nozzle selects T1 and heats it.
+    const auto temperatures = extrusion_temperatures("T1\nM109 T1 S215\n" + extrude_once, 1);
+    REQUIRE_FALSE(temperatures.empty());
+    CHECK_THAT(temperatures.back(), Catch::Matchers::WithinAbs(215., 1e-3));
+}
+
+TEST_CASE("A temperature set for another tool is the one its filament prints at", "[GCodeProcessor]")
+{
+    const auto temperatures = extrusion_temperatures("T0\nM104 S200\nM104 S230 T1\n" + extrude_once +
+                                                     "T1\nG1 X30 Y10 E1\n", 2);
+    REQUIRE(temperatures.size() >= 2);
+    CHECK_THAT(temperatures.front(), Catch::Matchers::WithinAbs(200., 1e-3));
+    CHECK_THAT(temperatures.back(), Catch::Matchers::WithinAbs(230., 1e-3));
+}
+
+TEST_CASE("On Bambu and IDEX printers a temperature's T does not choose the filament", "[GCodeProcessor]")
+{
+    // Their T numbers physical extruders or heads, which need not match the filament numbers.
+    const bool bbl_printer = GENERATE(true, false);
+    CAPTURE(bbl_printer);
+    const auto temperatures = extrusion_temperatures("T0\nM104 S220 T1\n" + extrude_once, 2, bbl_printer, !bbl_printer);
+    REQUIRE_FALSE(temperatures.empty());
+    CHECK_THAT(temperatures.back(), Catch::Matchers::WithinAbs(220., 1e-3));
+}
+
 TEST_CASE("Indented virtual commands and tags count in the estimate like unindented ones", "[GCodeProcessor][Regression]")
 {
     const bool        load_from_file = GENERATE(false, true);
@@ -1300,10 +1354,6 @@ TEST_CASE("SEMM Type 2 wipe tower cooling, stamping, and load moves do not infla
     config.filament_map.values                  = {1, 1};
     config.nozzle_diameter.values               = {0.4};
     config.nozzle_volume.values                 = {0.0};
-
-    const bool       was_bbl_printer = GCodeProcessor::s_IsBBLPrinter;
-    const ScopeGuard restore_bbl_printer([was_bbl_printer] { GCodeProcessor::s_IsBBLPrinter = was_bbl_printer; });
-    GCodeProcessor::s_IsBBLPrinter = false;
 
     // MK4 MMU3-style relative-E sequence:
     // - T0 loads 32 mm (parking 84 + extra_loading -52), extrudes 5 mm on model.
@@ -1344,6 +1394,7 @@ TEST_CASE("SEMM Type 2 wipe tower cooling, stamping, and load moves do not infla
     }
 
     GCodeProcessor processor;
+    processor.set_machine(Machine::from_bambu_flag(false));
     processor.apply_config(config);
     processor.process_file(temp.string());
     const GCodeProcessorResult &result = processor.get_result();
@@ -1389,4 +1440,135 @@ TEST_CASE("Retraction-aware filament tracking stays disabled for Bambu printers"
     const double area = PI * 0.875 * 0.875;
     REQUIRE(result.print_statistics.model_volumes_per_extruder.count(0) == 1);
     CHECK_THAT(result.print_statistics.model_volumes_per_extruder.at(0), Catch::Matchers::WithinRel(area * 5.0, 1e-4));
+}
+
+TEST_CASE("A reserved tag is spelled by the family it is asked for", "[GCodeProcessor][Machine]")
+{
+    CHECK(GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Role, true) == " FEATURE: ");
+    CHECK(GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Role, false) == "TYPE:");
+}
+
+namespace {
+
+std::string read_text_file(const std::string &path)
+{
+    std::ifstream in(path, std::ios::binary);
+    return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+}
+
+// Runs a processor over a G-code file the way GCode::do_export does, so the post-process pass
+// replaces the file's placeholders.
+struct PostProcessedFile
+{
+    ScopedTemporaryFile file{".gcode"};
+    GCodeProcessor      processor;
+    std::string         gcode;
+
+    explicit PostProcessedFile(bool bambu)
+    {
+        gcode = "G90\nM83\n;" + GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Estimated_Printing_Time_Placeholder, bambu) +
+                "\nG1 X10 Y10 F3000\nG1 X20 E1 F1200\n";
+        std::ofstream(file.string(), std::ios::binary) << gcode;
+        FullPrintConfig config;
+        config.gcode_flavor.value = gcfMarlinFirmware;
+        processor.set_machine(Machine::from_bambu_flag(bambu));
+        processor.apply_config(config);
+        processor.initialize(file.string());
+        processor.initialize_result_moves();
+    }
+};
+
+} // namespace
+
+TEST_CASE("Two processors with different machines write their own time lines", "[GCodeProcessor][Machine]")
+{
+    PostProcessedFile bambu(true);
+    PostProcessedFile generic(false);
+    bambu.processor.process_buffer(bambu.gcode);
+    generic.processor.process_buffer(generic.gcode);
+    bambu.processor.finalize(true);
+    generic.processor.finalize(true);
+
+    const std::string bambu_out   = read_text_file(bambu.file.string());
+    const std::string generic_out = read_text_file(generic.file.string());
+    CHECK(bambu_out.find("; model printing time: ") != std::string::npos);
+    CHECK(bambu_out.find("; estimated printing time (normal mode) = ") == std::string::npos);
+    CHECK(generic_out.find("; estimated printing time (normal mode) = ") != std::string::npos);
+    CHECK(generic_out.find("; model printing time: ") == std::string::npos);
+}
+
+TEST_CASE("A processor nobody configured answers as a Bambu printer", "[GCodeProcessor][Machine]")
+{
+    GCodeProcessor processor;
+    CHECK(processor.machine().is_bambu());
+}
+
+TEST_CASE("A processor keeps its machine across reset", "[GCodeProcessor][Machine]")
+{
+    GCodeProcessor processor;
+    processor.set_machine(Machine::from_bambu_flag(false));
+    processor.reset();
+    CHECK_FALSE(processor.machine().is_bambu());
+}
+
+TEST_CASE("A G-code file's printer model overrides the processor's machine", "[GCodeProcessor][Machine]")
+{
+    const auto process = [](const std::string &printer_model, bool bambu_before) {
+        ScopedTemporaryFile temp(".gcode");
+        DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+        config.set_key_value("printer_model", new ConfigOptionString(printer_model));
+        {
+            std::ofstream out(temp.string());
+            out << "; generated by OrcaSlicer\nG90\nM83\nG1 X10 Y10 Z0.2 F3000\nG1 X20 E1\n; CONFIG_BLOCK_START\n";
+            for (const std::string &key : config.keys())
+                out << "; " << key << " = " << config.opt_serialize(key) << '\n';
+            out << "; CONFIG_BLOCK_END\n";
+        }
+        GCodeProcessor processor;
+        processor.set_machine(Machine::from_bambu_flag(bambu_before));
+        processor.process_file(temp.string());
+        return processor.machine().is_bambu();
+    };
+    CHECK(process("Bambu Lab X1 Carbon", false));
+    CHECK_FALSE(process("Voron 2.4 350", true));
+    CHECK(process("", true));
+    CHECK_FALSE(process("", false));
+}
+
+// A G29 in a non-Bambu layer counts as 260 s of levelling, so the cooling buffer's own layer timer
+// sees a long layer and does not slow it down. If that timer answered as a Bambu printer it would
+// skip the G29 time and slow the layer like one without a G29.
+TEST_CASE("The cooling buffer times a layer with the print's machine", "[GCodeProcessor][Machine][Cooling]")
+{
+    const auto extrusion_feedrate_sum = [](const std::string &layer_change_gcode) {
+        DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+        config.set_deserialize_strict({
+            // High enough that the defaults print at their own speeds.
+            { "filament_max_volumetric_speed", 100 },
+            { "initial_layer_print_height",    0.3 },
+            { "layer_height",                  0.3 },
+            { "slow_down_for_layer_cooling",   true },
+            // Longer than the cube's layers take, so a layer without a counted G29 is slowed down.
+            { "slow_down_layer_time",          10 },
+            { "slow_down_min_speed",           1 },
+            { "layer_change_gcode",            layer_change_gcode },
+        });
+        const std::string gcode = Test::slice({ Test::cube(20) }, config);
+        // Feed rates are modal, and a slowed-down speed is often set on a line of its own.
+        std::istringstream in(gcode);
+        std::string        line;
+        double             feedrate = 0.;
+        double             sum_f    = 0.;
+        while (std::getline(in, line)) {
+            if (line.rfind("G1 ", 0) != 0)
+                continue;
+            if (const size_t f = line.find(" F"); f != std::string::npos)
+                feedrate = std::stod(line.substr(f + 2));
+            if (line.find(" E") != std::string::npos)
+                sum_f += feedrate;
+        }
+        return sum_f;
+    };
+    // Slowed layers set lower feedrates, so the layers with a counted G29 sum to more.
+    CHECK(extrusion_feedrate_sum("G29") > extrusion_feedrate_sum(";no levelling"));
 }
