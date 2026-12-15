@@ -14,7 +14,7 @@ class wxWindow;
 
 namespace Slic3r { namespace GUI {
 
-// Asks for the dimensions of a primitive shape, in mm, before it is generated.
+// Asks for the dimensions of a primitive shape, in mm, before it is generated. Without options it asks for any sizes.
 class PrimitiveSizeDialog : public DPIDialog
 {
 public:
@@ -24,7 +24,7 @@ public:
         double   value;
     };
 
-    PrimitiveSizeDialog(wxWindow* parent, const wxString& title, const std::vector<Field>& fields);
+    PrimitiveSizeDialog(wxWindow* parent, const wxString& title, const std::vector<Field>& fields, bool options = true);
 
     const std::vector<double>& get_values() const { return m_values; }
     bool                       save_as_default() const;

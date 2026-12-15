@@ -108,6 +108,7 @@
 #include "EditGCodeDialog.hpp"
 #include "IMEXModesCtrl.hpp"
 #include "MultiChoiceDialog.hpp"
+#include "PrimitiveSizeDialog.hpp"
 #include "MsgDialog.hpp"
 #include "Notebook.hpp"
 
@@ -5872,22 +5873,38 @@ void TabFilament::update_custom_dirty(std::vector<std::string> &dirty_options, s
 
 void TabFilament::add_nozzle()
 {
-    std::vector<double> diameters{0.15, 0.2, 0.25, 0.3, 0.35, 0.4, 0.5, 0.6, 0.8, 1.0, 1.2};
-    if (const auto *printer = m_preset_bundle->printers.get_edited_preset().config.option<ConfigOptionFloats>("nozzle_diameter"))
-        for (double diameter : printer->values)
-            if (diameter > 0. && std::none_of(diameters.begin(), diameters.end(), [diameter](double d) { return std::abs(d - diameter) < EPSILON; }))
-                diameters.insert(std::upper_bound(diameters.begin(), diameters.end(), diameter), diameter);
+    // The diameters of the selected printer's profiles: its own and those of the other presets of its model.
+    const PrinterPresetCollection &printers = m_preset_bundle->printers;
+    const DynamicPrintConfig      &printer  = printers.get_edited_preset().config;
+    const std::string              model    = printer.opt_string("printer_model");
+    std::set<double>               diameters;
+    auto add_diameters = [&diameters](const DynamicPrintConfig &config) {
+        if (const auto *opt = config.option<ConfigOptionFloats>("nozzle_diameter"))
+            diameters.insert(opt->values.begin(), opt->values.end());
+    };
+    add_diameters(printer);
+    for (const Preset &preset : printers)
+        if (!model.empty() && preset.config.opt_string("printer_model") == model)
+            add_diameters(preset.config);
 
+    auto add = [this](double diameter) {
+        add_nozzle_variant(*m_config, diameter, {printer_nozzle_diameter()});
+        m_selected_nozzle = diameter;
+        on_nozzle_variant_changed();
+    };
     wxMenu menu;
-    for (double diameter : diameters) {
-        if (std::any_of(m_nozzle_diameters.begin(), m_nozzle_diameters.end(), [diameter](double d) { return std::abs(d - diameter) < EPSILON; }))
-            continue;
-        append_menu_item(&menu, wxID_ANY, double_to_string(diameter), "", [this, diameter](wxCommandEvent &) {
-            add_nozzle_variant(*m_config, diameter, {printer_nozzle_diameter()});
-            m_selected_nozzle = diameter;
-            on_nozzle_variant_changed();
-        });
-    }
+    for (double diameter : diameters)
+        if (diameter > 0. &&
+            std::none_of(m_nozzle_diameters.begin(), m_nozzle_diameters.end(), [diameter](double d) { return std::abs(d - diameter) < EPSILON; }))
+            append_menu_item(&menu, wxID_ANY, double_to_string(diameter), "", [add, diameter](wxCommandEvent &) { add(diameter); });
+    if (menu.GetMenuItemCount() > 0)
+        menu.AppendSeparator();
+    // TRN Asks for a nozzle diameter that none of the printer's profiles has.
+    append_menu_item(&menu, wxID_ANY, _L("Custom..."), "", [this, add](wxCommandEvent &) {
+        PrimitiveSizeDialog dialog(this, _L("Add a nozzle diameter"), {{_L("Nozzle diameter"), printer_nozzle_diameter()}}, false);
+        if (dialog.ShowModal() == wxID_OK)
+            add(dialog.get_values().front());
+    });
     PopupMenu(&menu, m_nozzle_add->GetPosition() + wxPoint(0, m_nozzle_add->GetSize().GetHeight()));
 }
 
