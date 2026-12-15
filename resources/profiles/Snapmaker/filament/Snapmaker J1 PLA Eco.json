@@ -1,12 +1,24 @@
 {
 	"type": "filament",
 	"name": "Snapmaker J1 PLA Eco",
+	"renamed_from": "Snapmaker J1 PLA Eco @0.2 nozzle;Snapmaker J1 PLA Eco 0.2 nozzle",
 	"inherits": "Snapmaker J1 PLA Eco @base",
 	"from": "system",
 	"setting_id": "myGZjfB7691BOHCE",
 	"instantiation": "true",
 	"compatible_printers": [
+		"Snapmaker J1 (0.2 nozzle)",
 		"Snapmaker J1 (0.4 nozzle)",
 		"Snapmaker J1 (0.6 nozzle)"
+	],
+	"filament_nozzle_variant": [
+		"0.2",
+		"0.4",
+		"0.6"
+	],
+	"filament_max_volumetric_speed": [
+		"2",
+		"12",
+		"12"
 	]
 }
