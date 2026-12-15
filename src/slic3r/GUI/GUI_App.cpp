@@ -120,6 +120,10 @@
 #include <wx/toplevel.h>
 #include <wx/window.h>
 
+#ifdef _WIN32
+#include <windows.h>
+#endif
+
 // Localization headers: include libslic3r version first so everything in this file
 // uses the slic3r/GUI version (the macros will take precedence over the functions).
 // Also, there is a check that the former is not included from slic3r module.
@@ -134,6 +138,7 @@
 #include <iterator>
 #include <exception>
 #include <cstdlib>
+#include <cwchar>
 #include <mutex>
 #include <regex>
 #include <system_error>
@@ -275,6 +280,7 @@
 #include "slic3r/GUI/Widgets/Button.hpp"
 #include "slic3r/GUI/wxExtensions.hpp"
 #include "slic3r/plugin/host/PluginPages.hpp"
+#include "slic3r/plugin/host/PluginPrinterAssets.hpp"
 #include "slic3r/plugin/host/PluginResourceTextures.hpp"
 #include <wx/defs.h>
 #include "slic3r/GUI/Widgets/WebView.hpp"
@@ -3193,37 +3199,58 @@ void GUI_App::init_plugin_gui_wiring()
     plugin_mgr.subscribe_on_unload_callback([refresh_missing_plugin_notifications](const std::string&) { refresh_missing_plugin_notifications(); });
     plugin_mgr.subscribe_on_capability_unload_callback(
         [refresh_missing_plugin_notifications](const PluginCapabilityId&) { refresh_missing_plugin_notifications(); });
-    plugin_mgr.subscribe_on_load_callback([](const std::string& plugin_key) {
+    // A printer asset pack came or went: redraw the bed, which may refer to it. Callbacks can fire on worker
+    // threads, so the redraw runs on the UI thread.
+    auto refresh_bed_for_asset_packs = [](bool packs_changed) {
+        if (!packs_changed || wxTheApp == nullptr || wxGetApp().is_closing())
+            return;
+        wxGetApp().CallAfter([]() {
+            if (wxGetApp().is_closing() || wxGetApp().plater() == nullptr)
+                return;
+            wxGetApp().plater()->set_bed_shape();
+            // A texture-only change does not mark the canvas dirty, so ask for a frame.
+            if (GLCanvas3D* canvas = wxGetApp().plater()->get_current_canvas3D())
+                canvas->request_extra_frame();
+        });
+    };
+    plugin_mgr.subscribe_on_load_callback([refresh_bed_for_asset_packs](const std::string& plugin_key) {
         if (wxTheApp == nullptr || wxGetApp().is_closing())
             return;
         PluginResourceTextures::instance().on_plugin_register(plugin_key);
         Slic3r::GUI::bump_texture_library_generation();
+        refresh_bed_for_asset_packs(PluginPrinterAssets::instance().on_plugin_register(plugin_key));
     });
-    plugin_mgr.subscribe_on_unload_callback([](const std::string& plugin_key) {
+    plugin_mgr.subscribe_on_unload_callback([refresh_bed_for_asset_packs](const std::string& plugin_key) {
         if (wxTheApp == nullptr || wxGetApp().is_closing())
             return;
         PluginResourceTextures::instance().on_plugin_deregister(plugin_key);
         Slic3r::GUI::bump_texture_library_generation();
+        refresh_bed_for_asset_packs(PluginPrinterAssets::instance().on_plugin_deregister(plugin_key));
     });
-    plugin_mgr.subscribe_on_capability_load_callback([](const PluginCapabilityId& capability) {
-        if (capability.type != PluginCapabilityType::ResourceTexture)
-            return;
+    plugin_mgr.subscribe_on_capability_load_callback([refresh_bed_for_asset_packs](const PluginCapabilityId& capability) {
         if (wxTheApp == nullptr || wxGetApp().is_closing())
             return;
-        PluginResourceTextures::instance().on_cap_register(capability);
-        Slic3r::GUI::bump_texture_library_generation();
+        if (capability.type == PluginCapabilityType::ResourceTexture) {
+            PluginResourceTextures::instance().on_cap_register(capability);
+            Slic3r::GUI::bump_texture_library_generation();
+        } else if (capability.type == PluginCapabilityType::ResourcePrinterAsset) {
+            refresh_bed_for_asset_packs(PluginPrinterAssets::instance().on_cap_register(capability));
+        }
     });
-    plugin_mgr.subscribe_on_capability_unload_callback([](const PluginCapabilityId& capability) {
-        if (capability.type != PluginCapabilityType::ResourceTexture)
-            return;
+    plugin_mgr.subscribe_on_capability_unload_callback([refresh_bed_for_asset_packs](const PluginCapabilityId& capability) {
         if (wxTheApp == nullptr || wxGetApp().is_closing())
             return;
-        PluginResourceTextures::instance().on_cap_deregister(capability);
-        Slic3r::GUI::bump_texture_library_generation();
+        if (capability.type == PluginCapabilityType::ResourceTexture) {
+            PluginResourceTextures::instance().on_cap_deregister(capability);
+            Slic3r::GUI::bump_texture_library_generation();
+        } else if (capability.type == PluginCapabilityType::ResourcePrinterAsset) {
+            refresh_bed_for_asset_packs(PluginPrinterAssets::instance().on_cap_deregister(capability));
+        }
     });
     // Packs already loaded before this wiring, or in tests where no callback fires.
     PluginResourceTextures::instance().initial_sweep();
     Slic3r::GUI::bump_texture_library_generation();
+    PluginPrinterAssets::instance().initial_sweep();
 }
 
 bool GUI_App::on_init_inner()
@@ -4305,6 +4332,8 @@ bool GUI_App::on_init_network(bool try_backup)
         std::string country_code = app_config->get_country_code();
         m_agent->set_country_code(country_code);
         m_agent->start();
+        // Seed the flag for a restored session, so post_init() can queue its login event.
+        app_config->set_cloud_logged_in(m_agent->is_user_login(ORCA_CLOUD_PROVIDER));
         // Orca: disable Bambu telemetry up-front (before any login) so it never starts.
         check_track_enable();
     }
@@ -4418,6 +4447,9 @@ void GUI_App::set_live_printer_agent(std::shared_ptr<IPrinterAgent> agent)
     }
 
     m_agent->set_printer_agent(agent);
+    // A hostless preset may have resolved to the outgoing agent's selected machine.
+    if (mainframe && app_config->get_bool("use_printer_agents"))
+        mainframe->load_printer_url();
     // Before mainframe is shown this runs from load_current_presets(), right after
     // printer refilled the filament combos; no printer is connected yet, so they would not change
     sidebar().update_all_preset_comboboxes(mainframe == nullptr || mainframe->IsShown());
@@ -4581,29 +4613,16 @@ void GUI_App::select_machine(const std::string& agent_id)
     // Generate dev_id from host and port
     std::string dev_id = MachineObject::dev_id_from_address(print_host, port);
 
-    // Check if already exists by dev_id
-    MachineObject* existing = m_device_manager->get_local_machine(dev_id);
-
-    // If not found by dev_id, search by full_addr
-    if (!existing) {
-        auto local_machines = m_device_manager->get_local_machinelist();
-        for (auto& [id, machine] : local_machines) {
-            if (machine && machine->get_dev_ip() == dev_id) {
-                existing = machine;
-                break;
-            }
-        }
-    }
+    // The entry saved for this print host, which may update dev_id to the entry's own
+    MachineObject* existing = m_device_manager->find_local_machine_for_host(agent_id, dev_id);
 
     // Orca: the print dialog blocks a printer whose type differs from the preset's model id, so the
     // type must be that id, not the model name. A model no vendor profile lists has no id; the
     // dialog accepts any printer then, and the name stays.
     const std::string model_id = preset_bundle->printers.get_edited_preset().get_printer_type(preset_bundle);
 
-    // If machine doesn't exist, create it first. The Orca agent never connects, so an entry saved
-    // under it holds no binding; re-insert it for the active agent, whose machine list can't see
-    // it otherwise. Entries bound by any other agent stay with that agent.
-    if (!existing || (existing->printer_agent_id == ORCA_PRINTER_AGENT_ID && agent_id != ORCA_PRINTER_AGENT_ID)) {
+    // If machine doesn't exist, create it first, or move it to the active agent
+    if (!existing || DeviceManager::local_machine_needs_rebind(*existing, agent_id)) {
         BBLocalMachine machine;
         machine.dev_id = dev_id;
         // We use dev_id as dev_ip to store the address (host:port)
@@ -4623,11 +4642,7 @@ void GUI_App::select_machine(const std::string& agent_id)
                (!existing->has_access_right() || existing->get_access_code() != access_code)) {
         existing->set_access_code(access_code);
     }
-    // Entries saved before held the model name; this printer's preset gives the id to repair them.
-    if (!model_id.empty() && existing->printer_agent_id == agent_id && existing->printer_type != model_id) {
-        existing->printer_type = model_id;
-        DeviceManager::update_local_machine(*existing, app_config);
-    }
+    m_device_manager->migrate_local_machine_model(*existing, agent_id, preset.config.opt_string("printer_model"), model_id);
     existing->local_use_ssl = boost::istarts_with(print_host, "https://");
     select_dev(dev_id);
 }
@@ -5324,15 +5339,25 @@ void GUI_App::force_menu_update()
 #endif //_MSW_DARK_MODE
 #endif //__WINDOWS__
 
+#if defined(_MSW_DARK_MODE) && defined(__WINDOWS__)
+static BOOL CALLBACK retheme_tooltip_window(HWND hwnd, LPARAM)
+{
+    wchar_t class_name[32] = {};
+    if (GetClassNameW(hwnd, class_name, int(std::size(class_name))) != 0 &&
+        std::wcscmp(class_name, L"tooltips_class32") == 0)
+        NppDarkMode::SetDarkExplorerTheme(hwnd);
+    return TRUE;
+}
+#endif
+
 void GUI_App::force_colors_update()
 {
 #ifdef _MSW_DARK_MODE
 #ifdef __WINDOWS__
     NppDarkMode::SetDarkMode(dark_mode());
-#if wxVERSION_NUMBER < 3300
-    if (WXHWND wxHWND = wxToolTip::GetToolTipCtrl())
-        NppDarkMode::SetDarkExplorerTheme((HWND)wxHWND);
-#endif
+
+    // Retheme existing native tooltips after switching light/dark mode.
+    EnumThreadWindows(GetCurrentThreadId(), retheme_tooltip_window, 0);
     NppDarkMode::SetDarkTitleBar(mainframe->GetHWND());
 
 
@@ -5559,6 +5584,7 @@ void GUI_App::request_user_logout(const std::string& provider/* = ORCA_CLOUD_PRO
 {
     if (m_agent && m_agent->is_user_login(provider)) {
         m_agent->user_logout(true, provider);
+        app_config->set_cloud_logged_in(m_agent->is_user_login(ORCA_CLOUD_PROVIDER));
 
         if (provider == get_printer_cloud_provider()) {
             m_agent->set_user_selected_machine("");
@@ -5653,7 +5679,8 @@ std::string GUI_App::handle_web_request(std::string cmd)
                 });
                 return "";
             }
-            if (app_config->get_stealth_mode() && stealth_blocked_login_commands.count(command_str)) {
+            // The setting only: an unfinished wizard must not block sign-in.
+            if (app_config->get_stealth_mode_setting() && stealth_blocked_login_commands.count(command_str)) {
                 CallAfter([this, command_str] {
                     MessageDialog dlg(mainframe,
                         _L("You are currently in Stealth Mode. To log into the Cloud, you need to disable Stealth Mode first."),
@@ -6278,6 +6305,8 @@ void GUI_App::on_cloud_web_session_minted(const std::string& state, uint64_t gen
 void GUI_App::on_user_login_handle(wxCommandEvent &evt)
 {
     if (!m_agent) { return; }
+    // Must precede the stealth check below.
+    app_config->set_cloud_logged_in(m_agent->is_user_login(ORCA_CLOUD_PROVIDER));
     if (app_config->get_stealth_mode()) {
         BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ": stealth mode enabled, skipping cloud connection";
         return;
@@ -9227,6 +9256,9 @@ void GUI_App::update_mode()
         mainframe->m_param_dialog->panel()->update_mode();
     if (PrinterWebView* view = PrinterWebView::if_built())
         view->update_mode();
+    if (MonitorPanel* monitor = MonitorPanel::if_built())
+        if (PrinterWebView* view = monitor->web_view())
+            view->update_mode();
     if (WebViewPanel* home = WebViewPanel::if_built())
         home->update_mode();
 
@@ -9250,6 +9282,9 @@ void GUI_App::update_internal_development() {
         home->update_mode();
     if (PrinterWebView* view = PrinterWebView::if_built())
         view->update_mode();
+    if (MonitorPanel* monitor = MonitorPanel::if_built())
+        if (PrinterWebView* view = monitor->web_view())
+            view->update_mode();
 }
 
 void GUI_App::show_ip_address_enter_dialog(wxString title)

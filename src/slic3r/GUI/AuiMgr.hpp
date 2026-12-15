@@ -21,6 +21,7 @@ public:
     void set_docked_width(wxWindow* window, int width);
 
     // A tab's sidebar pane: docked left by default, movable to the right or floating, no close button.
+    // Closing its floating window docks it again.
     static wxAuiPaneInfo sidebar_pane_info();
 
     wxAuiFloatingFrame* CreateFloatingFrame(wxWindow* parent, const wxAuiPaneInfo& pane) override;

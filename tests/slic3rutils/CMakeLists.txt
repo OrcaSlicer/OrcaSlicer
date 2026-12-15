@@ -33,7 +33,9 @@ add_executable(${_TEST_NAME}_tests
     test_scene_raycaster.cpp
     test_scene_benchmark.cpp
     test_preview_frame_rate_monitor.cpp
+    test_job_worker.cpp
     test_lazy.cpp
+    test_labeled_static_box.cpp
     test_mcp_activity_log.cpp
     test_mcp_config.cpp
     test_mcp_core.cpp
@@ -67,6 +69,7 @@ add_executable(${_TEST_NAME}_tests
     test_plugin_lifecycle.cpp
     test_plugin_wheel_install.cpp
     test_plugin_resource_texture.cpp
+    test_plugin_printer_asset.cpp
     test_plugin_printer_agent.cpp
     test_post_processor.cpp
     test_printhost.cpp
@@ -87,6 +90,7 @@ add_executable(${_TEST_NAME}_tests
     test_timelapse_codecs.cpp
     test_toolbar_layout.cpp
     test_file_url.cpp
+    test_small_area_infill_flow_compensation.cpp
     test_imgui_wrapper.cpp
     test_user_manager.cpp
     test_sequential_clearance.cpp
@@ -175,3 +179,6 @@ if (ORCA_BUNDLED_UV_EXECUTABLE)
 endif()
 
 orcaslicer_discover_tests(${_TEST_NAME}_tests)
+
+# Native curve interaction tests also belong to the normal build and CI test artifact.
+add_subdirectory(curve_editor_gui)

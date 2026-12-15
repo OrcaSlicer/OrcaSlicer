@@ -33,6 +33,7 @@ add_executable(${_TEST_NAME}_tests
     test_cut.cpp
     test_config.cpp
     test_config_variant_expansion.cpp
+    test_fuzzy_skin.cpp
     test_locales_utils.cpp
     test_drc.cpp
     test_gcodereader.cpp
@@ -41,9 +42,12 @@ add_executable(${_TEST_NAME}_tests
     test_parallel_resolve.cpp
     test_preset_bundle_loading.cpp
     test_preset_collection.cpp
+    test_printer_asset_ref.cpp
     test_preset_setting_id.cpp
     test_preset_diff.cpp
+    test_profile_library.cpp
     test_publish_settings.cpp
+    test_small_area_infill_flow_compensation.cpp
     test_vendor_cache.cpp
     test_preset_options.cpp
     test_edge_grid.cpp
@@ -79,6 +83,7 @@ add_executable(${_TEST_NAME}_tests
     test_meshboolean.cpp
     test_mesh_repair.cpp
     test_trianglemesh_slicer.cpp
+    test_machine.cpp
     test_marchingsquares.cpp
     test_lay_on_face.cpp
     test_model.cpp
@@ -107,6 +112,7 @@ add_executable(${_TEST_NAME}_tests
 if (SLIC3R_CAD)
     target_sources(${_TEST_NAME}_tests PRIVATE
         test_caddocument.cpp
+        test_quotes.cpp
         test_sketchconstraints.cpp
         test_sketchedit.cpp
         test_sketchprofile.cpp

@@ -230,7 +230,7 @@ public:
 	// width		-- width of wipe tower in mm ( default 60 mm - leave as it is )
 	// wipe_area	-- space available for one toolchange in mm
 	// BBS: add partplate logic
-	WipeTower(const PrintConfig& config, int plate_idx, Vec3d plate_origin, size_t initial_tool, const float wipe_tower_height, const std::vector<unsigned int>& slice_used_filaments);
+	WipeTower(const PrintConfig& config, int plate_idx, Vec3d plate_origin, size_t initial_tool, const float wipe_tower_height, const std::vector<unsigned int>& slice_used_filaments, bool bbl_tags);
 
 
 	// Set the extruder properties.
@@ -554,6 +554,8 @@ private:
     bool                      m_accel_to_decel_enable;
     float                     m_accel_to_decel_factor;
     bool                      m_enable_arc_fitting = true;
+    // Which family's reserved G-code tags the tower writes.
+    bool                      m_bbl_tags = false;
     std::vector<double>       m_hotend_heating_rate;
     std::vector<double>       m_hotend_cooling_rate;
     Polygons                  m_shared_print_bed;
