@@ -33,10 +33,10 @@ add_executable(${_TEST_NAME}_tests
     test_cut.cpp
     test_config.cpp
     test_config_variant_expansion.cpp
-    test_print_config_overrides.cpp
     test_locales_utils.cpp
     test_drc.cpp
     test_gcodereader.cpp
+    test_print_config_overrides.cpp
     test_toolordering_nozzle_group.cpp
     test_parallel_for_first_error.cpp
     test_parallel_resolve.cpp
