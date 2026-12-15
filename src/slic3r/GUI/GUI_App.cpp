@@ -10105,6 +10105,10 @@ void GUI_App::open_preferences(PreferencesTab tab, const std::string& highlight_
         // Checked once the dialog is closed: an update started while it is open would
         // hand its result to a dialog that is still modal.
         if (effective_update_channel(app_config->update_channel(), current_install_flavour()) != channel_before) {
+            // The skip names a version of the channel the user has left, so it does not carry
+            // over. Cleared here, where the net change is known: a channel toggled away and
+            // back inside the dialog leaves the skip in force.
+            app_config->set("skip_version", "");
             // The candidate, its notification and its artifact belong to the channel the user
             // has left. The deletion takes the download lock, so a prefetch still writing the
             // old build is left alone and the file is swept on a later check.

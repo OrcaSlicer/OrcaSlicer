@@ -798,11 +798,20 @@ Outcome<PreferenceChanges> set_preferences(const std::map<std::string, json>& va
         const std::string after = preference_text(p, value);
         std::string       before;
         const bool        stored = config.get("app", key, before);
-        if (stored && preference_value(p, before) == preference_value(p, after)) {
+        // Compare by effect for a choice, as the dialog's combobox does: "" and "stable"
+        // name the same channel, and storing one over the other is not a change.
+        const bool effectively_same = p.kind == PreferenceKind::Choice
+                                          ? same_preference_text(key, before, after)
+                                          : preference_value(p, before) == preference_value(p, after);
+        if (stored && effectively_same) {
             changes.unchanged.push_back(key);
             continue;
         }
         config.set(key, after);
+        // The skip names a version of the channel the caller left; the dialog clears it
+        // where the net change is known, and this is the same decision for a scripted change.
+        if (key == "update_channel" && update_channel_from_key(before) != update_channel_from_key(after))
+            config.set("skip_version", "");
         changes.changed.push_back({key, stored ? before : p.fallback, after, stored});
     }
     if (changes.changed.empty())
@@ -840,10 +849,6 @@ void apply_preference(const std::string& key)
     } else if (key == "hide_login_side_panel") {
         if (WebViewPanel* home = WebViewPanel::if_built())
             home->SendCloudProvidersInfo();
-    } else if (key == "update_channel") {
-        // A skip names a version, not a channel: what was skipped on one channel must not
-        // silence another.
-        config.set("skip_version", "");
     } else if (key == "preview_translucent_filaments") {
         // ORCA: apply the filament translucency change immediately to the currently loaded preview
         if (GLCanvas3D* canvas = preview_canvas()) {
