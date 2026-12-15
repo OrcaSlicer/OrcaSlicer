@@ -1,0 +1,33 @@
+{
+	"type": "filament",
+	"name": "HATCHBOX PETG @Qidi X-Plus 5",
+	"renamed_from": "HATCHBOX PETG Qidi X-Plus 5 0.4 nozzle;HATCHBOX PETG @Qidi X-Plus 5 0.2 nozzle;HATCHBOX PETG Qidi X-Plus 5 0.2 nozzle;HATCHBOX PETG @Qidi X-Plus 5 0.4 nozzle;HATCHBOX PETG @Qidi X-Plus 5 0.6 nozzle;HATCHBOX PETG Qidi X-Plus 5 0.6 nozzle;HATCHBOX PETG @Qidi X-Plus 5 0.8 nozzle;HATCHBOX PETG Qidi X-Plus 5 0.8 nozzle",
+	"inherits": "HATCHBOX PETG@X-Plus 5-Series",
+	"from": "system",
+	"setting_id": "jc5zrpW8YFjWohnr",
+	"instantiation": "true",
+	"pressure_advance": [
+		"0.056",
+		"0.056",
+		"0.04",
+		"0.04"
+	],
+	"compatible_printers": [
+		"Qidi X-Plus 5 0.2 nozzle",
+		"Qidi X-Plus 5 0.4 nozzle",
+		"Qidi X-Plus 5 0.6 nozzle",
+		"Qidi X-Plus 5 0.8 nozzle"
+	],
+	"filament_nozzle_variant": [
+		"0.2",
+		"0.4",
+		"0.6",
+		"0.8"
+	],
+	"filament_max_volumetric_speed": [
+		"1",
+		"13",
+		"13",
+		"13"
+	]
+}

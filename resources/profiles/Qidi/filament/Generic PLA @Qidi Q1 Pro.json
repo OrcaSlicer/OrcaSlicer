@@ -1,0 +1,43 @@
+{
+	"type": "filament",
+	"name": "Generic PLA @Qidi Q1 Pro",
+	"renamed_from": "Qidi Generic PLA @Qidi Q1 Pro 0.4 nozzle;Qidi Generic PLA Qidi Q1 Pro 0.4 nozzle;Generic PLA @Qidi Q1 Pro 0.2 nozzle;Qidi Generic PLA @Qidi Q1 Pro 0.2 nozzle;Qidi Generic PLA Qidi Q1 Pro 0.2 nozzle;Generic PLA @Qidi Q1 Pro 0.4 nozzle;Generic PLA @Qidi Q1 Pro 0.6 nozzle;Qidi Generic PLA @Qidi Q1 Pro 0.6 nozzle;Qidi Generic PLA Qidi Q1 Pro 0.6 nozzle;Generic PLA @Qidi Q1 Pro 0.8 nozzle;Qidi Generic PLA @Qidi Q1 Pro 0.8 nozzle;Qidi Generic PLA Qidi Q1 Pro 0.8 nozzle",
+	"inherits": "Generic PLA @Qidi",
+	"from": "system",
+	"setting_id": "u8cWvCEPYCQogmw9",
+	"filament_id": "OFDSrzZ8",
+	"instantiation": "true",
+	"filament_max_volumetric_speed": [
+		"14"
+	],
+	"filament_settings_id": [
+		"Generic PLA @Qidi Q1 Pro"
+	],
+	"full_fan_speed_layer": [
+		"3"
+	],
+	"nozzle_temperature": [
+		"210"
+	],
+	"slow_down_min_speed": [
+		"20"
+	],
+	"pressure_advance": [
+		"0.042",
+		"0.042",
+		"0.016",
+		"0.008"
+	],
+	"compatible_printers": [
+		"Qidi Q1 Pro 0.2 nozzle",
+		"Qidi Q1 Pro 0.4 nozzle",
+		"Qidi Q1 Pro 0.6 nozzle",
+		"Qidi Q1 Pro 0.8 nozzle"
+	],
+	"filament_nozzle_variant": [
+		"0.2",
+		"0.4",
+		"0.6",
+		"0.8"
+	]
+}

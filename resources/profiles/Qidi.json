@@ -1,6 +1,6 @@
 {
 	"name": "Qidi",
-	"version": "02.04.00.25",
+	"version": "02.04.00.26",
 	"force_update": "0",
 	"description": "Qidi configurations",
 	"machine_model_list": [
@@ -2177,60 +2177,32 @@
 			"sub_path": "filament/X5/QIDI WOOD Rapido @X-Smart 5.json"
 		},
 		{
-			"name": "QIDI ASA-CF @Qidi Q1 Pro 0.4 nozzle",
-			"sub_path": "filament/QIDI ASA-CF @Qidi Q1 Pro 0.4 nozzle.json"
+			"name": "QIDI ASA-CF @Qidi Q1 Pro",
+			"sub_path": "filament/QIDI ASA-CF @Qidi Q1 Pro.json"
 		},
 		{
-			"name": "QIDI ASA-CF @Qidi Q1 Pro 0.6 nozzle",
-			"sub_path": "filament/QIDI ASA-CF @Qidi Q1 Pro 0.6 nozzle.json"
-		},
-		{
-			"name": "QIDI ASA-CF @Qidi Q1 Pro 0.8 nozzle",
-			"sub_path": "filament/QIDI ASA-CF @Qidi Q1 Pro 0.8 nozzle.json"
-		},
-		{
-			"name": "QIDI ASA-CF @Qidi X-Max 3 0.4 nozzle",
-			"sub_path": "filament/QIDI ASA-CF @Qidi X-Max 3 0.4 nozzle.json"
-		},
-		{
-			"name": "QIDI ASA-CF @Qidi X-Max 3 0.6 nozzle",
-			"sub_path": "filament/QIDI ASA-CF @Qidi X-Max 3 0.6 nozzle.json"
+			"name": "QIDI ASA-CF @Qidi X-Max 3",
+			"sub_path": "filament/QIDI ASA-CF @Qidi X-Max 3.json"
 		},
 		{
 			"name": "QIDI ASA-CF @Qidi X-Max 3 0.8 nozzle",
 			"sub_path": "filament/QIDI ASA-CF @Qidi X-Max 3 0.8 nozzle.json"
 		},
 		{
-			"name": "QIDI ASA-CF @Qidi X-Plus 3 0.4 nozzle",
-			"sub_path": "filament/QIDI ASA-CF @Qidi X-Plus 3 0.4 nozzle.json"
-		},
-		{
-			"name": "QIDI ASA-CF @Qidi X-Plus 3 0.6 nozzle",
-			"sub_path": "filament/QIDI ASA-CF @Qidi X-Plus 3 0.6 nozzle.json"
+			"name": "QIDI ASA-CF @Qidi X-Plus 3",
+			"sub_path": "filament/QIDI ASA-CF @Qidi X-Plus 3.json"
 		},
 		{
 			"name": "QIDI ASA-CF @Qidi X-Plus 3 0.8 nozzle",
 			"sub_path": "filament/QIDI ASA-CF @Qidi X-Plus 3 0.8 nozzle.json"
 		},
 		{
-			"name": "QIDI ASA-CF @Qidi X-Plus 4 0.4 nozzle",
-			"sub_path": "filament/QIDI ASA-CF @Qidi X-Plus 4 0.4 nozzle.json"
+			"name": "QIDI ASA-CF @Qidi X-Plus 4",
+			"sub_path": "filament/QIDI ASA-CF @Qidi X-Plus 4.json"
 		},
 		{
-			"name": "QIDI ASA-CF @Qidi X-Plus 4 0.6 nozzle",
-			"sub_path": "filament/QIDI ASA-CF @Qidi X-Plus 4 0.6 nozzle.json"
-		},
-		{
-			"name": "QIDI ASA-CF @Qidi X-Plus 4 0.8 nozzle",
-			"sub_path": "filament/QIDI ASA-CF @Qidi X-Plus 4 0.8 nozzle.json"
-		},
-		{
-			"name": "QIDI ASA-CF @Qidi X-Smart 3 0.4 nozzle",
-			"sub_path": "filament/QIDI ASA-CF @Qidi X-Smart 3 0.4 nozzle.json"
-		},
-		{
-			"name": "QIDI ASA-CF @Qidi X-Smart 3 0.6 nozzle",
-			"sub_path": "filament/QIDI ASA-CF @Qidi X-Smart 3 0.6 nozzle.json"
+			"name": "QIDI ASA-CF @Qidi X-Smart 3",
+			"sub_path": "filament/QIDI ASA-CF @Qidi X-Smart 3.json"
 		},
 		{
 			"name": "QIDI ASA-CF @Qidi X-Smart 3 0.8 nozzle",
@@ -2505,12 +2477,8 @@
 			"sub_path": "filament/Q2/Bambu ABS @Qidi Q2 0.8 nozzle.json"
 		},
 		{
-			"name": "Bambu ABS @Qidi Q2C 0.2 nozzle",
-			"sub_path": "filament/Q2/Bambu ABS @Qidi Q2C 0.2 nozzle.json"
-		},
-		{
-			"name": "Bambu ABS @Qidi Q2C 0.4 nozzle",
-			"sub_path": "filament/Q2/Bambu ABS @Qidi Q2C 0.4 nozzle.json"
+			"name": "Bambu ABS @Qidi Q2C",
+			"sub_path": "filament/Q2/Bambu ABS @Qidi Q2C.json"
 		},
 		{
 			"name": "Bambu ABS @Qidi Q2C 0.6 nozzle",
@@ -2521,244 +2489,76 @@
 			"sub_path": "filament/Q2/Bambu ABS @Qidi Q2C 0.8 nozzle.json"
 		},
 		{
-			"name": "Bambu PETG @Qidi Q2 0.2 nozzle",
-			"sub_path": "filament/Q2/Bambu PETG @Qidi Q2 0.2 nozzle.json"
+			"name": "Bambu PETG @Qidi Q2",
+			"sub_path": "filament/Q2/Bambu PETG @Qidi Q2.json"
 		},
 		{
-			"name": "Bambu PETG @Qidi Q2 0.4 nozzle",
-			"sub_path": "filament/Q2/Bambu PETG @Qidi Q2 0.4 nozzle.json"
+			"name": "Bambu PETG @Qidi Q2C",
+			"sub_path": "filament/Q2/Bambu PETG @Qidi Q2C.json"
 		},
 		{
-			"name": "Bambu PETG @Qidi Q2 0.6 nozzle",
-			"sub_path": "filament/Q2/Bambu PETG @Qidi Q2 0.6 nozzle.json"
+			"name": "Bambu PLA @Qidi Q2",
+			"sub_path": "filament/Q2/Bambu PLA @Qidi Q2.json"
 		},
 		{
-			"name": "Bambu PETG @Qidi Q2 0.8 nozzle",
-			"sub_path": "filament/Q2/Bambu PETG @Qidi Q2 0.8 nozzle.json"
+			"name": "Bambu PLA @Qidi Q2C",
+			"sub_path": "filament/Q2/Bambu PLA @Qidi Q2C.json"
 		},
 		{
-			"name": "Bambu PETG @Qidi Q2C 0.2 nozzle",
-			"sub_path": "filament/Q2/Bambu PETG @Qidi Q2C 0.2 nozzle.json"
+			"name": "Generic ABS @Qidi Q2",
+			"sub_path": "filament/Q2/Generic ABS @Qidi Q2.json"
 		},
 		{
-			"name": "Bambu PETG @Qidi Q2C 0.4 nozzle",
-			"sub_path": "filament/Q2/Bambu PETG @Qidi Q2C 0.4 nozzle.json"
+			"name": "Generic ABS @Qidi Q2C",
+			"sub_path": "filament/Q2/Generic ABS @Qidi Q2C.json"
 		},
 		{
-			"name": "Bambu PETG @Qidi Q2C 0.6 nozzle",
-			"sub_path": "filament/Q2/Bambu PETG @Qidi Q2C 0.6 nozzle.json"
-		},
-		{
-			"name": "Bambu PETG @Qidi Q2C 0.8 nozzle",
-			"sub_path": "filament/Q2/Bambu PETG @Qidi Q2C 0.8 nozzle.json"
-		},
-		{
-			"name": "Bambu PLA @Qidi Q2 0.2 nozzle",
-			"sub_path": "filament/Q2/Bambu PLA @Qidi Q2 0.2 nozzle.json"
-		},
-		{
-			"name": "Bambu PLA @Qidi Q2 0.4 nozzle",
-			"sub_path": "filament/Q2/Bambu PLA @Qidi Q2 0.4 nozzle.json"
-		},
-		{
-			"name": "Bambu PLA @Qidi Q2 0.6 nozzle",
-			"sub_path": "filament/Q2/Bambu PLA @Qidi Q2 0.6 nozzle.json"
-		},
-		{
-			"name": "Bambu PLA @Qidi Q2 0.8 nozzle",
-			"sub_path": "filament/Q2/Bambu PLA @Qidi Q2 0.8 nozzle.json"
-		},
-		{
-			"name": "Bambu PLA @Qidi Q2C 0.2 nozzle",
-			"sub_path": "filament/Q2/Bambu PLA @Qidi Q2C 0.2 nozzle.json"
-		},
-		{
-			"name": "Bambu PLA @Qidi Q2C 0.4 nozzle",
-			"sub_path": "filament/Q2/Bambu PLA @Qidi Q2C 0.4 nozzle.json"
-		},
-		{
-			"name": "Bambu PLA @Qidi Q2C 0.6 nozzle",
-			"sub_path": "filament/Q2/Bambu PLA @Qidi Q2C 0.6 nozzle.json"
-		},
-		{
-			"name": "Bambu PLA @Qidi Q2C 0.8 nozzle",
-			"sub_path": "filament/Q2/Bambu PLA @Qidi Q2C 0.8 nozzle.json"
-		},
-		{
-			"name": "Generic ABS @Qidi Q2 0.2 nozzle",
-			"sub_path": "filament/Q2/Generic ABS @Qidi Q2 0.2 nozzle.json"
-		},
-		{
-			"name": "Generic ABS @Qidi Q2 0.4 nozzle",
-			"sub_path": "filament/Q2/Generic ABS @Qidi Q2 0.4 nozzle.json"
-		},
-		{
-			"name": "Generic ABS @Qidi Q2 0.6 nozzle",
-			"sub_path": "filament/Q2/Generic ABS @Qidi Q2 0.6 nozzle.json"
-		},
-		{
-			"name": "Generic ABS @Qidi Q2 0.8 nozzle",
-			"sub_path": "filament/Q2/Generic ABS @Qidi Q2 0.8 nozzle.json"
-		},
-		{
-			"name": "Generic ABS @Qidi Q2C 0.2 nozzle",
-			"sub_path": "filament/Q2/Generic ABS @Qidi Q2C 0.2 nozzle.json"
-		},
-		{
-			"name": "Generic ABS @Qidi Q2C 0.4 nozzle",
-			"sub_path": "filament/Q2/Generic ABS @Qidi Q2C 0.4 nozzle.json"
-		},
-		{
-			"name": "Generic ABS @Qidi Q2C 0.6 nozzle",
-			"sub_path": "filament/Q2/Generic ABS @Qidi Q2C 0.6 nozzle.json"
-		},
-		{
-			"name": "Generic ABS @Qidi Q2C 0.8 nozzle",
-			"sub_path": "filament/Q2/Generic ABS @Qidi Q2C 0.8 nozzle.json"
+			"name": "Generic PC @Qidi Q2",
+			"sub_path": "filament/Q2/Generic PC @Qidi Q2.json"
 		},
 		{
 			"name": "Generic PC @Qidi Q2 0.2 nozzle",
 			"sub_path": "filament/Q2/Generic PC @Qidi Q2 0.2 nozzle.json"
 		},
 		{
-			"name": "Generic PC @Qidi Q2 0.4 nozzle",
-			"sub_path": "filament/Q2/Generic PC @Qidi Q2 0.4 nozzle.json"
-		},
-		{
-			"name": "Generic PC @Qidi Q2 0.6 nozzle",
-			"sub_path": "filament/Q2/Generic PC @Qidi Q2 0.6 nozzle.json"
-		},
-		{
-			"name": "Generic PC @Qidi Q2 0.8 nozzle",
-			"sub_path": "filament/Q2/Generic PC @Qidi Q2 0.8 nozzle.json"
+			"name": "Generic PC @Qidi Q2C",
+			"sub_path": "filament/Q2/Generic PC @Qidi Q2C.json"
 		},
 		{
 			"name": "Generic PC @Qidi Q2C 0.2 nozzle",
 			"sub_path": "filament/Q2/Generic PC @Qidi Q2C 0.2 nozzle.json"
 		},
 		{
-			"name": "Generic PC @Qidi Q2C 0.4 nozzle",
-			"sub_path": "filament/Q2/Generic PC @Qidi Q2C 0.4 nozzle.json"
+			"name": "Generic PETG @Qidi Q2",
+			"sub_path": "filament/Q2/Generic PETG @Qidi Q2.json"
 		},
 		{
-			"name": "Generic PC @Qidi Q2C 0.6 nozzle",
-			"sub_path": "filament/Q2/Generic PC @Qidi Q2C 0.6 nozzle.json"
+			"name": "Generic PETG @Qidi Q2C",
+			"sub_path": "filament/Q2/Generic PETG @Qidi Q2C.json"
 		},
 		{
-			"name": "Generic PC @Qidi Q2C 0.8 nozzle",
-			"sub_path": "filament/Q2/Generic PC @Qidi Q2C 0.8 nozzle.json"
+			"name": "Generic PLA Silk @Qidi Q2",
+			"sub_path": "filament/Q2/Generic PLA Silk @Qidi Q2.json"
 		},
 		{
-			"name": "Generic PETG @Qidi Q2 0.2 nozzle",
-			"sub_path": "filament/Q2/Generic PETG @Qidi Q2 0.2 nozzle.json"
+			"name": "Generic PLA Silk @Qidi Q2C",
+			"sub_path": "filament/Q2/Generic PLA Silk @Qidi Q2C.json"
 		},
 		{
-			"name": "Generic PETG @Qidi Q2 0.4 nozzle",
-			"sub_path": "filament/Q2/Generic PETG @Qidi Q2 0.4 nozzle.json"
+			"name": "Generic PLA+ @Qidi Q2",
+			"sub_path": "filament/Q2/Generic PLA+ @Qidi Q2.json"
 		},
 		{
-			"name": "Generic PETG @Qidi Q2 0.6 nozzle",
-			"sub_path": "filament/Q2/Generic PETG @Qidi Q2 0.6 nozzle.json"
+			"name": "Generic PLA+ @Qidi Q2C",
+			"sub_path": "filament/Q2/Generic PLA+ @Qidi Q2C.json"
 		},
 		{
-			"name": "Generic PETG @Qidi Q2 0.8 nozzle",
-			"sub_path": "filament/Q2/Generic PETG @Qidi Q2 0.8 nozzle.json"
+			"name": "Generic PLA @Qidi Q2",
+			"sub_path": "filament/Q2/Generic PLA @Qidi Q2.json"
 		},
 		{
-			"name": "Generic PETG @Qidi Q2C 0.2 nozzle",
-			"sub_path": "filament/Q2/Generic PETG @Qidi Q2C 0.2 nozzle.json"
-		},
-		{
-			"name": "Generic PETG @Qidi Q2C 0.4 nozzle",
-			"sub_path": "filament/Q2/Generic PETG @Qidi Q2C 0.4 nozzle.json"
-		},
-		{
-			"name": "Generic PETG @Qidi Q2C 0.6 nozzle",
-			"sub_path": "filament/Q2/Generic PETG @Qidi Q2C 0.6 nozzle.json"
-		},
-		{
-			"name": "Generic PETG @Qidi Q2C 0.8 nozzle",
-			"sub_path": "filament/Q2/Generic PETG @Qidi Q2C 0.8 nozzle.json"
-		},
-		{
-			"name": "Generic PLA Silk @Qidi Q2 0.4 nozzle",
-			"sub_path": "filament/Q2/Generic PLA Silk @Qidi Q2 0.4 nozzle.json"
-		},
-		{
-			"name": "Generic PLA Silk @Qidi Q2 0.6 nozzle",
-			"sub_path": "filament/Q2/Generic PLA Silk @Qidi Q2 0.6 nozzle.json"
-		},
-		{
-			"name": "Generic PLA Silk @Qidi Q2C 0.4 nozzle",
-			"sub_path": "filament/Q2/Generic PLA Silk @Qidi Q2C 0.4 nozzle.json"
-		},
-		{
-			"name": "Generic PLA Silk @Qidi Q2C 0.6 nozzle",
-			"sub_path": "filament/Q2/Generic PLA Silk @Qidi Q2C 0.6 nozzle.json"
-		},
-		{
-			"name": "Generic PLA+ @Qidi Q2 0.2 nozzle",
-			"sub_path": "filament/Q2/Generic PLA+ @Qidi Q2 0.2 nozzle.json"
-		},
-		{
-			"name": "Generic PLA+ @Qidi Q2 0.4 nozzle",
-			"sub_path": "filament/Q2/Generic PLA+ @Qidi Q2 0.4 nozzle.json"
-		},
-		{
-			"name": "Generic PLA+ @Qidi Q2 0.6 nozzle",
-			"sub_path": "filament/Q2/Generic PLA+ @Qidi Q2 0.6 nozzle.json"
-		},
-		{
-			"name": "Generic PLA+ @Qidi Q2 0.8 nozzle",
-			"sub_path": "filament/Q2/Generic PLA+ @Qidi Q2 0.8 nozzle.json"
-		},
-		{
-			"name": "Generic PLA+ @Qidi Q2C 0.2 nozzle",
-			"sub_path": "filament/Q2/Generic PLA+ @Qidi Q2C 0.2 nozzle.json"
-		},
-		{
-			"name": "Generic PLA+ @Qidi Q2C 0.4 nozzle",
-			"sub_path": "filament/Q2/Generic PLA+ @Qidi Q2C 0.4 nozzle.json"
-		},
-		{
-			"name": "Generic PLA+ @Qidi Q2C 0.6 nozzle",
-			"sub_path": "filament/Q2/Generic PLA+ @Qidi Q2C 0.6 nozzle.json"
-		},
-		{
-			"name": "Generic PLA+ @Qidi Q2C 0.8 nozzle",
-			"sub_path": "filament/Q2/Generic PLA+ @Qidi Q2C 0.8 nozzle.json"
-		},
-		{
-			"name": "Generic PLA @Qidi Q2 0.2 nozzle",
-			"sub_path": "filament/Q2/Generic PLA @Qidi Q2 0.2 nozzle.json"
-		},
-		{
-			"name": "Generic PLA @Qidi Q2 0.4 nozzle",
-			"sub_path": "filament/Q2/Generic PLA @Qidi Q2 0.4 nozzle.json"
-		},
-		{
-			"name": "Generic PLA @Qidi Q2 0.6 nozzle",
-			"sub_path": "filament/Q2/Generic PLA @Qidi Q2 0.6 nozzle.json"
-		},
-		{
-			"name": "Generic PLA @Qidi Q2 0.8 nozzle",
-			"sub_path": "filament/Q2/Generic PLA @Qidi Q2 0.8 nozzle.json"
-		},
-		{
-			"name": "Generic PLA @Qidi Q2C 0.2 nozzle",
-			"sub_path": "filament/Q2/Generic PLA @Qidi Q2C 0.2 nozzle.json"
-		},
-		{
-			"name": "Generic PLA @Qidi Q2C 0.4 nozzle",
-			"sub_path": "filament/Q2/Generic PLA @Qidi Q2C 0.4 nozzle.json"
-		},
-		{
-			"name": "Generic PLA @Qidi Q2C 0.6 nozzle",
-			"sub_path": "filament/Q2/Generic PLA @Qidi Q2C 0.6 nozzle.json"
-		},
-		{
-			"name": "Generic PLA @Qidi Q2C 0.8 nozzle",
-			"sub_path": "filament/Q2/Generic PLA @Qidi Q2C 0.8 nozzle.json"
+			"name": "Generic PLA @Qidi Q2C",
+			"sub_path": "filament/Q2/Generic PLA @Qidi Q2C.json"
 		},
 		{
 			"name": "Generic TPU 95A @Qidi Q2 0.4 nozzle",
@@ -2801,12 +2601,8 @@
 			"sub_path": "filament/Q2/HATCHBOX ABS @Qidi Q2 0.8 nozzle.json"
 		},
 		{
-			"name": "HATCHBOX ABS @Qidi Q2C 0.2 nozzle",
-			"sub_path": "filament/Q2/HATCHBOX ABS @Qidi Q2C 0.2 nozzle.json"
-		},
-		{
-			"name": "HATCHBOX ABS @Qidi Q2C 0.4 nozzle",
-			"sub_path": "filament/Q2/HATCHBOX ABS @Qidi Q2C 0.4 nozzle.json"
+			"name": "HATCHBOX ABS @Qidi Q2C",
+			"sub_path": "filament/Q2/HATCHBOX ABS @Qidi Q2C.json"
 		},
 		{
 			"name": "HATCHBOX ABS @Qidi Q2C 0.6 nozzle",
@@ -2817,196 +2613,76 @@
 			"sub_path": "filament/Q2/HATCHBOX ABS @Qidi Q2C 0.8 nozzle.json"
 		},
 		{
-			"name": "HATCHBOX PETG @Qidi Q2 0.2 nozzle",
-			"sub_path": "filament/Q2/HATCHBOX PETG @Qidi Q2 0.2 nozzle.json"
+			"name": "HATCHBOX PETG @Qidi Q2",
+			"sub_path": "filament/Q2/HATCHBOX PETG @Qidi Q2.json"
 		},
 		{
-			"name": "HATCHBOX PETG @Qidi Q2 0.4 nozzle",
-			"sub_path": "filament/Q2/HATCHBOX PETG @Qidi Q2 0.4 nozzle.json"
+			"name": "HATCHBOX PETG @Qidi Q2C",
+			"sub_path": "filament/Q2/HATCHBOX PETG @Qidi Q2C.json"
 		},
 		{
-			"name": "HATCHBOX PETG @Qidi Q2 0.6 nozzle",
-			"sub_path": "filament/Q2/HATCHBOX PETG @Qidi Q2 0.6 nozzle.json"
+			"name": "HATCHBOX PLA @Qidi Q2",
+			"sub_path": "filament/Q2/HATCHBOX PLA @Qidi Q2.json"
 		},
 		{
-			"name": "HATCHBOX PETG @Qidi Q2 0.8 nozzle",
-			"sub_path": "filament/Q2/HATCHBOX PETG @Qidi Q2 0.8 nozzle.json"
+			"name": "HATCHBOX PLA @Qidi Q2C",
+			"sub_path": "filament/Q2/HATCHBOX PLA @Qidi Q2C.json"
 		},
 		{
-			"name": "HATCHBOX PETG @Qidi Q2C 0.2 nozzle",
-			"sub_path": "filament/Q2/HATCHBOX PETG @Qidi Q2C 0.2 nozzle.json"
-		},
-		{
-			"name": "HATCHBOX PETG @Qidi Q2C 0.4 nozzle",
-			"sub_path": "filament/Q2/HATCHBOX PETG @Qidi Q2C 0.4 nozzle.json"
-		},
-		{
-			"name": "HATCHBOX PETG @Qidi Q2C 0.6 nozzle",
-			"sub_path": "filament/Q2/HATCHBOX PETG @Qidi Q2C 0.6 nozzle.json"
-		},
-		{
-			"name": "HATCHBOX PETG @Qidi Q2C 0.8 nozzle",
-			"sub_path": "filament/Q2/HATCHBOX PETG @Qidi Q2C 0.8 nozzle.json"
-		},
-		{
-			"name": "HATCHBOX PLA @Qidi Q2 0.2 nozzle",
-			"sub_path": "filament/Q2/HATCHBOX PLA @Qidi Q2 0.2 nozzle.json"
-		},
-		{
-			"name": "HATCHBOX PLA @Qidi Q2 0.4 nozzle",
-			"sub_path": "filament/Q2/HATCHBOX PLA @Qidi Q2 0.4 nozzle.json"
-		},
-		{
-			"name": "HATCHBOX PLA @Qidi Q2 0.6 nozzle",
-			"sub_path": "filament/Q2/HATCHBOX PLA @Qidi Q2 0.6 nozzle.json"
-		},
-		{
-			"name": "HATCHBOX PLA @Qidi Q2 0.8 nozzle",
-			"sub_path": "filament/Q2/HATCHBOX PLA @Qidi Q2 0.8 nozzle.json"
-		},
-		{
-			"name": "HATCHBOX PLA @Qidi Q2C 0.2 nozzle",
-			"sub_path": "filament/Q2/HATCHBOX PLA @Qidi Q2C 0.2 nozzle.json"
-		},
-		{
-			"name": "HATCHBOX PLA @Qidi Q2C 0.4 nozzle",
-			"sub_path": "filament/Q2/HATCHBOX PLA @Qidi Q2C 0.4 nozzle.json"
-		},
-		{
-			"name": "HATCHBOX PLA @Qidi Q2C 0.6 nozzle",
-			"sub_path": "filament/Q2/HATCHBOX PLA @Qidi Q2C 0.6 nozzle.json"
-		},
-		{
-			"name": "HATCHBOX PLA @Qidi Q2C 0.8 nozzle",
-			"sub_path": "filament/Q2/HATCHBOX PLA @Qidi Q2C 0.8 nozzle.json"
+			"name": "Overture ABS @Qidi Q2",
+			"sub_path": "filament/Q2/Overture ABS @Qidi Q2.json"
 		},
 		{
 			"name": "Overture ABS @Qidi Q2 0.2 nozzle",
 			"sub_path": "filament/Q2/Overture ABS @Qidi Q2 0.2 nozzle.json"
 		},
 		{
-			"name": "Overture ABS @Qidi Q2 0.4 nozzle",
-			"sub_path": "filament/Q2/Overture ABS @Qidi Q2 0.4 nozzle.json"
-		},
-		{
-			"name": "Overture ABS @Qidi Q2 0.6 nozzle",
-			"sub_path": "filament/Q2/Overture ABS @Qidi Q2 0.6 nozzle.json"
-		},
-		{
 			"name": "Overture ABS @Qidi Q2 0.8 nozzle",
 			"sub_path": "filament/Q2/Overture ABS @Qidi Q2 0.8 nozzle.json"
 		},
 		{
-			"name": "Overture ABS @Qidi Q2C 0.2 nozzle",
-			"sub_path": "filament/Q2/Overture ABS @Qidi Q2C 0.2 nozzle.json"
-		},
-		{
-			"name": "Overture ABS @Qidi Q2C 0.4 nozzle",
-			"sub_path": "filament/Q2/Overture ABS @Qidi Q2C 0.4 nozzle.json"
-		},
-		{
-			"name": "Overture ABS @Qidi Q2C 0.6 nozzle",
-			"sub_path": "filament/Q2/Overture ABS @Qidi Q2C 0.6 nozzle.json"
+			"name": "Overture ABS @Qidi Q2C",
+			"sub_path": "filament/Q2/Overture ABS @Qidi Q2C.json"
 		},
 		{
 			"name": "Overture ABS @Qidi Q2C 0.8 nozzle",
 			"sub_path": "filament/Q2/Overture ABS @Qidi Q2C 0.8 nozzle.json"
 		},
 		{
-			"name": "Overture PLA @Qidi Q2 0.2 nozzle",
-			"sub_path": "filament/Q2/Overture PLA @Qidi Q2 0.2 nozzle.json"
+			"name": "Overture PLA @Qidi Q2",
+			"sub_path": "filament/Q2/Overture PLA @Qidi Q2.json"
 		},
 		{
-			"name": "Overture PLA @Qidi Q2 0.4 nozzle",
-			"sub_path": "filament/Q2/Overture PLA @Qidi Q2 0.4 nozzle.json"
+			"name": "Overture PLA @Qidi Q2C",
+			"sub_path": "filament/Q2/Overture PLA @Qidi Q2C.json"
 		},
 		{
-			"name": "Overture PLA @Qidi Q2 0.6 nozzle",
-			"sub_path": "filament/Q2/Overture PLA @Qidi Q2 0.6 nozzle.json"
-		},
-		{
-			"name": "Overture PLA @Qidi Q2 0.8 nozzle",
-			"sub_path": "filament/Q2/Overture PLA @Qidi Q2 0.8 nozzle.json"
-		},
-		{
-			"name": "Overture PLA @Qidi Q2C 0.2 nozzle",
-			"sub_path": "filament/Q2/Overture PLA @Qidi Q2C 0.2 nozzle.json"
-		},
-		{
-			"name": "Overture PLA @Qidi Q2C 0.4 nozzle",
-			"sub_path": "filament/Q2/Overture PLA @Qidi Q2C 0.4 nozzle.json"
-		},
-		{
-			"name": "Overture PLA @Qidi Q2C 0.6 nozzle",
-			"sub_path": "filament/Q2/Overture PLA @Qidi Q2C 0.6 nozzle.json"
-		},
-		{
-			"name": "Overture PLA @Qidi Q2C 0.8 nozzle",
-			"sub_path": "filament/Q2/Overture PLA @Qidi Q2C 0.8 nozzle.json"
+			"name": "PolyLite ABS @Qidi Q2",
+			"sub_path": "filament/Q2/PolyLite ABS @Qidi Q2.json"
 		},
 		{
 			"name": "PolyLite ABS @Qidi Q2 0.2 nozzle",
 			"sub_path": "filament/Q2/PolyLite ABS @Qidi Q2 0.2 nozzle.json"
 		},
 		{
-			"name": "PolyLite ABS @Qidi Q2 0.4 nozzle",
-			"sub_path": "filament/Q2/PolyLite ABS @Qidi Q2 0.4 nozzle.json"
-		},
-		{
-			"name": "PolyLite ABS @Qidi Q2 0.6 nozzle",
-			"sub_path": "filament/Q2/PolyLite ABS @Qidi Q2 0.6 nozzle.json"
-		},
-		{
 			"name": "PolyLite ABS @Qidi Q2 0.8 nozzle",
 			"sub_path": "filament/Q2/PolyLite ABS @Qidi Q2 0.8 nozzle.json"
 		},
 		{
-			"name": "PolyLite ABS @Qidi Q2C 0.2 nozzle",
-			"sub_path": "filament/Q2/PolyLite ABS @Qidi Q2C 0.2 nozzle.json"
-		},
-		{
-			"name": "PolyLite ABS @Qidi Q2C 0.4 nozzle",
-			"sub_path": "filament/Q2/PolyLite ABS @Qidi Q2C 0.4 nozzle.json"
-		},
-		{
-			"name": "PolyLite ABS @Qidi Q2C 0.6 nozzle",
-			"sub_path": "filament/Q2/PolyLite ABS @Qidi Q2C 0.6 nozzle.json"
+			"name": "PolyLite ABS @Qidi Q2C",
+			"sub_path": "filament/Q2/PolyLite ABS @Qidi Q2C.json"
 		},
 		{
 			"name": "PolyLite ABS @Qidi Q2C 0.8 nozzle",
 			"sub_path": "filament/Q2/PolyLite ABS @Qidi Q2C 0.8 nozzle.json"
 		},
 		{
-			"name": "PolyLite PLA @Qidi Q2 0.2 nozzle",
-			"sub_path": "filament/Q2/PolyLite PLA @Qidi Q2 0.2 nozzle.json"
+			"name": "PolyLite PLA @Qidi Q2",
+			"sub_path": "filament/Q2/PolyLite PLA @Qidi Q2.json"
 		},
 		{
-			"name": "PolyLite PLA @Qidi Q2 0.4 nozzle",
-			"sub_path": "filament/Q2/PolyLite PLA @Qidi Q2 0.4 nozzle.json"
-		},
-		{
-			"name": "PolyLite PLA @Qidi Q2 0.6 nozzle",
-			"sub_path": "filament/Q2/PolyLite PLA @Qidi Q2 0.6 nozzle.json"
-		},
-		{
-			"name": "PolyLite PLA @Qidi Q2 0.8 nozzle",
-			"sub_path": "filament/Q2/PolyLite PLA @Qidi Q2 0.8 nozzle.json"
-		},
-		{
-			"name": "PolyLite PLA @Qidi Q2C 0.2 nozzle",
-			"sub_path": "filament/Q2/PolyLite PLA @Qidi Q2C 0.2 nozzle.json"
-		},
-		{
-			"name": "PolyLite PLA @Qidi Q2C 0.4 nozzle",
-			"sub_path": "filament/Q2/PolyLite PLA @Qidi Q2C 0.4 nozzle.json"
-		},
-		{
-			"name": "PolyLite PLA @Qidi Q2C 0.6 nozzle",
-			"sub_path": "filament/Q2/PolyLite PLA @Qidi Q2C 0.6 nozzle.json"
-		},
-		{
-			"name": "PolyLite PLA @Qidi Q2C 0.8 nozzle",
-			"sub_path": "filament/Q2/PolyLite PLA @Qidi Q2C 0.8 nozzle.json"
+			"name": "PolyLite PLA @Qidi Q2C",
+			"sub_path": "filament/Q2/PolyLite PLA @Qidi Q2C.json"
 		},
 		{
 			"name": "QIDI ABS Odorless @Qidi Q2 0.2 nozzle",
@@ -3025,12 +2701,8 @@
 			"sub_path": "filament/Q2/QIDI ABS Odorless @Qidi Q2 0.8 nozzle.json"
 		},
 		{
-			"name": "QIDI ABS Odorless @Qidi Q2C 0.2 nozzle",
-			"sub_path": "filament/Q2/QIDI ABS Odorless @Qidi Q2C 0.2 nozzle.json"
-		},
-		{
-			"name": "QIDI ABS Odorless @Qidi Q2C 0.4 nozzle",
-			"sub_path": "filament/Q2/QIDI ABS Odorless @Qidi Q2C 0.4 nozzle.json"
+			"name": "QIDI ABS Odorless @Qidi Q2C",
+			"sub_path": "filament/Q2/QIDI ABS Odorless @Qidi Q2C.json"
 		},
 		{
 			"name": "QIDI ABS Odorless @Qidi Q2C 0.6 nozzle",
@@ -3057,12 +2729,8 @@
 			"sub_path": "filament/Q2/QIDI ABS Rapido Metal @Qidi Q2 0.8 nozzle.json"
 		},
 		{
-			"name": "QIDI ABS Rapido Metal @Qidi Q2C 0.2 nozzle",
-			"sub_path": "filament/Q2/QIDI ABS Rapido Metal @Qidi Q2C 0.2 nozzle.json"
-		},
-		{
-			"name": "QIDI ABS Rapido Metal @Qidi Q2C 0.4 nozzle",
-			"sub_path": "filament/Q2/QIDI ABS Rapido Metal @Qidi Q2C 0.4 nozzle.json"
+			"name": "QIDI ABS Rapido Metal @Qidi Q2C",
+			"sub_path": "filament/Q2/QIDI ABS Rapido Metal @Qidi Q2C.json"
 		},
 		{
 			"name": "QIDI ABS Rapido Metal @Qidi Q2C 0.6 nozzle",
@@ -3089,12 +2757,8 @@
 			"sub_path": "filament/Q2/QIDI ABS Rapido @Qidi Q2 0.8 nozzle.json"
 		},
 		{
-			"name": "QIDI ABS Rapido @Qidi Q2C 0.2 nozzle",
-			"sub_path": "filament/Q2/QIDI ABS Rapido @Qidi Q2C 0.2 nozzle.json"
-		},
-		{
-			"name": "QIDI ABS Rapido @Qidi Q2C 0.4 nozzle",
-			"sub_path": "filament/Q2/QIDI ABS Rapido @Qidi Q2C 0.4 nozzle.json"
+			"name": "QIDI ABS Rapido @Qidi Q2C",
+			"sub_path": "filament/Q2/QIDI ABS Rapido @Qidi Q2C.json"
 		},
 		{
 			"name": "QIDI ABS Rapido @Qidi Q2C 0.6 nozzle",
@@ -3105,28 +2769,12 @@
 			"sub_path": "filament/Q2/QIDI ABS Rapido @Qidi Q2C 0.8 nozzle.json"
 		},
 		{
-			"name": "QIDI ABS-GF @Qidi Q2 0.4 nozzle",
-			"sub_path": "filament/Q2/QIDI ABS-GF @Qidi Q2 0.4 nozzle.json"
+			"name": "QIDI ABS-GF @Qidi Q2",
+			"sub_path": "filament/Q2/QIDI ABS-GF @Qidi Q2.json"
 		},
 		{
-			"name": "QIDI ABS-GF @Qidi Q2 0.6 nozzle",
-			"sub_path": "filament/Q2/QIDI ABS-GF @Qidi Q2 0.6 nozzle.json"
-		},
-		{
-			"name": "QIDI ABS-GF @Qidi Q2 0.8 nozzle",
-			"sub_path": "filament/Q2/QIDI ABS-GF @Qidi Q2 0.8 nozzle.json"
-		},
-		{
-			"name": "QIDI ABS-GF @Qidi Q2C 0.4 nozzle",
-			"sub_path": "filament/Q2/QIDI ABS-GF @Qidi Q2C 0.4 nozzle.json"
-		},
-		{
-			"name": "QIDI ABS-GF @Qidi Q2C 0.6 nozzle",
-			"sub_path": "filament/Q2/QIDI ABS-GF @Qidi Q2C 0.6 nozzle.json"
-		},
-		{
-			"name": "QIDI ABS-GF @Qidi Q2C 0.8 nozzle",
-			"sub_path": "filament/Q2/QIDI ABS-GF @Qidi Q2C 0.8 nozzle.json"
+			"name": "QIDI ABS-GF @Qidi Q2C",
+			"sub_path": "filament/Q2/QIDI ABS-GF @Qidi Q2C.json"
 		},
 		{
 			"name": "QIDI ASA-Aero @Qidi Q2 0.4 nozzle",
@@ -3137,56 +2785,36 @@
 			"sub_path": "filament/Q2/QIDI ASA-Aero @Qidi Q2C 0.4 nozzle.json"
 		},
 		{
-			"name": "QIDI ASA-CF @Qidi Q2 0.4 nozzle",
-			"sub_path": "filament/Q2/QIDI ASA-CF @Qidi Q2 0.4 nozzle.json"
-		},
-		{
-			"name": "QIDI ASA-CF @Qidi Q2 0.6 nozzle",
-			"sub_path": "filament/Q2/QIDI ASA-CF @Qidi Q2 0.6 nozzle.json"
+			"name": "QIDI ASA-CF @Qidi Q2",
+			"sub_path": "filament/Q2/QIDI ASA-CF @Qidi Q2.json"
 		},
 		{
 			"name": "QIDI ASA-CF @Qidi Q2 0.8 nozzle",
 			"sub_path": "filament/Q2/QIDI ASA-CF @Qidi Q2 0.8 nozzle.json"
 		},
 		{
-			"name": "QIDI ASA-CF @Qidi Q2C 0.4 nozzle",
-			"sub_path": "filament/Q2/QIDI ASA-CF @Qidi Q2C 0.4 nozzle.json"
-		},
-		{
-			"name": "QIDI ASA-CF @Qidi Q2C 0.6 nozzle",
-			"sub_path": "filament/Q2/QIDI ASA-CF @Qidi Q2C 0.6 nozzle.json"
+			"name": "QIDI ASA-CF @Qidi Q2C",
+			"sub_path": "filament/Q2/QIDI ASA-CF @Qidi Q2C.json"
 		},
 		{
 			"name": "QIDI ASA-CF @Qidi Q2C 0.8 nozzle",
 			"sub_path": "filament/Q2/QIDI ASA-CF @Qidi Q2C 0.8 nozzle.json"
 		},
 		{
+			"name": "QIDI ASA @Qidi Q2",
+			"sub_path": "filament/Q2/QIDI ASA @Qidi Q2.json"
+		},
+		{
 			"name": "QIDI ASA @Qidi Q2 0.2 nozzle",
 			"sub_path": "filament/Q2/QIDI ASA @Qidi Q2 0.2 nozzle.json"
-		},
-		{
-			"name": "QIDI ASA @Qidi Q2 0.4 nozzle",
-			"sub_path": "filament/Q2/QIDI ASA @Qidi Q2 0.4 nozzle.json"
-		},
-		{
-			"name": "QIDI ASA @Qidi Q2 0.6 nozzle",
-			"sub_path": "filament/Q2/QIDI ASA @Qidi Q2 0.6 nozzle.json"
 		},
 		{
 			"name": "QIDI ASA @Qidi Q2 0.8 nozzle",
 			"sub_path": "filament/Q2/QIDI ASA @Qidi Q2 0.8 nozzle.json"
 		},
 		{
-			"name": "QIDI ASA @Qidi Q2C 0.2 nozzle",
-			"sub_path": "filament/Q2/QIDI ASA @Qidi Q2C 0.2 nozzle.json"
-		},
-		{
-			"name": "QIDI ASA @Qidi Q2C 0.4 nozzle",
-			"sub_path": "filament/Q2/QIDI ASA @Qidi Q2C 0.4 nozzle.json"
-		},
-		{
-			"name": "QIDI ASA @Qidi Q2C 0.6 nozzle",
-			"sub_path": "filament/Q2/QIDI ASA @Qidi Q2C 0.6 nozzle.json"
+			"name": "QIDI ASA @Qidi Q2C",
+			"sub_path": "filament/Q2/QIDI ASA @Qidi Q2C.json"
 		},
 		{
 			"name": "QIDI ASA @Qidi Q2C 0.8 nozzle",
@@ -3241,52 +2869,20 @@
 			"sub_path": "filament/Q2/QIDI PAHT-CF @Qidi Q2C 0.8 nozzle.json"
 		},
 		{
-			"name": "QIDI PAHT-GF @Qidi Q2 0.4 nozzle",
-			"sub_path": "filament/Q2/QIDI PAHT-GF @Qidi Q2 0.4 nozzle.json"
+			"name": "QIDI PAHT-GF @Qidi Q2",
+			"sub_path": "filament/Q2/QIDI PAHT-GF @Qidi Q2.json"
 		},
 		{
-			"name": "QIDI PAHT-GF @Qidi Q2 0.6 nozzle",
-			"sub_path": "filament/Q2/QIDI PAHT-GF @Qidi Q2 0.6 nozzle.json"
+			"name": "QIDI PAHT-GF @Qidi Q2C",
+			"sub_path": "filament/Q2/QIDI PAHT-GF @Qidi Q2C.json"
 		},
 		{
-			"name": "QIDI PAHT-GF @Qidi Q2 0.8 nozzle",
-			"sub_path": "filament/Q2/QIDI PAHT-GF @Qidi Q2 0.8 nozzle.json"
+			"name": "QIDI PC-ABS-FR @Qidi Q2",
+			"sub_path": "filament/Q2/QIDI PC-ABS-FR @Qidi Q2.json"
 		},
 		{
-			"name": "QIDI PAHT-GF @Qidi Q2C 0.4 nozzle",
-			"sub_path": "filament/Q2/QIDI PAHT-GF @Qidi Q2C 0.4 nozzle.json"
-		},
-		{
-			"name": "QIDI PAHT-GF @Qidi Q2C 0.6 nozzle",
-			"sub_path": "filament/Q2/QIDI PAHT-GF @Qidi Q2C 0.6 nozzle.json"
-		},
-		{
-			"name": "QIDI PAHT-GF @Qidi Q2C 0.8 nozzle",
-			"sub_path": "filament/Q2/QIDI PAHT-GF @Qidi Q2C 0.8 nozzle.json"
-		},
-		{
-			"name": "QIDI PC-ABS-FR @Qidi Q2 0.4 nozzle",
-			"sub_path": "filament/Q2/QIDI PC-ABS-FR @Qidi Q2 0.4 nozzle.json"
-		},
-		{
-			"name": "QIDI PC-ABS-FR @Qidi Q2 0.6 nozzle",
-			"sub_path": "filament/Q2/QIDI PC-ABS-FR @Qidi Q2 0.6 nozzle.json"
-		},
-		{
-			"name": "QIDI PC-ABS-FR @Qidi Q2 0.8 nozzle",
-			"sub_path": "filament/Q2/QIDI PC-ABS-FR @Qidi Q2 0.8 nozzle.json"
-		},
-		{
-			"name": "QIDI PC-ABS-FR @Qidi Q2C 0.4 nozzle",
-			"sub_path": "filament/Q2/QIDI PC-ABS-FR @Qidi Q2C 0.4 nozzle.json"
-		},
-		{
-			"name": "QIDI PC-ABS-FR @Qidi Q2C 0.6 nozzle",
-			"sub_path": "filament/Q2/QIDI PC-ABS-FR @Qidi Q2C 0.6 nozzle.json"
-		},
-		{
-			"name": "QIDI PC-ABS-FR @Qidi Q2C 0.8 nozzle",
-			"sub_path": "filament/Q2/QIDI PC-ABS-FR @Qidi Q2C 0.8 nozzle.json"
+			"name": "QIDI PC-ABS-FR @Qidi Q2C",
+			"sub_path": "filament/Q2/QIDI PC-ABS-FR @Qidi Q2C.json"
 		},
 		{
 			"name": "QIDI PEBA 95A @Qidi Q2 0.4 nozzle",
@@ -3305,476 +2901,140 @@
 			"sub_path": "filament/Q2/QIDI PEBA 95A @Qidi Q2C 0.6 nozzle.json"
 		},
 		{
-			"name": "QIDI PET-CF @Qidi Q2 0.4 nozzle",
-			"sub_path": "filament/Q2/QIDI PET-CF @Qidi Q2 0.4 nozzle.json"
+			"name": "QIDI PET-CF @Qidi Q2",
+			"sub_path": "filament/Q2/QIDI PET-CF @Qidi Q2.json"
 		},
 		{
-			"name": "QIDI PET-CF @Qidi Q2 0.6 nozzle",
-			"sub_path": "filament/Q2/QIDI PET-CF @Qidi Q2 0.6 nozzle.json"
+			"name": "QIDI PET-CF @Qidi Q2C",
+			"sub_path": "filament/Q2/QIDI PET-CF @Qidi Q2C.json"
 		},
 		{
-			"name": "QIDI PET-CF @Qidi Q2 0.8 nozzle",
-			"sub_path": "filament/Q2/QIDI PET-CF @Qidi Q2 0.8 nozzle.json"
+			"name": "QIDI PET-GF @Qidi Q2",
+			"sub_path": "filament/Q2/QIDI PET-GF @Qidi Q2.json"
 		},
 		{
-			"name": "QIDI PET-CF @Qidi Q2C 0.4 nozzle",
-			"sub_path": "filament/Q2/QIDI PET-CF @Qidi Q2C 0.4 nozzle.json"
+			"name": "QIDI PET-GF @Qidi Q2C",
+			"sub_path": "filament/Q2/QIDI PET-GF @Qidi Q2C.json"
 		},
 		{
-			"name": "QIDI PET-CF @Qidi Q2C 0.6 nozzle",
-			"sub_path": "filament/Q2/QIDI PET-CF @Qidi Q2C 0.6 nozzle.json"
+			"name": "QIDI PETG Basic @Qidi Q2",
+			"sub_path": "filament/Q2/QIDI PETG Basic @Qidi Q2.json"
 		},
 		{
-			"name": "QIDI PET-CF @Qidi Q2C 0.8 nozzle",
-			"sub_path": "filament/Q2/QIDI PET-CF @Qidi Q2C 0.8 nozzle.json"
+			"name": "QIDI PETG Basic @Qidi Q2C",
+			"sub_path": "filament/Q2/QIDI PETG Basic @Qidi Q2C.json"
 		},
 		{
-			"name": "QIDI PET-GF @Qidi Q2 0.4 nozzle",
-			"sub_path": "filament/Q2/QIDI PET-GF @Qidi Q2 0.4 nozzle.json"
+			"name": "QIDI PETG Rapido @Qidi Q2",
+			"sub_path": "filament/Q2/QIDI PETG Rapido @Qidi Q2.json"
 		},
 		{
-			"name": "QIDI PET-GF @Qidi Q2 0.6 nozzle",
-			"sub_path": "filament/Q2/QIDI PET-GF @Qidi Q2 0.6 nozzle.json"
+			"name": "QIDI PETG Rapido @Qidi Q2C",
+			"sub_path": "filament/Q2/QIDI PETG Rapido @Qidi Q2C.json"
 		},
 		{
-			"name": "QIDI PET-GF @Qidi Q2 0.8 nozzle",
-			"sub_path": "filament/Q2/QIDI PET-GF @Qidi Q2 0.8 nozzle.json"
+			"name": "QIDI PETG Tough @Qidi Q2",
+			"sub_path": "filament/Q2/QIDI PETG Tough @Qidi Q2.json"
 		},
 		{
-			"name": "QIDI PET-GF @Qidi Q2C 0.4 nozzle",
-			"sub_path": "filament/Q2/QIDI PET-GF @Qidi Q2C 0.4 nozzle.json"
+			"name": "QIDI PETG Tough @Qidi Q2C",
+			"sub_path": "filament/Q2/QIDI PETG Tough @Qidi Q2C.json"
 		},
 		{
-			"name": "QIDI PET-GF @Qidi Q2C 0.6 nozzle",
-			"sub_path": "filament/Q2/QIDI PET-GF @Qidi Q2C 0.6 nozzle.json"
+			"name": "QIDI PETG Translucent @Qidi Q2",
+			"sub_path": "filament/Q2/QIDI PETG Translucent @Qidi Q2.json"
 		},
 		{
-			"name": "QIDI PET-GF @Qidi Q2C 0.8 nozzle",
-			"sub_path": "filament/Q2/QIDI PET-GF @Qidi Q2C 0.8 nozzle.json"
+			"name": "QIDI PETG Translucent @Qidi Q2C",
+			"sub_path": "filament/Q2/QIDI PETG Translucent @Qidi Q2C.json"
 		},
 		{
-			"name": "QIDI PETG Basic @Qidi Q2 0.2 nozzle",
-			"sub_path": "filament/Q2/QIDI PETG Basic @Qidi Q2 0.2 nozzle.json"
+			"name": "QIDI PETG-CF @Qidi Q2",
+			"sub_path": "filament/Q2/QIDI PETG-CF @Qidi Q2.json"
 		},
 		{
-			"name": "QIDI PETG Basic @Qidi Q2 0.4 nozzle",
-			"sub_path": "filament/Q2/QIDI PETG Basic @Qidi Q2 0.4 nozzle.json"
+			"name": "QIDI PETG-CF @Qidi Q2C",
+			"sub_path": "filament/Q2/QIDI PETG-CF @Qidi Q2C.json"
 		},
 		{
-			"name": "QIDI PETG Basic @Qidi Q2 0.6 nozzle",
-			"sub_path": "filament/Q2/QIDI PETG Basic @Qidi Q2 0.6 nozzle.json"
+			"name": "QIDI PETG-GF @Qidi Q2",
+			"sub_path": "filament/Q2/QIDI PETG-GF @Qidi Q2.json"
 		},
 		{
-			"name": "QIDI PETG Basic @Qidi Q2 0.8 nozzle",
-			"sub_path": "filament/Q2/QIDI PETG Basic @Qidi Q2 0.8 nozzle.json"
+			"name": "QIDI PETG-GF @Qidi Q2C",
+			"sub_path": "filament/Q2/QIDI PETG-GF @Qidi Q2C.json"
 		},
 		{
-			"name": "QIDI PETG Basic @Qidi Q2C 0.2 nozzle",
-			"sub_path": "filament/Q2/QIDI PETG Basic @Qidi Q2C 0.2 nozzle.json"
+			"name": "QIDI PLA Basic @Qidi Q2",
+			"sub_path": "filament/Q2/QIDI PLA Basic @Qidi Q2.json"
 		},
 		{
-			"name": "QIDI PETG Basic @Qidi Q2C 0.4 nozzle",
-			"sub_path": "filament/Q2/QIDI PETG Basic @Qidi Q2C 0.4 nozzle.json"
+			"name": "QIDI PLA Basic @Qidi Q2C",
+			"sub_path": "filament/Q2/QIDI PLA Basic @Qidi Q2C.json"
 		},
 		{
-			"name": "QIDI PETG Basic @Qidi Q2C 0.6 nozzle",
-			"sub_path": "filament/Q2/QIDI PETG Basic @Qidi Q2C 0.6 nozzle.json"
+			"name": "QIDI PLA Matte Basic @Qidi Q2",
+			"sub_path": "filament/Q2/QIDI PLA Matte Basic @Qidi Q2.json"
 		},
 		{
-			"name": "QIDI PETG Basic @Qidi Q2C 0.8 nozzle",
-			"sub_path": "filament/Q2/QIDI PETG Basic @Qidi Q2C 0.8 nozzle.json"
+			"name": "QIDI PLA Matte Basic @Qidi Q2C",
+			"sub_path": "filament/Q2/QIDI PLA Matte Basic @Qidi Q2C.json"
 		},
 		{
-			"name": "QIDI PETG Rapido @Qidi Q2 0.2 nozzle",
-			"sub_path": "filament/Q2/QIDI PETG Rapido @Qidi Q2 0.2 nozzle.json"
+			"name": "QIDI PLA Rapido Matte @Qidi Q2",
+			"sub_path": "filament/Q2/QIDI PLA Rapido Matte @Qidi Q2.json"
 		},
 		{
-			"name": "QIDI PETG Rapido @Qidi Q2 0.4 nozzle",
-			"sub_path": "filament/Q2/QIDI PETG Rapido @Qidi Q2 0.4 nozzle.json"
+			"name": "QIDI PLA Rapido Matte @Qidi Q2C",
+			"sub_path": "filament/Q2/QIDI PLA Rapido Matte @Qidi Q2C.json"
 		},
 		{
-			"name": "QIDI PETG Rapido @Qidi Q2 0.6 nozzle",
-			"sub_path": "filament/Q2/QIDI PETG Rapido @Qidi Q2 0.6 nozzle.json"
+			"name": "QIDI PLA Rapido Metal @Qidi Q2",
+			"sub_path": "filament/Q2/QIDI PLA Rapido Metal @Qidi Q2.json"
 		},
 		{
-			"name": "QIDI PETG Rapido @Qidi Q2 0.8 nozzle",
-			"sub_path": "filament/Q2/QIDI PETG Rapido @Qidi Q2 0.8 nozzle.json"
+			"name": "QIDI PLA Rapido Metal @Qidi Q2C",
+			"sub_path": "filament/Q2/QIDI PLA Rapido Metal @Qidi Q2C.json"
 		},
 		{
-			"name": "QIDI PETG Rapido @Qidi Q2C 0.2 nozzle",
-			"sub_path": "filament/Q2/QIDI PETG Rapido @Qidi Q2C 0.2 nozzle.json"
+			"name": "QIDI PLA Rapido Silk @Qidi Q2",
+			"sub_path": "filament/Q2/QIDI PLA Rapido Silk @Qidi Q2.json"
 		},
 		{
-			"name": "QIDI PETG Rapido @Qidi Q2C 0.4 nozzle",
-			"sub_path": "filament/Q2/QIDI PETG Rapido @Qidi Q2C 0.4 nozzle.json"
+			"name": "QIDI PLA Rapido Silk @Qidi Q2C",
+			"sub_path": "filament/Q2/QIDI PLA Rapido Silk @Qidi Q2C.json"
 		},
 		{
-			"name": "QIDI PETG Rapido @Qidi Q2C 0.6 nozzle",
-			"sub_path": "filament/Q2/QIDI PETG Rapido @Qidi Q2C 0.6 nozzle.json"
+			"name": "QIDI PLA Rapido @Qidi Q2",
+			"sub_path": "filament/Q2/QIDI PLA Rapido @Qidi Q2.json"
 		},
 		{
-			"name": "QIDI PETG Rapido @Qidi Q2C 0.8 nozzle",
-			"sub_path": "filament/Q2/QIDI PETG Rapido @Qidi Q2C 0.8 nozzle.json"
+			"name": "QIDI PLA Rapido @Qidi Q2C",
+			"sub_path": "filament/Q2/QIDI PLA Rapido @Qidi Q2C.json"
 		},
 		{
-			"name": "QIDI PETG Tough @Qidi Q2 0.2 nozzle",
-			"sub_path": "filament/Q2/QIDI PETG Tough @Qidi Q2 0.2 nozzle.json"
+			"name": "QIDI PLA-CF @Qidi Q2",
+			"sub_path": "filament/Q2/QIDI PLA-CF @Qidi Q2.json"
 		},
 		{
-			"name": "QIDI PETG Tough @Qidi Q2 0.4 nozzle",
-			"sub_path": "filament/Q2/QIDI PETG Tough @Qidi Q2 0.4 nozzle.json"
+			"name": "QIDI PLA-CF @Qidi Q2C",
+			"sub_path": "filament/Q2/QIDI PLA-CF @Qidi Q2C.json"
 		},
 		{
-			"name": "QIDI PETG Tough @Qidi Q2 0.6 nozzle",
-			"sub_path": "filament/Q2/QIDI PETG Tough @Qidi Q2 0.6 nozzle.json"
+			"name": "QIDI PPS-CF @Qidi Q2",
+			"sub_path": "filament/Q2/QIDI PPS-CF @Qidi Q2.json"
 		},
 		{
-			"name": "QIDI PETG Tough @Qidi Q2 0.8 nozzle",
-			"sub_path": "filament/Q2/QIDI PETG Tough @Qidi Q2 0.8 nozzle.json"
+			"name": "QIDI PPS-CF @Qidi Q2C",
+			"sub_path": "filament/Q2/QIDI PPS-CF @Qidi Q2C.json"
 		},
 		{
-			"name": "QIDI PETG Tough @Qidi Q2C 0.2 nozzle",
-			"sub_path": "filament/Q2/QIDI PETG Tough @Qidi Q2C 0.2 nozzle.json"
+			"name": "QIDI PPS-GF @Qidi Q2",
+			"sub_path": "filament/Q2/QIDI PPS-GF @Qidi Q2.json"
 		},
 		{
-			"name": "QIDI PETG Tough @Qidi Q2C 0.4 nozzle",
-			"sub_path": "filament/Q2/QIDI PETG Tough @Qidi Q2C 0.4 nozzle.json"
-		},
-		{
-			"name": "QIDI PETG Tough @Qidi Q2C 0.6 nozzle",
-			"sub_path": "filament/Q2/QIDI PETG Tough @Qidi Q2C 0.6 nozzle.json"
-		},
-		{
-			"name": "QIDI PETG Tough @Qidi Q2C 0.8 nozzle",
-			"sub_path": "filament/Q2/QIDI PETG Tough @Qidi Q2C 0.8 nozzle.json"
-		},
-		{
-			"name": "QIDI PETG Translucent @Qidi Q2 0.2 nozzle",
-			"sub_path": "filament/Q2/QIDI PETG Translucent @Qidi Q2 0.2 nozzle.json"
-		},
-		{
-			"name": "QIDI PETG Translucent @Qidi Q2 0.4 nozzle",
-			"sub_path": "filament/Q2/QIDI PETG Translucent @Qidi Q2 0.4 nozzle.json"
-		},
-		{
-			"name": "QIDI PETG Translucent @Qidi Q2 0.6 nozzle",
-			"sub_path": "filament/Q2/QIDI PETG Translucent @Qidi Q2 0.6 nozzle.json"
-		},
-		{
-			"name": "QIDI PETG Translucent @Qidi Q2 0.8 nozzle",
-			"sub_path": "filament/Q2/QIDI PETG Translucent @Qidi Q2 0.8 nozzle.json"
-		},
-		{
-			"name": "QIDI PETG Translucent @Qidi Q2C 0.2 nozzle",
-			"sub_path": "filament/Q2/QIDI PETG Translucent @Qidi Q2C 0.2 nozzle.json"
-		},
-		{
-			"name": "QIDI PETG Translucent @Qidi Q2C 0.4 nozzle",
-			"sub_path": "filament/Q2/QIDI PETG Translucent @Qidi Q2C 0.4 nozzle.json"
-		},
-		{
-			"name": "QIDI PETG Translucent @Qidi Q2C 0.6 nozzle",
-			"sub_path": "filament/Q2/QIDI PETG Translucent @Qidi Q2C 0.6 nozzle.json"
-		},
-		{
-			"name": "QIDI PETG Translucent @Qidi Q2C 0.8 nozzle",
-			"sub_path": "filament/Q2/QIDI PETG Translucent @Qidi Q2C 0.8 nozzle.json"
-		},
-		{
-			"name": "QIDI PETG-CF @Qidi Q2 0.4 nozzle",
-			"sub_path": "filament/Q2/QIDI PETG-CF @Qidi Q2 0.4 nozzle.json"
-		},
-		{
-			"name": "QIDI PETG-CF @Qidi Q2 0.6 nozzle",
-			"sub_path": "filament/Q2/QIDI PETG-CF @Qidi Q2 0.6 nozzle.json"
-		},
-		{
-			"name": "QIDI PETG-CF @Qidi Q2 0.8 nozzle",
-			"sub_path": "filament/Q2/QIDI PETG-CF @Qidi Q2 0.8 nozzle.json"
-		},
-		{
-			"name": "QIDI PETG-CF @Qidi Q2C 0.4 nozzle",
-			"sub_path": "filament/Q2/QIDI PETG-CF @Qidi Q2C 0.4 nozzle.json"
-		},
-		{
-			"name": "QIDI PETG-CF @Qidi Q2C 0.6 nozzle",
-			"sub_path": "filament/Q2/QIDI PETG-CF @Qidi Q2C 0.6 nozzle.json"
-		},
-		{
-			"name": "QIDI PETG-CF @Qidi Q2C 0.8 nozzle",
-			"sub_path": "filament/Q2/QIDI PETG-CF @Qidi Q2C 0.8 nozzle.json"
-		},
-		{
-			"name": "QIDI PETG-GF @Qidi Q2 0.4 nozzle",
-			"sub_path": "filament/Q2/QIDI PETG-GF @Qidi Q2 0.4 nozzle.json"
-		},
-		{
-			"name": "QIDI PETG-GF @Qidi Q2 0.6 nozzle",
-			"sub_path": "filament/Q2/QIDI PETG-GF @Qidi Q2 0.6 nozzle.json"
-		},
-		{
-			"name": "QIDI PETG-GF @Qidi Q2 0.8 nozzle",
-			"sub_path": "filament/Q2/QIDI PETG-GF @Qidi Q2 0.8 nozzle.json"
-		},
-		{
-			"name": "QIDI PETG-GF @Qidi Q2C 0.4 nozzle",
-			"sub_path": "filament/Q2/QIDI PETG-GF @Qidi Q2C 0.4 nozzle.json"
-		},
-		{
-			"name": "QIDI PETG-GF @Qidi Q2C 0.6 nozzle",
-			"sub_path": "filament/Q2/QIDI PETG-GF @Qidi Q2C 0.6 nozzle.json"
-		},
-		{
-			"name": "QIDI PETG-GF @Qidi Q2C 0.8 nozzle",
-			"sub_path": "filament/Q2/QIDI PETG-GF @Qidi Q2C 0.8 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA Basic @Qidi Q2 0.2 nozzle",
-			"sub_path": "filament/Q2/QIDI PLA Basic @Qidi Q2 0.2 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA Basic @Qidi Q2 0.4 nozzle",
-			"sub_path": "filament/Q2/QIDI PLA Basic @Qidi Q2 0.4 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA Basic @Qidi Q2 0.6 nozzle",
-			"sub_path": "filament/Q2/QIDI PLA Basic @Qidi Q2 0.6 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA Basic @Qidi Q2 0.8 nozzle",
-			"sub_path": "filament/Q2/QIDI PLA Basic @Qidi Q2 0.8 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA Basic @Qidi Q2C 0.2 nozzle",
-			"sub_path": "filament/Q2/QIDI PLA Basic @Qidi Q2C 0.2 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA Basic @Qidi Q2C 0.4 nozzle",
-			"sub_path": "filament/Q2/QIDI PLA Basic @Qidi Q2C 0.4 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA Basic @Qidi Q2C 0.6 nozzle",
-			"sub_path": "filament/Q2/QIDI PLA Basic @Qidi Q2C 0.6 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA Basic @Qidi Q2C 0.8 nozzle",
-			"sub_path": "filament/Q2/QIDI PLA Basic @Qidi Q2C 0.8 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA Matte Basic @Qidi Q2 0.2 nozzle",
-			"sub_path": "filament/Q2/QIDI PLA Matte Basic @Qidi Q2 0.2 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA Matte Basic @Qidi Q2 0.4 nozzle",
-			"sub_path": "filament/Q2/QIDI PLA Matte Basic @Qidi Q2 0.4 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA Matte Basic @Qidi Q2 0.6 nozzle",
-			"sub_path": "filament/Q2/QIDI PLA Matte Basic @Qidi Q2 0.6 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA Matte Basic @Qidi Q2 0.8 nozzle",
-			"sub_path": "filament/Q2/QIDI PLA Matte Basic @Qidi Q2 0.8 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA Matte Basic @Qidi Q2C 0.2 nozzle",
-			"sub_path": "filament/Q2/QIDI PLA Matte Basic @Qidi Q2C 0.2 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA Matte Basic @Qidi Q2C 0.4 nozzle",
-			"sub_path": "filament/Q2/QIDI PLA Matte Basic @Qidi Q2C 0.4 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA Matte Basic @Qidi Q2C 0.6 nozzle",
-			"sub_path": "filament/Q2/QIDI PLA Matte Basic @Qidi Q2C 0.6 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA Matte Basic @Qidi Q2C 0.8 nozzle",
-			"sub_path": "filament/Q2/QIDI PLA Matte Basic @Qidi Q2C 0.8 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA Rapido Matte @Qidi Q2 0.2 nozzle",
-			"sub_path": "filament/Q2/QIDI PLA Rapido Matte @Qidi Q2 0.2 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA Rapido Matte @Qidi Q2 0.4 nozzle",
-			"sub_path": "filament/Q2/QIDI PLA Rapido Matte @Qidi Q2 0.4 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA Rapido Matte @Qidi Q2 0.6 nozzle",
-			"sub_path": "filament/Q2/QIDI PLA Rapido Matte @Qidi Q2 0.6 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA Rapido Matte @Qidi Q2 0.8 nozzle",
-			"sub_path": "filament/Q2/QIDI PLA Rapido Matte @Qidi Q2 0.8 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA Rapido Matte @Qidi Q2C 0.2 nozzle",
-			"sub_path": "filament/Q2/QIDI PLA Rapido Matte @Qidi Q2C 0.2 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA Rapido Matte @Qidi Q2C 0.4 nozzle",
-			"sub_path": "filament/Q2/QIDI PLA Rapido Matte @Qidi Q2C 0.4 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA Rapido Matte @Qidi Q2C 0.6 nozzle",
-			"sub_path": "filament/Q2/QIDI PLA Rapido Matte @Qidi Q2C 0.6 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA Rapido Matte @Qidi Q2C 0.8 nozzle",
-			"sub_path": "filament/Q2/QIDI PLA Rapido Matte @Qidi Q2C 0.8 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA Rapido Metal @Qidi Q2 0.2 nozzle",
-			"sub_path": "filament/Q2/QIDI PLA Rapido Metal @Qidi Q2 0.2 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA Rapido Metal @Qidi Q2 0.4 nozzle",
-			"sub_path": "filament/Q2/QIDI PLA Rapido Metal @Qidi Q2 0.4 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA Rapido Metal @Qidi Q2 0.6 nozzle",
-			"sub_path": "filament/Q2/QIDI PLA Rapido Metal @Qidi Q2 0.6 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA Rapido Metal @Qidi Q2 0.8 nozzle",
-			"sub_path": "filament/Q2/QIDI PLA Rapido Metal @Qidi Q2 0.8 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA Rapido Metal @Qidi Q2C 0.2 nozzle",
-			"sub_path": "filament/Q2/QIDI PLA Rapido Metal @Qidi Q2C 0.2 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA Rapido Metal @Qidi Q2C 0.4 nozzle",
-			"sub_path": "filament/Q2/QIDI PLA Rapido Metal @Qidi Q2C 0.4 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA Rapido Metal @Qidi Q2C 0.6 nozzle",
-			"sub_path": "filament/Q2/QIDI PLA Rapido Metal @Qidi Q2C 0.6 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA Rapido Metal @Qidi Q2C 0.8 nozzle",
-			"sub_path": "filament/Q2/QIDI PLA Rapido Metal @Qidi Q2C 0.8 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA Rapido Silk @Qidi Q2 0.4 nozzle",
-			"sub_path": "filament/Q2/QIDI PLA Rapido Silk @Qidi Q2 0.4 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA Rapido Silk @Qidi Q2 0.6 nozzle",
-			"sub_path": "filament/Q2/QIDI PLA Rapido Silk @Qidi Q2 0.6 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA Rapido Silk @Qidi Q2C 0.4 nozzle",
-			"sub_path": "filament/Q2/QIDI PLA Rapido Silk @Qidi Q2C 0.4 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA Rapido Silk @Qidi Q2C 0.6 nozzle",
-			"sub_path": "filament/Q2/QIDI PLA Rapido Silk @Qidi Q2C 0.6 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA Rapido @Qidi Q2 0.2 nozzle",
-			"sub_path": "filament/Q2/QIDI PLA Rapido @Qidi Q2 0.2 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA Rapido @Qidi Q2 0.4 nozzle",
-			"sub_path": "filament/Q2/QIDI PLA Rapido @Qidi Q2 0.4 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA Rapido @Qidi Q2 0.6 nozzle",
-			"sub_path": "filament/Q2/QIDI PLA Rapido @Qidi Q2 0.6 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA Rapido @Qidi Q2 0.8 nozzle",
-			"sub_path": "filament/Q2/QIDI PLA Rapido @Qidi Q2 0.8 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA Rapido @Qidi Q2C 0.2 nozzle",
-			"sub_path": "filament/Q2/QIDI PLA Rapido @Qidi Q2C 0.2 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA Rapido @Qidi Q2C 0.4 nozzle",
-			"sub_path": "filament/Q2/QIDI PLA Rapido @Qidi Q2C 0.4 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA Rapido @Qidi Q2C 0.6 nozzle",
-			"sub_path": "filament/Q2/QIDI PLA Rapido @Qidi Q2C 0.6 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA Rapido @Qidi Q2C 0.8 nozzle",
-			"sub_path": "filament/Q2/QIDI PLA Rapido @Qidi Q2C 0.8 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA-CF @Qidi Q2 0.4 nozzle",
-			"sub_path": "filament/Q2/QIDI PLA-CF @Qidi Q2 0.4 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA-CF @Qidi Q2 0.6 nozzle",
-			"sub_path": "filament/Q2/QIDI PLA-CF @Qidi Q2 0.6 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA-CF @Qidi Q2 0.8 nozzle",
-			"sub_path": "filament/Q2/QIDI PLA-CF @Qidi Q2 0.8 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA-CF @Qidi Q2C 0.4 nozzle",
-			"sub_path": "filament/Q2/QIDI PLA-CF @Qidi Q2C 0.4 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA-CF @Qidi Q2C 0.6 nozzle",
-			"sub_path": "filament/Q2/QIDI PLA-CF @Qidi Q2C 0.6 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA-CF @Qidi Q2C 0.8 nozzle",
-			"sub_path": "filament/Q2/QIDI PLA-CF @Qidi Q2C 0.8 nozzle.json"
-		},
-		{
-			"name": "QIDI PPS-CF @Qidi Q2 0.4 nozzle",
-			"sub_path": "filament/Q2/QIDI PPS-CF @Qidi Q2 0.4 nozzle.json"
-		},
-		{
-			"name": "QIDI PPS-CF @Qidi Q2 0.6 nozzle",
-			"sub_path": "filament/Q2/QIDI PPS-CF @Qidi Q2 0.6 nozzle.json"
-		},
-		{
-			"name": "QIDI PPS-CF @Qidi Q2 0.8 nozzle",
-			"sub_path": "filament/Q2/QIDI PPS-CF @Qidi Q2 0.8 nozzle.json"
-		},
-		{
-			"name": "QIDI PPS-CF @Qidi Q2C 0.4 nozzle",
-			"sub_path": "filament/Q2/QIDI PPS-CF @Qidi Q2C 0.4 nozzle.json"
-		},
-		{
-			"name": "QIDI PPS-CF @Qidi Q2C 0.6 nozzle",
-			"sub_path": "filament/Q2/QIDI PPS-CF @Qidi Q2C 0.6 nozzle.json"
-		},
-		{
-			"name": "QIDI PPS-CF @Qidi Q2C 0.8 nozzle",
-			"sub_path": "filament/Q2/QIDI PPS-CF @Qidi Q2C 0.8 nozzle.json"
-		},
-		{
-			"name": "QIDI PPS-GF @Qidi Q2 0.4 nozzle",
-			"sub_path": "filament/Q2/QIDI PPS-GF @Qidi Q2 0.4 nozzle.json"
-		},
-		{
-			"name": "QIDI PPS-GF @Qidi Q2 0.6 nozzle",
-			"sub_path": "filament/Q2/QIDI PPS-GF @Qidi Q2 0.6 nozzle.json"
-		},
-		{
-			"name": "QIDI PPS-GF @Qidi Q2 0.8 nozzle",
-			"sub_path": "filament/Q2/QIDI PPS-GF @Qidi Q2 0.8 nozzle.json"
-		},
-		{
-			"name": "QIDI PPS-GF @Qidi Q2C 0.4 nozzle",
-			"sub_path": "filament/Q2/QIDI PPS-GF @Qidi Q2C 0.4 nozzle.json"
-		},
-		{
-			"name": "QIDI PPS-GF @Qidi Q2C 0.6 nozzle",
-			"sub_path": "filament/Q2/QIDI PPS-GF @Qidi Q2C 0.6 nozzle.json"
-		},
-		{
-			"name": "QIDI PPS-GF @Qidi Q2C 0.8 nozzle",
-			"sub_path": "filament/Q2/QIDI PPS-GF @Qidi Q2C 0.8 nozzle.json"
+			"name": "QIDI PPS-GF @Qidi Q2C",
+			"sub_path": "filament/Q2/QIDI PPS-GF @Qidi Q2C.json"
 		},
 		{
 			"name": "QIDI Support For PAHT @Qidi Q2 0.4 nozzle",
@@ -3889,28 +3149,12 @@
 			"sub_path": "filament/Q2/QIDI TPU-GF @Qidi Q2C 0.8 nozzle.json"
 		},
 		{
-			"name": "QIDI UltraPA-CF25 @Qidi Q2 0.4 nozzle",
-			"sub_path": "filament/Q2/QIDI UltraPA-CF25 @Qidi Q2 0.4 nozzle.json"
+			"name": "QIDI UltraPA-CF25 @Qidi Q2",
+			"sub_path": "filament/Q2/QIDI UltraPA-CF25 @Qidi Q2.json"
 		},
 		{
-			"name": "QIDI UltraPA-CF25 @Qidi Q2 0.6 nozzle",
-			"sub_path": "filament/Q2/QIDI UltraPA-CF25 @Qidi Q2 0.6 nozzle.json"
-		},
-		{
-			"name": "QIDI UltraPA-CF25 @Qidi Q2 0.8 nozzle",
-			"sub_path": "filament/Q2/QIDI UltraPA-CF25 @Qidi Q2 0.8 nozzle.json"
-		},
-		{
-			"name": "QIDI UltraPA-CF25 @Qidi Q2C 0.4 nozzle",
-			"sub_path": "filament/Q2/QIDI UltraPA-CF25 @Qidi Q2C 0.4 nozzle.json"
-		},
-		{
-			"name": "QIDI UltraPA-CF25 @Qidi Q2C 0.6 nozzle",
-			"sub_path": "filament/Q2/QIDI UltraPA-CF25 @Qidi Q2C 0.6 nozzle.json"
-		},
-		{
-			"name": "QIDI UltraPA-CF25 @Qidi Q2C 0.8 nozzle",
-			"sub_path": "filament/Q2/QIDI UltraPA-CF25 @Qidi Q2C 0.8 nozzle.json"
+			"name": "QIDI UltraPA-CF25 @Qidi Q2C",
+			"sub_path": "filament/Q2/QIDI UltraPA-CF25 @Qidi Q2C.json"
 		},
 		{
 			"name": "QIDI UltraPA @Qidi Q2 0.4 nozzle",
@@ -3937,28 +3181,12 @@
 			"sub_path": "filament/Q2/QIDI UltraPA @Qidi Q2C 0.8 nozzle.json"
 		},
 		{
-			"name": "QIDI WOOD Rapido @Qidi Q2 0.4 nozzle",
-			"sub_path": "filament/Q2/QIDI WOOD Rapido @Qidi Q2 0.4 nozzle.json"
+			"name": "QIDI WOOD Rapido @Qidi Q2",
+			"sub_path": "filament/Q2/QIDI WOOD Rapido @Qidi Q2.json"
 		},
 		{
-			"name": "QIDI WOOD Rapido @Qidi Q2 0.6 nozzle",
-			"sub_path": "filament/Q2/QIDI WOOD Rapido @Qidi Q2 0.6 nozzle.json"
-		},
-		{
-			"name": "QIDI WOOD Rapido @Qidi Q2 0.8 nozzle",
-			"sub_path": "filament/Q2/QIDI WOOD Rapido @Qidi Q2 0.8 nozzle.json"
-		},
-		{
-			"name": "QIDI WOOD Rapido @Qidi Q2C 0.4 nozzle",
-			"sub_path": "filament/Q2/QIDI WOOD Rapido @Qidi Q2C 0.4 nozzle.json"
-		},
-		{
-			"name": "QIDI WOOD Rapido @Qidi Q2C 0.6 nozzle",
-			"sub_path": "filament/Q2/QIDI WOOD Rapido @Qidi Q2C 0.6 nozzle.json"
-		},
-		{
-			"name": "QIDI WOOD Rapido @Qidi Q2C 0.8 nozzle",
-			"sub_path": "filament/Q2/QIDI WOOD Rapido @Qidi Q2C 0.8 nozzle.json"
+			"name": "QIDI WOOD Rapido @Qidi Q2C",
+			"sub_path": "filament/Q2/QIDI WOOD Rapido @Qidi Q2C.json"
 		},
 		{
 			"name": "Bambu ABS @Qidi X-Max 4 0.2 nozzle",
@@ -3977,124 +3205,40 @@
 			"sub_path": "filament/X4/Bambu ABS @Qidi X-Max 4 0.8 nozzle.json"
 		},
 		{
-			"name": "Bambu PETG @Qidi X-Max 4 0.2 nozzle",
-			"sub_path": "filament/X4/Bambu PETG @Qidi X-Max 4 0.2 nozzle.json"
+			"name": "Bambu PETG @Qidi X-Max 4",
+			"sub_path": "filament/X4/Bambu PETG @Qidi X-Max 4.json"
 		},
 		{
-			"name": "Bambu PETG @Qidi X-Max 4 0.4 nozzle",
-			"sub_path": "filament/X4/Bambu PETG @Qidi X-Max 4 0.4 nozzle.json"
+			"name": "Bambu PLA @Qidi X-Max 4",
+			"sub_path": "filament/X4/Bambu PLA @Qidi X-Max 4.json"
 		},
 		{
-			"name": "Bambu PETG @Qidi X-Max 4 0.6 nozzle",
-			"sub_path": "filament/X4/Bambu PETG @Qidi X-Max 4 0.6 nozzle.json"
+			"name": "Generic ABS @Qidi X-Max 4",
+			"sub_path": "filament/X4/Generic ABS @Qidi X-Max 4.json"
 		},
 		{
-			"name": "Bambu PETG @Qidi X-Max 4 0.8 nozzle",
-			"sub_path": "filament/X4/Bambu PETG @Qidi X-Max 4 0.8 nozzle.json"
-		},
-		{
-			"name": "Bambu PLA @Qidi X-Max 4 0.2 nozzle",
-			"sub_path": "filament/X4/Bambu PLA @Qidi X-Max 4 0.2 nozzle.json"
-		},
-		{
-			"name": "Bambu PLA @Qidi X-Max 4 0.4 nozzle",
-			"sub_path": "filament/X4/Bambu PLA @Qidi X-Max 4 0.4 nozzle.json"
-		},
-		{
-			"name": "Bambu PLA @Qidi X-Max 4 0.6 nozzle",
-			"sub_path": "filament/X4/Bambu PLA @Qidi X-Max 4 0.6 nozzle.json"
-		},
-		{
-			"name": "Bambu PLA @Qidi X-Max 4 0.8 nozzle",
-			"sub_path": "filament/X4/Bambu PLA @Qidi X-Max 4 0.8 nozzle.json"
-		},
-		{
-			"name": "Generic ABS @Qidi X-Max 4 0.2 nozzle",
-			"sub_path": "filament/X4/Generic ABS @Qidi X-Max 4 0.2 nozzle.json"
-		},
-		{
-			"name": "Generic ABS @Qidi X-Max 4 0.4 nozzle",
-			"sub_path": "filament/X4/Generic ABS @Qidi X-Max 4 0.4 nozzle.json"
-		},
-		{
-			"name": "Generic ABS @Qidi X-Max 4 0.6 nozzle",
-			"sub_path": "filament/X4/Generic ABS @Qidi X-Max 4 0.6 nozzle.json"
-		},
-		{
-			"name": "Generic ABS @Qidi X-Max 4 0.8 nozzle",
-			"sub_path": "filament/X4/Generic ABS @Qidi X-Max 4 0.8 nozzle.json"
+			"name": "Generic PC @Qidi X-Max 4",
+			"sub_path": "filament/X4/Generic PC @Qidi X-Max 4.json"
 		},
 		{
 			"name": "Generic PC @Qidi X-Max 4 0.2 nozzle",
 			"sub_path": "filament/X4/Generic PC @Qidi X-Max 4 0.2 nozzle.json"
 		},
 		{
-			"name": "Generic PC @Qidi X-Max 4 0.4 nozzle",
-			"sub_path": "filament/X4/Generic PC @Qidi X-Max 4 0.4 nozzle.json"
+			"name": "Generic PETG @Qidi X-Max 4",
+			"sub_path": "filament/X4/Generic PETG @Qidi X-Max 4.json"
 		},
 		{
-			"name": "Generic PC @Qidi X-Max 4 0.6 nozzle",
-			"sub_path": "filament/X4/Generic PC @Qidi X-Max 4 0.6 nozzle.json"
+			"name": "Generic PLA Silk @Qidi X-Max 4",
+			"sub_path": "filament/X4/Generic PLA Silk @Qidi X-Max 4.json"
 		},
 		{
-			"name": "Generic PC @Qidi X-Max 4 0.8 nozzle",
-			"sub_path": "filament/X4/Generic PC @Qidi X-Max 4 0.8 nozzle.json"
+			"name": "Generic PLA+ @Qidi X-Max 4",
+			"sub_path": "filament/X4/Generic PLA+ @Qidi X-Max 4.json"
 		},
 		{
-			"name": "Generic PETG @Qidi X-Max 4 0.2 nozzle",
-			"sub_path": "filament/X4/Generic PETG @Qidi X-Max 4 0.2 nozzle.json"
-		},
-		{
-			"name": "Generic PETG @Qidi X-Max 4 0.4 nozzle",
-			"sub_path": "filament/X4/Generic PETG @Qidi X-Max 4 0.4 nozzle.json"
-		},
-		{
-			"name": "Generic PETG @Qidi X-Max 4 0.6 nozzle",
-			"sub_path": "filament/X4/Generic PETG @Qidi X-Max 4 0.6 nozzle.json"
-		},
-		{
-			"name": "Generic PETG @Qidi X-Max 4 0.8 nozzle",
-			"sub_path": "filament/X4/Generic PETG @Qidi X-Max 4 0.8 nozzle.json"
-		},
-		{
-			"name": "Generic PLA Silk @Qidi X-Max 4 0.4 nozzle",
-			"sub_path": "filament/X4/Generic PLA Silk @Qidi X-Max 4 0.4 nozzle.json"
-		},
-		{
-			"name": "Generic PLA Silk @Qidi X-Max 4 0.6 nozzle",
-			"sub_path": "filament/X4/Generic PLA Silk @Qidi X-Max 4 0.6 nozzle.json"
-		},
-		{
-			"name": "Generic PLA+ @Qidi X-Max 4 0.2 nozzle",
-			"sub_path": "filament/X4/Generic PLA+ @Qidi X-Max 4 0.2 nozzle.json"
-		},
-		{
-			"name": "Generic PLA+ @Qidi X-Max 4 0.4 nozzle",
-			"sub_path": "filament/X4/Generic PLA+ @Qidi X-Max 4 0.4 nozzle.json"
-		},
-		{
-			"name": "Generic PLA+ @Qidi X-Max 4 0.6 nozzle",
-			"sub_path": "filament/X4/Generic PLA+ @Qidi X-Max 4 0.6 nozzle.json"
-		},
-		{
-			"name": "Generic PLA+ @Qidi X-Max 4 0.8 nozzle",
-			"sub_path": "filament/X4/Generic PLA+ @Qidi X-Max 4 0.8 nozzle.json"
-		},
-		{
-			"name": "Generic PLA @Qidi X-Max 4 0.2 nozzle",
-			"sub_path": "filament/X4/Generic PLA @Qidi X-Max 4 0.2 nozzle.json"
-		},
-		{
-			"name": "Generic PLA @Qidi X-Max 4 0.4 nozzle",
-			"sub_path": "filament/X4/Generic PLA @Qidi X-Max 4 0.4 nozzle.json"
-		},
-		{
-			"name": "Generic PLA @Qidi X-Max 4 0.6 nozzle",
-			"sub_path": "filament/X4/Generic PLA @Qidi X-Max 4 0.6 nozzle.json"
-		},
-		{
-			"name": "Generic PLA @Qidi X-Max 4 0.8 nozzle",
-			"sub_path": "filament/X4/Generic PLA @Qidi X-Max 4 0.8 nozzle.json"
+			"name": "Generic PLA @Qidi X-Max 4",
+			"sub_path": "filament/X4/Generic PLA @Qidi X-Max 4.json"
 		},
 		{
 			"name": "Generic TPU 95A @Qidi X-Max 4 0.4 nozzle",
@@ -4125,100 +3269,44 @@
 			"sub_path": "filament/X4/HATCHBOX ABS @Qidi X-Max 4 0.8 nozzle.json"
 		},
 		{
-			"name": "HATCHBOX PETG @Qidi X-Max 4 0.2 nozzle",
-			"sub_path": "filament/X4/HATCHBOX PETG @Qidi X-Max 4 0.2 nozzle.json"
+			"name": "HATCHBOX PETG @Qidi X-Max 4",
+			"sub_path": "filament/X4/HATCHBOX PETG @Qidi X-Max 4.json"
 		},
 		{
-			"name": "HATCHBOX PETG @Qidi X-Max 4 0.4 nozzle",
-			"sub_path": "filament/X4/HATCHBOX PETG @Qidi X-Max 4 0.4 nozzle.json"
+			"name": "HATCHBOX PLA @Qidi X-Max 4",
+			"sub_path": "filament/X4/HATCHBOX PLA @Qidi X-Max 4.json"
 		},
 		{
-			"name": "HATCHBOX PETG @Qidi X-Max 4 0.6 nozzle",
-			"sub_path": "filament/X4/HATCHBOX PETG @Qidi X-Max 4 0.6 nozzle.json"
-		},
-		{
-			"name": "HATCHBOX PETG @Qidi X-Max 4 0.8 nozzle",
-			"sub_path": "filament/X4/HATCHBOX PETG @Qidi X-Max 4 0.8 nozzle.json"
-		},
-		{
-			"name": "HATCHBOX PLA @Qidi X-Max 4 0.2 nozzle",
-			"sub_path": "filament/X4/HATCHBOX PLA @Qidi X-Max 4 0.2 nozzle.json"
-		},
-		{
-			"name": "HATCHBOX PLA @Qidi X-Max 4 0.4 nozzle",
-			"sub_path": "filament/X4/HATCHBOX PLA @Qidi X-Max 4 0.4 nozzle.json"
-		},
-		{
-			"name": "HATCHBOX PLA @Qidi X-Max 4 0.6 nozzle",
-			"sub_path": "filament/X4/HATCHBOX PLA @Qidi X-Max 4 0.6 nozzle.json"
-		},
-		{
-			"name": "HATCHBOX PLA @Qidi X-Max 4 0.8 nozzle",
-			"sub_path": "filament/X4/HATCHBOX PLA @Qidi X-Max 4 0.8 nozzle.json"
+			"name": "Overture ABS @Qidi X-Max 4",
+			"sub_path": "filament/X4/Overture ABS @Qidi X-Max 4.json"
 		},
 		{
 			"name": "Overture ABS @Qidi X-Max 4 0.2 nozzle",
 			"sub_path": "filament/X4/Overture ABS @Qidi X-Max 4 0.2 nozzle.json"
 		},
 		{
-			"name": "Overture ABS @Qidi X-Max 4 0.4 nozzle",
-			"sub_path": "filament/X4/Overture ABS @Qidi X-Max 4 0.4 nozzle.json"
-		},
-		{
-			"name": "Overture ABS @Qidi X-Max 4 0.6 nozzle",
-			"sub_path": "filament/X4/Overture ABS @Qidi X-Max 4 0.6 nozzle.json"
-		},
-		{
 			"name": "Overture ABS @Qidi X-Max 4 0.8 nozzle",
 			"sub_path": "filament/X4/Overture ABS @Qidi X-Max 4 0.8 nozzle.json"
 		},
 		{
-			"name": "Overture PLA @Qidi X-Max 4 0.2 nozzle",
-			"sub_path": "filament/X4/Overture PLA @Qidi X-Max 4 0.2 nozzle.json"
+			"name": "Overture PLA @Qidi X-Max 4",
+			"sub_path": "filament/X4/Overture PLA @Qidi X-Max 4.json"
 		},
 		{
-			"name": "Overture PLA @Qidi X-Max 4 0.4 nozzle",
-			"sub_path": "filament/X4/Overture PLA @Qidi X-Max 4 0.4 nozzle.json"
-		},
-		{
-			"name": "Overture PLA @Qidi X-Max 4 0.6 nozzle",
-			"sub_path": "filament/X4/Overture PLA @Qidi X-Max 4 0.6 nozzle.json"
-		},
-		{
-			"name": "Overture PLA @Qidi X-Max 4 0.8 nozzle",
-			"sub_path": "filament/X4/Overture PLA @Qidi X-Max 4 0.8 nozzle.json"
+			"name": "PolyLite ABS @Qidi X-Max 4",
+			"sub_path": "filament/X4/PolyLite ABS @Qidi X-Max 4.json"
 		},
 		{
 			"name": "PolyLite ABS @Qidi X-Max 4 0.2 nozzle",
 			"sub_path": "filament/X4/PolyLite ABS @Qidi X-Max 4 0.2 nozzle.json"
 		},
 		{
-			"name": "PolyLite ABS @Qidi X-Max 4 0.4 nozzle",
-			"sub_path": "filament/X4/PolyLite ABS @Qidi X-Max 4 0.4 nozzle.json"
-		},
-		{
-			"name": "PolyLite ABS @Qidi X-Max 4 0.6 nozzle",
-			"sub_path": "filament/X4/PolyLite ABS @Qidi X-Max 4 0.6 nozzle.json"
-		},
-		{
 			"name": "PolyLite ABS @Qidi X-Max 4 0.8 nozzle",
 			"sub_path": "filament/X4/PolyLite ABS @Qidi X-Max 4 0.8 nozzle.json"
 		},
 		{
-			"name": "PolyLite PLA @Qidi X-Max 4 0.2 nozzle",
-			"sub_path": "filament/X4/PolyLite PLA @Qidi X-Max 4 0.2 nozzle.json"
-		},
-		{
-			"name": "PolyLite PLA @Qidi X-Max 4 0.4 nozzle",
-			"sub_path": "filament/X4/PolyLite PLA @Qidi X-Max 4 0.4 nozzle.json"
-		},
-		{
-			"name": "PolyLite PLA @Qidi X-Max 4 0.6 nozzle",
-			"sub_path": "filament/X4/PolyLite PLA @Qidi X-Max 4 0.6 nozzle.json"
-		},
-		{
-			"name": "PolyLite PLA @Qidi X-Max 4 0.8 nozzle",
-			"sub_path": "filament/X4/PolyLite PLA @Qidi X-Max 4 0.8 nozzle.json"
+			"name": "PolyLite PLA @Qidi X-Max 4",
+			"sub_path": "filament/X4/PolyLite PLA @Qidi X-Max 4.json"
 		},
 		{
 			"name": "QIDI ABS Odorless @Qidi X-Max 4 0.2 nozzle",
@@ -4269,44 +3357,28 @@
 			"sub_path": "filament/X4/QIDI ABS Rapido @Qidi X-Max 4 0.8 nozzle.json"
 		},
 		{
-			"name": "QIDI ABS-GF @Qidi X-Max 4 0.4 nozzle",
-			"sub_path": "filament/X4/QIDI ABS-GF @Qidi X-Max 4 0.4 nozzle.json"
-		},
-		{
-			"name": "QIDI ABS-GF @Qidi X-Max 4 0.6 nozzle",
-			"sub_path": "filament/X4/QIDI ABS-GF @Qidi X-Max 4 0.6 nozzle.json"
-		},
-		{
-			"name": "QIDI ABS-GF @Qidi X-Max 4 0.8 nozzle",
-			"sub_path": "filament/X4/QIDI ABS-GF @Qidi X-Max 4 0.8 nozzle.json"
+			"name": "QIDI ABS-GF @Qidi X-Max 4",
+			"sub_path": "filament/X4/QIDI ABS-GF @Qidi X-Max 4.json"
 		},
 		{
 			"name": "QIDI ASA-Aero @Qidi X-Max 4 0.4 nozzle",
 			"sub_path": "filament/X4/QIDI ASA-Aero @Qidi X-Max 4 0.4 nozzle.json"
 		},
 		{
-			"name": "QIDI ASA-CF @Qidi X-Max 4 0.4 nozzle",
-			"sub_path": "filament/X4/QIDI ASA-CF @Qidi X-Max 4 0.4 nozzle.json"
-		},
-		{
-			"name": "QIDI ASA-CF @Qidi X-Max 4 0.6 nozzle",
-			"sub_path": "filament/X4/QIDI ASA-CF @Qidi X-Max 4 0.6 nozzle.json"
+			"name": "QIDI ASA-CF @Qidi X-Max 4",
+			"sub_path": "filament/X4/QIDI ASA-CF @Qidi X-Max 4.json"
 		},
 		{
 			"name": "QIDI ASA-CF @Qidi X-Max 4 0.8 nozzle",
 			"sub_path": "filament/X4/QIDI ASA-CF @Qidi X-Max 4 0.8 nozzle.json"
 		},
 		{
+			"name": "QIDI ASA @Qidi X-Max 4",
+			"sub_path": "filament/X4/QIDI ASA @Qidi X-Max 4.json"
+		},
+		{
 			"name": "QIDI ASA @Qidi X-Max 4 0.2 nozzle",
 			"sub_path": "filament/X4/QIDI ASA @Qidi X-Max 4 0.2 nozzle.json"
-		},
-		{
-			"name": "QIDI ASA @Qidi X-Max 4 0.4 nozzle",
-			"sub_path": "filament/X4/QIDI ASA @Qidi X-Max 4 0.4 nozzle.json"
-		},
-		{
-			"name": "QIDI ASA @Qidi X-Max 4 0.6 nozzle",
-			"sub_path": "filament/X4/QIDI ASA @Qidi X-Max 4 0.6 nozzle.json"
 		},
 		{
 			"name": "QIDI ASA @Qidi X-Max 4 0.8 nozzle",
@@ -4337,28 +3409,12 @@
 			"sub_path": "filament/X4/QIDI PAHT-CF @Qidi X-Max 4 0.8 nozzle.json"
 		},
 		{
-			"name": "QIDI PAHT-GF @Qidi X-Max 4 0.4 nozzle",
-			"sub_path": "filament/X4/QIDI PAHT-GF @Qidi X-Max 4 0.4 nozzle.json"
+			"name": "QIDI PAHT-GF @Qidi X-Max 4",
+			"sub_path": "filament/X4/QIDI PAHT-GF @Qidi X-Max 4.json"
 		},
 		{
-			"name": "QIDI PAHT-GF @Qidi X-Max 4 0.6 nozzle",
-			"sub_path": "filament/X4/QIDI PAHT-GF @Qidi X-Max 4 0.6 nozzle.json"
-		},
-		{
-			"name": "QIDI PAHT-GF @Qidi X-Max 4 0.8 nozzle",
-			"sub_path": "filament/X4/QIDI PAHT-GF @Qidi X-Max 4 0.8 nozzle.json"
-		},
-		{
-			"name": "QIDI PC/ABS-FR @Qidi X-Max 4 0.4 nozzle",
-			"sub_path": "filament/X4/QIDI PC-ABS-FR @Qidi X-Max 4 0.4 nozzle.json"
-		},
-		{
-			"name": "QIDI PC/ABS-FR @Qidi X-Max 4 0.6 nozzle",
-			"sub_path": "filament/X4/QIDI PC-ABS-FR @Qidi X-Max 4 0.6 nozzle.json"
-		},
-		{
-			"name": "QIDI PC/ABS-FR @Qidi X-Max 4 0.8 nozzle",
-			"sub_path": "filament/X4/QIDI PC-ABS-FR @Qidi X-Max 4 0.8 nozzle.json"
+			"name": "QIDI PC/ABS-FR @Qidi X-Max 4",
+			"sub_path": "filament/X4/QIDI PC-ABS-FR @Qidi X-Max 4.json"
 		},
 		{
 			"name": "QIDI PEBA 95A @Qidi X-Max 4 0.4 nozzle",
@@ -4369,240 +3425,72 @@
 			"sub_path": "filament/X4/QIDI PEBA 95A @Qidi X-Max 4 0.6 nozzle.json"
 		},
 		{
-			"name": "QIDI PET-CF @Qidi X-Max 4 0.4 nozzle",
-			"sub_path": "filament/X4/QIDI PET-CF @Qidi X-Max 4 0.4 nozzle.json"
+			"name": "QIDI PET-CF @Qidi X-Max 4",
+			"sub_path": "filament/X4/QIDI PET-CF @Qidi X-Max 4.json"
 		},
 		{
-			"name": "QIDI PET-CF @Qidi X-Max 4 0.6 nozzle",
-			"sub_path": "filament/X4/QIDI PET-CF @Qidi X-Max 4 0.6 nozzle.json"
+			"name": "QIDI PET-GF @Qidi X-Max 4",
+			"sub_path": "filament/X4/QIDI PET-GF @Qidi X-Max 4.json"
 		},
 		{
-			"name": "QIDI PET-CF @Qidi X-Max 4 0.8 nozzle",
-			"sub_path": "filament/X4/QIDI PET-CF @Qidi X-Max 4 0.8 nozzle.json"
+			"name": "QIDI PETG Basic @Qidi X-Max 4",
+			"sub_path": "filament/X4/QIDI PETG Basic @Qidi X-Max 4.json"
 		},
 		{
-			"name": "QIDI PET-GF @Qidi X-Max 4 0.4 nozzle",
-			"sub_path": "filament/X4/QIDI PET-GF @Qidi X-Max 4 0.4 nozzle.json"
+			"name": "QIDI PETG Rapido @Qidi X-Max 4",
+			"sub_path": "filament/X4/QIDI PETG Rapido @Qidi X-Max 4.json"
 		},
 		{
-			"name": "QIDI PET-GF @Qidi X-Max 4 0.6 nozzle",
-			"sub_path": "filament/X4/QIDI PET-GF @Qidi X-Max 4 0.6 nozzle.json"
+			"name": "QIDI PETG Tough @Qidi X-Max 4",
+			"sub_path": "filament/X4/QIDI PETG Tough @Qidi X-Max 4.json"
 		},
 		{
-			"name": "QIDI PET-GF @Qidi X-Max 4 0.8 nozzle",
-			"sub_path": "filament/X4/QIDI PET-GF @Qidi X-Max 4 0.8 nozzle.json"
+			"name": "QIDI PETG Translucent @Qidi X-Max 4",
+			"sub_path": "filament/X4/QIDI PETG Translucent @Qidi X-Max 4.json"
 		},
 		{
-			"name": "QIDI PETG Basic @Qidi X-Max 4 0.2 nozzle",
-			"sub_path": "filament/X4/QIDI PETG Basic @Qidi X-Max 4 0.2 nozzle.json"
+			"name": "QIDI PETG-CF @Qidi X-Max 4",
+			"sub_path": "filament/X4/QIDI PETG-CF @Qidi X-Max 4.json"
 		},
 		{
-			"name": "QIDI PETG Basic @Qidi X-Max 4 0.4 nozzle",
-			"sub_path": "filament/X4/QIDI PETG Basic @Qidi X-Max 4 0.4 nozzle.json"
+			"name": "QIDI PETG-GF @Qidi X-Max 4",
+			"sub_path": "filament/X4/QIDI PETG-GF @Qidi X-Max 4.json"
 		},
 		{
-			"name": "QIDI PETG Basic @Qidi X-Max 4 0.6 nozzle",
-			"sub_path": "filament/X4/QIDI PETG Basic @Qidi X-Max 4 0.6 nozzle.json"
+			"name": "QIDI PLA Basic @Qidi X-Max 4",
+			"sub_path": "filament/X4/QIDI PLA Basic @Qidi X-Max 4.json"
 		},
 		{
-			"name": "QIDI PETG Basic @Qidi X-Max 4 0.8 nozzle",
-			"sub_path": "filament/X4/QIDI PETG Basic @Qidi X-Max 4 0.8 nozzle.json"
+			"name": "QIDI PLA Matte Basic @Qidi X-Max 4",
+			"sub_path": "filament/X4/QIDI PLA Matte Basic @Qidi X-Max 4.json"
 		},
 		{
-			"name": "QIDI PETG Rapido @Qidi X-Max 4 0.2 nozzle",
-			"sub_path": "filament/X4/QIDI PETG Rapido @Qidi X-Max 4 0.2 nozzle.json"
+			"name": "QIDI PLA Rapido Matte @Qidi X-Max 4",
+			"sub_path": "filament/X4/QIDI PLA Rapido Matte @Qidi X-Max 4.json"
 		},
 		{
-			"name": "QIDI PETG Rapido @Qidi X-Max 4 0.4 nozzle",
-			"sub_path": "filament/X4/QIDI PETG Rapido @Qidi X-Max 4 0.4 nozzle.json"
+			"name": "QIDI PLA Rapido Metal @Qidi X-Max 4",
+			"sub_path": "filament/X4/QIDI PLA Rapido Metal @Qidi X-Max 4.json"
 		},
 		{
-			"name": "QIDI PETG Rapido @Qidi X-Max 4 0.6 nozzle",
-			"sub_path": "filament/X4/QIDI PETG Rapido @Qidi X-Max 4 0.6 nozzle.json"
+			"name": "QIDI PLA Rapido Silk @Qidi X-Max 4",
+			"sub_path": "filament/X4/QIDI PLA Rapido Silk @Qidi X-Max 4.json"
 		},
 		{
-			"name": "QIDI PETG Rapido @Qidi X-Max 4 0.8 nozzle",
-			"sub_path": "filament/X4/QIDI PETG Rapido @Qidi X-Max 4 0.8 nozzle.json"
+			"name": "QIDI PLA Rapido @Qidi X-Max 4",
+			"sub_path": "filament/X4/QIDI PLA Rapido @Qidi X-Max 4.json"
 		},
 		{
-			"name": "QIDI PETG Tough @Qidi X-Max 4 0.2 nozzle",
-			"sub_path": "filament/X4/QIDI PETG Tough @Qidi X-Max 4 0.2 nozzle.json"
+			"name": "QIDI PLA-CF @Qidi X-Max 4",
+			"sub_path": "filament/X4/QIDI PLA-CF @Qidi X-Max 4.json"
 		},
 		{
-			"name": "QIDI PETG Tough @Qidi X-Max 4 0.4 nozzle",
-			"sub_path": "filament/X4/QIDI PETG Tough @Qidi X-Max 4 0.4 nozzle.json"
+			"name": "QIDI PPS-CF @Qidi X-Max 4",
+			"sub_path": "filament/X4/QIDI PPS-CF @Qidi X-Max 4.json"
 		},
 		{
-			"name": "QIDI PETG Tough @Qidi X-Max 4 0.6 nozzle",
-			"sub_path": "filament/X4/QIDI PETG Tough @Qidi X-Max 4 0.6 nozzle.json"
-		},
-		{
-			"name": "QIDI PETG Tough @Qidi X-Max 4 0.8 nozzle",
-			"sub_path": "filament/X4/QIDI PETG Tough @Qidi X-Max 4 0.8 nozzle.json"
-		},
-		{
-			"name": "QIDI PETG Translucent @Qidi X-Max 4 0.2 nozzle",
-			"sub_path": "filament/X4/QIDI PETG Translucent @Qidi X-Max 4 0.2 nozzle.json"
-		},
-		{
-			"name": "QIDI PETG Translucent @Qidi X-Max 4 0.4 nozzle",
-			"sub_path": "filament/X4/QIDI PETG Translucent @Qidi X-Max 4 0.4 nozzle.json"
-		},
-		{
-			"name": "QIDI PETG Translucent @Qidi X-Max 4 0.6 nozzle",
-			"sub_path": "filament/X4/QIDI PETG Translucent @Qidi X-Max 4 0.6 nozzle.json"
-		},
-		{
-			"name": "QIDI PETG Translucent @Qidi X-Max 4 0.8 nozzle",
-			"sub_path": "filament/X4/QIDI PETG Translucent @Qidi X-Max 4 0.8 nozzle.json"
-		},
-		{
-			"name": "QIDI PETG-CF @Qidi X-Max 4 0.4 nozzle",
-			"sub_path": "filament/X4/QIDI PETG-CF @Qidi X-Max 4 0.4 nozzle.json"
-		},
-		{
-			"name": "QIDI PETG-CF @Qidi X-Max 4 0.6 nozzle",
-			"sub_path": "filament/X4/QIDI PETG-CF @Qidi X-Max 4 0.6 nozzle.json"
-		},
-		{
-			"name": "QIDI PETG-CF @Qidi X-Max 4 0.8 nozzle",
-			"sub_path": "filament/X4/QIDI PETG-CF @Qidi X-Max 4 0.8 nozzle.json"
-		},
-		{
-			"name": "QIDI PETG-GF @Qidi X-Max 4 0.4 nozzle",
-			"sub_path": "filament/X4/QIDI PETG-GF @Qidi X-Max 4 0.4 nozzle.json"
-		},
-		{
-			"name": "QIDI PETG-GF @Qidi X-Max 4 0.6 nozzle",
-			"sub_path": "filament/X4/QIDI PETG-GF @Qidi X-Max 4 0.6 nozzle.json"
-		},
-		{
-			"name": "QIDI PETG-GF @Qidi X-Max 4 0.8 nozzle",
-			"sub_path": "filament/X4/QIDI PETG-GF @Qidi X-Max 4 0.8 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA Basic @Qidi X-Max 4 0.2 nozzle",
-			"sub_path": "filament/X4/QIDI PLA Basic @Qidi X-Max 4 0.2 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA Basic @Qidi X-Max 4 0.4 nozzle",
-			"sub_path": "filament/X4/QIDI PLA Basic @Qidi X-Max 4 0.4 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA Basic @Qidi X-Max 4 0.6 nozzle",
-			"sub_path": "filament/X4/QIDI PLA Basic @Qidi X-Max 4 0.6 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA Basic @Qidi X-Max 4 0.8 nozzle",
-			"sub_path": "filament/X4/QIDI PLA Basic @Qidi X-Max 4 0.8 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA Matte Basic @Qidi X-Max 4 0.2 nozzle",
-			"sub_path": "filament/X4/QIDI PLA Matte Basic @Qidi X-Max 4 0.2 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA Matte Basic @Qidi X-Max 4 0.4 nozzle",
-			"sub_path": "filament/X4/QIDI PLA Matte Basic @Qidi X-Max 4 0.4 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA Matte Basic @Qidi X-Max 4 0.6 nozzle",
-			"sub_path": "filament/X4/QIDI PLA Matte Basic @Qidi X-Max 4 0.6 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA Matte Basic @Qidi X-Max 4 0.8 nozzle",
-			"sub_path": "filament/X4/QIDI PLA Matte Basic @Qidi X-Max 4 0.8 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA Rapido Matte @Qidi X-Max 4 0.2 nozzle",
-			"sub_path": "filament/X4/QIDI PLA Rapido Matte @Qidi X-Max 4 0.2 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA Rapido Matte @Qidi X-Max 4 0.4 nozzle",
-			"sub_path": "filament/X4/QIDI PLA Rapido Matte @Qidi X-Max 4 0.4 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA Rapido Matte @Qidi X-Max 4 0.6 nozzle",
-			"sub_path": "filament/X4/QIDI PLA Rapido Matte @Qidi X-Max 4 0.6 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA Rapido Matte @Qidi X-Max 4 0.8 nozzle",
-			"sub_path": "filament/X4/QIDI PLA Rapido Matte @Qidi X-Max 4 0.8 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA Rapido Metal @Qidi X-Max 4 0.2 nozzle",
-			"sub_path": "filament/X4/QIDI PLA Rapido Metal @Qidi X-Max 4 0.2 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA Rapido Metal @Qidi X-Max 4 0.4 nozzle",
-			"sub_path": "filament/X4/QIDI PLA Rapido Metal @Qidi X-Max 4 0.4 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA Rapido Metal @Qidi X-Max 4 0.6 nozzle",
-			"sub_path": "filament/X4/QIDI PLA Rapido Metal @Qidi X-Max 4 0.6 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA Rapido Metal @Qidi X-Max 4 0.8 nozzle",
-			"sub_path": "filament/X4/QIDI PLA Rapido Metal @Qidi X-Max 4 0.8 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA Rapido Silk @Qidi X-Max 4 0.4 nozzle",
-			"sub_path": "filament/X4/QIDI PLA Rapido Silk @Qidi X-Max 4 0.4 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA Rapido Silk @Qidi X-Max 4 0.6 nozzle",
-			"sub_path": "filament/X4/QIDI PLA Rapido Silk @Qidi X-Max 4 0.6 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA Rapido @Qidi X-Max 4 0.2 nozzle",
-			"sub_path": "filament/X4/QIDI PLA Rapido @Qidi X-Max 4 0.2 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA Rapido @Qidi X-Max 4 0.4 nozzle",
-			"sub_path": "filament/X4/QIDI PLA Rapido @Qidi X-Max 4 0.4 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA Rapido @Qidi X-Max 4 0.6 nozzle",
-			"sub_path": "filament/X4/QIDI PLA Rapido @Qidi X-Max 4 0.6 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA Rapido @Qidi X-Max 4 0.8 nozzle",
-			"sub_path": "filament/X4/QIDI PLA Rapido @Qidi X-Max 4 0.8 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA-CF @Qidi X-Max 4 0.4 nozzle",
-			"sub_path": "filament/X4/QIDI PLA-CF @Qidi X-Max 4 0.4 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA-CF @Qidi X-Max 4 0.6 nozzle",
-			"sub_path": "filament/X4/QIDI PLA-CF @Qidi X-Max 4 0.6 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA-CF @Qidi X-Max 4 0.8 nozzle",
-			"sub_path": "filament/X4/QIDI PLA-CF @Qidi X-Max 4 0.8 nozzle.json"
-		},
-		{
-			"name": "QIDI PPS-CF @Qidi X-Max 4 0.4 nozzle",
-			"sub_path": "filament/X4/QIDI PPS-CF @Qidi X-Max 4 0.4 nozzle.json"
-		},
-		{
-			"name": "QIDI PPS-CF @Qidi X-Max 4 0.6 nozzle",
-			"sub_path": "filament/X4/QIDI PPS-CF @Qidi X-Max 4 0.6 nozzle.json"
-		},
-		{
-			"name": "QIDI PPS-CF @Qidi X-Max 4 0.8 nozzle",
-			"sub_path": "filament/X4/QIDI PPS-CF @Qidi X-Max 4 0.8 nozzle.json"
-		},
-		{
-			"name": "QIDI PPS-GF @Qidi X-Max 4 0.4 nozzle",
-			"sub_path": "filament/X4/QIDI PPS-GF @Qidi X-Max 4 0.4 nozzle.json"
-		},
-		{
-			"name": "QIDI PPS-GF @Qidi X-Max 4 0.6 nozzle",
-			"sub_path": "filament/X4/QIDI PPS-GF @Qidi X-Max 4 0.6 nozzle.json"
-		},
-		{
-			"name": "QIDI PPS-GF @Qidi X-Max 4 0.8 nozzle",
-			"sub_path": "filament/X4/QIDI PPS-GF @Qidi X-Max 4 0.8 nozzle.json"
+			"name": "QIDI PPS-GF @Qidi X-Max 4",
+			"sub_path": "filament/X4/QIDI PPS-GF @Qidi X-Max 4.json"
 		},
 		{
 			"name": "QIDI Support For PAHT @Qidi X-Max 4 0.4 nozzle",
@@ -4661,16 +3549,8 @@
 			"sub_path": "filament/X4/QIDI TPU-GF @Qidi X-Max 4 0.8 nozzle.json"
 		},
 		{
-			"name": "QIDI UltraPA-CF25 @Qidi X-Max 4 0.4 nozzle",
-			"sub_path": "filament/X4/QIDI UltraPA-CF25 @Qidi X-Max 4 0.4 nozzle.json"
-		},
-		{
-			"name": "QIDI UltraPA-CF25 @Qidi X-Max 4 0.6 nozzle",
-			"sub_path": "filament/X4/QIDI UltraPA-CF25 @Qidi X-Max 4 0.6 nozzle.json"
-		},
-		{
-			"name": "QIDI UltraPA-CF25 @Qidi X-Max 4 0.8 nozzle",
-			"sub_path": "filament/X4/QIDI UltraPA-CF25 @Qidi X-Max 4 0.8 nozzle.json"
+			"name": "QIDI UltraPA-CF25 @Qidi X-Max 4",
+			"sub_path": "filament/X4/QIDI UltraPA-CF25 @Qidi X-Max 4.json"
 		},
 		{
 			"name": "QIDI UltraPA @Qidi X-Max 4 0.4 nozzle",
@@ -4685,16 +3565,8 @@
 			"sub_path": "filament/X4/QIDI UltraPA @Qidi X-Max 4 0.8 nozzle.json"
 		},
 		{
-			"name": "QIDI WOOD Rapido @Qidi X-Max 4 0.4 nozzle",
-			"sub_path": "filament/X4/QIDI WOOD Rapido @Qidi X-Max 4 0.4 nozzle.json"
-		},
-		{
-			"name": "QIDI WOOD Rapido @Qidi X-Max 4 0.6 nozzle",
-			"sub_path": "filament/X4/QIDI WOOD Rapido @Qidi X-Max 4 0.6 nozzle.json"
-		},
-		{
-			"name": "QIDI WOOD Rapido @Qidi X-Max 4 0.8 nozzle",
-			"sub_path": "filament/X4/QIDI WOOD Rapido @Qidi X-Max 4 0.8 nozzle.json"
+			"name": "QIDI WOOD Rapido @Qidi X-Max 4",
+			"sub_path": "filament/X4/QIDI WOOD Rapido @Qidi X-Max 4.json"
 		},
 		{
 			"name": "Bambu ABS @Qidi X-Plus 5 0.2 nozzle",
@@ -4713,44 +3585,20 @@
 			"sub_path": "filament/X5/Bambu ABS @Qidi X-Plus 5 0.8 nozzle.json"
 		},
 		{
-			"name": "Bambu ABS @Qidi X-Smart 5 0.2 nozzle",
-			"sub_path": "filament/X5/Bambu ABS @Qidi X-Smart 5 0.2 nozzle.json"
-		},
-		{
-			"name": "Bambu ABS @Qidi X-Smart 5 0.4 nozzle",
-			"sub_path": "filament/X5/Bambu ABS @Qidi X-Smart 5 0.4 nozzle.json"
-		},
-		{
-			"name": "Bambu ABS @Qidi X-Smart 5 0.6 nozzle",
-			"sub_path": "filament/X5/Bambu ABS @Qidi X-Smart 5 0.6 nozzle.json"
+			"name": "Bambu ABS @Qidi X-Smart 5",
+			"sub_path": "filament/X5/Bambu ABS @Qidi X-Smart 5.json"
 		},
 		{
 			"name": "Bambu ABS @Qidi X-Smart 5 0.8 nozzle",
 			"sub_path": "filament/X5/Bambu ABS @Qidi X-Smart 5 0.8 nozzle.json"
 		},
 		{
-			"name": "Bambu PETG @Qidi X-Plus 5 0.2 nozzle",
-			"sub_path": "filament/X5/Bambu PETG @Qidi X-Plus 5 0.2 nozzle.json"
+			"name": "Bambu PETG @Qidi X-Plus 5",
+			"sub_path": "filament/X5/Bambu PETG @Qidi X-Plus 5.json"
 		},
 		{
-			"name": "Bambu PETG @Qidi X-Plus 5 0.4 nozzle",
-			"sub_path": "filament/X5/Bambu PETG @Qidi X-Plus 5 0.4 nozzle.json"
-		},
-		{
-			"name": "Bambu PETG @Qidi X-Plus 5 0.6 nozzle",
-			"sub_path": "filament/X5/Bambu PETG @Qidi X-Plus 5 0.6 nozzle.json"
-		},
-		{
-			"name": "Bambu PETG @Qidi X-Plus 5 0.8 nozzle",
-			"sub_path": "filament/X5/Bambu PETG @Qidi X-Plus 5 0.8 nozzle.json"
-		},
-		{
-			"name": "Bambu PETG @Qidi X-Smart 5 0.2 nozzle",
-			"sub_path": "filament/X5/Bambu PETG @Qidi X-Smart 5 0.2 nozzle.json"
-		},
-		{
-			"name": "Bambu PETG @Qidi X-Smart 5 0.4 nozzle",
-			"sub_path": "filament/X5/Bambu PETG @Qidi X-Smart 5 0.4 nozzle.json"
+			"name": "Bambu PETG @Qidi X-Smart 5",
+			"sub_path": "filament/X5/Bambu PETG @Qidi X-Smart 5.json"
 		},
 		{
 			"name": "Bambu PETG @Qidi X-Smart 5 0.6 nozzle",
@@ -4761,124 +3609,44 @@
 			"sub_path": "filament/X5/Bambu PETG @Qidi X-Smart 5 0.8 nozzle.json"
 		},
 		{
-			"name": "Bambu PLA @Qidi X-Plus 5 0.2 nozzle",
-			"sub_path": "filament/X5/Bambu PLA @Qidi X-Plus 5 0.2 nozzle.json"
+			"name": "Bambu PLA @Qidi X-Plus 5",
+			"sub_path": "filament/X5/Bambu PLA @Qidi X-Plus 5.json"
 		},
 		{
-			"name": "Bambu PLA @Qidi X-Plus 5 0.4 nozzle",
-			"sub_path": "filament/X5/Bambu PLA @Qidi X-Plus 5 0.4 nozzle.json"
+			"name": "Bambu PLA @Qidi X-Smart 5",
+			"sub_path": "filament/X5/Bambu PLA @Qidi X-Smart 5.json"
 		},
 		{
-			"name": "Bambu PLA @Qidi X-Plus 5 0.6 nozzle",
-			"sub_path": "filament/X5/Bambu PLA @Qidi X-Plus 5 0.6 nozzle.json"
+			"name": "Generic ABS @Qidi X-Plus 5",
+			"sub_path": "filament/X5/Generic ABS @Qidi X-Plus 5.json"
 		},
 		{
-			"name": "Bambu PLA @Qidi X-Plus 5 0.8 nozzle",
-			"sub_path": "filament/X5/Bambu PLA @Qidi X-Plus 5 0.8 nozzle.json"
+			"name": "Generic ABS @Qidi X-Smart 5",
+			"sub_path": "filament/X5/Generic ABS @Qidi X-Smart 5.json"
 		},
 		{
-			"name": "Bambu PLA @Qidi X-Smart 5 0.2 nozzle",
-			"sub_path": "filament/X5/Bambu PLA @Qidi X-Smart 5 0.2 nozzle.json"
-		},
-		{
-			"name": "Bambu PLA @Qidi X-Smart 5 0.4 nozzle",
-			"sub_path": "filament/X5/Bambu PLA @Qidi X-Smart 5 0.4 nozzle.json"
-		},
-		{
-			"name": "Bambu PLA @Qidi X-Smart 5 0.6 nozzle",
-			"sub_path": "filament/X5/Bambu PLA @Qidi X-Smart 5 0.6 nozzle.json"
-		},
-		{
-			"name": "Bambu PLA @Qidi X-Smart 5 0.8 nozzle",
-			"sub_path": "filament/X5/Bambu PLA @Qidi X-Smart 5 0.8 nozzle.json"
-		},
-		{
-			"name": "Generic ABS @Qidi X-Plus 5 0.2 nozzle",
-			"sub_path": "filament/X5/Generic ABS @Qidi X-Plus 5 0.2 nozzle.json"
-		},
-		{
-			"name": "Generic ABS @Qidi X-Plus 5 0.4 nozzle",
-			"sub_path": "filament/X5/Generic ABS @Qidi X-Plus 5 0.4 nozzle.json"
-		},
-		{
-			"name": "Generic ABS @Qidi X-Plus 5 0.6 nozzle",
-			"sub_path": "filament/X5/Generic ABS @Qidi X-Plus 5 0.6 nozzle.json"
-		},
-		{
-			"name": "Generic ABS @Qidi X-Plus 5 0.8 nozzle",
-			"sub_path": "filament/X5/Generic ABS @Qidi X-Plus 5 0.8 nozzle.json"
-		},
-		{
-			"name": "Generic ABS @Qidi X-Smart 5 0.2 nozzle",
-			"sub_path": "filament/X5/Generic ABS @Qidi X-Smart 5 0.2 nozzle.json"
-		},
-		{
-			"name": "Generic ABS @Qidi X-Smart 5 0.4 nozzle",
-			"sub_path": "filament/X5/Generic ABS @Qidi X-Smart 5 0.4 nozzle.json"
-		},
-		{
-			"name": "Generic ABS @Qidi X-Smart 5 0.6 nozzle",
-			"sub_path": "filament/X5/Generic ABS @Qidi X-Smart 5 0.6 nozzle.json"
-		},
-		{
-			"name": "Generic ABS @Qidi X-Smart 5 0.8 nozzle",
-			"sub_path": "filament/X5/Generic ABS @Qidi X-Smart 5 0.8 nozzle.json"
+			"name": "Generic PC @Qidi X-Plus 5",
+			"sub_path": "filament/X5/Generic PC @Qidi X-Plus 5.json"
 		},
 		{
 			"name": "Generic PC @Qidi X-Plus 5 0.2 nozzle",
 			"sub_path": "filament/X5/Generic PC @Qidi X-Plus 5 0.2 nozzle.json"
 		},
 		{
-			"name": "Generic PC @Qidi X-Plus 5 0.4 nozzle",
-			"sub_path": "filament/X5/Generic PC @Qidi X-Plus 5 0.4 nozzle.json"
-		},
-		{
-			"name": "Generic PC @Qidi X-Plus 5 0.6 nozzle",
-			"sub_path": "filament/X5/Generic PC @Qidi X-Plus 5 0.6 nozzle.json"
-		},
-		{
-			"name": "Generic PC @Qidi X-Plus 5 0.8 nozzle",
-			"sub_path": "filament/X5/Generic PC @Qidi X-Plus 5 0.8 nozzle.json"
+			"name": "Generic PC @Qidi X-Smart 5",
+			"sub_path": "filament/X5/Generic PC @Qidi X-Smart 5.json"
 		},
 		{
 			"name": "Generic PC @Qidi X-Smart 5 0.2 nozzle",
 			"sub_path": "filament/X5/Generic PC @Qidi X-Smart 5 0.2 nozzle.json"
 		},
 		{
-			"name": "Generic PC @Qidi X-Smart 5 0.4 nozzle",
-			"sub_path": "filament/X5/Generic PC @Qidi X-Smart 5 0.4 nozzle.json"
+			"name": "Generic PETG @Qidi X-Plus 5",
+			"sub_path": "filament/X5/Generic PETG @Qidi X-Plus 5.json"
 		},
 		{
-			"name": "Generic PC @Qidi X-Smart 5 0.6 nozzle",
-			"sub_path": "filament/X5/Generic PC @Qidi X-Smart 5 0.6 nozzle.json"
-		},
-		{
-			"name": "Generic PC @Qidi X-Smart 5 0.8 nozzle",
-			"sub_path": "filament/X5/Generic PC @Qidi X-Smart 5 0.8 nozzle.json"
-		},
-		{
-			"name": "Generic PETG @Qidi X-Plus 5 0.2 nozzle",
-			"sub_path": "filament/X5/Generic PETG @Qidi X-Plus 5 0.2 nozzle.json"
-		},
-		{
-			"name": "Generic PETG @Qidi X-Plus 5 0.4 nozzle",
-			"sub_path": "filament/X5/Generic PETG @Qidi X-Plus 5 0.4 nozzle.json"
-		},
-		{
-			"name": "Generic PETG @Qidi X-Plus 5 0.6 nozzle",
-			"sub_path": "filament/X5/Generic PETG @Qidi X-Plus 5 0.6 nozzle.json"
-		},
-		{
-			"name": "Generic PETG @Qidi X-Plus 5 0.8 nozzle",
-			"sub_path": "filament/X5/Generic PETG @Qidi X-Plus 5 0.8 nozzle.json"
-		},
-		{
-			"name": "Generic PETG @Qidi X-Smart 5 0.2 nozzle",
-			"sub_path": "filament/X5/Generic PETG @Qidi X-Smart 5 0.2 nozzle.json"
-		},
-		{
-			"name": "Generic PETG @Qidi X-Smart 5 0.4 nozzle",
-			"sub_path": "filament/X5/Generic PETG @Qidi X-Smart 5 0.4 nozzle.json"
+			"name": "Generic PETG @Qidi X-Smart 5",
+			"sub_path": "filament/X5/Generic PETG @Qidi X-Smart 5.json"
 		},
 		{
 			"name": "Generic PETG @Qidi X-Smart 5 0.6 nozzle",
@@ -4889,84 +3657,28 @@
 			"sub_path": "filament/X5/Generic PETG @Qidi X-Smart 5 0.8 nozzle.json"
 		},
 		{
-			"name": "Generic PLA Silk @Qidi X-Plus 5 0.4 nozzle",
-			"sub_path": "filament/X5/Generic PLA Silk @Qidi X-Plus 5 0.4 nozzle.json"
+			"name": "Generic PLA Silk @Qidi X-Plus 5",
+			"sub_path": "filament/X5/Generic PLA Silk @Qidi X-Plus 5.json"
 		},
 		{
-			"name": "Generic PLA Silk @Qidi X-Plus 5 0.6 nozzle",
-			"sub_path": "filament/X5/Generic PLA Silk @Qidi X-Plus 5 0.6 nozzle.json"
+			"name": "Generic PLA Silk @Qidi X-Smart 5",
+			"sub_path": "filament/X5/Generic PLA Silk @Qidi X-Smart 5.json"
 		},
 		{
-			"name": "Generic PLA Silk @Qidi X-Smart 5 0.4 nozzle",
-			"sub_path": "filament/X5/Generic PLA Silk @Qidi X-Smart 5 0.4 nozzle.json"
+			"name": "Generic PLA+ @Qidi X-Plus 5",
+			"sub_path": "filament/X5/Generic PLA+ @Qidi X-Plus 5.json"
 		},
 		{
-			"name": "Generic PLA Silk @Qidi X-Smart 5 0.6 nozzle",
-			"sub_path": "filament/X5/Generic PLA Silk @Qidi X-Smart 5 0.6 nozzle.json"
+			"name": "Generic PLA+ @Qidi X-Smart 5",
+			"sub_path": "filament/X5/Generic PLA+ @Qidi X-Smart 5.json"
 		},
 		{
-			"name": "Generic PLA+ @Qidi X-Plus 5 0.2 nozzle",
-			"sub_path": "filament/X5/Generic PLA+ @Qidi X-Plus 5 0.2 nozzle.json"
+			"name": "Generic PLA @Qidi X-Plus 5",
+			"sub_path": "filament/X5/Generic PLA @Qidi X-Plus 5.json"
 		},
 		{
-			"name": "Generic PLA+ @Qidi X-Plus 5 0.4 nozzle",
-			"sub_path": "filament/X5/Generic PLA+ @Qidi X-Plus 5 0.4 nozzle.json"
-		},
-		{
-			"name": "Generic PLA+ @Qidi X-Plus 5 0.6 nozzle",
-			"sub_path": "filament/X5/Generic PLA+ @Qidi X-Plus 5 0.6 nozzle.json"
-		},
-		{
-			"name": "Generic PLA+ @Qidi X-Plus 5 0.8 nozzle",
-			"sub_path": "filament/X5/Generic PLA+ @Qidi X-Plus 5 0.8 nozzle.json"
-		},
-		{
-			"name": "Generic PLA+ @Qidi X-Smart 5 0.2 nozzle",
-			"sub_path": "filament/X5/Generic PLA+ @Qidi X-Smart 5 0.2 nozzle.json"
-		},
-		{
-			"name": "Generic PLA+ @Qidi X-Smart 5 0.4 nozzle",
-			"sub_path": "filament/X5/Generic PLA+ @Qidi X-Smart 5 0.4 nozzle.json"
-		},
-		{
-			"name": "Generic PLA+ @Qidi X-Smart 5 0.6 nozzle",
-			"sub_path": "filament/X5/Generic PLA+ @Qidi X-Smart 5 0.6 nozzle.json"
-		},
-		{
-			"name": "Generic PLA+ @Qidi X-Smart 5 0.8 nozzle",
-			"sub_path": "filament/X5/Generic PLA+ @Qidi X-Smart 5 0.8 nozzle.json"
-		},
-		{
-			"name": "Generic PLA @Qidi X-Plus 5 0.2 nozzle",
-			"sub_path": "filament/X5/Generic PLA @Qidi X-Plus 5 0.2 nozzle.json"
-		},
-		{
-			"name": "Generic PLA @Qidi X-Plus 5 0.4 nozzle",
-			"sub_path": "filament/X5/Generic PLA @Qidi X-Plus 5 0.4 nozzle.json"
-		},
-		{
-			"name": "Generic PLA @Qidi X-Plus 5 0.6 nozzle",
-			"sub_path": "filament/X5/Generic PLA @Qidi X-Plus 5 0.6 nozzle.json"
-		},
-		{
-			"name": "Generic PLA @Qidi X-Plus 5 0.8 nozzle",
-			"sub_path": "filament/X5/Generic PLA @Qidi X-Plus 5 0.8 nozzle.json"
-		},
-		{
-			"name": "Generic PLA @Qidi X-Smart 5 0.2 nozzle",
-			"sub_path": "filament/X5/Generic PLA @Qidi X-Smart 5 0.2 nozzle.json"
-		},
-		{
-			"name": "Generic PLA @Qidi X-Smart 5 0.4 nozzle",
-			"sub_path": "filament/X5/Generic PLA @Qidi X-Smart 5 0.4 nozzle.json"
-		},
-		{
-			"name": "Generic PLA @Qidi X-Smart 5 0.6 nozzle",
-			"sub_path": "filament/X5/Generic PLA @Qidi X-Smart 5 0.6 nozzle.json"
-		},
-		{
-			"name": "Generic PLA @Qidi X-Smart 5 0.8 nozzle",
-			"sub_path": "filament/X5/Generic PLA @Qidi X-Smart 5 0.8 nozzle.json"
+			"name": "Generic PLA @Qidi X-Smart 5",
+			"sub_path": "filament/X5/Generic PLA @Qidi X-Smart 5.json"
 		},
 		{
 			"name": "Generic TPU 95A @Qidi X-Plus 5 0.4 nozzle",
@@ -5009,44 +3721,20 @@
 			"sub_path": "filament/X5/HATCHBOX ABS @Qidi X-Plus 5 0.8 nozzle.json"
 		},
 		{
-			"name": "HATCHBOX ABS @Qidi X-Smart 5 0.2 nozzle",
-			"sub_path": "filament/X5/HATCHBOX ABS @Qidi X-Smart 5 0.2 nozzle.json"
-		},
-		{
-			"name": "HATCHBOX ABS @Qidi X-Smart 5 0.4 nozzle",
-			"sub_path": "filament/X5/HATCHBOX ABS @Qidi X-Smart 5 0.4 nozzle.json"
-		},
-		{
-			"name": "HATCHBOX ABS @Qidi X-Smart 5 0.6 nozzle",
-			"sub_path": "filament/X5/HATCHBOX ABS @Qidi X-Smart 5 0.6 nozzle.json"
+			"name": "HATCHBOX ABS @Qidi X-Smart 5",
+			"sub_path": "filament/X5/HATCHBOX ABS @Qidi X-Smart 5.json"
 		},
 		{
 			"name": "HATCHBOX ABS @Qidi X-Smart 5 0.8 nozzle",
 			"sub_path": "filament/X5/HATCHBOX ABS @Qidi X-Smart 5 0.8 nozzle.json"
 		},
 		{
-			"name": "HATCHBOX PETG @Qidi X-Plus 5 0.2 nozzle",
-			"sub_path": "filament/X5/HATCHBOX PETG @Qidi X-Plus 5 0.2 nozzle.json"
+			"name": "HATCHBOX PETG @Qidi X-Plus 5",
+			"sub_path": "filament/X5/HATCHBOX PETG @Qidi X-Plus 5.json"
 		},
 		{
-			"name": "HATCHBOX PETG @Qidi X-Plus 5 0.4 nozzle",
-			"sub_path": "filament/X5/HATCHBOX PETG @Qidi X-Plus 5 0.4 nozzle.json"
-		},
-		{
-			"name": "HATCHBOX PETG @Qidi X-Plus 5 0.6 nozzle",
-			"sub_path": "filament/X5/HATCHBOX PETG @Qidi X-Plus 5 0.6 nozzle.json"
-		},
-		{
-			"name": "HATCHBOX PETG @Qidi X-Plus 5 0.8 nozzle",
-			"sub_path": "filament/X5/HATCHBOX PETG @Qidi X-Plus 5 0.8 nozzle.json"
-		},
-		{
-			"name": "HATCHBOX PETG @Qidi X-Smart 5 0.2 nozzle",
-			"sub_path": "filament/X5/HATCHBOX PETG @Qidi X-Smart 5 0.2 nozzle.json"
-		},
-		{
-			"name": "HATCHBOX PETG @Qidi X-Smart 5 0.4 nozzle",
-			"sub_path": "filament/X5/HATCHBOX PETG @Qidi X-Smart 5 0.4 nozzle.json"
+			"name": "HATCHBOX PETG @Qidi X-Smart 5",
+			"sub_path": "filament/X5/HATCHBOX PETG @Qidi X-Smart 5.json"
 		},
 		{
 			"name": "HATCHBOX PETG @Qidi X-Smart 5 0.6 nozzle",
@@ -5057,196 +3745,84 @@
 			"sub_path": "filament/X5/HATCHBOX PETG @Qidi X-Smart 5 0.8 nozzle.json"
 		},
 		{
-			"name": "HATCHBOX PLA @Qidi X-Plus 5 0.2 nozzle",
-			"sub_path": "filament/X5/HATCHBOX PLA @Qidi X-Plus 5 0.2 nozzle.json"
+			"name": "HATCHBOX PLA @Qidi X-Plus 5",
+			"sub_path": "filament/X5/HATCHBOX PLA @Qidi X-Plus 5.json"
 		},
 		{
-			"name": "HATCHBOX PLA @Qidi X-Plus 5 0.4 nozzle",
-			"sub_path": "filament/X5/HATCHBOX PLA @Qidi X-Plus 5 0.4 nozzle.json"
+			"name": "HATCHBOX PLA @Qidi X-Smart 5",
+			"sub_path": "filament/X5/HATCHBOX PLA @Qidi X-Smart 5.json"
 		},
 		{
-			"name": "HATCHBOX PLA @Qidi X-Plus 5 0.6 nozzle",
-			"sub_path": "filament/X5/HATCHBOX PLA @Qidi X-Plus 5 0.6 nozzle.json"
-		},
-		{
-			"name": "HATCHBOX PLA @Qidi X-Plus 5 0.8 nozzle",
-			"sub_path": "filament/X5/HATCHBOX PLA @Qidi X-Plus 5 0.8 nozzle.json"
-		},
-		{
-			"name": "HATCHBOX PLA @Qidi X-Smart 5 0.2 nozzle",
-			"sub_path": "filament/X5/HATCHBOX PLA @Qidi X-Smart 5 0.2 nozzle.json"
-		},
-		{
-			"name": "HATCHBOX PLA @Qidi X-Smart 5 0.4 nozzle",
-			"sub_path": "filament/X5/HATCHBOX PLA @Qidi X-Smart 5 0.4 nozzle.json"
-		},
-		{
-			"name": "HATCHBOX PLA @Qidi X-Smart 5 0.6 nozzle",
-			"sub_path": "filament/X5/HATCHBOX PLA @Qidi X-Smart 5 0.6 nozzle.json"
-		},
-		{
-			"name": "HATCHBOX PLA @Qidi X-Smart 5 0.8 nozzle",
-			"sub_path": "filament/X5/HATCHBOX PLA @Qidi X-Smart 5 0.8 nozzle.json"
+			"name": "Overture ABS @Qidi X-Plus 5",
+			"sub_path": "filament/X5/Overture ABS @Qidi X-Plus 5.json"
 		},
 		{
 			"name": "Overture ABS @Qidi X-Plus 5 0.2 nozzle",
 			"sub_path": "filament/X5/Overture ABS @Qidi X-Plus 5 0.2 nozzle.json"
 		},
 		{
-			"name": "Overture ABS @Qidi X-Plus 5 0.4 nozzle",
-			"sub_path": "filament/X5/Overture ABS @Qidi X-Plus 5 0.4 nozzle.json"
-		},
-		{
-			"name": "Overture ABS @Qidi X-Plus 5 0.6 nozzle",
-			"sub_path": "filament/X5/Overture ABS @Qidi X-Plus 5 0.6 nozzle.json"
-		},
-		{
 			"name": "Overture ABS @Qidi X-Plus 5 0.8 nozzle",
 			"sub_path": "filament/X5/Overture ABS @Qidi X-Plus 5 0.8 nozzle.json"
+		},
+		{
+			"name": "Overture ABS @Qidi X-Smart 5",
+			"sub_path": "filament/X5/Overture ABS @Qidi X-Smart 5.json"
 		},
 		{
 			"name": "Overture ABS @Qidi X-Smart 5 0.2 nozzle",
 			"sub_path": "filament/X5/Overture ABS @Qidi X-Smart 5 0.2 nozzle.json"
 		},
 		{
-			"name": "Overture ABS @Qidi X-Smart 5 0.4 nozzle",
-			"sub_path": "filament/X5/Overture ABS @Qidi X-Smart 5 0.4 nozzle.json"
-		},
-		{
-			"name": "Overture ABS @Qidi X-Smart 5 0.6 nozzle",
-			"sub_path": "filament/X5/Overture ABS @Qidi X-Smart 5 0.6 nozzle.json"
-		},
-		{
 			"name": "Overture ABS @Qidi X-Smart 5 0.8 nozzle",
 			"sub_path": "filament/X5/Overture ABS @Qidi X-Smart 5 0.8 nozzle.json"
 		},
 		{
-			"name": "Overture PLA @Qidi X-Plus 5 0.2 nozzle",
-			"sub_path": "filament/X5/Overture PLA @Qidi X-Plus 5 0.2 nozzle.json"
+			"name": "Overture PLA @Qidi X-Plus 5",
+			"sub_path": "filament/X5/Overture PLA @Qidi X-Plus 5.json"
 		},
 		{
-			"name": "Overture PLA @Qidi X-Plus 5 0.4 nozzle",
-			"sub_path": "filament/X5/Overture PLA @Qidi X-Plus 5 0.4 nozzle.json"
+			"name": "Overture PLA @Qidi X-Smart 5",
+			"sub_path": "filament/X5/Overture PLA @Qidi X-Smart 5.json"
 		},
 		{
-			"name": "Overture PLA @Qidi X-Plus 5 0.6 nozzle",
-			"sub_path": "filament/X5/Overture PLA @Qidi X-Plus 5 0.6 nozzle.json"
-		},
-		{
-			"name": "Overture PLA @Qidi X-Plus 5 0.8 nozzle",
-			"sub_path": "filament/X5/Overture PLA @Qidi X-Plus 5 0.8 nozzle.json"
-		},
-		{
-			"name": "Overture PLA @Qidi X-Smart 5 0.2 nozzle",
-			"sub_path": "filament/X5/Overture PLA @Qidi X-Smart 5 0.2 nozzle.json"
-		},
-		{
-			"name": "Overture PLA @Qidi X-Smart 5 0.4 nozzle",
-			"sub_path": "filament/X5/Overture PLA @Qidi X-Smart 5 0.4 nozzle.json"
-		},
-		{
-			"name": "Overture PLA @Qidi X-Smart 5 0.6 nozzle",
-			"sub_path": "filament/X5/Overture PLA @Qidi X-Smart 5 0.6 nozzle.json"
-		},
-		{
-			"name": "Overture PLA @Qidi X-Smart 5 0.8 nozzle",
-			"sub_path": "filament/X5/Overture PLA @Qidi X-Smart 5 0.8 nozzle.json"
+			"name": "PolyLite ABS @Qidi X-Plus 5",
+			"sub_path": "filament/X5/PolyLite ABS @Qidi X-Plus 5.json"
 		},
 		{
 			"name": "PolyLite ABS @Qidi X-Plus 5 0.2 nozzle",
 			"sub_path": "filament/X5/PolyLite ABS @Qidi X-Plus 5 0.2 nozzle.json"
 		},
 		{
-			"name": "PolyLite ABS @Qidi X-Plus 5 0.4 nozzle",
-			"sub_path": "filament/X5/PolyLite ABS @Qidi X-Plus 5 0.4 nozzle.json"
-		},
-		{
-			"name": "PolyLite ABS @Qidi X-Plus 5 0.6 nozzle",
-			"sub_path": "filament/X5/PolyLite ABS @Qidi X-Plus 5 0.6 nozzle.json"
-		},
-		{
 			"name": "PolyLite ABS @Qidi X-Plus 5 0.8 nozzle",
 			"sub_path": "filament/X5/PolyLite ABS @Qidi X-Plus 5 0.8 nozzle.json"
+		},
+		{
+			"name": "PolyLite ABS @Qidi X-Smart 5",
+			"sub_path": "filament/X5/PolyLite ABS @Qidi X-Smart 5.json"
 		},
 		{
 			"name": "PolyLite ABS @Qidi X-Smart 5 0.2 nozzle",
 			"sub_path": "filament/X5/PolyLite ABS @Qidi X-Smart 5 0.2 nozzle.json"
 		},
 		{
-			"name": "PolyLite ABS @Qidi X-Smart 5 0.4 nozzle",
-			"sub_path": "filament/X5/PolyLite ABS @Qidi X-Smart 5 0.4 nozzle.json"
-		},
-		{
-			"name": "PolyLite ABS @Qidi X-Smart 5 0.6 nozzle",
-			"sub_path": "filament/X5/PolyLite ABS @Qidi X-Smart 5 0.6 nozzle.json"
-		},
-		{
 			"name": "PolyLite ABS @Qidi X-Smart 5 0.8 nozzle",
 			"sub_path": "filament/X5/PolyLite ABS @Qidi X-Smart 5 0.8 nozzle.json"
 		},
 		{
-			"name": "PolyLite PLA @Qidi X-Plus 5 0.2 nozzle",
-			"sub_path": "filament/X5/PolyLite PLA @Qidi X-Plus 5 0.2 nozzle.json"
+			"name": "PolyLite PLA @Qidi X-Plus 5",
+			"sub_path": "filament/X5/PolyLite PLA @Qidi X-Plus 5.json"
 		},
 		{
-			"name": "PolyLite PLA @Qidi X-Plus 5 0.4 nozzle",
-			"sub_path": "filament/X5/PolyLite PLA @Qidi X-Plus 5 0.4 nozzle.json"
+			"name": "PolyLite PLA @Qidi X-Smart 5",
+			"sub_path": "filament/X5/PolyLite PLA @Qidi X-Smart 5.json"
 		},
 		{
-			"name": "PolyLite PLA @Qidi X-Plus 5 0.6 nozzle",
-			"sub_path": "filament/X5/PolyLite PLA @Qidi X-Plus 5 0.6 nozzle.json"
+			"name": "Polymaker PLA-HT @Qidi X-Plus 5",
+			"sub_path": "filament/X5/Polymaker PLA-HT @Qidi X-Plus 5.json"
 		},
 		{
-			"name": "PolyLite PLA @Qidi X-Plus 5 0.8 nozzle",
-			"sub_path": "filament/X5/PolyLite PLA @Qidi X-Plus 5 0.8 nozzle.json"
-		},
-		{
-			"name": "PolyLite PLA @Qidi X-Smart 5 0.2 nozzle",
-			"sub_path": "filament/X5/PolyLite PLA @Qidi X-Smart 5 0.2 nozzle.json"
-		},
-		{
-			"name": "PolyLite PLA @Qidi X-Smart 5 0.4 nozzle",
-			"sub_path": "filament/X5/PolyLite PLA @Qidi X-Smart 5 0.4 nozzle.json"
-		},
-		{
-			"name": "PolyLite PLA @Qidi X-Smart 5 0.6 nozzle",
-			"sub_path": "filament/X5/PolyLite PLA @Qidi X-Smart 5 0.6 nozzle.json"
-		},
-		{
-			"name": "PolyLite PLA @Qidi X-Smart 5 0.8 nozzle",
-			"sub_path": "filament/X5/PolyLite PLA @Qidi X-Smart 5 0.8 nozzle.json"
-		},
-		{
-			"name": "Polymaker PLA-HT @Qidi X-Plus 5 0.2 nozzle",
-			"sub_path": "filament/X5/Polymaker PLA-HT @Qidi X-Plus 5 0.2 nozzle.json"
-		},
-		{
-			"name": "Polymaker PLA-HT @Qidi X-Plus 5 0.4 nozzle",
-			"sub_path": "filament/X5/Polymaker PLA-HT @Qidi X-Plus 5 0.4 nozzle.json"
-		},
-		{
-			"name": "Polymaker PLA-HT @Qidi X-Plus 5 0.6 nozzle",
-			"sub_path": "filament/X5/Polymaker PLA-HT @Qidi X-Plus 5 0.6 nozzle.json"
-		},
-		{
-			"name": "Polymaker PLA-HT @Qidi X-Plus 5 0.8 nozzle",
-			"sub_path": "filament/X5/Polymaker PLA-HT @Qidi X-Plus 5 0.8 nozzle.json"
-		},
-		{
-			"name": "Polymaker PLA-HT @Qidi X-Smart 5 0.2 nozzle",
-			"sub_path": "filament/X5/Polymaker PLA-HT @Qidi X-Smart 5 0.2 nozzle.json"
-		},
-		{
-			"name": "Polymaker PLA-HT @Qidi X-Smart 5 0.4 nozzle",
-			"sub_path": "filament/X5/Polymaker PLA-HT @Qidi X-Smart 5 0.4 nozzle.json"
-		},
-		{
-			"name": "Polymaker PLA-HT @Qidi X-Smart 5 0.6 nozzle",
-			"sub_path": "filament/X5/Polymaker PLA-HT @Qidi X-Smart 5 0.6 nozzle.json"
-		},
-		{
-			"name": "Polymaker PLA-HT @Qidi X-Smart 5 0.8 nozzle",
-			"sub_path": "filament/X5/Polymaker PLA-HT @Qidi X-Smart 5 0.8 nozzle.json"
+			"name": "Polymaker PLA-HT @Qidi X-Smart 5",
+			"sub_path": "filament/X5/Polymaker PLA-HT @Qidi X-Smart 5.json"
 		},
 		{
 			"name": "QIDI ABS Odorless @Qidi X-Plus 5 0.2 nozzle",
@@ -5265,16 +3841,8 @@
 			"sub_path": "filament/X5/QIDI ABS Odorless @Qidi X-Plus 5 0.8 nozzle.json"
 		},
 		{
-			"name": "QIDI ABS Odorless @Qidi X-Smart 5 0.2 nozzle",
-			"sub_path": "filament/X5/QIDI ABS Odorless @Qidi X-Smart 5 0.2 nozzle.json"
-		},
-		{
-			"name": "QIDI ABS Odorless @Qidi X-Smart 5 0.4 nozzle",
-			"sub_path": "filament/X5/QIDI ABS Odorless @Qidi X-Smart 5 0.4 nozzle.json"
-		},
-		{
-			"name": "QIDI ABS Odorless @Qidi X-Smart 5 0.6 nozzle",
-			"sub_path": "filament/X5/QIDI ABS Odorless @Qidi X-Smart 5 0.6 nozzle.json"
+			"name": "QIDI ABS Odorless @Qidi X-Smart 5",
+			"sub_path": "filament/X5/QIDI ABS Odorless @Qidi X-Smart 5.json"
 		},
 		{
 			"name": "QIDI ABS Odorless @Qidi X-Smart 5 0.8 nozzle",
@@ -5297,16 +3865,8 @@
 			"sub_path": "filament/X5/QIDI ABS Rapido Metal @Qidi X-Plus 5 0.8 nozzle.json"
 		},
 		{
-			"name": "QIDI ABS Rapido Metal @Qidi X-Smart 5 0.2 nozzle",
-			"sub_path": "filament/X5/QIDI ABS Rapido Metal @Qidi X-Smart 5 0.2 nozzle.json"
-		},
-		{
-			"name": "QIDI ABS Rapido Metal @Qidi X-Smart 5 0.4 nozzle",
-			"sub_path": "filament/X5/QIDI ABS Rapido Metal @Qidi X-Smart 5 0.4 nozzle.json"
-		},
-		{
-			"name": "QIDI ABS Rapido Metal @Qidi X-Smart 5 0.6 nozzle",
-			"sub_path": "filament/X5/QIDI ABS Rapido Metal @Qidi X-Smart 5 0.6 nozzle.json"
+			"name": "QIDI ABS Rapido Metal @Qidi X-Smart 5",
+			"sub_path": "filament/X5/QIDI ABS Rapido Metal @Qidi X-Smart 5.json"
 		},
 		{
 			"name": "QIDI ABS Rapido Metal @Qidi X-Smart 5 0.8 nozzle",
@@ -5329,32 +3889,16 @@
 			"sub_path": "filament/X5/QIDI ABS Rapido @Qidi X-Plus 5 0.8 nozzle.json"
 		},
 		{
-			"name": "QIDI ABS Rapido @Qidi X-Smart 5 0.2 nozzle",
-			"sub_path": "filament/X5/QIDI ABS Rapido @Qidi X-Smart 5 0.2 nozzle.json"
-		},
-		{
-			"name": "QIDI ABS Rapido @Qidi X-Smart 5 0.4 nozzle",
-			"sub_path": "filament/X5/QIDI ABS Rapido @Qidi X-Smart 5 0.4 nozzle.json"
-		},
-		{
-			"name": "QIDI ABS Rapido @Qidi X-Smart 5 0.6 nozzle",
-			"sub_path": "filament/X5/QIDI ABS Rapido @Qidi X-Smart 5 0.6 nozzle.json"
+			"name": "QIDI ABS Rapido @Qidi X-Smart 5",
+			"sub_path": "filament/X5/QIDI ABS Rapido @Qidi X-Smart 5.json"
 		},
 		{
 			"name": "QIDI ABS Rapido @Qidi X-Smart 5 0.8 nozzle",
 			"sub_path": "filament/X5/QIDI ABS Rapido @Qidi X-Smart 5 0.8 nozzle.json"
 		},
 		{
-			"name": "QIDI ABS-GF @Qidi X-Plus 5 0.4 nozzle",
-			"sub_path": "filament/X5/QIDI ABS-GF @Qidi X-Plus 5 0.4 nozzle.json"
-		},
-		{
-			"name": "QIDI ABS-GF @Qidi X-Plus 5 0.6 nozzle",
-			"sub_path": "filament/X5/QIDI ABS-GF @Qidi X-Plus 5 0.6 nozzle.json"
-		},
-		{
-			"name": "QIDI ABS-GF @Qidi X-Plus 5 0.8 nozzle",
-			"sub_path": "filament/X5/QIDI ABS-GF @Qidi X-Plus 5 0.8 nozzle.json"
+			"name": "QIDI ABS-GF @Qidi X-Plus 5",
+			"sub_path": "filament/X5/QIDI ABS-GF @Qidi X-Plus 5.json"
 		},
 		{
 			"name": "QIDI ABS-GF @Qidi X-Smart 5 0.4 nozzle",
@@ -5377,56 +3921,36 @@
 			"sub_path": "filament/X5/QIDI ASA-Aero @Qidi X-Smart 5 0.4 nozzle.json"
 		},
 		{
-			"name": "QIDI ASA-CF20 Core @Qidi X-Smart 5 0.4 nozzle",
-			"sub_path": "filament/X5/QIDI ASA-CF20 Core @Qidi X-Smart 5 0.4 nozzle.json"
-		},
-		{
-			"name": "QIDI ASA-CF20 Core @Qidi X-Smart 5 0.6 nozzle",
-			"sub_path": "filament/X5/QIDI ASA-CF20 Core @Qidi X-Smart 5 0.6 nozzle.json"
+			"name": "QIDI ASA-CF20 Core @Qidi X-Smart 5",
+			"sub_path": "filament/X5/QIDI ASA-CF20 Core @Qidi X-Smart 5.json"
 		},
 		{
 			"name": "QIDI ASA-CF20 Core @Qidi X-Smart 5 0.8 nozzle",
 			"sub_path": "filament/X5/QIDI ASA-CF20 Core @Qidi X-Smart 5 0.8 nozzle.json"
 		},
 		{
-			"name": "QIDI ASA-CF @Qidi X-Plus 5 0.4 nozzle",
-			"sub_path": "filament/X5/QIDI ASA-CF @Qidi X-Plus 5 0.4 nozzle.json"
-		},
-		{
-			"name": "QIDI ASA-CF @Qidi X-Plus 5 0.6 nozzle",
-			"sub_path": "filament/X5/QIDI ASA-CF @Qidi X-Plus 5 0.6 nozzle.json"
+			"name": "QIDI ASA-CF @Qidi X-Plus 5",
+			"sub_path": "filament/X5/QIDI ASA-CF @Qidi X-Plus 5.json"
 		},
 		{
 			"name": "QIDI ASA-CF @Qidi X-Plus 5 0.8 nozzle",
 			"sub_path": "filament/X5/QIDI ASA-CF @Qidi X-Plus 5 0.8 nozzle.json"
 		},
 		{
+			"name": "QIDI ASA @Qidi X-Plus 5",
+			"sub_path": "filament/X5/QIDI ASA @Qidi X-Plus 5.json"
+		},
+		{
 			"name": "QIDI ASA @Qidi X-Plus 5 0.2 nozzle",
 			"sub_path": "filament/X5/QIDI ASA @Qidi X-Plus 5 0.2 nozzle.json"
-		},
-		{
-			"name": "QIDI ASA @Qidi X-Plus 5 0.4 nozzle",
-			"sub_path": "filament/X5/QIDI ASA @Qidi X-Plus 5 0.4 nozzle.json"
-		},
-		{
-			"name": "QIDI ASA @Qidi X-Plus 5 0.6 nozzle",
-			"sub_path": "filament/X5/QIDI ASA @Qidi X-Plus 5 0.6 nozzle.json"
 		},
 		{
 			"name": "QIDI ASA @Qidi X-Plus 5 0.8 nozzle",
 			"sub_path": "filament/X5/QIDI ASA @Qidi X-Plus 5 0.8 nozzle.json"
 		},
 		{
-			"name": "QIDI ASA @Qidi X-Smart 5 0.2 nozzle",
-			"sub_path": "filament/X5/QIDI ASA @Qidi X-Smart 5 0.2 nozzle.json"
-		},
-		{
-			"name": "QIDI ASA @Qidi X-Smart 5 0.4 nozzle",
-			"sub_path": "filament/X5/QIDI ASA @Qidi X-Smart 5 0.4 nozzle.json"
-		},
-		{
-			"name": "QIDI ASA @Qidi X-Smart 5 0.6 nozzle",
-			"sub_path": "filament/X5/QIDI ASA @Qidi X-Smart 5 0.6 nozzle.json"
+			"name": "QIDI ASA @Qidi X-Smart 5",
+			"sub_path": "filament/X5/QIDI ASA @Qidi X-Smart 5.json"
 		},
 		{
 			"name": "QIDI ASA @Qidi X-Smart 5 0.8 nozzle",
@@ -5505,40 +4029,16 @@
 			"sub_path": "filament/X5/QIDI PAHT-CF @Qidi X-Smart 5 0.8 nozzle.json"
 		},
 		{
-			"name": "QIDI PAHT-GF @Qidi X-Plus 5 0.4 nozzle",
-			"sub_path": "filament/X5/QIDI PAHT-GF @Qidi X-Plus 5 0.4 nozzle.json"
+			"name": "QIDI PAHT-GF @Qidi X-Plus 5",
+			"sub_path": "filament/X5/QIDI PAHT-GF @Qidi X-Plus 5.json"
 		},
 		{
-			"name": "QIDI PAHT-GF @Qidi X-Plus 5 0.6 nozzle",
-			"sub_path": "filament/X5/QIDI PAHT-GF @Qidi X-Plus 5 0.6 nozzle.json"
+			"name": "QIDI PAHT-GF @Qidi X-Smart 5",
+			"sub_path": "filament/X5/QIDI PAHT-GF @Qidi X-Smart 5.json"
 		},
 		{
-			"name": "QIDI PAHT-GF @Qidi X-Plus 5 0.8 nozzle",
-			"sub_path": "filament/X5/QIDI PAHT-GF @Qidi X-Plus 5 0.8 nozzle.json"
-		},
-		{
-			"name": "QIDI PAHT-GF @Qidi X-Smart 5 0.4 nozzle",
-			"sub_path": "filament/X5/QIDI PAHT-GF @Qidi X-Smart 5 0.4 nozzle.json"
-		},
-		{
-			"name": "QIDI PAHT-GF @Qidi X-Smart 5 0.6 nozzle",
-			"sub_path": "filament/X5/QIDI PAHT-GF @Qidi X-Smart 5 0.6 nozzle.json"
-		},
-		{
-			"name": "QIDI PAHT-GF @Qidi X-Smart 5 0.8 nozzle",
-			"sub_path": "filament/X5/QIDI PAHT-GF @Qidi X-Smart 5 0.8 nozzle.json"
-		},
-		{
-			"name": "QIDI PC/ABS-FR @Qidi X-Plus 5 0.4 nozzle",
-			"sub_path": "filament/X5/QIDI PC-ABS-FR @Qidi X-Plus 5 0.4 nozzle.json"
-		},
-		{
-			"name": "QIDI PC/ABS-FR @Qidi X-Plus 5 0.6 nozzle",
-			"sub_path": "filament/X5/QIDI PC-ABS-FR @Qidi X-Plus 5 0.6 nozzle.json"
-		},
-		{
-			"name": "QIDI PC/ABS-FR @Qidi X-Plus 5 0.8 nozzle",
-			"sub_path": "filament/X5/QIDI PC-ABS-FR @Qidi X-Plus 5 0.8 nozzle.json"
+			"name": "QIDI PC/ABS-FR @Qidi X-Plus 5",
+			"sub_path": "filament/X5/QIDI PC-ABS-FR @Qidi X-Plus 5.json"
 		},
 		{
 			"name": "QIDI PC/ABS-FR @Qidi X-Smart 5 0.4 nozzle",
@@ -5569,16 +4069,8 @@
 			"sub_path": "filament/X5/QIDI PEBA 95A @Qidi X-Smart 5 0.6 nozzle.json"
 		},
 		{
-			"name": "QIDI PET-CF @Qidi X-Plus 5 0.4 nozzle",
-			"sub_path": "filament/X5/QIDI PET-CF @Qidi X-Plus 5 0.4 nozzle.json"
-		},
-		{
-			"name": "QIDI PET-CF @Qidi X-Plus 5 0.6 nozzle",
-			"sub_path": "filament/X5/QIDI PET-CF @Qidi X-Plus 5 0.6 nozzle.json"
-		},
-		{
-			"name": "QIDI PET-CF @Qidi X-Plus 5 0.8 nozzle",
-			"sub_path": "filament/X5/QIDI PET-CF @Qidi X-Plus 5 0.8 nozzle.json"
+			"name": "QIDI PET-CF @Qidi X-Plus 5",
+			"sub_path": "filament/X5/QIDI PET-CF @Qidi X-Plus 5.json"
 		},
 		{
 			"name": "QIDI PET-CF @Qidi X-Smart 5 0.4 nozzle",
@@ -5593,52 +4085,20 @@
 			"sub_path": "filament/X5/QIDI PET-CF @Qidi X-Smart 5 0.8 nozzle.json"
 		},
 		{
-			"name": "QIDI PET-GF @Qidi X-Plus 5 0.4 nozzle",
-			"sub_path": "filament/X5/QIDI PET-GF @Qidi X-Plus 5 0.4 nozzle.json"
+			"name": "QIDI PET-GF @Qidi X-Plus 5",
+			"sub_path": "filament/X5/QIDI PET-GF @Qidi X-Plus 5.json"
 		},
 		{
-			"name": "QIDI PET-GF @Qidi X-Plus 5 0.6 nozzle",
-			"sub_path": "filament/X5/QIDI PET-GF @Qidi X-Plus 5 0.6 nozzle.json"
+			"name": "QIDI PET-GF @Qidi X-Smart 5",
+			"sub_path": "filament/X5/QIDI PET-GF @Qidi X-Smart 5.json"
 		},
 		{
-			"name": "QIDI PET-GF @Qidi X-Plus 5 0.8 nozzle",
-			"sub_path": "filament/X5/QIDI PET-GF @Qidi X-Plus 5 0.8 nozzle.json"
+			"name": "QIDI PETG Basic @Qidi X-Plus 5",
+			"sub_path": "filament/X5/QIDI PETG Basic @Qidi X-Plus 5.json"
 		},
 		{
-			"name": "QIDI PET-GF @Qidi X-Smart 5 0.4 nozzle",
-			"sub_path": "filament/X5/QIDI PET-GF @Qidi X-Smart 5 0.4 nozzle.json"
-		},
-		{
-			"name": "QIDI PET-GF @Qidi X-Smart 5 0.6 nozzle",
-			"sub_path": "filament/X5/QIDI PET-GF @Qidi X-Smart 5 0.6 nozzle.json"
-		},
-		{
-			"name": "QIDI PET-GF @Qidi X-Smart 5 0.8 nozzle",
-			"sub_path": "filament/X5/QIDI PET-GF @Qidi X-Smart 5 0.8 nozzle.json"
-		},
-		{
-			"name": "QIDI PETG Basic @Qidi X-Plus 5 0.2 nozzle",
-			"sub_path": "filament/X5/QIDI PETG Basic @Qidi X-Plus 5 0.2 nozzle.json"
-		},
-		{
-			"name": "QIDI PETG Basic @Qidi X-Plus 5 0.4 nozzle",
-			"sub_path": "filament/X5/QIDI PETG Basic @Qidi X-Plus 5 0.4 nozzle.json"
-		},
-		{
-			"name": "QIDI PETG Basic @Qidi X-Plus 5 0.6 nozzle",
-			"sub_path": "filament/X5/QIDI PETG Basic @Qidi X-Plus 5 0.6 nozzle.json"
-		},
-		{
-			"name": "QIDI PETG Basic @Qidi X-Plus 5 0.8 nozzle",
-			"sub_path": "filament/X5/QIDI PETG Basic @Qidi X-Plus 5 0.8 nozzle.json"
-		},
-		{
-			"name": "QIDI PETG Basic @Qidi X-Smart 5 0.2 nozzle",
-			"sub_path": "filament/X5/QIDI PETG Basic @Qidi X-Smart 5 0.2 nozzle.json"
-		},
-		{
-			"name": "QIDI PETG Basic @Qidi X-Smart 5 0.4 nozzle",
-			"sub_path": "filament/X5/QIDI PETG Basic @Qidi X-Smart 5 0.4 nozzle.json"
+			"name": "QIDI PETG Basic @Qidi X-Smart 5",
+			"sub_path": "filament/X5/QIDI PETG Basic @Qidi X-Smart 5.json"
 		},
 		{
 			"name": "QIDI PETG Basic @Qidi X-Smart 5 0.6 nozzle",
@@ -5649,28 +4109,12 @@
 			"sub_path": "filament/X5/QIDI PETG Basic @Qidi X-Smart 5 0.8 nozzle.json"
 		},
 		{
-			"name": "QIDI PETG Rapido @Qidi X-Plus 5 0.2 nozzle",
-			"sub_path": "filament/X5/QIDI PETG Rapido @Qidi X-Plus 5 0.2 nozzle.json"
+			"name": "QIDI PETG Rapido @Qidi X-Plus 5",
+			"sub_path": "filament/X5/QIDI PETG Rapido @Qidi X-Plus 5.json"
 		},
 		{
-			"name": "QIDI PETG Rapido @Qidi X-Plus 5 0.4 nozzle",
-			"sub_path": "filament/X5/QIDI PETG Rapido @Qidi X-Plus 5 0.4 nozzle.json"
-		},
-		{
-			"name": "QIDI PETG Rapido @Qidi X-Plus 5 0.6 nozzle",
-			"sub_path": "filament/X5/QIDI PETG Rapido @Qidi X-Plus 5 0.6 nozzle.json"
-		},
-		{
-			"name": "QIDI PETG Rapido @Qidi X-Plus 5 0.8 nozzle",
-			"sub_path": "filament/X5/QIDI PETG Rapido @Qidi X-Plus 5 0.8 nozzle.json"
-		},
-		{
-			"name": "QIDI PETG Rapido @Qidi X-Smart 5 0.2 nozzle",
-			"sub_path": "filament/X5/QIDI PETG Rapido @Qidi X-Smart 5 0.2 nozzle.json"
-		},
-		{
-			"name": "QIDI PETG Rapido @Qidi X-Smart 5 0.4 nozzle",
-			"sub_path": "filament/X5/QIDI PETG Rapido @Qidi X-Smart 5 0.4 nozzle.json"
+			"name": "QIDI PETG Rapido @Qidi X-Smart 5",
+			"sub_path": "filament/X5/QIDI PETG Rapido @Qidi X-Smart 5.json"
 		},
 		{
 			"name": "QIDI PETG Rapido @Qidi X-Smart 5 0.6 nozzle",
@@ -5681,28 +4125,12 @@
 			"sub_path": "filament/X5/QIDI PETG Rapido @Qidi X-Smart 5 0.8 nozzle.json"
 		},
 		{
-			"name": "QIDI PETG Tough @Qidi X-Plus 5 0.2 nozzle",
-			"sub_path": "filament/X5/QIDI PETG Tough @Qidi X-Plus 5 0.2 nozzle.json"
+			"name": "QIDI PETG Tough @Qidi X-Plus 5",
+			"sub_path": "filament/X5/QIDI PETG Tough @Qidi X-Plus 5.json"
 		},
 		{
-			"name": "QIDI PETG Tough @Qidi X-Plus 5 0.4 nozzle",
-			"sub_path": "filament/X5/QIDI PETG Tough @Qidi X-Plus 5 0.4 nozzle.json"
-		},
-		{
-			"name": "QIDI PETG Tough @Qidi X-Plus 5 0.6 nozzle",
-			"sub_path": "filament/X5/QIDI PETG Tough @Qidi X-Plus 5 0.6 nozzle.json"
-		},
-		{
-			"name": "QIDI PETG Tough @Qidi X-Plus 5 0.8 nozzle",
-			"sub_path": "filament/X5/QIDI PETG Tough @Qidi X-Plus 5 0.8 nozzle.json"
-		},
-		{
-			"name": "QIDI PETG Tough @Qidi X-Smart 5 0.2 nozzle",
-			"sub_path": "filament/X5/QIDI PETG Tough @Qidi X-Smart 5 0.2 nozzle.json"
-		},
-		{
-			"name": "QIDI PETG Tough @Qidi X-Smart 5 0.4 nozzle",
-			"sub_path": "filament/X5/QIDI PETG Tough @Qidi X-Smart 5 0.4 nozzle.json"
+			"name": "QIDI PETG Tough @Qidi X-Smart 5",
+			"sub_path": "filament/X5/QIDI PETG Tough @Qidi X-Smart 5.json"
 		},
 		{
 			"name": "QIDI PETG Tough @Qidi X-Smart 5 0.6 nozzle",
@@ -5713,28 +4141,12 @@
 			"sub_path": "filament/X5/QIDI PETG Tough @Qidi X-Smart 5 0.8 nozzle.json"
 		},
 		{
-			"name": "QIDI PETG Translucent @Qidi X-Plus 5 0.2 nozzle",
-			"sub_path": "filament/X5/QIDI PETG Translucent @Qidi X-Plus 5 0.2 nozzle.json"
+			"name": "QIDI PETG Translucent @Qidi X-Plus 5",
+			"sub_path": "filament/X5/QIDI PETG Translucent @Qidi X-Plus 5.json"
 		},
 		{
-			"name": "QIDI PETG Translucent @Qidi X-Plus 5 0.4 nozzle",
-			"sub_path": "filament/X5/QIDI PETG Translucent @Qidi X-Plus 5 0.4 nozzle.json"
-		},
-		{
-			"name": "QIDI PETG Translucent @Qidi X-Plus 5 0.6 nozzle",
-			"sub_path": "filament/X5/QIDI PETG Translucent @Qidi X-Plus 5 0.6 nozzle.json"
-		},
-		{
-			"name": "QIDI PETG Translucent @Qidi X-Plus 5 0.8 nozzle",
-			"sub_path": "filament/X5/QIDI PETG Translucent @Qidi X-Plus 5 0.8 nozzle.json"
-		},
-		{
-			"name": "QIDI PETG Translucent @Qidi X-Smart 5 0.2 nozzle",
-			"sub_path": "filament/X5/QIDI PETG Translucent @Qidi X-Smart 5 0.2 nozzle.json"
-		},
-		{
-			"name": "QIDI PETG Translucent @Qidi X-Smart 5 0.4 nozzle",
-			"sub_path": "filament/X5/QIDI PETG Translucent @Qidi X-Smart 5 0.4 nozzle.json"
+			"name": "QIDI PETG Translucent @Qidi X-Smart 5",
+			"sub_path": "filament/X5/QIDI PETG Translucent @Qidi X-Smart 5.json"
 		},
 		{
 			"name": "QIDI PETG Translucent @Qidi X-Smart 5 0.6 nozzle",
@@ -5745,16 +4157,8 @@
 			"sub_path": "filament/X5/QIDI PETG Translucent @Qidi X-Smart 5 0.8 nozzle.json"
 		},
 		{
-			"name": "QIDI PETG-CF @Qidi X-Plus 5 0.4 nozzle",
-			"sub_path": "filament/X5/QIDI PETG-CF @Qidi X-Plus 5 0.4 nozzle.json"
-		},
-		{
-			"name": "QIDI PETG-CF @Qidi X-Plus 5 0.6 nozzle",
-			"sub_path": "filament/X5/QIDI PETG-CF @Qidi X-Plus 5 0.6 nozzle.json"
-		},
-		{
-			"name": "QIDI PETG-CF @Qidi X-Plus 5 0.8 nozzle",
-			"sub_path": "filament/X5/QIDI PETG-CF @Qidi X-Plus 5 0.8 nozzle.json"
+			"name": "QIDI PETG-CF @Qidi X-Plus 5",
+			"sub_path": "filament/X5/QIDI PETG-CF @Qidi X-Plus 5.json"
 		},
 		{
 			"name": "QIDI PETG-CF @Qidi X-Smart 5 0.4 nozzle",
@@ -5769,16 +4173,8 @@
 			"sub_path": "filament/X5/QIDI PETG-CF @Qidi X-Smart 5 0.8 nozzle.json"
 		},
 		{
-			"name": "QIDI PETG-GF @Qidi X-Plus 5 0.4 nozzle",
-			"sub_path": "filament/X5/QIDI PETG-GF @Qidi X-Plus 5 0.4 nozzle.json"
-		},
-		{
-			"name": "QIDI PETG-GF @Qidi X-Plus 5 0.6 nozzle",
-			"sub_path": "filament/X5/QIDI PETG-GF @Qidi X-Plus 5 0.6 nozzle.json"
-		},
-		{
-			"name": "QIDI PETG-GF @Qidi X-Plus 5 0.8 nozzle",
-			"sub_path": "filament/X5/QIDI PETG-GF @Qidi X-Plus 5 0.8 nozzle.json"
+			"name": "QIDI PETG-GF @Qidi X-Plus 5",
+			"sub_path": "filament/X5/QIDI PETG-GF @Qidi X-Plus 5.json"
 		},
 		{
 			"name": "QIDI PETG-GF @Qidi X-Smart 5 0.4 nozzle",
@@ -5793,252 +4189,76 @@
 			"sub_path": "filament/X5/QIDI PETG-GF @Qidi X-Smart 5 0.8 nozzle.json"
 		},
 		{
-			"name": "QIDI PLA Basic @Qidi X-Plus 5 0.2 nozzle",
-			"sub_path": "filament/X5/QIDI PLA Basic @Qidi X-Plus 5 0.2 nozzle.json"
+			"name": "QIDI PLA Basic @Qidi X-Plus 5",
+			"sub_path": "filament/X5/QIDI PLA Basic @Qidi X-Plus 5.json"
 		},
 		{
-			"name": "QIDI PLA Basic @Qidi X-Plus 5 0.4 nozzle",
-			"sub_path": "filament/X5/QIDI PLA Basic @Qidi X-Plus 5 0.4 nozzle.json"
+			"name": "QIDI PLA Basic @Qidi X-Smart 5",
+			"sub_path": "filament/X5/QIDI PLA Basic @Qidi X-Smart 5.json"
 		},
 		{
-			"name": "QIDI PLA Basic @Qidi X-Plus 5 0.6 nozzle",
-			"sub_path": "filament/X5/QIDI PLA Basic @Qidi X-Plus 5 0.6 nozzle.json"
+			"name": "QIDI PLA Matte Basic @Qidi X-Plus 5",
+			"sub_path": "filament/X5/QIDI PLA Matte Basic @Qidi X-Plus 5.json"
 		},
 		{
-			"name": "QIDI PLA Basic @Qidi X-Plus 5 0.8 nozzle",
-			"sub_path": "filament/X5/QIDI PLA Basic @Qidi X-Plus 5 0.8 nozzle.json"
+			"name": "QIDI PLA Matte Basic @Qidi X-Smart 5",
+			"sub_path": "filament/X5/QIDI PLA Matte Basic @Qidi X-Smart 5.json"
 		},
 		{
-			"name": "QIDI PLA Basic @Qidi X-Smart 5 0.2 nozzle",
-			"sub_path": "filament/X5/QIDI PLA Basic @Qidi X-Smart 5 0.2 nozzle.json"
+			"name": "QIDI PLA Rapido Matte @Qidi X-Plus 5",
+			"sub_path": "filament/X5/QIDI PLA Rapido Matte @Qidi X-Plus 5.json"
 		},
 		{
-			"name": "QIDI PLA Basic @Qidi X-Smart 5 0.4 nozzle",
-			"sub_path": "filament/X5/QIDI PLA Basic @Qidi X-Smart 5 0.4 nozzle.json"
+			"name": "QIDI PLA Rapido Matte @Qidi X-Smart 5",
+			"sub_path": "filament/X5/QIDI PLA Rapido Matte @Qidi X-Smart 5.json"
 		},
 		{
-			"name": "QIDI PLA Basic @Qidi X-Smart 5 0.6 nozzle",
-			"sub_path": "filament/X5/QIDI PLA Basic @Qidi X-Smart 5 0.6 nozzle.json"
+			"name": "QIDI PLA Rapido Metal @Qidi X-Plus 5",
+			"sub_path": "filament/X5/QIDI PLA Rapido Metal @Qidi X-Plus 5.json"
 		},
 		{
-			"name": "QIDI PLA Basic @Qidi X-Smart 5 0.8 nozzle",
-			"sub_path": "filament/X5/QIDI PLA Basic @Qidi X-Smart 5 0.8 nozzle.json"
+			"name": "QIDI PLA Rapido Metal @Qidi X-Smart 5",
+			"sub_path": "filament/X5/QIDI PLA Rapido Metal @Qidi X-Smart 5.json"
 		},
 		{
-			"name": "QIDI PLA Matte Basic @Qidi X-Plus 5 0.2 nozzle",
-			"sub_path": "filament/X5/QIDI PLA Matte Basic @Qidi X-Plus 5 0.2 nozzle.json"
+			"name": "QIDI PLA Rapido @Qidi X-Plus 5",
+			"sub_path": "filament/X5/QIDI PLA Rapido @Qidi X-Plus 5.json"
 		},
 		{
-			"name": "QIDI PLA Matte Basic @Qidi X-Plus 5 0.4 nozzle",
-			"sub_path": "filament/X5/QIDI PLA Matte Basic @Qidi X-Plus 5 0.4 nozzle.json"
+			"name": "QIDI PLA Rapido @Qidi X-Smart 5",
+			"sub_path": "filament/X5/QIDI PLA Rapido @Qidi X-Smart 5.json"
 		},
 		{
-			"name": "QIDI PLA Matte Basic @Qidi X-Plus 5 0.6 nozzle",
-			"sub_path": "filament/X5/QIDI PLA Matte Basic @Qidi X-Plus 5 0.6 nozzle.json"
+			"name": "QIDI PLA Silk @Qidi X-Plus 5",
+			"sub_path": "filament/X5/QIDI PLA Silk @Qidi X-Plus 5.json"
 		},
 		{
-			"name": "QIDI PLA Matte Basic @Qidi X-Plus 5 0.8 nozzle",
-			"sub_path": "filament/X5/QIDI PLA Matte Basic @Qidi X-Plus 5 0.8 nozzle.json"
+			"name": "QIDI PLA Silk @Qidi X-Smart 5",
+			"sub_path": "filament/X5/QIDI PLA Silk @Qidi X-Smart 5.json"
 		},
 		{
-			"name": "QIDI PLA Matte Basic @Qidi X-Smart 5 0.2 nozzle",
-			"sub_path": "filament/X5/QIDI PLA Matte Basic @Qidi X-Smart 5 0.2 nozzle.json"
+			"name": "QIDI PLA-CF @Qidi X-Plus 5",
+			"sub_path": "filament/X5/QIDI PLA-CF @Qidi X-Plus 5.json"
 		},
 		{
-			"name": "QIDI PLA Matte Basic @Qidi X-Smart 5 0.4 nozzle",
-			"sub_path": "filament/X5/QIDI PLA Matte Basic @Qidi X-Smart 5 0.4 nozzle.json"
+			"name": "QIDI PLA-CF @Qidi X-Smart 5",
+			"sub_path": "filament/X5/QIDI PLA-CF @Qidi X-Smart 5.json"
 		},
 		{
-			"name": "QIDI PLA Matte Basic @Qidi X-Smart 5 0.6 nozzle",
-			"sub_path": "filament/X5/QIDI PLA Matte Basic @Qidi X-Smart 5 0.6 nozzle.json"
+			"name": "QIDI PPS-CF @Qidi X-Plus 5",
+			"sub_path": "filament/X5/QIDI PPS-CF @Qidi X-Plus 5.json"
 		},
 		{
-			"name": "QIDI PLA Matte Basic @Qidi X-Smart 5 0.8 nozzle",
-			"sub_path": "filament/X5/QIDI PLA Matte Basic @Qidi X-Smart 5 0.8 nozzle.json"
+			"name": "QIDI PPS-CF @Qidi X-Smart 5",
+			"sub_path": "filament/X5/QIDI PPS-CF @Qidi X-Smart 5.json"
 		},
 		{
-			"name": "QIDI PLA Rapido Matte @Qidi X-Plus 5 0.2 nozzle",
-			"sub_path": "filament/X5/QIDI PLA Rapido Matte @Qidi X-Plus 5 0.2 nozzle.json"
+			"name": "QIDI PPS-GF @Qidi X-Plus 5",
+			"sub_path": "filament/X5/QIDI PPS-GF @Qidi X-Plus 5.json"
 		},
 		{
-			"name": "QIDI PLA Rapido Matte @Qidi X-Plus 5 0.4 nozzle",
-			"sub_path": "filament/X5/QIDI PLA Rapido Matte @Qidi X-Plus 5 0.4 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA Rapido Matte @Qidi X-Plus 5 0.6 nozzle",
-			"sub_path": "filament/X5/QIDI PLA Rapido Matte @Qidi X-Plus 5 0.6 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA Rapido Matte @Qidi X-Plus 5 0.8 nozzle",
-			"sub_path": "filament/X5/QIDI PLA Rapido Matte @Qidi X-Plus 5 0.8 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA Rapido Matte @Qidi X-Smart 5 0.2 nozzle",
-			"sub_path": "filament/X5/QIDI PLA Rapido Matte @Qidi X-Smart 5 0.2 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA Rapido Matte @Qidi X-Smart 5 0.4 nozzle",
-			"sub_path": "filament/X5/QIDI PLA Rapido Matte @Qidi X-Smart 5 0.4 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA Rapido Matte @Qidi X-Smart 5 0.6 nozzle",
-			"sub_path": "filament/X5/QIDI PLA Rapido Matte @Qidi X-Smart 5 0.6 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA Rapido Matte @Qidi X-Smart 5 0.8 nozzle",
-			"sub_path": "filament/X5/QIDI PLA Rapido Matte @Qidi X-Smart 5 0.8 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA Rapido Metal @Qidi X-Plus 5 0.2 nozzle",
-			"sub_path": "filament/X5/QIDI PLA Rapido Metal @Qidi X-Plus 5 0.2 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA Rapido Metal @Qidi X-Plus 5 0.4 nozzle",
-			"sub_path": "filament/X5/QIDI PLA Rapido Metal @Qidi X-Plus 5 0.4 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA Rapido Metal @Qidi X-Plus 5 0.6 nozzle",
-			"sub_path": "filament/X5/QIDI PLA Rapido Metal @Qidi X-Plus 5 0.6 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA Rapido Metal @Qidi X-Plus 5 0.8 nozzle",
-			"sub_path": "filament/X5/QIDI PLA Rapido Metal @Qidi X-Plus 5 0.8 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA Rapido Metal @Qidi X-Smart 5 0.2 nozzle",
-			"sub_path": "filament/X5/QIDI PLA Rapido Metal @Qidi X-Smart 5 0.2 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA Rapido Metal @Qidi X-Smart 5 0.4 nozzle",
-			"sub_path": "filament/X5/QIDI PLA Rapido Metal @Qidi X-Smart 5 0.4 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA Rapido Metal @Qidi X-Smart 5 0.6 nozzle",
-			"sub_path": "filament/X5/QIDI PLA Rapido Metal @Qidi X-Smart 5 0.6 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA Rapido Metal @Qidi X-Smart 5 0.8 nozzle",
-			"sub_path": "filament/X5/QIDI PLA Rapido Metal @Qidi X-Smart 5 0.8 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA Rapido @Qidi X-Plus 5 0.2 nozzle",
-			"sub_path": "filament/X5/QIDI PLA Rapido @Qidi X-Plus 5 0.2 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA Rapido @Qidi X-Plus 5 0.4 nozzle",
-			"sub_path": "filament/X5/QIDI PLA Rapido @Qidi X-Plus 5 0.4 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA Rapido @Qidi X-Plus 5 0.6 nozzle",
-			"sub_path": "filament/X5/QIDI PLA Rapido @Qidi X-Plus 5 0.6 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA Rapido @Qidi X-Plus 5 0.8 nozzle",
-			"sub_path": "filament/X5/QIDI PLA Rapido @Qidi X-Plus 5 0.8 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA Rapido @Qidi X-Smart 5 0.2 nozzle",
-			"sub_path": "filament/X5/QIDI PLA Rapido @Qidi X-Smart 5 0.2 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA Rapido @Qidi X-Smart 5 0.4 nozzle",
-			"sub_path": "filament/X5/QIDI PLA Rapido @Qidi X-Smart 5 0.4 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA Rapido @Qidi X-Smart 5 0.6 nozzle",
-			"sub_path": "filament/X5/QIDI PLA Rapido @Qidi X-Smart 5 0.6 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA Rapido @Qidi X-Smart 5 0.8 nozzle",
-			"sub_path": "filament/X5/QIDI PLA Rapido @Qidi X-Smart 5 0.8 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA Silk @Qidi X-Plus 5 0.4 nozzle",
-			"sub_path": "filament/X5/QIDI PLA Silk @Qidi X-Plus 5 0.4 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA Silk @Qidi X-Plus 5 0.6 nozzle",
-			"sub_path": "filament/X5/QIDI PLA Silk @Qidi X-Plus 5 0.6 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA Silk @Qidi X-Smart 5 0.4 nozzle",
-			"sub_path": "filament/X5/QIDI PLA Rapido Silk @Qidi X-Smart 5 0.4 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA Silk @Qidi X-Smart 5 0.6 nozzle",
-			"sub_path": "filament/X5/QIDI PLA Rapido Silk @Qidi X-Smart 5 0.6 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA-CF @Qidi X-Plus 5 0.4 nozzle",
-			"sub_path": "filament/X5/QIDI PLA-CF @Qidi X-Plus 5 0.4 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA-CF @Qidi X-Plus 5 0.6 nozzle",
-			"sub_path": "filament/X5/QIDI PLA-CF @Qidi X-Plus 5 0.6 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA-CF @Qidi X-Plus 5 0.8 nozzle",
-			"sub_path": "filament/X5/QIDI PLA-CF @Qidi X-Plus 5 0.8 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA-CF @Qidi X-Smart 5 0.4 nozzle",
-			"sub_path": "filament/X5/QIDI PLA-CF @Qidi X-Smart 5 0.4 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA-CF @Qidi X-Smart 5 0.6 nozzle",
-			"sub_path": "filament/X5/QIDI PLA-CF @Qidi X-Smart 5 0.6 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA-CF @Qidi X-Smart 5 0.8 nozzle",
-			"sub_path": "filament/X5/QIDI PLA-CF @Qidi X-Smart 5 0.8 nozzle.json"
-		},
-		{
-			"name": "QIDI PPS-CF @Qidi X-Plus 5 0.4 nozzle",
-			"sub_path": "filament/X5/QIDI PPS-CF @Qidi X-Plus 5 0.4 nozzle.json"
-		},
-		{
-			"name": "QIDI PPS-CF @Qidi X-Plus 5 0.6 nozzle",
-			"sub_path": "filament/X5/QIDI PPS-CF @Qidi X-Plus 5 0.6 nozzle.json"
-		},
-		{
-			"name": "QIDI PPS-CF @Qidi X-Plus 5 0.8 nozzle",
-			"sub_path": "filament/X5/QIDI PPS-CF @Qidi X-Plus 5 0.8 nozzle.json"
-		},
-		{
-			"name": "QIDI PPS-CF @Qidi X-Smart 5 0.4 nozzle",
-			"sub_path": "filament/X5/QIDI PPS-CF @Qidi X-Smart 5 0.4 nozzle.json"
-		},
-		{
-			"name": "QIDI PPS-CF @Qidi X-Smart 5 0.6 nozzle",
-			"sub_path": "filament/X5/QIDI PPS-CF @Qidi X-Smart 5 0.6 nozzle.json"
-		},
-		{
-			"name": "QIDI PPS-CF @Qidi X-Smart 5 0.8 nozzle",
-			"sub_path": "filament/X5/QIDI PPS-CF @Qidi X-Smart 5 0.8 nozzle.json"
-		},
-		{
-			"name": "QIDI PPS-GF @Qidi X-Plus 5 0.4 nozzle",
-			"sub_path": "filament/X5/QIDI PPS-GF @Qidi X-Plus 5 0.4 nozzle.json"
-		},
-		{
-			"name": "QIDI PPS-GF @Qidi X-Plus 5 0.6 nozzle",
-			"sub_path": "filament/X5/QIDI PPS-GF @Qidi X-Plus 5 0.6 nozzle.json"
-		},
-		{
-			"name": "QIDI PPS-GF @Qidi X-Plus 5 0.8 nozzle",
-			"sub_path": "filament/X5/QIDI PPS-GF @Qidi X-Plus 5 0.8 nozzle.json"
-		},
-		{
-			"name": "QIDI PPS-GF @Qidi X-Smart 5 0.4 nozzle",
-			"sub_path": "filament/X5/QIDI PPS-GF @Qidi X-Smart 5 0.4 nozzle.json"
-		},
-		{
-			"name": "QIDI PPS-GF @Qidi X-Smart 5 0.6 nozzle",
-			"sub_path": "filament/X5/QIDI PPS-GF @Qidi X-Smart 5 0.6 nozzle.json"
-		},
-		{
-			"name": "QIDI PPS-GF @Qidi X-Smart 5 0.8 nozzle",
-			"sub_path": "filament/X5/QIDI PPS-GF @Qidi X-Smart 5 0.8 nozzle.json"
+			"name": "QIDI PPS-GF @Qidi X-Smart 5",
+			"sub_path": "filament/X5/QIDI PPS-GF @Qidi X-Smart 5.json"
 		},
 		{
 			"name": "QIDI Support For PAHT @Qidi X-Plus 5 0.4 nozzle",
@@ -6153,16 +4373,8 @@
 			"sub_path": "filament/X5/QIDI TPU-GF @Qidi X-Smart 5 0.8 nozzle.json"
 		},
 		{
-			"name": "QIDI UltraPA-CF25 @Qidi X-Plus 5 0.4 nozzle",
-			"sub_path": "filament/X5/QIDI UltraPA-CF25 @Qidi X-Plus 5 0.4 nozzle.json"
-		},
-		{
-			"name": "QIDI UltraPA-CF25 @Qidi X-Plus 5 0.6 nozzle",
-			"sub_path": "filament/X5/QIDI UltraPA-CF25 @Qidi X-Plus 5 0.6 nozzle.json"
-		},
-		{
-			"name": "QIDI UltraPA-CF25 @Qidi X-Plus 5 0.8 nozzle",
-			"sub_path": "filament/X5/QIDI UltraPA-CF25 @Qidi X-Plus 5 0.8 nozzle.json"
+			"name": "QIDI UltraPA-CF25 @Qidi X-Plus 5",
+			"sub_path": "filament/X5/QIDI UltraPA-CF25 @Qidi X-Plus 5.json"
 		},
 		{
 			"name": "QIDI UltraPA-CF25 @Qidi X-Smart 5 0.4 nozzle",
@@ -6201,36 +4413,12 @@
 			"sub_path": "filament/X5/QIDI UltraPA @Qidi X-Smart 5 0.8 nozzle.json"
 		},
 		{
-			"name": "QIDI WOOD Rapido @Qidi X-Plus 5 0.4 nozzle",
-			"sub_path": "filament/X5/QIDI WOOD Rapido @Qidi X-Plus 5 0.4 nozzle.json"
+			"name": "QIDI WOOD Rapido @Qidi X-Plus 5",
+			"sub_path": "filament/X5/QIDI WOOD Rapido @Qidi X-Plus 5.json"
 		},
 		{
-			"name": "QIDI WOOD Rapido @Qidi X-Plus 5 0.6 nozzle",
-			"sub_path": "filament/X5/QIDI WOOD Rapido @Qidi X-Plus 5 0.6 nozzle.json"
-		},
-		{
-			"name": "QIDI WOOD Rapido @Qidi X-Plus 5 0.8 nozzle",
-			"sub_path": "filament/X5/QIDI WOOD Rapido @Qidi X-Plus 5 0.8 nozzle.json"
-		},
-		{
-			"name": "QIDI WOOD Rapido @Qidi X-Smart 5 0.4 nozzle",
-			"sub_path": "filament/X5/QIDI WOOD Rapido @Qidi X-Smart 5 0.4 nozzle.json"
-		},
-		{
-			"name": "QIDI WOOD Rapido @Qidi X-Smart 5 0.6 nozzle",
-			"sub_path": "filament/X5/QIDI WOOD Rapido @Qidi X-Smart 5 0.6 nozzle.json"
-		},
-		{
-			"name": "QIDI WOOD Rapido @Qidi X-Smart 5 0.8 nozzle",
-			"sub_path": "filament/X5/QIDI WOOD Rapido @Qidi X-Smart 5 0.8 nozzle.json"
-		},
-		{
-			"name": "Bambu ABS @0.2 nozzle",
-			"sub_path": "filament/Bambu ABS @0.2 nozzle.json"
-		},
-		{
-			"name": "Bambu ABS @0.6 nozzle",
-			"sub_path": "filament/Bambu ABS @0.6 nozzle.json"
+			"name": "QIDI WOOD Rapido @Qidi X-Smart 5",
+			"sub_path": "filament/X5/QIDI WOOD Rapido @Qidi X-Smart 5.json"
 		},
 		{
 			"name": "Bambu ABS @0.8 nozzle",
@@ -6269,56 +4457,12 @@
 			"sub_path": "filament/Bambu ABS @Qidi X-Plus 4 0.8 nozzle.json"
 		},
 		{
-			"name": "Generic ABS @Qidi Q1 Pro 0.2 nozzle",
-			"sub_path": "filament/Generic ABS @Qidi Q1 Pro 0.2 nozzle.json"
+			"name": "Generic ABS @Qidi Q1 Pro",
+			"sub_path": "filament/Generic ABS @Qidi Q1 Pro.json"
 		},
 		{
-			"name": "Generic ABS @Qidi Q1 Pro 0.4 nozzle",
-			"sub_path": "filament/Generic ABS @Qidi Q1 Pro 0.4 nozzle.json"
-		},
-		{
-			"name": "Generic ABS @Qidi Q1 Pro 0.6 nozzle",
-			"sub_path": "filament/Generic ABS @Qidi Q1 Pro 0.6 nozzle.json"
-		},
-		{
-			"name": "Generic ABS @Qidi Q1 Pro 0.8 nozzle",
-			"sub_path": "filament/Generic ABS @Qidi Q1 Pro 0.8 nozzle.json"
-		},
-		{
-			"name": "Generic ABS @Qidi X-Max 3 0.2 nozzle",
-			"sub_path": "filament/Generic ABS @Qidi X-Max 3 0.2 nozzle.json"
-		},
-		{
-			"name": "Generic ABS @Qidi X-Plus 3 0.2 nozzle",
-			"sub_path": "filament/Generic ABS @Qidi X-Plus 3 0.2 nozzle.json"
-		},
-		{
-			"name": "Generic ABS @Qidi X-Plus 4 0.2 nozzle",
-			"sub_path": "filament/Generic ABS @Qidi X-Plus 4 0.2 nozzle.json"
-		},
-		{
-			"name": "Generic ABS @Qidi X-Plus 4 0.4 nozzle",
-			"sub_path": "filament/Generic ABS @Qidi X-Plus 4 0.4 nozzle.json"
-		},
-		{
-			"name": "Generic ABS @Qidi X-Plus 4 0.6 nozzle",
-			"sub_path": "filament/Generic ABS @Qidi X-Plus 4 0.6 nozzle.json"
-		},
-		{
-			"name": "Generic ABS @Qidi X-Plus 4 0.8 nozzle",
-			"sub_path": "filament/Generic ABS @Qidi X-Plus 4 0.8 nozzle.json"
-		},
-		{
-			"name": "Generic ABS @Qidi X-Smart 3 0.2 nozzle",
-			"sub_path": "filament/Generic ABS @Qidi X-Smart 3 0.2 nozzle.json"
-		},
-		{
-			"name": "HATCHBOX ABS @Qidi 0.2 nozzle",
-			"sub_path": "filament/HATCHBOX ABS @Qidi 0.2 nozzle.json"
-		},
-		{
-			"name": "HATCHBOX ABS @Qidi 0.6 nozzle",
-			"sub_path": "filament/HATCHBOX ABS @Qidi 0.6 nozzle.json"
+			"name": "Generic ABS @Qidi X-Plus 4",
+			"sub_path": "filament/Generic ABS @Qidi X-Plus 4.json"
 		},
 		{
 			"name": "HATCHBOX ABS @Qidi 0.8 nozzle",
@@ -6357,14 +4501,6 @@
 			"sub_path": "filament/HATCHBOX ABS @Qidi X-Plus 4 0.8 nozzle.json"
 		},
 		{
-			"name": "Overture ABS @Qidi 0.2 nozzle",
-			"sub_path": "filament/Overture ABS @Qidi 0.2 nozzle.json"
-		},
-		{
-			"name": "Overture ABS @Qidi 0.6 nozzle",
-			"sub_path": "filament/Overture ABS @Qidi 0.6 nozzle.json"
-		},
-		{
 			"name": "Overture ABS @Qidi 0.8 nozzle",
 			"sub_path": "filament/Overture ABS @Qidi 0.8 nozzle.json"
 		},
@@ -6385,28 +4521,16 @@
 			"sub_path": "filament/Overture ABS @Qidi Q1 Pro 0.8 nozzle.json"
 		},
 		{
+			"name": "Overture ABS @Qidi X-Plus 4",
+			"sub_path": "filament/Overture ABS @Qidi X-Plus 4.json"
+		},
+		{
 			"name": "Overture ABS @Qidi X-Plus 4 0.2 nozzle",
 			"sub_path": "filament/Overture ABS @Qidi X-Plus 4 0.2 nozzle.json"
 		},
 		{
-			"name": "Overture ABS @Qidi X-Plus 4 0.4 nozzle",
-			"sub_path": "filament/Overture ABS @Qidi X-Plus 4 0.4 nozzle.json"
-		},
-		{
-			"name": "Overture ABS @Qidi X-Plus 4 0.6 nozzle",
-			"sub_path": "filament/Overture ABS @Qidi X-Plus 4 0.6 nozzle.json"
-		},
-		{
 			"name": "Overture ABS @Qidi X-Plus 4 0.8 nozzle",
 			"sub_path": "filament/Overture ABS @Qidi X-Plus 4 0.8 nozzle.json"
-		},
-		{
-			"name": "PolyLite ABS @Qidi 0.2 nozzle",
-			"sub_path": "filament/PolyLite ABS @Qidi 0.2 nozzle.json"
-		},
-		{
-			"name": "PolyLite ABS @Qidi 0.6 nozzle",
-			"sub_path": "filament/PolyLite ABS @Qidi 0.6 nozzle.json"
 		},
 		{
 			"name": "PolyLite ABS @Qidi 0.8 nozzle",
@@ -6429,28 +4553,16 @@
 			"sub_path": "filament/PolyLite ABS @Qidi Q1 Pro 0.8 nozzle.json"
 		},
 		{
+			"name": "PolyLite ABS @Qidi X-Plus 4",
+			"sub_path": "filament/PolyLite ABS @Qidi X-Plus 4.json"
+		},
+		{
 			"name": "PolyLite ABS @Qidi X-Plus 4 0.2 nozzle",
 			"sub_path": "filament/PolyLite ABS @Qidi X-Plus 4 0.2 nozzle.json"
 		},
 		{
-			"name": "PolyLite ABS @Qidi X-Plus 4 0.4 nozzle",
-			"sub_path": "filament/PolyLite ABS @Qidi X-Plus 4 0.4 nozzle.json"
-		},
-		{
-			"name": "PolyLite ABS @Qidi X-Plus 4 0.6 nozzle",
-			"sub_path": "filament/PolyLite ABS @Qidi X-Plus 4 0.6 nozzle.json"
-		},
-		{
 			"name": "PolyLite ABS @Qidi X-Plus 4 0.8 nozzle",
 			"sub_path": "filament/PolyLite ABS @Qidi X-Plus 4 0.8 nozzle.json"
-		},
-		{
-			"name": "QIDI ABS Odorless @0.2 nozzle",
-			"sub_path": "filament/QIDI ABS Odorless @0.2 nozzle.json"
-		},
-		{
-			"name": "QIDI ABS Odorless @0.6 nozzle",
-			"sub_path": "filament/QIDI ABS Odorless @0.6 nozzle.json"
 		},
 		{
 			"name": "QIDI ABS Odorless @0.8 nozzle",
@@ -6533,14 +4645,6 @@
 			"sub_path": "filament/QIDI ABS Rapido @Qidi X-Plus 4 0.8 nozzle.json"
 		},
 		{
-			"name": "QIDI ABS Rapido Metal @0.2 nozzle",
-			"sub_path": "filament/QIDI ABS Rapido Metal @0.2 nozzle.json"
-		},
-		{
-			"name": "QIDI ABS Rapido Metal @0.6 nozzle",
-			"sub_path": "filament/QIDI ABS Rapido Metal @0.6 nozzle.json"
-		},
-		{
 			"name": "QIDI ABS Rapido Metal @0.8 nozzle",
 			"sub_path": "filament/QIDI ABS Rapido Metal @0.8 nozzle.json"
 		},
@@ -6577,100 +4681,56 @@
 			"sub_path": "filament/QIDI ABS Rapido Metal @Qidi X-Plus 4 0.8 nozzle.json"
 		},
 		{
-			"name": "QIDI ABS-GF @Qidi Q1 Pro 0.4 nozzle",
-			"sub_path": "filament/QIDI ABS-GF @Qidi Q1 Pro 0.4 nozzle.json"
+			"name": "QIDI ABS-GF @Qidi Q1 Pro",
+			"sub_path": "filament/QIDI ABS-GF @Qidi Q1 Pro.json"
 		},
 		{
 			"name": "QIDI ABS-GF @Qidi Q1 Pro 0.6 nozzle",
 			"sub_path": "filament/QIDI ABS-GF @Qidi Q1 Pro 0.6 nozzle.json"
 		},
 		{
-			"name": "QIDI ABS-GF @Qidi Q1 Pro 0.8 nozzle",
-			"sub_path": "filament/QIDI ABS-GF @Qidi Q1 Pro 0.8 nozzle.json"
-		},
-		{
-			"name": "QIDI ABS-GF @Qidi X-Plus 4 0.4 nozzle",
-			"sub_path": "filament/QIDI ABS-GF @Qidi X-Plus 4 0.4 nozzle.json"
-		},
-		{
-			"name": "QIDI ABS-GF @Qidi X-Plus 4 0.6 nozzle",
-			"sub_path": "filament/QIDI ABS-GF @Qidi X-Plus 4 0.6 nozzle.json"
+			"name": "QIDI ABS-GF @Qidi X-Plus 4",
+			"sub_path": "filament/QIDI ABS-GF @Qidi X-Plus 4.json"
 		},
 		{
 			"name": "QIDI ABS-GF @Qidi X-Plus 4 0.8 nozzle",
 			"sub_path": "filament/QIDI ABS-GF @Qidi X-Plus 4 0.8 nozzle.json"
 		},
 		{
-			"name": "QIDI ABS-GF10 @Qidi Q1 Pro 0.4 nozzle",
-			"sub_path": "filament/QIDI ABS-GF10 @Qidi Q1 Pro 0.4 nozzle.json"
+			"name": "QIDI ABS-GF10 @Qidi Q1 Pro",
+			"sub_path": "filament/QIDI ABS-GF10 @Qidi Q1 Pro.json"
 		},
 		{
-			"name": "QIDI ABS-GF10 @Qidi Q1 Pro 0.6 nozzle",
-			"sub_path": "filament/QIDI ABS-GF10 @Qidi Q1 Pro 0.6 nozzle.json"
+			"name": "QIDI ABS-GF10 @Qidi X-Plus 4",
+			"sub_path": "filament/QIDI ABS-GF10 @Qidi X-Plus 4.json"
 		},
 		{
-			"name": "QIDI ABS-GF10 @Qidi Q1 Pro 0.8 nozzle",
-			"sub_path": "filament/QIDI ABS-GF10 @Qidi Q1 Pro 0.8 nozzle.json"
-		},
-		{
-			"name": "QIDI ABS-GF10 @Qidi X-Plus 4 0.4 nozzle",
-			"sub_path": "filament/QIDI ABS-GF10 @Qidi X-Plus 4 0.4 nozzle.json"
-		},
-		{
-			"name": "QIDI ABS-GF10 @Qidi X-Plus 4 0.6 nozzle",
-			"sub_path": "filament/QIDI ABS-GF10 @Qidi X-Plus 4 0.6 nozzle.json"
-		},
-		{
-			"name": "QIDI ABS-GF10 @Qidi X-Plus 4 0.8 nozzle",
-			"sub_path": "filament/QIDI ABS-GF10 @Qidi X-Plus 4 0.8 nozzle.json"
-		},
-		{
-			"name": "QIDI ABS-GF25 @Qidi Q1 Pro 0.4 nozzle",
-			"sub_path": "filament/QIDI ABS-GF25 @Qidi Q1 Pro 0.4 nozzle.json"
+			"name": "QIDI ABS-GF25 @Qidi Q1 Pro",
+			"sub_path": "filament/QIDI ABS-GF25 @Qidi Q1 Pro.json"
 		},
 		{
 			"name": "QIDI ABS-GF25 @Qidi Q1 Pro 0.6 nozzle",
 			"sub_path": "filament/QIDI ABS-GF25 @Qidi Q1 Pro 0.6 nozzle.json"
 		},
 		{
-			"name": "QIDI ABS-GF25 @Qidi Q1 Pro 0.8 nozzle",
-			"sub_path": "filament/QIDI ABS-GF25 @Qidi Q1 Pro 0.8 nozzle.json"
+			"name": "QIDI ABS-GF25 @Qidi X-Plus 4",
+			"sub_path": "filament/QIDI ABS-GF25 @Qidi X-Plus 4.json"
 		},
 		{
-			"name": "QIDI ABS-GF25 @Qidi X-Plus 4 0.4 nozzle",
-			"sub_path": "filament/QIDI ABS-GF25 @Qidi X-Plus 4 0.4 nozzle.json"
-		},
-		{
-			"name": "QIDI ABS-GF25 @Qidi X-Plus 4 0.6 nozzle",
-			"sub_path": "filament/QIDI ABS-GF25 @Qidi X-Plus 4 0.6 nozzle.json"
-		},
-		{
-			"name": "QIDI ABS-GF25 @Qidi X-Plus 4 0.8 nozzle",
-			"sub_path": "filament/QIDI ABS-GF25 @Qidi X-Plus 4 0.8 nozzle.json"
+			"name": "Qidi PC-ABS-FR @Qidi Q1 Pro",
+			"sub_path": "filament/Qidi PC-ABS-FR @Qidi Q1 Pro.json"
 		},
 		{
 			"name": "Qidi PC-ABS-FR @Qidi Q1 Pro 0.4 nozzle",
 			"sub_path": "filament/Qidi PC-ABS-FR @Qidi Q1 Pro 0.4 nozzle.json"
 		},
 		{
-			"name": "Qidi PC-ABS-FR @Qidi Q1 Pro 0.6 nozzle",
-			"sub_path": "filament/Qidi PC-ABS-FR @Qidi Q1 Pro 0.6 nozzle.json"
+			"name": "Qidi PC-ABS-FR @Qidi X-Plus 4",
+			"sub_path": "filament/Qidi PC-ABS-FR @Qidi X-Plus 4.json"
 		},
 		{
-			"name": "Qidi PC-ABS-FR @Qidi Q1 Pro 0.8 nozzle",
-			"sub_path": "filament/Qidi PC-ABS-FR @Qidi Q1 Pro 0.8 nozzle.json"
-		},
-		{
-			"name": "Qidi PC-ABS-FR @Qidi X-Plus 4 0.4 nozzle",
-			"sub_path": "filament/Qidi PC-ABS-FR @Qidi X-Plus 4 0.4 nozzle.json"
-		},
-		{
-			"name": "Qidi PC-ABS-FR @Qidi X-Plus 4 0.6 nozzle",
-			"sub_path": "filament/Qidi PC-ABS-FR @Qidi X-Plus 4 0.6 nozzle.json"
-		},
-		{
-			"name": "Qidi PC-ABS-FR @Qidi X-Plus 4 0.8 nozzle",
-			"sub_path": "filament/Qidi PC-ABS-FR @Qidi X-Plus 4 0.8 nozzle.json"
+			"name": "Generic ASA @Qidi Q1 Pro",
+			"sub_path": "filament/Generic ASA @Qidi Q1 Pro.json"
 		},
 		{
 			"name": "Generic ASA @Qidi Q1 Pro 0.2 nozzle",
@@ -6681,20 +4741,8 @@
 			"sub_path": "filament/Generic ASA @Qidi Q1 Pro 0.4 nozzle.json"
 		},
 		{
-			"name": "Generic ASA @Qidi Q1 Pro 0.6 nozzle",
-			"sub_path": "filament/Generic ASA @Qidi Q1 Pro 0.6 nozzle.json"
-		},
-		{
-			"name": "Generic ASA @Qidi Q1 Pro 0.8 nozzle",
-			"sub_path": "filament/Generic ASA @Qidi Q1 Pro 0.8 nozzle.json"
-		},
-		{
-			"name": "Generic ASA @Qidi X-Max 3 0.2 nozzle",
-			"sub_path": "filament/Generic ASA @Qidi X-Max 3 0.2 nozzle.json"
-		},
-		{
-			"name": "Generic ASA @Qidi X-Plus 3 0.2 nozzle",
-			"sub_path": "filament/Generic ASA @Qidi X-Plus 3 0.2 nozzle.json"
+			"name": "Generic ASA @Qidi X-Plus 4",
+			"sub_path": "filament/Generic ASA @Qidi X-Plus 4.json"
 		},
 		{
 			"name": "Generic ASA @Qidi X-Plus 4 0.2 nozzle",
@@ -6703,18 +4751,6 @@
 		{
 			"name": "Generic ASA @Qidi X-Plus 4 0.4 nozzle",
 			"sub_path": "filament/Generic ASA @Qidi X-Plus 4 0.4 nozzle.json"
-		},
-		{
-			"name": "Generic ASA @Qidi X-Plus 4 0.6 nozzle",
-			"sub_path": "filament/Generic ASA @Qidi X-Plus 4 0.6 nozzle.json"
-		},
-		{
-			"name": "Generic ASA @Qidi X-Plus 4 0.8 nozzle",
-			"sub_path": "filament/Generic ASA @Qidi X-Plus 4 0.8 nozzle.json"
-		},
-		{
-			"name": "Generic ASA @Qidi X-Smart 3 0.2 nozzle",
-			"sub_path": "filament/Generic ASA @Qidi X-Smart 3 0.2 nozzle.json"
 		},
 		{
 			"name": "QIDI ASA @Qidi Q1 Pro 0.2 nozzle",
@@ -6741,20 +4777,12 @@
 			"sub_path": "filament/QIDI ASA @Qidi X-Plus 3 0.2 nozzle.json"
 		},
 		{
+			"name": "QIDI ASA @Qidi X-Plus 4",
+			"sub_path": "filament/QIDI ASA @Qidi X-Plus 4.json"
+		},
+		{
 			"name": "QIDI ASA @Qidi X-Plus 4 0.2 nozzle",
 			"sub_path": "filament/QIDI ASA @Qidi X-Plus 4 0.2 nozzle.json"
-		},
-		{
-			"name": "QIDI ASA @Qidi X-Plus 4 0.4 nozzle",
-			"sub_path": "filament/QIDI ASA @Qidi X-Plus 4 0.4 nozzle.json"
-		},
-		{
-			"name": "QIDI ASA @Qidi X-Plus 4 0.6 nozzle",
-			"sub_path": "filament/QIDI ASA @Qidi X-Plus 4 0.6 nozzle.json"
-		},
-		{
-			"name": "QIDI ASA @Qidi X-Plus 4 0.8 nozzle",
-			"sub_path": "filament/QIDI ASA @Qidi X-Plus 4 0.8 nozzle.json"
 		},
 		{
 			"name": "QIDI ASA @Qidi X-Smart 3 0.2 nozzle",
@@ -6841,92 +4869,28 @@
 			"sub_path": "filament/QIDI PAHT-CF @Qidi X-Plus 4 0.8 nozzle.json"
 		},
 		{
-			"name": "QIDI PAHT-GF @0.6 nozzle",
-			"sub_path": "filament/QIDI PAHT-GF @0.6 nozzle.json"
+			"name": "QIDI PAHT-GF @Qidi Q1 Pro",
+			"sub_path": "filament/QIDI PAHT-GF @Qidi Q1 Pro.json"
 		},
 		{
-			"name": "QIDI PAHT-GF @0.8 nozzle",
-			"sub_path": "filament/QIDI PAHT-GF @0.8 nozzle.json"
+			"name": "QIDI PAHT-GF @Qidi X-Plus 4",
+			"sub_path": "filament/QIDI PAHT-GF @Qidi X-Plus 4.json"
 		},
 		{
-			"name": "QIDI PAHT-GF @Qidi Q1 Pro 0.4 nozzle",
-			"sub_path": "filament/QIDI PAHT-GF @Qidi Q1 Pro 0.4 nozzle.json"
+			"name": "QIDI PET-CF @Qidi Q1 Pro",
+			"sub_path": "filament/QIDI PET-CF @Qidi Q1 Pro.json"
 		},
 		{
-			"name": "QIDI PAHT-GF @Qidi Q1 Pro 0.6 nozzle",
-			"sub_path": "filament/QIDI PAHT-GF @Qidi Q1 Pro 0.6 nozzle.json"
+			"name": "QIDI PET-CF @Qidi X-Plus 4",
+			"sub_path": "filament/QIDI PET-CF @Qidi X-Plus 4.json"
 		},
 		{
-			"name": "QIDI PAHT-GF @Qidi Q1 Pro 0.8 nozzle",
-			"sub_path": "filament/QIDI PAHT-GF @Qidi Q1 Pro 0.8 nozzle.json"
+			"name": "QIDI PET-GF @Qidi Q1 Pro",
+			"sub_path": "filament/QIDI PET-GF @Qidi Q1 Pro.json"
 		},
 		{
-			"name": "QIDI PAHT-GF @Qidi X-Plus 4 0.4 nozzle",
-			"sub_path": "filament/QIDI PAHT-GF @Qidi X-Plus 4 0.4 nozzle.json"
-		},
-		{
-			"name": "QIDI PAHT-GF @Qidi X-Plus 4 0.6 nozzle",
-			"sub_path": "filament/QIDI PAHT-GF @Qidi X-Plus 4 0.6 nozzle.json"
-		},
-		{
-			"name": "QIDI PAHT-GF @Qidi X-Plus 4 0.8 nozzle",
-			"sub_path": "filament/QIDI PAHT-GF @Qidi X-Plus 4 0.8 nozzle.json"
-		},
-		{
-			"name": "QIDI PET-CF @Qidi Q1 Pro 0.4 nozzle",
-			"sub_path": "filament/QIDI PET-CF @Qidi Q1 Pro 0.4 nozzle.json"
-		},
-		{
-			"name": "QIDI PET-CF @Qidi Q1 Pro 0.6 nozzle",
-			"sub_path": "filament/QIDI PET-CF @Qidi Q1 Pro 0.6 nozzle.json"
-		},
-		{
-			"name": "QIDI PET-CF @Qidi Q1 Pro 0.8 nozzle",
-			"sub_path": "filament/QIDI PET-CF @Qidi Q1 Pro 0.8 nozzle.json"
-		},
-		{
-			"name": "QIDI PET-CF @Qidi X-Plus 4 0.4 nozzle",
-			"sub_path": "filament/QIDI PET-CF @Qidi X-Plus 4 0.4 nozzle.json"
-		},
-		{
-			"name": "QIDI PET-CF @Qidi X-Plus 4 0.6 nozzle",
-			"sub_path": "filament/QIDI PET-CF @Qidi X-Plus 4 0.6 nozzle.json"
-		},
-		{
-			"name": "QIDI PET-CF @Qidi X-Plus 4 0.8 nozzle",
-			"sub_path": "filament/QIDI PET-CF @Qidi X-Plus 4 0.8 nozzle.json"
-		},
-		{
-			"name": "QIDI PET-GF @0.6 nozzle",
-			"sub_path": "filament/QIDI PET-GF @0.6 nozzle.json"
-		},
-		{
-			"name": "QIDI PET-GF @0.8 nozzle",
-			"sub_path": "filament/QIDI PET-GF @0.8 nozzle.json"
-		},
-		{
-			"name": "QIDI PET-GF @Qidi Q1 Pro 0.4 nozzle",
-			"sub_path": "filament/QIDI PET-GF @Qidi Q1 Pro 0.4 nozzle.json"
-		},
-		{
-			"name": "QIDI PET-GF @Qidi Q1 Pro 0.6 nozzle",
-			"sub_path": "filament/QIDI PET-GF @Qidi Q1 Pro 0.6 nozzle.json"
-		},
-		{
-			"name": "QIDI PET-GF @Qidi Q1 Pro 0.8 nozzle",
-			"sub_path": "filament/QIDI PET-GF @Qidi Q1 Pro 0.8 nozzle.json"
-		},
-		{
-			"name": "QIDI PET-GF @Qidi X-Plus 4 0.4 nozzle",
-			"sub_path": "filament/QIDI PET-GF @Qidi X-Plus 4 0.4 nozzle.json"
-		},
-		{
-			"name": "QIDI PET-GF @Qidi X-Plus 4 0.6 nozzle",
-			"sub_path": "filament/QIDI PET-GF @Qidi X-Plus 4 0.6 nozzle.json"
-		},
-		{
-			"name": "QIDI PET-GF @Qidi X-Plus 4 0.8 nozzle",
-			"sub_path": "filament/QIDI PET-GF @Qidi X-Plus 4 0.8 nozzle.json"
+			"name": "QIDI PET-GF @Qidi X-Plus 4",
+			"sub_path": "filament/QIDI PET-GF @Qidi X-Plus 4.json"
 		},
 		{
 			"name": "QIDI PPS-CF @0.6 nozzle",
@@ -6937,52 +4901,24 @@
 			"sub_path": "filament/QIDI PPS-CF @0.8 nozzle.json"
 		},
 		{
-			"name": "QIDI PPS-CF @Qidi Q1 Pro 0.4 nozzle",
-			"sub_path": "filament/QIDI PPS-CF @Qidi Q1 Pro 0.4 nozzle.json"
+			"name": "QIDI PPS-CF @Qidi Q1 Pro",
+			"sub_path": "filament/QIDI PPS-CF @Qidi Q1 Pro.json"
 		},
 		{
-			"name": "QIDI PPS-CF @Qidi Q1 Pro 0.6 nozzle",
-			"sub_path": "filament/QIDI PPS-CF @Qidi Q1 Pro 0.6 nozzle.json"
-		},
-		{
-			"name": "QIDI PPS-CF @Qidi Q1 Pro 0.8 nozzle",
-			"sub_path": "filament/QIDI PPS-CF @Qidi Q1 Pro 0.8 nozzle.json"
-		},
-		{
-			"name": "QIDI PPS-CF @Qidi X-Plus 4 0.4 nozzle",
-			"sub_path": "filament/QIDI PPS-CF @Qidi X-Plus 4 0.4 nozzle.json"
-		},
-		{
-			"name": "QIDI PPS-CF @Qidi X-Plus 4 0.6 nozzle",
-			"sub_path": "filament/QIDI PPS-CF @Qidi X-Plus 4 0.6 nozzle.json"
+			"name": "QIDI PPS-CF @Qidi X-Plus 4",
+			"sub_path": "filament/QIDI PPS-CF @Qidi X-Plus 4.json"
 		},
 		{
 			"name": "QIDI PPS-CF @Qidi X-Plus 4 0.8 nozzle",
 			"sub_path": "filament/QIDI PPS-CF @Qidi X-Plus 4 0.8 nozzle.json"
 		},
 		{
-			"name": "QIDI PPS-GF @Qidi Q1 Pro 0.4 nozzle",
-			"sub_path": "filament/QIDI PPS-GF @Qidi Q1 Pro 0.4 nozzle.json"
+			"name": "QIDI PPS-GF @Qidi Q1 Pro",
+			"sub_path": "filament/QIDI PPS-GF @Qidi Q1 Pro.json"
 		},
 		{
-			"name": "QIDI PPS-GF @Qidi Q1 Pro 0.6 nozzle",
-			"sub_path": "filament/QIDI PPS-GF @Qidi Q1 Pro 0.6 nozzle.json"
-		},
-		{
-			"name": "QIDI PPS-GF @Qidi Q1 Pro 0.8 nozzle",
-			"sub_path": "filament/QIDI PPS-GF @Qidi Q1 Pro 0.8 nozzle.json"
-		},
-		{
-			"name": "QIDI PPS-GF @Qidi X-Plus 4 0.4 nozzle",
-			"sub_path": "filament/QIDI PPS-GF @Qidi X-Plus 4 0.4 nozzle.json"
-		},
-		{
-			"name": "QIDI PPS-GF @Qidi X-Plus 4 0.6 nozzle",
-			"sub_path": "filament/QIDI PPS-GF @Qidi X-Plus 4 0.6 nozzle.json"
-		},
-		{
-			"name": "QIDI PPS-GF @Qidi X-Plus 4 0.8 nozzle",
-			"sub_path": "filament/QIDI PPS-GF @Qidi X-Plus 4 0.8 nozzle.json"
+			"name": "QIDI PPS-GF @Qidi X-Plus 4",
+			"sub_path": "filament/QIDI PPS-GF @Qidi X-Plus 4.json"
 		},
 		{
 			"name": "QIDI Support For PAHT @Qidi X-Plus 4 0.4 nozzle",
@@ -7009,128 +4945,40 @@
 			"sub_path": "filament/QIDI Support For PET-PA @Qidi X-Plus 4 0.8 nozzle.json"
 		},
 		{
-			"name": "QIDI UltraPA-CF25 @Qidi Q1 Pro 0.4 nozzle",
-			"sub_path": "filament/QIDI UltraPA-CF25 @Qidi Q1 Pro 0.4 nozzle.json"
+			"name": "QIDI UltraPA-CF25 @Qidi Q1 Pro",
+			"sub_path": "filament/QIDI UltraPA-CF25 @Qidi Q1 Pro.json"
 		},
 		{
-			"name": "QIDI UltraPA-CF25 @Qidi Q1 Pro 0.6 nozzle",
-			"sub_path": "filament/QIDI UltraPA-CF25 @Qidi Q1 Pro 0.6 nozzle.json"
+			"name": "QIDI UltraPA-CF25 @Qidi X-Plus 4",
+			"sub_path": "filament/QIDI UltraPA-CF25 @Qidi X-Plus 4.json"
 		},
 		{
-			"name": "QIDI UltraPA-CF25 @Qidi Q1 Pro 0.8 nozzle",
-			"sub_path": "filament/QIDI UltraPA-CF25 @Qidi Q1 Pro 0.8 nozzle.json"
+			"name": "Generic PC @Qidi Q1 Pro",
+			"sub_path": "filament/Generic PC @Qidi Q1 Pro.json"
 		},
 		{
-			"name": "QIDI UltraPA-CF25 @Qidi X-Plus 4 0.4 nozzle",
-			"sub_path": "filament/QIDI UltraPA-CF25 @Qidi X-Plus 4 0.4 nozzle.json"
-		},
-		{
-			"name": "QIDI UltraPA-CF25 @Qidi X-Plus 4 0.6 nozzle",
-			"sub_path": "filament/QIDI UltraPA-CF25 @Qidi X-Plus 4 0.6 nozzle.json"
-		},
-		{
-			"name": "QIDI UltraPA-CF25 @Qidi X-Plus 4 0.8 nozzle",
-			"sub_path": "filament/QIDI UltraPA-CF25 @Qidi X-Plus 4 0.8 nozzle.json"
-		},
-		{
-			"name": "Generic PC @Qidi 0.2 nozzle",
-			"sub_path": "filament/Generic PC @Qidi 0.2 nozzle.json"
-		},
-		{
-			"name": "Generic PC @Qidi 0.8 nozzle",
-			"sub_path": "filament/Generic PC @Qidi 0.8 nozzle.json"
-		},
-		{
-			"name": "Generic PC @Qidi Q1 Pro 0.2 nozzle",
-			"sub_path": "filament/Generic PC @Qidi Q1 Pro 0.2 nozzle.json"
-		},
-		{
-			"name": "Generic PC @Qidi Q1 Pro 0.4 nozzle",
-			"sub_path": "filament/Generic PC @Qidi Q1 Pro 0.4 nozzle.json"
-		},
-		{
-			"name": "Generic PC @Qidi Q1 Pro 0.6 nozzle",
-			"sub_path": "filament/Generic PC @Qidi Q1 Pro 0.6 nozzle.json"
-		},
-		{
-			"name": "Generic PC @Qidi Q1 Pro 0.8 nozzle",
-			"sub_path": "filament/Generic PC @Qidi Q1 Pro 0.8 nozzle.json"
+			"name": "Generic PC @Qidi X-Plus 4",
+			"sub_path": "filament/Generic PC @Qidi X-Plus 4.json"
 		},
 		{
 			"name": "Generic PC @Qidi X-Plus 4 0.2 nozzle",
 			"sub_path": "filament/Generic PC @Qidi X-Plus 4 0.2 nozzle.json"
 		},
 		{
-			"name": "Generic PC @Qidi X-Plus 4 0.4 nozzle",
-			"sub_path": "filament/Generic PC @Qidi X-Plus 4 0.4 nozzle.json"
-		},
-		{
-			"name": "Generic PC @Qidi X-Plus 4 0.6 nozzle",
-			"sub_path": "filament/Generic PC @Qidi X-Plus 4 0.6 nozzle.json"
-		},
-		{
-			"name": "Generic PC @Qidi X-Plus 4 0.8 nozzle",
-			"sub_path": "filament/Generic PC @Qidi X-Plus 4 0.8 nozzle.json"
-		},
-		{
-			"name": "Bambu PETG @0.2 nozzle",
-			"sub_path": "filament/Bambu PETG @0.2 nozzle.json"
-		},
-		{
-			"name": "Bambu PETG @0.6 nozzle",
-			"sub_path": "filament/Bambu PETG @0.6 nozzle.json"
-		},
-		{
 			"name": "Bambu PETG @0.8 nozzle",
 			"sub_path": "filament/Bambu PETG @0.8 nozzle.json"
 		},
 		{
-			"name": "Bambu PETG @Qidi Q1 Pro 0.2 nozzle",
-			"sub_path": "filament/Bambu PETG @Qidi Q1 Pro 0.2 nozzle.json"
+			"name": "Bambu PETG @Qidi Q1 Pro",
+			"sub_path": "filament/Bambu PETG @Qidi Q1 Pro.json"
 		},
 		{
-			"name": "Bambu PETG @Qidi Q1 Pro 0.4 nozzle",
-			"sub_path": "filament/Bambu PETG @Qidi Q1 Pro 0.4 nozzle.json"
+			"name": "Bambu PETG @Qidi X-Plus 4",
+			"sub_path": "filament/Bambu PETG @Qidi X-Plus 4.json"
 		},
 		{
-			"name": "Bambu PETG @Qidi Q1 Pro 0.6 nozzle",
-			"sub_path": "filament/Bambu PETG @Qidi Q1 Pro 0.6 nozzle.json"
-		},
-		{
-			"name": "Bambu PETG @Qidi Q1 Pro 0.8 nozzle",
-			"sub_path": "filament/Bambu PETG @Qidi Q1 Pro 0.8 nozzle.json"
-		},
-		{
-			"name": "Bambu PETG @Qidi X-Plus 4 0.2 nozzle",
-			"sub_path": "filament/Bambu PETG @Qidi X-Plus 4 0.2 nozzle.json"
-		},
-		{
-			"name": "Bambu PETG @Qidi X-Plus 4 0.4 nozzle",
-			"sub_path": "filament/Bambu PETG @Qidi X-Plus 4 0.4 nozzle.json"
-		},
-		{
-			"name": "Bambu PETG @Qidi X-Plus 4 0.6 nozzle",
-			"sub_path": "filament/Bambu PETG @Qidi X-Plus 4 0.6 nozzle.json"
-		},
-		{
-			"name": "Bambu PETG @Qidi X-Plus 4 0.8 nozzle",
-			"sub_path": "filament/Bambu PETG @Qidi X-Plus 4 0.8 nozzle.json"
-		},
-		{
-			"name": "Generic PETG @Qidi Q1 Pro 0.2 nozzle",
-			"sub_path": "filament/Generic PETG @Qidi Q1 Pro 0.2 nozzle.json"
-		},
-		{
-			"name": "Generic PETG @Qidi Q1 Pro 0.4 nozzle",
-			"sub_path": "filament/Generic PETG @Qidi Q1 Pro 0.4 nozzle.json"
-		},
-		{
-			"name": "Generic PETG @Qidi Q1 Pro 0.6 nozzle",
-			"sub_path": "filament/Generic PETG @Qidi Q1 Pro 0.6 nozzle.json"
-		},
-		{
-			"name": "Generic PETG @Qidi Q1 Pro 0.8 nozzle",
-			"sub_path": "filament/Generic PETG @Qidi Q1 Pro 0.8 nozzle.json"
+			"name": "Generic PETG @Qidi Q1 Pro",
+			"sub_path": "filament/Generic PETG @Qidi Q1 Pro.json"
 		},
 		{
 			"name": "Generic PETG @Qidi X-Max 3 0.2 nozzle",
@@ -7141,156 +4989,48 @@
 			"sub_path": "filament/Generic PETG @Qidi X-Plus 3 0.2 nozzle.json"
 		},
 		{
-			"name": "Generic PETG @Qidi X-Plus 4 0.2 nozzle",
-			"sub_path": "filament/Generic PETG @Qidi X-Plus 4 0.2 nozzle.json"
-		},
-		{
-			"name": "Generic PETG @Qidi X-Plus 4 0.4 nozzle",
-			"sub_path": "filament/Generic PETG @Qidi X-Plus 4 0.4 nozzle.json"
-		},
-		{
-			"name": "Generic PETG @Qidi X-Plus 4 0.6 nozzle",
-			"sub_path": "filament/Generic PETG @Qidi X-Plus 4 0.6 nozzle.json"
-		},
-		{
-			"name": "Generic PETG @Qidi X-Plus 4 0.8 nozzle",
-			"sub_path": "filament/Generic PETG @Qidi X-Plus 4 0.8 nozzle.json"
+			"name": "Generic PETG @Qidi X-Plus 4",
+			"sub_path": "filament/Generic PETG @Qidi X-Plus 4.json"
 		},
 		{
 			"name": "Generic PETG @Qidi X-Smart 3 0.2 nozzle",
 			"sub_path": "filament/Generic PETG @Qidi X-Smart 3 0.2 nozzle.json"
 		},
 		{
-			"name": "HATCHBOX PETG @0.2 nozzle",
-			"sub_path": "filament/HATCHBOX PETG @Qidi 0.2 nozzle.json"
-		},
-		{
-			"name": "HATCHBOX PETG @0.6 nozzle",
-			"sub_path": "filament/HATCHBOX PETG @Qidi 0.6 nozzle.json"
-		},
-		{
 			"name": "HATCHBOX PETG @0.8 nozzle",
 			"sub_path": "filament/HATCHBOX PETG @Qidi 0.8 nozzle.json"
 		},
 		{
-			"name": "HATCHBOX PETG @Qidi Q1 Pro 0.2 nozzle",
-			"sub_path": "filament/HATCHBOX PETG @Qidi Q1 Pro 0.2 nozzle.json"
+			"name": "HATCHBOX PETG @Qidi Q1 Pro",
+			"sub_path": "filament/HATCHBOX PETG @Qidi Q1 Pro.json"
 		},
 		{
-			"name": "HATCHBOX PETG @Qidi Q1 Pro 0.4 nozzle",
-			"sub_path": "filament/HATCHBOX PETG @Qidi Q1 Pro 0.4 nozzle.json"
+			"name": "HATCHBOX PETG @Qidi X-Plus 4",
+			"sub_path": "filament/HATCHBOX PETG @Qidi X-Plus 4.json"
 		},
 		{
-			"name": "HATCHBOX PETG @Qidi Q1 Pro 0.6 nozzle",
-			"sub_path": "filament/HATCHBOX PETG @Qidi Q1 Pro 0.6 nozzle.json"
-		},
-		{
-			"name": "HATCHBOX PETG @Qidi Q1 Pro 0.8 nozzle",
-			"sub_path": "filament/HATCHBOX PETG @Qidi Q1 Pro 0.8 nozzle.json"
-		},
-		{
-			"name": "HATCHBOX PETG @Qidi X-Plus 4 0.2 nozzle",
-			"sub_path": "filament/HATCHBOX PETG @Qidi X-Plus 4 0.2 nozzle.json"
-		},
-		{
-			"name": "HATCHBOX PETG @Qidi X-Plus 4 0.4 nozzle",
-			"sub_path": "filament/HATCHBOX PETG @Qidi X-Plus 4 0.4 nozzle.json"
-		},
-		{
-			"name": "HATCHBOX PETG @Qidi X-Plus 4 0.6 nozzle",
-			"sub_path": "filament/HATCHBOX PETG @Qidi X-Plus 4 0.6 nozzle.json"
-		},
-		{
-			"name": "HATCHBOX PETG @Qidi X-Plus 4 0.8 nozzle",
-			"sub_path": "filament/HATCHBOX PETG @Qidi X-Plus 4 0.8 nozzle.json"
-		},
-		{
-			"name": "QIDI PETG Basic @0.2 nozzle",
-			"sub_path": "filament/QIDI PETG Basic @0.2 nozzle.json"
-		},
-		{
-			"name": "QIDI PETG Basic @0.6 nozzle",
-			"sub_path": "filament/QIDI PETG Basic @0.6 nozzle.json"
-		},
-		{
-			"name": "QIDI PETG Basic @0.8 nozzle",
-			"sub_path": "filament/QIDI PETG Basic @0.8 nozzle.json"
+			"name": "QIDI PETG Basic @Qidi Q1 Pro",
+			"sub_path": "filament/QIDI PETG Basic @Qidi Q1 Pro.json"
 		},
 		{
 			"name": "QIDI PETG Basic @Qidi Q1 Pro 0.2 nozzle",
 			"sub_path": "filament/QIDI PETG Basic @Qidi Q1 Pro 0.2 nozzle.json"
 		},
 		{
-			"name": "QIDI PETG Basic @Qidi Q1 Pro 0.4 nozzle",
-			"sub_path": "filament/QIDI PETG Basic @Qidi Q1 Pro 0.4 nozzle.json"
-		},
-		{
-			"name": "QIDI PETG Basic @Qidi Q1 Pro 0.6 nozzle",
-			"sub_path": "filament/QIDI PETG Basic @Qidi Q1 Pro 0.6 nozzle.json"
-		},
-		{
-			"name": "QIDI PETG Basic @Qidi Q1 Pro 0.8 nozzle",
-			"sub_path": "filament/QIDI PETG Basic @Qidi Q1 Pro 0.8 nozzle.json"
+			"name": "QIDI PETG Basic @Qidi X-Plus 4",
+			"sub_path": "filament/QIDI PETG Basic @Qidi X-Plus 4.json"
 		},
 		{
 			"name": "QIDI PETG Basic @Qidi X-Plus 4 0.2 nozzle",
 			"sub_path": "filament/QIDI PETG Basic @Qidi X-Plus 4 0.2 nozzle.json"
 		},
 		{
-			"name": "QIDI PETG Basic @Qidi X-Plus 4 0.4 nozzle",
-			"sub_path": "filament/QIDI PETG Basic @Qidi X-Plus 4 0.4 nozzle.json"
+			"name": "QIDI PETG Rapido @Qidi Q1 Pro",
+			"sub_path": "filament/QIDI PETG Rapido @Qidi Q1 Pro.json"
 		},
 		{
-			"name": "QIDI PETG Basic @Qidi X-Plus 4 0.6 nozzle",
-			"sub_path": "filament/QIDI PETG Basic @Qidi X-Plus 4 0.6 nozzle.json"
-		},
-		{
-			"name": "QIDI PETG Basic @Qidi X-Plus 4 0.8 nozzle",
-			"sub_path": "filament/QIDI PETG Basic @Qidi X-Plus 4 0.8 nozzle.json"
-		},
-		{
-			"name": "QIDI PETG Rapido @0.2 nozzle",
-			"sub_path": "filament/QIDI PETG Rapido @0.2 nozzle.json"
-		},
-		{
-			"name": "QIDI PETG Rapido @0.6 nozzle",
-			"sub_path": "filament/QIDI PETG Rapido @0.6 nozzle.json"
-		},
-		{
-			"name": "QIDI PETG Rapido @0.8 nozzle",
-			"sub_path": "filament/QIDI PETG Rapido @0.8 nozzle.json"
-		},
-		{
-			"name": "QIDI PETG Rapido @Qidi Q1 Pro 0.2 nozzle",
-			"sub_path": "filament/QIDI PETG Rapido @Qidi Q1 Pro 0.2 nozzle.json"
-		},
-		{
-			"name": "QIDI PETG Rapido @Qidi Q1 Pro 0.4 nozzle",
-			"sub_path": "filament/QIDI PETG Rapido @Qidi Q1 Pro 0.4 nozzle.json"
-		},
-		{
-			"name": "QIDI PETG Rapido @Qidi Q1 Pro 0.6 nozzle",
-			"sub_path": "filament/QIDI PETG Rapido @Qidi Q1 Pro 0.6 nozzle.json"
-		},
-		{
-			"name": "QIDI PETG Rapido @Qidi Q1 Pro 0.8 nozzle",
-			"sub_path": "filament/QIDI PETG Rapido @Qidi Q1 Pro 0.8 nozzle.json"
-		},
-		{
-			"name": "QIDI PETG Rapido @Qidi X-Plus 4 0.2 nozzle",
-			"sub_path": "filament/QIDI PETG Rapido @Qidi X-Plus 4 0.2 nozzle.json"
-		},
-		{
-			"name": "QIDI PETG Rapido @Qidi X-Plus 4 0.4 nozzle",
-			"sub_path": "filament/QIDI PETG Rapido @Qidi X-Plus 4 0.4 nozzle.json"
-		},
-		{
-			"name": "QIDI PETG Rapido @Qidi X-Plus 4 0.6 nozzle",
-			"sub_path": "filament/QIDI PETG Rapido @Qidi X-Plus 4 0.6 nozzle.json"
-		},
-		{
-			"name": "QIDI PETG Rapido @Qidi X-Plus 4 0.8 nozzle",
-			"sub_path": "filament/QIDI PETG Rapido @Qidi X-Plus 4 0.8 nozzle.json"
+			"name": "QIDI PETG Rapido @Qidi X-Plus 4",
+			"sub_path": "filament/QIDI PETG Rapido @Qidi X-Plus 4.json"
 		},
 		{
 			"name": "QIDI PETG Tough 0.2 nozzle",
@@ -7305,240 +5045,56 @@
 			"sub_path": "filament/QIDI PETG Tough 0.8 nozzle.json"
 		},
 		{
-			"name": "QIDI PETG Tough @Qidi Q1 Pro 0.2 nozzle",
-			"sub_path": "filament/QIDI PETG Tough @Qidi Q1 Pro 0.2 nozzle.json"
+			"name": "QIDI PETG Tough @Qidi Q1 Pro",
+			"sub_path": "filament/QIDI PETG Tough @Qidi Q1 Pro.json"
 		},
 		{
-			"name": "QIDI PETG Tough @Qidi Q1 Pro 0.4 nozzle",
-			"sub_path": "filament/QIDI PETG Tough @Qidi Q1 Pro 0.4 nozzle.json"
+			"name": "QIDI PETG Tough @Qidi X-Plus 4",
+			"sub_path": "filament/QIDI PETG Tough @Qidi X-Plus 4.json"
 		},
 		{
-			"name": "QIDI PETG Tough @Qidi Q1 Pro 0.6 nozzle",
-			"sub_path": "filament/QIDI PETG Tough @Qidi Q1 Pro 0.6 nozzle.json"
+			"name": "QIDI PETG Translucent @Qidi Q1 Pro",
+			"sub_path": "filament/QIDI PETG Translucent @Qidi Q1 Pro.json"
 		},
 		{
-			"name": "QIDI PETG Tough @Qidi Q1 Pro 0.8 nozzle",
-			"sub_path": "filament/QIDI PETG Tough @Qidi Q1 Pro 0.8 nozzle.json"
+			"name": "QIDI PETG Translucent @Qidi X-Plus 4",
+			"sub_path": "filament/QIDI PETG Translucent @Qidi X-Plus 4.json"
 		},
 		{
-			"name": "QIDI PETG Tough @Qidi X-Plus 4 0.2 nozzle",
-			"sub_path": "filament/QIDI PETG Tough @Qidi X-Plus 4 0.2 nozzle.json"
+			"name": "QIDI PETG-CF @Qidi Q1 Pro",
+			"sub_path": "filament/QIDI PETG-CF @Qidi Q1 Pro.json"
 		},
 		{
-			"name": "QIDI PETG Tough @Qidi X-Plus 4 0.4 nozzle",
-			"sub_path": "filament/QIDI PETG Tough @Qidi X-Plus 4 0.4 nozzle.json"
+			"name": "QIDI PETG-CF @Qidi X-Plus 4",
+			"sub_path": "filament/QIDI PETG-CF @Qidi X-Plus 4.json"
 		},
 		{
-			"name": "QIDI PETG Tough @Qidi X-Plus 4 0.6 nozzle",
-			"sub_path": "filament/QIDI PETG Tough @Qidi X-Plus 4 0.6 nozzle.json"
+			"name": "QIDI PETG-GF @Qidi Q1 Pro",
+			"sub_path": "filament/QIDI PETG-GF @Qidi Q1 Pro.json"
 		},
 		{
-			"name": "QIDI PETG Tough @Qidi X-Plus 4 0.8 nozzle",
-			"sub_path": "filament/QIDI PETG Tough @Qidi X-Plus 4 0.8 nozzle.json"
+			"name": "QIDI PETG-GF @Qidi X-Plus 4",
+			"sub_path": "filament/QIDI PETG-GF @Qidi X-Plus 4.json"
 		},
 		{
-			"name": "QIDI PETG Translucent @0.2 nozzle",
-			"sub_path": "filament/QIDI PETG Translucent @0.2 nozzle.json"
-		},
-		{
-			"name": "QIDI PETG Translucent @0.6 nozzle",
-			"sub_path": "filament/QIDI PETG Translucent @0.6 nozzle.json"
-		},
-		{
-			"name": "QIDI PETG Translucent @0.8 nozzle",
-			"sub_path": "filament/QIDI PETG Translucent @0.8 nozzle.json"
-		},
-		{
-			"name": "QIDI PETG Translucent @Qidi Q1 Pro 0.2 nozzle",
-			"sub_path": "filament/QIDI PETG Translucent @Qidi Q1 Pro 0.2 nozzle.json"
-		},
-		{
-			"name": "QIDI PETG Translucent @Qidi Q1 Pro 0.4 nozzle",
-			"sub_path": "filament/QIDI PETG Translucent @Qidi Q1 Pro 0.4 nozzle.json"
-		},
-		{
-			"name": "QIDI PETG Translucent @Qidi Q1 Pro 0.6 nozzle",
-			"sub_path": "filament/QIDI PETG Translucent @Qidi Q1 Pro 0.6 nozzle.json"
-		},
-		{
-			"name": "QIDI PETG Translucent @Qidi Q1 Pro 0.8 nozzle",
-			"sub_path": "filament/QIDI PETG Translucent @Qidi Q1 Pro 0.8 nozzle.json"
-		},
-		{
-			"name": "QIDI PETG Translucent @Qidi X-Plus 4 0.2 nozzle",
-			"sub_path": "filament/QIDI PETG Translucent @Qidi X-Plus 4 0.2 nozzle.json"
-		},
-		{
-			"name": "QIDI PETG Translucent @Qidi X-Plus 4 0.4 nozzle",
-			"sub_path": "filament/QIDI PETG Translucent @Qidi X-Plus 4 0.4 nozzle.json"
-		},
-		{
-			"name": "QIDI PETG Translucent @Qidi X-Plus 4 0.6 nozzle",
-			"sub_path": "filament/QIDI PETG Translucent @Qidi X-Plus 4 0.6 nozzle.json"
-		},
-		{
-			"name": "QIDI PETG Translucent @Qidi X-Plus 4 0.8 nozzle",
-			"sub_path": "filament/QIDI PETG Translucent @Qidi X-Plus 4 0.8 nozzle.json"
-		},
-		{
-			"name": "QIDI PETG-CF @Qidi Q1 Pro 0.4 nozzle",
-			"sub_path": "filament/QIDI PETG-CF @Qidi Q1 Pro 0.4 nozzle.json"
-		},
-		{
-			"name": "QIDI PETG-CF @Qidi Q1 Pro 0.6 nozzle",
-			"sub_path": "filament/QIDI PETG-CF @Qidi Q1 Pro 0.6 nozzle.json"
-		},
-		{
-			"name": "QIDI PETG-CF @Qidi Q1 Pro 0.8 nozzle",
-			"sub_path": "filament/QIDI PETG-CF @Qidi Q1 Pro 0.8 nozzle.json"
-		},
-		{
-			"name": "QIDI PETG-CF @Qidi X-Plus 4 0.4 nozzle",
-			"sub_path": "filament/QIDI PETG-CF @Qidi X-Plus 4 0.4 nozzle.json"
-		},
-		{
-			"name": "QIDI PETG-CF @Qidi X-Plus 4 0.6 nozzle",
-			"sub_path": "filament/QIDI PETG-CF @Qidi X-Plus 4 0.6 nozzle.json"
-		},
-		{
-			"name": "QIDI PETG-CF @Qidi X-Plus 4 0.8 nozzle",
-			"sub_path": "filament/QIDI PETG-CF @Qidi X-Plus 4 0.8 nozzle.json"
-		},
-		{
-			"name": "QIDI PETG-GF @Qidi Q1 Pro 0.4 nozzle",
-			"sub_path": "filament/QIDI PETG-GF @Qidi Q1 Pro 0.4 nozzle.json"
-		},
-		{
-			"name": "QIDI PETG-GF @Qidi Q1 Pro 0.6 nozzle",
-			"sub_path": "filament/QIDI PETG-GF @Qidi Q1 Pro 0.6 nozzle.json"
-		},
-		{
-			"name": "QIDI PETG-GF @Qidi Q1 Pro 0.8 nozzle",
-			"sub_path": "filament/QIDI PETG-GF @Qidi Q1 Pro 0.8 nozzle.json"
-		},
-		{
-			"name": "QIDI PETG-GF @Qidi X-Plus 4 0.4 nozzle",
-			"sub_path": "filament/QIDI PETG-GF @Qidi X-Plus 4 0.4 nozzle.json"
-		},
-		{
-			"name": "QIDI PETG-GF @Qidi X-Plus 4 0.6 nozzle",
-			"sub_path": "filament/QIDI PETG-GF @Qidi X-Plus 4 0.6 nozzle.json"
-		},
-		{
-			"name": "QIDI PETG-GF @Qidi X-Plus 4 0.8 nozzle",
-			"sub_path": "filament/QIDI PETG-GF @Qidi X-Plus 4 0.8 nozzle.json"
-		},
-		{
-			"name": "Bambu PLA @0.2 nozzle",
-			"sub_path": "filament/Bambu PLA @0.2 nozzle.json"
-		},
-		{
-			"name": "Bambu PLA @0.6 nozzle",
-			"sub_path": "filament/Bambu PLA @0.6 nozzle.json"
-		},
-		{
-			"name": "Bambu PLA @0.8 nozzle",
-			"sub_path": "filament/Bambu PLA @0.8 nozzle.json"
+			"name": "Bambu PLA @Qidi Q1 Pro",
+			"sub_path": "filament/Bambu PLA @Qidi Q1 Pro.json"
 		},
 		{
 			"name": "Bambu PLA @Qidi Q1 Pro 0.2 nozzle",
 			"sub_path": "filament/Bambu PLA @Qidi Q1 Pro 0.2 nozzle.json"
 		},
 		{
-			"name": "Bambu PLA @Qidi Q1 Pro 0.4 nozzle",
-			"sub_path": "filament/Bambu PLA @Qidi Q1 Pro 0.4 nozzle.json"
+			"name": "Bambu PLA @Qidi X-Plus 4",
+			"sub_path": "filament/Bambu PLA @Qidi X-Plus 4.json"
 		},
 		{
-			"name": "Bambu PLA @Qidi Q1 Pro 0.6 nozzle",
-			"sub_path": "filament/Bambu PLA @Qidi Q1 Pro 0.6 nozzle.json"
+			"name": "Generic PLA @Qidi Q1 Pro",
+			"sub_path": "filament/Generic PLA @Qidi Q1 Pro.json"
 		},
 		{
-			"name": "Bambu PLA @Qidi Q1 Pro 0.8 nozzle",
-			"sub_path": "filament/Bambu PLA @Qidi Q1 Pro 0.8 nozzle.json"
-		},
-		{
-			"name": "Bambu PLA @Qidi X-Plus 4 0.2 nozzle",
-			"sub_path": "filament/Bambu PLA @Qidi X-Plus 4 0.2 nozzle.json"
-		},
-		{
-			"name": "Bambu PLA @Qidi X-Plus 4 0.4 nozzle",
-			"sub_path": "filament/Bambu PLA @Qidi X-Plus 4 0.4 nozzle.json"
-		},
-		{
-			"name": "Bambu PLA @Qidi X-Plus 4 0.6 nozzle",
-			"sub_path": "filament/Bambu PLA @Qidi X-Plus 4 0.6 nozzle.json"
-		},
-		{
-			"name": "Bambu PLA @Qidi X-Plus 4 0.8 nozzle",
-			"sub_path": "filament/Bambu PLA @Qidi X-Plus 4 0.8 nozzle.json"
-		},
-		{
-			"name": "Generic PLA @Qidi Q1 Pro 0.2 nozzle",
-			"sub_path": "filament/Generic PLA @Qidi Q1 Pro 0.2 nozzle.json"
-		},
-		{
-			"name": "Generic PLA @Qidi Q1 Pro 0.4 nozzle",
-			"sub_path": "filament/Generic PLA @Qidi Q1 Pro 0.4 nozzle.json"
-		},
-		{
-			"name": "Generic PLA @Qidi Q1 Pro 0.6 nozzle",
-			"sub_path": "filament/Generic PLA @Qidi Q1 Pro 0.6 nozzle.json"
-		},
-		{
-			"name": "Generic PLA @Qidi Q1 Pro 0.8 nozzle",
-			"sub_path": "filament/Generic PLA @Qidi Q1 Pro 0.8 nozzle.json"
-		},
-		{
-			"name": "Generic PLA @Qidi X-Max 3 0.2 nozzle",
-			"sub_path": "filament/Generic PLA @Qidi X-Max 3 0.2 nozzle.json"
-		},
-		{
-			"name": "Generic PLA @Qidi X-Max 3 0.6 nozzle",
-			"sub_path": "filament/Generic PLA @Qidi X-Max 3 0.6 nozzle.json"
-		},
-		{
-			"name": "Generic PLA @Qidi X-Max 3 0.8 nozzle",
-			"sub_path": "filament/Generic PLA @Qidi X-Max 3 0.8 nozzle.json"
-		},
-		{
-			"name": "Generic PLA @Qidi X-Plus 3 0.2 nozzle",
-			"sub_path": "filament/Generic PLA @Qidi X-Plus 3 0.2 nozzle.json"
-		},
-		{
-			"name": "Generic PLA @Qidi X-Plus 3 0.6 nozzle",
-			"sub_path": "filament/Generic PLA @Qidi X-Plus 3 0.6 nozzle.json"
-		},
-		{
-			"name": "Generic PLA @Qidi X-Plus 3 0.8 nozzle",
-			"sub_path": "filament/Generic PLA @Qidi X-Plus 3 0.8 nozzle.json"
-		},
-		{
-			"name": "Generic PLA @Qidi X-Plus 4 0.2 nozzle",
-			"sub_path": "filament/Generic PLA @Qidi X-Plus 4 0.2 nozzle.json"
-		},
-		{
-			"name": "Generic PLA @Qidi X-Plus 4 0.4 nozzle",
-			"sub_path": "filament/Generic PLA @Qidi X-Plus 4 0.4 nozzle.json"
-		},
-		{
-			"name": "Generic PLA @Qidi X-Plus 4 0.6 nozzle",
-			"sub_path": "filament/Generic PLA @Qidi X-Plus 4 0.6 nozzle.json"
-		},
-		{
-			"name": "Generic PLA @Qidi X-Plus 4 0.8 nozzle",
-			"sub_path": "filament/Generic PLA @Qidi X-Plus 4 0.8 nozzle.json"
-		},
-		{
-			"name": "Generic PLA @Qidi X-Smart 3 0.2 nozzle",
-			"sub_path": "filament/Generic PLA @Qidi X-Smart 3 0.2 nozzle.json"
-		},
-		{
-			"name": "Generic PLA @Qidi X-Smart 3 0.6 nozzle",
-			"sub_path": "filament/Generic PLA @Qidi X-Smart 3 0.6 nozzle.json"
-		},
-		{
-			"name": "Generic PLA @Qidi X-Smart 3 0.8 nozzle",
-			"sub_path": "filament/Generic PLA @Qidi X-Smart 3 0.8 nozzle.json"
+			"name": "Generic PLA @Qidi X-Plus 4",
+			"sub_path": "filament/Generic PLA @Qidi X-Plus 4.json"
 		},
 		{
 			"name": "Generic PLA Silk @Qidi Q1 Pro 0.4 nozzle",
@@ -7549,292 +5105,72 @@
 			"sub_path": "filament/Generic PLA Silk @Qidi X-Plus 4 0.4 nozzle.json"
 		},
 		{
-			"name": "Generic PLA+ @Qidi Q1 Pro 0.2 nozzle",
-			"sub_path": "filament/Generic PLA+ @Qidi Q1 Pro 0.2 nozzle.json"
+			"name": "Generic PLA+ @Qidi Q1 Pro",
+			"sub_path": "filament/Generic PLA+ @Qidi Q1 Pro.json"
 		},
 		{
-			"name": "Generic PLA+ @Qidi Q1 Pro 0.4 nozzle",
-			"sub_path": "filament/Generic PLA+ @Qidi Q1 Pro 0.4 nozzle.json"
+			"name": "Generic PLA+ @Qidi X-Plus 4",
+			"sub_path": "filament/Generic PLA+ @Qidi X-Plus 4.json"
 		},
 		{
-			"name": "Generic PLA+ @Qidi Q1 Pro 0.6 nozzle",
-			"sub_path": "filament/Generic PLA+ @Qidi Q1 Pro 0.6 nozzle.json"
-		},
-		{
-			"name": "Generic PLA+ @Qidi Q1 Pro 0.8 nozzle",
-			"sub_path": "filament/Generic PLA+ @Qidi Q1 Pro 0.8 nozzle.json"
-		},
-		{
-			"name": "Generic PLA+ @Qidi X-Max 3 0.2 nozzle",
-			"sub_path": "filament/Generic PLA+ @Qidi X-Max 3 0.2 nozzle.json"
-		},
-		{
-			"name": "Generic PLA+ @Qidi X-Max 3 0.6 nozzle",
-			"sub_path": "filament/Generic PLA+ @Qidi X-Max 3 0.6 nozzle.json"
-		},
-		{
-			"name": "Generic PLA+ @Qidi X-Max 3 0.8 nozzle",
-			"sub_path": "filament/Generic PLA+ @Qidi X-Max 3 0.8 nozzle.json"
-		},
-		{
-			"name": "Generic PLA+ @Qidi X-Plus 3 0.2 nozzle",
-			"sub_path": "filament/Generic PLA+ @Qidi X-Plus 3 0.2 nozzle.json"
-		},
-		{
-			"name": "Generic PLA+ @Qidi X-Plus 3 0.6 nozzle",
-			"sub_path": "filament/Generic PLA+ @Qidi X-Plus 3 0.6 nozzle.json"
-		},
-		{
-			"name": "Generic PLA+ @Qidi X-Plus 3 0.8 nozzle",
-			"sub_path": "filament/Generic PLA+ @Qidi X-Plus 3 0.8 nozzle.json"
-		},
-		{
-			"name": "Generic PLA+ @Qidi X-Plus 4 0.2 nozzle",
-			"sub_path": "filament/Generic PLA+ @Qidi X-Plus 4 0.2 nozzle.json"
-		},
-		{
-			"name": "Generic PLA+ @Qidi X-Plus 4 0.4 nozzle",
-			"sub_path": "filament/Generic PLA+ @Qidi X-Plus 4 0.4 nozzle.json"
-		},
-		{
-			"name": "Generic PLA+ @Qidi X-Plus 4 0.6 nozzle",
-			"sub_path": "filament/Generic PLA+ @Qidi X-Plus 4 0.6 nozzle.json"
-		},
-		{
-			"name": "Generic PLA+ @Qidi X-Plus 4 0.8 nozzle",
-			"sub_path": "filament/Generic PLA+ @Qidi X-Plus 4 0.8 nozzle.json"
-		},
-		{
-			"name": "Generic PLA+ @Qidi X-Smart 3 0.2 nozzle",
-			"sub_path": "filament/Generic PLA+ @Qidi X-Smart 3 0.2 nozzle.json"
-		},
-		{
-			"name": "Generic PLA+ @Qidi X-Smart 3 0.6 nozzle",
-			"sub_path": "filament/Generic PLA+ @Qidi X-Smart 3 0.6 nozzle.json"
-		},
-		{
-			"name": "Generic PLA+ @Qidi X-Smart 3 0.8 nozzle",
-			"sub_path": "filament/Generic PLA+ @Qidi X-Smart 3 0.8 nozzle.json"
-		},
-		{
-			"name": "HATCHBOX PLA @0.2 nozzle",
-			"sub_path": "filament/HATCHBOX PLA @Qidi 0.2 nozzle.json"
-		},
-		{
-			"name": "HATCHBOX PLA @0.6 nozzle",
-			"sub_path": "filament/HATCHBOX PLA @Qidi 0.6 nozzle.json"
-		},
-		{
-			"name": "HATCHBOX PLA @0.8 nozzle",
-			"sub_path": "filament/HATCHBOX PLA @Qidi 0.8 nozzle.json"
+			"name": "HATCHBOX PLA @Qidi Q1 Pro",
+			"sub_path": "filament/HATCHBOX PLA @Qidi Q1 Pro.json"
 		},
 		{
 			"name": "HATCHBOX PLA @Qidi Q1 Pro 0.2 nozzle",
 			"sub_path": "filament/HATCHBOX PLA @Qidi Q1 Pro 0.2 nozzle.json"
 		},
 		{
-			"name": "HATCHBOX PLA @Qidi Q1 Pro 0.4 nozzle",
-			"sub_path": "filament/HATCHBOX PLA @Qidi Q1 Pro 0.4 nozzle.json"
+			"name": "HATCHBOX PLA @Qidi X-Plus 4",
+			"sub_path": "filament/HATCHBOX PLA @Qidi X-Plus 4.json"
 		},
 		{
-			"name": "HATCHBOX PLA @Qidi Q1 Pro 0.6 nozzle",
-			"sub_path": "filament/HATCHBOX PLA @Qidi Q1 Pro 0.6 nozzle.json"
-		},
-		{
-			"name": "HATCHBOX PLA @Qidi Q1 Pro 0.8 nozzle",
-			"sub_path": "filament/HATCHBOX PLA @Qidi Q1 Pro 0.8 nozzle.json"
-		},
-		{
-			"name": "HATCHBOX PLA @Qidi X-Plus 4 0.2 nozzle",
-			"sub_path": "filament/HATCHBOX PLA @Qidi X-Plus 4 0.2 nozzle.json"
-		},
-		{
-			"name": "HATCHBOX PLA @Qidi X-Plus 4 0.4 nozzle",
-			"sub_path": "filament/HATCHBOX PLA @Qidi X-Plus 4 0.4 nozzle.json"
-		},
-		{
-			"name": "HATCHBOX PLA @Qidi X-Plus 4 0.6 nozzle",
-			"sub_path": "filament/HATCHBOX PLA @Qidi X-Plus 4 0.6 nozzle.json"
-		},
-		{
-			"name": "HATCHBOX PLA @Qidi X-Plus 4 0.8 nozzle",
-			"sub_path": "filament/HATCHBOX PLA @Qidi X-Plus 4 0.8 nozzle.json"
-		},
-		{
-			"name": "Overture PLA @Qidi 0.2 nozzle",
-			"sub_path": "filament/Overture PLA @Qidi 0.2 nozzle.json"
-		},
-		{
-			"name": "Overture PLA @Qidi 0.6 nozzle",
-			"sub_path": "filament/Overture PLA @Qidi 0.6 nozzle.json"
-		},
-		{
-			"name": "Overture PLA @Qidi 0.8 nozzle",
-			"sub_path": "filament/Overture PLA @Qidi 0.8 nozzle.json"
+			"name": "Overture PLA @Qidi Q1 Pro",
+			"sub_path": "filament/Overture PLA @Qidi Q1 Pro.json"
 		},
 		{
 			"name": "Overture PLA @Qidi Q1 Pro 0.2 nozzle",
 			"sub_path": "filament/Overture PLA @Qidi Q1 Pro 0.2 nozzle.json"
 		},
 		{
-			"name": "Overture PLA @Qidi Q1 Pro 0.4 nozzle",
-			"sub_path": "filament/Overture PLA @Qidi Q1 Pro 0.4 nozzle.json"
+			"name": "Overture PLA @Qidi X-Plus 4",
+			"sub_path": "filament/Overture PLA @Qidi X-Plus 4.json"
 		},
 		{
-			"name": "Overture PLA @Qidi Q1 Pro 0.6 nozzle",
-			"sub_path": "filament/Overture PLA @Qidi Q1 Pro 0.6 nozzle.json"
-		},
-		{
-			"name": "Overture PLA @Qidi Q1 Pro 0.8 nozzle",
-			"sub_path": "filament/Overture PLA @Qidi Q1 Pro 0.8 nozzle.json"
-		},
-		{
-			"name": "Overture PLA @Qidi X-Plus 4 0.2 nozzle",
-			"sub_path": "filament/Overture PLA @Qidi X-Plus 4 0.2 nozzle.json"
-		},
-		{
-			"name": "Overture PLA @Qidi X-Plus 4 0.4 nozzle",
-			"sub_path": "filament/Overture PLA @Qidi X-Plus 4 0.4 nozzle.json"
-		},
-		{
-			"name": "Overture PLA @Qidi X-Plus 4 0.6 nozzle",
-			"sub_path": "filament/Overture PLA @Qidi X-Plus 4 0.6 nozzle.json"
-		},
-		{
-			"name": "Overture PLA @Qidi X-Plus 4 0.8 nozzle",
-			"sub_path": "filament/Overture PLA @Qidi X-Plus 4 0.8 nozzle.json"
-		},
-		{
-			"name": "PolyLite PLA @Qidi 0.2 nozzle",
-			"sub_path": "filament/PolyLite PLA @Qidi 0.2 nozzle.json"
-		},
-		{
-			"name": "PolyLite PLA @Qidi 0.6 nozzle",
-			"sub_path": "filament/PolyLite PLA @Qidi 0.6 nozzle.json"
-		},
-		{
-			"name": "PolyLite PLA @Qidi 0.8 nozzle",
-			"sub_path": "filament/PolyLite PLA @Qidi 0.8 nozzle.json"
+			"name": "PolyLite PLA @Qidi Q1 Pro",
+			"sub_path": "filament/PolyLite PLA @Qidi Q1 Pro.json"
 		},
 		{
 			"name": "PolyLite PLA @Qidi Q1 Pro 0.2 nozzle",
 			"sub_path": "filament/PolyLite PLA @Qidi Q1 Pro 0.2 nozzle.json"
 		},
 		{
-			"name": "PolyLite PLA @Qidi Q1 Pro 0.4 nozzle",
-			"sub_path": "filament/PolyLite PLA @Qidi Q1 Pro 0.4 nozzle.json"
+			"name": "PolyLite PLA @Qidi X-Plus 4",
+			"sub_path": "filament/PolyLite PLA @Qidi X-Plus 4.json"
 		},
 		{
-			"name": "PolyLite PLA @Qidi Q1 Pro 0.6 nozzle",
-			"sub_path": "filament/PolyLite PLA @Qidi Q1 Pro 0.6 nozzle.json"
-		},
-		{
-			"name": "PolyLite PLA @Qidi Q1 Pro 0.8 nozzle",
-			"sub_path": "filament/PolyLite PLA @Qidi Q1 Pro 0.8 nozzle.json"
-		},
-		{
-			"name": "PolyLite PLA @Qidi X-Plus 4 0.2 nozzle",
-			"sub_path": "filament/PolyLite PLA @Qidi X-Plus 4 0.2 nozzle.json"
-		},
-		{
-			"name": "PolyLite PLA @Qidi X-Plus 4 0.4 nozzle",
-			"sub_path": "filament/PolyLite PLA @Qidi X-Plus 4 0.4 nozzle.json"
-		},
-		{
-			"name": "PolyLite PLA @Qidi X-Plus 4 0.6 nozzle",
-			"sub_path": "filament/PolyLite PLA @Qidi X-Plus 4 0.6 nozzle.json"
-		},
-		{
-			"name": "PolyLite PLA @Qidi X-Plus 4 0.8 nozzle",
-			"sub_path": "filament/PolyLite PLA @Qidi X-Plus 4 0.8 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA Basic @0.2 nozzle",
-			"sub_path": "filament/QIDI PLA Basic @0.2 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA Basic @0.6 nozzle",
-			"sub_path": "filament/QIDI PLA Basic @0.6 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA Basic @0.8 nozzle",
-			"sub_path": "filament/QIDI PLA Basic @0.8 nozzle.json"
+			"name": "QIDI PLA Basic @Qidi Q1 Pro",
+			"sub_path": "filament/QIDI PLA Basic @Qidi Q1 Pro.json"
 		},
 		{
 			"name": "QIDI PLA Basic @Qidi Q1 Pro 0.2 nozzle",
 			"sub_path": "filament/QIDI PLA Basic @Qidi Q1 Pro 0.2 nozzle.json"
 		},
 		{
-			"name": "QIDI PLA Basic @Qidi Q1 Pro 0.4 nozzle",
-			"sub_path": "filament/QIDI PLA Basic @Qidi Q1 Pro 0.4 nozzle.json"
+			"name": "QIDI PLA Basic @Qidi X-Plus 4",
+			"sub_path": "filament/QIDI PLA Basic @Qidi X-Plus 4.json"
 		},
 		{
-			"name": "QIDI PLA Basic @Qidi Q1 Pro 0.6 nozzle",
-			"sub_path": "filament/QIDI PLA Basic @Qidi Q1 Pro 0.6 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA Basic @Qidi Q1 Pro 0.8 nozzle",
-			"sub_path": "filament/QIDI PLA Basic @Qidi Q1 Pro 0.8 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA Basic @Qidi X-Plus 4 0.2 nozzle",
-			"sub_path": "filament/QIDI PLA Basic @Qidi X-Plus 4 0.2 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA Basic @Qidi X-Plus 4 0.4 nozzle",
-			"sub_path": "filament/QIDI PLA Basic @Qidi X-Plus 4 0.4 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA Basic @Qidi X-Plus 4 0.6 nozzle",
-			"sub_path": "filament/QIDI PLA Basic @Qidi X-Plus 4 0.6 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA Basic @Qidi X-Plus 4 0.8 nozzle",
-			"sub_path": "filament/QIDI PLA Basic @Qidi X-Plus 4 0.8 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA Matte Basic @0.2 nozzle",
-			"sub_path": "filament/QIDI PLA Matte Basic @0.2 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA Matte Basic @0.6 nozzle",
-			"sub_path": "filament/QIDI PLA Matte Basic @0.6 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA Matte Basic @0.8 nozzle",
-			"sub_path": "filament/QIDI PLA Matte Basic @0.8 nozzle.json"
+			"name": "QIDI PLA Matte Basic @Qidi Q1 Pro",
+			"sub_path": "filament/QIDI PLA Matte Basic @Qidi Q1 Pro.json"
 		},
 		{
 			"name": "QIDI PLA Matte Basic @Qidi Q1 Pro 0.2 nozzle",
 			"sub_path": "filament/QIDI PLA Matte Basic @Qidi Q1 Pro 0.2 nozzle.json"
 		},
 		{
-			"name": "QIDI PLA Matte Basic @Qidi Q1 Pro 0.4 nozzle",
-			"sub_path": "filament/QIDI PLA Matte Basic @Qidi Q1 Pro 0.4 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA Matte Basic @Qidi Q1 Pro 0.6 nozzle",
-			"sub_path": "filament/QIDI PLA Matte Basic @Qidi Q1 Pro 0.6 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA Matte Basic @Qidi Q1 Pro 0.8 nozzle",
-			"sub_path": "filament/QIDI PLA Matte Basic @Qidi Q1 Pro 0.8 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA Matte Basic @Qidi X-Plus 4 0.2 nozzle",
-			"sub_path": "filament/QIDI PLA Matte Basic @Qidi X-Plus 4 0.2 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA Matte Basic @Qidi X-Plus 4 0.4 nozzle",
-			"sub_path": "filament/QIDI PLA Matte Basic @Qidi X-Plus 4 0.4 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA Matte Basic @Qidi X-Plus 4 0.6 nozzle",
-			"sub_path": "filament/QIDI PLA Matte Basic @Qidi X-Plus 4 0.6 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA Matte Basic @Qidi X-Plus 4 0.8 nozzle",
-			"sub_path": "filament/QIDI PLA Matte Basic @Qidi X-Plus 4 0.8 nozzle.json"
+			"name": "QIDI PLA Matte Basic @Qidi X-Plus 4",
+			"sub_path": "filament/QIDI PLA Matte Basic @Qidi X-Plus 4.json"
 		},
 		{
 			"name": "QIDI PLA Rapido 0.2 nozzle",
@@ -7845,180 +5181,52 @@
 			"sub_path": "filament/QIDI PLA Rapido 0.8 nozzle.json"
 		},
 		{
-			"name": "QIDI PLA Rapido @0.6 nozzle",
-			"sub_path": "filament/QIDI PLA Rapido @0.6 nozzle.json"
+			"name": "QIDI PLA Rapido @Qidi Q1 Pro",
+			"sub_path": "filament/QIDI PLA Rapido @Qidi Q1 Pro.json"
 		},
 		{
 			"name": "QIDI PLA Rapido @Qidi Q1 Pro 0.2 nozzle",
 			"sub_path": "filament/QIDI PLA Rapido @Qidi Q1 Pro 0.2 nozzle.json"
 		},
 		{
-			"name": "QIDI PLA Rapido @Qidi Q1 Pro 0.4 nozzle",
-			"sub_path": "filament/QIDI PLA Rapido @Qidi Q1 Pro 0.4 nozzle.json"
+			"name": "QIDI PLA Rapido @Qidi X-Plus 4",
+			"sub_path": "filament/QIDI PLA Rapido @Qidi X-Plus 4.json"
 		},
 		{
-			"name": "QIDI PLA Rapido @Qidi Q1 Pro 0.6 nozzle",
-			"sub_path": "filament/QIDI PLA Rapido @Qidi Q1 Pro 0.6 nozzle.json"
+			"name": "QIDI PLA Rapido Matte @Qidi Q1 Pro",
+			"sub_path": "filament/QIDI PLA Rapido Matte @Qidi Q1 Pro.json"
 		},
 		{
-			"name": "QIDI PLA Rapido @Qidi Q1 Pro 0.8 nozzle",
-			"sub_path": "filament/QIDI PLA Rapido @Qidi Q1 Pro 0.8 nozzle.json"
+			"name": "QIDI PLA Rapido Matte @Qidi X-Plus 4",
+			"sub_path": "filament/QIDI PLA Rapido Matte @Qidi X-Plus 4.json"
 		},
 		{
-			"name": "QIDI PLA Rapido @Qidi X-Plus 4 0.2 nozzle",
-			"sub_path": "filament/QIDI PLA Rapido @Qidi X-Plus 4 0.2 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA Rapido @Qidi X-Plus 4 0.4 nozzle",
-			"sub_path": "filament/QIDI PLA Rapido @Qidi X-Plus 4 0.4 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA Rapido @Qidi X-Plus 4 0.6 nozzle",
-			"sub_path": "filament/QIDI PLA Rapido @Qidi X-Plus 4 0.6 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA Rapido @Qidi X-Plus 4 0.8 nozzle",
-			"sub_path": "filament/QIDI PLA Rapido @Qidi X-Plus 4 0.8 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA Rapido Matte @0.2 nozzle",
-			"sub_path": "filament/QIDI PLA Rapido Matte @0.2 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA Rapido Matte @0.6 nozzle",
-			"sub_path": "filament/QIDI PLA Rapido Matte @0.6 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA Rapido Matte @0.8 nozzle",
-			"sub_path": "filament/QIDI PLA Rapido Matte @0.8 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA Rapido Matte @Qidi Q1 Pro 0.2 nozzle",
-			"sub_path": "filament/QIDI PLA Rapido Matte @Qidi Q1 Pro 0.2 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA Rapido Matte @Qidi Q1 Pro 0.4 nozzle",
-			"sub_path": "filament/QIDI PLA Rapido Matte @Qidi Q1 Pro 0.4 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA Rapido Matte @Qidi Q1 Pro 0.6 nozzle",
-			"sub_path": "filament/QIDI PLA Rapido Matte @Qidi Q1 Pro 0.6 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA Rapido Matte @Qidi Q1 Pro 0.8 nozzle",
-			"sub_path": "filament/QIDI PLA Rapido Matte @Qidi Q1 Pro 0.8 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA Rapido Matte @Qidi X-Plus 4 0.2 nozzle",
-			"sub_path": "filament/QIDI PLA Rapido Matte @Qidi X-Plus 4 0.2 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA Rapido Matte @Qidi X-Plus 4 0.4 nozzle",
-			"sub_path": "filament/QIDI PLA Rapido Matte @Qidi X-Plus 4 0.4 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA Rapido Matte @Qidi X-Plus 4 0.6 nozzle",
-			"sub_path": "filament/QIDI PLA Rapido Matte @Qidi X-Plus 4 0.6 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA Rapido Matte @Qidi X-Plus 4 0.8 nozzle",
-			"sub_path": "filament/QIDI PLA Rapido Matte @Qidi X-Plus 4 0.8 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA Rapido Metal @0.2 nozzle",
-			"sub_path": "filament/QIDI PLA Rapido Metal @0.2 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA Rapido Metal @0.6 nozzle",
-			"sub_path": "filament/QIDI PLA Rapido Metal @0.6 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA Rapido Metal @0.8 nozzle",
-			"sub_path": "filament/QIDI PLA Rapido Metal @0.8 nozzle.json"
+			"name": "QIDI PLA Rapido Metal @Qidi Q1 Pro",
+			"sub_path": "filament/QIDI PLA Rapido Metal @Qidi Q1 Pro.json"
 		},
 		{
 			"name": "QIDI PLA Rapido Metal @Qidi Q1 Pro 0.2 nozzle",
 			"sub_path": "filament/QIDI PLA Rapido Metal @Qidi Q1 Pro 0.2 nozzle.json"
 		},
 		{
-			"name": "QIDI PLA Rapido Metal @Qidi Q1 Pro 0.4 nozzle",
-			"sub_path": "filament/QIDI PLA Rapido Metal @Qidi Q1 Pro 0.4 nozzle.json"
+			"name": "QIDI PLA Rapido Metal @Qidi X-Plus 4",
+			"sub_path": "filament/QIDI PLA Rapido Metal @Qidi X-Plus 4.json"
 		},
 		{
-			"name": "QIDI PLA Rapido Metal @Qidi Q1 Pro 0.6 nozzle",
-			"sub_path": "filament/QIDI PLA Rapido Metal @Qidi Q1 Pro 0.6 nozzle.json"
+			"name": "QIDI PLA Rapido Silk @Qidi Q1 Pro",
+			"sub_path": "filament/QIDI PLA Rapido Silk @Qidi Q1 Pro.json"
 		},
 		{
-			"name": "QIDI PLA Rapido Metal @Qidi Q1 Pro 0.8 nozzle",
-			"sub_path": "filament/QIDI PLA Rapido Metal @Qidi Q1 Pro 0.8 nozzle.json"
+			"name": "QIDI PLA Rapido Silk @Qidi X-Plus 4",
+			"sub_path": "filament/QIDI PLA Rapido Silk @Qidi X-Plus 4.json"
 		},
 		{
-			"name": "QIDI PLA Rapido Metal @Qidi X-Plus 4 0.2 nozzle",
-			"sub_path": "filament/QIDI PLA Rapido Metal @Qidi X-Plus 4 0.2 nozzle.json"
+			"name": "QIDI WOOD Rapido @Qidi Q1 Pro",
+			"sub_path": "filament/QIDI WOOD Rapido @Qidi Q1 Pro.json"
 		},
 		{
-			"name": "QIDI PLA Rapido Metal @Qidi X-Plus 4 0.4 nozzle",
-			"sub_path": "filament/QIDI PLA Rapido Metal @Qidi X-Plus 4 0.4 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA Rapido Metal @Qidi X-Plus 4 0.6 nozzle",
-			"sub_path": "filament/QIDI PLA Rapido Metal @Qidi X-Plus 4 0.6 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA Rapido Metal @Qidi X-Plus 4 0.8 nozzle",
-			"sub_path": "filament/QIDI PLA Rapido Metal @Qidi X-Plus 4 0.8 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA Rapido Silk @0.6 nozzle",
-			"sub_path": "filament/QIDI PLA Rapido Silk @0.6 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA Rapido Silk @Qidi Q1 Pro 0.4 nozzle",
-			"sub_path": "filament/QIDI PLA Rapido Silk @Qidi Q1 Pro 0.4 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA Rapido Silk @Qidi Q1 Pro 0.6 nozzle",
-			"sub_path": "filament/QIDI PLA Rapido Silk @Qidi Q1 Pro 0.6 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA Rapido Silk @Qidi X-Plus 4 0.4 nozzle",
-			"sub_path": "filament/QIDI PLA Rapido Silk @Qidi X-Plus 4 0.4 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA Rapido Silk @Qidi X-Plus 4 0.6 nozzle",
-			"sub_path": "filament/QIDI PLA Rapido Silk @Qidi X-Plus 4 0.6 nozzle.json"
-		},
-		{
-			"name": "QIDI WOOD Rapido @0.6 nozzle",
-			"sub_path": "filament/QIDI WOOD Rapido @0.6 nozzle.json"
-		},
-		{
-			"name": "QIDI WOOD Rapido @0.8 nozzle",
-			"sub_path": "filament/QIDI WOOD Rapido @0.8 nozzle.json"
-		},
-		{
-			"name": "QIDI WOOD Rapido @Qidi Q1 Pro 0.4 nozzle",
-			"sub_path": "filament/QIDI WOOD Rapido @Qidi Q1 Pro 0.4 nozzle.json"
-		},
-		{
-			"name": "QIDI WOOD Rapido @Qidi Q1 Pro 0.6 nozzle",
-			"sub_path": "filament/QIDI WOOD Rapido @Qidi Q1 Pro 0.6 nozzle.json"
-		},
-		{
-			"name": "QIDI WOOD Rapido @Qidi Q1 Pro 0.8 nozzle",
-			"sub_path": "filament/QIDI WOOD Rapido @Qidi Q1 Pro 0.8 nozzle.json"
-		},
-		{
-			"name": "QIDI WOOD Rapido @Qidi X-Plus 4 0.4 nozzle",
-			"sub_path": "filament/QIDI WOOD Rapido @Qidi X-Plus 4 0.4 nozzle.json"
-		},
-		{
-			"name": "QIDI WOOD Rapido @Qidi X-Plus 4 0.6 nozzle",
-			"sub_path": "filament/QIDI WOOD Rapido @Qidi X-Plus 4 0.6 nozzle.json"
-		},
-		{
-			"name": "QIDI WOOD Rapido @Qidi X-Plus 4 0.8 nozzle",
-			"sub_path": "filament/QIDI WOOD Rapido @Qidi X-Plus 4 0.8 nozzle.json"
+			"name": "QIDI WOOD Rapido @Qidi X-Plus 4",
+			"sub_path": "filament/QIDI WOOD Rapido @Qidi X-Plus 4.json"
 		},
 		{
 			"name": "QIDI PLA-CF @0.6 nozzle",
@@ -8029,28 +5237,16 @@
 			"sub_path": "filament/QIDI PLA-CF @0.8 nozzle.json"
 		},
 		{
-			"name": "QIDI PLA-CF @Qidi Q1 Pro 0.4 nozzle",
-			"sub_path": "filament/QIDI PLA-CF @Qidi Q1 Pro 0.4 nozzle.json"
+			"name": "QIDI PLA-CF @Qidi Q1 Pro",
+			"sub_path": "filament/QIDI PLA-CF @Qidi Q1 Pro.json"
 		},
 		{
-			"name": "QIDI PLA-CF @Qidi Q1 Pro 0.6 nozzle",
-			"sub_path": "filament/QIDI PLA-CF @Qidi Q1 Pro 0.6 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA-CF @Qidi Q1 Pro 0.8 nozzle",
-			"sub_path": "filament/QIDI PLA-CF @Qidi Q1 Pro 0.8 nozzle.json"
+			"name": "QIDI PLA-CF @Qidi X-Plus 4",
+			"sub_path": "filament/QIDI PLA-CF @Qidi X-Plus 4.json"
 		},
 		{
 			"name": "QIDI PLA-CF @Qidi X-Plus 4 0.4 nozzle",
 			"sub_path": "filament/QIDI PLA-CF @Qidi X-Plus 4 0.4 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA-CF @Qidi X-Plus 4 0.6 nozzle",
-			"sub_path": "filament/QIDI PLA-CF @Qidi X-Plus 4 0.6 nozzle.json"
-		},
-		{
-			"name": "QIDI PLA-CF @Qidi X-Plus 4 0.8 nozzle",
-			"sub_path": "filament/QIDI PLA-CF @Qidi X-Plus 4 0.8 nozzle.json"
 		},
 		{
 			"name": "Generic TPU 95A @Qidi Q1 Pro 0.8 nozzle",
@@ -8141,20 +5337,8 @@
 			"sub_path": "filament/Qidi TPU 95A-HF @Qidi X-Plus 4 0.8 nozzle.json"
 		},
 		{
-			"name": "Generic PLA High Speed @Qidi X-Plus 4 0.2 nozzle",
-			"sub_path": "filament/Generic PLA High Speed @Qidi X-Plus 4 0.2 nozzle.json"
-		},
-		{
-			"name": "Generic PLA High Speed @Qidi X-Plus 4 0.4 nozzle",
-			"sub_path": "filament/Generic PLA High Speed @Qidi X-Plus 4 0.4 nozzle.json"
-		},
-		{
-			"name": "Generic PLA High Speed @Qidi X-Plus 4 0.6 nozzle",
-			"sub_path": "filament/Generic PLA High Speed @Qidi X-Plus 4 0.6 nozzle.json"
-		},
-		{
-			"name": "Generic PLA High Speed @Qidi X-Plus 4 0.8 nozzle",
-			"sub_path": "filament/Generic PLA High Speed @Qidi X-Plus 4 0.8 nozzle.json"
+			"name": "Generic PLA High Speed @Qidi X-Plus 4",
+			"sub_path": "filament/Generic PLA High Speed @Qidi X-Plus 4.json"
 		}
 	],
 	"machine_list": [

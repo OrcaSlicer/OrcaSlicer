@@ -1,0 +1,31 @@
+{
+	"type": "filament",
+	"name": "QIDI PETG Translucent @Qidi X-Smart 5",
+	"renamed_from": "QIDI PETG Translucent Qidi X-Smart 5 0.4 nozzle;QIDI PETG Translucent @Qidi X-Smart 5 0.2 nozzle;QIDI PETG Translucent Qidi X-Smart 5 0.2 nozzle;QIDI PETG Translucent @Qidi X-Smart 5 0.4 nozzle",
+	"inherits": "QIDI PETG Translucent@X-Smart 5-Series",
+	"from": "system",
+	"setting_id": "oYijBQcROdQ3nKpw",
+	"instantiation": "true",
+	"additional_cooling_fan_speed_unseal": [
+		"0"
+	],
+	"additional_cooling_fan_speed": [
+		"0"
+	],
+	"pressure_advance": [
+		"0.04",
+		"0.048"
+	],
+	"compatible_printers": [
+		"Qidi X-Smart 5 0.2 nozzle",
+		"Qidi X-Smart 5 0.4 nozzle"
+	],
+	"filament_nozzle_variant": [
+		"0.2",
+		"0.4"
+	],
+	"filament_max_volumetric_speed": [
+		"1",
+		"8"
+	]
+}

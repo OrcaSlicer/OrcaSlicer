@@ -1,0 +1,24 @@
+{
+	"type": "filament",
+	"name": "QIDI PETG-GF @Qidi Q2",
+	"renamed_from": "QIDI PETG-GF Qidi Q2 0.4 nozzle;QIDI PETG-GF @Qidi Q2 0.4 nozzle;QIDI PETG-GF @Qidi Q2 0.6 nozzle;QIDI PETG-GF Qidi Q2 0.6 nozzle;QIDI PETG-GF @Qidi Q2 0.8 nozzle;QIDI PETG-GF Qidi Q2 0.8 nozzle",
+	"inherits": "QIDI PETG-GF@Q2-Series",
+	"from": "system",
+	"setting_id": "xAm3whuFEa69OxQI",
+	"instantiation": "true",
+	"compatible_printers": [
+		"Qidi Q2 0.4 nozzle",
+		"Qidi Q2 0.6 nozzle",
+		"Qidi Q2 0.8 nozzle"
+	],
+	"filament_nozzle_variant": [
+		"0.4",
+		"0.6",
+		"0.8"
+	],
+	"pressure_advance": [
+		"0.056",
+		"0.04",
+		"0.04"
+	]
+}

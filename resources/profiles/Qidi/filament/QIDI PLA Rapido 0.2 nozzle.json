@@ -22,5 +22,8 @@
 		"Qidi X-Smart 3 0.2 nozzle",
 		"Qidi X-Plus 3 0.2 nozzle",
 		"Qidi X-Max 3 0.2 nozzle"
+	],
+	"pressure_advance": [
+		"0.031"
 	]
 }

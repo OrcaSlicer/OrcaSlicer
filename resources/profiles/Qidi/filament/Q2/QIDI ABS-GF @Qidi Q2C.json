@@ -1,0 +1,24 @@
+{
+	"type": "filament",
+	"name": "QIDI ABS-GF @Qidi Q2C",
+	"renamed_from": "QIDI ABS-GF Qidi Q2C 0.4 nozzle;QIDI ABS-GF @Qidi Q2C 0.4 nozzle;QIDI ABS-GF @Qidi Q2C 0.6 nozzle;QIDI ABS-GF Qidi Q2C 0.6 nozzle;QIDI ABS-GF @Qidi Q2C 0.8 nozzle;QIDI ABS-GF Qidi Q2C 0.8 nozzle",
+	"inherits": "QIDI ABS-GF@Q2C-Series",
+	"from": "system",
+	"setting_id": "N8huOzEFCA25S4NI",
+	"instantiation": "true",
+	"pressure_advance": [
+		"0.03",
+		"0.01",
+		"0.01"
+	],
+	"compatible_printers": [
+		"Qidi Q2C 0.4 nozzle",
+		"Qidi Q2C 0.6 nozzle",
+		"Qidi Q2C 0.8 nozzle"
+	],
+	"filament_nozzle_variant": [
+		"0.4",
+		"0.6",
+		"0.8"
+	]
+}

@@ -8,7 +8,7 @@
 	"printer_model": "Qidi X-Plus 5",
 	"printer_variant": "0.2",
 	"default_filament_profile": [
-		"QIDI PLA Rapido @Qidi X-Plus 5 0.2 nozzle"
+		"QIDI PLA Rapido @Qidi X-Plus 5"
 	],
 	"default_print_profile": "0.10mm Standard @X-Plus 5 0.2 nozzle",
 	"max_layer_height": [

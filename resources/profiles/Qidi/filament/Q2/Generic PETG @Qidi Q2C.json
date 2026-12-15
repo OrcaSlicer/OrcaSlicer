@@ -1,0 +1,33 @@
+{
+	"type": "filament",
+	"name": "Generic PETG @Qidi Q2C",
+	"renamed_from": "Generic PETG Qidi Q2C 0.4 nozzle;Generic PETG @Qidi Q2C 0.2 nozzle;Generic PETG Qidi Q2C 0.2 nozzle;Generic PETG @Qidi Q2C 0.4 nozzle;Generic PETG @Qidi Q2C 0.6 nozzle;Generic PETG Qidi Q2C 0.6 nozzle;Generic PETG @Qidi Q2C 0.8 nozzle;Generic PETG Qidi Q2C 0.8 nozzle",
+	"inherits": "Generic PETG@Q2C-Series",
+	"from": "system",
+	"setting_id": "YIzSwWURNImjq3Mz",
+	"instantiation": "true",
+	"pressure_advance": [
+		"0.056",
+		"0.056",
+		"0.04",
+		"0.04"
+	],
+	"compatible_printers": [
+		"Qidi Q2C 0.2 nozzle",
+		"Qidi Q2C 0.4 nozzle",
+		"Qidi Q2C 0.6 nozzle",
+		"Qidi Q2C 0.8 nozzle"
+	],
+	"filament_nozzle_variant": [
+		"0.2",
+		"0.4",
+		"0.6",
+		"0.8"
+	],
+	"filament_max_volumetric_speed": [
+		"1",
+		"12",
+		"12",
+		"12"
+	]
+}

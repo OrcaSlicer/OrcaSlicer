@@ -1,0 +1,24 @@
+{
+	"type": "filament",
+	"name": "QIDI ABS Odorless @Qidi Q2C",
+	"renamed_from": "QIDI ABS Odorless Qidi Q2C 0.4 nozzle;QIDI ABS Odorless @Qidi Q2C 0.2 nozzle;QIDI ABS Odorless Qidi Q2C 0.2 nozzle;QIDI ABS Odorless @Qidi Q2C 0.4 nozzle",
+	"inherits": "QIDI ABS Odorless@Q2C-Series",
+	"from": "system",
+	"setting_id": "nNi50C1yDxzWdySe",
+	"instantiation": "true",
+	"pressure_advance": [
+		"0.03"
+	],
+	"compatible_printers": [
+		"Qidi Q2C 0.2 nozzle",
+		"Qidi Q2C 0.4 nozzle"
+	],
+	"filament_nozzle_variant": [
+		"0.2",
+		"0.4"
+	],
+	"filament_max_volumetric_speed": [
+		"2",
+		"22"
+	]
+}

@@ -1,6 +1,7 @@
 {
 	"type": "filament",
 	"name": "QIDI PETG Basic",
+	"renamed_from": "QIDI PETG Basic @0.2 nozzle;QIDI PETG Basic 0.2 nozzle;QIDI PETG Basic @0.6 nozzle;QIDI PETG Basic 0.6 nozzle;QIDI PETG Basic @0.8 nozzle;QIDI PETG Basic 0.8 nozzle",
 	"inherits": "fdm_filament_pet",
 	"from": "system",
 	"setting_id": "7uiFWB9SSJvhXKt0",
@@ -40,6 +41,9 @@
 		"0.95"
 	],
 	"filament_max_volumetric_speed": [
+		"1",
+		"15",
+		"15",
 		"15"
 	],
 	"nozzle_temperature_initial_layer": [
@@ -55,11 +59,26 @@
 		"1.24"
 	],
 	"compatible_printers": [
+		"Qidi X-Smart 3 0.2 nozzle",
+		"Qidi X-Plus 3 0.2 nozzle",
+		"Qidi X-Max 3 0.2 nozzle",
 		"Qidi X-Plus 0.4 nozzle",
 		"Qidi X-Max 0.4 nozzle",
 		"Qidi X-CF Pro 0.4 nozzle",
 		"Qidi X-Smart 3 0.4 nozzle",
 		"Qidi X-Plus 3 0.4 nozzle",
-		"Qidi X-Max 3 0.4 nozzle"
+		"Qidi X-Max 3 0.4 nozzle",
+		"Qidi X-Smart 3 0.6 nozzle",
+		"Qidi X-Plus 3 0.6 nozzle",
+		"Qidi X-Max 3 0.6 nozzle",
+		"Qidi X-Smart 3 0.8 nozzle",
+		"Qidi X-Plus 3 0.8 nozzle",
+		"Qidi X-Max 3 0.8 nozzle"
+	],
+	"filament_nozzle_variant": [
+		"0.2",
+		"0.4",
+		"0.6",
+		"0.8"
 	]
 }

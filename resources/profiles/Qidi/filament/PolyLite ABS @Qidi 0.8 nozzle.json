@@ -19,5 +19,8 @@
 		"Qidi X-Smart 3 0.8 nozzle",
 		"Qidi X-Plus 3 0.8 nozzle",
 		"Qidi X-Max 3 0.8 nozzle"
+	],
+	"filament_max_volumetric_speed": [
+		"17"
 	]
 }
