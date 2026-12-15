@@ -409,7 +409,7 @@ TEST_CASE("Rack hotend heating and cooling stay outside filament changes", "[GCo
     if (pva)
         config.set_deserialize_strict("filament_type", "PLA;PVA");
     Print print;
-    print.is_BBL_printer() = true;
+    print.set_machine(Machine::from_bambu_flag(true));
     Model model;
     const std::vector<std::vector<ConfigBase::SetDeserializeItem>> overrides{{{ "extruder", 1 }}, {{ "extruder", 2 }}};
     Test::init_print({Test::cube(20), Test::cube(20)}, print, model, config, &overrides);
