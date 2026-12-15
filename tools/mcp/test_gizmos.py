@@ -864,7 +864,7 @@ class GizmosTest:
         self.run("object_select", objects=[0])
         self.camera("iso")
 
-        def state(label, parts, lo, hi):
+        def state(label, parts, lo, hi, tolerance=0.001):
             objs = self.scene()
             if not objs:
                 self.t.check(f"{label}: the object", False, "no object")
@@ -878,7 +878,7 @@ class GizmosTest:
                         self.t.check(f"{label}: part {i}'s name ends with {name!r}", p["name"].endswith(name),
                                      p["name"])
             box = objs[0]["bbox"]
-            self.t.near(f"{label}: the object's bbox", box["min"] + box["max"], lo + hi, 0.001)
+            self.t.near(f"{label}: the object's bbox", box["min"] + box["max"], lo + hi, tolerance)
 
         after0 = ([("part", 8000, None), ("part", 1000, None)], [90, 90, 0], [115, 115, 25])
         state(f"{s} 0", *after0)
@@ -891,13 +891,62 @@ class GizmosTest:
         self.click({"object": 0, "part": 1, "spot": "top"})
         self.press({"imgui_name": "btn"})
         self.idle()
-        after2 = ([("part", 8875, " - union")], [87.5, 87.5, -2.5], [112.5, 112.5, 22.5])
-        state(f"{s} 2: the union lands 2.5 mm off", *after2)
+        # mcut nudges the tool by up to 1e-4 of its size when the parts are not in general position, as these two are
+        after2 = ([("part", 8875, " - union")], [90, 90, 0], [115, 115, 25], 0.01)
+        state(f"{s} 2: the union stays where the parts are", *after2)
         self.t.equal(f"{s} 2: with one part left the gizmo closes", self.gizmo(), None)
         self.undo()
         state(f"{s} 3", *after0)
         self.redo()
         state(f"{s} 4", *after2)
+
+        # A result left off the bed: the intersection keeps its tool, and both are 15 mm up
+        self.start(f"{s} 5")
+        self.cube([100, 100])
+        self.run("part_add", object=0, type="part", shape="cube", size=[10, 10, 10], position=[110, 110, 20])
+        self.run("object_select", objects=[0])
+        self.camera("iso")
+        state(f"{s} 5", *after0)
+        self.open(f"{s} 6", "MeshBoolean")
+        self.press({"imgui": "Intersection", "index": 0})
+        self.press({"imgui_name": "select_source_volume"})
+        self.click({"object": 0, "part": 0, "spot": "front"})
+        self.press({"imgui_name": "select_tool_volume"})
+        self.click({"object": 0, "part": 1, "spot": "top"})
+        self.press({"imgui_name": "btn"})
+        self.idle()
+        after6 = ([("part", 125, " - intersection"), ("part", 1000, None)], [105, 105, 0], [115, 115, 10], 0.01)
+        state(f"{s} 6: the object is put back on the bed", *after6)
+        self.t.equal(f"{s} 6: with two parts left the gizmo stays open", self.gizmo(),
+                     {"name": "MeshBoolean", "canvas": "3d"})
+        self.undo()
+        state(f"{s} 7", *after0)
+        self.redo()
+        state(f"{s} 8", *after6)
+
+        # An object sunk 5 mm stays sunk while its result still reaches into the bed, and is put on the bed otherwise
+        def sunk(row, operation):
+            self.start(f"{s} {row}")
+            self.cube([100, 100])
+            self.run("part_add", object=0, type="part", shape="cube", size=[10, 10, 10], position=[110, 110, 20])
+            self.run("object_transform", object=0, translate=[0, 0, -5], drop_to_bed=False)
+            self.run("object_select", objects=[0])
+            self.camera("iso")
+            state(f"{s} {row}", [("part", 8000, None), ("part", 1000, None)], [90, 90, -5], [115, 115, 20])
+            self.open(f"{s} {row + 1}", "MeshBoolean")
+            self.press({"imgui": operation, "index": 0})
+            self.press({"imgui_name": "select_source_volume"})
+            self.click({"object": 0, "part": 0, "spot": "front"})
+            self.press({"imgui_name": "select_tool_volume"})
+            self.click({"object": 0, "part": 1, "spot": "top"})
+            self.press({"imgui_name": "btn"})
+            self.idle()
+
+        sunk(9, "Union")
+        state(f"{s} 10: the union stays sunk", [("part", 8875, " - union")], [90, 90, -5], [115, 115, 20], 0.01)
+        self.t.equal(f"{s} 10: with one part left the gizmo closes", self.gizmo(), None)
+        sunk(11, "Intersection")
+        state(f"{s} 12: with nothing left in the bed the object is put on it", *after6)
 
     def brim_ears(self):
         s = "brim ears"

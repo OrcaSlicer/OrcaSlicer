@@ -1565,6 +1565,19 @@ ModelVolume* ModelObject::add_volume(const ModelVolume &other, TriangleMesh &&me
     return v;
 }
 
+ModelVolume* ModelObject::add_volume_from_object_mesh(const ModelVolume &source, TriangleMesh &&mesh)
+{
+    // add_volume() centers the mesh on its bounding box and moves that shift into the offset of the volume, so the volume
+    // already sits where the mesh is. The rotation, scale and mirror of source are baked into the mesh, and its offset is
+    // not the center of the new mesh in general, so nothing of the transformation of source may be copied over.
+    ModelVolume* v = this->add_volume(std::move(mesh));
+    v->set_new_unique_id();
+    v->config.apply(source.config);
+    v->set_type(source.type());
+    v->set_material_id(source.material_id());
+    return v;
+}
+
 ModelVolume* ModelObject::add_volume_with_shared_mesh(const ModelVolume &other, ModelVolumeType type /*= ModelVolumeType::INVALID*/)
 {
     imported_parts_hidden = false;

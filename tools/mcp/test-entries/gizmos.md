@@ -84,9 +84,9 @@ followed by `gizmo()` none. The rows below do not repeat this. A `widget_set_val
 shows it, is checked too, never instead of the read-back. A step that starts a job in the background says "then
 idle": it is followed by `app_wait {for: "idle"}`, which also waits for a gizmo working in the background, before
 its read-back, and that wait must be met within 45 s. Those are the Text icon that creates a text part, every edit in
-the Text panel, `object_add_svg`, `svg_change`, a texture stroke, Simplify's ratio and Apply, Mesh Boolean's Union, the
-cut and the variable layer height panel's Adaptive. Simplify's first ratio is the one such step without a wait, on
-purpose.
+the Text panel, `object_add_svg`, `svg_change`, a texture stroke, Simplify's ratio and Apply, Mesh Boolean's Union and
+Intersection, the cut and the variable layer height panel's Adaptive. Simplify's first ratio is the one such step
+without a wait, on purpose.
 
 **Scenario: prompts a rule answers**
 
@@ -304,9 +304,17 @@ the camera at `iso` and fitted to it.
 |---|---|---|---|
 | 0 | start | part 0 `mesh_volume` 8000 · part 1 1000, both type part | the object's `bbox` is x 90–115, y 90–115, z 0–25 |
 | 1 | Mesh Boolean opened, `{imgui: "Union", index: 0}` clicked | as after 0 | |
-| 2 | `select_source_volume`, a click at `{object: 0, part: 0, spot: "front"}`, `select_tool_volume`, a click at `{object: 0, part: 1, spot: "top"}`, then `{imgui_name: "btn"}`, then idle | one part, type part, its name ending ` - union`, `mesh_volume` 8875 to 1 | the object's `bbox` is x 87.5–112.5, y 87.5–112.5, z -2.5–22.5: the union lands 2.5 mm off along each axis, its bounding-box centre where part 0's centre was, and nothing drops it back onto the bed; `gizmo()` none: with one part left the gizmo can no longer be open (`GLGizmoMeshBoolean::on_is_activable` asks for two), and the manager closes it (`GLGizmosManager::refresh_on_off_state`) |
+| 2 | `select_source_volume`, a click at `{object: 0, part: 0, spot: "front"}`, `select_tool_volume`, a click at `{object: 0, part: 1, spot: "top"}`, then `{imgui_name: "btn"}`, then idle | one part, type part, its name ending ` - union`, `mesh_volume` 8875 to 1 | the object's `bbox` is as after 0, to 0.01: the union stays where the parts are, and mcut nudges the tool by up to 1e-4 of its size when the parts are not in general position, as these two are, here by about 0.001 mm in z; `gizmo()` none: with one part left the gizmo can no longer be open (`GLGizmoMeshBoolean::on_is_activable` asks for two), and the manager closes it (`GLGizmosManager::refresh_on_off_state`) |
 | 3 | `undo` | as after 0 | the `bbox` as after 0 |
 | 4 | `redo` | as after 2 | |
+| 5 | a new project, then the same cube and part again, selected, the camera at `iso` | as after 0 | the `bbox` as after 0 |
+| 6 | Mesh Boolean opened, `{imgui: "Intersection", index: 0}` clicked, "Delete input" left off, the source and the tool picked as in 2, then `{imgui_name: "btn"}`, then idle | part 0 type part, its name ending ` - intersection`, `mesh_volume` 125 to 1 · part 1 the tool as it was, 1000 | the object's `bbox` is x 105–115, y 105–115, z 0–10, to 0.01: the intersection and its tool are left 15 mm above the bed, and the object is put back on it, since it was not sinking before (`ensure_on_bed` in `GLGizmoMeshBoolean::generate_new_volume`); `gizmo()` MeshBoolean: two parts are left, so it stays open |
+| 7 | `undo` | as after 0 | the `bbox` as after 0 |
+| 8 | `redo` | as after 6 | |
+| 9 | a new project, the same cube and part, then `object_transform {object: 0, translate: [0, 0, -5], drop_to_bed: false}`, selected, the camera at `iso` | as after 0 | the object's `bbox` is x 90–115, y 90–115, z -5–20: it is sunk 5 mm into the bed |
+| 10 | Mesh Boolean opened, `{imgui: "Union", index: 0}` clicked, the source and the tool picked as in 2, then `{imgui_name: "btn"}`, then idle | as after 2 | the `bbox` as after 9, to 0.01: the object was sinking and still is, so it is not moved; `gizmo()` none |
+| 11 | as 9 | as after 0 | the `bbox` as after 9 |
+| 12 | as 6: an Intersection with "Delete input" left off | as after 6 | the `bbox` as after 6: the intersection and its tool are left 10 mm above the bed, so the object is no longer sinking, and it is put on the bed |
 
 **Scenario: brim ears**
 
@@ -552,13 +560,6 @@ negative text and the SVG parts there stand for the text part, the negative text
 | 10 | `object_select {parts: [[0, 3]]}`, A's negative part alone, then `object_add_svg {type: "modifier", path: star.svg}` | as after 4 · modifier star.svg | two objects: the SVG is A's. As a person does it: a part's menu offers no text or SVG, and a right click on A's row, whose menu offers them by type, selects A whole first; Add Modifier>Text there makes a modifier of A. So `type` alone selects the selected object whole first, as a call that names it does. (The action without `type`, the Speed Dial's, makes a new object here, since a text or SVG lands on a selected solid part, `find_closest()` in `EmbossJob.cpp`.) `gizmo()` SVG |
 
 **To settle in review:**
-- Mesh Boolean moves its result (step 2 of its scenario): a bug in the app's own code, which is on `main`, left as
-  it is and a bug for a fix of its own. `GLGizmoMeshBoolean::generate_new_volume` builds the union in the object's
-  frame (both parts' meshes transformed by their part matrices) and adds it with `ModelObject::add_volume`, which
-  centres the mesh on its bounding box and sets the part's offset to that centre, so the union is still in place; it
-  then sets the new part's offset to the source part's (`GLGizmoMeshBoolean.cpp:504`), dropping that shift, and the
-  `ensure_on_bed` call after it is commented out. Step 2 expects where the union lands today: moved by (-2.5, -2.5,
-  -2.5) mm, from x, y and z 90–115, 90–115 and 0–25 to 87.5–112.5, 87.5–112.5 and -2.5–22.5.
 - Undo and redo lose a text part's font face name: a bug in the app's own code, on `main`, left as it is.
   `FontProp::save` and `load` (`TextConfiguration.hpp`), which undo and redo serialize the style through, leave out
   `face_name`, so after an undo `object_list`'s `text.font` gives the style's font descriptor (`style.path`, such as
@@ -622,8 +623,8 @@ negative text and the SVG parts there stand for the text part, the negative text
   at an angle.
 - Cut: dowel and snap connectors, cutting by groove or contour, flipping or placing the halves, keeping one half,
   and the connector's size and depth, and so the lower half's height, which its connector part raises above the cut.
-- Simplify by error, Mesh Boolean's difference and intersection and their Delete input option, and deleting or
-  resizing brim ears in the gizmo.
+- Simplify by error, Mesh Boolean's difference, its Delete input option turned on, and deleting or resizing brim
+  ears in the gizmo.
 - That Simplify is still working out its result when row 2 of its scenario closes it: the app decides when the
   calculation ends, and no tool reports it but `app_wait {for: "idle"}`, which waits for it to end. The row's checks
   hold whether it has ended or not.
