@@ -43,7 +43,7 @@ static bool parse_input(const ::TextInput* input, double& value)
     return str.ToDouble(&value) && std::isfinite(value);
 }
 
-PrimitiveSizeDialog::PrimitiveSizeDialog(wxWindow* parent, const wxString& title, const std::vector<Field>& fields)
+PrimitiveSizeDialog::PrimitiveSizeDialog(wxWindow* parent, const wxString& title, const std::vector<Field>& fields, bool options)
     : DPIDialog(parent ? parent : static_cast<wxWindow*>(wxGetApp().mainframe), wxID_ANY, title, wxDefaultPosition, wxDefaultSize,
                 wxCAPTION | wxCLOSE_BOX)
 {
@@ -76,12 +76,14 @@ PrimitiveSizeDialog::PrimitiveSizeDialog(wxWindow* parent, const wxString& title
     auto sizer = new wxBoxSizer(wxVERTICAL);
     sizer->Add(grid, 1, wxEXPAND | wxALL, FromDIP(10));
 
-    if (fields.size() > 1)
+    if (options && fields.size() > 1)
         m_uniform_scale = add_checkbox(sizer, _L("Uniform scale"), _L("Changing one dimension changes the others in proportion."));
-    m_save_default = add_checkbox(sizer, _L("Save these settings as default"),
-                                  _L("If enabled, these dimensions are used for this shape from now on, also when this dialog is not shown."));
-    m_dont_show    = add_checkbox(sizer, _L("Don't show again"),
-                                  _L("If enabled, shapes are added at their default size without asking. The dialog can be turned back on in Preferences."));
+    if (options) {
+        m_save_default = add_checkbox(sizer, _L("Save these settings as default"),
+                                      _L("If enabled, these dimensions are used for this shape from now on, also when this dialog is not shown."));
+        m_dont_show    = add_checkbox(sizer, _L("Don't show again"),
+                                      _L("If enabled, shapes are added at their default size without asking. The dialog can be turned back on in Preferences."));
+    }
 
     auto dlg_btns = new DialogButtons(this, {"OK", "Cancel"});
     dlg_btns->GetOK()->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) {
@@ -99,9 +101,9 @@ PrimitiveSizeDialog::PrimitiveSizeDialog(wxWindow* parent, const wxString& title
     }
 }
 
-bool PrimitiveSizeDialog::save_as_default() const { return m_save_default->GetValue(); }
+bool PrimitiveSizeDialog::save_as_default() const { return m_save_default && m_save_default->GetValue(); }
 
-bool PrimitiveSizeDialog::dont_show_again() const { return m_dont_show->GetValue(); }
+bool PrimitiveSizeDialog::dont_show_again() const { return m_dont_show && m_dont_show->GetValue(); }
 
 LabeledCheckBox* PrimitiveSizeDialog::add_checkbox(wxSizer* sizer, const wxString& label, const wxString& tooltip)
 {
@@ -153,10 +155,9 @@ void PrimitiveSizeDialog::on_dpi_changed(const wxRect& suggested_rect)
         input->SetMinSize(FromDIP(wxSize(input_width, -1)));
         input->Rescale();
     }
-    if (m_uniform_scale)
-        m_uniform_scale->Rescale();
-    m_save_default->Rescale();
-    m_dont_show->Rescale();
+    for (LabeledCheckBox* checkbox : {m_uniform_scale, m_save_default, m_dont_show})
+        if (checkbox)
+            checkbox->Rescale();
     GetSizer()->SetSizeHints(this);
     Refresh();
 }
