@@ -1,10 +1,18 @@
+#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 
 #include <chrono>
 #include <cmath>
+#include <cstddef>
+#include <utility>
 
 #include "libslic3r/ClipperUtils.hpp"
+#include "libslic3r/ExPolygon.hpp"
 #include "libslic3r/ExtraBridgeLayer.hpp"
+#include "libslic3r/Point.hpp"
+#include "libslic3r/Polygon.hpp"
+#include "libslic3r/Surface.hpp"
+#include "libslic3r/libslic3r.h"
 
 using namespace Slic3r;
 
@@ -47,7 +55,7 @@ Polygon hexagon(double cx, double cy, double radius)
 {
     Polygon out;
     for (int k = 0; k < 6; ++k) {
-        const double a = M_PI / 3. * k;
+        const double a = PI / 3. * k;
         out.points.emplace_back(scaled(cx + radius * std::cos(a)), scaled(cy + radius * std::sin(a)));
     }
     return out;

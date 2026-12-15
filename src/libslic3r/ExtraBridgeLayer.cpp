@@ -1,8 +1,15 @@
 #include "ExtraBridgeLayer.hpp"
 
+#include <cstddef>
+#include <utility>
+#include <vector>
+
 #include "BoundingBox.hpp"
 #include "ClipperUtils.hpp"
 #include "ExPolygon.hpp"
+#include "Polygon.hpp"
+#include "Surface.hpp"
+#include "libslic3r.h"
 
 namespace Slic3r {
 
