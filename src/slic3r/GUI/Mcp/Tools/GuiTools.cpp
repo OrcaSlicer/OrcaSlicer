@@ -1286,13 +1286,26 @@ void register_gui_tools(CommandCatalog& catalog)
             if (is_web_target(args["target"]))
                 return web_input(runtime, ctx, args);
             refuse_web_view(runtime, ctx, args["target"]);
-            json locator;
-            json out = ctx.run_ui([&] {
+            json        locator;
+            std::string label;
+            json        out = ctx.run_ui([&] {
                 UiTarget t = runtime.inspector().resolve(args["target"]);
                 locator    = runtime.inspector().locator_for(t);
+                label      = t.imgui_label;
                 guard_target(runtime, target_window(t));
                 return runtime.inspector().input(t, args["value"], arg_bool(args, "submit", true));
             });
+            if (out.contains("awaiting")) {
+                const bool want = out["awaiting"].get<bool>();
+                poll_ui(
+                    ctx,
+                    [&]() -> json {
+                        return runtime.inspector().imgui_checked(runtime.inspector().resolve(args["target"])) == want ? json(want) :
+                                                                                                                         json();
+                    },
+                    std::chrono::seconds(2), "\"" + label + "\" to turn " + (want ? "on" : "off"));
+                out = {{"checked", want}};
+            }
             journal_with_locator(ctx, args, locator);
             settle(ctx);
             return ToolResult::ok(out);
