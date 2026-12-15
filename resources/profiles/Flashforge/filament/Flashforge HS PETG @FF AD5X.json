@@ -1,6 +1,7 @@
 {
 	"type": "filament",
 	"name": "Flashforge HS PETG @FF AD5X",
+	"renamed_from": "Flashforge HS PETG FF AD5X;Flashforge HS PETG @FF AD5X 0.25 nozzle;Flashforge HS PETG FF AD5X 0.25 nozzle",
 	"inherits": "Generic PETG @Flashforge",
 	"from": "system",
 	"setting_id": "o4B1kAToVny7jw0M",
@@ -34,6 +35,7 @@
 		"75"
 	],
 	"compatible_printers": [
+		"Flashforge AD5X 0.25 nozzle",
 		"Flashforge AD5X 0.4 nozzle"
 	],
 	"nozzle_temperature": [
@@ -56,5 +58,13 @@
 	],
 	"textured_plate_temp_initial_layer": [
 		"75"
+	],
+	"filament_nozzle_variant": [
+		"0.25",
+		"0.4"
+	],
+	"filament_max_volumetric_speed": [
+		"8",
+		"12"
 	]
 }
