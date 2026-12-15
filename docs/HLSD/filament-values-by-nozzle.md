@@ -123,9 +123,10 @@ other diameters than the edited one, so its values are read again at the edited 
 before they are compared (`TabFilament::update_custom_dirty()`) or reverted to (the two option groups'
 `m_get_initial_config` and `m_get_sys_config`).
 
-Adding the first diameter also adds the edited printer's, and both take each variant's value; a later diameter takes
-the value the variant gives it. Removing a diameter keeps the values at the others, and removing the last leaves its
-values for every nozzle.
+The add button offers the diameters of the selected printer's profiles, its own and those of the other presets of its
+`printer_model`, and a custom one typed into a dialog. Adding the first diameter also adds the edited printer's, and
+both take each variant's value; a later diameter takes the value the variant gives it. Removing a diameter keeps the
+values at the others, and removing the last leaves its values for every nozzle.
 
 The row and the fields carry the nozzle diameter icon (`nozzle_diameter.svg`, set by `Line::per_nozzle_diameter`).
 It takes the place of the per-extruder icon, which marks the other variant settings: the left margin holds one icon,
