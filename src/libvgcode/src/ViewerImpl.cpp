@@ -18,6 +18,7 @@
 #include <cfloat>
 #include <iterator>
 #include <map>
+#include <memory>
 #include <assert.h>
 #include <optional>
 #include <stdexcept>
@@ -980,10 +981,10 @@ void ViewerImpl::reset()
     m_used_extruders.clear();
     m_total_time = { 0.0f, 0.0f };
     m_travels_time = { 0.0f, 0.0f };
-    // swap rather than clear: these are sized by the print, and a reset means the memory
-    // should go back, not sit reserved until the next load
-    std::vector<PathVertex>().swap(m_vertices);
-    std::vector<ColorWithAlpha>().swap(m_vertices_colors);
+    // swap rather than assign: these are sized by the print, and a reset means the memory
+    // should go back, not sit reserved until the next load (while any snapshot readers keep theirs)
+    m_vertices = std::make_shared<std::vector<PathVertex>>();
+    m_vertices_colors = std::make_shared<std::vector<ColorWithAlpha>>();
     m_has_translucent_colors = false;
     m_enabled_translucent_segments_count = 0;
     m_extrusions_box = { Vec3{ 0.0f, 0.0f, 0.0f }, Vec3{ 0.0f, 0.0f, 0.0f } };
@@ -1137,16 +1138,17 @@ void ViewerImpl::load(GCodeInputData&& gcode_data)
 
     reset();
 
-    m_vertices = std::move(gcode_data.vertices);
+    m_vertices = std::make_shared<std::vector<PathVertex>>(std::move(gcode_data.vertices));
     m_tool_colors = std::move(gcode_data.tools_colors);
     m_color_print_colors = std::move(gcode_data.color_print_colors);
-    m_vertices_colors.resize(m_vertices.size());
+    std::vector<PathVertex>& verts = *m_vertices;
+    m_vertices_colors = std::make_shared<std::vector<ColorWithAlpha>>(verts.size());
 
     m_settings.spiral_vase_mode = gcode_data.spiral_vase_mode;
 
     m_extrusions_box = get_bounding_box({ EMoveType::Extrude });
-    for (size_t i = 0; i < m_vertices.size(); ++i) {
-        const PathVertex& v = m_vertices[i];
+    for (size_t i = 0; i < verts.size(); ++i) {
+        const PathVertex& v = verts[i];
 
         m_layers.update(v, static_cast<uint32_t>(i));
 
@@ -1183,30 +1185,30 @@ void ViewerImpl::load(GCodeInputData&& gcode_data)
                 v.role != EGCodeExtrusionRole::Custom &&
                 v.role != EGCodeExtrusionRole::Brim &&
                 v.role != EGCodeExtrusionRole::SupportTransition) {
-                m_cog_marker.update(0.5f * (v.position + m_vertices[i - 1].position), v.weight);
+                m_cog_marker.update(0.5f * (v.position + verts[i - 1].position), v.weight);
             }
 #endif // VGCODE_ENABLE_COG_AND_TOOL_MARKERS
         }
     }
 
     // Populate layer_duration for each vertex from the accumulated layer times
-    for (PathVertex& v : m_vertices) {
+    for (PathVertex& v : verts) {
         v.layer_duration = m_layers.get_layer_time(m_settings.time_mode, static_cast<size_t>(v.layer_id));
     }
 
     // Index of the first vertex of each layer, walked back to front so that a layer with no
     // vertex of its own inherits the next layer's index and the array stays non-decreasing.
     if (!m_layers.empty()) {
-        const uint32_t vertices_count = static_cast<uint32_t>(m_vertices.size());
+        const uint32_t vertices_count = static_cast<uint32_t>(verts.size());
         m_layer_first_vertex.assign(m_layers.count(), vertices_count);
         for (uint32_t i = vertices_count; i > 0; --i) {
-            const uint32_t layer_id = m_vertices[i - 1].layer_id;
+            const uint32_t layer_id = verts[i - 1].layer_id;
             if (layer_id < m_layer_first_vertex.size())
                 m_layer_first_vertex[layer_id] = i - 1;
         }
         for (size_t i = m_layer_first_vertex.size() - 1; i > 0; --i)
             m_layer_first_vertex[i - 1] = std::min(m_layer_first_vertex[i - 1], m_layer_first_vertex[i]);
-        m_layers_in_vertex_order = std::is_sorted(m_vertices.begin(), m_vertices.end(),
+        m_layers_in_vertex_order = std::is_sorted(verts.begin(), verts.end(),
             [](const PathVertex& a, const PathVertex& b) { return a.layer_id < b.layer_id; });
 
         // the running time at each layer's first vertex, summed in vertex order so that
@@ -1215,14 +1217,14 @@ void ViewerImpl::load(GCodeInputData&& gcode_data)
         for (std::vector<float>& times : m_layer_start_times)
             times.assign(m_layer_first_vertex.size(), 0.0f);
         size_t layer = 0;
-        for (size_t i = 0; i <= m_vertices.size(); ++i) {
+        for (size_t i = 0; i <= verts.size(); ++i) {
             for (; layer < m_layer_first_vertex.size() && m_layer_first_vertex[layer] == i; ++layer) {
                 for (size_t j = 0; j < TIME_MODES_COUNT; ++j)
                     m_layer_start_times[j][layer] = running[j];
             }
-            if (i < m_vertices.size()) {
+            if (i < verts.size()) {
                 for (size_t j = 0; j < TIME_MODES_COUNT; ++j)
-                    running[j] += m_vertices[i].times[j];
+                    running[j] += verts[i].times[j];
             }
         }
     }
@@ -1236,7 +1238,7 @@ void ViewerImpl::load(GCodeInputData&& gcode_data)
     m_options.shrink_to_fit();
 
     // reset segments visibility bitset
-    m_valid_lines_bitset = BitSet<>(m_vertices.size());
+    m_valid_lines_bitset = BitSet<>(verts.size());
     m_valid_lines_bitset.setAll();
 
     if (m_settings.time_mode != ETimeMode::Normal && m_total_time[static_cast<size_t>(m_settings.time_mode)] == 0.0f)
@@ -1246,9 +1248,9 @@ void ViewerImpl::load(GCodeInputData&& gcode_data)
     // the last component is a dummy float to comply with GL_RGBA32F format
     std::vector<Vec4> positions;
     std::vector<Vec4> heights_widths_angles;
-    positions.reserve(m_vertices.size());
-    heights_widths_angles.reserve(m_vertices.size());
-    extract_pos_and_or_hwa(m_vertices, m_travels_radius, m_wipes_radius, m_valid_lines_bitset, &positions, &heights_widths_angles, true);
+    positions.reserve(verts.size());
+    heights_widths_angles.reserve(verts.size());
+    extract_pos_and_or_hwa(verts, m_travels_radius, m_wipes_radius, m_valid_lines_bitset, &positions, &heights_widths_angles, true);
 
     if (!positions.empty()) {
 #ifdef ENABLE_OPENGL_ES
@@ -1320,7 +1322,8 @@ void ViewerImpl::load(GCodeInputData&& gcode_data)
 
 void ViewerImpl::update_enabled_entities()
 {
-    if (m_vertices.empty())
+    const auto& verts = *m_vertices;
+    if (verts.empty())
         return;
 
     std::vector<uint32_t> enabled_segments;
@@ -1346,7 +1349,7 @@ void ViewerImpl::update_enabled_entities()
         range[0] = m_view_range.get_full()[0];
 
     // to show the options at the current tool marker position we need to extend the range by one extra step
-    if (m_vertices[range[1]].is_option() && range[1] < static_cast<uint32_t>(m_vertices.size()) - 1)
+    if (verts[range[1]].is_option() && range[1] < static_cast<uint32_t>(verts.size()) - 1)
         ++range[1];
 
     if (m_settings.spiral_vase_mode) {
@@ -1357,7 +1360,7 @@ void ViewerImpl::update_enabled_entities()
     }
 
     for (size_t i = range[0]; i < range[1]; ++i) {
-        const PathVertex& v = m_vertices[i];
+        const PathVertex& v = verts[i];
 
         if (!m_valid_lines_bitset[i] && !v.is_option())
             continue;
@@ -1398,14 +1401,15 @@ void ViewerImpl::update_enabled_entities()
     // ORCA: so that each pass of render() draws only its own segments, in print order
     m_enabled_translucent_segments_count = 0;
 #ifdef ENABLE_OPENGL_ES
-    m_texture_data.set_enabled_segments(enabled_segments, m_vertices_colors, m_has_translucent_colors);
+    m_texture_data.set_enabled_segments(enabled_segments, *m_vertices_colors, m_has_translucent_colors);
     for (size_t i = 0; i < m_texture_data.get_count(); ++i)
         m_enabled_translucent_segments_count += m_texture_data.get_enabled_translucent_segments_count(i);
     m_texture_data.set_enabled_options(enabled_options);
 #else
     m_enabled_segments_reduced_translucent_count = 0;
     if (m_has_translucent_colors) {
-        const auto is_opaque = [this](uint32_t id) { return m_vertices_colors[id][3] == 255; };
+        const auto& vcols = *m_vertices_colors;
+        const auto is_opaque = [&vcols](uint32_t id) { return vcols[id][3] == 255; };
         const auto translucent_begin = std::stable_partition(enabled_segments.begin(), enabled_segments.end(), is_opaque);
         m_enabled_translucent_segments_count = static_cast<size_t>(std::distance(translucent_begin, enabled_segments.end()));
         if (build_reduced) {
@@ -1468,16 +1472,17 @@ void ViewerImpl::update_colors_texture()
 
     // ORCA: the colors of the vertices alone; the layers greyed or dimmed around the one the sliders
     // show are left to the shaders, see set_layer_colors(), so that a slider step uploads nothing.
+    const auto& vcols = *m_vertices_colors;
     #ifdef ENABLE_OPENGL_ES
-        if (!m_vertices_colors.empty())
+        if (!vcols.empty())
             // update gpu buffer for colors
-            m_texture_data.set_colors(m_vertices_colors);
+            m_texture_data.set_colors(vcols);
     #else
-        m_colors_tex_size = m_vertices_colors.size() * sizeof(ColorWithAlpha);
+        m_colors_tex_size = vcols.size() * sizeof(ColorWithAlpha);
 
         // update gpu buffer for colors
         glsafe(glBindBuffer(GL_TEXTURE_BUFFER, m_colors_buf_id));
-        glsafe(glBufferData(GL_TEXTURE_BUFFER, m_colors_tex_size, m_vertices_colors.data(), GL_STATIC_DRAW));
+        glsafe(glBufferData(GL_TEXTURE_BUFFER, m_colors_tex_size, vcols.data(), GL_STATIC_DRAW));
         glsafe(glBindBuffer(GL_TEXTURE_BUFFER, 0));
     #endif // ENABLE_OPENGL_ES
 }
@@ -1490,7 +1495,7 @@ void ViewerImpl::LayerColorsUniforms::init(unsigned int shader_id)
     kept_vertex      = glGetUniformLocation(shader_id, "kept_vertex");
 }
 
-void ViewerImpl::set_layer_colors(const LayerColorsUniforms& uni) const
+LayerShading ViewerImpl::get_layer_shading() const
 {
     const size_t top_layer_id = m_settings.top_layer_only_view_range ? m_layers.get_view_range()[1] : 0;
     const bool color_top_layer_only = m_view_range.get_full()[1] != m_view_range.get_visible()[1];
@@ -1512,11 +1517,22 @@ void ViewerImpl::set_layer_colors(const LayerColorsUniforms& uni) const
 
     // Without dimming, the layers below the top one go dark grey while the moves slider is short of
     // the end. Neither touches the inspected layers, nor the first vertex of a spiral vase layer.
-    glsafe(glUniform2i(uni.lit_layers, dim_previous_layers && inspecting_bottom_layer ? static_cast<int>(layers_range[0]) : -1,
-                                       dim_previous_layers && inspecting_top_layer ? static_cast<int>(layers_range[1]) : -1));
-    glsafe(glUniform1i(uni.grey_below_layer, color_top_layer_only ? static_cast<int>(top_layer_id) : 0));
-    glsafe(glUniform1f(uni.dim_brightness, dim_previous_layers ? m_settings.dim_previous_layers_brightness : -1.0f));
-    glsafe(glUniform1i(uni.kept_vertex, m_settings.spiral_vase_mode ? static_cast<int>(m_view_range.get_enabled()[0]) : -1));
+    LayerShading shading;
+    shading.lit_layers = { dim_previous_layers && inspecting_bottom_layer ? static_cast<int>(layers_range[0]) : -1,
+                           dim_previous_layers && inspecting_top_layer ? static_cast<int>(layers_range[1]) : -1 };
+    shading.grey_below_layer = color_top_layer_only ? static_cast<int>(top_layer_id) : 0;
+    shading.dim_brightness = dim_previous_layers ? m_settings.dim_previous_layers_brightness : -1.0f;
+    shading.kept_vertex = m_settings.spiral_vase_mode ? static_cast<int>(m_view_range.get_enabled()[0]) : -1;
+    return shading;
+}
+
+void ViewerImpl::set_layer_colors(const LayerColorsUniforms& uni) const
+{
+    const LayerShading shading = get_layer_shading();
+    glsafe(glUniform2i(uni.lit_layers, shading.lit_layers[0], shading.lit_layers[1]));
+    glsafe(glUniform1i(uni.grey_below_layer, shading.grey_below_layer));
+    glsafe(glUniform1f(uni.dim_brightness, shading.dim_brightness));
+    glsafe(glUniform1i(uni.kept_vertex, shading.kept_vertex));
 }
 
 void ViewerImpl::update_colors()
@@ -1542,10 +1558,16 @@ void ViewerImpl::update_colors()
     // the "normal" color on every slider move.
     const bool had_translucent_colors = m_has_translucent_colors;
     m_has_translucent_colors = false;
-    for (size_t i = 0; i < m_vertices.size(); ++i) {
-        const Color color = get_vertex_color(m_vertices[i]);
-        const uint8_t alpha = get_vertex_alpha(m_vertices[i]);
-        m_vertices_colors[i] = { color[0], color[1], color[2], alpha };
+    const auto& verts = *m_vertices;
+    if (!m_vertices_colors || m_vertices_colors.use_count() > 1)
+        m_vertices_colors = std::make_shared<std::vector<ColorWithAlpha>>(verts.size());
+    else
+        m_vertices_colors->resize(verts.size());
+    auto& vcols = *m_vertices_colors;
+    for (size_t i = 0; i < verts.size(); ++i) {
+        const Color color = get_vertex_color(verts[i]);
+        const uint8_t alpha = get_vertex_alpha(verts[i]);
+        vcols[i] = { color[0], color[1], color[2], alpha };
         m_has_translucent_colors |= alpha < 255;
     }
 
@@ -1621,8 +1643,11 @@ void ViewerImpl::set_time_mode(ETimeMode mode)
 {
     m_settings.time_mode = mode;
     m_settings.update_colors = true;
+    // Copy-on-write if an async pathtracer snapshot is reading m_vertices concurrently
+    if (m_vertices.use_count() > 1)
+        m_vertices = std::make_shared<std::vector<PathVertex>>(*m_vertices);
     // Update layer_duration for all vertices based on the new time mode
-    for (PathVertex& v : m_vertices) {
+    for (PathVertex& v : *m_vertices) {
         v.layer_duration = m_layers.get_layer_time(mode, static_cast<size_t>(v.layer_id));
     }
 }
@@ -1690,9 +1715,10 @@ void ViewerImpl::set_reduced_detail_hide_infill(bool value)
 
 std::vector<ETimeMode> ViewerImpl::get_time_modes() const
 {
+    const auto& verts = *m_vertices;
     std::vector<ETimeMode> ret;
     for (size_t i = 0; i < TIME_MODES_COUNT; ++i) {
-        if (std::accumulate(m_vertices.begin(), m_vertices.end(), 0.0f,
+        if (std::accumulate(verts.begin(), verts.end(), 0.0f,
             [i](float a, const PathVertex& v) { return a + v.times[i]; }) > 0.0f)
             ret.push_back(static_cast<ETimeMode>(i));
     }
@@ -1725,7 +1751,7 @@ AABox ViewerImpl::get_bounding_box(const std::vector<EMoveType>& types) const
 {
     Vec3 min = { FLT_MAX, FLT_MAX, FLT_MAX };
     Vec3 max = { -FLT_MAX, -FLT_MAX, -FLT_MAX };
-    for (const PathVertex& v : m_vertices) {
+    for (const PathVertex& v : *m_vertices) {
         if (std::find(types.begin(), types.end(), v.type) != types.end()) {
             for (int j = 0; j < 3; ++j) {
                 min[j] = std::min(min[j], v.position[j]);
@@ -1740,7 +1766,7 @@ AABox ViewerImpl::get_extrusion_bounding_box(const std::vector<EGCodeExtrusionRo
 {
     Vec3 min = { FLT_MAX, FLT_MAX, FLT_MAX };
     Vec3 max = { -FLT_MAX, -FLT_MAX, -FLT_MAX };
-    for (const PathVertex& v : m_vertices) {
+    for (const PathVertex& v : *m_vertices) {
         if (v.is_extrusion() && std::find(roles.begin(), roles.end(), v.role) != roles.end()) {
             for (int j = 0; j < 3; ++j) {
               min[j] = std::min(min[j], v.position[j]);
@@ -1797,18 +1823,19 @@ void ViewerImpl::set_view_visible_range(Interval::value_type min, Interval::valu
 
 float ViewerImpl::get_estimated_time_at(size_t id) const
 {
+    const auto& verts = *m_vertices;
     const size_t mode = static_cast<size_t>(m_settings.time_mode);
-    if (mode >= TIME_MODES_COUNT || id >= m_vertices.size())
+    if (mode >= TIME_MODES_COUNT || id >= verts.size())
         return 0.0f;
     size_t first = 0;
     float time = 0.0f;
-    const size_t layer = static_cast<size_t>(m_vertices[id].layer_id);
+    const size_t layer = static_cast<size_t>(verts[id].layer_id);
     if (layer < m_layer_first_vertex.size() && m_layer_first_vertex[layer] <= id) {
         first = m_layer_first_vertex[layer];
         time = m_layer_start_times[mode][layer];
     }
     for (size_t i = first; i <= id; ++i)
-        time += m_vertices[i].times[mode];
+        time += verts[i].times[mode];
     return time;
 }
 
@@ -1845,14 +1872,14 @@ std::optional<float> ViewerImpl::get_vertex_value(const PathVertex& v) const
 size_t ViewerImpl::find_extrusion_vertex(const Interval& layers, EGCodeExtrusionRole role, const XYBox& box) const
 {
     if (m_layers.empty() || layers[0] > layers[1])
-        return m_vertices.size();
+        return m_vertices->size();
     const Interval range = { layers[0], std::min(layers[1], m_layers.count() - 1) };
     std::vector<std::pair<float, float>> samples;
     std::vector<size_t> ids;
     const auto value_of = [this](const PathVertex& v) { return get_vertex_value(v); };
     const auto has_role = [this, role](size_t layer_id) { return m_layers.layer_has_role(layer_id, role); };
     const auto sample_layer = [&](size_t layer_id) {
-        return collect_role_samples(m_vertices, m_layers.get_layer_vertex_range(layer_id),
+        return collect_role_samples(*m_vertices, m_layers.get_layer_vertex_range(layer_id),
             static_cast<uint32_t>(layer_id), role, box, value_of, samples, ids);
     };
     const auto has_samples = [&samples]() { return !samples.empty(); };
@@ -1860,7 +1887,7 @@ size_t ViewerImpl::find_extrusion_vertex(const Interval& layers, EGCodeExtrusion
         has_samples);
     if (first.has_value())
         return *first;
-    return samples.empty() ? m_vertices.size() : ids[weighted_median_index(samples)];
+    return samples.empty() ? m_vertices->size() : ids[weighted_median_index(samples)];
 }
 
 Color ViewerImpl::get_vertex_color(const PathVertex& v) const
@@ -1963,10 +1990,10 @@ uint8_t ViewerImpl::get_vertex_alpha(const PathVertex& v) const
     switch (m_settings.view_type)
     {
     case EViewType::Tool:
-        return m_tool_colors[v.extruder_id][3];
+        return static_cast<size_t>(v.extruder_id) < m_tool_colors.size() ? m_tool_colors[v.extruder_id][3] : 255;
     case EViewType::Summary:
     case EViewType::ColorPrint:
-        return m_layers.layer_contains_colorprint_options(static_cast<size_t>(v.layer_id)) ? 255 :
+        return (m_color_print_colors.empty() || m_layers.layer_contains_colorprint_options(static_cast<size_t>(v.layer_id))) ? 255 :
             m_color_print_colors[static_cast<size_t>(v.color_id) % m_color_print_colors.size()][3];
     default:
         return 255;
@@ -2086,8 +2113,10 @@ size_t ViewerImpl::get_used_cpu_memory() const
     ret += m_used_extruders.size() * sizeof(std::map<uint8_t, ColorPrint>::value_type);
     ret += sizeof(m_extrusion_roles_colors);
     ret += sizeof(m_options_colors);
-    ret += STDVEC_MEMSIZE(m_vertices, PathVertex);
-    ret += STDVEC_MEMSIZE(m_vertices_colors, ColorWithAlpha);
+    const auto& verts = *m_vertices;
+    const auto& vcols = *m_vertices_colors;
+    ret += STDVEC_MEMSIZE(verts, PathVertex);
+    ret += STDVEC_MEMSIZE(vcols, ColorWithAlpha);
     for (const std::vector<float>& times : m_layer_start_times)
         ret += STDVEC_MEMSIZE(times, float);
     ret += STDVEC_MEMSIZE(m_layer_first_vertex, uint32_t);
@@ -2161,24 +2190,25 @@ void ViewerImpl::update_view_full_range()
 
     // every vertex before m_layer_first_vertex[layers_range[0]] has a smaller layer_id, so the loop
     // below would skip all of them anyway
-    auto first_it = m_vertices.begin();
+    const auto& verts = *m_vertices;
+    auto first_it = verts.begin();
     if (layers_range[0] < m_layer_first_vertex.size())
         first_it += m_layer_first_vertex[layers_range[0]];
-    while (first_it != m_vertices.end() &&
+    while (first_it != verts.end() &&
            (first_it->layer_id < layers_range[0] || !is_visible(*first_it, m_settings))) {
         ++first_it;
     }
 
     // If the first vertex is an extrusion, add an extra step to properly detect the first segment
-    if (first_it != m_vertices.begin() && first_it != m_vertices.end() && first_it->type == EMoveType::Extrude)
+    if (first_it != verts.begin() && first_it != verts.end() && first_it->type == EMoveType::Extrude)
         --first_it;
 
-    if (first_it == m_vertices.end())
+    if (first_it == verts.end())
         m_view_range.set_full(Range());
     else {
         if (travels_visible || wipes_visible) {
             // if the global range starts with a travel/wipe move, extend it to the travel/wipe start
-            while (first_it != m_vertices.begin() &&
+            while (first_it != verts.begin() &&
                    ((travels_visible && first_it->is_travel()) ||
                     (wipes_visible && first_it->is_wipe()))) {
                 --first_it;
@@ -2188,10 +2218,10 @@ void ViewerImpl::update_view_full_range()
         auto last_it = first_it;
         // ORCA: skip straight to the layer above the range rather than walking there
         if (m_layers_in_vertex_order && layers_range[1] + 1 < m_layer_first_vertex.size())
-            last_it = std::max(first_it, m_vertices.begin() + m_layer_first_vertex[layers_range[1] + 1]);
+            last_it = std::max(first_it, verts.begin() + m_layer_first_vertex[layers_range[1] + 1]);
         else if (m_layers_in_vertex_order)
-            last_it = m_vertices.end();
-        while (last_it != m_vertices.end() && last_it->layer_id <= layers_range[1]) {
+            last_it = verts.end();
+        while (last_it != verts.end() && last_it->layer_id <= layers_range[1]) {
             ++last_it;
         }
         if (last_it != first_it)
@@ -2199,10 +2229,10 @@ void ViewerImpl::update_view_full_range()
 
         // remove disabled trailing options, if any 
         auto rev_first_it = std::make_reverse_iterator(first_it);
-        if (rev_first_it != m_vertices.rbegin())
+        if (rev_first_it != verts.rbegin())
             --rev_first_it;
         auto rev_last_it = std::make_reverse_iterator(last_it);
-        if (rev_last_it != m_vertices.rbegin())
+        if (rev_last_it != verts.rbegin())
             --rev_last_it;
 
         bool reduced = false;
@@ -2211,12 +2241,12 @@ void ViewerImpl::update_view_full_range()
             reduced = true;
         }
 
-        if (reduced && rev_last_it != m_vertices.rend())
+        if (reduced && rev_last_it != verts.rend())
             last_it = rev_last_it.base() - 1;
 
         if (travels_visible || wipes_visible) {
             // if the global range ends with a travel/wipe move, extend it to the travel/wipe end
-            while (last_it != m_vertices.end() && last_it + 1 != m_vertices.end() &&
+            while (last_it != verts.end() && last_it + 1 != verts.end() &&
                    ((travels_visible && last_it->is_travel() && (last_it + 1)->is_travel()) ||
                     (wipes_visible && last_it->is_wipe() && (last_it + 1)->is_wipe()))) {
                   ++last_it;
@@ -2224,18 +2254,18 @@ void ViewerImpl::update_view_full_range()
         }
 
         if (first_it != last_it)
-            m_view_range.set_full(std::distance(m_vertices.begin(), first_it), std::distance(m_vertices.begin(), last_it));
+            m_view_range.set_full(std::distance(verts.begin(), first_it), std::distance(verts.begin(), last_it));
         else
             m_view_range.set_full(Range());
 
         if (m_settings.top_layer_only_view_range) {
             const Interval& full_range = m_view_range.get_full();
-            const auto range_first_it = m_vertices.begin() + full_range[0];
+            const auto range_first_it = verts.begin() + full_range[0];
             auto top_first_it = range_first_it;
             // ORCA: skip straight to the top layer rather than walking there
             if (m_layers_in_vertex_order)
-                top_first_it = std::max(top_first_it, m_vertices.begin() + m_layer_first_vertex[layers_range[1]]);
-            while (top_first_it != m_vertices.end() && (top_first_it->layer_id < layers_range[1] || !is_visible(*top_first_it, m_settings)))
+                top_first_it = std::max(top_first_it, verts.begin() + m_layer_first_vertex[layers_range[1]]);
+            while (top_first_it != verts.end() && (top_first_it->layer_id < layers_range[1] || !is_visible(*top_first_it, m_settings)))
                 ++top_first_it;
             const bool shortened = top_first_it != range_first_it;
             if (shortened)
@@ -2244,7 +2274,7 @@ void ViewerImpl::update_view_full_range()
             // when spiral vase mode is enabled and only one layer is shown, extend the range by one step
             if (m_settings.spiral_vase_mode && layers_range[0] > 0 && layers_range[0] == layers_range[1])
                 --top_first_it;
-            m_view_range.set_enabled(std::distance(m_vertices.begin(), top_first_it), full_range[1]);
+            m_view_range.set_enabled(std::distance(verts.begin(), top_first_it), full_range[1]);
         }
         else
             m_view_range.set_enabled(m_view_range.get_full());
@@ -2279,8 +2309,9 @@ void ViewerImpl::update_color_ranges()
     m_layer_time_range[0].reset(); // ColorRange::EType::Linear
     m_layer_time_range[1].reset(); // ColorRange::EType::Logarithmic
 
-    for (size_t i = 0; i < m_vertices.size(); i++) {
-        const PathVertex& v = m_vertices[i];
+    const auto& verts = *m_vertices;
+    for (size_t i = 0; i < verts.size(); i++) {
+        const PathVertex& v = verts[i];
         if (v.is_extrusion()) {
             m_height_range.update(round_to_bin(v.height));
             if (!v.is_custom_gcode() || m_settings.extrusion_roles_visibility[size_t(EGCodeExtrusionRole::Custom)]) {
@@ -2318,10 +2349,11 @@ void ViewerImpl::update_color_ranges()
 
 void ViewerImpl::update_heights_widths()
 {
+    const auto& verts = *m_vertices;
 #ifdef ENABLE_OPENGL_ES
     std::vector<Vec4> heights_widths_angles;
-    heights_widths_angles.reserve(m_vertices.size());
-    extract_pos_and_or_hwa(m_vertices, m_travels_radius, m_wipes_radius, m_valid_lines_bitset, nullptr, &heights_widths_angles);
+    heights_widths_angles.reserve(verts.size());
+    extract_pos_and_or_hwa(verts, m_travels_radius, m_wipes_radius, m_valid_lines_bitset, nullptr, &heights_widths_angles);
     m_texture_data.set_heights_widths_angles(heights_widths_angles);
 #else
     if (m_heights_widths_angles_buf_id == 0)
@@ -2332,8 +2364,8 @@ void ViewerImpl::update_heights_widths()
     Vec3* buffer = static_cast<Vec3*>(glMapBuffer(GL_TEXTURE_BUFFER, GL_WRITE_ONLY));
     glcheck();
 
-    for (size_t i = 0; i < m_vertices.size(); ++i) {
-        const PathVertex& v = m_vertices[i];
+    for (size_t i = 0; i < verts.size(); ++i) {
+        const PathVertex& v = verts[i];
         if (v.is_travel()) {
             buffer[i][0] = m_travels_radius;
             buffer[i][1] = m_travels_radius;

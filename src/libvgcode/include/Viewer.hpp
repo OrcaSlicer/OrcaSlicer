@@ -10,6 +10,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -356,6 +357,11 @@ public:
     //
     float get_layer_z(size_t layer_id) const;
     //
+    // Return the inclusive [first, last] vertex id range of the layer with the given id,
+    // or { 0, 0 } if the id is out of bounds.
+    //
+    Interval get_layer_vertex_range(size_t layer_id) const;
+    //
     // Return the list of zs of the detected layers.
     //
     std::vector<float> get_layers_zs() const;
@@ -392,6 +398,11 @@ public:
     //
     const PathVertex& get_vertex_at(size_t id) const;
     //
+    // Return immutable snapshots of the loaded vertices and resolved vertex colors.
+    //
+    std::shared_ptr<const std::vector<PathVertex>> get_vertices_snapshot() const;
+    std::shared_ptr<const std::vector<ColorWithAlpha>> get_colors_snapshot();
+    //
     // Return the total estimated time, in seconds, using the current time mode.
     //
     float get_estimated_time() const;
@@ -404,6 +415,14 @@ public:
     // Return the color used to render the given vertex with the current settings.
     //
     Color get_vertex_color(const PathVertex& vertex) const;
+    //
+    // Return the alpha (opacity) used to render the given vertex with the current settings.
+    //
+    uint8_t get_vertex_alpha(const PathVertex& vertex) const;
+    //
+    // Return how the layers around the ones the sliders show are greyed or dimmed.
+    //
+    LayerShading get_layer_shading() const;
     //
     // Return the index of the extrusion vertex of the given role that stands for the given
     // layers in the current view, or get_vertices_count() if they have none. Where the view
