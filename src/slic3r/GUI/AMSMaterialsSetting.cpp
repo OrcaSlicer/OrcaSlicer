@@ -12,6 +12,7 @@
 #include "slic3r/Utils/NetworkAgent.hpp"
 #include "slic3r/Utils/NetworkAgentFactory.hpp"
 #include "libslic3r/Preset.hpp"
+#include "libslic3r/PresetBundle.hpp"
 #include "I18N.hpp"
 #include <algorithm>
 #include <boost/log/trivial.hpp>
@@ -1466,6 +1467,18 @@ void AMSMaterialsSetting::Popup(wxString filament, wxString sn, wxString temp_mi
     // and filament_presets_for_ams_tray() falls back to the enabled presets when neither yields an
     // installed printer preset.
     const std::string filament_printer_model = resolve_filament_printer_model(obj->printer_type, preset_bundle);
+
+    // Orca: an OPCP printer may report a valid tray_type with an empty tray_info_idx (OPCP 06), so
+    // no preset matches the empty id. Match the generic preset by type before the loop below, which
+    // then fills the temperature range and selects it.
+    if (preset_bundle && obj->is_opcp() && ams_filament_id.empty() && !m_filament_type.empty()) {
+        std::string generic_name;
+        if (auto generic = PresetBundle::find_generic_preset_for_type(preset_bundle->filaments, m_filament_type, generic_name);
+            generic != preset_bundle->filaments.end()) {
+            ams_filament_id = generic->filament_id;
+            ams_setting_id  = generic->setting_id;
+        }
+    }
 
     if (preset_bundle) {
         BOOST_LOG_TRIVIAL(trace) << "system_preset_bundle filament number=" << preset_bundle->filaments.size();

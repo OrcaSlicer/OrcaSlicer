@@ -101,10 +101,25 @@ protected:
     int get_extruder_id(int extruder_index);
     int get_nozzle_combo_id_code() const;      // rack hotend position code, -1 if none
 
+    // One present slot an OPCP printer offers for a manual entry, with the pair the printer files
+    // the entry under and the tool the slot feeds.
+    struct SlotChoice
+    {
+        int         ams_id;
+        int         slot_id;
+        int         tray_id;
+        int         tool;
+        std::string filament_id;
+    };
+    void build_slot_choices();
+    // Picks the slot matching the chosen filament on the selected tool, else the tool's first.
+    void update_default_slot();
+
 protected:
     PACalibResult m_new_result;
     std::vector<PACalibResult> m_history_results;
     MachineObject *  curr_obj{nullptr};
+    std::vector<SlotChoice> m_slot_choices;
 
     TextInput *m_name_value{nullptr};
     TextInput *m_k_value{nullptr};
@@ -112,6 +127,7 @@ protected:
     ComboBox *m_comboBox_nozzle_diameter{nullptr};
     ComboBox *m_comboBox_filament{nullptr};
     ComboBox *m_comboBox_extruder{nullptr};
+    ComboBox *m_comboBox_slot{nullptr};
     ComboBox *m_comboBox_nozzle_type{nullptr};
     ComboBox *m_comboBox_nozzle_id{nullptr};
 

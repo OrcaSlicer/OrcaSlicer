@@ -1119,8 +1119,27 @@ void DevFilaSystemParser::ParseV1_0(const json& jj, MachineObject* obj, DevFilaS
 // A unit the topology lists and ams does not is absent now.
 void DevFilaSystemParser::ParseOpcp(const json& jj, MachineObject* obj, DevFilaSystem* system, bool key_field_only)
 {
-    if (jj.contains("ams") && jj["ams"].contains("ams")) {
-        const json& ams_json = jj["ams"];
+    auto remove_unit = [system](const std::string& ams_id) {
+        BOOST_LOG_TRIVIAL(trace) << "parse_opcp_json: remove ams_id=" << ams_id;
+        system->amsList.erase(ams_id);
+    };
+
+    const auto ams_group_it   = jj.find("ams");
+    const bool has_slot_group = ams_group_it != jj.end() && ams_group_it->is_object() && ams_group_it->contains("ams") &&
+                                (*ams_group_it)["ams"].is_array();
+    if (!has_slot_group) {
+        if (!key_field_only) {
+            // No unit is listed now: the printer really reports none (a diff that omitted the slot
+            // group was merged with the old report). Follow the removal below for every unit.
+            std::vector<std::string> ams_ids;
+            ams_ids.reserve(system->amsList.size());
+            for (const auto& entry : system->amsList)
+                ams_ids.push_back(entry.first);
+            for (const std::string& ams_id : ams_ids)
+                remove_unit(ams_id);
+        }
+    } else {
+        const json& ams_json = *ams_group_it;
         if (ams_json.contains("cali_stat"))
             system->m_ams_cali_stat = ams_json["cali_stat"].get<int>();
 
@@ -1232,10 +1251,8 @@ void DevFilaSystemParser::ParseOpcp(const json& jj, MachineObject* obj, DevFilaS
                     ParseOpcpTrays(unit_json["tray"], obj, curr_ams, ams_id, unit ? unit->lane_count : 64);
             }
 
-            for (const std::string& ams_id : ams_id_set) {
-                BOOST_LOG_TRIVIAL(trace) << "parse_opcp_json: remove ams_id=" << ams_id;
-                system->amsList.erase(ams_id);
-            }
+            for (const std::string& ams_id : ams_id_set)
+                remove_unit(ams_id);
         }
     }
 

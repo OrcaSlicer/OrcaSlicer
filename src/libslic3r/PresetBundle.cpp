@@ -4552,9 +4552,9 @@ static void warn_ambiguous_filament_id_match(const PresetCollection &filaments, 
 // Orca: resolve a compatible system preset from a printer-reported filament type. Prefers an exact
 // "Generic <type>" match, then the longest generic whose filament_type appears as a whole word in
 // the reported type (e.g. "ASA" in "ASA Sparkle"). On success `generic_name_out` holds the
-// "Generic <...>" name used for compatibility messages. Shared by the known-filament_id lookup and
-// the data-bearing-but-unmapped tray path so both pick the same preset.
-static PresetCollection::Iterator find_generic_preset_for_type(PresetCollection &filaments, const std::string &filament_type, std::string &generic_name_out)
+// "Generic <...>" name used for compatibility messages. Shared by the known-filament_id lookup, the
+// data-bearing-but-unmapped tray path, and the AMS slot editor so all pick the same preset.
+PresetCollection::Iterator PresetBundle::find_generic_preset_for_type(PresetCollection &filaments, const std::string &filament_type, std::string &generic_name_out)
 {
     if (filament_type.empty())
         return filaments.end();

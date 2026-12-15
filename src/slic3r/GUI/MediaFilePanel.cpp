@@ -880,6 +880,11 @@ void MediaFilePanel::doAction(size_t index, int action)
 
 std::optional<PrintDialogStatus> stored_file_print_refusal(MachineObject* obj)
 {
+    // A firmware update blocks a stored-file print (OPCP 04 Firmware update state).
+    if (obj->upgrade_force_upgrade)
+        return PrintStatusNeedForceUpgrading;
+    if (obj->is_in_upgrading())
+        return PrintStatusInUpgrading;
     if (obj->is_in_printing() || obj->ams_status_main == AMS_STATUS_MAIN_FILAMENT_CHANGE)
         return PrintStatusInPrinting;
     if (obj->GetStorage()->get_sdcard_state() == DevStorage::SdcardState::NO_SDCARD)

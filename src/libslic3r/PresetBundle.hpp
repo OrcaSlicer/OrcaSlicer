@@ -522,6 +522,14 @@ public:
                                                      const DynamicPrintConfig &printer_config,
                                                      int                       extruder_id,
                                                      NozzleVolumeType          nozzle_volume_type);
+    // Orca: resolve the compatible system filament preset for a printer-reported filament type.
+    // Prefers an exact "Generic <type>" match, then the longest generic whose filament_type appears
+    // as a whole word in the reported type (e.g. "ASA" in "ASA Sparkle"); `generic_name_out` receives
+    // the "Generic <...>" name used for compatibility messages. Returns filaments.end() when none
+    // matches. Shared by AMS sync and the AMS slot editor so both pick the same preset.
+    static PresetCollection::Iterator find_generic_preset_for_type(PresetCollection &filaments,
+                                                                   const std::string &filament_type,
+                                                                   std::string &      generic_name_out);
     // extruder_id and nozzle_volume_type identify the tray's nozzle, whose variant the temperature range is compared for.
     bool                  check_filament_temp_equation_by_printer_type_and_nozzle_for_mas_tray(const std::string &printer_type,
                                                                                                std::string &      nozzle_diameter_str,

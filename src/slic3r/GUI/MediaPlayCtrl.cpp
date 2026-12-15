@@ -197,6 +197,9 @@ MediaPlayCtrl::MediaPlayCtrl(wxWindow *parent, wxMediaCtrl3 *media_ctrl, const w
 
 MediaPlayCtrl::~MediaPlayCtrl()
 {
+    // A late snapshot failure report must not reach this object once it is gone.
+    if (auto *web_ctrl = dynamic_cast<WebMediaController *>(m_web_ctrl))
+        web_ctrl->set_failure_callback(nullptr);
     if (m_webrtc_ctrl)
         m_webrtc_ctrl->Stop();
     m_media_ctrl->EndExternalStream();
@@ -215,6 +218,23 @@ MediaPlayCtrl::~MediaPlayCtrl()
 void MediaPlayCtrl::SetWebMediaController(IMediaController *ctrl)
 {
     m_web_ctrl = ctrl;
+    if (auto *web_ctrl = dynamic_cast<WebMediaController *>(m_web_ctrl)) {
+        // The snapshot page reports when it stops receiving frames. The weak token keeps a queued
+        // report from reaching a destroyed MediaPlayCtrl.
+        web_ctrl->set_failure_callback([this, token = std::weak_ptr<int>(m_token)] {
+            if (token.expired())
+                return;
+            CallAfter([this, token] {
+                if (token.expired())
+                    return;
+                // Only a snapshot the user did not stop is a failure, and it is not reopened here.
+                if (m_last_mode != CameraStreamMode::http_snapshot || m_web_user_stopped || m_last_state == MEDIASTATE_IDLE)
+                    return;
+                m_failed_code = 3;
+                Stop(_L("Failed to load the camera stream."));
+            });
+        });
+    }
     set_active_media_controller(current_mode());
 }
 

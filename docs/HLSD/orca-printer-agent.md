@@ -241,8 +241,8 @@ the device layer asks for TLS. A printer preset's CA file is not used.
 Every request, the device layer's and the agent's own, goes through one route. It names the request by
 its namespace and `command`, refuses a command the Printer has not enabled
 ([Gating](#gating-and-lifetime)) with `ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED`, which the device layer shows
-as a "not supported" dialog, removes `setting_id` from `print.ams_filament_setting`, and publishes at
-QoS 0 on `device/<device id>/request`. A LAN request is refused when the live LAN session belongs to
+as a "not supported" dialog, and publishes at QoS 0 on `device/<device id>/request`. `setting_id` stays
+on `print.ams_filament_setting`. A LAN request is refused when the live LAN session belongs to
 another printer, so a command can never reach the wrong Printer; a Cloud request goes out on the
 account's relay session.
 
@@ -287,7 +287,7 @@ command is in the [command summary](../OPCP/opcp/05-commands.md#summary).
 | `pushing.start` | No | No silence probe goes to an OPCP Printer ([Timers and retries](#timers-and-retries)) |
 | `print.pause`, `print.resume`, `print.stop` | Yes | Device page: pause while running, resume while paused, stop after a confirmation; `resume` and `stop` with `err` and `param` `"reserve"` from error-dialog buttons |
 | `print.emergency_stop`, `print.motors_off` | Yes | The device page's *Emergency stop* and *Motors off* buttons ([The device page's own controls](#the-device-pages-own-controls)) |
-| `system.uiop` | Gated | Closing the error dialog, with the code it shows, while status `print_error` is a fault ([The error dialog](#the-error-dialog)) |
+| `system.uiop` | Gated | Dismissing the error dialog — its *OK* button or closing it — or the job-panel error, with the code shown, while status `print_error` is a fault ([The error dialog](#the-error-dialog)) |
 | `print.clean_print_error`, `print.idle_ignore`, `print.ignore`, `print.buzzer_ctrl` | Gated | A button of the error dialog; the first three only while status `print_error` is a fault ([The error dialog](#the-error-dialog)) |
 | `print.set_bed_temp` | Yes | Bed target on the device page |
 | `print.set_nozzle_temp` | Yes | Nozzle target on the device page |
@@ -322,7 +322,7 @@ command is in the [command summary](../OPCP/opcp/05-commands.md#summary).
 | `camera.ipcam_record_set` | Gated | The camera settings' recording switch, shown while status `ipcam.ipcam_dev` is `"1"` or absent and `sdcard` is `true` |
 | `camera.ipcam_resolution_set` | Gated | `support_1080dpi` and more than one `ipcam.resolution_supported` value |
 | `camera.ipcam_cap_pic_set` | Gated | Status `ipcam.cap_pic`: the print options' *Print Status Snapshot* switch, turned on after a confirmation that the pictures go to the cloud |
-| `camera.ipcam_timelapse` | No | A print says whether it records a timelapse with its own `timelapse` option ([A LAN print](#a-lan-print)) |
+| `camera.ipcam_timelapse` | Gated | The camera settings' *Timelapse* switch, shown for an OPCP Printer whose manifest or status offers `support_timelapse` and that reports a camera; a print also says whether it records a timelapse with its own `timelapse` option ([A LAN print](#a-lan-print)) |
 | `camera.ipcam_get_media_info`, `camera.ipcam_delete_oldest_timelapse` | Gated | `support_timelapse`, from the manifest or status: before a print that records a timelapse, from the print dialog while its *Timelapse* option is on, or from the *Storage* tab while status `ipcam.timelapse` is `"enable"`, and the deletion on the user's yes ([A LAN print](#a-lan-print)) |
 | `xcam.xcam_control_set` | Gated | `support_ai_monitoring`, `support_first_layer_inspect`, `support_build_plate_marker_detect`; other detectors only behind status bits an OPCP Printer does not report |
 | `upgrade.start`, `system.get_access_code` | No | — |
@@ -504,9 +504,10 @@ The device page reads `print_error` about once a second while it is shown and op
 when the value changes to a new positive one other than the cancel code `0x0300400C`, which reports a
 cancelled job and no fault ([L-SLICER-21](#l-slicer-21)), showing the code as
 `XXXX-XXXX` and a message on the job panel. Its `print.clean_print_error`, `print.idle_ignore` and
-`print.ignore` buttons, and the `system.uiop` `close` that closing it sends with the code the dialog shows,
-go only while status `print_error` is still a fault, so a fault the Printer has cleared meanwhile is not
-dismissed again. A reply with a positive `err_code` to one of the app's own `print` or `upgrade` commands
+`print.ignore` buttons, and the `system.uiop` `close` that dismissing it — its *OK* button or closing it —
+or dismissing the job-panel error sends with the code shown, go only while status `print_error` is still a
+fault, so a fault the Printer has cleared meanwhile is not dismissed again. *OK* also sends
+`print.clean_print_error`. A reply with a positive `err_code` to one of the app's own `print` or `upgrade` commands
 opens the same dialog, which then sends nothing ([Replies and refusals](#replies-and-refusals)).
 
 Texts and action buttons come from the error catalogue, keyed by the first three characters of the
@@ -645,8 +646,8 @@ feature is off, and the command is refused when the user acts, with the "not sup
 button, the step panel's *Stop* and *Done* and the drying window's *Stop* follow the Printer's state instead, as
 below.
 
-A slot edit sends `print.ams_filament_setting` without `setting_id`, and with `tray_id` 254 for an
-external slot. The page shows the new colour at once and ignores the edited box slot in the next three
+A slot edit sends `print.ams_filament_setting` with `setting_id` (the chosen preset's, or empty when it has
+none), and with `tray_id` 254 for an external slot. The page shows the new colour at once and ignores the edited box slot in the next three
 status frames, so a report sent before the Printer applied the edit does not put the old record back; the
 reply is read only for a refusal. An external slot is taken from the next frame. While a job runs a slot
 can be edited once the manifest reports `support_filament_slots`. The dialog takes a filament's per-nozzle
@@ -731,7 +732,9 @@ status label reads "Drying" while it dries without naming a step.
 slot, taking `tray_info_idx`, `tray_type` and `tray_color`. Each slot is matched to a preset by the shared
 pipeline described in [Who consumes the id](filament_id.md#who-consumes-the-id): the preset with that
 filament id, else a generic preset of the slot's type, else the project's preset in that position, with
-a notice for every fallback except a type match for a slot without an id.
+a notice for every fallback except a type match for a slot without an id. The slot edit dialog uses the
+same type-to-generic lookup when an OPCP slot reports a `tray_type` with an empty `tray_info_idx`, so its
+preset, temperatures and `tray_info_idx` are filled without the user picking a preset first.
 
 A mapped print carries `filament_mapping` with one entry per used filament, its position in the job as
 `filament_index`, and the tool that prints it as `extruder_id`: both send dialogs write each entry's tool,
@@ -765,9 +768,10 @@ is left out.
 
 ## Calibration
 
-The Calibration dialog sends `print.calibration` and reads a run as done when `gcode_state` changes to
-`FINISH` while the job is the calibration's own file (`auto_cali_for_user`), since `gcode_state` is an OPCP
-Printer's only stage ([`print.calibration`](../OPCP/opcp/05-commands.md#printcalibration)).
+The Calibration dialog sends `print.calibration` and recognises a run by the job file (`auto_cali_for_user`)
+without requiring `stg`/`stg_cur`, and reads it as done when `gcode_state` changes to `FINISH` while the job
+is the calibration's own file, since `gcode_state` is an OPCP Printer's only stage
+([`print.calibration`](../OPCP/opcp/05-commands.md#printcalibration)).
 
 The flow-dynamics and flow-ratio wizards key an OPCP box slot by its pair, `(ams_id << 8) | slot_id`, and a
 spool holder by its own id, as the sidebar's filament list does. A calibration request names each slot by
@@ -784,7 +788,8 @@ are listed under the Device tab's slot labels, in one grid whatever the tool cou
   tool takes the tool the calibration ran its slot on. Flow-ratio results are saved into filament presets,
   as for every printer. Pressure-advance results go into the Printer's table while it reports
   `cali_version` ≥ 0; otherwise nothing is sent and the wizard lists each slot's K for the user to set on
-  the Printer.
+  the Printer. The result history's new-entry dialog offers the present slots and files the entry under the
+  selected slot's pair.
 - **Manual calibration** is always offered. Its pressure-advance value goes into the Printer's table, filed
   under its slot's pair, while the Printer reports `cali_version` ≥ 0; otherwise the wizard gives the user
   the K value to set on the Printer.
@@ -798,7 +803,8 @@ are listed under the Device tab's slot labels, in one grid whatever the tool cou
   appears there later; each of those replies replaces its diameter's entries. A reply that answers no request
   of the read is ignored ([`print.extrusion_cali_get`](../OPCP/opcp/05-commands.md#printextrusion_cali_get)).
   Every view reads the table this way, the wizard and the result history too, whichever view notices the new
-  `cali_version` first; the result history then lists the entries of the tool and the diameter it shows. A new entry carries `cali_idx` -1;
+  `cali_version` first; the result history then lists the entries of the tool and the diameter it shows.
+  Each table entry keeps its `ams_id`/`slot_id` pair from the reply. A new entry carries `cali_idx` -1;
   an edit or a delete names the entry's own `extruder_id`, and the `nozzle_id` the Printer filed it under,
   or none when it gave none.
 - **A slot's entry** is picked in the slot settings' *PA Profile* while the table exists: "Default" or one of
@@ -829,10 +835,13 @@ start ([A LAN print job](../OPCP/opcp/07-files-and-print-jobs.md#a-lan-print-job
    byte goes out, since every request carries the access code as `X-Api-Key`. Redirects are off, the
    `PUT` has no total timeout, so a large file over a slow link takes as long as it needs, and the user
    can cancel it; progress comes from the bytes sent. Only a `201` from the commit counts as success. A
-   commit whose answer is lost is sent again, up to three times, and the bytes never are. A file over
-   1 GiB is refused before connecting. A refusal the user can act on is named in the job's message: a wrong
-   access code (`401`), a busy Printer (`409` with `PRINTER_BUSY`), a file too large (`413`, or over 1 GiB)
-   and no room (`507`, or the free-space check above); any other failure is a failed upload
+   commit whose answer is lost or that answers `429`/`503` is sent again, up to three times, waiting
+   `Retry-After` (capped at 10 s) or 1 s, and the bytes never are. A file over 1 GiB is refused before
+   connecting. A refusal the user can act on is named in the job's message: a wrong access code (`401`), a
+   busy Printer (`409` with `PRINTER_BUSY`), a file too large (`413`, or over 1 GiB), no room (`507`, or the
+   free-space check above), too many requests (`429`), temporarily unavailable (`503`), an expired or
+   conflicting upload (`409` without `PRINTER_BUSY`, `410`) and a rejected request (`400`, `404`, `416`);
+   the Printer's error code and message go to the log, any other failure is a failed upload
    ([File commands and transfers](../OPCP/opcp/07-files-and-print-jobs.md#file-commands-and-transfers)).
 4. **Start.** `print.project_file` naming the uploaded file and the plate's G-code in it. A long upload can starve the session's
    keep-alive, so the session may still be reconnecting when the upload ends; the start then waits for it
@@ -919,7 +928,9 @@ from `files.metadata`. The browser asks for both only for the file cards on scre
 then lists the folder again, so a file the Printer refused to delete, such as the video it is recording,
 comes back. A download, of a video or a model file, is `GET /files/download` in ranges of 2 MiB, each with
 up to 120 s, so a file of any size never sits whole in memory; a Printer that answers the whole file at once
-is taken as well ([Downloading a file](../OPCP/opcp/07-files-and-print-jobs.md#downloading-a-file)). The
+is taken at the first range, and later ranges send `If-Range` with the first response's `ETag` so a changed
+file is not spliced; a transient range failure is retried up to twice, honouring `Retry-After`
+([Downloading a file](../OPCP/opcp/07-files-and-print-jobs.md#downloading-a-file)). The
 *Timelapse* view also shows the storage's free and total room from status `device.cam.tl_free_kb` and
 `tl_total_kb` ([Timelapse storage](../OPCP/opcp/08-camera.md#timelapse-storage)).
 
@@ -945,8 +956,8 @@ print dialog, so they carry no job options and the Printer prints by its own set
 ([Job options](../OPCP/opcp/07-files-and-print-jobs.md#job-options)). A Printer that records a timelapse by
 its setting, status `ipcam.timelapse` `"enable"`, is first asked whether its storage has room, with a layer count of 0 since a stored file's is not
 known, and the same question and 5 s waits follow ([A LAN print](#a-lan-print)). The tab refuses the print,
-with the print dialog's message, while a job is loaded or a filament change runs and while the printer
-reports no usable storage
+with the print dialog's message, while a job is loaded or a filament change runs, while the printer reports
+no usable storage, and while its firmware updates or waits for a forced update
 ([Storage state](../OPCP/opcp/07-files-and-print-jobs.md#storage-state-in-printpush_status)).
 
 The *History* view lists the jobs the Printer has printed, newest first: each job's file, result, start,
@@ -968,12 +979,14 @@ On the LAN the agent takes the first `ipcam.streams` entry whose mode it knows (
 `http_snapshot`) from the selected LAN printer's reports; a full snapshot without `ipcam` means no camera,
 and a diff without it changes nothing ([`streams` entries](../OPCP/opcp/08-camera.md#streams-entries)).
 Playback starts when the user presses play and stops when the view is hidden or stopped or the URL or mode
-changes; a failed stream is not reopened on its own. The camera's orientation comes from the same reports:
-`ipcam.flip_h`, `flip_v` and `rotation` are read per printer, a full snapshot that carries
+changes; a failed stream is not reopened on its own. A snapshot stream that loads no frame for 5 s stops
+and shows the failure instead of staying on "Playing...". The camera's orientation comes from the same
+reports: `ipcam.flip_h`, `flip_v` and `rotation` are read per printer, a full snapshot that carries
 `ipcam` resets the three, and a diff applies only the keys it carries
 ([Camera orientation](../OPCP/opcp/08-camera.md#camera-orientation)). The view turns each frame clockwise
 by `rotation` and then mirrors it, so a camera mounted upside down is shown upright; the embedded browser
-that draws a `http_snapshot` camera turns and mirrors its pictures the same way. A printer selected through
+that draws a `http_snapshot` camera turns and mirrors its pictures the same way, applying a later
+orientation change while it plays. A printer selected through
 the Cloud shows the frames as sent, since its orientation travels in the checkpoint's `camera` object, which
 is not read ([L-SLICER-22](#l-slicer-22)). At 90 and 270 a stream's picture is upright but keeps the
 stream's landscape window, because the box the decoder fits into is the unturned frame; a snapshot picture
@@ -985,7 +998,8 @@ on only after the user confirms that the pictures are uploaded to the cloud
 field takes the switch away.
 
 The camera settings offer the recording switch only while the Printer reports usable storage, which
-`camera.ipcam_record_set` needs. The recording and resolution switches show the requested value at once and
+`camera.ipcam_record_set` needs, and the *Timelapse* switch while an OPCP Printer reports
+`support_timelapse` and a camera, sending `camera.ipcam_timelapse`. The recording and resolution switches show the requested value at once and
 ignore the reported resolution for six reports and the reported recording state for 3 s; the AI-detection
 switches ignore `xcam` for 3 s after `xcam.xcam_control_set`
 ([Camera control commands](../OPCP/opcp/08-camera.md#camera-control-commands)).
