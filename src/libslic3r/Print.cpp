@@ -2523,15 +2523,6 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
         }
     }
 
-    // Only the Type 1 tower prints the wall the nozzle wipes on after each smooth timelapse frame. Bambu Lab
-    // printers always use it; other printers choose it with wipe_tower_type.
-    if (m_config.timelapse_type == TimelapseType::tlSmooth && this->wipe_tower_type() == WipeTowerType::Type2) {
-        StringObjectException err;
-        err.string  = L("Smooth timelapse needs the Type 1 wipe tower: set the printer's \"Wipe tower type\" to Type 1, or set \"Timelapse\" to Traditional.");
-        err.opt_key = "wipe_tower_type";
-        return err;
-    }
-
     if (m_config.print_sequence == PrintSequence::ByObject && (m_objects.size() > 1 || m_objects[0]->instances().size() > 1)) {
         if (m_config.timelapse_type == TimelapseType::tlSmooth)
             return {L("Smooth mode of timelapse is not supported when \"by object\" sequence is enabled.")};
@@ -5918,6 +5909,10 @@ void Print::_make_wipe_tower()
                     }
                 }
                 layer_tools.wiping_extrusions().ensure_perimeters_infills_order(*this);
+                // Smooth timelapse wipes the nozzle on the tower after every frame, so the tower goes on
+                // above the last toolchange, up to the last layer.
+                if (enable_timelapse_print())
+                    continue;
                 if (&layer_tools == &m_wipe_tower_data.tool_ordering.back() || (&layer_tools + 1)->wipe_tower_partitions == 0)
                     break;
             }
@@ -5937,6 +5932,9 @@ void Print::_make_wipe_tower()
         // Unload the current filament over the purge tower.
         coordf_t layer_height = m_objects.front()->config().layer_height.value;
         bool generate_final_purge = true;
+        // Smooth timelapse prints a tower for one filament too. One that changed no tools leaves the filament
+        // loaded at the end, as a single-filament print without a tower does.
+        const bool nothing_to_unload = enable_timelapse_print() && wipe_tower.get_number_of_toolchanges() == 0;
         if (m_wipe_tower_data.tool_ordering.back().wipe_tower_partitions > 0) {
             // The wipe tower goes up to the last layer of the print.
             if (wipe_tower.layer_finished()) {
@@ -5947,15 +5945,16 @@ void Print::_make_wipe_tower()
             } else {
                 // There is yet enough space at this layer of the wipe tower for the final purge.
             }
-        } else if (m_config.single_extruder_multi_material) {
-            // The tower stops below the last print layer, but a single-extruder MMU still has to unload the last
-            // filament. Unload at the object's top layer so the nozzle doesn't descend into the part on its way
-            // to the tower.
-            wipe_tower.set_layer(float(m_wipe_tower_data.tool_ordering.back().print_z), float(layer_height), 0, false, true);
+        } else if (m_config.single_extruder_multi_material && ! nothing_to_unload) {
+            // The toolchanges stop below the last print layer, but a single-extruder MMU still has to unload the
+            // last filament. Unload at the object's top layer so the nozzle doesn't descend into the part on its
+            // way to the tower. With smooth timelapse the tower itself reaches that layer, so unload one above it.
+            const coordf_t unload_z = m_wipe_tower_data.tool_ordering.back().print_z + (enable_timelapse_print() ? layer_height : 0.);
+            wipe_tower.set_layer(float(unload_z), float(layer_height), 0, false, true);
         } else {
-            // The wipe tower does not reach the last print layer and nothing needs unloading: without SEMM the
-            // final purge only rams, with no retraction or parking, so it would just extrude in mid-air.
-            // Skip final purge to avoid generating purge lines in mid-air.
+            // The toolchanges stop below the last print layer and nothing needs unloading: a smooth timelapse
+            // tower changed no tools, or without SEMM the final purge only rams, with no retraction or parking,
+            // so it would just extrude in mid-air, or on top of a smooth timelapse tower that needs no purge there.
             generate_final_purge = false;
         }
         m_wipe_tower_data.final_purge = generate_final_purge

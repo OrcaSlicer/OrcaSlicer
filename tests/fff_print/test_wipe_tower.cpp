@@ -1493,23 +1493,26 @@ TEST_CASE("A joined layer that keeps its filament leaves finishing the tower lay
 
 TEST_CASE("Smooth timelapse prints each tower layer's wall once when a layer joins it", "[WipeTower]")
 {
-    // Smooth timelapse prints a tower on every layer even with one filament, and the Type 1 tower opens
-    // each of its layers with the timelapse wall. A layer joined to the one below must not print it again.
-    DynamicPrintConfig config = tower_estimate_config("rectangle", 1);
+    // Smooth timelapse prints a tower on every layer even with one filament, and either tower opens each
+    // of its layers with the timelapse wall. A layer joined to the one below must not print it again.
+    const char        *tower_type = GENERATE("type1", "type2");
+    DynamicPrintConfig config     = tower_estimate_config("rectangle", 1);
     config.set_deserialize_strict({ { "timelapse_type", "1" } });
 
     Print print;
-    slice_precise_z_pair(config, "type1", 10.004, print);
+    slice_precise_z_pair(config, tower_type, 10.004, print);
     CHECK(count_joined_layers(print) > 0);
 }
 
 // A non-Bambu Klipper printer whose Timelapse G-code calls a frame macro with the mode, as a printer opts
 // in to timelapse. The tower's wall is a plain rectangle with no openings, so on its own it is one closed
-// loop.
+// loop. The printer is a single-extruder MMU, as OrcaSlicer's generic profiles set up a single-extruder
+// printer.
 static DynamicPrintConfig printer_timelapse_config(unsigned int filaments, const char *timelapse_type, const char *tower_type)
 {
     return multifilament_config(filaments, {
         { "gcode_flavor",               "klipper" },
+        { "single_extruder_multi_material", "1" },
         { "time_lapse_gcode",           "TAKE_TIMELAPSE_FRAME MODE={timelapse_type}" },
         { "timelapse_type",             timelapse_type },
         { "enable_prime_tower",         "1" },
@@ -1615,17 +1618,18 @@ static TimelapseLayers timelapse_layers(const std::string &gcode, const Print &p
     return result;
 }
 
-TEST_CASE("Smooth timelapse wipes the nozzle on the Type 1 tower's outer wall after every frame", "[WipeTower]")
+TEST_CASE("Smooth timelapse wipes the nozzle on the tower's outer wall after every frame", "[WipeTower]")
 {
-    // A printer other than Bambu Lab's chooses the Type 1 tower to get smooth timelapse.
-    const unsigned int filaments = GENERATE(1u, 2u);
-    CAPTURE(filaments);
-    const DynamicPrintConfig config = printer_timelapse_config(filaments, "1", "type1");
+    // A printer other than Bambu Lab's, on either tower type.
+    const char        *tower_type = GENERATE("type1", "type2");
+    const unsigned int filaments  = GENERATE(1u, 2u);
+    CAPTURE(tower_type, filaments);
+    const DynamicPrintConfig config = printer_timelapse_config(filaments, "1", tower_type);
     Print print;
     Model model;
     init_printer_timelapse(config, filaments, print, model);
     REQUIRE_FALSE(print.is_BBL_printer());
-    REQUIRE(print.wipe_tower_type() == WipeTowerType::Type1);
+    REQUIRE(print.wipe_tower_type() == (std::string(tower_type) == "type1" ? WipeTowerType::Type1 : WipeTowerType::Type2));
     REQUIRE(print.has_wipe_tower());
     REQUIRE(print.validate().string.empty());
     const std::string out = gcode(print);
@@ -1653,11 +1657,11 @@ TEST_CASE("Smooth timelapse wipes the nozzle on the Type 1 tower's outer wall af
     }
 }
 
-TEST_CASE("Smooth timelapse is refused on the Type 2 tower", "[WipeTower]")
+TEST_CASE("A smooth timelapse Type 2 tower unloads the filament at the end only when the print changed tools", "[WipeTower]")
 {
-    // Only the Type 1 tower prints the wall the nozzle wipes on after each frame, so a printer on the
-    // Type 2 tower is pointed at its wipe tower type. A Bambu Lab printer always prints the Type 1 tower,
-    // whatever wipe_tower_type says.
+    // A single-extruder MMU unloads its last filament over the tower when the print ends. A tower printed for
+    // smooth timelapse alone changed no tools, so that print ends with the filament loaded, as it would
+    // without a tower. With two filaments it unloads, one layer above the tower's top at the 10 mm top layer.
     const unsigned int filaments = GENERATE(1u, 2u);
     CAPTURE(filaments);
     const DynamicPrintConfig config = printer_timelapse_config(filaments, "1", "type2");
@@ -1665,12 +1669,16 @@ TEST_CASE("Smooth timelapse is refused on the Type 2 tower", "[WipeTower]")
     Model model;
     init_printer_timelapse(config, filaments, print, model);
     REQUIRE(print.wipe_tower_type() == WipeTowerType::Type2);
-    const StringObjectException error = print.validate();
-    CHECK_FALSE(error.string.empty());
-    CHECK(error.opt_key == "wipe_tower_type");
-
-    print.is_BBL_printer() = true;
-    CHECK(print.validate().opt_key != "wipe_tower_type");
+    REQUIRE_NOTHROW(gcode(print));
+    const WipeTower::ToolChangeResult &unload = *print.wipe_tower_data().final_purge;
+    if (filaments == 1) {
+        CHECK(print.wipe_tower_data().number_of_toolchanges == 0);
+        CHECK(unload.gcode.empty());
+    } else {
+        CHECK(print.wipe_tower_data().number_of_toolchanges > 0);
+        CHECK_FALSE(unload.gcode.empty());
+        CHECK_THAT(unload.print_z, Catch::Matchers::WithinAbs(10.2, 1e-3));
+    }
 }
 
 TEST_CASE("Traditional timelapse takes a frame each layer on the Type 2 tower", "[WipeTower]")
