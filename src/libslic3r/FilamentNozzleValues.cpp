@@ -148,6 +148,12 @@ bool is_filament_nozzle_value_key(const std::string& key)
     return std::find(keys.begin(), keys.end(), key) != keys.end();
 }
 
+const std::vector<std::string>& filament_nozzle_layout_keys()
+{
+    static const std::vector<std::string> keys{nozzle_variant_key, "filament_extruder_variant", "pressure_advance", "filament_max_volumetric_speed"};
+    return keys;
+}
+
 std::vector<double> nozzle_variant_diameters(const DynamicPrintConfig& filament_config)
 {
     const auto* opt = filament_config.option<ConfigOptionFloats>(nozzle_variant_key);
@@ -204,32 +210,6 @@ void inherit_nozzle_variant(DynamicPrintConfig& child_config, const DynamicPrint
 {
     if (!child_config.has(nozzle_variant_key) && !nozzle_variant_diameters(parent_config).empty())
         child_config.set_key_value(nozzle_variant_key, parent_config.option(nozzle_variant_key)->clone());
-}
-
-void fit_inherited_nozzle_values(DynamicPrintConfig& config, const DynamicPrintConfig& parent_config)
-{
-    const std::vector<double> diameters        = nozzle_variant_diameters(config);
-    const std::vector<double> parent_diameters = nozzle_variant_diameters(parent_config);
-    if (diameters == parent_diameters)
-        return;
-    const size_t count        = std::max<size_t>(1, diameters.size());
-    const size_t parent_count = std::max<size_t>(1, parent_diameters.size());
-    const auto*  variants     = config.option<ConfigOptionStrings>("filament_extruder_variant");
-    const size_t variant_count = variants != nullptr && !variants->empty() ? variants->size() : 1;
-    for (const std::string& key : filament_nozzle_value_keys()) {
-        auto* opt = config.option<ConfigOptionFloats>(key);
-        if (opt == nullptr || opt->size() != variant_count * parent_count || opt->size() == variant_count * count)
-            continue;
-        std::vector<double> values;
-        for (size_t variant = 0; variant < variant_count; ++variant) {
-            const std::vector<double> chunk(opt->values.begin() + variant * parent_count, opt->values.begin() + (variant + 1) * parent_count);
-            if (diameters.empty())
-                values.push_back(nozzle_value_at(parent_diameters, chunk, 0.4));
-            for (double diameter : diameters)
-                values.push_back(nozzle_value_at(parent_diameters, chunk, diameter));
-        }
-        opt->values = std::move(values);
-    }
 }
 
 void set_nozzle_values(DynamicPrintConfig& filament_config, const std::string& setting, double value)
@@ -352,6 +332,7 @@ std::vector<double> variant_nozzle_diameters(const DynamicPrintConfig& config, c
 std::vector<DynamicPrintConfig> split_nozzle_values(const DynamicPrintConfig& full_config, size_t filament_count)
 {
     std::vector<DynamicPrintConfig> filaments(filament_count);
+    const auto*                     variants      = full_config.option<ConfigOptionStrings>("filament_extruder_variant");
     const std::vector<int>          owners        = variant_owners(full_config);
     const size_t                    project_count = size_t(*std::max_element(owners.begin(), owners.end()));
     std::vector<std::vector<double>> lists;
@@ -360,6 +341,12 @@ std::vector<DynamicPrintConfig> split_nozzle_values(const DynamicPrintConfig& fu
     for (size_t filament = 0; filament < std::min(filament_count, project_count); ++filament) {
         const std::vector<double>& diameters = lists[filament];
         filaments[filament].set_key_value(nozzle_variant_key, new ConfigOptionFloats(diameters.empty() ? std::vector<double>{0.} : diameters));
+        std::vector<std::string> filament_variants;
+        for (size_t entry = 0; variants != nullptr && entry < variants->size(); ++entry)
+            if (owners[entry] == int(filament) + 1)
+                filament_variants.push_back(variants->values[entry]);
+        if (!filament_variants.empty())
+            filaments[filament].set_key_value("filament_extruder_variant", new ConfigOptionStrings(filament_variants));
     }
     for (const std::string& key : filament_nozzle_value_keys()) {
         const auto* opt = full_config.option<ConfigOptionFloats>(key);

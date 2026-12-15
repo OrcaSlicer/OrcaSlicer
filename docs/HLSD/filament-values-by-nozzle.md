@@ -47,10 +47,15 @@ setting with one value per variant at every diameter (`expand_nozzle_values()`),
 holds the full width.
 
 A child preset that writes the two settings without a list of its own writes them for its parent's diameters, so it
-takes the parent's list first (`inherit_nozzle_variant()`). A child with a list of its own that does not write one of
-the settings inherits the parent's values for the parent's diameters, which are read again at the child's
-(`fit_inherited_nozzle_values()`). Merging a project's preset onto its base keeps the project's values whenever either
-side has diameters, since their layout follows its own list.
+takes the parent's list first (`inherit_nozzle_variant()`). A preset is merged over its parent, and a project's
+filament over its preset, at one list of diameters: the child's, and the project's if the user changed it, or else the
+preset's. Both sides' values are read at that list first (`relayout_nozzle_values()`), and then merged variant by
+variant, each with its values at every diameter.
+
+A user preset or project saved before its filament listed diameters holds one value per variant. A value the user
+changed applies at every diameter the filament lists now, and one they did not change follows the preset. A user
+preset that changes one of the two settings is saved with its diameters, so its values stay at them when its parent
+lists others later.
 
 ## Projects
 

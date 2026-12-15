@@ -44,6 +44,7 @@
 #include "libslic3r/Preset.hpp"
 #include <utility>
 #include "libslic3r/Config.hpp"
+#include "libslic3r/FilamentNozzleValues.hpp"
 #include <map>
 #include <memory>
 #include <optional>
@@ -555,6 +556,160 @@ TEST_CASE("A filament preset holds its values per variant and nozzle diameter th
 
 // A project joins its filaments' values per variant and nozzle diameter one filament after the other, and splits them
 // back into each filament's preset by its variants and its own diameters.
+namespace {
+
+// A filament preset with values per nozzle diameter, variant first.
+Preset &add_nozzle_filament(PresetCollection &filaments, const std::string &name, const std::vector<std::string> &variants,
+                            const std::vector<double> &diameters, const std::vector<double> &pressure_advance, const std::vector<double> &speeds)
+{
+    Preset &preset = add_inmemory_preset(filaments, name);
+    preset.is_system = true;
+    preset.config.option<ConfigOptionStrings>("filament_extruder_variant", true)->values       = variants;
+    preset.config.option<ConfigOptionFloats>("filament_nozzle_variant", true)->values          = diameters;
+    preset.config.option<ConfigOptionFloats>("pressure_advance", true)->values                 = pressure_advance;
+    preset.config.option<ConfigOptionFloats>("filament_max_volumetric_speed", true)->values    = speeds;
+    return preset;
+}
+
+void check_nozzle_filament(const Preset *preset, const std::vector<double> &diameters, const std::vector<double> &pressure_advance,
+                           const std::vector<double> &speeds)
+{
+    REQUIRE(preset != nullptr);
+    auto values = [preset](const char *key) { return preset->config.option<ConfigOptionFloats>(key)->values; };
+    CHECK_THAT(values("filament_nozzle_variant"), Catch::Matchers::Approx(diameters).margin(1e-12));
+    CHECK_THAT(values("pressure_advance"), Catch::Matchers::Approx(pressure_advance).margin(1e-12));
+    CHECK_THAT(values("filament_max_volumetric_speed"), Catch::Matchers::Approx(speeds).margin(1e-12));
+}
+
+const std::string STANDARD  = "Direct Drive Standard";
+const std::string HIGH_FLOW = "Direct Drive High Flow";
+
+} // namespace
+
+TEST_CASE("A project saved before its filament presets listed nozzle diameters keeps the values the user changed", "[Preset][Bundle][Regression]")
+{
+    const bool   high_flow = GENERATE(false, true);
+    PresetBundle bundle;
+    for (const char *name : {"System PLA", "System PETG"})
+        if (high_flow)
+            add_nozzle_filament(bundle.filaments, name, {STANDARD, HIGH_FLOW}, {0.4, 0.6}, {0.03, 0.02, 0.035, 0.025}, {12., 18., 20., 28.});
+        else
+            add_nozzle_filament(bundle.filaments, name, {STANDARD}, {0.4, 0.6}, {0.03, 0.02}, {12., 18.});
+
+    // Both filaments on a 0.6 mm nozzle, with one value each. The user changed the first one's pressure advance.
+    DynamicPrintConfig project = DynamicPrintConfig::full_print_config();
+    project.option<ConfigOptionFloats>("filament_diameter")->values = {1.75, 1.75};
+    project.enforce_per_filament_cardinality();
+    project.erase("filament_nozzle_variant");
+    project.option<ConfigOptionFloats>("nozzle_diameter", true)->values                = {0.6};
+    project.option<ConfigOptionStrings>("filament_settings_id", true)->values          = {"System PLA", "System PETG"};
+    project.option<ConfigOptionStrings>("filament_colour", true)->values               = {"#FF0000", "#00FF00"};
+    project.option<ConfigOptionStrings>("filament_extruder_variant", true)->values     = {STANDARD, STANDARD};
+    project.option<ConfigOptionInts>("filament_self_index", true)->values              = {1, 2};
+    project.option<ConfigOptionFloats>("pressure_advance", true)->values               = {0.05, 0.02};
+    project.option<ConfigOptionFloats>("filament_max_volumetric_speed", true)->values  = {18., 18.};
+    project.option<ConfigOptionStrings>("different_settings_to_system", true)->values  = {"", "pressure_advance", "", ""};
+    REQUIRE_NOTHROW(bundle.load_config_model("old.3mf", std::move(project)));
+    REQUIRE(bundle.filament_presets.size() == 2);
+
+    // The changed value applies at every nozzle, and what the user did not change follows the preset.
+    const Preset *changed   = bundle.filaments.find_preset(bundle.filament_presets[0]);
+    const Preset *unchanged = bundle.filaments.find_preset(bundle.filament_presets[1]);
+    if (high_flow) {
+        check_nozzle_filament(changed, {0.4, 0.6}, {0.05, 0.05, 0.05, 0.05}, {12., 18., 20., 28.});
+        check_nozzle_filament(unchanged, {0.4, 0.6}, {0.03, 0.02, 0.035, 0.025}, {12., 18., 20., 28.});
+    } else {
+        check_nozzle_filament(changed, {0.4, 0.6}, {0.05, 0.05}, {12., 18.});
+        check_nozzle_filament(unchanged, {0.4, 0.6}, {0.03, 0.02}, {12., 18.});
+    }
+
+    // Each filament prints with its own value at the 0.6 mm nozzle.
+    DynamicPrintConfig full = bundle.full_config(false);
+    REQUIRE(collapse_print_nozzle_values(full));
+    const std::vector<double> &pressure_advance = full.option<ConfigOptionFloats>("pressure_advance")->values;
+    REQUIRE(pressure_advance.size() == (high_flow ? 4 : 2));
+    CHECK_THAT(pressure_advance.front(), Catch::Matchers::WithinAbs(0.05, 1e-12));
+    CHECK_THAT(pressure_advance[high_flow ? 2 : 1], Catch::Matchers::WithinAbs(0.02, 1e-12));
+}
+
+TEST_CASE("A project's changed values are read at the nozzle diameters its preset lists now", "[Preset][Bundle]")
+{
+    PresetBundle bundle;
+    add_nozzle_filament(bundle.filaments, "System PLA", {STANDARD}, {0.4, 0.8}, {0.03, 0.01}, {12., 24.});
+
+    DynamicPrintConfig project = DynamicPrintConfig::full_print_config();
+    project.option<ConfigOptionStrings>("filament_settings_id", true)->values          = {"System PLA"};
+    project.option<ConfigOptionStrings>("filament_extruder_variant", true)->values     = {STANDARD};
+    project.option<ConfigOptionFloats>("filament_nozzle_variant", true)->values        = {0.2, 0.4};
+    project.option<ConfigOptionFloats>("pressure_advance", true)->values               = {0.08, 0.05};
+    project.option<ConfigOptionFloats>("filament_max_volumetric_speed", true)->values  = {2., 12.};
+
+    SECTION("The preset lists other diameters than it did")
+    {
+        project.option<ConfigOptionStrings>("different_settings_to_system", true)->values = {"", "pressure_advance", ""};
+        REQUIRE_NOTHROW(bundle.load_config_model("project.3mf", std::move(project)));
+        check_nozzle_filament(bundle.filaments.find_preset(bundle.filament_presets.front()), {0.4, 0.8}, {0.05, 0.05}, {12., 24.});
+    }
+    SECTION("The user changed the diameters")
+    {
+        project.option<ConfigOptionStrings>("different_settings_to_system", true)->values = {"", "filament_nozzle_variant;pressure_advance", ""};
+        REQUIRE_NOTHROW(bundle.load_config_model("project.3mf", std::move(project)));
+        check_nozzle_filament(bundle.filaments.find_preset(bundle.filament_presets.front()), {0.2, 0.4}, {0.08, 0.05}, {12., 12.});
+    }
+}
+
+TEST_CASE("A user preset saved before its parent listed nozzle diameters keeps the values the user changed", "[Preset][Bundle][Regression]")
+{
+    PresetBundle bundle;
+    add_nozzle_filament(bundle.filaments, "System PLA", {STANDARD, HIGH_FLOW}, {0.4, 0.6}, {0.03, 0.02, 0.035, 0.025}, {12., 18., 20., 28.});
+    std::map<std::string, std::string> values{{BBL_JSON_KEY_VERSION, "2.5.0.0"}, {BBL_JSON_KEY_SETTING_ID, "id"}, {BBL_JSON_KEY_USER_ID, "user"},
+                                              {BBL_JSON_KEY_INHERITS, "System PLA"}};
+    PresetsConfigSubstitutions substitutions;
+    auto load = [&]() {
+        REQUIRE(bundle.filaments.load_user_preset("My PLA", values, substitutions, ForwardCompatibilitySubstitutionRule::Disable));
+        return bundle.filaments.find_preset("My PLA");
+    };
+
+    SECTION("One value")
+    {
+        values["pressure_advance"] = "0.05";
+        check_nozzle_filament(load(), {0.4, 0.6}, {0.05, 0.05, 0.05, 0.05}, {12., 18., 20., 28.});
+    }
+    SECTION("One value per variant")
+    {
+        values["filament_extruder_variant"] = "\"" + STANDARD + "\";\"" + HIGH_FLOW + "\"";
+        values["pressure_advance"]          = "0.05,0.06";
+        check_nozzle_filament(load(), {0.4, 0.6}, {0.05, 0.05, 0.06, 0.06}, {12., 18., 20., 28.});
+    }
+    SECTION("As many diameters of its own")
+    {
+        values["filament_extruder_variant"] = "\"" + STANDARD + "\";\"" + HIGH_FLOW + "\"";
+        values["filament_nozzle_variant"]   = "0.2,0.4";
+        values["pressure_advance"]          = "0.08,0.05,0.09,0.06";
+        check_nozzle_filament(load(), {0.2, 0.4}, {0.08, 0.05, 0.09, 0.06}, {12., 12., 20., 20.});
+    }
+}
+
+TEST_CASE("A saved user preset keeps its values at their nozzle diameters when its parent lists another one", "[Preset][Bundle]")
+{
+    PresetBundle saving;
+    add_nozzle_filament(saving.filaments, "System PLA", {STANDARD}, {0.4, 0.6}, {0.03, 0.02}, {12., 18.});
+    Preset &user = add_nozzle_filament(saving.filaments, "My PLA", {STANDARD}, {0.4, 0.6}, {0.05, 0.02}, {12., 18.});
+    user.is_system = false;
+    user.version   = Semver(2, 5, 0);
+    user.config.option<ConfigOptionString>(BBL_JSON_KEY_INHERITS, true)->value = "System PLA";
+    std::map<std::string, std::string> values;
+    REQUIRE(saving.filaments.get_differed_values_to_update(user, values) == 0);
+    values[BBL_JSON_KEY_SETTING_ID] = "id";
+    values[BBL_JSON_KEY_USER_ID]    = "user";
+
+    PresetBundle bundle;
+    add_nozzle_filament(bundle.filaments, "System PLA", {STANDARD}, {0.2, 0.4, 0.6}, {0.06, 0.03, 0.02}, {2., 12., 18.});
+    PresetsConfigSubstitutions substitutions;
+    REQUIRE(bundle.filaments.load_user_preset("My PLA", values, substitutions, ForwardCompatibilitySubstitutionRule::Disable));
+    check_nozzle_filament(bundle.filaments.find_preset("My PLA"), {0.4, 0.6}, {0.05, 0.02}, {12., 18.});
+}
+
 TEST_CASE("A project splits its filaments' values per nozzle diameter back into their presets", "[Preset][Bundle]")
 {
     DynamicPrintConfig config = DynamicPrintConfig::full_print_config();

@@ -819,6 +819,14 @@ void Preset::remove_files(bool cloud_already_deleted)
 }
 
 //BBS: add logic for only difference save
+// Orca: a preset that changes a value per nozzle diameter is saved with its diameters, even when they match the parent's:
+// the parent may list other ones later.
+static void add_nozzle_variant_key(const DynamicPrintConfig &config, std::vector<std::string> &dirty_options)
+{
+    if (!nozzle_variant_diameters(config).empty() && std::any_of(dirty_options.begin(), dirty_options.end(), is_filament_nozzle_value_key))
+        dirty_options.emplace_back("filament_nozzle_variant");
+}
+
 bool Preset::save(DynamicPrintConfig* parent_config)
 {
     //BBS: add project embedded preset logic
@@ -849,6 +857,7 @@ bool Preset::save(DynamicPrintConfig* parent_config)
     //BBS: only save difference if it has parent
     if (parent_config) {
         std::vector<std::string> dirty_options = config.diff(*parent_config);
+        add_nozzle_variant_key(config, dirty_options);
 
         std::string extruder_id_name, extruder_variant_name;
         std::set<std::string> *key_set1 = nullptr, *key_set2 = nullptr;
@@ -2004,7 +2013,6 @@ PresetCollection::UserPresetLoad PresetCollection::resolve_user_preset(
             inherit_nozzle_variant(config, preset.config);
             extend_default_config_length(config, false, {});
             preset.config.update_diff_values_to_child_config(config, extruder_id_name, extruder_variant_name, *key_set1, *key_set2);
-            fit_inherited_nozzle_values(preset.config, inherit_preset->config);
             merge_legacy_printer_plugin_manifest(preset.config, legacy_plugin_refs);
             pad_printer_variant_vectors(preset.config);
         }
@@ -2229,6 +2237,7 @@ Preset* PresetCollection::get_preset_differed_for_save(Preset& preset)
 
         DynamicPrintConfig temp_config;
         std::vector<std::string> dirty_options = preset.config.diff(parent_preset->config);
+        add_nozzle_variant_key(preset.config, dirty_options);
 
         std::string extruder_id_name, extruder_variant_name;
         std::set<std::string> *key_set1 = nullptr, *key_set2 = nullptr;
@@ -2295,6 +2304,7 @@ int PresetCollection::get_differed_values_to_update(Preset& preset, std::map<std
     if (parent_preset) {
         DynamicPrintConfig temp_config;
         std::vector<std::string> dirty_options = preset.config.diff(parent_preset->config);
+        add_nozzle_variant_key(preset.config, dirty_options);
 
         // Send the variant layout even when it matches the parent's, as the local save does: the loader
         // sizes the per-variant values by it and would otherwise keep only the first one.
@@ -2415,7 +2425,6 @@ void PresetCollection::load_project_embedded_presets(std::vector<Preset*>& proje
                 inherit_nozzle_variant(config, preset->config);
                 extend_default_config_length(config, false, {});
                 preset->config.update_diff_values_to_child_config(config, extruder_id_name, extruder_variant_name, *key_set1, *key_set2);
-                fit_inherited_nozzle_values(preset->config, inherit_preset->config);
                 merge_legacy_printer_plugin_manifest(preset->config, legacy_plugin_refs);
             }
             else if (inherits_value.empty() && m_type == Preset::TYPE_FILAMENT &&
@@ -2835,7 +2844,6 @@ bool PresetCollection::load_user_preset(std::string name, std::map<std::string, 
         if (inherit_preset) {
             const std::vector<std::string> legacy_plugin_refs = take_legacy_printer_plugin_manifest(cloud_config, m_type);
             new_config.update_diff_values_to_child_config(cloud_config, extruder_id_name, extruder_variant_name, *key_set1, *key_set2);
-            fit_inherited_nozzle_values(new_config, inherit_preset->config);
             merge_legacy_printer_plugin_manifest(new_config, legacy_plugin_refs);
         }
         else{
