@@ -1,44 +1,44 @@
 {
-    "type": "machine",
-    "name": "Bambu Lab X1 Carbon 0.2 nozzle",
-    "inherits": "Bambu Lab X1 Carbon 0.4 nozzle",
-    "from": "system",
-    "setting_id": "GM002",
-    "instantiation": "true",
-    "nozzle_diameter": [
-        "0.2"
-    ],
-    "printer_model": "Bambu Lab X1 Carbon",
-    "printer_variant": "0.2",
-    "default_filament_profile": [
-        "Bambu PLA Basic @BBL X1C 0.2 nozzle"
-    ],
-    "default_print_profile": "0.10mm Standard @BBL X1C 0.2 nozzle",
-    "include": [
-        "Bambu Lab X1 Carbon 0.2 nozzle template machine_start_gcode"
-    ],
-    "max_layer_height": [
-        "0.14"
-    ],
-    "min_layer_height": [
-        "0.04"
-    ],
-    "retraction_length": [
-        "0.4",
-        "0.4"
-    ],
-    "upward_compatible_machine": [
-        "Bambu Lab P1S 0.2 nozzle",
-        "Bambu Lab P1P 0.2 nozzle",
-        "Bambu Lab X1 0.2 nozzle",
-        "Bambu Lab X1E 0.2 nozzle",
-        "Bambu Lab A1 0.2 nozzle",
-        "Bambu Lab H2D 0.2 nozzle",
-        "Bambu Lab H2D Pro 0.2 nozzle",
-        "Bambu Lab H2S 0.2 nozzle",
-        "Bambu Lab P2S 0.2 nozzle",
-        "Bambu Lab H2C 0.2 nozzle",
-        "Bambu Lab X2D 0.2 nozzle",
-        "Bambu Lab A2L 0.2 nozzle"
-    ]
+	"type": "machine",
+	"name": "Bambu Lab X1 Carbon 0.2 nozzle",
+	"inherits": "Bambu Lab X1 Carbon 0.4 nozzle",
+	"from": "system",
+	"setting_id": "GM002",
+	"instantiation": "true",
+	"nozzle_diameter": [
+		"0.2"
+	],
+	"printer_model": "Bambu Lab X1 Carbon",
+	"printer_variant": "0.2",
+	"default_filament_profile": [
+		"Bambu PLA Basic @BBL X1C 0.2 nozzle"
+	],
+	"default_print_profile": "0.10mm Standard @BBL X1C 0.2 nozzle",
+	"include": [
+		"Bambu Lab X1 Carbon 0.2 nozzle template machine_start_gcode"
+	],
+	"max_layer_height": [
+		"0.14"
+	],
+	"min_layer_height": [
+		"0.04"
+	],
+	"retraction_length": [
+		"0.4",
+		"0.4"
+	],
+	"upward_compatible_machine": [
+		"Bambu Lab P1S 0.2 nozzle",
+		"Bambu Lab P1P 0.2 nozzle",
+		"Bambu Lab X1 0.2 nozzle",
+		"Bambu Lab X1E 0.2 nozzle",
+		"Bambu Lab A1 0.2 nozzle",
+		"Bambu Lab H2D 0.2 nozzle",
+		"Bambu Lab H2D Pro 0.2 nozzle",
+		"Bambu Lab H2S 0.2 nozzle",
+		"Bambu Lab P2S 0.2 nozzle",
+		"Bambu Lab H2C 0.2 nozzle",
+		"Bambu Lab X2D 0.2 nozzle",
+		"Bambu Lab A2L 0.2 nozzle"
+	]
 }

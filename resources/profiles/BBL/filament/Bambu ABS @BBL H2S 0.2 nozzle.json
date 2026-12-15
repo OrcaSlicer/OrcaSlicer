@@ -1,106 +1,106 @@
 {
-    "type": "filament",
-    "name": "Bambu ABS @BBL H2S 0.2 nozzle",
-    "inherits": "Bambu ABS @base",
-    "from": "system",
-    "setting_id": "GFSB00_25",
-    "instantiation": "true",
-    "chamber_temperatures": [
-        "60"
-    ],
-    "counter_coef_2": [
-        "0.0124"
-    ],
-    "counter_coef_3": [
-        "0.0241"
-    ],
-    "counter_limit_min": [
-        "0.0241"
-    ],
-    "counter_limit_max": [
-        "0.3341"
-    ],
-    "fan_max_speed": [
-        "60",
-        "60"
-    ],
-    "fan_min_speed": [
-        "40",
-        "40"
-    ],
-    "filament_cooling_before_tower": [
-        "10",
-        "10"
-    ],
-    "filament_flush_volumetric_speed": [
-        "3",
-        "3"
-    ],
-    "filament_max_volumetric_speed": [
-        "2",
-        "2"
-    ],
-    "filament_prime_volume": [
-        "30"
-    ],
-    "filament_ramming_travel_time": [
-        "0",
-        "0"
-    ],
-    "filament_change_length": [
-        "4"
-    ],
-    "hole_coef_2": [
-        "-0.0008"
-    ],
-    "hole_coef_3": [
-        "0.1319"
-    ],
-    "hole_limit_min": [
-        "0.1119"
-    ],
-    "hole_limit_max": [
-        "0.1319"
-    ],
-    "include": [
-        "fdm_filament_template_direct_dual"
-    ],
-    "long_retractions_when_ec": [
-        "0",
-        "0"
-    ],
-    "nozzle_temperature": [
-        "270",
-        "270"
-    ],
-    "nozzle_temperature_initial_layer": [
-        "260",
-        "260"
-    ],
-    "overhang_fan_speed": [
-        "100"
-    ],
-    "pre_start_fan_time": [
-        "2"
-    ],
-    "retraction_distances_when_ec": [
-        "0",
-        "0"
-    ],
-    "slow_down_layer_time": [
-        "12"
-    ],
-    "slow_down_min_speed": [
-        "20",
-        "20"
-    ],
-    "compatible_printers": [
-        "Bambu Lab H2S 0.2 nozzle"
-    ],
-    "filament_start_gcode": [
-        "; filament start gcode\n"
-    ],
-    "filament_end_gcode": [
-        "; filament end gcode \n"
-    ]
+	"type": "filament",
+	"name": "Bambu ABS @BBL H2S 0.2 nozzle",
+	"inherits": "Bambu ABS @base",
+	"from": "system",
+	"setting_id": "GFSB00_25",
+	"instantiation": "true",
+	"chamber_temperatures": [
+		"60"
+	],
+	"counter_coef_2": [
+		"0.0124"
+	],
+	"counter_coef_3": [
+		"0.0241"
+	],
+	"counter_limit_min": [
+		"0.0241"
+	],
+	"counter_limit_max": [
+		"0.3341"
+	],
+	"fan_max_speed": [
+		"60",
+		"60"
+	],
+	"fan_min_speed": [
+		"40",
+		"40"
+	],
+	"filament_cooling_before_tower": [
+		"10",
+		"10"
+	],
+	"filament_flush_volumetric_speed": [
+		"3",
+		"3"
+	],
+	"filament_max_volumetric_speed": [
+		"2",
+		"2"
+	],
+	"filament_prime_volume": [
+		"30"
+	],
+	"filament_ramming_travel_time": [
+		"0",
+		"0"
+	],
+	"filament_change_length": [
+		"4"
+	],
+	"hole_coef_2": [
+		"-0.0008"
+	],
+	"hole_coef_3": [
+		"0.1319"
+	],
+	"hole_limit_min": [
+		"0.1119"
+	],
+	"hole_limit_max": [
+		"0.1319"
+	],
+	"include": [
+		"fdm_filament_template_direct_dual"
+	],
+	"long_retractions_when_ec": [
+		"0",
+		"0"
+	],
+	"nozzle_temperature": [
+		"270",
+		"270"
+	],
+	"nozzle_temperature_initial_layer": [
+		"260",
+		"260"
+	],
+	"overhang_fan_speed": [
+		"100"
+	],
+	"pre_start_fan_time": [
+		"2"
+	],
+	"retraction_distances_when_ec": [
+		"0",
+		"0"
+	],
+	"slow_down_layer_time": [
+		"12"
+	],
+	"slow_down_min_speed": [
+		"20",
+		"20"
+	],
+	"compatible_printers": [
+		"Bambu Lab H2S 0.2 nozzle"
+	],
+	"filament_start_gcode": [
+		"; filament start gcode\n"
+	],
+	"filament_end_gcode": [
+		"; filament end gcode \n"
+	]
 }
