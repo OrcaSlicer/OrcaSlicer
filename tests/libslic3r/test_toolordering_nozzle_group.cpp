@@ -11,6 +11,7 @@
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/GCode/ToolOrdering.hpp"
 #include "libslic3r/Model.hpp"
+#include "libslic3r/Machine.hpp"
 #include "libslic3r/Print.hpp"
 #include "libslic3r/TriangleMesh.hpp"
 
@@ -286,7 +287,7 @@ TEST_CASE("Filament-saving grouping puts a filament on the extruder the printer 
     Model model;
     model.add_object("cube", "", make_cube(20, 20, 20))->add_instance();
     Print print;
-    print.is_BBL_printer() = true;
+    print.set_machine(Machine::from_bambu_flag(true));
     // Only the first (non-master) extruder holds the printed PLA.
     apply_with_filament_info(print, model, master_second_extruder_config(1, {"#F98C36"}),
                              {{loaded_filament("#F98C36", "PLA", "A1"), loaded_filament("#BCBCBC", "PETG", "A2")},
@@ -302,7 +303,7 @@ TEST_CASE("Filament-saving grouping keeps a lone filament on the master extruder
     Model model;
     model.add_object("cube", "", make_cube(20, 20, 20))->add_instance();
     Print print;
-    print.is_BBL_printer() = true;
+    print.set_machine(Machine::from_bambu_flag(true));
     DynamicPrintConfig config = master_second_extruder_config(1, {"#F98C36"});
     config.set_key_value("has_filament_switcher", new ConfigOptionBool(true));
     apply_with_filament_info(print, model, config,
@@ -320,7 +321,7 @@ TEST_CASE("Filament-saving grouping keeps a lone filament on the master extruder
     model.add_object("cube", "", make_cube(20, 20, 20))->add_instance();
     Print print;
     print.apply(model, master_second_extruder_config(1, {"#F98C36"}));
-    print.is_BBL_printer() = true;
+    print.set_machine(Machine::from_bambu_flag(true));
 
     auto result = ToolOrdering::get_recommended_filament_maps({{0}, {0}, {0}}, &print, FilamentMapMode::fmmAutoForFlush, {}, {});
 
@@ -335,7 +336,7 @@ TEST_CASE("Filament-saving grouping prefers the master extruder when the printer
     Model model;
     model.add_object("cube", "", make_cube(20, 20, 20))->add_instance();
     Print print;
-    print.is_BBL_printer() = true;
+    print.set_machine(Machine::from_bambu_flag(true));
     apply_with_filament_info(print, model, master_second_extruder_config(1, {"#FFFFFF", "#000000", "#808080"}, {10., 100.}),
                              {{loaded_filament("#FF0000", "PETG", "A1")}, {loaded_filament("#F95D73", "PETG", "Ext")}});
 
@@ -383,7 +384,7 @@ MultiNozzleUtils::LayeredNozzleGroupResult group_for_flush(const Model &model, c
 {
     Print print;
     print.apply(model, config);
-    print.is_BBL_printer() = true;
+    print.set_machine(Machine::from_bambu_flag(true));
     return ToolOrdering::get_recommended_filament_maps({layer_filaments, layer_filaments, layer_filaments}, &print,
                                                        FilamentMapMode::fmmAutoForFlush, {}, {});
 }
@@ -450,7 +451,7 @@ TEST_CASE("Convenience-mode grouping puts a filament where the printer holds its
     Model model;
     model.add_object("cube", "", make_cube(20, 20, 20))->add_instance();
     Print print;
-    print.is_BBL_printer() = true;
+    print.set_machine(Machine::from_bambu_flag(true));
     apply_with_filament_info(print, model, config,
                              {{loaded_filament("#FFFFFF", "PLA", "A1", "GFL99")},
                               {loaded_filament("#FFFFFF", "PLA", "A1", "GFA00")}});
@@ -469,7 +470,7 @@ TEST_CASE("Filament-saving grouping on a multi-nozzle printer keeps filaments on
     Model model;
     model.add_object("cube", "", make_cube(20, 20, 20))->add_instance();
     Print print;
-    print.is_BBL_printer() = true;
+    print.set_machine(Machine::from_bambu_flag(true));
     apply_with_filament_info(print, model, master_second_extruder_config(6, {"#F98C36", "#FFFFFF"}),
                              {{loaded_filament("#F98C36", "PLA", "A1"), loaded_filament("#FFFFFF", "PLA", "A2")},
                               {loaded_filament("#F95D73", "PETG", "Ext")}});
