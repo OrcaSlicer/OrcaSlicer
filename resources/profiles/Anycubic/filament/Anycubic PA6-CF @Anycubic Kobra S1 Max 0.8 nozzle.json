@@ -4,7 +4,7 @@
 	"inherits": "fdm_filament_pa",
 	"from": "system",
 	"setting_id": "y9XYrUJrUYKcBhCI",
-	"filament_id": "GFPA6-CF",
+	"filament_id": "OFQe7sAx",
 	"instantiation": "true",
 	"filament_settings_id": [
 		"Anycubic PA6-CF @Anycubic Kobra S1 Max 0.8 nozzle"
@@ -307,7 +307,7 @@
 		"0"
 	],
 	"required_nozzle_HRC": [
-		"3"
+		"40"
 	],
 	"slow_down_for_layer_cooling": [
 		"1"

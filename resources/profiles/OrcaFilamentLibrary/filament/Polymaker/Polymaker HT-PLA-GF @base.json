@@ -3,7 +3,7 @@
 	"name": "Polymaker HT-PLA-GF @base",
 	"inherits": "fdm_filament_pla",
 	"from": "system",
-	"filament_id": "OGFPM018",
+	"filament_id": "OFlwmqrC",
 	"instantiation": "false",
 	"filament_cost": [
 		"32.99"
@@ -46,5 +46,8 @@
 	],
 	"textured_plate_temp_initial_layer": [
 		"65"
+	],
+	"required_nozzle_HRC": [
+		"40"
 	]
 }

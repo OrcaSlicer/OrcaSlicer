@@ -4,7 +4,7 @@
 	"inherits": "fdm_filament_pc",
 	"from": "system",
 	"setting_id": "Z0qp7SdwN9luxLFO",
-	"filament_id": "GFPC-GF",
+	"filament_id": "OFxJRuVF",
 	"instantiation": "true",
 	"filament_settings_id": [
 		"Anycubic PC-GF @Anycubic Kobra S1 Max 0.8 nozzle"
@@ -307,7 +307,7 @@
 		"1"
 	],
 	"required_nozzle_HRC": [
-		"3"
+		"40"
 	],
 	"slow_down_for_layer_cooling": [
 		"1"

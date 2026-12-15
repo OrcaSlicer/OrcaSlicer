@@ -1,0 +1,12 @@
+{
+    "type": "filament",
+    "name": "Prusament PA11 Carbon Fiber @MK4S HF0.4",
+    "inherits": "Prusament PA11 Carbon Fiber @MK4S",
+    "from": "system",
+    "setting_id": "aye0FxF8I7iBveqa",
+    "filament_id": "OF4MZtnE",
+    "instantiation": "true",
+    "compatible_printers": [
+        "Prusa MK4S HF0.4 nozzle"
+    ]
+}

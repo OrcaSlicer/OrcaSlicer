@@ -3,7 +3,6 @@
 	"name": "fdm_filament_pva",
 	"inherits": "fdm_filament_common",
 	"from": "system",
-	"filament_id": "GFS99",
 	"instantiation": "false",
 	"cool_plate_temp": [
 		"35"
@@ -14,6 +13,9 @@
 	"hot_plate_temp": [
 		"45"
 	],
+	"textured_plate_temp": [
+		"45"
+	],
 	"cool_plate_temp_initial_layer": [
 		"35"
 	],
@@ -21,6 +23,9 @@
 		"0"
 	],
 	"hot_plate_temp_initial_layer": [
+		"45"
+	],
+	"textured_plate_temp_initial_layer": [
 		"45"
 	],
 	"fan_cooling_layer_time": [

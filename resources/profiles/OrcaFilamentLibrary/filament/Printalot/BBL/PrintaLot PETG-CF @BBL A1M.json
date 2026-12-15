@@ -1,0 +1,31 @@
+{
+	"type": "filament",
+	"name": "PrintaLot PETG-CF @BBL A1M",
+	"inherits": "PrintaLot PETG-CF @base",
+	"from": "system",
+	"setting_id": "cHVlQVCyJMyFxhcf",
+	"instantiation": "true",
+	"fan_max_speed": [
+		"30"
+	],
+	"fan_min_speed": [
+		"0"
+	],
+	"filament_cooling_before_tower": [
+		"0"
+	],
+	"filament_max_volumetric_speed": [
+		"8"
+	],
+	"filament_start_gcode": [
+		"; filament start gcode\n{if (bed_temperature[current_extruder] >80)||(bed_temperature_initial_layer[current_extruder] >80)}M106 P3 S255\n{elsif (bed_temperature[current_extruder] >60)||(bed_temperature_initial_layer[current_extruder] >60)}M106 P3 S180\n{endif}\n\n{if activate_air_filtration[current_extruder] && support_air_filtration}\nM106 P3 S{during_print_exhaust_fan_speed_num[current_extruder]} \n{endif}"
+	],
+	"overhang_fan_speed": [
+		"90"
+	],
+	"compatible_printers": [
+		"Bambu Lab A1 mini 0.4 nozzle",
+		"Bambu Lab A1 mini 0.6 nozzle",
+		"Bambu Lab A1 mini 0.8 nozzle"
+	]
+}

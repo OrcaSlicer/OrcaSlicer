@@ -3,12 +3,17 @@
 	"name": "fdm_filament_flex",
 	"inherits": "fdm_filament_common",
 	"from": "system",
-	"filament_id": "GFU99",
 	"instantiation": "false",
 	"hot_plate_temp_initial_layer": [
 		"50"
 	],
+	"textured_plate_temp_initial_layer": [
+		"50"
+	],
 	"hot_plate_temp": [
+		"50"
+	],
+	"textured_plate_temp": [
 		"50"
 	],
 	"fan_cooling_layer_time": [

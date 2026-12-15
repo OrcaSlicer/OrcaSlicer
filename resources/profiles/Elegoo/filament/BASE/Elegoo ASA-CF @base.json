@@ -1,0 +1,14 @@
+{
+	"type": "filament",
+	"name": "Elegoo ASA-CF @base",
+	"inherits": "Elegoo ASA @base",
+	"from": "system",
+	"filament_id": "OFRHfz3D",
+	"instantiation": "false",
+	"filament_type": [
+		"ASA-CF"
+	],
+	"required_nozzle_HRC": [
+		"40"
+	]
+}

@@ -4,7 +4,14 @@
 	"inherits": "Generic ABS @System",
 	"from": "system",
 	"setting_id": "nMczAtoc5W0J2WkS",
+	"filament_id": "OFq0TY7C",
 	"instantiation": "true",
+	"filament_extruder_variant": [
+		"Direct Drive Standard"
+	],
+	"filament_vendor": [
+		"Flashforge"
+	],
 	"activate_chamber_temp_control": [
 		"1"
 	],
@@ -78,5 +85,8 @@
 	],
 	"textured_plate_temp_initial_layer": [
 		"110"
+	],
+	"required_nozzle_HRC": [
+		"40"
 	]
 }

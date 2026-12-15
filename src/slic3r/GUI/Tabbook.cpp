@@ -9,8 +9,17 @@
 //BBS set font size
 #include "Widgets/Label.hpp"
 
+#include <wx/bookctrl.h>
+#include <cmath>
+#include <cstddef>
+#include <algorithm>
 #include <wx/button.h>
+#include <wx/event.h>
+#include <wx/colour.h>
+#include <wx/gdicmn.h>
+#include <wx/dcclient.h>
 #include <wx/sizer.h>
+#include <wx/string.h>
 
 wxDEFINE_EVENT(wxCUSTOMEVT_TABBOOK_SEL_CHANGED, wxCommandEvent);
 
@@ -157,6 +166,7 @@ void TabButtonsListCtrl::RemovePage(size_t n)
     TabButton *btn = m_pageButtons[n];
     m_pageButtons.erase(m_pageButtons.begin() + n);
     m_buttons_sizer->Remove(n);
+    m_buttons_sizer->SetRows(m_pageButtons.size() + 1);
     btn->Reparent(nullptr);
     btn->Destroy();
     m_sizer->Layout();
@@ -212,5 +222,4 @@ void TabButtonsListCtrl::SetFooterText(const wxString& text)
 }
 
 //#endif // _WIN32
-
 
