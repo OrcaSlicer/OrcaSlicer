@@ -12,7 +12,8 @@ struct FilamentVariantUse;
 
 // Orca: pressure advance and max volumetric speed by nozzle diameter. filament_nozzle_variant lists a filament's
 // nozzle diameters, shared by its extruder variants, and the two settings hold one value per extruder variant and
-// nozzle diameter, variant first. The default list, a single 0, keeps one value per variant for every nozzle.
+// nozzle diameter, variant first, or one value per variant for every nozzle. The default list, a single 0, keeps
+// one value per variant.
 // See docs/HLSD/filament-values-by-nozzle.md.
 
 // The settings with a value per nozzle diameter.
@@ -27,6 +28,9 @@ size_t nozzle_variant_count(const DynamicPrintConfig& filament_config);
 // The value at a nozzle diameter of one variant's values at the diameters: PCHIP through them, the nearest value
 // outside them. Without diameters, or with one value, the first value applies to every nozzle.
 double nozzle_value_at(const std::vector<double>& diameters, const std::vector<double>& values, double nozzle_diameter);
+// Writes each variant's single value of a setting at every diameter, so the setting holds one value per variant and
+// diameter. A setting of another width is left as it is.
+void expand_nozzle_values(DynamicPrintConfig& filament_config, const std::string& setting, size_t variant_count);
 // The value of a setting of one filament's config for an extruder variant at a nozzle diameter.
 double nozzle_value(const DynamicPrintConfig& filament_config, const std::string& setting, size_t variant, double nozzle_diameter);
 // Sets a setting of one filament's config for every variant and diameter, as a calibration print forces it.

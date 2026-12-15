@@ -366,7 +366,12 @@ void extend_default_config_length(DynamicPrintConfig& config, const bool set_nil
             continue;
         switch (iter->second) {
         case 0: replace_nil_and_resize(key, process_variant_length); break;
-        case 1: replace_nil_and_resize(key, filament_variant_length * (is_filament_nozzle_value_key(key) ? nozzle_count : 1)); break;
+        case 1:
+            // Orca: a value per filament variant for every nozzle applies at each nozzle diameter.
+            if (is_filament_nozzle_value_key(key))
+                expand_nozzle_values(config, key, size_t(filament_variant_length));
+            replace_nil_and_resize(key, filament_variant_length * (is_filament_nozzle_value_key(key) ? nozzle_count : 1));
+            break;
         case 2: replace_nil_and_resize(key, machine_variant_length); break;
         case 3: replace_nil_and_resize(key, machine_variant_length * 2); break;
         }
