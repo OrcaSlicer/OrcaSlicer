@@ -43,9 +43,17 @@ Where the pattern of a dense top contact or interface leaves a narrow part witho
 material, a bead along the medial axis of that part fills it, in the roof preview
 as in the final extrusion. Its axis lies inside the area inset by half a bead, and
 the beads already there, each with its own width, trim it; the pattern's paths
-keep their flow. Rafts, sparse interfaces, bottom interfaces and base interfaces
-on another filament are filled by their pattern alone. Whether the contact holds
-is decided on the overhang, not on these added beads.
+keep their flow. Rafts, bottom interfaces and base interfaces on another filament
+are filled by their pattern alone, and so is a sparse roof. Only the islands the
+lines of a sparse roof miss, its base interfaces included, print their outline:
+the lines stand on one grid for the whole layer, and the disc of a single tip may
+lie between them, which would leave the model over the tip to start in the air.
+Whether the contact holds is decided on the overhang, not on these added beads.
+
+A layer may hold the top contact of one overhang and the body under another. The
+body is not trimmed by the contact, and the base interface cut out of it leaves
+out the contact as well as the interface of the layer: they print there with
+the interface filament.
 
 Where the contact of the overhang leaves part of it uncovered, or pores in a loop
 pattern, the overhang grown by up to half a bead within the roof is tried too, and
@@ -152,7 +160,8 @@ domain at the depth where tips must be inserted, and pending recovery preserves
 the requested contact height and interface count. An overhang a few layers over
 the bed may take roofs on every layer below its contact, leaving no room for a
 branch; with no body on any layer, those roofs are kept as they are and stand on
-the bed, as in BambuStudio. A recovered roof is the part
+the bed, as in BambuStudio. The discs of roof of single tips go down to the bed
+as well. A recovered roof is the part
 of the branch slice that the element sweeps since the layer below. The slices of
 a path that leaves a junction sideways also hold the round end of the junction,
 which for a wide trunk reaches up to the tip; it stays branch body.
@@ -282,6 +291,11 @@ model where the body lies at its least distance from it.
 A wall starts at its seam without the anchor other tree supports turn in along a
 second loop a line inside it, on the infill of the body: inside the walls of an
 Organic body there is no infill, so the anchor would be a hook hanging in the air.
+The seam is left open by a little, so that the end of the wall does not print over
+its start. Where an interface over a part of the wall, or the fill that covers a
+part of it, cuts the wall elsewhere as well, the two parts that meet at the seam
+are printed as one path across it: the wall no longer closes there, and left open
+the seam would be a gap in the middle of it.
 
 Walls-only base patterns print a wall around every hole of the body. Converging
 branches can enclose a cavity that closes towards the bed; the wall around the
@@ -955,7 +969,14 @@ Rebuilding a nozzle assignment refreshes this check even when the support paths
 remain cached.
 Layer tool changes in MultiAsSingle mode also defer the physical choice. Early
 cleanup retains possible material until that override is known, and changing
-the tool-change schedule or its mode regenerates Organic support with model roots.
+the tool-change schedule, its mode or the mixed filaments regenerates Organic
+support with model roots where the top-surface flow of some variants is zero and
+of others not. Elsewhere another nozzle changes no footing, and the support is
+kept: a final check of the warning that these no longer call for leaves the
+warning that generating the support again would find. The exception is switching
+mixed filaments off altogether, which regenerates every such support: the final
+check puts the tops a mixed filament prints at the heights of its sublayers, so
+the warning it leaves may not be the one generation finds.
 For a sequential job requiring this check, the writer's filament inventory also
 expands virtual mixed slots to their physical components. Otherwise a component
 selected by the plan may be absent from the writer and inherit a different
@@ -974,8 +995,8 @@ after seam selection and flow multipliers are resolved. This preserves the
 first layer and unmodified portions of partial or disabled seams without using
 zero-delivery ramps as footing. The recorder is active only for hollow Organic
 objects with model roots and a zero-flow Scarf region.
-Changing model perimeters, infill, ironing, Z contouring, role flow ratios or
-fixed nozzle/volume assignments
+Changing model perimeters, infill, ironing, Z contouring, role flow ratios or,
+where they decide the top-surface flow as above, fixed nozzle/volume assignments
 invalidates Organic support with model roots so that cleanup and warnings are
 refreshed on a repeated slice. Changing perimeters, infill, ironing or Z
 contouring keeps the support when its cleanup looked for no model footing where

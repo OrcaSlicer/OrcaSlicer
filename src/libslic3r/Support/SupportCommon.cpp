@@ -4,6 +4,7 @@
 #include "../ExtrusionEntityCollection.hpp"
 #include "../Layer.hpp"
 #include "../Print.hpp"
+#include "../PrintBase.hpp"
 #include "../Fill/FillBase.hpp"
 #include "../MutablePolygon.hpp"
 #include "../Geometry.hpp"
@@ -304,11 +305,14 @@ std::pair<SupportGeneratorLayersPtr, SupportGeneratorLayersPtr> generate_interfa
             [&bottom_contacts, &top_contacts, &top_interface_layers, &top_base_interface_layers, &intermediate_layers, &insert_layer,
              num_top_interface_layers, num_bottom_interface_layers, num_top_base_interface_layers, num_bottom_base_interface_layers,
              num_top_interface_layers_only, num_bottom_interface_layers_only,
-             snug_supports, &interface_layers, &base_interface_layers](const tbb::blocked_range<int>& range) {
+             snug_supports, organic_tree, &interface_layers,
+             &base_interface_layers](const tbb::blocked_range<int>& range) {
                 // Gather the top / bottom contact layers intersecting with num_interface_layers resp. num_interface_layers_only intermediate layers above / below
                 // this intermediate layer.
                 // Index of the first top contact layer intersecting the current intermediate layer.
                 auto idx_top_contact_first        = -1;
+                // Index of the first top contact layer at the top of the current intermediate layer or above it.
+                auto idx_top_contact_same         = -1;
                 // Index of the first bottom contact layer intersecting the current intermediate layer.
                 auto idx_bottom_contact_first     = -1;
                 // Index of the first top interface layer intersecting the current intermediate layer.
@@ -366,7 +370,8 @@ std::pair<SupportGeneratorLayersPtr, SupportGeneratorLayersPtr> generate_interfa
                             polygons_append(bottom_contact_layer.print_z - EPSILON > bottom_interface_z ? polygons_bottom_contact_projected_interface : polygons_bottom_contact_projected_base, bottom_contact_layer.polygons);
                         }
                     }
-                    auto resolve_same_layer = [](SupportGeneratorLayersPtr &layers, int &idx, coordf_t print_z) -> SupportGeneratorLayer* {
+                    auto resolve_same_layer = [](const SupportGeneratorLayersPtr &layers, int &idx,
+                                                 coordf_t print_z) -> SupportGeneratorLayer* {
                         if (! layers.empty()) {
                             idx = idx_higher_or_equal(layers, idx, [print_z](const SupportGeneratorLayer *layer) { return layer->print_z > print_z - EPSILON; });
                             if (idx < int(layers.size()) && layers[idx]->print_z < print_z + EPSILON)
@@ -376,6 +381,8 @@ std::pair<SupportGeneratorLayersPtr, SupportGeneratorLayersPtr> generate_interfa
                     };
                     SupportGeneratorLayer *top_interface_layer      = resolve_same_layer(top_interface_layers, idx_top_interface_first, intermediate_layer.print_z);
                     SupportGeneratorLayer *top_base_interface_layer = resolve_same_layer(top_base_interface_layers, idx_top_base_interface_first, intermediate_layer.print_z);
+                    const SupportGeneratorLayer *top_contact_layer  = organic_tree ?
+                        resolve_same_layer(top_contacts, idx_top_contact_same, intermediate_layer.print_z) : nullptr;
                     SupportGeneratorLayer *interface_layer          = nullptr;
                     if (! polygons_bottom_contact_projected_interface.empty() || ! polygons_top_contact_projected_interface.empty() ||
                         (top_interface_layer && ! top_interface_layer->polygons.empty())) {
@@ -385,10 +392,21 @@ std::pair<SupportGeneratorLayersPtr, SupportGeneratorLayersPtr> generate_interfa
                         interface_layers[idx_intermediate_layer] = interface_layer;
                     }
                     if (! polygons_bottom_contact_projected_base.empty() || ! polygons_top_contact_projected_base.empty() ||
-                        (top_base_interface_layer && ! top_base_interface_layer->polygons.empty()))
+                        (top_base_interface_layer && ! top_base_interface_layer->polygons.empty())) {
+                        const Polygons *subtract = interface_layer ? &interface_layer->polygons : nullptr;
+                        // The body of an Organic support is not trimmed by the top contact of its own layer, which
+                        // prints there itself, with the interface material.
+                        Polygons taken;
+                        if (top_contact_layer) {
+                            if (subtract)
+                                taken = *subtract;
+                            append(taken, top_contact_layer->polygons);
+                            subtract = &taken;
+                        }
                         base_interface_layers[idx_intermediate_layer] = insert_layer(
                             intermediate_layer, polygons_bottom_contact_projected_base, std::move(polygons_top_contact_projected_base), top_base_interface_layer,
-                            interface_layer ? &interface_layer->polygons : nullptr, SupporLayerType::Base);
+                            subtract, SupporLayerType::Base);
+                    }
                 }
             });
 
@@ -1030,8 +1048,9 @@ struct SupportGeneratorLayerExtruded
             other.m_polygons_to_extrude.reset();
         } else if (m_polygons_to_extrude != nullptr) {
             assert(other.m_polygons_to_extrude == nullptr);
-            // The other layer has no extrusions generated yet, if it has no m_polygons_to_extrude (its area to extrude was not reduced yet).
-            assert(other.extrusions.empty());
+            // All of the other layer is left to extrude, if it has no m_polygons_to_extrude (its area to extrude was
+            // not reduced yet), or it is filled already, as the base interface merged with an Organic body is: the
+            // area to extrude is not read after that.
             Slic3r::polygons_append(*m_polygons_to_extrude, other.layer->polygons);
             *m_polygons_to_extrude = union_safety_offset(*m_polygons_to_extrude);
         }
@@ -1642,6 +1661,13 @@ SupportGeneratorLayersPtr generate_support_layers(
     return layers_sorted;
 }
 
+// Stops the toolpaths at the next layer once the slicing is cancelled, which the GUI waits for.
+static void throw_if_canceled(const SupportLayer &layer)
+{
+    if (layer.object()->print()->canceled())
+        throw CanceledException();
+}
+
 void generate_support_toolpaths(
     SupportLayerPtrs                    &support_layers,
     const PrintObjectConfig             &config,
@@ -1677,7 +1703,10 @@ void generate_support_toolpaths(
     // as above it.
     const bool organic_double_walls = organic_hollow && config.tree_support_wall_count.value == 0;
     if (organic_double_walls)
-        organic_mark_double_walls(intermediate_layers, support_params);
+        organic_mark_double_walls(intermediate_layers, support_params, [&support_layers] {
+            if (! support_layers.empty())
+                throw_if_canceled(*support_layers.front());
+        });
 
     tbb::parallel_for(tbb::blocked_range<size_t>(0, n_raft_layers),
         [&support_layers, &raft_layers, &intermediate_layers, &config, &support_params, &slicing_params,
@@ -1687,6 +1716,7 @@ void generate_support_toolpaths(
         {
             assert(support_layer_id < raft_layers.size());
             SupportLayer               &support_layer = *support_layers[support_layer_id];
+            throw_if_canceled(support_layer);
             assert(support_layer.support_fills.entities.empty());
             SupportGeneratorLayer      &raft_layer    = *raft_layers[support_layer_id];
 
@@ -1851,6 +1881,7 @@ void generate_support_toolpaths(
         for (size_t support_layer_id = range.begin(); support_layer_id < range.end(); ++ support_layer_id)
         {
             SupportLayer &support_layer = *support_layers[support_layer_id];
+            throw_if_canceled(support_layer);
             LayerCache   &layer_cache   = layer_caches[support_layer_id];
             const float   support_interface_angle = support_params.support_interface_angle(support_layer.interface_id());
 
@@ -2086,11 +2117,18 @@ void generate_support_toolpaths(
                 const bool shared = common_shell &&
                     std::find(shell_interfaces.begin(), shell_interfaces.end(), &layer_ex) != shell_interfaces.end();
                 ExtrusionEntityCollection filling;
-                const bool complete_thin = organic_tree && !raft_layer && density >= 1.f && role == erSupportMaterialInterface &&
-                    !layer_ex.layer->bridging && (layer_ex.layer->layer_type == SupporLayerType::TopContact ||
-                                                 layer_ex.layer->layer_type == SupporLayerType::TopInterface);
-                fill_expolygons_generate_paths(shared || complete_thin ? filling.entities : layer_ex.extrusions,
+                const bool organic_roof = organic_tree && !raft_layer && !layer_ex.layer->bridging &&
+                    (layer_ex.layer->layer_type == SupporLayerType::TopContact ||
+                     layer_ex.layer->layer_type == SupporLayerType::TopInterface);
+                const bool complete_thin   = organic_roof && density >= 1.f && role == erSupportMaterialInterface;
+                const bool outline_missed  = organic_roof && density < 1.f;
+                const bool own_filling     = shared || complete_thin || outline_missed;
+                fill_expolygons_generate_paths(own_filling ? filling.entities : layer_ex.extrusions,
                     union_safety_offset_ex(layer_ex.polygons_to_extrude()), filler, density, role, flow);
+                if (outline_missed)
+                    extrusion_entities_append_paths(filling.entities,
+                        organic_missed_outlines(union_safety_offset_ex(layer_ex.polygons_to_extrude()), filling, flow),
+                        role, flow.mm3_per_mm(), flow.width(), flow.height());
                 if (complete_thin) {
                     Polygons material;
                     for (const ExtrusionEntitiesPtr *entities : {&layer_ex.extrusions, &filling.entities})
@@ -2122,7 +2160,7 @@ void generate_support_toolpaths(
                     });
                     append(layer_ex.extrusions, std::move(filling.entities));
                     filling.entities.clear();
-                } else if (complete_thin) {
+                } else if (complete_thin || outline_missed) {
                     append(layer_ex.extrusions, std::move(filling.entities));
                     filling.entities.clear();
                 }

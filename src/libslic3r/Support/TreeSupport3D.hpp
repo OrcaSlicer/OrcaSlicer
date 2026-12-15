@@ -336,8 +336,10 @@ void organic_remove_roofs_inside_branches(const SupportGeneratorLayersPtr &botto
 
 // Fill the holes and the slits of the branch bodies where the body of the layer above covers them, with
 // everything inside, away from the model. bodies are sorted by print_z, model holds for each the model grown by the
-// XY distance, together with the model of the layers within the Z distances above and below it.
-void organic_fill_covered_holes(SupportGeneratorLayersPtr &bodies, const std::vector<Polygons> &model, coord_t line_width);
+// XY distance, together with the model of the layers within the Z distances above and below it. throw_on_cancel, if
+// set, is called at each layer.
+void organic_fill_covered_holes(SupportGeneratorLayersPtr &bodies, const std::vector<Polygons> &model,
+    coord_t line_width, const std::function<void()> &throw_on_cancel = {});
 
 // The first layer on the bed keeps gap from first_model, the model of its layer, see generate_raft_base(). The bodies
 // of the first layer are cut by it, but for a foot it leaves nothing of a line wide, which is kept whole with the
@@ -354,9 +356,9 @@ Polygons organic_keep_off_first_layer_gap(SupportGeneratorLayersPtr &bodies,
 // from them. bodies hold a layer each and may hold nullptr; model holds for each layer the model with the gaps around
 // it.
 // first_layer_expansion is how far the first layer grows on the bed, see generate_raft_base(), which holds an end as
-// it grows.
+// it grows. throw_on_cancel, if set, is called at each layer.
 void organic_keep_merged_bodies_whole(SupportGeneratorLayersPtr &bodies, const std::vector<Polygons> &model,
-    coord_t move, coord_t first_layer_expansion = 0);
+    coord_t move, coord_t first_layer_expansion = 0, const std::function<void()> &throw_on_cancel = {});
 
 // Keep each body that stands on the layer below within half a line_width, or move where that is more, of what it stands
 // on there going up: the body below but its parts narrower than line_width, the roofs, and the model where the support
@@ -367,16 +369,18 @@ void organic_keep_merged_bodies_whole(SupportGeneratorLayersPtr &bodies, const s
 // layer below reaches from the strip where it prints a bead, half a line wide at least, in a hollow body only. bodies,
 // roofs and model hold their layers as for organic_widen_bodies_under_roofs(). model_near holds them as model does, with
 // the least gap the branches keep from it, which tells a ledge over a part from the wall below it; empty, model does.
+// throw_on_cancel, if set, is called at each layer.
 void organic_limit_body_growth(SupportGeneratorLayersPtr &bodies, const std::vector<Polygons> &roofs,
     const std::vector<Polygons> &model, bool on_model, coord_t line_width, coord_t move, bool hollow = true,
-    const std::vector<Polygons> &model_near = {});
+    const std::vector<Polygons> &model_near = {}, const std::function<void()> &throw_on_cancel = {});
 
 // Keep each hollow body that goes on over a body of the layer below whole there but for a band of step along its outline,
 // away from the model and the roofs of its own layer. A body ending with an inside, wider than one and a half lines of
 // line_width, goes on as well, narrowing by step a layer until its walls meet. bodies, roofs and model hold their layers
-// as for organic_widen_bodies_under_roofs().
+// as for organic_widen_bodies_under_roofs(). throw_on_cancel, if set, is called at each layer.
 void organic_limit_body_shrink(SupportGeneratorLayersPtr &bodies, const std::vector<Polygons> &roofs,
-    const std::vector<Polygons> &model, coord_t step, coord_t line_width);
+    const std::vector<Polygons> &model, coord_t step, coord_t line_width,
+    const std::function<void()> &throw_on_cancel = {});
 
 // Whether layers of layer_height are fine for walls of line_width: lower than a sixth of a line, where a wall over the
 // wall below by half a line leans out over nothing by far more than 45 degrees, 80 degrees at 0.02 mm layers.

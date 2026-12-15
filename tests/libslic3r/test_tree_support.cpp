@@ -105,6 +105,41 @@ TEST_CASE("Organic walls do not change their role for a sliver", "[TreeSupport][
     CHECK_THAT(out.front().second, Catch::Matchers::WithinAbs(9.97, 1e-6));
 }
 
+TEST_CASE("Organic wall loops cut elsewhere keep one piece through their seam", "[TreeSupport][WallTrim][Regression]")
+{
+    using namespace Slic3r;
+    // A loop round a 10 mm square, from a corner back to 0.03 mm short of it: its seam is left open so that its end
+    // does not print over its start. Cut by a region over the middle of the opposite side, it is one open path, and the
+    // two parts that meet at the seam are one piece of it, as the interface splits it and as the fill trims it. A path
+    // ending 0.2 mm from its start leaves more open than a seam does, and its ends are not joined across.
+    const double opening  = GENERATE(0.03, 0.2);
+    const bool   reversed = GENERATE(false, true);
+    CAPTURE(opening, reversed);
+    Polyline loop{ Point(0, 0), Point::new_scale(10., 0.), Point::new_scale(10., 10.), Point::new_scale(0., 10.),
+        Point::new_scale(0., opening) };
+    if (reversed)
+        loop.reverse();
+    const Polygons region{ Polygon{ Point::new_scale(4., 9.), Point::new_scale(6., 9.), Point::new_scale(6., 11.),
+        Point::new_scale(4., 11.) } };
+    const coord_t width = scaled<coord_t>(0.44);
+    const bool    seam  = opening < 0.1;
+    // All of the loop but the 2 mm under the region, the seam printed across.
+    const double printed = 40. - 2. - (seam ? 0. : opening);
+    const auto   length  = [](const Polylines &parts) {
+        double sum = 0.;
+        for (const Polyline &part : parts)
+            sum += unscaled<double>(part.length());
+        return sum;
+    };
+    const auto [inside, outside] = organic_split_wall_axis(loop, region, width);
+    CHECK(inside.size() == 1);
+    CHECK(outside.size() == (seam ? 1 : 2));
+    CHECK_THAT(length(outside), Catch::Matchers::WithinAbs(printed, 1e-3));
+    const Polylines uncovered = organic_uncovered_wall_parts(loop, region, width);
+    CHECK(uncovered.size() == (seam ? 1 : 2));
+    CHECK_THAT(length(uncovered), Catch::Matchers::WithinAbs(printed, 1e-3));
+}
+
 TEST_CASE("Organic inner tree loops are spliced only into the walls they are given", "[TreeSupport][WallTrim][Regression]")
 {
     using namespace Slic3r;
@@ -3427,6 +3462,61 @@ TEST_CASE("Organic bodies merged going up stand on their trunks where these lean
             CAPTURE(i);
             CHECK(contains(storage[i].polygons, Point::new_scale(0., 0.)));
         }
+}
+
+TEST_CASE("Organic passes over the bodies stop at the next layer when the slicing is cancelled",
+    "[TreeSupport][Regression]")
+{
+    using namespace Slic3r;
+    using namespace Slic3r::TreeSupport3D;
+    // Each pass goes over a stack of bodies layer by layer, once or more, and asks at every layer whether to stop: at
+    // thin layers a pass takes seconds, and the GUI waits for the slicing to stop.
+    const size_t  num_layers = 5;
+    const coord_t width      = scaled<coord_t>(0.22);
+    const coord_t move       = scaled<coord_t>(0.01);
+    using Cancel = std::function<void()>;
+    using Pass   = std::function<void(SupportGeneratorLayersPtr &, const std::vector<Polygons> &, const Cancel &)>;
+    struct PassOver
+    {
+        std::string name;
+        size_t      times;
+        Pass        run;
+    };
+    const std::vector<PassOver> passes{
+        { "fill covered holes", 1,
+            [&](SupportGeneratorLayersPtr &bodies, const std::vector<Polygons> &none, const Cancel &cancel) {
+                organic_fill_covered_holes(bodies, none, width, cancel); } },
+        { "keep merged bodies whole", 3,
+            [&](SupportGeneratorLayersPtr &bodies, const std::vector<Polygons> &none, const Cancel &cancel) {
+                organic_keep_merged_bodies_whole(bodies, none, move, 0, cancel); } },
+        { "limit body growth", 1,
+            [&](SupportGeneratorLayersPtr &bodies, const std::vector<Polygons> &none, const Cancel &cancel) {
+                organic_limit_body_growth(bodies, none, none, false, width, move, true, {}, cancel); } },
+        { "limit body shrink", 1,
+            [&](SupportGeneratorLayersPtr &bodies, const std::vector<Polygons> &none, const Cancel &cancel) {
+                organic_limit_body_shrink(bodies, none, none, width / 2, width, cancel); } },
+    };
+    const auto run = [&](const PassOver &pass, const Cancel &cancel) {
+        std::vector<SupportGeneratorLayer> storage(num_layers);
+        SupportGeneratorLayersPtr          bodies(num_layers + 1, nullptr);
+        for (size_t i = 0; i < num_layers; ++ i) {
+            storage[i].bottom_z = 0.02 * double(i);
+            storage[i].print_z  = 0.02 * double(i + 1);
+            storage[i].height   = 0.02;
+            storage[i].polygons = { make_circle_num_segments(scale_(2.), 64) };
+            bodies[i]           = &storage[i];
+        }
+        pass.run(bodies, std::vector<Polygons>(bodies.size()), cancel);
+    };
+    for (const PassOver &pass : passes) {
+        CAPTURE(pass.name);
+        size_t asked = 0;
+        run(pass, [&asked] { ++ asked; });
+        CHECK(asked >= pass.times * num_layers);
+        asked = 0;
+        CHECK_THROWS_AS(run(pass, [&asked] { if (++ asked == 3) throw CanceledException(); }), CanceledException);
+        CHECK(asked == 3);
+    }
 }
 
 TEST_CASE("Organic trees inside hollow bodies stop when the slicing is cancelled", "[TreeSupport][Regression]")
