@@ -27,9 +27,9 @@ int checked_snprintf(char (&buffer)[N], const char *format, Args... args)
 {
     const int required = std::snprintf(buffer, N, format, args...);
     if (required < 0)
-        throw std::runtime_error("Failed to format G-code");
+        throw std::runtime_error("Failed to format string");
     if (static_cast<std::size_t>(required) >= N)
-        throw std::length_error("Formatted G-code exceeds its buffer");
+        throw std::length_error("Formatted string exceeds its buffer");
     return required;
 }
 
