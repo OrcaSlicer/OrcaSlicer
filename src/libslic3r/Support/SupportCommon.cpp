@@ -2104,6 +2104,35 @@ void generate_support_toolpaths(
                             ExtrusionRole::erSupportMaterial, path.mm3_per_mm, path.width, path.height, false);
                     }
                 }
+                // A strip of the body narrower than a line between parts of an interface sharing its shell, as
+                // between the disc of a tip and the roof beside it, is the interface's but for what another
+                // interface or a wall left to the base covers: the lines of the interface crossing it would break
+                // over it. The walls keep the roles given them above. The opening drops the hairs the closing leaves
+                // along the outline of the interface.
+                const float half_line   = 0.5f * float(flow.scaled_width()) - float(SCALED_EPSILON);
+                bool        walls_known = false;
+                Polygons    base_walls;
+                for (SupportGeneratorLayerExtruded *item : shell_interfaces) {
+                    const Polygons &region = item->polygons_to_extrude();
+                    Polygons strips = opening(diff(closing(region, half_line), region), float(SCALED_EPSILON));
+                    if (! strips.empty())
+                        strips = diff(intersection(strips, base_layer.polygons_to_extrude()), interface_regions);
+                    if (strips.empty())
+                        continue;
+                    if (! walls_known) {
+                        for (const ExtrusionEntity *entity : base_layer.extrusions)
+                            for_each_extrusion_path(*entity, [&base_walls](const ExtrusionPath &path) {
+                                polygons_append(base_walls, organic_bead(path.as_polyline(), scale_(path.width)));
+                            });
+                        base_walls  = union_(base_walls);
+                        walls_known = true;
+                    }
+                    strips = diff(strips, base_walls);
+                    if (! strips.empty()) {
+                        polygons_append(interface_regions, strips);
+                        item->set_polygons_to_extrude(union_(region, strips));
+                    }
+                }
                 base_layer.set_polygons_to_extrude(diff(base_layer.polygons_to_extrude(), shell_coverage));
             }
             // The body remains independent of interface masks through geometry
