@@ -315,8 +315,8 @@ void BBLStatusBarPrint::set_status_text(const wxString& txt)
     //if (m_prog->IsShown()) {
     //    top_panel->SetMinSize(wxSize(m_self->FromDIP(550), m_self->FromDIP(26)));
     //    top_panel->SetMaxSize(wxSize(m_self->FromDIP(550), m_self->FromDIP(26)));
-    //    m_status_text->SetMaxSize(wxSize(m_self->FromDIP(STATUS_TEXT_WIDTH), m_self->FromDIP(STATUS_HEIGHT)));
-    //    m_status_text->SetMinSize(wxSize(m_self->FromDIP(STATUS_TEXT_WIDTH), m_self->FromDIP(STATUS_HEIGHT)));
+    //    m_status_text->SetMaxSize(wxSize(m_self->FromDIP(400), m_self->FromDIP(26)));
+    //    m_status_text->SetMinSize(wxSize(m_self->FromDIP(400), m_self->FromDIP(26)));
     //} else {
     //    top_panel->SetMinSize(wxSize(m_self->FromDIP(550), m_self->FromDIP(32)));
     //    top_panel->SetMaxSize(wxSize(m_self->FromDIP(550), m_self->FromDIP(32)));
@@ -346,22 +346,34 @@ void BBLStatusBarPrint::fit_parent_height(int extra_height)
     parent->SetMaxSize(wxSize(parent->GetMaxSize().x, m_parent_max_height + grow));
 }
 
+int BBLStatusBarPrint::status_text_width() const
+{
+    int beside = 0;
+    if (m_link_show_error->IsShown())
+        beside = m_link_show_error->GetBestSize().x + m_static_bitmap_show_error->GetBestSize().x + m_self->FromDIP(4);
+    else if (m_stext_percent->IsShown())
+        beside = m_stext_percent->GetTextExtent("100%").x;
+    const int width = m_self->FromDIP(STATUS_PANEL_WIDTH) - beside - m_self->FromDIP(STATUS_TEXT_GAP);
+    return std::clamp(width, m_self->FromDIP(STATUS_TEXT_MIN), m_self->FromDIP(STATUS_TEXT_WIDTH));
+}
+
 void BBLStatusBarPrint::fit_status_text_height()
 {
-    // The status text box has a fixed width. A message wider than it (longer translations, or larger fonts as on
-    // GTK) wraps onto a second line, which a one-line-high box cuts off. Size the box, and the dialog holding it,
-    // for the lines the text needs.
-    wxString wrapped;
-    format_text(m_status_text, m_self->FromDIP(STATUS_TEXT_WIDTH), m_status_text->GetLabelText(), wrapped);
+    // The status text box takes the row less what sits beside it. A message wider than that (longer translations,
+    // or larger fonts as on GTK) wraps onto a second line, which a one-line-high box cuts off. Size the box, and
+    // the dialog holding it, for the lines the text needs.
+    const int width = status_text_width();
+    wxString  wrapped;
+    format_text(m_status_text, width, m_status_text->GetLabelText(), wrapped);
     const int lines  = 1 + static_cast<int>(std::count(wrapped.begin(), wrapped.end(), '\n'));
     const int height = std::max(m_self->FromDIP(m_status_min_height), lines * m_status_text->GetCharHeight() + m_self->FromDIP(STATUS_TEXT_PADDING));
-    if (height == m_status_text->GetMinSize().y)
+    if (height == m_status_text->GetMinSize().y && width == m_status_text->GetMinSize().x)
         return;
 
     top_panel->SetMinSize(wxSize(m_self->FromDIP(STATUS_PANEL_WIDTH), height));
     top_panel->SetMaxSize(wxSize(m_self->FromDIP(STATUS_PANEL_WIDTH), height));
-    m_status_text->SetMinSize(wxSize(m_self->FromDIP(STATUS_TEXT_WIDTH), height));
-    m_status_text->SetMaxSize(wxSize(m_self->FromDIP(STATUS_TEXT_WIDTH), height));
+    m_status_text->SetMinSize(wxSize(width, height));
+    m_status_text->SetMaxSize(wxSize(width, height));
     fit_parent_height(height - m_self->FromDIP(m_status_min_height));
     if (wxWindow *dialog = wxGetTopLevelParent(m_self)) {
         dialog->Layout();

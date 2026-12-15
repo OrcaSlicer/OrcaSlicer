@@ -40,10 +40,12 @@ class BBLStatusBarPrint : public ProgressIndicator
     wxStaticText *m_status_text;
     wxPanel*      top_panel;
     static constexpr int STATUS_PANEL_WIDTH  = 520; // DIP
-    static constexpr int STATUS_TEXT_WIDTH   = 470; // DIP, the row less room for the "100%" label
+    static constexpr int STATUS_TEXT_WIDTH   = 470; // DIP, at most; see status_text_width()
     static constexpr int STATUS_HEIGHT       = 26;  // DIP, one line with the progress bar
     static constexpr int ERROR_STATUS_HEIGHT = 32;  // DIP, the error row with its "Check the reason" link
     static constexpr int STATUS_TEXT_PADDING = 4;   // DIP
+    static constexpr int STATUS_TEXT_GAP     = 12;  // DIP, between the text and the percent label or error link
+    static constexpr int STATUS_TEXT_MIN     = 200; // DIP
     int           m_status_min_height{STATUS_HEIGHT};
     // The parent's min and max height when this bar was made. A parent with a fixed height (the send dialog's
     // page book) is raised while a wrapped message needs more room and put back for a one-line message.
@@ -86,6 +88,8 @@ public:
     wxString    get_status_text() const;
     // Grows the status text box (and its dialog) to the lines its text wraps to, at least m_status_min_height.
     void        fit_status_text_height();
+    // Width the status text may take: the row less what is shown beside it (the percent label, or the error link).
+    int         status_text_width() const;
     // Raises a fixed-height parent by extra_height (DIP already applied) so a wrapped message is not clipped; 0 restores it.
     void        fit_parent_height(int extra_height);
     void        set_font(const wxFont &font);
