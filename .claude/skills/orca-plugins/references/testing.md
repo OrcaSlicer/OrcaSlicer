@@ -44,7 +44,8 @@ orca-slicer --datadir <dir> --enable-plugins --slice 0 --outputdir out part.3mf
 No prompt can show, so a plugin has only the permissions saved in its sidecar. Grant them in the
 GUI first; a CI job can copy the plugin's folder, with its `.install_state.json`, from that data
 directory. A plugin whose request needs a prompt does not load, and it stays enabled for the GUI.
-A named capability that is not loaded, or a plugin error, ends the run non-zero.
+The run ends non-zero when a named capability is not loaded, when a plugin returns `FatalError` or
+raises, and when `Step.psGCodePostProcess` returns `RecoverableError`.
 Without the flag, the run warns on stderr and in `result.json` for each named capability.
 `tests/cli/test_cli_enable_plugins.sh` is a working example.
 
