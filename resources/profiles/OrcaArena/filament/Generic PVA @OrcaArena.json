@@ -1,14 +1,27 @@
 {
 	"type": "filament",
 	"name": "Generic PVA @OrcaArena",
-	"renamed_from": "OrcaArena Generic PVA",
+	"renamed_from": "OrcaArena Generic PVA;Generic PVA @OrcaArena 0.2 nozzle;OrcaArena Generic PVA @0.2 nozzle;OrcaArena Generic PVA 0.2 nozzle",
 	"inherits": "Generic PVA @OrcaArena base",
 	"from": "system",
 	"setting_id": "S9TMm0n7t54fKHoM",
 	"instantiation": "true",
 	"compatible_printers": [
+		"Orca Arena X1 Carbon 0.2 nozzle",
 		"Orca Arena X1 Carbon 0.4 nozzle",
 		"Orca Arena X1 Carbon 0.6 nozzle",
 		"Orca Arena X1 Carbon 0.8 nozzle"
+	],
+	"filament_nozzle_variant": [
+		"0.2",
+		"0.4",
+		"0.6",
+		"0.8"
+	],
+	"filament_max_volumetric_speed": [
+		"0.5",
+		"16",
+		"16",
+		"16"
 	]
 }

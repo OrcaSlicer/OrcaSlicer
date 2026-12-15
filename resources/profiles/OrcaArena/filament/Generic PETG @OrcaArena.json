@@ -1,14 +1,27 @@
 {
 	"type": "filament",
 	"name": "Generic PETG @OrcaArena",
-	"renamed_from": "OrcaArena Generic PETG",
+	"renamed_from": "OrcaArena Generic PETG;Generic PETG @OrcaArena 0.2 nozzle;OrcaArena Generic PETG @0.2 nozzle;OrcaArena Generic PETG 0.2 nozzle",
 	"inherits": "Generic PETG @OrcaArena base",
 	"from": "system",
 	"setting_id": "3puaC0EwFLvEnGH2",
 	"instantiation": "true",
 	"compatible_printers": [
+		"Orca Arena X1 Carbon 0.2 nozzle",
 		"Orca Arena X1 Carbon 0.4 nozzle",
 		"Orca Arena X1 Carbon 0.6 nozzle",
 		"Orca Arena X1 Carbon 0.8 nozzle"
+	],
+	"filament_nozzle_variant": [
+		"0.2",
+		"0.4",
+		"0.6",
+		"0.8"
+	],
+	"filament_max_volumetric_speed": [
+		"1",
+		"10",
+		"10",
+		"10"
 	]
 }
