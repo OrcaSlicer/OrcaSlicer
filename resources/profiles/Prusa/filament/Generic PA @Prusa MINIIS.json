@@ -1,7 +1,7 @@
 {
 	"type": "filament",
 	"name": "Generic PA @Prusa MINIIS",
-	"renamed_from": "Prusa Generic PA @MINIIS;Prusa Generic PA MINIIS",
+	"renamed_from": "Prusa Generic PA @MINIIS;Prusa Generic PA MINIIS;Generic PA @Prusa MINIIS 0.25;Prusa Generic PA @MINIIS 0.25;Prusa Generic PA MINIIS 0.25;Generic PA @Prusa MINIIS 0.6;Prusa Generic PA @MINIIS 0.6;Prusa Generic PA MINIIS 0.6;Generic PA @Prusa MINIIS 0.8;Prusa Generic PA @MINIIS 0.8;Prusa Generic PA MINIIS 0.8",
 	"inherits": "Generic PA @Prusa base",
 	"from": "system",
 	"setting_id": "06VxUw37OfEzaSka",
@@ -22,9 +22,21 @@
 		"1"
 	],
 	"pressure_advance": [
-		"0.19"
+		"0.55",
+		"0.19",
+		"0.1",
+		"0.07"
 	],
 	"compatible_printers": [
-		"Prusa MINIIS 0.4 nozzle"
+		"Prusa MINIIS 0.25 nozzle",
+		"Prusa MINIIS 0.4 nozzle",
+		"Prusa MINIIS 0.6 nozzle",
+		"Prusa MINIIS 0.8 nozzle"
+	],
+	"filament_nozzle_variant": [
+		"0.25",
+		"0.4",
+		"0.6",
+		"0.8"
 	]
 }
