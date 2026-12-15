@@ -51,6 +51,12 @@ void remove_nozzle_variant(DynamicPrintConfig& filament_config, double nozzle_di
 // Reads one filament's values again at other diameters (at 0.4 mm without any), so another config's values can be
 // compared or merged with them index by index.
 void relayout_nozzle_values(DynamicPrintConfig& filament_config, const std::vector<double>& diameters);
+// The reference to compare a filament's config with, such as its parent's: with its values read at the config's
+// diameters, in storage, when it lists other ones. Only the values that really differ then show as different.
+const DynamicPrintConfig& fit_nozzle_values(const DynamicPrintConfig& reference, const DynamicPrintConfig& filament_config, DynamicPrintConfig& storage);
+// Sets the values that options lists ("setting#index" of source) in another filament's config, each at its own nozzle
+// diameter, which the config lists too from then on. A value the source has for every nozzle is set at each diameter.
+void transfer_nozzle_values(DynamicPrintConfig& filament_config, const DynamicPrintConfig& source, const std::vector<std::string>& options);
 
 // In a config of one or more filaments (each filament's variants after the other's, as filament_self_index numbers
 // them), replaces each variant's values of these settings with its value at entry_diameters[variant], and the

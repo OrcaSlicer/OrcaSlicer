@@ -1449,7 +1449,9 @@ json preset_diff(const Preset& left, const Preset& right, const std::vector<std:
         const std::string suffix = "_settings_id";
         return key.size() > suffix.size() && key.compare(key.size() - suffix.size(), suffix.size(), suffix) == 0;
     };
-    json items = json::array();
+    DynamicPrintConfig        fitted;
+    const DynamicPrintConfig& other = fit_nozzle_values(right.config, left.config, fitted);
+    json                      items = json::array();
     for (const std::string& id : dirty) {
         const auto [key, index] = option_entry(id);
         if (settings_id(key) || std::find(keys.begin(), keys.end(), key) == keys.end())
@@ -1458,7 +1460,7 @@ json preset_diff(const Preset& left, const Preset& right, const std::vector<std:
         if (index >= 0)
             item["index"] = index;
         item["value"] = entry_value(left.config, key, index);
-        item["other"] = entry_value(right.config, key, index);
+        item["other"] = entry_value(other, key, index);
         items.push_back(std::move(item));
     }
     return items;

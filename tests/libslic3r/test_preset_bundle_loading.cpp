@@ -721,6 +721,86 @@ TEST_CASE("A saved user preset keeps its values at their nozzle diameters when i
     check_nozzle_filament(bundle.filaments.find_preset("My PLA"), {0.4, 0.6}, {0.05, 0.02}, {12., 18.});
 }
 
+TEST_CASE("A filament that lists nozzle diameters of its own saves only the settings the user changed", "[Preset][Bundle][Regression]")
+{
+    PresetBundle bundle;
+    add_nozzle_filament(bundle.filaments, "System PLA", {STANDARD, HIGH_FLOW}, {0.}, {0.03, 0.035}, {12., 20.});
+    Preset &user = add_nozzle_filament(bundle.filaments, "My PLA", {STANDARD, HIGH_FLOW}, {0.}, {0.03, 0.035}, {12., 20.});
+    user.is_system = false;
+    user.version   = Semver(2, 5, 0);
+    user.config.option<ConfigOptionString>(BBL_JSON_KEY_INHERITS, true)->value = "System PLA";
+    // The user adds 0.6 mm and raises its max volumetric speed on the Standard variant.
+    add_nozzle_variant(user.config, 0.6, {0.4});
+    user.config.option<ConfigOptionFloats>("filament_max_volumetric_speed")->values[1] = 18.;
+
+    const std::set<std::string> changed{"filament_max_volumetric_speed", "filament_nozzle_variant"};
+    auto per_nozzle = [](const std::vector<std::string> &keys) {
+        std::set<std::string> listed;
+        for (const std::string &key : keys)
+            if (key == "filament_nozzle_variant" || is_filament_nozzle_value_key(key))
+                listed.insert(key);
+        return listed;
+    };
+
+    SECTION("In its file")
+    {
+        ScopedPresetDataDir data_dir;
+        const fs::path      file = data_dir.tmp.path() / PRESET_FILAMENT_NAME / "My PLA.json";
+        user.file = file.string();
+        REQUIRE(user.save(&bundle.filaments.find_preset("System PLA")->config));
+        DynamicPrintConfig                 saved;
+        std::map<std::string, std::string> key_values;
+        std::string                        reason;
+        saved.load_from_json(file.string(), ForwardCompatibilitySubstitutionRule::EnableSilent, key_values, reason);
+        CHECK(reason.empty());
+        CHECK(per_nozzle(saved.keys()) == changed);
+    }
+    SECTION("In its copies for a project and the cloud")
+    {
+        std::unique_ptr<Preset> saved(bundle.filaments.get_preset_differed_for_save(user));
+        REQUIRE(saved != nullptr);
+        CHECK(per_nozzle(saved->config.keys()) == changed);
+
+        std::map<std::string, std::string> values;
+        REQUIRE(bundle.filaments.get_differed_values_to_update(user, values) == 0);
+        std::vector<std::string> keys;
+        for (const auto &value : values)
+            keys.push_back(value.first);
+        CHECK(per_nozzle(keys) == changed);
+
+        // The settings left alone follow a later version of the parent.
+        values[BBL_JSON_KEY_SETTING_ID] = "id";
+        values[BBL_JSON_KEY_USER_ID]    = "user";
+        PresetBundle later;
+        add_nozzle_filament(later.filaments, "System PLA", {STANDARD, HIGH_FLOW}, {0.}, {0.04, 0.045}, {14., 22.});
+        PresetsConfigSubstitutions substitutions;
+        REQUIRE(later.filaments.load_user_preset("My PLA", values, substitutions, ForwardCompatibilitySubstitutionRule::Disable));
+        check_nozzle_filament(later.filaments.find_preset("My PLA"), {0.4, 0.6}, {0.04, 0.04, 0.045, 0.045}, {12., 18., 20., 20.});
+    }
+    SECTION("In a project's list of changed settings")
+    {
+        // One filament is read from the edited preset, several from the saved ones.
+        const size_t filaments = GENERATE(1, 2);
+        REQUIRE(bundle.filaments.select_preset_by_name("My PLA", true));
+        bundle.filament_presets.assign(filaments, "My PLA");
+        bundle.project_config.option<ConfigOptionStrings>("filament_colour", true)->values.assign(filaments, "#FF0000");
+        const DynamicPrintConfig project = bundle.full_config(false);
+        const std::vector<std::string> &different = project.option<ConfigOptionStrings>("different_settings_to_system")->values;
+        REQUIRE(different.size() == filaments + 2);
+        const std::set<std::string> keys = PresetBundle::project_different_keys(different[1]);
+        CHECK(per_nozzle({keys.begin(), keys.end()}) == changed);
+    }
+    SECTION("In the changes the app lists")
+    {
+        const std::vector<std::string> options = PresetCollection::dirty_options(&user, bundle.filaments.find_preset("System PLA"), true);
+        std::set<std::string> listed;
+        for (const std::string &option : options)
+            if (is_filament_nozzle_value_key(option.substr(0, option.find('#'))))
+                listed.insert(option);
+        CHECK(listed == std::set<std::string>{"filament_max_volumetric_speed#1"});
+    }
+}
+
 TEST_CASE("A project splits its filaments' values per nozzle diameter back into their presets", "[Preset][Bundle]")
 {
     DynamicPrintConfig config = DynamicPrintConfig::full_print_config();

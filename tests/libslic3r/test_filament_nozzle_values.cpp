@@ -249,6 +249,41 @@ TEST_CASE("A saved filament's values read at the edited filament's diameters com
     check_values(values(saved, "filament_nozzle_variant"), {0.});
 }
 
+TEST_CASE("Values transferred to another filament keep their nozzle diameter", "[FilamentNozzleValues]")
+{
+    DynamicPrintConfig source = two_variant_filament();
+    DynamicPrintConfig target = two_variant_filament();
+    target.option<ConfigOptionFloats>("pressure_advance")->values = {0.04, 0.05};
+
+    SECTION("The target gets the diameters it lacks")
+    {
+        source.option<ConfigOptionFloats>("filament_nozzle_variant")->values = {0.4, 0.6};
+        source.option<ConfigOptionFloats>("pressure_advance")->values        = {0.02, 0.01, 0.03, 0.015};
+        target.option<ConfigOptionFloats>("filament_nozzle_variant")->values = {0.2, 0.4};
+        target.option<ConfigOptionFloats>("pressure_advance")->values        = {0.08, 0.04, 0.09, 0.05};
+        // High Flow at 0.6 mm
+        transfer_nozzle_values(target, source, {"pressure_advance#3"});
+        check_values(values(target, "filament_nozzle_variant"), {0.2, 0.4, 0.6});
+        check_values(values(target, "pressure_advance"), {0.08, 0.04, 0.04, 0.09, 0.05, 0.015});
+        check_values(values(target, "filament_max_volumetric_speed"), {12., 12., 12., 24., 24., 24.});
+    }
+    SECTION("A value for every nozzle is set at each of the target's")
+    {
+        target.option<ConfigOptionFloats>("filament_nozzle_variant")->values = {0.2, 0.4};
+        target.option<ConfigOptionFloats>("pressure_advance")->values        = {0.08, 0.04, 0.09, 0.05};
+        transfer_nozzle_values(target, source, {"pressure_advance#1"});
+        check_values(values(target, "filament_nozzle_variant"), {0.2, 0.4});
+        check_values(values(target, "pressure_advance"), {0.08, 0.04, 0.03, 0.03});
+    }
+    SECTION("Other settings leave the target as it is")
+    {
+        source.option<ConfigOptionFloats>("filament_nozzle_variant")->values = {0.4, 0.6};
+        transfer_nozzle_values(target, source, {"nozzle_temperature#0", "filament_cost"});
+        check_values(values(target, "filament_nozzle_variant"), {0.});
+        check_values(values(target, "pressure_advance"), {0.04, 0.05});
+    }
+}
+
 TEST_CASE("A value per variant applies at every nozzle diameter", "[FilamentNozzleValues]")
 {
     DynamicPrintConfig config = two_variant_filament();

@@ -2257,7 +2257,8 @@ int CLI::run(int argc, char **argv)
             BOOST_LOG_TRIVIAL(warning) << boost::format("CLI: parent preset '%1%' not found; leaving different_settings_to_system empty")%parent_name;
             return std::string();
         }
-        std::vector<std::string> keys = resolved.diff(parent->config);
+        DynamicPrintConfig       fitted_parent;
+        std::vector<std::string> keys = resolved.diff(fit_nozzle_values(parent->config, resolved, fitted_parent));
         //ORCA: preset metadata, not user-tunable settings. compatible_printers /
         //      compatible_prints have their own tracking columns and would double-count.
         keys.erase(std::remove_if(keys.begin(), keys.end(), [](const std::string &k) {

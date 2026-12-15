@@ -293,6 +293,41 @@ void relayout_nozzle_values(DynamicPrintConfig& filament_config, const std::vect
         rewrite_diameters(filament_config, diameters, 0.4);
 }
 
+const DynamicPrintConfig& fit_nozzle_values(const DynamicPrintConfig& reference, const DynamicPrintConfig& filament_config, DynamicPrintConfig& storage)
+{
+    const ConfigOption*       list      = reference.option(nozzle_variant_key);
+    const std::vector<double> diameters = nozzle_variant_diameters(filament_config);
+    if (list == nullptr || nozzle_variant_diameters(reference) == diameters)
+        return reference;
+    storage = reference;
+    relayout_nozzle_values(storage, diameters);
+    // The list itself still compares as it is.
+    storage.set_key_value(nozzle_variant_key, list->clone());
+    return storage;
+}
+
+void transfer_nozzle_values(DynamicPrintConfig& filament_config, const DynamicPrintConfig& source, const std::vector<std::string>& options)
+{
+    const std::vector<double> source_diameters = nozzle_variant_diameters(source);
+    std::vector<double>       diameters        = nozzle_variant_diameters(filament_config);
+    for (double diameter : source_diameters)
+        insert_diameter(diameters, diameter);
+    const size_t count = std::max<size_t>(1, diameters.size()), source_count = std::max<size_t>(1, source_diameters.size());
+    for (const std::string& option : options) {
+        const size_t                  hash   = option.find('#');
+        const std::string             key    = option.substr(0, hash);
+        const ConfigOptionVectorBase* values = setting_values(source, key);
+        ConfigOptionVectorBase*       target = setting_values(filament_config, key);
+        if (!is_filament_nozzle_value_key(key) || hash == std::string::npos || values == nullptr || target == nullptr)
+            continue;
+        relayout_nozzle_values(filament_config, diameters);
+        const size_t index = size_t(std::atoi(option.c_str() + hash + 1)), first = index / source_count * count;
+        for (size_t i = 0; i < count && first + i < target->size(); ++i)
+            if (source_diameters.empty() || same_diameter(diameters[i], source_diameters[index % source_count]))
+                target->set_at(values, first + i, index);
+    }
+}
+
 bool collapse_nozzle_values(DynamicPrintConfig& config, const std::vector<double>& entry_diameters)
 {
     const size_t entries = entry_diameters.size();

@@ -870,7 +870,6 @@ private:
 
 protected:
     std::pair<int, int> variant_values(const std::string &opt_key) const override;
-    void            update_custom_dirty(std::vector<std::string> &dirty_options, std::vector<std::string> &nonsys_options) override;
 
 public:
 	//BBS: GUI refactor

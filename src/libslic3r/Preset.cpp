@@ -857,7 +857,8 @@ bool Preset::save(DynamicPrintConfig* parent_config)
 
     //BBS: only save difference if it has parent
     if (parent_config) {
-        std::vector<std::string> dirty_options = config.diff(*parent_config);
+        DynamicPrintConfig       fitted_parent;
+        std::vector<std::string> dirty_options = config.diff(fit_nozzle_values(*parent_config, config, fitted_parent));
         add_nozzle_variant_key(config, dirty_options);
 
         std::string extruder_id_name, extruder_variant_name;
@@ -2315,7 +2316,8 @@ Preset* PresetCollection::get_preset_differed_for_save(Preset& preset)
         *new_preset = preset;
 
         DynamicPrintConfig temp_config;
-        std::vector<std::string> dirty_options = preset.config.diff(parent_preset->config);
+        DynamicPrintConfig       fitted_parent;
+        std::vector<std::string> dirty_options = preset.config.diff(fit_nozzle_values(parent_preset->config, preset.config, fitted_parent));
         add_nozzle_variant_key(preset.config, dirty_options);
 
         std::string extruder_id_name, extruder_variant_name;
@@ -2382,7 +2384,8 @@ int PresetCollection::get_differed_values_to_update(Preset& preset, std::map<std
     }
     if (parent_preset) {
         DynamicPrintConfig temp_config;
-        std::vector<std::string> dirty_options = preset.config.diff(parent_preset->config);
+        DynamicPrintConfig       fitted_parent;
+        std::vector<std::string> dirty_options = preset.config.diff(fit_nozzle_values(parent_preset->config, preset.config, fitted_parent));
         add_nozzle_variant_key(preset.config, dirty_options);
 
         // Send the variant layout even when it matches the parent's, as the local save does: the loader
@@ -4412,8 +4415,9 @@ std::vector<std::string> PresetCollection::dirty_options(const Preset *edited, c
     std::vector<std::string> changed;
     if (edited != nullptr && reference != nullptr) {
         // Only compares options existing in both configs.
+        DynamicPrintConfig fitted;
         changed = deep_compare ?
-                deep_diff(edited->config, reference->config) :
+                deep_diff(edited->config, fit_nozzle_values(reference->config, edited->config, fitted)) :
                 reference->config.diff(edited->config);
         // The "compatible_printers" option key is handled differently from the others:
         // It is not mandatory. If the key is missing, it means it is compatible with any printer.
@@ -4431,9 +4435,11 @@ std::vector<std::string> PresetCollection::dirty_options_without_option_list(con
     std::vector<std::string> changed;
     if (edited != nullptr && reference != nullptr) {
         // Only compares options existing in both configs.
+        DynamicPrintConfig        fitted;
+        const DynamicPrintConfig &reference_config = fit_nozzle_values(reference->config, edited->config, fitted);
         changed = deep_compare ?
-                deep_diff(edited->config, reference->config) :
-                reference->config.diff(edited->config);
+                deep_diff(edited->config, reference_config) :
+                reference_config.diff(edited->config);
         // The "compatible_printers" option key is handled differently from the others:
         // It is not mandatory. If the key is missing, it means it is compatible with any printer.
         // If the key exists and it is empty, it means it is compatible with no printer.
