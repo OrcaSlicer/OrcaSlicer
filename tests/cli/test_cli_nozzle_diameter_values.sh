@@ -17,10 +17,9 @@ trap 'rm -rf "$WORK"' EXIT
 
 # In a copy of the bundle, as the CLI resolves a preset file in the bundle around it: a printer whose first two heads
 # have a 0.6 mm and a 0.4 mm nozzle, and a filament with values at both diameters.
+mkdir "$WORK/profiles"
 for bundle in Snapmaker OrcaFilamentLibrary; do
-    mkdir -p "$WORK/profiles/$bundle"
-    cp "$PROFILES/$bundle.json" "$WORK/profiles/" && (cd "$PROFILES/$bundle" && find . -name '*.json' -print0 | tar cf - --null -T -) \
-        | tar xf - -C "$WORK/profiles/$bundle" || { echo "FAIL: cannot copy the $bundle profiles"; exit 1; }
+    cp -R "$PROFILES/$bundle" "$PROFILES/$bundle.json" "$WORK/profiles/" || { echo "FAIL: cannot copy the $bundle profiles"; exit 1; }
 done
 "$PY" - "$WORK" > "$WORK/presets" <<'EOF2' || exit 1
 import glob, json, os, sys
