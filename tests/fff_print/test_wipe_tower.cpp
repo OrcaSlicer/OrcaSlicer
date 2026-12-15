@@ -1532,8 +1532,8 @@ static std::pair<std::string, std::string> shared_height_tower_gcode(
         for (const auto &part : layer) raw << part.gcode;
     if (tower.final_purge) raw << tower.final_purge->gcode;
     std::ostringstream emitted;
-    const std::string start = ";" + GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_Tower_Start);
-    const std::string end = ";" + GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_Tower_End);
+    const std::string start = ";" + GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_Tower_Start, print.is_BBL_printer());
+    const std::string end = ";" + GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_Tower_End, print.is_BBL_printer());
     size_t count = 0;
     for (size_t pos = 0; (pos = output.find(start, pos)) != std::string::npos;) {
         const size_t last = output.find(end, pos);
