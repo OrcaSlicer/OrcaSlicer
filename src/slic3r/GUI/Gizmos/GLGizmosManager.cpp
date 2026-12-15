@@ -467,7 +467,11 @@ bool GLGizmosManager::init_icon_textures()
              { IC_CANVAS_SECTION, "canvas_section" }, { IC_CANVAS_SECTION_HOVER, "canvas_section_hover" },
              { IC_CANVAS_SECTION_DARK, "canvas_section_dark" }, { IC_CANVAS_SECTION_DARK_HOVER, "canvas_section_dark_hover" },
              { IC_CANVAS_SECTION_ACTIVE, "canvas_section_active" }, { IC_CANVAS_SECTION_ACTIVE_HOVER, "canvas_section_active_hover" },
-             { IC_CANVAS_SECTION_ACTIVE_DARK, "canvas_section_active_dark" }, { IC_CANVAS_SECTION_ACTIVE_DARK_HOVER, "canvas_section_active_dark_hover" } }) {
+             { IC_CANVAS_SECTION_ACTIVE_DARK, "canvas_section_active_dark" }, { IC_CANVAS_SECTION_ACTIVE_DARK_HOVER, "canvas_section_active_dark_hover" },
+             { IC_CANVAS_ONE_LAYER, "canvas_one_layer" }, { IC_CANVAS_ONE_LAYER_HOVER, "canvas_one_layer_hover" },
+             { IC_CANVAS_ONE_LAYER_DARK, "canvas_one_layer_dark" }, { IC_CANVAS_ONE_LAYER_DARK_HOVER, "canvas_one_layer_dark_hover" },
+             { IC_CANVAS_ONE_LAYER_ACTIVE, "canvas_one_layer_active" }, { IC_CANVAS_ONE_LAYER_ACTIVE_HOVER, "canvas_one_layer_active_hover" },
+             { IC_CANVAS_ONE_LAYER_ACTIVE_DARK, "canvas_one_layer_active_dark" }, { IC_CANVAS_ONE_LAYER_ACTIVE_DARK_HOVER, "canvas_one_layer_active_dark_hover" } }) {
         if (!IMTexture::load_from_svg_file(Slic3r::resources_dir() + "/images/" + name + ".svg", 72, 72, texture_id))
             return false;
         icon_list.insert(std::make_pair((int) icon, texture_id));

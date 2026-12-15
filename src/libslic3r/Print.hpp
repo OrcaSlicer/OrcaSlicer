@@ -27,6 +27,7 @@
 #include "GCode/WipeTower2.hpp"
 #include "GCode/ThumbnailData.hpp"
 #include "GCode/GCodeProcessor.hpp"
+#include "Machine.hpp"
 #include "MultiMaterialSegmentation.hpp"
 #include "BeltBrim.hpp"
 #include "BeltTransform.hpp"
@@ -1134,6 +1135,8 @@ public:
     std::vector<unsigned int> extruders(bool conside_custom_gcode = false) const;
     double              max_allowed_layer_height() const;
     bool                has_support_material() const;
+    // Global spiral vase or any print region with per-height-range range_spiral_mode enabled.
+    bool                has_spiral_mode() const;
     // Make sure the background processing has no access to this model_object during this call!
     void                auto_assign_extruders(ModelObject* model_object) const;
 
@@ -1377,8 +1380,9 @@ public:
     Points first_layer_wipe_tower_corners(bool check_wipe_tower_existance=true) const;
 
     //SoftFever
-    bool &is_BBL_printer() { return m_isBBLPrinter; }
-    const bool is_BBL_printer() const { return m_isBBLPrinter; }
+    bool is_BBL_printer() const { return m_machine.is_bambu(); }
+    const Machine& machine() const { return m_machine; }
+    void set_machine(const Machine& machine) { m_machine = machine; }
     WipeTowerType wipe_tower_type() const { return is_BBL_printer() ? WipeTowerType::Type1 : m_config.wipe_tower_type.value; }
     CalibMode& calib_mode() { return m_calib_params.mode; }
     const CalibMode calib_mode() const { return m_calib_params.mode; }
@@ -1436,7 +1440,7 @@ public:
     // Returns scaling for each axis representing shrinkage compensations in each axis.
     Vec3d shrinkage_compensation() const { return m_shrinkage_compensation; }
 
-    std::tuple<float, float> object_skirt_offset(double margin_height = 0) const;
+    float object_skirt_offset(const Polygon* hull = nullptr, const PrintObjectConfig* objconfig = nullptr) const;
 
 protected:
     struct FilamentIndexKey
@@ -1545,8 +1549,7 @@ private:
     bool                                    m_same_shrinkage_compensations { false };
     Vec3d                                   m_shrinkage_compensation { Vec3d::Ones() };
     
-    //SoftFever
-    bool m_isBBLPrinter = false;
+    Machine m_machine;
 
     // Ordered collections of extrusion paths to build skirt loops and brim.
     ExtrusionEntityCollection               m_skirt;
@@ -1634,6 +1637,7 @@ private:
     // Allow PrintObject to access m_mutex and m_cancel_callback.
     friend class PrintObject;
 
+    int object_skirt_loops(const Polygon* hull) const;
 public:
     //BBS: this was a print config and now seems to be useless so we move it to here
     // ORCA: parameter below is now back to being a user option (min_skirt_length)
