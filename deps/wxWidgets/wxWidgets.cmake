@@ -49,6 +49,9 @@ orcaslicer_add_cmake_project(
     # branch moves past it.
     GIT_SHALLOW OFF
     GIT_SUBMODULES 3rdparty/catch 3rdparty/pcre 3rdparty/libwebp
+    # Backport of wxWidgets 8998f2fce4: request EGL_RENDERABLE_TYPE explicitly, otherwise no EGL
+    # config matches on Mesa 26.2.8 and later and every wxGLCanvas fails to be created on Linux.
+    PATCH_COMMAND ${GIT_EXECUTABLE} apply --verbose --ignore-space-change --whitespace=fix ${CMAKE_CURRENT_LIST_DIR}/0001-wxWidgets-EGL-renderable-type.patch
     DEPENDS ${PNG_PKG} ${ZLIB_PKG} ${EXPAT_PKG} ${JPEG_PKG}
     CMAKE_ARGS
         -DwxBUILD_PRECOMP=${_wx_precomp}
