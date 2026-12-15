@@ -1,26 +1,26 @@
 {
-    "type": "filament",
-    "name": "Bambu PC FR @base",
-    "inherits": "fdm_filament_pc",
-    "from": "system",
-    "filament_id": "OFg57Nmc",
-    "instantiation": "false",
-    "filament_cost": [
-        "51.99"
-    ],
-    "filament_density": [
-        "1.19"
-    ],
-    "filament_flow_ratio": [
-        "0.94"
-    ],
-    "filament_vendor": [
-        "Bambu Lab"
-    ],
-    "impact_strength_z": [
-        "8"
-    ],
-    "fins_extrude_safe_temp": [
-        "113"
-    ]
+	"type": "filament",
+	"name": "Bambu PC FR @base",
+	"inherits": "fdm_filament_pc",
+	"from": "system",
+	"filament_id": "OFg57Nmc",
+	"instantiation": "false",
+	"filament_cost": [
+		"51.99"
+	],
+	"filament_density": [
+		"1.19"
+	],
+	"filament_flow_ratio": [
+		"0.94"
+	],
+	"filament_vendor": [
+		"Bambu Lab"
+	],
+	"impact_strength_z": [
+		"8"
+	],
+	"fins_extrude_safe_temp": [
+		"113"
+	]
 }

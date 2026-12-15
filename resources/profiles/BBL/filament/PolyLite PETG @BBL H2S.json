@@ -1,72 +1,72 @@
 {
-    "type": "filament",
-    "name": "PolyLite PETG @BBL H2S",
-    "inherits": "PolyLite PETG @base",
-    "from": "system",
-    "setting_id": "GFSG60_10",
-    "instantiation": "true",
-    "filament_cooling_before_tower": [
-        "10",
-        "10",
-        "10"
-    ],
-    "filament_long_retractions_when_cut": [
-        "0",
-        "0",
-        "0"
-    ],
-    "filament_max_volumetric_speed": [
-        "11.5",
-        "11.5",
-        "11.5"
-    ],
-    "filament_ramming_travel_time": [
-        "0",
-        "0",
-        "0"
-    ],
-    "include": [
-        "fdm_filament_template_direct_dual_e3d"
-    ],
-    "long_retractions_when_ec": [
-        "0",
-        "0",
-        "0"
-    ],
-    "nozzle_temperature_range_high": [
-        "270",
-        "270",
-        "270"
-    ],
-    "nozzle_temperature": [
-        "255",
-        "255",
-        "255"
-    ],
-    "nozzle_temperature_initial_layer": [
-        "255",
-        "255",
-        "255"
-    ],
-    "retraction_distances_when_ec": [
-        "0",
-        "0",
-        "0"
-    ],
-    "slow_down_min_speed": [
-        "20",
-        "20",
-        "20"
-    ],
-    "compatible_printers": [
-        "Bambu Lab H2S 0.4 nozzle",
-        "Bambu Lab H2S 0.6 nozzle",
-        "Bambu Lab H2S 0.8 nozzle"
-    ],
-    "filament_start_gcode": [
-        "; filament start gcode\n"
-    ],
-    "filament_end_gcode": [
-        "; filament end gcode \n"
-    ]
+	"type": "filament",
+	"name": "PolyLite PETG @BBL H2S",
+	"inherits": "PolyLite PETG @base",
+	"from": "system",
+	"setting_id": "GFSG60_10",
+	"instantiation": "true",
+	"filament_cooling_before_tower": [
+		"10",
+		"10",
+		"10"
+	],
+	"filament_long_retractions_when_cut": [
+		"0",
+		"0",
+		"0"
+	],
+	"filament_max_volumetric_speed": [
+		"11.5",
+		"11.5",
+		"11.5"
+	],
+	"filament_ramming_travel_time": [
+		"0",
+		"0",
+		"0"
+	],
+	"include": [
+		"fdm_filament_template_direct_dual_e3d"
+	],
+	"long_retractions_when_ec": [
+		"0",
+		"0",
+		"0"
+	],
+	"nozzle_temperature_range_high": [
+		"270",
+		"270",
+		"270"
+	],
+	"nozzle_temperature": [
+		"255",
+		"255",
+		"255"
+	],
+	"nozzle_temperature_initial_layer": [
+		"255",
+		"255",
+		"255"
+	],
+	"retraction_distances_when_ec": [
+		"0",
+		"0",
+		"0"
+	],
+	"slow_down_min_speed": [
+		"20",
+		"20",
+		"20"
+	],
+	"compatible_printers": [
+		"Bambu Lab H2S 0.4 nozzle",
+		"Bambu Lab H2S 0.6 nozzle",
+		"Bambu Lab H2S 0.8 nozzle"
+	],
+	"filament_start_gcode": [
+		"; filament start gcode\n"
+	],
+	"filament_end_gcode": [
+		"; filament end gcode \n"
+	]
 }
