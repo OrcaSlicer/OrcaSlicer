@@ -58,6 +58,7 @@
 #include <vector>
 
 #include <wx/defs.h>
+#include <wx/app.h>
 #include <wx/dialog.h>
 #include <wx/string.h>
 #include <wx/weakref.h>
@@ -789,6 +790,12 @@ bool BuiltinCalibration::open_ui(wxWindow* parent, Plater* plater, CalibrationSe
 
     const bool cache_dialog = lifetime == CalibrationSessionLifetime::Cached && cached_dialog != nullptr;
     wxDialog*  dialog       = cache_dialog ? cached_dialog->get() : nullptr;
+    if (dialog && (dialog->IsBeingDeleted() || wxGetApp().IsScheduledForDestruction(dialog))) {
+        *cached_dialog = nullptr;
+        dialog = nullptr;
+    }
+    if (dialog && dialog->IsModal())
+        return false;
     if (dialog == nullptr) {
         dialog = create_dialog(parent, plater);
         if (dialog == nullptr)
@@ -797,9 +804,12 @@ bool BuiltinCalibration::open_ui(wxWindow* parent, Plater* plater, CalibrationSe
             *cached_dialog = dialog;
     }
 
+    wxWeakRef<wxDialog> alive(dialog);
     dialog->ShowModal();
     if (!cache_dialog)
-        dialog->Destroy();
+        if (wxDialog* remaining = alive.get(); remaining && !remaining->IsBeingDeleted() &&
+                                               !wxGetApp().IsScheduledForDestruction(remaining))
+            remaining->Destroy();
     return true;
 }
 

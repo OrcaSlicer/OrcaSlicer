@@ -189,14 +189,20 @@ CalibrationSubscription CalibrationRegistry::subscribe(std::function<void()> on_
 
 void CalibrationRegistry::notify_changed()
 {
-    // Copy the callbacks before running them: a listener may add or remove entries, or unsubscribe
-    // itself, while it is being notified.
-    std::vector<std::function<void()>> callbacks;
-    callbacks.reserve(m_subscribers->callbacks.size());
-    for (const auto& listener : m_subscribers->callbacks)
-        callbacks.push_back(listener.second);
-    for (const auto& callback : callbacks)
-        callback();
+    // Snapshot IDs, but look up each callback immediately before invoking it: an earlier callback
+    // may have destroyed another subscription. Copy the selected callback so it may unsubscribe itself.
+    const auto state = m_subscribers;
+    std::vector<std::uint64_t> ids;
+    ids.reserve(state->callbacks.size());
+    for (const auto& listener : state->callbacks)
+        ids.push_back(listener.first);
+    for (const std::uint64_t id : ids) {
+        const auto it = state->callbacks.find(id);
+        if (it != state->callbacks.end()) {
+            const auto callback = it->second;
+            callback();
+        }
+    }
 }
 
 CalibrationEntryHandle CalibrationRegistry::find(std::string_view id) const
@@ -290,9 +296,9 @@ bool activate_calibration_session(const std::string& id, const CalibrationSessio
     return activate ? activate(*session) : false;
 }
 
-bool run_calibration_wizard(const std::string& id, wxWindow* parent, Plater* plater, wxWeakRef<wxDialog>* cached_dialog)
+bool run_calibration_wizard(const CalibrationEntryHandle& entry, wxWindow* parent, Plater* plater,
+                            wxWeakRef<wxDialog>* cached_dialog)
 {
-    const CalibrationEntryHandle entry = calibration_registry().find(id);
     if (entry == nullptr)
         return false;
 

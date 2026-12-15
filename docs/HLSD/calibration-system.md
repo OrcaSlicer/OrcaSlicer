@@ -25,8 +25,10 @@ it is safe from reentrant changes.
 
 `subscribe()` returns a move-only `CalibrationSubscription` that unsubscribes
 when destroyed. The registry calls the callback after each successful add or
-remove, on the mutating thread; a refused registration changes nothing and
-notifies no one. The application registers, removes and notifies on the UI
+remove, on the mutating thread. A subscriber removed during notification is
+not called later in that notification; a callback already running may finish.
+A refused registration changes nothing and notifies no one. The application
+registers, removes and notifies on the UI
 thread, so the registry has no lock. `MainFrame` subscribes when it builds the
 Calibration menu. A change schedules one idle refresh, which rebuilds that menu
 from a fresh snapshot and is coalesced across several changes. The refresh is
@@ -43,6 +45,10 @@ activation. Each built-in is a concrete `Calibration` class that owns its
 preparation logic and selects its dialog. A small built-in base supplies the
 shared identity, mode lookup, library defaults and cached or fresh dialog
 lifetime. The registry associates each calibration with its menu metadata.
+Cached dialogs are associated with a particular registration, not just its ID,
+so removing and registering that ID again cannot reuse the old dialog. Removed
+registrations' hidden dialogs are destroyed on the deferred registry refresh;
+an open modal dialog is retired after its dispatch returns.
 
 The Calibration menu and automation resolve registered calibrations through
 the same interface. Dialogs retain their own input validation and use
@@ -77,5 +83,7 @@ supported path yet.
 
 The registry accepts runtime registrations and removals and stores only a
 descriptor and the `Calibration` interface it activates; the object and its
-lifetime remain its owner's responsibility. The calibration guide remains an
-external link outside the registry.
+lifetime remain its owner's responsibility. Registry removal does not wait for
+active dispatches or deferred window destruction. A future plugin unload must
+keep its code loaded until those operations and any provider-owned dialogs have
+finished. The calibration guide remains an external link outside the registry.

@@ -41,6 +41,7 @@ using Slic3r::GUI::calibration_default_params;
 using Slic3r::GUI::check_calibration_params;
 using Slic3r::GUI::find_calibration;
 using Slic3r::GUI::find_calibration_session;
+using Slic3r::GUI::run_calibration_wizard;
 
 namespace {
 
@@ -66,16 +67,22 @@ public:
     { return Slic3r::GUI::CalibrationPrepareOutcome::Failed; }
     bool open_ui(wxWindow*, Slic3r::GUI::Plater*, Slic3r::GUI::CalibrationSessionLifetime,
                  wxWeakRef<wxDialog>*) const override
-    { return false; }
+    {
+        if (m_on_open)
+            m_on_open();
+        return bool(m_on_open);
+    }
 
     void set_supports_mode(bool value) { m_supports_mode = value; }
     void set_on_supports_mode(std::function<void()> callback) { m_on_supports_mode = std::move(callback); }
+    void set_on_open(std::function<void()> callback) { m_on_open = std::move(callback); }
 
 private:
     std::string           m_id;
     std::string           m_provider;
     bool                  m_supports_mode{false};
     std::function<void()> m_on_supports_mode;
+    std::function<void()> m_on_open;
 };
 
 // A valid wizard descriptor with the given identity, borrowed from the built-in table so the registry
@@ -369,6 +376,57 @@ TEST_CASE("A calibration subscriber may unsubscribe while it is being notified",
 
     REQUIRE(registry.add(test_entry("orca.calibration.other")));
     CHECK(changes == 1);
+}
+
+TEST_CASE("A calibration subscriber can unsubscribe another during notification", "[CalibrationRegistry]")
+{
+    CalibrationRegistry     registry;
+    CalibrationSubscription later;
+    int                     later_calls = 0;
+    const CalibrationSubscription first = registry.subscribe([&] {
+        later = CalibrationSubscription{};
+    });
+    later = registry.subscribe([&] { ++later_calls; });
+
+    REQUIRE(registry.add(test_entry("orca.calibration.watched")));
+    CHECK(later_calls == 0);
+}
+
+TEST_CASE("A calibration subscriber removed during nested notification is not called", "[CalibrationRegistry]")
+{
+    CalibrationRegistry     registry;
+    CalibrationSubscription later;
+    int                     first_calls = 0;
+    int                     later_calls = 0;
+    const CalibrationSubscription first = registry.subscribe([&] {
+        if (++first_calls == 1)
+            registry.remove("orca.calibration.watched");
+        else
+            later = CalibrationSubscription{};
+    });
+    later = registry.subscribe([&] { ++later_calls; });
+
+    REQUIRE(registry.add(test_entry("orca.calibration.watched")));
+    CHECK(first_calls == 2);
+    CHECK(later_calls == 0);
+}
+
+TEST_CASE("A calibration wizard dispatch uses its resolved registration", "[CalibrationRegistry]")
+{
+    CalibrationRegistry registry;
+    CalibrationEntry entry = test_entry("orca.calibration.watched");
+    int original_calls = 0;
+    auto original = std::make_shared<TestCalibration>(entry.id, entry.provider);
+    original->set_on_open([&] { ++original_calls; });
+    entry.calibration = original;
+    REQUIRE(registry.add(std::move(entry)));
+    const CalibrationEntryHandle resolved = registry.find("orca.calibration.watched");
+    REQUIRE(resolved != nullptr);
+    REQUIRE(registry.remove("orca.calibration.watched"));
+    REQUIRE(registry.add(test_entry("orca.calibration.watched")));
+
+    CHECK(run_calibration_wizard(resolved, nullptr, nullptr));
+    CHECK(original_calls == 1);
 }
 
 TEST_CASE("Adding and removing a dynamic calibration leaves the built-ins unchanged", "[CalibrationRegistry]")
