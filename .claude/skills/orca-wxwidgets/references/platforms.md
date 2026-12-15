@@ -69,19 +69,19 @@ Contents: [Rules](#rules) · [The wx build Orca uses](#the-wx-build-orca-uses) �
   under the consuming compiler's prefix first and then the sibling one (`clang` ↔ `vc`), because cl
   and clang-cl share an ABI and either can consume either build
   (`build/cmake/wxWidgetsConfig.cmake.in:53-73`).
-- **The one local patch** is `deps/wxWidgets/0001-macos-use-srgb-colour-components.patch`, applied
-  only `if (APPLE)`. The `PATCH_COMMAND` first runs `git checkout -f -- src/osx/cocoa/colour.mm` and
-  then `git apply`, so the step can run again safely (a7775296b0). The patch makes the wxOSX
-  `wxColour` component getters (`wxNSColorRefData::Red/Green/Blue/Alpha` and `IsSolid`) convert the
-  `NSColor` with `[NSColorSpace sRGBColorSpace]` instead of `NSCalibratedRGBColorSpace`, so colours
-  read back on macOS match their sRGB values (custom-colour accuracy). Colour usage:
-  `references/colours-dark-mode.md`.
+- **The one local patch** is `deps/wxWidgets/0001-wxmsw-ui-scale-override.patch`, applied only
+  `if (WIN32)`. The `PATCH_COMMAND` first restores the files it patches with `git checkout -f --` and
+  then runs `git apply`, because the git update step reruns the patch step on every deps build. It adds
+  `wxMSWGetDPIOverride()` (declared in `wx/msw/private.h`), which turns the `ORCASLICER_UI_SCALE`
+  percentage into a DPI, or returns 0 when it is unset. While it is set, `wxWindowMSW::GetDPI()`,
+  `wxDisplayMSW::GetPPI()` and the Direct2D render target report that DPI, and `WM_DPICHANGED` only
+  refreshes the frame. `orca-slicer.exe --ui-scale <percent>` sets the variable
+  (`src/OrcaSlicer_app_msvc.cpp`), and `get_dpi_for_window()` returns the same override.
 - The checked-out source is the tree that every wx citation in this skill refers to:
   `deps/build/<arch>/dep_wxWidgets-prefix/src/dep_wxWidgets` on macOS and
   `deps/<tree>/dep_wxWidgets-prefix/src/dep_wxWidgets` on Linux and Windows (`deps/build` for a
   release build; `build_win.bat` names the others). Locate it with the bash or PowerShell lookup in
-  `SKILL.md` §Ground truth. On macOS its
-  `src/osx/cocoa/colour.mm` already has the patch applied.
+  `SKILL.md` §Ground truth. On Windows it already has the patch applied.
 - **Flatpak builds wx separately.** `deps/CMakeLists.txt` leaves `dep_wxWidgets` out of the deps
   target when `FLATPAK` is set. Instead, `scripts/flatpak/com.orcaslicer.OrcaSlicer.yml` has its own
   `wxWidgets` module whose config-opts "mirror deps/wxWidgets/wxWidgets.cmake with FLATPAK=ON,

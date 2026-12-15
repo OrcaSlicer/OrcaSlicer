@@ -272,6 +272,17 @@ int wmain(int argc, wchar_t **argv)
             force_mesa = false;
             continue;
         }
+        // --ui-scale <percent> or --ui-scale=<percent>: render the UI as if Windows display
+        // scaling were <percent>, whatever the monitor is set to. Passed on through the
+        // environment, which the patched wxWidgets and get_dpi_for_window() read.
+        if (wcsncmp(argv[i], L"--ui-scale=", 11) == 0) {
+            ::SetEnvironmentVariableW(L"ORCASLICER_UI_SCALE", argv[i] + 11);
+            continue;
+        }
+        if (wcscmp(argv[i], L"--ui-scale") == 0 && i + 1 < argc) {
+            ::SetEnvironmentVariableW(L"ORCASLICER_UI_SCALE", argv[++ i]);
+            continue;
+        }
 #endif /* SLIC3R_GUI */
         argv_extended.emplace_back(argv[i]);
     }

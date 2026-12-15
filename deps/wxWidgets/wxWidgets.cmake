@@ -41,6 +41,20 @@ else ()
     set(_wx_precomp ON)
 endif ()
 
+# Windows only: the patch adds wxMSWGetDPIOverride(), which pins the DPI every window reports when
+# ORCASLICER_UI_SCALE is set (orca-slicer.exe --ui-scale, see src/OrcaSlicer_app_msvc.cpp).
+# The git update step runs on every deps build and the patch step after it, so the patched files are
+# restored first and the patch applies again cleanly.
+if (WIN32)
+    set(_wx_patch_cmd
+        git checkout -f -- include/wx/msw/private.h src/msw/display.cpp src/msw/graphicsd2d.cpp
+                           src/msw/nonownedwnd.cpp src/msw/window.cpp
+        COMMAND git apply --verbose --ignore-space-change --whitespace=fix
+                ${CMAKE_CURRENT_LIST_DIR}/0001-wxmsw-ui-scale-override.patch)
+else ()
+    set(_wx_patch_cmd "")
+endif ()
+
 orcaslicer_add_cmake_project(
     wxWidgets
     GIT_REPOSITORY "https://github.com/OrcaSlicer/Orca-deps-wxWidgets"
@@ -49,6 +63,7 @@ orcaslicer_add_cmake_project(
     # branch moves past it.
     GIT_SHALLOW OFF
     GIT_SUBMODULES 3rdparty/catch 3rdparty/pcre 3rdparty/libwebp
+    PATCH_COMMAND ${_wx_patch_cmd}
     DEPENDS ${PNG_PKG} ${ZLIB_PKG} ${EXPAT_PKG} ${JPEG_PKG}
     CMAKE_ARGS
         -DwxBUILD_PRECOMP=${_wx_precomp}

@@ -37,6 +37,7 @@
     #include <Windows.h>
     #include "libslic3r/AppConfig.hpp"
     #include <wx/msw/registry.h>
+    #include <wx/msw/private.h>
 #endif // _WIN32
 
 #ifdef __WXGTK__
@@ -359,6 +360,10 @@ bool confirm_save_presets_with_unresolved_plugins(wxWindow* parent, const std::v
 int get_dpi_for_window(const wxWindow *window)
 {
 #ifdef _WIN32
+    // --ui-scale / ORCASLICER_UI_SCALE (see OrcaSlicer_app_msvc.cpp) pins the DPI of every window.
+    if (const int dpi_override = wxMSWGetDPIOverride())
+        return dpi_override;
+
     enum MONITOR_DPI_TYPE_ {
         // This enum is inlined here to avoid build-time dependency
         MDT_EFFECTIVE_DPI_ = 0,
