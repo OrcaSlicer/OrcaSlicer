@@ -226,6 +226,8 @@ static std::optional<TrayData> sGetTrayData(DevAmsTray* tray,
         td.id = ams_id * 4 + tray_id;
     } else if (ams_type == DevAmsType::N3S) {
         td.id = ams_id + tray_id;
+    } else if (ams_type == DevAmsType::ZMULTI_B) {
+        td.id = AMS_3P_TRAY_INDEX_OFFSET + tray_id;
     } else if(ams_type == DevAmsType::EXT_SPOOL){
         td.id = tray_id;
     }

@@ -87,6 +87,38 @@ TEST_CASE("An AMS unit is shown under the name its status gives it", "[DevFilaSy
     CHECK(ams->GetDisplayName().ToStdString() == "AMS-1");
 }
 
+TEST_CASE("AMS-3P status preserves tray bits above 32", "[DevFilaSystem]")
+{
+    MachineObject obj(nullptr, nullptr, "test", "test_dev", "127.0.0.1");
+    const auto status = json::parse(R"({
+        "ams": {
+            "ams_exist_bits": "4000",
+            "tray_exist_bits": "fe000000000",
+            "tray_read_done_bits": "fe000000000",
+            "tray_is_bbl_bits": "fe000000000",
+            "tray_reading_bits": "80000000000",
+            "ams": [ { "id": "33", "info": "140001007", "tray": [ { "id": "0" }, { "id": "6" } ] } ]
+        }
+    })");
+    const auto system = obj.GetFilaSystem();
+    DevFilaSystemParser::ParseV1_0(status, &obj, system.get(), false);
+
+    auto* ams = system->GetAmsById("33");
+    REQUIRE(ams != nullptr);
+    CHECK(ams->IsExist());
+    CHECK(ams->GetAmsType() == DevAmsType::ZMULTI_B);
+    CHECK(ams->GetSlotCount() == 7);
+    REQUIRE(ams->GetTray("6") != nullptr);
+    CHECK(ams->GetTray("6")->is_exists);
+    CHECK(ams->IsTrayBitSet(obj.tray_reading_bits, 6));
+    CHECK_FALSE(ams->IsTrayBitSet(obj.tray_reading_bits, 0));
+    CHECK(ams->IsTrayBitSet(obj.tray_read_done_bits, 0));
+    CHECK(ams->IsTrayBitSet(obj.tray_is_bbl_bits, 0));
+    const auto tray_indices = system->GetTrayIndexMap();
+    CHECK(tray_indices.count(37) == 1);
+    CHECK(tray_indices.count(43) == 1);
+}
+
 TEST_CASE("Switch-bound AMS trays map to the left extruder", "[DevMapping]")
 {
     MachineObject obj(nullptr, nullptr, "test", "test_dev", "127.0.0.1");
