@@ -1,13 +1,14 @@
 #pragma once
 
 #include <functional>
-#include "slic3r/GUI/Lazy.hpp"
 #include <string>
 
 #include <wx/event.h>
 #include <wx/timer.h>
 
 #include "PrebuildQueue.hpp"
+
+namespace Slic3r::GUI { class LazyBase; }
 
 namespace Slic3r { namespace GUI {
 
@@ -24,6 +25,7 @@ public:
     void clear() { m_queue.clear(); }
     // The task names in queue order, for a log line.
     std::string names() const { return m_queue.names(); }
+    bool        pending() const { return m_queue.pending(); }
 
     // Arms the timer; it stops itself once no task is pending, so call again when a task
     // appears.

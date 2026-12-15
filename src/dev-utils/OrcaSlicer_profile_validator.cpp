@@ -57,6 +57,13 @@
 #include <iostream>
 #include <set>
 #include <string>
+#include "libslic3r/AppConfig.hpp"
+#include "libslic3r/Format/STEP.hpp"
+#include "libslic3r/ProfileLibrary.hpp"
+#include <nlohmann/json.hpp>
+#include <ios>
+
+namespace fs = boost::filesystem;
 
 using namespace Slic3r;
 namespace po = boost::program_options;
@@ -198,6 +205,7 @@ Vec2d place_wipe_tower(DynamicPrintConfig &cfg, const Vec2d &center)
 std::string slice_two_color_cube_and_export(DynamicPrintConfig cfg, bool is_bbl, bool by_object)
 {
     const Vec2d        center = printable_area_center(cfg);
+    const bool         belt   = cfg.opt_bool("belt_printer");
     std::vector<Vec2d> cube_mins;
     if (by_object) {
         // By-object printing fires the hook only without a wipe tower, and rules out clumping detection and
@@ -208,6 +216,12 @@ std::string slice_two_color_cube_and_export(DynamicPrintConfig cfg, bool is_bbl,
         cfg.set_key_value("timelapse_type", new ConfigOptionEnum<TimelapseType>(tlTraditional));
         cfg.set_key_value("skirt_loops", new ConfigOptionInt(0));
         cube_mins = {center + Vec2d(-20., -5.), center + Vec2d(10., -5.)};
+    } else if (belt) {
+        // A belt object's slicing Z starts at the belt below its leading end, well below its first
+        // printed layer, so a height range in slicing Z does not map onto the part. Two cubes one
+        // behind the other along the belt, the second on filament 2, give the one filament change
+        // instead (the purge prism is an object the GUI adds, so there is no tower to place).
+        cube_mins = {center - Vec2d(5., 15.), center + Vec2d(-5., 5.)};
     } else {
         // Clumping detection changes the tower footprint, so turn it on before placing the tower.
         if (!cfg.opt_string("wrapping_detection_gcode").empty())
@@ -225,14 +239,20 @@ std::string slice_two_color_cube_and_export(DynamicPrintConfig cfg, bool is_bbl,
         obj->name = "cube"; // populates [input_filename_base] the way a loaded model does
         obj->add_volume(m);
         obj->add_instance();
-        // Filament 2 is used only above z=4, so the upper layers carry a single filament change.
-        DynamicPrintConfig range_config;
-        range_config.set_key_value("extruder",     new ConfigOptionInt(2));
-        // Every range must carry a layer_height; use the process's own so a fine nozzle (e.g. 0.15 mm
-        // printing ~0.1 mm layers) isn't forced to a height its extrusion width can't support - that
-        // trips Flow::with_spacing.
-        range_config.set_key_value("layer_height", new ConfigOptionFloat(cfg.opt_float("layer_height")));
-        obj->layer_config_ranges[{4.0, 10.0}].assign_config(std::move(range_config));
+        if (belt && !by_object) {
+            // The second cube along the belt is on filament 2 (see cube_mins above).
+            if (&cube_min == &cube_mins.back())
+                obj->config.set_key_value("extruder", new ConfigOptionInt(2));
+        } else {
+            // Filament 2 is used only above z=4, so the upper layers carry a single filament change.
+            DynamicPrintConfig range_config;
+            range_config.set_key_value("extruder",     new ConfigOptionInt(2));
+            // Every range must carry a layer_height; use the process's own so a fine nozzle (e.g. 0.15 mm
+            // printing ~0.1 mm layers) isn't forced to a height its extrusion width can't support - that
+            // trips Flow::with_spacing.
+            range_config.set_key_value("layer_height", new ConfigOptionFloat(cfg.opt_float("layer_height")));
+            obj->layer_config_ranges[{4.0, 10.0}].assign_config(std::move(range_config));
+        }
         obj->ensure_on_bed();
         print.auto_assign_extruders(obj);
     }
@@ -517,11 +537,16 @@ int slice_all_printers(const std::string &vendor, const std::string &outdir)
         const std::string filament_name = bundle.filaments.get_selected_preset_name();
         const std::string what          = "Printer \"" + printer + "\"";
         const std::string file_base     = sanitize_filename(vendor_name) + "__" + sanitize_filename(printer);
+        // A belt printer has no wipe tower (it purges into a prism object on the belt), so its
+        // filament change is the plain tool change set_extruder() emits rather than the tower's block.
+        const bool        belt   = bundle.printers.get_selected_preset().config.opt_bool("belt_printer");
+        const std::string marker = belt ? "\nT1\n" : "CP TOOLCHANGE START";
         if (const std::string out = slice_selection(bundle, what, false, outdir, file_base); out.empty())
             ++failures;
-        else if (out.find("CP TOOLCHANGE START") == std::string::npos) {
-            // The filament change never rode the tower, so change_filament_gcode was not exercised.
-            BOOST_LOG_TRIVIAL(error) << what << " sliced but the filament change never fired (no CP TOOLCHANGE START)";
+        else if (out.find(marker) == std::string::npos) {
+            // The filament change never fired, so change_filament_gcode was not exercised.
+            BOOST_LOG_TRIVIAL(error) << what << " sliced but the filament change never fired (no "
+                                     << (belt ? "T1" : "CP TOOLCHANGE START") << ")";
             ++failures;
         }
         cover(bundle.prints.get_selected_preset());
@@ -626,6 +651,67 @@ int slice_all_printers(const std::string &vendor, const std::string &outdir)
     return 0;
 }
 
+// Writes the profile library's raw export (collect_profile_library, docs/HLSD/profile-library.md) for
+// the profiles tree. It loads the presets as the desktop app does, because the library records what
+// the app would load and judges nothing: values are substituted in system presets as the app does
+// (EnableSystemSilent), references to renamed printers are repaired before the printers are installed,
+// and problems inside a bundle that loads are reported as warnings. Unlike the app, which skips a
+// bundle that fails to load, validation mode stops the export there: a file without that bundle would
+// lose all of its printers (all of the universal filaments, for OrcaFilamentLibrary), so the channel
+// keeps its last complete file instead. Otherwise it fails only when it cannot produce the file.
+int export_library(const std::string &vendor, const std::string &out_path)
+{
+    PresetBundle bundle;
+    bundle.set_is_validation_mode(true);
+    bundle.set_vendor_to_validate(vendor); // empty == all vendors
+    AppConfig app_config;
+    app_config.set("preset_folder", "default");
+    std::string errors;
+    try {
+        // Substitutions in system presets are silent under this rule, as in the app, so none are returned.
+        bundle.load_presets(app_config, ForwardCompatibilitySubstitutionRule::EnableSystemSilent, PresetBundle::PresetPreferences(), &errors);
+    } catch (const std::exception &ex) {
+        std::cerr << "Error: loading the profiles failed: " << ex.what() << "\n";
+        return 1;
+    }
+    if (!errors.empty())
+        std::cerr << "Warning: " << errors << "\n";
+
+    // Validation mode keeps references to renamed printers as written, for the validator's own checks.
+    // The app repairs them while loading, so the export does too, before load_installed_printers()
+    // rebuilds the system maps from them.
+    bundle.normalize_compatible_presets();
+
+    size_t printers = 0;
+    for (const Preset &p : bundle.printers.get_presets()) {
+        if (p.vendor == nullptr)
+            continue;
+        const std::string model   = p.config.opt_string("printer_model");
+        const std::string variant = p.config.opt_string("printer_variant");
+        if (model.empty() || variant.empty())
+            continue;
+        app_config.set_variant(p.vendor->id, model, variant, true);
+        ++printers;
+    }
+    if (printers == 0) {
+        std::cerr << "Error: no printer presets with a printer_model and printer_variant were loaded\n";
+        return 1;
+    }
+    bundle.load_installed_printers(app_config);
+
+    const nlohmann::json raw = collect_profile_library(bundle);
+    std::ofstream        file(out_path, std::ios::binary);
+    file << raw.dump() << '\n';
+    file.close();
+    if (!file) {
+        std::cerr << "Error: could not write " << out_path << "\n";
+        return 1;
+    }
+    std::cout << "Exported " << raw.at("printers").size() << " printer presets, " << raw.at("models").size() << " printer models and "
+              << raw.at("filaments").size() << " filaments to " << out_path << std::endl;
+    return 0;
+}
+
 } // namespace
 
 int main(int argc, char* argv[])
@@ -643,6 +729,7 @@ int main(int argc, char* argv[])
     ("slice,s", po::bool_switch()->default_value(false), "Slice a two-colour cube through every printer, and through every other system process and filament preset whose templates no printer's own slice expands, so every custom g-code and filename_format shipped is expanded, names in {if} branches not taken included (catches placeholder/flow errors that static checks miss). Off unless this flag is present.")
     ("outdir,o", po::value<std::string>()->default_value(""), "With -s, also save each slice's g-code to this folder (as <vendor>__<printer>[__<preset>].gcode) for manual inspection. Optional.")
     ("check_filament_subtypes,f", po::bool_switch()->default_value(true), "Also flag printers with duplicate (ambiguous) filament subtypes. Off unless this flag is present.")
+    ("export-library", po::value<std::string>()->default_value(""), "Write the profile library's raw export to this file instead of validating: for every system printer preset, the filaments it accepts (docs/HLSD/profile-library.md).")
     ("log_level,l", po::value<int>()->default_value(2), "Log level. Optional, default is 2 (warning). Higher values produce more detailed logs.");
     // clang-format on
 
@@ -669,6 +756,7 @@ int main(int argc, char* argv[])
     bool        slice_mode           = vm["slice"].as<bool>();
     std::string slice_outdir         = vm["outdir"].as<std::string>();
     bool        check_filament_subtypes = vm["check_filament_subtypes"].as<bool>();
+    std::string export_library_path  = vm["export-library"].as<std::string>();
 
     //  check if path is valid, and return error if not
     if (!fs::exists(path) || !fs::is_directory(path)) {
@@ -699,6 +787,8 @@ int main(int argc, char* argv[])
     // A distinct opt-in mode so the default static checks stay fast for every profile PR.
     if (slice_mode)
         return slice_all_printers(vendor, slice_outdir);
+    if (!export_library_path.empty())
+        return export_library(vendor, export_library_path);
 
     auto preset_bundle = new PresetBundle();
     // preset_bundle->setup_directories();

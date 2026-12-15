@@ -1,7 +1,7 @@
 #pragma once
 #include "libslic3r/CommonDefs.hpp"
 
-#include "slic3r/Utils/json_diff.hpp"
+#include <nlohmann/json.hpp>
 #include <wx/string.h>
 
 #include <limits>
@@ -24,10 +24,14 @@ public:
     // chamber
     bool HasChamber() const { return m_has_chamber; }
     bool SupportChamberTempDisplay() const;
+    bool SupportChamberTempDisplayExplicit() const { return m_support_chamber_temp_display.value_or(false); }
     bool SupportChamberEdit() const { return m_support_chamber_edit; }
     int  GetChamberTempEditMin() const { return m_chamber_temp_edit_min; }
     int  GetChamberTempEditMax() const { return m_chamber_temp_edit_max; }
     int  GetChamberTempSwitchHeat() const { return m_chamber_temp_switch_heat; }
+
+    // filament
+    bool SupportExternalSpool() const { return m_support_external_spool; }
 
     // print options
     bool SupportFirstLayerInspect() const { return m_support_first_layer_inspect; }
@@ -47,11 +51,11 @@ public:
 
 public:
     /*Setters*/
-    void ParseConfig(const json& print_json);
+    void ParseConfig(const nlohmann::json& print_json);
 
-    void ParseChamberConfig(const json& print_json); // chamber
-    void ParsePrintOptionsConfig(const json& print_json); // print options
-    void ParseCalibrationConfig(const json& print_json); //cali
+    void ParseChamberConfig(const nlohmann::json& print_json); // chamber
+    void ParsePrintOptionsConfig(const nlohmann::json& print_json); // print options
+    void ParseCalibrationConfig(const nlohmann::json& print_json); //cali
 
 private:
     [[maybe_unused]] MachineObject* m_obj;
@@ -64,6 +68,9 @@ private:
     int  m_chamber_temp_edit_min = 0;
     int  m_chamber_temp_edit_max = 60;
     int  m_chamber_temp_switch_heat = std::numeric_limits<int>::max(); /* the min temp to start heating, default to max */
+
+    // filament
+    bool m_support_external_spool = true;
 
     // print options
     bool m_support_first_layer_inspect = false;

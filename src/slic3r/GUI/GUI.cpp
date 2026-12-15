@@ -4,7 +4,6 @@
 #include "format.hpp"
 #include "I18N.hpp"
 
-#include "libslic3r/LocalesUtils.hpp"
 #include "libslic3r/Config.hpp"
 #include <memory>
 #include <vector>
@@ -36,6 +35,7 @@
 
 #include <wx/filename.h>
 #include <wx/filesys.h>
+#include <wx/weakref.h>
 
 #if __APPLE__
 #import <IOKit/pwr_mgt/IOPMLib.h>
@@ -51,12 +51,13 @@
 #include "AboutDialog.hpp"
 #include "MsgDialog.hpp"
 #include "Plater.hpp"
-#include "format.hpp"
 
 #include "WebUserLoginDialog.hpp"
 
 #include "libslic3r/Print.hpp"
 #include "libslic3r/Utils.hpp"
+
+namespace fs = boost::filesystem;
 
 namespace Slic3r {
 
@@ -212,9 +213,11 @@ void change_opt_value(DynamicPrintConfig& config, const t_config_option_key& opt
 				}
 			}
 			else if (config.def()->get(opt_key)->gui_flags.compare("serialized") == 0) {
-				std::string str = boost::any_cast<std::string>(value);
                 std::vector<std::string> values {};
-                if (!str.empty()) {
+                // An option without a text field hands over its entries as they are.
+                if (const auto* entries = boost::any_cast<std::vector<std::string>>(&value))
+                    values = *entries;
+                else if (std::string str = boost::any_cast<std::string>(value); !str.empty()) {
 				    if (str.back() == ';') str.pop_back();
 				    // Split a string to multiple strings by a semi - colon.This is the old way of storing multi - string values.
 				    // Currently used for the post_process config value only.
@@ -263,8 +266,18 @@ void change_opt_value(DynamicPrintConfig& config, const t_config_option_key& opt
 			}
 			break;
 		case coPoints:{
+			if (opt_key == "bed_exclude_area" && boost::any_cast<std::string>(&value) != nullptr) {
+				// Tab handles pasted volume syntax after this callback. Do not
+				// deserialize it as points: failure would erase the saved area
+				// before the user can accept or cancel the copy operation.
+				break;
+			}
 			if (opt_key == "printable_area" || opt_key == "bed_exclude_area" || opt_key == "thumbnails" || opt_key == "wrapping_exclude_area" ) {
 				config.option<ConfigOptionPoints>(opt_key)->values = boost::any_cast<std::vector<Vec2d>>(value);
+				if (opt_key == "bed_exclude_area") {
+					ConfigOptionPoints normalized(boost::any_cast<std::vector<Vec2d>>(value));
+					config.option<ConfigOptionPoints>(opt_key)->deserialize(normalized.serialize());
+				}
 				break;
 			}
             auto vec_new = std::make_unique<ConfigOptionPoint>(boost::any_cast<Vec2d>(value));
@@ -285,8 +298,12 @@ void change_opt_value(DynamicPrintConfig& config, const t_config_option_key& opt
 
 void show_error(wxWindow* parent, const wxString& message, bool has_code_excerpts)
 {
-    wxGetApp().CallAfter([=] {
-        ErrorDialog msg(parent, message, has_code_excerpts);
+    wxWeakRef<wxWindow> weak_parent(parent);
+    const bool has_parent = parent != nullptr;
+    wxGetApp().CallAfter([weak_parent, has_parent, message, has_code_excerpts] {
+        if (has_parent && !weak_parent)
+            return;
+        ErrorDialog msg(weak_parent.get(), message, has_code_excerpts);
         msg.ShowModal();
     });
 }

@@ -12,12 +12,12 @@
 #include "libslic3r_version.h"
 #include "slic3r/Utils/NetworkAgent.hpp"
 #include "slic3r/Utils/NetworkAgentFactory.hpp"
-#include "libslic3r/Thread.hpp"
 #include "libslic3r/AppConfig.hpp"
 #include "I18N.hpp"
 #include "MsgDialog.hpp"
 #include "DownloadProgressDialog.hpp"
 #include "slic3r/Utils/BBLNetworkPlugin.hpp"
+#include "libslic3r/PresetBundle.hpp"
 
 
 #include <algorithm>
@@ -35,16 +35,13 @@
 #include <boost/nowide/utf8_codecvt.hpp>
 #include <map>
 #include "libslic3r/Utils.hpp"
+#include "libslic3r/Thread.hpp"
 #include <cstring>
 #include <boost/thread/lock_types.hpp>
 #include <memory>
 #include <cstddef>
 #include <cstdlib>
 #include <cstdio>
-#include <boost/process/pipe.hpp>
-#include <boost/process/start_dir.hpp>
-#include <boost/process/io.hpp>
-#include <boost/process/handles.hpp>
 #include <exception>
 #include <slic3r/GUI/DeviceManager.hpp>
 #include <string>
@@ -63,16 +60,17 @@
 #include <wx/utils.h>
 #include <wx/uri.h>
 #undef pid_t
-#include <boost/process.hpp>
-#ifdef __WIN32__
-#include <boost/process/windows.hpp>
-#else
+#include <slic3r/Utils/BoostProcessCompat.hpp>
+#ifndef __WIN32__
 #include <sys/ipc.h>
 #include <sys/shm.h>
 #endif
 
 #include <wx/clipbrd.h>
 #include "wx/evtloop.h"
+#include <boost/nowide/convert.hpp>
+
+class wxImage;
 
 static std::map<int, std::string> error_messages = {
     {1, L("The device cannot handle more conversations. Please retry later.")},
@@ -238,8 +236,18 @@ CameraStreamMode MediaPlayCtrl::current_mode() const
     return agent ? agent->get_camera_stream_mode() : CameraStreamMode::none;
 }
 
+void MediaPlayCtrl::update_idle_image()
+{
+    if (wxGetApp().preset_bundle && wxGetApp().preset_bundle->is_bbl_vendor())
+        m_media_ctrl->SetIdleImage(from_u8(resources_dir() + "/images/live_stream_bambu.png"));
+    else
+        m_media_ctrl->SetIdleImage(from_u8(resources_dir() + "/images/live_stream_default.png"));
+}
+
 void MediaPlayCtrl::SetMachineObject(MachineObject* obj)
 {
+    update_idle_image();
+
     const CameraStreamMode mode = current_mode();
     if (mode != m_last_mode) {
         if (m_last_state != MEDIASTATE_IDLE) {
@@ -581,6 +589,14 @@ void MediaPlayCtrl::StopWebStream()
     m_button_play->SetIcon("media_play");
     m_last_state = MEDIASTATE_IDLE;
     SetStatus(_L("Video Stopped."), false);
+}
+
+void MediaPlayCtrl::StopPlayback()
+{
+    m_failed_code = 0;
+    Stop();
+    m_failed_retry = 0;
+    m_next_retry   = wxDateTime();
 }
 
 void MediaPlayCtrl::Stop(wxString const &msg, wxString const &msg2)
@@ -968,6 +984,8 @@ void MediaPlayCtrl::on_show_hide(wxShowEvent &evt)
     m_failed_retry = 0;
     if (!IsShownOnScreen())
         Stop();
+    else
+        update_idle_image(); // before the first refresh, which waits for the printer to connect
 }
 
 void MediaPlayCtrl::media_proc()

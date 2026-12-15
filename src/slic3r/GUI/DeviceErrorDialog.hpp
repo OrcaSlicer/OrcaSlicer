@@ -19,6 +19,13 @@
 #include "Widgets/StateColor.hpp"
 #include <nlohmann/json.hpp>
 
+class wxBoxSizer;
+class wxScrolledWindow;
+class wxStaticBitmap;
+class wxTimer;
+class wxTimerEvent;
+class wxWindow;
+
 class Label;
 class Button;
 
@@ -110,7 +117,7 @@ protected:
 private:
     MachineObject* m_obj;
 
-    int m_error_code;
+    int m_error_code = 0;
     std::unordered_set<Button*> m_used_button;
 
     wxWebRequest web_request;

@@ -11,7 +11,6 @@
 #include <wx/dataview.h>
 #include <wx/artprov.h>
 #include <wx/xrc/xmlres.h>
-#include <wx/dataview.h>
 #include <wx/gdicmn.h>
 #include <wx/font.h>
 #include <wx/colour.h>
@@ -24,7 +23,6 @@
 #include <wx/dialog.h>
 #include <wx/popupwin.h>
 #include <wx/spinctrl.h>
-#include <wx/artprov.h>
 #include <wx/wrapsizer.h>
 
 #include "GUI_Utils.hpp"
@@ -36,12 +34,14 @@
 #include "Widgets/StepCtrl.hpp"
 #include "Widgets/CheckBox.hpp"
 
+class LabeledCheckBox;
+
 namespace Slic3r { namespace GUI {
 
 class CalibrationDialog : public DPIDialog
 {
 private:
-    std::map<std::string, ::CheckBox*> m_checkbox_list;
+    std::map<std::string, LabeledCheckBox*> m_checkbox_list;
 
     wxWindow* select_xcam_cali { nullptr };
     wxWindow* select_bed_leveling { nullptr };

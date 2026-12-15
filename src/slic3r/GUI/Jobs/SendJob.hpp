@@ -11,8 +11,6 @@
 #include "Job.hpp"
 #include "PrintJob.hpp"
 
-namespace fs = boost::filesystem;
-
 namespace Slic3r {
 namespace GUI {
 
@@ -41,6 +39,7 @@ public:
     SendJob(std::string dev_id = "");
 
     std::string m_project_name;
+    std::string m_ftp_folder;
     std::string m_dev_ip;
     std::string m_access_code;
     std::string task_bed_type;

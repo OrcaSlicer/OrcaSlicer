@@ -12,6 +12,7 @@
 
 // Custom wxWidget events
 #include "Event.hpp"
+#include <atomic>
 
 namespace Slic3r {
 namespace GUI {
@@ -133,7 +134,7 @@ private:
     // not used as of now
     void eject_device(const std::string &path);
     // Opaque pointer to RemovableDriveManagerMM
-    void *m_impl_osx;
+    void *m_impl_osx { nullptr };
     boost::thread *m_eject_thread { nullptr };
     void eject_thread_finish();
 #endif

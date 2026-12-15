@@ -13,6 +13,10 @@
 #include <wx/valtext.h>
 #include "StaticBox.hpp"
 
+class wxDC;
+class wxTextCtrl;
+class wxWindow;
+
 class Button;
 
 // Fired on every keystroke that leaves a parseable integer in the field, so callers can
@@ -59,8 +63,6 @@ public:
               int            max     = 100,
               int            initial = 0,
               int            step    = 1);
-
-    void SetCornerRadius(double radius);
 
     void SetLabel(const wxString &label) wxOVERRIDE;
 
