@@ -1,0 +1,61 @@
+{
+	"type": "filament",
+	"name": "Generic ABS @Qidi X-Plus 4",
+	"renamed_from": "Qidi Generic ABS @Qidi X-Plus 4 0.4 nozzle;Qidi Generic ABS Qidi X-Plus 4 0.4 nozzle;Generic ABS @Qidi X-Plus 4 0.2 nozzle;Qidi Generic ABS @Qidi X-Plus 4 0.2 nozzle;Qidi Generic ABS Qidi X-Plus 4 0.2 nozzle;Generic ABS @Qidi X-Plus 4 0.4 nozzle;Generic ABS @Qidi X-Plus 4 0.6 nozzle;Qidi Generic ABS @Qidi X-Plus 4 0.6 nozzle;Qidi Generic ABS Qidi X-Plus 4 0.6 nozzle;Generic ABS @Qidi X-Plus 4 0.8 nozzle;Qidi Generic ABS @Qidi X-Plus 4 0.8 nozzle;Qidi Generic ABS Qidi X-Plus 4 0.8 nozzle",
+	"inherits": "Generic ABS @Qidi",
+	"from": "system",
+	"setting_id": "yZVEsEiY7tgl8rar",
+	"filament_id": "OFY9muEs",
+	"instantiation": "true",
+	"fan_max_speed": [
+		"80"
+	],
+	"fan_min_speed": [
+		"10"
+	],
+	"filament_settings_id": [
+		"Generic ABS @Qidi X-Plus 4"
+	],
+	"pressure_advance": [
+		"0.03",
+		"0.03",
+		"0.014",
+		"0.011"
+	],
+	"nozzle_temperature": [
+		"250"
+	],
+	"overhang_fan_speed": [
+		"80"
+	],
+	"slow_down_layer_time": [
+		"4"
+	],
+	"slow_down_min_speed": [
+		"20"
+	],
+	"activate_air_filtration": [
+		"1"
+	],
+	"during_print_exhaust_fan_speed": [
+		"0"
+	],
+	"compatible_printers": [
+		"Qidi X-Plus 4 0.2 nozzle",
+		"Qidi X-Plus 4 0.4 nozzle",
+		"Qidi X-Plus 4 0.6 nozzle",
+		"Qidi X-Plus 4 0.8 nozzle"
+	],
+	"filament_nozzle_variant": [
+		"0.2",
+		"0.4",
+		"0.6",
+		"0.8"
+	],
+	"filament_max_volumetric_speed": [
+		"2",
+		"17",
+		"24.5",
+		"24.5"
+	]
+}

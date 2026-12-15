@@ -1,0 +1,21 @@
+{
+	"type": "filament",
+	"name": "QIDI PLA Rapido Silk @Qidi X-Max 4",
+	"renamed_from": "QIDI PLA Rapido Silk Qidi X-Max 4 0.4 nozzle;QIDI PLA Rapido Silk @Qidi X-Max 4 0.4 nozzle;QIDI PLA Rapido Silk @Qidi X-Max 4 0.6 nozzle;QIDI PLA Rapido Silk Qidi X-Max 4 0.6 nozzle",
+	"inherits": "QIDI PLA Rapido Silk@X-Max 4-Series",
+	"from": "system",
+	"setting_id": "AjZmNkSCw41IPU5F",
+	"instantiation": "true",
+	"compatible_printers": [
+		"Qidi X-Max 4 0.4 nozzle",
+		"Qidi X-Max 4 0.6 nozzle"
+	],
+	"filament_nozzle_variant": [
+		"0.4",
+		"0.6"
+	],
+	"pressure_advance": [
+		"0.024",
+		"0.021"
+	]
+}

@@ -1,0 +1,38 @@
+{
+	"type": "filament",
+	"name": "QIDI PLA-CF @Qidi X-Smart 5",
+	"renamed_from": "QIDI PLA-CF Qidi X-Smart 5 0.4 nozzle;QIDI PLA-CF @Qidi X-Smart 5 0.4 nozzle;QIDI PLA-CF @Qidi X-Smart 5 0.6 nozzle;QIDI PLA-CF Qidi X-Smart 5 0.6 nozzle;QIDI PLA-CF @Qidi X-Smart 5 0.8 nozzle;QIDI PLA-CF Qidi X-Smart 5 0.8 nozzle",
+	"inherits": "QIDI PLA-CF@X-Smart 5-Series",
+	"from": "system",
+	"setting_id": "stmJoSzE96oA6pF3",
+	"instantiation": "true",
+	"additional_cooling_fan_speed_unseal": [
+		"0"
+	],
+	"additional_cooling_fan_speed": [
+		"0"
+	],
+	"slow_down_layer_time": [
+		"8"
+	],
+	"compatible_printers": [
+		"Qidi X-Smart 5 0.4 nozzle",
+		"Qidi X-Smart 5 0.6 nozzle",
+		"Qidi X-Smart 5 0.8 nozzle"
+	],
+	"filament_nozzle_variant": [
+		"0.4",
+		"0.6",
+		"0.8"
+	],
+	"pressure_advance": [
+		"0.02",
+		"0.01",
+		"0.008"
+	],
+	"filament_max_volumetric_speed": [
+		"9",
+		"9",
+		"18"
+	]
+}

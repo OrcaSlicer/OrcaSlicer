@@ -1,0 +1,24 @@
+{
+	"type": "filament",
+	"name": "QIDI PPS-GF @Qidi X-Plus 4",
+	"renamed_from": "QIDI PPS-GF Qidi X-Plus 4 0.4 nozzle;QIDI PPS-GF @Qidi X-Plus 4 0.4 nozzle;QIDI PPS-GF @Qidi X-Plus 4 0.6 nozzle;QIDI PPS-GF Qidi X-Plus 4 0.6 nozzle;QIDI PPS-GF @Qidi X-Plus 4 0.8 nozzle;QIDI PPS-GF Qidi X-Plus 4 0.8 nozzle",
+	"inherits": "QIDI PPS-GF",
+	"from": "system",
+	"setting_id": "54RPwm3ow4n4Hwdf",
+	"instantiation": "true",
+	"pressure_advance": [
+		"0.03",
+		"0.021",
+		"0.008"
+	],
+	"compatible_printers": [
+		"Qidi X-Plus 4 0.4 nozzle",
+		"Qidi X-Plus 4 0.6 nozzle",
+		"Qidi X-Plus 4 0.8 nozzle"
+	],
+	"filament_nozzle_variant": [
+		"0.4",
+		"0.6",
+		"0.8"
+	]
+}

@@ -1,0 +1,24 @@
+{
+	"type": "filament",
+	"name": "QIDI PPS-CF @Qidi Q2C",
+	"renamed_from": "QIDI PPS-CF Qidi Q2C 0.4 nozzle;QIDI PPS-CF @Qidi Q2C 0.4 nozzle;QIDI PPS-CF @Qidi Q2C 0.6 nozzle;QIDI PPS-CF Qidi Q2C 0.6 nozzle;QIDI PPS-CF @Qidi Q2C 0.8 nozzle;QIDI PPS-CF Qidi Q2C 0.8 nozzle",
+	"inherits": "QIDI PPS-CF@Q2C-Series",
+	"from": "system",
+	"setting_id": "QhrjoK4kDOqVGOrX",
+	"instantiation": "true",
+	"pressure_advance": [
+		"0.03",
+		"0.021",
+		"0.008"
+	],
+	"compatible_printers": [
+		"Qidi Q2C 0.4 nozzle",
+		"Qidi Q2C 0.6 nozzle",
+		"Qidi Q2C 0.8 nozzle"
+	],
+	"filament_nozzle_variant": [
+		"0.4",
+		"0.6",
+		"0.8"
+	]
+}

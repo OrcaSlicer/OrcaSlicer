@@ -1,0 +1,39 @@
+{
+	"type": "filament",
+	"name": "QIDI PLA Matte Basic @Qidi X-Smart 5",
+	"renamed_from": "QIDI PLA Matte Basic Qidi X-Smart 5 0.4 nozzle;QIDI PLA Matte Basic @Qidi X-Smart 5 0.2 nozzle;QIDI PLA Matte Basic Qidi X-Smart 5 0.2 nozzle;QIDI PLA Matte Basic @Qidi X-Smart 5 0.4 nozzle;QIDI PLA Matte Basic @Qidi X-Smart 5 0.6 nozzle;QIDI PLA Matte Basic Qidi X-Smart 5 0.6 nozzle;QIDI PLA Matte Basic @Qidi X-Smart 5 0.8 nozzle;QIDI PLA Matte Basic Qidi X-Smart 5 0.8 nozzle",
+	"inherits": "QIDI PLA Matte Basic@X-Smart 5-Series",
+	"from": "system",
+	"setting_id": "IsfN6AH57NmdGjWs",
+	"instantiation": "true",
+	"additional_cooling_fan_speed_unseal": [
+		"0"
+	],
+	"additional_cooling_fan_speed": [
+		"0"
+	],
+	"filament_max_volumetric_speed": [
+		"2",
+		"19",
+		"18",
+		"18"
+	],
+	"compatible_printers": [
+		"Qidi X-Smart 5 0.2 nozzle",
+		"Qidi X-Smart 5 0.4 nozzle",
+		"Qidi X-Smart 5 0.6 nozzle",
+		"Qidi X-Smart 5 0.8 nozzle"
+	],
+	"filament_nozzle_variant": [
+		"0.2",
+		"0.4",
+		"0.6",
+		"0.8"
+	],
+	"pressure_advance": [
+		"0.042",
+		"0.042",
+		"0.016",
+		"0.008"
+	]
+}

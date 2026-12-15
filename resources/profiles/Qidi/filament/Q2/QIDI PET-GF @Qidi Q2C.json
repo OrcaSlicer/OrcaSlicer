@@ -1,0 +1,24 @@
+{
+	"type": "filament",
+	"name": "QIDI PET-GF @Qidi Q2C",
+	"renamed_from": "QIDI PET-GF Qidi Q2C 0.4 nozzle;QIDI PET-GF @Qidi Q2C 0.4 nozzle;QIDI PET-GF @Qidi Q2C 0.6 nozzle;QIDI PET-GF Qidi Q2C 0.6 nozzle;QIDI PET-GF @Qidi Q2C 0.8 nozzle;QIDI PET-GF Qidi Q2C 0.8 nozzle",
+	"inherits": "QIDI PET-GF@Q2C-Series",
+	"from": "system",
+	"setting_id": "o5uKvuWQkLnbAfQS",
+	"instantiation": "true",
+	"compatible_printers": [
+		"Qidi Q2C 0.4 nozzle",
+		"Qidi Q2C 0.6 nozzle",
+		"Qidi Q2C 0.8 nozzle"
+	],
+	"filament_nozzle_variant": [
+		"0.4",
+		"0.6",
+		"0.8"
+	],
+	"pressure_advance": [
+		"0.022",
+		"0.014",
+		"0.01"
+	]
+}
