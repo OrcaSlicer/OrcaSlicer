@@ -390,3 +390,10 @@ TEST_CASE("Footprint padding covers the brim and the extrusion half width on eac
     // Callers whose outline already carries the brim pass zero, and a negative one cannot shrink it.
     CHECK_THAT(compacted_tower_footprint_padding(cfg, -5.), WithinAbs(2. * 0.4, 1e-9));
 }
+
+TEST_CASE("Footprint padding covers the widest nozzle the tower can be printed with", "[WipeTower][NoSparseLayers]") {
+    // The tower's lines follow the nozzles of the filaments it prints, which need not include the first.
+    PrintConfig cfg = clearance_config();
+    cfg.nozzle_diameter.values = { 0.2, 0.4 };
+    CHECK_THAT(compacted_tower_footprint_padding(cfg, 0.), WithinAbs(2. * 0.4, 1e-9));
+}
