@@ -31,6 +31,9 @@
 	"filament_cooling_moves": [
 		"4"
 	],
+	"filament_density": [
+		"1.07"
+	],
 	"filament_end_gcode": "; Filament-specific end gcode",
 	"filament_flow_ratio": [
 		"0.93"

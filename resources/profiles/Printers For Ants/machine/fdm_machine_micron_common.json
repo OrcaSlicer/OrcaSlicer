@@ -13,6 +13,7 @@
 	],
 	"extra_loading_move": "-52",
 	"extruder_clearance_height_to_lid": "33",
+	"extruder_clearance_height_to_rod": "33",
 	"extruder_clearance_radius": "75",
 	"extruder_colour": [
 		"#FFFFFF"
@@ -77,7 +78,6 @@
 	"printer_extruder_id": [
 		"1"
 	],
-	"printer_notes": "Do not remove the following keywords! These keywords are used in the \"compatible printer\" condition of the print and filament profiles to link the particular print and filament profiles to this printer profile.\\nPRINTER_MODEL_MICRON\\nPG\\nNO_TEMPLATES",
 	"retract_length_toolchange": [
 		"0"
 	],
