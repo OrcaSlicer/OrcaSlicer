@@ -1,19 +1,23 @@
 {
 	"type": "filament",
 	"name": "PolyLite PLA Pro @BBL X1C",
+	"renamed_from": "PolyLite PLA Pro BBL X1C;PolyLite PLA Pro @BBL X1C 0.2 nozzle;PolyLite PLA Pro BBL X1C 0.2 nozzle",
 	"inherits": "PolyLite PLA Pro @BBL base",
 	"from": "system",
 	"setting_id": "4srNqDfqtDziN7qV",
 	"instantiation": "true",
 	"compatible_printers": [
+		"Bambu Lab X1 Carbon 0.2 nozzle",
+		"Bambu Lab P1S 0.2 nozzle",
+		"Bambu Lab X1E 0.2 nozzle",
 		"Bambu Lab X1 Carbon 0.4 nozzle",
-		"Bambu Lab X1 Carbon 0.6 nozzle",
-		"Bambu Lab X1 Carbon 0.8 nozzle",
 		"Bambu Lab P1S 0.4 nozzle",
-		"Bambu Lab P1S 0.6 nozzle",
-		"Bambu Lab P1S 0.8 nozzle",
 		"Bambu Lab X1E 0.4 nozzle",
+		"Bambu Lab X1 Carbon 0.6 nozzle",
+		"Bambu Lab P1S 0.6 nozzle",
 		"Bambu Lab X1E 0.6 nozzle",
+		"Bambu Lab X1 Carbon 0.8 nozzle",
+		"Bambu Lab P1S 0.8 nozzle",
 		"Bambu Lab X1E 0.8 nozzle"
 	],
 	"fan_max_speed": [
@@ -26,6 +30,15 @@
 		"0.95"
 	],
 	"filament_max_volumetric_speed": [
+		"1.6",
+		"16",
+		"16",
 		"16"
+	],
+	"filament_nozzle_variant": [
+		"0.2",
+		"0.4",
+		"0.6",
+		"0.8"
 	]
 }

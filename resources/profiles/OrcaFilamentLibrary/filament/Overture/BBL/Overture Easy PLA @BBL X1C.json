@@ -1,19 +1,23 @@
 {
 	"type": "filament",
 	"name": "Overture Easy PLA @BBL X1C",
+	"renamed_from": "Overture Easy PLA BBL X1C;Overture Easy PLA @BBL X1C 0.2 nozzle;Overture Easy PLA BBL X1C 0.2 nozzle",
 	"inherits": "Overture Easy PLA @base",
 	"from": "system",
 	"setting_id": "FNdjKfYe8qGoyL01",
 	"instantiation": "true",
 	"compatible_printers": [
+		"Bambu Lab X1 Carbon 0.2 nozzle",
+		"Bambu Lab P1S 0.2 nozzle",
+		"Bambu Lab X1E 0.2 nozzle",
 		"Bambu Lab X1 Carbon 0.4 nozzle",
-		"Bambu Lab X1 Carbon 0.6 nozzle",
-		"Bambu Lab X1 Carbon 0.8 nozzle",
 		"Bambu Lab P1S 0.4 nozzle",
-		"Bambu Lab P1S 0.6 nozzle",
-		"Bambu Lab P1S 0.8 nozzle",
 		"Bambu Lab X1E 0.4 nozzle",
+		"Bambu Lab X1 Carbon 0.6 nozzle",
+		"Bambu Lab P1S 0.6 nozzle",
 		"Bambu Lab X1E 0.6 nozzle",
+		"Bambu Lab X1 Carbon 0.8 nozzle",
+		"Bambu Lab P1S 0.8 nozzle",
 		"Bambu Lab X1E 0.8 nozzle"
 	],
 	"fan_max_speed": [
@@ -26,6 +30,15 @@
 		"0.98"
 	],
 	"filament_max_volumetric_speed": [
+		"1.6",
+		"16",
+		"16",
 		"16"
+	],
+	"filament_nozzle_variant": [
+		"0.2",
+		"0.4",
+		"0.6",
+		"0.8"
 	]
 }

@@ -1,11 +1,13 @@
 {
 	"type": "filament",
 	"name": "PolyLite PLA Pro @BBL X1",
+	"renamed_from": "PolyLite PLA Pro BBL X1;PolyLite PLA Pro @BBL X1 0.2 nozzle;PolyLite PLA Pro BBL X1 0.2 nozzle",
 	"inherits": "PolyLite PLA Pro @BBL base",
 	"from": "system",
 	"setting_id": "YcS2HQfu2ryGKNjU",
 	"instantiation": "true",
 	"compatible_printers": [
+		"Bambu Lab X1 0.2 nozzle",
 		"Bambu Lab X1 0.4 nozzle",
 		"Bambu Lab X1 0.6 nozzle",
 		"Bambu Lab X1 0.8 nozzle"
@@ -20,6 +22,15 @@
 		"0.95"
 	],
 	"filament_max_volumetric_speed": [
+		"1.6",
+		"16",
+		"16",
 		"16"
+	],
+	"filament_nozzle_variant": [
+		"0.2",
+		"0.4",
+		"0.6",
+		"0.8"
 	]
 }
