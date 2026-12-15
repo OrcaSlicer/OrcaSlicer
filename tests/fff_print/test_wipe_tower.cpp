@@ -336,6 +336,61 @@ TEST_CASE("A Type1 tower wipes the same way after a toolchange on every plate", 
     }
 }
 
+// Head positions (with the Z they were reached at) from the start of the G-code to the end of the
+// priming block that "Prime all printing extruders" prints.
+static std::vector<Vec3d> moves_through_priming(const std::string &gcode)
+{
+    const size_t end = gcode.find("; CP PRIMING END");
+    REQUIRE(end != std::string::npos);
+    std::vector<Vec3d> moves;
+    GCodeReader reader;
+    reader.parse_buffer(gcode.substr(0, end), [&moves](GCodeReader &self, const GCodeReader::GCodeLine &line) {
+        if (line.cmd_is("G1") && (line.has_x() || line.has_y() || line.has_z()))
+            moves.emplace_back(double(line.new_X(self)), double(line.new_Y(self)), double(line.new_Z(self)));
+    });
+    return moves;
+}
+
+TEST_CASE("Priming all extruders stays in the priming area and reaches it before lowering", "[WipeTower][Regression]")
+{
+    DynamicPrintConfig config = wipe_tower_toolchange_config("klipper");
+    config.set_deserialize_strict({ { "wipe_tower_type", "type2" },
+                                    { "single_extruder_multi_material_priming", "1" },
+                                    { "printable_area", "0x0,200x0,200x200,0x200" },
+                                    // Differs from the priming travel feedrate, so the tower's travel_speed feedrate line is emitted.
+                                    { "travel_speed", "300" },
+                                    { "machine_start_gcode", "G1 Z5 F600\nG1 X150 Y150 F6000\n" },
+                                    // A toolchange that parks the head, as toolchangers do.
+                                    { "change_filament_gcode", "G1 X190 Y190 F6000\n" } });
+    const std::string gcode = slice_with_prime_tower(config);
+    REQUIRE_THAT(gcode, Catch::Matchers::ContainsSubstring("; CP PRIMING START"));
+    const std::vector<Vec3d> moves = moves_through_priming(gcode);
+
+    // The priming area starts 2% of the bed width (4 mm) in from the left edge; nothing goes
+    // back to the bed origin after a toolchange.
+    const size_t priming_start = gcode.find("; CP PRIMING START");
+    const size_t priming_end   = gcode.find("; CP PRIMING END");
+    std::vector<Vec2d> priming_xy;
+    GCodeReader reader;
+    reader.parse_buffer(gcode.substr(priming_start, priming_end - priming_start), [&priming_xy](GCodeReader &, const GCodeReader::GCodeLine &line) {
+        if (line.cmd_is("G1") && line.has_x() && line.has_y())
+            priming_xy.emplace_back(double(line.x()), double(line.y()));
+    });
+    REQUIRE_FALSE(priming_xy.empty());
+    for (const Vec2d &xy : priming_xy) {
+        CAPTURE(xy.x(), xy.y());
+        CHECK(xy.x() > 3.5);
+    }
+
+    // The head travels to the priming area before it goes down from the start G-code's 5 mm.
+    auto lowered = std::find_if(moves.begin(), moves.end(), [](const Vec3d &move) { return move.z() < 1.; });
+    REQUIRE(lowered != moves.end());
+    REQUIRE(lowered != moves.begin());
+    const Vec3d before_lowering = *(lowered - 1);
+    CHECK(before_lowering.x() < 150.);
+    CHECK_THAT(before_lowering.z(), Catch::Matchers::WithinAbs(5., 1e-3));
+}
+
 TEST_CASE("The wipe tower's toolchange planner flush follows the gcode flavor", "[WipeTower]")
 {
     SECTION("klipper") {
