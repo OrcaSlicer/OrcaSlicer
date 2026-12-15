@@ -1,14 +1,27 @@
 {
 	"type": "filament",
 	"name": "Generic ABS @OrcaArena",
-	"renamed_from": "OrcaArena Generic ABS",
+	"renamed_from": "OrcaArena Generic ABS;Generic ABS @OrcaArena 0.2 nozzle;OrcaArena Generic ABS @0.2 nozzle;OrcaArena Generic ABS 0.2 nozzle",
 	"inherits": "Generic ABS @OrcaArena base",
 	"from": "system",
 	"setting_id": "ftTPQmVmsaD0n1GF",
 	"instantiation": "true",
 	"compatible_printers": [
+		"Orca Arena X1 Carbon 0.2 nozzle",
 		"Orca Arena X1 Carbon 0.4 nozzle",
 		"Orca Arena X1 Carbon 0.6 nozzle",
 		"Orca Arena X1 Carbon 0.8 nozzle"
+	],
+	"filament_nozzle_variant": [
+		"0.2",
+		"0.4",
+		"0.6",
+		"0.8"
+	],
+	"filament_max_volumetric_speed": [
+		"2",
+		"16",
+		"16",
+		"16"
 	]
 }
