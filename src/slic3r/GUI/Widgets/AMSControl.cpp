@@ -1950,7 +1950,8 @@ void AMSControl::SetExtruder(bool on_off, int nozzle_id, std::string ams_id, std
         if (!m_extruder)
             return;
 
-        if (on_off && item)
+        // The extruder is shared by every page of a tool; show it loaded only on the loaded slot's page.
+        if (on_off && item && m_nozzle_panes[nozzle_id].current_ams == ams_id)
             m_extruder->OnAmsLoading(true, 0, item->GetTagColr(slot_id));
         else
             m_extruder->OnAmsLoading(false, 0);
@@ -2105,15 +2106,18 @@ void AMSControl::SetAmsStep(std::string ams_id, std::string canid, AMSPassRoadTy
         if (nozzle_id >= static_cast<int>(m_nozzle_panes.size()))
             return;
         auto &pane = m_nozzle_panes[nozzle_id];
-        if (nozzle_id != m_active_nozzle_id) {
-            AMSPassRoadSTEP item_step = AMSPassRoadSTEP::AMS_ROAD_STEP_NONE;
-            if (step == AMSPassRoadSTEP::AMS_ROAD_STEP_COMBO_LOAD_STEP1)
-                item_step = AMSPassRoadSTEP::AMS_ROAD_STEP_1;
-            else if (step == AMSPassRoadSTEP::AMS_ROAD_STEP_COMBO_LOAD_STEP2)
-                item_step = AMSPassRoadSTEP::AMS_ROAD_STEP_2;
-            else if (step == AMSPassRoadSTEP::AMS_ROAD_STEP_COMBO_LOAD_STEP3)
-                item_step = AMSPassRoadSTEP::AMS_ROAD_STEP_3;
-            ams->SetAmsStep(ams_id, canid, type, item_step);
+        if (nozzle_id != m_active_nozzle_id)
+            return;
+        if (pane.current_ams != ams_id) {
+            // Another page is shown for this tool: clear that page's road and the shared path.
+            auto shown = m_ams_item_list.find(pane.current_ams);
+            if (shown != m_ams_item_list.end() && shown->second)
+                shown->second->SetAmsStep(pane.current_ams, "0", AMSPassRoadType::AMS_ROAD_TYPE_UNLOAD,
+                                          AMSPassRoadSTEP::AMS_ROAD_STEP_NONE);
+            if (m_down_road)
+                m_down_road->UpdatePassRoad(pane.panel_pos, -1, AMSPassRoadSTEP::AMS_ROAD_STEP_NONE);
+            if (m_extruder)
+                m_extruder->OnAmsLoading(false, 0);
             return;
         }
         AMSRoadShowMode road_mode = AMSRoadShowMode::AMS_ROAD_MODE_SINGLE;
