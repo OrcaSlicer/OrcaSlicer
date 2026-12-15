@@ -283,8 +283,8 @@
 		"50"
 	],
 	"filament_minimal_purge_on_wipe_tower": [
-		"5",
-		"5"
+		"15",
+		"15"
 	],
 	"filament_multitool_ramming_flow": [
 		"4",

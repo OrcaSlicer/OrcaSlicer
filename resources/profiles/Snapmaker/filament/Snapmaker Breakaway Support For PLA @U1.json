@@ -44,14 +44,14 @@
 	],
 	"filament_flow_ratio": [
 		"1",
-		"1"
+		"0.95"
 	],
 	"filament_loading_speed": [
 		"28"
 	],
 	"filament_minimal_purge_on_wipe_tower": [
-		"20",
-		"20"
+		"15",
+		"15"
 	],
 	"filament_multitool_ramming": [
 		"1",
@@ -119,5 +119,11 @@
 	"fan_max_speed": [
 		"100",
 		"100"
+	],
+	"supertack_plate_temp": [
+		"45"
+	],
+	"supertack_plate_temp_initial_layer": [
+		"45"
 	]
 }
