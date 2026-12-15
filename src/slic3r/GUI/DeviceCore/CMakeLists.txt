@@ -5,6 +5,8 @@
 
 list(APPEND SLIC3R_GUI_SOURCES
     GUI/DeviceCore/DevAgentOrder.h
+    GUI/DeviceCore/DevSyncCompat.h
+    GUI/DeviceCore/DevSyncSwitch.h
     GUI/DeviceCore/DevBed.cpp
     GUI/DeviceCore/DevBed.h
     GUI/DeviceCore/DevConfig.h
@@ -33,6 +35,7 @@ list(APPEND SLIC3R_GUI_SOURCES
     GUI/DeviceCore/DevFilaSwitch.cpp
     GUI/DeviceCore/DevFirmware.h
     GUI/DeviceCore/DevFirmware.cpp
+    GUI/DeviceCore/DevPresetHost.h
     GUI/DeviceCore/DevPrintOptions.h
     GUI/DeviceCore/DevPrintOptions.cpp
     GUI/DeviceCore/DevPrintTaskInfo.h

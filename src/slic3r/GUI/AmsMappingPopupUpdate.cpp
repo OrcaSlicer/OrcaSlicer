@@ -322,7 +322,7 @@ void AmsMapingPopup::update_mapping_items(MachineObject* obj, const std::vector<
 
     const auto& ams_list = obj->GetFilaSystem()->GetAmsList();
     const auto tray_map = obj->GetFilaSystem()->GetTrayIndexMap();
-    const bool generic = !wxGetApp().preset_bundle || !wxGetApp().preset_bundle->is_bbl_vendor();
+    const bool generic = !obj->is_bbl_agent_printer();
     // An OPCP printer offers each lane only for the tools it reaches.
     for (auto ams_iter = ams_list.begin(); ams_iter != ams_list.end(); ams_iter++) {
         const auto& extruder_set = ams_iter->second->GetBindedExtruderSet();

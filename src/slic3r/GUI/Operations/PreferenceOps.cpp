@@ -2,6 +2,7 @@
 
 #include "Outcome.hpp"
 
+#include "slic3r/GUI/DeviceCore/DevManager.h"
 #include "slic3r/GUI/Event.hpp"
 #include "slic3r/GUI/GCodeViewer.hpp"
 #include "slic3r/GUI/GLCanvas3D.hpp"
@@ -122,6 +123,9 @@ private:
 #ifdef SLIC3R_CAD
 bool cad_feature_on() { return wxGetApp().is_enable_cad_feature(); }
 #endif
+
+// The discovery switches apply only while every printer agent discovers.
+bool printer_agents_on() { return wxGetApp().app_config->get_bool("use_printer_agents"); }
 
 #ifdef _WIN32
 // The Microsoft Store package declares its file associations in its manifest, so the dialog shows a link to Windows'
@@ -558,6 +562,7 @@ std::vector<Preference> build_table()
     // Stored as the ids of the agents that do not search, joined by ';'; nothing stored: every agent searches.
     discovery.fallback = "";
     discovery.own_row  = true; // one checkbox per printer agent that searches the network
+    discovery.shown    = printer_agents_on;
 
     //// DEVELOPER > Settings
     t.section(kDeveloper, L("Settings"));
@@ -875,6 +880,9 @@ void apply_preference(const std::string& key)
     } else if (key == "show_unsupported_presets" || key == "group_filament_presets") {
         app.plater()->sidebar().update_presets(Preset::TYPE_FILAMENT);
     } else if (key == "use_printer_agents") {
+        if (DeviceManager* dev = app.getDeviceManager())
+            dev->on_printer_agents_setting_changed();
+        app.refresh_discovery_agents();
         // Rebuild the Device tab so the native/web-UI choice reflects the new flag
         // immediately, instead of only on the next printer-preset change or restart.
         if (app.plater())

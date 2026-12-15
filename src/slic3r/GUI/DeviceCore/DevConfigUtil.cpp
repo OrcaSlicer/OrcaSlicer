@@ -122,7 +122,7 @@ std::string DevPrinterConfigUtil::resolve_printer_model_id(const std::string& re
     return it != s_installed_printer_model_aliases.end() ? it->second : std::string();
 }
 
-bool DevPrinterConfigUtil::is_printer_model_compatible(const std::string& source_model, MachineObject& machine)
+bool DevPrinterConfigUtil::is_printer_model_compatible(const std::string& source_model, const MachineObject& machine)
 {
     // Both sides are canonical before equality or compatible-machine lookup. An alias, model
     // name or legacy agent name must compare like the installed model id it denotes.

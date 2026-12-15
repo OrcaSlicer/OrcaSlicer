@@ -261,6 +261,9 @@ public:
     // advertised, not from a preset or a manual entry. Saved types load unverified.
     bool printer_model_advertised = false;
     bool has_advertised_printer_model() const { return printer_model_advertised && !printer_type.empty(); }
+    // The model id the printer itself last reported, as reported, whether or not an installed vendor knows it (when
+    // none does, printer_type stays empty); empty when it reported none. A sync can offer to install its vendor.
+    std::string reported_printer_model;
 
     // id of the IPrinterAgent that was used to discover or bind this device (IPrinterAgent::get_agent_info().id,
     // e.g. "bbl"), stamped at creation time — not derived from get_agent(), since m_agent is a single
@@ -1053,6 +1056,12 @@ public:
     // holds now: the entry's tool, diameter and flow. An entry that names no nozzle fits any flow, and
     // a nozzle that reports none takes an entry of any (OPCP 05, Calibration).
     [[nodiscard]] bool pa_entry_fits_tool(const PACalibResult& entry, int extruder_id) const;
+    // Whether this printer speaks Bambu's protocol and layout (AMS ids, external slots, nozzles,
+    // camera). With printer agents on, its own agent decides; otherwise, or while its agent is
+    // unknown, the printer preset's vendor does, as it always has.
+    bool is_bbl_agent_printer() const;
+    // Whether is_bbl_agent_printer() answers from this printer's own agent, not the preset.
+    bool knows_own_agent() const;
     // ams controls
     //int command_ams_switch(int tray_index, int old_temp = 210, int new_temp = 210);
     int command_ams_change_filament(bool load, std::string ams_id, std::string slot_id, int old_temp = 210, int new_temp = 210, std::optional<int> extruder_id = std::nullopt);
@@ -1167,7 +1176,7 @@ public:
     bool is_camera_busy_off();
 
     std::vector<std::string> get_resolution_supported();
-    std::vector<std::string> get_compatible_machine();
+    std::vector<std::string> get_compatible_machine() const;
 
     /* Msg for display MsgFn */
     typedef std::function<void(std::string topic, std::string payload)> MsgFn;
@@ -1311,6 +1320,11 @@ private:
 // user asked for, with the printer's `reason` when it gave one (OPCP 03, Reply fields). Empty for a
 // command whose refusal is told elsewhere or needs no notice, such as one the client sends by itself.
 wxString opcp_refusal_notice(const std::string& command, const std::string& reason);
+
+// obj->is_bbl_agent_printer(), or the printer preset's vendor when there is no printer.
+bool is_bbl_agent_printer(const MachineObject* obj);
+// is_bbl_agent_printer() of the printer the Device page shows.
+bool is_bbl_agent_selected_printer();
 
 // change the opacity
 void change_the_opacity(wxColour& colour);
