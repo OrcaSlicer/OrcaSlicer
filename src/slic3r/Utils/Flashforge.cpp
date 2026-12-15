@@ -259,6 +259,20 @@ Flashforge::Flashforge(DynamicPrintConfig *config)
     m_host          = safe_config_string(config, "print_host");
     m_serial_number = safe_config_string(config, "flashforge_serial_number");
     m_check_code    = safe_config_string(config, "printhost_apikey");
+    m_printer_model = safe_config_string(config, "printer_model");
+}
+
+// Only the older Adventurer/Finder firmware needs the .gx (xgcode) wrapper to show progress and a thumbnail.
+// The Adventurer 5M / 5M Pro / AD5X firmware stores and prints plain .gcode and .3mf (M27 reports progress for
+// them), and only that firmware family offers the port 8898 local API.
+bool Flashforge::wants_gx_wrap() const
+{
+    if (uses_local_api())
+        return false;
+    const std::string model = boost::algorithm::to_lower_copy(m_printer_model);
+    if (model.find("5m") != std::string::npos || model.find("ad5x") != std::string::npos)
+        return false;
+    return true;
 }
 
 const char *Flashforge::get_name() const { return "Flashforge"; }
@@ -437,8 +451,8 @@ bool Flashforge::upload(PrintHostUpload upload_data, ProgressFn progress_fn, Err
             return false;
         }
 
-        // Wrap plain G-code as .gx so firmware can track progress / show thumbnail.
-        if (!is_flashforge_gx_payload(file_bytes) && !upload_data.use_3mf) {
+        // Wrap plain G-code as .gx so older firmware can track progress / show thumbnail.
+        if (!is_flashforge_gx_payload(file_bytes) && !upload_data.use_3mf && wants_gx_wrap()) {
             auto gx = build_flashforge_gx(file_bytes);
             if (!gx.empty()) {
                 file_bytes.assign(reinterpret_cast<const char *>(gx.data()), gx.size());
@@ -700,7 +714,7 @@ bool Flashforge::upload_local_api(PrintHostUpload upload_data, ProgressFn progre
         }
     };
 
-    if (!upload_data.use_3mf) {
+    if (!upload_data.use_3mf && wants_gx_wrap()) {
         try {
             std::string bytes = read_file_bytes(upload_data.source_path);
             if (!is_flashforge_gx_payload(bytes)) {

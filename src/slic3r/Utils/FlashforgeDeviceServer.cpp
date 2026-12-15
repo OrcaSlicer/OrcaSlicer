@@ -408,6 +408,11 @@ json parse_progress(const std::string &raw)
     out["BytesPrinted"] = printed;
     out["BytesTotal"] = total;
     out["PercentageCompleted"] = percentage;
+    // Adventurer 5M / 5M Pro also report "Layer: <current>/<total>".
+    if (std::regex_search(raw, m, std::regex(R"(Layer:\s*(\d+)\s*/\s*(\d+))")) && m.size() > 2) {
+        out["Layer"]      = std::stoi(m[1]);
+        out["LayerTotal"] = std::stoi(m[2]);
+    }
     return out;
 }
 

@@ -502,8 +502,10 @@
     el("job-active").classList.toggle("hidden", !active);
     el("job-idle").classList.toggle("hidden", active);
     if (active) {
-      el("job-status").textContent = label;
-      const pct = Math.max(0, Math.min(100, Number(progress.PercentageCompleted || 0)));
+      const layer = Number(progress.Layer || 0);
+      const layerTotal = Number(progress.LayerTotal || 0);
+      el("job-status").textContent = layerTotal > 0 ? `${label} · Layer ${layer}/${layerTotal}` : label;
+      const pct =Math.max(0, Math.min(100, Number(progress.PercentageCompleted || 0)));
       el("progress-value").textContent = fmtPct(pct);
       const fill = el("progress-bar");
       // Keep a visible stub at 0–2 % so the bar never looks empty mid-job.

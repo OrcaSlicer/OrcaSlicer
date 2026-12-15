@@ -60,10 +60,12 @@ private:
     std::string make_http_url(const std::string &path) const;
     std::string extract_host_name() const;
     bool        uses_local_api() const { return !m_serial_number.empty() && !m_check_code.empty(); }
+    bool        wants_gx_wrap() const;
 
     std::string m_host;
     std::string m_serial_number;
     std::string m_check_code;
+    std::string m_printer_model;
     std::string m_console_port{"8899"};
 
     // Legacy TCP console control (Adventurer / Finder family on port 8899).
