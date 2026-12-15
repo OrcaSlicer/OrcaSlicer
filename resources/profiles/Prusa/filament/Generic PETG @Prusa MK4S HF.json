@@ -1,0 +1,38 @@
+{
+	"type": "filament",
+	"name": "Generic PETG @Prusa MK4S HF",
+	"renamed_from": "Prusa Generic PETG @MK4S HF0.4;Prusa Generic PETG MK4S HF0.4;Generic PETG @Prusa MK4S HF0.4;Generic PETG @Prusa MK4S HF0.5;Prusa Generic PETG @MK4S HF0.5;Prusa Generic PETG MK4S HF0.5",
+	"inherits": "Generic PETG @Prusa MK4S",
+	"from": "system",
+	"setting_id": "JSqFUWkes1rin18k",
+	"filament_id": "OFYPdQJh",
+	"instantiation": "true",
+	"include": [
+		"fdm_filament_template_nextruder_pet_hf"
+	],
+	"compatible_printers": [
+		"Prusa MK4S HF0.4 nozzle",
+		"Prusa MK4S MMU3 HF0.4 nozzle",
+		"Prusa MK4S HF0.5 nozzle"
+	],
+	"filament_max_volumetric_speed": [
+		"21",
+		"24"
+	],
+	"filament_start_gcode": [
+		"M142 S36 ; set heatbreak target temp"
+	],
+	"nozzle_temperature": "250",
+	"nozzle_temperature_initial_layer": "250",
+	"enable_pressure_advance": [
+		"1"
+	],
+	"filament_nozzle_variant": [
+		"0.4",
+		"0.5"
+	],
+	"pressure_advance": [
+		"0.047",
+		"0.042"
+	]
+}

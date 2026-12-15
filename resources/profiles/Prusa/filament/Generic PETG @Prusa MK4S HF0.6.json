@@ -2,7 +2,7 @@
 	"type": "filament",
 	"name": "Generic PETG @Prusa MK4S HF0.6",
 	"renamed_from": "Prusa Generic PETG @MK4S HF0.6;Prusa Generic PETG MK4S HF0.6",
-	"inherits": "Generic PETG @Prusa MK4S HF0.4",
+	"inherits": "Generic PETG @Prusa MK4S HF",
 	"from": "system",
 	"setting_id": "d7ocKzA4YSAit63Z",
 	"filament_id": "OFYPdQJh",
@@ -15,5 +15,21 @@
 		"27"
 	],
 	"overhang_fan_speed": "45",
-	"slow_down_layer_time": "10"
+	"slow_down_layer_time": "10",
+	"pressure_advance": [
+		"0.17",
+		"0.09",
+		"0.047",
+		"0.042",
+		"0.033",
+		"0.021"
+	],
+	"filament_nozzle_variant": [
+		"0.25",
+		"0.3",
+		"0.4",
+		"0.5",
+		"0.6",
+		"0.8"
+	]
 }

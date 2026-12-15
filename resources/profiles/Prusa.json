@@ -1,6 +1,6 @@
 {
 	"name": "Prusa",
-	"version": "02.04.00.27",
+	"version": "02.04.00.28",
 	"force_update": "0",
 	"description": "Prusa configurations",
 	"machine_model_list": [
@@ -1677,18 +1677,6 @@
 			"sub_path": "filament/Generic ABS @Prusa MK3.5.json"
 		},
 		{
-			"name": "Generic ABS @Prusa MK3.5 0.25",
-			"sub_path": "filament/Generic ABS @Prusa MK3.5 0.25.json"
-		},
-		{
-			"name": "Generic ABS @Prusa MK3.5 0.6",
-			"sub_path": "filament/Generic ABS @Prusa MK3.5 0.6.json"
-		},
-		{
-			"name": "Generic ABS @Prusa MK3.5 0.8",
-			"sub_path": "filament/Generic ABS @Prusa MK3.5 0.8.json"
-		},
-		{
 			"name": "Generic ABS @Prusa MK4S",
 			"sub_path": "filament/Generic ABS @Prusa MK4S.json"
 		},
@@ -1701,14 +1689,6 @@
 			"sub_path": "filament/Generic ABS HF @Prusa MK3.5.json"
 		},
 		{
-			"name": "Generic ABS HF @Prusa MK3.5 0.6",
-			"sub_path": "filament/Generic ABS HF @Prusa MK3.5 0.6.json"
-		},
-		{
-			"name": "Generic ABS HF @Prusa MK3.5 0.8",
-			"sub_path": "filament/Generic ABS HF @Prusa MK3.5 0.8.json"
-		},
-		{
 			"name": "Generic ASA @Prusa",
 			"sub_path": "filament/Generic ASA @Prusa.json"
 		},
@@ -1717,32 +1697,8 @@
 			"sub_path": "filament/Generic ASA @Prusa MINIIS.json"
 		},
 		{
-			"name": "Generic ASA @Prusa MINIIS 0.25",
-			"sub_path": "filament/Generic ASA @Prusa MINIIS 0.25.json"
-		},
-		{
-			"name": "Generic ASA @Prusa MINIIS 0.6",
-			"sub_path": "filament/Generic ASA @Prusa MINIIS 0.6.json"
-		},
-		{
-			"name": "Generic ASA @Prusa MINIIS 0.8",
-			"sub_path": "filament/Generic ASA @Prusa MINIIS 0.8.json"
-		},
-		{
 			"name": "Generic ASA @Prusa MK3.5",
 			"sub_path": "filament/Generic ASA @Prusa MK3.5.json"
-		},
-		{
-			"name": "Generic ASA @Prusa MK3.5 0.25",
-			"sub_path": "filament/Generic ASA @Prusa MK3.5 0.25.json"
-		},
-		{
-			"name": "Generic ASA @Prusa MK3.5 0.6",
-			"sub_path": "filament/Generic ASA @Prusa MK3.5 0.6.json"
-		},
-		{
-			"name": "Generic ASA @Prusa MK3.5 0.8",
-			"sub_path": "filament/Generic ASA @Prusa MK3.5 0.8.json"
 		},
 		{
 			"name": "Generic ASA @Prusa MK4",
@@ -1755,14 +1711,6 @@
 		{
 			"name": "Generic ASA HF @Prusa MK3.5",
 			"sub_path": "filament/Generic ASA HF @Prusa MK3.5.json"
-		},
-		{
-			"name": "Generic ASA HF @Prusa MK3.5 0.6",
-			"sub_path": "filament/Generic ASA HF @Prusa MK3.5 0.6.json"
-		},
-		{
-			"name": "Generic ASA HF @Prusa MK3.5 0.8",
-			"sub_path": "filament/Generic ASA HF @Prusa MK3.5 0.8.json"
 		},
 		{
 			"name": "Generic ASA HF @Prusa base",
@@ -1797,36 +1745,12 @@
 			"sub_path": "filament/Generic PA @Prusa MK3.5.json"
 		},
 		{
-			"name": "Generic PA @Prusa MK3.5 0.25",
-			"sub_path": "filament/Generic PA @Prusa MK3.5 0.25.json"
-		},
-		{
-			"name": "Generic PA @Prusa MK3.5 0.6",
-			"sub_path": "filament/Generic PA @Prusa MK3.5 0.6.json"
-		},
-		{
-			"name": "Generic PA @Prusa MK3.5 0.8",
-			"sub_path": "filament/Generic PA @Prusa MK3.5 0.8.json"
-		},
-		{
 			"name": "Generic PA @Prusa base",
 			"sub_path": "filament/Generic PA @Prusa base.json"
 		},
 		{
 			"name": "Generic PA-CF @Prusa MK3.5",
 			"sub_path": "filament/Generic PA-CF @Prusa MK3.5.json"
-		},
-		{
-			"name": "Generic PA-CF @Prusa MK3.5 0.25",
-			"sub_path": "filament/Generic PA-CF @Prusa MK3.5 0.25.json"
-		},
-		{
-			"name": "Generic PA-CF @Prusa MK3.5 0.6",
-			"sub_path": "filament/Generic PA-CF @Prusa MK3.5 0.6.json"
-		},
-		{
-			"name": "Generic PA-CF @Prusa MK3.5 0.8",
-			"sub_path": "filament/Generic PA-CF @Prusa MK3.5 0.8.json"
 		},
 		{
 			"name": "Generic PA-CF @Prusa base",
@@ -1857,44 +1781,12 @@
 			"sub_path": "filament/Generic PC @Prusa MINIIS.json"
 		},
 		{
-			"name": "Generic PC @Prusa MINIIS 0.25",
-			"sub_path": "filament/Generic PC @Prusa MINIIS 0.25.json"
-		},
-		{
-			"name": "Generic PC @Prusa MINIIS 0.6",
-			"sub_path": "filament/Generic PC @Prusa MINIIS 0.6.json"
-		},
-		{
-			"name": "Generic PC @Prusa MINIIS 0.8",
-			"sub_path": "filament/Generic PC @Prusa MINIIS 0.8.json"
-		},
-		{
 			"name": "Generic PC @Prusa MK3.5",
 			"sub_path": "filament/Generic PC @Prusa MK3.5.json"
 		},
 		{
-			"name": "Generic PC @Prusa MK3.5 0.25",
-			"sub_path": "filament/Generic PC @Prusa MK3.5 0.25.json"
-		},
-		{
-			"name": "Generic PC @Prusa MK3.5 0.6",
-			"sub_path": "filament/Generic PC @Prusa MK3.5 0.6.json"
-		},
-		{
-			"name": "Generic PC @Prusa MK3.5 0.8",
-			"sub_path": "filament/Generic PC @Prusa MK3.5 0.8.json"
-		},
-		{
 			"name": "Generic PC HF @Prusa MK3.5",
 			"sub_path": "filament/Generic PC HF @Prusa MK3.5.json"
-		},
-		{
-			"name": "Generic PC HF @Prusa MK3.5 0.6",
-			"sub_path": "filament/Generic PC HF @Prusa MK3.5 0.6.json"
-		},
-		{
-			"name": "Generic PC HF @Prusa MK3.5 0.8",
-			"sub_path": "filament/Generic PC HF @Prusa MK3.5 0.8.json"
 		},
 		{
 			"name": "Generic PC HF @Prusa base",
@@ -1943,10 +1835,6 @@
 		{
 			"name": "Generic PETG @Prusa MK3.5",
 			"sub_path": "filament/Generic PETG @Prusa MK3.5.json"
-		},
-		{
-			"name": "Generic PETG @Prusa MK3.5 0.25",
-			"sub_path": "filament/Generic PETG @Prusa MK3.5 0.25.json"
 		},
 		{
 			"name": "Generic PETG @Prusa MK3.5 0.6",
@@ -2005,10 +1893,6 @@
 			"sub_path": "filament/Generic PLA @Prusa MK3.5.json"
 		},
 		{
-			"name": "Generic PLA @Prusa MK3.5 0.25",
-			"sub_path": "filament/Generic PLA @Prusa MK3.5 0.25.json"
-		},
-		{
 			"name": "Generic PLA @Prusa MK3.5 0.6",
 			"sub_path": "filament/Generic PLA @Prusa MK3.5 0.6.json"
 		},
@@ -2039,10 +1923,6 @@
 		{
 			"name": "Generic PLA-CF @Prusa MK3.5",
 			"sub_path": "filament/Generic PLA-CF @Prusa MK3.5.json"
-		},
-		{
-			"name": "Generic PLA-CF @Prusa MK3.5 0.25",
-			"sub_path": "filament/Generic PLA-CF @Prusa MK3.5 0.25.json"
 		},
 		{
 			"name": "Generic PLA-CF @Prusa MK3.5 0.6",
@@ -2105,32 +1985,12 @@
 			"sub_path": "filament/Generic PVA @Prusa MK3.5.json"
 		},
 		{
-			"name": "Generic PVA @Prusa MK3.5 0.25",
-			"sub_path": "filament/Generic PVA @Prusa MK3.5 0.25.json"
-		},
-		{
-			"name": "Generic PVA @Prusa MK3.5 0.6",
-			"sub_path": "filament/Generic PVA @Prusa MK3.5 0.6.json"
-		},
-		{
-			"name": "Generic PVA @Prusa MK3.5 0.8",
-			"sub_path": "filament/Generic PVA @Prusa MK3.5 0.8.json"
-		},
-		{
 			"name": "Generic PVA @Prusa base",
 			"sub_path": "filament/Generic PVA @Prusa base.json"
 		},
 		{
 			"name": "Generic PVA HF @Prusa MK3.5",
 			"sub_path": "filament/Generic PVA HF @Prusa MK3.5.json"
-		},
-		{
-			"name": "Generic PVA HF @Prusa MK3.5 0.6",
-			"sub_path": "filament/Generic PVA HF @Prusa MK3.5 0.6.json"
-		},
-		{
-			"name": "Generic PVA HF @Prusa MK3.5 0.8",
-			"sub_path": "filament/Generic PVA HF @Prusa MK3.5 0.8.json"
 		},
 		{
 			"name": "Prusament PVB @CORE One",
@@ -2177,12 +2037,8 @@
 			"sub_path": "filament/Generic ASA @Prusa CORE One 0.8.json"
 		},
 		{
-			"name": "Generic ASA @Prusa CORE One HF 0.4",
-			"sub_path": "filament/Generic ASA @Prusa CORE One HF 0.4.json"
-		},
-		{
-			"name": "Generic ASA @Prusa CORE One HF 0.5",
-			"sub_path": "filament/Generic ASA @Prusa CORE One HF 0.5.json"
+			"name": "Generic ASA @Prusa CORE One HF",
+			"sub_path": "filament/Generic ASA @Prusa CORE One HF.json"
 		},
 		{
 			"name": "Generic ASA @Prusa CORE One HF 0.6",
@@ -2201,8 +2057,8 @@
 			"sub_path": "filament/Generic PLA Silk @Prusa CORE One 0.8.json"
 		},
 		{
-			"name": "Generic ABS @Prusa MK4S HF0.4",
-			"sub_path": "filament/Generic ABS @Prusa MK4S HF0.4.json"
+			"name": "Generic ABS @Prusa MK4S HF",
+			"sub_path": "filament/Generic ABS @Prusa MK4S HF.json"
 		},
 		{
 			"name": "Generic ABS @Prusa",
@@ -2221,18 +2077,6 @@
 			"sub_path": "filament/Generic ABS @Prusa MINIIS.json"
 		},
 		{
-			"name": "Generic ABS @Prusa MINIIS 0.25",
-			"sub_path": "filament/Generic ABS @Prusa MINIIS 0.25.json"
-		},
-		{
-			"name": "Generic ABS @Prusa MINIIS 0.6",
-			"sub_path": "filament/Generic ABS @Prusa MINIIS 0.6.json"
-		},
-		{
-			"name": "Generic ABS @Prusa MINIIS 0.8",
-			"sub_path": "filament/Generic ABS @Prusa MINIIS 0.8.json"
-		},
-		{
 			"name": "Generic ABS @Prusa MK4",
 			"sub_path": "filament/Generic ABS @Prusa MK4.json"
 		},
@@ -2243,14 +2087,6 @@
 		{
 			"name": "Generic ABS HF @Prusa MINIIS",
 			"sub_path": "filament/Generic ABS HF @Prusa MINIIS.json"
-		},
-		{
-			"name": "Generic ABS HF @Prusa MINIIS 0.6",
-			"sub_path": "filament/Generic ABS HF @Prusa MINIIS 0.6.json"
-		},
-		{
-			"name": "Generic ABS HF @Prusa MINIIS 0.8",
-			"sub_path": "filament/Generic ABS HF @Prusa MINIIS 0.8.json"
 		},
 		{
 			"name": "Generic ASA @Prusa MK4 MMU3",
@@ -2265,20 +2101,12 @@
 			"sub_path": "filament/Generic ASA @Prusa MK4S 0.8.json"
 		},
 		{
-			"name": "Generic ASA @Prusa MK4S HF0.4",
-			"sub_path": "filament/Generic ASA @Prusa MK4S HF0.4.json"
+			"name": "Generic ASA @Prusa MK4S HF",
+			"sub_path": "filament/Generic ASA @Prusa MK4S HF.json"
 		},
 		{
 			"name": "Generic ASA HF @Prusa MINIIS",
 			"sub_path": "filament/Generic ASA HF @Prusa MINIIS.json"
-		},
-		{
-			"name": "Generic ASA HF @Prusa MINIIS 0.6",
-			"sub_path": "filament/Generic ASA HF @Prusa MINIIS 0.6.json"
-		},
-		{
-			"name": "Generic ASA HF @Prusa MINIIS 0.8",
-			"sub_path": "filament/Generic ASA HF @Prusa MINIIS 0.8.json"
 		},
 		{
 			"name": "Prusament ASA @CORE One 0.6",
@@ -2289,12 +2117,8 @@
 			"sub_path": "filament/Prusament ASA @CORE One 0.8.json"
 		},
 		{
-			"name": "Prusament ASA @CORE One HF 0.4",
-			"sub_path": "filament/Prusament ASA @CORE One HF 0.4.json"
-		},
-		{
-			"name": "Prusament ASA @CORE One HF 0.5",
-			"sub_path": "filament/Prusament ASA @CORE One HF 0.5.json"
+			"name": "Prusament ASA @CORE One HF",
+			"sub_path": "filament/Prusament ASA @CORE One HF.json"
 		},
 		{
 			"name": "Prusament ASA @CORE One HF 0.6",
@@ -2341,36 +2165,12 @@
 			"sub_path": "filament/Generic PA @Prusa MINIIS.json"
 		},
 		{
-			"name": "Generic PA @Prusa MINIIS 0.25",
-			"sub_path": "filament/Generic PA @Prusa MINIIS 0.25.json"
-		},
-		{
-			"name": "Generic PA @Prusa MINIIS 0.6",
-			"sub_path": "filament/Generic PA @Prusa MINIIS 0.6.json"
-		},
-		{
-			"name": "Generic PA @Prusa MINIIS 0.8",
-			"sub_path": "filament/Generic PA @Prusa MINIIS 0.8.json"
-		},
-		{
 			"name": "Generic PA-CF @Prusa",
 			"sub_path": "filament/Generic PA-CF @Prusa.json"
 		},
 		{
 			"name": "Generic PA-CF @Prusa MINIIS",
 			"sub_path": "filament/Generic PA-CF @Prusa MINIIS.json"
-		},
-		{
-			"name": "Generic PA-CF @Prusa MINIIS 0.25",
-			"sub_path": "filament/Generic PA-CF @Prusa MINIIS 0.25.json"
-		},
-		{
-			"name": "Generic PA-CF @Prusa MINIIS 0.6",
-			"sub_path": "filament/Generic PA-CF @Prusa MINIIS 0.6.json"
-		},
-		{
-			"name": "Generic PA-CF @Prusa MINIIS 0.8",
-			"sub_path": "filament/Generic PA-CF @Prusa MINIIS 0.8.json"
 		},
 		{
 			"name": "Prusament PA11 Carbon Fiber @CORE One 0.6",
@@ -2381,40 +2181,12 @@
 			"sub_path": "filament/Prusament PA11 Carbon Fiber @CORE One 0.8.json"
 		},
 		{
-			"name": "Prusament PA11 Carbon Fiber @MK4S 0.6",
-			"sub_path": "filament/Prusament PA11 Carbon Fiber @MK4S 0.6.json"
-		},
-		{
-			"name": "Prusament PA11 Carbon Fiber @MK4S 0.8",
-			"sub_path": "filament/Prusament PA11 Carbon Fiber @MK4S 0.8.json"
-		},
-		{
-			"name": "Prusament PA11 Carbon Fiber @MK4S HF0.4",
-			"sub_path": "filament/Prusament PA11 Carbon Fiber @MK4S HF0.4.json"
-		},
-		{
-			"name": "Prusament PA11 Carbon Fiber @MK4S HF0.5",
-			"sub_path": "filament/Prusament PA11 Carbon Fiber @MK4S HF0.5.json"
-		},
-		{
-			"name": "Prusament PA11 Carbon Fiber @MK4S HF0.6",
-			"sub_path": "filament/Prusament PA11 Carbon Fiber @MK4S HF0.6.json"
-		},
-		{
-			"name": "Prusament PA11 Carbon Fiber @MK4S HF0.8",
-			"sub_path": "filament/Prusament PA11 Carbon Fiber @MK4S HF0.8.json"
+			"name": "Prusament PA11 Carbon Fiber @MK4S HF",
+			"sub_path": "filament/Prusament PA11 Carbon Fiber @MK4S HF.json"
 		},
 		{
 			"name": "Generic PC HF @Prusa MINIIS",
 			"sub_path": "filament/Generic PC HF @Prusa MINIIS.json"
-		},
-		{
-			"name": "Generic PC HF @Prusa MINIIS 0.6",
-			"sub_path": "filament/Generic PC HF @Prusa MINIIS 0.6.json"
-		},
-		{
-			"name": "Generic PC HF @Prusa MINIIS 0.8",
-			"sub_path": "filament/Generic PC HF @Prusa MINIIS 0.8.json"
 		},
 		{
 			"name": "Prusament PC Blend @CORE One 0.6",
@@ -2425,16 +2197,8 @@
 			"sub_path": "filament/Prusament PC Blend @CORE One 0.8.json"
 		},
 		{
-			"name": "Prusament PC Blend @CORE One HF 0.4",
-			"sub_path": "filament/Prusament PC Blend @CORE One HF 0.4.json"
-		},
-		{
-			"name": "Prusament PC Blend @CORE One HF 0.5",
-			"sub_path": "filament/Prusament PC Blend @CORE One HF 0.5.json"
-		},
-		{
-			"name": "Prusament PC Blend @CORE One HF 0.6",
-			"sub_path": "filament/Prusament PC Blend @CORE One HF 0.6.json"
+			"name": "Prusament PC Blend @CORE One HF",
+			"sub_path": "filament/Prusament PC Blend @CORE One HF.json"
 		},
 		{
 			"name": "Prusament PC Blend @CORE One HF 0.8",
@@ -2509,8 +2273,8 @@
 			"sub_path": "filament/Generic PETG @Prusa MK4S 0.8.json"
 		},
 		{
-			"name": "Generic PETG @Prusa MK4S HF0.4",
-			"sub_path": "filament/Generic PETG @Prusa MK4S HF0.4.json"
+			"name": "Generic PETG @Prusa MK4S HF",
+			"sub_path": "filament/Generic PETG @Prusa MK4S HF.json"
 		},
 		{
 			"name": "Generic PETG @Prusa",
@@ -2527,10 +2291,6 @@
 		{
 			"name": "Generic PETG @Prusa MINIIS",
 			"sub_path": "filament/Generic PETG @Prusa MINIIS.json"
-		},
-		{
-			"name": "Generic PETG @Prusa MINIIS 0.25",
-			"sub_path": "filament/Generic PETG @Prusa MINIIS 0.25.json"
 		},
 		{
 			"name": "Generic PETG @Prusa MINIIS 0.6",
@@ -2649,10 +2409,6 @@
 			"sub_path": "filament/Generic PLA @Prusa MINIIS.json"
 		},
 		{
-			"name": "Generic PLA @Prusa MINIIS 0.25",
-			"sub_path": "filament/Generic PLA @Prusa MINIIS 0.25.json"
-		},
-		{
 			"name": "Generic PLA @Prusa MINIIS 0.6",
 			"sub_path": "filament/Generic PLA @Prusa MINIIS 0.6.json"
 		},
@@ -2687,10 +2443,6 @@
 		{
 			"name": "Generic PLA-CF @Prusa MINIIS",
 			"sub_path": "filament/Generic PLA-CF @Prusa MINIIS.json"
-		},
-		{
-			"name": "Generic PLA-CF @Prusa MINIIS 0.25",
-			"sub_path": "filament/Generic PLA-CF @Prusa MINIIS 0.25.json"
 		},
 		{
 			"name": "Generic PLA-CF @Prusa MINIIS 0.6",
@@ -2805,28 +2557,8 @@
 			"sub_path": "filament/Generic PVA @Prusa MINIIS.json"
 		},
 		{
-			"name": "Generic PVA @Prusa MINIIS 0.25",
-			"sub_path": "filament/Generic PVA @Prusa MINIIS 0.25.json"
-		},
-		{
-			"name": "Generic PVA @Prusa MINIIS 0.6",
-			"sub_path": "filament/Generic PVA @Prusa MINIIS 0.6.json"
-		},
-		{
-			"name": "Generic PVA @Prusa MINIIS 0.8",
-			"sub_path": "filament/Generic PVA @Prusa MINIIS 0.8.json"
-		},
-		{
 			"name": "Generic PVA HF @Prusa MINIIS",
 			"sub_path": "filament/Generic PVA HF @Prusa MINIIS.json"
-		},
-		{
-			"name": "Generic PVA HF @Prusa MINIIS 0.6",
-			"sub_path": "filament/Generic PVA HF @Prusa MINIIS 0.6.json"
-		},
-		{
-			"name": "Generic PVA HF @Prusa MINIIS 0.8",
-			"sub_path": "filament/Generic PVA HF @Prusa MINIIS 0.8.json"
 		},
 		{
 			"name": "Prusament PVB @CORE One 0.6",
@@ -2861,14 +2593,6 @@
 			"sub_path": "filament/Prusament PVB @MK4S HF0.8.json"
 		},
 		{
-			"name": "Generic TPU @Prusa MK4S 0.6",
-			"sub_path": "filament/Generic TPU @Prusa MK4S 0.6.json"
-		},
-		{
-			"name": "Generic TPU @Prusa MK4S 0.8",
-			"sub_path": "filament/Generic TPU @Prusa MK4S 0.8.json"
-		},
-		{
 			"name": "Generic TPU @Prusa",
 			"sub_path": "filament/Generic TPU @Prusa.json"
 		},
@@ -2889,14 +2613,6 @@
 			"sub_path": "filament/Generic TPU HF @Prusa MINIIS.json"
 		},
 		{
-			"name": "Generic ABS @Prusa MK4S HF0.5",
-			"sub_path": "filament/Generic ABS @Prusa MK4S HF0.5.json"
-		},
-		{
-			"name": "Generic ABS @Prusa MK4S HF0.6",
-			"sub_path": "filament/Generic ABS @Prusa MK4S HF0.6.json"
-		},
-		{
 			"name": "Generic ABS @Prusa MK4S HF0.8",
 			"sub_path": "filament/Generic ABS @Prusa MK4S HF0.8.json"
 		},
@@ -2909,16 +2625,8 @@
 			"sub_path": "filament/Generic ABS @Prusa CORE One 0.8.json"
 		},
 		{
-			"name": "Generic ABS @Prusa CORE One HF 0.4",
-			"sub_path": "filament/Generic ABS @Prusa CORE One HF 0.4.json"
-		},
-		{
-			"name": "Generic ABS @Prusa CORE One HF 0.5",
-			"sub_path": "filament/Generic ABS @Prusa CORE One HF 0.5.json"
-		},
-		{
-			"name": "Generic ABS @Prusa CORE One HF 0.6",
-			"sub_path": "filament/Generic ABS @Prusa CORE One HF 0.6.json"
+			"name": "Generic ABS @Prusa CORE One HF",
+			"sub_path": "filament/Generic ABS @Prusa CORE One HF.json"
 		},
 		{
 			"name": "Generic ABS @Prusa CORE One HF 0.8",
@@ -2929,20 +2637,12 @@
 			"sub_path": "filament/Generic ABS @Prusa MK4 MMU3.json"
 		},
 		{
-			"name": "Generic ASA @Prusa MK4S HF0.5",
-			"sub_path": "filament/Generic ASA @Prusa MK4S HF0.5.json"
-		},
-		{
 			"name": "Generic ASA @Prusa MK4S HF0.6",
 			"sub_path": "filament/Generic ASA @Prusa MK4S HF0.6.json"
 		},
 		{
 			"name": "Generic ASA @Prusa MK4S HF0.8",
 			"sub_path": "filament/Generic ASA @Prusa MK4S HF0.8.json"
-		},
-		{
-			"name": "Generic PETG @Prusa MK4S HF0.5",
-			"sub_path": "filament/Generic PETG @Prusa MK4S HF0.5.json"
 		},
 		{
 			"name": "Generic PETG @Prusa MK4S HF0.6",

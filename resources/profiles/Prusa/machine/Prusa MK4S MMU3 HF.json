@@ -8,5 +8,5 @@
 	"bed_model": "mk4_bed.stl",
 	"bed_texture": "mk4s.svg",
 	"hotend_model": "",
-	"default_materials": "Generic PLA @Prusa MK4S HF0.4;Generic PETG @Prusa MK4S HF0.4;Generic ASA @Prusa MK4S HF0.4"
+	"default_materials": "Generic PLA @Prusa MK4S HF0.4;Generic PETG @Prusa MK4S HF;Generic ASA @Prusa MK4S HF"
 }
