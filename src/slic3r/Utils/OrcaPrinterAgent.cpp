@@ -52,6 +52,7 @@
 #include <random>
 #include <set>
 #include <string>
+#include <system_error>
 #include <thread>
 #include <unordered_map>
 #include <utility>
@@ -1112,7 +1113,6 @@ int OrcaPrinterAgent::prepare_outgoing_request(const std::string& dev_id, const 
     if (envelope.is_discarded() || !envelope.is_object())
         return BAMBU_NETWORK_SUCCESS;
 
-    nlohmann::json* print = nullptr;
     for (const char* namespace_name : {"pushing", "info", "print", "system", "camera", "xcam", "upgrade", "event", "files"}) {
         const auto namespace_it = envelope.find(namespace_name);
         if (namespace_it == envelope.end() || !namespace_it->is_object())
@@ -1121,18 +1121,12 @@ int OrcaPrinterAgent::prepare_outgoing_request(const std::string& dev_id, const 
         if (command_it == namespace_it->end() || !command_it->is_string())
             continue;
         command = std::string(namespace_name) + "." + command_it->get<std::string>();
-        if (std::string(namespace_name) == "print")
-            print = &*namespace_it;
         break;
     }
 
     if (!supports_command(dev_id, command))
         return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
 
-    if (command == "print.ams_filament_setting" && print && print->contains("setting_id")) {
-        print->erase("setting_id");
-        prepared = envelope.dump();
-    }
     return BAMBU_NETWORK_SUCCESS;
 }
 
@@ -2099,6 +2093,8 @@ struct OrcaFileApiAnswer
     bool        transport_error = false;
     std::string body;
     std::string error;
+    std::string etag;         // response ETag, for If-Range and change detection
+    int         retry_after_s = 0; // response Retry-After in seconds, when it is a number
 };
 
 namespace {
@@ -2131,7 +2127,11 @@ void prepare_file_request(Http& http, const OrcaFileApiTarget& target, const std
 OrcaFileApiAnswer perform_file_request(Http& http)
 {
     OrcaFileApiAnswer answer;
-    http.on_complete([&answer](std::string body, unsigned status) {
+    // The callback runs once per header line with every header received so far, so only the last
+    // call's headers are kept and parsed.
+    std::string received_headers;
+    http.on_header_callback([&received_headers](std::string headers) { received_headers = std::move(headers); })
+        .on_complete([&answer](std::string body, unsigned status) {
             answer.status = status;
             answer.body   = std::move(body);
         })
@@ -2142,6 +2142,30 @@ OrcaFileApiAnswer perform_file_request(Http& http)
             answer.error           = std::move(error);
         })
         .perform_sync();
+
+    std::size_t line_start = 0;
+    while (line_start < received_headers.size()) {
+        std::size_t line_end = received_headers.find('\n', line_start);
+        if (line_end == std::string::npos)
+            line_end = received_headers.size();
+        const std::string line = received_headers.substr(line_start, line_end - line_start);
+        line_start             = line_end + 1;
+        const std::size_t colon = line.find(':');
+        if (colon == std::string::npos)
+            continue;
+        std::string name  = line.substr(0, colon);
+        std::string value = line.substr(colon + 1);
+        boost::trim(name);
+        boost::trim(value);
+        if (boost::iequals(name, "etag")) {
+            answer.etag = value;
+        } else if (boost::iequals(name, "retry-after")) {
+            // Only a delta-seconds value is used; an HTTP-date form leaves the default.
+            int        seconds = 0;
+            const auto parsed  = std::from_chars(value.data(), value.data() + value.size(), seconds);
+            answer.retry_after_s = parsed.ec == std::errc() && seconds > 0 ? seconds : 0;
+        }
+    }
     return answer;
 }
 
@@ -2195,21 +2219,34 @@ void log_file_request_failure(const char* request, const OrcaFileApiAnswer& answ
 }
 
 // What a failed upload request returns: a refusal the user can act on has a code of its own (OPCP 07,
-// Errors of the file API), anything else is a failed upload. A 409 refuses the upload only with the
-// code PRINTER_BUSY; its other use, a commit before the printer holds every byte, is no refusal.
+// Errors of the file API), anything else is a failed upload. A 409 refuses the upload with the code
+// PRINTER_BUSY when a job is loaded, and otherwise (like a 410) means the upload is stale.
 int upload_failure_code(const OrcaFileApiAnswer& answer)
 {
+    // The printer may name the cause in {"error":{"code","message"}}; log it, never the whole body,
+    // which could echo the request.
+    const nlohmann::json body = nlohmann::json::parse(answer.body, nullptr, false);
+    std::string          error_code;
+    if (body.is_object()) {
+        const auto error_it = body.find("error");
+        if (error_it != body.end() && error_it->is_object()) {
+            error_code = json_string(*error_it, "code");
+            BOOST_LOG_TRIVIAL(warning) << "OrcaPrinterAgent: upload refused http_status=" << answer.status
+                                       << " code=" << error_code << " message=" << json_string(*error_it, "message").substr(0, 256);
+        }
+    }
+
     switch (answer.status) {
     case 401: return ORCA_NETWORK_ERR_UPLOAD_ACCESS_CODE;
     case 413: return ORCA_NETWORK_ERR_UPLOAD_TOO_LARGE;
     case 507: return ORCA_NETWORK_ERR_UPLOAD_NO_ROOM;
-    case 409: {
-        const nlohmann::json body     = nlohmann::json::parse(answer.body, nullptr, false);
-        const auto           error_it = body.is_object() ? body.find("error") : body.end();
-        if (body.is_object() && error_it != body.end() && error_it->is_object() && json_string(*error_it, "code") == "PRINTER_BUSY")
-            return ORCA_NETWORK_ERR_UPLOAD_PRINTER_BUSY;
-        break;
-    }
+    case 409: return error_code == "PRINTER_BUSY" ? ORCA_NETWORK_ERR_UPLOAD_PRINTER_BUSY : ORCA_NETWORK_ERR_UPLOAD_CONFLICT;
+    case 410: return ORCA_NETWORK_ERR_UPLOAD_CONFLICT;
+    case 429: return ORCA_NETWORK_ERR_UPLOAD_RATE_LIMITED;
+    case 503: return ORCA_NETWORK_ERR_UPLOAD_TEMPORARILY_UNAVAILABLE;
+    case 400:
+    case 404:
+    case 416: return ORCA_NETWORK_ERR_UPLOAD_REJECTED;
     default: break;
     }
     return BAMBU_NETWORK_ERR_PRINT_SG_UPLOAD_FTP_FAILED;
@@ -2230,6 +2267,16 @@ std::string gcodes_query(const std::string& path) { return root_query(PrinterFil
 // limit.
 constexpr std::uint64_t READ_RANGE_BYTES     = 2ull << 20;
 constexpr long          READ_RANGE_TIMEOUT_S = 120;
+// A range read retries this many times when the failure looks transient (a lost connection or
+// HTTP 429/502/503/504), waiting Retry-After (capped) or a short backoff.
+constexpr int  READ_RANGE_RETRIES = 2;
+constexpr int  RETRY_MAX_WAIT_S   = 10;
+
+// How long a retry waits: the printer's Retry-After, capped, or one second without one.
+int retry_wait_seconds(const OrcaFileApiAnswer& answer)
+{
+    return answer.retry_after_s > 0 ? std::min(answer.retry_after_s, RETRY_MAX_WAIT_S) : 1;
+}
 
 // Reads `path_and_query` from the file API a range of `range_bytes` at a time and hands each range to
 // `chunk`, so a video of any size never sits whole in memory: a printer answers a range with 206 (OPCP
@@ -2238,17 +2285,49 @@ constexpr long          READ_RANGE_TIMEOUT_S = 120;
 int read_file_in_ranges(const OrcaFileApiTarget& target, const std::string& path_and_query, std::uint64_t size,
                         const PrinterFileChunkFn& chunk, std::uint64_t range_bytes)
 {
-    std::uint64_t offset = 0;
+    // The first answer's ETag identifies the file version: If-Range keeps a later range on that
+    // version, and a 206 carrying a different ETag means the file changed under us.
+    std::string   etag;
+    std::uint64_t offset       = 0;
+    int           retries_left = READ_RANGE_RETRIES;
     while (true) {
         const std::uint64_t     last   = size > 0 ? std::min(offset + range_bytes, size) - 1 : 0;
         const OrcaFileApiAnswer answer = request_file_api(target, false, path_and_query, {}, [&](Http& http) {
             if (size > 0)
                 http.set_range(std::to_string(offset) + "-" + std::to_string(last));
+            if (offset > 0 && !etag.empty())
+                http.header("If-Range", etag);
             http.timeout_max(READ_RANGE_TIMEOUT_S);
         });
-        if (answer.status == 200)
+        if (offset == 0 && etag.empty() && !answer.etag.empty())
+            etag = answer.etag;
+
+        // A 200 carries the whole file, which is in order only for the first range.
+        if (answer.status == 200) {
+            if (offset != 0) {
+                BOOST_LOG_TRIVIAL(warning) << "OrcaPrinterAgent: file read answered 200 at offset=" << offset
+                                           << "; dropping the out-of-order body";
+                return BAMBU_NETWORK_ERR_CONNECTION_TO_SERVER_FAILED;
+            }
             return chunk && !chunk(0, answer.body) ? BAMBU_NETWORK_ERR_CANCELED : BAMBU_NETWORK_SUCCESS;
+        }
+        if (answer.status == 206 && !etag.empty() && !answer.etag.empty() && answer.etag != etag) {
+            BOOST_LOG_TRIVIAL(warning) << "OrcaPrinterAgent: file changed during read at offset=" << offset << " (ETag "
+                                       << etag << " -> " << answer.etag << ")";
+            return BAMBU_NETWORK_ERR_CONNECTION_TO_SERVER_FAILED;
+        }
         if (answer.status != 206 || answer.body.empty()) {
+            const bool transient = answer.transport_error || answer.status == 429 || answer.status == 502 ||
+                                   answer.status == 503 || answer.status == 504;
+            // A 4xx other than 429 is not transient and is not retried.
+            if (transient && retries_left > 0) {
+                --retries_left;
+                const int wait_s = retry_wait_seconds(answer);
+                log_file_request_failure("file read", answer);
+                BOOST_LOG_TRIVIAL(warning) << "OrcaPrinterAgent: retrying file read at offset=" << offset << " in " << wait_s << " s";
+                std::this_thread::sleep_for(std::chrono::seconds(wait_s));
+                continue;
+            }
             log_file_request_failure("file read", answer);
             return BAMBU_NETWORK_ERR_CONNECTION_TO_SERVER_FAILED;
         }
@@ -2256,6 +2335,7 @@ int read_file_in_ranges(const OrcaFileApiTarget& target, const std::string& path
         if (chunk && !chunk(offset, answer.body))
             return BAMBU_NETWORK_ERR_CANCELED;
         offset += length;
+        retries_left = READ_RANGE_RETRIES; // a delivered range earns the next one its own budget
         if (offset >= size)
             return BAMBU_NETWORK_SUCCESS;
     }
@@ -2413,10 +2493,14 @@ int OrcaPrinterAgent::start_send_gcode_to_sdcard(PrintParams params,
     OrcaFileApiAnswer committed;
     for (int attempt = 1; attempt <= UPLOAD_COMMIT_ATTEMPTS; ++attempt) {
         committed = request_file_api(commit_target, true, commit_path, {});
-        if (!committed.transport_error || attempt == UPLOAD_COMMIT_ATTEMPTS)
+        const bool retryable = committed.transport_error || committed.status == 429 || committed.status == 503;
+        if (!retryable || attempt == UPLOAD_COMMIT_ATTEMPTS || (cancel_fn && cancel_fn()))
             break;
-        BOOST_LOG_TRIVIAL(warning) << "OrcaPrinterAgent: upload commit got no answer (" << committed.error << "); repeating it";
-        std::this_thread::sleep_for(std::chrono::seconds(1));
+        // Honour the printer's Retry-After, but never hold the job for long.
+        const int wait_s = retry_wait_seconds(committed);
+        BOOST_LOG_TRIVIAL(warning) << "OrcaPrinterAgent: upload commit got no answer or a retryable status (" << committed.status << " "
+                                   << committed.error << "); repeating it in " << wait_s << " s";
+        std::this_thread::sleep_for(std::chrono::seconds(wait_s));
     }
     // Only 201 says the file is in place under its name.
     if (committed.status != 201) {

@@ -1303,15 +1303,16 @@ int MachineObject::get_curr_stage_idx()
 bool MachineObject::is_in_calibration()
 {
     // gcode file: auto_cali_for_user.gcode or auto_cali_for_user_param
-    if (boost::contains(m_gcode_file, "auto_cali_for_user")
-        && stage_curr != 0) {
+    const bool calibration_gcode = boost::contains(m_gcode_file, "auto_cali_for_user");
+    // An OPCP printer's gcode_state is its only stage and stage_curr may be absent, so the
+    // calibration gcode alone names the run; parse_state_changed_event() owns its calibration_done.
+    if (is_opcp())
+        return calibration_gcode;
+    if (calibration_gcode && stage_curr != 0)
         return true;
-    } else {
-        // reset
-        if (stage_curr != 0) {
-            calibration_done = false;
-        }
-    }
+    // reset
+    if (stage_curr != 0)
+        calibration_done = false;
     return false;
 }
 
@@ -6131,8 +6132,8 @@ void MachineObject::parse_opcp_status(json& jj, bool key_field_only)
         update_printer_preset_name();
         update_filament_list();
     }
-    if (jj.contains("ams"))
-        DevFilaSystemParser::ParseOpcp(jj, this, m_fila_system.get(), key_field_only);
+    // The merged report holds the whole slot group, so a diff that omitted it still has the old one.
+    DevFilaSystemParser::ParseOpcp(jj, this, m_fila_system.get(), key_field_only);
     if (!key_field_only)
         parse_opcp_virtual_slots(jj);
     // Every tool has a spool holder even before the printer reports one.
@@ -6377,6 +6378,9 @@ void MachineObject::parse_opcp_print_reply(json& jj, const std::string& command,
                         result.cali_idx        = filament.value("cali_idx", -1);
                         result.setting_id      = opcp_string(filament, "setting_id");
                         result.extruder_id     = filament.value("extruder_id", 0);
+                        result.ams_id          = filament.value("ams_id", 0);
+                        result.slot_id         = filament.value("slot_id", 0);
+                        result.tray_id         = calibration_tray_id(result.ams_id, result.slot_id);
                         result.nozzle_diameter = filament.contains("nozzle_diameter") ? opcp_number(filament, "nozzle_diameter") : diameter;
                         result.k_value         = opcp_number(filament, "k_value");
                         result.n_coef          = opcp_number(filament, "n_coef");
@@ -6544,7 +6548,10 @@ void MachineObject::parse_opcp_virtual_slots(const json& jj)
     try {
         const auto vir_slot_it = jj.find("vir_slot");
         if (vir_slot_it == jj.end() || !vir_slot_it->is_array()) {
+            // No holder is reported now, so old spool-holder contents must not survive;
+            // ensure_external_virtual_tray_slots() recreates the empty holders afterwards.
             ams_support_virtual_tray = false;
+            vt_slot.clear();
             return;
         }
         std::set<std::size_t> reported;

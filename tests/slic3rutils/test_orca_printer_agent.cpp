@@ -737,7 +737,7 @@ TEST_CASE("OrcaPrinterAgent clears cached capabilities when a device is unbound"
     CHECK_FALSE(agent.supports_command("orca-forget", "print.ams_filament_setting"));
 }
 
-TEST_CASE("OrcaPrinterAgent removes setting_id from AMS metadata and gates the request", "[OrcaPrinterAgent]") {
+TEST_CASE("OrcaPrinterAgent keeps setting_id on AMS metadata and gates the request", "[OrcaPrinterAgent]") {
     Probe agent("/tmp");
     agent.deliver_to_sink("orca-ams-write", R"({
         "info": {
@@ -753,7 +753,7 @@ TEST_CASE("OrcaPrinterAgent removes setting_id from AMS metadata and gates the r
     CHECK(agent.prepare_outgoing_request("orca-ams-write", request, command, prepared) == BAMBU_NETWORK_SUCCESS);
     CHECK(command == "print.ams_filament_setting");
     const nlohmann::json parsed = nlohmann::json::parse(prepared);
-    CHECK_FALSE(parsed["print"].contains("setting_id"));
+    CHECK(parsed["print"]["setting_id"] == "preset-setting");
     CHECK(parsed["print"]["tray_info_idx"] == "GFL99");
 
     agent.deliver_to_sink("orca-ams-write", R"({
@@ -1229,7 +1229,14 @@ TEST_CASE("an upload the printer refuses names the cause the user can act on", "
     const auto [status, body, expected] = GENERATE(table<unsigned, std::string, int>({
         {401, R"({"error":{"code":"UNAUTHORIZED","message":"wrong access code"}})", ORCA_NETWORK_ERR_UPLOAD_ACCESS_CODE},
         {409, R"({"error":{"code":"PRINTER_BUSY","message":"a job is loaded"}})", ORCA_NETWORK_ERR_UPLOAD_PRINTER_BUSY},
+        {409, R"({"error":{"code":"CONFLICT","message":"bytes missing"}})", ORCA_NETWORK_ERR_UPLOAD_CONFLICT},
+        {410, R"({"error":{"code":"GONE","message":"upload expired"}})", ORCA_NETWORK_ERR_UPLOAD_CONFLICT},
         {413, R"({"error":{"code":"PAYLOAD_TOO_LARGE","message":"too large"}})", ORCA_NETWORK_ERR_UPLOAD_TOO_LARGE},
+        {400, R"({"error":{"code":"VALIDATION_ERROR","message":"bad path"}})", ORCA_NETWORK_ERR_UPLOAD_REJECTED},
+        {404, R"({"error":{"code":"NOT_FOUND","message":"no such upload"}})", ORCA_NETWORK_ERR_UPLOAD_REJECTED},
+        {416, R"({"error":{"code":"RANGE_NOT_SATISFIABLE","message":"bad range"}})", ORCA_NETWORK_ERR_UPLOAD_REJECTED},
+        {429, R"({"error":{"code":"RATE_LIMITED","message":"too many"}})", ORCA_NETWORK_ERR_UPLOAD_RATE_LIMITED},
+        {503, R"({"error":{"code":"TEMPORARILY_UNAVAILABLE","message":"busy"}})", ORCA_NETWORK_ERR_UPLOAD_TEMPORARILY_UNAVAILABLE},
         {507, R"({"error":{"code":"STORAGE_FULL","message":"storage full"}})", ORCA_NETWORK_ERR_UPLOAD_NO_ROOM},
         {500, R"({"error":{"code":"INTERNAL","message":"oops"}})", BAMBU_NETWORK_ERR_PRINT_SG_UPLOAD_FTP_FAILED},
     }));
@@ -1251,7 +1258,7 @@ TEST_CASE("a 409 at the commit is no busy printer", "[OrcaPrinterAgent][FileApi]
     });
     OrcaPrinterAgent agent("/tmp");
     CHECK(agent.start_send_gcode_to_sdcard(connectivity_check_params(server, file.string()), {}, {}, {}) ==
-          BAMBU_NETWORK_ERR_PRINT_SG_UPLOAD_FTP_FAILED);
+          ORCA_NETWORK_ERR_UPLOAD_CONFLICT);
 }
 
 TEST_CASE("a job's upload reads the printer's free space with files.space first", "[OrcaPrinterAgent][FileApi]") {

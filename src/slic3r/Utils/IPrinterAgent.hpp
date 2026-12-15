@@ -14,6 +14,10 @@
 #define ORCA_NETWORK_ERR_UPLOAD_PRINTER_BUSY -7040 // a job is loaded
 #define ORCA_NETWORK_ERR_UPLOAD_TOO_LARGE -7050 // larger than the printer accepts
 #define ORCA_NETWORK_ERR_UPLOAD_NO_ROOM -7060 // not enough free storage
+#define ORCA_NETWORK_ERR_UPLOAD_RATE_LIMITED -7070 // too many requests (HTTP 429); retry later
+#define ORCA_NETWORK_ERR_UPLOAD_TEMPORARILY_UNAVAILABLE -7080 // the printer is briefly down (HTTP 503)
+#define ORCA_NETWORK_ERR_UPLOAD_CONFLICT -7090 // the upload expired or conflicts with another (HTTP 409/410)
+#define ORCA_NETWORK_ERR_UPLOAD_REJECTED -7100 // the printer refused the upload itself (HTTP 400/404/416)
 #include <string>
 #include <memory>
 #include <vector>

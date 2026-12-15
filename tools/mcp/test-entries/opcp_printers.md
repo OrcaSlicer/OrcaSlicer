@@ -466,7 +466,7 @@ tab, A1 to A6 for `slot_id` 0 to 5, and picked by that name (see Pressing contro
 **Not checked:**
 - The step panel's step names and its tool caption, and the slots' colours as drawn: painted (F9 changes the
   caption).
-- The edit's `setting_id` (F21 decides whether it is sent).
+- The edit's `setting_id` value (sent, but this test does not compare it).
 - The AMS settings' tag-reading switches (`print.ams_user_setting`), the soft-temperature refusals and the inventory's `remain`: no
   control here changes them. `print.auto_stop_ams_dry`: only a catalogued error's action sends it.
 - Drying's `filament`, `humidity`, `rotate_tray`, `cooling_temp` and `close_power_conflict` fields.
@@ -960,8 +960,7 @@ the camera settings' recording, withdrawn when the printer has no storage, and r
   still read 1080p.
 
 **Not checked:**
-- The camera settings' Timelapse switch and `camera.ipcam_timelapse`: pending spec decision 9 (OPCP PR #22), whose
-  guide has the Slicer send none.
+- The camera settings' Timelapse switch and `camera.ipcam_timelapse`: not exercised by this test.
 - What the frames show: pictures are compared only with each other.
 - *Go Live*, the custom camera source and *Liveview Retry*: an OPCP printer reports no virtual camera, and the other
   two are the app's own settings.

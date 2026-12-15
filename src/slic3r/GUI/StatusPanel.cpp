@@ -3198,6 +3198,10 @@ void StatusPanel::on_print_error_clean(wxCommandEvent &event)
     ::sprintf(buf, "%08X", skip_print_error);
     BOOST_LOG_TRIVIAL(info) << "skip_print_error: " << buf;
     before_error_code = obj->print_error;
+    // This panel only hides the notification; it does not clear the printer's error. Tell an OPCP
+    // printer which fault the user dismissed so it stops reporting it (OPCP 05, system.uiop).
+    if (obj->is_opcp() && obj->print_error_is_fault())
+        obj->command_clean_print_error_uiop(skip_print_error);
 }
 
 void StatusPanel::on_webrequest_state(wxWebRequestEvent &evt)
@@ -5368,6 +5372,9 @@ void StatusPanel::on_filament_edit(wxCommandEvent &event)
                 for (auto col : tray->cols) { cols.push_back(DevAmsTray::decode_color(col)); }
                 m_filament_setting_dlg->set_ctype(tray->ctype);
                 m_filament_setting_dlg->ams_filament_id = tray->setting_id;
+                // The printer-reported tray_type lets Popup() resolve a generic preset when an
+                // OPCP tray carries no tray_info_idx.
+                m_filament_setting_dlg->m_filament_type = tray->m_fila_type;
 
                 if (m_filament_setting_dlg->ams_filament_id.empty())
                 {
@@ -5436,6 +5443,9 @@ void StatusPanel::on_ext_spool_edit(wxCommandEvent &event)
             n_val                                   = wxString::Format("%.3f", ext_tray->n);
             wxColor color                           = DevAmsTray::decode_color(ext_tray->color);
             m_filament_setting_dlg->ams_filament_id = ext_tray->setting_id;
+            // The printer-reported tray_type lets Popup() resolve a generic preset when an
+            // OPCP tray carries no tray_info_idx.
+            m_filament_setting_dlg->m_filament_type = ext_tray->m_fila_type;
 
             std::vector<wxColour> cols;
             for (auto col : ext_tray->cols) {

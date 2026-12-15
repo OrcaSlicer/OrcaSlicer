@@ -126,6 +126,9 @@ private:
     // error-dialog commands answer the fault its status reports alone (OPCP 05, Error dialog), so a
     // dialog its reply raised sends nothing.
     bool sends_commands() const;
+    // Tells an OPCP printer which fault the user dismissed (OPCP 05, system.uiop): the dialog's
+    // code, not whatever print_error says by now.
+    void dismiss_error_dialog();
     std::unordered_set<Button*> m_used_button;
 
     wxWebRequest web_request;

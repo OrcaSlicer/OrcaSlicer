@@ -2590,6 +2590,16 @@ TEST_CASE("An OPCP slot group in a diff replaces the stored group whole", "[Devi
     rig.report(1, slot_group({{0, 4}}));
     CHECK(object.GetFilaSystem()->GetFilamentChangeSteps().empty());
     CHECK(object.GetFilaSystem()->GetAmsList().size() == 1);
+
+    // A group that leaves ams out contains no box units; the old one must not survive.
+    json vir_slot = json::array({opcp_tray(0, "PETG")});
+    vir_slot[0]["id"] = "255";
+    rig.report(1, R"("vir_slot":)" + vir_slot.dump());
+    CHECK(object.GetFilaSystem()->GetAmsList().empty());
+    // A group that leaves vir_slot out keeps an empty holder per tool, not the old contents.
+    rig.report(1, R"("ams":{"ams":[]})");
+    for (const DevAmsTray& tray : object.vt_slot)
+        CHECK(tray.is_slot_placeholder);
 }
 
 TEST_CASE("An OPCP unit takes its lane count and tools from the topology, every listed slot present", "[DeviceManager][OPCP]")
@@ -3174,6 +3184,12 @@ TEST_CASE("A file in the printer's storage prints once no job is loaded, unless 
 
     rig.report(0, R"("sdcard":false,"ams_status":0,"gcode_state":")" + state + R"(")");
     CHECK(GUI::stored_file_print_refusal(rig.object) == GUI::PrintStatusNoSdcard);
+
+    // A firmware update in progress or required blocks a stored-file print too.
+    rig.report(0, R"("sdcard":true,"gcode_state":"IDLE","upgrade_state":{"status":"IDLE","force_upgrade":true})");
+    CHECK(GUI::stored_file_print_refusal(rig.object) == GUI::PrintStatusNeedForceUpgrading);
+    rig.report(0, R"("upgrade_state":{"status":"DOWNLOADING","force_upgrade":false})");
+    CHECK(GUI::stored_file_print_refusal(rig.object) == GUI::PrintStatusInUpgrading);
 }
 
 TEST_CASE("Above 15 tools, only a lane that reaches tool 0 is loaded", "[DeviceManager][OPCP]")
@@ -3327,14 +3343,17 @@ TEST_CASE("An OPCP pressure-advance table is read whole, each entry keeping its 
     REQUIRE(object.command_get_new_opcp_pa_diameters() == 0);
     CHECK(rig.agent->sent.empty());
 
-    // The next read replaces the whole table.
+    // The next read replaces the whole table, and each entry keeps its slot pair.
     object.cali_version = 4;
     REQUIRE(object.command_get_opcp_pa_table() == 0);
     const std::string next = json::parse(rig.agent->sent.back().second).at("print").at("sequence_id");
     REQUIRE(object.parse_report("lan", R"({"print":{"command":"extrusion_cali_get","sequence_id":")" + next +
-                                           R"(","result":0,"filaments":[{"filament_id":"OFDSrzZ8","name":"PLA 0.8 new","cali_idx":6,"nozzle_diameter":"0.8","k_value":0.021,"n_coef":0}]}})") == 0);
+                                           R"(","result":0,"filaments":[{"filament_id":"OFDSrzZ8","name":"PLA 0.8 new","cali_idx":6,"nozzle_diameter":"0.8","ams_id":1,"slot_id":2,"k_value":0.021,"n_coef":0}]}})") == 0);
     REQUIRE(object.pa_calib_tab.size() == 1);
     CHECK(object.pa_calib_tab[0].name == "PLA 0.8 new");
+    CHECK(object.pa_calib_tab[0].ams_id == 1);
+    CHECK(object.pa_calib_tab[0].slot_id == 2);
+    CHECK(object.pa_calib_tab[0].tray_id == opcp_slot_key(1, 2));
     CHECK(object.last_cali_version == 4);
 }
 
@@ -3849,7 +3868,8 @@ TEST_CASE("An OPCP printer's built-in calibration is done when its run finishes"
 {
     StatusRig      rig;
     MachineObject& object = *rig.object;
-    rig.report(0, R"("gcode_state":"RUNNING","print_type":"system","subtask_name":"auto_cali_for_user","gcode_file":"auto_cali_for_user.gcode","stg":[13,1],"stg_cur":13)");
+    // stg/stg_cur are optional and may be absent or zero while the calibration runs.
+    rig.report(0, R"("gcode_state":"RUNNING","print_type":"system","subtask_name":"auto_cali_for_user","gcode_file":"auto_cali_for_user.gcode")");
     CHECK(object.is_calibration_running());
     CHECK_FALSE(object.is_calibration_done());
 

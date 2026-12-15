@@ -863,6 +863,10 @@ std::string upload_refusal_message(int result)
     case ORCA_NETWORK_ERR_UPLOAD_PRINTER_BUSY: return _u8L("The printer is busy with another print job.");
     case ORCA_NETWORK_ERR_UPLOAD_TOO_LARGE: return _u8L("The size of the print file is too large. Please adjust the file size and try again.");
     case ORCA_NETWORK_ERR_UPLOAD_NO_ROOM: return _u8L("Insufficient storage space, please clear the space and try again.");
+    case ORCA_NETWORK_ERR_UPLOAD_RATE_LIMITED: return _u8L("The printer is receiving too many uploads right now. Please wait a moment and try again.");
+    case ORCA_NETWORK_ERR_UPLOAD_TEMPORARILY_UNAVAILABLE: return _u8L("The printer is temporarily unavailable. Please try again in a moment.");
+    case ORCA_NETWORK_ERR_UPLOAD_CONFLICT: return _u8L("The upload has expired or conflicts with another upload. Please try again.");
+    case ORCA_NETWORK_ERR_UPLOAD_REJECTED: return _u8L("The printer rejected the upload. Please check the file and try again.");
     default: return {};
     }
 }
