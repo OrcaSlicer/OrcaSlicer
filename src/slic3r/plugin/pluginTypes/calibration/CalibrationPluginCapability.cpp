@@ -33,6 +33,7 @@
 #include <slic3r/GUI/Operations/Outcome.hpp>
 #include <thread>
 #include <slic3r/GUI/CalibrationInterface.hpp>
+#include <slic3r/GUI/CalibrationRegistry.hpp>
 #include <slic3r/plugin/PythonPluginInterface.hpp>
 #include <wx/defs.h>
 #include <wx/string.h>
@@ -295,10 +296,10 @@ bool CalibrationHost::run_builtin(const Calib_Params& params, CalibMode mode)
     Calib_Params prepared = params;
     prepared.mode         = mode;
 
-    GUI::Plater::CalibrationOutcome outcome   = GUI::Plater::CalibrationOutcome::Failed;
-    bool                             ran       = false;
-    bool                             cancelled = false;
-    std::string                      error;
+    GUI::CalibrationPrepareOutcome outcome   = GUI::CalibrationPrepareOutcome::Failed;
+    bool                           ran       = false;
+    bool                           cancelled = false;
+    std::string                    error;
     m_context.run_ui([&] {
         if (!ui_state_matches(error))
             return;
@@ -329,30 +330,19 @@ bool CalibrationHost::run_builtin(const Calib_Params& params, CalibMode mode)
             error = "The calibration preparation has ended.";
             return;
         }
-        m_builtin_used = true;
-        switch (mode) {
-        case CalibMode::Calib_Temp_Tower: outcome = current->calib_temp(prepared, m_prompts); break;
-        case CalibMode::Calib_Vol_speed_Tower: outcome = current->calib_max_vol_speed(prepared, m_prompts); break;
-        case CalibMode::Calib_PA_Tower:
-        case CalibMode::Calib_PA_Line:
-        case CalibMode::Calib_PA_Pattern: outcome = current->calib_pa(prepared, m_prompts); break;
-        case CalibMode::Calib_Flow_Rate: outcome = current->calib_flowrate(prepared, m_prompts); break;
-        case CalibMode::Calib_Retraction_tower: outcome = current->calib_retraction(prepared, m_prompts); break;
-        case CalibMode::Calib_Cornering: outcome = current->Calib_Cornering(prepared, m_prompts); break;
-        case CalibMode::Calib_Input_shaping_freq: outcome = current->calib_input_shaping_freq(prepared, m_prompts); break;
-        case CalibMode::Calib_Input_shaping_damp: outcome = current->calib_input_shaping_damp(prepared, m_prompts); break;
-        case CalibMode::Calib_VFA_Tower: outcome = current->calib_VFA(prepared, m_prompts); break;
-        case CalibMode::Calib_None:
-        case CalibMode::Calib_Auto_PA_Line:
+        const std::shared_ptr<const GUI::Calibration> calibration = GUI::find_calibration(mode);
+        if (!calibration) {
             error = _u8L("The selected calibration mode has no preparation operation.");
             return;
         }
+        m_builtin_used = true;
+        outcome = calibration->prepare(*current, prepared, m_prompts);
         if (m_context.cancelled && m_context.cancelled()) {
             cancelled = true;
             return;
         }
         ran = true;
-        if (outcome == GUI::Plater::CalibrationOutcome::Prepared)
+        if (outcome == GUI::CalibrationPrepareOutcome::Prepared)
             update_ui_state(*current);
     });
 
@@ -365,9 +355,9 @@ bool CalibrationHost::run_builtin(const Calib_Params& params, CalibMode mode)
         return false;
     }
     switch (outcome) {
-    case GUI::Plater::CalibrationOutcome::Cancelled: m_outcome = GUI::CalibrationPrepareOutcome::Cancelled; return false;
-    case GUI::Plater::CalibrationOutcome::Failed: refuse(_u8L("The calibration could not be prepared.")); return false;
-    case GUI::Plater::CalibrationOutcome::Prepared: m_objects_added = true; return true;
+    case GUI::CalibrationPrepareOutcome::Cancelled: m_outcome = GUI::CalibrationPrepareOutcome::Cancelled; return false;
+    case GUI::CalibrationPrepareOutcome::Failed: refuse(_u8L("The calibration could not be prepared.")); return false;
+    case GUI::CalibrationPrepareOutcome::Prepared: m_objects_added = true; return true;
     }
     refuse(_u8L("The calibration returned an unknown outcome."));
     return false;

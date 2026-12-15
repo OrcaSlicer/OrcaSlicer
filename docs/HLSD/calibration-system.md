@@ -87,7 +87,10 @@ descriptor and the `Calibration` interface it activates; the object and its
 lifetime remain its owner's responsibility. Registry removal does not wait for
 active dispatches or deferred window destruction, so providers must keep any
 required code and resources available until those operations and any
-provider-owned dialogs have finished.
+provider-owned dialogs have finished destruction, including wxWidgets deferred
+deletion. A shared entry or `Calibration` object does not by itself keep a
+provider's code loaded. A modal dialog must not be destroyed while its event
+handlers or modal dispatch are active.
 
 Plugins reach the registry through
 `PluginCalibrationBridge`. For each enabled `CalibrationPluginCapability` it

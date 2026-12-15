@@ -21,6 +21,7 @@
 #include <fstream>
 #include <limits>
 #include <optional>
+#include <slic3r/GUI/CalibrationInterface.hpp>
 #include <slic3r/GUI/CalibrationRegistry.hpp>
 #include <slic3r/GUI/Operations/Outcome.hpp>
 #include <slic3r/GUI/Operations/PluginOps.hpp>
@@ -545,8 +546,8 @@ TEST_CASE("Plugin calibrations enter and leave the shared calibration registry w
     CHECK(entry->tooltip == "Plugin calibration");
     CHECK_FALSE(entry->translate_metadata);
     CHECK(entry->menu_group == "plugin");
-    CHECK(entry->requires_plater);
     REQUIRE(entry->calibration != nullptr);
+    CHECK_FALSE(entry->calibration->open_ui(nullptr, nullptr, GUI::CalibrationSessionLifetime::Fresh, nullptr));
 
     // The registry holds the identity-resolving adapter, never the Python capability object.
     CHECK(dynamic_cast<const CalibrationPluginCapability*>(entry->calibration.get()) == nullptr);

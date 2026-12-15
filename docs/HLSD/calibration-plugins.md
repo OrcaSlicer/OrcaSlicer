@@ -128,8 +128,12 @@ run requests cancellation. Concurrent Prepare messages are ignored while a
 run is active. HTML content is limited to 4 MiB.
 
 Plugin dialogs are fresh for each activation; the shared interface's cached
-dialog slot is not used for them. `window.orca` follows the shared WebDialog
-messaging and security model.
+dialog slot is not used for them. The host owns the dialog and copies its HTML,
+label and defaults before showing it. An open dialog does not hold preparation
+admission: the plugin can be disabled or unloaded while the dialog remains
+open. Prepare resolves the capability again and reports an error if it is
+unavailable; if it has been reloaded, Prepare uses the current capability.
+`window.orca` follows the shared WebDialog messaging and security model.
 
 ## Preparation and the host facade
 

@@ -498,7 +498,6 @@ void reconcile_plugin_calibrations(const std::string& plugin_key)
         entry.tooltip            = _u8L("Plugin calibration");
         entry.menu_group         = "plugin";
         entry.translate_metadata = false;
-        entry.requires_plater    = true;
         entry.calibration        = std::make_shared<PluginCalibrationAdapter>(plugin_key, item.name);
         if (!registry.add(std::move(entry)))
             BOOST_LOG_TRIVIAL(error) << "Could not register calibration plugin entry '" << item.id << "'";
@@ -625,6 +624,8 @@ bool show_plugin_calibration_dialog_host(wxWindow* parent, Plater& plater, const
             label    = capability->label();
             defaults = calibration_params_to_json(capability->default_params(CalibMode::Calib_None, edited_printer_config(), false));
         }
+        // The dialog owns only copied data; do not retain the Python instance across its modal loop.
+        capability.reset();
         if (html.empty()) {
             MessageDialog(parent, _L("The calibration plugin supplies no UI."), _L("Calibration"), wxOK | wxICON_ERROR).ShowModal();
             return false;
