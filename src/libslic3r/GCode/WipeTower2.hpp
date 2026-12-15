@@ -68,7 +68,8 @@ public:
 	          const PrintRegionConfig& default_region_config,
 			  int plate_idx, Vec3d plate_origin,
 			  const std::vector<std::vector<float>>& wiping_matrix,
-			  size_t initial_tool);
+			  size_t initial_tool,
+			  bool bbl_tags);
 
 
 	// Set the extruder properties.
@@ -281,6 +282,8 @@ private:
     std::vector<std::vector<Vec2f>> m_wall_skip_points;
 
     bool   m_enable_arc_fitting           = false;
+    // Which family's reserved G-code tags the tower writes.
+    bool   m_bbl_tags                     = false;
 
 	// G-code generator parameters.
     float           m_cooling_tube_retraction   = 0.f;
