@@ -1,9 +1,10 @@
 {
 	"type": "filament",
-	"name": "COEX PETG @BBL A1M 0.4 nozzle",
+	"name": "COEX PETG @BBL A1M",
+	"renamed_from": "COEX PETG BBL A1M 0.4 nozzle;COEX PETG @BBL A1M 0.2 nozzle;COEX PETG BBL A1M 0.2 nozzle;COEX PETG @BBL A1M 0.4 nozzle",
 	"inherits": "COEX PETG @BBL X1C",
 	"from": "system",
-	"setting_id": "OVVZwYafB1y5Mo0H",
+	"setting_id": "B7lNUXhqUABBt95t",
 	"instantiation": "true",
 	"filament_flow_ratio": [
 		"0.94"
@@ -12,12 +13,18 @@
 		"nil"
 	],
 	"filament_max_volumetric_speed": [
+		"6",
 		"9"
 	],
 	"filament_retraction_distances_when_cut": [
 		"nil"
 	],
 	"compatible_printers": [
+		"Bambu Lab A1 mini 0.2 nozzle",
 		"Bambu Lab A1 mini 0.4 nozzle"
+	],
+	"filament_nozzle_variant": [
+		"0.2",
+		"0.4"
 	]
 }

@@ -1,6 +1,7 @@
 {
 	"type": "filament",
 	"name": "COEX PLA @BBL A1M",
+	"renamed_from": "COEX PLA BBL A1M;COEX PLA @BBL A1M 0.2 nozzle;COEX PLA BBL A1M 0.2 nozzle",
 	"inherits": "COEX PLA @base",
 	"from": "system",
 	"setting_id": "QkZVOGGnNC3U0A7m",
@@ -30,8 +31,21 @@
 		"65"
 	],
 	"compatible_printers": [
+		"Bambu Lab A1 mini 0.2 nozzle",
 		"Bambu Lab A1 mini 0.4 nozzle",
 		"Bambu Lab A1 mini 0.6 nozzle",
 		"Bambu Lab A1 mini 0.8 nozzle"
+	],
+	"filament_nozzle_variant": [
+		"0.2",
+		"0.4",
+		"0.6",
+		"0.8"
+	],
+	"filament_max_volumetric_speed": [
+		"6",
+		"18",
+		"18",
+		"18"
 	]
 }

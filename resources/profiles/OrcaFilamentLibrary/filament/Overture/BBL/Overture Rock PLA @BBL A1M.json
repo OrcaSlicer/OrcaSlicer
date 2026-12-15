@@ -1,11 +1,13 @@
 {
 	"type": "filament",
 	"name": "Overture Rock PLA @BBL A1M",
+	"renamed_from": "Overture Rock PLA BBL A1M;Overture Rock PLA @BBL A1M 0.2 nozzle;Overture Rock PLA BBL A1M 0.2 nozzle",
 	"inherits": "Overture Rock PLA @base",
 	"from": "system",
 	"setting_id": "4uJnRSvdNM68meEz",
 	"instantiation": "true",
 	"compatible_printers": [
+		"Bambu Lab A1 mini 0.2 nozzle",
 		"Bambu Lab A1 mini 0.4 nozzle",
 		"Bambu Lab A1 mini 0.6 nozzle",
 		"Bambu Lab A1 mini 0.8 nozzle"
@@ -20,9 +22,18 @@
 		"0.98"
 	],
 	"filament_max_volumetric_speed": [
+		"1.6",
+		"20",
+		"20",
 		"20"
 	],
 	"slow_down_layer_time": [
 		"2"
+	],
+	"filament_nozzle_variant": [
+		"0.2",
+		"0.4",
+		"0.6",
+		"0.8"
 	]
 }

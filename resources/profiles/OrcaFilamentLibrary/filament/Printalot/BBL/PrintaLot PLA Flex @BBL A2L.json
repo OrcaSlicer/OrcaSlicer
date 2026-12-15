@@ -1,6 +1,7 @@
 {
 	"type": "filament",
 	"name": "PrintaLot PLA Flex @BBL A2L",
+	"renamed_from": "PrintaLot PLA Flex BBL A2L;PrintaLot PLA Flex @BBL A2L 0.2 nozzle;PrintaLot PLA Flex BBL A2L 0.2 nozzle",
 	"inherits": "PrintaLot PLA Flex @base",
 	"from": "system",
 	"setting_id": "yWGlSUoOUP6L4R1k",
@@ -12,14 +13,24 @@
 		"220"
 	],
 	"filament_max_volumetric_speed": [
+		"1.6",
+		"14",
+		"14",
 		"14"
 	],
 	"filament_start_gcode": [
 		""
 	],
 	"compatible_printers": [
+		"Bambu Lab A2L 0.2 nozzle",
 		"Bambu Lab A2L 0.4 nozzle",
 		"Bambu Lab A2L 0.6 nozzle",
 		"Bambu Lab A2L 0.8 nozzle"
+	],
+	"filament_nozzle_variant": [
+		"0.2",
+		"0.4",
+		"0.6",
+		"0.8"
 	]
 }
