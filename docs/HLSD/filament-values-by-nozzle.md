@@ -73,6 +73,12 @@ changed applies at every diameter the filament lists now, and one they did not c
 preset that changes one of the settings is saved with its diameters, so its values stay at them when its parent
 lists others later.
 
+Comparing a filament with its parent or its saved version reads the other one's values at the filament's own diameters
+first (`fit_nozzle_values()`), so a setting counts as changed only where a value differs, not because the two list
+different diameters. The preset file, its cloud copy, a project's `different_settings_to_system`, the marks in the
+filament tab and the unsaved changes and compare dialogs all use it. A setting the user left alone is therefore not
+saved and keeps following the parent.
+
 ## Projects
 
 A project joins its filaments' values one filament after the other. `filament_nozzle_variant` is one of
@@ -88,7 +94,8 @@ its value at the diameter of the nozzle it prints with, and the lists with 0. Th
 resolved: `Print::apply()`, the filament map write-back after pre-slicing (`Print::update_filament_maps_to_config()`),
 the dynamic nozzle map (`Print::update_to_config_by_nozzle_group_result()`), and `PresetBundle::full_config()` with
 its extruders applied. The nozzle is the extruder of the filament's use of that variant, or else of the filament in
-`filament_map`.
+`filament_map`. It comes before `enforce_cardinality()` sizes every setting to its count, which would cut the longer
+lists (see [config cardinality](config-cardinality.md)).
 
 The CLI fills a project's filament slots before any plate is sliced, one value per variant. It sets each filament's
 values per diameter aside first (`split_nozzle_values()`) and joins them again after that (`join_nozzle_values()`), so
@@ -119,9 +126,9 @@ the selected diameter, and the adaptive pressure advance lines show while it is 
 `TabFilament::variant_values()` gives the tab's variant code the values per variant and the one shown, so
 `switch_excluder()` points the fields at index `variant × diameters + selected`, and the modified and system marks,
 Revert and the copy to other variants work on those indices as on any variant value. A saved or system preset can list
-other diameters than the edited one, so its values are read again at the edited diameters (`relayout_nozzle_values()`)
-before they are compared (`TabFilament::update_custom_dirty()`) or reverted to (the two option groups'
-`m_get_initial_config` and `m_get_sys_config`).
+other diameters than the edited one, so Revert reads its values at the edited diameters (`relayout_nozzle_values()` in
+the two option groups' `m_get_initial_config` and `m_get_sys_config`). Transferring changes to another preset sets
+each value at its own diameter there (`transfer_nozzle_values()`), which that preset lists too from then on.
 
 The add button offers the diameters of the selected printer's profiles, its own and those of the other presets of its
 `printer_model`, and a custom one typed into a dialog. Adding the first diameter also adds the edited printer's, and
