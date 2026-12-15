@@ -195,18 +195,19 @@ std::wstring current_directory()
     return directory;
 }
 
-enum class InstallerResult { Done, Failed, StillRunning, HandedOff, PreviousRemoved };
+enum class InstallerResult { Done, Failed, HandedOff, PreviousRemoved };
 
-// Waits for the installer to exit, and takes ownership of its handle. A timeout and a
-// handoff to an elevated copy are not failures: in both the tree is being written by
-// something other than this process.
+// Waits for the installer to exit, and takes ownership of its handle. A handoff to an
+// elevated copy is not a failure: the tree is being written by something other than this
+// process.
 InstallerResult wait_for_installer(HANDLE process, std::string& error)
 {
-    const DWORD waited = ::WaitForSingleObject(process, 30u * 60u * 1000u);
-    if (waited == WAIT_TIMEOUT) {
-        ::CloseHandle(process);
-        BOOST_LOG_TRIVIAL(warning) << "The installer is still running after its timeout; leaving it to finish.";
-        return InstallerResult::StillRunning;
+    // A timeout is not a result: the installer is still writing the tree, so the install
+    // lock and the pending record stay ours until it exits.
+    DWORD waited = ::WaitForSingleObject(process, 30u * 60u * 1000u);
+    while (waited == WAIT_TIMEOUT) {
+        BOOST_LOG_TRIVIAL(warning) << "The installer is still running; still waiting for it.";
+        waited = ::WaitForSingleObject(process, 30u * 60u * 1000u);
     }
 
     DWORD      exit_code = 1;
@@ -426,14 +427,6 @@ bool apply_windows_install(const UpdateHandoff& handoff, const std::string& arti
 
     sink.say(Stage::Installing, 30, "Running the installer");
     const InstallerResult installed = run_installer(artifact_path, install_root, error);
-    if (installed == InstallerResult::StillRunning) {
-        // Neither installed nor failed: the installer is still writing the tree. Reported
-        // through the sink so the helper exits 0, records nothing, and starts nothing.
-        remove_pending_install();
-        error = "The installer is still running. Start OrcaSlicer after it finishes.";
-        sink.say(Stage::Failed, 100, error);
-        return false;
-    }
     if (installed == InstallerResult::HandedOff) {
         // The installer could not follow the copy it re-launched elevated.
         // It may still be writing the tree, so no install record is written, the
