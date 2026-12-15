@@ -992,7 +992,7 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, in
         toggle_field(el, have_infill || has_solid_infill, variant_index, infill_or_shell_reason);
 
     toggle_field("top_shell_thickness", ! has_spiral_vase && has_top_shell_layers, -1, _L("Disable spiral vase mode and set top shell layers above zero to edit top shell thickness."));
-    toggle_field("bottom_shell_thickness", ! has_spiral_vase && has_bottom_shell, -1, _L("Disable spiral vase mode and set bottom shell layers above zero to edit bottom shell thickness."));
+    toggle_field("bottom_shell_thickness", has_bottom_shell, -1, bottom_shell_reason);
 
     // Gap fill is newly allowed in between perimeter lines even for empty infill (see GH #1476).
     toggle_field("gap_infill_speed", have_perimeters, variant_index, wall_loops_reason);
@@ -1400,6 +1400,7 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, in
 
     bool use_beam_interlocking = config->opt_bool("interlocking_beam");
     const wxString beam_interlocking_reason = _L("Enable beam interlocking to use this setting.");
+    toggle_line("mmu_segmented_region_max_width", !use_beam_interlocking, -1, _L("Disable beam interlocking to edit the maximum width of a segmented region."));
     toggle_line("mmu_segmented_region_interlocking_depth", !use_beam_interlocking, -1, _L("Disable beam interlocking to edit segmented region interlocking depth."));
     toggle_line("interlocking_beam_width", use_beam_interlocking, -1, beam_interlocking_reason);
     toggle_line("interlocking_orientation", use_beam_interlocking, -1, beam_interlocking_reason);
