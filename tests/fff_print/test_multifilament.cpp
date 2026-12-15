@@ -2805,6 +2805,31 @@ TEST_CASE("A report that changes who assigns the tools slices the objects again"
     CHECK_FALSE(print.objects().front()->is_step_done(posPerimeters));
 }
 
+TEST_CASE("A printer change that changes who assigns the tools slices the objects again", "[MultiFilament]")
+{
+    // The same two tools with and without Bambu's identity, so no setting differs.
+    DynamicPrintConfig config = slot_tool_warning_config(/*tools=*/2, /*filaments=*/2);
+    Print print;
+    Model model;
+    print.is_BBL_printer() = true;
+    init_print(std::vector<TriangleMesh>{ cube(20) }, print, model, config);
+    print.process();
+    REQUIRE(print.filament_map_assigns_tools());
+
+    print.apply(model, print.full_print_config());
+    CHECK(print.objects().front()->is_step_done(posPerimeters));
+
+    print.is_BBL_printer() = false;
+    print.apply(model, print.full_print_config());
+    CHECK_FALSE(print.filament_map_assigns_tools());
+    CHECK_FALSE(print.objects().front()->is_step_done(posPerimeters));
+
+    print.process();
+    print.is_BBL_printer() = true;
+    print.apply(model, print.full_print_config());
+    CHECK_FALSE(print.objects().front()->is_step_done(posPerimeters));
+}
+
 TEST_CASE("Print::validate warns when used filament slots exceed the configured tool count", "[MultiFilament]")
 {
     SECTION("an assigned slot past the tool count warns") {

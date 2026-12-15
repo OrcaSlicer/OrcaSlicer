@@ -1608,6 +1608,8 @@ private:
     std::optional<ReportedCapabilities>        m_reported_capabilities;
     std::atomic<bool>                          m_reports_capabilities { false };
     std::atomic<bool>                          m_takes_filament_mapping { false };
+    // What filament_map_assigns_tools() gave when process() last ran, which the objects are sliced with.
+    std::atomic<bool>                          m_map_assigns_tools_sliced { false };
     // Payload handed to set_reported_capabilities(), installed by Print::apply().
     std::optional<ReportedCapabilities>        m_pending_reported_capabilities;
     bool                                       m_reported_capabilities_pending { false };

@@ -83,6 +83,8 @@ and on any printer whose agent reports `takes_filament_mapping`. Where it does n
 it: the automatic grouping route, the printable check after grouping, the filament ordering by tool, bed exclusion
 areas and their collision messages, the tool-count warning, and the nozzle lookup below. G-code keeps naming
 filaments (`T<filament>`); the agent carries the map to the printer.
+`Print::apply()` slices the objects again whenever the answer changes, whether the printer, its report or its
+topology changed it, so a caller sets the printer's identity before `apply()`.
 
 The nozzle that prints a filament comes from `Print::filament_nozzle()`: the first nozzle of the filament's tool,
 its diameter and flow type. It takes a picked diameter for printers where the user chooses one per filament, and it

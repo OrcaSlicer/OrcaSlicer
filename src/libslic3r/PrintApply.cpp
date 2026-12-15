@@ -1699,15 +1699,9 @@ Print::ApplyStatus Print::apply(const Model &model, DynamicPrintConfig new_full_
     if (m_reported_capabilities_pending) {
         if (!(m_reported_capabilities == m_pending_reported_capabilities)) {
             device_state_changed = true;
-            const bool takes = m_pending_reported_capabilities && m_pending_reported_capabilities->takes_filament_mapping;
-            // Whether filament_map assigns the tools decides which nozzle prints a filament, so the objects' flows
-            // change with it.
-            if (Slic3r::filament_map_assigns_tools(*this->topology(), this->is_BBL_printer(), takes) != this->filament_map_assigns_tools())
-                for (PrintObject *object : m_objects)
-                    update_apply_status(object->invalidate_all_steps());
             m_reported_capabilities = std::move(m_pending_reported_capabilities);
             m_reports_capabilities  = m_reported_capabilities.has_value();
-            m_takes_filament_mapping = takes;
+            m_takes_filament_mapping = m_reported_capabilities && m_reported_capabilities->takes_filament_mapping;
         }
         m_reported_capabilities_pending = false;
     }
@@ -1779,6 +1773,12 @@ Print::ApplyStatus Print::apply(const Model &model, DynamicPrintConfig new_full_
         describe_topology(m_config, switcher != nullptr && switcher->value, m_reported_capabilities ? &*m_reported_capabilities : nullptr));
     if (!(*topology == *this->topology()))
         std::atomic_store(&m_topology, std::shared_ptr<const MachineTopology>(std::move(topology)));
+
+    // Whether filament_map assigns the tools decides which nozzle prints a filament, so the objects' flows change with
+    // it, whether the printer, its report or its topology changed it.
+    if (this->filament_map_assigns_tools() != m_map_assigns_tools_sliced.load())
+        for (PrintObject *object : m_objects)
+            update_apply_status(object->invalidate_all_steps());
 
     ModelObjectStatusDB model_object_status_db;
 
