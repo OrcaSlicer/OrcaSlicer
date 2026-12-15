@@ -8,6 +8,7 @@
 #include <cereal/archives/binary.hpp>
 #include <cassert>
 #include <cstdlib>
+#include <exception>
 #include <functional>
 #include <Eigen/Geometry>
 #include <boost/log/trivial.hpp>
@@ -49,6 +50,7 @@
 #include "libslic3r/Utils.hpp"
 #include "libslic3r/enum_bitmask.hpp"
 #include "slic3r/GUI/Widgets/ProgressDialog.hpp"
+#include "slic3r/GUI/Jobs/Job.hpp"
 #include "slic3r/GUI/GUI_Utils.hpp"
 #include <wx/progdlg.h>
 #include "slic3r/GUI/Gizmos/GLGizmosCommon.hpp"
