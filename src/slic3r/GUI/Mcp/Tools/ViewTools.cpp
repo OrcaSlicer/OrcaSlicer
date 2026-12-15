@@ -1083,8 +1083,8 @@ void register_view_tools(CommandCatalog& catalog)
                             range.last = tick + 1;
                         }
                     }
-                    // From here the call changes the Preview, so every check but moves' range goes above.
-                    // Before the layers, as a person turns it on and then picks a layer.
+                    // Every check but moves' range comes before this point; one layer mode changes first, as a person
+                    // turns it on and then picks a layer.
                     if (args.contains("one_layer")) {
                         IMSlider* layers = viewer.get_layers_slider();
                         if (layers->is_one_layer() != args["one_layer"].get<bool>() && !layers->switch_one_layer_mode())

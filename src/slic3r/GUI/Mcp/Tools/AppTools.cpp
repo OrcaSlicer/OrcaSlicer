@@ -761,7 +761,7 @@ void register_app_tools(CommandCatalog& catalog, [[maybe_unused]] bool cad)
                 notifications.push_notification(NotificationType::CustomNotification, shown, text);
                 if (GLCanvas3D* canvas = plater.get_current_canvas3D())
                     canvas->set_as_dirty();
-                // The same text already open keeps its level.
+                // Reads the level back, since the same text already open keeps its own.
                 const std::vector<NotificationSummary> open = notifications.summaries();
                 const auto it = std::find_if(open.rbegin(), open.rend(), [&](const NotificationSummary& n) {
                     return n.type == int(NotificationType::CustomNotification) && n.text == text;
