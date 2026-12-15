@@ -1,12 +1,14 @@
 {
 	"type": "filament",
 	"name": "Eryone ASA",
+	"renamed_from": "Eryone ASA @0.2 nozzle;Eryone ASA 0.2 nozzle",
 	"inherits": "Eryone Standard PLA",
 	"from": "system",
 	"setting_id": "hu9uQy9zFgemTBjQ",
 	"filament_id": "OFVtIasg",
 	"instantiation": "true",
 	"compatible_printers": [
+		"Thinker X400 0.2 nozzle",
 		"Thinker X400 0.4 nozzle"
 	],
 	"close_fan_the_first_x_layers": [
@@ -28,6 +30,7 @@
 		"0.92"
 	],
 	"filament_max_volumetric_speed": [
+		"2",
 		"14"
 	],
 	"filament_retraction_length": [
@@ -77,5 +80,9 @@
 	],
 	"temperature_vitrification": [
 		"180"
+	],
+	"filament_nozzle_variant": [
+		"0.2",
+		"0.4"
 	]
 }

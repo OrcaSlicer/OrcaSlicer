@@ -1,12 +1,14 @@
 {
 	"type": "filament",
 	"name": "Eryone PP-CF",
+	"renamed_from": "Eryone PP-CF @0.2 nozzle;Eryone PP-CF 0.2 nozzle",
 	"inherits": "Eryone Standard PLA",
 	"from": "system",
 	"setting_id": "GuuXzP9ILCWG5cxt",
 	"filament_id": "OFbh7HcA",
 	"instantiation": "true",
 	"compatible_printers": [
+		"Thinker X400 0.2 nozzle",
 		"Thinker X400 0.4 nozzle"
 	],
 	"fan_max_speed": [
@@ -28,6 +30,7 @@
 		"3"
 	],
 	"filament_max_volumetric_speed": [
+		"2",
 		"8"
 	],
 	"filament_notes": [
@@ -71,5 +74,9 @@
 	],
 	"temperature_vitrification": [
 		"160"
+	],
+	"filament_nozzle_variant": [
+		"0.2",
+		"0.4"
 	]
 }
