@@ -84,9 +84,9 @@ followed by `gizmo()` none. The rows below do not repeat this. A `widget_set_val
 shows it, is checked too, never instead of the read-back. A step that starts a job in the background says "then
 idle": it is followed by `app_wait {for: "idle"}`, which also waits for a gizmo working in the background, before
 its read-back, and that wait must be met within 45 s. Those are the Text icon that creates a text part, every edit in
-the Text panel, `object_add_svg`, `svg_change`, a texture stroke, Simplify's ratio and Apply, Mesh Boolean's Union, the
-cut and the variable layer height panel's Adaptive. Simplify's first ratio is the one such step without a wait, on
-purpose.
+the Text panel, `object_add_svg`, `svg_change`, a texture stroke, Simplify's ratio and Apply, Mesh Boolean's Union and
+Intersection, the cut and the variable layer height panel's Adaptive. Simplify's first ratio is the one such step
+without a wait, on purpose.
 
 **Scenario: prompts a rule answers**
 
@@ -311,6 +311,10 @@ the camera at `iso` and fitted to it.
 | 6 | Mesh Boolean opened, `{imgui: "Intersection", index: 0}` clicked, "Delete input" left off, the source and the tool picked as in 2, then `{imgui_name: "btn"}`, then idle | part 0 type part, its name ending ` - intersection`, `mesh_volume` 125 to 1 · part 1 the tool as it was, 1000 | the object's `bbox` is x 105–115, y 105–115, z 0–10, to 0.01: the intersection and its tool are left 15 mm above the bed, and the object is put back on it, since it was not sinking before (`ensure_on_bed` in `GLGizmoMeshBoolean::generate_new_volume`); `gizmo()` MeshBoolean: two parts are left, so it stays open |
 | 7 | `undo` | as after 0 | the `bbox` as after 0 |
 | 8 | `redo` | as after 6 | |
+| 9 | a new project, the same cube and part, then `object_transform {object: 0, translate: [0, 0, -5], drop_to_bed: false}`, selected, the camera at `iso` | as after 0 | the object's `bbox` is x 90–115, y 90–115, z -5–20: it is sunk 5 mm into the bed |
+| 10 | Mesh Boolean opened, `{imgui: "Union", index: 0}` clicked, the source and the tool picked as in 2, then `{imgui_name: "btn"}`, then idle | as after 2 | the `bbox` as after 9, to 0.01: the object was sinking and still is, so it is not moved; `gizmo()` none |
+| 11 | as 9 | as after 0 | the `bbox` as after 9 |
+| 12 | as 6: an Intersection with "Delete input" left off | as after 6 | the `bbox` as after 6: the intersection and its tool are left 10 mm above the bed, so the object is no longer sinking, and it is put on the bed |
 
 **Scenario: brim ears**
 
@@ -619,8 +623,8 @@ negative text and the SVG parts there stand for the text part, the negative text
   at an angle.
 - Cut: dowel and snap connectors, cutting by groove or contour, flipping or placing the halves, keeping one half,
   and the connector's size and depth, and so the lower half's height, which its connector part raises above the cut.
-- Simplify by error, Mesh Boolean's difference and intersection and their Delete input option, and deleting or
-  resizing brim ears in the gizmo.
+- Simplify by error, Mesh Boolean's difference, its Delete input option turned on, and deleting or resizing brim
+  ears in the gizmo.
 - That Simplify is still working out its result when row 2 of its scenario closes it: the app decides when the
   calculation ends, and no tool reports it but `app_wait {for: "idle"}`, which waits for it to end. The row's checks
   hold whether it has ended or not.

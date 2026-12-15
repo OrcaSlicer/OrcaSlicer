@@ -924,6 +924,30 @@ class GizmosTest:
         self.redo()
         state(f"{s} 8", *after6)
 
+        # An object sunk 5 mm stays sunk while its result still reaches into the bed, and is put on the bed otherwise
+        def sunk(row, operation):
+            self.start(f"{s} {row}")
+            self.cube([100, 100])
+            self.run("part_add", object=0, type="part", shape="cube", size=[10, 10, 10], position=[110, 110, 20])
+            self.run("object_transform", object=0, translate=[0, 0, -5], drop_to_bed=False)
+            self.run("object_select", objects=[0])
+            self.camera("iso")
+            state(f"{s} {row}", [("part", 8000, None), ("part", 1000, None)], [90, 90, -5], [115, 115, 20])
+            self.open(f"{s} {row + 1}", "MeshBoolean")
+            self.press({"imgui": operation, "index": 0})
+            self.press({"imgui_name": "select_source_volume"})
+            self.click({"object": 0, "part": 0, "spot": "front"})
+            self.press({"imgui_name": "select_tool_volume"})
+            self.click({"object": 0, "part": 1, "spot": "top"})
+            self.press({"imgui_name": "btn"})
+            self.idle()
+
+        sunk(9, "Union")
+        state(f"{s} 10: the union stays sunk", [("part", 8875, " - union")], [90, 90, -5], [115, 115, 20], 0.01)
+        self.t.equal(f"{s} 10: with one part left the gizmo closes", self.gizmo(), None)
+        sunk(11, "Intersection")
+        state(f"{s} 12: with nothing left in the bed the object is put on it", *after6)
+
     def brim_ears(self):
         s = "brim ears"
         self.start(s)
