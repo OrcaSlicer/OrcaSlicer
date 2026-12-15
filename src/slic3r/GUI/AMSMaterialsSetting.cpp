@@ -8,6 +8,7 @@
 #include "ExtrusionCalibration.hpp"
 #include "MsgDialog.hpp"
 #include "GUI_App.hpp"
+#include "Operations/PrinterOps.hpp"
 #include "GUI.hpp"
 #include "slic3r/Utils/NetworkAgent.hpp"
 #include "libslic3r/Preset.hpp"
@@ -243,18 +244,17 @@ void AMSMaterialsSetting::create()
     m_button_close->SetStyle(ButtonStyle::Regular, ButtonType::Choice);
     m_button_close->Bind(wxEVT_BUTTON, &AMSMaterialsSetting::on_select_close, this);
 
-    m_sizer_button->Add(m_wiki_ctrl, 0, wxALIGN_CENTER | wxRIGHT, FromDIP(20));
+    m_sizer_button->Add(m_wiki_ctrl, 0, wxALIGN_CENTER | wxRIGHT, FromDIP(10));
+    m_sizer_button->Add(m_button_reset  , 0, wxALIGN_CENTER | wxRIGHT, FromDIP(20));
+    m_sizer_button->AddStretchSpacer();
     m_sizer_button->Add(m_button_confirm, 0, wxALIGN_CENTER | wxRIGHT, FromDIP(10));
-    m_sizer_button->Add(m_button_reset, 0, wxALIGN_CENTER | wxRIGHT, FromDIP(10));
-    m_sizer_button->Add(m_button_close, 0, wxALIGN_CENTER, 0);
+    m_sizer_button->Add(m_button_close  , 0, wxALIGN_CENTER, 0);
 
     m_sizer_main->Add(m_panel_normal, 0, wxALL, FromDIP(2));
 
     m_sizer_main->Add(m_panel_kn, 0, wxALL, FromDIP(2));
 
-    m_sizer_main->Add(0, 0, 0, wxTOP, FromDIP(24));
-    m_sizer_main->Add(m_sizer_button, 0,  wxEXPAND | wxLEFT | wxRIGHT, FromDIP(20));
-    m_sizer_main->Add(0, 0, 0,  wxTOP, FromDIP(16));
+    m_sizer_main->Add(m_sizer_button, 0, wxEXPAND | wxALL, FromDIP(20));
 
     SetSizer(m_sizer_main);
     Layout();
@@ -290,7 +290,7 @@ void AMSMaterialsSetting::create()
         e.Skip();
         });
 
-    Bind(wxEVT_PAINT, &AMSMaterialsSetting::paintEvent, this);
+    //Bind(wxEVT_PAINT, &AMSMaterialsSetting::paintEvent, this); // no need to draw border since its a regular window
     Bind(EVT_SELECTED_COLOR, &AMSMaterialsSetting::on_picker_color, this);
     m_comboBox_filament->Connect(wxEVT_COMMAND_COMBOBOX_SELECTED, wxCommandEventHandler(AMSMaterialsSetting::on_select_filament), NULL, this);
     m_comboBox_filament->Bind(EVT_DROPDOWN_ITEM_ACTION, &AMSMaterialsSetting::on_toggle_favorite_filament, this);
@@ -318,12 +318,14 @@ void AMSMaterialsSetting::create()
 
 void AMSMaterialsSetting::create_panel_normal(wxWindow* parent)
 {
+    parent->SetBackgroundColour(*wxWHITE);
+
     auto sizer = new wxBoxSizer(wxVERTICAL);
 
     wxBoxSizer* m_sizer_filament = new wxBoxSizer(wxHORIZONTAL);
 
     m_title_filament = new wxStaticText(parent, wxID_ANY, _L("Filament"), wxDefaultPosition, wxSize(AMS_MATERIALS_SETTING_LABEL_WIDTH, -1), 0);
-    m_title_filament->SetFont(::Label::Body_13);
+    m_title_filament->SetFont(::Label::Body_14);
     m_title_filament->SetForegroundColour(AMS_MATERIALS_SETTING_GREY800);
     m_title_filament->Wrap(-1);
     m_sizer_filament->Add(m_title_filament, 0, wxALIGN_CENTER, 0);
@@ -351,7 +353,7 @@ void AMSMaterialsSetting::create_panel_normal(wxWindow* parent)
     wxBoxSizer* m_sizer_colour = new wxBoxSizer(wxHORIZONTAL);
 
     m_title_colour = new wxStaticText(parent, wxID_ANY, _L("Color"), wxDefaultPosition, wxSize(AMS_MATERIALS_SETTING_LABEL_WIDTH, -1), 0);
-    m_title_colour->SetFont(::Label::Body_13);
+    m_title_colour->SetFont(::Label::Body_14);
     m_title_colour->SetForegroundColour(AMS_MATERIALS_SETTING_GREY800);
     m_title_colour->Wrap(-1);
     m_sizer_colour->Add(m_title_colour, 0, wxALIGN_CENTER, 0);
@@ -368,23 +370,22 @@ void AMSMaterialsSetting::create_panel_normal(wxWindow* parent)
     m_clr_name = new Label(parent, wxEmptyString);
     m_clr_name->SetForegroundColour(*wxBLACK);
     m_clr_name->SetBackgroundColour(*wxWHITE);
-    m_clr_name->SetFont(Label::Body_13);
+    m_clr_name->SetFont(Label::Body_14);
     m_sizer_colour->Add(m_clr_name, 1, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(10));
 
     wxBoxSizer* m_sizer_temperature = new wxBoxSizer(wxHORIZONTAL);
     m_title_temperature = new wxStaticText(parent, wxID_ANY, _L("Nozzle\nTemperature"), wxDefaultPosition, wxSize(AMS_MATERIALS_SETTING_LABEL_WIDTH, -1), 0);
-    m_title_temperature->SetFont(::Label::Body_13);
+    m_title_temperature->SetFont(::Label::Body_14);
     m_title_temperature->SetForegroundColour(AMS_MATERIALS_SETTING_GREY800);
     m_title_temperature->Wrap(-1);
     m_sizer_temperature->Add(m_title_temperature, 0, wxALIGN_CENTER, 0);
 
-    m_sizer_temperature->Add(0, 0, 0, wxEXPAND, 0);
-
     wxBoxSizer* sizer_other = new wxBoxSizer(wxVERTICAL);
     wxBoxSizer* sizer_tempinput = new wxBoxSizer(wxHORIZONTAL);
 
-    m_input_nozzle_max = new ::TextInput(parent, wxEmptyString, wxEmptyString, wxEmptyString, wxDefaultPosition, AMS_MATERIALS_SETTING_INPUT_SIZE, wxTE_CENTRE | wxTE_PROCESS_ENTER);
-    m_input_nozzle_min = new ::TextInput(parent, wxEmptyString, wxEmptyString, wxEmptyString, wxDefaultPosition, AMS_MATERIALS_SETTING_INPUT_SIZE, wxTE_CENTRE | wxTE_PROCESS_ENTER);
+    auto celcius_side_label = _L(u8"\u2103" /* °C  */); //degrees Celsius, CIS languages need translation
+    m_input_nozzle_max = new ::TextInput(parent, wxEmptyString, celcius_side_label, wxEmptyString, wxDefaultPosition, AMS_MATERIALS_SETTING_INPUT_SIZE, wxTE_PROCESS_ENTER);
+    m_input_nozzle_min = new ::TextInput(parent, wxEmptyString, celcius_side_label, wxEmptyString, wxDefaultPosition, AMS_MATERIALS_SETTING_INPUT_SIZE, wxTE_PROCESS_ENTER);
     m_input_nozzle_max->Enable(false);
     m_input_nozzle_min->Enable(false);
 
@@ -393,26 +394,26 @@ void AMSMaterialsSetting::create_panel_normal(wxWindow* parent)
     m_input_nozzle_min->GetTextCtrl()->SetValidator(wxTextValidator(wxFILTER_NUMERIC));
     m_input_nozzle_min->GetTextCtrl()->SetSize(wxSize(-1, FromDIP(20)));
 
-    degree            = new ScalableBitmap(parent, "degree", 16);
-    bitmap_max_degree = new wxStaticBitmap(parent, -1, degree->bmp(), wxDefaultPosition, wxDefaultSize);
-    bitmap_min_degree = new wxStaticBitmap(parent, -1, degree->bmp(), wxDefaultPosition, wxDefaultSize);
+    //degree            = new ScalableBitmap(parent, "degree", 16);
+    //bitmap_max_degree = new wxStaticBitmap(parent, -1, degree->bmp(), wxDefaultPosition, wxDefaultSize);
+    //bitmap_min_degree = new wxStaticBitmap(parent, -1, degree->bmp(), wxDefaultPosition, wxDefaultSize);
 
-    sizer_tempinput->Add(m_input_nozzle_max, 1, wxALIGN_CENTER, 0);
-    sizer_tempinput->Add(bitmap_min_degree, 0, wxALIGN_CENTER, 0);
+    sizer_tempinput->Add(m_input_nozzle_max, 1, wxEXPAND);
+    //sizer_tempinput->Add(bitmap_min_degree, 0, wxALIGN_CENTER, 0);
     sizer_tempinput->Add(FromDIP(10), 0, 0, 0);
-    sizer_tempinput->Add(m_input_nozzle_min, 1, wxALIGN_CENTER, 0);
-    sizer_tempinput->Add(bitmap_max_degree, 0, wxALIGN_CENTER, 0);
+    sizer_tempinput->Add(m_input_nozzle_min, 1, wxEXPAND);
+    //sizer_tempinput->Add(bitmap_max_degree, 0, wxALIGN_CENTER, 0);
 
     wxBoxSizer* sizer_temp_txt = new wxBoxSizer(wxHORIZONTAL);
-    auto m_title_max = new wxStaticText(parent, wxID_ANY, _L("max"), wxDefaultPosition, AMS_MATERIALS_SETTING_INPUT_SIZE);
+    auto m_title_max = new wxStaticText(parent, wxID_ANY, _L("max"), wxDefaultPosition, wxSize(AMS_MATERIALS_SETTING_INPUT_SIZE.x, -1));
     m_title_max->SetForegroundColour(AMS_MATERIALS_SETTING_GREY800);
     m_title_max->SetFont(::Label::Body_13);
-    auto m_title_min = new wxStaticText(parent, wxID_ANY, _L("min"), wxDefaultPosition, AMS_MATERIALS_SETTING_INPUT_SIZE);
+    auto m_title_min = new wxStaticText(parent, wxID_ANY, _L("min"), wxDefaultPosition, wxSize(AMS_MATERIALS_SETTING_INPUT_SIZE.x, -1));
     m_title_min->SetForegroundColour(AMS_MATERIALS_SETTING_GREY800);
     m_title_min->SetFont(::Label::Body_13);
-    sizer_temp_txt->Add(m_title_max, 1, wxALIGN_CENTER, 0);
+    sizer_temp_txt->Add(m_title_max, 1, wxEXPAND);
     sizer_temp_txt->Add(FromDIP(10), 0, 0, 0);
-    sizer_temp_txt->Add(m_title_min, 1, wxALIGN_CENTER | wxRIGHT, FromDIP(16));
+    sizer_temp_txt->Add(m_title_min, 1, wxEXPAND);
 
 
     sizer_other->Add(sizer_temp_txt, 0, wxALIGN_CENTER, 0);
@@ -438,7 +439,7 @@ void AMSMaterialsSetting::create_panel_normal(wxWindow* parent)
     wxBoxSizer* m_sizer_SN_inside = new wxBoxSizer(wxHORIZONTAL);
 
     auto m_title_SN = new wxStaticText(m_panel_SN, wxID_ANY, _L("SN"), wxDefaultPosition, wxSize(AMS_MATERIALS_SETTING_LABEL_WIDTH, -1), 0);
-    m_title_SN->SetFont(::Label::Body_13);
+    m_title_SN->SetFont(::Label::Body_14);
     m_title_SN->SetForegroundColour(AMS_MATERIALS_SETTING_GREY800);
     m_title_SN->Wrap(-1);
     m_sizer_SN_inside->Add(m_title_SN, 0, wxALIGN_CENTER, 0);
@@ -479,11 +480,13 @@ void AMSMaterialsSetting::create_panel_normal(wxWindow* parent)
 
 void AMSMaterialsSetting::create_panel_kn(wxWindow* parent)
 {
+    parent->SetBackgroundColour(*wxWHITE);
+
     auto sizer = new wxBoxSizer(wxVERTICAL);
-    auto cali_title_sizer = new wxBoxSizer(wxHORIZONTAL);
+    auto cali_title_sizer = new wxBoxSizer(wxVERTICAL);
     // title
     m_ratio_text   = new wxStaticText(parent, wxID_ANY, _L("Factors of Flow Dynamics Calibration"));
-    m_ratio_text->SetForegroundColour(wxColour(50, 58, 61));
+    m_ratio_text->SetForegroundColour(AMS_MATERIALS_SETTING_GREY800);
     m_ratio_text->SetFont(Label::Head_14);
 
     cali_title_sizer->Add(m_ratio_text, 0, wxALIGN_CENTER_VERTICAL);
@@ -491,9 +494,9 @@ void AMSMaterialsSetting::create_panel_kn(wxWindow* parent)
     wxBoxSizer *m_sizer_cali_resutl = new wxBoxSizer(wxHORIZONTAL);
     // pa profile
     m_title_pa_profile = new wxStaticText(parent, wxID_ANY, _L("PA Profile"), wxDefaultPosition, wxSize(AMS_MATERIALS_SETTING_LABEL_WIDTH, -1), 0);
-    m_title_pa_profile->SetMinSize(wxSize(FromDIP(80), -1));
-    m_title_pa_profile->SetMaxSize(wxSize(FromDIP(80), -1));
-    m_title_pa_profile->SetFont(::Label::Body_13);
+    //m_title_pa_profile->SetMinSize(wxSize(FromDIP(80), -1));
+    //m_title_pa_profile->SetMaxSize(wxSize(FromDIP(80), -1));
+    m_title_pa_profile->SetFont(::Label::Body_14);
     m_title_pa_profile->SetForegroundColour(AMS_MATERIALS_SETTING_GREY800);
     m_title_pa_profile->Wrap(-1);
     m_sizer_cali_resutl->Add(m_title_pa_profile, 0, wxALIGN_CENTER, 0);
@@ -508,25 +511,25 @@ void AMSMaterialsSetting::create_panel_kn(wxWindow* parent)
     kn_val_sizer->AddGrowableCol(1);
 
     // k params input
-    m_k_param = new wxStaticText(parent, wxID_ANY, _L("Factor K"), wxDefaultPosition, wxDefaultSize, 0);
-    m_k_param->SetMinSize(wxSize(FromDIP(80), -1));
-    m_k_param->SetMaxSize(wxSize(FromDIP(80), -1));
-    m_k_param->SetFont(::Label::Body_13);
-    m_k_param->SetForegroundColour(wxColour(50, 58, 61));
+    m_k_param = new wxStaticText(parent, wxID_ANY, _L("Factor K"), wxDefaultPosition, wxSize(AMS_MATERIALS_SETTING_LABEL_WIDTH, -1), 0);
+    //m_k_param->SetMinSize(wxSize(FromDIP(80), -1));
+    //m_k_param->SetMaxSize(wxSize(FromDIP(80), -1));
+    m_k_param->SetFont(::Label::Body_14);
+    m_k_param->SetForegroundColour(AMS_MATERIALS_SETTING_GREY800);
     m_k_param->Wrap(-1);
     kn_val_sizer->Add(m_k_param, 0, wxALL | wxALIGN_CENTER_VERTICAL, FromDIP(0));
 
     m_input_k_val = new TextInput(parent, wxEmptyString, wxEmptyString, wxEmptyString, wxDefaultPosition, wxDefaultSize, wxTE_CENTRE | wxTE_PROCESS_ENTER);
-    m_input_k_val->SetMinSize(wxSize(FromDIP(245), -1));
-    m_input_k_val->SetMaxSize(wxSize(FromDIP(245), -1));
+    m_input_k_val->SetMinSize(AMS_MATERIALS_SETTING_COMBOX_WIDTH);
+    m_input_k_val->SetMaxSize(AMS_MATERIALS_SETTING_COMBOX_WIDTH);
     m_input_k_val->GetTextCtrl()->SetValidator(wxTextValidator(wxFILTER_NUMERIC));
     kn_val_sizer->Add(m_input_k_val, 0, wxALL | wxEXPAND | wxALIGN_CENTER_VERTICAL, FromDIP(0));
 
     // n params input
     wxBoxSizer* n_sizer = new wxBoxSizer(wxHORIZONTAL);
     m_n_param = new wxStaticText(parent, wxID_ANY, _L("Factor N"), wxDefaultPosition, wxDefaultSize, 0);
-    m_n_param->SetFont(::Label::Body_13);
-    m_n_param->SetForegroundColour(wxColour(50, 58, 61));
+    m_n_param->SetFont(::Label::Body_14);
+    m_n_param->SetForegroundColour(AMS_MATERIALS_SETTING_GREY800);
     m_n_param->Wrap(-1);
     kn_val_sizer->Add(m_n_param, 1, wxALL | wxALIGN_CENTER_VERTICAL, FromDIP(5));
     m_input_n_val = new TextInput(parent, wxEmptyString, wxEmptyString, wxEmptyString, wxDefaultPosition, wxDefaultSize, wxTE_CENTRE | wxTE_PROCESS_ENTER);
@@ -1162,8 +1165,8 @@ static void _collect_filament_info(const wxString& shown_name,
                                    std::unordered_map<wxString, wxString>& query_filament_vendors,
                                    std::unordered_map<wxString, wxString>& query_filament_types)
 {
-    query_filament_vendors[shown_name] = filament.config.get_filament_vendor();
-    query_filament_types[shown_name] = filament.config.get_filament_type();
+    query_filament_vendors[shown_name] = from_u8(filament.config.get_filament_vendor());
+    query_filament_types[shown_name] = from_u8(filament.config.get_filament_type());
 }
 
 static const char* AMS_FAVORITE_FILAMENT_IDS_KEY = "ams_favorite_filament_ids";
@@ -1328,16 +1331,18 @@ void AMSMaterialsSetting::Popup(wxString filament, wxString sn, wxString temp_mi
             if (!nd.empty()) machine_diameter = nd.size() > 1 ? nd[1] : nd[0];
         }
     }
-    stream << std::fixed << std::setprecision(1) << machine_diameter;
+    stream << std::fixed << std::setprecision(2) << machine_diameter;
     std::string nozzle_diameter_str = stream.str();
+    if (!nozzle_diameter_str.empty() && nozzle_diameter_str.back() == '0')
+        nozzle_diameter_str.pop_back();
 
     if (preset_bundle) {
         BOOST_LOG_TRIVIAL(trace) << "system_preset_bundle filament number=" << preset_bundle->filaments.size();
         for (Preset *filament_it : preset_bundle->get_filament_presets_for_machine(
-                 DevPrinterConfigUtil::get_printer_display_name(obj->printer_type), nozzle_diameter_str, obj->is_support_user_preset)) {
+                 Ops::printer_model_name(*obj, preset_bundle), nozzle_diameter_str, obj->is_support_user_preset)) {
             if (!filament_id_set.insert(filament_it->filament_id).second)
                 continue;
-            const std::string alias = preset_bundle->filaments.get_preset_alias(*filament_it, true);
+            const wxString alias = from_u8(preset_bundle->filaments.get_preset_alias(*filament_it, true));
             if (alias.empty())
                 continue;
 
@@ -1350,7 +1355,7 @@ void AMSMaterialsSetting::Popup(wxString filament, wxString sn, wxString temp_mi
             map_filament_items[alias]  = filament_infos;
 
             if (filament_it->filament_id == ams_filament_id) {
-                bambu_filament_name = from_u8(alias);
+                bambu_filament_name = alias;
 
 
                 // update if nozzle_temperature_range is found
@@ -1467,7 +1472,7 @@ void AMSMaterialsSetting::Popup(wxString filament, wxString sn, wxString temp_mi
 
             BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << " Update filament rank to " + std::to_string(sort_rank) + " for preset Name: "
                                     << match->name << " - Alias: " << match->alias;
-            selected_filament_ranks.insert_or_assign(match->alias, sort_rank);
+            selected_filament_ranks.insert_or_assign(from_u8(match->alias), sort_rank);
         }
         
         static const std::vector<wxString> sorted_vendors { "Generic" };
@@ -1566,7 +1571,7 @@ int AMSMaterialsSetting::get_filament_variant_index(const Preset &filament, cons
     if (!obj || !preset_bundle)
         return 0;
     const std::set<std::string> printer_names =
-        preset_bundle->get_printer_names_by_printer_type_and_nozzle(DevPrinterConfigUtil::get_printer_display_name(obj->printer_type), nozzle_diameter_str);
+        preset_bundle->get_printer_names_by_printer_type_and_nozzle(Ops::printer_model_name(*obj, preset_bundle), nozzle_diameter_str);
     const Preset *printer = printer_names.empty() ? nullptr : preset_bundle->printers.find_preset(*printer_names.begin());
     if (!printer)
         return 0;
@@ -1597,15 +1602,17 @@ void AMSMaterialsSetting::on_select_filament(wxCommandEvent &evt)
                     if (!nd.empty()) machine_diameter = nd.size() > 1 ? nd[1] : nd[0];
                 }
             }
-            stream << std::fixed << std::setprecision(1) << machine_diameter;
+            stream << std::fixed << std::setprecision(2) << machine_diameter;
         }
         std::string nozzle_diameter_str = stream.str();
+        if (!nozzle_diameter_str.empty() && nozzle_diameter_str.back() == '0')
+            nozzle_diameter_str.pop_back();
         // Resolve the selection against the same list Popup() built the dropdown from, so the two
         // halves of the dialog cannot disagree about which filaments this machine can use.
         if (selected_info) {
             const std::string& filament_id = selected_info->filament_id;
             for (Preset *it : preset_bundle->get_filament_presets_for_machine(
-                     DevPrinterConfigUtil::get_printer_display_name(obj->printer_type), nozzle_diameter_str, obj->is_support_user_preset)) {
+                     Ops::printer_model_name(*obj, preset_bundle), nozzle_diameter_str, obj->is_support_user_preset)) {
                 if (it->filament_id != filament_id)
                     continue;
                 // ) if nozzle_temperature_range is found
@@ -1803,9 +1810,9 @@ void AMSMaterialsSetting::on_dpi_changed(const wxRect &suggested_rect)
     m_input_nozzle_min->GetTextCtrl()->SetSize(wxSize(-1, FromDIP(20)));
     m_input_k_val->GetTextCtrl()->SetSize(wxSize(-1, FromDIP(20)));
     m_clr_picker->msw_rescale();
-    degree->msw_rescale();
-    bitmap_max_degree->SetBitmap(degree->bmp());
-    bitmap_min_degree->SetBitmap(degree->bmp());
+    //degree->msw_rescale();
+    //bitmap_max_degree->SetBitmap(degree->bmp());
+    //bitmap_min_degree->SetBitmap(degree->bmp());
     m_button_reset->Rescale(); // ORCA
     m_button_confirm->Rescale(); // ORCA
     m_button_close->Rescale(); // ORCA
