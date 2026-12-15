@@ -723,4 +723,4 @@ void AmsMapingPopup::add_ext_ams_mapping(TrayData tray_data, MappingItem* item)
     item->set_tray_index(_L("Ext"));
 }
 
-} // namespace Slic3r::GUI
+} // namespace Slic3r::GUI
