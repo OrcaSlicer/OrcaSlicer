@@ -401,6 +401,17 @@ public:
     };
     LegacyUserFilamentPresetMigration migrate_legacy_user_filament_presets(const std::vector<LegacyUserFilamentPreset> &legacy_presets);
 
+    // Orca: converts user printer presets without a user printer model (PrinterPresetCollection::
+    // flat_user_printers) after backing the user folder up to a zip, under one hold of the user presets
+    // lock. Nothing is written when the backup failed (backup empty) or the lock could not be taken
+    // (locked false); otherwise failed names the presets that were not converted.
+    struct UserPrinterMigration {
+        bool                     locked{false};
+        std::string              backup;
+        std::vector<std::string> failed;
+    };
+    UserPrinterMigration migrate_flat_user_printers(const std::vector<FlatUserPrinter> &flat_printers);
+
     //BBS: project embedded preset logic
     PresetsConfigSubstitutions load_project_embedded_presets(std::vector<Preset*> project_presets, ForwardCompatibilitySubstitutionRule substitution_rule);
     std::vector<Preset*> get_current_project_embedded_presets();
@@ -503,6 +514,11 @@ public:
                                                                                                int                extruder_id,
                                                                                                NozzleVolumeType   nozzle_volume_type);
     Preset *                    get_similar_printer_preset(std::string printer_model, std::string printer_variant);
+    // Orca: renames a user printer (PrinterPresetCollection::rename_user_printer_model) and everything
+    // that names one of its presets: the per-printer settings and the last selected printer in the app
+    // config, compatible_printers of user filament and process presets, the user presets named
+    // "... @<printer preset>", and the filament slots. Returns the number of printer presets of the printer.
+    int             rename_user_printer_model(const std::string &old_model, const std::string &new_model, AppConfig &config);
 
     PresetCollection            prints;
     PresetCollection            sla_prints;

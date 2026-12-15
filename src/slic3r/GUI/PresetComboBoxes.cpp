@@ -1084,6 +1084,11 @@ void PlaterPresetComboBox::OnSelect(wxCommandEvent &evt)
             evt.Skip();
             return;
         }
+        if (marker == LABEL_ITEM_WIZARD_RENAME_PRINTERS) {
+            evt.StopPropagation();
+            wxTheApp->CallAfter([]() { wxGetApp().mainframe->show_rename_printer_model_dialog(); });
+            return;
+        }
         evt.StopPropagation();
         if (marker == LABEL_ITEM_MARKER || marker == LABEL_ITEM_DISABLED)
             return;
@@ -1281,6 +1286,7 @@ void PlaterPresetComboBox::update()
     std::map<wxString, wxBitmap *> system_presets;
     std::map<wxString, wxBitmap *>  uncompatible_presets;
     std::unordered_set<std::string> system_printer_models;
+    std::unordered_set<std::string> user_printer_models;
     std::map<wxString, wxString>   preset_descriptions;
     std::map<wxString, std::string> preset_filament_vendors;
     std::map<wxString, std::string> preset_filament_types;
@@ -1422,7 +1428,23 @@ void PlaterPresetComboBox::update()
         }
         else
         {
-            nonsys_presets.emplace(name, bmp);
+            // Orca: a user printer is one entry under its own name, whatever nozzle sizes it has, as a
+            // system printer is. Picking it opens the selected nozzle size (get_similar_printer_preset).
+            if (const std::string user_model = preset.user_printer_model();
+                m_type == Preset::TYPE_PRINTER && wxGetApp().preset_bundle->printers.find_user_printer_model(user_model) != nullptr) {
+                name = from_u8(is_selected && preset.is_dirty ? Preset::suffix_modified() + user_model : user_model);
+                if (user_printer_models.insert(user_model).second) {
+                    preset_aliases[name] = name.utf8_string();
+                    nonsys_presets.emplace(name, bmp);
+                } else if (is_selected) {
+                    const wxString alternate_name = from_u8(preset.is_dirty ? user_model : Preset::suffix_modified() + user_model);
+                    if (nonsys_presets.erase(alternate_name))
+                        nonsys_presets.emplace(name, bmp);
+                    preset_aliases.erase(alternate_name);
+                    preset_aliases[name] = name.utf8_string();
+                }
+            } else
+                nonsys_presets.emplace(name, bmp);
             if (is_selected) {
                 selected_user_preset = name;
                 //BBS set tooltip
@@ -1454,7 +1476,11 @@ void PlaterPresetComboBox::update()
                                                 "Bambu PLA Galaxy", "Bambu PLA Metal", "Bambu PLA Marble", "Bambu PETG-CF", "Bambu PETG Translucent", "Bambu ABS-GF"};
     std::vector<std::string> first_vendors     = {"", "Bambu", "Generic"}; // Empty vendor for non-system presets
     std::vector<std::string> first_types     = {"PLA", "PETG", "ABS", "TPU"};
-    auto  add_presets       = [this, &preset_descriptions, &filament_orders, &preset_filament_vendors, &first_vendors, &preset_filament_types, &preset_aliases, &preset_bundle_ids, &preset_bundle_names, &first_types, &selected_in_ams]
+    // Orca: whether a "User presets" entry is a user printer rather than a preset.
+    auto is_user_printer = [this, &user_printer_models](const wxString &name) {
+        return m_type == Preset::TYPE_PRINTER && user_printer_models.count(Preset::remove_suffix_modified(name.utf8_string())) > 0;
+    };
+    auto  add_presets       = [this, &is_user_printer, &preset_descriptions, &filament_orders, &preset_filament_vendors, &first_vendors, &preset_filament_types, &preset_aliases, &preset_bundle_ids, &preset_bundle_names, &first_types, &selected_in_ams]
             (std::map<wxString, wxBitmap *> const &presets, wxString const &selected, std::string const &group, wxString const &groupName) {
         if (!presets.empty()) {
             set_label_marker(Append(_L(group), wxNullBitmap, DD_ITEM_STYLE_SPLIT_ITEM));
@@ -1524,7 +1550,7 @@ void PlaterPresetComboBox::update()
                     SetItemAlias(index, it->first);
                     if (unsupported)
                         set_label_marker(index, LABEL_ITEM_DISABLED);
-                    else if (m_type == Preset::TYPE_PRINTER && group == "System presets" )
+                    else if (m_type == Preset::TYPE_PRINTER && (group == "System presets" || (group == "User presets" && is_user_printer(it->first))))
                         set_label_marker(index, LABEL_ITEM_PRINTER_MODELS);
                     SetItemTooltip(index, preset_descriptions[it->first]);
                     bool is_selected = it->first == selected;
@@ -1538,7 +1564,7 @@ void PlaterPresetComboBox::update()
                     int index = Append(from_u8(preset_aliases[it->first]), *it->second);
                     SetItemAlias(index, it->first);
                     SetItemTooltip(index, preset_descriptions[it->first]);
-                    if (group == "System presets")
+                    if (group == "System presets" || (group == "User presets" && is_user_printer(it->first)))
                         set_label_marker(GetCount() - 1, LABEL_ITEM_PRINTER_MODELS);
                     validate_selection(it->first == selected);
                 }
@@ -1560,6 +1586,11 @@ void PlaterPresetComboBox::update()
     // so only group user presets by those attributes for the filament combobox.
     add_presets(nonsys_presets, selected_user_preset, L("User presets"),
                 m_type == Preset::TYPE_FILAMENT ? group_filament_presets_by : wxString(""));
+    // Orca: user printers are renamed from here, as printers are created from the item below.
+    if (m_type == Preset::TYPE_PRINTER && !wxGetApp().preset_bundle->printers.user_printer_models().empty()) {
+        wxBitmap *bmp = get_bmp("edit_preset_list", wide_icons, "edit_uni");
+        set_label_marker(Append(separator(L("Rename printer")), *bmp), LABEL_ITEM_WIZARD_RENAME_PRINTERS);
+    }
     // ORCA: add bundle presets with sub-dropdown grouping for filament and printer
     auto bundle_group_name = (m_type == Preset::TYPE_FILAMENT || m_type == Preset::TYPE_PRINTER) ? "by_bundle" : "";
     add_presets(bundle_presets, selected_bundle_preset, L("Bundle presets"), bundle_group_name);

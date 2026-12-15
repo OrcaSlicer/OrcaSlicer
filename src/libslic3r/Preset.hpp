@@ -39,6 +39,8 @@
 #define PRESET_PROFILES_TEMOLATE_DIR "profiles_template"
 #define PRESET_TEMPLATE_DIR "Template"
 #define PRESET_CUSTOM_VENDOR "Custom"
+// Orca: folder of the user printer models, beside the user printer presets.
+#define USER_PRINTER_MODEL_DIR "model"
 
 // Orca: bundle import directories
 #define PRESET_LOCAL_DIR          "_local"
@@ -358,6 +360,14 @@ public:
     std::string&        inherits() { return Preset::inherits(this->config); }
     const std::string&  inherits() const { return Preset::inherits(const_cast<Preset*>(this)->config); }
 
+    // Orca: the user printer model a printer preset belongs to, empty for a preset that has none.
+    static std::string  user_printer_model(const DynamicPrintConfig &cfg)
+    {
+        const auto *opt = cfg.option<ConfigOptionString>("user_printer_model");
+        return opt ? opt->value : std::string();
+    }
+    std::string         user_printer_model() const { return Preset::user_printer_model(this->config); }
+
     // Rewrite cfg's "inherits" to the resolved parent's canonical name. find_preset2 may
     // resolve a renamed parent, or a removed vendor profile auto-matched to the
     // OrcaFilamentLibrary; persisting the canonical name lets later plain find_preset()
@@ -483,6 +493,13 @@ protected:
 
 void extend_parent_extruders_to_child(DynamicPrintConfig& parent_config, const DynamicPrintConfig& child_config, Preset::Type type);
 void pad_printer_variant_vectors(DynamicPrintConfig &config);
+
+// Orca: a nozzle diameter as a printer_variant string: two decimals with trailing zeros stripped but
+// one decimal kept ("0.4", "0.25", "1.0"). One formatter for the sidebar's nozzle list and the presets.
+std::string format_printer_variant(double diameter);
+// Orca: name of a user printer's preset for one nozzle size, "<model> <variant> nozzle" like the system
+// presets, or the model alone when there is no variant.
+std::string printer_variant_preset_name(const std::string &model, const std::string &variant);
 
 bool is_compatible_with_print  (const PresetWithVendorProfile &preset, const PresetWithVendorProfile &active_print, const PresetWithVendorProfile &active_printer);
 bool is_compatible_with_printer(const PresetWithVendorProfile &preset, const PresetWithVendorProfile &active_printer, const DynamicPrintConfig *extra_config);
@@ -764,6 +781,33 @@ public:
 	// where the "inherits" profile name is searched for in both m_presets and m_map_system_profile_renamed.
 	const Preset*	get_preset_parent(const Preset& child) const;
 	const Preset*	get_preset_base(const Preset& child) const;
+
+    // Orca: the user printer model a config names in "user_printer_model", null when it names none or
+    // the model is not loaded. A model is kept as a Preset whose config holds only the printer-wide
+    // values it overrides, and whose "inherits" names the system printer model. Only the printer
+    // collection has models. See docs/HLSD/user-printer-presets.md.
+    virtual const Preset* user_printer_model_of(const DynamicPrintConfig & /* config */) const { return nullptr; }
+    // The config the file of a preset with a user printer model is a diff against: its inherits parent
+    // (the default preset for a root) under the model's overrides. Empty for a preset without a model,
+    // whose file is a diff against the inherits parent alone, and when the parent is not loaded.
+    std::optional<DynamicPrintConfig> effective_parent_config(const Preset &preset) const;
+    // Orca: renames one user preset: its files (the .info with it, so a synced preset keeps its
+    // identity), its name and its settings id. The collection is left unsorted, so a caller renaming
+    // several resolves each parent config first and calls resort_after_rename() once at the end.
+    bool            rename_user_preset_files(Preset &preset, const std::string &new_name, const DynamicPrintConfig *parent_config);
+    // Sorts the presets again after renames and selects the one named selected_name.
+    void            resort_after_rename(const std::string &selected_name);
+    // The config the edited preset's values are compared with to tell which of them were set by the
+    // user: the selected parent, for a preset with a user printer model under that model's overrides.
+    // Without under_user_model the model is left out, which tells what the model and the preset set
+    // together. Empty when there is no parent to compare with.
+    std::optional<DynamicPrintConfig> selected_parent_config(bool under_user_model = true) const;
+    // The keys of the edited preset that differ from selected_parent_config().
+    std::vector<std::string> current_different_from_parent_options(bool deep_compare, bool under_user_model) const;
+    // The keys the selected preset sets itself, over its parent and its user printer model. Empty for a
+    // preset without a model.
+    std::vector<std::string> selected_own_options_over_user_model() const;
+
 	// Return the selected preset including the user modifications.
     Preset&         get_edited_preset()         { return m_edited_preset; }
     const Preset&   get_edited_preset() const   { return m_edited_preset; }
@@ -968,6 +1012,14 @@ protected:
 
     void            set_custom_preset_alias(Preset &preset);
 
+    // Lay a user printer model's overrides over a copy of a parent config, the way a preset's own diff
+    // is laid over its parent, so per-extruder and per-variant values keep their columns.
+    void            apply_user_printer_model(DynamicPrintConfig &parent, const Preset &model) const;
+    // Read the user printer models kept beside the presets of dir. They have to be there before the
+    // presets naming them are resolved.
+    virtual void    load_user_printer_models(const boost::filesystem::path & /* dir */) {}
+    virtual void    clear_user_printer_models(bool /* delete_files */) {}
+
 private:
     // A preset file and its .info as read from disk, std::nullopt for one that is missing.
     struct PresetFilesOnDisk
@@ -1123,6 +1175,17 @@ private:
     int m_errors = 0;
 };
 
+
+// Orca: user printer presets without a user printer model that convert to one printer: its name, the
+// system printer model they were made from (empty for a printer made from scratch), and the presets,
+// one per nozzle size. See docs/HLSD/user-printer-presets.md.
+struct FlatUserPrinter
+{
+    std::string              name;
+    std::string              system_model;
+    std::vector<std::string> presets;
+};
+
 // Printer supports the FFF and SLA technologies, with different set of configuration values,
 // therefore this PresetCollection needs to handle two defaults.
 class PrinterPresetCollection : public PresetCollection
@@ -1137,7 +1200,67 @@ public:
     const Preset*   find_custom_preset_by_model_and_variant(const std::string &model_id, const std::string &variant) const;
 
     bool            only_default_printers() const;
+
+    // Orca: user printer models, by name. See docs/HLSD/user-printer-presets.md.
+    const std::map<std::string, Preset>& user_printer_models() const { return m_user_models; }
+    const Preset*   find_user_printer_model(const std::string &name) const;
+    const Preset*   user_printer_model_of(const DynamicPrintConfig &config) const override;
+    // The presets that name a user printer model, one per nozzle size, in name order.
+    std::vector<const Preset*> user_printer_variants(const std::string &model_name) const;
+    // Where a user printer model of that name is stored.
+    std::string     path_for_user_printer_model(const std::string &model_name) const;
+
+    // Make a user printer of the selected preset, with the edited values: a model named model_name
+    // linked to the selected preset's system printer model, and a preset named preset_name for the
+    // selected nozzle size, which is selected. The edits go to the model, for every nozzle size, when
+    // changes_to_model is set, and to the new preset otherwise. False when a model of that name
+    // exists or the preset name cannot be written.
+    bool            create_user_printer(const std::string &model_name, const std::string &preset_name, bool changes_to_model);
+    // Save the edits of the selected preset to its user printer model, so every nozzle size of the
+    // printer gets them. A value set back to the system preset's is dropped from the model. False
+    // when the selected preset has no model.
+    bool            save_edited_to_user_printer_model();
+    // Add a nozzle size to a user printer: a preset inheriting the system preset of that size, or,
+    // for a size the system printer model does not have, the nearest one with nozzle_diameter set.
+    // Null when the size exists already or the printer has no system preset to start from.
+    const Preset*   add_user_printer_variant(const std::string &model_name, const std::string &variant);
+    // The nozzle sizes of a user printer's system model that the printer does not have yet.
+    std::vector<std::string> addable_user_printer_variants(const std::string &model_name) const;
+    // Delete a user printer model and the presets of its nozzle sizes.
+    void            delete_user_printer(const std::string &model_name);
+    // Makes a saved user preset a nozzle size of the user printer `model_name`, which is made when it
+    // does not exist. The preset keeps its settings: those the printer sets too stay the preset's own
+    // only where they differ.
+    bool            add_preset_to_user_printer(const std::string &preset_name, const std::string &model_name);
+    // The file to hand a preset out by (export): its own, or for a preset of a user printer a copy
+    // written to `dir` that holds the printer's settings too and does not name the printer, which the
+    // receiver does not have. Empty when the copy could not be written.
+    std::string     standalone_file(const Preset &preset, const std::string &dir) const;
+    // Delete the model when no preset names it any more.
+    void            delete_unused_user_printer_model(const std::string &model_name);
+    // Renames a user printer: its model, the link of each of its nozzle sizes, and the presets named
+    // after it ("<name> 0.4 nozzle"). Fills `renames` with {old preset name, new preset name}. Returns
+    // the number of nozzle sizes, 0 when nothing was renamed.
+    int             rename_user_printer_model(const std::string &old_name, const std::string &new_name,
+                                              std::vector<std::pair<std::string, std::string>> *renames = nullptr);
+    // The names of the system printer models, sorted.
+    std::vector<std::string> system_printer_models() const;
+    // The user printer presets without a user printer model, as the printers they convert to. A preset
+    // named "<system preset> - <copy_suffix>" is taken for a copy of that system printer.
+    std::vector<FlatUserPrinter> flat_user_printers(const std::string &copy_suffix) const;
+    // Gives each of those printers a model holding what its presets set alike, and rewrites the presets
+    // under it. The resolved settings, names and ids of the presets stay as they are. Returns the names
+    // of the presets that were not converted.
+    std::vector<std::string> convert_flat_user_printers(const std::vector<FlatUserPrinter> &printers);
+
+protected:
+    void            load_user_printer_models(const boost::filesystem::path &dir) override;
+    void            clear_user_printer_models(bool delete_files) override;
+
 private:
+    // Kept apart from the presets: a model is never selected, listed or sliced with.
+    std::map<std::string, Preset> m_user_models;
+
     PrinterPresetCollection() = default;
     // Deleted along with the base copy constructor.
     PrinterPresetCollection(const PrinterPresetCollection &other) = delete;
