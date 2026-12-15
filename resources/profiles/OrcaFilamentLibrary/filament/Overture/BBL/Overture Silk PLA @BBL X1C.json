@@ -1,19 +1,23 @@
 {
 	"type": "filament",
 	"name": "Overture Silk PLA @BBL X1C",
+	"renamed_from": "Overture Silk PLA BBL X1C;Overture Silk PLA @BBL X1C 0.2 nozzle;Overture Silk PLA BBL X1C 0.2 nozzle",
 	"inherits": "Overture Silk PLA @base",
 	"from": "system",
 	"setting_id": "tIykohBzOGcn12G4",
 	"instantiation": "true",
 	"compatible_printers": [
+		"Bambu Lab X1 Carbon 0.2 nozzle",
+		"Bambu Lab P1S 0.2 nozzle",
+		"Bambu Lab X1E 0.2 nozzle",
 		"Bambu Lab X1 Carbon 0.4 nozzle",
-		"Bambu Lab X1 Carbon 0.6 nozzle",
-		"Bambu Lab X1 Carbon 0.8 nozzle",
 		"Bambu Lab P1S 0.4 nozzle",
-		"Bambu Lab P1S 0.6 nozzle",
-		"Bambu Lab P1S 0.8 nozzle",
 		"Bambu Lab X1E 0.4 nozzle",
+		"Bambu Lab X1 Carbon 0.6 nozzle",
+		"Bambu Lab P1S 0.6 nozzle",
 		"Bambu Lab X1E 0.6 nozzle",
+		"Bambu Lab X1 Carbon 0.8 nozzle",
+		"Bambu Lab P1S 0.8 nozzle",
 		"Bambu Lab X1E 0.8 nozzle"
 	],
 	"fan_max_speed": [
@@ -26,6 +30,15 @@
 		"0.95"
 	],
 	"filament_max_volumetric_speed": [
+		"1.6",
+		"16",
+		"16",
 		"16"
+	],
+	"filament_nozzle_variant": [
+		"0.2",
+		"0.4",
+		"0.6",
+		"0.8"
 	]
 }

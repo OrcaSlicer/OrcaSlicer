@@ -1,6 +1,7 @@
 {
 	"type": "filament",
 	"name": "PrintaLot PLA Flex @BBL H2DP",
+	"renamed_from": "PrintaLot PLA Flex BBL H2DP;PrintaLot PLA Flex @BBL H2DP 0.2 nozzle;PrintaLot PLA Flex BBL H2DP 0.2 nozzle",
 	"inherits": "PrintaLot PLA Flex @base",
 	"from": "system",
 	"setting_id": "2MOUkakkUMVs6GLr",
@@ -13,6 +14,12 @@
 		"Direct Drive High Flow"
 	],
 	"filament_max_volumetric_speed": [
+		"1.6",
+		"14",
+		"14",
+		"14",
+		"1.6",
+		"14",
 		"14",
 		"14"
 	],
@@ -25,8 +32,15 @@
 		"1"
 	],
 	"compatible_printers": [
+		"Bambu Lab H2D Pro 0.2 nozzle",
 		"Bambu Lab H2D Pro 0.4 nozzle",
 		"Bambu Lab H2D Pro 0.6 nozzle",
 		"Bambu Lab H2D Pro 0.8 nozzle"
+	],
+	"filament_nozzle_variant": [
+		"0.2",
+		"0.4",
+		"0.6",
+		"0.8"
 	]
 }
