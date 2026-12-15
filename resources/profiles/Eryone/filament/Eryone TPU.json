@@ -1,12 +1,14 @@
 {
 	"type": "filament",
 	"name": "Eryone TPU",
+	"renamed_from": "Eryone TPU @0.2 nozzle;Eryone TPU 0.2 nozzle",
 	"inherits": "Eryone Standard PLA",
 	"from": "system",
 	"setting_id": "ci6MWQPZNf09qrOJ",
 	"filament_id": "OFhUjPA5",
 	"instantiation": "true",
 	"compatible_printers": [
+		"Thinker X400 0.2 nozzle",
 		"Thinker X400 0.4 nozzle"
 	],
 	"filament_end_gcode": [
@@ -19,6 +21,7 @@
 		"90"
 	],
 	"filament_max_volumetric_speed": [
+		"2",
 		"5"
 	],
 	"filament_retraction_length": [
@@ -44,5 +47,9 @@
 	],
 	"slow_down_layer_time": [
 		"8"
+	],
+	"filament_nozzle_variant": [
+		"0.2",
+		"0.4"
 	]
 }
