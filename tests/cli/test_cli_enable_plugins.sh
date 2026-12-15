@@ -3,11 +3,13 @@
 #
 # A test plugin in <datadir>/orca_plugins provides two slicing pipeline capabilities. "CLI test
 # stamp" counts the layers it sees at Step.posSlice and appends that count to the G-code at
-# Step.psGCodePostProcess. "CLI test failure" returns a fatal error at Step.posSlice.
+# Step.psGCodePostProcess. "CLI test failure" returns a fatal error at Step.posSlice. A second
+# plugin asks for a permission it was never granted, so it cannot load without a prompt.
 #
 # Without --enable-plugins no plugin runs, and each named capability gets a warning. With it, the
 # named capability runs at both kinds of step, a plugin error fails the run, and a named capability
-# that no loaded plugin provides fails the run before slicing.
+# that the slice cannot dispatch fails the run before slicing. The plugin that cannot load gets a
+# warning, and its saved enable state does not change.
 #
 # usage: test_cli_enable_plugins.sh <orca-slicer binary> <python3>
 set -u
@@ -78,6 +80,37 @@ cat > "$WORK/datadir/orca_plugins/cli_test_plugin/.install_state.json" <<'EOF'
 }
 EOF
 
+# An enabled plugin whose permission request needs a prompt.
+mkdir -p "$WORK/datadir/orca_plugins/cli_test_ungranted"
+cat > "$WORK/datadir/orca_plugins/cli_test_ungranted/cli_test_ungranted.py" <<'EOF'
+# /// script
+# requires-python = ">=3.12"
+#
+# [tool.orcaslicer.plugin]
+# name = "CLI test ungranted"
+# description = "Fixture for tests/cli/test_cli_enable_plugins.sh."
+# author = "OrcaSlicer tests"
+# version = "1.0.0"
+# ///
+import orca
+
+
+class Unused(orca.slicing.SlicingPipelineCapabilityBase):
+    def get_name(self):
+        return "CLI test ungranted"
+
+    def execute(self, ctx):
+        return orca.ExecutionResult.success()
+
+
+@orca.plugin
+class CliTestUngranted(orca.base):
+    def register_capabilities(self):
+        orca.request_permissions(tools=True)
+        orca.register_capability(Unused)
+EOF
+cp "$WORK/datadir/orca_plugins/cli_test_plugin/.install_state.json" "$WORK/datadir/orca_plugins/cli_test_ungranted/"
+
 # Standalone presets: without "inherits" the CLI loads them as-is, with no preset bundle.
 cat > "$WORK/machine.json" <<'EOF'
 {
@@ -89,7 +122,7 @@ cat > "$WORK/machine.json" <<'EOF'
     "layer_change_gcode": "G92 E0"
 }
 EOF
-# process <file> <slicing_pipeline_plugin value>
+# process <file> <slicing_pipeline_plugin value> [extra JSON member]
 process() {
     cat > "$1" <<EOF
 {
@@ -98,6 +131,7 @@ process() {
     "name": "CLI plugin test process",
     "layer_height": "0.2",
     "initial_layer_print_height": "0.2",
+    ${3:+$3,}
     "slicing_pipeline_plugin": "$2"
 }
 EOF
@@ -105,6 +139,9 @@ EOF
 process "$WORK/stamp.json" "CLI test stamp"
 process "$WORK/failure.json" "CLI test failure"
 process "$WORK/missing.json" "CLI test missing"
+# The plugins manifest names the capability's package by a key no installed plugin has, as a 3MF
+# saved where the plugin came from another source does. The slice dispatches through that key.
+process "$WORK/other_package.json" "CLI test stamp" '"plugins": ["CLI test plugin;other-package-id;CLI test stamp"]'
 
 # A 20x20x4 mm box: 20 layers of 0.2 mm.
 "$PY" - "$WORK/box.stl" <<'EOF'
@@ -176,6 +213,14 @@ echo "== with --enable-plugins the named plugin runs at posSlice and at psGCodeP
 run on "$WORK/stamp.json" --enable-plugins
 expect_status on $CLI_SUCCESS
 expect_stamp on "; CLI test stamp: 20 layers"
+expect_log on "did not load"
+"$PY" - "$WORK/datadir/orca_plugins/cli_test_ungranted/.install_state.json" <<'EOF' || fail "on: the plugin that did not load was disabled"
+import json, sys
+
+with open(sys.argv[1]) as f:
+    enabled = json.load(f).get("enabled")
+sys.exit(0 if enabled is True else "enabled is %r, want True" % (enabled,))
+EOF
 
 echo "== a plugin error fails the run"
 run failure "$WORK/failure.json" --enable-plugins
@@ -186,11 +231,17 @@ expect_stamp failure none
 echo "== a named capability that no loaded plugin provides fails the run before slicing"
 run missing "$WORK/missing.json" --enable-plugins
 expect_status missing $CLI_SLICING_ERROR
-expect_log missing "slicing pipeline plugin 'CLI test missing' is not installed, enabled and loaded"
+expect_log missing "slicing pipeline plugin 'CLI test missing' is not loaded"
 expect_stamp missing none
 
+echo "== a capability whose manifest names a package that is not loaded fails the run before slicing"
+run other_package "$WORK/other_package.json" --enable-plugins
+expect_status other_package $CLI_SLICING_ERROR
+expect_log other_package "slicing pipeline plugin 'CLI test stamp' is not loaded"
+expect_stamp other_package none
+
 if [ "$fails" -ne 0 ]; then
-    for tag in off on failure missing; do
+    for tag in off on failure missing other_package; do
         echo "--- $tag log"
         tail -n 20 "$WORK/$tag/log"
     done

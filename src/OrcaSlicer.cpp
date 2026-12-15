@@ -562,6 +562,7 @@ static void cli_report_config_substitutions(const std::string &file, const Confi
 static bool cli_load_plugins(std::string &error)
 {
     PluginManager &plugin_mgr = PluginManager::instance();
+    plugin_mgr.set_headless(true);
     if (!plugin_mgr.initialize()) {
         error = "Failed to start the Python interpreter for plugins: " + PythonInterpreter::instance().last_error();
         return false;
@@ -593,15 +594,27 @@ static bool cli_load_plugins(std::string &error)
     return true;
 }
 
-// The slicing_pipeline_plugin capabilities no loaded, enabled plugin provides. Print::process() and
-// the G-code post-processing step skip such a capability, so the CLI refuses to slice without it.
-static std::vector<std::string> cli_unavailable_pipeline_plugins(const ConfigOptionStrings &capabilities)
+// The slicing_pipeline_plugin capabilities that resolve, as execute_capabilities_from_refs resolves
+// them, to no loaded and enabled capability. Print::process() and the G-code post-processing step
+// skip such a capability, so the CLI refuses to slice without it.
+static std::vector<std::string> cli_unavailable_pipeline_plugins(const DynamicPrintConfig &config)
 {
     std::vector<std::string> unavailable;
-    for (const std::string &capability : capabilities.values)
-        if (!capability.empty() &&
-            !PluginManager::instance().get_plugin_capability(capability, PluginCapabilityType::SlicingPipeline, /*only_enabled=*/true))
+    const auto *capabilities = config.option<ConfigOptionStrings>("slicing_pipeline_plugin");
+    if (capabilities == nullptr)
+        return unavailable;
+    for (const std::string &capability : capabilities->values) {
+        if (capability.empty())
+            continue;
+        bool by_name = false;
+        const std::optional<PluginCapabilityRef> ref = resolve_configured_capability_ref(
+            capability, config.option<ConfigOptionStrings>("plugins"), PluginCapabilityType::SlicingPipeline, by_name);
+        const bool available = ref && PluginManager::instance().get_plugin_capability(
+                                          {PluginCapabilityType::SlicingPipeline, ref->capability_name, ref->uuid.empty() ? ref->name : ref->uuid},
+                                          /*only_enabled=*/true);
+        if (!available)
             unavailable.push_back(capability);
+    }
     return unavailable;
 }
 
@@ -1662,19 +1675,11 @@ int CLI::run(int argc, char **argv)
     const bool enable_plugins = m_config.opt_bool("enable_plugins");
     // Shut the plugins and Python down on every return from run(), as GUI_App does on exit.
     // Python finalized from its static destructor, after other statics are gone, corrupts the heap.
-    struct PluginShutdown
-    {
-        bool active = false;
-        ~PluginShutdown()
-        {
-            if (active) {
-                PluginManager::instance().shutdown();
-                PythonInterpreter::instance().shutdown();
-            }
-        }
-    } plugin_shutdown;
+    ScopeGuard plugin_shutdown(enable_plugins ? ScopeGuard::Closure([] {
+        PluginManager::instance().shutdown();
+        PythonInterpreter::instance().shutdown();
+    }) : ScopeGuard::Closure());
     if (enable_plugins) {
-        plugin_shutdown.active = true;
         std::string plugin_error;
         if (!cli_load_plugins(plugin_error)) {
             boost::nowide::cerr << plugin_error << std::endl;
@@ -7268,10 +7273,10 @@ int CLI::run(int argc, char **argv)
                                 if (printer_technology == ptFFF) {
                                     const auto *pipeline_plugins = print_fff->full_print_config().option<ConfigOptionStrings>("slicing_pipeline_plugin");
                                     if (pipeline_plugins != nullptr && enable_plugins) {
-                                        const std::vector<std::string> unavailable = cli_unavailable_pipeline_plugins(*pipeline_plugins);
+                                        const std::vector<std::string> unavailable = cli_unavailable_pipeline_plugins(print_fff->full_print_config());
                                         if (!unavailable.empty()) {
                                             const std::string message = "plate " + std::to_string(index + 1) + ": slicing pipeline plugin '" + unavailable.front() +
-                                                                        "' is not installed, enabled and loaded";
+                                                                        "' is not loaded";
                                             boost::nowide::cerr << message << std::endl;
                                             record_exit_reson(outfile_dir, CLI_SLICING_ERROR, index + 1, message, sliced_info);
                                             flush_and_exit(CLI_SLICING_ERROR);
