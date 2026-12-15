@@ -26,6 +26,7 @@
 #include "libslic3r/Config.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/TriangleMesh.hpp"
+#include "libslic3r/Machine.hpp"
 #include "libslic3r/Print.hpp"
 #include "libslic3r/PrintBase.hpp"
 #include "libslic3r/CustomGCode.hpp"
@@ -200,8 +201,8 @@ static std::vector<double> wait_park_xs(const std::string& gcode)
 // GCodeProcessor pass over it. MoveVertex::time is the duration of one move and gcode_id is the
 // line it came from (already rebased past the M73 insertions), so the running sum before the first
 // move of a line is the elapsed time at that line. The file carries its own config footer, so
-// process_file configures the processor -- including the shared s_IsBBLPrinter static that other
-// tests in this binary mutate -- from the settings the export itself used.
+// process_file configures the processor from the settings the export itself used; the G-code comes
+// from a non-Bambu print, so the processor reads it as one.
 static std::vector<double> elapsed_time_by_line(const std::string& gcode)
 {
     ScopedTemporaryFile temp_gcode(".gcode");
@@ -210,6 +211,7 @@ static std::vector<double> elapsed_time_by_line(const std::string& gcode)
         os << gcode;
     }
     GCodeProcessor processor;
+    processor.set_machine(Machine::from_bambu_flag(false));
     processor.process_file(temp_gcode.string());
 
     constexpr size_t    NORMAL  = size_t(PrintEstimatedStatistics::ETimeMode::Normal);
@@ -2020,7 +2022,7 @@ TEST_CASE("Hotend placeholders resolve to -1 on a BBL printer and to the extrude
     config.set_key_value("change_filament_gcode", new ConfigOptionString(
         "; hotend change filament [current_filament_id]: [current_hotend] [next_hotend]"));
     Print print;
-    print.is_BBL_printer() = is_bbl;
+    print.set_machine(Machine::from_bambu_flag(is_bbl));
     Model model;
     init_print({ cube(20) }, print, model, config);
     const std::string gcode = Slic3r::Test::gcode(print);
@@ -2797,7 +2799,7 @@ TEST_CASE("Print::validate warns when used filament slots exceed the configured 
         Print print;
         Model model;
         init_print(std::vector<TriangleMesh>{ cube(20) }, print, model, config, &overrides);
-        print.is_BBL_printer() = true;
+        print.set_machine(Machine::from_bambu_flag(true));
 
         std::vector<StringObjectException> warnings;
         const StringObjectException err = print.validate(&warnings);
@@ -2955,4 +2957,85 @@ TEST_CASE("Each filament's walls keep their own max volumetric speed", "[MultiFi
     const size_t      at  = gcode.find(tag);
     REQUIRE(at != std::string::npos);
     CHECK_THAT(std::stod(gcode.substr(at + tag.size())), Catch::Matchers::WithinRel(2.0, 0.01));
+}
+
+// A single extruder multi-material printer whose firmware purges the flush length it gets on each filament change,
+// with or without a prime tower that only primes, orders each layer's filaments by those flush volumes.
+TEST_CASE("Filament order follows the flush volumes when the firmware purges", "[MultiFilament]")
+{
+    const bool prime_tower = GENERATE(false, true);
+    CAPTURE(prime_tower);
+    // 30 mm3 along the cycle 1 -> 3 -> 2 -> 4 -> 1, 300 mm3 between any other two filaments.
+    const std::vector<unsigned int> next_in_cycle = { 2, 3, 1, 0 };
+    const double                    cycle_flush   = 30.;
+    DynamicPrintConfig config = multifilament_config(4, {
+        { "flush_volumes_matrix",           "0,300,30,300,"
+                                            "300,0,300,30,"
+                                            "300,30,0,300,"
+                                            "30,300,300,0" },
+        { "flush_multiplier",               "1" },
+        { "single_extruder_multi_material", 1 },
+        { "purge_in_prime_tower",           0 },
+        { "enable_prime_tower",             prime_tower },
+        { "wipe_tower_type",                "type2" },
+        { "prime_tower_width",              35 },
+        { "wipe_tower_x",                   120 },
+        { "wipe_tower_y",                   120 },
+        { "gcode_flavor",                   "klipper" },
+        { "skirt_loops",                    0 },
+        { "brim_type",                      "no_brim" },
+        { "change_filament_gcode",          "T[next_extruder] PURGE_LENGTH=[flush_length]\n" },
+    });
+    // One box per filament, so every layer prints all four.
+    std::vector<TriangleMesh> boxes;
+    for (int box_index = 1; box_index <= 4; ++box_index) {
+        TriangleMesh box = make_cube(10., 10., 3.);
+        box.translate(20.f * box_index, 20.f, 0.f);
+        boxes.push_back(std::move(box));
+    }
+    const std::vector<std::vector<ConfigBase::SetDeserializeItem>> overrides =
+        { { { "extruder", 1 } }, { { "extruder", 2 } }, { { "extruder", 3 } }, { { "extruder", 4 } } };
+    Print print;
+    Model model;
+    init_print(std::move(boxes), print, model, config, &overrides, /*arrange=*/false);
+    const std::string gcode = Slic3r::Test::gcode(print);
+    CHECK((gcode.find("; CP TOOLCHANGE START") != std::string::npos) == prime_tower);
+
+    // Per layer, the filaments loaded and the flush length of each; the first entry holds what precedes the first layer.
+    std::vector<std::vector<std::pair<unsigned int, double>>> layer_changes(1);
+    const std::regex change_line("T(\\d+) PURGE_LENGTH=(\\S+)");
+    std::istringstream lines(gcode);
+    for (std::string line; std::getline(lines, line);) {
+        std::smatch match;
+        if (line.rfind(";LAYER_CHANGE", 0) == 0)
+            layer_changes.emplace_back();
+        else if (std::regex_match(line, match, change_line))
+            layer_changes.back().emplace_back(unsigned(std::stoul(match[1].str())), std::stod(match[2].str()));
+    }
+    REQUIRE(layer_changes.size() > 3);
+    REQUIRE_FALSE(layer_changes[1].empty());
+
+    // After the first layer, whose order is chosen separately, each layer loads the other three filaments along the
+    // cycle from the one the nozzle holds: 3 changes of 30 mm3, each a flush length of 30 mm3 over the filament area.
+    unsigned int held_filament = layer_changes[1].back().first;
+    size_t       changes       = 0;
+    double       flush_length  = 0.;
+    for (size_t layer = 2; layer < layer_changes.size(); ++layer) {
+        INFO("layer " << layer);
+        std::vector<unsigned int> expected;
+        for (unsigned int filament = next_in_cycle[held_filament]; filament != held_filament; filament = next_in_cycle[filament])
+            expected.push_back(filament);
+        std::vector<unsigned int> loaded;
+        for (const auto &[filament, length] : layer_changes[layer]) {
+            loaded.push_back(filament);
+            flush_length += length;
+        }
+        CHECK(loaded == expected);
+        changes += loaded.size();
+        if (!loaded.empty())
+            held_filament = loaded.back();
+    }
+    const double diameter      = config.opt_float("filament_diameter", 0);
+    const double filament_area = 0.25 * PI * diameter * diameter;
+    CHECK_THAT(flush_length, Catch::Matchers::WithinAbs(changes * cycle_flush / filament_area, 1e-3 * changes));
 }
