@@ -207,3 +207,17 @@ TEST_CASE("A saved filament's values read at the edited filament's diameters com
     check_values(values(saved, "pressure_advance"), {0.025, 0.035});
     check_values(values(saved, "filament_nozzle_variant"), {0.});
 }
+
+TEST_CASE("A value per variant applies at every nozzle diameter", "[FilamentNozzleValues]")
+{
+    DynamicPrintConfig config = two_variant_filament();
+    config.option<ConfigOptionFloats>("filament_nozzle_variant")->values = {0.4, 0.6};
+    config.option<ConfigOptionFloats>("pressure_advance")->values        = {0.025, 0.015, 0.035, 0.031};
+    // filament_max_volumetric_speed keeps one value per variant: 12 and 24.
+    CHECK_THAT(nozzle_value(config, "filament_max_volumetric_speed", 1, 0.6), WithinAbs(24., 1e-12));
+    expand_nozzle_values(config, "filament_max_volumetric_speed", 2);
+    check_values(values(config, "filament_max_volumetric_speed"), {12., 12., 24., 24.});
+    // A setting already per diameter is left as it is.
+    expand_nozzle_values(config, "pressure_advance", 2);
+    check_values(values(config, "pressure_advance"), {0.025, 0.015, 0.035, 0.031});
+}

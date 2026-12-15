@@ -508,7 +508,8 @@ TEST_CASE("A filament preset holds its values per variant and nozzle diameter th
         << R"({"name":"fdm_acme_root","sub_path":"machine/root.json"},)"
         << R"({"name":"Acme Printer","sub_path":"machine/printer.json"}],)"
         << R"("filament_list":[{"name":"fdm_acme_pla","sub_path":"filament/base.json"},)"
-        << R"({"name":"Acme PLA","sub_path":"filament/pla.json"},{"name":"Acme PLA Fine","sub_path":"filament/fine.json"}]})";
+        << R"({"name":"Acme PLA","sub_path":"filament/pla.json"},{"name":"Acme PLA Fine","sub_path":"filament/fine.json"},)"
+        << R"({"name":"Acme PLA Fast","sub_path":"filament/fast.json"}]})";
     std::ofstream((machine / "model.json").string())
         << R"({"type":"machine_model","name":"Acme One","nozzle_diameter":"0.4"})";
     std::ofstream((machine / "root.json").string())
@@ -529,6 +530,12 @@ TEST_CASE("A filament preset holds its values per variant and nozzle diameter th
         << R"("compatible_printers":["Acme Printer"],"filament_extruder_variant":["Direct Drive Standard","Direct Drive High Flow"],)"
         << R"("filament_nozzle_variant":["0.6"],"pressure_advance":["0.019","0.024"]})";
 
+    // One max volumetric speed per variant applies at both diameters.
+    std::ofstream((filament / "fast.json").string())
+        << R"({"type":"filament","name":"Acme PLA Fast","from":"system","instantiation":"true","inherits":"fdm_acme_pla","filament_id":"ACM02",)"
+        << R"("compatible_printers":["Acme Printer"],"filament_extruder_variant":["Direct Drive Standard","Direct Drive High Flow"],)"
+        << R"("filament_max_volumetric_speed":["14","24"]})";
+
     PresetBundle bundle;
     REQUIRE_NOTHROW(bundle.load_vendor_configs_from_json(root.string(), "Acme", PresetBundle::LoadSystem,
                                                          ForwardCompatibilitySubstitutionRule::EnableSilent));
@@ -543,6 +550,7 @@ TEST_CASE("A filament preset holds its values per variant and nozzle diameter th
     CHECK_THAT(values("Acme PLA Fine", "filament_nozzle_variant"), Catch::Matchers::Approx(std::vector<double>{0.6}).margin(1e-12));
     CHECK_THAT(values("Acme PLA Fine", "pressure_advance"), Catch::Matchers::Approx(std::vector<double>{0.019, 0.024}).margin(1e-12));
     CHECK_THAT(values("Acme PLA Fine", "filament_max_volumetric_speed"), Catch::Matchers::Approx(std::vector<double>{18., 28.}).margin(1e-12));
+    CHECK_THAT(values("Acme PLA Fast", "filament_max_volumetric_speed"), Catch::Matchers::Approx(std::vector<double>{14., 14., 24., 24.}).margin(1e-12));
 }
 
 // A project joins its filaments' values per variant and nozzle diameter one filament after the other, and splits them
