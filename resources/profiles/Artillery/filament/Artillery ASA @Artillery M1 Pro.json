@@ -1,8 +1,9 @@
 {
 	"type": "filament",
-	"name": "Artillery ASA @Artillery M1 Pro 0.6 nozzle",
+	"name": "Artillery ASA @Artillery M1 Pro",
+	"renamed_from": "Artillery ASA Artillery M1 Pro 0.6 nozzle;Artillery ASA @Artillery M1 Pro 0.2 nozzle;Artillery ASA Artillery M1 Pro 0.2 nozzle;Artillery ASA @Artillery M1 Pro 0.6 nozzle;Artillery ASA @Artillery M1 Pro 0.8 nozzle;Artillery ASA Artillery M1 Pro 0.8 nozzle",
 	"from": "User",
-	"setting_id": "znMfTFfxvJC7a732",
+	"setting_id": "ktVRVwa9K4gDmy2K",
 	"filament_id": "OF5YVJXH",
 	"instantiation": "true",
 	"activate_air_filtration": [
@@ -33,7 +34,9 @@
 		"3"
 	],
 	"compatible_printers": [
-		"Artillery M1 Pro 0.6 nozzle"
+		"Artillery M1 Pro 0.2 nozzle",
+		"Artillery M1 Pro 0.6 nozzle",
+		"Artillery M1 Pro 0.8 nozzle"
 	],
 	"compatible_printers_condition": "",
 	"compatible_prints": [],
@@ -111,6 +114,8 @@
 		"nil"
 	],
 	"filament_max_volumetric_speed": [
+		"2",
+		"18",
 		"18"
 	],
 	"filament_minimal_purge_on_wipe_tower": [
@@ -162,7 +167,7 @@
 		"40"
 	],
 	"filament_settings_id": [
-		"Artillery ASA @Artillery M1 Pro 0.6 nozzle"
+		"Artillery ASA @Artillery M1 Pro"
 	],
 	"filament_shrink": [
 		"100%"
@@ -283,5 +288,10 @@
 	],
 	"cool_plate_temp_initial_layer": [
 		"100"
+	],
+	"filament_nozzle_variant": [
+		"0.2",
+		"0.6",
+		"0.8"
 	]
 }
