@@ -6,8 +6,7 @@
 // boundary, so the slice never indexes a per-N array past its end. Every current vector option is classified
 // (per-N or explicitly Custom), and the [Cardinality] completeness test fails if a new one is left unclassified.
 
-#ifndef slic3r_PrintConfigCardinality_hpp_
-#define slic3r_PrintConfigCardinality_hpp_
+#pragma once
 
 #include <cstddef>
 #include <cstdint>
@@ -69,5 +68,3 @@ std::vector<CardinalityMismatch> cardinality_contradictions(const ConfigBase &co
 //   config.get_parameter_size(key, n)   - legacy per-key shim (set_num_extruders' path); prefer expected_size().
 
 } // namespace Slic3r
-
-#endif // slic3r_PrintConfigCardinality_hpp_
