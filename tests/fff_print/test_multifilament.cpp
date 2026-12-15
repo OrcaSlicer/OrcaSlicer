@@ -26,6 +26,7 @@
 #include "libslic3r/Config.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/TriangleMesh.hpp"
+#include "libslic3r/Machine.hpp"
 #include "libslic3r/Print.hpp"
 #include "libslic3r/PrintBase.hpp"
 #include "libslic3r/CustomGCode.hpp"
@@ -200,8 +201,8 @@ static std::vector<double> wait_park_xs(const std::string& gcode)
 // GCodeProcessor pass over it. MoveVertex::time is the duration of one move and gcode_id is the
 // line it came from (already rebased past the M73 insertions), so the running sum before the first
 // move of a line is the elapsed time at that line. The file carries its own config footer, so
-// process_file configures the processor -- including the shared s_IsBBLPrinter static that other
-// tests in this binary mutate -- from the settings the export itself used.
+// process_file configures the processor from the settings the export itself used; the G-code comes
+// from a non-Bambu print, so the processor reads it as one.
 static std::vector<double> elapsed_time_by_line(const std::string& gcode)
 {
     ScopedTemporaryFile temp_gcode(".gcode");
@@ -210,6 +211,7 @@ static std::vector<double> elapsed_time_by_line(const std::string& gcode)
         os << gcode;
     }
     GCodeProcessor processor;
+    processor.set_machine(Machine::from_bambu_flag(false));
     processor.process_file(temp_gcode.string());
 
     constexpr size_t    NORMAL  = size_t(PrintEstimatedStatistics::ETimeMode::Normal);
@@ -2020,7 +2022,7 @@ TEST_CASE("Hotend placeholders resolve to -1 on a BBL printer and to the extrude
     config.set_key_value("change_filament_gcode", new ConfigOptionString(
         "; hotend change filament [current_filament_id]: [current_hotend] [next_hotend]"));
     Print print;
-    print.is_BBL_printer() = is_bbl;
+    print.set_machine(Machine::from_bambu_flag(is_bbl));
     Model model;
     init_print({ cube(20) }, print, model, config);
     const std::string gcode = Slic3r::Test::gcode(print);
@@ -2797,7 +2799,7 @@ TEST_CASE("Print::validate warns when used filament slots exceed the configured 
         Print print;
         Model model;
         init_print(std::vector<TriangleMesh>{ cube(20) }, print, model, config, &overrides);
-        print.is_BBL_printer() = true;
+        print.set_machine(Machine::from_bambu_flag(true));
 
         std::vector<StringObjectException> warnings;
         const StringObjectException err = print.validate(&warnings);

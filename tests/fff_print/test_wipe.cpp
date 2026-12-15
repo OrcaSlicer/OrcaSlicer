@@ -84,8 +84,8 @@ struct WipeTrajectory {
 
 std::vector<WipeTrajectory> wipe_trajectories(const std::string &gcode)
 {
-    const std::string &start_tag = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_Start);
-    const std::string &end_tag   = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_End);
+    const std::string &start_tag = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_Start, false);
+    const std::string &end_tag   = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_End, false);
     std::vector<WipeTrajectory> trajectories;
     bool in_wipe = false;
 
@@ -157,8 +157,8 @@ TEST_CASE("Wipe retraction preserves fractional speed with inward wipe disabled"
         {"wipe_distance", "2"},
     });
     const std::string output = slice({make_cube(10., 10., 1.)}, config);
-    const auto &start_tag = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_Start);
-    const auto &end_tag = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_End);
+    const auto &start_tag = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_Start, false);
+    const auto &end_tag = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_End, false);
     double before_wipe = 0.;
     double during_wipe = 0.;
     bool in_wipe = false;
@@ -230,9 +230,9 @@ TEST_CASE("Inward wipe preserves retraction splits and minimum travel", "[Wipe][
     for (bool inward : {false, true}) {
         config.set_key_value("wipe_inward", new ConfigOptionBool(inward));
         const std::string output = slice({make_cube(10., 10., 1.)}, config);
-        const auto &role_tag = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Role);
-        const auto &start_tag = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_Start);
-        const auto &end_tag = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_End);
+        const auto &role_tag = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Role, false);
+        const auto &start_tag = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_Start, false);
+        const auto &end_tag = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_End, false);
         ExtrusionRole role = erNone;
         bool after_outer_wall = false;
         bool in_wipe = false;
@@ -672,8 +672,8 @@ TEST_CASE("Wipe on loops preserves the corner move with inward wipe disabled", "
     config.set_deserialize_strict({{"nozzle_diameter", nozzle_diameter}, {"seam_position", "nearest"},
                                    {"gcode_comments", comments}});
     const std::string output = slice({make_cube(10., 10., 1.)}, config);
-    const auto &role_tag = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Role);
-    const auto &wipe_tag = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_Start);
+    const auto &role_tag = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Role, false);
+    const auto &wipe_tag = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_Start, false);
     ExtrusionRole role = erNone;
     std::vector<Vec2d> loop;
     bool after_extrusion = false;
@@ -739,8 +739,8 @@ TEST_CASE("Inward wipe remains valid after wipe on loops moves the nozzle", "[Wi
     for (const std::string *output : {&loop_move, &combined}) {
         INFO("wipe_inward: " << (output == &combined));
         std::map<double, std::vector<Vec2d>> loop_moves_by_layer;
-        const auto &role_tag = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Role);
-        const auto &wipe_tag = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_Start);
+        const auto &role_tag = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Role, false);
+        const auto &wipe_tag = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_Start, false);
         ExtrusionRole role = erNone;
         bool after_extrusion = false;
         GCodeReader parser;
@@ -816,7 +816,7 @@ TEST_CASE("A wipe retracts the full length on a first layer with Hilbert curve b
     });
     // Two cubes, so each layer travels between them and retracts with a wipe.
     const std::string output = slice({make_cube(10., 10., 1.), make_cube(10., 10., 1.)}, config);
-    const auto &start_tag = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_Start);
+    const auto &start_tag = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_Start, false);
     bool wipe_seen = false;
     double retracted = 0.;
     size_t wipes = 0;
