@@ -15,10 +15,10 @@
 		"10%"
 	],
 	"overhang_fan_speed": [
-		"55"
+		"100"
 	],
 	"fan_cooling_layer_time": [
-		"10"
+		"30"
 	],
 	"filament_cost": [
 		"40"
@@ -85,5 +85,26 @@
 	],
 	"nozzle_temperature_range_high": [
 		"255"
+	],
+	"hot_plate_temp": [
+		"80"
+	],
+	"hot_plate_temp_initial_layer": [
+		"80"
+	],
+	"textured_plate_temp": [
+		"80"
+	],
+	"textured_plate_temp_initial_layer": [
+		"80"
+	],
+	"supertack_plate_temp": [
+		"70"
+	],
+	"supertack_plate_temp_initial_layer": [
+		"70"
+	],
+	"close_fan_the_first_x_layers": [
+		"3"
 	]
 }

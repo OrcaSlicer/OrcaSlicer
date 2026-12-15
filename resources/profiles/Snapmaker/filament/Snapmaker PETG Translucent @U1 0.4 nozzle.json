@@ -98,7 +98,7 @@
 	],
 	"pressure_advance": [
 		"0.04",
-		"0.05"
+		"0.038"
 	],
 	"slow_down_min_speed": [
 		"10"

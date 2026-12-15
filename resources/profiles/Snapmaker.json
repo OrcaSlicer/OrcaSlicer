@@ -1877,8 +1877,16 @@
 			"sub_path": "filament/Generic PETG HF @U1 0.8 nozzle.json"
 		},
 		{
-			"name": "Generic PETG-CF @U1",
-			"sub_path": "filament/Generic PETG-CF @U1.json"
+			"name": "Generic PETG-CF @U1 0.4 nozzle",
+			"sub_path": "filament/Generic PETG-CF @U1 0.4 nozzle.json"
+		},
+		{
+			"name": "Generic PETG-CF @U1 0.6 nozzle",
+			"sub_path": "filament/Generic PETG-CF @U1 0.6 nozzle.json"
+		},
+		{
+			"name": "Generic PETG-CF @U1 0.8 nozzle",
+			"sub_path": "filament/Generic PETG-CF @U1 0.8 nozzle.json"
 		},
 		{
 			"name": "Generic PLA @U1 0.2 nozzle",

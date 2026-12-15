@@ -27,5 +27,35 @@
 	"additional_cooling_fan_speed": [
 		"70",
 		"70"
+	],
+	"filament_retraction_length": [
+		"nil",
+		"1.2"
+	],
+	"filament_z_hop_types": [
+		"nil",
+		"Slope Lift"
+	],
+	"hot_plate_temp": [
+		"65"
+	],
+	"hot_plate_temp_initial_layer": [
+		"65"
+	],
+	"textured_plate_temp": [
+		"65"
+	],
+	"textured_plate_temp_initial_layer": [
+		"65"
+	],
+	"slow_down_layer_time": [
+		"8"
+	],
+	"slow_down_min_speed": [
+		"20"
+	],
+	"filament_multitool_ramming_volume": [
+		"0.5",
+		"0.5"
 	]
 }

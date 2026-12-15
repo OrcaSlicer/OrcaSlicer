@@ -37,5 +37,14 @@
 	],
 	"temperature_vitrification": [
 		"45"
+	],
+	"hot_plate_temp": [
+		"65"
+	],
+	"supertack_plate_temp": [
+		"45"
+	],
+	"supertack_plate_temp_initial_layer": [
+		"45"
 	]
 }

@@ -141,5 +141,11 @@
 	"additional_cooling_fan_speed": [
 		"70",
 		"70"
+	],
+	"supertack_plate_temp": [
+		"50"
+	],
+	"supertack_plate_temp_initial_layer": [
+		"50"
 	]
 }

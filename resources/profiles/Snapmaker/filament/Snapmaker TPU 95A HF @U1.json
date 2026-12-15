@@ -20,8 +20,8 @@
 		"1"
 	],
 	"filament_multitool_ramming_volume": [
-		"0.1",
-		"0.1"
+		"5",
+		"5"
 	],
 	"enable_pressure_advance": [
 		"0",
@@ -51,8 +51,8 @@
 		"9"
 	],
 	"filament_multitool_ramming_flow": [
-		"10",
-		"10"
+		"15",
+		"15"
 	],
 	"filament_retract_length_toolchange": [
 		"6",
@@ -173,5 +173,11 @@
 	"additional_cooling_fan_speed": [
 		"70",
 		"70"
+	],
+	"supertack_plate_temp": [
+		"0"
+	],
+	"supertack_plate_temp_initial_layer": [
+		"0"
 	]
 }
