@@ -1156,6 +1156,32 @@ std::vector<GCodeProcessorResult::MoveVertex> extrusions_of(const std::vector<GC
     return extrusions;
 }
 
+// Nozzle temperatures of the extrusions of Marlin G-code, streamed with `filaments` filaments.
+std::vector<float> extrusion_temperatures(const std::string &gcode, size_t filaments, bool bbl_printer = false, bool imex = false)
+{
+    FullPrintConfig config;
+    config.gcode_flavor.value = gcfMarlinFirmware;
+    config.filament_diameter.values.assign(filaments, 1.75);
+    config.filament_map.values.assign(filaments, 1);
+    config.is_imex.value = imex;
+    const bool       was_bbl_printer = GCodeProcessor::s_IsBBLPrinter;
+    const ScopeGuard restore_bbl_printer([was_bbl_printer] { GCodeProcessor::s_IsBBLPrinter = was_bbl_printer; });
+    GCodeProcessor::s_IsBBLPrinter = bbl_printer;
+    GCodeProcessor processor;
+    processor.reset();
+    processor.initialize("temperature.gcode");
+    processor.initialize_result_moves();
+    processor.apply_config(config);
+    processor.process_buffer(gcode);
+    processor.finalize(false);
+    std::vector<float> temperatures;
+    for (const GCodeProcessorResult::MoveVertex &move : extrusions_of(processor.result().moves))
+        temperatures.push_back(move.temperature);
+    return temperatures;
+}
+
+const std::string extrude_once = "G90\nM83\nG1 X10 Y10 Z0.2 F3000\nG1 X20 Y10 E1 F1200\n";
+
 struct VirtualFlushEstimate
 {
     double time;
@@ -1268,6 +1294,43 @@ TEST_CASE("Klipper RESTORE_GCODE_STATE MOVE=1 travels back to the saved position
     CHECK_THAT(extrusion.feedrate, Catch::Matchers::WithinAbs(50., 1e-3));
 }
 
+TEST_CASE("Turning off another tool's heater keeps the selected tool's temperature", "[GCodeProcessor][Regression]")
+{
+    // Start G-code of a single-nozzle printer that heats T0 and switches off a T1 it does not have.
+    const std::string off = GENERATE(std::string("M104 S0 T1\n"), std::string("M109 S0 T1\n"), std::string("M109 R0 T1\n"));
+    CAPTURE(off);
+    const auto temperatures = extrusion_temperatures("M104 S210 T0\n" + off + extrude_once, 1);
+    REQUIRE_FALSE(temperatures.empty());
+    CHECK_THAT(temperatures.back(), Catch::Matchers::WithinAbs(210., 1e-3));
+}
+
+TEST_CASE("A temperature for the selected tool reaches its filament even when the tool number has no filament", "[GCodeProcessor]")
+{
+    // A profile that prints its one filament through the right nozzle selects T1 and heats it.
+    const auto temperatures = extrusion_temperatures("T1\nM109 T1 S215\n" + extrude_once, 1);
+    REQUIRE_FALSE(temperatures.empty());
+    CHECK_THAT(temperatures.back(), Catch::Matchers::WithinAbs(215., 1e-3));
+}
+
+TEST_CASE("A temperature set for another tool is the one its filament prints at", "[GCodeProcessor]")
+{
+    const auto temperatures = extrusion_temperatures("T0\nM104 S200\nM104 S230 T1\n" + extrude_once +
+                                                     "T1\nG1 X30 Y10 E1\n", 2);
+    REQUIRE(temperatures.size() >= 2);
+    CHECK_THAT(temperatures.front(), Catch::Matchers::WithinAbs(200., 1e-3));
+    CHECK_THAT(temperatures.back(), Catch::Matchers::WithinAbs(230., 1e-3));
+}
+
+TEST_CASE("On Bambu and IDEX printers a temperature's T does not choose the filament", "[GCodeProcessor]")
+{
+    // Their T numbers physical extruders or heads, which need not match the filament numbers.
+    const bool bbl_printer = GENERATE(true, false);
+    CAPTURE(bbl_printer);
+    const auto temperatures = extrusion_temperatures("T0\nM104 S220 T1\n" + extrude_once, 2, bbl_printer, !bbl_printer);
+    REQUIRE_FALSE(temperatures.empty());
+    CHECK_THAT(temperatures.back(), Catch::Matchers::WithinAbs(220., 1e-3));
+}
+
 TEST_CASE("Indented virtual commands and tags count in the estimate like unindented ones", "[GCodeProcessor][Regression]")
 {
     const bool        load_from_file = GENERATE(false, true);
@@ -1280,4 +1343,113 @@ TEST_CASE("Indented virtual commands and tags count in the estimate like uninden
     CHECK_THAT(flat.flush, Catch::Matchers::WithinRel(PI * 0.875 * 0.875 * 4., 1e-4));
     CHECK_THAT(indented.flush, Catch::Matchers::WithinRel(flat.flush, 1e-6));
     CHECK_THAT(indented.time, Catch::Matchers::WithinRel(flat.time, 1e-6));
+}
+
+TEST_CASE("SEMM Type 2 wipe tower cooling, stamping, and load moves do not inflate tower filament statistics", "[GCodeProcessor][WipeTower][Regression]")
+{
+    FullPrintConfig config;
+    config.gcode_flavor.value                   = gcfMarlinFirmware;
+    config.single_extruder_multi_material.value = true;
+    config.enable_prime_tower.value             = true;
+    config.wipe_tower_type.value                = WipeTowerType::Type2;
+    config.enable_filament_ramming.value        = true;
+    config.parking_pos_retraction.value         = 84.0;
+    config.extra_loading_move.value             = -52.0;
+    config.filament_diameter.values             = {1.75, 1.75};
+    config.filament_density.values              = {1.24, 1.24};
+    config.filament_colour.values               = {"#FF0000", "#00FF00"};
+    config.filament_type.values                 = {"PLA", "PLA"};
+    config.filament_cost.values                 = {20.0, 20.0};
+    config.filament_map.values                  = {1, 1};
+    config.nozzle_diameter.values               = {0.4};
+    config.nozzle_volume.values                 = {0.0};
+
+    const bool       was_bbl_printer = GCodeProcessor::s_IsBBLPrinter;
+    const ScopeGuard restore_bbl_printer([was_bbl_printer] { GCodeProcessor::s_IsBBLPrinter = was_bbl_printer; });
+    GCodeProcessor::s_IsBBLPrinter = false;
+
+    // MK4 MMU3-style relative-E sequence:
+    // - T0 loads 32 mm (parking 84 + extra_loading -52), extrudes 5 mm on model.
+    // - Wipe tower: 3 mm ramming, -55 mm unload, 2x cooling (+/-20 mm), stamping (+50/+5/-55 mm), -29 mm park.
+    // - T1 loads 32 mm (6.4 + 22.4 + 3.2 mm), wipes 10 mm on tower.
+    const std::string gcode =
+        "G90\nM83\n"
+        "T0\n"
+        "G1 E32 F1000\n"
+        ";TYPE:Outer wall\n"
+        "G1 X10 Y10 Z0.2 F6000\n"
+        "G1 X20 Y10 E5 F1800\n"
+        ";WIPE_TOWER_START\n"
+        ";TYPE:Prime tower\n"
+        "G1 X40 Y10 E3 F1800\n"
+        "G1 E-55 F4200\n"
+        "G1 X60 Y10 E20 F1200\n"
+        "G1 X40 Y10 E-20 F1200\n"
+        "G1 X60 Y10 E50 F1200\n"
+        "G1 X40 Y10 E5 F6000\n"
+        "G1 E-55 F4200\n"
+        "G1 X60 Y10 E20 F1200\n"
+        "G1 X40 Y10 E-20 F1200\n"
+        "G1 E-29 F4200\n"
+        "T1\n"
+        "; CP TOOLCHANGE LOAD\n"
+        "G1 E6.4 F1000\n"
+        "G1 X60 Y10 E22.4 F1800\n"
+        "G1 X40 Y10 E3.2 F300\n"
+        "; CP TOOLCHANGE WIPE\n"
+        "G1 X60 Y10 E10 F1800\n"
+        ";WIPE_TOWER_END\n";
+
+    ScopedTemporaryFile temp(".gcode");
+    {
+        std::ofstream os(temp.string());
+        os << gcode;
+    }
+
+    GCodeProcessor processor;
+    processor.apply_config(config);
+    processor.process_file(temp.string());
+    const GCodeProcessorResult &result = processor.get_result();
+    const auto                &stats  = result.print_statistics;
+
+    const double area = PI * 0.875 * 0.875;
+    REQUIRE(stats.model_volumes_per_extruder.count(0) == 1);
+    REQUIRE(stats.wipe_tower_volumes_per_extruder.count(0) == 1);
+    REQUIRE(stats.wipe_tower_volumes_per_extruder.count(1) == 1);
+    CHECK_THAT(stats.model_volumes_per_extruder.at(0), Catch::Matchers::WithinRel(area * 5.0, 1e-4));
+    CHECK_THAT(stats.wipe_tower_volumes_per_extruder.at(0), Catch::Matchers::WithinRel(area * 3.0, 1e-4));
+    CHECK_THAT(stats.wipe_tower_volumes_per_extruder.at(1), Catch::Matchers::WithinRel(area * 10.0, 1e-4));
+    CHECK_THAT(stats.total_volumes_per_extruder.at(0), Catch::Matchers::WithinRel(area * 8.0, 1e-4));
+    CHECK_THAT(stats.total_volumes_per_extruder.at(1), Catch::Matchers::WithinRel(area * 10.0, 1e-4));
+}
+
+TEST_CASE("Retraction-aware filament tracking stays disabled for Bambu printers", "[GCodeProcessor][WipeTower]")
+{
+    DynamicPrintConfig overrides;
+    overrides.set_deserialize_strict({
+        {"single_extruder_multi_material", 1},
+        {"enable_prime_tower",             1},
+        {"enable_filament_ramming",        1},
+        {"parking_pos_retraction",         92.0},
+        {"extra_loading_move",             -2.0},
+        {"filament_diameter",              "1.75,1.75"},
+        {"filament_density",               "1.24,1.24"},
+        {"filament_colour",                "#FF0000;#00FF00"},
+        {"filament_type",                  "PLA;PLA"},
+        {"filament_cost",                  "20;20"},
+        {"filament_map",                   "1,1"},
+    });
+
+    const std::string gcode =
+        "G90\nM83\n"
+        "T0\n"
+        "; FEATURE: Outer wall\n"
+        "G1 X10 Y10 Z0.2 F6000\n"
+        "G1 X20 Y10 E5 F1800\n";
+
+    GCodeProcessorResult result;
+    process_gcode(gcode, result, overrides);
+    const double area = PI * 0.875 * 0.875;
+    REQUIRE(result.print_statistics.model_volumes_per_extruder.count(0) == 1);
+    CHECK_THAT(result.print_statistics.model_volumes_per_extruder.at(0), Catch::Matchers::WithinRel(area * 5.0, 1e-4));
 }

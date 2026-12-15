@@ -2564,6 +2564,30 @@ void GCodeProcessor::UsedFilaments::reset()
 
     total_volume_cache = 0.0f;
     total_volumes_per_filament.clear();
+
+    filament_retracted_volume.clear();
+    recent_toolchange = false;
+}
+
+double GCodeProcessor::UsedFilaments::apply_retraction_tracking(double extruded_volume, size_t filament_id, double parking_volume, double extra_loading_volume)
+{
+    if (filament_id >= filament_retracted_volume.size())
+        filament_retracted_volume.resize(filament_id + 1, parking_volume);
+
+    if (recent_toolchange) {
+        extruded_volume -= extra_loading_volume;
+        recent_toolchange = false;
+    }
+
+    filament_retracted_volume[filament_id] -= extruded_volume;
+
+    if (filament_retracted_volume[filament_id] < 0.0) {
+        const double net_extruded_volume = -filament_retracted_volume[filament_id];
+        filament_retracted_volume[filament_id] = 0.0;
+        return net_extruded_volume;
+    }
+
+    return 0.0;
 }
 
 void GCodeProcessor::UsedFilaments::increase_support_caches(double extruded_volume)
@@ -2697,6 +2721,7 @@ void GCodeProcessorResult::reset() {
     // moves and lines_ends grow with the print: free them, as no reset result reuses the capacity.
     clear_and_shrink(moves);
     plate_mass = {};
+    first_layer_print_bbox.reset();
     object_masses.clear();
     body_masses.clear();
     support_masses.clear();
@@ -3161,6 +3186,18 @@ void GCodeProcessor::apply_config(const PrintConfig& config)
     size_t filament_count = config.filament_diameter.values.size();
     m_result.filaments_count = filament_count;
 
+    // On SEMM printers using Type 2 wipe tower with filament ramming (e.g. Prusa MMU),
+    // filaments are parked in the cooling tube and oscillate during cooling/stamping/loading.
+    // Track per-filament retracted volume so those non-extruding moves are not billed as plastic.
+    const bool is_wipe_tower_type2 = !s_IsBBLPrinter && config.wipe_tower_type.value == WipeTowerType::Type2;
+    m_track_retracted_filament = config.single_extruder_multi_material && filament_count > 1
+                                 && config.enable_prime_tower && is_wipe_tower_type2
+                                 && config.enable_filament_ramming;
+    if (m_track_retracted_filament) {
+        m_parking_position   = static_cast<float>(config.parking_pos_retraction.value);
+        m_extra_loading_move = static_cast<float>(config.extra_loading_move.value);
+    }
+
     // Orca:
     m_is_XL_printer = is_XL_printer(config);
     m_preheat_time = config.preheat_time;
@@ -3176,6 +3213,7 @@ void GCodeProcessor::apply_config(const PrintConfig& config)
         m_nozzle_volume[idx] = config.nozzle_volume.values[idx];
 
     m_physical_extruder_map = config.physical_extruder_map.values;
+    m_is_imex = config.is_imex.value;
     // Multi-nozzle context state, consumed by the multi-nozzle time model and pre-heat injector.
     m_extruder_max_nozzle_count = config.extruder_max_nozzle_count.values;
 
@@ -3368,6 +3406,8 @@ void GCodeProcessor::apply_config(const DynamicPrintConfig& config)
     if (physical_extruder_map != nullptr) {
         m_physical_extruder_map = physical_extruder_map->values;
     }
+    if (const ConfigOptionBool* is_imex = config.option<ConfigOptionBool>("is_imex"); is_imex != nullptr)
+        m_is_imex = is_imex->value;
 
     // Multi-nozzle context state, consumed by the multi-nozzle time model and pre-heat injector.
     const ConfigOptionIntsNullable* extruder_max_nozzle_count = config.option<ConfigOptionIntsNullable>("extruder_max_nozzle_count");
@@ -3550,6 +3590,22 @@ void GCodeProcessor::apply_config(const DynamicPrintConfig& config)
 
     const ConfigOptionPoints* extruder_offset = config.option<ConfigOptionPoints>("extruder_offset");
     const ConfigOptionBool* single_extruder_multi_material = config.option<ConfigOptionBool>("single_extruder_multi_material");
+    const ConfigOptionBool* enable_prime_tower = config.option<ConfigOptionBool>("enable_prime_tower");
+    if (enable_prime_tower == nullptr)
+        enable_prime_tower = config.option<ConfigOptionBool>("wipe_tower");
+    const ConfigOptionEnum<WipeTowerType>* wipe_tower_type = config.option<ConfigOptionEnum<WipeTowerType>>("wipe_tower_type");
+    const ConfigOptionBool* enable_filament_ramming = config.option<ConfigOptionBool>("enable_filament_ramming");
+    const bool is_semm = single_extruder_multi_material != nullptr && single_extruder_multi_material->getBool();
+    const bool has_prime_tower = enable_prime_tower != nullptr && enable_prime_tower->getBool();
+    const bool is_type2 = !s_IsBBLPrinter && (wipe_tower_type == nullptr || wipe_tower_type->value == WipeTowerType::Type2);
+    const bool ramming_enabled = enable_filament_ramming == nullptr || enable_filament_ramming->getBool();
+    m_track_retracted_filament = is_semm && m_result.filaments_count > 1 && has_prime_tower && is_type2 && ramming_enabled;
+    if (m_track_retracted_filament) {
+        if (const ConfigOptionFloat* parking_pos = config.option<ConfigOptionFloat>("parking_pos_retraction"); parking_pos != nullptr)
+            m_parking_position = static_cast<float>(parking_pos->value);
+        if (const ConfigOptionFloat* extra_load = config.option<ConfigOptionFloat>("extra_loading_move"); extra_load != nullptr)
+            m_extra_loading_move = static_cast<float>(extra_load->value);
+    }
     if (extruder_offset != nullptr) {
         //BBS: for single extruder multi material, only use the offset of first extruder
         if (single_extruder_multi_material != nullptr && single_extruder_multi_material->getBool()) {
@@ -3768,6 +3824,9 @@ void GCodeProcessor::reset()
     m_flushing = false;
     m_virtual_flushing = false;
     m_wipe_tower = false;
+    m_track_retracted_filament = false;
+    m_parking_position = 0.0f;
+    m_extra_loading_move = 0.0f;
     // reset SKIPPABLE tracking + the collected ranges (stored on the member; see run_post_process).
     m_skippable = false;
     m_skippable_type = SkipType::stNone;
@@ -3798,6 +3857,7 @@ void GCodeProcessor::reset()
     m_filament_id = std::vector<unsigned char>(MAXIMUM_EXTRUDER_NUMBER, static_cast<unsigned char>(-1));
     m_last_filament_id = std::vector<unsigned char>(MAXIMUM_EXTRUDER_NUMBER, static_cast<unsigned char>(-1));
     m_extruder_id = static_cast<unsigned char>(-1);
+    m_selected_tool = -1;
     // clear the multi-nozzle occupancy tracker between slices (the richer hotend-change model's only
     // mutable state). Inert for the single-nozzle fleet (never populated).
     m_nozzle_status_recorder = MultiNozzleUtils::NozzleStatusRecorder{};
@@ -3814,6 +3874,7 @@ void GCodeProcessor::reset()
     }
 
     m_physical_extruder_map.clear();
+    m_is_imex = false;
     m_extruder_max_nozzle_count = { 1 };
 
     // reset pre-heat / pre-cool injector estimator inputs to defaults. Repopulated by apply_config
@@ -5387,19 +5448,31 @@ void GCodeProcessor::process_G1(const std::array<std::optional<double>, 4>& axes
         }
     }
 
-    if (type == EMoveType::Extrude) {
-        float volume_extruded_filament = area_filament_cross_section * delta_pos[E];
-        float area_toolpath_cross_section = volume_extruded_filament / delta_xyz;
+    const double volume_extruded_filament = static_cast<double>(area_filament_cross_section) * static_cast<double>(delta_pos[E]);
+    double accounted_volume = 0.0;
+    if (m_track_retracted_filament) {
+        if (!m_flushing && delta_pos[E] != 0.0f) {
+            accounted_volume = m_used_filaments.apply_retraction_tracking(
+                volume_extruded_filament,
+                static_cast<size_t>(get_filament_id()),
+                static_cast<double>(area_filament_cross_section) * static_cast<double>(m_parking_position),
+                static_cast<double>(area_filament_cross_section) * static_cast<double>(m_extra_loading_move));
+        }
+    } else if (type == EMoveType::Extrude) {
+        accounted_volume = volume_extruded_filament;
+    }
 
-        if(m_extrusion_role == ExtrusionRole::erSupportMaterial || m_extrusion_role == ExtrusionRole::erSupportMaterialInterface || m_extrusion_role ==ExtrusionRole::erSupportTransition)
-            m_used_filaments.increase_support_caches(volume_extruded_filament);
-        else if (m_extrusion_role==ExtrusionRole::erWipeTower) {
-            m_used_filaments.increase_wipe_tower_caches(volume_extruded_filament);
-        }
-        else {
-            // save extruded volume to the cache
-            m_used_filaments.increase_model_caches(volume_extruded_filament);
-        }
+    if (accounted_volume > 0.0) {
+        if (m_extrusion_role == ExtrusionRole::erSupportMaterial || m_extrusion_role == ExtrusionRole::erSupportMaterialInterface || m_extrusion_role == ExtrusionRole::erSupportTransition)
+            m_used_filaments.increase_support_caches(accounted_volume);
+        else if (m_extrusion_role == ExtrusionRole::erWipeTower)
+            m_used_filaments.increase_wipe_tower_caches(accounted_volume);
+        else
+            m_used_filaments.increase_model_caches(accounted_volume);
+    }
+
+    if (type == EMoveType::Extrude) {
+        float area_toolpath_cross_section = static_cast<float>(volume_extruded_filament) / delta_xyz;
         // volume extruded filament / tool displacement = area toolpath cross section
         m_mm3_per_mm = area_toolpath_cross_section;
 
@@ -6699,10 +6772,24 @@ void GCodeProcessor::process_M83(const GCodeReader::GCodeLine& line)
 
 void GCodeProcessor::process_M104(const GCodeReader::GCodeLine& line)
 {
-    int filament_id = get_filament_id();
     float new_temp;
     if (line.has_value('S', new_temp))
-        m_extruder_temps[filament_id] = new_temp;
+        set_nozzle_temperature(line, new_temp);
+}
+
+void GCodeProcessor::set_nozzle_temperature(const GCodeReader::GCodeLine& line, float temperature)
+{
+    const int filament_id = get_filament_id();
+    float     tool;
+    // Bambu firmware numbers its physical extruders and IDEX printers their heads, so T is not read there.
+    if (s_IsBBLPrinter || m_is_imex || !line.has_value('T', tool) ||
+        static_cast<int>(tool) == (m_selected_tool >= 0 ? m_selected_tool : filament_id)) {
+        m_extruder_temps[filament_id] = temperature;
+        return;
+    }
+    // Another tool: it heats the filament of the same number, if there is one.
+    if (tool >= 0.f && static_cast<size_t>(tool) < m_extruder_temps.size())
+        m_extruder_temps[static_cast<size_t>(tool)] = temperature;
 }
 
 void GCodeProcessor::process_VM104(const GCodeReader::GCodeLine& line)
@@ -6840,20 +6927,9 @@ void GCodeProcessor::process_M109(const GCodeReader::GCodeLine& line)
 {
     if (m_flavor == gcfKlipper)
         simulate_st_synchronize();
-    int filament_id = get_filament_id();
     float new_temp;
-    if (line.has_value('R', new_temp)) {
-        float val;
-        if (line.has_value('T', val)) {
-            size_t eid = static_cast<size_t>(val);
-            if (eid < m_extruder_temps.size())
-                m_extruder_temps[eid] = new_temp;
-        }
-        else
-            m_extruder_temps[filament_id] = new_temp;
-    }
-    else if (line.has_value('S', new_temp))
-        m_extruder_temps[filament_id] = new_temp;
+    if (line.has_value('R', new_temp) || line.has_value('S', new_temp))
+        set_nozzle_temperature(line, new_temp);
 }
 
 void GCodeProcessor::process_VM109(const GCodeReader::GCodeLine& line)
@@ -7306,6 +7382,7 @@ void GCodeProcessor::process_T(const std::string_view command, int nozzle_id)
                 BOOST_LOG_TRIVIAL(error) << "Invalid T command (" << command << ").";
         }
         else {
+            m_selected_tool = static_cast<int>(eid);
             if (eid >= m_result.filaments_count) {
                 BOOST_LOG_TRIVIAL(error) << "Invalid T command (" << command << ").";
                 return;
@@ -7592,6 +7669,7 @@ void GCodeProcessor::process_filament_change(int id)
     else {
         if (prev_extruder_id == -1) {
             // initialize
+            m_used_filaments.on_toolchange();
             m_extruder_id = next_extruder_id;
             m_filament_id[next_extruder_id] = next_filament_id;
             m_time_processor.extruder_unloaded = false;
@@ -8263,6 +8341,7 @@ void GCodeProcessor::process_filaments(CustomGCode::Type code)
         m_used_filaments.process_wipe_tower_cache(this);
         m_used_filaments.process_support_cache(this);
         m_used_filaments.process_total_volume_cache(this);
+        m_used_filaments.on_toolchange();
         //BBS: reset remaining filament
         size_t last_extruder_id = get_extruder_id();
         m_remaining_volume[last_extruder_id] = m_nozzle_volume[last_extruder_id];
