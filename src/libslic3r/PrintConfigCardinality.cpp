@@ -78,6 +78,7 @@ static const std::set<std::string> custom_keys = {
     "default_filament_profile",
     "filament_ids",
     "extruder_ams_count",
+    "filament_dev_value_count",
 
     // Print-sequence, SLA corrections, post-process, and other owner-sized vectors.
     "first_layer_print_sequence",
@@ -89,9 +90,11 @@ static const std::set<std::string> custom_keys = {
     "wipe_tower_y",
     "small_area_infill_flow_compensation_model",
 
-    // Plugin name/capability lists (print options, not one-per-N).
+    // Plugin name/capability lists (print and printer options, not one-per-N).
     "plugins",
     "slicing_pipeline_plugin",
+    "printer_plugins",
+    "printer_asset_plugins",
 
     // IDEX/IQEX parallel-print modes: one entry per user-defined mode, not per extruder.
     "imex_mode_names",
