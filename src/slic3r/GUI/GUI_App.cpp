@@ -3599,7 +3599,9 @@ bool GUI_App::on_init_inner()
         }
 #endif
         Bind(EVT_SLIC3R_VERSION_ONLINE, [this](const wxCommandEvent& evt) {
-            if (this->plater_ == nullptr || !m_update_candidate.available)
+            // The dialog is modal and owns the candidate it shows, but queued events still
+            // run in its nested loop: one queued before it opened must not clear it.
+            if (this->plater_ == nullptr || !m_update_candidate.available || m_update_dialog_open)
                 return;
 
             // Readiness needs the helper's verified marker, not just the artifact's name:
