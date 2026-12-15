@@ -1949,7 +1949,8 @@ def check_variant_arrays(profiles_dir, vendor, strict=False):
             value, path = config[key]
             stride = _variant_stride(ptype, key, stride, config)
             width, need = len(_as_list(value)), variant_length * stride
-            if width == need:
+            # A value per variant and nozzle diameter may also be one value per variant, for every nozzle.
+            if width == need or (key in FILAMENT_NOZZLE_VALUE_KEYS and width == variant_length):
                 continue
             print_error(f'{rel}: "{key}" has {width} values for variant length {variant_length}'
                         f"{' (' + reason + ')' if reason else ''} at stride {stride}, "
@@ -3245,6 +3246,8 @@ def fix_variant_arrays(profiles_dir=PROFILES_DIR, vendors=None, dry_run=False, s
                     value, path = config[key]
                     stride = _variant_stride(ptype, key, stride, config)
                     values, need = _as_list(value), variant_length * stride
+                    if key in FILAMENT_NOZZLE_VALUE_KEYS and len(values) == variant_length:
+                        continue
                     if key in data:
                         if len(values) != need and instantiated and vendor in scope:
                             fitted = fit(rel, key, values, need, stride)

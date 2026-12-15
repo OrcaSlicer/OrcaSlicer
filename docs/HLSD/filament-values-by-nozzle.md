@@ -29,8 +29,10 @@ variant and diameter, variant first:
 ```
 
 The default list is a single 0: no diameters, one value per variant for every nozzle, as before the list existed. A
-list holding a 0 has no diameters. The two settings stay numbers, so their text forms and every other program that
-reads them are unchanged while a filament lists no diameters.
+list holding a 0 has no diameters. A setting that does not change with the nozzle may keep one value per variant while
+the other lists its diameters, as a pressure advance table beside one max volumetric speed. The two settings stay
+numbers, so their text forms and every other program that reads them are unchanged while a filament lists no
+diameters.
 
 A nozzle gets the value of its diameter, a PCHIP interpolation between the two listed diameters around it, or the
 value of the nearest listed diameter outside them, as adaptive pressure advance interpolates its model.
@@ -39,8 +41,10 @@ The keys and the helpers that read and edit them are in `src/libslic3r/FilamentN
 
 ## Presets
 
-The width of the two settings in a preset is the variant count times the diameter count. Loading a preset pads or
-cuts them to that width (`extend_default_config_length()`), like the other variant settings to the variant count.
+The width of the two settings in a preset is the variant count times the diameter count. Loading a preset writes a
+setting with one value per variant at every diameter (`expand_nozzle_values()`), then pads or cuts it to that width
+(`extend_default_config_length()`), like the other variant settings to the variant count, so a loaded config always
+holds the full width.
 
 A child preset that writes the two settings without a list of its own writes them for its parent's diameters, so it
 takes the parent's list first (`inherit_nozzle_variant()`). A child with a list of its own that does not write one of
@@ -103,7 +107,7 @@ and the two settings are per variant too.
 ## Profiles
 
 `scripts/orca_profile_tool.py` sizes the two settings by the composed preset's diameters (`_variant_stride()`) in
-`check` and `fix-variant`.
+`check` and `fix-variant`, and accepts one value per variant as well.
 
 ## Tests
 

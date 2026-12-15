@@ -160,6 +160,18 @@ double nozzle_value_at(const std::vector<double>& diameters, const std::vector<d
     return PchipInterpolatorHelper(diameters, values).interpolate(nozzle_diameter);
 }
 
+void expand_nozzle_values(DynamicPrintConfig& filament_config, const std::string& setting, size_t variant_count)
+{
+    const size_t count = nozzle_variant_count(filament_config);
+    auto*        opt   = filament_config.option<ConfigOptionFloats>(setting);
+    if (opt == nullptr || count == 1 || opt->size() != variant_count)
+        return;
+    std::vector<double> values;
+    for (double value : opt->values)
+        values.insert(values.end(), count, value);
+    opt->values = std::move(values);
+}
+
 double nozzle_value(const DynamicPrintConfig& filament_config, const std::string& setting, size_t variant, double nozzle_diameter)
 {
     const auto* opt = filament_config.option<ConfigOptionFloats>(setting);
@@ -167,6 +179,10 @@ double nozzle_value(const DynamicPrintConfig& filament_config, const std::string
         return 0.;
     const std::vector<double> diameters = nozzle_variant_diameters(filament_config);
     const size_t              count     = std::max<size_t>(1, diameters.size());
+    // One value per variant for every nozzle.
+    if (const auto* variants = filament_config.option<ConfigOptionStrings>("filament_extruder_variant");
+        count > 1 && opt->size() == (variants != nullptr && !variants->empty() ? variants->size() : 1))
+        return opt->get_at(variant);
     std::vector<double>       values;
     for (size_t i = 0; i < count; ++i)
         values.push_back(opt->get_at(variant * count + i));

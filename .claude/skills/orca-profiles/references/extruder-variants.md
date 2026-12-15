@@ -210,6 +210,14 @@ the presets to a base is in [shared-bases.md](shared-bases.md#variant-arrays-on-
    stored at that width, so a wider array on it reaches its children as its first value only.
    A key such a base writes reaches a multi-variant child as one value, which the loader spreads over
    the child's variants; `check --strict` reports it at the child, which restates it at its own width.
+8. `pressure_advance` and `filament_max_volumetric_speed` can also differ by nozzle diameter.
+   `filament_nozzle_variant` lists the diameters, shared by every variant (the default `["0"]` lists
+   none), and each of the two keys holds one value per variant, or one per variant and diameter,
+   variant first: `[variant 0 at d0, variant 0 at d1, …, variant 1 at d0, …]`; with
+   `"filament_nozzle_variant": ["0.4", "0.6"]` on the two variants above, `pressure_advance` holds four
+   values and `filament_max_volumetric_speed` may stay `["21", "29"]`. A nozzle between two
+   listed diameters takes a PCHIP interpolation, one outside them the nearest diameter's value. A
+   child that writes either key without a list of its own writes it for its parent's diameters.
 
 ## Widths
 
@@ -259,6 +267,8 @@ N    = values the key holds, one per variant:
        machine  (printer_options_with_variant_1, _2) = S × k
        process  (print_options_with_variant)         = len(print_extruder_variant) = len(print_extruder_id)
        filament (filament_options_with_variant)      = len(filament_extruder_variant)
+       pressure_advance, filament_max_volumetric_speed = that, or that × len(filament_nozzle_variant)
+                                                         when the list has diameters ([Filament rule 8](#filament))
 values[s × k + m]                       = variant index s, mode m   (m = 0 normal, m = 1 silent; only m = 0 at stride 1)
 variant index s                         = (printer_extruder_id[s], printer_extruder_variant[s])
 ```
