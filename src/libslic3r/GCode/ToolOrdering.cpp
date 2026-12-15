@@ -1776,8 +1776,9 @@ static FilamentGroupContext build_filament_group_context(
                 nozzle.installed = false;
         }
     }
+    // Compared with NozzleInfo::diameter in the solver, so in its format ("0.60" from the filament list becomes "0.6").
     if (multi_diameter_mode)
-        context.model_info.selected_nozzle_diameters = print_config.filament_diameter_map.values;
+        context.model_info.selected_nozzle_diameters = MultiNozzleUtils::nozzle_diameter_keys_for_filaments(print_config.filament_diameter_map.values);
     context.model_info.selected_nozzle_diameters.resize(filament_nums);
 
     // Hotend rack printers (H3C): one extruder carries the whole rack. The AMS-fed hotend holds the AMS trays plus the
