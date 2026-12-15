@@ -1,4 +1,5 @@
 #include "libslic3r.h"
+#include "LayerAlignment.hpp"
 #include "Model.hpp"
 #include "TriangleMesh.hpp"
 #include "SlicingAdaptive.hpp"
@@ -11,6 +12,7 @@
 #include <utility>
 #include <cstdlib>
 #include <cstddef>
+#include <vector>
 
 // Based on the work of Florens Waserfall (@platch on github)
 // and his paper

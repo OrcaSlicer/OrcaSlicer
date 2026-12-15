@@ -6,8 +6,10 @@
 #include <cstdlib>
 #include <limits>
 #include <map>
+#include <string>
 #include <tuple>
 #include <utility>
+#include <vector>
 
 namespace Slic3r::LayerAlignment {
 namespace {

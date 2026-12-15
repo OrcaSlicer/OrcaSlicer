@@ -5,6 +5,7 @@
 
 #include <vector>
 #include <cstddef>
+#include <utility>
 
 #include "libslic3r/Slicing.hpp"
 #include "libslic3r/SlicingAdaptive.hpp"
