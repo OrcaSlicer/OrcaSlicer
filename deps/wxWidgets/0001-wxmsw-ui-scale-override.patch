@@ -86,7 +86,7 @@ index 0522e6e7d9..c1246eea30 100644
 +        if ( len > 0 && len < WXSIZEOF(buf) )
 +        {
 +            const long percent = wcstol(buf, nullptr, 10);
-+            if ( percent >= 50 && percent <= 400 )
++            if ( percent >= 100 && percent <= 400 )
 +                s_dpi = static_cast<int>(96.0 * percent / 100.0 + 0.5);
 +        }
 +    }
