@@ -58,7 +58,7 @@
 		"1"
 	],
 	"hot_plate_temp_initial_layer": [
-		"65"
+		"70"
 	],
 	"nozzle_temperature": [
 		"225",
@@ -80,10 +80,10 @@
 		"7"
 	],
 	"textured_plate_temp": [
-		"65"
+		"70"
 	],
 	"textured_plate_temp_initial_layer": [
-		"65"
+		"70"
 	],
 	"filament_cooling_final_speed": [
 		"3.4"
@@ -129,5 +129,9 @@
 	"fan_max_speed": [
 		"100",
 		"100"
+	],
+	"nozzle_temperature_range_high": [
+		"230",
+		"230"
 	]
 }
