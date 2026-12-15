@@ -1,0 +1,24 @@
+{
+	"type": "filament",
+	"name": "QIDI PC-ABS-FR @Qidi Q2",
+	"renamed_from": "QIDI PC-ABS-FR Qidi Q2 0.4 nozzle;QIDI PC-ABS-FR @Qidi Q2 0.4 nozzle;QIDI PC-ABS-FR @Qidi Q2 0.6 nozzle;QIDI PC-ABS-FR Qidi Q2 0.6 nozzle;QIDI PC-ABS-FR @Qidi Q2 0.8 nozzle;QIDI PC-ABS-FR Qidi Q2 0.8 nozzle",
+	"inherits": "QIDI PC-ABS-FR@Q2-Series",
+	"from": "system",
+	"setting_id": "GqiaF41Oz9m2cOMS",
+	"instantiation": "true",
+	"pressure_advance": [
+		"0.042",
+		"0.031",
+		"0.024"
+	],
+	"compatible_printers": [
+		"Qidi Q2 0.4 nozzle",
+		"Qidi Q2 0.6 nozzle",
+		"Qidi Q2 0.8 nozzle"
+	],
+	"filament_nozzle_variant": [
+		"0.4",
+		"0.6",
+		"0.8"
+	]
+}

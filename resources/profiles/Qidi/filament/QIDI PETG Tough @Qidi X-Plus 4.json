@@ -1,0 +1,46 @@
+{
+	"type": "filament",
+	"name": "QIDI PETG Tough @Qidi X-Plus 4",
+	"renamed_from": "QIDI PETG Tough Qidi X-Plus 4 0.4 nozzle;QIDI PETG Tough @Qidi X-Plus 4 0.2 nozzle;QIDI PETG Tough Qidi X-Plus 4 0.2 nozzle;QIDI PETG Tough @Qidi X-Plus 4 0.4 nozzle;QIDI PETG Tough @Qidi X-Plus 4 0.6 nozzle;QIDI PETG Tough Qidi X-Plus 4 0.6 nozzle;QIDI PETG Tough @Qidi X-Plus 4 0.8 nozzle;QIDI PETG Tough Qidi X-Plus 4 0.8 nozzle",
+	"inherits": "QIDI PETG Tough",
+	"from": "system",
+	"setting_id": "7onfUH4PVkLbUfVC",
+	"filament_id": "OFQ40XeN",
+	"instantiation": "true",
+	"fan_max_speed": [
+		"40"
+	],
+	"fan_min_speed": [
+		"10"
+	],
+	"filament_max_volumetric_speed": [
+		"1",
+		"13",
+		"13",
+		"13"
+	],
+	"filament_settings_id": [
+		"QIDI PETG Tough @Qidi X-Plus 4"
+	],
+	"overhang_fan_speed": [
+		"90"
+	],
+	"pressure_advance": [
+		"0.056",
+		"0.056",
+		"0.04",
+		"0.04"
+	],
+	"compatible_printers": [
+		"Qidi X-Plus 4 0.2 nozzle",
+		"Qidi X-Plus 4 0.4 nozzle",
+		"Qidi X-Plus 4 0.6 nozzle",
+		"Qidi X-Plus 4 0.8 nozzle"
+	],
+	"filament_nozzle_variant": [
+		"0.2",
+		"0.4",
+		"0.6",
+		"0.8"
+	]
+}

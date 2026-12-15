@@ -1,0 +1,24 @@
+{
+	"type": "filament",
+	"name": "Overture ABS @Qidi X-Smart 5",
+	"renamed_from": "Overture ABS Qidi X-Smart 5 0.4 nozzle;Overture ABS @Qidi X-Smart 5 0.4 nozzle;Overture ABS @Qidi X-Smart 5 0.6 nozzle;Overture ABS Qidi X-Smart 5 0.6 nozzle",
+	"inherits": "Overture ABS@X-Smart 5-Series",
+	"from": "system",
+	"setting_id": "k2Co19nDNHXZGqsN",
+	"instantiation": "true",
+	"during_print_exhaust_fan_speed": [
+		"40"
+	],
+	"pressure_advance": [
+		"0.025",
+		"0.018"
+	],
+	"compatible_printers": [
+		"Qidi X-Smart 5 0.4 nozzle",
+		"Qidi X-Smart 5 0.6 nozzle"
+	],
+	"filament_nozzle_variant": [
+		"0.4",
+		"0.6"
+	]
+}

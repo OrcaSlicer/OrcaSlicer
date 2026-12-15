@@ -1,0 +1,27 @@
+{
+	"type": "filament",
+	"name": "Generic PLA Silk @Qidi X-Smart 5",
+	"renamed_from": "Generic PLA Silk Qidi X-Smart 5 0.4 nozzle;Generic PLA Silk @Qidi X-Smart 5 0.4 nozzle;Generic PLA Silk @Qidi X-Smart 5 0.6 nozzle;Generic PLA Silk Qidi X-Smart 5 0.6 nozzle",
+	"inherits": "Generic PLA Silk@X-Smart 5-Series",
+	"from": "system",
+	"setting_id": "zSjQTC9lFtur2qyx",
+	"instantiation": "true",
+	"additional_cooling_fan_speed": [
+		"0"
+	],
+	"additional_cooling_fan_speed_unseal": [
+		"0"
+	],
+	"compatible_printers": [
+		"Qidi X-Smart 5 0.4 nozzle",
+		"Qidi X-Smart 5 0.6 nozzle"
+	],
+	"filament_nozzle_variant": [
+		"0.4",
+		"0.6"
+	],
+	"pressure_advance": [
+		"0.024",
+		"0.016"
+	]
+}

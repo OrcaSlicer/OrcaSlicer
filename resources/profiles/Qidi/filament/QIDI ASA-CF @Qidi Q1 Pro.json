@@ -1,0 +1,35 @@
+{
+	"type": "filament",
+	"name": "QIDI ASA-CF @Qidi Q1 Pro",
+	"renamed_from": "QIDI ASA-CF Qidi Q1 Pro 0.4 nozzle;QIDI ASA-CF @Qidi Q1 Pro 0.4 nozzle;QIDI ASA-CF @Qidi Q1 Pro 0.6 nozzle;QIDI ASA-CF Qidi Q1 Pro 0.6 nozzle;QIDI ASA-CF @Qidi Q1 Pro 0.8 nozzle;QIDI ASA-CF Qidi Q1 Pro 0.8 nozzle",
+	"inherits": "QIDI ASA-CF",
+	"setting_id": "F7XzdCdPB1WNWv9P",
+	"filament_id": "OF1W7c76",
+	"instantiation": "true",
+	"filament_settings_id": [
+		"QIDI ASA-CF @Qidi Q1 Pro"
+	],
+	"during_print_exhaust_fan_speed": [
+		"0"
+	],
+	"compatible_printers": [
+		"Qidi Q1 Pro 0.4 nozzle",
+		"Qidi Q1 Pro 0.6 nozzle",
+		"Qidi Q1 Pro 0.8 nozzle"
+	],
+	"filament_nozzle_variant": [
+		"0.4",
+		"0.6",
+		"0.8"
+	],
+	"pressure_advance": [
+		"0.03",
+		"0.014",
+		"0.011"
+	],
+	"filament_max_volumetric_speed": [
+		"18",
+		"13",
+		"13"
+	]
+}

@@ -1,0 +1,33 @@
+{
+	"type": "filament",
+	"name": "Overture PLA @Qidi X-Plus 5",
+	"renamed_from": "Overture PLA Qidi X-Plus 5 0.4 nozzle;Overture PLA @Qidi X-Plus 5 0.2 nozzle;Overture PLA Qidi X-Plus 5 0.2 nozzle;Overture PLA @Qidi X-Plus 5 0.4 nozzle;Overture PLA @Qidi X-Plus 5 0.6 nozzle;Overture PLA Qidi X-Plus 5 0.6 nozzle;Overture PLA @Qidi X-Plus 5 0.8 nozzle;Overture PLA Qidi X-Plus 5 0.8 nozzle",
+	"inherits": "Overture PLA@X-Plus 5-Series",
+	"from": "system",
+	"setting_id": "KoAw2JCJOfz8gtfb",
+	"instantiation": "true",
+	"pressure_advance": [
+		"0.062",
+		"0.037",
+		"0.019",
+		"0.012"
+	],
+	"compatible_printers": [
+		"Qidi X-Plus 5 0.2 nozzle",
+		"Qidi X-Plus 5 0.4 nozzle",
+		"Qidi X-Plus 5 0.6 nozzle",
+		"Qidi X-Plus 5 0.8 nozzle"
+	],
+	"filament_nozzle_variant": [
+		"0.2",
+		"0.4",
+		"0.6",
+		"0.8"
+	],
+	"filament_max_volumetric_speed": [
+		"2",
+		"11",
+		"11",
+		"11"
+	]
+}

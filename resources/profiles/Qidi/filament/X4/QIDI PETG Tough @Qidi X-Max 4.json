@@ -1,0 +1,33 @@
+{
+	"type": "filament",
+	"name": "QIDI PETG Tough @Qidi X-Max 4",
+	"renamed_from": "QIDI PETG Tough Qidi X-Max 4 0.4 nozzle;QIDI PETG Tough @Qidi X-Max 4 0.2 nozzle;QIDI PETG Tough Qidi X-Max 4 0.2 nozzle;QIDI PETG Tough @Qidi X-Max 4 0.4 nozzle;QIDI PETG Tough @Qidi X-Max 4 0.6 nozzle;QIDI PETG Tough Qidi X-Max 4 0.6 nozzle;QIDI PETG Tough @Qidi X-Max 4 0.8 nozzle;QIDI PETG Tough Qidi X-Max 4 0.8 nozzle",
+	"inherits": "QIDI PETG Tough@X-Max 4-Series",
+	"from": "system",
+	"setting_id": "hkPdnLHZ66Mh93HI",
+	"instantiation": "true",
+	"compatible_printers": [
+		"Qidi X-Max 4 0.2 nozzle",
+		"Qidi X-Max 4 0.4 nozzle",
+		"Qidi X-Max 4 0.6 nozzle",
+		"Qidi X-Max 4 0.8 nozzle"
+	],
+	"filament_nozzle_variant": [
+		"0.2",
+		"0.4",
+		"0.6",
+		"0.8"
+	],
+	"pressure_advance": [
+		"0.056",
+		"0.056",
+		"0.04",
+		"0.04"
+	],
+	"filament_max_volumetric_speed": [
+		"1",
+		"16",
+		"16",
+		"16"
+	]
+}

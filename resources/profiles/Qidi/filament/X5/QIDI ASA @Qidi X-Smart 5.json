@@ -1,0 +1,41 @@
+{
+	"type": "filament",
+	"name": "QIDI ASA @Qidi X-Smart 5",
+	"renamed_from": "QIDI ASA Qidi X-Smart 5 0.4 nozzle;QIDI ASA @Qidi X-Smart 5 0.2 nozzle;QIDI ASA Qidi X-Smart 5 0.2 nozzle;QIDI ASA @Qidi X-Smart 5 0.4 nozzle;QIDI ASA @Qidi X-Smart 5 0.6 nozzle;QIDI ASA Qidi X-Smart 5 0.6 nozzle",
+	"inherits": "QIDI ASA@X-Smart 5-Series",
+	"from": "system",
+	"setting_id": "MRrKqpwV5jogsxoo",
+	"instantiation": "true",
+	"additional_cooling_fan_speed_unseal": [
+		"0"
+	],
+	"additional_cooling_fan_speed": [
+		"0"
+	],
+	"chamber_temperatures": [
+		"0"
+	],
+	"during_print_exhaust_fan_speed": [
+		"0"
+	],
+	"filament_max_volumetric_speed": [
+		"2",
+		"15",
+		"16"
+	],
+	"pressure_advance": [
+		"0.021",
+		"0.024",
+		"0.014"
+	],
+	"compatible_printers": [
+		"Qidi X-Smart 5 0.2 nozzle",
+		"Qidi X-Smart 5 0.4 nozzle",
+		"Qidi X-Smart 5 0.6 nozzle"
+	],
+	"filament_nozzle_variant": [
+		"0.2",
+		"0.4",
+		"0.6"
+	]
+}
