@@ -1,0 +1,33 @@
+{
+	"type": "filament",
+	"name": "Anycubic PETG @Anycubic Kobra 4 0.8 nozzle",
+	"inherits": "fdm_filament_anycubic_kobra_4_pet",
+	"from": "system",
+	"setting_id": "owQe8a4tu9xR1WxQ",
+	"filament_id": "OFo6n2pB",
+	"instantiation": "true",
+	"compatible_printers": [
+		"Anycubic Kobra 4 0.8 nozzle"
+	],
+	"filament_flow_ratio": [
+		"0.96"
+	],
+	"close_fan_the_first_x_layers": [
+		"1"
+	],
+	"fan_max_speed": [
+		"80"
+	],
+	"filament_retraction_length": [
+		"1"
+	],
+	"nozzle_temperature": [
+		"240"
+	],
+	"nozzle_temperature_initial_layer": [
+		"240"
+	],
+	"pressure_advance": [
+		"0.04"
+	]
+}

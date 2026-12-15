@@ -1,0 +1,21 @@
+{
+	"type": "filament",
+	"name": "Anycubic TPU for ACE @Anycubic Kobra 4 0.6 nozzle",
+	"inherits": "fdm_filament_anycubic_kobra_4_tpu",
+	"from": "system",
+	"setting_id": "4JZF5Iq25gZPZxox",
+	"filament_id": "OF0FfcAG",
+	"instantiation": "true",
+	"compatible_printers": [
+		"Anycubic Kobra 4 0.6 nozzle"
+	],
+	"filament_max_volumetric_speed": [
+		"8"
+	],
+	"slow_down_layer_time": [
+		"10"
+	],
+	"temperature_vitrification": [
+		"60"
+	]
+}

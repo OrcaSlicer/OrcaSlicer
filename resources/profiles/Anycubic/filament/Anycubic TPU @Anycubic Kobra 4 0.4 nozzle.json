@@ -1,0 +1,45 @@
+{
+	"type": "filament",
+	"name": "Anycubic TPU @Anycubic Kobra 4 0.4 nozzle",
+	"inherits": "fdm_filament_anycubic_kobra_4_tpu",
+	"from": "system",
+	"setting_id": "e4f2piGZXcPkEP08",
+	"filament_id": "OFMsDGbs",
+	"instantiation": "true",
+	"compatible_printers": [
+		"Anycubic Kobra 4 0.4 nozzle"
+	],
+	"adaptive_pressure_advance_model": [
+		"0,0,0\n0,0,0"
+	],
+	"complete_print_exhaust_fan_speed": [
+		"80"
+	],
+	"cool_plate_temp": [
+		"30"
+	],
+	"cool_plate_temp_initial_layer": [
+		"30"
+	],
+	"during_print_exhaust_fan_speed": [
+		"60"
+	],
+	"filament_wipe_distance": [
+		"2"
+	],
+	"hot_plate_temp": [
+		"45"
+	],
+	"hot_plate_temp_initial_layer": [
+		"45"
+	],
+	"pressure_advance": [
+		"0.036"
+	],
+	"textured_plate_temp": [
+		"45"
+	],
+	"textured_plate_temp_initial_layer": [
+		"45"
+	]
+}

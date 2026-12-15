@@ -1,0 +1,14 @@
+{
+	"type": "process",
+	"name": "0.08mm Standard @Anycubic Kobra 4 0.25 nozzle",
+	"inherits": "fdm_process_anycubic_kobra_4_nozzle_0.25",
+	"from": "system",
+	"setting_id": "jEhZNHfil8gxJpXs",
+	"instantiation": "true",
+	"layer_height": "0.08",
+	"compatible_printers": [
+		"Anycubic Kobra 4 0.25 nozzle"
+	],
+	"support_bottom_z_distance": "0.08",
+	"support_top_z_distance": "0.08"
+}

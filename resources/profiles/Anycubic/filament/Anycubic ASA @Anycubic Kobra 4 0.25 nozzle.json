@@ -1,0 +1,36 @@
+{
+	"type": "filament",
+	"name": "Anycubic ASA @Anycubic Kobra 4 0.25 nozzle",
+	"inherits": "fdm_filament_anycubic_kobra_4_asa",
+	"from": "system",
+	"setting_id": "NTueJJ4VsEqCjVTJ",
+	"filament_id": "OF0yFLkY",
+	"instantiation": "true",
+	"compatible_printers": [
+		"Anycubic Kobra 4 0.25 nozzle"
+	],
+	"filament_flow_ratio": [
+		"0.95"
+	],
+	"filament_max_volumetric_speed": [
+		"2"
+	],
+	"complete_print_exhaust_fan_speed": [
+		"80"
+	],
+	"during_print_exhaust_fan_speed": [
+		"60"
+	],
+	"nozzle_temperature": [
+		"280"
+	],
+	"nozzle_temperature_initial_layer": [
+		"280"
+	],
+	"pressure_advance": [
+		"0.035"
+	],
+	"slow_down_for_layer_cooling": [
+		"1"
+	]
+}

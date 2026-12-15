@@ -1,0 +1,24 @@
+{
+	"type": "filament",
+	"name": "Anycubic ABS @Anycubic Kobra 4 0.6 nozzle",
+	"inherits": "fdm_filament_anycubic_kobra_4_abs",
+	"from": "system",
+	"setting_id": "Di2sCOKsJFMrtsoy",
+	"filament_id": "OF223rZv",
+	"instantiation": "true",
+	"compatible_printers": [
+		"Anycubic Kobra 4 0.6 nozzle"
+	],
+	"filament_flow_ratio": [
+		"0.96"
+	],
+	"complete_print_exhaust_fan_speed": [
+		"0"
+	],
+	"during_print_exhaust_fan_speed": [
+		"0"
+	],
+	"pressure_advance": [
+		"0.036"
+	]
+}

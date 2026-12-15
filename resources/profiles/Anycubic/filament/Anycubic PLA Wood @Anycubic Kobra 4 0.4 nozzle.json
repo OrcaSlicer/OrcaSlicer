@@ -1,0 +1,45 @@
+{
+	"type": "filament",
+	"name": "Anycubic PLA Wood @Anycubic Kobra 4 0.4 nozzle",
+	"inherits": "fdm_filament_anycubic_kobra_4_pla",
+	"from": "system",
+	"setting_id": "CrcPUp5kbB5pBZWj",
+	"filament_id": "OFO0OYhv",
+	"instantiation": "true",
+	"compatible_printers": [
+		"Anycubic Kobra 4 0.4 nozzle"
+	],
+	"filament_flow_ratio": [
+		"0.95"
+	],
+	"adaptive_pressure_advance_model": [
+		"0,0,0\n0,0,0"
+	],
+	"complete_print_exhaust_fan_speed": [
+		"80"
+	],
+	"during_print_exhaust_fan_speed": [
+		"60"
+	],
+	"fan_cooling_layer_time": [
+		"100"
+	],
+	"fan_min_speed": [
+		"60"
+	],
+	"filament_deretraction_speed": [
+		"0"
+	],
+	"filament_retraction_length": [
+		"1"
+	],
+	"filament_retraction_speed": [
+		"40"
+	],
+	"nozzle_temperature_initial_layer": [
+		"215"
+	],
+	"pressure_advance": [
+		"0.04"
+	]
+}

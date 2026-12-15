@@ -1,0 +1,24 @@
+{
+	"type": "filament",
+	"name": "Anycubic PLA Matte @Anycubic Kobra 4 0.8 nozzle",
+	"inherits": "fdm_filament_anycubic_kobra_4_pla",
+	"from": "system",
+	"setting_id": "1LaNng7Nf6IT1bKG",
+	"filament_id": "OFIE3vOf",
+	"instantiation": "true",
+	"compatible_printers": [
+		"Anycubic Kobra 4 0.8 nozzle"
+	],
+	"filament_flow_ratio": [
+		"0.95"
+	],
+	"internal_bridge_fan_speed": [
+		"100"
+	],
+	"nozzle_temperature_initial_layer": [
+		"215"
+	],
+	"slow_down_layer_time": [
+		"10"
+	]
+}

@@ -1,0 +1,30 @@
+{
+	"type": "filament",
+	"name": "Anycubic PLA High Speed @Anycubic Kobra 4 0.6 nozzle",
+	"inherits": "fdm_filament_anycubic_kobra_4_pla",
+	"from": "system",
+	"setting_id": "oYArWpc7R3zBSYPY",
+	"filament_id": "OFjVOWfJ",
+	"instantiation": "true",
+	"compatible_printers": [
+		"Anycubic Kobra 4 0.6 nozzle"
+	],
+	"filament_flow_ratio": [
+		"0.95"
+	],
+	"filament_max_volumetric_speed": [
+		"20"
+	],
+	"nozzle_temperature": [
+		"210"
+	],
+	"nozzle_temperature_range_high": [
+		"230"
+	],
+	"pressure_advance": [
+		"0.03"
+	],
+	"slow_down_layer_time": [
+		"4"
+	]
+}

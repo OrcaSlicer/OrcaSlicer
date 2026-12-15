@@ -1,0 +1,42 @@
+{
+	"type": "filament",
+	"name": "Generic PLA+ @Anycubic Kobra 4 0.4 nozzle",
+	"inherits": "fdm_filament_anycubic_kobra_4_pla",
+	"from": "system",
+	"setting_id": "8CoPboMplx3Ve3ZS",
+	"filament_id": "OFEWYR89",
+	"instantiation": "true",
+	"filament_vendor": [
+		"Generic"
+	],
+	"compatible_printers": [
+		"Anycubic Kobra 4 0.4 nozzle"
+	],
+	"filament_flow_ratio": [
+		"1.1"
+	],
+	"adaptive_pressure_advance_model": [
+		"0,0,0\n0,0,0"
+	],
+	"complete_print_exhaust_fan_speed": [
+		"80"
+	],
+	"during_print_exhaust_fan_speed": [
+		"60"
+	],
+	"fan_min_speed": [
+		"60"
+	],
+	"filament_retraction_length": [
+		"0.8"
+	],
+	"filament_wipe_distance": [
+		"2"
+	],
+	"nozzle_temperature_range_high": [
+		"230"
+	],
+	"pressure_advance": [
+		"0.05"
+	]
+}

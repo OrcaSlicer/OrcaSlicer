@@ -1,0 +1,12 @@
+{
+	"type": "process",
+	"name": "0.24mm Standard @Anycubic Kobra 4 0.6 nozzle",
+	"inherits": "fdm_process_anycubic_kobra_4_nozzle_0.6",
+	"from": "system",
+	"setting_id": "4t5fCN1QdpjqVY5F",
+	"instantiation": "true",
+	"layer_height": "0.24",
+	"compatible_printers": [
+		"Anycubic Kobra 4 0.6 nozzle"
+	]
+}

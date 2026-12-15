@@ -1,0 +1,34 @@
+{
+	"type": "machine",
+	"name": "Anycubic Kobra 4 0.25 nozzle",
+	"inherits": "fdm_anycubic_kobra_4_common",
+	"from": "system",
+	"setting_id": "y72t5Ley1GXAvlIl",
+	"instantiation": "true",
+	"printer_model": "Anycubic Kobra 4",
+	"printer_variant": "0.25",
+	"nozzle_diameter": [
+		"0.25"
+	],
+	"default_print_profile": "0.10mm Standard @Anycubic Kobra 4 0.25 nozzle",
+	"default_filament_profile": [
+		"Anycubic PLA @Anycubic Kobra 4 0.25 nozzle"
+	],
+	"deretraction_speed": [
+		"0"
+	],
+	"max_layer_height": [
+		"0.18"
+	],
+	"min_layer_height": [
+		"0.05"
+	],
+	"nozzle_type": "brass",
+	"nozzle_volume": "79",
+	"retraction_length": [
+		"0.4"
+	],
+	"retraction_speed": [
+		"30"
+	]
+}

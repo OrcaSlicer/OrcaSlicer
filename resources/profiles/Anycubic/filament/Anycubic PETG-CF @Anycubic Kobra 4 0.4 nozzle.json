@@ -1,0 +1,36 @@
+{
+	"type": "filament",
+	"name": "Anycubic PETG-CF @Anycubic Kobra 4 0.4 nozzle",
+	"inherits": "fdm_filament_anycubic_kobra_4_pet",
+	"from": "system",
+	"setting_id": "CGYpu2ORTkfT5dGr",
+	"filament_id": "OF9UJOGF",
+	"instantiation": "true",
+	"filament_type": [
+		"PETG-CF"
+	],
+	"compatible_printers": [
+		"Anycubic Kobra 4 0.4 nozzle"
+	],
+	"complete_print_exhaust_fan_speed": [
+		"80"
+	],
+	"during_print_exhaust_fan_speed": [
+		"60"
+	],
+	"fan_min_speed": [
+		"40"
+	],
+	"overhang_fan_speed": [
+		"100"
+	],
+	"pressure_advance": [
+		"0.1"
+	],
+	"nozzle_temperature_range_low": [
+		"230"
+	],
+	"nozzle_temperature_range_high": [
+		"270"
+	]
+}

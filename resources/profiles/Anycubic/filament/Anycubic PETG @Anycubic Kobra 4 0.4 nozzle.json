@@ -1,0 +1,33 @@
+{
+	"type": "filament",
+	"name": "Anycubic PETG @Anycubic Kobra 4 0.4 nozzle",
+	"inherits": "fdm_filament_anycubic_kobra_4_pet",
+	"from": "system",
+	"setting_id": "P2auCTCNRMhZysbj",
+	"filament_id": "OFo6n2pB",
+	"instantiation": "true",
+	"compatible_printers": [
+		"Anycubic Kobra 4 0.4 nozzle"
+	],
+	"filament_flow_ratio": [
+		"0.97"
+	],
+	"filament_max_volumetric_speed": [
+		"12"
+	],
+	"complete_print_exhaust_fan_speed": [
+		"80"
+	],
+	"during_print_exhaust_fan_speed": [
+		"60"
+	],
+	"fan_min_speed": [
+		"40"
+	],
+	"overhang_fan_speed": [
+		"100"
+	],
+	"pressure_advance": [
+		"0.04"
+	]
+}

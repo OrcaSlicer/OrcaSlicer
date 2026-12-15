@@ -1,0 +1,20 @@
+{
+	"type": "process",
+	"name": "0.12mm High Quality @Anycubic Kobra 4 0.4 nozzle",
+	"inherits": "fdm_process_anycubic_kobra_4_nozzle_0.4",
+	"from": "system",
+	"setting_id": "iReOmJ2OM2tfh1aK",
+	"instantiation": "true",
+	"layer_height": "0.12",
+	"compatible_printers": [
+		"Anycubic Kobra 4 0.4 nozzle"
+	],
+	"bottom_shell_layers": "5",
+	"gap_infill_speed": "180",
+	"initial_layer_infill_speed": "60",
+	"initial_layer_speed": "40",
+	"internal_solid_infill_speed": "180",
+	"sparse_infill_speed": "180",
+	"support_speed": "100",
+	"top_surface_speed": "150"
+}

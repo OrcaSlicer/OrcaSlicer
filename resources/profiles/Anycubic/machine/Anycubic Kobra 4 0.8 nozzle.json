@@ -1,0 +1,66 @@
+{
+	"type": "machine",
+	"name": "Anycubic Kobra 4 0.8 nozzle",
+	"inherits": "fdm_anycubic_kobra_4_common",
+	"from": "system",
+	"setting_id": "OtUEdrmchx779juE",
+	"instantiation": "true",
+	"printer_model": "Anycubic Kobra 4",
+	"printer_variant": "0.8",
+	"nozzle_diameter": [
+		"0.8"
+	],
+	"default_print_profile": "0.40mm Standard @Anycubic Kobra 4 0.8 nozzle",
+	"default_filament_profile": [
+		"Anycubic PLA @Anycubic Kobra 4 0.8 nozzle"
+	],
+	"deretraction_speed": [
+		"0"
+	],
+	"machine_max_acceleration_extruding": [
+		"20000",
+		"6500"
+	],
+	"machine_max_acceleration_travel": [
+		"20000",
+		"10000"
+	],
+	"machine_max_acceleration_x": [
+		"20000",
+		"10000"
+	],
+	"machine_max_acceleration_y": [
+		"20000",
+		"10000"
+	],
+	"machine_max_speed_e": [
+		"250",
+		"125"
+	],
+	"machine_max_speed_x": [
+		"450",
+		"225"
+	],
+	"machine_max_speed_y": [
+		"450",
+		"225"
+	],
+	"machine_max_speed_z": [
+		"12",
+		"6"
+	],
+	"max_layer_height": [
+		"0.56"
+	],
+	"min_layer_height": [
+		"0.16"
+	],
+	"nozzle_type": "hardened_steel",
+	"nozzle_volume": "79",
+	"retraction_length": [
+		"0.8"
+	],
+	"retraction_speed": [
+		"30"
+	]
+}
