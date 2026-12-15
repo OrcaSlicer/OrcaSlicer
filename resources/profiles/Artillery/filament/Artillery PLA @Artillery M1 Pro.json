@@ -1,12 +1,13 @@
 {
 	"type": "filament",
-	"name": "Artillery ASA @Artillery M1 Pro 0.6 nozzle",
-	"from": "User",
-	"setting_id": "znMfTFfxvJC7a732",
-	"filament_id": "OF5YVJXH",
+	"name": "Artillery PLA @Artillery M1 Pro",
+	"renamed_from": "Artillery PLA Artillery M1 Pro 0.2 nozzle;Artillery PLA @Artillery M1 Pro 0.2 nozzle;Artillery PLA @Artillery M1 Pro 0.8 nozzle;Artillery PLA Artillery M1 Pro 0.8 nozzle",
+	"from": "system",
+	"setting_id": "P3SPdXaHPlMBtbAX",
+	"filament_id": "OFzY7N3Z",
 	"instantiation": "true",
 	"activate_air_filtration": [
-		"0"
+		"1"
 	],
 	"activate_chamber_temp_control": [
 		"0"
@@ -24,22 +25,29 @@
 		"0"
 	],
 	"additional_cooling_fan_speed": [
-		"0"
-	],
-	"chamber_temperature": [
 		"50"
 	],
+	"chamber_temperature": [
+		"0"
+	],
 	"close_fan_the_first_x_layers": [
-		"3"
+		"2"
 	],
 	"compatible_printers": [
-		"Artillery M1 Pro 0.6 nozzle"
+		"Artillery M1 Pro 0.2 nozzle",
+		"Artillery M1 Pro 0.8 nozzle"
 	],
 	"compatible_printers_condition": "",
 	"compatible_prints": [],
 	"compatible_prints_condition": "",
 	"complete_print_exhaust_fan_speed": [
-		"0"
+		"100"
+	],
+	"cool_plate_temp": [
+		"35"
+	],
+	"cool_plate_temp_initial_layer": [
+		"35"
 	],
 	"default_filament_colour": [
 		""
@@ -48,7 +56,7 @@
 		"0"
 	],
 	"during_print_exhaust_fan_speed": [
-		"0"
+		"100"
 	],
 	"enable_overhang_bridge_fan": [
 		"1"
@@ -63,7 +71,7 @@
 		"0"
 	],
 	"fan_cooling_layer_time": [
-		"35"
+		"100"
 	],
 	"fan_max_speed": [
 		"100"
@@ -111,7 +119,8 @@
 		"nil"
 	],
 	"filament_max_volumetric_speed": [
-		"18"
+		"2",
+		"21"
 	],
 	"filament_minimal_purge_on_wipe_tower": [
 		"15"
@@ -162,7 +171,7 @@
 		"40"
 	],
 	"filament_settings_id": [
-		"Artillery ASA @Artillery M1 Pro 0.6 nozzle"
+		"Artillery PLA @Artillery M1 Pro"
 	],
 	"filament_shrink": [
 		"100%"
@@ -186,7 +195,7 @@
 		"0"
 	],
 	"filament_type": [
-		"ASA"
+		"PLA"
 	],
 	"filament_unloading_speed": [
 		"90"
@@ -213,37 +222,37 @@
 		"0"
 	],
 	"hot_plate_temp": [
-		"100"
+		"60"
 	],
 	"hot_plate_temp_initial_layer": [
-		"100"
+		"60"
 	],
 	"idle_temperature": [
 		"0"
 	],
 	"nozzle_temperature": [
-		"270"
+		"210"
 	],
 	"nozzle_temperature_initial_layer": [
-		"270"
+		"210"
 	],
 	"nozzle_temperature_range_high": [
-		"270"
-	],
-	"nozzle_temperature_range_low": [
 		"240"
 	],
+	"nozzle_temperature_range_low": [
+		"190"
+	],
 	"overhang_fan_speed": [
-		"80"
+		"100"
 	],
 	"overhang_fan_threshold": [
-		"25%"
+		"50%"
 	],
 	"pellet_flow_coefficient": [
 		"0.4157"
 	],
 	"pressure_advance": [
-		"0.05"
+		"0.032"
 	],
 	"reduce_fan_stop_start_freq": [
 		"1"
@@ -255,7 +264,7 @@
 		"1"
 	],
 	"slow_down_layer_time": [
-		"12"
+		"4"
 	],
 	"slow_down_min_speed": [
 		"10"
@@ -264,7 +273,7 @@
 		"-1"
 	],
 	"temperature_vitrification": [
-		"220"
+		"190"
 	],
 	"textured_cool_plate_temp": [
 		"40"
@@ -273,15 +282,13 @@
 		"40"
 	],
 	"textured_plate_temp": [
-		"100"
+		"45"
 	],
 	"textured_plate_temp_initial_layer": [
-		"100"
+		"45"
 	],
-	"cool_plate_temp": [
-		"100"
-	],
-	"cool_plate_temp_initial_layer": [
-		"100"
+	"filament_nozzle_variant": [
+		"0.2",
+		"0.8"
 	]
 }
