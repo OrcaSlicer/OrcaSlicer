@@ -49,8 +49,10 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <numeric>
 #include <optional>
 #include <string>
+#include <tuple>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -556,6 +558,35 @@ static bool at_axis_end(const Polyline &part, const Polyline &axis)
     return is_axis_end(part.first_point()) || is_axis_end(part.last_point());
 }
 
+// A wall that goes round leaves its seam open by a little, so that its end does not print over its start. Cut
+// elsewhere as well, it is an open path through the seam, and the two parts of it that meet there are one piece:
+// apart, they leave a gap in the middle of the wall. A seam is left 0.15 spacings open, see draw_perimeters(): ends
+// farther apart than a fifth of width are not one, and another path may print the stretch between them. A part cut
+// from the axis may come reversed.
+static void join_parts_at_seam(Polylines &parts, const Polyline &axis, coord_t width)
+{
+    if (parts.size() < 2 || (axis.last_point() - axis.first_point()).cast<double>().norm() > 0.2 * double(width))
+        return;
+    const auto find = [&parts](const Point &point, bool at_end) {
+        const auto ends_at = [&point](bool end) {
+            return [&point, end](const Polyline &part) {
+                return (end ? part.last_point() : part.first_point()) == point;
+            };
+        };
+        const auto it = std::find_if(parts.begin(), parts.end(), ends_at(at_end));
+        return it != parts.end() ? it : std::find_if(parts.begin(), parts.end(), ends_at(! at_end));
+    };
+    const auto tail = find(axis.last_point(), true), head = find(axis.first_point(), false);
+    if (tail == parts.end() || head == parts.end() || tail == head)
+        return;
+    if (tail->last_point() != axis.last_point())
+        tail->reverse();
+    if (head->first_point() != axis.first_point())
+        head->reverse();
+    append(tail->points, std::move(head->points));
+    parts.erase(head);
+}
+
 // Whether a run of the axis of a bead outside what holds it hangs: longer than a line and ending in the air or leaving the
 // bead-wide corridor between its bearings, or a straight bridge between bearings longer than the support may span. in_widths
 // is its length in the widths of its bead and in_spans in such bridges, and segment_width the width of the bead along a
@@ -831,8 +862,15 @@ void organic_anchor_interfaces(const std::vector<SupportLayer*> &layers,
                 if (auto plane = below(layer->print_z - path.height); plane != planes.end())
                     plane->second.loads.push_back({path.as_polyline(), scale_(path.width)});
         });
+    // The parts of an axis inside the area, clipped against the outlines of it near the axis only: a layer may have
+    // thousands of axes.
+    const auto parts_inside = [](const Polyline &axis, const Polygons &area) {
+        return intersection_pl(Polylines{ axis },
+            organic_outlines_into_box(area, get_extents(axis).inflated(SCALED_EPSILON)));
+    };
     for (auto it = planes.rbegin(); it != planes.rend(); ++ it) {
         Plane &plane = it->second;
+        throw_if_canceled(*plane.layer->object());
         // Only the loads over the interfaces of the plane can be anchored on them: the rest stand on what the bodies
         // stand on. Most of a layer of bodies over a roof lies beside it, and so does the material near them.
         if (! plane.loads.empty()) {
@@ -849,13 +887,13 @@ void organic_anchor_interfaces(const std::vector<SupportLayer*> &layers,
                     return true;
                 if (near.empty())
                     near = offset(area, float(widest));
-                return intersection_pl(Polylines{ load.axis }, near).empty();
+                return parts_inside(load.axis, near).empty();
             }), plane.loads.end());
         }
         if (plane.loads.empty())
             continue;
         // Most loads stand on the paths printed beneath them, every point of their axis within reach of the axis of the
-        // nearest, as unsupported() below finds it: such loads are only carried down.
+        // nearest, as check_loads() below finds it: such loads are only carried down.
         bool hanging = false;
         {
             Lines               axes;
@@ -884,8 +922,9 @@ void organic_anchor_interfaces(const std::vector<SupportLayer*> &layers,
                 return false;
             });
         }
-        Polygons loaded, printed;
-        BoundingBox around;
+        Polygons     loaded;
+        NearPolygons printed;
+        BoundingBox  around;
         for (const Load &load : plane.loads) {
             if (hanging || plane.bottom)
                 polygons_append(loaded, organic_bead(load.axis, load.width));
@@ -896,11 +935,14 @@ void organic_anchor_interfaces(const std::vector<SupportLayer*> &layers,
         // Anchors and the runs they hold lie within a few widths of the loads, and a line spacing.
         around = around.inflated(scaled<coord_t>(2.) +
             scale_(std::max(support_params.bottom_interface_spacing, support_params.top_interface_spacing)));
-        for_each_extrusion_path(plane.layer->support_fills, [&](const ExtrusionPath &path) {
-            if (hanging && get_extents(path.as_polyline()).overlap(around))
-                polygons_append(printed, organic_bead(path.as_polyline(), scale_(path.width)));
-        });
-        printed = union_(printed);
+        {
+            Polygons beads;
+            for_each_extrusion_path(plane.layer->support_fills, [&](const ExtrusionPath &path) {
+                if (hanging && get_extents(path.as_polyline()).overlap(around))
+                    polygons_append(beads, organic_bead(path.as_polyline(), scale_(path.width)));
+            });
+            printed.append(union_(beads));
+        }
         const ExPolygons loads = hanging ? union_ex(loaded) : ExPolygons();
         // The loads touching nothing printed, and the runs of the others hanging over it farther than a load spans between
         // two lines of the pattern, see hanging_parts(): a wall touching a line at a crossing and running on past the
@@ -917,23 +959,82 @@ void organic_anchor_interfaces(const std::vector<SupportLayer*> &layers,
             append(runs, diff_pl(hanging_parts(load.axis, load.width, reach, roof_span), plane.bottom_area));
             return runs;
         };
-        const auto unsupported = [&]() {
-            Polygons result;
-            const Polygons footing = offset(printed, float(scaled<double>(0.01)));
-            for (const ExPolygon &part : loads)
-                if (intersection(to_polygons(part), footing).empty())
-                    polygons_append(result, to_polygons(part));
-            std::map<coord_t, Polygons> reach_by_width;
-            for (const Load &load : plane.loads) {
-                auto [it, inserted] = reach_by_width.try_emplace(coord_t(load.width));
-                if (inserted)
-                    it->second = offset(footing, float(0.5 * load.width), jtRound, SCALED_EPSILON);
-                for (const Polyline &run : hanging_runs(load, it->second))
-                    polygons_append(result, organic_bead(run, load.width));
-            }
-            return union_(result);
+        // What hangs of each of the loads touching nothing printed, then of each load, and the box what is printed in
+        // decides on it.
+        std::vector<Polygons>    hang(hanging ? loads.size() + plane.loads.size() : 0);
+        std::vector<BoundingBox> hang_boxes;
+        hang_boxes.reserve(hang.size());
+        for (size_t i = 0; i < hang.size(); ++ i)
+            hang_boxes.emplace_back(i < loads.size() ? get_extents(loads[i]).inflated(SCALED_EPSILON) :
+                get_extents(plane.loads[i - loads.size()].axis)
+                    .inflated(plane.loads[i - loads.size()].width + scaled<double>(0.1)));
+        // Each load is checked against the footing near it only, grown by what its own width reaches: the beads along
+        // the middles of narrow bodies are each as wide as it fits, and growing the footing of the whole layer for each
+        // of the hundreds of widths on it took minutes. So did checking all the loads again after each of the hundreds
+        // of anchors a layer may take: an anchor changes nothing for the loads away from it, and those near it are
+        // checked against what is printed near them.
+        const auto check_loads = [&](const std::optional<BoundingBox> &anchor = {}) {
+            const float         grow = float(scaled<double>(0.01));
+            const coord_t       far  = coord_t(DefaultMiterLimit * grow) + SCALED_EPSILON;
+            std::vector<size_t> checked;
+            BoundingBox         box;
+            for (size_t i = 0; i < hang.size(); ++ i)
+                if (! anchor || hang_boxes[i].overlap(anchor->inflated(far))) {
+                    checked.push_back(i);
+                    box.merge(hang_boxes[i]);
+                }
+            if (checked.empty())
+                return;
+            NearPolygons footing;
+            footing.append(offset(anchor ? organic_footing_near_box(printed, box.inflated(far), grow, jtMiter) :
+                printed.polygons, grow));
+            tbb::parallel_for(size_t(0), checked.size(), [&](const size_t k) {
+                throw_if_canceled(*plane.layer->object());
+                const size_t       i        = checked[k];
+                const BoundingBox &near_box = hang_boxes[i];
+                hang[i].clear();
+                if (i < loads.size()) {
+                    Polygons part = to_polygons(loads[i]);
+                    if (intersection(part, organic_outlines_into_box(footing.around({ near_box }), near_box)).empty())
+                        hang[i] = std::move(part);
+                    return;
+                }
+                const Load    &load  = plane.loads[i - loads.size()];
+                const float    delta = float(0.5 * load.width);
+                const Polygons near  = organic_footing_near_box(footing, near_box, delta, jtRound);
+                const Polygons reach = offset(near, delta, jtRound, SCALED_EPSILON);
+                for (const Polyline &run : hanging_runs(load, reach))
+                    polygons_append(hang[i], organic_bead(run, load.width));
+            });
         };
-        Polygons unheld = hanging ? unsupported() : Polygons();
+        const auto all_held = [&hang]() {
+            return std::all_of(hang.begin(), hang.end(), [](const Polygons &part) { return part.empty(); });
+        };
+        // What hangs, or what of it comes near the box.
+        const auto unheld = [&hang, &hang_boxes](const std::optional<BoundingBox> &box = {}) {
+            Polygons parts;
+            for (size_t i = 0; i < hang.size(); ++ i)
+                if (! hang[i].empty() && (! box || hang_boxes[i].overlap(*box)))
+                    append(parts, hang[i]);
+            return union_(parts);
+        };
+        // A new bead is joined with what is printed near it alone.
+        const auto print_bead = [&printed](const Polygons &bead) {
+            const BoundingBox box = get_extents(bead).inflated(SCALED_EPSILON);
+            Polygons          joined = bead;
+            NearPolygons      apart;
+            for (size_t i = 0; i < printed.polygons.size(); ++ i)
+                if (printed.boxes[i].overlap(box))
+                    joined.emplace_back(std::move(printed.polygons[i]));
+                else {
+                    apart.polygons.emplace_back(std::move(printed.polygons[i]));
+                    apart.boxes.emplace_back(printed.boxes[i]);
+                }
+            apart.append(union_(joined));
+            printed = std::move(apart);
+        };
+        if (hanging)
+            check_loads();
         const size_t first_anchor = plane.layer->support_fills.entities.size();
         // An anchor holds a load of the support over it. On a roof it stands on the support or an interface below and
         // is printed as the support it holds, else it would show as a piece of interface in a wall of a body where the
@@ -942,7 +1043,7 @@ void organic_anchor_interfaces(const std::vector<SupportLayer*> &layers,
         // as the support only where one extruder prints both.
         const ExtrusionRole anchor_role = plane.bottom || ! support_params.can_merge_support_regions ?
             ExtrusionRole::erSupportMaterialInterface : ExtrusionRole::erSupportMaterial;
-        if (! unheld.empty())
+        if (! all_held())
             for (const SupportGeneratorLayer *interface : plane.interfaces) {
                 const Flow flow = interface->bridging ?
                     Flow::bridging_flow(interface->height, support_params.support_material_bottom_interface_flow.nozzle_diameter()) :
@@ -950,17 +1051,33 @@ void organic_anchor_interfaces(const std::vector<SupportLayer*> &layers,
                 // The interface polygons have already been clipped by their material's exclusions, bed and belt.
                 // Keep the whole new bead inside them and outside all material already printed on this layer.
                 const Polygons legal = offset(interface->polygons, - 0.5 * flow.scaled_width(), jtRound, SCALED_EPSILON);
-                const Polygons reachable = offset(unheld, 1.5 * flow.scaled_width());
+                // Where no axis of a new bead may run: near one axis, or on the whole layer, which takes longer than
+                // the rest of the search and is grown anew only if anchors were printed since.
+                const auto grow_printed = [&flow](const Polygons &beads) {
+                    return offset(beads, 0.5 * flow.scaled_width(), jtRound, SCALED_EPSILON);
+                };
+                const auto occupied_near = [&printed, &flow, &grow_printed](const Polyline &axis) {
+                    return grow_printed(organic_footing_near_box(printed,
+                        get_extents(axis).inflated(flow.scaled_width()), float(0.5 * flow.scaled_width()), jtRound));
+                };
+                std::optional<NearPolygons> grown;
+                const auto occupied = [&printed, &grow_printed, &grown]() -> const NearPolygons& {
+                    if (! grown)
+                        grown.emplace().append(grow_printed(printed.polygons));
+                    return *grown;
+                };
                 if (std::any_of(plane.loads.begin(), plane.loads.end(),
                         [&](const Load &load) { return load.width + SCALED_EPSILON < flow.scaled_width(); })) {
                     // Plan a group of parallel beads before publishing individual anchors: a wide bead under one
                     // thin stem can otherwise occupy the only space for its neighbour. Accept a group only when
                     // it holds all that hangs: a grid leaving a run of a load hanging stands where an anchor along
                     // the run would go.
-                    const BoundingBox box = get_extents(unheld);
+                    const Polygons hanging_now = unheld();
+                    const Polygons reachable = offset(hanging_now, 1.5 * flow.scaled_width());
+                    const BoundingBox box = get_extents(hanging_now);
                     const Point center = box.center();
                     const coord_t pitch = flow.scaled_width() + 2 * SCALED_EPSILON;
-                    const Polygons free = diff(legal, offset(printed, 0.5 * flow.scaled_width(), jtRound, SCALED_EPSILON));
+                    const Polygons free = diff(legal, occupied().polygons);
                     for (bool vertical : {false, true}) {
                         const coord_t reach = (vertical ? box.size().y() : box.size().x()) / 2 + 2 * flow.scaled_width();
                         const coord_t across = (vertical ? box.size().x() : box.size().y()) / 2 + 2 * flow.scaled_width();
@@ -970,35 +1087,49 @@ void organic_anchor_interfaces(const std::vector<SupportLayer*> &layers,
                             const Point run = vertical ? Point(0, reach) : Point(reach, 0);
                             grid.emplace_back(Polyline({center + step - run, center + step + run}));
                         }
-                        Polygons material = printed;
+                        Polygons material = printed.polygons;
                         Polylines anchors;
                         for (Polyline &axis : intersection_pl(intersection_pl(grid, free), reachable))
                             if (axis.length() >= flow.scaled_width() - SCALED_EPSILON) {
                                 const Polygons bead = organic_bead(axis, flow.scaled_width());
-                                if (intersection(bead, unheld).empty() || ! intersection(bead, material).empty())
+                                if (intersection(bead, hanging_now).empty() || ! intersection(bead, material).empty())
                                     continue;
                                 append(material, bead);
                                 anchors.emplace_back(std::move(axis));
                             }
-                        Polygons previous = std::exchange(printed, union_(material));
-                        if (! unsupported().empty()) {
+                        NearPolygons          previous = std::exchange(printed, NearPolygons());
+                        std::vector<Polygons> hung     = hang;
+                        printed.append(union_(material));
+                        check_loads();
+                        if (! all_held()) {
                             printed = std::move(previous);
+                            hang    = std::move(hung);
                             continue;
                         }
                         extrusion_entities_append_paths(plane.layer->support_fills.entities, std::move(anchors),
                             anchor_role, flow.mm3_per_mm(), flow.width(), flow.height());
-                        unheld.clear();
                         break;
                     }
-                    if (unheld.empty())
+                    if (all_held())
                         break;
                 }
-                Polylines axes;
+                // Whether a bead along an axis may reach what hangs now. The others hold nothing, and are left out
+                // before they are clipped.
+                const auto reaching_unheld = [&unheld, &flow]() {
+                    return [boxes = get_extents_vector(unheld()), width = flow.scaled_width()](const Polyline &axis) {
+                        const BoundingBox box = get_extents(axis).inflated(width);
+                        return std::any_of(boxes.begin(), boxes.end(),
+                            [&box](const BoundingBox &part) { return part.overlap(box); });
+                    };
+                };
+                Polylines  axes;
+                const auto load_reaches = reaching_unheld();
                 for (const Load &load : plane.loads) {
                     if (flow.scaled_width() <= load.width + SCALED_EPSILON ||
-                        (load.axis.points.size() == 2 && load.axis.length() >= flow.scaled_width()))
-                        append(axes, intersection_pl(Polylines{load.axis}, legal));
-                    else {
+                        (load.axis.points.size() == 2 && load.axis.length() >= flow.scaled_width())) {
+                        if (load_reaches(load.axis))
+                            append(axes, parts_inside(load.axis, legal));
+                    } else {
                         // A wider interface nozzle cannot follow a tiny loop without printing over itself.
                         const Point center = get_extents(load.axis).center();
                         const coord_t reach = coord_t(2.5 * flow.scaled_width());
@@ -1006,71 +1137,109 @@ void organic_anchor_interfaces(const std::vector<SupportLayer*> &layers,
                             axes.emplace_back(Polyline({center - direction, center + direction}));
                     }
                 }
-                const auto add_axes = [&](const Polylines &candidates) {
+                const auto add_axes = [&](Polylines candidates) {
+                    candidates.erase(std::remove_if(candidates.begin(), candidates.end(),
+                        std::not_fn(reaching_unheld())), candidates.end());
+                    // Most of the continuations through the many short axes round a point are the same.
+                    std::sort(candidates.begin(), candidates.end(),
+                        [](const Polyline &a, const Polyline &b) { return a.points < b.points; });
+                    candidates.erase(std::unique(candidates.begin(), candidates.end(),
+                        [](const Polyline &a, const Polyline &b) { return a.points == b.points; }), candidates.end());
                     struct Candidate {
                         Polyline axis;
-                        size_t contacts;
+                        Polygons bead;
+                        // Its farthest point back, the left one of two.
+                        Point    back;
+                        size_t   contacts;
                     };
+                    const ExPolygons unsupported_parts = union_ex(unheld());
+                    const std::vector<BoundingBox> part_boxes = get_extents_vector(unsupported_parts);
+                    const NearPolygons &taken = occupied();
+                    // Each is clipped on its own: the thousands of continuations of a layer cross each other, and
+                    // clipping them together did not end in minutes.
+                    std::vector<std::vector<Candidate>> found(candidates.size());
+                    tbb::parallel_for(size_t(0), candidates.size(), [&](const size_t k) {
+                        throw_if_canceled(*plane.layer->object());
+                        const BoundingBox near_box = get_extents(candidates[k]).inflated(SCALED_EPSILON);
+                        for (Polyline &axis : diff_pl(parts_inside(candidates[k], legal),
+                                 organic_outlines_into_box(taken.around({ near_box }), near_box))) {
+                            if (axis.length() < flow.scaled_width() - SCALED_EPSILON)
+                                continue;
+                            Polygons          bead = organic_bead(axis, flow.scaled_width());
+                            const BoundingBox box  = get_extents(bead).inflated(SCALED_EPSILON);
+                            size_t contacts = 0;
+                            for (size_t i = 0; i < unsupported_parts.size(); ++ i)
+                                if (part_boxes[i].overlap(box) &&
+                                    ! intersection(bead, to_polygons(unsupported_parts[i])).empty())
+                                    ++ contacts;
+                            if (contacts == 0)
+                                continue;
+                            const Point back = *std::min_element(axis.points.begin(), axis.points.end(),
+                                [](const Point &a, const Point &b) {
+                                    return a.y() > b.y() || (a.y() == b.y() && a.x() < b.x());
+                                });
+                            found[k].push_back({std::move(axis), std::move(bead), back, contacts});
+                        }
+                    });
                     std::vector<Candidate> ranked;
-                    const ExPolygons unsupported_parts = union_ex(unheld);
-                    const Polygons occupied = offset(printed, 0.5 * flow.scaled_width(), jtRound, SCALED_EPSILON);
-                    for (Polyline &axis : diff_pl(intersection_pl(candidates, legal), occupied)) {
-                        if (axis.length() < flow.scaled_width() - SCALED_EPSILON)
-                            continue;
-                        const Polygons bead = organic_bead(axis, flow.scaled_width());
-                        size_t contacts = 0;
-                        for (const ExPolygon &part : unsupported_parts)
-                            if (! intersection(bead, to_polygons(part)).empty())
-                                ++ contacts;
-                        if (contacts > 0)
-                            ranked.push_back({std::move(axis), contacts});
-                    }
+                    for (std::vector<Candidate> &parts : found)
+                        append(ranked, std::move(parts));
                     // A wider interface bead can carry several thin stems. Prefer shared anchors before a local
-                    // choice occupies the only legal space for its neighbours.
-                    std::stable_sort(ranked.begin(), ranked.end(),
-                        [](const Candidate &a, const Candidate &b) { return a.contacts > b.contacts; });
+                    // choice occupies the only legal space for its neighbours, and then go from the back to the front.
+                    std::stable_sort(ranked.begin(), ranked.end(), [](const Candidate &a, const Candidate &b) {
+                        return std::make_tuple(b.contacts, b.back.y(), a.back.x()) <
+                            std::make_tuple(a.contacts, a.back.y(), b.back.x());
+                    });
                     for (const Candidate &candidate : ranked) {
-                        if (unheld.empty())
+                        if (all_held())
                             break;
+                        // What it would hold may be held by now.
+                        if (intersection(candidate.bead, unheld(get_extents(candidate.bead))).empty())
+                            continue;
                         // Leave room to continue past the point of contact to a printable length of one bead width.
-                        const Polygons reachable = offset(unheld, 1.5 * flow.scaled_width());
-                        Polylines parts = intersection_pl(Polylines{candidate.axis}, reachable);
-                        parts = diff_pl(parts, offset(printed, 0.5 * flow.scaled_width(), jtRound, SCALED_EPSILON));
+                        const double   room = 1.5 * flow.scaled_width();
+                        const Polygons near = unheld(get_extents(candidate.axis)
+                            .inflated(coord_t(DefaultMiterLimit * room) + SCALED_EPSILON));
+                        Polylines parts = intersection_pl(Polylines{candidate.axis}, offset(near, room));
+                        parts = diff_pl(parts, occupied_near(candidate.axis));
                         for (Polyline &part : parts)
                             if (part.length() >= flow.scaled_width() - SCALED_EPSILON) {
-                                const Polygons bead = organic_bead(part, flow.scaled_width());
-                                if (intersection(bead, unheld).empty())
+                                const Polygons    bead = organic_bead(part, flow.scaled_width());
+                                const BoundingBox box  = get_extents(bead);
+                                if (intersection(bead, unheld(box.inflated(SCALED_EPSILON))).empty())
                                     continue;
-                                polygons_append(printed, bead);
-                                printed = union_(printed);
+                                print_bead(bead);
+                                grown.reset();
                                 extrusion_entities_append_paths(plane.layer->support_fills.entities, Polylines{std::move(part)},
                                     anchor_role, flow.mm3_per_mm(), flow.width(), flow.height());
-                                unheld = unsupported();
+                                check_loads(box);
                             }
                     }
                 };
-                add_axes(axes);
-                if (unheld.empty())
+                add_axes(std::move(axes));
+                if (all_held())
                     break;
                 // Pattern lines and earlier anchors can obstruct the projected axis. Find an axis in the remaining
                 // legal space, rather than narrowing the bead or overlapping material already printed there.
                 axes.clear();
-                for (const ExPolygon &free : diff_ex(legal, offset(printed, 0.5 * flow.scaled_width(), jtRound, SCALED_EPSILON)))
+                for (const ExPolygon &free : diff_ex(legal, occupied().polygons))
                     Geometry::MedialAxis(0., get_extents(free).size().cast<double>().norm(), free).build(&axes);
                 // A Voronoi junction can split a printable straight run into several short arms. Try continuations
                 // through the closest free axis as well; clipping below still enforces the actual bead clearance.
-                Polylines continuations;
-                for (const ExPolygon &part : union_ex(unheld)) {
+                Polylines  continuations;
+                const auto continuation_reaches = reaching_unheld();
+                for (const ExPolygon &part : union_ex(unheld())) {
                     const Point center = get_extents(part).center();
                     for (const Polyline &axis : axes) {
                         const Point seed = center.projection_onto(axis);
                         const coord_t reach = coord_t(2.5 * flow.scaled_width());
                         for (const Point &direction : {Point(reach, 0), Point(0, reach), Point(reach, reach), Point(reach, -reach)})
-                            continuations.emplace_back(Polyline({seed - direction, seed + direction}));
+                            if (Polyline axis_on(seed - direction, seed + direction); continuation_reaches(axis_on))
+                                continuations.emplace_back(std::move(axis_on));
                     }
                 }
-                add_axes(continuations);
-                add_axes(axes);
+                add_axes(std::move(continuations));
+                add_axes(std::move(axes));
             }
         // An anchor on a roof stands on what the layer below prints there, the support, which may print a gap, the bed,
         // or an interface it is carried down to below: one over a roof touching none of them is left out, and the load
@@ -1080,22 +1249,24 @@ void organic_anchor_interfaces(const std::vector<SupportLayer*> &layers,
             ExtrusionEntitiesPtr &anchors = plane.layer->support_fills.entities;
             const auto layer = std::find(layers.begin(), layers.end(), plane.layer);
             const SupportLayer *under = layer == layers.begin() ? nullptr : *std::prev(layer);
-            Polygons footing;
+            Polygons beads;
             if (under != nullptr && std::abs(under->print_z - (plane.layer->print_z - plane.layer->height)) < EPSILON)
                 for_each_extrusion_path(under->support_fills, [&](const ExtrusionPath &path) {
-                    polygons_append(footing, organic_bead(path.as_polyline(), scale_(path.width)));
+                    polygons_append(beads, organic_bead(path.as_polyline(), scale_(path.width)));
                 });
-            footing = offset(union_(footing), float(scaled<double>(0.01)));
+            NearPolygons footing;
+            footing.append(offset(union_(beads), float(scaled<double>(0.01))));
             // A bottom interface of the plane goes down to the model, and an interface below holds what is carried to it.
-            Polygons held = plane.bottom_area;
+            NearPolygons held;
+            held.append(plane.bottom_area);
             if (auto lower = below(plane.layer->print_z - plane.layer->height); lower != planes.end())
                 for (const SupportGeneratorLayer *interface : lower->second.interfaces)
-                    append(held, interface->polygons);
+                    held.append(interface->polygons);
             for (size_t k = anchors.size(); k-- > first_anchor;) {
                 bool stands = false;
                 for_each_extrusion_path(*anchors[k], [&](const ExtrusionPath &path) {
                     const Polygons bead = organic_bead(path.as_polyline(), scale_(path.width));
-                    stands |= ! intersection(bead, footing).empty() || ! intersection(bead, held).empty();
+                    stands |= footing.touch(bead) || held.touch(bead);
                 });
                 if (! stands)
                     plane.layer->support_fills.remove(k);
@@ -1116,7 +1287,7 @@ void organic_anchor_interfaces(const std::vector<SupportLayer*> &layers,
                     auto [reach, inserted] = loaded_reach.try_emplace(width);
                     if (inserted)
                         reach->second = offset(loaded, 0.5 * double(width));
-                    for (Polyline &part : intersection_pl(Polylines{axis}, reach->second))
+                    for (Polyline &part : parts_inside(axis, reach->second))
                         lower->second.loads.push_back({std::move(part), double(width)});
                 }
         };
@@ -1168,6 +1339,30 @@ Polylines organic_interface_gap_paths(const ExPolygon &region, const Polygons &m
     return diff_pl(thin, material);
 }
 
+Polylines organic_missed_outlines(const ExPolygons &islands, const ExtrusionEntityCollection &pattern, const Flow &flow)
+{
+    std::vector<BoundingBox> boxes;
+    boxes.reserve(islands.size());
+    for (const ExPolygon &island : islands)
+        boxes.emplace_back(get_extents(island));
+    std::vector<char> printed(islands.size(), false);
+    for_each_extrusion_path(pattern, [&](const ExtrusionPath &path) {
+        // A path lies inside the island it was laid on.
+        const Point point = path.first_point();
+        for (size_t i = 0; i < islands.size(); ++ i)
+            if (! printed[i] && boxes[i].contains(point) && islands[i].contains(point))
+                printed[i] = true;
+    });
+    Polylines outlines;
+    for (size_t i = 0; i < islands.size(); ++ i)
+        if (! printed[i])
+            for (const ExPolygon &axes : offset_ex(islands[i], -0.5f * float(flow.scaled_spacing())))
+                for (Polyline &outline : draw_perimeters(axes, 0.15 * flow.scaled_spacing()))
+                    if (outline.length() >= flow.scaled_width())
+                        outlines.emplace_back(std::move(outline));
+    return outlines;
+}
+
 void NearPolygons::append(Polygons more)
 {
     for (Polygon &polygon : more) {
@@ -1185,8 +1380,29 @@ Polygons NearPolygons::around(const std::vector<BoundingBox> &near) const
     return out;
 }
 
+// Whether any of a few points of each of the first outlines of the part lies in the polygons.
+static bool any_point_in(const Polygons &part, const NearPolygons &in)
+{
+    constexpr size_t points_each = 4;
+    size_t           left        = 32;
+    for (const Polygon &outline : part)
+        for (size_t k = 0; k < points_each && k < outline.size() && left > 0; ++ k, -- left) {
+            const Point &point = outline.points[k * outline.size() / points_each];
+            int          turns = 0;
+            for (size_t i = 0; i < in.polygons.size(); ++ i)
+                if (in.boxes[i].contains(point) && in.polygons[i].contains(point))
+                    turns += in.polygons[i].is_counter_clockwise() ? 1 : -1;
+            if (turns > 0)
+                return true;
+        }
+    return false;
+}
+
 bool NearPolygons::touch(const Polygons &part) const
 {
+    // Most parts have a point right over the polygons, which shares area with them grown: found with nothing grown.
+    if (grow > 0.f && any_point_in(part, *this))
+        return true;
     // A mitered corner reaches up to DefaultMiterLimit times the offset from the outline.
     const BoundingBox box = get_extents(part).inflated(coord_t(DefaultMiterLimit * grow) + SCALED_EPSILON);
     // Not grown, they only clip the part, as their outlines cut at its box do.
@@ -1255,19 +1471,29 @@ ThickPolylines organic_body_middles(const Polygons &bodies, ExPolygons &axis_reg
     return middles;
 }
 
+// The outlines near an axis and the thin masks around its stretches: a layer may have thousands of walls, and the whole
+// of a large interface clipped against each of them took most of the time of slicing it.
+static Polygons outlines_near_axis(const Polygons &outlines, const Polyline &axis)
+{
+    return organic_outlines_into_box(outlines, get_extents(axis).inflated(2 * SCALED_EPSILON));
+}
+
 Polylines organic_uncovered_wall_parts(const Polyline &axis, const Polygons &covered_axes, coord_t width)
 {
+    const Polygons covered_near = outlines_near_axis(covered_axes, axis);
     // Where the wall runs along the edge of the fill, its axis enters and leaves the covered area
     // every few microns. Each piece would be printed as a dash after a travel of its own.
     Polygons short_covered;
-    for (const Polyline &covered : intersection_pl(Polylines{ axis }, covered_axes))
+    for (const Polyline &covered : intersection_pl(Polylines{ axis }, covered_near))
         if (covered.length() < width)
             polygons_append(short_covered, offset(covered, float(SCALED_EPSILON), jtRound, SCALED_EPSILON, etOpenRound));
     Polylines parts;
-    for (Polyline &part : diff_pl(Polylines{ axis }, short_covered.empty() ? covered_axes : diff(covered_axes, short_covered)))
+    for (Polyline &part : diff_pl(Polylines{ axis }, short_covered.empty() ? covered_near :
+                                                                             diff(covered_near, short_covered)))
         // A piece at an end of the axis continues the wall beyond it.
         if (part.length() >= width || at_axis_end(part, axis))
             parts.emplace_back(std::move(part));
+    join_parts_at_seam(parts, axis, width);
     return parts;
 }
 
@@ -1281,9 +1507,14 @@ std::pair<Polylines, Polylines> organic_split_wall_axis(const Polyline &axis, co
                 polygons_append(result, offset(part, float(SCALED_EPSILON), jtRound, SCALED_EPSILON, etOpenRound));
         return result;
     };
-    const Polygons joined = diff(union_(region, slivers(diff_pl(Polylines{ axis }, region))),
-                                 slivers(intersection_pl(Polylines{ axis }, region)));
-    return { intersection_pl(Polylines{ axis }, joined), diff_pl(Polylines{ axis }, joined) };
+    const Polygons region_near = outlines_near_axis(region, axis);
+    const Polygons joined = diff(union_(region_near, slivers(diff_pl(Polylines{ axis }, region_near))),
+                                 slivers(intersection_pl(Polylines{ axis }, region_near)));
+    std::pair<Polylines, Polylines> parts{ intersection_pl(Polylines{ axis }, joined),
+                                           diff_pl(Polylines{ axis }, joined) };
+    join_parts_at_seam(parts.first, axis, min_length);
+    join_parts_at_seam(parts.second, axis, min_length);
+    return parts;
 }
 
 // The point a length along a polyline, clamped to its ends, and the index of the segment it lies on.
@@ -1381,13 +1612,16 @@ Polylines organic_splice_loops_into_walls(Polylines &walls, Polylines loops, con
     return apart;
 }
 
-void organic_mark_double_walls(const SupportGeneratorLayersPtr &base_layers, const SupportParameters &support_params)
+void organic_mark_double_walls(const SupportGeneratorLayersPtr &base_layers, const SupportParameters &support_params,
+    const std::function<void()> &throw_on_cancel)
 {
     const coord_t width = support_params.support_material_flow.scaled_width();
     // The beads of the second walls of the layer below.
     Polygons                     second_below;
     const SupportGeneratorLayer *below = nullptr;
     for (SupportGeneratorLayer *layer : base_layers) {
+        if (throw_on_cancel)
+            throw_on_cancel();
         layer->double_walls.clear();
         const bool on_below = below != nullptr && std::abs(below->print_z - layer->bottom_z) < EPSILON;
         // The first layer prints all of a body, so a second wall stands on the bed and on the first layer.
@@ -1498,7 +1732,7 @@ bool support_role_has_no_flow(const PrintObjectConfig &config, const ExtrusionRo
 // Use the same finite-width beads for anchoring and for removing floating support, including their round ends.
 static Polygons support_material(const ExtrusionEntity &fills, const PrintObject *object = nullptr, const bool first_layer = false)
 {
-    Polygons covered;
+    std::vector<std::pair<Polyline, double>> beads;
     for_each_extrusion_path(fills, [&](const ExtrusionPath &path) {
         if (object != nullptr) {
             if (path.mm3_per_mm <= 0.)
@@ -1508,8 +1742,25 @@ static Polygons support_material(const ExtrusionEntity &fills, const PrintObject
                 (config.set_other_flow_ratios && first_layer && object->print()->default_region_config().first_layer_flow_ratio == 0.))
                 return;
         }
-        append(covered, organic_bead(path.as_polyline(), scale_(path.width)));
+        beads.emplace_back(path.as_polyline(), scale_(path.width));
     });
+    // United in groups of beads printed one after another, mostly beside each other, in parallel, and then together:
+    // the time of a union grows faster than its beads, and a large layer holds thousands.
+    constexpr size_t      group_size = 32;
+    std::vector<Polygons> groups((beads.size() + group_size - 1) / group_size);
+    tbb::parallel_for(tbb::blocked_range<size_t>(0, groups.size(), 1), [&](const tbb::blocked_range<size_t> &range) {
+        for (size_t k = range.begin(); k < range.end(); ++ k) {
+            Polygons group;
+            for (size_t i = k * group_size; i < std::min(beads.size(), (k + 1) * group_size); ++ i)
+                append(group, organic_bead(beads[i].first, beads[i].second));
+            groups[k] = union_(group);
+        }
+    });
+    if (groups.size() == 1)
+        return std::move(groups.front());
+    Polygons covered;
+    for (Polygons &group : groups)
+        append(covered, std::move(group));
     return union_(covered);
 }
 
@@ -1519,9 +1770,11 @@ static std::vector<Polygons> support_covered(const PrintObject &object)
     const auto            layers = object.support_layers();
     std::vector<Polygons> covered(layers.size());
     tbb::parallel_for(tbb::blocked_range<size_t>(0, layers.size()), [&object, &layers, &covered](const tbb::blocked_range<size_t> &range) {
-        for (size_t i = range.begin(); i < range.end(); ++ i)
+        for (size_t i = range.begin(); i < range.end(); ++ i) {
+            throw_if_canceled(object);
             covered[i] = support_material(layers[i]->support_fills, &object,
                 layers[i]->id() == 0 && std::abs(layers[i]->bottom_z()) < EPSILON);
+        }
     });
     return covered;
 }
@@ -2023,6 +2276,19 @@ public:
             it->second = bead_reach(f.polygons, double(width));
         return it->second;
     }
+    // Finds the reaches of several widths at once, in parallel, for reach().
+    void find_reaches(const bool with_model, const std::vector<coord_t> &widths)
+    {
+        Footing                                     &f = footing(with_model);
+        std::vector<std::pair<coord_t, Polygons *>> missing;
+        for (const coord_t width : widths)
+            if (auto [it, inserted] = f.reach.try_emplace(width); inserted)
+                missing.emplace_back(width, &it->second);
+        tbb::parallel_for(tbb::blocked_range<size_t>(0, missing.size()), [&](const tbb::blocked_range<size_t> &range) {
+            for (size_t i = range.begin(); i < range.end(); ++ i)
+                *missing[i].second = bead_reach(f.polygons, double(missing[i].first));
+        });
+    }
     // The polygons of the footing that may share area with what lies within box: those whose boxes overlap it, with the
     // contour of each hole among them.
     Polygons near(const bool with_model, const BoundingBox &box) { return near_polygons(with_model).around({ box }); }
@@ -2481,6 +2747,53 @@ static Polygons bead_reach_near(const NearPolygons &footing, const coord_t width
         double(width));
 }
 
+// A bead with the axis its paths make together, see for_each_bead_pieces().
+struct PiecedBead {
+    std::vector<BeadPiece> pieces;
+    Polyline               axis;
+
+    bool uniform() const
+    {
+        return std::all_of(pieces.begin(), pieces.end(),
+            [this](const BeadPiece &piece) { return piece.width == pieces.front().width; });
+    }
+};
+
+// The runs that hang of each of the beads of a layer from first on, see bead_hanging_runs(), each bead checked on its
+// own, in parallel: one of a width against the reach of it, found first, and one of several widths against the footing
+// near it, read only.
+static std::vector<std::vector<BeadRun>> beads_hanging_runs(const PrintObject &object,
+    const std::vector<PiecedBead> &beads, const size_t first, LayerFooting &footing, const bool with_model,
+    const coord_t base_span)
+{
+    std::vector<coord_t> widths;
+    const NearPolygons  *footing_near = nullptr;
+    for (size_t i = first; i < beads.size(); ++ i)
+        if (beads[i].uniform())
+            widths.emplace_back(beads[i].pieces.front().width);
+        else if (footing_near == nullptr)
+            footing_near = &footing.near_polygons(with_model);
+    footing.find_reaches(with_model, widths);
+    std::vector<const Polygons *> reaches(beads.size(), nullptr);
+    for (size_t i = first; i < beads.size(); ++ i)
+        if (beads[i].uniform())
+            reaches[i] = &footing.reach(with_model, beads[i].pieces.front().width);
+    std::vector<std::vector<BeadRun>> hanging(beads.size());
+    tbb::parallel_for(tbb::blocked_range<size_t>(first, beads.size()), [&](const tbb::blocked_range<size_t> &range) {
+        for (size_t i = range.begin(); i < range.end(); ++ i) {
+            // The beads of one layer may take more than a second.
+            throw_if_canceled(object);
+            hanging[i] = bead_hanging_runs(beads[i].pieces, beads[i].axis,
+                [&reaches, i](coord_t) -> const Polygons & { return *reaches[i]; },
+                [footing_near](const coord_t width, const Polyline &path, const coord_t around) {
+                    return bead_reach_near(*footing_near, width, path, around);
+                },
+                [&](const double width) { return free_span(object.config(), base_span, width); });
+        }
+    });
+    return hanging;
+}
+
 // The number of runs of the beads of layer i outside its floating islands that hang, see hanging_parts(), over the
 // material below: the support below and, where the support may stand on it, the model. Sideways contact joins such a run
 // to a rooted XY island but puts nothing below it, so the island check does not see it.
@@ -2492,35 +2805,29 @@ static size_t hanging_runs(const PrintObject &object, const size_t i, const ExPo
     // The raft prints lines of its own, spaced as it is set to.
     if (layer.print_z - layer.height < EPSILON || i < object.slicing_parameters().raft_layers() || !hollow_organic(config))
         return 0;
-    bool       model_added = config.support_on_build_plate_only;
-    bool       with_model  = false;
-    size_t     runs        = 0;
-    const auto reach = [&](const coord_t width) -> const Polygons & { return footing.reach(with_model, width); };
-    const auto reach_near = [&footing, &with_model](const coord_t width, const Polyline &path, const coord_t around) {
-        return bead_reach_near(footing.near_polygons(with_model), width, path, around);
-    };
-    const auto max_span = [&](const double width) { return free_span(config, base_span, width); };
-    const auto flat     = [&config](const ExtrusionPath &path) { return flat_support(config, path); };
+    const auto flat = [&config](const ExtrusionPath &path) { return flat_support(config, path); };
     AxesOutsideReach outside;
     for_each_extrusion_path(layer.support_fills, [&](const ExtrusionPath &path) {
         if (flat(path))
             outside.add(path.as_polyline(), coord_t(scale_(path.width)));
     });
-    outside.clip(reach);
+    outside.clip([&footing](const coord_t width) -> const Polygons & { return footing.reach(false, width); });
     // A path not printed flat holds nothing up and parts the bead.
+    std::vector<PiecedBead> beads;
     for_each_bead_pieces(layer.support_fills, flat, [&](const std::vector<BeadPiece> &pieces, const Polyline &axis) {
-        if (! outside.near(axis) || std::any_of(floating.begin(), floating.end(),
+        if (outside.near(axis) && std::none_of(floating.begin(), floating.end(),
                 [&](const ExPolygon &island) { return island.contains(axis.first_point()); }))
-            return;
-        size_t found = bead_hanging_runs(pieces, axis, reach, reach_near, max_span).size();
-        // Most beads stand on support. Construct the model footing only once one needs it.
-        if (found != 0 && ! model_added) {
-            model_added = with_model = true;
-            found       = bead_hanging_runs(pieces, axis, reach, reach_near, max_span).size();
-        }
-        runs += found;
+            beads.push_back(PiecedBead{ pieces, axis });
     });
-    return runs;
+    std::vector<std::vector<BeadRun>> hanging = beads_hanging_runs(object, beads, 0, footing, false, base_span);
+    // Most beads stand on support. Construct the model footing only once one needs it: the beads from the first that
+    // does on are checked again with it.
+    const auto first = std::find_if(hanging.begin(), hanging.end(),
+        [](const std::vector<BeadRun> &runs) { return ! runs.empty(); });
+    if (first != hanging.end() && ! config.support_on_build_plate_only)
+        hanging = beads_hanging_runs(object, beads, first - hanging.begin(), footing, true, base_span);
+    return std::accumulate(hanging.begin(), hanging.end(), size_t(0),
+        [](const size_t sum, const std::vector<BeadRun> &runs) { return sum + runs.size(); });
 }
 
 // Appends the print Z of layer i for each of its floating islands at least min_area large and each of its hanging runs
@@ -2612,9 +2919,7 @@ std::vector<coordf_t> floating_support_islands(const PrintObject &object, const 
     return floating;
 }
 
-// Whether the top surface of a region of the object delivers material from some nozzle variants and none from others:
-// only then does the nozzle that prints it decide its footing.
-static bool top_flow_depends_on_nozzle(const PrintObject &object)
+bool organic_top_flow_depends_on_nozzle(const PrintObject &object)
 {
     const auto regions = object.all_regions();
     return std::any_of(regions.begin(), regions.end(), [](const PrintRegion &region) {
@@ -2636,7 +2941,7 @@ static bool final_check_called_for(const PrintObject &object, const bool flushed
         (print.is_BBL_printer() && is_auto_filament_map_mode(print.get_filament_map_mode()));
     return !config.support_on_build_plate_only && hollow_organic(config) && !on_belt(object) &&
         (print.has_custom_tool_overrides() || has_any_mixed_filament(print.config().filament_is_mixed.values) ||
-            (nozzle_picked_late && top_flow_depends_on_nozzle(object)));
+            (nozzle_picked_late && organic_top_flow_depends_on_nozzle(object)));
 }
 
 bool organic_support_needs_final_check(const PrintObject &object)
@@ -3644,7 +3949,8 @@ size_t remove_floating_support_crumbs(PrintObject &object, const double max_area
             for (const Polyline &axis : axes)
                 for (const Point &point : axis.points)
                     box.merge(point);
-            return ! intersection_pl(axes, footing.near(with_model, box.inflated(SCALED_EPSILON))).empty();
+            box.offset(SCALED_EPSILON);
+            return ! intersection_pl(axes, organic_outlines_into_box(footing.near(with_model, box), box)).empty();
         };
         if (stands())
             return false;
@@ -3655,8 +3961,8 @@ size_t remove_floating_support_crumbs(PrintObject &object, const double max_area
     };
     // The tongues of a layer: the runs of the beads of its base that hang over what holds them, judged as the warning
     // judges them, see hanging_runs(), grown into their beads, those that cut() takes.
-    const auto find_tongues = [&config, base_span](const ExtrusionEntityCollection &fills, LayerFooting &footing,
-                                  const bool with_model, const auto &cut) {
+    const auto find_tongues = [&object, &config, base_span](const ExtrusionEntityCollection &fills,
+                                  LayerFooting &footing, const bool with_model, const auto &cut) {
         const auto reach = [&](const coord_t width) -> const Polygons & { return footing.reach(with_model, width); };
         const auto base  = [&config](const ExtrusionPath &path) {
             return path.role() == erSupportMaterial && flat_support(config, path);
@@ -3667,37 +3973,14 @@ size_t remove_floating_support_crumbs(PrintObject &object, const double max_area
                 outside.add(path.as_polyline(), scale_(path.width));
         });
         outside.clip(reach);
-        // The beads near what lies outside the reach, each checked on its own, in parallel: one of a width against the
-        // reach of it, found first, and one of several widths against the footing near it, read only.
-        struct Bead {
-            std::vector<BeadPiece> pieces;
-            Polyline               axis;
-            const Polygons        *reach;
-        };
-        std::vector<Bead>   near;
-        const NearPolygons *footing_near = nullptr;
+        // The beads near what lies outside the reach.
+        std::vector<PiecedBead> near;
         for_each_bead_pieces(fills, base, [&](const std::vector<BeadPiece> &pieces, const Polyline &axis) {
-            if (! outside.near(axis))
-                return;
-            const coord_t width   = pieces.front().width;
-            const bool    uniform = std::all_of(pieces.begin(), pieces.end(),
-                [width](const BeadPiece &piece) { return piece.width == width; });
-            if (! uniform && footing_near == nullptr)
-                footing_near = &footing.near_polygons(with_model);
-            near.push_back(Bead{ pieces, axis, uniform ? &reach(width) : nullptr });
+            if (outside.near(axis))
+                near.push_back(PiecedBead{ pieces, axis });
         });
-        std::vector<std::vector<BeadRun>> hanging(near.size());
-        tbb::parallel_for(tbb::blocked_range<size_t>(0, near.size()), [&](const tbb::blocked_range<size_t> &range) {
-            for (size_t k = range.begin(); k < range.end(); ++ k) {
-                const Bead &bead = near[k];
-                hanging[k] = bead_hanging_runs(bead.pieces, bead.axis,
-                    [&bead](coord_t) -> const Polygons & { return *bead.reach; },
-                    [footing_near](const coord_t width, const Polyline &path, const coord_t around) {
-                        return bead_reach_near(*footing_near, width, path, around);
-                    },
-                    [&](const double width) { return free_span(config, base_span, width); });
-            }
-        });
+        const std::vector<std::vector<BeadRun>> hanging =
+            beads_hanging_runs(object, near, 0, footing, with_model, base_span);
         Polygons tongues;
         for (size_t k = 0; k < near.size(); ++ k) {
             // Closed on itself where the round caps of its ends touch, see varying_bead_hanging_runs(); one width wide,
@@ -3776,6 +4059,7 @@ size_t remove_floating_support_crumbs(PrintObject &object, const double max_area
         // the layer holds, which any pass changes.
         bool cuts = true;
         do {
+            throw_if_canceled(object);
             changed = false;
             kept.clear();
             Polygons crumbs;

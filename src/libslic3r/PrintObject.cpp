@@ -1822,9 +1822,13 @@ bool PrintObject::invalidate_state_by_config_options(
             || opt_key == "top_surface_filament_id"
             || opt_key == "bottom_surface_filament_id") {
             steps.emplace_back(posPrepareInfill);
-            // Support printed with the filament at hand merges its base and interface only where the object prints with
-            // one filament, see SupportParameters::can_merge_support_regions.
-            if (m_config.support_filament == 0 || m_config.support_interface_filament == 0)
+            // Support whose base or interface alone prints with the filament at hand merges the two only where the
+            // object prints with one filament, see SupportParameters::can_merge_support_regions. Support printed with
+            // it keeps off the collision volumes of every filament of the plate, see support_exclusion_filaments().
+            const bool base_at_hand      = m_config.support_filament.value == 0;
+            const bool interface_at_hand = m_config.support_interface_filament.value == 0;
+            if (this->has_support_material() && (base_at_hand != interface_at_hand ||
+                    ((base_at_hand || interface_at_hand) && has_bed_exclude_volumes(m_print->config()))))
                 steps.emplace_back(posSupportMaterial);
         } else if (opt_key == "sparse_infill_density") {
             // One likely wants to reslice only when switching between zero infill to simulate boolean difference (subtracting volumes),
@@ -2015,6 +2019,19 @@ bool PrintObject::invalidate_state_by_config_options(
     return invalidated;
 }
 
+bool PrintObject::organic_support_may_stand_on_model() const
+{
+    return this->has_support_material() && ! m_config.support_on_build_plate_only && is_tree(m_config.support_type) &&
+        m_config.support_style != smsTreeSlim && m_config.support_style != smsTreeStrong &&
+        m_config.support_style != smsTreeHybrid;
+}
+
+bool PrintObject::support_reads_top_nozzle() const
+{
+    return this->organic_support_may_stand_on_model() &&
+        (! this->is_step_done_unguarded(posSupportMaterial) || organic_top_flow_depends_on_nozzle(*this));
+}
+
 bool PrintObject::supports_depend_on_walls() const
 {
     const bool leaves_out_bridges = is_tree(m_config.support_type.value) ? m_config.max_bridge_length.value > 0. :
@@ -2030,9 +2047,7 @@ bool PrintObject::invalidate_step(PrintObjectStep step)
     // material changes; the other tree styles do not depend on model extrusion paths, nor does a cleanup that never
     // read them, where all the support stood on support or the bed.
     if ((step == posPerimeters || step == posPrepareInfill || step == posInfill || step == posIroning || step == posContouring) &&
-        m_organic_support_read_model &&
-        this->has_support_material() && ! m_config.support_on_build_plate_only && is_tree(m_config.support_type) &&
-        m_config.support_style != smsTreeSlim && m_config.support_style != smsTreeStrong && m_config.support_style != smsTreeHybrid) {
+        m_organic_support_read_model && this->organic_support_may_stand_on_model()) {
         // As invalidate_step(posSupportMaterial), which would also invalidate the slicing parameters, here unchanged.
         invalidated |= this->invalidate_steps({ posSupportMaterial, posSimplifySupportPath, posDetectOverhangsForLift });
         invalidated |= m_print->invalidate_steps({ psSkirtBrim });

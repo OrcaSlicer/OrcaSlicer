@@ -687,6 +687,14 @@ private:
     // BBS
     SupportNecessaryType is_support_necessary();
 
+    // Whether the support is an Organic one that may stand on the model.
+    bool organic_support_may_stand_on_model() const;
+    // Whether the support is to be generated again when other nozzles print the tops of the model. An Organic support
+    // stands on a top where its nozzle delivers material, which another nozzle changes only where some deliver it and
+    // others do not. While it is generated, it reads what the assignment is found from, which is then not to be
+    // written.
+    bool support_reads_top_nozzle() const;
+
     // XYZ in scaled coordinates
     Vec3crd									m_size;
     double                                  m_max_z;

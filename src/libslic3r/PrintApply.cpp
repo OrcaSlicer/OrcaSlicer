@@ -288,13 +288,6 @@ static bool custom_per_printz_gcodes_tool_changes_differ(const std::vector<Custo
 	return false;
 }
 
-// Organic model footing, found when the support is generated, depends on the nozzle that prints the tops.
-static bool support_reads_top_nozzle(const PrintObjectConfig &config)
-{
-    return PrintObject::has_support_material(config) && !config.support_on_build_plate_only && is_tree(config.support_type) &&
-        config.support_style != smsTreeSlim && config.support_style != smsTreeStrong && config.support_style != smsTreeHybrid;
-}
-
 // Collect changes to print config, account for overrides of extruder retract values by filament presets.
 //BBS: add plate index
 static t_config_option_keys print_config_diffs(
@@ -1766,9 +1759,15 @@ Print::ApplyStatus Print::apply(const Model &model, DynamicPrintConfig new_full_
         const bool unchanged_automatic_assignment = next_map_mode != nullptr && is_BBL_printer() &&
             is_auto_filament_map_mode(FilamentMapMode(next_map_mode->getInt())) &&
             int(m_config.filament_map_mode.value) == next_map_mode->getInt();
-        if (!unchanged_automatic_assignment)
+        // Mixed filaments call for the final check of the warning, which puts the tops a mixed filament prints at the
+        // heights of its sublayers. Switched off, they leave the warning of the last check, whatever the nozzle.
+        const auto *next_mixed = new_full_config.option<ConfigOptionBools>("filament_is_mixed");
+        const bool mixed_filaments_off = has_any_mixed_filament(m_config.filament_is_mixed.values) &&
+            (next_mixed == nullptr || !has_any_mixed_filament(next_mixed->values));
+        if (!unchanged_automatic_assignment || mixed_filaments_off)
             for (PrintObject *object : m_objects)
-                if (support_reads_top_nozzle(object->config()))
+                if (mixed_filaments_off ? object->organic_support_may_stand_on_model() :
+                                          object->support_reads_top_nozzle())
                     update_apply_status(object->invalidate_step(posSupportMaterial));
     }
     // Publish only after affected workers are stopped. Equal values must leave the backing storage alone.
@@ -1870,7 +1869,7 @@ Print::ApplyStatus Print::apply(const Model &model, DynamicPrintConfig new_full_
             // Early Organic cleanup must retain possible material while layer tool overrides are unresolved.
             if (num_extruders > 1 && m_config.print_sequence != PrintSequence::ByObject && organic_tool_changes_changed)
                 for (PrintObject *object : m_objects)
-                    if (support_reads_top_nozzle(object->config()))
+                    if (object->support_reads_top_nozzle())
                         update_apply_status(object->invalidate_step(posSupportMaterial));
             update_apply_status(num_extruders_changed ||
                 // Tool change G-codes are applied as color changes for a single extruder printer, no need to invalidate tool ordering.
@@ -2452,7 +2451,7 @@ Print::ApplyStatus Print::apply(const Model &model, DynamicPrintConfig new_full_
         !CustomGCode::custom_tool_changes(codes, m_config.filament_diameter.size()).empty();
     if (custom_tool_overrides != m_custom_tool_overrides) {
         for (PrintObject *object : m_objects)
-            if (support_reads_top_nozzle(object->config()))
+            if (object->support_reads_top_nozzle())
                 update_apply_status(object->invalidate_step(posSupportMaterial));
         m_custom_tool_overrides = custom_tool_overrides;
     }

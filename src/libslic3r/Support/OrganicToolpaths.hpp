@@ -17,6 +17,7 @@
 #include "libslic3r/PrintConfig.hpp"
 
 #include <cstddef>
+#include <functional>
 #include <map>
 #include <string>
 #include <utility>
@@ -93,13 +94,20 @@ struct NearPolygons
     bool touch(const Polygons &part) const;
 };
 
+// The outlines of the islands of a sparse roof its pattern laid no path on, half a line inside them. The lines of the
+// pattern stand on one grid for the whole layer, and an island narrower than their spacing, such as the disc of a
+// single tip, may lie between them. An outline shorter than a line is a dot and is left out.
+Polylines organic_missed_outlines(const ExPolygons &islands, const ExtrusionEntityCollection &pattern,
+    const Flow &flow);
+
 // The parts of a wall axis outside the axes already covered by fill, without dashes: covered
 // stretches shorter than the bead width stay in the wall, and interior uncovered pieces shorter
-// than it are left to the fill.
+// than it are left to the fill. The parts of a loop that meet at its seam are one piece.
 Polylines organic_uncovered_wall_parts(const Polyline &axis, const Polygons &covered_axes, coord_t width);
 
 // The parts of a wall axis inside and outside region. A stretch shorter than min_length between two
-// parts on the other side joins them, so that the wall does not change its role for a dot.
+// parts on the other side joins them, so that the wall does not change its role for a dot. The
+// parts of a loop that meet at its seam are one piece.
 std::pair<Polylines, Polylines> organic_split_wall_axis(const Polyline &axis, const Polygons &region, coord_t min_length);
 
 // The outlines of footing near box, to be offset by delta with join as the whole of footing is offset farther inside
@@ -172,6 +180,9 @@ std::vector<coordf_t> floating_support_islands(const PrintObject &object, double
 std::vector<coordf_t> floating_support_islands(const PrintObject &object, double min_area, const ToolOrdering &ordering,
     const std::map<const Layer*, int> &nozzle_layers = {});
 bool organic_support_needs_final_check(const PrintObject &object);
+// Whether the top surface of a region of the object delivers material from some nozzle variants and none from others:
+// only then does the nozzle that prints it decide its footing.
+bool organic_top_flow_depends_on_nozzle(const PrintObject &object);
 // Whether flushing into the object alone calls for the final check of its warning: switched off, flushing leaves a
 // warning that only generating the support again finds anew.
 bool organic_support_final_check_ends_with_flushing(const PrintObject &object);
@@ -233,8 +244,10 @@ Polylines organic_splice_loops_into_walls(Polylines &walls, Polylines loops, coo
 // Organic, with a hollow base and the number of walls chosen by the area of a body: going up, mark the bodies of the base
 // layers that get a second wall in SupportGeneratorLayer::double_walls, those large enough on the bed or the first layer
 // and those whose second wall lies on a second wall below. A body's area alone flickers around the threshold from layer
-// to layer, and a second wall over a body of one wall below prints in the air.
-void organic_mark_double_walls(const SupportGeneratorLayersPtr &base_layers, const SupportParameters &support_params);
+// to layer, and a second wall over a body of one wall below prints in the air. throw_on_cancel, if set, is called at
+// each layer.
+void organic_mark_double_walls(const SupportGeneratorLayersPtr &base_layers, const SupportParameters &support_params,
+    const std::function<void()> &throw_on_cancel = {});
 
 // Removes the paths of a collected support layer shorter than a quarter of their bead width and of the line width, except
 // those joining two other paths: printed as a dot after a travel of its own, such a path adds next to nothing to the layer.
