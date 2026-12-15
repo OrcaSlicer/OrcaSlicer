@@ -32,6 +32,8 @@ struct Result {
     void update_matches(const std::vector<Surface> &surfaces);
 };
 
+Result failure(const std::string &message);
+
 // Minimize worst then total absolute Z error across distinct heights, then
 // total thickness change from nominal, then the number of changed layers.
 // Combining objects is a union of their targets, not a vote by face count.

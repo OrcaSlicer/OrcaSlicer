@@ -23,13 +23,6 @@ constexpr Wide max_states = 2'000'000;
 constexpr Wide max_edges = 100'000'000;
 constexpr Wide max_layers = 1'000'000;
 
-Result failure(const std::string &message)
-{
-    Result result;
-    result.error = message;
-    return result;
-}
-
 Z ceil_div(Z x, Z y)
 {
     return x / y + (x % y != 0);
@@ -86,15 +79,10 @@ void append_span(std::vector<Z> &layers, const Span &span, Z nominal)
     }
 }
 
-struct Window {
-    Z lo;
-    Z hi;
-};
-
 // Once the locked Zs are printable, any layer stack through them has a
 // boundary within half a maximum layer of every target above the first
 // layer (extend nominally above the last lock). No wider search is needed.
-Window window(Z target, bool locked, Z radius, const Settings &s)
+std::pair<Z, Z> window(Z target, bool locked, Z radius, const Settings &s)
 {
     if (target <= s.first)
         return {s.first, s.first};
@@ -106,8 +94,8 @@ bool within_budget(const Settings &s, const Targets &targets, Z radius)
 {
     Wide states = 0, edges = 0, prev_width = 1;
     for (auto [z, locked] : targets) {
-        const auto [a, b] = window(z, locked, radius, s);
-        const Wide width = Wide(b) - a + 1;
+        const auto [lo, hi] = window(z, locked, radius, s);
+        const Wide width = Wide(hi) - lo + 1;
         states += width;
         edges += width * prev_width;
         if (states > max_states || edges > max_edges)
@@ -206,6 +194,13 @@ Z nearest(const std::vector<Z> &layers, Z target)
 
 } // namespace
 
+Result failure(const std::string &message)
+{
+    Result result;
+    result.error = message;
+    return result;
+}
+
 void Result::update_matches(const std::vector<Surface> &surfaces)
 {
     aligned.resize(surfaces.size());
@@ -301,7 +296,6 @@ Result optimize_adaptive(const Settings &s, const std::vector<Surface> &surfaces
 
     std::vector<Z> anchors = plan.aligned;
     std::sort(anchors.begin(), anchors.end());
-    anchors.erase(std::unique(anchors.begin(), anchors.end()), anchors.end());
     // Keep the curved tail above the last constrained surface. Rejoin the
     // original stack at the first reachable boundary, leaving the rest alone.
     const Z last = anchors.empty() ? s.first : anchors.back();

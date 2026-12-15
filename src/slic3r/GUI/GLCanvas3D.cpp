@@ -1332,13 +1332,10 @@ void GLCanvas3D::LayersEditing::adaptive_layer_height_profile(GLCanvas3D & canva
             SlicingAdaptive adaptive;
             adaptive.set_slicing_parameters(slicing_parameters);
             adaptive.prepare(model_object);
-            const auto levels = adaptive.horizontal_surfaces();
-            surfaces.insert(surfaces.end(), levels.begin(), levels.end());
+            append(surfaces, adaptive.horizontal_surfaces());
             surface_ends.push_back(surfaces.size());
-            if (model_object.layer_height_profile.empty())
-                profiles.push_back(adaptive.profile(quality_factor));
-            else
-                profiles.push_back(model_object.layer_height_profile.get());
+            const auto &saved_profile = model_object.layer_height_profile;
+            profiles.push_back(saved_profile.empty() ? adaptive.profile(quality_factor) : saved_profile.get());
             params.push_back(slicing_parameters);
             continue;
         }

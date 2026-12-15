@@ -12,9 +12,11 @@
 
 using namespace Slic3r::LayerAlignment;
 
+constexpr Settings profile_160um{160, 80, 280, 160};
+
 TEST_CASE("A close pair splits the unavoidable displacement across both faces", "[LayerAlignment]")
 {
-    const auto plan = optimize({160, 80, 280, 160}, {{5000}, {5060}});
+    const auto plan = optimize(profile_160um, {{5000}, {5060}});
     REQUIRE(plan.error.empty());
     CHECK(plan.aligned == std::vector<Z>{4990, 5070});
     CHECK(plan.deviation == std::vector<Z>{-10, 10});
@@ -23,7 +25,7 @@ TEST_CASE("A close pair splits the unavoidable displacement across both faces", 
 
 TEST_CASE("A future lock forces a correction before a locally exact surface", "[LayerAlignment]")
 {
-    const auto plan = optimize({160, 80, 280, 160}, {{5000}, {5060, true}});
+    const auto plan = optimize(profile_160um, {{5000}, {5060, true}});
     REQUIRE(plan.error.empty());
     CHECK(plan.aligned == std::vector<Z>{4980, 5060});
     CHECK(plan.deviation == std::vector<Z>{-20, 0});
@@ -31,7 +33,7 @@ TEST_CASE("A future lock forces a correction before a locally exact surface", "[
 
 TEST_CASE("An odd shortfall cannot be split into half micrometres", "[LayerAlignment]")
 {
-    const auto plan = optimize({160, 80, 280, 160}, {{4999}, {5058}});
+    const auto plan = optimize(profile_160um, {{4999}, {5058}});
     REQUIRE(plan.error.empty());
     REQUIRE(plan.aligned.size() == 2);
     CHECK(plan.aligned[1] - plan.aligned[0] == 80);
@@ -65,7 +67,7 @@ TEST_CASE("The first layer is immutable even outside the later thickness range",
 
 TEST_CASE("Two distinct heights that collapse to one boundary are explicitly flagged", "[LayerAlignment]")
 {
-    const auto plan = optimize({160, 80, 280, 160}, {{340}, {300}, {340}, {640}, {640}});
+    const auto plan = optimize(profile_160um, {{340}, {300}, {340}, {640}, {640}});
     REQUIRE(plan.error.empty());
     CHECK(plan.aligned == std::vector<Z>{320, 320, 320, 640, 640});
     CHECK(plan.deviation == std::vector<Z>{-20, 20, -20, 0, 0});
@@ -108,9 +110,8 @@ TEST_CASE("The fewest layers absorb the residual even at the edge of the profile
 
 TEST_CASE("Unioning different objects is invariant under ordering and tessellation", "[LayerAlignment]")
 {
-    const Settings settings{160, 80, 280, 160};
     std::vector<Surface> plate{{2400}, {3640}, {3800}, {4920}, {8760}, {5880}, {6520}};
-    const auto plan = optimize(settings, plate);
+    const auto plan = optimize(profile_160um, plate);
     REQUIRE(plan.error.empty());
     REQUIRE(plan.layers.size() == 55);
     CHECK(plan.layers[17] == 2880);
@@ -118,7 +119,7 @@ TEST_CASE("Unioning different objects is invariant under ordering and tessellati
     CHECK(plan.layers[19] == 3160);
     plate.insert(plate.end(), 10000, {3640});
     std::reverse(plate.begin(), plate.end());
-    const auto repeated = optimize(settings, plate);
+    const auto repeated = optimize(profile_160um, plate);
     REQUIRE(repeated.layers == plan.layers);
     REQUIRE(repeated.aligned.size() == plate.size());
     CHECK(std::none_of(repeated.shared.begin(), repeated.shared.end(), [](bool value) { return value; }));
@@ -129,7 +130,7 @@ TEST_CASE("A thousand exact features do not hide a single one-micrometre conflic
     std::vector<Surface> targets{{320}, {399}};
     for (Z i = 0; i < 1300; ++i)
         targets.push_back({560 + 160 * i});
-    const auto plan = optimize({160, 80, 280, 160}, targets);
+    const auto plan = optimize(profile_160um, targets);
     REQUIRE(plan.error.empty());
     CHECK(plan.layers.back() == targets.back().z);
     CHECK(std::count(plan.deviation.begin(), plan.deviation.end(), 0) == 1301);
@@ -148,11 +149,10 @@ TEST_CASE("A tall fixed lattice has no cumulative rounding drift", "[LayerAlignm
 TEST_CASE("Invalid and oversized inputs fail without publishing a partial plan", "[LayerAlignment]")
 {
     const Z limit = std::numeric_limits<Z>::max();
-    const Settings settings{160, 80, 280, 160};
-    CHECK(optimize(settings, {}).layers == std::vector<Z>{160});
-    CHECK_FALSE(optimize(settings, {{0}}).error.empty());
-    CHECK_FALSE(optimize(settings, {{-1}}).error.empty());
-    CHECK_FALSE(optimize(settings, {{limit}}).error.empty());
+    CHECK(optimize(profile_160um, {}).layers == std::vector<Z>{160});
+    CHECK_FALSE(optimize(profile_160um, {{0}}).error.empty());
+    CHECK_FALSE(optimize(profile_160um, {{-1}}).error.empty());
+    CHECK_FALSE(optimize(profile_160um, {{limit}}).error.empty());
     CHECK_FALSE(optimize({limit, 80, 280, 160}, {{1}}).error.empty());
     CHECK_FALSE(optimize({160, 0, 280, 160}, {{500}}).error.empty());
     CHECK_FALSE(optimize({160, 80, 150, 160}, {{500}}).error.empty());
@@ -165,7 +165,7 @@ TEST_CASE("Invalid and oversized inputs fail without publishing a partial plan",
 
 TEST_CASE("A profile cut exactly at a height change has no step beyond its own top", "[LayerAlignment]")
 {
-    const auto plan = optimize({160, 80, 280, 160}, {{2400}, {3640}});
+    const auto plan = optimize(profile_160um, {{2400}, {3640}});
     REQUIRE(plan.error.empty());
     const auto before = layer_height_profile(plan, 160, 2.88);
     const auto after = layer_height_profile(plan, 160, 3.);
@@ -181,33 +181,31 @@ TEST_CASE("A profile cut exactly at a height change has no step beyond its own t
 
 TEST_CASE("A rejected plan or invalid object height cannot yield a profile", "[LayerAlignment]")
 {
-    const auto rejected = optimize({160, 80, 280, 160}, {{170, true}});
+    const auto rejected = optimize(profile_160um, {{170, true}});
     CHECK(layer_height_profile(rejected, 160, 10.).empty());
-    const auto valid = optimize({160, 80, 280, 160}, {{320}});
+    const auto valid = optimize(profile_160um, {{320}});
     CHECK(layer_height_profile(valid, 160, 0.).empty());
     CHECK(layer_height_profile(valid, 160, std::numeric_limits<double>::quiet_NaN()).empty());
 }
 
 TEST_CASE("Adaptive alignment leaves matched regions and the curved tail unchanged", "[LayerAlignment]")
 {
-    const Settings settings{160, 80, 280, 160};
     const std::vector<Z> ref{160, 240, 320, 420, 560, 740, 960, 1220, 1500, 1740};
-    CHECK(optimize_adaptive(settings, {}, ref).layers == ref);
-    CHECK(optimize_adaptive(settings, {{420}, {740}, {1220}}, ref).layers == ref);
-    const auto plan = optimize_adaptive(settings, {{420}, {580}, {960}}, ref);
+    CHECK(optimize_adaptive(profile_160um, {}, ref).layers == ref);
+    CHECK(optimize_adaptive(profile_160um, {{420}, {740}, {1220}}, ref).layers == ref);
+    const auto plan = optimize_adaptive(profile_160um, {{420}, {580}, {960}}, ref);
     REQUIRE(plan.error.empty());
     CHECK(plan.aligned == std::vector<Z>{420, 580, 960});
     REQUIRE(plan.layers.size() == ref.size());
     CHECK(std::equal(ref.begin(), ref.begin() + 4, plan.layers.begin()));
     CHECK(std::equal(ref.begin() + 6, ref.end(), plan.layers.begin() + 6));
-    CHECK(optimize_adaptive(settings, {{420}, {580}, {960}}, plan.layers).layers == plan.layers);
+    CHECK(optimize_adaptive(profile_160um, {{420}, {580}, {960}}, plan.layers).layers == plan.layers);
 }
 
 TEST_CASE("Actual adaptive thickness changes survive moving an anchor", "[LayerAlignment]")
 {
-    const Settings settings{160, 80, 280, 160};
-    const auto fine = optimize_adaptive(settings, {{1050}}, {160, 240, 320, 400, 480, 560, 640, 720, 800, 880, 960, 1040});
-    const auto coarse = optimize_adaptive(settings, {{1050}}, {160, 380, 600, 820, 1040});
+    const auto fine = optimize_adaptive(profile_160um, {{1050}}, {160, 240, 320, 400, 480, 560, 640, 720, 800, 880, 960, 1040});
+    const auto coarse = optimize_adaptive(profile_160um, {{1050}}, {160, 380, 600, 820, 1040});
     REQUIRE(fine.error.empty());
     REQUIRE(coarse.error.empty());
     CHECK(fine.aligned == coarse.aligned);
@@ -223,21 +221,19 @@ TEST_CASE("Actual adaptive thickness changes survive moving an anchor", "[LayerA
 
 TEST_CASE("Adaptive inputs cannot change layer one or exceed the thickness envelope", "[LayerAlignment]")
 {
-    const Settings s{160, 80, 280, 160};
-    CHECK_FALSE(optimize_adaptive(s, {}, {}).error.empty());
-    CHECK_FALSE(optimize_adaptive(s, {}, {159, 240}).error.empty());
-    CHECK_FALSE(optimize_adaptive(s, {}, {160, 239}).error.empty());
-    CHECK_FALSE(optimize_adaptive(s, {}, {160, 441}).error.empty());
-    CHECK_FALSE(optimize_adaptive(s, {}, {160, 320, 319}).error.empty());
+    CHECK_FALSE(optimize_adaptive(profile_160um, {}, {}).error.empty());
+    CHECK_FALSE(optimize_adaptive(profile_160um, {}, {159, 240}).error.empty());
+    CHECK_FALSE(optimize_adaptive(profile_160um, {}, {160, 239}).error.empty());
+    CHECK_FALSE(optimize_adaptive(profile_160um, {}, {160, 441}).error.empty());
+    CHECK_FALSE(optimize_adaptive(profile_160um, {}, {160, 320, 319}).error.empty());
 }
 
 TEST_CASE("A new lower tie changes the signed deviation and clears a shared match", "[LayerAlignment]")
 {
-    const Settings settings{160, 80, 280, 160};
     const std::vector<Surface> targets{{280}, {280}, {320, true}};
-    const auto flat = optimize(settings, targets);
+    const auto flat = optimize(profile_160um, targets);
     REQUIRE(flat.shared == std::vector<bool>{true, true, true});
-    const auto corrected = optimize_adaptive(settings, targets, {160, 240, 320});
+    const auto corrected = optimize_adaptive(profile_160um, targets, {160, 240, 320});
     REQUIRE(corrected.layers == std::vector<Z>{160, 240, 320});
     CHECK(corrected.aligned == std::vector<Z>{240, 240, 320});
     CHECK(corrected.deviation == std::vector<Z>{-40, -40, 0});

@@ -894,13 +894,9 @@ LayerAlignment::Result align_adaptive_profiles(const std::vector<SlicingParamete
                                               const std::vector<std::pair<int, int>> &event_layers)
 {
     using LayerAlignment::Z;
-    auto reject = [](const char *why) {
-        LayerAlignment::Result result;
-        result.error = why;
-        return result;
-    };
+    using LayerAlignment::failure;
     if (params.empty() || params.size() != profiles.size())
-        return reject("Missing adaptive profile.");
+        return failure("Missing adaptive profile.");
     auto um = [](double mm) { return Z(std::lround(1000. * mm)); };
     SlicingParameters common = params.front();
     for (size_t i = 0; i < params.size(); ++i) {
@@ -908,21 +904,21 @@ LayerAlignment::Result align_adaptive_profiles(const std::vector<SlicingParamete
         const auto &curve = profiles[i];
         if (!p.valid || p.has_raft() || p.object_print_z_min != 0. || p.belt_floor_shear_factor != 0. ||
             p.object_shrinkage_compensation_z != 1. || !equal_layering(p, common))
-            return reject("Incompatible layer origins, heights or Z compensation.");
+            return failure("Incompatible layer origins, heights or Z compensation.");
         const double top = p.object_print_z_uncompensated_height();
         if (!(top > p.first_object_layer_height && top < 2e6 && p.first_object_layer_height >= .001 &&
               p.min_layer_height >= .001 && p.min_layer_height <= p.layer_height && p.layer_height <= p.max_layer_height &&
               p.max_layer_height < 1e5 && std::abs(top - p.object_print_z_height()) < EPSILON))
-            return reject("Invalid object height or layer limits.");
+            return failure("Invalid object height or layer limits.");
         if (top / p.min_layer_height > 1'000'000)
-            return reject("Adaptive profile may exceed one million layers.");
+            return failure("Adaptive profile may exceed one million layers.");
         if (curve.size() < 4 || curve.size() % 2 || curve.front() != 0. || curve[1] != p.first_object_layer_height ||
             std::abs(curve[curve.size() - 2] - top) > EPSILON)
-            return reject("Invalid adaptive profile endpoints.");
+            return failure("Invalid adaptive profile endpoints.");
         for (size_t j = 0; j < curve.size(); j += 2)
             if (!std::isfinite(curve[j]) || (j && curve[j] < curve[j - 2]) ||
                 !std::isfinite(curve[j + 1]) || curve[j + 1] < .001)
-                return reject("Invalid adaptive profile sample.");
+                return failure("Invalid adaptive profile sample.");
         common.min_layer_height = std::max(common.min_layer_height, p.min_layer_height);
         common.max_layer_height = std::min(common.max_layer_height, p.max_layer_height);
         common.object_print_z_max = std::max(common.object_print_z_max, p.object_print_z_max);
@@ -934,7 +930,7 @@ LayerAlignment::Result align_adaptive_profiles(const std::vector<SlicingParamete
         Z(std::floor(common.max_layer_height * 1000. + 1e-6)), um(common.layer_height)};
     if (limits.min <= 0 || limits.min > limits.nominal || limits.nominal > limits.max ||
         std::abs(limits.first / 1000. - common.first_object_layer_height) > 1e-9)
-        return reject("Layer limits are incompatible with micrometre resolution.");
+        return failure("Layer limits are incompatible with micrometre resolution.");
     // Compare actual layer tops. Merging an already shared stepped profile
     // would smooth the transition above each shorter object on every click.
     auto sample = [&](const SlicingParameters &p, std::vector<double> curve) {
@@ -962,7 +958,7 @@ LayerAlignment::Result align_adaptive_profiles(const std::vector<SlicingParamete
     const size_t count = surfaces.size();
     for (auto [bottom, top] : event_layers) {
         if (bottom < limits.first || top <= bottom || top - bottom < limits.min || top - bottom > limits.max)
-            return reject("Event layer is outside the profile limits.");
+            return failure("Event layer is outside the profile limits.");
         surfaces.push_back({bottom, true});
         surfaces.push_back({top, true});
     }
@@ -975,7 +971,7 @@ LayerAlignment::Result align_adaptive_profiles(const std::vector<SlicingParamete
         // interior layers. Another lock inside it is a hard conflict.
         for (const auto &surface : surfaces)
             if (surface.locked && bottom < surface.z && surface.z < top)
-                return reject("A locked boundary would split an event layer.");
+                return failure("A locked boundary would split an event layer.");
         plan.layers.erase(std::upper_bound(plan.layers.begin(), plan.layers.end(), bottom),
                           std::lower_bound(plan.layers.begin(), plan.layers.end(), top));
     }
@@ -993,12 +989,12 @@ LayerAlignment::Result align_adaptive_profiles(const std::vector<SlicingParamete
             if (i == plan.layers.size())
                 plan.layers.push_back(plan.layers.back() + limits.nominal);
             if (std::abs(actual[2 * i + 1] - plan.layers[i] / 1000.) > 0.5 * EPSILON)
-                return reject("The fitted curves produce different layers.");
+                return failure("The fitted curves produce different layers.");
         }
     }
     if (printed == 0 || std::any_of(plan.aligned.begin(), plan.aligned.end(),
                                     [&](Z z) { return z > plan.layers[printed - 1]; }))
-        return reject("An aligned surface or event lies above the printed layers.");
+        return failure("An aligned surface or event lies above the printed layers.");
     plan.layers.resize(printed);
     if (!event_layers.empty()) {
         surfaces.resize(count);
