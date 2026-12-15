@@ -109,7 +109,7 @@ TEST_CASE("An override wins over the value the profile or the project carries", 
     CHECK(outcome.skipped.empty());
     CHECK_FALSE(config.opt_bool("reduce_infill_retraction"));
     CHECK(config.opt_int("raft_layers") == 7);
-    CHECK(config.opt_float("z_hop") == Approx(0.8));
+    CHECK(config.opt_float("z_hop", 0) == Approx(0.8));
 }
 
 TEST_CASE("Booleans accept the same spellings a profile does", "[ConfigOverrides]")
@@ -124,10 +124,11 @@ TEST_CASE("Booleans accept the same spellings a profile does", "[ConfigOverrides
     }
     for (const char* on : { "1", "true", "on", "yes" }) {
         DynamicPrintConfig config = full_config();
+        config.set_key_value("reduce_infill_retraction", new ConfigOptionBool(false));
         const ConfigOverrideOutcome outcome =
-            apply_config_overrides(config, ConfigOverrides{ { "enable_arc_fitting", on } });
+            apply_config_overrides(config, ConfigOverrides{ { "reduce_infill_retraction", on } });
         CHECK(outcome.skipped.empty());
-        CHECK(config.opt_bool("enable_arc_fitting"));
+        CHECK(config.opt_bool("reduce_infill_retraction"));
     }
 }
 
@@ -135,6 +136,7 @@ TEST_CASE("What cannot be overridden is reported, not silently dropped", "[Confi
 {
     DynamicPrintConfig config = full_config();
     const std::string printer_model = config.opt_string("printer_model");
+    config.set_key_value("raft_layers", new ConfigOptionInt(3));
 
     const ConfigOverrideOutcome outcome = apply_config_overrides(config, parse_config_overrides(
         "no_such_setting=1; "          // unknown name
@@ -155,7 +157,7 @@ TEST_CASE("What cannot be overridden is reported, not silently dropped", "[Confi
     CHECK(outcome.skipped[4].find("reduce_infill_retraction") != std::string::npos);
     // The configuration is left exactly as it was.
     CHECK(config.opt_string("printer_model") == printer_model);
-    CHECK(config.opt_int("raft_layers") != 0);
+    CHECK(config.opt_int("raft_layers") == 3);
 }
 
 TEST_CASE("The published overrides reach every configuration exactly once", "[ConfigOverrides]")
