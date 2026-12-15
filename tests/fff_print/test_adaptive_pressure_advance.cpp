@@ -3,6 +3,10 @@
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
+#include "libslic3r/format.hpp"
+#include <stdexcept>
+#include <cstring>
+#include <regex>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -168,4 +172,61 @@ TEST_CASE("Slicing names the second filament when its adaptive pressure advance 
     REQUIRE(warnings.size() == 1);
     CHECK(warnings.front().find("filament 2") != std::string::npos);
     CHECK(warnings.front().find("Line 2") != std::string::npos);
+}
+
+// Exercise the real emitter and PA postprocessor with the long fractional flow
+// values produced by fine layers, and the acceleration limits of fast printers.
+TEST_CASE("Adaptive pressure advance comments retain every field for fine layers", "[AdaptivePressureAdvance][Regression]")
+{
+    const double layer_height = GENERATE(0.02, 0.08, 0.2);
+    const int acceleration = GENERATE(1000, 10000, 100000);
+    CAPTURE(layer_height, acceleration);
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({
+        {"gcode_flavor", "marlin2"}, {"gcode_comments", "1"},
+        {"enable_pressure_advance", "1"}, {"adaptive_pressure_advance", "1"},
+        {"adaptive_pressure_advance_model", "0.08,1,1000\n0.04,20,1000\n0.08,1,100000\n0.04,20,100000"},
+        {"layer_height", layer_height}, {"initial_layer_print_height", layer_height},
+        {"nozzle_diameter", "0.2"}, {"line_width", "0.23"}, {"outer_wall_line_width", "0.23"},
+        {"wall_loops", "1"}, {"sparse_infill_density", "0"},
+        {"top_shell_layers", "0"}, {"bottom_shell_layers", "0"},
+        {"skirt_loops", "0"}, {"brim_type", "no_brim"},
+        {"default_acceleration", acceleration}, {"outer_wall_acceleration", acceleration},
+        {"initial_layer_acceleration", acceleration},
+        {"machine_max_acceleration_extruding", "100000,100000"},
+        {"enable_overhang_speed", "0"}, {"slow_down_for_layer_cooling", "0"}
+    });
+    const std::string output = slice({cube(1)}, config);
+    const std::regex complete(R"(; PA_CHANGE:T\d+ MM3MM:[0-9.eE+-]+ ACCEL:\d+ BR:[01] RC:[01] OV:[01])");
+    std::istringstream stream(output);
+    size_t comments = 0;
+    for (std::string line; std::getline(stream, line);) {
+        if (line.rfind("; PA_CHANGE:", 0) != 0)
+            continue;
+        CAPTURE(line);
+        CHECK(std::regex_match(line, complete));
+        CHECK(line.size() < 64);
+        ++comments;
+    }
+    CHECK(comments > 0);
+}
+
+TEST_CASE("Bounded G-code formatting accepts an exact fit and rejects truncation", "[AdaptivePressureAdvance][Regression]")
+{
+    char buffer[8];
+    CHECK(checked_snprintf(buffer, "%s", "1234567") == 7);
+    CHECK(std::strcmp(buffer, "1234567") == 0);
+    CHECK_THROWS_AS(checked_snprintf(buffer, "%s", "12345678"), std::length_error);
+    CHECK(buffer[7] == '\0');
+    char empty[1];
+    CHECK(checked_snprintf(empty, "%s", "") == 0);
+    CHECK_THROWS_AS(checked_snprintf(empty, "%s", "x"), std::length_error);
+}
+
+TEST_CASE("Bounded PA formatting reports a comment too long for the emitter buffer", "[AdaptivePressureAdvance][Regression]")
+{
+    char buffer[64];
+    CHECK_THROWS_AS(checked_snprintf(buffer, ";%sT%u MM3MM:%g ACCEL:%u BR:%d RC:%d OV:%d\n",
+        " PA_CHANGE:", 100u, 0.000123456, 1000000u, 0, 1, 0), std::length_error);
+    CHECK(buffer[63] == '\0');
 }

@@ -1,3 +1,4 @@
+#include "format.hpp"
 #include "ArcFitter.hpp"
 #include <tuple>
 #include "BoundingBox.hpp"
@@ -10114,7 +10115,7 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
     if (evaluate_adaptive_pa) {
         bool isOverhangPerimeter = (path.role() == erOverhangPerimeter);
         if (m_multi_flow_segment_path_average_mm3_per_mm > 0) {
-            sprintf(buf, ";%sT%u MM3MM:%g ACCEL:%u BR:%d RC:%d OV:%d\n",
+            checked_snprintf(buf, ";%sT%u MM3MM:%g ACCEL:%u BR:%d RC:%d OV:%d\n",
                     GCodeProcessor::reserved_tag(GCodeProcessor::ETags::PA_Change).c_str(),
                     pa_config_index,
                     m_multi_flow_segment_path_average_mm3_per_mm,
@@ -10127,7 +10128,7 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
                                     // Check if mm3_mm value is greater than zero as the wipe before external perimeter
                                     // is a zero mm3_mm path to force de-retraction to happen and we dont want
                                     // to issue a zero flow PA change command for this
-            sprintf(buf, ";%sT%u MM3MM:%g ACCEL:%u BR:%d RC:%d OV:%d\n",
+            checked_snprintf(buf, ";%sT%u MM3MM:%g ACCEL:%u BR:%d RC:%d OV:%d\n",
                     GCodeProcessor::reserved_tag(GCodeProcessor::ETags::PA_Change).c_str(),
                     pa_config_index,
                     _mm3_per_mm,
@@ -10238,7 +10239,7 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
                         sprintf(buf, "; Ramp down-non-variable\n");
                         gcode += buf;
                     }
-                    sprintf(buf, ";%sT%u MM3MM:%g ACCEL:%u BR:%d RC:%d OV:%d\n",
+                    checked_snprintf(buf, ";%sT%u MM3MM:%g ACCEL:%u BR:%d RC:%d OV:%d\n",
                             GCodeProcessor::reserved_tag(GCodeProcessor::ETags::PA_Change).c_str(),
                             pa_config_index,
                             _mm3_per_mm,
@@ -10253,7 +10254,7 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
                         sprintf(buf, "; Ramp up-non-variable\n");
                         gcode += buf;
                     }
-                    sprintf(buf, ";%sT%u MM3MM:%g ACCEL:%u BR:%d RC:%d OV:%d\n",
+                    checked_snprintf(buf, ";%sT%u MM3MM:%g ACCEL:%u BR:%d RC:%d OV:%d\n",
                             GCodeProcessor::reserved_tag(GCodeProcessor::ETags::PA_Change).c_str(),
                             pa_config_index,
                             _mm3_per_mm,
@@ -10469,7 +10470,7 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
                             sprintf(buf, "; Ramp up-variable\n");
                             gcode += buf;
                         }
-                        sprintf(buf, ";%sT%u MM3MM:%g ACCEL:%u BR:%d RC:%d OV:%d\n",
+                        checked_snprintf(buf, ";%sT%u MM3MM:%g ACCEL:%u BR:%d RC:%d OV:%d\n",
                                 GCodeProcessor::reserved_tag(GCodeProcessor::ETags::PA_Change).c_str(),
                                 pa_config_index,
                                 _mm3_per_mm,
@@ -10484,7 +10485,7 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
                             sprintf(buf, "; Ramp down-variable\n");
                             gcode += buf;
                         }
-                        sprintf(buf, ";%sT%u MM3MM:%g ACCEL:%u BR:%d RC:%d OV:%d\n",
+                        checked_snprintf(buf, ";%sT%u MM3MM:%g ACCEL:%u BR:%d RC:%d OV:%d\n",
                                 GCodeProcessor::reserved_tag(GCodeProcessor::ETags::PA_Change).c_str(),
                                 pa_config_index,
                                 _mm3_per_mm,
