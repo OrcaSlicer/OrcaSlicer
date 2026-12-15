@@ -2425,10 +2425,25 @@ static bool edit_installed_hotends(wxWindow *parent)
                 for (size_t k = 0; k < sizes.size(); ++ k)
                     if (std::abs(diameters->values[i] - sizes[k]) < 0.001)
                         slot_size[slot] = int(k) + 1;
-                if (types != nullptr && i < types->values.size() && types->values[i] == int(nvtHighFlow))
-                    slot_flow[slot] = int(nvtHighFlow);
+                // Keep the slot's own type (TPU285 on the H3C, for one). Hybrid names no physical hotend.
+                if (types != nullptr && i < types->values.size() && types->values[i] >= 0 &&
+                    types->values[i] <= int(nvtMaxNozzleVolumeType) && types->values[i] != int(nvtHybrid))
+                    slot_flow[slot] = types->values[i];
             }
     }
+    // The types a slot can take: Standard, High flow, TPU285 where the printer has that hotend, and whatever type
+    // the slot already holds, so pressing OK never changes a slot's type.
+    std::vector<NozzleVolumeType> offered_types = { nvtStandard, nvtHighFlow };
+    if (extruder_supports_tpu285(&bundle, 0))
+        offered_types.emplace_back(nvtTPU285);
+    auto flow_label = [](NozzleVolumeType type) -> wxString {
+        switch (type) {
+        case nvtStandard: return _L("Standard");
+        case nvtHighFlow: return _L("High flow");
+        case nvtTPU285:   return _L("TPU285");
+        default:          return _L(get_nozzle_volume_type_string(type));
+        }
+    };
 
     wxDialog dlg(parent, wxID_ANY, _L("Installed hotends"), wxDefaultPosition, wxDefaultSize, wxDEFAULT_DIALOG_STYLE);
     auto *top = new wxBoxSizer(wxVERTICAL);
@@ -2438,20 +2453,26 @@ static bool edit_installed_hotends(wxWindow *parent)
     intro->Wrap(dlg.FromDIP(380));
     top->Add(intro, 0, wxALL, dlg.FromDIP(10));
 
-    wxArrayString size_labels, flow_labels;
+    wxArrayString size_labels;
     size_labels.Add(_L("Empty"));
     for (double size : sizes)
         size_labels.Add(wxString::Format("%s mm", wxString::FromDouble(size, 1)));
-    flow_labels.Add(_L("Standard"));
-    flow_labels.Add(_L("High flow"));
     auto *grid = new wxFlexGridSizer(3, dlg.FromDIP(4), dlg.FromDIP(10));
     std::vector<wxChoice*> size_choices, flow_choices;
+    std::vector<std::vector<NozzleVolumeType>> slot_types(slot_count, offered_types);
     for (int slot = 0; slot < slot_count; ++ slot) {
         grid->Add(new wxStaticText(&dlg, wxID_ANY, wxString::Format(_L("Slot %d"), slot + 1)), 0, wxALIGN_CENTER_VERTICAL);
         auto *size_choice = new wxChoice(&dlg, wxID_ANY, wxDefaultPosition, wxDefaultSize, size_labels);
+        std::vector<NozzleVolumeType> &types = slot_types[slot];
+        const NozzleVolumeType current_type = NozzleVolumeType(slot_flow[slot]);
+        if (std::find(types.begin(), types.end(), current_type) == types.end())
+            types.emplace_back(current_type);
+        wxArrayString flow_labels;
+        for (NozzleVolumeType type : types)
+            flow_labels.Add(flow_label(type));
         auto *flow_choice = new wxChoice(&dlg, wxID_ANY, wxDefaultPosition, wxDefaultSize, flow_labels);
         size_choice->SetSelection(slot_size[slot]);
-        flow_choice->SetSelection(slot_flow[slot] == int(nvtHighFlow) ? 1 : 0);
+        flow_choice->SetSelection(int(std::find(types.begin(), types.end(), current_type) - types.begin()));
         flow_choice->Enable(slot_size[slot] > 0);
         size_choice->Bind(wxEVT_CHOICE, [size_choice, flow_choice](wxCommandEvent &) { flow_choice->Enable(size_choice->GetSelection() > 0); });
         grid->Add(size_choice, 0, wxEXPAND);
@@ -2487,7 +2508,8 @@ static bool edit_installed_hotends(wxWindow *parent)
         if (size_idx <= 0)
             continue;
         rack.diameters.emplace_back(sizes[size_idx - 1]);
-        rack.volume_types.emplace_back(flow_choices[slot]->GetSelection() == 1 ? int(nvtHighFlow) : int(nvtStandard));
+        const int flow_idx = flow_choices[slot]->GetSelection();
+        rack.volume_types.emplace_back(int(flow_idx >= 0 && flow_idx < int(slot_types[slot].size()) ? slot_types[slot][flow_idx] : nvtStandard));
         rack.slots.emplace_back(slot);
     }
     // An empty rack forgets the entry, as "Use filament sizes" does.
