@@ -2088,6 +2088,15 @@ static std::vector<Vec2d> get_path_of_change_filament(const Print& print)
         if (m_layer_idx >= (int) m_tool_changes.size())
             return gcode;
         if (gcodegen.wipe_tower_type() == WipeTowerType::Type2) {
+            // Smooth timelapse: the tower layer opens with its outer wall (WipeTower2::timelapse_wall()), printed
+            // first after the frame. Only a layer that does not join the one below resets the first print, so the
+            // wall prints at the layer's own z.
+            if (m_enable_timelapse_print && m_is_first_print) {
+                const WipeTower::ToolChangeResult &wall = m_tool_changes[m_layer_idx][0];
+                gcode += append_tcr2(gcodegen, wall, wall.new_tool);
+                m_tool_change_idx++;
+                m_is_first_print = false;
+            }
             if (gcodegen.writer().need_toolchange(extruder_id) || finish_layer) {
                 if (m_layer_idx < (int) m_tool_changes.size()) {
                     if (!(size_t(m_tool_change_idx) < m_tool_changes[m_layer_idx].size()))
