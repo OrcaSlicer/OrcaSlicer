@@ -1,0 +1,49 @@
+{
+	"type": "filament",
+	"name": "Generic PLA @Z-Bolt",
+	"renamed_from": "Z-Bolt PLA;Z-Bolt PLA @0.4 nozzle;Generic PLA @Z-Bolt 0.4 nozzle;Generic PLA @Z-Bolt 0.6 nozzle;Z-Bolt PLA @0.6 nozzle;Generic PLA @Z-Bolt 0.8 nozzle;Z-Bolt PLA @0.8 nozzle",
+	"inherits": "Generic PLA @Z-Bolt Base",
+	"from": "system",
+	"setting_id": "lLTRu9xUHDCuzNTF",
+	"filament_id": "OFDSrzZ8",
+	"instantiation": "true",
+	"filament_max_volumetric_speed": [
+		"15",
+		"18",
+		"21"
+	],
+	"compatible_printers": [
+		"Z-Bolt S300 0.4 nozzle",
+		"Z-Bolt S300 Dual 0.4 nozzle",
+		"Z-Bolt S400 0.4 nozzle",
+		"Z-Bolt S400 Dual 0.4 nozzle",
+		"Z-Bolt S600 0.4 nozzle",
+		"Z-Bolt S600 Dual 0.4 nozzle",
+		"Z-Bolt S800 Dual 0.4 nozzle",
+		"Z-Bolt S1000 0.4 nozzle",
+		"Z-Bolt S1000 Dual 0.4 nozzle",
+		"Z-Bolt S300 0.6 nozzle",
+		"Z-Bolt S300 Dual 0.6 nozzle",
+		"Z-Bolt S400 0.6 nozzle",
+		"Z-Bolt S400 Dual 0.6 nozzle",
+		"Z-Bolt S600 0.6 nozzle",
+		"Z-Bolt S600 Dual 0.6 nozzle",
+		"Z-Bolt S800 Dual 0.6 nozzle",
+		"Z-Bolt S1000 0.6 nozzle",
+		"Z-Bolt S1000 Dual 0.6 nozzle",
+		"Z-Bolt S300 0.8 nozzle",
+		"Z-Bolt S300 Dual 0.8 nozzle",
+		"Z-Bolt S400 0.8 nozzle",
+		"Z-Bolt S400 Dual 0.8 nozzle",
+		"Z-Bolt S600 0.8 nozzle",
+		"Z-Bolt S600 Dual 0.8 nozzle",
+		"Z-Bolt S800 Dual 0.8 nozzle",
+		"Z-Bolt S1000 0.8 nozzle",
+		"Z-Bolt S1000 Dual 0.8 nozzle"
+	],
+	"filament_nozzle_variant": [
+		"0.4",
+		"0.6",
+		"0.8"
+	]
+}
