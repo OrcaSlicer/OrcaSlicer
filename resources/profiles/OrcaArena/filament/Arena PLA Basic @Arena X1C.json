@@ -1,15 +1,27 @@
 {
 	"type": "filament",
 	"name": "Arena PLA Basic @Arena X1C",
+	"renamed_from": "Arena PLA Basic Arena X1C;Arena PLA Basic @Arena X1C 0.2 nozzle;Arena PLA Basic Arena X1C 0.2 nozzle;Arena PLA Basic @Arena X1C 0.8 nozzle;Arena PLA Basic Arena X1C 0.8 nozzle",
 	"inherits": "Arena PLA Basic @base",
 	"from": "system",
 	"setting_id": "dNZmk299IbO0lt5Y",
 	"instantiation": "true",
 	"filament_max_volumetric_speed": [
+		"2",
+		"21",
+		"21",
 		"21"
 	],
 	"compatible_printers": [
+		"Orca Arena X1 Carbon 0.2 nozzle",
 		"Orca Arena X1 Carbon 0.4 nozzle",
-		"Orca Arena X1 Carbon 0.6 nozzle"
+		"Orca Arena X1 Carbon 0.6 nozzle",
+		"Orca Arena X1 Carbon 0.8 nozzle"
+	],
+	"filament_nozzle_variant": [
+		"0.2",
+		"0.4",
+		"0.6",
+		"0.8"
 	]
 }
