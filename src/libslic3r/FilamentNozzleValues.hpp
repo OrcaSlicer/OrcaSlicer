@@ -19,6 +19,8 @@ struct FilamentVariantUse;
 // The settings with a value per nozzle diameter.
 const std::vector<std::string>& filament_nozzle_value_keys();
 bool is_filament_nozzle_value_key(const std::string& key);
+// Those settings with the diameters and the extruder variants their values are laid out by.
+const std::vector<std::string>& filament_nozzle_layout_keys();
 
 // The diameters of one filament's config, sorted; empty while its values apply to every nozzle.
 std::vector<double> nozzle_variant_diameters(const DynamicPrintConfig& filament_config);
@@ -39,9 +41,6 @@ void set_nozzle_values(DynamicPrintConfig& filament_config, const std::string& s
 // A child preset that writes the two settings without its own diameters writes them for its parent's, so it
 // takes the parent's list before its values are sized.
 void inherit_nozzle_variant(DynamicPrintConfig& child_config, const DynamicPrintConfig& parent_config);
-// After a child preset is merged onto its parent, a setting the child does not write still holds the parent's
-// values per diameter; with diameters of the child's own, they are read again at those (at 0.4 mm without any).
-void fit_inherited_nozzle_values(DynamicPrintConfig& config, const DynamicPrintConfig& parent_config);
 
 // Editing one filament's config. Adding or removing a diameter keeps the values at the other diameters. The first
 // diameter also adds first_diameters, which keep the value each variant had; removing the last one leaves that
@@ -49,7 +48,7 @@ void fit_inherited_nozzle_values(DynamicPrintConfig& config, const DynamicPrintC
 void add_nozzle_variant(DynamicPrintConfig& filament_config, double nozzle_diameter, const std::vector<double>& first_diameters);
 void remove_nozzle_variant(DynamicPrintConfig& filament_config, double nozzle_diameter);
 // Reads one filament's values again at other diameters (at 0.4 mm without any), so another config's values can be
-// compared with them index by index.
+// compared or merged with them index by index.
 void relayout_nozzle_values(DynamicPrintConfig& filament_config, const std::vector<double>& diameters);
 
 // In a config of one or more filaments (each filament's variants after the other's, as filament_self_index numbers
@@ -66,7 +65,7 @@ std::vector<double> variant_nozzle_diameters(const DynamicPrintConfig& config, c
 // collapse_nozzle_values() for a full print config, at the diameters of its own nozzle_diameter and filament_map.
 bool collapse_print_nozzle_values(DynamicPrintConfig& full_config, const std::unordered_map<int, std::vector<FilamentVariantUse>>* uses = nullptr);
 
-// The diameters and the values of the two settings of each filament of a full print config, and the reverse, which
+// The extruder variants, diameters and values of the two settings of each filament of a full print config, and the reverse, which
 // gives the filaments of a collapsed config their values per diameter back. A filament with an empty config keeps its
 // collapsed values, and so does a setting without a value per variant and diameter, at every diameter.
 std::vector<DynamicPrintConfig> split_nozzle_values(const DynamicPrintConfig& full_config, size_t filament_count);

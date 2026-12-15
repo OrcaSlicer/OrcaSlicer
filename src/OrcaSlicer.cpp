@@ -3628,13 +3628,11 @@ int CLI::run(int argc, char **argv)
         for (int index = 0; index < filament_count; ++index)
             if (nozzle_variant_count(project_nozzle_values[index]) > 1)
                 nozzle_values[index] = project_nozzle_values[index];
-        std::vector<std::string> nozzle_value_keys = filament_nozzle_value_keys();
-        nozzle_value_keys.emplace_back("filament_nozzle_variant");
         collapse_print_nozzle_values(m_print_config);
         if (const auto *nozzle_diameter = m_print_config.option<ConfigOptionFloats>("nozzle_diameter"))
             for (size_t index = 0; index < load_filaments_config.size(); ++index) {
                 DynamicPrintConfig &config = load_filaments_config[index];
-                loaded_nozzle_values[index].apply_only(config, nozzle_value_keys, true);
+                loaded_nozzle_values[index].apply_only(config, filament_nozzle_layout_keys(), true);
                 collapse_nozzle_values(config, variant_nozzle_diameters(config, nozzle_diameter->values, {1}));
             }
         //std::vector<int> filament_variant_count(filament_count, 1);
@@ -3746,17 +3744,15 @@ int CLI::run(int argc, char **argv)
                 }
             }
 
-            // As in the app, a project that keeps one of these settings keeps them all when either side lists diameters.
-            const bool keep_nozzle_values = !loaded && std::any_of(different_keys.begin(), different_keys.end(), [&nozzle_value_keys](const std::string &key) {
-                return std::find(nozzle_value_keys.begin(), nozzle_value_keys.end(), key) != nozzle_value_keys.end();
-            });
-            const DynamicPrintConfig &project_values = project_nozzle_values[filament_index - 1];
-            const bool loaded_lists  = nozzle_variant_count(loaded_nozzle_values[index]) > 1;
-            const bool project_lists = nozzle_variant_count(project_values) > 1;
-            if (keep_nozzle_values)
-                nozzle_values[filament_index - 1] = loaded_lists || project_lists ? project_values : DynamicPrintConfig();
-            else
-                nozzle_values[filament_index - 1] = loaded_lists ? loaded_nozzle_values[index] : DynamicPrintConfig();
+            // As in the app, a refreshed filament merges the values per nozzle diameter the project changed over the preset's.
+            DynamicPrintConfig &slot_nozzle_values = nozzle_values[filament_index - 1];
+            slot_nozzle_values = loaded ? loaded_nozzle_values[index] : project_nozzle_values[filament_index - 1];
+            if (!loaded)
+                slot_nozzle_values.update_non_diff_values_to_base_config(loaded_nozzle_values[index], slot_nozzle_values.keys(),
+                                                                         std::set<std::string>(different_keys.begin(), different_keys.end()), "",
+                                                                         "filament_extruder_variant", filament_options_with_variant, empty_options);
+            if (nozzle_variant_count(slot_nozzle_values) == 1)
+                slot_nozzle_values.clear();
 
             //add filament_id
             std::string& filament_id = load_filaments_id[index];

@@ -2906,7 +2906,6 @@ bool PresetBundle::import_json_presets(PresetsConfigSubstitutions &            s
             inherit_nozzle_variant(config, new_config);
             extend_default_config_length(config, false, {});
             new_config.update_diff_values_to_child_config(config, extruder_id_name, extruder_variant_name, *key_set1, *key_set2);
-            fit_inherited_nozzle_values(new_config, inherit_preset->config);
             pad_printer_variant_vectors(new_config);
         } else {
             // We support custom root preset now
@@ -8266,6 +8265,12 @@ PresetBundle::PresetInstall PresetBundle::resolve_vendor_preset(const CachedPres
     else
         default_config = &presets_collection.default_preset_for(entry.config_src).config;
     out.config = *default_config;
+    // Orca: a layer with nozzle diameters of its own reads the values it inherits for other diameters at those.
+    auto apply_layer = [&out](const DynamicPrintConfig &layer) {
+        if (layer.has("filament_nozzle_variant") && !nozzle_variant_diameters(out.config).empty())
+            relayout_nozzle_values(out.config, nozzle_variant_diameters(layer));
+        out.config.apply(layer);
+    };
     // Layer each included preset's own keys over the parent, in the order listed;
     // this preset's own keys go on top.
     for (const std::string& name : entry.includes) {
@@ -8274,9 +8279,9 @@ PresetBundle::PresetInstall PresetBundle::resolve_vendor_preset(const CachedPres
             out.errors.push_back(std::string(__FUNCTION__) + ": can not find include " + name + " for " + preset_name);
             continue;
         }
-        out.config.apply(it->second);
+        apply_layer(it->second);
     }
-    out.config.apply(entry.config_src);
+    apply_layer(entry.config_src);
     // Record what a base states, its diff against the default, for the presets
     // that include it. It is taken before extend_default_config_length pads every
     // per-variant key to the base's variant count: the padded defaults would
@@ -8285,8 +8290,6 @@ PresetBundle::PresetInstall PresetBundle::resolve_vendor_preset(const CachedPres
         out.included.emplace();
         out.included->apply_only(out.config, out.config.diff(presets_collection.default_preset_for(out.config).config));
     }
-    if (!entry.inherits.empty())
-        fit_inherited_nozzle_values(out.config, *default_config);
     extend_default_config_length(out.config, true, *default_config);
     // Report configuration fields, which are misplaced into a wrong group, before
     // Preset::normalize derives keys from them. An include diff holds only keys of the

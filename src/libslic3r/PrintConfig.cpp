@@ -13561,15 +13561,16 @@ void DynamicPrintConfig::update_non_diff_values_to_base_config(DynamicPrintConfi
         variant_index = map_variant_indices(target_extruder_variants, target_extruder_ids, cur_extruder_variants, cur_extruder_ids);
     }
 
-    // Orca: values per nozzle diameter follow their own config's diameters, so a config with diameters of its own
-    // keeps them, and one whose layout differs from the base's keeps its values.
-    const bool own_nozzle_values = different_keys.count("filament_nozzle_variant") > 0;
-    const bool nozzle_layouts    = nozzle_variant_count(*this) > 1 || nozzle_variant_count(new_config) > 1;
+    // Orca: both configs' values per nozzle diameter are read at one list of diameters before they are merged: this
+    // config's if it is one of its changed keys, or else the base's.
+    DynamicPrintConfig base_nozzle_values;
+    base_nozzle_values.apply_only(new_config, filament_nozzle_layout_keys(), true);
+    const std::vector<double> diameters = nozzle_variant_diameters(different_keys.count("filament_nozzle_variant") > 0 ? *this : new_config);
+    relayout_nozzle_values(*this, diameters);
+    relayout_nozzle_values(base_nozzle_values, diameters);
     for (auto& opt : keys) {
         ConfigOption *opt_src = this->option(opt);
-        const ConfigOption *opt_target = new_config.option(opt);
-        if (own_nozzle_values && is_filament_nozzle_value_key(opt))
-            continue;
+        const ConfigOption *opt_target = base_nozzle_values.has(opt) ? base_nozzle_values.option(opt) : new_config.option(opt);
         if (opt_src && opt_target && (*opt_src != *opt_target)) {
             BOOST_LOG_TRIVIAL(debug) << __FUNCTION__ << boost::format(" change key %1% from old_value %2% to inherit's value %3%")
                     %opt %(opt_src->serialize()) %(opt_target->serialize());
@@ -13595,17 +13596,14 @@ void DynamicPrintConfig::update_non_diff_values_to_base_config(DynamicPrintConfi
                         opt_src->set(opt_target);
                         continue;
                     }
-                    if (nozzle_layouts && is_filament_nozzle_value_key(opt))
-                        continue;
 
-                    int stride = 1;
-                    if (key_set2.find(opt) != key_set2.end())
-                        stride = 2;
+                    const bool limit_pairs = key_set2.find(opt) != key_set2.end();
+                    const int  stride      = limit_pairs ? 2 : is_filament_nozzle_value_key(opt) ? int(std::max<size_t>(1, diameters.size())) : 1;
 
                     const size_t restore_n     = variant_index.size();
                     const size_t expected_size = restore_n * size_t(stride);
 
-                    if (stride == 2) {
+                    if (limit_pairs) {
                         // Options in key_set2 are machine limits stored as (normal,silent) pairs per printer variant.
                         if (opt_src->type() != coFloats || opt_target->type() != coFloats)
                             throw ConfigurationError((boost::format("%1%: key '%2%' is expected to be ConfigOptionFloats for stride=2.") % __FUNCTION__ % opt).str());
@@ -13699,6 +13697,11 @@ void DynamicPrintConfig::update_diff_values_to_child_config(DynamicPrintConfig& 
         variant_index = map_variant_indices(cur_extruder_variants, cur_extruder_ids, target_extruder_variants, target_extruder_ids);
     }
 
+    // Orca: the parent's values per nozzle diameter are read at the child's diameters before they are merged.
+    if (new_config.has("filament_nozzle_variant"))
+        relayout_nozzle_values(*this, nozzle_variant_diameters(new_config));
+    const int nozzle_count = int(nozzle_variant_count(*this));
+
     const t_config_option_keys &keys = new_config.keys();
     for (auto& opt : keys) {
         if ((opt == extruder_id_name) || (opt == extruder_variant_name))
@@ -13716,7 +13719,7 @@ void DynamicPrintConfig::update_diff_values_to_child_config(DynamicPrintConfig& 
             else {
                 ConfigOptionVectorBase* opt_vec_src = static_cast<ConfigOptionVectorBase*>(opt_src);
                 const ConfigOptionVectorBase* opt_vec_dest = static_cast<const ConfigOptionVectorBase*>(opt_target);
-                int stride = 1;
+                int stride = is_filament_nozzle_value_key(opt) ? nozzle_count : 1;
                 if (key_set2.find(opt) != key_set2.end())
                     stride = 2;
                 // set_only_diff() requires the base vector length to equal variant_index.size()*stride, where
