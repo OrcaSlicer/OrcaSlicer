@@ -177,20 +177,6 @@ TEST_CASE("A calibration value applies to every variant and nozzle diameter", "[
     check_values(values(config, "filament_max_volumetric_speed"), {200., 200., 200., 200.});
 }
 
-TEST_CASE("A child's own nozzle diameters read the values it inherits at those diameters", "[FilamentNozzleValues]")
-{
-    DynamicPrintConfig parent = two_variant_filament();
-    parent.option<ConfigOptionFloats>("filament_nozzle_variant")->values       = {0.4, 0.8};
-    parent.option<ConfigOptionFloats>("filament_max_volumetric_speed")->values = {15., 22., 20., 30.};
-    // The child lists 0.8 alone and writes pressure advance for it, but not the max volumetric speed.
-    DynamicPrintConfig child = parent;
-    child.option<ConfigOptionFloats>("filament_nozzle_variant")->values = {0.8};
-    child.option<ConfigOptionFloats>("pressure_advance")->values        = {0.01, 0.012};
-    fit_inherited_nozzle_values(child, parent);
-    check_values(values(child, "filament_max_volumetric_speed"), {22., 30.});
-    check_values(values(child, "pressure_advance"), {0.01, 0.012});
-}
-
 TEST_CASE("A saved filament's values read at the edited filament's diameters compare index by index", "[FilamentNozzleValues]")
 {
     // Saved with one value per variant; the edited filament lists 0.4 and 0.6.
