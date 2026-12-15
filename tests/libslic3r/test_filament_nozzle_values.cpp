@@ -1,4 +1,5 @@
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
@@ -53,6 +54,60 @@ TEST_CASE("A nozzle gets its listed value, an interpolated one between and the n
     CHECK(at_0_6 < 0.02);
     CHECK(at_0_6 > 0.01);
     CHECK_THAT(nozzle_value_at({}, {0.02}, 0.8), WithinAbs(0.02, 1e-12));
+}
+
+TEST_CASE("A limit turned off for one nozzle does not lower the limits interpolated for the others", "[FilamentNozzleValues]")
+{
+    // 0 means no limit at 0.4 mm.
+    const std::vector<double> diameters{0.2, 0.4, 0.6, 0.8};
+    const std::vector<double> limits{2., 0., 12., 16.};
+    CHECK_THAT(nozzle_value_at(diameters, limits, 0.4, true), WithinAbs(0., 1e-12));
+    CHECK_THAT(nozzle_value_at(diameters, limits, 0.45, true), WithinAbs(0., 1e-12));
+    CHECK_THAT(nozzle_value_at({0.4, 0.6}, {0., 12.}, 0.55, true), WithinAbs(12., 1e-12));
+    const double at_0_7 = nozzle_value_at(diameters, limits, 0.7, true);
+    CHECK(at_0_7 > 12.);
+    CHECK(at_0_7 < 16.);
+
+    DynamicPrintConfig config = two_variant_filament();
+    config.option<ConfigOptionFloats>("filament_nozzle_variant")->values                      = {0.4, 0.6};
+    config.option<ConfigOptionFloats>("filament_max_external_volumetric_speed", true)->values = {0., 12., 8., 12.};
+    CHECK_THAT(nozzle_value(config, "filament_max_external_volumetric_speed", 0, 0.45), WithinAbs(0., 1e-12));
+    // A pressure advance of 0 is a value as any other.
+    config.option<ConfigOptionFloats>("pressure_advance")->values = {0.04, 0., 0.04, 0.};
+    CHECK_THAT(nozzle_value(config, "pressure_advance", 0, 0.5), WithinAbs(0.02, 1e-12));
+}
+
+TEST_CASE("Adaptive pressure advance and its model come from the nearest nozzle diameter", "[FilamentNozzleValues]")
+{
+    DynamicPrintConfig config = two_variant_filament();
+    config.option<ConfigOptionFloats>("filament_nozzle_variant")->values                = {0.4, 0.8};
+    config.option<ConfigOptionBools>("adaptive_pressure_advance", true)->values         = {true, false, false, true};
+    config.option<ConfigOptionStrings>("adaptive_pressure_advance_model", true)->values = {"standard 0.4", "standard 0.8", "high flow 0.4",
+                                                                                           "high flow 0.8"};
+    auto check = [&config](const std::vector<unsigned char>& enabled, const std::vector<std::string>& models) {
+        CHECK(config.option<ConfigOptionBools>("adaptive_pressure_advance")->values == enabled);
+        CHECK(config.option<ConfigOptionStrings>("adaptive_pressure_advance_model")->values == models);
+    };
+
+    SECTION("Reading them for the nozzles of a print")
+    {
+        auto [nozzle, enabled, models] = GENERATE(table<double, std::vector<unsigned char>, std::vector<std::string>>({
+            {0.2, {true, false}, {"standard 0.4", "high flow 0.4"}},
+            {0.6, {true, false}, {"standard 0.4", "high flow 0.4"}}, // as near to both: the smaller
+            {0.7, {false, true}, {"standard 0.8", "high flow 0.8"}},
+        }));
+        CHECK(collapse_nozzle_values(config, {nozzle, nozzle}));
+        check(enabled, models);
+    }
+    SECTION("Adding and removing a diameter")
+    {
+        add_nozzle_variant(config, 1., {0.4});
+        check({true, false, false, false, true, true},
+              {"standard 0.4", "standard 0.8", "standard 0.8", "high flow 0.4", "high flow 0.8", "high flow 0.8"});
+        remove_nozzle_variant(config, 0.4);
+        remove_nozzle_variant(config, 1.);
+        check({false, true}, {"standard 0.8", "high flow 0.8"});
+    }
 }
 
 TEST_CASE("A filament's default nozzle list has no diameters", "[FilamentNozzleValues]")
@@ -203,6 +258,10 @@ TEST_CASE("A value per variant applies at every nozzle diameter", "[FilamentNozz
     CHECK_THAT(nozzle_value(config, "filament_max_volumetric_speed", 1, 0.6), WithinAbs(24., 1e-12));
     expand_nozzle_values(config, "filament_max_volumetric_speed", 2);
     check_values(values(config, "filament_max_volumetric_speed"), {12., 12., 24., 24.});
+    config.option<ConfigOptionStrings>("adaptive_pressure_advance_model", true)->values = {"standard", "high flow"};
+    expand_nozzle_values(config, "adaptive_pressure_advance_model", 2);
+    CHECK(config.option<ConfigOptionStrings>("adaptive_pressure_advance_model")->values ==
+          std::vector<std::string>{"standard", "standard", "high flow", "high flow"});
     // A setting already per diameter is left as it is.
     expand_nozzle_values(config, "pressure_advance", 2);
     check_values(values(config, "pressure_advance"), {0.025, 0.015, 0.035, 0.031});
@@ -219,12 +278,15 @@ TEST_CASE("Filaments of a collapsed project get their values per nozzle diameter
     project.option<ConfigOptionStrings>("filament_dev_value_count", true)->values     = {"filament_nozzle_variant:2,1"};
     project.option<ConfigOptionFloats>("pressure_advance", true)->values              = {0.02, 0.015, 0.03, 0.025, 0.05};
     project.option<ConfigOptionFloats>("filament_max_volumetric_speed", true)->values = {12., 18., 24., 30., 7.};
+    project.option<ConfigOptionBools>("adaptive_pressure_advance", true)->values         = {true, false, false, true, true};
+    project.option<ConfigOptionStrings>("adaptive_pressure_advance_model", true)->values = {"a", "b", "c", "d", "e"};
     const DynamicPrintConfig original = project;
 
     std::vector<DynamicPrintConfig> filaments = split_nozzle_values(project, 2);
     REQUIRE(filaments.size() == 2);
     check_values(values(filaments[0], "pressure_advance"), {0.02, 0.015, 0.03, 0.025});
     check_values(values(filaments[1], "filament_max_volumetric_speed"), {7.});
+    CHECK(filaments[0].option<ConfigOptionStrings>("adaptive_pressure_advance_model")->values == std::vector<std::string>{"a", "b", "c", "d"});
 
     REQUIRE(collapse_nozzle_values(project, {0.6, 0.6, 0.4}));
     join_nozzle_values(project, filaments);

@@ -850,10 +850,12 @@ private:
 	void 			update_volumetric_flow_preset_hints();
     // The variant index the variant switch shows, 0 without one.
     unsigned int    selected_variant_index() const;
+    // The index of an option's value for that variant and the selected nozzle diameter.
+    int             selected_value_index(const std::string &opt_key) const;
 
     std::map<std::string, ::CheckBox*> m_overrides_options;
 
-    // Orca: pressure advance and max volumetric speed show and edit the value at m_selected_nozzle, one of the
+    // Orca: the settings with a value per nozzle diameter show and edit the one at m_selected_nozzle, one of the
     // filament's m_nozzle_diameters; 0 while the filament has none.
     ScalableButton*     m_nozzle_add {nullptr};
     ScalableButton*     m_nozzle_remove {nullptr};

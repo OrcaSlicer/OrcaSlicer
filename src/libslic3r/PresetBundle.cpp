@@ -6749,7 +6749,7 @@ void PresetBundle::load_config_file_config(const std::string &name_or_path, bool
                 assert(is_external);
                 // Split the filament presets, load each of them separately.
                 std::vector<DynamicPrintConfig> configs(num_filaments, this->filaments.default_preset().config);
-                // Orca: each filament holds its variants' values per nozzle diameter of the two settings with them.
+                // Orca: where each filament's values start in the settings with a value per variant and nozzle diameter.
                 std::vector<size_t> nozzle_value_starts(1, 0);
                 for (size_t i = 0; i < num_filaments; ++i) {
                     const size_t variants = !process_multi_extruder ? 1 :

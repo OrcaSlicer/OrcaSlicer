@@ -1942,7 +1942,7 @@ void UnsavedChangesDialog::update_tree(Preset::Type type, PresetCollection* pres
         auto extruder_variant = dynamic_cast<ConfigOptionStrings const *>(new_config.option(variant_key));
         auto extruder_id      = dynamic_cast<ConfigOptionInts const *>(new_config.option(id_key));
 
-        // Orca: a filament variant holds a value per nozzle diameter of pressure advance and max volumetric speed.
+        // Orca: a filament variant holds a value per nozzle diameter of some settings.
         const std::vector<double> nozzle_diameters = type == Preset::TYPE_FILAMENT ? nozzle_variant_diameters(new_config) : std::vector<double>();
         auto per_nozzle = [&nozzle_diameters](const std::string& pure_key) {
             return !nozzle_diameters.empty() && is_filament_nozzle_value_key(pure_key);

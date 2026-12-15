@@ -331,7 +331,7 @@ void extend_default_config_length(DynamicPrintConfig& config, const bool set_nil
         process_variant_length = config.option<ConfigOptionStrings>("print_extruder_variant")->size();
     if(config.has("printer_extruder_variant"))  // Use existing variant list if specified, so BBL's multi-variant profiles still works
         machine_variant_length = config.option<ConfigOptionStrings>("printer_extruder_variant")->size();
-    // Orca: pressure advance and max volumetric speed hold a value per filament variant and nozzle diameter.
+    // Orca: some filament settings hold a value per variant and nozzle diameter.
     const int nozzle_count = config.has("filament_nozzle_variant") ? int(nozzle_variant_count(config)) : 1;
 
     auto replace_nil_and_resize = [&](const std::string & key, int length){
