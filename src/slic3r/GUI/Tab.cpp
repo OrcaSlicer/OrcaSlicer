@@ -6,6 +6,7 @@
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/BeltTransform.hpp"
 #include "libslic3r/FilamentMixer.hpp"
+#include "libslic3r/FilamentNozzleValues.hpp"
 #include "libslic3r/Utils.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/PublishSettings.hpp"
@@ -85,6 +86,7 @@
 #include "libslic3r/libslic3r.h"
 #include "slic3r/GUI/OptionsGroup.hpp"
 #include "wxExtensions.hpp"
+#include "Field.hpp"
 #include "PresetComboBoxes.hpp"
 #include <wx/wupdlock.h>
 #include <limits>
@@ -421,6 +423,7 @@ void Tab::create_variant_switch()
             evt.Skip();
             const int selection = evt.GetInt();
             switch_excluder(selection);
+            static_cast<TabFilament *>(this)->update_nozzle_switch();
             reload_config();
             update_changed_ui();
             toggle_options();
@@ -446,6 +449,7 @@ void Tab::create_variant_switch()
         m_variant_sizer->Add(top_sizer, 0, wxEXPAND | wxLEFT, m_em_unit);
 
         m_main_sizer->Add(m_variant_sizer, 0, wxEXPAND | wxTOP, m_em_unit);
+        static_cast<TabFilament *>(this)->create_nozzle_switch();
     }
 }
 
@@ -829,6 +833,8 @@ void Tab::adopt_publish_host_theme()
         m_extruder_switch->SetBackgroundColour(bg);
     if (m_variant_combo != nullptr)
         m_variant_combo->SetBackgroundColour(bg);
+    if (m_nozzle_switch != nullptr)
+        m_nozzle_switch->SetBackgroundColour(bg);
 
     // The widgets that cache the colour they are built on (the variant switch's scrolled button
     // row, its buttons, the labels) resolve theirs the way the dialog's own pass resolves them.
@@ -1547,7 +1553,7 @@ void Tab::update_all_extruder_options_status()
 
     auto dirty_options = m_presets->current_dirty_options(true);
     auto nonsys_options = m_presets->current_different_from_parent_options(true);
-    if (m_type == Preset::TYPE_PRINTER)
+    if (m_type == Preset::TYPE_PRINTER || m_type == Preset::TYPE_FILAMENT)
         update_custom_dirty(dirty_options, nonsys_options);
     auto filter_extruder_options = [](const std::vector<std::string>& options) {
         std::vector<std::string> filtered_options;
@@ -1648,30 +1654,34 @@ void Tab::check_extruder_options_status(int index, bool &sys_extruder, bool &mod
                     stride = 2;
                 }
 
-                std::string target_opt_key = base_opt_key + "#" + std::to_string(config_index * stride);
-                // Orca: on the printer's Extruder page only per-variant options use the variant column,
-                // the others (nozzle_diameter, extruder_offset, ...) are indexed by the extruder.
-                if (is_printer_extruder_page(page.get()) && printer_options_with_variant_1.count(base_opt_key) == 0)
-                    target_opt_key = base_opt_key + "#" + std::to_string(extruder_id);
+                // Orca: a filament variant's values per nozzle diameter all belong to its tag.
+                const int values = variant_values(base_opt_key).first;
+                for (int value = 0; value < values; ++value) {
+                    std::string target_opt_key = base_opt_key + "#" + std::to_string((config_index * stride) * values + value);
+                    // Orca: on the printer's Extruder page only per-variant options use the variant column,
+                    // the others (nozzle_diameter, extruder_offset, ...) are indexed by the extruder.
+                    if (is_printer_extruder_page(page.get()) && printer_options_with_variant_1.count(base_opt_key) == 0)
+                        target_opt_key = base_opt_key + "#" + std::to_string(extruder_id);
 
-                auto status_iter = m_all_extruder_options_status.find(target_opt_key);
-                if (status_iter != m_all_extruder_options_status.end()) {
-                    bool found_modified_for_this_config = false;
-                    const bool deep_compare = (m_type == Preset::TYPE_PRINTER || m_type == Preset::TYPE_PRINT || m_type == Preset::TYPE_FILAMENT || m_type == Preset::TYPE_SLA_MATERIAL ||
-                                   m_type == Preset::TYPE_MODEL);
-                    auto original_dirty_options = m_presets->current_dirty_options(deep_compare);
-                    for (const std::string &orig_opt : original_dirty_options) {
-                        if (orig_opt == target_opt_key) {
-                            found_modified_for_this_config = true;
-                            break;
+                    auto status_iter = m_all_extruder_options_status.find(target_opt_key);
+                    if (status_iter != m_all_extruder_options_status.end()) {
+                        bool found_modified_for_this_config = false;
+                        const bool deep_compare = (m_type == Preset::TYPE_PRINTER || m_type == Preset::TYPE_PRINT || m_type == Preset::TYPE_FILAMENT || m_type == Preset::TYPE_SLA_MATERIAL ||
+                                       m_type == Preset::TYPE_MODEL);
+                        auto original_dirty_options = m_presets->current_dirty_options(deep_compare);
+                        for (const std::string &orig_opt : original_dirty_options) {
+                            if (orig_opt == target_opt_key) {
+                                found_modified_for_this_config = true;
+                                break;
+                            }
                         }
-                    }
 
-                    if (found_modified_for_this_config) {
-                        sys_extruder = (status_iter->second & osSystemValue) != 0;
-                        modified_extruder |= (status_iter->second & osInitValue) == 0;
+                        if (found_modified_for_this_config) {
+                            sys_extruder = (status_iter->second & osSystemValue) != 0;
+                            modified_extruder |= (status_iter->second & osInitValue) == 0;
 
-                        if (!sys_extruder && modified_extruder) { return; }
+                            if (!sys_extruder && modified_extruder) { return; }
+                        }
                     }
                 }
             }
@@ -2182,6 +2192,8 @@ void Tab::msw_rescale()
         m_extruder_switch->Rescale();
     if (m_variant_combo)
         m_variant_combo->Rescale();
+    if (m_nozzle_switch)
+        m_nozzle_switch->Rescale();
 
     if (m_detach_preset_btn)
         m_detach_preset_btn->msw_rescale();
@@ -2249,6 +2261,8 @@ void Tab::sys_color_changed()
         m_extruder_switch->Rescale();
     if (m_variant_combo)
         m_variant_combo->Rescale();
+    if (m_nozzle_switch)
+        m_nozzle_switch->Rescale();
 
     //BBS: GUI refactor
     //Layout();
@@ -5339,6 +5353,7 @@ void TabFilament::build()
 
         optgroup->append_single_option_line("enable_pressure_advance", "material_flow_ratio_and_pressure_advance#pressure-advance", 0);
         optgroup->append_single_option_line("pressure_advance", "material_flow_ratio_and_pressure_advance#pressure-advance", 0);
+        setup_nozzle_value_lines(optgroup);
 
         // Orca: adaptive pressure advance and calibration model
         optgroup->append_single_option_line("adaptive_pressure_advance", "material_flow_ratio_and_pressure_advance#enable-adaptive-pressure-advance-beta", 0);
@@ -5469,6 +5484,7 @@ void TabFilament::build()
         optgroup = page->new_optgroup(L("Volumetric speed limitation"), L"param_volumetric_speed");
         optgroup->append_single_option_line("filament_adaptive_volumetric_speed", "material_volumetric_speed_limitation#adaptive-volumetric-speed", 0);
         optgroup->append_single_option_line("filament_max_volumetric_speed", "material_volumetric_speed_limitation#max-volumetric-speed", 0);
+        setup_nozzle_value_lines(optgroup);
         optgroup->append_single_option_line("filament_max_external_volumetric_speed", "material_volumetric_speed_limitation#max-external-volumetric-speed", 0);
 
         //line = { "", "" };
@@ -5704,8 +5720,191 @@ unsigned int TabFilament::selected_variant_index() const
     return m_variant_combo ? std::max(0, m_variant_combo->GetSelection()) : 0;
 }
 
+// Orca: the row of the filament's nozzle diameters, at which pressure advance and max volumetric speed have their own
+// values. Selecting one points the two fields at its values.
+void TabFilament::create_nozzle_switch()
+{
+    m_nozzle_switch = new MultiSwitchButton(this);
+    m_nozzle_switch->SetFont(Label::Body_11);
+    m_nozzle_switch->SetFitToOptions();
+    m_nozzle_switch->SetButtonPadding(wxSize(12, 3));
+    m_nozzle_switch->Bind(wxCUSTOMEVT_MULTISWITCH_SELECTION, [this](wxCommandEvent &evt) {
+        evt.Skip();
+        const int    selection = evt.GetInt();
+        const double nozzle    = selection >= 0 && selection < int(m_nozzle_diameters.size()) ? m_nozzle_diameters[selection] : 0.;
+        if (nozzle == m_selected_nozzle)
+            return;
+        m_selected_nozzle = nozzle;
+        switch_excluder(-1, false);
+        reload_config();
+        update_changed_ui();
+    });
+
+    ScalableButton *icon = nullptr;
+    add_scaled_button(this, &icon, "nozzle_diameter");
+    icon->SetToolTip(_L("Parameters with this icon can have their own value for each nozzle diameter."));
+    auto *label = new Label(this, Label::Body_11, _L("Nozzle diameter"));
+    const wxString tooltip = _L("Pressure advance and max volumetric speed can have their own value for each nozzle diameter. "
+                                "A nozzle diameter that is not listed gets a value interpolated from the listed ones.");
+    label->SetToolTip(tooltip);
+    m_nozzle_switch->SetToolTip(tooltip);
+
+    add_scaled_button(this, &m_nozzle_add, "add_filament");
+    m_nozzle_add->SetToolTip(_L("Add a nozzle diameter"));
+    m_nozzle_add->Bind(wxEVT_BUTTON, [this](wxCommandEvent &) { add_nozzle(); });
+    add_scaled_button(this, &m_nozzle_remove, "delete_filament");
+    m_nozzle_remove->SetToolTip(_L("Remove the selected nozzle diameter"));
+    m_nozzle_remove->Bind(wxEVT_BUTTON, [this](wxCommandEvent &) { remove_nozzle(); });
+
+    auto *sizer = new wxBoxSizer(wxHORIZONTAL);
+    sizer->Add(icon, 0, wxALIGN_CENTER_VERTICAL);
+    sizer->Add(label, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(2));
+    sizer->Add(m_nozzle_switch, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(6));
+    sizer->Add(m_nozzle_add, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(4));
+    sizer->Add(m_nozzle_remove, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(2));
+    m_nozzle_sizer = sizer;
+    m_main_sizer->Add(m_nozzle_sizer, 0, wxLEFT | wxTOP, m_em_unit);
+    m_main_sizer->Show(m_nozzle_sizer, false);
+}
+
+void TabFilament::update_nozzle_switch()
+{
+    if (m_nozzle_switch == nullptr || m_config == nullptr)
+        return;
+    const std::vector<double> diameters = nozzle_variant_diameters(*m_config);
+    double selected = 0.;
+    if (!diameters.empty()) {
+        // The diameter selected before, or the printer's, else the nearest listed one.
+        const double wanted = m_selected_nozzle > 0. ? m_selected_nozzle : printer_nozzle_diameter();
+        selected = *std::min_element(diameters.begin(), diameters.end(),
+                                     [wanted](double a, double b) { return std::abs(a - wanted) < std::abs(b - wanted); });
+    }
+    const bool remap = selected != m_selected_nozzle || diameters != m_nozzle_diameters;
+    if (diameters != m_nozzle_diameters || m_nozzle_switch->GetCount() == 0) {
+        std::vector<wxString> options;
+        for (double diameter : diameters)
+            options.push_back(double_to_string(diameter));
+        if (options.empty())
+            // TRN Shown in the nozzle diameter row of the filament settings while the values apply to every nozzle.
+            options.push_back(_L("All nozzles"));
+        m_nozzle_switch->SetOptions(options);
+    }
+    // Set before the selection, whose event then finds nothing to change.
+    m_nozzle_diameters = diameters;
+    m_selected_nozzle  = selected;
+    const auto it      = std::find(diameters.begin(), diameters.end(), selected);
+    m_nozzle_switch->SetSelection(it == diameters.end() ? 0 : int(it - diameters.begin()));
+    m_nozzle_remove->Enable(!diameters.empty());
+
+    const bool show = m_active_page != nullptr && m_active_page->title() == "Filament" && m_mode != comSimple;
+    if (m_main_sizer->IsShown(m_nozzle_sizer) != show) {
+        m_main_sizer->Show(m_nozzle_sizer, show);
+        GetParent()->Layout();
+    }
+    if (remap) {
+        switch_excluder(-1, false);
+        reload_config();
+    }
+}
+
+std::pair<int, int> TabFilament::variant_values(const std::string &opt_key) const
+{
+    if (m_config == nullptr || !is_filament_nozzle_value_key(opt_key))
+        return {1, 0};
+    const std::vector<double> diameters = nozzle_variant_diameters(*m_config);
+    if (diameters.empty())
+        return {1, 0};
+    const auto it = std::find_if(diameters.begin(), diameters.end(), [this](double d) { return std::abs(d - m_selected_nozzle) < EPSILON; });
+    return {int(diameters.size()), it == diameters.end() ? 0 : int(it - diameters.begin())};
+}
+
+double TabFilament::printer_nozzle_diameter() const
+{
+    const auto *nozzle_diameter = m_preset_bundle->printers.get_edited_preset().config.option<ConfigOptionFloats>("nozzle_diameter");
+    return nozzle_diameter == nullptr || nozzle_diameter->empty() ? 0.4 : nozzle_diameter->get_at(0);
+}
+
+void TabFilament::setup_nozzle_value_lines(ConfigOptionsGroupShp optgroup)
+{
+    for (const std::string &key : filament_nozzle_value_keys())
+        if (Line *line = optgroup->get_line(key + "#0"))
+            line->per_nozzle_diameter = true;
+    // A saved or system preset with other diameters reverts the fields with its values at this filament's.
+    for (std::function<DynamicPrintConfig()> *getter : {&optgroup->m_get_initial_config, &optgroup->m_get_sys_config})
+        if (*getter)
+            *getter = [this, base = *getter]() {
+                DynamicPrintConfig config = base();
+                relayout_nozzle_values(config, nozzle_variant_diameters(*m_config));
+                return config;
+            };
+}
+
+void TabFilament::update_custom_dirty(std::vector<std::string> &dirty_options, std::vector<std::string> &nonsys_options)
+{
+    // Values per nozzle diameter compare with the saved and system ones at this filament's diameters.
+    const std::vector<double> diameters = nozzle_variant_diameters(*m_config);
+    auto compare = [this, &diameters](std::vector<std::string> &options, const Preset *reference) {
+        if (reference == nullptr)
+            return;
+        options.erase(std::remove_if(options.begin(), options.end(),
+                                     [](const std::string &option) { return is_filament_nozzle_value_key(option.substr(0, option.find('#'))); }),
+                      options.end());
+        DynamicPrintConfig fitted = reference->config;
+        relayout_nozzle_values(fitted, diameters);
+        for (const std::string &key : filament_nozzle_value_keys()) {
+            const auto *edited = m_config->option<ConfigOptionFloats>(key);
+            const auto *saved  = fitted.option<ConfigOptionFloats>(key);
+            if (edited == nullptr || saved == nullptr)
+                continue;
+            for (size_t i = 0; i < edited->size(); ++i)
+                if (i >= saved->size() || std::abs(edited->values[i] - saved->values[i]) > 1e-12)
+                    options.push_back(key + "#" + std::to_string(i));
+        }
+    };
+    compare(dirty_options, &m_presets->get_selected_preset());
+    compare(nonsys_options, m_presets->get_selected_preset_parent());
+}
+
+void TabFilament::add_nozzle()
+{
+    std::vector<double> diameters{0.15, 0.2, 0.25, 0.3, 0.35, 0.4, 0.5, 0.6, 0.8, 1.0, 1.2};
+    if (const auto *printer = m_preset_bundle->printers.get_edited_preset().config.option<ConfigOptionFloats>("nozzle_diameter"))
+        for (double diameter : printer->values)
+            if (diameter > 0. && std::none_of(diameters.begin(), diameters.end(), [diameter](double d) { return std::abs(d - diameter) < EPSILON; }))
+                diameters.insert(std::upper_bound(diameters.begin(), diameters.end(), diameter), diameter);
+
+    wxMenu menu;
+    for (double diameter : diameters) {
+        if (std::any_of(m_nozzle_diameters.begin(), m_nozzle_diameters.end(), [diameter](double d) { return std::abs(d - diameter) < EPSILON; }))
+            continue;
+        append_menu_item(&menu, wxID_ANY, double_to_string(diameter), "", [this, diameter](wxCommandEvent &) {
+            add_nozzle_variant(*m_config, diameter, {printer_nozzle_diameter()});
+            m_selected_nozzle = diameter;
+            on_nozzle_variant_changed();
+        });
+    }
+    PopupMenu(&menu, m_nozzle_add->GetPosition() + wxPoint(0, m_nozzle_add->GetSize().GetHeight()));
+}
+
+void TabFilament::remove_nozzle()
+{
+    if (m_selected_nozzle <= 0.)
+        return;
+    remove_nozzle_variant(*m_config, m_selected_nozzle);
+    on_nozzle_variant_changed();
+}
+
+void TabFilament::on_nozzle_variant_changed()
+{
+    update_nozzle_switch();
+    // The same path a field edit takes, so the preset turns dirty and the plater learns of the change.
+    update_dirty();
+    on_value_change("filament_nozzle_variant", boost::any(m_config->option<ConfigOptionFloats>("filament_nozzle_variant")->values));
+}
+
 void TabFilament::toggle_options()
 {
+    update_nozzle_switch();
     const unsigned int variant_index = selected_variant_index();
     if (!m_active_page)
         return;
@@ -5771,7 +5970,8 @@ void TabFilament::toggle_options()
     {
         bool pa = m_config->opt_bool("enable_pressure_advance", variant_index);
         const wxString pressure_advance_reason = _L("Enable pressure advance to use this setting.");
-        toggle_option("pressure_advance", pa, 256 + variant_index, pressure_advance_reason);
+        const auto [pa_values, pa_shown] = variant_values("pressure_advance");
+        toggle_option("pressure_advance", pa, 256 + int(variant_index) * pa_values + pa_shown, pressure_advance_reason);
 
         //Orca: Enable the plates that should be visible when multi bed support is enabled or a BBL printer is selected; otherwise, enable only the plate visible for the selected bed type.
         DynamicConfig& proj_cfg               = m_preset_bundle->project_config;
@@ -9878,6 +10078,8 @@ bool Tab::variant_switch_active() const
 
 void Tab::update_variant_sizer_visibility()
 {
+    if (auto *filament_tab = dynamic_cast<TabFilament *>(this))
+        filament_tab->update_nozzle_switch();
     if (!m_variant_sizer)
         return;
     const bool show = variant_switch_active() && m_active_page && !m_active_page->m_opt_id_map.empty();
@@ -9975,8 +10177,10 @@ void Tab::switch_excluder(int extruder_id, bool reload)
                 }
 
                 if (opt.second.second >= 0) {
-                    const_cast<int &>(opt.second.second) = page_index;
-                    page->m_opt_id_map.insert({opt.second.first + "#" + std::to_string(page_index), opt.first});
+                    const auto [values, shown] = variant_values(opt.second.first);
+                    const int  idx             = page_index * values + shown;
+                    const_cast<int &>(opt.second.second) = idx;
+                    page->m_opt_id_map.insert({opt.second.first + "#" + std::to_string(idx), opt.first});
                     group->draw_multi_extruder = variant_switch_active();
                 }
             }
@@ -10008,7 +10212,7 @@ void Tab::sync_excluder()
     const std::vector<int> targets       = m_variant_combo ? std::vector<int>() : get_extruder_sync_targets(source);
     auto position = [&](const std::string &key, int column) -> int {
         if (m_variant_combo)
-            return filament_options_with_variant.count(key) > 0 ? column : -1;
+            return filament_options_with_variant.count(key) > 0 ? column * variant_values(key).first : -1;
         if (extruder_page && printer_options_with_variant_1.count(key) == 0)
             return column;
         // A per-variant option goes only to an extruder with the same drive and the active nozzle's variant.
@@ -10050,12 +10254,15 @@ void Tab::sync_excluder()
             continue;
         const std::string key  = opt.substr(0, n);
         const int         from = position(key, source);
-        auto field = from < 0 ? nullptr : m_active_page->get_field(key, from + 256);
-        auto line  = from < 0 ? nullptr : m_active_page->get_line(key, from + 256);
+        // A filament variant's values per nozzle diameter copy together; its field shows one of them.
+        const auto [values, shown] = variant_values(key);
+        const int  key_stride      = stride * values;
+        auto field = from < 0 ? nullptr : m_active_page->get_field(key, from + shown + 256);
+        auto line  = from < 0 ? nullptr : m_active_page->get_line(key, from + shown + 256);
         ++n;
         auto is_from_slot = [&](const std::string &dirty_opt) {
             int slot = std::atoi(dirty_opt.c_str() + n);
-            return slot >= from && slot < from + stride;
+            return slot >= from && slot < from + key_stride;
         };
         bool dirty = is_from_slot(opt);
         while (i + 1 < dirty_options.size() && dirty_options[i + 1].compare(0, n, opt, 0, n) == 0) {
@@ -10064,23 +10271,23 @@ void Tab::sync_excluder()
         }
         if (field == nullptr || line == nullptr || !dirty)
             continue;
-        UnsavedChangesDialog::SyncExtruderParams::Positions positions{stride, {}};
+        UnsavedChangesDialog::SyncExtruderParams::Positions positions{key_stride, {}};
         size_t width = 0; // values the option needs to hold one for every column
         for (int column : columns) {
             positions.index.push_back(position(key, column));
             if (positions.index.back() >= 0)
-                width = std::max(width, size_t(positions.index.back() + stride));
+                width = std::max(width, size_t(positions.index.back() + key_stride));
         }
         std::unique_ptr<ConfigOptionVectorBase> origin(dynamic_cast<ConfigOptionVectorBase*>(m_config->option(key)->clone()));
         // A vector shorter than the columns gives the missing ones its first value; pad it with that, so the
         // dialog can read every column.
         if (origin->size() < width)
             origin->set_at(origin.get(), width - 1, width - 1);
-        const std::vector<std::string> values = origin->vserialize();
+        const std::vector<std::string> serialized = origin->vserialize();
         bool changes = false;
         for (int index : positions.index)
-            for (int s = 0; index >= 0 && s < stride; ++s)
-                changes |= values[index + s] != values[from + s];
+            for (int s = 0; index >= 0 && s < key_stride; ++s)
+                changes |= serialized[index + s] != serialized[from + s];
         if (changes) {
             config_origin.set_key_value(key, origin.release());
             params.positions.emplace(key, std::move(positions));

@@ -36,6 +36,7 @@
 #include "ParallelResolve.hpp"
 #include "Semver.hpp"
 #include "PrintConfig.hpp"
+#include "FilamentNozzleValues.hpp"
 #include "libslic3r_version.h"
 #include "I18N.hpp"
 
@@ -331,6 +332,8 @@ void extend_default_config_length(DynamicPrintConfig& config, const bool set_nil
         process_variant_length = config.option<ConfigOptionStrings>("print_extruder_variant")->size();
     if(config.has("printer_extruder_variant"))  // Use existing variant list if specified, so BBL's multi-variant profiles still works
         machine_variant_length = config.option<ConfigOptionStrings>("printer_extruder_variant")->size();
+    // Orca: pressure advance and max volumetric speed hold a value per filament variant and nozzle diameter.
+    const int nozzle_count = config.has("filament_nozzle_variant") ? int(nozzle_variant_count(config)) : 1;
 
     auto replace_nil_and_resize = [&](const std::string & key, int length){
         ConfigOption* raw_ptr = config.option(key);
@@ -363,7 +366,7 @@ void extend_default_config_length(DynamicPrintConfig& config, const bool set_nil
             continue;
         switch (iter->second) {
         case 0: replace_nil_and_resize(key, process_variant_length); break;
-        case 1: replace_nil_and_resize(key, filament_variant_length); break;
+        case 1: replace_nil_and_resize(key, filament_variant_length * (is_filament_nozzle_value_key(key) ? nozzle_count : 1)); break;
         case 2: replace_nil_and_resize(key, machine_variant_length); break;
         case 3: replace_nil_and_resize(key, machine_variant_length * 2); break;
         }
@@ -1635,7 +1638,7 @@ static std::vector<std::string> s_Preset_filament_options {/*"filament_colour", 
     //BBS
     "filament_wipe_distance", "additional_cooling_fan_speed",
     "nozzle_temperature_range_low", "nozzle_temperature_range_high",
-    "filament_extruder_variant",
+    "filament_extruder_variant", "filament_nozzle_variant",
     //SoftFever
     "enable_pressure_advance", "pressure_advance","adaptive_pressure_advance","adaptive_pressure_advance_model","adaptive_pressure_advance_overhangs", "adaptive_pressure_advance_bridges","chamber_temperature", "filament_shrink","filament_shrinkage_compensation_z", "support_material_interface_fan_speed","internal_bridge_fan_speed", "filament_notes" /*,"filament_seam_gap"*/,
     "ironing_fan_speed",
@@ -2005,8 +2008,10 @@ PresetCollection::UserPresetLoad PresetCollection::resolve_user_preset(
             preset.config = inherit_preset->config;
             preset.filament_id = inherit_preset->filament_id;
             extend_parent_extruders_to_child(preset.config, config, m_type);
+            inherit_nozzle_variant(config, preset.config);
             extend_default_config_length(config, false, {});
             preset.config.update_diff_values_to_child_config(config, extruder_id_name, extruder_variant_name, *key_set1, *key_set2);
+            fit_inherited_nozzle_values(preset.config, inherit_preset->config);
             merge_legacy_printer_plugin_manifest(preset.config, legacy_plugin_refs);
             pad_printer_variant_vectors(preset.config);
         }
@@ -2481,8 +2486,10 @@ void PresetCollection::load_project_embedded_presets(std::vector<Preset*>& proje
                 preset->config = inherit_preset->config;
                 preset->filament_id = inherit_preset->filament_id;
                 extend_parent_extruders_to_child(preset->config, config, m_type);
+                inherit_nozzle_variant(config, preset->config);
                 extend_default_config_length(config, false, {});
                 preset->config.update_diff_values_to_child_config(config, extruder_id_name, extruder_variant_name, *key_set1, *key_set2);
+                fit_inherited_nozzle_values(preset->config, inherit_preset->config);
                 merge_legacy_printer_plugin_manifest(preset->config, legacy_plugin_refs);
             }
             else if (inherits_value.empty() && m_type == Preset::TYPE_FILAMENT &&
@@ -2895,11 +2902,14 @@ bool PresetCollection::load_user_preset(std::string name, std::map<std::string, 
                         cloud_config.set_key_value(key, inherit_preset->config.option(key)->clone());
         }
 
+        if (inherit_preset)
+            inherit_nozzle_variant(cloud_config, inherit_preset->config);
         extend_default_config_length(cloud_config, false, {});
 
         if (inherit_preset) {
             const std::vector<std::string> legacy_plugin_refs = take_legacy_printer_plugin_manifest(cloud_config, m_type);
             new_config.update_diff_values_to_child_config(cloud_config, extruder_id_name, extruder_variant_name, *key_set1, *key_set2);
+            fit_inherited_nozzle_values(new_config, inherit_preset->config);
             merge_legacy_printer_plugin_manifest(new_config, legacy_plugin_refs);
         }
         else{

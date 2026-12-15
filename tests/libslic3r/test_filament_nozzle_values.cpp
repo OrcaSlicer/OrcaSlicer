@@ -1,0 +1,209 @@
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers.hpp>
+#include <catch2/matchers/catch_matchers_floating_point.hpp>
+
+#include <cstddef>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+#include "libslic3r/Config.hpp"
+#include "libslic3r/FilamentNozzleValues.hpp"
+#include "libslic3r/PrintConfig.hpp"
+
+using namespace Slic3r;
+using Catch::Matchers::WithinAbs;
+
+namespace {
+
+// A filament with two variants (Standard, High Flow) and one value per variant for every nozzle.
+DynamicPrintConfig two_variant_filament()
+{
+    DynamicPrintConfig config;
+    config.option<ConfigOptionStrings>("filament_extruder_variant", true)->values = {"Direct Drive Standard", "Direct Drive High Flow"};
+    config.option<ConfigOptionFloats>("filament_nozzle_variant", true)->values       = {0.};
+    config.option<ConfigOptionFloats>("pressure_advance", true)->values              = {0.02, 0.03};
+    config.option<ConfigOptionFloats>("filament_max_volumetric_speed", true)->values = {12., 24.};
+    return config;
+}
+
+const std::vector<double>& values(const DynamicPrintConfig& config, const std::string& key)
+{
+    return config.option<ConfigOptionFloats>(key)->values;
+}
+
+void check_values(const std::vector<double>& actual, const std::vector<double>& expected)
+{
+    REQUIRE(actual.size() == expected.size());
+    for (size_t i = 0; i < actual.size(); ++i)
+        CHECK_THAT(actual[i], WithinAbs(expected[i], 1e-12));
+}
+
+} // namespace
+
+TEST_CASE("A nozzle gets its listed value, an interpolated one between and the nearest one outside", "[FilamentNozzleValues]")
+{
+    const std::vector<double> diameters{0.25, 0.4, 0.8};
+    const std::vector<double> pressure_advance{0.09, 0.02, 0.01};
+    CHECK_THAT(nozzle_value_at(diameters, pressure_advance, 0.4), WithinAbs(0.02, 1e-12));
+    CHECK_THAT(nozzle_value_at(diameters, pressure_advance, 0.2), WithinAbs(0.09, 1e-12));
+    CHECK_THAT(nozzle_value_at(diameters, pressure_advance, 1.0), WithinAbs(0.01, 1e-12));
+    // PCHIP keeps the curve between its neighbours: decreasing values stay decreasing.
+    const double at_0_6 = nozzle_value_at(diameters, pressure_advance, 0.6);
+    CHECK(at_0_6 < 0.02);
+    CHECK(at_0_6 > 0.01);
+    CHECK_THAT(nozzle_value_at({}, {0.02}, 0.8), WithinAbs(0.02, 1e-12));
+}
+
+TEST_CASE("A filament's default nozzle list has no diameters", "[FilamentNozzleValues]")
+{
+    DynamicPrintConfig config = two_variant_filament();
+    CHECK(nozzle_variant_diameters(config).empty());
+    CHECK(nozzle_variant_count(config) == 1);
+    CHECK_THAT(nozzle_value(config, "pressure_advance", 1, 0.6), WithinAbs(0.03, 1e-12));
+
+    config.option<ConfigOptionFloats>("filament_nozzle_variant")->values = {0.4, 0.6};
+    CHECK(nozzle_variant_count(config) == 2);
+}
+
+TEST_CASE("A variant's value at a nozzle diameter comes from its own values per diameter", "[FilamentNozzleValues]")
+{
+    DynamicPrintConfig config = two_variant_filament();
+    config.option<ConfigOptionFloats>("filament_nozzle_variant")->values = {0.4, 0.6};
+    // Standard at 0.4 and 0.6, then High Flow at 0.4 and 0.6
+    config.option<ConfigOptionFloats>("pressure_advance")->values = {0.03, 0.015, 0.035, 0.031};
+    CHECK_THAT(nozzle_value(config, "pressure_advance", 0, 0.6), WithinAbs(0.015, 1e-12));
+    CHECK_THAT(nozzle_value(config, "pressure_advance", 1, 0.4), WithinAbs(0.035, 1e-12));
+    CHECK_THAT(nozzle_value(config, "pressure_advance", 1, 1.0), WithinAbs(0.031, 1e-12));
+}
+
+TEST_CASE("The first nozzle diameter keeps each variant's value at the first diameters", "[FilamentNozzleValues]")
+{
+    DynamicPrintConfig config = two_variant_filament();
+    add_nozzle_variant(config, 0.6, {0.4});
+    check_values(values(config, "filament_nozzle_variant"), {0.4, 0.6});
+    check_values(values(config, "pressure_advance"), {0.02, 0.02, 0.03, 0.03});
+    check_values(values(config, "filament_max_volumetric_speed"), {12., 12., 24., 24.});
+
+    // A later diameter gets the value the variant gives it, here the nearest one outside the others.
+    config.option<ConfigOptionFloats>("pressure_advance")->values[1] = 0.015;
+    add_nozzle_variant(config, 0.8, {0.4});
+    check_values(values(config, "filament_nozzle_variant"), {0.4, 0.6, 0.8});
+    check_values(values(config, "pressure_advance"), {0.02, 0.015, 0.015, 0.03, 0.03, 0.03});
+}
+
+TEST_CASE("Removing the last nozzle diameter leaves its values for every nozzle", "[FilamentNozzleValues]")
+{
+    DynamicPrintConfig config = two_variant_filament();
+    config.option<ConfigOptionFloats>("filament_nozzle_variant")->values       = {0.4, 0.6};
+    config.option<ConfigOptionFloats>("pressure_advance")->values              = {0.025, 0.015, 0.035, 0.031};
+    config.option<ConfigOptionFloats>("filament_max_volumetric_speed")->values = {15., 20., 22., 30.};
+
+    remove_nozzle_variant(config, 0.4);
+    check_values(values(config, "filament_nozzle_variant"), {0.6});
+    check_values(values(config, "pressure_advance"), {0.015, 0.031});
+    check_values(values(config, "filament_max_volumetric_speed"), {20., 30.});
+
+    remove_nozzle_variant(config, 0.6);
+    check_values(values(config, "filament_nozzle_variant"), {0.});
+    check_values(values(config, "pressure_advance"), {0.015, 0.031});
+    CHECK(nozzle_variant_diameters(config).empty());
+}
+
+TEST_CASE("A child preset takes its parent's nozzle diameters only when it lists none", "[FilamentNozzleValues]")
+{
+    DynamicPrintConfig parent = two_variant_filament();
+    parent.option<ConfigOptionFloats>("filament_nozzle_variant")->values = {0.4, 0.6};
+    DynamicPrintConfig child;
+    inherit_nozzle_variant(child, parent);
+    check_values(values(child, "filament_nozzle_variant"), {0.4, 0.6});
+
+    DynamicPrintConfig own;
+    own.option<ConfigOptionFloats>("filament_nozzle_variant", true)->values = {0.8};
+    inherit_nozzle_variant(own, parent);
+    check_values(values(own, "filament_nozzle_variant"), {0.8});
+
+    DynamicPrintConfig orphan;
+    inherit_nozzle_variant(orphan, two_variant_filament());
+    CHECK_FALSE(orphan.has("filament_nozzle_variant"));
+}
+
+TEST_CASE("Each filament variant of a project takes its values at the diameter of its nozzle", "[FilamentNozzleValues]")
+{
+    // Filament 1: Standard and High Flow, values at 0.4 and 0.6. Filament 2: Standard, one value.
+    DynamicPrintConfig config;
+    config.option<ConfigOptionStrings>("filament_extruder_variant", true)->values =
+        {"Direct Drive Standard", "Direct Drive High Flow", "Direct Drive Standard"};
+    config.option<ConfigOptionInts>("filament_self_index", true)->values             = {1, 1, 2};
+    config.option<ConfigOptionFloats>("filament_nozzle_variant", true)->values       = {0.4, 0.6, 0.};
+    config.option<ConfigOptionStrings>("filament_dev_value_count", true)->values     = {"filament_nozzle_variant:2,1"};
+    config.option<ConfigOptionFloats>("pressure_advance", true)->values              = {0.025, 0.015, 0.035, 0.031, 0.05};
+    config.option<ConfigOptionFloats>("filament_max_volumetric_speed", true)->values = {7.};
+
+    // Filament 1 prints on a 0.6 mm nozzle, filament 2 on a 0.4 mm one.
+    const std::vector<double> diameters = variant_nozzle_diameters(config, {0.4, 0.6}, {2, 1});
+    check_values(diameters, {0.6, 0.6, 0.4});
+    // A value written once for every variant and nozzle, as a calibration print forces it, stays as it is.
+    CHECK_FALSE(collapse_nozzle_values(config, diameters));
+    check_values(values(config, "pressure_advance"), {0.015, 0.031, 0.05});
+    check_values(values(config, "filament_max_volumetric_speed"), {7.});
+    check_values(values(config, "filament_nozzle_variant"), {0., 0.});
+    CHECK_FALSE(config.has("filament_dev_value_count"));
+
+    // Collapsing again changes nothing.
+    CHECK(collapse_nozzle_values(config, diameters));
+    check_values(values(config, "pressure_advance"), {0.015, 0.031, 0.05});
+}
+
+TEST_CASE("A filament variant prints with the nozzle of its own use", "[FilamentNozzleValues]")
+{
+    DynamicPrintConfig config;
+    config.option<ConfigOptionStrings>("filament_extruder_variant", true)->values = {"Direct Drive Standard", "Direct Drive High Flow"};
+    config.option<ConfigOptionInts>("filament_self_index", true)->values         = {1, 1};
+    FilamentVariantUse high_flow;
+    high_flow.nozzle_volume_type = nvtHighFlow;
+    high_flow.extruder_id        = 1;
+    const std::unordered_map<int, std::vector<FilamentVariantUse>> uses{{0, {high_flow}}};
+    // The Standard variant has no use of its own and takes the filament's extruder in filament_map.
+    check_values(variant_nozzle_diameters(config, {0.4, 0.6}, {1}, &uses), {0.4, 0.6});
+}
+
+TEST_CASE("A calibration value applies to every variant and nozzle diameter", "[FilamentNozzleValues]")
+{
+    DynamicPrintConfig config = two_variant_filament();
+    config.option<ConfigOptionFloats>("filament_nozzle_variant")->values       = {0.4, 0.6};
+    config.option<ConfigOptionFloats>("filament_max_volumetric_speed")->values = {15., 20., 22., 30.};
+    set_nozzle_values(config, "filament_max_volumetric_speed", 200.);
+    check_values(values(config, "filament_max_volumetric_speed"), {200., 200., 200., 200.});
+}
+
+TEST_CASE("A child's own nozzle diameters read the values it inherits at those diameters", "[FilamentNozzleValues]")
+{
+    DynamicPrintConfig parent = two_variant_filament();
+    parent.option<ConfigOptionFloats>("filament_nozzle_variant")->values       = {0.4, 0.8};
+    parent.option<ConfigOptionFloats>("filament_max_volumetric_speed")->values = {15., 22., 20., 30.};
+    // The child lists 0.8 alone and writes pressure advance for it, but not the max volumetric speed.
+    DynamicPrintConfig child = parent;
+    child.option<ConfigOptionFloats>("filament_nozzle_variant")->values = {0.8};
+    child.option<ConfigOptionFloats>("pressure_advance")->values        = {0.01, 0.012};
+    fit_inherited_nozzle_values(child, parent);
+    check_values(values(child, "filament_max_volumetric_speed"), {22., 30.});
+    check_values(values(child, "pressure_advance"), {0.01, 0.012});
+}
+
+TEST_CASE("A saved filament's values read at the edited filament's diameters compare index by index", "[FilamentNozzleValues]")
+{
+    // Saved with one value per variant; the edited filament lists 0.4 and 0.6.
+    DynamicPrintConfig saved = two_variant_filament();
+    relayout_nozzle_values(saved, {0.4, 0.6});
+    check_values(values(saved, "pressure_advance"), {0.02, 0.02, 0.03, 0.03});
+    check_values(values(saved, "filament_max_volumetric_speed"), {12., 12., 24., 24.});
+
+    // The same diameters change nothing; none read each variant at 0.4 mm.
+    relayout_nozzle_values(saved, {0.4, 0.6});
+    check_values(values(saved, "pressure_advance"), {0.02, 0.02, 0.03, 0.03});
+    saved.option<ConfigOptionFloats>("pressure_advance")->values = {0.025, 0.015, 0.035, 0.031};
+    relayout_nozzle_values(saved, {});
+    check_values(values(saved, "pressure_advance"), {0.025, 0.035});
+    check_values(values(saved, "filament_nozzle_variant"), {0.});
+}

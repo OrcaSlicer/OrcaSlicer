@@ -29,6 +29,7 @@
 #include <boost/filesystem/operations.hpp>
 #include <boost/filesystem/fstream.hpp>
 #include "libslic3r/LocalesUtils.hpp"
+#include "libslic3r/FilamentNozzleValues.hpp"
 #include <fstream>
 #include <exception>
 #include <set>
@@ -3619,6 +3620,18 @@ int CLI::run(int argc, char **argv)
     //set the filament settings into print config
     if ((load_filament_count > 0) || (up_config_to_date) || !load_filaments_config.empty())
     {
+        // Orca: the slots below are replaced one value per filament variant, so the values per nozzle diameter of the
+        // project and of each loaded filament become those at the nozzle the filament prints with first.
+        collapse_print_nozzle_values(m_print_config);
+        if (const auto *nozzle_diameter = m_print_config.option<ConfigOptionFloats>("nozzle_diameter")) {
+            const auto *filament_map = m_print_config.option<ConfigOptionInts>("filament_map");
+            for (size_t index = 0; index < load_filaments_config.size(); ++index) {
+                const int slot = load_filaments_index[index] - 1;
+                const int map  = filament_map != nullptr && slot >= 0 && size_t(slot) < filament_map->size() ? filament_map->values[size_t(slot)] : 1;
+                collapse_nozzle_values(load_filaments_config[index],
+                                       variant_nozzle_diameters(load_filaments_config[index], nozzle_diameter->values, {map}));
+            }
+        }
         //std::vector<int> filament_variant_count(filament_count, 1);
         std::vector<int> old_start_indice(filament_count, 0);
         std::vector<int> old_variant_counts(filament_count, 1), new_variant_counts;

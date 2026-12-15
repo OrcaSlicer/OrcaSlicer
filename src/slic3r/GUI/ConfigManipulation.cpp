@@ -203,15 +203,19 @@ void ConfigManipulation::check_filament_max_volumetric_speed(DynamicPrintConfig 
     //if (is_msg_dlg_already_exist) return;
     //float max_volumetric_speed = config->opt_float("filament_max_volumetric_speed");
 
-    float max_volumetric_speed = config->has("filament_max_volumetric_speed") ? config->opt_float("filament_max_volumetric_speed", (float) 0.5) : 0.5;
+    const auto *speeds = config->option<ConfigOptionFloats>("filament_max_volumetric_speed");
     // BBS: limite the min max_volumetric_speed
-    if (max_volumetric_speed < 0.5) {
+    // Orca: of every variant and nozzle diameter, keeping their count.
+    if (speeds != nullptr && std::any_of(speeds->values.begin(), speeds->values.end(), [](double speed) { return speed < 0.5; })) {
         const wxString     msg_text = _(L("Too small max volumetric speed.\nValue was reset to 0.5"));
         MessageDialog      dialog(nullptr, msg_text, "", wxICON_WARNING | wxOK);
         DynamicPrintConfig new_conf = *config;
         is_msg_dlg_already_exist    = true;
         dialog.ShowModal();
-        new_conf.set_key_value("filament_max_volumetric_speed", new ConfigOptionFloats({0.5}));
+        std::vector<double> values = speeds->values;
+        for (double &speed : values)
+            speed = std::max(speed, 0.5);
+        new_conf.set_key_value("filament_max_volumetric_speed", new ConfigOptionFloats(values));
         apply(config, &new_conf);
         is_msg_dlg_already_exist = false;
     }
