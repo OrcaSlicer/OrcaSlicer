@@ -5353,7 +5353,6 @@ void TabFilament::build()
 
         optgroup->append_single_option_line("enable_pressure_advance", "material_flow_ratio_and_pressure_advance#pressure-advance", 0);
         optgroup->append_single_option_line("pressure_advance", "material_flow_ratio_and_pressure_advance#pressure-advance", 0);
-        setup_nozzle_value_lines(optgroup);
 
         // Orca: adaptive pressure advance and calibration model
         optgroup->append_single_option_line("adaptive_pressure_advance", "material_flow_ratio_and_pressure_advance#enable-adaptive-pressure-advance-beta", 0);
@@ -5365,12 +5364,13 @@ void TabFilament::build()
         option.opt.is_code = true;
         option.opt.height = 15;
         optgroup->append_single_option_line(option);
+        setup_nozzle_value_lines(optgroup);
         optgroup->m_on_change = [this](const t_config_option_key& opt_key, const boost::any& value) {
             DynamicPrintConfig& filament_config = *m_config;
 
             update_dirty();
             if (opt_key.substr(0, opt_key.find('#')) == "adaptive_pressure_advance_model")
-                m_config_manipulation.check_adaptive_pressure_advance_model(&filament_config, selected_variant_index());
+                m_config_manipulation.check_adaptive_pressure_advance_model(&filament_config, selected_value_index("adaptive_pressure_advance_model"));
 
             on_value_change(opt_key, value);
         };
@@ -5484,8 +5484,8 @@ void TabFilament::build()
         optgroup = page->new_optgroup(L("Volumetric speed limitation"), L"param_volumetric_speed");
         optgroup->append_single_option_line("filament_adaptive_volumetric_speed", "material_volumetric_speed_limitation#adaptive-volumetric-speed", 0);
         optgroup->append_single_option_line("filament_max_volumetric_speed", "material_volumetric_speed_limitation#max-volumetric-speed", 0);
-        setup_nozzle_value_lines(optgroup);
         optgroup->append_single_option_line("filament_max_external_volumetric_speed", "material_volumetric_speed_limitation#max-external-volumetric-speed", 0);
+        setup_nozzle_value_lines(optgroup);
 
         //line = { "", "" };
         //line.full_width = 1;
@@ -5720,8 +5720,14 @@ unsigned int TabFilament::selected_variant_index() const
     return m_variant_combo ? std::max(0, m_variant_combo->GetSelection()) : 0;
 }
 
-// Orca: the row of the filament's nozzle diameters, at which pressure advance and max volumetric speed have their own
-// values. Selecting one points the two fields at its values.
+int TabFilament::selected_value_index(const std::string &opt_key) const
+{
+    const auto [values, shown] = variant_values(opt_key);
+    return int(selected_variant_index()) * values + shown;
+}
+
+// Orca: the row of the filament's nozzle diameters, at which the settings with the nozzle diameter icon have their own
+// values. Selecting one points their fields at its values.
 void TabFilament::create_nozzle_switch()
 {
     m_nozzle_switch = new MultiSwitchButton(this);
@@ -5735,17 +5741,15 @@ void TabFilament::create_nozzle_switch()
         if (nozzle == m_selected_nozzle)
             return;
         m_selected_nozzle = nozzle;
-        switch_excluder(-1, false);
-        reload_config();
-        update_changed_ui();
+        switch_excluder();
     });
 
     ScalableButton *icon = nullptr;
     add_scaled_button(this, &icon, "nozzle_diameter");
     icon->SetToolTip(_L("Parameters with this icon can have their own value for each nozzle diameter."));
     auto *label = new Label(this, Label::Body_11, _L("Nozzle diameter"));
-    const wxString tooltip = _L("Pressure advance and max volumetric speed can have their own value for each nozzle diameter. "
-                                "A nozzle diameter that is not listed gets a value interpolated from the listed ones.");
+    const wxString tooltip = _L("The pressure advance settings and the volumetric speed limits can have their own values for each "
+                                "nozzle diameter. A nozzle diameter that is not listed gets its values from the listed ones around it.");
     label->SetToolTip(tooltip);
     m_nozzle_switch->SetToolTip(tooltip);
 
@@ -5852,12 +5856,13 @@ void TabFilament::update_custom_dirty(std::vector<std::string> &dirty_options, s
         DynamicPrintConfig fitted = reference->config;
         relayout_nozzle_values(fitted, diameters);
         for (const std::string &key : filament_nozzle_value_keys()) {
-            const auto *edited = m_config->option<ConfigOptionFloats>(key);
-            const auto *saved  = fitted.option<ConfigOptionFloats>(key);
+            const auto *edited = dynamic_cast<const ConfigOptionVectorBase *>(m_config->option(key));
+            const auto *saved  = dynamic_cast<const ConfigOptionVectorBase *>(fitted.option(key));
             if (edited == nullptr || saved == nullptr)
                 continue;
-            for (size_t i = 0; i < edited->size(); ++i)
-                if (i >= saved->size() || std::abs(edited->values[i] - saved->values[i]) > 1e-12)
+            const std::vector<std::string> edited_values = edited->vserialize(), saved_values = saved->vserialize();
+            for (size_t i = 0; i < edited_values.size(); ++i)
+                if (i >= saved_values.size() || edited_values[i] != saved_values[i])
                     options.push_back(key + "#" + std::to_string(i));
         }
     };
@@ -5970,8 +5975,7 @@ void TabFilament::toggle_options()
     {
         bool pa = m_config->opt_bool("enable_pressure_advance", variant_index);
         const wxString pressure_advance_reason = _L("Enable pressure advance to use this setting.");
-        const auto [pa_values, pa_shown] = variant_values("pressure_advance");
-        toggle_option("pressure_advance", pa, 256 + int(variant_index) * pa_values + pa_shown, pressure_advance_reason);
+        toggle_option("pressure_advance", pa, 256 + selected_value_index("pressure_advance"), pressure_advance_reason);
 
         //Orca: Enable the plates that should be visible when multi bed support is enabled or a BBL printer is selected; otherwise, enable only the plate visible for the selected bed type.
         DynamicConfig& proj_cfg               = m_preset_bundle->project_config;
@@ -6002,7 +6006,7 @@ void TabFilament::toggle_options()
         // If adaptive PA is not enabled, hide the adaptive PA model section
         toggle_option("adaptive_pressure_advance", pa, 0, pressure_advance_reason);
         toggle_option("adaptive_pressure_advance_overhangs", pa, 0, pressure_advance_reason);
-        bool has_adaptive_pa = m_config->opt_bool("adaptive_pressure_advance", variant_index);
+        bool has_adaptive_pa = m_config->opt_bool("adaptive_pressure_advance", selected_value_index("adaptive_pressure_advance"));
         const wxString adaptive_pressure_advance_reason = _L("Enable pressure advance and adaptive pressure advance to use this setting.");
         toggle_line("adaptive_pressure_advance_overhangs", has_adaptive_pa && pa, 0, adaptive_pressure_advance_reason);
         toggle_line("adaptive_pressure_advance_model", has_adaptive_pa && pa, 0, adaptive_pressure_advance_reason);

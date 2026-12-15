@@ -1313,7 +1313,7 @@ json variant_entries(const std::string& key, const DynamicPrintConfig& config, c
         variant_key = "print_extruder_variant";
     } else if (filament_options_with_variant.count(key) > 0) {
         variant_key = "filament_extruder_variant"; // a filament's variants carry no extruder
-        // Orca: pressure advance and max volumetric speed hold a value per variant and nozzle diameter.
+        // Orca: some settings hold a value per variant and nozzle diameter.
         if (is_filament_nozzle_value_key(key))
             stride = unsigned(nozzle_variant_count(config));
     } else if (printer_options_with_variant_1.count(key) > 0 || printer_options_with_variant_2.count(key) > 0) {

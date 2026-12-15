@@ -428,19 +428,19 @@ static void zero_pressure_advance_where_disabled(DynamicPrintConfig *filament_co
     auto adaptive_pa = filament_config->option<ConfigOptionBools>("adaptive_pressure_advance");
     if (!enable_pa || !pa || !adaptive_pa || pa->empty() || adaptive_pa->empty())
         return;
-    // All variant keys share the variant count; widen a short one rather than index past it. Pressure advance
-    // holds a value per variant and nozzle diameter.
+    // All variant keys share the variant count; widen a short one rather than index past it. Pressure advance and
+    // adaptive pressure advance hold a value per variant and nozzle diameter.
     const size_t nozzles = nozzle_variant_count(*filament_config);
     if (pa->size() < enable_pa->size() * nozzles)
         pa->resize(enable_pa->size() * nozzles);
-    if (adaptive_pa->size() < enable_pa->size())
-        adaptive_pa->resize(enable_pa->size());
+    if (adaptive_pa->size() < enable_pa->size() * nozzles)
+        adaptive_pa->resize(enable_pa->size() * nozzles);
     for (size_t variant = 0; variant < enable_pa->size(); ++variant) {
         if (enable_pa->get_at(variant))
             continue;
         enable_pa->values[variant]   = true;
         std::fill(pa->values.begin() + variant * nozzles, pa->values.begin() + (variant + 1) * nozzles, 0.0);
-        adaptive_pa->values[variant] = false;
+        std::fill(adaptive_pa->values.begin() + variant * nozzles, adaptive_pa->values.begin() + (variant + 1) * nozzles, false);
     }
 }
 

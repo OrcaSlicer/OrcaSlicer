@@ -2034,6 +2034,37 @@ TEST_CASE("A filament takes its pressure advance and max volumetric speed at the
     }
 }
 
+// Adaptive pressure advance, its model and the external speed limit are those of the nozzle's diameter too: on with
+// a model of its own at 0.4 mm and 0.8 mm, off at 0.6 mm.
+TEST_CASE("A filament takes its adaptive pressure advance and external speed limit at the nozzle diameter", "[MultiFilament]")
+{
+    auto [nozzle_diameter, pressure_advance, max_external_speed] = GENERATE(table<std::string, std::set<std::string>, std::string>({
+        { "0.4", { "0.03", "0.012" }, "6" },
+        { "0.6", { "0.015" },         "0" },
+        { "0.8", { "0.01", "0.056" }, "9" },
+    }));
+    DYNAMIC_SECTION(nozzle_diameter << " mm nozzle") {
+        DynamicPrintConfig config = multifilament_config(1, {
+            { "gcode_flavor",                            "klipper" },
+            { "nozzle_diameter",                         nozzle_diameter },
+            { "enable_pressure_advance",                 "1" },
+            { "filament_nozzle_variant",                 "0.4,0.6,0.8" },
+            { "pressure_advance",                        "0.03,0.015,0.01" },
+            { "adaptive_pressure_advance",               "1,0,1" },
+            { "filament_max_external_volumetric_speed",  "6,0,9" },
+            { "skirt_loops",                             0 },
+            { "brim_type",                               "no_brim" },
+            { "machine_start_gcode",                     "; start external limit {filament_max_external_volumetric_speed[initial_extruder]}" },
+        });
+        config.option<ConfigOptionStrings>("adaptive_pressure_advance_model")->values = {
+            constant_pressure_advance_model("0.012"), constant_pressure_advance_model("0.034"), constant_pressure_advance_model("0.056") };
+        const std::string gcode = slice({ cube(20) }, config);
+
+        CHECK(pressure_advance_values(gcode) == pressure_advance);
+        CHECK(gcode.find("; start external limit " + max_external_speed + "\n") != std::string::npos);
+    }
+}
+
 // On a printer with a 0.4 mm Standard nozzle and a 0.6 mm High Flow one, a filament takes the per-nozzle values
 // of the variant of the extruder it is mapped to, at that extruder's diameter.
 TEST_CASE("Each filament takes the pressure advance of its extruder variant at that extruder's nozzle diameter", "[MultiFilament]")

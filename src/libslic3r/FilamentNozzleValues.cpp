@@ -41,12 +41,56 @@ void insert_diameter(std::vector<double>& diameters, double diameter)
         diameters.insert(std::upper_bound(diameters.begin(), diameters.end(), diameter), diameter);
 }
 
-size_t variant_count(const DynamicPrintConfig& config, const ConfigOptionFloats& values, size_t per_variant)
+size_t nearest_diameter(const std::vector<double>& diameters, double nozzle_diameter)
 {
-    if (const auto* variants = config.option<ConfigOptionStrings>("filament_extruder_variant");
-        variants != nullptr && variants->size() * per_variant == values.size())
-        return variants->size();
-    return std::max<size_t>(1, values.size() / per_variant);
+    size_t nearest = 0;
+    for (size_t i = 1; i < diameters.size(); ++i)
+        if (std::abs(diameters[i] - nozzle_diameter) < std::abs(diameters[nearest] - nozzle_diameter) - diameter_epsilon)
+            nearest = i;
+    return nearest;
+}
+
+// A 0 turns a speed limit and the bridge pressure advance off, while a pressure advance of 0 is a value as any other.
+bool zero_turns_off(const std::string& setting) { return setting != "pressure_advance"; }
+
+ConfigOptionVectorBase* setting_values(DynamicPrintConfig& config, const std::string& setting)
+{
+    return static_cast<ConfigOptionVectorBase*>(config.option(setting));
+}
+
+const ConfigOptionVectorBase* setting_values(const DynamicPrintConfig& config, const std::string& setting)
+{
+    return static_cast<const ConfigOptionVectorBase*>(config.option(setting));
+}
+
+// The values each variant of one filament's config holds of a setting: one per diameter, or one for every nozzle.
+size_t values_per_variant(const DynamicPrintConfig& config, const ConfigOptionVectorBase& values, size_t diameter_count)
+{
+    const auto* variants = config.option<ConfigOptionStrings>("filament_extruder_variant");
+    return values.size() == (variants != nullptr && !variants->empty() ? variants->size() : 1) ? 1 : diameter_count;
+}
+
+void append_value(ConfigOptionVectorBase& to, const ConfigOptionVectorBase& from, size_t index)
+{
+    const size_t end = to.size();
+    to.resize(end + 1, &from);
+    to.set_at(&from, end, index);
+}
+
+// Appends a variant's value at a nozzle diameter, from its count values starting at offset. Numbers are interpolated,
+// and any other value is the one of the nearest diameter.
+void append_value_at(ConfigOptionVectorBase& to, const std::string& setting, const std::vector<double>& diameters,
+                     const ConfigOptionVectorBase& from, size_t offset, size_t count, double nozzle_diameter)
+{
+    const auto* numbers = dynamic_cast<const ConfigOptionFloats*>(&from);
+    if (count == 1 || numbers == nullptr) {
+        append_value(to, from, count == 1 ? offset : offset + nearest_diameter(diameters, nozzle_diameter));
+        return;
+    }
+    std::vector<double> values;
+    for (size_t i = 0; i < count; ++i)
+        values.push_back(numbers->get_at(offset + i));
+    static_cast<ConfigOptionFloats&>(to).values.push_back(nozzle_value_at(diameters, values, nozzle_diameter, zero_turns_off(setting)));
 }
 
 // Rewrites one filament's values from its diameters to new_diameters, each value as the variant gives it there.
@@ -54,23 +98,18 @@ size_t variant_count(const DynamicPrintConfig& config, const ConfigOptionFloats&
 void rewrite_diameters(DynamicPrintConfig& config, const std::vector<double>& new_diameters, double single_diameter)
 {
     const std::vector<double> diameters = nozzle_variant_diameters(config);
-    const size_t              old_count = std::max<size_t>(1, diameters.size());
+    const std::vector<double> targets   = new_diameters.empty() ? std::vector<double>{single_diameter} : new_diameters;
     for (const std::string& key : filament_nozzle_value_keys()) {
-        auto* opt = config.option<ConfigOptionFloats>(key);
+        ConfigOptionVectorBase* opt = setting_values(config, key);
         if (opt == nullptr || opt->empty())
             continue;
-        const size_t        variants = variant_count(config, *opt, old_count);
-        std::vector<double> values;
-        for (size_t variant = 0; variant < variants; ++variant) {
-            std::vector<double> chunk;
-            for (size_t i = 0; i < old_count; ++i)
-                chunk.push_back(opt->get_at(variant * old_count + i));
-            if (new_diameters.empty())
-                values.push_back(nozzle_value_at(diameters, chunk, single_diameter));
-            for (double diameter : new_diameters)
-                values.push_back(nozzle_value_at(diameters, chunk, diameter));
-        }
-        opt->values = std::move(values);
+        const ConfigOptionUniquePtr old(opt->clone());
+        const auto&                 old_values = static_cast<const ConfigOptionVectorBase&>(*old);
+        const size_t                count      = values_per_variant(config, old_values, std::max<size_t>(1, diameters.size()));
+        opt->clear();
+        for (size_t variant = 0; variant < std::max<size_t>(1, old_values.size() / count); ++variant)
+            for (double diameter : targets)
+                append_value_at(*opt, key, diameters, old_values, variant * count, count, diameter);
     }
     config.option<ConfigOptionFloats>(nozzle_variant_key, true)->values = new_diameters.empty() ? std::vector<double>{0.} : new_diameters;
 }
@@ -138,7 +177,13 @@ std::vector<int> variant_owners(const DynamicPrintConfig& config)
 
 const std::vector<std::string>& filament_nozzle_value_keys()
 {
-    static const std::vector<std::string> keys{"pressure_advance", "filament_max_volumetric_speed"};
+    static const std::vector<std::string> keys{"pressure_advance",
+                                               "adaptive_pressure_advance",
+                                               "adaptive_pressure_advance_model",
+                                               "adaptive_pressure_advance_overhangs",
+                                               "adaptive_pressure_advance_bridges",
+                                               "filament_max_volumetric_speed",
+                                               "filament_max_external_volumetric_speed"};
     return keys;
 }
 
@@ -150,7 +195,11 @@ bool is_filament_nozzle_value_key(const std::string& key)
 
 const std::vector<std::string>& filament_nozzle_layout_keys()
 {
-    static const std::vector<std::string> keys{nozzle_variant_key, "filament_extruder_variant", "pressure_advance", "filament_max_volumetric_speed"};
+    static const std::vector<std::string> keys = [] {
+        std::vector<std::string> layout{nozzle_variant_key, "filament_extruder_variant"};
+        layout.insert(layout.end(), filament_nozzle_value_keys().begin(), filament_nozzle_value_keys().end());
+        return layout;
+    }();
     return keys;
 }
 
@@ -165,28 +214,34 @@ size_t nozzle_variant_count(const DynamicPrintConfig& filament_config)
     return std::max<size_t>(1, nozzle_variant_diameters(filament_config).size());
 }
 
-double nozzle_value_at(const std::vector<double>& diameters, const std::vector<double>& values, double nozzle_diameter)
+double nozzle_value_at(const std::vector<double>& diameters, const std::vector<double>& values, double nozzle_diameter, bool zero_is_off)
 {
     if (values.empty())
         return 0.;
     if (values.size() == 1 || diameters.size() != values.size())
         return values.front();
-    for (size_t i = 0; i < diameters.size(); ++i)
-        if (same_diameter(diameters[i], nozzle_diameter))
-            return values[i];
-    return PchipInterpolatorHelper(diameters, values).interpolate(nozzle_diameter);
+    const size_t nearest = nearest_diameter(diameters, nozzle_diameter);
+    if (same_diameter(diameters[nearest], nozzle_diameter) || (zero_is_off && values[nearest] == 0.))
+        return values[nearest];
+    std::vector<double> point_diameters, point_values;
+    for (size_t i = 0; i < values.size(); ++i)
+        if (!zero_is_off || values[i] != 0.) {
+            point_diameters.push_back(diameters[i]);
+            point_values.push_back(values[i]);
+        }
+    return point_values.size() == 1 ? point_values.front() : PchipInterpolatorHelper(point_diameters, point_values).interpolate(nozzle_diameter);
 }
 
 void expand_nozzle_values(DynamicPrintConfig& filament_config, const std::string& setting, size_t variant_count)
 {
-    const size_t count = nozzle_variant_count(filament_config);
-    auto*        opt   = filament_config.option<ConfigOptionFloats>(setting);
+    const size_t            count = nozzle_variant_count(filament_config);
+    ConfigOptionVectorBase* opt   = setting_values(filament_config, setting);
     if (opt == nullptr || count == 1 || opt->size() != variant_count)
         return;
-    std::vector<double> values;
-    for (double value : opt->values)
-        values.insert(values.end(), count, value);
-    opt->values = std::move(values);
+    const ConfigOptionUniquePtr per_variant(opt->clone());
+    opt->clear();
+    for (size_t i = 0; i < variant_count * count; ++i)
+        append_value(*opt, static_cast<const ConfigOptionVectorBase&>(*per_variant), i / count);
 }
 
 double nozzle_value(const DynamicPrintConfig& filament_config, const std::string& setting, size_t variant, double nozzle_diameter)
@@ -195,15 +250,10 @@ double nozzle_value(const DynamicPrintConfig& filament_config, const std::string
     if (opt == nullptr || opt->empty())
         return 0.;
     const std::vector<double> diameters = nozzle_variant_diameters(filament_config);
-    const size_t              count     = std::max<size_t>(1, diameters.size());
-    // One value per variant for every nozzle.
-    if (const auto* variants = filament_config.option<ConfigOptionStrings>("filament_extruder_variant");
-        count > 1 && opt->size() == (variants != nullptr && !variants->empty() ? variants->size() : 1))
-        return opt->get_at(variant);
-    std::vector<double>       values;
-    for (size_t i = 0; i < count; ++i)
-        values.push_back(opt->get_at(variant * count + i));
-    return nozzle_value_at(diameters, values, nozzle_diameter);
+    const size_t              count     = values_per_variant(filament_config, *opt, std::max<size_t>(1, diameters.size()));
+    ConfigOptionFloats        value;
+    append_value_at(value, setting, diameters, *opt, variant * count, count, nozzle_diameter);
+    return value.values.front();
 }
 
 void inherit_nozzle_variant(DynamicPrintConfig& child_config, const DynamicPrintConfig& parent_config)
@@ -269,7 +319,7 @@ bool collapse_nozzle_values(DynamicPrintConfig& config, const std::vector<double
 
     bool collapsed = true;
     for (const std::string& key : filament_nozzle_value_keys()) {
-        auto* opt = config.option<ConfigOptionFloats>(key);
+        ConfigOptionVectorBase* opt = setting_values(config, key);
         if (opt == nullptr || opt->size() == entries)
             continue;
         if (opt->size() != expected) {
@@ -278,16 +328,15 @@ bool collapse_nozzle_values(DynamicPrintConfig& config, const std::vector<double
             collapsed = false;
             continue;
         }
-        std::vector<double> values;
-        size_t              offset = 0;
+        const ConfigOptionUniquePtr per_diameter(opt->clone());
+        size_t                      offset = 0;
+        opt->clear();
         for (size_t entry = 0; entry < entries; ++entry) {
             const size_t count = count_of(owners[entry]);
-            values.push_back(nozzle_value_at(lists[size_t(owners[entry] - 1)],
-                                             std::vector<double>(opt->values.begin() + offset, opt->values.begin() + offset + count),
-                                             entry_diameters[entry]));
+            append_value_at(*opt, key, lists[size_t(owners[entry] - 1)], static_cast<const ConfigOptionVectorBase&>(*per_diameter), offset, count,
+                            entry_diameters[entry]);
             offset += count;
         }
-        opt->values = std::move(values);
     }
     config.option<ConfigOptionFloats>(nozzle_variant_key)->values.assign(size_t(filament_count), 0.);
     if (auto* recorded = config.option<ConfigOptionStrings>(value_count_key)) {
@@ -349,19 +398,21 @@ std::vector<DynamicPrintConfig> split_nozzle_values(const DynamicPrintConfig& fu
             filaments[filament].set_key_value("filament_extruder_variant", new ConfigOptionStrings(filament_variants));
     }
     for (const std::string& key : filament_nozzle_value_keys()) {
-        const auto* opt = full_config.option<ConfigOptionFloats>(key);
-        if (opt == nullptr)
-            continue;
-        std::vector<std::vector<double>> values(project_count);
-        size_t                           offset = 0;
+        const ConfigOptionVectorBase* opt = setting_values(full_config, key);
+        // The filament (0-based) each value belongs to.
+        std::vector<size_t> value_owners;
         for (int owner : owners)
-            for (size_t i = 0; i < std::max<size_t>(1, lists[size_t(owner - 1)].size()); ++i, ++offset)
-                if (offset < opt->size())
-                    values[size_t(owner - 1)].push_back(opt->values[offset]);
-        if (offset != opt->size())
+            value_owners.insert(value_owners.end(), std::max<size_t>(1, lists[size_t(owner - 1)].size()), size_t(owner - 1));
+        if (opt == nullptr || opt->size() != value_owners.size())
             continue;
-        for (size_t filament = 0; filament < std::min(filament_count, project_count); ++filament)
-            filaments[filament].set_key_value(key, new ConfigOptionFloats(values[filament]));
+        for (size_t filament = 0; filament < std::min(filament_count, project_count); ++filament) {
+            auto* values = static_cast<ConfigOptionVectorBase*>(opt->clone());
+            values->clear();
+            for (size_t i = 0; i < value_owners.size(); ++i)
+                if (value_owners[i] == filament)
+                    append_value(*values, *opt, i);
+            filaments[filament].set_key_value(key, values);
+        }
     }
     return filaments;
 }
@@ -372,22 +423,23 @@ void join_nozzle_values(DynamicPrintConfig& full_config, const std::vector<Dynam
         return;
     const std::vector<int> owners = variant_owners(full_config);
     for (const std::string& key : filament_nozzle_value_keys()) {
-        auto* opt = full_config.option<ConfigOptionFloats>(key);
+        ConfigOptionVectorBase* opt = setting_values(full_config, key);
         if (opt == nullptr || opt->empty())
             continue;
-        std::vector<double> values;
+        const ConfigOptionUniquePtr collapsed(opt->clone());
+        opt->clear();
         for (size_t filament = 0; filament < filaments.size(); ++filament) {
             const size_t count    = nozzle_variant_count(filaments[filament]);
             const size_t variants = size_t(std::count(owners.begin(), owners.end(), int(filament) + 1));
-            if (const auto* own = filaments[filament].option<ConfigOptionFloats>(key); own != nullptr && own->size() == variants * count) {
-                values.insert(values.end(), own->values.begin(), own->values.end());
+            if (const ConfigOptionVectorBase* own = setting_values(filaments[filament], key); own != nullptr && !own->empty() && own->size() == variants * count) {
+                opt->append(own);
                 continue;
             }
             for (size_t entry = 0; entry < owners.size(); ++entry)
                 if (owners[entry] == int(filament) + 1)
-                    values.insert(values.end(), count, opt->get_at(entry));
+                    for (size_t i = 0; i < count; ++i)
+                        append_value(*opt, static_cast<const ConfigOptionVectorBase&>(*collapsed), entry);
         }
-        opt->values = std::move(values);
     }
     std::vector<const DynamicPrintConfig*> lists;
     for (const DynamicPrintConfig& filament : filaments)

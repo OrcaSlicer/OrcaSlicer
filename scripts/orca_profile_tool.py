@@ -259,7 +259,10 @@ def _variant_scheme():
 
 # The filament settings holding a value per extruder variant and nozzle diameter, variant
 # first (src/libslic3r/FilamentNozzleValues.cpp).
-FILAMENT_NOZZLE_VALUE_KEYS = frozenset({"pressure_advance", "filament_max_volumetric_speed"})
+FILAMENT_NOZZLE_VALUE_KEYS = frozenset({
+    "pressure_advance", "adaptive_pressure_advance", "adaptive_pressure_advance_model",
+    "adaptive_pressure_advance_overhangs", "adaptive_pressure_advance_bridges",
+    "filament_max_volumetric_speed", "filament_max_external_volumetric_speed"})
 
 
 def _variant_stride(ptype, key, stride, config):

@@ -334,11 +334,11 @@ Between a product's `@X` and `@X 0.N nozzle` tunes the keys that usually differ,
 `filament_flow_ratio`, `slow_down_layer_time`, `nozzle_temperature` and `pressure_advance` (switched on
 by `enable_pressure_advance`).
 
-Pressure advance and max volumetric speed can hold a value per nozzle diameter in one preset
-([Filament rule 8](extruder-variants.md#filament)). Tunes of one product for the nozzles of one printer
-model that differ only in those two keys are one preset listing every nozzle's printer, its retired
-names in `renamed_from`; per-nozzle presets remain where cooling, temperature or retraction also
-differ. Pressure advance goes in these settings, not in `filament_start_gcode` as an `M572`/`M900` table
+The pressure advance values, static and adaptive, and the two volumetric speed limits can hold a value per
+nozzle diameter in one preset ([Filament rule 8](extruder-variants.md#filament)). Tunes of one product for
+the nozzles of one printer model that differ only in those keys are one preset listing every nozzle's
+printer, its retired names in `renamed_from`; per-nozzle presets remain where cooling, temperature or
+retraction also differ. Pressure advance goes in these settings, not in `filament_start_gcode` as an `M572`/`M900` table
 keyed on `nozzle_diameter`: OrcaSlicer writes the command itself at every filament change, while a
 table in the G-code is hidden from the settings and from calibration.
 
