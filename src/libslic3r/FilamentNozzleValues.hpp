@@ -66,4 +66,10 @@ std::vector<double> variant_nozzle_diameters(const DynamicPrintConfig& config, c
 // collapse_nozzle_values() for a full print config, at the diameters of its own nozzle_diameter and filament_map.
 bool collapse_print_nozzle_values(DynamicPrintConfig& full_config, const std::unordered_map<int, std::vector<FilamentVariantUse>>* uses = nullptr);
 
+// The diameters and the values of the two settings of each filament of a full print config, and the reverse, which
+// gives the filaments of a collapsed config their values per diameter back. A filament with an empty config keeps its
+// collapsed values, and so does a setting without a value per variant and diameter, at every diameter.
+std::vector<DynamicPrintConfig> split_nozzle_values(const DynamicPrintConfig& full_config, size_t filament_count);
+void join_nozzle_values(DynamicPrintConfig& full_config, const std::vector<DynamicPrintConfig>& filaments);
+
 } // namespace Slic3r

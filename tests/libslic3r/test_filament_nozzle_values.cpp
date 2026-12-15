@@ -221,3 +221,35 @@ TEST_CASE("A value per variant applies at every nozzle diameter", "[FilamentNozz
     expand_nozzle_values(config, "pressure_advance", 2);
     check_values(values(config, "pressure_advance"), {0.025, 0.015, 0.035, 0.031});
 }
+
+TEST_CASE("Filaments of a collapsed project get their values per nozzle diameter back", "[FilamentNozzleValues]")
+{
+    // Filament 1 has two variants and two diameters, filament 2 one variant and no diameters.
+    DynamicPrintConfig project;
+    project.option<ConfigOptionStrings>("filament_extruder_variant", true)->values = {"Direct Drive Standard", "Direct Drive High Flow",
+                                                                                      "Direct Drive Standard"};
+    project.option<ConfigOptionInts>("filament_self_index", true)->values             = {1, 1, 2};
+    project.option<ConfigOptionFloats>("filament_nozzle_variant", true)->values       = {0.4, 0.6, 0.};
+    project.option<ConfigOptionStrings>("filament_dev_value_count", true)->values     = {"filament_nozzle_variant:2,1"};
+    project.option<ConfigOptionFloats>("pressure_advance", true)->values              = {0.02, 0.015, 0.03, 0.025, 0.05};
+    project.option<ConfigOptionFloats>("filament_max_volumetric_speed", true)->values = {12., 18., 24., 30., 7.};
+    const DynamicPrintConfig original = project;
+
+    std::vector<DynamicPrintConfig> filaments = split_nozzle_values(project, 2);
+    REQUIRE(filaments.size() == 2);
+    check_values(values(filaments[0], "pressure_advance"), {0.02, 0.015, 0.03, 0.025});
+    check_values(values(filaments[1], "filament_max_volumetric_speed"), {7.});
+
+    REQUIRE(collapse_nozzle_values(project, {0.6, 0.6, 0.4}));
+    join_nozzle_values(project, filaments);
+    CHECK(project == original);
+
+    // A filament without values of its own, as one replaced by a preset without diameters, keeps the collapsed ones.
+    REQUIRE(collapse_nozzle_values(project, {0.6, 0.6, 0.4}));
+    filaments[0] = filaments[1];
+    filaments[0].clear();
+    join_nozzle_values(project, filaments);
+    check_values(values(project, "pressure_advance"), {0.015, 0.025, 0.05});
+    check_values(values(project, "filament_nozzle_variant"), {0., 0.});
+    CHECK_FALSE(project.has("filament_dev_value_count"));
+}
