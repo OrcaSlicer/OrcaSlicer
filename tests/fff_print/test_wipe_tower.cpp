@@ -11,6 +11,7 @@
 #include <limits>
 #include "libslic3r/Model.hpp"
 #include "libslic3r/Layer.hpp"
+#include "libslic3r/Machine.hpp"
 #include "libslic3r/Print.hpp"
 #include <sstream>
 #include <string>
@@ -35,7 +36,6 @@
 #include "libslic3r/ModelArrange.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/Slicing.hpp"
-#include "libslic3r/Utils.hpp"
 
 #include "test_helpers.hpp"
 #include "test_utils.hpp"
@@ -153,8 +153,8 @@ TEST_CASE("The wipe tower placement clamp follows a non-rectangular bed outline"
 // outside the tower (e.g. GCodeProcessor's pre-heat injector) cannot create a false match.
 static std::string wipe_tower_regions(const std::string &gcode)
 {
-    const std::string &start_tag = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_Tower_Start);
-    const std::string &end_tag   = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_Tower_End);
+    const std::string &start_tag = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_Tower_Start, false);
+    const std::string &end_tag   = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_Tower_End, false);
     std::string regions;
     size_t pos = 0;
     while (true) {
@@ -232,7 +232,7 @@ static bool m400_only_where_needed(const std::string &gcode, bool sync_before_ch
 // wipe tower region ends right after it. Returns how many there are, or 0 if any of them is synced.
 static size_t unsynced_interface_cooldowns(const std::string &tower)
 {
-    const std::string next_region = ";" + GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_Tower_Start);
+    const std::string next_region = ";" + GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_Tower_Start, false);
     size_t cooldowns = 0;
     for (size_t pos = tower.find("\nM104 "); pos != std::string::npos; pos = tower.find("\nM104 ", pos + 1)) {
         const size_t eol = tower.find('\n', pos + 1);
@@ -262,19 +262,14 @@ TEST_CASE("Tower consumption is classified separately for each printer kind", "[
     const auto [is_bbl, tower_type] = GENERATE(table<bool, std::string>({
         { false, "type1" }, { false, "type2" }, { true, "type1" } }));
     CAPTURE(is_bbl, tower_type);
-    const bool previous_bbl = GCodeProcessor::s_IsBBLPrinter;
-    const ScopeGuard restore_bbl([previous_bbl] { GCodeProcessor::s_IsBBLPrinter = previous_bbl; });
 
     DynamicPrintConfig config = wipe_tower_toolchange_config("marlin");
     config.set_deserialize_strict({ { "wipe_tower_type", tower_type } });
     Print print;
-    print.is_BBL_printer() = is_bbl;
+    print.set_machine(Machine::from_bambu_flag(is_bbl));
     Model model;
     init_print({ cube(10) }, print, model, config);
     print.apply(model, config);
-
-    // Cover the initial non-BBL slice (the global defaults to true) and a change of printer kind.
-    GCodeProcessor::s_IsBBLPrinter = !is_bbl;
     print.process();
 
     GCodeProcessorResult result;
@@ -293,10 +288,10 @@ TEST_CASE("Tower consumption is classified separately for each printer kind", "[
 // The points of the first wipe after each prime tower region, in G-code coordinates.
 static std::vector<Vec2d> wipes_after_tower(const std::string &gcode)
 {
-    const std::string &tower_start = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_Tower_Start);
-    const std::string &tower_end   = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_Tower_End);
-    const std::string &wipe_start  = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_Start);
-    const std::string &wipe_end    = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_End);
+    const std::string &tower_start = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_Tower_Start, false);
+    const std::string &tower_end   = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_Tower_End, false);
+    const std::string &wipe_start  = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_Start, false);
+    const std::string &wipe_end    = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_End, false);
     std::vector<Vec2d> points;
     for (size_t pos = gcode.find(tower_end); pos != std::string::npos; pos = gcode.find(tower_end, pos + 1)) {
         const size_t start = gcode.find(wipe_start, pos);
@@ -414,8 +409,6 @@ TEST_CASE("The wipe tower's flow tags keep a decimal point in a comma-decimal lo
 {
     const bool is_bbl = GENERATE(false, true);
     CAPTURE(is_bbl);
-    const bool previous_bbl = GCodeProcessor::s_IsBBLPrinter;
-    const ScopeGuard restore_bbl([previous_bbl] { GCodeProcessor::s_IsBBLPrinter = previous_bbl; });
     // GCodeProcessor parses these values with the C locale: a comma makes it log an error and
     // ignore the tag, leaving the extrusion width and height it assumes to its own defaults.
     CommaNumericLocale comma;
@@ -425,7 +418,7 @@ TEST_CASE("The wipe tower's flow tags keep a decimal point in a comma-decimal lo
     DynamicPrintConfig config = wipe_tower_toolchange_config("klipper");
     config.set_deserialize_strict({ { "wipe_tower_type", "type1" } });
     Print print;
-    print.is_BBL_printer() = is_bbl;
+    print.set_machine(Machine::from_bambu_flag(is_bbl));
     Model model;
     init_print({ cube(10) }, print, model, config);
     print.apply(model, config);
@@ -894,11 +887,10 @@ static SparseRunResult slice_sparse_run(const DynamicPrintConfig &config)
     return r;
 }
 
-// How often the G-code declares `height` in the tag this printer's processor reads. The dialect is a
-// global the exporter sets from the printer, so this is only correct after a slice - the point below.
+// How often the G-code of a non-Bambu print declares `height` in its height tag.
 static size_t count_height_tags(const std::string &gcode, const char *height)
 {
-    const std::string tag = ";" + GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Height) + height + "\n";
+    const std::string tag = ";" + GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Height, false) + height + "\n";
     size_t n = 0;
     for (size_t p = gcode.find(tag); p != std::string::npos; p = gcode.find(tag, p + 1))
         ++n;
