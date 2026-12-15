@@ -570,6 +570,8 @@ int check_one_lane_swap_per_layer(const std::vector<std::vector<unsigned int>> &
 }
 
 const std::vector<FilamentBox> boxes_on_all_filaments{ { 1, 10. }, { 2, 8. }, { 3, 6. }, { 4, 4. }, { 5, 2. } };
+// All five filaments print on every layer.
+const std::vector<FilamentBox> boxes_of_one_height_on_all_filaments{ { 1, 4. }, { 2, 4. }, { 3, 4. }, { 4, 4. }, { 5, 4. } };
 
 // Slices the boxes again with each filament on the toolhead of the lane the advice gives it, and checks
 // that the print flushes and swaps lanes as the advice promised. lane_toolheads: the 1-based toolhead of
@@ -643,8 +645,7 @@ TEST_CASE("A toolhead fed by two lanes changes filament once a layer when all fi
 {
     Print print;
     Model model;
-    const std::string gcode = slice_boxes(print, model, lane_printer_config(two_lanes_on_toolhead_1),
-                                          { { 1, 4. }, { 2, 4. }, { 3, 4. }, { 4, 4. }, { 5, 4. } });
+    const std::string gcode = slice_boxes(print, model, lane_printer_config(two_lanes_on_toolhead_1), boxes_of_one_height_on_all_filaments);
 
     const std::vector<std::vector<unsigned int>> orders = layer_filament_orders(print);
     REQUIRE(filament_selections_per_layer(gcode) == selections_of(orders));
@@ -804,4 +805,157 @@ TEST_CASE("Printing by object with a lane toolhead map slices and gives no lane 
     CHECK(std::count(filaments.begin(), filaments.end(), 0) > 0);
     CHECK(std::count(filaments.begin(), filaments.end(), 1) > 0);
     CHECK_FALSE(print.lane_layout_advice());
+}
+
+namespace {
+
+// The lane printer with toolhead 1 fed by filaments 1 and 2, with cyclic tool change ordering.
+// cyclic_order: 1-based filament numbers, empty for ascending.
+DynamicPrintConfig cyclic_lane_printer_config(bool reduce_purge, const std::string &cyclic_order = "")
+{
+    DynamicPrintConfig config = lane_printer_config(two_lanes_on_toolhead_1);
+    config.set_deserialize_strict({ { "toolchange_ordering", "cyclic" },
+                                    { "toolchange_cyclic_order", cyclic_order },
+                                    { "toolchange_cyclic_reduce_purge", reduce_purge } });
+    return config;
+}
+
+// The 1-based toolheads a layer prints with, in order, once for each run of their filaments.
+std::vector<int> toolheads_in_order(const std::vector<unsigned int> &order, const std::vector<int> &toolhead_of)
+{
+    std::vector<int> toolheads;
+    for (const unsigned int filament : order)
+        if (toolheads.empty() || toolheads.back() != toolhead_of[filament])
+            toolheads.push_back(toolhead_of[filament]);
+    return toolheads;
+}
+
+// Checks that every layer after the first, which is ordered for bed adhesion, prints with the 1-based
+// toolheads in the expected order, and returns the number of those layers.
+int check_toolhead_order_per_layer(const std::vector<std::vector<unsigned int>> &orders, const std::vector<int> &toolhead_of,
+                                   const std::vector<int> &expected)
+{
+    for (size_t layer = 1; layer < orders.size(); ++layer) {
+        INFO("layer " << layer + 1);
+        CHECK(toolheads_in_order(orders[layer], toolhead_of) == expected);
+    }
+    return std::max(int(orders.size()) - 1, 0);
+}
+
+} // namespace
+
+TEST_CASE("Cyclic ordering with reduced purging prints the toolheads in a fixed order and changes the lane of a toolhead once a layer",
+          "[lane_toolhead_map]")
+{
+    Print print;
+    Model model;
+    const std::string gcode = slice_boxes(print, model, cyclic_lane_printer_config(true), boxes_of_one_height_on_all_filaments);
+
+    const std::vector<std::vector<unsigned int>> orders = layer_filament_orders(print);
+    REQUIRE(filament_selections_per_layer(gcode) == selections_of(orders));
+    // The lowest filaments of toolheads 1 to 4 are filaments 1, 3, 4 and 5.
+    CHECK(check_toolhead_order_per_layer(orders, two_lanes_on_toolhead_1_values, { 1, 2, 3, 4 }) > 5);
+    CHECK(check_one_lane_swap_per_layer(orders, two_lanes_on_toolhead_1_values, 1, 0, 1) > 5);
+
+    // Toolhead 1 starts each layer with the filament it ended the previous one on: filaments 1 and 2
+    // trade places from layer to layer.
+    const auto filament_1_first = [](const std::vector<unsigned int> &order) {
+        return std::find(order.begin(), order.end(), 0u) < std::find(order.begin(), order.end(), 1u);
+    };
+    for (size_t layer = 2; layer < orders.size(); ++layer) {
+        INFO("layer " << layer + 1);
+        CHECK(filament_1_first(orders[layer]) != filament_1_first(orders[layer - 1]));
+    }
+
+    // Only toolhead 1 has another lane, so only its first use flushes from an unknown filament. It swaps
+    // lanes once on the first layer, which prints both of its filaments, and once on each later layer.
+    const ReplayedChanges replayed = check_flush_lengths(filament_changes(gcode), two_lanes_on_toolhead_1_values);
+    CHECK(replayed.first_uses_with_another_lane == 1);
+    CHECK(replayed.lane_swaps == int(orders.size()));
+}
+
+TEST_CASE("Cyclic ordering without reduced purging prints the filaments in ascending order and changes the lane of a toolhead twice a layer",
+          "[lane_toolhead_map]")
+{
+    Print print;
+    Model model;
+    const std::string gcode = slice_boxes(print, model, cyclic_lane_printer_config(false), boxes_of_one_height_on_all_filaments);
+
+    const std::vector<std::vector<unsigned int>> orders = layer_filament_orders(print);
+    REQUIRE(orders.size() > 6);
+    REQUIRE(filament_selections_per_layer(gcode) == selections_of(orders));
+    const std::vector<unsigned int> ascending{ 0, 1, 2, 3, 4 };
+    for (size_t layer = 1; layer < orders.size(); ++layer) {
+        INFO("layer " << layer + 1);
+        CHECK(orders[layer] == ascending);
+    }
+
+    // From the third layer on toolhead 1 starts holding filament 2, the last of the layer before:
+    // 2 -> 1 -> 2 is two lane swaps.
+    const std::vector<int> swaps = lane_swaps_per_layer(orders, two_lanes_on_toolhead_1_values, 1);
+    for (size_t layer = 2; layer < orders.size(); ++layer) {
+        INFO("layer " << layer + 1);
+        CHECK(swaps[layer] == 2);
+    }
+}
+
+TEST_CASE("Cyclic ordering with reduced purging ranks the toolheads by the custom cyclic order", "[lane_toolhead_map]")
+{
+    Print print;
+    Model model;
+    const std::string gcode = slice_boxes(print, model, cyclic_lane_printer_config(true, "3,2,1,4,5"), boxes_of_one_height_on_all_filaments);
+
+    const std::vector<std::vector<unsigned int>> orders = layer_filament_orders(print);
+    REQUIRE(filament_selections_per_layer(gcode) == selections_of(orders));
+    // Filament 3 (toolhead 2) ranks first, then filament 2 (toolhead 1); filaments 4 and 5 (toolheads 3
+    // and 4) follow.
+    CHECK(check_toolhead_order_per_layer(orders, two_lanes_on_toolhead_1_values, { 2, 1, 3, 4 }) > 5);
+    CHECK(check_one_lane_swap_per_layer(orders, two_lanes_on_toolhead_1_values, 1, 0, 1) > 5);
+}
+
+TEST_CASE("Cyclic ordering with reduced purging keeps the toolhead order when a filament of a toolhead stops printing",
+          "[lane_toolhead_map]")
+{
+    Print print;
+    Model model;
+    // Filament 2 stops at 2 mm; toolhead 1 keeps printing filament 1 up to 4 mm.
+    const std::string gcode = slice_boxes(print, model, cyclic_lane_printer_config(true),
+                                          { { 1, 4. }, { 2, 2. }, { 3, 4. }, { 4, 4. }, { 5, 4. } });
+
+    const std::vector<std::vector<unsigned int>> orders = layer_filament_orders(print);
+    REQUIRE(filament_selections_per_layer(gcode) == selections_of(orders));
+    // Toolhead 1 ranks by filament 1 on every layer, with or without filament 2.
+    CHECK(check_toolhead_order_per_layer(orders, two_lanes_on_toolhead_1_values, { 1, 2, 3, 4 }) > 5);
+    CHECK(check_one_lane_swap_per_layer(orders, two_lanes_on_toolhead_1_values, 1, 0, 1) > 5);
+
+    // The first layer without filament 2 may change back from it to filament 1; the later ones keep
+    // filament 1.
+    const std::vector<int> swaps = lane_swaps_per_layer(orders, two_lanes_on_toolhead_1_values, 1);
+    int layers_without_filament_2 = 0;
+    for (size_t layer = 1; layer < orders.size(); ++layer) {
+        if (std::find(orders[layer].begin(), orders[layer].end(), 1u) != orders[layer].end())
+            continue;
+        if (++layers_without_filament_2 == 1)
+            continue;
+        INFO("layer " << layer + 1);
+        CHECK(swaps[layer] == 0);
+    }
+    CHECK(layers_without_filament_2 > 5);
+}
+
+TEST_CASE("The lane layout advice of a print with cyclic ordering and reduced purging flushes and swaps lanes as its G-code does",
+          "[lane_toolhead_map][lane_layout]")
+{
+    const DynamicPrintConfig config = cyclic_lane_printer_config(true);
+    Print print;
+    Model model;
+    const std::vector<FilamentChange> emitted = filament_changes(slice_boxes(print, model, config, boxes_on_all_filaments));
+
+    const std::optional<LaneLayoutAdvice> &advice = print.lane_layout_advice();
+    REQUIRE(advice);
+    // Each emitted length is rounded for the G-code.
+    CHECK_THAT(advice->current.flushed_length, Catch::Matchers::WithinAbs(flushed_length(emitted), 0.01 * double(emitted.size())));
+    CHECK(advice->current.lane_swaps == lane_swaps_of(filaments_of(emitted), two_lanes_on_toolhead_1_values));
+    // The advised layout is sliced with the same cyclic settings.
+    check_advised_layout_cost(*advice, config, two_lanes_on_toolhead_1_values, boxes_on_all_filaments);
 }

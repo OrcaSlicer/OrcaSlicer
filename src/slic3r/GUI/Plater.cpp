@@ -6586,6 +6586,8 @@ void Sidebar::update_lane_toolhead_map_from_printer()
     printer_config.set_key_value("lane_toolhead_map", new ConfigOptionString(wanted));
     printer_tab->load_config(printer_config);
     show_SEMM_buttons();
+    // Print settings shown only for a shared toolhead follow the new list.
+    wxGetApp().get_tab(Preset::TYPE_PRINT)->update();
 
     if (current.empty())
         p->plater->get_notification_manager()->push_notification(

@@ -2646,9 +2646,11 @@ void Tab::on_value_change(const std::string& opt_key, const boost::any& value)
     if (opt_key == "single_extruder_multi_material" || opt_key == "extruders_count" || opt_key == "lane_toolhead_map")
         update_wiping_button_visibility();
 
-    // The Flushing volumes button follows whether a toolhead is shared by several filament slots.
-    if (opt_key == "lane_toolhead_map")
+    // The Flushing volumes button and the print settings follow whether a toolhead is shared by several filament slots.
+    if (opt_key == "lane_toolhead_map") {
         wxGetApp().sidebar().show_SEMM_buttons();
+        wxGetApp().get_tab(Preset::TYPE_PRINT)->update();
+    }
 
 
     if (opt_key == "single_extruder_multi_material"  ){
@@ -3907,6 +3909,7 @@ void TabPrint::build()
         optgroup->append_single_option_line("toolchange_ordering", "multimaterial_settings_advanced#toolchange-ordering");
         optgroup->append_single_option_line("toolchange_cyclic_order", "multimaterial_settings_advanced#toolchange-order");
         optgroup->append_single_option_line("toolchange_cyclic_first_layer", "multimaterial_settings_advanced#toolchange-order");
+        optgroup->append_single_option_line("toolchange_cyclic_reduce_purge", "multimaterial_settings_advanced#toolchange-order");
         optgroup->append_single_option_line("interface_shells", "multimaterial_settings_advanced#interface-shells");
         optgroup->append_single_option_line("mmu_segmented_region_interlocking_depth", "multimaterial_settings_advanced#interlocking-depth-of-segmented-region");
         optgroup->append_single_option_line("interlocking_beam_width", "multimaterial_settings_advanced#interlocking-beam-width");

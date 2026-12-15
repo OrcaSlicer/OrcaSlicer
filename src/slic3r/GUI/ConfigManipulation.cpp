@@ -1276,6 +1276,10 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, in
     const wxString cyclic_order_reason = _L("Select Cyclic tool change ordering to use this setting.");
     toggle_line("toolchange_cyclic_order", use_cyclic_ordering, -1, cyclic_order_reason);
     toggle_line("toolchange_cyclic_first_layer", use_cyclic_ordering, -1, cyclic_order_reason);
+    const std::vector<int> lane_toolheads = active_lane_toolhead_map(preset_bundle->printers.get_edited_preset().config);
+    const bool has_shared_toolhead = std::set<int>(lane_toolheads.begin(), lane_toolheads.end()).size() < lane_toolheads.size();
+    toggle_line("toolchange_cyclic_reduce_purge", use_cyclic_ordering && has_shared_toolhead, -1,
+                _L("Select Cyclic tool change ordering on a printer with a toolhead fed by several lanes to use this setting."));
 
     toggle_line("prime_volume",have_prime_tower && (!purge_in_primetower || !bSEMM), -1, _L("Enable the prime tower and either disable purging in the prime tower or disable single extruder multimaterial mode."));
     // Orca: the Type 1 tower takes the prime volume of each filament instead.
