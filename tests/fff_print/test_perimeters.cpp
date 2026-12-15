@@ -20,10 +20,12 @@
 #include "libslic3r/libslic3r.h"
 #include "libslic3r/BoundingBox.hpp"
 #include "libslic3r/ClipperUtils.hpp"
+#include "libslic3r/Config.hpp"
 #include "libslic3r/ExPolygon.hpp"
 #include "libslic3r/Point.hpp"
 #include "libslic3r/Polygon.hpp"
 #include "libslic3r/Polyline.hpp"
+#include "libslic3r/Surface.hpp"
 #include <limits>
 #include <string>
 #include <utility>
@@ -130,6 +132,68 @@ double max_difference(const std::vector<double> &a, const std::vector<double> &b
 }
 
 } // namespace
+
+// Overhang walls print at the bridge and overhang speeds, so regions that differ in them can't share their walls.
+TEST_CASE("Regions with different overhang wall speeds get walls of their own", "[Perimeters]")
+{
+    const std::string option = GENERATE(as<std::string>{}, "bridge_speed", "bridge_volumetric_flow", "enable_overhang_speed",
+                                        "overhang_2_4_speed", "slowdown_for_curled_perimeters");
+    CAPTURE(option);
+    Print print;
+    Model model;
+    init_print({ cube(20) }, print, model);
+    const PrintRegionConfig &config = print.objects().front()->printing_region(0).config();
+    PrintRegionConfig changed = config;
+    if (option == "bridge_speed")
+        for (double &value : changed.bridge_speed.values)
+            value += 10.;
+    else if (option == "bridge_volumetric_flow")
+        for (FloatOrPercent &value : changed.bridge_volumetric_flow.values)
+            value.value += 10.;
+    else if (option == "enable_overhang_speed")
+        for (unsigned char &value : changed.enable_overhang_speed.values)
+            value = ! value;
+    else if (option == "overhang_2_4_speed")
+        for (FloatOrPercent &value : changed.overhang_2_4_speed.values)
+            value.value += 10.;
+    else
+        for (unsigned char &value : changed.slowdown_for_curled_perimeters.values)
+            value = ! value;
+    CHECK(Layer::is_perimeter_compatible(print, PrintRegion(config), PrintRegion(config)));
+    CHECK_FALSE(Layer::is_perimeter_compatible(print, PrintRegion(config), PrintRegion(changed)));
+}
+
+// The area every layer of the object keeps clear of the walls for gap fill and concentric infill.
+static double no_overlap_fill_area(const Print &print)
+{
+    double sum = 0.;
+    for (const Layer *layer : print.objects().front()->layers())
+        for (const LayerRegion *region : layer->regions())
+            sum += area(region->fill_no_overlap_expolygons);
+    return sum;
+}
+
+TEST_CASE("Generating the walls again leaves the no-overlap fill area of a fresh slice", "[Perimeters][Regression]")
+{
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({ { "wall_loops", 2 }, { "gcode_comments", 1 } });
+    Print print;
+    Model model;
+    init_print({ cube(20) }, print, model, config);
+    print.process();
+
+    // Only the walls are generated again.
+    config.set_deserialize_strict({ { "wall_loops", 3 } });
+    print.apply(model, config);
+    print.process();
+
+    Print fresh;
+    Model fresh_model;
+    init_print({ cube(20) }, fresh, fresh_model, config);
+    fresh.process();
+    REQUIRE(no_overlap_fill_area(fresh) > 0.);
+    CHECK_THAT(no_overlap_fill_area(print), Catch::Matchers::WithinRel(no_overlap_fill_area(fresh), 1e-6));
+}
 
 // The expansion only retypes area as top solid infill, so it can do nothing where there is no top
 // fill to begin with: zero top shell layers retypes the top surfaces as internal, and a top surface
@@ -362,7 +426,311 @@ double inner_wall_length_inside(const Layer &layer, const ExPolygons &area)
     return unscale<double>(len);
 }
 
+// One object made of the given parts, sliced.
+Print &object_of_parts(Print &print, Model &model, const DynamicPrintConfig &config, std::vector<TriangleMesh> parts)
+{
+    ModelObject *object = model.add_object();
+    object->name = "parts.stl";
+    for (TriangleMesh &part : parts)
+        object->add_volume(std::move(part), ModelVolumeType::MODEL_PART, false);
+    object->add_instance();
+    object->ensure_on_bed();
+
+    print.auto_assign_extruders(object);
+    print.apply(model, config);
+    print.validate();
+    print.set_status_silent();
+    print.process();
+    return print;
+}
+
+// A 40x20x5 block carrying a 40x40 plate, which overhangs the block by a 20mm shelf on one side. The first
+// layer of the plate has a bottom surface over the shelf and none over the block.
+Print &block_with_shelf(Print &print, Model &model, const DynamicPrintConfig &config, double plate_height = 3.)
+{
+    TriangleMesh plate = make_cube(40., 40., plate_height);
+    plate.translate(0.f, 0.f, 5.f);
+    return object_of_parts(print, model, config, { make_cube(40., 20., 5.), std::move(plate) });
+}
+
+// A 40x40x3 plate on a 10x10x5 post under its middle. The first layer of the plate is a bridge around the post.
+Print &plate_on_post(Print &print, Model &model, const DynamicPrintConfig &config)
+{
+    TriangleMesh post = make_cube(10., 10., 5.);
+    post.translate(15.f, 15.f, 0.f);
+    TriangleMesh plate = make_cube(40., 40., 3.);
+    plate.translate(0.f, 0.f, 5.f);
+    return object_of_parts(print, model, config, { std::move(post), std::move(plate) });
+}
+
+// The first layer of the plate.
+const double shelf_z = 5.2;
+
+// A frustum from radius 20 down to 10 over a height of 10, upside down: it widens at 45 degrees.
+TriangleMesh widening_frustum()
+{
+    TriangleMesh mesh(its_make_frustum(20., 10.));
+    mesh.mirror_z();
+    return mesh;
+}
+
+// Length of the bridge infill inside the given area on a layer.
+double bridge_fill_inside(const Layer &layer, const ExPolygons &area)
+{
+    double len = 0.;
+    for (const LayerRegion *region : layer.regions())
+        for (const ExtrusionEntity *entity : region->fills.flatten().entities)
+            if (is_bridge(entity->role()))
+                len += total_length(intersection_pl(entity->as_polylines(), area));
+    return unscale<double>(len);
+}
+
+// The bottom surface of a layer, less 1mm along the layer below, where the walls running on over it may reach.
+ExPolygons bottom_surface_core(const Layer &layer)
+{
+    return diff_ex(layer.lslices, offset(layer.lower_layer->lslices, scaled<float>(1.)));
+}
+
+// Length of the inner walls, overhanging ones included, inside the given area on a layer.
+double inner_walls_inside(const Layer &layer, const ExPolygons &area)
+{
+    double len = 0.;
+    for (const LayerRegion *region : layer.regions())
+        for (const ExtrusionEntity *entity : region->perimeters.flatten().entities)
+            if (is_inner_wall(*entity))
+                len += total_length(intersection_pl(entity->as_polylines(), area));
+    return unscale<double>(len);
+}
+
 } // namespace
+
+// The plate's inner walls over the shelf go, cut there by Arachne and dropped whole by classic, and the bottom
+// fill takes their place. The block below and the plate's layers above have no bottom surface, so they keep their
+// walls, and the first layer is left to only_one_wall_first_layer.
+TEST_CASE("Only one wall on bottom surfaces drops the inner walls over a bottom surface", "[Perimeters]")
+{
+    const char *wall_generator = GENERATE("classic", "arachne");
+    CAPTURE(wall_generator);
+
+    struct Result {
+        double       inner_walls_over_shelf;
+        SliceLengths lengths;
+    };
+    auto slice = [wall_generator](bool only_one_wall_bottom) {
+        DynamicPrintConfig config = base_config(wall_generator);
+        config.set_deserialize_strict({ { "only_one_wall_bottom", only_one_wall_bottom } });
+        Print print;
+        Model model;
+        block_with_shelf(print, model, config);
+        const Layer *shelf = layer_at(print, shelf_z);
+        REQUIRE(shelf != nullptr);
+        REQUIRE(shelf->lower_layer != nullptr);
+        return Result{ inner_walls_inside(*shelf, bottom_surface_core(*shelf)), slice_lengths(print) };
+    };
+    const Result plain    = slice(false);
+    const Result one_wall = slice(true);
+
+    // 3 walls: the 2 inner ones run along 3 sides of the shelf.
+    REQUIRE(plain.inner_walls_over_shelf > 100.);
+    CHECK_THAT(one_wall.inner_walls_over_shelf, Catch::Matchers::WithinAbs(0., 0.1));
+
+    // Layers at initial_layer_print_height + k * layer_height.
+    const size_t shelf_layer = size_t(std::lround((shelf_z - first_layer_z) / 0.2));
+    REQUIRE(plain.lengths.fills.size() == one_wall.lengths.fills.size());
+    REQUIRE(shelf_layer + 1 < plain.lengths.fills.size());
+    CHECK(one_wall.lengths.fills[shelf_layer] > plain.lengths.fills[shelf_layer]);
+    for (size_t i = 0; i < plain.lengths.perimeters.size(); ++ i)
+        if (i != shelf_layer) {
+            CAPTURE(i);
+            CHECK_THAT(one_wall.lengths.perimeters[i], Catch::Matchers::WithinAbs(plain.lengths.perimeters[i], 1.0));
+        }
+}
+
+// Zero bottom shell layers retype the bottom surfaces as internal, so the option has nothing to act on.
+TEST_CASE("Only one wall on bottom surfaces needs a bottom shell", "[Perimeters]")
+{
+    const char *wall_generator = GENERATE("classic", "arachne");
+    CAPTURE(wall_generator);
+
+    auto shelf_perimeters_for = [wall_generator](bool only_one_wall_bottom) {
+        DynamicPrintConfig config = base_config(wall_generator);
+        config.set_deserialize_strict({
+            { "only_one_wall_bottom", only_one_wall_bottom },
+            { "bottom_shell_layers",  0 },
+        });
+        Print print;
+        Model model;
+        block_with_shelf(print, model, config);
+        return perimeter_length_at(print, shelf_z);
+    };
+
+    const double plain = shelf_perimeters_for(false);
+    REQUIRE(plain > 0.);
+    CHECK_THAT(shelf_perimeters_for(true), Catch::Matchers::WithinAbs(plain, 1.0));
+}
+
+// Each layer of an overhanging slope has a bottom surface, a strip as wide as the slope steps out per layer: 0.2mm
+// for a 45 degree slope at 0.2mm layers, narrower than the one wall threshold, so the slope keeps its walls.
+TEST_CASE("Only one wall on bottom surfaces leaves the walls of an overhanging slope", "[Perimeters]")
+{
+    const char *wall_generator = GENERATE("classic", "arachne");
+    CAPTURE(wall_generator);
+
+    auto lengths_for = [wall_generator](bool only_one_wall_bottom) {
+        DynamicPrintConfig config = base_config(wall_generator);
+        config.set_deserialize_strict({
+            { "only_one_wall_bottom",  only_one_wall_bottom },
+            { "min_width_top_surface", "300%" },
+        });
+        Print print;
+        init_and_process_print({ widening_frustum() }, print, config);
+        REQUIRE_FALSE(print.objects().empty());
+        return slice_lengths(print);
+    };
+
+    const SliceLengths plain    = lengths_for(false);
+    const SliceLengths one_wall = lengths_for(true);
+    REQUIRE(plain.perimeters.size() == one_wall.perimeters.size());
+    CHECK_THAT(max_difference(plain.perimeters, one_wall.perimeters), Catch::Matchers::WithinAbs(0., 1.0));
+}
+
+namespace {
+
+// A 30x20x2 roof bridging from a 10x20x5 block to a wall `wall` wide at the other end.
+Print &roof_on_block_and_wall(Print &print, Model &model, const DynamicPrintConfig &config, double wall)
+{
+    TriangleMesh support = make_cube(wall, 20., 5.);
+    support.translate(float(30. - wall), 0.f, 0.f);
+    TriangleMesh roof = make_cube(30., 20., 2.);
+    roof.translate(0.f, 0.f, 5.f);
+    return object_of_parts(print, model, config, { make_cube(10., 20., 5.), std::move(support), std::move(roof) });
+}
+
+// Area of `area` on a layer, less a hairline along its edge, that no extrusion covers, in mm^2.
+double uncovered_area(const Layer &layer, const ExPolygons &area)
+{
+    Polygons covered;
+    for (const LayerRegion *region : layer.regions())
+        for (const ExtrusionEntityCollection *coll : { &region->perimeters, &region->fills, &region->thin_fills })
+            for (const ExtrusionEntity *entity : coll->flatten().entities)
+                append(covered, entity->polygons_covered_by_width());
+    double uncovered = 0.;
+    for (const ExPolygon &gap : opening_ex(diff_ex(offset_ex(area, -scaled<float>(0.05)), union_(covered)), scaled<float>(0.05)))
+        uncovered += gap.area();
+    return uncovered * SCALING_FACTOR * SCALING_FACTOR;
+}
+
+} // namespace
+
+// The walls cut over the roof's bridge can reach past it onto the 1.5mm wall carrying it, and the fill has to take all
+// they leave: no part of the wall's top is left without an extrusion.
+TEST_CASE("Only one wall on bottom surfaces leaves no gap where it cuts the walls", "[Perimeters]")
+{
+    const char *wall_generator = GENERATE("classic", "arachne");
+    CAPTURE(wall_generator);
+
+    DynamicPrintConfig config = base_config(wall_generator);
+    config.set_deserialize_strict({ { "only_one_wall_bottom", true } });
+    Print print;
+    Model model;
+    roof_on_block_and_wall(print, model, config, 1.5);
+    const Layer *roof = layer_at(print, shelf_z);
+    REQUIRE(roof != nullptr);
+    REQUIRE(roof->lower_layer != nullptr);
+    ExPolygons thin_wall;
+    for (const ExPolygon &support : roof->lower_layer->lslices)
+        if (support.area() < scaled<double>(2.) * scaled<double>(30.))
+            thin_wall.emplace_back(support);
+    REQUIRE(thin_wall.size() == 1);
+    CHECK_THAT(uncovered_area(*roof, thin_wall), Catch::Matchers::WithinAbs(0., 0.5));
+}
+
+// The bridge around the post has a hole over it, which only an inward expansion fills; the edge of the shelf's bridge
+// runs along the block, and only an outward expansion pushes it over the block. Without the expansion neither bridge
+// reaches more than its anchor into the part below.
+TEST_CASE("Bottom surface expansion grows a bridge over the part below it in the chosen direction", "[Perimeters]")
+{
+    const std::string direction = GENERATE(as<std::string>{}, "inward_and_outward", "inward", "outward");
+    CAPTURE(direction);
+
+    // Bridge infill on the first layer of the plate, more than 3mm inside the part below it.
+    auto bridge_over_part_below = [](const Print &print) {
+        const Layer *layer = layer_at(print, shelf_z);
+        REQUIRE(layer != nullptr);
+        REQUIRE(layer->lower_layer != nullptr);
+        return bridge_fill_inside(*layer, offset_ex(layer->lower_layer->lslices, -scaled<float>(3.)));
+    };
+    auto config_for = [&direction](double expansion) {
+        DynamicPrintConfig config = base_config("arachne");
+        config.set_deserialize_strict({
+            { "bottom_surface_expansion",           expansion },
+            { "bottom_surface_expansion_direction", direction },
+        });
+        return config;
+    };
+    auto over_post = [&](double expansion) {
+        Print print;
+        Model model;
+        plate_on_post(print, model, config_for(expansion));
+        return bridge_over_part_below(print);
+    };
+    auto over_block = [&](double expansion) {
+        Print print;
+        Model model;
+        block_with_shelf(print, model, config_for(expansion));
+        return bridge_over_part_below(print);
+    };
+
+    CHECK_THAT(over_post(0.), Catch::Matchers::WithinAbs(0., 0.5));
+    CHECK_THAT(over_block(0.), Catch::Matchers::WithinAbs(0., 0.5));
+    if (direction == "outward")
+        CHECK_THAT(over_post(6.), Catch::Matchers::WithinAbs(0., 0.5));
+    else
+        CHECK(over_post(6.) > 10.);
+    if (direction == "inward")
+        CHECK_THAT(over_block(6.), Catch::Matchers::WithinAbs(0., 0.5));
+    else
+        CHECK(over_block(6.) > 10.);
+}
+
+// A one-layer plate on a block is a bridge over the shelf and a top surface over the block, with nothing else on that
+// layer for the bridge to grow into: the top surface is never claimed.
+TEST_CASE("Bottom surface expansion never claims a top surface", "[Perimeters]")
+{
+    auto fills_for = [](double expansion) {
+        DynamicPrintConfig config = base_config("arachne");
+        config.set_deserialize_strict({ { "bottom_surface_expansion", expansion } });
+        Print print;
+        Model model;
+        block_with_shelf(print, model, config, 0.2);
+        return slice_lengths(print).fills;
+    };
+
+    const std::vector<double> plain    = fills_for(0.);
+    const std::vector<double> expanded = fills_for(6.);
+    REQUIRE_FALSE(plain.empty());
+    CHECK_THAT(max_difference(plain, expanded), Catch::Matchers::WithinAbs(0., 1.0));
+}
+
+// The bottom surface each layer of a 45 degree slope steps out by is a 0.2mm strip, narrower than two infill lines,
+// so the expansion leaves it alone.
+TEST_CASE("Bottom surface expansion leaves the steps of an overhanging slope alone", "[Perimeters]")
+{
+    auto lengths_for = [](double expansion) {
+        DynamicPrintConfig config = base_config("arachne");
+        config.set_deserialize_strict({ { "bottom_surface_expansion", expansion } });
+        Print print;
+        init_and_process_print({ widening_frustum() }, print, config);
+        REQUIRE_FALSE(print.objects().empty());
+        return slice_lengths(print);
+    };
+
+    const SliceLengths plain    = lengths_for(0.);
+    const SliceLengths expanded = lengths_for(6.);
+    REQUIRE(plain.fills.size() == expanded.fills.size());
+    CHECK_THAT(max_difference(plain.fills, expanded.fills), Catch::Matchers::WithinAbs(0., 1.0));
+    CHECK_THAT(max_difference(plain.perimeters, expanded.perimeters), Catch::Matchers::WithinAbs(0., 1.0));
+}
 
 // A wall runs over the top surface wherever any part of it is over that surface, which a per-vertex test does
 // not see when the wall crosses the top between two vertices that both sit over the geometry that keeps
@@ -435,6 +803,108 @@ TEST_CASE("Only one wall on top surfaces keeps the top fill off the inner wall b
     REQUIRE(ledge != nullptr);
     REQUIRE(top_fill_length(*ledge) > 0.);
     CHECK(inner_wall_over_top_fill(*ledge) < 1.0);
+}
+
+namespace {
+
+// A 40x20x5 base carrying 1mm tall blocks of the given outlines.
+Print &base_with_blocks(Print &print, Model &model, const DynamicPrintConfig &config, const std::vector<BoundingBoxf> &blocks)
+{
+    std::vector<TriangleMesh> parts{ make_cube(40., 20., 5.) };
+    for (const BoundingBoxf &block : blocks) {
+        // Sunk 1mm into the base.
+        parts.emplace_back(make_cube(block.size().x(), block.size().y(), 2.));
+        parts.back().translate(float(block.min.x()), float(block.min.y()), 4.f);
+    }
+    return object_of_parts(print, model, config, std::move(parts));
+}
+
+// Inner walls rerouted round the features on the top surface, the fill on both sides of one 0.25mm apart.
+DynamicPrintConfig rerouted_walls_config(const char *wall_generator)
+{
+    DynamicPrintConfig config = base_config(wall_generator);
+    config.set_deserialize_strict({
+        { "only_one_wall_top",                true },
+        { "min_width_top_surface",            "300%" },
+        { "wall_loops",                       2 },
+        { "outer_wall_line_width",            0.42 },
+        { "inner_wall_line_width",            0.45 },
+        { "top_surface_line_width",           0.42 },
+        { "internal_solid_infill_line_width", 0.42 },
+        { "infill_wall_overlap",              "25%" },
+        { "top_bottom_infill_wall_overlap",   "25%" },
+    });
+    return config;
+}
+
+} // namespace
+
+// The threshold takes the gap between two strokes of a letter, narrower than twice 1.35mm, for a part of the letter.
+// The strokes are too narrow for inner walls, so the top fill runs on under the letter.
+TEST_CASE("Only one wall on top surfaces leaves no inner walls round lettering", "[Perimeters]")
+{
+    const char *wall_generator = GENERATE("classic", "arachne");
+    CAPTURE(wall_generator);
+
+    Print print;
+    Model model;
+    base_with_blocks(print, model, rerouted_walls_config(wall_generator),
+                     { { { 15., 5. }, { 15.8, 15. } }, { { 17.3, 5. }, { 18.1, 15. } }, { { 15., 5. }, { 18.1, 5.8 } } });
+
+    const Layer *top = layer_at(print, ledge_z);
+    REQUIRE(top != nullptr);
+    REQUIRE(top_fill_length(*top) > 0.);
+    REQUIRE(inner_wall_length(*top->lower_layer) > 0.);
+    CHECK(inner_wall_length(*top) < 1.0);
+}
+
+// Blocks wide enough for inner walls share the ones rerouted round them, which cross the gap between the blocks with
+// the top fill on both sides.
+TEST_CASE("Only one wall on top surfaces keeps the top fill off an inner wall with fill on both sides", "[Perimeters]")
+{
+    Print print;
+    Model model;
+    base_with_blocks(print, model, rerouted_walls_config("classic"),
+                     { { { 10., 5. }, { 18., 15. } }, { { 20., 5. }, { 28., 15. } } });
+
+    const Layer *top = layer_at(print, ledge_z);
+    REQUIRE(top != nullptr);
+    REQUIRE(top_fill_length(*top) > 0.);
+    REQUIRE(inner_wall_length(*top) > 0.);
+    CHECK(inner_wall_over_top_fill(*top) < 1.0);
+}
+
+// The numbers of the Orca Tolerance Test leave slivers of sparse infill under them that the top surface's gap closing
+// covers but its expansion never reaches. They were printed as solid infill inside the top surface, and the concentric
+// top fill circled them.
+TEST_CASE("Only one wall on top surfaces leaves no other fill inside the top surface", "[Perimeters]")
+{
+    const double top_surface_expansion = GENERATE(0., 0.2);
+    CAPTURE(top_surface_expansion);
+
+    DynamicPrintConfig config = rerouted_walls_config("classic");
+    config.set_deserialize_strict({
+        { "top_surface_expansion",           top_surface_expansion },
+        { "top_shell_layers",                5 },
+        { "ensure_vertical_shell_thickness", "ensure_all" },
+        { "minimum_sparse_infill_area",      15 },
+        { "sparse_infill_line_width",        0.45 },
+        { "infill_wall_overlap",             "15%" },
+    });
+    Model handy_model = Model::read_from_file(std::string(PROFILES_DIR) + "/../handy_models/OrcaToleranceTest.drc");
+    REQUIRE(! handy_model.objects.empty());
+    Print print;
+    Model model;
+    object_of_parts(print, model, config, { handy_model.objects.front()->volumes.front()->mesh() });
+
+    for (const Layer *layer : print.objects().front()->layers())
+        for (const LayerRegion *region : layer->regions()) {
+            ExPolygons top, other;
+            for (const Surface &surface : region->fill_surfaces.surfaces)
+                (surface.surface_type == stTop ? top : other).emplace_back(surface.expolygon);
+            CAPTURE(layer->print_z);
+            CHECK(area(intersection_ex(top, other)) * sqr(SCALING_FACTOR) < 0.0001);
+        }
 }
 
 namespace {
@@ -1726,4 +2196,65 @@ TEST_CASE("Changing the brim updates the wall order of the first layer", "[Perim
     // The change does turn the first layer around.
     REQUIRE(before != fresh);
     CHECK(after == fresh);
+}
+
+namespace {
+
+// A spike tapering from a 2.0 x 2.1 mm foot to a 0.6 x 0.63 mm tip over 12 mm. Its layers are near-square
+// rectangles, which Arachne prints as a single centre bead once they are narrower than about 1.7 line widths.
+TriangleMesh near_square_spike()
+{
+    const float height = 12.f, foot = 2.f, tip = 0.6f, stretch = 1.05f;
+    const float inset  = (foot - tip) / 2.f;
+    indexed_triangle_set its;
+    its.vertices = {
+        { 0.f, 0.f, 0.f }, { foot * stretch, 0.f, 0.f }, { foot * stretch, foot, 0.f }, { 0.f, foot, 0.f },
+        { inset * stretch, inset, height }, { (inset + tip) * stretch, inset, height },
+        { (inset + tip) * stretch, inset + tip, height }, { inset * stretch, inset + tip, height },
+    };
+    its.indices = { { 0, 2, 1 }, { 0, 3, 2 }, { 4, 5, 6 }, { 4, 6, 7 } };
+    for (int i = 0; i < 4; ++i) {
+        const int next = (i + 1) % 4;
+        its.indices.emplace_back(i, next, next + 4);
+        its.indices.emplace_back(i, next + 4, i + 4);
+    }
+    return TriangleMesh(std::move(its));
+}
+
+} // namespace
+
+TEST_CASE("A tapering near-square spike has walls on every layer", "[Perimeters][Regression]")
+{
+    const char *wall_generator = GENERATE("classic", "arachne");
+    CAPTURE(wall_generator);
+
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({
+        { "wall_generator",             wall_generator },
+        { "nozzle_diameter",            "0.6" },
+        { "line_width",                 0.62 },
+        { "outer_wall_line_width",      0.62 },
+        { "inner_wall_line_width",      0.62 },
+        { "layer_height",               0.3 },
+        { "initial_layer_print_height", 0.3 },
+        { "wall_loops",                 2 },
+        { "min_length_factor",          0.5 },
+        { "min_feature_size",           "25%" },
+        { "min_bead_width",             "85%" },
+    });
+    Print print;
+    init_and_process_print({ near_square_spike() }, print, config);
+    REQUIRE_FALSE(print.objects().empty());
+
+    // 12 mm at 0.3 mm layers.
+    const auto layers = print.objects().front()->layers();
+    REQUIRE(layers.size() == 40);
+    for (const Layer *layer : layers) {
+        bool has_walls = false;
+        for (const LayerRegion *region : layer->regions())
+            if (!region->perimeters.empty())
+                has_walls = true;
+        CAPTURE(layer->print_z);
+        CHECK(has_walls);
+    }
 }

@@ -16,12 +16,15 @@ affected preset types. The table lists the gaps CI cannot see, so only a reviewe
 | A dangling `compatible_printers` inside a base whose children all override it (or that has no instantiated children) | The reference check walks resolved selectable presets, so it reports a base's list only through a child that inherits it unchanged (a bad `inherits` in a base *is* caught) |
 | A base nothing inherits | Dead weight, usually the leftover of an unfinished nozzle addition |
 | A `renamed_from` whose old name is still a live preset | The redirect is inert while a live preset carries that name |
+| A renamed printer model, or one moved to another bundle, which changes its derived `model_id` ([rules](machine-profiles.md#model_id)) | Printers already added with the old id show as incompatible with the preset when sending, and OPCP printers that report it stop matching |
 | A preset differentiated only by colour, or an all-printer library preset without `@System` | Per-colour presets split one product across several ids and the selector fills with near-duplicates; CI stays green |
 | Plate temperatures for plates the printer has | The user's plate reads an unset or inherited temperature |
 | Per-extruder vector length on a multi-extruder printer | Silently padded (with the **first** value) or truncated |
 | A new variant appended instead of inserted at its variant index, a variant array widened on a base with a shorter list, or a variant a filament/process lacks | Values shift onto the wrong extruder, are cut before any child inherits them, or resolve to the first variant: High Flow silently gets Standard values |
 | A name that ignores its type's convention: a printer model in a `process` quality position, or an unrelated target label or base name left in a copied preset | The selector misrepresents the preset's quality or intended printer |
 | Values: temperatures, speeds, widths, pressure advance | A wrong value prints wrong while CI stays green |
+| A library tune that lacks a value its printer's Generic sets, or differs from that Generic where the PR states no reason | Tool changes break (`M620.11 O1 Tnan`) or the product prints with a value nobody chose |
+| A written value that changes nothing: the built-in default, a key OrcaSlicer does not define, a value the printer never reads | The preset looks tuned where it is not, and a later change to its base or the printer's G-code passes it by |
 
 ## 1. Was the vendor `version` bumped?
 
@@ -72,6 +75,10 @@ intended, and that a new id is not a rename in disguise.
 
 *Why:* a duplicate `filament_id` on one printer makes AMS spool matching a coin toss; a copied
 `setting_id` breaks preset identity. See [ids.md](ids.md).
+
+A `model_id` is derived from the bundle and model name, BBL excepted, and `check` holds every model
+to it. A renamed or moved model therefore gets a new id: confirm the rename is worth it, because
+printers added with the old id must be added again ([rules](machine-profiles.md#model_id)).
 
 ## 4. Does anything disappear for existing users?
 
@@ -251,9 +258,28 @@ and case mismatches between `sub_path` or asset references and the files on disk
 
 `"from"` other than `"system"` (the bundle loader ignores it, though loading the file as a CLI config
 rejects anything but `system` / `user` / `User`), `printer_settings_id` copied from another vendor,
-redundant overrides that restate the parent's value, siblings that each repeat a value their base could
-hold ([shared bases](shared-bases.md)), and a filename that disagrees with the preset's
-`name` (the loader keys off `name`).
+[values that change nothing](filament-profiles.md#values-that-change-nothing), siblings that each
+repeat a value their base could hold ([shared bases](shared-bases.md)), and a filename that disagrees
+with the preset's `name` (the loader keys off `name`).
+
+## 19. A brand's product
+
+For a filament maker's product ([a brand's product](filament-profiles.md#a-filament-brands-product)):
+
+- The `@base` writes the product's own values, `filament_type` included, even where the material base
+  has the same.
+- `shared_settings.py candidates --vendor OrcaFilamentLibrary --type filament --match "<Product>"`
+  reports nothing under `writes the built-in default` or `not an OrcaSlicer option`, and no tune
+  writes a value its printer never reads.
+- Each tune for a printer whose vendor has its own Generic is `diff`ed against that Generic
+  ([deriving](filament-profiles.md#deriving-a-tune-from-a-printer-vendors-generic)): every difference
+  is a value the brand states, and the PR description names each one. An unlisted difference is a
+  question for the author; a missing copy is a defect.
+- A measured value (pressure advance, volumetric speed) is on every printer with the same hotend and
+  extruder, or on none.
+
+*Why:* a missing copy of the Generic's tool-change values breaks the G-code on that printer, and none
+of these is visible to CI.
 
 ---
 

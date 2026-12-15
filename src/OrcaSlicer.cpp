@@ -103,6 +103,7 @@
 #include "libslic3r/Model.hpp"
 #include "libslic3r/ModelArrange.hpp"
 #include "libslic3r/Platform.hpp"
+#include "libslic3r/Machine.hpp"
 #include "libslic3r/Print.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/SLAPrint.hpp"
@@ -3898,7 +3899,7 @@ int CLI::run(int argc, char **argv)
             }
         }
 
-        // The stored values cannot be told apart per filament, so they are kept as they are unless every slot has a config.
+        // Older projects have no slot boundaries for device options. Rebuild them only with a config for every slot.
         std::vector<const DynamicPrintConfig *> filament_configs(filament_count, nullptr);
         for (size_t index = 0; index < load_filaments_config.size(); index++)
             if (load_filaments_index[index] >= 1 && load_filaments_index[index] <= filament_count)
@@ -3912,11 +3913,7 @@ int CLI::run(int argc, char **argv)
         } else {
             const DynamicPrintConfig no_preset;
             std::replace(filament_configs.begin(), filament_configs.end(), static_cast<const DynamicPrintConfig *>(nullptr), &no_preset);
-            DynamicPrintConfig dev_config;
-            set_filament_dev_options(dev_config, filament_configs);
-            for (const std::string &key : dev_config.keys())
-                if (project_keys.count(key) == 0)
-                    m_print_config.set_key_value(key, dev_config.option(key)->clone());
+            set_filament_dev_options(m_print_config, filament_configs, project_keys);
         }
 
         if (m_print_config.option<ConfigOptionStrings>("filament_extruder_variant")) {
@@ -4339,6 +4336,8 @@ int CLI::run(int argc, char **argv)
     if (printer_technology == ptFFF) {
         fff_print_config.apply(m_print_config, true);
         m_print_config.apply(fff_print_config, true);
+        if (filament_count > 0)
+            ensure_filament_variant_columns(m_print_config, size_t(filament_count));
         //ORCA: an option no preset or project defines has just come in as its single default value, and a
         //      command line override may hold one value per filament.
         normalize_filament_values_to_variants(m_print_config);
@@ -4783,6 +4782,12 @@ int CLI::run(int argc, char **argv)
     };
     if (plate_data_src.size() > 0)
     {
+        // Assign objects to plates on the bed the project was saved with, because the new bed's shape on the
+        // old plate grid does not match the plates the objects were placed on.
+        const bool retarget_bed = (translate_old || shrink_to_new_bed > 0) && old_printable_area.size() >= 4;
+        if (retarget_bed)
+            partplate_list.set_shapes(make_counter_clockwise(old_printable_area), old_exclude_area, {}, {}, {}, bed_texture,
+                                      height_to_lid, height_to_rod);
         partplate_list.load_from_3mf_structure(plate_data_src);
 
         int plate_count = partplate_list.get_plate_count();
@@ -4796,6 +4801,11 @@ int CLI::run(int argc, char **argv)
         }
 
         translate_models(partplate_list, m_print_config);
+        if (retarget_bed) {
+            partplate_list.set_shapes(make_counter_clockwise(current_printable_area), current_exclude_area, current_wrapping_exclude_area,
+                                      current_extruder_areas, current_extruder_print_heights, bed_texture, height_to_lid, height_to_rod);
+            partplate_list.reload_all_objects();
+        }
     }
 
     /*for (ModelObject *model_object : m_models[0].objects)
@@ -6976,7 +6986,9 @@ int CLI::run(int argc, char **argv)
                                     for (int f_index = 0; f_index < plate_filaments.size(); f_index++) {
                                         for (int f_index = 0; f_index < plate_filaments.size(); f_index++) {
                                             if (plate_filaments[f_index] <= filament_count) {
-                                                int filament_extruder = filament_maps[plate_filaments[f_index] - 1];
+                                                // A filament the map leaves out prints with nozzle 1, as in the final map.
+                                                const int filament_extruder = plate_filaments[f_index] <= int(filament_maps.size()) ?
+                                                                                  filament_maps[plate_filaments[f_index] - 1] : 1;
                                                 std::string filament_type;
                                                 m_print_config.get_filament_type(filament_type, plate_filaments[f_index] - 1);
                                                 auto *filament_printable_status = dynamic_cast<const ConfigOptionInts *>(m_print_config.option("filament_printable"));
@@ -7087,7 +7099,7 @@ int CLI::run(int argc, char **argv)
                                 is_bbl_vendor_preset = (current_printer_system_name.compare(0, 9, "Bambu Lab") == 0);
                             BOOST_LOG_TRIVIAL(info) << boost::format("new_printer_name: %1%, current_printer_system_name %2%, is_bbl_vendor_preset %3%")%new_printer_name %current_printer_system_name %is_bbl_vendor_preset;
                         }
-                        (dynamic_cast<Print*>(print))->is_BBL_printer() = is_bbl_vendor_preset;
+                        (dynamic_cast<Print*>(print))->set_machine(Machine::from_bambu_flag(is_bbl_vendor_preset));
 
                         std::vector<StringObjectException> warnings;
                         print_fff->set_check_multi_filaments_compatibility(!allow_mix_temp);
@@ -7138,6 +7150,7 @@ int CLI::run(int argc, char **argv)
                         else {
                             if (pre_check && (partplate_list.get_plate_count() > 1)) //continue to next plate directly
                                 continue;
+                            m_sliced_machine = Machine::from_bambu_flag(is_bbl_vendor_preset);
                             try {
                                 std::string outfile_final;
                                 BOOST_LOG_TRIVIAL(info) << "start Print::process for partplate "<<index+1 << std::endl;
@@ -8060,6 +8073,10 @@ int CLI::run(int argc, char **argv)
             calibration_thumbnails.push_back(calibration_data);*/
 
             PlateBBoxData* plate_bbox = new PlateBBoxData();
+            if (const auto& bbox = gcode_result->first_layer_print_bbox; bbox) {
+                plate_bbox->first_layer_print_min = {bbox->min.x(), bbox->min.y()};
+                plate_bbox->first_layer_print_max = {bbox->max.x(), bbox->max.y()};
+            }
             std::vector<BBoxData>& id_bboxes = plate_bbox->bbox_objs;
             BoundingBoxf bbox_all;
             PrintSequence curr_plate_seq = part_plate->get_print_seq();
@@ -8484,6 +8501,7 @@ bool CLI::export_project(Model *model, std::string& path, PlateDataPtrs &partpla
     store_params.id_bboxes = plate_bboxes;
     store_params.strategy = SaveStrategy::Silence|SaveStrategy::WithGcode|SaveStrategy::SplitModel|SaveStrategy::UseLoadedId|SaveStrategy::ShareMesh;
     store_params.export_plate_idx = plate_to_export;
+    store_params.machine = m_sliced_machine;
     if (minimum_save)
         store_params.strategy = store_params.strategy | SaveStrategy::SkipModel;
 

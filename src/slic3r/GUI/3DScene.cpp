@@ -402,6 +402,9 @@ void GLVolume::set_render_color()
     if (!visible) {
         render_color = MODEL_HIDDEN_COL;
     }
+
+    if (color_override)
+        render_color = ColorRGBA(color_override->r(), color_override->g(), color_override->b(), render_color.a());
 }
 
 ColorRGBA color_from_model_volume(const ModelVolume& model_volume)
@@ -547,7 +550,7 @@ void GLVolume::render()
     ModelObjectPtrs &model_objects = GUI::wxGetApp().model().objects;
     std::vector<ColorRGBA> colors = GUI::wxGetApp().plater()->get_extruders_colors();
 
-    simple_render(shader, model_objects, colors);
+    simple_render(shader, model_objects, colors, false, color_override.has_value());
 }
 
 //BBS add render for simple case
@@ -1130,6 +1133,15 @@ void GLVolumeCollection::render(GLVolumeCollection::ERenderType       type,
         shader->set_uniform("color_clip_plane", m_color_clip_plane);
         shader->set_uniform("uniform_color_clip_plane_1", m_color_clip_plane_colors[0]);
         shader->set_uniform("uniform_color_clip_plane_2", m_color_clip_plane_colors[1]);
+        const unsigned int volume_id = volume.second.first;
+        const FlatFaces* flat_faces = volume_id < m_flat_faces.size() ? &m_flat_faces[volume_id] : nullptr;
+        const bool flat_face_colors = flat_faces != nullptr && (flat_faces->colors[0].has_value() || flat_faces->colors[1].has_value());
+        shader->set_uniform("use_flat_face_colors", flat_face_colors);
+        if (flat_face_colors) {
+            shader->set_uniform("up_face_color", flat_faces->colors[0].value_or(volume.first->render_color));
+            shader->set_uniform("down_face_color", flat_faces->colors[1].value_or(volume.first->render_color));
+            shader->set_uniform("flat_face_normal_z", flat_faces->normal_z);
+        }
         //BOOST_LOG_TRIVIAL(info) << boost::format("set uniform_color to {%1%, %2%, %3%, %4%}, with_outline=%5%, selected %6%")
         //    %volume.first->render_color[0]%volume.first->render_color[1]%volume.first->render_color[2]%volume.first->render_color[3]
         //    %with_outline%volume.first->selected;

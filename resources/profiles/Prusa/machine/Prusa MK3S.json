@@ -1,7 +1,7 @@
 {
 	"type": "machine_model",
 	"name": "Prusa MK3S",
-	"model_id": "MK3S",
+	"model_id": "prusa-prusa-mk3s",
 	"nozzle_diameter": "0.25;0.4;0.6;0.8",
 	"machine_tech": "FFF",
 	"family": "Prusa",

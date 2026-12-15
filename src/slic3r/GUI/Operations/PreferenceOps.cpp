@@ -120,7 +120,9 @@ private:
     std::string              m_tab, m_section;
 };
 
+#ifdef SLIC3R_CAD
 bool cad_feature_on() { return wxGetApp().is_enable_cad_feature(); }
+#endif
 
 #ifdef _WIN32
 // The Microsoft Store package declares its file associations in its manifest, so the dialog shows a link to Windows'
@@ -181,6 +183,9 @@ std::vector<Preference> build_table()
            "of the painting tools (supports, seam, fuzzy skin, etc.).\n"
            "The colorblind friendly sets are easier to tell apart with the color vision deficiency they are named after.")}
     );
+    t.checkbox("use_12h_time_format", L("Use 12-hour time format"),
+               {L("Show clock times (estimated finish time, recent project dates) in 12-hour format with AM/PM instead of "
+                  "24-hour format.")});
 
     //// GENERAL > Features
     t.section(kGeneral, L("Features"));
@@ -362,6 +367,10 @@ std::vector<Preference> build_table()
                 "outside.\n"
                 "The bottom and top layers of the visible range are always drawn whole; a layer with no infill of its own, as with infill "
                 "combination, takes the layers down to the nearest one with infill along.")});
+    t.checkbox("show_preview_slow_render_hint", L("Warn when the preview renders slowly"),
+               // TRN "Shell only" and "Solid model" are values of "Simplify preview while dragging" above; keep them as translated there.
+               {L("Show a notification when the sliced preview draws slower than 15 frames per second for 5 seconds while you drag it. "
+                  "It suggests Shell only, or Solid model when Shell only is already on or would not help.")});
     t.checkbox("preview_dim_previous_layers", L("Dim lower layers"),
                {L("When scrubbing the layer slider in the sliced preview, render the layers below the current one darkened so that only "
                   "the layer being viewed is shown at full brightness.")});
@@ -373,7 +382,8 @@ std::vector<Preference> build_table()
     //// BEHAVIOUR > Preset
     t.section(kBehaviour, L("Preset"));
     t.checkbox("remember_printer_config", L("Remember printer configuration"),
-               {L("If enabled, Orca will remember and switch filament/process configuration for each printer automatically.")});
+               {L("If enabled, Orca will remember and switch filament/process configuration for each printer automatically. "
+                  "A saved project, or one that uses a filament other than the first, keeps its filaments.")});
     t.choice("group_filament_presets", L("Group user filament presets"),
              {{"0", L("All")}, {"1", L("None")}, {"2", L("By type")}, {"3", L("By vendor")}},
              {L("Group user filament presets based on selection")});
@@ -824,6 +834,9 @@ void apply_preference(const std::string& key)
     } else if (key == "stealth_mode") {
         if (config.get_stealth_mode())
             app.on_stealth_mode_enter();
+    } else if (key == "use_12h_time_format") {
+        if (WebViewPanel* home = WebViewPanel::if_built())
+            home->SendRecentList(-1);
     } else if (key == "hide_login_side_panel") {
         if (WebViewPanel* home = WebViewPanel::if_built())
             home->SendCloudProvidersInfo();
@@ -860,10 +873,8 @@ void apply_preference(const std::string& key)
         }
     } else if (key == "preview_reduced_detail_mode") {
         // apply the new mode immediately to the currently loaded preview
-        if (GLCanvas3D* canvas = preview_canvas()) {
-            canvas->get_gcode_viewer().set_reduced_detail_mode(config.get(key));
-            redraw_preview(*canvas);
-        }
+        if (GLCanvas3D* canvas = preview_canvas())
+            canvas->apply_preview_reduced_detail_mode(config.get(key));
 #ifdef __WXMSW__
     } else if (key == "associate_3mf" || key == "associate_drc" || key == "associate_stl" || key == "associate_step") {
         const std::wstring extension = wxString::FromUTF8(key.substr(std::string("associate_").size())).ToStdWstring();

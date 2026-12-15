@@ -70,7 +70,15 @@ void TextInput::Create(wxWindow *     parent,
 {
         text_ctrl = nullptr;
     StaticBox::Create(parent, wxID_ANY, pos, size, style);
-    apply_input_corner_radius();
+    if (style & wxBORDER_NONE) {
+        // The enclosing control owns the shape of a borderless input.
+        // If there is no enclosing box and rounded corners are wanted,
+        // the caller can set them explicitly with SetCornerRadius().
+        radius = 0;
+        input_corner_radius = false;
+    } else {
+        apply_input_corner_radius();
+    }
     wxWindow::SetLabel(label);
     assert((style & wxRIGHT) == 0);
     style &= ~wxALIGN_MASK;
@@ -83,7 +91,13 @@ void TextInput::Create(wxWindow *     parent,
 #endif
 
     text_ctrl->SetFont(Label::Body_14);
-    text_ctrl->SetInitialSize(text_ctrl->GetBestSize());
+    wxSize best_size = text_ctrl->GetBestSize();
+#ifdef __WXGTK__
+    // ORCA: wx asks GTK for the entry height, and before the style is revalidated GTK still reports the theme
+    // padding, border and default font instead of the CSS from RemoveInputBorder() and Body_14.
+    best_size.y = Slic3r::GUI::GetInputTextHeight(text_ctrl);
+#endif
+    text_ctrl->SetInitialSize(best_size);
     text_ctrl->SetBackgroundColour(background_color.colorForStates(state_handler.states()));
     text_ctrl->SetForegroundColour(text_color.colorForStates(state_handler.states()));
     state_handler.attach_child(text_ctrl);

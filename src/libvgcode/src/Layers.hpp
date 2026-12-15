@@ -42,7 +42,7 @@ public:
     void set_view_range(Interval::value_type min, Interval::value_type max) { m_view_range.set(min, max); }
     
     bool layer_contains_colorprint_options(std::size_t layer_id) const {
-        return (layer_id < m_items.size()) ? m_items[layer_id].contains_colorprint_options : false;
+        return (layer_id < m_items.size()) ? m_items[layer_id].colorprint_options > 0 : false;
     }
     // the ids of the layer's first and last vertex, which bound its vertices in any print order
     Interval get_layer_vertex_range(std::size_t layer_id) const {
@@ -54,6 +54,10 @@ public:
     }
     bool layer_has_sparse_infill(std::size_t layer_id) const {
         return (layer_id < m_items.size()) ? m_items[layer_id].has_sparse_infill : false;
+    }
+    // whether the layer has an extrusion of the role
+    bool layer_has_role(std::size_t layer_id, EGCodeExtrusionRole role) const {
+        return (layer_id < m_items.size()) ? (m_items[layer_id].roles & role_bit(role)) != 0 : false;
     }
     // Whether each layer's infill closes every object printed on it, as the caller knows it from
     // the objects the moves belong to: bit 0 as seen from above, bit 1 as seen from below, see
@@ -87,15 +91,26 @@ private:
         float z{ 0.0f };
         Range range;
         std::array<float, TIME_MODES_COUNT> times{ 0.0f, 0.0f };
-        bool contains_colorprint_options{ false };
+        // the pauses and custom G-codes on the layer that are not part of a filament change, see update_colorprint_options()
+        uint32_t colorprint_options{ 0 };
         bool has_infill{ false };
         bool has_sparse_infill{ false };
         bool closed_from_above{ false };
         bool closed_from_below{ false };
+        // one bit per extrusion role printed on the layer, see role_bit()
+        uint32_t roles{ 0 };
     };
+    static_assert(static_cast<std::size_t>(EGCodeExtrusionRole::COUNT) <= 32, "Item::roles holds one bit per role");
+    static uint32_t role_bit(EGCodeExtrusionRole role) { return uint32_t(1) << static_cast<uint32_t>(role); }
     
+    void update_colorprint_options(const PathVertex& vertex);
+
     std::vector<Item> m_items;
     Range m_view_range;
+    // the layers of the pauses and custom G-codes since the last extrusion, and whether a tool change came since it, see
+    // update_colorprint_options()
+    std::vector<std::size_t> m_open_options;
+    bool m_tool_changed{ false };
     // whether Item::closed was set by the caller, see set_closed_layers()
     bool m_closed_known{ false };
 };
