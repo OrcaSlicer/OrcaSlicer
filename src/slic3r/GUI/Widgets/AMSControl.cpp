@@ -2228,6 +2228,20 @@ void AMSControl::SetAmsStep(std::string ams_id, std::string canid, AMSPassRoadTy
             m_down_road->UpdatePassRoad(pos, -1, AMSPassRoadSTEP::AMS_ROAD_STEP_3);
         }
     }
+
+    // The single-tool layout shows the AMS and external spool side by side; clear the shown
+    // page's road when it is not the loaded item.
+    if (m_total_ext_count == 1) {
+        for (AMSPanelPos side : {AMSPanelPos::LEFT_PANEL, AMSPanelPos::RIGHT_PANEL}) {
+            const std::string shown_id = GetCurentShowAms(side);
+            if (shown_id.empty() || shown_id == ams_id) continue;
+            if (auto shown = m_ams_item_list.find(shown_id); shown != m_ams_item_list.end() && shown->second)
+                shown->second->SetAmsStep(shown_id, "0", AMSPassRoadType::AMS_ROAD_TYPE_UNLOAD,
+                                          AMSPassRoadSTEP::AMS_ROAD_STEP_NONE);
+            if (m_down_road)
+                m_down_road->UpdatePassRoad(side, -1, AMSPassRoadSTEP::AMS_ROAD_STEP_NONE);
+        }
+    }
 }
 
 void AMSControl::on_filament_load(wxCommandEvent &event)
