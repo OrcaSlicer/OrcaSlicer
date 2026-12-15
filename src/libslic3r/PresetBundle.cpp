@@ -4001,7 +4001,9 @@ void PresetBundle::save_changes_for_preset(const std::string& new_name, Preset::
     // if we want to save just some from selected options
     if (!unselected_options.empty()) {
         // revert unselected options to the old values
-        presets.get_edited_preset().config.apply_only(presets.get_selected_preset().config, unselected_options);
+        DynamicPrintConfig &edited = presets.get_edited_preset().config;
+        DynamicPrintConfig  fitted;
+        edited.apply_only(fit_nozzle_values(presets.get_selected_preset().config, edited, fitted), unselected_options);
     }
 
     // Save the preset into Slic3r::data_dir / presets / section_name / preset_name.ini
@@ -6042,7 +6044,8 @@ DynamicPrintConfig PresetBundle::full_fff_config(bool apply_extruder, std::optio
                 filament_parent_preset =  const_cast<PresetBundle*>(this)->filaments.find_preset(filament_inherits, false, true);
 
             if (filament_parent_preset) {
-                std::vector<std::string> dirty_options = cfg_rw.diff(filament_parent_preset->config);
+                DynamicPrintConfig       fitted_parent;
+                std::vector<std::string> dirty_options = cfg_rw.diff(fit_nozzle_values(filament_parent_preset->config, cfg_rw, fitted_parent));
                 if (!dirty_options.empty()) {
                     auto iter = dirty_options.begin();
                     while (iter != dirty_options.end()) {

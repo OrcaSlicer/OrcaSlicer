@@ -3212,6 +3212,10 @@ void Tab::cache_config_diff(const std::vector<std::string>& selected_options, co
     const DynamicPrintConfig& source = config ? *config : m_presets->get_edited_preset().config;
     m_cache_options = selected_options;
     m_cache_config.apply_only(source, selected_options);
+    // The values per nozzle diameter go with the diameters they are at.
+    if (std::any_of(selected_options.begin(), selected_options.end(),
+                    [](const std::string& option) { return is_filament_nozzle_value_key(option.substr(0, option.find('#'))); }))
+        m_cache_config.apply_only(source, filament_nozzle_layout_keys(), true);
     // Bed files from printer asset packs travel with their packs' manifest entries, so the target can
     // name packs that are not installed here (apply_config_from_cache).
     m_cache_printer_plugins.reset();
@@ -3233,6 +3237,10 @@ void Tab::apply_config_from_cache()
 
     if (!m_cache_config.empty()) {
         DynamicPrintConfig& edited = m_presets->get_edited_preset().config;
+        transfer_nozzle_values(edited, m_cache_config, m_cache_options);
+        m_cache_options.erase(std::remove_if(m_cache_options.begin(), m_cache_options.end(),
+                                             [](const std::string& option) { return is_filament_nozzle_value_key(option.substr(0, option.find('#'))); }),
+                              m_cache_options.end());
         edited.apply_only(m_cache_config, m_cache_options);
         // Name the packs the transferred bed files come from, so the notices and the saved manifest match.
         if (m_cache_printer_plugins)
@@ -5835,33 +5843,6 @@ void TabFilament::setup_nozzle_value_lines(ConfigOptionsGroupShp optgroup)
                 relayout_nozzle_values(config, nozzle_variant_diameters(*m_config));
                 return config;
             };
-}
-
-void TabFilament::update_custom_dirty(std::vector<std::string> &dirty_options, std::vector<std::string> &nonsys_options)
-{
-    // Values per nozzle diameter compare with the saved and system ones at this filament's diameters.
-    const std::vector<double> diameters = nozzle_variant_diameters(*m_config);
-    auto compare = [this, &diameters](std::vector<std::string> &options, const Preset *reference) {
-        if (reference == nullptr)
-            return;
-        options.erase(std::remove_if(options.begin(), options.end(),
-                                     [](const std::string &option) { return is_filament_nozzle_value_key(option.substr(0, option.find('#'))); }),
-                      options.end());
-        DynamicPrintConfig fitted = reference->config;
-        relayout_nozzle_values(fitted, diameters);
-        for (const std::string &key : filament_nozzle_value_keys()) {
-            const auto *edited = dynamic_cast<const ConfigOptionVectorBase *>(m_config->option(key));
-            const auto *saved  = dynamic_cast<const ConfigOptionVectorBase *>(fitted.option(key));
-            if (edited == nullptr || saved == nullptr)
-                continue;
-            const std::vector<std::string> edited_values = edited->vserialize(), saved_values = saved->vserialize();
-            for (size_t i = 0; i < edited_values.size(); ++i)
-                if (i >= saved_values.size() || edited_values[i] != saved_values[i])
-                    options.push_back(key + "#" + std::to_string(i));
-        }
-    };
-    compare(dirty_options, &m_presets->get_selected_preset());
-    compare(nonsys_options, m_presets->get_selected_preset_parent());
 }
 
 void TabFilament::add_nozzle()
@@ -8673,7 +8654,8 @@ bool Tab::may_discard_current_dirty_preset(PresetCollection *presets /*= nullptr
         {
             // revert unselected options to the old values
             DynamicPrintConfig config_before_revert = presets->get_edited_preset().config;
-            presets->get_edited_preset().config.apply_only(presets->get_selected_preset().config, unselected_options);
+            DynamicPrintConfig fitted;
+            presets->get_edited_preset().config.apply_only(fit_nozzle_values(presets->get_selected_preset().config, config_before_revert, fitted), unselected_options);
             //BBS: add project embedded preset relate logic
             // A cancelled save (no name, unresolved-plugin warning, temperature check) must leave the
             // edited preset and the pending switch untouched. UnsavedChangesDialog::save already ran

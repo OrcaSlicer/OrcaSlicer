@@ -1906,9 +1906,10 @@ void UnsavedChangesDialog::update_tree(Preset::Type type, PresetCollection* pres
     // Display a dialog showing the dirty options in a human readable form.
     for (PresetCollection* presets : presets_list)
     {
-        const DynamicPrintConfig& old_config = presets->get_selected_preset().config;
-        const PrinterTechnology&  old_pt     = presets->get_selected_preset().printer_technology();
+        DynamicPrintConfig        fitted_config;
         const DynamicPrintConfig& new_config = presets->get_edited_preset().config;
+        const DynamicPrintConfig& old_config = fit_nozzle_values(presets->get_selected_preset().config, new_config, fitted_config);
+        const PrinterTechnology&  old_pt     = presets->get_selected_preset().printer_technology();
         type = presets->type();
 
         const std::map<wxString, std::string>& category_icon_map = wxGetApp().get_tab(type)->get_category_icon_map();
@@ -2500,7 +2501,8 @@ void DiffPresetDialog::update_tree()
 
         const DynamicPrintConfig& left_config   = left_preset->config;
         const PrinterTechnology&  left_pt       = left_preset->printer_technology();
-        const DynamicPrintConfig& right_congig  = right_preset->config;
+        DynamicPrintConfig        fitted_config;
+        const DynamicPrintConfig& right_congig  = fit_nozzle_values(right_preset->config, left_config, fitted_config);
 
         if (left_pt != right_preset->printer_technology()) {
             bottom_info = _L("Compared presets has different printer technology");
