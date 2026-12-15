@@ -40,7 +40,7 @@ class BBLStatusBarPrint : public ProgressIndicator
     wxStaticText *m_status_text;
     wxPanel*      top_panel;
     static constexpr int STATUS_PANEL_WIDTH  = 520; // DIP
-    static constexpr int STATUS_TEXT_WIDTH   = 400; // DIP
+    static constexpr int STATUS_TEXT_WIDTH   = 470; // DIP, the row less room for the "100%" label
     static constexpr int STATUS_HEIGHT       = 26;  // DIP, one line with the progress bar
     static constexpr int ERROR_STATUS_HEIGHT = 32;  // DIP, the error row with its "Check the reason" link
     static constexpr int STATUS_TEXT_PADDING = 4;   // DIP

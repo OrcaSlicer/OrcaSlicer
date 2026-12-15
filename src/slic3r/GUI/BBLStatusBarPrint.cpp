@@ -46,8 +46,8 @@ BBLStatusBarPrint::BBLStatusBarPrint(wxWindow *parent, int id)
 
     m_status_text = new wxStaticText(top_panel, wxID_ANY, wxEmptyString);
     m_status_text->SetForegroundColour(wxColour("#363636"));
-    m_status_text->SetMaxSize(wxSize(m_self->FromDIP(400), m_self->FromDIP(26)));
-    m_status_text->SetMinSize(wxSize(m_self->FromDIP(400), m_self->FromDIP(26)));
+    m_status_text->SetMaxSize(wxSize(m_self->FromDIP(STATUS_TEXT_WIDTH), m_self->FromDIP(STATUS_HEIGHT)));
+    m_status_text->SetMinSize(wxSize(m_self->FromDIP(STATUS_TEXT_WIDTH), m_self->FromDIP(STATUS_HEIGHT)));
     m_status_text->SetFont(::Label::Body_13);
 
     m_cancelbutton = new Button(m_self, _L("Cancel"));
@@ -315,8 +315,8 @@ void BBLStatusBarPrint::set_status_text(const wxString& txt)
     //if (m_prog->IsShown()) {
     //    top_panel->SetMinSize(wxSize(m_self->FromDIP(550), m_self->FromDIP(26)));
     //    top_panel->SetMaxSize(wxSize(m_self->FromDIP(550), m_self->FromDIP(26)));
-    //    m_status_text->SetMaxSize(wxSize(m_self->FromDIP(400), m_self->FromDIP(26)));
-    //    m_status_text->SetMinSize(wxSize(m_self->FromDIP(400), m_self->FromDIP(26)));
+    //    m_status_text->SetMaxSize(wxSize(m_self->FromDIP(STATUS_TEXT_WIDTH), m_self->FromDIP(STATUS_HEIGHT)));
+    //    m_status_text->SetMinSize(wxSize(m_self->FromDIP(STATUS_TEXT_WIDTH), m_self->FromDIP(STATUS_HEIGHT)));
     //} else {
     //    top_panel->SetMinSize(wxSize(m_self->FromDIP(550), m_self->FromDIP(32)));
     //    top_panel->SetMaxSize(wxSize(m_self->FromDIP(550), m_self->FromDIP(32)));
