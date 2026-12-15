@@ -1,6 +1,6 @@
 {
 	"name": "Elegoo",
-	"version": "02.04.00.18",
+	"version": "02.04.00.19",
 	"force_update": "0",
 	"description": "Elegoo configurations",
 	"machine_model_list": [
@@ -1661,10 +1661,6 @@
 			"sub_path": "filament/ECC2/Elegoo PETG HF @ECC2.json"
 		},
 		{
-			"name": "Elegoo PETG PRO @0.2 nozzle",
-			"sub_path": "filament/ELEGOO_02_NOZZLE/Elegoo PETG PRO @0.2 nozzle.json"
-		},
-		{
 			"name": "Elegoo PETG PRO @EC",
 			"sub_path": "filament/EC/Elegoo PETG PRO @EC.json"
 		},
@@ -1795,10 +1791,6 @@
 		{
 			"name": "Elegoo PETG-GF @Elegoo Giga",
 			"sub_path": "filament/EOSGIGA/Elegoo PETG-GF @Elegoo Giga.json"
-		},
-		{
-			"name": "Elegoo Rapid PETG @0.2 nozzle",
-			"sub_path": "filament/ELEGOO_02_NOZZLE/Elegoo Rapid PETG @0.2 nozzle.json"
 		},
 		{
 			"name": "Elegoo Rapid PETG @EC",
@@ -1941,10 +1933,6 @@
 			"sub_path": "filament/EOSGIGA/Elegoo PLA Marble @Elegoo Giga.json"
 		},
 		{
-			"name": "Elegoo PLA Matte @0.2 nozzle",
-			"sub_path": "filament/ELEGOO_02_NOZZLE/Elegoo PLA Matte @0.2 nozzle.json"
-		},
-		{
 			"name": "Elegoo PLA Matte @EC",
 			"sub_path": "filament/EC/Elegoo PLA Matte @EC.json"
 		},
@@ -1975,10 +1963,6 @@
 		{
 			"name": "Elegoo PLA Matte @Elegoo Giga",
 			"sub_path": "filament/EOSGIGA/Elegoo PLA Matte @Elegoo Giga.json"
-		},
-		{
-			"name": "Elegoo PLA PRO @0.2 nozzle",
-			"sub_path": "filament/ELEGOO_02_NOZZLE/Elegoo PLA PRO @0.2 nozzle.json"
 		},
 		{
 			"name": "Elegoo PLA PRO @EC",
