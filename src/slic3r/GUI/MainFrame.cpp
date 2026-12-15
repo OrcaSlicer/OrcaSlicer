@@ -4,6 +4,8 @@
 
 #include <slic3r/GUI/CalibrationInterface.hpp>
 #include <wx/event.h>
+#include <wx/app.h>
+#include <wx/dialog.h>
 #include "slic3r/GUI/Event.hpp"
 #include <wx/gdicmn.h>
 #include <wx/dcclient.h>
@@ -3293,7 +3295,8 @@ void rebuild_calibration_menu(wxMenu* menu, MainFrame* frame, bool native_menuba
 
 void MainFrame::schedule_calibration_menu_refresh()
 {
-    if (m_calibration_menu_refresh_pending || m_calibration_closing)
+    if (m_calibration_menu_refresh_pending || m_calibration_closing || IsBeingDeleted() ||
+        wxGetApp().IsScheduledForDestruction(this))
         return;
     m_calibration_menu_refresh_pending = true;
     // A registration or removal can arrive from a Calibration menu handler. Destroying and rebuilding
@@ -3302,15 +3305,16 @@ void MainFrame::schedule_calibration_menu_refresh()
     // covers destruction that is already under way.
     CallAfter([this] {
         m_calibration_menu_refresh_pending = false;
-        if (!m_calibration_closing)
+        if (!m_calibration_closing && !IsBeingDeleted() && !wxGetApp().IsScheduledForDestruction(this))
             refresh_calibration_menu();
     });
 }
 
 void MainFrame::refresh_calibration_menu()
 {
-    if (m_calibration_closing)
+    if (m_calibration_closing || IsBeingDeleted() || wxGetApp().IsScheduledForDestruction(this))
         return;
+    retire_removed_calibration_dialogs();
     if (m_topbar != nullptr) {
         if (wxMenu* menu = m_topbar->GetCalibMenu()) {
             rebuild_calibration_menu(menu, this, false);
@@ -3322,6 +3326,26 @@ void MainFrame::refresh_calibration_menu()
         rebuild_calibration_menu(m_calib_menu, this, true);
         if (m_menubar != nullptr)
             m_menubar->Refresh();
+    }
+}
+
+void MainFrame::retire_removed_calibration_dialogs()
+{
+    for (auto it = m_calibration_dialogs.begin(); it != m_calibration_dialogs.end();) {
+        const auto entry = it->first.lock();
+        if (entry && calibration_registry().find(entry->id) == entry) {
+            ++it;
+            continue;
+        }
+        wxDialog* dialog = it->second->get();
+        // A dispatch may still have dialog handlers on the stack, even after its modal loop ends.
+        if (it->second.use_count() > 1 || (dialog && dialog->IsModal())) {
+            ++it;
+            continue;
+        }
+        if (dialog && !dialog->IsBeingDeleted() && !wxGetApp().IsScheduledForDestruction(dialog))
+            dialog->Destroy();
+        it = m_calibration_dialogs.erase(it);
     }
 }
 
@@ -5001,10 +5025,21 @@ void MainFrame::run_calibration(const std::string& calibration_id)
     host.activate_dialog = [this](const CalibrationSession& session) {
         if (session.entry == nullptr)
             return false;
-        const std::string& id = session.entry->id;
-        wxWeakRef<wxDialog>* cached_dialog =
-            session.entry->lifetime == CalibrationSessionLifetime::Cached ? &m_calibration_dialogs[id] : nullptr;
-        return run_calibration_wizard(id, this, m_plater, cached_dialog);
+        std::shared_ptr<wxWeakRef<wxDialog>> slot;
+        if (session.entry->lifetime == CalibrationSessionLifetime::Cached) {
+            auto& cached = m_calibration_dialogs[session.entry];
+            if (!cached)
+                cached = std::make_shared<wxWeakRef<wxDialog>>();
+            slot = cached;
+        }
+        wxWeakRef<MainFrame> frame(this);
+        const bool result = run_calibration_wizard(session.entry, this, m_plater, slot.get());
+        slot.reset();
+        if (MainFrame* live_frame = frame.get(); live_frame && !live_frame->m_calibration_closing &&
+                                                !live_frame->IsBeingDeleted() &&
+                                                !wxGetApp().IsScheduledForDestruction(live_frame))
+            live_frame->retire_removed_calibration_dialogs();
+        return result;
     };
     host.activate_page = [this](const CalibrationSession& session) {
         CalibrationPanel* panel = CalibrationPanel::if_built();

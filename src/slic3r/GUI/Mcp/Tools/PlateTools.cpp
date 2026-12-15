@@ -1604,8 +1604,10 @@ void register_plate_tools(CommandCatalog& catalog)
                     params.pass      = method == "pass2" || method == "yolo_perfectionist" ? 2 : 1;
                     params.pattern   = arg_string(args, "top_surface_pattern") == "monotonic" ? ipMonotonic : ipArchimedeanChords;
                 }
-                if (const std::shared_ptr<const Calibration> calibration = find_calibration(params.mode))
-                    calibration->prepare(plater, params, Ops::Prompts::Skip);
+                const std::shared_ptr<const Calibration> calibration = find_calibration(params.mode);
+                if (!calibration)
+                    throw ToolFailure("No calibration is registered for the requested test");
+                const CalibrationPrepareOutcome outcome = calibration->prepare(plater, params, Ops::Prompts::Skip);
 
                 json presets_changed = json::object();
                 const auto changed_preset = [&presets_changed](const char* type, const PresetCollection& presets, const DynamicPrintConfig& config_before) {
@@ -1623,6 +1625,11 @@ void register_plate_tools(CommandCatalog& catalog)
                     presets_changed["filament"]["extruder"] = extruder + 1;
                 if (!switched_from.empty())
                     presets_changed["filament"]["tab_switched_from"] = switched_from;
+                if (outcome != CalibrationPrepareOutcome::Prepared)
+                    throw ToolFailure(outcome == CalibrationPrepareOutcome::Cancelled ?
+                                          "Calibration preparation was cancelled" :
+                                          "Calibration preparation failed; see app_log",
+                                      {{"presets_changed", presets_changed}});
                 if (plater.model().objects.empty())
                     throw ToolFailure("The project was replaced but the test model was not added; see app_log",
                                       {{"presets_changed", presets_changed}});

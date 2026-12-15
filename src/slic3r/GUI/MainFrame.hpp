@@ -201,6 +201,7 @@ class MainFrame : public DPIFrame
     wxMenu *    m_calib_menu{nullptr};
     // A pending idle refresh of the Calibration menu, coalesced across registry changes.
     void        schedule_calibration_menu_refresh();
+    void        retire_removed_calibration_dialogs();
     bool        m_calibration_menu_refresh_pending{false};
     bool        m_calibration_closing{false};
     bool        enable_multi_machine{ false };
@@ -538,9 +539,10 @@ public:
     // Modeless and owned by this frame; the weak ref clears when it is destroyed.
     wxWeakRef<wxDialog> m_action_replay;
 
-    // Calibration dialogs reused across launches. The weak refs clear if wx destroys a dialog, and the
-    // cache is owned by this frame, not by the registry, so it cannot outlive the frame.
-    std::map<std::string, wxWeakRef<wxDialog>> m_calibration_dialogs;
+    // Key by registration identity, not ID: an ID may be removed and registered again. Shared slots
+    // stay valid while an open_ui call runs a nested event loop.
+    std::map<std::weak_ptr<const CalibrationEntry>, std::shared_ptr<wxWeakRef<wxDialog>>,
+             std::owner_less<std::weak_ptr<const CalibrationEntry>>> m_calibration_dialogs;
     // Keeps the Calibration menus in step with runtime registry changes; the subscription unsubscribes
     // when this frame is destroyed.
     CalibrationSubscription m_calibration_subscription;

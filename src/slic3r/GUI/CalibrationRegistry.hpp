@@ -183,11 +183,12 @@ std::optional<CalibrationSession> find_calibration_session(const std::string& id
 // callback, or a host that refused the activation.
 bool activate_calibration_session(const std::string& id, const CalibrationSessionHost& host);
 
-// Runs the dialog wizard `id` names. A Cached entry reuses the dialog in `cached_dialog` when the
+// Runs the resolved dialog wizard. A Cached entry reuses the dialog in `cached_dialog` when the
 // owner supplies a slot; a Fresh entry, or a call without a slot, creates and destroys a dialog. The
 // cache is a weak reference owned by the caller, never by the registry, so it cannot dangle after the
-// owner (MainFrame) is destroyed. Returns false when the registry has no such dialog wizard, or when the
-// wizard needs a Plater and `plater` is null.
-bool run_calibration_wizard(const std::string& id, wxWindow* parent, Plater* plater, wxWeakRef<wxDialog>* cached_dialog = nullptr);
+// owner (MainFrame) is destroyed. Returns false when the entry has no calibration, or when its UI
+// cannot be opened.
+bool run_calibration_wizard(const CalibrationEntryHandle& entry, wxWindow* parent, Plater* plater,
+                            wxWeakRef<wxDialog>* cached_dialog = nullptr);
 
 }} // namespace Slic3r::GUI
