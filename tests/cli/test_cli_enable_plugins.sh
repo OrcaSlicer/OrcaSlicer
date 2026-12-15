@@ -9,7 +9,8 @@
 # Without --enable-plugins no plugin runs, and each named capability gets a warning. With it, the
 # named capability runs at both kinds of step, a plugin error fails the run, and a named capability
 # that the slice cannot dispatch fails the run before slicing. The plugin that cannot load gets a
-# warning, and its saved enable state does not change.
+# warning, and its saved enable state does not change. The flag needs --datadir, so it never loads
+# plugins from the working folder, and it refuses cached slicing data, which skips the object steps.
 #
 # usage: test_cli_enable_plugins.sh <orca-slicer binary> <python3>
 set -u
@@ -18,9 +19,11 @@ BIN="${1:-}"
 PY="${2:-python3}"
 # 77 is the test's SKIP_RETURN_CODE.
 [ -x "$BIN" ] || { echo "SKIP: orca-slicer binary not found: $BIN"; exit 77; }
+BIN="$(realpath "$BIN")"
 
 # From src/libslic3r/Utils.hpp. main() returns them, so the shell sees them modulo 256.
 CLI_SUCCESS=0
+CLI_INVALID_PARAMS=-2
 CLI_SLICING_ERROR=-100
 
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/orca-cli-plugins.XXXXXX")"
@@ -240,8 +243,23 @@ expect_status other_package $CLI_SLICING_ERROR
 expect_log other_package "slicing pipeline plugin 'CLI test stamp' is not loaded"
 expect_stamp other_package none
 
+echo "== --enable-plugins without --datadir is refused, even where ./orca_plugins holds a plugin"
+mkdir -p "$WORK/no_datadir"
+(cd "$WORK/datadir" && timeout 300 "$BIN" --load-settings "$WORK/machine.json;$WORK/stamp.json" --enable-plugins \
+    --slice 0 --outputdir "$WORK/no_datadir" "$WORK/box.stl" > "$WORK/no_datadir/log" 2>&1; echo $? > "$WORK/no_datadir/status")
+expect_status no_datadir $CLI_INVALID_PARAMS
+expect_log no_datadir "--enable-plugins needs --datadir"
+expect_stamp no_datadir none
+
+echo "== --enable-plugins with --load-slicedata is refused"
+mkdir -p "$WORK/cache"
+run cached "$WORK/stamp.json" --enable-plugins --load-slicedata "$WORK/cache"
+expect_status cached $CLI_INVALID_PARAMS
+expect_log cached "--enable-plugins cannot be combined with --load-slicedata"
+expect_stamp cached none
+
 if [ "$fails" -ne 0 ]; then
-    for tag in off on failure missing other_package; do
+    for tag in off on failure missing other_package no_datadir cached; do
         echo "--- $tag log"
         tail -n 20 "$WORK/$tag/log"
     done

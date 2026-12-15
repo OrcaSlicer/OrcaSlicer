@@ -594,15 +594,14 @@ static bool cli_load_plugins(std::string &error)
     return true;
 }
 
-// The slicing_pipeline_plugin capabilities that resolve, as execute_capabilities_from_refs resolves
-// them, to no loaded and enabled capability. Print::process() and the G-code post-processing step
-// skip such a capability, so the CLI refuses to slice without it.
-static std::vector<std::string> cli_unavailable_pipeline_plugins(const DynamicPrintConfig &config)
+// The first slicing_pipeline_plugin capability that resolves, as execute_capabilities_from_refs
+// resolves it, to no loaded and enabled capability. Print::process() and the G-code post-processing
+// step skip such a capability, so the CLI refuses to slice without it.
+static std::optional<std::string> cli_unavailable_pipeline_plugin(const DynamicPrintConfig &config)
 {
-    std::vector<std::string> unavailable;
     const auto *capabilities = config.option<ConfigOptionStrings>("slicing_pipeline_plugin");
     if (capabilities == nullptr)
-        return unavailable;
+        return std::nullopt;
     for (const std::string &capability : capabilities->values) {
         if (capability.empty())
             continue;
@@ -613,9 +612,9 @@ static std::vector<std::string> cli_unavailable_pipeline_plugins(const DynamicPr
                                           {PluginCapabilityType::SlicingPipeline, ref->capability_name, ref->uuid.empty() ? ref->name : ref->uuid},
                                           /*only_enabled=*/true);
         if (!available)
-            unavailable.push_back(capability);
+            return capability;
     }
-    return unavailable;
+    return std::nullopt;
 }
 
 void record_exit_reson(std::string outputdir, int code, int plate_id, std::string error_message, sliced_info_t& sliced_info, std::map<std::string, std::string> key_values = std::map<std::string, std::string>())
@@ -1680,6 +1679,18 @@ int CLI::run(int argc, char **argv)
         PythonInterpreter::instance().shutdown();
     }) : ScopeGuard::Closure());
     if (enable_plugins) {
+        // Without --datadir, data_dir() is empty, and discovery would load plugins from the working folder.
+        // Cached slicing data skips the object steps, so their plugins would not run.
+        std::string conflict;
+        if (data_dir().empty())
+            conflict = "--enable-plugins needs --datadir";
+        else if (std::find(m_actions.begin(), m_actions.end(), "load_slicedata") != m_actions.end())
+            conflict = "--enable-plugins cannot be combined with --load-slicedata";
+        if (!conflict.empty()) {
+            boost::nowide::cerr << conflict << std::endl;
+            record_exit_reson(outfile_dir, CLI_INVALID_PARAMS, 0, cli_errors[CLI_INVALID_PARAMS], sliced_info);
+            flush_and_exit(CLI_INVALID_PARAMS);
+        }
         std::string plugin_error;
         if (!cli_load_plugins(plugin_error)) {
             boost::nowide::cerr << plugin_error << std::endl;
@@ -7273,9 +7284,8 @@ int CLI::run(int argc, char **argv)
                                 if (printer_technology == ptFFF) {
                                     const auto *pipeline_plugins = print_fff->full_print_config().option<ConfigOptionStrings>("slicing_pipeline_plugin");
                                     if (pipeline_plugins != nullptr && enable_plugins) {
-                                        const std::vector<std::string> unavailable = cli_unavailable_pipeline_plugins(print_fff->full_print_config());
-                                        if (!unavailable.empty()) {
-                                            const std::string message = "plate " + std::to_string(index + 1) + ": slicing pipeline plugin '" + unavailable.front() +
+                                        if (const std::optional<std::string> unavailable = cli_unavailable_pipeline_plugin(print_fff->full_print_config())) {
+                                            const std::string message = "plate " + std::to_string(index + 1) + ": slicing pipeline plugin '" + *unavailable +
                                                                         "' is not loaded";
                                             boost::nowide::cerr << message << std::endl;
                                             record_exit_reson(outfile_dir, CLI_SLICING_ERROR, index + 1, message, sliced_info);

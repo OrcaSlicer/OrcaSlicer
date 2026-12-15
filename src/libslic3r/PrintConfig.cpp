@@ -13295,7 +13295,7 @@ CLIActionsConfigDef::CLIActionsConfigDef()
                      "and run the slicing pipeline plugins that the slicing_pipeline_plugin setting names, the G-code "
                      "post-processing step included. A plugin has only the permissions already saved for it: a "
                      "request that needs a prompt is denied. A named plugin that is not loaded, or a plugin error, "
-                     "ends the run non-zero.");
+                     "ends the run non-zero. Needs --datadir, and cannot be combined with --load-slicedata.");
     def->set_default_value(new ConfigOptionBool(false));
 
     def = this->add("normative_check", coBool);

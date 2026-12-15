@@ -33,8 +33,8 @@ and `tool_list` lists them.
 
 ## Slicing from the command line
 
-The command-line slicer loads no plugins unless `--enable-plugins` is given. With it, the enabled
-plugins in `{data_dir}/orca_plugins` load as in the GUI, and `--slice` runs the capabilities that
+The command-line slicer loads no plugins unless `--enable-plugins` is given, with `--datadir`. Then
+the enabled plugins in `{data_dir}/orca_plugins` load as in the GUI, and `--slice` runs the capabilities that
 `slicing_pipeline_plugin` names, `Step.psGCodePostProcess` included:
 
 ```bash
