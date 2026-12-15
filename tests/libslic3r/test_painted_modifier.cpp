@@ -60,6 +60,12 @@ struct Scene {
         painted_modifier->painted_modifier_facets.set(selector);
         object->add_instance();
     }
+
+    ~Scene()
+    {
+        // ScopedTemporaryDir owns cleanup. Avoid starting the backup worker during teardown.
+        model.set_backup_path("detach");
+    }
 };
 
 // Area in mm² of the facets a painted modifier covers.
