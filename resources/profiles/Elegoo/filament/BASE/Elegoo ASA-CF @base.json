@@ -10,5 +10,11 @@
 	],
 	"required_nozzle_HRC": [
 		"40"
+	],
+	"filament_density": [
+		"1.13"
+	],
+	"nozzle_temperature_range_low": [
+		"250"
 	]
 }
