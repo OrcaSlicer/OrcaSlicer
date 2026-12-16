@@ -53,6 +53,26 @@
 using namespace Slic3r;
 using namespace Slic3r::Test;
 
+TEST_CASE("G-code output stops at the first embedded NUL", "[GCodeWriter]")
+{
+    struct TestGCode : GCode { using GCode::GCodeOutputStream; };
+    GCodeProcessor processor;
+    FILE *file = std::tmpfile();
+    REQUIRE(file != nullptr);
+    TestGCode::GCodeOutputStream stream(file, processor);
+    stream.write(std::string());
+    stream.write(std::string("\0G1 X1\n", 7));
+    stream.write(std::string(";a\n\0G1 X2\n", 10));
+    stream.write(std::string(";b\n\0", 4));
+    stream.write(std::string(";c\n"));
+    stream.flush();
+    REQUIRE_FALSE(stream.is_error());
+    std::rewind(file);
+    char output[64];
+    const size_t count = std::fread(output, 1, sizeof(output), file);
+    REQUIRE(std::string(output, count) == ";a\n;b\n;c\n");
+}
+
 TEST_CASE("Belt machine coordinates retain a non-45-degree slicing angle", "[GCodeWriter][belt]")
 {
     PrintConfig config;

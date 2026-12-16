@@ -9195,6 +9195,10 @@ void GCode::GCodeOutputStream::close()
 
 void GCode::GCodeOutputStream::write(const std::string &what)
 {
+    // GCodeReader stops at the first NUL. Export only the same prefix.
+    if (what.find('\0') != std::string::npos)
+        return write(what.c_str());
+
     if (! what.empty()) {
         errno = 0;
         if (::fwrite(what.data(), 1, what.size(), this->f) != what.size() && m_write_errno == 0)

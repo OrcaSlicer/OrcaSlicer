@@ -413,7 +413,12 @@ protected:
     public:
         GCodeOutputStream(FILE *f, GCodeProcessor &processor) : f(f), m_processor(processor) {
             if (f != nullptr) {
-                m_io_buf.resize(1024 * 1024);
+                try {
+                    m_io_buf.resize(1024 * 1024);
+                } catch (...) {
+                    std::fclose(f);
+                    throw;
+                }
                 std::setvbuf(f, m_io_buf.data(), _IOFBF, m_io_buf.size());
             }
         }
