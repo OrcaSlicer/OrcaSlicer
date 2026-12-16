@@ -16,17 +16,29 @@
 #include <cereal/types/array.hpp>
 #include <BRepTools.hxx>
 #include <string>
+#include <cstdlib>
 #include "libslic3r/Color.hpp"
 #include "libslic3r/CAD/CadFeatureFields.hpp"
 
 namespace Slic3r {
 
-std::string brep_to_string(const TopoDS_Shape& s)
+std::string brep_to_string(const TopoDS_Shape& s, bool for_key)
 {
     if (s.IsNull()) return {};
     std::ostringstream oss;
-    BRepTools::Write(s, oss);
-    return oss.str();
+    BRepTools::Write(s, oss, !for_key, false, TopTools_FormatVersion_CURRENT);
+    if (!for_key) return oss.str();
+    // Meshing a face also clears its TShape's Checked flag (BRep_Builder::UpdateFace -> Modified): drop the flag line of every
+    // entry in the TShapes section too (seven 0/1 digits on a line of their own).
+    std::istringstream in(oss.str());
+    std::string out, line;
+    bool tshapes = false;
+    while (std::getline(in, line)) {
+        if (line.rfind("TShapes", 0) == 0) tshapes = true;
+        if (tshapes && line.size() == 7 && line.find_first_not_of("01") == std::string::npos) continue;
+        out += line; out += '\n';
+    }
+    return out;
 }
 
 TopoDS_Shape brep_from_string(const std::string& d)

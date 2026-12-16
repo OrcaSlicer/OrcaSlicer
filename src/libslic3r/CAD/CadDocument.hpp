@@ -49,8 +49,9 @@ enum class BooleanMode    { New, Add, Cut, Intersect };
 enum class ExtrudeEnd { Blind, Symmetric, TwoSided, ThroughAll, UpToFace, UpToVertex };
 
 // Serialize a TopoDS_Shape to/from a BRep string (declared before CadFeature so its
-// inline cereal save()/load() can resolve these non-dependent calls).
-std::string brep_to_string(const TopoDS_Shape& s);
+// inline cereal save()/load() can resolve these non-dependent calls). for_key=true leaves out what a tessellation changes
+// in the shape (face meshes, TShape flags): the replay-cache key must not change when the viewport or the plate meshes a body.
+std::string brep_to_string(const TopoDS_Shape& s, bool for_key = false);
 TopoDS_Shape brep_from_string(const std::string& d);
 
 struct CadFeature {
@@ -643,7 +644,7 @@ struct CadFeature {
 };
 
 // Serialize a TopoDS_Shape to/from a BRep string for cereal persistence.
-std::string brep_to_string(const TopoDS_Shape& s);
+std::string brep_to_string(const TopoDS_Shape& s, bool for_key);
 TopoDS_Shape brep_from_string(const std::string& d);
 
 // One independent solid in a multi-body document.

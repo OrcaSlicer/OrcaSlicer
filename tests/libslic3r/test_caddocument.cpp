@@ -12193,3 +12193,54 @@ TEST_CASE("repeats_of names the earlier features a feature repeats, by the rule 
     CHECK(doc.repeats_of(h2) == std::vector<int>{h1});
     CHECK(doc.repeats_of(h3).empty());
 }
+
+#include <cstdlib>
+#include <BRepMesh_IncrementalMesh.hxx>
+// An imported solid shares its faces with the body it builds; meshing that body (the viewport, the plate on save) must not
+// change the replay-cache key, or the next edit replays the whole document.
+// Two imported solids as a document's first two features.
+static CadDocument two_bodies(const TopoDS_Shape& target, const TopoDS_Shape& tool)
+{
+    CadDocument doc;
+    for (const TopoDS_Shape& s : {target, tool}) {
+        CadFeature f;
+        f.type = CadFeatureType::Import; f.name = "in"; f.imported_solid = s;
+        doc.features.push_back(f);
+    }
+    return doc;
+}
+
+TEST_CASE("meshing an imported body keeps the replay cache", "[CadDocument][incremental]")
+{
+    auto set_key_env = [](const char* v) {
+#ifdef _WIN32
+        _putenv_s("ORCA_CAD_STABLE_CACHE_KEY", v ? v : "");
+#else
+        if (v) setenv("ORCA_CAD_STABLE_CACHE_KEY", v, 1); else unsetenv("ORCA_CAD_STABLE_CACHE_KEY");
+#endif
+    };
+    const char* old = std::getenv("ORCA_CAD_STABLE_CACHE_KEY");
+    const std::string saved = old ? old : "";
+    // replayed by: a second recompute (the first one meshed the bodies for display), then one after a finer mesh of body 0
+    auto run = []() {
+        CadDocument doc = two_bodies(BRepPrimAPI_MakeBox(gp_Pnt(0, 0, 0), 10, 10, 10).Shape(),
+                                     BRepPrimAPI_MakeBox(gp_Pnt(20, 0, 0), 10, 10, 10).Shape());
+        REQUIRE(doc.recompute());
+        REQUIRE(doc.recompute());
+        const int again = doc.replay_stats.replayed;
+        BRepMesh_IncrementalMesh(doc.bodies[0].shape, 0.01, false, 0.1, false);   // the plate meshes finer than the viewport
+        REQUIRE(doc.recompute());
+        GProp_GProps p; BRepGProp::VolumeProperties(doc.bodies[0].shape, p);
+        CHECK_THAT(p.Mass(), Catch::Matchers::WithinRel(1000.0, 1e-9));
+        return std::make_pair(again, doc.replay_stats.replayed);
+    };
+    set_key_env(nullptr);
+    const auto fixed = run();
+    CHECK(fixed.first == 0);    // nothing changed: both imports come from the cache
+    CHECK(fixed.second == 0);
+    set_key_env("0");           // the old key, meshes and flags in it: every meshing invalidates both imports
+    const auto old_key = run();
+    CHECK(old_key.first == 2);
+    CHECK(old_key.second == 2);
+    set_key_env(old ? saved.c_str() : nullptr);
+}
