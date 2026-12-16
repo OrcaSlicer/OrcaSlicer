@@ -128,7 +128,7 @@ int calib_filament_extruder(size_t filament_id)
     PresetBundle&       bundle  = *wxGetApp().preset_bundle;
     Plater&             plater  = *wxGetApp().plater();
     const auto*         nozzles = bundle.printers.get_edited_preset().config.option<ConfigOptionFloats>("nozzle_diameter");
-    // Asks about the selected printer, since the print takes a printer switch only at the next Print::apply().
+    // Reads the selected printer, since a print has the previous printer's settings until its next apply().
     const bool          assigns_tools = filament_map_assigns_tools(bundle.printers.get_edited_preset().config, bundle.is_bbl_vendor(),
                                                                    plater.get_partplate_list().get_current_fff_print().takes_filament_mapping());
     return bed_exclusion_extruder_for_filament(filament_id, plater.get_global_filament_map(), plater.get_global_filament_map_mode(),

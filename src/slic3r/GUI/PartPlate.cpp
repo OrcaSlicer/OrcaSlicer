@@ -3545,7 +3545,7 @@ std::vector<int> PartPlate::get_effective_exclusion_filament_maps(
 
     const std::vector<int> configured_map = get_real_filament_maps(g_config);
     const FilamentMapMode map_mode = get_real_filament_map_mode(g_config);
-    // Asks about the selected printer, since the prints take a printer switch only at the next Print::apply().
+    // Reads the selected printer, since a print has the previous printer's settings until its next apply().
     PresetBundle *preset_bundle = wxGetApp().preset_bundle;
     const bool assigns_tools = preset_bundle != nullptr &&
         filament_map_assigns_tools(preset_bundle->printers.get_edited_preset().config, preset_bundle->is_bbl_vendor(),

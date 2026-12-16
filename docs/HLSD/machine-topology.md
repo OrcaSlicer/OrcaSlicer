@@ -84,9 +84,11 @@ areas and their collision messages, the tool-count warning, and the nozzle looku
 filaments (`T<filament>`); the agent carries the map to the printer.
 `Print::apply()` slices the objects again whenever the answer changes, whether the printer, its report or its
 topology changed it, so a caller sets the printer's identity before `apply()`.
+The GUI's bed exclusion checks and the calibration dialogs ask it for the selected printer's config, since a print
+has the previous printer's settings until its next `apply()`.
 
-The line widths take a filament's nozzle diameter from `nozzle_diameter_for_filament()` (`PrintConfig`), which reads
-the filament's tool from `filament_map` when it is passed `filament_map_assigns_tools()`, and takes tool n for
+The line widths use a filament's nozzle diameter from `nozzle_diameter_for_filament()` (`PrintConfig`), which reads
+the filament's tool from `filament_map` when it is passed `filament_map_assigns_tools()`, and uses tool n for
 filament n otherwise. `Print::filament_nozzle()` gives that diameter with the flow type of the first nozzle on the
 tool, from the topology. It returns no nozzle index, because which rack position holds the nozzle is decided by the
 grouping and the live state. The line widths are set before the grouping runs, so where the map assigns the tools,
