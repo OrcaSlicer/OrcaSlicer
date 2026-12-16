@@ -157,6 +157,10 @@ std::vector<Preference> build_table()
                   "instance will be reactivated instead.")});
 #endif
     t.checkbox("show_splash_screen", L("Show splash screen"), {L("Show the splash screen during startup.")});
+    t.checkbox("thumbnails_with_bed_gui", L("Show bed in plate selector toolbar"),
+               {L("Show the bed texture in the GUIs preview plate selector toolbar.")});
+    t.checkbox("thumbnails_with_bed_3mf", L("Show bed in 3mf file metadata pictures"),
+               {L("Show the bed texture in the 3mf file metadata pictures used for icons.")});
     t.checkbox("use_12h_time_format", L("Use 12-hour time format"),
                {L("Show clock times (estimated finish time, recent project dates) in 12-hour format with AM/PM instead of "
                   "24-hour format.")});
@@ -850,6 +854,13 @@ void apply_preference(const std::string& key)
         // apply the new mode immediately to the currently loaded preview
         if (GLCanvas3D* canvas = preview_canvas())
             canvas->apply_preview_reduced_detail_mode(config.get(key));
+    } else if (key == "thumbnails_with_bed_gui") {
+        // ORCA: the plate selector toolbar thumbnails show the bed as the setting says
+        if (Plater* plater = app.plater()) {
+            plater->force_update_all_plate_thumbnails();
+            if (GLCanvas3D* canvas = preview_canvas())
+                canvas->force_toolbar_render_update();
+        }
 #ifdef __WXMSW__
     } else if (key == "associate_3mf" || key == "associate_drc" || key == "associate_stl" || key == "associate_step") {
         const std::wstring extension = wxString::FromUTF8(key.substr(std::string("associate_").size())).ToStdWstring();

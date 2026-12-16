@@ -1169,15 +1169,6 @@ wxBoxSizer *PreferencesDialog::create_item_checkbox(wxString title, wxString too
         app_config->set_bool(param, checkbox->GetValue());
         app_config->save();
 
-        if (param == "thumbnails_with_bed_gui") {
-            if (wxGetApp().plater()) {
-                wxGetApp().plater()->force_update_all_plate_thumbnails();
-                if (wxGetApp().plater()->get_preview_canvas3D()) {
-                    wxGetApp().plater()->get_preview_canvas3D()->force_toolbar_render_update();
-                }
-            }
-        }
-
         // The dialog's controls that follow this one.
         if (param == SETTING_OPENGL_SCENE_CACHE) {
             if (m_skip_identical_frames_checkbox) m_skip_identical_frames_checkbox->Enable(checkbox->GetValue());
@@ -2075,12 +2066,6 @@ void PreferencesDialog::create_items()
 
     //// GENERAL > Settings, Features, AI features
     add_preference_rows(g_sizer, "general");
-
-    auto item_thumbnails_with_bed_gui_scr  = create_item_checkbox(_L("Show bed in plate selector toolbar"), _L("Show the bed texture in the GUIs preview plate selector toolbar."), "thumbnails_with_bed_gui");
-    g_sizer->Add(item_thumbnails_with_bed_gui_scr);
-
-    auto item_thumbnails_with_bed_3mf_scr  = create_item_checkbox(_L("Show bed in 3mf file metadata pictures"), _L("Show the bed texture in the 3mf file metadata pictures used for icons."), "thumbnails_with_bed_3mf");
-    g_sizer->Add(item_thumbnails_with_bed_3mf_scr);
 
 #if 0
     g_sizer->Add(create_item_title(_L("Filament Grouping")), 1, wxEXPAND);
