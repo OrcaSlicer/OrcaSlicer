@@ -23,6 +23,7 @@
 #include "libslic3r/TriangleMesh.hpp"
 
 #include "test_helpers.hpp"
+#include "test_utils.hpp"
 #include "libslic3r/ExtrusionEntity.hpp"
 #include "libslic3r/ExtrusionEntityCollection.hpp"
 #include "libslic3r/Model.hpp"
@@ -216,20 +217,41 @@ TEST_CASE("Tree support on the build plate only leaves out branches that land on
     CHECK(support_points(print).empty());
 }
 
-TEST_CASE("Organic tree support fills its first layer under a low overhang", "[TreeSupport][Regression]")
+TEST_CASE("Organic tree support fills the build plate under roof tips", "[TreeSupport][Regression]")
 {
-    // The overhang begins just above the first object layer, so its branch has no upper segment.
-    TriangleMesh mesh = make_cube(5, 5, 0.4);
-    TriangleMesh overhang = make_cube(10, 10, 0.2);
-    overhang.translate(2.5f, 2.5f, 0.35f);
-    mesh.merge(overhang);
-
+    // Mesh and settings from error-model.3mf. Its twelve roof tips land on the build plate.
+    const TriangleMesh mesh = load_model("organic_support_first_layer.obj");
     Slic3r::Print print;
-    slice_with_tree_support(mesh, print, "organic");
+    slice_with_tree_support(mesh, print, "organic", 25, 0, 0, {
+        { "support_top_z_distance",                  0.16 },
+        { "support_object_xy_distance",              0.55 },
+        { "support_remove_small_overhang",           1 },
+        { "support_interface_top_layers",            2 },
+        { "support_interface_bottom_layers",         2 },
+        { "support_interface_spacing",               0.35 },
+        { "tree_support_branch_diameter_organic",    2.0 },
+        { "tree_support_tip_diameter",               2.0 },
+        { "tree_support_branch_angle_organic",       45.0 },
+        { "tree_support_branch_distance_organic",    5.0 },
+        { "tree_support_angle_slow",                 30.0 },
+        { "tree_support_branch_diameter_angle",       5.0 },
+        { "tree_support_top_rate",                   30.0 },
+        { "tree_support_branch_diameter",             2.0 },
+        { "tree_support_branch_angle",               45.0 },
+        { "tree_support_wall_count",                 0 },
+        { "line_width",                              0.42 },
+        { "raft_first_layer_expansion",              15.0 },
+        { "support_line_width",                      0.42 },
+        { "support_interface_pattern",                "rectilinear_interlaced" },
+    });
 
     const auto &layers = print.objects().front()->support_layers();
     REQUIRE_FALSE(layers.empty());
-    CHECK_FALSE(layers.front()->support_fills.entities.empty());
+    // Without a footprint under the roof tips, the first layer only has interface paths.
+    const ExtrusionEntityCollection first_layer_fills = layers.front()->support_fills.flatten();
+    const bool has_support_material = std::any_of(first_layer_fills.entities.begin(), first_layer_fills.entities.end(),
+                                                  [](const ExtrusionEntity *entity) { return entity->role() == erSupportMaterial; });
+    CHECK(has_support_material);
 }
 
 TEST_CASE("A one layer raft under tree support is one first layer below the object", "[TreeSupport][Regression]")
