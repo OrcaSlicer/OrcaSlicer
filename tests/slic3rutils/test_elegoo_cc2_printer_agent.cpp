@@ -883,6 +883,46 @@ TEST_CASE("A failed read after a successful one clears the snapshot readiness an
     CHECK(tray->is_exists);
 }
 
+TEST_CASE("A printer without a connected CANVAS unit gives a ready, empty filament system", "[ElegooCC2PrinterAgent]")
+{
+    LocalMachine machine("cc2-no-canvas");
+    REQUIRE(machine.obj != nullptr);
+
+    // A unit from an earlier read, before the CANVAS was unplugged.
+    auto doc = Slic3r::FilamentSync::build_ams_print_json(
+        {{Slic3r::FilamentSync::AmsSlot{true, "PLA", "000000FF", "OFkhhUS0", 230}, {}, {}, {}}});
+    // ParseV1_0 resolves these fields through wxGetApp().preset_bundle, even for empty trays.
+    for (auto& tray : doc.at("ams").at("ams").at(0).at("tray")) {
+        tray.erase("tray_info_idx");
+        tray.erase("tray_type");
+    }
+    const auto system = machine.obj->GetFilaSystem();
+    Slic3r::DevFilaSystemParser::ParseV1_0(doc, machine.obj, system.get(), false);
+    REQUIRE(system->GetAmsById("0") != nullptr);
+
+    const nlohmann::json no_canvas = {
+        {"error_code", 0},
+        {"canvas_info", {{"canvas_list", nlohmann::json::array()}}},
+    };
+    FilamentTestCollection filaments;
+    CHECK(ElegooCC2PrinterAgent::apply_canvas_result(*machine.obj, no_canvas, filaments) == Error::None);
+
+    // The printer answered, so the sync says it has no filament system rather than that it is unreachable.
+    CHECK(machine.obj->is_filament_snapshot_ready());
+    CHECK(machine.obj->m_push_count == 0);
+    CHECK(system->GetAmsById("0") == nullptr);
+}
+
+TEST_CASE("A malformed CANVAS answer publishes nothing", "[ElegooCC2PrinterAgent]")
+{
+    LocalMachine machine("cc2-bad-canvas");
+    REQUIRE(machine.obj != nullptr);
+
+    FilamentTestCollection filaments;
+    CHECK(ElegooCC2PrinterAgent::apply_canvas_result(*machine.obj, {{"error_code", 0}}, filaments) == Error::BadResponse);
+    CHECK_FALSE(machine.obj->is_filament_snapshot_ready());
+}
+
 TEST_CASE("A snapshot satisfies the checks Sidebar::sync_ams_list runs after the fetch", "[ElegooCC2PrinterAgent]")
 {
     LocalMachine machine("cc2-sync-checks");

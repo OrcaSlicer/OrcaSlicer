@@ -407,6 +407,18 @@ ElegooCC2PrinterAgent::Error ElegooCC2PrinterAgent::query_canvas(const std::stri
     return error;
 }
 
+ElegooCC2PrinterAgent::Error ElegooCC2PrinterAgent::apply_canvas_result(MachineObject&          obj,
+                                                                         const nlohmann::json&   canvas_result,
+                                                                         const PresetCollection& filaments)
+{
+    std::vector<CanvasUnit> units;
+    const Error error = parse_canvas_info(canvas_result, units);
+    if (error != Error::None && error != Error::NoCanvas)
+        return error;
+    apply_snapshot(obj, to_ams_slots(units, filaments));
+    return Error::None;
+}
+
 void ElegooCC2PrinterAgent::apply_snapshot(MachineObject& obj, const std::vector<std::array<FilamentSync::AmsSlot, 4>>& slots)
 {
     DevFilaSystemParser::ParseV1_0(FilamentSync::build_ams_print_json(slots, "CANVAS"), &obj, obj.GetFilaSystem().get(), false);
@@ -530,7 +542,8 @@ bool ElegooCC2PrinterAgent::fetch_filament_info(std::string dev_id, FilamentSync
             // The token goes only in the query, never in a header, so libcurl has no credential header of Orca's to forward on a redirect.
             Http::get("http://" + authority + "/system/info?X-Token=" + Http::url_encode(target->token))
                 .timeout_connect(1)
-                .timeout_max(1)
+                // A slow answer on Wi-Fi may take over a second; the query still has the rest of the 3 s budget.
+                .timeout_max(2)
                 .size_limit(64 * 1024)
                 .on_complete([&](std::string response, unsigned status) {
                     body        = std::move(response);
@@ -550,12 +563,7 @@ bool ElegooCC2PrinterAgent::fetch_filament_info(std::string dev_id, FilamentSync
             if (step != Error::None)
                 return step;
 
-            std::vector<CanvasUnit> units;
-            step = parse_canvas_info(canvas_result, units);
-            if (step != Error::None)
-                return step;
-            apply_snapshot(*obj, to_ams_slots(units, preset_bundle->filaments));
-            return Error::None;
+            return apply_canvas_result(*obj, canvas_result, preset_bundle->filaments);
         }();
     } catch (const std::exception&) {
         error = Error::Exception;

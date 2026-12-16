@@ -90,6 +90,8 @@ public:
                               const std::string& client_id,
                               std::chrono::steady_clock::time_point deadline,
                               nlohmann::json& canvas_result);
+    // Publishes the CANVAS answer into the machine. A printer with no CANVAS unit connected answered too, with an empty list.
+    static Error apply_canvas_result(MachineObject& obj, const nlohmann::json& canvas_result, const PresetCollection& filaments);
     // Publishes a complete CANVAS read into the machine.
     static void apply_snapshot(MachineObject& obj, const std::vector<std::array<FilamentSync::AmsSlot, 4>>& slots);
     static void mark_snapshot_ready(MachineObject& obj);

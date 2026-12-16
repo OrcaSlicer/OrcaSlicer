@@ -906,6 +906,7 @@ public:
     bool is_info_ready(bool check_version = true) const;
     // A pull-mode printer agent read the filament system on demand, without a status push stream.
     void set_filament_snapshot_ready(bool ready) { m_filament_snapshot_ready = ready; }
+    bool is_filament_snapshot_ready() const { return m_filament_snapshot_ready; }
     bool is_filament_info_ready() const { return m_filament_snapshot_ready || is_info_ready(); }
     bool is_security_control_ready() const;
     bool is_camera_busy_off();

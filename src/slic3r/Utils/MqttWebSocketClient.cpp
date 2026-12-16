@@ -14,6 +14,7 @@
 #include <boost/beast/websocket/stream.hpp>
 #include <boost/beast/websocket/stream_base.hpp>
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <cassert>
@@ -360,7 +361,9 @@ MqttWebSocketClient::Status MqttWebSocketClient::connect(const std::string& host
     if (auto result = session.resolve(host, port, endpoints); result != Status::Ok)
         return result;
     const auto remaining = std::chrono::ceil<std::chrono::milliseconds>(session.timer.expiry() - Impl::Clock::now());
-    auto ec              = connect_until_done(session.ioc, session.ws.next_layer(), endpoints, remaining, session.timed_out);
+    // Each address gets an equal share of the time left, so one that does not answer leaves time to try the next.
+    const auto per_address = remaining / static_cast<std::chrono::milliseconds::rep>(std::max<std::size_t>(endpoints.size(), 1));
+    auto ec                = connect_until_done(session.ioc, session.ws.next_layer(), endpoints, per_address, session.timed_out);
     if (auto result = session.status(ec, Status::ConnectFailed); result != Status::Ok)
         return result;
 
