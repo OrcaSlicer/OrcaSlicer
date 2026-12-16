@@ -546,6 +546,9 @@ public:
     // Orca: whether the values a preset with a user printer model is compared with, for the marks of
     // changed settings and the revert arrow, include that model's.
     virtual bool    compare_under_user_model() const { return true; }
+    // Orca: the config a setting is edited in: the edited preset, or while a user printer is edited as a whole
+    // the printer-wide values of what the selected nozzle size sets itself.
+    DynamicPrintConfig& edited_config_of(const std::string& opt_key);
 	void			load_initial_data();
 	void			update_dirty();
 	//BBS update plater presets if update_plater_presets = true

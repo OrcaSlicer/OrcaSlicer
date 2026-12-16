@@ -655,7 +655,7 @@ ConfigTarget resolve_target(const json& args, bool for_write)
     t.config = &t.preset->config;
     if (t.type == Preset::TYPE_PRINTER) {
         // The nozzle flow type of each extruder, which its card in the sidebar picks and the project holds.
-        auto printer = std::make_shared<DynamicPrintConfig>(t.preset->config);
+        auto printer = std::make_shared<DynamicPrintConfig>(collection(t.type).edited_config_in_scope());
         if (const ConfigOption* volumes = bundle.project_config.option("nozzle_volume_type"))
             printer->set_key_value("nozzle_volume_type", volumes->clone());
         t.owned  = printer;
@@ -1475,7 +1475,7 @@ json unsaved_changes()
         if (!presets.current_is_dirty())
             continue;
         const std::vector<std::string>& options = preset_options(presets.type());
-        const DynamicPrintConfig&       config  = presets.get_edited_preset().config;
+        const DynamicPrintConfig        config  = presets.edited_config_in_scope();
         json                            changes = json::object();
         for (const std::string& id : presets.current_dirty_options(true)) {
             const auto [key, index] = option_entry(id);
@@ -1492,7 +1492,7 @@ json unsaved_changes_outcome(const json& before)
 {
     json discarded = json::object();
     for (auto it = before.begin(); it != before.end(); ++it)
-        if (json keys = discarded_changes(it.value()["changes"], collection(preset_type(it.key())).get_edited_preset().config); !keys.empty())
+        if (json keys = discarded_changes(it.value()["changes"], collection(preset_type(it.key())).edited_config_in_scope()); !keys.empty())
             discarded[it.key()] = {{"name", it.value()["name"]}, {"keys", std::move(keys)}};
     json       modified = json::object();
     const json after    = unsaved_changes();
@@ -1911,8 +1911,14 @@ json read_target(const json& args, const ConfigTarget& t, bool listing)
     };
     json out;
     if (compare) {
-        const Preset& other = compare_preset(t, arg_string(args, "compare"));
-        json          items = preset_diff(*t.preset, other, known);
+        Preset left = *t.preset, other = compare_preset(t, arg_string(args, "compare"));
+        // The edited printer as its tab shows it: a user printer edited as a whole with the printer's values.
+        if (t.edited) {
+            left.config = collection(t.type).edited_config_in_scope();
+            if (arg_string(args, "compare") == ":saved")
+                other.config = collection(t.type).selected_config_in_scope();
+        }
+        json items = preset_diff(left, other, known);
         if (meta)
             for (json& item : items)
                 add_meta(item, item["key"].get<std::string>());
@@ -2489,8 +2495,8 @@ void register_preset_tools(CommandCatalog& catalog)
         "`nozzle_volume_type` beside it (other keys go in a second call); a flow type the new preset's nozzle card does not "
         "offer is refused with those it does. The switch asks about the printer's unsaved changes (`blocked_by_dialog`) "
         "unless `reset_all` discards them first, which stays if the switch is not made. For a user printer, `scope` "
-        "printer makes the values ones for all of its nozzle sizes, which `preset_save` with the same scope saves; a setting "
-        "the selected size sets itself is refused there. Unsaved changes of one scope refuse a call in the other.\n"
+        "printer makes the values ones for all of its nozzle sizes, which `preset_save` with the same scope saves; the "
+        "selected size keeps its own value of a setting it sets itself. Unsaved changes of one scope refuse a call in the other.\n"
         "- Target object, part or `height_range`: overrides of the keys its row offers in Prepare (`settings_list` type "
         "object or region), and `extruder`; a key it does not take is refused with where it is set. null removes one; a "
         "height range keeps its `layer_height`, checked against the printer's layer heights for the range's filament. "
@@ -2529,29 +2535,37 @@ void register_preset_tools(CommandCatalog& catalog)
                 throw ToolFailure("reset_to applies to the keys given as null");
             json result = ctx.run_ui([&]() -> json {
                 ui_plater();
-                const ConfigTarget t = resolve_target(args, true);
+                ConfigTarget t = resolve_target(args, true);
                 if ((reset_all || args.contains("reset_to")) && t.object != nullptr)
                     throw ToolFailure(std::string(reset_all ? "reset_all" : "reset_to") + " is for a type's preset; on a target a null value removes an override");
                 // What a null value takes a preset's key back to: its saved value, as the key's undo arrow does,
                 // or the parent's, as its lock icon does.
-                const Preset* reference = t.object != nullptr ? nullptr :
-                                          arg_string(args, "reset_to", "saved") == "parent" ? &compare_preset(t, ":parent") :
-                                                                                               &collection(t.type).get_selected_preset();
+                const bool printer_scope = t.type == Preset::TYPE_PRINTER && arg_string(args, "scope", "nozzle") == "printer";
+                // Of a user printer edited as a whole, the printer's values of what the selected nozzle size sets itself.
+                const DynamicPrintConfig printer_wide = printer_scope ? collection(t.type).selected_printer_wide_values() : DynamicPrintConfig();
+                std::optional<Preset>    saved, reference;
+                if (t.object == nullptr) {
+                    saved = collection(t.type).get_selected_preset();
+                    saved->config.apply(printer_wide);
+                    reference = arg_string(args, "reset_to", "saved") == "parent" ? compare_preset(t, ":parent") : *saved;
+                }
                 // The scope of a user printer the values are for; with reset_all, set once the edits are discarded.
                 if (!reset_all || t.type != Preset::TYPE_PRINTER)
                     set_printer_scope(args, t.type);
-                // In the printer scope, a setting the selected nozzle size sets itself is locked in the tab: the
-                // value given for the printer would not show on this size.
-                if (t.type == Preset::TYPE_PRINTER && arg_string(args, "scope", "nozzle") == "printer")
+                // The scope decides which values the edited printer has.
+                if (t.type == Preset::TYPE_PRINTER)
+                    t = resolve_target(args, true);
+                // In the printer scope, what the tab locks: the values that go with the selected nozzle size alone.
+                if (printer_scope)
                     for (const std::string& key : collection(t.type).selected_own_options_over_user_model())
-                        if (values_in.contains(key))
+                        if (values_in.contains(key) && !printer_wide.has(key))
                             throw ToolFailure(key + " is set for the selected nozzle size, which keeps its own value; change it "
                                                     "with scope nozzle");
                 const DynamicPrintConfig before = *t.config;
                 if (t.type == Preset::TYPE_PRINTER && t.object == nullptr && values_in.contains("extruders_count"))
                     return set_extruders_count(args, before);
                 // A preset's value is checked against what it will replace: after reset_all, the saved preset.
-                const DynamicPrintConfig&                        basis = reset_all ? collection(t.type).get_selected_preset().config : *t.config;
+                const DynamicPrintConfig&                        basis = reset_all ? saved->config : *t.config;
                 const auto                                       extruders = printer_extruders();
                 std::vector<std::pair<std::string, std::string>> values;
                 std::vector<std::string>                         removals;
@@ -2567,7 +2581,7 @@ void register_preset_tools(CommandCatalog& catalog)
                     // A height range's row shows its layer height, which it always has.
                     if (it.value().is_null() && t.range && it.key() == "layer_height")
                         throw ToolFailure("A height range keeps its layer_height; give it another value");
-                    if (it.value().is_null() && reference != nullptr) {
+                    if (it.value().is_null() && reference) {
                         if (!reference->config.has(it.key()))
                             throw ToolFailure("\"" + reference->name + "\" has no " + it.key());
                         values.emplace_back(it.key(), reference->config.opt_serialize(it.key()));

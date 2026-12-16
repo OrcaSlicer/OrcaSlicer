@@ -4431,6 +4431,7 @@ Preset& PresetCollection::select_preset(size_t idx)
         idx = first_visible_idx();
     m_idx_selected = idx;
     m_edited_preset = m_presets[idx];
+    this->edit_printer_wide_values(false);
     update_saved_preset_from_current_preset();
     bool default_visible = ! m_default_suppressed || m_idx_selected < m_num_default_presets;
     for (size_t i = 0; i < m_num_default_presets; ++i)
@@ -4834,7 +4835,11 @@ std::vector<std::string> PresetCollection::current_different_from_parent_options
         return {};
     Preset reference(m_type, std::string());
     reference.config = *parent;
-    return dirty_options(&this->get_edited_preset(), &reference, deep_compare);
+    if (under_user_model || !this->has_printer_wide_values())
+        return dirty_options(&this->get_edited_preset(), &reference, deep_compare);
+    Preset edited(m_type, std::string());
+    edited.config = this->edited_config_in_scope();
+    return dirty_options(&edited, &reference, deep_compare);
 }
 
 std::vector<std::string> PresetCollection::selected_own_options_over_user_model() const
@@ -4844,6 +4849,97 @@ std::vector<std::string> PresetCollection::selected_own_options_over_user_model(
     const Preset                           &selected = this->get_selected_preset();
     const std::optional<DynamicPrintConfig> parent   = this->effective_parent_config(selected);
     return parent ? selected.config.diff(*parent) : std::vector<std::string>();
+}
+
+// Values that tell presets apart and are never a printer-wide setting of a user printer model.
+static bool is_user_printer_identity_key(const std::string &key)
+{
+    static const std::set<std::string> keys { BBL_JSON_KEY_INHERITS, "user_printer_model", "printer_settings_id", "printer_model",
+                                              "printer_variant", "nozzle_diameter" };
+    return keys.count(key) > 0;
+}
+
+// Orca: what a printer edited as a whole cannot set while its selected nozzle size does: what tells the
+// nozzle sizes apart, and the bed, which its own dialog edits in the preset.
+static bool is_nozzle_only_value(const std::string &key)
+{
+    static const std::set<std::string> keys { "printable_area", "bed_custom_texture", "bed_custom_model", "printer_extruder_id",
+                                              "printer_extruder_variant" };
+    return is_user_printer_identity_key(key) || keys.count(key) > 0;
+}
+
+DynamicPrintConfig PresetCollection::selected_printer_wide_values() const
+{
+    DynamicPrintConfig values;
+    if (m_idx_selected >= m_presets.size())
+        return values;
+    const Preset                           &selected = this->get_selected_preset();
+    const std::optional<DynamicPrintConfig> printer  = this->effective_parent_config(selected);
+    if (!printer)
+        return values;
+    for (const std::string &key : this->selected_own_options_over_user_model()) {
+        const ConfigOption *value = printer->option(key);
+        const ConfigOption *own   = selected.config.option(key);
+        if (is_nozzle_only_value(key) || value == nullptr || own == nullptr)
+            continue;
+        // The fields address the values of both by the same index.
+        if (value->is_vector() && static_cast<const ConfigOptionVectorBase*>(value)->size() != static_cast<const ConfigOptionVectorBase*>(own)->size())
+            continue;
+        values.set_key_value(key, value->clone());
+    }
+    return values;
+}
+
+void PresetCollection::edit_printer_wide_values(bool on)
+{
+    if (on && this->has_printer_wide_values())
+        return;
+    on = on && m_idx_selected < m_presets.size();
+    m_printer_wide_preset = on ? this->get_selected_preset().name : std::string();
+    m_printer_wide_saved  = on ? this->selected_printer_wide_values() : DynamicPrintConfig();
+    m_printer_wide_edited = m_printer_wide_saved;
+}
+
+DynamicPrintConfig* PresetCollection::printer_wide_values(const std::string &opt_key)
+{
+    return this->has_printer_wide_values() && m_printer_wide_edited.has(opt_key) ? &m_printer_wide_edited : nullptr;
+}
+
+DynamicPrintConfig PresetCollection::selected_config_in_scope() const
+{
+    DynamicPrintConfig config = this->get_selected_preset().config;
+    if (this->has_printer_wide_values())
+        config.apply(m_printer_wide_saved);
+    return config;
+}
+
+DynamicPrintConfig PresetCollection::edited_config_in_scope() const
+{
+    DynamicPrintConfig config = this->get_edited_preset().config;
+    if (this->has_printer_wide_values())
+        config.apply(m_printer_wide_edited);
+    return config;
+}
+
+void PresetCollection::set_printer_wide_values(const DynamicPrintConfig &config, const std::vector<std::string> &opt_keys)
+{
+    if (!this->has_printer_wide_values())
+        return;
+    t_config_option_keys keys;
+    for (const std::string &key : opt_keys)
+        if (m_printer_wide_saved.has(key.substr(0, key.find('#'))))
+            keys.emplace_back(key);
+    m_printer_wide_edited.apply_only(config, keys);
+}
+
+std::vector<std::string> PresetCollection::current_dirty_options(const bool deep_compare) const
+{
+    if (!this->has_printer_wide_values())
+        return dirty_options(&this->get_edited_preset(), &this->get_selected_preset(), deep_compare);
+    Preset edited(m_type, std::string()), selected(m_type, std::string());
+    edited.config   = this->edited_config_in_scope();
+    selected.config = this->selected_config_in_scope();
+    return dirty_options(&edited, &selected, deep_compare);
 }
 
 const Preset* PrinterPresetCollection::find_user_printer_model(const std::string &name) const
@@ -4924,14 +5020,6 @@ std::string printer_variant_preset_name(const std::string &model, const std::str
     return variant.empty() ? model : model + " " + variant + " nozzle";
 }
 
-// Values that tell presets apart and are never a printer-wide setting of a user printer model.
-static bool is_user_printer_identity_key(const std::string &key)
-{
-    static const std::set<std::string> keys { BBL_JSON_KEY_INHERITS, "user_printer_model", "printer_settings_id", "printer_model",
-                                              "printer_variant", "nozzle_diameter" };
-    return keys.count(key) > 0;
-}
-
 // Write a model's file, and mark a synced one as changed.
 static bool save_user_printer_model(Preset &model)
 {
@@ -4965,6 +5053,10 @@ bool PrinterPresetCollection::create_user_printer(const std::string &model_name,
         for (const std::string &key : this->get_edited_preset().config.diff(selected.config))
             if (!is_user_printer_identity_key(key))
                 model.config.set_key_value(key, this->get_edited_preset().config.option(key)->clone());
+        // The copy's nozzle size keeps its own values, and the printer takes the edited ones.
+        if (this->has_printer_wide_values())
+            for (const std::string &key : m_printer_wide_edited.diff(m_printer_wide_saved))
+                model.config.set_key_value(key, m_printer_wide_edited.option(key)->clone());
         // The layout the per-variant values are read by, as a preset's own file has it.
         for (const std::string &key : {extruder_id_name, extruder_variant_name})
             if (!key.empty() && this->get_edited_preset().config.has(key))
@@ -4994,7 +5086,10 @@ bool PrinterPresetCollection::save_edited_to_user_printer_model()
     if (parent == nullptr)
         return false;
     const std::vector<std::string> changed = this->get_edited_preset().config.diff(selected.config);
-    if (changed.empty())
+    // Settings the selected nozzle size sets itself: the printer takes the value, the nozzle size keeps its own.
+    const std::vector<std::string> changed_under_nozzle = this->has_printer_wide_values() ? m_printer_wide_edited.diff(m_printer_wide_saved) :
+                                                                                           std::vector<std::string>();
+    if (changed.empty() && changed_under_nozzle.empty())
         return true;
 
     // What each nozzle size sets itself, taken before the model changes under it.
@@ -5010,15 +5105,20 @@ bool PrinterPresetCollection::save_edited_to_user_printer_model()
     std::string            extruder_id_name, extruder_variant_name;
     std::set<std::string> *key_set1 = nullptr, *key_set2 = nullptr;
     Preset::get_extruder_names_and_keysets(Preset::TYPE_PRINTER, extruder_id_name, extruder_variant_name, &key_set1, &key_set2);
-    for (const std::string &key : changed) {
-        if (is_user_printer_identity_key(key) || key == extruder_id_name || key == extruder_variant_name)
-            continue;
-        const ConfigOption *value        = this->get_edited_preset().config.option(key);
+    const auto set_in_model = [&model, parent](const std::string &key, const ConfigOption *value) {
         const ConfigOption *parent_value = parent->config.option(key);
         if (parent_value != nullptr && *parent_value == *value)
             model.config.erase(key);
         else
             model.config.set_key_value(key, value->clone());
+    };
+    for (const std::string &key : changed_under_nozzle)
+        set_in_model(key, m_printer_wide_edited.option(key));
+    for (const std::string &key : changed) {
+        if (is_user_printer_identity_key(key) || key == extruder_id_name || key == extruder_variant_name)
+            continue;
+        const ConfigOption *value = this->get_edited_preset().config.option(key);
+        set_in_model(key, value);
         // A value the selected nozzle size sets itself stays what it was just edited to.
         for (auto &[preset, own] : own_values)
             if (preset == &selected && own.has(key))
@@ -5042,7 +5142,13 @@ bool PrinterPresetCollection::save_edited_to_user_printer_model()
                 preset->save_info();
             }
         }
+    const bool printer_wide = this->has_printer_wide_values();
     this->discard_current_changes();
+    if (printer_wide) {
+        // Read again under the saved model.
+        this->edit_printer_wide_values(false);
+        this->edit_printer_wide_values(true);
+    }
     return true;
 }
 

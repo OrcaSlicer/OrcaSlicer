@@ -813,6 +813,21 @@ public:
     // preset without a model.
     std::vector<std::string> selected_own_options_over_user_model() const;
 
+    // Orca: the values a user printer has for the settings its selected nozzle size sets itself. While the
+    // printer is edited as a whole they are kept beside the edited preset, which keeps the nozzle size's own
+    // values and is what gets sliced. Turning this on again for the same preset keeps unsaved edits.
+    void                      edit_printer_wide_values(bool on);
+    // Those values as saved, whether or not they are being edited.
+    DynamicPrintConfig        selected_printer_wide_values() const;
+    // The config such a setting is edited in, null for any other setting: that one is edited in the edited preset.
+    DynamicPrintConfig*       printer_wide_values(const std::string &opt_key);
+    const DynamicPrintConfig* printer_wide_values(const std::string &opt_key) const { return const_cast<PresetCollection*>(this)->printer_wide_values(opt_key); }
+    // The selected and the edited preset's values as the printer edited as a whole has them.
+    DynamicPrintConfig        selected_config_in_scope() const;
+    DynamicPrintConfig        edited_config_in_scope() const;
+    // Takes the listed settings (key or key#index) from a config, where they are edited as printer-wide values.
+    void                      set_printer_wide_values(const DynamicPrintConfig &config, const std::vector<std::string> &opt_keys);
+
 	// Return the selected preset including the user modifications.
     Preset&         get_edited_preset()         { return m_edited_preset; }
     const Preset&   get_edited_preset() const   { return m_edited_preset; }
@@ -856,6 +871,7 @@ public:
     void            discard_current_changes() {
         m_presets[m_idx_selected].reset_dirty();
         m_edited_preset = m_presets[m_idx_selected];
+        m_printer_wide_edited = m_printer_wide_saved;
 //        update_saved_preset_from_current_preset();
     }
 
@@ -945,10 +961,9 @@ public:
 
     // Compare the content of get_selected_preset() with get_edited_preset() configs, return true if they differ.
     bool                        current_is_dirty() const
-        { return is_dirty(&this->get_edited_preset(), &this->get_selected_preset()); }
+        { return is_dirty(&this->get_edited_preset(), &this->get_selected_preset()) || (this->has_printer_wide_values() && !m_printer_wide_edited.equals(m_printer_wide_saved)); }
     // Compare the content of get_selected_preset() with get_edited_preset() configs, return the list of keys where they differ.
-    std::vector<std::string>    current_dirty_options(const bool deep_compare = false) const
-        { return dirty_options(&this->get_edited_preset(), &this->get_selected_preset(), deep_compare); }
+    std::vector<std::string>    current_dirty_options(const bool deep_compare = false) const;
     // Compare the content of get_selected_preset() with get_edited_preset() configs, return the list of keys where they differ.
     std::vector<std::string>    current_different_from_parent_options(const bool deep_compare = false) const
         { return dirty_options(&this->get_edited_preset(), this->get_selected_preset_parent(), deep_compare); }
@@ -1146,6 +1161,14 @@ public:
     static std::vector<std::string> dirty_options(const Preset *edited, const Preset *reference, const bool deep_compare = false);
     //BBS: add function for dirty_options_without_option_list
     static std::vector<std::string> dirty_options_without_option_list(const Preset *edited, const Preset *reference, const std::set<std::string>& option_ignore_list, const bool deep_compare = false);
+protected:
+    // Orca: see edit_printer_wide_values(). They are the values of the preset named here, and of no other.
+    std::string             m_printer_wide_preset;
+    DynamicPrintConfig      m_printer_wide_saved;
+    DynamicPrintConfig      m_printer_wide_edited;
+    bool                    has_printer_wide_values() const
+        { return !m_printer_wide_preset.empty() && m_idx_selected < m_presets.size() && m_presets[m_idx_selected].name == m_printer_wide_preset; }
+
 private:
     // Type of this PresetCollection: TYPE_PRINT, TYPE_FILAMENT or TYPE_PRINTER.
     Preset::Type            m_type;

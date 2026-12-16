@@ -1904,9 +1904,9 @@ void UnsavedChangesDialog::update_tree(Preset::Type type, PresetCollection* pres
     // Display a dialog showing the dirty options in a human readable form.
     for (PresetCollection* presets : presets_list)
     {
-        const DynamicPrintConfig& old_config = presets->get_selected_preset().config;
+        const DynamicPrintConfig  old_config = presets->selected_config_in_scope();
         const PrinterTechnology&  old_pt     = presets->get_selected_preset().printer_technology();
-        const DynamicPrintConfig& new_config = presets->get_edited_preset().config;
+        const DynamicPrintConfig  new_config = presets->edited_config_in_scope();
         type = presets->type();
 
         const std::map<wxString, std::string>& category_icon_map = wxGetApp().get_tab(type)->get_category_icon_map();

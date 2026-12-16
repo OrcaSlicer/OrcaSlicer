@@ -254,7 +254,8 @@ A user printer keeps the machine's settings once for all of its nozzle sizes and
 ([user-printer-presets.md](user-printer-presets.md)). `scope` on `settings_set`, `preset_save` and `preset_delete`
 is the Printer settings' Nozzle/Printer switch: `nozzle` (default) acts on the selected size's preset, `printer` on
 the printer. `preset_save`'s `name` names what the scope saves, so a call without `scope` saves a preset of the
-name it gives. `settings_get`'s `compare: ":parent"` and `settings_set`'s `reset_to: "parent"` take the system
+name it gives. While the switch is on the printer, `settings_get` without `preset` reads the printer's values, also
+of what the selected size sets itself. `settings_get`'s `compare: ":parent"` and `settings_set`'s `reset_to: "parent"` take the system
 preset the printer preset inherits from in both scopes, not the printer-wide value.
 
 ### Filaments

@@ -1321,23 +1321,21 @@ class PresetsTest:
         shop(4, after_4)
         self.selection_is(f"{s} 4", f"{shop04} | Std | PLA")
 
-        self.t.refused(f"{s} 5: a setting the size sets itself is refused for the printer",
-                       lambda: self.c.call("settings_set", type="printer", scope="printer",
-                                           values={"printable_height": 222}),
-                       words="printable_height is set for the selected nozzle size")
+        reply = self.set("printer", scope="printer", values={"printable_height": 222})
+        self.t.equal(f"{s} 5: the reply's applied", reply.get("applied"), {"printable_height": "222"})
         shop(5, after_4)
-        self.selection_is(f"{s} 5", f"{shop04} | Std | PLA")
+        self.selection_is(f"{s} 5", f'{shop04}[printable_height "222"] | Std | PLA')
 
         self.set("printer", scope="printer", values={"machine_end_gcode": "; MCP END 2"})
         self.t.refused(f"{s} 6: the printer's edits are not saved to the nozzle size",
                        lambda: self.c.call("preset_save", type="printer", name=shop04),
                        words="unsaved changes made with scope printer")
         shop(6, after_4)
-        self.selection_is(f"{s} 6", f'{shop04}[machine_end_gcode "; MCP END 2"] | Std | PLA')
+        self.selection_is(f"{s} 6", f'{shop04}[machine_end_gcode "; MCP END 2", printable_height "222"] | Std | PLA')
 
         reply = self.run("preset_save", type="printer", scope="printer", name="MCP Shop")
         self.t.equal(f"{s} 7: the reply", (reply.get("saved"), reply.get("scope")), (shop04, "printer"))
-        after_7 = {shop04: ("; MCP END 2", "240", "MCP Shop"), shop06: ("; MCP END 2", "250", "MCP Shop")}
+        after_7 = {shop04: ("; MCP END 2", "240", "MCP Shop"), shop06: ("; MCP END 2", "222", "MCP Shop")}
         shop(7, after_7)
         self.selection_is(f"{s} 7", f"{shop04} | Std | PLA")
 
@@ -1365,7 +1363,7 @@ class PresetsTest:
                      [works04, works06])
         self.t.equal(f"{s} 9: each keeps its values under the new printer",
                      (self.printer_values(works04), self.printer_values(works06)),
-                     (("; MCP END 2", "240", "MCP Works"), ("; MCP END 2", "250", "MCP Works")))
+                     (("; MCP END 2", "240", "MCP Works"), ("; MCP END 2", "222", "MCP Works")))
         self.selection_is(f"{s} 9", f"{works06} | Std | PLA")
 
         reply = self.run("preset_delete", type="printer", name=works06)

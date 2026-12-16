@@ -7452,10 +7452,8 @@ void GUI_App::check_flat_user_printers(bool by_user)
     }
     m_sync_user_presets_now.store(true, std::memory_order_release);
     mainframe->update_side_preset_ui();
-    if (Tab *tab = get_tab(Preset::TYPE_PRINTER)) {
-        tab->reload_config();
-        tab->update_changed_ui();
-    }
+    if (Tab *tab = get_tab(Preset::TYPE_PRINTER))
+        tab->load_current_preset();
 
     message = format_wxstr(_L("Your printer presets were converted.\n\nA backup of your presets was saved to:\n%1%"), migration.backup);
     if (!migration.failed.empty()) {

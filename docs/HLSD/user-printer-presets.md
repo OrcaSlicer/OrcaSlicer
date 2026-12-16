@@ -66,8 +66,11 @@ The Printer settings tab always shows the selected variant; an edit scope decide
 | Changed-setting marks compare with | the system variant | the system variant with the model applied |
 | Reverting a setting returns it to | the system value | the printer-wide value |
 
-In printer scope a setting the selected variant sets itself is locked, as is the nozzle diameter: the
-printer-wide value would not be visible there. Saving to the model re-resolves every variant of the printer
+In printer scope a setting the selected variant sets itself shows and takes the printer-wide value, which the
+variant keeps overriding. Those values are held beside the edited preset
+(`PresetCollection::edit_printer_wide_values()`), so the edited preset stays what is sliced. Locked are the
+nozzle diameter and, where the variant sets them, the bed shape with its texture and model, which are edited in
+the preset itself. Saving to the model re-resolves every variant of the printer
 in memory; their files are not rewritten, because they hold no printer-wide values. A setting set back to
 the system variant's value is removed from the model.
 

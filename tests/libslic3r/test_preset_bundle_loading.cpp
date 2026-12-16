@@ -10182,6 +10182,29 @@ TEST_CASE("A nozzle change on a user printer stays among that printer's own nozz
     CHECK(bundle.get_similar_printer_preset({}, "0.8") == nullptr);
 }
 
+TEST_CASE("A nozzle picked on a user printer is that printer's, not another user printer's of the same system model", "[Preset][Bundle]")
+{
+    ScopedTemporaryDir temp_dir;
+    PresetBundle       bundle;
+    add_system_printer(bundle, "Test Printer 0.4 nozzle", "0.4", "SYSTEM 0.4");
+    add_system_printer(bundle, "Test Printer 0.6 nozzle", "0.6", "SYSTEM 0.6");
+    add_system_printer(bundle, "Test Printer 0.8 nozzle", "0.8", "SYSTEM 0.8");
+    // The other printer's presets come first by name.
+    for (const std::string printer : {"A Printer", "My Printer"})
+        write_user_printer_model(temp_dir.path(), printer, "");
+    write_user_printer_variant(temp_dir.path(), "A Printer 0.6 nozzle", "Test Printer 0.6 nozzle", "A Printer");
+    write_user_printer_variant(temp_dir.path(), "A Printer 0.8 nozzle", "Test Printer 0.8 nozzle", "A Printer");
+    write_user_printer_variant(temp_dir.path(), "My Printer 0.4 nozzle", "Test Printer 0.4 nozzle", "My Printer");
+    write_user_printer_variant(temp_dir.path(), "My Printer 0.6 nozzle", "Test Printer 0.6 nozzle", "My Printer");
+    load_user_printers(bundle, temp_dir.path());
+    REQUIRE(bundle.printers.select_preset_by_name("My Printer 0.4 nozzle", true));
+
+    const Preset *large = bundle.get_printer_preset_of_variant("0.6");
+    REQUIRE(large != nullptr);
+    CHECK(large->name == "My Printer 0.6 nozzle");
+    // The other user printer and the system printer have a 0.8 nozzle, this printer does not.
+    CHECK(bundle.get_printer_preset_of_variant("0.8") == nullptr);
+}
 TEST_CASE("A printer-wide change saved to a user printer's model reaches every nozzle size", "[Preset][Bundle]")
 {
     ScopedTemporaryDir temp_dir;
@@ -10221,6 +10244,63 @@ TEST_CASE("A printer-wide change saved to a user printer's model reaches every n
     REQUIRE(bundle.printers.save_edited_to_user_printer_model());
     CHECK_FALSE(read_json(model_file).contains("machine_start_gcode"));
     CHECK(large->config.opt_string("machine_start_gcode") == "SYSTEM 0.6");
+}
+
+TEST_CASE("A printer-wide value of a setting the nozzle size sets itself is saved to the printer and leaves the nozzle size as it is", "[Preset][Bundle]")
+{
+    ScopedTemporaryDir temp_dir;
+    PresetBundle       bundle;
+    add_system_printer(bundle, "Test Printer 0.4 nozzle", "0.4", "SYSTEM 0.4");
+    add_system_printer(bundle, "Test Printer 0.6 nozzle", "0.6", "SYSTEM 0.6");
+    write_user_printer_model(temp_dir.path(), "My Printer", R"(,"printable_height":"300")");
+    write_user_printer_variant(temp_dir.path(), "My Printer 0.4 nozzle", "Test Printer 0.4 nozzle", "My Printer", R"(,"printable_height":"275")");
+    write_user_printer_variant(temp_dir.path(), "My Printer 0.6 nozzle", "Test Printer 0.6 nozzle", "My Printer");
+    load_user_printers(bundle, temp_dir.path());
+    PresetCollection &printers = bundle.printers;
+    REQUIRE(printers.select_preset_by_name("My Printer 0.4 nozzle", true));
+
+    // Edited as one nozzle size, every setting is the preset's.
+    CHECK(printers.printer_wide_values("printable_height") == nullptr);
+
+    printers.edit_printer_wide_values(true);
+    CHECK(printers.printer_wide_values("machine_start_gcode") == nullptr);
+    REQUIRE(printers.printer_wide_values("printable_height") != nullptr);
+    CHECK_THAT(printers.printer_wide_values("printable_height")->opt_float("printable_height"), Catch::Matchers::WithinAbs(300., 1e-9));
+    CHECK_FALSE(printers.current_is_dirty());
+
+    printers.printer_wide_values("printable_height")->set_key_value("printable_height", new ConfigOptionFloat(320));
+    CHECK(printers.current_is_dirty());
+    CHECK(printers.current_dirty_options(true) == std::vector<std::string>{"printable_height"});
+    // What is sliced keeps the nozzle size's own value.
+    CHECK_THAT(printers.get_edited_preset().config.opt_float("printable_height"), Catch::Matchers::WithinAbs(275., 1e-9));
+
+    SECTION("discarded, the printer keeps its value") {
+        printers.discard_current_changes();
+        CHECK_FALSE(printers.current_is_dirty());
+        CHECK_THAT(printers.printer_wide_values("printable_height")->opt_float("printable_height"), Catch::Matchers::WithinAbs(300., 1e-9));
+    }
+    SECTION("reverted by its key, the printer keeps its value") {
+        printers.set_printer_wide_values(printers.selected_config_in_scope(), {"printable_height", "machine_start_gcode"});
+        CHECK_FALSE(printers.current_is_dirty());
+        CHECK(printers.printer_wide_values("machine_start_gcode") == nullptr);
+    }
+    SECTION("another preset selected, the edit is gone") {
+        REQUIRE(printers.select_preset_by_name("My Printer 0.6 nozzle", true));
+        CHECK_FALSE(printers.current_is_dirty());
+        CHECK(printers.printer_wide_values("printable_height") == nullptr);
+    }
+    SECTION("saved, it reaches the nozzle sizes that do not set it") {
+        const std::string model_file = bundle.printers.find_user_printer_model("My Printer")->file;
+        REQUIRE(bundle.printers.save_edited_to_user_printer_model());
+        CHECK_FALSE(printers.current_is_dirty());
+        CHECK(read_json(model_file).value("printable_height", "") == "320");
+        const Preset *small = printers.find_preset("My Printer 0.4 nozzle", false, true);
+        const Preset *large = printers.find_preset("My Printer 0.6 nozzle", false, true);
+        CHECK_THAT(small->config.opt_float("printable_height"), Catch::Matchers::WithinAbs(275., 1e-9));
+        CHECK_THAT(large->config.opt_float("printable_height"), Catch::Matchers::WithinAbs(320., 1e-9));
+        CHECK(read_json(small->file).value("printable_height", "") == "275");
+        CHECK_THAT(printers.printer_wide_values("printable_height")->opt_float("printable_height"), Catch::Matchers::WithinAbs(320., 1e-9));
+    }
 }
 
 TEST_CASE("A user printer made of a system printer keeps the edits in its model or in its nozzle size", "[Preset][Bundle]")
