@@ -2996,9 +2996,7 @@ void PrintConfigDef::init_fff_params()
     def->label = L("Small support perimeters");
     def->category = L("Speed");
     def->tooltip = L("Same as \"Small perimeters\", but for supports. "
-                    "This separate setting is used for support and support interface extrusions that the "
-                    "\"Small support perimeters threshold\" counts as small, so with that threshold at 0, the "
-                    "default, it has no effect. "
+                    "This separate setting will affect the speed of support for areas <= `small_support_perimeter_threshold`. "
                     "If expressed as a percentage (for example: 80%), it will be calculated on the support or support interface speed setting above.\n\nThe resulting speed is limited by the filament's \"Max volumetric speed\".");
     def->sidetext = L("mm/s or %");
     def->ratio_over = "support_speed";
@@ -3009,14 +3007,7 @@ void PrintConfigDef::init_fff_params()
     def = this->add("small_support_perimeter_threshold", coFloats);
     def->label = L("Small support perimeters threshold");
     def->category = L("Speed");
-    def->tooltip = L("Sets which support extrusions count as small support perimeters. The value is a radius, not a "
-                     "length: a continuous support or support interface extrusion (a loop, or lines printed without a "
-                     "break) is small when its length, measured along the middle of the line, is at most the "
-                     "circumference of a circle of this radius, 2π × this value. For example, 1 mm covers round loops "
-                     "up to 2 mm in diameter and continuous lines up to 6.28 mm long. The outline of a tree support "
-                     "branch can start with a short anchor, up to about 6 line widths, that counts toward its length. "
-                     "Small support perimeters use the \"Small support perimeters\" speed. Setting this to 0, the "
-                     "default, turns that speed off.");
+    def->tooltip = L("This sets the threshold for small support perimeter length. The default threshold is 0mm.");
     def->sidetext = L("mm");	// millimeters, CIS languages need translation
     def->min = 0;
     def->mode = comAdvanced;

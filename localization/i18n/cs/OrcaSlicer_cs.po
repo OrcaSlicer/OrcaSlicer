@@ -17606,22 +17606,16 @@ msgid "Small support perimeters"
 msgstr "Malé obvody podpor"
 
 # AI Translated
-msgid ""
-"Same as \"Small perimeters\", but for supports. This separate setting is used for support and support interface extrusions that the \"Small support perimeters threshold\" counts as small, so with that threshold at 0, the default, it has no effect. If expressed as a percentage (for example: 80%), it will be calculated on the support or support interface speed setting above.\n"
-"\n"
-"The resulting speed is limited by the filament's \"Max volumetric speed\"."
-msgstr ""
-"Stejné jako „Malé obvody“, ale pro podpory. Toto samostatné nastavení se používá pro extruze podpor a rozhraní podpor, které „Práh malých obvodů podpor“ považuje za malé, takže při prahu 0, což je výchozí hodnota, nemá žádný vliv. Pokud je vyjádřeno v procentech (například 80 %), bude vypočítáno z výše uvedeného nastavení rychlosti podpor nebo rozhraní podpor.\n"
-"\n"
-"Výsledná rychlost je omezena hodnotou „Maximální objemová rychlost“ filamentu."
+msgid "Same as \"Small perimeters\", but for supports. This separate setting will affect the speed of support for areas <= `small_support_perimeter_threshold`. If expressed as a percentage (for example: 80%), it will be calculated on the support or support interface speed setting above."
+msgstr "Stejné jako „Malé obvody“, ale pro podpory. Toto samostatné nastavení ovlivňuje rychlost podpor v oblastech <= `small_support_perimeter_threshold`. Pokud je vyjádřeno v procentech (například 80 %), bude vypočítáno z výše uvedeného nastavení rychlosti podpor nebo rozhraní podpor."
 
 # AI Translated
 msgid "Small support perimeters threshold"
 msgstr "Práh malých obvodů podpor"
 
 # AI Translated
-msgid "Sets which support extrusions count as small support perimeters. The value is a radius, not a length: a continuous support or support interface extrusion (a loop, or lines printed without a break) is small when its length, measured along the middle of the line, is at most the circumference of a circle of this radius, 2π × this value. For example, 1 mm covers round loops up to 2 mm in diameter and continuous lines up to 6.28 mm long. The outline of a tree support branch can start with a short anchor, up to about 6 line widths, that counts toward its length. Small support perimeters use the \"Small support perimeters\" speed. Setting this to 0, the default, turns that speed off."
-msgstr "Určuje, které extruze podpor se považují za malé obvody podpor. Hodnota je poloměr, ne délka: souvislá extruze podpory nebo rozhraní podpory (smyčka nebo čáry tištěné bez přerušení) je malá, pokud její délka měřená středem čáry není větší než obvod kruhu o tomto poloměru, tedy 2π × tato hodnota. Například 1 mm zahrnuje kruhové smyčky o průměru do 2 mm a souvislé čáry dlouhé do 6,28 mm. Obrys větve stromové podpěry může začínat krátkou kotvou dlouhou zhruba až 6 šířek čáry, která se započítává do jeho délky. Pro malé obvody podpor platí rychlost „Malé obvody podpor“. Výchozí hodnota 0 tuto rychlost vypíná."
+msgid "This sets the threshold for small support perimeter length. The default threshold is 0mm."
+msgstr "Nastavuje práh pro délku malého obvodu podpor. Výchozí práh je 0 mm."
 
 msgid "Walls printing order"
 msgstr "Pořadí tisku stěn"

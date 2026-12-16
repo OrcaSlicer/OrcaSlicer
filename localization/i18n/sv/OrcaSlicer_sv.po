@@ -18808,22 +18808,16 @@ msgid "Small support perimeters"
 msgstr "Små supportperimetrar"
 
 # AI Translated
-msgid ""
-"Same as \"Small perimeters\", but for supports. This separate setting is used for support and support interface extrusions that the \"Small support perimeters threshold\" counts as small, so with that threshold at 0, the default, it has no effect. If expressed as a percentage (for example: 80%), it will be calculated on the support or support interface speed setting above.\n"
-"\n"
-"The resulting speed is limited by the filament's \"Max volumetric speed\"."
-msgstr ""
-"Samma som \"Små perimetrar\", men för support. Den här separata inställningen gäller extruderingar av support och support kontaktyta som \"Tröskel för små supportperimetrar\" räknar som små, så med den tröskeln på 0, standardvärdet, har den ingen effekt. Om den anges i procent (till exempel 80%) beräknas den utifrån inställningen för hastighet för support eller support kontaktyta ovan.\n"
-"\n"
-"Den resulterande hastigheten begränsas av filamentets \"Max volymetrisk hastighet\"."
+msgid "Same as \"Small perimeters\", but for supports. This separate setting will affect the speed of support for areas <= `small_support_perimeter_threshold`. If expressed as a percentage (for example: 80%), it will be calculated on the support or support interface speed setting above."
+msgstr "Samma som \"Små perimetrar\", men för support. Den här separata inställningen påverkar supporthastigheten för områden <= `small_support_perimeter_threshold`. Om den anges i procent (till exempel 80%) beräknas den utifrån inställningen för hastighet för support eller support kontaktyta ovan."
 
 # AI Translated
 msgid "Small support perimeters threshold"
 msgstr "Tröskel för små supportperimetrar"
 
 # AI Translated
-msgid "Sets which support extrusions count as small support perimeters. The value is a radius, not a length: a continuous support or support interface extrusion (a loop, or lines printed without a break) is small when its length, measured along the middle of the line, is at most the circumference of a circle of this radius, 2π × this value. For example, 1 mm covers round loops up to 2 mm in diameter and continuous lines up to 6.28 mm long. The outline of a tree support branch can start with a short anchor, up to about 6 line widths, that counts toward its length. Small support perimeters use the \"Small support perimeters\" speed. Setting this to 0, the default, turns that speed off."
-msgstr "Anger vilka supportextruderingar som räknas som små supportperimetrar. Värdet är en radie, inte en längd: en sammanhängande extrudering av support eller support kontaktyta (en slinga, eller linjer som skrivs ut utan avbrott) är liten om dess längd, mätt längs linjens mitt, högst är omkretsen av en cirkel med den här radien, alltså 2π × värdet. Till exempel omfattar 1 mm runda slingor med upp till 2 mm diameter och sammanhängande linjer upp till 6,28 mm långa. Konturen av en gren i tree support kan börja med ett kort ankare på upp till ungefär 6 linjebredder, som räknas in i dess längd. Små supportperimetrar använder hastigheten \"Små supportperimetrar\". Standardvärdet 0 stänger av den hastigheten."
+msgid "This sets the threshold for small support perimeter length. The default threshold is 0mm."
+msgstr "Detta anger tröskeln för längden på små supportperimetrar. Standardtröskeln är 0 mm."
 
 # AI Translated
 msgid "Walls printing order"

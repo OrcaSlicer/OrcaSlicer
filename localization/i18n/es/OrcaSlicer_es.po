@@ -16931,21 +16931,14 @@ msgid "Small support perimeters"
 msgstr "Perímetros pequeños de soporte"
 
 # AI Translated
-msgid ""
-"Same as \"Small perimeters\", but for supports. This separate setting is used for support and support interface extrusions that the \"Small support perimeters threshold\" counts as small, so with that threshold at 0, the default, it has no effect. If expressed as a percentage (for example: 80%), it will be calculated on the support or support interface speed setting above.\n"
-"\n"
-"The resulting speed is limited by the filament's \"Max volumetric speed\"."
-msgstr ""
-"Igual que \"Perímetros pequeños\", pero para los soportes. Este ajuste independiente se aplica a las extrusiones de soporte y de interfaz de soporte que el \"Umbral de perímetros pequeños de soporte\" considera pequeñas, por lo que con ese umbral en 0, el valor predeterminado, no tiene efecto. Si se expresa como porcentaje (por ejemplo: 80%), se calculará sobre el ajuste de velocidad de soporte o de interfaz de soporte anterior.\n"
-"\n"
-"La velocidad resultante está limitada por la \"Velocidad volumétrica máxima\" del filamento."
+msgid "Same as \"Small perimeters\", but for supports. This separate setting will affect the speed of support for areas <= `small_support_perimeter_threshold`. If expressed as a percentage (for example: 80%), it will be calculated on the support or support interface speed setting above."
+msgstr "Igual que \"Perímetros pequeños\", pero para los soportes. Este ajuste independiente afectará a la velocidad del soporte en áreas <= `small_support_perimeter_threshold`. Si se expresa como porcentaje (por ejemplo: 80%), se calculará sobre el ajuste de velocidad de soporte o de interfaz de soporte anterior."
 
 msgid "Small support perimeters threshold"
 msgstr "Umbral de perímetros pequeños de soporte"
 
-# AI Translated
-msgid "Sets which support extrusions count as small support perimeters. The value is a radius, not a length: a continuous support or support interface extrusion (a loop, or lines printed without a break) is small when its length, measured along the middle of the line, is at most the circumference of a circle of this radius, 2π × this value. For example, 1 mm covers round loops up to 2 mm in diameter and continuous lines up to 6.28 mm long. The outline of a tree support branch can start with a short anchor, up to about 6 line widths, that counts toward its length. Small support perimeters use the \"Small support perimeters\" speed. Setting this to 0, the default, turns that speed off."
-msgstr "Define qué extrusiones de soporte se consideran perímetros pequeños de soporte. El valor es un radio, no una longitud: una extrusión continua de soporte o de interfaz de soporte (un bucle, o líneas impresas sin interrupción) es pequeña si su longitud, medida por el centro de la línea, no supera la circunferencia de un círculo de este radio, es decir, 2π × este valor. Por ejemplo, 1 mm abarca bucles redondos de hasta 2 mm de diámetro y líneas continuas de hasta 6,28 mm de longitud. El contorno de una rama de soporte de árbol puede empezar con un anclaje corto, de hasta unas 6 anchuras de línea, que se incluye en la longitud del contorno. Los perímetros pequeños de soporte usan la velocidad «Perímetros pequeños de soporte». El valor 0, el predeterminado, desactiva esa velocidad."
+msgid "This sets the threshold for small support perimeter length. The default threshold is 0mm."
+msgstr "Esto establece el umbral para la longitud de los perímetros pequeños de soporte. El umbral predeterminado es 0mm."
 
 msgid "Walls printing order"
 msgstr "Orden de impresión de perímetros"

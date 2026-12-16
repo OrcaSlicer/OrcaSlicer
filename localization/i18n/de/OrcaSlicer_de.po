@@ -17295,22 +17295,16 @@ msgid "Small support perimeters"
 msgstr "Feine Strukturen für Stützen"
 
 # AI Translated
-msgid ""
-"Same as \"Small perimeters\", but for supports. This separate setting is used for support and support interface extrusions that the \"Small support perimeters threshold\" counts as small, so with that threshold at 0, the default, it has no effect. If expressed as a percentage (for example: 80%), it will be calculated on the support or support interface speed setting above.\n"
-"\n"
-"The resulting speed is limited by the filament's \"Max volumetric speed\"."
-msgstr ""
-"Wie „Feine Strukturen“, aber für Stützen. Diese separate Einstellung gilt für Extrusionen der Stützen und der Stützstruktur-Schnittstelle, die der „Schwellenwert für feine Strukturen der Stützen“ als klein einstuft. Beim Standardwert 0 dieses Schwellenwerts hat sie daher keine Wirkung. Wenn als Prozentsatz angegeben (zum Beispiel: 80%), wird sie auf die obige Geschwindigkeitseinstellung für Stützen oder die Stützstruktur-Schnittstelle berechnet.\n"
-"\n"
-"Die resultierende Geschwindigkeit wird durch die „Maximale Volumengeschwindigkeit“ des Filaments begrenzt."
+msgid "Same as \"Small perimeters\", but for supports. This separate setting will affect the speed of support for areas <= `small_support_perimeter_threshold`. If expressed as a percentage (for example: 80%), it will be calculated on the support or support interface speed setting above."
+msgstr "Wie „Feine Strukturen“, aber für Stützen. Diese separate Einstellung wirkt sich auf die Geschwindigkeit der Stützen für Bereiche <= `small_support_perimeter_threshold` aus. Wenn als Prozentsatz angegeben (zum Beispiel: 80%), wird sie auf die obige Geschwindigkeitseinstellung für Stützen oder die Stützstruktur-Schnittstelle berechnet."
 
 # AI Translated
 msgid "Small support perimeters threshold"
 msgstr "Schwellenwert für feine Strukturen der Stützen"
 
 # AI Translated
-msgid "Sets which support extrusions count as small support perimeters. The value is a radius, not a length: a continuous support or support interface extrusion (a loop, or lines printed without a break) is small when its length, measured along the middle of the line, is at most the circumference of a circle of this radius, 2π × this value. For example, 1 mm covers round loops up to 2 mm in diameter and continuous lines up to 6.28 mm long. The outline of a tree support branch can start with a short anchor, up to about 6 line widths, that counts toward its length. Small support perimeters use the \"Small support perimeters\" speed. Setting this to 0, the default, turns that speed off."
-msgstr "Legt fest, welche Stützextrusionen als feine Strukturen der Stützen gelten. Der Wert ist ein Radius, keine Länge: Eine zusammenhängende Extrusion der Stützen oder der Stützstruktur-Schnittstelle (eine Schleife oder ohne Unterbrechung gedruckte Linien) gilt als klein, wenn ihre Länge, entlang der Linienmitte gemessen, höchstens dem Umfang eines Kreises mit diesem Radius entspricht, also 2π × Wert. So erfasst 1 mm runde Schleifen bis 2 mm Durchmesser und zusammenhängende Linien bis 6,28 mm Länge. Der Umriss eines Astes einer Baumstütze kann mit einem kurzen Anker von bis zu etwa 6 Linienbreiten beginnen, der in seine Länge eingerechnet wird. Für feine Strukturen der Stützen gilt die Geschwindigkeit „Feine Strukturen für Stützen“. Der Standardwert 0 deaktiviert diese Geschwindigkeit."
+msgid "This sets the threshold for small support perimeter length. The default threshold is 0mm."
+msgstr "Legt den Schwellenwert für die Länge feiner Stützstrukturen fest. Der Standardschwellenwert beträgt 0 mm."
 
 msgid "Walls printing order"
 msgstr "Anordnung der Wände"

@@ -17301,22 +17301,16 @@ msgid "Small support perimeters"
 msgstr "Küçük destek çevreleri"
 
 # AI Translated
-msgid ""
-"Same as \"Small perimeters\", but for supports. This separate setting is used for support and support interface extrusions that the \"Small support perimeters threshold\" counts as small, so with that threshold at 0, the default, it has no effect. If expressed as a percentage (for example: 80%), it will be calculated on the support or support interface speed setting above.\n"
-"\n"
-"The resulting speed is limited by the filament's \"Max volumetric speed\"."
-msgstr ""
-"\"Küçük çevre (perimeter)\" ile aynıdır, ancak destekler için geçerlidir. Bu ayrı ayar, \"Küçük destek çevreleri eşiği\" tarafından küçük sayılan destek ve destek arayüzü ekstrüzyonlarına uygulanır; bu nedenle eşik varsayılan değer olan 0'dayken hiçbir etkisi yoktur. Yüzde olarak ifade edilirse (örneğin: %80), yukarıdaki destek veya destek arayüzü hızı ayarı üzerinden hesaplanır.\n"
-"\n"
-"Elde edilen hız, filamentin \"Maksimum hacimsel hız\" değeriyle sınırlanır."
+msgid "Same as \"Small perimeters\", but for supports. This separate setting will affect the speed of support for areas <= `small_support_perimeter_threshold`. If expressed as a percentage (for example: 80%), it will be calculated on the support or support interface speed setting above."
+msgstr "\"Küçük çevre (perimeter)\" ile aynıdır, ancak destekler için geçerlidir. Bu ayrı ayar, `small_support_perimeter_threshold` değerinden küçük veya ona eşit alanlar için destek hızını etkiler. Yüzde olarak ifade edilirse (örneğin: %80), yukarıdaki destek veya destek arayüzü hızı ayarı üzerinden hesaplanır."
 
 # AI Translated
 msgid "Small support perimeters threshold"
 msgstr "Küçük destek çevreleri eşiği"
 
 # AI Translated
-msgid "Sets which support extrusions count as small support perimeters. The value is a radius, not a length: a continuous support or support interface extrusion (a loop, or lines printed without a break) is small when its length, measured along the middle of the line, is at most the circumference of a circle of this radius, 2π × this value. For example, 1 mm covers round loops up to 2 mm in diameter and continuous lines up to 6.28 mm long. The outline of a tree support branch can start with a short anchor, up to about 6 line widths, that counts toward its length. Small support perimeters use the \"Small support perimeters\" speed. Setting this to 0, the default, turns that speed off."
-msgstr "Hangi destek ekstrüzyonlarının küçük destek çevresi sayılacağını belirler. Değer bir uzunluk değil, yarıçaptır: kesintisiz bir destek veya destek arayüzü ekstrüzyonu (bir döngü ya da ara vermeden basılan çizgiler), çizginin ortasından ölçülen uzunluğu bu yarıçaptaki bir çemberin çevresini, yani 2π × bu değeri aşmıyorsa küçük sayılır. Örneğin 1 mm, çapı 2 mm'ye kadar olan yuvarlak döngüleri ve 6,28 mm'ye kadar uzunluktaki kesintisiz çizgileri kapsar. Ağaç destek dalının dış hattı, uzunluğuna dahil edilen ve yaklaşık 6 çizgi genişliğine kadar olan kısa bir çapa ile başlayabilir. Küçük destek çevrelerine \"Küçük destek çevreleri\" hızı uygulanır. Varsayılan değer olan 0 bu hızı kapatır."
+msgid "This sets the threshold for small support perimeter length. The default threshold is 0mm."
+msgstr "Bu, küçük destek çevresi uzunluğu için eşiği belirler. Varsayılan eşik 0 mm'dir."
 
 msgid "Walls printing order"
 msgstr "Duvar baskı sırası"
