@@ -3007,7 +3007,14 @@ void PrintConfigDef::init_fff_params()
     def = this->add("small_support_perimeter_threshold", coFloats);
     def->label = L("Small support perimeters threshold");
     def->category = L("Speed");
-    def->tooltip = L("This sets the threshold for small support perimeter length. The default threshold is 0mm.");
+    def->tooltip = L("Sets which support extrusions count as small support perimeters. The value is a radius, not a "
+                     "length: a continuous support or support interface extrusion (a loop, or lines printed without a "
+                     "break) is small when its length, measured along the middle of the line, is at most the "
+                     "circumference of a circle of this radius, 2π × this value. For example, 1 mm covers round loops "
+                     "up to 2 mm in diameter and continuous lines up to 6.28 mm long. The outline of a tree support "
+                     "branch can start with a short anchor, up to about 6 line widths, that counts toward its length. "
+                     "Small support perimeters use the \"Small support perimeters\" speed. Setting this to 0, the "
+                     "default, turns that speed off.");
     def->sidetext = L("mm");	// millimeters, CIS languages need translation
     def->min = 0;
     def->mode = comAdvanced;

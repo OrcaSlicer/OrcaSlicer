@@ -17309,8 +17309,8 @@ msgid "Small support perimeters threshold"
 msgstr "Küçük destek çevreleri eşiği"
 
 # AI Translated
-msgid "This sets the threshold for small support perimeter length. The default threshold is 0mm."
-msgstr "Bu, küçük destek çevresi uzunluğu için eşiği belirler. Varsayılan eşik 0 mm'dir."
+msgid "Sets which support extrusions count as small support perimeters. The value is a radius, not a length: a continuous support or support interface extrusion (a loop, or lines printed without a break) is small when its length, measured along the middle of the line, is at most the circumference of a circle of this radius, 2π × this value. For example, 1 mm covers round loops up to 2 mm in diameter and continuous lines up to 6.28 mm long. The outline of a tree support branch can start with a short anchor, up to about 6 line widths, that counts toward its length. Small support perimeters use the \"Small support perimeters\" speed. Setting this to 0, the default, turns that speed off."
+msgstr "Hangi destek ekstrüzyonlarının küçük destek çevresi sayılacağını belirler. Değer bir uzunluk değil, yarıçaptır: kesintisiz bir destek veya destek arayüzü ekstrüzyonu (bir döngü ya da ara vermeden basılan çizgiler), çizginin ortasından ölçülen uzunluğu bu yarıçaptaki bir çemberin çevresini, yani 2π × bu değeri aşmıyorsa küçük sayılır. Örneğin 1 mm, çapı 2 mm'ye kadar olan yuvarlak döngüleri ve 6,28 mm'ye kadar uzunluktaki kesintisiz çizgileri kapsar. Ağaç destek dalının dış hattı, uzunluğuna dahil edilen ve yaklaşık 6 çizgi genişliğine kadar olan kısa bir çapa ile başlayabilir. Küçük destek çevrelerine \"Küçük destek çevreleri\" hızı uygulanır. Varsayılan değer olan 0 bu hızı kapatır."
 
 msgid "Walls printing order"
 msgstr "Duvar baskı sırası"

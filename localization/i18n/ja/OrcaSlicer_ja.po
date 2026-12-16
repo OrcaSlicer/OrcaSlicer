@@ -18078,8 +18078,8 @@ msgid "Small support perimeters threshold"
 msgstr "小さなサポート外周のしきい値"
 
 # AI Translated
-msgid "This sets the threshold for small support perimeter length. The default threshold is 0mm."
-msgstr "小さなサポート外周の長さのしきい値を設定します。デフォルトのしきい値は0mmです。"
+msgid "Sets which support extrusions count as small support perimeters. The value is a radius, not a length: a continuous support or support interface extrusion (a loop, or lines printed without a break) is small when its length, measured along the middle of the line, is at most the circumference of a circle of this radius, 2π × this value. For example, 1 mm covers round loops up to 2 mm in diameter and continuous lines up to 6.28 mm long. The outline of a tree support branch can start with a short anchor, up to about 6 line widths, that counts toward its length. Small support perimeters use the \"Small support perimeters\" speed. Setting this to 0, the default, turns that speed off."
+msgstr "どのサポート押出を小さなサポート外周とみなすかを設定します。この値は長さではなく半径です。サポートまたはサポート接触面の連続した押出 (ループ、または途切れずに印刷される線) は、線の中心で測った長さがこの半径の円周 (2π × この値) 以下であれば小さいとみなされます。たとえば 1 mm の場合、直径 2 mm までの円形のループと長さ 6.28 mm までの連続した線が対象です。ツリーサポートの枝の輪郭は、最大で線幅の約 6 倍の短いアンカーから始まることがあり、アンカーの長さも輪郭の長さに含まれます。小さなサポート外周には「小さなサポート外周」の速度が適用されます。デフォルト値の 0 ではこの速度は無効です。"
 
 msgid "Walls printing order"
 msgstr "壁の印刷順序"

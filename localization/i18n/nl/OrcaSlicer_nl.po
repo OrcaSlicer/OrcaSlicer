@@ -18627,8 +18627,8 @@ msgid "Small support perimeters threshold"
 msgstr "Drempel voor kleine ondersteuningsperimeters"
 
 # AI Translated
-msgid "This sets the threshold for small support perimeter length. The default threshold is 0mm."
-msgstr "Hiermee stelt u de drempel voor de lengte van kleine ondersteuningsperimeters in. De standaarddrempel is 0 mm."
+msgid "Sets which support extrusions count as small support perimeters. The value is a radius, not a length: a continuous support or support interface extrusion (a loop, or lines printed without a break) is small when its length, measured along the middle of the line, is at most the circumference of a circle of this radius, 2π × this value. For example, 1 mm covers round loops up to 2 mm in diameter and continuous lines up to 6.28 mm long. The outline of a tree support branch can start with a short anchor, up to about 6 line widths, that counts toward its length. Small support perimeters use the \"Small support perimeters\" speed. Setting this to 0, the default, turns that speed off."
+msgstr "Bepaalt welke ondersteuningsextrusies als kleine ondersteuningsperimeters gelden. De waarde is een straal, geen lengte: een doorlopende extrusie van de ondersteuning of de ondersteuningsinterface (een lus, of lijnen die zonder onderbreking worden geprint) is klein als de lengte, gemeten langs het midden van de lijn, niet groter is dan de omtrek van een cirkel met deze straal, dus 2π × deze waarde. Zo omvat 1 mm ronde lussen tot 2 mm diameter en doorlopende lijnen tot 6,28 mm lang. De contour van een tak van een boomondersteuning kan beginnen met een kort anker van tot ongeveer 6 lijnbreedtes, dat meetelt in de lengte van de contour. Voor kleine ondersteuningsperimeters geldt de snelheid \"Kleine ondersteuningsperimeters\". De standaardwaarde 0 schakelt deze snelheid uit."
 
 # AI Translated
 msgid "Walls printing order"

@@ -17681,8 +17681,8 @@ msgid "Small support perimeters threshold"
 msgstr "작은 서포트 둘레 임계값"
 
 # AI Translated
-msgid "This sets the threshold for small support perimeter length. The default threshold is 0mm."
-msgstr "작은 서포트 둘레 길이의 임계값을 설정합니다. 기본 임계값은 0mm입니다."
+msgid "Sets which support extrusions count as small support perimeters. The value is a radius, not a length: a continuous support or support interface extrusion (a loop, or lines printed without a break) is small when its length, measured along the middle of the line, is at most the circumference of a circle of this radius, 2π × this value. For example, 1 mm covers round loops up to 2 mm in diameter and continuous lines up to 6.28 mm long. The outline of a tree support branch can start with a short anchor, up to about 6 line widths, that counts toward its length. Small support perimeters use the \"Small support perimeters\" speed. Setting this to 0, the default, turns that speed off."
+msgstr "어떤 서포트 압출을 작은 서포트 둘레로 볼지 설정합니다. 이 값은 길이가 아니라 반지름입니다. 서포트 또는 서포트 접점의 연속된 압출(루프, 또는 끊김 없이 출력되는 선)은 선의 중심을 따라 측정한 길이가 이 반지름을 가진 원의 원주, 즉 2π × 이 값 이하이면 작은 것으로 간주합니다. 예를 들어 1mm이면 지름 2mm 이하의 원형 루프와 길이 6.28mm 이하의 연속된 선이 해당합니다. 트리 서포트 가지의 윤곽은 선 너비의 약 6배 이하인 짧은 앵커로 시작할 수 있으며, 이 앵커도 길이에 포함됩니다. 작은 서포트 둘레에는 \"작은 서포트 둘레\" 속도가 적용됩니다. 기본값인 0은 이 속도를 비활성화합니다."
 
 msgid "Walls printing order"
 msgstr "벽 출력 순서"
