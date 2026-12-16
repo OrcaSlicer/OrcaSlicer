@@ -775,6 +775,11 @@ extern double multi_nozzle_bottom_shell_thickness(double nozzle_diameter, double
 extern double multi_nozzle_support_z_distance(double nozzle_diameter, double preset_value);
 extern double multi_nozzle_retraction_length(double nozzle_diameter, double preset_value);
 extern double multi_nozzle_ironing_inset(double nozzle_diameter, double preset_value);
+// Prime tower: a 0.2 mm nozzle uses a 0.4 mm line, 0.4 / 0.6 / 0.8 mm keep 0.8 mm; a ramming width of 0 keeps the
+// built-in ramming-width table.
+extern double multi_nozzle_prime_tower_line_width(double nozzle_diameter, double preset_value);
+extern double multi_nozzle_prime_tower_ramming_line_width(double nozzle_diameter, double preset_value);
+extern double multi_nozzle_prime_tower_feedrate_factor(double nozzle_diameter, double preset_value);
 
 // Multi nozzle diameter: a per-slot rack for a single-extruder hotend rack (H3C) that carries the nozzle sizes
 // the filaments ask for, used when no printer sync supplied the real rack. Slot 0 is the AMS-fed hotend and
@@ -793,6 +798,10 @@ extern MultiNozzleRackSlots build_multi_nozzle_rack_for_filaments(const ConfigBa
 // the per-extruder nozzle_diameter.
 extern bool has_authoritative_per_slot_nozzle_diameters(bool handle_hotend_as_extruder, const std::vector<int> &slot_counts,
                                                         const std::vector<double> &slot_diameters);
+// Multi nozzle diameter mode is on and the printer offers more than one nozzle size: per rack slot where that list is
+// authoritative, per extruder otherwise. Without it normalize_fdm_1() clears filament_diameter_map. Ported from
+// BambuStudio.
+extern bool has_multiple_configured_nozzle_diameters(const ConfigBase &config);
 
 std::string get_nozzle_volume_type_string(NozzleVolumeType nozzle_volume_type);
 
