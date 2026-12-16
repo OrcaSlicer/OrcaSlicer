@@ -3581,13 +3581,15 @@ std::map<int, size_t> PartPlate::get_object_filament_extruders(
     };
 
     const bool has_brim = effective_int("brim_type") != int(BrimType::btNoBrim) && effective_float("brim_width") > 0.0;
-    const int wall_loops = effective_int("wall_loops");
     const double sparse_infill_density = effective_float("sparse_infill_density");
+    // With sparse infill of at least 1%, the alternate extra wall adds a wall loop on every other layer.
+    const bool extra_wall = effective_bool("alternate_extra_wall") && int(sparse_infill_density) > 0;
+    const int most_wall_loops = effective_int("wall_loops") + (extra_wall ? 1 : 0);
     const int top_shell_layers = effective_int("top_shell_layers");
     const int bottom_shell_layers = effective_int("bottom_shell_layers");
     const std::array<std::pair<const char *, bool>, 6> feature_filament_keys = {
-        std::pair{ "outer_wall_filament_id", wall_loops > 0 || has_brim },
-        std::pair{ "inner_wall_filament_id", wall_loops > 1 },
+        std::pair{ "outer_wall_filament_id", most_wall_loops > 0 || has_brim },
+        std::pair{ "inner_wall_filament_id", most_wall_loops > 1 },
         std::pair{ "sparse_infill_filament_id", sparse_infill_density > 0.0 },
         std::pair{ "internal_solid_filament_id", sparse_infill_density > 0.0 || top_shell_layers > 0 || bottom_shell_layers > 0 },
         std::pair{ "top_surface_filament_id", top_shell_layers > 0 },
