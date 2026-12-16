@@ -144,6 +144,7 @@ TEST_CASE("A shuffle, a sample and a random number equal MSVC's library", "[Port
         CHECK(portable::random_between(engine64, -2147483647 - 1, 2147483647) == std::uniform_int_distribution<int>(-2147483647 - 1, 2147483647)(reference64));
         CHECK(portable::random_between(engine32, -2147483647 - 1, 2147483647) == std::uniform_int_distribution<int>(-2147483647 - 1, 2147483647)(reference32));
         CHECK(bits_of(portable::random_unit(engine64)) == bits_of(std::uniform_real_distribution<double>()(reference64)));
+        CHECK(bits_of(portable::random_unit(engine32)) == bits_of(std::uniform_real_distribution<double>()(reference32)));
     }
 #else
     SKIP("Only MSVC's library is the reference for shuffles, samples and real numbers");
