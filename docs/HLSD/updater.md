@@ -422,10 +422,10 @@ Nothing on macOS goes through the handoff, the cache, the locks, the records or 
 helper.
 
 What OrcaSlicer still owes Sparkle is the DMG's signature in the release metadata.
-When a release is published, a macOS job takes the newest successful `Build all` run of
-the tag's commit, refuses a DMG on the release whose digest is not the one that run built,
-mounts it, reads its `CFBundleVersion`, signs the DMG's bytes with the EdDSA key, and uploads
-`release-metadata.json` to the release. The updater worker (`orcaslicer_updater`) reads that file and builds
+When a release is published, a macOS job checks that the DMG on the release matches a
+successful `Build all` run of the tag's commit, mounts it, reads its `CFBundleVersion`,
+signs the DMG's bytes with the EdDSA key, and uploads `release-metadata.json` to the
+release. The updater worker (`orcaslicer_updater`) reads that file and builds
 `appcast.xml` in its Cloudflare KV store (`APPCAST_KV`), served at
 `https://check-version.orcaslicer.com/appcast.xml`. The worker takes the download
 URL, the short version and the prerelease channel from the release itself, and

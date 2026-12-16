@@ -132,12 +132,18 @@ jobs:
         run: |
           set -euo pipefail
           run_sha=$(gh run view "$RUN_ID" --repo "$GITHUB_REPOSITORY" --json headSha --jq .headSha)
-          tag_sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq .sha)
-          if [ "$run_sha" != "$tag_sha" ]; then
-            echo "::error::Run $RUN_ID was built from $run_sha, but $TAG points at $tag_sha. Uploading would put another commit's binaries on this release."
+          # The tag only exists once the draft is published, so compare against the
+          # commit the draft targets (a branch name, tag or sha).
+          target=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json targetCommitish --jq .targetCommitish)
+          if [ -z "$target" ]; then
+            target=$(gh repo view "$GITHUB_REPOSITORY" --json defaultBranchRef --jq .defaultBranchRef.name)
+          fi
+          target_sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/$target" --jq .sha)
+          if [ "$run_sha" != "$target_sha" ]; then
+            echo "::error::Run $RUN_ID was built from $run_sha, but draft $TAG targets $target at $target_sha. Uploading would put another commit's binaries on this release."
             exit 1
           fi
-          echo "Run $RUN_ID and $TAG are the same commit ($run_sha)."
+          echo "Run $RUN_ID and draft $TAG ($target) are the same commit ($run_sha)."
 
       - name: Download release artifacts from build run
         run: |
@@ -308,15 +314,16 @@ jobs:
           sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq .sha)
           runs=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow build_all.yml --commit "$sha" --limit 50 \
                    --json databaseId,conclusion,headBranch,event)
-          run_id=$(jq -r '[.[] | select(.conclusion == "success" and .event != "pull_request"
+          run_ids=$(jq -r '[.[] | select(.conclusion == "success" and .event != "pull_request"
                      and (.headBranch == "main" or (.headBranch | startswith("release/"))))]
-                     | sort_by(.databaseId) | last | .databaseId // empty' <<<"$runs")
-          if [ -z "$run_id" ]; then
+                     | sort_by(.databaseId) | reverse
+                     | map(.databaseId | tostring) | join(" ")' <<<"$runs")
+          if [ -z "$run_ids" ]; then
             echo "::error::No successful Build all run from main or release/* for $TAG ($sha). Refusing to sign its DMG."
             exit 1
           fi
-          echo "Source run for $TAG ($sha): $run_id"
-          echo "run-id=$run_id" >> "$GITHUB_OUTPUT"
+          echo "Candidate Build all runs for $TAG ($sha): $run_ids"
+          echo "run-ids=$run_ids" >> "$GITHUB_OUTPUT"
 
       # Always sign from the default branch: a release tag can predate this
       # tooling, and the DMG comes from the release anyway.
@@ -327,27 +334,38 @@ jobs:
 
       - name: Download the macOS DMG
         env:
-          RUN_ID: ${{ steps.source.outputs.run-id }}
+          RUN_IDS: ${{ steps.source.outputs.run-ids }}
         run: |
           set -euo pipefail
           mkdir -p dmgs built
           gh release download "$TAG" --repo "$GITHUB_REPOSITORY" \
             --pattern 'OrcaSlicer_Mac_universal_*.dmg' --dir dmgs
-          # The same artifact from the run the tag's commit was built by, to prove the
-          # DMG on the release is that one before its bytes are signed.
-          gh run download "$RUN_ID" --repo "$GITHUB_REPOSITORY" \
-            --pattern 'OrcaSlicer_Mac_universal_*' --dir built
           released=$(find dmgs -maxdepth 1 -name '*.dmg' -print -quit)
-          built=$(find built -name '*.dmg' -print -quit)
-          if [ -z "$released" ] || [ -z "$built" ]; then
-            echo "::error::The release DMG or the one built by run $RUN_ID is missing."
+          if [ -z "$released" ]; then
+            echo "::error::No macOS DMG attached to $TAG."
             exit 1
           fi
-          if ! cmp -s "$released" "$built"; then
-            echo "::error::The DMG on $TAG is not the one run $RUN_ID built."
+          # The DMG built by any successful Build all run of the tag's commit, to prove
+          # the DMG on the release is one of them before its bytes are signed.
+          matched=""
+          for run_id in $RUN_IDS; do
+            rm -rf built && mkdir -p built
+            if ! gh run download "$run_id" --repo "$GITHUB_REPOSITORY" \
+                 --pattern 'OrcaSlicer_Mac_universal_*' --dir built; then
+              echo "::warning::Could not download the macOS artifact from run $run_id; trying the next run."
+              continue
+            fi
+            built=$(find built -name '*.dmg' -print -quit)
+            if [ -n "$built" ] && cmp -s "$released" "$built"; then
+              matched=$run_id
+              break
+            fi
+          done
+          if [ -z "$matched" ]; then
+            echo "::error::The DMG on $TAG matches no successful Build all run of its commit; refusing to sign it."
             exit 1
           fi
-          echo "The DMG on $TAG is the one run $RUN_ID built."
+          echo "The DMG on $TAG is the one run $matched built."
           find dmgs -maxdepth 1 -name '*.dmg' -print
 
       - name: Write the signing key
