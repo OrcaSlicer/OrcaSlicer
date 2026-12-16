@@ -1,3 +1,4 @@
+#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
@@ -44,6 +45,9 @@ VendorProfile::PrinterModel printer_model(const std::string &name, const std::st
 //   shadows the library one on Printer A 0.4 and keeps its id; the vendor PETG that shadows Generic
 //   PETG on Printer A 0.6 has an id of its own.
 // - Acme CF fits only Printer A 0.6, and Acme PLA only the first Printer B preset.
+// - Nozzle temperature ranges: the two Generic ABS presets give different ones, Acme CF a usable
+//   one, and the others one a printer could not use (a zero, a minimum above the maximum, a
+//   missing end).
 struct LibraryBundle
 {
     PresetBundle  bundle;
@@ -72,6 +76,13 @@ struct LibraryBundle
         add_filament(acme, "Generic PETG @Printer A 0.6", "Generic PETG", "OFacmPET", "PETG", {"Printer A 0.6 nozzle"});
         add_filament(acme, "Acme CF @Printer A 0.6", "Acme CF", "OFacmeCF", "PLA-CF", {"Printer A 0.6 nozzle"});
         add_filament(acme, "Acme PLA @Printer B", "Acme PLA", "OFacmPLA", "PLA", {"Printer B 0.4 nozzle"});
+
+        nozzle_range("Generic ABS @System", 240, 270);
+        nozzle_range("Generic ABS @Printer A 0.4", 250, 280);
+        nozzle_range("Acme CF @Printer A 0.6", 220, 260);
+        nozzle_range("Acme PLA @Printer B", 0, 230);
+        nozzle_range("Generic PETG @System", 250, 230);
+        filament("Generic PETG @Printer A 0.6").config.erase("nozzle_temperature_range_high");
 
         // update_library_profile_excluded_from() derives these from the same alias vendor filaments,
         // and has its own test; it is protected, so record what it would.
@@ -102,11 +113,20 @@ struct LibraryBundle
         preset.config.option<ConfigOptionStrings>("compatible_printers", true)->values = std::move(compatible_printers);
     }
 
-    void shadow(const std::string &filament, const std::string &printer)
+    Preset &filament(const std::string &name)
     {
-        Preset *preset = bundle.filaments.find_preset(filament, /*first_visible_if_not_found=*/false, /*real=*/true);
+        Preset *preset = bundle.filaments.find_preset(name, /*first_visible_if_not_found=*/false, /*real=*/true);
         REQUIRE(preset != nullptr);
-        preset->m_excluded_from.insert(printer);
+        return *preset;
+    }
+
+    void shadow(const std::string &name, const std::string &printer) { filament(name).m_excluded_from.insert(printer); }
+
+    void nozzle_range(const std::string &name, int low, int high)
+    {
+        Preset &preset = filament(name);
+        preset.config.option<ConfigOptionInts>("nozzle_temperature_range_low", true)->values  = {low};
+        preset.config.option<ConfigOptionInts>("nozzle_temperature_range_high", true)->values = {high};
     }
 
     const Preset &printer(const std::string &name)
@@ -201,8 +221,33 @@ TEST_CASE("The profile library export records the dialog's filaments for every p
     }
 
     SECTION("products and bundles are named") {
-        CHECK(raw.at("filaments").at("OFacmeCF") == nlohmann::json({{"vendor", "Acme"}, {"name", "Acme CF"}, {"type", "PLA-CF"}}));
+        CHECK(raw.at("filaments").at("OFacmeCF") == nlohmann::json({{"vendor", "Acme"},
+                                                                    {"name", "Acme CF"},
+                                                                    {"type", "PLA-CF"},
+                                                                    {"nozzle_temp_min", 220},
+                                                                    {"nozzle_temp_max", 260}}));
         CHECK(raw.at("filaments").at("OFgenPET").at("name") == "Generic PETG");
         CHECK(raw.at("bundles").at("ACME") == Semver(1, 2, 3).to_string());
+    }
+
+    SECTION("a library product takes its range from the library preset that names no printer") {
+        // Both Generic ABS presets carry OFgenABS. The vendor's sorts first in the filament list and
+        // names the product, but the range is the library preset's.
+        const nlohmann::json &generic_abs = raw.at("filaments").at("OFgenABS");
+        CHECK(generic_abs.at("vendor") == "Acme");
+        CHECK(generic_abs.at("nozzle_temp_min") == 240);
+        CHECK(generic_abs.at("nozzle_temp_max") == 270);
+    }
+
+    SECTION("a range a printer could not use is left out") {
+        // A zero end (Acme PLA), a minimum above the maximum (Generic PETG) and a missing end (the
+        // vendor PETG).
+        for (const char *id : {"OFacmPLA", "OFgenPET", "OFacmPET"}) {
+            INFO(id);
+            const nlohmann::json &product = raw.at("filaments").at(id);
+            CHECK_FALSE(product.contains("nozzle_temp_min"));
+            CHECK_FALSE(product.contains("nozzle_temp_max"));
+            CHECK(product.contains("name"));
+        }
     }
 }

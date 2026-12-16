@@ -70,6 +70,8 @@ struct UiTarget
     std::vector<std::string> row_path;
     int                      row_twin = 0;
     std::string              column;
+    // A part a window draws itself (CustomHitTargets), by its name, with `window` the control that draws it.
+    std::string              part;
     // PlateIcon of the Prepare view's `canvas`: the plate and the icon's picking action (plate_icon_action()).
     int                      plate = -1, plate_action = -1;
     // WebElement of the page in the web view `window`: the page agent's key for it (a number, or
@@ -228,6 +230,8 @@ private:
     std::vector<wxWindow*>                                          match_windows(const nlohmann::json& locator);
     std::vector<std::pair<GLCanvas3D*, ImGuiWrapper::RecordedItem>> match_imgui(const nlohmann::json& locator);
     std::vector<std::pair<wxWindow*, ListRow>>                      match_rows(const nlohmann::json& locator);
+    // The shown controls that draw a part by the name the locator gives (CustomHitTargets).
+    std::vector<wxWindow*> match_parts(const nlohmann::json& locator);
     void add_imgui_items(GLCanvas3D& canvas, int depth, std::vector<UiNode>& nodes, std::size_t& omitted, const SnapshotOptions& options);
     // The item's record in the canvas's last frame; throws when it is gone.
     ImGuiWrapper::RecordedItem imgui_record(const UiTarget& target) const;
