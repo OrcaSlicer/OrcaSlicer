@@ -26,8 +26,7 @@ const std::time_t scanned_at = 1577836800;
 
 const char *const shipped_font = "fonts/HarmonyOS_Sans_SC_Regular.ttf";
 
-// The Flatpak test asset prunes resources/fonts (build_flatpak.yml), and ctest
-// here has no skip return code, so a case without the font has to pass instead.
+// The Flatpak test asset prunes resources/fonts (build_flatpak.yml).
 bool font_missing()
 {
     return !std::ifstream(shipped_resource(shipped_font)).good();
@@ -173,10 +172,8 @@ struct ScopedFontConfig
 
 TEST_CASE("A font cache that reports no font is rebuilt", "[FontConfigHelp][Regression]")
 {
-    if (font_missing()) {
-        SUCCEED("resources/fonts is not in this test environment");
-        return;
-    }
+    if (font_missing())
+        SKIP("resources/fonts is not in this test environment");
 
     FontTree tree(CacheDirs::OwnOnly);
     tree.poison();
@@ -193,10 +190,8 @@ TEST_CASE("A font cache that reports no font is rebuilt", "[FontConfigHelp][Regr
 // directory receives the rebuilt caches is not asserted.
 TEST_CASE("A font cache damaged in another cache directory is repaired", "[FontConfigHelp][Regression]")
 {
-    if (font_missing()) {
-        SUCCEED("resources/fonts is not in this test environment");
-        return;
-    }
+    if (font_missing())
+        SKIP("resources/fonts is not in this test environment");
 
     FontTree tree(CacheDirs::HostThenOwn);
     tree.poison();
@@ -211,10 +206,8 @@ TEST_CASE("A font cache damaged in another cache directory is repaired", "[FontC
 
 TEST_CASE("A usable font cache is not rebuilt", "[FontConfigHelp]")
 {
-    if (font_missing()) {
-        SUCCEED("resources/fonts is not in this test environment");
-        return;
-    }
+    if (font_missing())
+        SKIP("resources/fonts is not in this test environment");
 
     FontTree tree(CacheDirs::OwnOnly);
     tree.add_font();
@@ -223,8 +216,14 @@ TEST_CASE("A usable font cache is not rebuilt", "[FontConfigHelp]")
     const int before = current_font_count();
     REQUIRE(before > 0);
 
+    // A rebuild finds the same font, so the count cannot tell a rebuild from the
+    // early return. Only a rebuild writes a cache file.
+    fs::remove_all(tree.own_cache);
+    fs::create_directories(tree.own_cache);
+
     Slic3r::GUI::repair_unusable_font_cache();
     CHECK(current_font_count() == before);
+    CHECK(cache_file_count(tree.own_cache) == 0);
 }
 
 #endif // __linux__
