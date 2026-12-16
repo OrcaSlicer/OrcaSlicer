@@ -27,6 +27,7 @@
 #include "GCode/WipeTower2.hpp"
 #include "GCode/ThumbnailData.hpp"
 #include "GCode/GCodeProcessor.hpp"
+#include "Machine.hpp"
 #include "MultiMaterialSegmentation.hpp"
 #include "BeltBrim.hpp"
 #include "BeltTransform.hpp"
@@ -1379,8 +1380,9 @@ public:
     Points first_layer_wipe_tower_corners(bool check_wipe_tower_existance=true) const;
 
     //SoftFever
-    bool &is_BBL_printer() { return m_isBBLPrinter; }
-    const bool is_BBL_printer() const { return m_isBBLPrinter; }
+    bool is_BBL_printer() const { return m_machine.is_bambu(); }
+    const Machine& machine() const { return m_machine; }
+    void set_machine(const Machine& machine) { m_machine = machine; }
     WipeTowerType wipe_tower_type() const { return is_BBL_printer() ? WipeTowerType::Type1 : m_config.wipe_tower_type.value; }
     CalibMode& calib_mode() { return m_calib_params.mode; }
     const CalibMode calib_mode() const { return m_calib_params.mode; }
@@ -1547,8 +1549,7 @@ private:
     bool                                    m_same_shrinkage_compensations { false };
     Vec3d                                   m_shrinkage_compensation { Vec3d::Ones() };
     
-    //SoftFever
-    bool m_isBBLPrinter = false;
+    Machine m_machine;
 
     // Ordered collections of extrusion paths to build skirt loops and brim.
     ExtrusionEntityCollection               m_skirt;

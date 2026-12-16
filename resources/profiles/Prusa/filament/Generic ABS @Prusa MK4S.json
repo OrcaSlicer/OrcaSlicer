@@ -38,7 +38,9 @@
 		"250 100 42.4 42.4 42.4 42.4 42.4 | 0.05 42.4 0.45 42.4 0.95 42.4 1.45 42.4 1.95 42.4 2.45 42.4 2.95 42.4 3.45 42.4 3.95 42.4 4.45 42.4 4.95 42.4"
 	],
 	"hot_plate_temp": "110",
+	"textured_plate_temp": "110",
 	"hot_plate_temp_initial_layer": "100",
+	"textured_plate_temp_initial_layer": "100",
 	"overhang_fan_speed": "20",
 	"reduce_fan_stop_start_freq": "0",
 	"slow_down_layer_time": "20",
