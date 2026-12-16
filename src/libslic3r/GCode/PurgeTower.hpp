@@ -28,8 +28,6 @@ public:
     virtual bool offsets_ribs_before_rotating() const;
     // Whether the tower prints a stabilization cone with a cone wall.
     virtual bool supports_cone_wall() const;
-    // Whether each tool change purges the flush volume of the filament pair rather than the prime volume.
-    virtual bool purges_flush_volumes(const PrintConfig &config) const;
 };
 
 const PurgeTower &purge_tower(WipeTowerType type);

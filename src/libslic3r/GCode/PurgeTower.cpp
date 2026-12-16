@@ -31,8 +31,6 @@ bool PurgeTower::offsets_ribs_before_rotating() const { return false; }
 
 bool PurgeTower::supports_cone_wall() const { return false; }
 
-bool PurgeTower::purges_flush_volumes(const PrintConfig & /*config*/) const { return true; }
-
 namespace {
 
 class Type1PurgeTower : public PurgeTower
@@ -51,7 +49,10 @@ public:
     bool has_final_purge() const override { return true; }
     bool offsets_ribs_before_rotating() const override { return true; }
     bool supports_cone_wall() const override { return true; }
-    bool purges_flush_volumes(const PrintConfig &config) const override
+
+private:
+    // Whether each tool change purges the flush volume of the filament pair rather than the prime volume.
+    static bool purges_flush_volumes(const PrintConfig &config)
     {
         return config.purge_in_prime_tower && config.single_extruder_multi_material;
     }
@@ -272,7 +273,7 @@ void Type2PurgeTower::build(const Print &print, WipeTowerData &data, FakeWipeTow
     std::vector<std::vector<float>> wipe_volumes = split_flush_volumes(cast<float>(config.flush_volumes_matrix.values), number_of_extruders);
 
     // Orca: itertate over wipe_volumes and change the non-zero values to the prime_volume
-    if (!this->purges_flush_volumes(config)) {
+    if (!purges_flush_volumes(config)) {
         for (unsigned int i = 0; i < number_of_extruders; ++i) {
             for (unsigned int j = 0; j < number_of_extruders; ++j) {
                 if (wipe_volumes[i][j] > 0) {

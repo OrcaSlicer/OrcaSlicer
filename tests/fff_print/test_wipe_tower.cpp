@@ -1792,7 +1792,7 @@ TEST_CASE("Each tower type answers the questions its callers ask", "[WipeTower]"
 
         // The tower purges the flush volumes of the matrix only on a Type 2 tower of a single-extruder
         // multi-material print that purges in the tower, whose build rewrites them to the prime volume
-        // otherwise. A Type 1 tower never reads the matrix and always purges the prime volume.
+        // otherwise. A Type 1 tower never purges the matrix volume in the tower and always purges the prime volume.
         const double purge          = slice_tower_question(type.c_str(), priming, purge_in_tower, semm, "100", "0,100,100,0").tower_filament;
         const double matrix_changed = slice_tower_question(type.c_str(), priming, purge_in_tower, semm, "100", "0,400,400,0").tower_filament;
         const double prime_changed  = slice_tower_question(type.c_str(), priming, purge_in_tower, semm, "400", "0,100,100,0").tower_filament;

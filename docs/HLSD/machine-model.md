@@ -127,17 +127,21 @@ exported, or answers Type 2 when there is none. A tower does two things for its 
 - It answers what its design means for the surrounding code: whether the tool ordering primes every
   filament (`primes_every_extruder`), whether the priming towers are printed before the first layer
   (`primes_at_print_start`), whether the print ends with a final purge (`has_final_purge`), whether the rib
-  offset is applied before the tower is rotated (`offsets_ribs_before_rotating`), whether a cone wall prints
-  a stabilization cone (`supports_cone_wall`) and whether a tool change purges the flush volume of the
-  filament pair rather than the prime volume (`purges_flush_volumes`). The tool ordering, the G-code
-  export, the clearance check and the tower outline ask these instead of comparing the type.
+  offset is applied before the tower is rotated (`offsets_ribs_before_rotating`) and whether a cone wall
+  prints a stabilization cone (`supports_cone_wall`). The tool ordering, the G-code export, the clearance
+  check and the tower outline ask these instead of comparing the type. Whether the tower purges the flush
+  volume of the filament pair rather than the prime volume is decided by the Type 2 build alone; a Type 1
+  tower always purges the prime volume and hands the flush volume to the tool change.
 
 The type is still named where the design itself differs: the tool-change bodies of
 `WipeTowerIntegration`, which emit each tower's own G-code, the footprint estimate in
 `WipeTowerEstimate.cpp` and its callers (`Print.cpp`, `PartPlate.cpp`, `3DScene.cpp` and the profile
 validator), which size a tower before it exists, and the prime tower settings in the GUI, which show the
-options of the chosen type. `tests/fff_print/test_wipe_tower.cpp` pins what the answers change for both designs:
-the filament the print starts on, the final purge, the purge volume, the tool order that follows the flush
+options of the chosen type. The tool ordering in `ToolOrdering.cpp` also names it when it picks the
+flush volumes to order by: a Type 1 tool change flushes them, and a single extruder multi-material
+printer flushes them at each change whether or not its tower purges them, so this is not the tower's
+question. `tests/fff_print/test_wipe_tower.cpp` pins what the answers change for both designs: the
+filament the print starts on, the final purge, the purge volume, the tool order that follows the flush
 volumes, the cone outline and the rib offset clearance.
 
 ## Export stages
