@@ -17267,8 +17267,8 @@ msgid "Small perimeters flow ratio"
 msgstr "Tỷ lệ lưu lượng cho chu vi nhỏ"
 
 # AI Translated
-msgid "This factor affects the amount of material for small perimeters identified by the small perimeters threshold. It multiplies the inner or outer wall flow ratio and does not affect supports, overhangs or bridges. A threshold of zero disables this adjustment. This factor does not change the speed or threshold for small support perimeters."
-msgstr "Hệ số này điều chỉnh lượng vật liệu cho các chu vi được xác định là nhỏ dựa trên ngưỡng chu vi nhỏ. Tỷ lệ lưu lượng của thành trong hoặc thành ngoài được nhân với hệ số này. Hệ số không ảnh hưởng đến support, phần nhô ra hay cầu. Đặt ngưỡng bằng 0 để tắt điều chỉnh này. Hệ số này không làm thay đổi tốc độ in hay ngưỡng chu vi support nhỏ."
+msgid "Multiplies the inner or outer wall flow ratio on small perimeters, that is, closed wall loops no longer than the circumference of a circle whose radius is the \"Small perimeters threshold\" (2π × threshold). Parts of these walls with nothing below them keep the overhang flow ratio, and supports are not affected. A threshold of 0 turns this off."
+msgstr "Nhân tỷ lệ lưu lượng của thành trong hoặc thành ngoài trên các chu vi nhỏ, tức là các vòng thành khép kín không dài hơn chu vi của đường tròn có bán kính bằng \"Ngưỡng chu vi nhỏ\" (2π × ngưỡng). Các phần của những thành này không có gì bên dưới vẫn giữ tỷ lệ lưu lượng phần nhô, và support không bị ảnh hưởng. Đặt ngưỡng bằng 0 để tắt tính năng này."
 
 # AI Translated
 msgid "Support flow ratio"
@@ -18104,8 +18104,9 @@ msgstr "Cài đặt riêng biệt này sẽ ảnh hưởng đến tốc độ c�
 msgid "Small perimeters threshold"
 msgstr "Ngưỡng chu vi nhỏ"
 
-msgid "This sets the threshold for small perimeter length. Default threshold is 0mm."
-msgstr "Điều này đặt ngưỡng cho độ dài chu vi nhỏ. Ngưỡng mặc định là 0mm."
+# AI Translated
+msgid "Sets which walls count as small perimeters. The value is a radius, not the loop length: a closed wall loop is a small perimeter when it is no longer than the circumference of a circle of this radius, 2π × this value. For example, 1 mm covers round loops up to 2 mm in diameter (6.28 mm long). Loops are measured along the middle of the line, so the outer wall loop of a hole is about one line width wider than the hole. Small perimeters use the \"Small perimeters\" speed and the \"Small perimeters flow ratio\". Setting this to 0 turns both off."
+msgstr "Xác định thành nào được coi là chu vi nhỏ. Giá trị này là bán kính, không phải chiều dài vòng: một vòng thành khép kín là chu vi nhỏ khi nó không dài hơn chu vi của đường tròn có bán kính này, tức là 2π × giá trị này. Ví dụ, 1 mm bao gồm các vòng tròn có đường kính đến 2 mm (dài 6,28 mm). Vòng được đo dọc theo tâm của đường, nên vòng thành ngoài của một lỗ lớn hơn lỗ khoảng một độ rộng đường. Chu vi nhỏ dùng tốc độ \"Chu vi nhỏ\" và \"Tỷ lệ lưu lượng cho chu vi nhỏ\". Đặt 0 để tắt cả hai."
 
 # AI Translated
 msgid "Small support perimeters"

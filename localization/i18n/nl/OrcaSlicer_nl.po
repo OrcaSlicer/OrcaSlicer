@@ -17712,8 +17712,8 @@ msgid "Small perimeters flow ratio"
 msgstr "Flow verhouding voor kleine perimeters"
 
 # AI Translated
-msgid "This factor affects the amount of material for small perimeters identified by the small perimeters threshold. It multiplies the inner or outer wall flow ratio and does not affect supports, overhangs or bridges. A threshold of zero disables this adjustment. This factor does not change the speed or threshold for small support perimeters."
-msgstr "Deze factor regelt de hoeveelheid materiaal voor perimeters die volgens de drempel voor kleine perimeters als klein gelden. De flow verhouding van de binnen- of buitenwand wordt met deze factor vermenigvuldigd. De factor heeft geen invloed op ondersteuningen, overhangen of bruggen. Een drempel van nul schakelt deze aanpassing uit. Deze factor verandert de snelheid en de drempel voor kleine ondersteuningsperimeters niet."
+msgid "Multiplies the inner or outer wall flow ratio on small perimeters, that is, closed wall loops no longer than the circumference of a circle whose radius is the \"Small perimeters threshold\" (2π × threshold). Parts of these walls with nothing below them keep the overhang flow ratio, and supports are not affected. A threshold of 0 turns this off."
+msgstr "Vermenigvuldigt de flow verhouding van de binnenste of buitenste wand bij kleine perimeters, dus bij gesloten wandlussen die niet langer zijn dan de omtrek van een cirkel met als straal de \"Drempel voor kleine perimeters\" (2π × drempel). Delen van deze wanden waar niets onder ligt, houden de flow verhouding voor overhangen, en ondersteuningen worden niet beïnvloed. Een drempel van 0 schakelt dit uit."
 
 # AI Translated
 msgid "Support flow ratio"
@@ -18610,8 +18610,9 @@ msgstr "Deze afzonderlijke instelling beïnvloedt de snelheid van perimeters met
 msgid "Small perimeters threshold"
 msgstr "Drempel voor kleine perimeters"
 
-msgid "This sets the threshold for small perimeter length. Default threshold is 0mm."
-msgstr "Dit stelt de drempel voor kleine omtreklengte in. De standaarddrempel is 0 mm"
+# AI Translated
+msgid "Sets which walls count as small perimeters. The value is a radius, not the loop length: a closed wall loop is a small perimeter when it is no longer than the circumference of a circle of this radius, 2π × this value. For example, 1 mm covers round loops up to 2 mm in diameter (6.28 mm long). Loops are measured along the middle of the line, so the outer wall loop of a hole is about one line width wider than the hole. Small perimeters use the \"Small perimeters\" speed and the \"Small perimeters flow ratio\". Setting this to 0 turns both off."
+msgstr "Bepaalt welke wanden als kleine perimeters gelden. De waarde is een straal, niet de luslengte: een gesloten wandlus is een kleine perimeter als die niet langer is dan de omtrek van een cirkel met deze straal, dus 2π × deze waarde. Zo omvat 1 mm ronde lussen tot 2 mm diameter (6,28 mm lang). Lussen worden gemeten langs het midden van de lijn, dus de lus van de buitenste wand van een gat is ongeveer één lijnbreedte groter dan het gat. Voor kleine perimeters gelden de snelheid \"Kleine omtrek\" en de \"Flow verhouding voor kleine perimeters\". De waarde 0 schakelt beide uit."
 
 # AI Translated
 msgid "Small support perimeters"

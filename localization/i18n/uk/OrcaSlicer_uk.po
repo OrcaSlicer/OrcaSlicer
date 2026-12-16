@@ -16837,8 +16837,8 @@ msgid "Small perimeters flow ratio"
 msgstr "Коефіцієнт потоку для малих периметрів"
 
 # AI Translated
-msgid "This factor affects the amount of material for small perimeters identified by the small perimeters threshold. It multiplies the inner or outer wall flow ratio and does not affect supports, overhangs or bridges. A threshold of zero disables this adjustment. This factor does not change the speed or threshold for small support perimeters."
-msgstr "Цей коефіцієнт регулює кількість матеріалу для периметрів, які вважаються малими за порогом малих периметрів. На нього множиться коефіцієнт потоку внутрішньої або зовнішньої стінки. Це не впливає на підтримки, нависання та мости. Нульове значення порога вимикає це коригування. Цей коефіцієнт не змінює швидкість друку малих периметрів підтримок і поріг їх визначення."
+msgid "Multiplies the inner or outer wall flow ratio on small perimeters, that is, closed wall loops no longer than the circumference of a circle whose radius is the \"Small perimeters threshold\" (2π × threshold). Parts of these walls with nothing below them keep the overhang flow ratio, and supports are not affected. A threshold of 0 turns this off."
+msgstr "Множник коефіцієнта потоку внутрішньої або зовнішньої стінки для малих периметрів, тобто замкнених контурів стінок, не довших за коло з радіусом із налаштування «Поріг малих периметрів» (2π × поріг). Ділянки цих стінок, під якими нічого немає, зберігають коефіцієнт потоку нависань, а підтримки не змінюються. Поріг 0 вимикає цю функцію."
 
 # AI Translated
 msgid "Support flow ratio"
@@ -17674,8 +17674,9 @@ msgstr "Це окреме налаштування впливає на швид�
 msgid "Small perimeters threshold"
 msgstr "Поріг малих периметрів"
 
-msgid "This sets the threshold for small perimeter length. Default threshold is 0mm."
-msgstr "При цьому встановлюється поріг для невеликої довжини периметра. Порігове за замовчуванням - 0 мм"
+# AI Translated
+msgid "Sets which walls count as small perimeters. The value is a radius, not the loop length: a closed wall loop is a small perimeter when it is no longer than the circumference of a circle of this radius, 2π × this value. For example, 1 mm covers round loops up to 2 mm in diameter (6.28 mm long). Loops are measured along the middle of the line, so the outer wall loop of a hole is about one line width wider than the hole. Small perimeters use the \"Small perimeters\" speed and the \"Small perimeters flow ratio\". Setting this to 0 turns both off."
+msgstr "Визначає, які стінки вважаються малими периметрами. Значення задає радіус, а не довжину контуру: замкнений контур стінки вважається малим периметром, якщо він не довший за коло цього радіуса, тобто 2π × значення. Наприклад, 1 мм охоплює круглі контури діаметром до 2 мм (довжиною до 6,28 мм). Довжину вимірюють по середині лінії, тому контур зовнішньої стінки отвору приблизно на ширину лінії більший за сам отвір. До малих периметрів застосовуються швидкість «Маленькі периметри» і «Коефіцієнт потоку для малих периметрів». Значення 0 вимикає обидва налаштування."
 
 # AI Translated
 msgid "Small support perimeters"

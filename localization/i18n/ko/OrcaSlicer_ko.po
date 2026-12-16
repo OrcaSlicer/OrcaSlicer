@@ -16818,8 +16818,8 @@ msgid "Small perimeters flow ratio"
 msgstr "작은 둘레 압출량 비율"
 
 # AI Translated
-msgid "This factor affects the amount of material for small perimeters identified by the small perimeters threshold. It multiplies the inner or outer wall flow ratio and does not affect supports, overhangs or bridges. A threshold of zero disables this adjustment. This factor does not change the speed or threshold for small support perimeters."
-msgstr "작은 둘레 임계값에 따라 작은 둘레로 분류된 경로의 재료량을 조절하는 계수입니다. 내벽 또는 외벽의 압출량 비율에 이 계수를 곱합니다. 서포트, 오버행, 브릿지에는 영향을 주지 않습니다. 임계값을 0으로 설정하면 이 조정이 비활성화됩니다. 이 계수는 작은 서포트 둘레의 속도나 임계값에 영향을 주지 않습니다."
+msgid "Multiplies the inner or outer wall flow ratio on small perimeters, that is, closed wall loops no longer than the circumference of a circle whose radius is the \"Small perimeters threshold\" (2π × threshold). Parts of these walls with nothing below them keep the overhang flow ratio, and supports are not affected. A threshold of 0 turns this off."
+msgstr "작은 둘레, 즉 길이가 \"작은 둘레 임계값\"을 반지름으로 하는 원의 원주(2π × 임계값) 이하인 닫힌 벽 루프에서 내벽 또는 외벽의 압출량 비율에 이 값을 곱합니다. 이 벽에서 아래에 아무것도 없는 부분은 오버행 압출량 비율을 그대로 사용하며, 서포트에는 영향을 주지 않습니다. 임계값을 0으로 설정하면 비활성화됩니다."
 
 # AI Translated
 msgid "Support flow ratio"
@@ -17664,8 +17664,9 @@ msgstr "이 별도의 설정은 반지름이 small_perimeter_threshold 이하인
 msgid "Small perimeters threshold"
 msgstr "작은 둘레 임계값"
 
-msgid "This sets the threshold for small perimeter length. Default threshold is 0mm."
-msgstr "작은 둘레 길이에 대한 임계값을 설정합니다. 기본 임계값은 0mm입니다"
+# AI Translated
+msgid "Sets which walls count as small perimeters. The value is a radius, not the loop length: a closed wall loop is a small perimeter when it is no longer than the circumference of a circle of this radius, 2π × this value. For example, 1 mm covers round loops up to 2 mm in diameter (6.28 mm long). Loops are measured along the middle of the line, so the outer wall loop of a hole is about one line width wider than the hole. Small perimeters use the \"Small perimeters\" speed and the \"Small perimeters flow ratio\". Setting this to 0 turns both off."
+msgstr "어떤 벽을 작은 둘레로 볼지 설정합니다. 이 값은 루프의 길이가 아니라 반지름입니다. 닫힌 벽 루프의 길이가 이 반지름을 가진 원의 원주, 즉 2π × 이 값 이하이면 작은 둘레로 간주합니다. 예를 들어 1mm이면 지름 2mm(길이 6.28mm) 이하의 원형 루프가 해당합니다. 루프는 선의 중심을 따라 측정하므로 구멍의 외벽 루프는 구멍보다 선 너비 하나 정도 큽니다. 작은 둘레에는 \"작은 둘레\" 속도와 \"작은 둘레 압출량 비율\"이 적용됩니다. 0으로 설정하면 둘 다 비활성화됩니다."
 
 # AI Translated
 msgid "Small support perimeters"

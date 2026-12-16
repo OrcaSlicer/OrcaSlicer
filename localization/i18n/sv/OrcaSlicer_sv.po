@@ -17897,8 +17897,8 @@ msgid "Small perimeters flow ratio"
 msgstr "Flödesförhållande för små perimetrar"
 
 # AI Translated
-msgid "This factor affects the amount of material for small perimeters identified by the small perimeters threshold. It multiplies the inner or outer wall flow ratio and does not affect supports, overhangs or bridges. A threshold of zero disables this adjustment. This factor does not change the speed or threshold for small support perimeters."
-msgstr "Den här faktorn justerar materialmängden för perimetrar som klassas som små enligt tröskeln för små perimetrar. Den multiplicerar flödesförhållandet för den inre eller yttre väggen och påverkar inte support, överhäng eller bridge. Ett tröskelvärde på noll stänger av justeringen. Den här faktorn ändrar varken hastigheten eller tröskeln för små supportperimetrar."
+msgid "Multiplies the inner or outer wall flow ratio on small perimeters, that is, closed wall loops no longer than the circumference of a circle whose radius is the \"Small perimeters threshold\" (2π × threshold). Parts of these walls with nothing below them keep the overhang flow ratio, and supports are not affected. A threshold of 0 turns this off."
+msgstr "Multiplicerar flödesförhållandet för den inre eller yttre väggen på små perimetrar, alltså slutna väggslingor som inte är längre än omkretsen av en cirkel vars radie är \"Tröskel för små perimetrar\" (2π × tröskeln). Delar av dessa väggar som inte har något under sig behåller flödesförhållandet för överhäng, och support påverkas inte. En tröskel på 0 stänger av detta."
 
 # AI Translated
 msgid "Support flow ratio"
@@ -18799,8 +18799,9 @@ msgstr "Den här separata inställningen påverkar hastigheten för perimetrar m
 msgid "Small perimeters threshold"
 msgstr "Tröskel för små perimetrar"
 
-msgid "This sets the threshold for small perimeter length. Default threshold is 0mm."
-msgstr "Detta ställer in tröskelvärdet för liten perimeterlängd. Standardgränsen är 0mm"
+# AI Translated
+msgid "Sets which walls count as small perimeters. The value is a radius, not the loop length: a closed wall loop is a small perimeter when it is no longer than the circumference of a circle of this radius, 2π × this value. For example, 1 mm covers round loops up to 2 mm in diameter (6.28 mm long). Loops are measured along the middle of the line, so the outer wall loop of a hole is about one line width wider than the hole. Small perimeters use the \"Small perimeters\" speed and the \"Small perimeters flow ratio\". Setting this to 0 turns both off."
+msgstr "Anger vilka väggar som räknas som små perimetrar. Värdet är en radie, inte slingans längd: en sluten väggslinga är en liten perimeter om den inte är längre än omkretsen av en cirkel med den här radien, alltså 2π × värdet. Till exempel omfattar 1 mm runda slingor med upp till 2 mm diameter (6,28 mm långa). Slingor mäts längs linjens mitt, så slingan för den yttre väggen runt ett hål är ungefär en linjebredd större än hålet. Små perimetrar använder hastigheten \"Små perimetrar\" och \"Flödesförhållande för små perimetrar\". Värdet 0 stänger av båda."
 
 # AI Translated
 msgid "Small support perimeters"

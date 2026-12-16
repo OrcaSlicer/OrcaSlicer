@@ -16562,8 +16562,8 @@ msgid "Small perimeters flow ratio"
 msgstr "Mažų perimetrų srauto santykis"
 
 # AI Translated
-msgid "This factor affects the amount of material for small perimeters identified by the small perimeters threshold. It multiplies the inner or outer wall flow ratio and does not affect supports, overhangs or bridges. A threshold of zero disables this adjustment. This factor does not change the speed or threshold for small support perimeters."
-msgstr "Šis koeficientas reguliuoja medžiagos kiekį perimetrams, kurie pagal mažų perimetrų ribą laikomi mažais. Iš jo dauginamas vidinės arba išorinės sienelės srauto santykis. Atramoms, iškyšoms ir tiltams jis įtakos neturi. Nustačius nulinę ribą, šis koregavimas išjungiamas. Šis koeficientas nekeičia mažų atramų perimetrų spausdinimo greičio ar ribos."
+msgid "Multiplies the inner or outer wall flow ratio on small perimeters, that is, closed wall loops no longer than the circumference of a circle whose radius is the \"Small perimeters threshold\" (2π × threshold). Parts of these walls with nothing below them keep the overhang flow ratio, and supports are not affected. A threshold of 0 turns this off."
+msgstr "Padaugina vidinės arba išorinės sienelės srauto santykį mažuose perimetruose, t. y. uždaruose sienelių kontūruose, kurie nėra ilgesni už apskritimo, kurio spindulys nustatytas „Mažų perimetrų riba“, ilgį (2π × riba). Šių sienelių dalims, po kuriomis nieko nėra, paliekamas iškyšų srauto santykis, o atramoms tai neturi įtakos. Riba 0 tai išjungia."
 
 msgid "Support flow ratio"
 msgstr "Atramų srauto koeficientas"
@@ -17404,8 +17404,9 @@ msgstr "Šis atskiras nustatymas valdo perimetrų, kurių spindulys <= small_per
 msgid "Small perimeters threshold"
 msgstr "Mažų perimetrų riba"
 
-msgid "This sets the threshold for small perimeter length. Default threshold is 0mm."
-msgstr "Nustato mažų perimetrų ilgio arba spindulio ribą. Numatytoji reikšmė – 0 mm."
+# AI Translated
+msgid "Sets which walls count as small perimeters. The value is a radius, not the loop length: a closed wall loop is a small perimeter when it is no longer than the circumference of a circle of this radius, 2π × this value. For example, 1 mm covers round loops up to 2 mm in diameter (6.28 mm long). Loops are measured along the middle of the line, so the outer wall loop of a hole is about one line width wider than the hole. Small perimeters use the \"Small perimeters\" speed and the \"Small perimeters flow ratio\". Setting this to 0 turns both off."
+msgstr "Nustato, kurios sienelės laikomos mažais perimetrais. Reikšmė yra spindulys, o ne kontūro ilgis: uždaras sienelės kontūras laikomas mažu perimetru, jei jis nėra ilgesnis už šio spindulio apskritimo ilgį, t. y. 2π × ši reikšmė. Pavyzdžiui, 1 mm apima apvalius kontūrus, kurių skersmuo iki 2 mm (ilgis 6,28 mm). Kontūrai matuojami per linijos vidurį, todėl skylės išorinės sienelės kontūras yra maždaug linijos pločiu didesnis už pačią skylę. Mažiems perimetrams taikomas greitis „Mažos trajektorijos (Small perimeters)“ ir „Mažų perimetrų srauto santykis“. Reikšmė 0 išjungia abu."
 
 msgid "Small support perimeters"
 msgstr "Maži atramų perimetrai"

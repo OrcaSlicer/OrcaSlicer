@@ -17182,8 +17182,8 @@ msgid "Small perimeters flow ratio"
 msgstr "小さな外周の流量比"
 
 # AI Translated
-msgid "This factor affects the amount of material for small perimeters identified by the small perimeters threshold. It multiplies the inner or outer wall flow ratio and does not affect supports, overhangs or bridges. A threshold of zero disables this adjustment. This factor does not change the speed or threshold for small support perimeters."
-msgstr "小さな外周のしきい値に基づいて小さいと判定された外周の材料量を調整する係数です。内壁または外壁の流量比にこの係数を掛けます。サポート、オーバーハング、ブリッジには影響しません。しきい値を 0 にすると、この調整は無効になります。この係数は、小さなサポート外周の速度やしきい値には影響しません。"
+msgid "Multiplies the inner or outer wall flow ratio on small perimeters, that is, closed wall loops no longer than the circumference of a circle whose radius is the \"Small perimeters threshold\" (2π × threshold). Parts of these walls with nothing below them keep the overhang flow ratio, and supports are not affected. A threshold of 0 turns this off."
+msgstr "小さな外周、つまり長さが「小さな外周のしきい値」を半径とする円周 (2π × しきい値) 以下の閉じた壁ループで、内壁または外壁の流量比にこの係数を掛けます。これらの壁のうち下に何もない部分にはオーバーハングの流量比がそのまま使われ、サポートには影響しません。しきい値が 0 の場合は無効です。"
 
 # AI Translated
 msgid "Support flow ratio"
@@ -18062,8 +18062,8 @@ msgid "Small perimeters threshold"
 msgstr "小さな外周のしきい値"
 
 # AI Translated
-msgid "This sets the threshold for small perimeter length. Default threshold is 0mm."
-msgstr "小さな外周の長さのしきい値を設定します。デフォルトのしきい値は0mmです。"
+msgid "Sets which walls count as small perimeters. The value is a radius, not the loop length: a closed wall loop is a small perimeter when it is no longer than the circumference of a circle of this radius, 2π × this value. For example, 1 mm covers round loops up to 2 mm in diameter (6.28 mm long). Loops are measured along the middle of the line, so the outer wall loop of a hole is about one line width wider than the hole. Small perimeters use the \"Small perimeters\" speed and the \"Small perimeters flow ratio\". Setting this to 0 turns both off."
+msgstr "どの壁を小さな外周とみなすかを設定します。この値はループの長さではなく半径です。閉じた壁ループの長さがこの半径の円周 (2π × この値) 以下であれば、小さな外周とみなされます。たとえば 1 mm の場合、直径 2 mm (長さ 6.28 mm) までの円形ループが対象です。ループは押出線の中心で測るため、穴の外壁ループは穴より押出線幅 1 本分ほど大きくなります。小さな外周には「小さな外周」の速度と「小さな外周の流量比」が適用されます。0 にすると両方とも無効になります。"
 
 # AI Translated
 msgid "Small support perimeters"

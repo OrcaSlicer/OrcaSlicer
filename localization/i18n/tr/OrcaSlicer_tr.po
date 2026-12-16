@@ -16455,8 +16455,8 @@ msgid "Small perimeters flow ratio"
 msgstr "Küçük çevreler için akış oranı"
 
 # AI Translated
-msgid "This factor affects the amount of material for small perimeters identified by the small perimeters threshold. It multiplies the inner or outer wall flow ratio and does not affect supports, overhangs or bridges. A threshold of zero disables this adjustment. This factor does not change the speed or threshold for small support perimeters."
-msgstr "Bu katsayı, küçük çevre eşiğine göre küçük sayılan çevrelerde kullanılan malzeme miktarını ayarlar. İç veya dış duvarın akış oranı bu katsayıyla çarpılır. Destekler, çıkıntılar ve köprüler etkilenmez. Eşik sıfır olarak ayarlandığında bu düzeltme devre dışı kalır. Bu katsayı küçük destek çevrelerinin hızını veya eşik değerini değiştirmez."
+msgid "Multiplies the inner or outer wall flow ratio on small perimeters, that is, closed wall loops no longer than the circumference of a circle whose radius is the \"Small perimeters threshold\" (2π × threshold). Parts of these walls with nothing below them keep the overhang flow ratio, and supports are not affected. A threshold of 0 turns this off."
+msgstr "Küçük çevrelerde, yani yarıçapı \"Küçük çevre (perimeter) eşiği\" olan bir çemberin uzunluğundan (2π × eşik) uzun olmayan kapalı duvar döngülerinde iç veya dış duvar akış oranını çarpar. Bu duvarların altında hiçbir şey olmayan kısımları çıkıntı akış oranını korur, destekler etkilenmez. Eşiğin 0 olması bu özelliği kapatır."
 
 msgid "Support flow ratio"
 msgstr "Destek akış oranı"
@@ -17292,8 +17292,9 @@ msgstr "Bu ayrı ayar, yarıçapı <= small_perimeter_threshold olan çevrelerin
 msgid "Small perimeters threshold"
 msgstr "Küçük çevre (perimeter) eşiği"
 
-msgid "This sets the threshold for small perimeter length. Default threshold is 0mm."
-msgstr "Bu, küçük çevre uzunluğu için eşiği belirler. Varsayılan eşik 0 mm'dir."
+# AI Translated
+msgid "Sets which walls count as small perimeters. The value is a radius, not the loop length: a closed wall loop is a small perimeter when it is no longer than the circumference of a circle of this radius, 2π × this value. For example, 1 mm covers round loops up to 2 mm in diameter (6.28 mm long). Loops are measured along the middle of the line, so the outer wall loop of a hole is about one line width wider than the hole. Small perimeters use the \"Small perimeters\" speed and the \"Small perimeters flow ratio\". Setting this to 0 turns both off."
+msgstr "Hangi duvarların küçük çevre sayılacağını belirler. Değer döngü uzunluğu değil, yarıçaptır: kapalı bir duvar döngüsü, bu yarıçaptaki bir çemberin uzunluğundan, yani 2π × bu değerden uzun değilse küçük çevre sayılır. Örneğin 1 mm, çapı 2 mm'ye kadar (6,28 mm uzunluğunda) olan yuvarlak döngüleri kapsar. Döngüler çizginin ortasından ölçülür, bu nedenle bir deliğin dış duvar döngüsü delikten yaklaşık bir çizgi genişliği kadar büyüktür. Küçük çevrelere \"Küçük çevre (perimeter)\" hızı ve \"Küçük çevreler için akış oranı\" uygulanır. 0 değeri ikisini de kapatır."
 
 # AI Translated
 msgid "Small support perimeters"

@@ -16918,8 +16918,8 @@ msgid "Small perimeters flow ratio"
 msgstr "Współczynnik przepływu dla małych obrysów"
 
 # AI Translated
-msgid "This factor affects the amount of material for small perimeters identified by the small perimeters threshold. It multiplies the inner or outer wall flow ratio and does not affect supports, overhangs or bridges. A threshold of zero disables this adjustment. This factor does not change the speed or threshold for small support perimeters."
-msgstr "Ten współczynnik reguluje ilość materiału dla obrysów uznanych za małe na podstawie progu małego obrysu. Mnoży współczynnik przepływu ściany wewnętrznej lub zewnętrznej i nie wpływa na podpory, nawisy ani mosty. Ustawienie progu na zero wyłącza tę korektę. Ten współczynnik nie zmienia prędkości ani progu małych obrysów podpór."
+msgid "Multiplies the inner or outer wall flow ratio on small perimeters, that is, closed wall loops no longer than the circumference of a circle whose radius is the \"Small perimeters threshold\" (2π × threshold). Parts of these walls with nothing below them keep the overhang flow ratio, and supports are not affected. A threshold of 0 turns this off."
+msgstr "Mnoży współczynnik przepływu ściany wewnętrznej lub zewnętrznej na małych obrysach, czyli na zamkniętych pętlach ściany nie dłuższych niż obwód okręgu o promieniu z ustawienia „Próg małego obrysu” (2π × próg). Fragmenty tych ścian, pod którymi nic nie ma, zachowują współczynnik przepływu nawisów, a podpory nie są zmieniane. Próg 0 wyłącza tę funkcję."
 
 # AI Translated
 msgid "Support flow ratio"
@@ -17758,8 +17758,9 @@ msgstr "To ustawienie reguluje prędkość obrysów posiadających promień <= s
 msgid "Small perimeters threshold"
 msgstr "Próg małego obrysu"
 
-msgid "This sets the threshold for small perimeter length. Default threshold is 0mm."
-msgstr "To ustawia próg długości małych obrysów. Domyślny próg to 0 mm"
+# AI Translated
+msgid "Sets which walls count as small perimeters. The value is a radius, not the loop length: a closed wall loop is a small perimeter when it is no longer than the circumference of a circle of this radius, 2π × this value. For example, 1 mm covers round loops up to 2 mm in diameter (6.28 mm long). Loops are measured along the middle of the line, so the outer wall loop of a hole is about one line width wider than the hole. Small perimeters use the \"Small perimeters\" speed and the \"Small perimeters flow ratio\". Setting this to 0 turns both off."
+msgstr "Określa, które ściany są uznawane za małe obrysy. Wartość to promień, a nie długość pętli: zamknięta pętla ściany jest małym obrysem, jeśli nie jest dłuższa niż obwód okręgu o tym promieniu, czyli 2π × ta wartość. Na przykład 1 mm obejmuje okrągłe pętle o średnicy do 2 mm (o długości 6,28 mm). Pętle są mierzone środkiem linii, więc pętla zewnętrznej ściany otworu jest o około jedną szerokość linii większa niż sam otwór. Do małych obrysów stosowane są prędkość „Małe obrysy” i „Współczynnik przepływu dla małych obrysów”. Wartość 0 wyłącza oba ustawienia."
 
 # AI Translated
 msgid "Small support perimeters"

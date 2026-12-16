@@ -16538,8 +16538,9 @@ msgid "Small perimeters flow ratio"
 msgstr "อัตราส่วนการไหลสำหรับเส้นรอบวงเล็ก"
 
 # AI Translated
-msgid "This factor affects the amount of material for small perimeters identified by the small perimeters threshold. It multiplies the inner or outer wall flow ratio and does not affect supports, overhangs or bridges. A threshold of zero disables this adjustment. This factor does not change the speed or threshold for small support perimeters."
-msgstr "ตัวคูณนี้ใช้ปรับปริมาณวัสดุสำหรับเส้นรอบวงที่จัดว่ามีขนาดเล็กตามเกณฑ์ที่กำหนด โดยนำไปคูณกับอัตราส่วนการไหลของผนังด้านในหรือด้านนอก และไม่มีผลต่อส่วนรองรับ ส่วนยื่น หรือสะพาน การตั้งค่าเกณฑ์เป็นศูนย์จะปิดการปรับนี้ ตัวคูณนี้ไม่มีผลต่อความเร็วหรือเกณฑ์ของเส้นรอบรูปส่วนรองรับขนาดเล็ก"
+# Needs human review: Check that วงผนังแบบปิด reads as a closed wall loop and the sentence breaks without periods.
+msgid "Multiplies the inner or outer wall flow ratio on small perimeters, that is, closed wall loops no longer than the circumference of a circle whose radius is the \"Small perimeters threshold\" (2π × threshold). Parts of these walls with nothing below them keep the overhang flow ratio, and supports are not affected. A threshold of 0 turns this off."
+msgstr "คูณอัตราส่วนการไหลของผนังด้านในหรือด้านนอกบนเส้นรอบวงเล็ก ซึ่งก็คือวงผนังแบบปิดที่ยาวไม่เกินเส้นรอบวงของวงกลมที่มีรัศมีเท่ากับ \"เกณฑ์ขอบเขตขนาดเล็ก\" (2π × เกณฑ์) ส่วนของผนังเหล่านี้ที่ด้านล่างไม่มีอะไรอยู่ยังคงใช้อัตราส่วนการไหลของส่วนยื่น และไม่มีผลต่อส่วนรองรับ การตั้งเกณฑ์เป็น 0 จะปิดการทำงานนี้"
 
 msgid "Support flow ratio"
 msgstr "อัตราส่วนการไหลส่วนรองรับ"
@@ -17383,8 +17384,10 @@ msgstr "การตั้งค่าแยกนี้จะส่งผลต
 msgid "Small perimeters threshold"
 msgstr "เกณฑ์ขอบเขตขนาดเล็ก"
 
-msgid "This sets the threshold for small perimeter length. Default threshold is 0mm."
-msgstr "นี่เป็นการกำหนดเกณฑ์สำหรับความยาวเส้นรอบวงเล็กน้อย เกณฑ์เริ่มต้นคือ 0 มม."
+# AI Translated
+# Needs human review: Check that วงผนังแบบปิด reads as a closed wall loop and the sentence breaks without periods.
+msgid "Sets which walls count as small perimeters. The value is a radius, not the loop length: a closed wall loop is a small perimeter when it is no longer than the circumference of a circle of this radius, 2π × this value. For example, 1 mm covers round loops up to 2 mm in diameter (6.28 mm long). Loops are measured along the middle of the line, so the outer wall loop of a hole is about one line width wider than the hole. Small perimeters use the \"Small perimeters\" speed and the \"Small perimeters flow ratio\". Setting this to 0 turns both off."
+msgstr "กำหนดว่าผนังใดนับเป็นเส้นรอบวงเล็ก ค่านี้คือรัศมี ไม่ใช่ความยาวของวง วงผนังแบบปิดจะนับเป็นเส้นรอบวงเล็กเมื่อยาวไม่เกินเส้นรอบวงของวงกลมที่มีรัศมีนี้ คือ 2π × ค่านี้ ตัวอย่างเช่น 1 มม. ครอบคลุมวงกลมที่มีเส้นผ่านศูนย์กลางไม่เกิน 2 มม. (ยาว 6.28 มม.) ความยาววงวัดตามกึ่งกลางของเส้น ดังนั้นวงผนังด้านนอกของรูจะใหญ่กว่ารูประมาณหนึ่งความกว้างเส้น เส้นรอบวงเล็กจะใช้ความเร็ว \"เส้นรอบวงเล็ก\" และ \"อัตราส่วนการไหลสำหรับเส้นรอบวงเล็ก\" ตั้งค่าเป็น 0 เพื่อปิดทั้งสองอย่าง"
 
 # AI Translated
 msgid "Small support perimeters"

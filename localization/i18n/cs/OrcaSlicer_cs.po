@@ -16772,8 +16772,8 @@ msgid "Small perimeters flow ratio"
 msgstr "Poměr průtoku pro malé obvody"
 
 # AI Translated
-msgid "This factor affects the amount of material for small perimeters identified by the small perimeters threshold. It multiplies the inner or outer wall flow ratio and does not affect supports, overhangs or bridges. A threshold of zero disables this adjustment. This factor does not change the speed or threshold for small support perimeters."
-msgstr "Tento koeficient upravuje množství materiálu pro obvody určené prahem malých obvodů. Násobí poměr průtoku vnitřní nebo vnější stěny a neovlivňuje podpory, převisy ani můstky. Nulový práh tuto úpravu vypne. Tento koeficient nemění rychlost ani práh malých obvodů podpor."
+msgid "Multiplies the inner or outer wall flow ratio on small perimeters, that is, closed wall loops no longer than the circumference of a circle whose radius is the \"Small perimeters threshold\" (2π × threshold). Parts of these walls with nothing below them keep the overhang flow ratio, and supports are not affected. A threshold of 0 turns this off."
+msgstr "Násobí poměr průtoku vnitřní nebo vnější stěny u malých obvodů, tedy u uzavřených smyček stěn, které nejsou delší než kružnice s poloměrem podle nastavení „Práh malých obvodů“ (2π × práh). Části těchto stěn, pod kterými nic není, si ponechají poměr průtoku převisů a podpory nejsou ovlivněny. Práh 0 tuto funkci vypne."
 
 msgid "Support flow ratio"
 msgstr "Poměr průtoku podpěr"
@@ -17597,8 +17597,9 @@ msgstr "Toto samostatné nastavení ovlivní rychlost obvodů s poloměrem <= sm
 msgid "Small perimeters threshold"
 msgstr "Práh malých obvodů"
 
-msgid "This sets the threshold for small perimeter length. Default threshold is 0mm."
-msgstr "Tímto se nastavuje práh délky malého obvodu. Výchozí práh je 0 mm."
+# AI Translated
+msgid "Sets which walls count as small perimeters. The value is a radius, not the loop length: a closed wall loop is a small perimeter when it is no longer than the circumference of a circle of this radius, 2π × this value. For example, 1 mm covers round loops up to 2 mm in diameter (6.28 mm long). Loops are measured along the middle of the line, so the outer wall loop of a hole is about one line width wider than the hole. Small perimeters use the \"Small perimeters\" speed and the \"Small perimeters flow ratio\". Setting this to 0 turns both off."
+msgstr "Určuje, které stěny se považují za malé obvody. Hodnota je poloměr, ne délka smyčky: uzavřená smyčka stěny je malý obvod, pokud není delší než kružnice o tomto poloměru, tedy 2π × tato hodnota. Například 1 mm zahrnuje kruhové smyčky o průměru do 2 mm (délka 6,28 mm). Smyčky se měří středem čáry, takže smyčka vnější stěny otvoru je asi o šířku čáry větší než samotný otvor. Pro malé obvody platí rychlost „Malé obvody“ a „Poměr průtoku pro malé obvody“. Hodnota 0 vypne obojí."
 
 # AI Translated
 msgid "Small support perimeters"

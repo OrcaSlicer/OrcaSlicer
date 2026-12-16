@@ -16461,8 +16461,8 @@ msgid "Small perimeters flow ratio"
 msgstr "Flussverhältnis für kleine Umfänge"
 
 # AI Translated
-msgid "This factor affects the amount of material for small perimeters identified by the small perimeters threshold. It multiplies the inner or outer wall flow ratio and does not affect supports, overhangs or bridges. A threshold of zero disables this adjustment. This factor does not change the speed or threshold for small support perimeters."
-msgstr "Dieser Faktor regelt die Materialmenge für kleine Umfänge. Welche Umfänge als klein gelten, legt die Einstellung „Schwelle für kleine Strukturen“ fest. Er multipliziert das Flussverhältnis der inneren Wand oder der Außenwand und hat keinen Einfluss auf Stützen, Überhänge oder Brücken. Ein Schwellenwert von null deaktiviert diese Anpassung. Dieser Faktor ändert weder die Geschwindigkeit noch den Schwellenwert für feine Strukturen der Stützen."
+msgid "Multiplies the inner or outer wall flow ratio on small perimeters, that is, closed wall loops no longer than the circumference of a circle whose radius is the \"Small perimeters threshold\" (2π × threshold). Parts of these walls with nothing below them keep the overhang flow ratio, and supports are not affected. A threshold of 0 turns this off."
+msgstr "Multipliziert das Flussverhältnis der Innen- oder Außenwand bei kleinen Umfängen, also bei geschlossenen Wandschleifen, die nicht länger sind als der Kreisumfang mit dem Radius aus „Schwelle für kleine Strukturen“ (2π × Schwelle). Abschnitte dieser Wände, unter denen nichts liegt, behalten das Flussverhältnis für Überhänge, Stützen sind nicht betroffen. Eine Schwelle von 0 deaktiviert dies."
 
 msgid "Support flow ratio"
 msgstr "Support Durchflußrate"
@@ -17286,8 +17286,9 @@ msgstr "Diese separate Einstellung beeinflusst die Geschwindigkeit von Umfängen
 msgid "Small perimeters threshold"
 msgstr "Schwelle für kleine Strukturen"
 
-msgid "This sets the threshold for small perimeter length. Default threshold is 0mm."
-msgstr "Dies legt die Schwelle für eine kleine Umfangslänge fest. Der Standardwert für die Schwelle beträgt 0 mm."
+# AI Translated
+msgid "Sets which walls count as small perimeters. The value is a radius, not the loop length: a closed wall loop is a small perimeter when it is no longer than the circumference of a circle of this radius, 2π × this value. For example, 1 mm covers round loops up to 2 mm in diameter (6.28 mm long). Loops are measured along the middle of the line, so the outer wall loop of a hole is about one line width wider than the hole. Small perimeters use the \"Small perimeters\" speed and the \"Small perimeters flow ratio\". Setting this to 0 turns both off."
+msgstr "Legt fest, welche Wände als kleine Umfänge gelten. Der Wert ist ein Radius, nicht die Schleifenlänge: Eine geschlossene Wandschleife gilt als kleiner Umfang, wenn sie nicht länger ist als der Kreisumfang bei diesem Radius, also 2π × Wert. So erfasst 1 mm runde Schleifen bis 2 mm Durchmesser (6,28 mm lang). Gemessen wird entlang der Linienmitte, daher ist die Schleife der Außenwand eines Lochs etwa eine Linienbreite größer als das Loch. Für kleine Umfänge gelten die Geschwindigkeit „Feine Strukturen“ und das „Flussverhältnis für kleine Umfänge“. Der Wert 0 deaktiviert beides."
 
 # AI Translated
 msgid "Small support perimeters"

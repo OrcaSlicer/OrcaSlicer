@@ -15601,8 +15601,8 @@ msgid "Small perimeters flow ratio"
 msgstr "Taxa de fluxo de pequenos perímetros"
 
 # AI Translated
-msgid "This factor affects the amount of material for small perimeters identified by the small perimeters threshold. It multiplies the inner or outer wall flow ratio and does not affect supports, overhangs or bridges. A threshold of zero disables this adjustment. This factor does not change the speed or threshold for small support perimeters."
-msgstr "Este fator ajusta a quantidade de material dos perímetros classificados como pequenos de acordo com o limiar de pequenos perímetros. Ele multiplica a taxa de fluxo da parede interna ou externa e não afeta suportes, saliências ou pontes. Um limiar igual a zero desativa esse ajuste. Este fator não altera a velocidade nem o limiar dos pequenos perímetros de suporte."
+msgid "Multiplies the inner or outer wall flow ratio on small perimeters, that is, closed wall loops no longer than the circumference of a circle whose radius is the \"Small perimeters threshold\" (2π × threshold). Parts of these walls with nothing below them keep the overhang flow ratio, and supports are not affected. A threshold of 0 turns this off."
+msgstr "Multiplica a taxa de fluxo da parede interna ou externa nos pequenos perímetros, ou seja, nas voltas de parede fechadas que não são mais longas que a circunferência de um círculo cujo raio é o \"Limiar de pequenos perímetros\" (2π × limiar). As partes dessas paredes sem nada embaixo mantêm a taxa de fluxo de saliência, e os suportes não são afetados. Um limiar de 0 desativa esse recurso."
 
 msgid "Support flow ratio"
 msgstr "Taxa de fluxo em suporte"
@@ -16403,8 +16403,9 @@ msgstr "Essa configuração separada afetará a velocidade dos perímetros com r
 msgid "Small perimeters threshold"
 msgstr "Limiar de pequenos perímetros"
 
-msgid "This sets the threshold for small perimeter length. Default threshold is 0mm."
-msgstr "Isso define o limiar para o comprimento do perímetro pequeno. O limiar padrão é 0 mm."
+# AI Translated
+msgid "Sets which walls count as small perimeters. The value is a radius, not the loop length: a closed wall loop is a small perimeter when it is no longer than the circumference of a circle of this radius, 2π × this value. For example, 1 mm covers round loops up to 2 mm in diameter (6.28 mm long). Loops are measured along the middle of the line, so the outer wall loop of a hole is about one line width wider than the hole. Small perimeters use the \"Small perimeters\" speed and the \"Small perimeters flow ratio\". Setting this to 0 turns both off."
+msgstr "Define quais paredes contam como pequenos perímetros. O valor é um raio, não o comprimento da volta: uma volta de parede fechada é um pequeno perímetro quando não é mais longa que a circunferência de um círculo com esse raio, ou seja, 2π × esse valor. Por exemplo, 1 mm abrange voltas redondas de até 2 mm de diâmetro (6,28 mm de comprimento). As voltas são medidas pelo meio da linha, então a volta da parede externa de um furo é cerca de uma largura de linha maior que o furo. Os pequenos perímetros usam a velocidade \"Pequenos perímetros\" e a \"Taxa de fluxo de pequenos perímetros\". O valor 0 desativa ambas."
 
 msgid "Small support perimeters"
 msgstr "Pequenos perímetros de suporte"

@@ -16730,8 +16730,8 @@ msgid "Small perimeters flow ratio"
 msgstr "Relació de flux dels perímetres petits"
 
 # AI Translated
-msgid "This factor affects the amount of material for small perimeters identified by the small perimeters threshold. It multiplies the inner or outer wall flow ratio and does not affect supports, overhangs or bridges. A threshold of zero disables this adjustment. This factor does not change the speed or threshold for small support perimeters."
-msgstr "Aquest factor ajusta la quantitat de material dels perímetres que el llindar de perímetres petits identifica com a petits. Multiplica la relació de flux del perímetre interior o exterior i no afecta els suports, els voladissos ni els ponts. Un llindar de zero desactiva aquest ajust. Aquest factor no modifica la velocitat ni el llindar dels petits perímetres de suport."
+msgid "Multiplies the inner or outer wall flow ratio on small perimeters, that is, closed wall loops no longer than the circumference of a circle whose radius is the \"Small perimeters threshold\" (2π × threshold). Parts of these walls with nothing below them keep the overhang flow ratio, and supports are not affected. A threshold of 0 turns this off."
+msgstr "Multiplica la relació de flux del perímetre interior o exterior als perímetres petits, és a dir, als bucles de perímetre tancats que no són més llargs que la circumferència d'un cercle amb el radi del \"Llindar de perímetres petits\" (2π × llindar). Les parts d'aquests perímetres sense res a sota mantenen la relació de flux dels voladissos, i els suports no es veuen afectats. Un llindar de 0 ho desactiva."
 
 # AI Translated
 msgid "Support flow ratio"
@@ -17569,8 +17569,9 @@ msgstr "Aquest ajustament independent afectarà la velocitat dels perímetres am
 msgid "Small perimeters threshold"
 msgstr "Llindar de perímetres petits"
 
-msgid "This sets the threshold for small perimeter length. Default threshold is 0mm."
-msgstr "Això estableix el llindar per a la longitud perimetral petita. El llindar predeterminat és de 0mm"
+# AI Translated
+msgid "Sets which walls count as small perimeters. The value is a radius, not the loop length: a closed wall loop is a small perimeter when it is no longer than the circumference of a circle of this radius, 2π × this value. For example, 1 mm covers round loops up to 2 mm in diameter (6.28 mm long). Loops are measured along the middle of the line, so the outer wall loop of a hole is about one line width wider than the hole. Small perimeters use the \"Small perimeters\" speed and the \"Small perimeters flow ratio\". Setting this to 0 turns both off."
+msgstr "Defineix quins perímetres es consideren petits. El valor és un radi, no la longitud del bucle: un bucle de perímetre tancat és petit si no és més llarg que la circumferència d'un cercle d'aquest radi, és a dir, 2π × aquest valor. Per exemple, 1 mm inclou bucles rodons de fins a 2 mm de diàmetre (6,28 mm de llargada). Els bucles es mesuren pel centre de la línia, de manera que el bucle del perímetre exterior d'un forat és aproximadament una amplada de línia més gran que el forat. Els perímetres petits fan servir la velocitat \"Petits perímetres\" i la \"Relació de flux dels perímetres petits\". El valor 0 desactiva totes dues."
 
 # AI Translated
 msgid "Small support perimeters"
