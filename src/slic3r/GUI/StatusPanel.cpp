@@ -3458,7 +3458,7 @@ void StatusPanel::synchronize_error_dialog(MachineObject* selected)
     // A printer whose error cleared or became no fault, such as an OPCP cancel,
     // has no status dialog, even while another monitor page is being shown. A raw
     // text identity is still an active fault.
-    if (selected && !selected->print_error_is_fault()) {
+    if (selected && !selected->print_error_needs_dialog()) {
         destroy_error_dialog();
         m_error_dialog_message.clear();
         m_last_print_error = 0;
@@ -3467,13 +3467,26 @@ void StatusPanel::synchronize_error_dialog(MachineObject* selected)
     }
 }
 
+void StatusPanel::retire_status_dialog_for_notice(MachineObject* selected)
+{
+    if (!selected)
+        return;
+    MonitorPanel* monitor = MonitorPanel::if_built();
+    if (!monitor)
+        return;
+    StatusPanel* panel = monitor->get_status_panel();
+    if (!panel || panel->m_error_dialog_device != selected->get_dev_id())
+        return;
+    panel->synchronize_error_dialog(selected);
+}
+
 void StatusPanel::update_error_message()
 {
     if (!obj) return;
 
     synchronize_error_dialog(obj);
 
-    if (!obj->has_print_error() || !obj->print_error_is_fault()) {
+    if (!obj->has_print_error() || !obj->print_error_needs_dialog()) {
         error_info_reset();
         m_last_print_error = 0;
         m_last_print_error_raw.clear();

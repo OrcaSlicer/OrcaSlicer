@@ -13,6 +13,7 @@ import re
 import shutil
 import sys
 import tempfile
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -555,6 +556,50 @@ def told(t, orca, name, text, timeout_s=30, title=INFO_TITLE):
     if dialog:
         orca.call("dialog_answer", dialog={"title": title}, button="OK")
     return t.check(name, message == text, f"the dialog reads {message!r}" if dialog else f"no dialog; {dialogs(orca)}")
+
+
+def d_notice(t, orca, name, text, timeout_s=30):
+    """A check named `name` that the app shows the D notice `text` in INFO_TITLE within `timeout_s`: exactly one
+    matching dialog, topmost, its complete message compared after whitespace normalisation, and no error window open;
+    the dialog is then answered OK once. Returns whether it passed."""
+    def matching():
+        return [d for d in dialogs(orca) if d.get("title") == INFO_TITLE]
+
+    try:
+        until(matching, f"the app's {INFO_TITLE!r} dialog opens", timeout_s)
+    except TimeoutError:
+        pass
+    shown = dialogs(orca)
+    found = [d for d in shown if d.get("title") == INFO_TITLE]
+    topmost = bool(found) and shown[-1] is found[-1]
+    message = " ".join((found[-1].get("message") or "").split()) if found else ""
+    ok = len(found) == 1 and topmost and message == text
+    t.check(name, ok, f"the dialog reads {message!r}; dialogs {[d.get('title') for d in shown]}" if found
+            else f"no dialog; {[d.get('title') for d in shown]}")
+    errors = error_windows(orca)
+    quiet = errors == []
+    t.check(f"{name}: no error window is open", quiet, errors)
+    if topmost:
+        orca.call("dialog_answer", dialog={"title": INFO_TITLE}, button="OK")
+    return ok and quiet
+
+
+def quiet_window(t, orca, name, action_mark, seconds=5, interval_s=0.5):
+    """Samples information dialogs and error windows every `interval_s` s for `seconds` s after the final report or
+    reply under test, failing on any occurrence even if it disappears, and checks that no system.uiop was sent after
+    `action_mark`."""
+    seen = []
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        info = [d.get("message") or "" for d in dialogs(orca) if d.get("title") == INFO_TITLE]
+        errors = error_windows(orca)
+        if info or errors:
+            seen.append({"information dialogs": info, "error windows": [ref for ref, _ in errors]})
+        time.sleep(interval_s)
+    t.check(f"{name}: no information dialog or error window in the {seconds} s window, sampled every {interval_s} s",
+            not seen, seen)
+    uiops = [dict(r) for r in sent(action_mark, "system.uiop")]
+    t.check(f"{name}: the printer got no system.uiop since the action", not uiops, uiops)
 
 
 def close_dialogs(orca):

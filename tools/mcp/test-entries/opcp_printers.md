@@ -94,7 +94,11 @@ summary and `/files`, and what the app shows, through `printer_status`, and for 
 a person of the printer, a refusal's reason ("The printer refused the command: …") or the chamber's note, comes as a
 modal dialog titled "Orca Slicer information" on every system: a check reads its message from `app_state.dialogs`
 with its whitespace normalised, since the dialog wraps long lines, and answers it OK. A payload is
-compared on the fields the entry writes. A request the app must not send is checked absent from `sent()` once the
+compared on the fields the entry writes.
+
+A D notice is the modal “Orca Slicer information”. In the English UI, check its entire message with whitespace normalised and answer OK once. Check `window_list` for `DeviceErrorDialog` independently, including while the notice is open. After dismissal, sample the dialogs and error windows every 0.5 s for 5 s following the last report or reply under test: no further information dialog or error window, and no `system.uiop` since the action. `reply_next` supplies one reply without executing the command.
+
+A request the app must not send is checked absent from `sent()` once the
 printer's clock, read from its log, has run 5 s past the action, its report period while idle (`reported()`). The log
 keeps no keep-alive report, so a quiet printer can log nothing for longer: the wait asks the printer's identity over
 its own HTTP (`GET /`), which the log records with the printer's time.
@@ -217,9 +221,10 @@ stored; the print status snapshot on; the door detection off.
 **Decides by:** Exits 1 when a check prints FAIL or on an uncaught exception. Each step's state is waited for, 30 s.
 - The deployed state.
 - Idle error: `idle_error {kind: "humidity"}`. `print_error` 117473393; `error_code` 117473393; `window_list` lists
-  one error window whose text holds "0700-8071" and "Unknown error." and that has no action button (no catalogue
-  covers the device id). Escape closes it: `sent()` holds one `system.uiop` `{name: "print_error", action: "close",
+  one error window whose text holds "Unknown error: 07008071" and that has no action button (the bundled
+  catalogue has no entry for `07008071`). Escape closes it: `sent()` holds one `system.uiop` `{name: "print_error", action: "close",
   source: 1, type: "dialog", err: "07008071"}`, answered 0; `print_error` 0, `error_code` 0, no error window.
+- D status: `idle_error {code: "0x0300D001"}`. `/status.print_error` and `printer_status.error_code` read 50384897. One notice reads “The chamber is too hot for the selected filament.” After OK, `firmware {value: "true"}` causes another `push_status (full)` carrying 50384897. No second notice. `clear_error`: both codes 0. After the cleared state has held for one report period, raising the same code again gives one fresh notice; clear it again, both codes 0.
 - Cancel code: `idle_error {code: "0300400C"}`. `error_code` 50348044; once the printer has reported for 5 s after
   it, `window_list` lists no error window and `sent()` holds no `system.uiop`. `clear_error`: `error_code` 0.
 - HMS: `hms_add {attr: "0x07000300", code: "0x00020001"}`: `hms` `["0700030000020001"]`. `hms_add {attr:
@@ -280,11 +285,14 @@ stored; the print status snapshot on; the door detection off.
   - "Open Door Detection" off: `{config: 0}`, answered 0; `door.config` 0; the toggle unchecked.
   - `flag {name: "support_door_check", value: "false"}`: the open dialog, which refreshes itself every second, shows
     no "Open Door Detection" once the printer's next manifest arrives; `value: "true"`: it shows again, unchecked.
+  - D reply followed by matching status: reopen Print Options. “Open Door Detection” is unchecked, `door.config` is 0 and both status error codes are 0. `reply_next {command: "system.set_door_stat", result: "0", err_code: "0x0300D002"}`, then press the toggle: one `system.set_door_stat {config: 1}`, answered 0 with `err_code` 50384898. The simulator did not execute the command: `door.config` remains 0 and both status error codes remain 0. One information dialog reads “Chamber temperature cannot be set while low-temperature filament is loaded.” Answer OK, close Print Options and immediately raise `idle_error {code: "0x0300D002"}`. Both status error codes read 50384898. No second information dialog, error window or `system.uiop` through the observation window. `clear_error`: both codes return to 0; `door.config` remains 0. Reopen Print Options: “Open Door Detection” is checked while simulator `door.config` remains 0.
 
 **Not checked:**
 - The error window's action buttons, and with them `print.buzzer_ctrl` and `print.auto_stop_ams_dry`: the app
-  offers them only for codes its catalogue knows, and no catalogue covers an OPCP printer yet. `print.refresh_nozzle`
+  offers them only for codes its catalogue knows, and the bundled catalogue has no entry for `07008071`. `print.refresh_nozzle`
   is checked through *Printer Parts* in `test_opcp_multitool`.
+- The command-specific temperature wording, including macOS’s modeless chamber warning: these scenarios exercise the generic catalogue path on Linux. The negative GUI checks cover the stated observation window, not transient windows.
+- Duplicate delivery of the same reply sequence is not exercised by `reply_next`.
 - The HMS rows and the firmware module list as the tab shows them: the rows' descriptions come from that catalogue,
   and the Update tab lists `ota` and Bambu's modules only (S12); `printer_status` stands for both.
 - The build-plate detection: its label and text follow the detection type the printer reports.
@@ -801,6 +809,7 @@ model's card offers "Open Folder" where it offered *Download*.
   the download folder equals `download()` of it.
 - Download from the Model view: the `opcp_files_a_plate_2.gcode.3mf` row's *Download*: the file lands in the download folder
   and equals `download()`.
+- Refused delete with a D notice: `reply_next {command: "files.delete", result: "-19", err_code: "0x0300D001"}`. Delete `opcp_files_b.gcode.3mf`, answering the same confirmation below. One `files.delete {root: "gcodes", path: "opcp_files_b.gcode.3mf"}`, answered −19 with `err_code` 50384897. One notice reads “The chamber is too hot for the selected filament.” followed by a newline and “Command failed: -19”. After the listing refreshes, `/files` still lists the three stored files and `verify_job.gcode`; the Model view sends a subsequent `files.list` request for `gcodes`, answered 0 with the three named entries `opcp_files_a_plate_2.gcode.3mf`, `opcp_files_b.gcode.3mf` and `opcp_files_c.gcode`, and lists the three cards. Both status error codes remain 0. The ordinary successful delete follows.
 - Delete: the `opcp_files_b.gcode.3mf` row's *Delete*, "Delete file": "Do you want to delete the file
   'opcp_files_b.gcode.3mf' from printer?" *Yes*: `files.delete` `{root: "gcodes", path:
   "opcp_files_b.gcode.3mf"}`, answered 0; `/files?root=gcodes` no longer lists it, and the tab's rows are

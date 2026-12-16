@@ -17,6 +17,7 @@
 #include "GUI_App.hpp"
 #include "format.hpp"
 #include "DeviceErrorDialog.hpp"
+#include "StatusPanel.hpp"
 #include "MainFrame.hpp"
 #include "Plater.hpp"
 #include "ReleaseNote.hpp"
@@ -1733,6 +1734,7 @@ int MachineObject::command_get_access_code() {
 void MachineObject::start_status_session()
 {
     m_opcp_unsupported_commands.clear();
+    m_opcp_notices = {};
     if (!is_opcp())
         return;
     json none = json::object();
@@ -3203,6 +3205,7 @@ void MachineObject::reset_update_time()
 void MachineObject::reset()
 {
     BOOST_LOG_TRIVIAL(trace) << "reset dev_id=" << dev_id;
+    m_opcp_notices = {};
     last_update_time = std::chrono::system_clock::now();
     subscribe_counter = SUBSCRIBE_RETRY_COUNT;
     m_push_count = 0;
@@ -3405,7 +3408,10 @@ void MachineObject::set_online_state(bool on_off)
 {
     const bool changed = (m_is_online != on_off);
     m_is_online = on_off;
-    if (!on_off) m_active_state = NotActive;
+    if (!on_off) {
+        m_opcp_notices = {};
+        m_active_state = NotActive;
+    }
     if (changed) {
         LifecycleEventContext ctx;
         ctx.name  = dev_id;
@@ -3685,10 +3691,78 @@ static wxString opcp_temperature_notice(uint32_t err_code, const json& reply)
     return {};
 }
 
+static std::string opcp_dialog_code_key(uint32_t code)
+{
+    char buffer[9];
+    std::snprintf(buffer, sizeof(buffer), "%08X", static_cast<unsigned>(code));
+    return buffer;
+}
+
+// A level-D reply notice composed from `reply` and the catalogue entry `info`.
+// Pure: no GUI access, lookup, dispatch or deduplication.
+OpcpNotice compose_opcp_reply_notice(const json& reply, bool print_namespace, const PrinterErrorInfo& info)
+{
+    if (!reply.is_object())
+        return {};
+    const uint32_t code = opcp_reply_err_code(reply);
+    if (code == 0 || info.internal || (info.message.has_value() && info.message->empty()))
+        return {};
+    const auto command_it = reply.find("command");
+    const std::string command =
+        command_it != reply.end() && command_it->is_string() ? command_it->get<std::string>() : std::string();
+    if (print_namespace && command == "ams_change_filament" &&
+        (code == opcp_chamber_soften_code || opcp_is_box_soften_code(code))) {
+        wxString text = opcp_temperature_notice(code, reply);
+        if (!text.empty())
+            return {std::move(text), OpcpNotice::Kind::Filament};
+    }
+    if (print_namespace && command == "set_ctt" &&
+        (code == opcp_low_temp_filament_code || code == opcp_low_chamber_target_code)) {
+        wxString text = opcp_temperature_notice(code, reply);
+        if (!text.empty())
+            return {std::move(text), OpcpNotice::Kind::ChamberTarget};
+    }
+    const std::string key = opcp_dialog_code_key(code);
+    const GUI::ComposedErrorText composed =
+        GUI::compose_device_error_text(info.message, std::string(), GUI::DeviceErrorOrigin::Command, key);
+    if (composed.suppressed)
+        return {};
+    std::string text = composed.message;
+    if (OPCP::reply_failure(reply) < 0) {
+        const auto result_it = reply.find("result");
+        if (result_it != reply.end() && result_it->is_number_integer()) {
+            const std::string result_text = result_it->dump();
+            if (!text.empty())
+                text += '\n';
+            // TRN: A device-error notification opened by an err_code on a failed command reply.
+            text += std::string(GUI::format_wxstr(_L("Command failed: %1%"), result_text).ToUTF8().data());
+        }
+    }
+    text = GUI::append_opcp_reply_reason(text, reply, true);
+    return {wxString::FromUTF8(text), OpcpNotice::Kind::Generic};
+}
+
+bool OpcpNoticeState::begin_status(uint32_t code, bool eligible) noexcept
+{
+    if (!is_opcp_notice(code)) { *this = {}; return false; }
+    if (code == handled_status) return false;
+    const bool paired = pending_reply == code;
+    *this = {};
+    if (paired || eligible) handled_status = code;
+    return eligible && !paired;
+}
+
+bool OpcpNoticeState::take_reply(uint32_t code) noexcept
+{
+    const bool paired = std::exchange(pending_status, false) && handled_status == code;
+    pending_reply = code == handled_status ? 0u : code;
+    return !paired;
+}
+
 // Supplementary text for a Command-origin dialog opened by a reply's err_code: the
-// integer result, any specialized temperature notice (with soft_temp when valid), and
-// the printer's bounded reason.
-static std::string opcp_reply_error_detail(const json& reply, bool for_notification = false)
+// integer result and the printer's bounded reason.
+static std::string opcp_reply_error_detail(const json& reply, bool for_notification = false,
+                                           bool legacy_temperature = false)
 {
     std::string detail;
     const auto result_it = reply.find("result");
@@ -3702,11 +3776,13 @@ static std::string opcp_reply_error_detail(const json& reply, bool for_notificat
             detail = std::string(GUI::format_wxstr(_L("Command failed: %1%"), result_text).ToUTF8().data());
         }
     }
-    const wxString temperature_notice = opcp_temperature_notice(opcp_reply_err_code(reply), reply);
-    if (!temperature_notice.empty()) {
-        if (!detail.empty())
-            detail += '\n';
-        detail += temperature_notice.ToUTF8().data();
+    if (legacy_temperature) {
+        const wxString temperature_notice = opcp_temperature_notice(opcp_reply_err_code(reply), reply);
+        if (!temperature_notice.empty()) {
+            if (!detail.empty())
+                detail += '\n';
+            detail += temperature_notice.ToUTF8().data();
+        }
     }
     return GUI::append_opcp_reply_reason(detail, reply, for_notification);
 }
@@ -3726,7 +3802,111 @@ static bool schedule_opcp_reply_error_dialog(MachineObject* obj, const json& rep
     if (wxTheApp == nullptr)
         return false;
     const json action_json = reply.contains("err_index") ? reply : json{};
-    return obj->add_command_error_code_dlg(err_code, action_json, opcp_reply_error_detail(reply));
+    return obj->add_command_error_code_dlg(err_code, action_json, opcp_reply_error_detail(reply, false, !obj->is_opcp()));
+}
+
+static bool opcp_notice_gui_ready()
+{
+    return wxTheApp != nullptr && GUI::wxGetApp().mainframe != nullptr && !GUI::wxGetApp().is_closing();
+}
+
+static bool opcp_notice_selected(const MachineObject* obj)
+{
+    GUI::GUI_App& app = GUI::wxGetApp();
+    if (app.is_enable_multi_machine()) {
+        if (DeviceManager* devices = app.getDeviceManager())
+            if (obj != devices->get_selected_machine())
+                return false;
+    }
+    return true;
+}
+
+static PrinterErrorInfo opcp_lookup_dialog_info(const MachineObject* obj, uint32_t code)
+{
+    PrinterErrorInfo info;
+    if (wxTheApp == nullptr)
+        return info;
+    GUI::HMSQuery* query = GUI::wxGetApp().get_hms_query();
+    if (!query)
+        return info;
+    const std::string key = opcp_dialog_code_key(code);
+    return query->lookup_error(GUI::HMSQuery::context_for(obj), PrinterErrorKind::dialog, key, key);
+}
+
+OpcpReplyFeedback MachineObject::present_opcp_reply_condition(const json& reply, bool key_field_only, bool print_namespace)
+{
+    if (!reply.is_object())
+        return OpcpReplyFeedback::Fallback;
+
+    const int      sequence_id        = opcp_reply_sequence_id(reply);
+    const bool     studio_owned       = sequence_id >= 0 && is_studio_cmd(sequence_id);
+    const bool     has_integer_result = opcp_reply_has_integer_result(reply);
+    const uint32_t err_code           = opcp_reply_err_code(reply);
+    if (!is_opcp_notice(err_code) || !is_opcp()) {
+        if (key_field_only || !has_integer_result || !studio_owned)
+            return OpcpReplyFeedback::Fallback;
+        return schedule_opcp_reply_error_dialog(this, reply) ? OpcpReplyFeedback::Covered : OpcpReplyFeedback::Fallback;
+    }
+
+    const auto command_it = reply.find("command");
+    const std::string command =
+        command_it != reply.end() && command_it->is_string() ? command_it->get<std::string>() : std::string();
+    if (!has_integer_result || !studio_owned || (print_namespace && !m_agent))
+        return OpcpReplyFeedback::Covered;
+
+    const bool filament_notice = print_namespace && command == "ams_change_filament" &&
+                                 (err_code == opcp_chamber_soften_code || opcp_is_box_soften_code(err_code));
+    const bool chamber_target_notice = print_namespace && command == "set_ctt" &&
+                                       (err_code == opcp_low_temp_filament_code || err_code == opcp_low_chamber_target_code);
+#if __WXOSX__
+    const bool mac_chamber_target = chamber_target_notice && wxTheApp != nullptr;
+#else
+    const bool mac_chamber_target = false;
+#endif
+    const bool eligible =
+        mac_chamber_target || (!key_field_only && opcp_notice_gui_ready() && opcp_notice_selected(this));
+    if (!eligible && !filament_notice && !chamber_target_notice)
+        return OpcpReplyFeedback::Notice;
+
+    const PrinterErrorInfo info = opcp_lookup_dialog_info(this, err_code);
+    if (info.internal || (info.message.has_value() && info.message->empty()))
+        return OpcpReplyFeedback::Fallback;
+
+    if (!eligible) {
+        if (filament_notice) {
+            const wxString text = opcp_temperature_notice(err_code, reply);
+            if (!text.empty())
+                notify_command_refused(text, wxEmptyString, OpcpReplyFeedback::Notice);
+        }
+        return OpcpReplyFeedback::Covered;
+    }
+
+    const OpcpNotice notice = compose_opcp_reply_notice(reply, print_namespace, info);
+    if (notice.text.empty())
+        return OpcpReplyFeedback::Fallback;
+
+    const bool unpaired = m_opcp_notices.take_reply(err_code);
+    if (!unpaired) {
+        if (filament_notice)
+            notify_command_refused(notice.text, wxEmptyString, OpcpReplyFeedback::Notice);
+        return filament_notice || chamber_target_notice ? OpcpReplyFeedback::Covered : OpcpReplyFeedback::Notice;
+    }
+
+    if (filament_notice) {
+        notify_command_refused(notice.text);
+        return OpcpReplyFeedback::Covered;
+    }
+    if (chamber_target_notice) {
+#if __WXOSX__
+        if (wxTheApp != nullptr)
+            set_ctt_dlg(notice.text);
+#else
+        GUI::wxGetApp().push_notification(this, notice.text);
+#endif
+        return OpcpReplyFeedback::Covered;
+    }
+    GUI::wxGetApp().push_notification(this, notice.text);
+    return OpcpReplyFeedback::Notice;
 }
 
 // Whether a reply has the fields of a real OPCP reply: an integer result, a
@@ -3817,28 +3997,19 @@ static void handle_opcp_command_reply(MachineObject* obj, const json& reply, boo
         return;
     }
 
-    const bool success          = OPCP::reply_succeeded(reply);
-    const bool has_device_error = opcp_reply_err_code(reply) != 0;
-
-    // A nonzero err_code opens the shared Command-origin dialog once. If the dialog
-    // is suppressed, a failed reply still surfaces its failure notice below.
-    if (has_device_error) {
-        if (schedule_opcp_reply_error_dialog(obj, reply))
-            return;
-        if (success)
-            return;
-    }
-
-    // A successful reply needs no presentation unless a dialog was raised for its
-    // err_code, which returned above.
-    if (success)
+    const bool success = OPCP::reply_succeeded(reply);
+    // The shared handler has only the reply object; the two command-specific
+    // temperature notices are recognized by their print command names.
+    const bool print_namespace = command == "ams_change_filament" || command == "set_ctt";
+    const OpcpReplyFeedback feedback = obj->present_opcp_reply_condition(reply, false, print_namespace);
+    if (feedback != OpcpReplyFeedback::Fallback || success)
         return;
 
-    // The reply failed without an active err_code dialog: surface its integer result
-    // and bounded reason once as a notification when the app can show one.
+    // The reply failed without an active err_code dialog or notice: surface its
+    // integer result and bounded reason once as a notification when the app can show one.
     if (wxTheApp == nullptr)
         return;
-    const std::string failure_text = opcp_reply_error_detail(reply, true);
+    const std::string failure_text = opcp_reply_error_detail(reply, true, !obj->is_opcp());
     GUI::wxGetApp().push_notification(obj, wxString::FromUTF8(failure_text));
 }
 
@@ -5896,17 +6067,18 @@ int MachineObject::parse_opcp_json(const std::string& tunnel, std::string payloa
                 const int failure = OPCP::reply_failure(files_reply);
                 if (!command.empty())
                     opcp_note_unsupported("files." + command, failure, reason);
-                const bool dialog_scheduled = schedule_opcp_reply_error_dialog(this, files_reply);
+                const OpcpReplyFeedback feedback =
+                    present_opcp_reply_condition(files_reply, key_field_only, false);
                 // MediaFilePanel skips storage refusals that carry an err_code because the
-                // request-scoped dialog normally presents them. If that dialog was suppressed,
-                // present the one actionable refusal here instead so the reason is not lost.
-                if (!dialog_scheduled && failure < 0 && opcp_reply_err_code(files_reply) != 0 && !command.empty() &&
+                // request-scoped dialog or notice normally presents them. If presentation was
+                // suppressed, present the one actionable refusal here instead so the reason is not lost.
+                if (failure < 0 && opcp_reply_err_code(files_reply) != 0 && !command.empty() &&
                     is_studio_cmd(opcp_reply_sequence_id(files_reply))) {
                     wxString notice = opcp_refusal_notice("files." + command, reason);
                     if (notice.empty())
                         notice = wxString::FromUTF8(opcp_reply_error_detail(files_reply, true));
                     if (!notice.empty())
-                        notify_command_refused(notice);
+                        notify_command_refused(notice, wxEmptyString, feedback);
                 }
             }
             return 0;
@@ -6036,6 +6208,27 @@ bool MachineObject::parse_opcp_message(json& j_pre, bool key_field_only)
                 }
             }
 
+            if (has_reported_identity) {
+                const bool reported_d = reported_identity.numeric && is_opcp_notice(reported_identity.code);
+                const uint32_t notice_code = reported_d ? reported_identity.code : 0u;
+                if (reported_d && identity_changed)
+                    GUI::StatusPanel::retire_status_dialog_for_notice(this);
+                const bool eligible = reported_d && !key_field_only && opcp_notice_gui_ready() &&
+                                      opcp_notice_selected(this);
+                if (m_opcp_notices.begin_status(notice_code, eligible)) {
+                    const PrinterErrorInfo info = opcp_lookup_dialog_info(this, reported_identity.code);
+                    if (!info.internal) {
+                        const std::string key = opcp_dialog_code_key(reported_identity.code);
+                        const GUI::ComposedErrorText text = GUI::compose_device_error_text(
+                            info.message, m_opcp_error_message, GUI::DeviceErrorOrigin::Status, key);
+                        if (!text.suppressed && !text.message.empty()) {
+                            m_opcp_notices.status_attempted();
+                            GUI::wxGetApp().push_notification(this, wxString::FromUTF8(text.message));
+                        }
+                    }
+                }
+            }
+
             if (print_pre.contains("s_obj") && print_pre["s_obj"].is_array()) {
                 m_partskip_ids.clear();
                 for (auto& id : print_pre["s_obj"])
@@ -6057,40 +6250,30 @@ bool MachineObject::parse_opcp_message(json& j_pre, bool key_field_only)
 
     BOOST_LOG_TRIVIAL(trace) << "parse_opcp_json: dev_id=" << dev_id << ", merged payload=" << j.dump();
 
-    // Schedule a reply's request-scoped err_code dialog before its domain notice
-    // handler runs, so that handler knows whether a dialog already covers it. When
-    // the dialog is suppressed, the handler may still show its failure notice.
-    bool       diagnostic_scheduled = false;
-    const auto schedule_reply       = [&](const json& reply) -> bool {
-        if (key_field_only)
-            return false;
-        if (diagnostic_scheduled)
-            return true;
-        if (schedule_opcp_reply_error_dialog(this, reply))
-            diagnostic_scheduled = true;
-        return diagnostic_scheduled;
-    };
-    bool print_dialog_scheduled = false;
+    // Present a reply's err_code condition before its domain notice handler runs, so
+    // that handler knows whether a dialog or notice already covers it. When the
+    // condition is suppressed, the handler may still show its failure notice.
+    OpcpReplyFeedback print_feedback = OpcpReplyFeedback::Fallback;
     if (j.contains("print") && j["print"].is_object() && opcp_string(j["print"], "command") != "push_status")
-        print_dialog_scheduled = schedule_reply(j["print"]);
-    bool info_dialog_scheduled = false;
+        print_feedback = present_opcp_reply_condition(j["print"], key_field_only, true);
+    OpcpReplyFeedback info_feedback = OpcpReplyFeedback::Fallback;
     if (j.contains("info") && j["info"].is_object())
-        info_dialog_scheduled = schedule_reply(j["info"]);
-    bool camera_dialog_scheduled = false;
+        info_feedback = present_opcp_reply_condition(j["info"], key_field_only, false);
+    OpcpReplyFeedback camera_feedback = OpcpReplyFeedback::Fallback;
     if (j.contains("camera") && j["camera"].is_object())
-        camera_dialog_scheduled = schedule_reply(j["camera"]);
-    bool upgrade_dialog_scheduled = false;
+        camera_feedback = present_opcp_reply_condition(j["camera"], key_field_only, false);
+    OpcpReplyFeedback upgrade_feedback = OpcpReplyFeedback::Fallback;
     if (j.contains("upgrade") && j["upgrade"].is_object())
-        upgrade_dialog_scheduled = schedule_reply(j["upgrade"]);
-    bool system_dialog_scheduled = false;
+        upgrade_feedback = present_opcp_reply_condition(j["upgrade"], key_field_only, false);
+    OpcpReplyFeedback system_feedback = OpcpReplyFeedback::Fallback;
     if (j.contains("system") && j["system"].is_object())
-        system_dialog_scheduled = schedule_reply(j["system"]);
-    bool pushing_dialog_scheduled = false;
+        system_feedback = present_opcp_reply_condition(j["system"], key_field_only, false);
+    OpcpReplyFeedback pushing_feedback = OpcpReplyFeedback::Fallback;
     if (j.contains("pushing") && j["pushing"].is_object())
-        pushing_dialog_scheduled = schedule_reply(j["pushing"]);
-    bool xcam_dialog_scheduled = false;
+        pushing_feedback = present_opcp_reply_condition(j["pushing"], key_field_only, false);
+    OpcpReplyFeedback xcam_feedback = OpcpReplyFeedback::Fallback;
     if (j.contains("xcam") && j["xcam"].is_object())
-        xcam_dialog_scheduled = schedule_reply(j["xcam"]);
+        xcam_feedback = present_opcp_reply_condition(j["xcam"], key_field_only, false);
 
     if (j.contains("info") && j["info"].is_object())
         parse_opcp_info(j["info"]);
@@ -6109,27 +6292,28 @@ bool MachineObject::parse_opcp_message(json& j_pre, bool key_field_only)
 
         if (jj.contains("command")) {
             const std::string command = jj["command"].get<std::string>();
-            parse_opcp_command_notices(jj, command, sequence_id, key_field_only, print_dialog_scheduled);
+            parse_opcp_command_notices(jj, command, sequence_id, key_field_only, print_feedback);
             if (command == "push_status")
                 parse_opcp_status(jj, key_field_only);
             else
-                parse_opcp_print_reply(jj, command, key_field_only, print_dialog_scheduled);
+                parse_opcp_print_reply(jj, command, key_field_only, print_feedback);
         }
     }
 
     if (!key_field_only) {
         if (j.contains("camera") && j["camera"].is_object())
-            parse_opcp_camera_reply(j["camera"], camera_dialog_scheduled);
+            parse_opcp_camera_reply(j["camera"]);
         if (j.contains("upgrade") && j["upgrade"].is_object())
             parse_opcp_upgrade_reply(j["upgrade"]);
         if (j.contains("system") && j["system"].is_object())
-            parse_opcp_system_reply(j["system"], system_dialog_scheduled);
+            parse_opcp_system_reply(j["system"]);
         parse_state_changed_event();
 
-        // A failed non-print reply with no opened err_code dialog still gets one
-        // actionable refusal notice; domain state/rollback has already run.
-        const auto notify_reply_failure = [this](const char* namespace_name, const json& reply, bool dialog_scheduled) {
-            if (dialog_scheduled || !reply.is_object())
+        // A failed non-print reply still records its refusal and gets an actionable
+        // notice when no dialog or D notice already owns the presentation; domain
+        // state/rollback has already run.
+        const auto notify_reply_failure = [this](const char* namespace_name, const json& reply, OpcpReplyFeedback feedback) {
+            if (!reply.is_object())
                 return;
             const std::string command = opcp_string(reply, "command");
             if (command.empty() || command == "push_status")
@@ -6149,20 +6333,20 @@ bool MachineObject::parse_opcp_message(json& j_pre, bool key_field_only)
             if (notice.empty())
                 notice = wxString::FromUTF8(opcp_reply_error_detail(reply, true));
             if (!notice.empty())
-                notify_command_refused(notice);
+                notify_command_refused(notice, wxEmptyString, feedback);
         };
         if (j.contains("info") && j["info"].is_object())
-            notify_reply_failure("info", j["info"], info_dialog_scheduled);
+            notify_reply_failure("info", j["info"], info_feedback);
         if (j.contains("camera") && j["camera"].is_object())
-            notify_reply_failure("camera", j["camera"], camera_dialog_scheduled);
+            notify_reply_failure("camera", j["camera"], camera_feedback);
         if (j.contains("upgrade") && j["upgrade"].is_object())
-            notify_reply_failure("upgrade", j["upgrade"], upgrade_dialog_scheduled);
+            notify_reply_failure("upgrade", j["upgrade"], upgrade_feedback);
         if (j.contains("system") && j["system"].is_object())
-            notify_reply_failure("system", j["system"], system_dialog_scheduled);
+            notify_reply_failure("system", j["system"], system_feedback);
         if (j.contains("pushing") && j["pushing"].is_object())
-            notify_reply_failure("pushing", j["pushing"], pushing_dialog_scheduled);
+            notify_reply_failure("pushing", j["pushing"], pushing_feedback);
         if (j.contains("xcam") && j["xcam"].is_object())
-            notify_reply_failure("xcam", j["xcam"], xcam_dialog_scheduled);
+            notify_reply_failure("xcam", j["xcam"], xcam_feedback);
     }
     return true;
 }
@@ -6316,36 +6500,24 @@ void MachineObject::parse_opcp_capability_flags(const json& jj)
 // tool switch, the printer's reason for any other command the user asked for, or a temperature
 // notice in err_code (OPCP 03, Reply fields; OPCP 05; OPCP 14, Temperature notifications).
 void MachineObject::parse_opcp_command_notices(json& jj, const std::string& command, int sequence_id, bool key_field_only,
-                                             bool err_code_dialog_scheduled)
+                                             OpcpReplyFeedback feedback)
 {
     const int      failure  = OPCP::reply_failure(jj);
     const bool     own      = m_agent && is_studio_cmd(sequence_id);
-    const bool     is_reply = opcp_reply_has_integer_result(jj);
-    const uint32_t err_code = opcp_reply_err_code(jj);
-    const bool     box_soften = opcp_is_box_soften_code(err_code);
     // Whether a notice of the command's own already told the user.
     bool told = opcp_note_unsupported("print." + command, failure, opcp_string(jj, "reason"));
     // The console logs what the printer answers its scripts.
     if (command == "gcode_line" && m_console_requests.count(sequence_id) != 0)
         told = true;
-    // A load or unload of this client's tells a temperature notice from err_code, whether
-    // the reply succeeded or failed; soft_temp, when present, adds the temperature.
-    if (command == "ams_change_filament" && own && is_reply && !err_code_dialog_scheduled &&
-        (err_code == opcp_chamber_soften_code || box_soften)) {
-        const wxString notice = opcp_temperature_notice(err_code, jj);
-        if (!notice.empty()) {
-            notify_command_refused(notice);
-            told = true;
-        }
-    }
 
     // print.home refuses while a job runs, for Z while one is paused, and during another homing;
     // the refusal's reason says which.
-    if (command == "home" && own && failure < 0 && !err_code_dialog_scheduled) {
+    if (command == "home" && own && failure < 0) {
         const std::string reason = opcp_string(jj, "reason");
         // TRN %1% is the printer's own reason, such as "a job is printing".
         notify_command_refused(reason.empty() ? _L("The printer refused to home.")
-                                              : GUI::format_wxstr(_L("The printer refused to home: %1%"), reason));
+                                              : GUI::format_wxstr(_L("The printer refused to home: %1%"), reason),
+                               wxEmptyString, feedback);
         told = true;
     }
 
@@ -6353,34 +6525,18 @@ void MachineObject::parse_opcp_command_notices(json& jj, const std::string& comm
     if (command == "select_extruder" && own && failure < 0)
         targ_nozzle_id_from_pc = INVALID_EXTRUDER_ID;
 
-    if (command == "set_ctt" && own && is_reply && !err_code_dialog_scheduled &&
-        (err_code == opcp_low_temp_filament_code || err_code == opcp_low_chamber_target_code)) {
-        const wxString text = opcp_temperature_notice(err_code, jj);
-        if (!text.empty()) {
-#if __WXOSX__
-            if (wxTheApp != nullptr)
-                set_ctt_dlg(text);
-#else
-            if (wxTheApp != nullptr)
-                GUI::wxGetApp().push_notification(this, text);
-#endif
-            told = true;
-        }
-    }
-
-    if (own && failure < 0 && !told && !err_code_dialog_scheduled) {
+    if (own && failure < 0 && !told) {
         const wxString notice = opcp_refusal_notice("print." + command, opcp_string(jj, "reason"));
         if (!notice.empty())
-            notify_command_refused(notice);
+            notify_command_refused(notice, wxEmptyString, feedback);
     }
 }
 
 // Replies to system.* commands (OPCP 05, System and settings). The printer reports the print-file
 // storage and the door settings in no status field, so a refused print_cache_set or set_door_stat puts
 // back the setting it had.
-void MachineObject::parse_opcp_system_reply(const json& system, bool err_code_dialog_scheduled)
+void MachineObject::parse_opcp_system_reply(const json& system)
 {
-    (void)err_code_dialog_scheduled;
     const std::string command     = opcp_string(system, "command");
     int               sequence_id = -1;
     try {
@@ -6471,12 +6627,14 @@ wxString opcp_refusal_notice(const std::string& command, const std::string& reas
     return GUI::format_wxstr(_L("The printer refused the command: %1%"), reason);
 }
 
-void MachineObject::notify_command_refused(const wxString& text, const wxString& title)
+void MachineObject::notify_command_refused(const wxString& text, const wxString& title, OpcpReplyFeedback feedback)
 {
+    if (feedback == OpcpReplyFeedback::Covered)
+        return;
     last_command_refusal = text;
     BOOST_LOG_TRIVIAL(warning) << "command refused: dev_id=" << dev_id << " notice=" << text.ToUTF8().data();
-    // Only the running app shows notifications.
-    if (wxTheApp != nullptr)
+    // Only the running app shows notifications; a D notice has already presented the condition.
+    if (feedback == OpcpReplyFeedback::Fallback && wxTheApp != nullptr)
         GUI::wxGetApp().push_notification(this, text, title,
                                           title.empty() ? UserNotificationStyle::UNS_NORMAL : UserNotificationStyle::UNS_WARNING_CONFIRM);
 }
@@ -6873,7 +7031,7 @@ void MachineObject::parse_opcp_console_reply(const json& print, int sequence_id)
 }
 
 void MachineObject::parse_opcp_print_reply(json& jj, const std::string& command, bool key_field_only,
-                                            bool err_code_dialog_scheduled)
+                                            OpcpReplyFeedback feedback)
 {
     if (command == "gcode_line") {
         int sequence_id = -1;
@@ -6904,8 +7062,7 @@ void MachineObject::parse_opcp_print_reply(json& jj, const std::string& command,
                 info = _L("Failed to generate calibration G-code");
             else
                 info = reason;
-            if (!err_code_dialog_scheduled)
-                notify_command_refused(info, _L("Calibration error"));
+            notify_command_refused(info, _L("Calibration error"), feedback);
             BOOST_LOG_TRIVIAL(info) << command << " result fail, reason = " << reason;
         }
     } else if (command == "extrusion_cali_get") {
@@ -7035,9 +7192,8 @@ void MachineObject::parse_opcp_print_reply(json& jj, const std::string& command,
 // Replies to camera.ipcam_* commands: a setting's successful reply echoes the setting it applied, and
 // a failed one echoes nothing; the timelapse storage check's two replies answer the requests they
 // match (OPCP 08).
-void MachineObject::parse_opcp_camera_reply(json& camera, bool err_code_dialog_scheduled)
+void MachineObject::parse_opcp_camera_reply(json& camera)
 {
-    (void)err_code_dialog_scheduled;
     try {
         const std::string command     = opcp_string(camera, "command");
         int               sequence_id = -1;
@@ -7794,6 +7950,11 @@ bool MachineObject::print_error_is_fault() const
 {
     constexpr uint32_t opcp_cancel_code = 0x0300400C;
     return has_print_error() && !(print_error == opcp_cancel_code && is_opcp());
+}
+
+bool MachineObject::print_error_needs_dialog() const
+{
+    return print_error_is_fault() && !(is_opcp() && m_print_error_raw.empty() && is_opcp_notice(print_error));
 }
 
 bool MachineObject::shows_chamber_temp() const

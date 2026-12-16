@@ -907,6 +907,8 @@ public:
     // page is not the one being updated. Destroys a stale dialog without
     // acknowledging it and never opens a new one.
     void synchronize_error_dialog(MachineObject* selected);
+    // Retire a status dialog for `selected` without constructing the monitor tab.
+    static void retire_status_dialog_for_notice(MachineObject* selected);
 
 public:
     StatusPanel(wxWindow *      parent,

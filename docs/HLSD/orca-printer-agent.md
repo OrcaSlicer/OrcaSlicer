@@ -370,7 +370,7 @@ answers its command "unsupported command" ([Replies and refusals](#replies-and-r
 - **Console** opens the *G-code Console*. What the user types or pastes goes as one `print.gcode_line`,
   each non-blank line ended with `\n`, so a pasted script runs whole. The window shows each line sent after
   a `>`, then the reply's `output` lines, a note when the Printer left output out or is still running the
-  script, or the Printer's reason for refusing it; the console's replies raise no notice of their own. It
+  script, or the Printer's reason for refusing it; the console raises no separate refusal notice. It
   keeps the last 2000 lines, takes input only while the Printer is connected, and closes when another
   printer is selected ([`print.gcode_line`](../OPCP/opcp/05-commands.md#printgcode_line)).
 
@@ -385,10 +385,14 @@ reply to the app's own commands, those whose `sequence_id` is in the app's band
   in a notice, or a generic notice when it gives none. Temperature conditions use `err_code`, not the
   command's `result`. A refused home has its own text, and a refused tool switch also leaves no switch
   pending, so the selector offers the tools again. Another client's refusals raise no notice.
-- A reply's nonzero `err_code` opens the error dialog with that code. The command's failure can also
-  be shown as supplementary detail. For an OPCP Printer the command-error dialog sends nothing, since it
-  reports a command's failure and not a fault the Printer holds: its buttons only close it, apart from
-  those that open another page, and closing it sends no `system.uiop`.
+- A reply's `err_code` describes a device condition independently of the command's `result`.
+  A level `D` condition uses a notification, never the error dialog, on success or failure. The
+  command's outcome still controls its state changes and refusal handling, without a second
+  notification for the same reply.
+- Other nonzero `err_code` values use the error dialog unless the catalogue suppresses the entry.
+  The command's failure can also be shown as supplementary detail. For an OPCP Printer the
+  command-error dialog sends nothing: its buttons only close it, apart from those that open
+  another page, and closing it sends no `system.uiop`.
 - A refused `system.print_cache_set` or `system.set_door_stat` puts its switch back, since no status field
   reports either setting. A camera setting's switch takes a reply's value only from a successful reply.
 - `-19` with the `reason` "unsupported command", which a Printer gives a command it does not implement
@@ -502,11 +506,17 @@ stays ready ([Version reporting](../OPCP/opcp/04-status-reporting.md#version-rep
 
 ### The error dialog
 
-The device page reads `print_error` about once a second while it is shown and opens the error dialog
-when the value changes to a new active error ([L-SLICER-21](#l-slicer-21)). The cancel code
-`0x0300400C` reports a cancelled job, not a fault. The device layer retains a numeric error without
-narrowing it; other values are carried as raw identities. The dialog and job panel show the code or raw value.
-A raw status error offers only navigation and dismissal, not printer actions.
+A level `D` `print_error` uses a notification rather than the error dialog or job-panel error.
+The device layer attempts one notification when the code first appears or changes, and a clear
+allows the same code to be reported again. Matching reply and status notices are combined in either arrival order. Status notifications
+follow the app's existing selected-printer and pending-notice rules.
+
+For other conditions, the device page reads `print_error` about once a second while it is shown
+and opens the error dialog when the value changes to a new active error
+([L-SLICER-21](#l-slicer-21)). The cancel code `0x0300400C` reports a cancelled job, not a fault.
+The device layer retains a numeric error without narrowing it; other values are carried as raw
+identities. The dialog and job panel show the code or raw value. A raw status error offers only
+navigation and dismissal, not printer actions.
 
 The `print.clean_print_error`, `print.idle_ignore` and `print.ignore` buttons, and the `system.uiop`
 `close` sent when dismissing the dialog or job-panel error, go only for the numeric fault still shown
