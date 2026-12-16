@@ -91,6 +91,10 @@ namespace Slic3r
        bool IsUnknown() const;
 
        void SetOnRack(bool on_rack) { m_on_rack = on_rack; }
+
+       // The address the printer reports for this hotend ("addr_id"): on the H3C 0 for the hotend on the
+       // toolhead and 1..8 for the docks of the rack.
+       std::optional<int> GetAddrId() const { return m_addr_id; }
        void SetStatus(int stat) { m_stat = stat; }
 
    private:
@@ -107,6 +111,8 @@ namespace Slic3r
 
        std::weak_ptr<DevNozzleRack> m_nozzle_rack; // weak pointer to the nozzle rack
        int m_nozzle_print_time{0};
+
+       std::optional<int> m_addr_id; // "addr_id", absent on printers that do not report it
    };
 
    class DevNozzleSystem
