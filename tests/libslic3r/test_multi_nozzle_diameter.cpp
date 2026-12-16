@@ -5,6 +5,8 @@
 #include <optional>
 #include <string>
 
+#include "libslic3r/Config.hpp"
+#include "libslic3r/LocalesUtils.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/MultiNozzleUtils.hpp"
 #include "libslic3r/AdaptiveLayerMerge.hpp"
@@ -304,5 +306,81 @@ TEST_CASE("A synced rack puts each hotend at the address the printer reports", "
         std::vector<Hotend> hotends = {{false, 12, std::nullopt}, {true, 0, 9}, {false, 1, 1}};
         const std::vector<int> placed = MultiNozzleUtils::place_rack_hotends(hotends, 3);
         CHECK(placed == std::vector<int>{1, 2, -1});
+    }
+}
+
+TEST_CASE("normalize_fdm_1 clears the chosen nozzle sizes unless the printer offers several", "[MultiNozzle]")
+{
+    // A 3MF saved with chosen sizes, sliced the way the CLI does: Print::apply() runs normalize_fdm_1().
+    DynamicPrintConfig config;
+    config.set_deserialize_strict("nozzle_diameter", "0.4");
+    config.set_deserialize_strict("extruder_max_nozzle_count", "9");
+    config.set_deserialize_strict("handle_hotend_as_extruder", "1");
+    const std::vector<std::string> chosen  = {"0.8", "", "0.4"};
+    const std::vector<std::string> cleared = {"", "", ""};
+    config.set_key_value("filament_diameter_map", new ConfigOptionStrings(chosen));
+    auto map = [&config]() { return config.option<ConfigOptionStrings>("filament_diameter_map")->values; };
+
+    SECTION("Mode off: a 0.8 filament slices with the printer's 0.4 nozzle") {
+        REQUIRE_FALSE(has_multiple_configured_nozzle_diameters(config));
+        config.normalize_fdm_1();
+        CHECK(map() == cleared);
+    }
+    SECTION("Mode on, but every rack slot holds the same size") {
+        config.set_deserialize_strict("multi_nozzle_diameter_mode", "1");
+        config.set_deserialize_strict("extruder_nozzle_diameter", "0.4,0.4,0.4");
+        REQUIRE_FALSE(has_multiple_configured_nozzle_diameters(config));
+        config.normalize_fdm_1();
+        CHECK(map() == cleared);
+    }
+    SECTION("Mode on, without a rack list, on a printer with one nozzle size") {
+        config.set_deserialize_strict("multi_nozzle_diameter_mode", "1");
+        REQUIRE_FALSE(has_multiple_configured_nozzle_diameters(config));
+        config.normalize_fdm_1();
+        CHECK(map() == cleared);
+    }
+    SECTION("Mode on with a rack of mixed sizes: the chosen sizes stay") {
+        config.set_deserialize_strict("multi_nozzle_diameter_mode", "1");
+        config.set_deserialize_strict("extruder_nozzle_diameter", "0.4,0.8,0.4");
+        REQUIRE(has_multiple_configured_nozzle_diameters(config));
+        config.normalize_fdm_1();
+        CHECK(map() == chosen);
+    }
+    SECTION("Mode on, two extruders of different sizes and no rack list: the chosen sizes stay") {
+        config.set_deserialize_strict("multi_nozzle_diameter_mode", "1");
+        config.set_deserialize_strict("handle_hotend_as_extruder", "0");
+        config.set_deserialize_strict("nozzle_diameter", "0.4,0.8");
+        REQUIRE(has_multiple_configured_nozzle_diameters(config));
+        config.normalize_fdm_1();
+        CHECK(map() == chosen);
+    }
+}
+
+TEST_CASE("sync_mixed_filament_nozzle_diameters gives a mixed slot the size its components share", "[MultiNozzle]")
+{
+    // Filaments 1 and 2 are physical; slot 3 mixes them.
+    DynamicPrintConfig config;
+    config.set_key_value("filament_is_mixed", new ConfigOptionBools({false, false, true}));
+    config.set_key_value("filament_mixed_components", new ConfigOptionStrings({"", "", "1,2"}));
+    auto map = [&config]() { return config.option<ConfigOptionStrings>("filament_diameter_map")->values; };
+
+    SECTION("Components that share a size give it to the mixed slot") {
+        config.set_key_value("filament_diameter_map", new ConfigOptionStrings({"0.6", "0.6", ""}));
+        sync_mixed_filament_nozzle_diameters(config);
+        const std::vector<std::string> values = map();
+        REQUIRE(values.size() == 3);
+        CHECK(values[0] == "0.6");
+        CHECK(values[1] == "0.6");
+        CHECK(string_to_double_decimal_point(values[2]) == Catch::Approx(0.6));
+    }
+    SECTION("Components of different sizes leave the mixed slot unsized, clearing an old size") {
+        config.set_key_value("filament_diameter_map", new ConfigOptionStrings({"0.6", "0.4", "0.6"}));
+        sync_mixed_filament_nozzle_diameters(config);
+        CHECK(map() == std::vector<std::string>{"0.6", "0.4", ""});
+    }
+    SECTION("An unsized component leaves the mixed slot unsized") {
+        config.set_key_value("filament_diameter_map", new ConfigOptionStrings({"0.6", "", "0.6"}));
+        sync_mixed_filament_nozzle_diameters(config);
+        CHECK(map() == std::vector<std::string>{"0.6", "", ""});
     }
 }

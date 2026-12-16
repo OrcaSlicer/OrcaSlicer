@@ -1065,7 +1065,7 @@ double multi_nozzle_ironing_inset(double nozzle_diameter, double preset_value)
 { return multi_nozzle_value(nozzle_diameter, preset_value, std::array<double, 4> { 0.11, 0.21, 0.31, 0.41 }); }
 double multi_nozzle_retraction_length(double nozzle_diameter, double preset_value)
 { return multi_nozzle_value(nozzle_diameter, preset_value, std::array<double, 4> { 0.4, 0.8, 1.4, 3.0 }); }
-// Prime tower, declared in GCode/WipeTower.cpp. 0.2 mm nozzle uses a 0.4 mm line; 0.4 / 0.6 / 0.8 mm keep 0.8 mm.
+// Prime tower. 0.2 mm nozzle uses a 0.4 mm line; 0.4 / 0.6 / 0.8 mm keep 0.8 mm.
 double multi_nozzle_prime_tower_line_width(double nozzle_diameter, double preset_value)
 { return multi_nozzle_value(nozzle_diameter, preset_value, std::array<double, 4> { 0.4, 0.8, 0.8, 0.8 }); }
 // 0 keeps the built-in ramming-width table.
@@ -1165,6 +1165,41 @@ bool has_authoritative_per_slot_nozzle_diameters(bool handle_hotend_as_extruder,
         if (count > 0)
             expected_slot_count += size_t(count);
     return expected_slot_count > 0 && slot_diameters.size() == expected_slot_count;
+}
+
+// The nozzle sizes the machine offers: per rack slot where that list is authoritative, per extruder otherwise.
+// Ported from BambuStudio.
+static std::vector<double> configured_nozzle_diameters(const ConfigBase &config)
+{
+    const auto *per_slot           = config.option<ConfigOptionFloats>("extruder_nozzle_diameter");
+    const auto *slot_counts        = config.option<ConfigOptionInts>("extruder_nozzle_count");
+    const auto *hotend_as_extruder = config.option<ConfigOptionBool>("handle_hotend_as_extruder");
+    if (per_slot != nullptr &&
+        has_authoritative_per_slot_nozzle_diameters(hotend_as_extruder != nullptr && hotend_as_extruder->value,
+                                                    slot_counts != nullptr ? slot_counts->values : std::vector<int>(),
+                                                    per_slot->values))
+        return per_slot->values;
+    if (const auto *diam = dynamic_cast<const ConfigOptionFloats *>(config.option("nozzle_diameter")))
+        return diam->values;
+    if (const auto *diam = dynamic_cast<const ConfigOptionFloatsNullable *>(config.option("nozzle_diameter")))
+        return diam->values;
+    return {};
+}
+
+bool has_multiple_configured_nozzle_diameters(const ConfigBase &config)
+{
+    if (!multi_nozzle_diameter_mode_enabled(config))
+        return false;
+    double first = 0.;
+    for (double diameter : configured_nozzle_diameters(config)) {
+        if (diameter <= EPSILON)
+            continue;
+        if (first <= EPSILON)
+            first = diameter;
+        else if (std::abs(diameter - first) > EPSILON)
+            return true;
+    }
+    return false;
 }
 
 std::set<NozzleVolumeType> get_extruder_supported_nozzle_volume_types(const DynamicPrintConfig &printer_config, int extruder_id)
@@ -7126,7 +7161,9 @@ void PrintConfigDef::init_fff_params()
     def->mode = comDevelop;
     def->set_default_value(new ConfigOptionBool { false });
 
-    // Stamped on saved printer presets: whether they were made in single or multi diameter mode.
+    // Bambu Studio stamps this on the printer presets it saves (made in single or multi diameter mode), so its
+    // printer presets and 3MF projects carry it. Registered only so those load without an unrecognized key: nothing
+    // in Orca reads or writes it, and it is not in the printer option list in Preset.cpp.
     def = this->add("printer_nozzle_diameter_mode", coString);
     def->mode = comDevelop;
     def->set_default_value(new ConfigOptionString(""));
@@ -9358,7 +9395,7 @@ void PrintConfigDef::init_fff_params()
                       "scrape, before the nozzle moves to the wipe line start. It smears the ooze stub further "
                       "along the wall. The travel never leaves the straight part of the side wall, so the actual "
                       "length is only the room left between the scrape start and the end of that straight part. "
-                      "On a rib prime tower the straight part can be just a few millimetres, in which case the "
+                      "On a rib prime tower the straight part can be just a few millimeters, in which case the "
                       "travel is much shorter than the value set here.");
     def->sidetext = L("mm");
     def->mode     = comAdvanced;
@@ -9963,8 +10000,10 @@ void PrintConfigDef::init_fff_params()
     def->nullable = true;
     def->set_default_value(new ConfigOptionIntsNullable{ 1 });
 
-    // Hotend rack printers (H3C): the rack slot whose hotend is fed by the AMS and can switch filaments; every other
-    // hotend holds one filament. Ported from BambuStudio.
+    // Bambu Studio's key for its one AMS-fed hotend on a hotend rack printer (H3C): the rack slot whose hotend the AMS
+    // feeds and that can switch filaments, while every other hotend holds one filament. How a rack feeds its hotends
+    // is still open on #18438 (question 1), where the plan is for the machine topology to store which hotend each feed
+    // slot reaches, so new code should not treat this key as the feed model. Ported from BambuStudio.
     def = this->add("ams_nozzle_idx", coInts);
     def->mode = comDevelop;
     def->set_default_value(new ConfigOptionInts{ 0 });
@@ -11462,6 +11501,13 @@ void DynamicPrintConfig::normalize_fdm_1()
     if (auto *opt_gcode_resolution = this->opt<ConfigOptionFloat>("resolution", false); opt_gcode_resolution)
         // Resolution will be above 1um.
         opt_gcode_resolution->value = std::max(opt_gcode_resolution->value, 0.001);
+
+    // Multi nozzle diameter: the chosen sizes apply only while the mode is on and the printer offers more than one
+    // nozzle size. Otherwise a project saved with the mode off, or for another printer, slices with the printer's
+    // nozzle. Print::apply() calls this, so the GUI and the CLI both get it. Ported from BambuStudio.
+    if (auto *selected = this->option<ConfigOptionStrings>("filament_diameter_map");
+        selected != nullptr && !selected->values.empty() && !has_multiple_configured_nozzle_diameters(*this))
+        std::fill(selected->values.begin(), selected->values.end(), std::string());
 
     return;
 }

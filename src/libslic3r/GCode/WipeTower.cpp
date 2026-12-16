@@ -58,12 +58,6 @@ static constexpr int    arc_fit_size = 20;
 enum class LimitFlow { None, LimitPrintFlow, LimitRammingFlow, LimitRammingFlowNC};//nc:nozzle change
 static const std::map<float, float> nozzle_diameter_to_nozzle_change_width{{0.2f, 0.5f}, {0.4f, 1.0f}, {0.6f, 1.2f}, {0.8f, 1.4f}};
 
-// Per-diameter prime tower defaults of the multi nozzle diameter mode, defined in PrintConfig.cpp next to the
-// other per-diameter defaults. Declared here only, as nothing else uses them.
-double multi_nozzle_prime_tower_line_width(double nozzle_diameter, double preset_value);
-double multi_nozzle_prime_tower_ramming_line_width(double nozzle_diameter, double preset_value);
-double multi_nozzle_prime_tower_feedrate_factor(double nozzle_diameter, double preset_value);
-
 static float nozzle_change_width_for_diameter(float nozzle_diameter)
 {
     auto best = nozzle_diameter_to_nozzle_change_width.begin();
