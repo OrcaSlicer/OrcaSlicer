@@ -238,31 +238,42 @@ const std::string BBS_MODEL_CONFIG_RELS_FILE = "Metadata/_rels/model_settings.co
 const std::string SLICE_INFO_CONFIG_FILE = "Metadata/slice_info.config";
 const std::string FILAMENT_SEQUENCE_FILE = "Metadata/filament_sequence.json";
 const std::string BBS_LAYER_HEIGHTS_PROFILE_FILE = "Metadata/layer_heights_profile.txt";
-// Read-only: the recipe entry's pre-rename name. A reader that knows only the new one drops the
-// feature tree of every project written before the move, without a word. Never written.
-const std::string LEGACY_CAD_RECIPE_FILE = "Metadata/SnapOrca_cad.bin";
+const std::string LAYER_CONFIG_RANGES_FILE = "Metadata/layer_config_ranges.xml";
+const std::string BRIM_EAR_POINTS_FILE = "Metadata/brim_ear_points.txt";
+/*const std::string SLA_SUPPORT_POINTS_FILE = "Metadata/Slic3r_PE_sla_support_points.txt";
+const std::string SLA_DRAIN_HOLES_FILE = "Metadata/Slic3r_PE_sla_drain_holes.txt";*/
+const std::string CUSTOM_GCODE_PER_PRINT_Z_FILE = "Metadata/custom_gcode_per_layer.xml";
+const std::string AUXILIARY_DIR = "Auxiliaries/";
+const std::string PROJECT_EMBEDDED_PRINT_PRESETS_FILE = "Metadata/print_setting_";
+const std::string PROJECT_EMBEDDED_SLICE_PRESETS_FILE = "Metadata/process_settings_";
+const std::string PROJECT_EMBEDDED_FILAMENT_PRESETS_FILE = "Metadata/filament_settings_";
+const std::string PROJECT_EMBEDDED_PRINTER_PRESETS_FILE = "Metadata/machine_settings_";
+const std::string CUT_INFORMATION_FILE = "Metadata/cut_information.xml";
 
 // The Design tab's entries, one for each blob of ModelDesignBlobs.
 struct DesignEntry
 {
     const char* name;
+    // Read-only: the entry's pre-rename name, or null. A reader that knows only the new one drops the feature tree of every project
+    // written before the move, without a word. Never written.
+    const char* legacy_name;
     std::string Slic3r::ModelDesignBlobs::*blob;
     mz_uint64   max_size;       // the size the archive claims is checked against this before it is allocated
     bool        in_sliced;      // written into a sliced file (.gcode.3mf, SkipModel)
     bool        in_published;   // written into a published file (MinimalPublished), which is for sharing
 };
 const DesignEntry DESIGN_ENTRIES[] = {
-    {"Metadata/orca_cad.bin", &Slic3r::ModelDesignBlobs::cad_recipe, mz_uint64(1) << 30, true, true},
-    {"Metadata/orca_cad_chat.json", &Slic3r::ModelDesignBlobs::cad_chat, mz_uint64(2) << 20, false, false},
+    {"Metadata/orca_cad.bin", "Metadata/SnapOrca_cad.bin", &Slic3r::ModelDesignBlobs::cad_recipe, mz_uint64(1) << 30, true, true},
+    {"Metadata/orca_cad_chat.json", nullptr, &Slic3r::ModelDesignBlobs::cad_chat, mz_uint64(2) << 20, false, false},
 };
 
 // True when `name` is one of them; its blob is then in `model`, unless it is empty or too large.
 static bool extract_design_entry(mz_zip_archive& archive, const mz_zip_archive_file_stat& stat, const std::string& name,
                                  Slic3r::ModelDesignBlobs& model)
 {
-    const bool legacy = boost::algorithm::iequals(name, LEGACY_CAD_RECIPE_FILE);
     for (const DesignEntry& entry : DESIGN_ENTRIES) {
-        if (!boost::algorithm::iequals(name, entry.name) && !(legacy && entry.blob == &Slic3r::ModelDesignBlobs::cad_recipe))
+        const bool legacy = entry.legacy_name != nullptr && boost::algorithm::iequals(name, entry.legacy_name);
+        if (!legacy && !boost::algorithm::iequals(name, entry.name))
             continue;
         std::string& blob = model.*entry.blob;
         if (stat.m_uncomp_size > entry.max_size) {
@@ -276,17 +287,6 @@ static bool extract_design_entry(mz_zip_archive& archive, const mz_zip_archive_f
     }
     return false;
 }
-const std::string LAYER_CONFIG_RANGES_FILE = "Metadata/layer_config_ranges.xml";
-const std::string BRIM_EAR_POINTS_FILE = "Metadata/brim_ear_points.txt";
-/*const std::string SLA_SUPPORT_POINTS_FILE = "Metadata/Slic3r_PE_sla_support_points.txt";
-const std::string SLA_DRAIN_HOLES_FILE = "Metadata/Slic3r_PE_sla_drain_holes.txt";*/
-const std::string CUSTOM_GCODE_PER_PRINT_Z_FILE = "Metadata/custom_gcode_per_layer.xml";
-const std::string AUXILIARY_DIR = "Auxiliaries/";
-const std::string PROJECT_EMBEDDED_PRINT_PRESETS_FILE = "Metadata/print_setting_";
-const std::string PROJECT_EMBEDDED_SLICE_PRESETS_FILE = "Metadata/process_settings_";
-const std::string PROJECT_EMBEDDED_FILAMENT_PRESETS_FILE = "Metadata/filament_settings_";
-const std::string PROJECT_EMBEDDED_PRINTER_PRESETS_FILE = "Metadata/machine_settings_";
-const std::string CUT_INFORMATION_FILE = "Metadata/cut_information.xml";
 
 const unsigned int AUXILIARY_STR_LEN = 12;
 const unsigned int METADATA_STR_LEN = 9;
