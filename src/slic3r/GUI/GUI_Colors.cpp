@@ -68,9 +68,9 @@ static std::array<UIColors, size_t(UIColorSet::Count)> make_ui_colors(bool is_da
     /////////////////////////////////////////////////////////
     UIColors& def = sets[size_t(UIColorSet::Default)];
     def.axes         = {{ // as ColorRGB::X(), Y() and Z() of libslic3r/Color.hpp
-        rgba("#FF3C5B"), // X
-        rgba("#64C818"), // Y
-        rgba("#2F88E9")  // Z
+        rgba("#FF3C5B"),                         // X
+        rgba(is_dark ? "#64C818" : "#52A611"),   // Y
+        rgba("#2F88E9")                          // Z
     }}; 
     def.enforcer     = rgba("#80FF80");
     def.blocker      = rgba("#FF8080");
@@ -95,7 +95,7 @@ static std::array<UIColors, size_t(UIColorSet::Count)> make_ui_colors(bool is_da
     deutan              = def;
     deutan.axes         = {{
         rgba("#FF5A87"),                         // X
-        rgba(is_dark ? "#B6FF00" : "#668900"),   // Y
+        rgba(is_dark ? "#B6FF00" : "#5EA600"),   // Y
         rgba("#0075FF")                          // Z
     }};
     deutan.enforcer     = rgba("#85FF01");
