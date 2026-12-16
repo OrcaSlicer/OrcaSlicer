@@ -2142,9 +2142,14 @@ void GLCanvas3D::load_arrange_settings()
 
 GLCanvas3D::ArrangeSettings& GLCanvas3D::get_arrange_settings()
 {
-    PrinterTechnology ptech = current_printer_technology();
+    return const_cast<ArrangeSettings&>(static_cast<const GLCanvas3D*>(this)->get_arrange_settings());
+}
 
-    auto* ptr = &m_arrange_settings_fff;
+const GLCanvas3D::ArrangeSettings& GLCanvas3D::get_arrange_settings() const
+{
+    const PrinterTechnology ptech = current_printer_technology();
+
+    const ArrangeSettings* ptr = &m_arrange_settings_fff;
 
     if (ptech == ptSLA) {
         ptr = &m_arrange_settings_sla;
@@ -7354,7 +7359,7 @@ std::vector<Vec2d> find_empty_cells_in_rings(const Vec2d &start_point,
 
 } // namespace
 
-double GLCanvas3D::get_placement_spacing()
+double GLCanvas3D::get_placement_spacing() const
 {
     const double arrange_spacing = get_arrange_settings().distance;
     return arrange_spacing > 0.0 ? arrange_spacing : 1.0;
@@ -7366,7 +7371,7 @@ std::vector<Vec2d> GLCanvas3D::get_empty_cells(const Vec2d& start_point,
                                                const size_t max_count,
                                                const std::vector<const ModelInstance*>& excluded_instances,
                                                const std::vector<BoundingBoxf>& footprints,
-                                               PartPlate *target_plate)
+                                               PartPlate *target_plate) const
 {
     if (max_count == 0 || object_size.x() <= 0.0 || object_size.y() <= 0.0)
         return {};
@@ -7390,7 +7395,7 @@ std::optional<Vec2d> GLCanvas3D::get_nearest_empty_cell(const Vec2d& start_point
                                                         const double spacing,
                                                         const std::vector<const ModelInstance*>& excluded_instances,
                                                         const std::vector<BoundingBoxf>& footprints,
-                                                        PartPlate *target_plate)
+                                                        PartPlate *target_plate) const
 {
     if (object_size.x() <= 0.0 || object_size.y() <= 0.0)
         return std::nullopt;
@@ -7430,7 +7435,7 @@ std::vector<Vec2d> GLCanvas3D::get_empty_cells_around(const Vec2d& start_point,
                                                       const size_t max_count,
                                                       const std::vector<const ModelInstance*>& excluded_instances,
                                                       const std::vector<BoundingBoxf>& footprints,
-                                                      const bool avoid_plates)
+                                                      const bool avoid_plates) const
 {
     if (max_count == 0 || object_size.x() <= 0.0 || object_size.y() <= 0.0)
         return {};

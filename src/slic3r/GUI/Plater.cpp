@@ -8369,7 +8369,7 @@ Plater::priv::priv(Plater *q, MainFrame *main_frame)
         view3D_canvas->Bind(EVT_GLTOOLBAR_CUT, [q](SimpleEvent&) { q->cut_selection_to_clipboard(); });
         view3D_canvas->Bind(EVT_GLTOOLBAR_COPY, [q](SimpleEvent&) { q->copy_selection_to_clipboard(); });
         view3D_canvas->Bind(EVT_GLTOOLBAR_PASTE, [q](SimpleEvent&) { q->paste_from_clipboard(); });
-        view3D_canvas->Bind(EVT_GLTOOLBAR_PASTE_IN_PLACE, [q](SimpleEvent&) { q->paste_from_clipboard(true); });
+        view3D_canvas->Bind(EVT_GLTOOLBAR_PASTE_IN_PLACE, [q](SimpleEvent&) { q->paste_from_clipboard(Selection::PasteObjectMode::InPlace); });
         view3D_canvas->Bind(EVT_GLTOOLBAR_LAYERSEDITING, &priv::on_action_layersediting, this);
         //BBS: add clone
         view3D_canvas->Bind(EVT_GLTOOLBAR_CLONE, [q](SimpleEvent&) { q->clone_selection(); });
@@ -10938,29 +10938,9 @@ std::vector<size_t> Plater::priv::load_model_objects(const ModelObjectPtrs& mode
     // ORCA: Place newly loaded instances in the nearest non-overlapping cell on the current plate,
     // or fall back to the current plate center if no free cell fits.
     if (!new_instances.empty()) {
-        PartPlate *plate = partplate_list.get_curr_plate();
-        const Vec2d plate_center = plate != nullptr
-            ? to_2d(plate->get_build_volume().center())
-            : this->bed.build_volume().bed_center();
-        GLCanvas3D *canvas = view3D != nullptr ? view3D->get_canvas3d() : nullptr;
-        const double spacing = canvas != nullptr ? canvas->get_placement_spacing() : 1.0;
-
         for (size_t i = 0; i < new_instances.size(); ++i) {
-            ModelInstance *instance = new_instances[i];
-            const Vec3d offset = instance->get_offset();
-            const BoundingBoxf3 bbox = instance->get_object()->instance_convex_hull_bounding_box(instance);
-            const Vec2d point_offset = bbox.defined ? to_2d(offset - bbox.center()) : Vec2d::Zero();
-
-            Vec2d target_xy = plate_center;
-            if (canvas != nullptr && bbox.defined) {
-                const Vec2d object_size = to_2d(bbox.size());
-                const std::vector<const ModelInstance *> unplaced(new_instances.begin() + i, new_instances.end());
-                target_xy = canvas->get_nearest_empty_cell(plate_center, object_size, spacing, unplaced).value_or(plate_center);
-            }
-
-            instance->set_offset({target_xy.x() + point_offset.x(),
-                                  target_xy.y() + point_offset.y(),
-                                  offset(2)});
+            const std::vector<const ModelInstance *> unplaced(new_instances.begin() + i, new_instances.end());
+            q->place_instance_on_current_plate(new_instances[i], new_instances[i]->get_offset().z(), unplaced);
         }
     }
 #endif
@@ -20259,40 +20239,23 @@ void Plater::increase_instances(size_t num)
     if (plate_idx < 0 && bbox.defined)
         plate_idx = p->partplate_list.find_instance(bbox);
 
-    PartPlate *plate = plate_idx >= 0 ? p->partplate_list.get_plate(plate_idx) : nullptr;
+    const Vec3d base_offset     = model_instance->get_offset();
+    const Vec2d point_offset    = to_2d(base_offset - bbox.center());
+    const Vec2d fallback_center = to_2d(model_object->instances.back()->get_offset()) - point_offset;
 
-    const Vec3d base_offset          = model_instance->get_offset();
-    const Vec3d fallback_base_offset = model_object->instances.back()->get_offset();
-    const Vec3d point_offset         = base_offset - bbox.center();
-    const Vec2d start_point          = to_2d(bbox.center());
+    PlacementRequest req;
+    req.start_point     = to_2d(bbox.center());
+    req.object_size     = to_2d(bbox.size());
+    req.target_plate    = plate_idx >= 0 ? p->partplate_list.get_plate(plate_idx) : nullptr;
+    req.count           = num;
+    req.allow_off_plate = true;
+    req.fallback        = PlacementFallback::Diagonal;
+    req.fallback_origin = fallback_center;
 
-    GLCanvas3D *canvas = canvas3D();
-    const double spacing = canvas->get_placement_spacing();
-    const Vec2d object_size = to_2d(bbox.size());
-    const double fallback_step = canvas->get_size_proportional_to_max_bed_size(0.1);
-
-    std::vector<Vec2d> empty_cells;
-    if (plate == nullptr) {
-        empty_cells = canvas->get_empty_cells_around(start_point, object_size, spacing, num);
-    } else {
-        empty_cells = canvas->get_empty_cells(start_point, object_size, spacing, num, {}, {}, plate);
-    }
-
-    for (size_t i = 0; i < num; i++) {
-        Vec3d offset_vec;
-
-        if (i < empty_cells.size()) {
-            offset_vec = Vec3d(empty_cells[i].x() + point_offset.x(),
-                               empty_cells[i].y() + point_offset.y(),
-                               base_offset(2));
-        } else { // fallback (no free cell left)
-            const double offset = fallback_step * ((i - empty_cells.size()) + 1);
-            offset_vec = fallback_base_offset + Vec3d(offset, offset, 0.0);
-        }
-
+    for (const Vec2d &target_center : compute_placement_positions(req)) {
         // ORCA: Copy the whole transformation. Rebuilt from scale, rotation and mirror it loses a skew.
         Geometry::Transformation transformation = model_instance->get_transformation();
-        transformation.set_offset(offset_vec);
+        transformation.set_offset(to_3d(target_center + point_offset, base_offset.z()));
         model_object->add_instance()->set_transformation(transformation);
     }
 
@@ -23614,18 +23577,18 @@ void Plater::copy_selection_to_clipboard()
         p->view3D->get_canvas3d()->get_selection().copy_to_clipboard();
 }
 
-void Plater::paste_from_clipboard(bool paste_in_place)
+void Plater::paste_from_clipboard(Selection::PasteObjectMode mode)
 {
     if (!can_paste_from_clipboard())
         return;
 
-    Plater::TakeSnapshot snapshot(this, paste_in_place ? "Paste in Place" : "Paste From Clipboard");
+    Plater::TakeSnapshot snapshot(this, mode == Selection::PasteObjectMode::InPlace ? "Paste in Place" : "Paste From Clipboard");
 
     // At first try to paste values from the ObjectList's clipboard
     // to check if Settings or Layers were copied
     // and then paste from the 3DCanvas's clipboard if not
     if (!p->sidebar->obj_list()->paste_from_clipboard())
-        p->view3D->get_canvas3d()->get_selection().paste_from_clipboard(paste_in_place);
+        p->view3D->get_canvas3d()->get_selection().paste_from_clipboard(mode);
 }
 
 //BBS: add clone
@@ -23637,45 +23600,159 @@ void Plater::clone_selection()
     dlg.ShowModal();
 }
 
-std::vector<Vec2f> Plater::get_empty_cells(const Vec2f step,
+std::vector<Vec2d> Plater::get_empty_cells(const Vec2d &object_size,
+                                           double spacing,
                                            const std::vector<BoundingBoxf> &local_exclude_boxes,
-                                           bool include_plate_exclude_areas)
+                                           bool include_plate_exclude_areas,
+                                           const Vec2d &bed_margin)
 {
+    const double safe_spacing = std::max(0.0, spacing);
+    const Vec2d step = object_size + Vec2d(safe_spacing, safe_spacing);
+    if (object_size.x() <= 0.0 || object_size.y() <= 0.0 || step.x() <= 0.0 || step.y() <= 0.0)
+        return {};
+
     PartPlate* plate = wxGetApp().plater()->get_partplate_list().get_curr_plate();
-    BoundingBoxf3 build_volume = plate->get_build_volume(true);
-    Vec2d vmin(build_volume.min.x(), build_volume.min.y()), vmax(build_volume.max.x(), build_volume.max.y());
-    BoundingBoxf bbox(vmin, vmax);
-    std::vector<Vec2f> cells;
-    auto min_x = step(0)/2;// start_point.x() - step(0) * int((start_point.x() - bbox.min.x()) / step(0));
-    auto min_y = step(1)/2;// start_point.y() - step(1) * int((start_point.y() - bbox.min.y()) / step(1));
-    std::vector<BoundingBoxf> exclude_boxs;
+    if (plate == nullptr)
+        return {};
+
+    // PartPlate::get_build_volume() inflates XY outward by BuildVolume::SceneEpsilon; strip that back off
+    // along with any positive bed margin (e.g. skirt / sequential print margin) so items stay inside the plate.
+    const BoundingBoxf3 build_volume = plate->get_build_volume(true);
+    const Vec2d inset(BuildVolume::SceneEpsilon + std::max(0.0, bed_margin.x()),
+                      BuildVolume::SceneEpsilon + std::max(0.0, bed_margin.y()));
+    const BoundingBoxf plate_bbox(Vec2d(build_volume.min.x(), build_volume.min.y()) + inset,
+                                  Vec2d(build_volume.max.x(), build_volume.max.y()) - inset);
+
+    constexpr double edge_eps = 1e-4;
+    const double usable_w = plate_bbox.size().x() - object_size.x();
+    const double usable_h = plate_bbox.size().y() - object_size.y();
+    if (usable_w < -edge_eps || usable_h < -edge_eps)
+        return {};
+
+    const int cols = static_cast<int>(std::floor((std::max(0.0, usable_w) + edge_eps) / step.x())) + 1;
+    const int rows = static_cast<int>(std::floor((std::max(0.0, usable_h) + edge_eps) / step.y())) + 1;
+
+    const double grid_w = object_size.x() + (cols - 1) * step.x();
+    const double grid_h = object_size.y() + (rows - 1) * step.y();
+
+    const Vec2d half_object = 0.5 * object_size;
+    // local_exclude_boxes already include half_spacing on their side, so expanding the candidate
+    // cell by half_spacing enforces full spacing between existing items and new grid copies.
+    const Vec2d half_cell_with_spacing = 0.5 * step;
+
+    std::vector<BoundingBoxf> plate_exclude_boxes;
     if (include_plate_exclude_areas) {
         const auto &exclude_box3s = plate->get_exclude_areas();
-        for (const auto &box : exclude_box3s) {
-            Vec2d vmin(box.min.x(), box.min.y()), vmax(box.max.x(), box.max.y());
-            exclude_boxs.emplace_back(vmin, vmax);
-        }
+        plate_exclude_boxes.reserve(exclude_box3s.size());
+        for (const auto &box : exclude_box3s)
+            plate_exclude_boxes.emplace_back(Vec2d(box.min.x(), box.min.y()), Vec2d(box.max.x(), box.max.y()));
     }
-    const Vec3d plate_origin = plate->get_origin();
+
+    const Vec2d plate_origin = to_2d(plate->get_origin());
+    std::vector<BoundingBoxf> occupied_boxes;
+    occupied_boxes.reserve(local_exclude_boxes.size());
     for (BoundingBoxf box : local_exclude_boxes) {
-        box.translate(Vec2d(plate_origin.x(), plate_origin.y()));
-        exclude_boxs.emplace_back(std::move(box));
+        box.translate(plate_origin);
+        occupied_boxes.emplace_back(std::move(box));
     }
-    for (float x = min_x + bbox.min.x(); x < bbox.max.x() - step(0) / 2; x += step(0))
-        for (float y = min_y + bbox.min.y(); y < bbox.max.y() - step(1) / 2; y += step(1)) {
-            bool in_exclude = false;
-            BoundingBoxf cell(Vec2d(x - step(0) / 2, y - step(1) / 2), Vec2d(x + step(0) / 2, y + step(1) / 2));
-            for (auto& box : exclude_boxs) {
-                if (box.overlap(cell)) {
-                    in_exclude = true;
-                    break;
-                }
-            }
-            if(in_exclude)
+
+    auto overlaps_interior = [](const BoundingBoxf &a, const BoundingBoxf &b) {
+        constexpr double eps = 1e-4;
+        return a.max.x() > b.min.x() + eps && a.min.x() + eps < b.max.x() &&
+               a.max.y() > b.min.y() + eps && a.min.y() + eps < b.max.y();
+    };
+
+    // Center the grid inside the true plate bounds so leftover space < step is split symmetrically.
+    const double start_x = plate_bbox.min.x() + half_object.x() + 0.5 * std::max(0.0, plate_bbox.size().x() - grid_w);
+    const double start_y = plate_bbox.min.y() + half_object.y() + 0.5 * std::max(0.0, plate_bbox.size().y() - grid_h);
+
+    std::vector<Vec2d> cells;
+    cells.reserve(static_cast<size_t>(cols) * static_cast<size_t>(rows));
+    for (int col = 0; col < cols; ++col) {
+        const double x = start_x + col * step.x();
+        for (int row = 0; row < rows; ++row) {
+            const double y = start_y + row * step.y();
+            const Vec2d pos(x, y);
+            const BoundingBoxf cell_with_spacing(pos - half_cell_with_spacing, pos + half_cell_with_spacing);
+            if (std::any_of(occupied_boxes.begin(), occupied_boxes.end(),
+                            [&](const BoundingBoxf &box) { return overlaps_interior(box, cell_with_spacing); }))
                 continue;
-            cells.emplace_back(x, y);
+
+            const BoundingBoxf cell_object(pos - half_object, pos + half_object);
+            if (std::any_of(plate_exclude_boxes.begin(), plate_exclude_boxes.end(),
+                            [&](const BoundingBoxf &box) { return overlaps_interior(box, cell_object); }))
+                continue;
+
+            cells.emplace_back(pos);
         }
+    }
     return cells;
+}
+
+std::vector<Vec2d> Plater::compute_placement_positions(const PlacementRequest &req) const
+{
+    if (req.count == 0)
+        return {};
+
+    std::vector<Vec2d> positions;
+    positions.reserve(req.count);
+
+    const GLCanvas3D *canvas = canvas3D();
+    if (canvas != nullptr && req.object_size.x() > 0.0 && req.object_size.y() > 0.0) {
+        const double spacing = canvas->get_placement_spacing();
+        if (req.target_plate == nullptr && req.allow_off_plate) {
+            positions = canvas->get_empty_cells_around(
+                req.start_point, req.object_size, spacing, req.count, req.excluded_instances, req.footprints);
+        } else if (req.count == 1) {
+            if (const std::optional<Vec2d> cell = canvas->get_nearest_empty_cell(
+                    req.start_point, req.object_size, spacing, req.excluded_instances, req.footprints, req.target_plate))
+                positions.push_back(*cell);
+        } else {
+            positions = canvas->get_empty_cells(
+                req.start_point, req.object_size, spacing, req.count, req.excluded_instances, req.footprints, req.target_plate);
+        }
+    }
+
+    const size_t found_count    = positions.size();
+    const Vec2d fallback_origin = req.fallback_origin.value_or(req.start_point);
+    const Vec2d fallback_step   = 0.6 * req.object_size;
+
+    for (size_t i = found_count; i < req.count; ++i) {
+        if (req.fallback == PlacementFallback::Diagonal) {
+            const int step_idx = req.next_fallback_step ? req.next_fallback_step()
+                                                        : static_cast<int>(i - found_count) + 1;
+            positions.push_back(fallback_origin + fallback_step * step_idx);
+        } else {
+            positions.push_back(fallback_origin);
+        }
+    }
+
+    return positions;
+}
+
+void Plater::place_instance_on_current_plate(ModelInstance *instance,
+                                             const double z_offset,
+                                             const std::vector<const ModelInstance*> &excluded_instances)
+{
+    if (instance == nullptr)
+        return;
+
+    PartPlate *plate = p->partplate_list.get_curr_plate();
+    const Vec2d plate_center = plate != nullptr
+        ? to_2d(plate->get_build_volume().center())
+        : p->bed.build_volume().bed_center();
+
+    const BoundingBoxf3 bbox = instance->get_object()->instance_convex_hull_bounding_box(instance);
+    const Vec2d point_offset = bbox.defined ? to_2d(instance->get_offset() - bbox.center()) : Vec2d::Zero();
+
+    PlacementRequest req;
+    req.start_point        = plate_center;
+    req.object_size        = bbox.defined ? to_2d(bbox.size()) : Vec2d::Zero();
+    req.target_plate       = plate;
+    req.excluded_instances = excluded_instances.empty() ? std::vector<const ModelInstance*>{instance} : excluded_instances;
+
+    const Vec2d target_xy = compute_placement_positions(req).front();
+    instance->set_offset(to_3d(target_xy + point_offset, z_offset));
 }
 
 void Plater::search(bool plater_is_active, Preset::Type type, wxWindow *tag, TextInput *etag, wxWindow *stag)

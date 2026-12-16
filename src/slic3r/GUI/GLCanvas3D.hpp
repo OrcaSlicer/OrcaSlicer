@@ -1001,6 +1001,7 @@ public:
 
     void load_arrange_settings();
     ArrangeSettings& get_arrange_settings();
+    const ArrangeSettings& get_arrange_settings() const;
     // Saves the current print mode's spacing, rotation and material rule to the app config under the
     // keys the Arrange options panel writes, for settings changed outside the panel.
     void store_arrange_settings();
@@ -1568,7 +1569,7 @@ public:
 
     double get_size_proportional_to_max_bed_size(double factor) const;
 
-    double get_placement_spacing();
+    double get_placement_spacing() const;
 
     // ORCA: Get up to max_count empty cells on target_plate (or the current plate if null),
     // sorted by distance from start_point.
@@ -1581,15 +1582,15 @@ public:
                                        size_t max_count = std::numeric_limits<size_t>::max(),
                                        const std::vector<const ModelInstance*>& excluded_instances = {},
                                        const std::vector<BoundingBoxf>& footprints = {},
-                                       PartPlate *target_plate = nullptr);
-    
+                                       PartPlate *target_plate = nullptr) const;
+
     // Get the nearest empty cell on target_plate (or the current plate if null)
     std::optional<Vec2d> get_nearest_empty_cell(const Vec2d& start_point,
                                                 const Vec2d& object_size = {10., 10.},
                                                 double spacing = 1.0,
                                                 const std::vector<const ModelInstance*>& excluded_instances = {},
                                                 const std::vector<BoundingBoxf>& footprints = {},
-                                                PartPlate *target_plate = nullptr);
+                                                PartPlate *target_plate = nullptr) const;
 
     // ORCA: Get empty cells around start_point, sorted by distance from it, up to max_count.
     // Not restricted to plates, intended to be used to place objects outside of plates.
@@ -1599,7 +1600,7 @@ public:
                                               size_t max_count = 1,
                                               const std::vector<const ModelInstance*>& excluded_instances = {},
                                               const std::vector<BoundingBoxf>& footprints = {},
-                                              bool avoid_plates = true);
+                                              bool avoid_plates = true) const;
 
     void set_cursor(ECursorType type);
     void msw_rescale() { m_gcode_viewer.invalidate_legend(); }

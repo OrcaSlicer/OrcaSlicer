@@ -2900,23 +2900,7 @@ void ObjectList::load_mesh_object(const std::vector<std::pair<const TriangleMesh
     Slic3r::save_object_mesh(*new_object);
 
     if (center) {
-        Plater *plater = wxGetApp().plater();
-        PartPlate *plate = plater->get_partplate_list().get_curr_plate();
-        const Vec2d plate_center = plate != nullptr
-            ? to_2d(plate->get_build_volume().center())
-            : plater->build_volume().bed_center();
-        ModelInstance *instance = new_object->instances[0];
-        const BoundingBoxf3 bbox = new_object->instance_convex_hull_bounding_box(instance);
-        const Vec2d point_offset = bbox.defined ? to_2d(instance->get_offset() - bbox.center()) : Vec2d::Zero();
-
-        Vec2d target_xy = plate_center;
-        if (GLCanvas3D *canvas = plater->canvas3D(); canvas != nullptr && bbox.defined) {
-            const double spacing = canvas->get_placement_spacing();
-            const Vec2d object_size = to_2d(bbox.size());
-            target_xy = canvas->get_nearest_empty_cell(plate_center, object_size, spacing, {instance}).value_or(plate_center);
-        }
-
-        instance->set_offset(to_3d(target_xy + point_offset, -new_object->origin_translation.z()));
+        wxGetApp().plater()->place_instance_on_current_plate(new_object->instances[0], -new_object->origin_translation.z());
     } else {
         new_object->instances[0]->set_offset(bb.center());
     }

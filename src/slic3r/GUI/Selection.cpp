@@ -556,10 +556,7 @@ bool Selection::clone(int numbers, const std::function<bool(int done)>& pasted)
     wxGetApp().plater()->take_snapshot(std::string("Selection-clone"));
     copy_to_clipboard();
     for (int i = 0; i < numbers; i++) {
-        if (m_clipboard.get_mode() == Instance && m_mode == Instance)
-            paste_objects_from_clipboard(PasteObjectMode::Clone);
-        else
-            paste_from_clipboard();
+        paste_from_clipboard(PasteObjectMode::Clone);
         if (pasted && !pasted(i + 1))
             return false;
     }
@@ -2206,7 +2203,7 @@ void Selection::copy_to_clipboard()
     m_clipboard.set_mode(m_mode);
 }
 
-void Selection::paste_from_clipboard(bool paste_in_place)
+void Selection::paste_from_clipboard(PasteObjectMode mode)
 {
     if (!m_valid || m_clipboard.is_empty())
         return;
@@ -2223,7 +2220,7 @@ void Selection::paste_from_clipboard(bool paste_in_place)
     case Instance:
     {
         if (m_mode == Instance)
-            paste_objects_from_clipboard(paste_in_place ? PasteObjectMode::InPlace : PasteObjectMode::Normal);
+            paste_objects_from_clipboard(mode);
 
         break;
     }
@@ -3396,33 +3393,25 @@ void Selection::paste_objects_from_clipboard(PasteObjectMode mode)
                       0.0);
     } else {
         // Determine placement values relative to bbox_all.center()
-        GLCanvas3D* canvas = wxGetApp().plater()->canvas3D();
-        const double spacing = canvas->get_placement_spacing();
-        const Vec2d object_size(bbox_all.size()(0), bbox_all.size()(1));
-        const Vec2d center_2d(bbox_all.center().x(), bbox_all.center().y());
+        const Vec2d center_2d = to_2d(bbox_all.center());
         for (BoundingBoxf &fp : footprints) {
             fp.min -= center_2d;
             fp.max -= center_2d;
         }
 
-        const Vec2d start_2d(start_point.x(), start_point.y());
-        Vec2d target_2d = start_2d;
-
-        if (target_plate == nullptr) {
-            const std::vector<Vec2d> cells = canvas->get_empty_cells_around(start_2d, object_size, spacing, 1, {}, footprints);
-            if (!cells.empty())
-                target_2d = cells.front();
-        } else if (const std::optional<Vec2d> empty_cell = canvas->get_nearest_empty_cell(start_2d, object_size, spacing, {}, footprints, target_plate)) {
-            target_2d = *empty_cell;
-        } else {
-            const int step_idx = m_clipboard.next_fallback_step(target_plate_idx);
-            const double offset = canvas->get_size_proportional_to_max_bed_size(0.1) * step_idx;
-            target_2d = start_2d + Vec2d(offset, offset);
+        Plater::PlacementRequest req;
+        req.start_point     = to_2d(start_point);
+        req.object_size     = to_2d(bbox_all.size());
+        req.target_plate    = target_plate;
+        req.allow_off_plate = true;
+        req.footprints      = std::move(footprints);
+        if (target_plate != nullptr) {
+            req.fallback           = Plater::PlacementFallback::Diagonal;
+            req.next_fallback_step = [this, target_plate_idx]() { return m_clipboard.next_fallback_step(target_plate_idx); };
         }
 
-        delta = Vec3d(target_2d.x() - bbox_all.center().x(),
-                      target_2d.y() - bbox_all.center().y(),
-                      0.0);
+        const Vec2d target_2d = wxGetApp().plater()->compute_placement_positions(req).front();
+        delta = Vec3d(target_2d.x() - center_2d.x(), target_2d.y() - center_2d.y(), 0.0);
     }
 
     // Execute the paste operation for each object 
