@@ -89,7 +89,8 @@ void main()
          }
          else if( dot(transformed_normal, slope.up_direction) < slope.normal_z - EPSILON)
         {
-            color = color * 0.5 + overhang_color * 0.5;
+            // ORCA optimized blend amount for overhang color
+            color = color * 0.65 + overhang_color * 0.35;
             alpha = 1.0;
         }
     }

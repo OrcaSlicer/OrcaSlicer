@@ -75,7 +75,7 @@ static std::array<UIColors, size_t(UIColorSet::Count)> make_ui_colors(bool is_da
     def.enforcer     = rgba("#80FF80");
     def.blocker      = rgba("#FF8080");
     def.eraser       = rgba("#00009940");
-    def.overhang     = rgb("#C70000");
+    def.overhang     = rgb("#232d80");
     def.measure_pair = {{
         rgba("#40BFBF"), // selected_1st_color
         rgba("#BF40BF")  // selected_2nd_color
@@ -98,9 +98,9 @@ static std::array<UIColors, size_t(UIColorSet::Count)> make_ui_colors(bool is_da
         rgba(is_dark ? "#B6FF00" : "#5EA600"),   // Y
         rgba("#0075FF")                          // Z
     }};
-    deutan.enforcer     = rgba("#85FF01");
-    deutan.blocker      = rgba("#9C2B00");
-    deutan.overhang     = rgb("#6A549D");
+    deutan.enforcer     = rgba("#78FF00");
+    deutan.blocker      = rgba("#A9000A");
+    deutan.overhang     = rgb("#00729B");
     deutan.measure_pair = {{
         rgba("#0070D2"), // selected_1st_color
         rgba("#0FAD4E")  // selected_2nd_color
@@ -132,9 +132,9 @@ static std::array<UIColors, size_t(UIColorSet::Count)> make_ui_colors(bool is_da
         rgba(is_dark ? "#37FC5E" : "#06AD1D"),   // Y
         rgba(is_dark ? "#934FFF" : "#9F00F8")    // Z
     }};
-    tritan.enforcer     = rgba("#00FF80");
-    tritan.blocker      = rgba("#FF002F");
-    tritan.overhang     = rgb("#7000FF");
+    tritan.enforcer     = rgba("#009AE6");
+    tritan.blocker      = rgba("#FF003F");
+    tritan.overhang     = rgb("#AC00FF");
     tritan.ranges       = deutan.ranges;
 
     return sets;

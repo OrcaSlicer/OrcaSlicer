@@ -151,8 +151,9 @@ void main()
          }
          else if( world_normal_z < slope.normal_z - EPSILON)
          {
-                color.rgb = color.rgb * 0.5 + overhang_color * 0.5;
-                color.a = 0.8;
+            // ORCA optimized blend amount for overhang color
+            color.rgb = color.rgb * 0.65 + overhang_color * 0.35;
+            color.a = 1.0;
          }
     }
     // if the fragment is outside the print volume -> use darker color
