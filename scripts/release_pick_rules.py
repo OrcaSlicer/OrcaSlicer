@@ -8,7 +8,8 @@ status each one has. Pure functions only; release_pick_sync.py reads the data an
 - Items in a status column other than the four below are left alone.
 - Archived project items are never touched, even when labelled again; a maintainer unarchives them.
 - Statuses only move forward: Proposed, In progress, Ready to pick, Picked. The one exception is a
-  Picked item whose pick was reverted on its release branch, which goes back to the status it now has.
+  Picked item whose pick was reverted on its release branch, which goes back to the status it now has,
+  until that release is tagged.
 - An item is Picked when its merged pull request is on a release branch of its own milestone.
 """
 

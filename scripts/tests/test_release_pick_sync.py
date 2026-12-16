@@ -314,8 +314,9 @@ class RunTest(unittest.TestCase):
         gh = FakeGitHub([item(1, state="MERGED", status="Picked", item_id="P1")], [item(1, state="MERGED")])
 
         def on(branch):
-            return ([Pick(f"{branch[0]}aaaaaaaaaaa", "Translations refresh", None, branch)],
-                    [Pick(f"{branch[0]}ccccccccccc", "Fix one (#1)", 1, branch)])
+            prefix = "1" if branch.startswith("rc/") else "2"
+            return ([Pick(f"{prefix}aaaaaaaaaaa", "Translations refresh", None, branch)],
+                    [Pick(f"{prefix}ccccccccccc", "Fix one (#1)", 1, branch)])
 
         code, out = self.run_sync(gh, branches=("rc/v2.5.2", "release/v2.5.2"),
                                   branch_picks=lambda repo_dir, base, branch: on(branch))
@@ -324,13 +325,43 @@ class RunTest(unittest.TestCase):
         self.assertIn("## Unmatched commits on release/v2.5.2", out)
         self.assertIn("- #1: reverted on release/v2.5.2", out)
 
-    def test_tagged_release_is_not_read(self):
+    def test_rc_pick_still_counts_when_release_lost_its_reapply(self):
+        # On release/ the revert and reapply name rc/ hashes, so only rc/ sees the pick restored.
         gh = FakeGitHub([item(1, state="MERGED", status="Picked", item_id="P1")], [item(1, state="MERGED")])
-        code, out = self.run_sync(gh, tags=("v2.5.1", "v2.5.2"),
-                                  reverted=[Pick("cccccccccccc", "Fix one (#1)", 1, "rc/v2.5.2")])
-        sync.branch_picks.assert_not_called()
+
+        def on(repo_dir, base, branch):
+            if branch.startswith("rc/"):
+                return [Pick("1ddddddddddd", "Fix one (#1)", 1, branch)], []
+            return [], [Pick("2ddddddddddd", "Fix one (#1)", 1, branch)]
+
+        code, out = self.run_sync(gh, branches=("rc/v2.5.2", "release/v2.5.2"), branch_picks=on)
         self.assertNotIn("reverted on", out)
         self.assertIn("## Planned changes\nnone", out)
+
+    def test_rc_pick_undone_only_on_release_is_still_unmatched(self):
+        gh = FakeGitHub([], [])
+
+        def on(repo_dir, base, branch):
+            if branch.startswith("rc/"):
+                return [Pick("1eeeeeeeeeee", "Fix nine (#9)", 9, branch)], []
+            return [], [Pick("2eeeeeeeeeee", "Fix nine (#9)", 9, branch)]
+
+        code, out = self.run_sync(gh, branches=("rc/v2.5.2", "release/v2.5.2"), branch_picks=on)
+        self.assertIn("## Unmatched commits on rc/v2.5.2", out)
+        self.assertIn("- 1eeeeeeee Fix nine (#9)", out)
+
+    def test_tagged_release_moves_cards_but_is_not_reported(self):
+        gh = FakeGitHub([item(1, state="MERGED", status="Ready to pick", item_id="P1"),
+                         item(2, state="MERGED", status="Picked", item_id="P2")],
+                        [item(1, state="MERGED"), item(2, state="MERGED")])
+        code, out = self.run_sync(gh, tags=("v2.5.1", "v2.5.2"),
+                                  picks=[Pick("aaaaaaaaaaaa", "Translations refresh", None, "rc/v2.5.2"),
+                                         Pick("bbbbbbbbbbbb", "Fix one (#1)", 1, "rc/v2.5.2")],
+                                  reverted=[Pick("cccccccccccc", "Fix two (#2)", 2, "rc/v2.5.2")])
+        sync.patch_id_matches.assert_not_called()
+        self.assertIn("- #1: Ready to pick → Picked (on rc/v2.5.2)", out)
+        self.assertNotIn("#2", out)
+        self.assertNotIn("Translations refresh", out)
 
 
 if __name__ == "__main__":

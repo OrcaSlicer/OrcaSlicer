@@ -9,8 +9,9 @@ CREATE_DISCORD_POST is "true"; a dry run prints a preview. A Discord failure is 
   RELEASE_PROJECT_TOKEN=... python3 scripts/release_pick_sync.py --owner OrcaSlicer --project 15 \\
       --repo OrcaSlicer/OrcaSlicer --repo-dir . [--apply]
 
-The clone needs origin/main, origin/rc/*, origin/release/* and the release tags. A milestone whose
-vX.Y.Z tag exists is not read: the release is out and its cards keep their statuses.
+The clone needs origin/main, origin/rc/*, origin/release/* and the release tags. Once a milestone's
+vX.Y.Z tag exists, only its picks with a "(#N)" are read: a revert on it no longer moves a card back,
+and its commits are no longer reported.
 """
 
 import argparse
@@ -38,17 +39,16 @@ def collect_picks(gh, repo_dir, repo, milestones):
     tags = release_tags(repo_dir)
     picks, resolved, reverted = {}, [], []
     for milestone in milestones:
-        # A tagged release takes no more picks. With nothing read for it, its cards keep their statuses.
-        if f"v{milestone}" in tags:
-            continue
-        on_release = set()
-        # release/ first: once rc/ is rebase-merged into it, the same commits sit on both under new hashes.
-        for branch in reversed(release_branches(milestone, branches)):
-            found, undone = branch_picks(repo_dir, branch_base(repo_dir, milestone, branch), branch)
-            found = [p for p in found if p.subject not in on_release]
-            undone = [p for p in undone if p.subject not in on_release]
-            on_release |= {p.subject for p in found + undone}
-            matches = patch_id_matches(repo_dir, found + undone)
+        # A tagged release still moves its cards to Picked, but skips the slow patch-id fallback and the report.
+        released = f"v{milestone}" in tags
+        read = {branch: branch_picks(repo_dir, branch_base(repo_dir, milestone, branch), branch)
+                for branch in release_branches(milestone, branches)}
+        # Once rc/ is rebase-merged into release/, the same commits sit on both under new hashes: report them once.
+        release_found, release_undone = read.get(f"release/v{milestone}", ([], []))
+        picked_on_release = {p.subject for p in release_found}
+        undone_on_release = {p.subject for p in release_undone}
+        for branch, (found, undone) in read.items():
+            matches = {} if released else patch_id_matches(repo_dir, found + undone)
 
             def number_of(pick):
                 if pick.pr is None and pick.sha in matches:
@@ -56,13 +56,18 @@ def collect_picks(gh, repo_dir, repo, milestones):
                     return prs[0] if prs else None
                 return pick.pr
 
+            def reported(pick, on_release):
+                return not released and not (branch.startswith("rc/") and pick.subject in on_release)
+
             for pick in found:
                 number = number_of(pick)
-                resolved.append((pick, number))
+                if reported(pick, picked_on_release):
+                    resolved.append((pick, number))
                 if number is not None:
                     picks.setdefault(milestone, {}).setdefault(number, branch)
             # A reverted pick with no pull request found cancels out on the branch; there is nothing to report.
-            reverted += [replace(pick, pr=number) for pick in undone if (number := number_of(pick)) is not None]
+            reverted += [replace(pick, pr=number) for pick in undone
+                         if reported(pick, undone_on_release) and (number := number_of(pick)) is not None]
     # A pull request picked again after its revert is on the release; the revert needs no attention.
     reverted = [p for p in reverted if p.pr not in picks.get(_release_of(p.branch), {})]
     return picks, resolved, reverted
@@ -87,7 +92,7 @@ def _report(changes, attention, reverted, unmatched):
     new_status = {c.number: c.status for c in changes if c.action == "set_status" and c.item_id is None}
     for change in changes:
         if change.action == "add":
-            lines.append(f"- #{change.number}: added as {new_status.get(change.number, 'no status')}")
+            lines.append(f"- #{change.number}: added as {new_status[change.number]}")
         elif change.action == "archive":
             lines.append(f"- #{change.number}: archived ({change.reason})")
         elif change.item_id is not None:
