@@ -101,7 +101,7 @@ static std::array<UIColors, size_t(UIColorSet::Count)> make_ui_colors(bool is_da
     }};
     deutan.cut_pair     = deutan.measure_pair;
     deutan.ranges       = palette({
-        "#600059", // bluish
+        "#1a0684", // bluish
         "#4126CA",
         "#1281D5",
         "#0DB7D8",
