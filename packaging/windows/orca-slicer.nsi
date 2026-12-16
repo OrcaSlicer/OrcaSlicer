@@ -38,7 +38,8 @@
 ; The exit codes the updater's helper reads:
 ;   2  this run changed nothing: the tree is in use, the elevation prompt was
 ;      declined, an existing copy could not be started to be removed, or a
-;      leftover of an older build could not be cleared
+;      leftover of an older build could not be cleared. An interactive run
+;      offers Retry when the tree is in use; a silent run does not ask
 ;   3  the tree changed and the new version is not in place: the previous copy
 ;      was removed, an uninstaller that started could not remove everything, or
 ;      the extraction failed
@@ -336,6 +337,30 @@ find_tree_dots_done_${Tag}:
   MessageBox MB_OK|MB_ICONSTOP \
     "The folder ${Path} contains two dots in a row, which this installer does not read as a path.$\r$\n$\r$\nName the folder to install into without them. Nothing was changed." \
     /SD IDOK
+!macroend
+
+; Refuses to write over an executable a running copy or another program holds.
+; An interactive run lets the user close OrcaSlicer and retry without restarting
+; the installer; a silent run has no one to ask and aborts with 2. Nothing has
+; been changed at either call site yet. Tag keeps the labels unique.
+!macro CheckExecutableWritable Path Tag
+check_executable_${Tag}:
+  ; A retry can find the file gone, which is not a locked executable.
+  IfFileExists "${Path}" 0 check_executable_done_${Tag}
+  ClearErrors
+  FileOpen $9 "${Path}" a
+  IfErrors check_executable_busy_${Tag}
+  FileClose $9
+  Goto check_executable_done_${Tag}
+check_executable_busy_${Tag}:
+  ; 2 says nothing was written. A silent run shows no message, so the exit
+  ; code is the report.
+  SetErrorLevel 2
+  MessageBox MB_RETRYCANCEL|MB_ICONSTOP|MB_DEFBUTTON2 \
+    "${Path} could not be opened for writing.$\r$\n$\r$\nIt is probably running, held by another program, or read-only. Close OrcaSlicer, then click Retry, or Cancel to stop. Nothing was changed." \
+    /SD IDCANCEL IDRETRY check_executable_${Tag}
+  Abort
+check_executable_done_${Tag}:
 !macroend
 
 ; The tree one uninstall record names, read in the current registry view: the
@@ -949,13 +974,8 @@ Section "!${APP_NAME}"
   ; Windows refuses to open a mapped executable for writing. A rename probe
   ; would not tell, because Windows lets a running executable be renamed. It
   ; closes the window between the helper's own process check and the UAC
-  ; consent.
-  IfFileExists "$INSTDIR\${APP_EXE}" 0 probe_done
-  ClearErrors
-  FileOpen $9 "$INSTDIR\${APP_EXE}" a
-  IfErrors app_running
-  FileClose $9
-probe_done:
+  ; consent. An interactive run can retry after closing OrcaSlicer.
+  !insertmacro CheckExecutableWritable $INSTDIR\${APP_EXE} target
 
   ; Whether this run replaces a copy, and whether a desktop shortcut was there:
   ; the old uninstaller below removes the shortcuts, and this run writes them
@@ -998,10 +1018,7 @@ desktop_shortcut_known:
   IfFileExists "$OldTree\${UNINST_EXE}" 0 uninstall_target
   ; The same append-open probe as the target's above: Windows refuses to open
   ; a mapped executable for writing, and the uninstaller would stop partway.
-  ClearErrors
-  FileOpen $9 "$OldTree\${APP_EXE}" a
-  IfErrors uninstall_old_running
-  FileClose $9
+  !insertmacro CheckExecutableWritable $OldTree\${APP_EXE} old
   ClearErrors
   ExecWait '"$OldTree\${UNINST_EXE}" /S _?=$OldTree' $0
   IfErrors uninstall_old_blocked
@@ -1034,14 +1051,6 @@ uninstall_target_recorded:
   Delete "$INSTDIR\${UNINST_EXE}"
   StrCpy $OldRemoved 1
   Goto uninstalled
-
-uninstall_old_running:
-  ; Nothing was written: the copy is still there and this run did not touch it.
-  SetErrorLevel 2
-  MessageBox MB_OK|MB_ICONSTOP \
-    "$OldTree\${APP_EXE} could not be opened for writing.$\r$\n$\r$\nIt is probably running, held by another program, or read-only. Close OrcaSlicer, check that no other program is holding it, then run the installer again. Nothing was changed." \
-    /SD IDOK
-  Abort
 
 uninstall_old_blocked:
   ; It could not start, so the copy in that tree is untouched.
@@ -1205,15 +1214,6 @@ installed_written:
   SetErrorLevel 0
   StrCpy $InstallDone 1
   Goto section_done
-
-app_running:
-  ; 2 says nothing was written. A silent run shows no message, so the exit
-  ; code is the report.
-  SetErrorLevel 2
-  MessageBox MB_OK|MB_ICONSTOP \
-    "$INSTDIR\${APP_EXE} could not be opened for writing.$\r$\n$\r$\nIt is probably running, held by another program, or read-only. Close OrcaSlicer, check that no other program is holding it, then run this installer again." \
-    /SD IDOK
-  Abort
 
 install_failed:
   ; The extraction started, so the tree may already hold part of the payload;

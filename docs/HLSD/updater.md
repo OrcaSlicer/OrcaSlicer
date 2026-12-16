@@ -288,7 +288,9 @@ never removed; its files are overwritten in place. The helper's `--uninstall` na
 tree it replaces, so the installer never falls back to a second, live install. Each tree
 that is removed is checked with an append-open probe, because Windows refuses to open a
 running image for writing: a copy running from one stops the run with 2 before anything
-is written. The uninstaller removes exactly its payload, the shortcuts and the entry, and
+is written. An interactive run offers Retry so the user can close OrcaSlicer and try
+again, and Cancel stops it with 2; a silent run aborts with 2 and shows nothing. The uninstaller
+removes exactly its payload, the shortcuts and the entry, and
 keeps `data_dir`, which is not in its list. A copy without an uninstaller is not removed
 this way. An uninstaller that cannot be started stops the run before anything is
 written, unless an earlier tree was already removed; one that starts and cannot remove
