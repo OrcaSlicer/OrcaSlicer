@@ -54,10 +54,32 @@ device.extruder.info[]          one entry per toolhead
   hnow        current nozzle id
 ```
 
+An OPCP Printer, one connected through the Orca agent (`MachineObject::is_opcp()`), sends this block as
+OPCP's own tool status ([Tool status](../OPCP/opcp/04-status-reporting.md#tool-status)), with or without
+Bambu's markers. `ExtderSystemParser::ParseOpcp` checks it before `ParseV2_0` reads it, because
+`ParseV2_0` indexes it without checks and clears the pending tool selection: a count of 1–15, `info[]`
+holding ids 0 to n − 1 in order, the packed fields as integers, `filam_bak` an integer array, and the
+current, target and loading tools below the count. A block that fails is ignored. The block's
+`device.nozzle` sibling lists every nozzle the Printer knows, spares in a rack included, under ids 0
+to 63 that say nothing about where a nozzle is, and each tool's `hnow` names the one mounted on it
+([Nozzle status](../OPCP/opcp/04-status-reporting.md#nozzle-status)). Bambu's nozzle id is a place
+instead (`0x0n` on tool n, `0x1n` in the rack), so an OPCP id never reaches Bambu's parser: each tool
+hands `ParseV2_0` its own number as `hnow` and keeps the real one aside, and
+`DevNozzleSystemParser::ParseOpcp` keeps the checked list by OPCP id. On every report
+`DevNozzleSystemParser::MountOpcp` files the nozzle each tool names as that tool's nozzle, n on tool
+n, so the per-tool nozzle display, the nozzle sync and the pre-print diameter check work as for any
+printer, and a swap that only moves nozzles shows from `device.extruder` alone. A tool without a
+nozzle (bit 3 of `info` clear), or whose `hnow` names no listed nozzle, shows its nozzle as unknown.
+Spares are not shown, since OPCP gives no place for them. A list that fails its checks is ignored,
+and the tools keep reading the one before it. A full report that withdraws either block resets the
+tools to one, or forgets the nozzles; so does a reconnect.
+
 The legacy single/dual representation is the pair of scalar fields `nozzle_temper` /
 `nozzle_target_temper`, plus the `print.ams.tray_tar` / `tray_now` tray pointer, parsed by
 `ExtderSystemParser::ParseV1_0`. That parser is a fallback and only fills the main extruder when the
-reported toolhead count is one.
+reported toolhead count is one. After an OPCP block, `ExtderSystemParser::ParseOpcpFlatTemps` instead
+copies only tool 0's temperatures from the scalar fields, which carry decimals, and leaves the block's
+slots and loading state alone.
 
 Physical extruder ids are fixed (`MAIN_EXTRUDER_ID = 0`, `DEPUTY_EXTRUDER_ID = 1`). Bambu printers
 present the two toolheads as a left/right pair and invert the physical-to-logical mapping; generic
@@ -66,8 +88,8 @@ printers use the toolhead id itself as the logical id. `DevNozzle::GetLogicExtru
 
 ### AMS units and slots
 
-AMS units arrive as `print.ams.ams[]` and are parsed by `DevFilaSystemParser::ParseV1_0`. Each unit
-carries an `id` and an `info` bitfield:
+AMS units arrive as `print.ams.ams[]` and are parsed by `DevFilaSystemParser::ParseV1_0`, an OPCP
+Printer's by `DevFilaSystemParser::ParseOpcp`. Each Bambu unit carries an `id` and an `info` bitfield:
 
 ```text
 info bits  0..3    type: 0 dummy, 1 AMS, 2 AMS-Lite, 3 N3F, 4 N3S, 5 AMS-Lite-mixed (N9)
@@ -78,6 +100,13 @@ info bits 24..27   switch inlet when the unit is switch-bound
 `DevAmsType` (`DevDefs.h`) enumerates the resulting unit kinds: `EXT_SPOOL`, `AMS`, `AMS_LITE`,
 `N3F`, `N3S`, and the `AMS_LITE_MIXED` N9 variant. `AMS_LITE_MIXED` reports itself as `AMS_LITE` to
 generic callers; code that needs the distinction uses `IsAmsLiteMixed()`.
+
+An OPCP Printer sends no `info` and no masks: a unit or tray listed in status is present, and what the
+unit is comes from the `material_units[]` of the manifest's `topology`, linked by `ams_id`
+([Units](../OPCP/opcp/06-filament.md#units)). Its bound extruders are its `feeds` and `lane_feeds`, with
+`DevAms::GetLaneTools()` giving the tools of one lane, its name is the entry's `unit_name` or `model`, and
+a tray beyond its `lane_count` is ignored. A unit the topology does not describe yet is listed bound to no
+extruder until a manifest describes it.
 
 A unit whose bound-extruder nibble is `0xE` is switch-bound: it is kept only when a `DevFilaSwitch`
 is installed, in which case its extruder id is pinned to the main extruder and its binding set
@@ -147,6 +176,9 @@ single-extruder id stays pinned for legacy callers.
 used for backup-slot translation, calibration addressing, and the mapping popups.
 
 - Bambu AMS: `ams_id * 4 + slot_id`; N3S: the AMS id; AMS-Lite-mixed (N9): `24 + slot_id`.
+- OPCP: the pair, `(ams_id << 8) | slot_id` (`opcp_slot_key`), which never collides with a spool holder's
+  id; the mapping, the popup and the sidebar sync key OPCP slots the same way, and offer a lane only for
+  the tools it reaches.
 - Generic (non-Bambu): a running lane index — the count of trays in preceding units plus the slot
   id. This depends on each unit's tray ids being 0-based and contiguous.
 
@@ -230,7 +262,8 @@ The device-control widgets follow the same device-reported counts.
   unique, 0-based, and contiguous per unit. A malformed id is a producer error.
 - **Protocol markers.** The dialect has no neutral equivalent for some Bambu state, so agents that
   lack it send empty `print.cfg`, `print.fun`, `print.aux`, and `print.stat`. Their presence selects
-  the new-protocol parse path; they are compatibility markers, not feature switches.
+  the new-protocol parse path; they are compatibility markers, not feature switches. An OPCP connection
+  never takes that path: its tools come from `device.extruder` whatever markers a report carries.
 
 ## Main implementation locations
 

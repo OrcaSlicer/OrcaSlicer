@@ -163,6 +163,13 @@ private:
     // Supplementary request-failure text for a command dialog; never combined with
     // the persistent status detail, which belongs to a status error.
     std::string m_command_detail;
+    // Whether the dialog's buttons and its closing send the printer anything. An OPCP printer's
+    // error-dialog commands answer the fault its status reports alone (OPCP 05, Error dialog), so a
+    // dialog its reply raised sends nothing.
+    bool sends_commands() const;
+    // Tells an OPCP printer which fault the user dismissed (OPCP 05, system.uiop): the dialog's
+    // code, not whatever print_error says by now.
+    void dismiss_error_dialog();
     std::unordered_set<Button*> m_used_button;
 
     wxWebRequest web_request;

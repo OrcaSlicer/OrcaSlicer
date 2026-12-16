@@ -28,11 +28,7 @@ namespace Slic3r
     // Bambu keeps its fixed external pair (255 main/right, 254 deputy/left) and its two
     // left/right flags. Every other printer addresses one external virtual tray per live
     // extruder, so ids 255, 254, 253, ... are extruders 0, 1, 2, ... .
-    static bool _is_bbl_vendor_printer()
-    {
-        return wxTheApp != nullptr && GUI::wxGetApp().preset_bundle != nullptr &&
-               GUI::wxGetApp().preset_bundle->is_bbl_vendor();
-    }
+    // is_bbl_agent_printer() tells the two apart.
 
     // Extruder a virtual (external spool) tray id feeds: VIRTUAL_TRAY_MAIN_ID - tray_id.
     // Returns -1 for an empty, non-numeric or out-of-range id.
@@ -93,7 +89,7 @@ namespace Slic3r
     {
         if (result.empty()) return false;
 
-        const bool is_bbl_vendor = _is_bbl_vendor_printer();
+        const bool is_bbl_vendor = is_bbl_agent_printer(obj);
 
         for (int i = 0; i < result.size(); i++)
         {
@@ -203,12 +199,14 @@ namespace Slic3r
         std::map<int, FilamentInfo> tray_filaments; // tray_index : tray_color
         bool  left_nozzle_has_ams = false, right_nozzle_has_ams = false;
 
-        const bool is_bbl_vendor = _is_bbl_vendor_printer();
+        const bool is_bbl_vendor = is_bbl_agent_printer(obj);
         // Extruders whose AMS filament participates in this mapping. On a generic printer this
         // carries the per-extruder "nozzle already has AMS" state that the legacy right/left flags
         // express for Bambu, so the matching external spool can be suppressed.
         std::set<int> generic_extruders_with_ams;
 
+        // An OPCP slot is keyed by its pair, and each lane is offered only for the tools it reaches.
+        const bool opcp = obj->is_opcp();
         const auto& ams_list = obj->GetFilaSystem()->GetAmsList();
         for (auto ams = ams_list.begin(); ams != ams_list.end(); ams++)
         {
@@ -232,7 +230,11 @@ namespace Slic3r
                 int ams_id = ams_id_int;
                 int tray_id = atoi(tray->first.c_str());
                 int tray_index = 0;
-                if (!is_bbl_vendor)
+                if (opcp)
+                {
+                    tray_index = opcp_slot_key(ams_id, tray_id);
+                }
+                else if (!is_bbl_vendor)
                 {
                     // Generic units can have different lane counts; index all lanes cumulatively,
                     // matching the shared tray-index map and sidebar list builder.
@@ -294,7 +296,7 @@ namespace Slic3r
                     // request covers that extruder. A caller that maps one extruder at a time names
                     // it explicitly; otherwise the legacy side flags select the participating sides.
                     const bool ams_enabled = map_opt[MappingOption::USE_RIGHT_AMS] || map_opt[MappingOption::USE_LEFT_AMS];
-                    for (int extruder_id : ams->second->GetBindedExtruderSet())
+                    for (int extruder_id : ams->second->GetLaneTools(tray_id))
                     {
                         const bool extruder_selected = only_extruder_id.has_value()
                             ? extruder_id == *only_extruder_id

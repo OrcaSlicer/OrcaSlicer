@@ -1,9 +1,11 @@
 #include <boost/log/trivial.hpp>
 #include <boost/format.hpp>
+#include <cstddef>
 #include <cstdint>
 #include <cmath>
 #include <nlohmann/json.hpp>
 #include "DevFan.h"
+#include "DevExtruderSystem.h"
 #include <string>
 #include <vector>
 #include <wx/app.h>
@@ -39,7 +41,7 @@ void Slic3r::DevFan::converse_to_duct(bool is_suppt_part_fun, bool is_suppt_aux_
          m_air_duct_data.parts.push_back(aux_fan);
      }
 
-     if (is_suppt_aux_fun) {
+     if (is_suppt_cham_fun) {
          AirParts chamber_fan;
          chamber_fan.type        = int(AirDuctType::AIR_FAN_TYPE);
          chamber_fan.id          = int(AIR_FUN::FAN_CHAMBER_0_IDX);
@@ -49,6 +51,23 @@ void Slic3r::DevFan::converse_to_duct(bool is_suppt_part_fun, bool is_suppt_aux_
          chamber_fan.range_end   = 100;
          m_air_duct_data.parts.push_back(chamber_fan);
      }
+}
+
+bool Slic3r::DevFan::ToolPartFan(int tool) const
+{
+    if (tool < 0 || static_cast<size_t>(tool) >= m_tool_part_fans.size())
+        return true;
+    return m_tool_part_fans[static_cast<size_t>(tool)].value_or(true);
+}
+
+void Slic3r::DevFan::PrepareFanControls()
+{
+    if (m_owner && m_owner->is_opcp()) {
+        const DevExtderSystem* tools = m_owner->GetExtderSystem();
+        converse_to_duct(ToolPartFan(tools ? tools->GetCurrentExtderId() : 0), ManifestAuxFan(), ManifestChamberFan());
+    } else if (m_air_duct_data.modes.empty()) {
+        converse_to_duct(true, GetSupportAuxFanData(), GetSupportChamberFan());
+    }
 }
 
 // Old protocol

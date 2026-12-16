@@ -95,6 +95,15 @@ public:
     static bool register_printer_agent(const std::string& id, const std::string& display_name, PrinterAgentFactory factory);
 
     /**
+     * Remove a printer agent type and its cached instance, disconnecting the instance if it was used.
+     * For tests: it only removes the registration. Unlike deregister_python_printer_agent() it does no
+     * GUI-side cleanup: it neither stops the agent's discovery nor clears it as the live agent.
+     *
+     * @return true if the agent was registered
+     */
+    static bool unregister_printer_agent(const std::string& id);
+
+    /**
      * Check if an agent registry/config key is registered
      */
     static bool is_printer_agent_registered(const std::string& id);

@@ -11,6 +11,7 @@
 #include <slic3r/GUI/Widgets/SideTools.hpp>
 #include <slic3r/GUI/Widgets/Label.hpp>
 #include <slic3r/GUI/I18N.hpp>
+#include <vector>
 #include <wx/anybutton.h>
 #include <wx/colour.h>
 #include <unordered_map>
@@ -244,6 +245,7 @@ MachineInfoPanel::MachineInfoPanel(wxWindow* parent, wxWindowID id, const wxPoin
     createRotaryWidgets(m_main_left_sizer);   // Orca: accessory firmware version display
     createExhaustFan(m_main_left_sizer);      // Orca: accessory firmware version display
     createAmshubWidgets(m_main_left_sizer);   // Orca: accessory firmware version display
+    createExtraModuleWidgets(m_main_left_sizer);
 
     // nozzle rack widgets (H2C induction hotend rack; hidden unless GetNozzleRack()->IsSupported())
     createNozzleRackWidgets(m_main_left_sizer);
@@ -517,6 +519,19 @@ void MachineInfoPanel::createAmshubWidgets(wxBoxSizer* main_left_sizer)
     main_left_sizer->Add(m_amshub_sizer, 0, wxEXPAND, 0);
 }
 
+// The other modules an OPCP printer marks visible (OPCP 05, info.get_version). It names its modules
+// freely, so they have no pictures; their rows line up with the accessories' rows beside theirs.
+void MachineInfoPanel::createExtraModuleWidgets(wxBoxSizer* main_left_sizer)
+{
+    m_extra_modules_line_above = new wxStaticLine(this, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxLI_HORIZONTAL);
+    m_extra_modules_line_above->SetBackgroundColour(wxColour(206, 206, 206));
+    m_extra_modules_line_above->Hide();
+    main_left_sizer->Add(m_extra_modules_line_above, 0, wxEXPAND | wxLEFT, FromDIP(40));
+
+    m_extra_modules_sizer = new wxBoxSizer(wxVERTICAL);
+    main_left_sizer->Add(m_extra_modules_sizer, 0, wxEXPAND | wxLEFT, FromDIP(210));
+}
+
 void MachineInfoPanel::msw_rescale()
 {
     rescale_bitmaps();
@@ -660,6 +675,7 @@ void MachineInfoPanel::update(MachineObject* obj)
         update_rotary(obj);       // Orca: accessory firmware version display
         update_exhaustfan(obj);   // Orca: accessory firmware version display
         update_amshub(obj);       // Orca: accessory firmware version display
+        update_extra_modules(obj);
         update_nozzle_rack(obj);
 
         //update progress
@@ -1300,6 +1316,31 @@ void MachineInfoPanel::update_amshub(MachineObject* obj)
     }
 }
 
+void MachineInfoPanel::update_extra_modules(MachineObject* obj)
+{
+    const std::vector<DevFirmwareVersionInfo> modules = obj && obj->is_opcp() ? obj->visible_extra_modules()
+                                                                               : std::vector<DevFirmwareVersionInfo>{};
+    while (m_extra_module_rows.size() < modules.size()) {
+        auto* row = new uiDeviceUpdateVersion(this, wxID_ANY);
+        m_extra_modules_sizer->Add(row, 0, wxEXPAND, 0);
+        m_extra_module_rows.push_back(row);
+    }
+    for (size_t i = 0; i < m_extra_module_rows.size(); ++i) {
+        const bool shown = i < modules.size();
+        if (shown) {
+            // A module without a display name shows the name it is reported by.
+            DevFirmwareVersionInfo info = modules[i];
+            if (info.product_name.empty())
+                info.product_name = from_u8(info.name);
+            m_extra_module_rows[i]->UpdateInfo(info);
+        }
+        if (m_extra_module_rows[i]->IsShown() != shown)
+            m_extra_module_rows[i]->Show(shown);
+    }
+    if (m_extra_modules_line_above->IsShown() != !modules.empty())
+        m_extra_modules_line_above->Show(!modules.empty());
+}
+
 void MachineInfoPanel::show_status(int status, std::string upgrade_status_str)
 {
     if (last_status == status && last_status_str == upgrade_status_str) return;
@@ -1573,6 +1614,12 @@ void MachineInfoPanel::confirm_upgrade(MachineObject* obj)
 void MachineInfoPanel::upgrade_firmware_internal() {
     if (!m_obj)
         return;
+    // An OPCP printer updates only to the version it offers, so a retry confirms that update again
+    // (OPCP 05, upgrade.upgrade_confirm).
+    if (m_obj->is_opcp()) {
+        confirm_upgrade(m_obj);
+        return;
+    }
     if (panel_type == ptOtaPanel) {
         m_obj->command_upgrade_firmware(m_ota_info);
     } else if (panel_type == ptAmsPanel) {

@@ -3,6 +3,7 @@
 #include "slic3r/GUI/wxExtensions.hpp"
 #include <map>
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
 #include <boost/smart_ptr/shared_ptr.hpp>
@@ -148,6 +149,13 @@ private:
     bool is_local_file_existed(const std::vector<std::string> &local_paths);
 
     void DownloadPartsFile();
+    // Reads the job's plate's slice info and, when the project has one, its pick picture from an OPCP printer,
+    // out of the project its job runs from, into m_local_paths (OPCP 07, Files of the running project).
+    void DownloadOpcpPartsFile();
+    // Shows the parts read from the job's files, or the retry page when they could not be read.
+    void OnPartsFilesRead(bool ok);
+    // The OPCP read in flight. A newer read or the dialog's end drops it, and its answer with it.
+    std::shared_ptr<int> m_opcp_read;
     void OnFileSystemEvent(wxCommandEvent &event);
     void OnFileSystemResult(wxCommandEvent &event);
     void fetchUrl(boost::weak_ptr<PrinterFileSystem> wfs);

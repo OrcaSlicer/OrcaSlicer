@@ -1,15 +1,25 @@
 #include "MediaFilePanel.h"
+#include "IPrinterAgent.hpp"
 #include "ImageGrid.h"
 #include "I18N.hpp"
 #include "GUI_App.hpp"
 #include "GUI.hpp"
 #include "DeviceManager.hpp"
+#include "DeviceCore/DevManager.h"
+#include "OPCPCommands.hpp"
 #include "libslic3r_version.h"
 #include "slic3r/Utils/NetworkAgent.hpp"
 #include "Plater.hpp"
 #include "Widgets/Button.hpp"
+#include "Widgets/ComboBox.hpp"
+#include "Widgets/DialogButtons.hpp"
 #include "Widgets/Label.hpp"
+#include "Widgets/StaticBox.hpp"
+#include "Widgets/TextInput.hpp"
+#include "Printer/OpcpFileTunnel.hpp"
 #include "Printer/PrinterFileSystem.h"
+#include "format.hpp"
+#include "slic3r/Utils/bambu_networking.hpp"
 #include "MsgDialog.hpp"
 #include "Widgets/ProgressDialog.hpp"
 #include <cstddef>
@@ -19,9 +29,16 @@
 #include <boost/log/trivial.hpp>
 #include <boost/algorithm/string/predicate.hpp>
 #include <boost/lexical_cast.hpp>
+#include <cstdint>
+#include <ctime>
 #include <functional>
 #include <libslic3r/Model.hpp>
 #include <libslic3r/Format/bbs_3mf.hpp>
+#include <wx/dvrenderers.h>
+#include <optional>
+#include <slic3r/GUI/PrePrintChecker.hpp>
+#include <slic3r/GUI/DeviceCore/DevDefs.h>
+#include <wx/longlong.h>
 #include <wx/panel.h>
 #include <wx/event.h>
 #include "slic3r/GUI/wxExtensions.hpp"
@@ -30,11 +47,23 @@
 #include <wx/colour.h>
 #include <vector>
 #include <wx/progdlg.h>
+#include <wx/dataview.h>
+#include <wx/datetime.h>
+#include <wx/sizer.h>
+#include <wx/timer.h>
+#include <wx/toplevel.h>
+#include <wx/textctrl.h>
+#include <wx/variant.h>
+#include <wx/vector.h>
+#include <memory>
 #include "libslic3r/Semver.hpp"
+#include "libslic3r/Utils.hpp"
 #include <sstream>
 #include "slic3r/GUI/Event.hpp"
 #include <wx/string.h>
 #include <wx/utils.h>
+#include <wx/filename.h>
+#include <wx/weakref.h>
 #include "slic3r/GUI/GUI_Utils.hpp"
 #include "DeviceCore/DevStorage.h"
 
@@ -87,13 +116,36 @@ MediaFilePanel::MediaFilePanel(wxWindow * parent)
         ));
     }
 
+    // The room of an OPCP printer's timelapse storage sits with the time group, which only the videos have.
+    m_room_label = new ::Label(m_time_panel, "");
+
     wxBoxSizer *time_sizer = new wxBoxSizer(wxHORIZONTAL);
     time_sizer->Add(m_button_year, 0, wxALIGN_CENTER_VERTICAL | wxLEFT | wxRIGHT, 24);
     time_sizer->Add(m_button_month, 0, wxALIGN_CENTER_VERTICAL);
     time_sizer->Add(m_button_all, 0, wxALIGN_CENTER_VERTICAL | wxLEFT | wxRIGHT, 24);
+    time_sizer->Add(m_room_label, 0, wxALIGN_CENTER_VERTICAL)->Show(false);
     m_time_panel->SetSizer(time_sizer);
+    // The folder an OPCP printer's model view shows, with the way up, in place of the time group.
+    m_folder_panel = new ::StaticBox(time_panel, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxBORDER_NONE);
+    m_folder_panel->SetCornerRadius(0);
+    m_folder_panel->SetBackgroundColor(StateColor());
+    // TRN A button of the printer's storage view: opens the folder that holds the one shown.
+    m_button_up = new ::Button(m_folder_panel, _L("Up"));
+    m_button_up->SetToolTip(_L("Show the folder that holds this one."));
+    m_button_up->SetFont(Label::Body_12);
+    m_button_up->SetCornerRadius(12);
+    m_button_up->SetPaddingSize({10, 6});
+    m_button_up->SetCanFocus(false);
+    m_folder_label = new ::Label(m_folder_panel, "/");
+    wxBoxSizer *folder_sizer = new wxBoxSizer(wxHORIZONTAL);
+    folder_sizer->Add(m_button_up, 0, wxALIGN_CENTER_VERTICAL | wxLEFT | wxRIGHT, 24);
+    folder_sizer->Add(m_folder_label, 1, wxALIGN_CENTER_VERTICAL);
+    m_folder_panel->SetSizer(folder_sizer);
+    m_folder_panel->Hide();
+
     wxBoxSizer *time_sizer2 = new wxBoxSizer(wxHORIZONTAL);
     time_sizer2->Add(m_time_panel, 1, wxEXPAND);
+    time_sizer2->Add(m_folder_panel, 1, wxEXPAND);
     time_panel->SetSizer(time_sizer2);
     top_sizer->Add(time_panel, 1, wxEXPAND);
 
@@ -112,7 +164,10 @@ MediaFilePanel::MediaFilePanel(wxWindow * parent)
     m_button_video->SetToolTip(_L("Switch to video files."));
     m_button_model = new ::Button(m_type_panel, _L("Model"), "", wxBORDER_NONE);
     m_button_video->SetToolTip(_L("Switch to 3MF model files."));
-    for (auto b : {m_button_timelapse, m_button_video, m_button_model}) {
+    // TRN A view of the printer's storage tab: the jobs the printer has printed.
+    m_button_history = new ::Button(m_type_panel, _L("History"), "", wxBORDER_NONE);
+    m_button_history->SetToolTip(_L("Show the jobs the printer has printed."));
+    for (auto b : {m_button_timelapse, m_button_video, m_button_model, m_button_history}) {
         b->SetBackgroundColor(background);
         b->SetCanFocus(false);
     }
@@ -122,6 +177,8 @@ MediaFilePanel::MediaFilePanel(wxWindow * parent)
     //type_sizer->Add(m_button_video, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 24);
     m_button_video->Hide();
     type_sizer->Add(m_button_model, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 24);
+    // Only an OPCP printer keeps a print history.
+    type_sizer->Add(m_button_history, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 24)->Show(false);
     m_type_panel->SetSizer(type_sizer);
     top_sizer->Add(m_type_panel, 0, wxALIGN_CENTER_VERTICAL);
 
@@ -138,7 +195,9 @@ MediaFilePanel::MediaFilePanel(wxWindow * parent)
     m_button_management->SetToolTip(_L("Batch manage files."));
     m_button_refresh = new ::Button(m_manage_panel, _L("Refresh"));
     m_button_refresh->SetToolTip(_L("Reload file list from printer."));
-    for (auto b : {m_button_delete, m_button_download, m_button_refresh, m_button_management, m_button_select_all}) {
+    m_button_new_folder = new ::Button(m_manage_panel, _L("New folder"));
+    m_button_new_folder->SetToolTip(_L("Create a folder on the printer, in the folder shown."));
+    for (auto b : {m_button_delete, m_button_download, m_button_refresh, m_button_management, m_button_select_all, m_button_new_folder}) {
         b->SetFont(Label::Body_12);
         b->SetCornerRadius(12);
         b->SetPaddingSize({10, 6});
@@ -161,6 +220,7 @@ MediaFilePanel::MediaFilePanel(wxWindow * parent)
 
     wxBoxSizer *manage_sizer = new wxBoxSizer(wxHORIZONTAL);
     manage_sizer->AddStretchSpacer(1);
+    manage_sizer->Add(m_button_new_folder, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 24)->Show(false);
     manage_sizer->Add(m_button_select_all, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 24);
     manage_sizer->Add(m_button_download, 0, wxALIGN_CENTER_VERTICAL)->Show(false);
     manage_sizer->Add(m_button_delete, 0, wxALIGN_CENTER_VERTICAL | wxLEFT | wxRIGHT, 24)->Show(false);
@@ -175,6 +235,27 @@ MediaFilePanel::MediaFilePanel(wxWindow * parent)
     m_image_grid->Bind(EVT_ITEM_ACTION, [this](wxCommandEvent &e) { doAction(size_t(e.GetExtraLong()), e.GetInt()); });
     m_image_grid->SetStatus(m_bmp_failed, _L("No printers."));
     sizer->Add(m_image_grid, 1, wxEXPAND);
+
+    // The History view: a line on the state of the history, and its jobs, newest first.
+    m_history_panel = new wxPanel(this, wxID_ANY);
+    m_history_panel->SetBackgroundColour(0xEEEEEE);
+    m_history_status = new ::Label(m_history_panel, "");
+    m_history_list   = new wxDataViewListCtrl(m_history_panel, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxDV_ROW_LINES | wxDV_SINGLE);
+    m_history_list->SetName("print_history");
+    m_history_list->AppendTextColumn(_L("File"), wxDATAVIEW_CELL_INERT, FromDIP(320), wxALIGN_LEFT, wxDATAVIEW_COL_RESIZABLE);
+    m_history_list->AppendTextColumn(_L("Result"), wxDATAVIEW_CELL_INERT, FromDIP(110), wxALIGN_LEFT, wxDATAVIEW_COL_RESIZABLE);
+    // TRN A column of the print history: when a job started.
+    m_history_list->AppendTextColumn(_L("Started"), wxDATAVIEW_CELL_INERT, FromDIP(150), wxALIGN_LEFT, wxDATAVIEW_COL_RESIZABLE);
+    // TRN A column of the print history: when a job ended.
+    m_history_list->AppendTextColumn(_L("Ended"), wxDATAVIEW_CELL_INERT, FromDIP(150), wxALIGN_LEFT, wxDATAVIEW_COL_RESIZABLE);
+    // TRN A column of the print history: how long a job printed, without its pauses.
+    m_history_list->AppendTextColumn(_L("Duration"), wxDATAVIEW_CELL_INERT, FromDIP(100), wxALIGN_LEFT, wxDATAVIEW_COL_RESIZABLE);
+    wxBoxSizer *history_sizer = new wxBoxSizer(wxVERTICAL);
+    history_sizer->Add(m_history_status, 0, wxEXPAND | wxALL, FromDIP(12));
+    history_sizer->Add(m_history_list, 1, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, FromDIP(12));
+    m_history_panel->SetSizer(history_sizer);
+    sizer->Add(m_history_panel, 1, wxEXPAND)->Show(false);
+    wxGetApp().UpdateDVCDarkUI(m_history_list);
 
     SetSizer(sizer);
 
@@ -196,6 +277,8 @@ MediaFilePanel::MediaFilePanel(wxWindow * parent)
     auto type_button_clicked = [this](wxEvent &e) {
         Button *buttons[]{m_button_timelapse, m_button_video, m_button_model};
         auto    type = std::find(buttons, buttons + sizeof(buttons) / sizeof(buttons[0]), e.GetEventObject()) - buttons;
+        if (m_history_shown)
+            showHistory(false);
         if (m_last_type == type)
             return;
         m_image_grid->SetFileType(type, m_external ? "" : "internal");
@@ -209,6 +292,14 @@ MediaFilePanel::MediaFilePanel(wxWindow * parent)
     m_button_video->Bind(wxEVT_COMMAND_BUTTON_CLICKED, type_button_clicked);
     m_button_model->Bind(wxEVT_COMMAND_BUTTON_CLICKED, type_button_clicked);
     m_button_timelapse->SetValue(true);
+    m_button_history->Bind(wxEVT_COMMAND_BUTTON_CLICKED, [this](wxCommandEvent &) { showHistory(true); });
+
+    // Folders
+    m_button_up->Bind(wxEVT_COMMAND_BUTTON_CLICKED, [this](wxCommandEvent &) {
+        if (auto fs = m_image_grid->GetFileSystem(); fs && !fs->GetDirectory().empty())
+            fs->EnterDirectory(PrinterFileSystem::ParentDirectory(fs->GetDirectory()));
+    });
+    m_button_new_folder->Bind(wxEVT_COMMAND_BUTTON_CLICKED, [this](wxCommandEvent &) { createFolder(); });
 
     // File management
     m_button_management->Bind(wxEVT_COMMAND_BUTTON_CLICKED, [this](auto &e) {
@@ -227,7 +318,9 @@ MediaFilePanel::MediaFilePanel(wxWindow * parent)
     });
     m_button_refresh->Bind(wxEVT_COMMAND_BUTTON_CLICKED, [this](auto &e) {
         e.Skip();
-        if (auto fs = m_image_grid->GetFileSystem())
+        if (m_history_shown)
+            requestHistory();
+        else if (auto fs = m_image_grid->GetFileSystem())
             fs->ListAllFiles();
     });
     m_button_download->Bind(wxEVT_COMMAND_BUTTON_CLICKED, [this](auto &e) {
@@ -239,10 +332,13 @@ MediaFilePanel::MediaFilePanel(wxWindow * parent)
         SetSelecting(false);
     });
 
+    m_print_check_timer.SetOwner(this);
+    Bind(wxEVT_TIMER, &MediaFilePanel::onPrintCheckTimer, this, m_print_check_timer.GetId());
+
     Bind(wxEVT_SHOW, &MediaFilePanel::on_show_hide, this);
-    // A Device sub-tab switch hides the page container (StoragePanel); a main tab
-    // switch hides MonitorPanel inside LazyPage. Neither event reaches the other,
-    // so watch every ancestor below the top-level frame.
+    // A Device sub-tab switch hides this panel; a main tab switch hides MonitorPanel
+    // inside LazyPage, whose event does not reach this panel, so watch every ancestor
+    // below the top-level frame.
     for (wxWindow* w = GetParent(); w && !w->IsTopLevel(); w = w->GetParent()) {
         w->Bind(wxEVT_SHOW, &MediaFilePanel::on_show_hide, this);
         m_show_hosts.push_back(w);
@@ -259,6 +355,8 @@ MediaFilePanel::~MediaFilePanel()
             w->Unbind(wxEVT_SHOW, &MediaFilePanel::on_show_hide, this);
     m_show_hosts.clear();
 
+    m_print_check_timer.Stop();
+    m_history_shown = false;
     UpdateByObj(nullptr);
 }
 
@@ -270,6 +368,13 @@ void MediaFilePanel::on_show_hide(wxShowEvent& e)
     CallAfter([this] {
         auto fs = m_image_grid ? m_image_grid->GetFileSystem() : nullptr;
         if (fs) IsShownOnScreen() ? fs->Start() : fs->Stop();
+        // The history is read again each time its view comes on screen, unless a read is under way.
+        if (m_history_shown && IsShownOnScreen()) {
+            DeviceManager* devices = wxGetApp().getDeviceManager();
+            MachineObject* obj     = devices ? devices->get_selected_machine() : nullptr;
+            if (obj && obj->get_dev_id() == m_machine && obj->print_history_state() != MachineObject::PrintHistoryState::Waiting)
+                requestHistory();
+        }
     });
 }
 
@@ -277,6 +382,14 @@ void MediaFilePanel::UpdateByObj(MachineObject* obj)
 {
     bool sdcard_state_changed = false;
     std::string machine = obj ? obj->get_dev_id() : "";
+    m_opcp = obj && obj->printer_supports_feature("printer_files");
+    // The history goes wherever the printer's commands go; the storage changes have no Cloud route.
+    const bool opcp_lan = m_opcp && obj->is_lan_mode_printer();
+    m_offers_history    = m_opcp && obj->offers_command("info.get_print_history");
+    m_offers_mkdir      = opcp_lan && obj->offers_command("files.mkdir");
+    m_offers_rmdir      = opcp_lan && obj->offers_command("files.rmdir");
+    m_offers_move       = opcp_lan && obj->offers_command("files.move");
+    updateRoom(obj);
     if (obj) {
         m_lan_mode     = obj->is_lan_mode_printer();
         m_lan_ip       = obj->get_dev_ip();
@@ -285,7 +398,8 @@ void MediaFilePanel::UpdateByObj(MachineObject* obj)
         m_device_busy  = obj->is_camera_busy_off();
         m_local_proto  = obj->file_local;
         m_remote_proto = obj->get_file_remote();
-        m_model_download_support = obj->file_model_download;
+        // An OPCP printer's model files download as its videos do (OPCP 07, Downloading a file).
+        m_model_download_support = obj->file_model_download || m_opcp;
 
         if (m_sdcard_exist != (obj->GetStorage()->get_sdcard_state() == DevStorage::HAS_SDCARD_NORMAL)) {
             m_sdcard_exist = obj->GetStorage()->get_sdcard_state() == DevStorage::HAS_SDCARD_NORMAL;
@@ -308,11 +422,16 @@ void MediaFilePanel::UpdateByObj(MachineObject* obj)
     }
 
     Enable(obj && obj->is_info_ready() && obj->m_push_count > 0);
+    if (m_history_shown && !m_offers_history)
+        showHistory(false);
+    updateStorageControls();
     if (machine == m_machine && !sdcard_state_changed) {
-        if ((m_waiting_enable && IsEnabled()) || (m_waiting_support && (m_local_proto || m_remote_proto))) {
+        if ((m_waiting_enable && IsEnabled()) || (m_waiting_support && (m_local_proto || m_remote_proto || m_opcp))) {
             auto fs = m_image_grid->GetFileSystem();
             if (fs) fs->Retry();
         }
+        if (m_history_shown)
+            updateHistory(obj);
         return;
     }
     m_machine.swap(machine);
@@ -339,15 +458,30 @@ void MediaFilePanel::UpdateByObj(MachineObject* obj)
             boost::shared_ptr fs(wfs.lock());
             if (fs == nullptr || m_image_grid->GetFileSystem() != fs) // canceled
                 return;
-            m_time_panel->Show(fs->GetFileType() < PrinterFileSystem::F_MODEL);
+            m_time_panel->Show(!m_history_shown && fs->GetFileType() < PrinterFileSystem::F_MODEL);
+            updateStorageControls();
             //m_manage_panel->Show(fs->GetFileType() < PrinterFileSystem::F_MODEL);
-            m_button_refresh->Enable(fs->GetStatus() == PrinterFileSystem::ListReady);
+            m_button_refresh->Enable(m_history_shown || fs->GetStatus() == PrinterFileSystem::ListReady);
             m_button_management->Enable(fs->GetCount() > 0);
             m_button_select_all->Enable(fs->GetCount() > 0);
             bool download_support = fs->GetFileType() < PrinterFileSystem::F_MODEL || m_model_download_support;
             m_image_grid->ShowDownload(download_support);
             if (fs->GetCount() == 0)
                 SetSelecting(false);
+            // A printer lists no more of a directory than fits one answer (OPCP 07, Listing a
+            // directory); the user is told once each time a list comes in short.
+            if (fs->IsListTruncated() != m_truncated_list_told) {
+                m_truncated_list_told = fs->IsListTruncated();
+                if (m_truncated_list_told) {
+                    DeviceManager* devices = wxGetApp().getDeviceManager();
+                    wxGetApp().push_notification(devices ? devices->get_selected_machine() : nullptr,
+                                                 _L("The printer sent only part of its file list, so some files are not shown."));
+                }
+            }
+            // A delete drops its cards whatever the printer answered, so the list is read again to bring
+            // back a file the printer refused to delete.
+            if (e.GetInt() > 0)
+                fs->ListAllFiles();
         });
         fs->Bind(EVT_SELECT_CHANGED, [this, wfs = boost::weak_ptr(fs)](auto &e) {
             e.Skip();
@@ -426,6 +560,14 @@ void MediaFilePanel::UpdateByObj(MachineObject* obj)
     }
     wxCommandEvent e(EVT_MODE_CHANGED);
     modeChanged(e);
+    updateStorageControls();
+    if (m_history_shown) {
+        m_history_view_updates = -1;
+        if (obj)
+            requestHistory();
+        else
+            updateHistory(nullptr);
+    }
 }
 
 void MediaFilePanel::SwitchStorage(bool external)
@@ -461,11 +603,19 @@ void MediaFilePanel::Rescale()
     m_button_model->Rescale();
     m_type_panel->SetMinSize({-1, 48 * em_unit(this) / 10});
 
+    m_button_history->Rescale();
+
     m_button_download->Rescale();
     m_button_delete->Rescale();
     m_button_refresh->Rescale();
     m_button_management->Rescale();
     m_button_select_all->Rescale();
+    m_button_new_folder->Rescale();
+    m_button_up->Rescale();
+
+    const int history_widths[] = {320, 110, 150, 150, 100};
+    for (unsigned int column = 0; column < m_history_list->GetColumnCount(); ++column)
+        m_history_list->GetColumn(column)->SetWidth(FromDIP(history_widths[column]));
 
     m_image_grid->Rescale();
 }
@@ -480,6 +630,7 @@ void MediaFilePanel::SetSelecting(bool selecting)
     m_manage_panel->GetSizer()->Show(m_button_delete, selecting);
     m_manage_panel->GetSizer()->Show(m_button_refresh, !selecting);
     m_manage_panel->Layout();
+    updateStorageControls();
 }
 
 void MediaFilePanel::modeChanged(wxCommandEvent& e1)
@@ -513,6 +664,11 @@ void MediaFilePanel::fetchUrl(boost::weak_ptr<PrinterFileSystem> wfs)
         return;
     }
     m_waiting_enable = false;
+    if (m_opcp) {
+        m_waiting_support = false;
+        fs->SetUrl(OpcpFileTunnel::url(m_machine));
+        return;
+    }
     if (!m_local_proto && !m_remote_proto) {
         m_waiting_support = true;
         m_image_grid->SetStatus(m_bmp_failed, _L("Browsing file in storage is not supported in current firmware. Please update the printer firmware."));
@@ -598,6 +754,21 @@ struct MediaProgressDialog : ProgressDialog
 void MediaFilePanel::doAction(size_t index, int action)
 {
     auto fs = m_image_grid->GetFileSystem();
+    if (!fs)
+        return;
+    if (action == ITEM_ACTION_OPEN_FOLDER) {
+        if (index < fs->GetCount() && fs->GetFile(index).is_dir)
+            fs->EnterDirectory(fs->GetFile(index).path);
+        return;
+    }
+    if (action == ITEM_ACTION_DELETE_FOLDER) {
+        deleteFolder(index);
+        return;
+    }
+    if (action == ITEM_ACTION_MOVE) {
+        moveFile(index);
+        return;
+    }
     if (action == 0) {
         if (index == -1) {
             MessageDialog dlg(this,
@@ -617,6 +788,10 @@ void MediaFilePanel::doAction(size_t index, int action)
         fs->DeleteFiles(index);
     } else if (action == 1) {
         if (fs->GetFileType() == PrinterFileSystem::F_MODEL) {
+            if (index != -1 && m_opcp) {
+                printStoredFile(index);
+                return;
+            }
             if (index != -1) {
                 auto dlg = new MediaProgressDialog(_L_CONTEXT("Print", "Verb"), this, [fs] { fs->FetchModelCancel(); });
                 dlg->Update(0, _L("Fetching model information..."));
@@ -684,7 +859,7 @@ void MediaFilePanel::doAction(size_t index, int action)
                     SHELLEXECUTEINFO info{sizeof(info), 0, NULL, NULL, wfile.c_str(), L"", SW_HIDE};
                     ::ShellExecuteEx(&info);
 #else
-                    wxShell("open " + file.local_path);
+                    wxLaunchDefaultApplication(from_u8(file.local_path));
 #endif
                 } else {
                     fs->DownloadCancel(index);
@@ -714,6 +889,503 @@ void MediaFilePanel::doAction(size_t index, int action)
         }
         fs->DownloadFiles(index, wxGetApp().app_config->get("download_path"));
     }
+}
+
+std::optional<PrintDialogStatus> stored_file_print_refusal(MachineObject* obj)
+{
+    // A firmware update blocks a stored-file print (OPCP 04 Firmware update state).
+    if (obj->upgrade_force_upgrade)
+        return PrintStatusNeedForceUpgrading;
+    if (obj->is_in_upgrading())
+        return PrintStatusInUpgrading;
+    if (obj->is_in_printing() || obj->ams_status_main == AMS_STATUS_MAIN_FILAMENT_CHANGE)
+        return PrintStatusInPrinting;
+    if (obj->GetStorage()->get_sdcard_state() == DevStorage::SdcardState::NO_SDCARD)
+        return PrintStatusNoSdcard;
+    return std::nullopt;
+}
+
+namespace {
+
+// Asks which plate of a stored project to print, when the project holds G-code for several.
+class PlatePickDialog : public DPIDialog
+{
+public:
+    PlatePickDialog(wxWindow* parent, const wxString& file, const std::vector<int>& plates)
+        : DPIDialog(parent, wxID_ANY, _L("Print file"), wxDefaultPosition, wxDefaultSize, wxCAPTION | wxCLOSE_BOX), m_plates(plates)
+    {
+        SetBackgroundColour(*wxWHITE);
+        SetFont(Label::Body_14);
+        auto* sizer = new wxBoxSizer(wxVERTICAL);
+        // TRN %1% is the name of a sliced project stored on the printer.
+        auto* label = new ::Label(this, format_wxstr(_L("Which plate of '%1%' do you want to print?"), file));
+        label->Wrap(FromDIP(320));
+        m_choice = new ::ComboBox(this, wxID_ANY, wxEmptyString, wxDefaultPosition, wxSize(FromDIP(320), -1), 0, nullptr, wxCB_READONLY);
+        m_choice->SetName("plate");
+        for (const int plate : plates)
+            // TRN %1% is the number of a plate of the project, counted from 1.
+            m_choice->Append(format_wxstr(_L("Plate %1%"), plate));
+        m_choice->SetSelection(0);
+        sizer->Add(label, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, FromDIP(12));
+        sizer->Add(m_choice, 0, wxEXPAND | wxALL, FromDIP(12));
+        auto* btns = new DialogButtons(this, {"OK", "Cancel"});
+        btns->GetOK()->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { EndModal(wxID_OK); });
+        btns->GetCANCEL()->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { EndModal(wxID_CANCEL); });
+        sizer->Add(btns, 0, wxEXPAND);
+        SetSizerAndFit(sizer);
+        CenterOnParent();
+        wxGetApp().UpdateDlgDarkUI(this);
+    }
+
+    int plate() const
+    {
+        const int at = m_choice->GetSelection();
+        return at >= 0 && at < int(m_plates.size()) ? m_plates[at] : m_plates.front();
+    }
+
+protected:
+    void on_dpi_changed(const wxRect&) override
+    {
+        m_choice->Rescale();
+        GetSizer()->SetSizeHints(this);
+        Refresh();
+    }
+
+private:
+    std::vector<int> m_plates;
+    ::ComboBox*      m_choice = nullptr;
+};
+
+} // namespace
+
+// An OPCP printer starts a stored file as it is, with no job options (OPCP 07, Starting a print), so it is
+// started here rather than through the print dialog, whose options the printer would ignore. A sliced
+// project starts one of the plates it holds G-code for, which the printer lists in the file's metadata;
+// a plain G-code starts whole.
+void MediaFilePanel::printStoredFile(size_t index)
+{
+    auto           fs      = m_image_grid->GetFileSystem();
+    DeviceManager* devices = wxGetApp().getDeviceManager();
+    MachineObject* obj     = devices ? devices->get_selected_machine() : nullptr;
+    // A print still waiting for its timelapse storage check is the one being started.
+    if (!fs || !obj || obj->get_dev_id() != m_machine || index >= fs->GetCount() || !fs->IsPrintable(fs->GetFile(index)) ||
+        m_print_check_timer.IsRunning())
+        return;
+    if (const auto refusal = stored_file_print_refusal(obj)) {
+        MessageDialog(this, PrePrintChecker::get_pre_state_msg(*refusal), _L("Print file"), wxOK | wxICON_WARNING).ShowModal();
+        return;
+    }
+
+    const std::string path = fs->GetFile(index).path;
+    const wxString    name = from_u8(fs->GetFile(index).name);
+    if (!boost::iends_with(path, ".gcode.3mf")) {
+        confirmStoredPrint(path, name, 0, {});
+        return;
+    }
+    NetworkAgent* agent = wxGetApp().getAgent();
+    if (!agent) {
+        MessageDialog(this, _L("Failed to fetch model information from printer."), _L("Print file"), wxOK | wxICON_ERROR).ShowModal();
+        return;
+    }
+    if (m_print_plates_pending)
+        return;
+    m_print_plates_pending = true;
+    wxWeakRef<MediaFilePanel> self(this);
+    const std::string machine = m_machine;
+    // The agent answers on the main thread, by when the panel may have gone or moved to another printer. A request
+    // it cannot send it answers at once, or only by its result.
+    const int sent = agent->get_printer_file_metadata(machine, path, [self, machine, path, name](int result, PrinterFileMetadata meta) {
+        if (!self)
+            return;
+        self->m_print_plates_pending = false;
+        if (self->m_machine != machine)
+            return;
+        if (result != BAMBU_NETWORK_SUCCESS) {
+            MessageDialog(self.get(), _L("Failed to fetch model information from printer."), _L("Print file"), wxOK | wxICON_ERROR).ShowModal();
+            return;
+        }
+        if (meta.plates.empty()) {
+            MessageDialog(self.get(), _L("This project holds no sliced plate to print."), _L("Print file"), wxOK | wxICON_WARNING).ShowModal();
+            return;
+        }
+        self->confirmStoredPrint(path, name, meta.plates.front(), meta.plates);
+    });
+    if (sent != BAMBU_NETWORK_SUCCESS && m_print_plates_pending) {
+        m_print_plates_pending = false;
+        MessageDialog(this, _L("Failed to fetch model information from printer."), _L("Print file"), wxOK | wxICON_ERROR).ShowModal();
+    }
+}
+
+void MediaFilePanel::confirmStoredPrint(const std::string& path, const wxString& name, int plate, const std::vector<int>& plates)
+{
+    DeviceManager* devices = wxGetApp().getDeviceManager();
+    MachineObject* obj     = devices ? devices->get_selected_machine() : nullptr;
+    if (!obj || obj->get_dev_id() != m_machine || m_print_check_timer.IsRunning())
+        return;
+    if (plates.size() > 1) {
+        PlatePickDialog dlg(this, name, plates);
+        if (dlg.ShowModal() != wxID_OK)
+            return;
+        plate = dlg.plate();
+    } else {
+        MessageDialog dlg(this, wxString::Format(_L("Do you want to print the file '%s' from printer?"), name), _L("Print file"),
+                          wxYES_NO | wxICON_WARNING);
+        if (dlg.ShowModal() != wxID_YES)
+            return;
+    }
+    // As from the print dialog, a print that records a timelapse first asks whether the timelapse storage
+    // has room. A stored file's layer count is not known, which the check reads as 0 (OPCP 08, Timelapse
+    // storage).
+    if (obj->checks_timelapse_storage()) {
+        m_print_check_machine            = m_machine;
+        m_print_check_path               = path;
+        m_print_check_plate              = plate;
+        m_print_check_deleting           = false;
+        m_print_check_elapsed_ms         = 0;
+        obj->timelapse_storage_check_done   = false;
+        obj->timelapse_storage_check_result = -1;
+        obj->command_ipcam_check_timelapse_storage("", 0);
+        m_print_check_timer.Start(kPrintCheckIntervalMs);
+        return;
+    }
+    sendStoredPrint(path, plate);
+}
+
+void MediaFilePanel::sendStoredPrint(const std::string& path, int plate)
+{
+    DeviceManager* devices = wxGetApp().getDeviceManager();
+    MachineObject* obj     = devices ? devices->get_selected_machine() : nullptr;
+    if (!obj || obj->get_dev_id() != m_machine)
+        return;
+    PrintParams params;
+    params.dev_id          = m_machine;
+    params.dst_file        = path;
+    params.plate_index     = plate;
+    params.connection_type = obj->connection_type();
+    NetworkAgent* agent = wxGetApp().getAgent();
+    if (!agent || agent->start_sdcard_print(params, {}, {}) != BAMBU_NETWORK_SUCCESS)
+        MessageDialog(this, _L("Failed to start the print job."), _L("Print file"), wxOK | wxICON_ERROR).ShowModal();
+}
+
+// Waits for the reply to the timelapse storage check, then for the deletion the user chose, each at most
+// kPrintCheckTimeoutMs: a check that fails or goes unanswered lets the print go ahead.
+void MediaFilePanel::onPrintCheckTimer(wxTimerEvent&)
+{
+    m_print_check_elapsed_ms += kPrintCheckIntervalMs;
+    DeviceManager* devices = wxGetApp().getDeviceManager();
+    MachineObject* obj     = devices ? devices->get_selected_machine() : nullptr;
+    if (!obj || obj->get_dev_id() != m_print_check_machine || m_print_check_machine != m_machine) {
+        m_print_check_timer.Stop();
+        return;
+    }
+    const bool done = m_print_check_deleting ? obj->timelapse_delete_done.load() : obj->timelapse_storage_check_done.load();
+    if (!done && m_print_check_elapsed_ms < kPrintCheckTimeoutMs)
+        return;
+    m_print_check_timer.Stop();
+    if (m_print_check_deleting || !obj->timelapse_storage_lacks_room()) {
+        sendStoredPrint(m_print_check_path, m_print_check_plate);
+        return;
+    }
+    const int answer = ask_to_delete_oldest_timelapse_videos(this);
+    if (answer == wxID_YES) {
+        obj->command_ipcam_delete_oldest_timelapse("", 0);
+        m_print_check_deleting   = true;
+        m_print_check_elapsed_ms = 0;
+        m_print_check_timer.Start(kPrintCheckIntervalMs);
+    } else if (answer == wxID_NO) {
+        sendStoredPrint(m_print_check_path, m_print_check_plate);
+    }
+}
+
+// The free and the total room of an OPCP printer's timelapse storage, shown beside its videos.
+void MediaFilePanel::updateRoom(MachineObject* obj)
+{
+    const bool known = m_opcp && m_last_type == PrinterFileSystem::F_TIMELAPSE && obj && obj->timelapse_free_kb && obj->timelapse_total_kb;
+    if (known) {
+        // TRN The free and the total room of the printer's timelapse storage, such as "2.0 GB free of 7.0 GB".
+        const wxString room = format_wxstr(_L("%1% free of %2%"),
+                                           wxFileName::GetHumanReadableSize(wxULongLong(*obj->timelapse_free_kb * 1024)),
+                                           wxFileName::GetHumanReadableSize(wxULongLong(*obj->timelapse_total_kb * 1024)));
+        if (m_room_label->GetLabel() != room)
+            m_room_label->SetLabel(room);
+    }
+    if (m_room_label->IsShown() != known) {
+        m_time_panel->GetSizer()->Show(m_room_label, known);
+        m_time_panel->Layout();
+    }
+}
+
+namespace {
+
+// Asks for a path in the printer's G-code storage: the name of a new folder, or where a file moves to.
+class PrinterPathDialog : public DPIDialog
+{
+public:
+    PrinterPathDialog(wxWindow* parent, const wxString& title, const wxString& prompt, const wxString& value)
+        : DPIDialog(parent, wxID_ANY, title, wxDefaultPosition, wxDefaultSize, wxCAPTION | wxCLOSE_BOX)
+    {
+        SetBackgroundColour(*wxWHITE);
+        SetFont(Label::Body_14);
+        auto* sizer  = new wxBoxSizer(wxVERTICAL);
+        auto* label  = new ::Label(this, prompt);
+        label->Wrap(FromDIP(320));
+        m_input = new ::TextInput(this, value, wxEmptyString, wxEmptyString, wxDefaultPosition, wxSize(FromDIP(320), -1), wxTE_PROCESS_ENTER);
+        m_input->SetName("printer_path");
+        m_input->Bind(wxEVT_TEXT_ENTER, [this](wxCommandEvent&) { EndModal(wxID_OK); });
+        sizer->Add(label, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, FromDIP(12));
+        sizer->Add(m_input, 0, wxEXPAND | wxALL, FromDIP(12));
+        auto* btns = new DialogButtons(this, {"OK", "Cancel"});
+        btns->GetOK()->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { EndModal(wxID_OK); });
+        btns->GetCANCEL()->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { EndModal(wxID_CANCEL); });
+        sizer->Add(btns, 0, wxEXPAND);
+        SetSizerAndFit(sizer);
+        CenterOnParent();
+        wxGetApp().UpdateDlgDarkUI(this);
+        m_input->GetTextCtrl()->SetFocus();
+        m_input->GetTextCtrl()->SelectAll();
+    }
+
+    // The path typed, without surrounding spaces or slashes: a path the printer resolves inside its root.
+    std::string value() const
+    {
+        std::string path = into_u8(m_input->GetTextCtrl()->GetValue().Strip(wxString::both));
+        while (!path.empty() && path.front() == '/')
+            path.erase(0, 1);
+        while (!path.empty() && path.back() == '/')
+            path.pop_back();
+        return path;
+    }
+
+protected:
+    void on_dpi_changed(const wxRect&) override
+    {
+        m_input->Rescale();
+        GetSizer()->SetSizeHints(this);
+        Refresh();
+    }
+
+private:
+    ::TextInput* m_input = nullptr;
+};
+
+// A value a history job leaves out: the file of an unknown job, the end and the time of one still running.
+wxString history_none() { return wxString::FromUTF8("\u2014"); }
+
+wxString history_time(std::int64_t seconds) { return wxDateTime(time_t(seconds)).Format("%Y-%m-%d %H:%M"); }
+
+} // namespace
+
+std::vector<wxString> print_history_row(const OPCP::PrintJob& job)
+{
+    wxString result;
+    if (job.status == "completed")
+        result = _L("Completed");
+    else if (job.status == "cancelled")
+        result = _L("Canceled");
+    else if (job.status == "failed")
+        result = _L("Failed");
+    else if (job.status == "interrupted")
+        // TRN The result of a print that ended because the printer or its firmware stopped, in the printer's print history.
+        result = _L("Interrupted");
+    else if (job.status == "printing")
+        result = _L("Printing");
+    else if (job.status == "paused")
+        // TRN The state of a print the printer holds paused now, in the printer's print history.
+        result = _L("Paused");
+    return {job.file_name ? from_u8(*job.file_name) : history_none(), result, history_time(job.started_time),
+            job.ended_time ? history_time(*job.ended_time) : history_none(),
+            job.duration_seconds ? from_u8(short_time(get_time_dhms(float(*job.duration_seconds)))) : history_none()};
+}
+
+void MediaFilePanel::showHistory(bool show)
+{
+    if (m_history_shown == show)
+        return;
+    m_history_shown = show;
+    Button* buttons[]{m_button_timelapse, m_button_video, m_button_model};
+    buttons[m_last_type]->SetValue(!show);
+    m_button_history->SetValue(show);
+    if (show)
+        SetSelecting(false);
+    GetSizer()->Show(m_image_grid, !show);
+    GetSizer()->Show(m_history_panel, show);
+    m_time_panel->Show(!show && m_last_type < PrinterFileSystem::F_MODEL);
+    m_time_panel->GetParent()->Layout();
+    auto fs = m_image_grid->GetFileSystem();
+    m_manage_panel->GetSizer()->Show(m_button_management, !show);
+    m_manage_panel->GetSizer()->Show(m_button_select_all, !show);
+    m_button_refresh->Enable(show || (fs && fs->GetStatus() == PrinterFileSystem::ListReady));
+    updateStorageControls();
+    m_manage_panel->Layout();
+    Layout();
+    if (show) {
+        m_history_view_updates = -1;
+        requestHistory();
+    }
+}
+
+void MediaFilePanel::requestHistory()
+{
+    DeviceManager* devices = wxGetApp().getDeviceManager();
+    MachineObject* obj     = devices ? devices->get_selected_machine() : nullptr;
+    if (obj && obj->get_dev_id() == m_machine && m_offers_history)
+        obj->command_get_print_history();
+    updateHistory(obj && obj->get_dev_id() == m_machine ? obj : nullptr);
+}
+
+void MediaFilePanel::updateHistory(MachineObject* obj)
+{
+    using State       = MachineObject::PrintHistoryState;
+    const State state = obj ? obj->print_history_state() : State::None;
+    const int updates = obj ? obj->print_history_updates : -1;
+    if (state == m_history_view_state && updates == m_history_view_updates)
+        return;
+    m_history_view_state   = state;
+    m_history_view_updates = updates;
+
+    m_history_list->DeleteAllItems();
+    wxString status;
+    if (!obj) {
+        status = _L("Please confirm if the printer is connected.");
+    } else if (state == State::Failed) {
+        // TRN %1% is the printer's own reason.
+        status = obj->print_history_failure.empty() ? _L("The printer did not send its print history.")
+                                                    : format_wxstr(_L("The printer did not send its print history: %1%"), obj->print_history_failure);
+    } else if (state != State::Ready) {
+        status = _L("Loading print history...");
+    } else if (obj->print_history.empty()) {
+        status = _L("The printer has no print history.");
+    } else {
+        for (const OPCP::PrintJob& job : obj->print_history) {
+            wxVector<wxVariant> row;
+            for (const wxString& cell : print_history_row(job))
+                row.push_back(wxVariant(cell));
+            m_history_list->AppendItem(row);
+        }
+        if (obj->print_history_truncated)
+            status = _L("The printer left its oldest prints out of this list.");
+    }
+    m_history_status->SetLabel(status);
+    m_history_panel->GetSizer()->Show(m_history_status, !status.empty());
+    m_history_panel->GetSizer()->Show(m_history_list, state == State::Ready && obj && !obj->print_history.empty());
+    m_history_panel->Layout();
+}
+
+void MediaFilePanel::updateStorageControls()
+{
+    auto       fs     = m_image_grid ? m_image_grid->GetFileSystem() : nullptr;
+    const bool models = m_opcp && !m_history_shown && fs && fs->GetFileType() == PrinterFileSystem::F_MODEL;
+
+    bool relayout = false;
+    if (wxSizerItem* item = m_type_panel->GetSizer()->GetItem(m_button_history); item && item->IsShown() != (m_opcp && m_offers_history)) {
+        m_type_panel->GetSizer()->Show(m_button_history, m_opcp && m_offers_history);
+        m_type_panel->Layout();
+        relayout = true;
+    }
+    if (m_folder_panel->IsShown() != models) {
+        m_folder_panel->Show(models);
+        m_time_panel->GetParent()->Layout();
+    }
+    if (models) {
+        const wxString folder = from_u8("/" + fs->GetDirectory());
+        if (m_folder_label->GetLabel() != folder)
+            m_folder_label->SetLabel(folder);
+        m_button_up->Enable(!fs->GetDirectory().empty());
+        m_folder_panel->Layout();
+    }
+    const bool new_folder = models && m_offers_mkdir && !m_image_grid->IsSelecting();
+    if (m_button_new_folder->IsShown() != new_folder) {
+        m_manage_panel->GetSizer()->Show(m_button_new_folder, new_folder);
+        m_manage_panel->Layout();
+    }
+    m_image_grid->ShowStorageActions(m_opcp && m_offers_move, m_opcp && m_offers_rmdir);
+    if (relayout)
+        Layout();
+}
+
+void MediaFilePanel::createFolder()
+{
+    auto fs = m_image_grid->GetFileSystem();
+    if (!fs)
+        return;
+    PrinterPathDialog dlg(this, _L("New folder"), _L("Name of the new folder:"), wxEmptyString);
+    if (dlg.ShowModal() != wxID_OK || dlg.value().empty())
+        return;
+    const std::string path = PrinterFileSystem::JoinPath(fs->GetDirectory(), dlg.value());
+    changeStorage("files.mkdir", [this, path](IPrinterAgent& agent, PrinterFileChangeFn done) {
+        return agent.make_printer_directory(m_machine, path, std::move(done));
+    });
+}
+
+void MediaFilePanel::deleteFolder(size_t index)
+{
+    auto fs = m_image_grid->GetFileSystem();
+    if (!fs || index >= fs->GetCount() || !fs->GetFile(index).is_dir)
+        return;
+    const std::string path = fs->GetFile(index).path;
+    // TRN %1% is the name of a folder in the printer's storage.
+    MessageDialog dlg(this, format_wxstr(_L("Do you want to delete the folder '%1%' from the printer? Only an empty folder can be deleted."),
+                                         fs->GetFile(index).name),
+                      _L("Delete folder"), wxYES_NO | wxICON_WARNING);
+    if (dlg.ShowModal() != wxID_YES)
+        return;
+    changeStorage("files.rmdir", [this, path](IPrinterAgent& agent, PrinterFileChangeFn done) {
+        return agent.remove_printer_directory(m_machine, path, std::move(done));
+    });
+}
+
+void MediaFilePanel::moveFile(size_t index)
+{
+    auto fs = m_image_grid->GetFileSystem();
+    if (!fs || index >= fs->GetCount() || fs->GetFile(index).is_dir)
+        return;
+    const std::string path = fs->GetFile(index).path;
+    PrinterPathDialog dlg(this, _L("Move file"), _L("New path of the file in the printer's storage, its folders separated by '/':"), from_u8(path));
+    if (dlg.ShowModal() != wxID_OK || dlg.value().empty() || dlg.value() == path)
+        return;
+    const std::string to = dlg.value();
+    changeStorage("files.move", [this, path, to](IPrinterAgent& agent, PrinterFileChangeFn done) {
+        return agent.move_printer_file(m_machine, path, to, std::move(done));
+    });
+}
+
+void MediaFilePanel::changeStorage(const std::string& command, const std::function<int(IPrinterAgent&, PrinterFileChangeFn)>& send)
+{
+    NetworkAgent* network = wxGetApp().getAgent();
+    const auto    agent   = network ? network->get_printer_agent() : nullptr;
+    if (!agent)
+        return;
+    // The answer may come on the agent's own thread.
+    send(*agent, [this, token = std::weak_ptr<int>(m_token), command, machine = m_machine](PrinterFileChange change) {
+        wxGetApp().CallAfter([this, token, command, machine, change] {
+            if (!token.expired())
+                storageChanged(command, machine, change);
+        });
+    });
+}
+
+void MediaFilePanel::storageChanged(const std::string& command, const std::string& machine, const PrinterFileChange& change)
+{
+    if (change.answered && change.result == 0) {
+        if (auto fs = m_image_grid->GetFileSystem(); fs && machine == m_machine)
+            fs->ListAllFiles();
+        return;
+    }
+    DeviceManager* devices = wxGetApp().getDeviceManager();
+    MachineObject* obj     = devices ? devices->get_my_machine(machine) : nullptr;
+    if (!obj)
+        return;
+    // A printer without the command loses its control for the session; another refusal tells its reason.
+    if (obj->opcp_note_unsupported(command, change.result, change.reason)) {
+        if (machine == m_machine)
+            UpdateByObj(obj);
+        return;
+    }
+    // A device err_code is presented once by DeviceManager's request-scoped diagnostic,
+    // which carries the result and reason; no-err_code and timeout failures stay here.
+    if (change.err_code != 0)
+        return;
+    obj->notify_command_refused(opcp_refusal_notice(command, change.reason));
 }
 
 MediaFileFrame::MediaFileFrame(wxWindow* parent)

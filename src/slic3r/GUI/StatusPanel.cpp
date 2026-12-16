@@ -17,6 +17,7 @@
 #include "DeviceErrorDialog.hpp"
 
 #include "RecenterDialog.hpp"
+#include "GcodeConsoleDialog.hpp"
 #include "CalibUtils.hpp"
 #include <boost/algorithm/string/replace.hpp>
 #include <cassert>
@@ -85,6 +86,7 @@
 #include <wx/image.h>
 #include <wx/gdicmn.h>
 #include <wx/event.h>
+#include <wx/object.h>
 #include <wx/font.h>
 #include <wx/filedlg.h>
 #include <wx/mstream.h>
@@ -827,6 +829,7 @@ void PrintingTaskPanel::create_panel(wxWindow* parent)
                           std::pair<wxColour, int>(wxColour(255, 255, 255), StateColor::Normal));
 
     m_button_partskip = new Button(progress_lr_panel, wxEmptyString, "print_control_partskip_disable", 0, 16, wxID_ANY); // ORCA match icon size
+    m_button_partskip->SetName("part_skip"); // the button's label is the skipped count, so a tool finds it by name
     m_button_partskip->Enable(false);
     m_button_partskip->Hide();
     m_button_partskip->SetBackgroundColor(white_bg);
@@ -947,10 +950,12 @@ void PrintingTaskPanel::create_panel(wxWindow* parent)
 
     m_printing_stage_value->Bind(wxEVT_LEFT_UP, &PrintingTaskPanel::on_stage_clicked, this);
 
+    // The stage text opens the thermal preconditioning explanation at stage 58, and offers to skip
+    // an OPCP printer's air purification at stage 66.
     m_printing_stage_value->Bind(wxEVT_ENTER_WINDOW, [this](wxMouseEvent &event) {
         auto *dev_manager = wxGetApp().getDeviceManager();
         MachineObject *obj         = dev_manager ? dev_manager->get_selected_machine() : nullptr;
-        if (obj && obj->stage_curr == 58) {
+        if (obj && (obj->stage_curr == 58 || obj->can_skip_air_purification())) {
             m_printing_stage_value->SetCursor(wxCursor(wxCURSOR_HAND));
             m_printing_stage_underline->Show();
         } else {
@@ -964,7 +969,7 @@ void PrintingTaskPanel::create_panel(wxWindow* parent)
     m_printing_stage_value->Bind(wxEVT_LEAVE_WINDOW, [this](wxMouseEvent &event) {
         auto *dev_manager = wxGetApp().getDeviceManager();
         MachineObject *obj = dev_manager ? dev_manager->get_selected_machine() : nullptr;
-        if (obj && obj->stage_curr == 58) {
+        if (obj && (obj->stage_curr == 58 || obj->can_skip_air_purification())) {
             m_printing_stage_value->SetCursor(wxCURSOR_ARROW);
             m_printing_stage_underline->Hide();
         }
@@ -1280,7 +1285,7 @@ void PrintingTaskPanel::enable_partskip_button(MachineObject* obj, bool enable)
         m_button_partskip->Enable(false);
         m_button_partskip->SetLabel("");
         m_button_partskip->SetIcon("print_control_partskip_disable");
-    }else if(obj && obj->is_support_brtc){
+    } else if (obj && (obj->is_support_brtc || obj->is_opcp())) { // an OPCP printer's dialog reads the job through its file API
         m_button_partskip->Enable(true);
         m_button_partskip->SetIcon("print_control_partskip");   
     }
@@ -1362,6 +1367,12 @@ void PrintingTaskPanel::on_stage_clicked(wxMouseEvent &event)
             wxWindow *top    = wxGetTopLevelParent(this);
             ThermalPreconditioningDialog m_thermal_dialog(top ? top : this, obj->get_dev_id() , _L("Calculating..."));
             m_thermal_dialog.ShowModal();
+    } else if (obj && obj->can_skip_air_purification()) {
+        wxWindow     *top = wxGetTopLevelParent(this);
+        MessageDialog dlg(top ? top : this, _L("The printer is purifying the chamber air after the print. Stop the purification now?"),
+                          _L("Purifying the chamber air"), wxICON_QUESTION | wxOK | wxCANCEL);
+        if (dlg.ShowModal() == wxID_OK && obj->can_skip_air_purification())
+            obj->command_purification_disable();
     }
 
     event.Skip();
@@ -1839,8 +1850,22 @@ wxBoxSizer *StatusBasePanel::create_machine_control_page(wxWindow *parent)
     m_options_btn->Hide();
     m_safety_btn->Hide();
 
+    // Acts at once, without asking: a person reaching for it has no time for a question.
+    m_emergency_stop_btn = new Button(m_panel_control_title, _L("Emergency stop"));
+    m_emergency_stop_btn->SetStyle(ButtonStyle::Alert, ButtonType::Window);
+    m_emergency_stop_btn->SetToolTip(_L("Stop the printer immediately. A print stopped this way cannot be resumed."));
+    m_emergency_stop_btn->Hide();
+
+    // TRN A button that opens a window for sending G-code commands to the printer.
+    m_console_btn = new Button(m_panel_control_title, _L("Console"));
+    m_console_btn->SetStyle(ButtonStyle::Confirm, ButtonType::Window);
+    m_console_btn->SetToolTip(_L("Send G-code commands to the printer and read its answers."));
+    m_console_btn->Hide();
+
     bSizer_control_title->Add(m_staticText_control, 1, wxALIGN_CENTER_VERTICAL | wxLEFT, PAGE_TITLE_LEFT_MARGIN);
     bSizer_control_title->Add(0, 0, 1, wxEXPAND, 0);
+    bSizer_control_title->Add(m_emergency_stop_btn, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(10));
+    bSizer_control_title->Add(m_console_btn, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(10));
     bSizer_control_title->Add(m_parts_btn, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(10));
     bSizer_control_title->Add(m_options_btn, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(10));
     bSizer_control_title->Add(m_safety_btn, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(10));
@@ -2100,9 +2125,9 @@ wxBoxSizer *StatusBasePanel::create_misc_control(wxWindow *parent)
 
     line_sizer->Add(m_switch_speed, 1, wxALIGN_CENTER | wxALL, 0);
 
-    auto line = new StaticLine(parent, true);
-    line->SetLineColour(STATIC_BOX_LINE_COL);
-    line_sizer->Add(line, 0, wxEXPAND | wxTOP | wxBOTTOM, 4);
+    m_lamp_separator = new StaticLine(parent, true);
+    m_lamp_separator->SetLineColour(STATIC_BOX_LINE_COL);
+    line_sizer->Add(m_lamp_separator, 0, wxEXPAND | wxTOP | wxBOTTOM, 4);
 
     /* create lamp control */
     m_switch_lamp = new ImageSwitchButton(parent, m_bitmap_lamp_on, m_bitmap_lamp_off);
@@ -2116,7 +2141,7 @@ wxBoxSizer *StatusBasePanel::create_misc_control(wxWindow *parent)
     line_sizer->Add(m_switch_lamp, 1, wxALIGN_CENTER | wxALL, 0);
 
     //sizer->Add(line_sizer, 0, wxEXPAND, FromDIP(5));
-    line = new StaticLine(parent);
+    auto line = new StaticLine(parent);
     line->SetLineColour(STATIC_BOX_LINE_COL);
     sizer->Add(line, 0, wxEXPAND | wxLEFT | wxRIGHT, 12);
 
@@ -2165,7 +2190,7 @@ wxBoxSizer *StatusBasePanel::create_misc_control(wxWindow *parent)
 void StatusBasePanel::reset_temp_misc_control()
 {
     // reset temp string
-    if (wxGetApp().preset_bundle->is_bbl_vendor()) {
+    if (is_bbl_agent_printer(obj)) {
         m_tempCtrl_nozzle->SetIconNormal();
         m_tempCtrl_nozzle->SetLabel(TEMP_BLANK_STR);
         m_tempCtrl_nozzle->GetTextCtrl()->SetValue(TEMP_BLANK_STR);
@@ -2215,6 +2240,13 @@ wxBoxSizer *StatusBasePanel::create_axis_control(wxWindow *parent)
     m_bpButton_xy->SetSize(AXIS_MIN_SIZE);
     sizer->AddStretchSpacer();
     sizer->Add(m_bpButton_xy, 0, wxALIGN_CENTER | wxALL, 0);
+    // Below the wheel whose centre is Home: the axes need homing again once the motors are off.
+    // TRN A button that turns the printer's stepper motors off.
+    m_motors_off_btn = new Button(parent, _L("Motors off"));
+    m_motors_off_btn->SetStyle(ButtonStyle::Regular, ButtonType::Compact);
+    m_motors_off_btn->SetToolTip(_L("Turn the stepper motors off. The axes must be homed again before they move."));
+    m_motors_off_btn->Hide();
+    sizer->Add(m_motors_off_btn, 0, wxALIGN_CENTER | wxTOP, FromDIP(4));
     sizer->AddStretchSpacer();
     return sizer;
 }
@@ -2400,7 +2432,7 @@ wxBoxSizer* StatusBasePanel::create_filament_group(wxWindow* parent)
     m_scale_panel->SetMaxSize(wxSize(FromDIP(586), FromDIP(40)));
     m_scale_panel->SetBackgroundColour(*wxWHITE);
 
-    auto m_title_filament_loading = new Label(m_scale_panel, _L("Filament loading..."));
+    m_title_filament_loading = new Label(m_scale_panel, _L("Filament loading..."));
     m_title_filament_loading->SetBackgroundColour(*wxWHITE);
     m_title_filament_loading->SetForegroundColour(wxColour(0, 137, 123));
     m_title_filament_loading->SetFont(::Label::Body_14);
@@ -2466,7 +2498,16 @@ wxBoxSizer* StatusBasePanel::create_filament_group(wxWindow* parent)
         if (obj) { obj->command_ams_control("abort"); }
     });
 
+    m_fila_change_done = new Button(m_filament_load_box, _L("Done"));
+    m_fila_change_done->SetStyle(ButtonStyle::Confirm, ButtonType::Choice);
+    m_fila_change_done->Hide();
+    m_fila_change_done->Bind(wxEVT_BUTTON, [this](wxCommandEvent &e) {
+        BOOST_LOG_TRIVIAL(info) << "on_ams_done";
+        if (obj) { obj->command_ams_control("done"); }
+    });
+
     wxBoxSizer *fila_change_sizer = new wxBoxSizer(wxHORIZONTAL);
+    fila_change_sizer->Add(m_fila_change_done, 0, wxRIGHT, FromDIP(7));
     fila_change_sizer->Add(m_button_retry, 0, wxRIGHT, FromDIP(7));
     fila_change_sizer->Add(m_fila_change_abort, 0, wxLEFT, FromDIP(7));
 
@@ -2799,7 +2840,7 @@ void StatusPanel::sync_nozzle_temp_controls(size_t count)
 void StatusPanel::wire_controls()
 {
     init_scaled_buttons();
-    const bool is_bbl_vendor = wxGetApp().preset_bundle->is_bbl_vendor();
+    const bool is_bbl_vendor = is_bbl_agent_printer(obj);
     if (!is_bbl_vendor)
         sync_nozzle_temp_controls(obj ? obj->GetExtderSystem()->GetTotalExtderCount() : 0);
     if (is_bbl_vendor)
@@ -2840,7 +2881,7 @@ void StatusPanel::wire_controls()
         } else if (id == m_nozzle_temp_control_id) {
             // MAIN/DEPUTY only exist on a two-extruder device; anything else is the one nozzle.
             const int extruder_count = obj && obj->GetExtderSystem() ? obj->GetExtderSystem()->GetTotalExtderCount() : 0;
-            if (wxGetApp().preset_bundle->is_bbl_vendor() && extruder_count <= 2) {
+            if (is_bbl_agent_printer(obj) && extruder_count <= 2) {
                 if (extruder_count == 2 && e.GetString() == wxString::Format("%d", MAIN_EXTRUDER_ID)) {
                     on_set_nozzle_temp(MAIN_EXTRUDER_ID);
                 } else if (extruder_count == 2 && e.GetString() == wxString::Format("%d", DEPUTY_EXTRUDER_ID)) {
@@ -2881,12 +2922,12 @@ void StatusPanel::wire_controls()
     m_setting_button->Connect(wxEVT_LEFT_DCLICK, wxMouseEventHandler(StatusPanel::on_camera_enter), NULL, this);
     m_tempCtrl_bed->Connect(wxEVT_KILL_FOCUS, wxFocusEventHandler(StatusPanel::on_bed_temp_kill_focus), NULL, this);
     m_tempCtrl_bed->Connect(wxEVT_SET_FOCUS, wxFocusEventHandler(StatusPanel::on_bed_temp_set_focus), NULL, this);
-    if (wxGetApp().preset_bundle->is_bbl_vendor()) {
-        m_tempCtrl_nozzle->Connect(wxEVT_KILL_FOCUS, wxFocusEventHandler(StatusPanel::on_nozzle_temp_kill_focus), NULL, this);
-        m_tempCtrl_nozzle->Connect(wxEVT_SET_FOCUS, wxFocusEventHandler(StatusPanel::on_nozzle_temp_set_focus), NULL, this);
-        m_tempCtrl_nozzle_deputy->Connect(wxEVT_KILL_FOCUS, wxFocusEventHandler(StatusPanel::on_nozzle_temp_kill_focus), NULL, this);
-        m_tempCtrl_nozzle_deputy->Connect(wxEVT_SET_FOCUS, wxFocusEventHandler(StatusPanel::on_nozzle_temp_set_focus), NULL, this);
-    }
+    // Bound whatever the printer; nozzle_focus_counts() decides.
+    m_fixed_nozzle_fields_bbl = wxGetApp().preset_bundle->is_bbl_vendor();
+    m_tempCtrl_nozzle->Connect(wxEVT_KILL_FOCUS, wxFocusEventHandler(StatusPanel::on_nozzle_temp_kill_focus), NULL, this);
+    m_tempCtrl_nozzle->Connect(wxEVT_SET_FOCUS, wxFocusEventHandler(StatusPanel::on_nozzle_temp_set_focus), NULL, this);
+    m_tempCtrl_nozzle_deputy->Connect(wxEVT_KILL_FOCUS, wxFocusEventHandler(StatusPanel::on_nozzle_temp_kill_focus), NULL, this);
+    m_tempCtrl_nozzle_deputy->Connect(wxEVT_SET_FOCUS, wxFocusEventHandler(StatusPanel::on_nozzle_temp_set_focus), NULL, this);
     m_tempCtrl_chamber->Connect(wxEVT_KILL_FOCUS, wxFocusEventHandler(StatusPanel::on_cham_temp_kill_focus), NULL, this);
     m_tempCtrl_chamber->Connect(wxEVT_SET_FOCUS, wxFocusEventHandler(StatusPanel::on_cham_temp_set_focus), NULL, this);
     m_switch_lamp->Connect(wxEVT_COMMAND_BUTTON_CLICKED, wxCommandEventHandler(StatusPanel::on_lamp_switch), NULL, this);
@@ -2929,6 +2970,9 @@ void StatusPanel::wire_controls()
     m_options_btn->Connect(wxEVT_COMMAND_BUTTON_CLICKED, wxCommandEventHandler(StatusPanel::on_show_print_options), NULL, this);
     m_safety_btn->Connect(wxEVT_COMMAND_BUTTON_CLICKED, wxCommandEventHandler(StatusPanel::on_show_safety_options), NULL, this);
     m_parts_btn->Connect(wxEVT_COMMAND_BUTTON_CLICKED, wxCommandEventHandler(StatusPanel::on_show_parts_options), NULL, this);
+    m_emergency_stop_btn->Bind(wxEVT_BUTTON, &StatusPanel::on_emergency_stop, this);
+    m_console_btn->Bind(wxEVT_BUTTON, &StatusPanel::on_show_console, this);
+    m_motors_off_btn->Bind(wxEVT_BUTTON, &StatusPanel::on_motors_off, this);
 }
 
 StatusPanel::~StatusPanel()
@@ -2949,13 +2993,11 @@ StatusPanel::~StatusPanel()
         m_tempCtrl_bed->Disconnect(wxEVT_KILL_FOCUS, wxFocusEventHandler(StatusPanel::on_bed_temp_kill_focus), NULL, this);
         m_tempCtrl_bed->Disconnect(wxEVT_SET_FOCUS, wxFocusEventHandler(StatusPanel::on_bed_temp_set_focus), NULL, this);
 
-        if (wxGetApp().preset_bundle->is_bbl_vendor()) {
-            m_tempCtrl_nozzle->Disconnect(wxEVT_KILL_FOCUS, wxFocusEventHandler(StatusPanel::on_nozzle_temp_kill_focus), NULL, this);
-            m_tempCtrl_nozzle->Disconnect(wxEVT_SET_FOCUS, wxFocusEventHandler(StatusPanel::on_nozzle_temp_set_focus), NULL, this);
+        m_tempCtrl_nozzle->Disconnect(wxEVT_KILL_FOCUS, wxFocusEventHandler(StatusPanel::on_nozzle_temp_kill_focus), NULL, this);
+        m_tempCtrl_nozzle->Disconnect(wxEVT_SET_FOCUS, wxFocusEventHandler(StatusPanel::on_nozzle_temp_set_focus), NULL, this);
 
-            m_tempCtrl_nozzle_deputy->Disconnect(wxEVT_KILL_FOCUS, wxFocusEventHandler(StatusPanel::on_nozzle_temp_kill_focus), NULL, this);
-            m_tempCtrl_nozzle_deputy->Disconnect(wxEVT_SET_FOCUS, wxFocusEventHandler(StatusPanel::on_nozzle_temp_set_focus), NULL, this);
-        }
+        m_tempCtrl_nozzle_deputy->Disconnect(wxEVT_KILL_FOCUS, wxFocusEventHandler(StatusPanel::on_nozzle_temp_kill_focus), NULL, this);
+        m_tempCtrl_nozzle_deputy->Disconnect(wxEVT_SET_FOCUS, wxFocusEventHandler(StatusPanel::on_nozzle_temp_set_focus), NULL, this);
         for (auto& tempCtrl : m_tempCtrl_nozzles) {
             tempCtrl->Disconnect(wxEVT_KILL_FOCUS, wxFocusEventHandler(StatusPanel::on_nozzle_temp_kill_focus), NULL, this);
             tempCtrl->Disconnect(wxEVT_SET_FOCUS, wxFocusEventHandler(StatusPanel::on_nozzle_temp_set_focus), NULL, this);
@@ -3088,12 +3130,12 @@ void StatusPanel::update_partskip_button(MachineObject *obj) {
     if (!obj) return;
 
     auto partskip_button = m_project_task_panel->get_partskip_button();
-    if( obj->is_support_partskip ){
+    if (obj->offers_part_skip()) {
         partskip_button->Show();
     }else{
         partskip_button->Hide();
     }
-    BOOST_LOG_TRIVIAL(info) << "part skip: is_support_partskip: "<< obj->is_support_partskip;
+    BOOST_LOG_TRIVIAL(info) << "part skip: offered: " << obj->offers_part_skip();
 }
 
 void StatusPanel::on_subtask_partskip(wxCommandEvent &event)
@@ -3158,6 +3200,10 @@ void StatusPanel::on_print_error_clean(wxCommandEvent &event)
     ::sprintf(buf, "%08X", static_cast<unsigned>(skip_print_error));
     BOOST_LOG_TRIVIAL(info) << "skip_print_error: " << buf;
     before_error_code = obj->print_error;
+    // This panel only hides the notification; it does not clear the printer's error. Tell an OPCP
+    // printer which fault the user dismissed so it stops reporting it (OPCP 05, system.uiop).
+    if (obj->is_opcp() && obj->print_error_is_fault())
+        obj->command_clean_print_error_uiop(skip_print_error);
 }
 
 void StatusPanel::on_webrequest_state(wxWebRequestEvent &evt)
@@ -3274,8 +3320,10 @@ void StatusPanel::update(MachineObject *obj)
     }
 
     update_temp_ctrl(obj);
+    update_home_state(obj);
     check_extruder_count_mismatch(obj);
     update_misc_ctrl(obj);
+    update_opcp_controls(obj);
 
     update_ams(obj);
     update_cali(obj);
@@ -3362,8 +3410,23 @@ void StatusPanel::update(MachineObject *obj)
 
 void StatusPanel::show_recenter_dialog() {
     RecenterDialog dlg(this);
-    if (dlg.ShowModal() == wxID_OK)
+    if (dlg.ShowModal() == wxID_OK && !is_homing(obj))
         obj->command_go_home();
+}
+
+// An OPCP printer reports a running print.home as home_state "homing"; Home waits for it to end.
+bool StatusPanel::is_homing(const MachineObject* obj)
+{
+    return obj && obj->m_home_state && *obj->m_home_state == "homing";
+}
+
+// Tells the user once when an OPCP printer reports that homing failed.
+void StatusPanel::update_home_state(MachineObject* obj)
+{
+    const std::string state = obj && obj->m_home_state ? *obj->m_home_state : std::string();
+    if (obj && state == "failed" && m_last_home_state == "homing")
+        wxGetApp().push_notification(obj, _L("Homing failed. Check the printer, then home it again."));
+    m_last_home_state = state;
 }
 
 
@@ -3392,9 +3455,10 @@ void StatusPanel::synchronize_error_dialog(MachineObject* selected)
         return;
     }
 
-    // A printer whose error cleared has no status dialog, even while another
-    // monitor page is being shown. A text identity is still an active error.
-    if (selected && !selected->has_print_error()) {
+    // A printer whose error cleared or became no fault, such as an OPCP cancel,
+    // has no status dialog, even while another monitor page is being shown. A raw
+    // text identity is still an active fault.
+    if (selected && !selected->print_error_is_fault()) {
         destroy_error_dialog();
         m_error_dialog_message.clear();
         m_last_print_error = 0;
@@ -3409,7 +3473,7 @@ void StatusPanel::update_error_message()
 
     synchronize_error_dialog(obj);
 
-    if (!obj->has_print_error()) {
+    if (!obj->has_print_error() || !obj->print_error_is_fault()) {
         error_info_reset();
         m_last_print_error = 0;
         m_last_print_error_raw.clear();
@@ -3499,7 +3563,7 @@ void StatusPanel::show_printing_status(bool ctrl_area, bool temp_area)
     }
 
     if (!temp_area) {
-        if (wxGetApp().preset_bundle->is_bbl_vendor() &&
+        if (is_bbl_agent_printer(obj) &&
             (!obj || obj->GetExtderSystem()->GetTotalExtderCount() <= 2)) {
             m_tempCtrl_nozzle->Enable(false);
             m_tempCtrl_nozzle_deputy->Enable(false);
@@ -3518,7 +3582,7 @@ void StatusPanel::show_printing_status(bool ctrl_area, bool temp_area)
         m_switch_cham_fan->Enable(false);*/
         m_switch_fan->Enable(false);
     } else {
-        if (wxGetApp().preset_bundle->is_bbl_vendor() &&
+        if (is_bbl_agent_printer(obj) &&
             (!obj || obj->GetExtderSystem()->GetTotalExtderCount() <= 2)) {
             m_tempCtrl_nozzle->Enable();
             m_tempCtrl_nozzle_deputy->Enable();
@@ -3548,7 +3612,7 @@ void StatusPanel::check_extruder_count_mismatch(MachineObject* obj)
     // printer preset's nozzle_diameter count, while the connected device is authoritative for its
     // own toolhead count. Warn once per change when they disagree, so a misconfigured preset is
     // visible instead of silently producing wrong layout/mapping. (PR #15905 review, S5.)
-    if (wxGetApp().preset_bundle->is_bbl_vendor())
+    if (is_bbl_agent_printer(obj))
         return;
 
     auto* ext_system = obj->GetExtderSystem();
@@ -3578,7 +3642,7 @@ void StatusPanel::update_temp_ctrl(MachineObject *obj)
     if (!obj) return;
 
     const int nozzle_num = obj->GetExtderSystem()->GetTotalExtderCount();
-    const bool legacy_bbl_temps = wxGetApp().preset_bundle->is_bbl_vendor() && nozzle_num <= 2;
+    const bool legacy_bbl_temps = is_bbl_agent_printer(obj) && nozzle_num <= 2;
     if (!legacy_bbl_temps)
         sync_nozzle_temp_controls(nozzle_num);
 
@@ -3784,7 +3848,7 @@ void StatusPanel::update_temp_ctrl(MachineObject *obj)
     }
 
     // support current temp for chamber
-    if (obj->get_printer_series() == PrinterSeries::SERIES_X1)
+    if (obj->shows_chamber_temp())
     {
         m_tempCtrl_chamber->SetCurrTemp(obj->chamber_temp);
     }
@@ -3904,7 +3968,7 @@ void StatusPanel::update_misc_ctrl(MachineObject *obj)
             }
 
             m_nozzle_btn_panel->SetClientData(obj);
-            if ((obj->is_in_printing() && !obj->is_in_printing_pause()) ||
+            if (obj->job_blocks_tool_switch() || !obj->offers_tool_switch() ||
                 obj->ams_status_main == AMS_STATUS_MAIN_FILAMENT_CHANGE ||
                 obj->targ_nozzle_id_from_pc != INVALID_EXTRUDER_ID)
                 m_nozzle_btn_panel->Disable();
@@ -3943,7 +4007,7 @@ void StatusPanel::update_misc_ctrl(MachineObject *obj)
         m_generic_nozzle_selector->SetSelection(selected_nozzle_id);
         m_generic_nozzle_selector->Show(m_nozzle_num > 1);
 
-        if ((obj->is_in_printing() && !obj->is_in_printing_pause()) ||
+        if (obj->job_blocks_tool_switch() || !obj->offers_tool_switch() ||
             obj->ams_status_main == AMS_STATUS_MAIN_FILAMENT_CHANGE ||
             obj->targ_nozzle_id_from_pc != INVALID_EXTRUDER_ID)
             m_generic_nozzle_selector->Disable();
@@ -4013,6 +4077,13 @@ void StatusPanel::update_misc_ctrl(MachineObject *obj)
     //update cham fan
 
     /*other*/
+    // An OPCP printer offers the lamp switch only for a chamber light its lights_report lists.
+    const bool lamp_shown = !obj->is_opcp() || obj->GetLamp()->IsChamberLightListed();
+    if (m_switch_lamp->IsShown() != lamp_shown) {
+        m_switch_lamp->Show(lamp_shown);
+        m_lamp_separator->Show(lamp_shown);
+        m_switch_lamp->GetParent()->Layout();
+    }
     bool light_on = obj->GetLamp()->IsChamberLightOn();
     BOOST_LOG_TRIVIAL(trace) << "light: " << (light_on ? "on" : "off");
     if (m_switch_lamp_timeout > 0)
@@ -4046,14 +4117,21 @@ void StatusPanel::update_ams(MachineObject *obj)
     }
     if (m_filament_setting_dlg) { m_filament_setting_dlg->obj = obj; }
 
-    if (obj && (obj->last_cali_version != obj->cali_version) && (obj->is_lan_mode_printer() || obj->is_security_control_ready())) {
-        obj->last_cali_version = obj->cali_version;
-        PACalibExtruderInfo cali_info;
-        cali_info.nozzle_diameter        = obj->GetExtderSystem()->GetNozzleDiameter(0);
-        cali_info.use_extruder_id        = false;
-        cali_info.use_nozzle_volume_type = false;
-        CalibUtils::emit_get_PA_calib_infos(cali_info);
+    if (obj && (obj->is_lan_mode_printer() || obj->is_security_control_ready()) && obj->take_cali_version_change()) {
+        // An OPCP printer's table holds entries for every nozzle diameter it has, so all of it is read.
+        if (obj->is_opcp()) {
+            obj->command_get_opcp_pa_table();
+        } else {
+            PACalibExtruderInfo cali_info;
+            cali_info.nozzle_diameter        = obj->GetExtderSystem()->GetNozzleDiameter(0);
+            cali_info.use_extruder_id        = false;
+            cali_info.use_nozzle_volume_type = false;
+            CalibUtils::emit_get_PA_calib_infos(cali_info);
+        }
     }
+    // While an OPCP printer's table is read by nozzle diameter, a diameter fitted later is read too.
+    if (obj && obj->is_opcp())
+        obj->command_get_new_opcp_pa_diameters();
 
     bool     is_support_virtual_tray    = obj->ams_support_virtual_tray;
     bool     is_support_filament_backup = obj->is_support_filament_backup;
@@ -4112,7 +4190,7 @@ void StatusPanel::update_ams(MachineObject *obj)
             // variable-lane rendering. Bambu's fixed rendering is untouched.
             if (info.ams_type == AMSModel::AMS_LITE &&
                 info.cans.size() != GENERIC_AMS_SLOT_NUM &&
-                (!wxGetApp().preset_bundle || !wxGetApp().preset_bundle->is_bbl_vendor())) {
+                !is_bbl_agent_printer(obj)) {
                 info.ams_type = AMSModel::GENERIC_AMS;
             }
             ams_info.push_back(info);
@@ -4139,7 +4217,7 @@ void StatusPanel::update_ams(MachineObject *obj)
         if (m_ams_nozzle_switch->GetCount() != static_cast<unsigned int>(nozzle_count)) {
             nozzle_options.reserve(nozzle_count);
             for (int nozzle_id = 0; nozzle_id < nozzle_count; ++nozzle_id)
-                nozzle_options.push_back(wxString::Format(_L("T%d"), nozzle_id + 1));
+                nozzle_options.push_back(MachineObject::tool_display_name(nozzle_id));
             m_ams_nozzle_switch->SetOptions(nozzle_options);
         }
         m_ams_nozzle_switch->SetSelection(m_ams_control->GetActiveNozzleId());
@@ -4185,56 +4263,13 @@ void StatusPanel::update_ams(MachineObject *obj)
 
     //    m_ams_control->SetExtruder(obj->is_filament_at_extruder(), obj->m_extder_data.extders[MAIN_NOZZLE_ID].snow.ams_id, obj->m_extder_data.extders[MAIN_NOZZLE_ID].snow.slot_id);
     //} else {
-    if (wxGetApp().preset_bundle->is_bbl_vendor() && obj->GetExtderSystem()->GetTotalExtderCount() <= 2) {
-        /*right*/
-        if (obj->GetExtderSystem()->GetTotalExtderCount() > 0) {
-            auto ext = obj->GetExtderSystem()->GetExtderById(MAIN_EXTRUDER_ID);
-            if (ext->HasFilamentInExt()) {
-                if (ext->GetSlotNow().ams_id == std::to_string(VIRTUAL_TRAY_MAIN_ID) || ext->GetSlotNow().ams_id == std::to_string(VIRTUAL_TRAY_DEPUTY_ID)) {
-                    m_ams_control->SetAmsStep(ext->GetSlotNow().ams_id, "0", AMSPassRoadType::AMS_ROAD_TYPE_LOAD, AMSPassRoadSTEP::AMS_ROAD_STEP_COMBO_LOAD_STEP3);
-                } else {
-                    m_ams_control->SetAmsStep(ext->GetSlotNow().ams_id, ext->GetSlotNow().slot_id, AMSPassRoadType::AMS_ROAD_TYPE_LOAD, AMSPassRoadSTEP::AMS_ROAD_STEP_COMBO_LOAD_STEP2);
-                }
-            } else {
-                m_ams_control->SetAmsStep(ext->GetSlotNow().ams_id, ext->GetSlotNow().slot_id, AMSPassRoadType::AMS_ROAD_TYPE_UNLOAD, AMSPassRoadSTEP::AMS_ROAD_STEP_NONE);
-            }
-            m_ams_control->SetExtruder(ext->HasFilamentInExt(), MAIN_EXTRUDER_ID, ext->GetSlotNow().ams_id, ext->GetSlotNow().slot_id);
-        }
-
-        /*left*/
-        if (obj->GetExtderSystem()->GetTotalExtderCount() > 1) {
-            auto ext = obj->GetExtderSystem()->GetExtderById(DEPUTY_EXTRUDER_ID);
-            if (ext->HasFilamentInExt()) {
-                if (ext->GetSlotNow().ams_id == std::to_string(VIRTUAL_TRAY_MAIN_ID) || ext->GetSlotNow().ams_id == std::to_string(VIRTUAL_TRAY_DEPUTY_ID)) {
-                    m_ams_control->SetAmsStep(ext->GetSlotNow().ams_id, "0", AMSPassRoadType::AMS_ROAD_TYPE_LOAD, AMSPassRoadSTEP::AMS_ROAD_STEP_COMBO_LOAD_STEP3);
-                } else {
-                    m_ams_control->SetAmsStep(ext->GetSlotNow().ams_id, ext->GetSlotNow().slot_id, AMSPassRoadType::AMS_ROAD_TYPE_LOAD, AMSPassRoadSTEP::AMS_ROAD_STEP_COMBO_LOAD_STEP2);
-                }
-            } else {
-                m_ams_control->SetAmsStep(ext->GetSlotNow().ams_id, ext->GetSlotNow().slot_id, AMSPassRoadType::AMS_ROAD_TYPE_UNLOAD, AMSPassRoadSTEP::AMS_ROAD_STEP_NONE);
-            }
-            m_ams_control->SetExtruder(ext->HasFilamentInExt(), DEPUTY_EXTRUDER_ID, ext->GetSlotNow().ams_id, ext->GetSlotNow().slot_id);
-        }
-    } else {
-        /*all extruders, in id order*/
-        for (const auto& ext : obj->GetExtderSystem()->GetExtruders()) {
-            if (ext.HasFilamentInExt()) {
-                if (ext.GetSlotNow().ams_id == std::to_string(VIRTUAL_TRAY_MAIN_ID) || ext.GetSlotNow().ams_id == std::to_string(VIRTUAL_TRAY_DEPUTY_ID)) {
-                    m_ams_control->SetAmsStep(ext.GetSlotNow().ams_id, "0", AMSPassRoadType::AMS_ROAD_TYPE_LOAD, AMSPassRoadSTEP::AMS_ROAD_STEP_COMBO_LOAD_STEP3);
-                } else {
-                    m_ams_control->SetAmsStep(ext.GetSlotNow().ams_id, ext.GetSlotNow().slot_id, AMSPassRoadType::AMS_ROAD_TYPE_LOAD, AMSPassRoadSTEP::AMS_ROAD_STEP_COMBO_LOAD_STEP2);
-                }
-            } else {
-                m_ams_control->SetAmsStep(ext.GetSlotNow().ams_id, ext.GetSlotNow().slot_id, AMSPassRoadType::AMS_ROAD_TYPE_UNLOAD, AMSPassRoadSTEP::AMS_ROAD_STEP_NONE);
-            }
-            m_ams_control->SetExtruder(ext.HasFilamentInExt(), ext.GetExtId(), ext.GetSlotNow().ams_id, ext.GetSlotNow().slot_id);
-        }
-    }
+    update_tool_roads(obj);
 
     update_filament_loading_panel(obj);
 
 
     const auto& amslist = obj->GetFilaSystem()->GetAmsList();
+    const bool  opcp    = obj->is_opcp();
     for (auto ams_it = amslist.begin(); ams_it != amslist.end(); ams_it++) {
         std::string ams_id = ams_it->first;
         try {
@@ -4242,6 +4277,14 @@ void StatusPanel::update_ams(MachineObject *obj)
             for (auto tray_it = ams_it->second->GetTrays().begin(); tray_it != ams_it->second->GetTrays().end(); tray_it++) {
                 std::string tray_id     = tray_it->first;
                 int         tray_id_int = atoi(tray_id.c_str());
+                if (opcp) {
+                    // OPCP reports each tray's tag read in its own rfid_state.
+                    if (tray_it->second && tray_it->second->rfid_state == "reading")
+                        m_ams_control->PlayRridLoading(ams_id, tray_id);
+                    else
+                        m_ams_control->StopRridLoading(ams_id, tray_id);
+                    continue;
+                }
                 // new protocol
                 if (ams_id_int < 128) {
                     if (ams_it->second->IsAmsLiteMixed()) {
@@ -4276,11 +4319,11 @@ void StatusPanel::update_ams_control_state(std::string ams_id, std::string slot_
 {
     wxString load_error_info, unload_error_info;
 
-    const bool is_bbl_vendor = wxGetApp().preset_bundle != nullptr && wxGetApp().preset_bundle->is_bbl_vendor();
-    // Orca: Bambu keeps the existing preset-count test. Generic printers use the external slots
+    const bool is_bbl_vendor = is_bbl_agent_printer(obj);
+    // Bambu keeps its fixed external pair whatever the preset. Generic printers use the external slots
     // actually present on the device, so a preset/device extruder-count mismatch cannot
     // misclassify a slot (for example 253 on a three-extruder device with a one-extruder preset).
-    const bool is_external_slot = is_bbl_vendor ? devPrinterUtil::IsVirtualSlot(ams_id)
+    const bool is_external_slot = is_bbl_vendor ? (ams_id == VIRTUAL_AMS_MAIN_ID_STR || ams_id == VIRTUAL_AMS_DEPUTY_ID_STR)
                                                 : obj->get_external_virtual_tray(ams_id) != nullptr;
 
     if (obj->is_in_printing() && !obj->can_resume()) {
@@ -4293,7 +4336,7 @@ void StatusPanel::update_ams_control_state(std::string ams_id, std::string slot_
         /*switch now*/
         bool in_switch_filament = false;
 
-        if (obj->is_enable_np) {
+        if (obj->reports_tool_block()) {
             if (obj->GetExtderSystem()->IsBusyLoading()) { in_switch_filament = true; }
         } else if (obj->ams_status_main == AMS_STATUS_MAIN_FILAMENT_CHANGE) {
             in_switch_filament = true;
@@ -4323,6 +4366,9 @@ void StatusPanel::update_ams_control_state(std::string ams_id, std::string slot_
                     load_error_info = _L("Current slot has already been loaded.");
                 }
             }
+            // An empty OPCP slot has nothing to load (OPCP 06, Empty, unknown and unconfigured slots).
+            if (const DevAmsTray* holder = obj->get_external_virtual_tray(ams_id); obj->is_opcp() && holder && holder->is_empty)
+                load_error_info = _L("The selected slot is empty.");
         } else {
             for (auto ext : obj->GetExtderSystem()->GetExtruders()) {
                 // Orca: with a Filament Track Switch installed a slot is not bound to a single extruder, so skip the "already loaded" identity check.
@@ -4346,13 +4392,23 @@ void StatusPanel::update_ams_control_state(std::string ams_id, std::string slot_
                 {
                     load_error_info = _L("Choose an AMS slot then press \"Load\" or \"Unload\" button to automatically load or unload filament.");
                 }
-                else if (!tray_item->is_exists)
+                else if (!tray_item->is_exists || (obj->is_opcp() && tray_item->is_empty))
                 {
                     load_error_info = _L("The selected slot is empty.");
+                }
+                else if (obj->is_opcp() && obj->opcp_load_tool(std::atoi(ams_id.c_str()), std::atoi(slot_id.c_str())) < 0)
+                {
+                    // A printer with more than 15 tools loads tool 0 alone (OPCP 06, Slot identity).
+                    load_error_info = _L("This slot cannot be loaded: it does not feed a tool that the printer can load remotely.");
                 }
             }
         }
     }
+
+    // An OPCP unload empties the tool that holds the selected slot, so a slot no tool holds has nothing
+    // to unload (OPCP 06, print.ams_change_filament).
+    if (unload_error_info.empty() && obj->is_opcp() && obj->opcp_unload_tool(std::atoi(ams_id.c_str()), std::atoi(slot_id.c_str())) < 0)
+        unload_error_info = _L("The selected slot is not loaded in any tool.");
 
     m_ams_control->EnableLoadFilamentBtn(load_error_info.empty(), ams_id, slot_id, load_error_info);
     m_ams_control->EnableUnLoadFilamentBtn(unload_error_info.empty(), ams_id, slot_id,unload_error_info);
@@ -4816,7 +4872,7 @@ void StatusPanel::on_axis_ctrl_xy(wxCommandEvent &event)
     else if (event.GetInt() == 6) { obj->command_axis_control("Y", 1.0, -1.0f, 3000); }
     else if (event.GetInt() == 7) { obj->command_axis_control("X", 1.0, 1.0f, 3000); }
     else if (event.GetInt() == 8) {
-        if (obj) { obj->command_go_home(); }
+        if (obj && !is_homing(obj)) { obj->command_go_home(); }
     }
 }
 
@@ -4825,6 +4881,12 @@ bool StatusPanel::check_axis_z_at_home(MachineObject* obj)
     if (obj) {
         if (!obj->is_axis_at_home("Z")) {
             BOOST_LOG_TRIVIAL(info) << "axis z is not at home";
+            // An OPCP printer refuses to home Z while a job is paused (OPCP 05, print.home), so Home
+            // would not help.
+            if (obj->is_opcp() && obj->is_in_printing_pause()) {
+                MessageDialog(this, _L("Z cannot be homed while the print is paused."), _L("Warning"), wxOK | wxICON_WARNING).ShowModal();
+                return false;
+            }
             show_recenter_dialog();
             return false;
         }
@@ -4833,41 +4895,31 @@ bool StatusPanel::check_axis_z_at_home(MachineObject* obj)
     return false;
 }
 
-void StatusPanel::on_axis_ctrl_z_up_10(wxCommandEvent &event)
+void StatusPanel::axis_ctrl_z(float distance)
 {
-    if (obj) {
-        obj->command_axis_control("Z", 1.0, -10.0f, 900);
-        if (!check_axis_z_at_home(obj))
-            return;
-    }
+    if (!obj)
+        return;
+    // An OPCP printer refuses to jog an axis it has not homed, so Z is checked first, as X and Y
+    // are (OPCP 04, Homed axes). Other printers move Z and then ask to home it.
+    if (obj->is_opcp() && !check_axis_z_at_home(obj))
+        return;
+    // The buttons move the part their label names, and `distance` is the bed's move: up lowers Z. An
+    // OPCP printer takes the sign in G-code coordinates (OPCP 05, print.xyz_ctrl), so where the label
+    // names the head, which rises with Z, the sign turns.
+    if (obj->is_opcp() && !obj->is_core_xy())
+        distance = -distance;
+    obj->command_axis_control("Z", 1.0, distance, 900);
+    if (!obj->is_opcp())
+        check_axis_z_at_home(obj);
 }
 
-void StatusPanel::on_axis_ctrl_z_up_1(wxCommandEvent &event)
-{
-    if (obj) {
-        obj->command_axis_control("Z", 1.0, -1.0f, 900);
-        if (!check_axis_z_at_home(obj))
-            return;
-    }
-}
+void StatusPanel::on_axis_ctrl_z_up_10(wxCommandEvent &event) { axis_ctrl_z(-10.0f); }
 
-void StatusPanel::on_axis_ctrl_z_down_1(wxCommandEvent &event)
-{
-    if (obj) {
-        obj->command_axis_control("Z", 1.0, 1.0f, 900);
-        if (!check_axis_z_at_home(obj))
-            return;
-    }
-}
+void StatusPanel::on_axis_ctrl_z_up_1(wxCommandEvent &event) { axis_ctrl_z(-1.0f); }
 
-void StatusPanel::on_axis_ctrl_z_down_10(wxCommandEvent &event)
-{
-    if (obj) {
-        obj->command_axis_control("Z", 1.0, 10.0f, 900);
-        if (!check_axis_z_at_home(obj))
-            return;
-    }
-}
+void StatusPanel::on_axis_ctrl_z_down_1(wxCommandEvent &event) { axis_ctrl_z(1.0f); }
+
+void StatusPanel::on_axis_ctrl_z_down_10(wxCommandEvent &event) { axis_ctrl_z(10.0f); }
 
 void StatusPanel::axis_ctrl_e_hint(bool up_down)
 {
@@ -4890,7 +4942,7 @@ void StatusPanel::on_axis_ctrl_e_up_10(wxCommandEvent &event)
     if (obj) {
         auto ext = obj->GetExtderSystem()->GetCurrentExtder();
         if (ext && ext->GetCurrentTemp() >= TEMP_THRESHOLD_ALLOW_E_CTRL)
-            if (obj->is_enable_np) {
+            if (obj->reports_tool_block()) {
                 obj->command_extruder_control(ext->GetExtId(), -10.0f);
             } else {
                 obj->command_axis_control("E", 1.0, -10.0f, 900);
@@ -4906,7 +4958,7 @@ void StatusPanel::on_axis_ctrl_e_down_10(wxCommandEvent &event)
     if (obj) {
         auto ext = obj->GetExtderSystem()->GetCurrentExtder();
         if (ext && ext->GetCurrentTemp() >= TEMP_THRESHOLD_ALLOW_E_CTRL)
-            if (obj->is_enable_np) {
+            if (obj->reports_tool_block()) {
                 obj->command_extruder_control(ext->GetExtId(), 10.0f);
             } else {
                 obj->command_axis_control("E", 1.0, 10.0f, 900);
@@ -4952,7 +5004,7 @@ void StatusPanel::on_set_nozzle_temp(int nozzle_id)
         long nozzle_temp;
 
         const int extruder_count = obj->GetExtderSystem()->GetTotalExtderCount();
-        if (wxGetApp().preset_bundle->is_bbl_vendor() && extruder_count <= 2) {
+        if (is_bbl_agent_printer(obj) && extruder_count <= 2) {
             // Orca: the MAIN field is the right-hand one and DEPUTY the left-hand one. On a two-tool
             // printer each field shows the tool at that display position, so send the temperature to
             // the matching device tool id. An unresolved order yields -1 and no command is sent.
@@ -5065,6 +5117,12 @@ void StatusPanel::on_ams_load(SimpleEvent &event)
 
 void StatusPanel::update_load_with_temp()
 {
+    // Bambu's firmware reports a load into an empty tool with sub 0x05 meaning cutting and 0x07
+    // pulling back. An OPCP printer names each step as it is, and sends no hw_switch_state.
+    if (obj->is_opcp()) {
+        m_is_load_with_temp = false;
+        return;
+    }
     if (!obj->is_filament_at_extruder()) {
         m_is_load_with_temp = true;
     }
@@ -5095,7 +5153,7 @@ void StatusPanel::on_ams_load_curr()
             // audited for N > 2 -- this only fixes what's local to StatusPanel.cpp.
             int extruder_count;
             std::vector<std::pair<std::string, std::string>> extruderSlots;
-            if (wxGetApp().preset_bundle->is_bbl_vendor()) {
+            if (is_bbl_agent_printer(obj)) {
                 extruder_count = 2;
                 extruderSlots.assign(2, {"", ""});
                 if (auto ext = obj->GetExtderSystem()->GetExtderById(MAIN_EXTRUDER_ID); ext.has_value())
@@ -5137,8 +5195,20 @@ void StatusPanel::on_ams_load_curr()
 
         update_load_with_temp();
 
+        // An OPCP load names its slot, slot 0 for a spool holder, with the temperature hints OPCP
+        // derives from the slot records (OPCP 06, print.ams_change_filament).
+        if (obj->is_opcp()) {
+            if (curr_ams_id.empty() || curr_can_id.empty())
+                return;
+            const int ams_id  = std::atoi(curr_ams_id.c_str());
+            const int slot_id = obj->is_opcp_spool_holder(ams_id) ? 0 : std::atoi(curr_can_id.c_str());
+            const auto [curr_temp, tar_temp] = obj->opcp_load_temp_hints(ams_id, slot_id);
+            obj->command_ams_change_filament(true, curr_ams_id, std::to_string(slot_id), curr_temp, tar_temp, extruder_id);
+            return;
+        }
+
         //virtual tray
-        const bool is_bbl_vendor = wxGetApp().preset_bundle != nullptr && wxGetApp().preset_bundle->is_bbl_vendor();
+        const bool is_bbl_vendor = is_bbl_agent_printer(obj);
         DevAmsTray* vt_tray = nullptr;
         if (is_bbl_vendor) {
             // Bambu keeps its fixed external pair (main at index 0, deputy at index 1).
@@ -5169,7 +5239,7 @@ void StatusPanel::on_ams_load_curr()
                 ;
             }
 
-            if (is_bbl_vendor && !obj->is_enable_np && !obj->is_enable_ams_np) {
+            if (is_bbl_vendor && !obj->reports_tool_block() && !obj->is_enable_ams_np) {
                 // Legacy Bambu protocol loads the external spool through the fixed deputy id.
                 obj->command_ams_change_filament(true, "254", "0", old_temp, new_temp, extruder_id);
             } else if (!curr_ams_id.empty() && !curr_can_id.empty()) {
@@ -5236,51 +5306,7 @@ void StatusPanel::on_ams_switch(SimpleEvent &event)
         if (m_ams_nozzle_switch && m_ams_nozzle_switch->IsShown())
             m_ams_nozzle_switch->SetSelection(m_ams_control->GetActiveNozzleId());
 
-        if (wxGetApp().preset_bundle->is_bbl_vendor() && obj->GetExtderSystem()->GetTotalExtderCount() <= 2) {
-            /*right*/
-            if (obj->GetExtderSystem()->GetTotalExtderCount() > 0) {
-                auto ext = obj->GetExtderSystem()->GetExtderById(MAIN_EXTRUDER_ID);
-                if (ext->HasFilamentInExt()) {
-                    if (ext->GetSlotNow().ams_id == std::to_string(VIRTUAL_TRAY_MAIN_ID) || ext->GetSlotNow().ams_id == std::to_string(VIRTUAL_TRAY_DEPUTY_ID)) {
-                        m_ams_control->SetAmsStep(ext->GetSlotNow().ams_id, "0", AMSPassRoadType::AMS_ROAD_TYPE_LOAD, AMSPassRoadSTEP::AMS_ROAD_STEP_COMBO_LOAD_STEP3);
-                    } else {
-                        m_ams_control->SetAmsStep(ext->GetSlotNow().ams_id, ext->GetSlotNow().slot_id, AMSPassRoadType::AMS_ROAD_TYPE_LOAD, AMSPassRoadSTEP::AMS_ROAD_STEP_COMBO_LOAD_STEP2);
-                    }
-                } else {
-                    m_ams_control->SetAmsStep(ext->GetSlotNow().ams_id, ext->GetSlotNow().slot_id, AMSPassRoadType::AMS_ROAD_TYPE_UNLOAD, AMSPassRoadSTEP::AMS_ROAD_STEP_NONE);
-                }
-                m_ams_control->SetExtruder(ext->HasFilamentInExt(), MAIN_EXTRUDER_ID, ext->GetSlotNow().ams_id, ext->GetSlotNow().slot_id);
-            }
-
-            /*left*/
-            if (obj->GetExtderSystem()->GetTotalExtderCount() > 1) {
-                auto ext = obj->GetExtderSystem()->GetExtderById(DEPUTY_EXTRUDER_ID);
-                if (ext->HasFilamentInExt()) {
-                    if (ext->GetSlotNow().ams_id == std::to_string(VIRTUAL_TRAY_MAIN_ID) || ext->GetSlotNow().ams_id == std::to_string(VIRTUAL_TRAY_DEPUTY_ID)) {
-                        m_ams_control->SetAmsStep(ext->GetSlotNow().ams_id, "0", AMSPassRoadType::AMS_ROAD_TYPE_LOAD, AMSPassRoadSTEP::AMS_ROAD_STEP_COMBO_LOAD_STEP3);
-                    } else {
-                        m_ams_control->SetAmsStep(ext->GetSlotNow().ams_id, ext->GetSlotNow().slot_id, AMSPassRoadType::AMS_ROAD_TYPE_LOAD, AMSPassRoadSTEP::AMS_ROAD_STEP_COMBO_LOAD_STEP2);
-                    }
-                } else {
-                    m_ams_control->SetAmsStep(ext->GetSlotNow().ams_id, ext->GetSlotNow().slot_id, AMSPassRoadType::AMS_ROAD_TYPE_UNLOAD, AMSPassRoadSTEP::AMS_ROAD_STEP_NONE);
-                }
-                m_ams_control->SetExtruder(ext->HasFilamentInExt(), DEPUTY_EXTRUDER_ID, ext->GetSlotNow().ams_id, ext->GetSlotNow().slot_id);
-            }
-        } else {
-            /*all extruders, in id order*/
-            for (const auto& ext : obj->GetExtderSystem()->GetExtruders()) {
-                if (ext.HasFilamentInExt()) {
-                    if (ext.GetSlotNow().ams_id == std::to_string(VIRTUAL_TRAY_MAIN_ID) || ext.GetSlotNow().ams_id == std::to_string(VIRTUAL_TRAY_DEPUTY_ID)) {
-                        m_ams_control->SetAmsStep(ext.GetSlotNow().ams_id, "0", AMSPassRoadType::AMS_ROAD_TYPE_LOAD, AMSPassRoadSTEP::AMS_ROAD_STEP_COMBO_LOAD_STEP3);
-                    } else {
-                        m_ams_control->SetAmsStep(ext.GetSlotNow().ams_id, ext.GetSlotNow().slot_id, AMSPassRoadType::AMS_ROAD_TYPE_LOAD, AMSPassRoadSTEP::AMS_ROAD_STEP_COMBO_LOAD_STEP2);
-                    }
-                } else {
-                    m_ams_control->SetAmsStep(ext.GetSlotNow().ams_id, ext.GetSlotNow().slot_id, AMSPassRoadType::AMS_ROAD_TYPE_UNLOAD, AMSPassRoadSTEP::AMS_ROAD_STEP_NONE);
-                }
-                m_ams_control->SetExtruder(ext.HasFilamentInExt(), ext.GetExtId(), ext.GetSlotNow().ams_id, ext.GetSlotNow().slot_id);
-            }
-        }
+        update_tool_roads(obj);
     }
 }
 
@@ -5296,6 +5322,9 @@ void StatusPanel::on_ams_unload(SimpleEvent &event)
                     if (ext.GetSlotNow().ams_id == curr_ams_id && ext.GetSlotNow().slot_id == curr_can_id) { obj->command_ams_change_filament(false, curr_ams_id, "255"); }
                 }
             } catch (...) {}
+        } else if (obj->is_opcp()) {
+            // The selected lane picks the tool to unload: the one holding it, else the one it feeds.
+            obj->command_ams_change_filament(false, curr_ams_id, curr_can_id);
         } else {
             obj->command_ams_change_filament(false, curr_ams_id, "255");
         }
@@ -5413,6 +5442,9 @@ void StatusPanel::on_filament_edit(wxCommandEvent &event)
                 for (auto col : tray->cols) { cols.push_back(DevAmsTray::decode_color(col)); }
                 m_filament_setting_dlg->set_ctype(tray->ctype);
                 m_filament_setting_dlg->ams_filament_id = tray->setting_id;
+                // The printer-reported tray_type lets Popup() resolve a generic preset when an
+                // OPCP tray carries no tray_info_idx.
+                m_filament_setting_dlg->m_filament_type = tray->m_fila_type;
 
                 if (m_filament_setting_dlg->ams_filament_id.empty())
                 {
@@ -5481,6 +5513,9 @@ void StatusPanel::on_ext_spool_edit(wxCommandEvent &event)
             n_val                                   = wxString::Format("%.3f", ext_tray->n);
             wxColor color                           = DevAmsTray::decode_color(ext_tray->color);
             m_filament_setting_dlg->ams_filament_id = ext_tray->setting_id;
+            // The printer-reported tray_type lets Popup() resolve a generic preset when an
+            // OPCP tray carries no tray_info_idx.
+            m_filament_setting_dlg->m_filament_type = ext_tray->m_fila_type;
 
             std::vector<wxColour> cols;
             for (auto col : ext_tray->cols) {
@@ -5542,7 +5577,14 @@ void StatusPanel::on_ams_refresh_rfid(wxCommandEvent &event)
         auto has_filament_at_extruder = false;
         auto use_new_command = false;
 
-        if (obj->is_enable_np || obj->is_enable_ams_np) {
+        if (obj->is_opcp()) {
+            // Only a unit that reads tags is asked to, whatever its lanes feed: a printer that cannot
+            // read a lane that feeds a tool refuses with its reason, which the Device tab shows (OPCP
+            // 06, print.ams_get_rfid).
+            if (!obj->opcp_unit_reads_tags(std::atoi(curr_ams_id.c_str())))
+                return;
+            use_new_command = true;
+        } else if (obj->is_enable_np || obj->is_enable_ams_np) {
             use_new_command = true;
             if (it->second->GetExtruderId() < obj->GetExtderSystem()->GetTotalExtderSize()) {
                 has_filament_at_extruder = obj->GetExtderSystem()->HasFilamentInExt(it->second->GetExtruderId());
@@ -5577,7 +5619,8 @@ void StatusPanel::on_ams_refresh_rfid(wxCommandEvent &event)
 
 void StatusPanel::on_ams_selected(wxCommandEvent &event)
 {
-    if (obj) {
+    // OPCP has no command that selects a slot by a flat tray index: a slot is chosen only by a load.
+    if (obj && !obj->is_opcp()) {
         std::string curr_ams_id = m_ams_control->GetCurentAms();
         std::string curr_selected_ams_id = std::to_string(event.GetInt());
 
@@ -5653,16 +5696,34 @@ void StatusPanel::on_bed_temp_set_focus(wxFocusEvent &event)
     bed_temp_input = true;
 }
 
+// The fixed main and deputy fields are Bambu's. With printer agents off they count when the preset was
+// Bambu's at build, as when only then they had handlers. With them on, gaining focus counts for the
+// printer shown, and losing it always counts, so a field never stays marked as being typed in.
+bool StatusPanel::nozzle_focus_counts(const wxFocusEvent& event, bool gaining) const
+{
+    // Every nozzle field shares one id, so the source tells them apart: the field or its text control.
+    const wxObject* source   = event.GetEventObject();
+    auto            is_field = [source](TempInput* field) { return source == field || source == field->GetTextCtrl(); };
+    if (!is_field(m_tempCtrl_nozzle) && !is_field(m_tempCtrl_nozzle_deputy))
+        return true;
+    const DeviceManager* dev = wxGetApp().getDeviceManager();
+    if (!dev || !dev->cross_agent_selection())
+        return m_fixed_nozzle_fields_bbl;
+    return !gaining || is_bbl_agent_printer(obj);
+}
+
 void StatusPanel::on_nozzle_temp_kill_focus(wxFocusEvent &event)
 {
     event.Skip();
-    nozzle_temp_input = false;
+    if (nozzle_focus_counts(event, false))
+        nozzle_temp_input = false;
 }
 
 void StatusPanel::on_nozzle_temp_set_focus(wxFocusEvent &event)
 {
     event.Skip();
-    nozzle_temp_input = true;
+    if (nozzle_focus_counts(event, true))
+        nozzle_temp_input = true;
 }
 
 void StatusPanel::on_switch_speed(wxCommandEvent &event)
@@ -5753,10 +5814,7 @@ void StatusPanel::on_nozzle_fan_switch(wxCommandEvent &event)
     }
 
     if (!obj) { return; }
-    if (obj->GetFan()->GetAirDuctData().modes.empty())
-    {
-        obj->GetFan()->converse_to_duct(true, obj->GetFan()->GetSupportAuxFanData(), obj->GetFan()->GetSupportChamberFan());
-    }
+    obj->GetFan()->PrepareFanControls();
 
     m_fan_control_popup = new FanControlPopupNew(this, obj, obj->GetFan()->GetAirDuctData());
 
@@ -5870,7 +5928,7 @@ void StatusPanel::on_xyz_abs(wxCommandEvent &event)
 
 void StatusPanel::on_nozzle_selected(wxCommandEvent &event)
 {
-    const bool is_bbl_vendor = wxGetApp().preset_bundle->is_bbl_vendor();
+    const bool is_bbl_vendor = is_bbl_agent_printer(obj);
     const bool indexed_selector = event.GetEventType() == wxEVT_CHOICE;
     if (obj) {
         int nozzle_id = event.GetInt();
@@ -5886,8 +5944,14 @@ void StatusPanel::on_nozzle_selected(wxCommandEvent &event)
             return;
         }
 
+        // A printer that takes no tool switch from the Slicer is offered none.
+        if (!obj->offers_tool_switch()) {
+            if (indexed_selector)
+                m_generic_nozzle_selector->SetSelection(current_selection);
+            return;
+        }
         /*Enable switch head while printing is paused STUDIO-9789*/
-        if ((obj->is_in_printing() && !obj->is_in_printing_pause()) ||
+        if (obj->job_blocks_tool_switch() ||
             obj->ams_status_main == AMS_STATUS_MAIN_FILAMENT_CHANGE || nozzle_change_in_progress) {
             MessageDialog dlg(nullptr, _L("The printer is busy with another print job."), _L("Error"), wxICON_WARNING | wxOK);
             dlg.ShowModal();
@@ -5971,6 +6035,47 @@ void StatusPanel::on_show_safety_options(wxCommandEvent& event)
             }
         }
     }
+}
+
+void StatusPanel::on_emergency_stop(wxCommandEvent& /*event*/)
+{
+    if (obj)
+        obj->command_emergency_stop();
+}
+
+void StatusPanel::on_motors_off(wxCommandEvent& /*event*/)
+{
+    if (obj && obj->can_turn_motors_off())
+        obj->command_motors_off();
+}
+
+void StatusPanel::on_show_console(wxCommandEvent& /*event*/)
+{
+    if (!obj)
+        return;
+    if (wxDialog* console = m_console.get()) {
+        if (!console->IsShown())
+            console->Show();
+        console->Raise();
+        return;
+    }
+    auto* console = new GcodeConsoleDialog(wxGetApp().mainframe, *obj);
+    m_console     = console;
+    console->Show();
+}
+
+void StatusPanel::update_opcp_controls(MachineObject* obj)
+{
+    const bool stop    = obj->offers_command("print.emergency_stop");
+    const bool console = obj->offers_command("print.gcode_line");
+    // Show() tells whether it changed anything, and both must run.
+    const bool stop_changed    = m_emergency_stop_btn->Show(stop);
+    const bool console_changed = m_console_btn->Show(console);
+    if (stop_changed || console_changed)
+        m_panel_control_title->Layout();
+    if (m_motors_off_btn->Show(obj->offers_command("print.motors_off")))
+        m_motors_off_btn->GetParent()->Layout();
+    m_motors_off_btn->Enable(obj->can_turn_motors_off());
 }
 
 void StatusPanel::on_show_parts_options(wxCommandEvent &event)
@@ -6075,6 +6180,10 @@ void StatusPanel::set_default()
     m_options_btn->Show();
     m_safety_btn->Show();
     m_parts_btn->Show();
+    m_emergency_stop_btn->Hide();
+    m_console_btn->Hide();
+    if (m_motors_off_btn)
+        m_motors_off_btn->Hide();
 
 
     if (m_panel_control_title) {
@@ -6118,6 +6227,10 @@ void StatusPanel::show_status(int status)
         m_options_btn->Disable();
         m_safety_btn->Disable();
         m_parts_btn->Disable();
+        m_emergency_stop_btn->Disable();
+        m_console_btn->Disable();
+        if (m_motors_off_btn)
+            m_motors_off_btn->Disable();
         m_panel_monitoring_title->Disable();
     } else if ((status & (int) MonitorStatus::MONITOR_NORMAL) != 0) {
         show_printing_status(true, true);
@@ -6125,6 +6238,9 @@ void StatusPanel::show_status(int status)
         m_options_btn->Enable();
         m_safety_btn->Enable();
         m_parts_btn->Enable();
+        // A connected printer takes an emergency stop whatever it is doing; motors off waits for update().
+        m_emergency_stop_btn->Enable();
+        m_console_btn->Enable();
         m_panel_monitoring_title->Enable();
     }
 }
@@ -6223,7 +6339,7 @@ void StatusPanel::msw_rescale()
     m_bpButton_xy->Rescale();
     auto size = TEMP_CTRL_MIN_SIZE_ALIGN_ONE_ICON;
     if (obj && obj->GetExtderSystem()->GetTotalExtderCount() >= 2) size = TEMP_CTRL_MIN_SIZE_ALIGN_TWO_ICON;
-    if (wxGetApp().preset_bundle->is_bbl_vendor()) {
+    if (is_bbl_agent_printer(obj)) {
         m_tempCtrl_nozzle->SetMinSize(size);
         m_tempCtrl_nozzle->Rescale();
         m_tempCtrl_nozzle_deputy->SetMinSize(size);
@@ -6300,6 +6416,12 @@ void StatusPanel::msw_rescale()
     m_parts_btn->SetMinSize(wxSize(-1, FromDIP(26)));
     m_parts_btn->Rescale();
 
+    m_emergency_stop_btn->SetMinSize(wxSize(-1, FromDIP(26)));
+    m_emergency_stop_btn->Rescale();
+    m_console_btn->SetMinSize(wxSize(-1, FromDIP(26)));
+    m_console_btn->Rescale();
+    m_motors_off_btn->Rescale();
+
     rescale_camera_icons();
 
     Layout();
@@ -6320,6 +6442,50 @@ void StatusPanel::update_rack(MachineObject *obj)
     }
 }
 
+void StatusPanel::update_tool_roads(MachineObject* obj)
+{
+    const auto draw = [this, obj](const DevExtder& ext, int ext_id) {
+        DevAmsSlotInfo now = ext.GetSlotNow();
+        // An OPCP tool with nothing loaded reports 65535 whatever its number, slot 0xFF under tool 0's
+        // spool holder (OPCP 06, Active slot). Its road is drawn on its own spool holder, 255 - its id,
+        // so an empty tool never clears the road of a tool that feeds from tool 0's holder.
+        if (obj->is_opcp() && now.slot_id == "255") {
+            now.ams_id = std::to_string(VIRTUAL_TRAY_MAIN_ID - ext.GetExtId());
+            // The box the tool held before, its spre, keeps no road once the tool is empty, unless
+            // another tool still holds one of its slots and draws it.
+            const DevAmsSlotInfo& pre    = ext.GetSlotPre();
+            const int             pre_id = std::atoi(pre.ams_id.c_str());
+            if (pre.slot_id != "255" && !pre.ams_id.empty() && !obj->is_opcp_spool_holder(pre_id) && obj->opcp_unload_tool(pre_id, -1) < 0)
+                m_ams_control->SetAmsStep(pre.ams_id, pre.slot_id, AMSPassRoadType::AMS_ROAD_TYPE_UNLOAD, AMSPassRoadSTEP::AMS_ROAD_STEP_NONE);
+        }
+        if (ext.HasFilamentInExt()) {
+            if (now.ams_id == std::to_string(VIRTUAL_TRAY_MAIN_ID) || now.ams_id == std::to_string(VIRTUAL_TRAY_DEPUTY_ID)) {
+                m_ams_control->SetAmsStep(now.ams_id, "0", AMSPassRoadType::AMS_ROAD_TYPE_LOAD, AMSPassRoadSTEP::AMS_ROAD_STEP_COMBO_LOAD_STEP3);
+            } else {
+                m_ams_control->SetAmsStep(now.ams_id, now.slot_id, AMSPassRoadType::AMS_ROAD_TYPE_LOAD, AMSPassRoadSTEP::AMS_ROAD_STEP_COMBO_LOAD_STEP2);
+            }
+        } else {
+            m_ams_control->SetAmsStep(now.ams_id, now.slot_id, AMSPassRoadType::AMS_ROAD_TYPE_UNLOAD, AMSPassRoadSTEP::AMS_ROAD_STEP_NONE);
+        }
+        m_ams_control->SetExtruder(ext.HasFilamentInExt(), ext_id, now.ams_id, now.slot_id);
+    };
+
+    if (is_bbl_agent_printer(obj) && obj->GetExtderSystem()->GetTotalExtderCount() <= 2) {
+        /*right*/
+        if (obj->GetExtderSystem()->GetTotalExtderCount() > 0)
+            if (const auto ext = obj->GetExtderSystem()->GetExtderById(MAIN_EXTRUDER_ID))
+                draw(*ext, MAIN_EXTRUDER_ID);
+        /*left*/
+        if (obj->GetExtderSystem()->GetTotalExtderCount() > 1)
+            if (const auto ext = obj->GetExtderSystem()->GetExtderById(DEPUTY_EXTRUDER_ID))
+                draw(*ext, DEPUTY_EXTRUDER_ID);
+    } else {
+        /*all extruders, in id order*/
+        for (const auto& ext : obj->GetExtderSystem()->GetExtruders())
+            draw(ext, ext.GetExtId());
+    }
+}
+
 void StatusPanel::update_filament_loading_panel(MachineObject* obj)
 {
     if (!obj) {
@@ -6329,9 +6495,10 @@ void StatusPanel::update_filament_loading_panel(MachineObject* obj)
 
     bool ams_loading_state = false;
     auto ams_status_sub = obj->ams_status_sub;
+    bool opcp_unload = false;
 
     // Skip busy-loading detection during a cold pull.
-    if (obj->is_enable_np && obj->ams_status_main != AMS_STATUS_MAIN_COLD_PULL) {
+    if (obj->reports_tool_block() && obj->ams_status_main != AMS_STATUS_MAIN_COLD_PULL) {
         ams_loading_state = obj->GetExtderSystem()->IsBusyLoading();
     } else if (obj->ams_status_main == AMS_STATUS_MAIN_FILAMENT_CHANGE) {
         ams_loading_state = true;
@@ -6348,8 +6515,23 @@ void StatusPanel::update_filament_loading_panel(MachineObject* obj)
 
         auto loading_ext = obj->GetExtderSystem()->GetLoadingExtder();
         auto tar = loading_ext ? loading_ext->GetSlotTarget() : DevAmsSlotInfo();
-        bool busy_for_vt_loading = (tar.ams_id == std::to_string(VIRTUAL_TRAY_MAIN_ID) || tar.ams_id == std::to_string(VIRTUAL_TRAY_DEPUTY_ID)) && !obj->is_target_slot_unload();
-        if (busy_for_vt_loading) {
+        // An OPCP printer reports both from the loading tool's star: the slot it loads, or during
+        // an unload 65535, read as none by its slot 0xFF; every tool's spool holder is external.
+        // The current tool can be another one, empty, while the loading tool loads its spool holder.
+        const bool is_unload = obj->is_opcp() ? tar.slot_id == "255" : obj->is_target_slot_unload();
+        const bool is_external_target = obj->is_opcp() ? obj->is_opcp_spool_holder(std::atoi(tar.ams_id.c_str())) :
+                                                         tar.ams_id == std::to_string(VIRTUAL_TRAY_MAIN_ID) ||
+                                                             tar.ams_id == std::to_string(VIRTUAL_TRAY_DEPUTY_ID);
+        bool busy_for_vt_loading = is_external_target && !is_unload;
+        if (obj->is_opcp()) {
+            // An OPCP printer names each step by its own code, whatever the change (OPCP 04,
+            // Filament change progress).
+            opcp_unload = is_unload;
+            const FilamentStepType type = is_unload            ? FilamentStepType::STEP_TYPE_UNLOAD :
+                                          busy_for_vt_loading ? FilamentStepType::STEP_TYPE_VT_LOAD :
+                                                                FilamentStepType::STEP_TYPE_LOAD;
+            ams_loading_state = m_filament_step->SetOpcpStep(ams_status_sub, type);
+        } else if (busy_for_vt_loading) {
             // wait to heat hotend
             if (ams_status_sub == 0x02) {
                 m_filament_step->SetFilamentStep(FilamentStep::STEP_HEAT_NOZZLE, FilamentStepType::STEP_TYPE_VT_LOAD);
@@ -6366,25 +6548,25 @@ void StatusPanel::update_filament_loading_panel(MachineObject* obj)
         } else {
             // wait to heat hotend
             if (ams_status_sub == 0x02) {
-                if (!obj->is_target_slot_unload()) {
+                if (!is_unload) {
                     m_filament_step->SetFilamentStep(FilamentStep::STEP_HEAT_NOZZLE, FilamentStepType::STEP_TYPE_LOAD);
                 } else {
                     m_filament_step->SetFilamentStep(FilamentStep::STEP_HEAT_NOZZLE, FilamentStepType::STEP_TYPE_UNLOAD);
                 }
             } else if (ams_status_sub == 0x03) {
-                if (!obj->is_target_slot_unload()) {
+                if (!is_unload) {
                     m_filament_step->SetFilamentStep(FilamentStep::STEP_CUT_FILAMENT, FilamentStepType::STEP_TYPE_LOAD);
                 } else {
                     m_filament_step->SetFilamentStep(FilamentStep::STEP_CUT_FILAMENT, FilamentStepType::STEP_TYPE_UNLOAD);
                 }
             } else if (ams_status_sub == 0x04) {
-                if (!obj->is_target_slot_unload()) {
+                if (!is_unload) {
                     m_filament_step->SetFilamentStep(FilamentStep::STEP_PULL_CURR_FILAMENT, FilamentStepType::STEP_TYPE_LOAD);
                 } else {
                     m_filament_step->SetFilamentStep(FilamentStep::STEP_PULL_CURR_FILAMENT, FilamentStepType::STEP_TYPE_UNLOAD);
                 }
             } else if (ams_status_sub == 0x05) {
-                if (!obj->is_target_slot_unload()) {
+                if (!is_unload) {
                     if (m_is_load_with_temp) {
                         m_filament_step->SetFilamentStep(FilamentStep::STEP_CUT_FILAMENT, FilamentStepType::STEP_TYPE_LOAD);
                     } else {
@@ -6395,13 +6577,13 @@ void StatusPanel::update_filament_loading_panel(MachineObject* obj)
                     m_filament_step->SetFilamentStep(FilamentStep::STEP_PUSH_NEW_FILAMENT, FilamentStepType::STEP_TYPE_UNLOAD);
                 }
             } else if (ams_status_sub == 0x06) {
-                if (!obj->is_target_slot_unload()) {
+                if (!is_unload) {
                     m_filament_step->SetFilamentStep(FilamentStep::STEP_PUSH_NEW_FILAMENT, FilamentStepType::STEP_TYPE_LOAD);
                 } else {
                     m_filament_step->SetFilamentStep(FilamentStep::STEP_PUSH_NEW_FILAMENT, FilamentStepType::STEP_TYPE_UNLOAD);
                 }
             } else if (ams_status_sub == 0x07) {
-                if (!obj->is_target_slot_unload()) {
+                if (!is_unload) {
                     if (m_is_load_with_temp) {
                         m_filament_step->SetFilamentStep(FilamentStep::STEP_PULL_CURR_FILAMENT, FilamentStepType::STEP_TYPE_LOAD);
                     } else {
@@ -6411,7 +6593,7 @@ void StatusPanel::update_filament_loading_panel(MachineObject* obj)
                     m_filament_step->SetFilamentStep(FilamentStep::STEP_PURGE_OLD_FILAMENT, FilamentStepType::STEP_TYPE_UNLOAD);
                 }
             } else if (ams_status_sub == 0x08) {
-                if (!obj->is_target_slot_unload()) {
+                if (!is_unload) {
                     m_filament_step->SetFilamentStep(FilamentStep::STEP_CHECK_POSITION, FilamentStepType::STEP_TYPE_LOAD);
                 } else {
                     m_filament_step->SetFilamentStep(FilamentStep::STEP_CHECK_POSITION, FilamentStepType::STEP_TYPE_UNLOAD);
@@ -6419,7 +6601,7 @@ void StatusPanel::update_filament_loading_panel(MachineObject* obj)
             } else if (ams_status_sub == 0x09) {
                 //just wait
             } else if (ams_status_sub == 0x0B) {
-                if (!obj->is_target_slot_unload()) {
+                if (!is_unload) {
                     m_filament_step->SetFilamentStep(FilamentStep::STEP_CHECK_POSITION, FilamentStepType::STEP_TYPE_LOAD);
                 } else {
                     m_filament_step->SetFilamentStep(FilamentStep::STEP_CHECK_POSITION, FilamentStepType::STEP_TYPE_UNLOAD);
@@ -6437,9 +6619,25 @@ void StatusPanel::update_filament_loading_panel(MachineObject* obj)
         ams_loading_state = false;
     }
 
-    // Orca: show the Stop button when the printer supports aborting a filament change (flag3 bit-13 or printer config)
-    m_fila_change_abort->Show(ams_loading_state &&
-        (obj->is_support_fila_change_abort || DevPrinterConfigUtil::support_ams_fila_change_abort(obj->printer_type)));
+    // Orca: show the Stop button when the printer supports aborting a filament change (flag3 bit-13 or
+    // printer config). An OPCP printer takes ams_control "abort" with support_fms, and while it waits at
+    // sub 0x06 for the user to see the filament come out, "done" confirms it and Retry's "resume"
+    // pushes it again (OPCP 06, print.ams_control).
+    const bool opcp_change_control = obj->is_opcp() && obj->printer_supports_command("print.ams_control");
+    const bool show_abort          = ams_loading_state && (opcp_change_control || obj->is_support_fila_change_abort ||
+                                                  DevPrinterConfigUtil::support_ams_fila_change_abort(obj->printer_type));
+    const bool show_done           = ams_loading_state && opcp_change_control && ams_status_sub == 0x06;
+    if (m_fila_change_abort->IsShown() != show_abort || m_fila_change_done->IsShown() != show_done) {
+        m_fila_change_abort->Show(show_abort);
+        m_fila_change_done->Show(show_done);
+        m_filament_load_box->Layout();
+    }
+
+    const wxString title = opcp_unload ? _L("Filament unloading...") : _L("Filament loading...");
+    if (m_title_filament_loading->GetLabel() != title) {
+        m_title_filament_loading->SetLabel(title);
+        m_scale_panel->Layout();
+    }
     show_filament_load_group(ams_loading_state);
 }
 

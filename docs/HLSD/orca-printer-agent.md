@@ -16,8 +16,9 @@ model identity, the device layer's send funnel, camera playback) is in
 The agent sits between the device layer (`MachineObject` and `DeviceManager`), which builds every command
 and parses every report in the Bambu-shaped dialect, and the Printer. Most commands pass through
 unchanged, because OPCP keeps the field names the device layer already uses; the agent rewrites a few
-typed commands, refuses the ones a Printer has not advertised, and adds to inbound reports what the
-device layer expects in another place ([Printer agents](printer-agent.md#message-and-command-flow)).
+typed commands, refuses the ones a Printer has not advertised, drops the inbound messages OPCP gives no
+place, and adds to inbound reports what the device layer expects in another place
+([Printer agents](printer-agent.md#message-and-command-flow)).
 
 ## Components
 
@@ -28,7 +29,7 @@ device layer expects in another place ([Printer agents](printer-agent.md#message
                  builds commands, parses reports, runs the liveness timers
                                    |
                             OrcaPrinterAgent
-       discovery | LAN session | send path | capability cache | uploads | files.*
+       discovery | LAN session | send path | capability cache | storage
                  |                     |                             |
          OrcaMqttConnection     OrcaCloudServiceAgent       OrcaCloudSignalingChannel
          (LAN, one per printer)  sign-in, printer list,      WebRTC signaling for the
@@ -56,36 +57,34 @@ agent's own search.
 ### The SSDP round
 
 Each round opens a new UDP socket on an ephemeral port, sends one M-SEARCH for
-`urn:schemas-upnp-org:device:Basic:1` with `MX: 2` to `239.255.255.250:1900` through the system's
+`urn:orcaslicer-org:device:orcasonar` with `MX: 2` to `239.255.255.250:1900` through the system's
 default multicast interface, and reads answers on that socket for 3 s
-([SSDP search](../OPCP/opcp/01-discovery.md#ssdp-search)). It never listens on port 1900, so it sees no
-`NOTIFY`. A round that accepted a printer is followed by the next one 5 s later. Idle rounds back off: 5,
-10, 20 and 40 s, then 60 s until a round accepts a printer again, so a network with no Printer sees a
-search about once a minute rather than every 8 s.
+([SSDP search](../OPCP/opcp/01-discovery.md#ssdp-search)). A round that accepted a printer is followed
+by the next one 5 s later. Idle rounds back off: 5, 10, 20 and 40 s, then 60 s until a round accepts a
+printer again, so a network with no Printer sees a search about once a minute rather than every 8 s.
 
-A response is accepted when:
+Between rounds the agent also listens on port 1900, joined to `239.255.255.250`, for `ssdp:alive`
+announcements, which still arrive on a network that drops this computer's outbound search. OPCP does not
+ask a Slicer to listen for them; an announcement is read like an answer, and the same printer is
+reported from announcements at most once a minute. When another program holds port 1900, the agent only
+searches.
 
-- its `USN` starts with `uuid:` and contains `::urn:schemas-upnp-org:device:basic:1`, compared without
-  case;
-- it has a `LOCATION`, whose port must be numeric (8280 when the URL has none);
-- its `SERVER` header is absent, empty, or contains `orcasonar` in any case
-  ([L-SLICER-06](#l-slicer-06)).
+An answer or announcement is accepted when:
+
+- its `USN` is `uuid:<device_id>::urn:orcaslicer-org:device:orcasonar`, with `uuid:` and the type
+  compared without case and the id trimmed and not empty. The type matters because nothing else is
+  fetched: an announcement, or a UPnP device that answers every search, carries its own type;
+- it has a `LOCATION` with `://`, whose port must be numeric (8280 when the URL has none).
 
 Headers are matched by name without case, on LF or CRLF lines, with values trimmed; the first occurrence
-wins, an empty value counts as absent, and the status line is not checked.
+wins, an empty value counts as absent, and the status line is not checked. Only the first 4096 bytes of a
+datagram are read, and a printer is recorded at most once per round.
 
-For each accepted response the agent fetches the device description at the datagram's source address,
-the `LOCATION` port and the `LOCATION` path, keeping the `LOCATION` scheme
-([Device description](../OPCP/opcp/01-discovery.md#device-description-slicer--printer-http)). The host
-in `LOCATION` is ignored because it is often an mDNS name the HTTP client cannot resolve. The fetch has a
-4 s connect and 6 s total timeout, follows redirects, does not verify an `https://` certificate, ignores
-`Content-Type`, and needs status 200. It runs inside the round, one response after another, so a slow
-description delays the others, and responses still queued when the 3 s end are lost with the socket.
-Only the first 4096 bytes of a datagram are read. A printer is recorded at most once per round.
-
-The identity comes from the description alone: `UDN` with its `uuid:` prefix removed, `friendlyName`
-and `modelNumber`, or the un-prefixed elements `device_id`, `device_name` and `model_id` when those are
-missing. Values are trimmed; an empty device id rejects the printer.
+The answer is the whole identity ([Search response](../OPCP/opcp/01-discovery.md#search-response-printer--slicer)):
+the device id from the `USN`, the name from `DEVICE-NAME.ORCASLICER.ORG` and the model from
+`MODEL-ID.ORCASLICER.ORG`. The agent sends the printer no request before it connects. The host in
+`LOCATION` is ignored, because it is often an mDNS name the HTTP client cannot resolve; the printer is
+reached at the datagram's source address.
 
 ### The record the agent reports
 
@@ -95,8 +94,8 @@ The agent reports each printer as the framework's discovery record
 | Field | Value |
 | --- | --- |
 | `dev_id`, `connection_name` | The device id |
-| `dev_name` | The friendly name, or `orcasonar` when the printer gives none |
-| `dev_type` | The model id, or `orcasonar` when the printer gives none |
+| `dev_name` | `DEVICE-NAME.ORCASLICER.ORG`, or `orcasonar` when the printer gives none |
+| `dev_type` | `MODEL-ID.ORCASLICER.ORG`, or `orcasonar` when the printer gives none |
 | `dev_ip` | `<datagram source address>:<LOCATION port>` |
 | `dev_signal`, `connect_type`, `bind_state`, `sec_link`, `ssdp_version` | `"0"`, `lan`, `free`, `secure`, `v1` |
 
@@ -115,10 +114,13 @@ scheme was typed, on the typed port or 8280, with the same 4 s and 6 s timeouts,
 ([Manual add by IP address](../OPCP/opcp/01-discovery.md#manual-add-by-ip-address)). An empty device id
 fails with "Failed to connect to printer.". Name and model fall back to `orcasonar` as above.
 
-The dialog stores the address as typed, so an `https://` address selects TLS for the session
-([L-SLICER-08](#l-slicer-08)), and writes the address, its port and the CA file into the edited printer
-preset's print-host settings. An empty access code is stored as "no code", and the session then connects
-without a password. On macOS the dialog skips the probe ([L-SLICER-07](#l-slicer-07)).
+The dialog stores the address as typed and writes the address, its port and the CA file into the edited
+printer preset's print-host settings; an `https://` address still gets a plain session ([TLS](#tls)). An
+empty access code is stored as "no code", and the session then connects without a password. When the
+connection the dialog starts fails, as when the Printer refuses the access code, the dialog waits until the
+user has answered the failure's own message and then returns to its form with "Connection failed, please
+double check IP and Access Code", so the address or the code can be corrected; its connectivity upload
+refused with `401` reads the same way. The dialog sizes itself to the messages and fields it shows.
 
 ## The LAN session
 
@@ -129,12 +131,12 @@ closes the previous one. The session URL is built from the stored address:
 
 | Part | Value |
 | --- | --- |
-| Scheme | `wss://` when the stored address begins with `https`, otherwise `ws://` |
+| Scheme | `ws://`, whatever scheme the stored address was typed with ([TLS](#tls)) |
 | Host | The stored address's host |
 | Port | The stored address's port; without one, the printer preset's print-host port; without that, 8280 ([L-SLICER-01](#l-slicer-01)) |
 | Path | `/mqtt` |
 
-The WebSocket upgrade carries `User-Agent: OrcaSlicer` and `Sec-WebSocket-Protocol: mqtt`, and no
+The WebSocket upgrade carries `User-Agent: OrcaSlicer/<version>` and `Sec-WebSocket-Protocol: mqtt`, and no
 `Origin` or `Authorization`. A `101` that does not echo `mqtt` fails the attempt. The CONNECT is MQTT
 3.1.1 with a clean session, no Will, keep-alive 60 s, user name `orcasonar`, and the access code as the
 password, or no password when none is stored
@@ -171,6 +173,12 @@ When the agent reports the LAN connection up, the device layer adds a forced `pu
 requests within milliseconds of the SUBACK, some of them repeats, on every session. The agent never sends
 `pushing.start` at connect and never `system.get_access_code`.
 
+Each LAN session that comes up also starts the device layer's status afresh for an OPCP Printer: the merged
+status document loses its base, so the session's first diff asks for a full snapshot instead of merging into
+what the last session left ([Full snapshots and diffs](../OPCP/opcp/04-status-reporting.md#full-snapshots-and-diffs)),
+and every command the Printer answered "unsupported command" is offered again, since the new session may be
+another firmware's ([Replies and refusals](#replies-and-refusals)).
+
 ### Timers and retries
 
 | Timer | Value | Applies |
@@ -181,27 +189,34 @@ requests within milliseconds of the SUBACK, some of them repeats, on every sessi
 | CONNACK `4` or `5` | Retries stop | Any attempt |
 | PINGREQ | Every 30 s from the CONNACK, whatever other traffic flows | Always |
 | PINGRESP deadline | 30 s after an unanswered PINGREQ; the session is then closed and counts as lost | Always |
-| Shown as disconnected | No message for 30 s; the session is kept and the next message restores it | Selected printer |
-| `pushing.start` silence probe | After 20 s without a message, at most once per 15 s, until `support_mqtt_alive` is `true` | Selected printer, signed in; published on the LAN only |
+| Shown as disconnected | No message for 30 s; the session is kept and the next message restores it. At once for an OPCP Printer that has sent a full snapshot, when its LAN session drops or it publishes `event.client.disconnected` | Selected printer |
 | `pushing.pushall` until the first status | On every 5 s tick while no full snapshot has arrived | Selected printer, signed in |
+| `pushing.pushall` for a diff without a base | On that diff, within the gap below | Always |
 | `pushing.pushall` keep-alive | Every 5 min | Selected printer, signed in |
 | Gap between non-forced `pushing.pushall` | At least 3 s | Always |
-| `files.*` reply | 10 s, then the request fails; no retry | Always |
+| Manifest re-request | On the first report 10 s after the last request, until a usable reply; a failed reply waits out the same 10 s. Once for each unit or tool status names that the manifest does not describe ([Gating and lifetime](#gating-and-lifetime)) | Always |
 | `info.get_version` re-request | 2 s after a reply with incomplete modules, up to 11 times per fresh request | Always |
 
+The device layer sends no `pushing.start` silence probe to an OPCP Printer, which publishes at least every
+10 s ([Keep-alive and liveness](../OPCP/opcp/02-lan-connection.md#keep-alive-and-liveness)), so the 30 s
+rule above is all it uses to tell a Printer is gone. Other printers are still probed until they report
+`support_mqtt_alive`.
+
 Apart from the PINGRESP deadline, the session notices a dead link only through a socket event; it sets no
-read timeout after the CONNACK. The probes and keep-alive requests run on the device layer's 5 s refresh
+read timeout after the CONNACK. The keep-alive requests run on the device layer's 5 s refresh
 tick and only while the user is signed in to the printer's cloud provider; a Slicer whose user is not
 signed in sends nothing after the connect sequence but PINGREQs, and only the Printer's own messages keep
-it shown as connected. Every inbound message counts as a sign of life except a reply the agent keeps to
-itself (a `files.*` reply, below), and `event.client.disconnected` shows the printer offline at once
-([Keep-alive and liveness](../OPCP/opcp/02-lan-connection.md#keep-alive-and-liveness)).
+it shown as connected. Every inbound message counts as a sign of life. A Printer that has sent a full
+snapshot reads offline at once, without waiting out the 30 s, when it publishes `event.client.disconnected`
+or its LAN session drops: the Device tab, and the *Update* tab's caption, show it offline at once, and its
+next message brings it back ([Keep-alive and liveness](../OPCP/opcp/02-lan-connection.md#keep-alive-and-liveness)).
 
 ### Losing and ending a session
 
 A refusal with return code `4` or `5` ends the transport, on the first attempt or any later one. The
 device page deselects the printer and tells the user: "Incorrect password" for `5`, which also clears the
-stored access code, and a generic connect failure with the code for `4`
+stored access code, so the printer shows locked and the next connection asks for the code again, and a
+generic connect failure with the code for `4`
 ([CONNACK](../OPCP/opcp/02-lan-connection.md#connack)).
 
 Any other failure is retried. While the first attempt fails the printer stays in its connecting state.
@@ -215,12 +230,9 @@ WebSocket close frame. The UNSUBSCRIBE often does not arrive.
 
 ### TLS
 
-With a `wss://` session the agent sends the host as SNI, verifies the chain and the host name (an IP
-address SAN when the host is an IP literal), and trusts the CA file of the printer preset when one is set,
-otherwise the system store; the platform root store is added in both cases. A self-signed certificate
-works only through the CA file. The native upload and the thumbnail fetch use `https://` with the same
-trust when the session is TLS. How few configurations reach this path is in
-[L-SLICER-08](#l-slicer-08); OPCP defines no LAN TLS ([TLS](../OPCP/opcp/02-lan-connection.md#tls)).
+OPCP defines no LAN TLS ([TLS](../OPCP/opcp/02-lan-connection.md#tls)), so the LAN session is always
+`ws://` and the uploads and downloads always `http://`, also for an address typed as `https://` and when
+the device layer asks for TLS. A printer preset's CA file is not used.
 
 ## Sending commands
 
@@ -229,14 +241,14 @@ trust when the session is TLS. How few configurations reach this path is in
 Every request, the device layer's and the agent's own, goes through one route. It names the request by
 its namespace and `command`, refuses a command the Printer has not enabled
 ([Gating](#gating-and-lifetime)) with `ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED`, which the device layer shows
-as a "not supported" dialog, removes `setting_id` from `print.ams_filament_setting`, and publishes at
-QoS 0 on `device/<device id>/request`. A LAN request is refused when the live LAN session belongs to
+as a "not supported" dialog, and publishes at QoS 0 on `device/<device id>/request`. `setting_id` stays
+on `print.ams_filament_setting`. A LAN request is refused when the live LAN session belongs to
 another printer, so a command can never reach the wrong Printer; a Cloud request goes out on the
 account's relay session.
 
 `sequence_id`s come from the process-wide counter in the 20000–29999 band that starts at a random point
 and wraps ([Message and command flow](printer-agent.md#message-and-command-flow)). The agent's
-`print.gcode_file` and `files.*` requests draw from the same counter; only the three connect requests
+print starts and manifest requests draw from the same counter; only the three connect requests
 keep fixed ids. The agent does not wait for replies to ordinary commands and retries none of them; it
 follows their effect in the status reports
 ([Ordering and timeouts](../OPCP/opcp/03-message-envelope.md#ordering-and-timeouts)).
@@ -245,16 +257,19 @@ follows their effect in the status reports
 
 | Method | What the Printer receives |
 | --- | --- |
-| `command_go_home()` | `print.back_to_center` when the status's `fun` bit 32 is set, which an OPCP Printer does not report; otherwise `print.gcode_line` `G28`, or `G28 X` while a job runs |
-| `command_set_bed()` | `print.set_bed_temp` when the manifest lists it or before any manifest arrived; otherwise `print.gcode_line` `M140 S<t>` ([Command gating](../OPCP/opcp/04-status-reporting.md#command-gating)). The `fun` bit the device layer passes is ignored |
-| `command_axis_control()` | `print.xyz_ctrl` with `axis`, `dir` and a positive `distance`, never `mode`. `dir` is the sign of the move, inverted for Y and Z only on the bed-slinger models of the built-in printer data |
-| `command_ams_refresh_rfid()` | `print.ams_get_rfid` with the flat index `4 × ams_id + slot_id`; a negative slot is refused locally |
-| `command_ams_select_tray()` | `print.ams_change_filament` with `target` alone; no control of the device page reaches it |
+| `command_go_home()` | `print.home` with `axes` `"xyz"`, or `"xy"` while a job runs, which the device page allows only while it is paused, since a Printer then refuses Z ([`print.home`](../OPCP/opcp/05-commands.md#printhome)) |
+| `command_set_bed()` | `print.set_bed_temp`. The `fun` bit the device layer passes is ignored |
+| `command_set_nozzle()` | `print.set_nozzle_temp` with `extruder_index` 0; the device page calls it only for a Bambu vendor preset with at most two tools, and otherwise sends `print.set_nozzle_temp` for the tool it shows |
+| `command_axis_control()` | `print.xyz_ctrl` for X, Y or Z with `axis`, `dir` and a positive `distance`, never `mode`. `dir` is the sign of the move in G-code coordinates, sent as the device layer gives it ([`print.xyz_ctrl`](../OPCP/opcp/05-commands.md#printxyz_ctrl)); the device page's Z buttons name the part that moves, so it turns their sign for a model the built-in printer data marks as a bed-slinger, whose head rises with Z. Axis `E` is refused locally: the extrude buttons send `print.set_extrusion_length` |
+| `command_ams_refresh_rfid()` | `print.ams_get_rfid` with `ams_id` and `slot_id`; a negative id, or a flat index, is refused locally |
+| `command_ams_select_tray()` | `print.ams_change_filament` with `target` alone; no control of the device page reaches it on an OPCP connection |
 | `command_xyz_abs()`, `command_auto_leveling()` | `print.gcode_line` `G90` and `G29`; no control calls them |
 | `command_ams_calibrate()`, `command_start_camera()` | Refused locally, never sent |
 
-`command_set_nozzle()` keeps the framework default, `print.gcode_line` `M104 S<t>`; the device page calls
-it only for a Bambu vendor preset with at most two tools, and otherwise sends `print.set_nozzle_temp`.
+The device layer tells an OPCP connection by its agent (`MachineObject::is_opcp()`, the Orca agent's
+id), not by the form of the reports, and reads it with a parser of its own ([The inbound
+path](#the-inbound-path)), so Bambu's `cfg`, `fun`, `aux` and `stat` markers never switch an OPCP Printer
+to Bambu's paths, and `is_enable_np` keeps meaning a report in Bambu's format.
 
 ### What the agent sends and when
 
@@ -265,119 +280,239 @@ command is in the [command summary](../OPCP/opcp/05-commands.md#summary).
 
 | Command | Sent | When |
 | --- | --- | --- |
-| `pushing.pushall` | Yes | Connect; the device layer's timers above; after more than five diffs it could not apply |
+| `pushing.pushall` | Yes | Connect; the device layer's timers above; a diff it cannot apply for want of a base |
 | `info.get_version` | Yes | Connect; re-requests; a change of `online.version`; `upgrade_state.dis_state` 3; the *Update* tab |
-| `info.get_capabilities` | Yes | Connect only |
-| `pushing.start` | LAN only | The silence probe; the cloud leg swallows it instead of publishing |
+| `info.get_capabilities` | Yes | Connect; again until a usable reply arrives, and when status names a unit or tool the manifest does not describe ([Gating and lifetime](#gating-and-lifetime)) |
+| `info.get_print_history` | Yes | The *Storage* tab's *History* view, with `limit` 50 ([The Storage tab](#the-storage-tab)) |
+| `pushing.start` | No | No silence probe goes to an OPCP Printer ([Timers and retries](#timers-and-retries)) |
 | `print.pause`, `print.resume`, `print.stop` | Yes | Device page: pause while running, resume while paused, stop after a confirmation; `resume` and `stop` with `err` and `param` `"reserve"` from error-dialog buttons |
-| `system.uiop` | Yes | Closing a numeric error dialog. A status dialog sends the error it still shows; a command-error dialog sends the current `print_error`. A raw status error sends no acknowledgement |
-| `print.clean_print_error`, `print.idle_ignore`, `print.ignore`, `print.buzzer_ctrl` | Gated | A button of the error dialog ([The error dialog](#the-error-dialog)) |
-| `print.set_bed_temp` | Gated | As `command_set_bed()` above |
+| `print.emergency_stop`, `print.motors_off` | Yes | The device page's *Emergency stop* and *Motors off* buttons ([The device page's own controls](#the-device-pages-own-controls)) |
+| `system.uiop` | Gated | Dismissing the error dialog — its *OK* button or closing it — or the job-panel error, with the code shown, while status `print_error` is a fault ([The error dialog](#the-error-dialog)) |
+| `print.clean_print_error`, `print.idle_ignore`, `print.ignore`, `print.buzzer_ctrl` | Gated | A button of the error dialog; the first three only while status `print_error` is a fault ([The error dialog](#the-error-dialog)) |
+| `print.set_bed_temp` | Yes | Bed target on the device page |
 | `print.set_nozzle_temp` | Yes | Nozzle target on the device page |
+| `print.home` | Yes | Home on the device page, not while the Printer reports `home_state` `"homing"` ([Homing and print-option state](#homing-and-print-option-state)) |
+| `print.set_fan` | Yes | A fan of the device page's fan panel, for the fans the manifest and the topology offer ([Capability flags](#capability-flags)) |
+| `print.close_air_filt` | Gated | `support_air_purification` `1` or more, while status `stg_cur` is `66`: the stage text, after a confirmation |
+| `print.set_extrusion_length` | Yes | The extrude buttons, for the current tool |
 | `print.set_ctt` | Gated | `support_chamber_temp_edit` |
-| `print.xyz_ctrl` | Yes | Jog; the extruder jog as axis `E` outside the bit-field status form |
-| `print.gcode_line` | Yes | `G28`; `M140` and `M104` as above; fan lines `M106 P<fan> S<value>`, the slider level × 25.5 rounded down, outside the bit-field status form |
+| `print.xyz_ctrl` | Yes | Jog of X, Y or Z |
+| `print.gcode_line` | Yes | The device page's *Console* ([The device page's own controls](#the-device-pages-own-controls)) |
 | `print.print_speed` | Yes | Speed menu |
 | `print.print_option` | Gated | One flag per switch ([Capability flags](#capability-flags)) |
-| `system.ledctrl` | Yes | Lamp button, always offered; one toggle sends `chamber_light` and then `chamber_light2` |
+| `system.ledctrl` | Yes | Lamp switch, shown while status `lights_report` lists `chamber_light`; a toggle sends `chamber_light`, and then `chamber_light2` when `lights_report` lists it ([Temperatures, lights and parts](#temperatures-lights-and-parts)) |
 | `print.calibration` | Yes | Calibration dialog while not printing; each step by its flag, the vibration step always |
-| `print.extrusion_cali_get`, `print.extrusion_cali_del` | Gated | Status `cali_version` ≥ 0: each change of it, and the result history |
-| `print.extrusion_cali_set` | Yes | Editing the result history (`cali_version` ≥ 0), and saving a manual pressure-advance result, offered for every model outside the built-in printer data; with `cali_version` below 0 it carries the legacy fields `tray_id`, `k_value`, `n_coef` and temperatures |
-| `print.refresh_nozzle` | Gated | `support_refresh_nozzle`; an error-dialog button |
-| `upgrade.upgrade_confirm` | Gated | *Update firmware* ([Firmware update](#firmware-update)), or the forced-update prompt |
-| `upgrade.consistency_confirm` | Gated | Status `upgrade_state.consistency_request` |
-| `system.print_cache_set` | Gated | Status `support_save_remote_print_file_to_storage` |
-| `print.gcode_file` | Yes | After a LAN upload; printing a stored file. `filament_mapping` only with the `filament_mapping` feature |
-| `files.list`, `files.metadata`, `files.delete` | Yes | The *Storage* tab, on the LAN or the Cloud session |
-| `files.thumbnails` | Yes | The *Storage* tab on the Cloud session; on the LAN a thumbnail is an HTTP request |
-| `print.ams_*`, `print.auto_stop_ams_dry` | Gated | The manifest's filament gates ([Gating](#gating-and-lifetime)) |
-| `camera.ipcam_record_set` | Gated | Status `ipcam.ipcam_dev` `"1"` or absent, and `sdcard` `true` |
+| `print.extrusion_cali_get` | Gated | Status `cali_version` ≥ 0: each change of it reads the whole table in one request, or one per nozzle diameter from a Printer whose table does not fit a reply ([Calibration](#calibration)) |
+| `print.extrusion_cali_del` | Gated | Status `cali_version` ≥ 0: deleting an entry of the result history |
+| `print.extrusion_cali_set` | Gated | Status `cali_version` ≥ 0: editing the result history, and saving a pressure-advance result from the wizard ([Calibration](#calibration)). Below 0 nothing is sent |
+| `print.extrusion_cali_sel` | Gated | Status `cali_version` ≥ 0: the slot settings' *PA Profile* ([Calibration](#calibration)) |
+| `print.extrusion_cali`, `print.extrusion_cali_get_result` | Gated | The manifest's `support_pa_calibration`: the Flow Dynamics wizard's *Auto-Calibration* ([Calibration](#calibration)) |
+| `print.flowrate_cali`, `print.flowrate_get_result` | Gated | The manifest's `support_flow_ratio_calibration`: the Flow ratio wizard's *Auto-Calibration* |
+| `print.select_extruder` | Gated | `support_tool_select`: the device page's tool selector, not while a job is loaded, paused included |
+| `print.refresh_nozzle` | Gated | `support_refresh_nozzle`: *Refresh* in *Printer Parts*, or an error-dialog button |
+| `upgrade.upgrade_confirm` | Gated | *Update firmware* ([Firmware update](#firmware-update)), its retry after a failed update, or the forced-update prompt |
+| `upgrade.consistency_confirm` | No | OPCP has no firmware consistency repair, and status has no `consistency_request` |
+| `system.print_cache_set` | Gated | `support_save_remote_print_file_to_storage`, from the manifest or status |
+| `system.set_door_stat` | Gated | The manifest's `support_door_check`: the print options' *Open Door Detection*. No status field reports the setting, so the option shows the one this app last sent, off at first, and a refusal puts back the one before |
+| `print.project_file` | Yes | After a LAN upload; printing a plate of a stored project. `filament_mapping` only with `support_filament_mapping` |
+| `print.gcode_file` | Yes | Printing a stored plain G-code |
+| `files.space`, `files.list`, `files.metadata`, `files.delete` | Yes | The print and send path, and the *Storage* tab ([The Storage tab](#the-storage-tab)) |
+| `files.move`, `files.mkdir`, `files.rmdir` | Yes | The *Storage* tab's model view, on a LAN session only, until the Printer answers the command "unsupported command" |
+| `print.ams_*`, `print.auto_stop_ams_dry` | Gated | The manifest's filament flags ([Gating](#gating-and-lifetime)); drying starts only for a unit whose topology entry gives it a dryer, within its range, and a tag read only for a unit whose entry has `rfid` `true` ([Units and slots](#units-and-slots)) |
+| `camera.ipcam_record_set` | Gated | The camera settings' recording switch, shown while status `ipcam.ipcam_dev` is `"1"` or absent and `sdcard` is `true` |
 | `camera.ipcam_resolution_set` | Gated | `support_1080dpi` and more than one `ipcam.resolution_supported` value |
+| `camera.ipcam_cap_pic_set` | Gated | Status `ipcam.cap_pic`: the print options' *Print Status Snapshot* switch, turned on after a confirmation that the pictures go to the cloud |
+| `camera.ipcam_timelapse` | Gated | The camera settings' *Timelapse* switch, shown for an OPCP Printer whose manifest or status offers `support_timelapse` and that reports a camera; a print also says whether it records a timelapse with its own `timelapse` option ([A LAN print](#a-lan-print)) |
+| `camera.ipcam_get_media_info`, `camera.ipcam_delete_oldest_timelapse` | Gated | `support_timelapse`, from the manifest or status: before a print that records a timelapse, from the print dialog while its *Timelapse* option is on, or from the *Storage* tab while status `ipcam.timelapse` is `"enable"`, and the deletion on the user's yes ([A LAN print](#a-lan-print)) |
 | `xcam.xcam_control_set` | Gated | `support_ai_monitoring`, `support_first_layer_inspect`, `support_build_plate_marker_detect`; other detectors only behind status bits an OPCP Printer does not report |
-| `camera.ipcam_timelapse`, `upgrade.start`, `print.project_file`, `system.get_access_code` | No | — |
-| `pushing.hibernate`, `pushing.awake`, `files.move`, `files.mkdir`, `files.rmdir`, `files.upload`, `files.upload_cancel`, `timelapse.wake`, `system.set_update_policy`, `system.set_settings`, `system.get_settings`, `info.get_macros` | No | Cloud-only commands |
-| Commands outside the levels | Other | Only behind status an OPCP Printer does not report ([Commands outside OPCP](#commands-outside-opcp)) |
+| `upgrade.start`, `system.get_access_code` | No | — |
+| `pushing.hibernate`, `pushing.awake`, `system.set_update_policy`, `system.get_settings`, `info.get_macros` | No | Cloud-only commands |
+| `print.skip_objects` | Gated | The manifest's `support_skip_objects`, while a sliced project prints: the job panel's *Skip* ([Skipping objects](#skipping-objects)) |
+| `print.back_to_center` | No | Not in OPCP: Home sends `print.home` |
 
 ### Commands outside OPCP
 
 The device layer is shared with the Bambu agent, so some controls build commands that OPCP does not
-define or keeps outside its levels. A conforming Printer, which reports none of the status that unlocks them,
-meets few of them:
+define or keeps outside its levels ([Commands outside the levels](../OPCP/opcp/05-commands.md#commands-outside-the-levels)).
+An OPCP Printer meets these of them:
 
-- The bit-field status form, a report carrying all of `cfg`, `fun`, `aux` and `stat`, switches the
-  device layer to reading per-tool state from `device.extruder` and to `print.set_fan`,
-  `print.set_extrusion_length`, `print.select_extruder` and bit-field speed and lamp state
-  ([L-SLICER-16](#l-slicer-16)). Its `fun` bits unlock `print.back_to_center` (32),
-  `system.set_door_stat` (12) and `print.skip_objects` (49), and `fun2` bits three more detectors.
-- `print.extrusion_cali`, `print.flowrate_cali` and their result requests are sent only to X1- and
-  O-series model ids; `print.extrusion_cali_sel` only through the Bambu agent.
-- The remaining device-layer commands outside the protocol (`print.set_airduct`, the nozzle-rack
-  commands, `camera.ipcam_get_media_info` and others) reach a Printer unchanged when their control is
-  shown, and a Printer answers an unsupported command with `errno 2147500034` (`0x80004002`)
+- Bambu's bit-field status form, a report carrying all of `cfg`, `fun`, `aux` and `stat`, is not read
+  from an OPCP Printer, so its `fun` and `fun2` bits never unlock the further
+  detectors. Home sends `print.home`, which OPCP's level 3 requires.
+- `print.select_extruder` goes only to a Printer whose manifest reports `support_tool_select`, which the
+  agent gates like the manifest's other flags ([`print.select_extruder`](../OPCP/opcp/05-commands.md#printselect_extruder)).
+- The commands OPCP keeps outside its levels that a Printer offers through a manifest flag go only while
+  the flag says so: `print.extrusion_cali` and `print.flowrate_cali` with their result requests from the
+  wizard's *Auto-Calibration*, and `system.set_door_stat` from the door option. Each follows the latest
+  manifest, so a Printer that pushes a new one changes them without a reconnect. `print.extrusion_cali_sel`
+  goes while status `cali_version` is 0 or more, like the table's other commands
+  ([Calibration](#calibration)).
+- The `nozzle_blob_detect` and `air_print_detect` fields of `print.print_option` go to an OPCP Printer only
+  while its manifest reports `support_nozzle_blob_detect` and `support_air_print_detect`, and
+  `air_purification` only with a level its `support_air_purification` offers. The smart clumping form
+  `nozzle_blob_detect_v2` never goes, and its switch is not shown
+  ([`print.print_option`](../OPCP/opcp/05-commands.md#printprint_option)).
+- The remaining device-layer commands outside the protocol (the nozzle-rack commands and others) reach
+  a Printer unchanged when their control is shown, and a Printer answers them `-19`
   ([Commands outside the protocol](../OPCP/opcp/05-commands.md#commands-outside-the-protocol)).
-  `print.ams_reset` and `print.ams_filament_drying` are refused locally unless the manifest lists them.
+
+### The device page's own controls
+
+The device page offers an OPCP Printer three controls that no other printer has, each until the Printer
+answers its command "unsupported command" ([Replies and refusals](#replies-and-refusals)):
+
+- **Emergency stop** sends `print.emergency_stop` at once, without a question, since a person reaching for
+  it has no time for one. It is enabled whenever the Printer is connected, a running job included
+  ([`print.emergency_stop`](../OPCP/opcp/05-commands.md#printemergency_stop)).
+- **Motors off**, below the jog wheel, sends `print.motors_off`. It is disabled while a job is preparing,
+  printing or paused, which a Printer refuses because a paused job could not resume at its place
+  ([`print.motors_off`](../OPCP/opcp/05-commands.md#printmotors_off)).
+- **Console** opens the *G-code Console*. What the user types or pastes goes as one `print.gcode_line`,
+  each non-blank line ended with `\n`, so a pasted script runs whole. The window shows each line sent after
+  a `>`, then the reply's `output` lines, a note when the Printer left output out or is still running the
+  script, or the Printer's reason for refusing it; the console's replies raise no notice of their own. It
+  keeps the last 2000 lines, takes input only while the Printer is connected, and closes when another
+  printer is selected ([`print.gcode_line`](../OPCP/opcp/05-commands.md#printgcode_line)).
+
+### Replies and refusals
+
+The agent does not wait for replies ([The send path](#the-send-path)), but the device layer reads every
+reply to the app's own commands, those whose `sequence_id` is in the app's band
+([Reply fields](../OPCP/opcp/03-message-envelope.md#reply-fields)):
+
+- A refusal of a command the user asked for (job control, motion, temperatures, fans, the lamp, filament,
+  calibration-table and print-option controls, a print start, a tool switch) shows the Printer's `reason`
+  in a notice, or a generic notice when it gives none. Temperature conditions use `err_code`, not the
+  command's `result`. A refused home has its own text, and a refused tool switch also leaves no switch
+  pending, so the selector offers the tools again. Another client's refusals raise no notice.
+- A reply's nonzero `err_code` opens the error dialog with that code. The command's failure can also
+  be shown as supplementary detail. For an OPCP Printer the command-error dialog sends nothing, since it
+  reports a command's failure and not a fault the Printer holds: its buttons only close it, apart from
+  those that open another page, and closing it sends no `system.uiop`.
+- A refused `system.print_cache_set` or `system.set_door_stat` puts its switch back, since no status field
+  reports either setting. A camera setting's switch takes a reply's value only from a successful reply.
+- `-19` with the `reason` "unsupported command", which a Printer gives a command it does not implement
+  ([Malformed requests](../OPCP/opcp/03-message-envelope.md#malformed-requests)), records the command for
+  the session. The controls that only an OPCP Printer is offered then hide instead of telling the refusal:
+  *Emergency stop*, *Motors off* and *Console*, and the *Storage* tab's folder and move actions and its
+  *History* view. A command that a manifest flag offers is not hidden this way: the flag decides, and a
+  refusal of it is told like any other. Any other `-19` is an ordinary refusal, since a Printer that
+  implements a command may still refuse it for another reason, as it refuses skip objects while no job
+  runs. Each LAN session that comes up offers the recorded commands again.
 
 ## Reading status
 
 ### The inbound path
 
-Every message from either session reaches the device layer through the agent, which does three things on
-the way:
+The agent processes each message from either session before forwarding it to the device layer:
 
-1. A `files.*` message whose string `sequence_id` and device match a pending file request completes that
-   request. A plain success or a malformed matched reply is consumed there and goes no further, so it is
-   not printer state and does not count as a sign of life; the capture log records it as consumed
-   ([Where traffic is captured](printer-comm-log.md#where-traffic-is-captured)). A well-formed failure,
-   or a success carrying a nonzero `err_code`, still goes on to the device layer after the request is
-   settled, so the shared OPCP reply handler can show its catalogue message.
+1. A matching `files` reply settles the file request. Ordinary successes are consumed; request failures
+   and replies with a device condition are also presented as request diagnostics.
 2. A `push_status` from the selected LAN printer updates the agent's camera state from
-   `ipcam.stream_mode` ([Camera](#camera)).
-3. A `get_capabilities` reply refreshes the capability cache, and its first tool with a positive
-   `nozzle.diameter_mm` is remembered; later `push_status` reports that carry no `nozzle_diameter` get
-   that diameter and `nozzle_type` `"N/A"` added, because the device layer reads the nozzle only from a
-   report that carries both. The reply itself is forwarded unchanged.
+   `ipcam.streams` and its orientation ([Camera](#camera)).
+3. Every usable `get_capabilities`, a reply or one the Printer pushed, replaces the capability cache,
+   and a `push_status` can make the agent request the manifest again
+   ([Gating and lifetime](#gating-and-lifetime)).
+
+A message the agent cannot place is dropped before these steps: one that carries more than one of OPCP's
+namespaces, since nothing tells which command it answers, and a `push_status` without an integer `msg` of 0
+or 1, since nothing tells what to merge it into ([Envelope](../OPCP/opcp/03-message-envelope.md#envelope),
+[Full snapshots and diffs](../OPCP/opcp/04-status-reporting.md#full-snapshots-and-diffs)). A message that is
+not a JSON object goes on to the device layer, which repairs bad UTF-8 before it reads one.
 
 Messages are handed to the device layer on the UI thread. LAN messages from a session that has since been
 replaced are dropped.
+
+`MachineObject::parse_report` hands an OPCP Printer's messages to `parse_opcp_json` and every other
+printer's to `parse_json`. The OPCP parser reads only what OPCP defines, into the same device state, so the
+Device tab shows both alike; its units, tools and spool holders go to OPCP parsers of their own
+(`DevFilaSystemParser::ParseOpcp`, `ExtderSystemParser::ParseOpcp`, `DevNozzleSystemParser::ParseOpcp`).
+Bambu's parsers are not changed for OPCP: keeping them as upstream wrote them is what lets a Bambu printer
+read exactly as before.
 
 ### The merged status document
 
 The device layer keeps one merged document per printer
 ([Full snapshots and diffs](../OPCP/opcp/04-status-reporting.md#full-snapshots-and-diffs)). A report
-with `msg` 0 replaces it, a report with `msg` 1 is merged into it, and a report without `msg` is taken as
-a full snapshot; any other `msg`, `"0"` and `"1"` as strings included, drops the report. A diff that
-arrives before any full snapshot is discarded. After more than five failed diffs since the last
-successful diff, the device layer asks for `pushing.pushall`. A diff-triggered request less than 3 s
-after the previous request is dropped. Fields absent from a later full snapshot keep their last parsed
-value, except storage (`sdcard`), which then reads as no storage, the layer total and the queue position.
+with `msg` 0 replaces it and a report with `msg` 1 is merged into it; a report without `msg`, or with any
+other value, `"0"` and `"1"` as strings included, is dropped. A diff that arrives before the session's first
+full snapshot has no base: it is discarded and asks for `pushing.pushall` at once, and the request's 3 s gap
+keeps the diffs that follow from asking again before the snapshot can arrive. Fields absent from a later full
+snapshot keep their last parsed value, except storage (`sdcard`), which then reads as no storage, the layer
+total, the queue position and the lights ([Temperatures, lights and parts](#temperatures-lights-and-parts)).
+
+The slot group, `ams` and `vir_slot`, is the one exception for an OPCP Printer: a diff
+that carries either key first drops both from the merged document, so the group is replaced
+whole and a key the new group leaves out, such as `ams.cfs` after a feeder is removed, is gone
+([The slot group](../OPCP/opcp/06-filament.md#the-slot-group)). Bambu printers keep the key-by-key merge.
 
 Fields are read with typed reads: a field of the wrong JSON type ends the parse of its block, and an
-error in the box list also skips the external slots and the `device` block parsed after it. `t_utc` is
-read only beside the namespace object, where OPCP Printers do not put it, so messages are timed on
-arrival ([Timestamps](../OPCP/opcp/03-message-envelope.md#timestamps)). A Printer's `net.info` addresses
+error in the box list also skips the external slots parsed after it. `t_utc` is not read, so messages
+are timed on arrival ([Timestamps](../OPCP/opcp/03-message-envelope.md#timestamps)). A Printer's `net.info` addresses
 replace the stored device address in turn.
+
+### Homing and print-option state
+
+The device layer reads the axes a printer reports homed and its print-option settings from the merged
+document on every report
+([Homed axes and print options](../OPCP/opcp/04-status-reporting.md#homed-axes-and-print-options)).
+Bambu printers carry the same state as bits of `home_flag`, which the device layer still reads for them;
+the named fields set the same switches, so the device page and its dialogs behave alike for both.
+
+- **Jogging.** Once a printer has sent `homed_axes`, the jog buttons ask the user to home an X, Y or Z
+  axis whose letter is missing instead of moving it, also when the value is `""`. While a job is paused
+  they offer no homing for Z, which a Printer then refuses, and tell the user Z cannot be homed. A printer
+  that has never sent `homed_axes` follows `home_flag`, where `0` counts as every axis homed, so a printer
+  that reports neither is jogged without a prompt and refuses the move itself if it must.
+- **Switches.** Each `print_options` key sets the *Print Options* or *AMS Settings* switch of its
+  `print.print_option` field. The step-loss, prompt-sound, tangle, blob, auto-refill, air-printing and
+  purification switches ignore their key for 3 s after the user changes them, as they ignore the `home_flag` bit, so a
+  report sent before the printer applied the change does not flip the switch back. A missing key, one that
+  is not a boolean, or an `air_purification` that is not an integer from 0 to 2, leaves its switch as it is.
+- **Home.** `home_state` follows a `print.home`: while it is `"homing"` the Home button sends nothing,
+  and a change from `"homing"` to `"failed"` shows a notice once. A refused `print.home` shows the
+  Printer's `reason`.
 
 The device page, the send and print dialogs and the calibration pages treat a printer as ready once it
 has sent a full snapshot and an `info.get_version` reply with at least one module
-([Initial synchronisation](../OPCP/opcp/04-status-reporting.md#initial-synchronisation)). A report
-without `msg` counts toward readiness only for a printer with a model id. An `info.get_version`
-reply replaces the module list; a module whose `sw_ver` is empty, or a module other than `ota` and `xm`
-without `sn`, makes the device layer request the version again, and a `"fail"` reply ends that
-([Version reporting](../OPCP/opcp/04-status-reporting.md#version-reporting-infoget_version)).
+([Initial synchronisation](../OPCP/opcp/04-status-reporting.md#initial-synchronisation)). An
+`info.get_version` reply replaces the module list; a module whose `sw_ver` is empty, or a module other than
+`ota` and `xm` without `sn`, makes the device layer request the version again. A reply with a negative
+`result` ends that and keeps the list the Printer gave before, so a Printer that once reported its modules
+stays ready ([Version reporting](../OPCP/opcp/04-status-reporting.md#version-reporting-infoget_version)).
+
+### Temperatures, lights and parts
+
+- The chamber temperature is shown once status has carried `chamber_temper`
+  ([Temperatures](../OPCP/opcp/04-status-reporting.md#temperatures)).
+- `lights_report` lists every light the Printer has ([Fans, speed and
+  lights](../OPCP/opcp/04-status-reporting.md#fans-speed-and-lights)). The lamp switch is shown only while it
+  lists `chamber_light`, and reads that light's `mode`; a status without the list, or with a list that
+  leaves `chamber_light` out, has no chamber light to switch, and the light reads off. A toggle sets
+  `chamber_light`, and `chamber_light2` with it only when the list names it, since a Printer without that
+  light refuses it ([`system.ledctrl`](../OPCP/opcp/05-commands.md#systemledctrl)).
+- The tool selector is offered only while the manifest reports `support_tool_select`, and not while a job
+  is loaded, paused included, since a job that resumes on another tool is spoiled
+  ([`print.select_extruder`](../OPCP/opcp/05-commands.md#printselect_extruder)).
+- *Printer Parts* lists a row for each reported tool, with its nozzle's type, diameter and flow, and one for
+  each spare nozzle, a nozzle `device.nozzle` lists that no tool's `hnow` names ([Nozzle
+  status](../OPCP/opcp/04-status-reporting.md#nozzle-status)). The rows are read-only: the dialog asks the
+  user to change nozzle settings on the Printer, and its *Refresh* sends `print.refresh_nozzle` while the
+  Printer reports `support_refresh_nozzle`.
 
 ### The error dialog
 
 The device page reads `print_error` about once a second while it is shown and opens the error dialog
-when the value changes to a new active error ([L-SLICER-21](#l-slicer-21)), showing its code or raw
-value and a message on the job panel. A numeric error is a nonzero unsigned 32-bit code; any other
-value is carried as a raw identity. A command reply with a nonzero `err_code` opens a separate
-device-error dialog. For a failed OPCP reply with a distinct `errno`, the dialog also shows the
-command failure. Failures without a device-error dialog are shown as notifications. A deliberately
-suppressed device error does not hide a command failure. Closing a numeric status-error dialog for
-the error it still shows, or a numeric command-error dialog with the current `print_error`, sends
-`system.uiop` `close`; a raw identity, or a status error that changed while the dialog was open,
-sends no acknowledgement. A raw status dialog offers only navigation and a plain dismissal, never a
-printer action.
+when the value changes to a new active error ([L-SLICER-21](#l-slicer-21)). The cancel code
+`0x0300400C` reports a cancelled job, not a fault. The device layer retains a numeric error without
+narrowing it; other values are carried as raw identities. The dialog and job panel show the code or raw value.
+A raw status error offers only navigation and dismissal, not printer actions.
+
+The `print.clean_print_error`, `print.idle_ignore` and `print.ignore` buttons, and the `system.uiop`
+`close` sent when dismissing the dialog or job-panel error, go only for the numeric fault still shown
+in status, so a cleared or changed fault is not dismissed again. *OK* also sends
+`print.clean_print_error`. A command reply can open a separate error dialog; for an OPCP Printer that
+dialog sends no printer action ([Replies and refusals](#replies-and-refusals)).
 
 For error text, the device layer asks the owning printer agent, then the advertised model's vendor
 catalogue, then Orca's bundled catalogue, using the numeric code or raw identity as the key. If no
@@ -394,28 +529,52 @@ agents may supply their own messages; the default agent lookup and update hooks 
 The *Update* tab follows `upgrade_state`. `dis_state` 1 shows as nothing available on the LAN, 2 blocks
 printing, and 3 requests the version again; without `dis_state`, `status` values in progress block
 printing, and `new_version_state` 1 enables *Update firmware*, which sends
-`upgrade.upgrade_confirm`. `force_upgrade` and `consistency_request` make the print dialog refuse and the
-*Update* tab ask the user to confirm the update. A finished update is shown as failed only for
+`upgrade.upgrade_confirm`. `force_upgrade` makes the print dialog refuse and the *Update* tab ask the user to
+confirm the update. A finished update is shown as failed only for
 `UPGRADE_FAIL` ([L-SLICER-17](#l-slicer-17),
-[Firmware and upgrade](../OPCP/opcp/05-commands.md#firmware-and-upgrade)). The agent never sends a
-firmware image or URL: a Printer fetches its own update.
+[Firmware and upgrade](../OPCP/opcp/05-commands.md#firmware-and-upgrade)). Retrying a failed update sends
+`upgrade.upgrade_confirm` again, since a Printer updates only to the version it offers. The agent never sends
+a firmware image or URL: a Printer fetches its own update. Beside the printer and its accessories, the tab
+lists every other module the Printer marks `visible`, under its display name or the name it reports it by
+([`info.get_version`](../OPCP/opcp/05-commands.md#infoget_version)).
 
 ## The capability manifest
 
 ### Gating and lifetime
 
-The agent keeps one manifest per device and reads from it `supported_features` (`fms`, `filament_slots`,
-`filament_mapping`, `project_file_mapping`) and `supported_commands`, at the top level and under `capabilities.protocol`: the
-command lists add up and the `protocol` features win. It gates the filament commands, `filament_mapping`
-and `print.set_bed_temp` as OPCP's [Command gating](../OPCP/opcp/04-status-reporting.md#command-gating)
-states, and sends every other command whether or not it is listed. It never checks `result`, so a
-`"fail"` reply replaces the cache with one that enables nothing and switches the bed target to `M140`.
-`protocol_version`, `conformance_level`, `profile` and the rest of the manifest are not read.
+The agent keeps one manifest per device and gates commands on its flags in `capabilities.flags`, as OPCP's
+[Command gating](../OPCP/opcp/04-status-reporting.md#command-gating) states: `support_fms` for the feeder
+commands (`print.ams_change_filament`, `print.ams_control`, `print.ams_user_setting`, `print.ams_get_rfid`,
+`print.auto_stop_ams_dry`), `support_filament_slots` for `print.ams_filament_setting`,
+`support_filament_mapping` for `filament_mapping` on a print start, `support_remote_dry` for
+`print.ams_filament_drying`, `support_air_purification` for `print.close_air_filt`, and
+`support_tool_select` for `print.select_extruder`, and the job options a print start carries
+([A LAN print](#a-lan-print)). Only a JSON `true` opens a gate, or for a level flag a level of `1` or more, so
+an absent or `null` flag keeps it shut. The commands outside OPCP's levels that a manifest flag offers are
+gated in the device layer ([Commands outside OPCP](#commands-outside-opcp)), and so is the timelapse storage
+check, which reads `support_timelapse` from status as well as from the manifest. Every other command goes without a gate, and a
+Printer refuses one it does not implement. A reply with `result` `0` is usable and replaces the cache; a
+failed one advertises nothing and changes nothing
+([Manifest lifetime](../OPCP/opcp/04-status-reporting.md#manifest-lifetime)). For Cloud print jobs the
+agent also reads `supported_features.project_file_mapping`, which the Cloud's connector advertises outside
+OPCP. `protocol_version` and `schema_version` are not read.
+
+The agent keeps one manifest request in flight per printer. It sends one at connect, and another on the
+first report 10 s after the last request while no usable reply has arrived, because a request goes at most
+once and its reply can be lost; 10 s is the time a Printer has to reply
+([Ordering and timeouts](../OPCP/opcp/03-message-envelope.md#ordering-and-timeouts)). A failed reply does not
+end that wait, so a Printer that cannot build its manifest yet is asked every 10 s rather than on every
+report. A Printer pushes its whole manifest unasked, without a `sequence_id`, whenever anything in it
+changes, a flag, the model or the topology, before any status that depends on it; every usable manifest replaces the cache and the device
+layer's fans and units, and a pushed one leaves a request in flight waiting for its reply. The agent also
+asks again when status names a unit in `ams.ams[]`, or a tool in `device.extruder` when the topology lists
+its tools, that the manifest does not describe: once for each such unit or tool, so a Printer that never
+describes it is not asked on every report, and again only after a manifest described it and a later one
+dropped it ([Manifest lifetime](../OPCP/opcp/04-status-reporting.md#manifest-lifetime)).
 
 The cache is forgotten when the agent connects to a printer, disconnects, loses the LAN or the Cloud
 session, unbinds a printer, or changes the Cloud selection or transport. Until the next reply every gated
-command is refused and `print.set_bed_temp` is sent. A Printer therefore cannot change its manifest within
-a session; the agent picks the change up at the next connection.
+command is refused and `print.set_bed_temp` is sent.
 
 The agent reports the `printer_files` feature for every printer, so the *Storage* tab always uses its
 file requests ([Message and command flow](printer-agent.md#message-and-command-flow)).
@@ -424,68 +583,242 @@ file requests ([Message and command flow](printer-agent.md#message-and-command-f
 
 The device layer reads the flags of [Capability flags](../OPCP/opcp/04-status-reporting.md#capability-flags)
 from three places, and each writes the device's flags when it is parsed: the manifest's
-`capabilities.flags` when the reply arrives; the `support_*` fields of the merged status document on
-every report; and, in the bit-field form only, the `fun` and `cfg` bits after them. A flag present in both
-the manifest and `push_status` therefore ends up with the `push_status` value. An absent or `null` flag
-keeps the value the device has.
+`capabilities.flags` when a usable manifest arrives; the `support_*` fields of the merged status document on
+every report; and, in the bit-field form only, the `fun` and `cfg` bits after them. An OPCP manifest is sent
+whole, so each usable one replaces every flag the device layer takes from a manifest, and a flag it leaves
+out or sends as `null` reads `false` ([Capability reporting](../OPCP/opcp/04-status-reporting.md#capability-reporting-infoget_capabilities)).
+The status fields of the merged document are read again right after it, so a flag present in both the
+manifest and `push_status` ends up with the `push_status` value, as a gate that takes either expects
+([Summary](../OPCP/opcp/05-commands.md#summary)). In status an absent or `null` flag keeps the value the
+device has. The fan flags are the manifest's alone.
+
+OPCP defines no `home_flag`, so for an OPCP Printer the manifest's flags stand. A printer that sent one
+would add a further source, read after the `support_*` fields on every report: its bits set the
+prompt-sound, tangle, blob and air-printing detection, the motor-noise, flow-ratio and pressure-advance
+calibration and the user-preset flags, whatever the manifest says.
 
 | Flags | Read from | What they change in OrcaSlicer |
 | --- | --- | --- |
 | `support_send_to_sd` | Manifest, status | *Send to printer storage*; without `true` the send dialog refuses |
-| `support_mqtt_alive` | Manifest, status | `true` stops the silence probe |
-| `support_bed_leveling` | Manifest, status | Bed-levelling step of the Calibration dialog; the print dialog's levelling option, which is not transmitted |
+| `support_bed_leveling` | Manifest, status | A level. Bed-levelling step of the Calibration dialog, and the print dialog's *Auto Bed Leveling* option ([A LAN print](#a-lan-print)) |
 | `support_chamber` | Manifest, status | The high-temperature filament notice asks the user to close the door |
 | `support_chamber_temp_edit` | Manifest, status | Editable chamber target within the range |
-| `support_aux_fan` | Manifest, status | Both the auxiliary and the chamber fan controls, when the printer reports no air-duct modes |
-| `support_chamber_fan` | Manifest, status | Nothing: the chamber fan follows `support_aux_fan` |
-| `support_timelapse` | Manifest, status | Timelapse indicator beside the camera; the print dialog's timelapse option, which is not transmitted |
+| `support_aux_fan` | Manifest | The auxiliary fan control |
+| `support_chamber_fan` | Manifest | The chamber fan control |
+| `support_timelapse` | Manifest, status | Timelapse indicator beside the camera; the print dialog's *Timelapse* option, and the timelapse storage check before a print ([A LAN print](#a-lan-print)) |
 | `support_first_layer_inspect`, `support_ai_monitoring`, `support_build_plate_marker_detect`, `support_auto_recovery_step_loss` | Manifest, status | Their *Print Options* switches, and the *Print Options* button itself ([L-SLICER-18](#l-slicer-18)). A status `xcam` without `buildplate_marker_detector` clears the marker flag |
 | `support_prompt_sound`, `support_filament_tangle_detect` | Manifest, status | Their *Print Options* switches |
-| `support_save_remote_print_file_to_storage` | Status | The print-cache switch of *Print Options* |
+| `support_save_remote_print_file_to_storage` | Manifest, status | The print-cache switch of *Print Options* |
 | `support_lidar_calibration`, `support_motor_noise_cali` | Manifest, status | Calibration steps (bits 0 and 3) |
-| `support_nozzle_offset_calibration`, `support_high_tempbed_calibration`, `support_clump_position_calibration` | Status | Calibration steps (bits 4, 5 and 6) |
+| `support_nozzle_offset_calibration`, `support_high_tempbed_calibration`, `support_clump_position_calibration` | Manifest, status | Calibration steps (bits 4, 5 and 6). `support_nozzle_offset_calibration` is a level, which also offers the print dialog's *Nozzle Offset Calibration* option ([A LAN print](#a-lan-print)) |
 | `support_filament_backup`, `support_update_remain` | Manifest, status | *AMS Settings* switches |
 | `support_1080dpi` | Manifest, status | Resolution switch |
 | `support_cloud_print_only` | Manifest, status | A print to a Cloud printer skips the LAN upload attempt |
 | `support_user_preset` | Manifest, status | User filament presets in the slot-edit, history and drying dialogs |
 | `support_refresh_nozzle` | Manifest, status | Nozzle refresh of the *Printer Parts* dialog |
-| `support_flow_calibration` | Manifest; status with another meaning | Automatic flow-ratio (manifest) and pressure-advance (status) calibration in the wizard, which offers neither for a model outside the built-in printer data, the P1P series ([Printer model identity](printer-agent.md#printer-model-identity)); from status also the print dialog's flow-dynamics option, which is not transmitted |
+| `support_pa_calibration`, `support_flow_ratio_calibration` | Manifest | The Flow Dynamics and the Flow ratio wizard's *Auto-Calibration* ([Calibration](#calibration)). `support_pa_calibration` is a level, which also offers the print dialog's *Flow Dynamics Calibration* option ([A LAN print](#a-lan-print)) |
+| `support_door_check` | Manifest | The *Print Options* door option and `system.set_door_stat` |
+| `support_skip_objects` | Manifest | The job panel's *Skip*, while a sliced project prints ([Skipping objects](#skipping-objects)) |
+| `support_tool_select` | Manifest | The device page's tool selector and `print.select_extruder` |
 | `support_print_all`, `support_print_without_sd` | Status | Print all plates; the storage check for prints not over the LAN |
-| `support_tunnel_mqtt`, `support_ams_humidity`, `support_command_ams_switch`; `support_nozzle_blob_detect` | Manifest, status; the last from the manifest only | Nothing |
+| `support_tunnel_mqtt`, `support_ams_humidity`, `support_command_ams_switch` | Manifest, status | Nothing |
+| `support_flow_calibration`, `support_auto_flow_calibration` | — | Not read: OPCP reserves them |
+| `support_nozzle_blob_detect` | Manifest | The *Print Options* nozzle clumping switch |
+| `support_air_print_detect` | Manifest | The *AMS Settings* air-printing switch |
+| `support_air_purification` | Manifest | A level. `1` or more: the *Print Options* switch to purify the chamber air when a print ends, and the offer to stop the purification described below; `2`: also the switch's choice of filtering inside or exhausting outside. An older manifest's `true` counts as `1` |
+
+The fan panel sets a fan with `print.set_fan`, the fan's index and the speed in percent, as for a Bambu
+multi-tool printer, and offers these fans
+([`print.set_fan`](../OPCP/opcp/05-commands.md#printset_fan)): the auxiliary and chamber fans (2 and 3)
+when the manifest's flag for each, above, is `true`, and the part-cooling fan unless the current tool's
+`part_fan` in the manifest's `topology` is `false`, each tool's entry matched by its `id`; an id past the
+listed tools or past T14 is ignored.
+
+OPCP has no airflow modes, so the fan panel shows no mode buttons for an OPCP Printer, and a
+`capabilities.airduct` or `device.airduct` it sends is not read. After a print, while the Printer
+reports stage `66`, the stage text reads "Purifying the chamber air" and, when the manifest reports
+`support_air_purification` `1` or more, offers to stop the purification.
 
 ## Filament
 
 The device page shows the box slots from `ams` and one external slot per reported tool from `vir_slot`
-([Filament system](../OPCP/opcp/06-filament.md)). With a non-Bambu preset the external slots are kept as
-`255 − n` for tool `n`; the device page draws only 255 and 254
-([External spool slots](multi-extruder-ams.md#external-spool-slots)). No filament control is hidden when
-a feature is off: the command is refused when the user acts, with the "not supported" dialog.
+([Filament system](../OPCP/opcp/06-filament.md)), each tool's spool holder `255 − n` for tool `n`
+([External spool slots](multi-extruder-ams.md#external-spool-slots)). A report's `vir_slot` replaces the
+spool holders whole, so one it leaves out is removed, as when the Printer moves to the one-tool report of
+more than 15 tools. A filament preset's `filament_printable` mask and extruder compatibility describe the
+extruders of Bambu's printers, so a slot of an OPCP Printer is never checked against them: setting a slot,
+sending a print and calibrating accept any filament on any tool. Most filament controls stay shown when a
+feature is off, and the command is refused when the user acts, with the "not supported" dialog; the tag re-read
+button, the step panel's *Stop* and *Done* and the drying window's *Stop* follow the Printer's state instead, as
+below.
 
-A slot edit sends `print.ams_filament_setting` without `setting_id`, and with `tray_id` 254 for an
-external slot. The page then ignores the edited box slot in the next three status frames, and again
-after it applies the reply, so it shows the edit from the reply, or, after a plain acknowledgement, only
-the colour until those frames have passed. An external slot is taken
-from the next frame. A slot whose `tag_uid` holds any non-zero digit is read-only and its edit sends
-nothing ([Slot editing](../OPCP/opcp/06-filament.md#slot-editing)).
+A slot edit sends `print.ams_filament_setting` with `setting_id` (the chosen preset's, or empty when it has
+none), and with `tray_id` 254 for an external slot. The page shows the new colour at once and ignores the edited box slot in the next three
+status frames, so a report sent before the Printer applied the edit does not put the old record back; the
+reply is read only for a refusal. An external slot is taken from the next frame. While a job runs a slot
+can be edited once the manifest reports `support_filament_slots`. The dialog takes a filament's per-nozzle
+values, its temperature range among them, from the installed printer preset of the Printer's model, or of
+the selected printer profile's model when the Printer's model id names no installed model. A slot whose
+`tag_uid` holds any non-zero digit is read-only and its edit sends nothing
+([Slot editing](../OPCP/opcp/06-filament.md#slot-editing)).
 
-Loading sends `print.ams_change_filament` with the slot's address and, as `curr_temp` and `tar_temp`, the
-middle of the slot's nozzle range; an external spool is addressed by its own slot id, which with a Bambu
-vendor preset is always 254 ([L-SLICER-15](#l-slicer-15)).
+Loading sends `print.ams_change_filament` with the slot's pair, the tool in `extruder_id`, and the
+temperature hints `curr_temp` and `tar_temp`: for a spool holder both the middle of its own nozzle range,
+for a box slot the middle of the range of the slot the current tool holds and of the target slot's, and
+both -1 when either is missing or has no range. A slot reported empty, a spool holder included, has Load
+disabled ([Empty, unknown and unconfigured slots](../OPCP/opcp/06-filament.md#empty-unknown-and-unconfigured-slots)).
+The tool is the one the slot reaches: a spool holder's own tool, or for a unit's lane the tool its topology
+entry names, preferring a switched unit's current route and then the current tool when the lane reaches
+several. Only a tool the Printer
+reports takes a load, so on a Printer with more than 15 tools a lane that does not reach tool 0 has Load
+disabled with a message ([Slot identity](../OPCP/opcp/06-filament.md#slot-identity)). An unload sends
+`slot_id` 255 with the tool that holds the selected slot, a spool holder's included. The wire unloads a
+tool, not a lane, so a slot no tool holds has Unload disabled with a message and nothing is sent
+([`print.ams_change_filament`](../OPCP/opcp/06-filament.md#printams_change_filament--load-or-unload)).
+
+The step panel reads the loading tool's `star` for both the slot it loads and whether it unloads. It lists
+the steps the Printer gives in `ams.cfs`, each an `ams_status` sub code from `0x02` to `0x08`, or, while it
+gives none, the steps OPCP lists for the kind of change that runs: a load into a tool that holds filament,
+one into an empty tool, a load from a spool holder, or an unload, whose page is headed "Unloading"
+([The `ams` object](../OPCP/opcp/06-filament.md#the-ams-object)). Each step carries the name OPCP gives its
+code, and the panel marks the one the current sub names; `0x09`, a step the Printer cannot see, keeps the
+step last shown, and an `ams_status` whose main code is neither 0 nor 1 names no change
+([Filament change progress](../OPCP/opcp/04-status-reporting.md#filament-change-progress)). While a change
+runs and the manifest reports `support_fms`, the panel offers *Stop*, `print.ams_control` `abort`, and while
+the Printer waits at `0x06` for the user to see the filament come out, *Done*, which confirms it with
+`done` ([Box control and maintenance commands](../OPCP/opcp/06-filament.md#box-control-and-maintenance-commands)).
+
+A tool whose `snow` has slot `0xFF` holds no slot, whatever unit its high byte names, and the page draws its
+empty road on its own spool holder; the unit it held before, its `spre`, keeps no road unless another tool
+still holds one of its slots ([Active slot](../OPCP/opcp/06-filament.md#active-slot)). A tag read names the
+slot by its pair. Its button shows only on a unit whose topology entry has `rfid` `true` while the manifest
+reports `support_fms`. The page does not judge whether the lane can be read: a Printer that cannot read it
+refuses with its reason, which the page shows ([Replies and refusals](#replies-and-refusals)). The slot's spinner follows its tray's `rfid_state`.
+
+### Units and slots
+
+An OPCP unit is described in the `material_units[]` of the manifest's `topology`, and its trays are
+listed in status `ams` ([Units](../OPCP/opcp/06-filament.md#units)). A unit or tray listed in status is
+present, and a unit the topology lists that status leaves out is absent now; masks and packed unit info
+are not read. A unit takes its display name (`unit_name`, else `model`), the tools it reaches (`feeds`,
+and per lane `lane_feeds`) and its lane count from its topology entry; a tray past the lane count is
+ignored. The device page draws the slots status
+lists, by id, so a unit that lists only lanes 0, 2 and 5 shows those three, named A1, A3 and A6, and a slot
+picked there is loaded, unloaded and read by its id. A slot is keyed by its pair,
+`(ams_id << 8) | slot_id`, wherever the device layer keys a Bambu slot by a flat index. A unit status lists
+without any slot is still drawn, so its humidity and drying stay reachable. A topology entry whose `sn`
+differs from that of the unit last seen under its id describes another unit: a slot the user just edited
+stops holding the edit, and the drying window forgets the settings it remembered for the id
+([Units](../OPCP/opcp/06-filament.md#units)).
+
+A unit plugged in, moved to another tool or removed shows as the manifest the Printer pushes for it
+describes it. The device layer binds the units the merged status lists again as each manifest arrives,
+so a moved unit shows on its new tool before the next report
+([Topology changes](../OPCP/opcp/06-filament.md#topology-changes)). A unit status lists that the
+topology does not describe, as between connecting and the manifest reply, shows without its name and
+bound to no tool, so no Load, mapping or drying is offered for it, until a manifest describes it.
+
+A unit whose topology entry has `dryer` `true` with a `dry_temp_min` to `dry_temp_max` range dries its
+filament ([`print.ams_filament_drying`](../OPCP/opcp/06-filament.md#printams_filament_drying--dry-a-unit)).
+When the manifest reports `support_remote_dry`, its humidity icon opens the drying window Bambu's drying boxes use,
+whatever the unit looks like. The window suggests a temperature and time from the filament's drying
+presets for the AMS 2 Pro, a dryer of 45 to 65 °C, held within the unit's own range, refuses a temperature
+outside that range, and sends `print.ams_filament_drying` with `mode` 1, or 0 to stop; the device layer
+sends no start for a unit without a dryer or outside its range. While the unit holds filament the window
+also refuses a temperature above the filament's heat-distortion temperature, and the start carries the
+filament's softening temperature as the one the unit cools below before it ends. A filament preset without
+drying values, as the presets of Orca's own filament library, gives its softening temperature
+(`temperature_vitrification`) for both. The window offers *Stop* while the unit reports checking, drying or
+a drying error. The unit's `dry_status`, `dry_sub_status`, `dry_setting`, `dry_time` and `dry_sf_reason` come
+with the slot group, so each one a report leaves out is cleared. The window shows no drying picture for such
+a unit, since Bambu's pictures are drawn for its own boxes: the unit keeps its humidity picture, and the
+status label reads "Drying" while it dries without naming a step.
 
 *Sync filaments* copies the slots into the project's filament list, box slots first and then the external
 slot, taking `tray_info_idx`, `tray_type` and `tray_color`. Each slot is matched to a preset by the shared
 pipeline described in [Who consumes the id](filament_id.md#who-consumes-the-id): the preset with that
 filament id, else a generic preset of the slot's type, else the project's preset in that position, with
-a notice for every fallback except a type match for a slot without an id.
+a notice for every fallback except a type match for a slot without an id. The slot edit dialog uses the
+same type-to-generic lookup when an OPCP slot reports a `tray_type` with an empty `tray_info_idx`, so its
+preset, temperatures and `tray_info_idx` are filled without the user picking a preset first.
 
 A mapped print carries `filament_mapping` with one entry per used filament, its position in the job as
-`filament_index`; unused filaments are left out. The send dialog requests a per-print mapping only after
-the user changes a slot. The agent refuses a mapped start unless the Printer advertises
-`filament_mapping` for LAN or `project_file_mapping` for Cloud
-([Per-print filament mapping](../OPCP/opcp/06-filament.md#per-print-filament-mapping)). Automatic matching
+`filament_index`, and the tool that prints it as `extruder_id`: both send dialogs write each entry's tool,
+the plate's filament map resolved through the printer preset's `physical_extruder_map`, into
+`ams_mapping2` for an OPCP Printer only, and the agent copies it into `filament_mapping` in ascending
+`filament_index`; unused filaments are left out and nothing is renumbered. The start carries the mapping
+the print dialog shows, automatic or picked by the user, when the Printer reports a box and advertises
+`filament_mapping` for a LAN start or `project_file_mapping` for a Cloud one, and leaves the field out when
+no used filament has a slot. A map that leaves a used filament without a slot is refused. To a Printer
+with no box, or one that takes no mapping on the print's transport, the automatic mapping is not sent and
+the tool numbers decide; a slot the user picked is refused there rather than dropped. A calibration print
+names its slots the same way, each with the tool the calibration runs on, and sends no mapping to a
+Printer with no box. The agent itself refuses a mapped start the Printer does not advertise
+([Per-print filament mapping](../OPCP/opcp/06-filament.md#per-print-filament-mapping)). The dialog applies
+Bambu's per-model rule on mixing box and external slots only to Bambu printers. Automatic matching
 needs an exact type and takes the nearest colour, ranking a different alpha last; it does not check a
-slot's exist bit. Up to two tools the dialog offers the boxes of tools 0 and 1 and the external slots 255
-and 254; with more tools it offers each filament's own tool's boxes and external slot.
+slot's exist bit. It offers each tool's spool holder beside the units that feed the tool, since a Printer
+feeds a filament from any slot that reaches its tool, so a filament only a spool holder carries is mapped to
+it; for the same reason the dialog never asks the user to swap an external spool by hand. The slot picker
+offers each filament its own tool's lanes and external slot, a lane only for the tools it reaches, whatever
+the tool count; a Printer that reports a single tool, one with more than 15 tools included, offers what
+reaches tool 0. A slot reported empty, or one whose filament the Printer has not reported, cannot be picked
+([Empty, unknown and unconfigured slots](../OPCP/opcp/06-filament.md#empty-unknown-and-unconfigured-slots)).
+
+The Device tab, the print dialog and *Sync filaments* label an OPCP unit's slots by the unit's position,
+`A1` to `Z64` for the first 26 units and `27-3` after them, whatever the unit's width; *Sync filaments*
+files each lane under the one tool it feeds, a switched unit's route when the lane reaches several. When
+that tool is one the Printer does not report, as on a Printer with more than 15 tools, the lane goes under
+the lowest reported tool it reaches, and a lane whose tool is not known, or that reaches no reported tool,
+is left out.
+
+## Calibration
+
+The Calibration dialog sends `print.calibration` and recognises a run by the job file (`auto_cali_for_user`)
+without requiring `stg`/`stg_cur`, and reads it as done when `gcode_state` changes to `FINISH` while the job
+is the calibration's own file, since `gcode_state` is an OPCP Printer's only stage
+([`print.calibration`](../OPCP/opcp/05-commands.md#printcalibration)).
+
+The flow-dynamics and flow-ratio wizards key an OPCP box slot by its pair, `(ams_id << 8) | slot_id`, and a
+spool holder by its own id, as the sidebar's filament list does. A calibration request names each slot by
+`ams_id` and `slot_id`, without `tray_id`, and its results come back keyed by the same pair
+([Calibration commands that address slots](../OPCP/opcp/06-filament.md#calibration-commands-that-address-slots)).
+A unit offers as many slot pickers as its topology gives it lanes, 1 to 64, and a spool holder one. Results
+are listed under the Device tab's slot labels, in one grid whatever the tool count.
+
+- **Auto-Calibration** sends `print.extrusion_cali` or `print.flowrate_cali`, offered while the latest
+  manifest says `support_pa_calibration` or `support_flow_ratio_calibration`; a page shown when a new manifest
+  arrives follows it ([`print.extrusion_cali`](../OPCP/opcp/05-commands.md#printextrusion_cali),
+  [`print.flowrate_cali`](../OPCP/opcp/05-commands.md#printflowrate_cali)). The results come back by
+  `print.extrusion_cali_get_result` and `print.flowrate_get_result`; a pressure-advance result that names no
+  tool takes the tool the calibration ran its slot on. Flow-ratio results are saved into filament presets,
+  as for every printer. Pressure-advance results go into the Printer's table while it reports
+  `cali_version` ≥ 0; otherwise nothing is sent and the wizard lists each slot's K for the user to set on
+  the Printer. The result history's new-entry dialog offers the present slots and files the entry under the
+  selected slot's pair.
+- **Manual calibration** is always offered. Its pressure-advance value goes into the Printer's table, filed
+  under its slot's pair, while the Printer reports `cali_version` ≥ 0; otherwise the wizard gives the user
+  the K value to set on the Printer.
+- **The pressure-advance table** exists while the Printer reports `cali_version` ≥ 0, and *Manage result* is
+  offered only then ([Calibration](../OPCP/opcp/05-commands.md#calibration)). Each change of `cali_version`
+  makes the device page read the whole table with one `print.extrusion_cali_get` naming `filament_id` `""`
+  and nothing else; its reply replaces the table, each entry with its own `nozzle_diameter`. The tools pick
+  their entries from it, so a nozzle swap, which leaves `cali_version` as it is, needs no read. A Printer whose
+  table does not fit one reply answers that read -1, and is then read once for each distinct nozzle diameter
+  `device.nozzle` lists, mounted or spare, or tool 0's while it lists none, and again for a diameter that
+  appears there later; each of those replies replaces its diameter's entries. A reply that answers no request
+  of the read is ignored ([`print.extrusion_cali_get`](../OPCP/opcp/05-commands.md#printextrusion_cali_get)).
+  Every view reads the table this way, the wizard and the result history too, whichever view notices the new
+  `cali_version` first; the result history then lists the entries of the tool and the diameter it shows.
+  Each table entry keeps its `ams_id`/`slot_id` pair from the reply. A new entry carries `cali_idx` -1;
+  an edit or a delete names the entry's own `extruder_id`, and the `nozzle_id` the Printer filed it under,
+  or none when it gave none.
+- **A slot's entry** is picked in the slot settings' *PA Profile* while the table exists: "Default" or one of
+  the entries for the slot's filament made for the nozzle the slot's tool holds now, its tool, diameter and
+  flow. *Confirm* sends `print.extrusion_cali_sel` with the slot's `ams_id` and `slot_id`, the entry's
+  `cali_idx` (-1 for "Default") and that nozzle's diameter, and the choice shows the `cali_idx` the slot then
+  reports ([`print.extrusion_cali_sel`](../OPCP/opcp/05-commands.md#printextrusion_cali_sel)). K and N are not
+  typed: an OPCP slot takes them only from the table.
 
 ## Printing and the file browser
 
@@ -496,49 +829,151 @@ start ([A LAN print job](../OPCP/opcp/07-files-and-print-jobs.md#a-lan-print-job
 
 1. **Connectivity check.** The agent uploads a 16-byte file named `verify_job.gcode` through the same
    path as a real upload and leaves it on the Printer. The same check runs before a store-only send and
-   when the user re-enters a printer's address from the print or send dialogs.
-2. **Space.** `GET /files/space` must answer 200 with an unsigned `free_bytes` at least the file's size,
-   or the job fails without uploading.
-3. **Upload.** `POST /files/upload` with one multipart `file` part and the access code as `X-Api-Key`
-   (omitted when there is none), redirects off because the request carries the code, a 5 s connect
-   timeout and no total timeout, so a large file over a slow link takes as long as it needs; the user
-   can cancel it. Progress comes from the bytes sent. Only `201` counts as success. A file over 1 GiB
-   is refused before connecting.
-4. **Start.** `print.gcode_file` naming the uploaded file. A long upload can starve the session's
+   when the user re-enters a printer's address from the print or send dialogs. It reads no free space,
+   so it needs no session and also runs for a printer added by address.
+2. **Space.** `files.space` on the printer's LAN session must answer success with an unsigned
+   `free_bytes` at least the file's size, or the job fails without uploading
+   ([Free space](../OPCP/opcp/07-files-and-print-jobs.md#free-space)). The agent waits up to 30 s for a
+   session that is reconnecting, and fails the job when the printer has no session.
+3. **Upload.** The three requests of [Uploading a file](../OPCP/opcp/07-files-and-print-jobs.md#uploading-a-file):
+   `POST /files/uploads` with the name and size, a `PUT` of the bytes to the `upload_url` it answers, and
+   the commit. An `upload_url` at another scheme, host or port than the Printer's is refused before any
+   byte goes out, since every request carries the access code as `X-Api-Key`. Redirects are off, the
+   `PUT` has no total timeout, so a large file over a slow link takes as long as it needs, and the user
+   can cancel it; progress comes from the bytes sent. Only a `201` from the commit counts as success. A
+   commit whose answer is lost or that answers `429`/`503` is sent again, up to three times, waiting
+   `Retry-After` (capped at 10 s) or 1 s, and the bytes never are. A file over 1 GiB is refused before
+   connecting. A refusal the user can act on is named in the job's message: a wrong access code (`401`), a
+   busy Printer (`409` with `PRINTER_BUSY`), a file too large (`413`, or over 1 GiB), no room (`507`, or the
+   free-space check above), too many requests (`429`), temporarily unavailable (`503`), an expired or
+   conflicting upload (`409` without `PRINTER_BUSY`, `410`) and a rejected request (`400`, `404`, `416`);
+   the Printer's error code and message go to the log, any other failure is a failed upload
+   ([File commands and transfers](../OPCP/opcp/07-files-and-print-jobs.md#file-commands-and-transfers)).
+4. **Start.** `print.project_file` naming the uploaded file and the plate's G-code in it. A long upload can starve the session's
    keep-alive, so the session may still be reconnecting when the upload ends; the start then waits for it
    (see [Timers and retries](#timers-and-retries)). A start that was never queued was never sent, so the
    wait cannot start the job twice. The job is reported as sent once the request is published; the reply
    is not read, and the job's progress comes from status.
 
-The file uploaded is the plate's G-code beside the exported `.3mf`. Its name on the Printer is the project
-name with any `.3mf` removed, ASCII whitespace and `;`, `#`, `*`, `/` and `\` replaced by `_`, `.gcode`
-added when missing, and `orca_print` when nothing is left; the upload and the start compute it the same
-way, so the start names exactly the stored file
-([Upload name](../OPCP/opcp/07-files-and-print-jobs.md#upload-name)). The HTTP requests go to the live
+The file uploaded is the sliced project the print dialog exports for the plate, holding that plate's
+G-code under the plate's own number, so the start names `Metadata/plate_<N>.gcode` for plate N. Its name
+on the Printer is the project name with a `.gcode.3mf`, `.3mf` or `.gcode` ending removed, ASCII
+whitespace and `;`, `#`, `*`, `/` and `\` replaced by `_`, `orca_print` when nothing is left, and
+`.gcode.3mf` added; the upload and the start compute it the same way, so the start names exactly the
+stored file ([Upload name](../OPCP/opcp/07-files-and-print-jobs.md#upload-name)). The HTTP requests go to the live
 session's host, port and scheme when the session is that printer's, and otherwise to the job's own
 address, without ever turning a TLS session's printer into a plain-HTTP target.
 
-`print.gcode_file` carries only `param` and, for a mapped print, `filament_mapping`. The print dialog's
-other options (bed levelling, flow dynamics, timelapse, use of the AMS) are not transmitted.
+The start also carries the print's own options, as a Bambu printer's does, each offered by its flag
+([Job options](../OPCP/opcp/07-files-and-print-jobs.md#job-options)). The print dialog shows *Timelapse* while
+the Printer reports `support_timelapse`, *Auto Bed Leveling* while `support_bed_leveling` is 1 or more, *Flow
+Dynamics Calibration* while `support_pa_calibration` is, and *Nozzle Offset Calibration* while
+`support_nozzle_offset_calibration` is. Each calibration offers on and off at level 1, and its automatic mode
+too at 2. The start carries `timelapse`, `auto_bed_leveling`, `extrude_cali_flag` and `nozzle_offset_cali`
+for the options shown and leaves out the others, so the Printer does as its own settings say for those; the
+choices are kept per printer model, as for a Bambu printer. The agent writes an option only while the latest
+manifest offers it at the value chosen, so the start never carries one the Printer would refuse. A start
+the Printer refuses anyway, `-19` with a reason naming the option, starts nothing and is told like any
+refused start.
 
-A store-only send is the same without the start. For a printer selected through the Cloud it uses the
-LAN upload when the printer's address, access code and storage are known; there is no Cloud path.
+When the print records a timelapse, its *Timelapse* option on while the Printer reports `support_timelapse`,
+the print dialog first asks with `camera.ipcam_get_media_info`, the layer count of the plate's G-code and no storage name,
+whether the video will fit ([Timelapse storage](../OPCP/opcp/08-camera.md#timelapse-storage)). The replies echo no
+`sub_command`, so the device layer matches them to its requests by `sequence_id`. No reply within 5 s, a
+failed one, or `is_enough` `true` sends the print. Otherwise, when the Printer holds videos
+(`file_count` above 0), the dialog asks whether to delete the oldest ones: on yes it sends
+`camera.ipcam_delete_oldest_timelapse` and the print after that reply, or after 5 s without one; on no it
+sends the print as it is. With no videos to delete, the print goes at once.
+
+A store-only send is the same without the start, and its notice names the file as the Printer stores it.
+There is no Cloud path: a printer selected through the Cloud has no LAN session to read the free space on,
+so its send fails.
+
+### Skipping objects
+
+The job panel shows *Skip* while the manifest's `support_skip_objects` is true and the job's file, status
+`gcode_file`, is a `.gcode.3mf`: a plain G-code lists no objects ([Objects of a job](../OPCP/opcp/07-files-and-print-jobs.md#objects-of-a-job)).
+It opens the dialog Bambu printers use. For an OPCP Printer the dialog reads two files of the running job's
+project each time it opens, `Metadata/slice_info.config` and `Metadata/pick_<N>.png` for the plate N of
+status `plate_idx`, with `GET /files/project_file`, which serves them from the archive the job runs from
+whatever is stored under its name since ([Files of the current project](../OPCP/opcp/07-files-and-print-jobs.md#files-of-the-current-project)).
+Nothing is kept between openings. A slice info it cannot read leaves the dialog on its retry page; without the
+pick picture the objects are picked from the list alone.
+
+The dialog lists the plate's objects by name and shows those status `s_obj` reports as skipped. Its *Skip*
+is enabled only when the plate's `label_object_enabled` is true, and sends `print.skip_objects` with the
+picked objects' `identify_id`s; picking every object stops the print instead. A refusal is told like any
+other command's.
 
 ### The Storage tab
 
-The *Storage* tab sends `files.*` on the LAN session when it is the printer's, on the relay session when
-the printer is selected through the Cloud, and otherwise fails the request locally
-([File browser](../OPCP/opcp/07-files-and-print-jobs.md#file-browser-the-files-namespace)). It lists
-only the root of `gcodes`, hides directories, shows `.gcode` and `.3mf` files newest first grouped by
-month, and does not read `truncated`. Metadata and thumbnails are requested only for the cards on screen,
-at most four of each at a time.
+The *Storage* tab is Bambu's file browser for every printer. Its `PrinterFileSystem` speaks Bambu's file
+protocol over a tunnel; for an OPCP printer the tunnel is `OpcpFileTunnel`, which answers that protocol
+with the agent's file calls, so the browser's listing, grouping, selection, download queue, *Play* and
+*Open Folder* work unchanged. When the LAN session is the printer's, those calls send the `files`
+commands on that session and transfer over HTTP at the session's origin with the access code as
+`X-Api-Key` ([File commands and transfers](../OPCP/opcp/07-files-and-print-jobs.md#file-commands-and-transfers)).
+When the printer is selected through the Cloud, every request goes to the Cloud's routes under
+`/api/v1/printers/{printer_id}` with the account's token; otherwise a request fails locally.
 
-On the LAN a thumbnail is `GET /files/thumbnail` without credentials, with a 5 s connect and 15 s total
-timeout; `200` is the image, `404` means none, and a failed card is not asked again. Through the Cloud it
-is a `files.thumbnails` request for one path with `max_width` 64 and `max_bytes` 40960. A failed
-`files.*` reply follows the command-error presentation above; its `reason` is shown as bounded plain supplementary text.
-Printing a stored file
-sends `print.gcode_file` with its path, a leading `/` removed, on the same session.
+The browser's *Timelapse* view is the top level of the `timelapse` root, its videos
+([Timelapse](../OPCP/opcp/07-files-and-print-jobs.md#timelapse)). Its *Model* view shows one folder of
+`gcodes` at a time, the root first: its folders, then its `.gcode` and `.3mf` files, newest first. It names
+the folder shown above the cards; a folder card opens that folder and *Up* the one that holds it. Both views
+list with `files.list`, newest first (`sort` `modified`, `order` `desc`), so a page the Printer cuts short
+leaves out the oldest files. While a reply is `truncated`, the tunnel asks again from an `offset` raised by
+the entries received and shows the directory once it is whole, each path once, since files that change
+between pages can move an entry to the next one. It reads at most 5000 entries; a directory with more, a
+Printer that answers a later page with nothing new or a page that fails ends the listing as cut short, which
+tells the user once that some files are not shown ([Listing a
+directory](../OPCP/opcp/07-files-and-print-jobs.md#listing-a-directory)). The Cloud's route takes neither
+order nor offset, so over the Cloud a list is its first page. A card's picture is
+`GET /files/download` with `part=thumbnail`, where `204` means none; a G-code card's time and weight come
+from `files.metadata`. The browser asks for both only for the file cards on screen. Deleting a file is
+`files.delete` in the root it was listed from. The browser drops the deleted cards whatever the reply and
+then lists the folder again, so a file the Printer refused to delete, such as the video it is recording,
+comes back. A download, of a video or a model file, is `GET /files/download` in ranges of 2 MiB, each with
+up to 120 s, so a file of any size never sits whole in memory; a Printer that answers the whole file at once
+is taken at the first range, and later ranges send `If-Range` with the first response's `ETag` so a changed
+file is not spliced; a transient range failure is retried up to twice, honouring `Retry-After`
+([Downloading a file](../OPCP/opcp/07-files-and-print-jobs.md#downloading-a-file)). The
+*Timelapse* view also shows the storage's free and total room from status `device.cam.tl_free_kb` and
+`tl_total_kb` ([Timelapse storage](../OPCP/opcp/08-camera.md#timelapse-storage)).
+
+On a LAN session the *Model* view also changes the storage, each change until the Printer answers its
+command "unsupported command" ([Replies and refusals](#replies-and-refusals)): *New folder* makes a folder
+in the one shown (`files.mkdir`), a folder card's delete removes it after a question, which says only an
+empty folder can be deleted (`files.rmdir`), and a file card's move takes a new path typed relative to
+`gcodes`, which also renames the file (`files.move`). The view lists the folder again after a change the
+Printer made, and names the Printer's reason for one it refused. The Cloud has no route for these changes,
+so a printer selected through the Cloud is not offered them
+([Deleting and moving files](../OPCP/opcp/07-files-and-print-jobs.md#deleting-and-moving-files)).
+
+The agent matches each `files` reply to its request by printer and `sequence_id`. A command waits 15 s
+for its reply, and every command still waiting fails at once when the session ends. A matched failure or
+device condition is also presented through the request-error path; it is not printer status and does not
+change liveness. *Print* is offered only on a `.gcode` or `.gcode.3mf` card, the files a Printer can start
+([File types](../OPCP/opcp/07-files-and-print-jobs.md#file-types)). A project's plates come from
+`files.metadata`, its `plates` field: a project with one asks the user to confirm, one with several asks
+which to print, and one with none, or whose metadata cannot be read, is not started and says so. The print
+then goes as `print.project_file` with the file's path, a leading `/` removed, and the plate; a plain
+G-code goes as `print.gcode_file` after the user confirms. Both go on the same session and not through the
+print dialog, so they carry no job options and the Printer prints by its own settings
+([Job options](../OPCP/opcp/07-files-and-print-jobs.md#job-options)). A Printer that records a timelapse by
+its setting, status `ipcam.timelapse` `"enable"`, is first asked whether its storage has room, with a layer count of 0 since a stored file's is not
+known, and the same question and 5 s waits follow ([A LAN print](#a-lan-print)). The tab refuses the print,
+with the print dialog's message, while a job is loaded or a filament change runs, while the printer reports
+no usable storage, and while its firmware updates or waits for a forced update
+([Storage state](../OPCP/opcp/07-files-and-print-jobs.md#storage-state-in-printpush_status)).
+
+The *History* view lists the jobs the Printer has printed, newest first: each job's file, result, start,
+end and printing time, with a dash for what the Printer does not know or a running job has not reached
+([`info.get_print_history`](../OPCP/opcp/05-commands.md#infoget_print_history)). It asks for the newest 50
+with `info.get_print_history` on *Refresh* and each time it comes on screen, unless a request is under way,
+on whichever session reaches the printer. A job without an id, a start time or a result OPCP defines is
+left out; when the Printer left older jobs out the view says so, and when it refuses, or sends no reply
+within 15 s, the view says that instead, with the Printer's reason when it gave one. The view is offered
+until the Printer answers the command "unsupported command".
 
 ## Camera
 
@@ -546,21 +981,36 @@ The camera view's backends and their lifetime are the framework's
 ([Camera playback boundary](printer-agent.md#camera-playback-boundary)). The agent decides the mode and
 the URL.
 
-On the LAN the agent takes the first `ipcam.stream_mode` entry whose mode it knows (`rtsp`, `http`,
+On the LAN the agent takes the first `ipcam.streams` entry whose mode it knows (`rtsp`, `http`,
 `http_snapshot`) from the selected LAN printer's reports; a full snapshot without `ipcam` means no camera,
-and a diff without it changes nothing ([`stream_mode` entries](../OPCP/opcp/08-camera.md#stream_mode-entries)).
+and a diff without it changes nothing ([`streams` entries](../OPCP/opcp/08-camera.md#streams-entries)).
 Playback starts when the user presses play and stops when the view is hidden or stopped or the URL or mode
-changes; a failed stream is not reopened on its own. The orientation fields are not read
-([L-SLICER-22](#l-slicer-22)).
+changes; a failed stream is not reopened on its own. A snapshot stream that loads no frame for 5 s stops
+and shows the failure instead of staying on "Playing...". The camera's orientation comes from the same
+reports: `ipcam.flip_h`, `flip_v` and `rotation` are read per printer, a full snapshot that carries
+`ipcam` resets the three, and a diff applies only the keys it carries
+([Camera orientation](../OPCP/opcp/08-camera.md#camera-orientation)). The view turns each frame clockwise
+by `rotation` and then mirrors it, so a camera mounted upside down is shown upright; the embedded browser
+that draws a `http_snapshot` camera turns and mirrors its pictures the same way, applying a later
+orientation change while it plays. A printer selected through
+the Cloud shows the frames as sent, since its orientation travels in the checkpoint's `camera` object, which
+is not read ([L-SLICER-22](#l-slicer-22)). At 90 and 270 a stream's picture is upright but keeps the
+stream's landscape window, because the box the decoder fits into is the unturned frame; a snapshot picture
+is laid out turned, so it fills the view.
 
-The recording and resolution switches show the requested value at once and ignore the reported
-resolution for six reports and the reported recording state for 3 s; the AI-detection switches ignore
-`xcam` for 3 s after `xcam.xcam_control_set`
+The print options show a *Print Status Snapshot* switch while status carries `ipcam.cap_pic`, and turn it
+on only after the user confirms that the pictures are uploaded to the cloud
+([Camera control commands](../OPCP/opcp/08-camera.md#camera-control-commands)); a full snapshot without the
+field takes the switch away.
+
+The camera settings offer the recording switch only while the Printer reports usable storage, which
+`camera.ipcam_record_set` needs, and the *Timelapse* switch while an OPCP Printer reports
+`support_timelapse` and a camera, sending `camera.ipcam_timelapse`. The recording and resolution switches show the requested value at once and
+ignore the reported resolution for six reports and the reported recording state for 3 s; the AI-detection
+switches ignore `xcam` for 3 s after `xcam.xcam_control_set`
 ([Camera control commands](../OPCP/opcp/08-camera.md#camera-control-commands)).
 
-A printer selected through the Cloud always plays over WebRTC
-([Cloud camera](../OPCP/opcp/08-camera.md#cloud-camera-webrtc),
-[Camera through the Cloud](../OPCP/opcp/10-cloud-client.md#camera-through-the-cloud)):
+A printer selected through the Cloud always plays over WebRTC:
 
 - The live token is requested with an empty body, and the signaling socket is opened before the peer
   connection, both at the API base URL's scheme, host, port and path (`wss` for `https`, `ws` for
@@ -573,8 +1023,7 @@ A printer selected through the Cloud always plays over WebRTC
   when the socket closes. A socket lost after that is reopened with a new live token and reattached to the
   peer with `camera.mode` carrying the `viewer_id` from the Printer's answer, and the video plays on. The
   wait before reopening starts at 2 s and doubles up to 30 s; a socket that stayed open 30 s starts it
-  over. A socket lost before the peer connects ends the view
-  ([Signaling frames](../OPCP/opcp/10-cloud-client.md#signaling-frames)).
+  over. A socket lost before the peer connects ends the view.
 - When the API host refuses the access token for a live token, the cloud agent refreshes the sign-in
   under its usual 401 policy and the camera tries again, at once for the first socket and after the usual
   wait for a reopened one. A rejected refresh, or a refusal of the refreshed token, ends the view with
@@ -592,14 +1041,15 @@ A printer selected through the Cloud always plays over WebRTC
 
 ## OrcaCloud
 
+OPCP covers a printer on the user's own network only; what follows is OrcaCloud's own protocol.
+
 ### Hosts and sign-in
 
 OrcaSlicer has the production API, auth and web hosts and the publishable key built in; the app-config
 keys `orca_api_url`, `orca_auth_url`, `orca_cloud_url` and `orca_pub_key` replace them, so a test
-deployment works without a rebuild. The key goes as `apikey` to the auth host and to the API host
-([Headers](../OPCP/opcp/10-cloud-client.md#headers)).
+deployment works without a rebuild. The key goes as `apikey` to the auth host and to the API host.
 
-Sign-in uses PKCE with a loopback redirect ([Sign-in](../OPCP/opcp/10-cloud-client.md#sign-in)):
+Sign-in uses PKCE with a loopback redirect:
 
 1. OrcaSlicer draws a 32-byte verifier (its S256 challenge goes to the auth host) and a 16-byte hex
    state, and listens on `http://localhost:41172/callback`, or 41173 or 41174 when the port is busy
@@ -615,16 +1065,16 @@ Sign-in uses PKCE with a loopback redirect ([Sign-in](../OPCP/opcp/10-cloud-clie
 The cloud agent refreshes the session when 15 minutes or less remain, and once after a 401 from the API host
 before retrying the request; a transient failure gets one more attempt after 500–750 ms. Refreshes are
 serialised across OrcaSlicer processes on one machine. Only the refresh token, the user id and names are
-stored, in the system secret store or an encrypted file, never the access token
-([Refresh](../OPCP/opcp/10-cloud-client.md#refresh)). The display name falls back from `display_name` to
+stored, in the system secret store or an encrypted file, never the access token. The display name falls back from `display_name` to
 `nickname`, `full_name`, `name` and `username`.
 
 ### The printer list
 
 The cloud agent fetches the printer list at sign-in, when a printer picker or a print, send or
 calibration dialog opens, and after a rename. It drops printers shared with the user as `viewer` or with
-no role, and takes each printer's id, name, model and job state; its online state comes from the last
-checkpoint ([L-SLICER-11](#l-slicer-11), [List printers](../OPCP/opcp/10-cloud-client.md#list-printers)).
+no role, and takes each printer's id, name, model and job state; its online state is the list's live
+`relay.connector_online` when that is present, and the last checkpoint's `connection.state` only when
+presence is unknown.
 How the list merges with the LAN printers is the framework's
 ([Device ownership and stale responses](printer-agent.md#device-ownership-and-stale-responses)).
 
@@ -635,9 +1085,8 @@ the Cloud, so the Cloud's name returns with the next list.
 ### The relay session
 
 The cloud agent opens one account session, `wss://<API host>/api/v1/printers/mqtt?relay_replies=1`, the
-first time the user selects a printer through the Cloud, and keeps it across selections
-([The relay session](../OPCP/opcp/10-cloud-client.md#the-relay-session)). The upgrade carries the access
-token as a bearer, `User-Agent: OrcaSlicer` and `Sec-WebSocket-Protocol: mqtt`. The CONNECT carries a
+first time the user selects a printer through the Cloud, and keeps it across selections. The upgrade carries the access
+token as a bearer, `User-Agent: OrcaSlicer/<version>` and `Sec-WebSocket-Protocol: mqtt`. The CONNECT carries a
 clean session, keep-alive 300 s, client id `OrcaSlicer` and no credentials; PINGREQ goes every 150 s and
 a PINGRESP must follow within 150 s. The attempt deadline, retries and terminal return codes are those
 of the LAN session.
@@ -645,9 +1094,8 @@ of the LAN session.
 Selecting a printer subscribes its report topic, unsubscribes the previous printer's, which is how the
 Cloud learns the client stopped watching, and sends the three connect requests; each reconnection sends
 them again. The device layer's connect-time requests are not sent on this leg
-([Message and command flow](printer-agent.md#message-and-command-flow)), and neither is its `pushing.start`
-silence probe: the Cloud reserves the `pushing` commands for itself and counts one published by a client
-as a policy strike. Its other liveness timers apply as on the LAN. While a printer is selected and the
+([Message and command flow](printer-agent.md#message-and-command-flow)). Its liveness timers apply as on
+the LAN. While a printer is selected and the
 user is signed in, the app checks the API host's health every 5 s.
 
 The upgrade asks for relay replies (`relay_replies=1`), so the Cloud answers in the printer's place when
@@ -659,26 +1107,25 @@ offline printer would otherwise be marked online — and reports it instead: `CO
 control this printer.", `RATE_LIMITED` as "Too many requests. Please wait a moment and try again.".
 `VALIDATION_ERROR` means the app sent a command the Cloud's policy rejects, which is a mismatch to fix
 rather than something the user can act on, so it goes to the log only. A reply for a `pushing.*` command
-is swallowed without a notice. A `files.*` command the Cloud refuses goes through the same mapping and
-notice as the others, at once, and the pending request itself then still ends as failed through its own
-10 s watchdog.
+is swallowed without a notice.
 
-OPCP describes relay replies only from the revision after the one `docs/OPCP` pins. That revision also
-rewrites the REST status, console and LAN file contracts, so the pin stays until those changes are
-reviewed; this section states the behaviour the Cloud already serves.
+The pinned OPCP specification does not describe relay replies; this section states the behaviour the
+Cloud already serves.
 
 ### What OrcaSlicer does through the Cloud
 
 | Flow | Performed |
 | --- | --- |
-| Printer list and presence | Yes, with presence from the last checkpoint ([L-SLICER-11](#l-slicer-11)) |
+| Printer list and presence | Yes, presence from `relay.connector_online` |
 | Live status | Yes, on the account session |
 | Control (pause, resume, stop, temperatures, other commands) | Yes, the same commands on the account session; one the Cloud refuses is reported to the user from its relay reply |
-| Print | Uploads through the pre-signed PUT, or through the single-request POST when the pre-signed upload endpoint answers 503 with OPCP code `0x87004018` (stored with `stage=false` and `start=false`), then calls the print job's `/start` route; acceptance means the command was accepted, not that printing has started |
+| Print | Uploads the G-code, calls the print job's `/start` route, then follows that command's outcome and reports one the printer refused or could not carry out |
 | Store-only send | No Cloud path; the LAN upload when the address is known |
-| File browser and thumbnails | Yes: `files.list`, `files.metadata`, `files.delete`, `files.thumbnails` |
+| File browser, thumbnails and downloads | Yes, through the Cloud's file routes ([The Storage tab](#the-storage-tab)) |
+| Making and removing folders, moving and renaming files | No; the *Storage* tab offers them on the LAN only |
+| Print history | Yes, `info.get_print_history` on the account session |
 | Camera | Yes, over WebRTC |
-| Pairing, rename, removal, sharing, printer information, console, REST commands | No |
+| Pairing, rename, removal, sharing, printer information, the Cloud's console route, REST commands | No |
 
 ## Where the Orca agent departs from OPCP
 
@@ -693,47 +1140,11 @@ removed when the behaviour is fixed. OPCP states only the rules; these entries a
 | --- | --- | --- |
 | The LAN session dials the port of the stored address: the `LOCATION` port of a discovered printer or the port the user typed. Only an address without a port falls back, to the printer preset's print-host port and then 8280. | A Printer that serves its device description or identity page on a port other than 8280 is dialled there for `/mqtt`, and never connects unless it serves `/mqtt` on that port as well. | Serve the device description and the identity page on 8280 and name 8280 in `LOCATION` ([Ports and the LAN connection](../OPCP/opcp/01-discovery.md#ports-and-the-lan-connection)). |
 
-### L-SLICER-06
-
-| Behaviour | Effect | What a Printer should do |
-| --- | --- | --- |
-| Discovery ignores an SSDP response whose non-empty `SERVER` header does not contain `OrcaSonar`. | A Printer that sends its own `SERVER` header never appears in the device list. | Omit `SERVER` ([Search response](../OPCP/opcp/01-discovery.md#search-response-printer--slicer)). |
-
-### L-SLICER-07
-
-| Behaviour | Effect | What a Printer should do |
-| --- | --- | --- |
-| On macOS, *Connect* in the add-by-address dialog skips the identity probe and opens a manual form that accepts only a 15- or 18-character serial number and a model from a fixed built-in list ([Adding a printer by address](printer-agent.md#adding-a-printer-by-address)). | On macOS a Printer can be added only through discovery. | Answer SSDP searches on every network interface the Slicer can reach it through ([Network scope](../OPCP/opcp/01-discovery.md#network-scope)). |
-
-### L-SLICER-08
-
-| Behaviour | Effect | What a Printer should do |
-| --- | --- | --- |
-| The agent uses `wss://` only for a stored address that begins with `https://`, as the add-by-address dialog stores when the user types one. It probes the identity page of such an address in plain HTTP, and a later discovery sighting replaces the address with one without a scheme. | LAN TLS works only in a narrow configuration and is lost after any discovery sighting. | Serve plain `ws://`; do not depend on TLS ([TLS](../OPCP/opcp/02-lan-connection.md#tls)). |
-
-### L-SLICER-11
-
-| Behaviour | Effect | What a Printer should do |
-| --- | --- | --- |
-| The Cloud printer list derives "online" from the last checkpoint's `connection.state == "online"`, not from `relay.connector_online`. | A Printer whose last checkpoint says `printing`, `paused` or `error` is listed offline; a disconnected one whose last checkpoint said `online` is listed online. | Report `connection.state` as [Status checkpoints](../OPCP/opcp/09-cloud-printer.md#status-checkpoints) defines it; do not bend it to this behaviour. |
-
 ### L-SLICER-14
 
 | Behaviour | Effect | What a Printer should do |
 | --- | --- | --- |
 | Selecting a printer preset whose print host matches no known printer creates a printer keyed by that address and connects to it with the preset's API key, or no password, as access code. Adding a printer by address is one way a preset comes to hold a print host: the dialog writes the typed address there. | The Printer sees a session whose client id and topics carry an address instead of its device id. | Nothing: publish only on `device/{device_id}/report`; such a session shows no status ([Topics and QoS](../OPCP/opcp/02-lan-connection.md#topics-and-qos)). |
-
-### L-SLICER-15
-
-| Behaviour | Effect | What a Printer should do |
-| --- | --- | --- |
-| With a Bambu vendor printer preset, loading from any external spool sends `print.ams_change_filament` with `ams_id` and `target` 254, the first tool's spool included. | The Printer is told to load from the second tool's external spool, which a single-tool Printer does not have. | Follow [Slot identity](../OPCP/opcp/06-filament.md#slot-identity) and refuse an address it does not have with `errno 2231386114` (`0x85004002`) rather than guess ([`print.ams_change_filament`](../OPCP/opcp/06-filament.md#printams_change_filament--load-or-unload)). |
-
-### L-SLICER-16
-
-| Behaviour | Effect | What a Printer should do |
-| --- | --- | --- |
-| The device layer reads per-tool state (`device.extruder`) only when a report carries all of `cfg`, `fun`, `aux` and `stat`, and that same status form switches it to commands outside the protocol (`print.set_fan`, `print.set_extrusion_length`) and to bit fields for speed level and lamp. | A multi-tool Printer cannot show its other tools without leaving OPCP's command set. | Report as a single tool until the protocol defines a multi-tool form ([Temperatures](../OPCP/opcp/04-status-reporting.md#temperatures)). |
 
 ### L-SLICER-17
 
@@ -745,7 +1156,7 @@ removed when the behaviour is fixed. OPCP states only the rules; these entries a
 
 | Behaviour | Effect | What a Printer should do |
 | --- | --- | --- |
-| The device page shows its *Print Options* button only when `support_first_layer_inspect`, `support_ai_monitoring`, `support_build_plate_marker_detect` or `support_auto_recovery_step_loss` is `true`, although the dialog also holds the prompt-sound, tangle-detection and print-cache switches. | A Printer that has only a buzzer, a tangle sensor or a print cache cannot expose its switch. | Nothing: report each flag truthfully; never set one of the four to reach the dialog ([Capability flags](../OPCP/opcp/04-status-reporting.md#capability-flags)). |
+| The device page shows its *Print Options* button only when `support_first_layer_inspect`, `support_ai_monitoring`, `support_build_plate_marker_detect` or `support_auto_recovery_step_loss` is `true`, although the dialog also holds the prompt-sound, tangle-detection, print-cache, nozzle clumping and purification switches. | A Printer that has only a buzzer, a tangle sensor, a print cache, clumping detection or purification cannot expose its switch. | Nothing: report each flag truthfully; never set one of the four to reach the dialog ([Capability flags](../OPCP/opcp/04-status-reporting.md#capability-flags)). |
 
 ### L-SLICER-20
 
@@ -763,7 +1174,34 @@ removed when the behaviour is fixed. OPCP states only the rules; these entries a
 
 | Behaviour | Effect | What a Printer should do |
 | --- | --- | --- |
-| OrcaSlicer does not read `ipcam.flip_horizontal`, `ipcam.flip_vertical` or `ipcam.rotation`, and shows the camera's frames as the Printer sends them, over the LAN and through the Cloud. | A camera mounted upside down plays upside down in the device view, while Mainsail and Fluidd show it upright. | Report the orientation anyway, and do not turn the frames on the Printer to make up for it: a viewer that applies the orientation would then turn them twice ([Camera orientation](../OPCP/opcp/08-camera.md#camera-orientation)). |
+| On the LAN the agent reads `ipcam.flip_h`, `flip_v` and `rotation` and the view applies them. A printer selected through the Cloud carries its orientation only in the status checkpoint's `camera` object, which is not read, so its frames play as sent. | A cloud camera mounted upside down plays upside down, while Mainsail and Fluidd show it upright. | Report the orientation in `ipcam` and in the checkpoint's `camera` object, and do not turn the frames on the Printer: a viewer that applies the orientation would then turn them twice ([Camera orientation](../OPCP/opcp/08-camera.md#camera-orientation)). |
+
+## Limits to know
+
+- A unit is drawn in one tool's pane of the device page, the tool it is routed to or else the lowest tool it
+  reaches, even when its lanes feed several tools. Loading, unloading and the slot picker still follow each
+  lane's own tool.
+- *Skip* shows for any sliced project the Printer runs, since whether its plate labels the objects is known only
+  once the dialog has read the project. For a plate that does not, the dialog lists the objects with *Skip*
+  disabled.
+- The door option shows the setting this app last sent, off when it starts, since no status field reports
+  the Printer's own.
+- A calibration picker past the fourth of a unit prints on the automatic pressure-advance object of the
+  picker four places before it. That holds while one filament is calibrated at a time, which the wizard does
+  for every printer outside the X1 series.
+- The result history's *Nozzle Diameter* stays where it was when another tool is picked, so a tool whose nozzle
+  differs from tool 0's lists its entries only once the user picks its diameter too.
+- An access code the Printer refuses with CONNACK `5` is forgotten, and the printer shows locked until the
+  user types a code again ([Losing and ending a session](#losing-and-ending-a-session)).
+- The *Storage* tab shows the newest 5000 entries of a folder, and over the Cloud only what the Printer puts
+  in one listing. A print history shows no more than its newest 50 jobs: OPCP offers no next page of it.
+- A console script still running when its reply comes shows no more output: how it ends shows only in
+  status.
+- A Cloud relay session that drops and comes back does not start the status afresh as a new LAN session
+  does. The agent asks for a full snapshot again, but the diffs that arrive before it merge into the last
+  session's document, so a field they leave out keeps its earlier value until the snapshot comes. The
+  commands the Printer answered "unsupported command" stay recorded too: over the Cloud their controls are
+  offered again only after a LAN session to the Printer or a restart of the app.
 
 ## Main implementation locations
 
@@ -780,3 +1218,8 @@ removed when the behaviour is fixed. OPCP states only the rules; these entries a
   [`MachineObject`](../../src/slic3r/GUI/DeviceManager.cpp) — liveness timers, status merge, readiness,
   flags
 - [`json_diff`](../../src/slic3r/Utils/json_diff.cpp) — the merged status document
+- [`StatusPanel`](../../src/slic3r/GUI/StatusPanel.cpp) and
+  [`GcodeConsoleDialog`](../../src/slic3r/GUI/GcodeConsoleDialog.cpp) — the device page's OPCP controls
+- [`MediaFilePanel`](../../src/slic3r/GUI/MediaFilePanel.cpp) and
+  [`OpcpFileTunnel`](../../src/slic3r/GUI/Printer/OpcpFileTunnel.cpp) — the *Storage* tab's folders,
+  storage changes and *History* view

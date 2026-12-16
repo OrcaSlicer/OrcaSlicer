@@ -6,6 +6,7 @@
 #include <libslic3r/AppConfig.hpp>
 #include <slic3r/GUI/DeviceCore/DevConfigUtil.h>
 #include <slic3r/GUI/HMS.hpp>
+#include <slic3r/GUI/Jobs/PrintJob.hpp>
 #include <slic3r/GUI/OPCPErrorCatalog.hpp>
 #include <slic3r/Utils/BBLPrinterAgent.hpp>
 #include <slic3r/Utils/IPrinterAgent.hpp>
@@ -80,12 +81,20 @@ nlohmann::json bbl_entry(const std::string& code, const std::string& intro)
     return {{"ecode", code}, {"intro", intro}};
 }
 
+constexpr const char* ORCA_CATALOGUE_REVISION = "d6873575a4cfcdaad868559f8b3951ed9fa06847";
+
 nlohmann::json opcp_catalogue(const std::string& dialog_message, const std::string& hms_message,
                               const std::string& dialog_key = "80004002",
-                              const std::string& hms_key    = "8600000000030001")
+                              const std::string& hms_key    = "8600000000030001",
+                              const std::string& source_revision = {})
 {
     nlohmann::json document;
     document["schema_version"] = 1;
+    if (!source_revision.empty()) {
+        document["source"] = {{"repository", "OPCP"},
+                              {"revision", source_revision},
+                              {"chapter", "opcp/14-error-identifiers.md"}};
+    }
     document["dialog"] = nlohmann::json::array({opcp_entry(dialog_key, dialog_message)});
     document["hms"]    = nlohmann::json::array({opcp_entry(hms_key, hms_message)});
     return document;
@@ -100,6 +109,11 @@ void write_opcp_folder(const fs::path& root, const std::string& folder, const nl
 fs::path bundled_orca_catalogue_path()
 {
     return fs::path(PROFILES_DIR).parent_path() / "hms" / "orca" / "opcp_errors_en.json";
+}
+
+fs::path bundled_orca_cloud_catalogue_path()
+{
+    return fs::path(PROFILES_DIR).parent_path() / "hms" / "orca" / "cloud_errors_en.json";
 }
 
 nlohmann::json bbl_info(const nlohmann::json& dialog_entries, const nlohmann::json& hms_entries,
@@ -429,6 +443,187 @@ TEST_CASE("HMS and dialog codes are looked up separately and HMS keeps the exact
     CHECK_FALSE(wrong_raw.message.has_value());
 }
 
+TEST_CASE("An Orca catalogue falls back to dialog templates and expands box placeholders", "[ErrorLookup]")
+{
+    ScopedResourcesDir resources("error-lookup-dialog-template");
+    ScopedDataDir      data("error-lookup-dialog-template");
+
+    nlohmann::json catalogue;
+    catalogue["schema_version"] = 1;
+    catalogue["dialog"] = nlohmann::json::array({
+        opcp_entry("07008011", "{box} has run out of filament."),
+        opcp_entry("07018011", "Exact box 1 message."),
+        opcp_entry("0700D001", "Plain chamber notice."),
+    });
+    write_opcp_folder(resources.dir, "orca", catalogue);
+
+    HMSQuery query;
+    const auto context = lookup_context(ORCA_PRINTER_AGENT_ID, "", "printer-1", "en", false);
+
+    // The exact key wins over a template that also fits the code.
+    const auto exact = query.lookup_error(context, PrinterErrorKind::dialog, "07018011", "07018011");
+    REQUIRE(exact.message.has_value());
+    CHECK(*exact.message == "Exact box 1 message.");
+
+    const auto masked = query.lookup_error(context, PrinterErrorKind::dialog, "07028011", "07028011");
+    REQUIRE(masked.message.has_value());
+    CHECK(*masked.message == "Box 2 has run out of filament.");
+
+    // Identity zero still expands its placeholder; it never surfaces literally.
+    const auto zero = query.lookup_error(context, PrinterErrorKind::dialog, "07008011", "07008011");
+    REQUIRE(zero.message.has_value());
+    CHECK(*zero.message == "Box 0 has run out of filament.");
+    CHECK(zero.message->find("{box}") == std::string::npos);
+
+    // A masked candidate without {box} is not treated as a box template.
+    const auto plain = query.lookup_error(context, PrinterErrorKind::dialog, "0701D001", "0701D001");
+    CHECK_FALSE(plain.message.has_value());
+
+    // Spool holders use the Device tab's Ext names.
+    const auto holder = query.lookup_error(context, PrinterErrorKind::dialog, "07FF8011", "07FF8011");
+    REQUIRE(holder.message.has_value());
+    CHECK(*holder.message == "Ext has run out of filament.");
+    const auto tool_holder = query.lookup_error(context, PrinterErrorKind::dialog, "07FE8011", "07FE8011");
+    REQUIRE(tool_holder.message.has_value());
+    CHECK(*tool_holder.message == "Ext T1 has run out of filament.");
+
+    // Valid mixed-case hexadecimal keys still parse as before.
+    const auto lowercase = query.lookup_error(context, PrinterErrorKind::dialog, "0700d001", "0700d001");
+    REQUIRE(lowercase.message.has_value());
+    CHECK(*lowercase.message == "Plain chamber notice.");
+
+    // A raw identity with trailing junk must not truncate to a valid key.
+    const auto raw_junk = query.lookup_error(context, PrinterErrorKind::dialog, "7008011X", "7008011X");
+    CHECK_FALSE(raw_junk.message.has_value());
+}
+
+TEST_CASE("An Orca catalogue expands HMS templates only from the bytes their placeholders name", "[ErrorLookup]")
+{
+    ScopedResourcesDir resources("error-lookup-hms-template");
+    ScopedDataDir      data("error-lookup-hms-template");
+
+    nlohmann::json catalogue;
+    catalogue["schema_version"] = 1;
+    catalogue["hms"] = nlohmann::json::array({
+        opcp_entry("0700200000020001", "{box} slot {slot} has run out of filament."),
+        opcp_entry("0700200500020002", "{box} is warm."),
+        opcp_entry("0700200000020003", "{box} only."),
+        opcp_entry("0701200000020004", "slot {slot} only."),
+        opcp_entry("0700200000020005", "slot {slot} from box template."),
+        opcp_entry("0701200500020006", "Exact HMS 6."),
+        opcp_entry("0700200000020006", "{box} slot {slot} template 6."),
+    });
+    write_opcp_folder(resources.dir, "orca", catalogue);
+
+    HMSQuery query;
+    const auto context = lookup_context(ORCA_PRINTER_AGENT_ID, "", "printer-1", "en", false);
+
+    const auto both = query.lookup_error(context, PrinterErrorKind::hms, "0701200500020001", "0701200500020001");
+    REQUIRE(both.message.has_value());
+    CHECK(*both.message == "Box 1 slot 6 has run out of filament.");
+
+    // Identity zero still expands both placeholders.
+    const auto zero = query.lookup_error(context, PrinterErrorKind::hms, "0700200000020001", "0700200000020001");
+    REQUIRE(zero.message.has_value());
+    CHECK(*zero.message == "Box 0 slot 1 has run out of filament.");
+    CHECK(zero.message->find("{box}") == std::string::npos);
+    CHECK(zero.message->find("{slot}") == std::string::npos);
+
+    // The unit byte may be masked when the entry names {box}; the slot byte stays.
+    const auto unit_only = query.lookup_error(context, PrinterErrorKind::hms, "0701200500020002", "0701200500020002");
+    REQUIRE(unit_only.message.has_value());
+    CHECK(*unit_only.message == "Box 1 is warm.");
+
+    // Masking the slot byte for an entry that does not name {slot} is not allowed.
+    const auto slot_not_named = query.lookup_error(context, PrinterErrorKind::hms, "0701200500020003", "0701200500020003");
+    CHECK_FALSE(slot_not_named.message.has_value());
+
+    // The slot byte may be masked when the entry names {slot}.
+    const auto slot_only = query.lookup_error(context, PrinterErrorKind::hms, "0701200500020004", "0701200500020004");
+    REQUIRE(slot_only.message.has_value());
+    CHECK(*slot_only.message == "slot 6 only.");
+
+    // Masking the unit byte for an entry that does not name {box} is not allowed.
+    const auto unit_not_named = query.lookup_error(context, PrinterErrorKind::hms, "0701200500020005", "0701200500020005");
+    CHECK_FALSE(unit_not_named.message.has_value());
+
+    // Exact key wins over the template.
+    const auto exact = query.lookup_error(context, PrinterErrorKind::hms, "0701200500020006", "0701200500020006");
+    REQUIRE(exact.message.has_value());
+    CHECK(*exact.message == "Exact HMS 6.");
+
+    // A raw 16-digit identity with a non-hex character does not resolve as a valid key.
+    const auto raw_junk = query.lookup_error(context, PrinterErrorKind::hms, "07002000+0020001", "07002000+0020001");
+    CHECK_FALSE(raw_junk.message.has_value());
+}
+
+TEST_CASE("Vendor catalogues stay exact and precede Orca templates", "[ErrorLookup]")
+{
+    ScopedResourcesDir resources("error-lookup-vendor-template");
+    ScopedDataDir      data("error-lookup-vendor-template");
+    const ScopedPrinterModelRegistry registry({{"VendorModel", {"VendorModel"}, "VendorA"}});
+
+    nlohmann::json vendor;
+    vendor["schema_version"] = 1;
+    vendor["dialog"] = nlohmann::json::array({
+        opcp_entry("07018011", "Vendor exact box 1."),
+        opcp_entry("07008011", "{box} vendor template."),
+    });
+    write_opcp_folder(resources.dir, "vendora", vendor);
+
+    nlohmann::json orca;
+    orca["schema_version"] = 1;
+    orca["dialog"] = nlohmann::json::array({opcp_entry("07008011", "{box} orca template.")});
+    write_opcp_folder(resources.dir, "orca", orca);
+
+    HMSQuery query;
+    const auto context = lookup_context(ORCA_PRINTER_AGENT_ID, "VendorModel", "printer-1", "en", true);
+
+    const auto exact = query.lookup_error(context, PrinterErrorKind::dialog, "07018011", "07018011");
+    REQUIRE(exact.message.has_value());
+    CHECK(*exact.message == "Vendor exact box 1.");
+
+    // The vendor entry is not masked; the Orca fallback answers with its template.
+    const auto fallback = query.lookup_error(context, PrinterErrorKind::dialog, "07028011", "07028011");
+    REQUIRE(fallback.message.has_value());
+    CHECK(*fallback.message == "Box 2 orca template.");
+}
+
+TEST_CASE("Only the OPCP agent interprets OPCP identity templates in the Orca fallback", "[ErrorLookup]")
+{
+    ScopedResourcesDir resources("error-lookup-opcp-agent-template");
+    ScopedDataDir      data("error-lookup-opcp-agent-template");
+
+    nlohmann::json catalogue;
+    catalogue["schema_version"] = 1;
+    catalogue["hms"] = nlohmann::json::array({
+        opcp_entry("0700200000020001", "{box} slot {slot} has run out of filament."),
+        opcp_entry("0701200500020002", "Exact reserved-byte message."),
+    });
+    write_opcp_folder(resources.dir, "orca", catalogue);
+
+    HMSQuery query;
+    // Bambu attr 0x07012005 has the slot in part 0x20 and a reserved low byte;
+    // only OPCP reads the low byte as slot_id.
+    const auto bbl_context = lookup_context(BBL_PRINTER_AGENT_ID, "", "printer-1", "en", false);
+    const auto opcp_context = lookup_context(ORCA_PRINTER_AGENT_ID, "", "printer-1", "en", false);
+
+    const auto bbl_template =
+        query.lookup_error(bbl_context, PrinterErrorKind::hms, "0701200000020001", "0701200500020001");
+    CHECK_FALSE(bbl_template.message.has_value());
+
+    const auto opcp_template =
+        query.lookup_error(opcp_context, PrinterErrorKind::hms, "0701200500020001", "0701200500020001");
+    REQUIRE(opcp_template.message.has_value());
+    CHECK(*opcp_template.message == "Box 1 slot 6 has run out of filament.");
+
+    // Exact fallback still works for the Bambu agent, without OPCP placeholder expansion.
+    const auto bbl_exact =
+        query.lookup_error(bbl_context, PrinterErrorKind::hms, "0701200500020002", "0701200500020002");
+    REQUIRE(bbl_exact.message.has_value());
+    CHECK(*bbl_exact.message == "Exact reserved-byte message.");
+}
+
 TEST_CASE("The Orca fallback follows the requested locale", "[ErrorLookup]")
 {
     ScopedResourcesDir resources("error-lookup-locale");
@@ -455,7 +650,10 @@ TEST_CASE("Requested locale reaches bundled resources before a writable English 
     ScopedDataDir      data("error-lookup-locale-precedence");
 
     // A cached writable English catalogue must not mask a bundled German translation.
-    write_opcp_folder(data.dir, "orca", opcp_catalogue("cached English", "cached English HMS"), "en");
+    write_opcp_folder(data.dir, "orca",
+                      opcp_catalogue("cached English", "cached English HMS", "80004002", "8600000000030001",
+                                     ORCA_CATALOGUE_REVISION),
+                      "en");
     write_opcp_folder(resources.dir, "orca", opcp_catalogue("bundled German", "bundled German HMS"), "de");
 
     HMSQuery query;
@@ -471,7 +669,10 @@ TEST_CASE("Writable data wins over bundled resources for the same locale", "[Err
     ScopedResourcesDir resources("error-lookup-locale-writable");
     ScopedDataDir      data("error-lookup-locale-writable");
 
-    write_opcp_folder(data.dir, "orca", opcp_catalogue("writable German", "writable German HMS"), "de");
+    write_opcp_folder(data.dir, "orca",
+                      opcp_catalogue("writable German", "writable German HMS", "80004002", "8600000000030001",
+                                     ORCA_CATALOGUE_REVISION),
+                      "de");
     write_opcp_folder(resources.dir, "orca", opcp_catalogue("bundled German", "bundled German HMS"), "de");
 
     HMSQuery query;
@@ -480,6 +681,61 @@ TEST_CASE("Writable data wins over bundled resources for the same locale", "[Err
 
     REQUIRE(de.message.has_value());
     CHECK(*de.message == "writable German");
+}
+
+TEST_CASE("A stale or unversioned writable Orca cache falls through to bundled without deletion", "[ErrorLookup]")
+{
+    ScopedResourcesDir resources("error-lookup-orca-cache");
+    ScopedDataDir      data("error-lookup-orca-cache");
+
+    write_opcp_folder(resources.dir, "orca", opcp_catalogue("bundled dialog", "bundled HMS"));
+    const fs::path cached = data.dir / "hms" / "orca" / "opcp_errors_en.json";
+
+    SECTION("an incompatible source revision") {
+        write_opcp_folder(data.dir, "orca",
+                          opcp_catalogue("stale dialog", "stale HMS", "80004002", "8600000000030001", "old-revision"));
+        const std::string before = read_text(cached);
+
+        HMSQuery query;
+        const auto result = query.lookup_error(lookup_context("", "", "printer-1", "en", false), PrinterErrorKind::dialog,
+                                               "80004002", "80004002");
+
+        REQUIRE(result.message.has_value());
+        CHECK(*result.message == "bundled dialog");
+        REQUIRE(fs::exists(cached));
+        CHECK(read_text(cached) == before);
+    }
+
+    SECTION("a missing source revision") {
+        write_opcp_folder(data.dir, "orca", opcp_catalogue("unversioned dialog", "unversioned HMS"));
+        const std::string before = read_text(cached);
+
+        HMSQuery query;
+        const auto result = query.lookup_error(lookup_context("", "", "printer-1", "en", false), PrinterErrorKind::dialog,
+                                               "80004002", "80004002");
+
+        REQUIRE(result.message.has_value());
+        CHECK(*result.message == "bundled dialog");
+        REQUIRE(fs::exists(cached));
+        CHECK(read_text(cached) == before);
+    }
+}
+
+TEST_CASE("A writable vendor catalogue does not need the Orca source revision", "[ErrorLookup]")
+{
+    ScopedResourcesDir resources("error-lookup-vendor-cache");
+    ScopedDataDir      data("error-lookup-vendor-cache");
+    const ScopedPrinterModelRegistry registry({{"VendorModel", {"VendorModel"}, "VendorA"}});
+
+    write_opcp_folder(resources.dir, "vendora", opcp_catalogue("bundled vendor dialog", "bundled vendor HMS"));
+    write_opcp_folder(data.dir, "vendora", opcp_catalogue("writable vendor dialog", "writable vendor HMS"));
+
+    HMSQuery query;
+    const auto result = query.lookup_error(lookup_context("", "VendorModel"), PrinterErrorKind::dialog, "80004002",
+                                           "80004002");
+
+    REQUIRE(result.message.has_value());
+    CHECK(*result.message == "writable vendor dialog");
 }
 
 TEST_CASE("Local images resolve only in the designated vendor and writable before bundled", "[ErrorLookup]")
@@ -916,89 +1172,115 @@ TEST_CASE("Catalogue loading accepts a UTF-8 user-data path", "[ErrorLookup]")
     CHECK(*message == "unicode dialog");
 }
 
+TEST_CASE("The bundled legacy Cloud catalogue stays separate from the current OPCP catalogue", "[ErrorLookup][Cloud][Regression]")
+{
+    const auto cloud = OPCP::ErrorCatalog::load(path_to_utf8(bundled_orca_cloud_catalogue_path()));
+    REQUIRE(cloud.has_value());
+    const auto legacy = cloud->dialog_message(0x8000400Cu);
+    REQUIRE(legacy.has_value());
+    CHECK(*legacy == "This operation is not permitted.");
+    const auto legacy_service = cloud->dialog_message(0x80004002u);
+    REQUIRE(legacy_service.has_value());
+    CHECK(*legacy_service == "The printer service does not support the command.");
+
+    const auto opcp = OPCP::ErrorCatalog::load(path_to_utf8(bundled_orca_catalogue_path()));
+    REQUIRE(opcp.has_value());
+    CHECK_FALSE(opcp->dialog_message(0x8000400Cu).has_value());
+    CHECK_FALSE(opcp->dialog_message(0x80004002u).has_value());
+    CHECK(opcp->dialog_message(0x07008011u).has_value());
+}
+
+TEST_CASE("Cloud print errors use the separate legacy Cloud catalogue", "[ErrorLookup][Cloud]")
+{
+    ScopedResourcesDir resources("error-lookup-cloud-legacy");
+    ScopedDataDir      data("error-lookup-cloud-legacy");
+
+    nlohmann::json cloud = opcp_catalogue("legacy cloud dialog", "legacy cloud HMS", "8000400C", "8800000000020001");
+    write_text(resources.dir / "hms" / "orca" / "cloud_errors_en.json", cloud.dump());
+    write_opcp_folder(resources.dir, "orca",
+                      opcp_catalogue("current opcp dialog", "current opcp HMS", "03004801", "0700200000020001"));
+
+    const auto legacy = legacy_cloud_error_message(0x8000400Cu);
+    REQUIRE(legacy.has_value());
+    CHECK(*legacy == "legacy cloud dialog");
+    CHECK_FALSE(legacy_cloud_error_message(0x03004801u).has_value());
+    CHECK_FALSE(legacy_cloud_error_message(0x80009999u).has_value());
+
+    CHECK(cloud_print_error_text(nullptr, 0x8000400Cu, 403).utf8_string() == "legacy cloud dialog (code 8000-400C)");
+    CHECK(cloud_print_error_text(nullptr, 0, 403).utf8_string() == "The Cloud print job was refused (HTTP 403).");
+
+    // The device/vendor lookup still reads only the current OPCP catalogue.
+    HMSQuery query;
+    const auto device_legacy =
+        query.lookup_error(lookup_context("", "", "printer-1", "en", false), PrinterErrorKind::dialog, "8000400C", "8000400C");
+    CHECK_FALSE(device_legacy.message.has_value());
+    const auto device_current =
+        query.lookup_error(lookup_context("", "", "printer-1", "en", false), PrinterErrorKind::dialog, "03004801", "03004801");
+    REQUIRE(device_current.message.has_value());
+    CHECK(*device_current.message == "current opcp dialog");
+}
+
 TEST_CASE("The bundled Orca OPCP catalogue records the source revision it mirrors", "[ErrorLookup][Regression]")
 {
     const auto catalog = OPCP::ErrorCatalog::load(path_to_utf8(bundled_orca_catalogue_path()));
 
     REQUIRE(catalog.has_value());
     CHECK(catalog->source().repository == "OPCP");
-    CHECK(catalog->source().revision == "de1626c827cfd62f9cbf59da07f53b9fd09a20c1");
+    CHECK(catalog->source().revision == ORCA_CATALOGUE_REVISION);
     CHECK(catalog->source().chapter == "opcp/14-error-identifiers.md");
 }
 
-TEST_CASE("The bundled Orca OPCP catalogue carries the current dialog messages", "[ErrorLookup][Regression]")
+TEST_CASE("The bundled Orca OPCP catalogue carries the current dialog and HMS messages", "[ErrorLookup][Regression]")
 {
-    const auto [code, expected] = GENERATE(table<std::uint32_t, std::string>({
-        // New module 80 and 84 conditions.
-        {0x8000400Fu, "The command arrived after its deadline and was not run."},
-        {0x80004010u, "The printer service could not determine the printer's current state."},
-        {0x84004013u, "The pre-flight audit needs review and the print was not started. Review it before acknowledging a start."},
-        // Corrected camera viewer limit.
-        {0x86004005u, "The user or printer has reached its viewer limit. Close another view and try again."},
-        // Corrected cloud connector, transfer and relay messages.
-        {0x87004003u, "The Cloud no longer knows this printer connector. Pair the printer again."},
-        {0x87004004u, "The printer connector was revoked. Pair the printer again."},
-        {0x87004005u, "The file download failed."},
-        {0x87004006u, "The file upload failed."},
-        {0x87004007u, "The file transfer timed out."},
-        {0x87004008u, "The remote print start outcome is unknown. Check the printer before trying again."},
-        {0x87004009u, "The file upload destination could not be reached."},
-        {0x8700400Au, "The file transfer was interrupted by a printer service restart."},
-        {0x8700400Bu, "The printer is not connected to the cloud."},
-        {0x8700400Cu, "The printer did not respond through the cloud in time. Check its state before trying again."},
-        {0x8700400Du, "The cloud could not relay the request to the printer."},
-        {0x8700400Eu, "The cloud is limiting requests. Try again later."},
-        {0x8700400Fu, "The cloud could not relay the camera operation."},
-        {0x87004010u, "The live-view token or relay ticket is invalid or expired. Reopen the view or relay session."},
-        {0x87004011u, "The file transfer did not start in time."},
-        {0x87004012u, "The file transfer link or authorization has expired or is invalid."},
-        // New cloud conditions.
-        {0x87004013u, "The remote storage service rejected the file upload."},
-        {0x87004014u, "The pairing code is unknown, expired or already used. Get a new pairing code."},
-        {0x87004015u, "The account has reached its limit for this resource. Remove one before adding another."},
-        {0x87004016u, "A second authentication factor is required. Complete the step-up and retry."},
-        {0x87004017u, "The account has too many active pairing codes. Replace one or wait for one to expire."},
-        {0x87004018u, "Pre-signed print job uploads are unavailable. Use a single-request upload instead."},
-        // Conditions clients tell apart by code alone.
-        {0x80004011u, "The request conflicts with the current state."},
-        {0x84004014u, "The file export was cancelled."},
-        {0x84004015u, "The sliced file is not ready to print. Slice it again."},
-        {0x84004016u, "The sliced file was not made for this printer or its nozzle. Slice it again."},
-        {0x85004007u, "The chosen slot does not hold the material this file was sliced for. Pick another slot or slice again."},
-        {0x85004008u, "The filament mapping does not cover every filament this print uses."},
-        {0x87004019u, "The account may not pair printers."},
-        {0x8700401Au, "The timelapse viewer is still connecting to the printer. Retry the timelapse."},
-        {0x8700401Bu, "No account has that username."},
-        {0x8700401Cu, "Beta access for this account has ended. It cannot apply again."},
-        {0x8700401Du, "The account already owns this printer."},
-        {0x8700401Eu, "This team already holds the most printers allowed."},
-        {0x8700401Fu, "This team has too many members to share a printer with."},
-        {0x87004020u, "The account has reached its daily limit for cloud prints. Try again after the limit resets."},
-        {0x87004021u, "The cloud did not accept the command. It was not sent to the printer."},
-        {0x87004022u, "The account has this printer through a team. Leave the team to give it up."},
-        {0x87004023u, "This printer is already shared with the most teams allowed."},
-        {0x88004001u, "The printer firmware has shut down or failed to start. Check the printer, then restart the firmware."},
-    }));
-
     const auto catalog = OPCP::ErrorCatalog::load(path_to_utf8(bundled_orca_catalogue_path()));
     REQUIRE(catalog.has_value());
 
-    CAPTURE(code);
-    const auto message = catalog->dialog_message(code);
-    REQUIRE(message.has_value());
-    CHECK(*message == expected);
-}
+    const std::vector<std::pair<std::uint32_t, std::string>> dialog_entries = {
+        {0x03004801u, "The printer service cannot reach the printer control interface. Check the control connection."},
+        {0x03004802u, "The printer firmware or external printer software reports an unspecified device fault."},
+        {0x03004803u, "The printer firmware has shut down or failed to start. Check the printer and firmware before attempting a restart."},
+        {0x0300D001u, "The chamber is too hot for the selected filament."},
+        {0x0300D002u, "Chamber temperature cannot be set while low-temperature filament is loaded."},
+        {0x0300D003u, "The requested chamber target was too low for control. Chamber temperature control was disabled and its target was set to zero."},
+        {0x05004801u, "The printer service is unavailable."},
+        {0x05004802u, "A printer service subsystem is unavailable."},
+        {0x05004803u, "The printer service cannot determine the printer's current state."},
+        {0x05004804u, "The printer service cannot access or use its file storage."},
+        {0x05004805u, "The printer service's print staging area is unavailable."},
+        {0x07004801u, "The saved filament slot configuration is invalid."},
+        {0x07004802u, "The printer service's filament mapping is unavailable or invalid."},
+        {0x07004803u, "The current filament mapping has not been verified."},
+        {0x07008011u, "{box} has run out of filament. Insert new filament into the same slot to continue."},
+        {0x0700D001u, "{box} is above the selected filament's softening temperature. Allow it to cool before loading."},
+        {0x0C004801u, "The printer service has no camera source available."},
+        {0x0C004802u, "The printer service cannot reach the configured camera source. Check the camera source and connection."},
+        {0x0C004803u, "The saved camera configuration is invalid."},
+        {0x0C004804u, "The camera source returned an invalid or unusable frame."},
+    };
+    for (const auto& [code, expected] : dialog_entries) {
+        CAPTURE(code);
+        const auto message = catalog->dialog_message(code);
+        REQUIRE(message.has_value());
+        CHECK(*message == expected);
+    }
 
-TEST_CASE("The bundled Orca OPCP catalogue keeps the module 88 fallback and HMS allocations", "[ErrorLookup][Regression]")
-{
-    const auto catalog = OPCP::ErrorCatalog::load(path_to_utf8(bundled_orca_catalogue_path()));
-
-    REQUIRE(catalog.has_value());
-    const auto external = catalog->dialog_message(0x88004000);
-    REQUIRE(external.has_value());
-    CHECK(*external == "The printer firmware or software reported an error.");
-
-    const auto cloud_hms = catalog->hms_message(0x87000000, 0x00030001);
-    REQUIRE(cloud_hms.has_value());
-    CHECK(*cloud_hms == "Cloud authentication failed.");
+    const std::vector<std::pair<std::string, std::string>> hms_entries = {
+        {"0300000000020802", "The printer firmware has shut down or failed to start."},
+        {"0300000000030801", "The printer service cannot reach the printer control interface."},
+        {"0500000000030801", "The printer service's state database is unavailable. State may not persist."},
+        {"0500000000030802", "The printer service has an unresolved update failure."},
+        {"0500000000030803", "A printer service compatibility listener is unavailable."},
+        {"0500000000040804", "The printer service is running the previous version after an update rollback."},
+        {"0700000000030801", "Per-print filament mapping is unavailable because required printer configuration is missing."},
+        {"0700200000020001", "{box} slot {slot} has run out of filament. Insert new filament into the same slot to continue."},
+        {"0C00000000030801", "The printer service cannot reach the configured camera source."},
+    };
+    for (const auto& [key, expected] : hms_entries) {
+        CAPTURE(key);
+        const auto attr = static_cast<std::uint32_t>(std::stoul(key.substr(0, 8), nullptr, 16));
+        const auto code = static_cast<std::uint32_t>(std::stoul(key.substr(8, 8), nullptr, 16));
+        const auto message = catalog->hms_message(attr, code);
+        REQUIRE(message.has_value());
+        CHECK(*message == expected);
+    }
 }

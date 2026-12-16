@@ -10,22 +10,32 @@
 
 #include <boost/smart_ptr/shared_ptr.hpp>
 #include <cstddef>
+#include <functional>
+#include <memory>
+#include <optional>
 #include <set>
 #include <vector>
 
+#include "DeviceManager.hpp"
 #include "GUI_Utils.hpp"
+#include "PrePrintChecker.hpp"
 #include "wxExtensions.hpp"
+#include "slic3r/Utils/IPrinterAgent.hpp"
+#include "slic3r/Utils/OPCPCommands.hpp"
 
 #include <wx/event.h>
 #include <string>
 #include <wx/frame.h>
 #include <wx/panel.h>
+#include <wx/string.h>
+#include <wx/timer.h>
 
 class Button;
 class SwitchButton;
 class Label;
 class StaticBox;
 class PrinterFileSystem;
+class wxDataViewListCtrl;
 
 namespace Slic3r {
 
@@ -34,6 +44,16 @@ class MachineObject;
 namespace GUI {
 
 class ImageGrid;
+
+// Why an OPCP printer cannot print a file from its storage now, in the print dialog's terms, or
+// nothing when it can. It refuses as the print dialog does: while a job is loaded or a filament
+// change runs, and while the printer reports no usable storage (OPCP 07, Storage state and
+// Starting a print).
+std::optional<PrintDialogStatus> stored_file_print_refusal(MachineObject* obj);
+
+// What the History view's row of `job` shows, column by column: the file, the result, when the job
+// started and ended, and how long it printed. A value the printer did not give shows as a dash.
+std::vector<wxString> print_history_row(const OPCP::PrintJob& job);
 
 class MediaFilePanel : public wxPanel
 {
@@ -60,6 +80,33 @@ private:
 
     void doAction(size_t index, int action);
 
+    void printStoredFile(size_t index);
+    // Asks the user to print the stored file `path`, shown as `name`: a project with several `plates` asks
+    // which, one plate or a plain G-code (`plate` 0) asks to go ahead. Then checks the timelapse storage
+    // and starts it.
+    void confirmStoredPrint(const std::string& path, const wxString& name, int plate, const std::vector<int>& plates);
+    // Starts the stored file `path` on the panel's printer: the plate `plate` of a project, or a G-code.
+    void sendStoredPrint(const std::string& path, int plate);
+    void onPrintCheckTimer(wxTimerEvent& event);
+
+    void updateRoom(MachineObject* obj);
+
+    // The History view of an OPCP printer, beside its videos and models.
+    void showHistory(bool show);
+    void requestHistory();
+    void updateHistory(MachineObject* obj);
+
+    // Shows the OPCP printer's folder bar, New folder and the cards' Move and Delete folder where its
+    // model view offers them.
+    void updateStorageControls();
+    void createFolder();
+    void deleteFolder(size_t index);
+    void moveFile(size_t index);
+    // Sends one change of the printer's storage, files.<`command`>, through `send`; once the printer
+    // answers, the list is read again, or the refusal told.
+    void changeStorage(const std::string& command, const std::function<int(IPrinterAgent&, PrinterFileChangeFn)>& send);
+    void storageChanged(const std::string& command, const std::string& machine, const PrinterFileChange& change);
+
 private:
     ScalableBitmap m_bmp_loading;
     ScalableBitmap m_bmp_failed;
@@ -81,6 +128,45 @@ private:
     ::Button *m_button_refresh = nullptr;
     ::Button *m_button_management = nullptr;
     ::Button *m_button_select_all = nullptr;
+    ::Label  *m_room_label = nullptr;
+    // Whether the user has been told that the printer left files out of the list shown.
+    bool      m_truncated_list_told = false;
+
+    ::Button *m_button_history = nullptr;
+    wxPanel  *m_history_panel  = nullptr;
+    ::Label  *m_history_status = nullptr;
+    wxDataViewListCtrl *m_history_list = nullptr;
+    bool      m_history_shown = false;
+    // The printer's history state and update count the view shows.
+    MachineObject::PrintHistoryState m_history_view_state   = MachineObject::PrintHistoryState::None;
+    int                              m_history_view_updates = -1;
+
+    // The folder of the model view: the folder shown, and the way up.
+    ::StaticBox *m_folder_panel      = nullptr;
+    ::Button    *m_button_up         = nullptr;
+    ::Label     *m_folder_label      = nullptr;
+    ::Button    *m_button_new_folder = nullptr;
+    // Which optional storage commands the OPCP printer is offered: each is hidden for the session once
+    // the printer answers it "unsupported command", and the changes go only over its LAN session.
+    bool m_offers_history = false;
+    bool m_offers_mkdir   = false;
+    bool m_offers_rmdir   = false;
+    bool m_offers_move    = false;
+    // Ends with the panel, so a storage change answered later finds it gone.
+    std::shared_ptr<int> m_token = std::make_shared<int>(0);
+
+    // A print from storage waiting for the timelapse storage check, or for the deletion of the oldest videos,
+    // as the print dialog waits for them.
+    static constexpr int kPrintCheckIntervalMs = 100;
+    static constexpr int kPrintCheckTimeoutMs  = 5000;
+    wxTimer     m_print_check_timer;
+    std::string m_print_check_machine;
+    std::string m_print_check_path;
+    int         m_print_check_plate      = 0;
+    // Whether the plates of a project the user asked to print are still being read from the printer.
+    bool        m_print_plates_pending   = false;
+    bool        m_print_check_deleting   = false;
+    int         m_print_check_elapsed_ms = 0;
 
     ImageGrid * m_image_grid   = nullptr;
 
@@ -99,6 +185,8 @@ private:
     bool        m_device_busy  = false;
     bool        m_waiting_enable = false;
     bool        m_waiting_support = false;
+    // An OPCP printer: its files come through OpcpFileTunnel.
+    bool        m_opcp = false;
 
     int m_last_mode = 0;
     int m_last_type = 0;

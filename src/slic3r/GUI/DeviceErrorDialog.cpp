@@ -221,11 +221,11 @@ DeviceErrorDialog::DeviceErrorDialog(MachineObject* obj, wxWindow* parent, wxWin
     wxGetApp().UpdateDlgDarkUI(this);
 
     Bind(wxEVT_WEBREQUEST_STATE, &DeviceErrorDialog::on_webrequest_state, this);
+    // Closing the dialog closes the printer's own.
     Bind(wxEVT_CLOSE_WINDOW, [this](wxCloseEvent &e){
-        // Only the error the dialog still represents may be acknowledged. A
-        // status error that changed since the dialog opened sends nothing, and a
-        // text identity has no code to acknowledge.
-        if (can_send_printer_command()) { m_obj->command_clean_print_error_uiop(m_obj->print_error); }
+        // Closing the dialog closes the printer's own; the dialog decides whether
+        // the error it still represents may be acknowledged.
+        dismiss_error_dialog();
         e.Skip();
     });
 
@@ -540,12 +540,17 @@ bool DeviceErrorDialog::can_send_printer_command() const
 {
     if (!m_obj || !m_has_numeric_code)
         return false;
-    // A command dialog describes its own reply; it must keep answering for that
-    // reply regardless of the printer's current status error.
+    // A command dialog describes its own reply; a Bambu command dialog must keep
+    // answering for that reply regardless of the printer's current status error.
+    // An OPCP reply dialog sends nothing: its dialog commands answer the fault
+    // the printer's status reports alone (OPCP 05, Error dialog).
     if (m_origin != DeviceErrorOrigin::Status)
-        return true;
+        return !m_obj->is_opcp();
+    // A status dialog may answer only the fault it still represents: a numeric
+    // error that is still current and still a fault.
     return displayed_identity_matches(m_error_code, m_has_numeric_code,
-                                      m_obj->m_print_error_raw, m_obj->print_error);
+                                      m_obj->m_print_error_raw, m_obj->print_error) &&
+           m_obj->print_error_is_fault();
 }
 
 bool DeviceErrorDialog::render_error_contents(uint32_t error_code, const std::string& identity,
@@ -777,6 +782,18 @@ void DeviceErrorDialog::update_contents(const wxString& title, const wxString& t
     }
 };
 
+bool DeviceErrorDialog::sends_commands() const
+{
+    return !(m_origin == DeviceErrorOrigin::Command && m_obj && m_obj->is_opcp());
+}
+
+void DeviceErrorDialog::dismiss_error_dialog()
+{
+    if (!m_obj || !sends_commands() || !can_send_printer_command())
+        return;
+    m_obj->command_clean_print_error_uiop(m_obj->is_opcp() ? m_error_code : m_obj->print_error);
+}
+
 void DeviceErrorDialog::on_button_click(ActionButton btn_id)
 {
     // Keep the informational navigation actions, but send a printer command only
@@ -784,7 +801,7 @@ void DeviceErrorDialog::on_button_click(ActionButton btn_id)
     // error that changed while the dialog was open, sends nothing.
     const bool ui_only_action = btn_id == CHECK_ASSISTANT || btn_id == JUMP_TO_LIVEVIEW ||
                                 btn_id == OK_JUMP_RACK || btn_id == CANCEL || btn_id == DBL_CHECK_CANCEL;
-    if (!ui_only_action && !can_send_printer_command()) {
+    if (!ui_only_action && (!sends_commands() || !can_send_printer_command())) {
         Hide();
         return;
     }
@@ -830,6 +847,8 @@ void DeviceErrorDialog::on_button_click(ActionButton btn_id)
     }
     case DeviceErrorDialog::OK_BUTTON: {
         m_obj->command_clean_print_error(m_obj->subtask_id_, m_error_code);
+        if (m_obj->is_opcp())
+            dismiss_error_dialog();
         break;/*do nothing*/
     }
     case DeviceErrorDialog::FILAMENT_LOAD_RESUME: {
@@ -859,7 +878,7 @@ void DeviceErrorDialog::on_button_click(ActionButton btn_id)
         break;
     }
     case DeviceErrorDialog::TURN_OFF_FIRE_ALARM: {
-        m_obj->command_stop_buzzer();
+        m_obj->command_stop_buzzer(m_error_code);
         break;
     }
     case DeviceErrorDialog::RETRY_PROBLEM_SOLVED: {

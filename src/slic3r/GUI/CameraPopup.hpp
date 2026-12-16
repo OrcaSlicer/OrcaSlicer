@@ -70,6 +70,7 @@ public:
 
 protected:
     void on_switch_recording(wxCommandEvent& event);
+    void on_switch_timelapse(wxCommandEvent& event);
     void on_set_resolution();
     void sdcard_absent_hint();
     void on_camera_source_changed(wxCommandEvent& event);
@@ -79,6 +80,7 @@ protected:
     void select_curr_radiobox(int btn_idx);
     void sync_resolution_setting(std::string resolution);
     void reset_resolution_setting();
+    void update_timelapse_switch();
     wxString to_resolution_label_string(CameraResolution resolution);
     std::string to_resolution_msg_string(CameraResolution resolution);
 
@@ -90,6 +92,8 @@ private:
     SwitchButton* m_switch_recording;
     wxStaticText* m_text_vcamera;
     SwitchButton* m_switch_vcamera;
+    wxStaticText* m_text_timelapse;
+    SwitchButton* m_switch_timelapse;
 #if !BBL_RELEASE_TO_PUBLIC
     wxStaticText* m_text_liveview_retry;
     SwitchButton* m_switch_liveview_retry;

@@ -9,6 +9,7 @@
 #include "slic3r/GUI/DeviceTab/uiAmsHumidityPopup.h"
 
 #include "slic3r/GUI/DeviceCore/DevFilaSystem.h"
+#include "slic3r/GUI/DeviceCore/DevExtruderSystem.h"
 #include "slic3r/GUI/DeviceCore/DevConfig.h"
 #include "slic3r/GUI/DeviceCore/DevManager.h"
 
@@ -32,6 +33,7 @@
 #include <cmath>
 #include <algorithm>
 #include <wx/chartype.h>
+#include <wx/wxcrt.h>
 #include "slic3r/GUI/Widgets/Button.hpp"
 #include <optional>
 #include <utility>
@@ -118,8 +120,7 @@ int generic_ams_preview_width(wxWindow *window, int lane_count)
 
 bool use_generic_ams_layout(AMSModel model)
 {
-    return model == AMSModel::GENERIC_AMS &&
-           (!wxGetApp().preset_bundle || !wxGetApp().preset_bundle->is_bbl_vendor());
+    return model == AMSModel::GENERIC_AMS && !is_bbl_agent_selected_printer();
 }
 bool AMSinfo::parse_ams_info(MachineObject *obj, DevAms *ams, bool remain_flag, bool humidity_flag)
 {
@@ -141,7 +142,21 @@ bool AMSinfo::parse_ams_info(MachineObject *obj, DevAms *ams, bool remain_flag, 
     nozzle_id = ams->GetExtruderId();
     switch_pos = ams->GetSwitcherPos(); // Orca: carry the switch inlet for inlet-aware panel placement
     cans.clear();
-    for (int i = 0; i < ams->GetTrays().size(); i++) {
+    // An OPCP unit lists only its configured slots, which may be any of its lanes (OPCP 06, Trays):
+    // draw those by id. Other units number their slots from 0.
+    std::vector<int> slot_ids;
+    if (obj && obj->is_opcp()) {
+        for (const auto& tray : ams->GetTrays()) {
+            try {
+                slot_ids.push_back(std::stoi(tray.first));
+            } catch (...) {}
+        }
+        std::sort(slot_ids.begin(), slot_ids.end());
+    } else {
+        for (int i = 0; i < static_cast<int>(ams->GetTrays().size()); i++)
+            slot_ids.push_back(i);
+    }
+    for (const int i : slot_ids) {
         auto    it = ams->GetTrays().find(std::to_string(i));
         Caninfo info;
         // tray is exists
@@ -262,19 +277,31 @@ void AMSinfo::parse_ext_info(MachineObject* obj, DevAmsTray tray) {
     this->cans.push_back(info);
 }
 
+int AMSinfo::can_position(const std::string& can_id) const
+{
+    for (std::size_t position = 0; position < cans.size(); ++position)
+        if (cans[position].can_id == can_id)
+            return static_cast<int>(position);
+    return -1;
+}
+
+std::string AMSinfo::can_id_at(int position) const
+{
+    return position >= 0 && static_cast<std::size_t>(position) < cans.size() ? cans[static_cast<std::size_t>(position)].can_id
+                                                                               : std::string();
+}
+
+bool AMSinfo::same_slots(const AMSinfo& other) const
+{
+    return std::equal(cans.begin(), cans.end(), other.cans.begin(), other.cans.end(),
+                      [](const Caninfo& a, const Caninfo& b) { return a.can_id == b.can_id; });
+}
+
 Caninfo AMSinfo::get_caninfo(const std::string& can_id, bool& found) const
 {
-    found = false;
-    for (const auto& can_info : cans)
-    {
-        if (can_info.can_id == can_id)
-        {
-            found = true;
-            return can_info;
-        }
-    }
-
-    return Caninfo();
+    const int position = can_position(can_id);
+    found              = position >= 0;
+    return found ? cans[static_cast<std::size_t>(position)] : Caninfo();
 };
 
 int AMSinfo::get_humidity_display_idx() const
@@ -562,6 +589,17 @@ void AMSrefresh::paintEvent(wxPaintEvent &evt)
 
 void AMSrefresh::UpdateInfo(std::string ams_id, Caninfo info)
 {
+    // An OPCP unit offers its tag re-read only when it reads spool tags and the printer takes the
+    // command (OPCP 06, print.ams_get_rfid); without it the slot keeps its name and loses the button.
+    // The manifest can change while the slot does not, so this is checked on every update.
+    DeviceManager* devices      = wxGetApp().getDeviceManager();
+    MachineObject* printer      = devices ? devices->get_selected_machine() : nullptr;
+    const bool     disable_mode = printer && printer->is_opcp() && !printer->opcp_unit_reads_tags(atoi(ams_id.c_str()));
+    if (disable_mode != m_disable_mode) {
+        m_disable_mode = disable_mode;
+        Refresh();
+    }
+
     if (m_ams_id == ams_id && m_info == info)
     {
         return;
@@ -573,8 +611,10 @@ void AMSrefresh::UpdateInfo(std::string ams_id, Caninfo info)
     if (!m_ams_id.empty() && !m_can_id.empty()) {
         auto aid = atoi(m_ams_id.c_str());
         auto tid = atoi(m_can_id.c_str());
-        auto tray_id = aid * 4 + tid;
-        m_refresh_id = wxGetApp().transition_tridid(tray_id);
+        // An OPCP unit may have more than 4 lanes, so its slots are named by the unit's position,
+        // as the sidebar and the mapping popup name them.
+        const wxString position_label = printer && printer->is_opcp() ? printer->GetFilaSystem()->GetSlotLabelByPosition(aid, tid) : wxString();
+        m_refresh_id = !position_label.empty() ? position_label : wxGetApp().transition_tridid(aid * 4 + tid);
     }
 
     Refresh();
@@ -1809,6 +1849,70 @@ void AMSLib::on_pass_road(bool pass)
     }
 }
 
+wxString unit_automation_name(MachineObject* printer, int ams_id)
+{
+    if (printer && printer->is_opcp())
+        return printer->GetFilaSystem()->GetUnitLabelByPosition(ams_id);
+    wxString label = wxGetApp().transition_tridid(ams_id * 4);
+    while (!label.empty() && wxIsdigit(label.Last()))
+        label.RemoveLast();
+    return label;
+}
+
+wxString slot_automation_name(MachineObject* printer, const std::string& ams_id, const std::string& slot_id)
+{
+    if (ams_id.empty() || slot_id.empty())
+        return wxString();
+    const int aid   = atoi(ams_id.c_str());
+    const int tid   = atoi(slot_id.c_str());
+    const int tools = printer ? printer->GetExtderSystem()->GetTotalExtderCount() : 1;
+    if (printer && printer->is_opcp()) {
+        if (printer->is_opcp_spool_holder(aid))
+            return tools > 1 ? wxString::Format("Ext T%d", VIRTUAL_TRAY_MAIN_ID - aid) : wxString("Ext");
+        return printer->GetFilaSystem()->GetSlotLabelByPosition(aid, tid);
+    }
+    // A spool holder is one the app knows by Bambu's fixed 255/254 pair, or one the printer lists as
+    // an external spool: a generic printer reports the holders it has, so a preset/device
+    // extruder-count mismatch cannot misclassify one. Everything else is an AMS lane.
+    if (devPrinterUtil::IsVirtualSlot(aid) || (printer && printer->get_external_virtual_tray(ams_id) != nullptr)) {
+        if (tools < 2)
+            return "Ext";
+        if (aid == VIRTUAL_TRAY_MAIN_ID)
+            return "Ext-R";
+        if (aid == VIRTUAL_TRAY_DEPUTY_ID)
+            return "Ext-L";
+        return wxString::Format("Ext T%d", VIRTUAL_TRAY_MAIN_ID - aid);
+    }
+    return wxGetApp().transition_tridid(aid * 4 + tid);
+}
+
+namespace {
+void set_automation_name(wxWindow* window, const wxString& name)
+{
+    if (name.empty() || window->GetName() == name)
+        return;
+    window->SetName(name);
+    // Windows shows a window's text as its label, which would otherwise keep the name it was created with.
+    window->SetLabel(name);
+}
+} // namespace
+
+void name_slot_for_automation(wxWindow* window, MachineObject* printer, const std::string& ams_id, const std::string& slot_id)
+{
+    set_automation_name(window, slot_automation_name(printer, ams_id, slot_id));
+}
+
+void name_mapping_slot_for_automation(wxWindow* window, MachineObject* printer, int ams_id, int slot_id)
+{
+    // An AMS HT's id, 0x80 to 0x87, plus its one slot's is the tray id the picker draws by
+    // transition_tridid.
+    const bool ams_ht = !(printer && printer->is_opcp()) && ams_id >= 0x80 && ams_id <= 0x87;
+    if (ams_ht)
+        set_automation_name(window, wxGetApp().transition_tridid(ams_id + slot_id));
+    else
+        name_slot_for_automation(window, printer, std::to_string(ams_id), std::to_string(slot_id));
+}
+
 void AMSLib::UpdateInfo(Caninfo info, std::string ams_idx, bool refresh)
 {
     DeviceManager* dev = Slic3r::GUI::wxGetApp().getDeviceManager();
@@ -1819,6 +1923,7 @@ void AMSLib::UpdateInfo(Caninfo info, std::string ams_idx, bool refresh)
     m_info = info;
     m_ams_id = ams_idx;
     m_slot_id = info.can_id;
+    name_slot_for_automation(this, m_obj, m_ams_id, m_slot_id);
     if (refresh) Refresh();
 }
 
@@ -2294,10 +2399,11 @@ void AMSRoadUpPart::doRender(wxDC& dc)
             dc.DrawLine(lane_centers.front(), height, lane_centers.back(), height);
         dc.DrawLine(size.x / 2, height, size.x / 2, size.y);
 
-        if (m_load_step != AMSPassRoadSTEP::AMS_ROAD_STEP_NONE &&
-            m_load_slot_index >= 0 && m_load_slot_index < lane_count) {
-            const int lane_center = lane_centers[m_load_slot_index];
-            dc.SetPen(wxPen(_get_diff_clr(this, m_amsinfo.cans[m_load_slot_index].material_colour), 4, wxPENSTYLE_SOLID));
+        // The loading slot is named by its id, which an OPCP unit that lists only some slots draws elsewhere.
+        const int load_position = m_amsinfo.can_position(std::to_string(m_load_slot_index));
+        if (m_load_step != AMSPassRoadSTEP::AMS_ROAD_STEP_NONE && load_position >= 0) {
+            const int lane_center = lane_centers[load_position];
+            dc.SetPen(wxPen(_get_diff_clr(this, m_amsinfo.cans[load_position].material_colour), 4, wxPENSTYLE_SOLID));
             dc.DrawLine(lane_center, 0, lane_center, height);
             dc.DrawLine(std::min(lane_center, size.x / 2), height,
                         std::max(lane_center, size.x / 2), height);
@@ -3134,6 +3240,12 @@ void AMSHumidity::create(wxWindow* parent, wxWindowID id, const wxPoint& pos, co
 
 void AMSHumidity::UpdateInfo(AMSinfo amsinfo)
 {
+    if (!amsinfo.ams_id.empty()) {
+        DeviceManager*   devices = wxGetApp().getDeviceManager();
+        const wxString unit    = unit_automation_name(devices ? devices->get_selected_machine() : nullptr, atoi(amsinfo.ams_id.c_str()));
+        // Not translated, as automation's names are not: "A humidity".
+        set_automation_name(this, unit.empty() ? wxString() : unit + " humidity");
+    }
     if (m_amsinfo != amsinfo)
     {
         m_amsinfo = amsinfo;
@@ -3451,7 +3563,7 @@ void AmsItem::AddCan(Caninfo caninfo, int canindex, int maxcan, wxBoxSizer* size
     AMSrefresh* m_panel_refresh;
     if (m_ams_model != AMSModel::EXT_AMS)
     {
-        m_panel_refresh = new AMSrefresh(amscan, m_info.ams_id, m_can_count, caninfo);
+        m_panel_refresh = new AMSrefresh(amscan, m_info.ams_id, wxString::FromUTF8(caninfo.can_id), caninfo);
         m_can_refresh_list[caninfo.can_id] = m_panel_refresh;
     }
     else if (m_ams_model == AMSModel::EXT_AMS){
@@ -3617,22 +3729,23 @@ void AmsItem::UpdateInfo(AMSinfo info)
         m_humidity->UpdateInfo(m_info);
     }
 
-    for (int i = 0; i < m_can_count; i++) {
-        auto it = m_can_refresh_list.find(std::to_string(i));
+    // Each drawn slot takes the information of the slot with its id.
+    for (const Caninfo& can : info.cans) {
+        auto it = m_can_refresh_list.find(can.can_id);
         if (it == m_can_refresh_list.end()) break;
 
         auto refresh = it->second;
         if (refresh != nullptr){
-            refresh->UpdateInfo(info.ams_id, info.cans[i]);
+            refresh->UpdateInfo(info.ams_id, can);
             refresh->Show();
         }
     }
 
-    for (int i = 0; i < m_can_lib_list.size(); i++) {
-        AMSLib* lib = m_can_lib_list[std::to_string(i)];
+    for (auto& [can_id, lib] : m_can_lib_list) {
         if (lib != nullptr){
-            if (i < m_can_count){
-                lib->UpdateInfo(info.cans[i], info.ams_id);
+            const int position = info.can_position(can_id);
+            if (position >= 0){
+                lib->UpdateInfo(info.cans[position], info.ams_id);
                 lib->Show();
             }
             else{
@@ -3835,7 +3948,9 @@ std::string AmsItem::GetCurrentCan()
     if (m_canlib_selection < 0)
         return "";
 
-    return wxString::Format("%d", m_canlib_selection).ToStdString();
+    // The selected slot's id, which is not its drawn position on a unit that lists only some slots.
+    const std::string can_id = m_info.can_id_at(m_canlib_selection);
+    return !can_id.empty() ? can_id : wxString::Format("%d", m_canlib_selection).ToStdString();
 }
 
 void AmsItem::paintEvent(wxPaintEvent& evt)

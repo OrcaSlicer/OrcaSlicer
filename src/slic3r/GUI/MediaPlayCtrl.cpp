@@ -197,6 +197,9 @@ MediaPlayCtrl::MediaPlayCtrl(wxWindow *parent, wxMediaCtrl3 *media_ctrl, const w
 
 MediaPlayCtrl::~MediaPlayCtrl()
 {
+    // A late snapshot failure report must not reach this object once it is gone.
+    if (auto *web_ctrl = dynamic_cast<WebMediaController *>(m_web_ctrl))
+        web_ctrl->set_failure_callback(nullptr);
     if (m_webrtc_ctrl)
         m_webrtc_ctrl->Stop();
     m_media_ctrl->EndExternalStream();
@@ -215,6 +218,23 @@ MediaPlayCtrl::~MediaPlayCtrl()
 void MediaPlayCtrl::SetWebMediaController(IMediaController *ctrl)
 {
     m_web_ctrl = ctrl;
+    if (auto *web_ctrl = dynamic_cast<WebMediaController *>(m_web_ctrl)) {
+        // The snapshot page reports when it stops receiving frames. The weak token keeps a queued
+        // report from reaching a destroyed MediaPlayCtrl.
+        web_ctrl->set_failure_callback([this, token = std::weak_ptr<int>(m_token)] {
+            if (token.expired())
+                return;
+            CallAfter([this, token] {
+                if (token.expired())
+                    return;
+                // Only a snapshot the user did not stop is a failure, and it is not reopened here.
+                if (m_last_mode != CameraStreamMode::http_snapshot || m_web_user_stopped || m_last_state == MEDIASTATE_IDLE)
+                    return;
+                m_failed_code = 3;
+                Stop(_L("Failed to load the camera stream."));
+            });
+        });
+    }
     set_active_media_controller(current_mode());
 }
 
@@ -250,9 +270,23 @@ CameraStreamMode MediaPlayCtrl::current_mode() const
     return agent ? agent->get_camera_stream_mode() : CameraStreamMode::none;
 }
 
+void MediaPlayCtrl::apply_camera_orientation()
+{
+    bool flip_horizontal = false;
+    bool flip_vertical   = false;
+    int  rotation        = 0;
+    // A printer that reports none gets the plain frame, not the previous printer's turn.
+    auto agent = wxGetApp().getAgent();
+    if (agent)
+        agent->get_camera_orientation(flip_horizontal, flip_vertical, rotation);
+    m_media_ctrl->SetFrameOrientation(flip_horizontal, flip_vertical, rotation);
+    if (auto* web_ctrl = dynamic_cast<WebMediaController*>(m_web_ctrl))
+        web_ctrl->set_orientation(flip_horizontal, flip_vertical, rotation);
+}
+
 void MediaPlayCtrl::update_idle_image()
 {
-    if (wxGetApp().preset_bundle && wxGetApp().preset_bundle->is_bbl_vendor())
+    if (is_bbl_agent_selected_printer())
         m_media_ctrl->SetIdleImage(from_u8(resources_dir() + "/images/live_stream_bambu.png"));
     else
         m_media_ctrl->SetIdleImage(from_u8(resources_dir() + "/images/live_stream_default.png"));
@@ -271,6 +305,7 @@ void MediaPlayCtrl::SetMachineObject(MachineObject* obj)
         m_last_mode = mode;
     }
     set_active_media_controller(mode);
+    apply_camera_orientation();
 
     const bool uses_local_camera_url = mode == CameraStreamMode::http || mode == CameraStreamMode::https ||
                                        mode == CameraStreamMode::http_snapshot || mode == CameraStreamMode::rtsp;
@@ -815,6 +850,7 @@ void MediaPlayCtrl::TogglePlay()
             m_last_user_play = wxDateTime::Now();
         }
         m_next_retry = wxDateTime::Now();
+        apply_camera_orientation();
         Play();
     }
 }

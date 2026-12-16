@@ -1,5 +1,6 @@
 #include "NetworkAgent.hpp"
 
+#include <cstddef>
 #include <map>
 #include <set>
 #include <memory>
@@ -18,6 +19,7 @@
 #include "ICloudServiceAgent.hpp"
 #include "ICameraSignalingChannel.hpp"
 #include "IPrinterAgent.hpp"
+#include "OrcaCloudServiceAgent.hpp"
 #include "BBLNetworkPlugin.hpp"
 #include "bambu_networking.hpp"
 
@@ -102,6 +104,8 @@ void NetworkAgent::set_load_error(const std::string& message, const std::string&
 NetworkAgent::NetworkAgent(std::shared_ptr<ICloudServiceAgent> cloud_agent, std::shared_ptr<IPrinterAgent> printer_agent)
     : m_printer_agent(std::move(printer_agent))
 {
+    if (m_printer_agent)
+        m_printer_agent_id = m_printer_agent->get_agent_info().id;
     if (!cloud_agent) {
         BOOST_LOG_TRIVIAL(warning) << "Null cloud agent provided, skipping agent initialization";
         return;
@@ -123,7 +127,15 @@ void NetworkAgent::add_cloud_agent(const std::string& provider, std::shared_ptr<
 {
     if (agent) {
         m_cloud_agents[provider] = std::move(agent);
+        // A callback set before this agent existed must reach it too.
+        apply_cloud_job_error_fn(*m_cloud_agents[provider]);
     }
+}
+
+void NetworkAgent::apply_cloud_job_error_fn(ICloudServiceAgent& agent) const
+{
+    if (auto* cloud_agent = dynamic_cast<OrcaCloudServiceAgent*>(&agent))
+        cloud_agent->set_on_job_error_fn(m_printer_callbacks.on_cloud_job_error_fn);
 }
 
 void NetworkAgent::set_printer_agent(std::shared_ptr<IPrinterAgent> printer_agent)
@@ -144,6 +156,33 @@ void NetworkAgent::set_printer_agent(std::shared_ptr<IPrinterAgent> printer_agen
         return;
 
     apply_printer_callbacks(m_printer_agent, m_printer_callbacks);
+}
+
+std::shared_ptr<IPrinterAgent> NetworkAgent::agent_for(const std::string& agent_id) const
+{
+    if (agent_id.empty())
+        return nullptr;
+    if (m_printer_agent && m_printer_agent_id == agent_id)
+        return m_printer_agent;
+    return m_printer_agent_resolver ? m_printer_agent_resolver(agent_id) : nullptr;
+}
+
+bool NetworkAgent::make_agent_live(const std::string& agent_id)
+{
+    if (!agent_id.empty() && m_printer_agent && m_printer_agent_id == agent_id)
+        return true;
+    auto agent = agent_for(agent_id);
+    if (!agent)
+        return false;
+    set_printer_agent(std::move(agent));
+    notify_printer_agent_changed();
+    return true;
+}
+
+void NetworkAgent::notify_printer_agent_changed()
+{
+    if (m_on_printer_agent_changed)
+        m_on_printer_agent_changed();
 }
 
 void* NetworkAgent::get_network_agent() { return BBLNetworkPlugin::instance().get_agent(); }
@@ -203,7 +242,9 @@ int NetworkAgent::set_on_discovery_fn(DiscoveryFn fn)
 }
 
 void NetworkAgent::sync_discovery(const std::vector<std::shared_ptr<IPrinterAgent>>& candidates,
-                                  const std::set<std::string>& disabled_agent_ids)
+                                  const std::set<std::string>&                       disabled_agent_ids,
+                                  bool                                               every_agent,
+                                  bool                                               live_scan)
 {
     std::map<std::string, std::shared_ptr<IPrinterAgent>> wanted;
     const auto consider = [&](const std::shared_ptr<IPrinterAgent>& agent) {
@@ -212,22 +253,40 @@ void NetworkAgent::sync_discovery(const std::vector<std::shared_ptr<IPrinterAgen
         const std::string agent_id = agent->get_agent_info().id;
         if (agent_id.empty())
             return;
-        // The switch only turns off scans: the live agent still reports its configured host.
         const bool requested = m_live_discovery_requested && agent == m_printer_agent;
-        if (agent->discovers_on_lan() ? requested || disabled_agent_ids.count(agent_id) == 0 : agent == m_printer_agent)
+        bool       wanted_agent;
+        if (!every_agent) {
+            // A scan the picker started keeps running after it closes, also while another agent is live.
+            const auto left = m_left_running.find(agent_id);
+            const bool left_running = left != m_left_running.end() && left->second.lock() == agent;
+            wanted_agent = agent == m_printer_agent && (live_scan || requested || is_discovering(agent_id) || left_running);
+        }
+        else
+            // The switch only turns off scans: the live agent still reports its configured host.
+            wanted_agent = agent->discovers_on_lan() ? requested || disabled_agent_ids.count(agent_id) == 0 : agent == m_printer_agent;
+        if (wanted_agent)
             wanted.emplace(agent_id, agent);
     };
-    for (const auto& agent : candidates)
-        consider(agent);
+    if (every_agent)
+        for (const auto& agent : candidates)
+            consider(agent);
     consider(m_printer_agent);
 
     for (auto it = m_discovery.begin(); it != m_discovery.end();) {
         const auto found = wanted.find(it->first);
         if (found != wanted.end() && found->second == it->second.agent) {
+            it->second.live_only = !every_agent;
             ++it;
             continue;
         }
-        stop_discovery_entry(it->second);
+        if (!every_agent && it->second.live_only) {
+            // Only its events stop: stopping a scan can wait on the agent's thread.
+            it->second.session.reset();
+            it->second.agent->set_on_ssdp_msg_fn(nullptr);
+            m_left_running[it->first] = it->second.agent;
+        } else {
+            stop_discovery_entry(it->second);
+        }
         it = m_discovery.erase(it);
     }
 
@@ -236,8 +295,21 @@ void NetworkAgent::sync_discovery(const std::vector<std::shared_ptr<IPrinterAgen
             continue;
         DiscoveryEntry& entry = m_discovery[agent_id];
         entry.agent           = agent;
+        entry.live_only       = !every_agent;
+        if (const auto left = m_left_running.find(agent_id); left != m_left_running.end()) {
+            if (left->second.lock() != agent)
+                stop_left_running(left->second);
+            m_left_running.erase(left);
+        }
         apply_discovery_callback(agent_id, entry);
         agent->start_discovery(true, false);
+    }
+
+    // With printer agents on, a scan left running is either live again above or not wanted at all.
+    if (every_agent) {
+        for (const auto& [agent_id, agent] : m_left_running)
+            stop_left_running(agent);
+        m_left_running.clear();
     }
 }
 
@@ -251,15 +323,33 @@ void NetworkAgent::stop_all_discovery(const std::string& except_agent_id)
         stop_discovery_entry(it->second);
         it = m_discovery.erase(it);
     }
+    for (auto it = m_left_running.begin(); it != m_left_running.end();) {
+        if (it->first == except_agent_id) {
+            ++it;
+            continue;
+        }
+        stop_left_running(it->second);
+        it = m_left_running.erase(it);
+    }
 }
 
 void NetworkAgent::stop_discovery(const std::string& agent_id)
 {
+    if (const auto left = m_left_running.find(agent_id); left != m_left_running.end()) {
+        stop_left_running(left->second);
+        m_left_running.erase(left);
+    }
     const auto it = m_discovery.find(agent_id);
     if (it == m_discovery.end())
         return;
     stop_discovery_entry(it->second);
     m_discovery.erase(it);
+}
+
+void NetworkAgent::stop_left_running(const std::weak_ptr<IPrinterAgent>& agent)
+{
+    if (const auto left = agent.lock())
+        left->start_discovery(false, false);
 }
 
 bool NetworkAgent::is_discovering(const std::string& agent_id) const { return m_discovery.count(agent_id) != 0; }
@@ -892,6 +982,13 @@ int NetworkAgent::set_on_relay_error_fn(OnRelayErrorFn fn)
     return -1;
 }
 
+void NetworkAgent::set_on_cloud_job_error_fn(OnCloudJobErrorFn fn)
+{
+    m_printer_callbacks.on_cloud_job_error_fn = std::move(fn);
+    for (const auto& cloud_agent_pair : m_cloud_agents)
+        apply_cloud_job_error_fn(*cloud_agent_pair.second);
+}
+
 int NetworkAgent::set_server_callback(OnServerErrFn fn)
 {
     m_printer_callbacks.on_server_err_fn = fn;
@@ -928,13 +1025,6 @@ bool NetworkAgent::supports_feature(const std::string& expected_agent_id, const 
     if (!owns_agent(expected_agent_id))
         return false;
     return m_printer_agent->supports_feature(dev_id, feature);
-}
-
-bool NetworkAgent::uses_filament_mapping(const std::string& expected_agent_id) const
-{
-    if (!owns_agent(expected_agent_id))
-        return false;
-    return m_printer_agent->uses_filament_mapping();
 }
 
 int NetworkAgent::command_ams_refresh_rfid(std::string dev_id, int ams_id, int slot_id, int sequence_id, bool lan_mode)
@@ -1166,6 +1256,11 @@ int NetworkAgent::start_send_gcode_to_sdcard(PrintParams params, OnUpdateStatusF
     return -1;
 }
 
+std::string NetworkAgent::stored_file_name(const PrintParams& params) const
+{
+    return m_printer_agent ? m_printer_agent->stored_file_name(params) : params.project_name;
+}
+
 int NetworkAgent::start_local_print(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn)
 {
     if (m_printer_agent)
@@ -1216,6 +1311,13 @@ CameraStreamMode NetworkAgent::get_camera_stream_mode() const
     return CameraStreamMode::none;
 }
 
+bool NetworkAgent::get_camera_orientation(bool& flip_horizontal, bool& flip_vertical, int& rotation) const
+{
+    if (m_printer_agent)
+        return m_printer_agent->get_camera_orientation(flip_horizontal, flip_vertical, rotation);
+    return false;
+}
+
 std::string NetworkAgent::get_local_camera_stream_url() const
 {
     if (m_printer_agent)
@@ -1237,24 +1339,34 @@ int NetworkAgent::get_hms_snapshot(std::string dev_id, std::string file_name, st
     return -1;
 }
 
-int NetworkAgent::list_printer_files(const std::string& dev_id, PrinterFileListFn callback)
+int NetworkAgent::list_printer_files(const std::string& dev_id, PrinterFileRoot root, const std::string& path, std::size_t offset,
+                                     PrinterFileListFn callback)
 {
     if (m_printer_agent)
-        return m_printer_agent->list_printer_files(dev_id, callback);
+        return m_printer_agent->list_printer_files(dev_id, root, path, offset, callback);
     return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
 }
 
-int NetworkAgent::get_printer_file_thumbnail(const std::string& dev_id, const std::string& path, PrinterFileThumbnailFn callback)
+int NetworkAgent::get_printer_file_thumbnail(const std::string& dev_id, PrinterFileRoot root, const std::string& path,
+                                             PrinterFileThumbnailFn callback)
 {
     if (m_printer_agent)
-        return m_printer_agent->get_printer_file_thumbnail(dev_id, path, callback);
+        return m_printer_agent->get_printer_file_thumbnail(dev_id, root, path, callback);
     return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
 }
 
-int NetworkAgent::delete_printer_file(const std::string& dev_id, const std::string& path, PrinterFileDeleteFn callback)
+int NetworkAgent::read_printer_file(const std::string& dev_id, PrinterFileRoot root, const std::string& path, std::uint64_t size,
+                                    PrinterFileChunkFn chunk, PrinterFileReadFn done)
 {
     if (m_printer_agent)
-        return m_printer_agent->delete_printer_file(dev_id, path, callback);
+        return m_printer_agent->read_printer_file(dev_id, root, path, size, std::move(chunk), std::move(done));
+    return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
+}
+
+int NetworkAgent::delete_printer_file(const std::string& dev_id, PrinterFileRoot root, const std::string& path, PrinterFileDeleteFn callback)
+{
+    if (m_printer_agent)
+        return m_printer_agent->delete_printer_file(dev_id, root, path, callback);
     return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
 }
 
@@ -1262,6 +1374,13 @@ int NetworkAgent::get_printer_file_metadata(const std::string& dev_id, const std
 {
     if (m_printer_agent)
         return m_printer_agent->get_printer_file_metadata(dev_id, path, callback);
+    return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
+}
+
+int NetworkAgent::read_project_file(const std::string& dev_id, const std::string& rel_path, PrinterProjectFileFn callback)
+{
+    if (m_printer_agent)
+        return m_printer_agent->read_project_file(dev_id, rel_path, callback);
     return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
 }
 

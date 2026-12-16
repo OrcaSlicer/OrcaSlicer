@@ -110,6 +110,7 @@ void TempInput::Create(wxWindow *parent, wxString text, wxString label, wxString
         e.SetId(GetId());
         ProcessEventLocally(e);
         e.Skip();
+        m_sent_on_enter.reset();
         if (m_read_only) return;
         // enter input mode
         auto temp = text_ctrl->GetValue();
@@ -128,8 +129,11 @@ void TempInput::Create(wxWindow *parent, wxString text, wxString label, wxString
 
         if (!m_on_changing) /*the wxCUSTOMEVT_SET_TEMP_FINISH event may popup a dialog, which may generate dead loop*/
         {
+            const bool sent = m_sent_on_enter && *m_sent_on_enter == text_ctrl->GetValue();
+            m_sent_on_enter.reset();
             ResetWaringDlg();
-            SetFinish();
+            if (!sent)
+                SetFinish();
         }
     });
     text_ctrl->Bind(wxEVT_TEXT_ENTER, [this](wxCommandEvent &e)
@@ -143,6 +147,7 @@ void TempInput::Create(wxWindow *parent, wxString text, wxString label, wxString
             if (CheckIsValidVal(true))
             {
                 SetFinish();
+                m_sent_on_enter = text_ctrl->GetValue();
 
                 SetOnChanging();// filter in wxEVT_KILL_FOCUS while navigating
                 text_ctrl->Navigate(); // quit edit mode

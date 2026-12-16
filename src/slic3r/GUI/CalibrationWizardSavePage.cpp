@@ -5,6 +5,7 @@
 #include "format.hpp"
 #include "Widgets/Label.hpp"
 #include "MsgDialog.hpp"
+#include "AmsMappingPopup.hpp"
 #include "DeviceCore/DevConfigUtil.h"
 #include "DeviceCore/DevNozzleSystem.h"
 #include "DeviceCore/DevNozzleRack.h"
@@ -92,8 +93,12 @@ static wxString get_default_name(wxString filament_name, CalibMode mode){
     return filament_name;
 }
 
-static wxString get_tray_name_by_tray_id(int tray_id)
+// A result's slot as the Device tab labels it. An OPCP result keys its slot by the slot's pair or a
+// spool holder's own id, as the sidebar's list does.
+static wxString get_tray_name_by_tray_id(const MachineObject* obj, int tray_id)
 {
+    if (obj && obj->is_opcp())
+        return mapping_tray_label(obj, tray_id);
     wxString tray_name;
     if (tray_id == VIRTUAL_TRAY_MAIN_ID || tray_id == VIRTUAL_TRAY_DEPUTY_ID) {
         tray_name = _L("Ext");
@@ -253,9 +258,16 @@ std::vector<std::pair<int, std::string>> CaliPASaveAutoPanel::default_naming(std
     return preset_names;
 }
 
+// The left and right grids are Bambu's two tools. An OPCP printer's results, for any number of tools,
+// go in the one grid, a column per slot.
+static bool uses_left_right_grids(const MachineObject* obj)
+{
+    return obj && obj->is_multi_extruders() && !obj->is_opcp();
+}
+
 void CaliPASaveAutoPanel::sync_cali_result(const std::vector<PACalibResult>& cali_result, const std::vector<PACalibResult>& history_result)
 {
-    if (m_obj && m_obj->is_multi_extruders()) {
+    if (uses_left_right_grids(m_obj)) {
         m_grid_panel->Hide();
         m_multi_extruder_grid_panel->Show();
         sync_cali_result_for_multi_extruder(cali_result, history_result);
@@ -320,7 +332,7 @@ void CaliPASaveAutoPanel::sync_cali_result(const std::vector<PACalibResult>& cal
         wxBoxSizer* column_data_sizer = new wxBoxSizer(wxVERTICAL);
         auto tray_title = new Label(m_grid_panel, "");
         tray_title->SetFont(Label::Head_14);
-        wxString tray_name = get_tray_name_by_tray_id(item.tray_id);
+        wxString tray_name = get_tray_name_by_tray_id(m_obj, item.tray_id);
         tray_title->SetLabel(tray_name);
 
         auto k_value = new GridTextInput(m_grid_panel, "", "", CALIBRATION_SAVE_INPUT_SIZE, item.tray_id, GridTextInputType::K, item.extruder_id);
@@ -489,7 +501,7 @@ bool CaliPASaveAutoPanel::get_result(std::vector<PACalibResult>& out_result) {
     bool is_valid = true;
     wxString err_msg;
     // Check if the input value is valid and save to m_calib_results
-    if (m_obj && m_obj->is_multi_extruders())
+    if (uses_left_right_grids(m_obj))
         save_to_result_from_widgets(m_multi_extruder_grid_panel, &is_valid, &err_msg);
     else
         save_to_result_from_widgets(m_grid_panel, &is_valid, &err_msg);
@@ -605,7 +617,8 @@ void CaliPASaveAutoPanel::sync_cali_result_for_multi_extruder(const std::vector<
         } else if (info.tray_id == VIRTUAL_TRAY_DEPUTY_ID) {
             extruder_id = 1;
         } else {
-            int ams_id  = info.tray_id / 4;
+            int ams_id = 0, slot_id = 0, tray_id = 0;
+            get_tray_ams_and_slot_id(m_obj, info.tray_id, ams_id, slot_id, tray_id);
             extruder_id = m_obj->get_extruder_id_by_ams_id(std::to_string(ams_id));
         }
         {
@@ -675,7 +688,7 @@ void CaliPASaveAutoPanel::sync_cali_result_for_multi_extruder(const std::vector<
             m_is_all_failed = false;
         }
 
-        wxString tray_name = get_tray_name_by_tray_id(item.tray_id);
+        wxString tray_name = get_tray_name_by_tray_id(m_obj, item.tray_id);
         wxButton *tray_title = new wxButton(m_multi_extruder_grid_panel, wxID_ANY, {}, wxDefaultPosition, wxSize(FromDIP(20), FromDIP(20)), wxBU_EXACTFIT | wxBU_AUTODRAW | wxBORDER_NONE);
         tray_title->SetBackgroundColour(*wxWHITE);
         tray_title->SetBitmap(*get_extruder_color_icon(full_filament_ams_list[item.tray_id].opt_string("filament_colour", 0u), tray_name.ToStdString(), FromDIP(20), FromDIP(20)));
@@ -988,6 +1001,11 @@ bool CaliPASaveManualPanel::get_result(PACalibResult& out_result) {
             out_result.setting_id = m_obj->selected_cali_preset[0].setting_id;
             out_result.extruder_id = m_obj->selected_cali_preset[0].extruder_id;
             out_result.nozzle_volume_type    = m_obj->selected_cali_preset[0].nozzle_volume_type;
+            // An OPCP printer files the entry under its slot's pair (OPCP 05, print.extrusion_cali_set).
+            if (m_obj->is_opcp()) {
+                int tray_id = out_result.tray_id;
+                get_tray_ams_and_slot_id(m_obj, out_result.tray_id, out_result.ams_id, out_result.slot_id, tray_id);
+            }
         }
         else {
             BOOST_LOG_TRIVIAL(trace) << "CaliPASaveManual: obj->selected_cali_preset is empty";
@@ -1018,7 +1036,8 @@ bool CaliPASaveManualPanel::Show(bool show) {
                         } else if (info.tray_id == VIRTUAL_TRAY_DEPUTY_ID) {
                             extruder_id = 1;
                         } else {
-                            int ams_id  = info.tray_id / 4;
+                            int ams_id = 0, slot_id = 0, tray_id = 0;
+                            get_tray_ams_and_slot_id(m_obj, info.tray_id, ams_id, slot_id, tray_id);
                             extruder_id = m_obj->get_extruder_id_by_ams_id(std::to_string(ams_id));
                         }
 
@@ -1311,7 +1330,8 @@ void CalibrationPASavePage::sync_cali_result(MachineObject* obj)
 }
 
 void CalibrationPASavePage::show_panels(CalibrationMethod method, const PrinterSeries printer_ser) {
-    if (printer_ser == PrinterSeries::SERIES_X1) {
+    // An OPCP printer's own calibration reports results per slot, as an X1-series printer's does.
+    if (printer_ser == PrinterSeries::SERIES_X1 || (curr_obj->is_opcp() && method == CalibrationMethod::CALI_METHOD_AUTO)) {
         if (method == CalibrationMethod::CALI_METHOD_MANUAL) {
             m_manual_panel->set_pa_cali_method(curr_obj->manual_pa_cali_method);
             m_manual_panel->Show();
@@ -1484,7 +1504,7 @@ void CalibrationFlowX1SavePage::sync_cali_result(const std::vector<FlowRatioCali
         wxBoxSizer* column_data_sizer = new wxBoxSizer(wxVERTICAL);
         auto tray_title = new Label(m_grid_panel, "");
         tray_title->SetFont(Label::Head_14);
-        wxString tray_name = get_tray_name_by_tray_id(item.tray_id);
+        wxString tray_name = get_tray_name_by_tray_id(curr_obj, item.tray_id);
         tray_title->SetLabel(tray_name);
 
         auto flow_ratio_value = new GridTextInput(m_grid_panel, "", "", CALIBRATION_SAVE_INPUT_SIZE, item.tray_id, GridTextInputType::FlowRatio);

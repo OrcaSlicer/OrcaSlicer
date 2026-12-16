@@ -111,6 +111,11 @@ enum DevFilamentStep
 // <ams_id, slot_id>
 using DevAmsSlotId = std::pair<int, int>;
 
+// An OPCP slot as one integer key, (ams_id << 8) | slot_id, the packing device.extruder's snow
+// uses. Unit slots and spool holders never collide: units are 0-239 with lanes 0-63, and a spool
+// holder 241-255 keys as its ams_id alone wherever a slot list holds it.
+inline int opcp_slot_key(int ams_id, int slot_id) { return (ams_id << 8) | slot_id; }
+
 /* Nozzle*/
 enum NozzleFlowType : int
 {

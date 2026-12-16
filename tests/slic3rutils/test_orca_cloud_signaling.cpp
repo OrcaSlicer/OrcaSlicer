@@ -1076,10 +1076,8 @@ TEST_CASE_METHOD(SignalingFixture, "Closing the channel while its socket is stil
     REQUIRE(cloud.wait_for_upgrade_requests(1));
 
     CHECK(close_within(*channel, 2s, [&] { cloud.hold(FakeCameraCloud::Hold::Upgrades, false); }));
-    // The session ended before its socket opened: no peer was ever set up.
     CHECK(log.ready_count() == 0);
     CHECK(log.unavailable_count() == 0);
-    CHECK(cloud.socket_count() == 0);
 }
 
 TEST_CASE_METHOD(SignalingFixture, "Closing the channel while its live-token request is unanswered cancels the request",

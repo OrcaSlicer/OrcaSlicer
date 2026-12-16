@@ -55,6 +55,7 @@
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/ProjectTask.hpp"
 #include "slic3r/GUI/DeviceManager.hpp"
+#include "slic3r/GUI/Widgets/AMSItem.hpp"
 #include "slic3r/GUI/Widgets/Label.hpp"
 #include "slic3r/GUI/wxExtensions.hpp"
 
@@ -211,7 +212,8 @@ void AmsMapingPopup::update(MachineObject* obj,
 
 // Orca: the kept fila model has no tray-level ams_type; the owning AMS type is passed in
 // (DevAms::GetAmsType() for AMS trays, DevAmsType::EXT_SPOOL for the virtual/ext slots).
-static std::optional<TrayData> sGetTrayData(DevAmsTray* tray,
+static std::optional<TrayData> sGetTrayData(const MachineObject* obj,
+                                            DevAmsTray* tray,
                                             const std::string& ams_id_str,
                                             DevAmsType ams_type)
 {
@@ -243,7 +245,12 @@ static std::optional<TrayData> sGetTrayData(DevAmsTray* tray,
         td.id = tray_id;
     }
 
-    if (ams_type != EXT_SPOOL && !tray->is_exists) {
+    // An OPCP slot reported empty, a spool holder's included, is empty; one whose filament the printer
+    // has not reported is not mapped either (OPCP 06, Empty, unknown and unconfigured slots).
+    const bool opcp = obj && obj->is_opcp();
+    if (opcp)
+        td.mappable = !tray->is_empty && tray->is_tray_info_ready();
+    if ((ams_type != EXT_SPOOL && !tray->is_exists) || (opcp && tray->is_empty)) {
         td.type = EMPTY;
     } else {
         if (!tray->is_tray_info_ready()) {
@@ -315,7 +322,8 @@ void AmsMapingPopup::update_mapping_items(MachineObject* obj, const std::vector<
 
     const auto& ams_list = obj->GetFilaSystem()->GetAmsList();
     const auto tray_map = obj->GetFilaSystem()->GetTrayIndexMap();
-    const bool generic = !wxGetApp().preset_bundle || !wxGetApp().preset_bundle->is_bbl_vendor();
+    const bool generic = !obj->is_bbl_agent_printer();
+    // An OPCP printer offers each lane only for the tools it reaches.
     for (auto ams_iter = ams_list.begin(); ams_iter != ams_list.end(); ams_iter++) {
         const auto& extruder_set = ams_iter->second->GetBindedExtruderSet();
         if (extruder_set.size() <= 0) {
@@ -370,7 +378,9 @@ void AmsMapingPopup::update_mapping_items(MachineObject* obj, const std::vector<
         std::vector<TrayData>                      tray_datas;
         std::map<std::string, DevAmsTray*>::const_iterator tray_iter;
         for (tray_iter = ams_group->GetTrays().cbegin(); tray_iter != ams_group->GetTrays().cend(); tray_iter++) {
-            auto td_opt = sGetTrayData(tray_iter->second, ams_group->GetAmsId(), ams_type);
+            if (m_tool_filter && ams_group->GetLaneTools(atoi(tray_iter->first.c_str())).count(*m_tool_filter) == 0)
+                continue;
+            auto td_opt = sGetTrayData(obj, tray_iter->second, ams_group->GetAmsId(), ams_type);
             if (td_opt.has_value()) {
                 if (generic) {
                     const auto slot = std::make_pair(td_opt->ams_id, td_opt->slot_id);
@@ -424,7 +434,7 @@ void AmsMapingPopup::update_mapping_items(MachineObject* obj, const std::vector<
 
     for (int i = obj->vt_slot.size() - 1; i >= 0; i--) {
         DevAmsTray* tray_data = &obj->vt_slot[i];
-        const auto& td_opt = sGetTrayData(tray_data, tray_data->id, DevAmsType::EXT_SPOOL);
+        const auto& td_opt = sGetTrayData(obj, tray_data, tray_data->id, DevAmsType::EXT_SPOOL);
         if (!td_opt.has_value()) {
             continue;
         }
@@ -494,8 +504,13 @@ void AmsMapingPopup::update_mapping_items(MachineObject* obj, const std::vector<
             slot->m_ams_id = td_opt->ams_id;
             slot->m_slot_id = td_opt->slot_id;
             add_ext_ams_mapping(td_opt.value(), slot);
+            name_slot_for_automation(slot, obj, std::to_string(slot->m_ams_id), std::to_string(slot->m_slot_id));
         }
     }
+
+    // Each slot is named as the Device tab names it, so automation picks a slot by the same name here.
+    for (MappingItem* item : m_mapping_item_list)
+        name_mapping_slot_for_automation(item, obj, item->m_ams_id, item->m_slot_id);
 
     _add_containers(this, left_one_slot_containers, left_four_slots_containers, m_sizer_ams_basket_left);
     _add_containers(this, right_one_slot_containers, right_four_slot_containers, m_sizer_ams_basket_right);
@@ -811,6 +826,8 @@ void AmsMapingPopup::add_ams_mapping(std::vector<TrayData> tray_data,
                 // which maps onto EMPTY placeholder trays.
                 can_pick_the_item = m_mapping_from_multi_machines;
             }
+            if (!tray_data[i].mappable)
+                can_pick_the_item = false;
         }
 
         wxColour display_color;
@@ -872,7 +889,7 @@ void AmsMapingPopup::add_ext_ams_mapping(TrayData tray_data, MappingItem* item)
         item->set_data(m_tag_material, wxColour(0xCE, 0xCE, 0xCE), "-", false, tray_data);
         item->Bind(wxEVT_LEFT_DOWN, [this, tray_data, item](wxMouseEvent& e) {
             if (!item->GetParent() || !item->GetParent()->IsEnabled() || item->m_ams_id < 0 ||
-                tray_data.ams_id != item->m_ams_id) return;
+                tray_data.ams_id != item->m_ams_id || !tray_data.mappable) return;
             item->send_event(m_current_filament_id);
             Dismiss();
         });
@@ -884,7 +901,7 @@ void AmsMapingPopup::add_ext_ams_mapping(TrayData tray_data, MappingItem* item)
         //item->set_data(wxColour(0xCE, 0xCE, 0xCE), "?", tray_data);
         item->Bind(wxEVT_LEFT_DOWN, [this, tray_data, item](wxMouseEvent& e) {
             if (!item->GetParent() || !item->GetParent()->IsEnabled() || item->m_ams_id < 0 ||
-                tray_data.ams_id != item->m_ams_id) return;
+                tray_data.ams_id != item->m_ams_id || !tray_data.mappable) return;
             item->send_event(m_current_filament_id);
             Dismiss();
         });

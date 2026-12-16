@@ -861,6 +861,8 @@ void AMSDryCtrWin::start_sending_drying_command()
     m_dry_setting.m_filament_type[m_ams_info.m_ams_id] = m_tray_ids[tray_index].filament_type;
     m_dry_setting.m_dry_temp[m_ams_info.m_ams_id] = temperature;
     m_dry_setting.m_dry_time[m_ams_info.m_ams_id] = time;
+    const DevAms* dev_ams = fila_system->GetAmsById(m_ams_info.m_ams_id);
+    m_dry_setting.m_serial[m_ams_info.m_ams_id] = dev_ams ? dev_ams->GetSerial() : std::string();
 }
 
 void AMSDryCtrWin::OnProgressTimer(wxTimerEvent& event)
@@ -1170,6 +1172,15 @@ int AMSDryCtrWin::update_image(DevAmsType model, DevAms::DryStatus status, DevAm
     }
 
     if (img_path.empty()) {
+        // Only Bambu's drying units have status pictures. Any other unit (an OPCP unit) keeps its humidity
+        // picture, and its label alone follows the drying; such a unit names no drying step, so a drying
+        // status without one reads as drying.
+        if (model != DevAmsType::N3F && model != DevAmsType::N3S) {
+            update_img_description(status, sub_status);
+            if (status == DevAms::DryStatus::Drying && sub_status != DevAms::DrySubStatus::Heating &&
+                sub_status != DevAms::DrySubStatus::Dehumidify)
+                m_image_description->SetLabel(_L("Drying"));
+        }
         return 0;
     }
 
@@ -1221,27 +1232,22 @@ void AMSDryCtrWin::update_normal_description(DevAms* dev_ams)
     std::optional<Slic3r::DevFilamentDryingPreset> preset = DevUtilBackend::GetFilamentDryingPreset(info.filament_id);
     auto total_dry = preset.has_value() ? preset.value().ams_limitations : std::unordered_set<DevAmsType>();
 
-    struct AmsTempLimit { DevAmsType type; int min_temp; int max_temp; const char* name; };
-    static const AmsTempLimit ams_limits[] = {
-        { DevAmsType::N3F, 45, 65, "AMS2" },
-        { DevAmsType::N3S, 45, 85, "AMS-S" }
-    };
-
-    for (const auto& lim : ams_limits) {
-        if (dev_ams->GetAmsType() == lim.type) {
-            if (temp_val > lim.max_temp) {
-                wxString msg = wxString::Format(_L("%s maximum drying temperature is %d\u2103." /* °C */), wxString(lim.name), lim.max_temp);
-                warning_text += msg + "\n";
-                can_enable_button = false;
-            } else if (temp_val < lim.min_temp) {
-                wxString msg = wxString::Format(_L("%s minimum drying temperature is %d\u2103." /* °C */), wxString(lim.name), lim.min_temp);
-                warning_text += msg + "\n";
-                can_enable_button = false;
-            }
-            if (total_dry.find(lim.type) == total_dry.end()) {
-                warning_text += _L("This filament may not be completely dried.") + "\n\n";
-            }
-            break;
+    // The unit's own range, named by its Bambu model or, for an OPCP unit, by its own name.
+    if (const auto range = dev_ams->GetDryTempRange()) {
+        const wxString name = dev_ams->GetAmsType() == DevAmsType::N3F ? wxString("AMS2") :
+                              dev_ams->GetAmsType() == DevAmsType::N3S ? wxString("AMS-S") :
+                                                                         dev_ams->GetDisplayName();
+        if (temp_val > range->second) {
+            wxString msg = wxString::Format(_L("%s maximum drying temperature is %d\u2103." /* °C */), name, range->second);
+            warning_text += msg + "\n";
+            can_enable_button = false;
+        } else if (temp_val < range->first) {
+            wxString msg = wxString::Format(_L("%s minimum drying temperature is %d\u2103." /* °C */), name, range->first);
+            warning_text += msg + "\n";
+            can_enable_button = false;
+        }
+        if (total_dry.find(dev_ams->GetDryPresetType()) == total_dry.end()) {
+            warning_text += _L("This filament may not be completely dried.") + "\n\n";
         }
     }
 
@@ -1309,7 +1315,8 @@ void AMSDryCtrWin::update_normal_state(DevAms* dev_ams)
         m_trays_combo->Disable();
         m_temperature_input->SetEditable(false);
         m_time_input->SetEditable(false);
-        m_stop_button->Show(true);
+        const auto fila_system = get_fila_system();
+        m_stop_button->Show(dev_ams->CanStopDrying(fila_system ? fila_system->GetOwner() : nullptr));
         m_dry_error_sizer->Show(false);
     }
 
@@ -1343,13 +1350,17 @@ void AMSDryCtrWin::OnFilamentSelectionChanged(wxCommandEvent& event)
     std::optional<Slic3r::DevFilamentDryingPreset> preset = DevUtilBackend::GetFilamentDryingPreset(m_tray_ids[selectionIndex].filament_id);
     if (preset.has_value()) {
         DevFilamentDryingPreset info = preset.value();
-        if (m_printer_status.m_is_printing) {
-            m_temperature_input->SetValue(std::to_string(static_cast<int>(info.filament_dev_ams_drying_temperature_on_print[dev_ams->GetAmsType()])));
-            m_time_input->SetValue(std::to_string(static_cast<int>(info.filament_dev_ams_drying_time_on_print[dev_ams->GetAmsType()])));
-        } else {
-            m_temperature_input->SetValue(std::to_string(static_cast<int>(info.filament_dev_ams_drying_temperature_on_idle[dev_ams->GetAmsType()])));
-            m_time_input->SetValue(std::to_string(static_cast<int>(info.filament_dev_ams_drying_time_on_idle[dev_ams->GetAmsType()])));
-        }
+        const DevAmsType preset_type = dev_ams->GetDryPresetType();
+        int temp = static_cast<int>(m_printer_status.m_is_printing ? info.filament_dev_ams_drying_temperature_on_print[preset_type]
+                                                                  : info.filament_dev_ams_drying_temperature_on_idle[preset_type]);
+        const int hours = static_cast<int>(m_printer_status.m_is_printing ? info.filament_dev_ams_drying_time_on_print[preset_type]
+                                                                         : info.filament_dev_ams_drying_time_on_idle[preset_type]);
+        // An OPCP unit borrows another model's presets, so the suggestion is held within its own range.
+        const auto range = dev_ams->GetDryTempRange();
+        if (range && fila_system->GetOwner() && fila_system->GetOwner()->is_opcp())
+            temp = std::clamp(temp, range->first, range->second);
+        m_temperature_input->SetValue(std::to_string(temp));
+        m_time_input->SetValue(std::to_string(hours));
     }
 
     update_filament_guide_info(dev_ams);
@@ -1477,11 +1488,8 @@ int AMSDryCtrWin::update_ams_change(DevAms* dev_ams)
     }
 
     m_ams_info.m_ams_id = dev_ams->GetAmsId();
-    if (dev_ams->GetAmsType() == DevAmsType::N3F) {
-        m_temperature_input->SetHint("45-65" + wxString::FromUTF8(u8"\u2103" /* °C */));
-    } else if (dev_ams->GetAmsType() == DevAmsType::N3S) {
-        m_temperature_input->SetHint("45-85" + wxString::FromUTF8(u8"\u2103" /* °C */));
-    }
+    if (const auto range = dev_ams->GetDryTempRange())
+        m_temperature_input->SetHint(wxString::Format("%d-%d", range->first, range->second) + wxString::FromUTF8(u8"\u2103" /* °C */));
 
     m_time_input->SetHint("1-24 h");
 
@@ -1680,6 +1688,17 @@ int AMSDryCtrWin::update_filament_list(DevAms* dev_ams, MachineObject* obj)
         const std::string& ams_id = dev_ams->GetAmsId();
         const auto settings_opt = dev_ams->GetDrySettings();
 
+        // Settings remembered under this id for a unit with another serial are another unit's (OPCP
+        // 06, Units).
+        if (const auto serial_it = m_dry_setting.m_serial.find(ams_id);
+            serial_it != m_dry_setting.m_serial.end() && serial_it->second != dev_ams->GetSerial()) {
+            m_dry_setting.m_filament_names.erase(ams_id);
+            m_dry_setting.m_filament_type.erase(ams_id);
+            m_dry_setting.m_dry_temp.erase(ams_id);
+            m_dry_setting.m_dry_time.erase(ams_id);
+            m_dry_setting.m_serial.erase(serial_it);
+        }
+
         // Set the combobox display label by the filament "type" string.
         // Priority: last saved selection for this AMS (if the type matches) -> fallback to current `m_tray_ids`.
         auto set_filament_label_by_type = [&](const std::string& filament_type) {
@@ -1755,9 +1774,9 @@ int AMSDryCtrWin::update_filament_list(DevAms* dev_ams, MachineObject* obj)
             }
         }
         float cur_temp = m_printer_status.m_is_printing
-            ? std::min({preset.filament_dev_ams_drying_temperature_on_print[dev_ams->GetAmsType()],
+            ? std::min({preset.filament_dev_ams_drying_temperature_on_print[dev_ams->GetDryPresetType()],
                 preset.filament_dev_drying_softening_temperature, preset.filament_dev_ams_drying_heat_distortion_temperature})
-            : preset.filament_dev_ams_drying_temperature_on_idle[dev_ams->GetAmsType()];
+            : preset.filament_dev_ams_drying_temperature_on_idle[dev_ams->GetDryPresetType()];
         if (cur_temp < min_dry_temp) {
             min_dry_temp = cur_temp;
             default_filament_id = preset.filament_id;
@@ -1768,9 +1787,9 @@ int AMSDryCtrWin::update_filament_list(DevAms* dev_ams, MachineObject* obj)
         if (fallback_preset.has_value()) {
             Slic3r::DevFilamentDryingPreset preset = fallback_preset.value();
             float cur_temp = m_printer_status.m_is_printing
-                ? std::min({preset.filament_dev_ams_drying_temperature_on_print[dev_ams->GetAmsType()],
+                ? std::min({preset.filament_dev_ams_drying_temperature_on_print[dev_ams->GetDryPresetType()],
                     preset.filament_dev_drying_softening_temperature, preset.filament_dev_ams_drying_heat_distortion_temperature})
-                : preset.filament_dev_ams_drying_temperature_on_idle[dev_ams->GetAmsType()];
+                : preset.filament_dev_ams_drying_temperature_on_idle[dev_ams->GetDryPresetType()];
             min_dry_temp = cur_temp;
             default_filament_id = preset.filament_id;
         }

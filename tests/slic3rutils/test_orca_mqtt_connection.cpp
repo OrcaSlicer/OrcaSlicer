@@ -1,6 +1,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <slic3r/Utils/OrcaMqttConnection.hpp>
+#include "libslic3r_version.h"
 
 #include "orca_mqtt_mock_broker.hpp"
 #include "test_utils.hpp"
@@ -262,7 +263,7 @@ TEST_CASE("start connects with username and password, a clean session and no Ori
     CHECK_FALSE(upgrade.has("authorization"));
     CHECK_FALSE(upgrade.has("origin"));
     CHECK(upgrade.header("sec-websocket-protocol") == "mqtt");
-    CHECK(upgrade.header("user-agent") == "OrcaSlicer");
+    CHECK(upgrade.header("user-agent") == SLIC3R_APP_NAME "/" SoftFever_VERSION);
     CHECK(inbox.states().empty()); // the first outcome is start()'s return value
 }
 
@@ -462,6 +463,28 @@ TEST_CASE("the retry delay starts over after a session that reached CONNACK", "[
     CHECK(delays[3] == 1);
     CHECK(delays[4] == 2);
     CHECK(delays[5] == 4);
+}
+
+// A port that does not answer as a broker is not replaced with another one: the connection keeps
+// dialling the url start() was given, growing its backoff.
+TEST_CASE("an attempt that fails before CONNACK keeps retrying the same url", "[OrcaMqtt]")
+{
+    MockBroker::Options upgrade_refused;
+    upgrade_refused.subprotocol = ""; // the upgrade is answered without the mqtt subprotocol
+    MockBroker         broker(upgrade_refused);
+    Inbox              inbox;
+    RetryLog           retries;
+    OrcaMqttConnection connection;
+    OrcaMqttConnectionTestAccess::set_retry_wait(connection, retries.hook());
+
+    CHECK_FALSE(connection.start(lan_config(broker), inbox.message_handler(), inbox.state_handler()));
+    REQUIRE(retries.wait_count(2));
+    const std::vector<int> delays = retries.delays();
+    CHECK(delays[0] == 1);
+    CHECK(delays[1] == 2);
+    CHECK(broker.upgrades().size() >= 2); // every attempt went back to the configured url
+    CHECK(broker.connect_count() == 0);   // no MQTT over a connection that did not agree to it
+    connection.stop();
 }
 
 TEST_CASE("retry_now ends a long backoff, but not before 1 s after the attempt", "[OrcaMqtt]")

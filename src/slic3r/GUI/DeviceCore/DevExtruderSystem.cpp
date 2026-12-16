@@ -9,6 +9,7 @@
 #include <unordered_map>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 #include "DevExtruderSystem.h"
 #include "DevNozzleSystem.h"
@@ -288,6 +289,94 @@ namespace Slic3r
                 system->m_current_loading_extder_id = MAIN_EXTRUDER_ID;
             }
         }
+    }
+
+    namespace
+    {
+        bool is_int(const nlohmann::json& object, const char* key)
+        {
+            const auto it = object.find(key);
+            return it != object.end() && it->is_number_integer();
+        }
+    }
+
+    void ExtderSystemParser::ParseOpcpFlatTemps(const nlohmann::json& print_json, DevExtderSystem* system)
+    {
+        // device.extruder reports whole degrees; the flat fields add tool 0's decimals. Its slots and
+        // loading state stay as the block reported them.
+        if (system->m_extders.empty())
+            return;
+        if (print_json.contains("nozzle_temper") && print_json["nozzle_temper"].is_number())
+            system->m_extders[MAIN_EXTRUDER_ID].m_cur_temp = print_json["nozzle_temper"].get<float>();
+        if (print_json.contains("nozzle_target_temper") && print_json["nozzle_target_temper"].is_number())
+            system->m_extders[MAIN_EXTRUDER_ID].m_target_temp = print_json["nozzle_target_temper"].get<float>();
+    }
+
+    bool ExtderSystemParser::ParseOpcp(const nlohmann::json& extruder_json, DevExtderSystem* system)
+    {
+        if (!extruder_json.is_object() || !is_int(extruder_json, "state"))
+            return false;
+        const auto info_it = extruder_json.find("info");
+        if (info_it == extruder_json.end() || !info_it->is_array())
+            return false;
+
+        const int state = extruder_json["state"].get<int>();
+        const int count = DevUtil::get_flag_bits(state, 0, 4);
+        if (count < 1 || static_cast<int>(info_it->size()) != count)
+            return false;
+        // The current, target and loading tools must name a reported tool.
+        if (DevUtil::get_flag_bits(state, 4, 4) >= count || DevUtil::get_flag_bits(state, 8, 4) >= count ||
+            DevUtil::get_flag_bits(state, 15, 4) >= count)
+            return false;
+
+        // ParseV2_0 reads stat from every entry; OPCP leaves it out, which reads as 0.
+        nlohmann::json checked = extruder_json;
+        std::vector<int> mounted;
+        for (int id = 0; id < count; ++id)
+        {
+            nlohmann::json& entry = checked["info"][id];
+            if (!entry.is_object())
+                return false;
+            for (const char* key : {"id", "temp", "info", "snow", "star", "spre", "hnow"})
+                if (!is_int(entry, key))
+                    return false;
+            if (entry["id"].get<int>() != id)
+                return false;
+            if (const auto bak_it = entry.find("filam_bak"); bak_it != entry.end())
+            {
+                if (!bak_it->is_array())
+                    return false;
+                for (const auto& item : *bak_it)
+                    if (!item.is_number_integer())
+                        return false;
+            }
+            if (entry.contains("stat") && !is_int(entry, "stat"))
+                return false;
+            if (!entry.contains("stat"))
+                entry["stat"] = 0;
+            // hnow means nothing while no nozzle is mounted (bit 3).
+            mounted.push_back(DevUtil::get_flag_bits(entry["info"].get<int>(), 3) != 0 ? entry["hnow"].get<int>() : -1);
+            entry["hnow"] = id;
+        }
+
+        ParseV2_0(checked, system);
+        system->m_tools_from_opcp_block = true;
+        system->m_opcp_mounted_nozzles  = std::move(mounted);
+        return true;
+    }
+
+    void ExtderSystemParser::ResetToSingleTool(DevExtderSystem* system)
+    {
+        system->m_total_extder_count = 1;
+        system->m_extders.clear();
+        system->m_extders.emplace_back(system, MAIN_EXTRUDER_ID);
+        system->m_current_extder_id         = MAIN_EXTRUDER_ID;
+        system->m_target_extder_id          = MAIN_EXTRUDER_ID;
+        system->m_switch_extder_state       = DevExtderSwitchState::ES_IDLE;
+        system->m_current_busy_for_loading  = false;
+        system->m_current_loading_extder_id = INVALID_EXTRUDER_ID;
+        system->m_tools_from_opcp_block     = false;
+        system->m_opcp_mounted_nozzles.clear();
     }
 
     void ExtderSystemParser::ParseV2_0(const nlohmann::json& extruder_json, DevExtderSystem* system)

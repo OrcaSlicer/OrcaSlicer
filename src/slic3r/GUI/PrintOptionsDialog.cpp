@@ -16,6 +16,7 @@
 #include <wx/tglbtn.h>
 #include <wx/event.h>
 #include <string>
+#include <vector>
 #include <wx/string.h>
 #include "slic3r/GUI/DeviceCore/DevConfigUtil.h"
 #include "slic3r/GUI/DeviceManager.hpp"
@@ -539,7 +540,9 @@ void PrintOptionsDialog::update_options(MachineObject* obj_)
         m_cb_filament_tangle->Hide();
         line6->Hide();
     }
-    if (false/*obj_->is_support_nozzle_blob_detection*/) {
+    // Only an OPCP printer shows the plain clumping switch, as its manifest's support_nozzle_blob_detect says; a
+    // Bambu printer's stays hidden.
+    if (obj_->is_opcp() && obj_->is_support_nozzle_blob_detection) {
         text_nozzle_blob->Show();
         m_cb_nozzle_blob->Show();
         text_nozzle_blob_caption->Show();
@@ -570,7 +573,8 @@ void PrintOptionsDialog::update_options(MachineObject* obj_)
     show_row(displacement_opt && displacement_opt->is_support_detect, {m_cb_displacement_detection, text_displacement_detection, text_displacement_detection_caption}, displacement_bottom_space);
 
     auto* smart_blob_opt = print_opts ? print_opts->GetDetectionOption(PrintOptionEnum::Smart_Nozzle_Blob_Detection) : nullptr;
-    show_row(smart_blob_opt && smart_blob_opt->is_support_detect, {m_smart_nozzle_blob_mode_switch, text_smart_nozzle_blob, text_smart_nozzle_blob_mode_desc}, smart_nozzle_blob_bottom_space);
+    // OPCP has no smart clumping mode.
+    show_row(smart_blob_opt && smart_blob_opt->is_support_detect && !obj_->is_opcp(), {m_smart_nozzle_blob_mode_switch, text_smart_nozzle_blob, text_smart_nozzle_blob_mode_desc}, smart_nozzle_blob_bottom_space);
 
     UpdateOptionSavePrintFileToStorage(obj_);
     UpdateOptionOpenDoorCheck(obj_);
@@ -581,7 +585,7 @@ void PrintOptionsDialog::update_options(MachineObject* obj_)
     if (plate_align_opt)   m_cb_plate_align->SetValue(plate_align_opt->current_detect_value == 1);
     if (fod_opt)           m_cb_fod_check->SetValue(fod_opt->current_detect_value == 1);
     if (displacement_opt)  m_cb_displacement_detection->SetValue(displacement_opt->current_detect_value == 1);
-    if (smart_blob_opt && smart_blob_opt->is_support_detect) {
+    if (smart_blob_opt && smart_blob_opt->is_support_detect && !obj_->is_opcp()) {
         // Protocol: 0=off, 1=on, 2=auto -> UI: 0=Auto, 1=On, 2=Off
         int mode   = smart_blob_opt->current_detect_value;
         int ui_map[] = {2, 1, 0};
@@ -735,11 +739,13 @@ void PrintOptionsDialog::update_purify_air_at_print_end(MachineObject *obj_)
     text_purify_air->SetForegroundColour(StateColor::darkModeColorFor(wxColour("#262E30")));
 
     // Orca: this codebase's AirDuctData has no IsExaustFanExit() helper, so the exhaust/chamber
-    //       fan is detected inline by scanning the air-duct parts for the chamber-fan id.
-    bool has_exhaust_fan = false;
-    for (const auto& part : obj_->GetFan()->GetAirDuctData().parts) {
-        if (part.id == int(AIR_FUN::FAN_CHAMBER_0_IDX)) { has_exhaust_fan = true; break; }
-    }
+    //       fan is detected inline by scanning the air-duct parts for the chamber-fan id. An OPCP
+    //       printer says instead whether it can exhaust the air outside (support_air_purification 2).
+    bool has_exhaust_fan = obj_->is_opcp() && obj_->opcp_air_purification >= 2;
+    if (!obj_->is_opcp())
+        for (const auto& part : obj_->GetFan()->GetAirDuctData().parts) {
+            if (part.id == int(AIR_FUN::FAN_CHAMBER_0_IDX)) { has_exhaust_fan = true; break; }
+        }
 
     if (has_exhaust_fan) {
         text_purify_air_context->SetLabel(_L("Purifies the chamber air as the print finishes, based on the selected mode."));
@@ -1214,6 +1220,7 @@ wxBoxSizer* PrintOptionsDialog::create_settings_group(wxWindow* parent)
     text_purify_air_context->SetFont(Label::Body_12);
     text_purify_air_context->SetForegroundColour(STATIC_TEXT_CAPTION_COL);
     purify_air_switch_board = new SwitchBoard(parent, _L("Internal Circulation"), _L("Exhaust"), wxSize(FromDIP(300), FromDIP(26)));
+    purify_air_switch_board->SetName("purify_air_mode"); // the selectors draw their labels, so a tool finds each by name
     purify_air_switch_board->Disable();
     line_sizer->Add(FromDIP(5), 0, 0, 0);
     line_sizer->Add(m_cb_purify_air_at_print_end, 0, wxALL | wxALIGN_CENTER_VERTICAL, FromDIP(5));
@@ -1328,6 +1335,7 @@ wxBoxSizer* PrintOptionsDialog::create_settings_group(wxWindow* parent)
     text_open_door = new Label(parent, _L("Open Door Detection"));
     text_open_door->SetFont(Label::Body_14);
     open_door_switch_board = new SwitchBoard(parent, _L("Notification"), _L("Pause printing"), wxSize(FromDIP(200), FromDIP(26)));
+    open_door_switch_board->SetName("open_door_mode");
     open_door_switch_board->Disable();
     line_sizer->Add(FromDIP(5), 0, 0, 0);
     line_sizer->Add(m_cb_open_door, 0, wxALL | wxALIGN_CENTER_VERTICAL, FromDIP(5));
@@ -1697,10 +1705,43 @@ PrinterPartsDialog::PrinterPartsDialog(wxWindow* parent)
     multiple_panel->Layout();
     multiple_panel->Fit();
 
+    /*OPCP: one row per tool and per spare nozzle, filled in UpdateOpcpParts*/
+    opcp_panel = new wxPanel(this);
+    opcp_panel->SetBackgroundColour(*wxWHITE);
+    auto opcp_line = new wxPanel(opcp_panel, wxID_ANY, wxDefaultPosition, wxSize(-1, 1), wxTAB_TRAVERSAL);
+    opcp_line->SetBackgroundColour(wxColour("#A6A9AA"));
+    opcp_grid = new wxFlexGridSizer(4, FromDIP(12), FromDIP(24));
+
+    auto opcp_tips = new Label(opcp_panel, _L("Please change the nozzle settings on the printer."));
+    opcp_tips->SetFont(Label::Body_13);
+    opcp_tips->SetForegroundColour(STATIC_TEXT_CAPTION_COL);
+
+    m_opcp_update_nozzle_button = new Button(opcp_panel, _L("Refresh"));
+    m_opcp_update_nozzle_button->SetBackgroundColor(btn_bg_green);
+    m_opcp_update_nozzle_button->SetTextColor(wxColour("#FFFFFE"));
+    m_opcp_update_nozzle_button->SetFont(Label::Body_14);
+    m_opcp_update_nozzle_button->SetSize(wxSize(FromDIP(80), FromDIP(32)));
+    m_opcp_update_nozzle_button->SetMinSize(wxSize(-1, FromDIP(32)));
+    m_opcp_update_nozzle_button->Bind(wxEVT_BUTTON, &PrinterPartsDialog::OnNozzleRefresh, this);
+    wxSizer* opcp_update_nozzle_sizer = new wxBoxSizer(wxHORIZONTAL);
+    opcp_update_nozzle_sizer->Add(0, 0, 1, wxEXPAND, FromDIP(0));
+    opcp_update_nozzle_sizer->Add(m_opcp_update_nozzle_button, 0, wxALIGN_CENTER | wxLEFT | wxRIGHT, FromDIP(18));
+
+    wxBoxSizer* opcp_sizer = new wxBoxSizer(wxVERTICAL);
+    opcp_sizer->Add(opcp_line, 0, wxEXPAND, 0);
+    opcp_sizer->Add(opcp_grid, 0, wxALL, FromDIP(18));
+    opcp_sizer->Add(opcp_tips, 0, wxLEFT, FromDIP(18));
+    opcp_sizer->Add(0, 0, 0, wxTOP, FromDIP(10));
+    opcp_sizer->Add(opcp_update_nozzle_sizer, 0, wxLEFT | wxEXPAND, FromDIP(10));
+    opcp_sizer->Add(0, 0, 0, wxTOP, FromDIP(10));
+    opcp_panel->SetSizer(opcp_sizer);
+
     /*inset data*/
     sizer->Add(single_panel, 0, wxEXPAND, 0);
     sizer->Add(multiple_panel, 0, wxEXPAND, 0);
+    sizer->Add(opcp_panel, 0, wxEXPAND, 0);
     single_panel->Hide();
+    opcp_panel->Hide();
     SetSizerAndFit(sizer);
     Layout();
     wxGetApp().UpdateDlgDarkUI(this);
@@ -1717,6 +1758,10 @@ void PrinterPartsDialog::on_dpi_changed(const wxRect& suggested_rect) {
     m_multiple_update_nozzle_button->SetCornerRadius(FromDIP(16));
     m_multiple_update_nozzle_button->Rescale();
 
+    m_opcp_update_nozzle_button->SetMinSize(wxSize(-1, FromDIP(32)));
+    m_opcp_update_nozzle_button->SetCornerRadius(FromDIP(16));
+    m_opcp_update_nozzle_button->Rescale();
+
     Fit();
 }
 void PrinterPartsDialog::update_machine_obj(MachineObject* obj_) { if (obj_) { obj = obj_; }}
@@ -1730,7 +1775,14 @@ bool PrinterPartsDialog::Show(bool show)
         EnableEditing(false);
         assert(DevPrinterConfigUtil::get_printer_can_set_nozzle(obj->printer_type) == false);/*editing is not supported*/
 
-        if (obj->GetExtderSystem()->GetTotalExtderSize() <= 1) {
+        if (obj->is_opcp()) {
+            single_panel->Hide();
+            multiple_panel->Hide();
+            opcp_panel->Show();
+            UpdateOpcpParts();
+            m_opcp_update_nozzle_button->Show(obj->is_support_refresh_nozzle);
+        } else if (obj->GetExtderSystem()->GetTotalExtderSize() <= 1) {
+            opcp_panel->Hide();
             single_panel->Show();
             multiple_panel->Hide();
 
@@ -1754,6 +1806,7 @@ bool PrinterPartsDialog::Show(bool show)
             }
         } else {
             single_panel->Hide();
+            opcp_panel->Hide();
             multiple_panel->Show();
 
             //left
@@ -1784,6 +1837,41 @@ bool PrinterPartsDialog::Show(bool show)
         Fit();
     }
     return DPIDialog::Show(show);
+}
+
+void PrinterPartsDialog::UpdateOpcpParts()
+{
+    std::vector<std::vector<wxString>> rows;
+    rows.push_back({wxEmptyString, _L_CONTEXT(L_CONTEXT("Type", "Nozzle Type"), "Nozzle Type"),
+                    _L_CONTEXT(L_CONTEXT("Diameter", "Nozzle Diameter"), "Nozzle Diameter"), _L_CONTEXT(L_CONTEXT("Flow", "Nozzle Flow"), "Nozzle Flow")});
+    const DevExtderSystem* tools = obj->GetExtderSystem();
+    for (int tool = 0; tool < tools->GetTotalExtderCount(); ++tool) {
+        rows.push_back({wxString::Format(_L("Tool %d"), tool + 1), GetString(tools->GetNozzleType(tool)),
+                        format_nozzle_diameter(tools->GetNozzleDiameter(tool)), GetString(tools->GetNozzleFlowType(tool))});
+    }
+    int spare_number = 0;
+    for (const auto& [id, spare] : obj->GetNozzleSystem()->GetOpcpSpareNozzles()) {
+        // TRN %d numbers the nozzles a printer holds off its tools, such as in a rack, from 1.
+        rows.push_back({wxString::Format(_L("Spare nozzle %d"), ++spare_number), GetString(spare.GetNozzleType()),
+                        format_nozzle_diameter(spare.GetNozzleDiameter()), GetString(spare.GetNozzleFlowType())});
+    }
+    if (rows == m_opcp_rows)
+        return;
+    m_opcp_rows = rows;
+
+    // The first row and the first column name the others.
+    opcp_grid->Clear(true);
+    for (std::size_t row = 0; row < rows.size(); ++row) {
+        for (std::size_t column = 0; column < rows[row].size(); ++column) {
+            const bool heading = row == 0 || column == 0;
+            auto       cell    = new Label(opcp_panel, rows[row][column]);
+            cell->SetFont(heading ? ::Label::Head_14 : ::Label::Body_14);
+            cell->SetForegroundColour(heading ? wxColour("#2C2C2E") : STATIC_TEXT_CAPTION_COL);
+            opcp_grid->Add(cell, 0, wxALIGN_CENTER_VERTICAL);
+        }
+    }
+    wxGetApp().UpdateDlgDarkUI(this);
+    opcp_panel->Layout();
 }
 
 void PrinterPartsDialog::EnableEditing(bool enable) {
@@ -1858,6 +1946,9 @@ void PrinterPartsDialog::UpdateNozzleInfo(){
         } else if (multiple_panel->IsShown()) {
             m_multiple_update_nozzle_button->SetLabel(_L("Refreshing"));
             m_multiple_update_nozzle_button->Disable();
+        } else if (opcp_panel->IsShown()) {
+            m_opcp_update_nozzle_button->SetLabel(_L("Refreshing"));
+            m_opcp_update_nozzle_button->Disable();
         }
         BOOST_LOG_TRIVIAL(info) << "Nozzle state in refreshing.";
         Layout();
@@ -1870,11 +1961,16 @@ void PrinterPartsDialog::UpdateNozzleInfo(){
         } else if (multiple_panel->IsShown()) {
             m_multiple_update_nozzle_button->SetLabel(_L("Refresh"));
             m_multiple_update_nozzle_button->Enable();
+        } else if (opcp_panel->IsShown()) {
+            m_opcp_update_nozzle_button->SetLabel(_L("Refresh"));
+            m_opcp_update_nozzle_button->Enable();
         }
         BOOST_LOG_TRIVIAL(info) << "Nozzle state in idle.";
     }
 
-    if (single_panel->IsShown()) {
+    if (opcp_panel->IsShown()) {
+        UpdateOpcpParts();
+    } else if (single_panel->IsShown()) {
         auto type     = obj->GetExtderSystem()->GetNozzleType(MAIN_EXTRUDER_ID);
         auto diameter = obj->GetExtderSystem()->GetNozzleDiameter(MAIN_EXTRUDER_ID);
         nozzle_type_checkbox->SetValue(GetString(type));

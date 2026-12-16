@@ -9,6 +9,7 @@
 #include "slic3r/GUI/Widgets/AMSItem.hpp"
 #include "slic3r/GUI/DeviceCore/DevDefs.h"
 #include <string>
+#include <vector>
 #include <wx/colour.h>
 #include <wx/simplebook.h>
 #include <wx/dcgraph.h>
@@ -154,10 +155,80 @@ void FilamentLoad::SetFilamentStep(FilamentStep item_idx, FilamentStepType f_typ
     step_control->SetSlotInformation(slot_info);
 }
 
+bool FilamentLoad::SetOpcpStep(int sub, FilamentStepType f_type)
+{
+    if (sub < 0x02 || sub > 0x09) {
+        SetFilamentStep(FilamentStep::STEP_IDLE, f_type);
+        return false;
+    }
+    if (!IsShown())
+        Show();
+
+    const int page = f_type == FilamentStepType::STEP_TYPE_UNLOAD ? 1 : f_type == FilamentStepType::STEP_TYPE_VT_LOAD ? 2 : 0;
+    ::FilamentStepIndicator* step_control = page == 1 ? m_filament_unload_steps : page == 2 ? m_filament_vt_load_steps : m_filament_load_steps;
+    if (GetSelection() != page) {
+        SetSelection(page);
+        Layout();
+    }
+    // 0x09 is a step the printer cannot tell: the one shown last stays.
+    if (sub != 0x09) {
+        const int item = step_control->GetItemUseText(OpcpStepLabel(sub));
+        if (item >= 0)
+            step_control->SelectItem(item);
+    }
+    return true;
+}
+
+wxString FilamentLoad::OpcpStepLabel(int sub)
+{
+    switch (sub) {
+    case 0x02: return FILAMENT_CHANGE_STEP_STRING[FilamentStep::STEP_HEAT_NOZZLE];
+    case 0x03: return FILAMENT_CHANGE_STEP_STRING[FilamentStep::STEP_CUT_FILAMENT];
+    case 0x04: return FILAMENT_CHANGE_STEP_STRING[FilamentStep::STEP_PULL_CURR_FILAMENT];
+    case 0x05: return FILAMENT_CHANGE_STEP_STRING[FilamentStep::STEP_PUSH_NEW_FILAMENT];
+    case 0x06: return FILAMENT_CHANGE_STEP_STRING[FilamentStep::STEP_CONFIRM_EXTRUDED];
+    case 0x07: return FILAMENT_CHANGE_STEP_STRING[FilamentStep::STEP_PURGE_OLD_FILAMENT];
+    case 0x08: return FILAMENT_CHANGE_STEP_STRING[FilamentStep::STEP_CHECK_POSITION];
+    default: return wxString();
+    }
+}
+
+void FilamentLoad::SetupOpcpSteps(MachineObject* obj_, bool has_fila_to_switch)
+{
+    // Without ams.cfs, the steps OPCP lists for each kind of change in the order they run: a load
+    // from a box into a tool that holds filament, one into an empty tool, a load from a spool holder,
+    // and an unload.
+    std::vector<int> load_steps     = has_fila_to_switch ? std::vector<int>{0x02, 0x03, 0x04, 0x05, 0x07} : std::vector<int>{0x02, 0x05, 0x07};
+    std::vector<int> vt_load_steps  = {0x02, 0x05, 0x06, 0x07};
+    std::vector<int> unload_steps   = {0x02, 0x03, 0x04};
+    const auto&      reported_steps = obj_->GetFilaSystem()->GetFilamentChangeSteps();
+    if (!reported_steps.empty()) {
+        load_steps.assign(reported_steps.begin(), reported_steps.end());
+        vt_load_steps = unload_steps = load_steps;
+    }
+    for (const int step : load_steps)
+        m_filament_load_steps->AppendItem(OpcpStepLabel(step));
+    for (const int step : vt_load_steps)
+        m_filament_vt_load_steps->AppendItem(OpcpStepLabel(step));
+    for (const int step : unload_steps)
+        m_filament_unload_steps->AppendItem(OpcpStepLabel(step));
+    m_filament_unload_steps->SetHeading(_L("Unloading"));
+
+    Layout();
+    Fit();
+}
+
 void FilamentLoad::SetupSteps(MachineObject* obj_, bool has_fila_to_switch) {
     m_filament_load_steps->DeleteAllItems();
     m_filament_unload_steps->DeleteAllItems();
     m_filament_vt_load_steps->DeleteAllItems();
+    // Only an OPCP printer's unload page reads "Unloading"; the panel is shared by every printer.
+    m_filament_unload_steps->SetHeading(wxString());
+
+    if (obj_ && obj_->is_opcp()) {
+        SetupOpcpSteps(obj_, has_fila_to_switch);
+        return;
+    }
 
     // Orca: newer firmware sends the exact change-step sequence through the AMS (ams.cfs). When
     // present, build the visible steps straight from that list and skip the hardcoded per-model

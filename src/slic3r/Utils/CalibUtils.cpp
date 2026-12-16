@@ -234,7 +234,19 @@ void get_tray_ams_and_slot_id(MachineObject* obj, int in_tray_id, int &ams_id, i
     if (!obj)
         return;
 
-    if (in_tray_id == VIRTUAL_TRAY_MAIN_ID || in_tray_id == VIRTUAL_TRAY_DEPUTY_ID) {
+    if (obj->is_opcp() && obj->is_opcp_spool_holder(in_tray_id)) {
+        // Every tool's spool holder, 255 down to 256 - the tool count, is an external slot,
+        // named by its own id (OPCP 06, Slot identity).
+        ams_id  = in_tray_id;
+        slot_id = 0;
+        tray_id = ams_id;
+    } else if (obj->is_opcp()) {
+        // An OPCP box slot is keyed by its pair, (ams_id << 8) | slot_id, so the lanes of a unit of
+        // any width stay apart (OPCP 06, Slot identity).
+        ams_id  = in_tray_id >> 8;
+        slot_id = in_tray_id & 0xFF;
+        tray_id = in_tray_id;
+    } else if (in_tray_id == VIRTUAL_TRAY_MAIN_ID || in_tray_id == VIRTUAL_TRAY_DEPUTY_ID) {
         ams_id  = in_tray_id;
         slot_id = 0;
         tray_id = ams_id;
@@ -1811,6 +1823,26 @@ bool CalibUtils::process_and_store_3mf(Model *model, const DynamicPrintConfig &f
     return true;
 }
 
+std::string CalibUtils::calibration_filament_mapping(const MachineObject* obj, const std::vector<CalibInfo>& calib_infos)
+{
+    if (!obj->printer_uses_filament_mapping()) {
+        std::string mapping = "[";
+        for (size_t i = 0; i < calib_infos.size(); ++i) {
+            mapping += "{\"ams_id\":" + std::to_string(calib_infos[i].ams_id) + ", \"slot_id\":" + std::to_string(calib_infos[i].slot_id) + "}";
+            if (i != calib_infos.size() - 1)
+                mapping += ",";
+        }
+        return mapping + "]";
+    }
+
+    if (!obj->HasAms())
+        return {};
+    json mapping = json::array();
+    for (const CalibInfo& info : calib_infos)
+        mapping.push_back({{"ams_id", info.ams_id}, {"slot_id", info.slot_id}, {"extruder_id", info.extruder_id}});
+    return mapping.dump();
+}
+
 void CalibUtils::send_to_print(const CalibInfo &calib_info, wxString &error_message, int flow_ratio_mode)
 {
     {  // before send
@@ -1859,7 +1891,6 @@ void CalibUtils::send_to_print(const CalibInfo &calib_info, wxString &error_mess
         error_message = _L("The printer is busy with another print job.");
         return;
     }
-
     else if (!obj_->GetConfig()->SupportPrintWithoutSD() && (obj_->GetStorage()->get_sdcard_state() == DevStorage::SdcardState::NO_SDCARD)) {
         error_message = _L("Insert storage or free up space before printing.");
         return;
@@ -1911,8 +1942,7 @@ void CalibUtils::send_to_print(const CalibInfo &calib_info, wxString &error_mess
     print_job->task_ams_mapping_info = "";
     print_job->task_use_ams = !devPrinterUtil::IsVirtualSlot(select_ams);
 
-    std::string new_ams_mapping = "[{\"ams_id\":" + std::to_string(calib_info.ams_id) + ", \"slot_id\":" + std::to_string(calib_info.slot_id) + "}]";
-    print_job->task_ams_mapping2 = new_ams_mapping;
+    print_job->task_ams_mapping2 = calibration_filament_mapping(obj_, {calib_info});
 
     CalibMode cali_mode       = calib_info.params.mode;
     print_job->m_project_name = get_calib_mode_name(cali_mode, flow_ratio_mode);
@@ -1965,7 +1995,6 @@ void CalibUtils::send_to_print(const std::vector<CalibInfo> &calib_infos, wxStri
         error_message = _L("The printer is busy with another print job.");
         return;
     }
-
     else if (!obj_->GetConfig()->SupportPrintWithoutSD() && (obj_->GetStorage()->get_sdcard_state() == DevStorage::SdcardState::NO_SDCARD)) {
         error_message = _L("Insert storage or free up space before printing.");
         return;
@@ -2013,21 +2042,16 @@ void CalibUtils::send_to_print(const std::vector<CalibInfo> &calib_infos, wxStri
     print_job->m_print_type = "from_normal";
 
     // set AMS mapping
-    std::string select_ams     = "[";
-    std::string new_select_ams = "[";
+    std::string select_ams = "[";
     for (size_t i = 0; i < calib_infos.size(); ++i) {
         select_ams += calib_infos[i].select_ams;
-        new_select_ams += "{\"ams_id\":" + std::to_string(calib_infos[i].ams_id) + ", \"slot_id\":" + std::to_string(calib_infos[i].slot_id) + "}";
-        if (i != calib_infos.size() - 1) {
+        if (i != calib_infos.size() - 1)
             select_ams += ",";
-            new_select_ams += ",";
-        }
     }
     select_ams += "]";
-    new_select_ams += "]";
     print_job->task_ams_mapping      = select_ams;
     print_job->task_ams_mapping_info = "";
-    print_job->task_ams_mapping2     = new_select_ams;
+    print_job->task_ams_mapping2     = calibration_filament_mapping(obj_, calib_infos);
 
     print_job->task_use_ams = false;
     for (const CalibInfo& calib_info : calib_infos) {

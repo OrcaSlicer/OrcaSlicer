@@ -49,7 +49,7 @@
 #include "LazyPage.hpp"
 #include "PrinterWebView.hpp"
 #include "MediaPlayCtrl.h"
-#include "StoragePanel.h"
+#include "MediaFilePanel.h"
 #include "BindDialog.hpp"
 
 #include "DeviceCore/DevManager.h"
@@ -219,9 +219,9 @@ void MonitorPanel::init_tabpanel()
     m_tabpanel->SetBackgroundColour(wxColour("#FEFFFF"));
     m_tabpanel->Bind(wxEVT_BOOKCTRL_PAGE_CHANGED, [this](wxBookCtrlEvent& e) {
         auto page = m_tabpanel->GetCurrentPage();
-        if (page == m_storage_panel) {
+        if (page == m_media_file_panel) {
             auto title = m_tabpanel->GetPageText(m_tabpanel->GetSelection());
-            m_storage_panel->SwitchStorage(title == _L("Storage"));
+            m_media_file_panel->SwitchStorage(title == _L("Storage"));
         }
         if (page == m_web_page || page == m_admin_page)
             wxGetApp().mainframe->load_printer_url();
@@ -237,8 +237,8 @@ void MonitorPanel::init_tabpanel()
     add_build_steps_of(*m_status_info_panel);
     m_tabpanel->AddPage(m_status_info_panel, _L("Status"), true);
     add_build_step([this] {
-        m_storage_panel = new StoragePanel(m_tabpanel);
-        m_tabpanel->AddPage(m_storage_panel, _L("Storage"), false);
+        m_media_file_panel = new MediaFilePanel(m_tabpanel);
+        m_tabpanel->AddPage(m_media_file_panel, _L("Storage"), false);
     });
     add_build_step([this] {
         m_upgrade_panel = new UpgradePanel(m_tabpanel);
@@ -360,8 +360,7 @@ void MonitorPanel::on_sys_color_changed()
 {
     m_status_info_panel->on_sys_color_changed();
     m_upgrade_panel->on_sys_color_changed();
-    m_storage_panel->on_sys_color_changed();
-    m_storage_panel->Rescale();
+    m_media_file_panel->Rescale();
 }
 
 void MonitorPanel::msw_rescale()
@@ -373,7 +372,7 @@ void MonitorPanel::msw_rescale()
     m_tabpanel->Rescale();
     //m_status_add_machine_panel->msw_rescale();
     m_status_info_panel->msw_rescale();
-    m_storage_panel->Rescale();
+    m_media_file_panel->Rescale();
     m_upgrade_panel->msw_rescale();
     m_hms_panel->msw_rescale();
 
@@ -513,6 +512,9 @@ void MonitorPanel::update_all()
             }
         }
         show_status((int) MONITOR_DISCONNECTED + server_status);
+        // The Update tab's caption marks the printer offline as soon as it is.
+        if (m_tabpanel->GetCurrentPage() == m_upgrade_panel)
+            m_upgrade_panel->update(obj);
         return;
     }
 
@@ -527,8 +529,8 @@ void MonitorPanel::update_all()
         }
     } else if (current_page == m_upgrade_panel) {
         m_upgrade_panel->update(obj);
-    } else if (current_page == m_storage_panel) {
-        m_storage_panel->UpdateByObj(obj);
+    } else if (current_page == m_media_file_panel) {
+        m_media_file_panel->UpdateByObj(obj);
     }
 
     const auto& current_hms = obj->GetHMS()->GetHMSItems();

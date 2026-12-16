@@ -1,6 +1,9 @@
 #include "HMS.hpp"
 
 #include "DeviceCore/DevConfigUtil.h"
+#include "DeviceCore/DevExtruderSystem.h"
+#include "DeviceCore/DevFilaSystem.h"
+#include "DeviceCore/DevManager.h"
 #include "DeviceManager.hpp"
 #include "GUI.hpp"
 #include "GUI_App.hpp"
@@ -27,6 +30,7 @@
 #include <string>
 #include <utility>
 #include <vector>
+#include <wx/app.h>
 #include <wx/image.h>
 #include <wx/string.h>
 
@@ -130,9 +134,25 @@ std::string error_code_text(uint32_t code)
     return std::string(buffer);
 }
 
-std::optional<uint32_t> parse_hex_code(const std::string& text, std::size_t width)
+bool is_hex_digit(char c)
+{
+    return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+}
+
+bool is_hex_key(const std::string& text, std::size_t width)
 {
     if (text.size() != width)
+        return false;
+    for (const char c : text) {
+        if (!is_hex_digit(c))
+            return false;
+    }
+    return true;
+}
+
+std::optional<uint32_t> parse_hex_code(const std::string& text, std::size_t width)
+{
+    if (!is_hex_key(text, width))
         return std::nullopt;
     try {
         return static_cast<uint32_t>(std::stoul(text, nullptr, 16));
@@ -143,7 +163,7 @@ std::optional<uint32_t> parse_hex_code(const std::string& text, std::size_t widt
 
 std::optional<std::pair<uint32_t, uint32_t>> parse_hms_key(const std::string& raw_code)
 {
-    if (raw_code.size() != 16)
+    if (!is_hex_key(raw_code, 16))
         return std::nullopt;
     try {
         return std::make_pair(static_cast<uint32_t>(std::stoul(raw_code.substr(0, 8), nullptr, 16)),
@@ -169,6 +189,119 @@ std::optional<std::string> catalogue_message(const OPCP::ErrorCatalog& catalogue
     }
     if (auto key = parse_hms_key(code))
         return catalogue.hms_message(key->first, key->second);
+    return std::nullopt;
+}
+
+// The OPCP catalogue revision the bundled Orca fallback mirrors. A writable Orca
+// cache copied from another revision is ignored so the current bundled catalogue
+// still answers, without deleting the cached file.
+constexpr const char* ORCA_ERROR_CATALOGUE_REVISION = "d6873575a4cfcdaad868559f8b3951ed9fa06847";
+
+MachineObject* error_lookup_machine(const ErrorLookupContext& context)
+{
+    if (wxTheApp == nullptr || context.dev_id.empty())
+        return nullptr;
+    auto* app = dynamic_cast<GUI_App*>(wxTheApp);
+    if (!app)
+        return nullptr;
+    DeviceManager* devices = app->getDeviceManager();
+    return devices ? devices->get_my_machine(context.dev_id) : nullptr;
+}
+
+std::string box_display_name(MachineObject* machine, std::uint32_t ams_id)
+{
+    // Spool holders use the Device tab's names: "Ext", or "Ext T<n>" for a tool of a
+    // multi-tool printer. A holder whose tool is known from its id keeps that tool even
+    // when the topology has not been seen.
+    if (ams_id >= 241u && ams_id <= 255u) {
+        const std::uint32_t tool = 255u - ams_id;
+        const int tools = machine && machine->GetExtderSystem() ? machine->GetExtderSystem()->GetTotalExtderCount() : 0;
+        if (tools > 1 || tool > 0u)
+            return "Ext T" + std::to_string(tool);
+        return "Ext";
+    }
+    if (ams_id <= 239u) {
+        if (machine && machine->GetFilaSystem()) {
+            const wxString unit = machine->GetFilaSystem()->GetUnitLabelByPosition(static_cast<int>(ams_id));
+            if (!unit.empty())
+                return unit.utf8_string();
+        }
+        // No topology names this unit: keep an explicit id rather than a placeholder.
+        return "Box " + std::to_string(ams_id);
+    }
+    return "AMS " + std::to_string(ams_id);
+}
+
+std::string expand_error_placeholders(std::string message, MachineObject* machine, std::uint32_t ams_id, std::uint32_t slot_id)
+{
+    const auto replace_all = [](std::string& text, const std::string& token, const std::string& value) {
+        for (std::size_t pos = 0; (pos = text.find(token, pos)) != std::string::npos; pos += value.size())
+            text.replace(pos, token.size(), value);
+    };
+    if (message.find("{box}") != std::string::npos)
+        replace_all(message, "{box}", box_display_name(machine, ams_id));
+    if (message.find("{slot}") != std::string::npos)
+        replace_all(message, "{slot}", std::to_string(slot_id + 1u));
+    return message;
+}
+
+// Orca/OPCP fallback lookup: exact key first, then the catalogue's box/slot
+// templates. The mask clears only identity bytes whose placeholder the matching
+// entry actually uses, and identity zero is still expanded.
+std::optional<std::string> orca_catalogue_message(const ErrorLookupContext& context, const OPCP::ErrorCatalog& catalogue,
+                                                  PrinterErrorKind kind, const std::string& code, const std::string& raw_code)
+{
+    MachineObject* machine = error_lookup_machine(context);
+    if (kind == PrinterErrorKind::dialog) {
+        const auto value = parse_hex_code(code, 8);
+        if (!value)
+            return std::nullopt;
+        const std::uint32_t unit = (*value >> 16) & 0xFFu;
+        if (auto message = catalogue.dialog_message(*value))
+            return expand_error_placeholders(std::move(*message), machine, unit, 0);
+        if (unit == 0)
+            return std::nullopt;
+        if (auto message = catalogue.dialog_message(*value & 0xFF00FFFFu)) {
+            if (message->find("{box}") != std::string::npos)
+                return expand_error_placeholders(std::move(*message), machine, unit, 0);
+        }
+        return std::nullopt;
+    }
+
+    const std::optional<std::pair<std::uint32_t, std::uint32_t>> key =
+        !raw_code.empty() ? parse_hms_key(raw_code) : parse_hms_key(code);
+    if (!key)
+        return std::nullopt;
+    const std::uint32_t attr = key->first;
+    const std::uint32_t error_code = key->second;
+    const std::uint32_t unit = (attr >> 16) & 0xFFu;
+    const std::uint32_t slot = attr & 0xFFu;
+    if (auto message = catalogue.hms_message(attr, error_code))
+        return expand_error_placeholders(std::move(*message), machine, unit, slot);
+
+    struct Candidate
+    {
+        std::uint32_t attr;
+        bool          masked_unit;
+        bool          masked_slot;
+    };
+    std::vector<Candidate> candidates;
+    if (unit != 0)
+        candidates.push_back({attr & 0xFF00FFFFu, true, false});
+    if (slot != 0)
+        candidates.push_back({attr & 0xFFFFFF00u, false, true});
+    if (unit != 0 && slot != 0)
+        candidates.push_back({attr & 0xFF00FF00u, true, true});
+    for (const Candidate& candidate : candidates) {
+        auto message = catalogue.hms_message(candidate.attr, error_code);
+        if (!message)
+            continue;
+        if (candidate.masked_unit && message->find("{box}") == std::string::npos)
+            continue;
+        if (candidate.masked_slot && message->find("{slot}") == std::string::npos)
+            continue;
+        return expand_error_placeholders(std::move(*message), machine, unit, slot);
+    }
     return std::nullopt;
 }
 
@@ -317,24 +450,39 @@ std::shared_ptr<const OPCP::ErrorCatalog> HMSQuery::load_error_catalogue_file(co
     if (locale != "en")
         locales.emplace_back("en");
 
-    std::vector<fs::path> roots;
+    struct Root
+    {
+        fs::path path;
+        bool     writable;
+    };
+    std::vector<Root> roots;
     if (!data_dir().empty())
-        roots.emplace_back(path_from_utf8(data_dir()) / "hms" / path_from_utf8(folder));
+        roots.push_back({path_from_utf8(data_dir()) / "hms" / path_from_utf8(folder), true});
     if (!resources_dir().empty())
-        roots.emplace_back(path_from_native(resources_dir()) / "hms" / path_from_utf8(folder));
+        roots.push_back({path_from_native(resources_dir()) / "hms" / path_from_utf8(folder), false});
 
     for (const std::string& language : locales) {
         // Same locale: writable user data before bundled resources. Only after the
         // requested locale is exhausted in both roots do we try English.
-        for (const fs::path& root : roots) {
+        for (const Root& root : roots) {
             const std::string file_name = (boost::format("opcp_errors_%1%.json") % language).str();
-            const fs::path path = root / path_from_utf8(file_name);
+            const fs::path path = root.path / path_from_utf8(file_name);
             if (!fs::exists(path))
                 continue;
             std::string error;
-            if (auto catalog = OPCP::ErrorCatalog::load(path_to_utf8(path), &error))
-                return std::make_shared<const OPCP::ErrorCatalog>(std::move(*catalog));
-            BOOST_LOG_TRIVIAL(warning) << "HMS: ignoring invalid error catalogue " << path << ": " << error;
+            auto catalog = OPCP::ErrorCatalog::load(path_to_utf8(path), &error);
+            if (!catalog) {
+                BOOST_LOG_TRIVIAL(warning) << "HMS: ignoring invalid error catalogue " << path << ": " << error;
+                continue;
+            }
+            // A writable Orca cache from another source revision is ignored so the
+            // current bundled catalogue answers; the user's file is left untouched.
+            if (root.writable && folder == "orca" && catalog->source().revision != ORCA_ERROR_CATALOGUE_REVISION) {
+                BOOST_LOG_TRIVIAL(warning) << "HMS: ignoring Orca error catalogue " << path << " with source revision \""
+                                           << catalog->source().revision << "\"";
+                continue;
+            }
+            return std::make_shared<const OPCP::ErrorCatalog>(std::move(*catalog));
         }
     }
     return nullptr;
@@ -344,6 +492,7 @@ PrinterErrorInfo HMSQuery::lookup_error(const ErrorLookupContext& context, Print
                                         const std::string& code, const std::string& raw_code)
 {
     PrinterErrorInfo result;
+    const bool       opcp_agent = context.printer_agent_id == ORCA_PRINTER_AGENT_ID;
 
     // (1) The device's owning agent, never the selected global agent.
     if (auto agent = NetworkAgentFactory::find_cached_printer_agent(context.printer_agent_id)) {
@@ -397,7 +546,9 @@ PrinterErrorInfo HMSQuery::lookup_error(const ErrorLookupContext& context, Print
         const std::string folder    = vendor_folder_name(vendor_id);
         if (!folder.empty()) {
             if (auto catalogue = load_error_catalogue(folder, context.locale)) {
-                if (auto message = catalogue_message(*catalogue, kind, code, raw_code)) {
+                auto message = opcp_agent && folder == "orca" ? orca_catalogue_message(context, *catalogue, kind, code, raw_code)
+                                                              : catalogue_message(*catalogue, kind, code, raw_code);
+                if (message) {
                     result.message = std::move(*message);
                     return result;
                 }
@@ -405,10 +556,13 @@ PrinterErrorInfo HMSQuery::lookup_error(const ErrorLookupContext& context, Print
         }
     }
 
-    // (3) Orca fallback.
+    // (3) Orca fallback. Only the OPCP agent interprets OPCP box/slot templates;
+    // other agents keep exact-key fallback lookup.
     initialize_orca_error_catalogue(context);
     if (auto catalogue = load_error_catalogue("orca", context.locale)) {
-        if (auto message = catalogue_message(*catalogue, kind, code, raw_code))
+        auto message = opcp_agent ? orca_catalogue_message(context, *catalogue, kind, code, raw_code)
+                                  : catalogue_message(*catalogue, kind, code, raw_code);
+        if (message)
             result.message = std::move(*message);
     }
 

@@ -1,13 +1,17 @@
 #pragma once
 
+#include <cstddef>
 #include <string>
 #include <vector>
 
 #include <nlohmann/json.hpp>
 
+#include "libslic3r/Config.hpp"
+#include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/ProjectTask.hpp"
 #include "DeviceManager.hpp"
 #include "DeviceCore/DevFilaSwitch.h"
+#include "DeviceCore/ToolDisplayOrder.hpp"
 
 namespace Slic3r {
 namespace GUI {
@@ -58,6 +62,44 @@ inline void drop_forced_external_selection(bool device_has_ams, std::string& ams
         ams_mapping2.clear();
 }
 
+// The device tool of each of a printer preset's logical tools: its physical_extruder_map, completed
+// for its nozzle count.
+inline std::vector<int> device_tool_map(const DynamicPrintConfig& config)
+{
+    const auto* nozzles = config.option<ConfigOptionFloats>("nozzle_diameter");
+    return effective_physical_extruder_map(config.option<ConfigOptionInts>("physical_extruder_map"),
+                                           nozzles ? static_cast<int>(nozzles->values.size()) : 0)
+        .values;
+}
+
+// The tool of a printer with `tool_count` tools that prints filament `filament_id` (0-based): tool 0
+// on a one-tool printer, else the filament's logical tool in the 1-based `filament_map` routed
+// through `tool_map` (device_tool_map). -1 when that names no tool the printer has.
+inline int filament_device_tool(const std::vector<int>& filament_map, const std::vector<int>& tool_map, int filament_id, int tool_count)
+{
+    if (tool_count == 1)
+        return 0;
+    const int tool = resolve_filament_device_id(filament_id, filament_map, tool_map);
+    return tool >= 0 && tool < tool_count ? tool : -1;
+}
+
+// Whether automatic mapping offers a tool's external spool beside the units that feed it. Bambu offers
+// it only to a tool no AMS feeds; an OPCP printer feeds a filament from any slot that reaches its tool,
+// the tool's spool holder included (OPCP 06, Per-print filament mapping).
+inline bool auto_mapping_offers_external_spool(const MachineObject* obj, bool tool_has_ams)
+{
+    return !tool_has_ams || (obj && obj->is_opcp());
+}
+
+// Whether the manual slot picker offers each filament only the slots that reach its tool. Bambu's
+// one- and two-tool printers keep their left and right panels; an OPCP printer filters at every tool
+// count, since a unit's lanes may reach different tools, and one that reports a single tool, more
+// than 15 included, prints with tool 0 (OPCP 06, Units and Slot identity).
+inline bool manual_mapping_filters_by_tool(const MachineObject* obj, int tool_count, std::size_t display_nozzle_count)
+{
+    return (obj && obj->is_opcp()) || tool_count > 2 || display_nozzle_count > 2;
+}
+
 // A user changes the per-filament slot assignment only when the picked AMS/slot
 // address differs from the one currently shown. The tray index is topology
 // dependent (AMS count/order), so it must not decide this. Opening the picker or
@@ -77,6 +119,21 @@ inline bool printer_supports_per_print_mapping(const MachineObject* obj)
 {
     return obj && (obj->printer_supports_feature("filament_mapping") ||
                    obj->printer_supports_feature("project_file_mapping"));
+}
+
+// Whether the printer takes a mapping on the transport this print goes by: filament_mapping
+// for a LAN start, project_file_mapping for a Cloud one.
+inline bool printer_takes_mapping_on_its_transport(const MachineObject* obj)
+{
+    return obj && obj->printer_supports_feature(obj->is_lan_mode_printer() ? "filament_mapping" : "project_file_mapping");
+}
+
+// Whether an OPCP start carries the print dialog's mapping even when the user picked no slot: the
+// printer reports a box and takes a mapping on this transport (OPCP 06, What the Slicer sends).
+// Otherwise the start goes unmapped and the tool numbers decide.
+inline bool sends_automatic_filament_mapping(MachineObject* obj)
+{
+    return obj && obj->printer_uses_filament_mapping() && obj->HasAms() && printer_takes_mapping_on_its_transport(obj);
 }
 
 // A used filament with no target would be silently dropped from the wire
@@ -114,12 +171,13 @@ enum class MappingSendError {
 
 // Applies the send-time mapping policy and normalizes ams_mapping2 in place.
 // Agents that do not speak filament_mapping keep their legacy payload untouched.
-// `has_user_selection` says whether the user actually picked a different slot for
-// at least one filament. For the filament_mapping dialect, no user choice means the
-// printer's own tool assignment is authoritative: the serialized map is cleared so
-// print.gcode_file carries no filament_mapping at all, and no mapping-only gate may
-// refuse that default send. Once a slot was changed, the selections are sent and the
-// existing unsupported/incomplete guards still apply.
+// An OPCP start carries the mapping the print dialog shows, automatic or picked
+// (OPCP 06, What the Slicer sends): one entry per used filament, never a map that
+// covers only some of them, and nothing to a printer with no box. When the printer
+// does not take a mapping on this transport, an automatic mapping is dropped and the
+// start goes unmapped, while a slot the user picked is refused rather than silently
+// dropped. `has_user_selection` says whether the user picked a different slot for at
+// least one filament.
 inline MappingSendError prepare_filament_mapping_for_send(MachineObject* obj,
                                                           std::string& ams_mapping2,
                                                           const std::vector<FilamentInfo>& mapping_result,
@@ -128,18 +186,18 @@ inline MappingSendError prepare_filament_mapping_for_send(MachineObject* obj,
     if (!obj || !obj->printer_uses_filament_mapping())
         return MappingSendError::none;
 
-    if (!has_user_selection) {
+    // A device with no AMS units has one source per tool, its external spool:
+    // auto-mapping force-selects it, which is not a lane choice. Drop it before
+    // the capability gate so it cannot refuse a print nobody mapped.
+    drop_forced_external_selection(obj->HasAms(), ams_mapping2);
+
+    if (!has_user_selection && (ams_mapping2.empty() || !printer_takes_mapping_on_its_transport(obj))) {
         // Clear the whole serialized map instead of emitting sentinel entries: an
         // empty string is what makes the agent omit the field, not an array that
         // happens to contain only {255,255}.
         ams_mapping2.clear();
         return MappingSendError::none;
     }
-
-    // A device with no AMS units has one source, the external spool:
-    // auto-mapping force-selects it, which is not a lane choice. Drop it before
-    // the capability gate so it cannot refuse a print nobody mapped.
-    drop_forced_external_selection(obj->HasAms(), ams_mapping2);
 
     if (!printer_supports_per_print_mapping(obj) && has_engaged_filament_mapping(ams_mapping2))
         return MappingSendError::unsupported;

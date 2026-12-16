@@ -294,6 +294,13 @@ public:
     bool support_drying() const { return (ams_type == AMSModel::N3S_AMS) || (ams_type == AMSModel::N3F_AMS); };
     bool support_humidity() const { return  1 <= get_humidity_display_idx() && get_humidity_display_idx() <= 5; }
     Caninfo get_caninfo(const std::string& can_id, bool& found) const;
+    // The position a slot is drawn at, found by its id; -1 when the unit has no such slot. A slot's
+    // id is its position on every unit but an OPCP one that lists only its configured slots.
+    int  can_position(const std::string& can_id) const;
+    // The id of the slot drawn at `position`; empty when there is none.
+    std::string can_id_at(int position) const;
+    // Whether both list the same slots in the same order, so the drawn slots still fit.
+    bool same_slots(const AMSinfo& other) const;
 
     int  get_humidity_display_idx() const;
 
@@ -651,7 +658,7 @@ private:
 
     // Caninfo                      m_info;
 
-    int m_load_slot_index = {0};
+    int m_load_slot_index = {0}; // the loading slot's id, its drawn position on every unit but an OPCP one with gaps
     int m_load_ams_index  = {0};
 
     // AMSRoadMode                  m_rode_mode = { AMSRoadMode::AMS_ROAD_MODE_LEFT_RIGHT };
@@ -883,6 +890,21 @@ private:
     AMSExtImage*    m_ext_image = { nullptr };      //the ext image upon the ext ams
     AMSExtText* m_ext_text = { nullptr };       //the ext text upon the ext ams
 };
+
+// The names automation finds the Device tab's slots and units by, given to their windows as name and
+// label: the labels the tab draws, never translated.
+// A slot as the tab labels it under the slot (A1, past four lanes A5), and a spool holder "Ext": with
+// several tools an OPCP holder's tool ("Ext T1"), a generic printer's holders past Bambu's pair by that
+// same numbering ("Ext T2"), and Bambu's two holders as the mapping popup names them ("Ext-L", "Ext-R").
+wxString slot_automation_name(MachineObject* printer, const std::string& ams_id, const std::string& slot_id);
+// Gives `window`, which shows that slot, the slot's automation name: the Device tab's slots and the
+// print dialog's slot picker, so a slot is picked by the same name in both.
+void name_slot_for_automation(wxWindow* window, MachineObject* printer, const std::string& ams_id, const std::string& slot_id);
+// The same for a slot of the print dialog's slot picker, which draws a Bambu AMS HT's slot as "HT-A"
+// where the Device tab draws its unit's letter: each view names that slot as it draws it.
+void name_mapping_slot_for_automation(wxWindow* window, MachineObject* printer, int ams_id, int slot_id);
+// A unit's letter, as its slots' labels begin with it (A), or past the 26th unit its number.
+wxString unit_automation_name(MachineObject* printer, int ams_id);
 
 wxDECLARE_EVENT(EVT_AMS_EXTRUSION_CALI, wxCommandEvent);
 wxDECLARE_EVENT(EVT_AMS_LOAD, SimpleEvent);

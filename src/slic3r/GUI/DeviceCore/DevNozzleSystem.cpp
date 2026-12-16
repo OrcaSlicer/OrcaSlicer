@@ -2,6 +2,7 @@
 
 #include "DevNozzleRack.h"
 #include "DevNozzleSystem.h"
+
 #include "DevUtil.h"
 
 #include <nlohmann/json.hpp>
@@ -28,6 +29,7 @@
 #include <unordered_map>
 #include <optional>
 #include <cmath>
+#include <algorithm>
 #include "slic3r/GUI/GUI_App.hpp"
 
 using json = nlohmann::json;
@@ -175,12 +177,17 @@ DevFirmwareVersionInfo DevNozzle::GetFirmwareInfo() const
 
 // ---- DevNozzle: location ----------------------------------------------------------------------------
 
+static const MachineObject* rack_owner(const std::weak_ptr<DevNozzleRack>& nozzle_rack)
+{
+    auto rack = nozzle_rack.lock();
+    return rack && rack->GetNozzleSystem() ? rack->GetNozzleSystem()->GetOwner() : nullptr;
+}
+
 int DevNozzle::GetLogicExtruderId() const
 {
     int total_ext_count = GetTotalExtruderCount();
 
-    const bool is_bbl_vendor = wxTheApp != nullptr && GUI::wxGetApp().preset_bundle != nullptr &&
-                               GUI::wxGetApp().preset_bundle->is_bbl_vendor();
+    const bool is_bbl_vendor = is_bbl_agent_printer(rack_owner(m_nozzle_rack));
     if (is_bbl_vendor) {
         if (total_ext_count == 1) {
             return LOGIC_UNIQUE_EXTRUDER_ID;
@@ -206,8 +213,7 @@ int DevNozzle::GetLogicExtruderId() const
 
 int DevNozzle::GetExtruderId() const
 {
-    const bool is_bbl_vendor = wxTheApp != nullptr && GUI::wxGetApp().preset_bundle != nullptr &&
-                               GUI::wxGetApp().preset_bundle->is_bbl_vendor();
+    const bool is_bbl_vendor = is_bbl_agent_printer(rack_owner(m_nozzle_rack));
     if (is_bbl_vendor) {
         int total_ext_count = GetTotalExtruderCount();
         if (total_ext_count == 1) {
@@ -545,6 +551,85 @@ void DevNozzleSystemParser::ParseV1_0(const nlohmann::json& nozzletype_json,
     system->m_ext_nozzles[nozzle.m_nozzle_id] = nozzle;
 }
 
+
+bool DevNozzleSystemParser::ParseOpcp(const json& nozzle_json, DevNozzleSystem* system)
+{
+    if (!nozzle_json.is_object())
+        return false;
+    const auto info_it = nozzle_json.find("info");
+    if (info_it == nozzle_json.end() || !info_it->is_array())
+        return false;
+
+    // The field type each key ParseV2_0 reads must have when it is present.
+    auto has_type = [](const json& entry, const char* key, bool (json::*is_type)() const noexcept) {
+        const auto it = entry.find(key);
+        return it == entry.end() || ((*it).*is_type)();
+    };
+
+    std::map<int, json> nozzles;
+    for (const json& entry : *info_it) {
+        if (!entry.is_object())
+            return false;
+        const auto id_it = entry.find("id");
+        if (id_it == entry.end() || !id_it->is_number_integer())
+            return false;
+        const int id = id_it->get<int>();
+        if (id < 0 || id > 63 || !nozzles.emplace(id, entry).second)
+            return false;
+        const auto diameter_it = entry.find("diameter");
+        if (diameter_it == entry.end() || !diameter_it->is_number() || !(diameter_it->get<double>() > 0.0))
+            return false;
+        const auto type_it = entry.find("type");
+        if (type_it == entry.end() || !type_it->is_string())
+            return false;
+        if (!has_type(entry, "stat", &json::is_number_integer) || !has_type(entry, "p_t", &json::is_number_integer) ||
+            !has_type(entry, "color_m", &json::is_string) || !has_type(entry, "fila_id", &json::is_string) ||
+            !has_type(entry, "wear", &json::is_number))
+            return false;
+    }
+
+    system->m_opcp_nozzles = std::move(nozzles);
+    return true;
+}
+
+void DevNozzleSystemParser::MountOpcp(DevNozzleSystem* system, const std::vector<int>& mounted)
+{
+    json info = json::array();
+    for (int tool = 0; tool < static_cast<int>(mounted.size()); ++tool) {
+        const auto it = system->m_opcp_nozzles.find(mounted[tool]);
+        if (it == system->m_opcp_nozzles.end())
+            continue;
+        json entry  = it->second;
+        entry["id"] = tool;
+        info.push_back(std::move(entry));
+    }
+    ParseV2_0(json{{"nozzle", json{{"info", std::move(info)}}}}, system);
+
+    system->m_opcp_spares.clear();
+    for (const auto& [id, entry] : system->m_opcp_nozzles) {
+        if (std::find(mounted.begin(), mounted.end(), id) != mounted.end())
+            continue;
+        DevNozzle spare;
+        spare.m_nozzle_id = id;
+        spare.m_diameter  = entry["diameter"].get<float>();
+        s_parse_nozzle_type(entry["type"].get<std::string>(), spare);
+        system->m_opcp_spares[id] = spare;
+    }
+}
+
+std::vector<float> DevNozzleSystem::GetOpcpNozzleDiameters() const
+{
+    // Diameters are compared to the hundredth of a millimetre, as the commands send them.
+    std::map<long, float> diameters;
+    for (const auto& [id, entry] : m_opcp_nozzles) {
+        const float diameter = entry["diameter"].get<float>();
+        diameters.emplace(std::lround(diameter * 100.0f), diameter);
+    }
+    std::vector<float> result;
+    for (const auto& [key, diameter] : diameters)
+        result.push_back(diameter);
+    return result;
+}
 
 void DevNozzleSystemParser::ParseV2_0(const json& device_json, DevNozzleSystem* system)
 {

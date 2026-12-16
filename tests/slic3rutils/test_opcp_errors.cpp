@@ -53,6 +53,18 @@ nlohmann::json catalog_document()
 
 using namespace Slic3r;
 
+TEST_CASE("An unrecognized nonzero OPCP reply result is a failure", "[OPCPErrors][OPCPCommands]")
+{
+    CHECK(OPCP::reply_failure(nlohmann::json{{"result", 0}}) == 0);
+    CHECK(OPCP::reply_failure(nlohmann::json{{"result", -19}}) == -19);
+    CHECK(OPCP::reply_failure(nlohmann::json{{"result", 7}}) < 0);
+    CHECK(OPCP::reply_failure(nlohmann::json{{"result", std::uint64_t{4294967296}}}) < 0);
+    CHECK_FALSE(OPCP::reply_succeeded(nlohmann::json{{"result", 7}}));
+    CHECK_FALSE(OPCP::reply_succeeded(nlohmann::json{{"result", std::uint64_t{4294967296}}}));
+    CHECK(OPCP::reply_failure(nlohmann::json::object()) == 0);
+    CHECK_FALSE(OPCP::reply_succeeded(nlohmann::json::object()));
+}
+
 TEST_CASE("A close-dialog command serializes the unsigned error code as eight hex digits", "[OPCPErrors][OPCPCommands]")
 {
     const auto [code, text] = GENERATE(table<std::uint32_t, std::string>({

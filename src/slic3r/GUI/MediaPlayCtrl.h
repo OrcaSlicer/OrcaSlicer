@@ -96,6 +96,9 @@ private:
     CameraStreamMode current_mode() const;
     void set_active_media_controller(CameraStreamMode mode);
 
+    // How the selected printer's camera must be turned to appear upright.
+    void apply_camera_orientation();
+
 private:
     static inline const wxMediaState MEDIASTATE_IDLE = static_cast<wxMediaState>(3);
     static inline const wxMediaState MEDIASTATE_INITIALIZING = static_cast<wxMediaState>(4);

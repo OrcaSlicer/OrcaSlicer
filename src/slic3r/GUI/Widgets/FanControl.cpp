@@ -476,13 +476,13 @@ void FanControlNew::command_control_fan()
 {
     if (m_current_speed < 0 || m_current_speed > 10) { return; }
 
-    BOOST_LOG_TRIVIAL(info) << "Functions Need to be supplemented! :FanControlNew::command_control_fan. the speed may change";
     if (m_obj) {
-        if (!m_obj->is_enable_np){
+        // An OPCP printer sets every fan with print.set_fan, as Bambu's multi-tool printers do.
+        if (m_obj->is_enable_np || m_obj->is_opcp()) {
+            m_obj->GetFan()->command_control_fan_new(m_part_id, m_current_speed * 10);
+        } else {
             int speed = floor(m_current_speed * float(25.5));
             m_obj->GetFan()->command_control_fan(m_part_id, speed);
-        } else {
-            m_obj->GetFan()->command_control_fan_new(m_part_id, m_current_speed * 10);
         }
         post_event();
     }

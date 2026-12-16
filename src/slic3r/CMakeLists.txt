@@ -273,6 +273,8 @@ set(SLIC3R_GUI_SOURCES
     GUI/format.hpp
     GUI/GCodeViewer.cpp
     GUI/GCodeViewer.hpp
+    GUI/GcodeConsoleDialog.cpp
+    GUI/GcodeConsoleDialog.hpp
     GUI/Gizmos/GizmoObjectManipulation.cpp
     GUI/Gizmos/GizmoObjectManipulation.hpp
     GUI/Gizmos/GLGizmoAssembly.cpp
@@ -487,10 +489,6 @@ set(SLIC3R_GUI_SOURCES
     GUI/MarkdownTip.hpp
     GUI/MediaFilePanel.cpp
     GUI/MediaFilePanel.h
-    GUI/OrcaFilesPanel.cpp
-    GUI/OrcaFilesPanel.h
-    GUI/StoragePanel.cpp
-    GUI/StoragePanel.h
     GUI/MediaPlayCtrl.cpp
     GUI/MediaPlayCtrl.h
     GUI/WebRtcMediaController.cpp
@@ -587,11 +585,8 @@ set(SLIC3R_GUI_SOURCES
     GUI/PrimitiveSizeDialog.hpp
     GUI/PrinterCloudAuthDialog.cpp
     GUI/PrinterCloudAuthDialog.hpp
-    GUI/Printer/BambuFileGridModel.cpp
-    GUI/Printer/BambuFileGridModel.h
-    GUI/Printer/IFileGridModel.h
-    GUI/Printer/RemoteFileGridModel.cpp
-    GUI/Printer/RemoteFileGridModel.h
+    GUI/Printer/OpcpFileTunnel.cpp
+    GUI/Printer/OpcpFileTunnel.hpp
     GUI/Printer/PrinterFileSystem.cpp
     GUI/Printer/PrinterFileSystem.h
     GUI/PrinterWebView.cpp

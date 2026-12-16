@@ -30,9 +30,11 @@ static std::string _light_effect_str(DevLamp::LIGHT_EFFECT effect)
 
 void DevLamp::CtrlSetChamberLight(LIGHT_EFFECT effect)
 {
-    // copied from others, TODO CHECK
     command_set_chamber_light(effect);
-    command_set_chamber_light2(effect);
+    // A printer's second chamber light goes with the first. An OPCP printer is sent only the lights its
+    // lights_report lists, since one without chamber_light2 refuses it (OPCP 05, system.ledctrl).
+    if (!m_owner->is_opcp() || m_chamber_light2_listed)
+        command_set_chamber_light2(effect);
 }
 
 int DevLamp::command_set_chamber_light(LIGHT_EFFECT effect, int on_time, int off_time, int loops, int interval)

@@ -8,6 +8,7 @@
 #include "slic3r/GUI/MainFrame.hpp"
 #include "slic3r/GUI/format.hpp"
 #include "slic3r/GUI/HMS.hpp"
+#include "slic3r/GUI/OPCPErrorCatalog.hpp"
 #include "bambu_networking.hpp"
 
 #include "slic3r/GUI/DeviceCore/DevManager.h"
@@ -18,6 +19,8 @@
 #include "slic3r/Utils/NetworkAgentFactory.hpp"
 #include "slic3r/Utils/OrcaCloudPrintError.hpp"
 #include "NetworkAgent.hpp"
+#include "slic3r/Utils/IPrinterAgent.hpp"
+#include <optional>
 #include <string>
 #include "libslic3r/Utils.hpp"
 #include <boost/log/trivial.hpp>
@@ -26,6 +29,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <nlohmann/json.hpp>
+#include <wx/app.h>
 #include <wx/string.h>
 #include "slic3r/GUI/PartPlate.hpp"
 #include "libslic3r/PrintConfig.hpp"
@@ -36,6 +40,7 @@
 #include <regex>
 #include <tuple>
 #include <boost/chrono/duration.hpp>
+#include <boost/nowide/convert.hpp>
 #include "slic3r/GUI/DeviceCore/DevStorage.h"
 #include <wx/event.h>
 #include "libslic3r/AppConfig.hpp"
@@ -76,9 +81,10 @@ static wxString wait_sending_finish         = _L("Print task sending times out."
 //static wxString desc_wait_sending_finish    = _L("The printer timed out while receiving a print job. Please check if the network is functioning properly and send the print again.");
 //static wxString desc_wait_sending_finish    = _L("The printer timed out while receiving a print job. Please check if the network is functioning properly.");
 
-// Text for a refused Cloud print-job request. A numeric OPCP code selects the catalogue
-// message; the reply's own message is supplemental and never replaces it. An answer
-// without a usable OPCP envelope is described by its HTTP status instead.
+// Text for a refused Cloud print-job request. A legacy Cloud numeric code uses the
+// separate Cloud-only catalogue first; a numeric OPCP code selects the device
+// catalogue message; the reply's own message is supplemental and never replaces it. An
+// answer without a usable OPCP envelope is described by its HTTP status instead.
 wxString cloud_print_error_text(const MachineObject* obj, uint32_t code, unsigned http_status)
 {
     if (code == 0) {
@@ -95,7 +101,10 @@ wxString cloud_print_error_text(const MachineObject* obj, uint32_t code, unsigne
 
     wxString message;
     bool     catalogued = false;
-    if (HMSQuery* query = wxGetApp().get_hms_query()) {
+    if (const auto legacy = legacy_cloud_error_message(code)) {
+        catalogued = true;
+        message    = wxString::FromUTF8(*legacy);
+    } else if (HMSQuery* query = wxTheApp ? wxGetApp().get_hms_query() : nullptr) {
         const PrinterErrorInfo info =
             query->lookup_error(HMSQuery::context_for(obj), PrinterErrorKind::dialog, key, key);
         if (info.message.has_value()) {
@@ -113,6 +122,23 @@ wxString cloud_print_error_text(const MachineObject* obj, uint32_t code, unsigne
     }
     // TRN: A catalogued error message followed by its full eight-digit code.
     return format_wxstr(_L("%1% (code %2%)"), message, full_code);
+}
+
+std::optional<std::string> legacy_cloud_error_message(uint32_t code)
+{
+    // Legacy Cloud codes have bit 31 set; current OPCP device conditions do not.
+    if ((code & 0x80000000u) == 0 || resources_dir().empty())
+        return std::nullopt;
+    const fs::path path = fs::path(resources_dir()) / "hms" / "orca" / "cloud_errors_en.json";
+#ifdef _WIN32
+    const std::string path_utf8 = boost::nowide::narrow(path.wstring());
+#else
+    const std::string path_utf8 = path.string();
+#endif
+    const auto catalog = OPCP::ErrorCatalog::load(path_utf8);
+    if (!catalog)
+        return std::nullopt;
+    return catalog->dialog_message(code);
 }
 
 PrintJob::PrintJob(std::string dev_id)
@@ -802,6 +828,10 @@ void PrintJob::process(Ctl &ctl)
         } else if (result == BAMBU_NETWORK_ERR_CANCELED) {
             msg_text = print_canceled_str;
             ctl.update_status(0, msg_text);
+        } else if (result == ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED) {
+            msg_text = _u8L("The printer does not support the requested print operation.");
+        } else if (const std::string refusal = upload_refusal_message(result); !refusal.empty()) {
+            msg_text = refusal;
         } else {
             msg_text = send_print_failed_str;
         }
@@ -904,6 +934,21 @@ void PrintJob::on_check_ip_address_success(std::function<void()> func)
 void PrintJob::set_calibration_task(bool is_calibration)
 {
     m_is_calibration_task = is_calibration;
+}
+
+std::string upload_refusal_message(int result)
+{
+    switch (result) {
+    case ORCA_NETWORK_ERR_UPLOAD_ACCESS_CODE: return _u8L("Invalid access code");
+    case ORCA_NETWORK_ERR_UPLOAD_PRINTER_BUSY: return _u8L("The printer is busy with another print job.");
+    case ORCA_NETWORK_ERR_UPLOAD_TOO_LARGE: return _u8L("The size of the print file is too large. Please adjust the file size and try again.");
+    case ORCA_NETWORK_ERR_UPLOAD_NO_ROOM: return _u8L("Insufficient storage space, please clear the space and try again.");
+    case ORCA_NETWORK_ERR_UPLOAD_RATE_LIMITED: return _u8L("The printer is receiving too many uploads right now. Please wait a moment and try again.");
+    case ORCA_NETWORK_ERR_UPLOAD_TEMPORARILY_UNAVAILABLE: return _u8L("The printer is temporarily unavailable. Please try again in a moment.");
+    case ORCA_NETWORK_ERR_UPLOAD_CONFLICT: return _u8L("The upload has expired or conflicts with another upload. Please try again.");
+    case ORCA_NETWORK_ERR_UPLOAD_REJECTED: return _u8L("The printer rejected the upload. Please check the file and try again.");
+    default: return {};
+    }
 }
 
 }} // namespace Slic3r::GUI

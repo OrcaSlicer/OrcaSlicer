@@ -149,6 +149,10 @@ public:
     std::optional<DevExtder> GetExtderById(int extder_id) const;
     const std::vector<DevExtder>&  GetExtruders() const { return m_extders;};
 
+    // The OPCP id of the nozzle mounted on each tool, -1 for a tool without one, from the last
+    // device.extruder block that passed its checks.
+    const std::vector<int>& GetOpcpMountedNozzles() const { return m_opcp_mounted_nozzles; }
+
     // get nozzle info which is installed on the extruder
     NozzleType     GetNozzleType(int extder_id)     const { return GetExtderById(extder_id) ? GetExtderById(extder_id)->GetNozzleType() : NozzleType::ntUndefine; }
     NozzleFlowType GetNozzleFlowType(int extder_id) const { return GetExtderById(extder_id) ? GetExtderById(extder_id)->GetNozzleFlowType() : NozzleFlowType::NONE_FLOWTYPE;; }
@@ -202,6 +206,13 @@ private:
     // loading extruder
     bool m_current_busy_for_loading{ false };
     int m_current_loading_extder_id = INVALID_EXTRUDER_ID;
+
+    // The tools come from an OPCP device.extruder block, so the flat status fields only refine
+    // tool 0's temperatures (ParseV1_0).
+    bool m_tools_from_opcp_block{ false };
+    // Each OPCP tool's hnow while bit 3 of its info says a nozzle is mounted, else -1. The tools
+    // themselves carry their own number as their nozzle id (ExtderSystemParser::ParseOpcp).
+    std::vector<int> m_opcp_mounted_nozzles;
 };
 
 class ExtderSystemParser
@@ -209,6 +220,21 @@ class ExtderSystemParser
 public:
     static void ParseV1_0(const nlohmann::json& extruder_json, DevExtderSystem* system);
     static void ParseV2_0(const nlohmann::json& extruder_json, DevExtderSystem* system);
+
+    // Reads an OPCP printer's device.extruder (OPCP 04, Tool status). ParseV2_0 indexes the block
+    // without checks and clears the printer's pending tool selection, so the block is checked first:
+    // one that fails changes nothing and returns false, and the previous tools stay. OPCP numbers
+    // nozzles freely while a Bambu nozzle id is a place (0x0n on tool n, 0x1n in the rack), so each
+    // tool keeps its hnow aside and hands ParseV2_0 its own number: the tool's nozzle is then the
+    // nozzle system's entry n, which DevNozzleSystemParser::MountOpcp fills.
+    static bool ParseOpcp(const nlohmann::json& extruder_json, DevExtderSystem* system);
+    // Tool 0's nozzle temperatures with their decimals from an OPCP report's flat fields, once
+    // device.extruder has given the tools.
+    static void ParseOpcpFlatTemps(const nlohmann::json& print_json, DevExtderSystem* system);
+
+    // Returns the system to the single tool of a printer that reports no device.extruder, so the
+    // flat status fields describe tool 0 again.
+    static void ResetToSingleTool(DevExtderSystem* system);
 };
 
 };

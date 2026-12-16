@@ -1,5 +1,6 @@
 #include "OrcaMqttConnection.hpp"
 #include "Http.hpp"
+#include "libslic3r_version.h"
 #include "PrinterCommLogger.hpp"
 
 #include <async_mqtt/protocol/connection_status.hpp>
@@ -295,7 +296,7 @@ struct OrcaMqttConnection::Session
         with_ws([this](auto& stream) {
             stream.binary(true);
             stream.set_option(websocket::stream_base::decorator([bearer = token](websocket::request_type& request) {
-                request.set(beast::http::field::user_agent, "OrcaSlicer");
+                request.set(beast::http::field::user_agent, SLIC3R_APP_NAME "/" SoftFever_VERSION);
                 if (!bearer.empty())
                     request.set(beast::http::field::authorization, "Bearer " + bearer);
                 request.set("Sec-WebSocket-Protocol", "mqtt");

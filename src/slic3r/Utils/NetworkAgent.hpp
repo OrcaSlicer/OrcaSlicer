@@ -9,6 +9,7 @@
 #include "ICloudServiceAgent.hpp"
 #include "IPrinterAgent.hpp"
 
+#include <cstddef>
 #include <functional>
 #include <map>
 #include <atomic>
@@ -16,6 +17,7 @@
 #include <memory>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace Slic3r {
@@ -26,6 +28,8 @@ class IPrinterAgent;
 class BBLNetworkPlugin;
 
 // The NetworkAgent class
+using PrinterAgentResolver = std::function<std::shared_ptr<IPrinterAgent>(const std::string& agent_id)>;
+
 class NetworkAgent
 {
 public:
@@ -67,6 +71,15 @@ public:
     // Shared agent management
     void add_cloud_agent(const std::string& provider, std::shared_ptr<ICloudServiceAgent> agent);
     void set_printer_agent(std::shared_ptr<IPrinterAgent> printer_agent);
+
+    void set_printer_agent_resolver(PrinterAgentResolver resolver) { m_printer_agent_resolver = std::move(resolver); }
+    void set_on_printer_agent_changed_fn(std::function<void()> fn) { m_on_printer_agent_changed = std::move(fn); }
+    // The live agent when its id matches, else the resolver's result, else nullptr.
+    std::shared_ptr<IPrinterAgent> agent_for(const std::string& agent_id) const;
+    // Swaps the live agent to the one with this id. False, with nothing changed, when it can't be resolved.
+    bool make_agent_live(const std::string& agent_id);
+    // Tells the application the live agent changed, for a caller that set it with set_printer_agent().
+    void notify_printer_agent_changed();
     int set_queue_on_main_fn(QueueOnMainFn fn, const std::string& provider = ORCA_CLOUD_PROVIDER);
 
     // Get underlying agent handle from BBLNetworkPlugin
@@ -155,8 +168,13 @@ public:
     // Make `candidates` (normally every registered agent) the set that discovers: each agent that
     // scans and is not in `disabled_agent_ids`, plus the live agent, which reports its configured
     // host. Starts the agents that join and stops the ones that leave; the rest keep running.
+    // Without `every_agent` (printer agents off) only the live agent discovers: when `live_scan` says
+    // its background scan runs, or once a picker has asked. When another agent goes live, the old
+    // one's scan is left running with its events dropped, and it reports again once it is live again.
     void sync_discovery(const std::vector<std::shared_ptr<IPrinterAgent>>& candidates,
-                        const std::set<std::string>& disabled_agent_ids);
+                        const std::set<std::string>&                       disabled_agent_ids,
+                        bool                                               every_agent = true,
+                        bool                                               live_scan   = true);
     // Stop every discovering agent except `except_agent_id` and drop its callback.
     void stop_all_discovery(const std::string& except_agent_id = std::string());
     // Count the live agent as discovering even if its scan is disabled, while a picker asks for
@@ -172,12 +190,15 @@ public:
     int set_on_local_connect_fn(OnLocalConnectedFn fn);
     int set_on_local_message_fn(OnMessageFn fn);
     int set_on_relay_error_fn(OnRelayErrorFn fn);
+    // A Cloud print job the Cloud refused, forwarded to every Orca cloud service agent and
+    // remembered for one added later, so the UI can say why the job will not run.
+    using OnCloudJobErrorFn = std::function<void(const std::string& dev_id, const std::string& reason)>;
+    void set_on_cloud_job_error_fn(OnCloudJobErrorFn fn);
     int set_server_callback(OnServerErrFn fn);
     int send_message(std::string dev_id, std::string json_str, int qos, int flag);
     bool owns_agent(const std::string& expected_agent_id) const;
     bool supports_command(const std::string& expected_agent_id, const std::string& dev_id, const std::string& command) const;
     bool supports_feature(const std::string& expected_agent_id, const std::string& dev_id, const std::string& feature) const;
-    bool uses_filament_mapping(const std::string& expected_agent_id) const;
     int command_ams_refresh_rfid(std::string dev_id, int ams_id, int slot_id, int sequence_id, bool lan_mode);
     int command_ams_calibrate(std::string dev_id, int ams_id, int sequence_id, bool lan_mode);
     int command_ams_select_tray(std::string dev_id, std::string tray_id, int sequence_id, bool lan_mode);
@@ -209,20 +230,26 @@ public:
     int start_print(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn);
     int start_local_print_with_record(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn);
     int start_send_gcode_to_sdcard(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn);
+    // The printer agent's IPrinterAgent::stored_file_name(); params.project_name without one.
+    std::string stored_file_name(const PrintParams& params) const;
     int start_local_print(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn);
     int start_sdcard_print(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn);
     FilamentSyncMode get_filament_sync_mode() const;
     bool fetch_filament_info(std::string dev_id, FilamentSyncMode sync_mode = FilamentSyncMode::pull);
     CameraStreamMode get_camera_stream_mode() const;
     std::string get_local_camera_stream_url() const;
+    bool get_camera_orientation(bool& flip_horizontal, bool& flip_vertical, int& rotation) const;
     std::string to_orca_filament_id(const std::string& printer_filament_id) const;
     std::string from_orca_filament_id(const std::string& orca_filament_id) const;
     int request_bind_ticket(std::string* ticket);
     int get_hms_snapshot(std::string dev_id, std::string file_name, std::function<void(std::string, int)> callback);
-    int list_printer_files(const std::string& dev_id, PrinterFileListFn callback);
-    int get_printer_file_thumbnail(const std::string& dev_id, const std::string& path, PrinterFileThumbnailFn callback);
-    int delete_printer_file(const std::string& dev_id, const std::string& path, PrinterFileDeleteFn callback);
+    int list_printer_files(const std::string& dev_id, PrinterFileRoot root, const std::string& path, std::size_t offset, PrinterFileListFn callback);
+    int get_printer_file_thumbnail(const std::string& dev_id, PrinterFileRoot root, const std::string& path, PrinterFileThumbnailFn callback);
+    int read_printer_file(const std::string& dev_id, PrinterFileRoot root, const std::string& path, std::uint64_t size,
+                          PrinterFileChunkFn chunk, PrinterFileReadFn done);
+    int delete_printer_file(const std::string& dev_id, PrinterFileRoot root, const std::string& path, PrinterFileDeleteFn callback);
     int get_printer_file_metadata(const std::string& dev_id, const std::string& path, PrinterFileMetadataFn callback);
+    int read_project_file(const std::string& dev_id, const std::string& rel_path, PrinterProjectFileFn callback);
 
 private:
     struct PrinterCallbacks {
@@ -235,17 +262,26 @@ private:
         OnRelayErrorFn on_relay_error_fn = nullptr;
         QueueOnMainFn queue_on_main_fn = nullptr;
         OnServerErrFn on_server_err_fn = nullptr;
+        // Cloud-side: kept here so agents created or replaced later still receive it.
+        OnCloudJobErrorFn on_cloud_job_error_fn = nullptr;
     };
 
     struct DiscoveryEntry {
         std::shared_ptr<IPrinterAgent> agent;
         // Callbacks hold it weakly; replacing or dropping it invalidates everything already queued.
         std::shared_ptr<int> session;
+        // Started as the live agent with printer agents off: an agent switch detaches it instead of stopping it.
+        bool live_only{false};
     };
+    // The scans an agent switch left running with printer agents off, by agent id.
+    std::map<std::string, std::weak_ptr<IPrinterAgent>> m_left_running;
 
     void apply_printer_callbacks(const std::shared_ptr<IPrinterAgent>& printer_agent,
                                  const PrinterCallbacks& callbacks);
+    // Hand the stored cloud job error callback to one agent, when it is one that takes it.
+    void apply_cloud_job_error_fn(ICloudServiceAgent& agent) const;
     void apply_discovery_callback(const std::string& agent_id, DiscoveryEntry& entry);
+    static void stop_left_running(const std::weak_ptr<IPrinterAgent>& agent);
     void stop_discovery_entry(DiscoveryEntry& entry);
     std::map<std::string, DiscoveryEntry> m_discovery;
     DiscoveryFn m_discovery_fn;
@@ -260,6 +296,8 @@ private:
     std::map<std::string, std::shared_ptr<ICloudServiceAgent>> m_cloud_agents;
     std::shared_ptr<IPrinterAgent> m_printer_agent;
     std::string m_printer_agent_id;
+    PrinterAgentResolver m_printer_agent_resolver;
+    std::function<void()> m_on_printer_agent_changed;
     std::atomic<std::uint64_t> m_user_machine_list_generation{0};
 };
 
