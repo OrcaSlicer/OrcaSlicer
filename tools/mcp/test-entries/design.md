@@ -548,6 +548,28 @@ screenshots unchecked, slow_build has no time bound, and the examples only run.
 
 **Strength:** Strong: the binding is shown to drive geometry, by volume.
 
+## `test_cad_edit_in_place`
+`test_cad_edit_in_place.py` · Python
+
+**Tests:** `feature_edit` on a dimension of a sketch drawn from entities (`dim:<index>`, `dim:<name>`), the `recomputed`, `restored`, `body_changes` and `warnings` of the replies of `feature_edit`, `feature_set_expression` and `design_set_variable`, the `recreate` warning of the create commands, the `discard_changes` of `feature_delete` and `design_new` for a delete that wipes the design, and the `undo_row` warning of `undo` for the third undo of the Design history in a row, which still runs. `warnings` are objects, `{code, ...}`, as a create's are: `recreate`, `undo_row`, `feature_warning`.
+
+**Starts from:** `start(client)` on the Generic Klipper Printer, `reset_switches()`, `exact_numbers`, `project_new`, `design_new`; features 0 sketch (a 40 x 20 rectangle at (0, 0) on XY), 1 extrude 10, 2 sketch (a circle at (20, 10) with a diameter dimension of 6), 3 `solid_extrude` as a cut of 10, 4 `solid_fillet` of radius 2 on the four upright corner edges. Volume V(D) = 8000 - 10 pi D^2 / 4 - 40 * 2^2 * (1 - pi / 4), the closed form.
+
+**Leaves:** the last design unsaved.
+
+**Decides by:** Exits 1 when any check fails. Volumes to 1e-6 of their value.
+- `design_describe` lists `editable: ["dim:I"]` on feature 2 and none on feature 0.
+- `feature_describe {feature: 2}`: `editable` is `["dim:I"]`, I the diameter's index in `sketch_list_constraints`; its param is 6. `feature_edit {feature: 2, fields: {"dim:I": 8}}`: `changed` `{"dim:I": [6, 8]}`, `recomputed` and `restored` at least 1, one `body_changes` item for body 0 with volume [V(6), V(8)]; still five features, `undo_depth` up 1, volume V(8); one `undo` gives V(6). After `sketch_name_dimension` "hole_d", `fields {"dim:hole_d": 10}` gives V(10).
+- Refused with error code `invalid_argument`, features, `undo_depth` and volume as before: a diameter of 0 ("must be between"), `dim:9` ("is not an editable field"), `dim:0` on the plate's sketch ("no field feature_edit can change"), the diameter bound to the variable `hole_d` ("driven by the expression 'hole_d'"). Then `design_set_variable {name: "hole_d", expr: "8"}` replies `body_changes` with volume [V(6), V(8)] and `recomputed` at least 1; volume V(8).
+- `solid_hole` at (10, 10) of diameter 5 and again of 8 on XY: the second reply has one warning, code `recreate`, `of_feature` the first hole, `use` naming `feature_edit`; the first has none. A hole at (30, 10): no warning. All three holes exist (a warning refuses nothing). A circle sketch about (20, 10) finished: one warning naming feature 2; one about (5, 5): none.
+- On a new design with a sketch and two extrudes of it: `feature_delete {feature: 0}` is refused ("to change a value use feature_edit", and says discard_changes), as is `design_new` without `discard_changes` ("use feature_edit"), each leaving the features, `undo_depth` and volume as they were. `feature_delete` of the last extrude: `removed` 1. With `discard_changes: true` the sketch goes with its extrude: `removed` 2.
+- On the five-feature part, two `undo` (history design) go through with no `warnings` in their `result`; the third and the fourth each have one warning, code `undo_row`, `steps` 3 and 4, `use` naming `feature_edit` and "redo 3 times" ("redo 4 times"), and both take their step (`undo_depth` falls by one each). Four `redo` give the part back. After the redos, and after a new `solid_hole`, two `undo` go through with no warning again; so does one after the user's own Ctrl+Z in the canvas. On a new design three `undo` each say "Nothing to undo" (`precondition`).
+- On a new design, `solid_extrude` of width 30, height 20, distance 10 twice: the second reply has one warning, code `recreate`, `of_feature` the first extrude (its sketch is another, the box joins the first).
+
+**Not checked:** a warning that a face or edge reference may point elsewhere (the kernel raises it only when a reference cannot be followed; the C++ test gives `cad_edit_effect` one); an angle or radius dimension edited in place; a delete of a sketch and its extrude, two of two features, which is no wipe and passes (upstream's own example); the row of undos over the open sketch's own history, which has no guard; Ctrl+Z, Edit > Undo and the Undo buttons driven by `keyboard_press` or `widget_click`, which count as the user's.
+
+**Strength:** Strong for the edit (closed form); the recreate warning is a hint and its false positives are only probed with a hole and a circle sketch elsewhere.
+
 ## `test_cad_sketch_split`
 `test_cad_sketch_split.py` · Python
 
