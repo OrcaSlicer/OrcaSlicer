@@ -2959,7 +2959,7 @@ void PrintConfigDef::init_fff_params()
     def->tooltip = L("Fills each external bridge in a single sweep across its holes, instead of filling the areas around the "
                      "holes one after the other, so every line is printed next to the one before it. The extra travel "
                      "takes longer.\n"
-                     "Available for the Rectilinear pattern. The other patterns already print this way.");
+                     "Available for the Rectilinear pattern. Contour Concentric already prints this way, and Spiral Inset goes around the holes.");
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionBool(false));
 
