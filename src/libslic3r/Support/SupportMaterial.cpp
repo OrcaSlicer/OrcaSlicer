@@ -756,7 +756,8 @@ public:
             // Oversample the grid to avoid leaking of supports through or around the object walls.
             int extrusion_width_scaled = scale_(params.extrusion_width);
             int oversampling = std::clamp(int(scale_(m_support_spacing) / (extrusion_width_scaled + 100)), 1, 8);
-            m_pixel_size = std::max<double>(extrusion_width_scaled + 21, scale_(m_support_spacing / oversampling));
+            // Use the rounded grid_resolution the bbox is aligned to, so the blocks stay on the fill lines on every layer.
+            m_pixel_size = std::max<double>(extrusion_width_scaled + 21, double(grid_resolution) / oversampling);
             // Add one empty column / row boundaries.
             m_bbox.offset(m_pixel_size);
             // Grid size fitting the support polygons plus one pixel boundary around the polygons.

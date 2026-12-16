@@ -1476,6 +1476,8 @@ void MainFrame::shutdown()
         // Store the device parameter database back to appconfig.
         m_plater->get_mouse3d_controller().save_config(*wxGetApp().app_config);
     }
+    if (PrinterWebView* view = PrinterWebView::if_built())
+        view->save_zoom();
 
     // stop agent
     NetworkAgent* agent = wxGetApp().getAgent();
@@ -2966,6 +2968,10 @@ void MainFrame::on_sys_color_changed()
     for (auto tab : wxGetApp().model_tabs_list)
         tab->sys_color_changed();
     wxGetApp().plate_tab->sys_color_changed();
+
+#ifndef __APPLE__
+    m_topbar->sys_color_changed();
+#endif
 
     MenuFactory::sys_color_changed(m_menubar);
 

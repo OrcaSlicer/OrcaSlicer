@@ -1133,8 +1133,8 @@ TEST_CASE("a CAD command's limit is the one its function applies", "[Mcp][CAD]")
     // A fillet's radius is refused at zero, as its function refuses it, and a small one is not.
     json flat{{"edges", 0}, {"radius", 0}};
     CHECK_THAT(GUI::Mcp::argument_error(command_of(catalog, "solid_fillet"), flat), ContainsSubstring("radius"));
-    json small{{"edges", 0}, {"radius", 0.005}};
-    CHECK(GUI::Mcp::argument_error(command_of(catalog, "solid_fillet"), small).empty());
+    json small_radius{{"edges", 0}, {"radius", 0.005}};
+    CHECK(GUI::Mcp::argument_error(command_of(catalog, "solid_fillet"), small_radius).empty());
 }
 
 TEST_CASE("a CAD param whose default is null takes null, which its function reads as left out", "[Mcp][CAD]")
@@ -6760,4 +6760,157 @@ TEST_CASE("the commands that change what the app shows are not read-only", "[Mcp
         INFO(name);
         CHECK_FALSE(command_of(catalog, name).read_only);
     }
+}
+
+// --- A circle's or an arc's size has one dimension ---------------------------------------------
+
+namespace {
+
+// What sketch_set_value does with `entity` selected: the value field's apply_dimension.
+void type_value(GUI::DesignSketchTool& tool, int entity, double value)
+{
+    REQUIRE(tool.select_indices({entity}));
+    tool.apply_dimension(value);
+}
+
+// The radius and diameter constraints of the sketch, which all drive the one size of their entity.
+std::vector<SketchEntityConstraintDef> sizes(const GUI::DesignSketchTool& tool)
+{
+    std::vector<SketchEntityConstraintDef> out;
+    for (const SketchEntityConstraintDef& c : tool.constraints())
+        if (c.type == SketchConstraintType::Radius || c.type == SketchConstraintType::Diameter) out.push_back(c);
+    return out;
+}
+
+void check_size(const GUI::DesignSketchTool& tool, SketchConstraintType type, double value, double radius)
+{
+    const std::vector<SketchEntityConstraintDef> found = sizes(tool);
+    REQUIRE(found.size() == 1);
+    CHECK(found[0].type == type);
+    CHECK_THAT(found[0].value, WithinAbs(value, 1e-9));
+    CHECK_THAT(tool.entities()[0].radius, WithinAbs(radius, 1e-6));
+    CHECK(tool.solve_ok());
+}
+
+} // namespace
+
+TEST_CASE("a typed value replaces the diameter sketch_dimension gave a circle", "[Mcp][CAD]")
+{
+    GUI::DesignSketchTool tool;
+    begin_sketch(tool);
+    sketch(tool, "sketch_draw", {{"type", "circle_center"}, {"center", {20, 10}}, {"radius", 3}});
+    sketch(tool, "sketch_dimension", {{"type", "diameter"}, {"entities", {0}}, {"value", 6}});
+    type_value(tool, 0, 8);
+    check_size(tool, SketchConstraintType::Diameter, 8, 4);
+}
+
+TEST_CASE("a typed value replaces the radius sketch_dimension gave an arc", "[Mcp][CAD]")
+{
+    GUI::DesignSketchTool tool;
+    begin_sketch(tool);
+    sketch(tool, "sketch_draw", {{"type", "arc_center"}, {"center", {0, 0}}, {"radius", 5}, {"start_angle_deg", 0}, {"end_angle_deg", 90}});
+    sketch(tool, "sketch_dimension", {{"type", "radius"}, {"entities", {0}}, {"value", 5}});
+    type_value(tool, 0, 7);
+    check_size(tool, SketchConstraintType::Radius, 7, 7);
+}
+
+TEST_CASE("a diameter typed on a circle that has a radius changes the radius", "[Mcp][CAD]")
+{
+    // The dimension keeps its kind, so a name or an expression on it still means what it meant.
+    GUI::DesignSketchTool tool;
+    begin_sketch(tool);
+    sketch(tool, "sketch_draw", {{"type", "circle_center"}, {"center", {0, 0}}, {"radius", 3}});
+    sketch(tool, "sketch_dimension", {{"type", "radius"}, {"entities", {0}}, {"value", 3}});
+    type_value(tool, 0, 8);
+    check_size(tool, SketchConstraintType::Radius, 4, 4);
+}
+
+TEST_CASE("sketch_dimension after a typed value adds no second size", "[Mcp][CAD]")
+{
+    GUI::DesignSketchTool tool;
+    begin_sketch(tool);
+    sketch(tool, "sketch_draw", {{"type", "circle_center"}, {"center", {0, 0}}, {"radius", 3}});
+    type_value(tool, 0, 8);
+    CHECK_THROWS(sketch(tool, "sketch_dimension", {{"type", "diameter"}, {"entities", {0}}, {"value", 9}}));
+    check_size(tool, SketchConstraintType::Diameter, 8, 4);
+}
+
+TEST_CASE("a typed value leaves one size on a sketch saved with two", "[Mcp][CAD]")
+{
+    // What the fault left in a document: the 6 mm diameter and the typed 8 mm one beside it.
+    SketchEntity e;
+    e.type   = SketchEntity::Type::Circle;
+    e.center = e.p0 = Vec2d(0, 0);
+    e.radius = 4;
+    SketchEntityConstraintDef old_size;
+    old_size.type  = SketchConstraintType::Diameter;
+    old_size.ea    = 0;
+    old_size.ra    = SketchPointRole::Center;
+    old_size.value = 6;
+    SketchEntityConstraintDef typed = old_size;
+    typed.ra    = SketchPointRole::P0;
+    typed.value = 8;
+
+    GUI::DesignSketchTool tool;
+    tool.begin_edit({e}, {old_size, typed}, SketchPlane::XY());
+    type_value(tool, 0, 10);
+    check_size(tool, SketchConstraintType::Diameter, 10, 5);
+}
+
+// --- A radius or diameter names the circle's centre in every writer -----------------------------
+
+TEST_CASE("every writer records a radius or diameter at the circle's centre", "[Mcp][CAD]")
+{
+    GUI::DesignSketchTool tool;
+    begin_sketch(tool);
+    sketch(tool, "sketch_draw", {{"type", "circle_center"}, {"center", {0, 0}}, {"radius", 3}});
+    type_value(tool, 0, 8);   // the value field: record_dimension_constraint
+    REQUIRE(sizes(tool).size() == 1);
+    CHECK(sizes(tool)[0].ra == SketchPointRole::Center);
+
+    // A quote of the Dimension tool on a circle that has no size yet: constraint_for.
+    GUI::DesignSketchTool quoted;
+    begin_sketch(quoted);
+    sketch(quoted, "sketch_draw", {{"type", "circle_center"}, {"center", {0, 0}}, {"radius", 3}});
+    GUI::DesignSketchTool::DrawnState st = quoted.drawn_state();
+    st.dimensions.emplace_back();
+    st.dimensions.back().kind = GUI::DesignSketchTool::DimType::Diameter;
+    st.dimensions.back().ea   = 0;
+    quoted.restore_drawn_state(st);
+    quoted.edit_dimension(0);
+    quoted.set_dimension_value(8);
+    REQUIRE(sizes(quoted).size() == 1);
+    CHECK(sizes(quoted)[0].ra == SketchPointRole::Center);
+}
+
+TEST_CASE("a Diameter quote typed on a circle sized by a radius keeps the radius, so hole_r = 4 stays a diameter of 8", "[Mcp][CAD]")
+{
+    GUI::DesignSketchTool tool;
+    begin_sketch(tool);
+    sketch(tool, "sketch_draw", {{"type", "circle_center"}, {"center", {0, 0}}, {"radius", 4}});
+    sketch(tool, "sketch_dimension", {{"type", "radius"}, {"entities", {0}}, {"value", 4}});
+    REQUIRE(sizes(tool).size() == 1);
+    const int radius_con = int(std::find_if(tool.constraints().begin(), tool.constraints().end(), [](const SketchEntityConstraintDef& c) {
+                               return c.type == SketchConstraintType::Radius;
+                           }) - tool.constraints().begin());
+
+    // The Dimension tool's click on that circle places a Diameter quote whose constraint is the radius.
+    GUI::DesignSketchTool::DrawnState st = tool.drawn_state();
+    st.dimensions.emplace_back();
+    st.dimensions.back().kind = GUI::DesignSketchTool::DimType::Diameter;
+    st.dimensions.back().ea   = 0;
+    st.dimensions.back().con  = radius_con;
+    tool.restore_drawn_state(st);
+    tool.edit_dimension(0);
+    tool.set_dimension_value(10);   // Ø10 is a radius of 5
+    check_size(tool, SketchConstraintType::Radius, 5, 5);
+
+    // The radius stays what hole_r drives: bound to hole_r = 4 it gives Ø8, not Ø4.
+    CadDocument doc;
+    const int sk = doc.add_sketch_entities(tool.entities(), SketchPlane::XY(), "Sketch", tool.constraints());
+    doc.variables["hole_r"] = "4";
+    doc.features[sk].expr["dim:" + std::to_string(radius_con)] = "hole_r";
+    REQUIRE(doc.recompute());
+    REQUIRE(doc.features[sk].entities.size() == 1);
+    CHECK_THAT(doc.features[sk].entities[0].radius, WithinAbs(4.0, 1e-6));
 }
