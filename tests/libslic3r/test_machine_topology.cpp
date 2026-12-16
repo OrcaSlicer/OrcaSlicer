@@ -287,18 +287,6 @@ TEST_CASE("A filament's nozzle is its mapped tool's where the map assigns tools"
     CHECK_THAT(filament_nozzle(t, map, false, 5).diameter, Catch::Matchers::WithinAbs(0.4, 1e-9));
 }
 
-TEST_CASE("A picked diameter replaces the tool's and takes the flow type of a nozzle of that size", "[MachineTopology]")
-{
-    MachineTopology t = h3c_topology(4);
-    t.nozzles[3].diameter  = 0.6;
-    t.nozzles[3].flow_type = nvtHighFlow;
-
-    const NozzleKind picked = filament_nozzle(t, {1}, true, 1, 0.6);
-    CHECK_THAT(picked.diameter, Catch::Matchers::WithinAbs(0.6, 1e-9));
-    CHECK(picked.flow_type == nvtHighFlow);
-    CHECK_THAT(filament_nozzle(t, {1}, true, 1).diameter, Catch::Matchers::WithinAbs(0.4, 1e-9));
-}
-
 TEST_CASE("A reporting printer's tool holds the lanes that reach it and its external spool", "[MachineTopology]")
 {
     ReportedCapabilities reported;

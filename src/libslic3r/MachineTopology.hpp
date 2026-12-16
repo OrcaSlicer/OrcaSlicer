@@ -109,9 +109,7 @@ struct NozzleKind
 
 // The kind of nozzle that prints a filament (1-based), which is the first nozzle of the tool that filament_map gives
 // it where the map assigns tools, and of the tool with the filament's number otherwise, the first tool for 0 or a
-// number past the tools. A picked_diameter above zero, the diameter a user picked for the filament, replaces the
-// tool's and takes the flow type of the tool's first nozzle of that diameter.
-NozzleKind filament_nozzle(const MachineTopology &topology, const std::vector<int> &filament_map, bool map_assigns_tools, int filament_id,
-                           double picked_diameter = 0.);
+// number past the tools.
+NozzleKind filament_nozzle(const MachineTopology &topology, const std::vector<int> &filament_map, bool map_assigns_tools, int filament_id);
 
 } // namespace Slic3r
