@@ -17393,8 +17393,9 @@ msgid "Small support perimeters threshold"
 msgstr "เกณฑ์เส้นรอบรูปส่วนรองรับขนาดเล็ก"
 
 # AI Translated
-msgid "This sets the threshold for small support perimeter length. The default threshold is 0mm."
-msgstr "ตั้งค่าเกณฑ์สำหรับความยาวเส้นรอบรูปส่วนรองรับขนาดเล็ก เกณฑ์เริ่มต้นคือ 0mm"
+# Needs human review: Check that เส้นที่ฉีดของส่วนรองรับ reads as a support extrusion, จุดยึด as the anchor of a branch outline, and the sentence breaks without periods.
+msgid "Sets which support extrusions count as small support perimeters. The value is a radius, not a length: a continuous support or support interface extrusion (a loop, or lines printed without a break) is small when its length, measured along the middle of the line, is at most the circumference of a circle of this radius, 2π × this value. For example, 1 mm covers round loops up to 2 mm in diameter and continuous lines up to 6.28 mm long. The outline of a tree support branch can start with a short anchor, up to about 6 line widths, that counts toward its length. Small support perimeters use the \"Small support perimeters\" speed. Setting this to 0, the default, turns that speed off."
+msgstr "กำหนดว่าเส้นที่ฉีดของส่วนรองรับใดนับเป็นเส้นรอบรูปส่วนรองรับขนาดเล็ก ค่านี้คือรัศมี ไม่ใช่ความยาว การฉีดต่อเนื่องของส่วนรองรับหรือผิวสัมผัสส่วนรองรับ (วง หรือเส้นที่พิมพ์โดยไม่ขาดตอน) จะนับว่าเล็กเมื่อความยาวที่วัดตามกึ่งกลางของเส้นไม่เกินเส้นรอบวงของวงกลมที่มีรัศมีนี้ คือ 2π × ค่านี้ ตัวอย่างเช่น 1 มม. ครอบคลุมวงกลมที่มีเส้นผ่านศูนย์กลางไม่เกิน 2 มม. และเส้นต่อเนื่องที่ยาวไม่เกิน 6.28 มม. เส้นขอบของกิ่งส่วนรองรับแบบต้นไม้อาจเริ่มด้วยจุดยึดสั้น ๆ ยาวไม่เกินประมาณ 6 เท่าของความกว้างเส้น ซึ่งนับรวมในความยาวด้วย เส้นรอบรูปส่วนรองรับขนาดเล็กจะใช้ความเร็ว \"เส้นรอบรูปส่วนรองรับขนาดเล็ก\" ค่าเริ่มต้น 0 จะปิดความเร็วนี้"
 
 msgid "Walls printing order"
 msgstr "สั่งพิมพ์ผนัง"

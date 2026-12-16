@@ -18113,8 +18113,8 @@ msgid "Small support perimeters threshold"
 msgstr "Ngưỡng chu vi support nhỏ"
 
 # AI Translated
-msgid "This sets the threshold for small support perimeter length. The default threshold is 0mm."
-msgstr "Đặt ngưỡng cho độ dài chu vi support nhỏ. Ngưỡng mặc định là 0mm."
+msgid "Sets which support extrusions count as small support perimeters. The value is a radius, not a length: a continuous support or support interface extrusion (a loop, or lines printed without a break) is small when its length, measured along the middle of the line, is at most the circumference of a circle of this radius, 2π × this value. For example, 1 mm covers round loops up to 2 mm in diameter and continuous lines up to 6.28 mm long. The outline of a tree support branch can start with a short anchor, up to about 6 line widths, that counts toward its length. Small support perimeters use the \"Small support perimeters\" speed. Setting this to 0, the default, turns that speed off."
+msgstr "Xác định những đường đùn support nào được coi là chu vi support nhỏ. Giá trị này là bán kính, không phải chiều dài: một lần đùn liên tục của support hoặc giao diện support (một vòng, hoặc các đường in không bị ngắt quãng) là nhỏ khi chiều dài của nó, đo dọc theo tâm của đường, không vượt quá chu vi của đường tròn có bán kính này, tức là 2π × giá trị này. Ví dụ, 1 mm bao gồm các vòng tròn có đường kính đến 2 mm và các đường liên tục dài đến 6,28 mm. Đường viền của một nhánh support dạng cây có thể bắt đầu bằng một đoạn neo ngắn, dài tối đa khoảng 6 lần độ rộng đường, được tính vào chiều dài của nó. Chu vi support nhỏ dùng tốc độ \"Chu vi support nhỏ\". Giá trị mặc định 0 sẽ tắt tốc độ này."
 
 msgid "Walls printing order"
 msgstr "Thứ tự in thành"

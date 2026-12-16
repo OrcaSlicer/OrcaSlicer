@@ -18170,8 +18170,8 @@ msgid "Small support perimeters threshold"
 msgstr "支撐微小部位臨界值"
 
 # AI Translated
-msgid "This sets the threshold for small support perimeter length. The default threshold is 0mm."
-msgstr "設定支撐微小部位周長的臨界值。預設臨界值為 0mm。"
+msgid "Sets which support extrusions count as small support perimeters. The value is a radius, not a length: a continuous support or support interface extrusion (a loop, or lines printed without a break) is small when its length, measured along the middle of the line, is at most the circumference of a circle of this radius, 2π × this value. For example, 1 mm covers round loops up to 2 mm in diameter and continuous lines up to 6.28 mm long. The outline of a tree support branch can start with a short anchor, up to about 6 line widths, that counts toward its length. Small support perimeters use the \"Small support perimeters\" speed. Setting this to 0, the default, turns that speed off."
+msgstr "設定哪些支撐擠出視為支撐微小部位。此值是半徑，而非長度：支撐或支撐面的一段連續擠出（一個環，或不間斷列印的線條），沿線條中心測量的長度不超過以此值為半徑之圓的圓周長（即 2π × 此值）時，便視為微小部位。例如，1 mm 涵蓋直徑不超過 2 mm 的圓環與長度不超過 6.28 mm 的連續線條。樹狀支撐分支的輪廓可能以一段最長約 6 倍線寬的短錨線開始，錨線長度也計入輪廓長度。支撐微小部位會使用「支撐微小部位」速度。預設值 0 會停用此速度。"
 
 msgid "Walls printing order"
 msgstr "牆列印順序"

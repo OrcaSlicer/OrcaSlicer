@@ -17108,8 +17108,10 @@ msgstr "\"Perimetro txikiak\" ezarpenaren berdina, baina euskarrietarako. Ezarpe
 msgid "Small support perimeters threshold"
 msgstr "Euskarri-perimetro txikien atalasea"
 
-msgid "This sets the threshold for small support perimeter length. The default threshold is 0mm."
-msgstr "Honek euskarri-perimetro txikien luzera-atalasea ezartzen du. Lehenetsitako atalasea 0 mm da."
+# AI Translated
+# Needs human review: Check the Basque word order of the radius sentence and that "euskarri-estrusio" and "aingura" read naturally.
+msgid "Sets which support extrusions count as small support perimeters. The value is a radius, not a length: a continuous support or support interface extrusion (a loop, or lines printed without a break) is small when its length, measured along the middle of the line, is at most the circumference of a circle of this radius, 2π × this value. For example, 1 mm covers round loops up to 2 mm in diameter and continuous lines up to 6.28 mm long. The outline of a tree support branch can start with a short anchor, up to about 6 line widths, that counts toward its length. Small support perimeters use the \"Small support perimeters\" speed. Setting this to 0, the default, turns that speed off."
+msgstr "Zein euskarri-estrusio hartzen diren euskarri-perimetro txikitzat zehazten du. Balioa erradio bat da, ez luzera bat: euskarriaren edo euskarri interfazearen estrusio jarraitu bat (begizta bat, edo etenik gabe inprimatutako lerroak) txikia da, lerroaren erditik neurtutako luzera erradio horretako zirkulu baten zirkunferentzia baino handiagoa ez bada, hau da, 2π × balio hau. Adibidez, 1 mm-k 2 mm-ko diametrorainoko begizta biribilak eta 6,28 mm-rainoko lerro jarraituak hartzen ditu. Zuhaitz-euskarri baten adarraren ingerada aingura labur batekin has daiteke, gehienez 6 lerro-zabalera ingurukoa, eta haren luzeran zenbatzen da. Euskarri-perimetro txikiek \"Euskarri-perimetro txikiak\" abiadura erabiltzen dute. Lehenetsitako 0 balioak abiadura hori desgaitzen du."
 
 msgid "Walls printing order"
 msgstr "Hormen inprimatze-ordena"

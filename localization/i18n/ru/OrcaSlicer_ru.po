@@ -16919,8 +16919,9 @@ msgstr "Аналогично скорости «Коротких перимет�
 msgid "Small support perimeters threshold"
 msgstr "Порог коротких периметров поддержек"
 
-msgid "This sets the threshold for small support perimeter length. The default threshold is 0mm."
-msgstr "Пороговое значение (радиус) для расчёта длины коротких периметров поддержек (по формуле длины окружности). Значение по умолчанию – 0 мм."
+# AI Translated
+msgid "Sets which support extrusions count as small support perimeters. The value is a radius, not a length: a continuous support or support interface extrusion (a loop, or lines printed without a break) is small when its length, measured along the middle of the line, is at most the circumference of a circle of this radius, 2π × this value. For example, 1 mm covers round loops up to 2 mm in diameter and continuous lines up to 6.28 mm long. The outline of a tree support branch can start with a short anchor, up to about 6 line widths, that counts toward its length. Small support perimeters use the \"Small support perimeters\" speed. Setting this to 0, the default, turns that speed off."
+msgstr "Определяет, какие экструзии поддержек считаются короткими периметрами поддержек. Значение задаёт радиус, а не длину: непрерывная экструзия поддержки или связующего слоя (петля или линии, напечатанные без разрыва) считается короткой, если её длина, измеренная по середине линии, не больше длины окружности этого радиуса, то есть 2π × значение. Например, 1 мм охватывает круглые петли диаметром до 2 мм и непрерывные линии длиной до 6,28 мм. Контур ветви древовидной поддержки может начинаться с короткого якоря длиной примерно до 6 ширин линии, который входит в его длину. Короткие периметры поддержек печатаются со скоростью «Короткие периметры поддержек». Значение 0, заданное по умолчанию, отключает эту скорость."
 
 msgid "Walls printing order"
 msgstr "Порядок печати периметров"

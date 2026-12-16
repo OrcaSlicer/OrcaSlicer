@@ -17832,8 +17832,8 @@ msgid "Small support perimeters threshold"
 msgstr "支撑微小部位阈值"
 
 # AI Translated
-msgid "This sets the threshold for small support perimeter length. The default threshold is 0mm."
-msgstr "此项设置支撑微小部位周长的阈值。默认阈值为 0mm。"
+msgid "Sets which support extrusions count as small support perimeters. The value is a radius, not a length: a continuous support or support interface extrusion (a loop, or lines printed without a break) is small when its length, measured along the middle of the line, is at most the circumference of a circle of this radius, 2π × this value. For example, 1 mm covers round loops up to 2 mm in diameter and continuous lines up to 6.28 mm long. The outline of a tree support branch can start with a short anchor, up to about 6 line widths, that counts toward its length. Small support perimeters use the \"Small support perimeters\" speed. Setting this to 0, the default, turns that speed off."
+msgstr "设置哪些支撑挤出算作支撑微小部位。该值是半径，而不是长度：支撑或支撑面的一段连续挤出（一个环，或不间断打印的线条），沿线条中心测量的长度不超过以此值为半径的圆的周长（即 2π × 此值）时，即视为微小部位。例如，1 mm 涵盖直径不超过 2 mm 的圆环和长度不超过 6.28 mm 的连续线条。树状支撑分支的轮廓可能以一段最长约 6 倍线宽的短锚线开始，锚线长度也计入轮廓长度。支撑微小部位使用“支撑微小部位”速度。默认值 0 会关闭此速度。"
 
 msgid "Walls printing order"
 msgstr "墙顺序"
