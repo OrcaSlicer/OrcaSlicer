@@ -11,6 +11,7 @@
 #include <limits>
 #include "libslic3r/Model.hpp"
 #include "libslic3r/Layer.hpp"
+#include "libslic3r/Machine.hpp"
 #include "libslic3r/Print.hpp"
 #include <sstream>
 #include <string>
@@ -35,7 +36,6 @@
 #include "libslic3r/ModelArrange.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/Slicing.hpp"
-#include "libslic3r/Utils.hpp"
 
 #include "test_helpers.hpp"
 #include "test_utils.hpp"
@@ -153,8 +153,8 @@ TEST_CASE("The wipe tower placement clamp follows a non-rectangular bed outline"
 // outside the tower (e.g. GCodeProcessor's pre-heat injector) cannot create a false match.
 static std::string wipe_tower_regions(const std::string &gcode)
 {
-    const std::string &start_tag = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_Tower_Start);
-    const std::string &end_tag   = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_Tower_End);
+    const std::string &start_tag = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_Tower_Start, false);
+    const std::string &end_tag   = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_Tower_End, false);
     std::string regions;
     size_t pos = 0;
     while (true) {
@@ -232,7 +232,7 @@ static bool m400_only_where_needed(const std::string &gcode, bool sync_before_ch
 // wipe tower region ends right after it. Returns how many there are, or 0 if any of them is synced.
 static size_t unsynced_interface_cooldowns(const std::string &tower)
 {
-    const std::string next_region = ";" + GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_Tower_Start);
+    const std::string next_region = ";" + GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_Tower_Start, false);
     size_t cooldowns = 0;
     for (size_t pos = tower.find("\nM104 "); pos != std::string::npos; pos = tower.find("\nM104 ", pos + 1)) {
         const size_t eol = tower.find('\n', pos + 1);
@@ -262,19 +262,14 @@ TEST_CASE("Tower consumption is classified separately for each printer kind", "[
     const auto [is_bbl, tower_type] = GENERATE(table<bool, std::string>({
         { false, "type1" }, { false, "type2" }, { true, "type1" } }));
     CAPTURE(is_bbl, tower_type);
-    const bool previous_bbl = GCodeProcessor::s_IsBBLPrinter;
-    const ScopeGuard restore_bbl([previous_bbl] { GCodeProcessor::s_IsBBLPrinter = previous_bbl; });
 
     DynamicPrintConfig config = wipe_tower_toolchange_config("marlin");
     config.set_deserialize_strict({ { "wipe_tower_type", tower_type } });
     Print print;
-    print.is_BBL_printer() = is_bbl;
+    print.set_machine(Machine::from_bambu_flag(is_bbl));
     Model model;
     init_print({ cube(10) }, print, model, config);
     print.apply(model, config);
-
-    // Cover the initial non-BBL slice (the global defaults to true) and a change of printer kind.
-    GCodeProcessor::s_IsBBLPrinter = !is_bbl;
     print.process();
 
     GCodeProcessorResult result;
@@ -287,6 +282,52 @@ TEST_CASE("Tower consumption is classified separately for each printer kind", "[
         CHECK(statistics.wipe_tower_volumes_per_extruder.at(filament_id) > 0.);
         REQUIRE(statistics.model_volumes_per_extruder.count(filament_id) == 1);
         CHECK(statistics.model_volumes_per_extruder.at(filament_id) > 0.);
+    }
+}
+
+// The points of the first wipe after each prime tower region, in G-code coordinates.
+static std::vector<Vec2d> wipes_after_tower(const std::string &gcode)
+{
+    const std::string &tower_start = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_Tower_Start, false);
+    const std::string &tower_end   = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_Tower_End, false);
+    const std::string &wipe_start  = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_Start, false);
+    const std::string &wipe_end    = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_End, false);
+    std::vector<Vec2d> points;
+    for (size_t pos = gcode.find(tower_end); pos != std::string::npos; pos = gcode.find(tower_end, pos + 1)) {
+        const size_t start = gcode.find(wipe_start, pos);
+        const size_t end   = gcode.find(wipe_end, start);
+        if (start == std::string::npos || end == std::string::npos || gcode.find(tower_start, pos) < start)
+            continue;
+        GCodeReader reader;
+        reader.parse_buffer(gcode.substr(start, end - start), [&points](GCodeReader &, const GCodeReader::GCodeLine &line) {
+            if (line.has_x() && line.has_y())
+                points.emplace_back(double(line.x()), double(line.y()));
+        });
+    }
+    return points;
+}
+
+TEST_CASE("A Type1 tower wipes the same way after a toolchange on every plate", "[WipeTower][Regression]")
+{
+    DynamicPrintConfig config = wipe_tower_toolchange_config("marlin");
+    config.set_deserialize_strict({ { "wipe_tower_type", "type1" }, { "wipe", "1" }, { "wipe_distance", "2" } });
+    auto tower_wipes = [&config](const Vec3d &plate_origin) {
+        Print print;
+        Model model;
+        init_print({ cube(10) }, print, model, config);
+        print.apply(model, config);
+        // The tower position is relative to the plate, so its G-code is the same on every plate.
+        print.set_plate_origin(plate_origin);
+        return wipes_after_tower(gcode(print));
+    };
+    const std::vector<Vec2d> first_plate = tower_wipes(Vec3d::Zero());
+    const std::vector<Vec2d> other_plate = tower_wipes(Vec3d(300., 300., 0.));
+    REQUIRE_FALSE(first_plate.empty());
+    REQUIRE(other_plate.size() == first_plate.size());
+    for (size_t i = 0; i < first_plate.size(); ++i) {
+        CAPTURE(i);
+        CHECK_THAT(other_plate[i].x(), Catch::Matchers::WithinAbs(first_plate[i].x(), 0.01));
+        CHECK_THAT(other_plate[i].y(), Catch::Matchers::WithinAbs(first_plate[i].y(), 0.01));
     }
 }
 
@@ -368,8 +409,6 @@ TEST_CASE("The wipe tower's flow tags keep a decimal point in a comma-decimal lo
 {
     const bool is_bbl = GENERATE(false, true);
     CAPTURE(is_bbl);
-    const bool previous_bbl = GCodeProcessor::s_IsBBLPrinter;
-    const ScopeGuard restore_bbl([previous_bbl] { GCodeProcessor::s_IsBBLPrinter = previous_bbl; });
     // GCodeProcessor parses these values with the C locale: a comma makes it log an error and
     // ignore the tag, leaving the extrusion width and height it assumes to its own defaults.
     CommaNumericLocale comma;
@@ -379,7 +418,7 @@ TEST_CASE("The wipe tower's flow tags keep a decimal point in a comma-decimal lo
     DynamicPrintConfig config = wipe_tower_toolchange_config("klipper");
     config.set_deserialize_strict({ { "wipe_tower_type", "type1" } });
     Print print;
-    print.is_BBL_printer() = is_bbl;
+    print.set_machine(Machine::from_bambu_flag(is_bbl));
     Model model;
     init_print({ cube(10) }, print, model, config);
     print.apply(model, config);
@@ -848,11 +887,10 @@ static SparseRunResult slice_sparse_run(const DynamicPrintConfig &config)
     return r;
 }
 
-// How often the G-code declares `height` in the tag this printer's processor reads. The dialect is a
-// global the exporter sets from the printer, so this is only correct after a slice - the point below.
+// How often the G-code of a non-Bambu print declares `height` in its height tag.
 static size_t count_height_tags(const std::string &gcode, const char *height)
 {
-    const std::string tag = ";" + GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Height) + height + "\n";
+    const std::string tag = ";" + GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Height, false) + height + "\n";
     size_t n = 0;
     for (size_t p = gcode.find(tag); p != std::string::npos; p = gcode.find(tag, p + 1))
         ++n;
@@ -1176,6 +1214,26 @@ TEST_CASE("Only a cone wall gives the tower a stabilization cone", "[WipeTower]"
         CHECK(unscaled(footprint.min.y()) > plate_max_y);
         CHECK_FALSE(print.get_conflict_result().has_value());
     }
+}
+
+TEST_CASE("The conflict check finds a Type 2 tower over an object on every plate", "[WipeTower][Regression]")
+{
+    const double plate_offset = GENERATE(0., 300.);
+    CAPTURE(plate_offset);
+    DynamicPrintConfig config = wipe_tower_toolchange_config("marlin");
+    config.set_deserialize_strict({ { "wipe_tower_type", "type2" } });
+    // The cube stands on the tower, which is at (50, 50) on the plate.
+    TriangleMesh cube = make_cube(20., 20., 10.);
+    cube.translate(float(plate_offset) + 55.f, float(plate_offset) + 55.f, 0.f);
+
+    Print print;
+    Model model;
+    init_print({ std::move(cube) }, print, model, config, nullptr, false);
+    print.apply(model, config);
+    print.set_plate_origin(Vec3d(plate_offset, plate_offset, 0.));
+    print.process();
+    REQUIRE(print.has_wipe_tower());
+    CHECK(print.get_conflict_result().has_value());
 }
 
 TEST_CASE("Without sparse layers the filament change starts at the tallest printed layer", "[WipeTower]")

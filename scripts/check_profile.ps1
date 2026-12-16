@@ -57,9 +57,9 @@
     narrowed with it too, by keeping only that vendor's presets in each fixture tree. The one
     check it cannot narrow is validate_slice for a vendor that ships no printers; the summary
     reports that one as skipped, and naming it explicitly still runs it. profile_tool keeps its
-    two cross-vendor checks (setting_id and filament_id) tree-wide, so a scoped run can still
-    fail on another vendor's files, and legacy_compat is tree-wide too: the map it checks covers
-    every vendor.
+    cross-vendor checks (setting_id, filament_id, model_id and printer model names) tree-wide,
+    so a scoped run can still fail on another vendor's files, and legacy_compat is tree-wide
+    too: the map it checks covers every vendor.
 
 .PARAMETER Base
     The git ref version_bump compares the tree with (default: where the branch left

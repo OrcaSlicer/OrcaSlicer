@@ -301,6 +301,16 @@ protected:
     ToolType m_tool_type                  = ToolType::BRUSH;
     float    m_smart_fill_angle           = 30.f;
 
+    // ORCA: how the fill tools pick faces. Keep the order of the switch segments.
+    enum class FillMode {
+        Connected, // all connected faces (bucket fill only)
+        Smart,     // connected faces within m_smart_fill_angle
+        Planar,    // all faces on the plane under the cursor
+    };
+    FillMode m_fill_mode                  = FillMode::Smart;
+    float    m_planar_fill_offset         = 0.f;   // ORCA mm, max distance from the plane
+    bool     m_planar_fill_connected      = false; // ORCA only faces connected to the clicked one, see TriangleSelector::coplanar_select_triangles()
+
     bool     m_paint_on_overhangs_only          = false;
     float    m_highlight_by_angle_threshold_deg = 0.f;
     float    get_highlight_angle_limit_deg() const;
@@ -314,12 +324,17 @@ protected:
     static constexpr float SmartFillAngleMin  = 0.0f;
     static constexpr float SmartFillAngleMax  = 90.f;
     static constexpr float SmartFillAngleStep = 1.f;
+    static constexpr float PlanarFillOffsetMin = 0.f;  // ORCA
+    static constexpr float PlanarFillOffsetMax = 10.f; // ORCA
+    static constexpr float PlanarFillOffsetStep = .1f; // ORCA Ctrl + mouse wheel
 
     // Orca: paint behavior enchancement
     bool m_vertical_only = false;
     bool m_horizontal_only = false;
     // Draws the switch that sets the two flags above. An option that is not shown is also switched off.
     void render_ortho_switch(float scale, bool show_vertical = true, bool show_horizontal = true);
+    void render_fill_mode_switch(float scale, bool show_connected = false); // ORCA
+    void render_planar_fill_options(const wxString& label, float sliders_left_width, float drag_left_width, float sliders_width, float slider_icon_width); // ORCA
 
     // It stores the value of the previous mesh_id to which the seed fill was applied.
     // It is used to detect when the mouse has moved from one volume to another one.
